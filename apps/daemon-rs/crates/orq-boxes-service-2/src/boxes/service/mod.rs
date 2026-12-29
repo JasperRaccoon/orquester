@@ -230,6 +230,7 @@ impl BoxService {
         self.started.set(true);
         self.enabled.set((self.deps.plugin_enabled)().await.unwrap_or(false));
         self.follow_activity();
+        self.lifecycle.resume_cleanups();
         self.publish_changed();
         self.publish_providers();
     }

@@ -197,6 +197,8 @@ export const CONNECT_DEADLINE_MS: Readonly<Record<BoxKind, number>> = {
  */
 export const DESTROY_CONFIRM_MS = 15 * 60_000;
 const DESTROY_POLL_MS = [2_000, 4_000, 8_000, 15_000];
+/** The waits before each new try of a failed clean-up after a vanished instance; then it stays owed until the next start. */
+const CLEANUP_RETRY_MS = [60_000, 5 * 60_000, 15 * 60_000, 60 * 60_000];
 const CLONE_TIMEOUT_MS = 30 * 60_000;
 const TOOLCHAIN_COMMAND_TIMEOUT_MS = 30 * 60_000;
 const FILE_READ_MAX = 64 * 1024;
@@ -206,6 +208,8 @@ export const PENDING_DESTROY_REASON = "pendingDestroyReason";
 export const PENDING_DESTROY_MESSAGE = "pendingDestroyMessage";
 /** Written just before the provider's create call: an instance may exist even without a `providerRef`. */
 export const CREATE_REQUESTED_AT = "createRequestedAt";
+/** On a `destroyed` record whose instance vanished at the provider: what was made beside the instance is still to be removed. */
+const CLEANUP_OWED = "cleanupOwed";
 
 /** The tag carrying the box id: with the `orq-` name, the reconciler's marker. */
 export const BOX_TAG = "orquester-box";
@@ -433,6 +437,13 @@ export class BoxLifecycle {
     this.startProvisioning(boxId);
   }
 
+  /** Continue the clean-ups an earlier run of the daemon left owed. Call once, after the store is loaded. */
+  resumeCleanups(): void {
+    for (const record of this.deps.store.list()) {
+      if (record.state === "destroyed" && record[CLEANUP_OWED] === true) this.track(this.removeLeftovers(record));
+    }
+  }
+
   /** Resolves once the box's setup (and a teardown after a failure) has finished. */
   async whenProvisioned(boxId: string): Promise<void> {
     await this.runs.get(boxId)?.done;
@@ -532,20 +543,37 @@ export class BoxLifecycle {
     if (!record || record.state === "destroyed") return;
     const label = this.deps.providers.get(record.provider as BoxProviderId)?.label ?? record.provider;
     await this.deps.hub.revoke(boxId).catch((error) => this.deps.logger.warn(`Could not revoke box ${boxId}`, errorLine(error)));
-    await this.finishDestroyed(boxId, reason, message ?? destroyedReasonText(reason, label));
+    const owed = record.providerRef !== undefined;
+    await this.finishDestroyed(boxId, reason, message ?? destroyedReasonText(reason, label), owed);
     void this.deps.setupLog.append(boxId, `Destroyed: ${message ?? destroyedReasonText(reason, label)}`);
-    this.track(this.removeLeftovers(record));
+    if (owed) this.track(this.removeLeftovers(record));
   }
 
-  /** An instance deleted outside Orquester leaves what `create` made beside it (an SSH key, a setup script); the adapter's destroy removes that too. */
+  /**
+   * An instance deleted outside Orquester leaves what `create` made beside it (an SSH key, a setup
+   * script); the adapter's destroy removes that too. Tried again with a backoff; while it did not
+   * succeed the record keeps {@link CLEANUP_OWED}.
+   */
   private async removeLeftovers(record: StoredBox): Promise<void> {
     const adapter = this.deps.providers.get(record.provider as BoxProviderId);
     if (!adapter || !record.providerRef) return;
-    try {
-      const credentials = await this.deps.connectivity.credentials(adapter.id);
-      if (credentials) await adapter.destroy(credentials, record.providerRef, { signal: AbortSignal.timeout(DESTROY_CONFIRM_MS) });
-    } catch (error) {
-      this.deps.logger.warn(`Could not clean up at ${adapter.label} after box ${record.id}`, errorLine(error));
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const credentials = await this.deps.connectivity.credentials(adapter.id);
+        if (!credentials) return;
+        await adapter.destroy(credentials, record.providerRef, { signal: AbortSignal.timeout(DESTROY_CONFIRM_MS) });
+        await this.deps.store.update(record.id, (next) => void delete next[CLEANUP_OWED]);
+        return;
+      } catch (error) {
+        this.deps.logger.warn(`Could not clean up at ${adapter.label} after box ${record.id}`, errorLine(error));
+      }
+      const wait = CLEANUP_RETRY_MS[attempt];
+      if (wait === undefined) return;
+      try {
+        await this.deps.clock.wait(wait, this.shutdown.signal);
+      } catch {
+        return;
+      }
     }
   }
 
@@ -1163,7 +1191,7 @@ export class BoxLifecycle {
     return destroyed;
   }
 
-  private async finishDestroyed(boxId: string, reason: BoxDestroyedReason, text: string): Promise<StoredBox> {
+  private async finishDestroyed(boxId: string, reason: BoxDestroyedReason, text: string, cleanupOwed = false): Promise<StoredBox> {
     await this.deps.store.setWindowsPassword(boxId, null).catch(() => undefined);
     const at = new Date(this.deps.clock.now()).toISOString();
     const destroyed = await this.deps.store.update(boxId, (record) => {
@@ -1171,6 +1199,7 @@ export class BoxLifecycle {
       record.destroyedAt = at;
       record.destroyedReason = reason;
       record.stateReason = text;
+      if (cleanupOwed) record[CLEANUP_OWED] = true;
       delete record[PENDING_DESTROY_REASON];
       delete record[PENDING_DESTROY_MESSAGE];
     });

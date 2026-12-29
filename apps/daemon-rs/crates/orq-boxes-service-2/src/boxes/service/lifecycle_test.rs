@@ -10,7 +10,7 @@ use orq_boxes_1::boxes::contracts::{
     BoxAgentId, BoxConfigSync, BoxConnection, BoxEnsureSyncedOptions, BoxExecOptions, BoxProviderAdapter, BoxRegistry, BoxSyncProgress, BoxSyncScope, ProviderInstanceState,
 };
 use orq_boxes_client_1::boxes::testing::{BoxSysInfoOverrides, LocalBoxConnection, LocalBoxConnectionOptions, local_box_connection};
-use orq_boxes_service_1::boxes::service::lifecycle::{BoxAgentCliEnsured, BoxAgentClis};
+use orq_boxes_service_1::boxes::service::lifecycle::{BoxAgentCliEnsured, BoxAgentClis, BoxClock};
 use orq_boxes_service_1::boxes::service::projects::CreateBoxProjectInput;
 use orq_boxes_service_1::boxes::service::settings::{BoxHostingAccounts, CreateBoxRepoOptions, ResolvedBoxClone};
 use orq_config_3::config_pkg::{StoredBox, StoredBoxSetupStep, boxes_store_path};
@@ -936,6 +936,54 @@ async fn an_instance_deleted_at_the_provider_is_cleaned_up_after() {
     assert_eq!(text(&setup.record(&made.id).destroyed_reason), "provider-gone");
     assert_eq!(*setup.adapter.destroyed.borrow(), [id]);
     setup.stop().await;
+}
+
+/// A clock whose first `wait` lets the provider's destroys succeed again; every wait resolves at once.
+struct RecoveringClock {
+    adapter: Rc<FakeAdapter>,
+    waits: Cell<i64>,
+}
+#[async_trait(?Send)]
+impl BoxClock for RecoveringClock {
+    fn now(&self) -> i64 {
+        rt::time::now_ms()
+    }
+    async fn wait(&self, _ms: i64, _signal: AbortSignal) -> Result<()> {
+        if self.waits.replace(self.waits.get() + 1) == 0 {
+            self.adapter.fail_destroy.replace(None);
+        }
+        Ok(())
+    }
+}
+
+/// a clean-up that fails after an instance vanished is tried again, also by the next start
+#[rt::test]
+async fn a_failed_clean_up_after_a_vanished_instance_is_tried_again() {
+    let adapter = FakeAdapter::new(FakeAdapterOptions::default());
+    let clock = Rc::new(RecoveringClock { adapter: adapter.clone(), waits: Cell::new(0) });
+    let setup = Setup::at(temp_dir("orq-box-life-"), adapter.clone(), move |deps| deps.clock = Some(clock)).await;
+    setup.auto_connect(local);
+    let vanish = async || {
+        setup.temporary("t", 30).await.unwrap();
+        let id = adapter.instances.borrow().keys().next().unwrap().clone();
+        adapter.instances.borrow_mut().clear();
+        adapter.fail_destroy.replace(Some(Error::new("503 from the API")));
+        setup.service().reconcile_now().await.unwrap();
+        setup.service().settled().await;
+        id
+    };
+    let first = vanish().await;
+    assert_eq!(*adapter.destroyed.borrow(), [first.clone()]);
+
+    // The provider keeps failing until the daemon stops.
+    let second = vanish().await;
+    assert_eq!(*adapter.destroyed.borrow(), [first.clone()]);
+    setup.stop().await;
+    adapter.fail_destroy.replace(None);
+    let restarted = Setup::at(setup.base, adapter.clone(), |_| {}).await;
+    restarted.service().settled().await;
+    assert_eq!(*adapter.destroyed.borrow(), [first, second]);
+    restarted.stop().await;
 }
 
 /// with the plugin off, live boxes stay managed: the reconciler still enforces their time limit

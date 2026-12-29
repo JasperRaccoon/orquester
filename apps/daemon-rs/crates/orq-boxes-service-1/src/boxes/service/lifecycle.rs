@@ -244,6 +244,8 @@ pub const fn connect_deadline_ms(kind: BoxKind) -> i64 {
 /// detach: 10 min; Blacksmith's cancel and force-cancel: 3.5 min).
 pub const DESTROY_CONFIRM_MS: i64 = 15 * 60_000;
 const DESTROY_POLL_MS: &[i64] = &[2_000, 4_000, 8_000, 15_000];
+/// The waits before each new try of a failed clean-up after a vanished instance; then it stays owed until the next start.
+const CLEANUP_RETRY_MS: &[i64] = &[60_000, 5 * 60_000, 15 * 60_000, 60 * 60_000];
 const CLONE_TIMEOUT_MS: i64 = 30 * 60_000;
 const TOOLCHAIN_COMMAND_TIMEOUT_MS: i64 = 30 * 60_000;
 const FILE_READ_MAX: usize = 64 * 1024;
@@ -254,6 +256,9 @@ pub const PENDING_DESTROY_REASON: &str = "pendingDestroyReason";
 pub const PENDING_DESTROY_MESSAGE: &str = "pendingDestroyMessage";
 /// Written (in `StoredBox.extra`) just before the provider's create call: an instance may exist even without a `provider_ref`.
 pub const CREATE_REQUESTED_AT: &str = "createRequestedAt";
+/// On a `destroyed` record (in `StoredBox.extra`) whose instance vanished at the provider: what was made beside the instance is still to be
+/// removed.
+const CLEANUP_OWED: &str = "cleanupOwed";
 
 /// The workspace's git hosting account (in `StoredBoxProject.extra`).
 pub(super) const GIT_ACCOUNT_ID: &str = "gitAccountId";
@@ -638,6 +643,15 @@ impl BoxLifecycle {
         self.start_provisioning(box_id);
     }
 
+    /// Continue the clean-ups an earlier run of the daemon left owed. Call once, after the store is loaded.
+    pub fn resume_cleanups(&self) {
+        for record in self.deps.store.list() {
+            if record.state == "destroyed" && record.extra.get(CLEANUP_OWED) == Some(&true.into()) {
+                self.clean_up_after(&record);
+            }
+        }
+    }
+
     /// Resolves once the box's setup (and a teardown after a failure) has finished.
     pub async fn when_provisioned(&self, box_id: &str) {
         let done = self.runs.borrow().get(box_id).map(|run| run.done.clone());
@@ -771,29 +785,45 @@ impl BoxLifecycle {
         let Some(record) = self.deps.store.get(box_id).filter(|record| record.state != "destroyed") else { return Ok(()) };
         let adapter = self.adapter_of(&record);
         let label = adapter.as_ref().map_or(record.provider.as_str(), |adapter| adapter.label());
+        let owed = record.provider_ref.is_some();
         let text = message.map_or_else(|| destroyed_reason_text(reason, label), str::to_owned);
         self.revoke(box_id).await;
-        self.finish_destroyed(box_id, reason, &text).await?;
+        self.finish_destroyed(box_id, reason, &text, owed).await?;
         self.deps.setup_log.append(box_id, &format!("Destroyed: {text}")).detach();
-        if let (Some(this), Some(adapter), Some(ref_)) = (self.this.upgrade(), adapter, record.provider_ref.clone()) {
-            let box_id = box_id.to_owned();
-            self.track(rt::spawn(async move { this.remove_leftovers(&box_id, &*adapter, &ref_).await }));
-        }
+        self.clean_up_after(&record);
         Ok(())
     }
 
-    /// An instance deleted outside Orquester leaves what `create` made beside it (an SSH key, a setup script); the adapter's destroy removes
-    /// that too.
-    async fn remove_leftovers(&self, box_id: &str, adapter: &dyn BoxProviderAdapter, ref_: &ProviderInstanceRef) {
-        let removed: Result<()> = async {
-            if let Some(credentials) = self.deps.connectivity.credentials(adapter.id()).await? {
-                adapter.destroy(&credentials, ref_, &ProviderCallOptions { signal: AbortSignal::timeout(DESTROY_CONFIRM_MS) }).await?;
-            }
-            Ok(())
+    /// Starts [`Self::remove_leftovers`] in the background when there is an instance ref and an adapter for it.
+    fn clean_up_after(&self, record: &StoredBox) {
+        if let (Some(this), Some(adapter), Some(ref_)) = (self.this.upgrade(), self.adapter_of(record), record.provider_ref.clone()) {
+            let box_id = record.id.clone();
+            self.track(rt::spawn(async move { this.remove_leftovers(&box_id, &*adapter, &ref_).await }));
         }
-        .await;
-        if let Err(error) = removed {
+    }
+
+    /// An instance deleted outside Orquester leaves what `create` made beside it (an SSH key, a setup script); the adapter's destroy removes
+    /// that too. Tried again with a backoff; while it did not succeed the record keeps [`CLEANUP_OWED`].
+    async fn remove_leftovers(&self, box_id: &str, adapter: &dyn BoxProviderAdapter, ref_: &ProviderInstanceRef) {
+        let mut waits = CLEANUP_RETRY_MS.iter().copied();
+        loop {
+            let removed: Result<()> = async {
+                let Some(credentials) = self.deps.connectivity.credentials(adapter.id()).await? else { return Ok(()) };
+                adapter.destroy(&credentials, ref_, &ProviderCallOptions { signal: AbortSignal::timeout(DESTROY_CONFIRM_MS) }).await?;
+                let settle = |record: &mut StoredBox| {
+                    json::delete(&mut record.extra, CLEANUP_OWED);
+                    Ok(())
+                };
+                self.deps.store.update(box_id, settle).await?;
+                Ok(())
+            }
+            .await;
+            let Err(error) = removed else { return };
             self.deps.logger.warn(&format!("Could not clean up at {} after box {box_id} {}", adapter.label(), error_line(&error)));
+            let Some(wait) = waits.next() else { return };
+            if self.deps.clock.wait(wait, self.shutdown.signal()).await.is_err() {
+                return;
+            }
         }
     }
 
@@ -1545,7 +1575,7 @@ impl BoxLifecycle {
             }
         }
         let text = message.map_or_else(|| destroyed_reason_text(reason, label), str::to_owned);
-        let destroyed = self.finish_destroyed(box_id, reason, &text).await?;
+        let destroyed = self.finish_destroyed(box_id, reason, &text, false).await?;
         self.deps.setup_log.append(box_id, &format!("Destroyed: {text}")).detach();
         Ok(destroyed)
     }
@@ -1586,7 +1616,7 @@ impl BoxLifecycle {
         }
     }
 
-    async fn finish_destroyed(&self, box_id: &str, reason: BoxDestroyedReason, text: &str) -> Result<Rc<StoredBox>> {
+    async fn finish_destroyed(&self, box_id: &str, reason: BoxDestroyedReason, text: &str, cleanup_owed: bool) -> Result<Rc<StoredBox>> {
         let _ = self.deps.store.set_windows_password(box_id, None).await;
         let (at, text) = (self.iso(), text.to_owned());
         let destroyed = self.deps.store.update(box_id, move |record| {
@@ -1594,6 +1624,9 @@ impl BoxLifecycle {
             record.destroyed_at = Some(Some(at));
             record.destroyed_reason = Some(Some(reason.as_str().into()));
             record.state_reason = Some(Some(text));
+            if cleanup_owed {
+                record.extra.insert(CLEANUP_OWED.into(), true.into());
+            }
             json::delete(&mut record.extra, PENDING_DESTROY_REASON);
             json::delete(&mut record.extra, PENDING_DESTROY_MESSAGE);
             Ok(())

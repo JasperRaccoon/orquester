@@ -777,6 +777,43 @@ test("an instance deleted at the provider: the box is destroyed, and the adapter
   assert.deepEqual(adapter.destroyed, [id]);
 });
 
+test("a clean-up that fails after an instance vanished is tried again, also by the next start", async (t) => {
+  const base = await tempDir(t);
+  const adapter = new FakeAdapter();
+  let waits = 0;
+  const wait = async () => {
+    waits += 1;
+    if (waits === 1) adapter.failDestroy = null;
+  };
+  const { service, hub } = testBoxService({ baseDir: base, adapters: [adapter], overrides: { clock: { ...testClock(), wait } } });
+  t.after(() => service.stop());
+  await service.start();
+  await connectProvider(service, adapter);
+  hub.autoConnect = (boxId) => localBoxConnection({ boxId });
+  const vanish = async () => {
+    await service.createTemporaryBox({ threadId: "t", kind: "linux", lifetimeMinutes: 30, purposeNote: "x" });
+    const id = [...adapter.instances.keys()][0]!;
+    adapter.instances.clear();
+    adapter.failDestroy = new Error("503 from the API");
+    await service.reconcileNow();
+    await service.settled();
+    return id;
+  };
+  const first = await vanish();
+  assert.deepEqual(adapter.destroyed, [first]);
+
+  // The provider keeps failing until the daemon stops.
+  const second = await vanish();
+  assert.deepEqual(adapter.destroyed, [first]);
+  await service.stop();
+  adapter.failDestroy = null;
+  const restarted = testBoxService({ baseDir: base, adapters: [adapter] }).service;
+  t.after(() => restarted.stop());
+  await restarted.start();
+  await restarted.settled();
+  assert.deepEqual(adapter.destroyed, [first, second]);
+});
+
 test("with the plugin off, live boxes stay managed: the reconciler still enforces their time limit", async (t) => {
   const base = await tempDir(t);
   const adapter = new FakeAdapter();

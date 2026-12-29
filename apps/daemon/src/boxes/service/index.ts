@@ -407,6 +407,7 @@ export function createBoxService(deps: BoxServiceDeps): BoxService {
       started = true;
       enabled = await deps.pluginEnabled().catch(() => false);
       followActivity();
+      lifecycle.resumeCleanups();
       publishBoxes();
       publishProviders();
     },
