@@ -824,10 +824,6 @@ impl BoxTerminalManager {
         }
         session.buffer.borrow_mut().value()
     }
-    /// The hot ring; "" for an unknown id.
-    pub fn buffer(&self, id: &str) -> String {
-        self.session(id).map(|session| session.buffer.borrow_mut().value()).unwrap_or_default()
-    }
     pub fn activity(&self, id: &str) -> Option<SessionActivity> {
         self.session(id).map(|session| session.tracker.snapshot())
     }

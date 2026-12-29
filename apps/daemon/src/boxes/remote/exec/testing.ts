@@ -159,7 +159,7 @@ class FakeHandle extends EventEmitter implements BoxProcess {
   signalCode: NodeJS.Signals | null = null;
   killed = false;
   ended = false;
-  /** False: the box never answers its open, so it has no pid and emits no `spawn`. */
+  /** False: the box has not answered its open, so it has no pid and emitted no `spawn`. */
   confirmed = true;
 
   constructor(
@@ -217,6 +217,8 @@ export interface FakeAgentConnection extends LocalBoxConnection {
   restoreLink(): void;
   /** The box does not confirm the next `count` opens of a detached process (exec or attach); it runs all the same. */
   withholdOpens(count: number): void;
+  /** The box confirms, late, the opens it withheld. */
+  confirmOpens(): void;
   /**
    * An orq-agent restart. `"forget"` (default): every process is gone without a trace. `"lose"`:
    * as an orq-agent that records them (`procstate.go`) — each running one is listed ended and
@@ -248,6 +250,7 @@ export function fakeAgentConnection(
   const waiters = new EventEmitter();
   let nextPid = 4000;
   let withheld = 0;
+  const unconfirmed = new Set<FakeHandle>();
 
   const notConnected = (): Error => Object.assign(new Error("Box is not connected"), { code: "BOX_NOT_CONNECTED" });
 
@@ -269,6 +272,7 @@ export function fakeAgentConnection(
     if (withheld > 0) {
       withheld -= 1;
       handle.confirmed = false;
+      unconfirmed.add(handle);
     }
     return handle;
   };
@@ -415,6 +419,13 @@ export function fakeAgentConnection(
     },
     withholdOpens(count: number): void {
       withheld = count;
+    },
+    confirmOpens(): void {
+      for (const handle of unconfirmed) {
+        handle.confirmed = true;
+        handle.emit("spawn");
+      }
+      unconfirmed.clear();
     },
     restartAgent(mode = "forget"): void {
       if (mode === "forget") {

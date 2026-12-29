@@ -279,7 +279,7 @@ struct FakeHandle {
     signal_code: RefCell<Option<String>>,
     killed: Cell<bool>,
     ended: Cell<bool>,
-    /// False: the box never answers its open, so it has no pid and emits no `spawn`.
+    /// False: the box has not answered its open, so it has no pid and emitted no `spawn`.
     confirmed: Cell<bool>,
     events: BoxProcessEvents,
 }
@@ -465,6 +465,7 @@ struct FakeAgentState {
     exec_waiters: Emitter<BoxExecOptions>,
     /// How many opens the box still leaves unconfirmed.
     withheld: Cell<u32>,
+    unconfirmed: RefCell<Vec<Rc<FakeHandle>>>,
 }
 
 impl FakeAgentState {
@@ -475,10 +476,11 @@ impl FakeAgentState {
         self.procs.borrow().values().map(|entry| entry.proc.clone()).collect()
     }
     /// A handle was opened: leaves it unconfirmed while any is owed.
-    fn opened(&self, handle: &FakeHandle) {
+    fn opened(&self, handle: &Rc<FakeHandle>) {
         if let Some(left) = self.withheld.get().checked_sub(1) {
             self.withheld.set(left);
             handle.confirmed.set(false);
+            self.unconfirmed.borrow_mut().push(handle.clone());
         }
     }
     fn detached_procs(&self) -> Vec<BoxDetachedProcInfo> {
@@ -684,6 +686,13 @@ impl FakeAgentConnection {
     /// The box does not confirm the next `count` opens of a detached process (exec or attach); it runs all the same.
     pub fn withhold_opens(&self, count: u32) {
         self.state.withheld.set(count);
+    }
+    /// The box confirms, late, the opens it withheld.
+    pub fn confirm_opens(&self) {
+        for handle in self.state.unconfirmed.take() {
+            handle.confirmed.set(true);
+            handle.events.emit_spawn();
+        }
     }
     /// An orq-agent restart.
     pub fn restart_agent(&self, mode: FakeAgentRestart) {

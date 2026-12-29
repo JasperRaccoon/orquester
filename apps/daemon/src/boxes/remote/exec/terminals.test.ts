@@ -160,7 +160,7 @@ test("a box project's terminal runs a detached login shell in the box; input, ou
     r.sessions.input(summary.id, "ls\n");
     assert.match(await output, /echo:ls\n/);
     assert.ok(sniffed.join("").includes("echo:ls"), "the project's URL watcher hears its box terminals");
-    assert.match(r.box.buffer(summary.id), /echo:npm run dev\n.*echo:ls\n/s);
+    assert.match(await r.sessions.scrollback(summary.id), /echo:npm run dev\n.*echo:ls\n/s);
 
     r.sessions.resize(summary.id, 120, 40);
     assert.deepEqual(control.resizes, [{ cols: 120, rows: 40 }]);
@@ -181,7 +181,7 @@ test("a shell that is over at once opens its tab, keeps its output and ends it",
     const summary = await r.sessions.create({ kind: "shell", refId: "bash", projectPath: PROJECT });
     const ended = await exited;
     assert.deepEqual([ended.id, ended.status, ended.exitCode], [summary.id, "exited", 3]);
-    assert.equal(r.box.buffer(summary.id), "bye\n");
+    assert.equal(await r.sessions.scrollback(summary.id), "bye\n");
   } finally {
     r.box.dispose();
   }
@@ -280,7 +280,7 @@ test("a dropped link detaches the shell; reconnecting reattaches from the last o
     const live = nextOutput(r.sessions, summary.id, /echo:pwd\n/);
     r.sessions.input(summary.id, "pwd\n");
     await live;
-    assert.equal(r.box.buffer(summary.id), "one\nwhile-away\necho:pwd\n");
+    assert.equal(await r.sessions.scrollback(summary.id), "one\nwhile-away\necho:pwd\n");
   } finally {
     r.box.dispose();
   }
@@ -355,6 +355,27 @@ test("a shell whose start the box could not confirm fails the create, and is end
     const released = r.connection.nextCall("proc.release");
     r.connection.restoreLink();
     assert.deepEqual(await released, { procId });
+    assert.deepEqual(control.signals, ["SIGHUP"]);
+  } finally {
+    r.box.dispose();
+  }
+});
+
+test("a tab closed while its shell is being reattached ends the shell once the box confirms the attach", async () => {
+  const r = rig();
+  try {
+    const summary = await r.sessions.create({ kind: "shell", refId: "bash", projectPath: PROJECT });
+    const control = r.connection.proc(summary.id)!;
+    r.connection.dropLink();
+    r.connection.withholdOpens(1);
+    const listed = r.connection.nextCall("proc.list");
+    r.connection.restoreLink();
+    await listed;
+    // The close cannot end the shell itself: the box does not answer it.
+    r.connection.request = () => Promise.reject(new Error("no answer"));
+    assert.equal(r.sessions.close(summary.id), true);
+    assert.deepEqual(control.signals, []);
+    r.connection.confirmOpens();
     assert.deepEqual(control.signals, ["SIGHUP"]);
   } finally {
     r.box.dispose();

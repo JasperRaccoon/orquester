@@ -643,10 +643,6 @@ export class BoxTerminalManager {
     return session.buffer.value();
   }
 
-  buffer(id: string): string {
-    return this.sessions.get(id)?.buffer.value() ?? "";
-  }
-
   activity(id: string): SessionActivity | undefined {
     return this.sessions.get(id)?.tracker.snapshot();
   }

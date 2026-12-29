@@ -271,9 +271,9 @@ async fn a_box_projects_terminal_runs_a_detached_login_shell_in_the_box() {
     let output = next_output(&*r.sessions, id, "echo:ls\n");
     r.sessions.input(id, "ls\n");
     output.await;
-    assert_eq!(control.input.borrow()[0], "npm run dev\n", "initialCommand is typed into the shell");
+    assert_eq!(*control.input.borrow(), ["npm run dev\n", "ls\n"], "initialCommand is typed into the shell, once");
     assert!(sniffed.borrow().contains("echo:ls"), "the project's URL watcher hears its box terminals");
-    let buffer = r.box_.buffer(id);
+    let buffer = r.sessions.scrollback(id).await;
     assert!(buffer.find("echo:npm run dev\n").is_some_and(|at| buffer[at..].contains("echo:ls\n")), "{buffer}");
 
     r.sessions.resize(id, 120, 40);
@@ -292,7 +292,7 @@ async fn a_shell_whose_exit_arrives_with_its_spawn_ends_the_tab() {
     let summary = r.sessions.create(shell(Some(PROJECT))).await.unwrap();
     let ended = exited.await;
     assert_eq!((ended.id.as_str(), ended.status, ended.exit_code), (summary.id.as_str(), SessionStatus::Exited, Some(3)));
-    assert_eq!(r.box_.buffer(&summary.id), "bye\n");
+    assert_eq!(r.sessions.scrollback(&summary.id).await, "bye\n");
 }
 
 /// "with tmux in the box the shell is a private tmux session; close kills it"
@@ -383,7 +383,7 @@ async fn a_dropped_link_detaches_the_shell_and_reconnecting_reattaches_from_the_
     let live = next_output(&*r.sessions, &id, "echo:pwd\n");
     r.sessions.input(&id, "pwd\n");
     live.await;
-    assert_eq!(r.box_.buffer(&id), "one\nwhile-away\necho:pwd\n");
+    assert_eq!(r.sessions.scrollback(&id).await, "one\nwhile-away\necho:pwd\n");
 }
 
 /// "a resize made while the box is away reaches the PTY once the shell is reattached"
@@ -453,6 +453,25 @@ async fn a_shell_whose_start_the_box_could_not_confirm_fails_the_create_and_is_e
     let released = r.connection.next_call("proc.release");
     r.connection.restore_link();
     assert_eq!(released.await, json!({ "procId": proc_id }));
+    assert_eq!(*control.signals.borrow(), ["SIGHUP"]);
+}
+
+/// "a tab closed while its shell is being reattached ends the shell once the box confirms the attach"
+#[rt::test]
+async fn a_tab_closed_while_its_shell_is_being_reattached_ends_the_shell_once_the_box_confirms_the_attach() {
+    let r = rig(RigOptions::default());
+    let id = r.sessions.create(shell(Some(PROJECT))).await.unwrap().id;
+    let control = r.connection.proc(&id).unwrap();
+    r.connection.drop_link();
+    r.connection.withhold_opens(1);
+    let listed = r.connection.next_call("proc.list");
+    r.connection.restore_link();
+    listed.await;
+    // The close cannot end the shell itself: the box does not answer it.
+    r.connection.request.replace(Rc::new(|_, _, _| Box::pin(async { Err(Error::new("no answer")) })));
+    assert!(r.sessions.close(&id));
+    assert!(control.signals.borrow().is_empty());
+    r.connection.confirm_opens();
     assert_eq!(*control.signals.borrow(), ["SIGHUP"]);
 }
 
