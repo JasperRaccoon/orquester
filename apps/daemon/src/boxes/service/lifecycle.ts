@@ -524,7 +524,7 @@ export class BoxLifecycle {
     });
   }
 
-  /** The provider no longer has the instance: the box is `destroyed` without a destroy call. */
+  /** The provider no longer has the instance: the box is `destroyed` at once, and what was made with the instance is cleaned up after that. */
   async markGone(boxId: string, reason: BoxDestroyedReason, message: string | null): Promise<void> {
     if (this.busy(boxId)) return;
     const record = this.deps.store.get(boxId);
@@ -533,6 +533,19 @@ export class BoxLifecycle {
     await this.deps.hub.revoke(boxId).catch((error) => this.deps.logger.warn(`Could not revoke box ${boxId}`, errorLine(error)));
     await this.finishDestroyed(boxId, reason, message ?? destroyedReasonText(reason, label));
     void this.deps.setupLog.append(boxId, `Destroyed: ${message ?? destroyedReasonText(reason, label)}`);
+    this.track(this.removeLeftovers(record));
+  }
+
+  /** An instance deleted outside Orquester leaves what `create` made beside it (an SSH key, a setup script); the adapter's destroy removes that too. */
+  private async removeLeftovers(record: StoredBox): Promise<void> {
+    const adapter = this.deps.providers.get(record.provider as BoxProviderId);
+    if (!adapter || !record.providerRef) return;
+    try {
+      const credentials = await this.deps.connectivity.credentials(adapter.id);
+      if (credentials) await adapter.destroy(credentials, record.providerRef, { signal: AbortSignal.timeout(DESTROY_CONFIRM_MS) });
+    } catch (error) {
+      this.deps.logger.warn(`Could not clean up at ${adapter.label} after box ${record.id}`, errorLine(error));
+    }
   }
 
   // ---- provisioning ----------------------------------------------------------------------------

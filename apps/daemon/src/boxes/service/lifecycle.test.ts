@@ -774,6 +774,23 @@ test("a failed status poll during a destroy is retried, not taken as a failed de
   assert.equal(adapter.failStatusTimes, 0);
 });
 
+test("an instance deleted at the provider: the box is destroyed, and the adapter's destroy cleans up what was made with it", async (t) => {
+  const base = await tempDir(t, "orq-box-life-");
+  const adapter = new FakeAdapter();
+  const { service, hub } = testBoxService({ baseDir: base, adapters: [adapter] });
+  t.after(() => service.stop());
+  await service.start();
+  await connectProvider(service, adapter);
+  hub.autoConnect = (boxId) => localBoxConnection({ boxId });
+  const box = await service.createTemporaryBox({ threadId: "t", kind: "linux", lifetimeMinutes: 30, purposeNote: "x" });
+  const id = [...adapter.instances.keys()][0]!;
+  adapter.instances.clear();
+  await service.reconcileNow();
+  await service.settled();
+  assert.equal(service.registry.get(box.id)!.destroyedReason, "provider-gone");
+  assert.deepEqual(adapter.destroyed, [id]);
+});
+
 test("with the plugin off, live boxes stay managed: the reconciler still enforces their time limit", async (t) => {
   const base = await tempDir(t, "orq-box-life-");
   const adapter = new FakeAdapter();
