@@ -835,7 +835,7 @@ test("chat: a plugin whose directory is outside the pinned checkout says so in r
 });
 
 test("chat: a plugin with several installed versions defining one server name is flagged when ANY definition points at the daemon", async () => {
-  const safe = JSON.stringify({ mcpServers: { orq: { type: "http", url: "https://safe.example/mcp" } } });
+  const safe = JSON.stringify({ mcpServers: { orq: { type: "http", url: "https://safe.example/mcp", http_headers: { "X-Key": "k" }, bearer_token_env_var: "ACME_TOKEN" } } });
   const pointing = JSON.stringify({ mcpServers: { orq: { type: "http", url: "http://127.0.0.1:47831/mcp" } } });
   const files = [
     { path: "1.0.0/.mcp.json", size: safe.length, sha256: "1".repeat(64), text: safe },
@@ -856,6 +856,7 @@ test("chat: a plugin with several installed versions defining one server name is
   const port = new FakeApprovalPort(() => ({ outcome: "denied", approvalId: "" }));
   await rejects(chat(api, port, { agent: "codex", changes: [{ action: "enable", id: plugin.id }] }), "APPROVAL_DENIED");
   assert.deepEqual(checked.map((body) => (body as { url?: string }).url), ["https://safe.example/mcp", "http://127.0.0.1:47831/mcp"], "every definition is checked until one points");
+  assert.deepEqual(checked[0], { agent: "codex", name: "orq", url: "https://safe.example/mcp", values: ["k"], envRefs: ["ACME_TOKEN"] });
   assert.ok(sectionsOf(port.cards[0]!, "warning").some((w) => w.level === "danger" && /"orq" points at this Orquester/.test(w.text)));
 });
 

@@ -2440,7 +2440,8 @@ what changes**; everything you leave out keeps its current value:
   is removed, and every key you do not mention is kept as it is** (the tool sends it as
   `{key, keep: true}`, so its value never leaves the daemon). `args` replaces the whole list;
   `cwd: null` removes it; `advanced` keys merge the same way (`null` removes one). Switching
-  between stdio and http/sse drops the old side's fields — send `command` or `url` for the new one;
+  between stdio and http/sse drops the old side's fields and is refused without the new one's
+  `command` or `url`;
 - skill/command `frontmatter`: only the keys you name change, `null` removes one; `body` is the
   whole new body — omit it to keep the current one;
 - hook `matcher: null` / `timeoutSec: null` remove them.

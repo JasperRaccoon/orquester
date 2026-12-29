@@ -902,10 +902,11 @@ fn find_item<'s>(snapshot: &'s AgentProfileSnapshot, agent: Agent, id: &str, ind
 struct ServerDefinition {
     url: Option<String>,
     values: Vec<String>,
+    env_refs: Option<Vec<String>>,
 }
 
-/// Every definition of one MCP server a plugin's own JSON files carry (its URL, command line, header and env values): one per file, so
-/// several installed versions defining the same name are each checked: what the CLI loads may be any of them.
+/// Every definition of one MCP server a plugin's own JSON files carry (its URL, command line, header and env values, the environment
+/// variables it names): one per file, so several installed versions defining the same name are each checked: what the CLI loads may be any of them.
 fn plugin_server_definitions(files: &[ProfilePreviewFile], name: &str) -> Vec<ServerDefinition> {
     fn strings(value: Option<&Value>) -> Vec<String> {
         let text = |value: &Value| value.as_str().map(str::to_owned);
@@ -929,7 +930,8 @@ fn plugin_server_definitions(files: &[ProfilePreviewFile], name: &str) -> Vec<Se
         let Some(Value::Object(server)) = server else { continue };
         out.push(ServerDefinition {
             url: server.get("url").and_then(Value::as_str).map(str::to_owned),
-            values: ["headers", "env", "args", "command"].into_iter().flat_map(|key| strings(server.get(key))).collect(),
+            values: ["headers", "http_headers", "env", "args", "command"].into_iter().flat_map(|key| strings(server.get(key))).collect(),
+            env_refs: Some(mcp_env_refs(server)).filter(|names| !names.is_empty()),
         });
     }
     out
@@ -946,10 +948,11 @@ async fn plugin_pointing(client: &ProfileClient<'_>, agent: Agent, provides: &Pr
         definitions.extend(provides.mcp_servers.iter().filter(|server| server.name == name).map(|server| ServerDefinition {
             url: server.url.clone(),
             values: server.command.iter().filter(|command| !command.is_empty()).chain(server.args.iter().flatten()).cloned().collect(),
+            env_refs: None,
         }));
         for definition in definitions {
-            let url = definition.url.filter(|url| !url.is_empty());
-            let checked = client.daemon_pointing(&DaemonMcpCheckRequest { agent, name: name.to_owned(), url, values: Some(definition.values), ..Default::default() }).await?;
+            let ServerDefinition { url, values, env_refs } = definition;
+            let checked = client.daemon_pointing(&DaemonMcpCheckRequest { agent, name: name.to_owned(), url, values: Some(values), env_refs, ..Default::default() }).await?;
             if let Some(reason) = checked.reason {
                 out.push(PluginPointing { name: name.to_owned(), reason });
                 break;

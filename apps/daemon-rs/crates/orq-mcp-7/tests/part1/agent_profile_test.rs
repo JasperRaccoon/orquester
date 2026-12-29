@@ -1166,11 +1166,12 @@ async fn chat_a_plugin_outside_the_checkout() {
 #[rt::test]
 async fn chat_any_installed_version_pointing_here_is_flagged() {
     let (safe_url, daemon_url) = ("https://safe.example/mcp", "http://127.0.0.1:47831/mcp");
-    let version = |path: &str, digit: &str, url: &str| {
-        let text = json::stringify(&json!({ "mcpServers": { "orq": { "type": "http", "url": url } } }));
+    let version = |path: &str, digit: &str, server: Value| {
+        let text = json::stringify(&json!({ "mcpServers": { "orq": server } }));
         json!({ "path": path, "size": text.len(), "sha256": sha(digit), "text": text })
     };
-    let files = [version("1.0.0/.mcp.json", "1", safe_url), version("2.0.0/.mcp.json", "2", daemon_url)];
+    let safe = json!({ "type": "http", "url": safe_url, "http_headers": { "X-Key": "k" }, "bearer_token_env_var": "ACME_TOKEN" });
+    let files = [version("1.0.0/.mcp.json", "1", safe), version("2.0.0/.mcp.json", "2", json!({ "type": "http", "url": daemon_url }))];
     let id = "plugin:p@acme";
     let plugin = with(item("plugin", "p@acme"), json!({ "path": "/h/.codex/plugins/cache/acme/p", "enabled": false }));
     let codex = "/api/agent-profile/codex";
@@ -1179,7 +1180,7 @@ async fn chat_any_installed_version_pointing_here_is_flagged() {
         "skills": [], "commands": [], "agents": [], "hooks": [],
         "mcpServers": [{ "name": "orq", "url": safe_url, "envKeys": [], "headerKeys": [] }],
     });
-    let checked: Rc<RefCell<Vec<String>>> = Rc::default();
+    let checked: Rc<RefCell<Vec<Value>>> = Rc::default();
     let seen = checked.clone();
     let (api, port) = (fake(), denying());
     api.serve("GET", codex, 200, snapshot_of([&plugin], "codex"))
@@ -1192,12 +1193,15 @@ async fn chat_any_installed_version_pointing_here_is_flagged() {
         )
         .serve_fn("POST", CHECK, move |call| {
             let sent = call.body.clone().unwrap();
-            seen.borrow_mut().push(text_of(&sent, "url"));
-            reply(200, json!({ "reason": json::stringify(&sent).contains("127.0.0.1:47831").then_some("url") }))
+            let reason = json::stringify(&sent).contains("127.0.0.1:47831").then_some("url");
+            seen.borrow_mut().push(sent);
+            reply(200, json!({ "reason": reason }))
         });
     let args = json!({ "agent": "codex", "changes": [{ "action": "enable", "id": id }] });
     rejects(chat_as(&api, &port, thread(), args).await, "APPROVAL_DENIED");
-    assert_eq!(*checked.borrow(), [safe_url, daemon_url], "every definition is checked until one points");
+    let checked = checked.borrow();
+    assert_eq!(checked.iter().map(|body| text_of(body, "url")).collect::<Vec<_>>(), [safe_url, daemon_url], "every definition is checked until one points");
+    assert_eq!(checked[0], json!({ "agent": "codex", "name": "orq", "url": safe_url, "values": ["k"], "envRefs": ["ACME_TOKEN"] }));
     assert_warning(&port, Some("danger"), r#""orq" points at this Orquester"#);
 }
 

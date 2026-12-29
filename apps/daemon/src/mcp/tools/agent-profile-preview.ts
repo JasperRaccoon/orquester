@@ -523,11 +523,11 @@ function findItem(snapshot: AgentProfileSnapshot, agent: Agent, id: string, inde
 
 /**
  * Every definition of one MCP server a plugin's own JSON files carry (its URL, command line,
- * header and env values) — one per file, so several installed versions defining the same name
- * are each checked: what the CLI loads may be any of them.
+ * header and env values, the environment variables it names) — one per file, so several installed
+ * versions defining the same name are each checked: what the CLI loads may be any of them.
  */
-function pluginServerDefinitions(files: readonly ProfilePreviewFile[], name: string): { url?: string; values: string[] }[] {
-  const out: { url?: string; values: string[] }[] = [];
+function pluginServerDefinitions(files: readonly ProfilePreviewFile[], name: string): Pick<DaemonMcpCheckRequest, "url" | "values" | "envRefs">[] {
+  const out: Pick<DaemonMcpCheckRequest, "url" | "values" | "envRefs">[] = [];
   const strings = (value: unknown): string[] =>
     typeof value === "string" ? [value] : Array.isArray(value) ? value.filter((v): v is string => typeof v === "string") : value !== null && typeof value === "object" ? Object.values(value).filter((v): v is string => typeof v === "string") : [];
   for (const file of files) {
@@ -544,9 +544,11 @@ function pluginServerDefinitions(files: readonly ProfilePreviewFile[], name: str
     const def = servers[name];
     if (def === null || typeof def !== "object" || Array.isArray(def)) continue;
     const server = def as Record<string, unknown>;
+    const envRefs = mcpEnvRefs(server);
     out.push({
       ...(typeof server.url === "string" ? { url: server.url } : {}),
-      values: [...strings(server.headers), ...strings(server.env), ...strings(server.args), ...strings(server.command)]
+      values: [...strings(server.headers), ...strings(server.http_headers), ...strings(server.env), ...strings(server.args), ...strings(server.command)],
+      ...(envRefs.length > 0 ? { envRefs } : {})
     });
   }
   return out;
@@ -573,7 +575,7 @@ async function pluginPointing(
       }))
     ];
     for (const definition of definitions) {
-      const { reason } = await client.daemonPointing({ agent, name, ...(definition.url ? { url: definition.url } : {}), values: definition.values });
+      const { reason } = await client.daemonPointing({ ...definition, agent, name });
       if (reason) {
         out.push({ name, reason });
         break;
