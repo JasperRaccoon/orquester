@@ -1,11 +1,10 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import test from "node:test";
 
-import type { MachinesResponse } from "@orquester/api";
 import { machinesStorePath, type StoredBox } from "@orquester/config";
 
 import { boxRecord } from "../boxes/remote/exec/testing.ts";
@@ -65,7 +64,6 @@ interface Harness {
   dir: string;
   boxes: Boxes;
   status: { BackendState: string; Self: unknown; Peer: Record<string, Record<string, unknown>> };
-  published: MachinesResponse[];
   open(): Promise<{ registry: MachineRegistry; store: MachinePolicyStore }>;
 }
 
@@ -73,7 +71,6 @@ async function harness(t: test.TestContext): Promise<Harness> {
   const dir = await mkdtemp(join(tmpdir(), "orq-machines-"));
   const status = structuredClone(JSON.parse(readFileSync(new URL("./fixtures/localapi-status.json", import.meta.url), "utf8")));
   const boxes = new Boxes();
-  const published: MachinesResponse[] = [];
   const opened: MachineRegistry[] = [];
   t.after(async () => {
     for (const registry of opened) await registry.stop();
@@ -83,14 +80,13 @@ async function harness(t: test.TestContext): Promise<Harness> {
     dir,
     boxes,
     status,
-    published,
     async open() {
-      const store = new MachinePolicyStore({ path: machinesStorePath(dir), logger: { error: () => undefined } });
+      const store = new MachinePolicyStore({ path: machinesStorePath(dir), logger: { warn: () => undefined, error: () => undefined } });
       const registry = new MachineRegistry({
         store,
         boxes,
         readTailnet: createTailnetReader({ localApi: async () => JSON.stringify(status), cli: () => Promise.reject(new Error("unused")) }),
-        publish: (payload) => published.push(payload),
+        publish: () => undefined,
         pollMs: 3_600_000,
         logger: { warn: () => undefined }
       });
@@ -100,8 +96,6 @@ async function harness(t: test.TestContext): Promise<Harness> {
     }
   };
 }
-
-const machineNamed = (response: MachinesResponse, name: string) => response.machines.find((machine) => machine.name === name);
 
 test("machines paired before policies migrate to Ask first with their device switch carried over; a new tailnet peer is Hidden with everything off", async (t) => {
   const h = await harness(t);
@@ -185,6 +179,17 @@ test("states: ready while orq-agent is connected, offline with the peer online, 
   assert.equal(asleep?.problems[0]?.code, "machine-asleep");
   assert.match(asleep?.problems[0]?.fix ?? "", /Turn it on/);
   assert.equal(asleep?.boxId, "byo-jasper", "a machine linked once stays linked while orq-agent is away");
+});
+
+test("a policy change keeps the capability keys a newer version stored", async (t) => {
+  const h = await harness(t);
+  const capabilities = { devices: false, commands: true, chats: false, screens: true };
+  await mkdir(dirname(machinesStorePath(h.dir)), { recursive: true });
+  await writeFile(machinesStorePath(h.dir), JSON.stringify({ version: 1, machines: { [MAC]: { visibility: "free", capabilities } } }));
+  const { registry } = await h.open();
+  await registry.updatePolicy(MAC, { visibility: "ask" });
+  const file = JSON.parse(await readFile(machinesStorePath(h.dir), "utf8"));
+  assert.deepEqual([file.machines[MAC].visibility, file.machines[MAC].capabilities], ["ask", capabilities]);
 });
 
 test("policy effects: the device switch reaches the box, Hidden refuses the box but never a rental and takes it back from its chat, Free use with SSH gets the machine alias", async (t) => {

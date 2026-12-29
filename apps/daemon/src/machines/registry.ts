@@ -282,7 +282,6 @@ export class MachineRegistry implements MachineAccessPort {
     return {
       machineId: machine.id,
       name: this.nameOf(machine),
-      hostname: machine.peer?.hostName ?? null,
       dnsName: machine.peer?.dnsName ?? null,
       tailnetIps: machine.peer?.tailnetIps ?? [],
       os: this.osOf(machine),
@@ -299,12 +298,6 @@ export class MachineRegistry implements MachineAccessPort {
   /** Whether any machine is visible to agents (the `list_machines` tool and its instruction line). */
   anyAgentVisible(): boolean {
     return this.list({ kind: "agent", threadId: null }).machines.length > 0;
-  }
-
-  /** The current policy of a machine (stored, else the migration rule or the new-peer default). */
-  policyOf(machineId: string): MachinePolicy | undefined {
-    const machine = this.merged.find((entry) => entry.id === machineId);
-    return machine ? this.policy(machine) : undefined;
   }
 
   // ---- MachineAccessPort ----------------------------------------------------------------------
@@ -350,7 +343,7 @@ export class MachineRegistry implements MachineAccessPort {
       const record: StoredMachine = { ...(records[machineId] ?? {}) };
       if (change.visibility !== undefined || change.capabilities !== undefined) {
         record.visibility = change.visibility ?? current.visibility;
-        record.capabilities = { ...current.capabilities, ...(change.capabilities ?? {}) };
+        record.capabilities = { ...record.capabilities, ...current.capabilities, ...change.capabilities };
       }
       if (change.ssh !== undefined) {
         const ssh: Record<string, unknown> = { ...(record.ssh ?? {}) };
@@ -540,7 +533,7 @@ export class MachineRegistry implements MachineAccessPort {
         const record = records[id]!;
         if (record.visibility === undefined) {
           const policy = resolveMachinePolicy(undefined, box);
-          records[id] = { ...record, visibility: policy.visibility, capabilities: { ...policy.capabilities } };
+          records[id] = { ...record, visibility: policy.visibility, capabilities: { ...record.capabilities, ...policy.capabilities } };
           changed = true;
         }
         continue;
@@ -552,7 +545,7 @@ export class MachineRegistry implements MachineAccessPort {
         continue;
       }
       const policy = resolveMachinePolicy(undefined, box);
-      records[id] = { ...(records[id] ?? {}), visibility: policy.visibility, capabilities: { ...policy.capabilities }, byoBoxId: box.id };
+      records[id] = { ...records[id], visibility: policy.visibility, capabilities: { ...records[id]?.capabilities, ...policy.capabilities }, byoBoxId: box.id };
       linkOf.set(box.id, id);
       changed = true;
     }
@@ -756,10 +749,9 @@ export class MachineRegistry implements MachineAccessPort {
   private syncSsh(): void {
     const port = this.sshAccess;
     if (!port || this.sshSyncing) return;
-    const aliases = this.machineAliases();
     const entries: MachineSshAccessEntry[] = this.merged
-      .filter((machine) => machine.box && aliases.has(machine.id))
-      .map((machine) => ({ machineId: machine.id, boxId: machine.box!.id, alias: aliases.get(machine.id)! }));
+      .filter((machine) => machine.box && this.aliases.has(machine.id))
+      .map((machine) => ({ machineId: machine.id, boxId: machine.box!.id, alias: this.aliases.get(machine.id)! }));
     const text = JSON.stringify(entries);
     if (text === this.lastSshEntries) return;
     this.sshSyncing = true;

@@ -307,7 +307,6 @@ impl MachineRegistry {
         Some(MachineTarget {
             machine_id: machine.id.clone(),
             name: name_of(machine),
-            hostname: peer.map(|peer| peer.host_name.clone()),
             dns_name: peer.and_then(|peer| peer.dns_name.clone()),
             tailnet_ips: peer.map(|peer| peer.tailnet_ips.clone()).unwrap_or_default(),
             os: self.os_of(machine),
@@ -318,10 +317,6 @@ impl MachineRegistry {
     /// Whether any machine is visible to agents (the `list_machines` tool and its instruction line).
     pub fn any_agent_visible(&self) -> bool {
         !self.list(&MachineViewer::Agent { thread_id: None }).machines.is_empty()
-    }
-    /// The current policy of a machine (stored, else the migration rule or the new-peer default).
-    pub fn policy_of(&self, machine_id: &str) -> Option<MachinePolicy> {
-        find(&self.merged(), machine_id).map(policy)
     }
 
     // Writes (the routes check who asks)
@@ -344,7 +339,7 @@ impl MachineRegistry {
                         capabilities.set(*capability, on);
                     }
                 }
-                record.capabilities = Some(stored_capabilities(capabilities));
+                record.capabilities = Some(stored_capabilities(record.capabilities.take(), capabilities));
             }
             if let Some(change) = change.ssh {
                 let mut ssh = record.ssh.take().unwrap_or_default();
@@ -529,7 +524,7 @@ impl MachineRegistry {
             let migrated = resolve_machine_policy(None, Some(ByoMachineBox { device_host: r#box.device_host }));
             let migrate = |record: &mut StoredMachine| {
                 record.visibility = Some(migrated.visibility.as_str().to_owned());
-                record.capabilities = Some(stored_capabilities(migrated.capabilities));
+                record.capabilities = Some(stored_capabilities(record.capabilities.take(), migrated.capabilities));
             };
             if let Some(id) = link_of.get(&r#box.id) {
                 if let Some(record) = records.get_mut(id).filter(|record| record.visibility.is_none()) {
@@ -800,10 +795,9 @@ impl MachineRegistry {
             return;
         }
         let merged = self.merged();
-        let aliases = machine_aliases(&merged);
         let entry = |machine: &Merged| {
             let (machine_id, box_id) = (machine.id.clone(), machine.r#box.as_ref()?.id.clone());
-            Some(MachineSshAccessEntry { alias: aliases.get(&machine_id)?.clone(), machine_id, box_id })
+            Some(MachineSshAccessEntry { alias: self.aliases.borrow().get(&machine_id)?.clone(), machine_id, box_id })
         };
         let entries: Vec<MachineSshAccessEntry> = merged.iter().filter_map(entry).collect();
         let text = json::stringify(&entries.iter().map(|entry| [&entry.machine_id, &entry.box_id, &entry.alias]).collect::<Vec<_>>());
@@ -939,9 +933,10 @@ fn moved(from_box: Option<StoredMachine>, at_peer: Option<StoredMachine>, box_id
     record.insert("byoBoxId".into(), box_id.into());
     serde_json::from_value(record.into()).expect("two records' keys make a record")
 }
-fn stored_capabilities(capabilities: MachineCapabilities) -> StoredMachineCapabilities {
+/// `capabilities` as stored; a newer version's keys in `stored` stay.
+fn stored_capabilities(stored: Option<StoredMachineCapabilities>, capabilities: MachineCapabilities) -> StoredMachineCapabilities {
     let MachineCapabilities { devices, commands, chats } = capabilities;
-    StoredMachineCapabilities { devices: Some(devices), commands: Some(commands), chats: Some(chats), ..Default::default() }
+    StoredMachineCapabilities { devices: Some(devices), commands: Some(commands), chats: Some(chats), ..stored.unwrap_or_default() }
 }
 /// The owner's saved SSH settings, under the request's names.
 fn ssh_overrides(stored: Option<&StoredMachine>) -> MachineSshOverrides {

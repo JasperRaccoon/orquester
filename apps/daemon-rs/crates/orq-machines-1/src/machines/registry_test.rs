@@ -271,6 +271,20 @@ impl MachineSshAccessPort for Synced {
     }
 }
 
+/// a policy change keeps the capability keys a newer version stored
+#[rt::test]
+async fn a_policy_change_keeps_the_capability_keys_a_newer_version_stored() {
+    let h = Harness::new();
+    let capabilities = json!({ "devices": false, "commands": true, "chats": false, "screens": true });
+    let file = json!({ "version": 1, "machines": { MAC: { "visibility": "free", "capabilities": capabilities } } });
+    h.dir.write("daemon/machines.json", file.to_string());
+    let Opened { registry, .. } = h.open().await;
+    registry.update_policy(MAC, change(Some(MachineVisibility::Ask), None)).await.unwrap();
+    let written = &h.file().await["machines"][MAC];
+    assert_eq!((&written["visibility"], &written["capabilities"]), (&json!("ask"), &capabilities));
+    registry.stop().await;
+}
+
 /// policy effects: the device switch reaches the box, Hidden refuses the box but never a rental and takes it back from its chat, Free use with SSH
 /// gets the machine alias
 #[rt::test]
