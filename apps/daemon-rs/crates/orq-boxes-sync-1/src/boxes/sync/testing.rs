@@ -291,7 +291,12 @@ pub struct FakeBoxHub {
 
 /// The hub of these connections, each under its own `box_id`.
 pub fn fake_box_hub(connections: impl IntoIterator<Item = Rc<dyn BoxConnection>>) -> Rc<FakeBoxHub> {
-    let connections = connections.into_iter().map(|connection| (connection.box_id().to_owned(), connection)).collect();
+    fake_box_hub_of(connections.into_iter().map(|connection| (connection.box_id().to_owned(), connection)))
+}
+
+/// The hub of these connections, each under the box id given with it.
+pub fn fake_box_hub_of(connections: impl IntoIterator<Item = (String, Rc<dyn BoxConnection>)>) -> Rc<FakeBoxHub> {
+    let connections = connections.into_iter().collect();
     Rc::new(FakeBoxHub { connections, changes: Emitter::new() })
 }
 

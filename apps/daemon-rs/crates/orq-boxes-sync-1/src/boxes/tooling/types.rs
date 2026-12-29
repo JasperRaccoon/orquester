@@ -5,9 +5,9 @@
 //! is `plugins/ts_rust/box_tooling.rs`.
 use async_trait::async_trait;
 use orq_boxes_1::boxes::contracts::{SessionToolingContribution, ToolTarget};
+use orq_boxes_remote_1::boxes::remote::fs::paths::BoxPathApi;
 use rt::abort::AbortSignal;
 use rt::events::Subscription;
-use rt::path::{posix, win32};
 use rt::{ErrorClass, Result};
 use std::borrow::Cow;
 use std::rc::Rc;
@@ -44,43 +44,12 @@ pub struct ToolingFile {
     pub content: String,
 }
 
-/// TS `typeof posix`: a box's path rules.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ToolingPathRules {
-    Posix,
-    /// Windows boxes.
-    Win32,
-}
-impl ToolingPathRules {
-    /// `path.join(...parts)`.
-    pub fn join(self, parts: &[&str]) -> String {
-        match self {
-            Self::Posix => posix::join(parts),
-            Self::Win32 => win32::join(parts),
-        }
-    }
-    /// `path.dirname(path)`.
-    pub fn dirname(self, path: &str) -> String {
-        match self {
-            Self::Posix => posix::dirname(path),
-            Self::Win32 => win32::dirname(path),
-        }
-    }
-    /// `path.isAbsolute(path)`.
-    pub fn is_absolute(self, path: &str) -> bool {
-        match self {
-            Self::Posix => posix::is_absolute(path),
-            Self::Win32 => win32::is_absolute(path),
-        }
-    }
-}
-
 /// Box paths a plugin renders its files and contribution with (all in the box's path syntax).
 #[derive(Clone)]
 pub struct ToolingTargetContext {
     pub target: ToolTarget,
     /// The box's path rules.
-    pub path: ToolingPathRules,
+    pub path: BoxPathApi,
     /// `<dataDir>/tooling/<pluginId>`: the plugin's own files.
     pub plugin_dir: String,
     /// Behind [`ToolingTargetContext::version_dir`].

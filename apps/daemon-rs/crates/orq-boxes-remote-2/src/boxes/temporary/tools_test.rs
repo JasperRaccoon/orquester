@@ -5,16 +5,16 @@
 use crate::boxes::remote::fs::test_box::{BoxDiskConnection, BoxDiskOptions, FakeBoxRegistryOptions, box_disk_connection, fake_box_registry};
 use async_trait::async_trait;
 use orq_api_5::api_pkg::{
-    AgentPrincipal, BoxChannelKind, BoxDestroyedReason, BoxForwardSpec, BoxOs, BoxProviderId, BoxPurpose, BoxSetupStep, BoxSetupStepId,
+    AgentPrincipal, BoxDestroyedReason, BoxForwardSpec, BoxOs, BoxProviderId, BoxPurpose, BoxSetupStep, BoxSetupStepId,
     BoxSetupStepState, BoxState, BoxSummary, BoxSysInfo, CallerPrincipal, TemporaryBoxDestroyReason,
 };
 use orq_boxes_1::boxes::contracts::{
-    BoxChannelHandler, BoxConnection, BoxFileData, BoxForwardOutcome, BoxHostForward, BoxHub, BoxProcess, BoxRawRequestHandler, BoxRegistry,
-    BoxSetForwardsOptions, BoxWaitConnectedOptions, ProjectLocation,
+    BoxConnection, BoxFileData, BoxHostForward, BoxProcess, BoxRegistry, ProjectLocation,
 };
 use orq_boxes_client_1::boxes::testing::{
     BoxSysInfoOverrides, LocalBoxConnection, LocalBoxConnectionOptions, ScriptedProcess, local_box_connection, local_sys_info,
 };
+use orq_boxes_sync_1::boxes::sync::testing::{FakeBoxHub, fake_box_hub, fake_box_hub_of};
 use orq_boxes_temporary_1::boxes::temporary::contract::{
     BoxBackgroundResult, BoxExecRequest, BoxExecResult, BoxForegroundResult, BoxShell, BoxTransferKind, BoxTransferRequest, BoxTransferResult,
     CreateTemporaryBoxInput, TemporaryBoxSsh, TemporaryBoxSshAlias, TemporaryBoxes,
@@ -69,33 +69,8 @@ fn staging_in(dir: &str) -> Vec<String> {
 /// `ref: refs/heads/main`, as a git directory's HEAD reads.
 const HEAD: &str = "ref: refs/heads/main\n";
 
-/// A hub that only answers `get`.
-struct GetHub(HashMap<&'static str, Rc<dyn BoxConnection>>);
-#[async_trait(?Send)]
-impl BoxHub for GetHub {
-    fn get(&self, box_id: &str) -> Option<Rc<dyn BoxConnection>> {
-        self.0.get(box_id).cloned()
-    }
-    async fn wait_connected(&self, _: &str, _: BoxWaitConnectedOptions) -> Result<Rc<dyn BoxConnection>> {
-        Err(Error::new("not modelled"))
-    }
-    async fn issue_bootstrap_token(&self, _: &str, _: i64) -> Result<String> {
-        Err(Error::new("not modelled"))
-    }
-    async fn revoke(&self, _: &str) -> Result<()> {
-        Err(Error::new("not modelled"))
-    }
-    async fn set_forwards(&self, _: &str, _: Vec<BoxForwardSpec>, _: BoxSetForwardsOptions) -> Result<Vec<BoxForwardOutcome>> {
-        Err(Error::new("not modelled"))
-    }
-    fn handle_raw(&self, _: &str, _: BoxRawRequestHandler) {}
-    fn handle_channel(&self, _: BoxChannelKind, _: BoxChannelHandler) {}
-    fn on_connection_change(&self, _: Rc<dyn Fn(&str, bool)>) -> Subscription {
-        Subscription::new(|| ())
-    }
-}
-fn no_hub() -> Rc<GetHub> {
-    Rc::new(GetHub(HashMap::new()))
+fn no_hub() -> Rc<FakeBoxHub> {
+    fake_box_hub([])
 }
 
 /// Keeps the warnings.
@@ -213,8 +188,8 @@ fn project_summary(id: &str) -> BoxSummary {
 /// `world({registry})`.
 fn world_with(dirs: Dirs, registry: Option<Rc<dyn BoxRegistry>>) -> World {
     let world = unconnected_world(dirs);
-    let hub = GetHub(HashMap::from([("box-a", world.connection.clone() as Rc<dyn BoxConnection>), ("box-b", world.connection.clone())]));
-    world.tools.connect(TemporaryBoxesConnection { registry, ..TemporaryBoxesConnection::new(world.boxes.clone(), Rc::new(hub)) });
+    let hub = fake_box_hub_of(["box-a", "box-b"].map(|id| (id.to_owned(), world.connection.clone() as Rc<dyn BoxConnection>)));
+    world.tools.connect(TemporaryBoxesConnection { registry, ..TemporaryBoxesConnection::new(world.boxes.clone(), hub) });
     world
 }
 fn world() -> World {
@@ -647,8 +622,8 @@ async fn a_background_job_goes_with_its_box() {
 #[rt::test]
 async fn a_waiting_call_is_answered_when_the_tools_go_off() {
     let w = unconnected_world(Dirs::new());
-    let hub = GetHub(HashMap::from([("box-a", w.connection.clone() as Rc<dyn BoxConnection>)]));
-    let connected = w.tools.connect(TemporaryBoxesConnection::new(w.boxes.clone(), Rc::new(hub)));
+    let hub = fake_box_hub([w.connection.clone() as Rc<dyn BoxConnection>]);
+    let connected = w.tools.connect(TemporaryBoxesConnection::new(w.boxes.clone(), hub));
     let job_id = background(w.exec(sh("exec sleep 600", 600, true), by(w.agent())).await).job_id;
     let (tools, options) = (w.tools.clone(), by(w.agent()));
     let waiting = rt::spawn(async move { tools.job_output("box-a", &job_id, 600_000, options).await });
@@ -1572,7 +1547,7 @@ fn forwarding_project_world(browser_runs_in_box: bool) -> ForwardingWorld {
         browser_runs_in_box: Some(Rc::new(move |_| browser_runs_in_box)),
         ..TemporaryBoxesConnection::new(
             world.boxes.clone(),
-            Rc::new(GetHub(HashMap::from([("box-a", world.connection.clone() as Rc<dyn BoxConnection>)]))),
+            fake_box_hub([world.connection.clone() as Rc<dyn BoxConnection>]),
         )
     });
     ForwardingWorld { world, hub, project_box, registry }
@@ -1725,18 +1700,17 @@ async fn box_project_forward_lost_at_a_reconnect_is_made_anew() {
     let kept = w.forward(kept_port).await.unwrap();
     w.hub.drop_link();
     assert!(w.hub.ports().is_empty(), "its listeners went with its link");
-    // Another process takes the port while the project box is away: its welcome's listen fails unseen.
-    let squatter = create_server(ServerOptions::default(), |socket| socket.end_with("someone else"));
-    squatter.listen((rt::net::port(lost.project_box_port.unwrap()).unwrap(), "127.0.0.1")).await.unwrap();
+    // Another process has the port when the project box is back: its welcome's listen fails unseen. The hub refuses the port instead of a
+    // socket taking it, which another test's listener or forking child could hold.
+    w.hub.refusing.borrow_mut().insert(rt::net::port(lost.project_box_port.unwrap()).unwrap(), "EADDRINUSE".into());
     w.hub.welcome().await;
 
     let again = w.forward(lost_port).await.unwrap();
     assert_ne!(again.project_box_port, lost.project_box_port);
-    assert_eq!(fetch_port(again.project_box_port.unwrap()).await.unwrap(), "hello from the box", "not the other process");
+    assert_eq!(fetch_port(again.project_box_port.unwrap()).await.unwrap(), "hello from the box");
     let same = w.forward(kept_port).await.unwrap();
     assert_eq!(same.project_box_port, kept.project_box_port);
     assert_eq!(fetch_port(same.project_box_port.unwrap()).await.unwrap(), "the other page");
-    squatter.close().await.unwrap();
     w.finish().await;
 }
 

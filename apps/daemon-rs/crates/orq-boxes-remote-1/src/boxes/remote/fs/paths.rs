@@ -31,6 +31,13 @@ impl BoxPathApi {
             Self::Win32 => win32::join(parts),
         }
     }
+    /// `path.dirname(path)`.
+    pub fn dirname(self, path: &str) -> String {
+        match self {
+            Self::Posix => posix::dirname(path),
+            Self::Win32 => win32::dirname(path),
+        }
+    }
     /// `path.relative(from, to)`.
     pub fn relative(self, from: &str, to: &str) -> String {
         match self {

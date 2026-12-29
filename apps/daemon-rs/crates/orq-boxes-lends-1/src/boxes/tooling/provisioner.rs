@@ -34,9 +34,10 @@ use orq_api_5::api_pkg::{
 use orq_boxes_1::boxes::contracts::{
     BoxConnection, BoxHub, BoxRegistry, BoxToolingProvisioner, BoxWriteFileOptions, SessionToolingContribution, ToolTarget,
 };
+use orq_boxes_remote_1::boxes::remote::fs::paths::BoxPathApi;
 use orq_boxes_sync_1::boxes::tooling::install::{InstallArtifactOptions, install_artifact_in_box, prune_box_versions};
 use orq_boxes_sync_1::boxes::tooling::types::{
-    ToolArtifact, ToolingPathRules, ToolingPlan, ToolingPlugin, ToolingStep, ToolingStepError, ToolingTargetContext,
+    ToolArtifact, ToolingPlan, ToolingPlugin, ToolingStep, ToolingStepError, ToolingTargetContext,
 };
 use orq_config_3::config_pkg::{ToolingOs, box_tool_dir, box_tool_version_dir, box_tooling_plugin_dir, tooling_join_path};
 use rt::abort::{AbortController, AbortSignal};
@@ -111,9 +112,9 @@ pub struct ToolingTargetInput {
 pub fn tooling_target_context(input: ToolingTargetInput) -> Result<ToolingTargetContext> {
     let ToolingTargetSys { os, arch, libc, data_dir } = input.sys;
     let (rules, tooling_os) = match os {
-        BoxOs::Win32 => (ToolingPathRules::Win32, ToolingOs::Win32),
-        BoxOs::Darwin => (ToolingPathRules::Posix, ToolingOs::Darwin),
-        BoxOs::Linux => (ToolingPathRules::Posix, ToolingOs::Linux),
+        BoxOs::Win32 => (BoxPathApi::Win32, ToolingOs::Win32),
+        BoxOs::Darwin => (BoxPathApi::Posix, ToolingOs::Darwin),
+        BoxOs::Linux => (BoxPathApi::Posix, ToolingOs::Linux),
     };
     if !rules.is_absolute(&data_dir) {
         return Err(ToolingStepError::new(ToolingStep::Resolve, format!("the box reports no absolute data dir ({data_dir})")).into());
