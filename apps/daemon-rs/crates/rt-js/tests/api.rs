@@ -271,3 +271,11 @@ fn dates_and_urls() {
     assert_eq!(str16::slice("a😀b", 0, 2), "a\u{FFFD}");
     assert_eq!(str16::one_line("\u{FEFF} a\r\n\u{A0}b\u{85}c \t"), "a b\u{85}c");
 }
+
+/// excerpt keeps a text at the limit, cuts a longer one and never halves a character
+#[test]
+fn excerpts() {
+    assert_eq!(str16::excerpt("abcd", 4), "abcd");
+    assert_eq!(str16::excerpt("abcde", 4), "abcd…");
+    assert_eq!(str16::excerpt("abc😀d", 4), "abc…");
+}

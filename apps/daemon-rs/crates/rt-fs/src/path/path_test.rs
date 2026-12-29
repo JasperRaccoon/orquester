@@ -31,3 +31,15 @@ fn every_function_answers_as_node_does() {
     }
     assert!(wrong.is_empty(), "{} differ\n{}", wrong.len(), wrong[..wrong.len().min(25)].join("\n"));
 }
+
+/// isInside holds the root and what is below it, and nothing beside or above it
+#[test]
+fn is_inside_holds_the_root_and_what_is_below_it() {
+    for path in ["/w/app", "/w/app/", "/w/app/src/a.ts", "/w/app/..foo", "/w/app/a/../b"] {
+        assert!(is_inside("/w/app", path), "{path}");
+    }
+    for path in ["/w/app-2", "/w", "/", "/w/app/../other"] {
+        assert!(!is_inside("/w/app", path), "{path}");
+    }
+    assert!(is_inside("/", "/etc"));
+}
