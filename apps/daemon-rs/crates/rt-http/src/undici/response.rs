@@ -9,7 +9,6 @@ use bytes::Bytes;
 use rt_core::abort::AbortSignal;
 use rt_core::{Deferred, Error, Promise, Result, next_tick};
 use rt_fs::stream::{AnyStream, Readable, ReadableOptions, Stream};
-use serde::de::DeserializeOwned;
 use serde_json::Value;
 use std::cell::{Cell, RefCell};
 use std::ops::Deref;
@@ -29,8 +28,6 @@ pub struct RequestOptions {
     pub body_timeout: Option<i64>,
     /// `reset: true`: closes the connection after it.
     pub reset: Option<bool>,
-    /// Buffered bytes of the body; 65536 by default.
-    pub high_water_mark: Option<usize>,
 }
 
 /// `Dispatcher.ResponseData`.
@@ -97,15 +94,10 @@ impl AnyStream for BodyReadable {
         self.0.stream()
     }
 }
-impl From<BodyReadable> for Readable {
-    fn from(b: BodyReadable) -> Self {
-        b.0
-    }
-}
 impl BodyReadable {
-    fn new(resume: Resume, abort: Abort, high_water_mark: Option<usize>) -> Self {
+    fn new(resume: Resume, abort: Abort) -> Self {
         let options = ReadableOptions::new()
-            .high_water_mark(high_water_mark.unwrap_or(64 * 1024))
+            .high_water_mark(64 * 1024)
             .read(move |_, _| resume())
             .destroy(move |this, error, done| {
                 let error = error.or_else(|| (!this.readable_ended()).then(errors::request_aborted));
@@ -131,10 +123,6 @@ impl BodyReadable {
     /// `body.json()`.
     pub async fn json(&self) -> Result<Value> {
         rt_js::json::parse(&self.text().await?)
-    }
-    /// `body.json()` as a `T`.
-    pub async fn json_as<T: DeserializeOwned>(&self) -> Result<T> {
-        rt_js::json::parse_as(&self.text().await?)
     }
     /// `body.bytes()`, `body.arrayBuffer()`.
     pub async fn bytes(&self) -> Result<Vec<u8>> {
@@ -175,7 +163,6 @@ struct RequestHandler {
     reason: RefCell<Option<Error>>,
     signal: Option<AbortSignal>,
     listener: Cell<Option<u64>>,
-    high_water_mark: Option<usize>,
 }
 impl RequestHandler {
     fn stop_listening(&self) {
@@ -199,7 +186,7 @@ impl Handler for RequestHandler {
         let mut headers = HttpHeaders::new();
         parse_headers(raw, &mut headers);
         let abort = self.abort.borrow().clone().unwrap_or_else(|| Rc::new(|_| {}));
-        let body = BodyReadable::new(resume, abort, self.high_water_mark);
+        let body = BodyReadable::new(resume, abort);
         if let (Some(s), Some(id)) = (self.signal.clone(), self.listener.get()) {
             body.on_close(move || s.off(id));
         }
@@ -252,7 +239,6 @@ pub fn request(url: impl ToString, options: RequestOptions) -> Promise<Result<Re
         reason: RefCell::default(),
         signal: options.signal,
         listener: Cell::new(None),
-        high_water_mark: options.high_water_mark,
     });
     if let Some(signal) = &handler.signal {
         if let Some(reason) = signal.reason() {
@@ -288,7 +274,6 @@ pub fn request(url: impl ToString, options: RequestOptions) -> Promise<Result<Re
         headers_timeout: options.headers_timeout,
         body_timeout: options.body_timeout,
         reset: options.reset,
-        ..Default::default()
     };
     dispatcher.dispatch(options, handler);
     answer.promise()

@@ -198,7 +198,6 @@ async fn request(o: Value, base: String, agent: Dispatcher) -> Result<Value> {
         headers_timeout: o["headersTimeout"].as_i64(),
         body_timeout: o["bodyTimeout"].as_i64(),
         reset: o["reset"].as_bool(),
-        high_water_mark: None,
     };
     let r = undici::request(url_of(&o, &base), options).await?;
     let mut out = Map::new();
@@ -365,25 +364,16 @@ fn mock_all(p: &Value, agent: Agent) -> MockAgent {
     if !p["netConnect"].is_null() {
         agent.disable_net_connect();
     }
-    if let Some(host) = p["netConnect"].as_str() {
-        agent.enable_net_connect(Some(host.into()));
-    }
     let object = |v: &Value| v.as_object().map(|h| h.iter().map(|(k, v)| (k.clone(), header(v))).collect::<HttpHeaders>()).unwrap_or_default();
     for m in p["mocks"].as_array().unwrap() {
         let on = &m["on"];
-        let mut i = agent.get(m["origin"].as_str().unwrap()).unwrap().intercept(MockIntercept {
+        let i = agent.get(m["origin"].as_str().unwrap()).unwrap().intercept(MockIntercept {
             path: on["path"].as_str().unwrap().into(),
             method: on["method"].as_str().unwrap_or("GET").into(),
             body: on["body"].as_str().map(Into::into),
-            headers: object(&on["headers"]).iter().map(|(k, v)| (k.to_string(), v.to_string().into())).collect(),
+            headers: object(&on["headers"]).iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(),
         });
-        if m["defaults"].is_object() {
-            i = i.default_reply_headers(object(&m["defaults"]));
-        }
-        if m["length"] == true {
-            i = i.reply_content_length();
-        }
-        let mut scope = match m["error"].as_str() {
+        let scope = match m["error"].as_str() {
             Some(e) => i.reply_with_error(Error::new(e)),
             None => i.reply_full(MockReply {
                 status: m["status"].as_i64().unwrap() as u16,
@@ -393,13 +383,7 @@ fn mock_all(p: &Value, agent: Agent) -> MockAgent {
             }),
         };
         if let Some(n) = m["times"].as_u64() {
-            scope = scope.times(n as u32).unwrap();
-        }
-        if m["persist"] == true {
-            scope = scope.persist();
-        }
-        if let Some(ms) = m["delay"].as_i64() {
-            scope.delay(ms);
+            scope.times(n as u32).unwrap();
         }
     }
     agent

@@ -12,7 +12,7 @@ mod request;
 mod response;
 
 pub use connect::{ConnectCallback, ConnectTarget, Connector, ConnectorOptions, build_connector};
-pub use mock::{Matcher, MockAgent, MockIntercept, MockInterceptor, MockPool, MockReply, MockScope};
+pub use mock::{MockAgent, MockIntercept, MockInterceptor, MockPool, MockReply, MockScope};
 pub use request::{Abort, DispatchBody, DispatchOptions, Handler, Resume};
 pub use response::{BodyReadable, RequestOptions, ResponseData, request};
 
@@ -45,11 +45,6 @@ impl From<ConnectorOptions> for Connect {
         Self::Options(o)
     }
 }
-impl From<Connector> for Connect {
-    fn from(f: Connector) -> Self {
-        Self::With(f)
-    }
-}
 impl Connect {
     /// `connect: (options, callback) => …`.
     pub fn with(f: impl Fn(ConnectTarget, ConnectCallback) + 'static) -> Self {
@@ -67,10 +62,6 @@ pub struct OriginOptions {
     pub pipelining: Option<usize>,
     /// 4000 by default, for a server that does not say.
     pub keep_alive_timeout: Option<i64>,
-    /// The most a server may ask for: 600000 by default.
-    pub keep_alive_max_timeout: Option<i64>,
-    /// Taken off what the server says: 2000 by default.
-    pub keep_alive_timeout_threshold: Option<i64>,
     /// 300000 by default, 0 for ever.
     pub headers_timeout: Option<i64>,
     /// 300000 by default, 0 for ever.
@@ -81,7 +72,6 @@ pub struct OriginOptions {
     pub max_response_size: Option<u64>,
     /// Requests on one connection before it is closed.
     pub max_requests_per_client: Option<u64>,
-    pub local_address: Option<String>,
 }
 /// The options of [`Agent`].
 pub type AgentOptions = OriginOptions;
@@ -193,14 +183,6 @@ impl Agent {
     /// `new Agent(options)`.
     pub fn new(options: AgentOptions) -> Self {
         Self(Rc::new(AgentInner { options, ..Default::default() }))
-    }
-    /// `agent.closed`.
-    pub fn closed(&self) -> bool {
-        self.0.base.closed.get()
-    }
-    /// `agent.destroyed`.
-    pub fn destroyed(&self) -> bool {
-        self.0.base.destroyed.get()
     }
     /// `agent.dispatch(options, handler)`.
     pub fn dispatch(&self, options: DispatchOptions, handler: Rc<dyn Handler>) -> bool {
@@ -318,10 +300,4 @@ impl Dispatch for GlobalAgent {
 /// `getGlobalDispatcher()`: what `fetch` and `request` use without a `dispatcher`.
 pub fn get_global_dispatcher() -> Dispatcher {
     GLOBAL.with_borrow_mut(|g| g.get_or_insert_with(|| Rc::new(GlobalAgent(Agent::default()))).clone())
-}
-/// `setGlobalDispatcher(dispatcher)`.
-pub fn set_global_dispatcher(dispatcher: impl Into<Dispatcher>) {
-    let new = Some(dispatcher.into());
-    let old = GLOBAL.with_borrow_mut(|g| std::mem::replace(g, new));
-    drop(old);
 }

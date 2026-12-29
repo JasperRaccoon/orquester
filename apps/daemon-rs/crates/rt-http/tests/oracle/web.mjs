@@ -144,15 +144,10 @@ export async function run(p) {
   if (p.mocks) {
     agent = new undici.MockAgent({ agent });
     if (p.netConnect !== undefined) agent.disableNetConnect();
-    if (p.netConnect) agent.enableNetConnect(p.netConnect);
     for (const m of p.mocks) {
       const i = agent.get(m.origin).intercept(m.on);
-      if (m.defaults) i.defaultReplyHeaders(m.defaults);
-      if (m.length) i.replyContentLength();
       const scope = m.error ? i.replyWithError(new Error(m.error)) : i.reply(m.status, m.body, { headers: m.headers, trailers: m.trailers });
       if (m.times) scope.times(m.times);
-      if (m.persist) scope.persist();
-      if (m.delay) scope.delay(m.delay);
     }
   }
   const going = [];
@@ -248,17 +243,16 @@ const named = {
     mocks: [
       { origin: "https://acme.com", on: { path: "/" }, status: 200, body: "<html>", headers: { "Content-Type": "text/html", "Set-Cookie": ["a", "b"] }, times: 2 },
       { origin: "https://acme.com", on: { path: "/q?b=1&a=2" }, status: 404, body: "" },
-      { origin: "https://acme.com", on: { path: "/post", method: "POST", body: "x" }, status: 201, body: "made", length: true, defaults: { "x-d": "1" }, trailers: { t: "v" }, delay: 5 },
-      { origin: "https://acme.com", on: { path: "/h", headers: { "x-key": "k" } }, status: 200, body: "h", persist: true },
+      { origin: "https://acme.com", on: { path: "/post", method: "POST", body: "x" }, status: 201, body: "made", headers: { "x-d": "1" }, trailers: { t: "v" } },
+      { origin: "https://acme.com", on: { path: "/h", headers: { "x-key": "k" } }, status: 200, body: "h", times: 2 },
       { origin: "https://acme.com", on: { path: "/broken" }, error: "no route" },
-      { origin: "https://acme.com", on: { path: "/unused?z=1" }, status: 302, body: "", persist: true },
+      { origin: "https://acme.com", on: { path: "/unused?z=1" }, status: 302, body: "" },
       { origin: "https://acme.com", on: { path: "/unused", method: "delete" }, status: 503, body: "", times: 3 },
     ],
     ops: [rq({ path: "https://acme.com/" }), rq({ path: "https://acme.com/" }), rq({ path: "https://acme.com/" }), rq({ path: "https://acme.com/q?a=2&b=1" }), rq({ path: "https://acme.com/post" }), rq({ path: "https://acme.com/post", method: "POST", body: "y" }),
       rq({ path: "https://acme.com/post", method: "POST", body: "x" }), rq({ path: "https://acme.com/h", headers: { a: "1" } }), rq({ path: "https://acme.com/h", headers: { "X-Key": "k" } }), rq({ path: "https://acme.com/h", headers: { "x-key": "k" } }), rq({ path: "https://acme.com/broken" }), rq({ path: "https://other.test/x" }),
       rq({ path: "/" }), { op: "pending mocks" }, { op: "close" }, rq({ path: "https://acme.com/h" })],
   },
-  "mocks beside the network": { server: [[[ok("real")]]], netConnect: "elsewhere", mocks: [{ origin: "http://acme.com", on: { path: "/" }, status: 200, body: "one" }], ops: [rq({ path: "http://acme.com/no" }), rq({ path: "http://acme.com/" }), { op: "pending mocks" }] },
   "mocks and the rest is sent": { server: [[[ok("real")]]], mocks: [{ origin: "http://acme.com", on: { path: "/" }, status: 200, body: "one" }], ops: [rq(), { op: "pending mocks" }] },
   "answered before the body is sent": { server: [[[ok("early")], [ok()]], [[ok("other")]]], ops: [rq({ method: "POST", body: ["a", ["wait", 30], "b"] }), rq()] },
 };
