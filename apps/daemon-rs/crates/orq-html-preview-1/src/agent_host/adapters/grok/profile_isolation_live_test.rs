@@ -20,8 +20,8 @@ use orq_agent_host_boxes_1::agent_host::adapter::{AdapterContext, AdapterLogger,
 use orq_agent_host_boxes_1::agent_host::adapter_testing::adapter_context;
 use orq_agent_host_orchestration_2::agent_host::orchestration::runtime_seams::system_clock;
 use orq_agent_host_support_1::agent_host::host_protocol::HostThreadProfile;
-use orq_agent_profile_2::agent_profile::homes::resolve_agent_homes;
 use orq_agent_profile_infra_1::agent_profile::adapters::types::{AgentHomes, ProfileLogger};
+use orq_agent_profile_infra_1::agent_profile::homes::resolve_agent_homes;
 use orq_api_5::api_pkg::SessionProfileAgentId;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{AccountHome, AccountHomeKind, ModelSelection, RuntimeMode};
 use orq_root_3::session_profiles::resolve::{ResolvedAgentProfile, ResolvedAgentSettings, ResolvedCommand, ResolvedHook, ResolvedPlugin, ResolvedSkill};

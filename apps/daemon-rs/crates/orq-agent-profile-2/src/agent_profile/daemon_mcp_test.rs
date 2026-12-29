@@ -4,7 +4,7 @@
 //! config shape, user configs of the system home and of every managed account home, project-level configs, the per-project filter, and the
 //! routes, which never echo a credential.
 use super::*;
-use crate::agent_profile::homes::resolve_agent_homes;
+use orq_agent_profile_infra_1::agent_profile::homes::resolve_agent_homes;
 use fastify::{FastifyOptions, Inject, InjectResponse};
 use rt::fs::sync;
 use rt::testing::{TempDir, temp_dir};

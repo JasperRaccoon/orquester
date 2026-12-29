@@ -5,7 +5,7 @@
 //! An empty variable counts as unset, as it does there (`env.X || default`).
 //!
 //! Paths are returned as resolved, not realpath'd: adapters resolve the realpath of the file they are about to write, at write time.
-use orq_agent_profile_infra_1::agent_profile::adapters::types::AgentHomes;
+use crate::agent_profile::adapters::types::AgentHomes;
 use rt::{Env, os, path};
 
 /// The homes under `home` (`None`: `os::homedir()`) with `env`'s overrides. TS's default `env` is `process.env`: pass `&rt::process::env()`.

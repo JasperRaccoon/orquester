@@ -8,7 +8,6 @@ use async_trait::async_trait;
 use indexmap::{IndexMap, IndexSet};
 use orq_agent_profile_1::agent_profile::convert::{ProfileConverterOptions, create_profile_converter};
 use orq_agent_profile_1::agent_profile::import::{ProfileImportStore, ProfileImportStoreOptions};
-use orq_agent_profile_2::agent_profile::homes::resolve_agent_homes;
 use orq_agent_profile_2::agent_profile::service::{AgentInstallInfo, AgentProfileService, AgentProfileServiceOptions};
 use orq_agent_profile_adapters_2::agent_profile::adapters::claude::{ClaudeProfileAdapter, ClaudeProfileAdapterDeps};
 use orq_agent_profile_import_1::agent_profile::import::git_clone::GitCloneFn;
@@ -16,6 +15,7 @@ use orq_agent_profile_infra_1::agent_profile::adapters::types::{
     PluginFetchSource, PluginSource, PluginSourceLocation, PortableItem, ProfileAdapter, ProfileAdapterContext, ProfileLogger,
 };
 use orq_agent_profile_infra_1::agent_profile::errors::AgentProfileError;
+use orq_agent_profile_infra_1::agent_profile::homes::resolve_agent_homes;
 use orq_agent_profile_infra_1::agent_profile::infra::backups::{ProfileBackups, ProfileBackupsOptions};
 use orq_agent_profile_infra_2::agent_profile::infra::stash::{ProfileStash, ProfileStashOptions};
 use orq_api_5::api_pkg::{

@@ -5,6 +5,7 @@ use orq_agent_profile_infra_1::agent_profile::adapters::types::{
     AdapterMutationResult, AdapterSnapshot, AgentHomes, KeepBothRequest, PortableItem, ProfileAdapter, ProfileAdapterContext, ProfileLogger,
 };
 use orq_agent_profile_infra_1::agent_profile::errors::AgentProfileError;
+use orq_agent_profile_infra_1::agent_profile::homes::resolve_agent_homes;
 use orq_agent_profile_infra_2::agent_profile::infra::{
     AgentCliResult, ProfileBackups, ProfileBackupsOptions, ProfileStash, ProfileStashOptions, RunAgentCliFn, run_agent_cli_or_throw,
 };
@@ -240,15 +241,7 @@ async fn setup_with(state: Value, real_inspect: bool) -> Fixture {
     let root = fs::realpath(&dir).await.unwrap();
     let home = join(&[&root, "home"]);
     let in_home = |path: &str| join(&[&home, path]);
-    let homes = AgentHomes {
-        claude_dir: in_home(".claude"),
-        claude_json: in_home(".claude.json"),
-        codex_home: in_home(".codex"),
-        grok_home: in_home(".grok"),
-        opencode_dir: in_home(".config/opencode"),
-        agents_skills_dir: in_home(".agents/skills"),
-        home: home.clone(),
-    };
+    let homes = resolve_agent_homes(&rt::Env::new(), Some(&home));
     let grok = |path: &str| join(&[&homes.grok_home, path]);
     write(&grok("config.toml"), CONFIG).await;
     let own_hook = |event: &str| {

@@ -2,9 +2,10 @@
 use super::jsonc::parse_jsonc_object;
 use super::{OpenCodeProfileAdapter, OpenCodeProfileAdapterDeps};
 use orq_agent_profile_infra_1::agent_profile::adapters::types::{
-    AgentHomes, PortableItem, PortableMcpServer, ProfileAdapter, ProfileAdapterContext, ProfileLogger,
+    PortableItem, PortableMcpServer, ProfileAdapter, ProfileAdapterContext, ProfileLogger,
 };
 use orq_agent_profile_infra_1::agent_profile::errors::AgentProfileError;
+use orq_agent_profile_infra_1::agent_profile::homes::resolve_agent_homes;
 use orq_agent_profile_infra_2::agent_profile::infra::{
     PathKind, ProfileBackups, ProfileBackupsOptions, ProfileStash, ProfileStashOptions, frontmatter_from_json, path_kind,
 };
@@ -177,15 +178,7 @@ async fn setup_with(config_text: Option<&str>) -> Env {
     put(&in_home(".claude/skills/handoff/SKILL.md"), "---\nname: handoff\ndescription: Write a handoff\n---\nBody\n").await;
     put(&in_home(".claude/skills/synced/abc/pdf/SKILL.md"), "---\nname: pdf\ndescription: Work with PDFs\n---\nBody\n").await;
     put(&in_home(".agents/skills/shared-one/SKILL.md"), "---\nname: shared-one\ndescription: Shared\n---\n").await;
-    let homes = AgentHomes {
-        home: home.clone(),
-        claude_dir: in_home(".claude"),
-        claude_json: in_home(".claude.json"),
-        codex_home: in_home(".codex"),
-        grok_home: in_home(".grok"),
-        opencode_dir: dir.clone(),
-        agents_skills_dir: in_home(".agents/skills"),
-    };
+    let homes = resolve_agent_homes(&rt::Env::new(), Some(&home));
     let tick = Cell::new(0);
     let now: Rc<dyn Fn() -> Date> = Rc::new(move || Date::from_ms(date::utc(2026, 8, 28, 12, 0, tick.replace(tick.get() + 1), 0)));
     let adapter = OpenCodeProfileAdapter::new(

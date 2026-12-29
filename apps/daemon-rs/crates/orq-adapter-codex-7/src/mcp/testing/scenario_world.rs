@@ -29,11 +29,11 @@ use orq_agent_profile_2::agent_profile::daemon_mcp::{
     DaemonMcpDetector, DaemonMcpIdentity, DaemonMcpRoutesMode, DaemonMcpServersRoutesDeps, DaemonMcpSources, list_project_dirs,
     register_daemon_mcp_servers_routes,
 };
-use orq_agent_profile_2::agent_profile::homes::resolve_agent_homes;
 use orq_agent_profile_2::agent_profile::routes::{AgentProfileRouteDeps, register_agent_profile_routes};
 use orq_agent_profile_2::agent_profile::service::{AgentInstallInfo, AgentProfileService, AgentProfileServiceOptions};
 use orq_agent_profile_adapters_2::agent_profile::adapters::claude::{ClaudeProfileAdapter, ClaudeProfileAdapterDeps};
 use orq_agent_profile_infra_1::agent_profile::adapters::types::{AgentHomes, ProfileAdapter, ProfileAdapterContext, ProfileLogger};
+use orq_agent_profile_infra_1::agent_profile::homes::resolve_agent_homes;
 use orq_agent_profile_infra_1::agent_profile::infra::backups::{ProfileBackups, ProfileBackupsOptions};
 use orq_agent_profile_infra_2::agent_profile::infra::stash::{ProfileStash, ProfileStashOptions};
 use orq_api_5::api_pkg::{

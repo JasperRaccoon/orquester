@@ -1,8 +1,8 @@
 //! Port of apps/daemon/src/agent-profile/service.test.ts
 use super::*;
-use crate::agent_profile::homes::resolve_agent_homes;
 use orq_agent_profile_1::agent_profile::convert::ProfileConversion;
 use orq_agent_profile_1::agent_profile::import::ProfileImportTake;
+use orq_agent_profile_infra_1::agent_profile::homes::resolve_agent_homes;
 use orq_agent_profile_infra_1::agent_profile::testing::{FakeProfileAdapter, FakeProfileAdapterOptions, fake_item};
 use orq_api_5::api_pkg::AgentProfileAgentId::*;
 use orq_api_5::api_pkg::{HookDraft, MarkdownDocumentDraft, McpServerDraft, PluginInstallDraft, ProfileItem};

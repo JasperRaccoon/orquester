@@ -5,6 +5,7 @@ use orq_agent_profile_infra_1::agent_profile::adapters::types::{
     ProfileLogger,
 };
 use orq_agent_profile_infra_1::agent_profile::errors::AgentProfileError;
+use orq_agent_profile_infra_1::agent_profile::homes::resolve_agent_homes;
 use orq_agent_profile_infra_2::agent_profile::infra::{
     FrontmatterYamlOptions, MarkdownDocument, ProfileBackups, ProfileBackupsOptions, ProfileStash, ProfileStashOptions, frontmatter_to_json,
     parse_markdown_document,
@@ -265,15 +266,7 @@ async fn fixture() -> Fixture {
 
 fn make_adapter(home: &str, claude_dir: &str, appdir: &str, bin: Option<&str>) -> ClaudeProfileAdapter {
     let ctx = ProfileAdapterContext {
-        homes: AgentHomes {
-            home: home.to_owned(),
-            claude_dir: claude_dir.to_owned(),
-            claude_json: join(&[home, ".claude.json"]),
-            codex_home: join(&[home, ".codex"]),
-            grok_home: join(&[home, ".grok"]),
-            opencode_dir: join(&[home, ".config", "opencode"]),
-            agents_skills_dir: join(&[home, ".agents", "skills"]),
-        },
+        homes: AgentHomes { claude_dir: claude_dir.to_owned(), ..resolve_agent_homes(&rt::Env::new(), Some(home)) },
         appdir: appdir.to_owned(),
         bin: bin.map(str::to_owned),
         account_homes: Rc::new(|| Box::pin(async { Ok(Vec::new()) })),

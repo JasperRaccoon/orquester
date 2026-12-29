@@ -4,7 +4,7 @@
 //! a Claude plugin in the profile's cache with its own skill, command and `.mcp.json`, MCP servers with secret values, hooks and
 //! instructions) and the [`ResolvedAgentProfile`] `resolve_for_agent` would answer for it, plus a prepare context.
 use indexmap::IndexMap;
-use orq_agent_profile_2::agent_profile::homes::resolve_agent_homes;
+use orq_agent_profile_infra_1::agent_profile::homes::resolve_agent_homes;
 use orq_api_5::api_pkg::{McpTransport, SessionProfileAgentId};
 use orq_root_3::session_profiles::resolve::{
     ResolvedAgentProfile, ResolvedAgentSettings, ResolvedCommand, ResolvedHook, ResolvedMcpServer, ResolvedPlugin, ResolvedSkill,

@@ -37,11 +37,11 @@ use orq_agent_host_support_1::agent_host::host_protocol::{
 };
 use orq_agent_profile_1::agent_profile::convert::{ProfileConverterOptions, create_profile_converter};
 use orq_agent_profile_1::agent_profile::import::{ImportTarget, ProfileImportStore, ProfileImportStoreOptions};
-use orq_agent_profile_2::agent_profile::homes::resolve_agent_homes;
 use orq_agent_profile_2::agent_profile::service::{
     AgentInstallInfo, AgentProfileService, AgentProfileServiceOptions, publish_agent_profile_events,
 };
 use orq_agent_profile_adapters_4::agent_profile::adapters::{AgentProfileAdapterFactoryContext, create_agent_profile_adapters};
+use orq_agent_profile_infra_1::agent_profile::homes::resolve_agent_homes;
 use orq_api_3::api_pkg::secret_files::{SECRET_FILES_CHANGED, SECRET_FILES_CHANNEL};
 use orq_api_4::api_pkg::agent_chat::handoff::HANDOFF_GIT_STATUS_BYTES;
 use orq_api_4::api_pkg::desktops::DESKTOP_CHANNEL;

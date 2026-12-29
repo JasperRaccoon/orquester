@@ -7,8 +7,8 @@ use orq_agent_profile_2::agent_profile::daemon_mcp::{
     DaemonMcpAccountHome, DaemonMcpDetector, DaemonMcpIdentity, DaemonMcpRoutesMode, DaemonMcpServersRoutesDeps, DaemonMcpSources,
     list_project_dirs, register_daemon_mcp_servers_routes,
 };
-use orq_agent_profile_2::agent_profile::homes::resolve_agent_homes;
 use orq_agent_profile_2::agent_profile::routes::{AgentProfileRouteDeps, register_agent_profile_routes};
+use orq_agent_profile_infra_1::agent_profile::homes::resolve_agent_homes;
 use orq_api_5::api_pkg::{AgentProfileAgentId, PushSubscribeRequest, PushSubscriptionKeys, PushTestResponse};
 use orq_auth_1::auth::sessions::AuthSessionStore;
 use orq_boxes_service_2::self_update::routes::{SelfUpdateRoutesDeps, register_self_update_routes};

@@ -37,8 +37,8 @@ use orq_agent_host_orchestration_1::agent_host::orchestration::launch_profile::{
 };
 use orq_agent_host_server_1::agent_host::server::http_server::{AgentHostServer, AgentHostServerOptions, create_agent_host_server};
 use orq_agent_host_support_1::agent_host::host_protocol::{HostThreadProfile, agent_host_auth_value};
-use orq_agent_profile_2::agent_profile::homes::resolve_agent_homes;
 use orq_agent_profile_infra_1::agent_profile::adapters::types::{AgentHomes, ProfileLogger};
+use orq_agent_profile_infra_1::agent_profile::homes::resolve_agent_homes;
 use orq_api_5::api_pkg::{CreateSessionProfileRequest, SESSION_PROFILE_AGENTS, SessionProfileAgentId, SessionSummary};
 use orq_config_3::config_pkg::{agent_host_socket_path, agent_host_token_path, parse_sessions_config};
 use orq_session_profiles_1::session_profiles::manifest::codex::CodexPreparedSection;

@@ -4,7 +4,7 @@ use crate::session_profiles::manifest::claude::ClaudePreparedSection;
 use crate::session_profiles::manifest::codex::CodexPreparedSection;
 use crate::session_profiles::manifest::{ExpectedPreparedManifest, PreparedSections, read_prepared_manifest};
 use crate::session_profiles::service::{SessionProfileService, SessionProfileServiceOptions};
-use orq_agent_profile_2::agent_profile::homes::resolve_agent_homes;
+use orq_agent_profile_infra_1::agent_profile::homes::resolve_agent_homes;
 use orq_api_5::api_pkg::{
     CreateSessionProfileRequest, SessionProfileDetail, SessionProfileItemDraft, SessionProfilePrepareState as State, UpdateSessionProfileRequest,
 };

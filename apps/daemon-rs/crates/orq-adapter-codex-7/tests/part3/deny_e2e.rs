@@ -10,7 +10,7 @@ use orq_agent_host_support_1::agent_host::host_protocol::SessionToolsManifestPur
 use orq_agent_profile_2::agent_profile::daemon_mcp::{
     DaemonMcpDetector, DaemonMcpRoutesMode, DaemonMcpServersRoutesDeps, DaemonMcpSources, register_daemon_mcp_servers_routes,
 };
-use orq_agent_profile_2::agent_profile::homes::resolve_agent_homes;
+use orq_agent_profile_infra_1::agent_profile::homes::resolve_agent_homes;
 use orq_api_5::api_pkg::AgentProfileAgentId;
 use orq_auth_1::session_tools::session_tools_refresh::{SessionToolsRefreshDeps, SessionToolsRefreshThread, SessionToolsRefresher, ThreadManifest};
 use orq_config_3::config_pkg::AgentAdapterId;

@@ -5,8 +5,9 @@
 use super::codex_config_client::{CodexAppServerClient, CodexConfigMethod};
 use super::test_support::{MockTimers, fake_app_server};
 use super::*;
-use orq_agent_profile_infra_1::agent_profile::adapters::types::{AgentHomes, PortableMcpServer};
+use orq_agent_profile_infra_1::agent_profile::adapters::types::PortableMcpServer;
 use orq_agent_profile_infra_1::agent_profile::errors::AgentProfileError;
+use orq_agent_profile_infra_1::agent_profile::homes::resolve_agent_homes;
 use orq_agent_profile_infra_2::agent_profile::infra::ProfileBackupsOptions;
 use orq_api_5::api_pkg::AgentProfileErrorCode as Code;
 use orq_config_3::config_pkg::agent_profile_backups_dir;
@@ -194,15 +195,7 @@ hide_rate_limit_model_nudge = true
 
     let (listed, on_listing) = (accounts.clone(), on_account_homes.clone());
     let ctx = ProfileAdapterContext {
-        homes: AgentHomes {
-            claude_dir: join(&[&home, ".claude"]),
-            claude_json: join(&[&home, ".claude.json"]),
-            codex_home: codex_home.clone(),
-            grok_home: join(&[&home, ".grok"]),
-            opencode_dir: join(&[&home, ".config", "opencode"]),
-            agents_skills_dir: join(&[&home, ".agents", "skills"]),
-            home: home.clone(),
-        },
+        homes: resolve_agent_homes(&rt::Env::new(), Some(&home)),
         appdir: appdir.clone(),
         bin: None,
         account_homes: Rc::new(move || {

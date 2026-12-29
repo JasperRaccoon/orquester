@@ -5,7 +5,7 @@ use orq_adapter_opencode_1::agent_host::adapters::opencode::http::OpenCodeReques
 use orq_adapter_opencode_2::agent_host::adapters::opencode::testing::peer::make_peer;
 use orq_agent_host_boxes_1::agent_host::adapter_testing::Quiet;
 use orq_agent_host_support_1::agent_host::host_protocol::{HostThreadProfile, HostThreadServerPool};
-use orq_agent_profile_2::agent_profile::homes::resolve_agent_homes;
+use orq_agent_profile_infra_1::agent_profile::homes::resolve_agent_homes;
 use orq_api_5::api_pkg::SessionProfileAgentId;
 use orq_root_1::agent_hooks::{AgentHooks, OPENCODE_STATUS_PLUGIN_FILE, open_code_status_plugin_source};
 use orq_session_profiles_1::session_profiles::manifest::opencode::{

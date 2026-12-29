@@ -5,7 +5,7 @@
 //! a dangling entry; a profile source (instructions, a skill, a nested command, a Grok plugin in the profile's cache, MCP servers with secret
 //! values, hooks) and the [`ResolvedAgentProfile`] `resolve_for_agent` would answer for it, plus a prepare context.
 use super::claude_testing::{FixtureLogger, entry, fields, hook, stdio_server, write, write_skill_and_command};
-use orq_agent_profile_2::agent_profile::homes::resolve_agent_homes;
+use orq_agent_profile_infra_1::agent_profile::homes::resolve_agent_homes;
 use orq_api_5::api_pkg::{McpTransport, SessionProfileAgentId};
 use orq_root_3::session_profiles::resolve::{ResolvedAgentProfile, ResolvedAgentSettings, ResolvedMcpServer, ResolvedPlugin};
 use orq_session_profiles_3::session_profiles::preparer::SessionProfilePrepareContext;

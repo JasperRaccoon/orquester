@@ -31,7 +31,6 @@ orq-session-profiles-1.workspace = true
 orq-session-profiles-2.workspace = true
 
 [dev-dependencies]
-orq-agent-profile-2.workspace = true
 
 [lints]
 workspace = true

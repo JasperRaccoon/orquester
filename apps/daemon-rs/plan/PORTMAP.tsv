@@ -543,6 +543,7 @@ packages/api/src/terminal-stream.ts	orq-api-5	src/api_pkg/terminal_stream.rs
 apps/daemon/src/boxes/contracts.ts	orq-boxes-1	src/boxes/contracts.rs
 apps/daemon/src/agent-profile/adapters/types.ts	orq-agent-profile-infra-1	src/agent_profile/adapters/types.rs
 apps/daemon/src/agent-profile/errors.ts	orq-agent-profile-infra-1	src/agent_profile/errors.rs
+apps/daemon/src/agent-profile/homes.ts	orq-agent-profile-infra-1	src/agent_profile/homes.rs
 apps/daemon/src/agent-profile/infra/backups.ts	orq-agent-profile-infra-1	src/agent_profile/infra/backups.rs
 apps/daemon/src/agent-profile/infra/frontmatter.ts	orq-agent-profile-infra-1	src/agent_profile/infra/frontmatter.rs
 apps/daemon/src/agent-profile/infra/fs-write.ts	orq-agent-profile-infra-1	src/agent_profile/infra/fs_write.rs
@@ -975,7 +976,6 @@ apps/daemon/src/mcp/tools/knowledge.ts	orq-mcp-tools-6	src/mcp/tools/knowledge.r
 apps/daemon/src/mcp/tools/lineage.ts	orq-mcp-tools-6	src/mcp/tools/lineage.rs
 apps/daemon/src/session-profiles/imports.ts	orq-session-profiles-2	src/session_profiles/imports.rs
 apps/daemon/src/agent-profile/daemon-mcp.ts	orq-agent-profile-2	src/agent_profile/daemon_mcp.rs
-apps/daemon/src/agent-profile/homes.ts	orq-agent-profile-2	src/agent_profile/homes.rs
 apps/daemon/src/agent-profile/routes.ts	orq-agent-profile-2	src/agent_profile/routes.rs
 apps/daemon/src/agent-profile/service.ts	orq-agent-profile-2	src/agent_profile/service.rs
 apps/daemon/src/boxes/sync/box-fs.ts	orq-boxes-sync-1	src/boxes/sync/box_fs.rs

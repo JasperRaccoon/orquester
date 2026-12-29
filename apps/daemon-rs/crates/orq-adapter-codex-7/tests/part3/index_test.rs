@@ -6,11 +6,11 @@ use indexmap::IndexMap;
 use orq_agent_profile_2::agent_profile::daemon_mcp::{
     DaemonMcpDetector, DaemonMcpRoutesMode, DaemonMcpServersRoutesDeps, DaemonMcpSources, register_daemon_mcp_servers_routes,
 };
-use orq_agent_profile_2::agent_profile::homes::resolve_agent_homes;
 use orq_agent_profile_2::agent_profile::service::AgentProfileService;
 use orq_agent_profile_adapters_3::agent_profile::adapters::codex::codex_config_client::{CodexAppServerClient, CodexAppServerClientOptions};
 use orq_agent_profile_adapters_3::agent_profile::adapters::codex::{CodexProfileAdapter, CodexProfileAdapterDeps};
 use orq_agent_profile_infra_1::agent_profile::adapters::types::ProfileAdapter;
+use orq_agent_profile_infra_1::agent_profile::homes::resolve_agent_homes;
 use orq_api_5::api_pkg::{AgentProfileAgentId, ProfileConflictPolicy};
 use orq_mcp_catalog_1::mcp::catalog::approval_double::FakeApprovalPort;
 use orq_mcp_catalog_1::mcp::catalog::contract::ApprovalOutcome;
