@@ -58,16 +58,17 @@ export class DeviceThumbnails {
 
   private async capture(leaseId: string, source: ThumbnailSource, width: number): Promise<Buffer> {
     const url = `${source.origin.replace(/\/$/, "")}/vendor/${source.streamKind}/api/screenshot?device=${encodeURIComponent(source.deviceParam)}`;
+    const unreachable = (error: unknown): never => {
+      throw new ThumbnailError(`The device hub could not be reached (${error instanceof Error ? error.message : String(error)}).`);
+    };
     const response = await (this.deps.fetch ?? fetch)(url, {
       method: "POST",
       headers: { "content-type": "application/json", ...(source.token ? { authorization: `Bearer ${source.token}` } : {}) },
       body: "{}",
       signal: AbortSignal.timeout(HUB_TIMEOUT_MS)
-    }).catch((error: unknown) => {
-      throw new ThumbnailError(`The device hub could not be reached (${error instanceof Error ? error.message : String(error)}).`);
-    });
+    }).catch(unreachable);
     if (!response.ok) throw new ThumbnailError(`The device hub answered ${response.status} for the screenshot.`);
-    const bytes = Buffer.from(await response.arrayBuffer());
+    const bytes = Buffer.from(await response.arrayBuffer().catch(unreachable));
     try {
       return await deviceImages.thumbnail(leaseId, bytes, width);
     } catch (error) {

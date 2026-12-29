@@ -124,13 +124,12 @@ async fn capture(fetch: Option<FetchFn>, lease_id: String, source: ThumbnailSour
         signal: Some(AbortSignal::timeout(HUB_TIMEOUT_MS)),
         ..Default::default()
     };
-    let response = fetch.unwrap_or_else(global_fetch)(url, init)
-        .await
-        .map_err(|error| ThumbnailError::new(format!("The device hub could not be reached ({}).", error.message())))?;
+    let unreachable = |error: rt::Error| ThumbnailError::new(format!("The device hub could not be reached ({}).", error.message()));
+    let response = fetch.unwrap_or_else(global_fetch)(url, init).await.map_err(unreachable)?;
     if !response.ok() {
         return Err(ThumbnailError::new(format!("The device hub answered {} for the screenshot.", response.status())).into());
     }
-    let bytes = Bytes::from(response.bytes().await?);
+    let bytes = Bytes::from(response.bytes().await.map_err(unreachable)?);
     device_images().thumbnail(&lease_id, bytes, width).await.map_err(|error| {
         ThumbnailError::new(if error.is::<ImagePoolBusyError>() {
             "Too many thumbnails are being made right now; the next one follows shortly."
