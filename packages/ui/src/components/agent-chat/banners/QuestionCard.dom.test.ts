@@ -20,7 +20,7 @@ import {
   type UserInputQuestion
 } from "@orquester/api/agent-chat";
 
-import { installDom, matchMediaStub } from "../../../testing/dom";
+import { installDom, key, matchMediaStub, q, typeInto } from "../../../testing/dom";
 import { answerQuestionFromComposer } from "./question-composer-bridge";
 
 // Loaded once the DOM globals exist: react-dom decides at load time which DOM events it can use
@@ -94,34 +94,8 @@ function render(input: PendingUserInput, extra: Record<string, unknown> = {}): v
   });
 }
 
-function q<T extends Element>(selector: string): T {
-  const element = dom.window.document.querySelector<T>(selector);
-  assert.ok(element, selector);
-  return element;
-}
-
 function all<T extends Element>(selector: string): T[] {
   return Array.from(dom.window.document.querySelectorAll<T>(selector));
-}
-
-function key(target: Element, init: KeyboardEventInit): KeyboardEvent {
-  const event = new dom.window.KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init });
-  act(() => {
-    target.dispatchEvent(event);
-  });
-  return event;
-}
-
-function type(input: HTMLInputElement | HTMLTextAreaElement, value: string): void {
-  const proto =
-    input instanceof dom.window.HTMLTextAreaElement
-      ? dom.window.HTMLTextAreaElement.prototype
-      : dom.window.HTMLInputElement.prototype;
-  const setter = Object.getOwnPropertyDescriptor(proto, "value")!.set!;
-  act(() => {
-    setter.call(input, value);
-    input.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
-  });
 }
 
 function focus(element: HTMLElement): void {
@@ -216,12 +190,12 @@ describe("QuestionCard — the multi-line custom answer", () => {
     render(request());
     assert.equal(all('input[type="text"]').length, 0, "no single-line field any more");
     const textarea = q<HTMLTextAreaElement>('textarea[aria-label="Custom answer"]');
-    type(textarea, "line one");
+    typeInto(textarea, "line one");
     const newline = key(textarea, { key: "Enter", shiftKey: true });
     assert.equal(newline.defaultPrevented, false, "the browser inserts the newline");
     assert.deepEqual(submitted, []);
 
-    type(textarea, "line one\nline two");
+    typeInto(textarea, "line one\nline two");
     const send = key(textarea, { key: "Enter" });
     assert.equal(send.defaultPrevented, true);
     assert.deepEqual(submitted, [{ "Which one?": "line one\nline two" }]);
@@ -230,7 +204,7 @@ describe("QuestionCard — the multi-line custom answer", () => {
   it("never answers on an IME composition's Enter", () => {
     render(request());
     const textarea = q<HTMLTextAreaElement>('textarea[aria-label="Custom answer"]');
-    type(textarea, "にほんご");
+    typeInto(textarea, "にほんご");
     key(textarea, { key: "Enter", isComposing: true });
     key(textarea, { key: "Enter", keyCode: 229 });
     assert.deepEqual(submitted, []);
@@ -244,7 +218,7 @@ describe("QuestionCard — the multi-line custom answer", () => {
       q<HTMLButtonElement>('button[aria-label="Write a custom answer"]').click();
     });
     const textarea = q<HTMLTextAreaElement>('textarea[aria-label="Custom answer"]');
-    type(textarea, "from my phone");
+    typeInto(textarea, "from my phone");
     assert.equal(key(textarea, { key: "Enter" }).defaultPrevented, false);
     assert.deepEqual(submitted, []);
     const submit = all<HTMLButtonElement>("button").find((button) => button.textContent === "Submit answer");
@@ -256,7 +230,7 @@ describe("QuestionCard — the multi-line custom answer", () => {
   it("an Enter on the first of two questions moves on rather than answering", () => {
     render(request(question(), question({ id: "Second?", question: "Second?" })));
     const textarea = q<HTMLTextAreaElement>('textarea[aria-label="Custom answer"]');
-    type(textarea, "first answer");
+    typeInto(textarea, "first answer");
     key(textarea, { key: "Enter" });
     assert.deepEqual(submitted, []);
     assert.ok(mount.textContent?.includes("Second?"));
@@ -279,7 +253,7 @@ describe("QuestionCard — the multi-line custom answer", () => {
     const input = q<HTMLInputElement>('input[aria-label="Custom answer (hidden)"]');
     assert.equal(input.type, "password");
     assert.equal(all("textarea").length, 1, "only the page's own composer textarea");
-    type(input, "s3cret");
+    typeInto(input, "s3cret");
     key(input, { key: "Enter" });
     assert.deepEqual(submitted, [{ token: "s3cret" }]);
   });
@@ -473,7 +447,7 @@ describe("ChatBannerDock — an answered card", () => {
   it("stays as it was while it leaves, takes no input, and is then gone", (t) => {
     t.mock.timers.enable({ apis: ["setTimeout"] });
     renderDock({ userInputs: [request()] });
-    type(q<HTMLTextAreaElement>("[data-dock-card] textarea"), "my own answer");
+    typeInto(q<HTMLTextAreaElement>("[data-dock-card] textarea"), "my own answer");
 
     renderDock({});
     const leaving = q<HTMLElement>("[data-dock-card]");

@@ -4,7 +4,7 @@ import { createElement } from "react";
 import type { Root } from "react-dom/client";
 
 import { edge, loopEdge, node, workflow } from "../../../lib/workflows/testing";
-import { installDom } from "../../../testing/dom";
+import { installDom, key } from "../../../testing/dom";
 
 let act: typeof import("react-dom/test-utils").act;
 let createRoot: typeof import("react-dom/client").createRoot;
@@ -49,11 +49,7 @@ it("Enter and Space open a step from its card, and leave the buttons inside it t
     )
   );
   const card = mount.querySelector('[data-step-id="if"] [role="button"]')!;
-  const press = (target: Element, key: string): boolean => {
-    const event = new dom.window.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
-    act(() => void target.dispatchEvent(event));
-    return event.defaultPrevented;
-  };
+  const press = (target: Element, name: string): boolean => key(target, { key: name }).defaultPrevented;
   const buttons = [...card.querySelectorAll("button")];
   assert.ok(buttons.length >= 3, "the menu, an output's + and the loop");
   for (const key of ["Enter", " "]) {

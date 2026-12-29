@@ -17,7 +17,7 @@ import {
   type ToolApprovalAnswer
 } from "@orquester/api/agent-chat";
 
-import { installDom } from "../../../testing/dom";
+import { installDom, key, q, typeInto } from "../../../testing/dom";
 
 // Loaded once the DOM globals exist: react-dom decides at load time which DOM events it can use
 // (a text field's `onChange` needs the `input` event).
@@ -86,20 +86,6 @@ function render(summary: ParsedToolApprovalSummary, isMobile = false): void {
   });
 }
 
-function q<T extends Element>(selector: string): T {
-  const element = dom.window.document.querySelector<T>(selector);
-  assert.ok(element, selector);
-  return element;
-}
-
-function key(target: Element, init: KeyboardEventInit): KeyboardEvent {
-  const event = new dom.window.KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init });
-  act(() => {
-    target.dispatchEvent(event);
-  });
-  return event;
-}
-
 /** A pointer click: `detail` is the click count (1, then 2 for a double click's second). */
 function pointerClick(target: Element, detail: number): void {
   act(() => {
@@ -110,15 +96,6 @@ function pointerClick(target: Element, detail: number): void {
 async function flush(): Promise<void> {
   await act(async () => {
     await Promise.resolve();
-  });
-}
-
-function type(input: HTMLInputElement | HTMLTextAreaElement, value: string): void {
-  const proto = input instanceof dom.window.HTMLTextAreaElement ? dom.window.HTMLTextAreaElement.prototype : dom.window.HTMLInputElement.prototype;
-  const setter = Object.getOwnPropertyDescriptor(proto, "value")!.set!;
-  act(() => {
-    setter.call(input, value);
-    input.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
   });
 }
 
@@ -204,7 +181,7 @@ describe("ToolApprovalCard", () => {
     assert.equal(approve.disabled, true);
     const input = q<HTMLInputElement>('input[type="password"]');
     assert.equal(input.autocomplete, "off");
-    type(input, "s3cret-value");
+    typeInto(input, "s3cret-value");
     assert.equal(approve.disabled, false);
     clock = START + 60_000;
     act(() => approve.click());
@@ -222,7 +199,7 @@ describe("ToolApprovalCard", () => {
     const reason = mount.querySelector("textarea");
     assert.ok(reason);
     assert.ok(dom.window.document.activeElement === reason, "focus follows the pressed toggle into the field that replaced it");
-    type(reason, "Not on this machine");
+    typeInto(reason, "Not on this machine");
     key(reason, { key: "Enter", ctrlKey: true });
     await flush();
     assert.deepEqual(answers, [{ decision: "deny", reason: "Not on this machine" }]);
@@ -344,11 +321,11 @@ describe("ToolApprovalCard", () => {
   it("new content under the same card id drops what was typed for the old content and closes the review sheet", async () => {
     clock = START + 60_000;
     render(card({ secretFields: [{ key: "TOKEN", label: "Token" }] }), true);
-    type(q<HTMLInputElement>('input[type="password"]'), "typed-for-the-old-card");
+    typeInto(q<HTMLInputElement>('input[type="password"]'), "typed-for-the-old-card");
     const open = Array.from(dom.window.document.querySelectorAll("button")).find((button) => button.textContent === "Deny with a reason…");
     assert.ok(open);
     act(() => open.click());
-    type(mount.querySelector("textarea")!, "a reason about the old content");
+    typeInto(mount.querySelector("textarea")!, "a reason about the old content");
     act(() => q<HTMLButtonElement>("[data-review-preview]").click());
     await flush();
     assert.ok(dom.window.document.querySelector('[role="dialog"]'), "the review sheet is open");
@@ -377,7 +354,7 @@ describe("ToolApprovalCard", () => {
     root = createRoot(mount);
     clock = START;
     render(card({ family: "secrets", tool: "run_with_secrets", rememberOption: { label: "Always allow", hint: "Adds it to the secret's allowed commands." }, secretFields: [{ key: "TOKEN", label: "Token" }] }));
-    type(q<HTMLInputElement>("input[type=password]"), "typed");
+    typeInto(q<HTMLInputElement>("input[type=password]"), "typed");
     pointerClick(q("[data-remember]"), 1);
     await flush();
     assert.equal(answers.length, 0);

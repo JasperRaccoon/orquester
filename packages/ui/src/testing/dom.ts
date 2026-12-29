@@ -1,7 +1,9 @@
-/** The jsdom page of a DOM test. Imports no React: react-dom reads the page while it loads. */
+/** The jsdom page of a DOM test, and what a user does to it. Imports no react-dom: it reads the page while it loads. */
 
+import assert from "node:assert/strict";
 import { after } from "node:test";
 import { JSDOM, type ConstructorOptions } from "jsdom";
+import { act } from "react";
 
 /** What a page puts on the global object, as far as its window has it. */
 const PAGE_GLOBALS = [
@@ -69,4 +71,34 @@ export function layoutStubs() {
     IntersectionObserver: InertObserver,
     CSS: { escape: (value: string) => value.replace(/["\\]/g, "\\$&") }
   };
+}
+
+export function q<T extends Element>(selector: string): T {
+  const element = document.querySelector<T>(selector);
+  assert.ok(element, selector);
+  return element;
+}
+
+export function key(target: Element, init: KeyboardEventInit): KeyboardEvent {
+  const event = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init });
+  act(() => void target.dispatchEvent(event));
+  return event;
+}
+
+export function typeInto(input: HTMLInputElement | HTMLTextAreaElement, value: string): void {
+  act(() => {
+    // React watches the element's own `value`: set through it, the event would tell of no change.
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), "value")!.set!.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+
+export function select(start: Node, startOffset: number, end: Node, endOffset: number): Selection {
+  const range = document.createRange();
+  range.setStart(start, startOffset);
+  range.setEnd(end, endOffset);
+  const selection = window.getSelection()!;
+  selection.removeAllRanges();
+  selection.addRange(range);
+  return selection;
 }

@@ -12,7 +12,7 @@ import type { Root } from "react-dom/client";
 import type { AgentBlockConfig, Workflow, WorkflowNode } from "@orquester/api";
 
 import { node, workflow } from "../../../lib/workflows/testing";
-import { installDom } from "../../../testing/dom";
+import { installDom, typeInto } from "../../../testing/dom";
 
 let act: typeof import("react-dom/test-utils").act;
 let createRoot: typeof import("react-dom/client").createRoot;
@@ -70,14 +70,6 @@ function input(label: string): HTMLInputElement {
   return found;
 }
 
-function type(target: HTMLInputElement, value: string): void {
-  const setter = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")!.set!;
-  act(() => {
-    setter.call(target, value);
-    target.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
-  });
-}
-
 function click(label: string): void {
   const found = mount.querySelector(`button[aria-label="${label}"]`);
   assert.ok(found, label);
@@ -113,7 +105,7 @@ describe("the Result section's rows", () => {
   it("a draft follows its output when the outputs move", () => {
     render();
     // A name that cannot be applied (another output's) stays as typed, with why.
-    type(input("Output 1 name"), "third");
+    typeInto(input("Output 1 name"), "third");
     assert.equal(input("Output 1 name").value, "third");
     assert.deepEqual(outputNames(), ["first", "second", "third"]);
     click("Move output second up");
@@ -124,7 +116,7 @@ describe("the Result section's rows", () => {
 
   it("a draft stays with its output when an earlier one is removed", () => {
     render();
-    type(input("Output 3 name"), "second");
+    typeInto(input("Output 3 name"), "second");
     click("Remove output first");
     assert.deepEqual(outputNames(), ["second", "third"]);
     assert.equal(input("Output 1 name").value, "second");

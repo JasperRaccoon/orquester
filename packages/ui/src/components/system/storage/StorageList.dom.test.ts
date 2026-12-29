@@ -9,7 +9,7 @@ import { afterEach, before, beforeEach, describe, it } from "node:test";
 import { createElement } from "react";
 import type { Root } from "react-dom/client";
 import type { StorageNode, StorageNodeKind } from "@orquester/api";
-import { installDom } from "../../../testing/dom";
+import { installDom, key } from "../../../testing/dom";
 
 let act: typeof import("react-dom/test-utils").act;
 let createRoot: typeof import("react-dom/client").createRoot;
@@ -61,13 +61,6 @@ describe("StorageList", () => {
   });
 
   const rows = () => [...mount.querySelectorAll<HTMLElement>('[role="option"]')];
-  const key = (target: Element, init: KeyboardEventInit) => {
-    const event = new dom.window.KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init });
-    act(() => {
-      target.dispatchEvent(event);
-    });
-    return event;
-  };
   const focused = () => dom.window.document.activeElement;
 
   it("lists entries biggest first with a single tab stop", () => {

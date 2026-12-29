@@ -10,7 +10,7 @@ import { after, afterEach, before, beforeEach, describe, it } from "node:test";
 import { createElement } from "react";
 import type { Root } from "react-dom/client";
 
-import { installDom } from "../../../../testing/dom";
+import { installDom, select } from "../../../../testing/dom";
 import type { MathEngine } from "./math-typeset";
 
 let act: typeof import("react-dom/test-utils").act;
@@ -131,16 +131,6 @@ describe("copy as TeX", () => {
     await act(async () => Promise.resolve());
     assert.equal(container.querySelectorAll(".katex").length, 2, container.innerHTML);
   });
-
-  function select(start: Node, startOffset: number, end: Node, endOffset: number): Selection {
-    const range = document.createRange();
-    range.setStart(start, startOffset);
-    range.setEnd(end, endOffset);
-    const selection = window.getSelection()!;
-    selection.removeAllRanges();
-    selection.addRange(range);
-    return selection;
-  }
 
   const paragraph = (text: string): HTMLElement =>
     Array.from(container.querySelectorAll("p")).find((p) => p.textContent?.startsWith(text)) as HTMLElement;

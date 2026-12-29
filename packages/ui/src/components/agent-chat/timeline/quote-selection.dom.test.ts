@@ -11,7 +11,7 @@ import { afterEach, before, beforeEach, describe, it, mock } from "node:test";
 import { createElement } from "react";
 import type { Root } from "react-dom/client";
 
-import { installDom } from "../../../testing/dom";
+import { installDom, select } from "../../../testing/dom";
 
 let act: typeof import("react-dom/test-utils").act;
 let createRoot: typeof import("react-dom/client").createRoot;
@@ -81,16 +81,6 @@ function text(id: string): Text {
   const node = byId(id).firstChild;
   assert.ok(node && node.nodeType === 3, `#${id} text`);
   return node as Text;
-}
-
-function select(start: Node, startOffset: number, end: Node, endOffset: number): Selection {
-  const range = document.createRange();
-  range.setStart(start, startOffset);
-  range.setEnd(end, endOffset);
-  const selection = window.getSelection()!;
-  selection.removeAllRanges();
-  selection.addRange(range);
-  return selection;
 }
 
 function lastText(id: string): Text {
