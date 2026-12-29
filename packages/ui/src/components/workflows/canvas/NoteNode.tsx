@@ -10,6 +10,7 @@ import React, { memo, useEffect, useRef, useState } from "react";
 import { NodeResizer, type Node, type NodeProps } from "@xyflow/react";
 
 import { cn } from "../../../lib/cn";
+import { isComposingKey } from "../../../lib/ime";
 import { useCanvasActions, type BlockNodeData } from "./canvas-context";
 
 export type NoteFlowNode = Node<BlockNodeData, "note">;
@@ -73,6 +74,7 @@ function NoteNodeView({ id, data, selected }: NodeProps<NoteFlowNode>): React.Re
           onBlur={commit}
           onKeyDown={(event) => {
             event.stopPropagation();
+            if (isComposingKey(event)) return;
             if (event.key === "Escape") {
               event.preventDefault();
               setDraft(config.text);

@@ -30,6 +30,7 @@ import { TOOL_APPROVAL_KEYBOARD_GUARD_MS } from "@orquester/api/agent-chat";
 import type { WorkflowGateChoiceColor, WorkflowGateChoiceView, WorkflowGateState } from "@orquester/api";
 
 import { cn } from "../../../lib/cn";
+import { isComposingKey } from "../../../lib/ime";
 import { relativeTime } from "../../../lib/relative-time";
 import { commentRule, gateDeciderNote, type ChoiceDestination } from "../../../lib/workflows/gates";
 import { formatClock } from "../../../lib/workflows/run-view";
@@ -320,6 +321,7 @@ export const GateDecisionCard: React.FC<GateDecisionCardProps> = ({
             onChange={(event) => setComment(event.target.value)}
             onKeyDown={(event) => {
               event.stopPropagation();
+              if (isComposingKey(event)) return;
               if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey) {
                 event.preventDefault();
                 if (!event.repeat && !keyboardGuarded()) submitComment();

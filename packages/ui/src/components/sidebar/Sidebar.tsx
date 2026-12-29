@@ -3,6 +3,7 @@ import { ChartNoAxesColumn, TabletSmartphone, Waypoints, type LucideIcon } from 
 import { KNOWLEDGE_GRAPH_PLUGIN_ID } from "@orquester/api";
 import { cn } from "../../lib/cn";
 import { useDevicesEnabled } from "../../lib/devices/hooks";
+import { isComposingKey } from "../../lib/ime";
 import { isGlobalPluginEnabled } from "../../lib/plugins-state";
 import { ActivityBar } from "./ActivityBar";
 import { ProjectsView } from "./ProjectsView";
@@ -139,7 +140,7 @@ export const Sidebar: React.FC = () => {
     const layer = openTrackedLayer();
     let newestAtPress = false;
     const onCapture = (event: KeyboardEvent) => {
-      if (event.key === "Escape") newestAtPress = layer.isTopmost();
+      if (event.key === "Escape") newestAtPress = !isComposingKey(event) && layer.isTopmost();
     };
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape" && newestAtPress && !event.defaultPrevented) closeOverlay();

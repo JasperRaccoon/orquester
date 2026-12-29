@@ -9,6 +9,7 @@ import React from "react";
 import { AlertTriangle, Check, Search, X } from "lucide-react";
 
 import { cn } from "../../lib/cn";
+import { isComposingKey } from "../../lib/ime";
 import { Glide } from "../ui/glide";
 import { Input } from "../ui/input";
 import { Skeleton } from "../ui/skeleton";
@@ -50,7 +51,7 @@ export const RailSearchInput: React.FC<{
       spellCheck={false}
       onChange={(event) => onChange(event.target.value)}
       onKeyDown={(event) => {
-        if (event.key === "Escape" && value.length > 0) {
+        if (event.key === "Escape" && value.length > 0 && !isComposingKey(event)) {
           event.preventDefault();
           event.stopPropagation();
           onChange("");

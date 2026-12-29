@@ -10,6 +10,7 @@ import { Button, Input } from "../ui";
 import { CopyButton } from "../agent-chat/primitives/CopyButton";
 import { useApi } from "../../context/orquester-context";
 import { apiErrorText } from "../../lib/api-client";
+import { isComposingKey } from "../../lib/ime";
 import { relativeTime } from "../../lib/relative-time";
 import { useAppStore } from "../../store/app";
 import { Badge, EmptyState, Notice, RowsSkeleton, SettingRow, SettingsSection } from "./primitives";
@@ -230,7 +231,7 @@ export const AuthSessionsSettings: React.FC<{
                 value={label}
                 onChange={(e) => setLabel(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key !== "Escape") return;
+                  if (e.key !== "Escape" || isComposingKey(e)) return;
                   // Closes this form, not Settings around it.
                   e.stopPropagation();
                   e.nativeEvent.stopImmediatePropagation();
