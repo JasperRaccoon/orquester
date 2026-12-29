@@ -13,7 +13,6 @@ use rt::re;
 use rt::sort::{sort, sort_by};
 use rt::str16::trim;
 use std::collections::HashMap;
-use std::rc::Rc;
 
 /// One entry of [`SuggestionsFs::list`].
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -56,11 +55,6 @@ impl SuggestionsFs for HostSuggestionsFs {
         let info = rt::fs::stat(path).await?;
         Ok(SuggestionsStat { is_file: info.is_file(), mode: info.mode })
     }
-}
-
-/// This machine.
-pub fn host_suggestions_fs() -> Rc<dyn SuggestionsFs> {
-    Rc::new(HostSuggestionsFs)
 }
 
 /// One place `.desktop` entries are read from.
