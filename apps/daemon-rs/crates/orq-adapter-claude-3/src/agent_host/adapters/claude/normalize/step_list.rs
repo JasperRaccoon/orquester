@@ -16,9 +16,9 @@ fn normalize_step_status(value: Option<&Value>) -> RuntimePlanStepStatus {
     }
 }
 
-/// The plan in a `TodoWrite` input; `None` when it lists nothing.
+/// The plan in a `TodoWrite` input; `None` when it carries no list.
 pub(super) fn extract_plan_steps_from_todo_input(input: &Map<String, Value>) -> Option<Vec<RuntimePlanStep>> {
-    let todos = input.get("todos")?.as_array().filter(|todos| !todos.is_empty())?;
+    let todos = input.get("todos")?.as_array()?;
     let step = |todo: &Value| RuntimePlanStep {
         step: trimmed_string(todo.get("content")).unwrap_or_else(|| "Task".to_owned()),
         status: normalize_step_status(todo.get("status")),

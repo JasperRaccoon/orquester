@@ -3288,5 +3288,21 @@ describe("claude normaliser — TodoWrite (CLAUDE_CODE_ENABLE_TODO_TOOLS)", () =
       { step: "Fix the bug", status: "inProgress" },
       { step: "Run the tests", status: "pending" }
     ]);
+
+    stream({
+      type: "content_block_start",
+      index: 1,
+      content_block: { type: "tool_use", id: "toolu_clear", name: "TodoWrite", input: {} }
+    });
+    const cleared = stream({
+      type: "content_block_delta",
+      index: 1,
+      delta: { type: "input_json_delta", partial_json: JSON.stringify({ todos: [] }) }
+    });
+    assert.deepEqual(
+      allOf(cleared, "turn.plan.updated").map((event) => event.payload.plan),
+      [[]],
+      "an emptied list clears the plan"
+    );
   });
 });

@@ -209,9 +209,9 @@ impl ClaudeNormalizer {
         let mut events = vec![RuntimeEvent::new(self.tool_base(&next, raw), body)];
 
         // The legacy `TodoWrite` shape, kept so an older CLI still produces a plan. This CLI uses `TaskCreate`/`TaskUpdate`, folded from their
-        // tool RESULTS instead (fixtures README observation 3).
+        // tool RESULTS instead (fixtures README observation 3). An empty list goes out too: it takes the last plan off the screen.
         if is_todo_tool(&next.tool_name)
-            && let Some(plan) = extract_plan_steps_from_todo_input(&next.input).filter(|plan| !plan.is_empty())
+            && let Some(plan) = extract_plan_steps_from_todo_input(&next.input)
         {
             let body = RuntimeEventBody::TurnPlanUpdated(TurnPlanUpdatedPayload { explanation: None, plan });
             events.push(RuntimeEvent::new(self.active_base(None), body));

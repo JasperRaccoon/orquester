@@ -1701,10 +1701,11 @@ export class ClaudeNormalizer {
 
       // The legacy `TodoWrite` shape, kept so an older CLI still produces a
       // plan. This CLI uses `TaskCreate`/`TaskUpdate`, folded from their tool
-      // RESULTS instead (fixtures README observation 3).
+      // RESULTS instead (fixtures README observation 3). An empty list goes out
+      // too: it takes the last plan off the screen.
       if (isTodoTool(next.toolName)) {
         const plan = extractPlanStepsFromTodoInput(next.input);
-        if (plan && plan.length > 0) {
+        if (plan) {
           events.push({
             ...this.base({ turnId: this.activeTurnId }),
             type: "turn.plan.updated",
@@ -4660,7 +4661,7 @@ function extractPlanStepsFromTodoInput(
   input: Record<string, unknown>
 ): Array<{ step: string; status: "pending" | "inProgress" | "completed" }> | null {
   const todos = input.todos;
-  if (!Array.isArray(todos) || todos.length === 0) {
+  if (!Array.isArray(todos)) {
     return null;
   }
   return todos

@@ -1293,4 +1293,10 @@ fn todo_write_is_a_to_do_row_and_becomes_the_plan() {
             step("Run the tests", RuntimePlanStepStatus::Pending),
         ]
     );
+
+    stream(&normalizer, tool_start("toolu_clear", "TodoWrite", json!({})));
+    let cleared = stream(&normalizer, block_delta(json!({ "type": "input_json_delta", "partial_json": r#"{"todos":[]}"# })));
+    let plans: Vec<_> = of_type(&cleared, "turn.plan.updated");
+    assert_eq!(plans.len(), 1, "an emptied list clears the plan");
+    assert!(plans[0].as_turn_plan_updated().unwrap().payload.plan.is_empty());
 }
