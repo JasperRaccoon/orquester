@@ -35,11 +35,11 @@ import { defaultAgentLabel, defaultModelLabel } from "../../../lib/workflows/cat
 import { formatMinutes } from "../../../lib/workflows/durations";
 import { guideItemText } from "../../../lib/workflows/guide-text";
 import { useAppStore } from "../../../store/app";
+import { CodeText } from "../../ui/code-text";
 import { Modal, ModalCloseButton } from "../../ui/modal";
 import { FullScreenEditor } from "../phone/FullScreenEditor";
 import { usePhoneLayout } from "../phone/phone-context";
 import { Callout, DurationInput, Field, Segmented, SelectInput, SmallButton, ToggleRow, useReadOnly } from "../ui/controls";
-import { GuideText } from "../ui/GuideText";
 import { AgentReportSection } from "./AgentReportSettings";
 import { ChainEditor } from "./ChainEditor";
 import { Hint, InsertDataButton, OpenLargerButton } from "./form";
@@ -242,7 +242,7 @@ const PromptSection: React.FC<{ config: AgentBlockConfig }> = ({ config }) => {
                 </p>
                 {PROMPT_SECRET_GUIDE !== undefined ? (
                   <p>
-                    <GuideText text={PROMPT_SECRET_GUIDE} />
+                    <CodeText text={PROMPT_SECRET_GUIDE} />
                   </p>
                 ) : null}
               </>

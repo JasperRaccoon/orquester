@@ -34,6 +34,7 @@ import {
 } from "../../../lib/workflows/flow-settings";
 import { useWorkflowsState } from "../../../lib/workflows/hooks";
 import { useAppStore } from "../../../store/app";
+import { CodeText } from "../../ui/code-text";
 import { updateNode } from "../canvas/ops";
 import {
   CopyChip,
@@ -49,7 +50,7 @@ import {
   TimeInput,
   ViewButton
 } from "../ui/controls";
-import { GuideItems, GuideText } from "../ui/GuideText";
+import { GuideItems } from "../ui/GuideText";
 import { timeZones } from "../WorkflowSettingsModal";
 import { ASIDE_BUTTON, FormSection, GroupLabel, Hint, Item, ITEM_NAME_INPUT, ItemIndex, ItemList, Messages, useMoveFocus, useRowKeys } from "./form";
 import {
@@ -506,8 +507,8 @@ export const MergeSettings: React.FC = () => {
             value={config.mode}
             onChange={(mode) => setConfig({ mode }, "mode")}
             options={[
-              { id: "all", label: "After every branch", description: <GuideText text={MERGE_GUIDE.all} /> },
-              { id: "first", label: "After the first", description: <GuideText text={MERGE_GUIDE.first} /> }
+              { id: "all", label: "After every branch", description: <CodeText text={MERGE_GUIDE.all} /> },
+              { id: "first", label: "After the first", description: <CodeText text={MERGE_GUIDE.first} /> }
             ]}
           />
         </Field>
@@ -563,7 +564,7 @@ export const StopSettings: React.FC = () => {
           />
         </Field>
       </FieldAnchor>
-      <ConfigField path="config.message" label="Message" optional hint={<GuideText text={STOP_GUIDE.message} />}>
+      <ConfigField path="config.message" label="Message" optional hint={<CodeText text={STOP_GUIDE.message} />}>
         <TemplateEditor
           value={config.message ?? ""}
           onChange={(next) => setConfig({ message: next || undefined }, "message")}
@@ -580,7 +581,7 @@ export const StopSettings: React.FC = () => {
         help={
           <>
             <p>
-              <GuideText text={STOP_GUIDE.value} />
+              <CodeText text={STOP_GUIDE.value} />
             </p>
             <p>It is what a Run workflow block that started this run gets as its output.</p>
           </>
@@ -757,7 +758,7 @@ export const SubWorkflowSettings: React.FC = () => {
         optional
         help={
           <p>
-            <GuideText text={guideItemText(CHILD_RUN, "input") ?? ""} />
+            <CodeText text={guideItemText(CHILD_RUN, "input") ?? ""} />
           </p>
         }
         hint={

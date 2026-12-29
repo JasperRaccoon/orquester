@@ -50,6 +50,7 @@ import {
 } from "../../../lib/workflows/process-settings";
 import { Editor } from "../../files/Editor";
 import { Button } from "../../ui/button";
+import { CodeText } from "../../ui/code-text";
 import { Dropdown, DropdownEmpty, DropdownItem, DropdownLabel, DropdownSeparator } from "../../ui/dropdown";
 import { Modal, ModalCloseButton } from "../../ui/modal";
 import { FullScreenEditor } from "../phone/FullScreenEditor";
@@ -71,7 +72,7 @@ import {
   ViewButton,
   type KeyValueRow
 } from "../ui/controls";
-import { GuideItems, GuideSections, GuideText } from "../ui/GuideText";
+import { GuideItems, GuideSections } from "../ui/GuideText";
 import { Hint, OpenLargerButton } from "./form";
 import {
   ConfigField,
@@ -665,7 +666,7 @@ const JSON_BODY_HELP = (
     <p>Put a value in as {"{{ … | json }}"} (no quotes around it): the filter writes it as JSON, so text with quotes or line breaks can't break the body.</p>
     {HTTP_BODY_GUIDE !== undefined ? (
       <p>
-        <GuideText text={HTTP_BODY_GUIDE} />
+        <CodeText text={HTTP_BODY_GUIDE} />
       </p>
     ) : null}
     <p>If the filled-in text isn't valid JSON, the block fails without sending.</p>

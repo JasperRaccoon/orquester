@@ -34,13 +34,14 @@ import {
 import { blockElapsedMs, blockStatusView, formatStepDuration, runStatusView, type StatusView } from "../../../lib/workflows/run-view";
 import { Badge } from "../../ui/badge";
 import { Button } from "../../ui/button";
+import { CodeText } from "../../ui/code-text";
 import { ConfirmDialog } from "../../ui/confirm-dialog";
 import { SkeletonRows } from "../../ui/skeleton";
 import { usePhoneLayout } from "../phone/phone-context";
 import { JsonTree } from "../runs/JsonTree";
 import { StatusGlyph, statusText, useNow } from "../runs/shared";
 import { Callout, CopyChip, Disclosure, SmallButton, TextArea } from "../ui/controls";
-import { GuideItems, GuideSections, GuideText } from "../ui/GuideText";
+import { GuideItems, GuideSections } from "../ui/GuideText";
 import { GateRunSection } from "../gates/GateDecision";
 import { ASIDE_BUTTON, FormSection, GroupLabel, Hint, Messages } from "./form";
 import { fieldMessages, useInspector } from "./inspector-context";
@@ -71,7 +72,7 @@ const UseItsData: React.FC = () => {
     return (
       <FormSection title="Read it from other blocks">
         <p className={MUTED}>
-          <GuideText text={entry.output} /> Nothing runs after it.
+          <CodeText text={entry.output} /> Nothing runs after it.
         </p>
       </FormSection>
     );
@@ -112,7 +113,7 @@ const UseItsData: React.FC = () => {
           What it holds
         </GroupLabel>
         <p className="break-words text-xs text-neutral-300">
-          <GuideText text={entry.output} />
+          <CodeText text={entry.output} />
         </p>
       </div>
     </FormSection>

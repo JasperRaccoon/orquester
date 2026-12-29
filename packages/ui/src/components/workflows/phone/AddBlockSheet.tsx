@@ -12,6 +12,7 @@ import { WORKFLOW_BLOCK_CATALOG, type WorkflowNodeType } from "@orquester/api";
 
 import { cn } from "../../../lib/cn";
 import { filterPalette } from "../../../lib/workflows/catalog-ui";
+import { CodeText } from "../../ui/code-text";
 import { Input } from "../../ui/input";
 import { BlockTile } from "../AddBlockMenu";
 import { WorkflowSheet } from "./WorkflowSheet";
@@ -26,19 +27,6 @@ export interface AddBlockSheetProps {
   /** Only triggers (an empty workflow's first block). */
   triggersOnly?: boolean;
   onPick: (type: WorkflowNodeType) => void;
-}
-
-/** The catalogue's `code` spans as code. */
-function withCode(text: string): React.ReactNode {
-  return text.split(/`([^`]+)`/).map((part, index) =>
-    index % 2 === 1 ? (
-      <code key={index} className="rounded bg-neutral-800/80 px-1 font-mono text-micro text-neutral-300">
-        {part}
-      </code>
-    ) : (
-      part
-    )
-  );
 }
 
 export const AddBlockSheet: React.FC<AddBlockSheetProps> = ({ open, onClose, context, allowTriggers, triggersOnly = false, onPick }) => {
@@ -114,7 +102,7 @@ export const AddBlockSheet: React.FC<AddBlockSheetProps> = ({ open, onClose, con
                     <BlockTile type={type} />
                     <span className="min-w-0 flex-1">
                       <span className="block text-sm font-medium text-neutral-100">{entry.title}</span>
-                      <span className="line-clamp-2 text-xs text-neutral-400">{withCode(entry.description)}</span>
+                      <span className="line-clamp-2 text-xs text-neutral-400"><CodeText text={entry.description} /></span>
                     </span>
                   </button>
                 );

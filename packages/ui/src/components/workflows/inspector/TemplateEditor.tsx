@@ -33,8 +33,8 @@ import CodeMirror, {
 import { isPromptVariableName } from "@orquester/api";
 
 import { cn } from "../../../lib/cn";
-import { splitGuideText } from "../../../lib/workflows/guide-text";
 import { templateCompletions, type CompletionScope } from "../../../lib/workflows/inspector-autocomplete";
+import { splitCodeSpans } from "../../ui/code-text";
 import { useFieldControl, useReadOnly } from "../ui/controls";
 
 export interface TemplateEditorProps {
@@ -138,7 +138,7 @@ function tokenPlugin(promptVariables: boolean, known: ReadonlySet<string> | null
 function completionInfo(text: string): () => Node {
   return () => {
     const root = document.createElement("div");
-    for (const span of splitGuideText(text)) {
+    for (const span of splitCodeSpans(text)) {
       if (span.code) {
         const code = document.createElement("code");
         code.textContent = span.text;

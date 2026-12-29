@@ -1,8 +1,7 @@
 /**
  * The shared workflow guide (`@orquester/api` guide.ts) in the inspector's
- * help: a text with its `backtick` spans as <code>, a list of facts (a term
- * and what it means), titled sections of them, and a block type's
- * description with the guide's sections on what it outputs.
+ * help: a list of facts (a term and what it means), titled sections of them,
+ * and a block type's description with the guide's sections on what it outputs.
  */
 
 import React from "react";
@@ -10,24 +9,8 @@ import React from "react";
 import { WORKFLOW_BLOCK_CATALOG, type WorkflowGuideItem, type WorkflowGuideSection, type WorkflowNodeType } from "@orquester/api";
 
 import { cn } from "../../../lib/cn";
-import { blockOutputGuide, splitGuideText } from "../../../lib/workflows/guide-text";
-
-const CODE_CLASS = "rounded bg-neutral-800/70 px-1 font-mono text-[0.95em] text-neutral-200 [overflow-wrap:anywhere] box-decoration-clone";
-
-/** One guide text, its `backtick` spans as code. */
-export const GuideText: React.FC<{ text: string }> = ({ text }) => (
-  <>
-    {splitGuideText(text).map((span, index) =>
-      span.code ? (
-        <code key={index} className={CODE_CLASS}>
-          {span.text}
-        </code>
-      ) : (
-        <React.Fragment key={index}>{span.text}</React.Fragment>
-      )
-    )}
-  </>
-);
+import { blockOutputGuide } from "../../../lib/workflows/guide-text";
+import { CodeText } from "../../ui/code-text";
 
 /**
  * Facts as a two-column list: the term (monospace) beside its text; a fact
@@ -45,12 +28,12 @@ export const GuideItems: React.FC<{
         <React.Fragment key={index}>
           <div className="font-mono text-neutral-200 [overflow-wrap:anywhere]">{termLabel ? termLabel(item.term) : item.term}</div>
           <div className="min-w-0 break-words">
-            <GuideText text={item.text} />
+            <CodeText text={item.text} />
           </div>
         </React.Fragment>
       ) : (
         <div key={index} className="col-span-2 min-w-0 break-words">
-          <GuideText text={item.text} />
+          <CodeText text={item.text} />
         </div>
       )
     )}
@@ -82,12 +65,12 @@ export const BlockGuide: React.FC<{ type: WorkflowNodeType }> = ({ type }) => {
   return (
     <>
       <p>
-        <GuideText text={entry.description} />
+        <CodeText text={entry.description} />
       </p>
       {type !== "note" ? (
         <p>
           <span className="font-medium text-neutral-100">What it outputs: </span>
-          <GuideText text={entry.output} />
+          <CodeText text={entry.output} />
         </p>
       ) : null}
       {sections.length > 0 ? <GuideSections sections={sections} className="pt-1" /> : null}

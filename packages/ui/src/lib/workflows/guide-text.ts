@@ -1,42 +1,9 @@
 /**
  * Reading the shared workflow guide (`@orquester/api` guide.ts) in the editor:
- * its texts mark code with `backticks`, and a block's inspector help shows the
- * guide sections about what the block outputs.
+ * its items and sections by name, and those about what a block outputs.
  */
 
 import { WORKFLOW_BLOCK_GUIDES, type WorkflowGuideItem, type WorkflowGuideSection, type WorkflowNodeType } from "@orquester/api";
-
-/** A run of guide text: plain, or code (it was between backticks). */
-export interface GuideSpan {
-  code: boolean;
-  text: string;
-}
-
-/**
- * Split a guide text at its backticks: `a \`b\` c` → plain "a ", code "b",
- * plain " c". A backtick without a partner stays in the text as written.
- */
-export function splitGuideText(text: string): GuideSpan[] {
-  const spans: GuideSpan[] = [];
-  const push = (code: boolean, value: string): void => {
-    if (value.length === 0) return;
-    const last = spans[spans.length - 1];
-    if (last !== undefined && last.code === code) last.text += value;
-    else spans.push({ code, text: value });
-  };
-  let rest = text;
-  for (;;) {
-    const open = rest.indexOf("`");
-    const close = open < 0 ? -1 : rest.indexOf("`", open + 1);
-    if (close < 0) {
-      push(false, rest);
-      return spans;
-    }
-    push(false, rest.slice(0, open));
-    push(true, rest.slice(open + 1, close));
-    rest = rest.slice(close + 1);
-  }
-}
 
 /** The text of the guide item called `term`, if the list has one. */
 export function guideItemText(items: readonly WorkflowGuideItem[], term: string): string | undefined {

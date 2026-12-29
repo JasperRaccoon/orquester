@@ -17,6 +17,7 @@ import type { MachineProblem } from "@orquester/api";
 import { cn } from "../../lib/cn";
 import { Badge as UiBadge, type BadgeTone } from "../ui/badge";
 import { Button } from "../ui/button";
+import { CodeText } from "../ui/code-text";
 import { Skeleton } from "../ui/skeleton";
 import { Switch } from "../ui/switch";
 
@@ -699,22 +700,10 @@ export const LoadErrorNotice: React.FC<{ title: string; onRetry: () => void; chi
   </Notice>
 );
 
-/** `text` with its `backticked` parts as code (fixes name commands that way). */
-const withCode = (text: string): React.ReactNode =>
-  text.split(/(`[^`]+`)/).map((part, index) =>
-    part.startsWith("`") && part.endsWith("`") && part.length > 2 ? (
-      <code key={index} className="rounded bg-neutral-800 px-1 py-px font-mono text-micro text-neutral-200">
-        {part.slice(1, -1)}
-      </code>
-    ) : (
-      <React.Fragment key={index}>{part}</React.Fragment>
-    )
-  );
-
-/** A machine or tailnet problem and how to fix it. */
+/** A machine or tailnet problem and how to fix it (fixes name commands in backticks). */
 export const ProblemNotice: React.FC<{ problem: MachineProblem; tone?: "warn" | "danger" }> = ({ problem, tone = "warn" }) => (
-  <Notice tone={tone} title={withCode(problem.message)}>
-    {problem.fix && <p className="whitespace-pre-wrap">{withCode(problem.fix)}</p>}
+  <Notice tone={tone} title={<CodeText text={problem.message} />}>
+    {problem.fix && <p className="whitespace-pre-wrap"><CodeText text={problem.fix} /></p>}
   </Notice>
 );
 
