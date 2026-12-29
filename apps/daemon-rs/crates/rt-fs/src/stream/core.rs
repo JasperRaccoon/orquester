@@ -438,17 +438,21 @@ impl Core {
         }
         drop(gone);
     }
-    /// A listener that panics breaks the stream: it is destroyed, or whoever waits for its end would wait for ever.
+    /// A listener that panics breaks the stream: once the others are told it is destroyed, or whoever waits for its end would wait for ever.
     pub fn emit(self: &Rc<Self>, ev: Ev, payload: &Payload) -> bool {
         let now = self.listeners[ev as usize].borrow().clone();
+        let mut panicked = None;
         for l in &now {
             if l.once {
                 self.off(ev, l.id);
             }
             if let Err(panic) = catch_unwind(AssertUnwindSafe(|| (l.f)(payload))) {
-                self.destroy(None);
-                resume_unwind(panic);
+                panicked.get_or_insert(panic);
             }
+        }
+        if let Some(panic) = panicked {
+            self.destroy(None);
+            resume_unwind(panic);
         }
         if let (true, Ev::Error, Payload::Error(e)) = (now.is_empty(), ev, payload) {
             uncaught(e);
@@ -546,16 +550,19 @@ impl Core {
             c.check_error(err.as_ref());
             c.set_both(CLOSED);
             next_tick(move || {
-                if let Some(e) = err {
-                    c.emit_error(&e);
-                }
-                if !c.any(HANDLE_CLOSE) {
-                    return c.emit_close();
-                }
-                tokio::task::spawn_local(async move {
-                    after_microtasks(12).await;
+                // 'close' comes whatever a listener of 'error' did.
+                let told = catch_unwind(AssertUnwindSafe(|| err.iter().for_each(|e| c.emit_error(e))));
+                if c.any(HANDLE_CLOSE) {
+                    tokio::task::spawn_local(async move {
+                        after_microtasks(12).await;
+                        c.emit_close();
+                    });
+                } else {
                     c.emit_close();
-                });
+                }
+                if let Err(panic) = told {
+                    resume_unwind(panic);
+                }
             });
         });
         let destroy = self.methods.borrow().destroy.clone();

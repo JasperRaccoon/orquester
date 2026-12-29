@@ -612,5 +612,16 @@ fn a_panic_in_a_listener_or_a_source_does_not_keep_the_end_of_the_stream_waiting
             let over = tokio::time::timeout(std::time::Duration::from_secs(60), finished(&stream)).await;
             assert_eq!(over.expect("the end is told").unwrap_err().code(), Some("ERR_STREAM_PREMATURE_CLOSE"));
         }
+        // The listeners after it are told, and 'close' follows the 'error'.
+        let failing = PassThrough::new();
+        failing.on_error(|_| panic!("a listener"));
+        failing.on_close(|| panic!("a listener"));
+        let (told, closed) = (finished(&failing.stream()), rt_core::Deferred::new());
+        let done = closed.clone();
+        failing.on_close(move || _ = done.resolve(()));
+        failing.destroy_with(Error::new("failed"));
+        let both = async { (told.await, closed.promise().await) };
+        let (over, ()) = tokio::time::timeout(std::time::Duration::from_secs(60), both).await.expect("both are told");
+        assert_eq!(over.unwrap_err().message(), "failed");
     });
 }
