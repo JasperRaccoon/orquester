@@ -114,6 +114,12 @@ test("Grok in a box: signed in through grok.com's auth provider, its config over
     // The overlay the box's Grok reads carries the login command.
     const overlay = await readFile(join(fake.context.tmpDir(), "grok-config", "t1", "orquester-grok.toml"), "utf8");
     assert.match(overlay, /\[auth\]\nauth_provider_command = '\/opt\/orq-agent' token grok --account acct-7|auth_provider_command = "'\/opt\/orq-agent' token grok --account acct-7"/);
+    // This `grok inspect` lists no skills: the composer has none, and the log says why.
+    assert.deepEqual((await adapter.sessionCatalog!("t1"))?.skills, []);
+    assert.deepEqual(
+      fake.logs.filter((log) => log.level === "warn" && log.message === "grok: could not list the skills").map((log) => log.detail),
+      [{ error: "grok inspect --json in the box printed no report that reads" }]
+    );
   } finally {
     await adapter.stopAll();
   }
