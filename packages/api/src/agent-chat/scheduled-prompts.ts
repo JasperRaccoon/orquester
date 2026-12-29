@@ -27,8 +27,8 @@ export const SCHEDULED_PROMPT_PREVIEW_CHARS = 280;
 /**
  * Where a scheduled prompt stands:
  * - `scheduled`: armed, waiting for its time;
- * - `waiting`: its time came while the chat was busy (a turn, an approval, a question); it goes
- *   out once the chat is idle;
+ * - `waiting`: due, or sent by the user ahead of its time, while the chat was busy (a turn, an
+ *   approval, a question) or its host unavailable; it goes out once the chat can take it;
  * - `sending`: being posted now;
  * - `failed`: the chat refused it ({@link ScheduledPromptView.error}); kept until retried or cancelled.
  *

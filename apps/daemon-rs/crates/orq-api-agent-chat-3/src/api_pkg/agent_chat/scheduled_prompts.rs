@@ -33,7 +33,8 @@ rt::string_enum! {
         /// Armed, waiting for its time.
         #[default]
         Scheduled = "scheduled",
-        /// Its time came while the chat was busy (a turn, an approval, a question); it goes out once the chat is idle.
+        /// Due, or sent by the user ahead of its time, while the chat was busy (a turn, an approval, a question) or its host unavailable; it
+        /// goes out once the chat can take it.
         Waiting = "waiting",
         /// Being posted now.
         Sending = "sending",
