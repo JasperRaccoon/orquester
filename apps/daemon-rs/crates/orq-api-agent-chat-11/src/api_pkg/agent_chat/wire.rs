@@ -2,10 +2,10 @@
 //!
 //! Agent chat: HTTP routes, command bodies, stream frames and bus events.
 //!
-//! Every chat route lives under `/api/sessions/:id/` and is proxied by the daemon to the agent host. They inherit bearer auth on
-//! HTTP, no auth on the unix socket, the SPA-fallback exclusion and the service-worker bypass, all unchanged. The chat stream
-//! does **not** get the `?token=` carve-out that `/ws` and `/api/fs/download` have: nothing here is fetched by a bare browser
-//! navigation.
+//! Most routes live under `/api/sessions/:id/`. The commands and the thread reads are proxied to the agent host; a route marked
+//! daemon-owned is not. They inherit bearer auth on HTTP, no auth on the unix socket, the SPA-fallback exclusion and the
+//! service-worker bypass, all unchanged. None takes a `?token=`, the chat stream included; only [`agent_chat_routes::visual`],
+//! which an iframe fetches, is authorised by its signature instead of the bearer.
 //!
 //! In Rust: `agentChatRoutes` is the module [`agent_chat_routes`]; a body's `commandId` is a plain first field of each command
 //! struct; `x?: true` is a `bool` written only when true. These structs are for building bodies and reading answers: a route
@@ -28,7 +28,6 @@ use orq_api_agent_chat_4::api_pkg::agent_chat::thread::{
     CausedBy, Checkpoint, LatestTurnSummary, ThreadItem, ThreadMessageRole, ThreadSessionStatus, ThreadSnapshotPayload, TurnState,
 };
 use orq_api_agent_chat_5::api_pkg::agent_chat::domain_events::DomainEvent;
-use orq_api_agent_chat_8::api_pkg::agent_chat::mcp_app::McpAppCallToolResult;
 use rt::json;
 use rt::serde_ext::{lenient, lenient_vec};
 use serde::de::DeserializeOwned;
@@ -100,7 +99,7 @@ rt::string_enum! {
     pub enum McpAppOperation {
         /// [`McpAppToolInfoRequest`] → [`McpAppToolInfoResponse`].
         ToolInfo = "tool-info",
-        /// [`McpAppCallToolRequest`] → [`McpAppCallToolResponse`].
+        /// [`McpAppCallToolRequest`] → `McpAppCallToolResult`.
         CallTool = "call-tool",
         /// [`McpAppReadResourceRequest`] → [`McpAppReadResourceResponse`].
         ReadResource = "read-resource",
@@ -147,9 +146,6 @@ pub struct McpAppCallToolRequest {
     pub name: String,
     pub arguments: Map<String, Value>,
 }
-
-/// The answer to `call-tool`.
-pub type McpAppCallToolResponse = McpAppCallToolResult;
 
 /// `read-resource`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -282,9 +278,10 @@ pub mod agent_chat_routes {
 
     /// Usage-limit recovery of a limited chat (`usage_limit`), daemon-owned like [`account`], never proxied to the host, both
     /// transports. `POST`:
-    /// - `auto-resume` (`UsageLimitAutoResumeRequest`): arm or cancel the automatic resume;
-    /// - `resume` (`UsageLimitResumeRequest`): send the continue message now;
-    /// - `switch` (`UsageLimitSwitchRequest`): move to another account of the family and continue;
+    /// - `auto-resume` (`{ armed: boolean }`): arm or cancel the automatic resume;
+    /// - `resume` (`{ commandId }`): send the continue message now; a retry with the same id never sends twice;
+    /// - `switch` (`{ commandId, accountId? }`): move to another account of the family and continue; without `accountId` the
+    ///   daemon picks the best account;
     /// - `dismiss-failover` (no body): clear the "switched account" notice.
     ///
     /// Each answers `UsageLimitActionResponse`; refusals are the envelope (409 `COMMAND_REJECTED` when the chat is not
@@ -1046,7 +1043,7 @@ pub type SessionStopCommandBody = AgentChatCommandBase;
 ///
 /// Applied on the **next message**: the daemon recomposes the launch environment and records the new identity, and the
 /// ensure-session step restarts the provider child on the send path, carrying the resume cursor. It is not in
-/// [`AgentChatCommandBody`] because it is not a proxied command (see [`agent_chat_routes::account`]), but it answers the same
+/// [`AgentChatCommandName`] because it is not a proxied command (see [`agent_chat_routes::account`]), but it answers the same
 /// [`CommandReceiptResponse`] and the same [`AgentChatErrorCode`]s.
 #[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1085,46 +1082,6 @@ pub const IDENTITY_CHANGED_ACTIVITY_KIND: &str = "session.identity-changed";
 /// profile id or `null` for Global; the client resolves the id to the profile's current name at render time.
 pub const PROFILE_CHANGED_ACTIVITY_KIND: &str = "session.profile-changed";
 
-/// A command's body, by command name. Written as the body alone; the name travels in the route, so a body is read as the type
-/// its name says, never as this enum.
-#[derive(Clone, Debug, PartialEq, Serialize)]
-#[serde(untagged)]
-pub enum AgentChatCommandBody {
-    Turn(TurnCommandBody),
-    Interrupt(InterruptCommandBody),
-    Approval(ApprovalCommandBody),
-    Answer(AnswerCommandBody),
-    Dismiss(DismissCommandBody),
-    Revert(RevertCommandBody),
-    Compact(CompactCommandBody),
-    Mode(ModeCommandBody),
-    Background(BackgroundCommandBody),
-    TaskStop(TaskStopCommandBody),
-    SessionStop(SessionStopCommandBody),
-}
-
-impl AgentChatCommandBody {
-    /// The command this body belongs to.
-    pub const fn name(&self) -> AgentChatCommandName {
-        match self {
-            Self::Turn(_) => AgentChatCommandName::Turn,
-            Self::Interrupt(_) => AgentChatCommandName::Interrupt,
-            Self::Approval(_) => AgentChatCommandName::Approval,
-            Self::Answer(_) => AgentChatCommandName::Answer,
-            Self::Dismiss(_) => AgentChatCommandName::Dismiss,
-            Self::Revert(_) => AgentChatCommandName::Revert,
-            Self::Compact(_) => AgentChatCommandName::Compact,
-            Self::Mode(_) => AgentChatCommandName::Mode,
-            Self::Background(_) => AgentChatCommandName::Background,
-            Self::TaskStop(_) => AgentChatCommandName::TaskStop,
-            Self::SessionStop(_) => AgentChatCommandName::SessionStop,
-        }
-    }
-}
-
-/// Maps each command name to its body type: the variants of [`AgentChatCommandBody`].
-pub type AgentChatCommandBodies = AgentChatCommandBody;
-
 // --- Responses ---
 
 /// The receipt response: the sequence the command landed at, or the recorded sequence for a repeated `commandId`, so a retry
@@ -1152,12 +1109,13 @@ rt::string_enum! {
         CompactionUnavailable = "COMPACTION_UNAVAILABLE",
         /// 503: the host is restarting; the client retries the SAME `commandId`.
         HostUnavailable = "HOST_UNAVAILABLE",
-        /// 503: the host has no usable thread index right now (driver missing, file being rebuilt). Only `GET …/history` answers
-        /// it: `GET /api/agent/search` answers 200 with `indexed:false` and no hits, and nothing about the live thread is
-        /// affected.
+        /// 503: the host has no usable thread index right now (driver missing, file being rebuilt). History and prompt reads
+        /// answer it; `GET /api/agent/search` never does (it answers 200 with `indexed:false` and no hits), and nothing about the
+        /// live thread is affected.
         IndexUnavailable = "INDEX_UNAVAILABLE",
-        /// 404: only `GET …/items/:itemId/output` answers it: the thread has no such item, or the item names no tool call. A code
-        /// of its own because a host that predates the route answers the miss as its generic 404 `THREAD_NOT_FOUND`, the code
+        /// 404: `GET …/items/:itemId/output`: the thread has no such item, or the item names no tool call; an MCP app request: no
+        /// app behind that row; a scheduled prompt already sent or cancelled. A code of its own because a host that predates the
+        /// output route answers the miss as its generic 404 `THREAD_NOT_FOUND`, the code
         /// `GET …/items/:itemId` gives a missing item, and a reader must tell the two apart.
         ItemNotFound = "ITEM_NOT_FOUND",
         /// 404: only `GET …/prompts/:messageId` answers it: the thread has no such message, or not one the user sent. Its own
@@ -1535,20 +1493,6 @@ pub const AGENT_CHAT_REPLAY_MAX_EVENTS: i64 = 1_000;
 /// The other budget: the range's payload bytes.
 pub const AGENT_CHAT_REPLAY_PAYLOAD_BUDGET_BYTES: i64 = 8 * 1024 * 1024;
 
-/// Query of the stream and of `GET …/thread`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AgentChatEventsQuery {
-    #[serde(default, with = "rt::serde_ext::int_opt", skip_serializing_if = "Option::is_none")]
-    pub after: Option<i64>,
-    /// The snapshot the read may answer with: absent, the whole retained window, as every client before the parameter expects.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub window: Option<ThreadReadWindow>,
-    /// [`AGENT_ROWS_QUERY_PARAM`]: leave a settled agent's own rows out of a snapshot.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub agent_rows: Option<AgentRowsMode>,
-}
-
 rt::string_enum! {
     /// Which window a snapshot carries: `?window=` on `GET …/events` and `GET …/thread`. `Recent`: the latest turns whole,
     /// and of the settled turns before them only the rows live state is read from, the rest a history page away, the snapshot's
@@ -1734,14 +1678,6 @@ pub struct AgentProvidersResponse {
 }
 
 /// `POST /api/agent/providers/:id/refresh`.
-#[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RefreshProviderRequest {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub cwd: Option<String>,
-}
-
-/// The answer to a [`RefreshProviderRequest`].
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RefreshProviderResponse {
@@ -2000,22 +1936,6 @@ pub struct AgentProvidersChangedPayload {
     /// The adapter whose snapshot changed, when the change was scoped to one.
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub adapter_id: Option<AgentAdapterId>,
-}
-
-rt::string_enum! {
-    /// The bus event types agent chat adds.
-    pub enum AgentChatEventType {
-        /// [`AgentChatTurnEventPayload`].
-        Turn = "agentChat.turn",
-        /// [`AgentChatPendingEventPayload`].
-        Pending = "agentChat.pending",
-        /// `AgentChatSecretRequestEventPayload`.
-        SecretRequest = "agentChat.secretRequest",
-        /// An Orquester approval card opened or closed (`AgentChatToolApprovalEventPayload`).
-        ToolApproval = "agentChat.toolApproval",
-        /// [`AgentProvidersChangedPayload`].
-        ProvidersChanged = "agent.providers.changed",
-    }
 }
 
 // --- Reply subscriptions: socket-only ---

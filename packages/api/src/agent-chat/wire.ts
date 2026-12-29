@@ -2,12 +2,13 @@
  * Agent chat — HTTP routes, command
  * bodies, stream frames and bus events.
  *
- * Every chat route lives under `/api/sessions/:id/` and is proxied by the
- * daemon to the agent host. They inherit bearer auth on HTTP, no auth on the
- * unix socket, the SPA-fallback exclusion and the service-worker bypass,
- * all unchanged. The chat stream does **not** get the `?token=` carve-out that
- * `/ws` and `/api/fs/download` have — nothing here is fetched by a bare
- * browser navigation.
+ * Most routes live under `/api/sessions/:id/`. The commands and the thread
+ * reads are proxied to the agent host; a route marked daemon-owned is not.
+ * They inherit bearer auth on HTTP, no auth on the unix socket, the
+ * SPA-fallback exclusion and the service-worker bypass, all unchanged. None
+ * takes a `?token=`, the chat stream included; only
+ * {@link agentChatRoutes.visual}, which an iframe fetches, is authorised by
+ * its signature instead of the bearer.
  */
 
 import type {
@@ -24,7 +25,6 @@ import type {
 } from "./adapter-types.ts";
 import type { DomainEvent } from "./domain-events.ts";
 import type { AgentGoalStatus } from "./goal.ts";
-import type { McpAppCallToolResult } from "./mcp-app.ts";
 import type { DelegateView, InterruptCause } from "./delegation.ts";
 import type { MergeBackRequest } from "./lineage.ts";
 import type { ApprovalDecision, TurnTokenUsage } from "./runtime-events.ts";
@@ -99,8 +99,6 @@ export interface McpAppCallToolRequest {
   arguments: Record<string, unknown>;
 }
 
-export type McpAppCallToolResponse = McpAppCallToolResult;
-
 export interface McpAppReadResourceRequest {
   uri: string;
 }
@@ -165,8 +163,9 @@ export const agentChatRoutes = {
   /**
    * Usage-limit recovery of a limited chat (`usage-limit.ts`), daemon-owned like
    * {@link agentChatRoutes.account} — never proxied to the host, both transports. `POST`:
-   * - `auto-resume` (`UsageLimitAutoResumeRequest`): arm or cancel the automatic resume;
-   * - `resume` (`UsageLimitResumeRequest`): send the continue message now;
+   * - `auto-resume` (`{ armed: boolean }`): arm or cancel the automatic resume;
+   * - `resume` (`{ commandId }`): send the continue message now; a retry with the same id never sends
+   *   twice;
    * - `switch` (`UsageLimitSwitchRequest`): move to another account of the family and continue;
    * - `dismiss-failover` (no body): clear the "switched account" notice.
    * Each answers `UsageLimitActionResponse`; refusals are the envelope (409
@@ -585,20 +584,6 @@ export interface ThreadPromptTextResponse {
   truncated: boolean;
 }
 
-/** The `name` accepted by `AgentChatTransport.command(sessionId, name, body)`. */
-export type AgentChatCommandName =
-  | "turn"
-  | "interrupt"
-  | "approval"
-  | "answer"
-  | "dismiss"
-  | "revert"
-  | "compact"
-  | "mode"
-  | "background"
-  | "task/stop"
-  | "session/stop";
-
 /** The eleven command names, in table order. */
 export const AGENT_CHAT_COMMAND_NAMES = [
   "turn",
@@ -612,7 +597,10 @@ export const AGENT_CHAT_COMMAND_NAMES = [
   "background",
   "task/stop",
   "session/stop"
-] as const satisfies readonly AgentChatCommandName[];
+] as const;
+
+/** The `name` accepted by `AgentChatTransport.command(sessionId, name, body)`. */
+export type AgentChatCommandName = (typeof AGENT_CHAT_COMMAND_NAMES)[number];
 
 /** Resolve a command name to its route. */
 export function agentChatCommandPath(sessionId: string, name: AgentChatCommandName): string {
@@ -967,19 +955,6 @@ export const IDENTITY_CHANGED_ACTIVITY_KIND = "session.identity-changed";
  */
 export const PROFILE_CHANGED_ACTIVITY_KIND = "session.profile-changed";
 
-export type AgentChatCommandBody =
-  | TurnCommandBody
-  | InterruptCommandBody
-  | ApprovalCommandBody
-  | AnswerCommandBody
-  | DismissCommandBody
-  | RevertCommandBody
-  | CompactCommandBody
-  | ModeCommandBody
-  | BackgroundCommandBody
-  | TaskStopCommandBody
-  | SessionStopCommandBody;
-
 /** Maps each command name to its body type. */
 export interface AgentChatCommandBodies {
   turn: TurnCommandBody;
@@ -1013,79 +988,67 @@ export interface CommandReceiptResponse {
  * these: `/turn` returns as soon as the command is recorded, and a provider
  * that then refuses appends an activity with tone `error` instead.
  */
-export type AgentChatErrorCode =
+export const AGENT_CHAT_ERROR_CODES = [
   /** 400 — the body failed validation (bounds, unknown decision, bad turn count). */
-  | "INVALID_COMMAND"
+  "INVALID_COMMAND",
   /** 404 — no thread, or it was deleted between the client's snapshot and the post. */
-  | "THREAD_NOT_FOUND"
+  "THREAD_NOT_FOUND",
   /** 409 — that `commandId` is recorded against a different thread. Never replayed. */
-  | "COMMAND_ID_CONFLICT"
+  "COMMAND_ID_CONFLICT",
   /** 409 — an invariant: revert past `turnCount`, revert while a turn is active, … */
-  | "COMMAND_REJECTED"
+  "COMMAND_REJECTED",
   /** 409 — a turn is running or another compaction is in flight. */
-  | "COMPACTION_UNAVAILABLE"
+  "COMPACTION_UNAVAILABLE",
   /** 503 — the host is restarting; the client retries the SAME `commandId`. */
-  | "HOST_UNAVAILABLE"
+  "HOST_UNAVAILABLE",
   /**
    * 503 — the host has no usable thread index right now (driver missing, file
-   * being rebuilt). Only `GET …/history` answers it: `GET /api/agent/search`
-   * is never an error for "no index" — it answers 200 with `indexed:false`
-   * and no hits — and nothing about the live thread is affected.
+   * being rebuilt). History and prompt reads answer it; `GET /api/agent/search`
+   * never does — it answers 200 with `indexed:false` and no hits — and
+   * nothing about the live thread is affected.
    */
-  | "INDEX_UNAVAILABLE"
+  "INDEX_UNAVAILABLE",
   /**
-   * 404 — only `GET …/items/:itemId/output` answers it: the thread has no such
-   * item, or the item names no tool call. A code of its own because a host
-   * that predates the route answers the miss as its generic 404
+   * 404 — `GET …/items/:itemId/output`: the thread has no such item, or the
+   * item names no tool call; an MCP app request: no app behind that row; a
+   * scheduled prompt already sent or cancelled. A code of its own because a
+   * host that predates the output route answers the miss as its generic 404
    * `THREAD_NOT_FOUND` ("No route for GET …") — the code `GET …/items/:itemId`
    * gives a missing item — and a reader must tell the two apart.
    */
-  | "ITEM_NOT_FOUND"
+  "ITEM_NOT_FOUND",
   /**
    * 404 — only `GET …/prompts/:messageId` answers it: the thread has no such
    * message, or not one the user sent. Its own code for `ITEM_NOT_FOUND`'s
    * reason: a host that predates the route answers the miss as its generic
    * 404 `THREAD_NOT_FOUND`.
    */
-  | "PROMPT_NOT_FOUND"
+  "PROMPT_NOT_FOUND",
   /**
    * 409 when a delivery or idle compaction precondition fails. No receipt is recorded,
    * so the same command can retry when the thread is ready.
    */
-  | "TURN_NOT_IDLE"
+  "TURN_NOT_IDLE",
   /**
    * 404 — only `POST …/agent-rows` answers it: the thread has no open stream with that
    * `streamId` (it closed, or the client is reconnecting). The client asks again on the stream
    * it opens next. Its own code because a host that predates the route answers its generic
    * route-miss 404 `THREAD_NOT_FOUND`, and the client must tell "ask again" from "never".
    */
-  | "STREAM_NOT_FOUND"
+  "STREAM_NOT_FOUND",
   /**
    * 409 — host ↔ daemon only: the thread belongs to another agent host. The daemon re-routes and
    * retries; it never reaches a client.
    */
-  | "THREAD_NOT_OWNED"
+  "THREAD_NOT_OWNED",
   /**
    * 409 — host ↔ daemon only: a retiring host refuses to create a thread. The daemon
    * sends creation to the primary; it never reaches a client.
    */
-  | "HOST_RETIRING";
-
-export const AGENT_CHAT_ERROR_CODES = [
-  "INVALID_COMMAND",
-  "THREAD_NOT_FOUND",
-  "COMMAND_ID_CONFLICT",
-  "COMMAND_REJECTED",
-  "COMPACTION_UNAVAILABLE",
-  "HOST_UNAVAILABLE",
-  "INDEX_UNAVAILABLE",
-  "ITEM_NOT_FOUND",
-  "PROMPT_NOT_FOUND",
-  "TURN_NOT_IDLE",
-  "STREAM_NOT_FOUND",
-  "THREAD_NOT_OWNED",
   "HOST_RETIRING"
-] as const satisfies readonly AgentChatErrorCode[];
+] as const;
+
+export type AgentChatErrorCode = (typeof AGENT_CHAT_ERROR_CODES)[number];
 
 /**
  * {@link AgentChatErrorCode} `TURN_NOT_IDLE`: a `turn` failed `ifIdle` or `ifReady`, or the
@@ -1327,18 +1290,6 @@ export const AGENT_CHAT_STREAM_BUFFER_LIMIT_BYTES = 8 * 1024 * 1024;
 export const AGENT_CHAT_REPLAY_MAX_EVENTS = 1_000;
 export const AGENT_CHAT_REPLAY_PAYLOAD_BUDGET_BYTES = 8 * 1024 * 1024;
 
-/** Query of the stream and of `GET …/thread`. */
-export interface AgentChatEventsQuery {
-  after?: number;
-  /**
-   * The snapshot the read may answer with (`ThreadReadWindow`): absent, the
-   * whole retained window, as every client before the parameter expects.
-   */
-  window?: ThreadReadWindow;
-  /** {@link AGENT_ROWS_QUERY_PARAM}: leave a settled agent's own rows out of a snapshot. */
-  agentRows?: AgentRowsMode;
-}
-
 /**
  * Which window a snapshot carries — `?window=` on `GET …/events` and `GET …/thread`.
  * `"recent"`: the latest turns whole, and of the settled turns before them only the rows live
@@ -1524,10 +1475,6 @@ export interface AgentProvidersResponse {
 }
 
 /** `POST /api/agent/providers/:id/refresh`. */
-export interface RefreshProviderRequest {
-  cwd?: string;
-}
-
 export interface RefreshProviderResponse {
   provider: ProviderSnapshot;
   /** True only when something actually changed — gates `agent.providers.changed`. */
@@ -1675,14 +1622,6 @@ export interface AgentProvidersChangedPayload {
   /** The adapter whose snapshot changed, when the change was scoped to one. */
   adapterId?: AgentAdapterId;
 }
-
-export type AgentChatEventType =
-  | "agentChat.turn"
-  | "agentChat.pending"
-  | "agentChat.secretRequest"
-  /** An Orquester approval card opened or closed (`AgentChatToolApprovalEventPayload`, `tool-approvals.ts`). */
-  | "agentChat.toolApproval"
-  | "agent.providers.changed";
 
 // ---------------------------------------------------------------------------
 // Reply subscriptions — socket-only
