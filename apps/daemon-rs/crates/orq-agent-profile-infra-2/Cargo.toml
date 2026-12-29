@@ -6,7 +6,6 @@ edition.workspace = true
 [dependencies]
 rt.workspace = true
 serde.workspace = true
-serde_json.workspace = true
 indexmap.workspace = true
 toml-patch.workspace = true
 orq-agent-host-support-1.workspace = true
@@ -16,6 +15,7 @@ orq-root-3.workspace = true
 orq-root-5.workspace = true
 
 [dev-dependencies]
+serde_json.workspace = true
 tokio.workspace = true
 
 [lints]

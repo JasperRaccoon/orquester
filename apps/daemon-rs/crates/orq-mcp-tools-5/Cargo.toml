@@ -6,7 +6,6 @@ edition.workspace = true
 [dependencies]
 rt.workspace = true
 serde.workspace = true
-serde_json.workspace = true
 indexmap.workspace = true
 zod.workspace = true
 orq-agent-chat-2.workspace = true
@@ -25,6 +24,7 @@ orq-mcp-tools-1.workspace = true
 orq-mcp-tools-3.workspace = true
 
 [dev-dependencies]
+serde_json.workspace = true
 
 [lints]
 workspace = true

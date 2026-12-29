@@ -4,7 +4,6 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
-async-trait.workspace = true
 fastify.workspace = true
 indexmap.workspace = true
 mcp-sdk.workspace = true
@@ -35,6 +34,7 @@ orq-workflows-1.workspace = true
 orq-workflows-agent-1.workspace = true
 
 [dev-dependencies]
+async-trait.workspace = true
 claude-sdk.workspace = true
 orq-adapter-claude-2.workspace = true
 orq-adapter-claude-3.workspace = true
