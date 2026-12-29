@@ -60,6 +60,7 @@ import {
   type WorkflowWriteResponse
 } from "@orquester/api";
 
+import { hostTimeZone } from "../../local-time-zone.ts";
 import { ownProjectName, resolveProject } from "../addressing.ts";
 import {
   agentLabel,
@@ -76,6 +77,7 @@ import {
 } from "../catalog/contract.ts";
 import type { DaemonApi } from "../daemon-api.ts";
 import { ToolError } from "../errors.ts";
+import { profileNames } from "../profiles.ts";
 import { clipText, fitJsonBytes, fitRows, jsonBytes, MAX_ECHO_CHARS, MAX_RESULT_BYTES, resultBytes, wholeUtf8Length } from "../result.ts";
 import {
   connectionsOf,
@@ -751,11 +753,6 @@ async function toNodeInput(api: DaemonApi, node: NodeInput, caller: ToolCaller):
   return { ...node, projectOverride: (await resolveProject(api, node.projectOverride, caller)).path };
 }
 
-/** The daemon host's own zone: what a schedule means when the caller names none. */
-function hostTimeZone(): string {
-  try { return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"; } catch { return "UTC"; }
-}
-
 /**
  * The ops as the daemon takes them: every project a caller names resolved (`set_project`, an added
  * block's `projectOverride`, and one an `update_node` sets) — PROJECT_NOT_FOUND before anything.
@@ -1085,7 +1082,7 @@ const createWorkflow = defineTool({
       ...(draft.enabled ? [{ kind: "warning" as const, level: "caution" as const, text: "Created ENABLED: its schedule and git triggers start firing at once." }] : []),
       workflowFields(draft, api.workspacesDir),
       ...(await unionSections(api, union, ctx.caller, { childrenJoinGrant: await unionGrantable(api, union, ctx.caller) })),
-      ...definitionSections(draft, prompts, api.workspacesDir),
+      ...definitionSections(draft, prompts, await profileNames(api), api.workspacesDir),
       ...problemSections(problems)
     ];
     return {
@@ -1167,7 +1164,7 @@ const updateWorkflow = defineTool({
       { kind: "code", title: "Ops", language: "json", text: JSON.stringify(args.ops, null, 2) },
       workflowFields(after, api.workspacesDir, "The workflow after the change"),
       ...(await unionSections(api, union, ctx.caller, { childrenJoinGrant: !secretUse && (await unionGrantable(api, union, ctx.caller)) })),
-      ...definitionSections(after, prompts, api.workspacesDir, only),
+      ...definitionSections(after, prompts, await profileNames(api), api.workspacesDir, only),
       ...problemSections(problems)
     ];
     const verb = enables ? "enable" : !after.enabled && current.enabled ? "disable" : "change";
@@ -1493,7 +1490,7 @@ const runWorkflow = defineTool({
       runFields,
       inputSection,
       ...(await unionSections(api, union, ctx.caller, { childrenJoinGrant: grantable })),
-      ...definitionSections(workflow, prompts, api.workspacesDir),
+      ...definitionSections(workflow, prompts, await profileNames(api), api.workspacesDir),
       ...problemParts
     ];
     // Measured whole, as the executor measures the card. A grant covers the run only if it covers every sub-workflow it calls.
@@ -1574,34 +1571,33 @@ const runWorkflow = defineTool({
   }
 });
 
-/** A block's stdout/stderr window: the route answers plain text, `offset`/`maxBytes` in bytes of the log file. */
+/** A block's stdout/stderr window; `offset`/`maxBytes` are in bytes of the log file. */
 async function logWindow(api: DaemonApi, run: WorkflowRun, block: WorkflowBlockRun, stream: "stdout" | "stderr", offset: number | undefined, room: number): Promise<Record<string, unknown>> {
   const size = block.logs ? (stream === "stdout" ? block.logs.stdoutBytes : block.logs.stderrBytes) : 0;
   for (let window = room; ; ) {
     // Default: the tail, where a failure is.
     const start = offset ?? Math.max(0, size - window);
-    const res = await api.request("GET", workflowRoutes.nodeLog(run.id, block.nodeId), { query: { stream, offset: String(start), maxBytes: String(window) } });
-    if (res.status >= 400) throw workflowError(res);
-    // The in-process client parses a body that happens to be JSON (a log of one number): put it back as text.
-    const exactText = typeof res.body === "string" || res.body === null;
-    const raw = typeof res.body === "string" ? res.body : res.body === null ? "" : JSON.stringify(res.body);
-    const fitted = fitJsonBytes(raw, room);
-    const kept = Buffer.byteLength(fitted.text, "utf8");
-    // Secret values are replaced by «secret:NAME» (by the daemon, as stored): offsets then drift from the text's length.
-    const exact = exactText && !fitted.text.includes("«secret:");
-    if (!exact && fitted.truncated && window > 1) {
-      // Where such a text was cut is no offset of the log: read a window that fits whole.
-      window = Math.max(1, Math.floor((window * kept * 9) / (Buffer.byteLength(raw, "utf8") * 10)));
-      continue;
+    const res = await api.request("GET", workflowRoutes.nodeLog(run.id, block.nodeId), { query: { stream, offset: String(start), maxBytes: String(window), format: "json" } });
+    const { text, nextOffset } = expectWorkflowOk<{ text: string; nextOffset: number }>(res);
+    const bytes = Buffer.byteLength(text, "utf8");
+    const fitted = fitJsonBytes(text, room);
+    let next = nextOffset;
+    if (fitted.truncated) {
+      const kept = Buffer.byteLength(fitted.text, "utf8");
+      // Where a text with «secret:NAME» for a value, or that is not the log's bytes as they are, was cut is no offset of the log.
+      if ((text.includes("«secret:") || start + bytes !== nextOffset) && window > 1) {
+        // Read a window that fits whole.
+        window = Math.max(1, Math.floor((window * kept * 9) / (bytes * 10)));
+        continue;
+      }
+      next = start + kept;
     }
-    const next = start + (exact ? kept : window);
     return {
       log: stream,
       text: fitted.text,
       offset: start,
       logBytes: size,
-      ...(next < size ? { nextOffset: next, note: "The log continues: call again with outputOffset = nextOffset." } : {}),
-      ...(exact ? {} : { offsetsApproximate: true })
+      ...(next < size ? { nextOffset: next, note: "The log continues: call again with outputOffset = nextOffset." } : {})
     };
   }
 }

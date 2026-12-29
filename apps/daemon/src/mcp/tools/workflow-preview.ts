@@ -394,6 +394,13 @@ const SECRET_IDENTIFIER = /\bsecrets\b/;
 const ARGUMENT_LISTS = /function\s*\w*\s*\(\s*\{[^}]*\}\s*\)|\(\s*\{[^}]*\}\s*\)\s*=>/g;
 /** `secrets` first taken there under its own name, which reads nothing by itself; a rename (`secrets: s`) or a later default (`s = [secrets]`) gives it another name. */
 const SECRETS_ARGUMENT = /([{,]\s*)secrets(?=\s*[,}=])/;
+/** A destructured list of plain names, one level nested. Quotes, `/`, `[`, `\` and `.` (a string, a comment, a computed key, a rest element) are not read. */
+const PLAIN_LIST = /\{(?:[^{}[\]\\"'`/.]|\{[^{}[\]\\"'`/.]*\})*\}/.source;
+const PLAIN_PARAMETER = `\\(\\s*(?:${PLAIN_LIST}\\s*(?:=\\s*\\{\\s*\\}\\s*)?)?\\)`;
+/** A Code block's entry that takes nothing, or such a list. */
+const PLAIN_ENTRY = new RegExp(`\\bexport\\s+default\\b\\s*(?:async\\b\\s*)?(?:function\\b\\s*[\\w$]*\\s*${PLAIN_PARAMETER}|${PLAIN_PARAMETER}\\s*=>)`, "g");
+/** An export that may be the block's entry. */
+const ENTRY_EXPORT = /\bexport\s*(?:default\b|[{*/])/;
 /** Any template other than a secret's: the block interpolates data another block can shape. */
 const ANY_TEMPLATE = /\{\{/g;
 
@@ -404,13 +411,14 @@ const templateText = (config: unknown): string => JSON.stringify(config ?? {}).r
  * Whether a block can read a workflow secret: a `{{ secrets.NAME }}` template in any config field
  * (HTTP URL/headers/query/body, a Shell `env` value, an agent prompt…) or, in a Code block, the
  * `secrets` argument used in its body (the standard `function ({ …, secrets, … })` signature alone
- * does not count). Textual, so best-effort for Code (its process receives every secret); over-matching
- * only costs a card.
+ * does not count) or an entry that can reach its argument whole. Textual, so best-effort for Code (its
+ * process receives every secret); over-matching only costs a card.
  */
 function blockUsesSecrets(node: Pick<WorkflowNode, "type" | "config">): boolean {
   if (node.type === "code") {
     const config: unknown = node.config;
     const source = isRecord(config) && typeof config.source === "string" ? config.source : JSON.stringify(config ?? {});
+    if (/\barguments\b/.test(source) || ENTRY_EXPORT.test(source.replace(PLAIN_ENTRY, " "))) return true;
     return SECRET_IDENTIFIER.test(source.replace(ARGUMENT_LISTS, (list) => list.replace(SECRETS_ARGUMENT, "$1")));
   }
   return SECRET_TEMPLATE.test(templateText(node.config));
@@ -749,10 +757,10 @@ function agentSettings(config: Record<string, unknown>): { label: string; value:
 
 /**
  * One block, complete: code and shell sources in full, an HTTP request whole (secret refs by
- * name — a definition never holds a value), an agent's chain, session, accounts, profile, settings and its prompt in
- * full (a saved prompt's current body, labelled with its title), anything else as its config JSON.
+ * name — a definition never holds a value), an agent's chain, session, accounts, profile (its name in
+ * `profiles`, by id), settings and its prompt in full (a saved prompt's current body, labelled with its title), anything else as its config JSON.
  */
-export function blockSections(node: WorkflowNode, prompts: ReadonlyMap<string, ReferencedPrompt | null>, workspacesDir: string): ApprovalPreviewSection[] {
+export function blockSections(node: WorkflowNode, prompts: ReadonlyMap<string, ReferencedPrompt | null>, profiles: ReadonlyMap<string, string>, workspacesDir: string): ApprovalPreviewSection[] {
   const config: Record<string, unknown> = isRecord(node.config) ? (node.config as Record<string, unknown>) : {};
   const extras = nodeExtras(node, workspacesDir);
   const sections: ApprovalPreviewSection[] = [];
@@ -797,7 +805,7 @@ export function blockSections(node: WorkflowNode, prompts: ReadonlyMap<string, R
         { label: "Permission mode", value: "Full access, unattended", state: "flagged" as const },
         { label: "Session", value: session.kind === "continue" ? `continues the session of block ${String(session.fromNode)}` : `a new chat${session.title ? ` "${String(session.title)}"` : ""}` },
         // A continued chat keeps the profile it was opened with.
-        ...(session.kind === "continue" ? [] : [{ label: "Agent Profile", value: String(config.profileId ?? "Global") }]),
+        ...(session.kind === "continue" ? [] : [{ label: "Agent Profile", value: typeof config.profileId === "string" ? (profiles.get(config.profileId) ?? config.profileId) : "Global" }]),
         { label: "Runs up to", value: `${String(config.maxMinutes ?? 240)} min` },
         ...agentSettings(config),
         ...extras
@@ -873,7 +881,7 @@ export function problemSections(problems: readonly WorkflowProblem[]): ApprovalP
 }
 
 /** The whole definition, complete: settings, triggers, every block, connections. */
-export function definitionSections(workflow: Workflow, prompts: ReadonlyMap<string, ReferencedPrompt | null>, workspacesDir: string, only?: ReadonlySet<string>): ApprovalPreviewSection[] {
+export function definitionSections(workflow: Workflow, prompts: ReadonlyMap<string, ReferencedPrompt | null>, profiles: ReadonlyMap<string, string>, workspacesDir: string, only?: ReadonlySet<string>): ApprovalPreviewSection[] {
   const sections: ApprovalPreviewSection[] = [triggerSection(workflow)];
   const unchanged: string[] = [];
   for (const node of workflow.nodes) {
@@ -882,7 +890,7 @@ export function definitionSections(workflow: Workflow, prompts: ReadonlyMap<stri
       unchanged.push(`${node.type} · ${node.name}${node.disabled ? " (disabled)" : ""}`);
       continue;
     }
-    sections.push(...blockSections(node, prompts, workspacesDir));
+    sections.push(...blockSections(node, prompts, profiles, workspacesDir));
   }
   if (unchanged.length > 0) sections.push({ kind: "text", title: "Unchanged blocks", text: unchanged.join("\n") });
   const connections = connectionsOf(workflow);

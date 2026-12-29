@@ -581,14 +581,27 @@ fn config_or_empty(node: &impl NodeLike) -> Value {
     }
 }
 
+/// A Code block's entry that takes nothing, or a destructured list of plain names, one level nested. Quotes, `/`, `[`, `\` and `.` (a string,
+/// a comment, a computed key, a rest element) are not read.
+static PLAIN_ENTRY: LazyLock<Regex> = LazyLock::new(|| {
+    let list = r#"\{(?:[^{}\[\]\\"'`/.]|\{[^{}\[\]\\"'`/.]*\})*\}"#;
+    let parameter = format!(r"\(\s*(?:{list}\s*(?:=\s*\{{\s*\}}\s*)?)?\)");
+    let entry = format!(r"\bexport\s+default\b\s*(?:async\b\s*)?(?:function\b\s*[\w$]*\s*{parameter}|{parameter}\s*=>)");
+    Regex::new(&entry, "g").expect("a valid pattern")
+});
+
 /// Whether a block can read a workflow secret: a `{{ secrets.NAME }}` template in any config field (HTTP URL/headers/query/body, a
 /// Shell `env` value, an agent prompt…) or, in a Code block, the `secrets` argument used in its body (the standard
-/// `function ({ …, secrets, … })` signature alone does not count). Textual, so best-effort for Code (its process receives every
-/// secret); over-matching only costs a card.
+/// `function ({ …, secrets, … })` signature alone does not count) or an entry that can reach its argument whole. Textual, so
+/// best-effort for Code (its process receives every secret); over-matching only costs a card.
 fn block_uses_secrets(node: &impl NodeLike) -> bool {
     let config = config_or_empty(node);
     if node.node_type() == WorkflowNodeType::Code {
         let source = json::get_str(&config, &["source"]).map_or_else(|| json::stringify(&config), str::to_owned);
+        // An export that may be the block's entry, besides one that takes a plain list.
+        if re!(r"\barguments\b").test(&source) || re!(r"\bexport\s*(?:default\b|[{*/])").test(&PLAIN_ENTRY.replace(&source, " ")) {
+            return true;
+        }
         // A module's destructured argument list: `function ({ input, secrets, … })`, `({ … }) =>`.
         let lists = re!(r"function\s*\w*\s*\(\s*\{[^}]*\}\s*\)|\(\s*\{[^}]*\}\s*\)\s*=>", "g");
         // `secrets` first taken there under its own name, which reads nothing by itself; a rename (`secrets: s`) or a later default
@@ -1098,7 +1111,13 @@ fn agent_settings(config: &Value) -> Vec<ApprovalPreviewFieldRow> {
     rows
 }
 
-fn agent_sections(node: &WorkflowNode, config: &Value, extras: Vec<ApprovalPreviewFieldRow>, prompts: &ReferencedPrompts) -> Vec<ApprovalPreviewSection> {
+fn agent_sections(
+    node: &WorkflowNode,
+    config: &Value,
+    extras: Vec<ApprovalPreviewFieldRow>,
+    prompts: &ReferencedPrompts,
+    profiles: &IndexMap<String, String>,
+) -> Vec<ApprovalPreviewSection> {
     let mut rows: Vec<ApprovalPreviewFieldRow> = records(config.get("chain")).enumerate().map(|(index, entry)| chain_row(index, entry)).collect();
     // Workflow agent sessions run unattended in Full access (`workflows/agent/create.rs`).
     rows.push(flagged_row("Permission mode", "Full access, unattended"));
@@ -1112,7 +1131,8 @@ fn agent_sections(node: &WorkflowNode, config: &Value, extras: Vec<ApprovalPrevi
     rows.push(row("Session", session_text));
     // A continued chat keeps the profile it was opened with.
     if json::get_str(session, &["kind"]) != Some("continue") {
-        rows.push(row("Agent Profile", text_or(config, "profileId", "Global")));
+        let profile = text_or(config, "profileId", "Global");
+        rows.push(row("Agent Profile", profiles.get(&profile).cloned().unwrap_or(profile)));
     }
     rows.push(row("Runs up to", format!("{} min", text_or(config, "maxMinutes", "240"))));
     rows.extend(agent_settings(config));
@@ -1142,9 +1162,9 @@ fn agent_sections(node: &WorkflowNode, config: &Value, extras: Vec<ApprovalPrevi
 }
 
 /// One block, complete: code and shell sources in full, an HTTP request whole (secret refs by name; a definition never holds a
-/// value), an agent's chain, session, accounts, profile, settings and its prompt in full (a saved prompt's current body, labelled with its
-/// title), anything else as its config JSON.
-pub fn block_sections(node: &WorkflowNode, prompts: &ReferencedPrompts, workspaces_dir: &str) -> Vec<ApprovalPreviewSection> {
+/// value), an agent's chain, session, accounts, profile (its name in `profiles`, by id), settings and its prompt in full (a saved prompt's
+/// current body, labelled with its title), anything else as its config JSON.
+pub fn block_sections(node: &WorkflowNode, prompts: &ReferencedPrompts, profiles: &IndexMap<String, String>, workspaces_dir: &str) -> Vec<ApprovalPreviewSection> {
     let config = node.config.config_value();
     let extras = node_extras(node, workspaces_dir);
     match node.node_type() {
@@ -1184,7 +1204,7 @@ pub fn block_sections(node: &WorkflowNode, prompts: &ReferencedPrompts, workspac
             }
             sections
         }
-        WorkflowNodeType::Agent => agent_sections(node, &config, extras, prompts),
+        WorkflowNodeType::Agent => agent_sections(node, &config, extras, prompts, profiles),
         WorkflowNodeType::Note => vec![titled_text(node_title(node, "Note"), text_or(&config, "text", ""))],
         other => {
             let mut sections = vec![code(node_title(node, other.as_str()), "json", pretty(&config))];
@@ -1271,6 +1291,7 @@ pub fn problem_sections(problems: &[WorkflowProblem]) -> Vec<ApprovalPreviewSect
 pub fn definition_sections(
     workflow: &Workflow,
     prompts: &ReferencedPrompts,
+    profiles: &IndexMap<String, String>,
     workspaces_dir: &str,
     only: Option<&IndexSet<String>>,
 ) -> Vec<ApprovalPreviewSection> {
@@ -1285,7 +1306,7 @@ pub fn definition_sections(
             unchanged.push(format!("{node_type} · {}{}", node.name, disabled_mark(node)));
             continue;
         }
-        sections.extend(block_sections(node, prompts, workspaces_dir));
+        sections.extend(block_sections(node, prompts, profiles, workspaces_dir));
     }
     if !unchanged.is_empty() {
         sections.push(titled_text("Unchanged blocks", unchanged.join("\n")));

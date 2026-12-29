@@ -28,6 +28,7 @@ use orq_contracts_1::mcp::daemon_api_contract::{DaemonApi, DaemonMethod, DaemonR
 use orq_mcp_1::mcp::errors::{ToolError, invalid, tool_error};
 use orq_mcp_1::mcp::result::{MAX_ECHO_CHARS, MAX_RESULT_BYTES, clip_text, fit_json_bytes, fit_rows, json_bytes, result_bytes, whole_utf8_length};
 use orq_mcp_2::mcp::addressing::{own_project_name, resolve_project};
+use orq_mcp_4::mcp::profiles::profile_names;
 use orq_mcp_catalog_1::mcp::catalog::approval_card::{caution, code, danger, fields, flagged_row, row, titled_text};
 use orq_mcp_catalog_1::mcp::catalog::contract::{
     AnyOrquesterTool, ApprovalPreview, Audience, CallContext, DESTRUCTIVE, MUTATING, MUTATING_IDEMPOTENT, OrquesterTool, PerCall, READ_ONLY, ScopeClaim,
@@ -1558,7 +1559,7 @@ async fn create_card(args: CreateArgs, ctx: ScopeContext) -> Result<ApprovalPrev
     sections.push(workflow_fields(&draft, &dir, None));
     let children_join_grant = union_grantable(api, &union, &ctx.caller).await;
     sections.extend(union_sections(api, &union, &ctx.caller, UnionSectionsOptions { children_join_grant }).await);
-    sections.extend(definition_sections(&draft, &prompts, &dir, None));
+    sections.extend(definition_sections(&draft, &prompts, &profile_names(api).await, &dir, None));
     sections.extend(problem_sections(&problems));
     let enabling = if draft.enabled { " and enable it" } else { "" };
     let mut preview = ApprovalPreview {
@@ -1688,7 +1689,7 @@ async fn update_card(args: UpdateArgs, ctx: ScopeContext) -> Result<ApprovalPrev
     sections.push(workflow_fields(&after, &dir, Some("The workflow after the change")));
     let children_join_grant = !secret_use && union_grantable(api, &union, &ctx.caller).await;
     sections.extend(union_sections(api, &union, &ctx.caller, UnionSectionsOptions { children_join_grant }).await);
-    sections.extend(definition_sections(&after, &prompts, &dir, only));
+    sections.extend(definition_sections(&after, &prompts, &profile_names(api).await, &dir, only));
     sections.extend(problem_sections(&problems));
     let verb = if enables {
         "enable"
@@ -2193,7 +2194,7 @@ async fn run_card(args: RunWorkflowArgs, ctx: ScopeContext) -> Result<ApprovalPr
     let children_join_grant = union_grantable(api, &union, &ctx.caller).await;
     let mut full = vec![run_fields.clone(), input_section.clone()];
     full.extend(union_sections(api, &union, &ctx.caller, UnionSectionsOptions { children_join_grant }).await);
-    full.extend(definition_sections(&workflow, &prompts, &dir, None));
+    full.extend(definition_sections(&workflow, &prompts, &profile_names(api).await, &dir, None));
     full.extend(problem_parts.clone());
     // Measured whole, as the executor measures the card. A grant covers the run only if it covers every sub-workflow it calls.
     if fits(&full) {
@@ -2363,44 +2364,43 @@ fn run_workflow() -> AnyOrquesterTool {
     )
 }
 
-/// A block's stdout/stderr window: the route answers plain text, `offset`/`max_bytes` in bytes of the log file.
+/// A block's stdout/stderr window; `offset`/`max_bytes` are in bytes of the log file.
 async fn log_window(api: &dyn DaemonApi, run: &Value, block: &Value, stream: &str, offset: Option<i64>, room: i64) -> Result<Map<String, Value>> {
     let size = json::get_int(block, &["logs", if stream == "stdout" { "stdoutBytes" } else { "stderrBytes" }]).unwrap_or(0);
     let mut span = room;
     loop {
         // Default: the tail, where a failure is.
         let start = offset.unwrap_or_else(|| (size - span).max(0));
-        let query = with_query([("stream", stream), ("offset", &start.to_string()), ("maxBytes", &span.to_string())]);
+        let query = with_query([("stream", stream), ("offset", &start.to_string()), ("maxBytes", &span.to_string()), ("format", "json")]);
         let res = api.request(DaemonMethod::Get, &workflow_routes::node_log(text(run, "id"), text(block, "nodeId")), query).await?;
-        if res.status >= 400 {
-            return Err(workflow_error(&res).into());
+        let LogWindow { text: served, next_offset } = expect_workflow_ok(res)?;
+        let fitted = fit_json_bytes(&served, room);
+        let mut next = next_offset;
+        if fitted.truncated {
+            let (bytes, kept) = (served.len() as i64, fitted.text.len() as i64);
+            // Where a text with «secret:NAME» for a value, or that is not the log's bytes as they are, was cut is no offset of the log.
+            if (served.contains("«secret:") || start + bytes != next_offset) && span > 1 {
+                // Read a window that fits whole.
+                span = (span * kept * 9 / (bytes * 10)).max(1);
+                continue;
+            }
+            next = start + kept;
         }
-        // The in-process client parses a body that happens to be JSON (a log of one number): put it back as text.
-        let (exact_text, raw) = match res.body {
-            Value::String(text) => (true, text),
-            Value::Null => (true, String::new()),
-            body => (false, json::stringify(&body)),
-        };
-        let fitted = fit_json_bytes(&raw, room);
-        let kept = fitted.text.len() as i64;
-        // Secret values are replaced by «secret:NAME» (by the daemon, as stored): offsets then drift from the text's length.
-        let exact = exact_text && !fitted.text.contains("«secret:");
-        if !exact && fitted.truncated && span > 1 {
-            // Where such a text was cut is no offset of the log: read a window that fits whole.
-            span = (span * kept * 9 / (raw.len() as i64 * 10)).max(1);
-            continue;
-        }
-        let next = start + if exact { kept } else { span };
         let mut window = object(json!({ "log": stream, "text": fitted.text, "offset": start, "logBytes": size }));
         if next < size {
             set(&mut window, "nextOffset", next);
             set(&mut window, "note", "The log continues: call again with outputOffset = nextOffset.");
         }
-        if !exact {
-            set(&mut window, "offsetsApproximate", true);
-        }
         return Ok(window);
     }
+}
+
+/// What the log route answers with `format=json`.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct LogWindow {
+    text: String,
+    next_offset: i64,
 }
 
 #[derive(Deserialize)]

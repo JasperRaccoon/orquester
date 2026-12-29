@@ -511,6 +511,9 @@ async fn log_windows_are_redacted_and_report_their_position() {
     assert_eq!(window.header("x-log-eof"), Some("1"));
     assert_eq!(window.header("x-log-next-offset"), Some(text.len().to_string().as_str()));
     assert_eq!(window.header("x-log-live"), Some("0"));
+    let json = h.get(format!("{}?maxBytes=8&format=json", workflow_routes::node_log("run-1", "c"))).await;
+    let served = json!({ "text": "token «secret:KEY»", "nextOffset": "token hunter22".len(), "eof": false, "size": text.len() });
+    assert_eq!(json::parse(json.body()).unwrap(), served);
     assert_eq!(log("run-1", "stderr").await.body(), "");
     assert_eq!(log("run-1", "both").await.status_code, 400);
     assert_eq!(h.get(workflow_routes::node_log("nope", "c")).await.status_code, 404);

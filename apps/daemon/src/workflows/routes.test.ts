@@ -351,6 +351,8 @@ test("log windows are redacted and report their position", async () => {
   assert.equal(window.headers["x-log-eof"], "1");
   assert.equal(window.headers["x-log-next-offset"], String(Buffer.byteLength("token hunter22 done\n")));
   assert.equal(window.headers["x-log-live"], "0");
+  const json = await h.app.inject({ url: `${workflowRoutes.nodeLog("run-1", "c")}?maxBytes=8&format=json` });
+  assert.deepEqual(json.json(), { text: "token «secret:KEY»", nextOffset: "token hunter22".length, eof: false, size: "token hunter22 done\n".length });
   const empty = await h.app.inject({ url: `${workflowRoutes.nodeLog("run-1", "c")}?stream=stderr` });
   assert.equal(empty.body, "");
   assert.equal((await h.app.inject({ url: `${workflowRoutes.nodeLog("run-1", "c")}?stream=both` })).statusCode, 400);

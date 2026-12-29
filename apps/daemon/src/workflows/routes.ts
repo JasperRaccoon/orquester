@@ -790,6 +790,8 @@ export function registerWorkflowRoutes(app: FastifyInstance, deps: WorkflowRoute
             path === null
               ? { text: "", nextOffset: offset, eof: true, size: 0 }
               : await readLogWindow(path, offset, maxBytes, redactor, { holdTail: isLive() });
+          // The MCP tools' in-process client sees no headers.
+          if (request.query.format === "json") return window;
           return reply
             .header("x-log-next-offset", String(window.nextOffset))
             .header("x-log-eof", window.eof ? "1" : "0")

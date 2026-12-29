@@ -841,6 +841,10 @@ async fn node_log(deps: Deps, request: Request, reply: Reply) -> Result<Payload>
                 read_log_window(path, offset, Some(max_bytes), Some(&redactor), ReadLogWindowOptions { hold_tail: is_live() }).await?
             }
         };
+        // The MCP tools' in-process client sees no headers.
+        if query.value("format").and_then(|value| value.as_str()) == Some("json") {
+            return reply.send(serde_json::json!({ "text": window.text, "nextOffset": window.next_offset, "eof": window.eof, "size": window.size }));
+        }
         let bit = |on: bool| if on { "1" } else { "0" };
         return reply
             .header("x-log-next-offset", window.next_offset.to_string())

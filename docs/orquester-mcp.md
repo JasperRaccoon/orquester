@@ -1908,7 +1908,7 @@ routes, like every other tool; everything a tool changes shows up live in the ed
   defaulting to `success` (`loop`: "Loop edges" below).
 - **`settings`**: `overlap` (`skip` — the default: a trigger that fires while a run is active is
   skipped —, `queue`, `parallel`), `maxConcurrent` (1–8, parallel only), `timezone` (IANA;
-  defaults to the daemon host's own zone), `runTimeoutMinutes`, `notify {onFailure, onSuccess}`,
+  defaults to the daemon host's own zone, as its offset — `+09:00` — when that has no name), `runTimeoutMinutes`, `notify {onFailure, onSuccess}`,
   `keepFailedTempDays` (0–30).
 - A new workflow is **disabled** unless `enabled: true` — its schedule and git triggers do not
   fire. Disabled means "no triggers of its own", nothing more: manual runs (`run_workflow`) work
@@ -2133,7 +2133,8 @@ read may call the workflow), the card says so and offers no grant. The write is 
 (`PREVIEW_STALE`, nothing done) if the callers changed between the card — or the grant's check —
 and the write. An edit that adds or changes a block reading a workflow
 secret — or a block feeding one that interpolates other blocks' data — always asks too. That check
-reads the block's text (`{{ secrets.NAME }}`, or `secrets` used in a Code block's source); a Code
+reads the block's text (`{{ secrets.NAME }}`, or `secrets` used in a Code block's source, or a Code
+block whose entry can reach its argument whole: `ctx => …`, `...rest`, `arguments`); a Code
 block's process receives every secret whatever its text says, but grants exist only for Full-access
 chats, which can already read the secrets store, so a Code edit under a grant reaches nothing more.
 
@@ -2147,7 +2148,8 @@ as `output`, and when they do not all fit, the largest become `outputText` — t
 JSON — with `outputTruncated: true` (the daemon's own preview cut sets it too). Read a whole
 output with `get_workflow_runs {runId, nodeId}`: it answers `output` when it fits, else a window of
 its JSON text (`outputText`, `offset`, `totalBytes`, `nextOffset`); call again with
-`outputOffset = nextOffset` until there is none.
+`outputOffset = nextOffset` until there is none. A `log` window (`{log, text, offset, logBytes,
+nextOffset?}`) pages the same way, in bytes of the log file.
 
 ### Secrets
 

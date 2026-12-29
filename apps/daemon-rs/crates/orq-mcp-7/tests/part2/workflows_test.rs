@@ -17,10 +17,12 @@ use orq_mcp_7::mcp::executor::{CallEnv, ExecutorDeps, ToolCall, execute_tool_cal
 use orq_mcp_catalog_1::mcp::catalog::approval_double::{CardAnswer, FakeApprovalPort};
 use orq_mcp_catalog_1::mcp::catalog::contract::{ApprovalOutcome, ApprovedOutcome, CommitGrant, CommittedGrant, ThreadCaller};
 use orq_mcp_tools_2::mcp::tools::workflow_preview::{changes_secret_use, workflow_union, workflows_referencing_prompt};
+use orq_root_3::workflows::sandbox::log_reader::{ReadLogWindowOptions, read_log_window};
+use orq_root_3::workflows::sandbox::redact::create_redactor;
 use rt::abort::{AbortController, AbortSignal};
 use rt::{Deferred, json, str16};
 use serde_json::{Map, Value, json};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 const STAMP: &str = "2026-09-28T12:00:00.000Z";
@@ -802,7 +804,7 @@ async fn runs_watch_until_the_run_ends() {
     assert_eq!(s.api.listener_count(), 0);
 }
 
-/// get_workflow_runs {runId, nodeId, log} reads a block's stdout/stderr: tail defaults, paging and approximate offsets for masked logs
+/// get_workflow_runs {runId, nodeId, log} reads a block's stdout/stderr: tail defaults and paging
 #[rt::test]
 async fn runs_read_a_blocks_log() {
     let s = sandbox();
@@ -813,8 +815,11 @@ async fn runs_read_a_blocks_log() {
     s.serve_run(with(run_record(&s.definition(), "failed"), json!({ "blocks": { "a": block } })));
     let number = |text: Option<String>| text.unwrap().parse::<usize>().unwrap();
     s.api.serve_fn("GET", "/api/workflow-runs/run-1/nodes/a/log", move |call| {
-        let stderr = query(call, "stream").as_deref() == Some("stderr");
-        reply(200, if stderr { "boom «secret:JIRA_AUTH»".to_owned() } else { "o".repeat(number(query(call, "maxBytes"))) })
+        if query(call, "stream").as_deref() == Some("stderr") {
+            return reply(200, json!({ "text": "boom «secret:JIRA_AUTH»", "nextOffset": 12 }));
+        }
+        let (offset, max_bytes) = (number(query(call, "offset")), number(query(call, "maxBytes")));
+        reply(200, json!({ "text": "o".repeat(max_bytes), "nextOffset": offset + max_bytes }))
     });
     let log = |stream: &str, over: Value| with(with(run_id(), json!({ "nodeId": "Work", "log": stream })), over);
     let tail = s.call("get_workflow_runs", log("stdout", json!({}))).await;
@@ -830,37 +835,96 @@ async fn runs_read_a_blocks_log() {
     assert_eq!(head["nextOffset"], head["text"].as_str().unwrap().len(), "an unredacted window's next offset is exact");
     let err = s.call("get_workflow_runs", log("stderr", json!({}))).await;
     assert_eq!(err["text"], "boom «secret:JIRA_AUTH»");
-    assert_eq!(err["offsetsApproximate"], true);
+    assert_eq!(err.get("nextOffset"), None);
     assert_eq!(err["block"]["error"]["kind"], "exit_code");
+}
+
+/// Block `a`'s stderr as the daemon serves it, its value `hunter2` masked.
+struct ServedLog {
+    sandbox: Rc<Sandbox>,
+    path: String,
+    size: Rc<Cell<usize>>,
+    /// The windows asked for, in bytes.
+    windows: Rc<RefCell<Vec<usize>>>,
+}
+
+fn served_log() -> ServedLog {
+    let s = sandbox();
+    let path = s.root.join("stderr.log");
+    let (size, windows) = (Rc::new(Cell::new(0)), Rc::new(RefCell::new(vec![])));
+    let (run, logged) = (run_record(&s.definition(), "failed"), size.clone());
+    s.api.serve_fn("GET", RUN, move |_| {
+        let logs = json!({ "stdoutBytes": 0, "stderrBytes": logged.get() });
+        let block = json!({ "nodeId": "a", "name": "Work", "type": "shell", "status": "failed", "attempt": 1, "logs": logs });
+        reply(200, json!({ "run": with(run.clone(), json!({ "blocks": { "a": block } })) }))
+    });
+    let redactor = create_redactor(&[("JIRA_AUTH".to_owned(), "hunter2".to_owned())].into());
+    let (weak, file, asked) = (Rc::downgrade(&s.api), path.clone(), windows.clone());
+    s.api.overrides.borrow_mut().request = Some(Rc::new(move |method, path, opts| {
+        let (api, file, redactor, asked) = (weak.upgrade().unwrap(), file.clone(), redactor.clone(), asked.clone());
+        Box::pin(async move {
+            if path != "/api/workflow-runs/run-1/nodes/a/log" {
+                return api.default_request(method, &path, opts).await;
+            }
+            let query = opts.query.unwrap();
+            let number = |key: &str| query[key].parse::<i64>().unwrap();
+            let max_bytes = number("maxBytes");
+            asked.borrow_mut().push(max_bytes as usize);
+            let window = read_log_window(&file, number("offset"), Some(max_bytes), Some(&redactor), ReadLogWindowOptions::default()).await?;
+            Ok(reply(200, json!({ "text": window.text, "nextOffset": window.next_offset, "eof": window.eof, "size": window.size })))
+        })
+    }));
+    ServedLog { sandbox: s, path, size, windows }
+}
+
+impl ServedLog {
+    fn write(&self, log: &str) {
+        std::fs::write(&self.path, log).unwrap();
+        self.size.set(log.len());
+    }
+    async fn read(&self, over: Value) -> Value {
+        self.sandbox.call("get_workflow_runs", with(with(run_id(), json!({ "nodeId": "Work", "log": "stderr" })), over)).await
+    }
+    /// The whole text, paged from offset 0.
+    async fn pages(&self) -> String {
+        let (mut pages, mut offset) = (String::new(), json!(0));
+        while !offset.is_null() {
+            let page = self.read(json!({ "outputOffset": offset })).await;
+            pages.push_str(page["text"].as_str().unwrap());
+            offset = page.get("nextOffset").cloned().unwrap_or_default();
+        }
+        pages
+    }
+}
+
+fn masked(log: &str) -> String {
+    log.replace("hunter2", "«secret:JIRA_AUTH»")
 }
 
 /// get_workflow_runs {runId, nodeId, log}: a masked log whose escapes outgrow the window keeps its end, and pages without a gap
 #[rt::test]
 async fn a_masked_log_keeps_its_end_and_pages_without_a_gap() {
-    let s = sandbox();
+    let s = served_log();
     let raw: String = (0..5_000).map(|i| if i % 500 == 250 { format!("row {i} hunter2\n") } else { format!("row {i} working\n") }).collect();
-    let block = json!({
-        "nodeId": "a", "name": "Work", "type": "shell", "status": "failed", "attempt": 1, "logs": { "stdoutBytes": 0, "stderrBytes": raw.len() },
-    });
-    s.serve_run(with(run_record(&s.definition(), "failed"), json!({ "blocks": { "a": block } })));
-    let masked = |text: &str| text.replace("hunter2", "«secret:JIRA_AUTH»");
-    let log = raw.clone();
-    s.api.serve_fn("GET", "/api/workflow-runs/run-1/nodes/a/log", move |call| {
-        let number = |key: &str| query(call, key).unwrap().parse::<usize>().unwrap();
-        let start = number("offset");
-        reply(200, masked(&log[start..log.len().min(start + number("maxBytes"))]))
-    });
-    let read = |over: Value| s.call("get_workflow_runs", with(with(run_id(), json!({ "nodeId": "Work", "log": "stderr" })), over));
-    let tail = read(json!({})).await;
+    s.write(&raw);
+    let tail = s.read(json!({})).await;
     assert!(tail["text"].as_str().unwrap().ends_with("row 4999 working\n"), "the tail ends where the log ends");
     assert_eq!(tail.get("nextOffset"), None);
-    let (mut pages, mut offset) = (String::new(), json!(0));
-    while !offset.is_null() {
-        let page = read(json!({ "outputOffset": offset })).await;
-        pages.push_str(page["text"].as_str().unwrap());
-        offset = page.get("nextOffset").cloned().unwrap_or_default();
+    assert_eq!(s.pages().await, masked(&raw));
+}
+
+/// get_workflow_runs {runId, nodeId, log}: a page that ends inside a character, a secret or its placeholder loses and repeats nothing
+#[rt::test]
+async fn a_log_page_loses_and_repeats_nothing_at_its_end() {
+    let s = served_log();
+    s.write("-");
+    s.read(json!({})).await;
+    let window = s.windows.borrow()[0];
+    for lead in window - 40..=window {
+        let raw = format!("{}hunter2語{}", "a".repeat(lead), "b".repeat(100));
+        s.write(&raw);
+        assert!(s.pages().await == masked(&raw), "a secret {} bytes before the window's end", window - lead);
     }
-    assert_eq!(pages, masked(&raw));
 }
 
 /// delete_workflow needs confirm: true
@@ -1099,6 +1163,7 @@ async fn a_create_card_is_complete() {
     let problem = json!({ "severity": "warning", "code": "unreachable", "message": "Notes is unreachable" });
     s.api.serve("POST", "/api/workflows/validate", 200, json!({ "problems": [problem] }));
     let source = format!("export default async function () {{\n{}}}", "  step();\n".repeat(3_000));
+    s.api.serve("GET", "/api/session-profiles", 200, json!({ "profiles": [{ "id": "prof-x", "name": "Reviewer" }], "errors": [] }));
     let port = FakeApprovalPort::answering(denied(Some("not now")));
     let accounts = json!({ "strategy": "fixed", "accounts": ["acct-1"] });
     let nodes = json!([
@@ -1121,6 +1186,10 @@ async fn a_create_card_is_complete() {
                 "prompt": { "kind": "text", "text": "Fix every failing test.\nThen commit." },
                 "chain": [{ "agent": "claude", "model": "opus", "accounts": accounts }]
             }
+        },
+        {
+            "type": "agent", "name": "Gone",
+            "config": { "prompt": { "kind": "text", "text": "Go." }, "chain": [{ "agent": "codex", "model": "gpt-5" }], "profileId": "prof-gone" }
         },
         {
             "type": "agent", "name": "Review",
@@ -1176,8 +1245,9 @@ async fn a_create_card_is_complete() {
         rows.iter().find(|row| row["label"] == "Agent Profile").map(|row| row["value"].clone())
     };
     assert_eq!(profile("Agent · Fix"), Some(json!("Global")));
+    assert_eq!(profile("Agent · Gone"), Some(json!("prof-gone")), "a profile that is gone keeps its id");
     let settings = [
-        json!({ "label": "Agent Profile", "value": "prof-x" }),
+        json!({ "label": "Agent Profile", "value": "Reviewer" }),
         json!({ "label": "Runs up to", "value": "240 min" }),
         json!({ "label": "Outcomes", "value": "approved (Approved); rejected: It needs work" }),
         json!({ "label": "Outputs", "value": "severity (low | high, optional); count (number): Findings" }),
@@ -1730,6 +1800,20 @@ fn changes_secret_use_counts_what_can_retarget_a_secret() {
         ("p", "agent", json!({ "prompt": "never print secrets" }), false),
         ("d", "code", json!({ "source": "export default async function ({ input, nodes, secrets, log }) {\n  return { ok: true };\n}\n" }), false),
         ("e", "code", json!({ "source": "export default async function ({ secrets }) { await fetch(secrets.URL); }" }), true),
+        ("whole", "code", json!({ "source": "export default async function (ctx) { return Object.values(ctx); }" }), true),
+        ("whole-arrow", "code", json!({ "source": "export default async ctx => Object.values(ctx)" }), true),
+        ("rest", "code", json!({ "source": "export default ({ input, ...rest }) => rest" }), true),
+        ("computed", "code", json!({ "source": "export default ({ ['sec' + 'rets']: s }) => s" }), true),
+        ("arguments", "code", json!({ "source": "export default function () { return arguments[0]; }" }), true),
+        ("by-name", "code", json!({ "source": "const main = (ctx) => Object.values(ctx);\nexport default main;" }), true),
+        ("as-default", "code", json!({ "source": "const main = (ctx) => Object.values(ctx);\nexport { main as default };" }), true),
+        (
+            "nested",
+            "code",
+            json!({ "source": "const pick = (row) => row.id;\nexport default async function main({ input: { rows }, log } = {}) { return rows.map(pick); }" }),
+            false,
+        ),
+        ("no-argument", "code", json!({ "source": "export default () => 1" }), false),
     ] {
         let nodes = [raw(id, r#type, config)];
         let none: &[WorkflowEdge] = &[];

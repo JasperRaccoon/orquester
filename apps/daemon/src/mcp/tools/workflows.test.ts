@@ -8,7 +8,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, realpath, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
@@ -19,6 +19,8 @@ import { ToolError } from "../errors.ts";
 import { executeToolCall, type ExecutorDeps } from "../executor.ts";
 import { MAX_RESULT_BYTES } from "../result.ts";
 import { busEvent, FakeDaemonApi, serveWorkflowReferences } from "../testing.ts";
+import { readLogWindow } from "../../workflows/sandbox/log-reader.ts";
+import { createRedactor } from "../../workflows/sandbox/redact.ts";
 import { changesSecretUse, workflowsReferencingPrompt, workflowUnion } from "./workflow-preview.ts";
 
 type Result = Record<string, unknown>;
@@ -494,12 +496,15 @@ test("get_workflow_runs {runId, waitSeconds} waits on the bus for an active run 
   assert.equal(api.listenerCount(), 0);
 });
 
-test("get_workflow_runs {runId, nodeId, log} reads a block's stdout/stderr: tail defaults, paging and approximate offsets for masked logs", async (t) => {
+test("get_workflow_runs {runId, nodeId, log} reads a block's stdout/stderr: tail defaults and paging", async (t) => {
   const api = await sandbox(t);
   const run = runRecord(definition(api), "failed");
   run.blocks = { a: { nodeId: "a", name: "Work", type: "shell", status: "failed", attempt: 1, error: { kind: "exit_code", message: "exit 1" }, logs: { stdoutBytes: 100_000, stderrBytes: 12 } } };
   api.on("GET", "/api/workflow-runs/run-1", { status: 200, body: { run } });
-  api.on("GET", "/api/workflow-runs/run-1/nodes/a/log", ({ query }) => ({ status: 200, body: query?.stream === "stderr" ? "boom «secret:JIRA_AUTH»" : "o".repeat(Number(query?.maxBytes)) }));
+  api.on("GET", "/api/workflow-runs/run-1/nodes/a/log", ({ query }) => {
+    const [offset, maxBytes] = [Number(query!.offset), Number(query!.maxBytes)];
+    return { status: 200, body: query!.stream === "stderr" ? { text: "boom «secret:JIRA_AUTH»", nextOffset: 12 } : { text: "o".repeat(maxBytes), nextOffset: offset + maxBytes } };
+  });
   const tail = await call(api, "get_workflow_runs", { runId: "run-1", nodeId: "Work", log: "stdout" });
   const query = api.calls.at(-1)!.query!;
   assert.equal(query.stream, "stdout");
@@ -512,29 +517,64 @@ test("get_workflow_runs {runId, nodeId, log} reads a block's stdout/stderr: tail
   assert.equal(head.nextOffset, (head.text as string).length, "an unredacted window's next offset is exact");
   const err = await call(api, "get_workflow_runs", { runId: "run-1", nodeId: "Work", log: "stderr" });
   assert.equal(err.text, "boom «secret:JIRA_AUTH»");
-  assert.equal(err.offsetsApproximate, true);
+  assert.equal(err.nextOffset, undefined);
   assert.equal((err.block as { error: { kind: string } }).error.kind, "exit_code");
 });
 
-test("get_workflow_runs {runId, nodeId, log}: a masked log whose escapes outgrow the window keeps its end, and pages without a gap", async (t) => {
+/** Block `a`'s stderr as the daemon serves it, its value `hunter2` masked. `pages`: the whole text, paged from offset 0. */
+async function servedLog(t: { after: (fn: () => Promise<void>) => void }) {
   const api = await sandbox(t);
-  const raw = Array.from({ length: 5_000 }, (_, i) => `row ${i} ${i % 500 === 250 ? "hunter2" : "working"}\n`).join("");
-  const masked = (text: string) => text.replaceAll("hunter2", "«secret:JIRA_AUTH»");
+  const path = join(api.fsRoot, "stderr.log");
+  const redactor = createRedactor({ JIRA_AUTH: "hunter2" });
+  const logs = { stdoutBytes: 0, stderrBytes: 0 };
   const run = runRecord(definition(api), "failed");
-  run.blocks = { a: { nodeId: "a", name: "Work", type: "shell", status: "failed", attempt: 1, logs: { stdoutBytes: 0, stderrBytes: raw.length } } };
+  run.blocks = { a: { nodeId: "a", name: "Work", type: "shell", status: "failed", attempt: 1, logs } };
   api.on("GET", "/api/workflow-runs/run-1", { status: 200, body: { run } });
-  api.on("GET", "/api/workflow-runs/run-1/nodes/a/log", ({ query }) => ({ status: 200, body: masked(raw.slice(Number(query!.offset), Number(query!.offset) + Number(query!.maxBytes))) }));
+  const request = api.request.bind(api);
+  const windows: number[] = [];
+  api.request = async (method, url, opts) => {
+    if (url !== "/api/workflow-runs/run-1/nodes/a/log") return request(method, url, opts);
+    const { offset, maxBytes } = opts!.query!;
+    windows.push(Number(maxBytes));
+    return { status: 200, body: await readLogWindow(path, Number(offset), Number(maxBytes), redactor) };
+  };
   const read = (over = {}) => call(api, "get_workflow_runs", { runId: "run-1", nodeId: "Work", log: "stderr", ...over });
-  const tail = await read();
+  const pages = async () => {
+    let text = "";
+    for (let offset: unknown = 0; offset !== undefined; ) {
+      const page = await read({ outputOffset: offset });
+      text += page.text as string;
+      offset = page.nextOffset;
+    }
+    return text;
+  };
+  const write = async (log: string) => {
+    await writeFile(path, log);
+    logs.stderrBytes = Buffer.byteLength(log);
+  };
+  return { read, pages, write, windows, masked: (log: string) => log.replaceAll("hunter2", "«secret:JIRA_AUTH»") };
+}
+
+test("get_workflow_runs {runId, nodeId, log}: a masked log whose escapes outgrow the window keeps its end, and pages without a gap", async (t) => {
+  const s = await servedLog(t);
+  const raw = Array.from({ length: 5_000 }, (_, i) => `row ${i} ${i % 500 === 250 ? "hunter2" : "working"}\n`).join("");
+  await s.write(raw);
+  const tail = await s.read();
   assert.ok((tail.text as string).endsWith("row 4999 working\n"), "the tail ends where the log ends");
   assert.equal(tail.nextOffset, undefined);
-  let pages = "";
-  for (let offset: unknown = 0; offset !== undefined; ) {
-    const page = await read({ outputOffset: offset });
-    pages += page.text as string;
-    offset = page.nextOffset;
+  assert.equal(await s.pages(), s.masked(raw));
+});
+
+test("get_workflow_runs {runId, nodeId, log}: a page that ends inside a character, a secret or its placeholder loses and repeats nothing", async (t) => {
+  const s = await servedLog(t);
+  await s.write("-");
+  await s.read();
+  const window = s.windows[0]!;
+  for (let lead = window - 40; lead <= window; lead += 1) {
+    const raw = `${"a".repeat(lead)}hunter2語${"b".repeat(100)}`;
+    await s.write(raw);
+    assert.ok((await s.pages()) === s.masked(raw), `a secret ${window - lead} bytes before the window's end`);
   }
-  assert.equal(pages, masked(raw));
 });
 
 test("delete_workflow needs confirm: true", async (t) => {
@@ -715,6 +755,7 @@ test("a create card is complete: triggers, code and shell in full, the whole HTT
   api.on("GET", "/api/saved-prompts/p1", { status: 200, body: { id: "p1", title: "Review checklist", body, projectPath: api.own } });
   api.on("POST", "/api/workflows/validate", { status: 200, body: { problems: [{ severity: "warning", code: "unreachable", message: "Notes is unreachable" }] } });
   const source = `export default async function () {\n${"  step();\n".repeat(3_000)}}`;
+  api.on("GET", "/api/session-profiles", { status: 200, body: { profiles: [{ id: "prof-x", name: "Reviewer" }], errors: [] } });
   const port = new FakeApprovalPort({ outcome: "denied", approvalId: "", reason: "not now" });
   const denied = await exec(api, "create_workflow", {
     name: "Nightly",
@@ -725,6 +766,7 @@ test("a create card is complete: triggers, code and shell in full, the whole HTT
       { type: "shell", name: "Build", config: { script: "make all\n./deploy.sh", env: [{ name: "TOKEN", value: "{{ secrets.DEPLOY_TOKEN }}" }] } },
       { type: "http", name: "Notify", config: { method: "POST", url: "https://hooks.example.com/x", headers: [{ name: "Authorization", value: "Bearer {{ secrets.HOOK }}" }], body: { kind: "json", value: "{\"ok\":true}" } } },
       { type: "agent", name: "Fix", config: { prompt: { kind: "text", text: "Fix every failing test.\nThen commit." }, chain: [{ agent: "claude", model: "opus", accounts: { strategy: "fixed", accounts: ["acct-1"] } }] } },
+      { type: "agent", name: "Gone", config: { prompt: { kind: "text", text: "Go." }, chain: [{ agent: "codex", model: "gpt-5" }], profileId: "prof-gone" } },
       { type: "agent", name: "Review", config: {
         prompt: { kind: "saved", promptId: "p1", append: "Be brief." }, chain: [{ agent: "codex", model: "gpt-5" }], profileId: "prof-x", autonomyNote: false,
         outcomes: [{ id: "approved", label: "Approved" }, { id: "rejected", description: "It needs work" }],
@@ -755,8 +797,9 @@ test("a create card is complete: triggers, code and shell in full, the whole HTT
   assert.match(JSON.stringify(find(/^Agent · Fix/)), /"Permission mode","value":"Full access, unattended","state":"flagged"/);
   const rows = (title: RegExp) => (find(title) as { rows: { label: string; value: string }[] }).rows;
   assert.equal(rows(/^Agent · Fix/).find((row) => row.label === "Agent Profile")?.value, "Global");
+  assert.equal(rows(/^Agent · Gone/).find((row) => row.label === "Agent Profile")?.value, "prof-gone", "a profile that is gone keeps its id");
   assert.deepEqual(rows(/^Agent · Review/).slice(3), [
-    { label: "Agent Profile", value: "prof-x" },
+    { label: "Agent Profile", value: "Reviewer" },
     { label: "Runs up to", value: "240 min" },
     { label: "Outcomes", value: "approved (Approved); rejected: It needs work" },
     { label: "Outputs", value: "severity (low | high, optional); count (number): Findings" },
@@ -1194,7 +1237,16 @@ test("changesSecretUse: added, changed, newly reachable and (for interpolating b
     ["h-tab", "http", { headers: [{ name: "X", value: "{{\tsecrets.TOKEN }}" }] }, true],
     ["p", "agent", { prompt: "never print secrets" }, false],
     ["d", "code", { source: "export default async function ({ input, nodes, secrets, log }) {\n  return { ok: true };\n}\n" }, false],
-    ["e", "code", { source: "export default async function ({ secrets }) { await fetch(secrets.URL); }" }, true]
+    ["e", "code", { source: "export default async function ({ secrets }) { await fetch(secrets.URL); }" }, true],
+    ["whole", "code", { source: "export default async function (ctx) { return Object.values(ctx); }" }, true],
+    ["whole-arrow", "code", { source: "export default async ctx => Object.values(ctx)" }, true],
+    ["rest", "code", { source: "export default ({ input, ...rest }) => rest" }, true],
+    ["computed", "code", { source: "export default ({ ['sec' + 'rets']: s }) => s" }, true],
+    ["arguments", "code", { source: "export default function () { return arguments[0]; }" }, true],
+    ["by-name", "code", { source: "const main = (ctx) => Object.values(ctx);\nexport default main;" }, true],
+    ["as-default", "code", { source: "const main = (ctx) => Object.values(ctx);\nexport { main as default };" }, true],
+    ["nested", "code", { source: "const pick = (row) => row.id;\nexport default async function main({ input: { rows }, log } = {}) { return rows.map(pick); }" }, false],
+    ["no-argument", "code", { source: "export default () => 1" }, false]
   ] as const) {
     assert.equal(changesSecretUse({ nodes: [node(id, type, config)], edges: [] }, new Set([id])), needsApproval, id);
   }
