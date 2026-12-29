@@ -7,7 +7,7 @@
 //! re-read the file inside it, change only `mcpServers` (every other key is written back exactly as parsed), write it atomically through
 //! the infra (mode kept, the file is 0600; backup first, re-parse verified), and release. A read outside the lock is only ever used for
 //! display and revision checks.
-use super::settings::parse_json_text;
+use super::settings::parse_json_object;
 use lockfile::{LockOptions, Retries, RetryOptions, lock};
 use orq_agent_profile_infra_1::agent_profile::errors::profile_errors;
 use orq_agent_profile_infra_2::agent_profile::infra::{BackupStore, ProfileWriteOptions, read_text_if_exists, write_profile_file_verified};
@@ -27,14 +27,6 @@ fn claude_json_lock_options() -> LockOptions {
 
 /// The parsed file, every key and their order included.
 pub type ClaudeJsonDoc = Map<String, Value>;
-
-/// Parses the file's text; fails naming the problem (never quoting the file) when it is not a JSON object.
-pub fn parse_claude_json(text: &str) -> rt::Result<ClaudeJsonDoc> {
-    match parse_json_text(text)? {
-        Value::Object(doc) => Ok(doc),
-        _ => Err(rt::Error::new("the top level is not a JSON object")),
-    }
-}
 
 /// A copy of `mcpServers`; empty when absent. Fails when it is there but not an object.
 pub fn mcp_servers_of(doc: &ClaudeJsonDoc) -> rt::Result<Map<String, Value>> {
@@ -99,7 +91,7 @@ async fn update_locked<T>(
     compromised: &Cell<bool>,
 ) -> rt::Result<T> {
     let text = read_text_if_exists(path).await?;
-    let parsed = text.as_deref().map_or_else(|| Ok(ClaudeJsonDoc::new()), parse_claude_json).and_then(|doc| Ok((mcp_servers_of(&doc)?, doc)));
+    let parsed = text.as_deref().map_or_else(|| Ok(ClaudeJsonDoc::new()), parse_json_object).and_then(|doc| Ok((mcp_servers_of(&doc)?, doc)));
     let (mut servers, mut doc) = parsed.map_err(|error| profile_errors::unreadable(path, error.message()))?;
     let before = json::stringify(&servers);
     let result = mutate(&mut servers)?;
@@ -115,7 +107,7 @@ async fn update_locked<T>(
     let trailing_newline = if text.is_none_or(|text| text.ends_with('\n')) { "\n" } else { "" };
     let write = ProfileWriteOptions::new(options.backups.clone(), options.agent.clone())
         .with_default_mode(0o600)
-        .verified(|written| mcp_servers_of(&parse_claude_json(written)?).map(drop));
+        .verified(|written| mcp_servers_of(&parse_json_object(written)?).map(drop));
     write_profile_file_verified(path, format!("{}{trailing_newline}", json::stringify_pretty(&doc, 2)), &write).await?;
     Ok(result)
 }

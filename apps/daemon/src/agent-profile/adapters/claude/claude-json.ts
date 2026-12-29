@@ -14,7 +14,7 @@
 import { lock, type LockOptions } from "proper-lockfile";
 import { profileErrors } from "../../errors.ts";
 import { type ProfileBackups, readTextIfExists, writeProfileFileVerified } from "../../infra/index.ts";
-import { isRecord, parseJsonText } from "./settings.ts";
+import { isRecord, parseJsonObject } from "./settings.ts";
 
 /** The lock settings Claude's own writers are compatible with (see the module header). */
 const CLAUDE_JSON_LOCK_OPTIONS: LockOptions = {
@@ -24,15 +24,6 @@ const CLAUDE_JSON_LOCK_OPTIONS: LockOptions = {
 };
 
 export type ClaudeJsonDoc = Record<string, unknown>;
-
-/** Parses the file's text; throws an `Error` naming the problem (never quoting the file) when it is not a JSON object. */
-export function parseClaudeJson(text: string): ClaudeJsonDoc {
-  const parsed = parseJsonText(text);
-  if (!isRecord(parsed)) {
-    throw new Error("the top level is not a JSON object");
-  }
-  return parsed;
-}
 
 /** `mcpServers` as a record; `{}` when absent. Throws when it is there but not an object. */
 export function mcpServersOf(doc: ClaudeJsonDoc): Record<string, unknown> {
@@ -93,7 +84,7 @@ export async function updateClaudeJsonMcpServers<T>(
     let doc: ClaudeJsonDoc;
     let servers: Record<string, unknown>;
     try {
-      doc = text === null ? {} : parseClaudeJson(text);
+      doc = text === null ? {} : parseJsonObject(text);
       servers = { ...mcpServersOf(doc) };
     } catch (error) {
       throw profileErrors.unreadable(path, error instanceof Error ? error.message : String(error));
@@ -113,7 +104,7 @@ export async function updateClaudeJsonMcpServers<T>(
       backups: options.backups,
       agent: options.agent,
       defaultMode: 0o600,
-      verify: (written) => mcpServersOf(parseClaudeJson(written))
+      verify: (written) => mcpServersOf(parseJsonObject(written))
     });
     return result;
   } finally {
