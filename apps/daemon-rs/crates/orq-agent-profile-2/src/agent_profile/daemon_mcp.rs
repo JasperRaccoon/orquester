@@ -43,7 +43,7 @@ use orq_agent_profile_infra_1::agent_profile::errors::AgentProfileError;
 use orq_api_5::api_pkg::{
     AGENT_PROFILE_DAEMON_MCP_SERVERS_ROUTE, AgentProfileAgentId, AgentProfileErrorBody, AgentProfileErrorCode, AgentProfileErrorDetail,
     DAEMON_MCP_SERVERS_CHECK_ROUTE, DaemonMcpCheckResponse, DaemonMcpServersResponse, DaemonPointingReason, DaemonPointingScope, DaemonPointingServer,
-    SESSION_TOOLS_SERVER_NAME,
+    MCP_ENV_REF_FIELDS, SESSION_TOOLS_SERVER_NAME,
 };
 use rt::console::Logger;
 use rt::fs::{lstat, read_file_to_string, readdir_types, realpath, stat};
@@ -259,7 +259,7 @@ fn toml_candidates(doc: &TomlTable) -> Vec<McpCandidate> {
     tables
         .map(|(name, definition)| {
             let values = ["http_headers", "headers", "env", "args", "command"];
-            candidate_of(name, |key| definition.get(key), &values, &["bearer_token_env_var", "env_http_headers", "env_vars"])
+            candidate_of(name, |key| definition.get(key), &values, &MCP_ENV_REF_FIELDS)
         })
         .collect()
 }
@@ -632,6 +632,17 @@ pub fn register_daemon_mcp_servers_routes(app: &Fastify, deps: DaemonMcpServersR
 const CHECK_VALUES_MAX: usize = 2_000;
 const CHECK_VALUE_MAX_CHARS: usize = 64 * 1024;
 
+/// A list of strings within the check's limits; an absent one is empty.
+fn check_list(value: Option<&Value>) -> Option<Vec<String>> {
+    match value {
+        None | Some(Value::Null) => Some(Vec::new()),
+        Some(Value::Array(entries)) if entries.len() <= CHECK_VALUES_MAX => {
+            entries.iter().map(|entry| entry.as_str().filter(|text| str16::len(text) <= CHECK_VALUE_MAX_CHARS).map(str::to_owned)).collect()
+        }
+        Some(_) => None,
+    }
+}
+
 fn refuse(reply: &Reply, status: i64, code: AgentProfileErrorCode, message: &str) -> rt::Result<Payload> {
     reply.code(status).send_json(&AgentProfileErrorBody { error: AgentProfileErrorDetail { code, message: message.to_owned() } })
 }
@@ -661,7 +672,7 @@ async fn check_candidate(deps: &DaemonMcpServersRoutesDeps, request: &Request, r
     let bad = |message: &str| refuse(reply, 400, AgentProfileErrorCode::InvalidRequest, message);
     let text = |name: &str| body.get(name).and_then(Value::as_str);
     let (Some(agent), Some(name)) = (text("agent").and_then(AgentProfileAgentId::from_name), text("name")) else {
-        return bad("Expected {agent, name, url?, values?, id?}.");
+        return bad("Expected {agent, name, url?, values?, envRefs?, id?}.");
     };
     if body.get("url").is_some_and(|url| !url.is_string()) {
         return bad("url must be a string.");
@@ -669,16 +680,10 @@ async fn check_candidate(deps: &DaemonMcpServersRoutesDeps, request: &Request, r
     if body.get("id").is_some_and(|id| !id.is_string()) {
         return bad("id must be a string.");
     }
-    let values: Option<Vec<String>> = match body.get("values") {
-        None | Some(Value::Null) => Some(Vec::new()),
-        Some(Value::Array(values)) if values.len() <= CHECK_VALUES_MAX => {
-            values.iter().map(|value| value.as_str().filter(|text| str16::len(text) <= CHECK_VALUE_MAX_CHARS).map(str::to_owned)).collect()
-        }
-        Some(_) => None,
-    };
-    let Some(values) = values else { return bad("values must be a list of strings.") };
+    let Some(values) = check_list(body.get("values")) else { return bad("values must be a list of strings.") };
+    let Some(env_refs) = check_list(body.get("envRefs")) else { return bad("envRefs must be a list of strings.") };
     let url = text("url").filter(|url| !url.is_empty()).map(str::to_owned);
-    let mut candidate = McpCandidate { name: name.to_owned(), url, values, env_refs: Vec::new() };
+    let mut candidate = McpCandidate { name: name.to_owned(), url, values, env_refs };
     if let (Some(id), Some(current)) = (text("id").filter(|id| !id.is_empty()), &deps.current) {
         match current(agent, id.to_owned()).await {
             Ok(Some(current)) => {

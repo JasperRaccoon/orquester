@@ -41,6 +41,12 @@ export function itemsOfKind(items: readonly SessionProfileItem[], kind: SessionP
   return items.filter((item) => item.kind === kind);
 }
 
+/** The env and header keys of an MCP server whose value the daemon no longer has: chats skip the server until it is entered. */
+export function missingSecretKeys(item: SessionProfileItem): string[] {
+  if (item.kind !== "mcp") return [];
+  return [...(item.mcp.env ?? []), ...(item.mcp.headers ?? [])].filter((entry) => entry.missing).map((entry) => entry.key);
+}
+
 /** "2 of 3 on". */
 export function enabledLine(items: readonly SessionProfileItem[]): string {
   return `${items.filter((item) => item.enabled).length} of ${items.length} on`;

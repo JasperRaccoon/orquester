@@ -20,7 +20,7 @@ use orq_api_5::api_pkg::{
     session_profile_scope_problem,
 };
 use orq_config_3::config_pkg::{
-    SessionProfileItemEntry, SessionProfileItemRecord, SessionProfileItemRecordBody, SessionProfileItemRecordKind, SessionProfileItemSecrets, SessionProfileMcpTransport, SessionProfileScopeRecord, SessionProfileSettingsRecord,
+    SessionProfileItemEntry, SessionProfileItemRecord, SessionProfileItemRecordBody, SessionProfileItemRecordKind, SessionProfileItemSecrets, SessionProfileMcpRecord, SessionProfileMcpTransport, SessionProfileScopeRecord, SessionProfileSettingsRecord,
 };
 use rt::json::{Map, Value};
 use serde::{Deserialize, Serialize};
@@ -257,6 +257,16 @@ pub fn item_kind(kind: SessionProfileItemRecordKind) -> SessionProfileItemKind {
 fn pick_secrets(keys: Option<&[String]>, values: Option<&IndexMap<String, String>>) -> Result<IndexMap<String, String>, String> {
     let pick = |key: &String| values.and_then(|values| values.get(key)).map(|value| (key.clone(), value.clone())).ok_or_else(|| key.clone());
     keys.unwrap_or_default().iter().map(pick).collect()
+}
+
+/// The env and header keys of an MCP item that have no stored value.
+pub fn missing_secret_keys(mcp: &SessionProfileMcpRecord, secrets: Option<&SessionProfileItemSecrets>) -> Vec<String> {
+    let without = |keys: &Option<Vec<String>>, values: Option<&IndexMap<String, String>>| -> Vec<String> {
+        keys.iter().flatten().filter(|key| values.is_none_or(|values| !values.contains_key(*key))).cloned().collect()
+    };
+    let mut missing = without(&mcp.env_keys, secrets.and_then(|secrets| secrets.env.as_ref()));
+    missing.extend(without(&mcp.header_keys, secrets.and_then(|secrets| secrets.headers.as_ref())));
+    missing
 }
 
 /// [`ResolvedAgentProfile`] of `source` for `agent` (see the module header).

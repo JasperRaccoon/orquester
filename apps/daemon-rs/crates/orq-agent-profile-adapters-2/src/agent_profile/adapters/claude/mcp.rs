@@ -60,7 +60,7 @@ fn string_map(value: Option<&Value>) -> IndexMap<String, String> {
 }
 
 fn secret_keys(value: Option<&Value>) -> Option<Vec<SecretEntryView>> {
-    Some(json::record(value)?.keys().map(|key| SecretEntryView { key: key.clone(), set: true }).collect())
+    Some(json::record(value)?.keys().cloned().map(SecretEntryView::new).collect())
 }
 
 /// The editable view: values of `env` and `headers` replaced by `{set: true}`.

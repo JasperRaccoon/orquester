@@ -188,8 +188,8 @@ test("routes: GET lists flagged servers on both transports; the socket-only chec
   assert.deepEqual((await check(local, { agent: "claude", id: "mcp:o", name: "o", transportSwitched: true })).json(), { reason: null });
   assert.deepEqual((await check(local, { agent: "claude", id: "mcp:ref", name: "ref", transportSwitched: true })).json(), { reason: "bearer" });
   assert.deepEqual((await check(local, { agent: "claude", name: "z", url: "http://localhost:47831/mcp" })).json(), { reason: "url" });
-  const bad = await check(local, { agent: "claude", name: "o", values: [1] });
-  assert.equal(bad.statusCode, 400);
+  assert.deepEqual((await check(local, { agent: "codex", name: "z", envRefs: ["OTHER", "ORQ_TOKEN"] })).json(), { reason: "bearer" });
+  for (const bad of [{ values: [1] }, { envRefs: "ORQ_TOKEN" }]) assert.equal((await check(local, { agent: "claude", name: "o", ...bad })).statusCode, 400);
 });
 
 test("a projectPath filter must realpath inside the workspaces root; outside (or through a symlink out) it is refused, never read", async (t) => {

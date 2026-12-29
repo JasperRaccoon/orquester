@@ -40,6 +40,7 @@ import {
   agentLabel,
   enabledLine,
   itemsOfKind,
+  missingSecretKeys,
   PROFILE_KIND_LABELS,
   profileStatusPill,
   readinessText,
@@ -109,7 +110,7 @@ export const ProfileEditorView: React.FC<ProfileEditorViewProps> = (props) => {
   const shown = profile ? itemsOfKind(profile.items, kind) : [];
   const issues: Partial<Record<SessionProfileItemKind, number>> = {};
   for (const item of profile?.items ?? []) {
-    if (item.unsupported && item.unsupported.length > 0) issues[item.kind] = (issues[item.kind] ?? 0) + 1;
+    if ((item.unsupported && item.unsupported.length > 0) || missingSecretKeys(item).length > 0) issues[item.kind] = (issues[item.kind] ?? 0) + 1;
   }
   const add = (target: SessionProfileDetail) => (kind === "plugin" ? importActions.addPlugin(target) : actions.add(kind));
 

@@ -415,6 +415,7 @@ const SECRET_COPY: Record<SecretRowsKind, { heading: string; add: string; keyLab
 /**
  * Key/value rows. A value on disk is never shown or prefilled: its row says
  * "Value set" and offers Replace (an empty input for the new value) and Remove.
+ * One whose value is gone shows the empty input at once.
  * Side by side when the editor is wide, stacked when narrow.
  */
 const SecretRowsEditor: React.FC<{
@@ -474,10 +475,10 @@ const SecretRowsEditor: React.FC<{
                 mono
                 autoComplete="off"
                 autoFocus={row.state === "replace"}
-                aria-label={row.state === "replace" ? `New value for ${row.key}` : `Value for ${row.key.trim() || copy.keyLabel.toLowerCase()}`}
-                placeholder={row.state === "replace" ? "New value" : "Value"}
+                aria-label={row.state !== "new" ? `New value for ${row.key}` : `Value for ${row.key.trim() || copy.keyLabel.toLowerCase()}`}
+                placeholder={row.state === "missing" ? "Value missing" : row.state === "replace" ? "New value" : "Value"}
                 value={row.value}
-                invalid={Boolean(error) && row.state === "replace"}
+                invalid={Boolean(error) && row.state !== "new"}
                 onChange={(event) => update(row.id, { value: event.target.value })}
               />
             );

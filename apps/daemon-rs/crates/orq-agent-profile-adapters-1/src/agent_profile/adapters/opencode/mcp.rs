@@ -37,7 +37,7 @@ fn string_record(value: Option<&Value>) -> IndexMap<String, String> {
 }
 
 fn secret_keys(value: Option<&Value>) -> Option<Vec<SecretEntryView>> {
-    let keys: Vec<_> = string_record(value).into_keys().map(|key| SecretEntryView { key, set: true }).collect();
+    let keys: Vec<_> = string_record(value).into_keys().map(SecretEntryView::new).collect();
     (!keys.is_empty()).then_some(keys)
 }
 

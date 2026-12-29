@@ -58,6 +58,7 @@ import {
   DAEMON_MCP_SERVERS_CHECK_ROUTE,
   isAgentProfileAgentId,
   SESSION_TOOLS_SERVER_NAME,
+  mcpEnvRefs,
   type AgentProfileAgentId,
   type DaemonMcpCheckResponse,
   type DaemonMcpServersResponse,
@@ -229,7 +230,7 @@ function tomlCandidates(doc: TomlTable): McpCandidate[] {
       name,
       ...(typeof def.url === "string" ? { url: def.url } : {}),
       values: [...strings(def.http_headers), ...strings(def.headers), ...strings(def.env), ...strings(def.args), ...strings(def.command)],
-      envRefs: [...strings(def.bearer_token_env_var), ...strings(def.env_http_headers), ...strings(def.env_vars)]
+      envRefs: mcpEnvRefs(def)
     }];
   });
 }
@@ -544,6 +545,11 @@ export type CurrentMcpCandidate = (agent: AgentProfileAgentId, id: string) => Pr
 const CHECK_VALUES_MAX = 2_000;
 const CHECK_VALUE_MAX_CHARS = 64 * 1024;
 
+/** Whether `value` is a list of strings within the check's limits. */
+function isCheckList(value: unknown): value is string[] {
+  return Array.isArray(value) && value.length <= CHECK_VALUES_MAX && value.every((entry) => typeof entry === "string" && entry.length <= CHECK_VALUE_MAX_CHARS);
+}
+
 export function registerDaemonMcpServersRoutes(
   app: FastifyInstance,
   deps: { detector: DaemonMcpDetector; mode: "local" | "remote"; current?: CurrentMcpCandidate }
@@ -573,14 +579,14 @@ export function registerDaemonMcpServersRoutes(
   app.post<{ Body: unknown }>(DAEMON_MCP_SERVERS_CHECK_ROUTE, async (request, reply) => {
     const body = request.body;
     const bad = (message: string) => reply.code(400).send({ error: { code: "INVALID_REQUEST", message } });
-    if (!isRecord(body) || !isAgentProfileAgentId(body.agent) || typeof body.name !== "string") return bad("Expected {agent, name, url?, values?, id?}.");
+    if (!isRecord(body) || !isAgentProfileAgentId(body.agent) || typeof body.name !== "string") return bad("Expected {agent, name, url?, values?, envRefs?, id?}.");
     if (body.url !== undefined && typeof body.url !== "string") return bad("url must be a string.");
     if (body.id !== undefined && typeof body.id !== "string") return bad("id must be a string.");
     const values = body.values ?? [];
-    if (!Array.isArray(values) || values.length > CHECK_VALUES_MAX || !values.every((v) => typeof v === "string" && v.length <= CHECK_VALUE_MAX_CHARS)) {
-      return bad("values must be a list of strings.");
-    }
-    const candidate: McpCandidate = { name: body.name, ...(body.url ? { url: body.url } : {}), values: values as string[], envRefs: [] };
+    if (!isCheckList(values)) return bad("values must be a list of strings.");
+    const envRefs = body.envRefs ?? [];
+    if (!isCheckList(envRefs)) return bad("envRefs must be a list of strings.");
+    const candidate: McpCandidate = { name: body.name, ...(body.url ? { url: body.url } : {}), values, envRefs };
     if (body.id && deps.current) {
       try {
         const current = await deps.current(body.agent, body.id);

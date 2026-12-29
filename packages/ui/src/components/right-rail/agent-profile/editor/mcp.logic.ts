@@ -5,7 +5,8 @@
  * Secrets. An env or header entry already on disk arrives as `{key, set}` —
  * never its value — and stays `{key, keep: true}` until the owner replaces
  * it (`{key, value}`) or removes it (absent from the draft). A value is never
- * prefilled, and nothing here logs one.
+ * prefilled, and nothing here logs one. An entry whose value the server no
+ * longer has (`missing`) takes a new value or is removed.
  */
 
 import {
@@ -36,6 +37,7 @@ import { profileError } from "./errors";
  * One env or header row.
  * - `existing` — set on disk, untouched: sent as `keep`.
  * - `replace` — set on disk, a new value typed: sent as `{key, value}`.
+ * - `missing` — its value is gone from disk: a new one is required, sent as `{key, value}`.
  * - `new` — added here: sent as `{key, value}`.
  * A removed row is simply gone from the list, and so absent from the draft.
  */
@@ -44,7 +46,7 @@ export interface SecretRow {
   id: string;
   key: string;
   value: string;
-  state: "existing" | "replace" | "new";
+  state: "existing" | "missing" | "replace" | "new";
 }
 
 let rowSeq = 0;
@@ -54,7 +56,7 @@ function nextRowId(): string {
 }
 
 function secretRowsFromView(entries: readonly SecretEntryView[] | undefined): SecretRow[] {
-  return (entries ?? []).map((entry) => ({ id: nextRowId(), key: entry.key, value: "", state: "existing" }));
+  return (entries ?? []).map((entry) => ({ id: nextRowId(), key: entry.key, value: "", state: entry.missing ? "missing" : "existing" }));
 }
 
 export function newSecretRow(key = "", value = ""): SecretRow {
@@ -99,6 +101,8 @@ function validateSecretRows(kind: SecretRowsKind, rows: readonly SecretRow[]): R
       errors[row.id] = `${key} is listed twice`;
     } else if (row.state === "replace" && row.value === "") {
       errors[row.id] = "Type the new value, or keep the current one";
+    } else if (row.state === "missing" && row.value === "") {
+      errors[row.id] = "Its value is missing: type it, or remove the row";
     }
     seen.add(identity);
   }

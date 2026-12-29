@@ -186,6 +186,8 @@ export interface AgentProfileOverviewResponse {
 export interface SecretEntryView {
   key: string;
   set: true;
+  /** The key is configured but its value is not stored (a profile made from an export): `keep` is refused, enter one. */
+  missing?: true;
 }
 
 /** An env or header entry as the client sends it: a new value, or keep the current one. Absent = removed. */
@@ -604,6 +606,18 @@ export const MCP_ADVANCED_FIELDS: Record<AgentProfileAgentId, readonly ProfileFi
   opencode: [{ key: "timeout", label: "Timeout (ms)", type: "number" }]
 };
 
+/** The fields of a Codex or Grok MCP server that name environment variables the CLI reads for it. */
+const MCP_ENV_REF_FIELDS = ["bearer_token_env_var", "env_http_headers", "env_vars"] as const;
+
+/** The environment variable names an MCP server's config table, or its `advanced` settings, refers to. */
+export function mcpEnvRefs(config: Record<string, unknown>): string[] {
+  return MCP_ENV_REF_FIELDS.flatMap((field) => {
+    const value = config[field];
+    const names: unknown[] = typeof value === "object" && value !== null ? Object.values(value) : [value];
+    return names.filter((name): name is string => typeof name === "string");
+  });
+}
+
 /** The MCP transports each agent accepts. */
 export const MCP_TRANSPORTS: Record<AgentProfileAgentId, readonly McpTransport[]> = {
   claude: ["stdio", "http", "sse"],
@@ -787,6 +801,7 @@ export interface ProfilePluginPreviewResponse {
 /**
  * `POST` (socket-only): would this MCP definition reach this daemon's `/mcp`? The values may hold
  * a credential: the daemon compares them with its verifier and answers the reason only.
+ * `envRefs`: names of environment variables the server's credential is read from ({@link mcpEnvRefs}).
  * `id`: the item's current values (read daemon-side) are checked too. `transportSwitched`: the item
  * moves between stdio and remote, so of its current values only its environment references remain.
  */
@@ -798,6 +813,7 @@ export interface DaemonMcpCheckRequest {
   name: string;
   url?: string;
   values?: string[];
+  envRefs?: string[];
   transportSwitched?: boolean;
 }
 

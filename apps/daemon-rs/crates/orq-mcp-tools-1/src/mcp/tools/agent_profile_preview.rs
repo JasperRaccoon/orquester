@@ -33,11 +33,11 @@ use orq_api_5::api_pkg::{
     ProfileImportDetailResponse, ProfileImportGitRequest, ProfileImportScanResponse, ProfileImportSource, ProfileInstructionsResponse, ProfileItem, ProfileItemDetail,
     ProfileItemDraft, ProfileItemFilesResponse, ProfileItemKind, ProfileKeepBothNameResponse, ProfileMutationResponse, ProfilePluginPreviewResponse,
     ProfilePluginPreviewSource, ProfilePluginProvides, ProfilePreviewFile, ProfilePreviewFileFlag, ProfilePreviewTree, ProfileTakenNames, SecretEntryView, SetProfileItemEnabledRequest, ToolApprovalSecretField, TrustProfileItemRequest, UpdateProfileItemRequest,
-    WriteProfileInstructionsRequest, agent_profile_preview_routes, agent_profile_routes,
+    WriteProfileInstructionsRequest, agent_profile_preview_routes, agent_profile_routes, mcp_env_refs,
 };
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonApi, DaemonMethod, DaemonRequestOptions, DaemonResponse};
 use orq_mcp_1::mcp::errors::{ToolError, daemon_error, invalid};
-use orq_mcp_1::mcp::result::{MAX_ECHO_CHARS, clip_text};
+use orq_mcp_1::mcp::result::{MAX_ECHO_CHARS, clip_text, quoted};
 use orq_mcp_catalog_1::mcp::catalog::approval_card::{caution, code, danger, diff, fields, row, text, titled_text, untitled_fields};
 use orq_mcp_catalog_1::mcp::catalog::contract::{ApprovalPreview, ScopeContext, ToolCaller, agent_label};
 use rt::{Result, json, str16};
@@ -443,12 +443,24 @@ fn wrong_transport_fields(mcp: &McpChange, transport: McpTransport) -> Option<St
     ))
 }
 
-/// The refusal for an update without `transport` whose fields the current server would drop.
-pub fn dropped_update_fields(patch: &McpChange, current: McpTransport) -> Option<String> {
-    if patch.transport.is_some() {
+/// The refusal for an update that cannot apply to the server's current transport: fields it would drop, or a switch between stdio and
+/// remote without the command or url the server then needs.
+pub fn update_transport_refusal(patch: &McpChange, current: McpTransport) -> Option<String> {
+    let Some(transport) = patch.transport else {
+        return wrong_transport_fields(patch, current).map(|wrong| format!("{wrong} Pass mcp.transport to switch the server."));
+    };
+    if same_transport_side(transport, current) {
         return None;
     }
-    wrong_transport_fields(patch, current).map(|wrong| format!("{wrong} Pass mcp.transport to switch the server."))
+    if transport == McpTransport::Stdio {
+        return patch.command.is_none().then(|| "mcp.command is required when switching the server to stdio.".to_owned());
+    }
+    patch.url.is_none().then(|| format!("mcp.url is required when switching the server to {transport}."))
+}
+
+/// Whether both are stdio or both remote. A server moved to the other side keeps none of its URL, headers, env and command line.
+pub fn same_transport_side(a: McpTransport, b: McpTransport) -> bool {
+    (a == McpTransport::Stdio) == (b == McpTransport::Stdio)
 }
 
 fn validate_mcp_transport(mcp: &McpChange, transport: Option<McpTransport>, at: &str, create: bool) -> Result<()> {
@@ -937,7 +949,7 @@ async fn plugin_pointing(client: &ProfileClient<'_>, agent: Agent, provides: &Pr
         }));
         for definition in definitions {
             let url = definition.url.filter(|url| !url.is_empty());
-            let checked = client.daemon_pointing(&DaemonMcpCheckRequest { agent, id: None, name: name.to_owned(), url, values: Some(definition.values), transport_switched: None }).await?;
+            let checked = client.daemon_pointing(&DaemonMcpCheckRequest { agent, name: name.to_owned(), url, values: Some(definition.values), ..Default::default() }).await?;
             if let Some(reason) = checked.reason {
                 out.push(PluginPointing { name: name.to_owned(), reason });
                 break;
@@ -955,6 +967,11 @@ fn plain_values(mcp: &McpChange) -> Vec<String> {
         .chain(json::non_empty(mcp.command.as_deref()))
         .map(str::to_owned)
         .collect()
+}
+
+/// The environment variables an MCP change names, for a daemon-pointing check.
+fn written_env_refs(mcp: &McpChange) -> Option<Vec<String>> {
+    mcp.advanced.as_ref().map(mcp_env_refs).filter(|names| !names.is_empty())
 }
 
 /// The names some changes of a batch write or free, per target agent and kind.
@@ -1070,7 +1087,7 @@ impl BatchReader<'_> {
         if let (ProfileItemKind::Mcp, Some(mcp)) = (kind, &change.mcp) {
             let url = mcp.url.clone().filter(|url| !url.is_empty());
             let name = mcp.name.clone().unwrap_or_default();
-            fact.pointing = client.daemon_pointing(&DaemonMcpCheckRequest { agent, id: None, name, url, values: Some(plain_values(mcp)), transport_switched: None }).await?.reason;
+            fact.pointing = client.daemon_pointing(&DaemonMcpCheckRequest { agent, name, url, values: Some(plain_values(mcp)), env_refs: written_env_refs(mcp), ..Default::default() }).await?.reason;
         }
         if let (ProfileItemKind::Plugin, Some(PluginChange { plugin: Some(plugin), marketplace, .. })) = (kind, &change.plugin) {
             let preview = client.plugin_preview(agent, marketplace.as_deref().unwrap_or_default(), plugin).await?;
@@ -1142,9 +1159,9 @@ impl BatchReader<'_> {
             fact.detail = Some(client.item(agent, id).await?);
         }
         if let (Some(mcp), Some(ProfileItemDetail::Mcp { mcp: current, .. })) = (&change.mcp, &fact.detail)
-            && let Some(dropped) = dropped_update_fields(mcp, current.transport)
+            && let Some(refusal) = update_transport_refusal(mcp, current.transport)
         {
-            return Err(invalid(format!("{}: {dropped}", at_change(index))));
+            return Err(invalid(format!("{}: {refusal}", at_change(index))));
         }
         // A delete frees the item's name; a rename frees the old one and takes the new one.
         let named = copyable(item.kind);
@@ -1194,14 +1211,12 @@ impl BatchReader<'_> {
         // An MCP server turned on or copied elsewhere: does what it holds (secret values merged in daemon-side by id) point at this
         // daemon?
         if item.kind == ProfileItemKind::Mcp && matches!(action, ProfileAction::Enable | ProfileAction::Copy) {
-            let check = DaemonMcpCheckRequest { agent, id: Some(id.to_owned()), name: item.name.clone(), url: None, values: None, transport_switched: None };
+            let check = DaemonMcpCheckRequest { agent, id: Some(id.to_owned()), name: item.name.clone(), ..Default::default() };
             fact.pointing = client.daemon_pointing(&check).await?.reason;
         }
         if let (ProfileAction::Update, Some(mcp)) = (action, &change.mcp) {
             let detail = if let Some(ProfileItemDetail::Mcp { mcp, .. }) = &fact.detail { Some(mcp) } else { None };
-            let stdio = |transport: McpTransport| transport == McpTransport::Stdio;
-            // A server moved between stdio and remote keeps none of its URL, headers, env and command line.
-            let switched = detail.zip(mcp.transport).is_some_and(|(current, transport)| stdio(transport) != stdio(current.transport));
+            let switched = detail.zip(mcp.transport).is_some_and(|(current, transport)| !same_transport_side(transport, current.transport));
             let kept_url = detail.filter(|_| !switched).and_then(|current| current.url.as_ref());
             let check = DaemonMcpCheckRequest {
                 agent,
@@ -1209,6 +1224,7 @@ impl BatchReader<'_> {
                 name: mcp.name.as_ref().unwrap_or(&item.name).clone(),
                 url: mcp.url.as_ref().or(kept_url).filter(|url| !url.is_empty()).cloned(),
                 values: Some(plain_values(mcp)),
+                env_refs: written_env_refs(mcp),
                 transport_switched: switched.then_some(true),
             };
             fact.pointing = client.daemon_pointing(&check).await?.reason;
@@ -1225,7 +1241,7 @@ impl BatchReader<'_> {
                 format!(
                     "{}: the instruction file changed since revision {} was read; it is now at {}. Re-read it and merge your change.",
                     at_change(index),
-                    json::quote(&clip_text(revision, MAX_ECHO_CHARS)),
+                    quoted(revision),
                     json::quote(now)
                 ),
             )
@@ -1245,7 +1261,7 @@ impl BatchReader<'_> {
         let by_ref: HashMap<&str, _> = detail.candidates.iter().map(|candidate| (candidate.r#ref.as_str(), candidate)).collect();
         let missing: Vec<&String> = picks.iter().filter(|pick| !by_ref.contains_key(pick.as_str())).collect();
         if !missing.is_empty() {
-            let named: Vec<String> = missing.iter().take(3).map(|pick| json::quote(&clip_text(pick, MAX_ECHO_CHARS))).collect();
+            let named: Vec<String> = missing.iter().take(3).map(|pick| quoted(pick)).collect();
             return Err(invalid(format!("{}: the import has no item {}.", at_change(index), named.join(", "))));
         }
         // In pick order, as the import writes them.
@@ -1345,7 +1361,7 @@ const fn kind_one(kind: ProfileItemKind) -> &'static str {
     }
 }
 
-fn quoted(text: &str) -> String {
+fn ticked(text: &str) -> String {
     format!("`{}`", clip_text(text, 80))
 }
 
@@ -1363,13 +1379,13 @@ pub fn change_phrase(agent: Agent, change: &ProfileChange, fact: Option<&ChangeF
     let label = CLI_LABELS[agent];
     let target = fact.and_then(|fact| fact.item.as_ref());
     let kind_of = target.map_or("item", |item| kind_one(item.kind));
-    let named = quoted(target.map(|item| item.name.as_str()).or(change.id.as_deref()).unwrap_or_default());
+    let named = ticked(target.map(|item| item.name.as_str()).or(change.id.as_deref()).unwrap_or_default());
     match change.action {
         ProfileAction::Create => match (change_kind(change), change) {
             (Some(ProfileItemKind::Plugin), ProfileChange { plugin: Some(plugin), .. }) => match &plugin.spec {
-                Some(spec) => format!("install the plugin {} in {label}", quoted(spec)),
+                Some(spec) => format!("install the plugin {} in {label}", ticked(spec)),
                 None => {
-                    let part = |name: &Option<String>| quoted(name.as_deref().unwrap_or_default());
+                    let part = |name: &Option<String>| ticked(name.as_deref().unwrap_or_default());
                     format!("install the plugin {} from {} in {label}", part(&plugin.plugin), part(&plugin.marketplace))
                 }
             },
@@ -1378,12 +1394,12 @@ pub fn change_phrase(agent: Agent, change: &ProfileChange, fact: Option<&ChangeF
             }
             (Some(ProfileItemKind::Marketplace), ProfileChange { marketplace: Some(marketplace), .. }) => {
                 let name = marketplace.name.clone().unwrap_or_else(|| source_place(&marketplace.source));
-                format!("add the plugin marketplace {} to {label}", quoted(&name))
+                format!("add the plugin marketplace {} to {label}", ticked(&name))
             }
             (kind, _) => {
                 let kind = kind.unwrap_or(ProfileItemKind::Mcp);
                 let name = change_name(change, kind).unwrap_or_default();
-                let name = if kind == ProfileItemKind::Command { quoted(&format!("/{name}")) } else { quoted(name) };
+                let name = if kind == ProfileItemKind::Command { ticked(&format!("/{name}")) } else { ticked(name) };
                 format!("add the {} {name} to {label}", kind_one(kind))
             }
         },
@@ -1788,7 +1804,7 @@ impl Card<'_> {
             if let Some(spec) = &plugin.spec {
                 self.sections.push(danger(format!(
                     "OpenCode loads {} as code (an npm package or a local file) in every OpenCode session. Orquester cannot show its contents here.",
-                    quoted(spec)
+                    ticked(spec)
                 )));
             } else {
                 self.sections.extend(plugin_sections(need(fact.plugin.as_ref(), "the plugin preview")?, fact.plugin_pointing.as_deref())?);

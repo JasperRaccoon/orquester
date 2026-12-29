@@ -323,6 +323,15 @@ pub struct AgentProfileOverviewResponse {
 pub struct SecretEntryView {
     pub key: String,
     pub set: bool,
+    /// The key is configured but its value is not stored (a profile made from an export): `keep` is refused, enter one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub missing: Option<bool>,
+}
+impl SecretEntryView {
+    /// `{key, set: true}`.
+    pub const fn new(key: String) -> Self {
+        Self { key, set: true, missing: None }
+    }
 }
 
 /// An env or header entry as the client sends it: a new value, or keep the current one. Absent = removed.
@@ -966,6 +975,20 @@ impl std::ops::Index<ProfileDocumentKind> for ProfileFrontmatterFields {
     }
 }
 
+/// The fields of a Codex or Grok MCP server that name environment variables the CLI reads for it.
+pub const MCP_ENV_REF_FIELDS: [&str; 3] = ["bearer_token_env_var", "env_http_headers", "env_vars"];
+
+/// The environment variable names an MCP server's `advanced` settings refer to.
+pub fn mcp_env_refs(config: &Map<String, Value>) -> Vec<String> {
+    let names = |value: &Value| match value {
+        Value::Array(entries) => entries.clone(),
+        Value::Object(entries) => entries.values().cloned().collect(),
+        name => vec![name.clone()],
+    };
+    let values = MCP_ENV_REF_FIELDS.iter().filter_map(|field| config.get(*field)).flat_map(names);
+    values.filter_map(|name| name.as_str().map(str::to_owned)).collect()
+}
+
 /// The per-agent, non-secret MCP fields under the editor's "Advanced" disclosure.
 pub static MCP_ADVANCED_FIELDS: AgentProfileRecord<&[ProfileFieldSpec]> = {
     use ProfileFieldType::{Boolean, Number, String, StringList};
@@ -1177,8 +1200,8 @@ pub struct ProfilePluginPreviewResponse {
 }
 
 /// `POST` (socket-only): would this MCP definition reach this daemon's `/mcp`? The values may hold a credential: the daemon
-/// compares them with its verifier and answers the reason only. `id`: the item's current values (read daemon-side) are
-/// checked too. `transportSwitched`: the item moves between stdio and remote, so of its current values only its environment
+/// compares them with its verifier and answers the reason only. `envRefs`: names of environment variables the server's
+/// credential is read from ([`mcp_env_refs`]). `id`: the item's current values (read daemon-side) are checked too. `transportSwitched`: the item moves between stdio and remote, so of its current values only its environment
 /// references remain.
 pub const DAEMON_MCP_SERVERS_CHECK_ROUTE: &str = "/api/agent-profile/daemon-mcp-servers/check";
 
@@ -1193,6 +1216,8 @@ pub struct DaemonMcpCheckRequest {
     pub url: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub values: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub env_refs: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub transport_switched: Option<bool>,
 }

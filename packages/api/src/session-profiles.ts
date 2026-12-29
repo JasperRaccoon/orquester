@@ -13,7 +13,7 @@
  * {@link SessionProfileDetail}.
  *
  * Secrets: an MCP server's `env` and `headers` VALUES never cross the wire. A view carries
- * `{key, set: true}`; a draft sends `{key, value}` (set or replace), `{key, keep: true}`
+ * `{key, set: true}` (`missing: true` when no value is stored); a draft sends `{key, value}` (set or replace), `{key, keep: true}`
  * (unchanged) or leaves the key out (removed) — the agent-profile convention
  * ({@link SecretEntryView}, {@link SecretEntryDraft}).
  */

@@ -15,7 +15,7 @@
 //! the daemon sent. Chat callers may leave a value to the user (`{ask: true}`): it is typed in the card and goes from the card's answer
 //! to the write, never through the agent. Every result is bounded below the 60 000-byte cap and says what it cut.
 use super::agent_profile_preview::{
-    Agent, CLI_LABELS, McpChange, PROFILE_ACTIONS, ProfileAction, ProfileChange, ProfileClient, SecretInput, change_kind, dropped_update_fields, edit_preview, profile_client, redact_url_credentials,
+    Agent, CLI_LABELS, McpChange, PROFILE_ACTIONS, ProfileAction, ProfileChange, ProfileClient, SecretInput, change_kind, edit_preview, profile_client, redact_url_credentials, same_transport_side, update_transport_refusal,
     validate_changes, verify_pins,
 };
 use indexmap::IndexMap;
@@ -124,7 +124,7 @@ fn instructions_view(info: &ProfileInstructionsInfo) -> Map<String, Value> {
 
 /// A secret list as a result shows it: the keys, never a value, rebuilt from the key alone whatever arrived.
 fn secret_keys(entries: &[SecretEntryView]) -> Vec<SecretEntryView> {
-    entries.iter().map(|entry| SecretEntryView { key: entry.key.clone(), set: true }).collect()
+    entries.iter().map(|entry| SecretEntryView::new(entry.key.clone())).collect()
 }
 
 fn mcp_view(mcp: &McpServerView) -> Map<String, Value> {
@@ -645,27 +645,21 @@ fn merge_record(current: Option<&Map<String, Value>>, patch: Option<&Map<String,
 
 /// The whole draft an MCP update sends: the current definition with the patch applied (secrets by key only).
 fn mcp_update_draft(current: &McpServerView, patch: &McpChange, env: Option<&SecretPatch>, headers: Option<&SecretPatch>) -> Result<McpServerDraft> {
-    if let Some(dropped) = dropped_update_fields(patch, current.transport) {
-        return Err(invalid(dropped));
+    if let Some(refusal) = update_transport_refusal(patch, current.transport) {
+        return Err(invalid(refusal));
     }
     let transport = patch.transport.unwrap_or(current.transport);
     let stdio = transport == McpTransport::Stdio;
     // What the server already holds, when it stays on the same side (stdio or remote).
-    let carried = (stdio == (current.transport == McpTransport::Stdio)).then_some(current);
+    let carried = same_transport_side(transport, current.transport).then_some(current);
     let mut draft = McpServerDraft { name: patch.name.as_ref().unwrap_or(&current.name).clone(), transport, ..Default::default() };
     if stdio {
-        let Some(command) = patch.command.as_ref().or(carried.and_then(|current| current.command.as_ref())) else {
-            return Err(invalid("mcp.command is required when switching the server to stdio."));
-        };
-        draft.command = Some(command.clone());
+        draft.command = patch.command.as_ref().or(carried.and_then(|current| current.command.as_ref())).cloned();
         draft.args = patch.args.as_ref().or(carried.and_then(|current| current.args.as_ref())).cloned();
         draft.cwd = patch.cwd.clone().unwrap_or_else(|| carried?.cwd.clone());
         draft.env = Some(merge_secret_entries(carried.and_then(|current| current.env.as_ref()), env));
     } else {
-        let Some(url) = patch.url.as_ref().or(carried.and_then(|current| current.url.as_ref())) else {
-            return Err(invalid(format!("mcp.url is required when switching the server to {transport}.")));
-        };
-        draft.url = Some(url.clone());
+        draft.url = patch.url.as_ref().or(carried.and_then(|current| current.url.as_ref())).cloned();
         draft.headers = Some(merge_secret_entries(carried.and_then(|current| current.headers.as_ref()), headers));
     }
     let advanced = merge_record(current.advanced.as_ref(), patch.advanced.as_ref());

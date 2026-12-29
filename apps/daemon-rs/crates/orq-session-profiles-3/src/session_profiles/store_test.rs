@@ -370,6 +370,25 @@ async fn stores_mcp_secret_values_only_in_the_secrets_file() {
     assert_eq!(read_json(&layout.secrets)["items"], json!({}));
 }
 
+/// marks an MCP key whose stored value is gone as missing, in the profile and the item
+#[rt::test]
+async fn marks_an_mcp_key_whose_stored_value_is_gone_as_missing() {
+    let h = setup().await;
+    h.create("P").await;
+    let item_id = h.add("1", mcp()).await;
+    let secrets = h.layout("id-1").secrets;
+    let mut stored = read_json(&secrets);
+    stored["items"][&item_id]["env"].as_object_mut().unwrap().remove("OTHER");
+    fs::write_file(&secrets, json::stringify(&stored)).await.unwrap();
+    let env = json!([{ "key": "GITHUB_TOKEN", "set": true }, { "key": "OTHER", "set": true, "missing": true }]);
+    assert_eq!(json::to_value(&h.service.get("id-1").await.unwrap())["items"][0]["mcp"]["env"], env);
+    assert_eq!(json::to_value(&h.service.read_item("id-1", &item_id).await.unwrap())["mcp"]["env"], env);
+    // A secrets file that does not read never fails the view, and marks nothing.
+    fs::write_file(&secrets, "{").await.unwrap();
+    let unread = json::to_value(&h.service.get("id-1").await.unwrap());
+    assert_eq!(unread["items"][0]["mcp"]["env"], json!([{ "key": "GITHUB_TOKEN", "set": true }, { "key": "OTHER", "set": true }]));
+}
+
 /// rolls a failed mutation back whole: secrets, rewritten documents and instructions keep their previous text
 #[rt::test]
 async fn rolls_a_failed_mutation_back_whole() {

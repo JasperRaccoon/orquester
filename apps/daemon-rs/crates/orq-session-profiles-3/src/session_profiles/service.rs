@@ -202,8 +202,8 @@ impl SessionProfileService {
     /// One item with its content, secret values masked.
     pub async fn read_item(&self, profile_id: &str, item_id: &str) -> rt::Result<SessionProfileItemDetail> {
         self.assert_user_profile(profile_id).await?;
-        let StoredSessionProfileItem { record, document, files, cached } = self.store.read_item(profile_id, item_id).await?;
-        let Some(item) = to_wire_item(&record, cached == Some(true)) else {
+        let StoredSessionProfileItem { record, document, files, cached, missing_secrets } = self.store.read_item(profile_id, item_id).await?;
+        let Some(item) = to_wire_item(&record, cached == Some(true), &missing_secrets) else {
             let message = format!("Item \"{item_id}\" applies to no agent this build knows.");
             return Err(session_profile_errors::invalid_item(message).into());
         };
@@ -516,13 +516,16 @@ impl SessionProfileService {
                 SessionProfileItemEntry::Unreadable { error, id, .. } => {
                     item_errors.push(SessionProfileItemError { item_id: id.clone().filter(|id| !id.is_empty()), message: error.clone() });
                 }
-                SessionProfileItemEntry::Ok { record } => match to_wire_item(record, profile.cached_plugins.contains(&record.id)) {
-                    Some(item) => items.push(item),
-                    None => {
-                        let message = "It applies to no agent this build knows.".to_owned();
-                        item_errors.push(SessionProfileItemError { item_id: Some(record.id.clone()), message });
+                SessionProfileItemEntry::Ok { record } => {
+                    let missing_secrets = profile.missing_secrets.get(&record.id).map(Vec::as_slice).unwrap_or_default();
+                    match to_wire_item(record, profile.cached_plugins.contains(&record.id), missing_secrets) {
+                        Some(item) => items.push(item),
+                        None => {
+                            let message = "It applies to no agent this build knows.".to_owned();
+                            item_errors.push(SessionProfileItemError { item_id: Some(record.id.clone()), message });
+                        }
                     }
-                },
+                }
             }
         }
         let settings = resolve_session_profile_settings(Some(&profile.manifest.settings));
@@ -541,7 +544,7 @@ impl SessionProfileNamesSource for SessionProfileService {
 }
 
 /// A stored record as the wire shows it, secret values masked. `None` when its scope names no known agent.
-fn to_wire_item(record: &SessionProfileItemRecord, cached: bool) -> Option<SessionProfileItem> {
+fn to_wire_item(record: &SessionProfileItemRecord, cached: bool, missing_secrets: &[String]) -> Option<SessionProfileItem> {
     let agents = wire_scope(&record.agents)?;
     let unsupported: Vec<_> = agents
         .agents()
@@ -565,7 +568,7 @@ fn to_wire_item(record: &SessionProfileItemRecord, cached: bool) -> Option<Sessi
     };
     match &record.body {
         SessionProfileItemRecordBody::Skill | SessionProfileItemRecordBody::Command => {}
-        SessionProfileItemRecordBody::Mcp { mcp } => item.mcp = Some(mcp_view(&record.name, mcp)),
+        SessionProfileItemRecordBody::Mcp { mcp } => item.mcp = Some(mcp_view(&record.name, mcp, missing_secrets)),
         SessionProfileItemRecordBody::Hook { hook } => {
             let SessionProfileHookRecord { event, matcher, command, timeout_sec, .. } = hook.clone();
             item.hook = Some(HookView { event, matcher, command, timeout_sec });
@@ -593,11 +596,13 @@ fn plugin_source_view(source: SessionProfilePluginSourceRecord) -> SessionProfil
     SessionProfilePluginSource { r#type, marketplace, commit, url, r#ref, copied_at }
 }
 
-/// The MCP server with its env and header KEYS only (`{key, set: true}`): values never leave the store.
-fn mcp_view(name: &str, mcp: &SessionProfileMcpRecord) -> McpServerView {
+/// The MCP server with its env and header KEYS only (`{key, set: true}`, `missing` for one without a stored value): values never leave the
+/// store.
+fn mcp_view(name: &str, mcp: &SessionProfileMcpRecord, missing_secrets: &[String]) -> McpServerView {
+    let entry = |key: &String| SecretEntryView { missing: missing_secrets.contains(key).then_some(true), ..SecretEntryView::new(key.clone()) };
     let keys = |keys: &Option<Vec<String>>| {
         let keys = keys.as_ref().filter(|keys| !keys.is_empty())?;
-        Some(keys.iter().map(|key| SecretEntryView { key: key.clone(), set: true }).collect())
+        Some(keys.iter().map(entry).collect())
     };
     McpServerView {
         name: name.to_owned(),

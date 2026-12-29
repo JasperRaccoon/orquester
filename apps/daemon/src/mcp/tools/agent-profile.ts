@@ -49,12 +49,13 @@ import { clipText, fitJsonBytes, fitRows, MAX_ECHO_CHARS, MAX_RESULT_BYTES, resu
 import {
   CLI_LABELS,
   changeKind,
-  droppedUpdateFields,
   editPreview,
   isAsk,
   PROFILE_ACTIONS,
   profileClient,
   redactUrlCredentials,
+  sameTransportSide,
+  updateTransportRefusal,
   validateChanges,
   verifyPins,
   type Agent,
@@ -446,16 +447,14 @@ function mergeRecord(current: Record<string, unknown> | undefined, patch: Record
 
 /** The whole draft an MCP update sends: the current definition with the patch applied (secrets by key only). */
 function mcpUpdateDraft(current: McpServerView, patch: McpChange, env: Record<string, string | null> | undefined, headers: Record<string, string | null> | undefined): McpServerDraft {
-  const dropped = droppedUpdateFields(patch, current.transport);
-  if (dropped !== null) throw new ToolError("INVALID_ARGUMENT", dropped);
+  const refusal = updateTransportRefusal(patch, current.transport);
+  if (refusal !== null) throw new ToolError("INVALID_ARGUMENT", refusal);
   const transport = patch.transport ?? current.transport;
-  const family = (t: McpTransport) => (t === "stdio" ? "stdio" : "remote");
-  const carry = family(transport) === family(current.transport);
+  const carry = sameTransportSide(transport, current.transport);
   const draft: McpServerDraft = { name: patch.name ?? current.name, transport };
   if (transport === "stdio") {
     const command = patch.command ?? (carry ? current.command : undefined);
-    if (command === undefined) throw new ToolError("INVALID_ARGUMENT", "mcp.command is required when switching the server to stdio.");
-    draft.command = command;
+    if (command !== undefined) draft.command = command;
     const args = patch.args ?? (carry ? current.args : undefined);
     if (args !== undefined) draft.args = args;
     const cwd = patch.cwd === null ? undefined : patch.cwd ?? (carry ? current.cwd : undefined);
@@ -463,8 +462,7 @@ function mcpUpdateDraft(current: McpServerView, patch: McpChange, env: Record<st
     draft.env = mergeSecretEntries(carry ? current.env : [], env);
   } else {
     const url = patch.url ?? (carry ? current.url : undefined);
-    if (url === undefined) throw new ToolError("INVALID_ARGUMENT", `mcp.url is required when switching the server to ${transport}.`);
-    draft.url = url;
+    if (url !== undefined) draft.url = url;
     draft.headers = mergeSecretEntries(carry ? current.headers : [], headers);
   }
   const advanced = mergeRecord(current.advanced, patch.advanced);

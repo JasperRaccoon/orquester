@@ -47,8 +47,9 @@ Contracts: `@orquester/api` `session-profiles.ts` (wire types, `sessionProfileRo
   manifest (and a skill's `SKILL.md` `name`). Preparers copy to `<target>/<name>/`.
 - `revision` is a counter in the manifest, a decimal string on the wire. Every mutation names it
   and bumps it; a stale one is 409 `PROFILE_CONFLICT`. Profile names are unique (case-insensitive).
-- MCP env/header values are only in `secrets.json` (0600); views carry `{key, set: true}`, drafts
-  `{key, value}` / `{key, keep: true}` / absent = removed. Only `store.readSource` (and so
+- MCP env/header values are only in `secrets.json` (0600); views carry `{key, set: true}`
+  (plus `missing: true` when no value is stored), drafts `{key, value}` / `{key, keep: true}` / absent
+  = removed; `keep` needs a stored value. Only `store.readSource` (and so
   `resolveForAgent`) returns real values — never log them, never return them from a route.
 - Unreadable items are kept verbatim and reported (`itemErrors`); unknown fields survive rewrites.
 - Plugins: the store keeps the record and `plugins/<itemId>/` (`store.pluginCacheDir`). The HTTP

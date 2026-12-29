@@ -346,10 +346,13 @@ async fn routes_list_and_check() {
         (json!({ "agent": "claude", "id": "mcp:o", "name": "o", "transportSwitched": true }), json!(null)),
         (json!({ "agent": "claude", "id": "mcp:ref", "name": "ref", "transportSwitched": true }), json!("bearer")),
         (json!({ "agent": "claude", "name": "z", "url": LOOPBACK }), json!("url")),
+        (json!({ "agent": "codex", "name": "z", "envRefs": ["OTHER", "ORQ_TOKEN"] }), json!("bearer")),
     ] {
         assert_eq!(check(&local, payload).await.json().unwrap(), json!({ "reason": reason }));
     }
-    assert_eq!(check(&local, json!({ "agent": "claude", "name": "o", "values": [1] })).await.status_code, 400);
+    for bad in [json!({ "agent": "claude", "name": "o", "values": [1] }), json!({ "agent": "claude", "name": "o", "envRefs": "ORQ_TOKEN" })] {
+        assert_eq!(check(&local, bad).await.status_code, 400);
+    }
     local.close().await.unwrap();
     remote.close().await.unwrap();
 }

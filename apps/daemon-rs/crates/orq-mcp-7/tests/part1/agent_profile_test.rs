@@ -457,6 +457,24 @@ async fn update_refuses_the_other_transports_fields() {
     }
 }
 
+/// edit_agent_profile update: a switch between stdio and remote without the new command or url is refused before a card
+#[rt::test]
+async fn update_refuses_a_switch_without_its_command_or_url() {
+    let remote = remote_detail(item("mcp", "jira"), "https://jira.example/mcp");
+    for (detail, transport, missing) in [(mcp_detail(), "http", "url"), (mcp_detail(), "sse", "url"), (remote, "stdio", "command")] {
+        let (api, port) = (fake(), FakeApprovalPort::new());
+        api.serve("GET", BASE, 200, snapshot([item("mcp", "jira")])).serve("GET", MCP_PATH, 200, detail).serve("POST", CHECK, 200, json!({ "reason": null }));
+        let changes = json!([{ "action": "update", "id": "mcp:jira", "mcp": { "transport": transport } }]);
+        for answer in [edit(&api, "claude", changes.clone()).await, chat(&api, &port, changes).await] {
+            let refused = rejects(answer, "INVALID_ARGUMENT");
+            let expected = format!("mcp.{missing} is required when switching the server to {transport}.");
+            assert!(text_of(&refused, "message").contains(&expected));
+        }
+        assert_eq!(card_count(&port), 0);
+        assert!(writes(&api).is_empty());
+    }
+}
+
 /// edit_agent_profile update: an external stale revision is sent as given; conflicts carry a fresh item, confirmed absence or the original refusal
 #[rt::test]
 async fn update_conflicts() {
@@ -734,6 +752,28 @@ async fn chat_an_updates_check_names_the_item() {
         "env": [{ "key": "TOKEN", "keep": true }, { "key": "EMAIL", "keep": true }, { "key": "REGION", "keep": true }], "advanced": { "timeout": 60000 },
     });
     assert_eq!(request(&api, "PUT", MCP_PATH)["body"], json!({ "revision": "item-r1", "draft": { "kind": "mcp", "mcp": mcp } }));
+}
+
+/// chat: the environment variables mcp.advanced names are sent to the daemon-pointing check, on create and update
+#[rt::test]
+async fn chat_the_check_gets_the_environment_variables_an_mcp_change_names() {
+    let api = fake();
+    let (codex, jira) = ("/api/agent-profile/codex", "/api/agent-profile/codex/items/mcp%3Ajira");
+    api.serve("GET", codex, 200, snapshot_of([item("mcp", "jira")], "codex"))
+        .serve("POST", &format!("{codex}/items"), 200, mutation())
+        .serve("GET", jira, 200, remote_detail(item("mcp", "jira"), "https://x.example/mcp"))
+        .serve("PUT", jira, 200, mutation())
+        .serve_fn("POST", CHECK, |call| reply(200, json!({ "reason": json::stringify(&call.body).contains("ORQ_TOKEN").then_some("bearer") })));
+    let advanced = json!({ "bearer_token_env_var": "ORQ_TOKEN", "startup_timeout_sec": 5 });
+    for change in [
+        json!({ "action": "create", "mcp": { "name": "orq", "url": "https://x.example/mcp", "advanced": advanced } }),
+        json!({ "action": "update", "id": "mcp:jira", "mcp": { "advanced": advanced } }),
+    ] {
+        let port = FakeApprovalPort::new();
+        chat_as(&api, &port, thread(), json!({ "agent": "codex", "changes": [change] })).await.unwrap();
+        assert_eq!(request(&api, "POST", CHECK)["body"]["envRefs"], json!(["ORQ_TOKEN"]));
+        assert_warning(&port, Some("danger"), r"this Orquester's own credential");
+    }
 }
 
 /// chat: a server switched to the other transport is not checked with the URL it drops

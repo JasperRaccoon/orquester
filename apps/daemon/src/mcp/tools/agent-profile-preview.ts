@@ -30,6 +30,7 @@ import {
   AGENT_PROFILE_CREATABLE_KINDS,
   PROFILE_ITEM_KIND_LABELS,
   agentProfileRoutes,
+  mcpEnvRefs,
   type AgentProfileAgentId,
   type AgentProfileOverviewResponse,
   type AgentProfileSnapshot,
@@ -65,7 +66,7 @@ import {
 import { agentLabel, type ApprovalPreview, type ScopeContext, type ToolCaller } from "../catalog/contract.ts";
 import type { DaemonApi, DaemonMethod, DaemonResponse } from "../daemon-api.ts";
 import { daemonError, ToolError } from "../errors.ts";
-import { clipText, MAX_ECHO_CHARS } from "../result.ts";
+import { clipText, MAX_ECHO_CHARS, quoted } from "../result.ts";
 
 export type Agent = AgentProfileAgentId;
 
@@ -254,10 +255,24 @@ function wrongTransportFields(mcp: McpChange, transport: McpTransport): string |
   return `mcp ${wrong.join(", ")} ${wrong.length === 1 ? "is" : "are"} not for a${transport === "stdio" ? " stdio" : `n ${transport}`} server (stdio takes command, args, cwd, env; http and sse take url, headers).`;
 }
 
-/** The refusal for an update without `transport` whose fields the current server would drop, or null. */
-export function droppedUpdateFields(patch: McpChange, current: McpTransport): string | null {
-  const wrong = patch.transport === undefined ? wrongTransportFields(patch, current) : null;
-  return wrong && `${wrong} Pass mcp.transport to switch the server.`;
+/**
+ * The refusal for an update that cannot apply to the server's current transport, or null: fields it would drop, or a
+ * switch between stdio and remote without the command or url the server then needs.
+ */
+export function updateTransportRefusal(patch: McpChange, current: McpTransport): string | null {
+  const { transport } = patch;
+  if (transport === undefined) {
+    const wrong = wrongTransportFields(patch, current);
+    return wrong && `${wrong} Pass mcp.transport to switch the server.`;
+  }
+  if (sameTransportSide(transport, current)) return null;
+  if (transport === "stdio") return patch.command === undefined ? "mcp.command is required when switching the server to stdio." : null;
+  return patch.url === undefined ? `mcp.url is required when switching the server to ${transport}.` : null;
+}
+
+/** Whether both are stdio or both remote. A server moved to the other side keeps none of its URL, headers, env and command line. */
+export function sameTransportSide(a: McpTransport, b: McpTransport): boolean {
+  return (a === "stdio") === (b === "stdio");
 }
 
 function validateMcpTransport(mcp: McpChange, transport: McpTransport | undefined, at: string, create: boolean): void {
@@ -568,11 +583,12 @@ async function pluginPointing(
   return out;
 }
 
-/** The MCP definition values a daemon-pointing check sends (plain values only; asked ones are unknown yet). */
-function plainValues(mcp: McpChange): string[] {
+/** What a daemon-pointing check reads in an MCP change: its plain values (asked ones are unknown yet) and the environment variables it names. */
+function writtenValues(mcp: McpChange): Pick<DaemonMcpCheckRequest, "values" | "envRefs"> {
   const values: string[] = [];
   for (const map of [mcp.env, mcp.headers]) for (const value of Object.values(map ?? {})) if (typeof value === "string") values.push(value);
-  return [...values, ...(mcp.args ?? []), ...(mcp.command ? [mcp.command] : [])];
+  const envRefs = mcpEnvRefs(mcp.advanced ?? {});
+  return { values: [...values, ...(mcp.args ?? []), ...(mcp.command ? [mcp.command] : [])], ...(envRefs.length > 0 ? { envRefs } : {}) };
 }
 
 /**
@@ -625,7 +641,7 @@ export async function readBatchFacts(api: DaemonApi, agent: Agent, changes: read
         const kind = changeKind(change)!;
         if (kind === "mcp") {
           const mcp = change.mcp!;
-          fact.pointing = (await client.daemonPointing({ agent, name: mcp.name!, ...(mcp.url ? { url: mcp.url } : {}), values: plainValues(mcp) })).reason;
+          fact.pointing = (await client.daemonPointing({ agent, name: mcp.name!, ...(mcp.url ? { url: mcp.url } : {}), ...writtenValues(mcp) })).reason;
         }
         if (kind === "plugin" && change.plugin!.plugin !== undefined) {
           fact.plugin = await client.pluginPreview(agent, change.plugin!.marketplace!, change.plugin!.plugin);
@@ -676,8 +692,8 @@ export async function readBatchFacts(api: DaemonApi, agent: Agent, changes: read
           fact.detail = await client.item(agent, change.id!);
         }
         if (change.mcp && fact.detail?.kind === "mcp") {
-          const dropped = droppedUpdateFields(change.mcp, fact.detail.mcp.transport);
-          if (dropped !== null) throw new ToolError("INVALID_ARGUMENT", `${where(index)}: ${dropped}`);
+          const refusal = updateTransportRefusal(change.mcp, fact.detail.mcp.transport);
+          if (refusal !== null) throw new ToolError("INVALID_ARGUMENT", `${where(index)}: ${refusal}`);
         }
         // A delete frees the item's name; a rename frees the old one and takes the new one.
         const named = fact.item.kind === "mcp" || fact.item.kind === "skill" || fact.item.kind === "command" ? fact.item.kind : null;
@@ -713,15 +729,14 @@ export async function readBatchFacts(api: DaemonApi, agent: Agent, changes: read
         }
         if (change.action === "update" && change.mcp) {
           const detail = fact.detail?.kind === "mcp" ? fact.detail.mcp : undefined;
-          // A server moved between stdio and remote keeps none of its URL, headers, env and command line.
-          const switched = detail !== undefined && change.mcp.transport !== undefined && (change.mcp.transport === "stdio") !== (detail.transport === "stdio");
+          const switched = detail !== undefined && change.mcp.transport !== undefined && !sameTransportSide(change.mcp.transport, detail.transport);
           const url = change.mcp.url ?? (switched ? undefined : detail?.url);
           fact.pointing = (await client.daemonPointing({
             agent,
             id: change.id!,
             name: change.mcp.name ?? fact.item.name,
             ...(url ? { url } : {}),
-            values: plainValues(change.mcp),
+            ...writtenValues(change.mcp),
             ...(switched ? { transportSwitched: true } : {})
           })).reason;
         }
@@ -730,7 +745,7 @@ export async function readBatchFacts(api: DaemonApi, agent: Agent, changes: read
       case "write_instructions": {
         fact.instructions = await client.instructions(agent);
         if (change.revision !== undefined && change.revision !== fact.instructions.info.revision) {
-          throw new ToolError("PROFILE_CONFLICT", `${where(index)}: the instruction file changed since revision ${JSON.stringify(clipText(change.revision, MAX_ECHO_CHARS))} was read; it is now at ${JSON.stringify(fact.instructions.info.revision)}. Re-read it and merge your change.`);
+          throw new ToolError("PROFILE_CONFLICT", `${where(index)}: the instruction file changed since revision ${quoted(change.revision)} was read; it is now at ${JSON.stringify(fact.instructions.info.revision)}. Re-read it and merge your change.`);
         }
         pins["instructions.revision"] = fact.instructions.info.revision;
         break;
@@ -739,7 +754,7 @@ export async function readBatchFacts(api: DaemonApi, agent: Agent, changes: read
         fact.importDetail = await client.importDetail(agent, change.importId!, change.onConflict ?? "fail", change.picks!, takenOf(agent));
         const known = new Set(fact.importDetail.candidates.map((candidate) => candidate.ref));
         const missing = change.picks!.filter((ref) => !known.has(ref));
-        if (missing.length > 0) throw new ToolError("INVALID_ARGUMENT", `${where(index)}: the import has no item ${missing.slice(0, 3).map((ref) => JSON.stringify(clipText(ref, MAX_ECHO_CHARS))).join(", ")}.`);
+        if (missing.length > 0) throw new ToolError("INVALID_ARGUMENT", `${where(index)}: the import has no item ${missing.slice(0, 3).map(quoted).join(", ")}.`);
         // In pick order, as the import writes them.
         const byRef = new Map(fact.importDetail.candidates.map((candidate) => [candidate.ref, candidate]));
         for (const ref of new Set(change.picks!)) {
@@ -792,7 +807,7 @@ export async function verifyPins(api: DaemonApi, agent: Agent, changes: readonly
 
 const KIND_ONE: Record<ProfileItemKind, string> = { mcp: "MCP server", skill: "skill", plugin: "plugin", marketplace: "plugin marketplace", hook: "hook", command: "command" };
 
-function quoted(text: string): string {
+function ticked(text: string): string {
   return `\`${clipText(text, 80)}\``;
 }
 
@@ -801,22 +816,22 @@ export function changePhrase(agent: Agent, change: ProfileChange, fact: ChangeFa
   const label = CLI_LABELS[agent];
   const target = fact?.item;
   const kindOf = (item: ProfileItem | undefined) => (item ? KIND_ONE[item.kind] : "item");
-  const named = quoted(itemName(target, change.id));
+  const named = ticked(itemName(target, change.id));
   switch (change.action) {
     case "create": {
       const kind = changeKind(change)!;
       if (kind === "plugin") {
         const plugin = change.plugin!;
-        return plugin.spec !== undefined ? `install the plugin ${quoted(plugin.spec)} in ${label}` : `install the plugin ${quoted(plugin.plugin!)} from ${quoted(plugin.marketplace!)} in ${label}`;
+        return plugin.spec !== undefined ? `install the plugin ${ticked(plugin.spec)} in ${label}` : `install the plugin ${ticked(plugin.plugin!)} from ${ticked(plugin.marketplace!)} in ${label}`;
       }
       if (kind === "hook") return `add a ${clipText(change.hook!.event!, 40)} hook to ${label}`;
       if (kind === "marketplace") {
         const source = change.marketplace!.source;
         const name = change.marketplace!.name ?? (source.type === "github" ? source.repo : source.type === "git" ? redactUrlCredentials(source.url) : source.path);
-        return `add the plugin marketplace ${quoted(name)} to ${label}`;
+        return `add the plugin marketplace ${ticked(name)} to ${label}`;
       }
       const name = kind === "mcp" ? change.mcp!.name! : change[kind]!.name!;
-      return `add the ${KIND_ONE[kind]} ${quoted(kind === "command" ? `/${name}` : name)} to ${label}`;
+      return `add the ${KIND_ONE[kind]} ${ticked(kind === "command" ? `/${name}` : name)} to ${label}`;
     }
     case "update":
       return `change the ${kindOf(target)} ${named} in ${label}`;
@@ -1124,7 +1139,7 @@ export function buildPreview(batch: BatchFacts, caller: ToolCaller): ApprovalPre
           );
         } else if (kind === "plugin") {
           if (change.plugin!.spec !== undefined) {
-            sections.push({ kind: "warning", level: "danger", text: `OpenCode loads ${quoted(change.plugin!.spec)} as code (an npm package or a local file) in every OpenCode session. Orquester cannot show its contents here.` });
+            sections.push({ kind: "warning", level: "danger", text: `OpenCode loads ${ticked(change.plugin!.spec)} as code (an npm package or a local file) in every OpenCode session. Orquester cannot show its contents here.` });
           } else sections.push(...pluginSections(fact.plugin!, fact.pluginPointing));
         } else if (kind === "marketplace") {
           const source = change.marketplace!.source;

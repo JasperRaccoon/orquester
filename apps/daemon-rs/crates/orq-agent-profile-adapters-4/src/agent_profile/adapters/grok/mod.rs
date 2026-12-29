@@ -418,7 +418,7 @@ fn advanced_of(values: Option<&JsonObject>) -> Option<JsonObject> {
 fn mcp_view(name: &str, def: &JsonObject) -> McpServerView {
     let keys = |field: &str| {
         let entries = json::record(def.get(field))?;
-        Some(entries.keys().map(|key| SecretEntryView { key: key.clone(), set: true }).collect())
+        Some(entries.keys().cloned().map(SecretEntryView::new).collect())
     };
     McpServerView {
         name: name.to_owned(),

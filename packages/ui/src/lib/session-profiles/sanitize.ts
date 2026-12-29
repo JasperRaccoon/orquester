@@ -150,7 +150,7 @@ function sanitizeSecretEntries(value: unknown): SecretEntryView[] | undefined {
   for (const raw of value) {
     if (!isRecord(raw)) continue;
     const key = nonEmpty(raw.key);
-    if (key !== undefined) entries.push({ key, set: true });
+    if (key !== undefined) entries.push({ key, set: true, ...(raw.missing === true ? { missing: true } : {}) });
   }
   return entries;
 }

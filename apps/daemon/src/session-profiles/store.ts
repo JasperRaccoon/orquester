@@ -83,7 +83,7 @@ import { isFile, lexists } from "../path-probes.ts";
 import { SessionProfileError, sessionProfileErrors as errors } from "./errors.ts";
 import { CHECKOUT_ENTRY, PLUGIN_TREE_CAPS, SKILL_TREE_CAPS, measureTree, normalizeProfileModes, type ZipEntry } from "./files.ts";
 import { PROFILE_DIR_MODE, PROFILE_FILE_MODE, profileLayout, type ProfileLayout } from "./layout.ts";
-import type { SessionProfileSource } from "./resolve.ts";
+import { missingSecretKeys, type SessionProfileSource } from "./resolve.ts";
 
 /** A profile as read from disk — no secret values. */
 export interface StoredSessionProfile {
@@ -93,6 +93,8 @@ export interface StoredSessionProfile {
   hasInstructions: boolean;
   /** Plugin items whose cache directory holds files. */
   cachedPlugins: ReadonlySet<string>;
+  /** By MCP item, the env and header keys without a stored value; none while the secrets file does not read. */
+  missingSecrets: ReadonlyMap<string, readonly string[]>;
 }
 
 /** One item with its content: a skill's or command's document, a skill's other files. */
@@ -102,6 +104,8 @@ export interface StoredSessionProfileItem {
   files?: string[];
   /** A plugin's cache holds files. */
   cached?: boolean;
+  /** An MCP item's env and header keys without a stored value. */
+  missingSecrets?: readonly string[];
 }
 
 export interface CreateStoredProfileInput {
@@ -314,7 +318,7 @@ export class SessionProfileStore {
   /** One profile. 404 `PROFILE_NOT_FOUND`; 500 `PROFILE_UNREADABLE` when its manifest does not read. */
   async read(profileId: string): Promise<StoredSessionProfile> {
     const layout = this.layout(profileId);
-    return this.readStored(layout, await this.readManifest(profileId, layout));
+    return this.readStored(profileId, layout, await this.readManifest(profileId, layout));
   }
 
   /** One item with its content. */
@@ -336,6 +340,8 @@ export class SessionProfileStore {
         return { record, document: await this.readDocument(layout.commandFile(record.id)) };
       case "plugin":
         return { record, cached: await dirHasEntries(layout.pluginCacheDir(record.id)) };
+      case "mcp":
+        return { record, missingSecrets: (await this.readMissingSecrets(profileId, layout, [entry])).get(record.id) ?? [] };
       default:
         return { record };
     }
@@ -509,7 +515,7 @@ export class SessionProfileStore {
         JSON.stringify(existing.manifest.settings) === JSON.stringify(spec.settings) &&
         existing.items.length === 0 &&
         currentInstructions === instructions;
-      if (same) return { profile: await this.readStored(layout, existing), changed: false };
+      if (same) return { profile: await this.readStored(spec.id, layout, existing), changed: false };
       const { profile } = await this.mutate(
         spec.id,
         String(existing.manifest.revision),
@@ -1010,7 +1016,7 @@ export class SessionProfileStore {
     return file;
   }
 
-  private async readStored(layout: ProfileLayout, file: SessionProfileManifestFile): Promise<StoredSessionProfile> {
+  private async readStored(profileId: string, layout: ProfileLayout, file: SessionProfileManifestFile): Promise<StoredSessionProfile> {
     const instructions = await stat(layout.instructions).catch(() => null);
     const cachedPlugins = new Set<string>();
     for (const entry of file.items) {
@@ -1023,8 +1029,28 @@ export class SessionProfileStore {
       manifest: file.manifest,
       items: file.items,
       hasInstructions: instructions !== null && instructions.isFile() && instructions.size > 0,
-      cachedPlugins
+      cachedPlugins,
+      missingSecrets: await this.readMissingSecrets(profileId, layout, file.items)
     };
+  }
+
+  /** The keys without a stored value of the MCP items among `items`, by item. A secrets file that does not read marks none: a launch reports it. */
+  private async readMissingSecrets(profileId: string, layout: ProfileLayout, items: readonly SessionProfileItemEntry[]): Promise<Map<string, string[]>> {
+    const out = new Map<string, string[]>();
+    let secrets: SessionProfileSecretsFile | null = null;
+    for (const entry of items) {
+      if (!entry.ok || entry.record.kind !== "mcp") continue;
+      const { id, mcp } = entry.record;
+      if (!mcp.envKeys?.length && !mcp.headerKeys?.length) continue;
+      try {
+        secrets ??= await this.readSecrets(profileId, layout);
+      } catch {
+        return out;
+      }
+      const missing = missingSecretKeys(mcp, secrets.items[id]);
+      if (missing.length > 0) out.set(id, missing);
+    }
+    return out;
   }
 
   private async readSecrets(profileId: string, layout: ProfileLayout): Promise<SessionProfileSecretsFile> {
@@ -1137,7 +1163,7 @@ export class SessionProfileStore {
         throw error;
       }
       for (const cleanup of state.afterCommit) await cleanup().catch(() => undefined);
-      return { profile: await this.readStored(layout, file), result };
+      return { profile: await this.readStored(profileId, layout, file), result };
     });
   }
 

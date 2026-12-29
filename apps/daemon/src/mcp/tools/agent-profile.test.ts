@@ -291,6 +291,20 @@ test("edit_agent_profile update: fields the server's transport does not take are
   }
 });
 
+test("edit_agent_profile update: a switch between stdio and remote without the new command or url is refused before a card", async () => {
+  const remote = { kind: "mcp", item: item("mcp", "jira"), mcp: { name: "jira", transport: "http", url: "https://jira.example/mcp" } };
+  for (const [detail, transport, missing] of [[mcpDetail, "http", "url"], [mcpDetail, "sse", "url"], [remote, "stdio", "command"]] as const) {
+    const api = new FakeDaemonApi().on("GET", base, reply(snapshot([item("mcp", "jira")]))).on("GET", mcpPath, reply(detail)).on("POST", CHECK, reply({ reason: null }));
+    const change = { action: "update", id: "mcp:jira", mcp: { transport } };
+    const port = new FakeApprovalPort();
+    for (const refused of [await rejects(edit(api, "claude", change), "INVALID_ARGUMENT"), await rejects(chat(api, port, { agent: "claude", changes: [change] }), "INVALID_ARGUMENT")]) {
+      assert.match(refused.message, new RegExp(`mcp\\.${missing} is required when switching the server to ${transport}\\.`));
+    }
+    assert.equal(port.cards.length, 0);
+    assert.deepEqual(writes(api), []);
+  }
+});
+
 test("edit_agent_profile update: an external stale revision is sent as given; conflicts carry a fresh item, confirmed absence or the original refusal", async () => {
   const api = new FakeDaemonApi().on("GET", mcpPath, reply(mcpDetail)).on("PUT", mcpPath, conflict)
     .on("GET", base, reply(snapshot([item("mcp", "jira", { revision: "item-r2" })])));
@@ -494,6 +508,21 @@ test("chat: an update's daemon-pointing check names the item so the daemon check
   assert.deepEqual(rows.filter((row) => row.label.startsWith("env ")).map((row) => row.value), Array(3).fill("unchanged (its value is not shown)"), "on-disk values stay hidden");
   assert.deepEqual(request(api, "PUT", mcpPath).body, { revision: "item-r1", draft: { kind: "mcp", mcp: { name: "jira", transport: "stdio", command: "node", args: ["v2.js"],
     env: [{ key: "TOKEN", keep: true }, { key: "EMAIL", keep: true }, { key: "REGION", keep: true }], advanced: { timeout: 60000 } } } });
+});
+
+test("chat: the environment variables mcp.advanced names are sent to the daemon-pointing check, on create and update", async () => {
+  const codex = "/api/agent-profile/codex";
+  const jira = `${codex}/items/mcp%3Ajira`;
+  const api = new FakeDaemonApi().on("GET", codex, reply(snapshot([item("mcp", "jira")], "codex"))).on("POST", `${codex}/items`, reply(mutation))
+    .on("GET", jira, reply({ kind: "mcp", item: item("mcp", "jira"), mcp: { name: "jira", transport: "http", url: "https://x.example/mcp" } })).on("PUT", jira, reply(mutation))
+    .on("POST", CHECK, (call) => reply({ reason: (call.body as { envRefs?: string[] }).envRefs?.includes("ORQ_TOKEN") ? "bearer" : null }));
+  const advanced = { bearer_token_env_var: "ORQ_TOKEN", startup_timeout_sec: 5 };
+  for (const change of [{ action: "create", mcp: { name: "orq", url: "https://x.example/mcp", advanced } }, { action: "update", id: "mcp:jira", mcp: { advanced } }]) {
+    const port = new FakeApprovalPort();
+    await chat(api, port, { agent: "codex", changes: [change] });
+    assert.deepEqual((request(api, "POST", CHECK).body as { envRefs: string[] }).envRefs, ["ORQ_TOKEN"]);
+    assert.ok(sectionsOf(port.cards[0]!, "warning").some((w) => w.level === "danger" && /this Orquester's own credential/.test(w.text)), change.action);
+  }
 });
 
 const skillFiles = {

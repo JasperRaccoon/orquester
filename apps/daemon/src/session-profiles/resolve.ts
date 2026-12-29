@@ -223,6 +223,14 @@ function pickSecrets(keys: string[] | undefined, values: Record<string, string> 
   return out;
 }
 
+/** The env and header keys of an MCP item that have no stored value. */
+export function missingSecretKeys(mcp: Extract<SessionProfileItemRecord, { kind: "mcp" }>["mcp"], secrets: SessionProfileItemSecrets | undefined): string[] {
+  const missing: string[] = [];
+  pickSecrets(mcp.envKeys, secrets?.env, missing);
+  pickSecrets(mcp.headerKeys, secrets?.headers, missing);
+  return missing;
+}
+
 /** {@link ResolvedAgentProfile} of `source` for `agent` (see the module header). */
 export function resolveForAgent(source: SessionProfileSource, agent: SessionProfileAgentId): ResolvedAgentProfile {
   const layout = profileLayout(source.dir);

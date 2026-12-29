@@ -49,6 +49,7 @@ use orq_api_5::api_pkg::{
     ProfileCopyableKind, ProfileDocumentKind, ProfileImportDetailResponse, ProfileImportScanResponse, ProfileInstructionsInfo,
     ProfileInstructionsResponse, ProfileItem, ProfileItemDetail, ProfileItemDraft, ProfileItemFilesResponse, ProfileItemKind, ProfileMutationResponse,
     ProfilePluginPreviewResponse, ProfilePluginPreviewSource, ProfilePluginProvides, ProfilePreviewFile, ProfilePreviewTree, ProfileTakenNames,
+    mcp_env_refs,
 };
 use orq_root_1::keyed_queue::KeyedQueue;
 use orq_root_3::broadcaster::EventPublisher;
@@ -547,18 +548,7 @@ impl AgentProfileService {
             return Ok(None);
         }
         let PortableItem::Mcp { server } = self.installed_adapter(agent)?.export_item(id).await? else { return Ok(None) };
-        // Codex names its bearer by environment variable: `bearer_token_env_var`, the header → variable map `env_http_headers`, and the
-        // passed-through `env_vars`.
-        let names = |field: &str| -> Vec<String> {
-            let text = |entry: &Value| entry.as_str().map(str::to_owned);
-            match server.advanced.as_ref().and_then(|advanced| advanced.get(field)) {
-                Some(Value::String(name)) => vec![name.clone()],
-                Some(Value::Array(entries)) => entries.iter().filter_map(text).collect(),
-                Some(Value::Object(entries)) => entries.values().filter_map(text).collect(),
-                _ => Vec::new(),
-            }
-        };
-        let env_refs = [names("bearer_token_env_var"), names("env_http_headers"), names("env_vars")].concat();
+        let env_refs = server.advanced.as_ref().map(mcp_env_refs).unwrap_or_default();
         let mut values: Vec<String> = server.headers.unwrap_or_default().into_values().collect();
         values.extend(server.env.unwrap_or_default().into_values());
         values.extend(server.args.unwrap_or_default());

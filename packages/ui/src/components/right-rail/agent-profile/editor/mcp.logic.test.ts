@@ -90,6 +90,16 @@ test("secret rows: bad keys, duplicates (headers case-insensitively) and an empt
   assert.deepEqual(Object.keys(headers).sort(), ["2", "3"]);
 });
 
+test("a key whose stored value is missing needs a new one: it is never sent as kept", () => {
+  const view: McpServerView = { ...STDIO, env: [{ key: "JIRA_TOKEN", set: true, missing: true }] };
+  const form = initialMcpForm("claude", view);
+  const row = form.env[0]!;
+  assert.deepEqual(Object.keys(validateMcpForm("claude", form).errors.env), [row.id]);
+  const typed = { ...form, env: [{ ...row, value: "again" }] };
+  assert.equal(validateMcpForm("claude", typed).valid, true);
+  assert.deepEqual(mcpDraftFromForm("claude", typed, mcpFormOrigin(view)).env, [{ key: "JIRA_TOKEN", value: "again" }]);
+});
+
 test("the stdio draft carries command, args, cwd and env; the http draft url and headers only", () => {
   const form = initialMcpForm("claude", STDIO);
   form.cwd = " /srv/jira ";

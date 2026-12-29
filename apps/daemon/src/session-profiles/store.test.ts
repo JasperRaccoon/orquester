@@ -304,6 +304,28 @@ describe("SessionProfileStore — items", () => {
     assert.deepEqual(JSON.parse(await readFile(layout.secrets, "utf8")).items, {});
   });
 
+  it("marks an MCP key whose stored value is gone as missing, in the profile and the item", async () => {
+    const { appdir, store, service } = await setup();
+    await store.create({ name: "P" });
+    const { itemId } = await store.createItem("id-1", "1", MCP);
+    const { secrets } = profileLayout(sessionProfileDir(appdir, "id-1"));
+    const stored = JSON.parse(await readFile(secrets, "utf8"));
+    delete stored.items[itemId].env.OTHER;
+    await writeFile(secrets, JSON.stringify(stored));
+    const env = [
+      { key: "GITHUB_TOKEN", set: true },
+      { key: "OTHER", set: true, missing: true }
+    ];
+    const item = (await service.get("id-1")).items[0]!;
+    assert.deepEqual(item.kind === "mcp" && item.mcp.env, env);
+    const read = await service.readItem("id-1", itemId);
+    assert.deepEqual(read.kind === "mcp" && read.mcp.env, env);
+    // A secrets file that does not read never fails the view, and marks nothing.
+    await writeFile(secrets, "{");
+    const unread = (await service.get("id-1")).items[0]!;
+    assert.deepEqual(unread.kind === "mcp" && unread.mcp.env, env.map(({ key, set }) => ({ key, set })));
+  });
+
   it("rolls a failed mutation back whole: secrets, rewritten documents and instructions keep their previous text", async (t) => {
     if (process.getuid?.() === 0) {
       // Root bypasses directory modes. Run this same regression without that privilege so the

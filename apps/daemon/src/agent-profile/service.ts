@@ -50,6 +50,7 @@ import {
   PROFILE_COPYABLE_KINDS,
   PROFILE_ITEM_KIND_LABELS,
   isAgentProfileAgentId,
+  mcpEnvRefs,
   type AgentProfileAgentId,
   type AgentProfileAgentSummary,
   type AgentProfileChangedPayload,
@@ -490,19 +491,11 @@ export class AgentProfileService {
     const item = await this.installedAdapter(agent).exportItem(id);
     if (item.kind !== "mcp") return null;
     const server = item.server;
-    // Codex names its bearer by environment variable: `bearer_token_env_var`, the header → variable
-    // map `env_http_headers`, and the passed-through `env_vars`.
-    const names = (value: unknown): string[] =>
-      typeof value === "string" ? [value]
-      : Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string")
-      : value !== null && typeof value === "object" ? Object.values(value).filter((entry): entry is string => typeof entry === "string")
-      : [];
-    const advanced = server.advanced ?? {};
     return {
       name: server.name,
       ...(server.url !== undefined ? { url: server.url } : {}),
       values: [...Object.values(server.headers ?? {}), ...Object.values(server.env ?? {}), ...(server.args ?? []), ...(server.command ? [server.command] : [])],
-      envRefs: [...names(advanced.bearer_token_env_var), ...names(advanced.env_http_headers), ...names(advanced.env_vars)]
+      envRefs: mcpEnvRefs(server.advanced ?? {})
     };
   }
 

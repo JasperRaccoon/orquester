@@ -49,7 +49,7 @@ use orq_root_1::keyed_queue::KeyedQueue;
 use orq_root_3::session_profiles::errors::{SessionProfileError, session_profile_errors as errors};
 use orq_root_3::session_profiles::files::{CHECKOUT_ENTRY, PLUGIN_TREE_CAPS, SKILL_TREE_CAPS, ZipEntry, measure_tree, normalize_profile_modes};
 use orq_root_3::session_profiles::layout::{PROFILE_DIR_MODE, PROFILE_FILE_MODE, ProfileLayout, profile_layout};
-use orq_root_3::session_profiles::resolve::SessionProfileSource;
+use orq_root_3::session_profiles::resolve::{SessionProfileSource, missing_secret_keys};
 use rt::crypto::random_uuid;
 use rt::date::Date;
 use rt::fs::{self, MkdirOptions, RmOptions};
@@ -69,6 +69,8 @@ pub struct StoredSessionProfile {
     pub has_instructions: bool,
     /// Plugin items whose cache directory holds files.
     pub cached_plugins: IndexSet<String>,
+    /// By MCP item, the env and header keys without a stored value; none while the secrets file does not read.
+    pub missing_secrets: IndexMap<String, Vec<String>>,
 }
 
 /// A skill's or command's file, read: `{ frontmatter, body }`. For the wire, `frontmatter_to_json`.
@@ -86,6 +88,8 @@ pub struct StoredSessionProfileItem {
     pub files: Option<Vec<String>>,
     /// A plugin's cache holds files.
     pub cached: Option<bool>,
+    /// An MCP item's env and header keys without a stored value.
+    pub missing_secrets: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -492,7 +496,7 @@ fn parse_manifest_text(text: &str) -> rt::Result<SessionProfileManifestFile> {
     parse_session_profile_manifest(&json::parse(text)?)
 }
 
-async fn read_stored(layout: &ProfileLayout, file: SessionProfileManifestFile) -> StoredSessionProfile {
+async fn read_stored(profile_id: &str, layout: &ProfileLayout, file: SessionProfileManifestFile) -> StoredSessionProfile {
     let instructions = fs::stat(&layout.instructions).await;
     let mut cached_plugins = IndexSet::new();
     for record in file.items.iter().filter_map(SessionProfileItemEntry::record) {
@@ -500,13 +504,36 @@ async fn read_stored(layout: &ProfileLayout, file: SessionProfileManifestFile) -
             cached_plugins.insert(record.id.clone());
         }
     }
+    let missing_secrets = read_missing_secrets(profile_id, layout, file.items.iter().filter_map(SessionProfileItemEntry::record)).await;
     StoredSessionProfile {
         dir: layout.dir.clone(),
         manifest: file.manifest,
         items: file.items,
         has_instructions: instructions.is_ok_and(|st| st.is_file() && st.size > 0),
         cached_plugins,
+        missing_secrets,
     }
+}
+
+/// The keys without a stored value of the MCP items among `records`, by item. A secrets file that does not read marks none: a launch reports it.
+async fn read_missing_secrets<'r>(
+    profile_id: &str,
+    layout: &ProfileLayout,
+    records: impl Iterator<Item = &'r SessionProfileItemRecord>,
+) -> IndexMap<String, Vec<String>> {
+    let named = |keys: &Option<Vec<String>>| keys.as_ref().is_some_and(|keys| !keys.is_empty());
+    let servers: Vec<_> = records
+        .filter_map(|record| match &record.body {
+            SessionProfileItemRecordBody::Mcp { mcp } if named(&mcp.env_keys) || named(&mcp.header_keys) => Some((&record.id, mcp)),
+            _ => None,
+        })
+        .collect();
+    if servers.is_empty() {
+        return IndexMap::new();
+    }
+    let Ok(secrets) = read_secrets(profile_id, layout).await else { return IndexMap::new() };
+    let missing = servers.into_iter().map(|(id, mcp)| (id.clone(), missing_secret_keys(mcp, secrets.items.get(id))));
+    missing.filter(|(_, keys)| !keys.is_empty()).collect()
 }
 
 async fn read_secrets(profile_id: &str, layout: &ProfileLayout) -> rt::Result<SessionProfileSecretsFile> {
@@ -635,7 +662,7 @@ impl SessionProfileStore {
     pub async fn read(&self, profile_id: &str) -> rt::Result<StoredSessionProfile> {
         let layout = self.layout(profile_id)?;
         let file = read_manifest(profile_id, &layout).await?;
-        Ok(read_stored(&layout, file).await)
+        Ok(read_stored(profile_id, &layout, file).await)
     }
 
     /// One item with its content.
@@ -649,7 +676,7 @@ impl SessionProfileStore {
             }
             Some(SessionProfileItemEntry::Ok { record }) => record,
         };
-        let mut item = StoredSessionProfileItem { record, document: None, files: None, cached: None };
+        let mut item = StoredSessionProfileItem { record, document: None, files: None, cached: None, missing_secrets: Vec::new() };
         let id = &item.record.id;
         match item.record.kind() {
             SessionProfileItemRecordKind::Skill => {
@@ -660,7 +687,10 @@ impl SessionProfileStore {
             }
             SessionProfileItemRecordKind::Command => item.document = Some(read_document(&layout.command_file(id)).await?),
             SessionProfileItemRecordKind::Plugin => item.cached = Some(dir_has_entries(&layout.plugin_cache_dir(id)).await),
-            SessionProfileItemRecordKind::Mcp | SessionProfileItemRecordKind::Hook => {}
+            SessionProfileItemRecordKind::Mcp => {
+                item.missing_secrets = read_missing_secrets(profile_id, &layout, [&item.record].into_iter()).await.shift_remove(id).unwrap_or_default();
+            }
+            SessionProfileItemRecordKind::Hook => {}
         }
         Ok(item)
     }
@@ -1114,7 +1144,7 @@ impl SessionProfileStore {
             && existing.items.is_empty()
             && current_instructions == instructions;
         if same {
-            return Ok(EnsuredManagedProfile { profile: read_stored(&layout, existing).await, changed: false });
+            return Ok(EnsuredManagedProfile { profile: read_stored(&id, &layout, existing).await, changed: false });
         }
         let change = async move |_: &Self, state: &mut MutationState| {
             state.file.manifest.name = name;
@@ -1350,7 +1380,7 @@ impl SessionProfileStore {
             for removed in std::mem::take(&mut state.after_commit) {
                 let _ = state.clean_up(removed).await;
             }
-            Ok((read_stored(&state.layout, state.file).await, result))
+            Ok((read_stored(&state.profile_id, &state.layout, state.file).await, result))
         };
         self.queue.run(profile_id, mutation).await
     }
