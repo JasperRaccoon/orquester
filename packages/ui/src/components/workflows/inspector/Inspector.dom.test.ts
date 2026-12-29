@@ -1,6 +1,7 @@
 /**
  * The inspector over a real editor: what a block's name field, a gate's
- * reviewer prompt and a single-line template field do to the workflow.
+ * reviewer prompt and a single-line template field do to the workflow, and what
+ * "Test block" runs.
  */
 
 import assert from "node:assert/strict";
@@ -74,11 +75,12 @@ const draft = (): Workflow => editor.store.getState().draft!;
 const block = (): WorkflowNode => draft().nodes[0]!;
 
 /** The inspector on the only block of a workflow, drawn again after each change. */
-async function show(only: WorkflowNode): Promise<void> {
+async function show(only: WorkflowNode, daemon: Partial<WorkflowEditorApi & ApiClient> = {}): Promise<void> {
   const record = workflow([only]);
   const api = {
     getWorkflow: async () => ({ workflow: structuredClone(record), problems: [] }),
-    replaceWorkflow: async () => ({ workflow: draft(), problems: [] })
+    replaceWorkflow: async () => ({ workflow: draft(), problems: [] }),
+    ...daemon
   };
   editor = new WorkflowEditor(api as unknown as WorkflowEditorApi, record.id);
   await editor.load();
@@ -87,7 +89,7 @@ async function show(only: WorkflowNode): Promise<void> {
     root.render(
       createElement(OrquesterProvider, {
         runtime: "web",
-        api: { agentChat: { providers: async () => ({ providers: [], hostInstanceId: "h" }) } } as unknown as ApiClient,
+        api: { agentChat: { providers: async () => ({ providers: [], hostInstanceId: "h" }) }, ...daemon } as unknown as ApiClient,
         useTitlebar: false,
         children: createElement(Inspector, {
           editor,
@@ -181,4 +183,25 @@ it("a line pasted into a single-line template field goes in without its line bre
     view.contentDOM.dispatchEvent(paste);
   });
   assert.equal((block().config as HttpBlockConfig).url, "https://api.test/items");
+});
+
+it("a block is not tested as the daemon's older version when the draft could not be saved", async () => {
+  let tests = 0;
+  await show(node("h", "http", { url: "https://" }), {
+    replaceWorkflow: async () => {
+      throw new Error("Network down");
+    },
+    testWorkflowNode: async () => {
+      tests += 1;
+      return { runId: null };
+    }
+  });
+  await typeName("Deploy");
+  await press("Enter");
+  const button = (label: string): HTMLButtonElement =>
+    [...document.querySelectorAll<HTMLButtonElement>("button")].find((candidate) => candidate.textContent === label)!;
+  await act(async () => button("Data").click());
+  await act(async () => button("Test block").click());
+  assert.equal(tests, 0);
+  assert.match(document.body.textContent ?? "", /Your changes aren't saved: Network down/);
 });

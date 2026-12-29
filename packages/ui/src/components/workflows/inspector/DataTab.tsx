@@ -178,7 +178,12 @@ export const DataTab: React.FC<{ onOpenRun?: (runId: string) => void }> = ({ onO
     setTesting(true);
     setTestNote(null);
     try {
-      await editor.flush();
+      // The daemon tests the version it holds, so nothing runs while that is not the one on screen.
+      const unsaved = await editor.savePending();
+      if (unsaved) {
+        setTestNote(unsaved);
+        return;
+      }
       const answer = await api.testWorkflowNode(workflow.id, node.id, { usePinned: true });
       setTestNote(testStartedNote(answer));
       if (answer.runId) onOpenRun?.(answer.runId);
