@@ -12,6 +12,7 @@ use super::registry::{MachineRegistry, MachineViewer};
 use super::store::MachineStoreError;
 use async_trait::async_trait;
 use fastify::{Fastify, Payload, Reply, Request};
+use orq_agent_chat_2::agent_chat::tool_approvals::request_principal;
 use orq_api_5::api_pkg::{
     MachineCapability, MachineErrorCode, MachineProblem, MachineProblemCode, MachineResponse, MachineSshOverrides, MachineState, MachineSummary,
     MachineVisibility, PairMachineOverSshRequest, PairMachineOverSshResponse, PartialMachineCapabilities, RemoveByoMachineResponse,
@@ -101,9 +102,6 @@ fn is_fingerprint(value: &str) -> bool {
 }
 const MAX_NAME_CHARS: usize = 60;
 
-fn principal_of(request: &Request) -> CallerPrincipal {
-    request.get::<CallerPrincipal>("principal").unwrap_or_default()
-}
 fn viewer_of(principal: &CallerPrincipal) -> MachineViewer {
     match principal {
         CallerPrincipal::User => MachineViewer::Owner,
@@ -281,7 +279,7 @@ impl MachineRoutesDeps {
 
     /// An owner-only action: a machine hidden from the caller is 404 first (its existence is not told), then 403.
     fn owner_machine(&self, request: &Request, what: &str) -> std::result::Result<MachineSummary, MachineRouteError> {
-        let principal = principal_of(request);
+        let principal = request_principal(request);
         self.machine_for(request.param("id"), &viewer_of(&principal))?;
         require_owner(&principal, what)?;
         self.machine_for(request.param("id"), &MachineViewer::Owner)
@@ -406,7 +404,7 @@ impl MachineRoutesDeps {
     }
 
     async fn wake(&self, request: &Request) -> Result<WakeMachineResponse> {
-        let viewer = viewer_of(&principal_of(request));
+        let viewer = viewer_of(&request_principal(request));
         let machine = self.machine_for(request.param("id"), &viewer)?;
         if machine.self_ == Some(true) {
             return Err(unsupported("This is the machine Orquester runs on; it is awake.").into());
@@ -438,10 +436,10 @@ pub fn register_machine_routes(app: &Fastify, deps: MachineRoutesDeps) {
     }
     route!(get, machine_routes::LIST, |deps, request| {
         deps.registry.ensure_fresh().await;
-        Ok(deps.registry.list(&viewer_of(&principal_of(request))))
+        Ok(deps.registry.list(&viewer_of(&request_principal(request))))
     });
     route!(get, "/api/machines/:id", |deps, request| {
-        let machine = deps.machine_for(request.param("id"), &viewer_of(&principal_of(request)));
+        let machine = deps.machine_for(request.param("id"), &viewer_of(&request_principal(request)));
         machine.map(|machine| MachineResponse { machine }).map_err(Into::into)
     });
     route!(patch, "/api/machines/:id", |deps, request| deps.update(request).await);

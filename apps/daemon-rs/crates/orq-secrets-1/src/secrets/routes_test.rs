@@ -5,6 +5,7 @@ use super::*;
 use async_trait::async_trait;
 use fastify::{FastifyOptions, Inject, InjectResponse};
 use orq_api_5::api_pkg::{PluginId, PluginInfo, PluginsResponse, SecretRunStatus};
+use orq_api_agent_chat_13::api_pkg::agent_chat::principal::USER_PRINCIPAL;
 use orq_contracts_1::mcp::daemon_api_contract::{SecretRunApproval, SecretRunStartInput};
 use orq_html_preview_1::plugins::plugins_service::{PluginsService, PluginsServiceOptions};
 use orq_root_3::broadcaster::Broadcaster;

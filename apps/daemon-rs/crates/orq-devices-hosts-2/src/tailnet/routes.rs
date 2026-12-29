@@ -4,6 +4,7 @@
 //! `TAILNET_PROBLEM` with the problem and its fix.
 use super::service::{DisableHttpsOptions, SharePreviewInput, StopPreviewOptions, TailnetError, TailnetService};
 use fastify::{Fastify, Payload, Reply, Request};
+use orq_agent_chat_2::agent_chat::tool_approvals::request_principal;
 use orq_api_5::api_pkg::{
     TAILNET_CONFIRM_PARAM, TailnetHttpsStatus, TailnetPreviewShareResponse, TailnetPreviewSharesResponse, tailnet_routes,
 };
@@ -40,10 +41,6 @@ fn send_error(reply: &Reply, error: Error) -> rt::Result<Payload> {
     reply.code(refusal.status.into()).send_json(&body)
 }
 
-fn principal_of(request: &Request) -> CallerPrincipal {
-    request.get::<CallerPrincipal>("principal").unwrap_or_default()
-}
-
 /// A route that is the owner's: any other principal is answered 403.
 fn owner<F: Future<Output = rt::Result<TailnetHttpsStatus>> + 'static>(
     service: &Rc<dyn TailnetService>,
@@ -53,7 +50,7 @@ fn owner<F: Future<Output = rt::Result<TailnetHttpsStatus>> + 'static>(
     move |request, reply| {
         let service = service.clone();
         Box::pin(async move {
-            if principal_of(&request) != CallerPrincipal::User {
+            if request_principal(&request) != CallerPrincipal::User {
                 let message = "The tailnet address and Tailscale's operator are the owner's settings.";
                 return refuse(&reply, 403, "PERMISSION_DENIED", message);
             }
@@ -83,7 +80,7 @@ pub fn register_tailnet_routes(app: &Fastify, deps: TailnetRoutesDeps) {
     app.get(tailnet_routes::PREVIEWS, move |request, reply| {
         let service = previews.clone();
         async move {
-            let thread_id = match principal_of(&request) {
+            let thread_id = match request_principal(&request) {
                 CallerPrincipal::External { .. } => return not_external(&reply),
                 CallerPrincipal::Agent(agent) => Some(agent.thread_id),
                 CallerPrincipal::User => None,
@@ -96,7 +93,7 @@ pub fn register_tailnet_routes(app: &Fastify, deps: TailnetRoutesDeps) {
     app.post(tailnet_routes::PREVIEWS, move |request, reply| {
         let service = sharing.clone();
         async move {
-            let principal = principal_of(&request);
+            let principal = request_principal(&request);
             if let CallerPrincipal::External { .. } = principal {
                 return not_external(&reply);
             }
@@ -130,7 +127,7 @@ pub fn register_tailnet_routes(app: &Fastify, deps: TailnetRoutesDeps) {
     app.delete(&format!("{}/:port", tailnet_routes::PREVIEWS), move |request, reply| {
         let service = service.clone();
         async move {
-            let thread_id = match principal_of(&request) {
+            let thread_id = match request_principal(&request) {
                 CallerPrincipal::External { .. } => return not_external(&reply),
                 CallerPrincipal::Agent(agent) => Some(agent.thread_id),
                 CallerPrincipal::User => None,

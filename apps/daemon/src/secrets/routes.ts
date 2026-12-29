@@ -6,8 +6,8 @@ import {
   type SecretResponse,
   type SecretsListResponse
 } from "@orquester/api";
-import { USER_PRINCIPAL, type CallerPrincipal } from "@orquester/api/agent-chat";
 
+import { requestPrincipal } from "../agent-chat/tool-approvals.ts";
 import { describeProjectPath } from "../recent-projects.ts";
 import { SecretsError, toSecretsError, type SecretsLogger, type SecretsService } from "./service.ts";
 
@@ -17,10 +17,6 @@ export interface SecretsRoutesDeps {
   /** The workspaces root now (an agent's project is spelled from it). */
   workspacesDir: () => string;
   logger?: SecretsLogger;
-}
-
-function principalOf(request: FastifyRequest): CallerPrincipal {
-  return request.principal ?? USER_PRINCIPAL;
 }
 
 /**
@@ -61,7 +57,7 @@ export function registerSecretsRoutes(app: FastifyInstance, deps: SecretsRoutesD
 
   app.get<{ Querystring: { projectPath?: unknown } }>(secretsRoutes.list, async (request, reply): Promise<SecretsListResponse | void> => {
     try {
-      const principal = principalOf(request);
+      const principal = requestPrincipal(request);
       if (principal.kind === "agent") return await service.list(agentProjectPath(deps.workspacesDir(), principal.projectPath));
       return await service.list(request.query.projectPath);
     } catch (error) {
@@ -71,7 +67,7 @@ export function registerSecretsRoutes(app: FastifyInstance, deps: SecretsRoutesD
 
   app.post(secretsRoutes.list, async (request, reply): Promise<SecretResponse | void> => {
     try {
-      const secret = await service.create(request.body, principalOf(request));
+      const secret = await service.create(request.body, requestPrincipal(request));
       return reply.code(201).send({ secret } satisfies SecretResponse);
     } catch (error) {
       return fail(reply, error);
@@ -80,7 +76,7 @@ export function registerSecretsRoutes(app: FastifyInstance, deps: SecretsRoutesD
 
   app.put<{ Params: { id: string } }>(secretsRoutes.secret, async (request, reply): Promise<SecretResponse | void> => {
     try {
-      return { secret: await service.update(request.params.id, request.body, principalOf(request)) };
+      return { secret: await service.update(request.params.id, request.body, requestPrincipal(request)) };
     } catch (error) {
       return fail(reply, error);
     }
@@ -88,7 +84,7 @@ export function registerSecretsRoutes(app: FastifyInstance, deps: SecretsRoutesD
 
   app.delete<{ Params: { id: string } }>(secretsRoutes.secret, async (request, reply) => {
     try {
-      await service.remove(request.params.id, principalOf(request));
+      await service.remove(request.params.id, requestPrincipal(request));
       return reply.code(204).send();
     } catch (error) {
       return fail(reply, error);
@@ -97,7 +93,7 @@ export function registerSecretsRoutes(app: FastifyInstance, deps: SecretsRoutesD
 
   app.post<{ Params: { id: string } }>(secretsRoutes.allowed, async (request, reply): Promise<SecretResponse | void> => {
     try {
-      return { secret: await service.addAllowed(request.params.id, request.body, principalOf(request)) };
+      return { secret: await service.addAllowed(request.params.id, request.body, requestPrincipal(request)) };
     } catch (error) {
       return fail(reply, error);
     }
@@ -105,7 +101,7 @@ export function registerSecretsRoutes(app: FastifyInstance, deps: SecretsRoutesD
 
   app.put<{ Params: { id: string; entryId: string } }>(secretsRoutes.allowedEntry, async (request, reply): Promise<SecretResponse | void> => {
     try {
-      return { secret: await service.updateAllowed(request.params.id, request.params.entryId, request.body, principalOf(request)) };
+      return { secret: await service.updateAllowed(request.params.id, request.params.entryId, request.body, requestPrincipal(request)) };
     } catch (error) {
       return fail(reply, error);
     }
@@ -113,7 +109,7 @@ export function registerSecretsRoutes(app: FastifyInstance, deps: SecretsRoutesD
 
   app.delete<{ Params: { id: string; entryId: string } }>(secretsRoutes.allowedEntry, async (request, reply): Promise<SecretResponse | void> => {
     try {
-      return { secret: await service.removeAllowed(request.params.id, request.params.entryId, principalOf(request)) };
+      return { secret: await service.removeAllowed(request.params.id, request.params.entryId, requestPrincipal(request)) };
     } catch (error) {
       return fail(reply, error);
     }
