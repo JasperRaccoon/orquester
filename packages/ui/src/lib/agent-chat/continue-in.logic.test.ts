@@ -10,6 +10,7 @@ import {
   continueHandoffPreview,
   continueMode,
   continueRequestFields,
+  continueSummaryText,
   sourceAccountChip,
   type ContinueSource
 } from "./continue-in.logic";
@@ -95,6 +96,19 @@ describe("the continue-in picker", () => {
     assert.equal(beforeThree.total, 4, "a prompt forks just before itself");
     assert.equal(continueHandoffPreview(state, {})!.total, 6, "the whole thread through its latest finished turn");
     assert.equal(continueHandoffPreview(state, { messageId: "gone" }), null, "a point the window cannot place");
+  });
+
+  it("tells history that is not loaded from no history before the fork point", () => {
+    const state = { turns: [turn("t1", "u1"), turn("t2", "u2")], items: [msg("u2", "user", "second", null)] };
+    const line = (messageId: string, turnId: string) =>
+      continueSummaryText({
+        mode: "handoff",
+        targetName: "Codex",
+        preview: continueHandoffPreview(state, { messageId, turnId, role: "user" }),
+        moreOlder: true
+      });
+    assert.match(line("u2", "t2"), /^Carries the older messages that fit/, "turn 1 is kept, its rows are not loaded");
+    assert.match(line("u1", "t1"), /^Nothing to carry over yet/, "no turn comes before the first prompt");
   });
 
   it("sizes the count for the picked model's context window", () => {

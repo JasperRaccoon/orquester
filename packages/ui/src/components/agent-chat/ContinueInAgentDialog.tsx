@@ -5,7 +5,6 @@ import {
   currentOptionValue,
   optionDescriptors,
   resolveSelectedModel,
-  type ForkHandoffSummary,
   type ModelSelection,
   type ProviderModel
 } from "@orquester/api/agent-chat";
@@ -25,6 +24,7 @@ import {
   continueSummaryText,
   sourceAccountChip,
   type ContinueHandoffTarget,
+  type ContinuePreview,
   type ContinueSource
 } from "../../lib/agent-chat/continue-in.logic";
 import { Button, Input, Modal, ModalCloseButton } from "../ui";
@@ -79,7 +79,7 @@ function Section({ label, children }: { label: string; children: React.ReactNode
 /** A handoff's count for one pick: its budget, and what it carries (null: the window cannot tell). */
 export interface ContinueHandoffPreview {
   budgetBytes: number;
-  preview: ForkHandoffSummary | null;
+  preview: ContinuePreview | null;
 }
 
 export interface ContinueInAgentDialogProps {
