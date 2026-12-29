@@ -379,7 +379,7 @@ export function validateWorkflow(input: unknown, opts: ValidateWorkflowOptions =
       valid = false;
     }
     if (edge.source === edge.target) {
-      push({ severity: "error", code: "edge_self_loop", message: `${label(edge.source)} is connected to itself`, edgeId: edge.id, nodeId: edge.source });
+      push({ severity: "error", code: "edge_self_loop", message: `${label(edge.source)} is connected to itself`, nodeId: edge.source, edgeId: edge.id });
       valid = false;
     }
     const key = `${edge.source}\u0000${edge.sourceHandle}\u0000${edge.target}`;
