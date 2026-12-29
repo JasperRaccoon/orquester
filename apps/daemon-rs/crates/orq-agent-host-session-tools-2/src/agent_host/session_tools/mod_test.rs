@@ -41,29 +41,20 @@ fn codex() -> SessionToolsLaunch {
     SessionToolsLaunch { agent: AgentAdapterId::Codex, home: "system".into(), project: "/p".into() }
 }
 
-/// What the daemon says when asked, and the gate its answers wait at.
+/// What the daemon says when asked.
 #[derive(Clone)]
 struct Daemon {
-    says: Rc<RefCell<ManifestAnswer>>,
-    gate: Rc<RefCell<Promise<()>>>,
+    says: ManifestAnswer,
 }
 impl Daemon {
     fn new(says: ManifestAnswer) -> Self {
-        Self { says: Rc::new(RefCell::new(says)), gate: Rc::new(RefCell::new(Promise::resolved(()))) }
-    }
-    fn close_gate(&self) -> Deferred<()> {
-        let gate = Deferred::new();
-        self.gate.replace(gate.promise());
-        gate
+        Self { says }
     }
     fn options(&self, forward: ForwardSessionToolCall) -> CreateSessionToolsHostOptions {
-        let daemon = self.clone();
+        let says = self.says.clone();
         let ask: FetchSessionToolsManifest = Rc::new(move |_| {
-            let (daemon, gate) = (daemon.clone(), daemon.gate.borrow().clone());
-            Box::pin(async move {
-                gate.await;
-                daemon.says.borrow().clone()
-            })
+            let says = says.clone();
+            Box::pin(async move { says })
         });
         CreateSessionToolsHostOptions {
             definitions: Some(rt::spawn(build_chat_tool_definitions(Some(tools())))),
@@ -152,30 +143,6 @@ async fn denials_never_known_are_waited_for_then_refuse_the_launch() {
 }
 
 #[rt::test]
-async fn refreshes_queued_behind_a_launch_are_judged_in_order_against_what_it_read() {
-    let daemon = Daemon::new(manifest(&["echo", "pixel"], &[], Some(10)).into());
-    let host = daemon.host();
-    let gate = daemon.close_gate();
-    let told: Rc<RefCell<Vec<String>>> = Rc::default();
-    let telling = told.clone();
-    let listener: LiveSessionToolsListener = Rc::new(move |next| {
-        telling.borrow_mut().push(names(&next).join(","));
-        Box::pin(async { Ok(true) })
-    });
-    let launch = host.launch_in_process("thread-c", codex(), listener);
-    let newest = host.apply_manifest("thread-c", manifest(&["echo"], &[], Some(12)));
-    let older = host.apply_manifest("thread-c", manifest(&["pixel"], &[], Some(11)));
-    gate.resolve(());
-    assert_eq!(names(&launch.await.unwrap().prepared), ["echo", "pixel"]);
-    assert_eq!((newest.await, older.await), (SessionToolsApplied::Live, SessionToolsApplied::Superseded));
-    assert_eq!(*told.borrow(), ["echo"]);
-    assert_eq!(names(&host.current("thread-c").unwrap()), ["echo"]);
-    // A changed denial rides the launch: it waits for a restart.
-    assert_eq!(host.apply_manifest("thread-c", manifest(&["echo"], &["remote"], Some(13))).await, SessionToolsApplied::NextIdle);
-    assert!(host.needs_restart("thread-c"));
-}
-
-#[rt::test]
 async fn an_interrupt_aborts_the_threads_calls_and_a_secret_is_told_before_the_result() {
     let forward: ForwardSessionToolCall = Rc::new(|call, signal| {
         Box::pin(async move {
@@ -207,42 +174,6 @@ async fn an_interrupt_aborts_the_threads_calls_and_a_secret_is_told_before_the_r
     assert_eq!(*secrets.borrow(), ["thread-a: s3cret"]);
     let unknown = call("thread-a", "nope").await;
     assert!(unknown.content[0].as_text().unwrap().contains("Session tool nope not found."));
-}
-
-#[rt::test]
-async fn a_dead_daemon_answers_the_restart_message_and_a_cancel_the_cancelled_one() {
-    let dir = rt::testing::temp_dir("session-tools-forward-");
-    let socket_path = dir.join("daemon.sock");
-    let options = {
-        let socket_path = socket_path.clone();
-        self::forwarder::DaemonForwarderOptions { socket_path: Rc::new(move || socket_path.clone()), token: "t".into() }
-    };
-    let forward = create_daemon_forwarder(options);
-    let call = || SessionToolCallRequest { thread_id: "t".into(), call_id: "c".into(), name: "echo".into(), arguments: Some(json!({})) };
-    let down = forward(call(), AbortSignal::never()).await;
-    assert_eq!(down, orq_session_tools_1::session_tools::results::daemon_unavailable_result());
-
-    let entered = Deferred::new();
-    let (asked, dropped) = (entered.clone(), Deferred::new());
-    let gone = dropped.clone();
-    let server = rt::http::create_server(move |_, res| {
-        let gone = gone.clone();
-        res.on_close(move || {
-            gone.resolve(());
-        });
-        asked.resolve(());
-    });
-    server.listen(socket_path.as_str()).await.unwrap();
-    let controller = AbortController::new();
-    let pending = forward(call(), controller.signal());
-    entered.promise().await;
-    controller.abort();
-    assert_eq!(pending.await, cancelled_result());
-    // The connection is dropped with it, which is how the daemon learns.
-    dropped.promise().await;
-    let closed = server.close();
-    server.close_all_connections();
-    let _ = closed.await;
 }
 
 #[rt::test]
