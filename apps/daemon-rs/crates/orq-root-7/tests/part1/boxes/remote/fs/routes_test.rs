@@ -648,18 +648,22 @@ async fn the_boxs_zip_tool_is_killed_for_a_client_that_left_before_it_started() 
         Ok(())
     });
     let killed = Deferred::<bool>::new();
-    let (below, ended) = (h.connection.exec.borrow().clone(), killed.clone());
+    let zip = Rc::new(RefCell::new(None));
+    let (below, ended, started) = (h.connection.exec.borrow().clone(), killed.clone(), zip.clone());
     h.connection.exec.replace(Rc::new(move |options| {
         let zips = options.args.iter().any(|arg| arg == "./pkg");
         let child = below(options)?;
         if zips {
             let ended = ended.clone();
             child.on_exit(move |_, signal| _ = ended.resolve(signal == Some("SIGTERM")));
+            started.replace(Some(child.clone()));
         }
         Ok(child)
     }));
     h.app.inject(Inject::get(format!("/api/fs/download?path={}", q(&h.host("pkg"))))).detach();
     assert!(killed.promise().await);
+    // A process whose channel did not open before the link was lost reports it so: that error is heard.
+    assert!(zip.take().unwrap().events().error.emit(&Error::new("The box's link is gone.")));
     h.app.close().await.unwrap();
 }
 

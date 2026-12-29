@@ -470,6 +470,8 @@ async fn download(cx: &RouteContext) -> Result<Payload> {
             cx.reply.hijack();
             // The client can hang up while the tool is looked up: its "close" then fired before the listener below.
             if cx.request.raw().destroyed() {
+                // Nobody is left to tell; an error without a listener is reported as uncaught.
+                child.on_error(|_| {});
                 child.kill(None);
                 return Ok(Payload::Reply);
             }

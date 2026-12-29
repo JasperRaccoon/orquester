@@ -420,6 +420,7 @@ function routes(deps: BoxFsRoutingDeps): Record<string, BoxRoute> {
             return;
           }
           reply.hijack();
+          child.on("error", () => reply.raw.destroy());
           // The client can hang up while the tool is looked up: its "close" then fired before the listener below.
           if (request.raw.destroyed) {
             child.kill();
@@ -434,7 +435,6 @@ function routes(deps: BoxFsRoutingDeps): Record<string, BoxRoute> {
           // As on the host: a failed or killed zip tool means a truncated zip, so the transfer must fail visibly.
           child.stdout.pipe(reply.raw, { end: false });
           child.stderr.resume();
-          child.on("error", () => reply.raw.destroy());
           child.on("exit", (code) => {
             if (code !== 0) reply.raw.destroy();
             else if (child.stdout.readableEnded) reply.raw.end();

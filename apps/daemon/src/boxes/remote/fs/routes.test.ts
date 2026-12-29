@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import type { EventEmitter } from "node:events";
 import { existsSync } from "node:fs";
 import { link, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -22,6 +23,7 @@ import yauzl from "yauzl";
 
 import { onPath } from "../../../archive.ts";
 import { testServer } from "../../../server-testing.ts";
+import type { BoxProcess } from "../../contracts.ts";
 import { boxDiskConnection, fakeBoxRegistry, type BoxDiskConnection } from "./test-box.ts";
 
 // Every /api/fs route for a path inside a box project, through createServer (inject only,
@@ -566,15 +568,17 @@ test("GET /api/fs/download: the box's zip tool is killed for a client that left 
     return request(method, params, options);
   }) as typeof h.connection.request;
   const exec = h.connection.exec.bind(h.connection);
-  const killed = await new Promise((resolve) => {
+  const child = await new Promise<BoxProcess>((resolve) => {
     h.connection.exec = (options) => {
       const child = exec(options);
-      if (options.args?.includes("./pkg")) child.on("exit", () => resolve(child.killed));
+      if (options.args?.includes("./pkg")) child.on("exit", () => resolve(child));
       return child;
     };
     h.inject({ method: "GET", url: `/api/fs/download?path=${q(join(h.projectPath, "pkg"))}`, signal: client.signal }).catch(() => undefined);
   });
-  assert.equal(killed, true);
+  assert.equal(child.killed, true);
+  // A process whose channel did not open before the link was lost reports it so: unheard, it would end the daemon.
+  assert.ok((child as unknown as EventEmitter).emit("error", new Error("The box's link is gone.")));
 });
 
 // --- archive, parquet, capabilities -----------------------------------------------------
