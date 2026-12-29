@@ -151,9 +151,6 @@ export function secretCommandProblem(command: string): string | null {
 // Records
 // ---------------------------------------------------------------------------
 
-/** Where a run goes: `null` is the Orquester host; else a machine id from Settings → Machines. */
-export type SecretRunTarget = string | null;
-
 export interface SecretAllowedCommand {
   id: string;
   /** The command line; `*` matches any text (unless {@link exact}). */
@@ -321,7 +318,6 @@ export function secretEnvNamesProblem(names: readonly string[]): string | null {
  * - `lost` — it could not be followed to its end (the machine's link failed, Orquester restarted)
  */
 export type SecretRunStatus = "running" | "succeeded" | "failed" | "cancelled" | "timed_out" | "lost";
-export const SECRET_RUN_STATUSES: readonly SecretRunStatus[] = ["running", "succeeded", "failed", "cancelled", "timed_out", "lost"];
 
 export interface SecretRunSummary {
   runId: string;
@@ -350,19 +346,6 @@ export interface SecretRunSummary {
   problem?: string;
   /** Set when the owner chose "Always allow": whether the command was kept for every secret. */
   remembered?: boolean;
-}
-
-export interface StartSecretRunRequest {
-  /** The secret names (each the caller's project's, or global). */
-  secrets: string[];
-  command: string;
-  /** null (or absent): the Orquester host. */
-  machineId?: string | null;
-  /** On the host: inside the caller's project (default: its root). On a machine: an absolute path (default: the home directory). */
-  cwd?: string;
-  /** Plain environment variables (not secrets); see {@link secretRunEnvNameProblem}. */
-  env?: Record<string, string>;
-  timeoutMinutes?: number;
 }
 
 /** Refusal codes (`{ code, message }` bodies). A message never quotes a value. */

@@ -396,11 +396,6 @@ export interface SetSessionProfileItemEnabledRequest {
   enabled: boolean;
 }
 
-/** `DELETE sessionProfileRoutes.item(id, itemId)?revision=` */
-export interface DeleteSessionProfileItemQuery {
-  revision: string;
-}
-
 /** Every item mutation's answer: the fresh profile, and the item it created or changed. */
 export interface SessionProfileMutationResponse {
   profile: SessionProfileDetail;
@@ -567,12 +562,7 @@ export interface ImportSessionProfileResponse {
 const SESSION_PROFILES_BASE = "/api/session-profiles";
 const profilePath = (profileId: string): string => `${SESSION_PROFILES_BASE}/${encodeURIComponent(profileId)}`;
 
-/**
- * Every Agent Profiles route. Both transports (the unix socket and the bearer-gated HTTP app).
- *
- * Reserved for later tasks (do not reuse this path for anything else): `…/:id/prepare` (re-run
- * preparation).
- */
+/** Every Agent Profiles route. Both transports (the unix socket and the bearer-gated HTTP app). */
 export const sessionProfileRoutes = {
   /** `GET` → {@link SessionProfileListResponse}; `POST` {@link CreateSessionProfileRequest} → 201 detail. */
   list: SESSION_PROFILES_BASE,

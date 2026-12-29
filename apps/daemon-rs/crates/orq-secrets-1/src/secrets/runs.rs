@@ -173,7 +173,7 @@ pub struct StartSecretRun {
     pub thread_id: Option<String>,
     /// The caller's project (stored spelling); `None`: no project (global secrets, machines only).
     pub project_path: Option<String>,
-    /// `StartSecretRunRequest` as sent; [`check_start`] validates it.
+    /// The request as sent; [`check_start`] validates it.
     pub body: Value,
     /// The owner approved exactly this call on its card.
     pub approved: Option<SecretRunApproval>,

@@ -108,5 +108,5 @@ export interface TailnetConfirmRequired {
   users: string[];
 }
 
-// Which addresses are tailnet ones: by interface or Tailscale's IPv6 range, never 100.64/10 alone.
+// Which hosts are on the tailnet: MagicDNS names and Tailscale's IPv6 range, never 100.64/10 alone.
 export * from "./tailnet-address.ts";
