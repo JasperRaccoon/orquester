@@ -751,7 +751,7 @@ impl LocalAndroidHost {
         if self.disposed.get() || self.tearing_down.get() || self.hub.status() != HubStatus::Running {
             return;
         }
-        if self.agent_device.check().await {
+        if self.agent_device.check().await || self.disposed.get() {
             return;
         }
         let _ = self.agent_device.ensure(None).await;

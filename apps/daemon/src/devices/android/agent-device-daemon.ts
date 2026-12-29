@@ -100,8 +100,9 @@ export class AgentDeviceDaemon {
     this.reached = null;
   }
 
-  /** `agent-device daemon stop` for this state dir; the config file goes. */
+  /** `agent-device daemon stop` for this state dir, once a start in flight ended; the config file goes. */
   async stop(): Promise<void> {
+    await this.starting?.catch(() => undefined);
     this.endpoint = null;
     this.reached = null;
     const entry = this.deps.entry();

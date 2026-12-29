@@ -309,6 +309,32 @@ describe("BoxAndroidHost (fake Linux box)", { concurrency: false }, () => {
     await host.teardown();
   });
 
+  it("an idle machine's agent-device daemon is not started again by a check while it is stopped", async (t) => {
+    t.mock.timers.enable({ apis: ["setInterval"] });
+    const h = await harness();
+    const host = h.make();
+    await host.prepare(h.box.connection, signal());
+    const { exec, readFile: read } = h.box.connection;
+    let stopping = false;
+    const looked: string[] = [];
+    h.box.connection.exec = (spec) => {
+      if (spec.args?.includes("daemon") && spec.args.includes("stop")) {
+        stopping = true;
+        t.mock.timers.tick(30_000);
+      }
+      return exec(spec);
+    };
+    h.box.connection.readFile = async (path, options) => {
+      if (stopping && path.endsWith("/daemon.json")) looked.push(path);
+      return read(path, options);
+    };
+    await host.stopHelpers();
+    assert.equal(stopping, true);
+    assert.deepEqual(looked, []);
+    assert.equal(host.agentDeviceConfigPath(), null);
+    await host.teardown();
+  });
+
   it("a link lost before an emulator no lease holds is stopped leaves it to the next prepare", async () => {
     const h = await harness();
     const first = h.make();

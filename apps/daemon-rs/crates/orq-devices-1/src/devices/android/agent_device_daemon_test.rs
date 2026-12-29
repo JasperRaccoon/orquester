@@ -1,5 +1,7 @@
 //! Port of apps/daemon/src/devices/android/agent-device-daemon.test.ts.
+use super::super::exec::ExecResult;
 use super::*;
+use rt::Deferred;
 use serde_json::json;
 
 /// agent-device: daemon.json → loopback endpoint; the --config file holds the base URL and token
@@ -11,4 +13,42 @@ fn daemon_json_gives_the_loopback_endpoint_and_config_file() {
     assert_eq!(parse_daemon_info(&json!({ "port": 1, "token": "x" }).to_string()), None);
     assert_eq!(parse_daemon_info(&json!({ "httpPort": 1, "token": "" }).to_string()), None);
     assert_eq!(parse_daemon_info("{"), None);
+}
+
+/// agent-device: a stop during a start stops the daemon once that start ended
+#[rt::test]
+async fn a_stop_during_a_start_stops_the_daemon_once_that_start_ended() {
+    let dir = rt::testing::temp_dir("orq-agent-device-");
+    let calls: Rc<RefCell<Vec<String>>> = Rc::default();
+    let (asked, answer) = (Deferred::<()>::new(), Deferred::<()>::new());
+    let (called, reached, answered) = (calls.clone(), asked.clone(), answer.promise());
+    let daemon = AgentDeviceDaemon::new(AgentDeviceDaemonDeps {
+        exec: Rc::new(move |_, args, _| {
+            let (called, reached, answered) = (called.clone(), reached.clone(), answered.clone());
+            Box::pin(async move {
+                called.borrow_mut().push(args[1].clone());
+                if args[1] == "devices" {
+                    reached.resolve(());
+                    answered.await;
+                    called.borrow_mut().push("started".into());
+                }
+                Ok(ExecResult::default())
+            })
+        }),
+        node_path: "node".into(),
+        entry: Rc::new(|| Some("agent-device.mjs".into())),
+        env: Env::default(),
+        state_dir: dir.join("state"),
+        config_path: dir.join("config.json"),
+        logger: rt::console::silent(),
+        executor: None,
+        endpoint: None,
+    });
+    let starting = daemon.ensure(None);
+    asked.promise().await;
+    let stopping = rt::spawn(async move { daemon.stop().await });
+    answer.resolve(());
+    assert!(starting.await.unwrap_err().message().contains("did not start"));
+    stopping.await.unwrap();
+    assert_eq!(*calls.borrow(), ["devices", "started", "daemon"]);
 }

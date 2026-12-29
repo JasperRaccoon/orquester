@@ -388,6 +388,8 @@ where
 
     /// Idle: stop the hub and the agent-device daemon there (the next prepare starts them).
     pub async fn stop_helpers(&self) -> rt::Result<()> {
+        // First: a check would start the agent-device daemon stopped below again.
+        self.stop_timers();
         self.stop_preparing().await;
         if let Some(gate) = &self.deps.direct_gate {
             gate.stop().await;
@@ -399,7 +401,6 @@ where
             let _ = agent.stop().await;
         }
         self.close_agent_forward().await;
-        self.stop_timers();
         self.set_phase(Phase::Stopped, None);
         Ok(())
     }
@@ -1117,9 +1118,10 @@ where
         Ok(())
     }
 
-    async fn check_agent_device(&self) {
+    pub(super) async fn check_agent_device(&self) {
         let Some(agent) = self.agent().filter(|_| !self.disposed.get() && self.is_ready()) else { return };
-        if agent.check().await {
+        // No timers: the helpers were stopped meanwhile.
+        if agent.check().await || self.timers.borrow().is_empty() {
             return;
         }
         let _ = agent.ensure(None).await;

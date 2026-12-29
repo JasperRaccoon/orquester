@@ -131,8 +131,12 @@ impl AgentDeviceDaemon {
         *self.reached.borrow_mut() = None;
     }
 
-    /// `agent-device daemon stop` for this state dir; the config file goes.
+    /// `agent-device daemon stop` for this state dir, once a start in flight ended; the config file goes.
     pub async fn stop(&self) -> rt::Result<()> {
+        let starting = self.starting.borrow().clone();
+        if let Some(starting) = starting {
+            let _ = starting.await;
+        }
         self.forget();
         if let Some(entry) = (self.deps.entry)() {
             let args = [entry.as_str(), "daemon", "stop", "--state-dir", &self.deps.state_dir].map(String::from).into();

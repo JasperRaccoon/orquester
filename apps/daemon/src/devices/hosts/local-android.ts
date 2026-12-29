@@ -489,7 +489,7 @@ export class LocalAndroidHost implements DeviceHost {
 
   private async checkAgentDevice(): Promise<void> {
     if (this.disposed || this.tearingDown || this.hub.status() !== "running") return;
-    if (await this.agentDevice.check()) return;
+    if ((await this.agentDevice.check()) || this.disposed) return;
     await this.agentDevice.ensure().catch(() => undefined);
     this.changed();
   }

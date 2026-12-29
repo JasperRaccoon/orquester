@@ -729,13 +729,14 @@ export abstract class BoxAndroidHostBase<Deps extends BoxAndroidHostBaseDeps> im
 
   /** Idle: stop the hub and the agent-device daemon there (the next prepare starts them). */
   async stopHelpers(): Promise<void> {
+    // First: a check would start the agent-device daemon stopped below again.
+    this.stopTimers();
     await this.stopPreparing();
     await this.deps.directGate?.stop();
     await this.hub?.stop().catch(() => undefined);
     await this.agent?.stop().catch(() => undefined);
     await this.agentForward?.close().catch(() => undefined);
     this.agentForward = null;
-    this.stopTimers();
     this.setPhase("stopped", null);
   }
 
@@ -913,7 +914,8 @@ export abstract class BoxAndroidHostBase<Deps extends BoxAndroidHostBaseDeps> im
 
   private async checkAgentDevice(): Promise<void> {
     if (this.disposed || this.phase !== "ready" || !this.agent || !this.deps.connection()?.connected) return;
-    if (await this.agent.check()) return;
+    // No timers: the helpers were stopped meanwhile.
+    if ((await this.agent.check()) || this.timers.length === 0) return;
     await this.agent.ensure().catch(() => undefined);
     this.emitChange();
   }

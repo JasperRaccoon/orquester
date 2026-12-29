@@ -433,6 +433,29 @@ async fn an_emulator_that_dies_by_itself_frees_its_slot() {
     host.teardown().await.unwrap();
 }
 
+/// an idle machine's agent-device daemon is not started again by a check while it is stopped
+#[rt::test]
+#[cfg_attr(target_os = "macos", ignore = "this machine plays a Linux box")]
+async fn an_idle_machines_agent_device_daemon_is_not_started_again_by_a_check() {
+    let h = harness(FakeLinuxBoxOptions::default(), json!({})).await;
+    let host = h.make(DeviceHostKind::Box);
+    h.prepare(&host).await.unwrap();
+    let checking: Rc<RefCell<Option<rt::Promise<()>>>> = Rc::default();
+    let (exec, checked, checks) = (h.r#box.connection.exec.borrow().clone(), checking.clone(), Rc::downgrade(&host));
+    h.r#box.connection.exec.replace(Rc::new(move |spec| {
+        if spec.args.windows(2).any(|args| args == ["daemon", "stop"])
+            && let Some(host) = checks.upgrade()
+        {
+            checked.replace(Some(rt::spawn(async move { host.check_agent_device().await })));
+        }
+        exec(spec)
+    }));
+    host.stop_helpers().await.unwrap();
+    checking.take().expect("the daemon is stopped").await;
+    assert_eq!(host.agent_device_config_path(), None);
+    host.teardown().await.unwrap();
+}
+
 /// a link lost before an emulator no lease holds is stopped leaves it to the next prepare
 #[rt::test]
 #[cfg_attr(target_os = "macos", ignore = "this machine plays a Linux box")]
