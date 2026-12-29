@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createWriteStream } from "node:fs";
-import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -270,6 +270,28 @@ test("deleting a project, then its workspace, deletes their folder prompts", asy
     `deleteByProjectPath ${site}`,
     `deleteByWorkspace ${join(h.workspacesDir, "acme")}`
   ]);
+});
+
+test("a workspace or project that is a symlink is not deleted, nor is what it points to", async (t) => {
+  const h = await harness();
+  t.after(() => h.close());
+  const site = join(h.workspacesDir, "acme", "site");
+  await mkdir(site, { recursive: true });
+  await symlink(join(h.workspacesDir, "acme"), join(h.workspacesDir, "linked"));
+  await symlink(site, join(h.workspacesDir, "acme", "linked"));
+
+  for (const url of ["/api/workspaces/linked", "/api/workspaces/linked/projects/site", "/api/workspaces/acme/projects/linked"]) {
+    assert.equal((await h.inject({ method: "DELETE", url })).statusCode, 404, url);
+  }
+  assert.ok((await stat(site)).isDirectory());
+  assert.deepEqual(h.todoCascades, []);
+
+  // A workspaces root that is a link itself still works.
+  const root = join(h.root, "linked-root");
+  await symlink(h.workspacesDir, root);
+  h.resolved.workspacesDir = root;
+  assert.equal((await h.inject({ method: "DELETE", url: "/api/workspaces/acme/projects/site" })).statusCode, 204);
+  await assert.rejects(stat(site));
 });
 
 test("a delete whose rm fails leaves the project's prompts and to-dos alone", { skip: process.getuid?.() === 0 }, async (t) => {
