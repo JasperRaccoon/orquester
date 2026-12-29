@@ -321,7 +321,8 @@ export function createGrokSource(opts: {
   now: () => number;
   logger?: Pick<Console, "warn">;
 }): () => Promise<AgentUsage | null> {
-  let lastGood: AgentUsage | null = null;
+  /** The endpoint's last answer, and the login it was for. */
+  let lastGood: { reading: AgentUsage; email: string | null } | null = null;
   let backoffUntil = 0;
   // userId resolved from GET /user when the credential file lacks one; keyed by
   // token prefix so a rotated credential re-resolves.
@@ -346,8 +347,8 @@ export function createGrokSource(opts: {
 
     const signedIn = (): AgentUsage =>
       withGrokAccountLabel(
-        lastGood
-          ? { ...lastGood, stale: true, session: null, weekly: currentWindow(lastGood.weekly, opts.now()) }
+        lastGood && lastGood.email === cred.email
+          ? { ...lastGood.reading, stale: true, session: null, weekly: currentWindow(lastGood.reading.weekly, opts.now()) }
           : { id: "grok", available: true, stale: true, session: null, weekly: null },
         cred.email
       );
@@ -387,7 +388,7 @@ export function createGrokSource(opts: {
       }
       const agent = parseGrokBilling(await res.json(), now);
       if (agent.available) {
-        lastGood = agent;
+        lastGood = { reading: agent, email: cred.email };
         return withGrokAccountLabel(agent, cred.email);
       }
       return signedIn(); // 200 but unparseable → still linked, no number yet
@@ -573,7 +574,8 @@ export function createCodexSource(opts: {
 }): () => Promise<AgentUsage | null> {
   const codexHome = opts.codexHome || process.env.CODEX_HOME || join(opts.userhome, ".codex");
   const authFile = join(codexHome, "auth.json");
-  let lastGood: AgentUsage | null = null;
+  /** The endpoint's last answer, and the login it was for. */
+  let lastGood: { reading: AgentUsage; accountId?: string } | null = null;
   let backoffUntil = 0;
   const updating = (): AgentUsage => ({ id: "codex", available: true, stale: true, session: null, weekly: null });
 
@@ -599,9 +601,10 @@ export function createCodexSource(opts: {
     // The newer of the logs' reading and the endpoint's last answer.
     const lastKnown = async (): Promise<AgentUsage> => {
       const logged = apiKey ? null : await fromLogs();
-      if (logged && (logged.asOf ?? "") > (lastGood?.asOf ?? "")) return logged;
-      if (!lastGood) return updating();
-      return { ...lastGood, stale: true, session: currentWindow(lastGood.session, now), weekly: currentWindow(lastGood.weekly, now) };
+      const good = lastGood && lastGood.accountId === tokens.account_id ? lastGood.reading : null;
+      if (logged && (logged.asOf ?? "") > (good?.asOf ?? "")) return logged;
+      if (!good) return updating();
+      return { ...good, stale: true, session: currentWindow(good.session, now), weekly: currentWindow(good.weekly, now) };
     };
     if (now < backoffUntil) return lastKnown();
 
@@ -626,8 +629,8 @@ export function createCodexSource(opts: {
       }
       const agent = parseCodexWhamUsage(await res.json(), now);
       if (agent.available) {
-        lastGood = agent;
-        return lastGood;
+        lastGood = { reading: agent, accountId: tokens.account_id };
+        return agent;
       }
       return await lastKnown();
     } catch (err) {

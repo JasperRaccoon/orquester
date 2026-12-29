@@ -112,6 +112,24 @@ test("a last known Grok reading past its reset shows no quota on its account row
   assert.deepEqual([row?.label, row?.stale, row?.weekly], ["user@example.com", true, null]);
 });
 
+test("the last answer for one login is not served for the login that replaced it", async (t) => {
+  const home = await mkdtemp(join(tmpdir(), "usage-relogin-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const billing = Response.json({ config: { creditUsagePercent: 20, currentPeriod: { end: "2026-10-27T00:00:00Z" } } });
+  const answers = [wham(20), new Response(null, { status: 503 }), billing, new Response(null, { status: 503 })];
+  t.mock.method(globalThis, "fetch", async () => answers.shift());
+  const agents = [
+    [createCodexSource({ userhome: home, codexHome: home, now: () => NOW }), (who: string) => ({ tokens: { access_token: "tok", account_id: who } })],
+    [createGrokSource({ grokHome: home, now: () => NOW }), (who: string) => ({ "https://auth.x.ai::c": { key: "tok", user_id: who, email: who } })]
+  ] as const;
+  for (const [source, auth] of agents) {
+    await writeFile(join(home, "auth.json"), JSON.stringify(auth("one")));
+    assert.equal((await source())?.weekly?.percent, 20);
+    await writeFile(join(home, "auth.json"), JSON.stringify(auth("two")));
+    assert.equal((await source())?.weekly, null);
+  }
+});
+
 test("a usage endpoint that never answers is given up", async (t) => {
   const home = await mkdtemp(join(tmpdir(), "usage-hung-"));
   t.after(() => rm(home, { recursive: true, force: true }));

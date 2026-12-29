@@ -166,6 +166,31 @@ async fn an_expired_grok_reading_shows_no_quota_on_its_row() {
     assert_eq!((row.label.as_deref(), row.stale, row.weekly), (Some("user@example.com"), true, None));
 }
 
+/// the last answer for one login is not served for the login that replaced it
+#[rt::test]
+async fn a_last_answer_is_not_served_for_another_login() {
+    let home = temp_dir("usage-relogin-");
+    let billing = json!({ "config": { "creditUsagePercent": 20, "currentPeriod": { "end": "2026-10-27T00:00:00Z" } } });
+    let _answers = answers([Some(wham(20)), None, Some(billing), None]);
+    let codex = create_codex_source(CodexSourceOptions {
+        userhome: home.path().into(),
+        codex_home: Some(home.path().into()),
+        now: Rc::new(now),
+        shared_sessions: None,
+        logger: None,
+    });
+    let grok = create_grok_source(GrokSourceOptions { grok_home: home.path().into(), auth_file: None, now: Rc::new(now), logger: None });
+    let codex_auth = |who: &str| json!({ "tokens": { "access_token": "tok", "account_id": who } });
+    let grok_auth = |who: &str| json!({ "https://auth.x.ai::c": { "key": "tok", "user_id": who, "email": who } });
+    let agents: [(UsageSource, &dyn Fn(&str) -> Value); 2] = [(codex, &codex_auth), (grok, &grok_auth)];
+    for (source, auth) in agents {
+        home.write("auth.json", auth("one").to_string());
+        assert_eq!(weekly(&source().await.unwrap().unwrap()), Some(20.0));
+        home.write("auth.json", auth("two").to_string());
+        assert_eq!(source().await.unwrap().unwrap().weekly, None);
+    }
+}
+
 /// a usage endpoint that never answers is given up
 #[rt::test(paused)]
 async fn a_hung_usage_endpoint_is_given_up() {

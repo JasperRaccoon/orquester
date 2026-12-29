@@ -395,7 +395,8 @@ pub fn create_grok_source(opts: GrokSourceOptions) -> UsageSource {
 
 #[derive(Default)]
 struct GrokState {
-    last_good: Option<AgentUsage>,
+    /// The endpoint's last answer, and the login (email) it was for.
+    last_good: Option<(AgentUsage, Option<String>)>,
     backoff_until: f64,
     /// (token prefix, userId) resolved from GET /user when the credential file lacks one; a rotated credential re-resolves.
     resolved_user: Option<(String, String)>,
@@ -412,8 +413,10 @@ impl GrokSource {
 
         let signed_in = || {
             let last_known = match &self.state.borrow().last_good {
-                Some(good) => AgentUsage { stale: true, session: None, weekly: current_window(good.weekly.as_ref(), (self.opts.now)()), ..good.clone() },
-                None => updating("grok"),
+                Some((good, email)) if *email == cred.email => {
+                    AgentUsage { stale: true, session: None, weekly: current_window(good.weekly.as_ref(), (self.opts.now)()), ..good.clone() }
+                }
+                _ => updating("grok"),
             };
             with_grok_account_label(last_known, cred.email.as_deref())
         };
@@ -472,7 +475,7 @@ impl GrokSource {
         if !agent.available {
             return Ok(None); // 200 but unparseable: still linked, no number yet
         }
-        self.state.borrow_mut().last_good = Some(agent.clone());
+        self.state.borrow_mut().last_good = Some((agent.clone(), cred.email.clone()));
         Ok(Some(with_grok_account_label(agent, cred.email.as_deref())))
     }
 
@@ -520,8 +523,9 @@ async fn rollouts_newest_first(sessions_dir: &str) -> Vec<String> {
     files.into_iter().map(|(full, _)| full).collect()
 }
 
-/// The newest token count of a rollout, dated by the file's mtime when its line has no time. Read newest complete JSONL lines first, without loading a long rollout's history. Keep an unfinished line as bytes until its start
-/// is found, so chunk boundaries cannot split UTF-8 or turn part of a large JSON record into another record.
+/// The newest token count of a rollout, dated by the file's mtime when its line has no time. Read newest complete JSONL lines first,
+/// without loading a long rollout's history. Keep an unfinished line as bytes until its start is found, so chunk boundaries
+/// cannot split UTF-8 or turn part of a large JSON record into another record.
 async fn last_codex_rate_limits(path: &str) -> Result<Option<CodexTokenCount>> {
     let file = fs::open(path, "r").await?;
     let found = scan_codex_rate_limits(&file).await;
@@ -685,7 +689,8 @@ struct CodexSource {
     opts: CodexSourceOptions,
     codex_home: String,
     auth_file: String,
-    last_good: RefCell<Option<AgentUsage>>,
+    /// The endpoint's last answer, and the login (account id) it was for.
+    last_good: RefCell<Option<(AgentUsage, Option<String>)>>,
     backoff_until: Cell<f64>,
 }
 impl CodexSource {
@@ -697,9 +702,9 @@ impl CodexSource {
     }
 
     /// The newer of the logs' reading and the endpoint's last answer.
-    async fn last_known(&self, api_key: bool, now: i64) -> Result<AgentUsage> {
+    async fn last_known(&self, api_key: bool, account_id: Option<&str>, now: i64) -> Result<AgentUsage> {
         let logged = if api_key { None } else { self.from_logs(now).await? };
-        let last_good = self.last_good.borrow().clone();
+        let last_good = self.last_good.borrow().clone().filter(|(_, id)| id.as_deref() == account_id).map(|(good, _)| good);
         if let Some(logged) = logged
             && logged.as_of > last_good.as_ref().and_then(|good| good.as_of.clone())
         {
@@ -723,8 +728,9 @@ impl CodexSource {
             // Signed in but no usable reading yet: present + updating (not "not logged in").
             return Ok(self.from_logs(now).await?.or_else(|| json::truthy(&auth).then(|| updating("codex"))));
         };
+        let account_id = json::get_str(&auth, &["tokens", "account_id"]);
         if (now as f64) >= self.backoff_until.get() {
-            match self.ask(access_token, json::get_str(&auth, &["tokens", "account_id"]), now).await {
+            match self.ask(access_token, account_id, now).await {
                 Ok(Some(agent)) => return Ok(Some(agent)),
                 Ok(None) => {}
                 Err(err) => {
@@ -733,7 +739,7 @@ impl CodexSource {
                 }
             }
         }
-        self.last_known(api_key, now).await.map(Some)
+        self.last_known(api_key, account_id, now).await.map(Some)
     }
 
     /// The endpoint's reading; `None` when it gave none.
@@ -762,7 +768,7 @@ impl CodexSource {
         if !agent.available {
             return Ok(None);
         }
-        *self.last_good.borrow_mut() = Some(agent.clone());
+        *self.last_good.borrow_mut() = Some((agent.clone(), account_id.map(str::to_owned)));
         Ok(Some(agent))
     }
 
