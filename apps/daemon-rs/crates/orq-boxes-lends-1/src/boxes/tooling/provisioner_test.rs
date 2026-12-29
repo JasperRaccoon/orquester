@@ -14,18 +14,18 @@ use orq_api_5::api_pkg::{
     BoxChannelKind, BoxForwardSpec, BoxFsDirEntry, BoxFsKind, BoxFsStat, BoxSummary, TS_RUST_PLUGIN_ID, TsCheckerEngine, box_path_map_for,
 };
 use orq_boxes_1::boxes::contracts::{
-    BoxChannelHandler, BoxExecOptions, BoxFileData, BoxForwardOutcome, BoxProcess, BoxProcessEvents, BoxRawRequestHandler, BoxSetForwardsOptions,
+    BoxChannelHandler, BoxExecOptions, BoxFileData, BoxForwardOutcome, BoxProcess, BoxRawRequestHandler, BoxSetForwardsOptions,
     BoxWaitConnectedOptions, ProjectLocation,
 };
-use orq_boxes_client_1::boxes::testing::{BoxSysInfoOverrides, LocalBoxConnection, LocalBoxConnectionOptions, local_box_connection};
+use orq_boxes_client_1::boxes::testing::{BoxSysInfoOverrides, LocalBoxConnection, LocalBoxConnectionOptions, ScriptedProcess, local_box_connection};
 use orq_boxes_remote_2::boxes::remote::exec::env::box_tooling_env;
 use orq_boxes_sync_1::boxes::tooling::install::TOOLING_INSTALL_MARKER;
 use orq_config_3::config_pkg::{BoxToolingArchiveKey, StoredBox, box_tooling_archive_path, box_tooling_cache_dir};
 use rt::events::Emitter;
 use rt::fetch::{FetchOverrideGuard, Response, ResponseInit, fetch_fn, override_fetch};
 use rt::fs::{MkdirOptions, RmOptions, WriteFileOptions};
-use rt::process::{Signal, SpawnSyncOptions, SpawnSyncReturns, node_path, spawn_sync};
-use rt::stream::{PassThrough, Readable, Writable};
+use rt::process::{SpawnSyncOptions, SpawnSyncReturns, node_path, spawn_sync};
+use rt::stream::Readable;
 use rt::testing::{TempDir, read_json, temp_dir};
 use rt::{Deferred, json, re, uri};
 use serde_json::{Value, json};
@@ -538,47 +538,6 @@ async fn a_disconnected_box_is_refused_and_a_set_up_project_box_provisioned_on_c
 
 // A scripted Windows box
 
-/// A process that ends on its own with `code`.
-struct ScriptedProcess {
-    stdin: PassThrough,
-    stdout: PassThrough,
-    stderr: PassThrough,
-    events: BoxProcessEvents,
-}
-impl BoxProcess for ScriptedProcess {
-    fn stdin(&self) -> Writable {
-        self.stdin.clone().into()
-    }
-    fn stdout(&self) -> Readable {
-        self.stdout.clone().into()
-    }
-    fn stderr(&self) -> Readable {
-        self.stderr.clone().into()
-    }
-    fn pid(&self) -> Option<i64> {
-        Some(1)
-    }
-    fn proc_id(&self) -> Option<&str> {
-        None
-    }
-    fn exit_code(&self) -> Option<i64> {
-        None
-    }
-    fn signal_code(&self) -> Option<String> {
-        None
-    }
-    fn killed(&self) -> bool {
-        false
-    }
-    fn kill(&self, _signal: Option<Signal>) -> bool {
-        false
-    }
-    fn resize(&self, _cols: i64, _rows: i64) {}
-    fn events(&self) -> &BoxProcessEvents {
-        &self.events
-    }
-}
-
 /// A Windows box run from a script: an in-memory file system keyed by Windows paths, `tar.exe` that "extracts" the tsc-rs layout, and a `tsc.exe` that
 /// answers the smoke test. Every path the provisioner sends is recorded.
 #[derive(Default)]
@@ -635,7 +594,7 @@ impl WindowsBox {
     }
     fn exec(self: &Rc<Self>, options: BoxExecOptions) -> Rc<dyn BoxProcess> {
         self.execs.borrow_mut().push((options.command.clone(), options.cwd.clone()));
-        let made = Rc::new(ScriptedProcess { stdin: PassThrough::new(), stdout: PassThrough::new(), stderr: PassThrough::new(), events: BoxProcessEvents::new() });
+        let made = ScriptedProcess::new(Some(1), None);
         let (this, process) = (self.clone(), made.clone());
         rt::spawn(async move {
             rt::time::sleep(0).await;

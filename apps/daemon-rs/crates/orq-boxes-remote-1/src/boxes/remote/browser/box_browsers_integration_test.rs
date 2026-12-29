@@ -10,7 +10,7 @@ use super::*;
 use crate::boxes::remote::exec::testing::{box_record, fake_boxes};
 use orq_api_5::api_pkg::{BrowserNavAction, BrowserPickPayload, BrowserRunsIn, BrowserStateMessage, BrowserStatus, BrowserSummary};
 use orq_boxes_1::boxes::contracts::BoxProcessEvents;
-use orq_boxes_client_1::boxes::testing::{BoxSysInfoOverrides, LocalBoxConnection, LocalBoxConnectionOptions, local_box_connection};
+use orq_boxes_client_1::boxes::testing::{BoxSysInfoOverrides, LocalBoxConnection, LocalBoxConnectionOptions, ScriptedProcess, local_box_connection};
 use orq_root_2::browsers::{BrowserManager, BrowserSink, VM_DEVTOOLS_REFUSED};
 use rt::json::to_value;
 use rt::process::Signal;
@@ -139,58 +139,16 @@ impl BoxProcess for WatchingProcess {
 }
 
 /// A process that writes Chromium's sandbox failure and exits, like a box without user namespaces.
-struct SandboxFailure {
-    proc_id: String,
-    streams: [PassThrough; 3],
-    exit_code: Rc<Cell<Option<i64>>>,
-    events: BoxProcessEvents,
-}
-impl SandboxFailure {
-    fn new(proc_id: &str) -> Self {
-        let streams: [PassThrough; 3] = std::array::from_fn(|_| PassThrough::new());
-        let (exit_code, events) = (Rc::new(Cell::new(None)), BoxProcessEvents::new());
-        let (own, code, to) = (streams.clone(), exit_code.clone(), events.clone());
-        set_immediate(move || {
-            own[2].end_with("[FATAL:zygote_host_impl_linux.cc(128)] No usable sandbox! Update your kernel.\n");
-            own[1].end();
-            code.set(Some(1));
-            to.emit_exit(Some(1), None);
-        });
-        Self { proc_id: proc_id.to_owned(), streams, exit_code, events }
-    }
-}
-impl BoxProcess for SandboxFailure {
-    fn stdin(&self) -> Writable {
-        self.streams[0].clone().into()
-    }
-    fn stdout(&self) -> Readable {
-        self.streams[1].clone().into()
-    }
-    fn stderr(&self) -> Readable {
-        self.streams[2].clone().into()
-    }
-    fn pid(&self) -> Option<i64> {
-        None
-    }
-    fn proc_id(&self) -> Option<&str> {
-        Some(&self.proc_id)
-    }
-    fn exit_code(&self) -> Option<i64> {
-        self.exit_code.get()
-    }
-    fn signal_code(&self) -> Option<String> {
-        None
-    }
-    fn killed(&self) -> bool {
-        false
-    }
-    fn kill(&self, _signal: Option<Signal>) -> bool {
-        false
-    }
-    fn resize(&self, _cols: i64, _rows: i64) {}
-    fn events(&self) -> &BoxProcessEvents {
-        &self.events
-    }
+fn sandbox_failure(proc_id: &str) -> Rc<dyn BoxProcess> {
+    let fake = ScriptedProcess::new(None, Some(proc_id));
+    let failing = fake.clone();
+    set_immediate(move || {
+        failing.stderr.end_with("[FATAL:zygote_host_impl_linux.cc(128)] No usable sandbox! Update your kernel.\n");
+        failing.stdout.end();
+        failing.exit_code.set(Some(1));
+        failing.events.emit_exit(Some(1), None);
+    });
+    fake
 }
 
 fn detached_local_box(data_dir: String) -> (Rc<LocalBoxConnection>, Rc<DetachedState>) {
@@ -216,7 +174,7 @@ fn detached_local_box(data_dir: String) -> (Rc<LocalBoxConnection>, Rc<DetachedS
         if is_chrome && this.sandbox_failures.get() > 0 {
             connected()?;
             this.sandbox_failures.set(this.sandbox_failures.get() - 1);
-            let fake = Rc::new(SandboxFailure::new(&detach.proc_id));
+            let fake = sandbox_failure(&detach.proc_id);
             return Ok(this.track(detach.proc_id, fake));
         }
         let proc = exec(spec)?;

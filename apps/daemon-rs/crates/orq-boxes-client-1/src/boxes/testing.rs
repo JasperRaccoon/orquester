@@ -193,6 +193,63 @@ impl BoxProcess for LocalBoxProcess {
     }
 }
 
+/// A process without a program: a test writes its output, sets its pid and exit code and emits its events. `kill` does nothing.
+pub struct ScriptedProcess {
+    pub pid: Cell<Option<i64>>,
+    pub exit_code: Cell<Option<i64>>,
+    pub stdin: PassThrough,
+    pub stdout: PassThrough,
+    pub stderr: PassThrough,
+    pub events: BoxProcessEvents,
+    proc_id: Option<String>,
+}
+impl ScriptedProcess {
+    pub fn new(pid: Option<i64>, proc_id: Option<&str>) -> Rc<Self> {
+        Rc::new(Self {
+            pid: Cell::new(pid),
+            exit_code: Cell::default(),
+            stdin: PassThrough::new(),
+            stdout: PassThrough::new(),
+            stderr: PassThrough::new(),
+            events: BoxProcessEvents::new(),
+            proc_id: proc_id.map(str::to_owned),
+        })
+    }
+}
+impl BoxProcess for ScriptedProcess {
+    fn stdin(&self) -> Writable {
+        self.stdin.clone().into()
+    }
+    fn stdout(&self) -> Readable {
+        self.stdout.clone().into()
+    }
+    fn stderr(&self) -> Readable {
+        self.stderr.clone().into()
+    }
+    fn pid(&self) -> Option<i64> {
+        self.pid.get()
+    }
+    fn proc_id(&self) -> Option<&str> {
+        self.proc_id.as_deref()
+    }
+    fn exit_code(&self) -> Option<i64> {
+        self.exit_code.get()
+    }
+    fn signal_code(&self) -> Option<String> {
+        None
+    }
+    fn killed(&self) -> bool {
+        false
+    }
+    fn kill(&self, _signal: Option<Signal>) -> bool {
+        false
+    }
+    fn resize(&self, _cols: i64, _rows: i64) {}
+    fn events(&self) -> &BoxProcessEvents {
+        &self.events
+    }
+}
+
 /// Options of [`local_box_connection`].
 #[derive(Clone, Default)]
 pub struct LocalBoxConnectionOptions {

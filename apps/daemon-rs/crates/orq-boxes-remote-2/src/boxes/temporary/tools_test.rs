@@ -9,11 +9,12 @@ use orq_api_5::api_pkg::{
     BoxSetupStepState, BoxState, BoxSummary, BoxSysInfo, CallerPrincipal, TemporaryBoxDestroyReason,
 };
 use orq_boxes_1::boxes::contracts::{
-    BoxChannelHandler, BoxConnection, BoxFileData, BoxForwardOutcome, BoxHostForward, BoxHub, BoxProcess, BoxProcessEvents, BoxRawRequestHandler,
-    BoxRegistry,
+    BoxChannelHandler, BoxConnection, BoxFileData, BoxForwardOutcome, BoxHostForward, BoxHub, BoxProcess, BoxRawRequestHandler, BoxRegistry,
     BoxSetForwardsOptions, BoxWaitConnectedOptions, ProjectLocation,
 };
-use orq_boxes_client_1::boxes::testing::{BoxSysInfoOverrides, LocalBoxConnection, LocalBoxConnectionOptions, local_box_connection, local_sys_info};
+use orq_boxes_client_1::boxes::testing::{
+    BoxSysInfoOverrides, LocalBoxConnection, LocalBoxConnectionOptions, ScriptedProcess, local_box_connection, local_sys_info,
+};
 use orq_boxes_temporary_1::boxes::temporary::contract::{
     BoxBackgroundResult, BoxExecRequest, BoxExecResult, BoxForegroundResult, BoxShell, BoxTransferKind, BoxTransferRequest, BoxTransferResult,
     CreateTemporaryBoxInput, TemporaryBoxSsh, TemporaryBoxSshAlias, TemporaryBoxes,
@@ -31,9 +32,9 @@ use rt::events::{Emitter, Subscription};
 use rt::fs::sync;
 use rt::fs::{MkdirOptions, WatchOptions, WriteFileOptions};
 use rt::net::{ServerOptions, Socket, connected, create_server};
-use rt::process::{SIGKILL, Signal, SpawnSyncOptions, exec_file_sync, exec_file_sync_bytes};
+use rt::process::{SIGKILL, SpawnSyncOptions, exec_file_sync, exec_file_sync_bytes};
 use rt::promise::Deferred;
-use rt::stream::{Bytes, PassThrough, Readable, Writable, generator};
+use rt::stream::{Bytes, Readable, generator};
 use rt::testing::{TempDir, temp_dir};
 use rt::{Error, Promise, Result};
 use serde_json::{Value, json};
@@ -670,47 +671,6 @@ async fn starts_made_at_once_share_the_limit() {
     assert_eq!(refusals, ["JOB_LIMIT"]);
 }
 
-/// A job's replay from the box's buffer.
-struct Replay {
-    stdin: PassThrough,
-    stdout: PassThrough,
-    stderr: PassThrough,
-    events: BoxProcessEvents,
-}
-impl BoxProcess for Replay {
-    fn stdin(&self) -> Writable {
-        self.stdin.clone().into()
-    }
-    fn stdout(&self) -> Readable {
-        self.stdout.clone().into()
-    }
-    fn stderr(&self) -> Readable {
-        self.stderr.clone().into()
-    }
-    fn pid(&self) -> Option<i64> {
-        None
-    }
-    fn proc_id(&self) -> Option<&str> {
-        Some("job-old")
-    }
-    fn exit_code(&self) -> Option<i64> {
-        None
-    }
-    fn signal_code(&self) -> Option<String> {
-        None
-    }
-    fn killed(&self) -> bool {
-        false
-    }
-    fn kill(&self, _: Option<Signal>) -> bool {
-        false
-    }
-    fn resize(&self, _: i64, _: i64) {}
-    fn events(&self) -> &BoxProcessEvents {
-        &self.events
-    }
-}
-
 /// "background jobs: one that finished while the daemon was down shows its output at the first read"
 #[rt::test]
 async fn a_job_that_finished_meanwhile_shows_its_output() {
@@ -724,12 +684,7 @@ async fn a_job_that_finished_meanwhile_shows_its_output() {
         Box::pin(async move { Ok(listed) })
     }));
     w.connection.attach.replace(Rc::new(|_, from_offset| {
-        let replay = Rc::new(Replay {
-            stdin: PassThrough::new(),
-            stdout: PassThrough::new(),
-            stderr: PassThrough::new(),
-            events: BoxProcessEvents::new(),
-        });
+        let replay = ScriptedProcess::new(None, Some("job-old"));
         // The channel opens later: the replayed output, then the exit.
         let opening = replay.clone();
         rt::spawn(async move {
@@ -1466,21 +1421,38 @@ async fn fetch_port(port: impl Into<i64>) -> Result<String> {
     let socket = connected((rt::net::port(port.into())?, "127.0.0.1")).await?;
     Ok(received(&socket).await)
 }
-/// Nothing listens on `port`. A process another test's thread is forking right then still holds the closed listener until its exec,
-/// which ends what connected to it (empty): that connection is waited out and tried again.
-async fn assert_refused(port: impl Into<i64>) {
-    let port = port.into();
-    let mut answer = fetch_port(port).await;
-    for _ in 0..4 {
-        if answer.as_ref().is_ok_and(String::is_empty) {
-            answer = fetch_port(port).await;
-        }
+/// A forward that says when it was closed. Its freed port says nothing: another test may listen there next.
+struct WatchedForward {
+    forward: Rc<dyn BoxHostForward>,
+    closed: Deferred<i64>,
+}
+#[async_trait(?Send)]
+impl BoxHostForward for WatchedForward {
+    fn host_port(&self) -> u16 {
+        self.forward.host_port()
     }
-    assert_eq!(answer.unwrap_err().code(), Some("ECONNREFUSED"));
+    fn box_port(&self) -> u16 {
+        self.forward.box_port()
+    }
+    async fn close(&self) -> Result<()> {
+        self.forward.close().await?;
+        self.closed.resolve(self.host_port().into());
+        Ok(())
+    }
 }
 impl World {
     async fn forward(&self, port: impl Into<i64>) -> BoxOutcome<orq_boxes_temporary_1::boxes::temporary::contract::BoxForwardResult> {
         self.tools.forward_port("box-a", port.into(), by(self.agent())).await.unwrap()
+    }
+    /// The host port of the box's next forward, once that forward is closed.
+    fn next_forward_closed(&self) -> Promise<i64> {
+        let closed = Deferred::new();
+        let (forward_to_host, closing) = (self.connection.forward_to_host.borrow().clone(), closed.clone());
+        self.connection.forward_to_host.replace(Rc::new(move |port, options| {
+            let (forwarding, closed) = (forward_to_host(port, options), closing.clone());
+            Box::pin(async move { Ok(Rc::new(WatchedForward { forward: forwarding.await?, closed }) as Rc<dyn BoxHostForward>) })
+        }));
+        closed.promise()
     }
 }
 
@@ -1488,6 +1460,7 @@ impl World {
 #[rt::test]
 async fn a_forward_listens_on_the_host() {
     let w = world();
+    let closed = w.next_forward_closed();
     let box_port = dev_server("hello from the box").await;
     let forward = w.forward(box_port).await.unwrap();
     let host_port = forward.host_port.unwrap();
@@ -1496,13 +1469,14 @@ async fn a_forward_listens_on_the_host() {
     assert_eq!(fetch_port(host_port).await.unwrap(), "hello from the box");
     assert_eq!(w.forward(box_port).await.unwrap().host_port, Some(host_port));
     w.destroy(w.agent(), "box-a").await.unwrap();
-    assert_refused(host_port).await;
+    assert_eq!(closed.await, host_port);
 }
 
 /// "forwards: a box destroyed while its host forward opens gets no URL, and the host port is closed"
 #[rt::test]
 async fn a_box_destroyed_while_its_forward_opens_gets_no_url() {
     let w = world();
+    let closed = w.next_forward_closed();
     let (opened, answer): (Deferred<u16>, Deferred<()>) = (Deferred::new(), Deferred::new());
     let (forward_to_host, relayed, answered) = (w.connection.forward_to_host.borrow().clone(), opened.promise(), answer.promise());
     w.connection.forward_to_host.replace(Rc::new(move |port, options| {
@@ -1524,7 +1498,7 @@ async fn a_box_destroyed_while_its_forward_opens_gets_no_url() {
     destroyed.await.unwrap();
     // No URL for a destroyed box.
     refused(forward, "BOX_NOT_READY");
-    assert_refused(host_port).await;
+    assert_eq!(closed.await, i64::from(host_port));
 }
 
 /// As the registry's index: the project path maps to the box only while its record is that project's box.
@@ -1632,6 +1606,7 @@ impl ForwardingWorld {
 #[rt::test]
 async fn box_project_forward_listens_in_its_box_and_on_the_host() {
     let w = forwarding_project_world(false);
+    let closed = w.next_forward_closed();
     let box_port = dev_server("hello from the box").await;
     let forward = w.forward(box_port).await.unwrap();
     let (project_box_port, host_port) = (forward.project_box_port.unwrap(), forward.host_port.unwrap());
@@ -1644,8 +1619,8 @@ async fn box_project_forward_listens_in_its_box_and_on_the_host() {
 
     w.destroy(w.agent(), "box-a").await.unwrap();
     assert_eq!(w.hub.lists.borrow().last().unwrap().len(), 0, "the project box's list no longer has it");
-    assert_refused(project_box_port).await;
-    assert_refused(host_port).await;
+    assert!(w.hub.ports().is_empty(), "nothing listens in the project box for it");
+    assert_eq!(closed.await, host_port);
     w.finish().await;
 }
 
@@ -1749,7 +1724,7 @@ async fn box_project_forward_lost_at_a_reconnect_is_made_anew() {
     let lost = w.forward(lost_port).await.unwrap();
     let kept = w.forward(kept_port).await.unwrap();
     w.hub.drop_link();
-    assert_refused(lost.project_box_port.unwrap()).await;
+    assert!(w.hub.ports().is_empty(), "its listeners went with its link");
     // Another process takes the port while the project box is away: its welcome's listen fails unseen.
     let squatter = create_server(ServerOptions::default(), |socket| socket.end_with("someone else"));
     squatter.listen((rt::net::port(lost.project_box_port.unwrap()).unwrap(), "127.0.0.1")).await.unwrap();

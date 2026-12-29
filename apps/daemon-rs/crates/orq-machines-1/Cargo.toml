@@ -10,6 +10,7 @@ serde_json.workspace = true
 async-trait.workspace = true
 indexmap.workspace = true
 fastify.workspace = true
+orq-agent-chat-2.workspace = true
 orq-api-5.workspace = true
 orq-api-agent-chat-13.workspace = true
 orq-boxes-1.workspace = true

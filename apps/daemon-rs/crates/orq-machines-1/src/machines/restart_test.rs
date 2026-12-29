@@ -1,10 +1,8 @@
 //! Port of apps/daemon/src/machines/restart.test.ts
 use super::*;
-use orq_boxes_1::boxes::contracts::{BoxExecOptions, BoxProcess, BoxProcessEvents};
-use orq_boxes_client_1::boxes::testing::{BoxSysInfoOverrides, local_sys_info};
+use orq_boxes_1::boxes::contracts::{BoxExecOptions, BoxProcess};
+use orq_boxes_client_1::boxes::testing::{BoxSysInfoOverrides, ScriptedProcess, local_sys_info};
 use rt::Result;
-use rt::process::Signal;
-use rt::stream::{PassThrough, Readable, Writable};
 use std::cell::RefCell;
 
 const JASPER: RestartMachine<'static> = RestartMachine { id: "ts:nJASPER", name: "jasper", os: MachineOs::Linux };
@@ -16,46 +14,6 @@ struct Exit {
     stderr: &'static str,
 }
 
-struct FakeProcess {
-    stdin: PassThrough,
-    stdout: PassThrough,
-    stderr: PassThrough,
-    events: BoxProcessEvents,
-}
-impl BoxProcess for FakeProcess {
-    fn stdin(&self) -> Writable {
-        self.stdin.clone().into()
-    }
-    fn stdout(&self) -> Readable {
-        self.stdout.clone().into()
-    }
-    fn stderr(&self) -> Readable {
-        self.stderr.clone().into()
-    }
-    fn pid(&self) -> Option<i64> {
-        None
-    }
-    fn proc_id(&self) -> Option<&str> {
-        None
-    }
-    fn exit_code(&self) -> Option<i64> {
-        None
-    }
-    fn signal_code(&self) -> Option<String> {
-        None
-    }
-    fn killed(&self) -> bool {
-        false
-    }
-    fn kill(&self, _signal: Option<Signal>) -> bool {
-        false
-    }
-    fn resize(&self, _cols: i64, _rows: i64) {}
-    fn events(&self) -> &BoxProcessEvents {
-        &self.events
-    }
-}
-
 /// An `orq-agent` link whose process ends as `exit` says, after printing `stderr`.
 struct FakeLink {
     sys: Rc<BoxSysInfo>,
@@ -65,12 +23,7 @@ struct FakeLink {
 impl BoxExecLink for FakeLink {
     fn exec_in_box(&self, options: BoxExecOptions) -> Result<Rc<dyn BoxProcess>> {
         self.ran.borrow_mut().push(options);
-        let process = Rc::new(FakeProcess {
-            stdin: PassThrough::new(),
-            stdout: PassThrough::new(),
-            stderr: PassThrough::new(),
-            events: BoxProcessEvents::new(),
-        });
+        let process = ScriptedProcess::new(None, None);
         let (proc, exit) = (process.clone(), self.exit);
         rt::tick::next_tick(move || {
             proc.stderr.end_with(exit.stderr);
