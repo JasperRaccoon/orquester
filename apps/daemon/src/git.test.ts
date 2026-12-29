@@ -520,6 +520,21 @@ test("watcher emits when a changed file is written again", async (t) => {
   assert.deepEqual(seen, [["kept.txt"]]);
 });
 
+test("a project's content stamp follows it into its own repository", async (t) => {
+  const dir = await tempRepo();
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const site = join(dir, "site");
+  await mkdir(site);
+  await writeFile(join(site, "a.txt"), "a\n");
+  const git = new GitService();
+  const stamp = async () => git.contentStamp(site, (await git.status(site)).files);
+  assert.notEqual(await stamp(), "");
+
+  await exec("git", ["init", "-q"], { cwd: site });
+  await stamp();
+  assert.notEqual(await stamp(), "", "read below the new top directory");
+});
+
 test("the /events filter routes by event TYPE, not by a substring of the payload", () => {
   const event = (type: string, payload: unknown) =>
     JSON.stringify({ id: "1", channel: "projects", type, createdAt: "now", payload });

@@ -1372,7 +1372,12 @@ impl WatchedGit for GitService {
             // A deleted file has no time, and its status says so.
             time.unwrap_or_default()
         });
-        Ok(join_all(times).await.join(","))
+        let times = join_all(times).await;
+        // None found: the top directory may be another one (`git init` in the project). Asked again next time.
+        if times.iter().all(String::is_empty) {
+            self.paths_to_top.borrow_mut().shift_remove(cwd);
+        }
+        Ok(times.join(","))
     }
 }
 
@@ -1380,8 +1385,9 @@ impl WatchedGit for GitService {
 ///
 /// Two properties make this cheap enough to run in the daemon: it polls ONLY projects at least one `/events?project=…` client is
 /// currently looking at (subscribe/unsubscribe are refcounted, so several clients on one project cost one poll loop), and it emits
-/// only when the SERIALIZED status or the content of a changed file actually differs, so an idle repo is silent. Polling rather than `fs.watch` is deliberate:
-/// recursive watches are unportable and a busy repo (a build writing into the tree) would fire thousands of times per second.
+/// only when the SERIALIZED status or a changed file's modification time actually differs, so an idle repo is silent. Polling
+/// rather than `fs.watch` is deliberate: recursive watches are unportable and a busy repo (a build writing into the tree) would
+/// fire thousands of times per second.
 ///
 /// Each loop is a self-rescheduling timeout, never an interval: a status read that takes longer than the period must not stack up
 /// behind itself. The timer is `unref`ed so a watcher can never hold the process open at shutdown.

@@ -582,6 +582,21 @@ async fn watcher_emits_when_a_changed_file_is_written_again() {
     watcher.stop();
 }
 
+/// a project's content stamp follows it into its own repository
+#[rt::test]
+async fn a_content_stamp_follows_into_its_own_repository() {
+    let dir = temp_repo().await;
+    dir.write("site/a.txt", "a\n");
+    let site = &dir.join("site");
+    let git = GitService::new();
+    let stamp = async || git.content_stamp(site, &git.status(site).await.unwrap().files).await.unwrap();
+    assert_ne!(stamp().await, "");
+
+    run(&dir, &["-C", "site", "init", "-q"]).await;
+    stamp().await;
+    assert_ne!(stamp().await, "", "read below the new top directory");
+}
+
 /// the /events filter routes by event TYPE, not by a substring of the payload
 #[test]
 fn events_filter_by_type() {
