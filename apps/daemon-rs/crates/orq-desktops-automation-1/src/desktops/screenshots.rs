@@ -213,7 +213,7 @@ impl DesktopScreenshotStore {
 }
 
 /// The ids on disk, oldest first: by mtime, and by id among equal mtimes ([`new_screenshot_id`]).
-async fn list_ids(dir: &str) -> Vec<String> {
+pub async fn list_ids(dir: &str) -> Vec<String> {
     let names = fs::readdir(dir).await.unwrap_or_default();
     let shots = names.into_iter().filter(|name| re!(r"^[A-Za-z0-9_-]{1,64}\.(png|jpg)$").test(name)).map(|name| {
         let file = join(&[dir, &name]);

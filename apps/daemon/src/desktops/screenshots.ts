@@ -137,7 +137,7 @@ export class DesktopScreenshotStore {
 }
 
 /** The ids on disk, oldest first: by mtime, and by id among equal mtimes ({@link newScreenshotId}). */
-async function listIds(dir: string): Promise<string[]> {
+export async function listIds(dir: string): Promise<string[]> {
   const names = await readdir(dir).catch(() => [] as string[]);
   const shots = await Promise.all(
     names

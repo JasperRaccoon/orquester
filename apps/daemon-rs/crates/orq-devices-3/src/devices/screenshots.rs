@@ -4,6 +4,7 @@
 //! Ids are generated here and checked on every read: a request can never name a path.
 use bytes::Bytes;
 use indexmap::IndexMap;
+use orq_desktops_automation_1::desktops::screenshots::list_ids;
 use orq_devices_1::devices::host::DeviceImageMimeType;
 use rt::Promise;
 use rt::console::Logger;
@@ -87,8 +88,19 @@ impl DeviceScreenshots {
         None
     }
 
-    /// The chat closed: every screenshot of its leases goes. Never fails.
-    pub async fn forget_thread(&self, thread_id: &str) {
+    /// The chat closed: every screenshot of its leases goes (after any write still running). Never fails, and runs to its end even
+    /// when this future is dropped.
+    pub async fn forget_thread(self: &Rc<Self>, thread_id: &str) {
+        let (this, before, thread_id) = (self.clone(), self.writes.borrow().clone(), thread_id.to_owned());
+        let removed = rt::spawn(async move {
+            before.await;
+            this.remove_thread(&thread_id).await;
+        });
+        self.writes.replace(removed.clone());
+        removed.await;
+    }
+
+    async fn remove_thread(&self, thread_id: &str) {
         let Ok(leases) = fs::readdir(&self.dir).await else { return };
         for lease_id in leases {
             if !is_lease_id(&lease_id) {
@@ -140,17 +152,4 @@ impl DeviceScreenshots {
         self.kept.borrow_mut().insert(lease_id, ids);
         Ok(Some(id))
     }
-}
-
-/// The ids on disk, oldest first.
-async fn list_ids(lease_dir: &str) -> Vec<String> {
-    let names = fs::readdir(lease_dir).await.unwrap_or_default();
-    let shot = rt::re!(r"\.(png|jpg)$");
-    let stats = names.into_iter().filter(|name| shot.test(name)).map(|name| {
-        let file = join(&[lease_dir, &name]);
-        async move { (shot.replace(&name, ""), fs::stat(&file).await.map_or(0.0, |stats| stats.mtime_ms())) }
-    });
-    let mut shots = rt::promise::all_settled(stats).await;
-    rt::sort::sort_by(&mut shots, |a, b| a.1.total_cmp(&b.1));
-    shots.into_iter().map(|(id, _)| id).collect()
 }

@@ -16,6 +16,7 @@ orq-boxes-lends-1.workspace = true
 orq-boxes-service-2.workspace = true
 orq-boxes-temporary-1.workspace = true
 orq-config-3.workspace = true
+orq-desktops-automation-1.workspace = true
 orq-devices-1.workspace = true
 orq-devices-2.workspace = true
 orq-devices-hosts-2.workspace = true

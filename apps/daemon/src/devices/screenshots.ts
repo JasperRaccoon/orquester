@@ -7,8 +7,10 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+
+import { listIds } from "../desktops/screenshots.ts";
 
 const SCREENSHOTS_PER_LEASE = 20;
 
@@ -38,7 +40,7 @@ export class DeviceScreenshots {
         this.logger.warn("[devices] could not keep a screenshot", error instanceof Error ? error.message : String(error));
         return null;
       }
-      const ids = this.kept.get(leaseId) ?? (await this.listIds(leaseDir));
+      const ids = this.kept.get(leaseId) ?? (await listIds(leaseDir));
       if (!ids.includes(id)) ids.push(id);
       while (ids.length > SCREENSHOTS_PER_LEASE) {
         const old = ids.shift()!;
@@ -65,8 +67,15 @@ export class DeviceScreenshots {
     return null;
   }
 
-  /** The chat closed: every screenshot of its leases goes. */
-  async forgetThread(threadId: string): Promise<void> {
+  /** The chat closed: every screenshot of its leases goes (after any write still running). */
+  forgetThread(threadId: string): Promise<void> {
+    const run = (): Promise<void> => this.removeThread(threadId);
+    const result = this.writes.then(run, run);
+    this.writes = result;
+    return result;
+  }
+
+  private async removeThread(threadId: string): Promise<void> {
     let leases: string[];
     try {
       leases = await readdir(this.dir);
@@ -80,16 +89,5 @@ export class DeviceScreenshots {
       this.kept.delete(leaseId);
       await rm(join(this.dir, leaseId), { recursive: true, force: true }).catch(() => undefined);
     }
-  }
-
-  /** The ids on disk, oldest first. */
-  private async listIds(leaseDir: string): Promise<string[]> {
-    const names = await readdir(leaseDir).catch(() => [] as string[]);
-    const shots = await Promise.all(
-      names
-        .filter((name) => /\.(png|jpg)$/.test(name))
-        .map(async (name) => ({ id: name.replace(/\.(png|jpg)$/, ""), at: (await stat(join(leaseDir, name)).catch(() => null))?.mtimeMs ?? 0 }))
-    );
-    return shots.sort((a, b) => a.at - b.at).map((shot) => shot.id);
   }
 }
