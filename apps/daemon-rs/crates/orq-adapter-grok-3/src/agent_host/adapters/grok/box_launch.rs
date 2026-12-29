@@ -113,7 +113,6 @@ async fn discover_plugin_names(launch: Rc<BoxLaunch>, options: GrokDiscoveredPlu
         timeout_ms: Some(options.timeout_ms.unwrap_or(INSPECT_TIMEOUT_MS)),
         max_output_bytes: Some(INSPECT_MAX_BYTES + 1),
         label: "grok inspect in the box".to_owned(),
-        stdin: None,
     };
     let result = run_in_box(&launch.connection, input)
         .await
@@ -216,7 +215,6 @@ pub async fn grok_box_mcp_servers(input: GrokBoxMcpServersInput) -> Result<Vec<M
         timeout_ms: Some(30_000),
         max_output_bytes: Some(8 * 1024 * 1024),
         label: "grok inspect in the box".to_owned(),
-        stdin: None,
     };
     let listed = match run_in_box(&launch.connection, command).await {
         Ok(result) if result.code == Some(0) => json::parse(&result.stdout),

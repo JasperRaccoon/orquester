@@ -34,7 +34,6 @@ import type { BoxDetachedProcInfo, BoxPathMap, BoxSysInfo } from "@orquester/api
 import { agentAccountsDir, boxMcpSettingsPath, runInBoxServerNames, sessionProfileDir } from "@orquester/config";
 
 import { credentialPath, grantFromCredentials, nodeCredentialFiles, type CredentialFiles } from "../../boxes/broker/credentials.ts";
-import { BOX_DISCONNECTED } from "../../boxes/client/mux.ts";
 import type { AgentTokenGrant, BoxConnection } from "../../boxes/contracts.ts";
 import type { AdapterContext, AdapterLogger } from "../adapter.ts";
 import type { HostThreadBox, HostThreadProfile } from "../host-protocol.ts";
@@ -47,7 +46,7 @@ import { boxLoginPath, ensureBoxAgentCli, probeBoxVersion } from "./box-tools.ts
 import { boxClaudeSpawner } from "./claude-process.ts";
 import { BoxConnectionPool, type BoxConnector } from "./connections.ts";
 import { BoxDaemonCallError, type BoxSyncClient, type BoxTokenSource } from "./daemon-client.ts";
-import { BoxLaunchError, describeBoxFailure } from "./errors.ts";
+import { BoxLaunchError, describeBoxFailure, isLinkDrop } from "./errors.ts";
 import { mapHostValue } from "./launch-info.ts";
 import {
   clearMcpBridgeEntries,
@@ -76,12 +75,6 @@ function isTokenAgent(agent: AgentAdapterId): agent is TokenAgent {
   return agent === "claude" || agent === "codex" || agent === "grok";
 }
 
-/** A failure that only says the box's link went away: the daemon's (`BOX_NOT_READY`, `BOX_DISCONNECTED`) or this host's own. */
-function isLinkDrop(error: unknown): boolean {
-  const code = (error as { code?: unknown } | null)?.code;
-  return code === BOX_DISCONNECTED || code === "BOX_NOT_READY";
-}
-
 /** How long a SIGKILLed leftover CLI may take to be reported gone before the start fails. */
 const LEFTOVER_STOP_DEADLINE_MS = 15_000;
 
@@ -98,6 +91,8 @@ export interface BoxLaunchInput {
    * account home; a Codex profile's prepared home). Default: `home.path`.
    */
   configRoot?: string;
+  /** HOST paths of further config directories the CLI loads beside `configRoot`: synced, never holding transcripts. */
+  extraConfigRoots?: readonly string[];
   /** The provider session this start resumes: its transcript is pushed into the box first. */
   resumeSessionRef?: string | null;
   /** False for a short-lived helper (a fork's process, a probe): no config sync. Default true. */
@@ -796,7 +791,7 @@ class AgentHostBoxesImpl implements AgentHostBoxes {
     // keep appending to the very transcript a resume pushes (and the push compares against).
     if (input.sync !== false && input.agent !== "opencode") await this.sweepThreadProcs(connection, input);
     if (input.sync !== false) {
-      const configRoots = [input.configRoot ?? input.home.path, ...(input.profile !== undefined ? [input.profile.preparedDir] : [])].filter(
+      const configRoots = [input.configRoot ?? input.home.path, ...(input.extraConfigRoots ?? []), ...(input.profile !== undefined ? [input.profile.preparedDir] : [])].filter(
         (root, index, all): root is string => typeof root === "string" && root.length > 0 && all.indexOf(root) === index
       );
       try {

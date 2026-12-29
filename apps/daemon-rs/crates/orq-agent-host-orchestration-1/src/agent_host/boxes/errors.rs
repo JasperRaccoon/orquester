@@ -2,6 +2,7 @@
 //!
 //! The one error a box launch fails with. Its message is what the chat shows: written for the user, naming
 //! the box step that failed and what to do. Never a token, never a secret.
+use orq_boxes_client_1::boxes::client::mux::BOX_DISCONNECTED;
 use rt::{Error, ErrorClass, str16};
 use std::borrow::Cow;
 
@@ -51,6 +52,11 @@ impl ErrorClass for BoxLaunchError {
     fn cause(&self) -> Option<Error> {
         self.cause.clone()
     }
+}
+
+/// A failure that only says the box's link went away: the daemon's (`BOX_NOT_READY`, `BOX_DISCONNECTED`) or this host's own.
+pub fn is_link_drop(error: Option<&Error>) -> bool {
+    matches!(error.and_then(Error::code), Some(BOX_DISCONNECTED | "BOX_NOT_READY"))
 }
 
 /// One line of a failure detail, for a user-facing message (no stack, bounded).

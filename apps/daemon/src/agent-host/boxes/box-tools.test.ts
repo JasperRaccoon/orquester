@@ -5,7 +5,7 @@ import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 
 import { localBoxConnection } from "../../boxes/testing.ts";
-import { ensureBoxAgentCli } from "./box-tools.ts";
+import { boxLoginPath, ensureBoxAgentCli } from "./box-tools.ts";
 import { BoxLaunchError } from "./errors.ts";
 import { createAgentHostBoxes } from "./index.ts";
 import { recordingSync, recordingTokens } from "./testing.ts";
@@ -62,8 +62,8 @@ test("a CLI that installs with npm, in a box without npm: Node.js goes in first,
   assert.ok(progress.some((line) => /Node\.js/.test(line)));
 });
 
-test("a chat's launch in a box whose system is Orquester's to change: the Node.js install gets libatomic too", async (t) => {
-  const box = await boxWithoutNpm(t);
+/** A Codex chat launched in `box`. */
+function launchCodex(box: Awaited<ReturnType<typeof boxWithoutNpm>>) {
   const boxes = createAgentHostBoxes({
     appdir: join(box.connection.sys.home, "appdir"),
     connector: () => box.connection,
@@ -71,7 +71,7 @@ test("a chat's launch in a box whose system is Orquester's to change: the Node.j
     sync: recordingSync(),
     logger: { debug: () => undefined, info: () => undefined, warn: () => undefined, error: () => undefined }
   });
-  const launch = await boxes.launch({
+  return boxes.launch({
     threadId: "t1",
     agent: "codex",
     box: {
@@ -85,8 +85,47 @@ test("a chat's launch in a box whose system is Orquester's to change: the Node.j
     home: { kind: "account", accountId: "a", path: "/accounts/codex/a/home" },
     cwd: "/w/p"
   });
+}
+
+/** The first command of `box` that has `arg` among its arguments runs `script` instead. Returns how often such a command ran. */
+function replaceFirst(box: Awaited<ReturnType<typeof boxWithoutNpm>>, arg: string, script: string): () => number {
+  const exec = box.connection.exec.bind(box.connection);
+  let runs = 0;
+  box.connection.exec = (exe) => {
+    if (exe.args?.includes(arg) !== true) return exec(exe);
+    runs += 1;
+    return exec(runs === 1 ? { ...exe, command: "/bin/sh", args: ["-c", script] } : exe);
+  };
+  return () => runs;
+}
+
+test("a chat's launch in a box whose system is Orquester's to change: the Node.js install gets libatomic too", async (t) => {
+  const box = await boxWithoutNpm(t);
+  const launch = await launchCodex(box);
   assert.equal(launch.bin, box.target);
   assert.match(await readFile(box.log, "utf8"), /^apt-get install .*libatomic1$/m);
+});
+
+test("a link that drops while the agent CLI is looked up runs the launch again: the CLI the box has is not installed over", async (t) => {
+  for (const arg of ["-lc", 'command -v "$1"']) {
+    const box = await boxWithoutNpm(t);
+    const codex = join(box.connection.sys.home, "stubs", "codex");
+    await writeFile(codex, "#!/bin/sh\n", { mode: 0o755 });
+    // A dropped link ends a command that is not detached as SIGHUP.
+    replaceFirst(box, arg, "kill -HUP $$");
+    assert.equal((await launchCodex(box)).bin, codex);
+    assert.equal(await readFile(box.log, "utf8"), "");
+  }
+});
+
+test("a login PATH probe that failed is asked again by the next chat, and one that answered is kept", async (t) => {
+  const box = await boxWithoutNpm(t);
+  const stubs = join(box.connection.sys.home, "stubs");
+  const probes = replaceFirst(box, "-lc", "exit 1");
+  assert.ok(!(await boxLoginPath(box.connection)).split(":").includes(stubs));
+  assert.ok((await boxLoginPath(box.connection)).split(":").includes(stubs));
+  await boxLoginPath(box.connection);
+  assert.equal(probes(), 2);
 });
 
 test("Node.js that cannot be installed is the chat's error, with its cause rather than npm's absence", async (t) => {

@@ -1095,7 +1095,8 @@ impl AgentHostBoxesImpl {
 
     fn resolve_cli(self: &Rc<Self>, connection: &Rc<dyn BoxConnection>, input: &BoxLaunchInput) -> Promise<Result<BoxCli>> {
         let key = format!("{}\0{}", connection.box_id(), input.agent.as_str());
-        if let Some(lookup) = self.cli_lookups.borrow().get(&key) {
+        // One that has ended waits only for its removal below.
+        if let Some(lookup) = self.cli_lookups.borrow().get(&key).filter(|lookup| !lookup.is_settled()) {
             return lookup.clone();
         }
         let adapter = adapter_of(input.agent);
@@ -1117,8 +1118,8 @@ impl AgentHostBoxesImpl {
         // in the box is noticed.
         let (this, looked_up) = (self.clone(), entry.clone());
         rt::spawn(async move {
-            let _ = looked_up.await;
-            this.cli_lookups.borrow_mut().shift_remove(&key);
+            let _ = looked_up.clone().await;
+            this.cli_lookups.borrow_mut().retain(|known, lookup| *known != key || !lookup.ptr_eq(&looked_up));
         })
         .detach();
         entry

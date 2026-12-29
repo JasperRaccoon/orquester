@@ -5,6 +5,8 @@
  * step that failed and what to do. Never a token, never a secret.
  */
 
+import { BOX_DISCONNECTED } from "../../boxes/client/mux.ts";
+
 export type BoxLaunchErrorCode =
   | "BOX_UNAVAILABLE"
   | "BOX_NOT_CONNECTED"
@@ -25,6 +27,12 @@ export class BoxLaunchError extends Error {
     this.name = "BoxLaunchError";
     this.code = code;
   }
+}
+
+/** A failure that only says the box's link went away: the daemon's (`BOX_NOT_READY`, `BOX_DISCONNECTED`) or this host's own. */
+export function isLinkDrop(error: unknown): boolean {
+  const code = (error as { code?: unknown } | null)?.code;
+  return code === BOX_DISCONNECTED || code === "BOX_NOT_READY";
 }
 
 /** One line of a failure detail, for a user-facing message (no stack, bounded). */

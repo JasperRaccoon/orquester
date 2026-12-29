@@ -1,29 +1,43 @@
 //! Port of apps/daemon/src/agent-host/boxes/box-tools.test.ts
 use super::testing::{recording_sync, recording_tokens};
 use crate::agent_host::index::testing::test_logger;
-use orq_agent_host_boxes_1::agent_host::boxes::{AgentHostBoxesOptions, BoxConnector, BoxLaunchAgent, BoxLaunchInput, create_agent_host_boxes};
-use orq_agent_host_orchestration_1::agent_host::boxes::box_tools::{EnsureBoxAgentCliInput, ensure_box_agent_cli};
+use orq_agent_host_boxes_1::agent_host::boxes::{AgentHostBoxesOptions, BoxConnector, BoxLaunch, BoxLaunchAgent, BoxLaunchInput, create_agent_host_boxes};
+use orq_agent_host_orchestration_1::agent_host::boxes::box_tools::{EnsureBoxAgentCliInput, box_login_path, ensure_box_agent_cli};
 use orq_agent_host_orchestration_1::agent_host::boxes::errors::{BoxLaunchError, BoxLaunchErrorCode};
 use orq_agent_host_support_1::agent_host::host_protocol::HostThreadBox;
 use orq_api_5::api_pkg::BoxOs;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{AccountHome, AccountHomeKind, AgentAdapterId};
 use orq_boxes_1::boxes::contracts::{AgentTokenGrant, BoxConnection, BoxExecOptions};
-use orq_boxes_client_1::boxes::testing::{BoxSysInfoOverrides, LocalBoxConnectionOptions, local_box_connection};
+use orq_boxes_client_1::boxes::testing::{BoxSysInfoOverrides, LocalBoxConnection, LocalBoxConnectionOptions, local_box_connection};
 use rt::fs::sync;
 use rt::testing::{TempDir, temp_dir};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 struct NpmlessBox {
     connection: Rc<dyn BoxConnection>,
+    local: Rc<LocalBoxConnection>,
     log: String,
     path: String,
     target: String,
-    _home: TempDir,
+    home: TempDir,
 }
 impl NpmlessBox {
     fn calls(&self) -> Vec<String> {
         sync::read_file_to_string(&self.log).unwrap().lines().map(str::to_owned).collect()
+    }
+    /// The first command that has `arg` among its arguments runs `script` instead. Returns how often such a command ran.
+    fn replace_first(&self, arg: &'static str, script: &'static str) -> Rc<Cell<usize>> {
+        let runs = Rc::new(Cell::new(0));
+        let (exec, counted) = (self.local.exec.borrow().clone(), runs.clone());
+        self.local.exec.replace(Rc::new(move |exe: BoxExecOptions| {
+            if !exe.args.iter().any(|given| given == arg) {
+                return exec(exe);
+            }
+            counted.set(counted.get() + 1);
+            exec(if counted.get() == 1 { BoxExecOptions { command: "/bin/sh".into(), args: vec!["-c".into(), script.into()], ..exe } } else { exe })
+        }));
+        runs
     }
 }
 
@@ -77,7 +91,7 @@ fn box_without_npm(mise_error: Option<&str>) -> NpmlessBox {
         }
         exec(BoxExecOptions { env: Some(env), ..exe })
     }));
-    NpmlessBox { connection, log, path: format!("{stubs}:{shims}"), target: home.join(".npm-global/bin/codex"), _home: home }
+    NpmlessBox { connection: connection.clone(), local: connection, log, path: format!("{stubs}:{shims}"), target: home.join(".npm-global/bin/codex"), home }
 }
 
 /// a CLI that installs with npm, in a box without npm: Node.js goes in first, then the CLI
@@ -100,11 +114,8 @@ async fn a_cli_that_installs_with_npm_in_a_box_without_npm_nodejs_goes_in_first_
     assert!(progress.borrow().iter().any(|line| line.contains("Node.js")));
 }
 
-/// a chat's launch in a box whose system is Orquester's to change: the Node.js install gets libatomic too
-#[rt::test]
-async fn a_chats_launch_in_a_box_whose_system_is_orquesters_to_change_gets_libatomic_too() {
-    let npmless = box_without_npm(None);
-    let connection = npmless.connection.clone();
+/// A Codex chat launched in the box.
+async fn launch_codex(connection: &Rc<dyn BoxConnection>) -> Rc<BoxLaunch> {
     let opened = connection.clone();
     let connector: BoxConnector = Rc::new(move |_, _| {
         let connection = opened.clone();
@@ -126,10 +137,44 @@ async fn a_chats_launch_in_a_box_whose_system_is_orquesters_to_change_gets_libat
         ..HostThreadBox::default()
     };
     let home = AccountHome { kind: AccountHomeKind::Account, account_id: Some("a".into()), path: "/accounts/codex/a/home".into() };
-    let launch = boxes.launch(BoxLaunchInput::new("t1", BoxLaunchAgent::Codex, box_, home, "/w/p")).await.unwrap();
+    boxes.launch(BoxLaunchInput::new("t1", BoxLaunchAgent::Codex, box_, home, "/w/p")).await.unwrap()
+}
+
+/// a chat's launch in a box whose system is Orquester's to change: the Node.js install gets libatomic too
+#[rt::test]
+async fn a_chats_launch_in_a_box_whose_system_is_orquesters_to_change_gets_libatomic_too() {
+    let npmless = box_without_npm(None);
+    let launch = launch_codex(&npmless.connection).await;
     assert_eq!(launch.bin, npmless.target);
     let calls = npmless.calls();
     assert!(calls.iter().any(|call| call.starts_with("apt-get install ") && call.ends_with("libatomic1")), "{calls:?}");
+}
+
+/// a link that drops while the agent CLI is looked up runs the launch again: the CLI the box has is not installed over
+#[rt::test]
+async fn a_link_that_drops_while_the_agent_cli_is_looked_up_runs_the_launch_again() {
+    for arg in ["-lc", "command -v \"$1\""] {
+        let npmless = box_without_npm(None);
+        let codex = npmless.home.write("stubs/codex", "#!/bin/sh\n");
+        sync::chmod(&codex, 0o755).unwrap();
+        // A dropped link ends a command that is not detached as SIGHUP.
+        npmless.replace_first(arg, "kill -HUP $$");
+        assert_eq!(launch_codex(&npmless.connection).await.bin, codex);
+        assert_eq!(npmless.calls(), Vec::<String>::new());
+    }
+}
+
+/// a login PATH probe that failed is asked again by the next chat, and one that answered is kept
+#[rt::test]
+async fn a_login_path_probe_that_failed_is_asked_again_by_the_next_chat_and_one_that_answered_is_kept() {
+    let npmless = box_without_npm(None);
+    let stubs = npmless.home.join("stubs");
+    let probes = npmless.replace_first("-lc", "exit 1");
+    let has_stubs = async || box_login_path(&npmless.connection, false).await.unwrap().split(':').any(|dir| dir == stubs);
+    assert!(!has_stubs().await);
+    assert!(has_stubs().await);
+    assert!(has_stubs().await);
+    assert_eq!(probes.get(), 2);
 }
 
 /// Node.js that cannot be installed is the chat's error, with its cause rather than npm's absence
