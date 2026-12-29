@@ -43,7 +43,7 @@ import type { McpServerDraft } from "@orquester/api";
 import { daemonConfigDir } from "@orquester/config";
 import { eventSnake, codexHookHash, stateKey, type CodexHookHandler } from "../../agent-profile/adapters/codex/hooks.ts";
 import { mcpEntryFromDraft } from "../../agent-profile/adapters/codex/mcp.ts";
-import { parseToml } from "../../agent-profile/adapters/grok/toml-patch.ts";
+import { isTable, parseToml } from "../../agent-profile/adapters/grok/toml-patch.ts";
 import { commandToSkillDocument } from "../../agent-profile/convert.ts";
 import { copyTree, isValidSkillName, parseMarkdownDocument, serializeMarkdownDocument } from "../../agent-profile/infra/index.ts";
 import { CODEX_MANAGED_HOOK_EVENTS, agentHookScriptPath, codexManagedHookGroup, ensureAgentHookScript } from "../../agent-hooks.ts";
@@ -162,10 +162,6 @@ async function readGlobalConfig(ctx: CodexPrepareContext): Promise<Doc> {
   } catch (error) {
     throw new Error(`The Global Codex config.toml does not parse: ${error instanceof Error ? error.message : String(error)}`);
   }
-}
-
-function isTable(value: unknown): value is Doc {
-  return typeof value === "object" && value !== null && !Array.isArray(value) && !(value instanceof Date);
 }
 
 /** The runtime settings of Global with the recipe's keys over them — the recipe wins. */

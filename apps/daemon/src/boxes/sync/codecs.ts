@@ -29,7 +29,7 @@ import { applyEdits, modify, parse as parseJsonc, visit, type ParseError } from 
 
 import { boxToHostPath, hostToBoxPath, type BoxPathMap } from "@orquester/api";
 
-import { editToml, parseToml, type TomlEdit } from "../../agent-profile/adapters/grok/toml-patch.ts";
+import { editToml, isTable, parseToml, type TomlEdit } from "../../agent-profile/adapters/grok/toml-patch.ts";
 import type { ConfigKeyPattern, SyncCodecId } from "./rules.ts";
 
 export interface CodecContext {
@@ -57,9 +57,6 @@ export interface SyncCodec {
 type Doc = Record<string, unknown>;
 type KeyPath = string[];
 
-const isPlainObject = (value: unknown): value is Doc =>
-  typeof value === "object" && value !== null && !Array.isArray(value) && !(value instanceof Date);
-
 // ---------------------------------------------------------------------------
 // Secret detection
 // ---------------------------------------------------------------------------
@@ -82,12 +79,12 @@ function inMcpSecretTable(path: readonly string[]): boolean {
 /** Paths of every string value at a secret's place, non-empty ones or (`blank`) empty ones; arrays are not entered. */
 function secretLeafPaths(doc: unknown, blank: boolean, prefix: KeyPath = []): KeyPath[] {
   const out: KeyPath[] = [];
-  if (!isPlainObject(doc)) return out;
+  if (!isTable(doc)) return out;
   for (const [key, value] of Object.entries(doc)) {
     const path = [...prefix, key];
     if (typeof value === "string") {
       if ((value.length === 0) === blank &&(inMcpSecretTable(path) || isSecretKey(key))) out.push(path);
-    } else if (isPlainObject(value)) {
+    } else if (isTable(value)) {
       out.push(...secretLeafPaths(value, blank, path));
     }
   }
@@ -102,7 +99,7 @@ function secretPaths(doc: unknown, prefix: KeyPath = []): KeyPath[] {
 function getPath(doc: unknown, path: readonly string[]): unknown {
   let node = doc;
   for (const segment of path) {
-    if (!isPlainObject(node) || !Object.hasOwn(node, segment)) return undefined;
+    if (!isTable(node) || !Object.hasOwn(node, segment)) return undefined;
     node = node[segment];
   }
   return node;
@@ -129,8 +126,8 @@ function secretTargetChanged(host: Doc, box: Doc, path: KeyPath, hostSecrets: Re
   for (const owner of secretOwners(path)) {
     const hostNode = owner.length === 0 ? host : getPath(host, owner);
     const boxNode = owner.length === 0 ? box : getPath(box, owner);
-    const hostObject = isPlainObject(hostNode) ? hostNode : {};
-    const boxObject = isPlainObject(boxNode) ? boxNode : {};
+    const hostObject = isTable(hostNode) ? hostNode : {};
+    const boxObject = isTable(boxNode) ? boxNode : {};
     for (const key of new Set([...Object.keys(hostObject), ...Object.keys(boxObject)])) {
       if (!SECRET_TARGET_KEY.test(key)) continue;
       if (boxObject[key] === "" && hostSecrets.has(JSON.stringify([...owner, key]))) continue;
@@ -154,7 +151,7 @@ function valuesAt(doc: unknown, pattern: ConfigKeyPattern): Record<string, unkno
       out[JSON.stringify(path)] = node;
       return;
     }
-    if (!isPlainObject(node)) return;
+    if (!isTable(node)) return;
     const segment = pattern[index]!;
     for (const key of Object.keys(node)) {
       if (segment === "*" || (typeof segment === "string" ? key === segment : segment.test(key))) visit(node[key], index + 1, [...path, key]);
@@ -177,7 +174,7 @@ const JSON_FORMAT = { formattingOptions: { insertSpaces: true, tabSize: 2, eol: 
 function parseJsonDoc(text: string): Doc | null {
   const errors: ParseError[] = [];
   const value: unknown = parseJsonc(text, errors, { allowTrailingComma: true, disallowComments: false });
-  if (errors.length > 0 || !isPlainObject(value)) return null;
+  if (errors.length > 0 || !isTable(value)) return null;
   return value;
 }
 
@@ -225,7 +222,7 @@ function parseTomlDoc(text: string): Doc | null {
 export function canonicalJson(value: unknown): string {
   const sort = (node: unknown): unknown => {
     if (Array.isArray(node)) return node.map(sort);
-    if (isPlainObject(node)) {
+    if (isTable(node)) {
       return Object.fromEntries(Object.keys(node).sort().map((key) => [key, sort(node[key])]));
     }
     return node;
@@ -317,9 +314,9 @@ function claudeSubset(doc: Doc | null, mapKey: (key: string) => string | null): 
   if (doc === null) return subset;
   if (Object.hasOwn(doc, "mcpServers")) subset.mcpServers = doc.mcpServers;
   const projects = doc.projects;
-  if (isPlainObject(projects)) {
+  if (isTable(projects)) {
     for (const [key, project] of Object.entries(projects)) {
-      if (!isPlainObject(project)) continue;
+      if (!isTable(project)) continue;
       const mapped = mapKey(key);
       if (mapped === null) continue;
       const kept: Doc = {};
@@ -411,9 +408,9 @@ const TRUST_LEVEL = "trust_level";
 function trustLevels(doc: Doc | null): Map<string, unknown> {
   const out = new Map<string, unknown>();
   const projects = doc?.[PROJECTS];
-  if (!isPlainObject(projects)) return out;
+  if (!isTable(projects)) return out;
   for (const [dir, project] of Object.entries(projects)) {
-    if (isPlainObject(project) && Object.hasOwn(project, TRUST_LEVEL)) out.set(dir, project[TRUST_LEVEL]);
+    if (isTable(project) && Object.hasOwn(project, TRUST_LEVEL)) out.set(dir, project[TRUST_LEVEL]);
   }
   return out;
 }
@@ -425,7 +422,7 @@ function trustLevels(doc: Doc | null): Map<string, unknown> {
 function withTrust(text: string, trust: ReadonlyMap<string, unknown>): string | null {
   const doc = parseTomlDoc(text);
   if (doc === null) return null;
-  const projects = isPlainObject(doc[PROJECTS]) ? doc[PROJECTS] : {};
+  const projects = isTable(doc[PROJECTS]) ? doc[PROJECTS] : {};
   const edits: TomlEdit[] = [];
   let tablesLeft = Object.keys(projects).length;
   for (const dir of trustLevels(doc).keys()) {
