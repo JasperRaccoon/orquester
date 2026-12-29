@@ -8,6 +8,7 @@
 
 import { join } from "node:path";
 
+import { shellWord } from "../../shell-quote.ts";
 import type { ExecFn } from "./exec.ts";
 import { type DeviceExecutor, isLocalPortFree, LOCAL_EXECUTOR } from "./executor.ts";
 import { delay, descendantsOf, type ProcStat } from "./procs.ts";
@@ -100,14 +101,9 @@ export async function allocateEmulatorPorts(taken: ReadonlySet<number>, isFree: 
 /** How the emulator reaches /dev/kvm: directly, or through `sg kvm` (the daemon lacks the group but /etc/group lists its user). */
 export type KvmMode = "direct" | "sg";
 
-/** POSIX shell quoting for `sg kvm -c` (its only form; the arguments carry no secrets). */
-export function shellQuote(args: readonly string[]): string {
-  return args.map((arg) => (/^[A-Za-z0-9_./:=@%+-]+$/.test(arg) ? arg : `'${arg.replace(/'/g, `'\\''`)}'`)).join(" ");
-}
-
 /** The program and arguments that start `binary args…` with KVM access. */
 export function kvmCommand(mode: KvmMode, binary: string, args: readonly string[]): { command: string; args: string[] } {
-  return mode === "sg" ? { command: "sg", args: ["kvm", "-c", `exec ${shellQuote([binary, ...args])}`] } : { command: binary, args: [...args] };
+  return mode === "sg" ? { command: "sg", args: ["kvm", "-c", `exec ${[binary, ...args].map(shellWord).join(" ")}`] } : { command: binary, args: [...args] };
 }
 
 export interface SpawnedEmulator {

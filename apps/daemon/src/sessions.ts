@@ -18,6 +18,7 @@ import {
   tmuxAvailable,
   tmuxVersionOk
 } from "./tmux";
+import { shellWord } from "./shell-quote.ts";
 import { sessionNodeOptions, sessionNodePreload } from "./plugins/session-env.ts";
 import { ActivityTracker } from "./ansi-activity.ts";
 import { TerminalOutputRing } from "./terminal-history.ts";
@@ -281,11 +282,6 @@ export function resumeLaunchArgs(entry: RegistryEntry, conversationId: unknown):
   return resumeArgsFor(entry.id, id);
 }
 
-function shellQuote(s: string): string {
-  if (/^[a-zA-Z0-9_./:@%+=-]+$/.test(s)) return s;
-  return `'${s.replace(/'/g, `'\\''`)}'`;
-}
-
 export async function writeAddonEnvLaunchScript(
   launch: { bin: string; args: string[] },
   env: Record<string, string>,
@@ -306,9 +302,9 @@ export async function writeAddonEnvLaunchScript(
 
   const dir = await mkdtemp(join(tmpdir(), "orquester-launch-"));
   const script = join(dir, "launch.sh");
-  const exports = entries.map(([key, value]) => `export ${key}=${shellQuote(value)}`);
+  const exports = entries.map(([key, value]) => `export ${key}=${shellWord(value)}`);
   const unsetLines = unsets.map((key) => `unset ${key}`);
-  const command = [shellQuote(launch.bin), ...launch.args.map(shellQuote)].join(" ");
+  const command = [shellWord(launch.bin), ...launch.args.map(shellWord)].join(" ");
   const cleanup = () => rm(dir, { recursive: true, force: true });
   await writeFile(
     script,

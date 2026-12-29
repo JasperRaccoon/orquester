@@ -70,6 +70,7 @@ import {
 
 import { errorText } from "../../error-text.ts";
 import type { MachineSshAccessEntry, MachineSshAccessPort } from "../../machines/ports.ts";
+import { shellWord } from "../../shell-quote.ts";
 import type { BoxConnection, BoxHub, BoxRegistry } from "../contracts.ts";
 import type { ProjectBoxForward, ProjectBoxForwards } from "../temporary/project-forwards.ts";
 import { readBoxText } from "../tooling/install.ts";
@@ -170,11 +171,6 @@ interface Placement {
 }
 
 const keyOf = (boxId: string, threadId: string | null) => `${boxId}/${threadId ?? "*"}`;
-
-/** One POSIX shell word, for the commands shown to agents. */
-function shellWord(value: string): string {
-  return /^[A-Za-z0-9_./:@%+=-]+$/.test(value) ? value : `'${value.replace(/'/g, `'\\''`)}'`;
-}
 
 async function ensureBoxDir(connection: BoxConnection, path: string): Promise<void> {
   const info = await connection.request("fs.stat", { path }, { timeoutMs: BOX_REQUEST_TIMEOUT_MS });
