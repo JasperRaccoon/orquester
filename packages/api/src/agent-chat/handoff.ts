@@ -532,7 +532,11 @@ export function lostTurnsText(count: number): string {
  */
 export function describeHandoffSummary(summary: ForkHandoffSummary, options: { moreOlder?: boolean } = {}): string {
   const total = `${summary.total}${options.moreOlder ? "+" : ""}`;
-  if (summary.total === 0) return "Nothing to carry over yet: the new chat starts fresh.";
+  if (summary.total === 0) {
+    return options.moreOlder
+      ? "Carries the older messages that fit (not loaded here, so not counted); the rest stays readable."
+      : "Nothing to carry over yet: the new chat starts fresh.";
+  }
   if (summary.carried === 0) {
     return `None of the ${total} messages fits this model's context window, so nothing is carried; the history stays readable.`;
   }

@@ -541,7 +541,12 @@ pub fn describe_handoff_summary(summary: &ForkHandoffSummary, more_older: bool) 
     let ForkHandoffSummary { carried, total: held, bytes, clipped, first_request, .. } = *summary;
     let total = format!("{held}{}", if more_older { "+" } else { "" });
     if held == 0 {
-        return "Nothing to carry over yet: the new chat starts fresh.".to_owned();
+        return if more_older {
+            "Carries the older messages that fit (not loaded here, so not counted); the rest stays readable."
+        } else {
+            "Nothing to carry over yet: the new chat starts fresh."
+        }
+        .to_owned();
     }
     if carried == 0 {
         return format!("None of the {total} messages fits this model's context window, so nothing is carried; the history stays readable.");

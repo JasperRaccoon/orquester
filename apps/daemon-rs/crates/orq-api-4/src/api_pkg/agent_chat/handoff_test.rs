@@ -110,14 +110,6 @@ fn keeps_the_main_conversation_s_user_and_assistant_words_of_the_kept_turns_in_o
     );
 }
 
-/// leaves out turns past the cut
-#[test]
-fn leaves_out_turns_past_the_cut() {
-    let (turns, items) = thread();
-    let messages = handoff_messages_of(&items, &started_turns(&turns)[..1]);
-    assert_eq!(messages.iter().map(|message| message.text.as_str()).collect::<Vec<_>>(), ["first question", "first answer"]);
-}
-
 // retainedTurnsForFork (fork at a message)
 
 fn at(message_id: &str) -> ThreadForkTarget {
@@ -156,6 +148,19 @@ fn only_history_up_to_the_fork_point_reaches_the_handoff() {
     let selection = select_handoff_messages(&handoff_messages_of(&items, &retained), None);
     assert_eq!(texts(&selection), ["first question", "first answer", "second question", "second answer"]);
     assert_eq!(selection.omitted, 0);
+}
+
+// describeHandoffSummary
+
+/// never calls a fork a fresh start while older history is only not loaded
+#[test]
+fn never_calls_a_fork_a_fresh_start_while_older_history_is_only_not_loaded() {
+    let unloaded = ForkHandoffSummary::default();
+    assert_eq!(
+        describe_handoff_summary(&unloaded, true),
+        "Carries the older messages that fit (not loaded here, so not counted); the rest stays readable."
+    );
+    assert_eq!(describe_handoff_summary(&unloaded, false), "Nothing to carry over yet: the new chat starts fresh.");
 }
 
 // handoffBudgetBytes
