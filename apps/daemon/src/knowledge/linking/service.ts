@@ -382,6 +382,7 @@ export class KnowledgeLinkingService implements KnowledgeLinkingPort {
         }
       : null;
     for (const change of this.early.splice(0)) this.entriesChanged(change);
+    if (!this.newerNotice) this.queueUnrecorded();
     // A pair-check round is never resumed: chats a crashed daemon left are closed, their tokens counted.
     if (!this.newerNotice) {
       this.orphansClosing = this.closeOrphanPairWorkers().catch((error: unknown) =>
@@ -421,13 +422,24 @@ export class KnowledgeLinkingService implements KnowledgeLinkingPort {
       // A newer build's run is not this build's to resume or stop.
     } else if (current) {
       // A resumed run stops the previous daemon's child itself (`launchNow`); else it is stopped here.
-      if (this.canRun()) await this.launch(current, { resume: true });
+      if (this.canRun() && this.runsHeld === 0) await this.launch(current, { resume: true });
       else await this.stopStale(current);
     } else {
       this.schedule();
     }
     if (!this.newerNotice) this.lookAgainOnceVectorsSettle();
     this.emitStatus();
+  }
+
+  /** Entries that wait for linking but are in no record of it (saved while linking could not start) are queued. */
+  private queueUnrecorded(): void {
+    const state = this.requireState();
+    const recorded = new Set([...state.pendingEntryIds, ...(state.currentRun?.entryIds ?? [])]);
+    const missed = this.opts.store.listMeta().filter((meta) => meta.linkState === "pending" && !recorded.has(meta.id));
+    if (missed.length === 0) return;
+    state.pendingEntryIds = [...state.pendingEntryIds, ...missed.map((meta) => meta.id)];
+    state.pendingSince ??= this.opts.clock.now().toISOString();
+    this.persist();
   }
 
   /**
@@ -730,8 +742,8 @@ export class KnowledgeLinkingService implements KnowledgeLinkingPort {
       return await task();
     } finally {
       this.runsHeld -= 1;
-      // A run that came due meanwhile starts now.
-      if (this.runsHeld === 0 && !this.stopped && !this.active) this.schedule();
+      // A run that came due meanwhile starts now, a recorded one (loaded by `start` meanwhile) first.
+      if (this.runsHeld === 0 && !this.stopped && !this.active && !this.resumeRecorded()) this.schedule();
     }
   }
 
@@ -771,15 +783,19 @@ export class KnowledgeLinkingService implements KnowledgeLinkingPort {
       }
       return;
     }
-    const current = this.state?.currentRun;
-    if (current && this.canRun()) {
-      void this.launch(current, { resume: true }).catch((error: unknown) => this.opts.logger?.warn("knowledge linking: resume failed", { error: String(error) }));
-      return;
-    }
+    if (this.resumeRecorded()) return;
     this.schedule();
     // A new embedder backfills its vectors in the background: look again once they are in.
     this.lookAgainOnceVectorsSettle();
     this.emitStatus();
+  }
+
+  /** Resumes the recorded run in the background; false when there is none, or it cannot run. */
+  private resumeRecorded(): boolean {
+    const current = this.state?.currentRun;
+    if (!current || !this.canRun()) return false;
+    void this.launch(current, { resume: true }).catch((error: unknown) => this.opts.logger?.warn("knowledge linking: resume failed", { error: String(error) }));
+    return true;
   }
 
   private schedule(): void {
@@ -921,6 +937,11 @@ export class KnowledgeLinkingService implements KnowledgeLinkingPort {
 
   private async launch(record: KnowledgeCurrentRunRecord, options: { resume: boolean }): Promise<void> {
     if (this.launching) return;
+    // The graph's files are being copied: the recorded run starts when the copy lets go (`withoutRuns`).
+    if (this.runsHeld > 0) {
+      this.emitStatus();
+      return;
+    }
     const state = this.requireState();
     // Tried again now, whoever asked for it: the wait for the error retry is over.
     if (state.pause?.reason === "error") state.pause = null;

@@ -437,6 +437,9 @@ impl KnowledgeLinkingService {
         for change in self.early.take() {
             self.changed(&change);
         }
+        if !self.is_newer() {
+            self.queue_unrecorded();
+        }
         // A pair-check round is never resumed: chats a crashed daemon left are closed, their tokens counted.
         if !self.is_newer() {
             let this = self.clone();
@@ -493,7 +496,7 @@ impl KnowledgeLinkingService {
             // A newer build's run is not this build's to resume or stop.
         } else if let Some(current) = current {
             // A resumed run stops the previous daemon's child itself (`launch_now`); else it is stopped here.
-            if self.can_run() {
+            if self.can_run() && self.runs_held.get() == 0 {
                 self.launch(true).await?;
             } else {
                 self.stop_stale(&current).await;
@@ -506,6 +509,25 @@ impl KnowledgeLinkingService {
         }
         self.emit_status();
         Ok(())
+    }
+    /// Entries that wait for linking but are in no record of it (saved while linking could not start) are queued.
+    fn queue_unrecorded(&self) {
+        let metas = self.opts.store.list_meta();
+        let now = self.now_iso();
+        let queued = self.with_state(|state| {
+            let recorded: IndexSet<&String> = state.pending_entry_ids.iter().chain(state.current_run.iter().flat_map(|run| &run.entry_ids)).collect();
+            let missed: Vec<String> =
+                metas.iter().filter(|meta| meta.link_state == KnowledgeLinkState::Pending && !recorded.contains(&meta.id)).map(|meta| meta.id.clone()).collect();
+            if missed.is_empty() {
+                return false;
+            }
+            state.pending_entry_ids.extend(missed);
+            state.pending_since.get_or_insert(now);
+            true
+        });
+        if queued == Some(true) {
+            self.persist();
+        }
     }
     /// At a start (and after an embedder change) entry vectors are still loading: re-linking and pair checks see none and would wait for the next entry change. Look
     /// again once they have settled.
@@ -824,8 +846,8 @@ impl KnowledgeLinkingService {
             this.state_file.flush().await;
             let done = task().await;
             this.runs_held.set(this.runs_held.get() - 1);
-            // A run that came due meanwhile starts now.
-            if this.runs_held.get() == 0 && !this.stopped.get() && this.active.borrow().is_none() {
+            // A run that came due meanwhile starts now, a recorded one (loaded by `start` meanwhile) first.
+            if this.runs_held.get() == 0 && !this.stopped.get() && this.active.borrow().is_none() && !this.resume_recorded() {
                 this.schedule();
             }
             done
@@ -873,14 +895,21 @@ impl KnowledgeLinkingService {
             }
             return;
         }
-        if self.current_run().is_some() && self.can_run() {
-            self.launch_in_background("knowledge linking: resume failed");
+        if self.resume_recorded() {
             return;
         }
         self.schedule();
         // A new embedder backfills its vectors in the background: look again once they are in.
         self.look_again_once_vectors_settle();
         self.emit_status();
+    }
+    /// Resumes the recorded run in the background; false when there is none, or it cannot run.
+    fn resume_recorded(self: &Rc<Self>) -> bool {
+        let resumes = self.current_run().is_some() && self.can_run();
+        if resumes {
+            self.launch_in_background("knowledge linking: resume failed");
+        }
+        resumes
     }
     fn schedule(self: &Rc<Self>) {
         self.clear_timer();
@@ -1074,6 +1103,11 @@ impl KnowledgeLinkingService {
     /// Starts the recorded run (`current_run`): the first time, or again (`resume`).
     async fn launch(self: &Rc<Self>, resume: bool) -> Result<()> {
         if self.launching.get() {
+            return Ok(());
+        }
+        // The graph's files are being copied: the recorded run starts when the copy lets go (`without_runs`).
+        if self.runs_held.get() > 0 {
+            self.emit_status();
             return Ok(());
         }
         // Tried again now, whoever asked for it: the wait for the error retry is over.

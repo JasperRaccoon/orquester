@@ -338,6 +338,18 @@ describe("KnowledgeLinkingService — the coalesced queue", () => {
     assert.deepEqual((await readState(h)).currentRun?.entryIds, [ID(1)], "the run links it");
   });
 
+  it("entries saved while linking could not start are queued by the next start, those already linked are not", async () => {
+    const { children, spawn } = fakeChildren();
+    const h = await harness({ spawn });
+    for (const n of [1, 2]) await h.store.put(ID(n), String(n));
+    await h.store.setLinkState([ID(1)], "linked");
+    await h.service.start();
+    assert.deepEqual(h.service.status(), { state: "queued", pendingEntries: 1, startsAt: "2026-10-23T10:00:20.000Z" });
+    assert.deepEqual((await readState(h)).pendingEntryIds, [ID(2)]);
+    await h.clock.advance(20_000);
+    await h.until(() => children.length === 1);
+  });
+
   it("starts 20 s after the last change, never later than 2 min after the first; relabels never queue", async () => {
     const { children, spawn } = fakeChildren();
     const h = await harness({ spawn });
@@ -1129,6 +1141,28 @@ describe("KnowledgeLinkingService — runs held off while the graph's files are 
     await h.clock.advance(1);
     await h.until(ranOk(h, 1));
     assert.equal(h.store.linkStates.get(ID(1)), "linked");
+  });
+
+  it("a recorded run loaded while a copy holds runs off is resumed once it lets go, not by a start or a settings change", async () => {
+    const { children, spawn } = fakeChildren();
+    const first = await harness({ spawn, workerMode: "manual" });
+    await first.service.start();
+    first.service.entriesChanged(await first.store.put(ID(1), "one"));
+    await first.clock.advance(20_000);
+    await first.until(() => children.length === 1);
+    await first.service.stop();
+
+    const h = await harness({ appdir: first.appdir, store: first.store, spawn, workerMode: "manual" });
+    let letGo!: () => void;
+    const copy = h.service.withoutRuns(() => new Promise<void>((resolve) => (letGo = resolve)));
+    await h.service.start();
+    h.settings.set(true);
+    await flush(20);
+    assert.equal(children.length, 1, "the files are still being copied");
+    letGo();
+    await copy;
+    await h.until(() => h.service.status().state === "running");
+    assert.equal(children.length, 2);
   });
 
   it("a copy is refused while a run is recorded, running or waiting to resume", async () => {
