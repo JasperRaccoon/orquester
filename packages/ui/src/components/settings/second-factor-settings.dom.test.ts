@@ -11,7 +11,7 @@ import { afterEach, before, beforeEach, describe, it, mock } from "node:test";
 import { createElement, type FC } from "react";
 import type { Root } from "react-dom/client";
 import { authRoutes, type AuthSecondFactorProof, type AuthSecondFactorStatusResponse } from "@orquester/api";
-import { installDom } from "../../testing/dom";
+import { buttonNamed, click, installDom, type } from "../../testing/dom";
 
 // Loaded once the DOM globals exist: React DOM reads them when it loads.
 let act: typeof import("react-dom/test-utils").act;
@@ -80,24 +80,9 @@ describe("two-step sign-in settings", () => {
 
   const doc = () => dom.window.document;
   const text = () => doc().body.textContent ?? "";
-  const button = (label: string) =>
-    [...doc().querySelectorAll("button")].find((b) => b.textContent?.trim() === label) as HTMLButtonElement | undefined;
   const field = (label: string) => {
     const element = [...doc().querySelectorAll("label")].find((l) => l.textContent?.trim() === label);
     return element ? (doc().getElementById(element.htmlFor) as HTMLInputElement | null) : null;
-  };
-  const click = async (element: Element | undefined) => {
-    assert.ok(element, "the control is shown");
-    await act(async () => {
-      element.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
-    });
-  };
-  const type = async (input: HTMLInputElement | null, value: string) => {
-    assert.ok(input, "the field is shown");
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")!.set!.call(input, value);
-      input.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
-    });
   };
   const invalidProof = (field: "password" | "code") =>
     new ApiError(403, "POST", authRoutes.tokens, undefined, { code: "INVALID_PROOF", field, message: "wrong" });
@@ -117,9 +102,9 @@ describe("two-step sign-in settings", () => {
       }
     });
 
-    await click(button("Set up"));
+    await click(buttonNamed("Set up"));
     await type(field("Password"), "hunter22");
-    await click(button("Continue"));
+    await click(buttonNamed("Continue"));
     assert.match(text(), new RegExp(SETUP.secret), "the key is offered for manual entry");
     // No `navigator.clipboard` here, as on a server reached over plain http.
     let copied: string | undefined;
@@ -132,7 +117,7 @@ describe("two-step sign-in settings", () => {
     await click(doc().querySelector('[aria-label="Copy key"]') ?? undefined);
     assert.equal(copied, SETUP.secret);
     await type(field("Authentication code"), "123456");
-    await click(button("Turn on"));
+    await click(buttonNamed("Turn on"));
 
     assert.deepEqual(calls, [
       ["setup", "hunter22"],
@@ -140,16 +125,16 @@ describe("two-step sign-in settings", () => {
     ]);
     const shown = [...doc().querySelectorAll('[aria-label="Recovery codes"] li')].map((li) => li.textContent);
     assert.deepEqual(shown, CODES);
-    await click(button("Copy all"));
+    await click(buttonNamed("Copy all"));
     assert.equal(copied, CODES.join("\n"));
-    assert.ok(button("Copied"));
+    assert.ok(buttonNamed("Copied"));
     await act(async () => {
       doc().dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     });
     assert.ok(doc().querySelector('[aria-label="Recovery codes"]'), "Escape does not throw away codes shown once");
-    await click(button("I've saved these"));
+    await click(buttonNamed("I've saved these"));
     assert.equal(doc().querySelector('[role="dialog"]'), null);
-    assert.ok(button("New recovery codes"), "the section now offers the enabled actions");
+    assert.ok(buttonNamed("New recovery codes"), "the section now offers the enabled actions");
   });
 
   it("starts over at the password when the pending setup expired", async () => {
@@ -165,16 +150,16 @@ describe("two-step sign-in settings", () => {
       }
     });
 
-    await click(button("Set up"));
+    await click(buttonNamed("Set up"));
     await type(field("Password"), "hunter22");
-    await click(button("Continue"));
+    await click(buttonNamed("Continue"));
     await type(field("Authentication code"), "123456");
-    await click(button("Turn on"));
+    await click(buttonNamed("Turn on"));
 
     assert.ok(field("Password"), "back at the password step");
     assert.equal(field("Authentication code"), null);
     await type(field("Password"), "hunter22");
-    await click(button("Continue"));
+    await click(buttonNamed("Continue"));
     assert.deepEqual(calls, [
       ["setup", "hunter22"],
       ["enable", "123456"],
@@ -198,16 +183,16 @@ describe("two-step sign-in settings", () => {
       }
     });
 
-    await click(button("API token"));
+    await click(buttonNamed("API token"));
     await type(doc().querySelector<HTMLInputElement>('input[aria-label="API token name"]'), "laptop");
     await type(field("Password"), "hunter22");
     await type(field("Authentication code"), "000000");
-    await click(button("Create"));
+    await click(buttonNamed("Create"));
 
     assert.equal(field("Authentication code")?.getAttribute("aria-invalid"), "true");
     assert.equal(doc().querySelector('[data-testid="issued-token"]'), null);
     await type(field("Authentication code"), "123456");
-    await click(button("Create"));
+    await click(buttonNamed("Create"));
 
     assert.deepEqual(calls, [
       ["token", { label: "laptop", password: "hunter22", code: "000000" }],
@@ -239,18 +224,18 @@ describe("two-step sign-in settings", () => {
       }
     });
 
-    await click(button("API token"));
+    await click(buttonNamed("API token"));
     await type(doc().querySelector<HTMLInputElement>('input[aria-label="API token name"]'), "laptop");
     await type(field("Password"), "hunter22");
-    await click(button("Create"));
+    await click(buttonNamed("Create"));
     assert.equal(doc().querySelector('[data-testid="issued-token"]')?.textContent, "orq_secret_token");
 
     const listedBefore = listed;
-    await click(button("Set up"));
+    await click(buttonNamed("Set up"));
     await type(field("Password"), "hunter22");
-    await click(button("Continue"));
+    await click(buttonNamed("Continue"));
     await type(field("Authentication code"), "123456");
-    await click(button("Turn on"));
+    await click(buttonNamed("Turn on"));
 
     assert.ok(listed > listedBefore, "the device list reloaded after the other devices were signed out");
     assert.equal(doc().querySelector('[data-testid="issued-token"]')?.textContent, "orq_secret_token");
@@ -267,7 +252,7 @@ describe("two-step sign-in settings", () => {
         throw new ApiError(502, "DELETE", authRoutes.sessions, undefined, undefined);
       }
     });
-    await click(button("Revoke"));
+    await click(buttonNamed("Revoke"));
     assert.equal(listed, 2, "the list reloaded");
     assert.match(text(), /Could not revoke it\./);
   });

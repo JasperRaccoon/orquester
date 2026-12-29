@@ -7,7 +7,7 @@ import type { Root } from "react-dom/client";
 
 import { OrquesterProvider } from "../../context/orquester-context";
 import { ApiError, type ApiClient } from "../../lib/api-client";
-import { installDom } from "../../testing/dom";
+import { installDom, type } from "../../testing/dom";
 
 // Loaded once the DOM globals exist: react-dom decides at load time which DOM events it can use.
 let act: typeof import("react-dom/test-utils").act;
@@ -15,7 +15,7 @@ let createRoot: typeof import("react-dom/client").createRoot;
 let WorkspaceList: typeof import("./WorkspaceList").WorkspaceList;
 let useAppStore: typeof import("../../store/app").useAppStore;
 
-const dom = installDom();
+installDom();
 
 before(async () => {
   ({ act } = await import("react-dom/test-utils"));
@@ -87,14 +87,6 @@ describe("the workspace tree", () => {
   const menu = async (row: string, item: string) => {
     await click(document.querySelector<HTMLElement>(`button[aria-label="Actions for ${row}"]`), row);
     await click([...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) => el.textContent?.trim() === item), item);
-  };
-  const type = async (input: HTMLInputElement | null, value: string) => {
-    assert.ok(input);
-    const setter = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")!.set!;
-    await act(async () => {
-      setter.call(input, value);
-      input.dispatchEvent(new Event("input", { bubbles: true }));
-    });
   };
   const confirmDelete = () =>
     click([...document.querySelectorAll<HTMLElement>('[role="dialog"] button, [role="alertdialog"] button')].find((b) => b.textContent?.trim() === "Delete"), "the dialog's Delete");

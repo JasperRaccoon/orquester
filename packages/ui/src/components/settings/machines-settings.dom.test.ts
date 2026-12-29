@@ -11,7 +11,7 @@ import { afterEach, before, beforeEach, describe, it } from "node:test";
 import { createElement } from "react";
 import type { Root } from "react-dom/client";
 import { EPHEMERAL_VMS_PLUGIN_ID, type MachineSummary, type PairMachineOverSshResponse, type PluginInfo, type WakeMachineResponse } from "@orquester/api";
-import { installDom } from "../../testing/dom";
+import { buttonNamed, click, installDom, type } from "../../testing/dom";
 
 let act: typeof import("react-dom/test-utils").act;
 let createRoot: typeof import("react-dom/client").createRoot;
@@ -100,18 +100,6 @@ describe("MachinesSettings", () => {
 
   const doc = () => dom.window.document;
   const byLabel = (label: string) => doc().querySelector(`[aria-label="${label}"]`) as HTMLElement | null;
-  const button = (text: string) => [...doc().querySelectorAll("button")].find((b) => b.textContent?.trim() === text) as HTMLButtonElement | undefined;
-  const click = async (element: Element) => {
-    await act(async () => {
-      element.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
-    });
-  };
-  const type = async (input: HTMLInputElement, value: string) => {
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")!.set!.call(input, value);
-      input.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
-    });
-  };
 
   it("Pair over SSH: overrides go with the request, an unknown host key is confirmed by its fingerprint, a refusal shows its fix", async () => {
     await show();
@@ -121,13 +109,13 @@ describe("MachinesSettings", () => {
     );
     await click(byLabel(`Pair ${mac.name} over SSH`)!);
     await type(doc().querySelector<HTMLInputElement>("#pair-port")!, "70000");
-    await click(button("Connect")!);
+    await click(buttonNamed("Connect"));
     assert.deepEqual(calls, [], "a bad port is caught before anything is sent");
     await type(doc().querySelector<HTMLInputElement>("#pair-port")!, "2222");
     await type(doc().querySelector<HTMLInputElement>("#pair-user")!, "mapacho");
-    await click(button("Connect")!);
+    await click(buttonNamed("Connect"));
     assert.ok(doc().body.textContent?.includes("SHA256:abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG"));
-    await click(button("Trust this key and pair")!);
+    await click(buttonNamed("Trust this key and pair"));
     assert.deepEqual(calls, [
       ["pair", mac.id, { user: "mapacho", port: 2222 }],
       ["pair", mac.id, { user: "mapacho", port: 2222, acceptHostKeyFingerprint: "SHA256:abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG" }]

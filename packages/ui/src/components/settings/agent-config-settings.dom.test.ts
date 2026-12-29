@@ -14,7 +14,7 @@ import { OrquesterProvider } from "../../context/orquester-context";
 import type { ApiClient } from "../../lib/api-client";
 import { useAppStore } from "../../store/app";
 import { openAgentProfileEditor } from "../right-rail/agent-profile/editor-bridge";
-import { installDom, matchMediaStub } from "../../testing/dom";
+import { buttonNamed, installDom, matchMediaStub, type } from "../../testing/dom";
 
 // Loaded once the DOM globals exist: react-dom decides at load time which DOM events it can use
 // (the editor's text fields need the `input` event).
@@ -133,12 +133,8 @@ describe("Settings → Agent config", () => {
     await open("general");
     assert.ok(navButton("Agent config"), "in the nav");
     const search = document.querySelector<HTMLInputElement>('input[aria-label="Search settings"]')!;
-    const setter = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")!.set!;
     for (const query of ["skills", "mcp", "CLAUDE.md"]) {
-      await act(async () => {
-        setter.call(search, query);
-        search.dispatchEvent(new Event("input", { bubbles: true }));
-      });
+      await type(search, query);
       assert.ok(navButton("Agent config"), `"${query}" finds it`);
     }
   });
@@ -162,16 +158,11 @@ describe("Settings → Agent config", () => {
     await act(async () => {
       openAgentProfileEditor({ mode: "create", agent: "claude", kind: "skill" });
     });
-    const button = (label: string) => [...document.querySelectorAll("button")].find((entry) => entry.textContent?.trim() === label);
-    await act(async () => button("Git URL")!.click());
+    await act(async () => buttonNamed("Git URL")!.click());
     const url = document.querySelector<HTMLInputElement>('input[type="url"]')!;
-    const setter = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")!.set!;
-    await act(async () => {
-      setter.call(url, "https://github.com/acme/a");
-      url.dispatchEvent(new Event("input", { bubbles: true }));
-    });
+    await type(url, "https://github.com/acme/a");
     assert.equal(url.readOnly, false);
-    await act(async () => button("Scan")!.click());
+    await act(async () => buttonNamed("Scan")!.click());
     assert.equal(url.readOnly, true, "while the clone runs");
 
     await act(async () =>
@@ -186,11 +177,11 @@ describe("Settings → Agent config", () => {
     );
     const [old] = document.querySelectorAll<HTMLInputElement>('[role="dialog"] input[type="checkbox"]');
     if (!old!.checked) await act(async () => old!.click());
-    await act(async () => button("Import 2")!.click());
-    assert.ok(button("Keep both"), "a pick that exists asks first");
+    await act(async () => buttonNamed("Import 2")!.click());
+    assert.ok(buttonNamed("Keep both"), "a pick that exists asks first");
     await act(async () => old!.click());
-    assert.ok(!button("Keep both"), "nothing left to replace");
-    assert.ok(button("Import 1"), "the rest can still be imported");
+    assert.ok(!buttonNamed("Keep both"), "nothing left to replace");
+    assert.ok(buttonNamed("Import 1"), "the rest can still be imported");
   });
 
   it("opens the editor over Settings; Escape closes the editor and leaves Settings open", async () => {

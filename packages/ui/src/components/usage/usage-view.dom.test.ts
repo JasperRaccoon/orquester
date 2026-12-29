@@ -15,7 +15,7 @@ import type { SessionSummary, UsageHistoryResponse, UsagePricesResponse, UsageRe
 
 import type { ApiClient } from "../../lib/api-client";
 import { bucket, historyResponse, tokens } from "./fixtures.test-helpers";
-import { installDom } from "../../testing/dom";
+import { buttonNamed, installDom } from "../../testing/dom";
 
 // Loaded once the DOM globals exist: react-dom decides at load time which DOM events it can use.
 let act: typeof import("react-dom/test-utils").act;
@@ -138,8 +138,6 @@ describe("the Usage view", () => {
       await settle();
     });
   };
-  const buttonNamed = (name: string) =>
-    [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.getAttribute("aria-label") === name || b.textContent?.trim() === name) ?? null;
   const checkedIn = (group: string) =>
     document.querySelector(`[role="radiogroup"][aria-label="${group}"] [aria-checked="true"]`)?.textContent ?? null;
   const press = async (init: KeyboardEventInit, target: EventTarget = window) => {
@@ -209,7 +207,7 @@ describe("the Usage view", () => {
         children: [createElement(TopBar, { key: "top" }), createElement(MainView, { key: "main" })]
       })
     );
-    assert.equal(buttonNamed("Close Usage"), null);
+    assert.equal(buttonNamed("Close Usage"), undefined);
     await act(async () => store().openUsageView());
     await act(async () => {
       await import("./UsageView");
@@ -307,7 +305,7 @@ describe("the Usage view", () => {
     useAppStore.setState({ api: old, activeConnectionId: "c1" });
     await render(createElement(UsageView));
     assert.ok(document.querySelector('[data-usage-notice="too-old"]'));
-    assert.equal(buttonNamed("Retry"), null, "nothing to retry: the route is missing");
+    assert.equal(buttonNamed("Retry"), undefined, "nothing to retry: the route is missing");
     await act(async () => root.unmount());
 
     const host = document.createElement("div");
@@ -352,7 +350,7 @@ describe("the Usage view", () => {
     await click(buttonNamed("Open usage")!);
     assert.equal(store().usageViewOpen, true);
     assert.equal(store().usageViewTab, "limits", "from the Windows tab");
-    assert.equal(buttonNamed("Open usage"), null, "the popover closed");
+    assert.equal(buttonNamed("Open usage"), undefined, "the popover closed");
 
     store().closeUsageView();
     useAppStore.setState({ settingsOpen: true });

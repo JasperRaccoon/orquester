@@ -21,7 +21,7 @@ import {
 } from "@orquester/api";
 
 import { event, graph, graphs, legalGraph, status } from "../../lib/knowledge/fixtures.test-helpers";
-import { installDom } from "../../testing/dom";
+import { buttonNamed, click, installDom, settle, type } from "../../testing/dom";
 
 let act: typeof import("react-dom/test-utils").act;
 let createRoot: typeof import("react-dom/client").createRoot;
@@ -129,12 +129,6 @@ describe("the Knowledge Graph plugin section", () => {
     resetKnowledge();
   });
 
-  const settle = async () => {
-    await act(async () => {
-      for (let i = 0; i < 20; i += 1) await Promise.resolve();
-    });
-  };
-
   const show = async (enabled = true) => {
     useAppStore.setState({
       api: api as never,
@@ -160,30 +154,12 @@ describe("the Knowledge Graph plugin section", () => {
 
   const doc = () => dom.window.document;
   const text = () => doc().body.textContent ?? "";
-  const buttonNamed = (name: string) => {
-    const found = [...doc().querySelectorAll("button")].find((b) => b.textContent?.trim() === name || b.getAttribute("aria-label") === name);
-    assert.ok(found, `a button "${name}"`);
-    return found as HTMLButtonElement;
-  };
   /** Save is offered only while there is something to save. */
   const canSave = () => [...doc().querySelectorAll("button")].some((b) => b.textContent?.trim() === "Save" && !b.disabled);
-  const click = async (element: Element) => {
-    await act(async () => {
-      element.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
-    });
-    await settle();
-  };
   const field = <T extends HTMLElement>(label: string): T => {
     const element = [...doc().querySelectorAll("label")].find((l) => l.textContent?.trim() === label);
     assert.ok(element, `a field "${label}"`);
     return doc().getElementById(element.htmlFor) as T;
-  };
-  const type = async (input: HTMLInputElement, value: string) => {
-    const setter = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")!.set!;
-    await act(async () => {
-      setter.call(input, value);
-      input.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
-    });
   };
   /** A strategy card of the account policy editor. */
   const radioNamed = (name: string): HTMLButtonElement => {
@@ -423,7 +399,7 @@ describe("the Knowledge Graph plugin section", () => {
     useAppStore.setState({ currentProject: null, settingsOpen: true });
     await settle();
     const open = buttonNamed("Open Knowledge");
-    assert.equal(open.disabled, false);
+    assert.equal(open?.disabled, false);
     await click(open);
     assert.equal(useAppStore.getState().settingsOpen, false);
     assert.equal(useAppStore.getState().knowledgeView.open, true);

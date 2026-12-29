@@ -8,7 +8,7 @@ import { afterEach, before, it } from "node:test";
 import { createElement } from "react";
 import type { Root } from "react-dom/client";
 import type { AgentPrefs } from "@orquester/config";
-import { installDom } from "../../testing/dom";
+import { installDom, type } from "../../testing/dom";
 
 // Loaded once the DOM globals exist: React DOM reads them when it loads.
 let act: typeof import("react-dom/test-utils").act;
@@ -20,7 +20,7 @@ let providersStore: typeof import("../../lib/agent-chat/providers").providersSto
 
 let root: Root | null = null;
 
-const dom = installDom({ pretendToBeVisual: true });
+installDom({ pretendToBeVisual: true });
 
 before(async () => {
   ({ act } = await import("react-dom/test-utils"));
@@ -65,14 +65,6 @@ async function open(limits: AgentPrefs["autoCompactLimits"]): Promise<AgentPrefs
 }
 
 const field = (model: string) => document.querySelector<HTMLInputElement>(`input[aria-label^="Autocompact limit for ${model},"]`)!;
-
-async function type(input: HTMLInputElement, text: string): Promise<void> {
-  const setter = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")!.set!;
-  await act(async () => {
-    setter.call(input, text);
-    input.dispatchEvent(new Event("input", { bubbles: true }));
-  });
-}
 
 const enter = (input: HTMLInputElement) =>
   act(async () => void input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));

@@ -5,7 +5,7 @@ import type { Root } from "react-dom/client";
 import { EXCALIDRAW_PLUGIN_ID, type FsEntry, type PluginInfo } from "@orquester/api";
 import { OrquesterProvider } from "../../context/orquester-context";
 import type { ApiClient } from "../../lib/api-client";
-import { installDom } from "../../testing/dom";
+import { installDom, type } from "../../testing/dom";
 
 let act: typeof import("react").act;
 let createRoot: typeof import("react-dom/client").createRoot;
@@ -85,10 +85,7 @@ async function rename(name: string, newName: string): Promise<void> {
 
 async function typeName(name: string): Promise<void> {
   const input = [...document.querySelectorAll<HTMLInputElement>("input")].find((node) => node === document.activeElement)!;
-  await act(async () => {
-    Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")!.set!.call(input, name);
-    input.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
-  });
+  await type(input, name);
   await act(async () => void input.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
 }
 

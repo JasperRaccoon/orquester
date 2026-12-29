@@ -11,7 +11,7 @@ import { createElement } from "react";
 import type { Root } from "react-dom/client";
 
 import { knowledgePlugin } from "../../lib/knowledge/fixtures.test-helpers";
-import { installDom } from "../../testing/dom";
+import { click, installDom } from "../../testing/dom";
 
 // Loaded once the DOM globals exist: react-dom decides at load time which DOM events it can use.
 let act: typeof import("react-dom/test-utils").act;
@@ -55,9 +55,6 @@ describe("the Knowledge entry points", () => {
     [...document.querySelectorAll<HTMLButtonElement>("button")].find(
       (b) => b.getAttribute("aria-label") === "Knowledge" || b.textContent?.trim() === "Knowledge"
     ) ?? null;
-  const click = async (element: HTMLElement) => {
-    await act(async () => element.click());
-  };
 
   it("the activity bar shows Knowledge only while the plugin is on", async () => {
     useAppStore.setState({ plugins: null });

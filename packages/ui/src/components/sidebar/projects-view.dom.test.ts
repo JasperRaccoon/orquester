@@ -11,14 +11,14 @@ import type { Root } from "react-dom/client";
 import { OrquesterProvider } from "../../context/orquester-context";
 import type { ApiClient } from "../../lib/api-client";
 import { useAppStore } from "../../store/app";
-import { installDom } from "../../testing/dom";
+import { click, installDom, type } from "../../testing/dom";
 
 // Loaded once the DOM globals exist: react-dom decides at load time which DOM events it can use.
 let act: typeof import("react-dom/test-utils").act;
 let createRoot: typeof import("react-dom/client").createRoot;
 let ProjectsView: typeof import("./ProjectsView").ProjectsView;
 
-const dom = installDom();
+installDom();
 
 before(async () => {
   ({ act } = await import("react-dom/test-utils"));
@@ -58,10 +58,6 @@ describe("the sidebar's create dialogs", () => {
     useAppStore.setState(initial, true);
   });
 
-  const click = async (element: HTMLElement | undefined | null) => {
-    assert.ok(element);
-    await act(async () => element.click());
-  };
   const menuItem = (label: string) =>
     [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) => item.textContent?.trim() === label);
   const dialog = (label: string) => document.querySelector<HTMLElement>(`[role="dialog"][aria-label="${label}"]`);
@@ -102,11 +98,7 @@ describe("the sidebar's create dialogs", () => {
     await click(document.querySelector<HTMLElement>('button[aria-label="New"]'));
     await click(menuItem("New workspace"));
     const input = document.querySelector<HTMLInputElement>("#new-workspace-name")!;
-    const setter = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")!.set!;
-    await act(async () => {
-      setter.call(input, "d");
-      input.dispatchEvent(new Event("input", { bubbles: true }));
-    });
+    await type(input, "d");
     await click(document.querySelector<HTMLElement>('button[type="submit"]'));
 
     await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));

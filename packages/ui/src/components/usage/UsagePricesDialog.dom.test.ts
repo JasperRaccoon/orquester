@@ -12,7 +12,7 @@ import type { Root } from "react-dom/client";
 import type { UsagePricesPatch, UsagePricesResponse } from "@orquester/api";
 
 import type { ApiClient } from "../../lib/api-client";
-import { installDom } from "../../testing/dom";
+import { buttonNamed, click, installDom, type } from "../../testing/dom";
 
 let act: typeof import("react-dom/test-utils").act;
 let createRoot: typeof import("react-dom/client").createRoot;
@@ -86,21 +86,6 @@ describe("UsagePricesDialog", () => {
     assert.ok(input, `no field "${label}"`);
     return input;
   };
-  const type = async (input: HTMLInputElement, value: string) => {
-    const setValue = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")!.set!;
-    await act(async () => {
-      setValue.call(input, value);
-      input.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
-    });
-  };
-  const click = async (name: string) => {
-    const button = [...document.querySelectorAll("button")].find(
-      (b) => b.textContent?.trim() === name || b.getAttribute("aria-label") === name
-    );
-    assert.ok(button, `no button "${name}"`);
-    await act(async () => button.click());
-    await act(settle);
-  };
 
   it("sets a price for the model it was opened for and resets a mapping, sending only those", async () => {
     let announced = 0;
@@ -114,7 +99,7 @@ describe("UsagePricesDialog", () => {
       const resets = [...document.querySelectorAll<HTMLButtonElement>('button[aria-label="Reset to automatic"]')];
       // Saved rows are listed by model id: gpt-6-astra, then my-proxy.
       await act(async () => resets[1]!.click());
-      await click("Save changes");
+      await click(buttonNamed("Save changes"));
 
       assert.deepEqual(sent, [{ overrides: { "glm-5": { input: 0.6, output: 2.2 } }, aliases: { "my-proxy": null } }]);
       assert.equal(announced, 1);
@@ -138,7 +123,7 @@ describe("UsagePricesDialog", () => {
     await escape();
     assert.equal(closed, 0);
     assert.match(document.body.textContent ?? "", /Discard unsaved price changes\?/);
-    await click("Cancel");
+    await click(buttonNamed("Cancel"));
     assert.doesNotMatch(document.body.textContent ?? "", /Discard unsaved price changes\?/);
     assert.equal(field("Input price for gpt-6-astra").value, "3", "the edit is still there");
 
@@ -148,17 +133,17 @@ describe("UsagePricesDialog", () => {
     });
     assert.equal(closed, 0);
 
-    await click("Close");
-    await click("Discard");
+    await click(buttonNamed("Close"));
+    await click(buttonNamed("Discard"));
     assert.equal(closed, 1);
   });
 
   it("does not send a row the daemon would reject, and says what it needs", async () => {
     await open();
-    await click("Add a model");
+    await click(buttonNamed("Add a model"));
     await type(field("Model ID"), "kimi-k3");
     await type(field("Input price for kimi-k3"), "1");
-    await click("Save changes");
+    await click(buttonNamed("Save changes"));
 
     assert.deepEqual(sent, []);
     assert.equal(closed, 0);

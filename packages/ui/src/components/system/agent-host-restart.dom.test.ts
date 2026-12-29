@@ -13,7 +13,7 @@ import type { AgentHostStatusResponse } from "@orquester/api/agent-chat";
 
 import { OrquesterProvider } from "../../context/orquester-context";
 import { AgentHostRestart } from "./AgentHostRestart";
-import { installDom } from "../../testing/dom";
+import { buttonNamed, click, installDom } from "../../testing/dom";
 
 const dom = installDom();
 
@@ -85,13 +85,6 @@ describe("AgentHostRestart", () => {
   };
 
   const text = () => dom.window.document.body.textContent ?? "";
-  const button = (label: string) =>
-    [...dom.window.document.querySelectorAll("button")].find((b) => b.textContent?.trim() === label) as HTMLButtonElement | undefined;
-  const click = async (element: HTMLElement) => {
-    await act(async () => {
-      element.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
-    });
-  };
 
   it("shows what the pending restart waits on, and stops one shell alone", async () => {
     await show(pending);
@@ -99,7 +92,7 @@ describe("AgentHostRestart", () => {
     assert.ok(text().includes("Auth fixes"));
     assert.ok(text().includes("Background shell"));
     assert.ok(text().includes("pnpm test > /tmp/x.log"));
-    const stop = button("Stop it");
+    const stop = buttonNamed("Stop it");
     assert.ok(stop, "a Stop for the shell");
     await click(stop);
     assert.deepEqual(calls, ["stop-task t1 b1"]);
@@ -107,10 +100,10 @@ describe("AgentHostRestart", () => {
 
   it("restarts now only after a confirmation that lists what it stops", async () => {
     await show(pending);
-    await click(button("Restart agent host now")!);
+    await click(buttonNamed("Restart agent host now"));
     assert.deepEqual(calls, [], "nothing is sent before the confirmation");
     assert.ok(text().includes("Auth fixes: Background shell — Run the suite"), text());
-    await click(button("Restart now")!);
+    await click(buttonNamed("Restart now"));
     assert.deepEqual(calls, ["restart"]);
   });
 
@@ -137,13 +130,13 @@ describe("AgentHostRestart", () => {
     assert.equal(text().includes("A restart is pending"), false, "the update is applied, nothing waits");
     assert.ok(text().includes("Previous version, finishing 2 chats"), text());
     assert.ok(text().includes("Docs pass"), "a chat with nothing itemised is listed too");
-    await click(button("Stop it")!);
+    await click(buttonNamed("Stop it"));
     assert.deepEqual(calls, ["stop-task t1 b1"]);
   });
 
   it("no pending restart: no blocker list, the restart button still there", async () => {
     await show({ ...pending, pendingRestart: null });
     assert.equal(text().includes("A restart is pending"), false);
-    assert.ok(button("Restart agent host now"));
+    assert.ok(buttonNamed("Restart agent host now"));
   });
 });

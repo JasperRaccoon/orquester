@@ -13,7 +13,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import type { Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 
-import { installDom, matchMediaStub } from "../../../../testing/dom";
+import { installDom, matchMediaStub, settle } from "../../../../testing/dom";
 import { collection, collections, entry, knowledgePlugin } from "../../../../lib/knowledge/fixtures.test-helpers";
 
 let act: typeof import("react-dom/test-utils").act;
@@ -185,12 +185,6 @@ describe("knowledge citations in a message", () => {
     resetKnowledge();
   });
 
-  const settle = async () => {
-    await act(async () => {
-      for (let i = 0; i < 20; i += 1) await Promise.resolve();
-    });
-  };
-
   const TEXT = [
     `Use alternatives pages [Alternatives pages · @hridoyreh](orquester-knowledge:entry/${LIVE}).`,
     "",
@@ -351,12 +345,6 @@ describe("a knowledge citation's hover card", () => {
     useAppStore.setState(initial, true);
     resetKnowledge();
   });
-
-  const settle = async () => {
-    await act(async () => {
-      for (let i = 0; i < 20; i += 1) await Promise.resolve();
-    });
-  };
 
   const show = async (on = true) => {
     useAppStore.setState({ api: api as never, plugins: [knowledgePlugin(on)], currentProject: PROJECT as never });

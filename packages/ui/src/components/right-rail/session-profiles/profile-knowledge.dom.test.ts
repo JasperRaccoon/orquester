@@ -13,7 +13,7 @@ import { SESSION_PROFILE_KNOWLEDGE_COLLECTIONS_MAX, type SessionProfileDetail } 
 
 import { collection, collections, graphs, knowledgePlugin } from "../../../lib/knowledge/fixtures.test-helpers";
 import type { ProfileSettingsForm } from "./ProfileSettingsDialog";
-import { installDom } from "../../../testing/dom";
+import { click, installDom } from "../../../testing/dom";
 
 let act: typeof import("react-dom/test-utils").act;
 let createRoot: typeof import("react-dom/client").createRoot;
@@ -141,11 +141,6 @@ describe("the profile settings dialog's Knowledge section", () => {
 
   const doc = () => dom.window.document;
   const box = (id: string) => doc().querySelector<HTMLInputElement>(`input[data-knowledge-collection="${id}"]`);
-  const click = async (element: Element) => {
-    await act(async () => {
-      element.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
-    });
-  };
   const submit = async () => {
     const save = [...doc().querySelectorAll("button")].find((b) => b.textContent?.trim() === "Save")!;
     await click(save);

@@ -13,7 +13,7 @@ import type { PluginId, PluginInfo, TsCheckerEngine } from "@orquester/api";
 import { useAppStore } from "../../store/app";
 
 import { PluginsSettings } from "./PluginsSettings";
-import { installDom } from "../../testing/dom";
+import { buttonNamed, click, installDom } from "../../testing/dom";
 
 const dom = installDom();
 
@@ -91,20 +91,13 @@ describe("PluginsSettings toggles", () => {
     assert.ok(found, `a switch for ${name}`);
     return found;
   };
-  const button = (text: string) =>
-    [...document().querySelectorAll("button")].find((b) => b.textContent?.trim() === text) as HTMLButtonElement | undefined;
-  const click = async (element: HTMLElement) => {
-    await act(async () => {
-      element.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
-    });
-  };
 
   it("turning tsc-rs on asks first, then turns it on for the whole server", async () => {
     show([plugin()]);
     await click(switchFor("Better TS Typecheck"));
     assert.deepEqual(calls, [], "nothing is sent before the confirmation");
 
-    const confirm = button("Confirm");
+    const confirm = buttonNamed("Confirm");
     assert.ok(confirm, "the confirmation dialog is open");
     await click(confirm);
     assert.deepEqual(calls, [["ts-rust", true]]);
@@ -114,14 +107,14 @@ describe("PluginsSettings toggles", () => {
   it("cancelling the confirmation sends nothing", async () => {
     show([plugin()]);
     await click(switchFor("Better TS Typecheck"));
-    await click(button("Cancel")!);
+    await click(buttonNamed("Cancel"));
     assert.deepEqual(calls, []);
   });
 
   it("turning tsc-rs off goes ahead without asking", async () => {
     show([plugin({ enabled: true })]);
     await click(switchFor("Better TS Typecheck"));
-    assert.equal((button("Confirm")) === undefined, true);
+    assert.equal((buttonNamed("Confirm")) === undefined, true);
     assert.deepEqual(calls, [["ts-rust", false]]);
   });
 
@@ -142,7 +135,7 @@ describe("PluginsSettings toggles", () => {
     await click(radio("tsrs"));
     assert.deepEqual(calls, []);
     await click(radio("tsc-rs"));
-    assert.equal((button("Confirm")) === undefined, true, "no confirmation for an engine switch");
+    assert.equal((buttonNamed("Confirm")) === undefined, true, "no confirmation for an engine switch");
     assert.deepEqual(calls, [["ts-rust", "tsc-rs"]]);
     assert.equal(useAppStore.getState().plugins?.[0]?.engine, "tsc-rs");
     assert.equal(radio("tsc-rs").getAttribute("aria-checked"), "true");

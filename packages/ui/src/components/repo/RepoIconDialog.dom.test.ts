@@ -12,7 +12,7 @@ import type { Root } from "react-dom/client";
 import type { RepoIdentityResponse } from "@orquester/api";
 
 import type { ApiClient } from "../../lib/api-client";
-import { installDom } from "../../testing/dom";
+import { buttonNamed, click, installDom, type } from "../../testing/dom";
 
 let act: typeof import("react-dom/test-utils").act;
 let createRoot: typeof import("react-dom/client").createRoot;
@@ -20,7 +20,7 @@ let RepoIconDialog: typeof import("./RepoIconDialog").RepoIconDialog;
 let OrquesterProvider: typeof import("../../context/orquester-context").OrquesterProvider;
 let store: typeof import("../../lib/repo-identities/store");
 
-const dom = installDom({ pretendToBeVisual: true });
+installDom({ pretendToBeVisual: true });
 
 before(async () => {
   ({ act } = await import("react-dom/test-utils"));
@@ -103,38 +103,21 @@ describe("repo icon dialog", () => {
     });
   };
 
-  const type = async (label: string, value: string) => {
-    const input = document.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`);
-    assert.ok(input);
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")!.set!.call(input, value);
-      input.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
-    });
-  };
-
-  const button = (text: string) =>
-    Array.from(document.querySelectorAll("button")).find((b) => b.textContent?.trim() === text);
-
-  const click = async (element: Element | undefined) => {
-    assert.ok(element);
-    await act(async () => {
-      element.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
-    });
-  };
+  const typeIn = (label: string, value: string) => type(document.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`), value);
 
   it("titles itself with the repo and refuses more than one emoji", async () => {
     await render();
     assert.match(document.querySelector('[role="dialog"]')?.textContent ?? "", /JasperRaccoon\/JasperEngine/);
-    await type("Emoji", "🦝🦝");
-    await click(button("Use emoji"));
+    await typeIn("Emoji", "🦝🦝");
+    await click(buttonNamed("Use emoji"));
     assert.equal(api.calls.length, 0);
     assert.ok(document.querySelector('[role="alert"]')?.textContent);
   });
 
   it("sets an emoji, applies it and closes", async () => {
     await render();
-    await type("Emoji", " 🦝 ");
-    await click(button("Use emoji"));
+    await typeIn("Emoji", " 🦝 ");
+    await click(buttonNamed("Use emoji"));
     assert.deepEqual(api.calls[0].args, [{ repoKey: KEY, emoji: "🦝" }]);
     await act(async () => {
       api.calls[0].resolve({ identity: { repoKey: KEY, icon: { kind: "emoji", value: "🦝" }, updatedAt: "2026-10-18T10:00:00.000Z" } });
@@ -147,22 +130,22 @@ describe("repo icon dialog", () => {
   it("shows a website failure inline in the daemon's words", async () => {
     await render();
     await click(Array.from(document.querySelectorAll('[role="tab"]')).find((tab) => tab.textContent === "Website"));
-    await type("Website domain", "https://matssmile.com/about");
-    await click(button("Fetch icon"));
-    assert.equal(button("Fetch icon")?.disabled, true);
+    await typeIn("Website domain", "https://matssmile.com/about");
+    await click(buttonNamed("Fetch icon"));
+    assert.equal(buttonNamed("Fetch icon")?.disabled, true);
     await act(async () => {
       api.calls[0].reject(Object.assign(new Error("failed"), { status: 502, body: { code: "FAVICON_UNREACHABLE" }, serverMessage: "Couldn't reach matssmile.com." }));
       await api.calls[0].promise.catch(() => undefined);
     });
     assert.equal(document.querySelector('[role="alert"]')?.textContent, "Couldn't reach matssmile.com.");
-    assert.equal(button("Fetch icon")?.disabled, false);
+    assert.equal(buttonNamed("Fetch icon")?.disabled, false);
   });
 
   it("closed mid-request, still applies the late answer to the store", async () => {
     await render();
     await click(Array.from(document.querySelectorAll('[role="tab"]')).find((tab) => tab.textContent === "Website"));
-    await type("Website domain", "matssmile.com");
-    await click(button("Fetch icon"));
+    await typeIn("Website domain", "matssmile.com");
+    await click(buttonNamed("Fetch icon"));
     await render(false);
     assert.equal(document.querySelector('[role="dialog"]'), null);
     const icon = { kind: "image" as const, contentType: "image/png" as const, version: "v1", source: { kind: "favicon" as const, domain: "matssmile.com" } };

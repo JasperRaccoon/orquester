@@ -16,7 +16,7 @@ import type { ApiClient } from "../../lib/api-client";
 import { knowledgePlugin } from "../../lib/knowledge/fixtures.test-helpers";
 import { fixtureLease, fleetFixture } from "./fixtures.test-helpers";
 import type { ThumbnailDeps } from "./thumbnail-poller";
-import { installDom } from "../../testing/dom";
+import { buttonNamed, installDom } from "../../testing/dom";
 
 // Loaded once the DOM globals exist: react-dom decides at load time which DOM events it can use.
 let act: typeof import("react-dom/test-utils").act;
@@ -144,8 +144,6 @@ describe("the Devices fleet view", () => {
   const click = async (element: Element) => {
     await act(async () => (element as HTMLElement).click());
   };
-  const buttonNamed = (name: string) =>
-    [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.getAttribute("aria-label") === name || b.textContent?.trim() === name) ?? null;
 
   /** Connect a fake daemon with the plugin on: the app store loads the devices store from it. */
   const connect = async (state: DevicesStateResponse) => {
@@ -165,9 +163,9 @@ describe("the Devices fleet view", () => {
 
   it("the activity bar offers Devices only while the plugin is on", async () => {
     await render(createElement("div", null, createElement(ActivityBar), createElement(DevicesFleetHeader)));
-    assert.equal(buttonNamed("Devices") === null, true, "no plugins list yet");
+    assert.equal(buttonNamed("Devices") === undefined, true, "no plugins list yet");
     await act(async () => useAppStore.setState({ plugins: [devicesPlugin(false)] }));
-    assert.equal(buttonNamed("Devices") === null, true, "plugin off");
+    assert.equal(buttonNamed("Devices") === undefined, true, "plugin off");
     await act(async () => useAppStore.setState({ plugins: [devicesPlugin(true)] }));
     const bar = buttonNamed("Devices");
     assert.ok(bar);

@@ -18,7 +18,7 @@ import { OrquesterProvider } from "../../../context/orquester-context";
 import type { ApiClient } from "../../../lib/api-client";
 import { resetSessionProfiles } from "../../../lib/session-profiles/store";
 import { useAppStore } from "../../../store/app";
-import { installDom, matchMediaStub } from "../../../testing/dom";
+import { buttonNamed, click, installDom, matchMediaStub, settle, type } from "../../../testing/dom";
 
 let act: typeof import("react-dom/test-utils").act;
 let createRoot: typeof import("react-dom/client").createRoot;
@@ -180,10 +180,6 @@ describe("Agent Profiles — filling a profile", () => {
     useAppStore.setState(initial, true);
   });
 
-  const flush = async () => {
-    for (let i = 0; i < 8; i += 1) await act(async () => undefined);
-  };
-
   const render = async () => {
     useAppStore.setState({ connectionStatus: "connected" } as never);
     await act(async () => {
@@ -196,19 +192,9 @@ describe("Agent Profiles — filling a profile", () => {
         })
       );
     });
-    await flush();
+    await settle();
   };
 
-  const click = async (element: Element | null | undefined) => {
-    assert.ok(element, "the element exists");
-    await act(async () => {
-      (element as HTMLElement).dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
-    });
-    await flush();
-  };
-
-  const buttonByText = (text: string, within: ParentNode = document) =>
-    [...within.querySelectorAll("button")].find((button) => button.textContent?.trim() === text);
   const dialog = () => document.querySelector('[role="dialog"]');
   const calls = (method: string) => server.calls.filter((call) => call.method === method);
   const notice = () => document.querySelector("[data-session-profiles-notice]")?.textContent ?? "";
@@ -225,14 +211,6 @@ describe("Agent Profiles — filling a profile", () => {
     await click(document.querySelector('[data-kind-cell="skill"]'));
   };
 
-  const typeInto = async (input: HTMLInputElement, value: string) => {
-    const setter = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")!.set!;
-    await act(async () => {
-      setter.call(input, value);
-      input.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
-    });
-  };
-
   it("Import from Global: unavailable rows are disabled, an existing pick asks first, the revision is sent", async () => {
     await openDeveloper();
     await importFrom("Import from Global");
@@ -241,10 +219,10 @@ describe("Agent Profiles — filling a profile", () => {
     const plugin = dialog()!.querySelector<HTMLInputElement>('[data-pick="skill:p:brainstorm"]')!;
     assert.equal(plugin.disabled, true);
     await click(dialog()!.querySelector('[data-pick="skill:review"]'));
-    await click(buttonByText("Import 1", dialog()!));
+    await click(buttonNamed("Import 1", dialog()!));
     assert.equal(calls("importFromGlobal").length, 0, "nothing is sent before the conflict is answered");
     assert.match(dialog()!.textContent ?? "", /review is already in this profile/);
-    await click(buttonByText("Keep both", dialog()!));
+    await click(buttonNamed("Keep both", dialog()!));
     const [profileId, body] = calls("importFromGlobal")[0]!.args as [string, Record<string, unknown>];
     assert.equal(profileId, "p1");
     assert.deepEqual(body, { revision: "1", agent: "claude", itemIds: ["skill:review"], agents: "all", onConflict: "keep-both" });
@@ -257,12 +235,12 @@ describe("Agent Profiles — filling a profile", () => {
     await openDeveloper();
     await importFrom("Import from Global");
     await click(dialog()!.querySelector('[data-pick="skill:review"]'));
-    await click(buttonByText("Import 1", dialog()!));
-    assert.ok(buttonByText("Replace", dialog()!), "it asked");
+    await click(buttonNamed("Import 1", dialog()!));
+    assert.ok(buttonNamed("Replace", dialog()!), "it asked");
     await click(dialog()!.querySelector('[data-pick="skill:review"]'));
     await click(dialog()!.querySelector('[data-pick="mcp:jira"]'));
-    assert.ok(!buttonByText("Replace", dialog()!), "the question is gone");
-    await click(buttonByText("Import 1", dialog()!));
+    assert.ok(!buttonNamed("Replace", dialog()!), "the question is gone");
+    await click(buttonNamed("Import 1", dialog()!));
     const sent = calls("importFromGlobal").map((call) => call.args[1] as { itemIds: string[]; onConflict: string });
     assert.deepEqual(sent.map(({ itemIds, onConflict }) => ({ itemIds, onConflict })), [{ itemIds: ["mcp:jira"], onConflict: "fail" }]);
   });
@@ -270,10 +248,10 @@ describe("Agent Profiles — filling a profile", () => {
   it("an import of another kind opens that kind's tab", async () => {
     await openDeveloper();
     await click(document.querySelector('[data-kind-cell="mcp"]'));
-    await click(buttonByText("From a Git repository"));
-    await typeInto(dialog()!.querySelector<HTMLInputElement>('input[type="url"]')!, "https://github.com/acme/repo");
-    await click(buttonByText("Scan", dialog()!));
-    await click(buttonByText("Import 1", dialog()!));
+    await click(buttonNamed("From a Git repository"));
+    await type(dialog()!.querySelector<HTMLInputElement>('input[type="url"]')!, "https://github.com/acme/repo");
+    await click(buttonNamed("Scan", dialog()!));
+    await click(buttonNamed("Import 1", dialog()!));
     assert.ok(document.querySelector('[data-session-profile-item="n2"]'), "the imported command is shown");
   });
 
@@ -283,10 +261,10 @@ describe("Agent Profiles — filling a profile", () => {
     await click(dialog()!.querySelector('[data-pick="mcp:jira"]'));
     server.conflictNext = true;
     const before = server.gets;
-    await click(buttonByText("Import 1", dialog()!));
+    await click(buttonNamed("Import 1", dialog()!));
     assert.ok(server.gets > before, "the profile was read again");
     assert.match(dialog()!.textContent ?? "", /changed elsewhere and has been reloaded/);
-    await click(buttonByText("Import 1", dialog()!));
+    await click(buttonNamed("Import 1", dialog()!));
     const last = calls("importFromGlobal").at(-1)!.args[1] as { revision: string; onConflict: string };
     assert.equal(last.revision, "7");
     assert.equal(last.onConflict, "fail");
@@ -295,11 +273,11 @@ describe("Agent Profiles — filling a profile", () => {
   it("Git: scans, then takes the picks with the chosen scope", async () => {
     await openDeveloper();
     await importFrom("From a Git repository");
-    await typeInto(dialog()!.querySelector<HTMLInputElement>('input[type="url"]')!, "https://github.com/acme/repo");
-    await click(buttonByText("Scan", dialog()!));
+    await type(dialog()!.querySelector<HTMLInputElement>('input[type="url"]')!, "https://github.com/acme/repo");
+    await click(buttonNamed("Scan", dialog()!));
     assert.deepEqual(calls("scanGit")[0]!.args, ["p1", { url: "https://github.com/acme/repo" }]);
     assert.match(dialog()!.textContent ?? "", /ship/);
-    await click(buttonByText("Import 1", dialog()!));
+    await click(buttonNamed("Import 1", dialog()!));
     assert.deepEqual(calls("take")[0]!.args, ["p1", "imp1", { revision: "1", picks: ["commands/ship.md"], agents: "all", onConflict: "fail" }]);
   });
 
@@ -307,16 +285,16 @@ describe("Agent Profiles — filling a profile", () => {
     await openDeveloper();
     await importFrom("Copy from another profile");
     await click(dialog()!.querySelector('[data-pick="x1"]'));
-    await click(buttonByText("Copy 1", dialog()!));
+    await click(buttonNamed("Copy 1", dialog()!));
     assert.deepEqual(calls("copy")[0]!.args, ["p1", { revision: "1", fromProfileId: "p2", itemIds: ["x1"], onConflict: "fail" }]);
   });
 
   it("Add plugin: a marketplace's plugin into the profile", async () => {
     await openDeveloper();
     await click(document.querySelector('[data-kind-cell="plugin"]'));
-    await click(buttonByText("Add plugin"));
+    await click(buttonNamed("Add plugin"));
     await click(dialog()!.querySelector('[data-plugin="superpowers"]'));
-    await click(buttonByText("Add to profile", dialog()!));
+    await click(buttonNamed("Add to profile", dialog()!));
     assert.deepEqual(calls("addPlugin")[0]!.args, [
       "p1",
       { revision: "1", agent: "claude", source: { type: "marketplace", marketplace: "acme", plugin: "superpowers" }, onConflict: "fail" }
@@ -327,11 +305,11 @@ describe("Agent Profiles — filling a profile", () => {
     await openDeveloper();
     await click(document.querySelector('[data-kind-cell="plugin"]'));
     for (let i = 0; i < 2; i += 1) {
-      await click(buttonByText("Add plugin"));
+      await click(buttonNamed("Add plugin"));
       await click(dialog()!.querySelector('[data-plugin="superpowers"]'));
-      await click(buttonByText("Add to profile", dialog()!));
+      await click(buttonNamed("Add to profile", dialog()!));
     }
-    assert.ok(buttonByText("Replace", dialog()!), "it asked");
+    assert.ok(buttonNamed("Replace", dialog()!), "it asked");
     assert.doesNotMatch(dialog()!.textContent ?? "", /keep both/i);
   });
 
@@ -342,11 +320,11 @@ describe("Agent Profiles — filling a profile", () => {
         select.value = agent;
         select.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
       });
-      await flush();
+      await settle();
     };
     await openDeveloper();
     await click(document.querySelector('[data-kind-cell="plugin"]'));
-    await click(buttonByText("Add plugin"));
+    await click(buttonNamed("Add plugin"));
     await pickAgent("codex");
     assert.doesNotMatch(dialog()!.textContent ?? "", /Reading the marketplace/);
     await pickAgent("claude");
@@ -387,7 +365,7 @@ describe("Agent Profiles — filling a profile", () => {
     await act(async () => {
       input.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
     });
-    await flush();
+    await settle();
     assert.equal(calls("importProfile")[0]!.args[0], "editor.agent-profile.zip");
     assert.equal(dialog(), null);
     assert.ok(document.querySelector("[data-profile-instructions]"), "the new profile is open");

@@ -12,7 +12,7 @@ import type { Root } from "react-dom/client";
 import { OrquesterProvider } from "../../context/orquester-context";
 import type { ApiClient } from "../../lib/api-client";
 import { noteServerInfo, recordConnectionFailure, resetConnectionLog } from "../../lib/connection/connection-log";
-import { installDom } from "../../testing/dom";
+import { buttonNamed, click, installDom } from "../../testing/dom";
 
 // Loaded once the DOM globals exist: react-dom decides at load time which DOM events it can use.
 let act: typeof import("react-dom/test-utils").act;
@@ -77,13 +77,6 @@ afterEach(() => {
 
 const doc = () => dom.window.document;
 const text = () => doc().body.textContent ?? "";
-const button = (label: string) =>
-  [...doc().querySelectorAll("button")].find((b) => b.textContent?.trim() === label) as HTMLButtonElement | undefined;
-const click = async (element: HTMLElement) => {
-  await act(async () => {
-    element.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
-  });
-};
 
 function render(api: Partial<ApiClient> & Record<string, unknown>, node: ReactNode) {
   const client = { transportKind: "http", connection: { id: "vps", password: CREDENTIAL }, ...api } as unknown as ApiClient;
@@ -112,17 +105,17 @@ describe("ConnectionStatusToast", () => {
     assert.match(text(), /vps refused the connection/);
     assert.ok(!text().includes("Disconnected"));
 
-    await click(button("Retry")!);
+    await click(buttonNamed("Retry"));
     assert.equal(connects, 1);
 
-    await click(button("Details")!);
+    await click(buttonNamed("Details"));
     assert.match(text(), /Nothing listens on that port/);
     assert.match(text(), /HTTP:.*GET \/health failed/);
     assert.match(text(), /WebSocket:.*closed before opening \(code 1006\)/);
     assert.deepEqual(sockets, [`wss://orq.example.com/ws?token=${encodeURIComponent(CREDENTIAL)}`]);
     assert.ok(!text().includes(CREDENTIAL), "the credential never renders");
 
-    await click(button("Copy diagnostics")!);
+    await click(buttonNamed("Copy diagnostics"));
     assert.equal(clipboard.length, 1);
     const report = clipboard[0]!;
     assert.match(report, /^Orquester connection diagnostics/);
@@ -140,7 +133,7 @@ describe("ConnectionStatusToast", () => {
     recordConnectionFailure({ kind: "unauthorized", status: 401, detail: "401", at: Date.now() });
     render({ health: async () => ({ ok: true }) }, createElement(ConnectionStatusToast));
     assert.match(text(), /Sign in to vps again/);
-    await click(button("Sign in")!);
+    await click(buttonNamed("Sign in"));
     assert.deepEqual(useAppStore.getState().authPrompt, { connectionId: "vps" });
   });
 

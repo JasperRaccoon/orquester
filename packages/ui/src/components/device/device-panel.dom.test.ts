@@ -9,7 +9,7 @@ import { afterEach, before, beforeEach, describe, it, mock } from "node:test";
 import { createElement } from "react";
 import type { Root } from "react-dom/client";
 import { DEFAULT_DEVICES_SETTINGS, DEVICE_PROFILES, type DeviceActionEntry, type DeviceHostSummary, type DeviceLeaseSummary, type DevicesSettings } from "@orquester/api";
-import { installDom } from "../../testing/dom";
+import { buttonNamed, installDom } from "../../testing/dom";
 
 let act: typeof import("react-dom/test-utils").act;
 let createRoot: typeof import("react-dom/client").createRoot;
@@ -126,8 +126,6 @@ describe("DevicePanel", () => {
   });
 
   const text = () => host.textContent ?? "";
-  const button = (label: string) =>
-    [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === label || b.getAttribute("aria-label") === label) as HTMLButtonElement | undefined;
 
   it("the picker opens a ready profile and explains a disabled one with a link to Settings", async () => {
     await render([]);
@@ -136,17 +134,17 @@ describe("DevicePanel", () => {
     const settingsLink = [...iphones.querySelectorAll("button")].find((item) => item.textContent?.trim() === "Open settings")!;
     await act(async () => settingsLink.click());
     assert.deepEqual(calls, ["settings devices"]);
-    await act(async () => button("Open Pixel 9")!.click());
+    await act(async () => buttonNamed("Open Pixel 9")!.click());
     assert.ok(calls.includes("open android pixel-9"));
   });
 
   it("a full host's profile reads Queue with what that means, and opens (the pool queues it)", async () => {
     await render([], [{ ...localHost, capacity: { used: 4, total: 4 } }]);
-    const queue = button("Queue Pixel 9")!;
+    const queue = buttonNamed("Queue Pixel 9")!;
     assert.match(queue.textContent ?? "", /Queue/);
     assert.equal(queue.disabled, false);
     assert.match(queue.title, /slot.*rent/i);
-    assert.equal(button("Open Pixel 9"), undefined);
+    assert.equal(buttonNamed("Open Pixel 9"), undefined);
     await act(async () => queue.click());
     assert.ok(calls.includes("open android pixel-9"));
   });
@@ -156,7 +154,7 @@ describe("DevicePanel", () => {
     await render([], [localHost, mac]);
     const tiles = () => [...host.querySelectorAll('[aria-label="Open Pixel 9"]')] as HTMLButtonElement[];
     assert.equal(tiles().length, 1);
-    await act(async () => button("Runs on This machine. Change machine")!.click());
+    await act(async () => buttonNamed("Runs on This machine. Change machine")!.click());
     const item = [...document.querySelectorAll("button")].find((b) => b.textContent?.startsWith("studio (your Mac)"))!;
     await act(async () => item.click());
     await act(async () => tiles()[0]!.click());
@@ -168,14 +166,14 @@ describe("DevicePanel", () => {
   it("a research host's row shows its notice and opens on that host", async () => {
     await render([], [localHost, research], (s) => (s.ios.enabled = true));
     assert.match(host.querySelector('section[aria-label="Studio Mac"]')?.textContent ?? "", /Research — real iOS in a VM/);
-    await act(async () => button("Open Virtual iPhone")!.click());
+    await act(async () => buttonNamed("Open Virtual iPhone")!.click());
     assert.ok(calls.includes("open ios iphone-17-pro on vphone:b1"), calls.join(", "));
   });
 
   it("a failed research device retries on the same host, without talk of renting", async () => {
     await render([lease({ id: "l3", hostId: "vphone:b1", platform: "ios", profile: "iphone-17-pro", state: "starting", stream: undefined, error: "The VM did not start" })], [localHost, research], (s) => (s.ios.enabled = true));
     assert.doesNotMatch(text(), /Renting/);
-    await act(async () => button("Retry")!.click());
+    await act(async () => buttonNamed("Retry")!.click());
     assert.ok(calls.includes("open ios iphone-17-pro on vphone:b1"), calls.join(", "));
   });
 
@@ -187,16 +185,16 @@ describe("DevicePanel", () => {
 
   it("Cancel releases a starting device before control is available", async () => {
     await render([lease({ state: "starting", stream: undefined, progress: { step: "start-device", label: "Starting device", startedAt: new Date().toISOString() } })]);
-    assert.equal(button("Take over"), undefined);
-    assert.equal(button("Give back"), undefined);
-    await act(async () => button("Cancel")!.click());
+    assert.equal(buttonNamed("Take over"), undefined);
+    assert.equal(buttonNamed("Give back"), undefined);
+    await act(async () => buttonNamed("Cancel")!.click());
     assert.deepEqual(calls, ["release l1"]);
   });
 
   it("a lost device offers a fresh one, released once it opens", async () => {
     await render([lease({ state: "lost", error: "Its host was destroyed" })]);
     assert.match(text(), /This device is gone/);
-    await act(async () => button("Open a new Pixel 9")!.click());
+    await act(async () => buttonNamed("Open a new Pixel 9")!.click());
     assert.deepEqual(calls, ["open android pixel-9", "release l1"]);
   });
 
@@ -236,8 +234,8 @@ describe("DevicePanel", () => {
         more: { releasing: false, restarting: false, onRestartApp: () => pressed.push("restart"), onRelease: () => undefined, onPowerOff: () => undefined, onCopyKey: () => undefined }
       });
     await act(async () => root.render(toolbar({ enabled: true, reason: null })));
-    await act(async () => button("Rotate")!.click());
-    const more = button("More");
+    await act(async () => buttonNamed("Rotate")!.click());
+    const more = buttonNamed("More");
     assert.ok(more, "the toolbar offers More actions");
     await act(async () => more.click());
     const restart = [...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Restart app") as HTMLButtonElement | undefined;
@@ -246,19 +244,19 @@ describe("DevicePanel", () => {
     assert.deepEqual(pressed, ["rotate", "restart"]);
     // Disabled while the video is not up: the press is refused and the tooltip says why.
     await act(async () => root.render(toolbar({ enabled: false, reason: "Waiting for video" })));
-    await act(async () => button("Rotate")!.click());
+    await act(async () => buttonNamed("Rotate")!.click());
     assert.deepEqual(pressed, ["rotate", "restart"]);
-    assert.equal(button("Rotate")!.getAttribute("aria-disabled"), "true");
+    assert.equal(buttonNamed("Rotate")!.getAttribute("aria-disabled"), "true");
   });
 
   it("the controller pill: Take over while the agent drives, Give back after", async () => {
     const changes: string[] = [];
     await act(async () => root.render(createElement(ControllerPill, { lease: lease(), agentName: "Claude", busy: false, onChange: (c) => changes.push(c) })));
     assert.match(text(), /Claude is controlling/);
-    await act(async () => button("Take over")!.click());
+    await act(async () => buttonNamed("Take over")!.click());
     await act(async () => root.render(createElement(ControllerPill, { lease: lease({ controller: "user" }), agentName: "Claude", busy: false, onChange: (c) => changes.push(c) })));
     assert.match(text(), /You have control/);
-    await act(async () => button("Give back")!.click());
+    await act(async () => buttonNamed("Give back")!.click());
     assert.deepEqual(changes, ["user", "agent"]);
   });
 

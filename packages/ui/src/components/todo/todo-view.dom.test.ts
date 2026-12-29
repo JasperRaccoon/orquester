@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { afterEach, before, it } from "node:test";
 import { createElement } from "react";
 import type { Root } from "react-dom/client";
-import { installDom } from "../../testing/dom";
+import { installDom, type } from "../../testing/dom";
 
 // Loaded once the DOM globals exist: React DOM reads them when it loads.
 let act: typeof import("react-dom/test-utils").act;
@@ -40,10 +40,7 @@ it("leaves the Enter that confirms an input-method candidate to the input method
     act(async () => {
       target.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true, ...init }));
     });
-  await act(async () => {
-    Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")!.set!.call(add, "にほん");
-    add.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
-  });
+  await type(add, "にほん");
 
   for (const composing of [{ isComposing: true }, { keyCode: 229 }]) {
     await enter(mount.querySelector("textarea")!, composing);
@@ -79,10 +76,7 @@ it("keeps newer edits when an earlier save's event comes late", async () => {
   const addItem = async (text: string) => {
     await render(true);
     const add = mount.querySelector<HTMLInputElement>('input[aria-label="Add a to-do"]')!;
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")!.set!.call(add, text);
-      add.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
-    });
+    await type(add, text);
     await act(async () => {
       add.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
     });

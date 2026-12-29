@@ -21,7 +21,7 @@ import type { ApiClient } from "../../lib/api-client";
 import type { RepoProjectGroup } from "../../lib/repo-groups";
 import { applyRepoIdentityEvent, resetRepoIdentities } from "../../lib/repo-identities/store";
 import { applySecretFilesEvent, resetSecretFiles } from "../../lib/secret-files/store";
-import { installDom } from "../../testing/dom";
+import { installDom, typeInto } from "../../testing/dom";
 
 // Loaded once the DOM globals exist: react-dom decides at load time which DOM events it can use.
 let act: typeof import("react-dom/test-utils").act;
@@ -33,7 +33,7 @@ let useAppStore: typeof import("../../store/app").useAppStore;
 const applyVault = (vault: SecretVaultDetail) =>
   applySecretFilesEvent({ type: SECRET_FILES_CHANGED, payload: { vault } });
 
-const dom = installDom();
+installDom();
 
 before(async () => {
   ({ act } = await import("react-dom/test-utils"));
@@ -109,11 +109,7 @@ describe("a repo group header", () => {
   };
   const type = async (value: string, key = "Enter") => {
     const input = document.querySelector<HTMLInputElement>('input[aria-label="Repo label"]')!;
-    const setter = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")!.set!;
-    await act(async () => {
-      setter.call(input, value);
-      input.dispatchEvent(new Event("input", { bubbles: true }));
-    });
+    typeInto(input, value);
     await act(async () => {
       input.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
     });

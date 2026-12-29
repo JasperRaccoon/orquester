@@ -4,7 +4,7 @@ import { createElement } from "react";
 import { act } from "react-dom/test-utils";
 import { createRoot, type Root } from "react-dom/client";
 import { VirtualConsole } from "jsdom";
-import { installDom } from "../../../../testing/dom.ts";
+import { buttonNamed, click, installDom } from "../../../../testing/dom.ts";
 import { MermaidBlock } from "./MermaidBlock.tsx";
 import { setPeleLoader, type PeleEngine } from "./mermaid-engine.ts";
 
@@ -69,18 +69,6 @@ const show = async (props: { code?: string; mode?: "light" | "dark"; streaming?:
 
 const diagram = (): SVGSVGElement | null => container.querySelector('[role="img"] svg');
 
-const button = (label: string): HTMLButtonElement => {
-  const found = [...container.querySelectorAll("button")].find((b) => b.getAttribute("aria-label") === label || b.textContent === label);
-  assert.ok(found, label);
-  return found;
-};
-
-const click = async (target: Element): Promise<void> => {
-  await act(async () => {
-    target.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
-  });
-};
-
 describe("MermaidBlock in the DOM", () => {
   it("draws readable diagram labels without active links", async () => {
     await show();
@@ -107,17 +95,17 @@ describe("MermaidBlock in the DOM", () => {
     assert.ok(container.textContent?.includes("The diagram renderer failed to load."), container.textContent ?? "");
     assert.ok(diagram() === null, "the diagram is absent");
     fail = false;
-    await click(button("Retry"));
+    await click(buttonNamed("Retry"));
     await show();
     assert.ok(diagram(), container.innerHTML.slice(0, 300));
   });
 
   it("toggles between the diagram and its source", async () => {
     await show();
-    await click(button("Show code"));
+    await click(buttonNamed("Show code"));
     assert.ok(diagram() === null, "the diagram is absent");
     assert.ok(container.querySelector('[data-language="mermaid"]')?.textContent?.includes("flowchart LR"));
-    await click(button("Show diagram"));
+    await click(buttonNamed("Show diagram"));
     await show();
     assert.ok(diagram());
   });
@@ -191,7 +179,7 @@ describe("MermaidBlock in the DOM", () => {
     URL.revokeObjectURL = (url: string) => void revoked.push(url);
     try {
       await show();
-      await click(button("Expand diagram"));
+      await click(buttonNamed("Expand diagram"));
       const image = dom.window.document.querySelector<HTMLImageElement>('[role="dialog"] img');
       assert.ok(image, "the expanded image");
       assert.ok(image.src.startsWith("blob:"), image.outerHTML);

@@ -7,7 +7,7 @@ import { afterEach, before, it, mock } from "node:test";
 import { createElement } from "react";
 import type { Root } from "react-dom/client";
 import type { SelfUpdateStatusResponse } from "@orquester/api";
-import { installDom } from "../../testing/dom";
+import { buttonNamed, click, installDom } from "../../testing/dom";
 
 // Loaded once the DOM globals exist: React DOM reads them when it loads.
 let act: typeof import("react-dom/test-utils").act;
@@ -33,14 +33,6 @@ afterEach(async () => {
   root = null;
   document.body.replaceChildren();
 });
-
-const button = (label: string) => [...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === label);
-
-const click = async (label: string) => {
-  const target = button(label);
-  assert.ok(target, `"${label}" is shown`);
-  await act(async () => target.click());
-};
 
 const COMMIT = "a".repeat(40);
 const behind: SelfUpdateStatusResponse = {
@@ -76,8 +68,8 @@ it("switching server while an update poll is in flight ends the follow: coming b
         createElement(OrquesterProvider, { runtime: "web", api: api as never, useTitlebar: false, children: createElement(GeneralSettings) })
       )
     );
-    await click("Update");
-    assert.equal(button("Check now"), undefined, "the update is followed");
+    await click(buttonNamed("Update"));
+    assert.equal(buttonNamed("Check now"), undefined, "the update is followed");
 
     status = () => polled;
     await act(async () => mock.timers.tick(3_000));
@@ -89,8 +81,8 @@ it("switching server while an update poll is in flight ends the follow: coming b
     await act(async () => answerPoll(behind));
     await act(async () => activate("a"));
 
-    assert.ok(button("Check now"));
-    assert.ok(button("Update"));
+    assert.ok(buttonNamed("Check now"));
+    assert.ok(buttonNamed("Update"));
   } finally {
     mock.timers.reset();
   }

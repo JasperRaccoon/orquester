@@ -5,7 +5,7 @@ import { after, before, describe, it, mock } from "node:test";
 import { createElement } from "react";
 
 import type { WorkflowSummary } from "@orquester/api";
-import { installDom } from "../../../testing/dom";
+import { buttonNamed, click, installDom, settle } from "../../../testing/dom";
 
 let act: typeof import("react-dom/test-utils").act;
 let createRoot: typeof import("react-dom/client").createRoot;
@@ -65,9 +65,6 @@ describe("the Workflow secrets dialog", () => {
       store.resetWorkflows();
       useAppStore.setState(initial, true);
     });
-    const flush = async () => {
-      for (let i = 0; i < 4; i += 1) await act(async () => undefined);
-    };
     const render = async (workflows: WorkflowSummary[]) => {
       await act(async () =>
         root.render(
@@ -79,27 +76,21 @@ describe("the Workflow secrets dialog", () => {
           })
         )
       );
-      await flush();
-    };
-    const click = async (find: (button: HTMLButtonElement) => boolean) => {
-      const button = [...document.querySelectorAll("button")].find(find);
-      assert.ok(button, "the button is there");
-      await act(async () => button.click());
-      await flush();
+      await settle();
     };
     const names = () => [...document.querySelectorAll('section[aria-label$="secrets"] li')].map((row) => row.querySelector("[title]")?.getAttribute("title"));
 
     await render([]);
     assert.deepEqual(names(), ["SHARED"]);
     await render([workflow("wf-1")]);
-    await click((button) => button.textContent === "One workflow");
+    await click(buttonNamed("One workflow"));
     assert.deepEqual(names(), ["OWN"]);
-    const askDelete = () => click((button) => /^Delete OWN/.test(button.getAttribute("aria-label") ?? button.textContent ?? ""));
+    const askDelete = () => click([...document.querySelectorAll("button")].find((button) => /^Delete OWN/.test(button.getAttribute("aria-label") ?? button.textContent ?? "")));
     await askDelete();
     await render([workflow("wf-2")]);
     assert.deepEqual(names(), ["OWN"]);
     await askDelete(); // asks again: the first question was about another workflow's secret
-    await click((button) => button.textContent === "Delete");
+    await click(buttonNamed("Delete"));
     assert.deepEqual(deleted, [["OWN", "wf-2"]]);
   });
 });

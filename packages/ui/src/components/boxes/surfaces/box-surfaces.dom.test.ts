@@ -26,7 +26,7 @@ import {
 
 import { OrquesterProvider } from "../../../context/orquester-context";
 import type { ApiClient } from "../../../lib/api-client";
-import { installDom } from "../../../testing/dom";
+import { buttonNamed, click, installDom, settle } from "../../../testing/dom";
 
 // Loaded once the DOM globals exist: react-dom decides at load time which DOM events it can use.
 let act: typeof import("react-dom/test-utils").act;
@@ -125,11 +125,6 @@ describe("box surfaces", () => {
       root.render(createElement(OrquesterProvider, { runtime: "web", api: fakeApi, useTitlebar: false, children: child }));
     });
   };
-  const flush = async () => {
-    for (let i = 0; i < 4; i += 1) await act(async () => undefined);
-  };
-  const button = (text: string) =>
-    [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.trim() === text);
 
   beforeEach(() => {
     posts = [];
@@ -167,15 +162,15 @@ describe("box surfaces", () => {
       store.applyBoxesEvent(boxesEvent(BOXES_CHANGED_EVENT, { boxes: [temporary] }));
       store.applyBoxesEvent(boxesEvent(BOX_CONFIG_CHANGES_EVENT, { changes: [pendingChange] }));
     });
-    await flush();
+    await settle();
 
     const card = document.querySelector<HTMLElement>('[data-temporary-box="tmp-1"]');
     assert.ok(card);
     assert.match(card.textContent ?? "", /Windows — compile on Windows/);
     assert.match(card.textContent ?? "", /\$5\.00 so far · \$0\.50\/h/);
     assert.match(card.textContent ?? "", /1h \d+m left/);
-    assert.equal(button("Watch")?.disabled, false);
-    assert.equal(button("Destroy")?.disabled, false);
+    assert.equal(buttonNamed("Watch")?.disabled, false);
+    assert.equal(buttonNamed("Destroy")?.disabled, false);
 
     const changeCard = document.querySelector<HTMLElement>('[data-box-config-change="cc-1"]');
     assert.ok(changeCard);
@@ -188,13 +183,11 @@ describe("box surfaces", () => {
     assert.match(changeCard.querySelector("pre")?.textContent ?? "", /echo hi/);
     assert.match(changeCard.textContent ?? "", /The diff is truncated/);
 
-    await act(async () => button("Approve")?.click());
-    await flush();
+    await click(buttonNamed("Approve"));
     assert.deepEqual(posts, [{ path: boxRoutes.configChange("cc-1"), body: { decision: "approve" } }]);
     // Decided here: it stays with its outcome until dismissed.
     assert.match(document.querySelector('[data-box-config-change="cc-1"]')?.textContent ?? "", /Approved/);
-    await act(async () => button("Dismiss")?.click());
-    await flush();
+    await click(buttonNamed("Dismiss"));
     assert.equal(document.querySelector('[data-box-config-change="cc-1"]') === null, true);
   });
 
@@ -203,14 +196,14 @@ describe("box surfaces", () => {
     destroyFailure = new TypeError("Failed to fetch");
     await act(async () => store.applyBoxesEvent(boxesEvent(BOXES_CHANGED_EVENT, { boxes: [machine] })));
     await render(createElement(BoxChatPanel, { sessionId: "thread-1", view: null }));
-    assert.equal(button("Destroy") === undefined, true, "nothing is destroyed");
+    assert.equal(buttonNamed("Destroy") === undefined, true, "nothing is destroyed");
 
-    await act(async () => button("Release")?.click());
+    await click(buttonNamed("Release"));
     const dialog = document.querySelector('[role="dialog"]');
     assert.match(dialog?.textContent ?? "", /Nothing on the machine is deleted/);
     assert.doesNotMatch(document.body.textContent ?? "", /destroy|is lost/i);
     await act(async () => [...(dialog?.querySelectorAll("button") ?? [])].find((b) => b.textContent === "Release")?.click());
-    await flush();
+    await settle();
     assert.equal(document.querySelector('[role="alert"]')?.textContent, "Could not reach Orquester.");
   });
 });

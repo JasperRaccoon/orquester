@@ -24,7 +24,7 @@ import type { KnowledgeGraphCanvasProps } from "./KnowledgeGraphCanvas";
 import type { KnowledgeSelection } from "./KnowledgePanel";
 import type { ConceptMarksRequest, KnowledgeGraphViewProps } from "./KnowledgeGraphView";
 import type { ConceptMarks } from "./graph.logic";
-import { installDom } from "../../testing/dom";
+import { click, installDom, settle, type } from "../../testing/dom";
 
 let act: typeof import("react-dom/test-utils").act;
 let createRoot: typeof import("react-dom/client").createRoot;
@@ -126,12 +126,6 @@ describe("the Graph view", () => {
     useAppStore.setState(initial, true);
   });
 
-  const settle = async () => {
-    await act(async () => {
-      for (let i = 0; i < 20; i += 1) await Promise.resolve();
-    });
-  };
-
   /** Holds the query as the Knowledge view does, unless the test passes its own. */
   const QueryHost = (props: Omit<KnowledgeGraphViewProps, "query" | "onQueryChange"> & Partial<KnowledgeGraphViewProps>) => {
     const [query, setQuery] = useState(EMPTY_KNOWLEDGE_QUERY);
@@ -175,21 +169,8 @@ describe("the Graph view", () => {
   const text = () => doc().body.textContent ?? "";
   const layerRadio = (label: string) =>
     ([...doc().querySelectorAll('[role="radiogroup"][aria-label="Layer"] button')].find((b) => b.textContent === label) as HTMLButtonElement | undefined) ?? null;
-  const click = async (element: Element) => {
-    await act(async () => {
-      element.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
-    });
-    await settle();
-  };
   const lastCanvas = () => canvasProps[canvasProps.length - 1]!;
   const input = () => doc().querySelector('input[aria-label="Search the knowledge"]') as HTMLInputElement;
-  const type = async (value: string) => {
-    const setter = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")!.set!;
-    await act(async () => {
-      setter.call(input(), value);
-      input().dispatchEvent(new dom.window.Event("input", { bubbles: true }));
-    });
-  };
   /** Press `name` in the search box; true when the handler kept the browser's own default. */
   const key = async (name: string) => {
     let kept = true;
@@ -332,7 +313,7 @@ describe("the Graph view", () => {
       mock.timers.enable({ apis: ["setTimeout"] });
       try {
         await show({ ...opts, api: { searchKnowledge: async (req: KnowledgeSearchRequest) => (searches.push(req), answer), ...opts.api } });
-        if (!opts.query) await type("paywall");
+        if (!opts.query) await type(input(), "paywall");
         await act(async () => mock.timers.tick(300));
         await settle();
       } finally {
@@ -424,7 +405,7 @@ describe("the Graph view", () => {
       await searchWith({ query, onQueryChange: (q) => changes.push(q) });
       assert.equal(input().value, "ads");
       assert.deepEqual(searches.at(-1), { query: "ads", limit: 12, filters: { kinds: ["thread"] }, sort: "relevance" });
-      await type("ads tips");
+      await type(input(), "ads tips");
       assert.deepEqual(changes, [{ ...query, text: "ads tips" }]);
       assert.equal(input().value, "ads", "the parent owns the words");
     });
@@ -434,7 +415,7 @@ describe("the Graph view", () => {
       try {
         await show({ api: { searchKnowledge: async () => ({ hits: [hit("ke_a", "Entry ke_a")], searched: [] }) } });
         await click(layerRadio("Similarity")!);
-        await type("entry");
+        await type(input(), "entry");
         await act(async () => mock.timers.tick(300));
         await settle();
       } finally {

@@ -18,7 +18,7 @@ import type {
   StorageTreeResponse,
   StorageVolume
 } from "@orquester/api";
-import { installDom } from "../../../testing/dom";
+import { buttonNamed, click, installDom, settle, type } from "../../../testing/dom";
 
 // Loaded once the DOM globals exist: React DOM reads them when it loads.
 let act: typeof import("react-dom/test-utils").act;
@@ -162,14 +162,6 @@ describe("Host status → Storage", () => {
     updatedAt: null
   };
 
-  const flush = async () => {
-    for (let i = 0; i < 4; i += 1) {
-      await act(async () => {
-        await Promise.resolve();
-      });
-    }
-  };
-
   const show = async () => {
     await act(async () => {
       root.render(
@@ -181,23 +173,16 @@ describe("Host status → Storage", () => {
         })
       );
     });
-    await flush();
+    await settle();
   };
 
   const doc = () => dom.window.document;
   const text = () => doc().body.textContent ?? "";
   const buttons = () => [...doc().querySelectorAll("button")] as HTMLButtonElement[];
-  const button = (label: string) => buttons().find((b) => b.textContent?.trim() === label);
   const menuItem = (label: string) =>
     ([...doc().querySelectorAll('[role="menuitem"]')] as HTMLButtonElement[]).find((b) =>
       b.textContent?.startsWith(label)
     );
-  const click = async (element: Element) => {
-    await act(async () => {
-      element.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
-    });
-    await flush();
-  };
   /** Right-click the map entry showing `name` (whatever element the list renders it in). */
   const rightClick = async (name: string) => {
     const target = [...doc().querySelectorAll("*")].reverse().find((el) => el.textContent?.trim() === name);
@@ -205,13 +190,7 @@ describe("Host status → Storage", () => {
     await act(async () => {
       target.dispatchEvent(new dom.window.MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 40, clientY: 40 }));
     });
-    await flush();
-  };
-  const type = async (input: HTMLInputElement, value: string) => {
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")!.set!.call(input, value);
-      input.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
-    });
+    await settle();
   };
   const openStorage = async () => {
     await click(doc().getElementById("host-tab-storage")!);
@@ -220,7 +199,7 @@ describe("Host status → Storage", () => {
     await act(async () => {
       useAppStore.getState().applyEvent({ id: "e1", channel: "storage", type: "storage.changed", createdAt: "", payload });
     });
-    await flush();
+    await settle();
   };
 
   const rootTree = () =>
@@ -239,7 +218,7 @@ describe("Host status → Storage", () => {
     fake.trees.set("/|", rootTree());
     await show();
     await openStorage();
-    await click(button("Scan now")!);
+    await click(buttonNamed("Scan now"));
     assert.ok(fake.calls.includes("scan /"));
 
     await emit(
@@ -258,14 +237,14 @@ describe("Host status → Storage", () => {
     assert.ok(bar, "a progress bar while scanning");
     const value = Number(bar.getAttribute("aria-valuenow"));
     assert.ok(value >= 20 && value < 40, `about a quarter of the expected time: ${value}`);
-    assert.ok(button("Cancel"), "a Cancel while scanning");
-    assert.equal(button("Scan now")!.disabled, true, "one scan at a time");
+    assert.ok(buttonNamed("Cancel"), "a Cancel while scanning");
+    assert.equal(buttonNamed("Scan now")!.disabled, true, "one scan at a time");
 
     await emit({ supported: true, volumes: "garbage" });
     assert.ok(doc().querySelector('[role="progressbar"]'), "a malformed event changes nothing");
 
     // The cancel's answer is the idle status.
-    await click(button("Cancel")!);
+    await click(buttonNamed("Cancel"));
     assert.ok(fake.calls.includes("cancel"));
     assert.equal(doc().querySelector('[role="progressbar"]'), null);
   });

@@ -15,7 +15,7 @@ import { useAppStore } from "../../../store/app";
 import { resetBoxes } from "../../../lib/boxes/store";
 import { box, change, kind, offers, provider } from "../../../lib/boxes/fixtures.test-helpers";
 import type { NewProjectPreset } from "../../sidebar/NewProjectModal";
-import { installDom } from "../../../testing/dom";
+import { buttonNamed, click, installDom, settle, type } from "../../../testing/dom";
 
 let act: typeof import("react-dom/test-utils").act;
 let createRoot: typeof import("react-dom/client").createRoot;
@@ -141,38 +141,16 @@ describe("the Runs on row of the new-project modal", () => {
     await settle();
   };
 
-  const settle = async () => {
-    for (let i = 0; i < 5; i += 1) {
-      await act(async () => {
-        for (let j = 0; j < 10; j += 1) await Promise.resolve();
-      });
-    }
-  };
-
   const text = () => document.body.textContent ?? "";
-  const buttonNamed = (name: string) =>
-    [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.trim() === name);
   const card = (title: string) =>
     [...document.querySelectorAll<HTMLButtonElement>('[role="radio"]')].find((b) => b.textContent?.startsWith(title));
   const select = (label: string) => document.querySelector<HTMLSelectElement>(`select[aria-label="${label}"]`);
-  const type = async (input: HTMLInputElement, value: string) => {
-    const setter = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")!.set!;
-    await act(async () => {
-      setter.call(input, value);
-      input.dispatchEvent(new Event("input", { bubbles: true }));
-    });
-  };
   const choose = async (el: HTMLSelectElement, value: string) => {
     const setter = Object.getOwnPropertyDescriptor(dom.window.HTMLSelectElement.prototype, "value")!.set!;
     await act(async () => {
       setter.call(el, value);
       el.dispatchEvent(new Event("change", { bubbles: true }));
     });
-    await settle();
-  };
-  const click = async (el: HTMLElement | undefined) => {
-    assert.ok(el, "element present");
-    await act(async () => el.click());
     await settle();
   };
 

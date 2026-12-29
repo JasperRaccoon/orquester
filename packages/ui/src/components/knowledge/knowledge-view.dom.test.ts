@@ -29,7 +29,7 @@ import type {
 import type { KnowledgeFocus } from "../../store/app";
 import { collection, collections, entry, graph, graphs, knowledgePlugin, legalGraph, node, status, summary, updatePreview } from "../../lib/knowledge/fixtures.test-helpers";
 import type { KnowledgeGraphCanvasProps } from "./KnowledgeGraphCanvas";
-import { installDom, matchMediaStub } from "../../testing/dom";
+import { buttonNamed, click, installDom, matchMediaStub, settle, type } from "../../testing/dom";
 
 // Loaded once the DOM globals exist: react-dom decides at load time which DOM events it can use
 // (a text field's `onChange` needs the `input` event).
@@ -133,12 +133,6 @@ describe("the Knowledge view", () => {
     resetKnowledge();
   });
 
-  const settle = async () => {
-    await act(async () => {
-      for (let i = 0; i < 20; i += 1) await Promise.resolve();
-    });
-  };
-
   const show = async (opts: { on?: boolean; entries?: number; focus?: KnowledgeFocus | null; api?: Record<string, unknown> } = {}) => {
     useAppStore.setState({ api: api(opts.entries ?? 2, opts.api) as never, plugins: [knowledgePlugin(opts.on ?? true)] });
     if (opts.on !== false) knowledgeStore.setState({ status: status({ entries: opts.entries ?? 2 }) });
@@ -148,25 +142,6 @@ describe("the Knowledge view", () => {
 
   const doc = () => dom.window.document;
   const text = () => doc().body.textContent ?? "";
-  const buttonNamed = (name: string) => {
-    const found = [...doc().querySelectorAll("button")].find((b) => b.textContent?.trim() === name || b.getAttribute("aria-label") === name);
-    assert.ok(found, `a button "${name}"`);
-    return found as HTMLButtonElement;
-  };
-  const click = async (element: Element) => {
-    await act(async () => {
-      element.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
-    });
-    await settle();
-  };
-  const type = async (input: HTMLInputElement | HTMLTextAreaElement, value: string) => {
-    const proto = input instanceof dom.window.HTMLTextAreaElement ? dom.window.HTMLTextAreaElement.prototype : dom.window.HTMLInputElement.prototype;
-    const setter = Object.getOwnPropertyDescriptor(proto, "value")!.set!;
-    await act(async () => {
-      setter.call(input, value);
-      input.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
-    });
-  };
   const inputLabelled = (label: string) => {
     const element = [...doc().querySelectorAll("label")].find((l) => l.textContent?.trim().replace(/ \(optional\)$/, "") === label);
     assert.ok(element, `a field "${label}"`);
@@ -393,7 +368,7 @@ describe("the Knowledge view", () => {
     await settle();
     assert.equal(inputLabelled("Name").value, "Second");
     assert.doesNotMatch(text(), /The first could not be saved/);
-    assert.equal(buttonNamed("Create").disabled, false);
+    assert.equal(buttonNamed("Create")?.disabled, false);
   });
 
   it("a concept asked for by a merged-away id becomes the kept concept it resolves to, without a Back to the old id", async () => {

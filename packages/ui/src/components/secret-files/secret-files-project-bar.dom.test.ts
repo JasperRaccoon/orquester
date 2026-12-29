@@ -24,7 +24,7 @@ import {
 import { OrquesterProvider } from "../../context/orquester-context";
 import type { ApiClient } from "../../lib/api-client";
 import { applySecretFilesEvent, resetSecretFiles } from "../../lib/secret-files/store";
-import { installDom } from "../../testing/dom";
+import { buttonNamed, click, installDom, settle } from "../../testing/dom";
 
 // Loaded once the DOM globals exist: react-dom decides at load time which DOM events it can use.
 let act: typeof import("react-dom/test-utils").act;
@@ -151,10 +151,6 @@ describe("the secret-files project bar", () => {
     }
   } as unknown as ApiClient;
 
-  const flush = async () => {
-    for (let i = 0; i < 4; i += 1) await act(async () => undefined);
-  };
-
   const render = async () => {
     await act(async () => {
       root.render(
@@ -166,17 +162,10 @@ describe("the secret-files project bar", () => {
         })
       );
     });
-    await flush();
+    await settle();
   };
 
   const bar = () => document.querySelector<HTMLElement>('[role="region"][aria-label="Secret files"]');
-  const button = (text: string) =>
-    [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.trim() === text);
-  const click = async (element: HTMLElement | undefined | null) => {
-    assert.ok(element, "the element exists");
-    await act(async () => element.click());
-    await flush();
-  };
 
   beforeEach(() => {
     compares = [];
@@ -216,7 +205,7 @@ describe("the secret-files project bar", () => {
     assert.equal((bar()) === null, true);
 
     await act(async () => applyVault(vault([{ path: "MatsSmileBack/.env", state: "modified" }])));
-    await flush();
+    await settle();
     assert.ok(bar());
 
     await act(async () => useAppStore.setState({ plugins: [plugin(false)] }));
@@ -228,10 +217,10 @@ describe("the secret-files project bar", () => {
     await render();
     assert.deepEqual(compares, ["MatsSmileBack/.env"]);
     assert.equal(bar()?.textContent?.includes("MatsSmileBack/.env differs from the vault: 1 added, 1 removed, 1 changed"), true);
-    assert.ok(button("Reset to vault"));
-    assert.ok(button("Compare"));
+    assert.ok(buttonNamed("Reset to vault"));
+    assert.ok(buttonNamed("Compare"));
 
-    await click(button("Push to vault"));
+    await click(buttonNamed("Push to vault"));
     const dialog = document.querySelector('[role="dialog"]');
     assert.match(dialog?.textContent ?? "", /overwrites the copy in MatsSmile2\./);
     assert.match(dialog?.textContent ?? "", /MatsSmile3 has its own changes and stays flagged/);
@@ -254,12 +243,12 @@ describe("the secret-files project bar", () => {
 
     // Same states and versions: still dismissed.
     await act(async () => applyVault(vault([{ path: "MatsSmileBack/.env", state: "modified" }])));
-    await flush();
+    await settle();
     assert.equal((bar()) === null, true);
 
     // Another clone pushed: the vault version moved, so it shows again.
     await act(async () => applyVault(vault([{ path: "MatsSmileBack/.env", state: "modified" }], "v3")));
-    await flush();
+    await settle();
     assert.ok(bar());
   });
 
@@ -271,13 +260,13 @@ describe("the secret-files project bar", () => {
 
     // Edited again (still `modified`, same vault version): the counts are fetched again.
     await act(async () => applyVault(edited("t2")));
-    await flush();
+    await settle();
     assert.equal(compares.length, 2);
 
     await click(document.querySelector<HTMLButtonElement>('button[aria-label="Dismiss"]'));
     assert.equal((bar()) === null, true);
     await act(async () => applyVault(edited("t3")));
-    await flush();
+    await settle();
     assert.ok(bar(), "the dismissed bar is back");
     assert.equal(compares.length, 3);
   });
@@ -294,12 +283,12 @@ describe("the secret-files project bar", () => {
 
     // The daemon restarted: the same copy has another token under the new boot.
     await act(async () => applyVault(at("r1", "b2", 1)));
-    await flush();
+    await settle();
     assert.equal((bar()) === null, true, "still dismissed");
 
     // Edited after the restart: back.
     await act(async () => applyVault(at("r2", "b2", 2)));
-    await flush();
+    await settle();
     assert.ok(bar(), "the dismissed bar is back");
   });
 
@@ -312,7 +301,7 @@ describe("the secret-files project bar", () => {
     comparedToken = "t1";
     applyVault(vault([{ path: "MatsSmileBack/.env", state: "modified", contentToken: "t1" }]));
     await render();
-    await click(button("Push to vault"));
+    await click(buttonNamed("Push to vault"));
     await click(confirmButton("Push to vault"));
     assert.deepEqual(pushes, [
       {
@@ -332,8 +321,8 @@ describe("the secret-files project bar", () => {
         ])
       )
     );
-    await flush();
-    await click(button("Reset to vault"));
+    await settle();
+    await click(buttonNamed("Reset to vault"));
     await click(confirmButton("Reset to vault"));
     assert.deepEqual(resets, [
       {
@@ -350,7 +339,7 @@ describe("the secret-files project bar", () => {
     applyVault(vault([{ path: "MatsSmileBack/.env", state: "modified", contentToken: "t1" }]));
     await render();
     changedTo = vault([{ path: "MatsSmileBack/.env", state: "modified", contentToken: "t2" }]);
-    await click(button("Push to vault"));
+    await click(buttonNamed("Push to vault"));
     await click(confirmButton("Push to vault"));
     assert.equal(pushes.length, 1);
     assert.equal(fetches, 1);
@@ -365,13 +354,13 @@ describe("the secret-files project bar", () => {
   it("a refusal goes with its drift: a later edit brings the bar back without it", async () => {
     const show = async (file: SecretFileCloneState) => {
       await act(async () => applyVault(vault([file])));
-      await flush();
+      await settle();
     };
     const path = "MatsSmileBack/.env";
     await render();
     await show({ path, state: "modified", contentToken: "t1" });
     changedTo = vault([{ path, state: "modified", contentToken: "t2" }]);
-    await click(button("Push to vault"));
+    await click(buttonNamed("Push to vault"));
     await click(confirmButton("Push to vault"));
     assert.ok(document.querySelector('[role="alert"]'), "the refusal is shown");
     await show({ path, state: "synced" });
@@ -391,23 +380,23 @@ describe("the secret-files project bar", () => {
     await render();
     assert.deepEqual(compares, []);
     assert.match(bar()?.textContent ?? "", /2 secret files differ from the vault/);
-    assert.equal((button("Push to vault")) === undefined, true);
-    assert.ok(button("Reset to vault"));
+    assert.equal((buttonNamed("Push to vault")) === undefined, true);
+    assert.ok(buttonNamed("Reset to vault"));
   });
 
   it("shows an informational variant for a file whose folder is missing", async () => {
     applyVault(vault([{ path: "MatsSmileBack/.env", state: "missing-dir" }]));
     await render();
     assert.match(bar()?.textContent ?? "", /MatsSmileBack\/\.env can't be copied here: its folder doesn't exist/);
-    assert.ok(button("Open secret files…"));
-    assert.equal((button("Push to vault")) === undefined, true);
-    assert.equal((button("Reset to vault")) === undefined, true);
+    assert.ok(buttonNamed("Open secret files…"));
+    assert.equal((buttonNamed("Push to vault")) === undefined, true);
+    assert.equal((buttonNamed("Reset to vault")) === undefined, true);
   });
 
   it("Compare lists variable names with their change, never values", async () => {
     applyVault(vault([{ path: "MatsSmileBack/.env", state: "modified" }]));
     await render();
-    await click(button("Compare"));
+    await click(buttonNamed("Compare"));
     const dialog = document.querySelector('[role="dialog"]');
     assert.ok(dialog, "the compare modal");
     const rows = [...dialog.querySelectorAll('[aria-label="Variables that differ"] li')].map((li) =>

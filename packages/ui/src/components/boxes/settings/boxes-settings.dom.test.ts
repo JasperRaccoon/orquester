@@ -15,13 +15,13 @@ import { ApiError } from "../../../lib/api-client";
 import { useAppStore } from "../../../store/app";
 import { applyBoxesEvent, resetBoxes, setBoxesPluginOn } from "../../../lib/boxes/store";
 import { box, kind, provider } from "../../../lib/boxes/fixtures.test-helpers";
-import { installDom } from "../../../testing/dom";
+import { buttonNamed, click, installDom, settle, type } from "../../../testing/dom";
 
 let act: typeof import("react-dom/test-utils").act;
 let createRoot: typeof import("react-dom/client").createRoot;
 let BoxesPluginSection: typeof import("./BoxesPluginSection").BoxesPluginSection;
 
-const dom = installDom();
+installDom();
 
 before(async () => {
   ({ act } = await import("react-dom/test-utils"));
@@ -157,28 +157,7 @@ describe("the Ephemeral AI VMs settings section", () => {
     resetBoxes();
   });
 
-  const settle = async () => {
-    for (let i = 0; i < 5; i += 1) {
-      await act(async () => {
-        for (let j = 0; j < 10; j += 1) await Promise.resolve();
-      });
-    }
-  };
   const text = () => document.body.textContent ?? "";
-  const buttonNamed = (name: string) =>
-    [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.trim() === name);
-  const click = async (el: HTMLElement | null | undefined) => {
-    assert.ok(el, "element present");
-    await act(async () => el.click());
-    await settle();
-  };
-  const type = async (input: HTMLInputElement, value: string) => {
-    const setter = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")!.set!;
-    await act(async () => {
-      setter.call(input, value);
-      input.dispatchEvent(new Event("input", { bubbles: true }));
-    });
-  };
   const keyInput = () => document.querySelector<HTMLInputElement>("#box-provider-vultr-key");
 
   it("asks for the key in a masked field, refuses an empty one, and saves through the daemon", async () => {

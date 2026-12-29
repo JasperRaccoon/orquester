@@ -8,7 +8,7 @@ import { afterEach, before, beforeEach, describe, it } from "node:test";
 import { createElement } from "react";
 import type { Root } from "react-dom/client";
 import type { TailnetHttpsStatus } from "@orquester/api";
-import { installDom } from "../../testing/dom";
+import { buttonNamed, installDom } from "../../testing/dom";
 
 let act: typeof import("react-dom/test-utils").act;
 let createRoot: typeof import("react-dom/client").createRoot;
@@ -57,7 +57,6 @@ describe("TailnetSettings", () => {
   });
 
   const text = () => dom.window.document.body.textContent ?? "";
-  const button = (label: string) => [...dom.window.document.querySelectorAll("button")].find((b) => b.textContent?.trim() === label) as HTMLButtonElement | undefined;
 
   it("a refused setup names the fix; a served address shows with its QR code; the operator grant goes once allowed", async () => {
     let enableAnswers = 0;
@@ -79,17 +78,17 @@ describe("TailnetSettings", () => {
     };
     useAppStore.setState({ api: api as never, connectionStatus: "connected" } as never);
     await act(async () => root.render(createElement(TailnetSettings)));
-    assert.ok(button("Allow without sudo"), "serve needs sudo: the grant is offered");
+    assert.ok(buttonNamed("Allow without sudo"), "serve needs sudo: the grant is offered");
 
-    await act(async () => button("Set up")!.click());
+    await act(async () => buttonNamed("Set up")!.click());
     assert.match(text(), /Turn on HTTPS Certificates on the DNS page/);
 
-    await act(async () => button("Set up")!.click());
+    await act(async () => buttonNamed("Set up")!.click());
     assert.match(text(), /https:\/\/pc\.tail1\.ts\.net:10000/);
     assert.ok(dom.window.document.querySelector('svg[aria-label="QR code for https://pc.tail1.ts.net:10000"]'));
     assert.doesNotMatch(text(), /Turn on HTTPS Certificates/);
 
-    await act(async () => button("Allow without sudo")!.click());
-    assert.equal(button("Allow without sudo"), undefined);
+    await act(async () => buttonNamed("Allow without sudo")!.click());
+    assert.equal(buttonNamed("Allow without sudo"), undefined);
   });
 });

@@ -9,7 +9,7 @@ import { createElement } from "react";
 import type { Root } from "react-dom/client";
 
 import { bucket, historyResponse, tokens } from "./fixtures.test-helpers";
-import { installDom } from "../../testing/dom";
+import { buttonNamed, installDom } from "../../testing/dom";
 
 // Loaded once the DOM globals exist: react-dom decides at load time which DOM events it can use.
 let act: typeof import("react-dom/test-utils").act;
@@ -70,8 +70,6 @@ function render(onSetPrice: (model: string) => void): HTMLElement {
 /** A closed Modal gives focus back to its opener a tick later; let that run while the DOM exists. */
 const modalFocusRestore = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 const dialog = () => document.querySelector<HTMLElement>('[role="dialog"]');
-const buttonNamed = (scope: ParentNode, text: string) =>
-  [...scope.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.trim() === text) ?? null;
 
 describe("UsageOverviewPanel chart", () => {
   it("reads an agent's unknown cost in the hover readout as Unpriced, not $0.00", () => {
@@ -94,12 +92,12 @@ describe("UsageOverviewPanel model dialog", () => {
     const container = render((model) => prices.push(model));
     assert.equal(dialog(), null);
 
-    const row = buttonNamed(container.querySelector("tbody")!, "gpt-6-mystery");
+    const row = buttonNamed("gpt-6-mystery", container.querySelector("tbody")!);
     assert.ok(row, "the unpriced model has a row");
     act(() => row.click());
     assert.match(dialog()?.textContent ?? "", /gpt-6-mystery/);
 
-    act(() => buttonNamed(dialog()!, "Set price")!.click());
+    act(() => buttonNamed("Set price", dialog()!)!.click());
     assert.deepEqual(prices, ["gpt-6-mystery"]);
     assert.equal(dialog(), null);
     await modalFocusRestore();

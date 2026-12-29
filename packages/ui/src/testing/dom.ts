@@ -93,6 +93,33 @@ export function typeInto(input: HTMLInputElement | HTMLTextAreaElement, value: s
   });
 }
 
+/** The button whose text or label is `name`. */
+export function buttonNamed(name: string, within: ParentNode = document): HTMLButtonElement | undefined {
+  return [...within.querySelectorAll("button")].find((b) => b.textContent?.trim() === name || b.getAttribute("aria-label") === name);
+}
+
+/** Lets the promises under way answer, and what they cause render. */
+export async function settle(): Promise<void> {
+  for (let round = 0; round < 5; round += 1) {
+    await act(async () => {
+      for (let i = 0; i < 10; i += 1) await Promise.resolve();
+    });
+  }
+}
+
+export async function click(element: Element | null | undefined): Promise<void> {
+  assert.ok(element, "the element to click is there");
+  act(() => void element.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true })));
+  await settle();
+}
+
+/** `typeInto`, and what it leads to. */
+export async function type(input: HTMLInputElement | HTMLTextAreaElement | null | undefined, value: string): Promise<void> {
+  assert.ok(input, "the field to type into is there");
+  typeInto(input, value);
+  await settle();
+}
+
 export function select(start: Node, startOffset: number, end: Node, endOffset: number): Selection {
   const range = document.createRange();
   range.setStart(start, startOffset);

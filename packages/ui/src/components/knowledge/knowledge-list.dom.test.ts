@@ -21,7 +21,7 @@ import type {
 
 import { collections, entry, summary } from "../../lib/knowledge/fixtures.test-helpers";
 import type { KnowledgeQuery } from "./query-state";
-import { installDom } from "../../testing/dom";
+import { buttonNamed, click, installDom, settle, type } from "../../testing/dom";
 
 let act: typeof import("react-dom/test-utils").act;
 let createRoot: typeof import("react-dom/client").createRoot;
@@ -113,12 +113,6 @@ describe("the List view", () => {
     resetKnowledge();
   });
 
-  const settle = async () => {
-    await act(async () => {
-      for (let i = 0; i < 20; i += 1) await Promise.resolve();
-    });
-  };
-
   const show = async (api: Record<string, unknown> = {}, initial: Partial<KnowledgeQuery> = {}) => {
     const Harness = () => {
       const [query, setQuery] = useState<KnowledgeQuery>({ ...EMPTY, ...initial });
@@ -149,29 +143,11 @@ describe("the List view", () => {
   const doc = () => dom.window.document;
   const text = () => doc().body.textContent ?? "";
   const input = () => doc().querySelector('input[aria-label="Search entries"]') as HTMLInputElement;
-  const buttonNamed = (name: string) => {
-    const found = [...doc().querySelectorAll("button")].find((b) => b.textContent?.trim() === name || b.getAttribute("aria-label") === name);
-    assert.ok(found, `a button "${name}"`);
-    return found as HTMLButtonElement;
-  };
-  const click = async (element: Element) => {
-    await act(async () => {
-      element.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
-    });
-    await settle();
-  };
   const key = async (target: Element, keyName: string) => {
     await act(async () => {
       target.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: keyName, bubbles: true, cancelable: true }));
     });
     await settle();
-  };
-  const type = async (value: string) => {
-    const setter = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")!.set!;
-    await act(async () => {
-      setter.call(input(), value);
-      input().dispatchEvent(new dom.window.Event("input", { bubbles: true }));
-    });
   };
   const tick = async (ms: number) => {
     await act(async () => mock.timers.tick(ms));
@@ -228,7 +204,7 @@ describe("the List view", () => {
         }
       });
       assert.equal(lists.length, 1, "the plain list first");
-      await type("competitor");
+      await type(input(), "competitor");
       await tick(200);
       assert.equal(searches.length, 0, "not before 250 ms");
       await tick(50);
@@ -261,7 +237,7 @@ describe("the List view", () => {
     mock.timers.enable({ apis: ["setTimeout"] });
     try {
       await show();
-      await type("seo");
+      await type(input(), "seo");
       await tick(100);
       // Off to the Graph view within the wait: the words reach the query anyway.
       await act(async () => setListShown(false));
@@ -279,7 +255,7 @@ describe("the List view", () => {
     mock.timers.enable({ apis: ["setTimeout"] });
     try {
       await show();
-      await type("tips");
+      await type(input(), "tips");
       await tick(100);
       // "More like this" from the panel within the wait: an example query, without the words.
       await act(async () => setOutside({ ...EMPTY, similarTo: ["ke_seed0000000"] }));
@@ -316,12 +292,12 @@ describe("the List view", () => {
     // A refresh in flight: Load more waits for it (its answer replaces the list).
     hold = [];
     await refresh();
-    assert.equal(loadMore().disabled, true);
+    assert.equal(loadMore()?.disabled, true);
     await click(loadMore());
     assert.deepEqual(lists.map((q) => q.cursor), [undefined, undefined], "no page read meanwhile");
     hold.shift()!();
     await settle();
-    assert.equal(loadMore().disabled, false);
+    assert.equal(loadMore()?.disabled, false);
 
     // Load more, then a refresh before its page arrives: the refresh reads that page too.
     await click(loadMore());

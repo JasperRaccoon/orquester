@@ -12,7 +12,7 @@ import type { KnowledgeInsightsQuery, KnowledgeInsightsResponse } from "@orquest
 
 import { collection, summary } from "../../lib/knowledge/fixtures.test-helpers";
 import type { KnowledgeSelection } from "./KnowledgePanel";
-import { installDom } from "../../testing/dom";
+import { click, installDom, settle } from "../../testing/dom";
 
 let act: typeof import("react-dom/test-utils").act;
 let createRoot: typeof import("react-dom/client").createRoot;
@@ -88,12 +88,6 @@ describe("the Insights view", () => {
     resetKnowledge();
   });
 
-  const settle = async () => {
-    await act(async () => {
-      for (let i = 0; i < 20; i += 1) await Promise.resolve();
-    });
-  };
-
   const api = {
     getKnowledgeInsights: (query: KnowledgeInsightsQuery = {}) => {
       reads.push(query);
@@ -125,12 +119,6 @@ describe("the Insights view", () => {
     const found = doc().querySelector(`section[aria-label="${label}"]`);
     assert.ok(found, `a section "${label}"`);
     return found;
-  };
-  const click = async (element: Element) => {
-    await act(async () => {
-      element.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
-    });
-    await settle();
   };
 
   it("shows the four sections in order, each counted from its total", async () => {

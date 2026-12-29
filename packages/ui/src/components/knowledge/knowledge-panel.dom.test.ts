@@ -22,7 +22,7 @@ import {
 
 import { collection, collections, entry, event, status, summary } from "../../lib/knowledge/fixtures.test-helpers";
 import type { KnowledgeSelection } from "./KnowledgePanel";
-import { installDom, matchMediaStub } from "../../testing/dom";
+import { buttonNamed, click, installDom, matchMediaStub, settle } from "../../testing/dom";
 
 let act: typeof import("react-dom/test-utils").act;
 let createRoot: typeof import("react-dom/client").createRoot;
@@ -164,12 +164,6 @@ describe("the entry panel", () => {
     setPlainTextBody(false);
   });
 
-  const settle = async () => {
-    await act(async () => {
-      for (let i = 0; i < 30; i += 1) await Promise.resolve();
-    });
-  };
-
   const show = async (detail: KnowledgeEntryDetail | KnowledgeConceptDetail, opts: { findSimilar?: boolean; api?: object } = {}) => {
     const first: KnowledgeSelection =
       "concept" in detail ? { kind: "concept", id: detail.concept.id } : { kind: "entry", id: detail.entry.id };
@@ -198,17 +192,6 @@ describe("the entry panel", () => {
   const text = () => doc().body.textContent ?? "";
   const buttons = (name: string) =>
     [...doc().querySelectorAll("button")].filter((b) => b.textContent?.trim() === name || b.getAttribute("aria-label") === name);
-  const buttonNamed = (name: string, within: ParentNode = doc()) => {
-    const found = [...within.querySelectorAll("button")].find((b) => b.textContent?.trim() === name);
-    assert.ok(found, `a button "${name}"`);
-    return found as HTMLButtonElement;
-  };
-  const click = async (element: Element) => {
-    await act(async () => {
-      element.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
-    });
-    await settle();
-  };
 
   it("renders the body as Markdown without raw HTML or unsafe links, and as plain text on request", async () => {
     await show(openDetail());
@@ -224,7 +207,7 @@ describe("the entry panel", () => {
     assert.equal((body.querySelector("img")) === null, true, "raw HTML is not rendered");
 
     const toggle = buttonNamed("Plain text");
-    assert.equal(toggle.getAttribute("aria-pressed"), "false");
+    assert.equal(toggle?.getAttribute("aria-pressed"), "false");
     await click(toggle);
     const plain = doc().querySelector('[data-knowledge-body="plain"]');
     assert.ok(plain);
@@ -235,7 +218,7 @@ describe("the entry panel", () => {
     root = createRoot(doc().body.appendChild(doc().createElement("div")));
     await show(openDetail());
     assert.ok(doc().querySelector('[data-knowledge-body="plain"]'));
-    assert.equal(buttonNamed("Plain text").getAttribute("aria-pressed"), "true");
+    assert.equal(buttonNamed("Plain text")?.getAttribute("aria-pressed"), "true");
   });
 
   it("loads a remote image in the body only when clicked (no tracking pixel on open)", async () => {

@@ -14,14 +14,14 @@ import type { CreateProjectRequest } from "@orquester/api";
 import { ApiError } from "../../lib/api-client";
 import { useAppStore, type CreateProjectWithCommandOptions } from "../../store/app";
 import type { NewProjectPreset } from "./NewProjectModal";
-import { installDom } from "../../testing/dom";
+import { buttonNamed, installDom, type } from "../../testing/dom";
 
 // Loaded once the DOM globals exist: react-dom decides at load time which DOM events it can use.
 let act: typeof import("react-dom/test-utils").act;
 let createRoot: typeof import("react-dom/client").createRoot;
 let NewProjectModal: typeof import("./NewProjectModal").NewProjectModal;
 
-const dom = installDom();
+installDom();
 
 before(async () => {
   ({ act } = await import("react-dom/test-utils"));
@@ -107,17 +107,8 @@ describe("the new-project modal with a clone preset", () => {
     });
   };
 
-  const buttonNamed = (text: string) =>
-    [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.trim() === text);
   const nameInput = () => document.querySelector<HTMLInputElement>("#new-clone-name");
-  const typeName = async (value: string) => {
-    const input = nameInput()!;
-    const setter = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")!.set!;
-    await act(async () => {
-      setter.call(input, value);
-      input.dispatchEvent(new Event("input", { bubbles: true }));
-    });
-  };
+  const typeName = (value: string) => type(nameInput(), value);
 
   it("fixes the repo: titled after it, no mode tabs, URL or picker, the name empty and focused", async () => {
     await open(true, PRESET);

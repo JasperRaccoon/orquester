@@ -7,7 +7,7 @@ import { afterEach, before, it } from "node:test";
 import { createElement } from "react";
 import type { Root } from "react-dom/client";
 import type { RegistryEntry } from "@orquester/api";
-import { installDom } from "../../testing/dom";
+import { buttonNamed, click, installDom } from "../../testing/dom";
 
 // Loaded once the DOM globals exist: React DOM reads them when it loads.
 let act: typeof import("react-dom/test-utils").act;
@@ -31,14 +31,6 @@ afterEach(async () => {
   root = null;
   document.body.replaceChildren();
 });
-
-const button = (label: string) => [...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === label);
-
-const click = async (label: string) => {
-  const target = button(label);
-  assert.ok(target, `"${label}" is shown`);
-  await act(async () => target.click());
-};
 
 const failed = (id: string, entry: Partial<RegistryEntry>): RegistryEntry => ({
   id,
@@ -64,10 +56,10 @@ it("Retry runs the update again for an installed agent, and the installer for on
     await act(async () => root!.render(createElement(AgentsSettings)));
   };
   await open(failed("custom", { updateCmd: "custom update" }));
-  await click("Retry");
+  await click(buttonNamed("Retry"));
   await open(failed("claude", { installCmd: "curl | sh", updateCmd: "claude update" }));
-  await click("Retry");
+  await click(buttonNamed("Retry"));
   await open(failed("codex", { enabled: false, installCmd: "npm i", updateCmd: "codex update" }));
-  await click("Retry");
+  await click(buttonNamed("Retry"));
   assert.deepEqual(calls, ["update custom", "update claude", "install codex"]);
 });

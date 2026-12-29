@@ -6,7 +6,7 @@ import { createElement } from "react";
 import type { Root } from "react-dom/client";
 import type { SystemProcessInfo, SystemProcessesResponse } from "@orquester/api";
 import type { ApiClient } from "../../lib/api-client";
-import { installDom, matchMediaStub } from "../../testing/dom";
+import { click, installDom, matchMediaStub } from "../../testing/dom";
 
 // Loaded once the DOM globals exist: React DOM reads them when it loads.
 let act: typeof import("react-dom/test-utils").act;
@@ -65,7 +65,6 @@ const show = (processes: SystemProcessInfo[], selectedPid: number | null = null)
   );
 
 const pids = () => [...document.querySelectorAll("tr[data-pid]")].map((row) => Number(row.getAttribute("data-pid")));
-const click = (target: Element | null | undefined) => act(async () => (target as HTMLElement).click());
 
 it("rows revealed under the mouse keep their places while their figures change", async () => {
   await show([proc(1, 0, 50), proc(2, 1, 30), proc(3, 1, 10)]);

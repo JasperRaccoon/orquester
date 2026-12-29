@@ -9,7 +9,7 @@ import { afterEach, before, beforeEach, describe, it, mock } from "node:test";
 import { createElement } from "react";
 import type { Root } from "react-dom/client";
 import type { SystemResourcesResponse } from "@orquester/api";
-import { installDom } from "../../testing/dom";
+import { installDom, settle } from "../../testing/dom";
 
 // Loaded once the DOM globals exist: React DOM reads them when it loads.
 let act: typeof import("react-dom/test-utils").act;
@@ -63,14 +63,6 @@ describe("the host chip in the phone drawer", () => {
     }
   };
 
-  const flush = async () => {
-    for (let i = 0; i < 4; i += 1) {
-      await act(async () => {
-        await Promise.resolve();
-      });
-    }
-  };
-
   const chip = () => dom.window.document.querySelector('[aria-label^="Host: CPU"]');
 
   it("reads the host and shows CPU and memory once the drawer opens, and not before", async () => {
@@ -84,12 +76,12 @@ describe("the host chip in the phone drawer", () => {
         })
       );
     });
-    await flush();
+    await settle();
     assert.equal(reads, 0, "a closed drawer is off screen: nothing reads the host");
     assert.equal(chip(), null);
 
     await act(async () => useAppStore.setState({ sidebarDrawerOpen: true }));
-    await flush();
+    await settle();
     assert.equal(reads, 1);
     assert.equal(chip()?.getAttribute("aria-label"), "Host: CPU 12%, memory 50%");
   });
@@ -108,17 +100,17 @@ describe("the host chip in the phone drawer", () => {
       );
     useAppStore.setState({ sidebarDrawerOpen: true });
     await show({ ...api, systemResources: async () => ({ ...resources, supported: false }) });
-    await flush();
+    await settle();
     assert.equal(chip(), null);
     await show(api);
-    await flush();
+    await settle();
     assert.equal(chip()?.getAttribute("aria-label"), "Host: CPU 12%, memory 50%");
 
     await show({ ...api, systemResources: async () => { throw Object.assign(new Error("not found"), { status: 404 }); } });
-    await flush();
+    await settle();
     assert.equal(chip(), null, "the other server's numbers are not shown for this one");
     await show(api);
-    await flush();
+    await settle();
     assert.equal(chip()?.getAttribute("aria-label"), "Host: CPU 12%, memory 50%");
   });
 
@@ -143,11 +135,11 @@ describe("the host chip in the phone drawer", () => {
           })
         );
       });
-      await flush();
+      await settle();
       assert.equal(reads, 1);
       for (let tick = 0; tick < 3; tick += 1) {
         await act(async () => mock.timers.tick(3000));
-        await flush();
+        await settle();
       }
       assert.equal(reads, 1, "a refused credential is not sent again");
     } finally {

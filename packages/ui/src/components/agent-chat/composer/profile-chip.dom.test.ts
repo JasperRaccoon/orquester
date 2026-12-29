@@ -11,14 +11,14 @@ import { createElement } from "react";
 import type { Root } from "react-dom/client";
 import type { SessionProfileSummary } from "@orquester/api";
 
-import { installDom, matchMediaStub } from "../../../testing/dom";
+import { click, installDom, matchMediaStub } from "../../../testing/dom";
 import type { ProfileChipProps } from "./ProfileChip";
 
 let act: typeof import("react-dom/test-utils").act;
 let createRoot: typeof import("react-dom/client").createRoot;
 let ProfileChip: typeof import("./ProfileChip").ProfileChip;
 
-const dom = installDom({ pretendToBeVisual: true }, { matchMedia: matchMediaStub((query) => query.includes("min-width")) });
+installDom({ pretendToBeVisual: true }, { matchMedia: matchMediaStub((query) => query.includes("min-width")) });
 
 before(async () => {
   ({ act } = await import("react-dom/test-utils"));
@@ -79,12 +79,6 @@ describe("composer profile chip", () => {
   };
 
   const trigger = () => document.querySelector<HTMLButtonElement>("[data-composer-profile-chip]")!;
-  const click = async (element: Element | null | undefined) => {
-    assert.ok(element);
-    await act(async () => {
-      (element as HTMLElement).dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
-    });
-  };
 
   it("names Global, lists the profiles, and disables one not ready for the chat's agent", async () => {
     const picked: (string | null)[] = [];

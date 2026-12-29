@@ -23,7 +23,7 @@ import {
   type PluginInfo
 } from "@orquester/api";
 import { applyMachinesEvent, resetMachines, type MachinesApi } from "../../lib/machines/store";
-import { installDom } from "../../testing/dom";
+import { buttonNamed, click, installDom, typeInto } from "../../testing/dom";
 
 // Loaded once the DOM globals exist: React DOM reads them when it loads.
 let act: typeof import("react-dom/test-utils").act;
@@ -128,21 +128,10 @@ describe("DevicesSettings", () => {
   };
 
   const doc = () => dom.window.document;
-  const button = (text: string) => [...doc().querySelectorAll("button")].find((b) => b.textContent?.trim() === text) as HTMLButtonElement | undefined;
-  const click = async (element: Element) => {
-    await act(async () => {
-      element.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
-    });
-  };
   const type = async (input: HTMLInputElement, value: string) => {
-    await act(async () => {
-      input.focus();
-      Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")!.set!.call(input, value);
-      input.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
-    });
-    await act(async () => {
-      input.blur();
-    });
+    act(() => input.focus());
+    typeInto(input, value);
+    await act(async () => input.blur());
   };
 
   const mini: MachineSummary = {
@@ -197,10 +186,10 @@ describe("DevicesSettings", () => {
 
   it("starts scoped Android setup and renders progress, failure and completion", async () => {
     await show();
-    const all = button("Install all");
+    const all = buttonNamed("Install all");
     assert.ok(all, "Install all shows while something is missing");
     await click(all);
-    await click(button("Install")!);
+    await click(buttonNamed("Install"));
     assert.deepEqual(calls, [
       ["setup", ["android", {}]],
       ["setup", ["android", { actions: ["install-sdk"] }]]
@@ -240,7 +229,7 @@ describe("DevicesSettings", () => {
 
   it("without the box provider the Mac host controls point to Plugins", async () => {
     await show();
-    await click(button("Set up in Plugins")!);
+    await click(buttonNamed("Set up in Plugins"));
     assert.equal(useAppStore.getState().settingsSection, "plugins");
     const lifetime = doc().querySelector<HTMLInputElement>('input[aria-label="Lifetime in minutes"]')!;
     assert.equal(lifetime.disabled, true);
@@ -302,7 +291,7 @@ describe("DevicesSettings", () => {
     await show();
     const toggle = [...doc().querySelectorAll("button")].find((b) => b.textContent?.includes("Fleet (preview)"))!;
     await click(toggle);
-    await click(button("Pool only")!);
+    await click(buttonNamed("Pool only"));
     assert.deepEqual(calls, [["settings", { pool: { placement: "pool-only" } }]]);
     // The Android (Linux) hosts' own time limit, apart from the Mac hosts' Lifetime.
     const lifetime = doc().querySelector<HTMLInputElement>('input[aria-label="Android host lifetime in minutes"]')!;

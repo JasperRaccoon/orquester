@@ -7,7 +7,7 @@ import { afterEach, before, it } from "node:test";
 import { createElement } from "react";
 import type { Root } from "react-dom/client";
 import type { DaemonConfig } from "@orquester/config";
-import { installDom } from "../../testing/dom";
+import { buttonNamed, click, installDom, type } from "../../testing/dom";
 
 // Loaded once the DOM globals exist: React DOM reads them when it loads.
 let act: typeof import("react-dom/test-utils").act;
@@ -18,7 +18,7 @@ let useAppStore: typeof import("../../store/app").useAppStore;
 
 let root: Root | null = null;
 
-const dom = installDom({ pretendToBeVisual: true });
+installDom({ pretendToBeVisual: true });
 
 before(async () => {
   ({ act } = await import("react-dom/test-utils"));
@@ -33,8 +33,6 @@ afterEach(async () => {
   root = null;
   document.body.replaceChildren();
 });
-
-const button = (label: string) => [...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === label);
 
 it("a save that never reached the server says so", async () => {
   const config = {
@@ -56,11 +54,8 @@ it("a save that never reached the server says so", async () => {
   );
   const dir = [...document.querySelectorAll("input")].find((input) => input.value === "/w");
   assert.ok(dir, "the workspaces directory is editable");
-  await act(async () => {
-    Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")!.set!.call(dir, "/w2");
-    dir.dispatchEvent(new Event("input", { bubbles: true }));
-  });
-  await act(async () => button("Save changes")!.click());
+  await type(dir, "/w2");
+  await click(buttonNamed("Save changes"));
   assert.match(document.querySelector('[role="alert"]')?.textContent ?? "", /connect ECONNREFUSED/);
-  assert.ok(button("Save changes"), "the edit is kept to save again");
+  assert.ok(buttonNamed("Save changes"), "the edit is kept to save again");
 });

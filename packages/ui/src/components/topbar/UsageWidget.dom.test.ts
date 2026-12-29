@@ -12,7 +12,7 @@ import type { Root } from "react-dom/client";
 import type { UsageHistoryResponse, UsageResponse, UsageTokensResponse } from "@orquester/api";
 
 import type { ApiClient } from "../../lib/api-client";
-import { installDom } from "../../testing/dom";
+import { buttonNamed, installDom } from "../../testing/dom";
 
 // Loaded once the DOM globals exist: react-dom decides at load time which DOM events it can use.
 let act: typeof import("react-dom/test-utils").act;
@@ -111,8 +111,6 @@ describe("the popover's Cost tab", () => {
       await settle();
     });
   };
-  const buttonNamed = (name: string) =>
-    [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.trim() === name) ?? null;
 
   const openCostTab = async (api: ApiClient) => {
     useAppStore.setState({ api, usage, usageTokens: null });
