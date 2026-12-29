@@ -39,6 +39,7 @@ import {
 } from "@orquester/api/agent-chat";
 
 import { isMissing } from "../agent-profile/infra/tree.ts";
+import { errnoOf } from "../boxes/remote/fs/errors.ts";
 import { isInside } from "../path-probes.ts";
 import { callerHostPath } from "./addressing.ts";
 import type { ThreadCaller, ToolCaller } from "./catalog/contract.ts";
@@ -80,8 +81,6 @@ function chatThread(caller: ToolCaller): ThreadCaller {
   if (caller.kind !== "thread") throw new ToolError("PERMISSION_DENIED", "Chat images belong to an agent chat.");
   return caller;
 }
-
-const errnoOf = (error: unknown): unknown => (typeof error === "object" && error !== null ? (error as { code?: unknown }).code : undefined);
 
 /** `bytes` as an image named after `name` with its real type's extension, or the refusal. */
 function asImage(bytes: Buffer, name: string, extra: Pick<ResolvedChatImage, "attachmentId" | "path"> = {}): ResolvedChatImage {
