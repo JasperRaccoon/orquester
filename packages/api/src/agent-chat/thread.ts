@@ -162,7 +162,7 @@ export interface PendingWakeTask {
 }
 
 /**
- * A pending WAKE (agent-host restart safety, 2026-10-23): a background task — a subagent, a
+ * A pending WAKE (agent-host restart safety): a background task — a subagent, a
  * background shell — finished after the thread's last turn settled, on a provider that starts a
  * turn by itself to hand the agent that result (Claude, Grok, OpenCode), and no turn has started
  * since. While it is set the agent is about to continue on its own: a deploy's drain waits for

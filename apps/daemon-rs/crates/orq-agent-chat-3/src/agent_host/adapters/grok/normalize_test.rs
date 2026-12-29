@@ -1372,7 +1372,7 @@ fn a_session_tool_through_use_tool_is_never_an_app() {
     assert_eq!(page_of(&twice), page_reference());
 }
 
-// --- A shell's own process is what says it still runs (2026-10-23): the pid the CLI's `BackgroundTaskStarted` reports (fixture 11) rides the track ---
+// --- A shell's own process is what says it still runs: the pid the CLI's `BackgroundTaskStarted` reports (fixture 11) rides the track ---
 
 /// a background shell's pid is kept, so the host can tell a quiet shell from a gone one
 #[test]

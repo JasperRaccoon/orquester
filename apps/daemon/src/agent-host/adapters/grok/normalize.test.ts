@@ -1505,7 +1505,7 @@ test("a session tool reached through use_tool is never an app, even with a ui://
 });
 
 // ---------------------------------------------------------------------------
-// A shell's own process is what says it still runs (2026-10-23): the pid the
+// A shell's own process is what says it still runs: the pid the
 // CLI's `BackgroundTaskStarted` reports (fixture 11) rides the track
 // ---------------------------------------------------------------------------
 
