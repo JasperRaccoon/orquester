@@ -350,8 +350,7 @@ export async function refreshProvider(
     // was otherwise discarded silently.
     providers: state.providers.some((provider) => provider.id === refreshed.id)
       ? state.providers.map((provider) => (provider.id === refreshed.id ? refreshed : provider))
-      : [...state.providers, refreshed],
-    loadedAt: new Date().toISOString()
+      : [...state.providers, refreshed]
   }));
   publishAmbientFacts([refreshed]);
 }

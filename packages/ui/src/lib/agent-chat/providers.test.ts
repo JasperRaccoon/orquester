@@ -158,9 +158,14 @@ describe("only the newest answer of the current daemon is kept", () => {
         reads += 1;
         if (reads === 1) throw new Error("offline");
         return { providers: [provider({ version: "b" })], hostInstanceId: "h2" };
+      },
+      async refreshProvider() {
+        return { provider: provider({ id: "codex", refIds: ["codex"] }), changed: true };
       }
     } as unknown as AgentChatTransport;
     await loadProviders(b);
+    // One refreshed row is not the catalog: the rest is still the left daemon's.
+    await refreshProvider(b, "codex");
     await loadProviders(b);
     assert.deepEqual(shown(), ["b"]);
   });
