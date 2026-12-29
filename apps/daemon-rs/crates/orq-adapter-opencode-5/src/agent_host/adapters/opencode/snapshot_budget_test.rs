@@ -2,16 +2,10 @@
 //!
 //! the cold snapshot budget.
 //!
-//! The defect, measured on a real host: the first `POST /api/agent/providers/opencode/refresh` answered an error after **10 435 ms**, because the
-//! host wrapped the whole probe in the 10 s auth window while the probe had to *start* an `opencode serve` (seconds) before it could read a 4.3 MB
-//! catalogue (more seconds). The same call warm takes ~474 ms → ~34 ms. So the user's first visit to Settings showed no OpenCode at all and had to
-//! retry blind.
+//! A cold probe starts a server, then reads the catalogue, within [`OPENCODE_SNAPSHOT_TIMEOUT_MS`]. Drives the real adapter against
+//! `testing/peer.rs`, whose `slow` mode is bound but holds the readiness line until the test signals it.
 //!
-//! The fix is two-phase and budgeted as such: wait for readiness, then read the catalogue, with the host's ceiling for this one probe covering both
-//! ([`OPENCODE_SNAPSHOT_TIMEOUT_MS`]). These tests drive the real adapter against the scripted mock peer in `testing/peer.rs`, whose `slow` mode
-//! binds its port and *then* holds the readiness line, exactly the window the budget used to be spent in, until the test signals it.
-//!
-//! Peer startup ends when the test signals readiness. The registry's custom timeout contract is owned by the orchestration's snapshot tests.
+//! The registry's custom timeout contract is owned by the orchestration's snapshot tests.
 use super::project_key_test::{context, one_at_a_time};
 use super::*;
 use orq_adapter_opencode_2::agent_host::adapters::opencode::semver::MINIMUM_OPENCODE_VERSION;
