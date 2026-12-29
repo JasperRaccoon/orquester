@@ -1429,7 +1429,8 @@ describe("claude normaliser — a background shell carries its command and its o
       "Command running in background with ID: x1. Output is being written to: /home/u/private.txt. You will be notified when it completes.";
     for (const [name, input] of [
       ["Read", { file_path: "/w/notes.md" }],
-      ["Bash", { command: "cat notes.md" }]
+      ["Bash", { command: "cat notes.md" }],
+      ["Agent", { prompt: "read the notes", run_in_background: true }]
     ] as const) {
       const changes: BackgroundShellChange[] = [];
       const { normalizer, feed } = feedable({ onBackgroundShell: (change) => changes.push(change) });

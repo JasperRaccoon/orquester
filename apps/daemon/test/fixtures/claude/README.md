@@ -772,7 +772,8 @@ clearing liveness promptly. Neither is a roster event. T3 ignores the level enti
 
 That line is the **only** place the path appears while the command runs — `task_notification`
 reports `output_file` when it is already over (and `""` for a foreground task, which must not
-overwrite what the launch line said). The adapter parses the path out of that text and the session
+overwrite what the launch line said). The adapter parses the path out of that text (only when it answers a
+command that asked for the background, or that `tool_use_result.backgroundTaskId` names) and the session
 tails the file; without it the shell's drill-in read "This agent has not reported anything yet" for
 the whole run. `task_notification.summary` carries the exit code as `(exit code N)` — the only
 place the CLI reports it.

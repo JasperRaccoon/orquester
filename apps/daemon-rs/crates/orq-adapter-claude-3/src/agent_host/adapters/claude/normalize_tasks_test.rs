@@ -387,7 +387,11 @@ fn the_launch_tool_result_names_the_file_to_tail() {
 fn a_quoted_launch_sentence_is_not_a_launch() {
     let quoted = "Command running in background with ID: x1. Output is being written to: /home/u/private.txt. You will be notified when it \
                   completes.";
-    for (name, input) in [("Read", json!({ "file_path": "/w/notes.md" })), ("Bash", json!({ "command": "cat notes.md" }))] {
+    for (name, input) in [
+        ("Read", json!({ "file_path": "/w/notes.md" })),
+        ("Bash", json!({ "command": "cat notes.md" })),
+        ("Agent", json!({ "prompt": "read the notes", "run_in_background": true })),
+    ] {
         let (normalizer, changes) = with_shell_changes();
         begin(&normalizer, "turn-1");
         stream(&normalizer, tool_start(BASH_TOOL_USE_ID, name, input));
