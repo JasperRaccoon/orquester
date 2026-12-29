@@ -91,7 +91,7 @@ async fn project(thread_id: &str, messages: Vec<Value>) -> Vec<RuntimeEvent> {
         has_exited: Rc::new(|| false),
         release: Rc::new(|| {}),
     });
-    let deps = OpenCodeThreadSessionDeps { ctx, emit: Rc::new(|_| {}), on_closed: Rc::new(|_| {}) };
+    let deps = OpenCodeThreadSessionDeps { ctx, emit: Rc::new(|_| {}), on_closed: Rc::new(|_| {}), on_settled: Rc::new(|_| {}) };
     let model = ModelSelection { model: "provider/model".to_owned(), ..Default::default() };
     let input = StartOpenCodeSessionInput::new(thread_id, "/repo", model, RuntimeMode::ApprovalRequired, server);
     let session = OpenCodeThreadSession::start(deps, input).await.unwrap();

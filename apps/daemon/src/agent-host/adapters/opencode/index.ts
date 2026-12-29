@@ -310,7 +310,7 @@ class OpenCodeAdapterImpl implements AgentAdapter {
    * each thread's next turn starts a fresh server through the host's usual
    * `ensureSession`. A server with work running is marked instead and recycled
    * ONCE, the first time it is found idle afterwards (re-checked after its
-   * events, a released reference and each operation's end); running turns are
+   * events, a released reference and each operation's or ancestry probe's end); running turns are
    * never disturbed.
    *
    * `recycled` counts servers stopped by this call, `deferred` the ones marked.
@@ -813,7 +813,8 @@ class OpenCodeAdapterImpl implements AgentAdapter {
             this.servers.delete(threadId);
             this.startInputs.delete(threadId);
             void boxServer?.launch.close();
-          }
+          },
+          onSettled: (threadId) => this.noteSettled(threadId)
         },
         {
           threadId: input.threadId,
@@ -930,8 +931,8 @@ class OpenCodeAdapterImpl implements AgentAdapter {
   }
 
   /**
-   * An operation that held the session's prompt lock ended: a recycle
-   * deferred behind it may go now (the lock's release emits no event).
+   * Something that held the session ended without an event (its prompt lock,
+   * an ancestry probe): a recycle deferred behind it may go now.
    */
   private noteSettled(threadId: string): void {
     if (this.recyclePending.size > 0) {

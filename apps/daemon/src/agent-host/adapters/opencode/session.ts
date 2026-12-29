@@ -235,6 +235,8 @@ interface OpenCodeThreadSessionDeps {
    * with no exit at all.
    */
   onClosed: (threadId: string) => void;
+  /** Something `isIdleForRecycle` waits for ended without necessarily emitting an event. */
+  onSettled: (threadId: string) => void;
 }
 
 interface StartOpenCodeSessionInput {
@@ -278,6 +280,7 @@ export class OpenCodeThreadSession {
   private readonly firstConnection = createDeferred();
   /** Resolves once `doStop` runs, so shared-promise listeners can detach. */
   private readonly closed$ = createDeferred();
+  /** The ancestry probes under way (`resolveAncestry`) and the attempts each has made. */
   private readonly ancestryAttempts = new Map<string, number>();
   /** The interrupts under way (`asInterrupt`), each settling when it ends. */
   private readonly interruptFlights = new Set<Promise<void>>();
@@ -660,8 +663,9 @@ export class OpenCodeThreadSession {
   /**
    * Nothing runs on this thread — no turn, no prompt or
    * compaction or rollback in progress, no run the server says is busy, no
-   * interrupt ending, no request waiting on the user, no live subagent (a
-   * background `task` can wake the parent later, which needs the stream).
+   * interrupt ending, no request waiting on the user, none whose session is
+   * still being traced to this thread, no live subagent (a background `task`
+   * can wake the parent later, which needs the stream).
    * Only such a session may be let go of by a server recycle.
    */
   isIdleForRecycle(): boolean {
@@ -682,6 +686,7 @@ export class OpenCodeThreadSession {
       state.heldRequestIds.size === 0 &&
       this.interruptFlights.size === 0 &&
       this.descendantAborts.size === 0 &&
+      this.ancestryAttempts.size === 0 &&
       !this.hasLiveSubagents()
     );
   }
@@ -1604,35 +1609,41 @@ export class OpenCodeThreadSession {
     const terminal = raw.type !== "permission.asked" && raw.type !== "question.asked";
     const limit = terminal ? ANCESTRY_TERMINAL_MAX_ATTEMPTS : ANCESTRY_ASKED_MAX_ATTEMPTS;
     if (attempt >= limit) {
-      this.ancestryAttempts.delete(key);
+      this.endAncestryProbe(key);
       return;
     }
     this.ancestryAttempts.set(key, attempt + 1);
 
     const outcome = await this.resolveSessionRoot(sessionId);
     if (this.closed) {
-      this.ancestryAttempts.delete(key);
+      this.endAncestryProbe(key);
       return;
     }
     if (outcome === "descendant") {
-      this.ancestryAttempts.delete(key);
+      this.endAncestryProbe(key);
       const { events, signals } = normalizeOpenCodeEvent(this.state, raw, this.normalizeContext());
       this.apply({ events, signals: signals.filter((signal) => signal.kind !== "ancestry-probe") });
       return;
     }
     if (outcome === "foreign") {
       // A fully-walked tree with a different root: retrying cannot change it.
-      this.ancestryAttempts.delete(key);
+      this.endAncestryProbe(key);
       return;
     }
     // "unknown" — the walk could not complete (a transient read, a session not
     // yet visible). Back off and try again, within the cap.
     await this.backoff(backoffMs(attempt, 250, 5_000));
     if (this.closed) {
-      this.ancestryAttempts.delete(key);
+      this.endAncestryProbe(key);
       return;
     }
     void this.resolveAncestry(sessionId, raw);
+  }
+
+  /** The end of a retry chain need not emit an event, so the adapter is told: a recycle may wait for it. */
+  private endAncestryProbe(key: string): void {
+    this.ancestryAttempts.delete(key);
+    this.deps.onSettled(this.state.threadId);
   }
 
   /**

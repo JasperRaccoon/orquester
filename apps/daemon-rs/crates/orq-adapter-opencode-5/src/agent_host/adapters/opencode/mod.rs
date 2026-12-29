@@ -401,8 +401,8 @@ impl OpenCodeAdapter {
         .detach();
     }
 
-    /// Something of the thread ended (an operation that held the session's prompt lock, whose release emits no event) or was said: a recycle deferred
-    /// behind it may go now.
+    /// Something that held the session ended without an event (its prompt lock, an ancestry probe) or was said: a recycle deferred behind it may go
+    /// now.
     fn note_settled(self: &Rc<Self>, thread_id: &str) {
         if self.recycle_pending.borrow().is_empty() {
             return;
@@ -792,7 +792,7 @@ impl OpenCodeAdapter {
                 bridge,
             });
         }
-        let (emitter, closer, closing) = (self.me.clone(), self.me.clone(), launch.cloned());
+        let (emitter, closer, settler, closing) = (self.me.clone(), self.me.clone(), self.me.clone(), launch.cloned());
         let deps = OpenCodeThreadSessionDeps {
             // boxes: attachments are copied into the box and named by their box path.
             ctx: launch.map_or_else(|| self.ctx.clone(), |launch| launch.adapter_context(&self.ctx)),
@@ -809,6 +809,11 @@ impl OpenCodeAdapter {
                 }
                 if let Some(launch) = &closing {
                     launch.close().detach();
+                }
+            }),
+            on_settled: Rc::new(move |thread_id| {
+                if let Some(adapter) = settler.upgrade() {
+                    adapter.note_settled(thread_id);
                 }
             }),
         };

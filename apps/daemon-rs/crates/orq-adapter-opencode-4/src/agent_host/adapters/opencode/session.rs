@@ -176,6 +176,8 @@ pub struct OpenCodeThreadSessionDeps {
     /// `(thread_id)`, called exactly once: after `session.exited` has been emitted, or, for a server recycle
     /// ([`OpenCodeThreadSession::detach_for_recycle`]), when the idle session is let go of with no exit at all.
     pub on_closed: Rc<dyn Fn(&str)>,
+    /// `(thread_id)`: something [`OpenCodeThreadSession::is_idle_for_recycle`] waits for ended without necessarily emitting an event.
+    pub on_settled: Rc<dyn Fn(&str)>,
 }
 
 /// [`OpenCodeThreadSession::start`]'s input. No `Debug`: `session_tools` holds a credential.
@@ -286,6 +288,7 @@ pub struct OpenCodeThreadSession {
     first_connection: Deferred<()>,
     /// Resolves once the stop runs, so shared-promise listeners can detach.
     closed_deferred: Deferred<()>,
+    /// The ancestry probes under way (`resolve_ancestry`) and the attempts each has made.
     ancestry_attempts: RefCell<IndexMap<String, i64>>,
     /// The interrupts under way (`as_interrupt`), each settling when it ends; compared with `Promise::ptr_eq`.
     interrupt_flights: RefCell<Vec<Promise<()>>>,
@@ -629,8 +632,8 @@ impl OpenCodeThreadSession {
     }
 
     /// Nothing runs on this thread: no turn, no prompt or compaction or rollback in progress, no run the server says is busy, no
-    /// interrupt ending, no request waiting on the user, no live subagent (a background `task` can wake the parent later, which needs the
-    /// stream). Only such a session may be let go of by a server recycle.
+    /// interrupt ending, no request waiting on the user, none whose session is still being traced to this thread, no live subagent (a
+    /// background `task` can wake the parent later, which needs the stream). Only such a session may be let go of by a server recycle.
     pub fn is_idle_for_recycle(&self) -> bool {
         let state = self.state.borrow();
         !self.closed.get()
@@ -648,6 +651,7 @@ impl OpenCodeThreadSession {
             && state.held_request_ids.is_empty()
             && self.interrupt_flights.borrow().is_empty()
             && self.descendant_aborts.borrow().is_empty()
+            && self.ancestry_attempts.borrow().is_empty()
             && !has_live_child_agents(&state)
     }
 
@@ -1516,7 +1520,7 @@ impl OpenCodeThreadSession {
             }
             match outcome {
                 SessionRoot::Descendant => {
-                    self.ancestry_attempts.borrow_mut().shift_remove(&key);
+                    self.end_ancestry_probe(&key);
                     let mut result = normalize_open_code_event(&mut self.state.borrow_mut(), &raw, &self.normalize_context());
                     result.signals.retain(|signal| !matches!(signal, NormalizerSignal::AncestryProbe { .. }));
                     self.apply(result);
@@ -1531,7 +1535,14 @@ impl OpenCodeThreadSession {
                 break;
             }
         }
-        self.ancestry_attempts.borrow_mut().shift_remove(&key);
+        self.end_ancestry_probe(&key);
+    }
+
+    /// The end of a retry chain need not emit an event, so the adapter is told: a recycle may wait for it.
+    fn end_ancestry_probe(&self, key: &str) {
+        self.ancestry_attempts.borrow_mut().shift_remove(key);
+        let thread_id = self.state.borrow().thread_id.clone();
+        (self.deps.on_settled)(&thread_id);
     }
 
     /// Walk a session's `parentID` chain.

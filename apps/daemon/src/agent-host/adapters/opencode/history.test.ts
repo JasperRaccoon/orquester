@@ -70,7 +70,7 @@ async function project(threadId: string, messages: OpenCodeMessageWithParts[]): 
     if (path === "/session/status") return Response.json({});
     return Response.json([]);
   };
-  const session = await OpenCodeThreadSession.start({ ctx, emit() {}, onClosed() {} }, {
+  const session = await OpenCodeThreadSession.start({ ctx, emit() {}, onClosed() {}, onSettled() {} }, {
     threadId, cwd: "/repo", modelSelection: { model: "provider/model" }, runtimeMode: "approval-required",
     server: {
       url: "http://opencode.test", version: "1.18.32", projectDir: "/repo", poolKey: "global", pid: undefined, contextMaximums: new Map(),

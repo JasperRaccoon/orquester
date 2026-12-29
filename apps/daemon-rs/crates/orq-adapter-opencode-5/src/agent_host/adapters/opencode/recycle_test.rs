@@ -49,15 +49,20 @@ fn gone(server: &PeerServer) -> bool {
     kill(server.pid, Signal::from(0)).is_err_and(|error| error.code() == Some("ESRCH"))
 }
 
+/// A `GET` that waits: `reached` resolves when one arrived, and it is answered once `open` resolves.
+#[derive(Clone)]
+struct HeldRead {
+    suffix: &'static str,
+    reached: Deferred<()>,
+    open: Deferred<()>,
+}
+
 #[derive(Default)]
 struct FakeOpenCode {
     requests: RefCell<Vec<RecordedRequest>>,
     /// Every server started, in start order.
     servers: RefCell<Vec<PeerServer>>,
-    /// While set, `GET /session/:id/message` answers only once it resolves (a history read in flight).
-    messages_gate: RefCell<Option<Promise<()>>>,
-    /// Resolved by the first gated `GET /session/:id/message`.
-    messages_requested: Deferred<()>,
+    held: RefCell<Option<HeldRead>>,
     sessions: RefCell<IndexMap<String, Value>>,
     stream: RefCell<Option<ServerResponse>>,
 }
@@ -68,6 +73,13 @@ fn answer(response: &ServerResponse, status: i64, body: Value) {
 }
 
 impl FakeOpenCode {
+    /// Hold every `GET` whose path ends in `suffix`.
+    fn hold(&self, suffix: &'static str) -> HeldRead {
+        let held = HeldRead { suffix, reached: Deferred::new(), open: Deferred::new() };
+        self.held.replace(Some(held.clone()));
+        held
+    }
+
     async fn handle(self: Rc<Self>, request: IncomingMessage, response: ServerResponse) {
         // A peer killed mid-request leaves one that never ends.
         let Ok(text) = request.collect_text().await else { return };
@@ -86,6 +98,11 @@ impl FakeOpenCode {
         let directory = url.search_params().get("directory").map(str::to_owned);
         let body = (!text.is_empty()).then(|| rt::json::parse(&text).unwrap());
         self.requests.borrow_mut().push(RecordedRequest { method: method.clone(), origin, path: path.clone(), directory: directory.clone(), body });
+        let held = self.held.borrow().clone().filter(|held| method == "GET" && path.ends_with(held.suffix));
+        if let Some(held) = held {
+            held.reached.resolve(());
+            held.open.promise().await;
+        }
         match (method.as_str(), path.as_str()) {
             (_, "/event") => {
                 response.write_head(200, [("content-type", "text/event-stream")]).unwrap();
@@ -118,11 +135,6 @@ impl FakeOpenCode {
                 response.end();
             }
             (_, "message" | "children") => {
-                let gate = self.messages_gate.borrow().clone();
-                if let Some(gate) = gate.filter(|_| tail == "message" && method == "GET") {
-                    self.messages_requested.resolve(());
-                    gate.await;
-                }
                 answer(&response, 200, json!([]));
             }
             _ => answer(&response, 404, json!({})),
@@ -513,18 +525,36 @@ async fn history_reads_and_rewind_bring_a_recycled_session_back() {
 async fn a_recycle_never_stops_the_server_under_a_history_read() {
     let h = Harness::new().await;
     h.first_start().await;
-    let gate = Deferred::new();
-    h.fake.messages_gate.replace(Some(gate.promise()));
+    let read = h.fake.hold("/message");
     let reading = h.adapter.read_thread(HOST_THREAD_ID);
-    h.fake.messages_requested.promise().await;
+    read.reached.promise().await;
 
     assert_eq!(h.recycle(None).await, (0, 1));
     assert!(!gone(&h.server(0)), "the read's server stays up");
-    gate.resolve(());
+    read.open.resolve(());
     assert!(reading.await.is_ok());
     h.wait_for_exit(&h.server(0)).await;
     assert!(gone(&h.server(0)), "recycled once the read ended");
     assert!(!h.has_exited_event());
+    h.dispose().await;
+}
+
+/// a recycle waits while an ask's session is still being traced; it goes once the trace ends
+#[rt::test]
+async fn a_recycle_waits_while_an_asks_session_is_traced() {
+    let h = Harness::new().await;
+    h.first_start().await;
+    let trace = h.fake.hold("/session/ses_unlinked");
+    let ask = json!({ "id": "per_1", "sessionID": "ses_unlinked", "permission": "bash", "patterns": ["echo hi"] });
+    h.fake.push(json!({ "type": "permission.asked", "properties": ask }));
+    trace.reached.promise().await;
+
+    assert_eq!(h.recycle(None).await, (0, 1));
+    assert!(h.adapter.has_session(HOST_THREAD_ID), "the ask may still become this thread's card");
+    // The session is nobody's: the trace ends without an event.
+    trace.open.resolve(());
+    h.wait_for_exit(&h.server(0)).await;
+    assert!(!h.adapter.has_session(HOST_THREAD_ID));
     h.dispose().await;
 }
 

@@ -28,7 +28,7 @@ import type { AgentAdapter, StartSessionInput } from "../../adapter.ts";
 import { opencodeProfilePoolKey } from "../../../session-profiles/manifest/opencode.ts";
 import { writePreparedManifest } from "../../../session-profiles/manifest.ts";
 import type { HostThreadProfile } from "../../host-protocol.ts";
-import { createDeferred } from "../../orchestration/runtime-seams.ts";
+import { createDeferred, type Deferred } from "../../orchestration/runtime-seams.ts";
 import { createFakeContext } from "../codex/testing.ts";
 import { ProfileLaunchError } from "../profile-manifest.ts";
 import { createOpenCodeAdapter } from "./index.ts";
@@ -64,20 +64,30 @@ function gone(server: PeerServer): boolean {
   }
 }
 
+/** A `GET` that waits: `reached` resolves when one arrived, and it is answered once `open` resolves. */
+interface HeldRead {
+  suffix: string;
+  reached: Deferred<void>;
+  open: Deferred<void>;
+}
+
 class FakeOpenCode {
   readonly requests: RecordedRequest[] = [];
   /** Every server started, in start order. */
   readonly servers: PeerServer[] = [];
-  /** While set, `GET /session/:id/message` answers only once it resolves (a history read in flight). */
-  messagesGate: Promise<void> | undefined;
-  /** Resolved by the first gated `GET /session/:id/message`. */
-  readonly messagesRequested = createDeferred();
   readonly http = createServer((req, res) => {
     void this.handle(req, res);
   });
   private readonly sessions = new Map<string, { id: string; directory: string }>();
   private stream: ServerResponse | undefined;
+  private held: HeldRead | undefined;
   private nextSession = 0;
+
+  /** Hold every `GET` whose path ends in `suffix`. */
+  hold(suffix: string): HeldRead {
+    this.held = { suffix, reached: createDeferred(), open: createDeferred() };
+    return this.held;
+  }
 
   private async handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const chunks: Buffer[] = [];
@@ -100,6 +110,10 @@ class FakeOpenCode {
       this.stream = res;
       return;
     }
+    if (method === "GET" && this.held !== undefined && path.endsWith(this.held.suffix)) {
+      this.held.reached.resolve();
+      await this.held.open.promise;
+    }
     if (path === "/session" && method === "POST") {
       this.nextSession += 1;
       const record = { id: `ses_${this.nextSession}`, directory: url.searchParams.get("directory") ?? "/repo" };
@@ -121,10 +135,6 @@ class FakeOpenCode {
         return;
       }
       if (tail === "/abort") return json(res, true);
-      if (tail === "/message" && method === "GET" && this.messagesGate !== undefined) {
-        this.messagesRequested.resolve();
-        await this.messagesGate;
-      }
       if (tail === "/message" || tail === "/children") return json(res, []);
     }
     json(res, {}, 404);
@@ -456,23 +466,46 @@ test("history reads and rewind on a recycled idle thread bring its session back 
 
 test("a recycle never stops the server under a history read; it goes once the read ends", async (t) => {
   const h = await makeHarness(t);
+  const read = h.fake.hold("/message");
   try {
     await h.start();
     await h.waitFor("session.state.changed");
-    const gate = createDeferred();
-    h.fake.messagesGate = gate.promise;
     const reading = Promise.allSettled([h.adapter.readThread(HOST_THREAD_ID)]);
-    await h.fake.messagesRequested.promise;
+    await read.reached.promise;
 
     assert.deepEqual(await h.recycleIdleServers(), { recycled: 0, deferred: 1 });
     assert.equal(gone(h.servers[0]!), false, "the read's server stays up");
-    gate.resolve();
+    read.open.resolve();
     assert.equal((await reading)[0]!.status, "fulfilled");
     await h.waitForExit(h.servers[0]!);
     assert.equal(gone(h.servers[0]!), true, "recycled once the read ended");
     assert.equal(h.events.some((event) => event.type === "session.exited"), false);
   } finally {
-    h.fake.messagesGate = undefined;
+    read.open.resolve();
+    await h.dispose();
+  }
+});
+
+test("a recycle waits while an ask's session is still being traced; it goes once the trace ends", async (t) => {
+  const h = await makeHarness(t);
+  const trace = h.fake.hold("/session/ses_unlinked");
+  try {
+    await h.start();
+    await h.waitFor("session.state.changed");
+    h.fake.push({
+      type: "permission.asked",
+      properties: { id: "per_1", sessionID: "ses_unlinked", permission: "bash", patterns: ["echo hi"] }
+    });
+    await trace.reached.promise;
+
+    assert.deepEqual(await h.recycleIdleServers(), { recycled: 0, deferred: 1 });
+    assert.equal(h.adapter.hasSession(HOST_THREAD_ID), true, "the ask may still become this thread's card");
+    // The session is nobody's: the trace ends without an event.
+    trace.open.resolve();
+    await h.waitForExit(h.servers[0]!);
+    assert.equal(h.adapter.hasSession(HOST_THREAD_ID), false);
+  } finally {
+    trace.open.resolve();
     await h.dispose();
   }
 });

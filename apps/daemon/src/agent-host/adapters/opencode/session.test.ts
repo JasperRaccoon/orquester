@@ -375,7 +375,8 @@ async function startSession(
     {
       ctx: harness.ctx,
       emit: harness.emit,
-      onClosed: () => undefined
+      onClosed: () => undefined,
+      onSettled: () => undefined
     },
     {
       threadId: "thread-1",

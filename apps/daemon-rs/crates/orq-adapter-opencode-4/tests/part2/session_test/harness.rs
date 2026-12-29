@@ -352,7 +352,8 @@ impl Harness {
             has_exited: Rc::new(|| false),
             release: Rc::new(move || dropped.set(dropped.get() + 1)),
         });
-        let deps = OpenCodeThreadSessionDeps { ctx, emit, on_closed: Rc::new(move |_| told.set(told.get() + 1)) };
+        let on_closed = Rc::new(move |_: &str| told.set(told.get() + 1));
+        let deps = OpenCodeThreadSessionDeps { ctx, emit, on_closed, on_settled: Rc::new(|_| {}) };
         Rc::new(Self { fake, events, server, deps, exit, released, closed })
     }
 
