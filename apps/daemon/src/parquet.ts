@@ -310,4 +310,3 @@ function serializeCell(value: unknown): unknown {
     return excerpt(String(value), CELL_MAX_CHARS);
   }
 }
-

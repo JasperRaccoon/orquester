@@ -155,7 +155,7 @@ function routes(deps: BoxFsRoutingDeps): Record<string, BoxRoute> {
           // spelled under the request's own path.
           const entries = await Promise.all(
             listed.map(async ({ name, kind, size }): Promise<FsEntry> => {
-              const entry = { name, path: posix.join(path, name) };
+              const entry = { name, path: posix.join(path, name), ...(kind === "symlink" ? { link: true as const } : {}) };
               if (kind === "dir") return { ...entry, kind, size: 0 };
               if (kind === "file") return { ...entry, kind, size };
               const full = posix.join(safe, name);
@@ -420,6 +420,11 @@ function routes(deps: BoxFsRoutingDeps): Record<string, BoxRoute> {
             return;
           }
           reply.hijack();
+          // The client can hang up while the tool is looked up: its "close" then fired before the listener below.
+          if (request.raw.destroyed) {
+            child.kill();
+            return;
+          }
           reply.raw.writeHead(200, {
             "content-type": "application/zip",
             "content-disposition": contentDisposition(`${name}.zip`),

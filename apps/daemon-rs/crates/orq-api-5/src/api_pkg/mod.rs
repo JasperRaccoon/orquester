@@ -499,6 +499,9 @@ pub struct FsEntry {
     pub kind: FsEntryKind,
     #[serde(with = "rt::serde_ext::int")]
     pub size: i64,
+    /// A symbolic link: `kind` and `size` are its target's, and deleting it removes only the link. Absent otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub link: Option<bool>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]

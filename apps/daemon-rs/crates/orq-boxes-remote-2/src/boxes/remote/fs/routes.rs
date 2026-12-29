@@ -40,7 +40,6 @@ use orq_root_5::upload_stream::{
 };
 use parquet_js::{AsyncBuffer, cached_async_buffer};
 use rt::abort::{AbortController, AbortSignal};
-use rt::http::HeaderValue;
 use rt::events::Subscription;
 use rt::path::posix;
 use rt::stream::Bytes;
@@ -191,7 +190,7 @@ impl BoxRoute {
         let given = |name: &str| query.to_value().get(name).filter(|value| json::truthy(value)).cloned();
         let body_path = || request.body_value()?.get("path").filter(|path| json::truthy(path)).cloned();
         Ok(match self {
-            Self::Search => given("q").and_then(|_| target_path(request)),
+            Self::Search => given("q").and_then(|_| query_path(request)).map(Value::from),
             Self::Write => body_path().filter(|_| body_str(request, "content").is_some()),
             Self::Create => body_path().filter(|_| matches!(body_str(request, "kind").as_deref(), Some("file" | "dir"))),
             Self::Rename => body_path().filter(|_| body_str(request, "newName").is_some_and(|name| !str16::trim(&name).is_empty())),
@@ -208,7 +207,7 @@ impl BoxRoute {
                 Some(posix::join(&[&[dest_dir], segments.as_slice()].concat()).into())
             }
             Self::Delete => given("path"),
-            _ => target_path(request),
+            _ => query_path(request).map(Value::from),
         })
     }
 
@@ -235,14 +234,6 @@ impl BoxRoute {
     }
 }
 
-/// [`query_path`]; a `path` given several times is a list, which no path is made of.
-fn target_path(request: &Request) -> Option<Value> {
-    let query = request.query();
-    match query.value("path") {
-        Some(HeaderValue::Many(paths)) if !query.has("p") => Some(paths.clone().into()),
-        _ => fs_path_from_query(&query).map(Value::from),
-    }
-}
 fn query_path(request: &Request) -> Option<String> {
     fs_path_from_query(&request.query())
 }
@@ -315,7 +306,8 @@ async fn list(cx: &RouteContext) -> Result<Payload> {
                     target => (FsEntryKind::File, target.map_or(0, |target| target.size)),
                 },
             };
-            FsEntry { name: entry.name, path: listed, kind, size }
+            let link = (entry.kind == BoxFsKind::Symlink).then_some(true);
+            FsEntry { name: entry.name, path: listed, kind, size, link }
         }
     });
     let mut entries = rt::promise::all_settled(entries).await;
@@ -476,6 +468,11 @@ async fn download(cx: &RouteContext) -> Result<Payload> {
             };
             let Some(child) = child else { return cx.refuse(501, "FS_UNSUPPORTED", "No zip tool (bsdtar/zip/7z) in the project's box.") };
             cx.reply.hijack();
+            // The client can hang up while the tool is looked up: its "close" then fired before the listener below.
+            if cx.request.raw().destroyed() {
+                child.kill(None);
+                return Ok(Payload::Reply);
+            }
             let response = cx.reply.raw();
             response.write_head(
                 200,

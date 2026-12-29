@@ -8,7 +8,7 @@ import { StatusMark } from "../git/StatusMark";
 import { Input, Skeleton } from "../ui";
 import type { GitMarks } from "./use-git-marks";
 
-export type MenuTarget = { path: string; name: string; kind: "dir" | "file" };
+export type MenuTarget = Pick<FsEntry, "path" | "name" | "kind" | "link">;
 
 const LONG_PRESS_MS = 500;
 const MOVE_SLOP_PX = 10;
@@ -88,8 +88,8 @@ export const FileTree: React.FC<FileTreeProps> = (props) => {
     if (!row || event.ctrlKey || event.metaKey || event.altKey) return;
     const rows = rowsOf(ref.current);
     const at = rows.indexOf(row);
-    const { path = "", name = "", kind } = row.dataset;
-    const target: MenuTarget = { path, name, kind: kind === "dir" ? "dir" : "file" };
+    const { path = "", name = "", kind, link } = row.dataset;
+    const target: MenuTarget = { path, name, kind: kind === "dir" ? "dir" : "file", ...(link ? { link: true } : {}) };
     const open = row.getAttribute("aria-expanded") === "true";
     const go = (to: HTMLElement | undefined) => to?.focus();
     const act: Record<string, () => void> = {
@@ -239,7 +239,7 @@ const Row: React.FC<LevelProps & { entry: FsEntry }> = ({ entry, ...props }) => 
   const isDir = entry.kind === "dir";
   const isOpen = isDir && props.expanded.has(entry.path);
   const isSelected = entry.path === props.selectedFile;
-  const target: MenuTarget = { path: entry.path, name: entry.name, kind: entry.kind };
+  const target: MenuTarget = { path: entry.path, name: entry.name, kind: entry.kind, link: entry.link };
   const menuDir = isDir ? entry.path : parentOf(entry.path);
   const status = props.marks.status.get(entry.path);
   const inside = isDir && !isOpen ? props.marks.inside.get(entry.path) : undefined;
@@ -261,6 +261,7 @@ const Row: React.FC<LevelProps & { entry: FsEntry }> = ({ entry, ...props }) => 
         data-path={entry.path}
         data-name={entry.name}
         data-kind={entry.kind}
+        data-link={entry.link}
         tabIndex={tabIndex}
         title={entry.name}
         aria-expanded={isDir ? isOpen : undefined}

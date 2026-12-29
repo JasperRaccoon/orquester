@@ -7,7 +7,7 @@ use crate::support::{FakeSessions, LOCAL, call, q, resolved, send, server};
 use async_trait::async_trait;
 use fastify::{Fastify, Inject, InjectResponse};
 use orq_api_5::api_pkg::{BoxOs, BoxPathMap, host_to_box_path};
-use orq_boxes_1::boxes::contracts::BoxConnection;
+use orq_boxes_1::boxes::contracts::{BoxConnection, BoxProcessExt};
 use orq_boxes_client_1::boxes::testing::LocalRequest;
 use orq_boxes_remote_2::boxes::remote::fs::test_box::{
     BoxDiskConnection, BoxDiskOptions, FakeBoxRegistry, FakeBoxRegistryOptions, box_disk_connection, fake_box_registry,
@@ -19,6 +19,7 @@ use rt::fs::MkdirOptions;
 use rt::json::Value;
 use rt::path::{dirname, join};
 use rt::process::{SpawnSyncOptions, exec_file_sync};
+use rt::promise::Deferred;
 use rt::testing::{TempDir, temp_dir};
 use rt::{Error, Result, fs};
 use serde_json::json;
@@ -227,6 +228,8 @@ async fn get_fs_lists_a_link_to_a_folder_inside_the_sandbox_as_a_folder() {
         let root = list(project).await;
         assert_eq!(strings(&root["entries"], "name"), ["current", "releases", "dangling", "latest.txt", "out"], "{name}");
         assert_eq!(strings(&root["entries"], "kind"), ["dir", "dir", "file", "file", "file"], "{name}");
+        let links: Vec<_> = root["entries"].as_array().unwrap().iter().map(|entry| entry.get("link") == Some(&json!(true))).collect();
+        assert_eq!(links, [true, false, true, true, true], "{name}");
         let sizes: Vec<_> = root["entries"].as_array().unwrap()[..4].iter().map(|entry| entry["size"].as_i64().unwrap()).collect();
         assert_eq!(sizes, [0, 0, 0, 5], "{name}");
         let current = join(&[project, "current"]);
@@ -629,6 +632,37 @@ async fn a_box_zip_tool_that_fails_after_its_last_byte_fails_the_transfer() {
     h.app.close().await.unwrap();
 }
 
+/// GET /api/fs/download: the box's zip tool is killed for a client that left before it started
+#[rt::test]
+async fn the_boxs_zip_tool_is_killed_for_a_client_that_left_before_it_started() {
+    if !on_path("sleep") {
+        return;
+    }
+    let (h, path) = harness_with_tools(&["sleep"]).await;
+    let tool = path.join("bsdtar");
+    fs::write_file(&tool, "#!/bin/sh\nexec sleep 1\n").await.unwrap();
+    fs::chmod(&tool, 0o755).await.unwrap();
+    h.put("pkg/a.txt", "a").await;
+    h.app.on_request(|request, _| async move {
+        request.raw().destroy();
+        Ok(())
+    });
+    let killed = Deferred::<bool>::new();
+    let (below, ended) = (h.connection.exec.borrow().clone(), killed.clone());
+    h.connection.exec.replace(Rc::new(move |options| {
+        let zips = options.args.iter().any(|arg| arg == "./pkg");
+        let child = below(options)?;
+        if zips {
+            let ended = ended.clone();
+            child.on_exit(move |_, signal| _ = ended.resolve(signal == Some("SIGTERM")));
+        }
+        Ok(child)
+    }));
+    h.app.inject(Inject::get(format!("/api/fs/download?path={}", q(&h.host("pkg"))))).detach();
+    assert!(killed.promise().await);
+    h.app.close().await.unwrap();
+}
+
 // --- archive, parquet, capabilities ---
 
 /// GET /api/fs/archive lists an archive with the box's tool
@@ -944,15 +978,13 @@ async fn a_windows_box_has_a_host_path_in_and_out() {
     h.app.close().await.unwrap();
 }
 
-/// A parameter given several times is a list. The path that says which machine holds the file is read as text, so this fails before any
-/// handler runs; only a missing or an empty one is the handler's "path required".
+/// A path to read that is given several times names no file: the handler's "path required". To delete or to upload, it says which machine holds
+/// the file and is read as text, so the request fails before any handler runs.
 #[rt::test]
-async fn a_path_given_several_times_is_no_missing_path() {
+async fn a_path_given_several_times_names_no_file() {
     let h = harness(Options::default()).await;
     let text = "The \"paths[0]\" argument must be of type string. Received an instance of Array";
     for (method, url, message) in [
-        ("GET", "/api/fs?path=a&path=b", text),
-        ("GET", "/api/fs/search?path=a&path=b&q=x", text),
         ("DELETE", "/api/fs?path=a&path=b", text),
         ("POST", "/api/fs/upload?destDir=a&relativePath=b&relativePath=c", "relativePath.split is not a function"),
         ("POST", "/api/fs/upload?destDir=a&destDir=b&relativePath=c", "The \"path\" argument must be of type string. Received an instance of Array"),
@@ -960,6 +992,13 @@ async fn a_path_given_several_times_is_no_missing_path() {
         let refused = call(&h.app, method, url).await;
         assert_eq!((refused.status_code, json_of(&refused)["message"].as_str()), (500, Some(message)), "{method} {url}");
     }
-    assert_eq!(call(&h.app, "GET", "/api/fs?path=").await.status_code, 400);
+    for (url, message) in [
+        ("/api/fs?path=", "path required."),
+        ("/api/fs?path=a&path=b", "path required."),
+        ("/api/fs/search?path=a&path=b&q=x", "path and q required."),
+    ] {
+        let refused = call(&h.app, "GET", url).await;
+        assert_eq!((refused.status_code, json_of(&refused)["message"].as_str()), (400, Some(message)), "{url}");
+    }
     h.app.close().await.unwrap();
 }

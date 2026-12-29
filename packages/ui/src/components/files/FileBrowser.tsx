@@ -137,7 +137,7 @@ export const FileBrowser: React.FC<{ rootPath: string; active?: boolean; reveal?
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [dropTarget, setDropTarget] = useState<string | null>(null);
-  const [deleting, setDeleting] = useState<{ path: string; name: string; kind: "dir" | "file" } | null>(null);
+  const [deleting, setDeleting] = useState<MenuTarget | null>(null);
   const [renaming, setRenaming] = useState<MenuTarget | null>(null);
   // Conflict message shown under the inline rename input (the input stays open).
   const [renameError, setRenameError] = useState<string | null>(null);
@@ -415,6 +415,7 @@ export const FileBrowser: React.FC<{ rootPath: string; active?: boolean; reveal?
     setMenu({ x, y, dir, target });
   };
 
+  const deletingNoun = deleting?.link ? "link" : deleting?.kind === "dir" ? "folder" : "file";
   const confirmDelete = async () => {
     if (!deleting) {
       return;
@@ -864,13 +865,13 @@ export const FileBrowser: React.FC<{ rootPath: string; active?: boolean; reveal?
         />
         <ConfirmDialog
           open={deleting !== null}
-          title={deleting?.kind === "dir" ? "Delete folder?" : "Delete file?"}
-          confirmLabel={deleting?.kind === "dir" ? "Delete folder" : "Delete file"}
+          title={`Delete ${deletingNoun}?`}
+          confirmLabel={`Delete ${deletingNoun}`}
           message={
             deleting && (
               <>
                 <code className="text-neutral-200">{deleting.name}</code>
-                {deleting.kind === "dir" ? " and everything inside it" : ""} will be deleted from the project. This can&apos;t be undone.
+                {deleting.link ? " (only the link, not what it points to)" : deleting.kind === "dir" ? " and everything inside it" : ""} will be deleted from the project. This can&apos;t be undone.
               </>
             )
           }

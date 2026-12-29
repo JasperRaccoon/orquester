@@ -131,7 +131,8 @@ pub(super) async fn list_files(fs_root: &str, safe: &str, path: &str) -> Result<
                 _ if linked || dirent.is_directory() => (FsEntryKind::Dir, 0),
                 info => (FsEntryKind::File, info.map_or(0, |info| info.size)),
             };
-            FsEntry { name: dirent.name, path: listed, kind, size }
+            let link = dirent.is_symbolic_link().then_some(true);
+            FsEntry { name: dirent.name, path: listed, kind, size, link }
         }
     }))
     .await;

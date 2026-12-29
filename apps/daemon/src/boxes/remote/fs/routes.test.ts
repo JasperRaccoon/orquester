@@ -162,12 +162,12 @@ test("GET /api/fs lists a link to a folder inside the sandbox as a folder, under
       return res.json() as FsListResponse;
     };
     const rows = (await list(project)).entries;
-    assert.deepEqual(rows.map((entry) => [entry.name, entry.kind]), [
-      ["current", "dir"],
-      ["releases", "dir"],
-      ["dangling", "file"],
-      ["latest.txt", "file"],
-      ["out", "file"]
+    assert.deepEqual(rows.map((entry) => [entry.name, entry.kind, entry.link]), [
+      ["current", "dir", true],
+      ["releases", "dir", undefined],
+      ["dangling", "file", true],
+      ["latest.txt", "file", true],
+      ["out", "file", true]
     ], name);
     assert.deepEqual(rows.filter((entry) => entry.name !== "out").map((entry) => entry.size), [0, 0, 0, 5], name);
     const linked = await list(join(project, "current"));
@@ -552,6 +552,29 @@ test("GET /api/fs/download: a box zip tool that fails after its last byte fails 
   const h = await harness(t, { env: { PATH: path } });
   await h.put("pkg/a.txt", "a");
   await assert.rejects(h.inject({ method: "GET", url: `/api/fs/download?path=${q(join(h.projectPath, "pkg"))}` }));
+});
+
+test("GET /api/fs/download: the box's zip tool is killed for a client that left before it started", { skip: !onPath("sleep") }, async (t) => {
+  const path = await pathWith(t, ["sleep"]);
+  await writeFile(join(path, "bsdtar"), "#!/bin/sh\nexec sleep 1\n", { mode: 0o755 });
+  const h = await harness(t, { env: { PATH: path } });
+  await h.put("pkg/a.txt", "a");
+  const client = new AbortController();
+  const request = h.connection.request.bind(h.connection);
+  h.connection.request = ((method, params, options) => {
+    if (method === "fs.stat") client.abort();
+    return request(method, params, options);
+  }) as typeof h.connection.request;
+  const exec = h.connection.exec.bind(h.connection);
+  const killed = await new Promise((resolve) => {
+    h.connection.exec = (options) => {
+      const child = exec(options);
+      if (options.args?.includes("./pkg")) child.on("exit", () => resolve(child.killed));
+      return child;
+    };
+    h.inject({ method: "GET", url: `/api/fs/download?path=${q(join(h.projectPath, "pkg"))}`, signal: client.signal }).catch(() => undefined);
+  });
+  assert.equal(killed, true);
 });
 
 // --- archive, parquet, capabilities -----------------------------------------------------

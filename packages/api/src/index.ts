@@ -359,6 +359,8 @@ export interface FsEntry {
   path: string;
   kind: "dir" | "file";
   size: number;
+  /** A symbolic link: `kind` and `size` are its target's, and deleting it removes only the link. Absent otherwise. */
+  link?: true;
 }
 
 export interface FsListResponse {
