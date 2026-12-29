@@ -41,8 +41,8 @@ if (fs.existsSync("/usr/share/zoneinfo/tzdata.zi")) {
 
 const names = [];
 const upper = new Set();
-// Of names differing only in case, the one with lower case letters first.
-const order = (a, b) => (a.toUpperCase() < b.toUpperCase() ? -1 : a.toUpperCase() > b.toUpperCase() ? 1 : a < b ? 1 : -1);
+// Of names differing only in case, the one ICU spells comes first: `CET` and `NZ` in capitals, `Cuba` and `Europe/Berlin` not.
+const order = (a, b) => (a.toUpperCase() < b.toUpperCase() ? -1 : a.toUpperCase() > b.toUpperCase() ? 1 : a < b === a.length > 3 ? 1 : -1);
 for (const name of [...candidates].sort(order)) {
   if (/^[+-]/.test(name)) continue;
   try {
