@@ -18,7 +18,7 @@ const CHECKED_AT: &str = "1970-01-01T00:00:00.000Z";
 #[test]
 fn is_synchronous_and_self_describing() {
     for &id in ADAPTER_IDS {
-        let snapshot = ADAPTER_PENDING_SNAPSHOTS[id](CHECKED_AT);
+        let snapshot = ADAPTER_PENDING_SNAPSHOTS.get(id)(CHECKED_AT);
         assert_eq!(snapshot.id, id);
         let agents = REGISTRY.agents.iter().filter(|entry| entry.chat.as_ref().is_some_and(|chat| chat.adapter == id));
         let mut refs: Vec<&str> = agents.map(|entry| entry.id).collect();
@@ -37,7 +37,7 @@ fn is_synchronous_and_self_describing() {
 #[test]
 fn claims_no_verdict_and_is_a_pending_seed() {
     for &id in ADAPTER_IDS {
-        let snapshot = ADAPTER_PENDING_SNAPSHOTS[id](CHECKED_AT);
+        let snapshot = ADAPTER_PENDING_SNAPSHOTS.get(id)(CHECKED_AT);
         assert_eq!(snapshot.status, ProviderSnapshotStatus::Unknown, "{id:?}");
         assert_eq!(snapshot.auth.status, ProviderAuthStatus::Unknown, "{id:?}");
         assert!(is_pending_snapshot(&snapshot), "{id:?}");

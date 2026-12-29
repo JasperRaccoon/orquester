@@ -12,7 +12,7 @@ use orq_api_agent_chat_13::api_pkg::agent_chat::{AgentAdapterId, ProviderSnapsho
 use orq_html_preview_1::agent_host::adapters::grok::{create_grok_adapter, pending_grok_snapshot};
 use std::rc::Rc;
 
-/// TS `Record<AgentAdapterId, T>`: `TABLE[id]`, `TABLE.get(id)` or `TABLE.codex`.
+/// TS `Record<AgentAdapterId, T>`: `TABLE.get(id)` or `TABLE.codex`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AdapterRecord<T> {
     pub claude: T,
@@ -32,12 +32,6 @@ impl<T> AdapterRecord<T> {
             AgentAdapterId::Antigravity => &self.antigravity,
             AgentAdapterId::Unknown(_) => panic!("not one of ADAPTER_IDS"),
         }
-    }
-}
-impl<T> std::ops::Index<AgentAdapterId> for AdapterRecord<T> {
-    type Output = T;
-    fn index(&self, id: AgentAdapterId) -> &T {
-        self.get(id)
     }
 }
 
