@@ -121,11 +121,9 @@ impl Fixture {
             system_homes: self.homes.clone(),
             staging_dir,
             prepared_dir: self.root.join("appdir/daemon/session-profiles/prepared/editor/codex/acc1/v-1"),
-            previous_prepared_dir: None,
             appdir: self.root.join("appdir"),
             cli_bin: Some(self.root.join("codex")),
             logger: Rc::new(Logs::default()),
-            signal: None,
         }
     }
 }

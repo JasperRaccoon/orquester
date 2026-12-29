@@ -7,7 +7,7 @@
 
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { AgentHomes } from "../../agent-profile/adapters/types.ts";
+import { resolveAgentHomes } from "../../agent-profile/homes.ts";
 import type { SessionProfilePrepareContext } from "../preparer.ts";
 import type { ResolvedAgentProfile } from "../resolve.ts";
 
@@ -89,15 +89,7 @@ export async function makeClaudeProfileFixture(
   };
 
   const home = join(root, "home");
-  const systemHomes: AgentHomes = {
-    home,
-    claudeDir: join(home, ".claude"),
-    claudeJson: join(home, ".claude.json"),
-    codexHome: join(home, ".codex"),
-    grokHome: join(home, ".grok"),
-    opencodeDir: join(home, ".config", "opencode"),
-    agentsSkillsDir: join(home, ".agents", "skills")
-  };
+  const systemHomes = resolveAgentHomes({}, home);
   return {
     root,
     resolved,
@@ -111,7 +103,6 @@ export async function makeClaudeProfileFixture(
       systemHomes,
       stagingDir,
       preparedDir,
-      previousPreparedDir: null,
       appdir: join(root, "appdir"),
       logger: { info: () => {}, warn: (message) => warnings.push(message) }
     })

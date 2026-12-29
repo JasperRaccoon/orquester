@@ -25,13 +25,11 @@
  * configs) must use `ctx.preparedDir`, never `stagingDir`. Relative symlinks inside the dir
  * survive the rename; absolute links must point outside it. A published version is immutable:
  * nothing (preparer or lifecycle) writes into it again; only the CLI running in it does.
- * `ctx.previousPreparedDir` is the key's current version while `prepare` runs (`null` when there
- * is none) — a running chat may be using it: read from it if useful (e.g. carry Codex's seeded
- * state DB over) but never modify it. A step that only works AT the final path (a CLI that records
+ * A step that only works AT the final path (a CLI that records
  * its own home's location while running there) cannot run in `prepare`; run it in staging only
  * when the result is location-independent, else at launch. When a launch finds the dir unusable
  * (Codex: its state DB is missing), the preparer's `unusableReason` says so and the
- * lifecycle prepares a new version (`lifecycle.markStale(...)` forces one from outside).
+ * lifecycle prepares a new version.
  *
  * STALENESS. A prepared dir is current while its fingerprint matches: profile revision +
  * {@link SessionProfilePreparer.version} + the agent CLI's version + the content of every file
@@ -80,8 +78,6 @@ export interface SessionProfilePrepareContext<A extends SessionProfileAgentId = 
    * that must name its own home (e.g. Codex hook trust).
    */
   preparedDir: string;
-  /** The key's current version (may be in use by a running chat): read-only, never modify it. `null` = none. */
-  previousPreparedDir: string | null;
   appdir: string;
   /**
    * The agent's CLI binary as the registry resolved it (absolute), for a preparer that runs it
@@ -89,7 +85,6 @@ export interface SessionProfilePrepareContext<A extends SessionProfileAgentId = 
    */
   cliBin?: string | null;
   logger: SessionProfilePrepareLogger;
-  signal?: AbortSignal;
 }
 
 /** What {@link SessionProfilePreparer.inputs} may look at: no profile content, no secrets. */

@@ -77,11 +77,9 @@ impl GrokProfileFixture {
             system_homes: AgentHomes { grok_home: self.global_home.clone(), ..system_homes(&self.home) },
             staging_dir: staging_dir.to_owned(),
             prepared_dir: prepared_dir.to_owned(),
-            previous_prepared_dir: None,
             appdir: self.appdir.clone(),
             cli_bin: None,
             logger: Rc::new(FixtureLogger(self.warnings.clone())),
-            signal: None,
         }
     }
 }

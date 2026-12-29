@@ -9,7 +9,7 @@
 
 import { mkdir, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { AgentHomes } from "../../agent-profile/adapters/types.ts";
+import { resolveAgentHomes } from "../../agent-profile/homes.ts";
 import type { SessionProfilePrepareContext } from "../preparer.ts";
 import type { ResolvedAgentProfile } from "../resolve.ts";
 
@@ -126,15 +126,7 @@ export async function makeGrokProfileFixture(
     skipped: []
   };
 
-  const systemHomes: AgentHomes = {
-    home,
-    claudeDir: join(home, ".claude"),
-    claudeJson: join(home, ".claude.json"),
-    codexHome: join(home, ".codex"),
-    grokHome: globalHome,
-    opencodeDir: join(home, ".config", "opencode"),
-    agentsSkillsDir: join(home, ".agents", "skills")
-  };
+  const systemHomes = resolveAgentHomes({}, home);
   const appdir = join(root, "appdir");
   return {
     root,
@@ -152,7 +144,6 @@ export async function makeGrokProfileFixture(
       systemHomes,
       stagingDir,
       preparedDir,
-      previousPreparedDir: null,
       appdir,
       logger: { info: () => {}, warn: (message) => warnings.push(message) }
     })

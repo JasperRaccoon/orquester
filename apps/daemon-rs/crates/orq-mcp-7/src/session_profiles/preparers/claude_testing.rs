@@ -53,11 +53,9 @@ impl ClaudeProfileFixture {
             system_homes: system_homes(&join(&[&self.root, "home"])),
             staging_dir: staging_dir.to_owned(),
             prepared_dir: prepared_dir.to_owned(),
-            previous_prepared_dir: None,
             appdir: join(&[&self.root, "appdir"]),
             cli_bin: None,
             logger: Rc::new(FixtureLogger(self.warnings.clone())),
-            signal: None,
         }
     }
 }

@@ -17,8 +17,7 @@
 //! is renamed to: anything that names the directory's own location (Codex hook trust keyed by `CODEX_HOME`, absolute paths inside configs)
 //! must use `ctx.prepared_dir`, never `staging_dir`. Relative symlinks inside the dir survive the rename; absolute links must point outside it.
 //! A published version is immutable: nothing (preparer or lifecycle) writes into it again; only the CLI running in it does.
-//! `ctx.previous_prepared_dir` is the key's current version while `prepare` runs: a running chat may be using it, so read from it if useful
-//! but never modify it. A step that only works AT the final path cannot run in `prepare`; run it in staging only when the result is
+//! A step that only works AT the final path cannot run in `prepare`; run it in staging only when the result is
 //! location-independent, else at launch. When a launch finds the dir unusable (Codex: its state DB is missing),
 //! `unusable_reason` says so and the lifecycle prepares a new version.
 //!
@@ -40,7 +39,6 @@ use async_trait::async_trait;
 use orq_agent_profile_infra_1::agent_profile::adapters::types::AgentHomes;
 use orq_api_5::api_pkg::{AgentProfileRecord, SessionProfileAgentId};
 use orq_root_3::session_profiles::resolve::ResolvedAgentProfile;
-use rt::abort::AbortSignal;
 use std::rc::Rc;
 
 /// `{ info(message), warn(message) }`: the Agent config's logger, one trait for both.
@@ -63,14 +61,11 @@ pub struct SessionProfilePrepareContext {
     pub staging_dir: String,
     /// The new version dir the staging dir will be renamed to (never existed before), for config that must name its own home.
     pub prepared_dir: String,
-    /// The key's current version (may be in use by a running chat): read-only, never modify it. `None`: there is none.
-    pub previous_prepared_dir: Option<String>,
     pub appdir: String,
     /// The agent's CLI binary as the registry resolved it (absolute), for a preparer that runs it (Codex: state-DB seeding); `None` when not
     /// installed or not known.
     pub cli_bin: Option<String>,
     pub logger: Rc<dyn SessionProfilePrepareLogger>,
-    pub signal: Option<AbortSignal>,
 }
 
 /// What [`SessionProfilePreparer::inputs`] may look at: no profile content, no secrets.

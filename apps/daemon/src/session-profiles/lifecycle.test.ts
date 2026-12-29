@@ -6,12 +6,14 @@ import { dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
 import type { SessionProfileAgentId, SessionProfileItemDraft, SessionProfilePrepareStatusResponse } from "@orquester/api";
 import {
+  sessionProfileDir,
   sessionProfilePreparedKeyDir,
   sessionProfilePreparedRootDir,
   sessionProfileStagingDir
 } from "@orquester/config";
 import type { AgentHomes } from "../agent-profile/adapters/types.ts";
 import { SessionProfileError } from "./errors.ts";
+import { profileLayout } from "./layout.ts";
 import {
   SESSION_PROFILE_GC_INTERVAL_MS,
   SESSION_PROFILE_HANDOUT_GRACE_MS,
@@ -55,13 +57,16 @@ function fakePreparer<A extends SessionProfileAgentId>(agent: A, options: FakeOp
   const calls: SessionProfilePrepareContext[] = [];
   let running = 0;
   let maxRunning = 0;
-  const preparer: SessionProfilePreparer<A> & { calls: typeof calls; maxRunning: () => number } = {
+  const preparer: SessionProfilePreparer<A> & { calls: typeof calls; maxRunning: () => number; broken: string | null } = {
     agent,
     perAccount: options.perAccount ?? false,
     ...(options.version !== undefined ? { version: options.version } : {}),
     ...(options.inputs ? { inputs: () => options.inputs ?? [] } : {}),
     calls,
     maxRunning: () => maxRunning,
+    /** The version dir `unusableReason` refuses. */
+    broken: null,
+    unusableReason: (dir) => Promise.resolve(dir === preparer.broken ? "its state DB is missing" : null),
     async prepare(ctx) {
       calls.push(ctx as SessionProfilePrepareContext);
       running += 1;
@@ -217,7 +222,6 @@ describe("SessionProfileLifecycle", () => {
     assert.deepEqual(ready, { profileId: profile.id, agent: "claude", accountKey: "shared", revision: "1", preparedDir: dir });
     // Path contract: built in staging, told the final versioned path, renamed there.
     assert.equal(claude.calls[0]!.preparedDir, dir);
-    assert.equal(claude.calls[0]!.previousPreparedDir, null);
     assert.notEqual(claude.calls[0]!.stagingDir, dir);
     assert.equal(claude.calls[0]!.accountHome, null);
     assert.deepEqual((await readdir(keyDir)).sort(), ["current.json", version!].sort());
@@ -295,6 +299,15 @@ describe("SessionProfileLifecycle", () => {
     assert.equal(h.lifecycle.status(profile.id).find((entry) => entry.agent === "claude")?.state, "ready");
   });
 
+  it("logs each item a prepared profile leaves out, and why", async () => {
+    const h = await setup({ grok: fakePreparer("grok") });
+    const created = await h.service.create({ name: "Dev" });
+    const { profile } = await h.service.createItem(created.id, created.revision, MCP);
+    await rm(profileLayout(sessionProfileDir(h.appdir, profile.id)).secrets);
+    await h.lifecycle.ensureReady(profile.id, "grok", null);
+    assert.ok(h.logs.includes(`Agent Profiles: profile ${profile.id} leaves github out for Grok: The value of GITHUB_TOKEN is missing; enter it again.`));
+  });
+
   it("dedupes launches onto the preparation in flight", async () => {
     const gate = deferred();
     const started = deferred();
@@ -349,15 +362,16 @@ describe("SessionProfileLifecycle", () => {
         await gates[i]?.promise;
       }
     });
-    const h = await setup({ claude }, { concurrency: 2 });
+    const h = await setup({ claude });
     const one = await h.service.create({ name: "One" });
     const two = await h.service.create({ name: "Two" });
     const three = await h.service.create({ name: "Three" });
 
-    // Same key: markStale while preparing queues behind, never overlaps.
+    // Same key: a change while preparing queues behind, never overlaps.
     const first = h.lifecycle.ensureReady(one.id, "claude", null);
     await starts[0]!.promise;
-    h.lifecycle.markStale(one.id, "claude", null);
+    await h.service.update(one.id, { revision: one.revision, description: "x" });
+    h.lifecycle.globalConfigChanged("claude");
     // Another key runs at once (slot 2 of 2) …
     const second = h.lifecycle.ensureReady(two.id, "claude", null);
     await starts[1]!.promise;
@@ -371,7 +385,7 @@ describe("SessionProfileLifecycle", () => {
     gates[2]!.resolve();
     await Promise.all([second, third]);
     await h.lifecycle.ensureReady(one.id, "claude", null);
-    assert.equal(claude.calls.length, 4); // + the markStale re-preparation of `one`
+    assert.equal(claude.calls.length, 4); // + the re-preparation of `one`
     assert.equal(claude.calls.filter((ctx) => ctx.resolved.profileId === one.id).length, 2);
     assert.equal(claude.maxRunning(), 2);
   });
@@ -489,23 +503,9 @@ describe("SessionProfileLifecycle", () => {
     assert.equal(status?.reason, "initialize failed");
   });
 
-  it("re-prepares a key marked stale (Codex re-seed)", async () => {
-    const codex = fakePreparer("codex", { perAccount: true });
-    const h = await setup({ codex });
-    const profile = await h.service.create({ name: "Dev" });
-    await h.lifecycle.ensureReady(profile.id, "codex", "acc-1");
-    h.lifecycle.markStale(profile.id, "codex", "acc-1");
-    await h.lifecycle.ensureReady(profile.id, "codex", "acc-1");
-    assert.equal(codex.calls.length, 2);
-    await h.lifecycle.ensureReady(profile.id, "codex", "acc-1");
-    assert.equal(codex.calls.length, 2);
-  });
-
   it("re-prepares a current version its preparer calls unusable (Codex: state DB gone) and hands preparers the CLI binary", async () => {
     const codex = fakePreparer("codex", { perAccount: true });
-    let broken: string | null = null;
-    const preparer = { ...codex, unusableReason: (dir: string) => Promise.resolve(dir === broken ? "its state DB is missing" : null) };
-    const h = await setup({ codex: preparer }, { cliBin: (agent) => `/opt/bin/${agent}` });
+    const h = await setup({ codex }, { cliBin: (agent) => `/opt/bin/${agent}` });
     const profile = await h.service.create({ name: "Dev" });
     const first = await h.lifecycle.ensureReady(profile.id, "codex", "acc-1");
     assert.equal(codex.calls[0]!.cliBin, "/opt/bin/codex");
@@ -513,7 +513,7 @@ describe("SessionProfileLifecycle", () => {
     assert.equal((await h.lifecycle.ensureReady(profile.id, "codex", "acc-1")).preparedDir, first.preparedDir);
     assert.equal(codex.calls.length, 1);
     // Unusable: a NEW version, never the broken one.
-    broken = first.preparedDir;
+    codex.broken = first.preparedDir;
     const second = await h.lifecycle.ensureReady(profile.id, "codex", "acc-1");
     assert.notEqual(second.preparedDir, first.preparedDir);
     assert.equal(codex.calls.length, 2);
@@ -530,6 +530,8 @@ describe("SessionProfileLifecycle", () => {
     const orphan = join(sessionProfilePreparedRootDir(h.appdir), "gone-profile", "claude", "shared");
     await mkdir(join(orphan, "v-0123456789ab-k1-deadbeef"), { recursive: true });
     await writeFile(join(orphan, "current.json"), '{"schema":1,"version":"v-0123456789ab-k1-deadbeef"}');
+    // What a crash while the pointer was replaced leaves: the key's dir only goes once it is gone.
+    await writeFile(join(orphan, ".current.json.stale.tmp"), "half");
 
     const preparer = fakePreparer("claude", { version: "2" });
     const booted = h.make({ preparers: { claude: preparer, codex: null, grok: null, opencode: null } });
@@ -551,13 +553,41 @@ describe("SessionProfileLifecycle", () => {
     assert.equal(again.calls.length, 0);
   });
 
-  it("refuses launches after stop and passes an aborted signal to preparations in flight", async () => {
+  it("a boot waits for the version the CLI is being asked for", async () => {
+    let version: string | null = "1.0.0";
+    const h = await setup({ claude: fakePreparer("claude") }, { cliVersion: () => version });
+    const profile = await h.service.create({ name: "Dev" });
+    const before = await h.lifecycle.ensureReady(profile.id, "claude", null);
+
+    version = null;
+    const asked = deferred();
+    const detected = deferred();
+    const claude = fakePreparer("claude");
+    const booted = h.make({
+      preparers: { claude, codex: null, grok: null, opencode: null },
+      cliVersionDetected: () => {
+        asked.resolve();
+        return detected.promise;
+      }
+    });
+    await booted.start();
+    const launched = booted.ensureReady(profile.id, "claude", null);
+    await asked.promise;
+    assert.equal(booted.status(profile.id).find((entry) => entry.agent === "claude")?.state, "ready");
+    version = "1.0.0";
+    detected.resolve();
+    assert.equal((await launched).preparedDir, before.preparedDir);
+    assert.equal(claude.calls.length, 0);
+    booted.stop();
+  });
+
+  it("refuses launches after stop and does not publish a preparation in flight", async () => {
     const started = deferred();
+    const gate = deferred();
     const claude = fakePreparer("claude", {
-      during: async (ctx) => {
+      during: async () => {
         started.resolve();
-        await new Promise<void>((resolve) => ctx.signal?.addEventListener("abort", () => resolve(), { once: true }));
-        throw new Error("aborted");
+        await gate.promise;
       }
     });
     const h = await setup({ claude });
@@ -565,7 +595,9 @@ describe("SessionProfileLifecycle", () => {
     const pending = h.lifecycle.ensureReady(profile.id, "claude", null);
     await started.promise;
     h.lifecycle.stop();
-    assert.match(await code(pending), /^PROFILE_NOT_READY/);
+    gate.resolve();
+    assert.match(await code(pending), /^PROFILE_NOT_READY: The daemon is stopping/);
+    assert.equal(await readCurrentVersion(sessionProfilePreparedKeyDir(h.appdir, profile.id, "claude", "shared")), null);
     assert.match(await code(h.lifecycle.ensureReady(profile.id, "claude", null)), /^PROFILE_NOT_READY: The daemon is stopping/);
   });
 });
@@ -582,7 +614,6 @@ describe("SessionProfileLifecycle versions and GC", () => {
 
     assert.notEqual(second.preparedDir, first.preparedDir);
     assert.equal(dirname(second.preparedDir), dirname(first.preparedDir));
-    assert.equal(claude.calls[1]!.previousPreparedDir, first.preparedDir);
     assert.equal(claude.calls[1]!.preparedDir, second.preparedDir);
     assert.equal(await readCurrentVersion(dirname(first.preparedDir)), second.preparedDir.split("/").at(-1));
     // No leases source: the old version stays, byte for byte.
@@ -600,8 +631,8 @@ describe("SessionProfileLifecycle versions and GC", () => {
     const profile = await h.service.create({ name: "Dev" });
     const seen = new Set<string>();
     for (let i = 0; i < 5; i += 1) {
-      h.lifecycle.markStale(profile.id, "claude", null);
-      seen.add((await h.lifecycle.ensureReady(profile.id, "claude", null)).preparedDir);
+      claude.broken = (await h.lifecycle.ensureReady(profile.id, "claude", null)).preparedDir;
+      seen.add(claude.broken);
     }
     assert.equal(claude.calls.length, 5);
     assert.equal(seen.size, 5);
@@ -655,14 +686,15 @@ describe("SessionProfileLifecycle versions and GC", () => {
     const h = await setup({ claude }, { leases, now: time.now });
     const profile = await h.service.create({ name: "Dev" });
     const v1 = await h.lifecycle.ensureReady(profile.id, "claude", null);
-    await h.service.update(profile.id, { revision: profile.revision, description: "x" });
+    const changed = await h.service.update(profile.id, { revision: profile.revision, description: "x" });
     await h.lifecycle.ensureReady(profile.id, "claude", null);
     await h.lifecycle.gc();
 
     // A slow preparation holds the key; a GC pass reads the leases (none) and waits behind it.
     const release = deferred();
     gate = release.promise;
-    h.lifecycle.markStale(profile.id, "claude", null);
+    await h.service.update(profile.id, { revision: changed.revision, description: "y" });
+    h.lifecycle.globalConfigChanged("claude");
     await entered.promise;
     read = deferred();
     const pass = h.lifecycle.gc();
@@ -838,6 +870,7 @@ describe("SessionProfileLifecycle versions and GC", () => {
     const profile = await h.service.create({ name: "Dev" });
     const first = await h.lifecycle.ensureReady(profile.id, "claude", null);
     const keyDir = dirname(first.preparedDir);
+    claude.broken = first.preparedDir;
     let done = false;
     let reads = 0;
     const reader = (async () => {
@@ -850,43 +883,11 @@ describe("SessionProfileLifecycle versions and GC", () => {
       }
     })();
     for (let i = 0; i < 10; i += 1) {
-      h.lifecycle.markStale(profile.id, "claude", null);
-      await h.lifecycle.ensureReady(profile.id, "claude", null);
+      claude.broken = (await h.lifecycle.ensureReady(profile.id, "claude", null)).preparedDir;
     }
     done = true;
     await reader;
     assert.equal(claude.calls.length, 11);
     assert.ok(reads > 0);
-  });
-
-  it("treats a legacy unversioned key dir as stale and collects it subject to its lease", async () => {
-    const leases = leasesOf();
-    const h = await setup({ claude: fakePreparer("claude") }, { leases, handoutGraceMs: 0 });
-    const profile = await h.service.create({ name: "Dev" });
-    const keyDir = sessionProfilePreparedKeyDir(h.appdir, profile.id, "claude", "shared");
-    await mkdir(join(keyDir, "skills", "a"), { recursive: true });
-    await writeFile(join(keyDir, "skills", "a", "SKILL.md"), "legacy");
-    await writeFile(
-      join(keyDir, "manifest.json"),
-      JSON.stringify({ schema: 1, profileId: profile.id, revision: "1", agent: "claude", accountKey: "shared", preparedAt: "x", agentSection: {} })
-    );
-    await writeFile(join(keyDir, ".current.json.stale.tmp"), "half");
-    leases.set.add(keyDir); // a chat launched before versioning runs in it
-
-    const preparer = fakePreparer("claude");
-    const booted = h.make({ preparers: { claude: preparer, codex: null, grok: null, opencode: null } });
-    await booted.start();
-    await booted.ensureReady(profile.id, "claude", null);
-    await booted.gc();
-    assert.equal(preparer.calls.length, 1, "the legacy dir is not a current version");
-    const ready = await booted.ensureReady(profile.id, "claude", null);
-    assert.equal(dirname(ready.preparedDir), keyDir);
-    assert.ok(await exists(join(keyDir, "manifest.json")), "leased legacy content is kept");
-    assert.ok(await exists(join(keyDir, "skills", "a", "SKILL.md")));
-    assert.equal(await exists(join(keyDir, ".current.json.stale.tmp")), false);
-
-    leases.set.clear();
-    await booted.gc();
-    assert.deepEqual((await readdir(keyDir)).sort(), ["current.json", ready.preparedDir.split("/").at(-1)!].sort());
   });
 });

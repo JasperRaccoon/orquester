@@ -119,9 +119,6 @@ async function prepareCodexHome(ctx: CodexPrepareContext): Promise<CodexPrepared
   // Only now the login: preparation never ran Codex with it.
   await symlink(join(ctx.accountHome, "auth.json"), join(home, "auth.json"));
 
-  for (const skipped of resolved.skipped) {
-    ctx.logger.info(`Agent Profiles: profile ${resolved.profileId} leaves ${skipped.name ?? skipped.itemId ?? "an item"} out for Codex: ${skipped.reason}`);
-  }
   return {
     stateDbFile: CODEX_STATE_DB_FILE,
     hideBuiltinSkills: resolved.settings.hideBuiltinSkills,

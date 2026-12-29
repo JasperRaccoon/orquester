@@ -265,7 +265,7 @@ pub async fn write_prepared_manifest(dir: &str, manifest: &PreparedManifest) -> 
 }
 
 /// Writes `text` to a new 0600 file and syncs it to disk.
-pub(super) async fn write_new_synced(path: &str, text: &str) -> rt::Result<()> {
+async fn write_new_synced(path: &str, text: &str) -> rt::Result<()> {
     let handle = fs::open_with_mode(path, "wx", 0o600).await?;
     let written = async {
         handle.write_file(text).await?;

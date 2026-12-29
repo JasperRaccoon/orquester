@@ -124,10 +124,6 @@ async fn prepare_codex_home(ctx: &SessionProfilePrepareContext) -> rt::Result<Co
     // Only now the login: preparation never ran Codex with it.
     fs::symlink(&join(&[account_home, "auth.json"]), &join(&[home, "auth.json"])).await?;
 
-    for skipped in &resolved.skipped {
-        let item = skipped.name.as_deref().or(skipped.item_id.as_deref()).unwrap_or("an item");
-        ctx.logger.info(&format!("Agent Profiles: profile {} leaves {item} out for Codex: {}", resolved.profile_id, skipped.reason));
-    }
     Ok(CodexPreparedSection {
         state_db_file: Some(CODEX_STATE_DB_FILE.to_owned()),
         hide_builtin_skills: Some(resolved.settings.hide_builtin_skills),
