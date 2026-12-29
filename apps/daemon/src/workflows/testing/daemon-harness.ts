@@ -245,7 +245,7 @@ export async function driveUntil(h: Booted, clock: FakeClock, done: () => boolea
     await flushAsync(8);
     await Promise.all([h.runStore.flush(), h.state.flush()]);
     if (await done()) return;
-    const timer = (clock as unknown as { nextTimer(): { at: number } | undefined }).nextTimer();
+    const timer = clock.nextTimer();
     await clock.advance(timer ? Math.min(1_000, Math.max(0, timer.at - clock.now().getTime())) : 0);
   }
   throw new Error(`driveUntil gave up: ${label}`);

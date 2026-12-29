@@ -327,7 +327,7 @@ export class InMemoryRunStore implements RunStore {
   }
 }
 
-/** A run store whose writes can be held. */
+/** A run store whose writes can be held, so a stop or a decision falls while a save is in progress. */
 export class HeldRunStore extends InMemoryRunStore {
   held: Promise<void> | null = null;
   private releaseHeld: (() => void) | null = null;

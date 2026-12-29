@@ -89,7 +89,7 @@ export class FakeClock implements Clock {
     return value as T;
   }
 
-  private nextTimer(): Timer | undefined {
+  nextTimer(): Timer | undefined {
     let best: Timer | undefined;
     for (const t of this.timers) if (!best || t.at < best.at || (t.at === best.at && t.id < best.id)) best = t;
     return best;

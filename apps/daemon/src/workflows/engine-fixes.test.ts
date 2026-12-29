@@ -5,15 +5,9 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 
-
 import type { NodeExecutorRegistry, PersistedRun, ProjectContext } from "./contracts.ts";
 import { createHttpExecutor } from "./nodes/http.ts";
-import {
-  edge,
-  flush,
-  node,
-  workflow
-} from "./testing/fakes.ts";
+import { edge, flush, node, workflow } from "./testing/fakes.ts";
 import { createHarness, restartable, scripted } from "./testing/harness.ts";
 
 const T = (id = "T") => node(id, "trigger.manual");
