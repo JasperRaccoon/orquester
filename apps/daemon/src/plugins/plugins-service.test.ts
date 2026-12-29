@@ -65,7 +65,6 @@ async function harness(
     libc?: HostLibc;
     start?: boolean;
     seed?: unknown;
-    workspaces?: string[];
   } = {}
 ): Promise<Harness> {
   const platform = options.platform ?? "linux";
@@ -74,7 +73,7 @@ async function harness(
   const root = await tempRoot("orq-plugins-service-");
   const baseDir = join(root, "appdir");
   const workspacesDir = { current: join(root, "workspaces") };
-  for (const name of options.workspaces ?? ["acme", "beta"]) {
+  for (const name of ["acme", "beta"]) {
     await mkdir(join(workspacesDir.current, name), { recursive: true });
   }
   const file = pluginsConfigPath(baseDir);
@@ -86,7 +85,7 @@ async function harness(
   const registries = Object.fromEntries(
     ENGINES.map((engine) => {
       const spec = TS_CHECKER_ENGINE_SPECS[engine];
-      return [engine, fakeRegistry(undefined, spec, spec.platformPackage(platform, arch, libc) ?? `@${engine}/none`)];
+      return [engine, fakeRegistry(spec, spec.platformPackage(platform, arch, libc) ?? `@${engine}/none`)];
     })
   ) as Record<TsCheckerEngine, FakeRegistry>;
   const engine: TsCheckerEngine =
@@ -169,9 +168,9 @@ async function onDisk(h: Harness): Promise<any> {
   return JSON.parse(await readFile(h.file, "utf8"));
 }
 
-/** An engine's versions in the stored ts-rust record (the default engine's by default). */
-function engineRecord(h: Harness, stored: any, engine: TsCheckerEngine = h.engine): any {
-  return engine === "tsrs" ? (stored.tsrs ?? {}) : stored;
+/** The default engine's versions in the stored ts-rust record. */
+function engineRecord(h: Harness, stored: any): any {
+  return h.engine === "tsrs" ? (stored.tsrs ?? {}) : stored;
 }
 
 async function versions(h: Harness, engine: TsCheckerEngine = h.engine): Promise<string[]> {

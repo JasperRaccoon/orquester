@@ -50,7 +50,7 @@ async function harness(t: TestContext, options: { platform?: string } = {}): Pro
   const model = makeModel();
   const host = fakeKnowledgeHost({ uv, model });
   const registries = (["tsrs", "tsc-rs"] as const).map((engine) =>
-    fakeRegistry(undefined, TS_CHECKER_ENGINE_SPECS[engine])
+    fakeRegistry(TS_CHECKER_ENGINE_SPECS[engine])
   );
   const platform = options.platform ?? "linux";
   const service = new PluginsService({

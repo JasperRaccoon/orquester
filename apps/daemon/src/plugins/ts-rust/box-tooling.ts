@@ -28,8 +28,8 @@ import { type ToolingPlan, type ToolingPlugin, ToolingStepError, type ToolingTar
 import {
   TS_CHECKER_ENGINE_SPECS,
   type TsRustInstallerDeps,
-  resolveTsRustRelease,
-  tsRustInstallerDepsWithFetch
+  defaultTsRustInstallerDeps,
+  resolveTsRustRelease
 } from "./installer.ts";
 import { renderTsRustBoxPreload } from "./preload.ts";
 
@@ -70,21 +70,14 @@ function tsRustTargetEngines(target: ToolTarget): TsRustTargetEngines {
   return { packages, supported, defaultEngine: packages.tsrs !== null ? "tsrs" : packages["tsc-rs"] !== null ? "tsc-rs" : null };
 }
 
-/** The engine a box runs: `stored` when it has a build for the target, else the target's default. */
-function tsRustEngineForTarget(target: ToolTarget, stored: TsCheckerEngine | undefined): TsCheckerEngine | null {
-  const engines = tsRustTargetEngines(target);
-  return stored !== undefined && engines.packages[stored] !== null ? stored : engines.defaultEngine;
-}
-
 export interface TsRustToolingPluginOptions {
   source: TsRustToolingSource;
-  /** Registry access; built over `fetch` (the global one by default). */
+  /** Registry access; over the global `fetch` by default. */
   registry?: Pick<TsRustInstallerDeps, "fetchJson">;
-  fetch?: typeof fetch;
 }
 
 export function createTsRustToolingPlugin(options: TsRustToolingPluginOptions): ToolingPlugin {
-  const registry = options.registry ?? tsRustInstallerDepsWithFetch(options.fetch);
+  const registry = options.registry ?? defaultTsRustInstallerDeps;
   const fingerprint = (): string => JSON.stringify(options.source.tsRustToolingState());
 
   return {
@@ -98,7 +91,7 @@ export function createTsRustToolingPlugin(options: TsRustToolingPluginOptions): 
       }
       const { target } = context;
       const engines = tsRustTargetEngines(target);
-      const engine = tsRustEngineForTarget(target, state.engine);
+      const engine = state.engine !== undefined && engines.packages[state.engine] !== null ? state.engine : engines.defaultEngine;
       if (engine === null) {
         const libc = target.libc ? ` (${target.libc})` : "";
         return { kind: "unsupported", message: `Neither tsrs nor tsc-rs has a build for ${target.os}/${target.arch}${libc}.` };

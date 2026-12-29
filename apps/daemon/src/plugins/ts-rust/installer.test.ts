@@ -89,8 +89,9 @@ test("tsrs platform packages: linux by libc on x64 and arm64, and Apple Silicon;
   assert.equal(TSRS_ENGINE.platformPackage("freebsd", "x64", "glibc"), null);
   assert.equal(TSRS_ENGINE.binaryName("linux"), "tsrs");
   assert.equal(tsRustBinaryPath(TSRS_ENGINE, "/p/tsrs", TSRS_VERSION, "linux"), join("/p/tsrs", "versions", TSRS_VERSION, "tsrs"));
-  // The host's own C library reads as one of the two (this test host's Node reports it).
-  assert.ok(["glibc", "musl"].includes(detectHostLibc()));
+  // The host's own C library: a Node that runs on glibc reports its version.
+  const { header } = process.report.getReport() as { header: { glibcVersionRuntime?: string } };
+  if (header.glibcVersionRuntime) assert.equal(detectHostLibc(), "glibc");
 });
 
 
@@ -142,7 +143,7 @@ test("an install puts the whole lib dir at versions/<version>, the binary execut
 test("tsrs: an install puts the whole package at versions/<version>, the binary beside its lib .d.ts files", async (t) => {
   const { root } = await setup(t);
   const engineDir = join(root, "plugins", "ts-rust", "tsrs");
-  const registry = fakeRegistry(undefined, TSRS_ENGINE);
+  const registry = fakeRegistry(TSRS_ENGINE);
   await publish(registry, root, TSRS_VERSION);
   registry.latest = TSRS_VERSION;
   const smoked: string[] = [];

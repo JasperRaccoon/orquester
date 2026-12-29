@@ -10,7 +10,7 @@ use indexmap::IndexMap;
 use rt::date::Date;
 use rt::fs::{self, MkdirOptions, WriteFileOptions};
 use rt::process::{ExecFileOptions, exec_file};
-use rt::{Error, Result, crypto, json, os, path, uri};
+use rt::{Error, Result, crypto, json, path, uri};
 use serde_json::json;
 use std::cell::RefCell;
 use std::ops::Deref;
@@ -67,11 +67,6 @@ pub struct FakeRelease {
     pub tarball: FixtureTarball,
     /// Overrides what the registry claims.
     pub claimed_integrity: Option<String>,
-}
-impl From<FixtureTarball> for FakeRelease {
-    fn from(tarball: FixtureTarball) -> Self {
-        Self { tarball, claimed_integrity: None }
-    }
 }
 
 /// What was asked of a [`FakeRegistry`].
@@ -143,9 +138,8 @@ impl FakeRegistry {
 }
 
 /// An npm registry over `releases` of one engine (default tsc-rs) and one platform package (default its [`FIXTURE_PLATFORM_PACKAGES`] one),
-/// with the real smoke-test runner and a fixed clock (default `2026-10-14T12:00:00.000Z`). Any other package is a 404.
-pub fn fake_registry(now: Option<&str>, engine: Option<&'static TsCheckerEngineSpec>, platform_package: Option<&str>) -> FakeRegistry {
-    let now = now.unwrap_or("2026-10-14T12:00:00.000Z").to_owned();
+/// with the real smoke-test runner and a fixed clock. Any other package is a 404.
+pub fn fake_registry(engine: Option<&'static TsCheckerEngineSpec>, platform_package: Option<&str>) -> FakeRegistry {
     let engine = engine.unwrap_or(&TSC_RS_ENGINE);
     let platform_package = platform_package.unwrap_or(FIXTURE_PLATFORM_PACKAGES[engine.id]).to_owned();
     let base = platform_package.split_once('/').map_or(platform_package.as_str(), |(_, base)| base);
@@ -176,7 +170,7 @@ pub fn fake_registry(now: Option<&str>, engine: Option<&'static TsCheckerEngineS
             })
         }),
         run_smoke_test: Rc::new(|binary, options| Box::pin(async move { run_version_command(&binary, options).await })),
-        now: Rc::new(move || Date::parse(&now)),
+        now: Rc::new(|| Date::parse("2026-10-14T12:00:00.000Z")),
     };
     FakeRegistry { state, deps: Rc::new(RefCell::new(deps)) }
 }
@@ -224,9 +218,4 @@ pub async fn publish(registry: &FakeRegistry, dir: &str, version: &str, options:
     let tarball = make_ts_rust_tarball(dir, version, FixtureOptions { script, no_binary }, Some(registry.engine)).await?;
     registry.releases.borrow_mut().insert(version.to_owned(), FakeRelease { tarball, claimed_integrity });
     Ok(())
-}
-
-/// A new directory under the system's temporary one. The caller removes it.
-pub async fn temp_root(prefix: &str) -> Result<String> {
-    fs::mkdtemp(&path::join(&[&os::tmpdir(), prefix])).await
 }

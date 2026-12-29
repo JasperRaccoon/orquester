@@ -878,7 +878,7 @@ pub fn create_daemon_boxes(deps: DaemonBoxesDeps) -> Rc<DaemonBoxes> {
         ..BoxToolingProvisionerDeps::new(
             deps.base_dir.clone(),
             hub.clone(),
-            vec![create_ts_rust_tooling_plugin(TsRustToolingPluginOptions { source: deps.plugins.clone(), registry: None, fetch: None })],
+            vec![create_ts_rust_tooling_plugin(TsRustToolingPluginOptions::new(deps.plugins.clone()))],
             deps.workspaces_dir.clone(),
         )
     });

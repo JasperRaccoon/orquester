@@ -13,7 +13,7 @@
 //! - **Files.** The box preload (`render_ts_rust_box_preload`, box paths and the box's workspaces root) and a state file
 //!   `{ enabled, engine, version }` the preload reads instead of the host's plugins.json. While the plugin is off only the state file is
 //!   written, saying so; the preload is never deleted (sessions started while it was on still `--require` it).
-use super::installer::{FetchJson, HostLibc, PerEngine, TS_CHECKER_ENGINE_SPECS, resolve_ts_rust_release, ts_rust_installer_deps_with_fetch};
+use super::installer::{FetchJson, HostLibc, PerEngine, TS_CHECKER_ENGINE_SPECS, default_ts_rust_installer_deps, resolve_ts_rust_release};
 use super::preload::{TsRustBoxPreloadOptions, render_ts_rust_box_preload};
 use async_trait::async_trait;
 use orq_api_5::api_pkg::{BoxLibc, TS_CHECKER_ENGINES, TS_RUST_PLUGIN_ID, TsCheckerEngine};
@@ -23,7 +23,6 @@ use orq_boxes_sync_1::boxes::tooling::types::{
 };
 use rt::abort::AbortSignal;
 use rt::events::Subscription;
-use rt::fetch::FetchFn;
 use rt::{Result, json};
 use serde::Serialize;
 use serde_json::json;
@@ -81,15 +80,13 @@ fn ts_rust_engine_for_target(engines: &TsRustTargetEngines, stored: Option<TsChe
 #[derive(Clone)]
 pub struct TsRustToolingPluginOptions {
     pub source: Rc<dyn TsRustToolingSource>,
-    /// Registry access; built over `fetch` by default.
+    /// Registry access; over the global fetch by default.
     pub registry: Option<FetchJson>,
-    /// Default: the global fetch.
-    pub fetch: Option<FetchFn>,
 }
 impl TsRustToolingPluginOptions {
     /// Over the real registry.
     pub fn new(source: Rc<dyn TsRustToolingSource>) -> Self {
-        Self { source, registry: None, fetch: None }
+        Self { source, registry: None }
     }
 }
 
@@ -175,7 +172,7 @@ impl ToolingPlugin for TsRustToolingPlugin {
 /// The plugin's per-box tooling. Its `on_change` fires only for what a box gets (on/off, the engine, the host's versions), not for job
 /// progress.
 pub fn create_ts_rust_tooling_plugin(options: TsRustToolingPluginOptions) -> Rc<dyn ToolingPlugin> {
-    let TsRustToolingPluginOptions { source, registry, fetch } = options;
-    let registry = registry.unwrap_or_else(|| ts_rust_installer_deps_with_fetch(fetch).fetch_json);
+    let TsRustToolingPluginOptions { source, registry } = options;
+    let registry = registry.unwrap_or_else(|| default_ts_rust_installer_deps().fetch_json);
     Rc::new(TsRustToolingPlugin { source, registry })
 }

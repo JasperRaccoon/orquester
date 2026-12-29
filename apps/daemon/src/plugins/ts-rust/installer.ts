@@ -1,8 +1,7 @@
 /**
  * Verified install of one release of a TypeScript 7 engine — tsc-rs
- * (pingdotgg/ts-rust) or tsrs (oxc-project/tsrs) — from the npm registry,
- * the removed `cliproxy-install.ts` pattern revived: every
- * network access goes through injected deps so the tests install local
+ * (pingdotgg/ts-rust) or tsrs (oxc-project/tsrs) — from the npm registry:
+ * every network access goes through injected deps so the tests install local
  * fixture tarballs. An {@link TsCheckerEngineSpec} names what differs.
  *
  * Layout under an engine's dir (`<appdir>/daemon/plugins/ts-rust/` for tsc-rs,
@@ -34,7 +33,7 @@ const REGISTRY_TIMEOUT_MS = 30_000;
 /** The platform tarballs are ~15–50 MB; a stalled download must not hold the job queue forever. */
 const DOWNLOAD_TIMEOUT_MS = 10 * 60_000;
 const EXTRACT_TIMEOUT_MS = 2 * 60_000;
-export const SMOKE_TEST_TIMEOUT_MS = 30_000;
+const SMOKE_TEST_TIMEOUT_MS = 30_000;
 
 /** Which install step failed; recorded as `lastError.step`. */
 export type TsRustInstallStep = "registry" | "download" | "integrity" | "extract" | "smoke-test" | "install";
@@ -202,7 +201,6 @@ export interface InstallTsRustOptions {
   /** The daemon's env; the smoke test gets it minus `ORQUESTER_*` keys. */
   env: NodeJS.ProcessEnv;
   signal: AbortSignal;
-  smokeTestTimeoutMs?: number;
 }
 
 /**
@@ -253,18 +251,17 @@ export async function installTsRustRelease(
     });
 
     await step("smoke-test", 0, options.signal, async () => {
-      const timeoutMs = options.smokeTestTimeoutMs ?? SMOKE_TEST_TIMEOUT_MS;
       const result = await deps.runSmokeTest(binary, {
         cwd: installDir,
         env: smokeTestEnv(options.env),
-        timeoutMs,
+        timeoutMs: SMOKE_TEST_TIMEOUT_MS,
         signal: options.signal
       });
       if (result.spawnError) {
         throw new Error(`${engine.id} --version failed to start (${result.spawnError})`);
       }
       if (result.timedOut) {
-        throw new Error(`${engine.id} --version did not finish within ${Math.round(timeoutMs / 1000)}s`);
+        throw new Error(`${engine.id} --version did not finish within ${SMOKE_TEST_TIMEOUT_MS / 1000}s`);
       }
       if (result.exitCode !== 0) {
         throw new Error(`${engine.id} --version exited with ${result.exitCode === null ? "a signal" : `code ${result.exitCode}`}`);
@@ -322,40 +319,29 @@ export async function clearTsRustStaging(engineDir: string): Promise<void> {
   await rm(tsRustStagingDir(engineDir), { recursive: true, force: true });
 }
 
-/**
- * Registry access over `fetchImpl` (the global `fetch` by default), with the
- * real smoke-test runner and clock. The box tooling provisioner takes an
- * injected `fetch` through this.
- */
-export function tsRustInstallerDepsWithFetch(
-  fetchImpl: typeof fetch = (input, init) => fetch(input, init)
-): TsRustInstallerDeps {
-  return {
-    fetchJson: async (url, signal) => {
-      const response = await fetchImpl(url, { signal, headers: { accept: "application/json" } });
-      if (!response.ok) {
-        throw new Error(`HTTP ${response.status} from ${url}`);
-      }
-      return response.json();
-    },
-    fetchTarball: async (url, dest, signal) => {
-      const response = await fetchImpl(url, { signal });
-      if (!response.ok || !response.body) {
-        throw new Error(`HTTP ${response.status} from ${url}`);
-      }
-      await pipeline(
-        Readable.fromWeb(response.body as Parameters<typeof Readable.fromWeb>[0]),
-        createWriteStream(dest, { mode: 0o600 }),
-        { signal }
-      );
-    },
-    runSmokeTest: runVersionCommand,
-    now: () => new Date()
-  };
-}
-
-/** Real registry access over the global `fetch`. Used by the daemon, never by the tests. */
-export const defaultTsRustInstallerDeps: TsRustInstallerDeps = tsRustInstallerDepsWithFetch();
+/** Real registry access over the global `fetch`, looked up at each request. */
+export const defaultTsRustInstallerDeps: TsRustInstallerDeps = {
+  fetchJson: async (url, signal) => {
+    const response = await fetch(url, { signal, headers: { accept: "application/json" } });
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status} from ${url}`);
+    }
+    return response.json();
+  },
+  fetchTarball: async (url, dest, signal) => {
+    const response = await fetch(url, { signal });
+    if (!response.ok || !response.body) {
+      throw new Error(`HTTP ${response.status} from ${url}`);
+    }
+    await pipeline(
+      Readable.fromWeb(response.body as Parameters<typeof Readable.fromWeb>[0]),
+      createWriteStream(dest, { mode: 0o600 }),
+      { signal }
+    );
+  },
+  runSmokeTest: runVersionCommand,
+  now: () => new Date()
+};
 
 /** `<binary> --version` through execFile: no shell, exactly the given env, SIGKILL on timeout. */
 export function runVersionCommand(binary: string, options: SmokeTestOptions): Promise<SmokeTestResult> {

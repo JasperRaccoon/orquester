@@ -107,7 +107,7 @@ fn on() -> TsRustToolingState {
 }
 
 fn plugin(source: Rc<Source>, registry: FetchJson) -> Rc<dyn ToolingPlugin> {
-    create_ts_rust_tooling_plugin(TsRustToolingPluginOptions { source, registry: Some(registry), fetch: None })
+    create_ts_rust_tooling_plugin(TsRustToolingPluginOptions { source, registry: Some(registry) })
 }
 
 async fn plan(plugin: &Rc<dyn ToolingPlugin>, context: &ToolingTargetContext) -> rt::Result<ToolingPlan> {

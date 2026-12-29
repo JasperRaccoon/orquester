@@ -111,7 +111,7 @@ impl PluginUpdateTarget for EngineTarget {
     async fn install(&self, release: Rc<dyn PluginRelease>, signal: AbortSignal) -> Result<PluginInstalledVersion> {
         let release = release.downcast_ref::<TsRustRelease>().ok_or_else(|| Error::type_error("not a ts-rust release"))?;
         let TsRustUpdaterOptions { platform, env, installer, .. } = &self.shared.options;
-        let options = InstallTsRustOptions { platform: Some(platform.clone()), env: env.clone(), signal, ..Default::default() };
+        let options = InstallTsRustOptions { platform: Some(platform.clone()), env: env.clone(), signal };
         install_ts_rust_release(self.spec(), self.dir(), release, installer, options).await
     }
     async fn prune(&self, keep: &[String]) -> Result<()> {

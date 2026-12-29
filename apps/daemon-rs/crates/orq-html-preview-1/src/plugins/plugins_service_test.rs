@@ -134,7 +134,7 @@ async fn harness(host: Host) -> Harness {
     let package = |engine: TsCheckerEngine| TS_CHECKER_ENGINE_SPECS[engine].platform_package(host.platform, host.arch, host.libc);
     let registry = |engine: TsCheckerEngine| {
         let package = package(engine).unwrap_or_else(|| format!("@{engine}/none"));
-        fake_registry(None, Some(TS_CHECKER_ENGINE_SPECS[engine]), Some(&package))
+        fake_registry(Some(TS_CHECKER_ENGINE_SPECS[engine]), Some(&package))
     };
     let registries = PerEngine { tsrs: registry(TSRS), tsc_rs: registry(TSC_RS) };
     let options = options(&seen, &base_dir, &host, &registries);
@@ -168,7 +168,7 @@ impl Harness {
         parts.extend(sub);
         path::join(&parts)
     }
-    /// Publish `version` of `engine`, and make it the latest when `latest`.
+    /// Publish `version` of `engine`; it is not made the latest.
     async fn publish(&self, engine: TsCheckerEngine, version: &str) {
         publish(&self.registries[engine], &self.root, version, PublishOptions::default()).await.unwrap();
     }

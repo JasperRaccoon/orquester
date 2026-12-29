@@ -61,7 +61,7 @@ async fn harness_on(platform: &str) -> Harness {
     let model = make_model(FakeModelOptions::default());
     let host = fake_knowledge_host(FakeKnowledgeHostOptions { uv: uv.clone(), model: model.clone() });
     let registries =
-        [TsCheckerEngine::Tsrs, TsCheckerEngine::TscRs].map(|engine| fake_registry(None, Some(TS_CHECKER_ENGINE_SPECS[engine]), None));
+        [TsCheckerEngine::Tsrs, TsCheckerEngine::TscRs].map(|engine| fake_registry(Some(TS_CHECKER_ENGINE_SPECS[engine]), None));
     let env = Env::from([("PATH".to_owned(), rt::env::get("PATH").unwrap_or_default())]);
     let updater = create_knowledge_graph_updater(KnowledgeGraphUpdaterOptions {
         deps: Some(host.deps()),

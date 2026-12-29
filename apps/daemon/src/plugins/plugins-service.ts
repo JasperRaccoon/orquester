@@ -1,6 +1,6 @@
 /**
  * The built-in plugins behind Settings → Plugins.
- * Both are turned on once for the whole server (`enabled`). "Better TS
+ * Each is turned on once for the whole server (`enabled`). "Better TS
  * Typecheck" is one engine — tsrs or tsc-rs, native ports of TypeScript 7 —
  * installed and kept up to date under `<appdir>/daemon/plugins/ts-rust/`, and
  * redirected to from every `tsc` an Orquester session runs inside a workspace

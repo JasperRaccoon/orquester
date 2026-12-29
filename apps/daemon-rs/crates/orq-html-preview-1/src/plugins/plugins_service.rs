@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/plugins/plugins-service.ts
 //!
-//! The built-in plugins behind Settings → Plugins. Both are turned on once for the whole server (`enabled`). "Better TS
+//! The built-in plugins behind Settings → Plugins. Each is turned on once for the whole server (`enabled`). "Better TS
 //! Typecheck" is one engine (tsrs or tsc-rs, native ports of TypeScript 7) installed and kept up to date under `<appdir>/daemon/plugins/ts-rust/`, and
 //! redirected to from every `tsc` an Orquester session runs inside a workspace while the plugin is on. "Excalidraw Whiteboard" ships with the app: its
 //! state is only `enabled`, which the clients read to offer the whiteboard tab; it has no jobs.
