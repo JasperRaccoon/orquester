@@ -202,17 +202,10 @@ function dropSupersededToolUpdatedActivities(
  * nothing needed slimming — so a row that is already small costs no
  * allocation and keeps its identity, which the client's row memoisation
  * depends on.
- *
- * Never throws: the store owns the slimmer, and a failure there must cost the
- * row its size, not its existence.
  */
 function slimActivity(activity: ThreadActivityItem): ThreadActivityItem {
-  try {
-    const payload = slimActivityPayload(activity.payload);
-    return payload === activity.payload ? activity : { ...activity, payload };
-  } catch {
-    return activity;
-  }
+  const payload = slimActivityPayload(activity.payload);
+  return payload === activity.payload ? activity : { ...activity, payload };
 }
 
 /**
@@ -243,15 +236,9 @@ export function slimActivityEvent<TEvent extends { type: string; payload: unknow
 }
 
 /**
- * The read projection: the two snapshot-time drops, then slimming.
- *
- * This is T3's "single choke point every read passes through"
- * (`ActivityPayloadProjection.ts:645-689`, `projectThreadDetailSnapshot`),
- * which applies `projectActivityPayload` alongside the drops rather than
- * leaving the second half to each caller. Slimming last is deliberate: the
- * drops match on `toolUseId`, `itemType`, `title` and `detail`, and the
- * allow-list rebuild can elide a `detail` — dropping first keeps the matching
- * honest.
+ * The read projection: the two snapshot drops, then slimming. Slimming is last
+ * because the drops match on `toolUseId`, `itemType`, `title` and `detail`, and
+ * slimming can elide a `detail`.
  */
 export function projectSnapshotActivities(
   activities: readonly ThreadActivityItem[]

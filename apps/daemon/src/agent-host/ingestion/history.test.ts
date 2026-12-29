@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import {
-  HISTORICAL_RAW_SOURCE,
   applyDomainEvent,
   createEmptyThreadState,
   type DomainEvent,
@@ -18,6 +17,7 @@ import {
   FakeClock,
   RecordingSink,
   counterIdGen,
+  historical,
   runtimeEvent
 } from "./test-harness.ts";
 
@@ -95,29 +95,6 @@ function roleText(events: AppendableDomainEvent[]): string[] {
 // The invariants a replayed row owes, whatever produced it
 // ---------------------------------------------------------------------------
 
-let historicalCounter = 0;
-
-/**
- * One replayed event. Built here rather than delegating to `runtimeEvent`, so
- * the payload keeps its own arm's type instead of collapsing to `never` when
- * the generic is re-forwarded.
- */
-function historical<TType extends RuntimeEvent["type"]>(
-  type: TType,
-  payload: Extract<RuntimeEvent, { type: TType }>["payload"],
-  overrides: Partial<Omit<RuntimeEvent, "type" | "payload">> = {}
-): RuntimeEvent {
-  return {
-    eventId: `he${++historicalCounter}`,
-    threadId: THREAD_ID,
-    createdAt: "2026-09-21T10:00:00.000Z",
-    ...overrides,
-    raw: { source: HISTORICAL_RAW_SOURCE, payload: null },
-    type,
-    payload
-  } as RuntimeEvent;
-}
-
 describe("a replayed row never looks live", () => {
   it("a historical turn settles WITHOUT touching session status", async () => {
     const { sink } = await replay([
@@ -183,7 +160,7 @@ describe("a replayed row never looks live", () => {
       historical("turn.diff.updated", { unifiedDiff: "d" }, { turnId: "turn-1" }),
       historical("turn.completed", { state: "completed" }, { turnId: "turn-1" })
     ]);
-    assert.equal(liveness.liveAgentCount(THREAD_ID), 0, "a replayed task is not live work");
+    assert.equal(liveness.liveness(THREAD_ID), null, "a replayed task is not live work");
     assert.deepEqual(checkpointCalls, [], "history never invokes checkpoint creation");
     assert.equal(sink.ofType("thread.turn-diff-completed").length, 0);
   });

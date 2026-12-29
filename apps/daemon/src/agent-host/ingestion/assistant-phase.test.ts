@@ -5,28 +5,20 @@
  * `detail` means two things on an `assistant_message`. Codex's LIVE normaliser
  * mirrors the phase into it next to `data.phase` (`adapters/codex/items.ts`);
  * every history row, and OpenCode's live completion, carry the message TEXT in
- * it (`adapters/codex/history.ts`, `adapters/opencode/normalize.ts`). Reading
- * the phase from `detail` therefore filed a resumed Codex thread's commentary
- * as its answer, and demoted — then swallowed as a marker — a reply whose whole
- * text happened to be "commentary" or "final_answer".
+ * it (`adapters/codex/history.ts`, `adapters/opencode/normalize.ts`).
  *
- * A message also keeps the kind of the item that OPENED it, so an item that
- * never completes must not lend its message to the next one:
- * Codex abandons an `agentMessage` mid-stream when the upstream stream is
- * cut and silently re-samples, and the re-sample's text — the final answer,
- * possibly — used to be glued onto the abandoned commentary and filed as
- * commentary with it.
+ * A message keeps the kind of the item that OPENED it. Codex abandons an
+ * `agentMessage` when the upstream stream is cut and silently re-samples, so a
+ * new item closes the open one instead of continuing it.
  *
  * Everything is asserted on the REAL fold, because that is what the timeline
- * and the MCP's `lastReply` read. Nothing here sleeps: every test waits on
- * `drain()`.
+ * reads. Nothing here sleeps: every test waits on `drain()`.
  */
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { describe, it } from "node:test";
 
 import {
-  HISTORICAL_RAW_SOURCE,
   applyDomainEvent,
   createEmptyThreadState,
   type DomainEvent,
@@ -43,50 +35,15 @@ import {
   FakeClock,
   RecordingLiveness,
   RecordingSink,
-  counterIdGen
+  counterIdGen,
+  historical,
+  runtimeEvent as live
 } from "./test-harness.ts";
 
 const THREAD_ID = "t1";
 const CREATED_AT = "2026-09-21T10:00:00.000Z";
 
 let eventCounter = 0;
-
-/** One event as a live adapter delivers it. */
-function live<TType extends RuntimeEvent["type"]>(
-  type: TType,
-  payload: Extract<RuntimeEvent, { type: TType }>["payload"],
-  overrides: Partial<Omit<RuntimeEvent, "type" | "payload">> = {}
-): RuntimeEvent {
-  return {
-    eventId: `pe${++eventCounter}`,
-    threadId: THREAD_ID,
-    createdAt: CREATED_AT,
-    ...overrides,
-    type,
-    payload
-  } as RuntimeEvent;
-}
-
-/**
- * The same, tagged the way every `projectHistory` tags a replayed row. Built
- * here rather than delegating to `live`: re-forwarding the generic collapses
- * the payload's type to `never`.
- */
-function historical<TType extends RuntimeEvent["type"]>(
-  type: TType,
-  payload: Extract<RuntimeEvent, { type: TType }>["payload"],
-  overrides: Partial<Omit<RuntimeEvent, "type" | "payload">> = {}
-): RuntimeEvent {
-  return {
-    eventId: `pe${++eventCounter}`,
-    threadId: THREAD_ID,
-    createdAt: CREATED_AT,
-    ...overrides,
-    raw: { source: HISTORICAL_RAW_SOURCE, payload: null },
-    type,
-    payload
-  } as RuntimeEvent;
-}
 
 /** Stamp an adapter draft into a runtime event, as the session does. */
 function stamped(draft: object): RuntimeEvent {
@@ -386,10 +343,6 @@ describe("(c) Codex live items carry the phase in detail AND data.phase: unchang
         }
       }
     }
-    // The corpus really exercises both phases. 14 commentary bubbles where an earlier count had 13:
-    // 05's abandoned agentMessage (…0bfd06c10b98) and its re-sample
-    // (…2840b954d7ce) are two bubbles now — the re-sample used to be glued onto
-    // the abandoned one and was never counted on its own.
   });
 });
 
@@ -415,7 +368,7 @@ function messageRows(
 }
 
 describe("a live assistant item.started closes the abandoned message of its turn and owner", () => {
-  it("(a) abandoned commentary, then the final answer: two messages, and lastReply reads the answer alone", async () => {
+  it("(a) abandoned commentary, then the final answer: two messages", async () => {
     const at = { threadId: "codex-thread", turnId: "turn-1" };
     const fragment = "I'll keep the plan self-contained and mark the one repo-derived";
     const answer = "LICENSE is MIT, held by the project authors.";
@@ -455,7 +408,6 @@ describe("a live assistant item.started closes the abandoned message of its turn
     const closeA = messageRows(domain, "assistant:msg-a").filter((row) => !row.streaming);
     assert.equal(closeA.length, 1);
     assert.ok(closeA[0]!.index < messageRows(domain, "assistant:msg-b")[0]!.index);
-    // lastReply's input: the answer, whole, and nothing of the fragment.
   });
 
   it("(c) a restarted SAME item keeps its one message", async () => {

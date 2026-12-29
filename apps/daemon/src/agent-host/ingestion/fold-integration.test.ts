@@ -95,8 +95,17 @@ function activities(state: ReturnType<typeof fold>): ThreadActivityItem[] {
   return state.items.filter((item): item is ThreadActivityItem => item.kind === "activity");
 }
 
-describe("ingestion output folded by the real fold", () => {
+/** The state after ingesting these and draining. */
+async function folded(events: readonly RuntimeEvent[]) {
+  const { ingestion, sink } = harness();
+  for (const event of events) {
+    await ingestion.ingest(event);
+  }
+  await ingestion.drain();
+  return fold(sink.events());
+}
 
+describe("ingestion output folded by the real fold", () => {
   it("the turn settles from session status, and the head tracks the session", async () => {
     const { ingestion, sink } = harness();
     await ingestion.ingest(runtimeEvent("thread.started", { providerThreadId: "prov-9" }));
@@ -214,9 +223,7 @@ describe("ingestion output folded by the real fold", () => {
     assert.equal(messages(state)[0]?.text, "one\n\ntwo");
   });
 
-  // Seen in the running system: an Escape-interrupted Codex turn
-  // rendered "Worked for 9.7s" as completed. All four adapters end an
-  // interrupt through one of these two frames, so both are covered end to end.
+  // Every adapter ends an interrupt through one of these two frames.
   const interruptCases: [
     "turn.completed" | "turn.aborted",
     "interrupted" | "cancelled" | undefined
@@ -354,12 +361,11 @@ describe("ingestion output folded by the real fold", () => {
 });
 
 /**
- * The relaunch contract every agent-surfacing adapter keeps (AGENTS.md, "Agent
- * rows must survive resumes and retention", rule 1), in the shapes OpenCode and
- * Codex write: an agent's first start carries a launch id, a re-engagement
- * starts it again under a NEW one before any row of the new run, and the run
- * ends with the adapter's usual end row. The fold did not change for it; these
- * pin that its rules read those rows as a new run, and why only a start will do.
+ * The relaunch contract every agent-surfacing adapter keeps, in the shapes
+ * OpenCode and Codex write: an agent's first start carries a launch id, a
+ * re-engagement starts it again under a NEW one before any row of the new run,
+ * and the run ends with the adapter's usual end row. These pin that the fold's
+ * rules read those rows as a new run, and why only a start will do.
  */
 describe("a re-engaged subagent folds as a new run (the relaunch contract)", () => {
   const CHILD = "child-1";
@@ -440,16 +446,6 @@ describe("a re-engaged subagent folds as a new run (the relaunch contract)", () 
     }
   ];
 
-  async function ingestAll(
-    ingestion: ReturnType<typeof harness>["ingestion"],
-    events: readonly RuntimeEvent[]
-  ): Promise<void> {
-    for (const event of events) {
-      await ingestion.ingest(event);
-    }
-    await ingestion.drain();
-  }
-
   function child(state: ReturnType<typeof fold>) {
     const agent = state.roster.find((row) => row.id === CHILD);
     assert.ok(agent, `roster had ${JSON.stringify(state.roster.map((row) => row.id))}`);
@@ -460,15 +456,13 @@ describe("a re-engaged subagent folds as a new run (the relaunch contract)", () 
     const [first, relaunch] = shape.launches;
 
     it(`${shape.adapter}: a relaunched run survives 300 agent-owned tool calls`, async () => {
-      const { ingestion, sink } = harness();
-      await ingestAll(ingestion, [
+      const state = await folded([
         runtimeEvent("turn.started", {}, turn),
         ...shape.run(first),
         ...shape.end(first, "first result"),
         ...shape.run(relaunch),
         ...toolCalls(300)
       ]);
-      const state = fold(sink.events());
       assert.equal(state.evicted?.activities, true, "the agent's window was trimmed");
       assert.ok(
         !state.activities.some((row) => row.activityKind === "task.updated"),
@@ -481,6 +475,67 @@ describe("a re-engaged subagent folds as a new run (the relaunch contract)", () 
     });
   }
 });
+
+/**
+ * A real Claude normaliser with `turn-1` begun, and every event it has emitted.
+ * `stream` feeds one of the parent's own stream events.
+ */
+function claude() {
+  const normalizer = new ClaudeNormalizer({
+    threadId: THREAD_ID,
+    clock: fixedClock(),
+    ids: countingIds()
+  });
+  const events = [...normalizer.beginTurn({ turnId: "turn-1" })];
+  const feed = (frame: Record<string, unknown>): void => {
+    events.push(...normalizer.handleMessage({ uuid: "u", session_id: "s", ...frame } as unknown as SDKMessage));
+  };
+  const stream = (event: Record<string, unknown>): void => feed({ type: "stream_event", parent_tool_use_id: null, event });
+  return { normalizer, events, feed, stream };
+}
+
+/** The `result` that ends a parent's turn: a success, unless `extra` says otherwise. */
+function result(extra: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    type: "result",
+    subtype: "success",
+    is_error: false,
+    result: "",
+    stop_reason: "end_turn",
+    num_turns: 1,
+    usage: {},
+    modelUsage: {},
+    total_cost_usd: 0,
+    duration_ms: 1,
+    duration_api_ms: 1,
+    permission_denials: [],
+    ...extra
+  };
+}
+
+/** `state` rewound to its first turn. */
+function revertedToTurnOne(state: ReturnType<typeof fold>): ReturnType<typeof fold> {
+  return applyDomainEvent(state, {
+    seq: state.seq + 1,
+    eventId: "revert",
+    threadId: THREAD_ID,
+    occurredAt: "2026-09-21T10:05:00.000Z",
+    commandId: null,
+    causationEventId: null,
+    metadata: {},
+    type: "thread.reverted",
+    payload: { turnCount: 1 }
+  });
+}
+
+/** The keys of what the next host start would close. */
+function closingKeys(state: ReturnType<typeof fold>): string[] {
+  let closingIds = 0;
+  return leftoverWorkClosings(state, {
+    now: "2026-09-21T11:00:00.000Z",
+    nextId: () => `closing-${(closingIds += 1)}`
+  }).map((closing) => closing.key);
+}
 
 describe("a Claude subagent's calls, from the normaliser through the real fold", () => {
   /** Every tool row of each call, keyed by `payload.toolUseId`. */
@@ -496,15 +551,7 @@ describe("a Claude subagent's calls, from the normaliser through the real fold",
   }
 
   it("a background agent's call keeps one turn and one owner past the parent's result, and its words settle", async () => {
-    const normalizer = new ClaudeNormalizer({
-      threadId: THREAD_ID,
-      clock: fixedClock(),
-      ids: countingIds()
-    });
-    const events = [...normalizer.beginTurn({ turnId: "turn-1" })];
-    const feed = (frame: Record<string, unknown>): void => {
-      events.push(...normalizer.handleMessage({ uuid: "u", session_id: "s", ...frame } as unknown as SDKMessage));
-    };
+    const { events, feed, stream } = claude();
     const nested = (content: unknown[], type: "assistant" | "user" = "assistant") =>
       feed({
         type,
@@ -513,14 +560,10 @@ describe("a Claude subagent's calls, from the normaliser through the real fold",
       });
     // The parent launches a BACKGROUND agent (CLI 2.1.280's default): its
     // Agent call answers at once, and the agent works on after the result.
-    feed({
-      type: "stream_event",
-      parent_tool_use_id: null,
-      event: {
-        type: "content_block_start",
-        index: 0,
-        content_block: { type: "tool_use", id: "toolu_A", name: "Agent", input: { description: "bg", prompt: "p" } }
-      }
+    stream({
+      type: "content_block_start",
+      index: 0,
+      content_block: { type: "tool_use", id: "toolu_A", name: "Agent", input: { description: "bg", prompt: "p" } }
     });
     feed({
       type: "system",
@@ -537,20 +580,7 @@ describe("a Claude subagent's calls, from the normaliser through the real fold",
       message: { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_A", content: "Async agent launched." }] }
     });
     nested([{ type: "tool_use", id: "toolu_X", name: "Bash", input: { command: "sleep 5; echo x" } }]);
-    feed({
-      type: "result",
-      subtype: "success",
-      is_error: false,
-      result: "",
-      stop_reason: "end_turn",
-      num_turns: 1,
-      usage: {},
-      modelUsage: {},
-      total_cost_usd: 0,
-      duration_ms: 1,
-      duration_api_ms: 1,
-      permission_denials: []
-    });
+    feed(result());
     // Everything below lands between parent turns.
     nested([{ type: "tool_result", tool_use_id: "toolu_X", content: "x\n" }], "user");
     nested([{ type: "tool_use", id: "toolu_Y", name: "Bash", input: { command: "ls" } }]);
@@ -567,12 +597,7 @@ describe("a Claude subagent's calls, from the normaliser through the real fold",
       summary: "Found both."
     });
 
-    const { ingestion, sink } = harness();
-    for (const event of events) {
-      await ingestion.ingest(event);
-    }
-    await ingestion.drain();
-    const state = fold(sink.events());
+    const state = await folded(events);
     const calls = callRows(state);
 
     for (const [callId, turnId] of [
@@ -610,31 +635,8 @@ describe("a Claude subagent's calls, from the normaliser through the real fold",
   });
 
   it("a woken parent's call rides its synthetic turn — its held stream replayed into it — and a rewind to before that turn removes it", async () => {
-    const normalizer = new ClaudeNormalizer({
-      threadId: THREAD_ID,
-      clock: fixedClock(),
-      ids: countingIds()
-    });
-    const result = {
-      type: "result",
-      subtype: "success",
-      is_error: false,
-      result: "",
-      stop_reason: "end_turn",
-      num_turns: 1,
-      usage: {},
-      modelUsage: {},
-      total_cost_usd: 0,
-      duration_ms: 1,
-      duration_api_ms: 1,
-      permission_denials: []
-    };
-    const events = [...normalizer.beginTurn({ turnId: "turn-1" })];
-    const feed = (frame: Record<string, unknown>): void => {
-      events.push(...normalizer.handleMessage({ uuid: "u", session_id: "s", ...frame } as unknown as SDKMessage));
-    };
-    const stream = (event: Record<string, unknown>): void => feed({ type: "stream_event", parent_tool_use_id: null, event });
-    feed(result);
+    const { events, feed, stream } = claude();
+    feed(result());
     // Woken between prompts, the parent streams a tool_use — its start and an early input update — BEFORE the
     // complete frame that opens its synthetic turn. The normaliser holds that message (`preTurnStream`) and
     // replays it into the turn the frame opens, so every row of the call rides that turn.
@@ -658,16 +660,8 @@ describe("a Claude subagent's calls, from the normaliser through the real fold",
       parent_tool_use_id: null,
       message: { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_P", content: "done\n" }] }
     });
-    feed(result);
+    feed(result());
 
-    const folded = async (slice: readonly RuntimeEvent[]) => {
-      const { ingestion, sink } = harness();
-      for (const event of slice) {
-        await ingestion.ingest(event);
-      }
-      await ingestion.drain();
-      return fold(sink.events());
-    };
     const rowsOf = (state: ReturnType<typeof fold>) =>
       (callRows(state).get("toolu_P") ?? []).map((row) => [row.activityKind, row.turnId]);
     /** The call as read_transcript serves it: the snapshot slimmed as every read is. */
@@ -702,62 +696,25 @@ describe("a Claude subagent's calls, from the normaliser through the real fold",
     // Rewind to turn 1: the synthetic turn goes, and the whole call with it — nothing of it was written before the
     // turn existed. (A log written before the hold keeps a woken call's turnless start and early update past such a
     // rewind; the read side leaves those alone, `anchorsCall`.)
-    const reverted = applyDomainEvent(state, {
-      seq: state.seq + 1,
-      eventId: "revert",
-      threadId: THREAD_ID,
-      occurredAt: "2026-09-21T10:05:00.000Z",
-      commandId: null,
-      causationEventId: null,
-      metadata: {},
-      type: "thread.reverted",
-      payload: { turnCount: 1 }
-    });
+    const reverted = revertedToTurnOne(state);
     assert.deepEqual(rowsOf(reverted), []);
     assert.deepEqual(entriesOf(reverted), []);
 
     // The next host start — a deploy's drain-restart is enough — closes what a dead process left open, and finds
     // nothing of this call to close: no closer brings it back as a failed row.
-    let closingIds = 0;
-    const closings = leftoverWorkClosings(reverted, {
-      now: "2026-09-21T11:00:00.000Z",
-      nextId: () => `closing-${(closingIds += 1)}`
-    });
-    assert.deepEqual(closings.map((closing) => closing.key), []);
+    assert.deepEqual(closingKeys(reverted), []);
   });
 
   it("a call an interrupted message's tail streams after its turn ended is that turn's, closed on it — the next turn holds none of it", async () => {
-    const normalizer = new ClaudeNormalizer({
-      threadId: THREAD_ID,
-      clock: fixedClock(),
-      ids: countingIds()
-    });
-    const base = {
-      type: "result",
-      result: "",
-      num_turns: 1,
-      usage: {},
-      modelUsage: {},
-      total_cost_usd: 0,
-      duration_ms: 1,
-      duration_api_ms: 1,
-      permission_denials: []
-    };
     // Capture 10's interrupt: the `result` that ends the run, and no stream frame of the cut message after it.
-    const interrupted = {
-      ...base,
+    const interrupted = result({
       subtype: "error_during_execution",
       is_error: true,
       stop_reason: "tool_use",
       terminal_reason: "aborted_streaming",
       errors: ["[ede_diagnostic] result_type=user last_content_type=n/a stop_reason=tool_use"]
-    };
-    const success = { ...base, subtype: "success", is_error: false, stop_reason: "end_turn" };
-    const events = [...normalizer.beginTurn({ turnId: "turn-1" })];
-    const feed = (frame: Record<string, unknown>): void => {
-      events.push(...normalizer.handleMessage({ uuid: "u", session_id: "s", ...frame } as unknown as SDKMessage));
-    };
-    const stream = (event: Record<string, unknown>): void => feed({ type: "stream_event", parent_tool_use_id: null, event });
+    });
+    const { normalizer, events, feed, stream } = claude();
     stream({ type: "message_start", message: { id: "msg_cut", role: "assistant", content: [], usage: {} } });
     feed(interrupted);
     // Were a tail to stream anyway, its call could never run: the run it belonged to is over.
@@ -765,49 +722,29 @@ describe("a Claude subagent's calls, from the normaliser through the real fold",
     stream({ type: "content_block_delta", index: 0, delta: { type: "input_json_delta", partial_json: '{"command":"npm test"}' } });
     // The user's next prompt: a turn of its own, which the call has nothing to do with.
     events.push(...normalizer.beginTurn({ turnId: "turn-2" }));
-    feed(success);
+    feed(result());
 
-    const { ingestion, sink } = harness();
-    for (const event of events) {
-      await ingestion.ingest(event);
-    }
-    await ingestion.drain();
-    const state = fold(sink.events());
-    const rowsOf = (folded: ReturnType<typeof fold>) =>
-      (callRows(folded).get("toolu_W") ?? []).map((row) => [row.activityKind, row.turnId]);
+    const state = await folded(events);
+    const rowsOf = (of: ReturnType<typeof fold>) =>
+      (callRows(of).get("toolu_W") ?? []).map((row) => [row.activityKind, row.turnId]);
     assert.deepEqual(state.turns.map((turn) => turn.turnId), ["turn-1", "turn-2"]);
     assert.deepEqual(rowsOf(state), [
       ["tool.started", "turn-1"],
       ["tool.completed", "turn-1"]
     ]);
-    const statusOf = (folded: ReturnType<typeof fold>) =>
-      transcriptEntries(toThreadSnapshot(folded), { turns: 5, include: new Set(["tools"] as const), maxChars: 100_000 })
+    const statusOf = (of: ReturnType<typeof fold>) =>
+      transcriptEntries(toThreadSnapshot(of), { turns: 5, include: new Set(["tools"] as const), maxChars: 100_000 })
         .entries.filter((entry) => entry.kind === "tool")
         .map((entry) => [entry.turn, entry.tool!.status]);
     assert.deepEqual(statusOf(state), [[1, "failed"]], "a call of the interrupted turn, never running");
 
     // A rewind to before the user's prompt keeps it with its turn; nothing of it is turnless, and the next host
     // start finds nothing of it to close.
-    const reverted = applyDomainEvent(state, {
-      seq: state.seq + 1,
-      eventId: "revert",
-      threadId: THREAD_ID,
-      occurredAt: "2026-09-21T10:05:00.000Z",
-      commandId: null,
-      causationEventId: null,
-      metadata: {},
-      type: "thread.reverted",
-      payload: { turnCount: 1 }
-    });
+    const reverted = revertedToTurnOne(state);
     assert.deepEqual(rowsOf(reverted), [
       ["tool.started", "turn-1"],
       ["tool.completed", "turn-1"]
     ]);
-    let closingIds = 0;
-    const closings = leftoverWorkClosings(reverted, {
-      now: "2026-09-21T11:00:00.000Z",
-      nextId: () => `closing-${(closingIds += 1)}`
-    });
-    assert.deepEqual(closings.map((closing) => closing.key), []);
+    assert.deepEqual(closingKeys(reverted), []);
   });
 });

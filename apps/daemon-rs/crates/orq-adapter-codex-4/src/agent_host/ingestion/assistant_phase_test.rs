@@ -3,16 +3,13 @@
 //! An assistant message's phase (`messageKind`) is read from `data.phase` on every path, never guessed from `detail`.
 //!
 //! `detail` means two things on an `assistant_message`. Codex's LIVE normaliser mirrors the phase into it next to `data.phase`; every history
-//! row, and OpenCode's live completion, carry the message TEXT in it. Reading the phase from `detail` therefore filed a resumed Codex thread's
-//! commentary as its answer, and demoted, then swallowed as a marker, a reply whose whole text happened to be "commentary" or
-//! "final_answer".
+//! row, and OpenCode's live completion, carry the message TEXT in it.
 //!
-//! A message also keeps the kind of the item that OPENED it, so an item that never completes must not lend its message to the next one:
-//! Codex abandons an `agentMessage` mid-stream when the upstream stream is cut and silently re-samples, and the re-sample's text
-//! used to be glued onto the abandoned commentary and filed as commentary with it.
+//! A message keeps the kind of the item that OPENED it. Codex abandons an `agentMessage` when the upstream stream is cut and silently
+//! re-samples, so a new item closes the open one instead of continuing it.
 //!
-//! Everything is asserted on the REAL fold, because that is what the timeline and the MCP's `lastReply` read. Nothing here sleeps: every test
-//! waits on `drain()`. It lives here, not beside ingestion, because it needs the Codex normaliser.
+//! Everything is asserted on the REAL fold, because that is what the timeline reads. Nothing here sleeps: every test waits on `drain()`. It
+//! lives here, not beside ingestion, because it needs the Codex normaliser.
 use crate::agent_host::adapters::codex::fold_testing::fold_codex_log;
 use crate::agent_host::adapters::codex::history::project_codex_history;
 use crate::agent_host::adapters::codex::normalise::RuntimeEventDraft;
@@ -266,7 +263,7 @@ fn assert_closed_once(events: &[AppendableDomainEvent], message_id: &str) {
     assert_eq!(closes(&rows), [last], "{message_id} is closed once, by its own completion");
 }
 
-/// "(a) abandoned commentary, then the final answer: two messages, and lastReply reads the answer alone"
+/// "(a) abandoned commentary, then the final answer: two messages"
 #[rt::test(paused)]
 async fn an_abandoned_commentary_and_its_answer_are_two() {
     let fragment = "I'll keep the plan self-contained and mark the one repo-derived";

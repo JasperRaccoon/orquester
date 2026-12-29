@@ -6,7 +6,11 @@
  */
 
 import type { AppendableDomainEvent, LiveBackgroundTask, LivenessRegistry } from "../services.ts";
-import type { BackgroundLiveness, RuntimeEvent } from "@orquester/api/agent-chat";
+import {
+  HISTORICAL_RAW_SOURCE,
+  type BackgroundLiveness,
+  type RuntimeEvent
+} from "@orquester/api/agent-chat";
 
 import type { Clock, IdGen } from "../adapter.ts";
 
@@ -97,10 +101,6 @@ export class RecordingLiveness implements LivenessRegistry {
     return null;
   }
 
-  liveAgentCount(): number {
-    return 0;
-  }
-
   liveTasks(): LiveBackgroundTask[] {
     return [];
   }
@@ -126,6 +126,27 @@ export function runtimeEvent<TType extends RuntimeEvent["type"]>(
     type,
     payload
   } as Extract<RuntimeEvent, { type: TType }>;
+}
+
+/**
+ * One replayed event, tagged the way every `projectHistory` tags a row. Built
+ * here rather than delegating to `runtimeEvent`: re-forwarding the generic
+ * collapses the payload's type to `never`.
+ */
+export function historical<TType extends RuntimeEvent["type"]>(
+  type: TType,
+  payload: Extract<RuntimeEvent, { type: TType }>["payload"],
+  overrides: Partial<Omit<RuntimeEvent, "type" | "payload">> = {}
+): RuntimeEvent {
+  return {
+    eventId: `he${++eventCounter}`,
+    threadId: "t1",
+    createdAt: "2026-09-21T10:00:00.000Z",
+    ...overrides,
+    raw: { source: HISTORICAL_RAW_SOURCE, payload: null },
+    type,
+    payload
+  } as RuntimeEvent;
 }
 
 export function resetRuntimeEventCounter(): void {
