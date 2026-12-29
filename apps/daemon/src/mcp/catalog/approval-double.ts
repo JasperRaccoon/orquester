@@ -1,8 +1,7 @@
 /**
- * A test double of the `ApprovalPort` (the real one is in
- * `agent-tools/approval-port.ts`): records every card and grant query, answers cards with a
- * scripted outcome, and honours grants by `@orquester/config`'s real `findGrant` rules over an
- * in-memory `agent-tools.json`. For the executor's tests and every family task's.
+ * A test double of the `ApprovalPort` (the real one: `agent-tools/approval-port.ts`):
+ * records every card and grant query, answers cards with a scripted outcome, and honours grants by
+ * `@orquester/config`'s real `findGrant` rules over an in-memory `agent-tools.json`.
  */
 
 import { createDefaultAgentToolsFile, findGrant, type AgentToolsFile } from "@orquester/config";
