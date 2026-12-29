@@ -784,6 +784,11 @@ async fn unattended_pairing_with_sudo_protects_the_machine() {
     assert!(re!(r"^\[Manager\]\nDefaultOOMScoreAdjust=200$", "m").test(&user_conf), "{user_conf}");
     // `indexOf` is -1 for what was never logged.
     assert!(log.find("user.conf.d/orquester-oom.conf") < log.find("/proc/4444/oom_score_adj"));
+    // Readable without root, though the script runs under umask 077 and this sudo keeps it.
+    for dir in ["user.conf.d", "system/tailscaled.service.d", "system/user@1000.service.d"] {
+        assert_eq!(mode_of(&format!("{root}/etc/systemd/{dir}")).await, 0o755, "{dir}");
+        assert_eq!(mode_of(&format!("{root}/etc/systemd/{dir}/orquester-oom.conf")).await, 0o644, "{dir}");
+    }
     // orq-agent's own user unit drop-in, in place before install-service restarts the unit.
     let own = read(&format!("{}/.config/systemd/user/orq-agent.service.d/orquester-oom.conf", sandbox.home)).await;
     assert_eq!(own, oom_dropin());
