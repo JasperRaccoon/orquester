@@ -1,6 +1,6 @@
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { createServer, type Server } from "node:net";
@@ -20,6 +20,9 @@ import { VoxlUnavailableError } from "./voxl-streams.ts";
 const VOXL: DesktopVoxlStatus = { available: true, version: "0.3.4", path: "/opt/orquester-tools/voxl/0.3.4/voxl" };
 const NO_VOXL: DesktopVoxlStatus = { available: false, version: null, path: null, reason: "voxl is not installed on the server." };
 
+/** Above every pid a system gives out. */
+const NO_PID = 0x7fffffff;
+
 type VoxlBehaviour = "listen" | "bind-fails-once" | "exits";
 
 interface Harness {
@@ -28,15 +31,33 @@ interface Harness {
   sessions: string[];
   /** Every `voxl` window's argv. */
   voxlLaunches: string[][];
-  /** Pane pid of a listed `voxl` window; null: none is listed, so nothing here is signalled. */
+  /** Pane pid of a listed `voxl` window, the host's beside it; null: none is listed, so nothing here is signalled. */
   voxlPane: number | null;
+  /** How many reads of a session's windows succeed before one fails; null: all do. */
+  windowReads: number | null;
   behaviour: VoxlBehaviour;
+  /** The daemon restarts: another manager finds the desktops still running. */
+  restart(): Promise<void>;
 }
 
 async function harness(t: TestContext, voxl: DesktopVoxlStatus | (() => Promise<DesktopVoxlStatus>)): Promise<Harness> {
   const appdir = await mkdtemp(join(tmpdir(), "orq-desktop-voxl-"));
   const servers: Server[] = [];
-  const h: Harness = { manager: undefined as unknown as DesktopManager, appdir, sessions: [], voxlLaunches: [], voxlPane: null, behaviour: "listen" };
+  const h: Harness = {
+    manager: undefined as unknown as DesktopManager,
+    appdir,
+    sessions: [],
+    voxlLaunches: [],
+    voxlPane: null,
+    windowReads: null,
+    behaviour: "listen",
+    restart: async () => {
+      await h.manager.shutdown();
+      h.manager = new DesktopManager(options);
+      await h.manager.load();
+      await h.manager.reattach();
+    }
+  };
   let bindFailed = false;
   const tmux: DesktopTmux = {
     newServiceSession: async (opts) => {
@@ -67,11 +88,17 @@ async function harness(t: TestContext, voxl: DesktopVoxlStatus | (() => Promise<
       await new Promise<void>((resolve) => server.listen(port, "127.0.0.1", resolve));
       await writeFile(log, `[t INFO  voxl] listening on http://127.0.0.1:${port}\n`);
     },
-    listServiceSessions: async () => [],
-    listServiceWindows: async () => (h.voxlPane === null ? [] : [{ name: "voxl", panePid: h.voxlPane }]),
+    listServiceSessions: async () => h.sessions,
+    listServiceWindows: async () => {
+      if (h.windowReads !== null && h.windowReads-- === 0) {
+        h.windowReads = null;
+        throw new Error("the windows could not be read");
+      }
+      return h.voxlPane === null ? [] : [{ name: "host", panePid: NO_PID }, { name: "voxl", panePid: h.voxlPane }];
+    },
     killServiceSession: async () => {}
   };
-  h.manager = new DesktopManager({
+  const options: DesktopManagerOptions = {
     baseDir: appdir,
     indexFile: desktopsIndexPath(appdir),
     tmux,
@@ -82,7 +109,8 @@ async function harness(t: TestContext, voxl: DesktopVoxlStatus | (() => Promise<
     createTracker: (() => noTracker) as unknown as DesktopManagerOptions["createTracker"],
     tmpDir: appdir,
     logger: { warn: () => {}, error: () => {} }
-  });
+  };
+  h.manager = new DesktopManager(options);
   t.after(async () => {
     await h.manager.shutdown();
     for (const server of servers) server.close();
@@ -90,6 +118,16 @@ async function harness(t: TestContext, voxl: DesktopVoxlStatus | (() => Promise<
   });
   await h.manager.load();
   return h;
+}
+
+/** A process playing a voxl started before: its window is listed, and its exit is recorded as voxl-run.sh does. */
+async function leftVoxl(t: TestContext, h: Harness, desktopId: string): Promise<ChildProcess> {
+  const left = spawn("sleep", ["600"], { detached: true, stdio: "ignore" });
+  t.after(() => left.kill("SIGKILL"));
+  await once(left, "spawn");
+  left.once("exit", () => void atomicWrite(join(desktopRuntimeDir(h.appdir, desktopId), "voxl.exit"), "143\n"));
+  h.voxlPane = left.pid!;
+  return left;
 }
 
 test("a new desktop streams with voxl when the host has one, else RFB; a request may name either", async (t) => {
@@ -163,11 +201,20 @@ test("PATCH switches the backend without restarting the desktop; it is persisted
 test("switching to RFB while the machine's voxl is still being looked for stops one left from before", async (t) => {
   const h = await harness(t, () => new Promise<DesktopVoxlStatus>(() => {}));
   const desktop = await h.manager.create({ projectPath: h.appdir, projectRealPath: h.appdir, video: "voxl" });
-  const left = spawn("sleep", ["600"], { detached: true, stdio: "ignore" });
-  t.after(() => left.kill("SIGKILL"));
-  await once(left, "spawn");
-  left.once("exit", () => void atomicWrite(join(desktopRuntimeDir(h.appdir, desktop.id), "voxl.exit"), "143\n"));
-  h.voxlPane = left.pid!;
+  const left = await leftVoxl(t, h, desktop.id);
+  await h.manager.update(desktop.id, { video: "rfb" });
+  assert.equal(left.signalCode, "SIGTERM");
+});
+
+test("switching to RFB stops a voxl left from before a daemon restart whose adoption check failed", async (t) => {
+  const h = await harness(t, VOXL);
+  const desktop = await h.manager.create({ projectPath: h.appdir, projectRealPath: h.appdir, video: "voxl" });
+  const left = await leftVoxl(t, h, desktop.id);
+  // The reattach itself reads the session's windows once.
+  h.windowReads = 1;
+  await h.restart();
+  await until(h.manager, desktop.id, (d) => d.voxl?.state === "ready");
+  assert.equal(h.windowReads, null, "the adoption check failed");
   await h.manager.update(desktop.id, { video: "rfb" });
   assert.equal(left.signalCode, "SIGTERM");
 });

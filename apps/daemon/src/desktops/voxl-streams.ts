@@ -79,6 +79,8 @@ interface Entry {
   starting: Promise<VoxlProcess> | null;
   /** The check for the machine's voxl while the state is `starting` (a viewer waits for it). */
   probing: Promise<void> | null;
+  /** The check for a voxl left from before a daemon restart failed: one may still run. */
+  leftUnchecked: boolean;
   viewers: number;
   idleTimer: NodeJS.Timeout | null;
   /** Turns an `unavailable` stream back to `ready` after a failure. */
@@ -151,6 +153,7 @@ export class DesktopVoxlStreams {
       proc: null,
       starting: null,
       probing: null,
+      leftUnchecked: false,
       viewers: 0,
       idleTimer: null,
       retryTimer: null,
@@ -166,8 +169,8 @@ export class DesktopVoxlStreams {
 
   /**
    * The desktop stops streaming with voxl (switched to RFB, stopped, gone). `kill`: stop a running
-   * voxl too (a switch), also one an unfinished check has not adopted yet; a teardown leaves that
-   * to the session's end. Its viewers' relays close.
+   * voxl too (a switch), also one an unfinished or failed check has not adopted; a teardown leaves
+   * that to the session's end. Its viewers' relays close.
    */
   async detach(desktopId: string, options: { kill?: boolean } = {}): Promise<void> {
     const entry = this.entries.get(desktopId);
@@ -175,7 +178,7 @@ export class DesktopVoxlStreams {
     this.dropEntry(desktopId);
     if (!options.kill) return;
     const proc = entry.proc ?? (await entry.starting?.catch(() => null)) ?? null;
-    if (proc || entry.starting || entry.probing) await this.stopProcess(entry.desktop, proc);
+    if (proc || entry.starting || entry.probing || entry.leftUnchecked) await this.stopProcess(entry.desktop, proc);
   }
 
   /**
@@ -263,7 +266,12 @@ export class DesktopVoxlStreams {
       reason = `voxl could not be checked: ${errorText(error)}`;
     }
     if (!this.current(entry, epoch)) return;
-    if (options.adopt) await this.adoptOrClean(entry).catch((error) => this.options.logger.warn(`Desktop ${desktop.id}: voxl reattach failed`, error));
+    if (options.adopt) {
+      await this.adoptOrClean(entry).catch((error) => {
+        entry.leftUnchecked = true;
+        this.options.logger.warn(`Desktop ${desktop.id}: voxl reattach failed`, error);
+      });
+    }
     if (!this.current(entry, epoch)) return;
     entry.probing = null;
     entry.state = entry.binary !== null || entry.proc !== null ? { state: "ready" } : { state: "unavailable", reason: reason ?? "voxl is not available." };

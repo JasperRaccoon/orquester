@@ -109,6 +109,8 @@ struct Entry {
     starting: RefCell<Option<Promise<Result<Rc<VoxlProcess>>>>>,
     /// The check for the machine's voxl while the state is `starting` (a viewer waits for it).
     probing: RefCell<Option<Promise<()>>>,
+    /// The check for a voxl left from before a daemon restart failed: one may still run.
+    left_unchecked: Cell<bool>,
     viewers: Cell<i64>,
     idle_timer: RefCell<Option<Timer>>,
     /// Turns an `unavailable` stream back to `ready` after a failure.
@@ -221,6 +223,7 @@ impl DesktopVoxlStreams {
             proc: RefCell::default(),
             starting: RefCell::default(),
             probing: RefCell::default(),
+            left_unchecked: Cell::new(false),
             viewers: Cell::new(0),
             idle_timer: RefCell::default(),
             retry_timer: RefCell::default(),
@@ -237,7 +240,7 @@ impl DesktopVoxlStreams {
     }
 
     /// The desktop stops streaming with voxl (switched to RFB, stopped, gone); it is forgotten before this returns. Its viewers' relays close.
-    /// `kill` also stops a voxl that an unfinished check has not adopted yet.
+    /// `kill` also stops a voxl that an unfinished or failed check has not adopted.
     pub fn detach(&self, desktop_id: &str, options: VoxlDetachOptions) -> Promise<Result<()>> {
         let Some(entry) = self.entry(desktop_id) else { return Promise::resolved(Ok(())) };
         self.drop_entry(desktop_id);
@@ -252,7 +255,8 @@ impl DesktopVoxlStreams {
                 (None, Some(starting)) => starting.await.ok(),
                 (None, None) => None,
             };
-            let maybe_running = proc.is_some() || entry.starting.borrow().is_some() || entry.probing.borrow().is_some();
+            let maybe_running =
+                proc.is_some() || entry.starting.borrow().is_some() || entry.probing.borrow().is_some() || entry.left_unchecked.get();
             if maybe_running {
                 this.stop_process(&entry.desktop, proc.as_ref()).await?;
             }
@@ -371,6 +375,7 @@ impl DesktopVoxlStreams {
         if options.adopt
             && let Err(error) = self.adopt_or_clean(entry).await
         {
+            entry.left_unchecked.set(true);
             self.warn(&format!("Desktop {}: voxl reattach failed {error:?}", desktop.id));
         }
         if !self.current(entry, epoch) {
