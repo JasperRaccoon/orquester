@@ -25,13 +25,17 @@ fn iso(ms: i64) -> String {
 }
 
 /// A manual clock that ends every timer after 2^31-1 ms at the latest, as the platform's timers do.
-struct PlatformClock(Rc<ManualClock>);
+struct PlatformClock {
+    clock: Rc<ManualClock>,
+    /// How far the wall clock was set; timers do not follow it.
+    step: Rc<Cell<i64>>,
+}
 impl Clock for PlatformClock {
     fn now(&self) -> Date {
-        self.0.now()
+        Date::from_ms(self.clock.now().ms().unwrap() + self.step.get())
     }
     fn set_timeout(&self, f: Box<dyn FnOnce()>, ms: i64) -> ClockTimer {
-        self.0.set_timeout(f, ms.min(i64::from(i32::MAX)))
+        self.clock.set_timeout(f, ms.min(i64::from(i32::MAX)))
     }
 }
 
@@ -89,6 +93,8 @@ fn new_chat() -> Rc<ChatSessionManager> {
 
 struct Harness {
     clock: Rc<ManualClock>,
+    /// The step of its [`PlatformClock`].
+    step: Rc<Cell<i64>>,
     chat: Rc<ChatSessionManager>,
     api: Rc<FakeApi>,
     scheduler: Rc<ChatScheduledPrompts>,
@@ -105,14 +111,15 @@ impl Default for HarnessOptions {
     }
 }
 fn harness(HarnessOptions { chat, clock, api, attach }: HarnessOptions) -> Harness {
-    let platform = Rc::new(PlatformClock(clock.clone()));
+    let step: Rc<Cell<i64>> = Rc::default();
+    let platform = Rc::new(PlatformClock { clock: clock.clone(), step: step.clone() });
     let options = ScheduledPromptsOptions { retry_ms: Some(30_000), ..ScheduledPromptsOptions::new(chat.clone(), platform) };
     let scheduler = ChatScheduledPrompts::new(options);
     scheduler.start();
     if attach {
         scheduler.attach_api(api.daemon());
     }
-    Harness { clock, chat, api, scheduler }
+    Harness { clock, step, chat, api, scheduler }
 }
 impl Harness {
     async fn advance(&self, ms: i64) {
@@ -279,6 +286,19 @@ async fn a_prompt_sent_ahead_of_its_time_while_the_host_is_unavailable_goes_out_
     h.advance(30_000).await;
     assert_eq!(h.turns().len(), 1);
     assert_eq!(h.published(), Some(vec![]));
+}
+
+/// a wall clock set back during the retry step does not delay the retry
+#[rt::test]
+async fn a_wall_clock_set_back_during_the_retry_step_does_not_delay_the_retry() {
+    let h = harness(HarnessOptions::default());
+    h.create(json!({ "id": "p1", "sendAt": iso(t0() + HOUR), "input": "later" })).await.unwrap();
+    h.api.turn_answer.replace(Some(host_unavailable()));
+    h.advance(HOUR).await;
+    h.api.turn_answer.replace(None);
+    h.step.set(-HOUR);
+    h.advance(30_000).await;
+    assert_eq!(h.turns().len(), 1);
 }
 
 /// a due prompt held behind another goes out once that one is cancelled or sent by the user

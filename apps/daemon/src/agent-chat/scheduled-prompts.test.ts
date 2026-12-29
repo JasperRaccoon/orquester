@@ -15,6 +15,11 @@ const iso = (ms: number): string => new Date(ms).toISOString();
 
 /** A manual clock that ends every timer after 2^31-1 ms at the latest, as the platform's timers do. */
 class PlatformClock extends ManualClock {
+  /** How far the wall clock was set; timers do not follow it. */
+  step = 0;
+  override now(): Date {
+    return new Date(super.now().getTime() + this.step);
+  }
   override setTimeout(fn: () => void, ms: number): { cancel(): void } {
     return super.setTimeout(fn, Math.min(ms, 2 ** 31 - 1));
   }
@@ -180,6 +185,18 @@ test("a prompt sent ahead of its time while the host is unavailable goes out at 
   await h.advance(30_000);
   assert.equal(h.api.turns.length, 1);
   assert.deepEqual(h.chat.get("s1")?.scheduledPrompts, []);
+});
+
+test("a wall clock set back during the retry step does not delay the retry", async () => {
+  const clock = new PlatformClock(T0);
+  const h = harness({ clock });
+  await h.scheduler.create("s1", { id: "p1", sendAt: iso(T0 + HOUR), input: "later" });
+  h.api.turnAnswer = { status: 503, body: { error: { code: "HOST_UNAVAILABLE", message: "restarting" } } };
+  await h.advance(HOUR);
+  h.api.turnAnswer = null;
+  clock.step = -HOUR;
+  await h.advance(30_000);
+  assert.equal(h.api.turns.length, 1);
 });
 
 test("a due prompt held behind another goes out once that one is cancelled or sent by the user", async () => {

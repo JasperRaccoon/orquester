@@ -156,7 +156,7 @@ pub struct ChatScheduledPrompts {
     /// One timer per prompt, keyed `<sessionId>\n<promptId>`, told apart by their number (TS compares the timer objects).
     timers: RefCell<IndexMap<String, (u64, ClockTimer)>>,
     next_timer: Cell<u64>,
-    /// One lane per chat, by its tail.
+    /// One lane per chat.
     lanes: KeyedQueue,
     /// Per chat, whether its last summary read busy: a prompt waits for the busy → idle edge.
     busy: RefCell<IndexMap<String, bool>>,
@@ -303,25 +303,42 @@ impl ChatScheduledPrompts {
         if self.stopped.get() {
             return;
         }
-        let key = timer_key(session_id, prompt_id);
         let delay = at.map_or(0, |at| (at - self.now_ms()).max(0));
+        let (this, own_session, own_prompt) = (self.clone(), session_id.to_owned(), prompt_id.to_owned());
+        self.set_timer(session_id, prompt_id, delay, move || {
+            if at.is_some_and(|at| at > this.now_ms()) {
+                this.arm(&own_session, &own_prompt, at);
+            } else {
+                this.wake(&own_session);
+            }
+        });
+    }
+
+    /// Wake the chat for a `waiting` prompt after the retry step, whatever the wall clock does meanwhile.
+    fn retry_later(self: &Rc<Self>, session_id: &str, prompt_id: &str) {
+        self.forget(session_id, prompt_id);
+        if self.stopped.get() {
+            return;
+        }
+        let (this, own_session) = (self.clone(), session_id.to_owned());
+        self.set_timer(session_id, prompt_id, self.retry_ms(), move || this.wake(&own_session));
+    }
+
+    fn set_timer(self: &Rc<Self>, session_id: &str, prompt_id: &str, delay: i64, fire: impl FnOnce() + 'static) {
+        let key = timer_key(session_id, prompt_id);
         let number = self.next_timer.get();
         self.next_timer.set(number + 1);
-        let (this, own_key, session_id, prompt_id) = (self.clone(), key.clone(), session_id.to_owned(), prompt_id.to_owned());
-        let fire = move || {
+        let (this, own_key) = (self.clone(), key.clone());
+        let fired = move || {
             {
                 let mut timers = this.timers.borrow_mut();
                 if timers.get(&own_key).is_some_and(|(armed, _)| *armed == number) {
                     timers.shift_remove(&own_key);
                 }
             }
-            if at.is_some_and(|at| at > this.now_ms()) {
-                this.arm(&session_id, &prompt_id, at);
-            } else {
-                this.wake(&session_id);
-            }
+            fire();
         };
-        let timer = self.opts.clock.set_timeout(Box::new(fire), delay);
+        let timer = self.opts.clock.set_timeout(Box::new(fired), delay);
         self.timers.borrow_mut().insert(key, (number, timer));
     }
 
@@ -363,7 +380,6 @@ impl ChatScheduledPrompts {
             return false;
         };
         self.forget(session_id, &prompt.id);
-        let retry_at = || Some(self.now_ms() + self.retry_ms());
         match self.post(&*api, session_id, prompt).await {
             PostOutcome::Sent => {
                 self.remove(session_id, &prompt.id);
@@ -376,14 +392,14 @@ impl ChatScheduledPrompts {
                     self.busy.borrow_mut().insert(session_id.to_owned(), true);
                 } else {
                     // Busy only by the thread's own head, which the summary may never mark: look again shortly.
-                    self.arm(session_id, &prompt.id, retry_at());
+                    self.retry_later(session_id, &prompt.id);
                 }
                 false
             }
             PostOutcome::Unavailable => {
-                // One sent ahead of its time stays `waiting`: as `scheduled`, the retry would leave it for its `send_at`.
-                self.set_state(session_id, &prompt.id, prompt.state);
-                self.arm(session_id, &prompt.id, retry_at());
+                // Due whatever its `send_at`: as `scheduled`, the retry would leave it for a time still ahead.
+                self.set_state(session_id, &prompt.id, ScheduledPromptState::Waiting);
+                self.retry_later(session_id, &prompt.id);
                 false
             }
             PostOutcome::Refused(message) => {

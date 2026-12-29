@@ -205,12 +205,25 @@ export class ChatScheduledPrompts {
   private arm(sessionId: string, promptId: string, at: number): void {
     this.forget(sessionId, promptId);
     if (this.stopped) return;
-    const key = `${sessionId}\n${promptId}`;
     const delay = Number.isFinite(at) ? Math.max(0, at - this.opts.clock.now().getTime()) : 0;
-    const timer = this.opts.clock.setTimeout(() => {
-      if (this.timers.get(key) === timer) this.timers.delete(key);
+    this.setTimer(sessionId, promptId, delay, () => {
       if (at > this.opts.clock.now().getTime()) this.arm(sessionId, promptId, at);
       else this.wake(sessionId);
+    });
+  }
+
+  /** Wake the chat for a `waiting` prompt after the retry step, whatever the wall clock does meanwhile. */
+  private retryLater(sessionId: string, promptId: string): void {
+    this.forget(sessionId, promptId);
+    if (this.stopped) return;
+    this.setTimer(sessionId, promptId, this.retryMs, () => this.wake(sessionId));
+  }
+
+  private setTimer(sessionId: string, promptId: string, delay: number, fire: () => void): void {
+    const key = `${sessionId}\n${promptId}`;
+    const timer = this.opts.clock.setTimeout(() => {
+      if (this.timers.get(key) === timer) this.timers.delete(key);
+      fire();
     }, delay);
     this.timers.set(key, timer);
   }
@@ -262,14 +275,14 @@ export class ChatScheduledPrompts {
           this.busy.set(sessionId, true);
         } else {
           // Busy only by the thread's own head, which the summary may never mark: look again shortly.
-          this.arm(sessionId, prompt.id, this.opts.clock.now().getTime() + this.retryMs);
+          this.retryLater(sessionId, prompt.id);
         }
         return false;
       }
       case "unavailable":
-        // One sent ahead of its time stays `waiting`: as `scheduled`, the retry would leave it for its `sendAt`.
-        this.update(sessionId, prompt.id, (p) => ({ ...p, state: prompt.state }));
-        this.arm(sessionId, prompt.id, this.opts.clock.now().getTime() + this.retryMs);
+        // Due whatever its `sendAt`: as `scheduled`, the retry would leave it for a time still ahead.
+        this.update(sessionId, prompt.id, (p) => ({ ...p, state: "waiting" }));
+        this.retryLater(sessionId, prompt.id);
         return false;
       case "refused":
         this.opts.logger?.warn?.("[scheduled-prompts] the chat refused a scheduled prompt", { sessionId, message: outcome.message });
