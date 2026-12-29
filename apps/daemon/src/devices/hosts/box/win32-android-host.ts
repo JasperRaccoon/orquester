@@ -7,7 +7,7 @@
  * Preparing ({@link BoxWindowsAndroidHost.prepare}; idempotent, reuses what runs):
  * 1. the PowerShell probe: the device root in the signed-in user's profile, WHPX (the feature on
  *    and the hypervisor running — else the host needs the owner, with the exact fix), memory, CPUs,
- *    disk, GPUs, desktop sessions; reattach to what `android-host.json` records;
+ *    disk, GPUs; reattach to what `android-host.json` records;
  * 2. the pinned archives (Node, the Temurin JRE, platform-tools, the emulator with its
  *    `package.xml`, cmdline-tools, the x86_64 `google_apis` image), each checked by SHA-256 there;
  *    then `emulator -accel-check` must report WHPX usable;
@@ -16,7 +16,7 @@
  * 4. the profiles' AVDs (1536 MB guest RAM) and the first profile's golden snapshot `orq-golden`,
  *    trying `-gpu host` in the desktop session (only with orq-agent's desktop-session helper),
  *    `-gpu angle_indirect` from the service session, then `swiftshader_indirect`; a hardware mode
- *    that fails or renders in software is remembered in `android-host.json` (`windowsGpuFailed`)
+ *    that fails while a later one works is remembered in `android-host.json` (`windowsGpuFailed`)
  *    for that GPU, driver and emulator;
  * 5. adb's server, the hub (`hub-launcher.mjs` uploaded, `--require-token`, its token read from its
  *    state file there) and the agent-device daemon, both forwarded here; agent-device on this machine.

@@ -16,8 +16,8 @@
  *    guest settings, dp cutout, named save; GPU modes tried in order, the working one recorded — an
  *    own machine with a usable GPU and an X display it can open tries `-gpu host` first (launched
  *    with that `DISPLAY`), and a `host` boot that fails, renders in software or draws a blank
- *    screen is remembered in `android-host.json` for that GPU and emulator, so later goldens go
- *    straight to the software modes);
+ *    screen while a software mode works is remembered in `android-host.json` for that GPU and
+ *    emulator, so later goldens go straight to those);
  * 6. the hub (detached through `hub-launcher.mjs`, uploaded; `--require-token`, the token read
  *    from its 0600 state file in the box, never argv or logs) and the agent-device daemon, both
  *    forwarded to this machine; the local 0600 `--config`; agent-device on this machine.
