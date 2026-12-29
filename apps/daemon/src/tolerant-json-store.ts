@@ -95,13 +95,14 @@ export abstract class TolerantJsonStore {
    * taken back, unless a later one stands on it: a change that would be lost at the next restart is refused.
    */
   protected async saveChange<S>(state: SavedState<S>, serialize: (state: S) => unknown): Promise<void> {
-    let written = state.current;
+    const change = state.current;
+    let written = change;
     const failed = await this.write(() => serialize((written = state.current)));
     if (failed === null) {
       state.saved = written;
       return;
     }
-    if (state.current === written) state.current = state.saved;
+    if (state.current === change) state.current = state.saved;
     throw new Error(`${this.name()} could not be written (${failed})`);
   }
 

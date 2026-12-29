@@ -97,6 +97,30 @@ async fn settings_update_whose_write_fails_is_refused_and_taken_back() {
     assert!(!store.settings().android.enabled);
 }
 
+/// Clears the directory standing in the file's place once a write failed on it.
+struct Clearing(String);
+impl Logger for Clearing {
+    fn error(&self, _line: &str) {
+        std::fs::remove_dir(&self.0).unwrap();
+    }
+}
+
+/// "settings: an update is saved although the write of the one before it failed"
+#[rt::test]
+async fn settings_update_is_saved_although_the_write_of_the_one_before_it_failed() {
+    let dir = temp_dir("orq-devices-store-");
+    let file = dir.join("devices.json");
+    let store = DeviceSettingsStore::new(DeviceStoreOptions { file: file.clone(), logger: Some(Rc::new(Clearing(file.clone()))) });
+    store.load().await;
+    std::fs::create_dir(&file).unwrap();
+    let (android, ios) = (patch(json!({ "android": { "enabled": true } })), patch(json!({ "ios": { "enabled": true } })));
+    let (first, second) = tokio::join!(store.update(&android), store.update(&ios));
+    assert!(first.is_err());
+    second.unwrap();
+    assert!(store.settings().ios.enabled);
+    assert_eq!(read_back(&file).await["settings"]["ios"]["enabled"], true);
+}
+
 /// "leases: written from the snapshot when the write runs; unreadable entries and keys survive"
 #[rt::test]
 async fn leases_are_written_from_the_snapshot_when_the_write_runs() {

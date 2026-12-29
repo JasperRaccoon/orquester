@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { rmdirSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -91,6 +92,20 @@ test("settings: an update whose write fails is refused and taken back", async ()
     await mkdir(file);
     await assert.rejects(store.update({ android: { enabled: true } }), /cannot be saved: devices\.json could not be written/);
     assert.equal(store.settings().android.enabled, false);
+  });
+});
+
+test("settings: an update is saved although the write of the one before it failed", async () => {
+  await withDir(async (dir) => {
+    const file = join(dir, "devices.json");
+    // The first write finds a directory in the file's place; its failure clears it for the second.
+    const store = new DeviceSettingsStore({ file, logger: { warn: () => undefined, error: () => rmdirSync(file) } });
+    await store.load();
+    await mkdir(file);
+    const [first, second] = await Promise.allSettled([store.update({ android: { enabled: true } }), store.update({ ios: { enabled: true } })]);
+    assert.deepEqual([first.status, second.status], ["rejected", "fulfilled"]);
+    assert.equal(store.settings().ios.enabled, true);
+    assert.equal(JSON.parse(await readFile(file, "utf8")).settings.ios.enabled, true);
   });
 });
 

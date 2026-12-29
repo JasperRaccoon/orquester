@@ -95,7 +95,8 @@ impl TolerantJsonStore {
     pub fn save_change<S: 'static>(self: &Rc<Self>, state: &Rc<SavedState<S>>, serialize: fn(&S) -> Map<String, Value>) -> Promise<Result<()>> {
         let (this, state) = (self.clone(), state.clone());
         rt::spawn(async move {
-            let written = Rc::new(RefCell::new(state.current()));
+            let change = state.current();
+            let written = Rc::new(RefCell::new(change.clone()));
             let (latest, writing) = (state.clone(), written.clone());
             let failed = this.write(move || {
                 let current = latest.current();
@@ -103,12 +104,11 @@ impl TolerantJsonStore {
                 serialize(&current)
             });
             let failed = failed.await;
-            let written = written.borrow().clone();
             let Some(failed) = failed else {
-                state.saved.replace(written);
+                state.saved.replace(written.borrow().clone());
                 return Ok(());
             };
-            if Rc::ptr_eq(&state.current(), &written) {
+            if Rc::ptr_eq(&state.current(), &change) {
                 let saved = state.saved.borrow().clone();
                 state.current.replace(saved);
             }
