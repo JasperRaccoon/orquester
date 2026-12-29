@@ -423,6 +423,7 @@ impl GrokGoalTracker {
                 // A goal the thread does not show, met mid-flight: its creation was before this session's first frame.
                 None => AgentGoalChange::Restored,
                 Some(_) if fresh_verdict && !baseline => AgentGoalChange::Checked,
+                // The event list has none for `blocked` or `failed`: the status names those.
                 Some(same) if goal.status != same.status => goal_status_change(goal.status),
                 Some(_) => AgentGoalChange::Progress,
             }

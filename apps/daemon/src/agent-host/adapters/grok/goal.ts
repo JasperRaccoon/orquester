@@ -464,6 +464,7 @@ export class GrokGoalTracker {
     } else if (freshVerdict && !baseline) {
       change = "checked";
     } else if (goal.status !== same.status) {
+      // The event list has none for `blocked` or `failed`: the status names those.
       change = goalStatusChange(goal.status);
     } else {
       change = "progress";
