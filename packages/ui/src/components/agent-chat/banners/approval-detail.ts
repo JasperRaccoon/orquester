@@ -85,18 +85,12 @@ export interface ResolvedApprovalDetail {
   isDiff: boolean;
 }
 
-/** `+`/`-` at line starts, but not a `+++`/`---` file header alone. */
+/** Some line is a hunk header or a change; a `---`/`+++` file header alone is neither. */
 function looksLikeDiff(text: string): boolean {
-  let added = false;
-  let removed = false;
-  for (const line of text.split("\n")) {
-    if (line.startsWith("+++") || line.startsWith("---")) continue;
-    if (line.startsWith("@@")) return true;
-    if (line.startsWith("+")) added = true;
-    else if (line.startsWith("-")) removed = true;
-    if (added && removed) return true;
-  }
-  return added || removed;
+  return (
+    text.split("\n").some((line) => line.startsWith("@@")) ||
+    diffLineTones(text).some((tone) => tone === "added" || tone === "removed")
+  );
 }
 
 export function resolveApprovalDetail(

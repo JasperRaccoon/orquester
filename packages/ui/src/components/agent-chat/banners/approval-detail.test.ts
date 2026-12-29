@@ -43,6 +43,12 @@ test("the request's own detail wins and is marked as such", () => {
   assert.equal(resolved.isDiff, true);
 });
 
+test("a removed '-- x' line makes the detail a diff, a file header alone does not", () => {
+  const isDiff = (detail: string) => resolveApprovalDetail(approval({ detail })).isDiff;
+  assert.equal(isDiff("schema.sql\n--- drop the old index"), true);
+  assert.equal(isDiff("--- a/schema.sql\n+++ b/schema.sql"), false);
+});
+
 test("with no detail, the card joins the gated tool call by toolUseId", () => {
   const entries = [
     activity({ toolUseId: "call-other", changedFiles: ["nope.txt"] }, { id: "a0" }),
