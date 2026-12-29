@@ -90,11 +90,6 @@ pub struct ScriptedAdapterOptions {
     pub capabilities: Option<AdapterCapabilities>,
     /// Fail the next `start_session` with this error, then clear it.
     pub fail_start_session: Option<Error>,
-    pub fail_send_turn: Option<Error>,
-    pub fail_approval: Option<Error>,
-    pub fail_stop_task: Option<Error>,
-    /// `None`: `9.9.9`.
-    pub version: Option<String>,
     /// A host-parsed `/goal …`. `None` models an adapter with no `goal_command` at all: every provider but Codex. Every call is
     /// recorded, as `goalCommand` with the command as its detail, before this runs.
     pub goal_command: Option<ScriptedGoalCommand>,
@@ -124,6 +119,7 @@ pub struct ScriptedAdapterOverrides {
     pub wants_session_restart: Override<dyn Fn(&str) -> bool>,
     pub respond_to_user_input: Override<dyn Fn(&str, &str) -> Promise<Result<()>>>,
     pub stop_session: Override<dyn Fn(&str, StopSessionOptions) -> Promise<Result<()>>>,
+    pub stop_all: Override<dyn Fn() -> Promise<Result<()>>>,
     pub recycle_idle_servers: Override<dyn Fn(Option<&str>) -> Promise<Result<RecycleIdleServersResult>>>,
     pub mcp_apps: Override<dyn AdapterMcpApps>,
     /// Another event stream in place of the adapter's own.
@@ -449,6 +445,9 @@ impl AgentAdapter for ScriptedAdapter {
         }
     }
     fn stop_all(&self) -> Promise<Result<()>> {
+        if let Some(stop_all) = self.overrides.stop_all.get() {
+            return stop_all();
+        }
         self.record(ScriptedCallKind::StopAll, None, None);
         self.scripted.sessions.borrow_mut().clear();
         Promise::resolved(Ok(()))
@@ -467,7 +466,7 @@ impl AgentAdapter for ScriptedAdapter {
         self.record(ScriptedCallKind::RefreshSnapshot, None, (!detail.is_empty()).then_some(Value::Object(detail)));
         Promise::resolved(Ok(ProviderSnapshot {
             installed: true,
-            version: Some(self.scripted.options.version.clone().unwrap_or_else(|| "9.9.9".to_owned())),
+            version: Some("9.9.9".to_owned()),
             status: ProviderSnapshotStatus::Ready,
             message: None,
             auth: ProviderAuth::new(ProviderAuthStatus::Authenticated),
@@ -484,12 +483,7 @@ impl AgentAdapter for ScriptedAdapter {
 
 /// A scripted adapter.
 pub fn create_scripted_adapter(mut options: ScriptedAdapterOptions) -> Rc<ScriptedAdapter> {
-    let failures = [
-        (ScriptedFailure::StartSession, options.fail_start_session.take()),
-        (ScriptedFailure::SendTurn, options.fail_send_turn.take()),
-        (ScriptedFailure::Approval, options.fail_approval.take()),
-        (ScriptedFailure::StopTask, options.fail_stop_task.take()),
-    ];
+    let failure = options.fail_start_session.take().map(|error| (ScriptedFailure::StartSession, error));
     Rc::new(ScriptedAdapter {
         calls: Rc::default(),
         turn_ids: Rc::default(),
@@ -503,7 +497,7 @@ pub fn create_scripted_adapter(mut options: ScriptedAdapterOptions) -> Rc<Script
             turn_counter: Cell::new(0),
             last_start: RefCell::default(),
             last_turn: RefCell::default(),
-            failures: RefCell::new(failures.into_iter().filter_map(|(kind, error)| Some((kind, error?))).collect()),
+            failures: RefCell::new(failure.into_iter().collect()),
             events: Rc::default(),
         }),
     })

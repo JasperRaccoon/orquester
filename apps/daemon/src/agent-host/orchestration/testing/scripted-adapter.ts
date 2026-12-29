@@ -69,10 +69,6 @@ export interface ScriptedAdapterOptions {
   capabilities?: Partial<AdapterCapabilities>;
   /** Fail the next `startSession` with this error, then clear it. */
   failStartSession?: Error | null;
-  failSendTurn?: Error | null;
-  failApproval?: Error | null;
-  failStopTask?: Error | null;
-  version?: string | null;
   /**
    * A host-parsed `/goal …`. Omit to model an adapter with no
    * `goalCommand` at all — every provider but Codex. Every call is recorded,
@@ -98,7 +94,10 @@ export interface ScriptedAdapter extends AgentAdapter {
   /** Close the stream so `consume()` returns. */
   close(): void;
   /** Make the next call of that kind reject. */
-  failNext(kind: keyof ScriptedAdapterOptions, error: Error): void;
+  failNext(
+    kind: "failStartSession" | "failSendTurn" | "failApproval" | "failStopTask",
+    error: Error
+  ): void;
   /** Turn ids handed out by `sendTurn`, in order. */
   readonly turnIds: string[];
   /** The last `startSession` input, for restart assertions. */
@@ -127,10 +126,7 @@ export function createScriptedAdapter(options: ScriptedAdapterOptions = {}): Scr
   const goalCommandOptions: Array<GoalCommandOptions | undefined> = [];
 
   const failures: Record<string, Error | null> = {
-    failStartSession: options.failStartSession ?? null,
-    failSendTurn: options.failSendTurn ?? null,
-    failApproval: options.failApproval ?? null,
-    failStopTask: options.failStopTask ?? null
+    failStartSession: options.failStartSession ?? null
   };
 
   const take = (key: string): Error | null => {
@@ -375,7 +371,7 @@ export function createScriptedAdapter(options: ScriptedAdapterOptions = {}): Scr
         id,
         refIds: [id],
         installed: true,
-        version: options.version ?? "9.9.9",
+        version: "9.9.9",
         status: "ready",
         auth: { status: "authenticated" },
         checkedAt: new Date(0).toISOString(),
