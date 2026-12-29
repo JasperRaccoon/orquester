@@ -5,7 +5,7 @@
  * `claude plugin` CLI (the adapter), never through these files.
  */
 
-import { readdir, readFile, rm } from "node:fs/promises";
+import { readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join, normalize, resolve } from "node:path";
 import type { MarketplaceSource, ProfileItem } from "@orquester/api";
 import { isRecord } from "@orquester/config/json";
@@ -263,6 +263,11 @@ async function defaultPaths(dir: string, field: string): Promise<string[]> {
   return names.length > 0 ? [`./${folder}/`] : [];
 }
 
+/** `hooks` (by event) without the events of `replaced`. */
+function withoutEvents(hooks: Record<string, unknown>, replaced: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(hooks).filter(([event]) => !Object.hasOwn(replaced, event)));
+}
+
 /**
  * The manifest of the plugin in `dir` with its catalogue `entry`, as Claude combines them: the entry
  * is the manifest when the plugin has none; else its paths are added to the manifest's and its
@@ -291,9 +296,13 @@ export async function mergeEntryManifest(
     if (kept.length === 0) merged[field] = added;
     else if (!isRecord(own) && !isRecord(added)) merged[field] = [...new Set([...kept, ...listOf(added)])];
   }
-  if (isRecord(fields.hooks)) {
+  const hooks = fields.hooks;
+  if (isRecord(hooks)) {
     const own = manifest.hooks;
-    merged.hooks = own === undefined || isRecord(own) ? { ...own, ...fields.hooks } : [...listOf(own), fields.hooks];
+    merged.hooks =
+      own === undefined || isRecord(own)
+        ? { ...own, ...hooks }
+        : [...listOf(own).map((part) => (isRecord(part) ? withoutEvents(part, hooks) : part)), hooks];
   }
   return Object.keys(merged).some((field) => merged[field] !== manifest[field]) ? merged : null;
 }
@@ -310,6 +319,33 @@ export async function removeUnlistedSkills(dir: string, entry: Record<string, un
   for (const name of await readdir(join(dir, "skills")).catch(() => [])) {
     const skill = resolve(dir, "skills", name);
     if (!listed.includes(skill) && (await exists(join(skill, "SKILL.md")))) await rm(join(skill, "SKILL.md"));
+  }
+}
+
+/**
+ * Takes the events a catalogue `entry` declares hooks for out of the hook files of `dir`, a copy of its
+ * plugin: `hooks/hooks.json` and those the plugin's own `manifest` names. Claude runs only the entry's
+ * for them. Without a `manifest` the entry is the manifest, and Claude runs both.
+ */
+export async function removeReplacedHooks(
+  dir: string,
+  manifest: Record<string, unknown> | undefined,
+  entry: Record<string, unknown> = {}
+): Promise<void> {
+  if (manifest === undefined || !isRecord(entry.hooks)) return;
+  for (const file of new Set(["hooks/hooks.json", ...pathsOf(manifest.hooks)].map((path) => resolve(dir, path)))) {
+    if (!isInside(resolve(dir), file)) continue;
+    let doc: unknown;
+    try {
+      doc = JSON.parse(await readFile(file, "utf8"));
+    } catch {
+      // Claude loads no hooks from a file that is missing or does not parse.
+      continue;
+    }
+    if (!isRecord(doc) || !isRecord(doc.hooks)) continue;
+    const hooks = withoutEvents(doc.hooks, entry.hooks);
+    if (Object.keys(hooks).length === Object.keys(doc.hooks).length) continue;
+    await writeFile(file, `${JSON.stringify({ ...doc, hooks }, null, 2)}\n`);
   }
 }
 

@@ -4,7 +4,7 @@
 //! manifest and what it ships. Installing, uninstalling and marketplace changes go through the `claude plugin` CLI (the adapter), never
 //! through these files.
 use super::settings::parse_json_text;
-use indexmap::IndexMap;
+use indexmap::{IndexMap, IndexSet};
 use orq_agent_profile_infra_1::agent_profile::adapters::types::{PluginFetchSource, PluginSource};
 use orq_agent_profile_infra_2::agent_profile::infra::read_text_if_exists;
 use orq_api_5::api_pkg::{MarketplaceSource, PluginProvidesKind, ProfileItem};
@@ -262,6 +262,11 @@ fn paths_of(value: Option<&Value>) -> Vec<String> {
     value.map(list_of).unwrap_or_default().iter().filter_map(Value::as_str).map(str::to_owned).collect()
 }
 
+/// `hooks` (by event) without the events of `replaced`.
+fn without_events(hooks: &Map<String, Value>, replaced: &Map<String, Value>) -> Map<String, Value> {
+    hooks.iter().filter(|(event, _)| !replaced.contains_key(*event)).map(|(event, groups)| (event.clone(), groups.clone())).collect()
+}
+
 /// The manifest of the plugin in `dir` with its catalogue `entry`, as Claude combines them: the entry is the manifest when the plugin has
 /// none; else its paths are added to the manifest's and its hooks replace the manifest's of the same event. `None` when the plugin's own
 /// `manifest` stands: the entry declares nothing Claude adds, or is `strict: false` (Claude refuses the two together).
@@ -298,18 +303,25 @@ pub async fn merge_entry_manifest(dir: &str, manifest: Option<&Map<String, Value
             merged.insert(field.to_owned(), kept.into());
         }
     }
-    if let Some(Value::Object(hooks)) = fields.get("hooks") {
+    let entry_hooks = fields.get("hooks").and_then(Value::as_object);
+    if let Some(hooks) = entry_hooks {
         let hooks = match manifest.get("hooks") {
             None => Value::Object(hooks.clone()),
             Some(Value::Object(own)) => {
                 let both = own.iter().chain(hooks).map(|(event, groups)| (event.clone(), groups.clone()));
                 Value::Object(both.collect())
             }
-            Some(own) => list_of(own).into_iter().chain([Value::Object(hooks.clone())]).collect(),
+            Some(own) => {
+                let kept = list_of(own).into_iter().map(|part| match part {
+                    Value::Object(part) => Value::Object(without_events(&part, hooks)),
+                    part => part,
+                });
+                kept.chain([Value::Object(hooks.clone())]).collect()
+            }
         };
         merged.insert("hooks".to_owned(), hooks);
     }
-    (only_listed || merged != *manifest).then_some(merged)
+    (only_listed || entry_hooks.is_some() || merged != *manifest).then_some(merged)
 }
 
 /// Takes the skills an `onlyListedSkills` entry does not list out of `skills/` in `dir`, a copy of its plugin: Claude always scans that
@@ -331,6 +343,27 @@ pub async fn remove_unlisted_skills(dir: &str, entry: Option<&Map<String, Value>
         if !listed.contains(&skill) && fs::exists(&file).await {
             fs::rm(&file, fs::RmOptions::default()).await?;
         }
+    }
+    Ok(())
+}
+
+/// Takes the events a catalogue `entry` declares hooks for out of the hook files of `dir`, a copy of its plugin: `hooks/hooks.json` and
+/// those the plugin's own `manifest` names. Claude runs only the entry's for them. Without a `manifest` the entry is the manifest, and
+/// Claude runs both.
+pub async fn remove_replaced_hooks(dir: &str, manifest: Option<&Map<String, Value>>, entry: Option<&Map<String, Value>>) -> rt::Result<()> {
+    let (Some(manifest), Some(replaced)) = (manifest, entry.and_then(|entry| entry.get("hooks")?.as_object())) else { return Ok(()) };
+    let named = paths_of(manifest.get("hooks"));
+    let files: IndexSet<String> = ["hooks/hooks.json"].into_iter().chain(named.iter().map(String::as_str)).map(|file| path::resolve(&[dir, file])).collect();
+    for file in files.iter().filter(|file| path::is_inside(&path::resolve(&[dir]), file)) {
+        // Claude loads no hooks from a file that is missing or does not parse.
+        let Some(mut doc) = read_json(file).await else { continue };
+        let Some(own) = doc.get("hooks").and_then(Value::as_object) else { continue };
+        let hooks = without_events(own, replaced);
+        if hooks.len() == own.len() {
+            continue;
+        }
+        doc["hooks"] = Value::Object(hooks);
+        fs::write_file(file, format!("{}\n", json::stringify_pretty(&doc, 2))).await?;
     }
     Ok(())
 }
