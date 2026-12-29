@@ -533,6 +533,20 @@ describe("Plugins into the profile's own cache", () => {
     assert.deepEqual(await added("superpowers", { type: "global", itemId: await itemIdOf(h, "plugin", "superpowers") }), { name: "superpowers", version: "2.0.0", ...declared });
   });
 
+  it("Claude: of a plugin at its marketplace's root a profile's copy has only the skills the catalogue entry lists", async () => {
+    const h = await harness();
+    const market = join(h.claudeDir, "plugins", "marketplaces", "acme");
+    await writeJson(join(market, ".claude-plugin", "marketplace.json"), { plugins: [{ name: "some", source: "./", strict: false, skills: ["./skills/a"] }] });
+    for (const path of ["skills/a/SKILL.md", "skills/b/SKILL.md", "skills/b/shared.md"]) await write(join(market, path), "x");
+    const profile = await h.service.create({ name: "Listed" });
+    const added = await h.service.addPlugin(profile.id, { revision: "1", agent: "claude", source: { type: "marketplace", marketplace: "acme", plugin: "some" } });
+    const cache = profileLayout(join(h.appdir, "daemon", "session-profiles", "profiles", profile.id)).pluginCacheDir(byName(added.profile, "plugin", "some")!.id);
+    assert.deepEqual(await readdir(join(cache, "skills", "a")), ["SKILL.md"]);
+    assert.deepEqual(await readdir(join(cache, "skills", "b")), ["shared.md"]);
+    assert.deepEqual(JSON.parse(await readFile(join(cache, ".claude-plugin", "plugin.json"), "utf8")).skills, ["./skills/a"]);
+    assert.equal(await readFile(join(market, "skills", "b", "SKILL.md"), "utf8"), "x", "the marketplace's own files stay");
+  });
+
   it("a plugin at the root of its marketplace's checkout comes without the checkout's .git, nor does an export hold one", async () => {
     const h = await harness();
     const market = join(h.claudeDir, "plugins", "marketplaces", "acme");
@@ -783,6 +797,7 @@ describe("Export and import of a profile", () => {
     const commands: [string, string][] = [
       ["(TOKEN=s3cret run)", "(TOKEN=REDACTED run)"],
       ["cd x;TOKEN=s3cret run", "cd x;TOKEN=REDACTED run"],
+      [`export TOKEN="s3cret"; (run --token s3cret)`, `export TOKEN=REDACTED; (run --token REDACTED)`],
       ["docker run --env FOO=1,TOKEN=s3cret img", "docker run --env FOO=1,TOKEN=REDACTED img"],
       [`TOKEN=x"y s3cret" run "a b"`, `TOKEN=REDACTED run "a b"`],
       [`run --token x's3cret z' "a b"`, `run --token REDACTED "a b"`],

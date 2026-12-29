@@ -697,6 +697,26 @@ async fn a_catalogue_entrys_own_declarations_are_kept_in_the_copy() {
     }
 }
 
+/// "Claude: of a plugin at its marketplace's root a profile's copy has only the skills the catalogue entry lists"
+#[rt::test]
+async fn a_root_plugins_copy_has_only_its_listed_skills() {
+    let h = harness().await;
+    let market = join(&[&h.claude_dir, "plugins", "marketplaces", "acme"]);
+    let some = json!({ "name": "some", "source": "./", "strict": false, "skills": ["./skills/a"] });
+    write_json(&join(&[&market, ".claude-plugin", "marketplace.json"]), json!({ "plugins": [some] })).await;
+    for path in ["skills/a/SKILL.md", "skills/b/SKILL.md", "skills/b/shared.md"] {
+        write(&join(&[&market, path]), "x");
+    }
+    let profile = h.create("Listed").await;
+    let added = h.add_plugin(&profile.id, "1", Claude, marketplace("acme", "some")).await.unwrap();
+    let cache = h.layout(&profile.id).plugin_cache_dir(&by_name(&added.profile, "plugin", "some").id);
+    assert_eq!(fs::readdir(&join(&[&cache, "skills", "a"])).await.unwrap(), ["SKILL.md"]);
+    assert_eq!(fs::readdir(&join(&[&cache, "skills", "b"])).await.unwrap(), ["shared.md"]);
+    let manifest = json::parse(&read(&join(&[&cache, ".claude-plugin", "plugin.json"])).await).unwrap();
+    assert_eq!(manifest["skills"], json!(["./skills/a"]));
+    assert_eq!(read(&join(&[&market, "skills", "b", "SKILL.md"])).await, "x", "the marketplace's own files stay");
+}
+
 /// "a plugin at the root of its marketplace's checkout comes without the checkout's .git, nor does an export hold one"
 #[rt::test]
 async fn a_checkouts_git_directory_never_enters_a_profile() {
@@ -1001,6 +1021,7 @@ async fn an_export_redacts_every_shape_of_a_credential() {
     let commands = [
         ("(TOKEN=s3cret run)", "(TOKEN=REDACTED run)"),
         ("cd x;TOKEN=s3cret run", "cd x;TOKEN=REDACTED run"),
+        (r#"export TOKEN="s3cret"; (run --token s3cret)"#, "export TOKEN=REDACTED; (run --token REDACTED)"),
         ("docker run --env FOO=1,TOKEN=s3cret img", "docker run --env FOO=1,TOKEN=REDACTED img"),
         (r#"TOKEN=x"y s3cret" run "a b""#, r#"TOKEN=REDACTED run "a b""#),
         (r#"run --token x's3cret z' "a b""#, r#"run --token REDACTED "a b""#),

@@ -16,6 +16,7 @@ import { lstat, open, readdir, readFile, readlink, realpath } from "node:fs/prom
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { ProfilePluginHook, ProfilePluginMcpServer, ProfilePluginPreviewResponse, ProfilePreviewFile, ProfilePreviewTree } from "@orquester/api";
 import { isRecord } from "@orquester/config/json";
+import { isInside } from "../path-probes.ts";
 
 const PREVIEW_TREE_MAX_FILES = 2_000;
 /** Above the card's 1 MiB full-preview cap: a tree this large could never be shown anyway. */
@@ -250,10 +251,11 @@ export function pluginProvidesOf(tree: ProfilePreviewTree, entry?: Record<string
   const valuesOf = (field: string): unknown[] => manifests.flatMap((manifest) => manifest[field]);
   const pathsOf = (field: string): string[] => valuesOf(field).filter((value) => typeof value === "string").map(normalisePluginPath);
   const [skillDirs, commandPaths, agentPaths] = [pathsOf("skills"), pathsOf("commands"), pathsOf("agents")];
+  const declaredSkills = new Set<string>();
   for (const { path } of tree.files.filter((file) => /\.md$/i.test(file.path))) {
     for (const dir of skillDirs) {
       const skill = /^(?:([^/]+)\/)?SKILL\.md$/i.exec(insideFolder(dir, path) ?? "");
-      if (skill) skills.add(skill[1] ?? (dir.split("/").pop() || "SKILL"));
+      if (skill) declaredSkills.add(skill[1] ?? (dir.split("/").pop() || "SKILL"));
     }
     for (const command of commandPaths) {
       const inside = insideFolder(command, path);
@@ -262,6 +264,7 @@ export function pluginProvidesOf(tree: ProfilePreviewTree, entry?: Record<string
     }
     if (agentPaths.includes(path)) agents.add(markdownName(path));
   }
+  if (declaredSkills.size === 0 || entry?.onlyListedSkills !== true) for (const skill of skills) declaredSkills.add(skill);
   for (const map of valuesOf("commands").filter(isRecord)) for (const name of Object.keys(map)) commands.add(name);
   const declared = (field: string, defaultPath: string): unknown[] => {
     const values = valuesOf(field);
@@ -270,7 +273,7 @@ export function pluginProvidesOf(tree: ProfilePreviewTree, entry?: Record<string
   };
   const hooks = distinct(declared("hooks", "hooks/hooks.json").flatMap(hooksOf));
   const mcpServers = distinct(declared("mcpServers", ".mcp.json").flatMap(mcpServersOf));
-  return { skills: [...skills].sort(), commands: [...commands].sort(), agents: [...agents].sort(), hooks, mcpServers };
+  return { skills: [...declaredSkills].sort(), commands: [...commands].sort(), agents: [...agents].sort(), hooks, mcpServers };
 }
 
 /** A directory that is itself a plugin's root (it holds a manifest). */
@@ -296,10 +299,6 @@ function versionedPluginCache(path: string): string | null {
   return cache.at(-1) === "cache" && cache.at(-2) === "plugins" ? cache.join(sep) : null;
 }
 
-function insideDir(root: string, path: string): boolean {
-  return path === root || path.startsWith(root.endsWith(sep) ? root : `${root}${sep}`);
-}
-
 /** Why a path cannot be read, in words: ENOENT is "cache missing"; anything else is its code. */
 function unreadableReason(error: unknown): string {
   const code = (error as NodeJS.ErrnoException | null)?.code;
@@ -323,7 +322,7 @@ async function versionDirs(real: string, cache: string): Promise<{ children: Map
     else if (entry.isSymbolicLink()) {
       const target = await realpath(join(real, entry.name)).catch(() => null);
       if (target === null || !(await lstat(target)).isDirectory()) continue;
-      if (insideDir(cacheRoot, target)) children.set(entry.name, target);
+      if (isInside(cacheRoot, target)) children.set(entry.name, target);
       else outside.push(entry.name);
     }
   }

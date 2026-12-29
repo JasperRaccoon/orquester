@@ -216,9 +216,19 @@ pub fn plugin_name(item: &ProfileItem) -> &str {
 }
 
 /// The `plugin.json` fields of a catalogue entry that change what the plugin does.
-const ENTRY_FIELDS: [&str; 9] = ["commands", "agents", "skills", "hooks", "mcpServers", "lspServers", "outputStyles", "userConfig", "channels"];
+const ENTRY_FIELDS: [&str; 10] = ["commands", "agents", "skills", "hooks", "mcpServers", "lspServers", "outputStyles", "workflows", "userConfig", "channels"];
 
-/// [`ENTRY_FIELDS`] of a catalogue entry with its `strict`; `None` when it declares none.
+/// Whether only the skills a catalogue entry lists load, and not the plugin's other `skills/`: so it is for a plugin that is the
+/// marketplace's root, whose `skills/` several entries share.
+fn lists_its_skills(entry: &Map<String, Value>) -> bool {
+    let source = entry.get("source").and_then(Value::as_str);
+    let skills: Vec<String> = paths_of(entry.get("skills")).iter().map(|skill| path::normalize(&format!("{skill}/"))).collect();
+    source.is_some_and(|source| source.split(['/', '\\']).all(|part| part.is_empty() || part == "."))
+        && !skills.is_empty()
+        && !skills.iter().any(|skill| skill == "./" || skill == "skills/")
+}
+
+/// [`ENTRY_FIELDS`] of a catalogue entry with its `strict` and [`lists_its_skills`]; `None` when it declares none.
 fn entry_manifest(entry: &Map<String, Value>) -> Option<Map<String, Value>> {
     let field = |field: &str| Some((field.to_owned(), entry.get(field).filter(|value| !value.is_null())?.clone()));
     let mut declared: Map<String, Value> = ENTRY_FIELDS.into_iter().filter_map(field).collect();
@@ -226,6 +236,9 @@ fn entry_manifest(entry: &Map<String, Value>) -> Option<Map<String, Value>> {
         return None;
     }
     declared.extend(field("strict").filter(|(_, strict)| strict.is_boolean()));
+    if lists_its_skills(entry) {
+        declared.insert("onlyListedSkills".to_owned(), true.into());
+    }
     Some(declared)
 }
 
@@ -245,6 +258,9 @@ async fn default_paths(dir: &str, field: &str) -> Vec<Value> {
 fn list_of(value: &Value) -> Vec<Value> {
     value.as_array().cloned().unwrap_or_else(|| vec![value.clone()])
 }
+fn paths_of(value: Option<&Value>) -> Vec<String> {
+    value.map(list_of).unwrap_or_default().iter().filter_map(Value::as_str).map(str::to_owned).collect()
+}
 
 /// The manifest of the plugin in `dir` with its catalogue `entry`, as Claude combines them: the entry is the manifest when the plugin has
 /// none; else its paths are added to the manifest's and its hooks replace the manifest's of the same event. `None` when the plugin's own
@@ -252,6 +268,7 @@ fn list_of(value: &Value) -> Vec<Value> {
 pub async fn merge_entry_manifest(dir: &str, manifest: Option<&Map<String, Value>>, entry: Option<&Map<String, Value>>) -> Option<Map<String, Value>> {
     let mut fields = entry.cloned().unwrap_or_default();
     let strict = fields.shift_remove("strict");
+    let only_listed = fields.shift_remove("onlyListedSkills").is_some();
     let Some(manifest) = manifest else { return Some(fields) };
     if strict == Some(Value::Bool(false)) {
         return None;
@@ -259,7 +276,7 @@ pub async fn merge_entry_manifest(dir: &str, manifest: Option<&Map<String, Value
     let mut merged = manifest.clone();
     for field in ["commands", "agents", "skills", "outputStyles"] {
         let Some(added) = fields.get(field) else { continue };
-        let own = manifest.get(field);
+        let own = manifest.get(field).filter(|_| field != "skills" || !only_listed);
         if let (Some(Value::Object(own)), Value::Object(added)) = (own, added) {
             let both = own.iter().chain(added).map(|(name, command)| (name.clone(), command.clone()));
             merged.insert(field.to_owned(), Value::Object(both.collect()));
@@ -292,7 +309,30 @@ pub async fn merge_entry_manifest(dir: &str, manifest: Option<&Map<String, Value
         };
         merged.insert("hooks".to_owned(), hooks);
     }
-    (merged != *manifest).then_some(merged)
+    (only_listed || merged != *manifest).then_some(merged)
+}
+
+/// Takes the skills an `onlyListedSkills` entry does not list out of `skills/` in `dir`, a copy of its plugin: Claude always scans that
+/// folder of a plugin directory. The skills' other files stay, as a listed skill may use them. With no listed path that exists, Claude
+/// loads the folder as it is.
+pub async fn remove_unlisted_skills(dir: &str, entry: Option<&Map<String, Value>>) -> rt::Result<()> {
+    let Some(entry) = entry.filter(|entry| entry.contains_key("onlyListedSkills")) else { return Ok(()) };
+    let listed: Vec<String> = paths_of(entry.get("skills")).iter().map(|skill| path::resolve(&[dir, skill])).collect();
+    let mut found = false;
+    for skill in &listed {
+        found |= fs::exists(skill).await;
+    }
+    if !found {
+        return Ok(());
+    }
+    for name in fs::readdir(&path::join(&[dir, "skills"])).await.unwrap_or_default() {
+        let skill = path::resolve(&[dir, "skills", &name]);
+        let file = path::join(&[&skill, "SKILL.md"]);
+        if !listed.contains(&skill) && fs::exists(&file).await {
+            fs::rm(&file, fs::RmOptions::default()).await?;
+        }
+    }
+    Ok(())
 }
 
 /// [`claude_plugin_source`]'s answer: a `PluginSourceLocation` without the marketplace's checkout.
@@ -305,8 +345,8 @@ pub struct ClaudePluginSource {
 
 /// Where `plugin` of a known marketplace lives before it is installed (approval-card previews): the catalogue entry's `source`, a path
 /// inside the checkout (`./plugins/x`, or a bare name under `metadata.pluginRoot`), else a source the CLI fetches at install (`github`,
-/// `url`, `git-subdir`, …), with what the entry declares of the plugin itself. `catalog_file` defaults to `.claude-plugin/marketplace.json`. Fails when the catalogue cannot be read or does
-/// not list it, or when a path leaves the checkout.
+/// `url`, `git-subdir`, …), with what the entry declares of the plugin itself. `catalog_file` defaults to
+/// `.claude-plugin/marketplace.json`. Fails when the catalogue cannot be read or does not list it, or when a path leaves the checkout.
 pub async fn claude_plugin_source(install_location: &str, plugin: &str, catalog_file: Option<&str>) -> rt::Result<ClaudePluginSource> {
     let doc = json::parse(&fs::read_file_to_string(&path::join(&[install_location, catalog_file.unwrap_or(CATALOG_FILES[0])])).await?)?;
     let plugins = json::get_array(&doc, &["plugins"]).ok_or_else(no_plugins_list)?;

@@ -26,7 +26,7 @@ use orq_agent_profile_1::agent_profile::convert::{
 };
 use orq_agent_profile_1::agent_profile::import::{ImportTarget, ProfileImportStore, ProfileImportTake};
 use orq_agent_profile_1::agent_profile::preview_reads::{installed_plugin_root, read_git_commit};
-use orq_agent_profile_adapters_2::agent_profile::adapters::claude::plugins::{catalog_plugin_source, merge_entry_manifest, plugin_name};
+use orq_agent_profile_adapters_2::agent_profile::adapters::claude::plugins::{catalog_plugin_source, merge_entry_manifest, plugin_name, remove_unlisted_skills};
 use orq_agent_profile_import_1::agent_profile::import::git_clone::{GitCloneFn, GitCloneOptions, default_git_clone};
 use orq_agent_profile_import_1::agent_profile::import::git_url::parse_git_import_url;
 use orq_agent_profile_infra_1::agent_profile::adapters::types::{
@@ -782,6 +782,7 @@ impl SessionProfileImports {
         let staged = join(&[&temp, "plugin"]);
         measure_tree(&dir, PLUGIN_TREE_CAPS, &format!("The plugin \"{plugin}\"")).await?;
         copy_item_tree(&dir, &staged).await?;
+        remove_unlisted_skills(&staged, entry).await?;
         fs::mkdir(&join(&[&staged, ".claude-plugin"]), MkdirOptions::RECURSIVE.mode(0o700)).await?;
         let mut document = Map::new();
         document.insert("name".to_owned(), plugin.into());

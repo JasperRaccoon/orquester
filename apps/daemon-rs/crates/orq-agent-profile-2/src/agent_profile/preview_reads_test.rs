@@ -349,6 +349,23 @@ async fn a_catalogue_entrys_own_declarations_show() {
     assert_eq!(far["provides"]["hooks"], provides["hooks"]);
 }
 
+/// of a plugin at its marketplace's root only the skills its catalogue entry lists are shown
+#[rt::test]
+async fn a_root_plugin_shows_only_its_listed_skills() {
+    let root = root();
+    let some = json!({ "name": "some", "source": "./", "strict": false, "skills": ["./skills/a"] });
+    let all = json!({ "name": "all", "source": "./", "skills": ["./skills/", "./more/c"] });
+    put(&root, ".claude-plugin/marketplace.json", json!({ "plugins": [some, all] }));
+    for skill in ["skills/a", "skills/b", "more/c"] {
+        root.write(&format!("{skill}/SKILL.md"), "x");
+    }
+    let tree = read_preview_tree(root.path()).await.unwrap();
+    for (plugin, shown) in [("some", vec!["a"]), ("all", vec!["a", "b", "c"])] {
+        let source = claude_plugin_source(root.path(), plugin, None).await.unwrap();
+        assert_eq!(plugin_provides_of(&tree, source.entry.as_ref()).skills, shown, "{plugin}");
+    }
+}
+
 /// copyPreview and keep-both import detail: written under the target's own keep-both name, SKILL.md carrying it; temp copies removed
 #[rt::test]
 async fn copy_preview_and_keep_both_detail() {

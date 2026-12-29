@@ -248,6 +248,18 @@ test("what a Claude catalogue entry declares itself shows in the plugin's previe
   assert.deepEqual((await service.pluginPreview("claude", "m", "far")).provides.hooks, provides.hooks);
 });
 
+test("of a plugin at its marketplace's root only the skills its catalogue entry lists are shown", async (t) => {
+  const market = await tempDir(t);
+  await write(join(market, ".claude-plugin", "marketplace.json"), JSON.stringify({
+    plugins: [{ name: "some", source: "./", strict: false, skills: ["./skills/a"] }, { name: "all", source: "./", skills: ["./skills/", "./more/c"] }]
+  }));
+  for (const skill of ["skills/a", "skills/b", "more/c"]) await write(join(market, skill, "SKILL.md"), "x");
+  const tree = await readPreviewTree(market);
+  const shown = async (plugin: string) => pluginProvidesOf(tree, (await claudePluginSource(market, plugin)).entry).skills;
+  assert.deepEqual(await shown("some"), ["a"]);
+  assert.deepEqual(await shown("all"), ["a", "b", "c"]);
+});
+
 test("ProfileImportStore.inspect shows picks as they will be imported: frontmatter mapped, a Codex command made a skill", async (t) => {
   const root = await tempDir(t);
   const store = new ProfileImportStore({

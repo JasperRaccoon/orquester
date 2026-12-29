@@ -16,7 +16,7 @@ use orq_api_5::api_pkg::agent_profile::{
 use rt::crypto::sha256_hex;
 use rt::fs::{lstat, open, read_file_to_string, readdir_types, readlink, realpath};
 use rt::json::{Map, Value, is_record, keys, record};
-use rt::path::{is_absolute, join, relative, resolve};
+use rt::path::{is_absolute, is_inside, join, relative, resolve};
 use rt::{intl, sort, str16};
 
 const PREVIEW_TREE_MAX_FILES: usize = 2_000;
@@ -281,6 +281,7 @@ pub fn plugin_provides_of(tree: &ProfilePreviewTree, entry: Option<&Map<String, 
     }
     let paths = |field| paths_of(&manifests, field);
     let (skill_dirs, command_paths, agent_paths) = (paths("skills"), paths("commands"), paths("agents"));
+    let mut declared_skills = IndexSet::new();
     let last = |path: &str| path.rsplit('/').next().unwrap_or_default().to_owned();
     let markdown = tree.files.iter().map(|file| file.path.as_str()).filter(|path| rt::re!(r"\.md$", "i").test(path));
     for path in markdown {
@@ -288,7 +289,7 @@ pub fn plugin_provides_of(tree: &ProfilePreviewTree, entry: Option<&Map<String, 
             let Some(skill) = rt::re!(r"^(?:([^/]+)\/)?SKILL\.md$", "i").exec(inside_folder(dir, path).unwrap_or_default()) else { continue };
             // A path that is itself the skill's folder names it; the plugin's root has no name.
             let own = if dir.is_empty() { "SKILL".to_owned() } else { last(dir) };
-            skills.insert(skill.get(1).map_or(own, str::to_owned));
+            declared_skills.insert(skill.get(1).map_or(own, str::to_owned));
         }
         for command in &command_paths {
             if command == path {
@@ -300,6 +301,9 @@ pub fn plugin_provides_of(tree: &ProfilePreviewTree, entry: Option<&Map<String, 
         if agent_paths.iter().any(|agent| agent == path) {
             agents.insert(stem(&last(path), ""));
         }
+    }
+    if declared_skills.is_empty() || !entry.is_some_and(|entry| entry.contains_key("onlyListedSkills")) {
+        declared_skills.extend(skills);
     }
     commands.extend(values_of(&manifests, "commands").into_iter().filter_map(Value::as_object).flat_map(keys).map(str::to_owned));
     let (mut hooks, mut mcp_servers) = (Vec::new(), Vec::new());
@@ -314,7 +318,7 @@ pub fn plugin_provides_of(tree: &ProfilePreviewTree, entry: Option<&Map<String, 
         sort::sort(&mut names);
         names
     };
-    ProfilePluginProvides { skills: sorted(skills), commands: sorted(commands), agents: sorted(agents), hooks, mcp_servers }
+    ProfilePluginProvides { skills: sorted(declared_skills), commands: sorted(commands), agents: sorted(agents), hooks, mcp_servers }
 }
 
 /// A directory that is itself a plugin's root (it holds a manifest).
@@ -335,10 +339,6 @@ fn versioned_plugin_cache(path: &str) -> Option<String> {
     let dir = resolve(&[path]);
     let cache = dir.rsplitn(3, '/').nth(2)?;
     cache.ends_with("/plugins/cache").then(|| cache.to_owned())
-}
-
-fn inside_dir(root: &str, path: &str) -> bool {
-    path == root || if root.ends_with('/') { path.starts_with(root) } else { path.starts_with(&format!("{root}/")) }
 }
 
 /// Why a path cannot be read, in words: ENOENT is "cache missing"; anything else is its code.
@@ -393,7 +393,7 @@ async fn version_dirs(real: &str, cache: &str) -> rt::Result<VersionDirs> {
             if !lstat(&target).await?.is_directory() {
                 continue;
             }
-            if inside_dir(&cache_root, &target) {
+            if is_inside(&cache_root, &target) {
                 dirs.children.insert(entry.name, target);
             } else {
                 dirs.outside.push(entry.name);

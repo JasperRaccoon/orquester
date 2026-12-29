@@ -50,7 +50,7 @@ import {
 import { readSessionProfilePluginSource } from "@orquester/config";
 import { isRecord } from "@orquester/config/json";
 import type { PluginFetchSource, PluginSourceLocation, PortableItem } from "../agent-profile/adapters/types.ts";
-import { catalogPluginSource, mergeEntryManifest, pluginName } from "../agent-profile/adapters/claude/plugins.ts";
+import { catalogPluginSource, mergeEntryManifest, pluginName, removeUnlistedSkills } from "../agent-profile/adapters/claude/plugins.ts";
 import { createProfileConverter, droppedKeysNote, mapFrontmatter, type ProfileConverter } from "../agent-profile/convert.ts";
 import { AgentProfileError, profileErrors } from "../agent-profile/errors.ts";
 import { gitClone, type GitCloneFn } from "../agent-profile/import/git-clone.ts";
@@ -578,6 +578,7 @@ export class SessionProfileImports {
     const staged = join(temp, "plugin");
     await measureTree(dir, PLUGIN_TREE_CAPS, `The plugin "${plugin}"`);
     await copyItemTree(dir, staged);
+    await removeUnlistedSkills(staged, entry);
     await mkdir(join(staged, ".claude-plugin"), { recursive: true, mode: 0o700 });
     await writeFile(
       join(staged, ".claude-plugin", "plugin.json"),

@@ -5,12 +5,13 @@
  * `claude plugin` CLI (the adapter), never through these files.
  */
 
-import { readdir, readFile } from "node:fs/promises";
-import { join, resolve, sep } from "node:path";
+import { readdir, readFile, rm } from "node:fs/promises";
+import { join, normalize, resolve, sep } from "node:path";
 import type { MarketplaceSource, ProfileItem } from "@orquester/api";
 import { isRecord } from "@orquester/config/json";
 import type { PluginFetchSource, PluginSourceLocation } from "../types.ts";
 import { readTextIfExists } from "../../infra/index.ts";
+import { exists } from "../../../path-probes.ts";
 import { parseJsonText } from "./settings.ts";
 
 /** One user-scope record of `installed_plugins.json`. */
@@ -227,13 +228,30 @@ export function pluginName(item: ProfileItem): string {
 }
 
 /** The `plugin.json` fields of a catalogue entry that change what the plugin does. */
-const ENTRY_FIELDS = ["commands", "agents", "skills", "hooks", "mcpServers", "lspServers", "outputStyles", "userConfig", "channels"];
+const ENTRY_FIELDS = ["commands", "agents", "skills", "hooks", "mcpServers", "lspServers", "outputStyles", "workflows", "userConfig", "channels"];
 
-/** {@link ENTRY_FIELDS} of a catalogue entry with its `strict`; undefined when it declares none. */
+const listOf = (value: unknown): unknown[] => (value === undefined ? [] : Array.isArray(value) ? value : [value]);
+const pathsOf = (value: unknown): string[] => listOf(value).filter((path) => typeof path === "string");
+
+/**
+ * Whether only the skills a catalogue entry lists load, and not the plugin's other `skills/`: so it is
+ * for a plugin that is the marketplace's root, whose `skills/` several entries share.
+ */
+function listsItsSkills(entry: Record<string, unknown>): boolean {
+  const skills = pathsOf(entry.skills).map((path) => normalize(`${path}/`));
+  const isRoot = typeof entry.source === "string" && entry.source.split(/[\\/]/).every((part) => part === "" || part === ".");
+  return isRoot && skills.length > 0 && !skills.includes("./") && !skills.includes("skills/");
+}
+
+/** {@link ENTRY_FIELDS} of a catalogue entry with its `strict` and {@link listsItsSkills}; undefined when it declares none. */
 function entryManifest(entry: Record<string, unknown>): Record<string, unknown> | undefined {
   const declared = ENTRY_FIELDS.filter((field) => entry[field] !== undefined && entry[field] !== null);
   if (declared.length === 0) return undefined;
-  return Object.fromEntries([...declared, ...(typeof entry.strict === "boolean" ? ["strict"] : [])].map((field) => [field, entry[field]]));
+  return {
+    ...Object.fromEntries(declared.map((field) => [field, entry[field]])),
+    ...(typeof entry.strict === "boolean" ? { strict: entry.strict } : {}),
+    ...(listsItsSkills(entry) ? { onlyListedSkills: true } : {})
+  };
 }
 
 /** What Claude loads for a path field its manifest leaves out, as that field would name it (`skills/` is always scanned). */
@@ -244,8 +262,6 @@ async function defaultPaths(dir: string, field: string): Promise<string[]> {
   if (field === "agents") return names.filter((name) => name.endsWith(".md")).map((name) => `./agents/${name}`);
   return names.length > 0 ? [`./${folder}/`] : [];
 }
-
-const listOf = (value: unknown): unknown[] => (value === undefined ? [] : Array.isArray(value) ? value : [value]);
 
 /**
  * The manifest of the plugin in `dir` with its catalogue `entry`, as Claude combines them: the entry
@@ -258,12 +274,12 @@ export async function mergeEntryManifest(
   manifest: Record<string, unknown> | undefined,
   entry: Record<string, unknown> = {}
 ): Promise<Record<string, unknown> | null> {
-  const { strict, ...fields } = entry;
+  const { strict, onlyListedSkills, ...fields } = entry;
   if (manifest === undefined) return fields;
   if (strict === false) return null;
   const merged = { ...manifest };
   for (const field of ["commands", "agents", "skills", "outputStyles"]) {
-    const own = manifest[field];
+    const own = field === "skills" && onlyListedSkills === true ? undefined : manifest[field];
     const added = fields[field];
     if (added === undefined) continue;
     if (isRecord(own) && isRecord(added)) {
@@ -283,10 +299,27 @@ export async function mergeEntryManifest(
 }
 
 /**
+ * Takes the skills an `onlyListedSkills` entry does not list out of `skills/` in `dir`, a copy of its
+ * plugin: Claude always scans that folder of a plugin directory. The skills' other files stay, as a
+ * listed skill may use them. With no listed path that exists, Claude loads the folder as it is.
+ */
+export async function removeUnlistedSkills(dir: string, entry: Record<string, unknown> = {}): Promise<void> {
+  if (entry.onlyListedSkills !== true) return;
+  const listed = pathsOf(entry.skills).map((path) => resolve(dir, path));
+  if (!(await Promise.all(listed.map(exists))).includes(true)) return;
+  for (const name of await readdir(join(dir, "skills")).catch(() => [])) {
+    const skill = resolve(dir, "skills", name);
+    if (!listed.includes(skill) && (await exists(join(skill, "SKILL.md")))) await rm(join(skill, "SKILL.md"));
+  }
+}
+
+/**
  * Where `plugin` of a known marketplace lives before it is installed (approval-card previews):
  * the marketplace catalogue entry's `source` — a path inside the checkout (`./plugins/x`, or a
  * bare name under `metadata.pluginRoot`), else a source the CLI fetches at install (`github`,
- * `url`, `git-subdir`, …) — with what the entry declares of the plugin itself. Throws an `Error` when the catalogue cannot be read or does not list it.
+ * `url`, `git-subdir`, …) — with
+ * what the entry declares of the plugin itself. Throws an `Error` when the catalogue cannot be read or
+ * does not list it.
  */
 export async function claudePluginSource(
   installLocation: string,

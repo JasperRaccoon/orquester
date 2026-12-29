@@ -182,7 +182,7 @@ pub struct PluginSourceLocation {
     pub marketplace_dir: Option<String>,
     pub version: Option<String>,
     /// What the marketplace's catalogue entry declares of the plugin itself: `plugin.json` fields, and its `strict` (Claude:
-    /// `merge_entry_manifest`). May hold secrets (an inline server's `env`).
+    /// `merge_entry_manifest`); `onlyListedSkills`: see `remove_unlisted_skills`. May hold secrets (an inline server's `env`).
     pub entry: Option<Map<String, Value>>,
     pub source: PluginSource,
 }

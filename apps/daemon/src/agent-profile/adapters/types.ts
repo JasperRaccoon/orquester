@@ -142,7 +142,8 @@ export interface PluginSourceLocation {
   version?: string;
   /**
    * What the marketplace's catalogue entry declares of the plugin itself: `plugin.json` fields, and
-   * its `strict` (Claude: `mergeEntryManifest`). May hold secrets (an inline server's `env`).
+   * its `strict` (Claude: `mergeEntryManifest`); `onlyListedSkills`: see `removeUnlistedSkills`.
+   * May hold secrets (an inline server's `env`).
    */
   entry?: Record<string, unknown>;
   source: { type: "local"; dir: string } | { type: "remote"; description: string; fetch?: PluginFetchSource };
