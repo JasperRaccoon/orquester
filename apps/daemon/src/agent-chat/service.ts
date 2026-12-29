@@ -34,7 +34,7 @@ import type { AgentChatHome, RuntimePlatform } from "@orquester/config";
 import { agentHostSocketPath, agentHostTokenPath } from "@orquester/config";
 // boxes:
 import { boxSocketPath } from "@orquester/config";
-import type { BoxRegistry, BoxToolingProvisioner } from "../boxes/contracts.ts";
+import type { BoxHub, BoxRegistry, BoxToolingProvisioner } from "../boxes/contracts.ts";
 import {
   AGENT_HOST_HEALTH_INTERVAL_MS,
   agentHostAuthValue,
@@ -248,6 +248,8 @@ export interface AgentChatServiceOptions {
 /** boxes: what a chat launch needs to know about box projects. */
 export interface ChatBoxes {
   registry: Pick<BoxRegistry, "locate">;
+  /** A box that connects gets the thread deletes its absence refused. */
+  hub: Pick<BoxHub, "onConnectionChange">;
   /** The per-session env the box's tooling plugins contribute; absent: none. */
   tooling?: Pick<BoxToolingProvisioner, "contribution">;
 }
@@ -701,6 +703,9 @@ export class AgentChatService {
   /** `index.ts`: where box projects are (`BoxRegistry`) and what their tooling contributes, once the box service exists. */
   setBoxes(boxes: ChatBoxes): void {
     this.boxes = boxes;
+    boxes.hub.onConnectionChange((_boxId, connected) => {
+      if (connected && !this.stopped) void this.replayPendingThreadDeletes();
+    });
   }
 
   /** A chat whose project's box was destroyed: why no agent can run in it (its transcript stays readable). */
@@ -2372,7 +2377,7 @@ export class AgentChatService {
    * otherwise never write `thread.deleted`, and the reconcile would then
    * find an orphan with a cursor and a continuation marker and RESUME it —
    * spending tokens on a tab nobody is looking at. The queue is replayed the
-   * moment a host is adopted, and survives the daemon restart in between.
+   * moment a host is adopted or a box connects, and survives the daemon restart in between.
    */
   deleteThread(id: string): void {
     this.summary.forget(id);
@@ -2397,11 +2402,29 @@ export class AgentChatService {
     }
   }
 
+  /** The running pass over the queued deletes, and whether one more follows it. */
+  private replayingDeletes: Promise<void> | null = null;
+  private replayDeletesAgain = false;
+
   /**
    * Replay every queued delete. Called whenever a host becomes healthy —
-   * boot adoption, a respawn, or the drain-restart.
+   * boot adoption, a respawn, or the drain-restart — and when a box connects:
+   * the host refuses to delete a box project's thread while its box is away.
+   * Passes never overlap; a call during one is served by a pass after it.
    */
-  async replayPendingThreadDeletes(): Promise<void> {
+  replayPendingThreadDeletes(): Promise<void> {
+    this.replayDeletesAgain = true;
+    this.replayingDeletes ??= (async () => {
+      while (this.replayDeletesAgain) {
+        this.replayDeletesAgain = false;
+        await this.replayDeletesOnce();
+      }
+      this.replayingDeletes = null;
+    })();
+    return this.replayingDeletes;
+  }
+
+  private async replayDeletesOnce(): Promise<void> {
     if (!this.supervisor.isHealthy()) return;
     const pending = this.chat.pendingThreadDeletes();
     if (pending.length === 0) return;

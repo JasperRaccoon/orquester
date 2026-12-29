@@ -39,7 +39,7 @@ use orq_api_agent_chat_13::api_pkg::agent_chat::{
     AccountCommandBody, AgentAdapterId, AgentHostRestartBlocker, AgentHostStatusResponse, AgentProvidersChangedPayload, CommandReceiptResponse,
     IdleCompactionCandidate, ThreadLineage, ThreadLineageRelation, ThreadUsageLimitNotice,
 };
-use orq_boxes_1::boxes::contracts::{BoxRegistry, BoxToolingProvisioner, ProjectLocation, SessionToolingContribution};
+use orq_boxes_1::boxes::contracts::{BoxHub, BoxRegistry, BoxToolingProvisioner, ProjectLocation, SessionToolingContribution};
 use orq_config_3::config_pkg::{RuntimePlatform, SessionRecord, SessionRecordKind, agent_host_socket_path, agent_host_token_path};
 use orq_html_preview_1::html_preview::HtmlPageRenderer;
 use orq_root_6::sessions::{SessionExtraEnvContext, SessionIndexContributor};
@@ -135,15 +135,18 @@ pub struct AgentChatServiceOptions {
 pub struct ChatBoxes {
     /// `BoxRegistry::locate` (TS `registry.locate`): the box a project path lives in.
     pub locate: Rc<dyn Fn(&str) -> ProjectLocation>,
+    /// `BoxHub::on_connection_change` (TS `hub.onConnectionChange`): a box that connects gets the thread deletes its absence refused.
+    pub on_connection_change: Rc<dyn Fn(Rc<dyn Fn(&str, bool)>) -> Subscription>,
     /// `BoxToolingProvisioner::contribution` (TS `tooling?.contribution`), by box id: the per-session env the box's tooling plugins contribute;
     /// absent: none.
     pub tooling: Option<Rc<dyn Fn(&str) -> SessionToolingContribution>>,
 }
 impl ChatBoxes {
-    /// Over the box service's own registry and provisioner.
-    pub fn new(registry: Rc<dyn BoxRegistry>, tooling: Option<Rc<dyn BoxToolingProvisioner>>) -> Self {
+    /// Over the box service's own registry, hub and provisioner.
+    pub fn new(registry: Rc<dyn BoxRegistry>, hub: Rc<dyn BoxHub>, tooling: Option<Rc<dyn BoxToolingProvisioner>>) -> Self {
         Self {
             locate: Rc::new(move |path| registry.locate(path)),
+            on_connection_change: Rc::new(move |listener| hub.on_connection_change(listener)),
             tooling: tooling.map(|tooling| -> Rc<dyn Fn(&str) -> SessionToolingContribution> { Rc::new(move |box_id| tooling.contribution(box_id)) }),
         }
     }
@@ -271,6 +274,9 @@ pub struct AgentChatService {
     stopped: Cell<bool>,
     session_profiles: RefCell<Option<ChatSessionProfiles>>,
     boxes: RefCell<Option<ChatBoxes>>,
+    /// The running pass over the queued thread deletes, and whether one more follows it.
+    replaying_deletes: RefCell<Option<Promise<()>>>,
+    replay_deletes_again: Cell<bool>,
     /// The version each chat-capable registry entry was last seen at.
     registry_versions: RefCell<IndexMap<String, String>>,
     /// The install state each chat-capable entry was last seen in.
@@ -421,6 +427,8 @@ impl AgentChatService {
                 stopped: Cell::new(false),
                 session_profiles: RefCell::default(),
                 boxes: RefCell::default(),
+                replaying_deletes: RefCell::default(),
+                replay_deletes_again: Cell::new(false),
                 registry_versions: RefCell::default(),
                 registry_install_states: RefCell::default(),
                 provider_refresh_at: RefCell::default(),
@@ -495,15 +503,13 @@ impl AgentChatService {
         self.supervisor.init(SupervisorInitOptions { update_after_boot: true }).await?;
         // Clear the durable delete queue as soon as a host is adopted, and again on every later adoption (a respawn or the drain-restart).
         // Not awaited: a chat of a box waits for its box, which connects only once the daemon listens, after this boot.
-        let replay = self.clone();
-        rt::spawn(async move { replay.replay_pending_thread_deletes().await }).detach();
+        self.replay_pending_thread_deletes().detach();
         // ...and settle every fork tab whose host answer was lost the same way.
         self.reconcile_forks().await;
         let service = Rc::downgrade(self);
         self.supervisor.on_change(move |status| {
             let Some(service) = service.upgrade().filter(|_| status.state == AgentHostState::Healthy) else { return };
-            let replay = service.clone();
-            rt::spawn(async move { replay.replay_pending_thread_deletes().await }).detach();
+            service.replay_pending_thread_deletes().detach();
             service.reconcile_forks().detach();
         });
         self.summary.start();
@@ -555,7 +561,13 @@ impl AgentChatService {
 
     /// boxes, `index.ts`: where box projects are (`BoxRegistry`) and what their tooling contributes, once the box service
     /// exists.
-    pub fn set_boxes(&self, boxes: ChatBoxes) {
+    pub fn set_boxes(self: &Rc<Self>, boxes: ChatBoxes) {
+        let service = Rc::downgrade(self);
+        (boxes.on_connection_change)(Rc::new(move |_, connected| {
+            if let Some(service) = service.upgrade().filter(|service| connected && !service.stopped.get()) {
+                service.replay_pending_thread_deletes().detach();
+            }
+        }));
         self.boxes.replace(Some(boxes));
     }
 
@@ -825,15 +837,35 @@ impl AgentChatService {
     /// **Durable, not fire-and-forget.** `ChatSessionManager::close` has already queued the id into the persisted `pending_thread_deletes`; this
     /// attempt only clears it on a definitive answer. A host that is down at close time would otherwise never write `thread.deleted`, and the
     /// reconcile would then find an orphan with a cursor and a continuation marker and RESUME it, spending tokens on a tab nobody is looking at. The
-    /// queue is replayed the moment a host is adopted, and survives the daemon restart in between.
+    /// queue is replayed the moment a host is adopted or a box connects, and survives the daemon restart in between.
     pub fn delete_thread(self: &Rc<Self>, id: &str) {
         self.summary.forget(id);
         let (service, id) = (self.clone(), id.to_owned());
         rt::spawn(async move { service.attempt_thread_delete(&id).await }).detach();
     }
 
-    /// Replay every queued delete. Called whenever a host becomes healthy: boot adoption, a respawn, or the drain-restart. Never fails.
-    pub async fn replay_pending_thread_deletes(&self) {
+    /// Replay every queued delete. Called whenever a host becomes healthy (boot adoption, a respawn, or the drain-restart) and when a box
+    /// connects: the host refuses to delete a box project's thread while its box is away. Passes never overlap; a call during one is served by a
+    /// pass after it. Never fails.
+    pub fn replay_pending_thread_deletes(self: &Rc<Self>) -> Promise<()> {
+        self.replay_deletes_again.set(true);
+        if let Some(running) = self.replaying_deletes.borrow().clone() {
+            return running;
+        }
+        let this = self.clone();
+        let passes = rt::spawn(async move {
+            while this.replay_deletes_again.replace(false) {
+                this.replay_deletes_once().await;
+            }
+            this.replaying_deletes.take();
+        });
+        if !passes.is_settled() {
+            self.replaying_deletes.replace(Some(passes.clone()));
+        }
+        passes
+    }
+
+    async fn replay_deletes_once(&self) {
         if !self.supervisor.is_healthy() {
             return;
         }

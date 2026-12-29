@@ -38,15 +38,20 @@ interface Fixture {
   appdir: string;
   service: AgentChatService;
   created: CreateHostThreadRequest[];
+  /** `box-1` connects. */
+  boxConnected(): void;
   cleanup(): Promise<void>;
 }
 
-async function makeFixture(options: { boxesCapability?: boolean; location?: (path: string) => ProjectLocation } = {}): Promise<Fixture> {
+async function makeFixture(
+  options: { boxesCapability?: boolean; location?: (path: string) => ProjectLocation; deleteAnswer?: (id: string) => { status: number; body: unknown } } = {}
+): Promise<Fixture> {
   const created: CreateHostThreadRequest[] = [];
   const host = await startFakeHost(
     () => ({ capabilities: { sessionProfiles: 1, ...(options.boxesCapability === false ? {} : { boxes: 1 }) } }),
     ({ method, url, body }) => {
       if (url === "/threads" && method === "POST") created.push(JSON.parse(body) as CreateHostThreadRequest);
+      if (method === "DELETE") return options.deleteAnswer?.(url.slice("/threads/".length));
       return undefined;
     }
   );
@@ -58,7 +63,14 @@ async function makeFixture(options: { boxesCapability?: boolean; location?: (pat
       return accountId ? { env: { CLAUDE_CONFIG_DIR: `/accounts/${accountId}` }, accountId } : { env: {} };
     }
   });
+  let onLink: (boxId: string, connected: boolean) => void = () => undefined;
   service.setBoxes({
+    hub: {
+      onConnectionChange: (listener) => {
+        onLink = listener;
+        return () => undefined;
+      }
+    },
     registry: { locate: options.location ?? ((): ProjectLocation => ({ kind: "host" })) },
     tooling: { contribution: () => ({ pathPrepend: ["/var/lib/orq-agent/tools/bin"], env: {}, nodeRequire: [] }) }
   });
@@ -67,6 +79,7 @@ async function makeFixture(options: { boxesCapability?: boolean; location?: (pat
     appdir: host.appdir,
     service,
     created,
+    boxConnected: () => onLink("box-1", true),
     cleanup: async () => {
       await service.stop();
       await host.close();
@@ -92,6 +105,42 @@ test("a chat may install system packages in a rented box, not on the owner's own
     } finally {
       await f.cleanup();
     }
+  }
+});
+
+test("a chat closed while its box is away is deleted on the host once the box connects", async () => {
+  let status = 500;
+  let asked = 0;
+  let answered = (): void => undefined;
+  const next = () => new Promise<void>((resolve) => (answered = resolve));
+  const f = await makeFixture({
+    location: inBox(),
+    deleteAnswer: () => {
+      asked += 1;
+      answered();
+      return { status, body: {} };
+    }
+  });
+  try {
+    const tab = await create(f);
+    let deleted = next();
+    f.service.chat.close(tab.id);
+    f.service.deleteThread(tab.id);
+    await deleted;
+    // Settles the refusal, and asks again: still refused.
+    await f.service.replayPendingThreadDeletes();
+    assert.deepEqual(f.service.chat.pendingThreadDeletes(), [tab.id]);
+    assert.equal(asked, 2);
+
+    status = 200;
+    deleted = next();
+    f.boxConnected();
+    await deleted;
+    await f.service.replayPendingThreadDeletes();
+    assert.equal(asked, 3);
+    assert.deepEqual(f.service.chat.pendingThreadDeletes(), []);
+  } finally {
+    await f.cleanup();
   }
 });
 

@@ -17,7 +17,9 @@ use orq_api_agent_chat_13::api_pkg::agent_chat::agent_chat_routes;
 use orq_boxes_1::boxes::contracts::{BoxConfigSync, BoxConnection, BoxEnsureSyncedOptions, BoxSyncScope, BoxTranscriptRequest, BoxTranscriptSync};
 use orq_boxes_client_1::boxes::testing::{BoxSysInfoOverrides, LocalBoxConnectionOptions, local_box_connection};
 use orq_config_3::config_pkg::{StoredBox, box_socket_path};
+use rt::Deferred;
 use rt::abort::AbortSignal;
+use rt::events::Emitter;
 use rt::fs::MkdirOptions;
 use rt::http::{Server, create_server};
 use rt::json::{self, from_value, stringify};
@@ -175,6 +177,12 @@ struct Fixture {
     service: Rc<AgentChatService>,
     /// The `POST /threads` bodies.
     created: Rc<RefCell<Vec<Value>>>,
+    /// The status `DELETE /threads/:id` is answered with, how many came, and who waits for the next.
+    delete_status: Rc<Cell<i64>>,
+    deletes: Rc<Cell<usize>>,
+    next_delete: Rc<RefCell<Deferred<()>>>,
+    /// The boxes' connection changes.
+    links: Emitter<(String, bool)>,
 }
 impl Fixture {
     async fn new(locate: Locate) -> Self {
@@ -183,6 +191,8 @@ impl Fixture {
     async fn with(locate: Locate, boxes_capability: bool) -> Self {
         let created: Rc<RefCell<Vec<Value>>> = Rc::default();
         let creates = created.clone();
+        let (delete_status, deletes, next_delete) = (Rc::new(Cell::new(200)), Rc::new(Cell::new(0)), Rc::new(RefCell::new(Deferred::new())));
+        let (status, count, waiting) = (delete_status.clone(), deletes.clone(), next_delete.clone());
         let host = FakeHost::start("orq-chat-boxes-", move |method, url, body| match (method, url) {
             (_, "/health") => {
                 let capabilities = if boxes_capability { json!({ "sessionProfiles": 1, "boxes": 1 }) } else { json!({ "sessionProfiles": 1 }) };
@@ -192,6 +202,11 @@ impl Fixture {
                 creates.borrow_mut().push(json::parse(body).unwrap());
                 Answer::Json(200, json!({}))
             }
+            ("DELETE", _) => {
+                count.set(count.get() + 1);
+                waiting.borrow().resolve(());
+                Answer::Json(status.get(), json!({}))
+            }
             _ => Answer::Json(200, json!({})),
         })
         .await;
@@ -199,15 +214,18 @@ impl Fixture {
             env: Env::from([("CLAUDE_CONFIG_DIR".to_owned(), format!("/accounts/{account}"))]),
             ..Default::default()
         }));
+        let links: Emitter<(String, bool)> = Emitter::new();
+        let connections = links.clone();
         service.set_boxes(ChatBoxes {
             locate,
+            on_connection_change: Rc::new(move |listener| connections.on(move |(box_id, connected)| listener(box_id, *connected))),
             tooling: Some(Rc::new(|_| SessionToolingContribution {
                 path_prepend: vec!["/var/lib/orq-agent/tools/bin".into()],
                 ..Default::default()
             })),
         });
         service.init().await.unwrap();
-        Self { host, service, created }
+        Self { host, service, created, delete_status, deletes, next_delete, links }
     }
     async fn create(&self, extra: Value) -> Result<SessionSummary> {
         let mut body = json!({ "kind": "agent-chat", "refId": "claude", "projectPath": "/w/boxed", "cwd": "/w/boxed", "accountId": "acc-1" });
@@ -256,6 +274,36 @@ async fn a_chat_may_install_system_packages_in_a_rented_box_not_on_the_owners_ow
         assert_eq!(f.created.borrow()[0]["box"]["systemPackages"], json!(system_packages), "{provider}");
         f.cleanup().await;
     }
+}
+
+/// "a chat closed while its box is away is deleted on the host once the box connects"
+#[rt::test]
+async fn a_chat_closed_while_its_box_is_away_is_deleted_on_the_host_once_the_box_connects() {
+    let f = Fixture::new(in_box("ready")).await;
+    f.delete_status.set(500);
+    let next = || {
+        let next = Deferred::new();
+        f.next_delete.replace(next.clone());
+        next.promise()
+    };
+    let tab = f.create(json!({})).await.unwrap();
+    let deleted = next();
+    f.service.chat.close(&tab.id);
+    f.service.delete_thread(&tab.id);
+    deleted.await;
+    // Settles the refusal, and asks again: still refused.
+    f.service.replay_pending_thread_deletes().await;
+    assert_eq!(f.service.chat.pending_thread_deletes(), [tab.id.clone()]);
+    assert_eq!(f.deletes.get(), 2);
+
+    f.delete_status.set(200);
+    let deleted = next();
+    f.links.emit(&("box-1".to_owned(), true));
+    deleted.await;
+    f.service.replay_pending_thread_deletes().await;
+    assert_eq!(f.deletes.get(), 3);
+    assert!(f.service.chat.pending_thread_deletes().is_empty());
+    f.cleanup().await;
 }
 
 /// "a chat of a box project tells the host where its CLI runs: relay socket, the box's facts, its tooling"

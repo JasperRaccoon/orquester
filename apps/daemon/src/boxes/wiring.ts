@@ -564,7 +564,7 @@ export function createDaemonBoxes(deps: DaemonBoxesDeps): DaemonBoxes {
       });
 
       // Agent chats in box projects run their CLI in the box.
-      attachment.agentChat.setBoxes({ registry, tooling });
+      attachment.agentChat.setBoxes({ registry, hub, tooling });
 
       // Agent SSH: aliases are read back and reconciled, and the proxy socket opens.
       await agentSsh.start().catch((error) => logger.warn("[boxes] Agent SSH did not start", errorText(error)));

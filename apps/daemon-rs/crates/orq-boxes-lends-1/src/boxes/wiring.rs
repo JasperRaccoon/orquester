@@ -634,7 +634,7 @@ impl DaemonBoxes {
         })));
 
         // Agent chats in box projects run their CLI in the box.
-        agent_chat.set_boxes(ChatBoxes::new(registry.clone(), Some(self.tooling.clone())));
+        agent_chat.set_boxes(ChatBoxes::new(registry.clone(), hub.clone(), Some(self.tooling.clone())));
 
         // Agent SSH: aliases are read back and reconciled, and the proxy socket opens.
         if let Err(error) = self.agent_ssh.start().await {
