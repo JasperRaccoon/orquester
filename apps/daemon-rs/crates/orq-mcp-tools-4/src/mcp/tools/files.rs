@@ -2,15 +2,14 @@
 //!
 //! Catalog family module `files` (read_file): a file (paged) or a directory listing, through
 //! `DaemonApi::read_file_range` / `list_directory`.
-use super::{object, object_of, set, spread, tool_error};
+use super::{object, object_of, set, tool_error};
 use orq_api_5::api_pkg::ToolsetId;
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonApi, DaemonApiOptional, ListFilesResult, ReadFileWindowOptions, ReadFileWindowResult};
 use orq_mcp_1::mcp::result::{MAX_RESULT_BYTES, fitting_rows, result_bytes};
 use orq_mcp_2::mcp::addressing::caller_host_path;
 use orq_mcp_3::mcp::fs_tools::{DEFAULT_READ_BYTES, FsDirectoryError, MAX_FS_ENTRIES, MAX_READ_BYTES};
 use orq_mcp_catalog_1::mcp::catalog::contract::{
-    AnyOrquesterTool, Audience, CallContext, OrquesterTool, READ_ONLY, ScopeClaim, ScopeContext, ScopeReads, Tier, ToolCaller, ToolResultKind, ToolSpec,
-    define_tool,
+    AnyOrquesterTool, Audience, CallContext, OrquesterTool, READ_ONLY, ScopeClaim, ScopeContext, ScopeReads, Tier, ToolCaller, ToolSpec, define_tool,
 };
 use rt::json::{Map, Value};
 use rt::{LocalBoxFuture, Result};
@@ -24,7 +23,7 @@ use zod::z;
 fn directory_result(mut listing: ListFilesResult) -> Map<String, Value> {
     let result = |listing: &ListFilesResult| {
         let mut result = object(json!({ "kind": "directory" }));
-        spread(&mut result, object_of(listing));
+        result.extend(object_of(listing));
         result
     };
     let whole = result(&listing);
@@ -117,7 +116,6 @@ fn read_file() -> AnyOrquesterTool {
         toolset: ToolsetId::FilesGit,
         tier: Tier::Read.into(),
         annotations: READ_ONLY,
-        result_kind: ToolResultKind::Json,
     };
     // The gate classifies the path (inside a project DIRECTORY, else PERMISSION_DENIED: a file beside the projects, `<ws>/notes.txt`,
     // included, `classify_path`) and judges its project's content read.

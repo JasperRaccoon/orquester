@@ -2,7 +2,7 @@
 //!
 //! Catalog family module `usage` (get_usage): quota windows, cost
 //! by day or ISO week, and one chat session's tokens and cost.
-use super::{object_of, set, spread, tolerate_rows, tool_error, with_query};
+use super::{object_of, set, tolerate_rows, tool_error, with_query};
 use futures::future::join_all;
 use indexmap::IndexMap;
 use orq_api_5::api_pkg::{AgentAccount, AgentUsage, ChatThreadUsageRow, ToolsetId, UsageResponse, UsageTokenRow, UsageTokensResponse};
@@ -11,10 +11,10 @@ use orq_contracts_1::mcp::daemon_api_contract::{DaemonApi, DaemonMethod, DaemonR
 use orq_mcp_1::mcp::errors::expect_ok;
 use orq_mcp_2::mcp::addressing::canonical_project;
 use orq_mcp_3::mcp::agents::provider_rows;
-use orq_mcp_3::mcp::usage_view::{CostBucket, CostChats, CostViewOptions, SessionUsageViewOptions, UsageViewOptions, cost_view, session_usage_view, usage_view};
+use orq_mcp_3::mcp::usage_view::{CostBucket, CostChats, CostViewOptions, UsageViewOptions, cost_view, session_usage_view, usage_view};
 use orq_mcp_4::mcp::reads::{read_thread, require_chat_session};
 use orq_mcp_catalog_1::mcp::catalog::contract::{
-    AnyOrquesterTool, Audience, CallContext, OrquesterTool, READ_ONLY, ScopeClaim, ScopeContext, ScopeReads, Tier, ToolResultKind, ToolSpec, define_tool,
+    AnyOrquesterTool, Audience, CallContext, OrquesterTool, READ_ONLY, ScopeClaim, ScopeContext, ScopeReads, Tier, ToolSpec, define_tool,
 };
 use rt::Result;
 use rt::json::{self, Map, Value};
@@ -101,7 +101,7 @@ async fn run_usage(args: UsageArgs, ctx: CallContext) -> Result<Map<String, Valu
         };
         // Chat callers never see an account's email.
         let view = usage_view(&usage, &accounts, ctx.now(), UsageViewOptions { with_email: Some(ctx.caller.is_external()) });
-        spread(&mut result, object_of(&view));
+        result.extend(object_of(&view));
     }
     if args.wants(Include::Cost) {
         let mut tokens = api.request(DaemonMethod::Get, "/api/usage/tokens", DaemonRequestOptions::default()).await?;
@@ -116,7 +116,7 @@ async fn run_usage(args: UsageArgs, ctx: CallContext) -> Result<Map<String, Valu
         let snapshot = read_thread(api, session_id).await?;
         let models = resolved_models(api, snapshot.head.adapter.as_str()).await?;
         let resolve_model = |slug: &str| models.get(slug).map_or(slug, String::as_str).to_owned();
-        set(&mut result, "session", session_usage_view(&snapshot, SessionUsageViewOptions { resolve_model: Some(&resolve_model) }));
+        set(&mut result, "session", session_usage_view(&snapshot, &resolve_model));
     }
     Ok(result)
 }
@@ -138,7 +138,6 @@ fn get_usage() -> AnyOrquesterTool {
         toolset: ToolsetId::Core,
         tier: Tier::Read.into(),
         annotations: READ_ONLY,
-        result_kind: ToolResultKind::Json,
     };
     let scope = async |args: UsageArgs, ctx: ScopeContext| {
         assert_args(&args)?;

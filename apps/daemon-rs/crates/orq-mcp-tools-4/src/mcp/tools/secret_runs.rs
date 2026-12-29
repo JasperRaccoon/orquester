@@ -14,7 +14,7 @@
 //!
 //! Everything goes through `DaemonApi`: the list route, and the run operations (`secret_run_start` / `secret_run_read` /
 //! `secret_run_cancel`, bound to the calling chat's principal).
-use super::{caution, chat_caller, fields, object, own_chat_claim, row, set, spread, titled_text, tool_error, unwrap};
+use super::{caution, chat_caller, fields, object, own_chat_claim, row, set, titled_text, tool_error, unwrap};
 use indexmap::{IndexMap, IndexSet};
 use orq_api_5::api_pkg::{
     AdminFamily, ApprovalPreviewSection, MachineResponse, SECRET_COMMAND_MAX_CHARS, SECRET_RUN_DEFAULT_TIMEOUT_MINUTES, SECRET_RUN_MAX_ENV,
@@ -274,14 +274,11 @@ async fn run_run(args: RunArgs, ctx: CallContext) -> Result<Map<String, Value>> 
         run = read;
     }
     let mut result = run_view(&run);
-    spread(
-        &mut result,
-        match remembered {
-            Some(true) => object(json!({ "remembered": "The owner allowed this command for these secrets: run exactly the same way (command, machine, directory, variable names), it runs without asking." })),
-            Some(false) => object(json!({ "remembered_not_kept": "The owner chose Always allow, but it could not be kept for every secret; the next run may ask again." })),
-            None => Map::new(),
-        },
-    );
+    result.extend(match remembered {
+        Some(true) => object(json!({ "remembered": "The owner allowed this command for these secrets: run exactly the same way (command, machine, directory, variable names), it runs without asking." })),
+        Some(false) => object(json!({ "remembered_not_kept": "The owner chose Always allow, but it could not be kept for every secret; the next run may ask again." })),
+        None => Map::new(),
+    });
     Ok(result)
 }
 

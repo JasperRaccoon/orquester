@@ -22,7 +22,7 @@
 //!   transcript.
 //!
 //! Everything goes through `DaemonApi`: this module uses types and pure contracts only.
-use super::{caution, chat_caller, fields, object, own_chat_claim, row, set, spread, tool_error, unwrap};
+use super::{caution, chat_caller, fields, object, own_chat_claim, row, set, tool_error, unwrap};
 use orq_api_5::api_pkg::{
     DEVICE_ACTION_KINDS, DEVICE_DIRECTIONS, DEVICE_LOGS_MAX_SECONDS, DEVICE_METRO_PORT, DEVICE_PRESS_KEYS, DEVICE_PROFILES, DEVICE_TEXT_MAX_CHARS,
     DEVICE_WAIT_MAX_MS, DeviceActionInput, DeviceActionKind, DeviceAppearance, DeviceCapacity, DeviceController, DeviceDirection, DeviceHostKind,
@@ -35,7 +35,7 @@ use orq_contracts_1::mcp::daemon_api_contract::{
 use orq_mcp_2::mcp::addressing::caller_host_path;
 use orq_mcp_catalog_1::mcp::catalog::contract::{
     AnyOrquesterTool, ApprovalPreview, Audience, CallContext, DESTRUCTIVE, OrquesterTool, PerCall, ScopeClaim, ScopeContext, ScopeReads, ScopeResolution,
-    ThreadCaller, Tier, ToolAnnotations, ToolArgs, ToolResultKind, ToolRunResult, ToolSpec, define_tool,
+    ThreadCaller, Tier, ToolAnnotations, ToolArgs, ToolRunResult, ToolSpec, define_tool,
 };
 use orq_mcp_tools_1::mcp::tools::boxes::money;
 use orq_session_tools_1::session_tools::results::{SessionToolImage, image_result};
@@ -259,7 +259,6 @@ fn list_devices() -> AnyOrquesterTool {
             open_world_hint: Some(false),
             ..Default::default()
         },
-        result_kind: ToolResultKind::Json,
     };
     let scope = async |_args: ToolArgs, ctx: ScopeContext| Ok(own_chat_claim(&ctx, ScopeReads::Metadata, false));
     define_tool(OrquesterTool::new(spec, scope, run_list).with_chat_note("Call it before open_device, and to check on a device that was still starting."))
@@ -395,7 +394,6 @@ fn open_device() -> AnyOrquesterTool {
         toolset: ToolsetId::Devices,
         tier: Tier::Act.into(),
         annotations: hints(false, true),
-        result_kind: ToolResultKind::Json,
     };
     // Only a call that must rent a host the owner did not pre-approve spends (looked up by `scope`).
     let spend_family = PerCall::by(|_args: &OpenArgs, scope: &ScopeClaim| scope.resolved.as_ref().and_then(|resolved| resolved.spend_family));
@@ -482,7 +480,7 @@ async fn run_action(mut args: ActionArgs, ctx: CallContext) -> Result<ToolRunRes
     if let Some(text) = &result.text {
         set(&mut value, "result", text);
     }
-    spread(&mut value, result.details.unwrap_or_default());
+    value.extend(result.details.unwrap_or_default());
     if let Some(image) = &result.image {
         set(&mut value, "screenshot", json!({ "width": image.width, "height": image.height, "mime_type": image.mime_type }));
     }
@@ -531,7 +529,6 @@ fn device_action() -> AnyOrquesterTool {
         // Snapshots, screenshots, logs and waits change nothing.
         tier: PerCall::by(|args: &ActionArgs, _scope: &ScopeClaim| if is_read_only_device_action(args.action) { Tier::Read } else { Tier::Act }),
         annotations: hints(false, false),
-        result_kind: ToolResultKind::Image,
     };
     let scope = async |args: ActionArgs, ctx: ScopeContext| Ok(own_chat_claim(&ctx, ScopeReads::Content, !is_read_only_device_action(args.action)));
     define_tool(OrquesterTool::new(spec, scope, run_action).with_chat_note("Every action shows in the user's Device panel."))
@@ -596,7 +593,6 @@ fn device_forward_port() -> AnyOrquesterTool {
         toolset: ToolsetId::Devices,
         tier: PerCall::by(|args: &ForwardArgs, _scope: &ScopeClaim| if args.action == DeviceToolForwardAction::List { Tier::Read } else { Tier::Act }),
         annotations: hints(true, false),
-        result_kind: ToolResultKind::Json,
     };
     let scope = async |args: ForwardArgs, ctx: ScopeContext| {
         Ok(own_chat_claim(&ctx, ScopeReads::Metadata, args.action != DeviceToolForwardAction::List))
@@ -646,7 +642,6 @@ fn device_install() -> AnyOrquesterTool {
         toolset: ToolsetId::Devices,
         tier: Tier::Act.into(),
         annotations: hints(true, false),
-        result_kind: ToolResultKind::Json,
     };
     let scope = async |args: InstallArgs, ctx: ScopeContext| {
         let paths = ctx.caller.thread().map(|caller| host_path(caller, &args.path)).transpose()?;
@@ -683,7 +678,6 @@ fn close_device() -> AnyOrquesterTool {
         toolset: ToolsetId::Devices,
         tier: Tier::Act.into(),
         annotations: ToolAnnotations { open_world_hint: Some(false), ..DESTRUCTIVE },
-        result_kind: ToolResultKind::Json,
     };
     let scope = async |_args: CloseArgs, ctx: ScopeContext| Ok(own_chat_claim(&ctx, ScopeReads::None, true));
     // Releasing frees a host (and its spend) and is never refused while planning.
