@@ -523,7 +523,8 @@ async function readRun(api: DaemonApi, runId: string): Promise<WorkflowRun> {
 /** A block of a run by node id, else by name; NODE_NOT_FOUND names the run's blocks. */
 function findBlock(run: WorkflowRun, ref: string): WorkflowBlockRun {
   const blocks = Object.values(run.blocks ?? {});
-  const found = run.blocks?.[ref] ?? blocks.find((b) => b.name === ref);
+  // Own keys only: a block may be named "constructor".
+  const found = Object.hasOwn(run.blocks ?? {}, ref) ? run.blocks[ref] : blocks.find((b) => b.name === ref);
   if (found) return found;
   const names = blocks.map((b) => b.name).slice(0, 40).join(", ");
   throw new ToolError("NODE_NOT_FOUND", `Run ${clipText(run.id, MAX_ECHO_CHARS)} has no block "${clipText(ref, MAX_ECHO_CHARS)}". Its blocks: ${names || "none yet"}.`);
@@ -943,7 +944,6 @@ const listBlockTypes = defineTool({
   tier: "read",
   scope: async () => NOTHING,
   annotations: READ_ONLY,
-  resultKind: "json",
   async run(args, { api }) {
     const body = expectWorkflowOk<WorkflowBlockTypesResponse>(await api.request("GET", workflowRoutes.blockTypes));
     const types = Array.isArray(body.types) ? body.types : [];
@@ -997,7 +997,6 @@ const listWorkflows = defineTool({
     return claim({ projects: path ? [path] : [], reads: "metadata" });
   },
   annotations: READ_ONLY,
-  resultKind: "json",
   async run(args, ctx) {
     const { api } = ctx;
     const projectPath = await listProject(ctx, args.project);
@@ -1032,7 +1031,6 @@ const getWorkflow = defineTool({
     return homeRead(ctx, (await readWorkflow(ctx.api, args.workflowId)).workflow.project);
   },
   annotations: READ_ONLY,
-  resultKind: "json",
   async run(args, { api }) {
     const { workflow, problems } = await readWorkflow(api, args.workflowId);
     const declared = workflowRunInputs(workflow);
@@ -1133,7 +1131,6 @@ const createWorkflow = defineTool({
     };
   },
   annotations: MUTATING,
-  resultKind: "json",
   async run(args, ctx) {
     const { api } = ctx;
     const plan = await planCreate(api, args, ctx.now(), ctx.caller);
@@ -1223,7 +1220,6 @@ const updateWorkflow = defineTool({
     };
   },
   annotations: MUTATING,
-  resultKind: "json",
   async run(args, ctx) {
     const { api } = ctx;
     if (args.dryRun) {
@@ -1319,7 +1315,6 @@ const deleteWorkflow = defineTool({
     };
   },
   annotations: DESTRUCTIVE,
-  resultKind: "json",
   async run(args, ctx) {
     const { api } = ctx;
     if (ctx.approval?.pins) await verifyPins(api, ctx.approval.pins, { via: ctx.approval.outcome });
@@ -1363,7 +1358,6 @@ const previewExpression = defineTool({
     return homeRead(ctx, (await readWorkflow(ctx.api, args.workflowId)).workflow.project);
   },
   annotations: READ_ONLY,
-  resultKind: "json",
   async run(args, { api }) {
     if ((args.template === undefined) === (args.templates === undefined)) {
       throw new ToolError("INVALID_ARGUMENT", "Pass template (one text) or templates (a list), not both and not neither.");
@@ -1563,7 +1557,6 @@ const runWorkflow = defineTool({
     return { ...base, sections: compact, ungrantable: true };
   },
   annotations: MUTATING,
-  resultKind: "json",
   async run(args, ctx) {
     const { api, signal } = ctx;
     const { workflow } = await readWorkflow(api, args.workflowId);
@@ -1622,25 +1615,33 @@ const runWorkflow = defineTool({
 /** A block's stdout/stderr window: the route answers plain text, `offset`/`maxBytes` in bytes of the log file. */
 async function logWindow(api: DaemonApi, run: WorkflowRun, block: WorkflowBlockRun, stream: "stdout" | "stderr", offset: number | undefined, room: number): Promise<Record<string, unknown>> {
   const size = block.logs ? (stream === "stdout" ? block.logs.stdoutBytes : block.logs.stderrBytes) : 0;
-  // Default: the tail, where a failure is.
-  const start = offset ?? Math.max(0, size - room);
-  const res = await api.request("GET", workflowRoutes.nodeLog(run.id, block.nodeId), { query: { stream, offset: String(start), maxBytes: String(room) } });
-  if (res.status >= 400) throw workflowError(res);
-  // The in-process client parses a body that happens to be JSON (a log of one number): put it back as text.
-  const exactText = typeof res.body === "string" || res.body === null;
-  const raw = typeof res.body === "string" ? res.body : res.body === null ? "" : JSON.stringify(res.body);
-  const fitted = fitJsonBytes(raw, room);
-  // Secret values are replaced by «secret:NAME» (by the daemon, as stored): offsets then drift from the text's length.
-  const exact = exactText && !fitted.text.includes("«secret:");
-  const next = start + (exact ? Buffer.byteLength(fitted.text, "utf8") : room);
-  return {
-    log: stream,
-    text: fitted.text,
-    offset: start,
-    logBytes: size,
-    ...(next < size ? { nextOffset: next, note: "The log continues: call again with outputOffset = nextOffset." } : {}),
-    ...(exact ? {} : { offsetsApproximate: true })
-  };
+  for (let window = room; ; ) {
+    // Default: the tail, where a failure is.
+    const start = offset ?? Math.max(0, size - window);
+    const res = await api.request("GET", workflowRoutes.nodeLog(run.id, block.nodeId), { query: { stream, offset: String(start), maxBytes: String(window) } });
+    if (res.status >= 400) throw workflowError(res);
+    // The in-process client parses a body that happens to be JSON (a log of one number): put it back as text.
+    const exactText = typeof res.body === "string" || res.body === null;
+    const raw = typeof res.body === "string" ? res.body : res.body === null ? "" : JSON.stringify(res.body);
+    const fitted = fitJsonBytes(raw, room);
+    const kept = Buffer.byteLength(fitted.text, "utf8");
+    // Secret values are replaced by «secret:NAME» (by the daemon, as stored): offsets then drift from the text's length.
+    const exact = exactText && !fitted.text.includes("«secret:");
+    if (!exact && fitted.truncated && window > 1) {
+      // Where such a text was cut is no offset of the log: read a window that fits whole.
+      window = Math.max(1, Math.floor((window * kept * 9) / (Buffer.byteLength(raw, "utf8") * 10)));
+      continue;
+    }
+    const next = start + (exact ? kept : window);
+    return {
+      log: stream,
+      text: fitted.text,
+      offset: start,
+      logBytes: size,
+      ...(next < size ? { nextOffset: next, note: "The log continues: call again with outputOffset = nextOffset." } : {}),
+      ...(exact ? {} : { offsetsApproximate: true })
+    };
+  }
 }
 
 const getWorkflowRuns = defineTool({
@@ -1667,7 +1668,6 @@ const getWorkflowRuns = defineTool({
     return NOTHING;
   },
   annotations: READ_ONLY,
-  resultKind: "json",
   async run(args, { api, signal }) {
     if (args.runId === undefined) {
       if (args.workflowId === undefined) throw new ToolError("INVALID_ARGUMENT", "Pass workflowId (its runs) or runId (one run).");
@@ -1786,7 +1786,6 @@ const decideGate = defineTool({
     return claim({ reads: "metadata", writes: true });
   },
   annotations: MUTATING_IDEMPOTENT,
-  resultKind: "json",
   async run(args, ctx) {
     const { api } = ctx;
     if (args.escalate !== true && args.choice === undefined) throw new ToolError("INVALID_ARGUMENT", "Pass choice (one of the gate's choice ids), or escalate: true with a comment.");
@@ -1852,7 +1851,6 @@ const listGates = defineTool({
     return claim({ projects: path !== null ? [path] : [], reads: "metadata" });
   },
   annotations: READ_ONLY,
-  resultKind: "json",
   async run(args, ctx) {
     const { api } = ctx;
     const projectPath = await gatesProject(ctx, args.project);
@@ -1906,7 +1904,6 @@ const cancelRun = defineTool({
     return runHome(ctx, args.runId, true);
   },
   annotations: MUTATING_IDEMPOTENT,
-  resultKind: "json",
   async run(args, { api }) {
     expectWorkflowOk(await api.request("POST", workflowRoutes.runCancel(args.runId)));
     const res = await api.request("GET", workflowRoutes.runDetail(args.runId));
@@ -1929,7 +1926,6 @@ const listSecrets = defineTool({
     return homeRead(ctx, (await readWorkflow(ctx.api, args.workflowId)).workflow.project);
   },
   annotations: READ_ONLY,
-  resultKind: "json",
   async run(args, { api }) {
     const query = args.workflowId !== undefined ? { query: { workflowId: args.workflowId } } : undefined;
     const body = expectWorkflowOk<ListWorkflowSecretsResponse>(await api.request("GET", workflowRoutes.secrets, query));
@@ -1997,7 +1993,6 @@ const setSecret = defineTool({
     };
   },
   annotations: DESTRUCTIVE,
-  resultKind: "json",
   async run(args, ctx) {
     const { api } = ctx;
     const scoped = args.workflowId !== undefined ? { query: { workflowId: args.workflowId } } : {};
