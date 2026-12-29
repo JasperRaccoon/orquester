@@ -12,6 +12,7 @@ use orq_config_3::config_pkg::{
     BOX_CONFIG_CHANGES_VERSION, BOX_SYNC_BASELINE_ENTRY_SCHEMA, BOX_SYNC_BASELINE_SCHEMA, BOX_SYNC_BASELINE_VERSION, BoxSyncBaselineEntry,
     StoredBoxConfigChangeSet, box_config_changes_path, box_sync_baseline_path, parse_box_config_changes_store,
 };
+use orq_root_1::agent_hooks::{WriteFileAtomicOptions, write_file_atomic};
 use rt::date::Date;
 use rt::fs::{MkdirOptions, RmOptions};
 use rt::path::posix::dirname;
@@ -27,26 +28,11 @@ pub const MAX_DECIDED_SETS: usize = 500;
 
 const DECIDED_STATES: [&str; 3] = ["approved", "denied", "stale"];
 
-/// `value` is asked for once the file is open.
+/// `value` is asked for once the directory is there.
 async fn write_json_atomic(path: &str, value: impl FnOnce() -> Value) -> Result<()> {
     rt::fs::mkdir(&dirname(path), MkdirOptions::RECURSIVE.mode(0o700)).await?;
-    let tmp = format!("{path}.{}.{}.tmp", rt::process::pid(), rt::crypto::random_uuid());
-    let written = async {
-        let handle = rt::fs::open_with_mode(&tmp, "w", 0o600).await?;
-        let filled = async {
-            handle.write_file(format!("{}\n", rt::json::stringify_pretty(&value(), 2))).await?;
-            handle.sync().await
-        }
-        .await;
-        handle.close().await?;
-        filled?;
-        rt::fs::rename(&tmp, path).await
-    }
-    .await;
-    if written.is_err() {
-        let _ = rt::fs::rm(&tmp, RmOptions::FORCE).await;
-    }
-    written
+    let text = format!("{}\n", rt::json::stringify_pretty(&value(), 2));
+    write_file_atomic(path, &text, 0o600, false, WriteFileAtomicOptions { durable: true }).await
 }
 
 /// The parsed file; `None` when it is missing or not JSON (an empty store; the next write replaces it).

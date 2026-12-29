@@ -31,10 +31,10 @@ use orq_config_3::config_pkg::{
     BLACKSMITH_SETTINGS_SCHEMA, BOX_CONNECTION_SETTINGS_SCHEMA, BOX_INSTALLATION_ID_PATTERN, BOX_SECRETS_VERSION,
     BOXES_STORE_VERSION, BlacksmithSettings, BoxConnectionSettings, STORED_BOX_SCHEMA, StoredBox, box_secrets_path, boxes_store_path,
 };
+use orq_root_1::agent_hooks::{WriteFileAtomicOptions, write_file_atomic};
 use rt::console::Logger;
 use rt::events::Emitter;
-use rt::fs::{self, MkdirOptions, RmOptions};
-use rt::path::dirname;
+use rt::fs;
 use rt::{Error, Promise, Result, crypto, date, json, re};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -101,37 +101,6 @@ fn code_of(error: &Error) -> &str {
     error.code().unwrap_or("unknown error")
 }
 
-/// Write `content` to `path` via a temp file and rename, fsyncing the file before and its directory after the rename. Writes through
-/// a symlinked path to its target; the mode is always `mode`.
-async fn write_file_durable(path: &str, content: &str, mode: u32) -> Result<()> {
-    // ENOENT (a new file, or a broken link): write at the given path.
-    let target = fs::realpath(path).await.unwrap_or_else(|_| path.to_owned());
-    let dir = dirname(&target);
-    fs::mkdir(&dir, MkdirOptions::RECURSIVE).await?;
-    let tmp = format!("{target}.{}.tmp", crypto::random_uuid());
-    let written = async {
-        let handle = fs::open_with_mode(&tmp, "w", i64::from(mode)).await?;
-        let filled: Result<()> = async {
-            handle.write_file(content).await?;
-            handle.chmod(i64::from(mode)).await?;
-            handle.sync().await
-        }
-        .await;
-        // As in a `finally`: a failing close hides the write's own error.
-        handle.close().await?;
-        filled?;
-        fs::rename(&tmp, &target).await
-    };
-    if let Err(error) = written.await {
-        let _ = fs::rm(&tmp, RmOptions::FORCE).await;
-        return Err(error);
-    }
-    // The rename is durable once the directory entry is; platforms that cannot open or sync a directory (Windows) have nothing more
-    // to do.
-    let Ok(handle) = fs::open(&dir, "r").await else { return Ok(()) };
-    let _ = handle.sync().await;
-    handle.close().await
-}
 /// What [`BoxStore::new`] takes.
 #[derive(Clone, Default)]
 pub struct BoxStoreOptions {
@@ -490,7 +459,9 @@ impl BoxStore {
     }
 
     async fn write(&self, file: &FileState, data: &JsonObject) -> Result<()> {
-        let Err(error) = write_file_durable(&file.path, &format!("{}\n", json::stringify_pretty(data, 2)), file.mode).await else { return Ok(()) };
+        let text = format!("{}\n", json::stringify_pretty(data, 2));
+        let written = write_file_atomic(&file.path, &text, file.mode, false, WriteFileAtomicOptions { durable: true }).await;
+        let Err(error) = written else { return Ok(()) };
         let code = code_of(&error);
         self.logger.error(&format!("Failed to write {} ({code})", file.label));
         Err(BoxError::new(500, BoxesUnavailable, format!("Could not save {} ({code}).", file.label)).into())

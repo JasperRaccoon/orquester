@@ -23,10 +23,9 @@
  * Secret values never appear in a log line or an error message from this module.
  */
 
-import { randomBytes, randomUUID } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { mkdir, open, readFile, realpath, rename, rm } from "node:fs/promises";
-import { dirname } from "node:path";
+import { readFile, rename } from "node:fs/promises";
 
 import {
   BOX_INSTALLATION_ID_PATTERN,
@@ -42,6 +41,7 @@ import {
 import { isRecord } from "@orquester/config/json";
 import { z } from "zod";
 
+import { writeFileAtomic } from "../../agent-hooks.ts";
 import { BoxError } from "./errors.ts";
 
 /** How long orphan destruction stays paused after a corrupt boxes.json was moved aside. */
@@ -87,45 +87,6 @@ export interface BoxStoreOptions {
   logger?: Pick<Console, "warn" | "error">;
   /** For the orphan-sweep pause (defaults to `Date.now`). */
   now?: () => number;
-}
-
-/**
- * Write `content` to `path` via a temp file and rename, fsyncing the file before and its directory
- * after the rename. Writes through a symlinked path to its target; the mode is always `mode`.
- */
-async function writeFileDurable(path: string, content: string, mode: number): Promise<void> {
-  let target = path;
-  try {
-    target = await realpath(path);
-  } catch {
-    // ENOENT (a new file, or a broken link): write at the given path.
-  }
-  const dir = dirname(target);
-  await mkdir(dir, { recursive: true });
-  const tmp = `${target}.${randomUUID()}.tmp`;
-  try {
-    const handle = await open(tmp, "w", mode);
-    try {
-      await handle.writeFile(content, "utf8");
-      await handle.chmod(mode);
-      await handle.sync();
-    } finally {
-      await handle.close();
-    }
-    await rename(tmp, target);
-  } catch (error) {
-    await rm(tmp, { force: true }).catch(() => undefined);
-    throw error;
-  }
-  // The rename is durable once the directory entry is; platforms that cannot open or sync a
-  // directory (Windows) have nothing more to do.
-  const handle = await open(dir, "r").catch(() => null);
-  if (!handle) return;
-  try {
-    await handle.sync().catch(() => undefined);
-  } finally {
-    await handle.close();
-  }
 }
 
 /** One file's state: the object as read, or why changes are refused. */
@@ -393,7 +354,7 @@ export class BoxStore implements BoxRecordStore {
 
   private async write(file: FileState, data: JsonObject): Promise<void> {
     try {
-      await writeFileDurable(file.path, `${JSON.stringify(data, null, 2)}\n`, file.mode);
+      await writeFileAtomic(file.path, `${JSON.stringify(data, null, 2)}\n`, file.mode, false, { durable: true });
     } catch (error) {
       const code = (error as NodeJS.ErrnoException)?.code;
       this.logger.error(`Failed to write ${file.label} (${code ?? "unknown error"})`);
