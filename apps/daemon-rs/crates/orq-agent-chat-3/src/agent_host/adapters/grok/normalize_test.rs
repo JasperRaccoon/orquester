@@ -1079,6 +1079,23 @@ fn an_odd_field_of_a_listed_task_costs_that_field() {
     );
 }
 
+/// a listing whose tasks are not a list is one warning and ends no task, the parent's or a subagent's
+#[test]
+fn a_listing_whose_tasks_are_not_a_list_ends_no_task() {
+    for tasks in [json!(7), json!("none"), json!({})] {
+        let grok = normalizer();
+        spawned(&grok, SUB_A, "run tests");
+        for session_id in [SESSION, SUB_A] {
+            let task_id = format!("{session_id}-shell");
+            let listed = |tasks: Value| private_of(&grok, session_id, json!({ "sessionUpdate": "background_tasks", "tasks": tasks }));
+            listed(json!([dev(json!({ "task_id": task_id }))]));
+            let events: Vec<Value> = listed(tasks.clone()).iter().map(json::to_value).collect();
+            assert_eq!(table(&events, &["type"]), json!([["runtime.warning"]]));
+            assert!(matches!(grok.background_task_run(&task_id), BackgroundTaskRun::Running { .. }));
+        }
+    }
+}
+
 /// a revived shell's changes ride a status-less row; an unchanged listing still says nothing
 #[test]
 fn a_revived_shells_changes_ride_a_status_less_row() {

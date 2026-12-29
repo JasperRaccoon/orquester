@@ -643,7 +643,7 @@ impl GrokNormalizer {
                 }
                 vec![self.event(RuntimeEventBody::HookCompleted(payload), None, Some(&raw()))]
             }
-            "background_tasks" => fold_background_tasks(state, &background_tasks_of(update), &raw(), &PARENT_SCOPE),
+            "background_tasks" => self.background_tasks(update, &raw(), &PARENT_SCOPE),
             "auto_compact_completed" => {
                 let after = whole(update.get("tokens_after"));
                 let mut payload = ThreadStateChangedPayload::new(RuntimeThreadState::Compacted);
@@ -701,7 +701,7 @@ impl GrokNormalizer {
             "turn_completed" => close_child_segments(state, &*child()?, None),
             "background_tasks" => {
                 let scope = scope(&*child()?);
-                fold_background_tasks(state, &background_tasks_of(update), &raw(), &scope)
+                self.background_tasks(update, &raw(), &scope)
             }
             "task_backgrounded" => {
                 let scope = scope(&*child()?);
@@ -734,6 +734,20 @@ impl GrokNormalizer {
     }
 
     // --- background tasks ---
+
+    /// One `background_tasks` snapshot. One whose `tasks` is not a list says nothing about any task: a warning.
+    fn background_tasks(&self, update: &Map<String, Value>, raw: &RuntimeEventRaw, scope: &TaskScope) -> Vec<RuntimeEvent> {
+        let listed = match update.get("tasks") {
+            None | Some(Value::Null) => &[][..],
+            Some(Value::Array(tasks)) => tasks,
+            Some(_) => {
+                let detail = Map::from_iter([("sessionUpdate".to_owned(), Value::from("background_tasks"))]);
+                return vec![self.warning("grok: a background_tasks listing whose tasks are not a list".to_owned(), Some(detail), Some(raw))];
+            }
+        };
+        let tasks: Vec<XaiBackgroundTask> = listed.iter().filter_map(|task| json::from_ref(task).ok()).collect();
+        fold_background_tasks(&self.state, &tasks, raw, scope)
+    }
 
     /// The monitors a wake carries lines of, re-armed as its turn opens. A monitor's line arrives just BEFORE the wake it causes (fixture
     /// 20), so the liveness registry's turn-boundary sweep read the monitor as silent through that wake and dropped it at its end, and a
@@ -990,11 +1004,6 @@ impl GrokNormalizer {
 /// A `session/update` body, typed. One whose fields do not read is an unknown one: a warning, never a loss.
 fn session_update_of(body: &Value) -> SessionUpdate {
     json::from_ref(body).unwrap_or_else(|_| SessionUpdate::Unrecognized(body.clone()))
-}
-
-/// A `background_tasks` snapshot's entries.
-fn background_tasks_of(update: &Map<String, Value>) -> Vec<XaiBackgroundTask> {
-    update.get("tasks").and_then(Value::as_array).into_iter().flatten().filter_map(|task| json::from_ref(task).ok()).collect()
 }
 
 /// A hook frame's `event_name`, `"hook"` without one.

@@ -726,12 +726,7 @@ export class GrokNormalizer {
         ];
       }
       case "background_tasks":
-        return foldBackgroundTasks(
-          this.state,
-          (update as { tasks?: ReadonlyArray<XaiBackgroundTask> }).tasks ?? [],
-          raw,
-          PARENT_SCOPE
-        );
+        return this.backgroundTasks(update, raw, PARENT_SCOPE);
       case "auto_compact_completed": {
         const before = (update as { tokens_before?: number }).tokens_before;
         const after = (update as { tokens_after?: number }).tokens_after;
@@ -832,12 +827,7 @@ export class GrokNormalizer {
       case "turn_completed":
         return closeChildSegments(this.state, child());
       case "background_tasks":
-        return foldBackgroundTasks(
-          this.state,
-          (update as { tasks?: ReadonlyArray<XaiBackgroundTask> }).tasks ?? [],
-          raw,
-          scope()
-        );
+        return this.backgroundTasks(update, raw, scope());
       case "task_backgrounded":
         return taskBackgrounded(this.state, update as unknown as Record<string, unknown>, raw, scope());
       case "task_completed":
@@ -868,6 +858,22 @@ export class GrokNormalizer {
   }
 
   // ------------------------------------------------------ background tasks
+
+  /** One `background_tasks` snapshot. One whose `tasks` is not a list says nothing about any task: a warning. */
+  private backgroundTasks(update: XaiSessionUpdate, raw: RuntimeEventRaw, scope: TaskScope): RuntimeEvent[] {
+    const tasks = (update as { tasks?: unknown }).tasks ?? [];
+    if (!Array.isArray(tasks)) {
+      return [
+        this.event(
+          "runtime.warning",
+          { message: "grok: a background_tasks listing whose tasks are not a list", detail: { sessionUpdate: "background_tasks" } },
+          undefined,
+          raw
+        )
+      ];
+    }
+    return foldBackgroundTasks(this.state, tasks as ReadonlyArray<XaiBackgroundTask>, raw, scope);
+  }
 
   /**
    * The monitors a wake carries lines of, re-armed as its turn opens. A

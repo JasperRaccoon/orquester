@@ -1229,6 +1229,20 @@ test("an odd field of a listed task costs that field, never the listing", () => 
   );
 });
 
+test("a listing whose tasks are not a list is one warning and ends no task, the parent's or a subagent's", () => {
+  for (const tasks of [7, "none", {}]) {
+    const grok = normalizer();
+    grok.handleXaiNotification(SNAPSHOTS, spawned(SUB_A, "run tests"));
+    for (const sessionId of [SESSION, SUB_A]) {
+      const taskId = `${sessionId}-shell`;
+      grok.handleXaiNotification(SNAPSHOTS, listing([{ ...DEV, task_id: taskId, status: "running" }], sessionId));
+      const events = grok.handleXaiNotification(SNAPSHOTS, listing(tasks as never, sessionId));
+      assert.deepEqual(events.map((event) => event.type), ["runtime.warning"]);
+      assert.equal(grok.backgroundTaskRun(taskId).kind, "running");
+    }
+  }
+});
+
 test("a revived shell's changes ride a status-less row; an unchanged listing still says nothing", () => {
   const grok = normalizer();
   grok.handleXaiNotification(SNAPSHOTS, listing([{ ...DEV, status: "running" }]));
