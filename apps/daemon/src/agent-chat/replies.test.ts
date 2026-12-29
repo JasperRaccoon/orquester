@@ -976,7 +976,6 @@ describe("reply subscriptions: restart", () => {
   });
 });
 
-
 describe("released waiters", () => {
   it("a released waiter is never handed the reply: it is delivered as a message instead", async () => {
     const w = await world();
@@ -2225,26 +2224,33 @@ describe("a stopped chat is not woken by the delegates its stop interrupted", ()
     await w.cleanup();
   });
 
+  /**
+   * `req`'s wait takes its delegate's `end` (attached, or `late`: back from the busy parent's queue),
+   * `req` is stopped, and the stopped call is released.
+   */
+  async function takenThenStopped(late: boolean, end: Parameters<Host["settle"]>[1]) {
+    const w = await stoppable({ reply: "wait" });
+    if (late) {
+      w.host.userTurn("req");
+      w.host.settle("tgt", end);
+      await idle(w);
+    }
+    const waiting = w.router.wait("tgt", w.res.subscriptionId, { timeoutSeconds: 60 });
+    await w.router.whenIdle();
+    if (!late) w.host.settle("tgt", end);
+    assert.equal((await waiting).outcome, "replied");
+    await idle(w);
+    if (late) w.host.settle("req", { state: "interrupted" });
+    await w.stop();
+    await w.router.release("tgt", w.res.subscriptionId);
+    await idle(w);
+    assert.equal(postsTo(w.host, "req").length, 0, "the stopped parent is not woken");
+    return w;
+  }
+
   it("a reply a wait had already taken when the Stop landed is held once that call is released, never posted", async () => {
-    // Taken by an attached waiter, or back from the busy parent's queue by a late one.
     for (const late of [false, true]) {
-      const w = await stoppable({ reply: "wait" });
-      if (late) {
-        w.host.userTurn("req");
-        w.host.settle("tgt", { reply: "The fix is in." });
-        await idle(w);
-      }
-      const waiting = w.router.wait("tgt", w.res.subscriptionId, { timeoutSeconds: 60 });
-      await w.router.whenIdle();
-      if (!late) w.host.settle("tgt", { reply: "The fix is in." });
-      assert.equal((await waiting).outcome, "replied");
-      await idle(w);
-      if (late) w.host.settle("req", { state: "interrupted" });
-      await w.stop();
-      // The stop aborted the call before its result reached the provider.
-      await w.router.release("tgt", w.res.subscriptionId);
-      await idle(w);
-      assert.equal(postsTo(w.host, "req").length, 0, "the stopped parent is not woken");
+      const w = await takenThenStopped(late, { reply: "The fix is in." });
       const pending = w.queue.pendingFor("req");
       assert.deepEqual(pending.map((entry) => [entry.state, entry.held]), [["failed", true]]);
       assert.match(pending[0]!.preview, /The fix is in\./);
@@ -2254,22 +2260,7 @@ describe("a stopped chat is not woken by the delegates its stop interrupted", ()
 
   it("a failed turn a wait had already heard of when the Stop landed says nothing more once that call is released", async () => {
     for (const late of [false, true]) {
-      const w = await stoppable({ reply: "wait" });
-      if (late) {
-        w.host.userTurn("req");
-        w.host.settle("tgt", { state: "failed", error: "boom" });
-        await idle(w);
-      }
-      const waiting = w.router.wait("tgt", w.res.subscriptionId, { timeoutSeconds: 60 });
-      await w.router.whenIdle();
-      if (!late) w.host.settle("tgt", { state: "failed", error: "boom" });
-      assert.equal((await waiting).outcome, "replied");
-      await idle(w);
-      if (late) w.host.settle("req", { state: "interrupted" });
-      await w.stop();
-      await w.router.release("tgt", w.res.subscriptionId);
-      await idle(w);
-      assert.equal(postsTo(w.host, "req").length, 0);
+      const w = await takenThenStopped(late, { state: "failed", error: "boom" });
       assert.equal(w.queue.pendingFor("req").length, 0);
       assert.equal((sub(w, w.res.subscriptionId) as { ended?: string }).ended, "stopped");
       await w.cleanup();
