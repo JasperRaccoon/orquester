@@ -41,6 +41,7 @@ use orq_api_agent_chat_13::api_pkg::agent_chat::{
     RuntimeWarningPayload, SessionStateChangedPayload, SlashCommand, SlashCommandInput, TaskCompletedPayload, TaskProgressPayload,
     ThreadMetadataUpdatedPayload, ThreadStateChangedPayload, ThreadTokenUsage, ThreadTokenUsageUpdatedPayload, ToolLifecycleItemType,
     TurnCompletedPayload, TurnPlanUpdatedPayload, UserInputQuestion, UserInputQuestionOption, UserInputRequestedPayload, UserInputResolvedPayload,
+    non_negative_number,
 };
 use rt::{json, str16};
 use serde_json::{Map, Value};
@@ -870,12 +871,12 @@ impl GrokNormalizer {
     /// own request's, and its liveness rides `subagent_progress` (fixtures README observation 58).
     fn retry_state(&self, update: &Map<String, Value>, raw: impl FnOnce() -> RuntimeEventRaw) -> Option<RuntimeEvent> {
         let turn_id = (self.state.deps.active_turn_id)()?;
-        let attempt = non_negative_count(update.get("attempt")).unwrap_or(1.0);
+        let attempt = non_negative_number(update.get("attempt")).unwrap_or(1.0);
         let fresh = self.retry_attempt.replace(Some(attempt)).is_none_or(|last| attempt <= last);
         if !fresh {
             return None;
         }
-        let max = non_negative_count(update.get("max_retries")).map(|max| format!("/{}", rt::num::to_string(max))).unwrap_or_default();
+        let max = non_negative_number(update.get("max_retries")).map(|max| format!("/{}", rt::num::to_string(max))).unwrap_or_default();
         let mut payload = SessionStateChangedPayload::new(RuntimeSessionState::Running);
         payload.reason = Some(format!("retry_state:{}{max}", rt::num::to_string(attempt)));
         payload.detail = text_argument(Some(update), "reason").map(|reason| serde_json::json!({ "reason": reason }));
@@ -1010,11 +1011,6 @@ fn hook_key(event: &str, update: &Map<String, Value>) -> String {
 /// A token count.
 fn whole(value: Option<&Value>) -> Option<i64> {
     json::num(value?).map(|count| count as i64)
-}
-
-/// A finite count ≥ 0, or `None`.
-fn non_negative_count(value: Option<&Value>) -> Option<f64> {
-    json::num(value?).filter(|count| count.is_finite() && *count >= 0.0)
 }
 
 /// Grok's `stopReason: "cancelled"` is ambiguous: ACP reserves it for "the client sent `session/cancel`", and this CLI also uses it for "the

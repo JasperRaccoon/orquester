@@ -28,6 +28,7 @@ import { isDeepStrictEqual } from "node:util";
 import {
   clipGoalText,
   isUnfinishedGoal,
+  nonNegativeNumber,
   parseAgentGoal,
   sameGoalState,
   type AgentGoal,
@@ -137,7 +138,7 @@ export function agentGoalFromCodex(value: unknown): AgentGoal | null {
   if (status === null) {
     return null;
   }
-  const seconds = count(record.timeUsedSeconds);
+  const seconds = nonNegativeNumber(record.timeUsedSeconds);
   const setAt = isoFromUnixSeconds(record.createdAt);
   return parseAgentGoal({
     objective: record.objective,
@@ -149,12 +150,8 @@ export function agentGoalFromCodex(value: unknown): AgentGoal | null {
   });
 }
 
-function count(value: unknown): number | undefined {
-  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
-}
-
 function isoFromUnixSeconds(value: unknown): string | undefined {
-  const seconds = count(value);
+  const seconds = nonNegativeNumber(value);
   if (seconds === undefined || seconds === 0) {
     return undefined;
   }

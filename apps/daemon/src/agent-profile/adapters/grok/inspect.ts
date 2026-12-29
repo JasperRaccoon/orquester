@@ -19,6 +19,8 @@
  *   the adapter computes on/off from `config.toml` itself.
  */
 
+import { nonNegativeNumber } from "@orquester/api/agent-chat";
+
 interface InspectMcpServer {
   name: string;
   transport?: string;
@@ -53,10 +55,6 @@ function record(value: unknown): Record<string, unknown> | null {
 
 function text(value: unknown): string | undefined {
   return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
-}
-
-function count(value: unknown): number | undefined {
-  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
 }
 
 function source(entry: Record<string, unknown>): { sourceType: string; sourcePath?: string; pluginName?: string } {
@@ -118,10 +116,10 @@ export function parseGrokInspect(stdout: string): GrokInspect | null {
       ...(provides !== null
         ? {
             provides: {
-              skills: count(provides.skills),
-              agents: count(provides.agents),
+              skills: nonNegativeNumber(provides.skills),
+              agents: nonNegativeNumber(provides.agents),
               hooks: provides.hooks === true,
-              mcpServers: count(provides.mcpServers)
+              mcpServers: nonNegativeNumber(provides.mcpServers)
             }
           }
         : {})

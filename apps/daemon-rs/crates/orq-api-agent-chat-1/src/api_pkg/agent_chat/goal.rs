@@ -222,7 +222,8 @@ fn non_empty_string(value: Option<&Value>) -> Option<String> {
     value?.as_str().filter(|text| !text.is_empty()).map(str::to_owned)
 }
 
-fn count(value: Option<&Value>) -> Option<f64> {
+/// A finite number of at least 0; anything else is `None`.
+pub fn non_negative_number(value: Option<&Value>) -> Option<f64> {
     value?.as_f64().filter(|n| n.is_finite() && *n >= 0.0)
 }
 
@@ -239,14 +240,14 @@ pub fn parse_agent_goal(value: &Value) -> Option<AgentGoal> {
         status,
         goal_id: non_empty_string(value.get("goalId")),
         phase: non_empty_string(value.get("phase")),
-        rounds: count(value.get("rounds")),
+        rounds: non_negative_number(value.get("rounds")),
         last_check: non_empty_string(value.get("lastCheck")),
-        tokens_used: count(value.get("tokensUsed")),
+        tokens_used: non_negative_number(value.get("tokensUsed")),
         token_budget: match value.get("tokenBudget") {
             Some(Value::Null) => Some(None),
-            budget => count(budget).map(Some),
+            budget => non_negative_number(budget).map(Some),
         },
-        elapsed_ms: count(value.get("elapsedMs")),
+        elapsed_ms: non_negative_number(value.get("elapsedMs")),
         set_at: non_empty_string(value.get("setAt")),
     })
 }

@@ -35,15 +35,16 @@
  * `runtime.warning`, which never ends an active turn.
  */
 
-import type {
-  ApprovalDecision,
-  CanonicalRequestType,
-  ProviderThreadTurnSnapshot,
-  RuntimeEvent,
-  RuntimeEventRaw,
-  ThreadTokenUsage,
-  TurnTokenUsage,
-  UserInputQuestion
+import {
+  nonNegativeNumber,
+  type ApprovalDecision,
+  type CanonicalRequestType,
+  type ProviderThreadTurnSnapshot,
+  type RuntimeEvent,
+  type RuntimeEventRaw,
+  type ThreadTokenUsage,
+  type TurnTokenUsage,
+  type UserInputQuestion
 } from "@orquester/api/agent-chat";
 
 import type {
@@ -1045,13 +1046,13 @@ export class GrokNormalizer {
     if (turnId === undefined) {
       return [];
     }
-    const attempt = nonNegativeCount(update["attempt"]) ?? 1;
+    const attempt = nonNegativeNumber(update["attempt"]) ?? 1;
     const fresh = this.retryAttempt === undefined || attempt <= this.retryAttempt;
     this.retryAttempt = attempt;
     if (!fresh) {
       return [];
     }
-    const max = nonNegativeCount(update["max_retries"]);
+    const max = nonNegativeNumber(update["max_retries"]);
     const reason = textArgument(update, "reason");
     return [
       this.event(
@@ -1201,11 +1202,6 @@ export class GrokNormalizer {
   ): RuntimeEvent {
     return event(this.state, type, payload, turnId, raw);
   }
-}
-
-/** A finite count ≥ 0, or `undefined`. */
-function nonNegativeCount(value: unknown): number | undefined {
-  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
 }
 
 /** An event on the turn given — with `null`, on none at all, whatever turn is open. */

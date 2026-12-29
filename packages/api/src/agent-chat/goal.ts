@@ -114,7 +114,8 @@ function nonEmptyString(value: unknown): string | undefined {
   return typeof value === "string" && value.length > 0 ? value : undefined;
 }
 
-function count(value: unknown): number | undefined {
+/** A finite number of at least 0; anything else is `undefined`. */
+export function nonNegativeNumber(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
 }
 
@@ -146,11 +147,11 @@ export function parseAgentGoal(value: unknown): AgentGoal | null {
   }
   const goalId = nonEmptyString(value.goalId);
   const phase = nonEmptyString(value.phase);
-  const rounds = count(value.rounds);
+  const rounds = nonNegativeNumber(value.rounds);
   const lastCheck = nonEmptyString(value.lastCheck);
-  const tokensUsed = count(value.tokensUsed);
-  const tokenBudget = value.tokenBudget === null ? null : count(value.tokenBudget);
-  const elapsedMs = count(value.elapsedMs);
+  const tokensUsed = nonNegativeNumber(value.tokensUsed);
+  const tokenBudget = value.tokenBudget === null ? null : nonNegativeNumber(value.tokenBudget);
+  const elapsedMs = nonNegativeNumber(value.elapsedMs);
   const setAt = nonEmptyString(value.setAt);
   return {
     objective,

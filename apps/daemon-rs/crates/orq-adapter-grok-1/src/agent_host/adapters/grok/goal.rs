@@ -11,7 +11,8 @@
 //! Every read of a frame is field-wise with a fallback: a malformed field is dropped, a malformed frame is a debug line, never an
 //! error and never a `runtime.warning`.
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
-    AgentGoal, AgentGoalChange, AgentGoalStatus, GoalUpdatedPayload, is_unfinished_goal, non_blank, parse_agent_goal, same_goal_state,
+    AgentGoal, AgentGoalChange, AgentGoalStatus, GoalUpdatedPayload, is_unfinished_goal, non_blank, non_negative_number, parse_agent_goal,
+    same_goal_state,
 };
 use rt::{json, num, str16};
 use serde_json::{Map, Value, json};
@@ -100,10 +101,6 @@ fn text(value: Option<&Value>) -> Option<String> {
     non_blank(value?.as_str()).map(str::to_owned)
 }
 
-fn count(value: Option<&Value>) -> Option<f64> {
-    value?.as_f64().filter(|n| n.is_finite() && *n >= 0.0)
-}
-
 fn read_goal_frame(update: &Map<String, Value>) -> GoalFrame {
     let is_true = |key: &str| update.get(key) == Some(&Value::Bool(true));
     GoalFrame {
@@ -112,21 +109,21 @@ fn read_goal_frame(update: &Map<String, Value>) -> GoalFrame {
         status: update.get("status").cloned(),
         phase: text(update.get("phase")),
         planning: is_true("planning"),
-        rounds: count(update.get("total_worker_rounds")),
+        rounds: non_negative_number(update.get("total_worker_rounds")),
         event: text(update.get("last_event")),
         event_at: text(update.get("last_event_timestamp")),
         detail: text(update.get("last_event_detail")),
         verdict: text(update.get("last_classifier_verdict")),
         verdict_path: text(update.get("last_classifier_details_path")),
-        verdict_runs: count(update.get("classifier_runs_attempted")),
-        verdict_max_runs: count(update.get("classifier_max_runs")),
+        verdict_runs: non_negative_number(update.get("classifier_runs_attempted")),
+        verdict_max_runs: non_negative_number(update.get("classifier_max_runs")),
         verifying: is_true("verifying_completion"),
-        tokens_used: count(update.get("tokens_used")),
+        tokens_used: non_negative_number(update.get("tokens_used")),
         token_budget: match update.get("token_budget") {
             Some(Value::Null) => Some(None),
-            budget => count(budget).map(Some),
+            budget => non_negative_number(budget).map(Some),
         },
-        elapsed_ms: count(update.get("elapsed_ms")),
+        elapsed_ms: non_negative_number(update.get("elapsed_ms")),
     }
 }
 

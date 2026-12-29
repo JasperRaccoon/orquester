@@ -11,6 +11,7 @@
 
 import {
   nonBlank,
+  nonNegativeNumber,
   type RuntimeEvent,
   type RuntimeEventRaw,
   type RuntimeTaskStatus,
@@ -225,14 +226,12 @@ function subagentUsage(
   toolUses: unknown,
   durationMs: unknown
 ): RuntimeTaskUsage | undefined {
-  const count = (value: unknown): number | undefined =>
-    typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
-  const totalTokens = count(tokens);
+  const totalTokens = nonNegativeNumber(tokens);
   if (totalTokens === undefined) {
     return undefined;
   }
-  const uses = count(toolUses);
-  const duration = count(durationMs);
+  const uses = nonNegativeNumber(toolUses);
+  const duration = nonNegativeNumber(durationMs);
   return {
     totalTokens,
     ...(uses === undefined ? {} : { toolUses: uses }),

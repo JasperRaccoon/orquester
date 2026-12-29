@@ -21,7 +21,7 @@
 use orq_adapter_claude_1::agent_host::adapters::claude::classify::{extract_text_content, trimmed_string};
 use orq_agent_host_boxes_1::agent_host::adapter::Clock;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
-    AgentGoal, AgentGoalChange, AgentGoalStatus, GoalUpdatedPayload, parse_agent_goal, same_goal_state,
+    AgentGoal, AgentGoalChange, AgentGoalStatus, GoalUpdatedPayload, non_negative_number, parse_agent_goal, same_goal_state,
 };
 use rt::date::Date;
 use rt::json::{self, Value};
@@ -273,9 +273,6 @@ pub struct ClaudeGoalStatusRow {
     pub tokens: Option<f64>,
 }
 
-fn count(value: Option<&Value>) -> Option<f64> {
-    value?.as_f64().filter(|n| n.is_finite() && *n >= 0.0)
-}
 /// A transcript row as a [`ClaudeGoalStatusRow`], or `None` for every other row.
 pub fn parse_goal_status_row(value: &Value) -> Option<ClaudeGoalStatusRow> {
     if json::get_str(value, &["type"]) != Some("attachment") {
@@ -292,9 +289,9 @@ pub fn parse_goal_status_row(value: &Value) -> Option<ClaudeGoalStatusRow> {
         failed: flag("failed"),
         condition: attachment.get("condition").and_then(Value::as_str).unwrap_or_default().to_owned(),
         reason: trimmed_string(attachment.get("reason")),
-        iterations: count(attachment.get("iterations")),
-        duration_ms: count(attachment.get("durationMs")),
-        tokens: count(attachment.get("tokens")),
+        iterations: non_negative_number(attachment.get("iterations")),
+        duration_ms: non_negative_number(attachment.get("durationMs")),
+        tokens: non_negative_number(attachment.get("tokens")),
     })
 }
 

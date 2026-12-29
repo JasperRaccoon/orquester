@@ -18,14 +18,10 @@
  * `Usage` / `UsageUpdate`; this CLI does not use them, preferring `_meta`.
  */
 
-import type { TurnTokenUsage } from "@orquester/api/agent-chat";
+import { nonNegativeNumber, type TurnTokenUsage } from "@orquester/api/agent-chat";
 
 import type { XaiUsage } from "./acp/_generated/xai.ts";
 import { asRecord as record } from "./normalizer-state.ts";
-
-function count(value: unknown): number | undefined {
-  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
-}
 
 /** The camelCase `usage` block from `session/prompt._meta` or `turn_completed`. */
 export function parseXaiUsage(value: unknown): XaiUsage | undefined {
@@ -33,19 +29,19 @@ export function parseXaiUsage(value: unknown): XaiUsage | undefined {
   if (block === undefined) {
     return undefined;
   }
-  const inputTokens = count(block["inputTokens"]);
-  const outputTokens = count(block["outputTokens"]);
+  const inputTokens = nonNegativeNumber(block["inputTokens"]);
+  const outputTokens = nonNegativeNumber(block["outputTokens"]);
   if (inputTokens === undefined && outputTokens === undefined) {
     return undefined;
   }
   return {
     inputTokens: inputTokens ?? 0,
     outputTokens: outputTokens ?? 0,
-    totalTokens: count(block["totalTokens"]) ?? (inputTokens ?? 0) + (outputTokens ?? 0),
-    cachedReadTokens: count(block["cachedReadTokens"]),
-    cacheCreationTokens: count(block["cacheCreationTokens"]),
-    reasoningTokens: count(block["reasoningTokens"]),
-    costUsdTicks: count(block["costUsdTicks"])
+    totalTokens: nonNegativeNumber(block["totalTokens"]) ?? (inputTokens ?? 0) + (outputTokens ?? 0),
+    cachedReadTokens: nonNegativeNumber(block["cachedReadTokens"]),
+    cacheCreationTokens: nonNegativeNumber(block["cacheCreationTokens"]),
+    reasoningTokens: nonNegativeNumber(block["reasoningTokens"]),
+    costUsdTicks: nonNegativeNumber(block["costUsdTicks"])
   };
 }
 
@@ -86,8 +82,8 @@ export function parseResponseCompletedUsage(value: unknown): XaiUsage | undefine
   if (block === undefined) {
     return undefined;
   }
-  const inputTokens = count(block["input_tokens"]);
-  const outputTokens = count(block["output_tokens"]);
+  const inputTokens = nonNegativeNumber(block["input_tokens"]);
+  const outputTokens = nonNegativeNumber(block["output_tokens"]);
   if (inputTokens === undefined && outputTokens === undefined) {
     return undefined;
   }
@@ -95,9 +91,9 @@ export function parseResponseCompletedUsage(value: unknown): XaiUsage | undefine
     inputTokens: inputTokens ?? 0,
     outputTokens: outputTokens ?? 0,
     totalTokens: (inputTokens ?? 0) + (outputTokens ?? 0),
-    cachedReadTokens: count(block["cache_read_input_tokens"]),
-    cacheCreationTokens: count(block["cache_creation_input_tokens"]),
-    reasoningTokens: count(block["reasoning_tokens"])
+    cachedReadTokens: nonNegativeNumber(block["cache_read_input_tokens"]),
+    cacheCreationTokens: nonNegativeNumber(block["cache_creation_input_tokens"]),
+    reasoningTokens: nonNegativeNumber(block["reasoning_tokens"])
   };
 }
 
@@ -118,7 +114,7 @@ export function parsePromptResultUsage(meta: unknown): PromptResultUsage {
     return {};
   }
   const usage = parseXaiUsage(block["usage"]);
-  const total = count(block["totalTokens"]);
+  const total = nonNegativeNumber(block["totalTokens"]);
   return {
     // 0 means "no measurement" (a locally handled slash command), not "the
     // context is empty" — reporting it would blank the meter after `/compact`.

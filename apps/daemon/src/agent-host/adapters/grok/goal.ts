@@ -23,6 +23,7 @@
 import {
   isUnfinishedGoal,
   nonBlank,
+  nonNegativeNumber,
   parseAgentGoal,
   sameGoalState,
   type AgentGoal,
@@ -146,10 +147,6 @@ interface GoalFrame {
   readonly elapsedMs?: number;
 }
 
-function count(value: unknown): number | undefined {
-  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
-}
-
 function readGoalFrame(update: Record<string, unknown>): GoalFrame {
   return {
     goalId: nonBlank(update["goal_id"]),
@@ -157,18 +154,18 @@ function readGoalFrame(update: Record<string, unknown>): GoalFrame {
     status: update["status"],
     phase: nonBlank(update["phase"]),
     planning: update["planning"] === true,
-    rounds: count(update["total_worker_rounds"]),
+    rounds: nonNegativeNumber(update["total_worker_rounds"]),
     event: nonBlank(update["last_event"]),
     eventAt: nonBlank(update["last_event_timestamp"]),
     detail: nonBlank(update["last_event_detail"]),
     verdict: nonBlank(update["last_classifier_verdict"]),
     verdictPath: nonBlank(update["last_classifier_details_path"]),
-    verdictRuns: count(update["classifier_runs_attempted"]),
-    verdictMaxRuns: count(update["classifier_max_runs"]),
+    verdictRuns: nonNegativeNumber(update["classifier_runs_attempted"]),
+    verdictMaxRuns: nonNegativeNumber(update["classifier_max_runs"]),
     verifying: update["verifying_completion"] === true,
-    tokensUsed: count(update["tokens_used"]),
-    tokenBudget: update["token_budget"] === null ? null : count(update["token_budget"]),
-    elapsedMs: count(update["elapsed_ms"])
+    tokensUsed: nonNegativeNumber(update["tokens_used"]),
+    tokenBudget: update["token_budget"] === null ? null : nonNegativeNumber(update["token_budget"]),
+    elapsedMs: nonNegativeNumber(update["elapsed_ms"])
   };
 }
 

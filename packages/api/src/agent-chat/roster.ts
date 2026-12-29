@@ -23,6 +23,7 @@
  * {@link RuntimeSubagent.agentKind} instead of breaking out.
  */
 
+import { nonNegativeNumber } from "./goal.ts";
 import type {
   RuntimeTaskStatus,
   TaskRunHandles,
@@ -74,10 +75,6 @@ function asString(value: unknown): string | undefined {
   return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
 }
 
-function asCount(value: unknown): number | undefined {
-  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
-}
-
 function asRecord(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === "object" && !Array.isArray(value)
     ? (value as Record<string, unknown>)
@@ -92,13 +89,13 @@ function asUsage(value: unknown): SubagentUsage | undefined {
   if (!record) {
     return undefined;
   }
-  const totalTokens = asCount(record.totalTokens);
+  const totalTokens = nonNegativeNumber(record.totalTokens);
   if (totalTokens === undefined) {
     return undefined;
   }
   const usage: SubagentUsage = { totalTokens };
   for (const key of USAGE_PARTS) {
-    const value = asCount(record[key]);
+    const value = nonNegativeNumber(record[key]);
     if (value !== undefined) usage[key] = value;
   }
   return usage;
@@ -209,10 +206,10 @@ function createAgent(id: string, payload: Record<string, unknown>, at: string): 
     exitCode: null,
     isBackgrounded: typeof payload.isBackgrounded === "boolean" ? payload.isBackgrounded : null,
     parentAgentId: asString(payload.parentAgentId) ?? null,
-    agentIndex: asCount(payload.agentIndex) ?? null,
-    phaseIndex: asCount(payload.phaseIndex) ?? null,
+    agentIndex: nonNegativeNumber(payload.agentIndex) ?? null,
+    phaseIndex: nonNegativeNumber(payload.phaseIndex) ?? null,
     phaseTitle: asString(payload.phaseTitle) ?? null,
-    attempt: asCount(payload.attempt) ?? null,
+    attempt: nonNegativeNumber(payload.attempt) ?? null,
     workflowName: asString(payload.workflowName) ?? null,
     phases: [],
     runHandles: null,
@@ -247,13 +244,13 @@ function fillMetadata(agent: MutableAgent, payload: Record<string, unknown>): vo
   const workflowName = asString(payload.workflowName);
   if (workflowName) agent.workflowName = workflowName;
   if (asString(payload.taskType) === "local_workflow") agent.kind = "workflow";
-  const agentIndex = asCount(payload.agentIndex);
+  const agentIndex = nonNegativeNumber(payload.agentIndex);
   if (agentIndex !== undefined) agent.agentIndex = agentIndex;
-  const phaseIndex = asCount(payload.phaseIndex);
+  const phaseIndex = nonNegativeNumber(payload.phaseIndex);
   if (phaseIndex !== undefined) agent.phaseIndex = phaseIndex;
   const phaseTitle = asString(payload.phaseTitle);
   if (phaseTitle) agent.phaseTitle = phaseTitle;
-  const attempt = asCount(payload.attempt);
+  const attempt = nonNegativeNumber(payload.attempt);
   if (attempt !== undefined) {
     // A new attempt on a workflow slot is a reactivation of the same identity:
     // clear the previous attempt's terminal detail so the status transition
@@ -285,7 +282,7 @@ function fillMetadata(agent: MutableAgent, payload: Record<string, unknown>): vo
     for (const entry of payload.phases) {
       const record = asRecord(entry);
       if (!record) continue;
-      const index = asCount(record.index);
+      const index = nonNegativeNumber(record.index);
       const phaseName = asString(record.title);
       if (index !== undefined && phaseName) {
         phases.push({ index, title: phaseName });
@@ -458,7 +455,7 @@ function applyTaskRow(
   // the slot's task id and its launching call, so a changed `toolUseId`
   // cannot tell it from a late delivery — the attempt number does.
   const knownAttempt = cursor.agent?.attempt ?? null;
-  const rowAttempt = asCount(payload.attempt);
+  const rowAttempt = nonNegativeNumber(payload.attempt);
   const retried = knownAttempt !== null && rowAttempt !== undefined && rowAttempt > knownAttempt;
 
   switch (activity.activityKind) {

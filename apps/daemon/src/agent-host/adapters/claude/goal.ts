@@ -34,7 +34,7 @@ import type {
   AgentGoalChange,
   GoalUpdatedPayload
 } from "@orquester/api/agent-chat";
-import { parseAgentGoal, sameGoalState } from "@orquester/api/agent-chat";
+import { nonNegativeNumber, parseAgentGoal, sameGoalState } from "@orquester/api/agent-chat";
 
 import type { Clock } from "../../adapter.ts";
 import { extractTextContent, trimmedString } from "./classify.ts";
@@ -337,10 +337,6 @@ export interface ClaudeGoalStatusRow {
   tokens?: number;
 }
 
-function count(value: unknown): number | undefined {
-  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
-}
-
 /** A transcript row as a {@link ClaudeGoalStatusRow}, or `undefined` for every other row. */
 export function parseGoalStatusRow(value: unknown): ClaudeGoalStatusRow | undefined {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
@@ -355,9 +351,9 @@ export function parseGoalStatusRow(value: unknown): ClaudeGoalStatusRow | undefi
     return undefined;
   }
   const reason = trimmedString(attachment.reason);
-  const iterations = count(attachment.iterations);
-  const durationMs = count(attachment.durationMs);
-  const tokens = count(attachment.tokens);
+  const iterations = nonNegativeNumber(attachment.iterations);
+  const durationMs = nonNegativeNumber(attachment.durationMs);
+  const tokens = nonNegativeNumber(attachment.tokens);
   return {
     met: attachment.met === true,
     sentinel: attachment.sentinel === true,
