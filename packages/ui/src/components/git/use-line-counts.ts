@@ -13,7 +13,8 @@ export type LineCount = { additions: number; deletions: number };
 export function useLineCounts(
   projectPath: string,
   files: readonly GitFileChange[],
-  reloadToken: number
+  reloadToken: number,
+  startRead: () => () => void
 ): ReadonlyMap<string, LineCount> {
   const api = useApi();
   const [counts, setCounts] = useState<ReadonlyMap<string, LineCount>>(new Map());
@@ -24,6 +25,7 @@ export function useLineCounts(
       return;
     }
     const abort = new AbortController();
+    const endRead = startRead();
     api
       .gitWorkingDiff(projectPath, GIT_WORKING_DIFF_MAX_BYTES, abort.signal)
       .then((res) => {
@@ -35,8 +37,12 @@ export function useLineCounts(
       })
       .catch(() => {
         /* counts are an extra: the list stands without them */
-      });
-    return () => abort.abort();
-  }, [api, projectPath, signature, reloadToken]);
+      })
+      .finally(endRead);
+    return () => {
+      abort.abort();
+      endRead();
+    };
+  }, [api, projectPath, signature, reloadToken, startRead]);
   return counts;
 }

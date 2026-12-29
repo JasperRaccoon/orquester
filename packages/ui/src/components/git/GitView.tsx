@@ -72,6 +72,8 @@ export const GitView: React.FC<{ projectPath: string; active?: boolean }> = ({
   // Monotonic generation so overlapping polls apply in issue order: a slow tick's
   // response is ignored once a newer refresh has started (last-issued-wins).
   const pollGen = useRef(0);
+  // The last generation that was answered: behind `pollGen` while a read is in flight.
+  const answeredGen = useRef(0);
   const refresh = useCallback(() => {
     const gen = ++pollGen.current;
     let cancelled = false;
@@ -84,6 +86,9 @@ export const GitView: React.FC<{ projectPath: string; active?: boolean }> = ({
       .catch((error: unknown) => {
         // Leave the last good snapshot in place; a refused sign-in asks for a new one (and stops the poll).
         useAppStore.getState().credentialRefused(api, error);
+      })
+      .finally(() => {
+        answeredGen.current = Math.max(answeredGen.current, gen);
       });
     return () => {
       cancelled = true;
@@ -190,14 +195,24 @@ export const GitView: React.FC<{ projectPath: string; active?: boolean }> = ({
     if (active && status?.upstream) void autoFetchRef.current({ force: true });
   }, [active, status?.upstream]);
 
+  // The reads of the Changes panel in flight.
+  const panelReads = useRef(new Set<object>());
+  const startRead = useCallback(() => {
+    const read = {};
+    panelReads.current.add(read);
+    return () => void panelReads.current.delete(read);
+  }, []);
+
   // Live-poll status + branches while the tab is open so the Changes list and
   // LOCAL ahead/behind (e.g. a commit made in a terminal) stay fresh without a
   // manual refresh. Polls `refresh` (not `reconcile`) on purpose: history stays
   // event-driven via the focus/activate/mutation reconcile calls, so we don't
   // re-run git log every 3s.
+  // A read slower than the interval is waited for: superseded on every tick, it
+  // would never be shown.
   const poll = () => {
-    refresh();
-    if (watch.notice) setPolledVersion((version) => version + 1);
+    if (answeredGen.current === pollGen.current) refresh();
+    if (watch.notice && panelReads.current.size === 0) setPolledVersion((version) => version + 1);
   };
   usePollWhileActive(active, poll, watch.pushed ? WATCHED_POLL_MS : STATUS_POLL_MS);
 
@@ -298,6 +313,7 @@ export const GitView: React.FC<{ projectPath: string; active?: boolean }> = ({
           status={status}
           onChanged={reconcile}
           reloadToken={historyVersion + polledVersion}
+          startRead={startRead}
           onError={onPanelError}
           syncing={busy}
           onSync={sync}

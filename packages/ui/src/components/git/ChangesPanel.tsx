@@ -36,6 +36,8 @@ interface ChangesPanelProps {
   onChanged: () => void;
   /** Bumped when the tree may have changed: re-reads the stash list, the line counts and the open diff. */
   reloadToken: number;
+  /** Marks a read `reloadToken` restarts as in flight, until the returned function is called. */
+  startRead: () => () => void;
   /** Surface a failed op (stash) in GitView's error banner. */
   onError: (error: unknown) => void;
   /** The remote or branch op in flight, if any. */
@@ -83,6 +85,7 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
   status,
   onChanged,
   reloadToken,
+  startRead,
   onError,
   syncing,
   onSync
@@ -170,6 +173,7 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
     const file = files.find((f) => f.path === selectedPath);
     const staged = file ? !file.unstaged && file.staged : false;
     let active = true;
+    const endRead = startRead();
     const read =
       file?.status === "conflicted"
         ? // Git's own diff of a conflict compares three versions at once. Against the
@@ -180,12 +184,14 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
         : api.gitDiff(projectPath, selectedPath, { staged });
     read
       .then((res) => active && setShown({ path: selectedPath, ...res }))
-      .catch(() => active && setShown({ path: selectedPath, diff: "", binary: false, failed: true }));
+      .catch(() => active && setShown({ path: selectedPath, diff: "", binary: false, failed: true }))
+      .finally(endRead);
     return () => {
       active = false;
+      endRead();
     };
     // `reloadToken`: the file open here may have been written again, its status unchanged.
-  }, [api, projectPath, selectedPath, selectedSignature, reloadToken]);
+  }, [api, projectPath, selectedPath, selectedSignature, reloadToken, startRead]);
 
   const stage = useCallback(
     async (paths: string[], stageIt: boolean) => {
@@ -218,7 +224,7 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
     () => new Set(files.filter((f) => f.staged && f.unstaged && f.status !== "conflicted" && checked.has(f.path)).map((f) => f.path)),
     [files, checked]
   );
-  const counts = useLineCounts(projectPath, files, reloadToken);
+  const counts = useLineCounts(projectPath, files, reloadToken, startRead);
   const toggle = (path: string) => void stage([path], !checked.has(path) || partial.has(path));
   const toggleAll = () => {
     const allChecked = files.length > 0 && files.every((f) => checked.has(f.path) && !partial.has(f.path));
@@ -279,6 +285,7 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
       projectPath={projectPath}
       hasChanges={files.length > 0}
       reloadToken={reloadToken}
+      startRead={startRead}
       onChanged={onChanged}
       onError={onError}
     />

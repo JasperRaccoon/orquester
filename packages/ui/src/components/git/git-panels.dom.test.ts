@@ -42,6 +42,7 @@ afterEach(() => act(() => root.unmount()));
 
 const render = (api: object, children: ReactElement) =>
   act(async () => root.render(createElement(OrquesterProvider, { runtime: "web", api: api as ApiClient, useTitlebar: false, children })));
+const startRead = () => () => {};
 const click = (text: string) =>
   act(async () => {
     const found = [...document.querySelectorAll<HTMLElement>("button, [data-row]")].find((node) => node.textContent?.includes(text));
@@ -69,7 +70,7 @@ describe("ChangesPanel", () => {
     const ignore = () => {};
     await render(
       api,
-      createElement(ChangesPanel, { projectPath: "/repo", status, reloadToken: 0, syncing: null, onChanged: ignore, onError: ignore, onSync: ignore })
+      createElement(ChangesPanel, { projectPath: "/repo", status, reloadToken: 0, startRead, syncing: null, onChanged: ignore, onError: ignore, onSync: ignore })
     );
     await click("b.ts");
     assert.match(document.body.textContent ?? "", /The rest of this diff is too long to show/);
@@ -93,7 +94,7 @@ describe("ChangesPanel", () => {
     const ignore = () => {};
     await render(
       api,
-      createElement(ChangesPanel, { projectPath: "/repo", status, reloadToken: 0, syncing: null, onChanged: ignore, onError: ignore, onSync: ignore })
+      createElement(ChangesPanel, { projectPath: "/repo", status, reloadToken: 0, startRead, syncing: null, onChanged: ignore, onError: ignore, onSync: ignore })
     );
     const field = (label: string) => document.querySelector<HTMLTextAreaElement>(`[aria-label="${label}"]`)!;
     const enter = (keyCode: number) =>
@@ -143,6 +144,57 @@ describe("GitView", () => {
       line = "second";
       await act(async () => mock.timers.tick(3000));
       assert.match(document.body.textContent ?? "", /second/);
+    } finally {
+      mock.timers.reset();
+    }
+  });
+
+  it("shows reads that take longer than the poll interval", async () => {
+    const { ApiError } = await import("../../lib/api-client");
+    const { useAppStore } = await import("../../store/app");
+    useAppStore.setState({ connectionStatus: "connected" });
+    const status: GitStatusResponse = {
+      isRepo: true, branch: "main", detached: false, upstream: null, ahead: 0, behind: 0, lastFetched: null,
+      files: [{ path: "a.ts", status: "modified", staged: false, unstaged: true }]
+    };
+    const diff = "diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -1 +1 @@\n-old\n+slow line\n";
+    let waiting: (() => void)[] = [];
+    const slow = <T>(value: T) => new Promise<T>((resolve) => waiting.push(() => resolve(value)));
+    let probed = true;
+    const api = {
+      // The watch's own probe is refused, which turns live updates off.
+      gitStatus: () => {
+        if (probed) return slow(status);
+        probed = true;
+        return Promise.reject(new ApiError(403, "GET", "/api/git/status"));
+      },
+      gitBranches: async () => ({ current: "main", branches: [] }),
+      gitStashes: () => slow([{ index: 0, sha: "abc", branch: "main", message: "wip", date: "2026-08-16T10:00:00.000Z" }]),
+      gitWorkingDiff: () => slow({ isRepo: true, diff, truncated: false, untracked: [] }),
+      gitDiff: () => slow({ diff, binary: false }),
+      openEvents: (_onEvent: unknown, onEnd: () => void) => {
+        probed = false;
+        onEnd();
+        return () => {};
+      }
+    };
+    /** Two polls pass before what was asked is answered. */
+    const answerLate = async () => {
+      const asked = waiting;
+      waiting = [];
+      for (let polls = 0; polls < 2; polls += 1) await act(async () => mock.timers.tick(3000));
+      await act(async () => asked.forEach((answer) => answer()));
+    };
+    mock.timers.enable({ apis: ["setInterval"] });
+    try {
+      await render(api, createElement(GitView, { projectPath: "/repo" }));
+      await answerLate();
+      await click("a.ts");
+      await answerLate();
+      const text = document.body.textContent ?? "";
+      assert.match(text, /slow line/);
+      assert.match(text, /Stashes1/);
+      assert.ok(document.querySelector('[data-path="a.ts"]')?.textContent?.match(/\+1/), "the line counts");
     } finally {
       mock.timers.reset();
     }
@@ -224,7 +276,7 @@ describe("StashSection", () => {
       }
     };
     const strip = (reloadToken: number) =>
-      createElement(StashSection, { projectPath: "/repo", hasChanges: false, reloadToken, onChanged: () => {}, onError: () => {} });
+      createElement(StashSection, { projectPath: "/repo", hasChanges: false, reloadToken, startRead, onChanged: () => {}, onError: () => {} });
     await render(api, strip(0));
     offline = true;
     await render(api, strip(1));
