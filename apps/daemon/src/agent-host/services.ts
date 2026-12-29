@@ -186,12 +186,16 @@ export interface ThreadStore {
    */
   loadHead(threadId: string, options?: { seedRuntime?: boolean }): Promise<ThreadHead | null>;
 
-  /** Atomic (tmp + rename). Called every 50 events and on turn end. */
+  /**
+   * Atomic (tmp + rename). Called every 50 events and on turn end. Keeps a stored `forkStrategy`
+   * that `head` lacks, and rejects while the file there cannot be read.
+   */
   saveHead(head: ThreadHead): Promise<void>;
 
   /**
    * `binding.json`, or null when the thread has none or it does not decode
-   * (a missing binding means "use the head's cursor").
+   * (a missing binding means "use the head's cursor"). Rejects when the file
+   * cannot be read; the next call reads it again.
    */
   loadBinding(threadId: string): Promise<ProviderSessionBinding | null>;
 
@@ -199,7 +203,7 @@ export interface ThreadStore {
    * The ONE writer of the provider-session binding, and the reason the resume
    * cursor cannot be lost: every write is field-wise, `undefined` means
    * unchanged and `null` means cleared. Returns the merged
-   * binding as it was persisted.
+   * binding as it was persisted. Rejects when a stored binding cannot be read.
    */
   upsertSessionBinding(input: {
     threadId: string;

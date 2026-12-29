@@ -105,9 +105,12 @@ fn root() -> TempDir {
 fn binding_path(root: &TempDir) -> String {
     root.join(&format!("threads/t1/{BINDING_FILE_NAME}"))
 }
-async fn upsert(store: &Rc<dyn AgentThreadStore>, patch: ProviderSessionBindingPatch) {
+async fn try_upsert(store: &Rc<dyn AgentThreadStore>, patch: ProviderSessionBindingPatch) -> rt::Result<ProviderSessionBinding> {
     let input = UpsertSessionBindingInput { thread_id: "t1".to_owned(), adapter: AgentAdapterId::Claude, patch };
-    store.upsert_session_binding(input).await.unwrap();
+    store.upsert_session_binding(input).await
+}
+async fn upsert(store: &Rc<dyn AgentThreadStore>, patch: ProviderSessionBindingPatch) {
+    try_upsert(store, patch).await.unwrap();
 }
 fn cursor_patch() -> ProviderSessionBindingPatch {
     ProviderSessionBindingPatch { resume_cursor: Some(json!({ "resume": "sess-1" })), ..Default::default() }
@@ -140,6 +143,25 @@ async fn undecodable_binding_reads_as_absent() {
     let reader = open(&root);
     assert_eq!(reader.load_binding("t1").await.unwrap(), None);
     assert_eq!(reader.thread_error("t1"), None, "an unreadable binding never errors the thread");
+}
+
+/// a binding that cannot be read is read again, and no write replaces it meanwhile
+#[rt::test]
+async fn unreadable_binding_is_read_again() {
+    let root = root();
+    upsert(&open(&root), cursor_patch()).await;
+    // A directory in the file's place: every read of it fails, whoever runs the test.
+    let file = binding_path(&root);
+    let aside = format!("{file}.aside");
+    sync::rename(&file, &aside).unwrap();
+    sync::mkdir(&file, Default::default()).unwrap();
+    let reader = open(&root);
+    let running = || ProviderSessionBindingPatch { status: Some(ProviderSessionStatus::Running), ..Default::default() };
+    assert!(reader.load_binding("t1").await.unwrap_err().message().contains("EISDIR"));
+    assert!(try_upsert(&reader, running()).await.unwrap_err().message().contains("EISDIR"));
+    sync::rmdir(&file).unwrap();
+    sync::rename(&aside, &file).unwrap();
+    assert_eq!(try_upsert(&reader, running()).await.unwrap().resume_cursor, json!({ "resume": "sess-1" }));
 }
 
 /// a thread with no binding file reads as null

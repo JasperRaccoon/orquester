@@ -151,6 +151,28 @@ describe("the store's binding file (rollback boundary)", () => {
     });
   });
 
+  it("a binding that cannot be read is read again, and no write replaces it meanwhile", async () => {
+    await withStore(async ({ store, rootDir }) => {
+      const write = (target: typeof store, patch: Parameters<typeof store.upsertSessionBinding>[0]["patch"]) =>
+        target.upsertSessionBinding({ threadId: "t1", adapter: "claude", patch });
+      await write(store, { resumeCursor: { resume: "sess-1" } });
+      // A directory in the file's place: every read of it fails, whoever runs the test.
+      const file = path.join(rootDir, "threads", "t1", BINDING_FILE_NAME);
+      await fsp.rename(file, `${file}.aside`);
+      await fsp.mkdir(file);
+      const reader = createThreadStore({ rootDir });
+      try {
+        await assert.rejects(reader.loadBinding("t1"), /EISDIR/);
+        await assert.rejects(write(reader, { status: "running" }), /EISDIR/);
+        await fsp.rmdir(file);
+        await fsp.rename(`${file}.aside`, file);
+        assert.deepEqual((await write(reader, { status: "running" })).resumeCursor, { resume: "sess-1" });
+      } finally {
+        reader.close();
+      }
+    });
+  });
+
   it("a thread with no binding file reads as null", async () => {
     await withStore(async ({ store }) => {
       assert.equal(await store.loadBinding("never-written"), null);

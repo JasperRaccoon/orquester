@@ -347,6 +347,31 @@ test("a second read asked for before the thread is loaded does not answer for a 
   assert.equal(await store.rereadThread("t1"), null);
 });
 
+test("a head saved after a failed read of meta.json keeps the fork's strategy it could not read", async (t) => {
+  const rootDir = await tempRoot();
+  const writer = createThreadStore({ rootDir, clock: fixedClock(), idGen: countingIds() });
+  t.after(() => writer.close());
+  await writer.append({ threadId: "t1", events: [created()] });
+  const head = await headOf(writer, "t1");
+  await writer.saveHead({ ...head, forkStrategy: "transcript" });
+
+  const file = metaPath(rootDir, "t1");
+  await fs.rename(file, `${file}.aside`);
+  await fs.mkdir(file);
+  const store = createThreadStore({ rootDir, clock: fixedClock(), idGen: countingIds() });
+  t.after(() => store.close());
+  await store.loadHead("t1");
+  await assert.rejects(store.saveHead({ ...head, title: "Too early" }), /meta\.json is unreadable/);
+
+  await fs.rmdir(file);
+  await fs.rename(`${file}.aside`, file);
+  await store.saveHead({ ...head, title: "First" });
+  await store.saveHead({ ...head, title: "Second" });
+  const saved = JSON.parse(await fs.readFile(file, "utf8"));
+  assert.equal(saved.title, "Second");
+  assert.equal(saved.forkStrategy, "transcript");
+});
+
 test("a meta.json that does not match the schema marks the thread error", async (t) => {
   const rootDir = await tempRoot();
   await fs.mkdir(threadDir(rootDir, "t1"), { recursive: true });

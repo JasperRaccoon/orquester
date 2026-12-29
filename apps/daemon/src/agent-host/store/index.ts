@@ -276,6 +276,8 @@ interface ThreadRuntime {
    */
   logBytes: number;
   head: ThreadHead | null;
+  /** `meta.json` could not be read, so `head` lacks what only that file holds. */
+  headUnread: boolean;
   /**
    * `binding.json`, cached after the first read. `undefined` means "not read
    * yet"; `null` means "read, and this thread has none".
@@ -551,6 +553,7 @@ export function createThreadStore(options: ThreadStoreOptions): AgentThreadStore
         seq: 0,
         logBytes: 0,
         head: null,
+        headUnread: false,
         binding: undefined,
         eventsSinceHeadSave: 0,
         queue: Promise.resolve(),
@@ -608,8 +611,10 @@ export function createThreadStore(options: ThreadStoreOptions): AgentThreadStore
     } catch (error) {
       entry.error = `meta.json is unreadable: ${(error as Error).message}`;
       entry.readFailed = true;
+      entry.headUnread = true;
       return null;
     }
+    entry.headUnread = false;
     if (raw === null) {
       return null;
     }
@@ -987,11 +992,11 @@ export function createThreadStore(options: ThreadStoreOptions): AgentThreadStore
   // --- provider session binding -------------------------------
 
   /**
-   * Read `binding.json` once per thread and cache it. An unreadable or
-   * undecodable file is `null` — "this thread has no binding", which the
-   * orchestrator reads as "fall back to the head's cursor". It never
-   * marks the thread `error`: a lost binding costs one resume, a lost thread
-   * costs the conversation.
+   * Read `binding.json` once per thread and cache it. An undecodable file is
+   * `null` — "this thread has no binding", which the orchestrator reads as
+   * "fall back to the head's cursor". One that cannot be read throws and is not
+   * cached: the next call reads it again. Neither marks the thread `error`: a
+   * lost binding costs one resume, a lost thread costs the conversation.
    */
   async function readBinding(threadId: string): Promise<ProviderSessionBinding | null> {
     const entry = runtime(threadId);
@@ -1003,11 +1008,11 @@ export function createThreadStore(options: ThreadStoreOptions): AgentThreadStore
     return binding;
   }
 
-  /** `binding.json` off disk, uncached; null when absent or unreadable. */
+  /** `binding.json` off disk, uncached; null when absent or undecodable. Throws when it cannot be read. */
   async function readBindingFile(threadId: string): Promise<ProviderSessionBinding | null> {
+    const raw = await readFileOrNull(threadBindingPath(rootDir, threadId));
     let binding: ProviderSessionBinding | null = null;
     try {
-      const raw = await readFileOrNull(threadBindingPath(rootDir, threadId));
       if (raw !== null) {
         const parsed = parseAgentProviderSessionBinding(JSON.parse(raw));
         binding =
@@ -1605,10 +1610,18 @@ export function createThreadStore(options: ThreadStoreOptions): AgentThreadStore
     async saveHead(head: ThreadHead): Promise<void> {
       await enqueue(head.id, async () => {
         const entry = await ensureLoaded(head.id);
-        await writeHead(head);
+        if (entry.headUnread) {
+          await readHeadInto(head.id, entry);
+          if (entry.headUnread) throw new Error(entry.error ?? "meta.json is unreadable");
+        }
+        // Only this file holds a fork's strategy, which never changes: a caller whose own read of
+        // it failed saves a head without it.
+        const forkStrategy = head.forkStrategy ?? entry.head?.forkStrategy;
+        const saved = forkStrategy === undefined ? head : { ...head, forkStrategy };
+        await writeHead(saved);
         // The fold is authoritative: adopt it, and restart the checkpoint
         // counter so the next automatic write is 50 events from here.
-        entry.head = head;
+        entry.head = saved;
         entry.eventsSinceHeadSave = 0;
         if (head.seq > entry.seq) {
           entry.seq = head.seq;
@@ -1940,7 +1953,7 @@ export function createThreadStore(options: ThreadStoreOptions): AgentThreadStore
         head = null;
       }
       const tail = await readLog(threadId);
-      return { head, binding: await readBindingFile(threadId), events: tail.events, truncated: tail.truncated };
+      return { head, binding: await readBindingFile(threadId).catch(() => null), events: tail.events, truncated: tail.truncated };
     },
 
     dropIdleReplayCursors(nowMs = clock.now().getTime()): number {

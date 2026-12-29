@@ -11,7 +11,7 @@ use orq_agent_host_1::agent_host::services::{
     AppendInput, AppendReceipt, AppendableDomainEvent, AttachmentPutInput, LoadHeadOptions, PruneAttachmentsInput,
 };
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
-    AttachmentRef, CommandReceipt, CommandReceiptError, CommandReceiptStatus, ContinueAfterRestart, ThreadItem, fold_thread,
+    AttachmentRef, CommandReceipt, CommandReceiptError, CommandReceiptStatus, ContinueAfterRestart, ThreadForkStrategy, ThreadHead, ThreadItem, fold_thread,
 };
 use rt::fs::{FileTime, MkdirOptions, RmOptions, sync};
 use rt::json::{self, Value};
@@ -257,6 +257,33 @@ async fn an_early_second_read_does_not_answer_a_later_one() {
     sync::rmdir(&meta).unwrap();
     store.load_head("t1", LoadHeadOptions::default()).await.unwrap();
     assert_eq!(store.reread_thread("t1").await, None);
+}
+
+/// a head saved after a failed read of meta.json keeps the fork's strategy it could not read
+#[rt::test]
+async fn a_save_after_a_failed_read_keeps_the_forks_strategy() {
+    let root = temp_root();
+    let writer = open(&root);
+    append(&writer, "t1", vec![created("t1")]).await;
+    let head = head_of(&writer, "t1").await;
+    writer.save_head(&ThreadHead { fork_strategy: Some(ThreadForkStrategy::Transcript), ..head.clone() }).await.unwrap();
+
+    let file = meta_path(&root, "t1");
+    let aside = format!("{file}.aside");
+    sync::rename(&file, &aside).unwrap();
+    sync::mkdir(&file, MkdirOptions::default()).unwrap();
+    let store = open(&root);
+    let titled = |title: &str| ThreadHead { title: title.to_owned(), ..head.clone() };
+    store.load_head("t1", LoadHeadOptions::default()).await.unwrap();
+    assert!(store.save_head(&titled("Too early")).await.unwrap_err().message().contains("meta.json is unreadable"));
+
+    sync::rmdir(&file).unwrap();
+    sync::rename(&aside, &file).unwrap();
+    store.save_head(&titled("First")).await.unwrap();
+    store.save_head(&titled("Second")).await.unwrap();
+    let saved = read_json(&file);
+    assert_eq!(saved["title"], "Second");
+    assert_eq!(saved["forkStrategy"], "transcript");
 }
 
 /// a meta.json that does not match the schema marks the thread error

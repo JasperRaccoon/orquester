@@ -224,12 +224,14 @@ pub trait ThreadStore {
     /// boot reconcile and the stop handover decide on: it must not inspect `events.ndjson` merely to decide whether a thread needs any work.
     /// A thread the store has already seeded answers its in-memory head, which is at least as new as the file.
     fn load_head(&self, thread_id: &str, options: LoadHeadOptions) -> Promise<Result<Option<ThreadHead>>>;
-    /// Atomic (tmp + rename). Called every 50 events and on turn end.
+    /// Atomic (tmp + rename). Called every 50 events and on turn end. Keeps a stored `fork_strategy` that `head` lacks, and fails while the
+    /// file there cannot be read.
     fn save_head(&self, head: &ThreadHead) -> Promise<Result<()>>;
     /// `binding.json`, or `None` when the thread has none or it does not decode (a missing binding means "use the head's cursor").
+    /// Fails when the file cannot be read; the next call reads it again.
     fn load_binding(&self, thread_id: &str) -> Promise<Result<Option<ProviderSessionBinding>>>;
     /// The ONE writer of the provider-session binding, and the reason the resume cursor cannot be lost: every write is field-wise, an absent
-    /// field means unchanged and a null one means cleared. Answers the merged binding as it was persisted.
+    /// field means unchanged and a null one means cleared. Answers the merged binding as it was persisted. Fails when a stored binding cannot be read.
     fn upsert_session_binding(&self, input: UpsertSessionBindingInput) -> Promise<Result<ProviderSessionBinding>>;
     /// Every thread id with a directory on disk.
     fn list_threads(&self) -> Promise<Result<Vec<String>>>;

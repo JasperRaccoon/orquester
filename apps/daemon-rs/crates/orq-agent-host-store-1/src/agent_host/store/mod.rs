@@ -431,6 +431,8 @@ struct ThreadRuntime {
     /// re-`stat`ed per event. The next appended line starts here, which is what makes `AppendResult::positions` exact.
     log_bytes: Cell<i64>,
     head: RefCell<Option<Rc<ThreadHead>>>,
+    /// `meta.json` could not be read, so `head` lacks what only that file holds.
+    head_unread: Cell<bool>,
     /// `binding.json`, cached after the first read. `None`: not read yet; `Some(None)`: read, and this thread has none.
     binding: RefCell<Option<Option<ProviderSessionBinding>>>,
     events_since_head_save: Cell<i64>,
@@ -458,6 +460,7 @@ impl ThreadRuntime {
             seq: Cell::new(0),
             log_bytes: Cell::new(0),
             head: RefCell::default(),
+            head_unread: Cell::new(false),
             binding: RefCell::default(),
             events_since_head_save: Cell::new(0),
             queue: RefCell::new(Promise::resolved(())),
@@ -757,10 +760,14 @@ impl Files {
     /// that holds no head clears it. A failure marks THIS thread `error`; it never propagates.
     async fn read_head_into(&self, thread_id: &str, entry: &ThreadRuntime) -> Option<ThreadHead> {
         let raw = match read_file_or_null(&self.meta_path(thread_id)).await {
-            Ok(raw) => raw?,
+            Ok(raw) => {
+                entry.head_unread.set(false);
+                raw?
+            }
             Err(error) => {
                 entry.set_error(format!("meta.json is unreadable: {}", error.message()));
                 entry.read_failed.set(true);
+                entry.head_unread.set(true);
                 return None;
             }
         };
@@ -993,24 +1000,24 @@ impl Files {
 
     // provider session binding
 
-    /// Read `binding.json` once per thread and cache it. An unreadable or undecodable file is "this thread has no binding", which the
-    /// orchestrator reads as "fall back to the head's cursor". It never marks the thread `error`: a lost binding costs one resume, a lost
-    /// thread costs the conversation.
+    /// Read `binding.json` once per thread and cache it. An undecodable file is "this thread has no binding", which the orchestrator reads as
+    /// "fall back to the head's cursor". One that cannot be read fails and is not cached: the next call reads it again. Neither marks the
+    /// thread `error`: a lost binding costs one resume, a lost thread costs the conversation.
     async fn read_binding(&self, thread_id: &str) -> Result<Option<ProviderSessionBinding>> {
         let entry = self.runtime(thread_id)?;
         if let Some(binding) = &*entry.binding.borrow() {
             return Ok(binding.clone());
         }
-        let binding = self.read_binding_file(thread_id).await;
+        let binding = self.read_binding_file(thread_id).await?;
         *entry.binding.borrow_mut() = Some(binding.clone());
         Ok(binding)
     }
 
-    /// `binding.json` off disk, uncached; `None` when absent or unreadable.
-    async fn read_binding_file(&self, thread_id: &str) -> Option<ProviderSessionBinding> {
-        let raw = read_file_or_null(&self.thread_path(thread_id, BINDING_FILE_NAME)).await.ok()??;
-        let parsed = parse_agent_provider_session_binding(&json::parse(&raw).ok()?)?;
-        json::from_value(json::to_value(&parsed)).ok()
+    /// `binding.json` off disk, uncached; `None` when absent or undecodable. Fails when it cannot be read.
+    async fn read_binding_file(&self, thread_id: &str) -> Result<Option<ProviderSessionBinding>> {
+        let raw = read_file_or_null(&self.thread_path(thread_id, BINDING_FILE_NAME)).await?;
+        let parsed = raw.and_then(|raw| parse_agent_provider_session_binding(&json::parse(&raw).ok()?));
+        Ok(parsed.and_then(|parsed| json::from_value(json::to_value(&parsed)).ok()))
     }
 
     async fn write_binding(&self, binding: &ProviderSessionBinding) -> Result<()> {
@@ -1365,8 +1372,17 @@ impl Files {
         Ok(self.read_head_into(thread_id, &entry).await)
     }
 
-    async fn save_head(self: &Rc<Self>, head: ThreadHead) -> Result<()> {
+    async fn save_head(self: &Rc<Self>, mut head: ThreadHead) -> Result<()> {
         let entry = self.ensure_loaded(&head.id)?.await;
+        if entry.head_unread.get() {
+            self.read_head_into(&head.id, &entry).await;
+            if entry.head_unread.get() {
+                let error = entry.error.borrow().clone();
+                return Err(Error::new(error.unwrap_or_else(|| "meta.json is unreadable".to_owned())));
+            }
+        }
+        // Only this file holds a fork's strategy, which never changes: a caller whose own read of it failed saves a head without it.
+        head.fork_strategy = head.fork_strategy.or_else(|| entry.head.borrow().as_ref().and_then(|stored| stored.fork_strategy.clone()));
         self.write_head(&head).await?;
         // The fold is authoritative: adopt it, and restart the checkpoint counter so the next automatic write is 50 events from here.
         if head.seq > entry.seq.get() {
@@ -1621,7 +1637,7 @@ impl Files {
         let Some(raw) = read_file_or_null(&self.meta_path(thread_id)).await? else { return Ok(None) };
         let head = json::parse(&raw).ok().and_then(|decoded| decode_head(&decoded));
         let tail = self.read_log(thread_id).await?;
-        let binding = self.read_binding_file(thread_id).await;
+        let binding = self.read_binding_file(thread_id).await.unwrap_or(None);
         Ok(Some(ForeignThreadRead { head, binding, events: tail.events, truncated: tail.truncated }))
     }
 
