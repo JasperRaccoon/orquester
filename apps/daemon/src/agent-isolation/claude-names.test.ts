@@ -71,6 +71,8 @@ describe("Claude names (as observed on Claude Code 2.1.285)", () => {
       }),
       ["pl:sub:c2", "pl:single", "pl:s1", "pl:s2", "pl:solo"]
     );
+    // A root spelled with a trailing slash is the same root.
+    assert.deepEqual(await claudePluginEntryIds(`${dir}/`, "pl", { commands: "./single.md" }), ["pl:single", "pl:s1"]);
   });
 
   it("plugin skill ids are the loader's: folder names sanitised, a single SKILL.md by its frontmatter name", async () => {

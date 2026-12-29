@@ -197,7 +197,7 @@ async fn plugin_ids_of_odd_manifests() {
     );
     let trailing = format!("{dir}/");
     let manifest = doc(json!({ "commands": "a.md" }));
-    assert_eq!(claude_plugin_entry_ids(&trailing, "p", Some(&manifest)).await, ["p:root-skill"], "no path is inside `<root>/` + `/`");
+    assert_eq!(claude_plugin_entry_ids(&trailing, "p", Some(&manifest)).await, ["p:a", "p:root-skill"], "a root spelled with a trailing slash is the same root");
 }
 
 /// commands: ICU order, the depth limit, dot entries, dangling links
