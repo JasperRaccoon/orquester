@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/usage.ts
 use orq_api_5::api_pkg::{AgentUsage, UsageResponse};
-use orq_config_3::config_pkg::{UsageChip, UsagePrefs, usage_agent_enabled};
+use orq_config_3::config_pkg::{UsagePrefs, usage_agent_enabled};
 use rt::events::Emitter;
 use rt::time::{Timer, set_timeout, timeout};
 use rt::{Deferred, LocalBoxFuture, Result};
@@ -10,7 +10,7 @@ use std::rc::Rc;
 /// Reads one agent's usage; `None` when it is not logged in.
 pub type UsageReader = Rc<dyn Fn() -> LocalBoxFuture<'static, Result<Option<AgentUsage>>>>;
 
-/// What [`UsageService::new`] takes. A reader that fails counts as `None`, failing preferences as the defaults.
+/// What [`UsageService::new`] takes. A reader that fails counts as `None`.
 #[derive(Clone)]
 pub struct UsageServiceDeps {
     /// The Claude agent (possibly stale), or `None` when not logged in.
@@ -19,7 +19,7 @@ pub struct UsageServiceDeps {
     pub read_codex: UsageReader,
     /// The Grok agent, or `None` when no xai/grok credential exists.
     pub read_grok: Option<UsageReader>,
-    pub get_prefs: Rc<dyn Fn() -> LocalBoxFuture<'static, Result<UsagePrefs>>>,
+    pub get_prefs: Rc<dyn Fn() -> LocalBoxFuture<'static, UsagePrefs>>,
 }
 
 /// The events of [`UsageService::events`].
@@ -27,10 +27,6 @@ pub struct UsageServiceDeps {
 pub struct UsageEvents {
     /// "changed": a reading whose agents differ from the last one's.
     pub changed: Emitter<UsageResponse>,
-}
-
-fn default_prefs() -> UsagePrefs {
-    UsagePrefs { enabled: true, agents: Default::default(), chip: UsageChip::Busiest }
 }
 
 /// The agents' usage, read every five minutes and on demand.
@@ -65,7 +61,7 @@ impl UsageService {
 
     /// Reads every enabled agent, one after another, and emits `changed` when the reading differs.
     pub async fn recompute(&self) {
-        let prefs = (self.deps.get_prefs)().await.unwrap_or_else(|_| default_prefs());
+        let prefs = (self.deps.get_prefs)().await;
         let mut agents: Vec<AgentUsage> = Vec::new();
         if usage_agent_enabled(&prefs, "claude") {
             agents.extend((self.deps.fetch_claude)().await.ok().flatten());

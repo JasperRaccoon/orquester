@@ -12,12 +12,6 @@ interface UsageServiceDeps {
   getPrefs: () => Promise<UsagePrefs>;
 }
 
-const DEFAULT_PREFS: UsagePrefs = {
-  enabled: true,
-  agents: {},
-  chip: "busiest"
-};
-
 export class UsageService {
   readonly events = new EventEmitter();
   private cache: UsageResponse = { agents: [] };
@@ -49,7 +43,7 @@ export class UsageService {
   }
 
   async recompute(): Promise<void> {
-    const prefs = await this.deps.getPrefs().catch(() => DEFAULT_PREFS);
+    const prefs = await this.deps.getPrefs();
     const agents: AgentUsage[] = [];
     if (usageAgentEnabled(prefs, "claude")) {
       const c = await this.deps.fetchClaude().catch(() => null);

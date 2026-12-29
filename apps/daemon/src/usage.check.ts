@@ -29,7 +29,7 @@ const t = async () => {
   await a.svc.recompute();
   assert.equal(a.changed.length, 1);
 
-  // Disabling an agent drops it and re-emits.
+  // Disabling an agent drops it.
   const b = make({ agents: { claude: true, codex: false } });
   await b.svc.snapshot(true);
   const snapB = await b.svc.snapshot(false);

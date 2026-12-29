@@ -1,6 +1,7 @@
 //! Port of apps/daemon/src/usage-first-reading.test.ts
 use super::*;
 use orq_api_5::api_pkg::UsageWindow;
+use orq_config_3::config_pkg::UsageChip;
 
 /// "whenFirstReading waits for the first reading after start, and is bounded"
 #[rt::test(paused)]
@@ -18,7 +19,7 @@ async fn when_first_reading_waits_for_the_first_reading_and_is_bounded() {
         }),
         read_codex: Rc::new(|| Box::pin(async { Ok(None) })),
         read_grok: None,
-        get_prefs: Rc::new(|| Box::pin(async { Ok(default_prefs()) })),
+        get_prefs: Rc::new(|| Box::pin(async { UsagePrefs { enabled: true, agents: Default::default(), chip: UsageChip::Busiest } })),
     });
     // Nothing reads yet: only the bound ends this.
     service.when_first_reading(5).await;

@@ -2,6 +2,7 @@
 use super::*;
 use indexmap::IndexMap;
 use orq_api_5::api_pkg::UsageWindow;
+use orq_config_3::config_pkg::UsageChip;
 
 fn agent(id: &str, session: f64, weekly: f64) -> AgentUsage {
     let window = |percent| Some(UsageWindow { percent, ..Default::default() });
@@ -17,7 +18,7 @@ fn make(prefs: UsagePrefs, claude: Option<AgentUsage>) -> (Rc<UsageService>, Rc<
         fetch_claude: Rc::new(move || Box::pin(std::future::ready(Ok(claude.clone())))),
         read_codex: Rc::new(|| Box::pin(async { Ok(Some(agent("codex", 3.0, 37.0))) })),
         read_grok: None,
-        get_prefs: Rc::new(move || Box::pin(std::future::ready(Ok(prefs.clone())))),
+        get_prefs: Rc::new(move || Box::pin(std::future::ready(prefs.clone()))),
     });
     let changed = Rc::new(Cell::new(0));
     let count = changed.clone();
