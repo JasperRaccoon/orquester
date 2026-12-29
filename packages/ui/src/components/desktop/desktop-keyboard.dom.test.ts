@@ -52,7 +52,8 @@ it("a character composed with Option or AltGr is typed as text", () => {
 it("a chord goes out as its key with the modifiers", () => {
   type(false, "f", { altKey: true });
   type(true, "c", { ctrlKey: true });
-  assert.deepEqual(sent, [[0x66, "alt"], [0x63, "ctrl"]]);
+  type(false, "ф", { altKey: true });
+  assert.deepEqual(sent, [[0x66, "alt"], [0x63, "ctrl"], [0x0100_0444, "alt"]]);
 });
 
 it("composed text is forwarded once, when the composition ends", () => {

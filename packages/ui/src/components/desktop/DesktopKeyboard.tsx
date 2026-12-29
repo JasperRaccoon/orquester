@@ -3,7 +3,7 @@ import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ChevronLeft, ChevronRight, C
 import { useHiddenInputText } from "../../hooks/use-hidden-input-text";
 import type { LatchSet } from "../../lib/modifier-latch";
 import { KEY_BAR_KEY_CLASS, KeyBarButton, LatchKeyButton } from "../ui/key-bar";
-import { LATCH_MODIFIERS, XK, functionKeysym, keysymForNamedKey, type LatchModifier } from "./desktop-keys";
+import { LATCH_MODIFIERS, XK, functionKeysym, keysymForCodePoint, keysymForNamedKey, type LatchModifier } from "./desktop-keys";
 
 /**
  * Wire the touch keyboard's hidden input: text and IME output → `onText`,
@@ -48,8 +48,8 @@ export function useDesktopHiddenInput(
       if (e.key.length === 1 && (e.ctrlKey || e.altKey || e.metaKey)) {
         // A chord (Ctrl+C on a tablet keyboard) inserts no text: send it here.
         e.preventDefault();
-        const cp = e.key.toLowerCase().codePointAt(0);
-        if (cp !== undefined && cp >= 0x20 && cp <= 0xff) keyRef.current(cp, modifiers);
+        const keysym = keysymForCodePoint(e.key.toLowerCase().codePointAt(0)!);
+        if (keysym !== null) keyRef.current(keysym, modifiers);
       }
     };
     el.addEventListener("keydown", keydown);
