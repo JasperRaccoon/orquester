@@ -36,7 +36,7 @@ import type {
   ProviderOffers
 } from "../contracts.ts";
 import { isoTime, selfDeletingScript } from "./gpu-common.ts";
-import { abortableDelay, providerDelete, providerRequest } from "./http.ts";
+import { abortableDelay, isNotFound, providerDelete, providerRequest } from "./http.ts";
 import { MORPH_MCU_DISK_GB, MORPH_MCU_RAM_GB, MORPH_USD_PER_MCU, roundUsd } from "./price-tables.ts";
 import {
   assertKind,
@@ -44,7 +44,6 @@ import {
   baseSizeId,
   BOX_TAG_KEY,
   isManagedName,
-  isNotFound,
   managedBoxId,
   ProviderInputError,
   refString,

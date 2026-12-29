@@ -34,7 +34,7 @@ import type {
   ProviderOffers
 } from "../contracts.ts";
 import { isoTime } from "./gpu-common.ts";
-import { providerDelete, providerRequest } from "./http.ts";
+import { isNotFound, providerDelete, providerRequest } from "./http.ts";
 import { roundUsd } from "./price-tables.ts";
 import {
   assertKind,
@@ -43,7 +43,6 @@ import {
   boxTags,
   isGpuKind,
   isManagedName,
-  isNotFound,
   managedBoxId,
   refString,
   requireCredential,

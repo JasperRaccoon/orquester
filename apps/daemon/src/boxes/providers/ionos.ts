@@ -34,7 +34,7 @@ import type {
   ProviderOffers
 } from "../contracts.ts";
 import { isoTime } from "./gpu-common.ts";
-import { abortableDelay, ProviderHttpError, providerRequest, type ProviderRequest, type ProviderResponse } from "./http.ts";
+import { abortableDelay, ProviderHttpError, isNotFound, providerRequest, type ProviderRequest, type ProviderResponse } from "./http.ts";
 import {
   eurToUsd,
   IONOS_BALANCED_EUR_PER_GB_30_DAYS,
@@ -47,7 +47,6 @@ import {
   base64,
   BOX_TAG_KEY,
   isManagedName,
-  isNotFound,
   managedBoxId,
   ProviderInputError,
   refString,

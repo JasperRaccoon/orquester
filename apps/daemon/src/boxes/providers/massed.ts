@@ -23,8 +23,8 @@ import type {
   ProviderManagedInstance,
   ProviderOffers
 } from "../contracts.ts";
-import { bearer, detachedStartCommand, gpuSizeLabel, hourly, isNotFound, isoTime, num, refField, str, validateWith } from "./gpu-common.ts";
-import { ProviderHttpError, boxIdFromInstanceName, providerDelete, providerRequest } from "./http.ts";
+import { bearer, detachedStartCommand, gpuSizeLabel, hourly, isoTime, num, refField, str, validateWith } from "./gpu-common.ts";
+import { ProviderHttpError, boxIdFromInstanceName, isNotFound, providerDelete, providerRequest } from "./http.ts";
 
 const PROVIDER = "Massed Compute";
 const API = "https://vm.massedcompute.com/api/v1";

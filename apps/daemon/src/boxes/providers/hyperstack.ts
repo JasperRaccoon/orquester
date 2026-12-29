@@ -27,9 +27,9 @@ import type {
   ProviderManagedInstance,
   ProviderOffers
 } from "../contracts.ts";
-import { gpuSizeLabel, hourly, isNotFound, isoTime, num, pollUntil, refField, requireCredential, str, validateWith } from "./gpu-common.ts";
+import { gpuSizeLabel, hourly, isoTime, num, pollUntil, refField, requireCredential, str, validateWith } from "./gpu-common.ts";
 import { tableHourlyUsd } from "./gpu-price-tables.ts";
-import { ProviderHttpError, boxIdFromInstanceName, providerDelete, providerRequest } from "./http.ts";
+import { ProviderHttpError, boxIdFromInstanceName, isNotFound, providerDelete, providerRequest } from "./http.ts";
 import { BOX_TAG_KEY, boxIdFromTags } from "./vm-common.ts";
 
 const PROVIDER = "Hyperstack";

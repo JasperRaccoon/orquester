@@ -37,7 +37,7 @@ import type {
   ProviderOffers
 } from "../contracts.ts";
 import { isoTime } from "./gpu-common.ts";
-import { providerRequest } from "./http.ts";
+import { isNotFound, providerRequest } from "./http.ts";
 import { eurToUsd, OVH_CAD_TO_USD, roundUsd } from "./price-tables.ts";
 import {
   assertKind,
@@ -45,7 +45,6 @@ import {
   cloudbaseInitUserData,
   isGpuKind,
   isManagedName,
-  isNotFound,
   isWindowsKind,
   managedBoxId,
   offersByRegionalPrice,

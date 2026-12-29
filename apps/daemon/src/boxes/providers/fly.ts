@@ -39,7 +39,7 @@ import type {
   ProviderOffers
 } from "../contracts.ts";
 import { isoTime } from "./gpu-common.ts";
-import { ProviderHttpError, providerDelete, providerRequest } from "./http.ts";
+import { ProviderHttpError, isNotFound, providerDelete, providerRequest } from "./http.ts";
 import {
   FLY_INCLUDED_RAM_GB_PER_VCPU,
   FLY_REGION_PRICE_MULTIPLIERS,
@@ -53,7 +53,6 @@ import {
   BOX_TAG_KEY,
   baseSizeId,
   isManagedName,
-  isNotFound,
   managedBoxId,
   offersByRegionalPrice,
   optionalCredential,

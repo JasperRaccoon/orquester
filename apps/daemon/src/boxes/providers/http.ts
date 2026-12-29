@@ -178,6 +178,11 @@ export function isAuthError(error: unknown): boolean {
   return error instanceof ProviderHttpError && (error.status === 401 || error.status === 403);
 }
 
+/** `ProviderHttpError` with a 404: the instance (or resource) no longer exists. */
+export function isNotFound(error: unknown): boolean {
+  return error instanceof ProviderHttpError && error.status === 404;
+}
+
 /** `orq-<boxId>` → boxId; null for names Orquester did not create. */
 export function boxIdFromInstanceName(name: string): string | null {
   const match = /^orq-([A-Za-z0-9-]{8,64})$/.exec(name);

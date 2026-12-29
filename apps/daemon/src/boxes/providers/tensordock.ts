@@ -28,8 +28,8 @@ import type {
   ProviderManagedInstance,
   ProviderOffers
 } from "../contracts.ts";
-import { bearer, gpuSizeLabel, hourly, isNotFound, num, refField, str, validateWith } from "./gpu-common.ts";
-import { boxIdFromInstanceName, providerDelete, providerRequest } from "./http.ts";
+import { bearer, gpuSizeLabel, hourly, num, refField, str, validateWith } from "./gpu-common.ts";
+import { boxIdFromInstanceName, isNotFound, providerDelete, providerRequest } from "./http.ts";
 import { baseSizeId, offersByRegionalPrice } from "./vm-common.ts";
 
 const PROVIDER = "TensorDock";

@@ -58,10 +58,6 @@ export async function validateWith(
   }
 }
 
-export function isNotFound(error: unknown): boolean {
-  return error instanceof ProviderHttpError && error.status === 404;
-}
-
 export function assertKind(provider: string, kinds: readonly BoxKind[], kind: BoxKind): void {
   if (!kinds.includes(kind)) throw new ProviderInputError(provider, `does not rent ${kind} boxes`);
 }

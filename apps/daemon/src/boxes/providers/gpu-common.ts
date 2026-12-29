@@ -67,11 +67,6 @@ export async function providerRequestWorded<T>(provider: string, request: Provid
   }
 }
 
-/** `ProviderHttpError` with a 404: the instance (or resource) no longer exists. */
-export function isNotFound(error: unknown): boolean {
-  return error instanceof ProviderHttpError && error.status === 404;
-}
-
 /** A finite number from a provider field that may be a number, a numeric string, or missing. */
 export function num(value: unknown): number | null {
   if (typeof value === "number") return Number.isFinite(value) ? value : null;

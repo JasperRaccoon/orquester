@@ -28,7 +28,7 @@ import type {
   ProviderOffers
 } from "../contracts.ts";
 import { isoTime } from "./gpu-common.ts";
-import { providerDelete, providerRequest } from "./http.ts";
+import { isNotFound, providerDelete, providerRequest } from "./http.ts";
 import { monthlyToHourly, roundUsd, VULTR_WINDOWS_LICENCE_USD_PER_VCPU_MONTH } from "./price-tables.ts";
 import {
   assertKind,
@@ -37,7 +37,6 @@ import {
   boxTags,
   boxIdFromTags,
   isManagedName,
-  isNotFound,
   isWindowsKind,
   managedBoxId,
   refString,

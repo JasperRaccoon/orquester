@@ -42,7 +42,7 @@ import type {
   ProviderOffers
 } from "../contracts.ts";
 import { isoTime } from "./gpu-common.ts";
-import { abortableDelay, ProviderHttpError, providerDelete, providerRequest } from "./http.ts";
+import { abortableDelay, ProviderHttpError, isNotFound, providerDelete, providerRequest } from "./http.ts";
 import { eurToUsd, roundUsd, SCALEWAY_BLOCK_EUR_PER_GB_HOUR, SCALEWAY_IPV4_EUR_PER_HOUR } from "./price-tables.ts";
 import {
   assertKind,
@@ -52,7 +52,6 @@ import {
   boxIdFromTags,
   isGpuKind,
   isManagedName,
-  isNotFound,
   managedBoxId,
   offersByRegionalPrice,
   ProviderInputError,

@@ -27,8 +27,8 @@ import type {
   ProviderManagedInstance,
   ProviderOffers
 } from "../contracts.ts";
-import { bearer, gpuSizeLabel, hourly, isNotFound, isoTime, num, refField, str, validateWith } from "./gpu-common.ts";
-import { boxIdFromInstanceName, providerDelete, providerRequest } from "./http.ts";
+import { bearer, gpuSizeLabel, hourly, isoTime, num, refField, str, validateWith } from "./gpu-common.ts";
+import { boxIdFromInstanceName, isNotFound, providerDelete, providerRequest } from "./http.ts";
 
 const PROVIDER = "RunPod";
 const API = "https://api.runpod.io/v2";
