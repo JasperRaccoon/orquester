@@ -36,13 +36,15 @@ pub type ExecFn = Rc<dyn Fn(String, Vec<String>, ExecOptions) -> LocalBoxFuture<
 
 /// Kept output per stream, in UTF-16 units; the tail wins.
 const OUTPUT_CAP: usize = 1024 * 1024;
-const KILL_GRACE_MS: i64 = 5_000;
+/// Between the SIGTERM and the SIGKILL of a program that must end.
+pub const KILL_GRACE_MS: i64 = 5_000;
 
 fn signal_number(signal: Signal) -> i64 {
     if [SIGHUP, SIGINT, SIGKILL, SIGTERM].contains(&signal) { i64::from(signal.number()) } else { 0 }
 }
 
-fn cap(text: String) -> String {
+/// The end of `text`, at most [`OUTPUT_CAP`].
+pub fn cap(text: String) -> String {
     // No more bytes than the cap: no more UTF-16 units either.
     if text.len() <= OUTPUT_CAP || str16::len(&text) <= OUTPUT_CAP {
         return text;

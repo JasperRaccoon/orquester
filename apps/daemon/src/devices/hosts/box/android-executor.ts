@@ -19,13 +19,11 @@ import { StringDecoder } from "node:string_decoder";
 import { BOX_DISCONNECTED } from "../../../boxes/client/mux.ts";
 import type { BoxConnection, BoxExecOptions } from "../../../boxes/contracts.ts";
 import type { DownloadFn } from "../../toolchain/download.ts";
-import { type ExecFn, type ExecOptions, type ExecResult, splitLines } from "../../android/exec.ts";
+import { cap, type ExecFn, type ExecOptions, type ExecResult, KILL_GRACE_MS, splitLines } from "../../android/exec.ts";
 import type { DeviceExecutor } from "../../android/executor.ts";
 import { parseMemAvailable, parseProcNetTcp, parseProcStat, type ProcStat, type TcpRow } from "../../android/procs.ts";
 import { errorText } from "../../errors.ts";
 
-const OUTPUT_CAP = 1024 * 1024;
-const KILL_GRACE_MS = 5_000;
 const PROC_READ_MS = 20_000;
 /** Ports the hub may take in a box. */
 const HUB_PORT_MIN = 20_000;
@@ -58,10 +56,6 @@ curl -fsSL --retry 3 -o "$dest.part" "$url"
 if ! printf '%s  %s\\n' "$sha" "$dest.part" | sha256sum -c --status -; then rm -f "$dest.part"; echo "the download of $url did not match its pinned checksum" >&2; exit 1; fi
 mv "$dest.part" "$dest"
 `;
-
-function cap(text: string): string {
-  return text.length > OUTPUT_CAP ? text.slice(text.length - OUTPUT_CAP) : text;
-}
 
 /** The executor of the box behind `link` (the connection object stays valid across reconnects). */
 export function boxExecutor(link: () => BoxConnection): DeviceExecutor {

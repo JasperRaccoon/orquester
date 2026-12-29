@@ -14,7 +14,7 @@ use orq_boxes_1::boxes::contracts::{
     BoxConnection, BoxConnectionExt, BoxExecOptions, BoxExit, BoxProcess, BoxProcessExt, BoxReadFileOptions, BoxRequestOptions, BoxWriteFileOptions,
 };
 use orq_boxes_client_1::boxes::client::mux::BOX_DISCONNECTED;
-use orq_devices_1::devices::android::exec::{ExecFn, ExecOptions, ExecResult, split_lines};
+use orq_devices_1::devices::android::exec::{ExecFn, ExecOptions, ExecResult, KILL_GRACE_MS, cap, split_lines};
 use orq_devices_1::devices::android::executor::{DetachedSpawn, DeviceExecutor};
 use orq_devices_1::devices::android::procs::{ProcSource, ProcStat, TcpRow, parse_mem_available, parse_proc_net_tcp, parse_proc_stat};
 use orq_devices_1::devices::toolchain::download::DownloadFn;
@@ -32,8 +32,6 @@ use std::rc::Rc;
 /// The box's connection object, read per use (it stays valid across reconnects); an error while the box has never connected.
 pub type BoxLinkFn = Rc<dyn Fn() -> rt::Result<Rc<dyn BoxConnection>>>;
 
-const OUTPUT_CAP: usize = 1024 * 1024;
-const KILL_GRACE_MS: i64 = 5_000;
 const PROC_READ_MS: i64 = 20_000;
 /// Ports the hub may take in a box.
 const HUB_PORT_MIN: i64 = 20_000;
@@ -470,13 +468,4 @@ impl Run {
         let end = self.end.borrow().clone();
         self.done.resolve(end);
     }
-}
-
-/// The tail of a stream's output, in UTF-16 units.
-fn cap(text: String) -> String {
-    // No more bytes than the cap: no more UTF-16 units either.
-    if text.len() <= OUTPUT_CAP || str16::len(&text) <= OUTPUT_CAP {
-        return text;
-    }
-    str16::slice_from(&text, -(OUTPUT_CAP as i64)).into_owned()
 }
