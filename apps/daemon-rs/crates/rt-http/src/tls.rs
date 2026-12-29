@@ -195,22 +195,6 @@ impl TlsSocket {
     pub fn alpn_protocol(&self) -> Option<String> {
         self.i.conn.borrow().as_ref()?.alpn_protocol().map(|p| String::from_utf8_lossy(p).into_owned())
     }
-    /// `destroySoon()`.
-    pub fn destroy_soon(&self) {
-        if self.duplex.writable() {
-            self.duplex.end();
-        }
-        if self.duplex.writable_finished() {
-            self.duplex.destroy();
-        } else {
-            let d = self.duplex.downgrade();
-            self.duplex.once_finish(move || {
-                if let Some(d) = d.upgrade() {
-                    d.destroy();
-                }
-            });
-        }
-    }
 }
 
 impl Inner {
@@ -676,12 +660,7 @@ fn der_time((tag, text): (u8, &[u8])) -> Option<i64> {
     };
     let n = |at: usize| rest.get(at..at + 2).and_then(|t| t.parse::<i64>().ok());
     let (month, day, hour, minute, second) = (n(0)?, n(2)?, n(4)?, n(6)?, n(8).unwrap_or(0));
-    // Days from the civil calendar.
-    let y = if month <= 2 { year - 1 } else { year };
-    let (era, m) = (y.div_euclid(400), (month + 9) % 12);
-    let yoe = y - era * 400;
-    let days = era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + (153 * m + 2) / 5 + day - 1 - 719_468;
-    Some(days * 86_400 + hour * 3600 + minute * 60 + second)
+    Some(node_tz::days_from_civil(year, month, day) * 86_400 + hour * 3600 + minute * 60 + second)
 }
 impl<'a> Cert<'a> {
     fn parse(cert: &'a [u8]) -> Option<Self> {

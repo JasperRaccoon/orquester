@@ -6,7 +6,7 @@ use crate::errors::{coded, io_exception};
 use rt_core::abort::AbortSignal;
 use rt_core::events::{Emitter, Subscription};
 use rt_core::promise::{Deferred, Promise, after_microtasks};
-use rt_core::time::{Timer, set_timeout};
+use rt_core::time::{Timer, monotonic_ms, set_timeout};
 use rt_core::{Error, Result, next_tick};
 use rt_fs::stream::{AnyStream, Bytes, Callback, Duplex, DuplexOptions, IntoChunk};
 use std::collections::VecDeque;
@@ -360,22 +360,6 @@ impl Socket {
             s.set_keep_alive(on, initial_delay_ms);
         }
     }
-    /// `destroySoon()`: destroys it once everything written was flushed.
-    pub fn destroy_soon(&self) {
-        if self.duplex.writable() {
-            self.duplex.end();
-        }
-        if self.duplex.writable_finished() {
-            self.duplex.destroy();
-        } else {
-            let d = self.duplex.downgrade();
-            self.duplex.once_finish(move || {
-                if let Some(d) = d.upgrade() {
-                    d.destroy();
-                }
-            });
-        }
-    }
     /// `resetAndDestroy()`: closes a TCP connection with RST.
     pub fn reset_and_destroy(&self) {
         let open = self.inner.stream.borrow().clone();
@@ -450,7 +434,7 @@ fn arm(inner: &Rc<Inner>, ms: i64) {
     let timer = set_timeout(ms, move || {
         let Some(inner) = weak.upgrade() else { return };
         let limit = inner.timeout_ms.get();
-        let idle = clock() - inner.active_at.get();
+        let idle = monotonic_ms() - inner.active_at.get();
         if limit <= 0 {
             return;
         }
@@ -463,12 +447,6 @@ fn arm(inner: &Rc<Inner>, ms: i64) {
     });
     *inner.timer.borrow_mut() = Some(timer);
 }
-/// Milliseconds on the clock timers follow (tokio's, paused in tests).
-fn clock() -> f64 {
-    thread_local!(static START: tokio::time::Instant = tokio::time::Instant::now());
-    START.with(|s| tokio::time::Instant::now().saturating_duration_since(*s).as_secs_f64() * 1000.0)
-}
-
 impl Inner {
     fn gone(&self) -> Promise<()> {
         self.gone.borrow().as_ref().map_or_else(|| Promise::resolved(()), Deferred::promise)
@@ -485,7 +463,7 @@ impl Inner {
     /// `_unrefTimer()`: something moved.
     fn touch(&self) {
         if self.timeout_ms.get() > 0 {
-            self.active_at.set(clock());
+            self.active_at.set(monotonic_ms());
         }
     }
     fn read(self: &Rc<Self>, this: &Duplex) {

@@ -4,6 +4,7 @@ use crate::decode_utf8::{has_leading_bom, strip_leading_bom};
 use crate::js::{split_lines, trim, trim_start, warn};
 use crate::parse_toml::parse_all;
 use rt_core::{Error, Result};
+use rt_js::json::type_of;
 use serde_json::{Map, Value};
 
 /// The line break of the output.
@@ -247,15 +248,6 @@ impl PartialTomlFormat {
             multiline_array: self.multiline_array.unwrap_or(fallback.multiline_array),
             escape_sequence_upper_case: self.escape_sequence_upper_case.unwrap_or(fallback.escape_sequence_upper_case),
         }
-    }
-}
-
-fn type_of(value: &Value) -> &'static str {
-    match value {
-        Value::Null | Value::Array(_) | Value::Object(_) => "object",
-        Value::Bool(_) => "boolean",
-        Value::Number(_) => "number",
-        Value::String(_) => "string",
     }
 }
 

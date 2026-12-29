@@ -5,6 +5,7 @@ edition.workspace = true
 license = "MIT"
 
 [dependencies]
+node-tz.workspace = true
 rt-core.workspace = true
 rt-js.workspace = true
 serde.workspace = true

@@ -10,6 +10,7 @@ use rt::abort::{AbortController, AbortSignal};
 use rt::json::{self, Map, Value};
 use rt::process::Signal;
 use rt::promise::{Deferred, Promise};
+use rt::time::monotonic_ms;
 use rt::{Error, LocalBoxFuture, Result};
 use serde_json::json;
 use std::cell::{Cell, RefCell};
@@ -97,7 +98,7 @@ struct Scene {
 }
 impl Scene {
     fn note(&self, channel: &str, what: &[Value]) {
-        let late = ((now() - self.since.get()) / 100.0).round() / 10.0;
+        let late = ((monotonic_ms() - self.since.get()) / 100.0).round() / 10.0;
         let step = self.step.borrow();
         let at = if late > 0.0 { format!("{step}+{late}s") } else { step.clone() };
         let entry: Vec<Value> = std::iter::once(at.into()).chain(what.iter().cloned()).collect();
@@ -193,11 +194,6 @@ impl Callbacks for Played {
     }
 }
 
-/// Milliseconds on the paused clock.
-fn now() -> f64 {
-    thread_local!(static START: tokio::time::Instant = tokio::time::Instant::now());
-    START.with(|s| tokio::time::Instant::now().saturating_duration_since(*s).as_secs_f64() * 1000.0)
-}
 fn described(e: &Error) -> Value {
     let mut problem = problem(e);
     if let Some(code) = e.code() {
@@ -231,7 +227,7 @@ async fn play(scene: &Value) -> IndexMap<String, Vec<String>> {
     auto.extend(object("auto"));
     let me = Rc::new(Scene {
         step: RefCell::new("0".into()),
-        since: Cell::new(now()),
+        since: Cell::new(monotonic_ms()),
         connect: object("connect"),
         answers: RefCell::new(object("answers").into_iter().map(|(k, v)| (k, list(&v).iter().cloned().collect())).collect()),
         auto,
@@ -311,7 +307,7 @@ async fn play(scene: &Value) -> IndexMap<String, Vec<String>> {
     let cli = cli.borrow().clone().unwrap();
     for (number, step) in list(&scene["steps"]).iter().enumerate() {
         *me.step.borrow_mut() = (number + 1).to_string();
-        me.since.set(now());
+        me.since.set(monotonic_ms());
         let step = list(step);
         if step[0] == "wait" {
             rt::time::sleep(step[1].as_i64().unwrap()).await;
@@ -397,7 +393,7 @@ async fn play(scene: &Value) -> IndexMap<String, Vec<String>> {
         rt::time::sleep(15).await;
     }
     *me.step.borrow_mut() = "end".into();
-    me.since.set(now());
+    me.since.set(monotonic_ms());
     q.close();
     cli.exit(Some(0), None);
     rt::time::sleep(15).await;

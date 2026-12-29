@@ -7,7 +7,7 @@ use crate::parser::{Kind, Skip};
 use crate::socket::{Socket, WeakSocket};
 use bytes::Bytes;
 use rt_core::events::{Emitter, Subscription};
-use rt_core::time::{Timer, set_interval};
+use rt_core::time::{Timer, monotonic_ms, set_interval};
 use rt_core::{Error, Promise, Result, next_tick};
 use rt_fs::stream::{AnyStream, Stream, Writable};
 use rt_process::net::{self, Address, AddressInfo, ListenOptions};
@@ -270,7 +270,7 @@ pub(crate) struct ConnectionEntry {
 impl ConnectionEntry {
     pub fn message_began(&self) {
         if self.began.get().is_none() {
-            self.began.set(Some(clock()));
+            self.began.set(Some(monotonic_ms()));
         }
         self.headers_done.set(false);
     }
@@ -286,12 +286,6 @@ impl ConnectionEntry {
         }
     }
 }
-/// Milliseconds on the clock timers follow.
-fn clock() -> f64 {
-    thread_local!(static START: tokio::time::Instant = tokio::time::Instant::now());
-    START.with(|s| tokio::time::Instant::now().saturating_duration_since(*s).as_secs_f64() * 1000.0)
-}
-
 /// `shouldUpgradeCallback`.
 type ShouldUpgrade = Rc<dyn Fn(&IncomingMessage) -> bool>;
 type Exchange = (IncomingMessage, ServerResponse);
@@ -602,7 +596,7 @@ impl Server {
         if headers == 0.0 && request == 0.0 {
             return;
         }
-        let now = clock();
+        let now = monotonic_ms();
         let late = |c: &&Rc<ConnectionEntry>| {
             c.began.get().is_some_and(|b| (headers > 0.0 && !c.headers_done.get() && b < now - headers) || (request > 0.0 && b < now - request))
         };
@@ -627,7 +621,7 @@ impl Server {
         let entry = Rc::new(ConnectionEntry {
             list: Rc::downgrade(&i.connections),
             socket: socket.downgrade(),
-            began: Cell::new(Some(clock())),
+            began: Cell::new(Some(monotonic_ms())),
             headers_done: Cell::new(false),
         });
         if i.tracking.get() {

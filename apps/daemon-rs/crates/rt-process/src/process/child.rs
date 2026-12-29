@@ -1,7 +1,7 @@
 //! `spawn` and `ChildProcess`.
-use super::options::{SpawnOptions, Stdio, check_timeout, normalize};
+use super::options::{SpawnOptions, check_timeout, normalize};
 use super::signal::{SIGTERM, Signal, raw_kill};
-use super::sys::{ChildFd, ExitStatus, errno_of, exited, launch, sigchld, stdio_pair};
+use super::sys::{ExitStatus, errno_of, exited, launch, open_stdio, sigchld};
 use crate::errors::errno_exception;
 use crate::net::{Socket, SocketOptions};
 use rt_core::abort::node_abort_error;
@@ -13,7 +13,6 @@ use rt_core::{Error, Result, next_tick};
 use rt_fs::stream::{Readable, Writable};
 use std::cell::{Cell, RefCell};
 use std::ops::Deref;
-use std::os::fd::AsRawFd;
 use std::rc::{Rc, Weak};
 
 /// The events, apart from the streams: a stream's `close` listener may hold these without a cycle.
@@ -128,29 +127,7 @@ pub fn spawn(file: &str, args: &[impl AsRef<str>], options: SpawnOptions) -> Res
     n.launch.uid = options.uid;
     n.launch.gid = options.gid;
     let spawnargs = std::iter::once(options.argv0.clone().unwrap_or_else(|| n.file.clone())).chain(n.args.iter().cloned()).collect();
-    let mut pipes = vec![];
-    let mut theirs = vec![];
-    let mut early = None;
-    for (i, s) in options.stdio.list().iter().enumerate() {
-        let (ours, fd) = match s {
-            Stdio::Pipe => match stdio_pair() {
-                Ok((ours, child)) => {
-                    let fd = child.as_raw_fd();
-                    theirs.push(child);
-                    (Some(ours), ChildFd::Fd(fd))
-                }
-                Err(e) => {
-                    early.get_or_insert(errno_of(e));
-                    break;
-                }
-            },
-            Stdio::Ignore => (None, ChildFd::Ignore),
-            Stdio::Inherit => (None, ChildFd::Fd(i as i32)),
-            Stdio::Fd(fd) => (None, ChildFd::Fd(*fd)),
-        };
-        pipes.push(ours);
-        n.launch.stdio.push(fd);
-    }
+    let (mut pipes, theirs, early) = open_stdio(&options.stdio.list(), &mut n.launch);
     // Taken before the child exists: its end cannot be missed.
     let started = early.map_or_else(|| sigchld().map_err(errno_of), Err).and_then(|chld| launch(&n.launch).map(|pid| (pid, chld)));
     drop(theirs);

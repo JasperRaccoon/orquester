@@ -5146,6 +5146,7 @@ dependencies = [
  "bytes",
  "futures",
  "indexmap",
+ "node-tz",
  "rt-core",
  "rt-fs",
  "rt-js",
@@ -5673,6 +5674,7 @@ name = "toml-patch"
 version = "0.0.0"
 dependencies = [
  "indexmap",
+ "node-tz",
  "regress",
  "rt-core",
  "rt-js",

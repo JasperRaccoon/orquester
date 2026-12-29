@@ -2,7 +2,9 @@
 use crate::js::is_ws;
 use crate::utils::re;
 use crate::value::TomlTable;
+use node_tz::{days_from_civil, fields_of};
 use rt_core::{Error, Result};
+use rt_js::date::Date;
 use std::fmt;
 
 /// Which of the `Date` classes a value is.
@@ -91,7 +93,7 @@ impl TomlDate {
     pub fn to_iso_string(&self) -> Result<String> {
         let sep = if self.use_space_separator { ' ' } else { 'T' };
         Ok(match self.kind {
-            DateKind::Date => plain_iso(self.time)?,
+            DateKind::Date => Date::new(self.time).to_iso_string()?,
             DateKind::LocalDate => Parts::of(self.time).date(),
             DateKind::LocalTime => {
                 let p = Parts::of(self.time);
@@ -107,7 +109,7 @@ impl TomlDate {
                     let ms = fmt_ms(&p, &self.original_format, true);
                     format!("{}{sep}{}{ms}{offset}", p.date(), p.time())
                 }
-                None => plain_iso(self.time)?.replacen('T', &sep.to_string(), 1),
+                None => Date::new(self.time).to_iso_string()?.replacen('T', &sep.to_string(), 1),
             },
         })
     }
@@ -163,18 +165,16 @@ impl Parts {
                 ms: None,
             };
         }
-        let time = time as i64;
-        let (y, m, d) = civil_from_days(time.div_euclid(86_400_000));
-        let rest = time.rem_euclid(86_400_000);
+        let f = fields_of(time as i64);
         Self {
             // `padStart` does not know about the sign.
-            year: format!("{:0>4}", y.to_string()),
-            month: format!("{m:02}"),
-            day: format!("{d:02}"),
-            hours: format!("{:02}", rest / 3_600_000),
-            minutes: format!("{:02}", rest / 60_000 % 60),
-            seconds: format!("{:02}", rest / 1000 % 60),
-            ms: Some(rest % 1000),
+            year: format!("{:0>4}", f.year.to_string()),
+            month: format!("{:02}", f.month),
+            day: format!("{:02}", f.day),
+            hours: format!("{:02}", f.hour),
+            minutes: format!("{:02}", f.minute),
+            seconds: format!("{:02}", f.second),
+            ms: Some(f.millisecond.into()),
         }
     }
     fn date(&self) -> String {
@@ -335,38 +335,6 @@ pub(crate) fn create_date_with_original_format(new_date: &TomlDate, original_raw
         return Ok(TomlDate::offset_date_time(&format!("{}{sep}{}{ms}{offset}", p.date(), p.time()), space));
     }
     Ok(new_date.clone())
-}
-
-fn civil_from_days(days: i64) -> (i64, i64, i64) {
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    (yoe + era * 400 + i64::from(m <= 2), m, doy - (153 * mp + 2) / 5 + 1)
-}
-
-fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
-    let y = if m <= 2 { y - 1 } else { y };
-    let era = y.div_euclid(400);
-    let yoe = y.rem_euclid(400);
-    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
-    era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719_468
-}
-
-/// `Date.prototype.toISOString` of a plain date.
-fn plain_iso(time: f64) -> Result<String> {
-    let p = Parts::of(time);
-    if p.ms.is_none() {
-        return Err(Error::range_error("Invalid time value"));
-    }
-    let year = match civil_from_days((time as i64).div_euclid(86_400_000)).0 {
-        y @ 0..=9999 => format!("{y:04}"),
-        y => format!("{}{:06}", if y < 0 { '-' } else { '+' }, y.abs()),
-    };
-    Ok(format!("{year}-{}-{}T{}.{}Z", p.month, p.day, p.time(), p.ms3()))
 }
 
 /// `Date.parse` of the ISO format, any letter case; NaN for everything else. A date-time without an offset counts

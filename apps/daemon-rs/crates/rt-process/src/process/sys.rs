@@ -1,4 +1,5 @@
 //! fork/exec exactly as libuv's `uv_spawn` does it, and reaping.
+use super::options::Stdio;
 use super::signal::Signal;
 use std::ffi::CString;
 use std::io;
@@ -219,10 +220,34 @@ fn cloexec_pipe() -> io::Result<(OwnedFd, OwnedFd)> {
 
 /// A stdio `"pipe"`: (ours, non-blocking; the child's). A socket pair, as libuv makes it: every
 /// descriptor is duplex, and `/dev/stdout` cannot be reopened in the child.
-pub(crate) fn stdio_pair() -> io::Result<(UnixStream, UnixStream)> {
+fn stdio_pair() -> io::Result<(UnixStream, UnixStream)> {
     let (ours, theirs) = UnixStream::pair()?;
     ours.set_nonblocking(true)?;
     Ok((ours, theirs))
+}
+
+/// Opens a child's `stdio` into `launch`: our end of each entry (`None` when it is no pipe), the child's ends (to be kept
+/// until it runs) and the errno of a pipe that could not be made, at which it stops.
+pub(crate) fn open_stdio(stdio: &[Stdio], launch: &mut Launch) -> (Vec<Option<UnixStream>>, Vec<UnixStream>, Option<i32>) {
+    let (mut pipes, mut theirs) = (vec![], vec![]);
+    for (i, s) in stdio.iter().enumerate() {
+        let (ours, fd) = match s {
+            Stdio::Pipe => match stdio_pair() {
+                Ok((ours, child)) => {
+                    let fd = child.as_raw_fd();
+                    theirs.push(child);
+                    (Some(ours), ChildFd::Fd(fd))
+                }
+                Err(e) => return (pipes, theirs, Some(errno_of(e))),
+            },
+            Stdio::Ignore => (None, ChildFd::Ignore),
+            Stdio::Inherit => (None, ChildFd::Fd(i as i32)),
+            Stdio::Fd(fd) => (None, ChildFd::Fd(*fd)),
+        };
+        pipes.push(ours);
+        launch.stdio.push(fd);
+    }
+    (pipes, theirs, None)
 }
 
 /// How a child ended: exactly one is set.

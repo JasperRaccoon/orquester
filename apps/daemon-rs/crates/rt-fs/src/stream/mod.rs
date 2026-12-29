@@ -702,6 +702,22 @@ impl Duplex {
     pub fn close_with_handle(&self) {
         self.0.set_both(core::HANDLE_CLOSE);
     }
+    /// `socket.destroySoon()`: destroys it once everything written was flushed.
+    pub fn destroy_soon(&self) {
+        if self.writable() {
+            self.end();
+        }
+        if self.writable_finished() {
+            self.destroy();
+        } else {
+            let d = self.downgrade();
+            self.once_finish(move || {
+                if let Some(d) = d.upgrade() {
+                    d.destroy();
+                }
+            });
+        }
+    }
     fn core(&self) -> &Rc<Core> {
         &self.r.0
     }

@@ -94,24 +94,16 @@ pub struct Fields {
 }
 /// The UTC fields of `ms`, a valid time.
 pub fn fields(ms: f64) -> Fields {
-    let days = (ms / DAY).floor() as i64;
-    let rest = ms.rem_euclid(DAY) as i64;
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let month = if mp < 10 { mp + 2 } else { mp - 10 };
+    let f = node_tz::fields_of(ms.floor() as i64);
     Fields {
-        year: yoe + era * 400 + (month < 2) as i64,
-        month,
-        day: doy - (153 * mp + 2) / 5 + 1,
-        weekday: (days + 4).rem_euclid(7),
-        hours: rest / 3_600_000,
-        minutes: rest / 60_000 % 60,
-        seconds: rest / 1000 % 60,
-        ms: rest % 1000,
+        year: f.year,
+        month: i64::from(f.month) - 1,
+        day: f.day.into(),
+        weekday: f.weekday.into(),
+        hours: f.hour.into(),
+        minutes: f.minute.into(),
+        seconds: f.second.into(),
+        ms: f.millisecond.into(),
     }
 }
 
