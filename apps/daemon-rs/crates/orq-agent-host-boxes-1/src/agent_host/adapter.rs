@@ -126,8 +126,9 @@ pub struct SendTurnInput {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model_selection: Option<ModelSelection>,
     pub interaction_mode: InteractionMode,
-    /// recovery. A `continuation` turn with no `input` and no attachments against an adapter that does not declare
-    /// `promptless_turn_continuation` is a validation error, not a silently empty turn: the host checks that before calling.
+    /// The host resumes a turn an earlier run left unfinished, without new user input. A `continuation` turn with no `input` and
+    /// no attachments against an adapter that does not declare `promptless_turn_continuation` is a validation error, not a silently
+    /// empty turn: the host checks that before calling.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub continuation: Option<bool>,
 }

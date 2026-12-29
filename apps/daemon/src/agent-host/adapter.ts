@@ -150,7 +150,8 @@ export interface SendTurnInput {
   modelSelection?: ModelSelection;
   interactionMode: InteractionMode;
   /**
-   * recovery. A `continuation: true` turn with no `input` and no
+   * The host resumes a turn an earlier run left unfinished, without new user
+   * input. A `continuation: true` turn with no `input` and no
    * attachments against an adapter that does not declare
    * `promptlessTurnContinuation` is a validation error, not a silently empty
    * turn — the host checks that before calling.
