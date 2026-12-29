@@ -240,7 +240,7 @@ export class SessionProfileService {
 
   /** The refusals an upload gets before its body is read (no imports, no such profile). */
   async assertCanScanUpload(profileId: string): Promise<void> {
-    await this.requireImports().assertCanScan(profileId);
+    this.requireImports();
     await this.assertUserProfile(profileId);
   }
 
@@ -297,8 +297,8 @@ export class SessionProfileService {
   }
 
   /**
-   * What `agent` gets from the profile now — WITH secret values. For the preparation lifecycle
-   * only: never return it from a route, never log it.
+   * What `agent` gets from the profile now — WITH secret values: never return it from a route,
+   * never log it.
    */
   async resolveForAgent(profileId: string, agent: SessionProfileAgentId): Promise<ResolvedAgentProfile> {
     return resolveForAgent(await this.store.readSource(profileId), agent);

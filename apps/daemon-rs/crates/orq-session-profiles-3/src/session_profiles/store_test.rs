@@ -1,7 +1,7 @@
 //! Port of apps/daemon/src/session-profiles/store.test.ts (here, not beside the store: it needs the service).
 use super::*;
 use indexmap::IndexSet;
-use orq_config_3::config_pkg::{session_profile_deleted_file, session_profile_dir, session_profile_sources_dir};
+use orq_config_3::config_pkg::{SessionProfileManifestFile, session_profile_deleted_file, session_profile_dir, session_profile_sources_dir};
 use orq_root_3::session_profiles::errors::SessionProfileError;
 use orq_root_3::session_profiles::layout::{ProfileLayout, profile_layout};
 use orq_session_profiles_1::session_profiles::store::{CreateStoredProfileInput, SessionProfileStoreOptions, UpdateStoredProfileInput};
@@ -276,6 +276,19 @@ async fn refuses_user_edits_of_a_managed_profile_and_frees_its_name() {
     assert_eq!(store.list().await.unwrap().profiles.len(), 2, "the store itself still sees both (preparation)");
 }
 
+/// an imported profile keeps the name of a managed one
+#[rt::test]
+async fn an_imported_profile_keeps_the_name_of_a_managed_one() {
+    let h = setup().await;
+    h.store.ensure_managed(&managed_spec()).await.unwrap();
+    let StoredSessionProfile { dir, manifest, .. } = h.create("Indexer").await;
+    h.store.delete(&manifest.id, "1", Default::default()).await.unwrap();
+    let source = SessionProfileManifestFile { manifest, items: vec![] };
+    for name in ["Indexer", "Indexer copy"] {
+        assert_eq!(h.store.create_from_export(&dir, &source).await.unwrap().manifest.name, name);
+    }
+}
+
 /// no user read of a managed profile answers anything but 404 (instructions, items, preparation)
 #[rt::test]
 async fn no_user_read_of_a_managed_profile_answers_anything_but_404() {
@@ -458,7 +471,7 @@ async fn requires_exactly_one_agent_for_hooks_and_plugins() {
     let created = h.store.create_item("id-1", "2", draft(with(plugin, json!({ "agents": ["claude"] })))).await.unwrap();
     assert!(created.profile.cached_plugins.is_empty());
     // The cache slot exists, empty, for the plugin flow to fill.
-    assert!(fs::readdir(&h.store.plugin_cache_dir("id-1", &created.item_id).unwrap()).await.unwrap().is_empty());
+    assert!(fs::readdir(&h.layout("id-1").plugin_cache_dir(&created.item_id)).await.unwrap().is_empty());
 }
 
 /// keeps unknown fields and unreadable items through rewrites; an unreadable item can be deleted

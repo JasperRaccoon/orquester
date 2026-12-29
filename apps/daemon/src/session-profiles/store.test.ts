@@ -204,6 +204,16 @@ describe("SessionProfileStore — managed profiles", () => {
     assert.equal((await store.list()).profiles.length, 2, "the store itself still sees both (preparation)");
   });
 
+  it("an imported profile keeps the name of a managed one", async () => {
+    const { store } = await setup();
+    await store.ensureManaged(SPEC);
+    const { dir, manifest } = await store.create({ name: "Indexer" });
+    await store.delete(manifest.id, "1");
+    const names = [];
+    for (let n = 0; n < 2; n += 1) names.push((await store.createFromExport(dir, { manifest, items: [] })).manifest.name);
+    assert.deepEqual(names, ["Indexer", "Indexer copy"]);
+  });
+
   it("no user read of a managed profile answers anything but 404 (instructions, items, preparation)", async () => {
     const { store, service } = await setup();
     await store.ensureManaged(SPEC);
@@ -370,7 +380,7 @@ describe("SessionProfileStore — items", () => {
   });
 
   it("requires exactly one agent for hooks and plugins, and a hook event that agent fires", async () => {
-    const { store } = await setup();
+    const { appdir, store } = await setup();
     await store.create({ name: "P" });
     const hook = { kind: "hook" as const, hook: { event: "Stop", command: "notify" } };
     await rejects(store.createItem("id-1", "1", hook), "INVALID_ITEM");
@@ -386,7 +396,7 @@ describe("SessionProfileStore — items", () => {
     const created = await store.createItem("id-1", "2", { ...plugin, agents: ["claude"] });
     assert.equal(created.profile.cachedPlugins.size, 0);
     // The cache slot exists, empty, for the plugin flow to fill.
-    assert.deepEqual(await readdir(store.pluginCacheDir("id-1", created.itemId)), []);
+    assert.deepEqual(await readdir(profileLayout(sessionProfileDir(appdir, "id-1")).pluginCacheDir(created.itemId)), []);
   });
 
   it("keeps unknown fields and unreadable items through rewrites; an unreadable item can be deleted", async () => {

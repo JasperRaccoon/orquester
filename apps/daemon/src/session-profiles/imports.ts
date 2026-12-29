@@ -257,11 +257,6 @@ export class SessionProfileImports {
     return this.opened(profileId, await this.scanner.scanUpload("portable", name, filePath));
   }
 
-  /** Refusals decided before an upload is read (a missing profile). */
-  async assertCanScan(profileId: string): Promise<void> {
-    await this.store.read(profileId);
-  }
-
   async takeScan(profileId: string, importId: string, request: TakeSessionProfileImportRequest): Promise<StoredImportResult> {
     if (this.scans.get(importId) !== profileId) throw profileErrors.importNotFound(importId);
     // A take is single-use: a revision already stale must not burn the scan (the store checks again).

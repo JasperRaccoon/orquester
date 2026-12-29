@@ -13,8 +13,9 @@
  *   duplicated profile is built in a hidden temp directory and renamed into place; a deleted one
  *   is renamed away before it is removed.
  * - Secrets: MCP env/header VALUES live only in `secrets.json` (0600, in a 0700 directory) and
- *   are never returned by anything here except {@link SessionProfileStore.readSource}, whose
- *   result is for preparers only. Error messages never quote a value.
+ *   are never returned by anything here except {@link SessionProfileStore.readSource} and
+ *   {@link SessionProfileStore.snapshotSource}, whose results are for preparers and copies only.
+ *   Error messages never quote a value.
  * - Tolerance: an item that does not read is reported and kept verbatim (it can still be
  *   deleted); a profile whose manifest does not read is listed as an error and never rewritten.
  */
@@ -463,11 +464,6 @@ export class SessionProfileStore {
     return file !== null && Object.hasOwn(file.profiles, profileId) ? file.profiles[profileId]!.name : undefined;
   }
 
-  /** A plugin item's cache slot: where the plugin flow puts its files. */
-  pluginCacheDir(profileId: string, itemId: string): string {
-    return this.layout(profileId).pluginCacheDir(itemId);
-  }
-
   // -------------------------------------------------------------------------
   // Profiles
   // -------------------------------------------------------------------------
@@ -668,20 +664,7 @@ export class SessionProfileStore {
   /** Removes the item — an unreadable one too — then its files and secrets. */
   async deleteItem(profileId: string, itemId: string, revision: string): Promise<StoredSessionProfile> {
     const { profile } = await this.mutate(profileId, revision, async (state) => {
-      const [entry] = state.file.items.splice(this.itemIndex(state.file, itemId), 1);
-      const { layout } = state;
-      const kind = entry?.ok ? entry.record.kind : undefined;
-      state.afterCommit.push(async () => {
-        if (kind === undefined || kind === "skill") await rm(layout.skillDir(itemId), { recursive: true, force: true });
-        if (kind === undefined || kind === "command") await rm(layout.commandFile(itemId), { force: true });
-        if (kind === undefined || kind === "plugin") await rm(layout.pluginCacheDir(itemId), { recursive: true, force: true });
-        const secrets = await state.secrets();
-        if (itemId in secrets.items || itemId in secrets.unreadable) {
-          delete secrets.items[itemId];
-          delete secrets.unreadable[itemId];
-          await this.writeSecrets(layout, secrets);
-        }
-      });
+      this.dropItem(state, itemId, true);
     });
     return profile;
   }
@@ -735,7 +718,7 @@ export class SessionProfileStore {
             continue;
           }
           if (policy === "replace") {
-            for (const clash of clashes) this.dropItem(state, clash);
+            for (const clash of clashes) this.dropItem(state, clash, false);
             notes.push(`Replaced the profile's ${label}.`);
           } else if (kind !== "hook" && kind !== "plugin") {
             // keep-both
@@ -803,9 +786,7 @@ export class SessionProfileStore {
   async createFromExport(dir: string, source: SessionProfileManifestFile): Promise<StoredSessionProfile> {
     return this.queue.run(CATALOG, async () => {
       const wanted = profileName(source.manifest.name);
-      const { profiles } = await this.list();
-      const taken = profiles.some((profile) => profile.manifest.name.toLowerCase() === wanted.toLowerCase());
-      const name = taken ? await this.copyName(wanted) : wanted;
+      const name = (await this.takenNames()).has(wanted.toLowerCase()) ? await this.copyName(wanted) : wanted;
       const id = this.newId();
       const now = this.now().toISOString();
       await this.materialize(id, async (tmp) => {
@@ -882,20 +863,23 @@ export class SessionProfileStore {
     return ids;
   }
 
-  /** Removes an item inside a mutation; its files and secrets go after the commit (as `deleteItem`). */
-  private dropItem(state: MutationState, itemId: string): void {
-    const index = state.file.items.findIndex((entry) => entryId(entry) === itemId);
-    if (index < 0) return;
-    const [entry] = state.file.items.splice(index, 1);
+  /**
+   * Removes an item inside a mutation; its files (of any kind when it is unreadable) and secrets go
+   * after the commit. `unreadableSecrets`: also secrets that do not read — a delete drops them, an
+   * import that replaces the item leaves them.
+   */
+  private dropItem(state: MutationState, itemId: string, unreadableSecrets: boolean): void {
+    const [entry] = state.file.items.splice(this.itemIndex(state.file, itemId), 1);
     const kind = entry?.ok ? entry.record.kind : undefined;
     const { layout } = state;
     state.afterCommit.push(async () => {
-      if (kind === "skill") await rm(layout.skillDir(itemId), { recursive: true, force: true });
-      if (kind === "command") await rm(layout.commandFile(itemId), { force: true });
-      if (kind === "plugin") await rm(layout.pluginCacheDir(itemId), { recursive: true, force: true });
+      if (kind === undefined || kind === "skill") await rm(layout.skillDir(itemId), { recursive: true, force: true });
+      if (kind === undefined || kind === "command") await rm(layout.commandFile(itemId), { force: true });
+      if (kind === undefined || kind === "plugin") await rm(layout.pluginCacheDir(itemId), { recursive: true, force: true });
       const secrets = await state.secrets();
-      if (itemId in secrets.items) {
+      if (itemId in secrets.items || (unreadableSecrets && itemId in secrets.unreadable)) {
         delete secrets.items[itemId];
+        if (unreadableSecrets) delete secrets.unreadable[itemId];
         await this.writeSecrets(layout, secrets);
       }
     });
@@ -1191,17 +1175,18 @@ export class SessionProfileStore {
     return index;
   }
 
+  /** The lower-case names of the user's profiles; a managed profile's name is free to the user. */
+  private async takenNames(exceptId?: string): Promise<Set<string>> {
+    const manifests = (await this.list()).profiles.map((profile) => profile.manifest);
+    return new Set(manifests.filter((manifest) => !isManaged(manifest) && manifest.id !== exceptId).map((manifest) => manifest.name.toLowerCase()));
+  }
+
   private async assertNameFree(name: string, exceptId?: string): Promise<void> {
-    const { profiles } = await this.list();
-    const lower = name.toLowerCase();
-    if (profiles.some((profile) => !isManaged(profile.manifest) && profile.manifest.id !== exceptId && profile.manifest.name.toLowerCase() === lower)) {
-      throw errors.nameTaken(name);
-    }
+    if ((await this.takenNames(exceptId)).has(name.toLowerCase())) throw errors.nameTaken(name);
   }
 
   private async copyName(name: string): Promise<string> {
-    const { profiles } = await this.list();
-    const taken = new Set(profiles.filter((profile) => !isManaged(profile.manifest)).map((profile) => profile.manifest.name.toLowerCase()));
+    const taken = await this.takenNames();
     for (let n = 1; ; n += 1) {
       const suffix = n === 1 ? " copy" : ` copy ${n}`;
       const candidate = `${name.slice(0, SESSION_PROFILE_NAME_MAX - suffix.length)}${suffix}`;
@@ -1459,40 +1444,28 @@ function mergeSettings(record: SessionProfileSettingsRecord, draft: SessionProfi
     next.hideBuiltinSkills = hide;
   }
   if (draft.claudeWorkflowTool !== undefined) next.claudeWorkflowTool = draft.claudeWorkflowTool;
-  if (draft.knowledgeCollections !== undefined) next.knowledgeCollections = knowledgeCollectionIds(draft.knowledgeCollections);
-  if (draft.knowledgeGraphs !== undefined) next.knowledgeGraphs = knowledgeGraphIds(draft.knowledgeGraphs);
+  if (draft.knowledgeCollections !== undefined) {
+    next.knowledgeCollections = knowledgeIds(draft.knowledgeCollections, "knowledgeCollections", SESSION_PROFILE_KNOWLEDGE_COLLECTIONS_MAX, "collection");
+  }
+  if (draft.knowledgeGraphs !== undefined) {
+    next.knowledgeGraphs = knowledgeIds(draft.knowledgeGraphs, "knowledgeGraphs", SESSION_PROFILE_KNOWLEDGE_GRAPHS_MAX, "graph");
+  }
   return next;
 }
 
-/** Knowledge Graph: the graph ids a profile selects whole, checked and deduplicated like {@link knowledgeCollectionIds}. */
-function knowledgeGraphIds(ids: readonly string[]): string[] {
-  if (!Array.isArray(ids)) throw errors.invalid("settings.knowledgeGraphs must be an array of graph ids.");
-  const unique = [...new Set(ids)];
-  if (unique.length > SESSION_PROFILE_KNOWLEDGE_GRAPHS_MAX) {
-    throw errors.invalid(`settings.knowledgeGraphs names more than ${SESSION_PROFILE_KNOWLEDGE_GRAPHS_MAX} graphs.`);
-  }
-  for (const id of unique) {
-    if (typeof id !== "string" || !SESSION_PROFILE_KNOWLEDGE_COLLECTION_ID_PATTERN.test(id)) {
-      throw errors.invalid("settings.knowledgeGraphs holds a value that is not a graph id.");
-    }
-  }
-  return unique;
-}
-
 /**
- * Knowledge Graph: a profile's ticked collection ids, checked and deduplicated (order kept). Ids
- * are never checked against the collections that exist: a collection deleted later stays listed
- * and is ignored (`resolveSessionProfileSettings`), and an export carries ids from its server.
+ * Knowledge Graph: the collection or graph ids of a profile (`settings.<field>`), checked and
+ * deduplicated (order kept). Ids are never checked against the collections that exist: a
+ * collection deleted later stays listed and is ignored (`resolveSessionProfileSettings`), and an
+ * export carries ids from its server.
  */
-function knowledgeCollectionIds(ids: readonly string[]): string[] {
-  if (!Array.isArray(ids)) throw errors.invalid("settings.knowledgeCollections must be an array of collection ids.");
+function knowledgeIds(ids: readonly string[], field: string, max: number, noun: string): string[] {
+  if (!Array.isArray(ids)) throw errors.invalid(`settings.${field} must be an array of ${noun} ids.`);
   const unique = [...new Set(ids)];
-  if (unique.length > SESSION_PROFILE_KNOWLEDGE_COLLECTIONS_MAX) {
-    throw errors.invalid(`settings.knowledgeCollections names more than ${SESSION_PROFILE_KNOWLEDGE_COLLECTIONS_MAX} collections.`);
-  }
+  if (unique.length > max) throw errors.invalid(`settings.${field} names more than ${max} ${noun}s.`);
   for (const id of unique) {
     if (typeof id !== "string" || !SESSION_PROFILE_KNOWLEDGE_COLLECTION_ID_PATTERN.test(id)) {
-      throw errors.invalid("settings.knowledgeCollections holds a value that is not a collection id.");
+      throw errors.invalid(`settings.${field} holds a value that is not a ${noun} id.`);
     }
   }
   return unique;
