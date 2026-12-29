@@ -58,15 +58,13 @@ async fn exit_code_stdout_and_stderr_come_back_argv_reaches_the_cli_verbatim() {
     assert_eq!(run_agent_cli(run(&cli.bin, &["0"], 10_000)).await.unwrap().code, Some(0));
 }
 
-/// input is fed to stdin; without input stdin is empty
+/// the CLI's stdin is empty
 #[rt::test]
-async fn input_is_fed_to_stdin_without_input_stdin_is_empty() {
+async fn the_clis_stdin_is_empty() {
     let cli = fake_cli(
         r#"let data = ""; process.stdin.on("data", (c) => (data += c)); process.stdin.on("end", () => process.stdout.write("[" + data + "]"));"#,
     )
     .await;
-    let fed = AgentCliRun { input: Some("hello\n".to_owned()), ..run(&cli.bin, &[], 10_000) };
-    assert_eq!(run_agent_cli(fed).await.unwrap().stdout, "[hello\n]");
     assert_eq!(run_agent_cli(run(&cli.bin, &[], 10_000)).await.unwrap().stdout, "[]");
 }
 
@@ -209,6 +207,37 @@ async fn a_helper_that_escaped_the_group_does_not_hold_a_timed_out_run() {
     let result = result.expect("the run is still pending").unwrap();
     assert_eq!((result.timed_out, result.code, result.signal), (true, None, Some(SIGTERM)));
     assert!(ended.is_ok(), "the helper had left the group");
+}
+
+/// a helper that escaped the group does not hold the run of an ended CLI past the deadline
+#[rt::test]
+async fn a_helper_that_escaped_the_group_does_not_hold_the_run_of_an_ended_cli() {
+    // The helper gets ready once its parent is gone, and ends by itself so that a run waiting for it ends too.
+    let cli = fake_cli(
+        r#"const helper = `const { mkdirSync, writeFileSync } = require("node:fs"); const parent = ${process.pid}; const poll = setInterval(() => {
+          if (process.ppid === parent) return;
+          clearInterval(poll); writeFileSync(process.argv[1], String(process.pid)); mkdirSync(process.argv[2]); setTimeout(() => {}, 10_000);
+        }, 5);`;
+        require("node:child_process").spawn(process.execPath, ["-e", helper, ...args], { detached: true, stdio: "inherit" }).unref();"#,
+    )
+    .await;
+    let (pid_file, watched) = (path::join(&[&cli.root, "pid"]), path::join(&[&cli.root, "watched"]));
+    fs::mkdir(&watched, Default::default()).await.unwrap();
+    let (watcher, ready) = first_change(&watched);
+    let args = [pid_file.as_str(), &path::join(&[&watched, "ready"])];
+    let pending = rt::spawn(run_agent_cli(AgentCliRun { kill_grace_ms: Some(100), ..run(&cli.bin, &args, 30_000) }));
+    let started = rt::time::timeout(10_000, ready).await;
+    watcher.close();
+    tokio::time::pause();
+    rt::time::advance(30_000).await;
+    rt::time::advance(100).await;
+    tokio::time::resume();
+    let result = pending.await.unwrap();
+    assert!(started.is_some(), "the helper never got ready");
+    // Alive until here: the run did not wait for it.
+    let helper: i64 = fs::read_file_to_string(&pid_file).await.unwrap().parse().unwrap();
+    assert!(process::kill(helper, SIGKILL).is_ok(), "the run waited for the helper");
+    assert_eq!((result.timed_out, result.code, result.signal), (true, Some(0), None));
 }
 
 /// output is capped per stream with a marker, and the child is still drained to its exit

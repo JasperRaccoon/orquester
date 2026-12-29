@@ -60,8 +60,6 @@ interface AgentCliRun {
   /** Deadline for the whole run. */
   timeoutMs: number;
   cwd?: string;
-  /** Written to stdin, which is then closed; without it stdin is `/dev/null`. */
-  input?: string;
   /**
    * Added to the built environment last. May deliberately set an agent home
    * (`CODEX_HOME=<homes.codexHome>`); `ORQUESTER_*` names are refused.
@@ -164,8 +162,9 @@ class CappedOutput {
 
 /**
  * Runs the CLI and resolves when it has exited and its output is drained —
- * whatever the exit code. Rejects only when it could not be started (a
- * missing binary, a bad cwd, a refused env name).
+ * whatever the exit code; past the deadline it no longer waits for the output.
+ * Rejects only when it could not be started (a missing binary, a bad cwd, a
+ * refused env name).
  */
 export function runAgentCli(run: AgentCliRun): Promise<AgentCliResult> {
   const env = buildAgentCliEnv({ bin: run.bin, extra: run.env });
@@ -177,7 +176,7 @@ export function runAgentCli(run: AgentCliRun): Promise<AgentCliResult> {
       shell: false,
       // Its own process group, so a deadline also reaches the helpers it spawned.
       detached: true,
-      stdio: [run.input === undefined ? "ignore" : "pipe", "pipe", "pipe"],
+      stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true
     });
     const stdout = new CappedOutput(CLI_OUTPUT_MAX_BYTES);
@@ -195,10 +194,19 @@ export function runAgentCli(run: AgentCliRun): Promise<AgentCliResult> {
       }
     };
 
+    // A helper that escaped the group could hold the pipes open forever.
+    const dropOutput = (): void => {
+      child.stdout?.destroy();
+      child.stderr?.destroy();
+    };
+
     const deadline = setTimeout(() => {
       timedOut = true;
       signalGroup("SIGTERM");
-      killTimer = setTimeout(() => signalGroup("SIGKILL"), graceMs);
+      killTimer = setTimeout(() => {
+        signalGroup("SIGKILL");
+        dropOutput();
+      }, graceMs);
     }, run.timeoutMs);
 
     const finish = (): void => {
@@ -215,11 +223,7 @@ export function runAgentCli(run: AgentCliRun): Promise<AgentCliResult> {
       rejectPromise(error);
     });
     child.once("exit", () => {
-      if (timedOut) {
-        // A helper that escaped the group could hold the pipes open forever; the CLI itself is gone.
-        child.stdout?.destroy();
-        child.stderr?.destroy();
-      }
+      if (timedOut) dropOutput();
     });
     child.once("close", (code, signal) => {
       if (settled) return;
@@ -227,12 +231,6 @@ export function runAgentCli(run: AgentCliRun): Promise<AgentCliResult> {
       finish();
       resolvePromise({ code, signal, stdout: stdout.text(), stderr: stderr.text(), timedOut });
     });
-
-    if (child.stdin) {
-      // A child that exits without reading its input must not crash the daemon with EPIPE.
-      child.stdin.on("error", () => undefined);
-      child.stdin.end(run.input);
-    }
   });
 }
 
