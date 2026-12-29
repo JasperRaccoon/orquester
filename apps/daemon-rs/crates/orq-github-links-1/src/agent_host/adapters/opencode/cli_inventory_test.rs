@@ -57,8 +57,8 @@ async fn models_verbose_yields_providers_models_and_the_connected_list() {
 /// a body line that looks like a slug does not flush the model
 #[rt::test(paused)]
 async fn a_body_line_that_looks_like_a_slug_does_not_flush_the_model() {
-    // T3 learned this the hard way: an OpenRouter model whose `id` is `vendor/model` produces a body line with no interior whitespace
-    // that also matches the slug pattern. Without the `{`-guard plus the "only outside a body" rule, the model is silently dropped.
+    // An OpenRouter `id` of `vendor/model` gives a body line with no interior whitespace that matches the slug pattern; without
+    // is_slug_line's JSON-punctuation check the model is silently dropped.
     let output = "openrouter/vendor/model-x\n{\n\"id\":\n\"vendor/model-x\",\n\"name\": \"Model X\"\n}\n";
     let list = harness(Mode::Ok).models(output).load().await.unwrap().providers;
     assert_eq!(list.connected, ["openrouter"]);

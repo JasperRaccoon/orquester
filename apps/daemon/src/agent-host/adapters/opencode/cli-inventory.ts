@@ -26,7 +26,7 @@
 
 import type { AdapterLogger } from "../../adapter.ts";
 import { withDeadline } from "../../support/deadline.ts";
-import { spawnProviderChild, type ProviderChild } from "../../support/spawn.ts";
+import { describeExit, spawnProviderChild, type ProviderChild } from "../../support/spawn.ts";
 import type {
   OpenCodeAgentRow,
   OpenCodeModelRow,
@@ -101,7 +101,7 @@ async function runOpenCodeCli(input: RunOpenCodeCliInput): Promise<CliCommandRes
       ...(input.signal !== undefined ? { signal: input.signal } : {})
     });
     if (reason.kind !== "exit") {
-      return { stdout, code: -1, failure: describeExitReason(reason) };
+      return { stdout, code: -1, failure: describeExit(reason) };
     }
     return { stdout, code: reason.code };
   } catch (error) {
@@ -112,10 +112,6 @@ async function runOpenCodeCli(input: RunOpenCodeCliInput): Promise<CliCommandRes
 
 function describe(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
-}
-
-function describeExitReason(reason: { kind: string }): string {
-  return reason.kind === "signal" ? "killed by a signal" : "failed to spawn";
 }
 
 // ---------------------------------------------------------------------------
@@ -164,11 +160,6 @@ function isSlugLine(line: string): boolean {
 /**
  * `opencode models --verbose` prints a `provider/model` slug line followed by
  * that model's pretty-printed JSON body.
- *
- * The `{`-guard is load-bearing, and T3 learned it the hard way: a body line
- * with no interior whitespace and a `/` in one of its values — an OpenRouter
- * model whose `id` is `vendor/model` — also matches `SLUG_LINE_RE`, which
- * would flush an empty body and silently drop the model.
  */
 function parseModelsCliOutput(stdout: string): ProviderListResponse {
   const providers = new Map<string, OpenCodeProviderRow>();
@@ -220,33 +211,12 @@ function parseModelsCliOutput(stdout: string): ProviderListResponse {
 
 /** `opencode agent list` — a `name (mode)` header, then its permission JSON. */
 function parseAgentListCliOutput(stdout: string): OpenCodeAgentRow[] {
-  const agents: OpenCodeAgentRow[] = [];
-  let header: { name: string; mode: string } | null = null;
-  let body: string[] = [];
-
-  const flush = (): void => {
-    if (header !== null) {
-      agents.push({
-        name: header.name,
-        mode: header.mode as OpenCodeAgentRow["mode"],
-        hidden: KNOWN_HIDDEN_AGENTS.has(header.name)
-      });
-    }
-    header = null;
-    body = [];
-  };
-
-  for (const line of stdout.split("\n")) {
+  return stdout.split("\n").flatMap((line) => {
     const match = line.trimStart().startsWith("{") ? null : AGENT_HEADER_RE.exec(line);
-    if (match !== null && match[1] !== undefined && match[2] !== undefined) {
-      flush();
-      header = { name: match[1].trim(), mode: match[2] };
-    } else if (header !== null) {
-      body.push(line);
-    }
-  }
-  flush();
-  return agents;
+    if (match === null) return [];
+    const name = match[1]!.trim();
+    return [{ name, mode: match[2] as OpenCodeAgentRow["mode"], hidden: KNOWN_HIDDEN_AGENTS.has(name) }];
+  });
 }
 
 /**

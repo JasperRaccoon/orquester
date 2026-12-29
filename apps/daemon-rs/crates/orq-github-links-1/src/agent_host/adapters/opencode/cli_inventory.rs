@@ -19,7 +19,7 @@ use orq_adapter_opencode_1::agent_host::adapters::opencode::routes::{
 };
 use orq_adapter_opencode_2::agent_host::adapters::opencode::snapshot::OpenCodeInventory;
 use orq_agent_host_boxes_1::agent_host::adapter::AdapterLogger;
-use orq_agent_host_session_tools_1::agent_host::support::spawn::{ChildExitReason, ProviderChild, SpawnProviderChildOptions, spawn_provider_child};
+use orq_agent_host_session_tools_1::agent_host::support::spawn::{ChildExitReason, ProviderChild, SpawnProviderChildOptions, describe_exit, spawn_provider_child};
 use orq_agent_host_support_2::agent_host::support::deadline::{DeadlineOptions, with_deadline};
 use rt::abort::AbortSignal;
 use rt::json::{self, Value};
@@ -126,8 +126,7 @@ async fn run_open_code_cli(input: RunOpenCodeCliInput<'_>) -> CliCommandResult {
         .signal(signal.cloned());
     let (code, failure) = match with_deadline(async { Ok(exited.await) }, options).await {
         Ok(ChildExitReason::Exit { code }) => (code, None),
-        Ok(ChildExitReason::Signal { .. }) => (-1, Some("killed by a signal".into())),
-        Ok(ChildExitReason::SpawnError { .. }) => (-1, Some("failed to spawn".into())),
+        Ok(reason) => (-1, Some(describe_exit(&reason))),
         Err(error) => {
             child.kill().await;
             (-1, Some(error.message().into()))
@@ -170,10 +169,6 @@ fn is_slug_line(line: &str) -> bool {
 }
 
 /// `opencode models --verbose` prints a `provider/model` slug line followed by that model's pretty-printed JSON body.
-///
-/// The `{`-guard is load-bearing, and T3 learned it the hard way: a body line with no interior whitespace and a `/` in one of its values
-/// (an OpenRouter model whose `id` is `vendor/model`) also matches [`slug_line_re`], which would flush an empty body and silently drop
-/// the model.
 fn parse_models_cli_output(stdout: &str) -> ProviderListResponse {
     let mut providers: IndexMap<String, OpenCodeProviderRow> = IndexMap::new();
     let mut current: Option<(&str, Vec<&str>)> = None;

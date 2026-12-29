@@ -52,10 +52,9 @@ test("models --verbose yields providers, models and the connected list", async (
 });
 
 test("a body line that looks like a slug does not flush the model", async (t) => {
-  // T3 learned this the hard way: an OpenRouter model whose `id` is
-  // `vendor/model` produces a body line with no interior whitespace that also
-  // matches the slug pattern. Without the `{`-guard plus the "only outside a
-  // body" rule, the model is silently dropped.
+  // An OpenRouter `id` of `vendor/model` gives a body line with no interior
+  // whitespace that matches the slug pattern; without isSlugLine's
+  // JSON-punctuation check the model is silently dropped.
   const output = `openrouter/vendor/model-x
 {
 "id":
