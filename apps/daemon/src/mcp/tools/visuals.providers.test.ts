@@ -1,8 +1,7 @@
 /**
- * `html_render` and `html_preview` through every provider (ported
- * from `session-tools/html/providers.test.ts` to the unified
- * catalog): the catalog tool's REAL result, as THE executor answers
- * a chat caller, carried in each provider's own recorded frame
+ * `html_render` and `html_preview` through every provider: the
+ * catalog tool's REAL result, as THE executor answers a chat
+ * caller, carried in each provider's own recorded frame
  * shape, through the adapter's normaliser and the host's ingestion
  * (with the chat catalog's names, as the host passes its tool
  * names) to the rows `events.ndjson` persists and the wire carries.

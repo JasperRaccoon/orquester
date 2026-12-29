@@ -1,7 +1,6 @@
 /**
- * The `visuals` family, ported from `session-tools/html/html.test.ts` and run
- * through THE executor as a chat caller: what it may send and what it gets
- * back. Advertised metadata and byte budgets live in
+ * The `visuals` family run through THE executor as a chat caller: what it may
+ * send and what it gets back. Advertised metadata and byte budgets live in
  * `catalog/registry.test.ts`, measured through the serializers clients consume.
  */
 
