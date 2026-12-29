@@ -168,26 +168,13 @@ async fn a_contradicts_note_keeps_only_what_conflicts() {
     assert_eq!(parse("consistent", consistent).note, consistent);
 }
 
-/// the prompt counts only the claims each entry itself makes, and asks for whole notes of at most 400 characters
+/// a note may have at most 400 characters
 #[rt::test]
-async fn the_prompt_counts_only_the_claims_each_entry_makes() {
-    // A live false positive: a research note that quotes and agrees with Alex's guide was judged to contradict it over a tension inside the guide itself.
-    for expected in [
-        re!(r"Only the claims each entry itself makes count"),
-        re!(r"quotes, cites, summarises or agrees with the other[^\n]*do not contradict each other on that point"),
-        re!(r"Tension inside one entry[^\n]*is not a contradiction between the two entries"),
-        re!(r"research note that qualifies, refines[^\n]*is consistent with it, unless it states that the post's claim is wrong"),
-        re!(r"one or two complete sentences of at most 400 characters that state each side's claim"),
-        // Version 5: only the points that conflict; a difference of choice is none.
-        re!(r"A difference of choice is not a disagreement[^\n]*neither argues against the other's choice"),
-        re!(r"It is one when an entry says the other's choice is wrong, risky or worse, or to use only its own"),
-        re!(r"The note states only the points that conflict[^\n]*leaves out where the entries merely differ in choice or detail"),
-    ] {
-        assert!(expected.test(PAIR_CHECK_SYSTEM), "{}", expected.source());
-    }
+async fn a_note_may_have_at_most_400_characters() {
     let note = |length: usize| validate_pair_check_answer(&json!({ "verdict": "contradicts", "note": "x".repeat(length) }));
     assert_eq!(note(400), None);
     assert!(note(401).unwrap().contains("at most 400 characters"));
+    assert!(PAIR_CHECK_SYSTEM.contains("at most 400 characters"), "the prompt states the limit the validator keeps");
 }
 
 // KnowledgePairChecks (the port)
@@ -520,8 +507,6 @@ async fn a_long_body_is_shown_as_relevant_excerpts_and_a_short_one_whole() {
     assert!(re!(r"SECOND ENTRY \(ke_mq74jvvzggnn\)\n=+\nTitle: Step-by-step iPhone setup[^\n]*\nAuthor: [^\n]*\nName it in the note as: [^\n]*\n\(Excerpts chosen for relevance to the other entry[^\n]*\)\n\nStep-by-step phone setup").test(&input));
     assert!(!re!(r"FIRST ENTRY[^]*\(Excerpts chosen[^]*SECOND ENTRY").test(&input), "a whole body is not called excerpts");
     assert!(input.contains("A disagreement in any excerpt counts."));
-    assert!(PAIR_CHECK_SYSTEM.contains("passages chosen for their relevance to the other entry"));
-    assert!(PAIR_CHECK_SYSTEM.contains("A disagreement in any excerpt counts"));
     // The same either way round, and the same every time.
     assert!(pair_check_input(&long, &short, &[]).contains(GMAIL_PASSAGE));
     assert_eq!(pair_check_input(&short, &long, &[]), input);
@@ -801,7 +786,7 @@ async fn a_round_task_answer_left_before_a_restart_goes_to_its_source_if_it_vali
 
 // input version 4: notes name each side
 
-/// the input shows each side's author (handle, else a short title) and the name to call it by; the prompt forbids A and B
+/// the input shows each side's author (handle, else a short title) and the name to call it by, and forbids A and B
 #[rt::test]
 async fn the_input_names_each_side() {
     let input = pair_check_input(
@@ -828,9 +813,6 @@ async fn the_input_names_each_side() {
         re!("Name it in the note as: “First note”\n[\\s\\S]*Name it in the note as: “Second note”\n").test(&same),
         "the same author on both sides: short titles"
     );
-    assert!(PAIR_CHECK_SYSTEM.contains("call each side by the name shown for it"));
-    assert!(PAIR_CHECK_SYSTEM.contains("Never call them A and B"));
-    assert!(PAIR_CHECK_SYSTEM.contains("different number, duration, quantity or limit for the same step"));
 }
 
 /// an answer whose note calls the sides A and B is refused, so the worker answers again

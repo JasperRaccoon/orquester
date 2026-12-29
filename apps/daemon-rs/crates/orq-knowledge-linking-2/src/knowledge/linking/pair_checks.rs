@@ -34,19 +34,16 @@
 //! pair, with both content hashes: a check of an entry edited since is stale (`all`/`get` leave it out) until the pair is checked again.
 //!
 //! The task shows each entry's title and body; a body longer than [`PAIR_CHECK_BODY_CHARS`] as its opening and the passages most relevant to the other entry
-//! ([`pair_check_excerpt`], `search/excerpts.rs`), the pair's focus concepts' first. A check records its input version ([`PAIR_CHECK_INPUT_VERSION`]). A
-//! `contradicts` one asked before version 5 (before 4 its note calls the sides "A" and "B"; before 3 its prompt counted claims an entry only quotes or reports;
-//! before 5 its note could bundle a difference of choice with the conflict) is asked again once, whichever tier finds the pair, or none
-//! ([`KnowledgePairChecks::recheck_pairs`]); a `consistent` or `unrelated` one asked on version 1 (each body's opening only) of a body that version cut, or before
-//! version 4 of a pair the numbers tier finds (that prompt let a different number for one step pass as agreement), is a candidate again, once
-//! ([`pair_check_needs_recheck`]).
+//! ([`pair_check_excerpt`], `search/excerpts.rs`), the pair's focus concepts' first. A check records its input version ([`PAIR_CHECK_INPUT_VERSION`],
+//! which lists what each changed); one whose version no longer counts is asked again once ([`pair_check_needs_recheck`],
+//! [`KnowledgePairChecks::recheck_pairs`]).
 use super::state::write_after;
 use async_trait::async_trait;
 use indexmap::{IndexMap, IndexSet};
 use orq_api_5::api_pkg::{KnowledgeConceptRef, KnowledgeEntry};
 use orq_config_3::config_pkg::{KnowledgePairCheckRecord, KnowledgePairChecksFile, KnowledgeRoundAttemptRecord, empty_knowledge_pair_checks_file, read_knowledge_pair_checks_file, serialize_knowledge_pair_checks_file};
 use orq_knowledge_linking_1::knowledge::linking::context::KnowledgeLinkGraphView;
-use orq_knowledge_linking_1::knowledge::linking::inbox::{INBOX_DIR, InboxTaskEnvelope, KnowledgeLinkingLogger, OUTBOX_DIR, read_envelope};
+use orq_knowledge_linking_1::knowledge::linking::inbox::{INBOX_DIR, KnowledgeLinkingLogger, OUTBOX_DIR, read_envelope};
 use orq_knowledge_linking_1::knowledge::ports::{KnowledgePairCheck, KnowledgePairChecksPort, KnowledgeRoundTask, KnowledgeRoundTaskSource};
 use orq_knowledge_search_1::knowledge::search::contradictions::{ContradictionSide, is_survey_entry, note_uses_side_letters, side_names, strip_non_conflict_sentences};
 use orq_knowledge_search_1::knowledge::search::filters::normalize_author;
@@ -501,10 +498,8 @@ rt::string_enum! {
         Shared = "shared",
     }
 }
-/// Candidates are taken tier by tier: the concept graph already says they disagree (`contradicts` edge: a check confirms or drops it; a `contradicts` verdict to
-/// ask again ranks with them), then signs of opposite advice (a concept and its negation; two saved posts that speak of the same tool with opposite polarity;
-/// different values for the same decision), then different numbers for one claim, then the close pairs sharing a claim. Within a tier, saved posts by different
-/// authors go first, then other pairs by different authors (a note or research note on one side), then one author's own entries; closest first within those.
+/// The tiers, in the order candidates are taken (see the module header); a `contradicts` verdict to ask again ranks with the first. Within a tier:
+/// [`pair_check_priority`], then closest first.
 pub const PAIR_CHECK_REASONS: &[PairCandidateReason] = &[
     PairCandidateReason::Contradicts,
     PairCandidateReason::Negation,
@@ -524,7 +519,7 @@ pub struct PairCandidate {
     pub similarity: Option<f64>,
     pub reason: PairCandidateReason,
     /// The concepts the pair was found through, for `Contradicts`, `Negation`, `Opposed`, `Alternatives` and `Numbers` (the two ends of the edge, the concept and its
-    /// negation, the two values, the two numbers): their passages are shown first ([`pair_check_input`]). Empty for `Shared`.
+    /// negation, the Tools both name, the two values, the two numbers): their passages are shown first ([`pair_check_input`]). Empty for `Shared`.
     pub focus: Vec<KnowledgeConceptRef>,
 }
 impl Deref for PairCandidate {
@@ -791,9 +786,9 @@ fn stances(title: &str, body: &str) -> HashMap<String, u8> {
     out
 }
 
-/// The word two entries (their concepts and [`stances`]) give opposite advice about: a content word of a Tool of either (not a word of their platforms, companies
-/// or people: [`ENTITY_TYPES`]) that both name, one negatively and the other as something to use ("do not use NordVPN" / "I use NordVPN"; "TikTok knows you're
-/// using a VPN" / "host your own VPN"). The first such word of the Tools in order.
+/// The word two entries (their concepts and [`stances`]) give opposite advice about: a content word in the Tool names of both (not a word of their platforms,
+/// companies or people: [`ENTITY_TYPES`]) that one names negatively and the other as something to use ("do not use NordVPN" / "I use NordVPN"; "TikTok knows
+/// you're using a VPN" / "host your own VPN"). The first such word of the Tools in order.
 fn opposed_subject(a: (&[KnowledgeConceptRef], &HashMap<String, u8>), b: (&[KnowledgeConceptRef], &HashMap<String, u8>)) -> Option<String> {
     let entity: HashSet<String> =
         a.0.iter().chain(b.0).filter(|concept| ENTITY_TYPES.contains(&&*concept.r#type)).flat_map(|concept| name_words(&concept.name)).collect();
@@ -1020,7 +1015,7 @@ pub async fn pair_check_candidates(options: PairCheckCandidatesOptions<'_>) -> V
         }
         slice.breathe().await;
     }
-    // A verdict to ask again (a `contradicts` one whose note calls the sides "A" and "B"), whichever tier finds it.
+    // A `contradicts` verdict asked before the current input version, whichever tier finds it.
     for pair in options.recheck {
         if entries.contains_key(&*pair.a) && entries.contains_key(&*pair.b) {
             found.consider(&pair.a, &pair.b, similarity(&pair.a, &pair.b), PairCandidateReason::Contradicts, &[]);
@@ -1189,14 +1184,6 @@ pub async fn pair_check_candidates(options: PairCheckCandidatesOptions<'_>) -> V
 
 // The pair checks' inbox
 
-/// A pair-check task file: myKG's envelope plus the pair it checks.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct PairCheckEnvelope {
-    #[serde(flatten)]
-    pub envelope: InboxTaskEnvelope,
-    pub pair: PairKey,
-}
-
 /// One side of a pair check: the entry and the concepts it is linked to (empty: none known).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct PairCheckSide<'a> {
@@ -1292,14 +1279,6 @@ pub async fn write_pair_check_task(inbox_dir: &str, pair: &PairKey, entries: Pai
     let user = pair_check_input(&entries.a, &entries.b, entries.focus);
     let extra = [("pair", json::to_value(pair)), ("inputVersion", PAIR_CHECK_INPUT_VERSION.into())];
     write_inbox_task(inbox_dir, PAIR_CHECK_STEP, [&label, PAIR_CHECK_SYSTEM, &user], extra, now).await
-}
-
-/// A [`KnowledgeRoundTaskSource`]'s task file: myKG's envelope plus the source's payload.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct RoundTaskEnvelope {
-    #[serde(flatten)]
-    pub envelope: InboxTaskEnvelope,
-    pub payload: Value,
 }
 
 /// Writes one task of a round task source into the pair checks' inbox; answers its id.

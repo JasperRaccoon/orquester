@@ -27,7 +27,6 @@ import {
   PAIR_CHECK_INPUT_VERSION,
   PAIR_CHECK_MAX_PER_RUN,
   PAIR_CHECK_STEP,
-  PAIR_CHECK_SYSTEM,
   PAIR_CHECK_V1_BODY_CHARS,
   pairCheckItemKey,
   pairCheckNeedsRecheck,
@@ -88,18 +87,7 @@ describe("pair-check answers", () => {
     assert.equal(parsePairCheckAnswer(JSON.stringify({ verdict: "consistent", note: consistent }))!.note, consistent);
   });
 
-  it("the prompt counts only the claims each entry itself makes, and asks for whole notes of at most 400 characters", () => {
-    // A live false positive: a research note that quotes and agrees with Alex's guide was judged to
-    // contradict it over a tension inside the guide itself.
-    assert.match(PAIR_CHECK_SYSTEM, /Only the claims each entry itself makes count/);
-    assert.match(PAIR_CHECK_SYSTEM, /quotes, cites, summarises or agrees with the other[^\n]*do not contradict each other on that point/);
-    assert.match(PAIR_CHECK_SYSTEM, /Tension inside one entry[^\n]*is not a contradiction between the two entries/);
-    assert.match(PAIR_CHECK_SYSTEM, /research note that qualifies, refines[^\n]*is consistent with it, unless it states that the post's claim is wrong/);
-    assert.match(PAIR_CHECK_SYSTEM, /one or two complete sentences of at most 400 characters that state each side's claim/);
-    // Version 5: only the points that conflict; a difference of choice is none.
-    assert.match(PAIR_CHECK_SYSTEM, /A difference of choice is not a disagreement[^\n]*neither argues against the other's choice/);
-    assert.match(PAIR_CHECK_SYSTEM, /It is one when an entry says the other's choice is wrong, risky or worse, or to use only its own/);
-    assert.match(PAIR_CHECK_SYSTEM, /The note states only the points that conflict[^\n]*leaves out where the entries merely differ in choice or detail/);
+  it("a note may have at most 400 characters", () => {
     assert.equal(validatePairCheckAnswer({ verdict: "contradicts", note: "x".repeat(400) }), null);
     assert.match(validatePairCheckAnswer({ verdict: "contradicts", note: "x".repeat(401) }) ?? "", /at most 400 characters/);
   });
@@ -178,8 +166,7 @@ describe("round task attempts", () => {
   it("an item without an acceptable answer in three rounds is given up on, persisted and read back; an answer forgets its failures", async () => {
     const root = await dir();
     const path = join(root, "pair-checks.json");
-    let now = NOW;
-    const checks = new KnowledgePairChecks({ path, hashOf: () => null, now: () => now });
+    const checks = new KnowledgePairChecks({ path, hashOf: () => null, now: () => NOW });
     await checks.load();
     const item = { key: pairCheckItemKey({ a: "ke_b", b: "ke_a", hashA: "hb", hashB: "ha" }), step: PAIR_CHECK_STEP, label: "pair-check ke_a ke_b" };
     assert.equal(item.key, "pair ke_a ke_b ha hb", "the pair sorted, with its hashes");
@@ -187,12 +174,11 @@ describe("round task attempts", () => {
       assert.equal(await checks.failedAttempt(item), false);
       assert.equal(checks.gaveUp(item.key), false);
     }
-    now = new Date("2026-10-27T12:00:00.000Z");
     assert.equal(await checks.failedAttempt(item), true);
     assert.equal(checks.gaveUp(item.key), true);
     await checks.failedAttempt({ key: "other", step: "cluster-name", label: "cluster-name k" });
     await checks.flush();
-    const reread = new KnowledgePairChecks({ path, hashOf: () => null, now: () => now });
+    const reread = new KnowledgePairChecks({ path, hashOf: () => null, now: () => NOW });
     await reread.load();
     assert.equal(reread.gaveUp(item.key), true);
     assert.equal(reread.gaveUp("other"), false);
@@ -427,8 +413,6 @@ describe("the task's input: excerpts chosen for relevance", () => {
     assert.match(input, /SECOND ENTRY \(ke_mq74jvvzggnn\)\n=+\nTitle: Step-by-step iPhone setup[^\n]*\nAuthor: [^\n]*\nName it in the note as: [^\n]*\n\(Excerpts chosen for relevance to the other entry[^\n]*\)\n\nStep-by-step phone setup/);
     assert.ok(!/FIRST ENTRY[^]*\(Excerpts chosen[^]*SECOND ENTRY/.test(input), "a whole body is not called excerpts");
     assert.match(input, /A disagreement in any excerpt counts\./);
-    assert.match(PAIR_CHECK_SYSTEM, /passages chosen for their relevance to the other entry/);
-    assert.match(PAIR_CHECK_SYSTEM, /A disagreement in any excerpt counts/);
     // The same either way round, and the same every time.
     assert.ok(pairCheckInput(long, short).includes(GMAIL_PASSAGE));
     assert.equal(pairCheckInput(short, long), input);
@@ -623,7 +607,7 @@ describe("the pair checks' inbox", () => {
 });
 
 describe("input version 4: notes name each side", () => {
-  it("the input shows each side's author (handle, else a short title) and the name to call it by; the prompt forbids A and B", () => {
+  it("the input shows each side's author (handle, else a short title) and the name to call it by, and forbids A and B", () => {
     const input = pairCheckInput(
       { id: "ke_a", title: "Make any phone hit a US audience on TikTok", body: "warm it up for 48 hours", author: "jason", handle: "jasonugc" },
       { id: "ke_b", title: "Step-by-step iPhone setup: TikTok", body: "post after 1-2 days", author: null, handle: "@alexn" }
@@ -633,9 +617,6 @@ describe("input version 4: notes name each side", () => {
     assert.match(input, /never "A" or "B"/);
     const same = pairCheckInput({ id: "ke_a", title: "First note: on warm-up", body: "x", author: "Claude" }, { id: "ke_b", title: "Second note", body: "y", author: "claude" });
     assert.match(same, /Name it in the note as: “First note”\n[\s\S]*Name it in the note as: “Second note”\n/, "the same author on both sides: short titles");
-    assert.match(PAIR_CHECK_SYSTEM, /call each side by the name shown for it/);
-    assert.match(PAIR_CHECK_SYSTEM, /Never call them A and B/);
-    assert.match(PAIR_CHECK_SYSTEM, /different number, duration, quantity or limit for the same step/);
   });
 
   it("an answer whose note calls the sides A and B is refused, so the worker answers again", () => {

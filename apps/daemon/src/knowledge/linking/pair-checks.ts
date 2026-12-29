@@ -48,13 +48,8 @@
  * The task shows each entry's title and body; a body longer than {@link PAIR_CHECK_BODY_CHARS} as
  * its opening and the passages most relevant to the other entry ({@link pairCheckExcerpt},
  * `search/excerpts.ts`), the pair's focus concepts' first. A check records its input version
- * ({@link PAIR_CHECK_INPUT_VERSION}). A `contradicts` one asked before version 5 (before 4 its note calls
- * the sides "A" and "B"; before 3 its prompt counted claims an entry only quotes or reports; before
- * 5 its note could bundle a difference of choice with the conflict) is asked again once, whichever
- * tier finds the pair, or none ({@link KnowledgePairChecks.recheckPairs});
- * a `consistent` or `unrelated` one asked on version 1 (each body's opening only) of a body that
- * version cut, or before version 4 of a pair the numbers tier finds (that prompt let a different
- * number for one step pass as agreement), is a candidate again, once ({@link pairCheckNeedsRecheck}).
+ * ({@link PAIR_CHECK_INPUT_VERSION}, which lists what each changed); one whose version no longer
+ * counts is asked again once ({@link pairCheckNeedsRecheck}, {@link KnowledgePairChecks.recheckPairs}).
  */
 
 import { createHash, randomUUID } from "node:crypto";
@@ -75,7 +70,7 @@ import { isSurveyEntry, noteUsesSideLetters, sideNames, stripNonConflictSentence
 import { relevantExcerpt, type Excerpt } from "../search/excerpts.ts";
 import { normalizeAuthor } from "../search/filters.ts";
 import type { KnowledgeLinkGraphView } from "./context.ts";
-import { INBOX_DIR, OUTBOX_DIR, readEnvelope, type InboxTaskEnvelope } from "./inbox.ts";
+import { INBOX_DIR, OUTBOX_DIR, readEnvelope } from "./inbox.ts";
 
 export const PAIR_CHECK_STEP = "pair-check";
 /** New pairs checked per linking run at most. */
@@ -444,13 +439,8 @@ function toCheck(record: KnowledgePairCheckRecord): KnowledgePairCheck {
 /** Why a pair is worth checking, in priority order ({@link PAIR_CHECK_REASONS}). */
 export type PairCandidateReason = "contradicts" | "negation" | "opposed" | "alternatives" | "numbers" | "shared";
 /**
- * Candidates are taken tier by tier: the concept graph already says they disagree (`contradicts`
- * edge: a check confirms or drops it; a `contradicts` verdict to ask again ranks with them), then
- * signs of opposite advice (a concept and its negation; two saved posts that speak of the same tool
- * with opposite polarity; different values for the same decision), then different numbers for one
- * claim, then the close pairs sharing a claim. Within a tier, saved posts by different authors go
- * first, then other pairs by different authors (a note or research note on one side), then one
- * author's own entries ({@link pairCheckPriority}); closest first within those.
+ * The tiers, in the order candidates are taken (see the module header); a `contradicts` verdict to
+ * ask again ranks with the first. Within a tier: {@link pairCheckPriority}, then closest first.
  */
 export const PAIR_CHECK_REASONS: readonly PairCandidateReason[] = ["contradicts", "negation", "opposed", "alternatives", "numbers", "shared"];
 
@@ -459,9 +449,9 @@ export interface PairCandidate extends PairKey {
   similarity: number | null;
   reason: PairCandidateReason;
   /**
-   * The concepts the pair was found through, for `contradicts`, `negation`, `alternatives` and
-   * `numbers` (the two ends of the edge, the concept and its negation, the two values, the two
-   * numbers): their passages are shown first ({@link pairCheckInput}). Empty for `shared`.
+   * The concepts the pair was found through, for `contradicts`, `negation`, `opposed`, `alternatives`
+   * and `numbers` (the two ends of the edge, the concept and its negation, the Tools both name, the two
+   * values, the two numbers): their passages are shown first ({@link pairCheckInput}). Empty for `shared`.
    */
   focus: KnowledgeConceptRef[];
 }
@@ -631,8 +621,6 @@ function negatedWords(x: NegationWords, y: NegationWords): boolean {
   return union > 0 && shared / union >= NEGATION_MIN_JACCARD;
 }
 
-const authorKey = (value: string): string => normalizeAuthor(value);
-
 /** Kinds that are the user's or a research agent's own notes, not saved posts. */
 const NOTE_KIND = /^(research[ _-]?)?notes?$/i;
 
@@ -687,8 +675,8 @@ function stances(title: string, body: string): Map<string, number> {
 }
 
 /**
- * The word two entries give opposite advice about, or null: a content word of a Tool of either
- * (not a word of their platforms, companies or people: {@link ENTITY_TYPES}) that both name, one
+ * The word two entries give opposite advice about, or null: a content word in the Tool names of
+ * both (not a word of their platforms, companies or people: {@link ENTITY_TYPES}) that one names
  * negatively and the other as something to use ({@link stances}: "do not use NordVPN" / "I use
  * NordVPN"; "TikTok knows you're using a VPN" / "host your own VPN"). The first such word of the Tools in
  * order.
@@ -747,12 +735,6 @@ export async function pairCheckCandidates(options: PairCheckCandidatesOptions): 
   const conceptsOf = new Map<string, readonly KnowledgeConceptRef[]>();
   const conceptIdsOf = new Map<string, ReadonlySet<string>>();
   const entriesOfConcept = new Map<string, string[]>();
-  const contradicting = new Map<string, readonly string[]>();
-  const contradictingOf = (concept: string): readonly string[] => {
-    let others = contradicting.get(concept);
-    if (!others) contradicting.set(concept, (others = options.view.contradicting(concept)));
-    return others;
-  };
   const ids: string[] = [];
   for (const id of options.ids) {
     if (isPairCheckMetaEntry(options.entryOf?.(id) ?? null)) continue;
@@ -768,7 +750,7 @@ export async function pairCheckCandidates(options: PairCheckCandidatesOptions): 
   }
   const authorsOf = (id: string): Set<string> => {
     const info = options.entryOf?.(id) ?? null;
-    return new Set([info?.author, info?.handle].filter((v): v is string => typeof v === "string" && v.trim() !== "").map(authorKey));
+    return new Set([info?.author, info?.handle].filter((v): v is string => typeof v === "string" && v.trim() !== "").map(normalizeAuthor));
   };
   const sameAuthor = (a: string, b: string): boolean => {
     const x = authorsOf(a);
@@ -822,7 +804,7 @@ export async function pairCheckCandidates(options: PairCheckCandidatesOptions): 
   // Joined by a `contradicts` edge between their concepts (any similarity); an entry linked to both
   // concepts of the edge reports that disagreement rather than taking a side: not for this edge.
   for (const [concept, entries] of entriesOfConcept) {
-    for (const other of contradictingOf(concept)) {
+    for (const other of options.view.contradicting(concept)) {
       for (const a of entries) {
         if (due()) await breathe();
         if (conceptIdsOf.get(a)!.has(other)) continue;
@@ -833,7 +815,7 @@ export async function pairCheckCandidates(options: PairCheckCandidatesOptions): 
     }
     await breathe();
   }
-  // A verdict to ask again (a `contradicts` one whose note calls the sides "A" and "B"), whichever tier finds it.
+  // A `contradicts` verdict asked before the current input version, whichever tier finds it.
   const taking = new Set(ids);
   for (const pair of options.recheck ?? []) {
     if (taking.has(pair.a) && taking.has(pair.b)) consider(pair.a, pair.b, similarity(pair.a, pair.b), "contradicts");
@@ -1039,11 +1021,6 @@ export async function pairCheckCandidates(options: PairCheckCandidatesOptions): 
 // The pair checks' inbox
 // ---------------------------------------------------------------------------
 
-/** A pair-check task file: myKG's envelope plus the pair it checks. */
-export interface PairCheckEnvelope extends InboxTaskEnvelope {
-  pair: PairKey;
-}
-
 /** One side of a pair check: the entry and the concepts it is linked to (absent: none known). */
 export interface PairCheckSide extends Pick<KnowledgeEntry, "id" | "title" | "body">, Partial<Pick<KnowledgeEntry, "author" | "handle">> {
   concepts?: readonly KnowledgeConceptRef[];
@@ -1108,11 +1085,6 @@ export async function writePairCheckTask(
     { pair, inputVersion: PAIR_CHECK_INPUT_VERSION },
     now
   );
-}
-
-/** A {@link KnowledgeRoundTaskSource}'s task file: myKG's envelope plus the source's payload. */
-export interface RoundTaskEnvelope extends InboxTaskEnvelope {
-  payload: unknown;
 }
 
 /** Writes one task of a round task source into the pair checks' inbox; answers its id. */
