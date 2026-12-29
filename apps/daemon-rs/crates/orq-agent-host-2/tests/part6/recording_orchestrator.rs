@@ -1,4 +1,4 @@
-//! The host's orchestrator with `readThread` recorded and `readHistory` replaced, as http-server.test.ts assigns over them.
+//! The host's orchestrator with `readThread` recorded and `readHistory` replaced, its subscriptions counted, as http-server.test.ts assigns over them.
 use crate::common::*;
 use orq_agent_host_1::agent_host::services::{AppendableDomainEvent, ProviderRefreshInput};
 use orq_agent_host_boxes_1::agent_host::adapter::RecycleIdleServersResult;
@@ -24,10 +24,18 @@ pub struct RecordingOrchestrator {
     /// What `read_history` answers instead, its query recorded in `queries`.
     pub history: RefCell<Option<ThreadHistoryPage>>,
     pub queries: RefCell<Vec<ThreadHistoryQuery>>,
+    /// The thread of every `subscribe`, in order.
+    pub subscribed: RefCell<Vec<String>>,
 }
 impl RecordingOrchestrator {
     pub fn new(target: Rc<dyn Orchestrator>) -> Rc<Self> {
-        Rc::new(Self { target, reads: RefCell::default(), history: RefCell::default(), queries: RefCell::default() })
+        Rc::new(Self {
+            target,
+            reads: RefCell::default(),
+            history: RefCell::default(),
+            queries: RefCell::default(),
+            subscribed: RefCell::default(),
+        })
     }
 }
 
@@ -51,6 +59,10 @@ impl Orchestrator for RecordingOrchestrator {
             }
             None => self.target.read_history(thread_id, query),
         }
+    }
+    fn subscribe(&self, thread_id: &str, subscription: ThreadSubscription) -> Promise<Result<Subscription>> {
+        self.subscribed.borrow_mut().push(thread_id.to_owned());
+        self.target.subscribe(thread_id, subscription)
     }
     forward! {
         fn ready() -> Promise<Result<()>>;
@@ -76,7 +88,6 @@ impl Orchestrator for RecordingOrchestrator {
             -> Promise<Result<Option<ThreadItemOutputWindowResponse>>>;
         fn read_turn_diff(thread_id: &str, turn_count: i64, options: TurnDiffOptions) -> Promise<Result<Option<TurnDiffResponse>>>;
         fn summary(thread_id: &str) -> Option<AgentHostThreadSummary>;
-        fn subscribe(thread_id: &str, subscription: ThreadSubscription) -> Promise<Result<Subscription>>;
         fn providers() -> Vec<Rc<ProviderSnapshot>>;
         fn providers_change_count() -> i64;
         fn refresh_provider(adapter_id: AgentAdapterId, input: ProviderRefreshInput) -> Promise<Result<RefreshProviderResponse>>;

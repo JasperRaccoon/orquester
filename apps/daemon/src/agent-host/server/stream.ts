@@ -386,6 +386,12 @@ export function createThreadStream(options: ThreadStreamOptions): ThreadStream {
   };
 
   const start = async (): Promise<void> => {
+    if (response.destroyed) {
+      // The client left before the stream started: the response's `close` is past, and no
+      // listener added here would hear it.
+      close("client");
+      return;
+    }
     response.statusCode = 200;
     response.setHeader("content-type", "application/x-ndjson; charset=utf-8");
     response.setHeader("cache-control", "no-store");

@@ -18,6 +18,7 @@ use orq_agent_host_support_1::agent_host::host_protocol::{
 };
 use orq_agent_host_support_2::agent_host::support::deadline::DeadlineExceededError;
 use rt::http::{ClientRequest, ServerResponse};
+use rt::promise::tick;
 use rt::uri::encode_uri_component;
 use rt::url::UrlSearchParams;
 
@@ -1256,6 +1257,8 @@ async fn confirm_only_answers_a_child_the_host_holds_and_never_creates_one() {
     };
     let (one, two) = (post(body.clone()), post(body));
     assert_eq!([one.await, two.await], [200, 200]);
+    let created = |event: &&Rc<DomainEvent>| rt::json::to_value(&***event)["type"] == "thread.created";
+    assert_eq!(h.host.store.logs.borrow()["fork-child-3"].iter().filter(created).count(), 1);
     assert_eq!(h.thread("fork-child-3").await["head"]["lineage"]["parentThreadId"], json!(parent_id));
     let confirmed = h.post(&fork, confirm).await;
     assert_eq!(confirmed.status, 200);
@@ -1510,21 +1513,9 @@ async fn retires_over_the_wire_health_reports_it_creation_is_refused_a_released_
     h.stop().await;
 }
 
-/// agent host server — host updates > a request whose client goes away while it waits at the thread's gate is not left counted
-#[rt::test]
-async fn a_request_whose_client_goes_away_while_it_waits_at_the_threads_gate_is_not_left_counted() {
-    let ownership = foreign("arriving");
-    let h = harness(HarnessOptions { ownership: Some(ownership.clone()), ..Default::default() }).await;
-    // An adoption in flight: requests for the thread wait at its gate.
-    let finish_adoption = ownership.adopt("arriving").unwrap().expect("it was foreign");
-    let settled = Deferred::<()>::new();
-    let settles = settled.clone();
-    ownership.on_settled(move |thread_id| {
-        if thread_id == "arriving" {
-            settles.resolve(());
-        }
-    });
-    let waiting = open_request(&h.socket_path(), "GET", &agent_host_routes::read("arriving"), vec![bearer(TOKEN)]);
+/// A request of `path` whose client is gone, for the server too, while the request waits at the thread's gate.
+async fn leave_at_gate(h: &Harness, path: &str) {
+    let waiting = open_request(&h.socket_path(), "GET", path, vec![bearer(TOKEN)]);
     waiting.on_error(|_| {});
     // Listened for after the server's own handler, which has reached the gate by then.
     let at_gate = Rc::<RefCell<Option<ServerResponse>>>::default();
@@ -1544,8 +1535,40 @@ async fn a_request_whose_client_goes_away_while_it_waits_at_the_threads_gate_is_
     });
     waiting.destroy();
     gone.promise().await;
+}
+
+/// agent host server — host updates > a request whose client goes away while it waits at the thread's gate is not left counted
+#[rt::test]
+async fn a_request_whose_client_goes_away_while_it_waits_at_the_threads_gate_is_not_left_counted() {
+    let ownership = foreign("arriving");
+    let h = harness(HarnessOptions { ownership: Some(ownership.clone()), ..Default::default() }).await;
+    // An adoption in flight: requests for the thread wait at its gate.
+    let finish_adoption = ownership.adopt("arriving").unwrap().expect("it was foreign");
+    let settled = Deferred::<()>::new();
+    let settles = settled.clone();
+    ownership.on_settled(move |thread_id| {
+        if thread_id == "arriving" {
+            settles.resolve(());
+        }
+    });
+    leave_at_gate(&h, &agent_host_routes::read("arriving")).await;
     finish_adoption();
     settled.promise().await;
     assert_eq!(ownership.in_flight("arriving"), 0, "a retiring host could still release it");
+    h.stop().await;
+}
+
+/// agent host server — host updates > an event stream whose client goes away while it waits at the thread's gate is never subscribed
+#[rt::test]
+async fn an_event_stream_whose_client_goes_away_while_it_waits_at_the_threads_gate_is_never_subscribed() {
+    let ownership = foreign("arriving");
+    let h = harness(HarnessOptions { ownership: Some(ownership.clone()), ..Default::default() }).await;
+    let finish_adoption = ownership.adopt("arriving").unwrap().expect("it was foreign");
+    leave_at_gate(&h, &agent_host_routes::events("arriving")).await;
+    finish_adoption();
+    // The request goes on in the microtasks of the adoption's end.
+    tick().await;
+    assert_eq!(ownership.in_flight("arriving"), 0);
+    assert_eq!(*h.orchestrator.subscribed.borrow(), [""; 0]);
     h.stop().await;
 }

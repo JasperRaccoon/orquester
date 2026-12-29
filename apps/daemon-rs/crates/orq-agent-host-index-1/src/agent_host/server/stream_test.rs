@@ -89,6 +89,9 @@ impl ThreadStreamResponse for FakeResponse {
     fn end(&self) {
         self.ended.set(true);
     }
+    fn destroyed(&self) -> bool {
+        false
+    }
     fn on_close(&self, listener: Listener) -> Subscription {
         self.close_listeners.borrow_mut().push(listener);
         Subscription::new(|| {})

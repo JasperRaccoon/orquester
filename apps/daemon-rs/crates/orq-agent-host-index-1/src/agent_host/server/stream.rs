@@ -121,6 +121,8 @@ pub trait ThreadStreamResponse {
     /// False: the chunk waits in the buffer, and `drain` will come.
     fn write(&self, chunk: &str) -> bool;
     fn end(&self);
+    /// The client is gone, and `close` has been said.
+    fn destroyed(&self) -> bool;
     /// `on("close")`.
     fn on_close(&self, listener: Rc<dyn Fn()>) -> Subscription;
     /// `once("drain")`.
@@ -141,6 +143,9 @@ impl ThreadStreamResponse for ServerResponse {
     }
     fn end(&self) {
         (**self).end();
+    }
+    fn destroyed(&self) -> bool {
+        (**self).destroyed()
     }
     fn on_close(&self, listener: Rc<dyn Fn()>) -> Subscription {
         (**self).on_close(move || listener())
@@ -258,6 +263,11 @@ impl ThreadStream {
     /// Attach the live tail, then read, then go live. Resolves when live (or closed). Fails when the subscription does.
     pub async fn start(self: &Rc<Self>) -> Result<()> {
         let response = &self.options.response;
+        if response.destroyed() {
+            // The client left before the stream started: the response's `close` is past, and no listener added here would hear it.
+            self.close(ThreadStreamCloseReason::Client);
+            return Ok(());
+        }
         response.set_status_code(200);
         response.set_header("content-type", "application/x-ndjson; charset=utf-8")?;
         response.set_header("cache-control", "no-store")?;
