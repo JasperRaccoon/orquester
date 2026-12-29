@@ -2032,11 +2032,11 @@ test("a fork whose tab is closed while the host forks is refused, and the child 
   await f.service.replayPendingThreadDeletes();
   assert.deepEqual(f.service.chat.pendingThreadDeletes(), []);
   release();
-  await assert.rejects(forked, (error: unknown) => error instanceof ChatSessionError && error.code === "COMMAND_REJECTED");
+  await assert.rejects(forked, refused("COMMAND_REJECTED"));
   assert.deepEqual(deletes, [`/threads/${id}`, `/threads/${id}`]);
   await assert.rejects(
     f.service.forkSession(parent.id, { commandId: "k", messageId: "m" }, 1),
-    (error: unknown) => error instanceof ChatSessionError && error.code === "COMMAND_ID_CONFLICT",
+    refused("COMMAND_ID_CONFLICT"),
     "the key of a closed fork never forks again"
   );
 });
