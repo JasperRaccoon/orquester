@@ -56,6 +56,7 @@ both daemons, with its tests, in the same change.
 - `interface`/`type` object → `struct` with the same name, `#[derive(Clone, Debug, Serialize, Deserialize)]`, `#[serde(rename_all = "camelCase")]`, same field ORDER (it is
   the JSON key order). `x?: T` → `Option<T>` + `skip_serializing_if = "Option::is_none"`. `T | null` → `Option<T>` serialised as null. `x?: T | null` → `Option<Option<T>>` with
   `rt::serde_ext::double_option`. Persisted/wire objects whose unknown keys TS keeps get `#[serde(flatten)] pub extra: serde_json::Map`.
+- `interface A extends B` → a field with the flattened `B`, and `rt::extends!(A.field: B);`.
 - String unions → `rt::string_enum! { pub enum Mode { Plan = "plan" } }` (add `, ..Other` when TS lets other spellings through); discriminated unions → `#[serde(tag = "...")]` enum. `unknown`/`any`/loosely read JSON → `serde_json::Value`.
 - JSON that TS only casts (`JSON.parse(x) as Foo`, a peer's answer, an older file) never fails there on a missing or odd field: give such structs `#[serde(default)]`/`Option`, or keep the `Value`, so one unexpected field does not lose the whole record. Validate only where TS validates.
 - `number`: integers (counts, ms timestamps, seq, pids, bytes) → `i64` with `rt::serde_ext::int` when it comes off the wire; anything that may be fractional → `f64`.

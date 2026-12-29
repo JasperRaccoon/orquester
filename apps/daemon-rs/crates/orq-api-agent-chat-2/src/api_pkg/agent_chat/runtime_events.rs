@@ -21,52 +21,7 @@ use rt::serde_ext::{lenient, lenient_vec};
 use serde::ser::SerializeMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Map, Value};
-use std::ops::{Deref, DerefMut};
-
-/// A closed string union: the enum, its wire spellings, `ALL` in declared order, and serde that refuses any other one.
-macro_rules! string_enum {
-    ($(#[$meta:meta])* $name:ident { $($(#[$vmeta:meta])* $variant:ident = $text:literal),+ $(,)? }) => {
-        $(#[$meta])*
-        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-        pub enum $name {
-            $($(#[$vmeta])* #[serde(rename = $text)] $variant),+
-        }
-        impl $name {
-            /// Every value, in declared order.
-            pub const ALL: &'static [$name] = &[$($name::$variant),+];
-            /// The wire spelling.
-            pub const fn as_str(self) -> &'static str {
-                match self { $($name::$variant => $text),+ }
-            }
-            /// The value spelled exactly `name`, or `None`.
-            pub fn from_name(name: &str) -> Option<Self> {
-                match name { $($text => Some($name::$variant),)+ _ => None }
-            }
-        }
-        impl std::fmt::Display for $name {
-            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                f.write_str(self.as_str())
-            }
-        }
-    };
-}
-
-/// TS `interface A extends B`: the parent's fields are one flat JSON object with the child's, and are reached by deref.
-macro_rules! extends {
-    ($child:ty, $field:ident: $parent:ty) => {
-        impl Deref for $child {
-            type Target = $parent;
-            fn deref(&self) -> &$parent {
-                &self.$field
-            }
-        }
-        impl DerefMut for $child {
-            fn deref_mut(&mut self) -> &mut $parent {
-                &mut self.$field
-            }
-        }
-    };
-}
+use std::ops::Deref;
 
 /// `value` as the TS `number` of a count, or `None` for anything that is no whole number.
 fn whole(value: &Value) -> Option<i64> {
@@ -211,10 +166,10 @@ pub struct RuntimeEventBase {
 
 // --- Enumerations ---
 
-string_enum! {
+rt::string_enum! {
     /// States `session.state.changed` carries. `waiting` is derived from an unresolved request and never emitted
     /// here; a runtime `waiting` maps to session status `running`.
-    RuntimeSessionState {
+    pub enum RuntimeSessionState {
         Starting = "starting",
         Ready = "ready",
         Running = "running",
@@ -223,9 +178,9 @@ string_enum! {
     }
 }
 
-string_enum! {
+rt::string_enum! {
     /// States `thread.state.changed` carries.
-    RuntimeThreadState {
+    pub enum RuntimeThreadState {
         Active = "active",
         Idle = "idle",
         Archived = "archived",
@@ -240,9 +195,9 @@ string_enum! {
     }
 }
 
-string_enum! {
+rt::string_enum! {
     /// Terminal vocabulary of a turn. The ONLY vocabulary used for turn state anywhere in this design.
-    RuntimeTurnState {
+    pub enum RuntimeTurnState {
         Completed = "completed",
         Failed = "failed",
         Interrupted = "interrupted",
@@ -271,9 +226,9 @@ rt::string_enum! {
     }
 }
 
-string_enum! {
+rt::string_enum! {
     /// What a `content.delta` streams.
-    RuntimeContentStreamKind {
+    pub enum RuntimeContentStreamKind {
         AssistantText = "assistant_text",
         ReasoningText = "reasoning_text",
         ReasoningSummaryText = "reasoning_summary_text",
@@ -284,17 +239,17 @@ string_enum! {
     }
 }
 
-string_enum! {
+rt::string_enum! {
     /// How a session ended.
-    RuntimeSessionExitKind {
+    pub enum RuntimeSessionExitKind {
         Graceful = "graceful",
         Error = "error",
     }
 }
 
-string_enum! {
+rt::string_enum! {
     /// Decides retry vs surface vs re-auth.
-    RuntimeErrorClass {
+    pub enum RuntimeErrorClass {
         ProviderError = "provider_error",
         TransportError = "transport_error",
         PermissionError = "permission_error",
@@ -303,9 +258,9 @@ string_enum! {
     }
 }
 
-string_enum! {
+rt::string_enum! {
     /// One of [`TOOL_LIFECYCLE_ITEM_TYPES`].
-    ToolLifecycleItemType {
+    pub enum ToolLifecycleItemType {
         CommandExecution = "command_execution",
         FileChange = "file_change",
         McpToolCall = "mcp_tool_call",
@@ -328,10 +283,10 @@ pub fn is_tool_lifecycle_item_type(value: &str) -> bool {
     ToolLifecycleItemType::from_name(value).is_some()
 }
 
-string_enum! {
+rt::string_enum! {
     /// Closed item vocabulary. `review_entered` / `review_exited` are here because the Codex item classifier needs
     /// somewhere to put them; they never become a timeline row and nothing starts a review.
-    CanonicalItemType {
+    pub enum CanonicalItemType {
         UserMessage = "user_message",
         AssistantMessage = "assistant_message",
         Reasoning = "reasoning",
@@ -374,10 +329,10 @@ impl From<ToolLifecycleItemType> for CanonicalItemType {
     }
 }
 
-string_enum! {
+rt::string_enum! {
     /// The eleven canonical request types. There is no dedicated plan-exit kind: Claude's `ExitPlanMode` arrives as
     /// `permission_approval`.
-    CanonicalRequestType {
+    pub enum CanonicalRequestType {
         CommandExecutionApproval = "command_execution_approval",
         FileReadApproval = "file_read_approval",
         FileChangeApproval = "file_change_approval",
@@ -430,9 +385,9 @@ pub struct UserInputQuestionOption {
 }
 rt::as_read!(UserInputQuestionOption);
 
-string_enum! {
+rt::string_enum! {
     /// The two `previewFormat`s Claude's SDK accepts.
-    UserInputPreviewFormat {
+    pub enum UserInputPreviewFormat {
         Markdown = "markdown",
         Html = "html",
     }
@@ -487,9 +442,9 @@ pub const MONITOR_TASK_TYPES: &[&str] = &["monitor", "monitor_mcp", "local_bash"
 /// not hold a deploy's drain between its fires.
 pub const INERT_TASK_TYPES: &[&str] = &["plan", "dream", "scheduled", "goal"];
 
-string_enum! {
+rt::string_enum! {
     /// Server-stamped classification carried on every task row.
-    TaskAgentKind {
+    pub enum TaskAgentKind {
         Agent = "agent",
         Background = "background",
     }
@@ -621,11 +576,11 @@ pub struct TaskAgentLinkage {
     pub liveness_ttl_ms: Option<i64>,
 }
 
-string_enum! {
+rt::string_enum! {
     /// The eight task statuses used on `task.progress` / `task.updated` and by the roster fold, which uses these
     /// names and no other. `task.completed` narrows to [`RuntimeTaskCompletedStatus`]; the roster folds `stopped` to
     /// `interrupted`.
-    RuntimeTaskStatus {
+    pub enum RuntimeTaskStatus {
         Pending = "pending",
         Running = "running",
         Waiting = "waiting",
@@ -637,9 +592,9 @@ string_enum! {
     }
 }
 
-string_enum! {
+rt::string_enum! {
     /// How a task ended.
-    RuntimeTaskCompletedStatus {
+    pub enum RuntimeTaskCompletedStatus {
         Completed = "completed",
         Failed = "failed",
         Stopped = "stopped",
@@ -648,17 +603,17 @@ string_enum! {
 
 // --- Token usage ---
 
-string_enum! {
+rt::string_enum! {
     /// Whose usage a [`TurnTokenUsage`] is.
-    TurnTokenUsageScope {
+    pub enum TurnTokenUsageScope {
         MainAgent = "main_agent",
     }
 }
 
-string_enum! {
+rt::string_enum! {
     /// `complete`: the provider supplied full input AND output totals. `partial`: every included count is valid but the turn
     /// total is not known. `unavailable`: the turn produced none.
-    TurnTokenUsageStatus {
+    pub enum TurnTokenUsageStatus {
         Complete = "complete",
         Partial = "partial",
         Unavailable = "unavailable",
@@ -688,7 +643,7 @@ pub struct TurnTokenUsage {
     pub output_tokens: Option<i64>,
     pub origin: rt::Origin,
 }
-extends!(TurnTokenUsage, base: TurnTokenUsageBase);
+rt::extends!(TurnTokenUsage.base: TurnTokenUsageBase);
 
 impl TurnTokenUsage {
     /// A main-agent usage of this status, every count absent.
@@ -797,10 +752,10 @@ rt::keys_as_set!(ThreadTokenUsage: [
 
 // --- Usage limits ---
 
-string_enum! {
+rt::string_enum! {
     /// Orders and labels a [`ProviderUsageWindow`]'s bar. A spelling this build does not know reads as `other`.
     #[derive(Default)]
-    ProviderUsageWindowKind {
+    pub enum ProviderUsageWindowKind {
         Session = "session",
         Weekly = "weekly",
         Monthly = "monthly",
@@ -833,11 +788,11 @@ pub struct ProviderUsageWindow {
 }
 rt::as_read!(ProviderUsageWindow);
 
-string_enum! {
+rt::string_enum! {
     /// `unsupported` (API key, no subscription) clears the bars; `probeFailed` keeps the last good ones, and so does a
     /// reason this build does not know.
     #[derive(Default)]
-    ProviderUsageUnavailableReason {
+    pub enum ProviderUsageUnavailableReason {
         Unsupported = "unsupported",
         #[default]
         ProbeFailed = "probeFailed",
@@ -1250,9 +1205,9 @@ impl RequestResolvedPayload {
     }
 }
 
-string_enum! {
+rt::string_enum! {
     /// `message`: answered by an ordinary turn, not a protocol reply.
-    UserInputResponseMode {
+    pub enum UserInputResponseMode {
         Message = "message",
     }
 }
@@ -1305,7 +1260,7 @@ pub struct TaskStartedPayload {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prompt: Option<String>,
 }
-extends!(TaskStartedPayload, linkage: TaskAgentLinkage);
+rt::extends!(TaskStartedPayload.linkage: TaskAgentLinkage);
 
 /// How much of an agent's launch prompt ([`TaskStartedPayload::prompt`]) a `task.started` row keeps AT REST, in UTF-16 code
 /// units, cut on a code-point boundary and marked `promptTruncated: true` when cut. The wire cuts on another scale
@@ -1338,7 +1293,7 @@ pub struct TaskProgressPayload {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
 }
-extends!(TaskProgressPayload, linkage: TaskAgentLinkage);
+rt::extends!(TaskProgressPayload.linkage: TaskAgentLinkage);
 
 /// `task.updated`: a non-terminal status patch. `killed`→`cancelled` and `paused`→`idle` are mapped at the adapter so the
 /// wire only carries the shared vocabulary.
@@ -1359,7 +1314,7 @@ pub struct TaskUpdatedPayload {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub is_backgrounded: Option<bool>,
 }
-extends!(TaskUpdatedPayload, linkage: TaskAgentLinkage);
+rt::extends!(TaskUpdatedPayload.linkage: TaskAgentLinkage);
 
 /// `task.completed`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1397,7 +1352,7 @@ impl TaskCompletedPayload {
         }
     }
 }
-extends!(TaskCompletedPayload, linkage: TaskAgentLinkage);
+rt::extends!(TaskCompletedPayload.linkage: TaskAgentLinkage);
 
 /// `hook.started`.
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
@@ -1419,9 +1374,9 @@ pub struct HookProgressPayload {
     pub stderr: Option<String>,
 }
 
-string_enum! {
+rt::string_enum! {
     /// How a hook ended.
-    HookOutcome {
+    pub enum HookOutcome {
         Success = "success",
         Error = "error",
         Cancelled = "cancelled",
@@ -1512,13 +1467,13 @@ pub struct ModelReroutedPayload {
     pub reason: String,
 }
 
-string_enum! {
+rt::string_enum! {
     /// Why a turn could not go on, when the adapter KNOWS. `usage_limit`: the account's quota is
     /// exhausted. `auth`: the account's login was refused. `overloaded`: the provider had no capacity for the model right
     /// now, which is not the account's fault, so never an account failure, but a chat stopped on it is retried shortly
     /// (`usage_limit`). Absent: not known to be any. The workflow engine's account failover reads this instead of matching
     /// message text.
-    RuntimeFailureReason {
+    pub enum RuntimeFailureReason {
         UsageLimit = "usage_limit",
         Auth = "auth",
         Overloaded = "overloaded",
@@ -1603,9 +1558,9 @@ macro_rules! runtime_events {
             $($(#[$meta])* #[serde(rename = $text)] $variant($payload)),+
         }
 
-        string_enum! {
+        rt::string_enum! {
             /// Every `RuntimeEvent["type"]` literal.
-            RuntimeEventType { $($variant = $text),+ }
+            pub enum RuntimeEventType { $($variant = $text),+ }
         }
 
         impl RuntimeEventBody {
@@ -1685,7 +1640,7 @@ pub struct RuntimeEvent {
     #[serde(flatten)]
     pub body: RuntimeEventBody,
 }
-extends!(RuntimeEvent, base: RuntimeEventBase);
+rt::extends!(RuntimeEvent.base: RuntimeEventBase);
 
 impl RuntimeEvent {
     /// An event of this envelope and body.
