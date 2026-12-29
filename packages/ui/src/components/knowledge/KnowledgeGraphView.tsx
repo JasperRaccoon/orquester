@@ -31,7 +31,7 @@ import { useAppStore } from "../../store/app";
 import { useElementWidth } from "../../hooks/use-element-width";
 import { ActivityPulse } from "../ui/activity-pulse";
 import { EmptyState } from "../main/EmptyState";
-import { CollectionChip, Centered, ErrorLine, FirstEntry, PHONE_CHIP, MIDDLE_CHIP_ROW, PHONE_CHIP_ROW, TEXT_ACTION, TOOLBAR_SEGMENTED, Waiting } from "./parts";
+import { CollectionChip, FirstEntry, LoadFailed, PHONE_CHIP, MIDDLE_CHIP_ROW, PHONE_CHIP_ROW, TEXT_ACTION, TOOLBAR_SEGMENTED, Waiting } from "./parts";
 import {
   canvasNodes,
   collectionLegend,
@@ -414,12 +414,7 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
   if (!ready(layer)) {
     overlay =
       current.status === "error" ? (
-        <Centered>
-          <ErrorLine className="text-ui">{current.message}</ErrorLine>
-          <Button size="sm" variant="secondary" onClick={retry}>
-            <RefreshCw size={13} /> Retry
-          </Button>
-        </Centered>
+        <LoadFailed message={current.message} onRetry={retry} />
       ) : (
         <Waiting>{layer === "concepts" ? "Loading the graph…" : "Loading the similarity graph…"}</Waiting>
       );

@@ -30,7 +30,7 @@ import { downloadBlob } from "../../lib/files";
 import { importKnowledgeGraph, knowledgeStore, loadKnowledge, loadKnowledgeGraphs, selectKnowledgeGraph, useKnowledgeState } from "../../lib/knowledge/store";
 import type { ApiClient } from "../../lib/api-client";
 import { useAppStore, type KnowledgeFocus } from "../../store/app";
-import { Centered, ErrorLine, KNOWLEDGE_CONTAINER, TOOLBAR_SEGMENTED, Waiting } from "./parts";
+import { ErrorLine, KNOWLEDGE_CONTAINER, LoadFailed, TOOLBAR_SEGMENTED, Waiting } from "./parts";
 import { graphFileError, knowledgeErrorCode, knowledgeErrorText, pruneSelectionHistory } from "./knowledge.logic";
 import { KnowledgeGraphView, type ConceptMarksRequest } from "./KnowledgeGraphView";
 import type { ConceptMarks } from "./graph.logic";
@@ -490,12 +490,7 @@ const KnowledgeGraphBody: React.FC<KnowledgeGraphBodyProps> = ({ client, api, fo
   } else if (status === null) {
     body =
       statusError !== null ? (
-        <Centered>
-          <ErrorLine className="text-ui">{knowledgeErrorText(statusError)}</ErrorLine>
-          <Button size="sm" variant="secondary" onClick={() => client && void loadKnowledge(client).catch(() => undefined)}>
-            <RefreshCw size={13} /> Retry
-          </Button>
-        </Centered>
+        <LoadFailed message={knowledgeErrorText(statusError)} onRetry={() => client && void loadKnowledge(client).catch(() => undefined)} />
       ) : (
         <Waiting>Opening the knowledge…</Waiting>
       );

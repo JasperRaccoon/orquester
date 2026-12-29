@@ -24,7 +24,7 @@ import { ActivityPulse } from "../ui/activity-pulse";
 import { EmptyState } from "../main/EmptyState";
 import { cn } from "../../lib/cn";
 import { isMissingRoute } from "../../lib/knowledge/store";
-import { CollectionChip, Centered, ConceptTag, ErrorLine, KNOWLEDGE_CONTAINER, MIDDLE_CHIP_ROW, PHONE_CHIP, PHONE_CHIP_ROW, Waiting } from "./parts";
+import { CollectionChip, ConceptTag, ErrorLine, KNOWLEDGE_CONTAINER, LoadFailed, MIDDLE_CHIP_ROW, PHONE_CHIP, PHONE_CHIP_ROW, Waiting } from "./parts";
 import { entryByline } from "./knowledge.logic";
 import { clusterText, contradictionSourceText, similarityPercent } from "./panel.logic";
 import { INSIGHTS_SECTIONS, alsoRows, insightsAreEmpty, insightsCountText, insightsQueryOf } from "./insights.logic";
@@ -107,12 +107,7 @@ export const KnowledgeInsightsView: React.FC<KnowledgeInsightsViewProps> = ({
   if (!insights) {
     body =
       load.status === "error" ? (
-        <Centered>
-          <ErrorLine className="text-ui">{load.message}</ErrorLine>
-          <Button size="sm" variant="secondary" onClick={retry}>
-            <RefreshCw size={13} /> Retry
-          </Button>
-        </Centered>
+        <LoadFailed message={load.message} onRetry={retry} />
       ) : (
         <Waiting>Looking for insights…</Waiting>
       );

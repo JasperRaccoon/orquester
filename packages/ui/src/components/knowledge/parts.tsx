@@ -1,7 +1,7 @@
 // Small pieces the Knowledge view's views and panels share.
 
 import React, { useEffect, useState } from "react";
-import { AlertTriangle, Check, Copy } from "lucide-react";
+import { AlertTriangle, Check, Copy, RefreshCw } from "lucide-react";
 import type { KnowledgeColor, KnowledgeEntryMeta } from "@orquester/api";
 
 import { ActivityPulse } from "../ui/activity-pulse";
@@ -113,6 +113,16 @@ export const Centered: React.FC<{ children: React.ReactNode; className?: string 
       {children}
     </div>
   </div>
+);
+
+/** What could not be read, in the middle of the place it would fill, with Retry. */
+export const LoadFailed: React.FC<{ message: string; onRetry: () => void }> = ({ message, onRetry }) => (
+  <Centered>
+    <ErrorLine className="text-ui">{message}</ErrorLine>
+    <Button size="sm" variant="secondary" onClick={onRetry}>
+      <RefreshCw size={13} /> Retry
+    </Button>
+  </Centered>
 );
 
 /** Something being read or worked out, in the middle of the place it will fill. */
