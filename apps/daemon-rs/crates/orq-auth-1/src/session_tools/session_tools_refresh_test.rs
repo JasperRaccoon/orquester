@@ -546,6 +546,26 @@ async fn a_read_an_invalidation_overtook_is_made_again() {
     assert_eq!(reads.get(), 2, "the second read is cached");
 }
 
+/// the first list ever read, overtaken by an invalidation, still serves when the read made again fails
+#[rt::test]
+async fn an_overtaken_first_list_serves_when_the_next_read_fails() {
+    let r = Rc::new(rig());
+    r.pointing(500, json!({}));
+    assert_eq!(r.launch("claude-1").await, ThreadManifest::Unavailable);
+    let (weak, reads) = (Rc::downgrade(&r), Cell::new(0));
+    r.api.on_fn(DaemonMethod::Get, AGENT_PROFILE_DAEMON_MCP_SERVERS_ROUTE, move |_| {
+        if reads.replace(reads.get() + 1) > 0 {
+            return Ok(DaemonResponse { status: 500, body: json!({}) });
+        }
+        weak.upgrade().unwrap().refresher.invalidate_daemon_pointing();
+        Ok(DaemonResponse { status: 200, body: servers(&[("claude", "first", "url")]) })
+    });
+    assert_eq!(r.daemon_pointing().await.unwrap(), ["first"]);
+    after_microtasks(20).await;
+    let pushed: Vec<_> = r.pushed.borrow().iter().map(|(id, manifest)| (id.clone(), manifest.deny.clone())).collect();
+    assert_eq!(pushed, [("claude-1".to_owned(), vec!["first".to_owned()])], "the refused chat gets it too");
+}
+
 /// What the chat's knowledge read does.
 #[derive(Clone)]
 enum View {

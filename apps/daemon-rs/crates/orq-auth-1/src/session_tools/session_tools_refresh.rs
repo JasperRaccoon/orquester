@@ -333,9 +333,11 @@ impl SessionToolsRefresher {
             return DaemonPointing::Servers(cached.servers.clone());
         }
         let failed = |why: &str| {
-            let then = if cached.is_some() { "the last good list is reused" } else { "manifests are unavailable until a read succeeds" };
+            // Looked up here: a read an invalidation overtook may have left the first good list meanwhile.
+            let last = self.pointing.borrow().get(&key).cloned();
+            let then = if last.is_some() { "the last good list is reused" } else { "manifests are unavailable until a read succeeds" };
             self.warn(&format!("session-tools: the daemon-pointing MCP servers could not be read ({why}); {then}"));
-            cached.as_ref().map_or(DaemonPointing::Unavailable, |cached| DaemonPointing::Servers(cached.servers.clone()))
+            last.map_or(DaemonPointing::Unavailable, |last| DaemonPointing::Servers(last.servers))
         };
         let Some(api) = (self.deps.api)() else { return failed("no API yet") };
         let in_flight = self.pointing_reads.borrow().get(&key).cloned();
@@ -401,8 +403,8 @@ impl SessionToolsRefresher {
                     pointing.shift_remove(old);
                 }
             }
+            self.release_refused();
             if !stale {
-                self.release_refused();
                 return PointingRead::Servers(servers);
             }
         }

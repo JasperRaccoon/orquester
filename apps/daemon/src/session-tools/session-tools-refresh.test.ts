@@ -388,6 +388,21 @@ test("a daemon-pointing read that an invalidation overtook is made again, never 
   assert.equal(reads, 2, "the second read is cached");
 });
 
+test("the first list ever read, overtaken by an invalidation, still serves when the read made again fails", async () => {
+  const r = rig();
+  const api = r.api;
+  api.on("GET", AGENT_PROFILE_DAEMON_MCP_SERVERS_ROUTE, { status: 500, body: {} });
+  assert.equal(await r.refresher.manifest("claude-1"), "unavailable");
+  api.on("GET", AGENT_PROFILE_DAEMON_MCP_SERVERS_ROUTE, () => {
+    r.refresher.invalidateDaemonPointing();
+    api.on("GET", AGENT_PROFILE_DAEMON_MCP_SERVERS_ROUTE, { status: 500, body: {} });
+    return { status: 200, body: { servers: [{ agent: "claude", home: "system", scope: "user", name: "first", reason: "url" }] } };
+  });
+  assert.deepEqual((await r.refresher.daemonPointing())?.map((server) => server.name), ["first"]);
+  await new Promise<void>(setImmediate);
+  assert.deepEqual(r.pushed.map((entry) => [entry.threadId, entry.manifest.deny]), [["claude-1", ["first"]]], "the refused chat gets it too");
+});
+
 test("Knowledge Graph: the chat's knowledge view is read fresh for every manifest; failing or unanswered it counts as off", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const catalog = [...CATALOG, tool("knowledge_search", "knowledge"), tool("knowledge_save", "knowledge"), tool("knowledge_worker_next_task", "knowledge")];

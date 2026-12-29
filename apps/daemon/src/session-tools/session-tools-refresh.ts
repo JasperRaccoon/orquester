@@ -149,8 +149,9 @@ export class SessionToolsRefresher {
   /** How often the daemon-pointing reads were invalidated: a read that one overtook is made again. */
   private invalidations = 0;
   /**
-   * Chats whose manifest was refused (503), and since when (a launch's newest refusal): pushed once a read succeeds, and
-   * kept until a push really reached the host (or {@link REFUSED_PUSH_WINDOW_MS} passed).
+   * Chats whose manifest was refused (503), and since when (a launch's newest refusal): pushed once
+   * a read succeeds, and kept until a push really reached the host (or
+   * {@link REFUSED_PUSH_WINDOW_MS} passed).
    */
   private readonly refused = new Map<string, number>();
   /** The manifest sequence clock: monotonic within this daemon process. */
@@ -193,8 +194,10 @@ export class SessionToolsRefresher {
     const cached = this.pointing.get(key);
     if (cached && !cached.stale && this.now() - cached.at < DAEMON_POINTING_CACHE_MS) return cached.servers;
     const failed = (why: string): readonly DaemonPointingServer[] | null => {
-      this.deps.logger?.warn?.(`session-tools: the daemon-pointing MCP servers could not be read (${why}); ${cached ? "the last good list is reused" : "manifests are unavailable until a read succeeds"}`);
-      return cached ? cached.servers : null;
+      // Looked up here: a read an invalidation overtook may have left the first good list meanwhile.
+      const last = this.pointing.get(key);
+      this.deps.logger?.warn?.(`session-tools: the daemon-pointing MCP servers could not be read (${why}); ${last ? "the last good list is reused" : "manifests are unavailable until a read succeeds"}`);
+      return last ? last.servers : null;
     };
     const api = this.deps.api();
     if (!api) return failed("no API yet");
@@ -244,9 +247,8 @@ export class SessionToolsRefresher {
       // Bounded: the oldest chat-cwd read goes first (the all-projects one, "", always stays).
       const scoped = [...this.pointing.keys()].filter((entry) => entry !== "");
       for (const old of scoped.slice(0, Math.max(0, scoped.length - MAX_POINTING_SCOPES))) this.pointing.delete(old);
-      if (stale) return await this.readPointing(api, key, scope);
       this.releaseRefused();
-      return { servers };
+      return stale ? await this.readPointing(api, key, scope) : { servers };
     } catch (error) {
       return { failed: error instanceof Error ? error.message : "request failed" };
     }
