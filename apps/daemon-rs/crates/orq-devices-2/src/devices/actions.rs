@@ -564,6 +564,8 @@ struct LeaseState {
     session_open: Cell<bool>,
     /// Android pixels per dp from a snapshot, when the lease has no screen.
     density: Cell<Option<f64>>,
+    /// agent-device ran for it: its session is closed at the end.
+    agent_device: Cell<bool>,
 }
 impl LeaseState {
     fn expire_refs(&self) {
@@ -644,6 +646,7 @@ impl Executor {
     }
 
     async fn once(&self, ctx: &DeviceActionContext, command: &str, args: &[String], signal: &AbortSignal, options: &CallOptions) -> rt::Result<Data> {
+        self.state_of(&ctx.lease).agent_device.set(true);
         let CallOptions { timeout_ms, stdin } = options.clone();
         let result = self.deps.agent_device.run(ctx, command, args, AgentDeviceRunOptions { signal: signal.clone(), timeout_ms, stdin, session: None }).await?;
         agent_device_data(&result, command)
@@ -1066,8 +1069,8 @@ impl DeviceActionExecutor for Executor {
     }
 
     async fn end(&self, ctx: &DeviceActionContext) {
-        let known = self.states.borrow_mut().shift_remove(&ctx.lease.id).is_some();
-        if !known || ctx.lease.device_id.is_none() {
+        let used = self.states.borrow_mut().shift_remove(&ctx.lease.id).is_some_and(|state| state.agent_device.get());
+        if !used || ctx.lease.device_id.is_none() {
             return;
         }
         let options = AgentDeviceRunOptions { signal: AbortSignal::timeout(END_TIMEOUT_MS), timeout_ms: Some(END_TIMEOUT_MS), ..Default::default() };

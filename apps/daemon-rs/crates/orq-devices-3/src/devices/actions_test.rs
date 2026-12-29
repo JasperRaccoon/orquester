@@ -416,6 +416,18 @@ async fn a_used_leases_session_is_closed_once() {
     assert_eq!(commands, ["snapshot", "close"]);
 }
 
+/// end: a lease its host drove itself has no agent-device session to close
+#[rt::test]
+async fn a_lease_its_host_drove_has_no_session_to_close() {
+    let (agent, executor) = scripted(|_| ok(json!({})));
+    let host = FakeDeviceHost::local();
+    host.perform_action
+        .replace(Some(Rc::new(|_, _, _| Box::pin(async { Ok(Some(DeviceActionOutcome { text: Some("1 nodes".into()), ..Default::default() })) }))));
+    execute(&executor, &android(&host), json!({ "action": "snapshot" })).await.unwrap();
+    executor.end(&android(&host)).await;
+    assert_eq!(agent.calls.borrow().len(), 0);
+}
+
 /// a stale Orquester session holding the device is closed and the call retried; anyone else's is left alone
 #[rt::test]
 async fn a_stale_own_session_is_closed_but_nobody_elses() {

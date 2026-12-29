@@ -459,6 +459,8 @@ interface LeaseState {
   sessionOpen: boolean;
   /** Android pixels per dp from a snapshot, when the lease has no screen. */
   density: number | null;
+  /** agent-device ran for it: its session is closed at the end. */
+  agentDevice: boolean;
 }
 
 const LOG_LINES = 300;
@@ -510,7 +512,7 @@ export function createDeviceActionExecutor(deps: DeviceActionExecutorDeps): Devi
   const stateOf = (lease: StoredDeviceLease): LeaseState => {
     let state = states.get(lease.id);
     if (!state) {
-      state = { refs: {}, sessionOpen: false, density: null };
+      state = { refs: {}, sessionOpen: false, density: null, agentDevice: false };
       states.set(lease.id, state);
     }
     return state;
@@ -519,10 +521,12 @@ export function createDeviceActionExecutor(deps: DeviceActionExecutorDeps): Devi
   const unitsPerPoint = (lease: StoredDeviceLease, state: LeaseState): number =>
     platformOf(lease) === "ios" ? 1 : (lease.screen?.scale ?? state.density ?? 1);
 
-  const once = (ctx: DeviceActionContext, command: string, args: string[], signal: AbortSignal, options: { timeoutMs?: number; stdin?: string } = {}) =>
-    deps.agentDevice
+  const once = (ctx: DeviceActionContext, command: string, args: string[], signal: AbortSignal, options: { timeoutMs?: number; stdin?: string } = {}) => {
+    stateOf(ctx.lease).agentDevice = true;
+    return deps.agentDevice
       .run(ctx, command, args, { signal, ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}), ...(options.stdin !== undefined ? { stdin: options.stdin } : {}) })
       .then((result) => agentDeviceData(result, command));
+  };
 
   /**
    * One call; when another Orquester session still holds the device (an earlier lease whose session
@@ -871,9 +875,9 @@ export function createDeviceActionExecutor(deps: DeviceActionExecutorDeps): Devi
     },
 
     async end(ctx) {
-      const known = states.has(ctx.lease.id);
+      const used = states.get(ctx.lease.id)?.agentDevice === true;
       states.delete(ctx.lease.id);
-      if (!known || ctx.lease.deviceId === null) return;
+      if (!used || ctx.lease.deviceId === null) return;
       try {
         await deps.agentDevice.run(ctx, "close", [], { signal: AbortSignal.timeout(END_TIMEOUT_MS), timeoutMs: END_TIMEOUT_MS });
       } catch (error) {

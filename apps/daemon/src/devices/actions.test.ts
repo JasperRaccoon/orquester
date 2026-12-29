@@ -297,6 +297,16 @@ test("end: the agent-device session of a used lease is closed once; an unused on
   assert.deepEqual(agent.calls.map((call) => call.command), ["snapshot", "close"]);
 });
 
+test("end: a lease its host drove itself has no agent-device session to close", async () => {
+  const agent = new ScriptedAgentDevice(() => ok());
+  const executor = createDeviceActionExecutor({ agentDevice: agent, logger: quiet });
+  const ctx = { host: new FakeDeviceHost(), lease: lease() };
+  ctx.host.performAction = async () => ({ text: "1 nodes" });
+  await executor.execute(ctx, { action: "snapshot" }, signal);
+  await executor.end!(ctx);
+  assert.deepEqual(agent.calls, []);
+});
+
 test("a stale Orquester session holding the device is closed and the call retried; anyone else's is left alone", async () => {
   const inUse = (session: string): AgentDeviceResult => ({
     exitCode: 1,
