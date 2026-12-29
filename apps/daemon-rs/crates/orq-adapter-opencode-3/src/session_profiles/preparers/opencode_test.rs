@@ -6,6 +6,7 @@ use orq_adapter_opencode_2::agent_host::adapters::opencode::testing::peer::make_
 use orq_agent_host_boxes_1::agent_host::adapter_testing::Quiet;
 use orq_agent_host_support_1::agent_host::host_protocol::{HostThreadProfile, HostThreadServerPool};
 use orq_agent_profile_infra_1::agent_profile::homes::resolve_agent_homes;
+use orq_agent_profile_infra_1::agent_profile::testing::tree;
 use orq_api_5::api_pkg::SessionProfileAgentId;
 use orq_root_1::agent_hooks::{AgentHooks, OPENCODE_STATUS_PLUGIN_FILE, open_code_status_plugin_source};
 use orq_session_profiles_1::session_profiles::manifest::opencode::{
@@ -257,27 +258,6 @@ async fn read(path: &str) -> String {
 
 async fn mode(path: &str) -> u32 {
     fs::stat(path).await.unwrap().mode as u32 & 0o777
-}
-
-/// Every entry below `dir`, a directory's contents after it, by name: `a/`, `a/file`, `link ->`.
-async fn tree(dir: &str) -> Vec<String> {
-    async fn walk(dir: &str, prefix: &str, out: &mut Vec<String>) {
-        let mut entries = fs::readdir_types(dir).await.unwrap();
-        entries.sort_by(|a, b| rt::intl::locale_compare(&a.name, &b.name));
-        for entry in entries {
-            let shown = format!("{prefix}{}", entry.name);
-            if entry.is_directory() {
-                let inside = format!("{shown}/");
-                out.push(inside.clone());
-                Box::pin(walk(&join(&[dir, &entry.name]), &inside, out)).await;
-            } else {
-                out.push(if entry.is_symbolic_link() { format!("{shown} ->") } else { shown });
-            }
-        }
-    }
-    let mut out = vec![];
-    walk(dir, "", &mut out).await;
-    out
 }
 
 /// Every file under `dir` with its bytes (links as their target), to prove nothing was written there.

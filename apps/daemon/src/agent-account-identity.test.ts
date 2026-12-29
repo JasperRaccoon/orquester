@@ -1,11 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { claudeLoginStatus, detectAgentFromBlob, parseCodexIdentity, parseCodexPlan, parseGrokIdentity } from "./agent-account-identity.ts";
-
-function jwt(payload: Record<string, unknown>): string {
-  const b64 = (o: unknown) => Buffer.from(JSON.stringify(o)).toString("base64url");
-  return `${b64({ alg: "none" })}.${b64(payload)}.`;
-}
+import { jwt } from "./jwt-testing.ts";
 
 test("returns null for unknown shapes", () => {
   assert.equal(detectAgentFromBlob({ foo: 1 }), null);

@@ -8,11 +8,7 @@ import { AgentAccountsService } from "./agent-accounts.ts";
 import { DeviceLinkService } from "./device-link.ts";
 import { grokAuthJsonFromDeviceTokens, httpGrokDeviceAuth } from "./grok-device-auth.ts";
 import { codexAuthJsonFromDeviceTokens, httpCodexDeviceAuth } from "./codex-device-auth.ts";
-
-function jwt(payload: Record<string, unknown>): string {
-  const b64 = (o: unknown) => Buffer.from(JSON.stringify(o)).toString("base64url");
-  return `${b64({ alg: "none" })}.${b64(payload)}.`;
-}
+import { jwt } from "./jwt-testing.ts";
 
 async function accountsFixture(t: TestContext, prefix: string) {
   const dir = await mkdtemp(join(tmpdir(), prefix));

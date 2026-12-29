@@ -4,14 +4,10 @@ import { tmpdir } from "node:os";
 import { chmod, mkdtemp, readFile, stat, mkdir, writeFile, lstat, readlink, readdir, rm, symlink, utimes } from "node:fs/promises";
 import { join } from "node:path";
 import { AgentAccountsService } from "./agent-accounts.ts";
+import { jwt } from "./jwt-testing.ts";
 
 const fixtureRoot = await mkdtemp(join(tmpdir(), "orq-accounts-fixtures-"));
 after(() => rm(fixtureRoot, { recursive: true, force: true }));
-
-function jwt(payload: Record<string, unknown>): string {
-  const b64 = (o: unknown) => Buffer.from(JSON.stringify(o)).toString("base64url");
-  return `${b64({ alg: "none" })}.${b64(payload)}.`;
-}
 
 /**
  * A service on a directory (a new one by default) that is also the daemon user's home. A test run by an agent inherits

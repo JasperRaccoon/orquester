@@ -5,7 +5,7 @@ import { join, relative } from "node:path";
 import { after, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { write } from "../../fs-testing.ts";
+import { tree, write } from "../../fs-testing.ts";
 import { AgentHooks, OPENCODE_STATUS_PLUGIN_FILE, openCodeStatusPluginSource } from "../../agent-hooks.ts";
 import type { AgentHomes } from "../../agent-profile/adapters/types.ts";
 import { resolveAgentHomes } from "../../agent-profile/homes.ts";
@@ -42,19 +42,6 @@ const roots: string[] = [];
 after(async () => {
   await Promise.all(roots.map((root) => rm(root, { recursive: true, force: true })));
 });
-
-async function tree(dir: string): Promise<string[]> {
-  const out: string[] = [];
-  const walk = async (path: string): Promise<void> => {
-    for (const entry of (await readdir(path, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name))) {
-      const full = join(path, entry.name);
-      out.push(relative(dir, full) + (entry.isDirectory() ? "/" : entry.isSymbolicLink() ? " ->" : ""));
-      if (entry.isDirectory()) await walk(full);
-    }
-  };
-  await walk(dir);
-  return out;
-}
 
 /** A fake daemon user (Global OpenCode config with items, other XDG config) and a profile on disk. */
 async function fixture(settings: Partial<ResolvedAgentProfile["settings"]> = {}, globalJsonc?: string, options: FixtureOptions = {}) {

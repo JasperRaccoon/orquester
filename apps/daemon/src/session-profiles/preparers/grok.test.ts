@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
-import { lstat, mkdir, mkdtemp, readdir, readFile, readlink, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readFile, readlink, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, relative } from "node:path";
+import { join } from "node:path";
 import { after, describe, it } from "node:test";
 import { parse as parseToml } from "@decimalturn/toml-patch";
+import { tree } from "../../fs-testing.ts";
 import { grokPreparedSectionSchema } from "../manifest/grok.ts";
 import { grokPreparer } from "./grok.ts";
 import { GROK_FIXTURE_SECRETS, makeGrokProfileFixture } from "./grok.testing.ts";
@@ -14,19 +15,6 @@ const readToml = async (path: string): Promise<Record<string, any>> => JSON.pars
 after(async () => {
   await Promise.all(roots.map((root) => rm(root, { recursive: true, force: true })));
 });
-
-async function tree(dir: string): Promise<string[]> {
-  const out: string[] = [];
-  const walk = async (path: string): Promise<void> => {
-    for (const entry of (await readdir(path, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name))) {
-      const full = join(path, entry.name);
-      out.push(relative(dir, full) + (entry.isDirectory() ? "/" : entry.isSymbolicLink() ? " ->" : ""));
-      if (entry.isDirectory()) await walk(full);
-    }
-  };
-  await walk(dir);
-  return out;
-}
 
 async function prepare(settings: Parameters<typeof makeGrokProfileFixture>[1] = {}) {
   const root = await realpath(await mkdtemp(join(tmpdir(), "orq-grok-preparer-")));

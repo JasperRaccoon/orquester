@@ -29,6 +29,24 @@ pub async fn git(cwd: &str, args: &[&str]) {
     exec_file("git", &[&config[..], args].concat(), options).await.unwrap();
 }
 
+/// Every entry under `dir`, by name, a directory before what it holds: `/` ends a directory, ` ->` a symbolic link.
+pub async fn tree(dir: &str) -> Vec<String> {
+    async fn walk(dir: &str, prefix: &str, out: &mut Vec<String>) {
+        let mut entries = fs::readdir_types(dir).await.unwrap();
+        rt::sort::sort_by(&mut entries, |a, b| rt::intl::locale_compare(&a.name, &b.name));
+        for entry in entries {
+            let suffix = if entry.is_directory() { "/" } else if entry.is_symbolic_link() { " ->" } else { "" };
+            out.push(format!("{prefix}{}{suffix}", entry.name));
+            if entry.is_directory() {
+                Box::pin(walk(&path::join(&[dir, &entry.name]), &format!("{prefix}{}/", entry.name), out)).await;
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(dir, "", &mut out).await;
+    out
+}
+
 /// An editable user item. TS's `patch` argument is a struct update: `ProfileItem { id, ..fake_item(kind, name) }`.
 pub fn fake_item(kind: ProfileItemKind, name: &str) -> ProfileItem {
     ProfileItem {

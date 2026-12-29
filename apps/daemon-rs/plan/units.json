@@ -3558,6 +3558,7 @@
    "apps/daemon/src/evals/tool-use/stub.ts",
    "apps/daemon/src/fs-testing.ts",
    "apps/daemon/src/git.bench.ts",
+   "apps/daemon/src/jwt-testing.ts",
    "apps/daemon/src/knowledge/routes-data.testing.ts",
    "apps/daemon/src/knowledge/search/search.bench.ts",
    "apps/daemon/src/mcp/testing/call-tool.ts",

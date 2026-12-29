@@ -1,13 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { grokAuthJsonFromDeviceTokens } from "./grok-device-auth.ts";
+import { jwt } from "./jwt-testing.ts";
 
 const GROK_ENTRY_KEY = "https://auth.x.ai::b1a00492-073a-47ea-816f-4c329264a828";
-
-function jwt(payload: Record<string, unknown>): string {
-  const b64 = (o: unknown) => Buffer.from(JSON.stringify(o)).toString("base64url");
-  return `${b64({ alg: "none" })}.${b64(payload)}.`;
-}
 
 test("device tokens become a CLI-shaped auth.json with identity from the id_token", () => {
   const now = Date.parse("2026-08-06T12:00:00Z");

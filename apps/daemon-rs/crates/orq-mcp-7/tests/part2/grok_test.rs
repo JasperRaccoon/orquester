@@ -1,7 +1,7 @@
 //! Port of apps/daemon/src/session-profiles/preparers/grok.test.ts
-use crate::claude_test::tree;
 use crate::support::Root;
 use orq_agent_profile_infra_1::agent_profile::adapters::types::AgentHomes;
+use orq_agent_profile_infra_1::agent_profile::testing::tree;
 use orq_api_5::api_pkg::SessionProfileAgentId;
 use orq_mcp_7::session_profiles::preparers::grok_testing::{
     FIXTURE_SETTINGS, GROK_FIXTURE_SECRETS, GrokProfileFixture, make_grok_profile_fixture,
