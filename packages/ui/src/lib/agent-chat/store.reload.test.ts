@@ -196,17 +196,7 @@ const queuedLeft = (id: string, text: string, overrides: Record<string, unknown>
   kind: "queued",
   pageId: "previous-page",
   sessionId: "A",
-  message: {
-    id,
-    commandId: `c-${id}`,
-    text,
-    attachments: [],
-    context: [],
-    interactionMode: "default",
-    queuedAfterToolActivityId: null,
-    holdUntilUserAction: false,
-    queuedAt: stamp(1)
-  },
+  message: { ...queuedDraft(text), id, commandId: `c-${id}`, queuedAt: stamp(1) },
   ...overrides
 });
 

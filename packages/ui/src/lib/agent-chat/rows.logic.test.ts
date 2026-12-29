@@ -27,7 +27,7 @@ type TimelineRowsProjection
 } from "./rows.logic";
 import { EMPTY_HISTORY_ROWS,mergeTimelineRows } from "./history.logic";
 import { workEntryDisplayLabel } from "./presentation.logic";
-import { activity,message,resetBuilders,stamp } from "./test-helpers";
+import { activity,message,queuedDraft,resetBuilders,stamp } from "./test-helpers";
 
 beforeEach(() => {
   resetBuilders();
@@ -638,26 +638,8 @@ describe("the live rows", () => {
     const rows = deriveTimelineRowsWithState(
       baseInput([], {
         queuedMessages: [
-          {
-            id: "q1",
-            text: "one",
-            attachments: [],
-            context: [],
-            interactionMode: "default",
-            queuedAfterToolActivityId: null,
-            holdUntilUserAction: false,
-            queuedAt: stamp(1)
-          },
-          {
-            id: "q2",
-            text: "two",
-            attachments: [],
-            context: [],
-            interactionMode: "default",
-            queuedAfterToolActivityId: null,
-            holdUntilUserAction: false,
-            queuedAt: stamp(2)
-          }
+          { ...queuedDraft("one"), id: "q1", queuedAt: stamp(1) },
+          { ...queuedDraft("two"), id: "q2", queuedAt: stamp(2) }
         ]
       })
     ).rows;

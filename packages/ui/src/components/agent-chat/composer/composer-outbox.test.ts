@@ -11,7 +11,7 @@ import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
 
 import type { QueuedComposerMessage } from "../../../lib/agent-chat/contracts";
-import { mapStorage } from "../../../lib/agent-chat/test-helpers";
+import { mapStorage, queuedDraft } from "../../../lib/agent-chat/test-helpers";
 import type { OutboxQueuedMessage } from "./composer-outbox";
 let adoptOutboxLeftovers: typeof import("./composer-outbox")["adoptOutboxLeftovers"];
 let holdOutboxQueuedAtFront: typeof import("./composer-outbox")["holdOutboxQueuedAtFront"];
@@ -40,14 +40,9 @@ function installSessionStorage(): void {
 }
 
 const queued = (id: string, text: string, commandId = `c-${id}`): OutboxQueuedMessage => ({
+  ...queuedDraft(text),
   id,
   commandId,
-  text,
-  attachments: [],
-  context: [],
-  interactionMode: "default",
-  queuedAfterToolActivityId: null,
-  holdUntilUserAction: false,
   queuedAt: "2026-01-01T00:00:01.000Z"
 });
 
