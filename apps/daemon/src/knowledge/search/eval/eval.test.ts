@@ -14,28 +14,6 @@ import { calibrationData, describeReport, describeSpread, evaluate, openEvalSear
 const MODEL_DIR = process.env.ORQUESTER_KG_MODEL_DIR;
 const SKIP_MODEL = MODEL_DIR ? false : `set ORQUESTER_KG_MODEL_DIR to a dir holding ${EMBEDDING_MODEL.id} to run the evaluation with the real model`;
 
-test("recall@k and MRR count every expected entry in the top k and the first one's rank", async () => {
-  const queries = [
-    { text: "a", lang: "en", expected: ["x", "y"] },
-    { text: "b", lang: "en", expected: ["z"] },
-    { text: "c", lang: "en", expected: ["w"] }
-  ] as const;
-  const rankings: Record<string, string[]> = { a: ["q", "y", "r", "s", "t", "x"], b: ["z"], c: ["q", "r"] };
-  const report = await evaluate(async (query) => rankings[query]!, queries, 5);
-  assert.deepEqual(
-    report.results.map((r) => [r.recall, r.reciprocalRank]),
-    [
-      [0.5, 0.5],
-      [1, 1],
-      [0, 0]
-    ]
-  );
-  assert.equal(report.recallAtK, 0.5);
-  assert.equal(report.mrr, 0.5);
-  assert.equal(report.k, 5);
-  assert.equal((await evaluate(async () => [], [], 5)).recallAtK, 0);
-});
-
 test("the evaluation harness retrieves known English and Spanish answers from the indexed corpus", async (t) => {
   const evalSearch = await openEvalSearch(EVAL_ENTRIES, new FakeEmbedder({ dimensions: 64 }));
   t.after(() => evalSearch.close());

@@ -20,7 +20,7 @@ use orq_devices_2::devices::toolchain::{DEVICE_TOOL_VERSIONS, DeviceToolName};
 use rt::fs::{self, MkdirOptions, RmOptions};
 use rt::os::tmpdir;
 use rt::path::{basename, dirname, join};
-use rt::process::{node_path, node_version};
+use rt::process::{SpawnSyncOptions, exec_file_sync, node_path, node_version};
 use rt::{Error, json};
 use serde_json::json;
 use std::cell::RefCell;
@@ -216,12 +216,16 @@ impl FakeLinuxBox {
     }
 }
 
-async fn write(path: &str, text: &str, mode: Option<i64>) -> rt::Result<()> {
+async fn write(path: &str, text: &str) -> rt::Result<()> {
     fs::mkdir(&dirname(path), MkdirOptions::RECURSIVE).await?;
-    fs::write_file(path, text).await?;
-    if let Some(mode) = mode {
-        fs::chmod(path, mode).await?;
-    }
+    fs::write_file(path, text).await
+}
+
+/// Another process writes the executable: a child forked by a parallel test would briefly hold our own write descriptor (ETXTBSY).
+async fn write_executable(path: &str, text: &str) -> rt::Result<()> {
+    fs::mkdir(&dirname(path), MkdirOptions::RECURSIVE).await?;
+    let options = SpawnSyncOptions { input: Some(text.as_bytes().to_vec()), ..Default::default() };
+    exec_file_sync("/bin/sh", &["-c", "cat > \"$1\" && chmod 755 \"$1\"", "sh", path], options)?;
     Ok(())
 }
 
@@ -235,33 +239,34 @@ pub async fn create_fake_linux_box(options: FakeLinuxBoxOptions) -> rt::Result<F
     let base = fs::mkdtemp(&join(&[&tmpdir(), "orq-linux-box-"])).await?;
     let root = join(&[&base, "devices"]);
     let sdk = join(&[&root, "android-sdk"]);
-    write(&join(&[&sdk, "emulator", "emulator"]), FAKE_EMULATOR, Some(0o755)).await?;
-    write(&join(&[&sdk, "emulator", "source.properties"]), "Pkg.Revision=37.2.12\n", None).await?;
+    write_executable(&join(&[&sdk, "emulator", "emulator"]), FAKE_EMULATOR).await?;
+    write(&join(&[&sdk, "emulator", "source.properties"]), "Pkg.Revision=37.2.12\n").await?;
     fs::mkdir(&join(&[&sdk, "emulator", "qemu"]), MkdirOptions::RECURSIVE).await?;
-    fs::copy_file("/bin/sleep", &join(&[&sdk, "emulator", "qemu", "qemu-system-x86_64"]), 0).await?;
-    write(&join(&[&sdk, "platform-tools", "adb"]), FAKE_ADB, Some(0o755)).await?;
-    write(&join(&[&sdk, "cmdline-tools", "latest", "bin", "sdkmanager"]), "#!/bin/sh\nexit 0\n", Some(0o755)).await?;
-    write(&join(&[&sdk, "cmdline-tools", "latest", "bin", "avdmanager"]), "#!/bin/sh\nexit 0\n", Some(0o755)).await?;
-    write(&join(&[&sdk, &ANDROID_SYSTEM_IMAGE.replace(';', "/"), "system.img"]), "", None).await?;
+    // Copied by another process, for the reason `write_executable` gives.
+    exec_file_sync("cp", &["/bin/sleep", &join(&[&sdk, "emulator", "qemu", "qemu-system-x86_64"])], SpawnSyncOptions::default())?;
+    write_executable(&join(&[&sdk, "platform-tools", "adb"]), FAKE_ADB).await?;
+    write_executable(&join(&[&sdk, "cmdline-tools", "latest", "bin", "sdkmanager"]), "#!/bin/sh\nexit 0\n").await?;
+    write_executable(&join(&[&sdk, "cmdline-tools", "latest", "bin", "avdmanager"]), "#!/bin/sh\nexit 0\n").await?;
+    write(&join(&[&sdk, &ANDROID_SYSTEM_IMAGE.replace(';', "/"), "system.img"]), "").await?;
     let Some(profile) = device_profile("pixel-9") else { return Err(Error::new("no pixel-9 profile")) };
     let id = &profile.id;
     let avd = join(&[&root, "avd", &format!("orq-{id}.avd")]);
-    write(&join(&[&root, "avd", &format!("orq-{id}.ini")]), &format!("path={avd}\n"), None).await?;
-    write(&join(&[&avd, "snapshots", BOX_GOLDEN_SNAPSHOT, "snapshot.pb"]), "", None).await?;
+    write(&join(&[&root, "avd", &format!("orq-{id}.ini")]), &format!("path={avd}\n")).await?;
+    write(&join(&[&avd, "snapshots", BOX_GOLDEN_SNAPSHOT, "snapshot.pb"]), "").await?;
     if options.cache_avds == Some(FakeCacheAvds::Legacy) {
         let config = format!("avd.name=orq-{id}\nhw.lcd.width=1080\nhw.lcd.height=2424\nhw.lcd.density=420\n");
-        write(&join(&[&avd, "config.ini"]), &config, None).await?;
+        write(&join(&[&avd, "config.ini"]), &config).await?;
     } else {
         // What the cache script writes (`boxes/github/device_cache.rs`): the tuned config and both markers.
         let hardware = avd_hardware(profile);
         let config_hash = profile_hash(profile);
         let config =
             format!("avd.name=orq-{id}\nhw.lcd.width={}\nhw.lcd.height={}\nhw.lcd.density={}\n", hardware.width, hardware.height, hardware.density);
-        write(&join(&[&avd, "config.ini"]), &config, None).await?;
+        write(&join(&[&avd, "config.ini"]), &config).await?;
         let created_at = "2026-10-27T00:00:00.000Z".to_owned();
         let source = Some(ANDROID_CACHE_SOURCE.to_owned());
         let marker = AvdMarker { profile: id.clone(), config_hash: config_hash.clone(), created_at: created_at.clone(), device_density: Some(420.0), source: source.clone() };
-        write(&join(&[&avd, "orq-avd.json"]), &json::stringify(&marker), None).await?;
+        write(&join(&[&avd, "orq-avd.json"]), &json::stringify(&marker)).await?;
         let marker = BoxGoldenMarker {
             snapshot: BOX_GOLDEN_SNAPSHOT.to_owned(),
             gpu: options.cache_gpu.unwrap_or_else(|| "swiftshader_indirect".to_owned()),
@@ -271,15 +276,15 @@ pub async fn create_fake_linux_box(options: FakeLinuxBoxOptions) -> rt::Result<F
             source,
             abi: None,
         };
-        write(&join(&[&avd, BOX_GOLDEN_MARKER]), &json::stringify(&marker), None).await?;
+        write(&join(&[&avd, BOX_GOLDEN_MARKER]), &json::stringify(&marker)).await?;
     }
     let tools = join(&[&root, "tools", "node_modules"]);
     let package = |name: DeviceToolName| json::stringify(&json!({ "name": name.as_str(), "version": DEVICE_TOOL_VERSIONS[&name] }));
-    write(&join(&[&tools, "expo-device-hub", "package.json"]), &package(DeviceToolName::ExpoDeviceHub), None).await?;
-    write(&join(&[&tools, "expo-device-hub", "dist", "server", "cli.mjs"]), FAKE_HUB, None).await?;
-    write(&join(&[&tools, "agent-device", "package.json"]), &package(DeviceToolName::AgentDevice), None).await?;
-    write(&join(&[&tools, "agent-device", "bin", "agent-device.mjs"]), FAKE_AGENT_DEVICE, Some(0o755)).await?;
-    write(&scrcpy_jar_path(&join(&[&root, "tools"])), "jar", None).await?;
+    write(&join(&[&tools, "expo-device-hub", "package.json"]), &package(DeviceToolName::ExpoDeviceHub)).await?;
+    write(&join(&[&tools, "expo-device-hub", "dist", "server", "cli.mjs"]), FAKE_HUB).await?;
+    write(&join(&[&tools, "agent-device", "package.json"]), &package(DeviceToolName::AgentDevice)).await?;
+    write_executable(&join(&[&tools, "agent-device", "bin", "agent-device.mjs"]), FAKE_AGENT_DEVICE).await?;
+    write(&scrcpy_jar_path(&join(&[&root, "tools"])), "jar").await?;
     let node = node_path();
     let mut probe = vec![
         format!("path={}:/usr/bin:/bin", dirname(&node)),

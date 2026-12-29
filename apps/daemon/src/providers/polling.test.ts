@@ -394,7 +394,8 @@ test("bitbucket cloud: a 429 is not retried; it pauses the account, and later re
   assert.deepEqual(await bitbucketCloudProvider.listPullRequests(null, { owner: "a", repo: "b" }), { items: [] });
 });
 
-test("bitbucket cloud: a 429 without Retry-After pauses for 60 s", async () => {
+test("bitbucket cloud: a 429 without Retry-After pauses for 60 s", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-09-28T10:00:00Z") });
   stubFetch(() => json('{"type":"error"}', 429));
   await assert.rejects(
     bitbucketCloudProvider.listPullRequests(BB, { owner: "a", repo: "b" }),

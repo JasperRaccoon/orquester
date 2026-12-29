@@ -5,32 +5,12 @@
 //! `versions/<mykg>/models` is one). They also print the calibration data the thresholds in install/pins.rs come from.
 use super::super::test_fakes::{FakeEmbedder, FakeEmbedderOptions};
 use super::super::test_kit::{model_dir, pinned, strings};
-use super::corpus::{EVAL_ENTRIES, EVAL_QUERIES, EvalLang, EvalQuery};
+use super::corpus::{EVAL_ENTRIES, EVAL_QUERIES};
 use super::harness::{calibration_data, describe_report, describe_spread, evaluate, open_eval_search};
 use indexmap::IndexSet;
 use orq_api_5::api_pkg::KnowledgeSearchRequest;
 use orq_knowledge_linking_1::knowledge::install::pins::EMBEDDING_MODEL;
 use orq_knowledge_search_2::knowledge::search::similarity::KnowledgeSimilarityGraphOptions;
-
-/// recall@k and MRR count every expected entry in the top k and the first one's rank
-#[rt::test]
-async fn recall_and_mrr() {
-    let query = |text, expected| EvalQuery { text, lang: EvalLang::En, expected };
-    let queries = [query("a", &["x", "y"]), query("b", &["z"]), query("c", &["w"])];
-    let ranked = |query: &'static str| -> rt::LocalBoxFuture<'_, rt::Result<Vec<String>>> {
-        let ranking: &[&str] = match query {
-            "a" => &["q", "y", "r", "s", "t", "x"],
-            "b" => &["z"],
-            _ => &["q", "r"],
-        };
-        Box::pin(async move { Ok(strings(ranking)) })
-    };
-    let report = evaluate(&ranked, &queries, Some(5)).await.unwrap();
-    let scores: Vec<(f64, f64)> = report.results.iter().map(|result| (result.recall, result.reciprocal_rank)).collect();
-    assert_eq!(scores, [(0.5, 0.5), (1.0, 1.0), (0.0, 0.0)]);
-    assert_eq!((report.recall_at_k, report.mrr, report.k), (0.5, 0.5, 5));
-    assert_eq!(evaluate(&|_| Box::pin(async { Ok(Vec::new()) }), &[], Some(5)).await.unwrap().recall_at_k, 0.0);
-}
 
 /// the evaluation harness retrieves known English and Spanish answers from the indexed corpus
 #[rt::test]

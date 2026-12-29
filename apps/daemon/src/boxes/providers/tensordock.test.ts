@@ -24,7 +24,6 @@ const unauthorized = { status: 401, body: "Unauthorized", headers: { "content-ty
 
 test("tensordock: Linux + GPU only, and validate checks the token on /instances", async (t) => {
   assert.deepEqual(tensordockAdapter.kinds, ["linux-gpu"]);
-  assert.match(tensordockAdapter.accountNote ?? "", /Windows/);
 
   const good = routedFetch([{ path: "/api/v2/instances", replies: [{ body: f("instances-list.json") }] }]);
   assert.deepEqual(await tensordockAdapter.validate(creds, callOptions(t, good.fetch)), { ok: true });

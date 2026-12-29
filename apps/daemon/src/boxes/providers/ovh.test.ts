@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { beforeEach, test, type TestContext } from "node:test";
 
 import { ProviderHttpError } from "./http.ts";
 import { ovhAdapter, ovhSignature } from "./ovh.ts";
 import { fixture, replayFetch, replayOptions, testCreateRequest, TEST_BOX_ID, type RecordedRequest, type ReplayRoute } from "./fixtures/vm-replay.ts";
+
+// The local clock stands still, a day ahead of the API's (SERVER_TIME).
+beforeEach((t) => (t as TestContext).mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-10-20T12:00:00Z") }));
 
 const API = "https://eu.api.ovh.com/1.0";
 const PROJECT = "11111111111111111111111111111111";
@@ -58,8 +61,7 @@ function assertSigned(request: RecordedRequest): void {
   assert.equal(request.headers["x-ovh-application"], credentials.applicationKey);
   assert.equal(request.headers["x-ovh-consumer"], credentials.consumerKey);
   const timestamp = request.headers["x-ovh-timestamp"]!;
-  // The API clock, not the local one (the fixture's clock is a day behind).
-  assert.ok(Math.abs(Number(timestamp) - SERVER_TIME) <= 5, `timestamp ${timestamp} follows /auth/time`);
+  assert.equal(timestamp, String(SERVER_TIME), "the API clock, not the local one");
   assert.equal(
     request.headers["x-ovh-signature"],
     ovhSignature({

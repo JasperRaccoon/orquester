@@ -679,6 +679,9 @@ async fn the_switch_goes_ahead_for_an_active_goal_whose_session_is_stopped() {
 }
 
 /// "goes ahead for an active goal on an errored session"
+///
+/// A stale login is exactly when the user wants another account, and the switch starts nothing, so the "409 for any command in error" carve-out
+/// covers it the way `/session/stop` and `/revert` are covered.
 #[rt::test(paused)]
 async fn the_switch_goes_ahead_for_an_active_goal_on_an_errored_session() {
     let host = continuing_goal_thread(Default::default()).await;

@@ -144,5 +144,4 @@ async fn turning_the_plugin_off_stops_runs_and_removes_the_port() {
     assert!(secrets.tool_port().is_none());
     let ended = port.read(&started.run_id, "t-1", 0, None).await.unwrap().unwrap();
     assert_eq!((ended.status, ended.problem.as_deref()), (SecretRunStatus::Cancelled, Some("Secrets management was turned off.")));
-    secrets.stop().await;
 }

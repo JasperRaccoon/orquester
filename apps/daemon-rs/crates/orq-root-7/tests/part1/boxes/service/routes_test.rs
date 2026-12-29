@@ -422,8 +422,8 @@ fn command_failed(stderr: &str) -> Error {
     ExecException { exit_code: Some(1), stderr: stderr.into(), ..ExecException::new(format!("Command failed\n{stderr}")) }.into()
 }
 
-/// A fake `tailscale`/`sudo`: running, not serving until a serve command succeeds; the lines it ran.
-fn fake_tailscale(serve_denied: bool, sudo: bool) -> (CommandRunner, Rc<RefCell<Vec<String>>>) {
+/// A fake `tailscale`/`sudo`: running, not serving until a serve command succeeds, no passwordless sudo; the lines it ran.
+fn fake_tailscale(serve_denied: bool) -> (CommandRunner, Rc<RefCell<Vec<String>>>) {
     let calls: Rc<RefCell<Vec<String>>> = Rc::default();
     let (ran, serving) = (calls.clone(), Cell::new(false));
     let status = json!({ "BackendState": "Running", "Self": { "DNSName": format!("{TS_NAME}."), "TailscaleIPs": ["100.64.0.7"] } });
@@ -435,10 +435,9 @@ fn fake_tailscale(serve_denied: bool, sudo: bool) -> (CommandRunner, Rc<RefCell<
         let stdout = match line.as_str() {
             "tailscale status --json" => Ok(rt::json::stringify(&status)),
             "tailscale serve status --json" => Ok(if serving.get() { rt::json::stringify(&served) } else { "{}".into() }),
-            "sudo -n true" if sudo => Ok(String::new()),
             "sudo -n true" => Err(command_failed("sudo: a password is required")),
             line if line.starts_with("tailscale serve --bg") && serve_denied => Err(command_failed("Access denied: serve config denied")),
-            line if line.starts_with("tailscale serve --bg") || line.starts_with("sudo -n tailscale serve --bg") => {
+            line if line.starts_with("tailscale serve --bg") => {
                 serving.set(true);
                 Ok(String::new())
             }
@@ -456,7 +455,7 @@ async fn set_up(h: &Harness) -> InjectResponse {
 #[rt::test]
 async fn connection_reports_tailscale_and_set_up_for_me_serves_the_daemon_and_checks_it() {
     let (fetch, fetched) = answers_401();
-    let (run, calls) = fake_tailscale(false, false);
+    let (run, calls) = fake_tailscale(false);
     let h = harness(Options { fetch: Some(fetch), tailscale: Some(run), ..Options::default() }).await;
 
     let before = h.json("/api/boxes/connection").await;
@@ -495,22 +494,10 @@ async fn connection_reports_tailscale_and_set_up_for_me_serves_the_daemon_and_ch
     h.close().await;
 }
 
-/// Set up for me retries through passwordless sudo when Tailscale refuses the daemon's user
-#[rt::test]
-async fn set_up_for_me_retries_through_passwordless_sudo_when_tailscale_refuses_the_daemons_user() {
-    let (run, calls) = fake_tailscale(true, true);
-    let h = harness(Options { fetch: Some(answers_401().0), tailscale: Some(run), ..Options::default() }).await;
-    let res = set_up(&h).await;
-    assert_eq!(res.status_code, 200, "{}", res.body());
-    assert_eq!(json_of(&res)["tailscale"]["local"]["serving"], true);
-    assert!(calls.borrow().iter().any(|line| *line == format!("sudo -n {SERVE}")));
-    h.close().await;
-}
-
 /// Set up for me without permission answers 409 with both remedies
 #[rt::test]
 async fn set_up_for_me_without_permission_answers_409_with_both_remedies() {
-    let (run, calls) = fake_tailscale(true, false);
+    let (run, calls) = fake_tailscale(true);
     let h = harness(Options { fetch: Some(answers_401().0), tailscale: Some(run), ..Options::default() }).await;
     let res = set_up(&h).await;
     assert_eq!(res.status_code, 409);
@@ -544,7 +531,7 @@ async fn set_up_for_me_refuses_when_tailscale_is_not_installed_or_running() {
     assert!(json_of(&refused)["message"].as_str().unwrap().contains("Tailscale isn't running on this machine"));
     stopped.close().await;
 
-    let (answer, calls) = fake_tailscale(false, false);
+    let (answer, calls) = fake_tailscale(false);
     let run: CommandRunner = Rc::new(move |file, args, options| {
         if args.join(" ") == "serve status --json" {
             return Box::pin(async { Err(command_failed("serve status failed")) });
@@ -566,7 +553,7 @@ async fn the_check_explains_a_failure_and_in_tailscale_mode_how_to_fix_it() {
         let cause = Error::new("Hostname/IP does not match certificate's altnames").with_code("ERR_TLS_CERT_ALTNAME_INVALID");
         Err(Error::type_error("fetch failed").with_cause(cause))
     });
-    let h = harness(Options { fetch: Some(fetch), tailscale: Some(fake_tailscale(false, false).0), ..Options::default() }).await;
+    let h = harness(Options { fetch: Some(fetch), tailscale: Some(fake_tailscale(false).0), ..Options::default() }).await;
     h.send("PUT", "/api/boxes/connection", json!({ "mode": "tailscale", "tailscaleDaemonUrl": format!("https://{TS_NAME}") })).await;
     let checked = json_of(&h.call("POST", "/api/boxes/connection/test").await);
     assert_eq!(checked["reachable"], "failed");

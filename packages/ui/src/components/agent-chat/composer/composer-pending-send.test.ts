@@ -161,7 +161,6 @@ test("only subagents' approvals: the message is their answer, text only, and the
   assert.deepEqual(plan(told), { kind: "redirect", declineApprovals: ["req-1"] });
   assert.deepEqual(plan(told, "see the log", 1), { kind: "refuse", reason: SUBAGENT_FEEDBACK_ATTACHMENTS_REASON });
   assert.equal(pendingRequestWording(told)?.hint, SUBAGENT_REDIRECT_HINT);
-  assert.equal(pendingRequestWording(told)?.placeholder, "Tell the subagent what to do instead…");
 
   // A main-agent approval among them, or a provider that cannot hand the words over: today's redirect.
   const mixed = composerPendingRequestsOf({

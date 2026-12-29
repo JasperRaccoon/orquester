@@ -112,7 +112,7 @@ test("the local file is read at the repository root, over one left in a subdirec
   const sub = join(repo, "packages", "app");
   await mkdir(home, { recursive: true });
   await mkdir(sub, { recursive: true });
-  git(repo, "init", "-q");
+  await mkdir(join(repo, ".git"));
   const env = { CLAUDE_CONFIG_DIR: home };
   const setting = async () => claudeToolSearchSetting(await claudeSettingsEnvs({ env, cwd: sub, sources: "global", home }), {});
 
@@ -157,7 +157,7 @@ test("a repository rooted at the home keeps its local file in the cwd", async (t
   const home = await tempDir(t);
   const cwd = join(home, "proj");
   await mkdir(cwd, { recursive: true });
-  git(home, "init", "-q");
+  await mkdir(join(home, ".git"));
   await writeSettings(home, "settings.local.json", { ENABLE_TOOL_SEARCH: "auto" });
   const env = { CLAUDE_CONFIG_DIR: join(home, ".claude") };
 

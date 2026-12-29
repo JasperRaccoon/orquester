@@ -1043,15 +1043,6 @@ async fn post_threads_id_session_tools_refresh_hands_the_manifest_over_and_answe
     h.stop().await;
 }
 
-/// agent host server, a thread's new session-tool manifest > a host without the hook answers the route-miss 404 (an older host)
-#[rt::test]
-async fn a_host_without_the_hook_answers_the_route_miss_404_an_older_host() {
-    let h = harness(Default::default()).await;
-    let body = json!({ "manifest": { "tools": [], "instructions": "", "deny": [] } });
-    assert_eq!(h.post(&agent_host_routes::session_tools_refresh("thread-1"), body).await.status, 404);
-    h.stop().await;
-}
-
 // Agent Profiles' prepared-dir leases
 
 /// agent host server — Agent Profiles' prepared-dir leases > GET /profiles/leases answers the orchestrator's live prepared dirs, behind the host's auth

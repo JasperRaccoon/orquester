@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { describe, it, type TestContext } from "node:test";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 
-import type { ProviderSnapshot, RuntimeEvent } from "@orquester/api/agent-chat";
+import type { RuntimeEvent } from "@orquester/api/agent-chat";
 
 import { AsyncEventQueue } from "../event-queue.ts";
 import { createCodexAdapter } from "./index.ts";
@@ -21,27 +21,11 @@ import { normaliseSkillMentions } from "./modes.ts";
 import { CodexUsageTracker, usageWindowsFromRateLimits } from "./usage.ts";
 
 describe("item classification — typed on the generated discriminants", () => {
-  const cases: { item: CodexThreadItem; itemType: string }[] = [
-    {
-      item: { type: "dynamicToolCall", id: "i", namespace: null, tool: "t", arguments: {}, status: "completed", contentItems: null, success: true, durationMs: 1 },
-      itemType: "dynamic_tool_call"
-    },
-    {
-      item: { type: "collabAgentToolCall", id: "i", tool: "spawnAgent", status: "inProgress", senderThreadId: "a", receiverThreadIds: [], prompt: null, model: null, reasoningEffort: null, agentsStates: {} },
-      itemType: "collab_agent_tool_call"
-    },
-    { item: { type: "webSearch", id: "i", query: "q", action: null, results: null }, itemType: "web_search" },
-    { item: { type: "imageView", id: "i", path: "/a.png" }, itemType: "image_view" },
-    { item: { type: "sleep", id: "i", durationMs: 1000 }, itemType: "unknown" }
-  ];
-
-  for (const testCase of cases) {
-    it(`${testCase.item.type} → ${testCase.itemType}`, () => {
-      const classified = classifyItem(testCase.item);
-      assert.equal(classified.itemType, testCase.itemType);
-      assert.equal(classified.unknownType, undefined);
-    });
-  }
+  it("sleep → unknown, without an unknown type", () => {
+    const classified = classifyItem({ type: "sleep", id: "i", durationMs: 1000 });
+    assert.equal(classified.itemType, "unknown");
+    assert.equal(classified.unknownType, undefined);
+  });
 
   it("an MCP App call keeps its result bounded: image bytes, base64 blobs and oversized text never reach the log", () => {
     const png = "iVBORw0KGgo".padEnd(20_000, "A");
@@ -443,14 +427,15 @@ describe("public provider snapshots", () => {
   it("retains the most recent 16 cwd overlays and evicts the oldest", async (t) => {
     const r = adapterRig(t);
     const adapter = await r.adapter;
-    let snapshot: ProviderSnapshot | undefined;
-    for (let index = 0; index < 17; index += 1) {
-      const cwd = join(r.dir, String(index));
-      mkdirSync(cwd);
-      snapshot = await adapter.refreshSnapshot({ cwd });
+    const cwds = Array.from({ length: 17 }, (_, index) => join(r.dir, String(index)));
+    for (const cwd of cwds) mkdirSync(cwd);
+    // Only the first (evicted) and the last (evicting) need an order; the ones between overlap.
+    await adapter.refreshSnapshot({ cwd: cwds[0] });
+    for (let from = 1; from < 16; from += 5) {
+      await Promise.all(cwds.slice(from, from + 5).map((cwd) => adapter.refreshSnapshot({ cwd })));
     }
-    assert.deepEqual(snapshot?.workspaceSnapshots?.map((entry) => entry.cwd),
-      Array.from({ length: 16 }, (_, index) => join(r.dir, String(index + 1))));
+    const snapshot = await adapter.refreshSnapshot({ cwd: cwds[16] });
+    assert.deepEqual(snapshot.workspaceSnapshots?.map((entry) => entry.cwd).sort(), cwds.slice(1).sort());
   });
 });
 

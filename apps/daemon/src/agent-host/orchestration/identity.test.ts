@@ -16,7 +16,6 @@ import {
   createScriptedAdapter,
   createTestHost,
   openApproval,
-  sessionSet,
   type TestHost
 } from "./testing/index.ts";
 import {
@@ -228,20 +227,6 @@ describe("switching a thread's account", () => {
       () => host.orchestrator.setIdentity(threadId, { commandId: cmd(), ...switchToAcc2 }),
       (error: { code?: string }) => error.code === "COMMAND_REJECTED"
     );
-    await host.stop();
-  });
-
-  it("a thread whose session is in ERROR may still switch — that is the escape hatch", async () => {
-    // A stale login is exactly when the user wants another account, and the
-    // switch starts nothing, so carve-out covers it the way `/session/stop` and
-    // `/revert` are covered.
-    const { host, threadId } = await idleThreadWithACursor();
-    await sessionSet(host, { status: "error", activeTurnId: null, lastError: "session expired" }, threadId);
-    await host.settle();
-
-    await host.orchestrator.setIdentity(threadId, { commandId: cmd(), ...switchToAcc2 });
-    await host.settle();
-    assert.equal(host.store.heads.get(threadId)?.accountId, "acc2");
     await host.stop();
   });
 

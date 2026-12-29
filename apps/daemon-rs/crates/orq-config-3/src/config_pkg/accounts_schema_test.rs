@@ -26,23 +26,6 @@ fn legacy_github_account_payload_migrates() {
     assert!(plain(account).get("githubLogin").is_none());
 }
 
-/// new-shape bitbucket-server account round-trips
-#[test]
-fn new_shape_bitbucket_server_account_round_trips() {
-    let config = read(json!({
-        "id": "b1", "label": "corp", "provider": "bitbucket-server", "login": "jdoe",
-        "loginRef": "jdoe", "baseUrl": "https://bb.corp.com/bitbucket",
-        "caCertPath": "/keys/b1.ca.pem", "sshHost": "bb.corp.com:7999",
-        "gitName": "J Doe", "gitEmail": "j@corp.com", "publicKey": "ssh-ed25519 AAAA j",
-        "keyPath": "/keys/b1", "token": "t", "tokenExpiresAt": "2027-01-01T00:00:00.000Z",
-        "createdAt": "2026-08-03T00:00:00.000Z"
-    }));
-    let account = &config.accounts[0];
-    assert_eq!(account.provider, GitProviderId::BitbucketServer);
-    assert_eq!(account.base_url.as_deref(), Some("https://bb.corp.com/bitbucket"));
-    assert_eq!(account.ssh_host.as_deref(), Some("bb.corp.com:7999"));
-}
-
 /// serialize mirrors githubLogin/githubKeyId on github records for old-daemon compat
 #[test]
 fn serialize_mirrors_the_legacy_fields_on_github_records() {

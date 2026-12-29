@@ -35,7 +35,8 @@ async fn a_grandchild_dies_with_the_provider_child() {
         args: vec!["-e".into(), PARENT_SCRIPT.into()],
         env: Env::from([("PATH".into(), process::env_var("PATH").unwrap_or_else(|| "/usr/bin".into()))]),
         cwd: process::cwd().unwrap(),
-        kill_grace_ms: None,
+        // Far more than two loaded processes need to exit: only a signal the group did not get reaches escalation.
+        kill_grace_ms: Some(60_000),
     })
     .unwrap();
 

@@ -257,15 +257,6 @@ fn loop_base(extra: &[Value]) -> Value {
     workflow(&[manual(), fixer(), reviewer(), done()], &edges)
 }
 
-/// "a loop edge back to an ancestor is valid, and the forward graph has no cycle"
-#[test]
-fn a_loop_edge_back_to_an_ancestor_is_valid() {
-    let problems = problems_of(&loop_base(&[loop_edge("review", "Fix", "outcome:changes")]));
-    assert_eq!(errors(&problems), Vec::<&WorkflowProblem>::new());
-    assert_eq!(count(&problems, "cycle"), 0);
-    assert_eq!(count(&problems, "unknown_reference"), 0, "loop is an expression root");
-}
-
 /// "an if/switch branch and a plain success output may loop too"
 #[test]
 fn an_if_switch_branch_and_a_plain_success_output_may_loop_too() {
@@ -903,12 +894,6 @@ fn review_only(extra: Value) -> Vec<WorkflowProblem> {
 fn review_then_post(extra: Value, node_extra: Value, handle: &str) -> Vec<WorkflowProblem> {
     let edges = [edge("t", "Review"), edge_from("Review", "Post", handle)];
     problems_of(&workflow(&[manual(), review(extra, node_extra), post()], &edges))
-}
-
-/// "accepts 2–12 unique outcomes with edges from their handles"
-#[test]
-fn accepts_2_to_12_unique_outcomes_with_edges_from_their_handles() {
-    assert_eq!(review_then_post(outcomes(), Value::Null, "outcome:approved"), []);
 }
 
 /// "refuses one outcome, thirteen, and duplicate ids"

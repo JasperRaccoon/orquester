@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { parseSecretsFile, secretsStorePath, serializeSecretsFile } from "./index.ts";
+import { parseSecretsFile, serializeSecretsFile } from "./index.ts";
 
 const allowed = (overrides: Record<string, unknown> = {}): Record<string, unknown> => ({
   id: "cmd_aaaaaaaaaa",
@@ -20,10 +20,6 @@ const secret = (overrides: Record<string, unknown> = {}): Record<string, unknown
   updatedAt: "2026-12-19T10:00:00.000Z",
   allowed: [allowed()],
   ...overrides
-});
-
-test("secretsStorePath lives beside the other daemon-owned stores", () => {
-  assert.equal(secretsStorePath("/srv/orq"), "/srv/orq/daemon/secrets.json");
 });
 
 test("unreadable records, repeated ids and a second name in one scope are kept aside verbatim", () => {

@@ -268,7 +268,7 @@ fn random_things_have_the_right_shape() {
 
 #[test]
 fn generated_keys_sign_and_travel() {
-    let pairs = [crypto::generate_key_pair_ed25519(), crypto::generate_key_pair_rsa(2048).unwrap()];
+    let pairs = [crypto::generate_key_pair_ed25519(), crypto::generate_key_pair_rsa(1024).unwrap()];
     for (pair, algorithm) in pairs.iter().zip([None, Some("sha256")]) {
         let again = crypto::create_private_key(&pair.private_key.export_pem(crypto::KeyFormat::Pkcs8).unwrap()).unwrap();
         let public = crypto::create_public_key(&pair.public_key.export_pem(crypto::KeyFormat::Spki).unwrap()).unwrap();

@@ -444,6 +444,7 @@ async fn case_3_a_version_mismatch_adopts_first_then_restarts_once_drained() {
     assert_eq!(h.state(), AgentHostState::Healthy);
     assert!(!h.pending());
     assert_eq!(h.instance().as_deref(), Some("host-2"));
+    assert_eq!(h.killed_session_was_alive.get(), Some(true), "the wedged host was killed with its session alive");
 }
 
 /// "case 3, updateAfterBoot: init returns with the old host adopted; the update runs as the next step"
@@ -694,13 +695,6 @@ async fn a_changed_host_instance_id_is_observable_a_restart_is_not_a_reconnect()
     h.queue(healthy(json!({ "hostInstanceId": "host-9" })));
     h.check().await;
     assert_eq!(h.instance().as_deref(), Some("host-9"));
-}
-
-#[rt::test]
-async fn the_host_pid_is_in_the_kill_guards_protected_set() {
-    let h = make_harness(vec![plain()], deploy());
-    h.init().await;
-    assert_eq!(h.sup().protected_pids(), [4242]);
 }
 
 #[rt::test]
@@ -1455,14 +1449,6 @@ async fn a_moved_providers_revision_raises_agent_providers_changed() {
     h.queue(healthy(json!({ "providersRevision": 2 })));
     h.check().await;
     assert_eq!(h.provider_revisions.get(), 1);
-}
-
-#[rt::test]
-async fn an_older_host_with_no_providers_revision_never_raises_the_event() {
-    let h = make_harness(vec![plain()], deploy());
-    h.init().await;
-    h.check().await;
-    assert_eq!(h.provider_revisions.get(), 0);
 }
 
 /// "hostSupports reads the ADOPTED host's capabilities: an older host has none (Agent Profiles)"

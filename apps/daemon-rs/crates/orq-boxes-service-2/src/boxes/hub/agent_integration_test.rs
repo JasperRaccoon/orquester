@@ -22,7 +22,7 @@ use orq_boxes_client_1::boxes::client::{BoxRelayConnection, ConnectBoxRelayOptio
 use orq_boxes_remote_2::boxes::remote::gh_api::{BoxGhAccount, BoxGhApiDeps, register_box_gh_api};
 use orq_config_3::config_pkg::{GitProviderId, StoredBoxProject, box_socket_path};
 use rt::fs::MkdirOptions;
-use rt::net::{Server, ServerOptions, create_connection, create_server};
+use rt::net::{Server, ServerOptions, Socket, create_connection, create_server};
 use rt::process::{ChildProcess, SIGKILL, SIGTERM, SpawnOptions, SpawnSyncOptions, Stdio, spawn, spawn_sync};
 use rt::stream::{PassThrough, Readable};
 use rt::testing::{TempDir, temp_dir};
@@ -123,12 +123,34 @@ async fn echo_server() -> Server {
     server.listen((0, "127.0.0.1")).await.unwrap();
     server
 }
-async fn free_port() -> u16 {
-    let server = create_server(ServerOptions::default(), |_| {});
-    server.listen((0, "127.0.0.1")).await.unwrap();
-    let port = server.port();
-    server.close().await.unwrap();
-    port
+/// A port nothing listens on, kept until the guard is dropped: a connection accepted on it stays open, so Linux gives the port to nobody else,
+/// while orq-agent may still listen on it by its number.
+struct HeldPort {
+    port: u16,
+    client: Socket,
+    held: Socket,
+}
+impl HeldPort {
+    async fn new() -> Self {
+        let accepted = Deferred::new();
+        let accept = accepted.clone();
+        let server = create_server(ServerOptions::default(), move |socket| {
+            accept.resolve(socket.clone());
+        });
+        server.listen((0, "127.0.0.1")).await.unwrap();
+        let port = server.port();
+        let client = create_connection((port, "127.0.0.1"));
+        let held = accepted.promise().await;
+        // It stops listening at once; the promise is of the connection's end.
+        server.close().detach();
+        Self { port, client, held }
+    }
+}
+impl Drop for HeldPort {
+    fn drop(&mut self) {
+        self.client.destroy();
+        self.held.destroy();
+    }
 }
 async fn round_trip(port: u16, payload: &'static str) -> Result<String> {
     let socket = create_connection((port, "127.0.0.1"));
@@ -664,14 +686,16 @@ async fn tcp_both_ways() {
     let tcp = connection.open_tcp(echo, None).await.unwrap();
     tcp.end_with("ping");
     assert_eq!(tcp.collect_text().await.unwrap(), "ping");
-    assert_code(connection.open_tcp(free_port().await, None).await, &["ECONNREFUSED"]);
+    let refused = HeldPort::new().await;
+    assert_code(connection.open_tcp(refused.port, None).await, &["ECONNREFUSED"]);
 
     let forward = connection.forward_to_host(echo, BoxForwardToHostOptions::default()).await.unwrap();
     assert_eq!(round_trip(forward.host_port(), "via host port").await.unwrap(), "via host port");
     forward.close().await.unwrap();
 
     world.hub.handle_channel(BoxChannelKind::HostTcp, to_echo(echo));
-    let box_port = free_port().await;
+    let listened = HeldPort::new().await;
+    let box_port = listened.port;
     connection.request(box_methods::ForwardListen, BoxForwardSpec { box_port, target: "echo".into() }, defaults()).await.unwrap();
     assert_eq!(round_trip(box_port, "box to host").await.unwrap(), "box to host");
     connection.request(box_methods::ForwardUnlisten, BoxForwardUnlistenParams { box_port }, defaults()).await.unwrap();
@@ -684,7 +708,8 @@ async fn set_forwards_listens_or_says_why_not() {
     let Some(world) = World::new().await else { return };
     let echo = world.echo.port();
     world.hub.handle_channel(BoxChannelKind::HostTcp, to_echo(echo));
-    let box_port = free_port().await;
+    let held = HeldPort::new().await;
+    let box_port = held.port;
     assert_eq!(outcomes(&world.set_forwards(&[(box_port, "echo")], false).await), [(box_port, None)]);
     assert_eq!(round_trip(box_port, "via the list").await.unwrap(), "via the list");
     // A port the box already listens on, listened again (a reconnect's check): ok, and it keeps serving.

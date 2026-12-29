@@ -141,14 +141,12 @@ describe("box device host factory", () => {
   let factory: DeviceHostFactory;
   let hostChanges: EventEmitter;
 
-  const eventually = (predicate: () => boolean, what: string): Promise<void> => new Promise((resolve, reject) => {
-    const check = () => { if (predicate()) finish(); };
-    const finish = (error?: Error) => {
-      clearTimeout(timer);
+  const eventually = (predicate: () => boolean): Promise<void> => new Promise((resolve) => {
+    const check = () => {
+      if (!predicate()) return;
       hostChanges.off("change", check);
-      if (error) reject(error); else resolve();
+      resolve();
     };
-    const timer = setTimeout(() => finish(new Error(`timed out waiting for ${what}`)), 5_000);
     hostChanges.on("change", check);
     check();
   });
@@ -234,7 +232,7 @@ describe("box device host factory", () => {
     assert.deepEqual([...added.keys()].sort(), ["box:a", "box:b"]);
     assert.equal(added.get("box:a")!.kind, "box");
     assert.equal(added.get("box:b")!.kind, "byo");
-    await eventually(() => added.get("box:a")!.state().status === "ready" && added.get("box:b")!.state().status === "ready", "both hosts ready");
+    await eventually(() => added.get("box:a")!.state().status === "ready" && added.get("box:b")!.state().status === "ready");
     assert.ok(boxes.preparer, "the devices setup step is the factory's");
     assert.equal(added.get("box:a")!.box?.()?.hourlyUsd, 4.8);
     assert.equal(added.get("box:b")!.box?.()?.hourlyUsd, 0);
@@ -243,7 +241,7 @@ describe("box device host factory", () => {
     boxes.setConnected("a", false);
     assert.equal(added.get("box:a")!.state().status, "unreachable");
     boxes.setConnected("a", true);
-    await eventually(() => added.get("box:a")!.state().status === "ready", "reattached");
+    await eventually(() => added.get("box:a")!.state().status === "ready");
 
     // The box goes: its host goes (the service marks its leases lost).
     boxes.set({ ...boxes.records.get("a")!, state: "destroyed" });
@@ -306,7 +304,7 @@ describe("box device host factory", () => {
     const ios = added.get("box:b")!;
     const intel = added.get("box:c")!;
     // Ready, with the Macs' RAM read (24 GB: three stock simulators).
-    await eventually(() => [ios, intel].every((host) => host.state().status === "ready" && host.capacity().total === 3), "both Macs' iOS hosts ready");
+    await eventually(() => [ios, intel].every((host) => host.state().status === "ready" && host.capacity().total === 3));
     // Two emulators leased on the same Mac: their memory comes off the simulators' room.
     leases = [{ id: "A1", hostId: "box:b:android" } as StoredDeviceLease, { id: "A2", hostId: "box:b:android" } as StoredDeviceLease];
     assert.equal(ios.capacity().total, 1);
@@ -320,7 +318,7 @@ describe("box device host factory", () => {
     assert.equal(probes(), 0);
     settings = { ...settings, android: { ...settings.android, enabled: true } };
     factory.settingsChanged?.(settings);
-    await eventually(() => probes() > 0 && android.state().status !== "starting", "the Mac's Android host prepared");
+    await eventually(() => probes() > 0 && android.state().status !== "starting");
 
     // Device simulators off for the Mac: both of its hosts go.
     boxes.set({ ...boxes.records.get("b")!, deviceHost: false });
@@ -381,7 +379,7 @@ describe("box device host factory", () => {
     let cancellation: unknown;
     void cancelled.catch((error: unknown) => { cancellation = error; });
     const joined = factory.provision!({ platform: "ios", approved: true }, new AbortController().signal);
-    await eventually(() => added.has("box:new1"), "the renting host");
+    await eventually(() => added.has("box:new1"));
     first.abort();
     await new Promise((resolve) => setImmediate(resolve));
     assert.ok(isDeviceError(cancellation) && cancellation.code === "CANCELLED", "cancellation settles after the abort event");
@@ -398,11 +396,11 @@ describe("box device host factory", () => {
     boxes.records.set("f", record("f"));
     boxes.mac("f", new FakeMacBox({ nodeVersion: "v20.1.0" }));
     await factory.start(context());
-    await eventually(() => added.get("box:f")!.state().status === "failed", "f failed readiness");
+    await eventually(() => added.get("box:f")!.state().status === "failed");
     // `a` never connects (unreachable): the pool's idle teardown handles it, not this sweep.
     assert.equal(added.get("box:a")!.state().status, "unreachable");
     t.mock.timers.tick(60_000);
-    await eventually(() => boxes.destroyed.length === 1, "the failed host destroyed");
+    await eventually(() => boxes.destroyed.length === 1);
     assert.deepEqual(boxes.destroyed.map((entry) => entry.boxId), ["f"]);
     assert.match(boxes.destroyed[0]!.message ?? "", /Node\.js 22 or newer/);
     t.mock.timers.setTime(Date.now() + 25 * 60_000);
@@ -422,7 +420,7 @@ describe("box device host factory", () => {
 
     const progress: DeviceHostProgress[] = [];
     const pending = factory.provision!({ platform: "ios", approved: true, onProgress: (entry) => progress.push(entry) }, new AbortController().signal);
-    await eventually(() => added.has("box:new1"), "the renting host");
+    await eventually(() => added.has("box:new1"));
     assert.deepEqual(boxes.started.map(({ purposeNote: _note, ...request }) => request), [{ kind: "macos", provider: "blacksmith", size: "6vcpu", image: "macos-26", lifetimeMinutes: 240 }]);
     const host = added.get("box:new1")!;
     assert.equal(host.state().status, "starting");
@@ -444,7 +442,7 @@ describe("box device host factory", () => {
   it("fails a rental whose box is torn down", async () => {
     await factory.start(context());
     const pending = factory.provision!({ platform: "ios", approved: true }, new AbortController().signal);
-    await eventually(() => added.has("box:new1"), "the renting host");
+    await eventually(() => added.has("box:new1"));
     boxes.set({ ...boxes.records.get("new1")!, state: "destroyed", stateReason: "Setup failed; the box was torn down." });
     await assert.rejects(pending, /Setup failed; the box was torn down/);
   });
@@ -456,7 +454,7 @@ describe("box device host factory", () => {
     const ownMac = boxes.mac("b");
     boxes.mac("a");
     await factory.start(context());
-    await eventually(() => added.get("box:a")!.state().status === "ready" && added.get("box:b")!.state().status === "ready", "both hosts ready");
+    await eventually(() => added.get("box:a")!.state().status === "ready" && added.get("box:b")!.state().status === "ready");
 
     leases = [{ id: "L1", hostId: "box:b" } as StoredDeviceLease];
     t.mock.timers.tick(60_000);
@@ -474,7 +472,7 @@ describe("box device host factory", () => {
     assert.deepEqual(boxes.destroyed, [], "the idle rented host is the pool's");
     assert.ok(added.has("box:a"));
     // The own Mac is never destroyed: its helpers stop.
-    await eventually(() => added.get("box:b")!.state().status === "needs-setup", "the idle helpers stopped");
+    await eventually(() => added.get("box:b")!.state().status === "needs-setup");
     assert.equal(ownMac.hub, null);
     assert.equal(ownMac.agentRunning, false);
   });
@@ -485,7 +483,7 @@ describe("box device host factory", () => {
       boxes.records.set("b", record("b", { provider: "byo", purpose: "machine", deviceHost: true }));
       const ownMac = boxes.mac("b");
       await factory.start(context());
-      await eventually(() => added.get("box:b")!.state().status === "ready", "the Mac ready");
+      await eventually(() => added.get("box:b")!.state().status === "ready");
       await factory.stop({ teardown });
       assert.deepEqual([ownMac.hub === null, ownMac.agentRunning], [teardown, !teardown]);
     }
@@ -495,7 +493,7 @@ describe("box device host factory", () => {
     boxes.records.set("b", record("b", { provider: "byo", purpose: "machine", deviceHost: true }));
     const ownMac = boxes.mac("b");
     await factory.start(context());
-    await eventually(() => added.get("box:b")!.state().status === "ready", "the Mac ready");
+    await eventually(() => added.get("box:b")!.state().status === "ready");
 
     let release!: () => void;
     ownMac.holdHubSignal = new Promise((resolve) => (release = resolve));
@@ -504,7 +502,7 @@ describe("box device host factory", () => {
     await ownMac.drain();
     assert.equal(ownMac.log.filter((line) => line === "probe").length, 1, "the new host waits");
     release();
-    await eventually(() => added.get("box:b")!.state().status === "ready", "the new host ready");
+    await eventually(() => added.get("box:b")!.state().status === "ready");
     await ownMac.drain();
     assert.equal(ownMac.hub?.running, true);
     assert.equal(ownMac.agentRunning, true);

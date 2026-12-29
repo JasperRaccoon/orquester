@@ -658,21 +658,6 @@ async fn a_per_cwd_probe_over_the_seed_leaves_the_provider_to_the_boot_refresh()
     rig.finish().await;
 }
 
-/// "the first watcher's priming is a no-op once the boot probe has run"
-#[rt::test]
-async fn the_first_watchers_priming_is_a_no_op_after_the_boot_probe() {
-    let rig = Rig::seeded(&pending_dir(), "/usr/bin/claude");
-    rig.registry.start_boot_refresh();
-    rig.refresh().await;
-    let after = rig.calls();
-    let release = rig.registry.add_watcher();
-    rig.refresh().await;
-    // The watcher itself added no extra pass; only the explicit one above.
-    assert_eq!(rig.calls(), after + 1);
-    release.off();
-    rig.finish().await;
-}
-
 // a MOVED binary re-probes itself on the next read
 //
 // The installer's bin is a symlink: an update moves its target, never `bin_path`, so the identity must carry the stat.

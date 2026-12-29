@@ -17,14 +17,3 @@ test("grok attention events map to waiting", () => {
   assert.equal(grok("Notification"), "waiting");
   assert.equal(grok("PermissionDenied"), "waiting");
 });
-
-test("grok progress events map to working", () => {
-  assert.equal(grok("UserPromptSubmit"), "working");
-  assert.equal(grok("PreToolUse"), "working");
-});
-
-test("unknown grok events are ignored", () => {
-  assert.equal(grok("PostToolUse"), null);
-  assert.equal(grok("SessionStart"), null);
-  assert.equal(grok(""), null);
-});

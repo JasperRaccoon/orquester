@@ -4,6 +4,9 @@
 //! ("Sign in with Grok") and names no default, so "the first advertised method" was a rule for starting an interactive browser login on a
 //! headless stdio session nobody can see.
 use super::*;
+use rt::process::SIGTERM;
+use rt::stream::PassThrough;
+use rt::{Deferred, Promise};
 
 fn initialize(auth_methods: Option<Value>, default_auth_method_id: Option<&str>) -> Value {
     let mut response = json!({ "protocolVersion": 1, "_meta": { "defaultAuthMethodId": default_auth_method_id } });
@@ -13,19 +16,45 @@ fn initialize(auth_methods: Option<Value>, default_auth_method_id: Option<&str>)
     response
 }
 
-const AGENT: &str = r#"
-  import { createInterface } from "node:readline";
-  const response = JSON.parse(process.env.GROK_TEST_INITIALIZE);
-  for await (const line of createInterface({ input: process.stdin })) {
-    const request = JSON.parse(line);
-    process.stdout.write(JSON.stringify({
-      jsonrpc: "2.0", id: request.id,
-      result: request.method === "initialize" ? response : {}
-    }) + "\n");
-  }
-"#;
+/// An agent on in-process pipes: it answers `initialize` with `response`, and every other request with `{}`.
+fn agent(response: Value) -> Rc<ProviderChild> {
+    let ended: Rc<RefCell<Option<ChildExitReason>>> = Rc::default();
+    let exited: Deferred<ChildExitReason> = Deferred::new();
+    let (stdin, stdout, stderr) = (PassThrough::new(), PassThrough::new(), PassThrough::new());
+    let (lines, replies) = (NdjsonLineReader::new(), stdout.clone());
+    stdin.on_data(move |chunk| {
+        for line in lines.push(chunk) {
+            let request: Value = json::parse(&line).unwrap();
+            let result = if request["method"] == "initialize" { response.clone() } else { json!({}) };
+            replies.write(format!("{}\n", json!({ "jsonrpc": "2.0", "id": request["id"], "result": result })));
+        }
+    });
+    Rc::new(ProviderChild {
+        pid: None,
+        box_: None,
+        stdin: stdin.into(),
+        stdout: stdout.clone().into(),
+        stderr: stderr.clone().into(),
+        exited: exited.promise(),
+        has_exited: Rc::new({
+            let ended = ended.clone();
+            move || ended.borrow().is_some()
+        }),
+        exit_reason: Rc::new({
+            let ended = ended.clone();
+            move || ended.borrow().clone()
+        }),
+        kill: Rc::new(move |_| {
+            let reason = ended.borrow_mut().get_or_insert(ChildExitReason::Signal { signal: SIGTERM }).clone();
+            exited.resolve(reason.clone());
+            stdout.end();
+            stderr.end();
+            Promise::resolved(reason)
+        }),
+    })
+}
 
-/// A real stdio peer supplies the advertised methods, without selecting one.
+/// The peer supplies the advertised methods, without selecting one.
 async fn sent_auth_method(response: Value) -> Option<String> {
     let sent: Rc<RefCell<Vec<Value>>> = Rc::default();
     let frames = sent.clone();
@@ -35,11 +64,12 @@ async fn sent_auth_method(response: Value) -> Option<String> {
                 frames.borrow_mut().push(frame.clone());
             }
         })),
+        spawn_child: Some(Rc::new(move |_| Ok(agent(response.clone())))),
         ..AcpConnectionOptions::new(
-            rt::process::node_path(),
-            vec!["--input-type=module".into(), "--eval".into(), AGENT.into()],
-            Env::from([("GROK_TEST_INITIALIZE".into(), json::stringify(&response))]),
-            rt::process::cwd().unwrap(),
+            "/mock/grok",
+            vec![],
+            Env::default(),
+            "/",
             AcpClientInfo { name: "auth-regression".into(), version: "1".into() },
         )
     })

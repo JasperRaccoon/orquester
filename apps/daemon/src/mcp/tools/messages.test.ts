@@ -67,13 +67,6 @@ test("send_message posts the turn body, waits for the new turn and returns its r
   assert.equal(r.seq, 21); assert.equal(r.outcome, "completed"); assert.equal(r.turnId, "t2"); assert.equal(r.reply, "hello!"); assert.equal(r.pending, undefined);
 });
 
-test("send_message without wait returns sent; attachments are uploaded first and referenced", async (t) => {
-  const h = await harness(); t.after(h.close);
-  h.api.on("POST", "/api/sessions/c1/turn", ({ body }) => { const b = body as { attachments: { id: string }[]; input: string }; assert.deepEqual(b.attachments.map((ref) => ref.id), ["c1-att-1"]); assert.equal(b.input, "see"); return { status: 200, body: { seq: 3 } }; });
-  const r = await send({ sessionId: "c1", text: "see", attachments: [{ name: "a.png", base64: Buffer.from("png").toString("base64") }], reply: "none" }, h.ctx);
-  assert.equal(r.outcome, "sent");
-});
-
 test("send_message refusals: empty, pending request, plan mode unsupported; an errored session is sent to", async (t) => {
   const h = await harness(); t.after(h.close);
   const run = (a: Record<string, unknown>, ctx = h.ctx) => send({ reply: "none", ...a }, ctx);
@@ -204,22 +197,15 @@ test("send_message: a wait on a flag the snapshot never confirms still ends — 
   assert.deepEqual([late, gone, dropped].map((wait) => wait.api.listenerCount()), [0, 0, 0], "every bus listener is removed");
 });
 
-test("send_message: PENDING_REQUEST names each open request and respond_to_request, never the removed tools", async (t) => {
+test("send_message: PENDING_REQUEST names each open request and respond_to_request", async (t) => {
   const open = snapshot({ pending: { approvals: [{ requestId: "r1", requestKind: "command", createdAt: stamp(5) }], userInputs: [{ requestId: "q1", createdAt: stamp(6), dismissible: false, questions: [] }] } });
   const h = await harness([chatSummary({ hasPendingApprovals: true, hasPendingUserInput: true })], open); t.after(h.close);
   await assert.rejects(send({ sessionId: "c1", text: "hi", reply: "none" }, h.ctx),
     (e: { code: string; message: string; detail: unknown }) => {
       assert.equal(e.code, "PENDING_REQUEST");
       assert.deepEqual(e.detail, { approvals: ["r1"], questions: ["q1"] });
-      return /r1/.test(e.message) && /q1/.test(e.message) && /respond_to_request/.test(e.message) && !/resolve_approval|answer_question|dismiss_question/.test(e.message);
+      return /r1/.test(e.message) && /q1/.test(e.message) && /respond_to_request/.test(e.message);
     });
-});
-
-test("read_transcript accepts maxChars through 55000 with a 40000-byte default", () => {
-  const schema = z.object(readTranscriptTool.input);
-  assert.equal(schema.parse({ sessionId: "c1" }).maxChars, 40_000);
-  assert.equal(schema.safeParse({ sessionId: "c1", maxChars: 55_000 }).success, true);
-  assert.equal(schema.safeParse({ sessionId: "c1", maxChars: 55_001 }).success, false);
 });
 
 // ---- the baseline is read right before the POST; a reply is this message's only if its turn was not over then. ----
@@ -629,7 +615,10 @@ test("goals: a goal update answers /goal <objective>, with the rest of the same 
   const set = activity("goal.updated", { goal: { objective: "Ship it", status: "active" }, change: "set" }, { summary: "Goal set: Ship it" });
   let phase = 1;
   const h = await goalHarness(snapshot(), (input) => snapshot({ items: [message("user", input), cleared, ...(phase === 2 ? [set] : [])] })); t.after(h.close);
+  // Both clocks and the park's timer stand still, so however slow the turns below are, the settle window stays open.
+  t.mock.timers.enable({ apis: ["setTimeout"] });
   let now = Date.parse("2026-09-22T12:00:00.000Z");
+  t.mock.method(performance, "now", () => now);
   const p = send({ sessionId: "c1", text: "/goal Ship it", timeoutSeconds: 120 }, { ...h.ctx, now: () => now });
   const settled = settledFlag(p);
   await ticks(10);

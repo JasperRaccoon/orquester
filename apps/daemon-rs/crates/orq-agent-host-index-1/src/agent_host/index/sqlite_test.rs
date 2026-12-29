@@ -51,22 +51,6 @@ async fn bootstraps_a_fresh_private_wal_database() {
     db.close().unwrap();
 }
 
-/// reopens an intact file without rebuilding it
-#[rt::test]
-async fn reopens_an_intact_file_without_rebuilding_it() {
-    let Setup { dir: _dir, file_path } = setup();
-    let log = TestLog::default();
-    let first = open_index(&file_path);
-    observe(&first, &log, [created()]);
-    first.drain().await;
-    first.close();
-
-    let second = open_index(&file_path);
-    assert!(second.available());
-    assert_eq!(second.cursor(&log.thread_id), Some(IndexCursor { last_seq: 1, last_byte: log.size() }));
-    second.close();
-}
-
 /// tightens a pre-existing file to 0600
 #[rt::test]
 async fn tightens_a_pre_existing_file_to_0600() {

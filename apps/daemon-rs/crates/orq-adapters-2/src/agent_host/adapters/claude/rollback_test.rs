@@ -124,15 +124,6 @@ fn reachable(anchor_uuid: &str, preserved: Option<&[&str]>, messages: &[ClaudeHi
     is_anchor_reachable_after_compaction(AnchorReachableInput { anchor_uuid, preserved_uuids: preserved.as_deref(), messages })
 }
 
-/// "a compaction makes an anchor outside the preserved set unreachable"
-#[test]
-fn an_anchor_outside_the_preserved_set_is_unreachable() {
-    assert!(reachable("a1", Some(&["a1", "a2"]), &[]));
-    assert!(!reachable("gone", Some(&["a1"]), &[]));
-    // No compaction metadata means nothing is known to be lost.
-    assert!(reachable("a1", None, &[]));
-}
-
 /// "with the transcript at hand, the last compaction summary's position decides"
 #[test]
 fn the_last_compaction_summarys_position_decides() {

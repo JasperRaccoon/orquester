@@ -1128,8 +1128,8 @@ async fn f_a_review_between_two_agents_keeps_its_limits() {
 
 // (h) Workflow-owned and planning chats (plan rule)
 
-/// "workflow-owned: no Admin tool advertised; Admin calls ADMIN_NOT_AVAILABLE, every card a denial — inherited by the chats it
-/// opens, even after it closes"
+/// "workflow-owned: no Admin tool advertised; Admin calls ADMIN_NOT_AVAILABLE, every card a denial — inherited by the chats it opens, even after it
+/// closes"
 #[rt::test]
 async fn h_a_workflow_owned_chat_gets_no_admin_tools_and_asks_for_nothing() {
     let w = world().await;

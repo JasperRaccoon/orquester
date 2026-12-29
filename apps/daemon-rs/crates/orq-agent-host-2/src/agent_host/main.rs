@@ -285,6 +285,8 @@ pub struct StartAgentHostOptions {
     /// The factory of each adapter id named here instead of the registry's (`adapters`): a stand-in provider for a host booted by a test fixture.
     /// Empty in production.
     pub adapter_factories: IndexMap<AgentAdapterId, AdapterFactory>,
+    /// `None`: [`TEARDOWN_CONSUME_MS`]. A test raises it, so a busy machine cannot cut the last rows.
+    pub teardown_consume_ms: Option<i64>,
 }
 
 /// Where the orchestrator is read from before it exists, and by what it holds itself: weak, or neither would ever go.
@@ -413,6 +415,7 @@ struct Running {
     consumers: RefCell<Vec<Promise<()>>>,
     /// Events the consumers took off the adapters' streams: the teardown's sign that they still read.
     events_taken: Rc<Cell<u64>>,
+    teardown_consume_ms: i64,
     stopping: Cell<bool>,
     stopped: OnceCell<Promise<Result<()>>>,
     intentional_stop_markers: RefCell<Vec<String>>,
@@ -524,11 +527,13 @@ impl Running {
         // that never ends must not hold the stop.
         let consumers = promise::all_settled(self.consumers.borrow().clone());
         let read = rt::spawn(async move { _ = consumers.await });
-        for _ in 0..TEARDOWN_CONSUME_MAX_MS / TEARDOWN_CONSUME_MS {
+        let mut waited_ms = 0;
+        while waited_ms < TEARDOWN_CONSUME_MAX_MS {
             let seen = self.events_taken.get();
-            if time::timeout(TEARDOWN_CONSUME_MS, read.clone()).await.is_some() || self.events_taken.get() == seen {
+            if time::timeout(self.teardown_consume_ms, read.clone()).await.is_some() || self.events_taken.get() == seen {
                 break;
             }
+            waited_ms += self.teardown_consume_ms;
         }
         if let Err(error) = self.orchestrator.stop().await {
             self.logger.warn("agent-host: orchestrator stop failed", Some((&error).into()));
@@ -1011,6 +1016,7 @@ pub async fn start_agent_host(options: StartAgentHostOptions) -> Result<Rc<Agent
         shutdown,
         consumers: RefCell::default(),
         events_taken,
+        teardown_consume_ms: options.teardown_consume_ms.unwrap_or(TEARDOWN_CONSUME_MS),
         stopping: Cell::new(false),
         stopped: OnceCell::new(),
         intentional_stop_markers: RefCell::default(),

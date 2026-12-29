@@ -32,7 +32,7 @@ const cases = {
   "utf-8 across writes": sh("printf 'a\\303'; sleep 0.05; printf '\\261\\360\\237'; sleep 0.05; printf '\\231\\202\\377z'"),
   "input echoed and read": sh("printf 'ready>'; read line; echo \"got $line\"", { steps: [{ after: "ready>", write: "ñandú 🙂\r" }] }),
   "interrupted from the keyboard": { file: "sh", args: ["-c", "echo x | cat - /dev/tty"], options: { env, cwd: "/tmp" }, steps: [{ after: "x\r\n", write: "\x03" }] },
-  "end of input from the keyboard": sh("echo ready; cat; echo done", { steps: [{ after: "ready", write: "one\r\x04" }] }),
+  "end of input from the keyboard": sh("echo ready; cat; echo done", { steps: [{ after: "ready\r\n", write: "one\r\x04" }] }),
   "a printing process can still be interrupted": { ...sh("trap 'exit 7' INT; echo ready; yes >/dev/tty"), steps: [{ after: "y\r\ny\r\ny", write: "\x03" }], ignoreOutput: true },
   "resize": sh("trap 'stty size; exit 5' WINCH; echo ready; while :; do sleep 0.02; done", { steps: [{ after: "ready", resize: [100, 40] }] }),
   "kill is SIGHUP": sh("trap 'echo hup; exit 6' HUP; echo ready; while :; do sleep 0.02; done", { steps: [{ after: "ready", kill: true }] }),

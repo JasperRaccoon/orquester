@@ -2254,7 +2254,6 @@
    "apps/daemon/src/agent-host/adapters/claude/rollback.ts"
   ],
   "tests": [
-   "apps/daemon/src/agent-host/adapters/claude/config-dir.test.ts",
    "apps/daemon/src/agent-host/adapters/claude/fork.test.ts",
    "apps/daemon/src/agent-host/adapters/claude/goal-transcript.test.ts",
    "apps/daemon/src/agent-host/adapters/claude/history.test.ts"
@@ -2728,6 +2727,7 @@
    "apps/daemon/src/knowledge/search/gaps.ts",
    "apps/daemon/src/knowledge/search/insights.ts",
    "apps/daemon/src/knowledge/search/mentions.ts",
+   "apps/daemon/src/knowledge/search/perf-cpu.ts",
    "apps/daemon/src/knowledge/search/search.ts",
    "apps/daemon/src/knowledge/search/test-fakes.ts"
   ],

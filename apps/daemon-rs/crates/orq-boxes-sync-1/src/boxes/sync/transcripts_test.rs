@@ -570,7 +570,11 @@ async fn grok_session_dir() {
     f.pull(&request).await;
     assert_eq!(read(&summary), r#"{"generated_title":"A"}"#);
     assert_eq!(read(&join(&[&dir, "updates.jsonl"])), line(1));
-    put(&f.connection.local(&summary), r#"{"generated_title":"B"}"#);
+    let rewritten = f.connection.local(&summary);
+    put(&rewritten, r#"{"generated_title":"B"}"#);
+    // The same size: only its mtime tells, and two writes within one kernel tick share theirs.
+    let later = rt::time::now_ms() / 1_000 + 10;
+    fs::utimes(&rewritten, later, later).unwrap();
     f.pull(&request).await;
     assert_eq!(read(&summary), r#"{"generated_title":"B"}"#);
 }
@@ -587,8 +591,9 @@ async fn opencode_export_import() {
         r#"if [ "$1" = import ]; then cp "$2" "$PWD/imported.json"; exit 0; fi"#,
         "exit 2",
     ];
-    fs::write_file(&script, source.join("\n")).unwrap();
-    fs::chmod(&script, 0o755).unwrap();
+    // Another process writes it: a child forked by a parallel test would briefly hold our own write descriptor (ETXTBSY).
+    let input = rt::process::SpawnSyncOptions { input: Some(source.join("\n").into_bytes()), ..Default::default() };
+    rt::process::exec_file_sync("/bin/sh", &["-c", r#"cat > "$1" && chmod 755 "$1""#, "sh", &script], input).unwrap();
     let hub = fake_box_hub([f.connection.clone() as Rc<dyn BoxConnection>]);
     let mut options = BoxTranscriptSyncOptions::new(join(&[&f.base, "app"]), hub);
     options.opencode = Some(OpencodeSyncOptions { box_command: Some(script), host_command: None });

@@ -232,18 +232,11 @@ function harness(t: test.TestContext, mode = "ok", supplied: { models?: string; 
   };
 }
 
-test("the three probes run SEQUENTIALLY — concurrent runs hit one SQLite file", async (t) => {
-  const h = await harness(t);
-  const inventory = await loadInventoryFromCli(h.input);
-  assert.equal(h.maxInFlight(), 1, "provider CLI processes never overlap");
-  assert.deepEqual(inventory.providers.connected.sort(), ["opencode", "openrouter"]);
-  assert.ok(inventory.agents.some((agent) => agent.name === "build"));
-});
-
 test("a non-zero exit is retried once and recovers the catalogue sequentially", async (t) => {
   const h = await harness(t, "retry");
   const inventory = await loadInventoryFromCli(h.input);
-  assert.equal(h.maxInFlight(), 1);
+  // Concurrent runs would hit one SQLite file.
+  assert.equal(h.maxInFlight(), 1, "provider CLI processes never overlap");
   assert.equal(h.modelAttempts(), 2);
   assert.deepEqual(inventory.providers.connected.sort(), ["opencode", "openrouter"]);
 });

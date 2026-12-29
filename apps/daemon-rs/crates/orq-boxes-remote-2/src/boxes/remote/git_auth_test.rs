@@ -223,22 +223,20 @@ async fn a_temporary_box_gets_no_identity() {
     assert_eq!(agent_request(&agent.path, SSH_AGENTC_SIGN_REQUEST, &sign_request(&blob, &data, 0)).await[0], SSH_AGENT_FAILURE);
 }
 
-/// "ssh-keygen -Y sign through the agent is refused (ed25519, rsa)"
+/// "ssh-keygen -Y sign through the agent is refused"
 #[rt::test]
 async fn ssh_keygen_sign_through_the_agent_is_refused() {
-    for type_ in ["ed25519", "rsa"] {
-        let dir = temp_dir("orq-git-auth-");
-        let key = keypair(&dir, "acme", type_).await;
-        let hub = register(&[("acme", account("acc-1", &key))], None);
-        let agent = agent_socket(&dir, &hub, project_box()).await;
-        // Only the PUBLIC key is on the "box" side: ssh-keygen has to ask the agent, which must refuse an SSHSIG blob (it is no
-        // user-authentication request).
-        dir.write("box-key.pub", &format!("{}\n", key.public_key));
-        dir.write("data.txt", "a commit to sign\n");
-        let (public_only, data) = (dir.join("box-key.pub"), dir.join("data.txt"));
-        assert!(exec("ssh-keygen", &["-Y", "sign", "-f", &public_only, "-n", "git", &data], agent_env(&agent.path)).await.is_err(), "{type_}");
-        assert!(!sync::exists(&format!("{data}.sig")), "{type_}");
-    }
+    let dir = temp_dir("orq-git-auth-");
+    let key = keypair(&dir, "acme", "ed25519").await;
+    let hub = register(&[("acme", account("acc-1", &key))], None);
+    let agent = agent_socket(&dir, &hub, project_box()).await;
+    // Only the PUBLIC key is on the "box" side: ssh-keygen has to ask the agent, which must refuse an SSHSIG blob (it is no
+    // user-authentication request).
+    dir.write("box-key.pub", &format!("{}\n", key.public_key));
+    dir.write("data.txt", "a commit to sign\n");
+    let (public_only, data) = (dir.join("box-key.pub"), dir.join("data.txt"));
+    assert!(exec("ssh-keygen", &["-Y", "sign", "-f", &public_only, "-n", "git", &data], agent_env(&agent.path)).await.is_err());
+    assert!(!sync::exists(&format!("{data}.sig")));
 }
 
 // Real OpenSSH: a throwaway sshd on loopback
@@ -568,12 +566,16 @@ async fn host_key_signatures_verify_for_every_key_type() {
 /// "git.credential answers nothing for every operation, host and box"
 #[rt::test]
 async fn git_credential_answers_nothing() {
-    let key = KeyFiles { key_path: "/k".into(), public_key: "ssh-ed25519 AAAA".into() };
+    let key = KeyFiles { key_path: "/keys/acme".into(), public_key: "ssh-ed25519 AAAA".into() };
     let credential = register(&[("acme", account("acc-1", &key))], None).request("git.credential");
+    let inputs = ["host=github.com\npath=octo/app.git\n\n", "host=github.com\nusername=octo\n\n", "host=gitlab.com\n\n"].map(|rest| format!("protocol=https\n{rest}"));
     for context in [project_box(), temporary_box(|_| {})] {
-        for operation in ["get", "store", "erase"] {
-            let params = json!({ "operation": operation, "input": "protocol=https\nhost=github.com\n" });
-            assert_eq!(credential(context.clone(), params, AbortSignal::never()).await.unwrap(), json!({ "output": "" }));
+        for input in &inputs {
+            for operation in ["get", "store", "erase"] {
+                let params = json!({ "operation": operation, "input": input });
+                let answer = credential(context.clone(), params, AbortSignal::never()).await.unwrap();
+                assert_eq!(answer, json!({ "output": "" }), "{} {operation} {input}", context.box_id);
+            }
         }
     }
 }

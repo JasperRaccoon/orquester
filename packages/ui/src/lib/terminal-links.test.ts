@@ -7,7 +7,6 @@ import {
   isTerminalLinkActivation,
   isTerminalUrl,
   resolveTerminalPathLink,
-  splitFilePathPosition,
   terminalLinksForRow,
   type TerminalBufferLineLike
 } from "./terminal-links";
@@ -174,12 +173,6 @@ describe("buffer rows", () => {
 });
 
 describe("resolveTerminalPathLink", () => {
-  test("splits a :line:col suffix", () => {
-    assert.deepEqual(splitFilePathPosition("src/a.ts:12:7"), { path: "src/a.ts", line: 12, column: 7 });
-    assert.deepEqual(splitFilePathPosition("src/a.ts:12"), { path: "src/a.ts", line: 12 });
-    assert.deepEqual(splitFilePathPosition("src/a.ts"), { path: "src/a.ts" });
-  });
-
   test("resolves a relative path against the session's cwd", () => {
     assert.deepEqual(resolveTerminalPathLink("./src/main.ts:10:5", "/w/proj/app", "/w/proj"), {
       path: "/w/proj/app/src/main.ts",

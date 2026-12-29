@@ -23,7 +23,6 @@ import type { DaemonApi } from "../mcp/daemon-api.ts";
 import { chatSummary, head, message, snapshot, turn } from "../mcp/fixtures.ts";
 import { defineTool, READ_ONLY, type AnyOrquesterTool } from "../mcp/catalog/contract.ts";
 import { toolByName } from "../mcp/catalog/index.ts";
-import { z } from "zod";
 import { FakeDaemonApi } from "../mcp/testing.ts";
 import { DAEMON_UNAVAILABLE_MESSAGE } from "./results.ts";
 import { buildThreadCaller, registerSessionToolsRoute, type SessionToolThread } from "./route.ts";
@@ -289,7 +288,7 @@ test("request_secret over the socket: the answer reaches the call; the host's ca
   assert.deepEqual(secretRequests.list("thread-a"), []);
 });
 
-test("the caller is built from the thread's tab and head: title, mode, planning, exchange, workflow-owned, its box's path map; a tool of any group runs", async (t) => {
+test("the caller is built from the thread's tab and head: title, mode, planning, exchange, workflow-owned, its box's path map", async (t) => {
   const whoami = defineTool({
     name: "whoami", title: "Who am I", description: "d", input: {}, audiences: ["chat"], toolset: "core", tier: "read",
     scope: async () => ({ projects: [], sessions: [], reads: "none", writes: false, causesTurnIn: [] }),
@@ -298,11 +297,6 @@ test("the caller is built from the thread's tab and head: title, mode, planning,
       const { delivered: _delivered, ...caller } = ctx.caller as typeof ctx.caller & { delivered?: unknown };
       return { caller };
     }
-  });
-  const notes = defineTool({
-    name: "notes_only", title: "Notes", description: "d", input: { x: z.string().optional() }, audiences: ["chat"], toolset: "notes", tier: "read",
-    scope: async () => ({ projects: [], sessions: [], reads: "none", writes: false, causesTurnIn: [] }),
-    annotations: READ_ONLY, run: async () => ({ ran: true })
   });
   const api = new FakeDaemonApi()
     .on("GET", "/api/sessions", {
@@ -327,7 +321,7 @@ test("the caller is built from the thread's tab and head: title, mode, planning,
   const dir = await mkdtemp(join(tmpdir(), "st-route-"));
   const socketPath = join(dir, "d.sock");
   const app: FastifyInstance = Fastify();
-  const tools = new Map([whoami, notes].map((tool) => [tool.name, tool]));
+  const tools = new Map([[whoami.name, whoami]]);
   registerSessionToolsRoute(app, {
     authorizeHost: (authorization) => authorization === agentHostAuthValue(TOKEN),
     resolveThread: (threadId) => (THREADS[threadId] ? { ...THREADS[threadId]!, boxPaths: boxPathMapFor("win32") } : null),
@@ -356,10 +350,6 @@ test("the caller is built from the thread's tab and head: title, mode, planning,
     workflowOwned: true,
     exchange: { id: "ex-9", hop: 2 }
   });
-  // A `notes` tool (a group once off by default) runs: no per-chat tool switch exists.
-  const notesCall = await forward({ threadId: "thread-a", callId: "c", name: "notes_only", arguments: {} }, new AbortController().signal);
-  assert.notEqual(notesCall.isError, true, textOf(notesCall));
-  assert.deepEqual(notesCall.structuredContent, { ran: true });
 });
 
 test("a session-tool call builds its caller from the thread's HEAD, never its snapshot", async () => {

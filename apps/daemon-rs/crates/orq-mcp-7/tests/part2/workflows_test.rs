@@ -706,8 +706,6 @@ async fn runs_fit_and_page_outputs() {
     assert_eq!(blocks[1]["output"], json!({ "done": true }));
     assert_eq!(blocks[1]["outputTruncated"], true);
     assert_matches_re!(text_of(&result, "outputNote"), r"get_workflow_runs \{runId, nodeId\}");
-    let removed = with(run_id(), json!({ "includeOutputs": false }));
-    assert_matches_re!(s.refuses("get_workflow_runs", removed, "INVALID_ARGUMENT").await, r"includeOutputs");
     let of_node = |over: Value| with(run_id(), over);
     let mut text = String::new();
     let mut offset = json!(0);

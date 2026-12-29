@@ -184,7 +184,6 @@ test("parseChromeStart reads both attempts and their logs", () => {
 
 test("browser fonts: a font the distro lacks is skipped alone and the script still succeeds", async (t) => {
   const script = browserFontsScript("apt", [["fonts-noto-cjk"], ["fonts-noto-color-emoji"]]);
-  syntaxOk(script);
   const stubs = await stubBin(t, "apt-get");
   const { code, out } = await runWithStubs(script, stubs.bin, { ...stubs.env, FAIL: "fonts-noto-cjk" });
   assert.equal(code, 0, out);

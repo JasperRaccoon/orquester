@@ -4,7 +4,7 @@ use orq_api_5::api_pkg::{GitFileChange, GitStatusResponse};
 use orq_boxes_1::boxes::contracts::BoxExecOptions;
 use orq_boxes_client_1::boxes::testing::{BoxSysInfoOverrides, LocalBoxConnection, LocalBoxConnectionOptions, local_box_connection};
 use orq_boxes_remote_1::boxes::remote::exec::testing::{FakeBoxes, box_record, fake_boxes};
-use orq_config_3::config_pkg::StoredBoxProject;
+use orq_config_3::config_pkg::{StoredBox, StoredBoxProject};
 use orq_root_3::git::{GitDiffOptions, GitError, GitLogOptions, GitService, GitServiceOptions, GitWatcher, WatchedGit};
 use orq_workflows_1::workflows::projects::GitStatusReader;
 use rt::Deferred;
@@ -12,6 +12,7 @@ use rt::fs::sync;
 use rt::process::{ExecFileOptions, ExecOutput, exec_file};
 use rt::testing::{TempDir, temp_dir};
 use std::cell::{Cell, RefCell};
+use std::sync::mpsc;
 
 struct Fixture {
     root: TempDir,
@@ -26,6 +27,13 @@ struct Fixture {
 
 async fn git(cwd: Option<&str>, env: Option<rt::Env>, args: &[&str]) -> String {
     exec_file("git", args, ExecFileOptions { cwd: cwd.map(str::to_owned), env, ..Default::default() }).await.unwrap().stdout
+}
+
+/// The record of `box-1`, whose project is at `path`.
+fn project_box(path: &str) -> StoredBox {
+    box_record("box-1", |record| {
+        record.project = Some(Some(StoredBoxProject { workspace: "ws".into(), name: "app".into(), path: path.into(), ..Default::default() }));
+    })
 }
 
 /// A "box" project: a repo with one commit and an `origin` bare remote. The box user's HOME holds the identity (as the box setup writes
@@ -57,11 +65,7 @@ async fn fixture() -> Fixture {
         local_exec(options)
     }));
     let boxes = fake_boxes();
-    let path = project.clone();
-    let record = box_record("box-1", |record| {
-        record.project = Some(Some(StoredBoxProject { workspace: "ws".into(), name: "app".into(), path, ..Default::default() }));
-    });
-    boxes.add(record, Some(connection.clone()));
+    boxes.add(project_box(&project), Some(connection.clone()));
     let service = GitService::with_options(GitServiceOptions {
         // The host runner must never be used for the box project.
         runner: Some(Rc::new(|_, _, _| Box::pin(async { Err(Error::new("host git ran for a box project")) }))),
@@ -150,23 +154,32 @@ async fn an_untracked_symlink_is_rendered_from_its_target_read_in_the_box() {
 /// "a box that is not connected is a 409 BOX_NOT_READY GitError; host projects keep the host runner"
 #[rt::test]
 async fn a_box_that_is_not_connected_is_a_409_and_host_projects_keep_the_host_runner() {
-    let f = fixture().await;
-    f.connection.set_connected(false);
-    let error = f.git.status(&f.project).await.unwrap_err();
-    let error = error.downcast_ref::<GitError>().unwrap();
-    assert_eq!((error.status, error.code.as_deref()), (409, Some("BOX_NOT_READY")));
-
+    let connection = local_box_connection(LocalBoxConnectionOptions { box_id: Some("box-1".into()), ..Default::default() });
+    connection.set_connected(false);
+    let boxes = fake_boxes();
+    boxes.add(project_box("/ws/app"), Some(connection));
     let host_calls: Rc<RefCell<Vec<Vec<String>>>> = Rc::default();
     let calls = host_calls.clone();
-    let host = GitService::with_options(GitServiceOptions {
+    let git = GitService::with_options(GitServiceOptions {
         runner: Some(Rc::new(move |_, args, _| {
             calls.borrow_mut().push(args);
             Box::pin(async { Ok(ExecOutput { stdout: "true\n".into(), stderr: String::new() }) })
         })),
-        route: Some(create_box_git_route_resolver(f.boxes.registry.clone())),
+        route: Some(create_box_git_route_resolver(boxes.registry.clone())),
     });
-    assert!(host.is_repo(&f.root.join("elsewhere")).await.unwrap());
+    let error = git.status("/ws/app").await.unwrap_err();
+    let error = error.downcast_ref::<GitError>().unwrap();
+    assert_eq!((error.status, error.code.as_deref()), (409, Some("BOX_NOT_READY")));
+
+    assert!(git.is_repo("/elsewhere").await.unwrap());
     assert_eq!(*host_calls.borrow(), [["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "rev-parse", "--is-inside-work-tree"]]);
+}
+
+/// Keeps a paused clock where it is until dropped: it does not run ahead while a blocking task does.
+fn hold_clock() -> mpsc::Sender<()> {
+    let (hold, held) = mpsc::channel();
+    rt::spawn(async move { _ = rt::runtime::blocking(move || Ok(held.recv().is_err())).await }).detach();
+    hold
 }
 
 /// Changes the tree right after the first (baseline) read.
@@ -178,6 +191,7 @@ struct Counting {
 #[async_trait(?Send)]
 impl GitStatusReader for Counting {
     async fn status(&self, cwd: &str) -> Result<GitStatusResponse> {
+        let _hold = hold_clock();
         self.polls.set(self.polls.get() + 1);
         let status = self.git.status(cwd).await?;
         if self.polls.get() == 1 {
@@ -194,11 +208,13 @@ impl WatchedGit for Counting {
     }
 }
 
-/// "the watcher's polling reads status in the box and announces a change". The poll interval passes for real: a paused clock would run
-/// out git's own timeouts while its processes work.
-#[rt::test]
+/// "the watcher's polling reads status in the box and announces a change". The clock is held while git works, so that git's own
+/// timeouts do not run out, and jumps the interval between two reads.
+#[rt::test(paused)]
 async fn the_watchers_polling_reads_status_in_the_box_and_announces_a_change() {
+    let hold = hold_clock();
     let f = fixture().await;
+    drop(hold);
     let changed: Deferred<GitStatusResponse> = Deferred::new();
     let counting = GitService::with_options(GitServiceOptions { route: Some(create_box_git_route_resolver(f.boxes.registry.clone())), ..Default::default() });
     let reader = Counting { git: counting, polls: Cell::new(0), file: f.root.join("ws/app/later.txt") };

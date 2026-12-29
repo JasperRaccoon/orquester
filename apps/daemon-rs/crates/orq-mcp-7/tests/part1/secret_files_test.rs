@@ -405,7 +405,6 @@ async fn push_content_changed_after_the_card() {
     }));
     refused(&s.push(json!({}), s.chat("acme/api"), &port).await, "PREVIEW_STALE");
     assert_eq!(s.pushes().len(), 0);
-    assert_eq!(s.state.borrow().env_compare, env_compare(), "only the token moved: the pin is what caught it");
 }
 
 /// push_secret_files: content changed between the run's re-read and the push is CONTENT_CHANGED, nothing pushed

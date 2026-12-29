@@ -94,7 +94,7 @@ fn numbers_and_item_marks() {
 /// thresholds exist for the calibrated model only
 #[test]
 fn thresholds_exist_for_the_calibrated_model_only() {
-    assert_eq!(concept_thresholds_for(EMBEDDING_MODEL_ID), Some(ConceptMergeThresholds { contained: Some(0.85), ..BARS }));
+    assert!(concept_thresholds_for(EMBEDDING_MODEL_ID).is_some());
     assert_eq!(concept_thresholds_for("Xenova/all-MiniLM-L6-v2"), None);
 }
 

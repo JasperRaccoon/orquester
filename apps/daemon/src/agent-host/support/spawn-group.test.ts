@@ -41,7 +41,9 @@ describe("spawnProviderChild kills the whole process group", () => {
       command: node,
       args: ["-e", PARENT_SCRIPT],
       env: { PATH: process.env.PATH ?? "/usr/bin" },
-      cwd: process.cwd()
+      cwd: process.cwd(),
+      // Far more than two loaded processes need to exit: only a signal the group did not get reaches escalation.
+      killGraceMs: 60_000
     });
 
     const lines = createInterface({ input: child.stdout });

@@ -39,13 +39,13 @@ function stamps(): { stamp: () => { eventId: string; createdAt: string } } {
   };
 }
 
-function normalizerFor(activeTurnId?: string): GrokNormalizer {
+function normalizerFor(): GrokNormalizer {
   return new GrokNormalizer(
     {
       threadId: "t1",
       stamp: stamps().stamp,
       uuid: () => "u",
-      activeTurnId: () => activeTurnId,
+      activeTurnId: () => undefined,
       planHost: { platform: "linux", env: {} },
       launchNonce: "history"
     },
@@ -123,22 +123,6 @@ test("each replayed turn projects started / items / completed, in order", () => 
     assert.equal(event.raw?.source, HISTORICAL_RAW_SOURCE);
     assert.deepEqual(event.raw?.payload, { turnId: "f8f85d1b-e6be-4e6c-9073-5ae82cd1b299" });
   }
-});
-
-test("a LIVE event never carries the historical marker", () => {
-  // The two must stay distinguishable: everything the normaliser emits from a
-  // real frame keeps its own ACP/vendor source.
-  const normalizer = normalizerFor("turn-1");
-  normalizer.beginTurn();
-  const live: RuntimeEvent[] = [];
-  for (const frame of agentFrames(readCapture("02-prompt-plain-text.ndjson"))) {
-    live.push(...route(normalizer, frame));
-  }
-  assert.ok(live.length > 0);
-  assert.equal(
-    live.some((event) => event.raw?.source === HISTORICAL_RAW_SOURCE),
-    false
-  );
 });
 
 // ---------------------------------------------------------------------------

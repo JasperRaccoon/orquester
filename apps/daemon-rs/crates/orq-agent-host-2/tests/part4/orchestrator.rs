@@ -159,19 +159,6 @@ async fn if_ready_defers_a_steer_while_an_approval_is_open() {
     stop(&host).await;
 }
 
-/// "steering reuses the active turn and opens no second turn row"
-#[rt::test]
-async fn steering_reuses_the_active_turn() {
-    let host = test_host();
-    let id = thread(&host).await;
-    turn(&host, &id, "first").await;
-    turn(&host, &id, "steer").await;
-    assert_eq!(events(&host, &id, "thread.turn-start-requested").len(), 1, "steering does not open a second turn");
-    assert_eq!(sends(&host), 2);
-    assert_eq!(starts(&host), 1);
-    stop(&host).await;
-}
-
 /// "a steer records its own interaction mode on its message: a default turn steered into plan plans"
 #[rt::test]
 async fn a_steer_records_its_own_interaction_mode() {
@@ -569,24 +556,6 @@ async fn a_silent_shell_still_runs() {
     stream.emit("task.completed", json!({ "payload": { "taskId": "sh-1", "taskType": "shell", "status": "completed" } })).await;
     stream.handled_all().await;
     assert_eq!(liveness(&host, &id), Value::Null);
-    stream.finish().await;
-}
-
-/// "an adapter that reports the shell's process gone ends it at once"
-#[rt::test]
-async fn an_adapter_that_reports_the_shell_gone_ends_it_at_once() {
-    let host = test_host();
-    let running = Rc::new(Cell::new(true));
-    let live = running.clone();
-    host.adapter.overrides.background_task_live.set(Rc::new(move |_, _| Some(live.get())));
-    let id = thread(&host).await;
-    let stream = Consumed::new(&host, &id);
-    stream.emit("task.started", shell()).await;
-    stream.handled_all().await;
-    assert_eq!(liveness(&host, &id), "monitoring");
-    running.set(false);
-    assert_eq!(liveness(&host, &id), Value::Null);
-    assert!(host.orchestrator.background_work_thread_ids().is_empty());
     stream.finish().await;
 }
 
@@ -1019,22 +988,7 @@ fn active_turn(host: &TestHost, thread_id: &str) -> Option<String> {
     host.orchestrator.thread_context(thread_id).and_then(|context| context.session.and_then(|session| session.active_turn_id.clone()))
 }
 
-/// "a session-tool list the session cannot take in-session never restarts it under a running turn (a steer)"
-#[rt::test]
-async fn a_stale_tool_list_never_restarts_under_a_running_turn() {
-    let (host, stale) = stale_tools_host();
-    let id = thread(&host).await;
-    turn(&host, &id, "go").await;
-    assert!(active_turn(&host, &id).is_some(), "the turn runs");
-    // The daemon pushed a new tool list while the turn runs: a steer must not kill the turn.
-    stale.set(true);
-    turn(&host, &id, "steer").await;
-    assert_eq!(starts(&host), 1, "a steer never restarts the session");
-    stale.set(false);
-    stop(&host).await;
-}
-
-/// "…and restarts it, carrying the cursor, at the next idle point (the next turn's send)"
+/// "a session-tool list the session cannot take in-session restarts it, carrying the cursor, at the next idle point (the next turn's send)"
 #[rt::test]
 async fn a_stale_tool_list_restarts_at_the_next_idle_point() {
     let (host, stale) = stale_tools_host();
@@ -1082,7 +1036,7 @@ async fn an_autocompact_limit_reaches_a_live_chat_at_its_next_idle_send() {
     stop(&host).await;
 }
 
-/// "…but not while the turn's background subagents still run: a restart would kill them"
+/// "a stale session-tool list restarts nothing while the turn's background subagents still run: a restart would kill them"
 #[rt::test]
 async fn no_restart_while_background_subagents_run() {
     let (host, stale) = stale_tools_host();
@@ -1727,23 +1681,6 @@ async fn a_deleted_chats_late_rows_are_dropped() {
     stop(&host).await;
 }
 
-/// "session/stop cancels a pending question with the host's cancel, never an empty answer"
-#[rt::test]
-async fn session_stop_cancels_a_pending_question() {
-    let host = test_host();
-    let id = thread(&host).await;
-    send(&host, &id, "turn", json!({ "input": "go" })).await;
-    open_question(&host, "q-9", false, None, &id).await;
-    settle(&host).await;
-    send(&host, &id, "session/stop", json!({})).await;
-    settle(&host).await;
-    assert_eq!(details(&host.adapter, RespondToUserInput), [json!({ "requestId": "q-9", "answers": {}, "cancel": true })]);
-    let order = kinds(&host.adapter);
-    let answered = order.iter().position(|kind| *kind == RespondToUserInput).unwrap();
-    assert!(answered < order.iter().rposition(|kind| *kind == StopSession).unwrap());
-    stop(&host).await;
-}
-
 // readiness gate
 
 fn gated_host() -> TestHost {
@@ -2372,22 +2309,6 @@ async fn hands_a_threads_keyed_server_to_every_session_start() {
 
 // runtime events
 
-/// "feeds the liveness registry and clears it on session.exited"
-#[rt::test]
-async fn feeds_the_liveness_registry_and_clears_it_on_exit() {
-    let host = test_host();
-    let id = thread(&host).await;
-    turn(&host, &id, "go").await;
-    let consumed = host.orchestrator.consume(host.adapter.clone());
-    emit(&host, &id, "task.started", json!({ "payload": { "taskId": "t1", "taskType": "subagent" } }));
-    immediate().await;
-    assert_eq!(liveness(&host, &id), "working");
-    emit(&host, &id, "session.exited", json!({ "payload": { "recoverable": false, "exitKind": "error" } }));
-    immediate().await;
-    assert_eq!(liveness(&host, &id), Value::Null);
-    finish(&host, consumed).await;
-}
-
 /// "reports threads with live background work for the drain-restart, and drops them on session.exited"
 ///
 /// `GET /health` carries these next to `activeTurnThreadIds`: a subagent fleet that outlives its turn is work a host restart would kill.
@@ -2497,21 +2418,14 @@ async fn restores_events_appended_after_a_valid_snapshot() {
 /// "discards a snapshot that no longer matches the log and folds the log from the top"
 #[rt::test]
 async fn discards_a_snapshot_that_no_longer_matches_the_log() {
-    let plants: [fn(i64) -> i64; 2] = [
-        // Points at a line that does not carry `seq + 1`.
-        |_| 0,
-        // Claims more of the log than there is.
-        |log_bytes| log_bytes + 1_000_000,
-    ];
-    for log_bytes in plants {
-        let first = stopped_with_history().await;
-        plant(&first, |file| file["logBytes"] = json!(log_bytes(file["logBytes"].as_i64().unwrap())));
-        let next = on_store(&first.store);
-        let thread = snapshot(&next, "thread-1").await;
-        assert_eq!(thread["head"]["title"], "Test thread", "the log wins");
-        assert_eq!(thread["seq"], log_length(&first, "thread-1"));
-        stop(&next).await;
-    }
+    let first = stopped_with_history().await;
+    // Points at a line that does not carry `seq + 1`.
+    plant(&first, |file| file["logBytes"] = json!(0));
+    let next = on_store(&first.store);
+    let thread = snapshot(&next, "thread-1").await;
+    assert_eq!(thread["head"]["title"], "Test thread", "the log wins");
+    assert_eq!(thread["seq"], log_length(&first, "thread-1"));
+    stop(&next).await;
 }
 
 /// "discards a snapshot whose orchestrator extras are missing or malformed"

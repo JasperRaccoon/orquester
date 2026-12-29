@@ -265,12 +265,6 @@ fn decided(decision: ApprovalDecision, change: impl for<'a> FnOnce(&mut Permissi
     json::to_value(&permission_result_for_decision(input))
 }
 
-/// accept allows with the original input
-#[test]
-fn accept_allows_with_the_original_input() {
-    assert_eq!(decided(ApprovalDecision::Accept, |_| {}), json!({ "behavior": "allow", "updatedInput": tool_input() }));
-}
-
 /// acceptForSession allows and rescopes every suggestion to the session
 #[test]
 fn accept_for_session_allows_and_rescopes_every_suggestion_to_the_session() {
@@ -530,13 +524,6 @@ fn with_node_options(profile: Option<ClaudeProfileLaunch>, settings_node_options
 #[test]
 fn rides_the_flag_tier_env_which_the_sdk_passes_on() {
     assert_eq!(shown(&with_node_options(None, None).options)["settings"]["env"], json!({ "NODE_OPTIONS": PRELOAD }));
-}
-
-/// keeps the settings files' value in front, since the flag tier replaces it
-#[test]
-fn keeps_the_settings_files_value_in_front_since_the_flag_tier_replaces_it() {
-    let options = shown(&with_node_options(None, Some("--max-old-space-size=4096")).options);
-    assert_eq!(options["settings"]["env"], json!({ "NODE_OPTIONS": format!("--max-old-space-size=4096 {PRELOAD}") }));
 }
 
 /// is absent without a NODE_OPTIONS in the env

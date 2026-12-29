@@ -1035,20 +1035,25 @@ async fn an_in_flight_state_that_does_not_read_back_is_ignored_whole() {
     ];
 
     let mut f = Fixture::new();
-    for (name, corrupt) in variants {
+    let cases = variants.map(|(name, corrupt)| {
         let log = TestLog::new(&format!("corrupt {name}"));
         f.append(&log, created_and(live(1, "first")));
         let request = log.append([user_message("u2", "second", None), turn_start("u2", None)]);
         let prompt_seq = request.events[0].seq;
         f.feed(&log, request);
-        f.drain().await;
-        f.index.close();
-        write_inflight(&f.file_path, &log.thread_id, corrupt(valid(&log, prompt_seq), &log));
+        (name, corrupt, log, prompt_seq)
+    });
+    f.drain().await;
+    f.index.close();
+    for (_, corrupt, log, prompt_seq) in &cases {
+        write_inflight(&f.file_path, &log.thread_id, corrupt(valid(log, *prompt_seq), log));
+    }
 
-        f.index = open_index(&f.file_path);
+    f.index = open_index(&f.file_path);
+    for (name, _, log, _) in &cases {
         let adoption = log.append([session(Running, Some("t2"), None), done("a2", Some("t2"), "answer", Assistant)]);
         let adoption_seq = adoption.events[0].seq;
-        f.feed(&log, adoption);
+        f.feed(log, adoption);
         f.drain().await;
 
         // Exactly what the index did before the column existed: the adoption found no pending row, so the fold minted the turn at the
@@ -1057,7 +1062,7 @@ async fn an_in_flight_state_that_does_not_read_back_is_ignored_whole() {
         assert_eq!(second.turn_id, "t2", "{name}");
         assert_eq!(second.user_message_id, None, "{name}");
         assert_eq!(second.first_seq, adoption_seq, "{name}");
-        assert_eq!(f.cursor(&log), whole(&log), "{name}");
+        assert_eq!(f.cursor(log), whole(log), "{name}");
     }
 }
 

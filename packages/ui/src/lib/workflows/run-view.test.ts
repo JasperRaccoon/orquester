@@ -4,8 +4,6 @@ import { describe, it } from "node:test";
 import type { AgentHop, WorkflowBlockRun, WorkflowNode, WorkflowRunSummary } from "@orquester/api";
 
 import {
-  blockErrorKindHint,
-  blockErrorKindLabel,
   blockInput,
   blockReportView,
   defaultSelectedStep,
@@ -358,12 +356,6 @@ describe("agent outcomes in the run view", () => {
     const item = items.find((entry) => entry.nodeId === "r")!;
     assert.equal(item.finishedOn, "Approved");
     assert.equal(item.reportSummary, "Fixed the nits.");
-  });
-
-  it("no_report reads as what happened", () => {
-    assert.equal(blockErrorKindLabel("no_report"), "No result reported");
-    assert.match(blockErrorKindHint("no_report")!, /once more after a reminder/);
-    assert.equal(blockErrorKindHint("timeout"), null);
   });
 });
 

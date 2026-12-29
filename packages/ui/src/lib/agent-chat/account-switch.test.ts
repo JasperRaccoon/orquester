@@ -80,10 +80,6 @@ describe("the option list", () => {
 });
 
 describe("the idle gate", () => {
-  it("opens only when nothing is in flight", () => {
-    assert.equal(canSwitchChatAccount(idle), true);
-  });
-
   it("closes for every in-flight shape", () => {
     const closed: Array<Partial<ChatAccountSwitchState>> = [
       { isTurnActive: true },

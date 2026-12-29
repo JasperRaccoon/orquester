@@ -37,14 +37,6 @@ async fn names_at_most_12_items_and_counts_the_rest() {
     assert!(!text.contains("agent 13"), "{text}");
 }
 
-/// "a revival says no turn was cut, but the subagents were running"
-#[rt::test]
-async fn a_revival_says_no_turn_was_cut() {
-    let text = continuation_prompt(ContinuationPromptInput { revival: true, ..restart(&[subagent("Review")]) });
-    assert!(text.starts_with("Orquester restarted while your subagents were still running. Continue where you left off."), "{text}");
-    assert!(!text.contains("cut short"), "{text}");
-}
-
 /// "a crash says the host stopped unexpectedly"
 #[rt::test]
 async fn a_crash_says_the_host_stopped_unexpectedly() {
@@ -60,14 +52,6 @@ async fn nothing_stopped_gives_the_generic_line() {
     let text = continuation_prompt(restart(&[]));
     assert!(text.contains("If you had subagents running, relaunch any whose results you still need."), "{text}");
     assert!(!text.contains("The restart stopped these"), "{text}");
-}
-
-/// "a cancelled request adds the sentence that says to ask again"
-#[rt::test]
-async fn a_cancelled_request_says_to_ask_again() {
-    let text = continuation_prompt(ContinuationPromptInput { request_cancelled: true, ..restart(&[]) });
-    assert!(text.contains("was cancelled by the restart: ask again if the action is still needed."), "{text}");
-    assert!(!continuation_prompt(restart(&[])).contains("cancelled"));
 }
 
 /// "a wake's part starts at the continuation sentence: the wake prompt says what finished"

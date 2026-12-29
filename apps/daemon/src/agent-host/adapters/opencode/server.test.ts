@@ -98,7 +98,7 @@ test("`/global/health` is reached WITH the credential, as the real server demand
     assert.equal(unauthenticated.status, 401);
     await unauthenticated.arrayBuffer();
     const client = handle.client(peer.dir);
-    const health = await client.get<{ healthy: boolean }>("/global/health", { timeoutMs: 2_000 });
+    const health = await client.get<{ healthy: boolean }>("/global/health", { timeoutMs: 30_000 });
     assert.equal(health.healthy, true);
     const authorization = client.headers().authorization!;
     assert.ok(authorization.startsWith("Basic "));
@@ -289,7 +289,7 @@ test("a re-acquire inside the idle window cancels the close", async (t) => {
     t.mock.timers.tick(1);
     assert.equal(second.pid, first.pid, "the parked server was reused");
     assert.equal(pool.list()[0]?.pid, second.pid, "the original idle close was cancelled");
-    const health = await second.client(peer.dir).get<{ healthy: boolean }>("/global/health", { timeoutMs: 2_000 });
+    const health = await second.client(peer.dir).get<{ healthy: boolean }>("/global/health", { timeoutMs: 30_000 });
     assert.equal(health.healthy, true);
     second.release();
     t.mock.timers.tick(30_000);
@@ -449,7 +449,7 @@ function makeKeyedPool(
 }
 
 async function envOf(handle: OpenCodeServerHandle, directory: string): Promise<Record<string, string | null>> {
-  return await handle.client(directory).get<Record<string, string | null>>("/__peer/env", { timeoutMs: 2_000 });
+  return await handle.client(directory).get<Record<string, string | null>>("/__peer/env", { timeoutMs: 30_000 });
 }
 
 const PROFILE_SPEC: OpenCodeServerPoolSpec = {

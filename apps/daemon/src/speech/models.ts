@@ -70,7 +70,7 @@ export async function speechFiles(
       const hash = createHash("sha256");
       let size = 0;
       async function* verified() {
-        for await (const chunk of response.body!) {
+        for await (const chunk of response.body as unknown as AsyncIterable<Uint8Array>) {
           size += chunk.length;
           if (size > file.size) throw new Error("Oversized speech model.");
           hash.update(chunk);

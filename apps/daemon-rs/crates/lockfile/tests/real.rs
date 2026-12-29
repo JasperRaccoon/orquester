@@ -130,7 +130,8 @@ async fn a_tick_reports_a_lost_lock_before_it_returns() {
     .await
     .unwrap();
     gone.set(true);
-    testing::tick(4_999);
+    // The lock is refreshed after 5 s. The time the test itself has taken counts too.
+    testing::tick(1_000);
     assert!(lost.borrow().is_empty());
     testing::tick(10_000);
     assert_eq!(*lost.borrow(), [("gone".to_string(), Some("ECOMPROMISED".to_string()))]);

@@ -308,7 +308,6 @@ test("push_secret_files: a copy whose content changed after the card (same varia
   });
   refused(await exec("push_secret_files", {}, { who: chat("acme/api"), port }), "PREVIEW_STALE");
   assert.equal(pushes(api).length, 0);
-  assert.deepEqual(state.envCompare, ENV_COMPARE, "only the token moved: the pin is what caught it");
 });
 
 test("push_secret_files: content changed between the run's re-read and the push is CONTENT_CHANGED, nothing pushed", async (t) => {

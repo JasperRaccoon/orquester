@@ -1,5 +1,5 @@
 //! Port of packages/config/src/repo-identities.test.ts
-use crate::config_pkg::{RepoIdentitiesFile, is_repo_icon_file_name, parse_repo_identities_config, repo_icon_file_of_entry, repo_icons_dir, repo_identities_path};
+use crate::config_pkg::{RepoIdentitiesFile, is_repo_icon_file_name, parse_repo_identities_config, repo_icon_file_of_entry};
 use crate::config_pkg::test_support::{with, without};
 use rt::json::{self, Value};
 use rt::re;
@@ -25,13 +25,6 @@ fn image(overrides: Value) -> Value {
 }
 fn read(raw: Value) -> RepoIdentitiesFile {
     parse_repo_identities_config(&raw).unwrap()
-}
-
-/// the store and its icons live beside the other daemon-owned indexes
-#[test]
-fn the_store_and_its_icons_live_beside_the_other_indexes() {
-    assert_eq!(repo_identities_path("/srv/orq"), "/srv/orq/daemon/repo-identities.json");
-    assert_eq!(repo_icons_dir("/srv/orq"), "/srv/orq/daemon/repo-icons");
 }
 
 /// a well-formed store round-trips unchanged

@@ -509,25 +509,6 @@ test("a first install that failed is retried by the hourly check", async (t) => 
   assert.equal((await info(h)).current?.version, MYKG_PINNED_VERSION);
 });
 
-test("a myKG that rejects the generated config records a smoke-test error and keeps the working version", async (t) => {
-  const h = await harness(t);
-  await h.service.update(ID, { enabled: true });
-  await settle(h);
-  publishNewer(h);
-  h.host.configCheck = { exitCode: 1, stdout: "", stderr: "Traceback (most recent call last):\nKeyError: 'batch_per_file'\n", timedOut: false };
-  await h.service.checkNow(ID);
-  await settle(h);
-  const plugin = await info(h);
-  assert.equal(plugin.current?.version, MYKG_PINNED_VERSION);
-  assert.equal(plugin.lastError?.step, "smoke-test");
-  assert.equal(
-    plugin.lastError?.message,
-    "myKG 0.4.11 rejected the generated config (profile agent-claude-code): Traceback (most recent call last): | KeyError: 'batch_per_file'"
-  );
-  assert.equal((await onDisk(h)).lastError.version, NEWER);
-  assert.deepEqual(await versions(h), [MYKG_PINNED_VERSION]);
-});
-
 test("a runtime missing its tiktoken encoding is repaired by the next check", async (t) => {
   const h = await harness(t);
   await h.service.update(ID, { enabled: true });

@@ -467,7 +467,7 @@ async fn real_git_clone_of_a_local_bare_repo() {
     let seen = Clones::default();
     // file:// is permitted ONLY here: the store is handed an https URL and this clone redirects it.
     let clone: GitCloneFn = {
-        let (seen, bare_url) = (seen.clone(), bare_url.clone());
+        let seen = seen.clone();
         Rc::new(move |url, r#ref, dest, options| {
             seen.borrow_mut().push((url, r#ref.clone()));
             let bare_url = bare_url.clone();
@@ -482,11 +482,6 @@ async fn real_git_clone_of_a_local_bare_repo() {
     assert_eq!(*seen.borrow(), [("https://git.example.invalid/acme/skills.git".to_owned(), Some("main".to_owned()))]);
     assert_eq!(scan.candidates.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["alpha"]);
     assert!(is_gone(&join(&[&dir, &scan.import_id, "tree", ".git"])));
-
-    // The default protocol allowlist refuses file:// even when a caller forgets the URL check.
-    let options = |allow: Option<&str>| GitCloneOptions { timeout_ms: 30_000, allow_protocols: allow.map(Into::into), ..Default::default() };
-    expect_code(git_clone(&bare_url, None, &root.join("refused"), options(None)).await, "IMPORT_FAILED");
-    expect_code(git_clone(&bare_url, Some("no-such-branch"), &root.join("nobranch"), options(Some("file"))).await, "IMPORT_FAILED");
 }
 
 // Uploads

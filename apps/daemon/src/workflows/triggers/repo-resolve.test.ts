@@ -58,9 +58,8 @@ test("repo kind project: an existing project's origin + its workspace's account"
     url: "https://github.com/o/app.git",
     accountId: null
   });
-  // No origin, or a path outside the workspaces layout: nothing to watch.
+  // No origin: nothing to watch.
   assert.equal(await resolve(workflow("c", [], { project: { kind: "existing", projectPath: `${WS}/team/norigin` } }), { kind: "project" }), null);
-  assert.equal(await resolve(workflow("d", [], { project: { kind: "existing", projectPath: "/tmp/x/y" } }), { kind: "project" }), null);
 });
 
 test("repo kind project on a temp workflow: its clone URL + that workspace's account; an empty temp project has none", async () => {

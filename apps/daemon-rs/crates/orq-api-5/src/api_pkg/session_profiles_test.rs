@@ -5,10 +5,7 @@ use serde_json::json;
 /// encodes ids into their paths
 #[test]
 fn encodes_ids_into_their_paths() {
-    assert_eq!(session_profile_routes::LIST, "/api/session-profiles");
     assert_eq!(session_profile_routes::item("p 1", "a/b"), "/api/session-profiles/p%201/items/a%2Fb");
-    assert_eq!(session_profile_routes::item_enabled("p", "i"), "/api/session-profiles/p/items/i/enabled");
-    assert_eq!(session_profile_routes::prepare_status("p"), "/api/session-profiles/p/prepare-status");
 }
 
 /// validates scopes: non-empty, known agents, one agent for plugins and hooks, no OpenCode hooks

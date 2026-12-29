@@ -72,6 +72,60 @@ async function echoServer(t: test.TestContext): Promise<number> {
   return (server.address() as AddressInfo).port;
 }
 
+interface Sshd {
+  port: number;
+  /** Ends it; resolves with its whole log. */
+  stop(): Promise<string>;
+}
+
+/** A real sshd on a free port: on the next one when another process took it first. */
+async function startSshd(t: test.TestContext, dir: string, authorizedKeysFile: string): Promise<Sshd> {
+  for (;;) {
+    const port = await new Promise<number>((resolve) => {
+      const probe = createServer().listen(0, "127.0.0.1", () => {
+        const { port: free } = probe.address() as AddressInfo;
+        probe.close(() => resolve(free));
+      });
+    });
+    const config = join(dir, "sshd_config");
+    await writeFile(
+      config,
+      [
+        "ListenAddress 127.0.0.1",
+        `Port ${port}`,
+        `HostKey ${join(dir, "ssh_host_ed25519_key")}`,
+        `AuthorizedKeysFile ${authorizedKeysFile}`,
+        "UsePAM no",
+        "StrictModes no",
+        "PasswordAuthentication no",
+        "KbdInteractiveAuthentication no",
+        "PidFile none",
+        ""
+      ].join("\n")
+    );
+    const sshd = spawn("/usr/sbin/sshd", ["-D", "-e", "-f", config], { stdio: ["ignore", "ignore", "pipe"] });
+    t.after(() => void sshd.kill());
+    let log = "";
+    const ended = new Promise<string>((resolve) => sshd.stderr.once("end", () => resolve(log)));
+    const listening = new Promise<true>((resolve) => {
+      sshd.stderr.on("data", (chunk: Buffer) => {
+        log += chunk.toString();
+        if (log.includes("Server listening")) resolve(true);
+      });
+    });
+    if ((await Promise.race([listening, ended])) === true) {
+      return {
+        port,
+        stop: () => {
+          sshd.kill();
+          return ended;
+        }
+      };
+    }
+    assert.match(log, /Address already in use/);
+  }
+}
+
 interface Run {
   code: number | null;
   stdout: string;
@@ -505,37 +559,7 @@ test("with a real sshd (Phase 1), plain ssh -F <conf> orq-<name> logs in with th
   await mkdir(sshdDir);
   await run("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-f", join(sshdDir, "ssh_host_ed25519_key")], "");
   const machineHome = join(dir, "machine-home");
-  const sshdPort = await new Promise<number>((resolve) => {
-    const probe = createServer().listen(0, "127.0.0.1", () => {
-      const { port } = probe.address() as AddressInfo;
-      probe.close(() => resolve(port));
-    });
-  });
-  await writeFile(
-    join(sshdDir, "sshd_config"),
-    [
-      "ListenAddress 127.0.0.1",
-      `Port ${sshdPort}`,
-      `HostKey ${join(sshdDir, "ssh_host_ed25519_key")}`,
-      `AuthorizedKeysFile ${join(machineHome, ".ssh", "authorized_keys")}`,
-      "UsePAM no",
-      "StrictModes no",
-      "PasswordAuthentication no",
-      "KbdInteractiveAuthentication no",
-      "PidFile none",
-      ""
-    ].join("\n")
-  );
-  const sshd = spawn("/usr/sbin/sshd", ["-D", "-e", "-f", join(sshdDir, "sshd_config")], { stdio: ["ignore", "ignore", "pipe"] });
-  t.after(() => void sshd.kill());
-  let log = "";
-  await new Promise<void>((resolve, reject) => {
-    sshd.stderr.on("data", (chunk: Buffer) => {
-      log += chunk.toString();
-      if (log.includes("Server listening")) resolve();
-    });
-    sshd.once("exit", () => reject(new Error(`sshd exited: ${log}`)));
-  });
+  const { port: sshdPort, stop } = await startSshd(t, sshdDir, join(machineHome, ".ssh", "authorized_keys"));
   const machine = localBoxConnection({ boxId: "m1", sys: { home: machineHome } });
   const openTcp = machine.openTcp.bind(machine);
   machine.openTcp = (port: number, host?: string) => (port === 22 ? openTcp(sshdPort, "127.0.0.1") : openTcp(port, host));
@@ -546,5 +570,5 @@ test("with a real sshd (Phase 1), plain ssh -F <conf> orq-<name> logs in with th
   assert.equal(info?.alias, "orq-sshd-box");
 
   await run("ssh", ["-F", managedSshConfigPath(home, "sshd-box"), "-o", "BatchMode=yes", "orq-sshd-box", "true"], "");
-  assert.match(log, /Accepted publickey for \S+ from 127\.0\.0\.1/);
+  assert.match(await stop(), /Accepted publickey for \S+ from 127\.0\.0\.1/);
 });

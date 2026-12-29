@@ -435,7 +435,7 @@
    ],
    "steps": [
     {
-     "after": "ready",
+     "after": "ready\r\n",
      "write": "one\r\u0004"
     }
    ],

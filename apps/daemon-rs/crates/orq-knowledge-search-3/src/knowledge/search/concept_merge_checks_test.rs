@@ -552,12 +552,11 @@ async fn candidates_that_share_an_anchor() {
     let plain = plain.found().await;
     assert_eq!(ids(&plain), [("tactic-g1", "tactic-g2")]);
     assert_eq!(plain[0].refusal, ConceptMergeRefusal::Similarity);
-    assert_eq!(E5_SMALL_CONCEPT_CHECK_BARS.anchored, Some(0.9));
 }
 
 // The task and its answers
 
-/// the task shows both concepts with type, aliases, description and an excerpt; the instructions ask for the answer's shape
+/// the task shows both concepts with type, aliases, description and an excerpt; the instructions give the shape of the answer
 #[test]
 fn the_task_shows_both_concepts() {
     let warm_up = ConceptCheckSide {

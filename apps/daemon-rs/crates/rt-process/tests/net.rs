@@ -114,6 +114,10 @@ fn errors_read_as_nodes() {
         s.close().await.unwrap();
         check("afterClose", json!([s.address(), s.listening()]), 0);
         check("closeTwice", shown(&s.close().await.unwrap_err()), 0);
+        // Bound on both families and never listening: nothing answers there, and no server of a parallel test is given the port.
+        let held = tokio::net::TcpSocket::new_v6().unwrap();
+        held.bind("[::]:0".parse().unwrap()).unwrap();
+        let port = held.local_addr().unwrap().port();
         check("connectRefused", connect_error((port, "127.0.0.1")).await, port);
         let both = Rc::new(|_, _| {
             let one = |address: &str, family| rt_process::dns::LookupAddress { address: address.into(), family };

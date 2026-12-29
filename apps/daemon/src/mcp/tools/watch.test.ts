@@ -40,7 +40,7 @@ const ids = (r: Record<string, unknown>) => (r.sessions as { id: string }[]).map
 test("wait_for_session returns flagged sessions after the cursor, newest first, with a new cursor", async () => {
   const a = chatSummary({ id: "a", activity: { state: "idle", attention: "finished", lastOutputAt: null, needsAttentionAt: stamp(5) } });
   const b = chatSummary({ id: "b", hasPendingApprovals: true, activity: { state: "waiting", attention: "needs-input", lastOutputAt: null, needsAttentionAt: stamp(7) } });
-  const r = await tool.run({ after: stamp(1), timeoutSeconds: 1 }, ctx(api([a, b])));
+  const r = await tool.run({ after: stamp(1), timeoutSeconds: 1 }, ctx(api([a, b]), racing()));
   assert.deepEqual((r.sessions as { id: string; reason: string }[]).map((s) => [s.id, s.reason]), [["b", "approval"], ["a", "completed"]]);
   assert.equal(r.cursor, stamp(7)); assert.equal(r.timedOut, false);
 });
@@ -50,7 +50,7 @@ test("wait_for_session orders by the attention instant, newest first, a tie goin
   const newer = chatSummary({ id: "newer", createdAt: stamp(2), activity: { state: "idle", attention: "finished", lastOutputAt: null, needsAttentionAt: stamp(6) } });
   // 2026-09-21T23:00:05Z: the oldest instant of the three, yet the greatest string.
   const offset = chatSummary({ id: "offset", activity: { state: "idle", attention: "finished", lastOutputAt: null, needsAttentionAt: "2026-09-22T01:00:05.000+02:00" } });
-  const r = await tool.run({ after: "2026-09-21T00:00:00.000Z", timeoutSeconds: 1 }, ctx(api([offset, older, newer])));
+  const r = await tool.run({ after: "2026-09-21T00:00:00.000Z", timeoutSeconds: 1 }, ctx(api([offset, older, newer]), racing()));
   assert.deepEqual(ids(r), ["newer", "older", "offset"]);
   assert.equal(r.cursor, stamp(6));
 });
@@ -80,10 +80,10 @@ test("wait_for_session defaults `after` to now, honours session and project filt
   const elsewhere = { ...fresh, projectPath: "/w/other" };
   const proj = api([elsewhere]); proj.fsRoot = root; proj.workspacesDir = root;
   assert.equal((await tool.run({ project: "acme/api", after: stamp(0), timeoutSeconds: 1 }, ctx(proj, racing()))).timedOut, true, "another project's session is not watched");
-  assert.equal((await tool.run({ after: stamp(0), timeoutSeconds: 1 }, ctx(proj))).timedOut, false);
+  assert.equal((await tool.run({ after: stamp(0), timeoutSeconds: 1 }, ctx(proj, racing()))).timedOut, false);
   const here = { ...fresh, id: "h", projectPath: join(root, "acme", "api") };
   const mixed = api([elsewhere, here]); mixed.fsRoot = root; mixed.workspacesDir = root;
-  assert.deepEqual(ids(await tool.run({ project: "acme/api", after: stamp(0), timeoutSeconds: 1 }, ctx(mixed))), ["h"], "the project's own session is returned");
+  assert.deepEqual(ids(await tool.run({ project: "acme/api", after: stamp(0), timeoutSeconds: 1 }, ctx(mixed, racing()))), ["h"], "the project's own session is returned");
   await assert.rejects(tool.run({ sessionId: "a", project: "x/y", timeoutSeconds: 1 }, ctx(api([stale]))), (e: { code: string }) => e.code === "INVALID_ARGUMENT");
   await assert.rejects(tool.run({ sessionId: "zz", timeoutSeconds: 1 }, ctx(api([stale]))), (e: { code: string }) => e.code === "SESSION_NOT_FOUND");
 });

@@ -1036,7 +1036,6 @@ describe("claude adapter — turns", () => {
         }),
       /without a prompt/
     );
-    assert.equal(harness.adapter.capabilities.promptlessTurnContinuation, undefined);
   });
 
   it("compaction is the /compact turn and resolves when it settles", async () => {
@@ -2218,9 +2217,6 @@ describe("claude adapter — snapshot", () => {
     assert.ok(overlay, "the per-cwd catalog must exist");
     assert.ok(overlay.slashCommands.some((command) => command.name === "compact"));
     assert.ok(overlay.slashCommands.some((command) => command.name === "review"));
-    assert.equal(snapshot.capabilities.showPlanModeToggle, true);
-    assert.equal(snapshot.capabilities.reportsContextWindow, true);
-    assert.equal(snapshot.capabilities.sessionModelSwitch, "in-session");
     // An API-key login has no windows: the bars clear rather than lie.
     assert.equal(snapshot.usageLimits?.unavailable?.reason, "unsupported");
     const probeOptions = harness.queryOptions.find((options) => options.persistSession === false);
@@ -3294,15 +3290,6 @@ describe("claude adapter — goals", () => {
     await waitForFileIO();
     return { peer, turn };
   }
-
-  it("declares the provider-command goal surface", async () => {
-    const harness = await makeHarness();
-    assert.deepEqual(harness.adapter.capabilities.goals, {
-      command: "provider",
-      actions: ["continue", "clear"],
-      continuesAcrossTurns: false
-    });
-  });
 
   it("reads the transcript after a result: a met goal is `achieved`, after the turn's own events", async () => {
     const { start, transcript } = await goalHome(conversationRow("an earlier turn"));

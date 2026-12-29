@@ -230,7 +230,6 @@ test("send_message none: a working target is steered with a header asking for a 
   const out = await refused.call("send_message", { sessionId: "peer", text: "hi", reply: "none" });
   assert.equal(code(out), "PENDING_REQUEST");
   assert.match(body(out).message, /reply "wait" or "notify"/);
-  assert.doesNotMatch(body(out).message, /answer_question|resolve_approval|dismiss_question/);
 });
 
 test("send_message refusals: self, the exchange cap (before any route), a broader target, implementPlan while planning or with a text", async () => {
@@ -809,14 +808,14 @@ test("wait_for_session from a chat: a timeout says timedOut and never stops the 
 
 test("wait_for_session from an external client: attention after the cursor, timeoutSeconds, and a single session's state and reply", async () => {
   const flagged = tab("peer", OWN, { title: "Peer", activity: { state: "idle", attention: "finished", lastOutputAt: null, needsAttentionAt: stamp(7) } });
-  const r = rig({ sessions: [...tabs().filter((s) => s.id !== "peer"), flagged] });
+  let t = Date.parse("2026-09-22T12:00:00.000Z");
+  const r = rig({ sessions: [...tabs().filter((s) => s.id !== "peer"), flagged], now: () => (t += 3_600_000) });
   const result = await r.external("wait_for_session", { sessionId: "peer", after: stamp(1), timeoutSeconds: 1 });
   assert.equal(result.isError, undefined, JSON.stringify(body(result)));
   assert.equal(body(result).cursor, stamp(7));
   assert.equal(body(result).state, "idle");
   assert.equal(body(result).reply, "reply of peer");
   assert.equal(code(await r.external("wait_for_session", { sessionId: "peer", project: "x/y" })), "INVALID_ARGUMENT");
-  assert.equal(code(await r.external("wait_for_session", { timeoutMs: 1_000 })), "INVALID_ARGUMENT", "timeoutMs is gone");
 });
 
 test("external fork_session and merge_back_session: a fork through a turn is nobody's child, a merge-back answers its delivery, and mergeId + action passes the host's refusal", async () => {

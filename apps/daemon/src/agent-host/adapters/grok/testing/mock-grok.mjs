@@ -594,7 +594,7 @@ async function runPrompt(id, params) {
           ? {
               toolCallId: "call-1",
               kind: "other",
-              title: process.env.GROK_MOCK_PERMISSION_UNTITLED === "1" ? "use_tool" : "orquester__echo",
+              title: "orquester__echo",
               rawInput: { variant: "UseTool", tool_name: "orquester__echo", tool_input: { text: "hi" } },
               _meta: { "x.ai/tool": useToolMeta }
             }

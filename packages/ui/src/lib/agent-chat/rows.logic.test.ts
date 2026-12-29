@@ -400,36 +400,6 @@ describe("compaction and changed-files rows", () => {
     // No rollback support needed: a fork is not a rewind.
     assert.deepEqual(forkable, { um1: true, um2: true, um3: false });
   });
-
-  it("no longer reads the rewind off the checkpoint list", () => {
-    // The old rule: a checkpoint keyed to the assistant reply after a user
-    // message numbered that message. With no turn naming the prompt there is
-    // nothing to rewind to, whatever the checkpoints say.
-    const rows = deriveTimelineRowsWithState(
-      baseInput(
-        entriesFrom([
-          message("user", "go", { id: "um1", createdAt: stamp(1) }),
-          message("assistant", "done", { id: "am1", turnId: "t1", createdAt: stamp(2) })
-        ]),
-        {
-          supportsConversationRollback: true,
-          turns: [turn("t1")],
-          checkpoints: [
-            {
-              turnId: "t1",
-              checkpointTurnCount: 2,
-              checkpointRef: "refs/x",
-              status: "ready",
-              files: [],
-              assistantMessageId: "am1",
-              completedAt: stamp(3)
-            }
-          ]
-        }
-      )
-    ).rows;
-    assert.deepEqual(revertCounts(rows), { um1: undefined });
-  });
 });
 
 describe("rewind to here — numbered by turn order", () => {

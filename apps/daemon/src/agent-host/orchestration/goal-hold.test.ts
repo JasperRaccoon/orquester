@@ -923,23 +923,6 @@ describe("a held goal's refusals never ask for the pause it has had", () => {
     assert.deepEqual(host.adapter.lastStart?.knownGoal, { objective: "ship it", status: "paused" });
     await host.stop();
   });
-
-  it("a held goal the host has set going again is no longer held: the pause advice is back", async () => {
-    const { host, codex } = codexHost();
-    const threadId = await continuingGoal(host, { running: false });
-    await host.orchestrator.holdContinuingGoals();
-    // The lease runs out and the goal is resumed, Codex's own update still on
-    // its way: the fold reads `paused`, yet the goal is going again.
-    codex.trailing.add("resume");
-    await clockFrom(host)(120_000);
-    assert.equal(heldMark(host), undefined);
-    assert.equal(continuing(host, threadId), true);
-    await assert.rejects(
-      () => host.orchestrator.setIdentity(threadId, { commandId: cmd(), ...toAcc2 }),
-      refusedWith("COMMAND_REJECTED", CONTINUING_SWITCH_REFUSAL)
-    );
-    await host.stop();
-  });
 });
 
 describe("a busy account switch of a held goal", () => {

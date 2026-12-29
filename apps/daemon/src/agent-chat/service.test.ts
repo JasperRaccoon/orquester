@@ -7,7 +7,7 @@ import { join, resolve, sep } from "node:path";
 import { Readable } from "node:stream";
 import { test, type TestContext } from "node:test";
 import Fastify, { type FastifyInstance } from "fastify";
-import type { AgentAccount, RegistryEntry } from "@orquester/api";
+import { MAX_UPLOAD_BYTES, type AgentAccount, type RegistryEntry } from "@orquester/api";
 import { parseSessionsConfig } from "@orquester/config";
 import { Broadcaster } from "../broadcaster.ts";
 import { InjectDaemonApi } from "../mcp/daemon-api.ts";
@@ -114,6 +114,8 @@ interface Fixture {
   restart(): Promise<void>;
   requests: EventEmitter;
   broadcasts: EventEmitter;
+  /** Resolves once the service has logged a line holding `text`, before this call or after it. */
+  logged(text: string): Promise<void>;
 }
 
 const CLAUDE: RegistryEntry = {
@@ -165,6 +167,8 @@ async function makeFixture(
     now?: () => number;
   } = {}
 ): Promise<Fixture> {
+  const lines: string[] = [];
+  const log = new EventEmitter();
   const state: Fixture = {
     created: [],
     identities: [],
@@ -197,6 +201,9 @@ async function makeFixture(
     restart: async () => undefined,
     requests: new EventEmitter(),
     broadcasts: new EventEmitter(),
+    logged: async (text) => {
+      while (!lines.some((line) => line.includes(text))) await once(log, "line");
+    },
     service: null as unknown as AgentChatService
   };
   const host = await listenAsHost((req, res) => {
@@ -346,6 +353,12 @@ async function makeFixture(
       const root = join(host.appdir, "ws");
       const resolvedPath = resolve(projectPath);
       return resolvedPath === root || resolvedPath.startsWith(root + sep) ? resolvedPath : null;
+    },
+    logger: {
+      log: (line) => {
+        lines.push(String(line));
+        log.emit("line");
+      }
     },
     ...(options.htmlPreview ? { htmlPreview: options.htmlPreview } : {})
   });
@@ -912,10 +925,8 @@ test("a host from before the hold: the snapshot read, the session stop and the h
     health: STALE_BUSY_HOST,
     holdAnswer: { status: 404, body: { error: { code: "THREAD_NOT_FOUND" } } }
   });
-  if (f.holdRequests.length === 0) await once(f.requests, "/goals/hold");
-  // Drain the response's I/O turn before advancing the native health interval.
-  await turnOfTheLoop();
-  await turnOfTheLoop();
+  // The daemon has read the 404: only then does a health tick fall back to the legacy handover.
+  await f.logged("predates the goal hold;");
   // A Codex goal loop whose next turn has just begun, as the host answers
   // `GET /threads/:id/thread` — another version's snapshot, read field-wise.
   const at = (ms: number): string => new Date(Date.now() - ms).toISOString();
@@ -945,8 +956,7 @@ test("a host from before the hold: the snapshot read, the session stop and the h
   // adopted, it is handed the stopped session.
   f.health = { protocolVersion: AGENT_HOST_PROTOCOL_VERSION, hostInstanceId: "host-2", activeTurnThreadIds: [], backgroundWorkThreadIds: [] };
   f.resumeAnswer = { status: 200, body: { threadIds: ["thread-G", 7] } };
-  await turnOfTheLoop();
-  await turnOfTheLoop();
+  await f.logged("stopped Codex goal thread-G's session");
   const resumed = once(f.requests, "/goals/resume-sessions");
   t.mock.timers.tick(15_000);
   await resumed;
@@ -1062,11 +1072,7 @@ test("an upload refused before it was sent leaves a failing body nothing to cras
 // over the public 500 MiB cap trips while the host client still waits for headers.
 
 function oversizedUpload(): Readable {
-  return Readable.from((function* () {
-    const chunk = Buffer.alloc(1024 * 1024);
-    for (let i = 0; i < 500; i++) yield chunk;
-    yield Buffer.from([0]);
-  })());
+  return Readable.from([Buffer.alloc(1), Buffer.alloc(MAX_UPLOAD_BYTES)]);
 }
 
 /**

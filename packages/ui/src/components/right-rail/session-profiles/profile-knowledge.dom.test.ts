@@ -150,11 +150,10 @@ describe("the profile settings dialog's Knowledge section", () => {
     assert.equal((doc().querySelector('fieldset[aria-label="Knowledge"]')) === null, true);
   });
 
-  it("lists every collection with its description and the visibility line", async () => {
+  it("lists every collection with its description", async () => {
     await show(true, profile(["kc_seo", "kc_gone"]));
     const section = doc().querySelector('fieldset[aria-label="Knowledge"]');
     assert.ok(section);
-    assert.match(section.textContent!, /Chats with this profile can only search the ticked collections\. Chats without a profile see everything\./);
     assert.match(section.textContent!, /SEO\s*Ranking in search engines/);
     assert.equal(box("kc_seo")?.checked, true);
     assert.equal(box("kc_ads")?.checked, false);

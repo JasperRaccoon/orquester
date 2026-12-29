@@ -82,7 +82,7 @@ async fn returns_flagged_sessions_after_the_cursor() {
     b.chat.has_pending_approvals = Some(true);
     let activity = b.activity.as_mut().unwrap();
     (activity.state, activity.attention) = (SessionActivityState::Waiting, Some(SessionAttention::NeedsInput));
-    let r = run(json!({ "after": stamp(1), "timeoutSeconds": 1 }), &api(vec![finished("a", &stamp(5)), b])).await.unwrap();
+    let r = run_at(json!({ "after": stamp(1), "timeoutSeconds": 1 }), &api(vec![finished("a", &stamp(5)), b]), racing()).await.unwrap();
     let rows: Vec<_> = r["sessions"].as_array().unwrap().iter().map(|session| (session["id"].as_str().unwrap(), session["reason"].as_str().unwrap())).collect();
     assert_eq!(rows, [("b", "approval"), ("a", "completed")]);
     assert_eq!((&r["cursor"], &r["timedOut"]), (&json!(stamp(7)), &json!(false)));
@@ -96,7 +96,7 @@ async fn orders_by_the_attention_instant() {
     // 2026-09-21T23:00:05Z: the oldest instant of the three, yet the greatest string.
     let offset = finished("offset", "2026-09-22T01:00:05.000+02:00");
     let args = json!({ "after": "2026-09-21T00:00:00.000Z", "timeoutSeconds": 1 });
-    let r = run(args, &api(vec![offset, older, newer])).await.unwrap();
+    let r = run_at(args, &api(vec![offset, older, newer]), racing()).await.unwrap();
     assert_eq!(ids(&r), ["newer", "older", "offset"]);
     assert_eq!(r["cursor"], stamp(6));
 }
@@ -142,11 +142,12 @@ async fn defaults_after_to_now_and_filters() {
     let in_project = json!({ "project": "acme/api", "after": stamp(0), "timeoutSeconds": 1 });
     let r = run_at(in_project.clone(), &project, racing()).await.unwrap();
     assert_eq!(r["timedOut"], true, "another project's session is not watched");
-    assert_eq!(run(json!({ "after": stamp(0), "timeoutSeconds": 1 }), &project).await.unwrap()["timedOut"], false);
+    let r = run_at(json!({ "after": stamp(0), "timeoutSeconds": 1 }), &project, racing()).await.unwrap();
+    assert_eq!(r["timedOut"], false);
     let here = SessionSummary { id: "h".into(), project_path: root.join("acme/api"), ..fresh };
     let mixed = api(vec![elsewhere, here]);
     mixed.set_roots(&root.path);
-    assert_eq!(ids(&run(in_project, &mixed).await.unwrap()), ["h"], "the project's own session is returned");
+    assert_eq!(ids(&run_at(in_project, &mixed, racing()).await.unwrap()), ["h"], "the project's own session is returned");
     let both = json!({ "sessionId": "a", "project": "x/y", "timeoutSeconds": 1 });
     assert_eq!(error_code(run(both, &api(vec![stale.clone()])).await), "INVALID_ARGUMENT");
     assert_eq!(error_code(run(json!({ "sessionId": "zz", "timeoutSeconds": 1 }), &api(vec![stale])).await), "SESSION_NOT_FOUND");

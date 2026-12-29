@@ -14,7 +14,7 @@ the other way round. `apps/daemon` stays the specification.
 
 ```sh
 scripts/x test -p <crate>        # one crate, isolated from this host's home and environment
-scripts/gate <out dir> [jobs]    # every crate
+scripts/gate <out dir> [jobs]    # CI's, not for your machine without crate names. Every crate: one build, then `jobs` crates' tests at a time; also --part i/n, --no-run, or crate names
 node scripts/parity.mjs --all    # what TypeScript has and Rust lacks, by name; scripts/titles.mjs: by test title
 cargo build --release --locked -p orq-root-8    # target/release/orquester-daemon
 ```

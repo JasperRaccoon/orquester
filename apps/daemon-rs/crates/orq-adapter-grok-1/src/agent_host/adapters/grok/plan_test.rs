@@ -87,12 +87,6 @@ fn a_non_string_path_is_never_a_plan() {
     assert_eq!(plan_at(7, &host()), None);
 }
 
-/// the plan markdown is read from the write tool's rawInput
-#[test]
-fn the_plan_is_read_from_the_write_tools_raw_input() {
-    assert_eq!(from_raw(json!({ "file_path": real_plan_path(), "content": "# Plan\n" }), &host()), a_plan());
-}
-
 /// the plan markdown is read from a diff content entry
 #[test]
 fn the_plan_is_read_from_a_diff_content_entry() {

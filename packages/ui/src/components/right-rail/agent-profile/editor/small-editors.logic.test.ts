@@ -7,7 +7,7 @@ import type { AgentProfileSnapshot, ProfileImportCandidate, ProfileItem } from "
 
 import { profileItem as item } from "../../../../lib/agent-profile/fixtures.test-helpers";
 import { isAbort, profileError, profileErrorPlacement } from "./errors";
-import { eventTakesMatcher, hookDraftFromForm, initialHookForm, validateHookForm } from "./hook.logic";
+import { hookDraftFromForm, initialHookForm, validateHookForm } from "./hook.logic";
 import {
   copyableItems,
   copySourceAgents,
@@ -39,8 +39,6 @@ test("hook: the matcher is left out for events that ignore it, and when blank", 
   assert.deepEqual(hookDraftFromForm(form), { event: "PreToolUse", matcher: "Edit|Write", command: "./check.sh", timeoutSec: 30 });
   assert.deepEqual(hookDraftFromForm({ ...form, event: "Stop" }), { event: "Stop", command: "./check.sh", timeoutSec: 30 });
   assert.deepEqual(hookDraftFromForm({ ...form, matcher: " ", timeout: "" }), { event: "PreToolUse", command: "./check.sh" });
-  assert.equal(eventTakesMatcher("UserPromptSubmit"), false);
-  assert.equal(eventTakesMatcher("PostToolUse"), true);
 });
 
 test("hook: a multi-line command keeps its inner lines", () => {

@@ -274,10 +274,9 @@ fn refused<T: std::fmt::Debug>(result: Result<T>, status: u16, code: PluginsErro
 async fn tick_interval() {
     tokio::time::pause();
     tokio::time::advance(Duration::from_millis(PLUGIN_CHECK_INTERVAL_MS as u64)).await;
-    tokio::time::resume();
-    // Both timers are due at the same turn of a busy host, and either task can go first: one more turn, and the interval's callback has run.
+    // Stopped, the clock reaches this sleep's end only once every task is idle: the interval's callback has run by then.
     rt::time::sleep(1).await;
-    tokio::task::yield_now().await;
+    tokio::time::resume();
 }
 
 /// a first start with no plugins.json: nothing written, nothing fetched, no preload

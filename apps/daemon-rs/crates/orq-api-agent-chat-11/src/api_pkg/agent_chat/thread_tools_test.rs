@@ -235,7 +235,6 @@ fn v1_headers_still_parse() {
     let v1 = "[Sent by thread \"Main\"]\nAnother chat thread of this project sent this message; it is not from the user.\n\nRun the tests.";
     assert_eq!(parse_thread_message(v1), Some(parsed(ThreadMessageOrigin::Sent, "Main", "Run the tests.")));
     assert!(new_message(ThreadMessageOrigin::Opened, "Main", "x").starts_with("[Opened by thread \"Main\"]\n"));
-    assert_eq!(parse_thread_message("[Scheduled by thread \"Main\"]\nx\n\ny"), None, "the removed origin is not read");
 }
 
 /// header fields an agent controls cannot break the header: ids keep id characters, projects lose ] and ·
@@ -261,7 +260,6 @@ fn header_fields_cannot_break_the_header() {
 /// the v2 overhead stays within THREAD_MESSAGE_OVERHEAD_CHARS at every field's longest
 #[test]
 fn the_v2_overhead_stays_within_its_budget() {
-    assert_eq!(THREAD_MESSAGE_OVERHEAD_CHARS, 768);
     let (title, session_id, project) = ("\"".repeat(400), "f".repeat(400), "p".repeat(400));
     for origin in V2_ORIGINS {
         for reply_mode in THREAD_REPLY_MODES {

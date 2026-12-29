@@ -240,9 +240,9 @@ async fn a_global_plugin_is_switched_for_the_whole_server_persists_and_broadcast
     h.close().await;
 }
 
-/// version refusals: a bundled plugin's version routes 409; the per-workspace route is gone
+/// version refusals: a bundled plugin's version routes 409
 #[rt::test]
-async fn a_bundled_plugins_version_routes_are_refused_and_the_per_workspace_route_is_gone() {
+async fn a_bundled_plugins_version_routes_are_refused() {
     let h = Harness::new().await;
     let x = EXCALIDRAW_PLUGIN_ID;
     assert_refused(&h.put(x, json!({ "enabled": 1 })).await, 400, "INVALID_REQUEST");
@@ -250,8 +250,6 @@ async fn a_bundled_plugins_version_routes_are_refused_and_the_per_workspace_rout
     assert_refused(&h.call("POST", &plugin_routes::check(x)).await, 409, "PLUGIN_BUNDLED");
     assert_refused(&h.call("POST", &plugin_routes::rollback(x)).await, 409, "PLUGIN_BUNDLED");
     assert_refused(&h.call("DELETE", &plugin_routes::downloads(x)).await, 409, "PLUGIN_BUNDLED");
-    let legacy = format!("{}/workspaces/acme", plugin_routes::plugin(ID));
-    assert_eq!(send(&h.app, "PUT", &legacy, json!({ "enabled": true })).await.status_code, 404);
     assert_eq!(h.asked_latest(), 0);
     h.close().await;
 }

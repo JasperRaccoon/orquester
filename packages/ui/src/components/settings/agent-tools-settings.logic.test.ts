@@ -1,6 +1,5 @@
 /**
- * Settings › Agent tools: grant wording, and the rendered page — every tool is
- * available, no toolset switch, the grants with Revoke and Revoke all.
+ * Settings › Agent tools: grant wording, and the rendered page's grants with Revoke all.
  */
 
 import assert from "node:assert/strict";
@@ -25,7 +24,7 @@ test("grants read as what, where and how far", () => {
   assert.equal(describeGrant({ ...project, family: "future-thing" }, titleOf).what, "future-thing");
 });
 
-test("the page says every tool is available and lists the grants; no switch", () => {
+test("the page lists the grants with Revoke all", () => {
   resetAgentTools();
   agentToolsStore.setState({
     settings: {
@@ -33,9 +32,6 @@ test("the page says every tool is available and lists the grants; no switch", ()
     }
   });
   const html = renderToStaticMarkup(createElement(AgentToolsSettings));
-  assert.match(html, /Every chat has every Orquester tool/);
-  assert.match(html, /ask you first, unless you granted them/);
-  assert.doesNotMatch(html, /role="switch"/);
   assert.match(html, /data-grant-id="g1"/);
   assert.match(html, /Project acme\/web/);
   assert.match(html, />Revoke all</);

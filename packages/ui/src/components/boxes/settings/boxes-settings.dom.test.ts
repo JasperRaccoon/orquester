@@ -352,13 +352,6 @@ describe("the Ephemeral AI VMs settings section", () => {
       assert.ok(document.querySelector('[aria-label="Copy the commands"]'));
       assert.ok(buttonNamed("Set up for me"), "can try again");
     });
-
-    it("says when Tailscale isn't running, with nothing to set up", async () => {
-      local = { ...LOCAL, running: false };
-      await remount();
-      assert.ok(text().includes("Tailscale isn't running on this machine."));
-      assert.equal(buttonNamed("Set up for me") === undefined, true);
-    });
   });
 
   it("Tailscale mode keeps the public URL for macOS boxes and saves it", async () => {

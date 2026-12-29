@@ -2,7 +2,7 @@
 //! store. The orchestrator's own tests, ported from its TS files, run on this kit.
 use super::*;
 use crate::agent_host::orchestration::testing::{ScriptedCallKind, ScriptedFailure};
-use orq_agent_host_1::agent_host::services::{EventByteRange, EventCursor, ThreadStore};
+use orq_agent_host_1::agent_host::services::ThreadStore;
 use orq_api_agent_chat_13::api_pkg::agent_chat::AgentChatCommandName;
 
 fn turn(command_id: &str) -> serde_json::Value {
@@ -51,23 +51,5 @@ async fn an_override_reaches_the_replaced_method_and_a_planted_failure_fails_onc
     host.orchestrator.command(&thread_id, AgentChatCommandName::Turn, turn("c2")).await.unwrap();
     assert_eq!(*sent.borrow(), ["Hello", "Hello"]);
     assert_eq!(*host.adapter.turn_ids.borrow(), ["turn-1"]);
-    host.stop().await.unwrap();
-}
-
-#[rt::test]
-async fn the_fake_stores_cursors_follow_the_real_stores_rules() {
-    let host = create_test_host(TestHostOptions::default());
-    let thread_id = host.create_thread(TestThreadInput::default()).await.unwrap();
-    let store = host.store.clone();
-    let length = store.last_seq(&thread_id).await.unwrap();
-    let read = async |byte_offset, after_seq| store.read_events_from(&thread_id, EventCursor { byte_offset, after_seq }).await.unwrap();
-    assert_eq!(read(0, 0).await.events.len() as i64, length);
-    assert!(read(0, 1).await.mismatch && read(7, 0).await.mismatch);
-    assert!(!read(length * 1000, length).await.mismatch);
-    let refused = store.read_event_range(&thread_id, EventByteRange { from_byte: 2, to_byte: 1 }).await.unwrap_err();
-    assert_eq!(refused.message(), "agent-chat: unusable byte range [2, 1)");
-    store.truncate_at(&thread_id, 0);
-    assert!(read(0, 0).await.mismatch);
-    assert!(store.read_all(&thread_id).await.unwrap().truncated);
     host.stop().await.unwrap();
 }

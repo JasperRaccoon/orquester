@@ -191,9 +191,4 @@ describe("the gate decision card", () => {
     render(gate({ escalated: true, decider: { kind: "agent", label: "Reviewer" } }));
     assert.match(mount.textContent ?? "", /Reviewer handed this to you\./);
   });
-
-  it("on a phone, every target is finger-sized", () => {
-    render(gate(), "sheet");
-    assert.match(button(/^Approve/).className, /min-h-11/);
-  });
 });

@@ -7,7 +7,7 @@ use orq_root_4::boxes::service::toolchain::{
 };
 use rt::fs::{self, MkdirOptions};
 use rt::path::join;
-use rt::process::{ExecException, ExecFileOptions, SIGTERM, SpawnOptions, Stdio, exec_file, spawn};
+use rt::process::{ExecException, ExecFileOptions, SIGTERM, SpawnOptions, SpawnSyncOptions, Stdio, exec_file, exec_file_sync, spawn};
 use rt::re;
 use rt::testing::{TempDir, temp_dir};
 use serde_json::json;
@@ -98,11 +98,11 @@ fn nothing_to_do_and_windows_are_reported() {
     assert_eq!(plan_toolchain(&windows).mode, ToolchainPlanMode::Unsupported);
 }
 
-/// An executable `sh` stub `name` in `dir`.
-async fn stub(dir: &str, name: &str, body: &str) {
-    let path = join(&[dir, name]);
-    fs::write_file(&path, format!("#!/bin/sh\n{body}\n")).await.unwrap();
-    fs::chmod(&path, 0o755).await.unwrap();
+/// An executable `sh` stub `name` in `dir`. Another process writes it: a child forked by a parallel test would briefly hold our own write
+/// descriptor (ETXTBSY).
+fn stub(dir: &str, name: &str, body: &str) {
+    let write = SpawnSyncOptions { input: Some(format!("#!/bin/sh\n{body}\n").into_bytes()), ..Default::default() };
+    exec_file_sync("/bin/sh", &["-c", r#"cat > "$1" && chmod 755 "$1""#, "sh", &join(&[dir, name])], write).unwrap();
 }
 
 /// How a script ended, and what it printed on both streams.
@@ -142,10 +142,10 @@ async fn git_stubs(options: GitStubsOptions) -> GitStubs {
     let bin = dir.path().to_owned();
     let log = join(&[&bin, "calls.log"]);
     fs::symlink("/usr/bin/env", &join(&[&bin, "env"])).await.unwrap();
-    stub(&bin, "true", "exit 0").await;
-    stub(&bin, "id", &format!("echo {}", options.uid)).await;
+    stub(&bin, "true", "exit 0");
+    stub(&bin, "id", &format!("echo {}", options.uid));
     if options.sudo {
-        stub(&bin, "sudo", r#"[ "$1" = -n ] && shift; exec "$@""#).await;
+        stub(&bin, "sudo", r#"[ "$1" = -n ] && shift; exec "$@""#);
     }
     if options.apt_get {
         // A successful install drops `git` and `ssh` stubs next to it, as a real one puts them on PATH.
@@ -154,7 +154,7 @@ async fn git_stubs(options: GitStubsOptions) -> GitStubs {
         } else {
             format!(r#"for tool in git ssh; do /usr/bin/printf '#!/bin/sh\n' > "{bin}/$tool"; /usr/bin/chmod 755 "{bin}/$tool"; done"#)
         };
-        stub(&bin, "apt-get", &format!("echo \"apt-get $*\" >> \"{log}\"\n[ \"$1\" = install ] || exit 0\n{install}")).await;
+        stub(&bin, "apt-get", &format!("echo \"apt-get $*\" >> \"{log}\"\n[ \"$1\" = install ] || exit 0\n{install}"));
     }
     GitStubs { bin: dir, log }
 }
@@ -190,7 +190,7 @@ async fn a_non_root_user_installs_git_through_sudo() {
 #[cfg_attr(target_os = "macos", ignore = "this machine plays a Linux box")]
 async fn a_stopped_setup_script_ends_what_it_runs_through_sudo() {
     let stubs = git_stubs(GitStubsOptions { uid: 1000, sudo: true, apt_get: false, install_fails: false }).await;
-    stub(stubs.bin.path(), "apt-get", "echo started; (/bin/sleep 3; echo survived)").await;
+    stub(stubs.bin.path(), "apt-get", "echo started; (/bin/sleep 3; echo survived)");
     let env = [("PATH".to_owned(), stubs.bin.path().to_owned())].into_iter().collect();
     let stdio = [Stdio::Ignore, Stdio::Pipe, Stdio::Ignore].into();
     let child = spawn("/bin/sh", &["-c", &git_client_script()], SpawnOptions { env: Some(env), detached: true, stdio, ..Default::default() }).unwrap();
@@ -204,8 +204,8 @@ async fn a_stopped_setup_script_ends_what_it_runs_through_sudo() {
     assert!(lines.next().await.is_none());
 
     let swap = swap_stubs(1000, 100 * 1024 * 1024).await;
-    stub(&swap.bin, "true", "exit 0").await;
-    stub(&swap.bin, "sudo", r#"shift; exec "$@""#).await;
+    stub(&swap.bin, "true", "exit 0");
+    stub(&swap.bin, "sudo", r#"shift; exec "$@""#);
     let ran = swap.run().await;
     assert_eq!(ran.code, 0, "{}", ran.out);
     assert_eq!(read(&swap.at("fstab")).await, format!("{} none swap sw 0 0\n", swap.at("swapfile")));
@@ -259,9 +259,9 @@ async fn node_stubs(options: NodeStubsOptions) -> NodeStubs {
     let shims = join(&[&home, ".local", "share", "mise", "shims"]);
     fs::symlink("/usr/bin/env", &join(&[&bin, "env"])).await.unwrap();
     let libatomic = join(&[&home, "libatomic-installed"]);
-    stub(&bin, "id", "echo 0").await;
+    stub(&bin, "id", "echo 0");
     let apt = if options.apt_fails { "exit 100".to_owned() } else { format!(r#"[ "$1" != install ] || : > "{libatomic}""#) };
-    stub(&bin, "apt-get", &format!("echo \"apt-get $*\" >> \"{log}\"\n{apt}")).await;
+    stub(&bin, "apt-get", &format!("echo \"apt-get $*\" >> \"{log}\"\n{apt}"));
     let install = if options.mise_fails {
         "exit 1".to_owned()
     } else {
@@ -269,10 +269,10 @@ async fn node_stubs(options: NodeStubsOptions) -> NodeStubs {
         let tools = format!(r#"for tool in node npm; do /usr/bin/printf '#!/bin/sh\n' > "{shims}/$tool"; /bin/chmod 755 "{shims}/$tool"; done"#);
         format!(r#"{needs}/bin/mkdir -p "{shims}"; {tools}"#)
     };
-    stub(&bin, "mise", &format!("echo \"mise $*\" >> \"{log}\"\n{install}")).await;
+    stub(&bin, "mise", &format!("echo \"mise $*\" >> \"{log}\"\n{install}"));
     if options.node {
         for tool in ["node", "npm"] {
-            stub(&bin, tool, "exit 0").await;
+            stub(&bin, tool, "exit 0");
         }
     }
     NodeStubs { home: dir, bin, log }
@@ -331,10 +331,10 @@ async fn corepack_comes_from_npm_where_node_lacks_it() {
     let (bin, log) = (&stubs.bin, &stubs.log);
     fs::symlink("/bin/mkdir", &join(&[bin, "mkdir"])).await.unwrap();
     // npm puts corepack in its prefix; corepack puts pnpm in the install directory it is given.
-    stub(bin, "pnpm.src", &format!(r#"echo "pnpm $*" >> "{log}""#)).await;
-    stub(bin, "corepack.src", &format!(r#"[ "$1" != enable ] || /bin/cp "{bin}/pnpm.src" "$3/pnpm""#)).await;
+    stub(bin, "pnpm.src", &format!(r#"echo "pnpm $*" >> "{log}""#));
+    stub(bin, "corepack.src", &format!(r#"[ "$1" != enable ] || /bin/cp "{bin}/pnpm.src" "$3/pnpm""#));
     let npm = format!("echo \"npm $1 $2\" >> \"{log}\"\n/bin/cp \"{bin}/corepack.src\" \"$HOME/.npm-global/bin/corepack\"");
-    stub(bin, "npm", &npm).await;
+    stub(bin, "npm", &npm);
     for command in plan(&[("pnpm-lock.yaml", "")]).commands {
         let ran = run(command.script, &[("HOME", stubs.home.path()), ("PATH", bin)]).await;
         assert_eq!(ran.code, 0, "{}: {}", command.label, ran.out);
@@ -380,13 +380,13 @@ async fn swap_stubs(uid: i64, avail_kib: i64) -> SwapStubs {
         let found = ["/usr/bin", "/bin"].map(|parent| join(&[parent, tool])).into_iter().find(|path| fs::sync::exists(path)).unwrap();
         fs::symlink(&found, &join(&[&bin, tool])).await.unwrap();
     }
-    stub(&bin, "id", &format!("echo {uid}")).await;
+    stub(&bin, "id", &format!("echo {uid}"));
     let df = format!(r#"echo 'Filesystem 1024-blocks Used Available Capacity Mounted'; echo "/dev/sda1 100 0 {avail_kib} 0% /""#);
-    stub(&bin, "df", &df).await;
+    stub(&bin, "df", &df);
     let listing = format!(r#"if [ "$1" = --noheadings ]; then [ -e "{on}" ] && echo "{dir}/swapfile file 8G 0B -2"; exit 0; fi"#);
-    stub(&bin, "swapon", &format!("echo \"swapon $*\" >> \"{log}\"\n{listing}\n: > \"{on}\"")).await;
-    stub(&bin, "fallocate", &format!("echo \"fallocate $*\" >> \"{log}\"\n: > \"$3\"")).await;
-    stub(&bin, "mkswap", &format!("echo \"mkswap $*\" >> \"{log}\"")).await;
+    stub(&bin, "swapon", &format!("echo \"swapon $*\" >> \"{log}\"\n{listing}\n: > \"{on}\""));
+    stub(&bin, "fallocate", &format!("echo \"fallocate $*\" >> \"{log}\"\n: > \"$3\""));
+    stub(&bin, "mkswap", &format!("echo \"mkswap $*\" >> \"{log}\""));
     SwapStubs { dir: temp, bin, log }
 }
 

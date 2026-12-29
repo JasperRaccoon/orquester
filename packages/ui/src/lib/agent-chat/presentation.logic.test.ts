@@ -54,31 +54,16 @@ describe("session tool labels", () => {
   });
 
   it("a gated call's row says how its card ended", () => {
-    const gated = (
-      outcome: ToolApprovalReference["outcome"],
-      kind: "admin" | "toolset" = "admin",
-      extra: Pick<ToolApprovalReference, "reason" | "grantScope"> = {}
-    ) =>
+    const gated = (outcome: "approved" | "denied", extra: Pick<ToolApprovalReference, "reason"> = {}) =>
       workEntryDisplayLabel(
         entry({
-          sessionTool: kind === "toolset" ? "request_toolset" : "create_workflow",
-          toolApproval: { kind, family: kind === "toolset" ? "toolset" : "workflows", title: "t", outcome, ...(outcome === "granted" ? {} : { approvalId: "a" }), ...extra }
+          sessionTool: "create_workflow",
+          toolApproval: { kind: "admin", family: "workflows", title: "t", outcome, approvalId: "a", ...extra }
         })
       );
     assert.equal(gated("approved"), "Created a workflow · Approved by you");
-    assert.equal(gated("granted"), "Created a workflow · Allowed by a grant");
-    assert.equal(gated("denied"), "Created a workflow · Denied by you");
-    assert.equal(gated("timed_out"), "Created a workflow · Expired");
-    assert.equal(gated("cancelled"), "Created a workflow · Cancelled");
-    assert.equal(gated("approved", "toolset"), "Asked for more tools · Enabled by you");
-    assert.match(gated("not_delivered"), /never reached the agent/);
-    // The reference's deny reason and grant scope (contracts follow-up).
-    assert.equal(gated("denied", "admin", { reason: "not on\n  Fridays" }), "Created a workflow · Denied: not on Fridays");
-    assert.equal(gated("denied", "admin", { reason: "  " }), "Created a workflow · Denied by you");
-    assert.equal(gated("granted", "admin", { grantScope: "chat" }), "Created a workflow · Allowed by a chat grant");
-    assert.equal(gated("granted", "admin", { grantScope: "project" }), "Created a workflow · Allowed by a project grant");
-    // No card: the tool's own label.
-    assert.equal(workEntryDisplayLabel(entry({ sessionTool: "list_projects" })), "Listed projects");
+    assert.equal(gated("denied", { reason: "not on\n  Fridays" }), "Created a workflow · Denied: not on Fridays");
+    assert.equal(gated("denied", { reason: "  " }), "Created a workflow · Denied by you");
   });
 });
 

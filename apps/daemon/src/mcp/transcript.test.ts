@@ -640,14 +640,6 @@ const subagentCall = (chunkAgentId: string | undefined) => {
   return { items: [message("user", "look around", { turnId: "t1", id: "u1" }), call("tool.started", "inProgress"), call("tool.updated", "inProgress"), chunk, completed], chunk, completed };
 };
 
-test("in a drill-in, a subagent's command with a streamed chunk offers its completion as outputItemId", () => {
-  // The Claude adapter stamps a subagent's output with the agent, as every other row of the call.
-  const { items, completed } = subagentCall("agent-a");
-  const drill = transcriptEntries(snapshot({ items }), { turns: 5, agentId: "agent-a", include: ALL, maxChars: 100_000 });
-  const tools = drill.entries.filter((e) => e.kind === "tool");
-  assert.deepEqual(tools.map((e) => [e.tool!.status, e.agentId, e.outputItemId]), [["completed", "agent-a", completed.id]]);
-});
-
 test("an older log's UNSTAMPED chunk of a subagent's call is that subagent's: its drill-in offers the completion", () => {
   // Claude used to write a subagent's Bash result with no agent id (fixture claude/07) while every other row of the
   // call carried one. The chunk takes its call's owner, as the GUI's drill-in reads it.

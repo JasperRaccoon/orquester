@@ -258,17 +258,18 @@ fn consecutive_doublestars_collapse() {
 #[test]
 fn pathological_many_star_pattern_stays_linear() {
     // A pattern that would blow up exponentially under a naive recursive matcher. Compares CPU time against a single-star
-    // pattern over the same path, so host scheduling does not count against the matcher.
+    // pattern over the same path, so host scheduling does not count against the matcher. This thread's: the other tests of
+    // this process run beside it.
     let list = include(&format!("/{}x", "*a".repeat(50)));
     let linear = include("/*x");
     let path = format!("{}b", "a".repeat(4000)); // long single segment, no trailing x: no match
+    let cpu = || std::time::Duration::from(nix::time::clock_gettime(nix::time::ClockId::CLOCK_THREAD_CPUTIME_ID).unwrap());
     let time = |compiled: &CompiledGlobList| {
-        let start = rt::process::cpu_usage(None);
+        let start = cpu();
         for _ in 0..200 {
             assert!(!matches_glob_list(compiled, &path));
         }
-        let used = rt::process::cpu_usage(Some(start));
-        (used.user + used.system) as f64 / 1000.0
+        (cpu() - start).as_secs_f64() * 1000.0
     };
     // The best of three runs, to reduce noise.
     let best = |compiled: &CompiledGlobList| time(compiled).min(time(compiled)).min(time(compiled));

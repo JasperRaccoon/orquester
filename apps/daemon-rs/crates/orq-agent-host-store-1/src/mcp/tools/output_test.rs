@@ -433,24 +433,23 @@ async fn kept_head_answers_truncated_without_a_join() {
     }
 }
 
-/// ${host}: a host without the join — an older one's route miss, or its own 404 — falls back to the item's text, never an error
+/// a host without the join — an older one's route miss, or its own 404 — falls back to the item's text, never an error
 #[rt::test]
 async fn host_without_the_join_falls_back() {
-    for host in HOSTS {
-        let row = shell_done();
-        let payload_text = pretty(&row["payload"]);
-        // Until its drain-restart after a deploy, a host from before the route answers it as its generic route miss.
-        let older = read_item(&host.answering(&row, route_miss(&row)), &row).await;
-        assert_eq!(kind_and_text(&older), ("payload", payload_text.as_str()), "{host:?}");
-        assert!(!older.contains_key("running"));
-        let own = read_item(&host.answering(&row, refused(404, "ITEM_NOT_FOUND", "No tool call behind item.")), &row).await;
-        assert_eq!(kind_and_text(&own), ("payload", payload_text.as_str()), "{host:?}");
-        // Any other failure of the join keeps its code; a body that is neither a join nor a window of one is INTERNAL.
-        let args = json!({ "itemId": id_of(&row) });
-        let restarting = host.answering(&row, refused(503, "HOST_UNAVAILABLE", "The agent host is restarting."));
-        assert_eq!(refusal(&restarting, args.clone()).await.code, "HOST_UNAVAILABLE", "{host:?}");
-        assert_eq!(refusal(&host.answering(&row, reply(200, json!({ "output": 7 }))), args).await.code, "INTERNAL", "{host:?}");
-    }
+    let host = Host::IgnoresTheWindow;
+    let row = shell_done();
+    let payload_text = pretty(&row["payload"]);
+    // Until its drain-restart after a deploy, a host from before the route answers it as its generic route miss.
+    let older = read_item(&host.answering(&row, route_miss(&row)), &row).await;
+    assert_eq!(kind_and_text(&older), ("payload", payload_text.as_str()));
+    assert!(!older.contains_key("running"));
+    let own = read_item(&host.answering(&row, refused(404, "ITEM_NOT_FOUND", "No tool call behind item.")), &row).await;
+    assert_eq!(kind_and_text(&own), ("payload", payload_text.as_str()));
+    // Any other failure of the join keeps its code; a body that is neither a join nor a window of one is INTERNAL.
+    let args = json!({ "itemId": id_of(&row) });
+    let restarting = host.answering(&row, refused(503, "HOST_UNAVAILABLE", "The agent host is restarting."));
+    assert_eq!(refusal(&restarting, args.clone()).await.code, "HOST_UNAVAILABLE");
+    assert_eq!(refusal(&host.answering(&row, reply(200, json!({ "output": 7 }))), args).await.code, "INTERNAL");
 }
 
 /// ${host}: a live Claude Bash call streams its result's text as a command's output: a result given as blocks reads back through the join

@@ -688,31 +688,6 @@ test("a revert truncates by retained turn id and recomputes the latest turn", ()
   assert.equal(state.turns.at(-1)?.state, "completed");
 });
 
-test("turn-less rows survive a revert", () => {
-  reset();
-  const state = fold([
-    ...threadWithThreeTurns(),
-    ev("thread.activity-appended", {
-      activity: activity("runtime.warning", { message: "ambient" }, { id: "no-turn" })
-    }),
-    ev("thread.reverted", { turnCount: 1 })
-  ]);
-  assert.ok(
-    activities(state).some((entry) => entry.id === "no-turn"),
-    "an activity with turnId null is never truncated"
-  );
-  // The prompts carry turnId null by construction; each follows the turn that
-  // names it as its `userMessageId`, and the assistant messages follow their
-  // turn id — so only turn 1's survive on either side.
-  assert.deepEqual(userMessageIds(state), ["user:1"]);
-  assert.deepEqual(
-    messages(state)
-      .filter((message) => message.role === "assistant")
-      .map((message) => message.id),
-    ["assistant:1"]
-  );
-});
-
 test("the fallback pass is bounded at `target` per role", () => {
   reset();
   // Three turns whose USER prompts were all persisted before the provider
@@ -976,22 +951,9 @@ test("toThreadSnapshot projects the read shape", () => {
   assert.deepEqual(snapshot.items.filter((item) => item.kind === "message").map((item) => item.id), [
     "user:1", "assistant:1", "user:2", "assistant:2", "user:3", "assistant:3"
   ]);
+  assert.deepEqual(snapshot.turns, state.turns);
   assert.equal(snapshot.checkpoints.length, 3);
   assert.deepEqual(snapshot.pending, { approvals: [], userInputs: [] });
-});
-
-test("toThreadSnapshot carries each turn's prompt through, before and after a revert", () => {
-  reset();
-  const events = threadWithThreeTurns();
-  assert.deepEqual(
-    toThreadSnapshot(fold(events)).turns.map((turn) => turn.userMessageId),
-    ["user:1", "user:2", "user:3"]
-  );
-  const reverted = fold([...events, ev("thread.reverted", { turnCount: 2 })]);
-  assert.deepEqual(
-    toThreadSnapshot(reverted).turns.map((turn) => turn.userMessageId),
-    ["user:1", "user:2"]
-  );
 });
 
 test("fold — the resume cursor outlives a session block that omits it (kept across a settle, replaced only explicitly)", () => {

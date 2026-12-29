@@ -688,10 +688,20 @@ async fn with_a_real_sshd_plain_ssh_logs_in_with_the_chats_key() {
     let host_key = format!("{sshd_dir}/ssh_host_ed25519_key");
     run("ssh-keygen", &["-q", "-t", "ed25519", "-N", "", "-f", &host_key], "").await;
     let machine_home = dir.join("machine-home");
-    let probe = create_server(ServerOptions::default(), |_| {});
+    let accepted = Deferred::new();
+    let accept = accepted.clone();
+    let probe = create_server(ServerOptions::default(), move |socket| {
+        accept.resolve(socket.clone());
+    });
     probe.listen((0, "127.0.0.1")).await.unwrap();
     let sshd_port = probe.port();
-    probe.close().await.unwrap();
+    // The port is kept for sshd: while a connection accepted on it is open, Linux gives it to nobody else, yet lets sshd listen on it.
+    let mut kept = Vec::new();
+    if cfg!(target_os = "linux") {
+        let client = connect((sshd_port, "127.0.0.1"));
+        kept.extend([client, accepted.promise().await]);
+    }
+    probe.close().detach();
     let config = [
         "ListenAddress 127.0.0.1",
         &format!("Port {sshd_port}"),
@@ -733,8 +743,18 @@ async fn with_a_real_sshd_plain_ssh_logs_in_with_the_chats_key() {
     assert_eq!(info.map(|info| info.alias).as_deref(), Some("orq-sshd-box"));
 
     let ssh = run("ssh", &["-F", &managed_ssh_config_path(&home, "sshd-box"), "-o", "BatchMode=yes", "orq-sshd-box", "true"], "").await;
+    // Its log is whole once sshd and the sessions it started have closed it.
+    let closed = Deferred::new();
+    let done = closed.clone();
+    sshd.once_close(move |_, _| {
+        done.resolve(());
+    });
     sshd.kill(rt::process::SIGTERM);
+    closed.promise().await;
     let log = log.borrow().clone();
     assert!(re!(r"Accepted publickey for \S+ from 127\.0\.0\.1").test(&log), "{log}\n{ssh:?}");
+    for socket in kept {
+        socket.destroy();
+    }
     agent_ssh.stop().await;
 }

@@ -317,14 +317,7 @@ function handle(frame) {
       // The goal snapshot, after the reply: `updated` when there is a goal,
       // `cleared` when there is none (fixture 07).
       if (!config.noResumeGoalSnapshot) {
-        const snapshot = () => {
-          if (goal !== null) { sendGoalUpdated(null); } else { sendGoalCleared(); }
-        };
-        if (typeof config.resumeGoalSnapshotDelayMs === "number") {
-          setTimeout(snapshot, config.resumeGoalSnapshotDelayMs);
-        } else {
-          snapshot();
-        }
+        if (goal !== null) { sendGoalUpdated(null); } else { sendGoalCleared(); }
       }
       return;
     case "thread/goal/get":

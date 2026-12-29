@@ -153,14 +153,13 @@ rt::string_enum! {
     /// One frame of a [`MockParentAskEnd`].
     pub enum MockParentAskStep {
         TurnInterrupted = "turn-interrupted",
-        TurnFailed = "turn-failed",
         Resolved = "resolved",
         Exit = "exit",
     }
 }
 
 /// What the server does with the parent's own card instead of waiting for its answer, one frame per step, in order: the turn's `turn/completed`
-/// with that status (`TurnInterrupted`, `TurnFailed`), or its own `serverRequest/resolved` naming the request. `[Resolved]` resolves it mid-turn: the
+/// with that status (`TurnInterrupted`), or its own `serverRequest/resolved` naming the request. `[Resolved]` resolves it mid-turn: the
 /// turn runs on until a Stop. `Exit` is a crash: the process exits (code 1) with the card still open, and no step after it runs.
 pub type MockParentAskEnd = Vec<MockParentAskStep>;
 
@@ -279,7 +278,6 @@ rt::string_enum! {
     /// One frame of [`MockChildApprovalTurn::after_asking`].
     pub enum MockChildAskStep {
         TurnInterrupted = "turn-interrupted",
-        TurnFailed = "turn-failed",
         TurnCompleted = "turn-completed",
         ThreadClosed = "thread-closed",
         Resolved = "resolved",
@@ -495,9 +493,6 @@ pub struct MockConfig {
     /// Every `thread/goal/*` request is handled this many ms late: a slow goal store.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub goal_reply_delay_ms: Option<i64>,
-    /// The resume's goal snapshot goes out this many ms after the resume's reply.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub resume_goal_snapshot_delay_ms: Option<i64>,
     /// A `thread/goal/set`'s reply goes out alone; 30 ms later an `updated` carrying the goal as it was BEFORE the set (a progress flush queued
     /// earlier, trailing the reply), and only then the set's own `updated`.
     #[serde(skip_serializing_if = "Option::is_none")]

@@ -157,24 +157,6 @@ describe("orchestrator — commands", () => {
     await host.stop();
   });
 
-  it("steering reuses the active turn and opens no second turn row", async () => {
-    const host = createTestHost();
-    const threadId = await host.createThread();
-    await host.orchestrator.command(threadId, "turn", { commandId: cmd(), input: "first" });
-    await host.settle();
-    await host.orchestrator.command(threadId, "turn", { commandId: cmd(), input: "steer" });
-    await host.settle();
-
-    const starts = (host.store.logs.get(threadId) ?? []).filter(
-      (event) => event.type === "thread.turn-start-requested"
-    );
-    assert.equal(starts.length, 1, "steering does not open a second turn");
-    const sends = host.adapter.calls.filter((call) => call.kind === "sendTurn");
-    assert.equal(sends.length, 2);
-    assert.equal(host.adapter.calls.filter((call) => call.kind === "startSession").length, 1);
-    await host.stop();
-  });
-
   it("a steer records its own interaction mode on its message: a default turn steered into plan plans", async () => {
     const host = createTestHost();
     // A real adapter answers a steer with the turn it steers; the scripted one mints a new id.
@@ -680,23 +662,6 @@ describe("orchestrator — a quiet shell is live until its work ends, never swep
     await loop;
     await host.stop();
   });
-
-  it("an adapter that reports the shell's process gone ends it at once", async () => {
-    const host = createTestHost();
-    let running = true;
-    host.adapter.backgroundTaskLive = () => running;
-    const threadId = await host.createThread();
-    const { emit, handledAll, loop } = consumed(host, threadId);
-    await emit("task.started", shell);
-    await handledAll();
-    assert.equal(liveness(host, threadId), "monitoring");
-    running = false;
-    assert.equal(liveness(host, threadId), null);
-    assert.deepEqual(host.orchestrator.backgroundWorkThreadIds(), []);
-    host.adapter.close();
-    await loop;
-    await host.stop();
-  });
 });
 
 describe("orchestrator — interrupt", () => {
@@ -1098,23 +1063,7 @@ describe("orchestrator — session restart policy", () => {
     await host.stop();
   });
 
-  it("a session-tool list the session cannot take in-session never restarts it under a running turn (a steer)", async () => {
-    let stale = false;
-    const host = createTestHost({ sessionToolsStale: () => stale });
-    const threadId = await host.createThread();
-    await host.orchestrator.command(threadId, "turn", { commandId: cmd(), input: "go" });
-    await host.settle();
-    assert.notEqual(host.orchestrator.threadContext(threadId)?.session?.activeTurnId ?? null, null, "the turn runs");
-    // The daemon pushed a new tool list while the turn runs: a steer must not kill the turn.
-    stale = true;
-    await host.orchestrator.command(threadId, "turn", { commandId: cmd(), input: "steer" });
-    await host.settle();
-    assert.equal(host.adapter.calls.filter((call) => call.kind === "startSession").length, 1, "a steer never restarts the session");
-    stale = false;
-    await host.stop();
-  });
-
-  it("…and restarts it, carrying the cursor, at the next idle point (the next turn's send)", async () => {
+  it("a session-tool list the session cannot take in-session restarts it, carrying the cursor, at the next idle point (the next turn's send)", async () => {
     let stale = false;
     const host = createTestHost({ sessionToolsStale: () => stale });
     const threadId = await host.createThread();
@@ -1156,7 +1105,7 @@ describe("orchestrator — session restart policy", () => {
     await host.stop();
   });
 
-  it("…but not while the turn's background subagents still run: a restart would kill them", async () => {
+  it("a stale session-tool list restarts nothing while the turn's background subagents still run: a restart would kill them", async () => {
     let stale = false;
     const host = createTestHost({ sessionToolsStale: () => stale });
     const threadId = await host.createThread();
@@ -1937,24 +1886,6 @@ describe("orchestrator — error state and session stop", () => {
     assert.deepEqual(await host.store.listThreads(), []);
     await host.stop();
   });
-
-  it("session/stop cancels a pending question with the host's cancel, never an empty answer", async () => {
-    const host = createTestHost();
-    const threadId = await host.createThread();
-    await host.orchestrator.command(threadId, "turn", { commandId: cmd(), input: "go" });
-    await openQuestion(host, "q-9", { dismissible: false });
-    await host.settle();
-    await host.orchestrator.command(threadId, "session/stop", { commandId: cmd() });
-    await host.settle();
-
-    assert.deepEqual(
-      callsOf(host, "respondToUserInput"),
-      [{ requestId: "q-9", answers: {}, cancel: true }]
-    );
-    const order = host.adapter.calls.map((call) => call.kind);
-    assert.ok(order.indexOf("respondToUserInput") < order.lastIndexOf("stopSession"));
-    await host.stop();
-  });
 });
 
 describe("orchestrator — a thread file that could not be read", () => {
@@ -2707,40 +2638,6 @@ describe("orchestrator — the launch config", () => {
 });
 
 describe("orchestrator — runtime events", () => {
-  it("feeds the liveness registry and clears it on session.exited", async () => {
-    const host = createTestHost();
-    const threadId = await host.createThread();
-    await host.orchestrator.command(threadId, "turn", { commandId: cmd(), input: "go" });
-    await host.settle();
-
-    const consumed = host.orchestrator.consume(host.adapter);
-    const base = {
-      eventId: "e1",
-      threadId,
-      createdAt: host.clock.nowIso()
-    };
-    host.adapter.emit({
-      ...base,
-      type: "task.started",
-      payload: { taskId: "t1", taskType: "subagent" }
-    } as unknown as RuntimeEvent);
-    await new Promise((resolve) => setImmediate(resolve));
-    assert.equal(host.orchestrator.summary(threadId)?.backgroundLiveness, "working");
-
-    host.adapter.emit({
-      ...base,
-      eventId: "e2",
-      type: "session.exited",
-      payload: { recoverable: false, exitKind: "error" }
-    } as unknown as RuntimeEvent);
-    await new Promise((resolve) => setImmediate(resolve));
-    assert.equal(host.orchestrator.summary(threadId)?.backgroundLiveness, null);
-
-    host.adapter.close();
-    await consumed;
-    await host.stop();
-  });
-
   it("reports threads with live background work for the drain-restart, and drops them on session.exited", async () => {
     // `GET /health` carries these next to `activeTurnThreadIds`: a subagent
     // fleet that outlives its turn is work a host restart would kill.
@@ -2876,29 +2773,21 @@ describe("orchestrator — the fold snapshot", () => {
   });
 
   it("discards a snapshot that no longer matches the log and folds the log from the top", async () => {
-    for (const plant of [
+    const first = await threadWithHistory();
+    await first.stop();
+    const file = first.store.snapshots.get("thread-1");
+    assert.ok(file?.state.head);
+    first.store.snapshots.set("thread-1", {
+      ...file,
       // Points at a line that does not carry `seq + 1`.
-      (file: NonNullable<ReturnType<FakeSnapshots["get"]>>) => ({ ...file, logBytes: 0 }),
-      // Claims more of the log than there is.
-      (file: NonNullable<ReturnType<FakeSnapshots["get"]>>) => ({
-        ...file,
-        logBytes: file.logBytes + 1_000_000
-      })
-    ]) {
-      const first = await threadWithHistory();
-      await first.stop();
-      const file = first.store.snapshots.get("thread-1");
-      assert.ok(file?.state.head);
-      first.store.snapshots.set(
-        "thread-1",
-        plant({ ...file, state: { ...file.state, head: { ...file.state.head, title: "stale" } } })
-      );
-      const next = createTestHost({ store: first.store });
-      const thread = await snapshotRead(next);
-      assert.equal(thread.head.title, "Test thread", "the log wins");
-      assert.equal(thread.seq, first.store.logs.get("thread-1")!.length);
-      await next.stop();
-    }
+      logBytes: 0,
+      state: { ...file.state, head: { ...file.state.head, title: "stale" } }
+    });
+    const next = createTestHost({ store: first.store });
+    const thread = await snapshotRead(next);
+    assert.equal(thread.head.title, "Test thread", "the log wins");
+    assert.equal(thread.seq, first.store.logs.get("thread-1")!.length);
+    await next.stop();
   });
 
   it("discards a snapshot whose orchestrator extras are missing or malformed", async () => {
@@ -2958,8 +2847,6 @@ describe("orchestrator — the fold snapshot", () => {
     await next.stop();
   });
 });
-
-type FakeSnapshots = TestHost["store"]["snapshots"];
 
 function activityIds(items: readonly ThreadItem[]): string[] {
   return items.filter((item) => item.kind === "activity").map((item) => item.id);

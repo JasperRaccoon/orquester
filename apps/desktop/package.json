@@ -12,7 +12,7 @@
     "build:electron": "electron-builder",
     "build": "pnpm build:main && pnpm build:ui && pnpm build:daemon && pnpm build:electron",
     "typecheck": "tsc -p tsconfig.json",
-    "test": "TSX_DISABLE_CACHE=1 node --import tsx --test $(find src -name '*.test.ts')"
+    "test": ". ../../scripts/test-env.sh && node --import tsx --test $(find src -name '*.test.ts')"
   },
   "dependencies": {
     "@orquester/api": "workspace:*",
@@ -48,7 +48,8 @@
     },
     "files": [
       "dist/**/*",
-      "dist-electron/**/*"
+      "dist-electron/**/*",
+      "!node_modules"
     ],
     "extraResources": [
       { "from": "daemon-dist", "to": "daemon" },
@@ -60,6 +61,9 @@
       },
       "target": "dmg",
       "executableName": "orquester"
+    },
+    "dmg": {
+      "writeUpdateInfo": false
     },
     "linux": {
       "target": ["AppImage"],

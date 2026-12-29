@@ -300,10 +300,4 @@ describe("secretFilesErrorText", () => {
     assert.equal(secretFilesErrorText(new Error("plain")), "plain");
     assert.equal(secretFilesErrorText(undefined), "Something went wrong.");
   });
-
-  it("a CONTENT_CHANGED refusal always asks to review again", () => {
-    const text = "This file changed since you looked — review it again.";
-    assert.equal(secretFilesErrorText({ serverMessage: "content mismatch", status: 409, body: { code: "CONTENT_CHANGED" } }), text);
-    assert.equal(secretFilesErrorText({ status: 409, body: { code: "CONTENT_CHANGED" } }), text);
-  });
 });

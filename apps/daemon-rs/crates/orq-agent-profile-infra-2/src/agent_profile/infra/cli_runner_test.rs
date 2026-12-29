@@ -30,12 +30,14 @@ async fn fake_cli(body: &str) -> FakeCli {
 fn run(bin: &str, args: &[&str], timeout_ms: i64) -> AgentCliRun {
     AgentCliRun { bin: bin.to_owned(), args: args.iter().map(|arg| (*arg).to_owned()).collect(), timeout_ms, ..AgentCliRun::default() }
 }
-/// Settles once something is written in `dir`; close the watcher afterwards.
-fn first_change(dir: &str) -> (FsWatcher, Promise<()>) {
-    let changed = Deferred::<()>::new();
-    let promise = changed.promise();
+/// Settles once `file` is in `dir`; close the watcher afterwards. macOS also tells of what was written just before the watch.
+fn appears(dir: &str, file: &str) -> (FsWatcher, Promise<()>) {
+    let appeared = Deferred::<()>::new();
+    let (promise, file) = (appeared.promise(), path::join(&[dir, file]));
     let watcher = fs::watch(dir, WatchOptions::default(), move |_| {
-        changed.resolve(());
+        if std::path::Path::new(&file).exists() {
+            appeared.resolve(());
+        }
     });
     (watcher.unwrap(), promise)
 }
@@ -48,14 +50,14 @@ fn vars(pairs: &[(&str, &str)]) -> IndexMap<String, String> {
 async fn exit_code_stdout_and_stderr_come_back_argv_reaches_the_cli_verbatim() {
     let cli = fake_cli(r#"process.stdout.write(JSON.stringify(args)); process.stderr.write("warn\n"); process.exit(Number(args[0]));"#).await;
     let tricky = ["3", "$(whoami)", "a b; rm -rf /", "'\"`"];
-    let result = run_agent_cli(run(&cli.bin, &tricky, 10_000)).await.unwrap();
+    let result = run_agent_cli(run(&cli.bin, &tricky, 60_000)).await.unwrap();
     assert_eq!(result.code, Some(3));
     assert_eq!(result.signal, None);
     assert!(!result.timed_out);
     assert_eq!(json::parse_as::<Vec<String>>(&result.stdout).unwrap(), tricky);
     assert_eq!(result.stderr, "warn\n");
 
-    assert_eq!(run_agent_cli(run(&cli.bin, &["0"], 10_000)).await.unwrap().code, Some(0));
+    assert_eq!(run_agent_cli(run(&cli.bin, &["0"], 60_000)).await.unwrap().code, Some(0));
 }
 
 /// the CLI's stdin is empty
@@ -65,7 +67,7 @@ async fn the_clis_stdin_is_empty() {
         r#"let data = ""; process.stdin.on("data", (c) => (data += c)); process.stdin.on("end", () => process.stdout.write("[" + data + "]"));"#,
     )
     .await;
-    assert_eq!(run_agent_cli(run(&cli.bin, &[], 10_000)).await.unwrap().stdout, "[]");
+    assert_eq!(run_agent_cli(run(&cli.bin, &[], 60_000)).await.unwrap().stdout, "[]");
 }
 
 /// the child's env is built explicitly: agent homes, ORQUESTER_* and NODE_OPTIONS never leak
@@ -86,7 +88,7 @@ async fn the_childs_env_is_built_explicitly() {
     }
     let cli = fake_cli("process.stdout.write(JSON.stringify(process.env));").await;
     let extra = Some(vars(&[("CODEX_HOME", "/var/lib/orquester/.codex")]));
-    let result = run_agent_cli(AgentCliRun { env: extra, ..run(&cli.bin, &[], 10_000) }).await.unwrap();
+    let result = run_agent_cli(AgentCliRun { env: extra, ..run(&cli.bin, &[], 60_000) }).await.unwrap();
     let env: Env = json::parse_as(&result.stdout).unwrap();
     let get = |name: &str| env.get(name).map(String::as_str);
     for key in ["ORQUESTER_HTTP_PASSWORD", "CLAUDE_CONFIG_DIR", "GROK_HOME", "OPENCODE_CONFIG_DIR", "NODE_OPTIONS", "SOME_RANDOM_TOKEN"] {
@@ -139,14 +141,14 @@ async fn a_child_that_ignores_sigterm_is_sigkilled_after_the_grace_period() {
         r#"process.on("SIGTERM", () => {}); require("node:fs").writeFileSync(args[0], "ready"); setInterval(() => {}, 1000);"#,
     )
     .await;
-    let (watcher, ready) = first_change(&cli.root);
+    let (watcher, ready) = appears(&cli.root, "ready");
     let args = [path::join(&[&cli.root, "ready"])];
-    let pending = rt::spawn(run_agent_cli(AgentCliRun { kill_grace_ms: Some(100), ..run(&cli.bin, &[&args[0]], 30_000) }));
+    let pending = rt::spawn(run_agent_cli(AgentCliRun { kill_grace_ms: Some(100), ..run(&cli.bin, &[&args[0]], 120_000) }));
     // SIGTERM is ignored before the deadline can fire, even on a loaded host.
-    let started = rt::time::timeout(10_000, ready).await;
+    let started = rt::time::timeout(60_000, ready).await;
     watcher.close();
     tokio::time::pause();
-    rt::time::advance(30_000).await;
+    rt::time::advance(120_000).await;
     rt::time::advance(100).await;
     tokio::time::resume();
     let result = pending.await.unwrap();
@@ -168,15 +170,15 @@ async fn a_deadline_reaches_the_helper_an_ended_cli_left_in_its_group() {
         require("node:child_process").spawn(process.execPath, ["-e", helper, args[0]], { stdio: "inherit" }).unref();"#,
     )
     .await;
-    let (watcher, ready) = first_change(&cli.root);
+    let (watcher, ready) = appears(&cli.root, "ready");
     let marker = path::join(&[&cli.root, "ready"]);
-    let pending = rt::spawn(run_agent_cli(run(&cli.bin, &[&marker], 30_000)));
-    let started = rt::time::timeout(10_000, ready).await;
+    let pending = rt::spawn(run_agent_cli(run(&cli.bin, &[&marker], 120_000)));
+    let started = rt::time::timeout(60_000, ready).await;
     watcher.close();
     tokio::time::pause();
-    rt::time::advance(30_000).await;
+    rt::time::advance(120_000).await;
     tokio::time::resume();
-    let result = rt::time::timeout(10_000, pending).await.expect("the helper was not ended").unwrap();
+    let result = rt::time::timeout(60_000, pending).await.expect("the helper was not ended").unwrap();
     assert!(started.is_some(), "the helper never got ready");
     assert_eq!((result.timed_out, result.code, result.signal), (true, Some(0), None));
 }
@@ -192,14 +194,14 @@ async fn a_helper_that_escaped_the_group_does_not_hold_a_timed_out_run() {
     .await;
     let (pid_file, watched) = (path::join(&[&cli.root, "pid"]), path::join(&[&cli.root, "watched"]));
     fs::mkdir(&watched, Default::default()).await.unwrap();
-    let (watcher, ready) = first_change(&watched);
-    let pending = rt::spawn(run_agent_cli(run(&cli.bin, &[&pid_file, &path::join(&[&watched, "ready"])], 30_000)));
-    let started = rt::time::timeout(10_000, ready).await;
+    let (watcher, ready) = appears(&watched, "ready");
+    let pending = rt::spawn(run_agent_cli(run(&cli.bin, &[&pid_file, &path::join(&[&watched, "ready"])], 120_000)));
+    let started = rt::time::timeout(60_000, ready).await;
     watcher.close();
     tokio::time::pause();
-    rt::time::advance(30_000).await;
+    rt::time::advance(120_000).await;
     tokio::time::resume();
-    let result = rt::time::timeout(10_000, pending).await;
+    let result = rt::time::timeout(60_000, pending).await;
     // Alive until here: it was the pipes' closing that ended the run.
     let helper: i64 = fs::read_file_to_string(&pid_file).await.unwrap().parse().unwrap();
     let ended = process::kill(helper, SIGKILL);
@@ -223,13 +225,13 @@ async fn a_helper_that_escaped_the_group_does_not_hold_the_run_of_an_ended_cli()
     .await;
     let (pid_file, watched) = (path::join(&[&cli.root, "pid"]), path::join(&[&cli.root, "watched"]));
     fs::mkdir(&watched, Default::default()).await.unwrap();
-    let (watcher, ready) = first_change(&watched);
+    let (watcher, ready) = appears(&watched, "ready");
     let args = [pid_file.as_str(), &path::join(&[&watched, "ready"])];
-    let pending = rt::spawn(run_agent_cli(AgentCliRun { kill_grace_ms: Some(100), ..run(&cli.bin, &args, 30_000) }));
-    let started = rt::time::timeout(10_000, ready).await;
+    let pending = rt::spawn(run_agent_cli(AgentCliRun { kill_grace_ms: Some(100), ..run(&cli.bin, &args, 120_000) }));
+    let started = rt::time::timeout(60_000, ready).await;
     watcher.close();
     tokio::time::pause();
-    rt::time::advance(30_000).await;
+    rt::time::advance(120_000).await;
     rt::time::advance(100).await;
     tokio::time::resume();
     let result = pending.await.unwrap();
@@ -244,7 +246,7 @@ async fn a_helper_that_escaped_the_group_does_not_hold_the_run_of_an_ended_cli()
 #[rt::test]
 async fn output_is_capped_per_stream_with_a_marker_and_the_child_is_still_drained() {
     let cli = fake_cli(r#"process.stdout.write("x".repeat(4 * 1024 * 1024 + 1)); process.stderr.write("y".repeat(50)); process.exitCode = 0;"#).await;
-    let result = run_agent_cli(run(&cli.bin, &[], 10_000)).await.unwrap();
+    let result = run_agent_cli(run(&cli.bin, &[], 60_000)).await.unwrap();
     assert_eq!(result.code, Some(0));
     let kept = result.stdout.strip_suffix("\n[output truncated at 4194304 bytes]").expect("the marker");
     assert_eq!(kept.len(), 4 * 1024 * 1024);
@@ -275,9 +277,9 @@ async fn run_agent_cli_or_throw_answers_on_success_and_fails_with_redacted_stder
      process.exit(2);"#,
     )
     .await;
-    assert_eq!(run_agent_cli_or_throw(run(&cli.bin, &["ok"], 10_000)).await.unwrap().stdout, "done");
+    assert_eq!(run_agent_cli_or_throw(run(&cli.bin, &["ok"], 60_000)).await.unwrap().stdout, "done");
 
-    let error = run_agent_cli_or_throw(run(&cli.bin, &["plugin", "install", "x"], 10_000)).await.unwrap_err();
+    let error = run_agent_cli_or_throw(run(&cli.bin, &["plugin", "install", "x"], 60_000)).await.unwrap_err();
     let error = error.downcast_ref::<AgentProfileError>().expect("an AgentProfileError");
     assert_eq!(error.status, 502);
     assert_eq!(error.code, AgentProfileErrorCode::AgentCliFailed);

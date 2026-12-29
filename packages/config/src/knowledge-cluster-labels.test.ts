@@ -1,11 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { knowledgeClusterLabelsPath } from "./index.ts";
 import { readKnowledgeClusterLabelsFile, serializeKnowledgeClusterLabelsFile } from "./knowledge-cluster-labels.ts";
-
-test("the cluster labels file sits in the plugin dir", () => {
-  assert.equal(knowledgeClusterLabelsPath("/app"), "/app/daemon/plugins/knowledge-graph/cluster-labels.json");
-});
 
 test("records read tolerantly; unreadable ones, unknown fields and keys survive a rewrite", () => {
   const raw = {

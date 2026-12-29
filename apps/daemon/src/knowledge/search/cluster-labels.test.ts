@@ -83,7 +83,7 @@ test("answers: exactly {label}, 2–5 words, ≤ 40 characters, no quotes, never
   assert.equal(parseClusterLabelAnswer('{"label": "Candy Crush"}', forbidden), null);
 });
 
-test("the task shows the titles and shared concepts", () => {
+test("the task shows the titles and shared concepts; the instructions ask for {label}", () => {
   const input = clusterNameInput({ titles: ["Paywall A/B tests", "Annual vs weekly plans"], concepts: [{ name: "Paywall", type: "Tactic" }], forbidden: [] });
   assert.equal(input, "ENTRY TITLES (2)\n- Paywall A/B tests\n- Annual vs weekly plans\n\nSHARED CONCEPTS\n- Paywall (Tactic)\n\nName the topic these entries share. Answer with the JSON object only.");
   assert.match(CLUSTER_NAME_SYSTEM, /\{"label": "<topic name>"\}/);

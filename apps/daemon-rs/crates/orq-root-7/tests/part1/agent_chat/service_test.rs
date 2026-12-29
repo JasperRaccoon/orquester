@@ -599,9 +599,8 @@ async fn a_host_from_before_the_hold_is_read_its_goal_session_stopped_and_handed
         ..Options::default()
     };
     let f = Fixture::with(claude(), None, options).await.adopt().await;
-    goal_hold(&f).await;
-    // Drain the response's I/O before advancing the health interval.
-    turn_of_the_loop().await;
+    // The daemon has read the 404: only then does a health tick fall back to the legacy handover.
+    f.logged("predates the goal hold;").await;
     // A Codex goal loop whose next turn has just begun, as the host answers `GET /threads/:id/thread`: another version's snapshot, read field-wise.
     let at = |ms: i64| rt::date::iso(rt::date::now() - ms);
     let turns = json!([
@@ -626,7 +625,7 @@ async fn a_host_from_before_the_hold_is_read_its_goal_session_stopped_and_handed
         "backgroundWorkThreadIds": []
     }));
     f.host.resume_answer.replace((200, json!({ "threadIds": ["thread-G", 7] })));
-    turn_of_the_loop().await;
+    f.logged("stopped Codex goal thread-G's session").await;
     let resumed = f.host.requests.once("/goals/resume-sessions");
     tick(15_000).await;
     resumed.await;
@@ -739,7 +738,7 @@ async fn an_upload_refused_before_it_was_sent_leaves_a_failing_body_nothing_to_c
 // rather than telling the client to retry a host that is fine. The fixture host answers only once the body is in, as the real one does, so a body
 // one byte over the public 500 MiB cap trips while the host client still waits for headers.
 fn oversized_upload() -> Readable {
-    Readable::from_chunks((0..500).map(|_| vec![0u8; 1024 * 1024]).chain([vec![0u8]]))
+    Readable::from_chunks([vec![0u8], vec![0u8; 500 * 1024 * 1024]])
 }
 
 type UploadStub = Rc<dyn Fn(Readable) -> LocalBoxFuture<'static, Result<UploadAttachmentResponse>>>;

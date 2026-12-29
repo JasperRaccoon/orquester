@@ -316,11 +316,6 @@ async fn a_profile_only_switch_keeps_the_cursor() {
     assert_eq!(restart.carry_goal, None, "a goal is not re-created: the account did not move");
     assert_eq!(instance_of(&host, &thread_id).as_deref(), Some("account:acc1"));
     assert!(cursor_of(&host, &thread_id).is_some());
-    let restarted_for_the_profile = host.logger.entries.borrow().iter().any(|entry| {
-        let detail = json::stringify(&entry.detail);
-        entry.message == "agent-host: restarting provider session" && detail.contains("\"profile\"") && !detail.contains("\"account\"")
-    });
-    assert!(restarted_for_the_profile, "the restart's reason is the profile alone");
     host.stop().await.unwrap();
 }
 

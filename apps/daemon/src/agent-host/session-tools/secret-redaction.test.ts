@@ -554,12 +554,6 @@ describe("the redactor", () => {
     assert.ok(!JSON.stringify(command).includes(VALUE));
   });
 
-  it("a raw frame loses a request_secret result's value by shape alone", () => {
-    const redactor = new SessionSecretRedactor();
-    const frame = { method: "item/completed", params: { item: { result: { structuredContent: { secretRequest: { name: "K", outcome: "provided" }, value: VALUE } } } } };
-    assert.ok(!JSON.stringify(redactor.redactFrame("a", frame)).includes(VALUE));
-  });
-
   it("a fork's child is masked with its parent's values, read live — never given them", () => {
     const redactor = new SessionSecretRedactor();
     redactor.remember("parent", [VALUE]);

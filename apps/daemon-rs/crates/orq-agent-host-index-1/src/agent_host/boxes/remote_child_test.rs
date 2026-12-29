@@ -12,6 +12,7 @@ use rt::stream::{Readable, text};
 use serde_json::json;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::sync::mpsc;
 
 /// Collect a readable's text until a predicate holds (event-driven, never a sleep).
 struct Collected {
@@ -104,15 +105,21 @@ async fn a_box_child_has_the_provider_child_shape_stdio_exit_code_no_local_pid()
 }
 
 /// kill() is SIGTERM, then SIGKILL in the box once the grace runs out
-#[rt::test]
+#[rt::test(paused)]
 async fn kill_is_sigterm_then_sigkill_in_the_box_once_the_grace_runs_out() {
+    // The grace runs out only once the child has had its SIGTERM: a paused clock does not run ahead while a blocking task does.
+    let (hold, held) = mpsc::channel::<()>();
+    rt::spawn(async move { _ = rt::runtime::blocking(move || Ok(held.recv().is_err())).await }).detach();
     let connection = local_box_connection(LocalBoxConnectionOptions::default());
     let stubborn =
         r#"process.on("SIGTERM", () => process.stdout.write("ignored\n")); process.stdout.write("up\n"); setInterval(() => {}, 1000);"#;
     let child = spawn_box_child(SpawnBoxChildOptions { kill_grace_ms: Some(200), ..node(connection, stubborn) });
     let out = collect(&child.child.stdout);
     out.until("up\n").await;
-    let reason = child.child.kill().await;
+    let killed = child.child.kill();
+    out.until("ignored\n").await;
+    drop(hold);
+    let reason = killed.await;
     assert_eq!(told(&reason), ("signal", None, Some("SIGKILL")));
     assert!(out.text().contains("ignored"));
     // Idempotent after the end.

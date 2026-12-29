@@ -408,10 +408,8 @@ async function listenLoopback(port: number, upstream: () => Promise<Duplex>, opt
     client.pause();
     upstream().then(
       (stream) => {
-        if (client.destroyed) {
-          stream.destroy();
-          return;
-        }
+        // Closed while the stream was opening: its `close` is over, and nobody else would end the stream.
+        if (client.destroyed) return void stream.destroy();
         client.pipe(stream).pipe(client);
         client.resume();
         stream.on("error", () => client.destroy());

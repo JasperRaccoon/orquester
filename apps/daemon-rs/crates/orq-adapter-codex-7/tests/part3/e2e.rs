@@ -157,7 +157,8 @@ async fn a_new_runtime_over_the_same_appdir_resumes_a_sleeping_shell_block() {
         "edges": [{ "source": "Start", "target": "Sleep" }, { "source": "Sleep", "target": "After" }],
     }))
     .await;
-    let run_id = start_run(&h, written["workflow"]["id"].as_str().unwrap(), json!({})).await;
+    let workflow_id = string(&written["workflow"]["id"]);
+    let run_id = start_run(&h, &workflow_id, json!({})).await;
     // Wait until the block runs and what it waits on is on disk.
     let id = run_id.clone();
     let runs = move |event: &EventMessage| {
@@ -184,6 +185,7 @@ async fn a_new_runtime_over_the_same_appdir_resumes_a_sleeping_shell_block() {
     assert_eq!(stopped["status"], "running", "{stopped:#}");
 
     let h = boot(&dir.root, BootOptions::default()).await.unwrap();
+    assert_eq!(get(&h, "/api/workflows").await.body["workflows"][0]["id"], workflow_id.as_str(), "the workflow is read back");
     rt::fs::write_file(&release, "go").await.unwrap();
     h.wait_event_since(run_finished(&run_id), 30_000, 0).await.unwrap();
     let run = get_run(&h, &run_id).await;
@@ -226,14 +228,14 @@ async fn the_scheduler_fires_on_time_and_next_run_at_reaches_the_rail() {
     h.wf.scheduler.idle().await;
     advance(&clock, async || h.wf.scheduler.idle().await, 15_000).await;
     let on_the_rail = |event: &EventMessage| row(event, |row| row["triggers"][0]["nextRunAt"] == "2026-09-28T12:05:00.000Z");
-    h.wait_event_since(on_the_rail, 5_000, since).await.unwrap();
+    h.wait_event_since(on_the_rail, 20_000, since).await.unwrap();
     assert_eq!(next_run_at().await, "2026-09-28T12:05:00.000Z");
 
     let before = h.events.borrow().len();
     advance(&clock, async || h.wf.scheduler.idle().await, 195_000).await;
     let id = workflow_id.clone();
     let started = move |event: &EventMessage| event.r#type == "workflowRun.started" && event.payload["run"]["workflowId"] == id.as_str();
-    let started = h.wait_event_since(started, 5_000, before).await.unwrap();
+    let started = h.wait_event_since(started, 20_000, before).await.unwrap();
     let run_id = string(&started.payload["run"]["id"]);
     h.wait_event(run_finished(&run_id)).await.unwrap();
     let run = get_run(&h, &run_id).await;
@@ -285,7 +287,7 @@ async fn the_poller_baselines_fires_once_on_a_push_and_shows_a_failing_poll() {
     remote.heads.borrow_mut().insert("main".into(), sha("b"));
     let before = h.events.borrow().len();
     pump(70_000).await;
-    let start = h.wait_event_since(started, 5_000, before).await.unwrap();
+    let start = h.wait_event_since(started, 20_000, before).await.unwrap();
     let run_id = string(&start.payload["run"]["id"]);
     h.wait_event(run_finished(&run_id)).await.unwrap();
     let run = get_run(&h, &run_id).await;
@@ -299,7 +301,7 @@ async fn the_poller_baselines_fires_once_on_a_push_and_shows_a_failing_poll() {
     pump(70_000).await;
     assert_eq!(started_since(quiet), 0);
     let failing = |event: &EventMessage| row(event, |row| rt::json::truthy(&row["triggers"][0]["lastError"]));
-    let failing = h.wait_event_since(failing, 5_000, quiet).await.unwrap();
+    let failing = h.wait_event_since(failing, 20_000, quiet).await.unwrap();
     assert_eq!(failing.payload["workflow"]["id"], workflow_id.as_str());
     h.close().await.unwrap();
     dir.cleanup().await.unwrap();

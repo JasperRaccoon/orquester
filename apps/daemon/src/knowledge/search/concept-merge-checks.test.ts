@@ -415,14 +415,13 @@ test("candidates: tactics of different entries that share an anchor are asked ab
     bars: { ...CHECK_BARS, anchored: 0.9 }
   });
   assert.deepEqual(plain.map((c) => [c.a.id, c.b.id, c.refusal]), [["tactic-g1", "tactic-g2", "similarity"]]);
-  assert.equal(E5_SMALL_CONCEPT_CHECK_BARS.anchored, 0.9);
 });
 
 // ---------------------------------------------------------------------------
 // The task and its answers
 // ---------------------------------------------------------------------------
 
-test("the task shows both concepts with type, aliases, description and an excerpt; the instructions ask for the answer's shape", () => {
+test("the task shows both concepts with type, aliases, description and an excerpt; the instructions give the shape of the answer", () => {
   const input = conceptCheckInput(
     { type: "Tactic", name: "48-hour account warm-up", aliases: ["48h warm-up"], description: "Warm up for 48 hours", excerpt: { title: "Make any phone hit a US audience", text: "warm up the account for 48 hours before posting." } },
     { type: "Tactic", name: "Warm up the account for 48 hours before posting", aliases: [], description: null, excerpt: null }

@@ -52,12 +52,6 @@ fn workspaces(file: &SecretVaultsFile) -> Vec<&str> {
     file.vaults.iter().map(|v| v.workspace.as_str()).collect()
 }
 
-/// the vault index lives under daemon/secret-files
-#[test]
-fn the_vault_index_lives_under_secret_files() {
-    assert_eq!(secret_files_dir("/srv/orq"), "/srv/orq/daemon/secret-files");
-}
-
 /// an empty or default file parses to no vaults; missing excluded/clones default
 #[test]
 fn an_empty_file_parses_to_no_vaults() {

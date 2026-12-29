@@ -39,14 +39,11 @@ async fn settle_gives_up_after_the_limit_and_fails_on_an_exit() {
     assert!(wait_for_settle(|| async { Ok(None) }, options(60_000, None)).await.unwrap_err().message().contains("exited"));
 }
 
-/// golden and lease guest commands disable animations; loaded dialogs are dismissed
+/// the lease boot commands disable animations and dismiss loaded dialogs
 #[test]
 fn guest_commands_disable_animations() {
-    let animations = ["window_animation_scale 0", "transition_animation_scale 0", "animator_duration_scale 0"];
-    for part in animations.into_iter().chain(["screen_off_timeout 2147483647", "hide_error_dialogs 1", "svc power stayon true"]) {
-        assert!(GUEST_SETTINGS_SCRIPT.contains(part), "{part}");
-    }
-    for part in animations.into_iter().chain(["am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS"]) {
+    let close_dialogs = "am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS";
+    for part in ["window_animation_scale 0", "transition_animation_scale 0", "animator_duration_scale 0", close_dialogs] {
         assert!(LEASE_BOOT_SCRIPT.contains(part), "{part}");
     }
 }

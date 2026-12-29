@@ -3,7 +3,9 @@
 //! Search CPU is bounded against an independent same-run lexical/vector scan over the same corpus. A fake embedder uses the real model's 384 dimensions;
 //! real inference has its own model gate.
 use super::search::{KnowledgeSearch, KnowledgeSearchOptions};
-use super::test_fakes::{FakeEmbedder, FakeEmbedderOptions, FakeEmbedderSource, FakeStore, cpu, cpu_floor, edge, load_graph, node, silent_logger};
+use super::test_fakes::{
+    FakeEmbedder, FakeEmbedderOptions, FakeEmbedderSource, FakeStore, edge, load_graph, node, silent_logger, thread_cpu, thread_cpu_floor,
+};
 use super::test_kit::{graph_over, only, prng, record_id, strings};
 use orq_api_5::api_pkg::{KnowledgeSearchFilters, KnowledgeSearchRequest, KnowledgeSearchSort, KnowledgeVisibility};
 use rt::testing::temp_dir;
@@ -81,7 +83,7 @@ async fn hybrid_search_has_a_bounded_cpu() {
     assert_eq!(index.embedded_ids().len(), ENTRIES, "the benchmark must index all 5,000 distinct entries");
 
     let rows: Vec<_> = entry_ids.iter().map(|id| (store.entries.borrow()[id].body.clone(), index.entry_vector(id).unwrap())).collect();
-    let budget = cpu_floor(|| {
+    let budget = thread_cpu_floor(|| {
         let mut sink = 0.0;
         for (body, vector) in &rows {
             for word in re!(r"\s+").split(body) {
@@ -125,15 +127,15 @@ async fn hybrid_search_has_a_bounded_cpu() {
             }
             _ => KnowledgeSearchRequest { limit: Some(25), facets: Some(true), ..plain },
         };
-        let mut started = cpu();
+        let mut started = thread_cpu();
         let result = search.search(&request, visibility).await.unwrap();
-        timings.push(cpu() - started);
+        timings.push(thread_cpu() - started);
         assert!(result.total.is_some() && (variant != 0 || !result.hits.is_empty()), "{query}");
         assert!(request.facets != Some(true) || result.facets.is_some());
         if let Some(cursor) = result.next_cursor.flatten() {
-            started = cpu();
+            started = thread_cpu();
             search.search(&KnowledgeSearchRequest { cursor: Some(cursor), ..request }, visibility).await.unwrap();
-            timings.push(cpu() - started);
+            timings.push(thread_cpu() - started);
         }
     }
     timings.sort_by(f64::total_cmp);

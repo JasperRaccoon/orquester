@@ -175,7 +175,6 @@ test("v1 headers still parse, and a v1 build keeps writing v1 without a session 
   const v1 = '[Sent by thread "Main"]\nAnother chat thread of this project sent this message; it is not from the user.\n\nRun the tests.';
   assert.deepEqual(parseThreadMessage(v1), { origin: "sent", fromTitle: "Main", body: "Run the tests." });
   assert.equal(buildThreadMessage({ origin: "opened", fromTitle: "Main", text: "x" }).startsWith('[Opened by thread "Main"]\n'), true);
-  assert.equal(parseThreadMessage('[Scheduled by thread "Main"]\nx\n\ny'), null, "the removed origin is not read");
 });
 
 test("header fields an agent controls cannot break the header: ids keep id characters, projects lose ] and ·", () => {
@@ -189,7 +188,6 @@ test("header fields an agent controls cannot break the header: ids keep id chara
 });
 
 test("the v2 overhead stays within THREAD_MESSAGE_OVERHEAD_CHARS at every field's longest", () => {
-  assert.equal(THREAD_MESSAGE_OVERHEAD_CHARS, 768);
   for (const origin of ["sent", "opened", "delegated", "reply"] as const) {
     for (const replyMode of ["wait", "notify", "none"] as const) {
       const message = buildThreadMessage({

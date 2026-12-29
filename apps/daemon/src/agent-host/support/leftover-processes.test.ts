@@ -300,7 +300,7 @@ function announced(stream: NodeJS.ReadableStream, names: readonly string[]): Pro
 
 test("the real /proc: a recorded session's members are stopped, a daemon and a stranger spared", {
   skip: process.platform !== "linux"
-}, async () => {
+}, async (t) => {
   const launchId = randomUUID();
   const base = { PATH: process.env["PATH"] ?? "/usr/bin:/bin" };
   // The CLI stand-in leads its own session (Node's `detached`) and starts a
@@ -339,6 +339,16 @@ test("the real /proc: a recorded session's members are stopped, a daemon and a s
     process.kill(cli.pid!, "SIGKILL");
     await gone;
 
+    // The clock stands still from the first SIGKILL on: the sweep then ends once the kernel has
+    // finished the processes, however long that takes, never at its deadline.
+    const kill = process.kill.bind(process);
+    const now = Date.now.bind(Date);
+    let stopped: number | null = null;
+    t.mock.method(Date, "now", () => stopped ?? now());
+    t.mock.method(process, "kill", (pid: number, signal?: string | number) => {
+      if (signal === "SIGKILL") stopped ??= now();
+      return kill(pid, signal);
+    });
     const result = await stopLeftoverProcesses({ launchId, sessions, graceMs: 300 });
     assert.equal(result.found, 3, "the shell and its two members");
     assert.equal(isRunning(pids.get("shell")!), false);

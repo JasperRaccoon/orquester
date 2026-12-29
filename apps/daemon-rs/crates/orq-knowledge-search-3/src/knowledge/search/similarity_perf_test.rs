@@ -4,7 +4,9 @@
 //! model's 384 dimensions (clustered, so neighbours and duplicates exist).
 use super::insights::KnowledgeInsightsListOptions;
 use super::search::{KnowledgeEntryDetailOptions, KnowledgeSearch, KnowledgeSearchOptions, KnowledgeSearchStore as _};
-use super::test_fakes::{FakeEmbedder, FakeEmbedderOptions, FakeEmbedderSource, FakeStore, cpu, cpu_floor, edge, load_graph, node, silent_logger, work_clock};
+use super::test_fakes::{
+    FakeEmbedder, FakeEmbedderOptions, FakeEmbedderSource, FakeStore, edge, load_graph, node, silent_logger, thread_cpu, thread_cpu_floor, work_clock,
+};
 use super::test_kit::{graph_over, only, prng, record_id, strings};
 use orq_api_5::api_pkg::{KnowledgeSearchFilters, KnowledgeSearchRequest, KnowledgeVisibility};
 use orq_knowledge_linking_1::knowledge::ports::KnowledgeVectorThresholds;
@@ -109,7 +111,7 @@ async fn corpus(count: usize) -> Corpus<impl FnMut() -> f64> {
 
 /// A plain, independent cosine scan: one query, or every pair, at the fixture's real dimensions.
 fn vector_floor(rows: &[Rc<[f32]>], pairs: bool) -> f64 {
-    cpu_floor(|| {
+    thread_cpu_floor(|| {
         let mut sum = 0.0;
         for i in 0..if pairs { rows.len() } else { 1 } {
             for j in if pairs { i + 1 } else { 0 }..rows.len() {
@@ -168,9 +170,9 @@ async fn entry_detail_and_facets_have_a_bounded_cpu() {
         let scope = search.scope(visibility, None);
         let visible: Vec<&String> = entry_ids.iter().filter(|id| entry_in_scope(&store.get_meta(id).unwrap(), &scope)).collect();
         let target = visible[(random() * visible.len() as f64) as usize];
-        let started = cpu();
+        let started = thread_cpu();
         let result = search.entry_detail(target, visibility, KnowledgeEntryDetailOptions::default()).await.unwrap().unwrap();
-        detail.push(cpu() - started);
+        detail.push(thread_cpu() - started);
         assert!(result.similar.is_some_and(|similar| !similar.is_empty()), "{target}");
         assert!(result.possible_duplicates.is_some_and(|duplicates| !duplicates.is_empty()), "{target}");
     }
@@ -178,7 +180,7 @@ async fn entry_detail_and_facets_have_a_bounded_cpu() {
     let mut facets: Vec<f64> = Vec::new();
     for q in 0..60 {
         let visibility = &visibilities[q % 2];
-        let started = cpu();
+        let started = thread_cpu();
         let filters = (q % 3 == 0).then(|| KnowledgeSearchFilters {
             kinds: Some(strings(["thread", "note"])),
             years: Some(strings(["2020", "2026"])),
@@ -189,7 +191,7 @@ async fn entry_detail_and_facets_have_a_bounded_cpu() {
         let kept: Vec<_> =
             store.list_meta().iter().filter(|meta| entry_in_scope(meta, &scope) && entry_matches_filter(meta, &filter)).cloned().collect();
         let result = compute_knowledge_facets(&kept, &scope, &store.list_collections());
-        facets.push(cpu() - started);
+        facets.push(thread_cpu() - started);
         assert!(!result.kinds.is_empty());
     }
 
@@ -207,9 +209,9 @@ async fn the_similarity_graph_has_a_bounded_cpu_and_yields() {
     let clock = work_clock(32);
     let scope = search.scope(&ALL, None);
     let turns = Turns::start();
-    let started = cpu();
+    let started = thread_cpu();
     let graph = search.similarity.graph(KnowledgeSimilarityGraphOptions { limit: Some(1_000), k: Some(3) }, &scope).await;
-    let cold = cpu() - started;
+    let cold = thread_cpu() - started;
     let turns = turns.stop();
     assert_eq!(graph.nodes.len(), 1_000);
     assert!(graph.truncated);
@@ -222,7 +224,7 @@ async fn the_similarity_graph_has_a_bounded_cpu_and_yields() {
 /// This process's CPU, right now, for one pass insights cannot avoid: every visible entry's concepts read from the graph and its metadata hashed
 /// (median of 3).
 fn insights_floor(graph: &KnowledgeGraph, store: &FakeStore, ids: &[String], scope: &KnowledgeScope) -> f64 {
-    cpu_floor(|| {
+    thread_cpu_floor(|| {
         let mut hash = sha256();
         let mut sink = 0;
         for id in ids {
@@ -272,9 +274,9 @@ async fn insights_have_a_bounded_cpu_and_yield() {
     let floor = insights_floor(&graph, &store, &entry_ids, &scope);
     let mut timings: Vec<f64> = Vec::new();
     for limit in (1..=50).filter(|limit| *limit != 20) {
-        let at = cpu();
+        let at = thread_cpu();
         let result = search.insights.list(KnowledgeInsightsListOptions { limit: Some(limit) }, &scope).await;
-        timings.push(cpu() - at);
+        timings.push(thread_cpu() - at);
         assert_eq!(result.totals, first.totals);
     }
     let budget = floor * 64.0;

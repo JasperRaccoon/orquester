@@ -132,28 +132,30 @@ describe("(a) a resumed Codex thread reads the phase from data.phase", () => {
 // ---------------------------------------------------------------------------
 
 describe("(b) a reply whose whole text is a phase word, with no data.phase, is an answer", () => {
-  for (const text of ["commentary", "Final_Answer"]) {
-    it(`live, streamed then completed (OpenCode's shape): ${JSON.stringify(text)}`, async () => {
-      const turn = { turnId: "turn-1", itemId: "part-1" };
-      const messages = foldMessages(
-        await ingested([
-          live("content.delta", { streamKind: "assistant_text", delta: text }, turn),
-          // `adapters/opencode/normalize.ts`: the completion repeats the text.
-          live(
-            "item.completed",
-            {
-              itemType: "assistant_message",
-              status: "completed",
-              title: "Assistant message",
-              detail: text
-            },
-            turn
-          )
-        ])
-      );
-      assert.deepEqual(seen(messages.get("assistant:part-1")), { text, messageKind: "answer" });
-    });
+  const text = "commentary";
 
+  it(`live, streamed then completed (OpenCode's shape): "commentary"`, async () => {
+    const turn = { turnId: "turn-1", itemId: "part-1" };
+    const messages = foldMessages(
+      await ingested([
+        live("content.delta", { streamKind: "assistant_text", delta: text }, turn),
+        // `adapters/opencode/normalize.ts`: the completion repeats the text.
+        live(
+          "item.completed",
+          {
+            itemType: "assistant_message",
+            status: "completed",
+            title: "Assistant message",
+            detail: text
+          },
+          turn
+        )
+      ])
+    );
+    assert.deepEqual(seen(messages.get("assistant:part-1")), { text, messageKind: "answer" });
+  });
+
+  for (const text of ["commentary", "Final_Answer"]) {
     it(`live, a completion standing in for deltas that never came: ${JSON.stringify(text)}`, async () => {
       const messages = foldMessages(
         await ingested([
@@ -171,22 +173,22 @@ describe("(b) a reply whose whole text is a phase word, with no data.phase, is a
       );
       assert.deepEqual(seen(messages.get("assistant:part-1")), { text, messageKind: "answer" });
     });
-
-    it(`history (Grok's and OpenCode's shape): ${JSON.stringify(text)}`, async () => {
-      const messages = foldMessages(
-        await ingested([
-          historical("turn.started", {}, { turnId: "turn-1" }),
-          historical(
-            "item.completed",
-            { itemType: "assistant_message", status: "completed", detail: text },
-            { turnId: "turn-1", itemId: "a1" }
-          ),
-          historical("turn.completed", { state: "completed" }, { turnId: "turn-1" })
-        ])
-      );
-      assert.deepEqual(seen(messages.get("assistant:a1")), { text, messageKind: "answer" });
-    });
   }
+
+  it(`history (Grok's and OpenCode's shape): "commentary"`, async () => {
+    const messages = foldMessages(
+      await ingested([
+        historical("turn.started", {}, { turnId: "turn-1" }),
+        historical(
+          "item.completed",
+          { itemType: "assistant_message", status: "completed", detail: text },
+          { turnId: "turn-1", itemId: "a1" }
+        ),
+        historical("turn.completed", { state: "completed" }, { turnId: "turn-1" })
+      ])
+    );
+    assert.deepEqual(seen(messages.get("assistant:a1")), { text, messageKind: "answer" });
+  });
 });
 
 // ---------------------------------------------------------------------------

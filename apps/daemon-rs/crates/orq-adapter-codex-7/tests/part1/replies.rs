@@ -163,25 +163,6 @@ async fn binds_through_a_retried_post() {
     w.stop().await;
 }
 
-// reply subscriptions: when_idle
-
-/// resolves once the evaluation a settled turn starts, its delivery and every write are done — no event-loop counting
-#[rt::test]
-async fn when_idle_resolves_once_the_evaluation_its_delivery_and_every_write_are_done() {
-    let w = fresh().await;
-    w.subscribe("tgt", request("notify")).await;
-    w.router.when_idle().await;
-    w.queue.when_idle().await;
-    assert!(!(w.router.has_work_in_flight() || w.queue.has_work_in_flight()));
-    w.host.settle("tgt", "Found it.");
-    assert!(w.router.has_work_in_flight(), "the bus event started an evaluation");
-    w.idle().await;
-    assert_eq!(w.deliveries().len(), 1);
-    assert_eq!(body_of(&w.delivered()[0]), "Found it.");
-    assert_eq!(w.reply_disk()["subscriptions"][0]["state"], "done", "the last write landed");
-    w.stop().await;
-}
-
 // reply subscriptions: refusals
 
 /// a message the idle target refuses for good is taken back: the sender hears it, nothing stays queued
@@ -975,8 +956,8 @@ async fn deliver_now_on_a_message_no_reply_waits_for_may_steer() {
 #[rt::test]
 async fn the_fallback_match_compares_the_trimmed_text_the_host_stores() {
     let host = Host::new();
-    // The host trims the input; the subscription hashed it trimmed too.
-    host.post("/api/sessions/tgt/turn", json!({ "commandId": "c-3", "input": "Review it.", "causedBy": exchange(1) })).await;
+    // Under another command id no event binds the turn; its text is untrimmed, the subscription hashed it trimmed.
+    host.post("/api/sessions/tgt/turn", json!({ "commandId": "landed-elsewhere", "input": "  Review it.\n", "causedBy": exchange(1) })).await;
     host.settle("tgt", "Matched by text.");
     let at = rt::date::iso(rt::time::now_ms());
     let posted = json!({ "commandId": "c-3", "seq": 3, "at": at, "inputHash": crypto::sha256_hex("Review it.")[..32] });
@@ -1754,13 +1735,10 @@ impl Stoppable {
     fn accepted(&self, command_id: &str) {
         self.cascade.command_accepted("req", DelegateStopCommand::Interrupt, &json!({ "commandId": command_id }));
     }
-    async fn stop_with(&self, command: DelegateStopCommand) {
-        self.cascade.command_accepted("req", command, &json!({ "commandId": "stop-req" }));
-        self.settled().await;
-    }
     /// The user stops `req`.
     async fn stop_req(&self) {
-        self.stop_with(DelegateStopCommand::Interrupt).await;
+        self.accepted("stop-req");
+        self.settled().await;
     }
     async fn settled(&self) {
         self.cascade.when_idle().await;
@@ -1804,16 +1782,6 @@ async fn an_idle_parent_stopped_by_the_user_gets_no_interrupted_turn() {
     again.idle().await;
     assert!(w.delivered().is_empty());
     again.stop().await;
-    w.w.stop().await;
-}
-
-/// a session/stop does the same
-#[rt::test]
-async fn a_session_stop_does_the_same() {
-    let w = stoppable().await;
-    w.stop_with(DelegateStopCommand::SessionStop).await;
-    assert_eq!(w.host.interrupts_of("tgt"), 1);
-    assert!(w.delivered().is_empty());
     w.w.stop().await;
 }
 

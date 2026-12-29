@@ -6,8 +6,7 @@ use orq_mcp_1::mcp::result::result_bytes;
 use orq_mcp_3::mcp::fixtures::json::{activity, chat, head, message, place, providers, registry, snapshot, thread, turn, with};
 use orq_mcp_3::mcp::fixtures::{shell_summary, stamp};
 use orq_mcp_3::mcp::testing::{FakeDaemonApi, Root, SessionHarness, bus_event, session_harness};
-use orq_mcp_catalog_1::mcp::catalog::contract::{AnyOrquesterTool, Audience, CallContext, CallTurn, NowFn, ScopeContext, ToolCaller};
-use orq_mcp_catalog_2::mcp::catalog::catalog_for;
+use orq_mcp_catalog_1::mcp::catalog::contract::{AnyOrquesterTool, CallContext, CallTurn, NowFn, ScopeContext, ToolCaller};
 use orq_mcp_tools_3::mcp::tools::sessions::sessions_family;
 use orq_mcp_tools_4::mcp::tools::catalog::catalog_family;
 use orq_mcp_tools_5::mcp::tools::messages::create_session_tool;
@@ -17,7 +16,6 @@ use rt::promise::{Deferred, after_microtasks};
 use rt::{Error, Promise, Result, date, fs, time};
 use serde_json::json;
 use std::cell::Cell;
-use std::collections::HashSet;
 use std::rc::Rc;
 
 const SESSIONS: &str = "/api/sessions";
@@ -617,7 +615,7 @@ async fn a_stale_continuing_summary_loses_to_the_thread_just_read() {
     assert_eq!(cleared.update(json!({ "accountId": "acc-1" })).await.unwrap()["applied"], json!(["accountId"]));
 }
 
-/// update_session: a goal an Orquester update holds refuses the switch with its own advice before anything is written
+/// update_session: a goal an Orquester update holds refuses the switch before anything is written
 #[rt::test]
 async fn a_goal_an_update_holds_refuses_the_switch() {
     // Goals: the host reports a held goal `paused` and continuing, and refuses the switch itself.
@@ -1137,9 +1135,9 @@ async fn get_turn_diff_bounds_a_huge_file_list_too() {
     assert!(!r["diff"].as_str().unwrap().is_empty());
 }
 
-/// get_session_lineage is get_session's lineage and pending deliveries; the external surface names the unified tools only
+/// get_session_lineage is get_session's lineage and pending deliveries
 #[rt::test]
-async fn get_session_carries_the_lineage_and_the_external_surface_the_unified_tools() {
+async fn get_session_carries_the_lineage_and_the_pending_deliveries() {
     let lineage = json!({ "parentThreadId": "p1", "relation": "fork", "createdAt": stamp(0) });
     let h = harness(vec![chat(json!({ "lineage": lineage })), shell()], snapshot(json!({}))).await;
     let merge = json!({ "mergeId": "m1", "parentSessionId": "p1", "childSessionId": "c1", "queuedAt": stamp(1), "state": "queued", "preview": "found it",
@@ -1152,19 +1150,6 @@ async fn get_session_carries_the_lineage_and_the_external_surface_the_unified_to
     assert_eq!(r["pendingDeliveries"], json!([merge]));
     assert_eq!(r.get("notice"), None, "external results carry no chat notice");
     assert_eq!(r.get("threadRef"), None);
-    let names: HashSet<String> = catalog_for(Audience::External).iter().map(|tool| tool.name.clone()).collect();
-    for gone in [
-        "interrupt_session", "stop_task", "stop_session", "close_session", "revert_session", "compact_session", "answer_question", "dismiss_question",
-        "resolve_approval",
-    ] {
-        assert!(!names.contains(gone), "{gone}");
-    }
-    for kept in [
-        "list_sessions", "get_session", "read_transcript", "read_tool_output", "get_turn_diff", "search_sessions", "update_session", "control_session",
-        "respond_to_request",
-    ] {
-        assert!(names.contains(kept), "{kept}");
-    }
 }
 
 /// control_session refuses arguments of another action, and an action missing its own

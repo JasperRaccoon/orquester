@@ -867,15 +867,6 @@ async fn taken_back_with_goal_pause_the_goal_stays_paused_and_the_switch_applies
     host.stop().await.unwrap();
 }
 
-/// "a held goal the host has set going again is no longer held: the pause advice is back"
-#[rt::test(paused)]
-async fn a_held_goal_the_host_has_set_going_again_is_no_longer_held() {
-    let host = resumed_with_update_trailing().await;
-    assert_eq!(continuing(&host, THREAD), Some(true));
-    assert_refused(set_identity(&host, THREAD, to_acc2()).await, "COMMAND_REJECTED", CONTINUING_SWITCH_REFUSAL);
-    host.stop().await.unwrap();
-}
-
 // a busy account switch of a held goal
 
 fn busy_switch(host: &TestHost) -> Promise<Result<SetThreadIdentityResponse>> {

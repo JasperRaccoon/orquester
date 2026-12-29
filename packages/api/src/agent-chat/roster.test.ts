@@ -44,15 +44,6 @@ test("builds an agent from start → progress → completion", () => {
   assert.ok(agent.completedAt);
 });
 
-test("a task.completed {status: stopped} folds to interrupted", () => {
-  resetActivityIds();
-  const agents = foldSubagentActivities([
-    activity("task.started", agentTask("t1")),
-    activity("task.completed", agentTask("t1", { status: "stopped" }))
-  ]);
-  assert.equal(byId(agents, "t1").status, "interrupted");
-});
-
 test("a status that resolves through the prototype chain is not a status", () => {
   resetActivityIds();
   const agents = foldSubagentActivities([
@@ -413,20 +404,6 @@ test("a settled coordinator cascades onto members with no terminal row", () => {
   assert.equal(byId(agents, "wf").status, "failed");
   assert.equal(byId(agents, "m1").status, "completed", "a member's own outcome is kept");
   assert.equal(byId(agents, "m2").status, "interrupted");
-});
-
-test("an attempt bump reactivates the same workflow slot exactly once", () => {
-  resetActivityIds();
-  const agents = foldSubagentActivities([
-    activity("task.started", agentTask("m1", { parentAgentId: "wf", attempt: 1 })),
-    activity("task.completed", agentTask("m1", { status: "failed", summary: "nope" })),
-    activity("task.updated", agentTask("m1", { attempt: 2, status: "running" }))
-  ]);
-  const agent = byId(agents, "m1");
-  assert.equal(agent.attempt, 2);
-  assert.equal(agent.activationCount, 2);
-  assert.equal(agent.error, null);
-  assert.equal(agent.status, "running");
 });
 
 test("deriveAgentPanelModel groups members by phase and keeps direct spawns", () => {

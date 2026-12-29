@@ -141,7 +141,6 @@ test("control_desktop's fields per action, and the schema's limits", async () =>
   assert.equal(s.safeParse({ action: "launch_app", desktopId: "dt-1", command: "xterm", env: { "BAD-NAME": "1" } }).success, false);
   assert.equal(s.safeParse({ action: "launch_app", desktopId: "dt-1", command: "x".repeat(4097) }).success, false);
   assert.equal(s.safeParse({ action: "open", project: "acme/game", size: { width: 100, height: 800 } }).success, false);
-  assert.equal(s.safeParse({ action: "maximize", desktopId: "dt-1" }).success, false, "activate/maximize are gone");
 });
 
 test("a DESKTOP_UNAVAILABLE refusal carries the daemon's install hint", async () => {

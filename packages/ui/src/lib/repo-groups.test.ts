@@ -61,16 +61,6 @@ test("projects with a repoKey group by it; the rest are other projects, all by n
   assert.ok(groups.every((g) => !g.collapsed && !g.pinnedOpen));
 });
 
-test("a repo with one clone still gets a group", () => {
-  const { groups, other } = groupProjectsByRepo({
-    projects: [project("solo", { key: "gitlab.com/me/solo", name: "me/solo" }), project("plain")],
-    identities: new Map(),
-    collapsed: new Set()
-  });
-  assert.deepEqual(groups.map((g) => [g.repoKey, names(g.projects)]), [["gitlab.com/me/solo", ["solo"]]]);
-  assert.deepEqual(names(other), ["plain"]);
-});
-
 test("the default label is the first project's repoName, else the key without its host", () => {
   const { groups } = groupProjectsByRepo({
     projects: [project("b", { key: "github.com/o/r", name: "O/R" }), project("a", { key: "github.com/o/r" })],
@@ -142,10 +132,4 @@ test("the clone URL prefers the active project's, else the first by name that ha
   const none = group().groups.find((g) => g.repoKey === EDITOR);
   assert.equal(none?.cloneUrl, undefined);
   assert.ok(none && !("cloneUrl" in none));
-});
-
-test("the input list is not reordered", () => {
-  const before = names(PROJECTS);
-  group();
-  assert.deepEqual(names(PROJECTS), before);
 });

@@ -305,6 +305,8 @@ interface StartAgentHostOptions {
    * a stand-in provider for a host booted by a test fixture. Absent in production.
    */
   adapterFactories?: Partial<Record<AgentAdapterId, AdapterFactory>>;
+  /** Absent: `TEARDOWN_CONSUME_MS`. A test raises it, so a busy machine cannot cut the last rows. */
+  teardownConsumeMs?: number;
 }
 
 export async function startAgentHost(
@@ -905,15 +907,16 @@ export async function startAgentHost(
     // consumption at once, so a row still queued then never reached the log:
     // each consumer reads its stream to the end first. Bounded — a stream
     // that never ends must not hold the stop.
+    const consumeMs = options.teardownConsumeMs ?? TEARDOWN_CONSUME_MS;
     let stalled: NodeJS.Timeout | undefined;
     await new Promise<void>((resolve) => {
       let seen = eventsTaken;
       let waitedMs = 0;
       stalled = setInterval(() => {
-        waitedMs += TEARDOWN_CONSUME_MS;
+        waitedMs += consumeMs;
         if (eventsTaken === seen || waitedMs >= TEARDOWN_CONSUME_MAX_MS) resolve();
         seen = eventsTaken;
-      }, TEARDOWN_CONSUME_MS);
+      }, consumeMs);
       void Promise.allSettled(consumers).then(() => resolve());
     });
     clearInterval(stalled);

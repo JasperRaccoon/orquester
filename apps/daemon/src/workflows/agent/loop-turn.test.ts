@@ -3,7 +3,7 @@ import test from "node:test";
 
 import type { NodeLoopContext } from "../contracts.ts";
 import type { AgentBlockOutput } from "./executor.ts";
-import { loopTemplate, newChatNote, previousSessionId } from "./loop-turn.ts";
+import { loopTemplate, previousSessionId } from "./loop-turn.ts";
 import { account, agentNode, testWorkflow } from "./testing/fake-context.ts";
 import { outputOf, Scenario } from "./testing/scenario.ts";
 
@@ -86,7 +86,6 @@ test("previousSessionId: the previous pass's output's chat, else the one it reco
   assert.equal(previousSessionId(loopOf({ sessionId: "out" } as AgentBlockOutput)), "out");
   assert.equal(previousSessionId(loopOf({} as AgentBlockOutput, { previous: { pass: 1, status: "cancelled", attempt: 1, sessionId: "rec" } })), "rec");
   assert.equal(previousSessionId(loopOf({} as AgentBlockOutput, { previous: undefined })), undefined);
-  assert.equal(newChatNote("the chat was closed or deleted"), "new chat: previous session unavailable (the chat was closed or deleted)");
 });
 
 test("session continue: the next pass is a follow-up turn in the previous pass's chat", async () => {
@@ -106,14 +105,6 @@ test("session continue: the next pass is a follow-up turn in the previous pass's
   assert.match(fc.live().selection!.reason, /^Continues its previous pass's session/);
   const state = fc.persisted.find((entry) => entry?.kind === "agent" && entry.phase === "sending");
   assert.equal((state as { state: { loopMode?: string } }).state.loopMode, "continue", "the choice is persisted before the turn is sent");
-});
-
-test("session continue for a block that is not the loop's target: told to re-check, no feedback", async () => {
-  const { sc, result } = await secondPass((out) => loopOf(out, { target: false, feedback: undefined }));
-  outputOf(result);
-  assert.equal(sc.host.sessions.size, 1);
-  assert.ok(sc.host.turnLog[1]!.input.startsWith("Workflow loop: pass 2 of up to 3. The earlier steps ran again (Fixer and what follows it).\n\nRe-check your earlier findings"));
-  assert.equal(FRAME.test(sc.host.turnLog[1]!.input), false);
 });
 
 test("session new: a new chat with the prompt, the feedback and the previous pass's answer", async () => {

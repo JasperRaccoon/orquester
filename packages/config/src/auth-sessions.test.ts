@@ -6,7 +6,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { authSessionsPath, parseAuthSessionsFile, serializeAuthSessionsFile } from "./index.ts";
+import { parseAuthSessionsFile, serializeAuthSessionsFile } from "./index.ts";
 
 const DIGEST = "a".repeat(64);
 const record = (over: Record<string, unknown> = {}) => ({
@@ -18,10 +18,6 @@ const record = (over: Record<string, unknown> = {}) => ({
   lastUsedAt: "2026-10-22T10:00:00.000Z",
   expiresAt: "2026-11-21T10:00:00.000Z",
   ...over
-});
-
-test("lives beside daemon.json", () => {
-  assert.equal(authSessionsPath("/appdir"), "/appdir/daemon/auth-sessions.json");
 });
 
 test("unknown top-level keys and record fields survive a rewrite", () => {

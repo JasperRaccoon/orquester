@@ -21,7 +21,7 @@ use orq_boxes_1::boxes::contracts::{
 use rt::events::{Emitter, Subscription};
 use rt::fs::{MkdirOptions, ReadStreamOptions, RmOptions, WatchOptions, WriteStreamOptions, create_read_stream, create_write_stream};
 use rt::json::{from_value, to_value};
-use rt::net::{ConnectOptions, ServerOptions, create_connection, create_server};
+use rt::net::{ConnectOptions, ServerOptions, Socket, create_connection, create_server};
 use rt::process::{ChildProcess, SIGTERM, Shell, Signal, SpawnOptions, Stdio, spawn};
 use rt::stream::{Bytes, Duplex, PassThrough, Readable, Writable, pipeline};
 use rt::{Deferred, Error, LocalBoxFuture, Result};
@@ -497,6 +497,7 @@ struct LocalHostForward {
     server: rt::net::Server,
     host_port: u16,
     box_port: u16,
+    sockets: Rc<RefCell<Vec<Socket>>>,
 }
 #[async_trait(?Send)]
 impl BoxHostForward for LocalHostForward {
@@ -506,23 +507,39 @@ impl BoxHostForward for LocalHostForward {
     fn box_port(&self) -> u16 {
         self.box_port
     }
+    /// Open connections (a client's idle keep-alive ones too) go at once, as the hub's forward does it.
     async fn close(&self) -> Result<()> {
+        let sockets = self.sockets.borrow().clone();
+        for socket in sockets {
+            socket.destroy();
+        }
         let _ = self.server.close().await;
         Ok(())
     }
 }
 
 async fn forward_to_host(box_port: u16, options: BoxForwardToHostOptions) -> Result<Rc<dyn BoxHostForward>> {
+    let sockets: Rc<RefCell<Vec<Socket>>> = Rc::default();
+    let open = sockets.clone();
     let server = create_server(ServerOptions::default(), move |client| {
+        open.borrow_mut().push(client.clone());
+        let (all, weak) = (open.clone(), client.downgrade());
+        client.once_close(move || {
+            if let Some(client) = weak.upgrade() {
+                all.borrow_mut().retain(|socket| !socket.ptr_eq(&client));
+            }
+        });
         let upstream = create_connection((box_port, "127.0.0.1"));
         client.pipe(&upstream).pipe(client);
         let peer = client.clone();
         upstream.on_error(move |_| peer.destroy());
-        client.on_error(move |_| upstream.destroy());
+        let peer = upstream.clone();
+        client.on_error(move |_| peer.destroy());
+        client.once_close(move || upstream.destroy());
     });
     // A taken host port (EADDRINUSE) rejects, as the hub's forward does.
     server.listen((options.host_port.unwrap_or(0), "127.0.0.1")).await?;
-    Ok(Rc::new(LocalHostForward { host_port: server.port(), box_port, server }))
+    Ok(Rc::new(LocalHostForward { host_port: server.port(), box_port, server, sockets }))
 }
 
 async fn write_file(path: String, data: BoxFileData, options: BoxWriteFileOptions) -> Result<()> {

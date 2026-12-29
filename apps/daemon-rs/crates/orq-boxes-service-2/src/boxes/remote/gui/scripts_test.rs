@@ -212,7 +212,6 @@ fn parse_chrome_start_reads_both_attempts() {
 #[rt::test]
 async fn a_missing_font_is_skipped_alone() {
     let script = browser_fonts_script(BoxPackageManager::Apt, &[vec!["fonts-noto-cjk"], vec!["fonts-noto-color-emoji"]]);
-    syntax_ok(&script);
     let stubs = Stubs::new("apt-get");
     let (code, out) = stubs.run(&script, "fonts-noto-cjk").await;
     assert_eq!(code, 0, "{out}");

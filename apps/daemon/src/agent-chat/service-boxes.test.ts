@@ -275,21 +275,3 @@ test("the agent host's box sync route: its bearer only, field-wise bodies, each 
     await app.close();
   }
 });
-
-test("the box sync route's turnStarted: a sync without the optional hook still answers 204", async () => {
-  const sync: BoxConfigSync = { ensureSynced: async () => undefined, watch: () => () => undefined, turnEnded: async () => undefined };
-  const transcripts: BoxTranscriptSync = { pushForResume: async () => undefined, pullAfterTurn: async () => undefined };
-  const app = Fastify();
-  registerBoxHostRoutes(app, { authorizeHost: (value) => value === agentHostAuthValue("host-token"), sync, transcripts });
-  try {
-    const answer = await app.inject({
-      method: "POST",
-      url: daemonRoutesForHost.boxSync,
-      headers: { authorization: agentHostAuthValue("host-token") },
-      payload: { op: "turnStarted", boxId: "b1", threadId: "t1" }
-    });
-    assert.equal(answer.statusCode, 204);
-  } finally {
-    await app.close();
-  }
-});

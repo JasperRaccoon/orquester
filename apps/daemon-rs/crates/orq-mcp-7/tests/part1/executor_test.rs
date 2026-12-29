@@ -1,8 +1,8 @@
 //! Port of apps/daemon/src/mcp/executor.test.ts
 //!
-//! THE executor: strict parse per audience and its stripped keys, TOOL_NOT_FOUND (no
-//! per-chat tool switch), deny / card / allow through the ApprovalPort double, grants, frozen arguments and pins, PREVIEW_TOO_LARGE, the
-//! re-run gate after a card, the turn policy and the exchange, the principal on every daemon request.
+//! THE executor: strict parse per audience and its stripped keys, TOOL_NOT_FOUND, deny / card / allow through the ApprovalPort
+//! double, grants, frozen arguments and pins, PREVIEW_TOO_LARGE, the re-run gate after a card, the turn policy and the exchange, the
+//! principal on every daemon request.
 use crate::assert_matches_re;
 use crate::support::*;
 use mcp_sdk::types::{CallToolResult, ContentBlock};
@@ -308,7 +308,7 @@ async fn strict_parse_per_audience() {
 
 /// TOOL_NOT_FOUND for another audience's tool or an unknown name
 #[rt::test]
-async fn tool_not_found_for_another_audience_or_an_unknown_name() {
+async fn tool_not_found() {
     let r = plain();
     refused(&r.call_as("chat_only", json!({}), EXTERNAL).await, "TOOL_NOT_FOUND");
     let unknown = r.call(&"x".repeat(5_000), json!({})).await;

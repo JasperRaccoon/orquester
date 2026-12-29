@@ -3,7 +3,7 @@ import childProcess, { type ChildProcess, type SpawnOptions } from "node:child_p
 import { once } from "node:events";
 import { syncBuiltinESMExports } from "node:module";
 import { createServer, type AddressInfo } from "node:net";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -20,8 +20,15 @@ const runner = createSandboxRunner();
 let root: string;
 let counter = 0;
 const exits = new Map<number, { child: ChildProcess; closed: Promise<void> }>();
+/** The SIGTERM → SIGKILL grace the next runner is given instead of the 5 s one. */
+let shorterGraceMs: number | null = null;
 const spawn = childProcess.spawn;
 const observed = mock.method(childProcess, "spawn", (command: string, args: readonly string[], options: SpawnOptions) => {
+  if (shorterGraceMs !== null) {
+    const spec = join(args[1]!, "spec.json");
+    writeFileSync(spec, JSON.stringify({ ...JSON.parse(readFileSync(spec, "utf8")), killGraceMs: shorterGraceMs }));
+    shorterGraceMs = null;
+  }
   const child = spawn(command, args, options);
   if (child.pid !== undefined) exits.set(child.pid, { child, closed: new Promise((resolve) => child.once("close", () => resolve())) });
   return child;
@@ -271,6 +278,7 @@ describe("deadlines, cancels and restarts", () => {
   test("a work that ignores SIGTERM is SIGKILLed after the grace", async () => {
     const attemptDir = await freshDir();
     const ready = join(attemptDir, "trap-installed");
+    shorterGraceMs = 100;
     const handle = await runner.spawn(
       request({
         kind: "shell",
@@ -372,7 +380,7 @@ describe("deadlines, cancels and restarts", () => {
     process.kill(handle.pid, "SIGKILL");
     await runnerExited(handle);
     // The live work and its SIGTERM remain real. Once it is gone, advance only the host's
-    // documented 5 s escalation grace; the separate SIGTERM-resistant case keeps real time.
+    // documented 5 s escalation grace; the separate SIGTERM-resistant case waits its shortened grace for real.
     t.mock.timers.enable({ apis: ["setTimeout"] });
     const gone = once(socket, "close");
     const waiting = runner.wait(handle, waitOpts());

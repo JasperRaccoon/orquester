@@ -1,13 +1,7 @@
 //! Port of packages/config/src/knowledge-cluster-labels.test.ts
-use crate::config_pkg::{knowledge_cluster_labels_path, read_knowledge_cluster_labels_file, serialize_knowledge_cluster_labels_file};
+use crate::config_pkg::{read_knowledge_cluster_labels_file, serialize_knowledge_cluster_labels_file};
 use rt::json;
 use serde_json::json;
-
-/// the cluster labels file sits in the plugin dir
-#[test]
-fn the_cluster_labels_file_sits_in_the_plugin_dir() {
-    assert_eq!(knowledge_cluster_labels_path("/app", None), "/app/daemon/plugins/knowledge-graph/cluster-labels.json");
-}
 
 /// records read tolerantly; unreadable ones, unknown fields and keys survive a rewrite
 #[test]

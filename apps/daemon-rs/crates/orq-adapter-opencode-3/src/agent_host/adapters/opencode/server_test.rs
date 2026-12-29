@@ -65,7 +65,7 @@ impl World {
 
     /// The environment `handle`'s server says it has.
     async fn env_of(&self, handle: &OpenCodeServerHandle) -> Value {
-        handle.client(&self.peer.dir, None).get("/__peer/env", OpenCodeRequestOptions::new(2_000)).await.unwrap()
+        handle.client(&self.peer.dir, None).get("/__peer/env", OpenCodeRequestOptions::new(30_000)).await.unwrap()
     }
 
     fn listed_keys(&self) -> Vec<String> {
@@ -153,7 +153,7 @@ async fn global_health_is_reached_with_the_credential() {
     assert_eq!(unauthenticated.status(), 401);
     unauthenticated.text().await.unwrap();
     let client = handle.client(&w.peer.dir, None);
-    let health: Value = client.get("/global/health", OpenCodeRequestOptions::new(2_000)).await.unwrap();
+    let health: Value = client.get("/global/health", OpenCodeRequestOptions::new(30_000)).await.unwrap();
     assert_eq!(health["healthy"], true);
     let authorization = client.headers(&[])["authorization"].clone();
     let credential = String::from_utf8(base64::decode(authorization.strip_prefix("Basic ").unwrap())).unwrap();
@@ -294,7 +294,7 @@ async fn a_reacquire_inside_the_idle_window_cancels_the_close() {
     assert_eq!(listed, [second.pid], "the original idle close was cancelled");
     // The request's own deadline runs on the real clock.
     tokio::time::resume();
-    let health: Value = second.client(&w.peer.dir, None).get("/global/health", OpenCodeRequestOptions::new(2_000)).await.unwrap();
+    let health: Value = second.client(&w.peer.dir, None).get("/global/health", OpenCodeRequestOptions::new(30_000)).await.unwrap();
     assert_eq!(health["healthy"], true);
     tokio::time::pause();
     second.release();

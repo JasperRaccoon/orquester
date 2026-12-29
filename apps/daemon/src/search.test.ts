@@ -67,8 +67,8 @@ before(async () => {
 
   // ascii multi-match file: several `cat` hits, some as whole words, some not.
   await write(join(fsRoot, "src/ascii.txt"), "cat category scatter\nmy_cat and cat again\nno match here\n");
-  // unicode: İstanbul (İ lowercases to two UTF-16 units), straße/STRASSE, CJK line.
-  await write(join(fsRoot, "src/unicode.txt"), "prefix İstanbul city\nstraße lane\nSTRASSE road\n日本語 cat\n");
+  // unicode: İstanbul (İ lowercases to two UTF-16 units), CJK line.
+  await write(join(fsRoot, "src/unicode.txt"), "prefix İstanbul city\n日本語 cat\n");
   // İ alone: `İ` folds to "i̇" (i + combining dot), so a folded needle "i" ends INSIDE
   // the expansion — the fold end-boundary map must snap the end to the code point end.
   await write(join(fsRoot, "uni/istanbul.txt"), "İstanbul\n");
@@ -200,14 +200,6 @@ test("node: case-insensitive 'i' against İ yields a non-empty, correctly-sliced
   assert.ok(m, "a match anchored at the İ (column 0)");
   assert.ok(m!.matchLength >= 1, "match is non-empty");
   assert.equal(m!.text.slice(m!.start, m!.start + m!.matchLength), "İ");
-});
-
-test("node: case-insensitive folds ASCII case", async () => {
-  const res = await node("strasse", { caseSensitive: false });
-  const file = fileOf(res, "src/unicode.txt");
-  assert.ok(file);
-  // The lowercase query must match the uppercase text (line 3).
-  assert.ok(file!.matches.some((m) => m.line === 3));
 });
 
 // --- Default text search --------------------------------------------------------

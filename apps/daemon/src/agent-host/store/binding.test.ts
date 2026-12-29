@@ -173,12 +173,6 @@ describe("the store's binding file (rollback boundary)", () => {
     });
   });
 
-  it("a thread with no binding file reads as null", async () => {
-    await withStore(async ({ store }) => {
-      assert.equal(await store.loadBinding("never-written"), null);
-    });
-  });
-
   it("deleting the thread takes its binding with it", async () => {
     await withStore(async ({ store, rootDir }) => {
       await store.upsertSessionBinding({

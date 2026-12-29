@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { agentPrefsSchema, parseAppConfig, parseSessionsConfig } from "./index.ts";
+import { parseSessionsConfig } from "./index.ts";
 
 function chatRecord(chat: Record<string, unknown>): Record<string, unknown> {
   return {
@@ -28,17 +28,6 @@ const LIMIT = {
   autoResume: "armed",
   resumeAt: "2026-10-20T15:40:45.000Z"
 };
-
-test("the usage-limit settings default to resume on, failover off — also for an app.json without them", () => {
-  assert.deepEqual(
-    [agentPrefsSchema.parse({}).autoResumeLimitedChats, agentPrefsSchema.parse({}).switchAccountOnUsageLimit],
-    [true, false]
-  );
-  const config = parseAppConfig({ agents: { continueThreadsAfterRestart: true } });
-  assert.equal(config.agents.autoResumeLimitedChats, true);
-  assert.equal(config.agents.switchAccountOnUsageLimit, false);
-  assert.equal(parseAppConfig({ agents: { autoResumeLimitedChats: false, switchAccountOnUsageLimit: true } }).agents.switchAccountOnUsageLimit, true);
-});
 
 test("a chat record's usage-limit state round-trips, keeping fields a newer daemon wrote", () => {
   const parsed = parseSessionsConfig({

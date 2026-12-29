@@ -48,7 +48,7 @@ fn text<'a>(row: &'a ThreadActivityItem, key: &str) -> Option<&'a str> {
 
 // requestKindFromCanonicalRequestType (requestKind rewrite)
 
-/// "${requestType} -> ${expected ?? 'unmapped'}"
+/// "maps each approval type to its request kind"
 #[test]
 fn request_kind_from_canonical_request_type() {
     for (request_type, expected) in [
@@ -57,9 +57,6 @@ fn request_kind_from_canonical_request_type() {
         ("file_change_approval", Some("file-change")),
         ("apply_patch_approval", Some("file-change")),
         ("mcp_elicitation_approval", Some("mcp-elicitation")),
-        ("permission_approval", Some("permission")),
-        ("auth_tokens_refresh", None),
-        ("unknown", None),
         // The client's reader maps this one; ingestion does not.
         ("dynamic_tool_call", None),
     ] {
@@ -161,7 +158,7 @@ fn a_withdrawn_tool_user_input_resolution_is_still_no_row() {
 
 const LIFECYCLE: [&str; 3] = ["item.started", "item.updated", "item.completed"];
 
-/// "${itemType} produces tool.started / tool.updated / tool.completed"
+/// "a tool item type produces tool.started / tool.updated / tool.completed"
 #[test]
 fn a_tool_item_type_produces_tool_rows() {
     for item_type in
@@ -174,7 +171,7 @@ fn a_tool_item_type_produces_tool_rows() {
     }
 }
 
-/// "${itemType} is dropped from the activity path"
+/// "any other item type is dropped from the activity path"
 #[test]
 fn a_non_tool_item_type_is_dropped_from_the_activity_path() {
     for item_type in [

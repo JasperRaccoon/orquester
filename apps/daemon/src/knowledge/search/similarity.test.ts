@@ -539,42 +539,6 @@ test("graph: an entry related to nothing is a singleton without a label; the gro
   assert.ok(!g.edges.some((e) => e.from === ke("odd") || e.to === ke("odd")));
 });
 
-test("graph: labels never name a person or organization, and prefer a concept distinctive of the cluster", async () => {
-  const s = cone({ pricing: 5, tiktok: 5, seo: 5 });
-  const all = Object.values(s.members).flat();
-  await loadGraph(s.graph, [
-    // On every entry: the author of research notes, and a channel everything mentions.
-    node("person-claude", "Claude (research)", files(all), { type: "Person" }),
-    node("channel-tiktok", "TikTok", files(all), { type: "Channel" }),
-    // On every pricing entry and nowhere else: as distinctive as it gets, but publishers.
-    node("organization-apple", "Apple", files(s.members.pricing!), { type: "Organization" }),
-    node("company-revenuecat", "RevenueCat Inc", files(s.members.pricing!), { type: "Company" }),
-    node("topic-paywalls", "Paywalls", files(s.members.pricing!.slice(0, 4)), { type: "Topic" }),
-    node("tactic-us", "US accounts", files(s.members.tiktok!.slice(0, 4)), { type: "Tactic" }),
-    node("tactic-alternatives", "Alternatives pages", files(s.members.seo!.slice(0, 3)), { type: "Tactic" }),
-    // One entry's concept does not name its group.
-    node("tool-ahrefs", "Ahrefs", files(s.members.seo!.slice(0, 1)), { type: "Tool" })
-  ]);
-  const g = await s.similarity.graph({}, s.all);
-  // "TikTok" is on every entry of each cluster, but only a third of its entries are in any one.
-  assert.deepEqual(labelsByTopic(g, s.members), { pricing: "Paywalls", tiktok: "US accounts", seo: "Alternatives pages" });
-});
-
-test("graph: two clusters never share a label when another one fits", async () => {
-  const s = cone({ pricing: 5, tiktok: 5, seo: 5 });
-  await loadGraph(s.graph, [
-    // Every cluster's best concept alike.
-    node("topic-growth", "Growth", files(Object.values(s.members).flat())),
-    node("topic-budgets", "Budgets", files(s.members.pricing!.slice(0, 3)))
-  ]);
-  const g = await s.similarity.graph({}, s.all);
-  // Pricing has a next-best concept; of the other two (tied, the newest cluster first) one gets
-  // "Growth" and the other its title words.
-  assert.deepEqual(labelsByTopic(g, s.members), { pricing: "Budgets", tiktok: "tiktok note", seo: "Growth" });
-  const labels = g.clusters.map((c) => c.label);
-  assert.equal(new Set(labels).size, labels.length);
-});
-
 // ---------------------------------------------------------------------------
 // Crossed with the concept graph
 // ---------------------------------------------------------------------------
@@ -840,15 +804,21 @@ test("graph: cluster concepts are the label's scoring, best first with the label
   const s = cone({ pricing: 5, tiktok: 5, seo: 5 });
   const all = Object.values(s.members).flat();
   await loadGraph(s.graph, [
+    // On every entry: the author of research notes, and a channel everything mentions.
     node("person-claude", "Claude (research)", files(all), { type: "Person" }),
     node("channel-tiktok", "TikTok", files(all), { type: "Channel" }),
+    // On every pricing entry and nowhere else: as distinctive as it gets, but publishers.
     node("organization-apple", "Apple", files(s.members.pricing!), { type: "Organization" }),
+    node("company-revenuecat", "RevenueCat Inc", files(s.members.pricing!), { type: "Company" }),
     node("topic-paywalls", "Paywalls", files(s.members.pricing!.slice(0, 4)), { type: "Topic" }),
     node("tactic-us", "US accounts", files(s.members.tiktok!.slice(0, 4)), { type: "Tactic" }),
     node("tactic-alternatives", "Alternatives pages", files(s.members.seo!.slice(0, 3)), { type: "Tactic" }),
+    // One entry's concept does not name its group.
     node("tool-ahrefs", "Ahrefs", files(s.members.seo!.slice(0, 1)), { type: "Tool" })
   ]);
   const g = await s.similarity.graph({}, s.all);
+  // "TikTok" is on every entry of each cluster, but only a third of its entries are in any one.
+  assert.deepEqual(labelsByTopic(g, s.members), { pricing: "Paywalls", tiktok: "US accounts", seo: "Alternatives pages" });
   const byTopic = (topic: string) => g.clusters[g.nodes.find((n) => n.id === s.members[topic]![0])!.cluster]!;
   assert.deepEqual(byTopic("pricing").concepts, [
     { id: "topic-paywalls", name: "Paywalls", type: "Topic" },
@@ -862,14 +832,17 @@ test("graph: cluster concepts are the label's scoring, best first with the label
 test("graph: a cluster labelled by its second-best concept or by title words still lists its concepts, the label's first when it is one", async () => {
   const s = cone({ pricing: 5, tiktok: 5, seo: 5 });
   await loadGraph(s.graph, [
+    // Every cluster's best concept alike.
     node("topic-growth", "Growth", files(Object.values(s.members).flat())),
     node("topic-budgets", "Budgets", files(s.members.pricing!.slice(0, 3)))
   ]);
   const g = await s.similarity.graph({}, s.all);
   const byTopic = (topic: string) => g.clusters[g.nodes.find((n) => n.id === s.members[topic]![0])!.cluster]!;
+  // Pricing has a next-best concept; of the other two (tied, the newest cluster first) one gets
+  // "Growth" and the other its title words.
+  assert.deepEqual(labelsByTopic(g, s.members), { pricing: "Budgets", tiktok: "tiktok note", seo: "Growth" });
   assert.deepEqual(byTopic("pricing").concepts!.map((c) => c.name), ["Budgets", "Growth"]);
   assert.deepEqual(byTopic("seo").concepts!.map((c) => c.name), ["Growth"]);
-  assert.equal(byTopic("tiktok").label, "tiktok note");
   assert.deepEqual(byTopic("tiktok").concepts!.map((c) => c.name), ["Growth"]);
 });
 

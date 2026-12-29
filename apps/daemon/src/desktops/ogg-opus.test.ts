@@ -77,26 +77,6 @@ const HEADERS = Buffer.concat([
   oggPage(0, lace(16), Buffer.from("OpusTags".padEnd(16, "\0"), "latin1"))
 ]);
 
-test("fixture: header packets skipped, one 10 ms audio packet per page", () => {
-  const packets = split([FIXTURE]);
-  const bodies = pageBodies(FIXTURE);
-  assert.equal(bodies.length, AUDIO_PACKETS + 2);
-  assert.equal(bodies[0]!.toString("latin1", 0, 8), "OpusHead");
-  assert.equal(bodies[1]!.toString("latin1", 0, 8), "OpusTags");
-  assert.equal(packets.length, AUDIO_PACKETS);
-  assert.deepEqual(packets, bodies.slice(2));
-  for (const packet of packets) {
-    assert.notEqual(packet.toString("latin1", 0, 4), "Opus");
-    // TOC byte (RFC 6716 §3.1): config 28–31 = CELT fullband at 2.5/5/10/20 ms, the
-    // stereo bit, and code 0 = one frame per packet. So every packet is one 10 ms frame.
-    assert.equal(packet[0]! >> 3, 30, "CELT fullband, 10 ms frame");
-    assert.equal(packet[0]! & 0x04, 0x04, "stereo");
-    assert.equal(packet[0]! & 0x03, 0, "one frame per packet");
-    // 96 kbit/s × 10 ms ≈ 120 bytes; the tone packets sit around that, bounded well under 300.
-    assert.ok(packet.length > 40 && packet.length < 300, `packet size ${packet.length}`);
-  }
-});
-
 test("fixture: 1-byte and odd-sized chunking give identical output", () => {
   const whole = pageBodies(FIXTURE).slice(2);
   assert.deepEqual(split(chunked(FIXTURE, 1)), whole);

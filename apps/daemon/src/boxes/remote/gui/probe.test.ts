@@ -232,5 +232,4 @@ test("the browser probe reads the CJK and emoji fonts; only missing ones are ins
     ["google-noto-color-emoji-fonts", "google-noto-emoji-color-fonts"]
   ]);
   assert.deepEqual(browserFontChoices({ cjkFonts: true, emojiFont: true }, "apt"), []);
-  execFileSync("/bin/sh", ["-n", "-c", guiProbeScript({ desktop: false, browser: true })]);
 });

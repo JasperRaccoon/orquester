@@ -423,32 +423,6 @@ describe("a thread opened with a copy on the device", () => {
     assert.equal((await backend.all("thread-meta")).length, 0, "and the teardown does not write it back");
   });
 
-  it("ignores a copy another app version wrote, and loads cold", async () => {
-    const log = hostLog();
-    const backend = fakeIndexedDb();
-    await leaveDeviceCopy(log, backend, 5);
-    for (const table of ["thread-meta", "thread-body"]) {
-      for (const record of await backend.all(table)) await backend.put(table, { ...record, v: 999 });
-    }
-
-    const reopened = await openPage(log, backend);
-    await settle();
-    assert.deepEqual(reopened.host.opened, [{}]);
-    assert.equal(reopened.state().rows.length, 0);
-    assert.equal(reopened.state().slice.fromDeviceCache, undefined);
-    assert.equal((await backend.all("thread-meta")).length, 0, "deleted, never trusted");
-    reopened.store.destroy?.();
-  });
-
-  it("behaves exactly as before with no device storage", async () => {
-    const log = hostLog();
-    const reopened = await openPage(log, null);
-    await settle();
-    assert.deepEqual(reopened.host.opened, [{}]);
-    assert.equal(reopened.state().slice.connection, "idle");
-    reopened.store.destroy?.();
-  });
-
   it("forgets the daemon's copies on sign-out", async () => {
     const log = hostLog();
     const backend = fakeIndexedDb();

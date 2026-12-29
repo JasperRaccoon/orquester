@@ -21,8 +21,6 @@ test("grant options: full-access only, never workflow-owned, never cross-project
   }
 });
 
-test("routes", () => {
-  assert.equal(agentToolsRoutes.settings, "/api/agent-tools");
-  assert.equal(agentToolsRoutes.grants, "/api/agent-tools/grants");
+test("a grant's route encodes its id", () => {
   assert.equal(agentToolsRoutes.grant("g/1"), "/api/agent-tools/grants/g%2F1");
 });

@@ -1713,7 +1713,3 @@ pub async fn scenario_world(seed: WorkspaceSeed) -> Result<Rc<ScenarioWorld>> {
 pub fn out(result: &CallToolResult) -> Value {
     result.structured_content.clone().map_or(Value::Null, Value::Object)
 }
-
-#[cfg(test)]
-#[path = "scenario_world_test.rs"]
-mod scenario_world_test;

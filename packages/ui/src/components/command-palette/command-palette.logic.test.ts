@@ -75,12 +75,6 @@ describe("palette results", () => {
     assert.deepEqual(titles(results("app", [session("Other", app), session("App setup", api)]).sessions), ["App setup", "Other"]);
   });
 
-  it("lists delegated and forked chats like any other tab", () => {
-    const child = session("Auth: write tests", app);
-    child.session.lineage = { kind: "delegate", parentSessionId: "s0" } as unknown as SessionSummary["lineage"];
-    assert.deepEqual(titles(results("auth", [child]).sessions), ["Auth: write tests"]);
-  });
-
   it("the group with the best match leads", () => {
     const rows = [session("Mapper", app)];
     const projects = [project("map")];

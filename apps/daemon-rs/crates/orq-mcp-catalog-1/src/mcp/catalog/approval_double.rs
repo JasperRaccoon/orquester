@@ -147,7 +147,3 @@ impl ApprovalPort for FakeApprovalPort {
         Ok(())
     }
 }
-
-#[cfg(test)]
-#[path = "approval_double_test.rs"]
-mod approval_double_test;

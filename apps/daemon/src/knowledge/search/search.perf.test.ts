@@ -5,8 +5,9 @@ import { join } from "node:path";
 import test from "node:test";
 import type { KnowledgeSearchRequest, KnowledgeVisibility } from "@orquester/api";
 import { KnowledgeGraph } from "./graph.ts";
+import { threadCpu, threadCpuFloor } from "./perf-cpu.ts";
 import { KnowledgeSearch } from "./search.ts";
-import { FakeEmbedder, FakeEmbedderSource, FakeStore, cpu, cpuFloor, edge, loadGraph, node, prng, recordId, silentLogger } from "./test-fakes.ts";
+import { FakeEmbedder, FakeEmbedderSource, FakeStore, edge, loadGraph, node, prng, recordId, silentLogger } from "./test-fakes.ts";
 
 // Search CPU is bounded against an independent same-run lexical/vector scan over the same corpus.
 // A fake embedder uses the real model's 384 dimensions; real inference has its own model gate.
@@ -61,7 +62,7 @@ test("hybrid search over 5,000 entries with filters, MMR, facets and paging: bou
   assert.equal(search.vectorIndex().embeddedIds().length, ENTRIES, "the benchmark must index all 5,000 distinct entries");
 
   const rows = entryIds.map((id) => ({ body: store.entries.get(id)!.body, vector: search.vectorIndex().entryVector(id)! }));
-  const budget = cpuFloor(() => {
+  const budget = threadCpuFloor(() => {
     let sink = 0;
     for (const row of rows) {
       for (const word of row.body.split(/\s+/)) if (word === vocabulary[0]) sink += 1;
@@ -88,15 +89,15 @@ test("hybrid search over 5,000 entries with filters, MMR, facets and paging: bou
               ? // Entry q·8 is in the first collection, visible to both callers.
                 { query, limit: 8, similarTo: [entryIds[q * 8]!], filters: { authors: Array.from({ length: 20 }, (_, i) => `Author ${i}`) } }
               : { query, limit: 25, facets: true };
-    let started = cpu();
+    let started = threadCpu();
     const result = await search.search(request, visibility);
-    timings.push(cpu() - started);
+    timings.push(threadCpu() - started);
     assert.ok(result.total !== undefined && (variant === 0 ? result.hits.length > 0 : true), query);
     if (request.facets) assert.ok(result.facets);
     if (result.nextCursor) {
-      started = cpu();
+      started = threadCpu();
       await search.search({ ...request, cursor: result.nextCursor }, visibility);
-      timings.push(cpu() - started);
+      timings.push(threadCpu() - started);
     }
   }
   timings.sort((a, b) => a - b);

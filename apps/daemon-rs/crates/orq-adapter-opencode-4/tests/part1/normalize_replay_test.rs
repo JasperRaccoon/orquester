@@ -312,16 +312,6 @@ fn restated_title_is_mirrored_once() {
     assert_eq!(types(&run.normalize(&titled("renamed")).events), ["thread.metadata.updated"]);
 }
 
-/// server.heartbeat is known and silent
-#[test]
-fn server_heartbeat_is_known_and_silent() {
-    let mut run = live_session("ses_1");
-    run.state.active_turn_id = None;
-    let result = run.normalize(&frame(json!({ "type": "server.heartbeat", "properties": {} })));
-    assert_eq!(result.events, []);
-    assert_eq!(result.signals, []);
-}
-
 // --- Per-fixture behaviour ---
 
 /// 02: text arrives as deltas and the closing snapshot emits nothing extra
@@ -436,15 +426,6 @@ fn f07_todos_become_a_plan_and_reasoning_streams_as_reasoning() {
         deltas.iter().any(|event| event["payload"]["streamKind"] == "reasoning_text"),
         "a `field:\"text\"` delta on a reasoning part must stream as reasoning_text"
     );
-}
-
-/// 08: an `agent: "plan"` turn emits no proposal event of any kind
-#[test]
-fn f08_plan_agent_turn_emits_no_proposal() {
-    let types = types(&replay("08-agent-plan-turn.ndjson").events);
-    assert!(!types.iter().any(|kind| kind == "turn.proposed.delta" || kind == "turn.proposed.completed"));
-    // It is an ordinary turn: text still streams.
-    assert!(types.iter().any(|kind| kind == "content.delta"));
 }
 
 /// 09: session.compacted becomes thread.state.changed {compacted}

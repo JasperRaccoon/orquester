@@ -1,10 +1,19 @@
 //! node-pty's behaviour, against tests/golden/cases.json (recorded from the real one) and the live terminals below.
-use pty::{IExitEvent, IPty, IPtyForkOptions, spawn};
+use pty::{IExitEvent, IPty, IPtyForkOptions};
 use rt_core::runtime::run_test;
 use rt_core::{Deferred, env};
 use serde_json::{Value as Json, json};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::sync::Mutex;
+
+/// Held while a terminal opens: its master is marked close-on-exec a step after it exists on macOS, and the tests share one process.
+static OPENING: Mutex<()> = Mutex::new(());
+
+fn spawn(file: &str, args: &[String], options: IPtyForkOptions) -> rt_core::Result<IPty> {
+    let _opening = OPENING.lock().unwrap();
+    pty::spawn(file, args, options)
+}
 
 /// Collects a terminal's text, calls `on_output` with all of it so far after each piece, and resolves with its exit.
 async fn finish(term: &IPty, on_output: impl Fn(&str) + 'static) -> (String, IExitEvent) {
@@ -146,7 +155,10 @@ fn a_stopped_clock_changes_nothing() {
 fn the_master_does_not_leak_into_other_children() {
     run_test(false, async {
         let term = sh("sleep 30");
-        let listing = std::process::Command::new("sh").args(["-c", "ls -l /dev/fd/"]).output().unwrap();
+        let listing = {
+            let _none_opening = OPENING.lock().unwrap();
+            std::process::Command::new("sh").args(["-c", "ls -l /dev/fd/"]).output().unwrap()
+        };
         let listing = String::from_utf8_lossy(&listing.stdout).into_owned();
         assert!(!listing.contains("ptmx"), "{listing}");
         term.kill(None);

@@ -17,6 +17,7 @@ orq-workflows-2.workspace = true
 orq-workflows-gates-1.workspace = true
 
 [dev-dependencies]
+tokio.workspace = true
 
 [lints]
 workspace = true

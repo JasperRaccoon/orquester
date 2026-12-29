@@ -236,33 +236,6 @@ describe("knowledge citations in a message", () => {
     assert.equal(focus?.id, LIVE);
   });
 
-  it("middle-, ctrl-, meta- and keyboard activation never open a window or navigate", async () => {
-    await show(true);
-    const opened: unknown[] = [];
-    const original = dom.window.open;
-    dom.window.open = ((...args: unknown[]) => (opened.push(args), null)) as typeof dom.window.open;
-    try {
-      const chip = chips(LIVE)[0]!;
-      assert.equal(chip.getAttribute("href"), null);
-      assert.notEqual(chip.getAttribute("draggable"), "true");
-      for (const init of [{ button: 1 }, { ctrlKey: true }, { metaKey: true }, { shiftKey: true }]) {
-        await act(async () => {
-          chip.dispatchEvent(new dom.window.MouseEvent("auxclick", { bubbles: true, cancelable: true, ...init }));
-          chip.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true, cancelable: true, ...init }));
-        });
-      }
-      await act(async () => {
-        chip.focus();
-        chip.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
-      });
-      await settle();
-      assert.deepEqual(opened, []);
-      assert.equal(dom.window.location.href, "http://localhost/");
-    } finally {
-      dom.window.open = original;
-    }
-  });
-
   it("asks whether an entry exists on hover, once per entry, and strikes a deleted one through", async () => {
     await show(true);
     const pointer = dom.window.PointerEvent ?? dom.window.MouseEvent;

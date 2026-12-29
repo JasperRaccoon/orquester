@@ -426,21 +426,6 @@ impl BoxConfigSync for FakeSync {
     }
 }
 
-/// A sync without the optional `turn_started`.
-struct BareSync;
-#[async_trait(?Send)]
-impl BoxConfigSync for BareSync {
-    async fn ensure_synced(&self, _box_id: &str, _scope: &BoxSyncScope, _signal: AbortSignal, _options: BoxEnsureSyncedOptions) -> Result<()> {
-        Ok(())
-    }
-    fn watch(&self, _box_id: &str, _scope: &BoxSyncScope) -> Result<Subscription> {
-        Ok(Subscription::new(|| {}))
-    }
-    async fn turn_ended(&self, _box_id: &str, _thread_id: &str) -> Result<()> {
-        Ok(())
-    }
-}
-
 struct FakeTranscripts(Calls);
 #[async_trait(?Send)]
 impl BoxTranscriptSync for FakeTranscripts {
@@ -501,14 +486,5 @@ async fn the_agent_hosts_box_sync_route_its_bearer_only_field_wise_bodies_each_o
     let expected =
         ["ensureSynced b1 claude /a/home t1", "pushForResume b1 s1", "turnStarted b1 t1", "pullAfterTurn b1 s1", "turnEnded b1 t1"];
     assert_eq!(*calls.borrow(), expected);
-    app.close().await.unwrap();
-}
-
-/// "the box sync route's turnStarted: a sync without the optional hook still answers 204"
-#[rt::test]
-async fn the_box_sync_routes_turn_started_a_sync_without_the_optional_hook_still_answers_204() {
-    let app = sync_app(Rc::new(BareSync), &Calls::default());
-    let answer = post_sync(&app, json!({ "op": "turnStarted", "boxId": "b1", "threadId": "t1" }), "host-token").await;
-    assert_eq!(answer.status_code, 204);
     app.close().await.unwrap();
 }

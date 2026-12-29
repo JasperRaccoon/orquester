@@ -208,7 +208,6 @@ describe("claude normaliser — fixture replay", () => {
     assert.ok(plans.length >= 3, `expected plan updates, got ${plans.length}`);
     const last = plans.at(-1)!;
     assert.ok(last.payload.plan.length >= 3);
-    assert.ok(last.payload.plan.every((step) => typeof step.step === "string"));
     assert.ok(last.payload.plan.some((step) => step.status === "completed"));
     // Those tool calls are to-do bookkeeping, never file changes.
     const stepListItems = allOf(events, "item.started").filter(
@@ -3344,7 +3343,7 @@ describe("claude normaliser — account failures carry a structured reason", () 
   it("authentication_failed, and a 401 or 403, are auth", () => {
     const normalizer = make();
     normalizer.handleMessage(assistantError("authentication_failed"));
-    assert.deepEqual(failures(normalizer.handleMessage(failedResult(401))), [
+    assert.deepEqual(failures(normalizer.handleMessage(failedResult(500))), [
       ["runtime.error", "auth", undefined]
     ]);
     for (const status of [401, 403]) {

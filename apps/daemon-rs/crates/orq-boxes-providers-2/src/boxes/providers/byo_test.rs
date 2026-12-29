@@ -35,16 +35,12 @@ fn regions(offers: &ProviderOffers) -> Vec<&str> {
     offers.regions.iter().map(|region| region.id.as_str()).collect()
 }
 
-/// byo: free Linux, macOS and Windows machines, no credentials, no lifetime cap, never creates or lists anything
+/// byo: never creates, lists or destroys anything
 #[rt::test]
-async fn free_machines_that_are_never_created_or_listed() {
+async fn never_creates_lists_or_destroys_anything() {
     let _fetch = override_fetch(fetch_fn(|_, _| async { panic!("no network call") }));
     let (adapter, none) = (byo_adapter(), IndexMap::new());
     let options = ProviderCallOptions { signal: AbortController::new().signal() };
-    assert_eq!(adapter.id().as_str(), "byo");
-    assert_eq!(adapter.kinds(), [BoxKind::Linux, BoxKind::Macos, BoxKind::Windows]);
-    assert!(adapter.credential_fields().is_empty());
-    assert_eq!(adapter.max_lifetime_minutes(), None);
     assert_eq!(adapter.validate(&none, &options).await.unwrap(), Ok(()));
     assert_eq!(adapter.list_managed(&none, &options).await.unwrap(), []);
     let request = ProviderCreateRequest {

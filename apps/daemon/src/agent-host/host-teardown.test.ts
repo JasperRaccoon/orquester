@@ -114,7 +114,7 @@ async function writeShim(home: string, name: string, script: string): Promise<vo
 }
 
 async function startHost(appdir: string, env: NodeJS.ProcessEnv, onStopped: () => void): Promise<AgentHost> {
-  const host = await startAgentHost({ appdir, env, logger: quiet, onStopped });
+  const host = await startAgentHost({ appdir, env, logger: quiet, onStopped, teardownConsumeMs: 60_000 });
   try {
     await host.ready;
   } catch (error) {
@@ -126,7 +126,7 @@ async function startHost(appdir: string, env: NodeJS.ProcessEnv, onStopped: () =
 
 /** Start the next host on the rig's appdir — registered on the rig first, so the test stops it whatever fails. */
 async function startNextHost(rig: Rig): Promise<AgentHost> {
-  const host = await startAgentHost({ appdir: rig.appdir, env: rig.env, logger: quiet });
+  const host = await startAgentHost({ appdir: rig.appdir, env: rig.env, logger: quiet, teardownConsumeMs: 60_000 });
   rig.hosts.push(host);
   await host.ready;
   return host;

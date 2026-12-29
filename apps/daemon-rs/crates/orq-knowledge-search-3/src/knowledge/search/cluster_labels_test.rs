@@ -143,7 +143,7 @@ fn answers_are_validated() {
     assert_eq!(parse_cluster_label_answer(r#"{"label": "Candy Crush"}"#, &forbidden), None);
 }
 
-/// the task shows the titles and shared concepts
+/// the task shows the titles and shared concepts; the instructions ask for {label}
 #[test]
 fn the_task_shows_titles_and_shared_concepts() {
     let input = cluster_name_input(&ClusterDescription {

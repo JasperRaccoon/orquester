@@ -110,8 +110,10 @@
 - Run `pnpm check:changed` before committing: it typechecks the packages you changed and their dependents, and runs the changed test files and the tests beside changed files (`foo.ts` → `foo.test.ts`, `foo.*.test.ts`). `--dry-run` lists what it would run; `--base <ref>` changes the comparison base (default: the merge base with `main`).
 - Add focused test runs for behavior whose tests are not beside the changed files.
 - Run one test file from its package directory, e.g. in `apps/daemon`: `TSX_DISABLE_CACHE=1 node --import tsx --test src/daily-log.test.ts`.
-- `pnpm check` typechecks every workspace and `pnpm test` runs every package's tests; they are the full gate, run rarely and before merging to `main`.
-- Package test scripts set `TSX_DISABLE_CACHE=1`, so test runs never grow the shared tsx transpile cache; do the same for ad hoc `tsx` runs.
+- Never run the full suite locally, not even before pushing or merging to `main`: no `pnpm test`, no `pnpm check`, no whole package's `test` script, no `scripts/gate` without crate names. CI (`.github/workflows/ci.yml`) runs it on every pull request and every push to `main`.
+- `pnpm check:changed` does not cover Rust: run `scripts/x test -p <crate>` in `apps/daemon-rs` for the crates you changed.
+- After a push, check its CI run and fix what your change broke.
+- Package test scripts source `scripts/test-env.sh`: a temporary directory per run, with the transpile cache its test processes share, removed at the end, so test runs never grow the shared tsx cache. Set `TSX_DISABLE_CACHE=1` for ad hoc `tsx` runs.
 - Test scripts run one package at a time and at most 4 test files at once; set `ORQUESTER_TEST_CONCURRENCY` to change the per-package cap.
 - Test scripts fail any single test after 10 minutes; set `ORQUESTER_TEST_TIMEOUT_MS` to change it. The daemon's test script first runs `scripts/ensure-node-native.mjs`, which rebuilds native modules that do not load under the running Node; run it yourself before focused daemon test runs if a native module fails to load.
 - Keep one test run going per worktree, run long ones in the background, and wait for their completion instead of polling or sleeping.

@@ -554,23 +554,6 @@ describe("reply subscriptions: binding", () => {
   });
 });
 
-describe("reply subscriptions: whenIdle", () => {
-  it("resolves once the evaluation a settled turn starts, its delivery and every write are done — no event-loop counting", async () => {
-    const w = await world();
-    await w.router.subscribe("tgt", request("notify"));
-    await w.router.whenIdle();
-    await w.queue.whenIdle();
-    assert.equal(w.router.hasWorkInFlight() || w.queue.hasWorkInFlight(), false);
-    w.host.settle("tgt", { reply: "Found it." });
-    assert.equal(w.router.hasWorkInFlight(), true, "the bus event started an evaluation");
-    await idle(w);
-    assert.equal(w.router.deliveries().length, 1);
-    assert.equal(parseThreadMessage(postsTo(w.host, "req")[0]!.body.input as string)?.body, "Found it.");
-    assert.equal(JSON.parse(readFileSync(w.replyFile, "utf8")).subscriptions[0].state, "done", "the last write landed");
-    await w.cleanup();
-  });
-});
-
 describe("reply subscriptions: refusals", () => {
   it("a message the idle target refuses for good is taken back: the sender hears it, nothing stays queued", async () => {
     const w = await world();
@@ -1308,8 +1291,8 @@ describe("history lookup and take-backs", () => {
 
   it("the fallback match compares the trimmed text the host stores", async () => {
     const host = fakeHost();
-    // The host trims the input; the subscription hashed it trimmed too.
-    await host.api.request("POST", "/api/sessions/tgt/turn", { body: { commandId: "c-3", input: "Review it.", causedBy: exchange() } });
+    // Under another command id no event binds the turn; its text is untrimmed, the subscription hashed it trimmed.
+    await host.api.request("POST", "/api/sessions/tgt/turn", { body: { commandId: "landed-elsewhere", input: "  Review it.\n", causedBy: exchange() } });
     host.settle("tgt", { reply: "Matched by text." });
     const outbox = {
       version: 1,
@@ -1975,8 +1958,8 @@ describe("a stopped chat is not woken by the delegates its stop interrupted", ()
     assert.equal(postsTo(w.host, "tgt").length, 1, "the task is running");
     // Its summary says so (the cascade interrupts only unfinished chats).
     w.host.touch("tgt");
-    const stop = async (sessionId = "req", command: "interrupt" | "session/stop" = "interrupt"): Promise<void> => {
-      cascade.commandAccepted(sessionId, command, { commandId: `stop-${sessionId}` });
+    const stop = async (): Promise<void> => {
+      cascade.commandAccepted("req", "interrupt", { commandId: "stop-req" });
       await cascade.whenIdle();
       await idle(w);
     };
@@ -1997,14 +1980,6 @@ describe("a stopped chat is not woken by the delegates its stop interrupted", ()
     await idle(again);
     assert.equal(postsTo(w.host, "req").length, 0);
     await again.cleanup(false);
-    await w.cleanup();
-  });
-
-  it("a session/stop does the same", async () => {
-    const w = await stoppable();
-    await w.stop("req", "session/stop");
-    assert.equal(w.host.interrupts.filter((i) => i.sessionId === "tgt").length, 1);
-    assert.equal(postsTo(w.host, "req").length, 0);
     await w.cleanup();
   });
 

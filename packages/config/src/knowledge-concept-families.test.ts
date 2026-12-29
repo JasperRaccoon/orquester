@@ -1,11 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { knowledgeConceptFamiliesPath } from "./index.ts";
 import { readKnowledgeConceptFamiliesFile, serializeKnowledgeConceptFamiliesFile } from "./knowledge-concept-families.ts";
-
-test("the concept families file sits in the plugin dir", () => {
-  assert.equal(knowledgeConceptFamiliesPath("/app"), "/app/daemon/plugins/knowledge-graph/concept-families.json");
-});
 
 test("family records read tolerantly; unreadable ones, unknown fields and keys survive a rewrite", () => {
   const record = (familyId: string, extra: Record<string, unknown> = {}) => ({

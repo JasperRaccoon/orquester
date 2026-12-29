@@ -102,6 +102,15 @@ async function allGone(gone: Promise<void>, label: string): Promise<void> {
   await withDeadline(gone, { label, timeoutMs: 5_000 });
 }
 
+/**
+ * Whether `startedAt` is when a process forked at most `ms` ago began: the kernel's boot time is in whole seconds
+ * and follows the wall clock as it is now, so an earlier reading of that clock is no reference.
+ */
+function beganWithin(startedAt: number | null | undefined, ms: number): boolean {
+  const now = Date.now();
+  return typeof startedAt === "number" && startedAt > now - ms - 2_000 && startedAt < now + 1_000;
+}
+
 test("parseCpuSample sums the aggregate line and counts iowait as idle", () => {
   const sample = parseCpuSample("cpu  100 2 30 900 50 0 8 0 60 1\ncpu0 1 1 1 1\n");
   assert.deepEqual(sample, { total: 1090, idle: 950 }, "guest time is already in user and nice");
@@ -791,6 +800,7 @@ test("processes() lists only our own tree unless the whole host is asked for", a
 
 test("processes() lists the whole host, marks our tree managed and tags the daemon and agent host", async () => {
   if (!SYSTEM_STATUS_SUPPORTED) return;
+  const forking = performance.now();
   const child = spawn("sleep", ["30"], { stdio: "ignore" });
   const exited = once(child, "exit").then(() => undefined);
   try {
@@ -804,13 +814,14 @@ test("processes() lists the whole host, marks our tree managed and tags the daem
     assert.ok(self?.state && self.state !== "zombie");
     assert.ok((self?.threads ?? 0) >= 1);
     assert.ok(self?.user && self.user.length > 0);
-    assert.ok(self?.startedAt && Math.abs(self.startedAt - performance.timeOrigin) < 5_000, "startedAt is when this process began");
 
     assert.equal(self?.stoppable, false, "the daemon is never a target");
     const parent = processes.find((row) => row.pid === process.ppid);
     if (parent) assert.equal(parent.stoppable, false, "nor is what it runs under");
 
     const sleeper = processes.find((row) => row.pid === child.pid);
+    assert.ok(beganWithin(sleeper?.startedAt, performance.now() - forking), "startedAt is when the process began");
+    assert.ok(self?.startedAt && self.startedAt <= sleeper!.startedAt!, "and this one began before its child");
     assert.equal(sleeper?.role, "agent-host");
     assert.equal(sleeper?.managed, true);
     assert.equal(sleeper?.stoppable, false, "nor is the agent host");
@@ -837,13 +848,22 @@ test("processDetails() resolves our own exe and cwd, refuses a bad pid and repor
   assert.equal(self?.exe, process.execPath);
   assert.equal(self?.cwd, process.cwd());
   assert.ok((self?.openFiles ?? 0) >= 3, "stdin, stdout and stderr at least");
-  assert.ok(self?.startedAt && Math.abs(self.startedAt - performance.timeOrigin) < 5_000);
 
   assert.equal(await status.processDetails(0), null);
   assert.equal(await status.processDetails(Number.NaN), null);
 
-  const child = spawn("true", [], { stdio: "ignore" });
-  await once(child, "exit");
+  const forking = performance.now();
+  const child = spawn("sleep", ["30"], { stdio: "ignore" });
+  const exited = once(child, "exit").then(() => undefined);
+  try {
+    await once(child, "spawn");
+    const running = await status.processDetails(child.pid!);
+    assert.ok(beganWithin(running?.startedAt, performance.now() - forking), "startedAt is when the process began");
+    assert.ok(self?.startedAt && self.startedAt <= running!.startedAt!, "and this one began before its child");
+  } finally {
+    child.kill("SIGKILL");
+    await allGone(exited, "the sleep exiting");
+  }
   const gone = await status.processDetails(child.pid!);
   assert.equal(gone?.found, false);
   assert.equal(gone?.exe, null);

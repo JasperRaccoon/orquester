@@ -1108,7 +1108,7 @@ describe("codex session — a collab child's open cards end with the child", () 
   // README observation 20, read from the server binary, not captured for a
   // child). The card is settled as a Stop settles one: once, on its opening
   // turn stamp, nothing answered on the wire.
-  for (const status of ["interrupted", "failed", "completed"] as const) {
+  for (const status of ["interrupted", "completed"] as const) {
     it(`an approval open as the child's turn ends ${status}: cancelled once, on its parent turn, never answered`, async () => {
       const r = rig({
         turns: [
@@ -1418,7 +1418,7 @@ describe("codex session — the parent's own card nobody answered", () => {
       assert.deepEqual(answersTo(r, opened.providerRefs?.providerRequestId), []);
     });
 
-    const turnEnds = [["turn-interrupted"], ["turn-failed"], ["turn-interrupted", "resolved"]] as const;
+    const turnEnds = [["turn-interrupted"], ["turn-interrupted", "resolved"]] as const;
     for (const steps of turnEnds) {
       it(`a parent ${item} card open as its turn ends (${steps.join(", then ")}) is cancelled once after the end; the next turn is watched`, async (t) => {
         const r = rig({ turns: [ask([...steps]), { kind: "silent" }] });
@@ -2700,11 +2700,14 @@ describe("codex session — a /goal right after an account switch waits for the 
     carryGoal: true
   };
 
-  it("/goal resume issued right after the switch succeeds once the carry lands", async () => {
-    const r = rig({ resumeGoalSnapshotDelayMs: 150, turns: [{ kind: "silent" }] }, SWITCHED);
+  it("/goal resume issued right after the switch succeeds once the carry lands", async (t) => {
+    const r = rig({ noResumeGoalSnapshot: true, turns: [{ kind: "silent" }] }, SWITCHED);
     await r.session.start();
+    t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
     // The snapshot has not come yet: the command waits for it and the carry.
-    assert.deepEqual(await r.session.goalCommand({ kind: "resume" }), { summary: "" });
+    const command = r.session.goalCommand({ kind: "resume" });
+    await r.notify("thread/goal/cleared", { threadId: "thread-mock-1", turnId: null });
+    assert.deepEqual(await command, { summary: "" });
     await waitForGoalRow(r, "resumed");
     assert.deepEqual(goalRequests(r), [
       {

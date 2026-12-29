@@ -299,6 +299,7 @@ test("case 3: a version mismatch adopts first, then restarts once drained", asyn
   assert.equal(h.supervisor.status().state, "healthy");
   assert.equal(h.supervisor.status().pendingVersionRestart, false);
   assert.equal(h.supervisor.status().hostInstanceId, "host-2");
+  assert.equal(h.killedSessionWasAlive, true, "the wedged host was killed with its session alive");
   await h.cleanup();
 });
 
@@ -532,13 +533,6 @@ test("a changed hostInstanceId is observable (a restart is not a reconnect)", as
   h.probes = [healthy({ instance: "host-9" })];
   await h.supervisor.checkHealth();
   assert.equal(h.supervisor.status().hostInstanceId, "host-9");
-  await h.cleanup();
-});
-
-test("the host pid is in the kill guard's protected set", async () => {
-  const h = await makeHarness([healthy()], { seedToken: "tok", tmux: true });
-  await h.supervisor.init();
-  assert.deepEqual(h.supervisor.protectedPids(), [4242]);
   await h.cleanup();
 });
 
@@ -1282,15 +1276,6 @@ test("a moved providersRevision raises agent.providers.changed", async () => {
   h.probes = [healthy({ providersRevision: 2 })];
   await h.supervisor.checkHealth();
   assert.equal(h.providerRevisions, 1);
-  await h.cleanup();
-});
-
-test("an older host with no providersRevision never raises the event", async () => {
-  const h = await makeHarness([healthy()], { seedToken: "tok", tmux: true });
-  await h.supervisor.init();
-  h.probes = [healthy()];
-  await h.supervisor.checkHealth();
-  assert.equal(h.providerRevisions, 0);
   await h.cleanup();
 });
 

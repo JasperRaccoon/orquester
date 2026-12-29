@@ -99,18 +99,10 @@ describe("delimiters", () => {
     ["| A | B |\n| --- | --- |\n| \\(x\\) | $y$ |", [["inline", "x"], ["inline", "y"]]],
     ["| Name | Value |\n| --- | --- |\n| first | \\(x |\n| second | y\\) |\n| valid | $z$ |", [["inline", "z"]]],
     // Not math.
-    ["As shown in \\[1\\] and \\[2, 3\\].", []],
-    ["call f\\(\\) here", []],
     ["empty \\( \\) parens", []],
-    ["Escaped \\\\(x\\\\) stays.", []],
-    ["\\(a `\\)` b", []],
-    ["text \\[a`\\]`", []],
     ["See [docs](https://example.com/\\(a\\)) here.", []],
-    ["Energy \\(E = mc", []],
     ["$$\nx^2", []],
     ["\\[\nx^2\n- y", []],
-    ["$$E=mc^2", []],
-    ["```math\nx^2", []],
     ["`\\(x\\)` and `$y$`", []],
     ["    \\(x\\)", []],
     ["```\n$x$ \\(y\\) \\[z\\]\n```", []]

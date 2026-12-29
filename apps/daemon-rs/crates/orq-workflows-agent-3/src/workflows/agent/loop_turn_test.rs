@@ -148,10 +148,6 @@ fn previous_session_id_reads_the_output_first() {
     let recorded = pass(json!({ "pass": 1, "status": "cancelled", "attempt": 1, "sessionId": "rec" }));
     assert_eq!(previous_session_id(&with(recorded)).as_deref(), Some("rec"));
     assert_eq!(previous_session_id(&with(None)), None);
-    assert_eq!(
-        new_chat_note("the chat was closed or deleted"),
-        "new chat: previous session unavailable (the chat was closed or deleted)"
-    );
 }
 
 /// session continue: the next pass is a follow-up turn in the previous pass's chat
@@ -177,22 +173,6 @@ async fn session_continue() {
     let persisted = fc.persisted.borrow();
     let sending = persisted.iter().flatten().filter_map(|w| w.as_agent()).find(|w| w.phase == "sending").unwrap();
     assert_eq!(sending.state["loopMode"], "continue", "the choice is persisted before the turn is sent");
-}
-
-/// session continue for a block that is not the loop's target: told to re-check, no feedback
-#[rt::test]
-async fn session_continue_for_a_block_that_is_not_the_target() {
-    let SecondPass { sc, result, .. } = second_pass(re_check).await;
-    output_of(&result);
-    assert_eq!(sc.host.sessions.borrow().len(), 1);
-    let sent = sent(&sc, 1);
-    assert!(
-        sent.starts_with(
-            "Workflow loop: pass 2 of up to 3. The earlier steps ran again (Fixer and what follows it).\n\nRe-check your earlier findings"
-        ),
-        "{sent}"
-    );
-    assert_eq!(frame_of(&sent), None);
 }
 
 /// session new: a new chat with the prompt, the feedback and the previous pass's answer

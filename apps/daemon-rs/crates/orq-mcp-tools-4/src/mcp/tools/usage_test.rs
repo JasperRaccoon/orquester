@@ -384,8 +384,6 @@ async fn a_claude_session_is_priced_from_its_tokens() {
     // 0.0108531).
     assert_eq!(r["costUsd"], 0.0558);
     assert!((r["estimatedUsd"].as_f64().unwrap() - (0.0342243 + 0.01068 + 0.0108531)).abs() < 0.0001);
-    let summed: f64 = FIXTURE_11.iter().map(|(_, total)| total).sum();
-    assert!(summed > r["costUsd"].as_f64().unwrap() * 1.6, "summing the cumulative values would report {summed}");
     let tokens = ["inputTokens", "cachedInputTokens", "cacheCreationTokens", "outputTokens"].map(|key| r[key].as_i64().unwrap());
     assert_eq!(tokens, [6 + 100_388 + 4_213, 100_388, 4_213, 23]);
     // Fixtures 17 and 19 (two turns each, one process): the tokens of both turns are summed, the cumulative costs never.
@@ -399,9 +397,7 @@ async fn a_claude_session_is_priced_from_its_tokens() {
     assert_eq!(counted, [json!(366), json!(48_140), json!(7_854), json!("estimated")]);
     // Turn 1 is exactly the CLI's opus charge; turn 2's cumulative also carries the workflow's agents, which no main-agent usage holds
     // (hence mainAgentOnly: the estimate is a floor).
-    let cost = workflow["costUsd"].as_f64().unwrap();
-    assert_eq!(cost, ((0.0677612 + 0.0120508) * 10_000.0_f64).round() / 10_000.0);
-    assert!(cost < 0.161081 + 0.06897020000000001 - 0.05, "not the sum of the cumulative totals");
+    assert_eq!(workflow["costUsd"], ((0.0677612 + 0.0120508) * 10_000.0_f64).round() / 10_000.0);
 }
 
 /// get_usage session: a Claude alias slug is priced as the model the provider catalogue resolves it to

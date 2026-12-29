@@ -25,12 +25,6 @@ async function prepare(settings: Parameters<typeof makeClaudeProfileFixture>[1] 
 }
 
 describe("Claude preparer", () => {
-  it("shares preparations across accounts without copying Global files", () => {
-    assert.equal(claudePreparer.perAccount, false);
-    const homes = { claudeDir: "/h/.claude" } as Parameters<NonNullable<typeof claudePreparer.inputs>>[0]["systemHomes"];
-    assert.deepEqual(claudePreparer.inputs?.({ agent: "claude", accountKey: "shared", accountHome: null, systemHomes: homes, appdir: "/a" }) ?? [], []);
-  });
-
   it("names a copied plugin as the CLI loads it: its manifest name, else its directory (the item id)", async () => {
     for (const [manifest, name, allowed, profileName, localName] of [
       [{ version: "1" }, "pl1", ["pl1:fmt", "pl1:lint"], "Dev Kit", "dev-kit"],

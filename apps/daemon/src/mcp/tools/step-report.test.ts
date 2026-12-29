@@ -33,7 +33,6 @@ test("a step's chat records its report without a card — workflow-owned include
     const r = await report(api, who, { outcome: "approved", summary: "Looks good.", outputs: { pr_url: "https://x/1" } });
     assert.equal(r.isError, undefined, JSON.stringify(r.content));
     assert.equal(textOf(r), STEP_REPORT_RECORDED);
-    assert.equal(STEP_REPORT_RECORDED, "Recorded. End your turn now.");
   }
   // The body names no session: the route takes the step from the caller's principal.
   assert.deepEqual(api.calls.map((c) => c.body), Array(2).fill({ outcome: "approved", summary: "Looks good.", outputs: { pr_url: "https://x/1" } }));

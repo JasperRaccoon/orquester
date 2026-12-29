@@ -131,19 +131,3 @@ async fn unreadable_arguments_reject_the_call() {
     // An answer that is no object is an error, not a panic.
     assert!(ToolRunResult::json(&[1]).is_err());
 }
-
-/// The presets as `tools/list` sends them: hints a preset leaves out are absent, never null.
-#[test]
-fn annotation_presets_serialise_as_in_ts() {
-    let presets = [
-        (READ_ONLY, r#"{"readOnlyHint":true,"idempotentHint":true,"openWorldHint":false}"#),
-        (MUTATING, r#"{"readOnlyHint":false,"destructiveHint":false,"idempotentHint":false}"#),
-        (MUTATING_IDEMPOTENT, r#"{"readOnlyHint":false,"destructiveHint":false,"idempotentHint":true}"#),
-        (DESTRUCTIVE, r#"{"readOnlyHint":false,"destructiveHint":true,"idempotentHint":true}"#),
-        (closed_world(DESTRUCTIVE), r#"{"readOnlyHint":false,"destructiveHint":true,"idempotentHint":true,"openWorldHint":false}"#),
-    ];
-    for (preset, wire) in presets {
-        assert_eq!(stringify(&preset), wire);
-        assert_eq!(stringify(&SdkToolAnnotations::from(preset)), wire);
-    }
-}

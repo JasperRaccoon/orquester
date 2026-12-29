@@ -12,15 +12,6 @@ fn ts_rust(record: Value) -> rt::Result<PluginState> {
     state(json!({ "ts-rust": record }), "ts-rust")
 }
 
-/// plugin files live in the daemon dir
-#[test]
-fn plugin_files_live_in_the_daemon_dir() {
-    assert_eq!(plugins_config_path("/base"), "/base/daemon/plugins.json");
-    assert_eq!(ts_rust_plugin_dir("/base"), "/base/daemon/plugins/ts-rust");
-    assert_eq!(ts_rust_preload_path("/base"), "/base/daemon/plugins/ts-rust/preload.cjs");
-    assert_eq!(tsrs_engine_dir("/base"), "/base/daemon/plugins/ts-rust/tsrs");
-}
-
 /// a ts-rust record with an engine and tsrs's versions round-trips; a record without them still reads
 #[test]
 fn a_ts_rust_record_round_trips() {

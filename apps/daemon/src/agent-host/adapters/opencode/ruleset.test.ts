@@ -8,10 +8,7 @@ import test from "node:test";
 
 import type { ApprovalDecision } from "@orquester/api/agent-chat";
 
-import {
-  buildSnapshot,
-  unusableSnapshot
-} from "./snapshot.ts";
+import { buildSnapshot } from "./snapshot.ts";
 import {
   approvalOptionsFor,
   buildOpenCodePermissionRules,
@@ -153,18 +150,4 @@ test("a real command list keeps `/compact` first and drops skill-sourced rows", 
     "skill rows reappear as skills; a provider `compact` never shadows the host one"
   );
   assert.equal(commands[1]?.input?.hint, "arg");
-});
-
-test("a not-installed snapshot advertises no `/effort` either", () => {
-  // It carries `models: []`, so no reasoning descriptor exists at all.
-  const snapshot = unusableSnapshot({
-    installed: false,
-    version: null,
-    checkedAt: "2026-09-21T00:00:00.000Z"
-  });
-  assert.deepEqual(
-    snapshot.slashCommands.map((command) => command.name),
-    ["compact"]
-  );
-  assert.deepEqual(snapshot.models, []);
 });

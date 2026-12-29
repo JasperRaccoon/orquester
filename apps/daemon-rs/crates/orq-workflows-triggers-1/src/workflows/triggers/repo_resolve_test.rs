@@ -104,9 +104,8 @@ async fn repo_kind_project_of_an_existing_project() {
     let dotted = resolver(&[("..team/app", "https://github.com/o/app.git")], &[]);
     let app = dotted(existing("e", &format!("{WS}/..team/app")), project()).await.unwrap();
     assert_eq!(app, found("https://github.com/o/app.git", None));
-    // No origin, or a path outside the workspaces layout: nothing to watch.
+    // No origin: nothing to watch.
     assert_eq!(resolve(existing("c", &format!("{WS}/team/norigin")), project()).await.unwrap(), None);
-    assert_eq!(resolve(existing("d", "/tmp/x/y"), project()).await.unwrap(), None);
 }
 
 /// repo kind project on a temp workflow: its clone URL + that workspace's account; an empty temp project has none

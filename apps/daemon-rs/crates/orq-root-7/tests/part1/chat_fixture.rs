@@ -8,6 +8,7 @@ use orq_agent_chat_5::agent_chat::service::{AgentChatService, AgentChatServiceOp
 use orq_api_5::api_pkg::{AgentAccount, AgentAccountsResponse, ForkSessionResponse, RegistryEntry, SessionSummary};
 use orq_config_3::config_pkg::{SessionRecord, agent_host_socket_path, agent_host_token_path, parse_sessions_config};
 use orq_html_preview_1::html_preview::HtmlPageRenderer;
+use rt::console::Logger;
 use rt::env::Env;
 use rt::fs::MkdirOptions;
 use rt::http::{IncomingMessage, Server, ServerResponse, create_server};
@@ -304,6 +305,19 @@ impl SummaryBroadcaster for Broadcasts {
     }
 }
 
+/// What the service logged.
+#[derive(Default)]
+struct Lines {
+    logged: RefCell<Vec<String>>,
+    added: Signals,
+}
+impl Logger for Lines {
+    fn log(&self, line: &str) {
+        self.logged.borrow_mut().push(line.to_owned());
+        self.added.emit("line");
+    }
+}
+
 struct NoPush;
 #[async_trait(?Send)]
 impl SummaryPush for NoPush {
@@ -335,6 +349,7 @@ pub struct Fixture {
     accounts: Rc<RefCell<Vec<AgentAccount>>>,
     /// The types broadcast.
     pub broadcasts: Rc<Signals>,
+    lines: Rc<Lines>,
 }
 
 impl Fixture {
@@ -363,6 +378,7 @@ impl Fixture {
         let launch_for: Rc<RefCell<LaunchFor>> = Rc::new(RefCell::new(Rc::new(move |_| launch.clone())));
         let accounts: Rc<RefCell<Vec<AgentAccount>>> = Rc::default();
         let broadcasts: Rc<Signals> = Rc::default();
+        let lines: Rc<Lines> = Rc::default();
         let (launches, listed) = (launch_for.clone(), accounts.clone());
         let (config_file, trusted_root) = (dir.join(".claude.json"), dir.join("ws"));
         let options = AgentChatServiceOptions {
@@ -399,15 +415,22 @@ impl Fixture {
             })),
             session_profiles: None,
             git_status_short: options.git_status_short,
-            logger: None,
+            logger: Some(lines.clone()),
         };
         let service = RefCell::new(AgentChatService::new(options.clone()));
-        Self { dir, server, host, options, service, launch_for, accounts, broadcasts }
+        Self { dir, server, host, options, service, launch_for, accounts, broadcasts, lines }
     }
     /// The daemon's boot, which adopts the host. Before it there is no token, and every host call is refused before anything is sent.
     pub async fn adopt(self) -> Self {
         self.service().init().await.unwrap();
         self
+    }
+
+    /// Once the service has logged a line holding `text`, before this call or after it.
+    pub async fn logged(&self, text: &str) {
+        while !self.lines.logged.borrow().iter().any(|line| line.contains(text)) {
+            self.lines.added.once("line").await;
+        }
     }
 
     pub fn service(&self) -> Rc<AgentChatService> {

@@ -966,14 +966,18 @@ describe("thread index: in-flight turns across a memory loss", () => {
       ["a prompt with no id", (state) => JSON.stringify({ ...state, prompts: [{ seq: 2, byteOffset: 0 }] })]
     ];
 
-    for (const [name, corrupt] of variants) {
+    const cases = variants.map(([name, corrupt]) => {
       const log = new TestLog(`corrupt ${name}`);
-      const { promptSeq } = setup(log);
-      await index.drain();
-      index.close();
+      return { name, corrupt, log, ...setup(log) };
+    });
+    await index.drain();
+    index.close();
+    for (const { corrupt, log, promptSeq } of cases) {
       writeInflight(log.threadId, corrupt(valid(log, promptSeq), log));
+    }
 
-      index = createThreadIndex({ filePath, logger });
+    index = createThreadIndex({ filePath, logger });
+    for (const { name, log } of cases) {
       const adoption = log.append(session("running", "t2"), done("a2", "t2", "answer"));
       feed(index, log, adoption);
       await index.drain();

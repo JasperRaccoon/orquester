@@ -83,6 +83,11 @@ test("cancel stops a running run; its chat closing stops it too", async (t) => {
   const two = await runs.start({ threadId: "t-2", projectPath: project, body, approved: { remember: false } });
   runs.chatClosed("t-2");
   assert.equal((await runs.read(two.runId, null, 0)).status, "cancelled");
+  // Both `sleep`s may still be dying: the grace shutdown() gives them is passed here, not waited out.
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const stopping = runs.shutdown();
+  t.mock.timers.tick(1500);
+  await stopping;
 });
 
 // ---------------------------------------------------------------------------

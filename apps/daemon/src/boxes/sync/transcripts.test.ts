@@ -397,7 +397,11 @@ test("Grok: the session dir under the URI-encoded cwd mirrors whole and by tail"
   await f.sync.pullAfterTurn("b1", request, signal());
   assert.equal(await readFile(join(dir, "summary.json"), "utf8"), '{"generated_title":"A"}');
   assert.equal(await readFile(join(dir, "updates.jsonl"), "utf8"), LINE(1));
-  await put(f.box.local(join(dir, "summary.json")), '{"generated_title":"B"}');
+  const rewritten = f.box.local(join(dir, "summary.json"));
+  await put(rewritten, '{"generated_title":"B"}');
+  // The same size: only its mtime tells, and two writes within one kernel tick share theirs.
+  const later = (await lstat(rewritten)).mtimeMs / 1_000 + 10;
+  await utimes(rewritten, later, later);
   await f.sync.pullAfterTurn("b1", request, signal());
   assert.equal(await readFile(join(dir, "summary.json"), "utf8"), '{"generated_title":"B"}');
 });

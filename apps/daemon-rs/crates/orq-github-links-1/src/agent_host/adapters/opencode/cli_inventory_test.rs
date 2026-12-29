@@ -302,22 +302,13 @@ fn fake_child(counts: Rc<Counts>, output: String, code: i64) -> Rc<ProviderChild
     })
 }
 
-/// the three probes run SEQUENTIALLY — concurrent runs hit one SQLite file
-#[rt::test(paused)]
-async fn the_three_probes_run_sequentially() {
-    let h = harness(Mode::Ok);
-    let inventory = h.load().await.unwrap();
-    assert_eq!(h.counts.peak.get(), 1, "provider CLI processes never overlap");
-    assert_eq!(connected(&inventory.providers), ["opencode", "openrouter"]);
-    assert!(inventory.agents.iter().any(|agent| agent.name == "build"));
-}
-
 /// a non-zero exit is retried once and recovers the catalogue sequentially
 #[rt::test(paused)]
 async fn a_non_zero_exit_is_retried_once_and_recovers_the_catalogue_sequentially() {
     let h = harness(Mode::Retry);
     let inventory = h.load().await.unwrap();
-    assert_eq!(h.counts.peak.get(), 1);
+    // Concurrent runs would hit one SQLite file.
+    assert_eq!(h.counts.peak.get(), 1, "provider CLI processes never overlap");
     assert_eq!(h.counts.models_started.get(), 2);
     assert_eq!(connected(&inventory.providers), ["opencode", "openrouter"]);
 }

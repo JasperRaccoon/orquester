@@ -9,7 +9,10 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
+import { PassThrough } from "node:stream";
 
+import { NdjsonLineReader } from "../../../support/ndjson.ts";
+import type { ChildExitReason, ProviderChild } from "../../../support/spawn.ts";
 import type { InitializeResponse } from "./_generated/schema.ts";
 import { AcpConnection } from "./connection.ts";
 
@@ -24,24 +27,46 @@ function initialize(input: {
   } as unknown as InitializeResponse;
 }
 
-/** A real stdio peer supplies the advertised methods, without selecting one. */
+/** An agent on in-process pipes: it answers `initialize` with `response`, and every other request with `{}`. */
+function agent(response: InitializeResponse): ProviderChild {
+  let ended: ChildExitReason | null = null;
+  let recordExit!: (reason: ChildExitReason) => void;
+  const exited = new Promise<ChildExitReason>((resolve) => { recordExit = resolve; });
+  const [stdin, stdout, stderr] = [new PassThrough(), new PassThrough(), new PassThrough()];
+  const lines = new NdjsonLineReader();
+  stdin.on("data", (chunk: Buffer) => {
+    for (const line of lines.push(chunk)) {
+      const request = JSON.parse(line) as { id: number; method: string };
+      stdout.write(`${JSON.stringify({ jsonrpc: "2.0", id: request.id, result: request.method === "initialize" ? response : {} })}\n`);
+    }
+  });
+  return {
+    pid: undefined,
+    stdin,
+    stdout,
+    stderr,
+    exited,
+    hasExited: () => ended !== null,
+    exitReason: () => ended,
+    kill: async () => {
+      ended ??= { kind: "signal", code: null, signal: "SIGTERM" };
+      recordExit(ended);
+      stdout.end();
+      stderr.end();
+      return ended;
+    }
+  };
+}
+
+/** The peer supplies the advertised methods, without selecting one. */
 async function sentAuthMethod(response: InitializeResponse): Promise<string | null> {
   const sent: Array<{ method?: string; params?: { methodId?: string } }> = [];
   const connection = AcpConnection.spawn({
-    command: process.execPath,
-    args: ["--input-type=module", "--eval", `
-      import { createInterface } from "node:readline";
-      const response = JSON.parse(process.env.GROK_TEST_INITIALIZE);
-      for await (const line of createInterface({ input: process.stdin })) {
-        const request = JSON.parse(line);
-        process.stdout.write(JSON.stringify({
-          jsonrpc: "2.0", id: request.id,
-          result: request.method === "initialize" ? response : {}
-        }) + "\\n");
-      }
-    `],
-    env: { GROK_TEST_INITIALIZE: JSON.stringify(response) },
-    cwd: process.cwd(),
+    command: "/mock/grok",
+    args: [],
+    env: {},
+    cwd: "/",
+    spawnChild: () => agent(response),
     clientInfo: { name: "auth-regression", version: "1" },
     onRawFrame(direction, frame) {
       if (direction === "send") sent.push(frame as (typeof sent)[number]);

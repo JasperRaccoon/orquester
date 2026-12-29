@@ -51,9 +51,10 @@ test("a zip of more files than the plain format counts (65,535) still reads back
   const path = join(await tempDir(t), "many.zip");
   const zip = await ZipFileWriter.create(path, { maxBytes: 64 * 1024 * 1024 });
   const total = 66_000;
-  for (let i = 0; i < total; i += 1) await zip.add(`inbox/${i}.done`, i === total - 1 ? Buffer.from("last") : Buffer.alloc(0));
-  await zip.finish();
   const last = `inbox/${total - 1}.done`;
+  await zip.addMany(Array.from({ length: total - 1 }, (_, i) => ({ name: `inbox/${i}.done`, data: new Uint8Array(0) })));
+  await zip.add(last, Buffer.from("last"));
+  await zip.finish();
   const { count, files } = await read(path, new Set([last]));
   assert.equal(count, total);
   assert.equal(files.get(last)!.toString("utf8"), "last");

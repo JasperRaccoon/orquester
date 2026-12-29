@@ -7,9 +7,6 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import {
-  agentChatReplyOutboxFile,
-  agentToolApprovalsJournalFile,
-  agentToolsFile,
   parseAgentThreadHead,
   parseForkHandoff,
   parseMergeOutbox,
@@ -244,12 +241,6 @@ test("the reply outbox refuses anything but a version-1 outbox", () => {
   const read = parseReplyOutbox({ subscriptions: [{ ...subscription, interactionMode: undefined, origin: "carrier-pigeon" }] });
   assert.equal(read.subscriptions[0]?.interactionMode, "default");
   assert.equal(read.subscriptions[0]?.origin, undefined);
-});
-
-test("the new stores live beside the merge outbox", () => {
-  assert.equal(agentChatReplyOutboxFile("/srv/orq"), "/srv/orq/daemon/agent-reply-outbox.json");
-  assert.equal(agentToolsFile("/srv/orq"), "/srv/orq/daemon/agent-tools.json");
-  assert.equal(agentToolApprovalsJournalFile("/srv/orq"), "/srv/orq/daemon/agent-tool-approvals.json");
 });
 
 test("a lineage keeps the inherited `workflowOwned: true`; any other value is dropped on its own", () => {

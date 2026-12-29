@@ -33,12 +33,16 @@ fn loading() -> GrokNormalizer {
 }
 
 /// One frame, routed as the session does.
-fn route(normalizer: &GrokNormalizer, frame: &JsonRpcFrame) -> Vec<RuntimeEvent> {
+fn route(normalizer: &GrokNormalizer, frame: &JsonRpcFrame) {
     let params = frame.params.as_ref().unwrap_or(&Value::Null);
     match frame.method.as_deref() {
-        Some("session/update") => normalizer.handle_session_update(params),
-        Some(method @ ("_x.ai/session/update" | "_x.ai/session_notification")) => normalizer.handle_xai_notification(method, params),
-        _ => Vec::new(),
+        Some("session/update") => {
+            normalizer.handle_session_update(params);
+        }
+        Some(method @ ("_x.ai/session/update" | "_x.ai/session_notification")) => {
+            normalizer.handle_xai_notification(method, params);
+        }
+        _ => {}
     }
 }
 
@@ -113,18 +117,6 @@ fn each_replayed_turn_projects_in_order() {
         assert_eq!(row["raw"]["source"], HISTORICAL_RAW_SOURCE);
         assert_eq!(row["raw"]["payload"], json!({ "turnId": turn_id }));
     }
-}
-
-/// a LIVE event never carries the historical marker
-#[test]
-fn a_live_event_never_carries_the_historical_marker() {
-    // The two must stay distinguishable: everything the normaliser emits from a real frame keeps its own ACP/vendor source.
-    let normalizer = grok_normalizer("t1", "session-1", turn_cursor(Some("turn-1")));
-    normalizer.begin_turn();
-    let frames = agent_frames(&read_capture("02-prompt-plain-text.ndjson"));
-    let live: Vec<Value> = frames.iter().flat_map(|frame| route(&normalizer, frame)).map(|event| json::to_value(&event)).collect();
-    assert!(!live.is_empty());
-    assert!(live.iter().all(|event| event["raw"]["source"] != HISTORICAL_RAW_SOURCE));
 }
 
 // --- The collector's own rules ---

@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import { buildPlanImplementationPrompt, MAX_TURN_ATTACHMENTS } from "@orquester/api/agent-chat";
 
 import {
-  attachmentCountBlockSend,
   attachmentRejectionReason,
   attachmentSizeRejection,
   composerPromptLengthValidationMessage,
@@ -281,12 +280,6 @@ test("the status line works the count out from the draft, so it follows every ch
   assert.equal(status(MAX_TURN_ATTACHMENTS), "offline");
   assert.ok(composerStatusText({ notice: null, attachments: Array(MAX_TURN_ATTACHMENTS + 1).fill({}) }));
   assert.equal(composerStatusText({ notice: null, attachments: Array(MAX_TURN_ATTACHMENTS).fill({}) }), null);
-});
-
-test("large attachment batches fit up to the per-message limit", () => {
-  assert.equal(attachmentCountBlockSend(Array(25).fill({})), null);
-  assert.equal(attachmentCountBlockSend(Array(MAX_TURN_ATTACHMENTS).fill({})), null);
-  assert.ok(attachmentCountBlockSend(Array(MAX_TURN_ATTACHMENTS + 1).fill({})));
 });
 
 test("Enter during an IME composition is not a send", () => {

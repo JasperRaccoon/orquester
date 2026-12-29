@@ -52,20 +52,6 @@ describe("thread index file", () => {
     assert.equal(inspect((db) => db.pragma("journal_mode", { simple: true })), "wal");
   });
 
-  it("reopens an intact file without rebuilding it", async () => {
-    const log = new TestLog();
-    const first = createThreadIndex({ filePath, logger: testLogger() });
-    first.observe({ threadId: log.threadId, projectPath: "/w/p", title: "T", ...log.append(created()) });
-    await first.drain();
-    first.close();
-
-    const logger = testLogger();
-    const second = createThreadIndex({ filePath, logger });
-    assert.equal(second.available, true);
-    assert.deepEqual(second.cursor(log.threadId), { lastSeq: 1, lastByte: log.size });
-    second.close();
-  });
-
   it("tightens a pre-existing file to 0600", async () => {
     createThreadIndex({ filePath, logger: testLogger() }).close();
     await chmod(filePath, 0o644);

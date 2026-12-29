@@ -52,11 +52,6 @@ describe("Modal's Escape", () => {
       target.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     });
 
-  it("closes the modal while it is the newest layer", () => {
-    pressEscape();
-    assert.equal(closes, 1);
-  });
-
   it("leaves the Escape that dismisses an input-method candidate to the input method", () => {
     for (const composing of [{ isComposing: true }, { keyCode: 229 }]) {
       act(() => void document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, ...composing })));

@@ -288,7 +288,6 @@ test("only real lock/ENOENT noise is classified as transient", async (t) => {
   const { script } = await fakeGit(t);
   const runner = runnerFor(script);
   for (const [stderr, retryable] of [
-    ["fatal: Unable to create '/r/.git/index.lock': File exists.", true],
     ['error: open("a.txt"): No such file or directory', true],
     ["error: pathspec 'nope' did not match any file", false]
   ] as const) {

@@ -61,13 +61,6 @@ fn windows_caller(project: &str) -> ThreadCaller {
     ThreadCaller { box_paths: Some(box_path_map_for(BoxOs::Win32)), ..host_caller(project) }
 }
 
-/// "workspace/name resolves to the joined path"
-#[rt::test]
-async fn workspace_name_resolves_to_the_joined_path() {
-    let s = sandbox();
-    assert_eq!(resolve_project(&s.api, "acme/api", None).await.unwrap(), s.project());
-}
-
 /// "an absolute path inside the sandbox resolves and is normalised; names are derived"
 #[rt::test]
 async fn an_absolute_path_inside_the_sandbox_resolves_and_is_normalised() {

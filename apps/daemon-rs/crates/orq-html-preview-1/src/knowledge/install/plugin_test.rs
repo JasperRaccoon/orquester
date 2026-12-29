@@ -12,7 +12,7 @@ use orq_api_5::api_pkg::{
     PluginId, PluginInfo, PluginJobState, PluginPlatformSupport, PluginsResponse, SetPluginEnabledRequest, TsCheckerEngine,
 };
 use orq_config_3::config_pkg::{knowledge_runtime_dir, plugins_config_path};
-use orq_knowledge_linking_1::knowledge::install::installer::{CommandResult, knowledge_version_dir};
+use orq_knowledge_linking_1::knowledge::install::installer::knowledge_version_dir;
 use orq_knowledge_linking_1::knowledge::install::pins::{MYKG_PINNED_VERSION, MYKG_PINNED_WHEEL_SHA256, tiktoken_cache_key};
 use orq_knowledge_linking_1::knowledge::install::runtime::{KnowledgeRuntimeTracker, KnowledgeRuntimeTrackerOptions};
 use orq_knowledge_linking_1::knowledge::install::testing::{
@@ -551,25 +551,6 @@ async fn a_failed_first_install_is_retried() {
 
     h.hour().await;
     assert_eq!(version(&h.info().await.current), Some(MYKG_PINNED_VERSION));
-}
-
-/// a myKG that rejects the generated config records a smoke-test error and keeps the working version
-#[rt::test]
-async fn a_rejected_config_keeps_the_working_version() {
-    let h = Harness::enabled().await;
-    h.publish_newer();
-    let stderr = "Traceback (most recent call last):\nKeyError: 'batch_per_file'\n".to_owned();
-    h.host.config_check.replace(Some(CommandResult { exit_code: Some(1), stderr, ..Default::default() }));
-    h.check().await;
-    let plugin = h.info().await;
-    assert_eq!(version(&plugin.current), Some(MYKG_PINNED_VERSION));
-    assert_eq!(error_step(&plugin), Some("smoke-test"));
-    assert_eq!(
-        plugin.last_error.unwrap().message,
-        "myKG 0.4.11 rejected the generated config (profile agent-claude-code): Traceback (most recent call last): | KeyError: 'batch_per_file'"
-    );
-    assert_eq!(h.on_disk().await["lastError"]["version"], NEWER);
-    assert_eq!(h.versions().await, [MYKG_PINNED_VERSION]);
 }
 
 /// a runtime missing its tiktoken encoding is repaired by the next check

@@ -493,11 +493,11 @@ fn programs_give_what_node_gives() {
     let count = all.len();
     let next = Rc::new(Cell::new(0));
     let all = Rc::new(all);
-    let wrong: Rc<RefCell<Vec<usize>>> = Rc::default();
+    let (differed, wrong): (Rc<RefCell<Vec<usize>>>, RefCell<Vec<usize>>) = Default::default();
     run_test(false, async {
         let workers: Vec<Promise<()>> = (0..16)
             .map(|_| {
-                let (next, all, wrong) = (next.clone(), all.clone(), wrong.clone());
+                let (next, all, differed) = (next.clone(), all.clone(), differed.clone());
                 spawn(async move {
                     while next.get() < all.len() {
                         let index = next.replace(next.get() + 1);
@@ -506,18 +506,8 @@ fn programs_give_what_node_gives() {
                         if cfg!(target_os = "macos") && name == "closed at once" {
                             continue;
                         }
-                        let mut got = run(program).await;
-                        // What takes milliseconds in a program is a race on a machine that is busy.
-                        for _ in 0..3 {
-                            if comparable(&got) != comparable(want) {
-                                got = run(program).await;
-                            }
-                        }
-                        if comparable(&got) != comparable(want) {
-                            wrong.borrow_mut().push(index);
-                            if wrong.borrow().len() <= 6 {
-                                println!("--- {name}: {}\n got {}\nwant {}\n", program, comparable(&got), comparable(want));
-                            }
+                        if comparable(&run(program).await) != comparable(want) {
+                            differed.borrow_mut().push(index);
                         }
                     }
                 })
@@ -525,6 +515,23 @@ fn programs_give_what_node_gives() {
             .collect();
         for w in workers {
             w.await;
+        }
+        // What takes milliseconds in a program is a race on a machine that is busy: what differed is run again by itself.
+        for index in differed.take() {
+            let (name, program, want) = &all[index];
+            let mut got = Value::Null;
+            for _ in 0..3 {
+                got = run(program).await;
+                if comparable(&got) == comparable(want) {
+                    break;
+                }
+            }
+            if comparable(&got) != comparable(want) {
+                wrong.borrow_mut().push(index);
+                if wrong.borrow().len() <= 6 {
+                    println!("--- {name}: {}\n got {}\nwant {}\n", program, comparable(&got), comparable(want));
+                }
+            }
         }
     });
     assert!(wrong.borrow().is_empty(), "{} of {count}: {:?}", wrong.borrow().len(), wrong.borrow());

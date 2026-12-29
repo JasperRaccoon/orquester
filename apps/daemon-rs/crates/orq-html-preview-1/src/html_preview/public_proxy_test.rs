@@ -298,7 +298,7 @@ async fn resolves_through_the_servers_it_is_given() {
 #[rt::test]
 async fn a_resolver_that_never_answers_stalls_no_file_read_and_gives_up_at_its_timeout() {
     let dns = dns_server(None).await;
-    let names = dns.resolver(1500);
+    let names = dns.resolver(60_000);
     let lookups: Vec<_> = (0..8).map(|index| names.resolve(&format!("slow-{index}.example"))).collect();
     dns.queried.clone().await;
     let file = rt::testing::fixture_path("html-preview/public-proxy.test.ts");
@@ -309,26 +309,13 @@ async fn a_resolver_that_never_answers_stalls_no_file_read_and_gives_up_at_its_t
     assert!(reads.await.unwrap().iter().all(|bytes| !bytes.is_empty()));
     assert!(lookups.iter().all(|lookup| !lookup.is_settled()), "the file reads finished while every lookup was still pending");
     tokio::time::pause();
-    rt::time::advance(1500).await;
+    rt::time::advance(60_000).await;
     assert!(lookups.iter().all(Promise::is_settled), "the fake deadline settled active and queued lookups");
     for lookup in lookups {
         assert_eq!(lookup.await, []);
     }
     assert!(dns.queries.get() > 0);
     names.close();
-    dns.socket.close();
-}
-
-/// closing cancels what is still in flight, and a closed resolver answers nothing
-#[rt::test]
-async fn closing_cancels_what_is_still_in_flight_and_a_closed_resolver_answers_nothing() {
-    let dns = dns_server(None).await;
-    let names = dns.resolver(30_000);
-    let pending = names.resolve("slow.example");
-    names.close();
-    settle().await;
-    assert_eq!(pending.peek(), Some(vec![]), "close settled the lookup without firing its timeout");
-    assert_eq!(names.resolve("after.example").await, []);
     dns.socket.close();
 }
 
@@ -342,6 +329,7 @@ async fn closing_answers_the_lookups_still_waiting_for_a_slot_too() {
     names.close();
     settle().await;
     assert!(pending.iter().all(|lookup| lookup.peek() == Some(vec![])), "close settled active and queued lookups without firing their timeouts");
+    assert_eq!(names.resolve("after.example").await, []);
     dns.socket.close();
 }
 

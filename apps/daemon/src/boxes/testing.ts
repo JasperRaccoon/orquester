@@ -12,7 +12,7 @@ import { spawn } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { createReadStream, createWriteStream, type FSWatcher, watch as fsWatch } from "node:fs";
 import { chmod, link, lstat, mkdir, readdir, realpath, rename, rm, stat, symlink } from "node:fs/promises";
-import { createConnection, createServer, type AddressInfo } from "node:net";
+import { createConnection, createServer, type AddressInfo, type Socket } from "node:net";
 import { arch as osArch, cpus, homedir, hostname, platform, totalmem, userInfo } from "node:os";
 import { dirname, join } from "node:path";
 import { PassThrough, Readable, type Duplex } from "node:stream";
@@ -301,11 +301,15 @@ export function localBoxConnection(options: LocalBoxConnectionOptions = {}): Loc
       });
     },
     async forwardToHost(boxPort: number, forwardOptions?: { hostPort?: number }): Promise<BoxHostForward> {
+      const sockets = new Set<Socket>();
       const server = createServer((client) => {
+        sockets.add(client);
+        client.once("close", () => sockets.delete(client));
         const upstream = createConnection({ port: boxPort, host: "127.0.0.1" });
         client.pipe(upstream).pipe(client);
         upstream.on("error", () => client.destroy());
         client.on("error", () => upstream.destroy());
+        client.once("close", () => upstream.destroy());
       });
       // A taken host port (EADDRINUSE) rejects, as the hub's forward does.
       await new Promise<void>((resolve, reject) => {
@@ -319,7 +323,12 @@ export function localBoxConnection(options: LocalBoxConnectionOptions = {}): Loc
       return {
         hostPort: (server.address() as AddressInfo).port,
         boxPort,
-        close: () => new Promise<void>((resolve) => server.close(() => resolve()))
+        // Open connections (a client's idle keep-alive ones too) go at once, as the hub's forward does it.
+        close: () =>
+          new Promise<void>((resolve) => {
+            for (const socket of sockets) socket.destroy();
+            server.close(() => resolve());
+          })
       };
     },
     async openChannel(spec: BoxChannelSpec): Promise<Duplex> {

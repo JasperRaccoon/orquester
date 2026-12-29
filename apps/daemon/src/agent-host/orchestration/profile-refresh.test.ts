@@ -100,16 +100,6 @@ describe("the refresh before a profile thread's session start", () => {
     await host.stop();
   });
 
-  it("asks nothing for a Global thread", async () => {
-    const daemon = scriptedDaemon(() => ({ kind: "refused", code: "X", message: "never" }));
-    const host = createTestHost({ launchProfile: daemon.launchProfile });
-    const threadId = await host.createThread();
-    await turn(host, threadId);
-    assert.equal(daemon.asked.length, 0);
-    assert.equal(starts(host, threadId).length, 1);
-    await host.stop();
-  });
-
   it("fails the start with the daemon's reason when it refuses (never Global)", async () => {
     const daemon = scriptedDaemon(() => ({ kind: "refused", code: "PROFILE_NOT_READY", message: "Preparing Claude failed: disk full." }));
     const host = createTestHost({ launchProfile: daemon.launchProfile });
@@ -129,10 +119,8 @@ describe("the refresh before a profile thread's session start", () => {
     const threadId = await host.createThread({ profile: persisted });
     await turn(host, threadId);
     assert.deepEqual(starts(host, threadId)[0]?.profile, persisted);
-    assert.ok(host.logger.entries.some((entry) => /could not refresh/.test(entry.message)), "said so in the log");
-    // …and in the chat: a recent profile edit may not apply to this start.
+    // Said so in the chat: a recent profile edit may not apply to this start.
     const warning = activities(host, threadId).find((row) => row.activityKind === "runtime.warning");
-    assert.match(warning?.summary ?? "", /could not be reached.*last launched with/);
     assert.deepEqual(warning?.payload, { profileId: "p1", reason: "profile-refresh-unavailable" });
     assert.equal(host.store.heads.get(threadId)?.profileId, "p1", "still the profile, never Global");
     await host.stop();

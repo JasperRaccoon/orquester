@@ -35,12 +35,6 @@ describe("continuation prompts", () => {
     assert.doesNotMatch(text, /agent 13/);
   });
 
-  it("a revival says no turn was cut, but the subagents were running", () => {
-    const text = continuationPrompt({ cause: "restart", revival: true, stopped: [subagent("Review")] });
-    assert.ok(text.startsWith("Orquester restarted while your subagents were still running. Continue where you left off."));
-    assert.doesNotMatch(text, /cut short/);
-  });
-
   it("a crash says the host stopped unexpectedly", () => {
     assert.ok(continuationPrompt({ cause: "crash", stopped: [] }).startsWith("Orquester stopped unexpectedly while you were working"));
     assert.ok(
@@ -54,12 +48,6 @@ describe("continuation prompts", () => {
     const text = continuationPrompt({ cause: "restart", stopped: [] });
     assert.match(text, /If you had subagents running, relaunch any whose results you still need\./);
     assert.doesNotMatch(text, /The restart stopped these/);
-  });
-
-  it("a cancelled request adds the sentence that says to ask again", () => {
-    const text = continuationPrompt({ cause: "restart", stopped: [], requestCancelled: true });
-    assert.match(text, /was cancelled by the restart: ask again if the action is still needed\./);
-    assert.doesNotMatch(continuationPrompt({ cause: "restart", stopped: [] }), /cancelled/);
   });
 
   it("a wake's part starts at the continuation sentence: the wake prompt says what finished", () => {

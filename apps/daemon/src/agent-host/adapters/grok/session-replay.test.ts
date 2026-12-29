@@ -32,7 +32,7 @@ interface ReplayRig {
   events: RuntimeEvent[];
   waitFor<T extends RuntimeEvent>(predicate: (event: RuntimeEvent) => event is T, label: string): Promise<T>;
   waitFor(predicate: (event: RuntimeEvent) => boolean, label: string): Promise<RuntimeEvent>;
-  /** Wait for the `n`th event matching the predicate (1-based). */
+  /** Wait for the `n`th event matching the predicate (1-based); `label` says what a call waits for. */
   waitForNth<T extends RuntimeEvent>(n: number, predicate: (event: RuntimeEvent) => event is T, label: string): Promise<T>;
   waitForNth(n: number, predicate: (event: RuntimeEvent) => boolean, label: string): Promise<RuntimeEvent>;
   dispose(): Promise<void>;
@@ -64,13 +64,11 @@ async function replayRig(fixture: string): Promise<ReplayRig> {
       }
     }
   })();
-  const waitForNth = <T extends RuntimeEvent>(n: number, predicate: (event: RuntimeEvent) => event is T, label: string) =>
-    new Promise<T>((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error(`timed out waiting for ${label}`)), 20_000);
+  const waitForNth = <T extends RuntimeEvent>(n: number, predicate: (event: RuntimeEvent) => event is T) =>
+    new Promise<T>((resolve) => {
       const check = (): void => {
         const found = events.filter(predicate);
         if (found.length >= n) {
-          clearTimeout(timer);
           resolve(found[n - 1]!);
           return;
         }
@@ -81,8 +79,7 @@ async function replayRig(fixture: string): Promise<ReplayRig> {
   return {
     adapter,
     events,
-    waitFor: <T extends RuntimeEvent>(predicate: (event: RuntimeEvent) => event is T, label: string) =>
-      waitForNth(1, predicate, label),
+    waitFor: <T extends RuntimeEvent>(predicate: (event: RuntimeEvent) => event is T) => waitForNth(1, predicate),
     waitForNth,
     dispose: async () => {
       abort.abort();

@@ -565,7 +565,7 @@ fn next<E: Clone + 'static>(emitter: &rt::events::Emitter<E>, wanted: impl Fn(&E
     found.promise()
 }
 
-#[rt::test]
+#[rt::test(paused)]
 async fn waits() {
     let r = Recording::load("waits");
     let options = ConnectOptions { default_viewport: None, protocol_timeout: Some(1500), slow_mo: 1, ..Default::default() };

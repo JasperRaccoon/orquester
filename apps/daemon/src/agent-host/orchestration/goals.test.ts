@@ -919,6 +919,9 @@ describe("a continuing goal survives restarts and account switches", () => {
     });
 
     it("goes ahead for an active goal on an errored session", async () => {
+      // A stale login is exactly when the user wants another account, and the
+      // switch starts nothing, so the "409 for any command in error" carve-out
+      // covers it the way `/session/stop` and `/revert` are covered.
       const { host, threadId } = await continuingGoalThread();
       await sessionSet(host, { status: "error", activeTurnId: null, lastError: "boom" }, threadId);
       await host.orchestrator.setIdentity(threadId, { commandId: cmd(), ...toAcc2 });

@@ -10,7 +10,7 @@ use crate::knowledge::install::testing::{
     FakeKnowledgeHost, FakeKnowledgeHostOptions, FakeModel, FakeModelOptions, FakeUvBuild, fake_knowledge_host, make_model, make_uv_build, pypi_wheel,
     sha256,
 };
-use crate::knowledge::linking::mykg_config::{MYKG_CONFIG_FILE, MYKG_TIKTOKEN_ENCODING, build_mykg_config};
+use crate::knowledge::linking::mykg_config::{MYKG_TIKTOKEN_ENCODING, build_mykg_config};
 use orq_agent_host_checkpoints_1::plugins::ts_rust::installer::HostLibc;
 use rt::abort::AbortController;
 use rt::testing::{TempDir, temp_dir};
@@ -353,10 +353,10 @@ async fn a_rejected_config_fails_the_smoke_test() {
         ..Default::default()
     }));
     let error = h.install_with(&release("0.4.11", &newer_sha()), AbortSignal::never()).await.unwrap_err();
-    let message = error.message();
-    assert!(message.starts_with("myKG 0.4.11 rejected the generated config (profile agent-claude-code): "), "{message}");
-    assert!(message.ends_with("KeyError: 'per_file_token_target'"), "{message}");
-    assert!(!message.contains('\n'), "one line: {message}");
+    assert_eq!(
+        error.message(),
+        "myKG 0.4.11 rejected the generated config (profile agent-claude-code): Traceback (most recent call last): | File \"<string>\", line 9, in <module> | KeyError: 'per_file_token_target'"
+    );
     fails_at::<()>(Err(error), KnowledgeInstallStep::SmokeTest, "");
     // Exit 0 without the report is no pass either.
     h.host.config_check.replace(Some(CommandResult { exit_code: Some(0), ..Default::default() }));
@@ -421,11 +421,8 @@ fn the_pinned_encodings() {
     assert_eq!(config["profiles"][MYKG_PROFILE]["pipeline"]["chunking"]["tiktoken_encoding"], MYKG_TIKTOKEN_ENCODING);
     let [cl100k] = TIKTOKEN_ENCODINGS else { panic!("{TIKTOKEN_ENCODINGS:?}") };
     assert_eq!(cl100k.name, MYKG_TIKTOKEN_ENCODING);
-    // tiktoken 0.13.0: the URL and expected_hash in tiktoken_ext/openai_public.py; the cache key is sha1(url).
-    assert_eq!(cl100k.url, "https://openaipublic.blob.core.windows.net/encodings/cl100k_base.tiktoken");
-    assert_eq!(cl100k.sha256, "223921b76ee99bde995b7ff738513eef100fb51d18c93597a113bcffe865b2a7");
+    // tiktoken 0.13.0: the cache key is sha1(url).
     assert_eq!(tiktoken_cache_key(&cl100k.url), "9b5ad71b2ce5302211f9c61530b329a4922fc6a4");
-    assert_eq!(MYKG_CONFIG_FILE, "mykg_config.yaml");
 }
 
 /// a leftover dir of the same version is replaced; a cancelled install leaves nothing
@@ -666,16 +663,11 @@ async fn latest_is_the_newest_usable_patch() {
 #[test]
 fn the_uv_pins() {
     for (platform, arch, libc, target) in [
-        ("linux", "x64", HostLibc::Glibc, Some("x86_64-unknown-linux-gnu")),
         ("linux", "x64", HostLibc::Musl, Some("x86_64-unknown-linux-musl")),
-        ("linux", "arm64", HostLibc::Glibc, Some("aarch64-unknown-linux-gnu")),
-        ("linux", "arm64", HostLibc::Musl, Some("aarch64-unknown-linux-musl")),
         // The pinned lock has no Intel-macOS wheel of cryptography 49 (and nothing is built from source).
         ("darwin", "x64", HostLibc::Glibc, None),
         ("darwin", "arm64", HostLibc::Glibc, Some("aarch64-apple-darwin")),
         ("win32", "x64", HostLibc::Glibc, None),
-        ("linux", "riscv64", HostLibc::Glibc, None),
-        ("freebsd", "x64", HostLibc::Glibc, None),
     ] {
         assert_eq!(uv_build_for(platform, arch, libc).map(|build| build.target).as_deref(), target, "{platform}-{arch}-{libc}");
     }

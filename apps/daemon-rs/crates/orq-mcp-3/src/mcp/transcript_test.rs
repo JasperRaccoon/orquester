@@ -1034,13 +1034,6 @@ fn assert_offers_the_completion(items: Vec<ThreadItem>) {
     assert_eq!(rows, [("completed", Some("agent-a"), id_of(&items[4]))]);
 }
 
-/// "in a drill-in, a subagent's command with a streamed chunk offers its completion as outputItemId"
-#[test]
-fn a_subagents_streamed_command_offers_its_completion() {
-    // The Claude adapter stamps a subagent's output with the agent, as every other row of the call.
-    assert_offers_the_completion(subagent_call(Some("agent-a")));
-}
-
 /// "an older log's UNSTAMPED chunk of a subagent's call is that subagent's: its drill-in offers the completion"
 #[test]
 fn an_unstamped_chunk_takes_its_calls_owner() {

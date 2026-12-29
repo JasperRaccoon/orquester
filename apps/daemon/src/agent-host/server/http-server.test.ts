@@ -1226,12 +1226,6 @@ describe("agent host server, a thread's new session-tool manifest", () => {
     assert.equal((await h.call("POST", agentHostRoutes.sessionToolsRefresh("thread-1"), { manifest }, "wrong-token")).status, 401);
     assert.equal(seen.length, 1);
   });
-
-  it("a host without the hook answers the route-miss 404 (an older host)", async () => {
-    const h = await harness();
-    const answered = await h.call("POST", agentHostRoutes.sessionToolsRefresh("thread-1"), { manifest: { tools: [], instructions: "", deny: [] } });
-    assert.equal(answered.status, 404);
-  });
 });
 
 describe("agent host server — Agent Profiles' prepared-dir leases", () => {

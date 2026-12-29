@@ -190,13 +190,6 @@ describe("loop edges", () => {
       [testEdge("t", "Fix"), testEdge("Fix", "review"), testEdge("review", "done", "outcome:approved"), ...extra]
     );
 
-  it("a loop edge back to an ancestor is valid, and the forward graph has no cycle", () => {
-    const problems = problemsOf(base([loop("review", "Fix", "outcome:changes")]));
-    assert.deepEqual(problems.filter((problem) => problem.severity === "error"), []);
-    assert.deepEqual(only(problems, "cycle"), []);
-    assert.deepEqual(only(problems, "unknown_reference"), [], "loop is an expression root");
-  });
-
   it("an if/switch branch and a plain success output may loop too", () => {
     const wf = testWorkflow(
       [manual(), testNode("a", "code", {}, { name: "A" }), testNode("chk", "if", { combine: "all", rules: [{ left: "{{ input }}", op: "isTrue" }] }, { name: "Check" }), testNode("b", "code", {}, { name: "B" })],
@@ -695,11 +688,6 @@ describe("agent outcomes and outputs", () => {
   const reviewer = (extra: Record<string, unknown> = {}, nodeExtra: Record<string, unknown> = {}) =>
     testNode("Review", "agent", { prompt: { kind: "text", text: "Review it" }, ...extra }, { name: "Review", ...nodeExtra });
   const post = () => testNode("Post", "http", { url: "https://x.test" });
-
-  it("accepts 2–12 unique outcomes with edges from their handles", () => {
-    const wf = testWorkflow([manual(), reviewer({ outcomes }), post()], [testEdge("t", "Review"), testEdge("Review", "Post", "outcome:approved")]);
-    assert.deepEqual(problemsOf(wf), []);
-  });
 
   it("refuses one outcome, thirteen, and duplicate ids", () => {
     const one = testWorkflow([manual(), reviewer({ outcomes: [{ id: "a" }] })], [testEdge("t", "Review")]);

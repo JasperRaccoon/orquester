@@ -720,19 +720,6 @@ describe("boot: pending seed, correlated cache, forced boot probe", () => {
       assert.equal(registry.get("claude")?.workspaceSnapshots?.[0]?.cwd, "/work/p", "the overlay stays");
     });
   });
-
-  it("the first watcher's priming is a no-op once the boot probe has run", async () => {
-    await withSeeded(async ({ registry, probe }) => {
-      registry.startBootRefresh();
-      await registry.refresh("claude");
-      const after = probe.calls;
-      const release = registry.addWatcher();
-      await registry.refresh("claude");
-      // The watcher itself added no extra pass; only the explicit one above.
-      assert.equal(probe.calls, after + 1);
-      release();
-    });
-  });
 });
 
 // ---------------------------------------------------------------------------

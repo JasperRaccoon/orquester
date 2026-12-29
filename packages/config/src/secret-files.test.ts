@@ -7,7 +7,6 @@ import {
   parseSecretsFile,
   parseSecretVaultsConfig,
   parseWorkflowStateFile,
-  secretFilesDir,
   secretVaultRecordSchema,
   serializeSecretVaultsFile
 } from "./index.ts";
@@ -41,10 +40,6 @@ const vault = (overrides: Record<string, unknown> = {}): Record<string, unknown>
 });
 
 const plain = (value: unknown): unknown => JSON.parse(JSON.stringify(value));
-
-test("the vault index lives under daemon/secret-files", () => {
-  assert.equal(secretFilesDir("/srv/orq"), "/srv/orq/daemon/secret-files");
-});
 
 test("an empty or default file parses to no vaults; missing excluded/clones default", () => {
   assert.deepEqual(parseSecretVaultsConfig({}), { version: 1, vaults: [], rejected: [], extra: {} });

@@ -610,20 +610,6 @@ fn a_revert_truncates_by_retained_turn_id() {
     assert_eq!(last.state, TurnState::Completed);
 }
 
-/// turn-less rows survive a revert
-#[test]
-fn turnless_rows_survive_a_revert() {
-    reset();
-    let events = thread_with_three_turns();
-    let state = fold_with(events, [ambient_warning(), reverted(1)]);
-    assert!(activity_ids(&state).contains(&"no-turn"), "an activity with no turn id is never truncated");
-    // The prompts carry no turn id by construction; each follows the turn that names it as its `user_message_id`, and the assistant
-    // messages follow their turn id, so only turn 1's survive on either side.
-    assert_eq!(user_message_ids(&state), ["user:1"]);
-    let answers: Vec<_> = messages(&state.items).into_iter().filter(|m| m.role == Assistant).map(|m| m.id.as_str()).collect();
-    assert_eq!(answers, ["assistant:1"]);
-}
-
 /// the fallback pass is bounded at `target` per role
 #[test]
 fn the_fallback_pass_is_bounded_per_role() {
@@ -825,21 +811,9 @@ fn to_thread_snapshot_projects_the_read_shape() {
         messages(&snapshot.items).iter().map(|message| message.id.as_str()).collect::<Vec<_>>(),
         ["user:1", "assistant:1", "user:2", "assistant:2", "user:3", "assistant:3"]
     );
+    assert_eq!(snapshot.turns, *state.turns);
     assert_eq!(snapshot.checkpoints.len(), 3);
     assert_eq!(snapshot.pending, PendingRequests { approvals: vec![], user_inputs: vec![], origin: rt::Origin::new() });
-}
-
-/// toThreadSnapshot carries each turn's prompt through, before and after a revert
-#[test]
-fn to_thread_snapshot_carries_each_turns_prompt() {
-    let prompts = |state: &ThreadFoldState| -> Vec<Option<String>> {
-        to_thread_snapshot(state).unwrap().turns.into_iter().map(|turn| turn.user_message_id).collect()
-    };
-    reset();
-    let events = thread_with_three_turns();
-    assert_eq!(prompts(&fold(&events)), ["user:1", "user:2", "user:3"].map(|id| Some(id.to_owned())));
-    let reverted = fold_with(events, [reverted(2)]);
-    assert_eq!(prompts(&reverted), ["user:1", "user:2"].map(|id| Some(id.to_owned())));
 }
 
 /// fold — the resume cursor outlives a session block that omits it (kept across a settle, replaced only explicitly)

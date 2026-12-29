@@ -30,7 +30,7 @@ use rt::fs::MkdirOptions;
 use rt::testing::{TempDir, temp_dir};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
-use zod::{ZodRawShape, z};
+use zod::ZodRawShape;
 
 const TOKEN: &str = "host-token-0123456789";
 
@@ -410,38 +410,31 @@ async fn request_secret_over_the_socket() {
     daemon.close().await;
 }
 
-/// the caller is built from the thread's tab and head: title, mode, planning, exchange, workflow-owned, its box's path map; a tool of any group
-/// runs
+/// the caller is built from the thread's tab and head: title, mode, planning, exchange, workflow-owned, its box's path map
 #[rt::test]
 async fn the_caller_is_built_from_the_threads_records() {
     let world = World::new().await;
-    let tool = |name: &str, title: &str, input: ZodRawShape, toolset| ToolSpec {
-        name: name.into(),
-        title: title.into(),
+    let spec = ToolSpec {
+        name: "whoami".into(),
+        title: "Who am I".into(),
         description: "d".into(),
-        input,
+        input: ZodRawShape::new(),
         audiences: vec![Audience::Chat],
-        toolset,
+        toolset: ToolsetId::Core,
         tier: Tier::Read.into(),
         annotations: READ_ONLY,
     };
-    let no_claim = || ScopeClaim { reads: ScopeReads::None, ..ScopeClaim::default() };
     let seen: Rc<RefCell<Option<ThreadCaller>>> = Rc::default();
     let sees = seen.clone();
     let whoami = define_tool(OrquesterTool::new(
-        tool("whoami", "Who am I", ZodRawShape::new(), ToolsetId::Core),
-        move |_: ToolArgs, _| async move { Ok(no_claim()) },
+        spec,
+        |_: ToolArgs, _| async { Ok(ScopeClaim { reads: ScopeReads::None, ..ScopeClaim::default() }) },
         move |_, ctx| {
             if let ToolCaller::Thread(caller) = &ctx.caller {
                 sees.replace(Some(caller.clone()));
             }
             async { Ok(ToolArgs::new()) }
         },
-    ));
-    let notes = define_tool(OrquesterTool::new(
-        tool("notes_only", "Notes", z::shape([("x", z::string().optional())]), ToolsetId::Notes),
-        move |_: ToolArgs, _| async move { Ok(no_claim()) },
-        |_, _| async { Ok(ToolArgs::from_iter([("ran".to_owned(), json!(true))])) },
     ));
     let api = FakeDaemonApi::new();
     let owner: SessionOwner = json::from_value(json!({ "kind": "workflow", "workflowId": "wf", "runId": "r", "nodeId": "n" })).unwrap();
@@ -464,7 +457,7 @@ async fn the_caller_is_built_from_the_threads_records() {
     world.at(&api);
     let threads = world.clone();
     let resolve = move |id: &str| threads.thread(id).map(|thread| SessionToolThread { box_paths: Some(box_path_map_for(BoxOs::Win32)), ..thread });
-    let daemon = Daemon::start(deps(&[whoami, notes], Some(api), resolve)).await;
+    let daemon = Daemon::start(deps(&[whoami], Some(api), resolve)).await;
     let forward = daemon.forwarder();
     let result = forward(request("thread-a", "toolu_9", "whoami", json!({})), AbortSignal::never()).await;
     assert_eq!(result.is_error, None, "{}", text_of(&result));
@@ -482,10 +475,6 @@ async fn the_caller_is_built_from_the_threads_records() {
     assert!(caller.planning);
     assert!(caller.workflow_owned);
     assert_eq!(caller.exchange, Some(CallerExchange { id: "ex-9".into(), hop: 2 }));
-    // A `notes` tool (a group once off by default) runs: no per-chat tool switch exists.
-    let notes_call = forward(request("thread-a", "c", "notes_only", json!({})), AbortSignal::never()).await;
-    assert_ne!(notes_call.is_error, Some(true), "{}", text_of(&notes_call));
-    assert_eq!(structured(&notes_call), json!({ "ran": true }));
     daemon.close().await;
 }
 

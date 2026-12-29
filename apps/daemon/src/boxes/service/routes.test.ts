@@ -298,8 +298,8 @@ const TS_SERVING = JSON.stringify({
 });
 const commandFailed = (stderr: string, code: string | number = 1): Error => Object.assign(new Error(`Command failed\n${stderr}`), { code, stderr, stdout: "" });
 
-/** A fake `tailscale`/`sudo`: running, not serving until a serve command succeeds. */
-function fakeTailscale(options: { serve: "ok" | "denied"; sudo: boolean }): { run: CommandRunner; calls: string[] } {
+/** A fake `tailscale`/`sudo`: running, not serving until a serve command succeeds; no passwordless sudo. */
+function fakeTailscale(options: { serve: "ok" | "denied" }): { run: CommandRunner; calls: string[] } {
   const calls: string[] = [];
   let serving = false;
   const run: CommandRunner = async (file, args) => {
@@ -307,16 +307,9 @@ function fakeTailscale(options: { serve: "ok" | "denied"; sudo: boolean }): { ru
     calls.push(line);
     if (line === "tailscale status --json") return { stdout: TS_STATUS, stderr: "" };
     if (line === "tailscale serve status --json") return { stdout: serving ? TS_SERVING : "{}", stderr: "" };
-    if (line === "sudo -n true") {
-      if (!options.sudo) throw commandFailed("sudo: a password is required");
-      return { stdout: "", stderr: "" };
-    }
+    if (line === "sudo -n true") throw commandFailed("sudo: a password is required");
     if (line.startsWith("tailscale serve --bg")) {
       if (options.serve === "denied") throw commandFailed("Access denied: serve config denied");
-      serving = true;
-      return { stdout: "", stderr: "" };
-    }
-    if (line.startsWith("sudo -n tailscale serve --bg")) {
       serving = true;
       return { stdout: "", stderr: "" };
     }
@@ -333,7 +326,7 @@ const answers401 = (fetched: string[]) =>
 
 test("connection reports Tailscale on this machine; Set up for me serves the daemon and checks it", async (t) => {
   const fetched: string[] = [];
-  const tailscale = fakeTailscale({ serve: "ok", sudo: false });
+  const tailscale = fakeTailscale({ serve: "ok" });
   const h = await harness(t, { fetch: answers401(fetched), tailscale: tailscale.run });
 
   const before = (await h.inject({ method: "GET", url: "/api/boxes/connection" })).json();
@@ -367,17 +360,8 @@ test("connection reports Tailscale on this machine; Set up for me serves the dae
   assert.equal(serveCalls(), 1);
 });
 
-test("Set up for me retries through passwordless sudo when Tailscale refuses the daemon's user", async (t) => {
-  const tailscale = fakeTailscale({ serve: "denied", sudo: true });
-  const h = await harness(t, { fetch: answers401([]), tailscale: tailscale.run });
-  const res = await h.inject({ method: "POST", url: "/api/boxes/connection/tailscale-serve" });
-  assert.equal(res.statusCode, 200, res.body);
-  assert.equal(res.json().tailscale.local.serving, true);
-  assert.ok(tailscale.calls.includes("sudo -n tailscale serve --bg --https=10000 http://127.0.0.1:47831"));
-});
-
 test("Set up for me without permission answers 409 with both remedies", async (t) => {
-  const tailscale = fakeTailscale({ serve: "denied", sudo: false });
+  const tailscale = fakeTailscale({ serve: "denied" });
   const h = await harness(t, { fetch: answers401([]), tailscale: tailscale.run });
   const res = await h.inject({ method: "POST", url: "/api/boxes/connection/tailscale-serve" });
   assert.equal(res.statusCode, 409);
@@ -422,7 +406,7 @@ test("Set up for me refuses when Tailscale isn't installed or running, or can't 
 });
 
 test("the Check explains a failure and, in Tailscale mode, how to fix it", async (t) => {
-  const tailscale = fakeTailscale({ serve: "ok", sudo: false });
+  const tailscale = fakeTailscale({ serve: "ok" });
   const h = await harness(t, {
     fetch: (async () => {
       throw new TypeError("fetch failed", { cause: Object.assign(new Error("Hostname/IP does not match certificate's altnames"), { code: "ERR_TLS_CERT_ALTNAME_INVALID" }) });

@@ -1,13 +1,7 @@
 //! Port of packages/config/src/knowledge-concept-families.test.ts
-use crate::config_pkg::{knowledge_concept_families_path, read_knowledge_concept_families_file, serialize_knowledge_concept_families_file};
+use crate::config_pkg::{read_knowledge_concept_families_file, serialize_knowledge_concept_families_file};
 use rt::json::{self, Value};
 use serde_json::json;
-
-/// the concept families file sits in the plugin dir
-#[test]
-fn the_concept_families_file_sits_in_the_plugin_dir() {
-    assert_eq!(knowledge_concept_families_path("/app", None), "/app/daemon/plugins/knowledge-graph/concept-families.json");
-}
 
 fn record(family_id: &str, extra: Value) -> Value {
     let mut record = json!({

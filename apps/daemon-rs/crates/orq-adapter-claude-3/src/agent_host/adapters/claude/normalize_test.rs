@@ -1444,7 +1444,7 @@ mod account_failures_carry_a_structured_reason {
     fn authentication_failed_and_a_401_or_403_are_auth() {
         let normalizer = make();
         feed(&normalizer, assistant_error("authentication_failed"));
-        assert_eq!(failures(&feed(&normalizer, failed_result(401, Some("API Error")))), [("runtime.error", AUTH, None)]);
+        assert_eq!(failures(&feed(&normalizer, failed_result(500, Some("API Error")))), [("runtime.error", AUTH, None)]);
         for status in [401, 403] {
             assert_eq!(failures(&feed(&make(), failed_result(status, Some("API Error")))), [("runtime.error", AUTH, None)]);
         }

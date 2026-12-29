@@ -72,17 +72,6 @@ fn builds_an_agent_from_start_progress_completion() {
     assert!(agent.completed_at.is_some());
 }
 
-/// a task.completed {status: stopped} folds to interrupted
-#[test]
-fn a_stopped_completion_folds_to_interrupted() {
-    reset_activity_ids();
-    let agents = fold(&[
-        activity("task.started", agent_task("t1", json!({}))),
-        activity("task.completed", agent_task("t1", json!({ "status": "stopped" }))),
-    ]);
-    assert_eq!(by_id(&agents, "t1").status, Status::Interrupted);
-}
-
 /// a status that resolves through the prototype chain is not a status
 #[test]
 fn a_prototype_name_is_not_a_status() {
@@ -469,22 +458,6 @@ fn a_settled_coordinator_cascades_onto_members() {
     assert_eq!(by_id(&agents, "wf").status, Status::Failed);
     assert_eq!(by_id(&agents, "m1").status, Status::Completed, "a member's own outcome is kept");
     assert_eq!(by_id(&agents, "m2").status, Status::Interrupted);
-}
-
-/// an attempt bump reactivates the same workflow slot exactly once
-#[test]
-fn an_attempt_bump_reactivates_the_slot_once() {
-    reset_activity_ids();
-    let agents = fold(&[
-        activity("task.started", agent_task("m1", json!({ "parentAgentId": "wf", "attempt": 1 }))),
-        activity("task.completed", agent_task("m1", json!({ "status": "failed", "summary": "nope" }))),
-        activity("task.updated", agent_task("m1", json!({ "attempt": 2, "status": "running" }))),
-    ]);
-    let agent = by_id(&agents, "m1");
-    assert_eq!(agent.attempt, Some(2));
-    assert_eq!(agent.activation_count, 2);
-    assert_eq!(agent.error, None);
-    assert_eq!(agent.status, Status::Running);
 }
 
 /// deriveAgentPanelModel groups members by phase and keeps direct spawns

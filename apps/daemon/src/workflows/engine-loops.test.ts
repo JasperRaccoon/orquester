@@ -180,7 +180,7 @@ describe("engine: loop edges", () => {
     assert.equal(gate.pass, 2);
     assert.deepEqual(gate.decider, { kind: "human", label: "you" });
     assert.equal(gate.phase, "person");
-    assert.deepEqual(gate.choices.map((choice) => [choice.id, choice.label, choice.color]), [["allow", "Allow one more loop", "primary"], ["stop", "Stop", "danger"]]);
+    assert.deepEqual(gate.choices.map((choice) => [choice.id, choice.color]), [["allow", "primary"], ["stop", "danger"]]);
     assert.equal(pushed.length, 1, "the person is pushed");
     assert.equal(pushed[0]!.gateId, gate.gateId);
     const waiting = (await h.runStore.load(runId!))!;

@@ -1044,9 +1044,9 @@ async fn prompt_says_when_the_indexs_copy_may_be_only_the_head_of_a_longer_promp
     assert!(index.newest(id).prompts.iter().find(|entry| entry.message_id == "long").unwrap().truncated);
 }
 
-/// a revert keeps a turn-less prompt the fold's fallback restores, for retained turns that have no prompt
+/// a revert keeps a turn-less prompt when the fold's fallback restores it, for retained turns that have no prompt
 #[rt::test]
-async fn a_revert_keeps_a_turn_less_prompt_the_folds_fallback_restores_for_retained_turns_that_have_no_prompt() {
+async fn a_revert_keeps_a_turn_less_prompt_when_the_folds_fallback_restores_it_for_retained_turns_that_have_no_prompt() {
     let index = Fixture::new();
     let log = TestLog::default();
     let drafts = drafts![

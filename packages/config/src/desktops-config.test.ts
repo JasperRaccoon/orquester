@@ -1,16 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import {
-  appBinDir,
-  desktopRecordVideo,
-  desktopRuntimeDir,
-  desktopScreenshotsDir,
-  desktopsIndexPath,
-  desktopsRuntimeDir,
-  parseDesktopsFile,
-  serializeDesktopsFile,
-  voxlBinaryPath
-} from "./index.ts";
+import { desktopRecordVideo, parseDesktopsFile, serializeDesktopsFile } from "./index.ts";
 
 const desktop = (overrides: Record<string, unknown> = {}): Record<string, unknown> => ({
   id: "d-1",
@@ -26,15 +16,6 @@ const app = (overrides: Record<string, unknown> = {}): Record<string, unknown> =
   cwd: "/ws/acme/game",
   startedAt: "2026-09-30T10:01:00.000Z",
   ...overrides
-});
-
-test("desktop paths live under the daemon dir", () => {
-  assert.equal(desktopsIndexPath("/appdir"), "/appdir/daemon/desktops.json");
-  assert.equal(desktopsRuntimeDir("/appdir"), "/appdir/daemon/desktops");
-  assert.equal(desktopRuntimeDir("/appdir", "abc"), "/appdir/daemon/desktops/abc");
-  assert.equal(desktopScreenshotsDir("/appdir", "abc"), "/appdir/daemon/desktop-screenshots/abc");
-  assert.equal(appBinDir("/appdir"), "/appdir/bin");
-  assert.equal(voxlBinaryPath("/appdir"), "/appdir/bin/voxl");
 });
 
 test("a record's video backend is voxl only when it says so; anything else reads as rfb and is kept", () => {

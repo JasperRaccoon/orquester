@@ -26,7 +26,6 @@ import {
   boxTerminalTitle,
   chatTemporaryBoxes,
   configChangeCard,
-  configChangeDecisionFailure,
   configChangeFileRow,
   currentSetupStep,
   setupStepText,
@@ -445,12 +444,5 @@ describe("config change cards", () => {
     assert.deepEqual(nextShownChangeIds(shown, ["b"], known, new Set(["a"])), ["b"]);
     assert.deepEqual(nextShownChangeIds(shown, ["a"], new Set(["a"]), none), ["a"]);
     assert.deepEqual(nextShownChangeIds([], ["a"], known, new Set(["a"])), [], "a dismissed set never comes back");
-  });
-
-  it("says why a decision was refused", () => {
-    assert.match(configChangeDecisionFailure(404), /decided elsewhere/);
-    assert.match(configChangeDecisionFailure(409), /already decided/);
-    assert.match(configChangeDecisionFailure(null), /Could not reach/);
-    assert.match(configChangeDecisionFailure(500), /\(500\)/);
   });
 });

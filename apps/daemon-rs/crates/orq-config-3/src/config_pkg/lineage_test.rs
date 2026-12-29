@@ -280,14 +280,6 @@ fn the_reply_outbox_refuses_anything_but_a_version_1_outbox() {
     assert_eq!(read.subscriptions[0].origin, None);
 }
 
-/// the new stores live beside the merge outbox
-#[test]
-fn the_new_stores_live_beside_the_merge_outbox() {
-    assert_eq!(agent_chat_reply_outbox_file("/srv/orq"), "/srv/orq/daemon/agent-reply-outbox.json");
-    assert_eq!(agent_tools_file("/srv/orq"), "/srv/orq/daemon/agent-tools.json");
-    assert_eq!(agent_tool_approvals_journal_file("/srv/orq"), "/srv/orq/daemon/agent-tool-approvals.json");
-}
-
 /// a lineage keeps the inherited `workflowOwned: true`; any other value is dropped on its own
 #[test]
 fn a_lineage_keeps_the_inherited_workflow_owned() {

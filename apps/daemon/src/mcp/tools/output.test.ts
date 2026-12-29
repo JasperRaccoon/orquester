@@ -274,22 +274,6 @@ for (const [host, answering] of HOSTS) {
     assert.deepEqual(await read(answering(cut, miss), { itemId: cut.id }), expected);
   });
 
-  test(`${host}: a host without the join — an older one's route miss, or its own 404 — falls back to the item's text, never an error`, async () => {
-    const row = shellDone();
-    const payloadText = JSON.stringify(row.payload, null, 2);
-    // Until its drain-restart after a deploy, a host from before the route answers it as its generic route miss.
-    const older = answering(row, { status: 404, body: { error: { code: "THREAD_NOT_FOUND", message: `No route for GET /threads/c1/items/${row.id}/output.` } } });
-    const r = await read(older, { itemId: row.id });
-    assert.deepEqual([r.kind, r.text, "running" in r], ["payload", payloadText, false]);
-    const own = await read(answering(row, { status: 404, body: { error: { code: "ITEM_NOT_FOUND", message: "No tool call behind item." } } }), { itemId: row.id });
-    assert.deepEqual([own.kind, own.text], ["payload", payloadText]);
-    // Any other failure of the join keeps its code; a body that is neither a join nor a window of one is INTERNAL.
-    await assert.rejects(read(answering(row, { status: 503, body: { error: { code: "HOST_UNAVAILABLE", message: "The agent host is restarting." } } }), { itemId: row.id }),
-      (error: unknown) => error instanceof ToolError && error.code === "HOST_UNAVAILABLE");
-    await assert.rejects(read(answering(row, { status: 200, body: { output: 7 } }), { itemId: row.id }),
-      (error: unknown) => error instanceof ToolError && error.code === "INTERNAL");
-  });
-
   test(`${host}: a live Claude Bash call streams its result's text as a command's output: a result given as blocks reads back through the join`, async () => {
     // As the Claude normaliser writes it: the completion keeps the tool_result block, and the result's text went out as a
     // `command_output` delta on the call's own item, which ingestion wrote as a tool.output row.
@@ -334,6 +318,22 @@ for (const [host, answering] of HOSTS) {
     }
   });
 }
+
+test("a host without the join — an older one's route miss, or its own 404 — falls back to the item's text, never an error", async () => {
+  const row = shellDone();
+  const payloadText = JSON.stringify(row.payload, null, 2);
+  // Until its drain-restart after a deploy, a host from before the route answers it as its generic route miss.
+  const older = streaming(row, { status: 404, body: { error: { code: "THREAD_NOT_FOUND", message: `No route for GET /threads/c1/items/${row.id}/output.` } } });
+  const r = await read(older, { itemId: row.id });
+  assert.deepEqual([r.kind, r.text, "running" in r], ["payload", payloadText, false]);
+  const own = await read(streaming(row, { status: 404, body: { error: { code: "ITEM_NOT_FOUND", message: "No tool call behind item." } } }), { itemId: row.id });
+  assert.deepEqual([own.kind, own.text], ["payload", payloadText]);
+  // Any other failure of the join keeps its code; a body that is neither a join nor a window of one is INTERNAL.
+  await assert.rejects(read(streaming(row, { status: 503, body: { error: { code: "HOST_UNAVAILABLE", message: "The agent host is restarting." } } }), { itemId: row.id }),
+    (error: unknown) => error instanceof ToolError && error.code === "HOST_UNAVAILABLE");
+  await assert.rejects(read(streaming(row, { status: 200, body: { output: 7 } }), { itemId: row.id }),
+    (error: unknown) => error instanceof ToolError && error.code === "INTERNAL");
+});
 
 test("a windowing host and a host that ignores the window answer the same pages, byte for byte, at every window size", async () => {
   const started = activity("tool.started", { itemType: "command_execution", toolUseId: "call-1", title: "make", status: "inProgress" }, { tone: "tool" });

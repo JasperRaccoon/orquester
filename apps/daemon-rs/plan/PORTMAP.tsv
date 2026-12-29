@@ -1303,6 +1303,7 @@ apps/daemon/src/knowledge/search/excerpts.ts	orq-knowledge-search-3	src/knowledg
 apps/daemon/src/knowledge/search/gaps.ts	orq-knowledge-search-3	src/knowledge/search/gaps.rs
 apps/daemon/src/knowledge/search/insights.ts	orq-knowledge-search-3	src/knowledge/search/insights.rs
 apps/daemon/src/knowledge/search/mentions.ts	orq-knowledge-search-3	src/knowledge/search/mentions.rs
+apps/daemon/src/knowledge/search/perf-cpu.ts	orq-knowledge-search-3	src/knowledge/search/test_fakes.rs
 apps/daemon/src/knowledge/search/search.ts	orq-knowledge-search-3	src/knowledge/search/search.rs
 apps/daemon/src/knowledge/search/test-fakes.ts	orq-knowledge-search-3	src/knowledge/search/test_fakes.rs
 apps/daemon/src/agent-host/adapters/antigravity/config.ts	orq-adapter-antigravity-1	src/agent_host/adapters/antigravity/config.rs

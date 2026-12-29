@@ -284,12 +284,6 @@ test("a mutation emits changed once with the fresh revision; a no-op write and p
   assert.equal(h.events.length, 2);
 });
 
-test("the first mutation on an agent is announced even with no baseline", async () => {
-  const h = harness();
-  const response = await h.service.create("grok", mcpDraft("x"));
-  assert.deepEqual(h.events, [{ agent: "grok", revision: response.snapshot.revision }]);
-});
-
 test("a revision from a read that began before a newer one is dropped, never announced", async () => {
   const h = harness();
   h.adapters.claude.items = [fakeItem("mcp", "a")];

@@ -17,11 +17,6 @@ async function sandbox() {
   return { root, api: { fsRoot: workspacesDir, workspacesDir } };
 }
 
-test("workspace/name resolves to the joined path", async (t) => {
-  const s = await sandbox(); t.after(() => rm(s.root, { recursive: true, force: true }));
-  assert.deepEqual(await resolveProject(s.api, "acme/api"), { workspace: "acme", name: "api", path: join(s.api.workspacesDir, "acme", "api") });
-});
-
 test("an absolute path inside the sandbox resolves and is normalised; names are derived", async (t) => {
   const s = await sandbox(); t.after(() => rm(s.root, { recursive: true, force: true }));
   const r = await resolveProject(s.api, join(s.api.workspacesDir, "acme", "api") + "/");

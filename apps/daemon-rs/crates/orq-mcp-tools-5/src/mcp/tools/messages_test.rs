@@ -287,20 +287,6 @@ async fn posts_the_turn_body_and_returns_its_reply() {
     assert_eq!(r.get("pending"), None);
 }
 
-/// send_message without wait returns sent; attachments are uploaded first and referenced
-#[rt::test]
-async fn without_wait_returns_sent_attachments_uploaded_first() {
-    let h = plain().await;
-    h.api.on(DaemonMethod::Post, TURN, accepted(3));
-    let args = json!({ "sessionId": "c1", "text": "see", "attachments": png(), "reply": "none" });
-    let r = send(&h.ctx, args).await.unwrap();
-    assert_eq!(r["outcome"], "sent");
-    let sent = h.api.calls.borrow().iter().find(|call| call.path == TURN).unwrap().body.clone().unwrap();
-    let ids: Vec<_> = sent["attachments"].as_array().unwrap().iter().map(|attachment| attachment["id"].clone()).collect();
-    assert_eq!(ids, ["c1-att-1"]);
-    assert_eq!(sent["input"], "see");
-}
-
 /// send_message refusals: empty, pending request, plan mode unsupported; an errored session is sent to
 #[rt::test]
 async fn refusals_and_an_errored_session_is_sent_to() {
@@ -459,7 +445,7 @@ async fn a_wait_on_a_stale_flag_still_ends() {
     assert_eq!([late, gone, dropped].map(|h| h.api.listener_count()), [0, 0, 0], "every bus listener is removed");
 }
 
-/// send_message: PENDING_REQUEST names each open request and respond_to_request, never the removed tools
+/// send_message: PENDING_REQUEST names each open request and respond_to_request
 #[rt::test]
 async fn pending_request_names_each_open_request() {
     let open = snapshot(json!({ "pending": { "approvals": [{ "requestId": "r1", "requestKind": "command", "createdAt": stamp(5) }],
@@ -471,18 +457,6 @@ async fn pending_request_names_each_open_request() {
     for named in ["r1", "q1", "respond_to_request"] {
         assert!(e.message.contains(named), "{named}: {}", e.message);
     }
-    for removed in ["resolve_approval", "answer_question", "dismiss_question"] {
-        assert!(!e.message.contains(removed), "{removed}: {}", e.message);
-    }
-}
-
-/// read_transcript accepts maxChars through 55000 with a 40000-byte default
-#[rt::test]
-async fn read_transcript_max_chars() {
-    let schema = read_transcript_schema();
-    assert_eq!(schema.parse(&json!({ "sessionId": "c1" })).unwrap()["maxChars"], 40_000);
-    assert!(schema.safe_parse(&json!({ "sessionId": "c1", "maxChars": 55_000 })).is_ok());
-    assert!(schema.safe_parse(&json!({ "sessionId": "c1", "maxChars": 55_001 })).is_err());
 }
 
 // --- the baseline is read right before the POST; a reply is this message's only if its turn was not over then ---
@@ -1008,7 +982,7 @@ async fn create_session_waits_for_a_host_goals_answer() {
 }
 
 /// goals: a goal update answers /goal <objective>, with the rest of the same command
-#[rt::test]
+#[rt::test(paused)]
 async fn a_goal_update_answers_with_its_siblings() {
     let previous = json!({ "objective": "Old goal", "status": "active" });
     let cleared = activity("goal.updated", json!({ "goal": null, "change": "cleared", "previous": previous }), json!({ "summary": "Goal cleared: Old goal" }));

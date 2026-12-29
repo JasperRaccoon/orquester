@@ -313,6 +313,4 @@ test("publishRepoIdentityEvents puts every change on the repo-identities channel
     { channel: REPO_IDENTITIES_CHANNEL, type: REPO_IDENTITY_CHANGED, payload: { identity } },
     { channel: REPO_IDENTITIES_CHANNEL, type: REPO_IDENTITY_CHANGED, payload: { repoKey: KEY, deleted: true } }
   ]);
-  assert.equal(REPO_IDENTITIES_CHANNEL, "repo-identities");
-  assert.equal(REPO_IDENTITY_CHANGED, "repoIdentity.changed");
 });

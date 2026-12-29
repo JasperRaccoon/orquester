@@ -93,8 +93,6 @@ async fn every_conversation_is_attributed_to_the_home_it_was_read_from() {
 
     write_claude_transcript(&root, "system-claude", &project_path, "sys-1", "from the system home", &dir);
     write_claude_transcript(&root, "daemon/agent-accounts/claude/acc1f2e3/home", &project_path, "acct-1", "from a managed account", &dir);
-    // The retired model proxy's launcher homes stay on disk until removed by hand; nothing can relaunch under them, so they are not scanned.
-    write_claude_transcript(&root, "daemon/cliproxy/claude-home-claudemix", &project_path, "proxy-1", "from a retired proxy launcher", &dir);
 
     let rows = list_agent_conversations(&project_path, options(&root, &["acc1f2e3"])).await;
     let mut by_id: Vec<_> = rows.iter().map(|row| (row.id.as_str(), owner(row))).collect();

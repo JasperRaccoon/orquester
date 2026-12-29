@@ -22,25 +22,22 @@ function payloadOf(activity: { payload: unknown }): Record<string, unknown> {
 }
 
 describe("requestKindFromCanonicalRequestType (requestKind rewrite)", () => {
-  const cases: [string, string | undefined][] = [
+  const cases: [CanonicalRequestType, string | undefined][] = [
     ["command_execution_approval", "command"],
     ["file_read_approval", "file-read"],
     ["file_change_approval", "file-change"],
     ["apply_patch_approval", "file-change"],
     ["mcp_elicitation_approval", "mcp-elicitation"],
-    ["permission_approval", "permission"],
-    ["auth_tokens_refresh", undefined],
-    ["unknown", undefined],
     // The client's reader maps this one; ingestion does not.
     ["dynamic_tool_call", undefined]
   ];
-  for (const [requestType, expected] of cases) {
-    it(`${requestType} -> ${expected ?? "unmapped"}`, () => {
-      const [row] = runtimeEventToActivities(runtimeEvent("request.opened", { requestType: requestType as CanonicalRequestType, dismissible: false }));
-      assert.ok(row);
-      assert.equal(payloadOf(row).requestKind, expected);
-    });
-  }
+  it("maps each approval type to its request kind", () => {
+    for (const [requestType, expected] of cases) {
+      const [row] = runtimeEventToActivities(runtimeEvent("request.opened", { requestType, dismissible: false }));
+      assert.ok(row, requestType);
+      assert.equal(payloadOf(row).requestKind, expected, requestType);
+    }
+  });
 });
 
 describe("approvals", () => {
@@ -163,17 +160,17 @@ describe("a request the provider withdrew is the host's own cancelled row", () =
 });
 
 describe("item lifecycle is gated on isToolLifecycleItemType", () => {
-  for (const itemType of ["command_execution", "file_change", "mcp_tool_call", "dynamic_tool_call", "collab_agent_tool_call", "web_search", "image_view"] as const) {
-    it(`${itemType} produces tool.started / tool.updated / tool.completed`, () => {
+  it("a tool item type produces tool.started / tool.updated / tool.completed", () => {
+    for (const itemType of ["command_execution", "file_change", "mcp_tool_call", "dynamic_tool_call", "collab_agent_tool_call", "web_search", "image_view"] as const) {
       const kinds = (["item.started", "item.updated", "item.completed"] as const).map(
         (type) =>
           runtimeEventToActivities(
             runtimeEvent(type, { itemType, status: "inProgress" }, { itemId: "call-1" })
           )[0]?.activityKind
       );
-      assert.deepEqual(kinds, ["tool.started", "tool.updated", "tool.completed"]);
-    });
-  }
+      assert.deepEqual(kinds, ["tool.started", "tool.updated", "tool.completed"], itemType);
+    }
+  });
 
   const dropped: CanonicalItemType[] = [
     "user_message",
@@ -186,13 +183,13 @@ describe("item lifecycle is gated on isToolLifecycleItemType", () => {
     "error",
     "unknown"
   ];
-  for (const itemType of dropped) {
-    it(`${itemType} is dropped from the activity path`, () => {
+  it("any other item type is dropped from the activity path", () => {
+    for (const itemType of dropped) {
       for (const type of ["item.started", "item.updated", "item.completed"] as const) {
-        assert.deepEqual(runtimeEventToActivities(runtimeEvent(type, { itemType })), []);
+        assert.deepEqual(runtimeEventToActivities(runtimeEvent(type, { itemType })), [], itemType);
       }
-    });
-  }
+    }
+  });
 
   it("toolUseId is stable across a call's whole lifecycle", () => {
     const ids = (["item.started", "item.updated", "item.completed"] as const).map(

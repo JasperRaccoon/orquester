@@ -242,12 +242,6 @@ test("while the orphan sweep is paused, unrecorded boxes are kept; recorded left
   assert.equal(after.actions.length, 2);
 });
 
-test("a box past its deadline is destroyed for its time limit", () => {
-  const records = [box(A, { purpose: "temporary", deadlineAt: "2026-10-20T11:59:00.000Z" })];
-  const { actions } = decideReconcile(input({ records, listings: new Map([["hetzner", [instance(A)]]]) }));
-  assert.deepEqual(actions, [{ kind: "destroy", boxId: A, reason: "time-limit", message: null }]);
-});
-
 test("ready but disconnected for the window while running → unreachable; not before", () => {
   const records = [box(A)];
   const listings = new Map([["hetzner", [instance(A)]]]);

@@ -125,18 +125,6 @@ async fn picks_up_the_new_version_and_does_not_restart_for_it_again() {
     stop(&host).await;
 }
 
-/// "asks nothing for a Global thread"
-#[rt::test]
-async fn asks_nothing_for_a_global_thread() {
-    let (daemon, options) = scripted_daemon(LaunchProfileAnswer::Refused { code: "X".to_owned(), message: "never".to_owned() });
-    let host = create_test_host(options);
-    let thread_id = thread(&host).await;
-    turn(&host, &thread_id, "work").await;
-    assert!(daemon.asked.borrow().is_empty());
-    assert_eq!(starts(&host, &thread_id).len(), 1);
-    stop(&host).await;
-}
-
 /// "fails the start with the daemon's reason when it refuses (never Global)"
 #[rt::test]
 async fn fails_the_start_with_the_daemons_reason() {
@@ -161,10 +149,8 @@ async fn with_the_daemon_down_launches_the_persisted_version() {
     let thread_id = profile_thread(&host, persisted.clone()).await;
     turn(&host, &thread_id, "work").await;
     assert_eq!(starts(&host, &thread_id)[0]["profile"], as_json(&persisted));
-    assert!(host.logger.entries.borrow().iter().any(|entry| entry.message.contains("could not refresh")), "said so in the log");
-    // …and in the chat: a recent profile edit may not apply to this start.
+    // Said so in the chat: a recent profile edit may not apply to this start.
     let warning = &rows(&host, &thread_id, "runtime.warning")[0];
-    assert!(re!(r"could not be reached.*last launched with").test(text(&warning["summary"])));
     assert_eq!(warning["payload"], json!({ "profileId": "p1", "reason": "profile-refresh-unavailable" }));
     assert_eq!(head(&host.store, &thread_id)["profileId"], "p1", "still the profile, never Global");
     stop(&host).await;

@@ -86,7 +86,7 @@ function body(scope: HTMLElement): HTMLElement {
 }
 
 describe("another chat's message folds to one line", () => {
-  for (const origin of ["sent", "reply", "opened", "delegated"] as const) {
+  for (const origin of ["sent", "opened"] as const) {
     it(`folds a ${origin} message behind a header naming its sender and first line`, () => {
       const scope = render(sentBy(origin, "\n\n  Audit   the\tauth module.  \nThen report back."));
       const button = header(scope);

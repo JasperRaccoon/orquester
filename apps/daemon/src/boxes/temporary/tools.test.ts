@@ -838,13 +838,12 @@ test("download: tar can close its input before the box finishes; the entire sour
       const receipt = join(ROOT, `early-tar-${scenario}.closed`);
       // Real tar reads the archive's end markers, then the wrapper closes fd 0 BEFORE the
       // source releases its tail. The watched receipt makes the ordering deterministic.
-      writeFileSync(tar, `#!${process.execPath}
-const { spawnSync } = require("node:child_process");
-const { closeSync, writeFileSync } = require("node:fs");
-const child = spawnSync(${JSON.stringify(realTar)}, process.argv.slice(2), { stdio: ["inherit", "ignore", "inherit"] });
-closeSync(0);
-writeFileSync(${JSON.stringify(receipt)}, "closed");
-process.exit(child.status ?? 1);
+      writeFileSync(tar, `#!/bin/sh
+'${realTar}' "$@" >/dev/null
+code=$?
+exec 0<&-
+printf closed > '${receipt}'
+exit $code
 `, { mode: 0o755 });
       let closed!: () => void;
       const inputClosed = new Promise<void>((resolve) => { closed = resolve; });

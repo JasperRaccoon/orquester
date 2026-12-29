@@ -68,6 +68,7 @@ fn names(prepared: &PreparedSessionTools) -> Vec<&str> {
     prepared.names.iter().map(String::as_str).collect()
 }
 
+/// a tool marked alwaysLoad is advertised with Claude Code's never-defer meta; others carry none
 #[rt::test]
 async fn an_entry_drops_what_tells_a_model_nothing_but_no_argument_name() {
     let input = zod::ZodRawShape::from([

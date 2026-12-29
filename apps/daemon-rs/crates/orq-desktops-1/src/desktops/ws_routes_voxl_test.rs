@@ -318,7 +318,7 @@ async fn every_frame_arrives_intact_through_a_viewer_that_stops_reading() {
     for (i, (binary, data)) in got.iter().enumerate() {
         assert!(binary);
         assert_eq!(data.len(), FRAME);
-        assert!(data.iter().all(|byte| usize::from(*byte) == i), "frame {i} intact");
+        assert!(*data == vec![i as u8; FRAME], "frame {i} intact");
     }
     app.close().await;
     voxl.close().await;

@@ -203,7 +203,8 @@ The `dev` scripts run against `./.stage`, a committed sandbox appdir, so experim
 | `pnpm dev:daemon` | Daemon only, `tsx watch`, staged |
 | `pnpm dev:web` | Web SPA pointed at the local daemon |
 | `pnpm build` | Builds the web SPA and packages the desktop app for this machine (Linux AppImage or macOS dmg), with the Rust daemon inside: needs [Rust](https://rustup.rs) and a C compiler |
-| `pnpm check` | Typecheck across the monorepo — **the pre-commit gate** |
+| `pnpm check:changed` | Typecheck and tests for what you changed — **the pre-commit gate** |
+| `pnpm check`, `pnpm test` | Typecheck and tests across the monorepo: CI runs them on every pull request and push to `main`, not you |
 
 ---
 

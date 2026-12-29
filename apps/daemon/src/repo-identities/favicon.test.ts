@@ -151,17 +151,17 @@ test("scanIconLinks scans a hostile 1 MB page in linear time", () => {
     `<link ${'a="'.repeat(Math.floor(MB / 3))}>`,
     `<link rel=icon href='${"&#x1".repeat(MB / 4)}'>`
   ];
-  // A same-size page of ordinary links is the parser's CPU baseline; other
-  // workers and scheduler pauses cannot consume this process's CPU budget.
+  // A same-size page of ordinary links is the parser's CPU baseline. This
+  // thread's own CPU: V8's garbage collection and compiler threads do not count.
   const ordinary = '<link rel=stylesheet href="/site.css">';
   const baselinePage = ordinary.repeat(Math.ceil(MB / ordinary.length));
-  const baselineStarted = process.cpuUsage();
+  const baselineStarted = process.threadCpuUsage();
   assert.equal(scanIconLinks(baselinePage, page).length, 0);
-  const baseline = process.cpuUsage(baselineStarted);
+  const baseline = process.threadCpuUsage(baselineStarted);
   for (const html of pages) {
-    const started = process.cpuUsage();
+    const started = process.threadCpuUsage();
     scanIconLinks(html, page);
-    const used = process.cpuUsage(started);
+    const used = process.threadCpuUsage(started);
     assert.ok(used.user + used.system < 16 * (baseline.user + baseline.system), `${html.slice(0, 16)}... exceeds the same-size parser CPU baseline`);
   }
 });

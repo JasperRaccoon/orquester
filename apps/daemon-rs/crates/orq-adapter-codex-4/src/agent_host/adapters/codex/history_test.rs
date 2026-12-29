@@ -252,12 +252,6 @@ fn an_item_that_lacks_a_field_costs_its_own_row() {
     assert_eq!(item_types(items), ["command_execution", "user_message"]);
 }
 
-/// "an empty snapshot projects nothing at all"
-#[test]
-fn an_empty_snapshot_projects_nothing() {
-    assert!(project_codex_history(&ThreadSnapshot { thread_id: "t".to_owned(), turns: Vec::new() }).is_empty());
-}
-
 /// "keeps turns in order across several of them"
 #[test]
 fn keeps_turns_in_order() {

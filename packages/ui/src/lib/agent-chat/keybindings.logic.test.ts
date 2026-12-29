@@ -66,6 +66,7 @@ describe("resolveChatShortcut", () => {
 
   it("ignores an unbound chord", () => {
     assert.equal(resolveChatShortcut(key({ key: "q", metaKey: true })), null);
-    assert.equal(resolveChatShortcut(key({ key: "q" })), null);
+    assert.equal(resolveChatShortcut(key({ key: "e" })), null);
+    assert.equal(resolveChatShortcut(key({ key: "/" })), null);
   });
 });

@@ -64,8 +64,8 @@ impl Fixture {
         for (path, content) in [
             // Several `cat` hits, some as whole words, some not.
             ("src/ascii.txt", "cat category scatter\nmy_cat and cat again\nno match here\n"),
-            // İ lowercases to two UTF-16 units; straße/STRASSE; a CJK line.
-            ("src/unicode.txt", "prefix İstanbul city\nstraße lane\nSTRASSE road\n日本語 cat\n"),
+            // İ lowercases to two UTF-16 units; a CJK line.
+            ("src/unicode.txt", "prefix İstanbul city\n日本語 cat\n"),
             // İ folds to "i̇" (i + combining dot), so a folded needle "i" ends INSIDE the expansion.
             ("uni/istanbul.txt", "İstanbul\n"),
             ("src/crlf.txt", "alpha cat\r\nbeta cat\r\n"),
@@ -175,13 +175,6 @@ async fn node_i_against_dotted_i_is_not_empty() {
     let found = file.matches.iter().find(|found| found.column == 0).expect("a match anchored at the İ (column 0)");
     assert!(found.match_length >= 1, "match is non-empty");
     assert_eq!(marked(found), "İ");
-}
-
-/// node: case-insensitive folds ASCII case
-#[rt::test]
-async fn node_folds_ascii_case() {
-    let answer = node(query("strasse")).await.unwrap();
-    assert!(file_of(&answer, "src/unicode.txt").unwrap().matches.iter().any(|found| found.line == 3));
 }
 
 // --- Default text search --------------------------------------------------------

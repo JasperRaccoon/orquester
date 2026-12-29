@@ -41,15 +41,10 @@ fn nothing_is_left_of_a_closed_socket() {
         assert_eq!(closed.await, (4000, "bye".into()));
         drop(ws);
         wss.close().await.unwrap();
-        // Its request and its socket finish closing after it.
-        for _ in 0..100_000 {
-            if mine.upgrade().is_none() && theirs.upgrade().is_none() {
-                break;
-            }
-            rt::promise::tick().await;
+        // Its request and its socket finish closing after it. With a leak this never ends.
+        while mine.upgrade().is_some() || theirs.upgrade().is_some() {
+            tokio::task::yield_now().await;
         }
-        assert!(mine.upgrade().is_none(), "the client's");
-        assert!(theirs.upgrade().is_none(), "the server's");
     });
 }
 

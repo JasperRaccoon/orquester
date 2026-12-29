@@ -418,7 +418,6 @@ test("get_workflow_runs {runId} fits outputs and {runId, nodeId} pages whole Uni
   assert.deepEqual(blocks[1]!.output, { done: true });
   assert.equal(blocks[1]!.outputTruncated, true);
   assert.match(String(result.outputNote), /get_workflow_runs \{runId, nodeId\}/);
-  await rejects(call(api, "get_workflow_runs", { runId: "run-1", includeOutputs: false }), "INVALID_ARGUMENT", /includeOutputs/);
   let text = "";
   let offset = 0;
   for (let page = 0; page < 10; page += 1) {

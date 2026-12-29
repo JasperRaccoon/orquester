@@ -1,13 +1,13 @@
 //! Port of apps/daemon/src/mcp/tools/todos.test.ts
 //!
-//! list_todos / update_todos (rows 22 to 23): the ported external behaviour (scopes, results that always fit,
-//! whole writes) and the chat rules (own project by default, the gate's matrix, plan mode, no toolset to turn on), through the executor, the
+//! list_todos / update_todos: the ported external behaviour (scopes, results that always fit,
+//! whole writes) and the chat rules (own project by default, the gate's matrix, plan mode), through the executor, the
 //! in-process client and the daemon's real `/api/todos` routes over a real store.
 use crate::assert_matches_re;
 use crate::support::{LOCAL, Root, card, cards, chat_of, config, execute, inject_api, list, ok, pluck, refused, server_with, text_of};
 use fastify::Fastify;
 use orq_api_agent_chat_13::api_pkg::agent_chat::RuntimeMode;
-use orq_config_3::config_pkg::{AgentAdapterId, TodoRecord};
+use orq_config_3::config_pkg::TodoRecord;
 use orq_contracts_1::mcp::daemon_api_contract::DaemonApi;
 use orq_mcp_catalog_1::mcp::catalog::approval_double::FakeApprovalPort;
 use orq_mcp_catalog_1::mcp::catalog::contract::{ApprovalOutcome, ThreadCaller};
@@ -350,18 +350,13 @@ async fn a_chats_read_of_another_workspace_below_full_access_is_a_card_and_a_wri
     h.close().await;
 }
 
-/// chat: writes are refused while planning; otherwise any chat may use them, nothing to turn on first
+/// chat: writes are refused while planning, reads are not
 #[rt::test]
-async fn a_chats_writes_are_refused_while_planning_and_need_nothing_turned_on() {
+async fn a_chats_writes_are_refused_while_planning_reads_are_not() {
     let h = Harness::new();
     let planning = ThreadCaller { planning: true, ..h.chat() };
     let message = h.refused_as(Some(&planning), UPDATE, json!({ "action": "create", "name": "x" }), "PERMISSION_DENIED").await;
     assert!(message.contains("planning"), "{message}");
     h.value_as(Some(&planning), LIST, json!({})).await;
-    // A chat of any agent, with no settings anywhere: update_todos (once in an off-by-default toolset) just runs.
-    for agent_id in [AgentAdapterId::Claude, AgentAdapterId::Codex] {
-        let name = format!("from {agent_id}");
-        h.value_as(Some(&ThreadCaller { agent_id, ..h.chat() }), UPDATE, json!({ "action": "create", "name": name })).await;
-    }
     h.close().await;
 }

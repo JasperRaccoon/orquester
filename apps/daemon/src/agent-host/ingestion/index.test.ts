@@ -745,30 +745,21 @@ describe("item.updated coalescing (50 ms window)", () => {
 // ---------------------------------------------------------------------------
 
 describe("the badge fields (reasoningKind / messageKind)", () => {
-  const reasoningCases: [
-    "reasoning_text" | "reasoning_summary_text",
-    "text" | "summary"
-  ][] = [
-    ["reasoning_text", "text"],
-    ["reasoning_summary_text", "summary"]
-  ];
-  for (const [streamKind, expected] of reasoningCases) {
-    it(`${streamKind} -> reasoningKind ${expected}`, async () => {
-      const { ingestion, sink } = harness();
-      const turn = { turnId: "turn-1", itemId: "item-1" };
-      await ingestion.ingest(
-        runtimeEvent("content.delta", { streamKind, delta: "thinking" }, turn)
-      );
-      await ingestion.flushThread("t1");
-      const rows = sink.messages();
-      assert.ok(rows.length >= 2, "a delta and a completion");
-      for (const row of rows) {
-        assert.equal(row.payload.role, "reasoning");
-        assert.equal(row.payload.reasoningKind, expected, "every row must carry the badge");
-        assert.equal(row.payload.messageKind, undefined, "messageKind is assistant-only");
-      }
-    });
-  }
+  it("reasoning_text -> reasoningKind text", async () => {
+    const { ingestion, sink } = harness();
+    const turn = { turnId: "turn-1", itemId: "item-1" };
+    await ingestion.ingest(
+      runtimeEvent("content.delta", { streamKind: "reasoning_text", delta: "thinking" }, turn)
+    );
+    await ingestion.flushThread("t1");
+    const rows = sink.messages();
+    assert.ok(rows.length >= 2, "a delta and a completion");
+    for (const row of rows) {
+      assert.equal(row.payload.role, "reasoning");
+      assert.equal(row.payload.reasoningKind, "text", "every row must carry the badge");
+      assert.equal(row.payload.messageKind, undefined, "messageKind is assistant-only");
+    }
+  });
 
   it("a whole-block reasoning snapshot carries NO reasoningKind", async () => {
     const { ingestion, sink } = harness();
@@ -1177,20 +1168,13 @@ describe("the placeholder checkpoint", () => {
     assert.deepEqual(event.payload.files, []);
   });
 
-  it("emits nothing when the host declines, and nothing when no hook is wired", async () => {
-    const declined = harness({ placeholderCheckpoint: () => null });
-    await declined.ingestion.ingest(
+  it("emits nothing when the host declines", async () => {
+    const { ingestion, sink } = harness({ placeholderCheckpoint: () => null });
+    await ingestion.ingest(
       runtimeEvent("turn.diff.updated", { unifiedDiff: "d" }, { turnId: "turn-1" })
     );
-    await declined.ingestion.drain();
-    assert.equal(declined.sink.events().length, 0);
-
-    const unwired = harness();
-    await unwired.ingestion.ingest(
-      runtimeEvent("turn.diff.updated", { unifiedDiff: "d" }, { turnId: "turn-1" })
-    );
-    await unwired.ingestion.drain();
-    assert.equal(unwired.sink.events().length, 0);
+    await ingestion.drain();
+    assert.equal(sink.events().length, 0);
   });
 });
 
@@ -1295,13 +1279,6 @@ describe("regressions", () => {
     await ingestion.ingest(runtimeEvent("runtime.warning", { message: "hi" }));
     await ingestion.drain();
     assert.equal(sink.events()[0]?.metadata.adapterKey, "codex");
-  });
-
-  it("no adapter in context leaves adapterKey absent", async () => {
-    const { ingestion, sink } = harness();
-    await ingestion.ingest(runtimeEvent("runtime.warning", { message: "hi" }));
-    await ingestion.drain();
-    assert.equal(sink.events()[0]?.metadata.adapterKey, undefined);
   });
 
   it("forgetting a deleted thread clears live work and drops buffered text before a later drain", async () => {

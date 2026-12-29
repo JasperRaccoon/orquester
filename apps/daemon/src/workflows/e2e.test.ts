@@ -278,7 +278,7 @@ describe("e2e: the schedule trigger", () => {
       await advance(clock, () => h.wf.scheduler.idle(), 15_000);
       await h.waitEvent(
         (e) => e.type === "workflow.upserted" && (e.payload as { workflow: WorkflowSummary }).workflow.triggers[0]?.nextRunAt === "2026-09-28T12:05:00.000Z",
-        5_000,
+        undefined,
         since
       );
       const listed = await json<ListWorkflowsResponse>(h, "GET", "/api/workflows");
@@ -286,7 +286,7 @@ describe("e2e: the schedule trigger", () => {
 
       const before = h.events.length;
       await advance(clock, () => h.wf.scheduler.idle(), 3.25 * 60_000);
-      const started = await h.waitEvent((e) => e.type === "workflowRun.started" && (e.payload as { run: { workflowId: string } }).run.workflowId === workflowId, 5_000, before);
+      const started = await h.waitEvent((e) => e.type === "workflowRun.started" && (e.payload as { run: { workflowId: string } }).run.workflowId === workflowId, undefined, before);
       const runId = (started.payload as { run: { id: string } }).run.id;
       await h.waitEvent(runFinished(runId));
       const run = await getRun(h, runId);
@@ -338,7 +338,7 @@ describe("e2e: the git trigger", () => {
       remote.heads = { main: sha("b") };
       const before = h.events.length;
       await pump(70_000);
-      const started = await h.waitEvent((e) => e.type === "workflowRun.started", 5_000, before);
+      const started = await h.waitEvent((e) => e.type === "workflowRun.started", undefined, before);
       const runId = (started.payload as { run: { id: string } }).run.id;
       await h.waitEvent(runFinished(runId));
       const run = await getRun(h, runId);
@@ -353,7 +353,7 @@ describe("e2e: the git trigger", () => {
       assert.equal(h.events.slice(quiet).filter((e) => e.type === "workflowRun.started").length, 0);
       const failing = await h.waitEvent(
         (e) => e.type === "workflow.upserted" && Boolean((e.payload as { workflow: WorkflowSummary }).workflow.triggers[0]?.lastError),
-        5_000,
+        undefined,
         quiet
       );
       assert.equal((failing.payload as { workflow: WorkflowSummary }).workflow.id, workflowId);

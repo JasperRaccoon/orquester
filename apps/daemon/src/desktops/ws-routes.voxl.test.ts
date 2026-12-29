@@ -237,7 +237,7 @@ test("voxl relay: every frame arrives intact and in order through a viewer that 
   got.forEach((m, i) => {
     assert.equal(m.binary, true);
     assert.equal(m.data.length, 1024 * 1024);
-    assert.ok(m.data.every((byte) => byte === i % 256), `frame ${i} intact`);
+    assert.ok(m.data.equals(frame(i)), `frame ${i} intact`);
   });
 });
 

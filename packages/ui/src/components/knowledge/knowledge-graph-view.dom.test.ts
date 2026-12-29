@@ -571,11 +571,6 @@ describe("the Graph view", () => {
     it("marks a concept's entries in Similarity when the panel asks: those drawn, until cleared, once per request", async () => {
       const marks: ConceptMarks = { id: "tactic-a", name: "Alternatives pages", entryIds: ["ke_a", "ke_c", "ke_not_embedded"], newest: null };
       await showHeld({ selection: { kind: "concept", id: "tactic-a" } });
-      assert.equal(
-        [...doc().querySelectorAll("button")].some((b) => b.textContent === "Show its entries in Similarity"),
-        false,
-        "the graph offers no button of its own: the concept panel does"
-      );
       await requestMarks(marks);
       assert.equal(marksShown, 1, "taken once");
       assert.equal(layerRadio("Similarity")?.getAttribute("aria-checked"), "true");

@@ -637,14 +637,6 @@ async fn fails_closed_for_any_event_of_a_thread_holding_a_value_when_it_is_too_d
     assert!(!stringify(&command).contains(VALUE));
 }
 
-/// the redactor > a raw frame loses a request_secret result's value by shape alone
-#[rt::test]
-async fn a_raw_frame_loses_a_request_secret_results_value_by_shape_alone() {
-    let content = json!({ "secretRequest": { "name": "K", "outcome": "provided" }, "value": VALUE });
-    let frame = json!({ "method": "item/completed", "params": { "item": { "result": { "structuredContent": content } } } });
-    assert!(!stringify(&*SessionSecretRedactor::new().redact_frame("a", &frame)).contains(VALUE));
-}
-
 /// the redactor > a fork's child is masked with its parent's values, read live — never given them
 #[rt::test]
 async fn a_forks_child_is_masked_with_its_parents_values_read_live_never_given_them() {

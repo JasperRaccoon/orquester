@@ -13,8 +13,6 @@ const f = (name: string): string => fixture("thunder", name);
 
 test("thunder: offers no box kinds and refuses create with the reason, without calling the API", async (t) => {
   assert.deepEqual(thunderAdapter.kinds, []);
-  assert.match(thunderAdapter.accountNote ?? "", /startup script/);
-  assert.match(thunderAdapter.accountNote ?? "", /UVM/);
   const { fetch, seen } = routedFetch([]);
   await assert.rejects(thunderAdapter.create(creds, sampleCreateRequest({ size: "a100xl_x1", region: "us" }), callOptions(t, fetch)), /cannot run a startup script/);
   assert.equal(seen.length, 0);

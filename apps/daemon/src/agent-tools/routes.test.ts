@@ -82,13 +82,6 @@ test("both transports: a card answered over the socket or HTTP; secrets never in
   const remote = server(rt, "remote");
   const secret = "ghp_SECRET_VALUE_NEVER_SHOWN_123";
   try {
-    // The removed toolset writes are gone on both transports (every tool is on in every chat).
-    for (const app of [local, remote]) {
-      const headers = app === remote ? { authorization: BEARER } : {};
-      assert.equal((await app.inject({ method: "PUT", url: "/api/agent-tools/settings", headers, payload: { revision: 0, enabled: false } })).statusCode, 404);
-      assert.equal((await app.inject({ method: "PUT", url: "/api/sessions/t1/agent-tools", headers, payload: { toolsets: { notes: false } } })).statusCode, 404);
-    }
-
     // A card with a secret field, answered over HTTP.
     const waiting = rt.approvals.open(
       {

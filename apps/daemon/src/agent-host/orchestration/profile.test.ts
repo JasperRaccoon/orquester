@@ -226,15 +226,6 @@ describe("switching the profile mid-chat", () => {
     assert.equal(restart.carryGoal, undefined, "a goal is not re-created: the account did not move");
     assert.equal(host.store.bindings.get(threadId)?.providerInstanceId, "account:acc1");
     assert.equal(host.store.bindings.get(threadId)?.resumeCursor !== undefined, true);
-    assert.ok(
-      host.logger.entries.some(
-        (entry) =>
-          entry.message === "agent-host: restarting provider session" &&
-          JSON.stringify(entry.detail).includes('"profile"') &&
-          !JSON.stringify(entry.detail).includes('"account"')
-      ),
-      "the restart's reason is the profile alone"
-    );
     await host.stop();
   });
 

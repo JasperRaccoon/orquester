@@ -4,21 +4,10 @@ import {
   createDefaultPluginsConfig,
   parsePluginsConfig,
   pluginStateOf,
-  pluginsConfigPath,
   storedGptImageSettings,
   storedKnowledgeSettings,
-  storedTsCheckerEngine,
-  tsRustPluginDir,
-  tsRustPreloadPath,
-  tsrsEngineDir
+  storedTsCheckerEngine
 } from "./index.ts";
-
-test("plugin files live in the daemon dir", () => {
-  assert.equal(pluginsConfigPath("/base"), "/base/daemon/plugins.json");
-  assert.equal(tsRustPluginDir("/base"), "/base/daemon/plugins/ts-rust");
-  assert.equal(tsRustPreloadPath("/base"), "/base/daemon/plugins/ts-rust/preload.cjs");
-  assert.equal(tsrsEngineDir("/base"), "/base/daemon/plugins/ts-rust/tsrs");
-});
 
 test("a ts-rust record with an engine and tsrs's versions round-trips; a record without them still reads", () => {
   const record = {

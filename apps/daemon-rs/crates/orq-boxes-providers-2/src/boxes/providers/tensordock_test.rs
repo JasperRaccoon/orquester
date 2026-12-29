@@ -37,7 +37,6 @@ fn request(size: &str, region: &str) -> ProviderCreateRequest {
 #[rt::test]
 async fn linux_gpu_only_and_validate_checks_the_token() {
     assert_eq!(tensordock_adapter().kinds(), [BoxKind::LinuxGpu]);
-    assert!(tensordock_adapter().account_note().unwrap().contains("Windows"));
 
     let good = routed_fetch(vec![route("GET", "/api/v2/instances", [ok(f("instances-list.json"))])]);
     assert_eq!(tensordock_adapter().validate(&creds(), &call_options(&good.fetch)).await.unwrap(), Ok(()));

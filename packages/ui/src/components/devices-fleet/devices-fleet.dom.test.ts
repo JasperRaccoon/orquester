@@ -230,7 +230,10 @@ describe("the Devices fleet view", () => {
     assert.equal(selectedDeviceLease("chat-4"), "A1B2-ios-2");
   });
 
-  it("host cards drain, warm caches and destroy (after a confirmation naming the cost)", async () => {
+  it("host cards drain, warm caches and destroy (after a confirmation naming the cost)", async (t) => {
+    // The cost runs with the clock.
+    const now = Date.now();
+    t.mock.method(Date, "now", () => now);
     const api = await connect(stateOf(testFleet()));
     await render(createElement(DevicesFleetView, { thumbnailDeps: thumbnailDeps([]) }));
     const hostCard = (id: string) => document.querySelector(`[data-host-id="${id}"]`)!;

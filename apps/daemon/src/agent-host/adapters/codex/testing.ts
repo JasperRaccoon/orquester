@@ -118,12 +118,12 @@ export const buildGreenGoal = (overrides: Partial<AgentGoal> = {}): AgentGoal =>
 /**
  * What the server does with the parent's own card instead of waiting for its
  * answer, one frame per step, in order: the turn's `turn/completed` with that
- * status (`turn-interrupted`, `turn-failed`), or its own
+ * status (`turn-interrupted`), or its own
  * `serverRequest/resolved` naming the request. `["resolved"]` resolves it
  * mid-turn — the turn runs on until a Stop. `exit` is a crash: the process
  * exits (code 1) with the card still open, and no step after it runs.
  */
-export type MockParentAskEnd = ("turn-interrupted" | "turn-failed" | "resolved" | "exit")[];
+export type MockParentAskEnd = ("turn-interrupted" | "resolved" | "exit")[];
 
 /** One programmed turn. */
 export type MockTurnScript =
@@ -176,7 +176,7 @@ export type MockTurnScript =
    *
    * `afterAsking` ends the CHILD's side with the card still open instead of
    * waiting for the answer, one frame per step, in order: the child's own
-   * `turn/completed` with that status (`turn-interrupted`, `turn-failed`,
+   * `turn/completed` with that status (`turn-interrupted`,
    * `turn-completed`), its `thread/closed`, or the server's own
    * `serverRequest/resolved` naming the request (`resolved`). The item the
    * card asked about never completes, and an answer that comes anyway is only
@@ -190,7 +190,7 @@ export type MockTurnScript =
       childThreadId: string;
       item: "command" | "file-change" | "question";
       parentSettles?: "before-asking" | "while-asking";
-      afterAsking?: ("turn-interrupted" | "turn-failed" | "turn-completed" | "thread-closed" | "resolved")[];
+      afterAsking?: ("turn-interrupted" | "turn-completed" | "thread-closed" | "resolved")[];
     }
   | { kind: "silent" }
   /** Start a tool call and go silent: the liveness watchdog's WIDER window. */
@@ -280,8 +280,6 @@ export interface MockConfig {
   hangGoalSet?: boolean;
   /** Every `thread/goal/*` request is handled this many ms late: a slow goal store. */
   goalReplyDelayMs?: number;
-  /** The resume's goal snapshot goes out this many ms after the resume's reply. */
-  resumeGoalSnapshotDelayMs?: number;
   /**
    * A `thread/goal/set`'s reply goes out alone; 30 ms later an `updated`
    * carrying the goal as it was BEFORE the set — a progress flush queued
@@ -755,14 +753,7 @@ function handle(frame) {
       // The goal snapshot, after the reply: \`updated\` when there is a goal,
       // \`cleared\` when there is none (fixture 07).
       if (!config.noResumeGoalSnapshot) {
-        const snapshot = () => {
-          if (goal !== null) { sendGoalUpdated(null); } else { sendGoalCleared(); }
-        };
-        if (typeof config.resumeGoalSnapshotDelayMs === "number") {
-          setTimeout(snapshot, config.resumeGoalSnapshotDelayMs);
-        } else {
-          snapshot();
-        }
+        if (goal !== null) { sendGoalUpdated(null); } else { sendGoalCleared(); }
       }
       return;
     case "thread/goal/get":

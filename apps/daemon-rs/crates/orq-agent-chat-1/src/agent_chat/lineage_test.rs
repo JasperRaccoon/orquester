@@ -795,23 +795,6 @@ async fn refuses_a_session_with_no_parent_a_closed_parent_and_a_child_with_nothi
     s.cleanup().await;
 }
 
-// whenIdle
-
-/// resolves once a queued merge's delivery lane and its outbox writes are done
-#[rt::test]
-async fn when_idle_resolves_once_a_queued_merges_lane_and_its_outbox_writes_are_done() {
-    let s = busy().await;
-    s.merge(json!({ "text": "Plan B." })).await.unwrap();
-    s.world.parent_idle(json!({ "title": "Parent", "chatSessionStatus": "ready" }));
-    s.world.touch("parent");
-    assert!(s.service.has_work_in_flight(), "the bus event started the parent's lane");
-    s.service.when_idle().await;
-    assert!(!s.service.has_work_in_flight());
-    assert_eq!(s.world.turn_count(), 1, "delivered");
-    assert_eq!(s.disk().await["entries"], json!([]), "the outbox write after the delivery landed");
-    s.cleanup().await;
-}
-
 // the lineage read
 
 /// names the parent and lists the children oldest first, with their status

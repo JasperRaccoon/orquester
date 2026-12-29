@@ -194,7 +194,6 @@ async fn the_manifest() {
     let manifest = r.manifest("claude-1").await;
     assert_eq!(manifest.deny, ["orquester_remote"]);
     assert!(manifest.instructions.starts_with("## Orquester"));
-    assert!(!manifest.instructions.contains("request_toolset") && !manifest.instructions.contains("Off at chat start"));
     assert_eq!(r.launch("nobody").await, ThreadManifest::NoThread);
     // Owned by a workflow run: no always-Admin tool advertised.
     r.sessions(&[owned(json!({ "kind": "workflow", "workflowId": "wf", "runId": "r" }))]);
@@ -219,19 +218,6 @@ async fn the_daemon_pointing_read() {
     now.set(60_000);
     assert_eq!(r.daemon_pointing().await.unwrap().len(), 1, "a failed read keeps the last good list");
     assert_eq!(r.warnings.len(), 1, "and says so");
-}
-
-/// fail closed after an invalidation too: a failed re-read answers the last GOOD list, never []
-#[rt::test]
-async fn a_failed_re_read_answers_the_last_good_list() {
-    let r = rig();
-    r.pointing(200, servers(&[("claude", "orquester_remote", "bearer")]));
-    assert_eq!(r.daemon_pointing().await.unwrap().len(), 1);
-    r.refresher.invalidate_daemon_pointing();
-    r.pointing(500, json!({}));
-    assert_eq!(r.daemon_pointing().await.unwrap(), ["orquester_remote"]);
-    assert_eq!(r.manifest("claude-1").await.deny, ["orquester_remote"], "the denial stays");
-    assert!(r.warnings.len() >= 1);
 }
 
 /// the route's own refusals (its {error: {code}} envelope: a 404, a 400 for a projectPath
@@ -291,7 +277,6 @@ async fn the_manifest_route() {
     assert_eq!(check.json().unwrap()["tools"], json!(ALL));
     let launch = post(json!({ "threadId": "claude-1" }), "Bearer host").await.unwrap().json().unwrap();
     assert_eq!(launch["tools"], json!(ALL));
-    assert_eq!(launch.get("toolsets"), None, "the legacy toolsets field is no longer sent");
     app.close().await.unwrap();
 }
 

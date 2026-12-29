@@ -116,6 +116,9 @@ describe("integration: the HTTP block against a local server", () => {
             return;
           case "/hang":
             return; // never answers
+          case "/drop":
+            res.destroy();
+            return;
           case "/echo":
             res.writeHead(201, { "content-type": "application/json" });
             res.end(JSON.stringify({ method: req.method, body, contentType: req.headers["content-type"] ?? null }));
@@ -199,11 +202,7 @@ describe("integration: the HTTP block against a local server", () => {
     assert.equal(block.error?.kind, "limit_exceeded");
     ({ block } = await runHttp({ url: `${base}/hang`, timeoutSeconds: 0.2 }));
     assert.equal(block.error?.kind, "timeout");
-    const closed = createServer();
-    await new Promise<void>((resolve) => closed.listen(0, "127.0.0.1", resolve));
-    const port = (closed.address() as AddressInfo).port;
-    await new Promise<void>((resolve) => closed.close(() => resolve()));
-    ({ block } = await runHttp({ url: `http://127.0.0.1:${port}/` }));
+    ({ block } = await runHttp({ url: `${base}/drop` }));
     assert.equal(block.error?.kind, "network");
     ({ block } = await runHttp({ url: "{{ trigger.input }}" }, { input: "ftp://example.test/" }));
     assert.equal(block.error?.kind, "validation", "a rendered URL is checked at run time");

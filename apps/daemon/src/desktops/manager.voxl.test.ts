@@ -1,20 +1,21 @@
-import { test, type TestContext } from "node:test";
+import { mock, test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
-import { createServer, type Server } from "node:net";
+import { createServer, type AddressInfo, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { DesktopSummary, DesktopVoxlStatus } from "@orquester/api";
 import { desktopRuntimeDir, desktopsIndexPath } from "@orquester/config";
+import { LocalDesktopHost } from "./desktop-host.ts";
 import { DesktopManager, type DesktopManagerOptions, type DesktopTmux } from "./manager.ts";
 import { HOST, atomicWrite, noTracker, until } from "./manager-testing.ts";
 import { VoxlUnavailableError } from "./voxl-streams.ts";
 
 // The manager's voxl backend against a scripted tmux: the host writes `ready`; the `voxl` window
-// plays voxl as voxl-run.sh would run it — its listen line in `voxl.log` and a `/healthz` on the
-// port it was given — or a voxl that cannot bind its port, or one that exits. The manager's own
+// plays voxl as voxl-run.sh would run it — its listen line in `voxl.log` for the port it was given,
+// whose `/healthz` answers — or a voxl that cannot bind its port, or one that exits. The manager's own
 // watches drive everything; no X server, no real voxl.
 
 const VOXL: DesktopVoxlStatus = { available: true, version: "0.3.4", path: "/opt/orquester-tools/voxl/0.3.4/voxl" };
@@ -22,6 +23,20 @@ const NO_VOXL: DesktopVoxlStatus = { available: false, version: null, path: null
 
 /** Above every pid a system gives out. */
 const NO_PID = 0x7fffffff;
+
+/** Every allocated port's `/healthz`: it listens from the allocation on, so no other process can take the port first. */
+const healthServers = new Set<Server>();
+mock.method(LocalDesktopHost.prototype, "allocatePort", async () => {
+  const server = createServer((socket) => {
+    socket.once("data", () => socket.end("HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nok"));
+  });
+  healthServers.add(server);
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolve);
+  });
+  return (server.address() as AddressInfo).port;
+});
 
 type VoxlBehaviour = "listen" | "bind-fails-once" | "exits";
 
@@ -42,7 +57,6 @@ interface Harness {
 
 async function harness(t: TestContext, voxl: DesktopVoxlStatus | (() => Promise<DesktopVoxlStatus>)): Promise<Harness> {
   const appdir = await mkdtemp(join(tmpdir(), "orq-desktop-voxl-"));
-  const servers: Server[] = [];
   const h: Harness = {
     manager: undefined as unknown as DesktopManager,
     appdir,
@@ -81,11 +95,6 @@ async function harness(t: TestContext, voxl: DesktopVoxlStatus | (() => Promise<
         await atomicWrite(join(dir!, "voxl.exit"), "1\n");
         return;
       }
-      const server = createServer((socket) => {
-        socket.once("data", () => socket.end("HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nok"));
-      });
-      servers.push(server);
-      await new Promise<void>((resolve) => server.listen(port, "127.0.0.1", resolve));
       await writeFile(log, `[t INFO  voxl] listening on http://127.0.0.1:${port}\n`);
     },
     listServiceSessions: async () => h.sessions,
@@ -113,7 +122,8 @@ async function harness(t: TestContext, voxl: DesktopVoxlStatus | (() => Promise<
   h.manager = new DesktopManager(options);
   t.after(async () => {
     await h.manager.shutdown();
-    for (const server of servers) server.close();
+    for (const server of healthServers) server.close();
+    healthServers.clear();
     await rm(appdir, { recursive: true, force: true, maxRetries: 3 });
   });
   await h.manager.load();

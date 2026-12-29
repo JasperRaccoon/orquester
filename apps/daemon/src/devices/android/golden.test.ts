@@ -4,7 +4,7 @@ import { setImmediate } from "node:timers/promises";
 
 import { deviceProfile } from "@orquester/api";
 
-import { createGoldenSnapshot, fixDisplayCutout, GUEST_SETTINGS_SCRIPT, LEASE_BOOT_SCRIPT, waitForSettle } from "./golden.ts";
+import { createGoldenSnapshot, fixDisplayCutout, LEASE_BOOT_SCRIPT, waitForSettle } from "./golden.ts";
 import type { ExecFn } from "./exec.ts";
 import type { DeviceExecutor } from "./executor.ts";
 
@@ -34,10 +34,7 @@ test("settle: gives up after the limit (the snapshot is taken anyway); an exit f
   await assert.rejects(waitForSettle(async () => null, { maxMs: 60_000, threshold: 60 }), /exited/);
 });
 
-test("golden and lease guest commands disable animations; loaded dialogs are dismissed", () => {
-  for (const part of ["window_animation_scale 0", "transition_animation_scale 0", "animator_duration_scale 0", "screen_off_timeout 2147483647", "hide_error_dialogs 1", "svc power stayon true"]) {
-    assert.ok(GUEST_SETTINGS_SCRIPT.includes(part), part);
-  }
+test("the lease boot commands disable animations and dismiss loaded dialogs", () => {
   for (const part of ["window_animation_scale 0", "transition_animation_scale 0", "animator_duration_scale 0", "am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS"]) {
     assert.ok(LEASE_BOOT_SCRIPT.includes(part), part);
   }

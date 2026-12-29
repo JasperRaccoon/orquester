@@ -249,30 +249,28 @@ test("a temporary box gets no identity, and a sign request is refused", async ()
   }
 });
 
-for (const type of ["ed25519", "rsa"] as const) {
-  test(`ssh-keygen -Y sign through the agent is refused (${type})`, async () => {
-    const dir = await mkdtemp(join(tmpdir(), "orq-git-auth-"));
+test("ssh-keygen -Y sign through the agent is refused", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "orq-git-auth-"));
+  try {
+    const key = await keypair(dir, "acme", "ed25519");
+    const hub = register({ acme: account("acc-1", key) });
+    const { path, server } = await agentSocket(dir, hub, { boxId: "box-1", record: projectRecord("acme") });
     try {
-      const key = await keypair(dir, "acme", type);
-      const hub = register({ acme: account("acc-1", key) });
-      const { path, server } = await agentSocket(dir, hub, { boxId: "box-1", record: projectRecord("acme") });
-      try {
-        // Only the PUBLIC key is on the "box" side: ssh-keygen has to ask the agent, which must
-        // refuse an SSHSIG blob (it is no user-authentication request).
-        const pubOnly = join(dir, "box-key.pub");
-        await writeFile(pubOnly, `${key.publicKey}\n`);
-        const data = join(dir, "data.txt");
-        await writeFile(data, "a commit to sign\n");
-        await assert.rejects(exec("ssh-keygen", ["-Y", "sign", "-f", pubOnly, "-n", "git", data], { env: { ...process.env, SSH_AUTH_SOCK: path } }));
-        await assert.rejects(readFile(`${data}.sig`), { code: "ENOENT" });
-      } finally {
-        server.close();
-      }
+      // Only the PUBLIC key is on the "box" side: ssh-keygen has to ask the agent, which must
+      // refuse an SSHSIG blob (it is no user-authentication request).
+      const pubOnly = join(dir, "box-key.pub");
+      await writeFile(pubOnly, `${key.publicKey}\n`);
+      const data = join(dir, "data.txt");
+      await writeFile(data, "a commit to sign\n");
+      await assert.rejects(exec("ssh-keygen", ["-Y", "sign", "-f", pubOnly, "-n", "git", data], { env: { ...process.env, SSH_AUTH_SOCK: path } }));
+      await assert.rejects(readFile(`${data}.sig`), { code: "ENOENT" });
     } finally {
-      await rm(dir, { recursive: true, force: true });
+      server.close();
     }
-  });
-}
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
 
 // ---------------------------------------------------------------------------
 // Real OpenSSH: a throwaway sshd on loopback
@@ -673,13 +671,17 @@ test("host-key signatures verify for ed25519, RSA and ECDSA keys (real ssh-keyge
 // ---------------------------------------------------------------------------
 
 test("git.credential answers nothing for every operation, host and box", async () => {
-  const hub = register({ acme: account("acc-1", { keyPath: "/k", publicKey: "ssh-ed25519 AAAA" }) });
-  for (const context of [
+  const acme = { ...account("acc-1", { keyPath: "/keys/acme", publicKey: "ssh-ed25519 AAAA" }), token: "ghp_planted" };
+  const hub = register({ acme });
+  const contexts: BoxRequestContext[] = [
     { boxId: "box-1", record: projectRecord("acme") },
     { boxId: "box-2", record: temporaryRecord() }
-  ]) {
-    for (const operation of ["get", "store", "erase"] as const) {
-      assert.deepEqual(await hub.credential(context, { operation, input: "protocol=https\nhost=github.com\n" }), { output: "" });
+  ];
+  for (const context of contexts) {
+    for (const input of ["protocol=https\nhost=github.com\npath=octo/app.git\n\n", "protocol=https\nhost=github.com\nusername=octo\n\n", "protocol=https\nhost=gitlab.com\n\n"]) {
+      for (const operation of ["get", "store", "erase"] as const) {
+        assert.deepEqual(await hub.credential(context, { operation, input }), { output: "" }, `${context.boxId} ${operation} ${input}`);
+      }
     }
   }
 });

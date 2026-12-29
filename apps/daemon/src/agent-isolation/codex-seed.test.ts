@@ -59,6 +59,15 @@ describe("seedCodexHome", () => {
     }
   }
 
+  /** Every child that started, all of them gone. */
+  async function goneChildren(): Promise<number[]> {
+    const started = (await events()).filter((line) => line.event === "start").map((line) => Number(line.pid));
+    for (const pid of started) {
+      assert.throws(() => process.kill(pid, 0), { code: "ESRCH" }, `child ${pid} is gone`);
+    }
+    return started;
+  }
+
   async function assertLinked(): Promise<void> {
     const sessions = join(codexHome, "sessions");
     assert.ok((await lstat(sessions)).isSymbolicLink());
@@ -92,16 +101,14 @@ describe("seedCodexHome", () => {
     // Under load the deadline can fire before the fake has even installed its
     // handlers (no "exit" line then), so check the process itself: every child
     // that started must be gone once seeding has rejected.
-    const started = (await events()).filter((line) => line.event === "start").map((line) => Number(line.pid));
-    for (const pid of started) {
-      assert.throws(() => process.kill(pid, 0), { code: "ESRCH" }, `child ${pid} is gone`);
-    }
+    await goneChildren();
     assert.ok((await lstat(join(codexHome, "sessions"))).isDirectory());
   });
 
   it("kills a Codex that does not exit on stdin EOF and still links", async () => {
     await seedCodexHome(options({ FAKE_SEED_IGNORE_EOF: "1" }, { exitGraceMs: 100 }));
-    assert.ok((await events()).some((line) => line.event === "exit"));
+    // Under load SIGKILL can end it before its SIGTERM handler has run (no "exit" line then).
+    assert.equal((await goneChildren()).length, 1);
     await assertLinked();
   });
 

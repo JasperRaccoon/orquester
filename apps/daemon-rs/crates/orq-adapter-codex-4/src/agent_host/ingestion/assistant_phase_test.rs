@@ -102,48 +102,44 @@ async fn a_replayed_phase_word_is_kept() {
 
 // (b) No `data.phase`: `detail` is text, whatever it says
 
-const PHASE_WORDS: [&str; 2] = ["commentary", "Final_Answer"];
-
 /// `adapters/opencode/normalize.ts`: the completion repeats the text.
 fn opencode_completion(text: &str) -> Value {
     json!({ "itemType": "assistant_message", "status": "completed", "title": "Assistant message", "detail": text })
 }
 
-/// "live, streamed then completed (OpenCode's shape): ${text}"
+/// "live, streamed then completed (OpenCode's shape): "commentary""
 #[rt::test(paused)]
 async fn a_streamed_phase_word_is_an_answer() {
-    for text in PHASE_WORDS {
-        let turn = json!({ "turnId": "turn-1", "itemId": "part-1" });
-        let events = vec![
-            live("content.delta", json!({ "streamKind": "assistant_text", "delta": text }), &turn),
-            live("item.completed", opencode_completion(text), &turn),
-        ];
-        assert_eq!(seen(&fold_messages(&ingest_all(events).await), "assistant:part-1"), json!([text, "answer"]));
-    }
+    let text = "commentary";
+    let turn = json!({ "turnId": "turn-1", "itemId": "part-1" });
+    let events = vec![
+        live("content.delta", json!({ "streamKind": "assistant_text", "delta": text }), &turn),
+        live("item.completed", opencode_completion(text), &turn),
+    ];
+    assert_eq!(seen(&fold_messages(&ingest_all(events).await), "assistant:part-1"), json!([text, "answer"]));
 }
 
 /// "live, a completion standing in for deltas that never came: ${text}"
 #[rt::test(paused)]
 async fn a_completed_phase_word_is_an_answer() {
-    for text in PHASE_WORDS {
+    for text in ["commentary", "Final_Answer"] {
         let events = vec![live("item.completed", opencode_completion(text), &json!({ "turnId": "turn-1", "itemId": "part-1" }))];
         assert_eq!(seen(&fold_messages(&ingest_all(events).await), "assistant:part-1"), json!([text, "answer"]));
     }
 }
 
-/// "history (Grok's and OpenCode's shape): ${text}"
+/// "history (Grok's and OpenCode's shape): "commentary""
 #[rt::test(paused)]
 async fn a_historical_phase_word_is_an_answer() {
-    for text in PHASE_WORDS {
-        let turn = json!({ "turnId": "turn-1" });
-        let completion = json!({ "itemType": "assistant_message", "status": "completed", "detail": text });
-        let events = vec![
-            historical("turn.started", json!({}), &turn),
-            historical("item.completed", completion, &json!({ "turnId": "turn-1", "itemId": "a1" })),
-            historical("turn.completed", json!({ "state": "completed" }), &turn),
-        ];
-        assert_eq!(seen(&fold_messages(&ingest_all(events).await), "assistant:a1"), json!([text, "answer"]));
-    }
+    let text = "commentary";
+    let turn = json!({ "turnId": "turn-1" });
+    let completion = json!({ "itemType": "assistant_message", "status": "completed", "detail": text });
+    let events = vec![
+        historical("turn.started", json!({}), &turn),
+        historical("item.completed", completion, &json!({ "turnId": "turn-1", "itemId": "a1" })),
+        historical("turn.completed", json!({ "state": "completed" }), &turn),
+    ];
+    assert_eq!(seen(&fold_messages(&ingest_all(events).await), "assistant:a1"), json!([text, "answer"]));
 }
 
 // (c) Codex live, the phase in BOTH fields: unchanged, on the real captures

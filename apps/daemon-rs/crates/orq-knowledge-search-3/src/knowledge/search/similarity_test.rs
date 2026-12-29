@@ -612,8 +612,9 @@ fn cone_concepts(cone: &Cone) -> Vec<Value> {
         // On every entry: the author of research notes, and a channel everything mentions.
         typed("person-claude", "Claude (research)", &all, "Person"),
         typed("channel-tiktok", "TikTok", &all, "Channel"),
-        // On every pricing entry and nowhere else: as distinctive as it gets, but a publisher.
+        // On every pricing entry and nowhere else: as distinctive as it gets, but publishers.
         typed("organization-apple", "Apple", &cone.first("pricing", 5), "Organization"),
+        typed("company-revenuecat", "RevenueCat Inc", &cone.first("pricing", 5), "Company"),
         typed("topic-paywalls", "Paywalls", &cone.first("pricing", 4), "Topic"),
         typed("tactic-us", "US accounts", &cone.first("tiktok", 4), "Tactic"),
         typed("tactic-alternatives", "Alternatives pages", &cone.first("seo", 3), "Tactic"),
@@ -624,29 +625,6 @@ fn cone_concepts(cone: &Cone) -> Vec<Value> {
 /// Every cluster's best concept alike, and a next-best one for pricing.
 fn growth(cone: &Cone) -> [Value; 2] {
     [on("topic-growth", "Growth", &cone.everyone()), on("topic-budgets", "Budgets", &cone.first("pricing", 3))]
-}
-
-/// graph: labels never name a person or organization, and prefer a concept distinctive of the cluster
-#[rt::test]
-async fn graph_labels_prefer_a_distinctive_concept() {
-    let cone = cone(THREE_TOPICS);
-    let mut nodes = cone_concepts(&cone);
-    nodes.push(typed("company-revenuecat", "RevenueCat Inc", &cone.first("pricing", 5), "Company"));
-    cone.s.load(&nodes, &[]).await;
-    let g = cone.s.draw(None, None, &cone.s.all).await;
-    // "TikTok" is on every entry of each cluster, but only a third of its entries are in any one.
-    assert_eq!(cone.labels_by_topic(&g), [("pricing", "Paywalls"), ("tiktok", "US accounts"), ("seo", "Alternatives pages")]);
-}
-
-/// graph: two clusters never share a label when another one fits
-#[rt::test]
-async fn graph_two_clusters_never_share_a_label() {
-    let cone = cone(THREE_TOPICS);
-    cone.s.load(&growth(&cone), &[]).await;
-    let g = cone.s.draw(None, None, &cone.s.all).await;
-    // Pricing has a next-best concept; of the other two (tied, the newest cluster first) one gets "Growth" and the other its title words.
-    assert_eq!(cone.labels_by_topic(&g), [("pricing", "Budgets"), ("tiktok", "tiktok note"), ("seo", "Growth")]);
-    assert_eq!(g.clusters.len(), 3);
 }
 
 // Crossed with the concept graph
@@ -916,6 +894,8 @@ async fn graph_cluster_concepts_best_first() {
     let cone = cone(THREE_TOPICS);
     cone.s.load(&cone_concepts(&cone), &[]).await;
     let g = cone.s.draw(None, None, &cone.s.all).await;
+    // "TikTok" is on every entry of each cluster, but only a third of its entries are in any one.
+    assert_eq!(cone.labels_by_topic(&g), [("pricing", "Paywalls"), ("tiktok", "US accounts"), ("seo", "Alternatives pages")]);
     let pricing = [concept("topic-paywalls", "Paywalls", "Topic"), concept("channel-tiktok", "TikTok", "Channel")];
     assert_eq!(cone.cluster(&g, "pricing").concepts.as_deref(), Some(&pricing[..]));
     assert_eq!(cone.concepts(&g, "tiktok"), ["US accounts", "TikTok"]);
@@ -931,9 +911,10 @@ async fn graph_cluster_concepts_under_another_label() {
     let cone = cone(THREE_TOPICS);
     cone.s.load(&growth(&cone), &[]).await;
     let g = cone.s.draw(None, None, &cone.s.all).await;
+    // Pricing has a next-best concept; of the other two (tied, the newest cluster first) one gets "Growth" and the other its title words.
+    assert_eq!(cone.labels_by_topic(&g), [("pricing", "Budgets"), ("tiktok", "tiktok note"), ("seo", "Growth")]);
     assert_eq!(cone.concepts(&g, "pricing"), ["Budgets", "Growth"]);
     assert_eq!(cone.concepts(&g, "seo"), ["Growth"]);
-    assert_eq!(cone.cluster(&g, "tiktok").label.as_deref(), Some("tiktok note"));
     assert_eq!(cone.concepts(&g, "tiktok"), ["Growth"]);
 }
 

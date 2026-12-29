@@ -3,9 +3,7 @@ import { test } from "node:test";
 import {
   isRepoIconFileName,
   parseRepoIdentitiesConfig,
-  repoIconFileOfEntry,
-  repoIconsDir,
-  repoIdentitiesPath
+  repoIconFileOfEntry
 } from "./index.ts";
 
 const record = (overrides: Record<string, unknown> = {}): Record<string, unknown> => ({
@@ -22,11 +20,6 @@ const image = (overrides: Record<string, unknown> = {}): Record<string, unknown>
   contentType: "image/png",
   version: "abc123",
   ...overrides
-});
-
-test("the store and its icons live beside the other daemon-owned indexes", () => {
-  assert.equal(repoIdentitiesPath("/srv/orq"), "/srv/orq/daemon/repo-identities.json");
-  assert.equal(repoIconsDir("/srv/orq"), "/srv/orq/daemon/repo-icons");
 });
 
 test("a well-formed store round-trips unchanged", () => {

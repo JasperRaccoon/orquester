@@ -40,7 +40,6 @@ async fn a_steps_chat_records_its_report() {
         let result = report(&api, who, args.clone()).await;
         ok(&result);
         assert_eq!(block_text(&result, 0), STEP_REPORT_RECORDED);
-        assert_eq!(STEP_REPORT_RECORDED, "Recorded. End your turn now.");
     }
     // The body names no session: the route takes the step from the caller's principal.
     assert_eq!(calls(&api).iter().map(|call| call["body"].clone()).collect::<Vec<_>>(), [args.clone(), args]);

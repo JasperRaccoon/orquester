@@ -109,14 +109,6 @@ test("every conversation is attributed to the home it was read from", async () =
     "acct-1",
     "from a managed account"
   );
-  // The retired model proxy's launcher homes stay on disk until removed by
-  // hand; nothing can relaunch under them, so they are not scanned.
-  await writeClaudeTranscript(
-    join(daemonDir, "cliproxy", "claude-home-claudemix"),
-    projectPath,
-    "proxy-1",
-    "from a retired proxy launcher"
-  );
 
   const rows = await listAgentConversations(projectPath, { daemonDir, accountIds: new Set(["acc1f2e3"]) });
   const byId = new Map(rows.map((row) => [row.id, row]));

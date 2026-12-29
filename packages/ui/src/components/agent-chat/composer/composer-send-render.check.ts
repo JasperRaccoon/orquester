@@ -21,7 +21,7 @@ import { releaseThreadStore } from "../../../lib/agent-chat/store";
 import type { RewindTarget } from "../../../lib/agent-chat/rewind.logic";
 import { OrquesterProvider } from "../../../context/orquester-context";
 import { ChatComposer } from "./ChatComposer";
-import { NO_PENDING_REQUESTS } from "./composer-pending-send";
+import { NO_PENDING_REQUESTS, QUESTION_HINT, REDIRECT_HINT } from "./composer-pending-send";
 import { beginComposerSend } from "./composer-sends";
 
 /**
@@ -139,14 +139,15 @@ const overApproval = composer("C", {
   actionableProposedPlan: null,
   pendingRequests: { approvalIds: ["req-1"], respondingRequestIds: [], hasQuestion: false }
 });
-assert.match(overApproval, /data-composer-pending-hint="true"[^>]*>Sending declines the pending request and redirects the agent\.</);
+assert.match(overApproval, /data-composer-pending-hint="true"/);
+assert.ok(overApproval.includes(`>${REDIRECT_HINT}<`));
 assert.doesNotMatch(overApproval, /<textarea[^>]*disabled/, "the field stays usable");
 const overQuestion = composer("C", {
   hasPendingRequest: true,
   actionableProposedPlan: null,
   pendingRequests: { approvalIds: [], respondingRequestIds: [], hasQuestion: true }
 });
-assert.match(overQuestion, />Sending answers the question above\.</);
+assert.ok(overQuestion.includes(`>${QUESTION_HINT}<`));
 
 releaseThreadStore("A");
 releaseThreadStore("B");

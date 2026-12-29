@@ -515,7 +515,6 @@ async fn send_message_none() {
     refused(&out, "PENDING_REQUEST");
     let out = body(&out);
     assert!(text(&out, "message").contains("reply \"wait\" or \"notify\""));
-    assert!(!re!("answer_question|resolve_approval|dismiss_question").test(text(&out, "message")));
 }
 
 /// send_message refusals: self, the exchange cap (before any route), a broader target, implementPlan while planning or with a text
@@ -1283,14 +1282,17 @@ async fn wait_for_session_from_an_external_client() {
     let flagged =
         SessionSummary { title: "Peer".into(), activity: Some(json::from_value(activity).unwrap()), ..tab("peer", &world.own) };
     let sessions = world.tabs().into_iter().filter(|session| session.id != "peer").chain([flagged]).collect();
-    let r = world.rig_of(sessions, vec![]);
+    let clock = Cell::new(date::parse_ms("2026-09-22T12:00:00.000Z").unwrap());
+    let now = move || {
+        clock.set(clock.get() + 3_600_000);
+        clock.get()
+    };
+    let r = Rig { now: Some(Rc::new(now)), ..world.rig_of(sessions, vec![]) };
     let out = ok(&r.external("wait_for_session", json!({ "sessionId": "peer", "after": stamp(1), "timeoutSeconds": 1 })).await);
     assert_eq!(out["cursor"], json!(stamp(7)));
     assert_eq!(out["state"], "idle");
     assert_eq!(out["reply"], "reply of peer");
     refused(&r.external("wait_for_session", json!({ "sessionId": "peer", "project": "x/y" })).await, "INVALID_ARGUMENT");
-    // timeoutMs is gone.
-    refused(&r.external("wait_for_session", json!({ "timeoutMs": 1_000 })).await, "INVALID_ARGUMENT");
 }
 
 /// external fork_session and merge_back_session: a fork through a turn is nobody's child, a merge-back answers its delivery, and mergeId + action

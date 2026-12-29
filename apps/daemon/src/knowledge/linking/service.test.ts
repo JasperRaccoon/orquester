@@ -1677,7 +1677,8 @@ describe("KnowledgeLinkingService — phase 2: link gaps and pair checks", () =>
     await recorded;
     await h.service.pairChecksIdle();
     assert.deepEqual(h.service.pairChecks.all().map((c) => [c.a, c.b, c.verdict]), [[ID(1), ID(2), "consistent"]]);
-    const state = await readState(h);
+    // The round's last save is not awaited by the round: `withoutRuns` waits for it to land.
+    const state = await h.service.withoutRuns(() => readState(h));
     const runTokens = state.recentRuns.reduce((sum, run) => sum + run.tokensIn, 0);
     assert.ok(state.tokens.total.in > runTokens, "the round's chats count too");
     assert.ok(state.workers.some((w) => w.runId.startsWith("kp_") && w.state === "done"));
@@ -1831,7 +1832,8 @@ describe("KnowledgeLinkingService — round task sources", () => {
     assert.ok(round.calls.length > 0 && round.calls.every((state) => state === "idle"), JSON.stringify(round.calls));
     const roundIds = new Set(h.service.snapshot().workers.filter((w) => w.runId.startsWith("kp_")).map((w) => w.runId));
     assert.equal(roundIds.size, 3, "three rounds: 2 + 2 + 1");
-    const state = await readState(h);
+    // The last round's save is not awaited by the round: `withoutRuns` waits for it to land.
+    const state = await h.service.withoutRuns(() => readState(h));
     const runTokens = state.recentRuns.reduce((sum, run) => sum + run.tokensIn, 0);
     assert.ok(state.tokens.total.in > runTokens, "the round's chats count");
     // More work: nothing is asked again.

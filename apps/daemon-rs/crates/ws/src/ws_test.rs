@@ -412,32 +412,39 @@ fn both_sides_see_what_they_see_in_node() {
     let failed: Rc<RefCell<Vec<String>>> = Rc::default();
     let (queue, bad, at) = (Rc::new(RefCell::new(programs.into_iter())), failed.clone(), dir.to_str().unwrap().to_string());
     rt::runtime::run_test(false, async move {
-        let paths = Rc::new(Cell::new(0));
-        let workers = (0..12).map(|_| {
-            let (queue, bad, at, paths) = (queue.clone(), bad.clone(), at.clone(), paths.clone());
-            async move {
-                loop {
-                    let Some(p) = queue.borrow_mut().next() else { return };
-                    let mut got = Value::Null;
-                    // What a turn holds depends on how busy the machine is.
-                    for _ in 0..3 {
-                        paths.set(paths.get() + 1);
-                        let run = program(p["spec"].clone(), format!("{at}/{}", paths.get()));
-                        got = rt::time::timeout(3_000, run).await.unwrap_or_else(|| json!("stuck"));
-                        if got == p["log"] {
-                            break;
-                        }
-                    }
-                    if file_given {
-                        eprintln!("{} {}", got == p["log"], p["name"]);
-                    }
-                    if got != p["log"] {
-                        bad.borrow_mut().push(format!("{}\n  spec {}\n  node {}\n  rust {got}", p["name"], p["spec"], p["log"]));
-                    }
+        let paths = Cell::new(0);
+        let attempt = async |p: &Value| {
+            paths.set(paths.get() + 1);
+            let run = program(p["spec"].clone(), format!("{at}/{}", paths.get()));
+            rt::time::timeout(30_000, run).await.unwrap_or_else(|| json!("stuck"))
+        };
+        let differed = RefCell::new(Vec::new());
+        let workers = (0..12).map(async |_| {
+            loop {
+                let Some(p) = queue.borrow_mut().next() else { return };
+                let got = attempt(&p).await;
+                if got != p["log"] {
+                    differed.borrow_mut().push((p, got));
+                } else if file_given {
+                    eprintln!("true {}", p["name"]);
                 }
             }
         });
         futures::future::join_all(workers).await;
+        // What a turn holds depends on how busy the machine is: what differed is run again by itself.
+        for (p, mut got) in differed.take() {
+            for _ in 0..2 {
+                if got != p["log"] {
+                    got = attempt(&p).await;
+                }
+            }
+            if file_given {
+                eprintln!("{} {}", got == p["log"], p["name"]);
+            }
+            if got != p["log"] {
+                bad.borrow_mut().push(format!("{}\n  spec {}\n  node {}\n  rust {got}", p["name"], p["spec"], p["log"]));
+            }
+        }
     });
     std::fs::remove_dir_all(&dir).unwrap();
     let failed = failed.borrow();

@@ -236,20 +236,6 @@ async fn answers_every_task_with_fresh_chats() {
     assert_eq!(h.pool.size(), 0);
 }
 
-/// reads each chat's usage BEFORE stopping it (stopping deletes the chat and its usage): tokens are counted
-#[rt::test]
-async fn reads_usage_before_stopping() {
-    let h = harness(Setup { concurrency: 1, budget: Some(SessionBudget { tasks: 2, tokens: 1_000_000 }), ..Setup::default() }).await;
-    h.add_tasks(3).await;
-    h.drain(3).await;
-    assert_eq!(h.tokens(), [("w1".to_owned(), 2000, 200), ("w2".to_owned(), 1000, 100)]);
-    for session in h.sessions() {
-        let calls = h.port.calls.borrow();
-        let at = |call: &str| calls.iter().position(|seen| *seen == format!("{call}:{}", session.id));
-        assert!(at("usage").is_some() && at("usage") < at("stop"), "usage read before stop for {}: {}", session.id, calls.join(", "));
-    }
-}
-
 /// stop() interrupts a working chat's turn and lets it end before reading its usage: the last turn's tokens count
 #[rt::test]
 async fn stop_lets_the_running_turn_end_before_reading_usage() {

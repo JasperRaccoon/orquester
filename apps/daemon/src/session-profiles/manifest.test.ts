@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
@@ -37,7 +37,7 @@ describe("prepared manifest", () => {
     assert.equal(read.agent, "codex");
     assert.deepEqual(read.agentSection, { codexHome: "/x", future: [1] });
     assert.equal((read as Record<string, unknown>).futureEnvelope, true);
-    assert.ok(!(await readFile(join(dir, PREPARED_MANIFEST_FILE), "utf8")).includes(".tmp"));
+    assert.deepEqual(await readdir(dir), [PREPARED_MANIFEST_FILE]);
   });
 
   it("fails a launch whose prepared dir is missing, unreadable, or for another profile, revision or agent", async () => {

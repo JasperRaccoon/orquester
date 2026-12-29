@@ -115,6 +115,7 @@ async fn start_host(appdir: &str, env: &Env, on_stopped: Option<Rc<dyn Fn()>>) -
         env: Some(env.clone()),
         logger: Some(Rc::new(Quiet)),
         on_stopped,
+        teardown_consume_ms: Some(60_000),
         ..Default::default()
     };
     let host = start_agent_host(options).await.unwrap();

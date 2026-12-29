@@ -119,12 +119,13 @@ test("a turn's start mark is bounded: an older daemon's 400 and a daemon that ne
     // Any other thread: never answered; the client's deadline ends the wait and drops the request.
   });
   try {
-    const sync = createDaemonBoxSyncClient({ socketPath: () => fake.socketPath, token: "t", turnStartTimeoutMs: 50 });
+    const client = { socketPath: () => fake.socketPath, token: "t" };
     await assert.rejects(
-      sync.turnStarted("box-1", "old"),
+      createDaemonBoxSyncClient(client).turnStarted("box-1", "old"),
       (error: unknown) => error instanceof BoxDaemonCallError && error.code === "INVALID_ARGUMENT" && error.status === 400
     );
-    await assert.rejects(sync.turnStarted("box-1", "stuck"), (error: unknown) => error instanceof BoxDaemonCallError && error.code === "TIMEOUT");
+    const hasty = createDaemonBoxSyncClient({ ...client, turnStartTimeoutMs: 50 });
+    await assert.rejects(hasty.turnStarted("box-1", "stuck"), (error: unknown) => error instanceof BoxDaemonCallError && error.code === "TIMEOUT");
   } finally {
     await fake.close();
   }

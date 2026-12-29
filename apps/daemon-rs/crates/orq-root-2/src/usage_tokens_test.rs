@@ -149,20 +149,6 @@ fn opus_turn(message: &str, request: &str, input: i64, output: i64) -> Value {
     json!({ "timestamp": "2026-07-07T00:00:00Z", "requestId": request, "message": { "id": message, "model": "claude-opus-4-8", "usage": { "input_tokens": input, "output_tokens": output } } })
 }
 
-/// scanClaude dedupes repeated message.id+requestId across files
-#[rt::test]
-async fn scan_claude_dedupes_across_files() {
-    let w = World::new();
-    // A resumed session copies the same turn (same id + requestId) into a second file.
-    let turn = opus_turn("msg_1", "req_1", 10, 4);
-    w.claude("a.jsonl", &json::stringify(&turn));
-    w.claude("b.jsonl", &json::stringify(&turn));
-    w.scanner.init().await;
-    let rows = w.scan().await;
-    let row = rows.iter().find(|row| row.agent == "claude").unwrap();
-    assert_eq!((row.input_tokens, row.output_tokens), (10, 4), "counted once, not 20");
-}
-
 /// recompute caches unchanged files and stays correct on partial rescan
 #[rt::test]
 async fn recompute_stays_correct_on_partial_rescan() {

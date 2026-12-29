@@ -1008,22 +1008,6 @@ async fn boot_with_unknown_leases(h: &Harness) -> String {
     v1
 }
 
-/// collects again once the leases become knowable (the host turned healthy after boot)
-#[rt::test]
-async fn collects_again_once_the_leases_become_knowable() {
-    let leases: Rc<Leases> = Rc::default();
-    leases.fail.set(true); // boot: the agent host is not adopted yet
-    let h = setup_with(&[&Rc::new(FakePreparer::of(CLAUDE))], collecting(&leases)).await;
-    let v1 = boot_with_unknown_leases(&h).await;
-
-    leases.fail.set(false);
-    let collected = gone(&h.root(), v1.clone());
-    leases.available.emit(&());
-    collected.await;
-    assert!(!fs::exists(&v1).await, "collected as soon as the leases can be read");
-    h.lifecycle.stop();
-}
-
 /// skips quietly while the host is not adopted yet, then collects once it is (no boot false alarm)
 #[rt::test]
 async fn skips_quietly_while_the_host_is_not_adopted_yet() {

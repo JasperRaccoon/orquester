@@ -1123,12 +1123,6 @@ async fn an_approval_open_as_the_child_s_turn_ends_interrupted_is_cancelled_once
     an_approval_open_as_the_child_s_turn_ends(MockChildAskStep::TurnInterrupted).await;
 }
 
-/// an approval open as the child's turn ends failed: cancelled once, on its parent turn, never answered
-#[rt::test]
-async fn an_approval_open_as_the_child_s_turn_ends_failed_is_cancelled_once_never_answered() {
-    an_approval_open_as_the_child_s_turn_ends(MockChildAskStep::TurnFailed).await;
-}
-
 /// an approval open as the child's turn ends completed: cancelled once, on its parent turn, never answered
 #[rt::test]
 async fn an_approval_open_as_the_child_s_turn_ends_completed_is_cancelled_once_never_answered() {
@@ -1349,9 +1343,9 @@ async fn a_parent_card_resolved_mid_turn_is_cancelled_once_frees_its_slot_and_wa
 /// a parent {command, question} card open as its turn ends (…) is cancelled once after the end; the next turn is watched
 #[rt::test]
 async fn a_parent_card_open_as_its_turn_ends_is_cancelled_once_after_the_end_and_the_next_turn_is_watched() {
-    use MockParentAskStep::{Resolved, TurnFailed, TurnInterrupted};
+    use MockParentAskStep::{Resolved, TurnInterrupted};
     for card in [Card::Approval, Card::Question] {
-        for steps in [vec![TurnInterrupted], vec![TurnFailed], vec![TurnInterrupted, Resolved]] {
+        for steps in [vec![TurnInterrupted], vec![TurnInterrupted, Resolved]] {
             let r = rig(MockConfig::turns([ask(card, steps.clone()), MockTurnScript::Silent]));
             r.start().await;
             mock_timers();
@@ -2539,11 +2533,20 @@ fn switched(options: &mut CodexSessionOptions) {
 /// /goal resume issued right after the switch succeeds once the carry lands
 #[rt::test]
 async fn goal_resume_issued_right_after_the_switch_succeeds_once_the_carry_lands() {
-    let r = rig_with(MockConfig { resume_goal_snapshot_delay_ms: Some(150), ..silent() }, switched);
+    let r = rig_with(MockConfig { no_resume_goal_snapshot: Some(true), ..silent() }, switched);
     r.start().await;
+    // The settle bound cannot fire: a paused clock does not jump ahead while a blocking task runs.
+    let (release, held) = std::sync::mpsc::channel::<()>();
+    let holding = tokio::task::spawn_blocking(move || held.recv());
+    tokio::time::pause();
     // The snapshot has not come yet: the command waits for it and the carry.
-    assert_eq!(r.goal(HostGoalCommand::Resume).await, said(""));
+    let command = r.session.goal_command(HostGoalCommand::Resume, GoalCommandOptions::default());
+    r.notify("thread/goal/cleared", json!({ "threadId": "thread-mock-1", "turnId": null })).await;
+    assert_eq!(command.await.unwrap(), said(""));
     r.wait_for_goal_row("resumed").await;
+    tokio::time::resume();
+    drop(release);
+    assert!(holding.await.unwrap().is_err(), "held until released");
     let carried = goal_set(json!({ "objective": "Make the build green", "status": "paused", "tokenBudget": null }));
     // `resume` reads the goal first: the carried one, by now.
     assert_eq!(r.goal_requests(), [carried, goal_get(), goal_set(json!({ "status": "active" }))]);

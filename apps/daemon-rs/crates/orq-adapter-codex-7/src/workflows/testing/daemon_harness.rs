@@ -440,7 +440,3 @@ where
     deadline.off(on_abort);
     outcome
 }
-
-#[cfg(test)]
-#[path = "daemon_harness_test.rs"]
-mod daemon_harness_test;

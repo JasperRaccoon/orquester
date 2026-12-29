@@ -21,7 +21,3 @@ pub fn claude_json_path(env: &Env) -> String {
         None => path::join(&[&os::homedir(), ".claude.json"]),
     }
 }
-
-#[cfg(test)]
-#[path = "config_dir_test.rs"]
-mod config_dir_test;

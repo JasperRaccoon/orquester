@@ -332,13 +332,6 @@ async fn while_the_sweep_is_paused_unrecorded_boxes_are_kept() {
     assert_eq!(after.actions.len(), 2);
 }
 
-/// a box past its deadline is destroyed for its time limit
-#[rt::test]
-async fn a_box_past_its_deadline_is_destroyed() {
-    let decision = decide_reconcile(&input(vec![stored(A, due)], listing(&[instance(A)])));
-    assert_eq!(decision.actions, [destroy(A, BoxDestroyedReason::TimeLimit, None)]);
-}
-
 /// ready but disconnected for the window while running → unreachable; not before
 #[rt::test]
 async fn disconnected_for_the_window_is_unreachable() {

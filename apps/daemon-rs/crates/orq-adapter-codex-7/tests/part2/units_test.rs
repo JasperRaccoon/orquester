@@ -22,33 +22,11 @@ use std::rc::Rc;
 
 // item classification — typed on the generated discriminants
 
-/// {dynamicToolCall, collabAgentToolCall, webSearch, imageView, sleep} → its item type
+/// sleep → unknown, without an unknown type
 #[test]
-fn an_item_is_classified_by_its_type() {
-    let cases = [
-        (
-            json!({
-                "type": "dynamicToolCall", "id": "i", "namespace": null, "tool": "t", "arguments": {}, "status": "completed", "contentItems": null,
-                "success": true, "durationMs": 1
-            }),
-            CanonicalItemType::DynamicToolCall,
-        ),
-        (
-            json!({
-                "type": "collabAgentToolCall", "id": "i", "tool": "spawnAgent", "status": "inProgress", "senderThreadId": "a", "receiverThreadIds": [],
-                "prompt": null, "model": null, "reasoningEffort": null, "agentsStates": {}
-            }),
-            CanonicalItemType::CollabAgentToolCall,
-        ),
-        (json!({ "type": "webSearch", "id": "i", "query": "q", "action": null, "results": null }), CanonicalItemType::WebSearch),
-        (json!({ "type": "imageView", "id": "i", "path": "/a.png" }), CanonicalItemType::ImageView),
-        (json!({ "type": "sleep", "id": "i", "durationMs": 1000 }), CanonicalItemType::Unknown),
-    ];
-    for (item, item_type) in cases {
-        let classified = classify_item(&item, None);
-        assert_eq!(classified.item_type, item_type, "{item}");
-        assert_eq!(classified.unknown_type, None, "{item}");
-    }
+fn sleep_is_unknown_without_an_unknown_type() {
+    let classified = classify_item(&json!({ "type": "sleep", "id": "i", "durationMs": 1000 }), None);
+    assert_eq!((classified.item_type, classified.unknown_type), (CanonicalItemType::Unknown, None));
 }
 
 /// an MCP App call keeps its result bounded: image bytes, base64 blobs and oversized text never reach the log
@@ -445,13 +423,20 @@ async fn re_probing_a_cwd_replaces_its_skills_without_duplicating_its_overlay() 
 async fn retains_the_most_recent_16_cwd_overlays_and_evicts_the_oldest() {
     let r = AdapterRig::new().await;
     let cwds: Vec<String> = (0..17).map(|index: i32| path::join(&[&r.server.dir, &index.to_string()])).collect();
-    let mut snapshot = Value::Null;
     for cwd in &cwds {
         crate::support::mkdirs(cwd);
-        snapshot = json::to_value(&r.refresh(cwd).await);
     }
-    let kept: Vec<_> = snapshot["workspaceSnapshots"].as_array().unwrap().iter().map(|entry| entry["cwd"].as_str().unwrap()).collect();
-    assert_eq!(kept, cwds[1..]);
+    // Only the first (evicted) and the last (evicting) need an order; the ones between overlap.
+    r.refresh(&cwds[0]).await;
+    for group in cwds[1..16].chunks(5) {
+        futures::future::join_all(group.iter().map(|cwd| r.refresh(cwd))).await;
+    }
+    let snapshot = json::to_value(&r.refresh(&cwds[16]).await);
+    let mut kept: Vec<_> = snapshot["workspaceSnapshots"].as_array().unwrap().iter().map(|entry| entry["cwd"].as_str().unwrap()).collect();
+    kept.sort();
+    let mut expected = cwds[1..].to_vec();
+    expected.sort();
+    assert_eq!(kept, expected);
     r.adapter.stop_all().await.unwrap();
 }
 

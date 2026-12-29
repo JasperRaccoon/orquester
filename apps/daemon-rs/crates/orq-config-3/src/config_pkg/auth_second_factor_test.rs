@@ -1,18 +1,12 @@
 //! Port of packages/config/src/auth-second-factor.test.ts: unknown keys and fields survive, recovery codes this build cannot read are kept and
 //! never accepted, and anything that is not a readable version-1 file is an error (the daemon then fails closed).
-use crate::config_pkg::{auth_second_factor_path, parse_auth_second_factor_file, serialize_auth_second_factor_file};
+use crate::config_pkg::{parse_auth_second_factor_file, serialize_auth_second_factor_file};
 use rt::json::{self, Value};
 use serde_json::json;
 
 const SECRET: &str = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP";
 fn totp() -> Value {
     json!({ "secret": SECRET, "enabledAt": "2026-11-22T10:00:00.000Z", "lastUsedStep": 59000000 })
-}
-
-/// lives beside daemon.json
-#[test]
-fn lives_beside_daemon_json() {
-    assert_eq!(auth_second_factor_path("/appdir"), "/appdir/daemon/auth-second-factor.json");
 }
 
 /// unknown top-level keys and record fields survive a rewrite

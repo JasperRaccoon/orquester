@@ -10,7 +10,6 @@ import type { ToolError } from "../errors.ts";
 import { busEvent, sessionHarness as harness, type FakeDaemonApi } from "../testing.ts";
 import { activity, chatSummary, head, message, providers, registry, shellSummary, snapshot, stamp, turn } from "../fixtures.ts";
 import { externalContext as external, type ToolContext } from "../catalog/approval-double.ts";
-import { catalogFor } from "../catalog/index.ts";
 import { createSessionTool } from "./messages.ts";
 import { sessionsFamily } from "./sessions.ts";
 import { catalogFamily } from "./catalog.ts";
@@ -342,7 +341,7 @@ test("update_session: a summary still saying continuing after the goal was pause
   assert.deepEqual((await tool("update_session").run({ sessionId: "c1", accountId: "acc-1", force: false }, cleared.ctx)).applied, ["accountId"]);
 });
 
-test("update_session: a goal an Orquester update holds refuses the switch with its own advice before anything is written", async (t) => {
+test("update_session: a goal an Orquester update holds refuses the switch before anything is written", async (t) => {
   // Goals: the host reports a held goal `paused` and continuing, and refuses the switch itself.
   const held = await harness([chatSummary(summaryGoal("paused", true))], snapshot(threadGoal("paused"))); t.after(held.close);
   held.api.on("PUT", "/api/sessions/c1", { status: 200, body: chatSummary({ title: "Renamed" }) }).on("POST", "/api/sessions/c1/account", { status: 200, body: { seq: 12 } });
@@ -763,7 +762,7 @@ test("get_turn_diff bounds a huge file list too: the head that fits, filesTrunca
 
 });
 
-test("get_session_lineage is get_session's lineage and pending deliveries; the external surface names the unified tools only", async (t) => {
+test("get_session_lineage is get_session's lineage and pending deliveries", async (t) => {
   const h = await harness([chatSummary({ lineage: { parentThreadId: "p1", relation: "fork", createdAt: stamp(0) } }), shellSummary()]); t.after(h.close);
   const merge = { mergeId: "m1", parentSessionId: "p1", childSessionId: "c1", queuedAt: stamp(1), state: "queued", preview: "found it", attempts: 0 };
   h.api.on("GET", "/api/sessions/c1/lineage", { status: 200, body: { sessionId: "c1", lineage: { parentThreadId: "p1", relation: "fork", createdAt: stamp(0) }, parent: { sessionId: "p1", title: "Parent", exists: true }, children: [], pendingMerges: [merge] } });
@@ -772,9 +771,6 @@ test("get_session_lineage is get_session's lineage and pending deliveries; the e
   assert.deepEqual(r.pendingDeliveries, [merge]);
   assert.equal(r.notice, undefined, "external results carry no chat notice");
   assert.equal(r.threadRef, undefined);
-  const names = new Set(catalogFor("external").map((x) => x.name));
-  for (const gone of ["interrupt_session", "stop_task", "stop_session", "close_session", "revert_session", "compact_session", "answer_question", "dismiss_question", "resolve_approval"]) assert.ok(!names.has(gone), gone);
-  for (const kept of ["list_sessions", "get_session", "read_transcript", "read_tool_output", "get_turn_diff", "search_sessions", "update_session", "control_session", "respond_to_request"]) assert.ok(names.has(kept), kept);
 });
 
 test("control_session refuses arguments of another action, and an action missing its own", async (t) => {

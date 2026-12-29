@@ -316,19 +316,19 @@ pub fn edge(id: &str, from: &str, to: &str, source_files: Option<&[String]>, r#t
     record
 }
 
-/// CPU milliseconds of this thread, on which the daemon's event loop and a test's own work run. TS reads the process's (one process per test file there;
-/// here the tests of a crate share one, so the process's would count its other tests). Excludes time descheduled by other test workers or a busy host.
-pub fn cpu() -> f64 {
+/// CPU milliseconds of this thread, on which the daemon's event loop and a test's own work run. The process's would count the other tests of the crate,
+/// which share it. Excludes time descheduled by other test workers or a busy host.
+pub fn thread_cpu() -> f64 {
     let at = nix::time::clock_gettime(nix::time::ClockId::CLOCK_THREAD_CPUTIME_ID).map(std::time::Duration::from).unwrap_or_default();
     at.as_secs_f64() * 1_000.0
 }
 
 /// Median CPU of 3 runs of independent reference work; the checksum it answers (asserted finite and not 0) keeps that work observable.
-pub fn cpu_floor(work: impl Fn() -> f64) -> f64 {
+pub fn thread_cpu_floor(work: impl Fn() -> f64) -> f64 {
     let mut runs = [(); 3].map(|()| {
-        let at = cpu();
+        let at = thread_cpu();
         let sum = work();
-        let elapsed = cpu() - at;
+        let elapsed = thread_cpu() - at;
         assert!(sum.is_finite() && sum != 0.0);
         elapsed
     });

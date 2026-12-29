@@ -60,13 +60,19 @@ test("a box child has the ProviderChild shape: stdio, exit code, no local pid", 
   assert.equal(child.hasExited(), true);
 });
 
-test("kill() is SIGTERM, then SIGKILL in the box once the grace runs out", async () => {
+test("kill() is SIGTERM, then SIGKILL in the box once the grace runs out", async (t) => {
   const connection = localBoxConnection();
   const stubborn = `process.on("SIGTERM", () => process.stdout.write("ignored\\n")); process.stdout.write("up\\n"); setInterval(() => {}, 1000);`;
   const child = spawnBoxChild({ connection, command: process.execPath, args: ["-e", stubborn], env: {}, cwd: process.cwd(), killGraceMs: 200 });
   const out = collect(child.stdout);
   await out.until((text) => text.includes("up\n"));
-  const reason = await child.kill();
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const killed = child.kill();
+  // The grace runs out only once the child has had its SIGTERM.
+  await out.until((text) => text.includes("ignored\n"));
+  t.mock.timers.tick(200);
+  t.mock.timers.reset();
+  const reason = await killed;
   assert.deepEqual(reason, { kind: "signal", code: null, signal: "SIGKILL" });
   assert.match(out.text(), /ignored/);
   // Idempotent after the end.

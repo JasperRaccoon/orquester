@@ -11,6 +11,7 @@ indexmap.workspace = true
 zod.workspace = true
 
 [dev-dependencies]
+nix.workspace = true
 
 [lints]
 workspace = true

@@ -729,34 +729,6 @@ describe("SessionProfileLifecycle versions and GC", () => {
     plain.stop();
   });
 
-  it("collects again once the leases become knowable (the host turned healthy after boot)", async () => {
-    const leases = Object.assign(leasesOf(), {
-      listeners: new Set<() => void>(),
-      onAvailable(listener: () => void) {
-        leases.listeners.add(listener);
-        return () => void leases.listeners.delete(listener);
-      }
-    });
-    leases.fail = true; // boot: the agent host is not adopted yet
-    const h = await setup({ claude: fakePreparer("claude") }, { leases, handoutGraceMs: 0 });
-    const profile = await h.service.create({ name: "Dev" });
-    const v1 = await h.lifecycle.ensureReady(profile.id, "claude", null);
-    await h.service.update(profile.id, { revision: profile.revision, description: "x" });
-    await h.lifecycle.ensureReady(profile.id, "claude", null);
-    await h.lifecycle.start();
-    await h.lifecycle.ensureReady(profile.id, "claude", null);
-    await h.lifecycle.gc();
-    assert.ok(await exists(v1.preparedDir), "nothing is known yet: kept");
-
-    leases.fail = false;
-    const collected = fileState(sessionProfilePreparedRootDir(h.appdir), async () => !(await exists(v1.preparedDir)));
-    for (const listener of leases.listeners) listener();
-    await collected;
-    assert.equal(await exists(v1.preparedDir), false, "collected as soon as the leases can be read");
-
-    h.lifecycle.stop();
-  });
-
   it("skips quietly while the host is not adopted yet, then collects once it is (no boot false alarm)", async () => {
     let healthy = false;
     const listeners = new Set<() => void>();

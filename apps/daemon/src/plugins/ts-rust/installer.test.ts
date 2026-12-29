@@ -94,7 +94,6 @@ test("tsrs platform packages: linux by libc on x64 and arm64, and Apple Silicon;
   if (header.glibcVersionRuntime) assert.equal(detectHostLibc(), "glibc");
 });
 
-
 test("a registry answer that is not a plain version, or has no sha512, is refused at the registry step", async (t) => {
   const { registry } = await setup(t);
   registry.latest = "../../evil";

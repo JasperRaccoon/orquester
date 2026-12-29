@@ -6,7 +6,6 @@ import type { WorkflowInputDecl } from "@orquester/api";
 import {
   addInputDecl,
   freeInputName,
-  inputDeclSummary,
   moveInputDecl,
   patchInputDecl,
   removeInputDecl,
@@ -67,11 +66,5 @@ describe("one input", () => {
     const decl: WorkflowInputDecl = { name: "env", type: "enum", values: ["stg", "prd"], default: "prd" };
     assert.deepEqual(withEnumValues(decl, ["stg", "prd", "dev"]), { ...decl, values: ["stg", "prd", "dev"] });
     assert.deepEqual(withEnumValues(decl, ["stg"]), { name: "env", type: "enum", values: ["stg"] });
-  });
-
-  it("summarises a collapsed input", () => {
-    assert.equal(inputDeclSummary({ name: "env", type: "enum", values: ["a", "b"], required: true, default: "a" }), "Choice (2) · required · default “a”");
-    assert.equal(inputDeclSummary({ name: "n", type: "string", multiline: true }), "Text · multi-line");
-    assert.equal(inputDeclSummary(B), "Number · default 3");
   });
 });

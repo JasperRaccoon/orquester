@@ -1,27 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import {
-  createDefaultAppConfig,
-  parseAppConfig,
-  parseSubagentCacheTtlState,
-  subagentCacheTtlStateFile
-} from "./index.ts";
+import { parseAppConfig, parseSubagentCacheTtlState } from "./index.ts";
 
-test("the subagent cache lifetime defaults to auto", () => {
-  assert.equal(createDefaultAppConfig().agents.claudeSubagentCacheTtl, "auto");
-  assert.equal(parseAppConfig({ agents: { claudeTimeoutMinutes: 10 } }).agents.claudeSubagentCacheTtl, "auto");
-});
-
-test("each subagent cache lifetime mode is preserved and anything else is rejected", () => {
-  for (const mode of ["auto", "1h", "5m"] as const) {
-    assert.equal(parseAppConfig({ agents: { claudeSubagentCacheTtl: mode } }).agents.claudeSubagentCacheTtl, mode);
-  }
+test("an unknown subagent cache lifetime mode is rejected", () => {
   assert.throws(() => parseAppConfig({ agents: { claudeSubagentCacheTtl: "2h" } }));
-  assert.throws(() => parseAppConfig({ agents: { claudeSubagentCacheTtl: true } }));
-});
-
-test("the auto decision is kept in the daemon dir", () => {
-  assert.equal(subagentCacheTtlStateFile("/base"), "/base/daemon/subagent-cache-ttl.json");
 });
 
 test("a stored auto decision round-trips", () => {

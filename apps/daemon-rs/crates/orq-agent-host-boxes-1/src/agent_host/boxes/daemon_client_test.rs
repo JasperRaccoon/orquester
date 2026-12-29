@@ -151,10 +151,11 @@ async fn a_turns_start_mark_is_bounded() {
         // Any other thread: never answered; the client's deadline ends the wait and drops the request.
     })
     .await;
-    let sync = create_daemon_box_sync_client(DaemonBoxSyncClientOptions { turn_start_timeout_ms: Some(50), ..fake.options("t").into() });
+    let sync = create_daemon_box_sync_client(fake.options("t").into());
     let old = refusal(sync.turn_started("box-1", "old", None).await.unwrap_err());
     assert_eq!((old.code.as_str(), old.status), ("INVALID_ARGUMENT", Some(400)));
-    assert_eq!(refusal(sync.turn_started("box-1", "stuck", None).await.unwrap_err()).code, "TIMEOUT");
+    let hasty = create_daemon_box_sync_client(DaemonBoxSyncClientOptions { turn_start_timeout_ms: Some(50), ..fake.options("t").into() });
+    assert_eq!(refusal(hasty.turn_started("box-1", "stuck", None).await.unwrap_err()).code, "TIMEOUT");
     fake.close().await;
 }
 

@@ -1005,7 +1005,7 @@ describe("thread index: the thread's prompts", () => {
     assert.equal(page(id).prompts.find((entry) => entry.messageId === "long")!.truncated, true);
   });
 
-  it("a revert keeps a turn-less prompt the fold's fallback restores, for retained turns that have no prompt", async () => {
+  it("a revert keeps a turn-less prompt when the fold's fallback restores it, for retained turns that have no prompt", async () => {
     const log = new TestLog();
     await indexed(log, [
       created(),

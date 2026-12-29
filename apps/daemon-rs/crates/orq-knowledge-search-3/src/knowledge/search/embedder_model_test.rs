@@ -3,7 +3,7 @@
 //! Runs only with real model files: ORQUESTER_KG_MODEL_DIR is a transformers.js `localModelPath` holding the pinned model (`install/pins.rs`), i.e.
 //! Xenova/multilingual-e5-small/{config.json, tokenizer.json, tokenizer_config.json, special_tokens_map.json, onnx/model_quantized.onnx} (an
 //! installed runtime's `versions/<mykg>/models` is one).
-use super::test_fakes::cpu;
+use super::test_fakes::thread_cpu;
 use super::test_kit::{model_dir, pinned, strings};
 use onnx::tokenizers::Tokenizer;
 use orq_knowledge_linking_1::knowledge::install::pins::EMBEDDING_MODEL;
@@ -19,9 +19,9 @@ use serde_json::{Value, json};
 async fn the_pinned_model_on_onnxruntime() {
     let dir = model_dir();
     let embedder = pinned(dir);
-    let load_started = cpu();
+    let load_started = thread_cpu();
     embedder.warm().await.unwrap();
-    let load_ms = cpu() - load_started;
+    let load_ms = thread_cpu() - load_started;
 
     let queries = strings(["Ranking in ChatGPT", "Cómo aparecer en las respuestas de ChatGPT"]);
     let queries = embedder.embed(&queries, KnowledgeEmbedKind::Query).await.unwrap();
@@ -39,9 +39,9 @@ async fn the_pinned_model_on_onnxruntime() {
     let short = strings(["Alternatives pages convert well. Write one per competitor: [competitor] vs [you], with honest comparison tables."]);
     let mut timings = Vec::new();
     for _ in 0..20 {
-        let started = cpu();
+        let started = thread_cpu();
         embedder.embed(&short, KnowledgeEmbedKind::Passage).await.unwrap();
-        timings.push(cpu() - started);
+        timings.push(thread_cpu() - started);
     }
     timings.sort_by(f64::total_cmp);
     let median = timings[10];

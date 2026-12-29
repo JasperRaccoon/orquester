@@ -340,8 +340,8 @@ async fn taken_at_its_limit_the_source_waits_on_a_person_gate() {
     assert_eq!(gate["pass"], 2);
     assert_eq!(gate["decider"], json!({ "kind": "human", "label": "you" }));
     assert_eq!(gate["phase"], "person");
-    let choices: Vec<_> = gate["choices"].as_array().unwrap().iter().map(|choice| json!([choice["id"], choice["label"], choice["color"]])).collect();
-    assert_eq!(choices, [json!(["allow", "Allow one more loop", "primary"]), json!(["stop", "Stop", "danger"])]);
+    let choices: Vec<_> = gate["choices"].as_array().unwrap().iter().map(|choice| json!([choice["id"], choice["color"]])).collect();
+    assert_eq!(choices, [json!(["allow", "primary"]), json!(["stop", "danger"])]);
     assert_eq!(pushed.gate_ids(), [gate_id.as_str()], "the person is pushed");
     let waiting = h.stored(&run_id).await;
     let rev = &waiting["blocks"]["Rev"];

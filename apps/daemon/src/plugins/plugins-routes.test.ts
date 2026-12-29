@@ -162,7 +162,7 @@ test("a global plugin is switched for the whole server, persists, and broadcasts
   assert.equal((off.json() as PluginInfo).enabled, false);
 });
 
-test("version refusals: a bundled plugin's version routes 409; the per-workspace route is gone", async (t) => {
+test("version refusals: a bundled plugin's version routes 409", async (t) => {
   const h = await harness(t);
   const expect = async (request: InjectOptions, status: number, code: string) => {
     const res = await h.inject(request);
@@ -175,8 +175,6 @@ test("version refusals: a bundled plugin's version routes 409; the per-workspace
   await expect({ method: "POST", url: pluginRoutes.check(X) }, 409, "PLUGIN_BUNDLED");
   await expect({ method: "POST", url: pluginRoutes.rollback(X) }, 409, "PLUGIN_BUNDLED");
   await expect({ method: "DELETE", url: pluginRoutes.downloads(X) }, 409, "PLUGIN_BUNDLED");
-  const legacy = await h.inject({ method: "PUT", url: `${pluginRoutes.plugin(ID)}/workspaces/acme`, payload: { enabled: true } });
-  assert.equal(legacy.statusCode, 404);
   assert.equal(h.registry.calls.latest, 0);
 });
 

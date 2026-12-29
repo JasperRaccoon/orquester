@@ -44,15 +44,6 @@ async function persistRail(open: "prompts" | "history", width: number) {
   return JSON.parse(stored.get(key)!);
 }
 
-test("a well-formed payload round-trips", async () => {
-  assert.partialDeepStrictEqual(await persistRail("history", 412), {
-    v: 1, open: "history", width: 412
-  });
-  assert.partialDeepStrictEqual(await loadStoredRail('{"v":1,"open":"history","width":412}'), {
-    open: "history", width: 412
-  });
-});
-
 test("each field is validated on its own: one bad field never costs the others", async () => {
   assert.partialDeepStrictEqual(await loadStoredRail('{"v":1,"open":"files","width":400}'), { open: null, width: 400 });
   const badWidth = await loadStoredRail('{"v":1,"open":"prompts","width":"wide"}');

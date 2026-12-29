@@ -1,14 +1,12 @@
 //! Port of apps/daemon/src/session-profiles/preparers/claude.test.ts
 use crate::support::Root;
-use orq_agent_profile_infra_1::agent_profile::adapters::types::AgentHomes;
 use orq_agent_profile_infra_1::agent_profile::testing::tree;
-use orq_api_5::api_pkg::SessionProfileAgentId;
 use orq_mcp_7::session_profiles::preparers::claude_testing::{
     ClaudeProfileFixture, FIXTURE_SECRETS, FIXTURE_SETTINGS, make_claude_profile_fixture,
 };
 use orq_session_profiles_1::session_profiles::manifest::claude::{CLAUDE_PREPARED_SECTION_SCHEMA, ClaudePreparedSection};
 use orq_root_3::session_profiles::resolve::ResolvedAgentSettings;
-use orq_session_profiles_3::session_profiles::preparer::{SessionProfilePrepareInputsContext, SessionProfilePreparer};
+use orq_session_profiles_3::session_profiles::preparer::SessionProfilePreparer;
 use orq_session_profiles_3::session_profiles::preparers::claude::ClaudePreparer;
 use rt::fs::{self, MkdirOptions};
 use rt::path::join;
@@ -46,20 +44,6 @@ fn reads_back(section: &Value) {
     assert_eq!(&CLAUDE_PREPARED_SECTION_SCHEMA.parse(section).unwrap(), section, "the section reads back as written");
     let typed: ClaudePreparedSection = CLAUDE_PREPARED_SECTION_SCHEMA.parse_as(section).unwrap();
     assert_eq!(&json::to_value(&typed), section);
-}
-
-/// shares preparations across accounts without copying Global files
-#[test]
-fn shares_preparations_across_accounts() {
-    assert!(!ClaudePreparer.per_account());
-    let ctx = SessionProfilePrepareInputsContext {
-        agent: SessionProfileAgentId::Claude,
-        account_key: "shared".into(),
-        account_home: None,
-        system_homes: AgentHomes { claude_dir: "/h/.claude".into(), ..Default::default() },
-        appdir: "/a".into(),
-    };
-    assert_eq!(ClaudePreparer.inputs(&ctx), Vec::<String>::new());
 }
 
 /// names a copied plugin as the CLI loads it: its manifest name, else its directory (the item id)

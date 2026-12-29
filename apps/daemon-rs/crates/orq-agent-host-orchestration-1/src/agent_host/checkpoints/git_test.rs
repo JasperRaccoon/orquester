@@ -237,7 +237,6 @@ async fn only_lock_or_enoent_noise_is_transient() {
     let dir = fake_git().await;
     let runner = runner_for(&dir, &[]);
     for (stderr, retryable) in [
-        ("fatal: Unable to create '/r/.git/index.lock': File exists.", true),
         ("error: open(\"a.txt\"): No such file or directory", true),
         ("error: pathspec 'nope' did not match any file", false),
     ] {

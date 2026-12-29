@@ -42,6 +42,18 @@ impl Homes {
         log.split('\n').filter(|line| !line.is_empty()).map(|line| rt::json::parse(line).unwrap()).collect()
     }
 
+    /// Every child that started is gone; how many there were.
+    async fn gone_children(&self) -> usize {
+        let events = self.events().await;
+        let started: Vec<_> = events.iter().filter(|line| line["event"] == "start").collect();
+        for line in &started {
+            let pid = line["pid"].as_i64().unwrap();
+            let gone = rt::process::kill(pid, 0).unwrap_err();
+            assert_eq!(gone.code(), Some("ESRCH"), "child {pid} is gone");
+        }
+        started.len()
+    }
+
     async fn assert_linked(&self) {
         assert!(fs::lstat(&self.sessions()).await.unwrap().is_symbolic_link());
         assert_eq!(fs::readlink(&self.sessions()).await.unwrap(), self.sessions_target);
@@ -96,11 +108,7 @@ async fn kills_a_codex_that_never_answers_initialize() {
     assert!(error.message().contains("timed out"), "{error}");
     // Under load the deadline can fire before the fake has even installed its handlers (no "exit" line then), so check the process
     // itself: every child that started must be gone once seeding has failed.
-    for line in homes.events().await.iter().filter(|line| line["event"] == "start") {
-        let pid = line["pid"].as_i64().unwrap();
-        let gone = rt::process::kill(pid, 0).unwrap_err();
-        assert_eq!(gone.code(), Some("ESRCH"), "child {pid} is gone");
-    }
+    homes.gone_children().await;
     assert!(fs::lstat(&homes.sessions()).await.unwrap().is_directory());
 }
 
@@ -110,7 +118,8 @@ async fn kills_a_codex_that_does_not_exit_on_stdin_eof_and_still_links() {
     let homes = setup();
     let options = SeedCodexHomeOptions { exit_grace_ms: Some(100), ..homes.options(&[("FAKE_SEED_IGNORE_EOF", "1")]) };
     seed_codex_home(options).await.unwrap();
-    assert!(homes.events().await.iter().any(|line| line["event"] == "exit"));
+    // Under load SIGKILL can end it before its SIGTERM handler has run (no "exit" line then).
+    assert_eq!(homes.gone_children().await, 1);
     homes.assert_linked().await;
 }
 

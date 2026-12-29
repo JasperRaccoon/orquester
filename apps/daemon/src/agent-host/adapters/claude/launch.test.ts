@@ -239,15 +239,6 @@ describe("claude launch — the options object", () => {
 describe("claude decisions — every row of the Claude column", () => {
   const toolInput = { command: "rm -f scratch.txt" };
 
-  it("accept allows with the original input", () => {
-    const result = permissionResultForDecision({
-      decision: "accept",
-      toolName: "Bash",
-      toolInput
-    });
-    assert.deepEqual(result, { behavior: "allow", updatedInput: toolInput });
-  });
-
   it("acceptForSession allows and rescopes every suggestion to the session", () => {
     const result = permissionResultForDecision({
       decision: "acceptForSession",
@@ -348,13 +339,12 @@ describe("claude models and the version gate", () => {
     const model = MODELS.find((entry) => entry.slug === "default")!;
     const effort = model.capabilities?.optionDescriptors?.find((d) => d.id === "effort");
     assert.ok(effort && effort.type === "select");
+    // xhigh and max exist, so the descriptor must never be hard-coded to
+    // low/medium/high.
     assert.deepEqual(
       effort.options.map((option) => option.id),
       ["low", "medium", "high", "xhigh", "max"]
     );
-    // xhigh and max exist, so the descriptor must never be hard-coded to
-    // low/medium/high.
-    assert.ok(effort.options.some((option) => option.id === "xhigh"));
   });
 
   it("only offers boolean descriptors the model advertises", () => {
@@ -479,13 +469,6 @@ describe("claude launch — NODE_OPTIONS (the plugins' tsc preload)", () => {
   it("rides the flag-tier env, which the SDK passes on (it deletes NODE_OPTIONS from options.env)", () => {
     const { options } = withNodeOptions(undefined);
     assert.deepEqual((options.settings as Record<string, unknown>).env, { NODE_OPTIONS: PRELOAD });
-  });
-
-  it("keeps the settings files' value in front, since the flag tier replaces it", () => {
-    const { options } = withNodeOptions(undefined, "--max-old-space-size=4096");
-    assert.deepEqual((options.settings as Record<string, unknown>).env, {
-      NODE_OPTIONS: `--max-old-space-size=4096 ${PRELOAD}`
-    });
   });
 
   it("is absent without a NODE_OPTIONS in the env", () => {

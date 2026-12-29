@@ -10,11 +10,11 @@ import { createHash, randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { chmod, mkdir, mkdtemp, readFile, readlink, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { createServer as createHttpServer, request as httpRequest } from "node:http";
-import { createConnection, createServer, type AddressInfo, type Server } from "node:net";
+import { createConnection, createServer, type AddressInfo, type Server, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough, type Readable } from "node:stream";
-import { after, before, describe, test } from "node:test";
+import { after, before, describe, test, type TestContext } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 
 import type { BoxFsChangeEvent, BoxGhConfig } from "@orquester/api";
@@ -113,11 +113,22 @@ async function echoServer(): Promise<{ server: Server; port: number }> {
   return { server, port: (server.address() as AddressInfo).port };
 }
 
-async function freePort(): Promise<number> {
+/**
+ * A port nothing listens on, kept for this test: a connection accepted on it stays open, so
+ * Linux gives the port to nobody else, while orq-agent may still listen on it by its number.
+ */
+async function heldPort(t: TestContext): Promise<number> {
   const server = createServer();
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const port = (server.address() as AddressInfo).port;
-  await new Promise<void>((resolve) => server.close(() => resolve()));
+  const accepted = once(server, "connection");
+  const client = createConnection({ port, host: "127.0.0.1" });
+  const [held] = (await accepted) as [Socket];
+  server.close();
+  t.after(() => {
+    client.destroy();
+    held.destroy();
+  });
   return port;
 }
 
@@ -434,7 +445,7 @@ describe("orq-agent ↔ hub", { concurrency: false }, () => {
     const tcp = await connection.openTcp(echo.port);
     tcp.end("ping");
     assert.equal((await readAll(tcp)).toString(), "ping");
-    await assert.rejects(connection.openTcp(await freePort()), { code: "ECONNREFUSED" });
+    await assert.rejects(connection.openTcp(await heldPort(t)), { code: "ECONNREFUSED" });
 
     const forward = await connection.forwardToHost(echo.port);
     assert.equal(await roundTrip(forward.hostPort, "via host port"), "via host port");
@@ -447,7 +458,7 @@ describe("orq-agent ↔ hub", { concurrency: false }, () => {
       upstream.on("error", () => stream.destroy());
       stream.on("error", () => upstream.destroy());
     });
-    const boxPort = await freePort();
+    const boxPort = await heldPort(t);
     await connection.request("forward.listen", { boxPort, target: "echo" });
     assert.equal(await roundTrip(boxPort, "box to host"), "box to host");
     await connection.request("forward.unlisten", { boxPort });
@@ -461,7 +472,7 @@ describe("orq-agent ↔ hub", { concurrency: false }, () => {
       upstream.on("error", () => stream.destroy());
       stream.on("error", () => upstream.destroy());
     });
-    const boxPort = await freePort();
+    const boxPort = await heldPort(t);
     const listened = await hub.setForwards(BOX_ID, [{ boxPort, target: "echo" }]);
     assert.deepEqual(listened, [{ boxPort, error: null }]);
     assert.equal(await roundTrip(boxPort, "via the list"), "via the list");

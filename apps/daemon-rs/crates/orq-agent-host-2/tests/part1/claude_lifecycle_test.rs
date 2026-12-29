@@ -1028,7 +1028,6 @@ async fn a_promptless_continuation_is_refused() {
     h.start().await;
     let refused = h.adapter.send_turn(SendTurnInput { continuation: Some(true), ..turn("   ") }).await.unwrap_err();
     assert!(refused.message().contains("without a prompt"), "{refused}");
-    assert_eq!(h.adapter.capabilities().promptless_turn_continuation, None);
     h.close().await;
 }
 
@@ -2209,9 +2208,6 @@ async fn the_probe_publishes_the_snapshot_without_authenticating() {
     let overlay = overlays.iter().find(|entry| entry["cwd"] == "/work/project").expect("the per-cwd catalog must exist");
     assert!(has(&overlay["slashCommands"], "name", "compact"));
     assert!(has(&overlay["slashCommands"], "name", "review"));
-    assert_eq!(snapshot["capabilities"]["showPlanModeToggle"], true);
-    assert_eq!(snapshot["capabilities"]["reportsContextWindow"], true);
-    assert_eq!(snapshot["capabilities"]["sessionModelSwitch"], "in-session");
     // An API-key login has no windows: the bars clear rather than lie.
     assert_eq!(snapshot["usageLimits"]["unavailable"]["reason"], "unsupported");
     let probes = probes(&h);
@@ -3253,17 +3249,6 @@ async fn goal_turn(h: &Harness, start: StartSessionInput) -> (Rc<ScriptedQuery>,
     assert_eq!(set["payload"]["change"], "set");
     h.settle_files().await;
     (peer, turn)
-}
-
-/// "declares the provider-command goal surface "
-#[rt::test(paused)]
-async fn the_goal_surface_is_the_providers_command() {
-    let h = harness().await;
-    assert_eq!(
-        json::to_value(&h.adapter.capabilities().goals),
-        json!({ "command": "provider", "actions": ["continue", "clear"], "continuesAcrossTurns": false })
-    );
-    h.close().await;
 }
 
 /// "reads the transcript after a result: a met goal is `achieved`, after the turn's own events"

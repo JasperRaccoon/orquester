@@ -327,7 +327,8 @@ fn client_timeouts() {
         watch(&log, RequestOptions { timeout, ..own.clone() }, |_| {}).await;
         let l = log.clone();
         watch(&log, own.clone(), |req| req.set_timeout_cb(40, move || l.say("callback"))).await;
-        watch(&log, RequestOptions { timeout, ..path(&own, "/half") }, |_| {}).await;
+        // Long enough for the head to come first, however loaded the machine is.
+        watch(&log, RequestOptions { timeout: Some(1000), ..path(&own, "/half") }, |_| {}).await;
         let with = |signal| RequestOptions { signal: Some(signal), ..own.clone() };
         watch(&log, with(AbortSignal::timeout(40)), |_| {}).await;
         let c = AbortController::new();

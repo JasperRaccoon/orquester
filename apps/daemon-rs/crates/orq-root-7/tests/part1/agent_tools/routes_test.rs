@@ -159,18 +159,6 @@ async fn both_transports_answer_cards_leak_no_secret_and_revoke_grants() {
     let h = runtime().await;
     let (local, remote) = (h.server(LOCAL), h.server(REMOTE));
     let secret = "ghp_SECRET_VALUE_NEVER_SHOWN_123";
-    // The removed toolset writes are gone on both transports (every tool is on in every chat).
-    for (app, authorized) in [(&local, false), (&remote, true)] {
-        for (url, payload) in [
-            ("/api/agent-tools/settings", json!({ "revision": 0, "enabled": false })),
-            ("/api/sessions/t1/agent-tools", json!({ "toolsets": { "notes": false } })),
-        ] {
-            let request = Inject::put(url).json(&payload);
-            let res = if authorized { h.authed(app, request).await } else { app.inject(request).await.unwrap() };
-            assert_eq!(res.status_code, 404);
-        }
-    }
-
     // A card with a secret field, answered over HTTP.
     let card = ToolApprovalOpenInput {
         thread_id: "t1".into(),

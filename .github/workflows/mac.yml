@@ -37,11 +37,16 @@ jobs:
         with:
           node-version: 24.22.1
           package-manager-cache: false
-      - name: Tools
+      # Homebrew has no tmux ready for Intel: it makes it, and all it needs, for most of an hour. This one
+      # is made once and kept; a change of these versions is a change of the key.
+      - id: tmux
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/tmux
+          key: tmux-3.5a-libevent-2.1.12-${{ runner.os }}-${{ runner.arch }}
+      - name: Make tmux
+        if: steps.tmux.outputs.cache-hit != 'true'
         run: |
-          rustup toolchain install "$(sed -n 's/^RUST_VERSION=//p' deploy/install-rust.sh)" --profile minimal --no-self-update
-          rustup default "$(sed -n 's/^RUST_VERSION=//p' deploy/install-rust.sh)"
-          # Homebrew has no tmux ready for Intel: it makes it, and all it needs, for most of an hour.
           from_source() { # url sha256 configure's options
             curl -fsSL "$1" -o "$RUNNER_TEMP/source.tgz"
             echo "$2  $RUNNER_TEMP/source.tgz" | shasum -a 256 -c -
@@ -54,12 +59,67 @@ jobs:
             92e6de1be9ec176428fd2367677e61ceffc2ee1cb119035037a27d346b0403bb --disable-shared --disable-openssl --disable-samples
           from_source https://github.com/tmux/tmux/releases/download/3.5a/tmux-3.5a.tar.gz \
             16216bd0877170dfcc64157085ba9013610b12b082548c7c9542cc0103198951 --disable-utf8proc
+      # Here and not at the end of the job: a failed test would lose it.
+      - if: steps.tmux.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/tmux
+          key: ${{ steps.tmux.outputs.cache-primary-key }}
+      - name: Tools
+        run: |
+          rustup toolchain install "$(sed -n 's/^RUST_VERSION=//p' deploy/install-rust.sh)" --profile minimal --no-self-update
+          rustup default "$(sed -n 's/^RUST_VERSION=//p' deploy/install-rust.sh)"
           "$RUNNER_TEMP/tmux/bin/tmux" -V
           echo "$RUNNER_TEMP/tmux/bin" >> "$GITHUB_PATH"
           # macOS's own openssl makes other certificates than the tests ask for.
           echo "$(brew --prefix openssl@3)/bin" >> "$GITHUB_PATH"
           npm install -g "$(node -p 'require("./package.json").packageManager.split("+")[0]')"
           ELECTRON_SKIP_BINARY_DOWNLOAD=1 pnpm install --frozen-lockfile
+      # The libraries an earlier run compiled. Not the test programs: they are 30 GB, and each holds the
+      # libraries it uses, so a change makes most of them again.
+      - id: sources
+        run: echo "daemon=$(git rev-parse HEAD:apps/daemon-rs)" >> "$GITHUB_OUTPUT"
+      - id: compiled
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            apps/daemon-rs/target/.built-from
+            apps/daemon-rs/target/debug/.fingerprint
+            apps/daemon-rs/target/debug/build
+            apps/daemon-rs/target/debug/deps/*.d
+            apps/daemon-rs/target/debug/deps/*.dylib
+            apps/daemon-rs/target/debug/deps/*.rlib
+            apps/daemon-rs/target/debug/deps/*.rmeta
+            ~/.cargo/registry/cache
+            ~/.cargo/registry/index
+          key: mac-tests-${{ runner.arch }}-${{ matrix.part }}-${{ steps.sources.outputs.daemon }}
+          restore-keys: mac-tests-${{ runner.arch }}-${{ matrix.part }}-
+      # What Test runs, made with the same calls, so that Test has nothing left to compile.
+      - name: Compile
+        env:
+          CRATES: ${{ inputs.crates }}
+          CARGO_INCREMENTAL: 0
+          CARGO_PROFILE_DEV_DEBUG: 0
+        run: |
+          .github/scripts/cargo-cache.sh restored
+          apps/daemon-rs/scripts/gate "$RUNNER_TEMP/compile" 4 --part ${{ matrix.part }}/4 --no-run $CRATES
+          .github/scripts/cargo-cache.sh built
+      # Only a run of every crate: one of a few would leave the next without the rest. And only on main: what a
+      # branch saves no other branch can read, and it pushes main's own caches out of the repository's 10 GB.
+      - if: steps.compiled.outputs.cache-hit != 'true' && !inputs.crates && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            apps/daemon-rs/target/.built-from
+            apps/daemon-rs/target/debug/.fingerprint
+            apps/daemon-rs/target/debug/build
+            apps/daemon-rs/target/debug/deps/*.d
+            apps/daemon-rs/target/debug/deps/*.dylib
+            apps/daemon-rs/target/debug/deps/*.rlib
+            apps/daemon-rs/target/debug/deps/*.rmeta
+            ~/.cargo/registry/cache
+            ~/.cargo/registry/index
+          key: ${{ steps.compiled.outputs.cache-primary-key }}
       - name: Test
         working-directory: apps/daemon-rs
         env:
@@ -74,26 +134,44 @@ jobs:
           sudo diskutil enableOwnership /Volumes/o
           sudo install -d -o "$(id -u)" /Volumes/o/t /Volumes/o/t/home
           export HOME=/Volumes/o/t/home TMPDIR=/Volumes/o/t
-          index=0 failed=()
-          for crate in ${CRATES:-$(ls crates)}; do
-            index=$((index + 1))
-            [ $((index % 4)) -eq ${{ matrix.part }} ] || continue
-            log="$RUNNER_TEMP/logs/$crate.log"
-            # Its tests start a program of a crate that depends on it.
-            if [ "$crate" = orq-agent-host-support-1 ]; then cargo build -q --locked -p orq-agent-host-2 --bin two_hosts_fixture; fi
-            if ! { cargo test -q --locked -p "$crate" --no-run && perl -e 'alarm shift; exec @ARGV' 900 cargo test --locked -p "$crate" --no-fail-fast; } > "$log" 2>&1; then failed+=("$crate"); fi
-            awk -v n="$crate" -v t="$SECONDS" '/^test result/{p+=$4;f+=$6;i+=$8} END{printf "%5ds %s pass=%d fail=%d ignored=%d\n",t,n,p,f,i}' "$log"
-          done
-          for crate in ${failed[@]+"${failed[@]}"}; do
-            echo "::group::$crate failed"; tail -n 150 "$RUNNER_TEMP/logs/$crate.log"; echo "::endgroup::"
-          done
-          [ "${#failed[@]}" -eq 0 ] || { echo "failed: ${failed[*]}"; exit 1; }
+          # One test program at a time: building is what takes long here, and several at once on four slow
+          # cores make tests that wait for a real program fail.
+          scripts/gate "$RUNNER_TEMP/logs" 1 --part ${{ matrix.part }}/4 $CRATES
       - if: failure() || cancelled()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: logs-${{ matrix.part }}
           path: ${{ runner.temp }}/logs
           retention-days: 7
+
+  # The interface is the same files on every machine, so a Linux one builds it, once for both Macs.
+  interface:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24.22.1
+          package-manager-cache: false
+      - name: Build
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: 1
+          # The interface takes more than Node allows itself.
+          NODE_OPTIONS: --max-old-space-size=6144
+        run: |
+          npm install -g "$(node -p 'require("./package.json").packageManager.split("+")[0]')"
+          pnpm install --frozen-lockfile --filter @orquester/desktop...
+          pnpm --filter @orquester/desktop build:main
+          pnpm --filter @orquester/desktop build:ui
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: interface
+          path: |
+            apps/desktop/dist
+            apps/desktop/dist-electron
+          if-no-files-found: error
+          retention-days: 1
 
   app:
     strategy:
@@ -103,23 +181,67 @@ jobs:
         machine: [macos-26, macos-26-intel]
     runs-on: ${{ matrix.machine }}
     timeout-minutes: 120
+    permissions:
+      contents: read
+      actions: read # the interface, from this run's other job
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24.22.1
           package-manager-cache: false
+      - id: daemon
+        run: echo "sources=$(git rev-parse HEAD:apps/daemon-rs)" >> "$GITHUB_OUTPUT"
+      # What cargo compiled the last time: only the crates that changed, and those that use them, are
+      # compiled again.
+      - id: compiled
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            apps/daemon-rs/target/.built-from
+            apps/daemon-rs/target/release
+            ~/.cargo/registry/cache
+            ~/.cargo/registry/index
+          key: mac-app-${{ runner.arch }}-${{ steps.daemon.outputs.sources }}
+          restore-keys: mac-app-${{ runner.arch }}-
       - name: Tools
         run: |
           rustup toolchain install "$(sed -n 's/^RUST_VERSION=//p' deploy/install-rust.sh)" --profile minimal --no-self-update
           rustup default "$(sed -n 's/^RUST_VERSION=//p' deploy/install-rust.sh)"
           npm install -g "$(node -p 'require("./package.json").packageManager.split("+")[0]')"
-          pnpm install --frozen-lockfile
-      - name: Build
+      # The packages install while cargo compiles.
+      - name: Daemon
+        run: |
+          pnpm install --frozen-lockfile > "$RUNNER_TEMP/install.log" 2>&1 & install=$!
+          .github/scripts/cargo-cache.sh restored
+          (cd apps/daemon-rs && cargo build --release --locked -p orq-root-8 --bin orquester-daemon)
+          .github/scripts/cargo-cache.sh built
+          wait "$install" || { cat "$RUNNER_TEMP/install.log"; exit 1; }
+      # From main only: every branch can start from main's, and nothing but the branch from its own. Those
+      # would push main's out of the repository's 10 GB.
+      - if: steps.compiled.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            apps/daemon-rs/target/.built-from
+            apps/daemon-rs/target/release
+            ~/.cargo/registry/cache
+            ~/.cargo/registry/index
+          key: ${{ steps.compiled.outputs.cache-primary-key }}
+      # Not `needs`: this job would start only once the interface is there, and it has the daemon to compile.
+      - name: Interface
         env:
-          # The interface takes more than Node allows itself on a machine this small.
-          NODE_OPTIONS: --max-old-space-size=6144
-        run: pnpm --filter @orquester/desktop build
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for _ in $(seq 60); do
+            if gh run download "$GITHUB_RUN_ID" --name interface --dir apps/desktop 2>/dev/null; then break; fi
+            sleep 10
+          done
+          [ -f apps/desktop/dist/index.html ] && [ -f apps/desktop/dist-electron/main.cjs ]
+      - name: Package
+        run: |
+          pnpm --filter @orquester/desktop build:daemon
+          pnpm --filter @orquester/desktop build:electron --publish never
       # An app that does not open, or whose daemon does not start, is not worth downloading.
       - name: Start it
         run: |
@@ -156,3 +278,22 @@ jobs:
           path: apps/desktop/release/*.dmg
           compression-level: 0
           retention-days: 30
+
+  # A run starts from the newest cache of its kind (a key without the hash at its end): the others only
+  # take up room. Apart from the jobs above, so no crate's build script runs where the write token is.
+  tidy:
+    needs: [test, app]
+    if: always() && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Drop the caches this run replaced
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh cache list --ref "$GITHUB_REF" --key mac- --limit 100 --json id,key,createdAt \
+            --jq 'group_by(.key | sub("-[0-9a-f]{40}$"; ""))[] | sort_by(.createdAt) | reverse | .[1:][].id' |
+            while read -r id; do gh cache delete "$id" || true; done

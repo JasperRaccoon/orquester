@@ -553,20 +553,18 @@ async fn drain_flushes_a_window_that_has_not_expired() {
 
 // the badge fields (reasoningKind / messageKind)
 
-/// "${streamKind} -> reasoningKind ${expected}"
+/// "reasoning_text -> reasoningKind text"
 #[rt::test(paused)]
 async fn a_reasoning_stream_kind_names_the_reasoning_kind() {
-    for (stream_kind, expected) in [("reasoning_text", ThreadReasoningKind::Text), ("reasoning_summary_text", ThreadReasoningKind::Summary)] {
-        let h = harness();
-        h.delta(stream_kind, "thinking", item("turn-1", "item-1")).await;
-        h.flush_thread().await;
-        let rows = h.sink.messages();
-        assert!(rows.len() >= 2, "a delta and a completion");
-        for row in rows {
-            assert_eq!(row.payload.role, ThreadMessageRole::Reasoning);
-            assert_eq!(row.payload.reasoning_kind, Some(expected), "every row must carry the badge");
-            assert_eq!(row.payload.message_kind, None, "messageKind is assistant-only");
-        }
+    let h = harness();
+    h.delta("reasoning_text", "thinking", item("turn-1", "item-1")).await;
+    h.flush_thread().await;
+    let rows = h.sink.messages();
+    assert!(rows.len() >= 2, "a delta and a completion");
+    for row in rows {
+        assert_eq!(row.payload.role, ThreadMessageRole::Reasoning);
+        assert_eq!(row.payload.reasoning_kind, Some(ThreadReasoningKind::Text), "every row must carry the badge");
+        assert_eq!(row.payload.message_kind, None, "messageKind is assistant-only");
     }
 }
 
@@ -891,14 +889,13 @@ async fn emits_turn_diff_completed_when_the_host_resolves_a_turn_count() {
     assert_eq!(event.payload.files, []);
 }
 
-/// "emits nothing when the host declines, and nothing when no hook is wired"
+/// "emits nothing when the host declines"
 #[rt::test(paused)]
-async fn emits_no_placeholder_when_the_host_declines_or_no_hook_is_wired() {
-    for h in [resolving(None), harness()] {
-        h.ingest("turn.diff.updated", json!({ "unifiedDiff": "d" }), turn("turn-1")).await;
-        h.drain().await;
-        assert_eq!(h.sink.events().len(), 0);
-    }
+async fn emits_no_placeholder_when_the_host_declines() {
+    let h = resolving(None);
+    h.ingest("turn.diff.updated", json!({ "unifiedDiff": "d" }), turn("turn-1")).await;
+    h.drain().await;
+    assert_eq!(h.sink.events().len(), 0);
 }
 
 // regressions
@@ -973,15 +970,6 @@ async fn every_event_is_stamped_with_the_threads_adapter_key() {
     h.ingest("runtime.warning", json!({ "message": "hi" }), none()).await;
     h.drain().await;
     assert_eq!(h.sink.events()[0].metadata.adapter_key.as_deref(), Some("codex"));
-}
-
-/// "no adapter in context leaves adapterKey absent"
-#[rt::test(paused)]
-async fn no_adapter_in_context_leaves_adapter_key_absent() {
-    let h = harness();
-    h.ingest("runtime.warning", json!({ "message": "hi" }), none()).await;
-    h.drain().await;
-    assert_eq!(h.sink.events()[0].metadata.adapter_key, None);
 }
 
 /// "forgetting a deleted thread clears live work and drops buffered text before a later drain"

@@ -4,10 +4,7 @@ import { sessionProfileRoutes, sessionProfileScopeProblem } from "./session-prof
 
 describe("Agent Profiles routes", () => {
   it("encodes ids into their paths", () => {
-    assert.equal(sessionProfileRoutes.list, "/api/session-profiles");
     assert.equal(sessionProfileRoutes.item("p 1", "a/b"), "/api/session-profiles/p%201/items/a%2Fb");
-    assert.equal(sessionProfileRoutes.itemEnabled("p", "i"), "/api/session-profiles/p/items/i/enabled");
-    assert.equal(sessionProfileRoutes.prepareStatus("p"), "/api/session-profiles/p/prepare-status");
   });
 
   it("validates scopes: non-empty, known agents, one agent for plugins and hooks, no OpenCode hooks", () => {

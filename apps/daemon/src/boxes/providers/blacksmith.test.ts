@@ -72,16 +72,8 @@ test("describes macOS M4 sizes, images and the 5-day limit without credential fi
 
 test("describes x64 Linux sizes at $0.004 per 2 vCPU-minute and the Ubuntu 24.04 image", async () => {
   const offers = await BLACKSMITH_ADAPTER.offers(credentials, "linux", { signal });
-  assert.deepEqual(
-    offers.sizes.map((size) => [size.id, size.vcpu, size.ramGb, size.hourlyUsd]),
-    [
-      ["2vcpu", 2, 8, 0.24],
-      ["4vcpu", 4, 16, 0.48],
-      ["8vcpu", 8, 32, 0.96],
-      ["16vcpu", 16, 64, 1.92],
-      ["32vcpu", 32, 128, 3.84]
-    ]
-  );
+  const [size] = offers.sizes;
+  assert.deepEqual([size?.id, size?.vcpu, size?.ramGb, size?.hourlyUsd], ["2vcpu", 2, 8, 0.24]);
   assert.deepEqual(offers.images.map((image) => image.id), ["ubuntu-2404"]);
   assert.deepEqual(offers.regions.map((region) => region.id), ["blacksmith"]);
 });

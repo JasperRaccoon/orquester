@@ -1,8 +1,8 @@
 //! Port of apps/daemon/src/agent-host/adapters/opencode/ruleset.test.ts
 //!
 //! The OpenCode column of the decision table and the permission-mode table: every row, asserted against the rules the adapter
-//! actually sends. `ruleset.rs` itself is in `orq-adapter-opencode-1`; the last two tests need this crate's snapshot.
-use super::snapshot::{BuildSnapshotInput, OpenCodeInventory, UnusableSnapshotInput, build_snapshot, unusable_snapshot};
+//! actually sends. `ruleset.rs` itself is in `orq-adapter-opencode-1`; the last test needs this crate's snapshot.
+use super::snapshot::{BuildSnapshotInput, OpenCodeInventory, build_snapshot};
 use orq_adapter_codex_3::agent_host::adapters::opencode::protocol::{OpenCodePermissionReply, OpenCodePermissionRequest};
 use orq_adapter_opencode_1::agent_host::adapters::opencode::routes::{OpenCodeCommandRow, ProviderListResponse};
 use orq_adapter_opencode_1::agent_host::adapters::opencode::ruleset::{
@@ -155,14 +155,4 @@ fn a_real_command_list_keeps_compact_first_and_drops_skill_sourced_rows() {
         "skill rows reappear as skills; a provider `compact` never shadows the host one"
     );
     assert_eq!(commands[1].input.as_ref().map(|input| input.hint.as_str()), Some("arg"));
-}
-
-/// a not-installed snapshot advertises no `/effort` either
-#[test]
-fn a_not_installed_snapshot_advertises_no_effort_either() {
-    // It carries `models: []`, so no reasoning descriptor exists at all.
-    let snapshot =
-        unusable_snapshot(UnusableSnapshotInput { installed: false, version: None, checked_at: "2026-09-21T00:00:00.000Z", ..Default::default() });
-    assert_eq!(names(&snapshot.slash_commands), ["compact"]);
-    assert_eq!(snapshot.models, []);
 }

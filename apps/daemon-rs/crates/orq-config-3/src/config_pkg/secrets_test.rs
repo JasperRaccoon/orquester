@@ -1,5 +1,5 @@
 //! Port of packages/config/src/secrets.test.ts
-use crate::config_pkg::{SecretsFile, parse_secrets_file, secrets_store_path, serialize_secrets_file};
+use crate::config_pkg::{SecretsFile, parse_secrets_file, serialize_secrets_file};
 use rt::json::{Value, with};
 use serde_json::json;
 
@@ -21,12 +21,6 @@ fn secret(overrides: Value) -> Value {
 }
 fn ids(file: &SecretsFile) -> Vec<&str> {
     file.secrets.iter().map(|s| s.id.as_str()).collect()
-}
-
-/// secretsStorePath lives beside the other daemon-owned stores
-#[test]
-fn secrets_store_path_lives_beside_the_other_stores() {
-    assert_eq!(secrets_store_path("/srv/orq"), "/srv/orq/daemon/secrets.json");
 }
 
 /// unreadable records, repeated ids and a second name in one scope are kept aside verbatim

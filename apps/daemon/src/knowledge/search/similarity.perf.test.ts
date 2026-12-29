@@ -9,8 +9,9 @@ import type { KnowledgeEmbedder } from "./embedder.ts";
 import { computeKnowledgeFacets } from "./facets.ts";
 import { parseKnowledgeFilters, entryMatchesFilter } from "./filters.ts";
 import { KnowledgeGraph } from "./graph.ts";
+import { median, threadCpu, threadCpuFloor } from "./perf-cpu.ts";
 import { KnowledgeSearch } from "./search.ts";
-import { FakeEmbedderSource, FakeStore, cpu, cpuFloor, workClock, edge, loadGraph, node, prng, recordId, silentLogger } from "./test-fakes.ts";
+import { FakeEmbedderSource, FakeStore, workClock, edge, loadGraph, node, prng, recordId, silentLogger } from "./test-fakes.ts";
 import { entryInScope, type KnowledgeScope } from "./visibility.ts";
 
 // CPU budgets are relative to same-run independent scans, so host scheduling cannot fail them.
@@ -83,7 +84,7 @@ async function corpus(t: test.TestContext, count = ENTRIES) {
 
 /** A plain, independent cosine scan: one query, or every pair, at the fixture's real dimensions. */
 function vectorFloor(rows: readonly Float32Array[], pairs = false): number {
-  return cpuFloor(() => {
+  return threadCpuFloor(() => {
     let sum = 0;
     for (let i = 0; i < (pairs ? rows.length : 1); i += 1)
       for (let j = pairs ? i + 1 : 0; j < rows.length; j += 1)
@@ -105,21 +106,21 @@ test("entry detail with similar entries and duplicates, and facets, over 5,000 e
     const scope = search.scope(visibility);
     const visible = entryIds.filter((entryId) => entryInScope(store.getMeta(entryId)!, scope));
     const target = visible[Math.floor(random() * visible.length)]!;
-    const started = cpu();
+    const started = threadCpu();
     const result = await search.entryDetail(target, visibility);
-    detail.push(cpu() - started);
+    detail.push(threadCpu() - started);
     assert.ok(result?.similar?.length && result.possibleDuplicates?.length, target);
   }
 
   const facets: number[] = [];
   for (let q = 0; q < 60; q += 1) {
     const visibility = visibilities[q % 2]!;
-    const started = cpu();
+    const started = threadCpu();
     const filter = parseKnowledgeFilters(q % 3 === 0 ? { kinds: ["thread", "note"], years: ["2020", "2026"] } : undefined);
     const scope = search.scope(visibility, q % 4 === 0 ? [collections[0]!] : null);
     const kept = store.listMeta().filter((meta) => entryInScope(meta, scope) && entryMatchesFilter(meta, filter));
     const result = computeKnowledgeFacets(kept, scope, store.listCollections());
-    facets.push(cpu() - started);
+    facets.push(threadCpu() - started);
     assert.ok(result.kinds.length > 0);
   }
 
@@ -132,28 +133,33 @@ test("similarity graph over 1,000 entries: bounded CPU per pair scan and yieldin
   const floor = vectorFloor(vectors.slice(0, 1_000), true);
   workClock(t, 32);
   const scope = search.scope({ kind: "all" });
-  let turns = 0;
-  let drawing = true;
-  const tick = () => {
-    turns += 1;
-    if (drawing) setImmediate(tick);
-  };
-  setImmediate(tick);
-  const started = cpu();
-  const graph = await search.similarity.graph({ limit: 1_000, k: 3 }, scope).finally(() => { drawing = false; });
-  const cold = cpu() - started;
-  assert.equal(graph.nodes.length, 1_000);
-  assert.equal(graph.truncated, true);
+  const timings: number[] = [];
+  // Each limit draws other entries, so none is answered from the graph cache.
+  for (const limit of [1_000, 999, 998]) {
+    let turns = 0;
+    let drawing = true;
+    const tick = () => {
+      turns += 1;
+      if (drawing) setImmediate(tick);
+    };
+    setImmediate(tick);
+    const started = threadCpu();
+    const graph = await search.similarity.graph({ limit, k: 3 }, scope).finally(() => { drawing = false; });
+    timings.push(threadCpu() - started);
+    assert.equal(graph.nodes.length, limit);
+    assert.equal(graph.truncated, true);
+    assert.ok(turns > 1, "the event loop ran while the graph was computed");
+  }
+  const cold = median(timings);
   assert.ok(cold < floor * 8, `cold ${cold.toFixed(0)} ms`);
-  assert.ok(turns > 1, "the event loop ran while the graph was computed");
 });
 
 /**
- * This process's CPU, right now, for one pass insights cannot avoid: every visible entry's
+ * This thread's CPU, right now, for one pass insights cannot avoid: every visible entry's
  * concepts read from the graph and its metadata hashed (median of 3).
  */
 function insightsFloor(graph: KnowledgeGraph, store: FakeStore, ids: readonly string[], scope: KnowledgeScope): number {
-  return cpuFloor(() => {
+  return threadCpuFloor(() => {
     const hash = createHash("sha256");
     let sink = 0;
     for (const id of ids) {
@@ -196,14 +202,20 @@ test("insights over 2,000 entries: bounded CPU per visible-entry scan (link gaps
   assert.ok(turns > 1, "the event loop ran while the graph and gaps were computed");
 
   const floor = insightsFloor(graph, store, entryIds, scope);
-  const timings: number[] = [];
-  for (let limit = 1; limit <= 50; limit += 1) {
-    if (limit === 20) continue;
-    const at = cpu();
-    const result = await search.insights.list({ limit }, scope);
-    timings.push(cpu() - at);
-    assert.deepEqual(result.totals, first.totals);
+  // 16 limits are twice what the insights cache holds, so every pass computes each of them again.
+  const limits = Array.from({ length: 16 }, (_, i) => 3 * (i + 1));
+  const passes: number[][] = [];
+  for (let pass = 0; pass < 3; pass += 1) {
+    const timings: number[] = [];
+    for (const limit of limits) {
+      const at = threadCpu();
+      const result = await search.insights.list({ limit }, scope);
+      timings.push(threadCpu() - at);
+      assert.deepEqual(result.totals, first.totals);
+    }
+    passes.push(timings);
   }
+  const timings = limits.map((_, i) => median(passes.map((pass) => pass[i]!)));
   const budget = floor * 64;
   assert.ok(first.totals.contradictions > 0 && first.totals.bridges > 0 && first.totals.singleSource > 0, JSON.stringify(first.totals));
   assert.ok(p95(timings) < budget, `insights p95 ${p95(timings).toFixed(1)} ms (budget ${budget.toFixed(0)} ms)`);

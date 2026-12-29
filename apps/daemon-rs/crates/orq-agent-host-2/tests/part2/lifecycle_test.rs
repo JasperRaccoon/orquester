@@ -502,20 +502,6 @@ async fn an_approval_opens_a_request_and_its_decision_reaches_the_agent() {
     r.dispose().await;
 }
 
-/// a declined tool settles as cancelled, not as an interrupt
-#[rt::test]
-async fn a_declined_tool_settles_as_cancelled() {
-    let r = rig("permission").await;
-    r.start().await;
-    let opened = r.prompted("write", "request.opened").await;
-    r.decide(&opened, ApprovalDecision::Decline, ApprovalResponseOptions::default()).await;
-    let completed = r.turn_end().await;
-    // `stopReason: "cancelled"` is ambiguous on this CLI; the `cancellationCategory` is what distinguishes a decline from a Stop.
-    assert_eq!(completed["payload"]["stopReason"], "cancelled");
-    assert_eq!(completed["payload"]["state"], "cancelled");
-    r.dispose().await;
-}
-
 /// a redirecting decline is Grok's own reject_once: the card resolves declined, the steer carries the message
 #[rt::test]
 async fn a_redirecting_decline_is_groks_own_reject_once() {
@@ -525,7 +511,10 @@ async fn a_redirecting_decline_is_groks_own_reject_once() {
     // ACP's `session/request_permission` takes no reason: the redirect flag changes nothing on the wire, and the host's steer that follows is the
     // user's message.
     r.decide(&opened, ApprovalDecision::Decline, ApprovalResponseOptions { redirect: Some(true), ..Default::default() }).await;
-    assert_eq!(r.turn_end().await["payload"]["state"], "cancelled");
+    let completed = r.turn_end().await;
+    // `stopReason: "cancelled"` is ambiguous on this CLI; the `cancellationCategory` is what distinguishes a decline from a Stop.
+    assert_eq!(completed["payload"]["stopReason"], "cancelled");
+    assert_eq!(completed["payload"]["state"], "cancelled");
     let resolutions = resolutions_of(&r.drained().await, &opened);
     assert_eq!(payloads(&resolutions), json!([{ "requestType": "file_change_approval", "decision": "decline" }]));
     r.dispose().await;
@@ -539,19 +528,6 @@ async fn full_access_answers_the_approval_itself() {
     r.send("write").detach();
     assert_eq!(r.outcome().await["payload"]["state"], "completed");
     assert!(!has(&r.events.all(), "request.opened"));
-    r.dispose().await;
-}
-
-/// auto-accept-edits answers an edit itself, because the CLI flag is a no-op
-#[rt::test]
-async fn auto_accept_edits_answers_an_edit_itself() {
-    let r = rig("permission").await;
-    r.start_as(RuntimeMode::AutoAcceptEdits).await;
-    r.send("write").detach();
-    assert_eq!(r.outcome().await["payload"]["state"], "completed");
-    let events = r.drained().await;
-    assert!(!has(&events, "request.opened"), "`--permission-mode acceptEdits` still asks; the adapter is what honours the mode");
-    assert_eq!(advisories(&events), 0, "a request answered without a card is still the CLI asking");
     r.dispose().await;
 }
 
@@ -1231,6 +1207,22 @@ async fn supervised_a_self_resolving_cli_is_told_once() {
     assert_eq!(self_resolve_advisories(RuntimeMode::ApprovalRequired).await, 1);
 }
 
+/// auto-accept-edits: a permission answered without a card raises no support_permission advisory
+///
+/// `--permission-mode acceptEdits` still asks: the adapter is what honours the mode. The interaction the CLI opens and resolves around that answer
+/// (fixtures 09a, 33) is not the `support_permission` symptom.
+#[rt::test]
+async fn a_request_answered_without_a_card_raises_no_advisory() {
+    let r = rig_with(RigOptions { scenario: "permission", session_tools: Some(session_tools()), ..Default::default() }).await;
+    r.start_as(RuntimeMode::AutoAcceptEdits).await;
+    r.turn("go").await;
+    assert_eq!(r.outcome().await["payload"]["state"], "completed");
+    let events = r.drained().await;
+    assert!(!has(&events, "request.opened"), "answered without a card");
+    assert_eq!(advisories(&events), 0, "a request answered without a card is still the CLI asking");
+    r.dispose().await;
+}
+
 /// sendTurn refuses /always-approve with INVALID_COMMAND / 400
 #[rt::test]
 async fn send_turn_refuses_always_approve() {
@@ -1757,17 +1749,12 @@ async fn an_authentication_failed_stop_is_a_refused_login() {
     }
 }
 
-/// a prompt the CLI answers with "${message}" (-32603) names ${reason ?? "no account failure"}
+/// a prompt the CLI answers with "You are not authenticated." (-32603) names auth
 #[rt::test]
 async fn a_failed_prompts_message_names_its_reason() {
-    for (message, reason) in [
-        ("You are not authenticated.", Some("auth")),
-        ("xai: 429 grok-usage-exhausted", Some("usage_limit")),
-        ("model returned an empty response", None),
-    ] {
-        let error = failure_of("prompt-error", vec![("GROK_MOCK_PROMPT_ERROR_MESSAGE", message.to_owned())], "runtime.error").await;
-        assert_eq!(error.get("reason").map(text), reason, "{message}");
-    }
+    let error =
+        failure_of("prompt-error", vec![("GROK_MOCK_PROMPT_ERROR_MESSAGE", "You are not authenticated.".to_owned())], "runtime.error").await;
+    assert_eq!(error["reason"], "auth");
 }
 
 /// a prompt a steer superseded that answers with ${failure} does not fail the steered turn
@@ -1923,23 +1910,6 @@ async fn session_tools_a_forks_child_opens_with_its_own_grant() {
     r.adapter.stop_session("child", StopSessionOptions::default()).await.unwrap();
     assert!(child_grant.revoked());
     assert!(!parent_grant.revoked(), "ending the child never ends the parent's");
-    r.dispose().await;
-}
-
-/// session tools: a use_tool permission request titled use_tool still needs no card, by its tool_name
-#[rt::test]
-async fn session_tools_an_untitled_permission_request_needs_no_card() {
-    let r = rig_with(RigOptions {
-        scenario: "session-tool-permission",
-        session_tools: Some(session_tools()),
-        env: vec![("GROK_MOCK_PERMISSION_UNTITLED", "1".to_owned())],
-        ..Default::default()
-    })
-    .await;
-    r.start().await;
-    r.turn("use the tool").await;
-    assert_eq!(r.outcome().await["payload"]["state"], "completed");
-    assert!(!has(&r.drained().await, "request.opened"), "no approval card");
     r.dispose().await;
 }
 

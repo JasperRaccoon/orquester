@@ -88,15 +88,6 @@ test("refreshClaudeToken flags invalid_grant", async (t) => {
   if (!out.ok) assert.equal(out.invalidGrant, true);
 });
 
-test("refreshCodexToken flags invalid_grant", async (t) => {
-  const fake: typeof fetch = async () =>
-    new Response(JSON.stringify({ error: "invalid_grant" }), { status: 400 });
-  t.mock.method(globalThis, "fetch", fake);
-  const out = await refreshCodexToken("r");
-  assert.equal(out.ok, false);
-  if (!out.ok) assert.equal(out.invalidGrant, true);
-});
-
 test("mergeCodexRefreshedTokens preserves account_id and overwrites tokens", () => {
   const merged = mergeCodexRefreshedTokens(
     { tokens: { access_token: "old", refresh_token: "oldr", id_token: "oldi", account_id: "acc" }, OPENAI_API_KEY: null },

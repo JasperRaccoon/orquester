@@ -11,6 +11,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpListener;
+use tokio::sync::Notify;
 use web_push_js::*;
 
 fn receiver() -> EcdhP256 {
@@ -25,6 +26,8 @@ struct Script {
     /// The connection, the head and the body.
     seen: RefCell<Vec<(i64, String, Vec<u8>)>>,
     connections: Cell<i64>,
+    /// `seen` got one more.
+    arrived: Notify,
 }
 
 /// One message with its body, or `None` at the end of the connection.
@@ -70,6 +73,7 @@ async fn endpoint(script: Rc<Script>, mut s: impl AsyncRead + AsyncWrite + Unpin
     let (n, mut had) = (script.connections.get(), Vec::new());
     while let Some((head, body)) = message(&mut s, &mut had).await {
         script.seen.borrow_mut().push((n, head, body));
+        script.arrived.notify_one();
         let steps = script.steps.borrow().clone();
         if !play(&mut s, &steps).await {
             return;
@@ -91,6 +95,9 @@ async fn listen() -> (TcpListener, u16) {
     (l, port)
 }
 
+/// The golden timeouts are of 100 ms and up: this many times longer, a loaded machine has its TLS handshake done and its request sent before.
+const SLOWER: i64 = 5;
+
 fn options(v: &Value) -> RequestOptions {
     let text = |v: &Value| v.as_str().map(Into::into);
     let mut o = RequestOptions::default();
@@ -102,7 +109,7 @@ fn options(v: &Value) -> RequestOptions {
             }
             "urgency" => o.urgency = Some(v.as_str().unwrap().parse().unwrap()),
             "TTL" => o.ttl = v.as_f64(),
-            "timeout" => o.timeout = v.as_i64(),
+            "timeout" => o.timeout = v.as_i64().map(|ms| if ms > 0 { ms * SLOWER } else { ms }),
             "topic" => o.topic = text(v),
             "agent" => o.agent = Some(Agent::https(AgentOptions::default())),
             "headers" => {
@@ -179,10 +186,31 @@ async fn all(certs: String) {
         let from = script.connections.get();
         let to = PushSubscription::new(fill(endpoint).as_str().unwrap(), base64::encode_url(receiver().public_key()), AUTH);
         let sent = send_notification(&to, payload.as_str(), options(&fill(asked)));
-        let got = match tokio::time::timeout(Duration::from_millis(1000), sent).await {
-            Err(_) => json!("pending"),
-            Ok(Ok(r)) => json!({ "ok": { "statusCode": r.status_code, "body": r.body, "headers": r.headers } }),
-            Ok(Err(e)) => {
+        // A row that stays pending gets, once the server has all it sends, its own timeout and longer than any of its delays; the others only
+        // have to answer.
+        let pending = async {
+            let limit = Duration::from_secs(10);
+            if *answer != "pending" {
+                return tokio::time::sleep(limit).await;
+            }
+            let sends = seen.as_array().unwrap().len();
+            let all_sent = async {
+                while script.seen.borrow().len() < sends {
+                    script.arrived.notified().await;
+                }
+            };
+            let _ = tokio::time::timeout(limit, all_sent).await;
+            let own = asked["timeout"].as_i64().unwrap_or(0) * SLOWER;
+            tokio::time::sleep(Duration::from_millis(own as u64 + 300)).await;
+        };
+        let sent = tokio::select! {
+            sent = sent => Some(sent),
+            () = pending => None,
+        };
+        let got = match sent {
+            None => json!("pending"),
+            Some(Ok(r)) => json!({ "ok": { "statusCode": r.status_code, "body": r.body, "headers": r.headers } }),
+            Some(Err(e)) => {
                 let push = e.downcast_ref::<WebPushError>().map(|p| {
                     assert_eq!(e.prop("statusCode"), Some(&json!(p.status_code)));
                     e.props().clone()
@@ -208,24 +236,6 @@ async fn all(certs: String) {
     }
     println!("{rows} rows");
     assert_eq!(wrong, 0);
-}
-
-/// What the daemon's tests do with `t.mock.method(webpush, "sendNotification", …)`.
-#[rt::test]
-async fn a_test_can_send_instead() {
-    let sent = Rc::new(RefCell::new(Vec::new()));
-    let s = sent.clone();
-    let mock = mock_send_notification(move |to, payload, _| {
-        s.borrow_mut().push((to.endpoint, payload.as_str().unwrap().to_string()));
-        async { Err(WebPushError::new("gone", 410, HttpHeaders::new(), "", "e").into()) }
-    });
-    let to = PushSubscription::new("https://push.x/1", "", "");
-    let e = send_notification(&to, "hello", RequestOptions::default()).await.unwrap_err();
-    assert_eq!((e.name(), e.prop("statusCode")), ("WebPushError", Some(&json!(410))));
-    assert_eq!(*sent.borrow(), [("https://push.x/1".to_string(), "hello".to_string())]);
-    mock.off();
-    let e = send_notification(&to, "hello", RequestOptions::default()).await.unwrap_err();
-    assert_eq!(e.message(), "To send a message with a payload, the subscription must have 'auth' and 'p256dh' keys.");
 }
 
 #[test]

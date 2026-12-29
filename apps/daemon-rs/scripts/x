@@ -6,7 +6,7 @@ lanes="${ORQ_RS_LANES:-8}"; base="${ORQ_RS_TARGET:-/var/lib/orquester/tmp/daemon
 mkdir -p "$base"; cd "$root"
 export CARGO_TERM_COLOR=never CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}" RUST_BACKTRACE="${RUST_BACKTRACE:-1}"
 export CARGO_INCREMENTAL=1
-sub="${1:?usage: scripts/x <check|test|build|clippy|…> …}"; shift
+sub="${1:?usage: scripts/x <check|test|build|clippy|…> …, or scripts/x exec <program> … to run it holding a target dir}"; shift
 # Prefer the lane this crate used last: its incremental state is warm.
 key="$(printf '%s' "$*" | grep -oE -- '-p [^ ]+' | head -1 | cksum | cut -d' ' -f1 || true)"
 start=$(( ${key:-0} % lanes ))
@@ -27,7 +27,7 @@ while :; do
       # This crate's tests start a binary of a crate that depends on it, from the same target dir.
       if [ "$sub" = test ] && [[ " $* " == *" orq-agent-host-support-1 "* ]]; then nice -n 12 cargo build -q -p orq-agent-host-2 --bin two_hosts_fixture 9>&-; fi
       # A test never sees this host's real home or the environment of the agent that runs it.
-      if [ "$sub" = test ]; then
+      if [ "$sub" = test ] || [ "$sub" = exec ]; then
         export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}" RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
         for v in $(compgen -e | grep -E '^(CLAUDE|ANTHROPIC|CODEX|OPENAI|GROK|XAI|OPENCODE|ORQUESTER|XDG_)' || true); do
           case "$v" in ORQUESTER_NODE_MODULES|ORQUESTER_KG_MODEL_DIR|ORQUESTER_SPEECH_MODEL_DIR|ORQUESTER_ONNXRUNTIME_LIB) ;;
@@ -35,6 +35,7 @@ while :; do
         done
         export HOME="$base/home-$i"; mkdir -p "$HOME"
       fi
+      if [ "$sub" = exec ]; then set +e; nice -n 12 "$@" 9>&-; exit $?; fi
       set +e; nice -n 12 cargo "$sub" "${extra[@]}" "$@" 9>&-; exit $?
     fi
   done

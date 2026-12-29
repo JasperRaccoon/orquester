@@ -266,5 +266,4 @@ async fn browser_probe_reads_fonts() {
     );
     let both = BoxGuiFacts { cjk_fonts: true, emoji_font: true, ..Default::default() };
     assert!(browser_font_choices(&both, BoxPackageManager::Apt).is_empty());
-    syntax_ok(&gui_probe_script(GuiProbeParts { desktop: false, browser: true }));
 }

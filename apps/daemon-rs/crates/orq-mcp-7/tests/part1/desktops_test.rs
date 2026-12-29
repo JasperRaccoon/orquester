@@ -191,7 +191,6 @@ async fn fields_per_action() {
         (json!({ "action": "launch_app", "desktopId": "dt-1", "command": "xterm", "env": { "BAD-NAME": "1" } }), "an env name"),
         (json!({ "action": "launch_app", "desktopId": "dt-1", "command": "x".repeat(4097) }), "a long command"),
         (json!({ "action": "open", "project": "acme/game", "size": { "width": 100, "height": 800 } }), "a small size"),
-        (json!({ "action": "maximize", "desktopId": "dt-1" }), "activate/maximize are gone"),
     ] {
         assert!(!schema_takes("control_desktop", args), "{why}");
     }

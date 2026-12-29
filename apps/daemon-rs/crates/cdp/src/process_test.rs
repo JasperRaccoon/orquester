@@ -30,9 +30,11 @@ async fn close_kills_the_whole_group_and_runs_the_hook_once() {
     assert_eq!(p.child().signal_code(), Some(SIGKILL));
     // Its output ends when nothing of the group holds it any more.
     output.await.unwrap();
-    let state = std::fs::read_to_string(format!("/proc/{grandchild}/stat")).unwrap_or_default();
-    // Its output ends a moment before it is a zombie: the signal it ends with, the last field, is there by then.
-    assert!(state.is_empty() || state.contains(") Z ") || state.trim_end().ends_with(" 9"), "{state}");
+    // The kernel marks a process as exiting (`PF_EXITING`, 4, in the seventh field after its name) before it closes its descriptors, and as a zombie
+    // only after: at the output's end the first is certain, the second is not.
+    let stat = std::fs::read_to_string(format!("/proc/{grandchild}/stat")).unwrap_or_default();
+    let flags = stat.rsplit(") ").next().and_then(|fields| fields.split(' ').nth(6)).map(|flags| flags.parse::<u64>().unwrap());
+    assert!(flags.is_none_or(|flags| flags & 4 != 0), "{stat}");
     p.close().await.unwrap();
     assert_eq!(ran.get(), 1);
     assert_eq!([SIGTERM, SIGHUP].map(signal_listener_count), [0, 0]);

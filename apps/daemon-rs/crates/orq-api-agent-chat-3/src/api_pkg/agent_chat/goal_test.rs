@@ -225,14 +225,6 @@ fn a_truncated_goal_summary_never_splits_a_surrogate_pair() {
 
 // --- the predicates ---
 
-/// only a progress row is hidden
-#[test]
-fn only_a_progress_row_is_hidden() {
-    for change in CHANGES {
-        assert_eq!(is_hidden_goal_change(AgentGoalChange::from_name(change).unwrap()), change == "progress", "{change}");
-    }
-}
-
 /// a goal is unfinished until it is complete or failed
 #[test]
 fn a_goal_is_unfinished_until_it_is_complete_or_failed() {

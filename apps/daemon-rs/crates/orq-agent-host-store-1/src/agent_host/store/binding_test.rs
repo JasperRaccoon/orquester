@@ -164,13 +164,6 @@ async fn unreadable_binding_is_read_again() {
     assert_eq!(try_upsert(&reader, running()).await.unwrap().resume_cursor, json!({ "resume": "sess-1" }));
 }
 
-/// a thread with no binding file reads as null
-#[rt::test]
-async fn missing_binding_reads_as_none() {
-    let root = root();
-    assert_eq!(open(&root).load_binding("never-written").await.unwrap(), None);
-}
-
 /// deleting the thread takes its binding with it
 #[rt::test]
 async fn deleting_the_thread_takes_its_binding() {

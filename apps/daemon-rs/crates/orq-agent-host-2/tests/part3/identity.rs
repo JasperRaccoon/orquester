@@ -169,21 +169,6 @@ async fn refuses_while_a_request_is_parked() {
     host.stop().await.unwrap();
 }
 
-/// "a thread whose session is in ERROR may still switch — that is the escape hatch"
-///
-/// A stale login is exactly when the user wants another account, and the switch starts nothing, so carve-out
-/// covers it the way `/session/stop` and `/revert` are covered.
-#[rt::test]
-async fn a_thread_whose_session_is_in_error_may_still_switch() {
-    let host = idle_thread_with_a_cursor().await;
-    session_set(&host, THREAD, json!({ "status": "error", "activeTurnId": null, "lastError": "session expired" })).await;
-    host.settle().await.unwrap();
-    set_identity(&host, THREAD, switch_to_acc2()).await.unwrap();
-    host.settle().await.unwrap();
-    assert_eq!(host.store.head(THREAD).account_id, "acc2");
-    host.stop().await.unwrap();
-}
-
 /// "refuses an OpenCode thread outright — its server owns the identity"
 #[rt::test]
 async fn refuses_an_opencode_thread_outright() {

@@ -33,7 +33,7 @@ async fn round_trips_through_the_file() {
     assert_eq!(json::to_value(&read.agent_section), json!({ "codexHome": "/x", "future": [1] }));
     assert_eq!(read.extra["futureEnvelope"], true);
     assert_eq!(PreparedManifest::from(read).agent(), SessionProfileAgentId::Codex);
-    assert!(!fs::read_file_to_string(&dir.join(PREPARED_MANIFEST_FILE)).await.unwrap().contains(".tmp"));
+    assert_eq!(fs::readdir(&dir).await.unwrap(), [PREPARED_MANIFEST_FILE]);
 }
 
 /// fails a launch whose prepared dir is missing, unreadable, or for another profile, revision or agent

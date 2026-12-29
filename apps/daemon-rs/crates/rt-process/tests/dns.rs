@@ -32,14 +32,15 @@ fn reply(replies: &Value, q: &[u8], over: &str) -> Option<Vec<u8>> {
 }
 /// Serves the replies over UDP and TCP; the address, and how many questions came.
 async fn serve(replies: Value) -> (String, Rc<Cell<u32>>) {
-    // The free UDP port may be taken for TCP: then another one.
-    let (udp, at, tcp) = loop {
+    // A free UDP port may be taken over TCP: the next one, until both are free.
+    let (udp, tcp) = loop {
         let udp = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
-        let at = udp.local_addr().unwrap();
-        if let Ok(tcp) = tokio::net::TcpListener::bind(at).await {
-            break (udp, at, tcp);
+        match tokio::net::TcpListener::bind(udp.local_addr().unwrap()).await {
+            Ok(tcp) => break (udp, tcp),
+            Err(e) => assert_eq!(e.kind(), std::io::ErrorKind::AddrInUse, "{e}"),
         }
     };
+    let at = udp.local_addr().unwrap();
     let asked = Rc::new(Cell::new(0));
     let (count, over_tcp) = (asked.clone(), replies.clone());
     tokio::task::spawn_local(async move {
@@ -78,7 +79,9 @@ fn the_resolver_answers_as_nodes() {
         let g = golden();
         let (server, _) = serve(g["replies"].clone()).await;
         for r in g["results"].as_array().unwrap() {
-            let resolver = Resolver::new(ResolverOptions { timeout: Some(200), tries: Some(1) });
+            // Only the question nobody answers runs its time out.
+            let timeout = if r[2]["error"]["code"] == "ETIMEOUT" { 200 } else { 60_000 };
+            let resolver = Resolver::new(ResolverOptions { timeout: Some(timeout), tries: Some(1) });
             resolver.set_servers(&[&server]).unwrap();
             let host = r[1].as_str().unwrap();
             let got = match r[0].as_str().unwrap() {
@@ -123,8 +126,11 @@ fn another_server_is_asked_when_one_refuses_or_is_gone() {
     run_test(false, async {
         let g = golden();
         let (server, asked) = serve(g["replies"].clone()).await;
-        let gone = std::net::UdpSocket::bind("127.0.0.1:0").unwrap().local_addr().unwrap().to_string();
-        let resolver = Resolver::new(ResolverOptions { timeout: Some(200), tries: Some(1) });
+        // Connected to itself, the socket keeps the port from others and refuses what they send.
+        let closed = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        closed.connect(closed.local_addr().unwrap()).unwrap();
+        let gone = closed.local_addr().unwrap().to_string();
+        let resolver = Resolver::new(ResolverOptions { timeout: Some(60_000), tries: Some(1) });
         resolver.set_servers(&[&gone, &server]).unwrap();
         assert_eq!(resolver.resolve4("a.test").await.unwrap(), ["1.2.3.4", "5.6.7.8"]);
         resolver.set_servers(&[&gone]).unwrap();

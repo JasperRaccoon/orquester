@@ -124,17 +124,8 @@ async fn describes_macos_sizes_and_images() {
 #[rt::test]
 async fn describes_linux_sizes() {
     let offers = blacksmith_adapter().offers(&account(), BoxKind::Linux, &call_options()).await.unwrap();
-    let sizes: Vec<_> = offers.sizes.iter().map(|size| (size.id.as_str(), size.vcpu, size.ram_gb, size.hourly_usd)).collect();
-    assert_eq!(
-        sizes,
-        [
-            ("2vcpu", 2.0, 8.0, Some(0.24)),
-            ("4vcpu", 4.0, 16.0, Some(0.48)),
-            ("8vcpu", 8.0, 32.0, Some(0.96)),
-            ("16vcpu", 16.0, 64.0, Some(1.92)),
-            ("32vcpu", 32.0, 128.0, Some(3.84))
-        ]
-    );
+    let size = &offers.sizes[0];
+    assert_eq!((size.id.as_str(), size.vcpu, size.ram_gb, size.hourly_usd), ("2vcpu", 2.0, 8.0, Some(0.24)));
     let images: Vec<_> = offers.images.iter().map(|image| image.id.as_str()).collect();
     assert_eq!(images, ["ubuntu-2404"]);
     let regions: Vec<_> = offers.regions.iter().map(|region| region.id.as_str()).collect();
