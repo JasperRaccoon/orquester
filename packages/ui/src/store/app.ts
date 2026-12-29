@@ -1619,7 +1619,8 @@ export interface AppState {
   createTodo: (scope: TodoScope, refKey: string, name?: string) => Promise<void>;
   openTodo: (rec: TodoListRecord) => void;
   renameTodo: (id: string, name: string) => Promise<void>;
-  saveTodoBody: (id: string, body: string) => Promise<void>;
+  /** Saves through `client`, by default the active one. */
+  saveTodoBody: (id: string, body: string, client?: ApiClient | null) => Promise<void>;
   deleteTodo: (id: string) => Promise<void>;
 
   /** Locally acknowledge a session's attention (focus-on-tab; server clears on input). */
@@ -4165,8 +4166,8 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
   },
 
-  saveTodoBody: async (id, body) => {
-    const api = get().api;
+  saveTodoBody: async (id, body, client) => {
+    const api = client ?? get().api;
     if (!api) {
       return;
     }

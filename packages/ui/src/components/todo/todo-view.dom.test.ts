@@ -165,3 +165,26 @@ it("a tab closed during a save and opened again goes on from the newest edit", a
   await saves[1]!.answer();
   assert.deepEqual(items(), ["a", "b", "c", "d"]);
 });
+
+it("an edit made just before a server switch goes to the server it was typed on", async () => {
+  const record = { id: "t3", scope: "project", refKey: "/w/p", name: "List", body: "- [ ] a", createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z" };
+  const saves: string[] = [];
+  const server = (name: string) =>
+    ({ updateTodo: async (_id: string, { body }: { body: string }) => (saves.push(`${name}: ${body}`), { ...record, body }) }) as never;
+  useAppStore.setState({
+    todos: [record] as never,
+    saveTodoBody: useAppStore.getInitialState().saveTodoBody,
+    api: server("old"),
+    activeConnectionId: "old"
+  });
+  const mount = dom.window.document.body.appendChild(dom.window.document.createElement("div"));
+  root = createRoot(mount);
+  await act(async () => root.render(createElement(TodoView, { todoId: "t3", active: true })));
+  await type(mount.querySelector("textarea")!, "b");
+  // The switch replaces the client first; the tab closes in the render it causes.
+  await act(async () => {
+    useAppStore.setState({ api: server("new"), activeConnectionId: "new", todos: [] });
+    root.render(null);
+  });
+  assert.deepEqual(saves, ["old: - [ ] b"]);
+});

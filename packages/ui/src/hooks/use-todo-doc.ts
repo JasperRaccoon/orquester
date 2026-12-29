@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { create } from "zustand";
 import type { TodoListRecord } from "@orquester/api";
-import { useAppStore } from "../store/app";
+import { useAppStore, type AppState } from "../store/app";
 import { parseTodoMarkdown, serializeTodoMarkdown, type TodoItem } from "../components/todo/todo-markdown";
 
 const DEBOUNCE_MS = 400;
 
 // Per to-do, not per open tab: a tab closed during a save and opened again goes on from the newest edit.
-/** Serialized bodies waiting to be saved. */
-const pendingBodies = new Map<string, string>();
+/** A serialized body waiting to be saved, and the server it was typed on. */
+type PendingBody = { body: string } & Pick<AppState, "api" | "activeConnectionId">;
+const pendingBodies = new Map<string, PendingBody>();
 /** The to-dos with a save on its way. */
 const useSaving = create<Record<string, boolean>>(() => ({}));
 
@@ -20,9 +21,11 @@ async function savePending(todoId: string): Promise<void> {
   if (!pendingBodies.has(todoId) || useSaving.getState()[todoId]) return;
   useSaving.setState({ [todoId]: true });
   try {
-    for (let body = pendingBodies.get(todoId); body !== undefined; body = pendingBodies.get(todoId)) {
+    for (let edit = pendingBodies.get(todoId); edit !== undefined; edit = pendingBodies.get(todoId)) {
       pendingBodies.delete(todoId);
-      await useAppStore.getState().saveTodoBody(todoId, body);
+      // A server switch closes the tab, whose edit still belongs to the server left; a reconnect only replaces the client.
+      const { activeConnectionId, saveTodoBody } = useAppStore.getState();
+      await saveTodoBody(todoId, edit.body, edit.activeConnectionId === activeConnectionId ? undefined : edit.api);
     }
   } finally {
     useSaving.setState({ [todoId]: false });
@@ -42,7 +45,7 @@ export function useTodoDoc(
   const saving = useSaving((s) => s[todoId] ?? false);
 
   // The body `items` stand for.
-  const lastSynced = useRef<string>(pendingBodies.get(todoId) ?? record?.body ?? "");
+  const lastSynced = useRef<string>(pendingBodies.get(todoId)?.body ?? record?.body ?? "");
   const [items, setItemsState] = useState<TodoItem[]>(() => parseTodoMarkdown(lastSynced.current));
 
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -62,7 +65,8 @@ export function useTodoDoc(
       // The store gets this very body: the reconcile effect must not re-parse it, which would
       // give the items new render-only ids.
       lastSynced.current = body;
-      pendingBodies.set(todoId, body);
+      const { api, activeConnectionId } = useAppStore.getState();
+      pendingBodies.set(todoId, { body, api, activeConnectionId });
       if (timer.current) clearTimeout(timer.current);
       timer.current = setTimeout(flush, DEBOUNCE_MS);
     },
