@@ -5,7 +5,8 @@
  * `sys.boot_completed`, the display cutout of the first one (dumpsys + a screenshot), the hub's
  * `/api/devices` with and without its token, an agent-device `snapshot -i` through the host's
  * `--config`, a simulated daemon restart (a second host reattaches), release, teardown; finally
- * checks nothing of the root keeps running. Prints a JSON summary with timings.
+ * checks nothing of the root keeps running. Prints a JSON summary with timings; exits 1 when any of
+ * it failed.
  *
  *   cd apps/daemon && TSX_DISABLE_CACHE=1 node --import tsx src/devices/hosts/box/android-integration.it.ts <root> <appDir>
  *
@@ -14,6 +15,7 @@
  * `ORQ_IT_KIND=box|byo` (default byo); `ORQ_IT_PROFILE` (default pixel-9).
  */
 
+import assert from "node:assert/strict";
 import { execFile as execFileCb } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -134,6 +136,7 @@ try {
     (summary.bootCompleted as string[]).push(`${device.deviceId}=${prop.stdout.trim()}`);
   }
   log("boot_completed:", summary.bootCompleted);
+  assert.ok((summary.bootCompleted as string[]).every((line) => line.endsWith("=1")), "every device booted");
 
   // The display cutout: a dp spec centred on the panel (an AVD made here), or the device's own (a cache AVD).
   const first = results[0]!.deviceId;
@@ -144,6 +147,7 @@ try {
   const shot = await host.run("adb", ["-s", first, "shell", "screencap -p /data/local/tmp/it.png"]);
   const pulled = await host.run("adb", ["-s", first, "pull", "/data/local/tmp/it.png", join(root, "logs", "screenshot.png")]);
   log("cutout:", summary.cutoutSpec, summary.cutoutBounds, summary.wmSize, "screenshot:", shot.exitCode, pulled.exitCode);
+  assert.deepEqual([shot.exitCode, pulled.exitCode], [0, 0], "the screenshot was taken and pulled");
 
   const origin = host.hubOrigin()!;
   const token = host.hubToken()!;
@@ -151,11 +155,14 @@ try {
   const bare = await fetch(`${origin}/api/devices`);
   summary.hub = { withToken: authed.status, withoutToken: bare.status };
   log(`hub /api/devices: ${authed.status} with the token, ${bare.status} without →`, (await authed.text()).slice(0, 300));
+  assert.equal(authed.status, 200, "the hub answers its token");
+  assert.ok(bare.status === 401 || bare.status === 403, "the hub refuses a request without its token");
 
   const agent = createAgentDeviceClient({ toolchain: {} as DeviceToolchain, env: process.env });
   const snapshot = await timed("agent-device snapshot -i", () => agent.run({ host, lease: leases[0]! }, "snapshot", ["-i"], { signal, timeoutMs: 180_000 }));
   summary.snapshot = { exitCode: snapshot.exitCode, head: snapshot.stdout.split("\n").slice(0, 6).join(" | ").slice(0, 400), stderr: snapshot.stderr.slice(0, 300) };
   log("snapshot:", summary.snapshot);
+  assert.equal(snapshot.exitCode, 0, "agent-device snapshot");
 
   // A daemon restart: the host goes away with devices running; a new one reattaches.
   await host.dispose();
@@ -163,6 +170,7 @@ try {
   await timed("reattach after a restart", () => host.prepare(connection, signal));
   summary.reattach = { sameToken: host.hubToken() === token, used: host.capacity().used };
   log("after restart:", summary.reattach);
+  assert.deepEqual(summary.reattach, { sameToken: true, used: count }, "the new host reattached to the hub and every device");
 
   await timed("release all", async () => {
     for (const lease of [...leases]) await host.release(lease, { shutdown: true });
