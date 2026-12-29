@@ -331,6 +331,8 @@ pub struct KnowledgeLinkingService {
     starting: Cell<bool>,
     /// `launch` is between its first await and `active` (so no second child is spawned beside it).
     launching: Cell<bool>,
+    /// `start` still reads the state's graph: nothing launches meanwhile (it may be putting `output/` back), and `start` launches or schedules at its end.
+    loading: Cell<bool>,
     stopped: Cell<bool>,
     /// Changes reported before `start` loaded the state.
     early: RefCell<Vec<KnowledgeEntryChange>>,
@@ -398,6 +400,7 @@ impl KnowledgeLinkingService {
             last_change_at: Cell::new(None),
             starting: Cell::new(false),
             launching: Cell::new(false),
+            loading: Cell::new(false),
             stopped: Cell::new(false),
             early: RefCell::default(),
             newer_notice: RefCell::default(),
@@ -424,6 +427,7 @@ impl KnowledgeLinkingService {
     }
     async fn start_now(self: &Rc<Self>) -> Result<()> {
         self.stopped.set(false);
+        self.loading.set(true);
         let state = self.state_file.load().await?;
         self.state.replace(Some(state));
         self.newer_notice.replace(self.state_file.newer().map(|newer| KnowledgeLastError {
@@ -491,6 +495,7 @@ impl KnowledgeLinkingService {
                 }
             }
         }
+        self.loading.set(false);
         let current = self.current_run();
         if self.is_newer() {
             // A newer build's run is not this build's to resume or stop.
@@ -963,7 +968,7 @@ impl KnowledgeLinkingService {
         self.timer.replace(Some(timer));
     }
     async fn maybe_start(self: &Rc<Self>) -> Result<()> {
-        let busy = self.active.borrow().is_some() || self.starting.get() || self.launching.get() || self.runs_held.get() > 0;
+        let busy = self.active.borrow().is_some() || self.starting.get() || self.launching.get() || self.loading.get() || self.runs_held.get() > 0;
         if self.state.borrow().is_none() || busy || !self.can_run() {
             return Ok(());
         }
@@ -1102,7 +1107,7 @@ impl KnowledgeLinkingService {
     }
     /// Starts the recorded run (`current_run`): the first time, or again (`resume`).
     async fn launch(self: &Rc<Self>, resume: bool) -> Result<()> {
-        if self.launching.get() {
+        if self.launching.get() || self.loading.get() {
             return Ok(());
         }
         // The graph's files are being copied: the recorded run starts when the copy lets go (`without_runs`).

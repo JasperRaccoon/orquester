@@ -1165,6 +1165,37 @@ describe("KnowledgeLinkingService — runs held off while the graph's files are 
     assert.equal(children.length, 2);
   });
 
+  it("a recorded run is not launched while a start still reads the graph, and the start launches it", async () => {
+    const { children, spawn } = fakeChildren();
+    const h = await harness({ spawn, workerMode: "manual" });
+    const session = "2026-10-20T08-00-00";
+    const paths = mykgSessionPaths(h.mykgDir, session);
+    await mkdir(paths.output, { recursive: true });
+    await writeFile(paths.nodes, '{"id":"a"}\n');
+    const state = emptyKnowledgeLinkingState();
+    state.session = session;
+    state.currentRun = { id: "kr_left", mode: "update", startedAt: "2026-10-23T09:30:00.000Z", session, entryIds: [ID(1)], entryHashes: {}, tasks: 0, tokensIn: 0, tokensOut: 0, pid: null, pidStartTime: null };
+    await writeFile(knowledgeStatePath(h.appdir), serializeKnowledgeLinkingState(state));
+    const load = h.graph.load.bind(h.graph);
+    let letGo!: () => void;
+    const read = new Promise<void>((resolve) => (letGo = resolve));
+    let starting!: Promise<void>;
+    await new Promise<void>((reached) => {
+      h.graph.load = async (dir) => {
+        reached();
+        await read;
+        return load(dir);
+      };
+      starting = h.service.start();
+    });
+    h.settings.set(true);
+    await flush(20);
+    assert.equal(children.length, 0, "the start may still be putting the last good graph back");
+    letGo();
+    await starting;
+    assert.equal(children.length, 1);
+  });
+
   it("a copy is refused while a run is recorded, running or waiting to resume", async () => {
     const h = await harness({ accounts: ["a1"], behaviour: { a1: { limitAfter: 1, resetsAt: "2026-10-23T15:00:00.000Z" } } });
     h.settings.value.concurrency = 1;

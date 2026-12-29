@@ -340,6 +340,8 @@ export class KnowledgeLinkingService implements KnowledgeLinkingPort {
   private roundYielded = false;
   /** {@link withoutRuns} tasks in flight: no run starts while there is one. */
   private runsHeld = 0;
+  /** `start` still reads the state's graph: nothing launches meanwhile (it may be putting `output/` back), and `start` launches or schedules at its end. */
+  private loading = false;
 
   constructor(options: KnowledgeLinkingOptions) {
     this.opts = options;
@@ -370,6 +372,7 @@ export class KnowledgeLinkingService implements KnowledgeLinkingPort {
   /** Loads `state.json`, loads the recorded graph, resumes an interrupted run or schedules one. */
   async start(): Promise<void> {
     this.stopped = false;
+    this.loading = true;
     this.state = await this.stateFile.load();
     const newer = this.stateFile.newer;
     this.newerNotice = newer
@@ -417,6 +420,7 @@ export class KnowledgeLinkingService implements KnowledgeLinkingPort {
         if (loaded && !this.newerNotice) await this.afterGraphLoad();
       }
     }
+    this.loading = false;
     const current = this.state.currentRun;
     if (this.newerNotice) {
       // A newer build's run is not this build's to resume or stop.
@@ -834,7 +838,7 @@ export class KnowledgeLinkingService implements KnowledgeLinkingPort {
 
   private async maybeStart(): Promise<void> {
     const state = this.state;
-    if (!state || this.active || this.starting || this.launching || this.runsHeld > 0 || !this.canRun()) return;
+    if (!state || this.active || this.starting || this.launching || this.loading || this.runsHeld > 0 || !this.canRun()) return;
     if (state.currentRun) {
       // A recorded run that did not get going (a failed resume): it goes first, under its id.
       await this.launch(state.currentRun, { resume: true });
@@ -936,7 +940,7 @@ export class KnowledgeLinkingService implements KnowledgeLinkingPort {
   // --- a run ---------------------------------------------------------------------------------------
 
   private async launch(record: KnowledgeCurrentRunRecord, options: { resume: boolean }): Promise<void> {
-    if (this.launching) return;
+    if (this.launching || this.loading) return;
     // The graph's files are being copied: the recorded run starts when the copy lets go (`withoutRuns`).
     if (this.runsHeld > 0) {
       this.emitStatus();

@@ -168,6 +168,8 @@ struct FakeGraph {
     loads: RefCell<Vec<String>>,
     /// Each node's type, when it has one.
     nodes: RefCell<Vec<Option<String>>>,
+    /// A load says it was reached, then waits.
+    gate: RefCell<Option<(Deferred<()>, Promise<()>)>>,
 }
 impl FakeGraph {
     fn set(&self, types: &[(&str, usize)]) {
@@ -178,6 +180,11 @@ impl FakeGraph {
 impl KnowledgeGraphPort for FakeGraph {
     async fn load(&self, output_dir: &str) -> Result<KnowledgeGraphTotals> {
         self.loads.borrow_mut().push(output_dir.to_owned());
+        let gate = self.gate.take();
+        if let Some((reached, read)) = gate {
+            reached.resolve(());
+            read.await;
+        }
         let text = fs::read_file_to_string(&path::join(&[output_dir, "nodes.jsonl"])).await?;
         let nodes: Result<Vec<_>> =
             text.split('\n').filter(|line| !line.is_empty()).map(|line| Ok(json::parse(line)?["type"].as_str().map(str::to_owned))).collect();
@@ -1625,6 +1632,30 @@ async fn a_recorded_run_loaded_while_a_copy_holds_runs_off_is_resumed_once_it_le
     copy.await.unwrap();
     h.until(|h| is_running(&h.service.status())).await;
     assert_eq!(children.len(), 2);
+    stop_all().await;
+}
+
+/// a recorded run is not launched while a start still reads the graph, and the start launches it
+#[rt::test]
+async fn a_recorded_run_is_not_launched_while_a_start_still_reads_the_graph() {
+    let children = Children::default();
+    let h = harness(Setup { spawn: Some(children.spawn()), manual: true, ..Default::default() });
+    write_in(&mykg_session_paths(&h.mykg_dir, OLD_SESSION).nodes, "{\"id\":\"a\"}\n");
+    let mut state = empty_knowledge_linking_state();
+    state.session = Some(OLD_SESSION.into());
+    state.current_run = Some(recorded_run("kr_left", KnowledgeRunRecordMode::Update));
+    write_state(&h.appdir, &state).await;
+    let (reached, read): (Deferred<()>, Deferred<()>) = (Deferred::new(), Deferred::new());
+    h.graph.gate.replace(Some((reached.clone(), read.promise())));
+    let service = h.service.clone();
+    let starting = rt::spawn(async move { service.start().await });
+    reached.promise().await;
+    h.settings.set(true);
+    flush_async_rounds(20).await;
+    assert_eq!(children.len(), 0, "the start may still be putting the last good graph back");
+    read.resolve(());
+    starting.await.unwrap();
+    assert_eq!(children.len(), 1);
     stop_all().await;
 }
 
