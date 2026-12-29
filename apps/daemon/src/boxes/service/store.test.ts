@@ -1,21 +1,15 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, open, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, open, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import test from "node:test";
 
 import { boxesStorePath, boxSecretsPath, type StoredBox } from "@orquester/config";
 
+import { tempDir } from "../../fs-testing.ts";
 import { BoxError } from "./errors.ts";
 import { BoxStore, ORPHAN_SWEEP_PAUSE_MS } from "./store.ts";
 
 const quiet = { warn: () => undefined, error: () => undefined };
-
-async function tempBase(t: test.TestContext): Promise<string> {
-  const base = await mkdtemp(join(tmpdir(), "orq-box-store-"));
-  t.after(() => rm(base, { recursive: true, force: true }));
-  return base;
-}
 
 function record(id: string, extra: Partial<StoredBox> = {}): StoredBox {
   return {
@@ -33,7 +27,7 @@ function record(id: string, extra: Partial<StoredBox> = {}): StoredBox {
 }
 
 test("unknown fields, sections and unparseable records survive a rewrite", async (t) => {
-  const base = await tempBase(t);
+  const base = await tempDir(t);
   const file = boxesStorePath(base);
   await mkdir(dirname(file), { recursive: true });
   await writeFile(
@@ -76,7 +70,7 @@ test("unknown fields, sections and unparseable records survive a rewrite", async
 });
 
 test("a corrupt boxes.json is moved aside, never written over", async (t) => {
-  const base = await tempBase(t);
+  const base = await tempDir(t);
   const file = boxesStorePath(base);
   await mkdir(dirname(file), { recursive: true });
   await writeFile(file, "{ not json");
@@ -93,7 +87,7 @@ test("a corrupt boxes.json is moved aside, never written over", async (t) => {
 });
 
 test("a moved-aside boxes.json keeps its installation id and pauses the orphan sweep for a day", async (t) => {
-  const base = await tempBase(t);
+  const base = await tempDir(t);
   const file = boxesStorePath(base);
   await mkdir(dirname(file), { recursive: true });
   // Cut off mid-write: not JSON, but the id is still readable.
@@ -117,7 +111,7 @@ test("a moved-aside boxes.json keeps its installation id and pauses the orphan s
 });
 
 test("the installation id is made once, with the first box, and kept for records from before it", async (t) => {
-  const base = await tempBase(t);
+  const base = await tempDir(t);
   const file = boxesStorePath(base);
   await mkdir(dirname(file), { recursive: true });
   await writeFile(file, JSON.stringify({ version: 1, boxes: { aaaaaaaaaaaa: record("aaaaaaaaaaaa") } }));
@@ -135,7 +129,7 @@ test("the installation id is made once, with the first box, and kept for records
 });
 
 test("writes are fsynced: the file before the rename, its directory after", async (t) => {
-  const base = await tempBase(t);
+  const base = await tempDir(t);
   const store = new BoxStore({ baseDir: base, logger: quiet });
   await store.load();
   await store.insert(record("aaaaaaaaaaaa"));
@@ -157,7 +151,7 @@ test("writes are fsynced: the file before the rename, its directory after", asyn
 });
 
 test("a boxes.json that cannot be read blocks every change", async (t) => {
-  const base = await tempBase(t);
+  const base = await tempDir(t);
   // A directory where the file should be: reading fails with EISDIR, not ENOENT.
   await mkdir(boxesStorePath(base), { recursive: true });
   const store = new BoxStore({ baseDir: base, logger: quiet });
@@ -167,7 +161,7 @@ test("a boxes.json that cannot be read blocks every change", async (t) => {
 });
 
 test("box-secrets.json is written 0600 and secrets read back only through the store", async (t) => {
-  const base = await tempBase(t);
+  const base = await tempDir(t);
   const store = new BoxStore({ baseDir: base, logger: quiet });
   await store.load();
   await store.setProviderCredentials("hetzner", { apiKey: "secret-value-1234" });
@@ -186,7 +180,7 @@ test("box-secrets.json is written 0600 and secrets read back only through the st
 });
 
 test("a failed write leaves memory unchanged", async (t) => {
-  const base = await tempBase(t);
+  const base = await tempDir(t);
   const store = new BoxStore({ baseDir: base, logger: quiet });
   await store.load();
   await store.insert(record("aaaaaaaaaaaa"));

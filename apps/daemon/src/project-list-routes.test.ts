@@ -1,27 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 import type { ProjectSummary } from "@orquester/api";
-import { testServer } from "./server-testing.ts";
+import { localServer } from "./server-testing.ts";
 
 // GET /api/workspaces/:workspace/projects fills repoKey/repoName/cloneUrl off each checkout's
-// origin, and no credential in that origin reaches the response. Same inject-only harness as
-// project-create-routes.test.ts: nothing listens.
-
-async function harness(t: test.TestContext): Promise<{
-  workspacesDir: string;
-  inject: ReturnType<typeof testServer>["inject"];
-}> {
-  const workspacesDir = await mkdtemp(join(tmpdir(), "orquester-project-list-"));
-  const app = testServer(workspacesDir, {}, "local");
-  t.after(async () => {
-    await app.close();
-    await rm(workspacesDir, { recursive: true, force: true });
-  });
-  return { workspacesDir, inject: app.inject.bind(app) };
-}
+// origin, and no credential in that origin reaches the response.
 
 async function checkout(dir: string, config: string): Promise<void> {
   await mkdir(join(dir, ".git"), { recursive: true });
@@ -29,8 +14,8 @@ async function checkout(dir: string, config: string): Promise<void> {
 }
 
 test("project listings carry repoKey, repoName and a credential-free cloneUrl", async (t) => {
-  const h = await harness(t);
-  const ws = join(h.workspacesDir, "acme");
+  const h = await localServer(t);
+  const ws = join(h.root, "acme");
   await checkout(
     join(ws, "token-clone"),
     '[remote "origin"]\n\turl = https://ghp_SECRETTOKEN@github.com/Acme/Engine.git\n'
@@ -43,7 +28,7 @@ test("project listings carry repoKey, repoName and a credential-free cloneUrl", 
   await checkout(join(ws, "local-only"), "[core]\n\tbare = false\n");
   await mkdir(join(ws, "plain-dir"), { recursive: true });
 
-  const res = await h.inject({ method: "GET", url: "/api/workspaces/acme/projects" });
+  const res = await h.app.inject({ method: "GET", url: "/api/workspaces/acme/projects" });
   assert.equal(res.statusCode, 200);
   assert.doesNotMatch(res.body, /SECRETTOKEN|ghp_|hunter2|bob:/);
   const byName = new Map((res.json() as ProjectSummary[]).map((p) => [p.name, p]));

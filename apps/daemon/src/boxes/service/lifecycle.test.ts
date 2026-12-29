@@ -1,25 +1,19 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import test from "node:test";
 
 import type { CreateProjectRequest } from "@orquester/api";
 import { boxesStorePath } from "@orquester/config";
 
+import { tempDir } from "../../fs-testing.ts";
 import type { BoxSyncScope } from "../contracts.ts";
 import { localBoxConnection } from "../testing.ts";
 import { BoxError } from "./errors.ts";
 import { DESTROY_RETRY_MS } from "./reconciler.ts";
 import type { BoxHostingAccounts } from "./settings.ts";
 import { connectProvider, FakeAdapter, isolatedBoxConnection, testBoxService, testClock, until } from "./testing.ts";
-
-async function tempDir(t: test.TestContext, prefix: string): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), prefix));
-  t.after(() => rm(dir, { recursive: true, force: true }));
-  return dir;
-}
 
 const GIT_ENV = {
   ...process.env,
@@ -56,7 +50,7 @@ async function storeProjectBoxes(base: string, boxes: Record<string, Record<stri
 }
 
 test("a temporary box: the record is written before the provider call, then create → connect → ready", async (t) => {
-  const base = await tempDir(t, "orq-box-life-");
+  const base = await tempDir(t);
   const adapter = new FakeAdapter();
   const { service, hub } = testBoxService({ baseDir: base, adapters: [adapter] });
   t.after(() => service.stop());
@@ -100,7 +94,7 @@ test("a temporary box: the record is written before the provider call, then crea
 });
 
 test("the connect step keeps orq-agent's KVM report on the record and the summary (unknown from older agents)", async (t) => {
-  const base = await tempDir(t, "orq-box-kvm-");
+  const base = await tempDir(t);
   const adapter = new FakeAdapter();
   const { service, hub } = testBoxService({ baseDir: base, adapters: [adapter] });
   t.after(() => service.stop());
@@ -122,7 +116,7 @@ test("the connect step keeps orq-agent's KVM report on the record and the summar
 });
 
 test("a failed create tears the box down (provisioning-failed) and the caller sees why", async (t) => {
-  const base = await tempDir(t, "orq-box-life-");
+  const base = await tempDir(t);
   const adapter = new FakeAdapter();
   const { service } = testBoxService({ baseDir: base, adapters: [adapter] });
   t.after(() => service.stop());
@@ -139,7 +133,7 @@ test("a failed create tears the box down (provisioning-failed) and the caller se
 });
 
 test("a box that never connects is destroyed at the provider", async (t) => {
-  const base = await tempDir(t, "orq-box-life-");
+  const base = await tempDir(t);
   const adapter = new FakeAdapter();
   const { service, hub } = testBoxService({ baseDir: base, adapters: [adapter] });
   t.after(() => service.stop());
@@ -156,9 +150,9 @@ test("a box that never connects is destroyed at the provider", async (t) => {
 });
 
 test("a project box: host paths, config sync, clone at a ref with the workspace identity, toolchain, ready", async (t) => {
-  const base = await tempDir(t, "orq-box-life-");
-  const root = await tempDir(t, "orq-box-repo-");
-  const boxHome = await tempDir(t, "orq-box-home-");
+  const base = await tempDir(t);
+  const root = await tempDir(t);
+  const boxHome = await tempDir(t);
   const workspaceDir = join(base, "workspaces", "acme");
   await mkdir(workspaceDir, { recursive: true });
   const bare = bareRepo(root);
@@ -227,8 +221,8 @@ test("a project box: host paths, config sync, clone at a ref with the workspace 
 });
 
 test("the agents step puts each managed account's agent CLI in the box once; a failed install fails the step, not the box", async (t) => {
-  const base = await tempDir(t, "orq-box-life-");
-  const boxHome = await tempDir(t, "orq-box-home-");
+  const base = await tempDir(t);
+  const boxHome = await tempDir(t);
   const workspaceDir = join(base, "workspaces", "acme");
   await mkdir(workspaceDir, { recursive: true });
   const adapter = new FakeAdapter();
@@ -282,8 +276,8 @@ test("the agents step puts each managed account's agent CLI in the box once; a f
 });
 
 test("a Node.js install that fails fails the toolchain step and no other, on a rented box that tried libatomic too; the box is still ready", async (t) => {
-  const base = await tempDir(t, "orq-box-life-");
-  const boxHome = await tempDir(t, "orq-box-home-");
+  const base = await tempDir(t);
+  const boxHome = await tempDir(t);
   const workspaceDir = join(base, "workspaces", "acme");
   await mkdir(workspaceDir, { recursive: true });
   const adapter = new FakeAdapter();
@@ -319,9 +313,9 @@ test("a Node.js install that fails fails the toolchain step and no other, on a r
 });
 
 test("the config step says which account it syncs and how many files are sent, at most once a second", async (t) => {
-  const base = await tempDir(t, "orq-box-life-");
-  const root = await tempDir(t, "orq-box-repo-");
-  const boxHome = await tempDir(t, "orq-box-home-");
+  const base = await tempDir(t);
+  const root = await tempDir(t);
+  const boxHome = await tempDir(t);
   const workspaceDir = join(base, "workspaces", "acme");
   await mkdir(workspaceDir, { recursive: true });
   const bare = bareRepo(root);
@@ -385,7 +379,7 @@ test("the config step says which account it syncs and how many files are sent, a
 });
 
 test("a destroy the provider does not confirm leaves destroy-failed; a retry succeeds", async (t) => {
-  const base = await tempDir(t, "orq-box-life-");
+  const base = await tempDir(t);
   const adapter = new FakeAdapter();
   const { service, hub } = testBoxService({ baseDir: base, adapters: [adapter] });
   t.after(() => service.stop());
@@ -407,7 +401,7 @@ test("a destroy the provider does not confirm leaves destroy-failed; a retry suc
 });
 
 test("a temporary box left provisioning by a restart is torn down and its found instance destroyed", async (t) => {
-  const base = await tempDir(t, "orq-box-life-");
+  const base = await tempDir(t);
   const adapter = new FakeAdapter();
   adapter.instances.set("i-9", { ref: { id: "i-9" }, name: "orq-abcdefabcdef", boxId: "abcdefabcdef", state: "running", createdAt: new Date().toISOString() });
   const file = boxesStorePath(base);
@@ -448,7 +442,7 @@ test("a temporary box left provisioning by a restart is torn down and its found 
 });
 
 test("a project box left provisioning by a restart finishes its setup", async (t) => {
-  const base = await tempDir(t, "orq-box-life-");
+  const base = await tempDir(t);
   const workspaceDir = join(base, "workspaces", "acme");
   await mkdir(join(workspaceDir, "empty"), { recursive: true });
   const adapter = new FakeAdapter();
@@ -479,7 +473,7 @@ test("a project box left provisioning by a restart finishes its setup", async (t
       }
     })
   );
-  const boxHome = await tempDir(t, "orq-box-home-");
+  const boxHome = await tempDir(t);
   const { service, hub } = testBoxService({ baseDir: base, adapters: [adapter] });
   t.after(() => service.stop());
   await service.start();
@@ -494,7 +488,7 @@ test("a project box left provisioning by a restart finishes its setup", async (t
 });
 
 test("a box whose orq-agent does not come back after a restart says that, not what its finished connect step said", async (t) => {
-  const base = await tempDir(t, "orq-box-life-");
+  const base = await tempDir(t);
   const adapter = new FakeAdapter();
   adapter.instances.set("i-7", { ref: { id: "i-7" }, name: "orq-0123456789ab", boxId: "0123456789ab", state: "running", createdAt: new Date().toISOString() });
   const project = { workspace: "acme", name: "app", path: join(base, "workspaces", "acme", "app"), source: "empty" };
@@ -525,7 +519,7 @@ test("a box whose orq-agent does not come back after a restart says that, not wh
 });
 
 test("a destroy tried again keeps the message of the one that failed, unless it has another reason", async (t) => {
-  const base = await tempDir(t, "orq-box-life-");
+  const base = await tempDir(t);
   const adapter = new FakeAdapter();
   let now = Date.now();
   const { service, hub } = testBoxService({ baseDir: base, adapters: [adapter], overrides: { clock: testClock(() => now) } });
@@ -555,7 +549,7 @@ test("a destroy tried again keeps the message of the one that failed, unless it 
 });
 
 test("deleting a box project destroys and lets go of every box that names its path", async (t) => {
-  const base = await tempDir(t, "orq-box-life-");
+  const base = await tempDir(t);
   const path = join(base, "workspaces", "acme", "app");
   const adapter = new FakeAdapter();
   const project = { workspace: "acme", name: "app", path, source: "empty" };
@@ -577,7 +571,7 @@ test("deleting a box project destroys and lets go of every box that names its pa
 });
 
 test("two creates of one box project at once make one box; the other is refused", async (t) => {
-  const base = await tempDir(t, "orq-box-life-");
+  const base = await tempDir(t);
   const adapter = new FakeAdapter();
   const { service, hub } = testBoxService({ baseDir: base, adapters: [adapter] });
   t.after(() => service.stop());
@@ -605,7 +599,7 @@ test("two creates of one box project at once make one box; the other is refused"
 });
 
 test("a new repo of a box project is public only when asked", async (t) => {
-  const base = await tempDir(t, "orq-box-life-");
+  const base = await tempDir(t);
   const adapter = new FakeAdapter();
   const asked: string[] = [];
   const accounts: BoxHostingAccounts = {
@@ -632,7 +626,7 @@ test("a new repo of a box project is public only when asked", async (t) => {
 });
 
 test("disconnect → unreachable after the window → ready on reconnect", async (t) => {
-  const base = await tempDir(t, "orq-box-life-");
+  const base = await tempDir(t);
   const adapter = new FakeAdapter();
   let now = Date.now();
   const { service, hub } = testBoxService({ baseDir: base, adapters: [adapter], overrides: { clock: { now: () => now, wait: async () => undefined } } });
@@ -655,7 +649,7 @@ test("disconnect → unreachable after the window → ready on reconnect", async
 });
 
 test("with the plugin off, new boxes are refused and existing ones keep running", async (t) => {
-  const base = await tempDir(t, "orq-box-life-");
+  const base = await tempDir(t);
   const adapter = new FakeAdapter();
   const { service, hub, setEnabled } = testBoxService({ baseDir: base, adapters: [adapter] });
   t.after(() => service.stop());
@@ -674,7 +668,7 @@ test("with the plugin off, new boxes are refused and existing ones keep running"
 });
 
 test("without orq-agent builds (no Go on the host) nothing is created and the refusal says why", async (t) => {
-  const base = await tempDir(t, "orq-box-life-");
+  const base = await tempDir(t);
   const adapter = new FakeAdapter();
   let builds: { version: string } | null = null;
   const { service, hub } = testBoxService({ baseDir: base, adapters: [adapter], overrides: { agentBuilds: { current: async () => builds } } });
@@ -694,7 +688,7 @@ test("without orq-agent builds (no Go on the host) nothing is created and the re
 });
 
 test("a destroy during the provider's create call waits for it and destroys what it made", async (t) => {
-  const base = await tempDir(t, "orq-box-life-");
+  const base = await tempDir(t);
   const adapter = new FakeAdapter();
   const { service } = testBoxService({ baseDir: base, adapters: [adapter] });
   t.after(() => service.stop());
@@ -715,7 +709,7 @@ test("a destroy during the provider's create call waits for it and destroys what
 });
 
 test("a create that failed after the provider accepted it: destroy finds the instance by its marker", async (t) => {
-  const base = await tempDir(t, "orq-box-life-");
+  const base = await tempDir(t);
   const adapter = new FakeAdapter();
   const { service } = testBoxService({ baseDir: base, adapters: [adapter] });
   t.after(() => service.stop());
@@ -731,7 +725,7 @@ test("a create that failed after the provider accepted it: destroy finds the ins
 });
 
 test("without a ref, a lookup that cannot list leaves destroy-failed (never destroyed unconfirmed)", async (t) => {
-  const base = await tempDir(t, "orq-box-life-");
+  const base = await tempDir(t);
   const adapter = new FakeAdapter();
   const { service } = testBoxService({ baseDir: base, adapters: [adapter] });
   t.after(() => service.stop());
@@ -752,7 +746,7 @@ test("without a ref, a lookup that cannot list leaves destroy-failed (never dest
 });
 
 test("a failed status poll during a destroy is retried, not taken as a failed destroy", async (t) => {
-  const base = await tempDir(t, "orq-box-life-");
+  const base = await tempDir(t);
   const adapter = new FakeAdapter();
   const { service, hub } = testBoxService({ baseDir: base, adapters: [adapter] });
   t.after(() => service.stop());
@@ -767,7 +761,7 @@ test("a failed status poll during a destroy is retried, not taken as a failed de
 });
 
 test("an instance deleted at the provider: the box is destroyed, and the adapter's destroy cleans up what was made with it", async (t) => {
-  const base = await tempDir(t, "orq-box-life-");
+  const base = await tempDir(t);
   const adapter = new FakeAdapter();
   const { service, hub } = testBoxService({ baseDir: base, adapters: [adapter] });
   t.after(() => service.stop());
@@ -784,7 +778,7 @@ test("an instance deleted at the provider: the box is destroyed, and the adapter
 });
 
 test("with the plugin off, live boxes stay managed: the reconciler still enforces their time limit", async (t) => {
-  const base = await tempDir(t, "orq-box-life-");
+  const base = await tempDir(t);
   const adapter = new FakeAdapter();
   let now = Date.now();
   const { service, hub, setEnabled } = testBoxService({ baseDir: base, adapters: [adapter], overrides: { clock: testClock(() => now) } });
@@ -808,8 +802,8 @@ test("two appdirs on one provider account never sweep each other's boxes", async
   const adapter = new FakeAdapter();
   let now = Date.now();
   const clock = testClock(() => now);
-  const mine = testBoxService({ baseDir: await tempDir(t, "orq-box-life-"), adapters: [adapter], overrides: { clock } });
-  const stage = testBoxService({ baseDir: await tempDir(t, "orq-box-life-"), adapters: [adapter], overrides: { clock } });
+  const mine = testBoxService({ baseDir: await tempDir(t), adapters: [adapter], overrides: { clock } });
+  const stage = testBoxService({ baseDir: await tempDir(t), adapters: [adapter], overrides: { clock } });
   t.after(() => Promise.all([mine.service.stop(), stage.service.stop()]));
   for (const { service } of [mine, stage]) {
     await service.start();
@@ -832,7 +826,7 @@ test("two appdirs on one provider account never sweep each other's boxes", async
 });
 
 test("new credentials must see the live boxes: another account's key is refused, a rotated key is not", async (t) => {
-  const base = await tempDir(t, "orq-box-life-");
+  const base = await tempDir(t);
   const adapter = new FakeAdapter();
   const { service, hub } = testBoxService({ baseDir: base, adapters: [adapter] });
   t.after(() => service.stop());
@@ -852,7 +846,7 @@ test("new credentials must see the live boxes: another account's key is refused,
 });
 
 test("a kind caps lifetimes only when every provider does (Blacksmith Linux next to an uncapped cloud)", async (t) => {
-  const base = await tempDir(t, "orq-box-kind-cap-");
+  const base = await tempDir(t);
   const uncapped = new FakeAdapter({ id: "hetzner" });
   const capped = new FakeAdapter({ id: "vultr", maxLifetimeMinutes: 7200 });
   const { service, hub } = testBoxService({ baseDir: base, adapters: [uncapped, capped] });
@@ -873,7 +867,7 @@ test("a kind caps lifetimes only when every provider does (Blacksmith Linux next
 });
 
 test("a device-host box runs create, connect, the device service's `devices` step and ready", async (t) => {
-  const base = await tempDir(t, "orq-box-devhost-");
+  const base = await tempDir(t);
   const adapter = new FakeAdapter();
   const { service, hub } = testBoxService({ baseDir: base, adapters: [adapter] });
   t.after(() => service.stop());
@@ -905,7 +899,7 @@ test("a device-host box runs create, connect, the device service's `devices` ste
 });
 
 test("a device-host box whose `devices` step fails is torn down; without a preparer the step is skipped", async (t) => {
-  const base = await tempDir(t, "orq-box-devhost-");
+  const base = await tempDir(t);
   const adapter = new FakeAdapter();
   const { service, hub } = testBoxService({ baseDir: base, adapters: [adapter] });
   t.after(() => service.stop());

@@ -5,7 +5,9 @@
  */
 
 import { join } from "node:path";
+import type { TestContext } from "node:test";
 import { createDefaultClientConfig, createDefaultDaemonConfig } from "@orquester/config";
+import { tempDir } from "./fs-testing.ts";
 import { createServer } from "./index.js";
 
 type CreateServerArgs = Parameters<typeof createServer>;
@@ -33,4 +35,12 @@ export function testServer(root: string, services: Record<string, unknown>, mode
     services as unknown as CreateServerArgs[4],
     { mode, ...web }
   );
+}
+
+/** The local-mode `testServer` over a temp root of its own, closed after the test. */
+export async function localServer(t: TestContext, services: Record<string, unknown> = {}): Promise<{ root: string; app: ReturnType<typeof createServer> }> {
+  const root = await tempDir(t);
+  const app = testServer(root, services, "local");
+  t.after(() => app.close());
+  return { root, app };
 }

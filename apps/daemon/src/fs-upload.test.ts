@@ -1,20 +1,18 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, readdir, readlink, rm, symlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readFile, readdir, readlink, symlink, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import test from "node:test";
 import type { FsUploadResponse, SessionUploadResponse } from "@orquester/api";
-import { testServer } from "./server-testing.ts";
+import { localServer } from "./server-testing.ts";
 
 // `POST /api/fs/upload` (the file browser's uploads and the chat's "Save to project…"): what an upload that
 // does not land answers, and that "error" never replaces what is already there. Then the name a terminal upload
 // (`POST /api/sessions/:id/upload`) is stored under.
 
-async function harness(services: Record<string, unknown> = {}) {
-  const root = await mkdtemp(join(tmpdir(), "orquester-fs-upload-"));
+async function harness(t: test.TestContext, services?: Record<string, unknown>) {
+  const { root, app } = await localServer(t, services);
   const project = join(root, "ws", "proj");
   await mkdir(project, { recursive: true });
-  const app = testServer(root, services, "local");
   const upload = (relativePath: string, body: string, onConflict = "error") =>
     app.inject({
       method: "POST",
@@ -22,20 +20,11 @@ async function harness(services: Record<string, unknown> = {}) {
       headers: { "content-type": "application/octet-stream" },
       payload: Buffer.from(body)
     });
-  return {
-    app,
-    project,
-    upload,
-    close: async () => {
-      await app.close();
-      await rm(root, { recursive: true, force: true });
-    }
-  };
+  return { app, project, upload };
 }
 
 test("onConflict error never replaces what is there: of racing uploads to one name exactly one lands, and a link is never written through", async (t) => {
-  const h = await harness();
-  t.after(() => h.close());
+  const h = await harness(t);
   const answers = await Promise.all(Array.from({ length: 8 }, (_, index) => h.upload("art/cat.png", `upload ${index}`)));
   const bodies = answers.map((answer) => answer.json() as FsUploadResponse);
   const landed = bodies.filter((body) => body.conflict !== true);
@@ -53,8 +42,7 @@ test("onConflict error never replaces what is there: of racing uploads to one na
 });
 
 test('"Keep both" on a link takes a new name beside the link; the link and its target stay as they were', async (t) => {
-  const h = await harness();
-  t.after(() => h.close());
+  const h = await harness(t);
   const [art, other] = [join(h.project, "art"), join(h.project, "other")];
   await mkdir(art);
   await mkdir(other);
@@ -75,8 +63,7 @@ test('"Keep both" on a link takes a new name beside the link; the link and its t
 });
 
 test("a file where the path needs a folder is conflictKind parent; one at the name itself is file", async (t) => {
-  const h = await harness();
-  t.after(() => h.close());
+  const h = await harness(t);
   await writeFile(join(h.project, "art"), "a file named like the folder");
   const parent = await h.upload("art/cat.png", "x");
   assert.equal(parent.statusCode, 200);
@@ -88,8 +75,7 @@ test("a file where the path needs a folder is conflictKind parent; one at the na
 });
 
 test("a terminal upload with a name as long as the disk allows is stored under a name cut before its extension", async (t) => {
-  const h = await harness({ sessions: { get: (id: string) => ({ id, kind: "shell" }) } });
-  t.after(() => h.close());
+  const h = await harness(t, { sessions: { get: (id: string) => ({ id, kind: "shell" }) } });
   const send = async (name: string) => {
     const res = await h.app.inject({
       method: "POST",

@@ -1,48 +1,26 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
-import { testServer } from "./server-testing.ts";
+import { localServer } from "./server-testing.ts";
 
 // Route-level coverage for the two guards that keep a scaffold flow from
 // landing on top of someone's work: the non-empty-dir 409 on project create,
 // and the bounds on the typed `initialCommand`; and for the visibility of a new
-// repository. Built with the same
-// inject-only harness as devtools-routes.test.ts — nothing listens.
+// repository.
 
-async function harness(accounts?: object): Promise<{
-  workspacesDir: string;
-  inject: ReturnType<typeof testServer>["inject"];
-  close: () => Promise<void>;
-}> {
-  const workspacesDir = await mkdtemp(join(tmpdir(), "orquester-project-create-"));
-  // An inert session factory lets valid input pass the HTTP validation seam.
-  const services = {
-    sessions: { create: async () => ({ id: "created", projectPath: "" }) },
-    accounts
-  };
-
-  const app = testServer(workspacesDir, services, "local");
-  return {
-    workspacesDir,
-    inject: app.inject.bind(app),
-    close: async () => {
-      await app.close();
-      await rm(workspacesDir, { recursive: true, force: true });
-    }
-  };
-}
+// An inert session factory lets valid input pass the HTTP validation seam.
+const harness = (t: test.TestContext, accounts?: object) =>
+  localServer(t, { sessions: { create: async () => ({ id: "created", projectPath: "" }) }, accounts });
 
 test("creating a project refuses an existing NON-EMPTY directory", async (t) => {
-  const h = await harness();
-  t.after(() => h.close());
+  const h = await harness(t);
 
-  const taken = join(h.workspacesDir, "acme", "taken");
+  const taken = join(h.root, "acme", "taken");
   await mkdir(taken, { recursive: true });
   await writeFile(join(taken, "README.md"), "someone's work\n", "utf8");
 
-  const res = await h.inject({
+  const res = await h.app.inject({
     method: "POST",
     url: "/api/workspaces/acme/projects",
     payload: { source: "empty", name: "taken" }
@@ -54,20 +32,19 @@ test("creating a project refuses an existing NON-EMPTY directory", async (t) => 
 });
 
 test("creating a project still succeeds on a fresh or existing EMPTY directory", async (t) => {
-  const h = await harness();
-  t.after(() => h.close());
+  const h = await harness(t);
 
-  const fresh = await h.inject({
+  const fresh = await h.app.inject({
     method: "POST",
     url: "/api/workspaces/acme/projects",
     payload: { name: "fresh" }
   });
   assert.equal(fresh.statusCode, 200);
-  assert.equal(fresh.json().path, join(h.workspacesDir, "acme", "fresh"));
+  assert.equal(fresh.json().path, join(h.root, "acme", "fresh"));
 
   // Re-creating over the empty shell it just made is the legit case (an
   // abandoned project dir), and must not regress into a 409.
-  const again = await h.inject({
+  const again = await h.app.inject({
     method: "POST",
     url: "/api/workspaces/acme/projects",
     payload: { source: "empty", name: "fresh" }
@@ -76,13 +53,12 @@ test("creating a project still succeeds on a fresh or existing EMPTY directory",
 });
 
 test("a project name that is an existing FILE is refused, not a 500", async (t) => {
-  const h = await harness();
-  t.after(() => h.close());
+  const h = await harness(t);
 
-  await mkdir(join(h.workspacesDir, "acme"), { recursive: true });
-  await writeFile(join(h.workspacesDir, "acme", "notes"), "x", "utf8");
+  await mkdir(join(h.root, "acme"), { recursive: true });
+  await writeFile(join(h.root, "acme", "notes"), "x", "utf8");
 
-  const res = await h.inject({
+  const res = await h.app.inject({
     method: "POST",
     url: "/api/workspaces/acme/projects",
     payload: { source: "empty", name: "notes" }
@@ -93,17 +69,16 @@ test("a project name that is an existing FILE is refused, not a 500", async (t) 
 
 test("a new repository is public only when the request says so", async (t) => {
   const asked: string[] = [];
-  const h = await harness({
+  const h = await harness(t, {
     createRepo: async (_accountId: string, repo: { visibility: string }) => {
       asked.push(repo.visibility);
       throw new Error("no more repositories");
     }
   });
-  t.after(() => h.close());
-  await writeFile(join(h.workspacesDir, "workspaces.json"), JSON.stringify({ workspaces: [{ name: "acme", createdAt: "", gitAccountId: "acc-1" }] }), "utf8");
+  await writeFile(join(h.root, "workspaces.json"), JSON.stringify({ workspaces: [{ name: "acme", createdAt: "", gitAccountId: "acc-1" }] }), "utf8");
 
   for (const visibility of ["public", "private", "internal", undefined]) {
-    const res = await h.inject({
+    const res = await h.app.inject({
       method: "POST",
       url: "/api/workspaces/acme/projects",
       payload: { source: "create", owner: "octo", name: "site", visibility }
@@ -114,11 +89,10 @@ test("a new repository is public only when the request says so", async (t) => {
 });
 
 test("initialCommand is rejected when it is over-long or carries control bytes", async (t) => {
-  const h = await harness();
-  t.after(() => h.close());
+  const h = await harness(t);
 
   const create = async (initialCommand: string) =>
-    h.inject({
+    h.app.inject({
       method: "POST",
       url: "/api/sessions",
       payload: { kind: "shell", refId: "sh", initialCommand }
@@ -144,18 +118,17 @@ test("initialCommand is rejected when it is over-long or carries control bytes",
 });
 
 test("a terminal launch naming an Agent Profile is refused, never silently Global", async (t) => {
-  const h = await harness();
-  t.after(() => h.close());
+  const h = await harness(t);
 
   for (const kind of ["shell", "agent"]) {
-    const res = await h.inject({ method: "POST", url: "/api/sessions", payload: { kind, refId: "sh", profileId: "prof-1" } });
+    const res = await h.app.inject({ method: "POST", url: "/api/sessions", payload: { kind, refId: "sh", profileId: "prof-1" } });
     assert.equal(res.statusCode, 400, kind);
     assert.equal(res.json().code, "INVALID_PROFILE");
     assert.match(res.json().message, /agent-chat/);
   }
   // Absent or null: a plain terminal launch.
   for (const payload of [{ kind: "shell", refId: "sh" }, { kind: "shell", refId: "sh", profileId: null }]) {
-    const res = await h.inject({ method: "POST", url: "/api/sessions", payload });
+    const res = await h.app.inject({ method: "POST", url: "/api/sessions", payload });
     assert.equal(res.statusCode, 200, JSON.stringify(payload));
   }
 });

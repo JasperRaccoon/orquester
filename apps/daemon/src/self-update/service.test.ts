@@ -1,19 +1,13 @@
 import assert from "node:assert/strict";
-import { access, mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { access, mkdir, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
+import { tempDir } from "../fs-testing.ts";
 import { SelfUpdateService, githubRepoFromRemoteUrl, type SelfUpdateDeps } from "./service.ts";
 
 const RUNNING = "a".repeat(40);
 const HEAD = "b".repeat(40);
 const FROM = "c".repeat(40);
-
-async function tempDir(t: TestContext): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), "orq-self-update-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
-  return dir;
-}
 
 function gitConfig(url: string): string {
   return `[core]\n\tbare = false\n[remote "upstream"]\n\turl = git@github.com:someone/else.git\n[remote "origin"]\n\turl = ${url}\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n`;

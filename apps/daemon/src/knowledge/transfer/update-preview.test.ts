@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { test, type TestContext } from "node:test";
+import { test } from "node:test";
 import { KNOWLEDGE_GRAPH_UPDATE_LIST_MAX, type KnowledgeEntryMeta } from "@orquester/api";
 import type { KnowledgeGraphBaselineRecord } from "@orquester/config";
 
+import { tempDir } from "../../fs-testing.ts";
 import { serializeEntryFile } from "../store/entry-file.ts";
 import { baselineOf, readGraphEntryBody } from "./baseline.ts";
 import type { UnpackedGraphFile } from "./graph-file.ts";
@@ -58,12 +58,6 @@ async function writeGraph(dir: string, docs: Doc[], collections: Collection[]): 
   }
   const records = collections.map((c) => ({ ...c, description: "", color: "chart-1", createdAt: NOW, updatedAt: NOW }));
   await writeFile(join(dir, "collections.json"), JSON.stringify({ version: 1, collections: records }));
-}
-
-async function tempRoot(t: TestContext): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), "kg-update-preview-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  return root;
 }
 
 /** The baseline a copy got when it received `received` (entries and collections under the copy's ids). */
@@ -143,7 +137,7 @@ const SALES = { id: "sp_sales", name: "Sales" };
 const PERSONAL = { id: "sp_personal", name: "Personal" };
 
 test("an exact copy: every row of the comparison table, with collections, profiles and both choices' outcomes", async (t) => {
-  const root = await tempRoot(t);
+  const root = await tempDir(t);
   const received: Doc[] = [
     { id: eid("same"), title: "Same", collections: [CONTRACTS] },
     { id: eid("filechg"), title: "Changed in file", body: "Intro.\n\nOld clause.\n\nOutro.\n" },
@@ -291,7 +285,7 @@ test("an exact copy: every row of the comparison table, with collections, profil
 });
 
 test("a copy without a baseline: collections matched by name, differences of unknown origin, the copy's extras its own", async (t) => {
-  const root = await tempRoot(t);
+  const root = await tempDir(t);
   const { preview: result, plan } = await preview(root, {
     baseline: null,
     copyCollections: [
@@ -341,7 +335,7 @@ test("a copy without a baseline: collections matched by name, differences of unk
 });
 
 test("collectionIdForCopy keeps the baseline's id while the copy has it, and matches by name only without a baseline", async (t) => {
-  const root = await tempRoot(t);
+  const root = await tempDir(t);
   const baseline = await baselineFor(root, [], [], { [SRC_CONTRACTS]: CONTRACTS, [SRC_DRAFTS]: DRAFTS }, "");
   const copy = [
     { id: CONTRACTS, name: "Contracts" },
@@ -359,7 +353,7 @@ test("collectionIdForCopy keeps the baseline's id while the copy has it, and mat
 });
 
 test("a file as received, with only the copy's own additions: nothing to update; an older file says so", async (t) => {
-  const root = await tempRoot(t);
+  const root = await tempDir(t);
   const received: Doc[] = [
     { id: eid("one"), title: "One", collections: [CONTRACTS] },
     { id: eid("two"), title: "Two" }
@@ -389,11 +383,11 @@ test("a file as received, with only the copy's own additions: nothing to update;
 
 test("a document of the copy that cannot be read refuses the preview: the update would lose it unsaid", async (t) => {
   const scenario: Scenario = { baseline: null, copy: [], copyCollections: [], file: [], fileCollections: [], unreadable: eid("own") };
-  await assert.rejects(preview(await tempRoot(t), scenario), { code: "EISDIR" });
+  await assert.rejects(preview(await tempDir(t), scenario), { code: "EISDIR" });
 });
 
 test("a document's text that cannot be read is an error, not an empty text; one that is gone is empty", async (t) => {
-  const root = await tempRoot(t);
+  const root = await tempDir(t);
   const [malformed, unreadable] = [eid("malformed"), eid("unreadable")];
   await mkdir(join(root, "entries", `${unreadable}.md`), { recursive: true });
   await writeFile(join(root, "entries", `${malformed}.md`), "no frontmatter");
@@ -403,7 +397,7 @@ test("a document's text that cannot be read is an error, not an empty text; one 
 });
 
 test("lists carry at most the list max, by title, with the whole count", async (t) => {
-  const root = await tempRoot(t);
+  const root = await tempDir(t);
   const n = KNOWLEDGE_GRAPH_UPDATE_LIST_MAX + 5;
   const name = (i: number): string => `doc${String(i).padStart(4, "0")}`;
   const changed = Array.from({ length: n }, (_, i): Doc => ({ id: eid(`c${name(i)}`), title: `Changed ${name(n - 1 - i)}`, body: "Before.\n" }));

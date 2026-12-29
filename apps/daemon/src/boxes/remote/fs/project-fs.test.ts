@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 
 import { FsSandboxError } from "@orquester/config/fs";
 
+import { tempDir } from "../../../fs-testing.ts";
 import { BoxFsUnavailableError } from "./errors.ts";
 import { BoxPaths } from "./paths.ts";
 import { BoxProjectFs, HostProjectFs, locateProjectFs } from "./project-fs.ts";
@@ -45,15 +45,9 @@ test("Windows mapping: containment compares case-insensitively; POSIX does not",
 
 // --- containment through the box -----------------------------------------------------------
 
-async function disk(t: test.TestContext): Promise<string> {
-  const dir = await realpath(await mkdtemp(join(tmpdir(), "orq-projectfs-")));
-  t.after(() => rm(dir, { recursive: true, force: true }));
-  return dir;
-}
-
 test("assertInside realpaths in the box and answers host paths (POSIX and Windows boxes)", async (t) => {
   for (const windows of [false, true]) {
-    const root = await disk(t);
+    const root = await tempDir(t);
     const connection = boxDiskConnection({ disk: root, windows });
     const fs = new BoxProjectFs(connection);
     const project = "/srv/ws/acme/engine";
@@ -74,7 +68,7 @@ test("assertInside realpaths in the box and answers host paths (POSIX and Window
 });
 
 test("assertInside answers the root's host spelling when the box's root realpaths elsewhere (macOS /var)", async (t) => {
-  const root = await disk(t);
+  const root = await tempDir(t);
   const connection = boxDiskConnection({ disk: root });
   const fs = new BoxProjectFs(connection);
   // In the box `/var` is a link to `/private/var`, as on macOS.
@@ -84,7 +78,7 @@ test("assertInside answers the root's host spelling when the box's root realpath
 });
 
 test("HostProjectFs and BoxProjectFs answer the same for the same files", async (t) => {
-  const root = await disk(t);
+  const root = await tempDir(t);
   const connection = boxDiskConnection({ disk: root });
   const box = new BoxProjectFs(connection);
   const host = new HostProjectFs();
@@ -105,7 +99,7 @@ test("HostProjectFs and BoxProjectFs answer the same for the same files", async 
 });
 
 test("read always asks the box for its length, refuses a missing one, and fails when the box sends more", async (t) => {
-  const root = await disk(t);
+  const root = await tempDir(t);
   await mkdir(join(root, "p"), { recursive: true });
   await writeFile(join(root, "p", "f.txt"), "0123456789");
   const connection = boxDiskConnection({ disk: root });
@@ -137,7 +131,7 @@ test("read always asks the box for its length, refuses a missing one, and fails 
 // --- selection ------------------------------------------------------------------------------
 
 test("locateProjectFs: host without a registry or outside box projects; 409/410 for unusable boxes", async (t) => {
-  const root = await disk(t);
+  const root = await tempDir(t);
   const connection = boxDiskConnection({ disk: root });
   const registry = fakeBoxRegistry({ projectPath: "/ws/acme/engine", connection });
   assert.deepEqual(locateProjectFs(undefined, "/ws/acme/engine/x"), { kind: "host" });

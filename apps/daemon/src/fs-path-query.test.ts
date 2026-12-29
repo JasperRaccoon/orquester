@@ -1,11 +1,10 @@
 import assert from "node:assert/strict";
-import { chmod, mkdir, mkdtemp, rm, truncate, writeFile } from "node:fs/promises";
+import { chmod, mkdir, truncate, writeFile } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { fsPathFromQuery } from "./fs-path-query.js";
-import { testServer } from "./server-testing.ts";
+import { localServer } from "./server-testing.ts";
 import { resolveZipTool } from "./zip";
 
 // The `/api/fs/*` GET routes accept the target path either as plain `?path=`
@@ -37,90 +36,65 @@ test("fsPathFromQuery: a malformed `p` is unusable (never partially decoded)", (
   assert.equal(fsPathFromQuery({ p: Buffer.from([0xff, 0xfe, 0x2f]).toString("base64url") }), undefined);
 });
 
-async function harness(): Promise<{
-  workspacesDir: string;
-  inject: ReturnType<typeof testServer>["inject"];
-  listen: () => Promise<number>;
-  close: () => Promise<void>;
-}> {
-  const workspacesDir = await mkdtemp(join(tmpdir(), "orquester-fs-path-query-"));
-  const app = testServer(workspacesDir, {}, "local");
-  return {
-    workspacesDir,
-    inject: app.inject.bind(app),
-    listen: async () => {
-      await app.listen({ host: "127.0.0.1", port: 0 });
-      return (app.server.address() as AddressInfo).port;
-    },
-    close: async () => {
-      await app.close();
-      await rm(workspacesDir, { recursive: true, force: true });
-    }
-  };
-}
-
 test("/api/fs/raw and /api/fs/download serve a file addressed by base64url `p`", async (t) => {
-  const h = await harness();
-  t.after(() => h.close());
-  const dir = join(h.workspacesDir, "ws", "proj", "superfunbox-banners");
+  const h = await localServer(t);
+  const dir = join(h.root, "ws", "proj", "superfunbox-banners");
   await mkdir(dir, { recursive: true });
   const file = join(dir, "en-300x250-Diseño_EN_1_300x250.jpg");
   const bytes = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46]);
   await writeFile(file, bytes);
 
-  const raw = await h.inject({ method: "GET", url: `/api/fs/raw?p=${b64url(file)}` });
+  const raw = await h.app.inject({ method: "GET", url: `/api/fs/raw?p=${b64url(file)}` });
   assert.equal(raw.statusCode, 200);
   assert.deepEqual(raw.rawPayload, bytes);
 
-  const dl = await h.inject({ method: "GET", url: `/api/fs/download?p=${b64url(file)}` });
+  const dl = await h.app.inject({ method: "GET", url: `/api/fs/download?p=${b64url(file)}` });
   assert.equal(dl.statusCode, 200);
   assert.deepEqual(dl.rawPayload, bytes);
   assert.match(dl.headers["content-disposition"] as string, /attachment/);
 
   // The plain spelling still works (older bundles, curl, scripts).
-  const plain = await h.inject({ method: "GET", url: `/api/fs/raw?path=${encodeURIComponent(file)}` });
+  const plain = await h.app.inject({ method: "GET", url: `/api/fs/raw?path=${encodeURIComponent(file)}` });
   assert.equal(plain.statusCode, 200);
   assert.deepEqual(plain.rawPayload, bytes);
 });
 
 test("/api/fs GET routes: a malformed `p` is a 400, and `p` cannot escape the sandbox", async (t) => {
-  const h = await harness();
-  t.after(() => h.close());
-  const dir = join(h.workspacesDir, "ws", "proj");
+  const h = await localServer(t);
+  const dir = join(h.root, "ws", "proj");
   await mkdir(dir, { recursive: true });
   await writeFile(join(dir, "a.txt"), "hello");
 
   for (const route of ["/api/fs", "/api/fs/files", "/api/fs/read", "/api/fs/raw", "/api/fs/archive", "/api/fs/download"]) {
-    const res = await h.inject({ method: "GET", url: `${route}?p=abc=` });
+    const res = await h.app.inject({ method: "GET", url: `${route}?p=abc=` });
     assert.equal(res.statusCode, 400, route);
     assert.equal(res.json().code, "INVALID_REQUEST", route);
   }
-  const parquet = await h.inject({ method: "GET", url: `/api/fs/parquet?p=abc=` });
+  const parquet = await h.app.inject({ method: "GET", url: `/api/fs/parquet?p=abc=` });
   assert.equal(parquet.statusCode, 400);
-  const search = await h.inject({ method: "GET", url: `/api/fs/search?p=abc=&q=x` });
+  const search = await h.app.inject({ method: "GET", url: `/api/fs/search?p=abc=&q=x` });
   assert.equal(search.statusCode, 400);
 
   // Encoding is not a bypass: the decoded path goes through the same sandbox.
-  const outside = await h.inject({ method: "GET", url: `/api/fs/read?p=${b64url("/etc/passwd")}` });
+  const outside = await h.app.inject({ method: "GET", url: `/api/fs/read?p=${b64url("/etc/passwd")}` });
   assert.equal(outside.statusCode, 403);
   assert.equal(outside.json().code, "FS_FORBIDDEN");
 
-  const list = await h.inject({ method: "GET", url: `/api/fs?p=${b64url(dir)}` });
+  const list = await h.app.inject({ method: "GET", url: `/api/fs?p=${b64url(dir)}` });
   assert.equal(list.statusCode, 200);
-  const read = await h.inject({ method: "GET", url: `/api/fs/read?p=${b64url(join(dir, "a.txt"))}` });
+  const read = await h.app.inject({ method: "GET", url: `/api/fs/read?p=${b64url(join(dir, "a.txt"))}` });
   assert.equal(read.statusCode, 200);
   assert.equal(read.json().content, "hello");
 });
 
 test("/api/fs/read answers the first megabyte of a file larger than memory can hold", async (t) => {
-  const h = await harness();
-  t.after(() => h.close());
-  const file = join(h.workspacesDir, "huge.log");
+  const h = await localServer(t);
+  const file = join(h.root, "huge.log");
   const size = 3 * 1024 ** 3;
   await writeFile(file, "start");
   await truncate(file, size); // sparse
 
-  const read = await h.inject({ method: "GET", url: `/api/fs/read?p=${b64url(file)}` });
+  const read = await h.app.inject({ method: "GET", url: `/api/fs/read?p=${b64url(file)}` });
   assert.equal(read.statusCode, 200);
   const { content, ...rest } = read.json();
   assert.deepEqual(rest, { path: file, size, truncated: true });
@@ -129,13 +103,12 @@ test("/api/fs/read answers the first megabyte of a file larger than memory can h
 });
 
 test("/api/fs/download: a folder zip the tool could not finish is a failed transfer, not a complete 200", { skip: process.getuid?.() === 0 || !resolveZipTool() }, async (t) => {
-  const h = await harness();
-  t.after(() => h.close());
-  const dir = join(h.workspacesDir, "ws", "proj");
+  const h = await localServer(t);
+  const dir = join(h.root, "ws", "proj");
   await mkdir(dir, { recursive: true });
   await writeFile(join(dir, "a.txt"), "a");
   await writeFile(join(dir, "locked.txt"), "b");
-  const url = `http://127.0.0.1:${await h.listen()}/api/fs/download?p=${b64url(dir)}`;
+  const url = `${await h.app.listen({ host: "127.0.0.1", port: 0 })}/api/fs/download?p=${b64url(dir)}`;
   const download = async () => (await fetch(url)).arrayBuffer();
   assert.equal(Buffer.from(await download()).toString("latin1", 0, 2), "PK");
   await chmod(join(dir, "locked.txt"), 0);

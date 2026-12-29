@@ -1,20 +1,14 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, realpath, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
+import { tempDir } from "./fs-testing.ts";
 import {
   detectRepoInfo,
   normalizeGitUrl,
   parseOriginUrl,
   remoteRepoFields
 } from "./repo-id";
-
-async function tempDir(t: test.TestContext): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), "orquester-repo-id-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
-  return dir;
-}
 
 async function gitRepo(dir: string, config: string): Promise<void> {
   await mkdir(join(dir, ".git"), { recursive: true });

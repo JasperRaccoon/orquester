@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
-import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 
+import { tempDir } from "../../fs-testing.ts";
 import type { BoxConnection } from "../contracts.ts";
 import { localBoxConnection } from "../testing.ts";
 import { execBoxHasher, readBoxFile, runBoxProcess, statBoxFiles, walkBox } from "./box-fs.ts";
@@ -27,14 +27,8 @@ function spyBox(options: { failExec?: boolean } = {}): { connection: BoxConnecti
   return { connection, reads };
 }
 
-async function scratch(t: test.TestContext): Promise<string> {
-  const dir = await realpath(await mkdtemp(join(tmpdir(), "orq-box-fs-")));
-  t.after(() => rm(dir, { recursive: true, force: true }));
-  return dir;
-}
-
 test("readBoxFile always names the stat's size as its length", async (t) => {
-  const dir = await scratch(t);
+  const dir = await tempDir(t);
   const file = join(dir, "f.txt");
   await writeFile(file, "0123456789");
   const { connection, reads } = spyBox();
@@ -50,7 +44,7 @@ test("readBoxFile always names the stat's size as its length", async (t) => {
 });
 
 test("readBoxFile refuses a file the stat shows past maxBytes before reading a byte", async (t) => {
-  const dir = await scratch(t);
+  const dir = await tempDir(t);
   const file = join(dir, "big.bin");
   await writeFile(file, Buffer.alloc(64, 1));
   const { connection, reads } = spyBox();
@@ -61,7 +55,7 @@ test("readBoxFile refuses a file the stat shows past maxBytes before reading a b
 });
 
 test("the read-back hasher (no hash tool in the box) hashes whole files and requested prefixes", async (t) => {
-  const dir = await scratch(t);
+  const dir = await tempDir(t);
   await writeFile(join(dir, "a"), "hello");
   await writeFile(join(dir, "b"), "hello world");
   const { connection } = spyBox({ failExec: true });
@@ -73,7 +67,7 @@ test("the read-back hasher (no hash tool in the box) hashes whole files and requ
 });
 
 test("a box dir that is gone or closed lists nothing; a listing the link lost fails the walk", async (t) => {
-  const dir = await scratch(t);
+  const dir = await tempDir(t);
   await writeFile(join(dir, "f.txt"), "x");
   const { connection } = spyBox();
   const request = connection.request.bind(connection);

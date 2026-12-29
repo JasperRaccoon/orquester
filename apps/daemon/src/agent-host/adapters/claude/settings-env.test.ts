@@ -8,12 +8,12 @@
 
 import { strict as assert } from "node:assert";
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 
 import type { ClaudeNamesFs } from "../../../agent-isolation/claude-names.ts";
+import { tempDir } from "../../../fs-testing.ts";
 import { claudeSettingsEnvs, claudeSettingsNodeOptions, claudeToolSearchSetting } from "./settings-env.ts";
 
 /** A read-only filesystem holding independent file bytes and directory entries. */
@@ -31,12 +31,6 @@ function mapFs(files: Record<string, string>, directories: readonly string[] = [
   };
 }
 
-async function tempRoot(t: { after: (fn: () => Promise<void>) => void }): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), "orq-claude-settings-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  return root;
-}
-
 async function writeSettings(dir: string, file: "settings.json" | "settings.local.json", env: Record<string, unknown>): Promise<void> {
   await mkdir(join(dir, ".claude"), { recursive: true });
   await writeFile(join(dir, ".claude", file), JSON.stringify({ env }));
@@ -47,7 +41,7 @@ function git(cwd: string, ...args: string[]): void {
 }
 
 test("a box chat reads the project's settings in the box and the user's on the host", async (t) => {
-  const home = await tempRoot(t);
+  const home = await tempDir(t);
   await writeFile(join(home, "settings.json"), JSON.stringify({ env: { NODE_OPTIONS: "--user", ENABLE_TOOL_SEARCH: "false" } }));
   const project = "/var/lib/orquester/workspaces/ws/boxproj";
   const box = mapFs({
@@ -62,7 +56,7 @@ test("a box chat reads the project's settings in the box and the user's on the h
 });
 
 test("ENABLE_TOOL_SEARCH: local over project over user over the process env", async (t) => {
-  const root = await tempRoot(t);
+  const root = await tempDir(t);
   const home = join(root, "home");
   const project = join(root, "proj");
   await mkdir(home, { recursive: true });
@@ -91,7 +85,7 @@ test("ENABLE_TOOL_SEARCH: local over project over user over the process env", as
 });
 
 test("ENABLE_TOOL_SEARCH in a profile chat: the carried user value wins; an isolated one reads the user's only", async (t) => {
-  const root = await tempRoot(t);
+  const root = await tempDir(t);
   const home = join(root, "home");
   const project = join(root, "proj");
   await mkdir(home, { recursive: true });
@@ -112,7 +106,7 @@ test("ENABLE_TOOL_SEARCH in a profile chat: the carried user value wins; an isol
 });
 
 test("the local file is read at the repository root, over one left in a subdirectory cwd", async (t) => {
-  const root = await tempRoot(t);
+  const root = await tempDir(t);
   const home = join(root, "home");
   const repo = join(root, "repo");
   const sub = join(repo, "packages", "app");
@@ -135,7 +129,7 @@ test("the local file is read at the repository root, over one left in a subdirec
 });
 
 test("a worktree's local file is its main checkout's", async (t) => {
-  const root = await tempRoot(t);
+  const root = await tempDir(t);
   const home = join(root, "home");
   const main = join(root, "main");
   const worktree = join(root, "wt");
@@ -160,7 +154,7 @@ test("a worktree's local file is its main checkout's", async (t) => {
 });
 
 test("a repository rooted at the home keeps its local file in the cwd", async (t) => {
-  const home = await tempRoot(t);
+  const home = await tempDir(t);
   const cwd = join(home, "proj");
   await mkdir(cwd, { recursive: true });
   git(home, "init", "-q");

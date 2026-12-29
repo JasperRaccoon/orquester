@@ -2,20 +2,14 @@
 
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 
-import { testServer } from "./server-testing.ts";
+import { localServer } from "./server-testing.ts";
 
 async function harness(t: TestContext) {
-  const root = await mkdtemp(join(tmpdir(), "orquester-config-routes-"));
-  const app = testServer(root, {}, "local");
-  t.after(async () => {
-    await app.close();
-    await rm(root, { recursive: true, force: true });
-  });
+  const { root, app } = await localServer(t);
   return { root, put: (url: string, payload?: object) => app.inject({ method: "PUT", url, payload }) };
 }
 

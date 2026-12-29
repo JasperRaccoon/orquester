@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 
 import { boxesStorePath } from "@orquester/config";
 
+import { tempDir } from "../../fs-testing.ts";
 import { byoUnpairCleanupScript } from "../bootstrap/bootstrap.ts";
 import type { BoxExecOptions } from "../contracts.ts";
 import { byoAdapter } from "../providers/byo.ts";
@@ -13,12 +13,6 @@ import { localBoxConnection } from "../testing.ts";
 import { BoxError } from "./errors.ts";
 import { PairingThrottle } from "./byo.ts";
 import { isolatedBoxConnection, testBoxService, testClock, until } from "./testing.ts";
-
-async function tempDir(t: test.TestContext): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), "orq-byo-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
-  return dir;
-}
 
 /** A service with only the `byo` provider and a clock the test moves. */
 async function setup(t: test.TestContext) {

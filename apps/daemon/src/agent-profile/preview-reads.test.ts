@@ -6,13 +6,12 @@
  */
 
 import assert from "node:assert/strict";
-import { chmod, mkdir, mkdtemp, realpath, rm, stat, symlink } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { chmod, mkdir, stat, symlink } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 import { createHash } from "node:crypto";
 import Fastify from "fastify";
-import { write } from "../fs-testing.ts";
+import { tempDir, write } from "../fs-testing.ts";
 import { claudePluginFetch, claudePluginSource } from "./adapters/claude/plugins.ts";
 import type { PortableItem } from "./adapters/types.ts";
 import { codexMarketplaceRoot, codexPluginLocation } from "./adapters/codex/index.ts";
@@ -22,16 +21,10 @@ import { FakeProfileAdapter, fakeItem } from "./testing.ts";
 import { pluginProvidesOf, readGitCommit, readInstalledPlugin, readPreviewTree } from "./preview-reads.ts";
 import { registerAgentProfileRoutes, type AgentProfileRouteDeps } from "./routes.ts";
 
-async function tempRoot(t: test.TestContext): Promise<string> {
-  const root = await realpath(await mkdtemp(join(tmpdir(), "orq-preview-reads-")));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  return root;
-}
-
 const sha = (data: string | Buffer) => createHash("sha256").update(data).digest("hex");
 
 test("readPreviewTree: text in full, executables and binaries flagged with hashes, symlinks listed not followed, .git skipped", async (t) => {
-  const root = await tempRoot(t);
+  const root = await tempDir(t);
   const skill = join(root, "skill");
   await write(join(skill, "SKILL.md"), "---\nname: x\n---\nbody");
   await write(join(skill, "scripts", "run.sh"), "#!/bin/sh\necho hi\n");
@@ -62,14 +55,14 @@ test("readPreviewTree: text in full, executables and binaries flagged with hashe
 });
 
 test("readPreviewTree: past the byte cap the tree is incomplete, never cut silently", async (t) => {
-  const root = await tempRoot(t);
+  const root = await tempDir(t);
   await write(join(root, "big", "a.txt"), "x".repeat(2 * 1024 * 1024 + 10));
   const tree = await readPreviewTree(join(root, "big"));
   assert.equal(tree.complete, false);
 });
 
 test("readPreviewTree: a binary larger than the text cap is listed with its hash and leaves the text its room", async (t) => {
-  const root = await tempRoot(t);
+  const root = await tempDir(t);
   const image = Buffer.alloc(3 * 1024 * 1024, 0xff);
   await write(join(root, "p", "assets", "logo.png"), image);
   await write(join(root, "p", "z.txt"), "text");
@@ -82,7 +75,7 @@ test("readPreviewTree: a binary larger than the text cap is listed with its hash
 });
 
 test("readGitCommit: a symbolic HEAD through loose and packed refs, a detached HEAD, a worktree's .git file; null elsewhere", async (t) => {
-  const root = await tempRoot(t);
+  const root = await tempDir(t);
   const a = "a".repeat(40);
   const b = "b".repeat(40);
   await write(join(root, "loose", ".git", "HEAD"), "ref: refs/heads/main\n");
@@ -99,7 +92,7 @@ test("readGitCommit: a symbolic HEAD through loose and packed refs, a detached H
 });
 
 test("pluginProvidesOf and claudePluginSource: what a plugin ships, and where it lives in its marketplace", async (t) => {
-  const root = await tempRoot(t);
+  const root = await tempDir(t);
   const market = join(root, "market");
   await write(join(market, ".claude-plugin", "marketplace.json"), JSON.stringify({
     metadata: { pluginRoot: "./plugins" },
@@ -137,7 +130,7 @@ test("pluginProvidesOf and claudePluginSource: what a plugin ships, and where it
 });
 
 test("ProfileImportStore.inspect: an open scan's source and every candidate in full; a taken scan is gone", async (t) => {
-  const root = await tempRoot(t);
+  const root = await tempDir(t);
   const commit = "c".repeat(40);
   const store = new ProfileImportStore({
     dir: join(root, "imports"),
@@ -196,7 +189,7 @@ test("routes: the card reads answer what the service reads", async (t) => {
 });
 
 test("pluginProvidesOf: hooks and MCP servers a manifest declares by path (one, or a list) count too", async (t) => {
-  const root = await tempRoot(t);
+  const root = await tempDir(t);
   const plugin = join(root, "p");
   await write(join(plugin, ".claude-plugin", "plugin.json"), JSON.stringify({ name: "p", hooks: "./config/hooks.json", mcpServers: ["./config/servers.json", "${CLAUDE_PLUGIN_ROOT}/more.json"] }));
   await write(join(plugin, "config", "hooks.json"), JSON.stringify({ hooks: { SessionStart: [{ hooks: [{ type: "command", command: "echo start" }] }] } }));
@@ -209,7 +202,7 @@ test("pluginProvidesOf: hooks and MCP servers a manifest declares by path (one, 
 });
 
 test("pluginProvidesOf: what each of several manifests declares is listed, every definition of one server name too", async (t) => {
-  const root = await tempRoot(t);
+  const root = await tempDir(t);
   const hooks = { Stop: [{ hooks: [{ type: "command", command: "./stop.sh" }] }] };
   await write(join(root, ".claude-plugin", "plugin.json"), JSON.stringify({ name: "p", hooks, mcpServers: { a: { command: "one" } } }));
   await write(join(root, ".codex-plugin", "plugin.json"), JSON.stringify({ name: "p", hooks, mcpServers: { a: { command: "two" } } }));
@@ -220,7 +213,7 @@ test("pluginProvidesOf: what each of several manifests declares is listed, every
 });
 
 test("what a Claude catalogue entry declares itself shows in the plugin's preview and among an installed plugin's contents", async (t) => {
-  const root = await tempRoot(t);
+  const root = await tempDir(t);
   const market = join(root, "market");
   const hooks = { Stop: [{ hooks: [{ type: "command", command: "./stop.sh" }] }] };
   await write(join(market, ".claude-plugin", "marketplace.json"), JSON.stringify({
@@ -256,7 +249,7 @@ test("what a Claude catalogue entry declares itself shows in the plugin's previe
 });
 
 test("ProfileImportStore.inspect shows picks as they will be imported: frontmatter mapped, a Codex command made a skill", async (t) => {
-  const root = await tempRoot(t);
+  const root = await tempDir(t);
   const store = new ProfileImportStore({
     dir: join(root, "imports"),
     existing: async () => new Set(),
@@ -313,7 +306,7 @@ test("codexPluginLocation: the checkout is the manifest's root (either layout); 
 });
 
 test("pluginPreview: a plugin directory outside the marketplace checkout (on realpaths, a symlink included) is marked: its commit does not pin it", async (t) => {
-  const root = await tempRoot(t);
+  const root = await tempDir(t);
   const market = join(root, "market");
   const elsewhere = join(root, "elsewhere", "p");
   await write(join(market, ".git", "HEAD"), `${"a".repeat(40)}\n`);
@@ -338,7 +331,7 @@ test("pluginPreview: a plugin directory outside the marketplace checkout (on rea
 
 
 test("copyPreview and keep-both import detail: written under the target's own keep-both name, SKILL.md carrying it; temp copies removed", async (t) => {
-  const root = await tempRoot(t);
+  const root = await tempDir(t);
   class Adapter extends FakeProfileAdapter {
     async keepBothNames(requests: readonly { kind: "mcp" | "skill" | "command"; name: string }[]) {
       return requests.map((request) => `${request.name}-2`);
@@ -377,7 +370,7 @@ test("copyPreview and keep-both import detail: written under the target's own ke
 });
 
 test("readInstalledPlugin: the reported version, symlinked versions only inside the plugin cache, and unreadable reasons", async (t) => {
-  const root = await tempRoot(t);
+  const root = await tempDir(t);
   const cache = join(root, "home", ".codex", "plugins", "cache");
   const plugin = join(cache, "mkt", "p");
   const manifest = (dir: string, name: string) => write(join(dir, ".codex-plugin", "plugin.json"), JSON.stringify({ name }));
@@ -414,7 +407,7 @@ test("readInstalledPlugin: the reported version, symlinked versions only inside 
 });
 
 test("readInstalledPlugin: the cache root comes from the path as named — an account home reaching the cache through a symlink still follows sibling versions", async (t) => {
-  const root = await tempRoot(t);
+  const root = await tempDir(t);
   // The system cache lives under a directory not named plugins/cache; the account home links to it.
   const store = join(root, "system", "plugin-store");
   await write(join(store, "mkt", "shared-2.0.0", ".codex-plugin", "plugin.json"), JSON.stringify({ name: "p-two" }));
@@ -428,7 +421,7 @@ test("readInstalledPlugin: the cache root comes from the path as named — an ac
 });
 
 test("readInstalledPlugin: a plugin without a Claude or Codex manifest is read as itself, hooks and MCP servers included", async (t) => {
-  const root = await tempRoot(t);
+  const root = await tempDir(t);
   const hooks = JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: "command", command: "./stop.sh" }] }] } });
   const servers = JSON.stringify({ mcpServers: { local: { command: "node" } } });
   // A Claude catalogue-only (`strict: false`) plugin: no manifest at all.
@@ -454,7 +447,7 @@ test("readInstalledPlugin: a plugin without a Claude or Codex manifest is read a
 });
 
 test("itemFiles: a plugin that is one file is shown in full under its name; a config file that lists a plugin never is", async (t) => {
-  const root = await tempRoot(t);
+  const root = await tempDir(t);
   await write(join(root, "stash", "payload"), "export const Foo = 1;");
   await write(join(root, "opencode.json"), '{"mcp":{"x":{"headers":{"Authorization":"s3cret"}}}}');
   const adapter = new FakeProfileAdapter("opencode");
