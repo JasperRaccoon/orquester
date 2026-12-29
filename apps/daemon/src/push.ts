@@ -18,9 +18,10 @@ import {
   createDefaultPushConfig,
   parsePushConfig
 } from "@orquester/config";
-import { chmod, mkdir, readFile, rename, writeFile } from "node:fs/promises";
-import { basename, dirname } from "node:path";
+import { readFile, rename } from "node:fs/promises";
+import { basename } from "node:path";
 import webpush from "web-push";
+import { writeFileAtomic } from "./agent-hooks.ts";
 
 /** VAPID `sub` claim — a contact URI, per the Web Push spec. */
 const VAPID_SUBJECT = "mailto:orquester@example.com";
@@ -73,9 +74,11 @@ export function isValidPushEndpoint(raw: string): boolean {
   if (url.protocol !== "https:") {
     return false;
   }
-  const host = url.hostname.toLowerCase();
+  // Without the root dot: "localhost." resolves like "localhost".
+  const host = url.hostname.toLowerCase().replace(/\.+$/, "");
   if (
     host === "localhost" ||
+    host.endsWith(".localhost") ||
     host === "169.254.169.254" ||
     host === "metadata.google.internal" ||
     host.endsWith(".local") ||
@@ -102,11 +105,14 @@ export function isValidPushEndpoint(raw: string): boolean {
  *   - push.json is written 0600 — `vapid.privateKey` is secret material and is
  *     NEVER returned by any API (only the public key + a count cross the wire).
  *   - Send/persist errors are logged, never thrown into the daemon lifecycle.
+ *   - A push.json that cannot be read is never written over: every device is subscribed with the key in it.
  *   - A subscription that the push service reports as gone (404/410) is dropped.
  */
 export class PushService {
   private config: PushConfig | null = null;
   private loading: Promise<PushConfig> | null = null;
+  /** The latest write of push.json, for the next one to wait on. */
+  private writes: Promise<void> = Promise.resolve();
   /** Last-push timestamp per `<sessionId>:<type>` key, for the per-type debounce. */
   private readonly lastPushAt = new Map<string, number>();
   /** Last agent push per rate key (`pushRateKey`), for `notify_user`'s limits. */
@@ -132,35 +138,50 @@ export class PushService {
 
   // --- Persistence ---------------------------------------------------------
 
+  /** The one live config. Rejects when push.json cannot be read; the next call reads it again. */
   private async load(): Promise<PushConfig> {
     if (this.config) {
       return this.config;
     }
-    if (!this.loading) {
-      this.loading = (async () => {
-        let cfg: PushConfig;
-        try {
-          cfg = parsePushConfig(JSON.parse(await readFile(this.configPath, "utf8")));
-        } catch {
-          cfg = createDefaultPushConfig();
-        }
-        this.config = cfg;
-        return cfg;
-      })();
-    }
+    this.loading ??= this.readConfig()
+      .then((config) => (this.config = config))
+      .finally(() => {
+        this.loading = null;
+      });
     return this.loading;
   }
 
+  /** push.json as saved; the default when there is none, or when it is corrupt and was moved aside. */
+  private async readConfig(): Promise<PushConfig> {
+    let text: string;
+    try {
+      text = await readFile(this.configPath, "utf8");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException)?.code === "ENOENT") {
+        return createDefaultPushConfig();
+      }
+      throw error;
+    }
+    try {
+      return parsePushConfig(JSON.parse(text));
+    } catch {
+      const aside = `${this.configPath}.corrupt-${new Date().toISOString().replace(/[:.]/g, "-")}`;
+      await rename(this.configPath, aside);
+      // Without the parse error, which quotes the file: it holds the private key.
+      this.logger.error(`push.json was corrupt and was moved to ${aside}; every device has to subscribe to notifications again.`);
+      return createDefaultPushConfig();
+    }
+  }
+
   /**
-   * Persist atomically (tmp file + rename) at 0600 — push.json holds the VAPID
-   * private key at rest (same care as accounts.json / sessions.json's atomic write).
+   * Persist atomically at 0600 — push.json holds the VAPID private key at rest. Writes run one
+   * after another, each with the config as it is when it runs, so the last one carries every change.
    */
-  private async persist(config: PushConfig): Promise<void> {
-    const tmpPath = `${this.configPath}.tmp`;
-    await mkdir(dirname(this.configPath), { recursive: true });
-    await writeFile(tmpPath, `${JSON.stringify(config, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
-    await chmod(tmpPath, 0o600).catch(() => undefined);
-    await rename(tmpPath, this.configPath);
+  private persist(config: PushConfig): Promise<void> {
+    this.writes = this.writes
+      .catch(() => undefined)
+      .then(() => writeFileAtomic(this.configPath, `${JSON.stringify(config, null, 2)}\n`, 0o600, false));
+    return this.writes;
   }
 
   /** Lazily generate + persist the VAPID keypair on first need. */
@@ -261,21 +282,20 @@ export class PushService {
    * per session like every attention push. Never throws.
    */
   async notifyApprovalNeeded(session: SessionSummary, cardTitle: string): Promise<void> {
-    try {
-      if (this.debounced(`${session.id}:approval`, this.now())) {
-        return;
-      }
-      const project = session.projectPath ? basename(session.projectPath) : "";
-      await this.send({
+    if (this.debounced(`${session.id}:approval`, this.now())) {
+      return;
+    }
+    const project = session.projectPath ? basename(session.projectPath) : "";
+    await this.sendOrLog(
+      {
         kind: "approval",
         title: sanitizeApprovalLabel(`Approval needed: ${cardTitle}`, PUSH_NOTIFY_TITLE_MAX_CHARS),
         body: sanitizeApprovalLabel(project ? `${session.title} in ${project}` : session.title, PUSH_NOTIFY_BODY_MAX_CHARS),
         tag: `session-${session.id}`,
         sessionId: session.id
-      });
-    } catch (error) {
-      this.logger.error("approval push failed", error);
-    }
+      },
+      "approval push failed"
+    );
   }
 
   /**
@@ -302,19 +322,17 @@ export class PushService {
     const title = sanitizeApprovalLabel(input.title, PUSH_NOTIFY_TITLE_MAX_CHARS);
     const body = input.body ? sanitizeApprovalProse(input.body, PUSH_NOTIFY_BODY_MAX_CHARS).trim() : "";
     const sessionId = input.sessionId ?? "";
-    try {
-      const sent = await this.send({
+    const sent = await this.sendOrLog(
+      {
         kind: "agent",
         title,
         body,
         tag: sessionId ? `session-${sessionId}` : "orquester-agent",
         ...(sessionId ? { sessionId } : {})
-      });
-      return { ok: true, sent };
-    } catch (error) {
-      this.logger.error("agent push failed", error);
-      return { ok: true, sent: 0 };
-    }
+      },
+      "agent push failed"
+    );
+    return { ok: true, sent };
   }
 
   /**
@@ -327,34 +345,32 @@ export class PushService {
     const now = this.now();
     if (this.lastSignInAlertAt !== null && now - this.lastSignInAlertAt < SIGN_IN_ALERT_INTERVAL_MS) return;
     this.lastSignInAlertAt = now;
-    try {
-      await this.send({
+    await this.sendOrLog(
+      {
         kind: "agent",
         title: "Orquester sign-in alert",
         body: sanitizeApprovalProse(body, PUSH_NOTIFY_BODY_MAX_CHARS).trim(),
         tag: "orquester-sign-in"
-      });
-    } catch (error) {
-      this.logger.error("sign-in alert push failed", error);
-    }
+      },
+      "sign-in alert push failed"
+    );
   }
 
   private async notify(session: SessionSummary, type: "bell" | "needs-input" | "finished" | "plan-ready", verb: string): Promise<void> {
-    try {
-      if (this.debounced(`${session.id}:${type}`, this.now())) {
-        return;
-      }
-      const project = session.projectPath ? basename(session.projectPath) : "";
-      await this.send({
+    if (this.debounced(`${session.id}:${type}`, this.now())) {
+      return;
+    }
+    const project = session.projectPath ? basename(session.projectPath) : "";
+    await this.sendOrLog(
+      {
         kind: type === "bell" ? "attention" : type,
         title: project ? `${session.title} in ${project} ${verb}` : `${session.title} ${verb}`,
         body: "",
         tag: `session-${session.id}`,
         sessionId: session.id
-      });
-    } catch (error) {
-      this.logger.error("push notify failed", error);
-    }
+      },
+      "push notify failed"
+    );
   }
 
   /**
@@ -362,11 +378,7 @@ export class PushService {
    * only delivers. `workflowId`/`runId` ride the payload for the deep link. Never throws.
    */
   async notifyWorkflowRun(payload: { title: string; body: string; tag: string; workflowId: string; runId: string }): Promise<void> {
-    try {
-      await this.send({ kind: "workflow", ...payload });
-    } catch (error) {
-      this.logger.error("workflow push failed", error);
-    }
+    await this.sendOrLog({ kind: "workflow", ...payload }, "workflow push failed");
   }
 
   /**
@@ -375,11 +387,7 @@ export class PushService {
    * link (the run, with the gate selected). Never throws.
    */
   async notifyWorkflowGate(payload: { title: string; body: string; tag: string; workflowId: string; runId: string; gateId: string }): Promise<void> {
-    try {
-      await this.send({ kind: "workflow", ...payload });
-    } catch (error) {
-      this.logger.error("workflow gate push failed", error);
-    }
+    await this.sendOrLog({ kind: "workflow", ...payload }, "workflow gate push failed");
   }
 
   /** Send a fixed test payload to every subscription; returns the count delivered. */
@@ -409,9 +417,20 @@ export class PushService {
     return this.deliver(JSON.stringify({ ...payload, sessionId: event.sessionId ?? "" }));
   }
 
+  /** {@link send}; a failure is logged and reached nobody. */
+  private async sendOrLog(event: PushNotificationEvent, failure: string): Promise<number> {
+    try {
+      return await this.send(event);
+    } catch (error) {
+      this.logger.error(failure, error);
+      return 0;
+    }
+  }
+
   /**
    * Send `payload` to every subscription; drop any the push service reports as
-   * gone (404/410) and persist. Returns how many were accepted. Never throws.
+   * gone (404/410) and persist. Returns how many were accepted. Rejects when
+   * push.json cannot be read, or a new VAPID key cannot be saved.
    */
   private async deliver(payload: string): Promise<number> {
     const vapid = await this.ensureVapid();

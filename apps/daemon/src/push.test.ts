@@ -4,7 +4,7 @@
  */
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, rmdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Fastify from "fastify";
@@ -15,7 +15,7 @@ import { Broadcaster } from "./broadcaster.ts";
 import { InjectDaemonApi, withPrincipal } from "./mcp/daemon-api.ts";
 import { chatSummary } from "./mcp/fixtures.ts";
 import { registerPrincipalHook } from "./mcp/principal.ts";
-import { AGENT_PUSH_CREDENTIAL_INTERVAL_MS, AGENT_PUSH_THREAD_INTERVAL_MS, PushService, SIGN_IN_ALERT_INTERVAL_MS, pushRateKey, registerPushNotifyRoute } from "./push.ts";
+import { AGENT_PUSH_CREDENTIAL_INTERVAL_MS, AGENT_PUSH_THREAD_INTERVAL_MS, PushService, SIGN_IN_ALERT_INTERVAL_MS, isValidPushEndpoint, pushRateKey, registerPushNotifyRoute } from "./push.ts";
 
 /** A PushService over a temp push.json with one subscription, a fake clock, and every payload it sends. */
 async function rig(t: TestContext, onNotification?: (event: PushNotificationEvent) => void) {
@@ -184,4 +184,58 @@ test("sign-in alerts push at most once per 15 minutes and open no chat", async (
   clock.now += SIGN_IN_ALERT_INTERVAL_MS;
   await push.notifySignInAlert("Sign-in with a code is locked.");
   assert.equal(sent.length, 2);
+});
+
+const VAPID = { publicKey: "public", privateKey: "private", subject: "mailto:a@example.com" };
+const device = (name: string) => ({ endpoint: `https://push.example.com/${name}`, keys: { p256dh: "p", auth: "a" }, createdAt: "2026-10-15T12:00:00.000Z" });
+
+test("a subscription in push.json that does not read is dropped alone; a corrupt push.json is moved aside, never written over", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "orq-push-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = join(dir, "push.json");
+  const errors: unknown[][] = [];
+  const logger = { error: (...args: unknown[]) => errors.push(args) };
+
+  await writeFile(file, JSON.stringify({ version: 1, vapid: VAPID, subscriptions: [{ ...device("bad"), keys: { p256dh: 7, auth: "a" } }, device("good")] }));
+  assert.deepEqual(await new PushService(file, logger).info(), { supported: true, vapidPublicKey: "public", subscriptionCount: 1 });
+  assert.equal(errors.length, 0);
+
+  const corrupt = '{"version":1,"vapid":{"privateKey":"private"';
+  await writeFile(file, corrupt);
+  const { vapidPublicKey } = await new PushService(file, logger).info();
+  assert.equal(JSON.parse(await readFile(file, "utf8")).vapid.publicKey, vapidPublicKey);
+  const aside = (await readdir(dir)).filter((name) => name.startsWith("push.json.corrupt-"));
+  assert.equal(aside.length, 1);
+  assert.equal(await readFile(join(dir, aside[0]!), "utf8"), corrupt);
+  assert.equal(errors.length, 1);
+  assert.equal(JSON.stringify(errors).includes("private"), false, "the log does not quote the file");
+});
+
+test("a push.json that cannot be read fails the call and is read again at the next one", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "orq-push-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = join(dir, "push.json");
+  await mkdir(file);
+  const push = new PushService(file, { error() {} });
+  await assert.rejects(push.info(), { code: "EISDIR" });
+  await rmdir(file);
+  await writeFile(file, JSON.stringify({ version: 1, vapid: VAPID, subscriptions: [device("one")] }));
+  assert.deepEqual(await push.info(), { supported: true, vapidPublicKey: "public", subscriptionCount: 1 });
+});
+
+test("devices that subscribe at the same moment are all saved", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "orq-push-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = join(dir, "push.json");
+  const push = new PushService(file);
+  await Promise.all(Array.from({ length: 8 }, (_, i) => push.subscribe(device(`device-${i}`))));
+  assert.equal((await new PushService(file).info()).subscriptionCount, 8);
+});
+
+test("a push endpoint is a public https URL, whatever the spelling of a local name", () => {
+  assert.equal(isValidPushEndpoint("https://fcm.googleapis.com/fcm/send/x"), true);
+  for (const host of ["localhost:8443", "localhost.:8443", "foo.localhost", "Foo.Localhost.", "printer.local.", "metadata.google.internal.", "127.0.0.1", "[::1]"]) {
+    assert.equal(isValidPushEndpoint(`https://${host}/x`), false, host);
+  }
+  assert.equal(isValidPushEndpoint("http://push.example.com/x"), false);
 });

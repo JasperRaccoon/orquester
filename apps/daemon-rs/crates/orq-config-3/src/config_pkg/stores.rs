@@ -649,19 +649,18 @@ pub fn parse_saved_prompts_config(raw: &Value) -> rt::Result<SavedPromptsFile> {
 // push.json: Web Push state for the PWA. Written 0600: `vapid.privateKey` is secret and is NEVER returned by any API.
 
 zod::schema! {
+    static PUSH_SUBSCRIPTION_RECORD_SCHEMA = z::object([
+        ("endpoint", z::string()),
+        ("keys", z::object([("p256dh", z::string()), ("auth", z::string())])),
+        ("createdAt", z::string()),
+        ("userAgent", z::string().optional()),
+    ]);
     pub static PUSH_CONFIG_SCHEMA = z::object([
         ("version", z::literal(1)),
         ("vapid", z::object([("publicKey", z::string()), ("privateKey", z::string()), ("subject", z::string())]).nullable()),
-        (
-            "subscriptions",
-            z::array(z::object([
-                ("endpoint", z::string()),
-                ("keys", z::object([("p256dh", z::string()), ("auth", z::string())])),
-                ("createdAt", z::string()),
-                ("userAgent", z::string().optional()),
-            ])),
-        ),
+        ("subscriptions", z::array(PUSH_SUBSCRIPTION_RECORD_SCHEMA.clone())),
     ]);
+    static PUSH_CONFIG_OUTER_SCHEMA = PUSH_CONFIG_SCHEMA.clone().extend([("subscriptions", z::array(z::unknown()))]);
 }
 
 /// `PushConfig["vapid"]`: the daemon's VAPID keypair.
@@ -706,7 +705,11 @@ pub fn create_default_push_config() -> PushConfig {
     PushConfig { version: 1, vapid: None, subscriptions: vec![] }
 }
 
-/// `push.json`, validated; a `ZodError` otherwise.
+/// Entry-wise tolerant: a subscription that does not read is dropped alone. The OUTER shape is still an error.
 pub fn parse_push_config(raw: &Value) -> rt::Result<PushConfig> {
-    PUSH_CONFIG_SCHEMA.parse_as(raw)
+    let mut outer = PUSH_CONFIG_OUTER_SCHEMA.parse(raw)?;
+    if let Some(entries) = outer["subscriptions"].as_array_mut() {
+        entries.retain(|entry| PUSH_SUBSCRIPTION_RECORD_SCHEMA.safe_parse(entry).is_ok());
+    }
+    PUSH_CONFIG_SCHEMA.parse_as(&outer)
 }

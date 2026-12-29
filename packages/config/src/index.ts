@@ -3563,19 +3563,19 @@ export function parseSavedPromptsConfig(raw: unknown): SavedPromptsFile {
 // Lives at <appdir>/daemon/push.json, written 0600 — `vapid.privateKey` is
 // secret material and is NEVER returned by any API.
 
+const pushSubscriptionRecordSchema = z.object({
+  endpoint: z.string(),
+  keys: z.object({ p256dh: z.string(), auth: z.string() }),
+  createdAt: z.string(),
+  userAgent: z.string().optional()
+});
+
 export const pushConfigSchema = z.object({
   version: z.literal(1),
   vapid: z
     .object({ publicKey: z.string(), privateKey: z.string(), subject: z.string() })
     .nullable(),
-  subscriptions: z.array(
-    z.object({
-      endpoint: z.string(),
-      keys: z.object({ p256dh: z.string(), auth: z.string() }),
-      createdAt: z.string(),
-      userAgent: z.string().optional()
-    })
-  )
+  subscriptions: z.array(pushSubscriptionRecordSchema)
 });
 
 export type PushConfig = z.infer<typeof pushConfigSchema>;
@@ -3585,8 +3585,14 @@ export function createDefaultPushConfig(): PushConfig {
   return { version: 1, vapid: null, subscriptions: [] };
 }
 
+/** Entry-wise tolerant: a subscription that does not read is dropped alone. The OUTER shape still throws. */
 export function parsePushConfig(raw: unknown): PushConfig {
-  return pushConfigSchema.parse(raw);
+  const outer = pushConfigSchema.extend({ subscriptions: z.array(z.unknown()) }).parse(raw);
+  const subscriptions = outer.subscriptions.flatMap((entry) => {
+    const parsed = pushSubscriptionRecordSchema.safeParse(entry);
+    return parsed.success ? [parsed.data] : [];
+  });
+  return { ...outer, subscriptions };
 }
 
 // ClientConfig — what the daemon reports about how to reach itself.

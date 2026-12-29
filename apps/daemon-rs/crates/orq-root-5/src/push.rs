@@ -9,11 +9,12 @@ use orq_api_5::api_pkg::{
 };
 use orq_api_agent_chat_13::api_pkg::agent_chat::CallerPrincipal;
 use orq_config_3::config_pkg::{PushConfig, PushSubscriptionKeys, PushSubscriptionRecord, PushVapidKeys, create_default_push_config, parse_push_config};
+use orq_root_1::agent_hooks::{WriteFileAtomicOptions, write_file_atomic};
 use orq_workflows_1::workflows::notifier::{WorkflowGatePushPayload, WorkflowPushPayload, WorkflowPushSender};
 use rt::console::{Logger, console};
-use rt::fs::{self, MkdirOptions, WriteFileOptions};
+use rt::fs;
 use rt::json::{Map, Value};
-use rt::path::{basename, dirname};
+use rt::path::basename;
 use rt::url::Url;
 use rt::{Error, Promise, Result, json, re, str16};
 use serde_json::json;
@@ -82,11 +83,14 @@ pub fn is_valid_push_endpoint(raw: &str) -> bool {
     if url.protocol() != "https:" {
         return false;
     }
+    // Without the root dot: "localhost." resolves like "localhost".
     let host = url.hostname().to_lowercase();
-    let refused = matches!(host.as_str(), "localhost" | "169.254.169.254" | "metadata.google.internal" | "0.0.0.0" | "::1")
+    let host = host.trim_end_matches('.');
+    let refused = matches!(host, "localhost" | "169.254.169.254" | "metadata.google.internal" | "0.0.0.0" | "::1")
+        || host.ends_with(".localhost")
         || host.ends_with(".local")
         || ["127.", "10.", "192.168.", "169.254."].iter().any(|private| host.starts_with(private))
-        || re!(r"^172\.(1[6-9]|2\d|3[0-1])\.").test(&host)
+        || re!(r"^172\.(1[6-9]|2\d|3[0-1])\.").test(host)
         || host.starts_with('['); // reject bracketed IPv6 literals (fc00::/7, fe80::, ::1)
     !refused
 }
@@ -120,14 +124,17 @@ type SharedConfig = Rc<RefCell<PushConfig>>;
 /// - push.json is written 0600: `vapid.private_key` is secret material and is NEVER returned by any API (only the public key and a count
 ///   cross the wire).
 /// - Send/persist errors are logged, never thrown into the daemon lifecycle.
+/// - A push.json that cannot be read is never written over: every device is subscribed with the key in it.
 /// - A subscription that the push service reports as gone (404/410) is dropped.
 pub struct PushService {
     config_path: String,
     logger: Rc<dyn Logger>,
     now: Rc<dyn Fn() -> i64>,
     on_notification: Option<Rc<dyn Fn(&PushNotificationEvent) -> Result<()>>>,
-    /// The one read of push.json; it never fails (an unreadable file is the default config).
-    loading: RefCell<Option<Promise<SharedConfig>>>,
+    /// The one read of push.json; a failed one is forgotten.
+    loading: RefCell<Option<Promise<Result<SharedConfig>>>>,
+    /// The latest write of push.json, for the next one to wait on.
+    writes: RefCell<Promise<Result<()>>>,
     /// Last-push timestamp per `<sessionId>:<type>` key, for the per-type debounce.
     last_push_at: RefCell<IndexMap<String, i64>>,
     /// Last agent push per rate key ([`push_rate_key`]), for `notify_user`'s limits.
@@ -144,6 +151,7 @@ impl PushService {
             now: opts.now.unwrap_or_else(|| Rc::new(rt::time::now_ms)),
             on_notification: opts.on_notification,
             loading: RefCell::default(),
+            writes: RefCell::new(Promise::resolved(Ok(()))),
             last_push_at: RefCell::default(),
             last_agent_push_at: RefCell::default(),
             last_sign_in_alert_at: Cell::new(None),
@@ -152,37 +160,38 @@ impl PushService {
 
     // --- Persistence ---
 
-    async fn load(&self) -> SharedConfig {
+    /// The one live config. An error when push.json cannot be read; the next call reads it again.
+    async fn load(&self) -> Result<SharedConfig> {
         let loading = self.loading.borrow().clone();
         let loading = loading.unwrap_or_else(|| {
-            let path = self.config_path.clone();
-            let loading = rt::spawn(async move {
-                let read = async { parse_push_config(&json::parse(&fs::read_file_to_string(&path).await?)?) };
-                Rc::new(RefCell::new(read.await.unwrap_or_else(|_| create_default_push_config())))
-            });
+            let loading = rt::spawn(read_config(self.config_path.clone(), self.logger.clone()));
             *self.loading.borrow_mut() = Some(loading.clone());
             loading
         });
-        loading.await
+        let loaded = loading.clone().await;
+        if loaded.is_err() {
+            // A caller that waited on the same read may have started the next one.
+            self.loading.borrow_mut().take_if(|current| current.ptr_eq(&loading));
+        }
+        loaded
     }
 
-    /// Persist atomically (tmp file + rename) at 0600: push.json holds the VAPID private key at rest.
+    /// Persist atomically at 0600: push.json holds the VAPID private key at rest. Writes run one after another, each with the config as
+    /// it is when it runs, so the last one carries every change.
     async fn persist(&self, config: &SharedConfig) -> Result<()> {
-        let (path, config) = (self.config_path.clone(), config.clone());
+        let (path, config, previous) = (self.config_path.clone(), config.clone(), self.writes.borrow().clone());
         let written = rt::spawn(async move {
-            let tmp_path = format!("{path}.tmp");
-            fs::mkdir(&dirname(&path), MkdirOptions::RECURSIVE).await?;
+            let _ = previous.await;
             let text = format!("{}\n", json::stringify_pretty(&*config.borrow(), 2));
-            fs::write_file_with(&tmp_path, text, WriteFileOptions::new().mode(0o600)).await?;
-            let _ = fs::chmod(&tmp_path, 0o600).await;
-            fs::rename(&tmp_path, &path).await
+            write_file_atomic(&path, &text, 0o600, false, WriteFileAtomicOptions::default()).await
         });
+        self.writes.replace(written.clone());
         written.await
     }
 
     /// Lazily generate + persist the VAPID keypair on first need.
     async fn ensure_vapid(&self) -> Result<PushVapidKeys> {
-        let config = self.load().await;
+        let config = self.load().await?;
         let known = config.borrow().vapid.clone();
         if let Some(vapid) = known {
             return Ok(vapid);
@@ -199,7 +208,7 @@ impl PushService {
     /// Triggers lazy VAPID generation; returns only the PUBLIC key + a count.
     pub async fn info(&self) -> Result<PushInfoResponse> {
         let vapid = self.ensure_vapid().await?;
-        let config = self.load().await;
+        let config = self.load().await?;
         let subscription_count = config.borrow().subscriptions.len() as i64;
         Ok(PushInfoResponse { supported: true, vapid_public_key: vapid.public_key, subscription_count })
     }
@@ -209,7 +218,7 @@ impl PushService {
         if !is_valid_push_endpoint(&sub.endpoint) {
             return Err(Error::new("invalid push endpoint"));
         }
-        let config = self.load().await;
+        let config = self.load().await?;
         let record = PushSubscriptionRecord {
             endpoint: sub.endpoint,
             keys: PushSubscriptionKeys { p256dh: sub.keys.p256dh, auth: sub.keys.auth },
@@ -226,7 +235,7 @@ impl PushService {
 
     /// Remove a subscription by endpoint. No-op (no write) when absent.
     pub async fn unsubscribe(&self, endpoint: &str) -> Result<()> {
-        let config = self.load().await;
+        let config = self.load().await?;
         let removed = {
             let subscriptions = &mut config.borrow_mut().subscriptions;
             let before = subscriptions.len();
@@ -382,10 +391,10 @@ impl PushService {
     }
 
     /// Send `payload` to every subscription; drop any the push service reports as gone (404/410) and persist. Returns how many were
-    /// accepted.
+    /// accepted. An error when push.json cannot be read, or a new VAPID key cannot be saved.
     async fn deliver(&self, payload: String) -> Result<i64> {
         let vapid = self.ensure_vapid().await?;
-        let config = self.load().await;
+        let config = self.load().await?;
         let subscriptions = config.borrow().subscriptions.clone();
         if subscriptions.is_empty() {
             return Ok(0);
@@ -415,6 +424,26 @@ impl PushService {
         }
         Ok(sent.get())
     }
+}
+
+/// push.json as saved; the default when there is none, or when it is corrupt and was moved aside.
+async fn read_config(path: String, logger: Rc<dyn Logger>) -> Result<SharedConfig> {
+    let text = match fs::read_file_to_string(&path).await {
+        Ok(text) => text,
+        Err(error) if error.code() == Some("ENOENT") => return Ok(Rc::new(RefCell::new(create_default_push_config()))),
+        Err(error) => return Err(error),
+    };
+    let config = match json::parse(&text).and_then(|raw| parse_push_config(&raw)) {
+        Ok(config) => config,
+        Err(_) => {
+            let aside = format!("{path}.corrupt-{}", rt::date::now_iso().replace([':', '.'], "-"));
+            fs::rename(&path, &aside).await?;
+            // Without the parse error, which quotes the file: it holds the private key.
+            logger.error(&format!("push.json was corrupt and was moved to {aside}; every device has to subscribe to notifications again."));
+            create_default_push_config()
+        }
+    };
+    Ok(Rc::new(RefCell::new(config)))
 }
 
 /// Agent prose as a push shows it.

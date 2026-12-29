@@ -12,7 +12,7 @@ use orq_mcp_3::mcp::fixtures::chat_summary;
 use orq_root_3::broadcaster::Broadcaster;
 use orq_root_5::push::{
     AGENT_PUSH_CREDENTIAL_INTERVAL_MS, AGENT_PUSH_THREAD_INTERVAL_MS, AgentPushOutcome, PushRate, PushService, PushServiceOptions,
-    SIGN_IN_ALERT_INTERVAL_MS, StructuralPushType, push_rate_key, register_push_notify_route,
+    SIGN_IN_ALERT_INTERVAL_MS, StructuralPushType, is_valid_push_endpoint, push_rate_key, register_push_notify_route,
 };
 use orq_workflows_1::workflows::notifier::{WorkflowGatePushPayload, WorkflowPushPayload};
 use rt::console::Logger;
@@ -316,4 +316,82 @@ async fn sign_in_alerts_push_at_most_once_per_15_minutes() {
     clock.set(clock.get() + SIGN_IN_ALERT_INTERVAL_MS);
     push.notify_sign_in_alert("Sign-in with a code is locked.").await;
     assert_eq!(sent.borrow().len(), 2);
+}
+
+fn saved(subscriptions: Value) -> String {
+    let vapid = json!({ "publicKey": "public", "privateKey": "private", "subject": "mailto:a@example.com" });
+    json!({ "version": 1, "vapid": vapid, "subscriptions": subscriptions }).to_string()
+}
+fn device(name: &str) -> Value {
+    json!({ "endpoint": format!("https://push.example.com/{name}"), "keys": { "p256dh": "p", "auth": "a" }, "createdAt": "2026-10-15T12:00:00.000Z" })
+}
+fn service(file: &str, logger: Rc<dyn Logger>) -> Rc<PushService> {
+    PushService::new(file, Some(logger), PushServiceOptions::default())
+}
+
+/// a subscription in push.json that does not read is dropped alone; a corrupt push.json is moved aside, never written over
+#[rt::test]
+async fn a_bad_subscription_is_dropped_alone_and_a_corrupt_file_is_moved_aside() {
+    let dir = temp_dir("orq-push-");
+    let errors = Rc::new(Errors::default());
+    let mut bad = device("bad");
+    bad["keys"]["p256dh"] = 7.into();
+    let file = dir.write("push.json", saved(json!([bad, device("good")])));
+    let info = service(&file, errors.clone()).info().await.unwrap();
+    assert_eq!((info.vapid_public_key.as_str(), info.subscription_count), ("public", 1));
+    assert_eq!(errors.0.borrow().len(), 0);
+
+    let corrupt = r#"{"version":1,"vapid":{"privateKey":"private""#;
+    dir.write("push.json", corrupt);
+    let info = service(&file, errors.clone()).info().await.unwrap();
+    let written = json::parse(&rt::fs::read_file_to_string(&file).await.unwrap()).unwrap();
+    assert_eq!(written["vapid"]["publicKey"], info.vapid_public_key.as_str());
+    let mut aside = rt::fs::readdir(dir.path()).await.unwrap();
+    aside.retain(|name| name.starts_with("push.json.corrupt-"));
+    assert_eq!(aside.len(), 1);
+    assert_eq!(rt::fs::read_file_to_string(&dir.join(&aside[0])).await.unwrap(), corrupt);
+    assert_eq!(errors.0.borrow().len(), 1);
+    assert!(!errors.0.borrow()[0].contains("private"), "the log does not quote the file");
+}
+
+/// a push.json that cannot be read fails the call and is read again at the next one
+#[rt::test]
+async fn an_unreadable_file_fails_the_call_and_is_read_again() {
+    let dir = temp_dir("orq-push-");
+    let file = dir.join("push.json");
+    rt::fs::mkdir(&file, Default::default()).await.unwrap();
+    let push = service(&file, rt::console::silent());
+    assert_eq!(push.info().await.unwrap_err().code(), Some("EISDIR"));
+    rt::fs::rmdir(&file).await.unwrap();
+    dir.write("push.json", saved(json!([device("one")])));
+    let info = push.info().await.unwrap();
+    assert_eq!((info.vapid_public_key.as_str(), info.subscription_count), ("public", 1));
+}
+
+/// devices that subscribe at the same moment are all saved
+#[rt::test]
+async fn devices_that_subscribe_at_the_same_moment_are_all_saved() {
+    let dir = temp_dir("orq-push-");
+    let file = dir.join("push.json");
+    let push = service(&file, rt::console::silent());
+    let subscribing = (0..8).map(|i| {
+        let push = push.clone();
+        async move { push.subscribe(json::from_value(device(&format!("device-{i}"))).unwrap()).await }
+    });
+    for subscribed in rt::promise::all_settled(subscribing).await {
+        subscribed.unwrap();
+    }
+    assert_eq!(service(&file, rt::console::silent()).info().await.unwrap().subscription_count, 8);
+}
+
+/// a push endpoint is a public https URL, whatever the spelling of a local name
+#[test]
+fn a_push_endpoint_is_a_public_https_url() {
+    assert!(is_valid_push_endpoint("https://fcm.googleapis.com/fcm/send/x"));
+    let local =
+        ["localhost:8443", "localhost.:8443", "foo.localhost", "Foo.Localhost.", "printer.local.", "metadata.google.internal.", "127.0.0.1", "[::1]"];
+    for host in local {
+        assert!(!is_valid_push_endpoint(&format!("https://{host}/x")), "{host}");
+    }
+    assert!(!is_valid_push_endpoint("http://push.example.com/x"));
 }
