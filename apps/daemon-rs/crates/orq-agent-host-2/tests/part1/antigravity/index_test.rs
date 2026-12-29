@@ -100,6 +100,7 @@ struct Setup {
     events: Rc<dyn RuntimeEventStream>,
     cwd: TempDir,
     logged_in: Rc<Cell<bool>>,
+    installed: Rc<Cell<bool>>,
 }
 impl Setup {
     /// The next event of a type; the end of the session or of a turn before it fails.
@@ -142,6 +143,8 @@ fn model(model: &str) -> ModelSelection {
 async fn setup(logged_in: bool) -> Setup {
     let logged_in = Rc::new(Cell::new(logged_in));
     let login = logged_in.clone();
+    let installed = Rc::new(Cell::new(true));
+    let found = installed.clone();
     let cwd = temp_dir("orq-agy-test-");
     let bin = cwd.write("agy.cjs", MOCK_CLI);
     fs::chmod(&bin, 0o700).await.unwrap();
@@ -171,7 +174,7 @@ async fn setup(logged_in: bool) -> Setup {
             }))
         }),
         resolve_bin: Rc::new(move |ref_id| {
-            let found = (ref_id == "agy").then(|| bin.clone());
+            let found = (ref_id == "agy" && found.get()).then(|| bin.clone());
             Box::pin(async move { Ok(found) })
         }),
         session_tools: Some(tools.clone()),
@@ -186,7 +189,7 @@ async fn setup(logged_in: bool) -> Setup {
         default_runtime_mode_for("agy"),
     );
     let events = adapter.events();
-    Setup { adapter, start, tools, events, cwd, logged_in }
+    Setup { adapter, start, tools, events, cwd, logged_in, installed }
 }
 
 /// "a missing Google login stays in the CLI and does not expose RPC error details"
@@ -250,26 +253,31 @@ async fn catalog_live_model_and_plan_attachments_approval_resume_and_stop() {
     t.close().await;
 }
 
-/// "a failed check keeps the models for the next good one"
+/// "a check that fails, finds no binary or finds another version keeps the models and commands"
 #[rt::test]
-async fn a_failed_check_keeps_the_models_for_the_next_good_one() {
+async fn a_check_that_learns_no_models_keeps_the_known_ones() {
     let t = setup(true).await;
     let refresh = |background| t.adapter.refresh_snapshot(RefreshSnapshotInput { background, ..Default::default() });
-    let models = refresh(None).await.unwrap().models;
-    assert_eq!(models.len(), 2);
-    let known = ProviderSnapshot { version: Some("1.5.30".to_owned()), models: models.clone(), ..(ADAPTER_PENDING_SNAPSHOTS.antigravity)("") };
-    for background in [Some(known), None] {
-        t.logged_in.set(false);
-        let failed = refresh(background).await.unwrap();
-        assert_eq!(failed.status, ProviderSnapshotStatus::Error);
-        assert_eq!(failed.models, models);
-        t.logged_in.set(true);
-        // What the registry stores after a turn-time auth error.
-        let stored = ProviderSnapshot { auth: ProviderAuth::new(ProviderAuthStatus::Unknown), ..failed };
-        let again = refresh(Some(stored)).await.unwrap();
-        assert_eq!(again.status, ProviderSnapshotStatus::Ready);
-        assert_eq!(again.models, models);
+    let known = refresh(None).await.unwrap();
+    assert_eq!((known.models.len(), known.slash_commands.len()), (2, 1));
+    let keeps = |snapshot: &ProviderSnapshot, status| {
+        assert_eq!(snapshot.status, status);
+        assert_eq!((&snapshot.models, &snapshot.slash_commands), (&known.models, &known.slash_commands));
+    };
+    for lost in [&t.logged_in, &t.installed] {
+        for background in [Some(known.clone()), None] {
+            lost.set(false);
+            let failed = refresh(background).await.unwrap();
+            keeps(&failed, ProviderSnapshotStatus::Error);
+            lost.set(true);
+            // What the registry stores after a turn-time auth error.
+            let stored = ProviderSnapshot { auth: ProviderAuth::new(ProviderAuthStatus::Unknown), ..failed };
+            keeps(&refresh(Some(stored)).await.unwrap(), ProviderSnapshotStatus::Ready);
+        }
     }
+    let updated = refresh(Some(ProviderSnapshot { version: Some("1.5.29".to_owned()), ..known.clone() })).await.unwrap();
+    assert_eq!(updated.version.as_deref(), Some("1.5.30"));
+    keeps(&updated, ProviderSnapshotStatus::Ready);
     t.close().await;
 }
 

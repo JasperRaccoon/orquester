@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 
-import { defaultRuntimeModeFor, findReasoningDescriptor, type RuntimeEvent } from "@orquester/api/agent-chat";
+import { defaultRuntimeModeFor, findReasoningDescriptor, type ProviderSnapshot, type RuntimeEvent } from "@orquester/api/agent-chat";
 import { createFakeContext } from "../codex/testing.ts";
 import { adapterFactory } from "../index.ts";
 import { pendingAntigravitySnapshot } from "./index.ts";
@@ -87,7 +87,7 @@ lines.on("line", line => {
 });`;
 
 async function setup(t: TestContext, loggedIn = true) {
-  const login = { valid: loggedIn };
+  const login = { valid: loggedIn, installed: true };
   const cwd = await mkdtemp(join(tmpdir(), "orq-agy-test-"));
   const bin = join(cwd, "agy.cjs");
   await writeFile(bin, mockCli, { mode: 0o700 });
@@ -95,7 +95,7 @@ async function setup(t: TestContext, loggedIn = true) {
   const adapter = await adapterFactory("antigravity")(createFakeContext({
     sessionTools: tools,
     clock: systemClock,
-    resolveBin: async refId => refId === "agy" ? bin : null,
+    resolveBin: async refId => refId === "agy" && login.installed ? bin : null,
     buildEnv: () => buildProviderEnv({
       adapter: "antigravity", sessionPath: process.env.PATH!, tmpDir: cwd, homeDir: cwd,
       extraEnv: { GEMINI_API_KEY: "ambient", NO_LOGIN: login.valid ? undefined : "1" },
@@ -164,21 +164,28 @@ test("ACP catalog, live model and plan, attachments, one-time approval, resume a
   assert.equal((await next("turn.completed")).payload.state, "interrupted");
 });
 
-test("a failed check keeps the models for the next good one", async t => {
+test("a check that fails, finds no binary or finds another version keeps the models and commands", async t => {
   const { adapter, login } = await setup(t);
-  const { models } = await adapter.refreshSnapshot();
-  assert.equal(models.length, 2);
-  for (const explicit of [false, true]) {
-    login.valid = false;
-    const failed = await adapter.refreshSnapshot(explicit ? undefined : { background: { ...pendingAntigravitySnapshot(""), version: "1.5.30", models } });
-    assert.equal(failed.status, "error");
-    assert.deepEqual(failed.models, models);
-    login.valid = true;
-    // What the registry stores after a turn-time auth error.
-    const again = await adapter.refreshSnapshot({ background: { ...failed, auth: { status: "unknown" } } });
-    assert.equal(again.status, "ready");
-    assert.deepEqual(again.models, models);
+  const known = await adapter.refreshSnapshot();
+  assert.equal(known.models.length, 2);
+  assert.equal(known.slashCommands.length, 1);
+  const keeps = (snapshot: ProviderSnapshot, status: ProviderSnapshot["status"]) => {
+    assert.equal(snapshot.status, status);
+    assert.deepEqual([snapshot.models, snapshot.slashCommands], [known.models, known.slashCommands]);
+  };
+  for (const change of [{ valid: false }, { installed: false }]) {
+    for (const explicit of [false, true]) {
+      Object.assign(login, change);
+      const failed = await adapter.refreshSnapshot(explicit ? undefined : { background: known });
+      keeps(failed, "error");
+      Object.assign(login, { valid: true, installed: true });
+      // What the registry stores after a turn-time auth error.
+      keeps(await adapter.refreshSnapshot({ background: { ...failed, auth: { status: "unknown" } } }), "ready");
+    }
   }
+  const updated = await adapter.refreshSnapshot({ background: { ...known, version: "1.5.29" } });
+  assert.equal(updated.version, "1.5.30");
+  keeps(updated, "ready");
 });
 
 test("the selected model's autocompact limit is the CLI process's, in tokens", async t => {

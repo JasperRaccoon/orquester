@@ -30,11 +30,15 @@ export function pendingAntigravitySnapshot(checkedAt: string): ProviderSnapshot 
   };
 }
 
-/** `previous` is the last snapshot known: a check that fails, or that does not `discover`, keeps its models while the CLI's version is the same. */
+/** `previous` is the last snapshot known: a check that fails, or that does not `discover`, keeps its models and commands, also after a CLI update. */
 async function probe(
   context: AdapterContext, signal: AbortSignal, previous: ProviderSnapshot | undefined, discover: boolean
 ): Promise<ProviderSnapshot> {
   const snapshot = pendingAntigravitySnapshot(context.clock.nowIso());
+  if (previous) {
+    snapshot.models = previous.models;
+    snapshot.slashCommands = previous.slashCommands;
+  }
   const command = await context.resolveBin("agy");
   if (!command) return { ...snapshot, status: "error", message: "Install Antigravity CLI in Settings → Harnesses." };
   snapshot.installed = true;
@@ -60,11 +64,7 @@ async function probe(
       if (!discover) {
         // A periodic auth check never opens a conversation or changes Google's model selection.
         await connection.peer.request("session/list", { cwd }, { timeoutMs: AGENT_HOST_DEADLINES.authProbeMs });
-        const same = previous?.version === init.version ? previous : undefined;
-        return {
-          ...snapshot, status: "ready", message: undefined, auth: { status: "authenticated", label: "Antigravity CLI" },
-          models: same?.models ?? [DEFAULT_MODEL], slashCommands: same?.slashCommands ?? []
-        };
+        return { ...snapshot, status: "ready", message: undefined, auth: { status: "authenticated", label: "Antigravity CLI" } };
       }
       const response = await connection.peer.request<NewSessionResponse>("session/new", { cwd, mcpServers: [] },
         { timeoutMs: AGENT_HOST_DEADLINES.authProbeMs });
@@ -90,9 +90,7 @@ async function probe(
     if (error instanceof AcpRpcError && error.code === -32000) {
       snapshot.auth = { status: "unauthenticated", label: SIGN_IN };
     }
-    // The next check compares the version, so one this check could not read stays with the models it belongs to.
     snapshot.version ??= previous?.version ?? null;
-    if (previous?.version === snapshot.version) snapshot.models = previous.models;
     return { ...snapshot, status: "error", message: failureMessage(error) };
   } finally {
     await connection?.stop();

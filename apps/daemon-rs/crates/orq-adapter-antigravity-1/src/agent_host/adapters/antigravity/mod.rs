@@ -72,10 +72,16 @@ pub fn pending_antigravity_snapshot(checked_at: &str) -> ProviderSnapshot {
 const NOT_INSTALLED: &str = "Install Antigravity CLI in Settings → Harnesses.";
 
 /// One read of the CLI's state: its version, its login, and with `discover` its models too. `previous` is the last snapshot known: a check that
-/// fails, or that does not `discover`, keeps its models while the CLI's version is the same. A failure once the CLI was found is a snapshot with
-/// the status `error`.
+/// fails, or that does not `discover`, keeps its models and commands, also after a CLI update. A failure once the CLI was found is a snapshot
+/// with the status `error`.
 async fn probe(context: &AdapterContext, signal: &AbortSignal, previous: Option<ProviderSnapshot>, discover: bool) -> Result<ProviderSnapshot> {
     let mut snapshot = pending_antigravity_snapshot(&context.clock.now_iso());
+    let mut known_version = None;
+    if let Some(previous) = previous {
+        known_version = previous.version;
+        snapshot.models = previous.models;
+        snapshot.slash_commands = previous.slash_commands;
+    }
     let Some(command) = context.resolve_bin("agy").await? else {
         return Ok(ProviderSnapshot { status: ProviderSnapshotStatus::Error, message: Some(NOT_INSTALLED.to_owned()), ..snapshot });
     };
@@ -84,20 +90,13 @@ async fn probe(context: &AdapterContext, signal: &AbortSignal, previous: Option<
     // never submits a prompt or receives a tools grant.
     let cwd = fs::mkdtemp(&path::join(&[&context.tmp_dir(), "agy-catalog-"])).await?;
     let mut connection = None;
-    let checked = (!discover).then_some(previous.as_ref());
-    let probed = probe_in(context, signal, checked, &command, &cwd, &mut snapshot, &mut connection).await;
+    let probed = probe_in(context, signal, discover, &command, &cwd, &mut snapshot, &mut connection).await;
     let answer = probed.unwrap_or_else(|error| {
         if error.downcast_ref::<AcpRpcError>().is_some_and(|error| error.code == -32000) {
             snapshot.auth = ProviderAuth { label: Some(SIGN_IN.clone()), ..ProviderAuth::new(ProviderAuthStatus::Unauthenticated) };
         }
-        if let Some(previous) = previous {
-            // The next check compares the version, so one this check could not read stays with the models it belongs to.
-            snapshot.version = snapshot.version.or_else(|| previous.version.clone());
-            if previous.version == snapshot.version {
-                snapshot.models = previous.models;
-            }
-        }
-        ProviderSnapshot { status: ProviderSnapshotStatus::Error, message: Some(failure_message(&error)), ..snapshot }
+        let version = snapshot.version.or(known_version);
+        ProviderSnapshot { version, status: ProviderSnapshotStatus::Error, message: Some(failure_message(&error)), ..snapshot }
     });
     if let Some(connection) = connection {
         connection.stop().await;
@@ -106,12 +105,11 @@ async fn probe(context: &AdapterContext, signal: &AbortSignal, previous: Option<
     Ok(answer)
 }
 
-/// The part of [`probe`] whose failure is told in the snapshot. Leaves what it learned in `snapshot`, and its child in `connection`. `checked` is
-/// the last known snapshot of a check that discovers no models.
+/// The part of [`probe`] whose failure is told in the snapshot. Leaves what it learned in `snapshot`, and its child in `connection`.
 async fn probe_in(
     context: &AdapterContext,
     signal: &AbortSignal,
-    checked: Option<Option<&ProviderSnapshot>>,
+    discover: bool,
     command: &str,
     cwd: &str,
     snapshot: &mut ProviderSnapshot,
@@ -140,7 +138,7 @@ async fn probe_in(
         let read = config.clone();
         child.peer.on_notification("session/update", move |params| read.update(params.get("update")).map(drop));
         let AntigravityInit { version, capabilities } = initialize(&child).await?;
-        snapshot.version = Some(version.clone());
+        snapshot.version = Some(version);
         let ready = ProviderSnapshot {
             status: ProviderSnapshotStatus::Ready,
             message: None,
@@ -148,13 +146,10 @@ async fn probe_in(
             ..snapshot.clone()
         };
         let options = || AcpRequestOptions::timeout(AGENT_HOST_DEADLINES.auth_probe_ms);
-        if let Some(previous) = checked {
+        if !discover {
             // A periodic auth check never opens a conversation or changes Google's model selection.
             child.peer.request("session/list", Some(json!({ "cwd": cwd })), options()).await?;
-            let same = previous.filter(|previous| previous.version.as_ref() == Some(&version));
-            let (models, slash_commands) =
-                same.map_or_else(|| (vec![DEFAULT_MODEL.clone()], Vec::new()), |same| (same.models.clone(), same.slash_commands.clone()));
-            return Ok(ProviderSnapshot { models, slash_commands, ..ready });
+            return Ok(ready);
         }
         let response = child.peer.request("session/new", Some(json!({ "cwd": cwd, "mcpServers": [] })), options()).await?;
         let Some(session_id) = json::non_empty(json::get_str(&response, &["sessionId"])) else {
