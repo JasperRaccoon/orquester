@@ -2,13 +2,14 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { Readable } from "node:stream";
 import test from "node:test";
 
 import type { CreateProjectRequest } from "@orquester/api";
 import { boxesStorePath } from "@orquester/config";
 
 import { tempDir } from "../../fs-testing.ts";
-import type { BoxSyncScope } from "../contracts.ts";
+import type { BoxConnection, BoxSyncScope } from "../contracts.ts";
 import { localBoxConnection } from "../testing.ts";
 import { BoxError } from "./errors.ts";
 import { DESTROY_RETRY_MS } from "./reconciler.ts";
@@ -310,6 +311,41 @@ test("a Node.js install that fails fails the toolchain step and no other, on a r
   assert.equal(record.state, "ready");
   assert.equal(nodeScripts.length, 1);
   assert.match(nodeScripts[0]!, /libatomic/);
+});
+
+test("the toolchain step reads a version file that arrives in chunks splitting a character", async (t) => {
+  const base = await tempDir(t);
+  const boxHome = await tempDir(t);
+  const workspaceDir = join(base, "workspaces", "acme");
+  await mkdir(workspaceDir, { recursive: true });
+  const adapter = new FakeAdapter();
+  const { service, hub } = testBoxService({ baseDir: base, adapters: [adapter] });
+  t.after(() => service.stop());
+  await service.start();
+  await connectProvider(service, adapter);
+  const versionFile = join(workspaceDir, "one", ".python-version");
+  hub.autoConnect = (boxId) => {
+    const connection = isolatedBoxConnection(boxId, boxHome);
+    const exec = connection.exec.bind(connection);
+    connection.exec = (options) => exec(options.command.includes("mise") ? { ...options, command: "true" } : options);
+    const request = connection.request.bind(connection) as (method: string, params: unknown, options?: unknown) => Promise<unknown>;
+    connection.request = (async (method: string, params: { path?: string }, options?: unknown) =>
+      method === "fs.stat" && params.path === versionFile
+        ? { path: versionFile, kind: "file", size: 7, mtimeMs: 0, mode: 0o644 }
+        : request(method, params, options)) as BoxConnection["request"];
+    // The no-break space after the version, which the planner trims, is C2 A0.
+    connection.readFile = async () => Readable.from([Buffer.from("3.12\xc2", "latin1"), Buffer.from("\xa0\n", "latin1")], { objectMode: false });
+    return connection;
+  };
+  const project = await service.projects.create({
+    workspace: "acme",
+    workspaceDir,
+    gitAccountId: null,
+    body: { source: "empty", name: "one", location: { kind: "box", boxKind: "linux", provider: "hetzner", size: "big", region: "ash" } }
+  });
+  await service.settled();
+  const toolchain = service.registry.get(project.box!.boxId)!.setup!.find((step) => step.id === "toolchain")!;
+  assert.equal(toolchain.message, "install mise; mise use -g python@3.12");
 });
 
 test("the config step says which account it syncs and how many files are sent, at most once a second", async (t) => {

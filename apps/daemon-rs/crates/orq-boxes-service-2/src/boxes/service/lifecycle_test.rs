@@ -19,6 +19,7 @@ use rt::abort::AbortSignal;
 use rt::events::Subscription;
 use rt::fs::MkdirOptions;
 use rt::process::{SpawnSyncOptions, exec_file_sync};
+use rt::stream::{FromOptions, Readable};
 use rt::testing::{TempDir, temp_dir};
 use rt::{Deferred, Error, Result, re};
 use serde_json::{Value, json};
@@ -428,6 +429,43 @@ async fn a_failed_node_install_fails_only_the_toolchain_step() {
     assert_eq!(record.state, "ready");
     assert_eq!(node_scripts.borrow().len(), 1);
     assert!(node_scripts.borrow()[0].contains("libatomic"));
+    setup.stop().await;
+}
+
+/// the toolchain step reads a version file that arrives in chunks splitting a character
+#[rt::test]
+#[cfg_attr(target_os = "macos", ignore = "this machine plays a Linux box")]
+async fn the_toolchain_step_reads_a_version_file_whose_chunks_split_a_character() {
+    let box_home = temp_dir("orq-box-home-");
+    let setup = Setup::new(|_| {}).await;
+    let version_file = setup.base.join("workspaces/acme/one/.python-version");
+    let connect = isolated(&box_home);
+    setup.auto_connect(move |id| {
+        let connection = connect(id);
+        let exec = connection.exec.borrow().clone();
+        connection.exec.replace(Rc::new(move |options: BoxExecOptions| {
+            if options.command.contains("mise") { exec(BoxExecOptions { command: "true".into(), ..options }) } else { exec(options) }
+        }));
+        let request = connection.request.borrow().clone();
+        let version_file = version_file.clone();
+        connection.request.replace(Rc::new(move |method, params, options| {
+            if method != "fs.stat" || params["path"] != version_file.as_str() {
+                return request(method, params, options);
+            }
+            let stat = json!({ "path": version_file, "kind": "file", "size": 7, "mtimeMs": 0, "mode": 0o644 });
+            Box::pin(async move { Ok(stat) })
+        }));
+        // The no-break space after the version, which the planner trims, is C2 A0.
+        connection.read_file.replace(Rc::new(|_, _| {
+            let chunks = [b"3.12\xc2".to_vec(), b"\xa0\n".to_vec()];
+            Box::pin(async move { Ok(Readable::from_chunks_with(chunks, FromOptions { bytes: true, ..Default::default() })) })
+        }));
+        connection
+    });
+    let project = setup.project(None, json!({ "source": "empty", "name": "one", "location": location() })).await;
+    setup.service().settled().await;
+    let toolchain = step(&setup.record(&box_id(&project)), "toolchain");
+    assert_eq!(text(&toolchain.message), "install mise; mise use -g python@3.12");
     setup.stop().await;
 }
 
