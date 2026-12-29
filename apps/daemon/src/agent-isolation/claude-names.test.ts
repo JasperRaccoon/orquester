@@ -131,12 +131,12 @@ describe("Claude names (as observed on Claude Code 2.1.285)", () => {
 
   it("project MCP: every `.mcp.json` from the cwd up, the nearest definition winning", async () => {
     const dir = await root();
-    await write(join(dir, ".mcp.json"), JSON.stringify({ mcpServers: { shared: { command: "far" }, top: { command: "t" } } }));
+    await write(join(dir, ".mcp.json"), JSON.stringify({ mcpServers: { shared: { command: "far" }, constructor: { command: "t" } } }));
     await write(join(dir, "proj", ".mcp.json"), JSON.stringify({ mcpServers: { shared: { command: "near" } } }));
     await write(join(dir, "proj", "sub", ".mcp.json"), "{not json");
     const servers = await claudeProjectMcpServers(join(dir, "proj", "sub"));
-    assert.deepEqual(servers.shared, { command: "near" });
-    assert.deepEqual(servers.top, { command: "t" });
+    // A name every JavaScript object has a member for is like any other.
+    assert.deepEqual(servers, { shared: { command: "near" }, constructor: { command: "t" } });
   });
 
   it("installed plugin ids from installed_plugins.json (v2), none when it is missing", async () => {
