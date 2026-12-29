@@ -76,7 +76,6 @@ import type {
   PushTestResponse,
   PushUnsubscribeRequest,
   RecentProjectSummary,
-  RegistryActionResult,
   RegistryResponse,
   RepoSummary,
   SavedPrompt,
@@ -2360,11 +2359,11 @@ export class ApiClient {
     return this.send("DELETE", "/api/agent-accounts/claude/link");
   }
 
-  installRegistryEntry(id: string): Promise<RegistryActionResult> {
+  installRegistryEntry(id: string): Promise<{ started: boolean }> {
     return this.send("POST", `/api/registry/${encodeURIComponent(id)}/install`);
   }
 
-  updateRegistryEntry(id: string): Promise<RegistryActionResult> {
+  updateRegistryEntry(id: string): Promise<{ started: boolean }> {
     return this.send("POST", `/api/registry/${encodeURIComponent(id)}/update`);
   }
 

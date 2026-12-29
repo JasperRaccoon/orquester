@@ -1,6 +1,6 @@
 import { useMemo, useSyncExternalStore } from "react";
 import { create, type StoreApi } from "zustand";
-import { ApiClient, ApiError } from "../lib/api-client";
+import { ApiClient, ApiError, apiErrorText } from "../lib/api-client";
 import { createTransporter } from "../lib/transporters";
 import { wakeSessionChannels } from "../lib/transporters/ws-session-channel";
 import { wakeBrowserChannels } from "../lib/transporters/ws-browser-channel";
@@ -628,11 +628,51 @@ export interface UiAppConfig {
   agents: AgentPrefs;
 }
 
-/** Per app setting with a save on its way: the newest change to it, and the value to go back to if that one fails. */
-const appConfigEdits = new Map<keyof UiAppConfig, { newest: object; saved: unknown }>();
+/** The overlapping saves of one setting: which value to show once the newest change was refused. */
+class OverlappingSaves<T> {
+  private newest = 0;
+  private newestFailed = false;
+  private savedBy = 0;
+  private waiting = 0;
 
-/** The newest agent-settings save on its way, and the settings to go back to if it fails. A new object per run of saves, so a server switch cuts off the late ones. */
-let agentPrefsEdit: { newest: object; saved: AgentPrefs } | null = null;
+  /** `saved` is the value of the newest change that was taken; at first the one before any of them. */
+  constructor(public saved: T) {}
+
+  /** A save sets off; the number names it when it is answered. */
+  begin(): number {
+    this.waiting += 1;
+    this.newestFailed = false;
+    return (this.newest += 1);
+  }
+
+  /** A save was taken. True when `saved` is to be shown: every newer change was refused. */
+  taken(edit: number, value: T): boolean {
+    this.waiting -= 1;
+    if (edit < this.savedBy) return false;
+    this.savedBy = edit;
+    this.saved = value;
+    return this.newestFailed;
+  }
+
+  /** A save was refused. True when it was the newest: `saved` is to be shown. */
+  refused(edit: number): boolean {
+    this.waiting -= 1;
+    if (edit !== this.newest) return false;
+    this.newestFailed = true;
+    return true;
+  }
+
+  /** No answer still to come changes anything. */
+  get over(): boolean {
+    return this.waiting === 0 || this.savedBy === this.newest;
+  }
+}
+
+/** The app settings with a save on its way. */
+const appConfigSaves = new Map<keyof UiAppConfig, OverlappingSaves<unknown>>();
+
+/** The agent-settings saves on their way. A new object per run of saves, so a server switch cuts off the late ones. */
+let agentPrefsSaves: OverlappingSaves<AgentPrefs> | null = null;
 
 /**
  * The client for the home daemon's remote-server list. While the home
@@ -1051,6 +1091,8 @@ export interface AppState {
 
   // connections (local daemon + user-added remotes)
   connections: UiConnection[];
+  /** The connection the client started with (on web a "remote" one), which cannot be removed. */
+  homeConnectionId: string | null;
   activeConnectionId: string | null;
 
   // app config + settings modal
@@ -1290,7 +1332,7 @@ export interface AppState {
   selectConnection: (id: string) => Promise<void>;
   /** Add a server and answer its id, or null (with a notice) when the list could not be saved. */
   addRemote: (input: { name: string; baseUrl: string }) => Promise<string | null>;
-  /** Remove a server (going home when it is the active one); it stays, with a notice, when the list could not be saved. */
+  /** Remove a server (going home when it is the active one); the home itself cannot be removed. It stays, with a notice, when the list could not be saved. */
   removeRemote: (id: string) => Promise<void>;
   loadRemotes: () => Promise<void>;
   /**
@@ -1597,6 +1639,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   connectionError: null,
   lockedUntil: null,
   connections: [],
+  homeConnectionId: null,
   activeConnectionId: null,
   appConfig: DEFAULT_APP_CONFIG,
   settingsOpen: false,
@@ -2122,6 +2165,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     homeApi = new ApiClient(nextSetup.localConnection, buildTransporter(nextSetup.localConnection));
     set({
       connections: [nextSetup.localConnection],
+      homeConnectionId: nextSetup.localConnection.id,
       activeConnectionId: nextSetup.localConnection.id,
       preferredProfileByAgent: loadPreferredProfiles(nextSetup.localConnection.id),
       appConfig: { ...DEFAULT_APP_CONFIG, useTitlebar: nextSetup.defaultUseTitlebar },
@@ -2184,9 +2228,9 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   updateAgentPrefs: async (next) => {
     const api = get().api;
-    const edit = {};
-    const pending = (agentPrefsEdit ??= { newest: edit, saved: get().appConfig.agents });
-    pending.newest = edit;
+    const saves = (agentPrefsSaves ??= new OverlappingSaves(get().appConfig.agents));
+    const edit = saves.begin();
+    const showSaved = () => set((state) => ({ appConfig: { ...state.appConfig, agents: saves.saved } }));
     set((state) => ({ appConfig: { ...state.appConfig, agents: next } }));
     try {
       // The PUT merges `{...current, ...body}` server-side, so sending just this
@@ -2194,15 +2238,19 @@ export const useAppStore = create<AppState>((set, get) => ({
       await api?.updateAppConfig({ agents: next });
     } catch (error) {
       // Every save carries the whole group: a newer one holds this change too, and speaks for both.
-      if (agentPrefsEdit !== pending || pending.newest !== edit) return;
-      agentPrefsEdit = null;
+      const newest = saves.refused(edit);
+      if (agentPrefsSaves !== saves) return;
+      if (saves.over) agentPrefsSaves = null;
+      if (!newest) return;
       // Don't leave the UI showing a value the daemon never accepted.
-      set((state) => ({ appConfig: { ...state.appConfig, agents: pending.saved } }));
+      showSaved();
       // The control that made the change says so.
       throw error;
     }
-    if (pending.newest !== edit) pending.saved = next;
-    else if (agentPrefsEdit === pending) agentPrefsEdit = null;
+    const show = saves.taken(edit, next);
+    if (agentPrefsSaves !== saves) return;
+    if (saves.over) agentPrefsSaves = null;
+    if (show) showSaved();
   },
 
   loadRemotes: async () => {
@@ -2241,12 +2289,19 @@ export const useAppStore = create<AppState>((set, get) => ({
   updateAppConfig: async (patch) => {
     const before = get().appConfig;
     const appConfig = { ...before, ...patch };
-    const edit = {};
-    const keys = Object.keys(patch) as Array<keyof UiAppConfig>;
-    for (const key of keys) {
-      const pending = appConfigEdits.get(key);
-      appConfigEdits.set(key, { newest: edit, saved: pending ? pending.saved : before[key] });
-    }
+    const edits = (Object.keys(patch) as Array<keyof UiAppConfig>).map((key) => {
+      const saves = appConfigSaves.get(key) ?? new OverlappingSaves<unknown>(before[key]);
+      appConfigSaves.set(key, saves);
+      return { key, saves, edit: saves.begin() };
+    });
+    const settle = (toShow: (change: (typeof edits)[number]) => boolean) => {
+      const shown = edits.filter(toShow);
+      for (const { key, saves } of edits) {
+        if (saves.over && appConfigSaves.get(key) === saves) appConfigSaves.delete(key);
+      }
+      const saved = Object.fromEntries(shown.map(({ key, saves }) => [key, saves.saved]));
+      set((state) => ({ appConfig: { ...state.appConfig, ...saved } }));
+    };
     set({ appConfig });
     const adapter = setup?.appConfigAdapter;
     const full = {
@@ -2264,18 +2319,11 @@ export const useAppStore = create<AppState>((set, get) => ({
       await (adapter ? adapter.save(full) : homeApi?.updateAppConfig(localPersisted));
     } catch (error) {
       // Nothing took these values: back to the saved ones, except where a newer change is on its way.
-      const undone = keys.filter((key) => appConfigEdits.get(key)?.newest === edit);
-      const saved = Object.fromEntries(undone.map((key) => [key, appConfigEdits.get(key)?.saved]));
-      for (const key of undone) appConfigEdits.delete(key);
-      set((state) => ({ appConfig: { ...state.appConfig, ...saved } }));
+      settle(({ saves, edit }) => saves.refused(edit));
       // The control that made the change says so.
       throw error;
     }
-    for (const key of keys) {
-      const pending = appConfigEdits.get(key);
-      if (pending?.newest === edit) appConfigEdits.delete(key);
-      else if (pending) pending.saved = patch[key];
-    }
+    settle(({ key, saves, edit }) => saves.taken(edit, patch[key]));
   },
 
   submitCredentials: async (username, password) => {
@@ -2377,7 +2425,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     resetDevices();
     stopSetupFollows();
     conversationScans.clear();
-    agentPrefsEdit = null;
+    agentPrefsSaves = null;
     projectsLoadSeq += 1;
     resetSecretRequests();
     resetToolApprovals();
@@ -2439,7 +2487,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     // seeded-VPS remote (apps/desktop/src/main.ts). The password is never
     // stored, nor persisted to remotes.json.
     const connection: UiConnection = {
-      id: crypto.randomUUID(),
+      id: randomId(),
       name: input.name.trim() || input.baseUrl,
       kind: "remote",
       endpoint: input.baseUrl.trim().replace(/\/$/, ""),
@@ -2451,6 +2499,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   removeRemote: async (id) => {
+    if (id === get().homeConnectionId) return;
     if (!(await persistRemotes(get, get().connections.filter((c) => c.id !== id)))) return;
     // The chats this device saved from that daemon go with it.
     const removed = get().connections.find((c) => c.id === id);
@@ -2726,10 +2775,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         }
       }
     } catch (error) {
-      const reason =
-        (error instanceof ApiError ? error.serverMessage : null) ??
-        (error instanceof Error ? error.message : null) ??
-        "the setup command could not be started";
+      const reason = apiErrorText(error, error instanceof Error ? error.message : "the setup command could not be started");
       throw new ProjectSetupError(reason, project);
     }
   },
@@ -3113,18 +3159,32 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
   },
 
-  // Status (installing/installed/error) arrives via the "registry" event bus; a request the
-  // daemon refused starts nothing there, so it is told here.
+  // Status (installing/installed/error) arrives via the "registry" event bus; a request that
+  // started nothing sends no event there, so it is told here.
   installAgent: async (id) => {
-    await get().api?.installRegistryEntry(id).catch((error: unknown) =>
-      get().setNotice({ title: "Agents", message: `Could not start the install: ${errorText(error)}` })
-    );
+    try {
+      const answer = await get().api?.installRegistryEntry(id);
+      if (answer?.started !== false) return;
+      get().setNotice({
+        title: "Agents",
+        message: "No install was started: one is already running, or this agent has no install command."
+      });
+    } catch (error) {
+      get().setNotice({ title: "Agents", message: `Could not start the install: ${errorText(error)}` });
+    }
   },
 
   updateAgent: async (id) => {
-    await get().api?.updateRegistryEntry(id).catch((error: unknown) =>
-      get().setNotice({ title: "Agents", message: `Could not start the update: ${errorText(error)}` })
-    );
+    try {
+      const answer = await get().api?.updateRegistryEntry(id);
+      if (answer?.started !== false) return;
+      get().setNotice({
+        title: "Agents",
+        message: "No update was started: an install or update is already running, or this agent has no update command."
+      });
+    } catch (error) {
+      get().setNotice({ title: "Agents", message: `Could not start the update: ${errorText(error)}` });
+    }
   },
 
   openTab: async (request) => {
@@ -3402,7 +3462,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       if (!project) {
         return state;
       }
-      const tab: FileTab = { id: crypto.randomUUID(), projectPath: project.path, title: "Files" };
+      const tab: FileTab = { id: randomId(), projectPath: project.path, title: "Files" };
       return {
         ...leaveServerViews(state),
         fileTabsByProject: {
@@ -3429,7 +3489,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       };
       const tab: FileTab = existing
         ? { ...existing, reveal }
-        : { id: crypto.randomUUID(), projectPath: project.path, title: "Files", reveal };
+        : { id: randomId(), projectPath: project.path, title: "Files", reveal };
       return {
         ...leaveServerViews(state),
         fileTabsByProject: {
@@ -3452,7 +3512,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       if (existing) {
         return { ...leaveServerViews(state), activeTabByProject: { ...state.activeTabByProject, [project.path]: existing.id } };
       }
-      const tab: GitTab = { id: crypto.randomUUID(), projectPath: project.path, title: "Git" };
+      const tab: GitTab = { id: randomId(), projectPath: project.path, title: "Git" };
       return {
         ...leaveServerViews(state),
         gitTabsByProject: {
@@ -3474,7 +3534,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       if (existing) {
         return { ...leaveServerViews(state), activeTabByProject: { ...state.activeTabByProject, [project.path]: existing.id } };
       }
-      const tab: WhiteboardTab = { id: crypto.randomUUID(), projectPath: project.path, path, title: whiteboardTitle(path) };
+      const tab: WhiteboardTab = { id: randomId(), projectPath: project.path, path, title: whiteboardTitle(path) };
       return {
         ...leaveServerViews(state),
         whiteboardTabsByProject: { ...state.whiteboardTabsByProject, [project.path]: [...tabs, tab] },
@@ -3569,7 +3629,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         };
       }
       const tab: WorkflowTab = {
-        id: crypto.randomUUID(),
+        id: randomId(),
         projectPath,
         workflowId,
         title: known ?? opts?.title?.trim() ?? "Workflow",
@@ -4069,7 +4129,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         return { ...nav, activeTabByProject: { ...state.activeTabByProject, [key]: existing.id } };
       }
       const tab: TodoTab = {
-        id: crypto.randomUUID(),
+        id: randomId(),
         todoId: rec.id,
         title: rec.name
       };
