@@ -10,6 +10,7 @@
  */
 
 import type { CanonicalItemType, CanonicalRequestType } from "@orquester/api/agent-chat";
+import { recordOrUndefined } from "@orquester/config/json";
 
 /** Extensions the image viewer can render, so a `Read` of one is `image_view`. */
 const IMAGE_PREVIEW_EXTENSIONS = new Set([
@@ -295,10 +296,7 @@ export function tryParseJsonRecord(value: string): Record<string, unknown> | und
     return undefined;
   }
   try {
-    const parsed: unknown = JSON.parse(value);
-    return parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)
-      ? (parsed as Record<string, unknown>)
-      : undefined;
+    return recordOrUndefined(JSON.parse(value));
   } catch {
     return undefined;
   }

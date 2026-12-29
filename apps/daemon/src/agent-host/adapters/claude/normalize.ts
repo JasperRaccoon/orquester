@@ -42,6 +42,7 @@ import type {
   UserInputQuestion
 } from "@orquester/api/agent-chat";
 import { isUnfinishedGoal, nonBlank } from "@orquester/api/agent-chat";
+import { recordOrUndefined } from "@orquester/config/json";
 import type { SDKMessage, SDKResultMessage } from "@anthropic-ai/claude-agent-sdk";
 
 import type { Clock, IdGen } from "../../adapter.ts";
@@ -4590,10 +4591,7 @@ function toolItemPayload(tool: ToolInFlight, status: RuntimeItemStatus) {
 }
 
 function readToolUseResult(message: SDKMessage): Record<string, unknown> | undefined {
-  const result = (message as { tool_use_result?: unknown }).tool_use_result;
-  return result !== null && typeof result === "object" && !Array.isArray(result)
-    ? (result as Record<string, unknown>)
-    : undefined;
+  return recordOrUndefined((message as { tool_use_result?: unknown }).tool_use_result);
 }
 
 /**
