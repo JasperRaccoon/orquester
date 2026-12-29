@@ -51,7 +51,8 @@ Use the repository-root `./deploy.sh` for provisioning and deployment commands.
 - `lib/` → helpers for the repo-root `./deploy.sh` (deploy / provision / verify / rollback / logs /
   rotate-password / reset-2fa): `common.sh` (targets.conf parser, ssh/scp helpers, output) plus the payloads
   `remote-update.sh` and `remote-provision.sh`, which are `scp`'d to the VPS and run there, and the
-  helpers they run from a release (`ensure-public-url.sh`, `ensure-web-fallback.sh`).
+  helpers they run from a release (`ensure-public-url.sh`, `ensure-web-fallback.sh`, which source
+  `env-line.sh`).
 
 `./deploy.sh provision <target>` installs the templates above onto a fresh VPS; the rest of this
 file documents what those templates are for.
