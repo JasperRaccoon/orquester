@@ -2,8 +2,8 @@
 //!
 //! Pending wakes (`pending_wake.rs`) and real background liveness, headlessly.
 //!
-//! Replays the timeline of the incident `pending_wake.rs` describes (2026-10-23, thread bbd7145a; the drain-restart stopped the host at 09:20:12.409) on
-//! the host, then on the host after it.
+//! Replays the gap `pending_wake.rs` describes, as one thread met it (a drain-restart stopped the host at 09:20:12.409), on the host, then on the host
+//! after it.
 use crate::support::*;
 use indexmap::IndexSet;
 use orq_agent_host_boxes_1::agent_host::adapter::{AgentAdapter, SendTurnInput};
@@ -84,7 +84,7 @@ fn turn_event(r#type: &str, turn_id: &str) -> Value {
     json!({ "turnId": turn_id, "payload": if r#type == "turn.completed" { json!({ "state": "completed" }) } else { json!({}) } })
 }
 
-/// The bbd7145a thread up to 09:20:10.905: a turn that launched the subagent settled long ago, the subagent works on in the background.
+/// The thread up to 09:20:10.905: a turn that launched the subagent settled long ago, the subagent works on in the background.
 async fn scene_before_the_end() -> Scene {
     let (adapter, live) = claude(1);
     let host = create_test_host(with_adapter(&adapter));
@@ -153,7 +153,7 @@ fn pending_wakes(host: &TestHost) -> Value {
     rt::json::to_value(&host.orchestrator.pending_wakes())
 }
 
-// a pending wake holds the drain until the provider's wake turn starts (bbd7145a)
+// a pending wake holds the drain until the provider's wake turn starts
 
 /// "the subagent's end, while no turn runs, is a pending wake — on /health and on meta.json"
 #[rt::test]
@@ -510,7 +510,7 @@ fn counts_a_task_past_the_eight_once() {
     assert!(detail.contains("task t8, and 1 more finished"), "{detail}");
 }
 
-// a quiet background shell stays live while it runs (2026-10-23)
+// a quiet background shell stays live while it runs
 
 /// "17 silent minutes and a turn of the user's own later, it still holds the drain — and says what it is"
 #[rt::test]

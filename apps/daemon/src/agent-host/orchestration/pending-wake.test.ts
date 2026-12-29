@@ -1,9 +1,9 @@
 /**
  * Pending wakes (`pending-wake.ts`) and real background liveness, headlessly.
  *
- * Replays the timeline of the incident `pending-wake.ts` describes (2026-10-23,
- * thread bbd7145a; the drain-restart stopped the host at 09:20:12.409) on the
- * host, then on the host after it.
+ * Replays the gap `pending-wake.ts` describes, as one thread met it (a
+ * drain-restart stopped the host at 09:20:12.409), on the host, then on the
+ * host after it.
  */
 
 import assert from "node:assert/strict";
@@ -73,7 +73,7 @@ interface Scene {
 }
 
 /**
- * The bbd7145a thread up to 09:20:10.905: a turn that launched the subagent
+ * The thread up to 09:20:10.905: a turn that launched the subagent
  * settled long ago, the subagent works on in the background.
  */
 async function sceneBeforeTheEnd(options: Omit<TestHostOptions, "adapters"> & { firstTurn?: number } = {}): Promise<Scene> {
@@ -119,7 +119,7 @@ const notesOf = (store: FakeThreadStore) =>
 
 const detailOf = (activity: { payload: unknown }): string => String((activity.payload as { detail?: unknown }).detail);
 
-describe("a pending wake holds the drain until the provider's wake turn starts (bbd7145a)", () => {
+describe("a pending wake holds the drain until the provider's wake turn starts", () => {
   it("the subagent's end, while no turn runs, is a pending wake — on /health and on meta.json", async () => {
     const scene = await sceneBeforeTheEnd();
     const { host } = scene;
@@ -446,7 +446,7 @@ describe("a pending wake of more tasks than it names", () => {
   });
 });
 
-describe("a quiet background shell stays live while it runs (2026-10-23)", () => {
+describe("a quiet background shell stays live while it runs", () => {
   it("17 silent minutes and a turn of the user's own later, it still holds the drain — and says what it is", async () => {
     const scene = await sceneBeforeTheEnd();
     const { host, emit, adapter } = scene;

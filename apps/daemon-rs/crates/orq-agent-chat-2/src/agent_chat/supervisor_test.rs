@@ -1535,11 +1535,11 @@ fn the_launch_environment_is_built_explicitly_never_from_the_process_environment
     }
 }
 
-// Pending wakes (2026-10-23, thread bbd7145a): a background task that ends while no turn runs is handed to the agent by the provider, in a
+// Pending wakes: a background task that ends while no turn runs is handed to the agent by the provider, in a
 // turn it starts by itself a second or so later. A restart in that gap lost the result. The host reports the gap (`pendingWakes`); the
 // drain waits on it, for at most the cap, and an older host gets a grace after background work ends instead.
 
-/// "pending wake: the bbd7145a timeline — the end defers the drain, the wake turn runs, its settle hands over"
+/// "pending wake: the end defers the drain, the wake turn runs, its settle hands over"
 #[rt::test]
 async fn pending_wake_the_end_defers_the_drain_the_wake_turn_runs_its_settle_hands_over() {
     let h = make_harness(vec![], deploy());

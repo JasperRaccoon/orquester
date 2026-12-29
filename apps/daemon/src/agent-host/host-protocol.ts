@@ -638,7 +638,7 @@ export interface AgentHostHealthResponse {
    * the thread's last turn settled, and the provider is about to start a turn by itself to hand
    * the agent its result (Claude a second or so later, Grok, OpenCode). The drain waits on these
    * too — a restart in that gap lost the result, and the chat sat waiting until the user typed
-   * "continue" (2026-10-23, thread bbd7145a) — but only for so long: `since` lets the daemon stop
+   * "continue" — but only for so long: `since` lets the daemon stop
    * waiting on one the provider never acts on (`SupervisorOptions.pendingWakeCapMs`). Optional:
    * an older host omits it, and the daemon then waits a grace window after background work ends
    * instead.

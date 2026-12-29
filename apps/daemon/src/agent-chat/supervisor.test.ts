@@ -1355,14 +1355,14 @@ test("the launch environment is built explicitly, never from process.env", (t) =
   assert.equal(optional.ORQUESTER_DAEMON_SOCK, undefined);
 });
 
-// Pending wakes (2026-10-23, thread bbd7145a): a background task that ends
+// Pending wakes: a background task that ends
 // while no turn runs is handed to the agent by the provider, in a turn it
 // starts by itself a second or so later. A restart in that gap lost the
 // result. The host reports the gap (`pendingWakes`); the drain waits on it —
 // for at most the cap — and an older host gets a grace after background work
 // ends instead.
 
-test("pending wake: the bbd7145a timeline — the end defers the drain, the wake turn runs, its settle hands over", async () => {
+test("pending wake: the end defers the drain, the wake turn runs, its settle hands over", async () => {
   const h = await makeHarness([], { seedToken: "tok", tmux: true });
   const T = "bbd7145a";
   let background: string[] = [T];
