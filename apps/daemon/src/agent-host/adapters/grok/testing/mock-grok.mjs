@@ -1507,16 +1507,22 @@ function startLeftoverShell() {
  * real CLI's MCP servers are (fixture 31). `GROK_MOCK_HELPER_IGNORES_TERM=1`
  * makes it one that ignores SIGTERM (an ignored signal stays ignored across
  * `exec`), so only the sweep's SIGKILL ends it.
+ *
+ * Returns once `/proc/<pid>/cmdline` reads `sleep 301`: `spawn` returns before
+ * the shell's own `exec`, and a moment before a new image's argv is readable,
+ * and the tests find the helper by that line.
  */
 function startHelper() {
   if (!scenario.startsWith("leftover")) {
     return;
   }
-  if (process.env.GROK_MOCK_HELPER_IGNORES_TERM === "1") {
-    spawn("sh", ["-c", "trap '' TERM; exec sleep 301"], { detached: true, stdio: "ignore" }).unref();
-    return;
-  }
-  spawn("sleep", ["301"], { detached: true, stdio: "ignore" }).unref();
+  const [command, args] =
+    process.env.GROK_MOCK_HELPER_IGNORES_TERM === "1"
+      ? ["sh", ["-c", "trap '' TERM; exec sleep 301"]]
+      : ["sleep", ["301"]];
+  const helper = spawn(command, args, { detached: true, stdio: "ignore" });
+  helper.unref();
+  while (readFileSync(`/proc/${helper.pid}/cmdline`, "latin1") !== "sleep\x00301\x00");
 }
 
 /**
