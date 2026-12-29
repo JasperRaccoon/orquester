@@ -53,7 +53,7 @@ impl DeviceActionLog {
     pub fn append(&self, lease_id: &str, draft: DeviceActionDraft) -> DeviceActionEntry {
         let summary = str16::one_line(&draft.summary);
         let summary = if str16::len(&summary) > SUMMARY_MAX_CHARS {
-            format!("{}…", str16::slice(&summary, 0, SUMMARY_MAX_CHARS as i64 - 1))
+            format!("{}…", &summary[..str16::byte_index(&summary, SUMMARY_MAX_CHARS - 1)])
         } else {
             summary
         };

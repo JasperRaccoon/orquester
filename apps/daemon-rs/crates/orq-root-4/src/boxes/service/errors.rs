@@ -87,7 +87,7 @@ pub fn boxes_disabled() -> Error {
 /// One line from a thrown value, for a `stateReason` or a setup step message; "Unknown error" when it says nothing.
 pub fn error_line(error: &Error) -> String {
     let line = error.message().split('\n').map(str16::trim).find(|part| !part.is_empty()).unwrap_or("Unknown error");
-    if str16::len(line) > 300 { format!("{}…", str16::slice(line, 0, 297)) } else { line.to_owned() }
+    if str16::len(line) > 300 { format!("{}…", &line[..str16::byte_index(line, 297)]) } else { line.to_owned() }
 }
 
 /// Whether it is what an aborted call fails with.

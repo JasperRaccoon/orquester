@@ -15,6 +15,7 @@
  * Nothing here logs or returns a token or an account id.
  */
 
+import { headChars } from "@orquester/api";
 import { recordOrUndefined as asRecord } from "@orquester/config/json";
 import { retryAfterMs } from "../providers/types.ts";
 
@@ -97,7 +98,7 @@ export function requestHeaders(credentials: UpstreamCredentials): Record<string,
 
 function clip(text: string): string {
   const line = text.replace(/[\u0000-\u001f\u007f\s]+/g, " ").trim();
-  return line.length > MAX_REFUSAL_CHARS ? `${line.slice(0, MAX_REFUSAL_CHARS - 1)}…` : line;
+  return line.length > MAX_REFUSAL_CHARS ? `${headChars(line, MAX_REFUSAL_CHARS - 1)}…` : line;
 }
 
 /** The image an answer holds, or null when it is not the documented shape. */

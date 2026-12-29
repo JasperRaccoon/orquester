@@ -285,7 +285,8 @@ test("recent:N never counts the images of a chat whose older history was not all
 test("in a box chat a path is the box's, read there under the same image checks", async () => {
   const api = new FakeDaemonApi();
   const asked: Array<[string, number]> = [];
-  const files: Record<string, Buffer> = { "/tmp/shot.png": png(5, 6), "/tmp/notes.png": Buffer.from("text") };
+  const longName = `a${"😀".repeat(60)}`;
+  const files: Record<string, Buffer> = { "/tmp/shot.png": png(5, 6), [`/tmp/${longName}.png`]: png(5, 6), "/tmp/notes.png": Buffer.from("text") };
   Object.assign(api, {
     boxReadChatFile: async (path: string, maxBytes: number) => {
       asked.push([path, maxBytes]);
@@ -295,9 +296,11 @@ test("in a box chat a path is the box's, read there under the same image checks"
   const caller = chatCaller({ projectBoxId: "box-1" });
   const [image] = await resolveChatImages(api, caller, [{ path: "/tmp/shot.png" }]);
   assert.deepEqual({ name: image!.name, width: image!.width, path: image!.path }, { name: "shot.png", width: 5, path: undefined });
+  const [long] = await resolveChatImages(api, caller, [{ path: `/tmp/${longName}.png` }]);
+  assert.equal(long!.name, `a${"😀".repeat(49)}.png`, "a long name is cut between characters");
   await assert.rejects(resolveChatImages(api, caller, [{ path: "/tmp/notes.png" }]), refusal("INVALID_ARGUMENT", /not a PNG/));
   await assert.rejects(resolveChatImages(api, caller, [{ path: "/tmp/gone.png" }]), refusal("INVALID_ARGUMENT", /file not found/));
-  assert.deepEqual(asked.map(([, max]) => max), [MAX_TURN_IMAGE_BYTES, MAX_TURN_IMAGE_BYTES, MAX_TURN_IMAGE_BYTES]);
+  assert.deepEqual(asked.map(([, max]) => max), [MAX_TURN_IMAGE_BYTES, MAX_TURN_IMAGE_BYTES, MAX_TURN_IMAGE_BYTES, MAX_TURN_IMAGE_BYTES]);
 });
 
 test("an input names exactly one image source, and a ref is recent:N or attachment:<id>", async (t) => {

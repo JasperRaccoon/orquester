@@ -28,6 +28,7 @@ import { agentChatPendingAttachmentsDir, agentChatThreadsDir } from "@orquester/
 import {
   agentChatRoutes,
   CHAT_IMAGE_EXTENSIONS,
+  headChars,
   imageToolReferenceOfActivityPayload,
   MAX_TURN_IMAGE_BYTES,
   parseChatImageSource,
@@ -86,7 +87,7 @@ function chatThread(caller: ToolCaller): ThreadCaller {
 function asImage(bytes: Buffer, name: string, extra: Pick<ResolvedChatImage, "attachmentId" | "path"> = {}): ResolvedChatImage {
   const sniffed = sniffChatImage(bytes);
   if (sniffed === null) throw NOT_AN_IMAGE();
-  const stem = basename(name, extname(name)).replace(/[\u0000-\u001f\u007f/\\]+/g, " ").trim().slice(0, 100) || "image";
+  const stem = headChars(basename(name, extname(name)).replace(/[\u0000-\u001f\u007f/\\]+/g, " ").trim(), 100) || "image";
   return { bytes, name: `${stem}.${CHAT_IMAGE_EXTENSIONS[sniffed.mimeType]}`, ...sniffed, ...extra };
 }
 

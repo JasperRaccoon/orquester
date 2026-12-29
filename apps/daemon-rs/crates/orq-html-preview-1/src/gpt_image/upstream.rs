@@ -172,7 +172,7 @@ fn clip(text: &str) -> Option<String> {
         return None;
     }
     if str16::len(line) > MAX_REFUSAL_CHARS {
-        return Some(format!("{}…", str16::slice(line, 0, MAX_REFUSAL_CHARS as i64 - 1)));
+        return Some(format!("{}…", &line[..str16::byte_index(line, MAX_REFUSAL_CHARS - 1)]));
     }
     Some(line.to_owned())
 }

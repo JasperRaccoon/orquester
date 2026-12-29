@@ -417,6 +417,7 @@ async fn in_a_box_chat_a_path_is_the_boxs() {
         let bytes = match path.as_str() {
             "/tmp/shot.png" => Ok(png(5, 6)),
             "/tmp/notes.png" => Ok(b"text".to_vec()),
+            long if long.starts_with("/tmp/a") => Ok(png(5, 6)),
             _ => Err(DaemonRefusal::new("NOT_FOUND", "file not found.")),
         };
         Box::pin(async move { Ok(bytes.map(|bytes| BoxChatFile { bytes: bytes.into() })) })
@@ -424,9 +425,11 @@ async fn in_a_box_chat_a_path_is_the_boxs() {
     let caller = ThreadCaller { project_box_id: Some("box-1".into()), ..chat_caller() };
     let images = resolve_path(&api, caller.clone(), "/tmp/shot.png").await.unwrap();
     assert_eq!((images[0].name.as_str(), images[0].width, images[0].path.as_deref()), ("shot.png", Some(5), None));
+    let long = resolve_path(&api, caller.clone(), &format!("/tmp/a{}.png", "😀".repeat(60))).await.unwrap();
+    assert_eq!(long[0].name, format!("a{}.png", "😀".repeat(49)), "a long name is cut between characters");
     refused(resolve_path(&api, caller.clone(), "/tmp/notes.png").await, "INVALID_ARGUMENT", "not a PNG", "text");
     refused(resolve_path(&api, caller, "/tmp/gone.png").await, "INVALID_ARGUMENT", "file not found", "gone");
-    assert_eq!(*asked.borrow(), [MAX_TURN_IMAGE_BYTES; 3]);
+    assert_eq!(*asked.borrow(), [MAX_TURN_IMAGE_BYTES; 4]);
 }
 
 /// an input names exactly one image source, and a ref is recent:N or attachment:<id>

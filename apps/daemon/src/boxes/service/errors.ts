@@ -1,4 +1,4 @@
-import type { BoxErrorCode } from "@orquester/api";
+import { headChars, type BoxErrorCode } from "@orquester/api";
 
 /** A refusal the box routes answer verbatim: `status` with `{ code, message }`. Messages never quote a secret. */
 export class BoxError extends Error {
@@ -24,7 +24,7 @@ export function errorLine(error: unknown): string {
   const fallback = "Unknown error";
   const message = error instanceof Error ? error.message : typeof error === "string" ? error : fallback;
   const line = message.split("\n").find((part) => part.trim().length > 0)?.trim() ?? fallback;
-  return line.length > 300 ? `${line.slice(0, 297)}…` : line;
+  return line.length > 300 ? `${headChars(line, 297)}…` : line;
 }
 
 export function isAbortError(error: unknown): boolean {

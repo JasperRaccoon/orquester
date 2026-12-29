@@ -66,6 +66,7 @@ import {
   delegateAttentionContext,
   delegateAttentionNoticeText,
   exceedsExchangeLimit,
+  headChars,
   MAX_EXCHANGE_HOPS,
   MAX_PENDING_REPLY_SUBSCRIPTIONS,
   MAX_TURN_INPUT_CHARS,
@@ -116,6 +117,7 @@ import type { DaemonApi } from "../mcp/daemon-api.ts";
 import { ToolError } from "../mcp/errors.ts";
 import { readThread, readThreadHead } from "../mcp/reads.ts";
 import { assistantTextForTurn } from "@orquester/api/agent-chat";
+import { asRecord } from "@orquester/config/json";
 import { LineageError, type DeliveryListener, type LineageSessions, type PostVeto } from "./lineage.ts";
 import { approvalPendingRequestId, secretPendingRequestId } from "./summary.ts";
 import { registerWait, waitCycleError, waitsOn } from "./waits.ts";
@@ -483,7 +485,7 @@ export class ReplyRouter implements DeliveryListener {
     if (this.readOnly !== null) {
       throw new ReplyError("Orquester cannot save reply subscriptions right now; send without a reply, or try again after a restart.", "HOST_UNAVAILABLE");
     }
-    const body = record(raw);
+    const body = asRecord(raw) ?? {};
     const fromThreadId = body.fromThreadId;
     if (typeof fromThreadId !== "string" || fromThreadId.length === 0 || fromThreadId.length > 200) {
       throw new ReplyError("fromThreadId must name the requesting chat.", "INVALID_COMMAND");
@@ -657,7 +659,7 @@ export class ReplyRouter implements DeliveryListener {
     if (opts.principal?.kind === "agent" && opts.principal.threadId !== sub.fromThreadId) {
       throw new ReplyError("Only the chat that asked may wait for this reply.", "PERMISSION_DENIED");
     }
-    const timeoutSeconds = record(raw).timeoutSeconds;
+    const timeoutSeconds = asRecord(raw)?.timeoutSeconds;
     if (typeof timeoutSeconds !== "number" || !Number.isInteger(timeoutSeconds) || timeoutSeconds < 1 || timeoutSeconds > MAX_WAIT_SECONDS) {
       throw new ReplyError(`timeoutSeconds must be a whole number from 1 to ${MAX_WAIT_SECONDS}.`, "INVALID_COMMAND");
     }
@@ -2244,10 +2246,6 @@ export class ReplyRouter implements DeliveryListener {
 // Pure helpers
 // ---------------------------------------------------------------------------
 
-function record(value: unknown): Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
-}
-
 /** A short, stable hash of a message text (the binding fallback compares texts by it). */
 function hashText(text: string): string {
   return createHash("sha256").update(text).digest("hex").slice(0, 32);
@@ -2264,7 +2262,7 @@ function queueContext(chips: ComposerContextRecord[]): NonNullable<MergeOutboxEn
  * the host does.
  */
 function givenChip(index: number, chip: unknown): NonNullable<MergeOutboxEntry["context"]>[number] {
-  const { kind, label, ref, ...rest } = record(chip);
+  const { kind, label, ref, ...rest } = asRecord(chip) ?? {};
   if (typeof kind !== "string" || typeof label !== "string") {
     throw new ReplyError(`context[${index}] must carry a kind and a label.`, "INVALID_COMMAND");
   }
@@ -2286,7 +2284,7 @@ export function projectLabel(projectPath: string): string {
 /** A reply that fits a turn, cut with a pointer to the rest. */
 function cutReply(reply: string, sessionId: string): string {
   if (reply.length <= REPLY_DELIVERY_MAX_TEXT_CHARS) return reply;
-  return `${reply.slice(0, REPLY_DELIVERY_MAX_TEXT_CHARS)}\n\n[… cut here: read the whole reply with read_transcript {sessionId: "${sessionId}"}.]`;
+  return `${headChars(reply, REPLY_DELIVERY_MAX_TEXT_CHARS)}\n\n[… cut here: read the whole reply with read_transcript {sessionId: "${sessionId}"}.]`;
 }
 
 /** Never forward text that preceded a steer, even if its message has fallen out of the window. */

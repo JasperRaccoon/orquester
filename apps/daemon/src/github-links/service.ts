@@ -2,6 +2,7 @@ import {
   GITHUB_COMMIT_BODY_MAX,
   GITHUB_TITLE_MAX,
   githubPreviewKey,
+  headChars,
   type GitHubChecksSummary,
   type GitHubCommitPreview,
   type GitHubIssuePreview,
@@ -11,6 +12,7 @@ import {
   type GitHubPreviewTarget,
   type GitHubPullPreview
 } from "@orquester/api";
+import { asRecord } from "@orquester/config/json";
 
 import { retryAfterMs as parseRetryAfter } from "../providers/types.ts";
 
@@ -123,7 +125,7 @@ function countOrNull(value: unknown): number | null {
 }
 
 function object(value: unknown): Json {
-  return value && typeof value === "object" && !Array.isArray(value) ? (value as Json) : {};
+  return asRecord(value) ?? {};
 }
 
 function loginOf(value: unknown): string | null {
@@ -131,7 +133,7 @@ function loginOf(value: unknown): string | null {
 }
 
 function cap(value: string, max: number): string {
-  return value.length > max ? `${value.slice(0, max - 1)}…` : value;
+  return value.length > max ? `${headChars(value, max - 1)}…` : value;
 }
 
 /** Only a URL on github.com may come back as an item's `url`; anything else is rebuilt. */

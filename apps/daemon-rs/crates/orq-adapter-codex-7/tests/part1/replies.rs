@@ -244,6 +244,19 @@ async fn router_first_the_attached_waiter_gets_the_reply() {
     w.stop().await;
 }
 
+/// a reply past the turn cap is delivered cut between characters, naming where the rest is
+#[rt::test]
+async fn a_reply_past_the_turn_cap_is_delivered_cut_between_characters() {
+    let w = fresh().await;
+    w.subscribe("tgt", request("notify")).await;
+    w.host.settle("tgt", &format!("a{}", "😀".repeat(60_000)));
+    w.idle().await;
+    let body = body_of(&w.delivered()[0]);
+    let whole = rt::re!(r#"^a(?:😀)+\n\n\[… cut here: read the whole reply with read_transcript \{sessionId: "tgt"\}\.\]$"#, "u").test(&body);
+    assert!(whole, "{}", &body[body.len() - 120..]);
+    w.stop().await;
+}
+
 /// timeout first: the waiter returns notify, and the reply is delivered once as a message
 #[rt::test]
 async fn timeout_first_the_waiter_returns_notify_and_the_reply_is_delivered_once() {

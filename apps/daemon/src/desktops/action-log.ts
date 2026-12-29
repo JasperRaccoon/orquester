@@ -7,6 +7,7 @@
 import { randomUUID } from "node:crypto";
 import {
   DESKTOP_ACTION_LOG_LIMIT,
+  headChars,
   type DesktopActionEntry,
   type DesktopActionKind,
   type DesktopModifier,
@@ -33,7 +34,7 @@ export class DesktopActionLog {
       ...draft,
       id: randomUUID(),
       at: this.now().toISOString(),
-      summary: summary.length > SUMMARY_MAX_CHARS ? `${summary.slice(0, SUMMARY_MAX_CHARS - 1)}…` : summary
+      summary: summary.length > SUMMARY_MAX_CHARS ? `${headChars(summary, SUMMARY_MAX_CHARS - 1)}…` : summary
     };
     const log = this.logs.get(desktopId) ?? [];
     log.push(entry);

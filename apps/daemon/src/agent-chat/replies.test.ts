@@ -626,6 +626,16 @@ describe("reply subscriptions: the waiter and the router (CAS)", () => {
     await w.cleanup();
   });
 
+  it("a reply past the turn cap is delivered cut between characters, naming where the rest is", async () => {
+    const w = await world();
+    await w.router.subscribe("tgt", request("notify"));
+    w.host.settle("tgt", { reply: `a${"😀".repeat(60_000)}` });
+    await idle(w);
+    const body = parseThreadMessage(w.router.deliveries()[0]!.input)!.body;
+    assert.match(body, /^a(?:😀)+\n\n\[… cut here: read the whole reply with read_transcript \{sessionId: "tgt"\}\.\]$/u);
+    await w.cleanup();
+  });
+
   it("timeout first: the waiter returns notify, and the reply is delivered once as a message", async () => {
     const w = await world();
     const res = await w.router.subscribe("tgt", request("wait"));

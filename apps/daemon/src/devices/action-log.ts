@@ -6,7 +6,7 @@
 
 import { randomUUID } from "node:crypto";
 
-import { DEVICE_ACTION_LOG_LIMIT, type DeviceActionEntry } from "@orquester/api";
+import { DEVICE_ACTION_LOG_LIMIT, headChars, type DeviceActionEntry } from "@orquester/api";
 
 /** A row before the log stamps it. */
 export type DeviceActionDraft = Omit<DeviceActionEntry, "id" | "leaseId" | "at">;
@@ -29,7 +29,7 @@ export class DeviceActionLog {
       id: randomUUID(),
       leaseId,
       at: (this.options.now?.() ?? new Date()).toISOString(),
-      summary: summary.length > SUMMARY_MAX_CHARS ? `${summary.slice(0, SUMMARY_MAX_CHARS - 1)}…` : summary
+      summary: summary.length > SUMMARY_MAX_CHARS ? `${headChars(summary, SUMMARY_MAX_CHARS - 1)}…` : summary
     };
     const log = this.logs.get(leaseId) ?? [];
     log.push(entry);

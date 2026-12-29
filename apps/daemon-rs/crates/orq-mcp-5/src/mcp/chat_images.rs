@@ -105,8 +105,8 @@ struct Origin {
 fn as_image(bytes: Bytes, name: &str, origin: Origin) -> Result<ResolvedChatImage> {
     let Some(sniffed) = sniff_chat_image(&bytes) else { return Err(invalid("not a PNG, JPEG, WebP or GIF image.")) };
     let stem = rt::re!(r"[\u0000-\u001f\u007f/\\]+", "g").replace(&basename_ext(name, &extname(name)), " ");
-    let stem = str16::slice(str16::trim(&stem), 0, 100);
-    let stem = if stem.is_empty() { "image" } else { &*stem };
+    let stem = str16::trim(&stem);
+    let stem = if stem.is_empty() { "image" } else { &stem[..str16::byte_index(stem, 100)] };
     Ok(ResolvedChatImage {
         bytes,
         name: format!("{stem}.{}", chat_image_extension(sniffed.mime_type)),

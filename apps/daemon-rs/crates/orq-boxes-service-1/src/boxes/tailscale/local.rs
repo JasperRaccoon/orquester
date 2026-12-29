@@ -395,7 +395,7 @@ fn failure_line(text: &str, fallback: &str) -> String {
         line = format!("{fallback}: Tailscale did not answer in time");
     }
     if str16::len(&line) > 300 {
-        line = format!("{}…", str16::slice(&line, 0, 297));
+        line = format!("{}…", &line[..str16::byte_index(&line, 297)]);
     }
     match rt::re!(r"https:\/\/login\.tailscale\.com\/\S+").exec(text).map(|link| link.text()) {
         Some(link) if !line.contains(link) => format!("{line} {link}"),

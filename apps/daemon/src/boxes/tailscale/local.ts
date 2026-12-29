@@ -19,7 +19,7 @@
 import { execFile } from "node:child_process";
 import { userInfo } from "node:os";
 
-import type { BoxLocalTailscale } from "@orquester/api";
+import { headChars, type BoxLocalTailscale } from "@orquester/api";
 import { isRecord } from "@orquester/config/json";
 
 /** The HTTPS port "Set up for me" serves Orquester on (443 is often another server's). */
@@ -316,7 +316,7 @@ function failureLine(text: string, fallback: string): string {
   const lines = text.split("\n").map((part) => part.trim()).filter((part) => part.length > 0);
   let line = lines.find((part) => !/^sudo: unable to resolve host\b/.test(part)) ?? lines[0] ?? fallback;
   if (/timed out|ETIMEDOUT/.test(text) && !/https:\/\//.test(text)) line = `${fallback}: Tailscale did not answer in time`;
-  if (line.length > 300) line = `${line.slice(0, 297)}…`;
+  if (line.length > 300) line = `${headChars(line, 297)}…`;
   const link = /https:\/\/login\.tailscale\.com\/\S+/.exec(text)?.[0];
   return link && !line.includes(link) ? `${line} ${link}` : line;
 }

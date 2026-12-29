@@ -3134,7 +3134,7 @@ fn cut_reply(reply: &str, session_id: &str) -> String {
     if str16::len(reply) <= REPLY_DELIVERY_MAX_TEXT_CHARS {
         return reply.to_owned();
     }
-    let start = str16::slice(reply, 0, REPLY_DELIVERY_MAX_TEXT_CHARS as i64);
+    let start = &reply[..str16::byte_index(reply, REPLY_DELIVERY_MAX_TEXT_CHARS)];
     format!("{start}\n\n[… cut here: read the whole reply with read_transcript {{sessionId: \"{session_id}\"}}.]")
 }
 

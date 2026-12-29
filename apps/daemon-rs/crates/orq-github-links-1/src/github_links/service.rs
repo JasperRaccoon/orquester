@@ -191,7 +191,7 @@ fn count(json: &Value, path: &[&str]) -> i64 {
 
 /// `max` in UTF-16 units.
 fn cap(value: &str, max: usize) -> String {
-    if str16::len(value) > max { format!("{}…", str16::slice(value, 0, max as i64 - 1)) } else { value.into() }
+    if str16::len(value) > max { format!("{}…", &value[..str16::byte_index(value, max - 1)]) } else { value.into() }
 }
 
 /// Only a URL on github.com may come back as an item's `url`; anything else is rebuilt.

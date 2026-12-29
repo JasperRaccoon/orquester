@@ -72,7 +72,7 @@ impl DesktopActionLog {
             at: (self.now)().to_iso_string().unwrap_or_default(),
             actor: draft.actor,
             kind: draft.kind,
-            summary: if str16::len(&summary) > SUMMARY_MAX_CHARS { format!("{}…", str16::slice(&summary, 0, SUMMARY_MAX_CHARS as i64 - 1)) } else { summary },
+            summary: if str16::len(&summary) > SUMMARY_MAX_CHARS { format!("{}…", &summary[..str16::byte_index(&summary, SUMMARY_MAX_CHARS - 1)]) } else { summary },
             point: draft.point,
             to: draft.to,
             button: draft.button,
