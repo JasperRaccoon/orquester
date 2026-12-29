@@ -191,16 +191,13 @@ function isGroupMessage(message: ThreadMessageItem): boolean {
 /**
  * The `/compact` the host persisted verbatim as a user message.
  *
- * "The user message is still persisted verbatim as `/compact` and **rendered
- * as a compaction marker rather than a bubble**" — so it is dropped from the
- * message rows here and the marker that the compaction activity produces is
- * the only thing the user sees. Re-recognised by string comparison at render
- * time, and the orchestrator stores the
- * raw input, so it trims and lowercases.
+ * It gets no row: the marker that the compaction activity produces is the only
+ * thing the user sees. The orchestrator stores the raw input, so this trims
+ * and lowercases.
  *
  * *T3: `apps/web/src/components/ChatView.tsx:735-738` (`isCompactCommandMessage`).*
  */
-export function isCompactCommandMessage(message: {
+function isCompactCommandMessage(message: {
   role: string;
   text: string;
   attachments?: readonly unknown[] | undefined;

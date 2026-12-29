@@ -496,6 +496,17 @@ describe("rewind to here — numbered by turn order", () => {
     assert.deepEqual(revertCounts(rows), { u1: 0, c2: 2 });
   });
 
+  it("only a bare /compact from the user, in any case and spacing, is left out of the rows", () => {
+    const texts = ["/compact", "  /COMPACT  ", "/Compact\n", "/compact please", "run /compact"];
+    const { rows } = deriveTimelineRowsWithState(
+      baseInput(entriesFrom([
+        ...texts.map((text, index) => message("user", text, { id: `u${index}`, createdAt: stamp(index) })),
+        message("assistant", "/compact", { id: "a1", turnId: "t1", createdAt: stamp(9) })
+      ]))
+    );
+    assert.deepEqual(rows.flatMap((row) => (row.kind === "message" ? [row.message.id] : [])), ["u3", "u4", "a1"]);
+  });
+
   it("never offers it on a user row the provider's transcript wrote itself", () => {
     // A resumed Claude history replays the CLI's own bookkeeping as user-role
     // turn starts. Rewinding to one would put "<task-notification>…" in the

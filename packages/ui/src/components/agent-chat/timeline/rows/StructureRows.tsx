@@ -28,7 +28,6 @@ import { Badge } from "../../../ui/badge";
 import { Button } from "../../../ui/button";
 import { Unfold } from "../Unfold";
 import { TRAIL_LINE, TrailSlot } from "./Trail";
-import { compactRequestLabel } from "../row-chrome";
 import { useTimelineRowContext } from "../context";
 import { ChatMarkdown } from "../markdown/ChatMarkdown";
 import { QUOTE_SOURCE_ATTR } from "../quote-selection";
@@ -133,32 +132,6 @@ export const GoalMarkerRow = React.memo(function GoalMarkerRow({
       {stats !== null ? (
         <p className="ac-tabular pb-0.5 text-center text-xs text-neutral-500">{stats}</p>
       ) : null}
-    </div>
-  );
-});
-
-/**
- * The user's own `/compact` (`isCompactCommandMessage`): a marker, not a bubble. It says only that
- * compaction was asked for; the marker after it carries the token counts, in the same hairline so
- * the pair reads as one event.
- */
-export const CompactRequestRow = React.memo(function CompactRequestRow({
-  row
-}: {
-  row: Row<"message">;
-}): React.ReactElement {
-  // Idle compaction's own `/compact` reads as automatic.
-  const label = compactRequestLabel(row.message);
-  return (
-    <div
-      role="separator"
-      aria-label={label}
-      className="ac-hairline py-1 text-xs text-neutral-400"
-    >
-      <span className="flex min-w-0 items-center gap-1.5 text-center">
-        <Minimize2 size={12} strokeWidth={1.8} aria-hidden className="shrink-0" />
-        <span className="min-w-0">{label}</span>
-      </span>
     </div>
   );
 });

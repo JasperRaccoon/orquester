@@ -11,7 +11,6 @@ import type { ThreadMessageOrigin } from "@orquester/api/agent-chat";
 
 import { agentPromptOf } from "../../../lib/agent-chat/agent-prompt.logic";
 import type { AgentChatTimelineRow } from "../../../lib/agent-chat/contracts";
-import { isCompactCommandMessage } from "../../../lib/agent-chat/rows.logic";
 import { formatContextTokens } from "../status/context-meter";
 import { formatGoalElapsed } from "../status/goal-chip";
 
@@ -31,10 +30,7 @@ type Row<K extends AgentChatTimelineRow["kind"]> = Extract<AgentChatTimelineRow,
 export function rowShellClass(row: AgentChatTimelineRow): string {
   switch (row.kind) {
     case "message":
-      // An agent's launch prompt is a bubble whatever it says; a `/compact`
-      // submission renders as a marker, not a bubble.
       if (agentPromptOf(row.message) !== null) return "pb-4";
-      if (isCompactCommandMessage(row.message)) return "ac-text py-2";
       if (row.message.role === "user") return "pb-3 pt-7";
       if (row.message.role === "reasoning") return "ac-trail pb-0.5";
       return row.showAssistantMeta ? "ac-text pb-1.5 pt-2" : "ac-text pb-3 pt-2";

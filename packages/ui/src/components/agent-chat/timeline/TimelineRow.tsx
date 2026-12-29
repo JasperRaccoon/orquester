@@ -4,7 +4,6 @@ import { cn } from "../../../lib/cn";
 import { agentPromptOf } from "../../../lib/agent-chat/agent-prompt.logic";
 import type { AgentChatTimelineRow } from "../../../lib/agent-chat/contracts";
 import { rowTurnId } from "../../../lib/agent-chat/history.logic";
-import { isCompactCommandMessage } from "../../../lib/agent-chat/rows.logic";
 import { rowShellClass } from "./row-format";
 import {
   ActivityGroupRow,
@@ -21,7 +20,6 @@ import {
   UserMessageRow
 } from "./rows/MessageRows";
 import {
-  CompactRequestRow,
   CompactionRow,
   GoalMarkerRow,
   ProposedPlanRow,
@@ -62,14 +60,9 @@ function RowBody({ row }: { row: AgentChatTimelineRow }): React.ReactElement | n
     case "mcp-app":
       return <McpAppRow row={row} />;
     case "message": {
-      // An agent's launch prompt at the head of its run — first, so a
-      // prompt reads as the prompt whatever it says.
+      // An agent's launch prompt at the head of its run.
       const prompt = agentPromptOf(row.message);
       if (prompt !== null) return <AgentPromptRow row={row} prompt={prompt} />;
-      // The submission is persisted verbatim as `/compact` and
-      // **re-recognised at render time** so it reads as a compaction marker
-      // rather than a literal slash-command bubble.
-      if (isCompactCommandMessage(row.message)) return <CompactRequestRow row={row} />;
       if (row.message.role === "user") return <UserMessageRow row={row} />;
       if (row.message.role === "reasoning") return <ReasoningRow row={row} />;
       return <AssistantMessageRow row={row} />;
