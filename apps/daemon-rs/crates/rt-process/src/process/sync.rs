@@ -1,7 +1,7 @@
-//! `spawnSync`, `execFileSync`, `execSync`: they block the event loop, as Node's do.
+//! `spawnSync`, `execFileSync`: they block the event loop, as Node's do.
 use super::exec::ExecException;
 use super::info::stderr_write;
-use super::options::{MAX_BUFFER, Shell, SpawnSyncOptions, Stdio, check_timeout, normalize};
+use super::options::{MAX_BUFFER, SpawnSyncOptions, Stdio, check_timeout, normalize};
 use super::signal::{SIGKILL, SIGTERM, Signal, raw_kill};
 use super::sys::{ExitStatus, errno_of, launch, open_stdio, try_wait};
 use crate::errors::errno_exception;
