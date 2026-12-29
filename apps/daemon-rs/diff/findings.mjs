@@ -25,8 +25,7 @@ const owner = (note) => (note?.file && crates.get(note.file)?.crate) || note?.cr
 for (const [at, runs] of results.entries()) for (const [scenario, run] of Object.entries(runs)) {
   const add = (step, raw) => {
     const diff = { ...raw, left: plain(raw.left), right: plain(raw.right) };
-    const fits = (item) => (item.keys ? diff.why === "key order" && item.keys.test(diff.left)
-      : diff.why !== "key order" && (!item.scenario || item.scenario.test(scenario)) && item.step.test(step) && (!item.path || item.path.test(diff.path ?? "")) && (!item.right || item.right.test(diff.right)));
+    const fits = (item) => diff.why !== "key order" && (!item.scenario || item.scenario.test(scenario)) && item.step.test(step) && (!item.path || item.path.test(diff.path ?? "")) && (!item.right || item.right.test(diff.right));
     const note = NOTES.find(fits);
     const key = note ? note.what : `${scenario}: ${step}`;
     if (!findings.has(key)) findings.set(key, { what: key, note, crate: owner(note), kind: note?.kind ?? "unexplained", places: new Set(), runs: new Set(), example: { scenario, step, ...diff } });
@@ -40,7 +39,7 @@ for (const [at, runs] of results.entries()) for (const [scenario, run] of Object
 for (const note of NOTES) if (note.example && !findings.has(note.what)) findings.set(note.what, { what: note.what, note, crate: owner(note), kind: note.kind, places: new Set(), runs: new Set(), example: note.example });
 
 const all = [...findings.values()];
-const KINDS = { behaviour: "behaviour", timing: "timing", text: "wording", unexplained: "unexplained", order: "key order" };
+const KINDS = { behaviour: "behaviour", timing: "timing", text: "wording", unexplained: "unexplained" };
 const kinds = Object.keys(KINDS).filter((kind) => all.some((finding) => finding.kind === kind));
 const count = (crate, kind) => all.filter((finding) => finding.crate === crate && (!kind || finding.kind === kind)).length;
 const names = [...new Set(all.map(({ crate }) => crate))].sort((a, b) => kinds.map((kind) => count(b, kind) - count(a, kind)).find((n) => n !== 0) ?? (a < b ? -1 : 1));
@@ -57,9 +56,9 @@ const out = [
   `| crate | ${kinds.map((kind) => KINDS[kind]).join(" | ")} |`, `| --- |${kinds.map(() => " ---: |").join("")}`,
   ...names.map((crate) => `| ${crate} | ${kinds.map((kind) => count(crate, kind) || "").join(" | ")} |`), `| **all** | ${kinds.map((kind) => all.filter((finding) => finding.kind === kind).length).join(" | ")} |`, ""
 ];
-for (const crate of names.filter((name) => all.some((finding) => finding.crate === name && finding.kind !== "order"))) {
+for (const crate of names) {
   out.push(`## ${crate}`, "");
-  for (const { what, note, kind, places, runs, example } of all.filter((finding) => finding.crate === crate && finding.kind !== "order")) {
+  for (const { what, note, kind, places, runs, example } of all.filter((finding) => finding.crate === crate)) {
     const [left, right] = apart(example.left, example.right);
     out.push(`### ${what}`, "", `- Kind: ${KINDS[kind]}${runs.size === 0 ? ", seen in an earlier run only" : sources.length > 1 && runs.size < sources.length ? `, seen in ${runs.size} of ${sources.length} runs` : ""}`);
     if (note) out.push(`- TypeScript: ${madeIn(note)}`, `- ${note.why}`);
@@ -68,11 +67,6 @@ for (const crate of names.filter((name) => all.some((finding) => finding.crate =
     if (others.length > 0) out.push(`- Also in ${others.length} more: ${others.slice(0, 6).map((place) => short(place, 90)).join(", ")}${others.length > 6 ? ", …" : ""}`);
     out.push("");
   }
-}
-const orders = all.filter((finding) => finding.kind === "order");
-if (orders.length > 0) {
-  out.push("## Key order", "", "The keys and values are the same, their order is not: TypeScript writes the order in which the object was put together, the port the order of the declaration (PORTING.md). A client that parses the JSON does not notice; files on disk and texts made with JSON.stringify do. One example each; optional fields move the same way.", "", "| crate | object | made in | expected | got | steps |", "| --- | --- | --- | --- | --- | ---: |");
-  for (const { what, note, crate, places, example } of orders.sort((a, b) => (a.crate < b.crate ? -1 : 1))) out.push(`| ${crate} | ${what.replace("Key order of ", "")}${note?.why ? ` (${note.why})` : ""} | \`${note?.file.replace("apps/daemon/src/", "") ?? ""}\` | ${short(example.left, 170)} | ${short(example.right, 170)} | ${places.size} |`);
 }
 writeFileSync(join(DIFF_DIR, "FINDINGS.md"), `${out.join("\n").trimEnd()}\n`);
 console.log(`${all.length} findings; scenarios: ${same} the same, ${orderOnly} key order only, ${scenarios.length - same - orderOnly} more`);
