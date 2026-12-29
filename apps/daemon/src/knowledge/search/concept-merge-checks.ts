@@ -12,17 +12,18 @@
  * rule covers handles, and names alone cannot tell two people apart); cosine ≥ the model's bar
  * ({@link E5_SMALL_CONCEPT_CHECK_BARS}: higher for concepts that share no entry); refused by a name
  * guard that an LLM can overrule — `lexical`, `list`, `numbers` only when one name has no number,
- * `negation` only when both names negate (one negated name is never the same as a plain one, whichever
- * guard refused them); at least one name word in common; not merged together already, not in an undone merge, not checked
- * at these names. Names that nearly coincide ({@link CONCEPT_CHECK_ALIKE_WORDS}+ words in common, at
- * least half of their words) are asked about at a lower bar (`alikeNames`), with or without a shared
- * entry: two entries often name one thing in two wordings ("US App Store download and warm-up" /
- * "… plus warm-up"). Concepts of two different entries that share an anchor — a distinctive Tool,
- * Organization or Product both link to or name ({@link conceptAnchors}: "Only Gmail is safe" / "Use
- * Gmail only", "Buy a clean ISP proxy with an IPQS/Scamalytics check" / "Check IP quality on
- * IPQS/Scamalytics before creating the account") — are asked about at a lower bar still
- * (`anchored`), past the merge bar's own guard too (`similarity`), but never when one name has
- * numbers the other lacks, and never for the anchor types themselves. Sharing an entry first (myKG often extracts one thing twice from one entry),
+ * `negation` only when both names negate (one negated name is never the same as a plain one,
+ * whichever guard refused them); at least one name word in common; not merged together already, not
+ * in an undone merge, not checked at these names. Names that nearly coincide ({@link
+ * CONCEPT_CHECK_ALIKE_WORDS}+ words in common, at least half of their words) are asked about at a
+ * lower bar (`alikeNames`), with or without a shared entry: two entries often name one thing in two
+ * wordings ("US App Store download and warm-up" / "… plus warm-up"). Concepts of two different
+ * entries that share an anchor — a distinctive Tool, Organization or Product both link to or name
+ * ({@link conceptAnchors}: "Only Gmail is safe" / "Use Gmail only", "Buy a clean ISP proxy with an
+ * IPQS/Scamalytics check" / "Check IP quality on IPQS/Scamalytics before creating the account") —
+ * are asked about at a lower bar still (`anchored`), past the merge bar's own guard too
+ * (`similarity`), but never when one name has numbers the other lacks, and never for the anchor
+ * types themselves. Sharing an entry first (myKG often extracts one thing twice from one entry),
  * then closest first; at most {@link CONCEPT_CHECK_MAX_PER_ROUND} a round. Linking's rounds follow
  * one another while a round answered something (`linking/service.ts`), so the candidates are asked
  * about round after round until none is left.

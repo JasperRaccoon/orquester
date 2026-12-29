@@ -10,15 +10,15 @@
 //! Candidates ([`concept_check_candidates`]): same type (never Person: the deterministic Person rule covers handles, and names alone cannot tell two
 //! people apart); cosine ≥ the model's bar ([`E5_SMALL_CONCEPT_CHECK_BARS`]: higher for concepts that share no entry); refused by a name guard that
 //! an LLM can overrule: `lexical`, `list`, `numbers` only when one name has no number, `negation` only when both names negate (one negated name is
-//! never the same as a plain one, whichever guard refused them); at least one name word in common; not merged together already, not in an undone merge, not checked at these
-//! names. Names that nearly coincide ([`CONCEPT_CHECK_ALIKE_WORDS`]+ words in common, at least half of their words) are asked about at a lower bar
-//! (`alike_names`), with or without a shared entry: two entries often name one thing in two wordings ("US App Store download and warm-up" / "… plus
-//! warm-up"). Concepts of two different entries that share an anchor: a distinctive Tool, Organization or Product both link to or name
-//! ([`concept_anchors`]: "Only Gmail is safe" / "Use Gmail only", "Buy a clean ISP proxy with an IPQS/Scamalytics check" / "Check IP quality on
-//! IPQS/Scamalytics before creating the account"): are asked about at a lower bar still (`anchored`), past the merge bar's own guard too
-//! (`similarity`), but never when one name has numbers the other lacks, and never for the anchor types themselves. Sharing an entry first (myKG
-//! often extracts one thing twice from one entry), then closest first; at most [`CONCEPT_CHECK_MAX_PER_ROUND`] a round. Linking's rounds follow one
-//! another while a round answered something (`linking/service.ts`), so the candidates are asked about round after round until none is left.
+//! never the same as a plain one, whichever guard refused them); at least one name word in common; not merged together already, not in an undone
+//! merge, not checked at these names. Names that nearly coincide ([`CONCEPT_CHECK_ALIKE_WORDS`]+ words in common, at least half of their words) are
+//! asked about at a lower bar (`alike_names`), with or without a shared entry: two entries often name one thing in two wordings ("US App Store
+//! download and warm-up" / "… plus warm-up"). Concepts of two different entries that share an anchor: a distinctive Tool, Organization or Product
+//! both link to or name ([`concept_anchors`]: "Only Gmail is safe" / "Use Gmail only", "Buy a clean ISP proxy with an IPQS/Scamalytics check" /
+//! "Check IP quality on IPQS/Scamalytics before creating the account"): are asked about at a lower bar still (`anchored`), past the merge bar's own
+//! guard too (`similarity`), but never when one name has numbers the other lacks, and never for the anchor types themselves. Sharing an entry first
+//! (myKG often extracts one thing twice from one entry), then closest first; at most [`CONCEPT_CHECK_MAX_PER_ROUND`] a round. Linking's rounds follow
+//! one another while a round answered something (`linking/service.ts`), so the candidates are asked about round after round until none is left.
 //!
 //! Each concept is shown with an excerpt of one of its entries: the passage naming it best among its first entries ([`concept_excerpt_for`]), not an
 //! entry's opening. A check records its input version ([`CONCEPT_CHECK_INPUT_VERSION`]). The prompt's same-specificity rule says that two tactics
@@ -88,19 +88,18 @@ fn alike_names(x: &IndexSet<String>, y: &IndexSet<String>) -> bool {
     shared >= CONCEPT_CHECK_ALIKE_WORDS && shared as f64 / (x.len() + y.len() - shared) as f64 >= ALIKE_MIN_JACCARD
 }
 
-/// multilingual-e5-small, calibrated on the live graph of 2026-10-27 (4,161 concepts, 126 entries). e5 packs concept texts of one type together, so a bar of 0.93
-/// is far too low: 10,789 same-type pairs at ≥ 0.93 are refused by a name guard, mostly siblings ("Copilot" ~ "Stable Diffusion" 0.965). Duplicates
-/// almost always share an entry (myKG extracts one thing twice, under two wordings, from one document): "48-hour account warm-up" ~ "Warm up the account for 48
-/// hours before posting" 0.985. With the filters of the module header, ≥ 0.96 sharing an entry or ≥ 0.975 alone leaves ~430 pairs (418 sharing an entry): about
-/// eleven rounds once, then only what new entries bring.
+/// multilingual-e5-small, calibrated on a live graph (4,161 concepts, 126 entries). e5 packs concept texts of one type together, so a bar of 0.93 is far too
+/// low: 10,789 same-type pairs at ≥ 0.93 are refused by a name guard, mostly siblings ("Copilot" ~ "Stable Diffusion" 0.965). Duplicates almost always share an
+/// entry (myKG extracts one thing twice, under two wordings, from one document): "48-hour account warm-up" ~ "Warm up the account for 48 hours before posting"
+/// 0.985. With the filters of the module header, ≥ 0.96 sharing an entry or ≥ 0.975 alone leaves ~430 pairs: about eleven rounds once, then only what new
+/// entries bring.
 ///
-/// Once those were asked, the duplicates still visible were mostly two entries naming one thing in two wordings, at 0.94–0.975 with no shared entry: "US App Store
-/// download and warm-up" ~ "… plus warm-up" 0.964. Names sharing 3+ words and half of their words, at ≥ 0.94, add 101 pairs: three rounds.
+/// `alike_names`: two entries often name one thing in two wordings, at 0.94–0.975 with no shared entry ("US App Store download and warm-up" ~ "… plus warm-up"
+/// 0.964). Names sharing 3+ words and half of their words, at ≥ 0.94, add 101 pairs: three rounds.
 ///
-/// Once those were asked too (2026-10-28), tactics of different entries saying one thing in other words stayed apart ("Only Gmail is safe" ~ "Use Gmail only" 0.957,
-/// "NordVPN for US TikTok" ~ "Use NordVPN to target US audience on TikTok" 0.905): names with too few words in common for the `alike_names` bar, but naming (or
-/// linked to) the same tools. The anchor path asks about those: two concepts of different entries sharing an anchor ([`concept_anchors`]) at ≥ 0.90, the numbers
-/// guard never overruled there. 0.88 would add 138 pairs, mostly a case study's own claims. 197 pairs: five rounds once.
+/// `anchored`: tactics of different entries say one thing in other words ("Only Gmail is safe" ~ "Use Gmail only" 0.957, "NordVPN for US TikTok" ~ "Use NordVPN
+/// to target US audience on TikTok" 0.905) with too few words in common for the `alike_names` bar, but naming (or linked to) the same tools. At ≥ 0.90, the
+/// numbers guard never overruled there: 197 pairs, five rounds. 0.88 would add 138 more, mostly a case study's own claims.
 pub const E5_SMALL_CONCEPT_CHECK_BARS: ConceptCheckBars = ConceptCheckBars { shared_entry: 0.96, alone: 0.975, alike_names: Some(0.94), anchored: Some(0.9) };
 
 /// The bars of a calibrated model; `None`: nothing is asked.

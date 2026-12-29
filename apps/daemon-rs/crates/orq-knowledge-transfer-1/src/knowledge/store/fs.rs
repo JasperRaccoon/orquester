@@ -2,8 +2,8 @@
 use orq_knowledge_linking_1::knowledge::store::errors::KnowledgeLogger;
 use rt::date::Date;
 use rt::fs::{MkdirOptions, RmOptions, WriteFileOptions, mkdir, read_file_to_string, rename, rm, write_file_with};
-use rt::path::{basename, dirname, join};
 use rt::json::{self, Value};
+use rt::path::{basename, dirname, join};
 use rt::{Result, crypto, num};
 
 /// Temp files are hidden and end in `.tmp`, so neither the store nor myKG (`*.md`) ever reads one.
