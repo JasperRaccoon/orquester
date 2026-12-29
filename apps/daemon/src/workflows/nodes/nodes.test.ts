@@ -56,7 +56,7 @@ describe("shell output caps", () => {
     await rm(root, { recursive: true, force: true });
   });
 
-  /** Runs `script` in a real sandbox: the run's result, its Shell block and that block's output. */
+  /** Runs `script` in a real sandbox, with `$K` the filtered secret `S3CRET-KEY`: the run's result, its Shell block and that block's output. */
   async function runShell(script: string) {
     const projects = new FakeProjects();
     projects.existing.add(projectPath);
@@ -64,7 +64,7 @@ describe("shell output caps", () => {
       workflows: [
         workflow(
           "w1",
-          [T(), node("S", "shell", { script })],
+          [T(), node("S", "shell", { script, env: [{ name: "K", value: "{{ secrets.KEY | upper }}" }] })],
           [edge("T", "S")],
           { project: { kind: "existing", projectPath } }
         )
@@ -75,6 +75,7 @@ describe("shell output caps", () => {
       clock: realClock as never,
       sandbox: createSandboxRunner({ appdirTmp: root }) as never
     });
+    await h.secrets.set("KEY", "s3cret-key");
     const { runId } = await h.engine.run("w1", {});
     const result = await h.engine.waitForRun(runId!);
     const run = (await h.engine.getRun(runId!))!;
@@ -91,6 +92,13 @@ describe("shell output caps", () => {
     assert.equal(output.stderr, "err-tail\n");
     assert.ok(block.warnings?.some((warning) => warning.length > 0), "truncation is reported");
     assert.ok((block.logs?.stdoutBytes ?? 0) > 16 * 1024 * 1024, "the log itself is whole");
+  });
+
+  test("a filtered secret the cut goes through is still redacted in the tail", async () => {
+    // Each stream keeps 4 KiB less than half the cap: here from the secret's last characters on.
+    const { block, output } = await runShell(`echo "$K"; head -c ${8 * 1024 * 1024 - 4096 - 5} /dev/zero | tr '\\0' 'a'`);
+    assert.deepEqual(block.warnings, ["stdout was cut to its tail; the whole log is kept."]);
+    assert.ok(output.stdout.startsWith("«secret:KEY | upper»\na"), output.stdout.slice(0, 40));
   });
 
   test("a stream that escaping makes too big is cut alone: the other one is not reported as cut", async () => {
