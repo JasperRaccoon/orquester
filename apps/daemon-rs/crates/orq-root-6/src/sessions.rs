@@ -236,9 +236,6 @@ impl Sessions {
         }
         all
     }
-    fn buffer(&self, id: &str) -> String {
-        self.find(id).map(|session| session.buffer.borrow_mut().value()).unwrap_or_default()
-    }
     fn agent_event(&self, id: &str, req: &AgentEventRequest) -> bool {
         let Some(session) = self.find(id).filter(|session| session.is_running()) else { return false };
         let class = classify_agent_event(req.source, &req.event, req.payload.as_ref());
@@ -950,10 +947,6 @@ impl SessionManager {
         let content = index_content(sessions, pending, &self.index_preserved.borrow());
         write_sessions_index(self.index_path.clone(), content).await;
     }
-    /// Synchronous hot-ring snapshot.
-    pub fn buffer(&self, id: &str) -> String {
-        self.sessions.buffer(id)
-    }
     /// Kill everything (tmux sessions included). Test/teardown helper.
     pub fn close_all(&self) {
         for id in self.sessions.ids() {
@@ -1348,7 +1341,7 @@ impl LocalSessionManager {
     }
     /// Synchronous hot-ring snapshot.
     pub fn buffer(&self, id: &str) -> String {
-        self.sessions.buffer(id)
+        self.sessions.find(id).map(|session| session.buffer.borrow_mut().value()).unwrap_or_default()
     }
     /// Kill everything (daemon shutdown / teardown).
     pub fn close_all(&self) {

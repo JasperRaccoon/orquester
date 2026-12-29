@@ -74,6 +74,10 @@ function nextSessionEvent(emitter: EventEmitter, signal?: AbortSignal): { promis
 
 export class SessionError extends Error {}
 
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
 /**
  * `CreateSessionRequest.initialCommand` as keystrokes, or undefined for nothing
  * to type. The command is TYPED into the fresh PTY (newline appended) exactly
@@ -129,7 +133,7 @@ export interface ISessionManager {
   subscribe(id: string, onOutput: (data: string) => void, onExit: (code: number) => void): () => void;
   /** Daemon shutdown: detach (tmux) or terminate (local) without forgetting state. */
   shutdown(): void;
-  /** Reattach to surviving sessions on boot (no-op for the local backend). */
+  /** Reattach to surviving sessions on boot (the local backend only hands the contributor its records back). */
   reattach(): Promise<void>;
   /** Account ids currently in use by a running session (for the idle-account refresher). */
   liveAccountIds(): Set<string>;
@@ -184,7 +188,6 @@ interface SessionManagerOptions {
   resolveExtraEnv?: ResolveSessionExtraEnv;
   /** Absolute path to the daemon's unix socket, injected into agent sessions for hook delivery. */
   daemonSockPath?: string;
-  /** Fire-and-forget notification that an agent session is launching (hook installers). */
   /**
    * Awaited before the agent process spawns so managed hooks are on disk when
    * the agent reads its config on startup. Must never reject.
@@ -199,18 +202,9 @@ interface SessionManagerOptions {
 }
 
 /**
- * Pick the session backend for this host: the tmux-backed manager only when a
- * `tmux` binary is on PATH AND it is >= 3.2 (the VPS, plus any Linux/macOS dev
- * box with a recent tmux), else the direct node-pty backend. This is what keeps
- * the desktop built-in daemon working on Windows and on a stock macOS without
- * Homebrew tmux — there every tmux invocation would ENOENT, so we never construct
- * the tmux backend at all. The version gate matters too: the tmux backend needs
- * `new-session -e KEY=VAL` and `window-size latest` (both 3.2+), so on an older
- * tmux (some Ubuntu LTS / Homebrew boxes ship 3.0/3.1) we must ALSO fall back —
- * otherwise every create would fail on the unknown `-e` flag and all terminals
- * would be unusable. Persistence/reattach (Phase 2's goal) only apply to the tmux
- * backend; the local fallback restores the prior, non-persistent direct-PTY
- * behavior.
+ * Pick the session backend for this host: the tmux backend only when `tmux` >= 3.2 is on PATH, else
+ * direct node-pty (Windows, stock macOS). An older tmux lacks `new-session -e` and `window-size
+ * latest`, so every create would fail on it.
  */
 export function createSessionManager(
   registry: RegistryService,
@@ -339,6 +333,177 @@ export async function writeAddonEnvLaunchScript(
   return { bin: shell, args: [script], cleanup };
 }
 
+/** What both backends do alike: the live and exited sessions by id, and everything that only reads or feeds them. */
+abstract class SessionStore {
+  protected readonly sessions = new Map<string, Session>();
+  /** Emits "created" | "exited" | "updated" (SessionSummary), "closed" ({ id }), and "activity" ({ id, activity, cause, hasHookSource, kind }). */
+  readonly lifecycle = new EventEmitter();
+
+  protected constructor(
+    protected readonly registry: RegistryService,
+    protected readonly options: SessionManagerOptions
+  ) {}
+
+  /** Kill (if running) and forget a session. Returns false if unknown. */
+  abstract close(id: string): boolean;
+
+  /** The entry `req` launches, which must be there and enabled. */
+  protected launchable(req: CreateSessionRequest): RegistryEntry {
+    const entry = this.registry.get(req.refId);
+    if (!entry?.resolvedBin || !entry.enabled) {
+      throw new SessionError(`Registry entry "${req.refId}" is not available.`);
+    }
+    return entry;
+  }
+
+  /**
+   * What the launch's account adds to it. `accountId` is the EFFECTIVE account the session runs
+   * under (explicit → per-agent default), NOT the raw request value: recording it keeps
+   * liveAccountIds() honest, so the idle-account refresher never rotates a live account's
+   * single-use refresh token.
+   */
+  protected async extraEnv(
+    entry: RegistryEntry,
+    req: CreateSessionRequest
+  ): Promise<{ env: Record<string, string>; unset: string[]; accountId?: string }> {
+    try {
+      const resolved = await this.options.resolveExtraEnv?.(entry, { accountId: req.accountId });
+      return { env: resolved?.env ?? {}, unset: resolved?.unset ?? [], accountId: resolved?.accountId };
+    } catch (error) {
+      throw error instanceof SessionError ? error : new SessionError(errorMessage(error));
+    }
+  }
+
+  /** The summary of a session about to run, at the end of its project's tab strip. */
+  protected newSummary(entry: RegistryEntry, req: CreateSessionRequest, accountId: string | undefined): SessionSummary {
+    const projectPath = req.projectPath ?? "";
+    const maxOrder = [...this.sessions.values()]
+      .filter((s) => s.summary.projectPath === projectPath)
+      .reduce((max, s) => Math.max(max, s.summary.order), -1);
+    return {
+      id: randomUUID(),
+      kind: entry.kind,
+      refId: entry.id,
+      accountId,
+      title: req.title || entry.name,
+      projectPath,
+      cwd: req.cwd || req.projectPath || homedir(),
+      cols: req.cols && req.cols > 0 ? req.cols : 80,
+      rows: req.rows && req.rows > 0 ? req.rows : 24,
+      status: "running",
+      order: maxOrder + 1,
+      createdAt: new Date().toISOString()
+    };
+  }
+
+  /** Register a session whose activity goes to `lifecycle`. */
+  protected add(summary: SessionSummary, pty: IPty | null): Session {
+    const { id, kind } = summary;
+    const tracker = new ActivityTracker((activity, cause) => {
+      this.lifecycle.emit("activity", { id, activity, cause, hasHookSource: tracker.hasHookSource, kind });
+    });
+    const session: Session = { summary, pty, buffer: new TerminalOutputRing(), tracker, emitter: new EventEmitter() };
+    this.sessions.set(id, session);
+    return session;
+  }
+
+  list(projectPath?: string): SessionSummary[] {
+    const all = [...this.sessions.values()]
+      .map((s) => this.withActivity(s))
+      .sort((a, b) => a.order - b.order || a.createdAt.localeCompare(b.createdAt));
+    return projectPath === undefined ? all : all.filter((s) => s.projectPath === projectPath);
+  }
+
+  get(id: string): SessionSummary | undefined {
+    const session = this.sessions.get(id);
+    return session ? this.withActivity(session) : undefined;
+  }
+
+  liveAccountIds(): Set<string> {
+    const ids = new Set<string>();
+    for (const s of this.sessions.values()) {
+      if (s.summary.status === "running" && s.summary.accountId) ids.add(s.summary.accountId);
+    }
+    return ids;
+  }
+
+  activity(id: string): SessionActivity | undefined {
+    return this.sessions.get(id)?.tracker.snapshot();
+  }
+
+  agentEvent(id: string, req: AgentEventRequest): boolean {
+    const session = this.sessions.get(id);
+    if (!session || session.summary.status !== "running") {
+      return false;
+    }
+    const cls = classifyAgentEvent(req.source, req.event, req.payload);
+    session.tracker.noteHookSource();
+    if (cls !== null) {
+      session.tracker.applyHookEvent(cls);
+    }
+    return true;
+  }
+
+  /**
+   * Boundary summary carrying live activity for a running session (never
+   * persisted). Exited sessions return the bare summary — no activity.
+   */
+  protected withActivity(session: Session): SessionSummary {
+    return session.summary.status === "running"
+      ? { ...session.summary, activity: session.tracker.snapshot() }
+      : { ...session.summary };
+  }
+
+  input(id: string, data: string): void {
+    const session = this.sessions.get(id);
+    session?.tracker.noteInput(Date.now());
+    try {
+      session?.pty?.write(data);
+    } catch {
+      // Best-effort: the PTY can be freshly dead (exit in flight) — see resize().
+    }
+  }
+
+  /**
+   * Close every session whose project is `prefix` (exact, e.g. delete-project)
+   * or lives under it (`prefix + sep`, e.g. delete-workspace). Reuses close(),
+   * so each emits "closed" (clients drop the tab).
+   */
+  closeByProjectPrefix(prefix: string): void {
+    for (const [id, session] of [...this.sessions]) {
+      const project = session.summary.projectPath;
+      if (project === prefix || project.startsWith(prefix + sep)) {
+        this.close(id);
+      }
+    }
+  }
+
+  /** Stream a session's output/exit to one client. Returns an unsubscribe fn. */
+  subscribe(
+    id: string,
+    onOutput: (data: string) => void,
+    onExit: (code: number) => void
+  ): () => void {
+    const session = this.sessions.get(id);
+    if (!session) {
+      return () => undefined;
+    }
+    session.emitter.on("output", onOutput);
+    session.emitter.on("exit", onExit);
+    return () => {
+      session.emitter.off("output", onOutput);
+      session.emitter.off("exit", onExit);
+    };
+  }
+
+  /** Kill everything (daemon shutdown / teardown). */
+  closeAll(): void {
+    for (const id of [...this.sessions.keys()]) {
+      this.close(id);
+    }
+  }
+}
+
 /**
  * Owns every live session. Each session's command runs inside a DEDICATED tmux
  * server (fixed socket); the daemon talks to it through a thin `tmux attach`
@@ -346,89 +511,29 @@ export async function writeAddonEnvLaunchScript(
  * daemon restart — on boot we reconcile live tmux sessions against sessions.json
  * and re-create the attach PTYs. Open sessions for a project are its tabs.
  */
-export class SessionManager implements ISessionManager {
-  private sessions = new Map<string, Session>();
+export class SessionManager extends SessionStore implements ISessionManager {
   /** What `sessions.json` held that this build cannot read, written back as found. */
   private indexPreserved: SessionsIndexPreserved = NOTHING_PRESERVED;
   /** Why `sessions.json` may not be written this run (it could not be read), or null. */
   private indexBlocked: string | null = null;
   /** Coalesces resize-driven index writes (≤ one per second) so the latest size persists. */
   private persistTimer: ReturnType<typeof setTimeout> | null = null;
-  /** Emits "created" | "exited" | "updated" (SessionSummary), "closed" ({ id }), and "activity" ({ id, activity, cause, hasHookSource, kind }). */
-  readonly lifecycle = new EventEmitter();
 
   constructor(
-    private readonly registry: RegistryService,
+    registry: RegistryService,
     private readonly tmux: Tmux,
     /** <appdir>/daemon/sessions.json — the reattach index. */
     private readonly indexPath: string,
-    private readonly options: SessionManagerOptions = {}
-  ) {}
+    options: SessionManagerOptions = {}
+  ) {
+    super(registry, options);
+  }
 
   async create(req: CreateSessionRequest): Promise<SessionSummary> {
-    const entry = this.registry.get(req.refId);
-    if (!entry?.resolvedBin || !entry.enabled) {
-      throw new SessionError(`Registry entry "${req.refId}" is not available.`);
-    }
-
-    let extraEnv: Record<string, string> = {};
-    let unsetEnv: string[] = [];
-    // The EFFECTIVE account the session runs under (explicit → per-agent default),
-    // as resolved by the env hook — NOT the raw request value. Recording this
-    // (rather than req.accountId) keeps liveAccountIds() honest: a session riding
-    // the default, or an explicit System launch, is reported as the account it
-    // actually uses, so the idle-account refresher never rotates a live account's
-    // single-use refresh token.
-    let accountId: string | undefined;
-    try {
-      const resolved = await this.options.resolveExtraEnv?.(entry, { accountId: req.accountId });
-      if (resolved) {
-        extraEnv = resolved.env;
-        unsetEnv = resolved.unset ?? [];
-        accountId = resolved.accountId;
-      }
-    } catch (error) {
-      throw error instanceof SessionError
-        ? error
-        : new SessionError(error instanceof Error ? error.message : String(error));
-    }
-
-    const cols = req.cols && req.cols > 0 ? req.cols : 80;
-    const rows = req.rows && req.rows > 0 ? req.rows : 24;
-    const cwd = req.cwd || req.projectPath || homedir();
-    const id = randomUUID();
-    const projectPath = req.projectPath ?? "";
-    // Append to the end of this project's tab strip.
-    const maxOrder = [...this.sessions.values()]
-      .filter((s) => s.summary.projectPath === projectPath)
-      .reduce((max, s) => Math.max(max, s.summary.order), -1);
-
-    const summary: SessionSummary = {
-      id,
-      kind: entry.kind,
-      refId: entry.id,
-      accountId,
-      title: req.title || entry.name,
-      projectPath,
-      cwd,
-      cols,
-      rows,
-      status: "running",
-      order: maxOrder + 1,
-      createdAt: new Date().toISOString()
-    };
-
-    const tracker = new ActivityTracker((activity, cause) => {
-      this.lifecycle.emit("activity", {
-        id,
-        activity,
-        cause,
-        hasHookSource: tracker.hasHookSource,
-        kind: summary.kind
-      });
-    });
-    const session: Session = { summary, pty: null, buffer: new TerminalOutputRing(), tracker, emitter: new EventEmitter() };
-    this.sessions.set(id, session);
+    const entry = this.launchable(req);
+    const { env: extraEnv, unset: unsetEnv, accountId } = await this.extraEnv(entry, req);
+    const session = this.add(this.newSummary(entry, req, accountId), null);
+    const { id, cols, rows, cwd } = session.summary;
 
     // 1) Spawn the command INSIDE tmux (detached), 2) attach a streaming PTY to
     // it. tmux owns the process group, so a daemon restart leaves it running.
@@ -505,7 +610,7 @@ export class SessionManager implements ISessionManager {
     } catch (error) {
       this.sessions.delete(id);
       await wrapped?.cleanup();
-      throw new SessionError(error instanceof Error ? error.message : String(error));
+      throw new SessionError(errorMessage(error));
     }
     const cleanupTimer = setTimeout(() => {
       void wrapped.cleanup();
@@ -521,7 +626,7 @@ export class SessionManager implements ISessionManager {
     } catch (error) {
       this.sessions.delete(id);
       void this.tmux.killSession(id);
-      throw new SessionError(error instanceof Error ? error.message : String(error));
+      throw new SessionError(errorMessage(error));
     }
 
     // Type the launch command as soon as the attach PTY exists. Ordering is
@@ -545,16 +650,9 @@ export class SessionManager implements ISessionManager {
    */
   private attach(session: Session): void {
     const { id } = session.summary;
-    // Strip the multiplexer vars before spawning: when the daemon itself was
-    // launched from inside a tmux pane (the common dev case — `pnpm dev:daemon`
-    // / `dev:daemon:bare` / `tsx cli.ts` run in tmux, exactly the
-    // restart-survival path), `$TMUX`/`$TMUX_PANE` are in process.env and
-    // node-pty passes them straight through to the child. tmux applies its
-    // nesting guard to `attach` REGARDLESS of the `-S` socket and refuses
-    // ("sessions should be nested with care, unset $TMUX to force"), so the
-    // attach client would exit immediately and the tab would stay silently
-    // blank/frozen. (`new-session -d` is not subject to the check, so the
-    // headless session is created fine — making the failure invisible.)
+    // The multiplexer vars must not reach the client: when the daemon runs inside a tmux pane, tmux
+    // applies its nesting guard to `attach` regardless of `-S` and refuses, so the tab would stay
+    // silently blank.
     const cleanEnv = sessionEnvBase();
     const pty = spawn("tmux", this.tmux.attachArgs(id), {
       name: "xterm-256color",
@@ -609,26 +707,6 @@ export class SessionManager implements ISessionManager {
     });
   }
 
-  list(projectPath?: string): SessionSummary[] {
-    const all = [...this.sessions.values()]
-      .map((s) => this.withActivity(s))
-      .sort((a, b) => a.order - b.order || a.createdAt.localeCompare(b.createdAt));
-    return projectPath === undefined ? all : all.filter((s) => s.projectPath === projectPath);
-  }
-
-  get(id: string): SessionSummary | undefined {
-    const session = this.sessions.get(id);
-    return session ? this.withActivity(session) : undefined;
-  }
-
-  liveAccountIds(): Set<string> {
-    const ids = new Set<string>();
-    for (const s of this.sessions.values()) {
-      if (s.summary.status === "running" && s.summary.accountId) ids.add(s.summary.accountId);
-    }
-    return ids;
-  }
-
   unclaimedPanes(): string[] {
     return unclaimedPanesOf(this.indexPreserved);
   }
@@ -650,48 +728,6 @@ export class SessionManager implements ISessionManager {
       }
     }
     return session.buffer.value();
-  }
-
-  /** Synchronous hot-ring snapshot. */
-  buffer(id: string): string {
-    return this.sessions.get(id)?.buffer.value() ?? "";
-  }
-
-  activity(id: string): SessionActivity | undefined {
-    return this.sessions.get(id)?.tracker.snapshot();
-  }
-
-  agentEvent(id: string, req: AgentEventRequest): boolean {
-    const session = this.sessions.get(id);
-    if (!session || session.summary.status !== "running") {
-      return false;
-    }
-    const cls = classifyAgentEvent(req.source, req.event, req.payload);
-    session.tracker.noteHookSource();
-    if (cls !== null) {
-      session.tracker.applyHookEvent(cls);
-    }
-    return true;
-  }
-
-  /**
-   * Boundary summary carrying live activity for a running session (never
-   * persisted). Exited sessions return the bare summary — no activity.
-   */
-  private withActivity(session: Session): SessionSummary {
-    return session.summary.status === "running"
-      ? { ...session.summary, activity: session.tracker.snapshot() }
-      : { ...session.summary };
-  }
-
-  input(id: string, data: string): void {
-    const session = this.sessions.get(id);
-    session?.tracker.noteInput(Date.now());
-    try {
-      session?.pty?.write(data);
-    } catch {
-      // Best-effort: the PTY can be freshly dead (exit in flight) — see resize().
-    }
   }
 
   resize(id: string, cols: number, rows: number): void {
@@ -814,38 +850,6 @@ export class SessionManager implements ISessionManager {
   }
 
   /**
-   * Close every session whose project is `prefix` (exact, e.g. delete-project)
-   * or lives under it (`prefix + sep`, e.g. delete-workspace). Reuses close(),
-   * so each emits "closed" (clients drop the tab).
-   */
-  closeByProjectPrefix(prefix: string): void {
-    for (const [id, session] of [...this.sessions]) {
-      const project = session.summary.projectPath;
-      if (project === prefix || project.startsWith(prefix + sep)) {
-        this.close(id);
-      }
-    }
-  }
-
-  /** Stream a session's output/exit to one client. Returns an unsubscribe fn. */
-  subscribe(
-    id: string,
-    onOutput: (data: string) => void,
-    onExit: (code: number) => void
-  ): () => void {
-    const session = this.sessions.get(id);
-    if (!session) {
-      return () => undefined;
-    }
-    session.emitter.on("output", onOutput);
-    session.emitter.on("exit", onExit);
-    return () => {
-      session.emitter.off("output", onOutput);
-      session.emitter.off("exit", onExit);
-    };
-  }
-
-  /**
    * Detach every attach PTY WITHOUT killing the tmux sessions (daemon shutdown).
    * The commands keep running in tmux; the next boot reattaches. Use close()/
    * closeByProjectPrefix to actually terminate a session.
@@ -858,13 +862,6 @@ export class SessionManager implements ISessionManager {
         /* already gone */
       }
       session.pty = null;
-    }
-  }
-
-  /** Kill everything (tmux sessions included). Test/teardown helper. */
-  closeAll(): void {
-    for (const id of [...this.sessions.keys()]) {
-      this.close(id);
     }
   }
 
@@ -944,17 +941,7 @@ export class SessionManager implements ISessionManager {
         // forgotten by the `!live.has(...)` skip above.)
         ...(record.kind === "agent" ? { legacyAgentTerminal: true } : {})
       };
-      const tracker = new ActivityTracker((activity, cause) => {
-        this.lifecycle.emit("activity", {
-          id: record.id,
-          activity,
-          cause,
-          hasHookSource: tracker.hasHookSource,
-          kind: summary.kind
-        });
-      });
-      const session: Session = { summary, pty: null, buffer: new TerminalOutputRing(), tracker, emitter: new EventEmitter() };
-      this.sessions.set(record.id, session);
+      const session = this.add(summary, null);
       this.attach(session);
     }
 
@@ -995,7 +982,7 @@ export class SessionManager implements ISessionManager {
   /**
    * Best-effort persist of running sessions; never throws (logs and moves on).
    * Writes atomically (tmp file + rename) so an interrupted or concurrent write
-   * can never leave a half-written/corrupt sessions.json — readIndex() would
+   * can never leave a half-written/corrupt sessions.json — readSessionsIndex() would
    * otherwise see truncated JSON and reattach() would refuse to reap orphans.
    */
   private async persistIndex(): Promise<void> {
@@ -1022,21 +1009,7 @@ export class SessionManager implements ISessionManager {
   }
 }
 
-/**
- * Atomic write of `sessions.json`: a UNIQUE temp file, then a rename.
- *
- * The temp name must be unique per write, not a fixed `<path>.tmp`. Two writes
- * in flight at once — a resize coalesce landing beside an agent-chat tab's
- * `persistIndexNow`, which the chat design made routine — otherwise open the
- * SAME temp file and interleave, and the rename then publishes whatever mixture
- * they left: a complete JSON document followed by the tail of a longer one.
- * `readIndex()` reads that as corrupt and `reattach()` then refuses to reap
- * orphans for every terminal, which is exactly the failure persistence exists
- * to prevent.
- *
- * Writes are additionally serialised per path, so a slower older payload can
- * never win the rename race against a newer one.
- */
+/** The last write asked for of each path. */
 const sessionIndexWrites = new Map<string, Promise<unknown>>();
 
 /**
@@ -1052,6 +1025,11 @@ export async function drainSessionIndexWrites(indexPath?: string): Promise<void>
   await Promise.all(pending.map((p) => p?.catch(() => undefined)));
 }
 
+/**
+ * Atomic write of `sessions.json`: a UNIQUE temp file, then a rename. Concurrent writes sharing one
+ * temp file (a resize coalesce beside an agent-chat tab's `persistIndexNow`) would publish a mixture.
+ * Serialised per path, so a slower older payload never wins over a newer one.
+ */
 async function writeSessionsIndex(
   indexPath: string,
   sessions: SessionRecord[],
@@ -1086,23 +1064,14 @@ async function writeSessionsIndex(
 }
 
 /**
- * Direct node-pty backend used where tmux is unavailable (Windows, stock macOS
- * without Homebrew tmux). Each session's command is a CHILD of the daemon
- * process — so, unlike {@link SessionManager}, these sessions do NOT survive a
- * daemon restart (Phase 2 persistence requires tmux). This is the prior,
- * pre-tmux behavior, preserved so the desktop built-in daemon keeps working on
- * hosts with no tmux. Scrollback comes from the in-memory ring; reattach is a
- * no-op (there is nothing to reattach to). The public surface is identical to
- * the tmux backend so the daemon can use either interchangeably.
+ * Direct node-pty backend for hosts without tmux. Each session's command is a child of the daemon,
+ * so, unlike {@link SessionManager}, it does not survive a restart; scrollback is the in-memory
+ * ring; reattach only hands the agent-chat tab records to their contributor.
  */
-export class LocalSessionManager implements ISessionManager {
-  private sessions = new Map<string, Session>();
-  /** Emits "created" | "exited" | "updated" (SessionSummary), "closed" ({ id }), and "activity" ({ id, activity, cause, hasHookSource, kind }). */
-  readonly lifecycle = new EventEmitter();
-
+export class LocalSessionManager extends SessionStore implements ISessionManager {
   constructor(
-    private readonly registry: RegistryService,
-    private readonly options: SessionManagerOptions = {},
+    registry: RegistryService,
+    options: SessionManagerOptions = {},
     /**
      * `<appdir>/daemon/sessions.json`. Direct PTYs cannot survive a restart, so
      * this backend persists NOTHING of its own — but agent-chat tabs
@@ -1111,41 +1080,15 @@ export class LocalSessionManager implements ISessionManager {
      * tmux-less host.
      */
     private readonly indexPath?: string
-  ) {}
+  ) {
+    super(registry, options);
+  }
 
   async create(req: CreateSessionRequest): Promise<SessionSummary> {
-    const entry = this.registry.get(req.refId);
-    if (!entry?.resolvedBin || !entry.enabled) {
-      throw new SessionError(`Registry entry "${req.refId}" is not available.`);
-    }
-
-    let extraEnv: Record<string, string> = {};
-    let unsetEnv: string[] = [];
-    // The EFFECTIVE account the session runs under (explicit → per-agent default);
-    // see SessionManager.create for why we record this over the raw request value.
-    let accountId: string | undefined;
-    try {
-      const resolved = await this.options.resolveExtraEnv?.(entry, { accountId: req.accountId });
-      if (resolved) {
-        extraEnv = resolved.env;
-        unsetEnv = resolved.unset ?? [];
-        accountId = resolved.accountId;
-      }
-    } catch (error) {
-      throw error instanceof SessionError
-        ? error
-        : new SessionError(error instanceof Error ? error.message : String(error));
-    }
-
-    const cols = req.cols && req.cols > 0 ? req.cols : 80;
-    const rows = req.rows && req.rows > 0 ? req.rows : 24;
-    const cwd = req.cwd || req.projectPath || homedir();
-    const id = randomUUID();
-    const projectPath = req.projectPath ?? "";
-    // Append to the end of this project's tab strip.
-    const maxOrder = [...this.sessions.values()]
-      .filter((s) => s.summary.projectPath === projectPath)
-      .reduce((max, s) => Math.max(max, s.summary.order), -1);
+    const entry = this.launchable(req);
+    const { env: extraEnv, unset: unsetEnv, accountId } = await this.extraEnv(entry, req);
+    const summary = this.newSummary(entry, req, accountId);
+    const { id, cols, rows, cwd } = summary;
 
     const launch = buildLaunchCommand(entry, {
       tmux: false,
@@ -1189,32 +1132,7 @@ export class LocalSessionManager implements ISessionManager {
       env
     });
 
-    const summary: SessionSummary = {
-      id,
-      kind: entry.kind,
-      refId: entry.id,
-      accountId,
-      title: req.title || entry.name,
-      projectPath,
-      cwd,
-      cols,
-      rows,
-      status: "running",
-      order: maxOrder + 1,
-      createdAt: new Date().toISOString()
-    };
-
-    const tracker = new ActivityTracker((activity, cause) => {
-      this.lifecycle.emit("activity", {
-        id,
-        activity,
-        cause,
-        hasHookSource: tracker.hasHookSource,
-        kind: summary.kind
-      });
-    });
-    const session: Session = { summary, pty, buffer: new TerminalOutputRing(), tracker, emitter: new EventEmitter() };
-    this.sessions.set(id, session);
+    const session = this.add(summary, pty);
 
     pty.onData((data) => {
       if (this.sessions.get(id) !== session) {
@@ -1255,26 +1173,6 @@ export class LocalSessionManager implements ISessionManager {
     return this.withActivity(session);
   }
 
-  list(projectPath?: string): SessionSummary[] {
-    const all = [...this.sessions.values()]
-      .map((s) => this.withActivity(s))
-      .sort((a, b) => a.order - b.order || a.createdAt.localeCompare(b.createdAt));
-    return projectPath === undefined ? all : all.filter((s) => s.projectPath === projectPath);
-  }
-
-  get(id: string): SessionSummary | undefined {
-    const session = this.sessions.get(id);
-    return session ? this.withActivity(session) : undefined;
-  }
-
-  liveAccountIds(): Set<string> {
-    const ids = new Set<string>();
-    for (const s of this.sessions.values()) {
-      if (s.summary.status === "running" && s.summary.accountId) ids.add(s.summary.accountId);
-    }
-    return ids;
-  }
-
   unclaimedPanes(): string[] {
     return [];
   }
@@ -1284,45 +1182,9 @@ export class LocalSessionManager implements ISessionManager {
     return this.buffer(id);
   }
 
+  /** Synchronous hot-ring snapshot. */
   buffer(id: string): string {
     return this.sessions.get(id)?.buffer.value() ?? "";
-  }
-
-  activity(id: string): SessionActivity | undefined {
-    return this.sessions.get(id)?.tracker.snapshot();
-  }
-
-  agentEvent(id: string, req: AgentEventRequest): boolean {
-    const session = this.sessions.get(id);
-    if (!session || session.summary.status !== "running") {
-      return false;
-    }
-    const cls = classifyAgentEvent(req.source, req.event, req.payload);
-    session.tracker.noteHookSource();
-    if (cls !== null) {
-      session.tracker.applyHookEvent(cls);
-    }
-    return true;
-  }
-
-  /**
-   * Boundary summary carrying live activity for a running session (never
-   * persisted). Exited sessions return the bare summary — no activity.
-   */
-  private withActivity(session: Session): SessionSummary {
-    return session.summary.status === "running"
-      ? { ...session.summary, activity: session.tracker.snapshot() }
-      : { ...session.summary };
-  }
-
-  input(id: string, data: string): void {
-    const session = this.sessions.get(id);
-    session?.tracker.noteInput(Date.now());
-    try {
-      session?.pty?.write(data);
-    } catch {
-      // Best-effort: the PTY can be freshly dead (exit in flight) — see resize().
-    }
   }
 
   resize(id: string, cols: number, rows: number): void {
@@ -1381,51 +1243,12 @@ export class LocalSessionManager implements ISessionManager {
   }
 
   /**
-   * Close every session whose project is `prefix` (exact, e.g. delete-project)
-   * or lives under it (`prefix + sep`, e.g. delete-workspace). Reuses close(),
-   * so each emits "closed" (clients drop the tab).
-   */
-  closeByProjectPrefix(prefix: string): void {
-    for (const [id, session] of [...this.sessions]) {
-      const project = session.summary.projectPath;
-      if (project === prefix || project.startsWith(prefix + sep)) {
-        this.close(id);
-      }
-    }
-  }
-
-  /** Stream a session's output/exit to one client. Returns an unsubscribe fn. */
-  subscribe(
-    id: string,
-    onOutput: (data: string) => void,
-    onExit: (code: number) => void
-  ): () => void {
-    const session = this.sessions.get(id);
-    if (!session) {
-      return () => undefined;
-    }
-    session.emitter.on("output", onOutput);
-    session.emitter.on("exit", onExit);
-    return () => {
-      session.emitter.off("output", onOutput);
-      session.emitter.off("exit", onExit);
-    };
-  }
-
-  /**
    * Daemon shutdown. These PTYs are children of the daemon, so they die with it
    * regardless; kill them explicitly and forget so we leave nothing headless.
    * (There is no tmux server to detach from and reattach to here.)
    */
   shutdown(): void {
     this.closeAll();
-  }
-
-  /** Kill everything (daemon shutdown / teardown). */
-  closeAll(): void {
-    for (const id of [...this.sessions.keys()]) {
-      this.close(id);
-    }
   }
 
   /**
