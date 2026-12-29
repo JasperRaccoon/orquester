@@ -8,7 +8,9 @@ use orq_agent_host_support_1::agent_host::host_protocol::{HostThreadProfile, Hos
 use orq_agent_profile_infra_1::agent_profile::adapters::types::AgentHomes;
 use orq_api_5::api_pkg::SessionProfileAgentId;
 use orq_root_1::agent_hooks::{AgentHooks, OPENCODE_STATUS_PLUGIN_FILE, open_code_status_plugin_source};
-use orq_session_profiles_1::session_profiles::manifest::opencode::{OPENCODE_PREPARED_SECTION_SCHEMA, OpenCodePreparedSection};
+use orq_session_profiles_1::session_profiles::manifest::opencode::{
+    OPENCODE_PREPARED_SECTION_SCHEMA, OpenCodePreparedSection, opencode_profile_pool_key,
+};
 use orq_session_profiles_3::session_profiles::launch::{
     ChatLaunchFields, ProfileLaunchContext, ProfileLaunchContribution, ProfileLaunchLifecycle, ProfileLaunchRequest, ProfileLaunchResolverOptions,
     ResolveProfileLaunch, create_profile_launch_resolver,
@@ -18,9 +20,7 @@ use orq_session_profiles_3::session_profiles::manifest::{PreparedManifest, Prepa
 use orq_session_profiles_3::session_profiles::preparer::{
     SessionProfilePrepareContext, SessionProfilePrepareInputsContext, SessionProfilePrepareLogger, SessionProfilePreparer,
 };
-use orq_session_profiles_3::session_profiles::preparers::opencode::{
-    OpencodePreparer, opencode_launch_contribution, opencode_profile_pool_key, with_skills_denied,
-};
+use orq_session_profiles_3::session_profiles::preparers::opencode::{OpencodePreparer, opencode_launch_contribution, with_skills_denied};
 use rt::abort::AbortController;
 use rt::fs::{self, MkdirOptions, RmOptions};
 use rt::path::join;
@@ -187,11 +187,9 @@ impl Fixture {
             system_homes: homes(&home, &global_dir),
             staging_dir: prepared_dir.clone(),
             prepared_dir: prepared_dir.clone(),
-            previous_prepared_dir: None,
             appdir: root.join("appdir"),
             cli_bin: options.cli_flags.map(|flags| fake_opencode_bin(&root, flags)),
             logger: warnings.clone(),
-            signal: None,
         };
         let PreparedSections::Opencode(section) = OpencodePreparer.prepare(&context).await? else { panic!("another agent's section") };
         let manifest = PreparedManifest {
@@ -230,9 +228,7 @@ impl Fixture {
         opencode_launch_contribution(&ProfileLaunchContext {
             profile: self.profile(),
             manifest_section: OPENCODE_PREPARED_SECTION_SCHEMA.parse_as(&json::to_value(&self.section)).unwrap(),
-            account_id: None,
             account_home: Some(self.global_dir.clone()),
-            project_path: "/w/p".into(),
             launch_env,
         })
         .await
@@ -264,7 +260,7 @@ impl ProfileLaunchLifecycle for Ready {
 }
 
 fn launch_request(base: ChatLaunchFields) -> ProfileLaunchRequest {
-    ProfileLaunchRequest { profile_id: "p1".into(), agent: "opencode".into(), account_id: String::new(), project_path: "/w/p".into(), base }
+    ProfileLaunchRequest { profile_id: "p1".into(), agent: "opencode".into(), account_id: String::new(), base }
 }
 
 async fn read(path: &str) -> String {

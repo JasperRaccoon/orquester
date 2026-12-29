@@ -11,8 +11,6 @@
 //! - [`create_profile_launch_resolver`]: `ensure_ready`, manifest section, contributor, for `AgentChatService`. Fails with a
 //!   `SessionProfileError` (`PROFILE_NOT_FOUND`, `PROFILE_NOT_READY`, `PROFILE_UNSUPPORTED_AGENT`); never answers Global for a profile it could
 //!   not apply.
-//! - [`PreparedDirLeases`] (the lifecycle's, re-exported): what its GC asks before it deletes a prepared version, implemented by
-//!   `AgentChatService.profile_leases()` over the agent host's `GET /profiles/leases`.
 //!
 //! Never log a contribution: an env value may be a secret.
 use super::contributions::codex::codex_profile_launch_contribution;
@@ -38,9 +36,6 @@ use rt::{Env, LocalBoxFuture, Promise};
 use std::cell::RefCell;
 use std::rc::Rc;
 
-/// The lifecycle's lease source (`lifecycle.rs`); `AgentChatService.profile_leases()` implements it.
-pub use super::lifecycle::PreparedDirLeases;
-
 /// What one agent's contributor is given. `S` is the agent's section type (TS `<A>`); the agent is `S::AGENT`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ProfileLaunchContext<S> {
@@ -48,13 +43,9 @@ pub struct ProfileLaunchContext<S> {
     pub profile: HostThreadProfile,
     /// Its `manifest.json`'s `agentSection`, already validated.
     pub manifest_section: S,
-    /// The managed account the chat runs under; `None` for the System identity.
-    pub account_id: Option<String>,
     /// The account's home as the agent reads it: the launch env's home variable (`account_home_env_var`), else the resolver's `account_home`
     /// (the System home). `None` when neither names one.
     pub account_home: Option<String>,
-    /// The chat's project root ("" when it has none).
-    pub project_path: String,
     /// The account's launch env (registry entry env + `resolve_extra_env`), BEFORE the contribution.
     pub launch_env: Env,
 }
@@ -120,7 +111,6 @@ pub struct ProfileLaunchRequest {
     pub agent: String,
     /// The managed account id, or "" for the System identity.
     pub account_id: String,
-    pub project_path: String,
     /// The account's launch fields, before the contribution.
     pub base: ChatLaunchFields,
 }
@@ -191,7 +181,7 @@ async fn resolve_launch<S: PreparedSectionFor>(
 ) -> rt::Result<ResolvedProfileLaunch> {
     let agent = S::AGENT;
     let label = AGENT_PROFILE_AGENT_LABELS[agent];
-    let ProfileLaunchRequest { profile_id, account_id, project_path, base, .. } = request;
+    let ProfileLaunchRequest { profile_id, account_id, base, .. } = request;
     let account_id = Some(account_id).filter(|id| !id.is_empty());
     let ready = options.lifecycle.ensure_ready(&profile_id, agent, account_id.as_deref()).await?;
     let profile = HostThreadProfile { profile_id: ready.profile_id, revision: ready.revision, prepared_dir: ready.prepared_dir };
@@ -210,7 +200,7 @@ async fn resolve_launch<S: PreparedSectionFor>(
         .cloned()
         .or_else(|| options.account_home.as_ref().and_then(|account_home| account_home(agent, account_id.as_deref())));
     let launch_env = base.launch_env.clone();
-    let context = ProfileLaunchContext { profile: profile.clone(), manifest_section, account_id, account_home, project_path, launch_env };
+    let context = ProfileLaunchContext { profile: profile.clone(), manifest_section, account_home, launch_env };
     match contribute(context).await {
         Ok(contribution) => Ok(ResolvedProfileLaunch { profile, fields: apply_profile_contribution(&base, &contribution, home_variable) }),
         Err(error) if error.is::<SessionProfileError>() => Err(error),

@@ -152,7 +152,7 @@ impl AgentChatService {
         // so the host keeps the thread's. Any other refusal refuses the switch.
         let mut profile = None;
         if let Some(profile_id) = self.chat.profile_of(id).flatten() {
-            match self.profile_launch(profile_id, adapter, &account_id, &summary.project_path, launch_fields.clone()).await {
+            match self.profile_launch(profile_id, adapter, &account_id, launch_fields.clone()).await {
                 Ok(resolved) => {
                     launch_fields = resolved.fields;
                     profile = Some(resolved.profile);
@@ -271,7 +271,7 @@ impl AgentChatService {
         let mut launch_fields = Self::account_launch_fields(&entry, adapter, launch.as_ref());
         let mut profile: Option<HostThreadProfile> = None;
         if let Some(profile_id) = &profile_id {
-            let resolved = self.profile_launch(profile_id.clone(), adapter, &account_id, &summary.project_path, launch_fields).await?;
+            let resolved = self.profile_launch(profile_id.clone(), adapter, &account_id, launch_fields).await?;
             launch_fields = resolved.fields;
             profile = Some(resolved.profile);
         }
@@ -331,7 +331,6 @@ impl AgentChatService {
             profile_id: profile_id.to_owned(),
             agent: adapter.as_str().to_owned(),
             account_id,
-            project_path: summary.project_path,
             base: base.clone(),
         };
         let error = match (profiles.resolve)(request).await {

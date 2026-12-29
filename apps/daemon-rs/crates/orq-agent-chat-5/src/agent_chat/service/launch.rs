@@ -164,7 +164,6 @@ impl AgentChatService {
         profile_id: String,
         adapter: AgentAdapterId,
         account_id: &str,
-        project_path: &str,
         base: ChatLaunchFields,
     ) -> Result<ResolvedProfileLaunch> {
         let Some(profiles) = self.profiles() else {
@@ -175,7 +174,6 @@ impl AgentChatService {
             profile_id,
             agent: adapter.as_str().to_owned(),
             account_id: account_id.to_owned(),
-            project_path: project_path.to_owned(),
             base,
         };
         (profiles.resolve)(request).await.map_err(profile_refusal)

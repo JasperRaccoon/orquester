@@ -340,7 +340,7 @@ impl AgentChatService {
         let mut launch_fields = Self::account_launch_fields(&entry, adapter, launch.as_ref());
         let mut profile_fields = if requested_profile == Some(None) { ForkProfileFields::global() } else { ForkProfileFields::default() };
         if let Some(profile_id) = child_profile_id.clone() {
-            match self.profile_launch(profile_id.clone(), adapter, &child_account, &parent.project_path, launch_fields.clone()).await {
+            match self.profile_launch(profile_id.clone(), adapter, &child_account, launch_fields.clone()).await {
                 Ok(resolved) => {
                     launch_fields = resolved.fields;
                     profile_fields = ForkProfileFields::of(resolved.profile);
@@ -666,7 +666,7 @@ impl AgentChatService {
         let mut profile_fields = ForkProfileFields::default();
         // The child's profile, recomposed as the fork composed it (the tab mirrors it).
         if let Some(profile_id) = self.chat.profile_of(id).flatten() {
-            let resolved = self.profile_launch(profile_id, adapter, account_id, &tab.project_path, fields).await?;
+            let resolved = self.profile_launch(profile_id, adapter, account_id, fields).await?;
             fields = resolved.fields;
             profile_fields = ForkProfileFields::of(resolved.profile);
         } else if self.host_supports_session_profiles() {

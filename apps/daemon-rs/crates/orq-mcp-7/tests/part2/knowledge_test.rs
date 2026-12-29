@@ -16,7 +16,7 @@ use orq_mcp_7::session_profiles::routes::{SessionProfileRouteDeps, register_sess
 use orq_root_3::session_profiles::errors::SessionProfileError;
 use orq_root_3::session_profiles::layout::profile_layout;
 use orq_session_profiles_1::session_profiles::knowledge::{
-    ProfileKnowledgeSelection, profile_knowledge_collections, profile_knowledge_selection, profiles_for_collection,
+    ProfileKnowledgeSelection, profile_knowledge_selection, profiles_for_collection,
 };
 use orq_session_profiles_1::session_profiles::store::{
     CreateStoredProfileInput, SessionProfileStore, SessionProfileStoreOptions, UpdateStoredProfileInput,
@@ -105,7 +105,7 @@ impl Setup {
         profile_layout(&session_profile_dir(self.appdir.path(), id).unwrap()).manifest
     }
     async fn ticked(&self, id: &str) -> Option<Vec<String>> {
-        profile_knowledge_collections(&*self.store, id).await.unwrap()
+        self.selection(id).await.map(|selection| selection.collections)
     }
     async fn selection(&self, id: &str) -> Option<ProfileKnowledgeSelection> {
         profile_knowledge_selection(&*self.store, id).await.unwrap()
@@ -306,12 +306,12 @@ async fn profiles_for_collection_lists_by_name() {
     assert_eq!(map.len(), 2);
 }
 
-/// profileKnowledgeCollections: a deleted profile is missing; an unreadable one throws (the caller fails closed)
+/// profileKnowledgeSelection: a deleted profile is missing; an unreadable one throws (the caller fails closed)
 #[rt::test]
-async fn profile_knowledge_collections_missing_and_unreadable() {
+async fn profile_knowledge_selection_missing_and_unreadable() {
     let h = Setup::new().await;
     assert_eq!(h.ticked("nope").await, None);
     let id = h.stored("Broken", None).await;
     fs::write_file(&h.manifest(&id), "{ not json").await.unwrap();
-    assert!(profile_knowledge_collections(&*h.store, &id).await.is_err());
+    assert!(profile_knowledge_selection(&*h.store, &id).await.is_err());
 }

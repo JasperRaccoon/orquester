@@ -56,8 +56,3 @@ pub async fn profile_knowledge_selection(store: &dyn SessionProfileReader, profi
         Err(error) => Err(error),
     }
 }
-
-/// The collection ids one profile ticks ([`profile_knowledge_selection`]'s `collections`); `None` (TS `"missing"`) as there.
-pub async fn profile_knowledge_collections(store: &dyn SessionProfileReader, profile_id: &str) -> rt::Result<Option<Vec<String>>> {
-    Ok(profile_knowledge_selection(store, profile_id).await?.map(|selection| selection.collections))
-}

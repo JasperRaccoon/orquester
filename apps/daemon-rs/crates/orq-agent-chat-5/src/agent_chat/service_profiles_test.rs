@@ -279,7 +279,7 @@ async fn a_create_with_a_profile_applies_its_contribution_sends_it_to_the_host_a
         let resolves = f.resolves.borrow();
         assert_eq!(resolves.len(), 1);
         let r = &resolves[0];
-        assert_eq!([&*r.profile_id, &*r.agent, &*r.account_id, &*r.project_path], ["p1", "codex", "acc-1", "/w/p"]);
+        assert_eq!([&*r.profile_id, &*r.agent, &*r.account_id], ["p1", "codex", "acc-1"]);
     }
     let body = f.created(0);
     assert_eq!(body["profile"], prepared("p1", "acc-1"));

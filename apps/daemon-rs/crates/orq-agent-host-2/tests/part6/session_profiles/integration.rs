@@ -42,8 +42,8 @@ use orq_api_5::api_pkg::{CreateSessionProfileRequest, SESSION_PROFILE_AGENTS, Se
 use orq_config_3::config_pkg::{agent_host_socket_path, agent_host_token_path, parse_sessions_config};
 use orq_session_profiles_1::session_profiles::manifest::codex::CodexPreparedSection;
 use orq_session_profiles_1::session_profiles::store::{SessionProfileStore, SessionProfileStoreOptions};
-use orq_session_profiles_3::session_profiles::launch::{PreparedDirLeases, ProfileLaunchResolverOptions, create_profile_launch_resolver};
-use orq_session_profiles_3::session_profiles::lifecycle::{SessionProfileLifecycle, SessionProfileLifecycleOptions};
+use orq_session_profiles_3::session_profiles::launch::{ProfileLaunchResolverOptions, create_profile_launch_resolver};
+use orq_session_profiles_3::session_profiles::lifecycle::{PreparedDirLeases, SessionProfileLifecycle, SessionProfileLifecycleOptions};
 use orq_session_profiles_3::session_profiles::service::{SessionProfileService, SessionProfileServiceOptions};
 use rt::json::{from_value, stringify};
 use rt::net::ListenOptions;

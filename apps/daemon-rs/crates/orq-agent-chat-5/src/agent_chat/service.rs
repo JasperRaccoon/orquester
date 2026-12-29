@@ -43,7 +43,8 @@ use orq_boxes_1::boxes::contracts::{BoxRegistry, BoxToolingProvisioner, ProjectL
 use orq_config_3::config_pkg::{RuntimePlatform, SessionRecord, SessionRecordKind, agent_host_socket_path, agent_host_token_path};
 use orq_html_preview_1::html_preview::HtmlPageRenderer;
 use orq_root_6::sessions::{SessionExtraEnvContext, SessionIndexContributor};
-use orq_session_profiles_3::session_profiles::launch::{PreparedDirLeases, ResolveProfileLaunch};
+use orq_session_profiles_3::session_profiles::launch::ResolveProfileLaunch;
+use orq_session_profiles_3::session_profiles::lifecycle::PreparedDirLeases;
 use rt::console::Logger;
 use rt::events::Subscription;
 use rt::json::Value;

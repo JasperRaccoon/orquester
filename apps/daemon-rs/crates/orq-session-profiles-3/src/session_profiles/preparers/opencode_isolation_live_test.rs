@@ -142,20 +142,16 @@ async fn world(bin: String) -> Rc<World> {
         system_homes: homes_in(&root.join("home")),
         staging_dir: prepared_dir.clone(),
         prepared_dir: prepared_dir.clone(),
-        previous_prepared_dir: None,
         appdir: root.join("appdir"),
         // The real binary: preparation probes it for OPENCODE_TEST_HOME (else this home refuses).
         cli_bin: Some(bin.clone()),
         logger: Rc::new(Logs::default()),
-        signal: None,
     };
     let section = OpenCodePreparedSection::from_sections(OpencodePreparer.prepare(&ctx).await.unwrap()).unwrap();
     let launch = ProfileLaunchContext {
         profile: HostThreadProfile { profile_id: "live".into(), revision: "1".into(), prepared_dir: prepared_dir.clone() },
         manifest_section: section.clone(),
-        account_id: None,
         account_home: Some(root.join(global)),
-        project_path: root.join("work/repo"),
         launch_env: Env::default(),
     };
     let server_pool = opencode_launch_contribution(&launch).await.unwrap().server_pool.unwrap();

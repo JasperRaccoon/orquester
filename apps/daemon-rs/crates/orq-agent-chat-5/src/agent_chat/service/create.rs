@@ -172,7 +172,7 @@ impl AgentChatService {
         let mut launch_fields = Self::account_launch_fields(&entry, adapter, launch.as_ref());
         let mut profile = None;
         if let Some(profile_id) = profile_id {
-            let resolved = self.profile_launch(profile_id, adapter, &account_id, &project_path, launch_fields).await?;
+            let resolved = self.profile_launch(profile_id, adapter, &account_id, launch_fields).await?;
             launch_fields = resolved.fields;
             profile = Some(resolved.profile);
         }
