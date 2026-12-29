@@ -481,7 +481,10 @@ export abstract class BoxAndroidHostBase<Deps extends BoxAndroidHostBaseDeps> im
   /** Reattach to what the box's state file records (a daemon restart, a dropped link): keep what a live lease holds, stop the rest. */
   protected async reattach(): Promise<void> {
     const layout = this.layout();
-    const state = parseHostState((await this.x.readText(layout.stateFile)) ?? "");
+    const text = await this.x.readText(layout.stateFile);
+    // A file that is there but has no text for us was refused: what it records may run, so nothing is written over it.
+    if (text === null && (await this.x.exists(layout.stateFile))) throw new Error("the record of its running emulators cannot be read");
+    const state = parseHostState(text ?? "");
     this.stateExtra = state.extra;
     const marker = this.marker();
     const ours = new Set<number>();

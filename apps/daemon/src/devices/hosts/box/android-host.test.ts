@@ -263,7 +263,7 @@ describe("BoxAndroidHost (fake Linux box)", { concurrency: false }, () => {
     assert.equal(await waitForExit(keepPid, 5_000), true);
   });
 
-  it("a link lost while the state file is read keeps the running emulators recorded", async () => {
+  it("a state file that cannot be read (a lost link, or the box refuses it) keeps the running emulators recorded", async () => {
     const h = await harness();
     const first = h.make();
     await first.prepare(h.box.connection, signal());
@@ -271,13 +271,15 @@ describe("BoxAndroidHost (fake Linux box)", { concurrency: false }, () => {
     await first.boot({ leaseId: "keep", profile, fresh: true }, signal());
     await first.dispose();
     const readFileOf = h.box.connection.readFile;
+    const failures = [disconnectedError(), Object.assign(new Error("too many open files"), { code: "EMFILE" })];
     h.box.connection.readFile = async (path, options) => {
-      if (!path.endsWith("/android-host.json")) return readFileOf(path, options);
-      h.box.connection.readFile = readFileOf;
-      throw disconnectedError();
+      const failure = path.endsWith("/android-host.json") ? failures.shift() : undefined;
+      if (failure) throw failure;
+      return readFileOf(path, options);
     };
     const second = h.make();
     await assert.rejects(second.prepare(h.box.connection, signal()), /not connected/);
+    await assert.rejects(second.prepare(h.box.connection, signal()), /cannot be read/);
     await second.prepare(h.box.connection, signal());
     assert.equal(second.capacity().used, 1);
     await second.teardown();

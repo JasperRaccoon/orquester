@@ -391,26 +391,30 @@ async fn reattaches_after_a_restart() {
     assert!(wait_for_exit(keep_pid, 5_000, None, None).await.unwrap());
 }
 
-/// a link lost while the state file is read keeps the running emulators recorded
+/// a state file that cannot be read (a lost link, or the box refuses it) keeps the running emulators recorded
 #[rt::test]
 #[cfg_attr(target_os = "macos", ignore = "this machine plays a Linux box")]
-async fn a_link_lost_during_the_state_read_keeps_the_record() {
+async fn a_state_file_that_cannot_be_read_keeps_the_record() {
     let h = harness(FakeLinuxBoxOptions::default(), json!({})).await;
     let first = h.make(DeviceHostKind::Box);
     h.prepare(&first).await.unwrap();
     h.boot(&first, "keep").await;
     first.dispose().await.unwrap();
     let read_file = h.r#box.connection.read_file.borrow().clone();
-    let lost = Cell::new(false);
+    let failures: RefCell<Vec<rt::Error>> = RefCell::new(vec![rt::Error::new("too many open files").with_code("EMFILE"), disconnected_error().into()]);
     h.r#box.connection.read_file.replace(Rc::new(move |path, options| {
-        if path.ends_with("/android-host.json") && !lost.replace(true) {
-            return Box::pin(async { Err(disconnected_error().into()) });
+        if path.ends_with("/android-host.json")
+            && let Some(failure) = failures.borrow_mut().pop()
+        {
+            return Box::pin(async { Err(failure) });
         }
         read_file(path, options)
     }));
     let second = h.make(DeviceHostKind::Box);
     let error = h.prepare(&second).await.unwrap_err();
     assert!(error.message().contains("not connected"), "{error:?}");
+    let error = h.prepare(&second).await.unwrap_err();
+    assert!(error.message().contains("cannot be read"), "{error:?}");
     h.prepare(&second).await.unwrap();
     assert_eq!(second.capacity().used, 1);
     second.teardown().await.unwrap();

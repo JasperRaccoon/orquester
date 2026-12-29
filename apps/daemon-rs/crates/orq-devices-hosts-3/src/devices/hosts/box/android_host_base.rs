@@ -738,7 +738,12 @@ where
     /// Reattach to what the box's state file records (a daemon restart, a dropped link): keep what a live lease holds, stop the rest.
     pub(super) async fn reattach(&self) -> rt::Result<()> {
         let layout = self.layout()?;
-        let state = parse_host_state(&self.x.read_text(&layout.state_file).await?.unwrap_or_default());
+        let text = self.x.read_text(&layout.state_file).await?;
+        // A file that is there but has no text for us was refused: what it records may run, so nothing is written over it.
+        if text.is_none() && self.x.exists(&layout.state_file).await? {
+            return Err(rt::Error::new("the record of its running emulators cannot be read"));
+        }
+        let state = parse_host_state(&text.unwrap_or_default());
         self.state_extra.replace(state.extra.clone());
         let marker = appdir_marker(&layout);
         let mut ours: IndexSet<i64> = IndexSet::new();
