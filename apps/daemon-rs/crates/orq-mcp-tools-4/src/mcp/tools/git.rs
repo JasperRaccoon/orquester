@@ -2,16 +2,15 @@
 //!
 //! Catalog family module `git` (get_git_state): read-only views over the
 //! daemon's git routes, capped like get_turn_diff. No git write tools.
-use super::{named_or_own_project, object, set, spread, tool_error};
+use super::{object, set, tool_error};
 use indexmap::IndexMap;
 use orq_api_5::api_pkg::{GitDiffResponse, GitWorkingDiffResponse, ToolsetId};
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonMethod, DaemonRequestOptions};
 use orq_mcp_1::mcp::errors::expect_ok;
 use orq_mcp_1::mcp::result::{MAX_ECHO_CHARS, MAX_RESULT_BYTES, clip_text, fit_json_bytes, fitting_rows, result_bytes};
-use orq_mcp_2::mcp::addressing::{ProjectRef, caller_host_path};
+use orq_mcp_2::mcp::addressing::{ProjectRef, caller_host_path, named_or_own_project};
 use orq_mcp_catalog_1::mcp::catalog::contract::{
-    AnyOrquesterTool, Audience, CallContext, OrquesterTool, READ_ONLY, ScopeClaim, ScopeContext, ScopeReads, Tier, ToolCaller, ToolResultKind, ToolSpec,
-    define_tool,
+    AnyOrquesterTool, Audience, CallContext, OrquesterTool, READ_ONLY, ScopeClaim, ScopeContext, ScopeReads, Tier, ToolCaller, ToolSpec, define_tool,
 };
 use rt::Result;
 use rt::json::{self, Map, Value};
@@ -128,9 +127,9 @@ async fn run_git_state(args: GitArgs, ctx: CallContext) -> Result<Map<String, Va
             let mut status: Map<String, Value> = git_read(&ctx, &project, "/api/git/status", &[]).await?;
             let files = take_rows(&mut status, "files")?;
             let mut result = object(json!({ "project": label }));
-            spread(&mut result, status);
+            result.extend(status);
             let budget = MAX_RESULT_BYTES - result_bytes(&result);
-            spread(&mut result, capped(&files, MAX_GIT_FILES, "files", budget));
+            result.extend(capped(&files, MAX_GIT_FILES, "files", budget));
             Ok(result)
         }
         GitView::Branches => {
@@ -144,8 +143,8 @@ async fn run_git_state(args: GitArgs, ctx: CallContext) -> Result<Map<String, Va
             // The local branches leave room for what the remote list takes at least: that it was cut, and by how many.
             let local = capped(&local, MAX_GIT_BRANCHES, "local", budget - result_bytes(&capped(&remote, 0, "remote", 0)));
             let remote = capped(&remote, MAX_GIT_BRANCHES, "remote", budget - result_bytes(&local));
-            spread(&mut result, local);
-            spread(&mut result, remote);
+            result.extend(local);
+            result.extend(remote);
             Ok(result)
         }
         GitView::Log => {
@@ -175,7 +174,7 @@ async fn run_git_state(args: GitArgs, ctx: CallContext) -> Result<Map<String, Va
             let mut frame = object(json!({ "project": label, "isRepo": res.is_repo }));
             let untracked: Vec<Value> = res.untracked.into_iter().map(Value::from).collect();
             // The untracked files take at most half of the result: the rest is the diff's.
-            spread(&mut frame, capped(&untracked, MAX_GIT_UNTRACKED, "untracked", MAX_RESULT_BYTES / 2));
+            frame.extend(capped(&untracked, MAX_GIT_UNTRACKED, "untracked", MAX_RESULT_BYTES / 2));
             Ok(with_diff(frame, &res.diff, res.truncated))
         }
     }
@@ -197,7 +196,6 @@ fn get_git_state() -> AnyOrquesterTool {
         toolset: ToolsetId::FilesGit,
         tier: Tier::Read.into(),
         annotations: READ_ONLY,
-        result_kind: ToolResultKind::Json,
     };
     let scope = async |args: GitArgs, ctx: ScopeContext| {
         assert_args(&args)?;

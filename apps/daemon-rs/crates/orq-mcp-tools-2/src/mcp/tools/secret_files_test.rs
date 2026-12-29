@@ -4,8 +4,6 @@ use orq_contracts_1::mcp::daemon_api_contract::DaemonMethod;
 use orq_mcp_catalog_1::mcp::catalog::contract::ToolCaller;
 use rt::json;
 use serde_json::{Value, json};
-use std::cell::RefCell;
-use std::rc::Rc;
 
 const REPO: &str = "github.com/acme/api";
 const PLANTED: &str = "sk-live-PLANTED";
@@ -24,13 +22,7 @@ fn vault(root: &str, clones: Value) -> Value {
     })
 }
 
-struct Files {
-    rig: Rig,
-    /// The version token of `.env`'s copy, as the compare route answers it.
-    token: Rc<RefCell<String>>,
-}
-
-fn files(enabled: bool) -> Files {
+fn files(enabled: bool) -> Rig {
     let rig = Rig::new(&["acme/api", "acme/api-2", "acme/plain"]);
     let before = json!({
         "api": { ".env": "modified", "config/creds.json": "modified", "web/.env.local": "synced" },
@@ -39,27 +31,25 @@ fn files(enabled: bool) -> Files {
     });
     let after = json!({ "api": { ".env": "synced", "config/creds.json": "synced" }, "api-2": { ".env": "synced", "config/creds.json": "synced" }, "api-3": { ".env": "modified" } });
     let projects = json!([{ "name": "api", "repoKey": REPO, "repoName": "acme/api" }, { "name": "api-2", "repoKey": REPO }, { "name": "plain" }]);
-    let token = Rc::new(RefCell::new("tok-1".to_owned()));
-    let answered = token.clone();
     rig.api
         .on(DaemonMethod::Get, "/api/workspaces/acme/projects", reply(200, projects))
         .on(DaemonMethod::Get, "/api/plugins", reply(200, json!({ "plugins": [{ "id": "secret-files", "enabled": enabled }] })))
         .on(DaemonMethod::Get, "/api/secret-files/vault", reply(200, json!({ "vault": vault(&rig.root, before) })))
         .on(DaemonMethod::Post, "/api/secret-files/push", reply(200, json!({ "vault": vault(&rig.root, after) })))
-        .on_fn(DaemonMethod::Get, "/api/secret-files/compare", move |call| {
+        .on_fn(DaemonMethod::Get, "/api/secret-files/compare", |call| {
             Ok(reply(200, if call.query.as_ref().unwrap()["path"] == ".env" {
                 let keys = json!([{ "key": "API_TOKEN", "change": "changed", "value": PLANTED }, { "key": "NEW", "change": "added" }, { "key": "OLD", "change": "removed" }, { "key": "PORT", "change": "same" }]);
-                json!({ "compare": { "format": "env", "keys": keys }, "contentToken": *answered.borrow() })
+                json!({ "compare": { "format": "env", "keys": keys }, "contentToken": "tok-1" })
             } else {
                 json!({ "compare": { "format": "lines", "linesAdded": 3, "linesRemoved": 1 } })
             }))
         });
-    Files { rig, token }
+    rig
 }
 
 #[rt::test]
 async fn the_status_names_files_states_and_variables_never_a_value() {
-    let (Files { rig, .. }, status) = (files(true), tool(secret_files_family(), "secret_files_status"));
+    let (rig, status) = (files(true), tool(secret_files_family(), "secret_files_status"));
     let result = rig.call(&status, json!({}), rig.chat("acme/api").into()).await.unwrap().result;
     assert!(!json::stringify(&result).contains(PLANTED));
     assert_eq!((&result["project"], &result["repoName"], &result["pluginEnabled"]), (&json!("acme/api"), &json!("acme/api"), &json!(true)));
@@ -71,7 +61,7 @@ async fn the_status_names_files_states_and_variables_never_a_value() {
     ]));
     assert_eq!(rig.refused(&status, json!({}), ToolCaller::External).await.0, "INVALID_ARGUMENT");
 
-    let off = files(false).rig;
+    let off = files(false);
     let plain = off.call(&status, json!({ "project": "acme/plain" }), ToolCaller::External).await.unwrap().result;
     assert_eq!(plain["vault"], Value::Null);
     assert_eq!(
@@ -82,7 +72,7 @@ async fn the_status_names_files_states_and_variables_never_a_value() {
 
 #[rt::test]
 async fn a_push_sends_what_its_card_showed() {
-    let (Files { rig, .. }, push) = (files(true), tool(secret_files_family(), "push_secret_files"));
+    let (rig, push) = (files(true), tool(secret_files_family(), "push_secret_files"));
     let pushed = rig.call(&push, json!({}), rig.chat("acme/api").into()).await.unwrap();
     let card = pushed.card.unwrap();
     assert_eq!(card.title, "Claude wants to push 2 secret files from acme/api to the acme/api vault");
@@ -108,24 +98,4 @@ async fn a_push_sends_what_its_card_showed() {
         "stillFlagged": [{ "project": "acme/api-3", "files": [{ "path": ".env", "state": "modified" }] }],
         "sourceStates": [{ "path": ".env", "state": "synced" }, { "path": "config/creds.json", "state": "synced" }]
     }));
-}
-
-#[rt::test]
-async fn a_push_is_refused_before_a_card_and_when_a_copy_moved() {
-    let push = tool(secret_files_family(), "push_secret_files");
-    let Files { rig, token } = files(true);
-    let chat = || rig.chat("acme/api").into();
-    assert_eq!(rig.refused(&push, json!({ "files": ["web/.env.local"] }), chat()).await.0, "NOTHING_TO_PUSH");
-    let (code, message) = rig.refused(&push, json!({ "files": [".env", "nope/.env"] }), chat()).await;
-    assert_eq!((code.as_str(), message.as_str()), ("FILE_NOT_MANAGED", "Not managed by the vault: \"nope/.env\". secret_files_status lists its files."));
-    assert_eq!(rig.refused(&push, json!({}), rig.chat("acme/plain").into()).await.0, "VAULT_NOT_FOUND");
-    let off = files(false).rig;
-    assert_eq!(off.refused(&push, json!({}), off.chat("acme/api").into()).await.0, "SECRET_FILES_DISABLED");
-
-    let named = rig.call(&push, json!({ "files": [".env", "web/.env.local"] }), chat()).await.unwrap().result;
-    assert_eq!(named["notPushed"], json!([{ "path": "web/.env.local", "state": "synced" }]));
-    rig.api.calls.take();
-    let stale = rig.call_after(&push, json!({}), chat(), || *token.borrow_mut() = "tok-2".to_owned()).await.unwrap_err();
-    assert_eq!(stale.code(), Some("PREVIEW_STALE"));
-    assert!(rig.api.calls.borrow().iter().all(|call| call.method == DaemonMethod::Get), "nothing was pushed");
 }

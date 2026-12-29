@@ -9,8 +9,8 @@ use orq_contracts_1::mcp::daemon_api_contract::DaemonApi;
 use orq_mcp_1::mcp::errors::ToolError;
 use orq_mcp_1::mcp::result::{MAX_ECHO_CHARS, clip_text};
 use orq_mcp_1::mcp::todo_tools::is_directory;
-use orq_mcp_catalog_1::mcp::catalog::contract::ThreadCaller;
-use rt::path::{is_absolute, join, relative, resolve, win32};
+use orq_mcp_catalog_1::mcp::catalog::contract::{ScopeContext, ThreadCaller};
+use rt::path::{basename, is_absolute, join, relative, resolve, win32};
 use rt::{path, re, str16};
 use serde::{Deserialize, Serialize};
 
@@ -132,6 +132,21 @@ pub async fn resolve_project(api: &(impl AddressingRoots + ?Sized), input: &str,
         return not_found(format!("\"{raw}\" is inside project {workspace}/{name}; pass the project itself."));
     }
     Ok(names)
+}
+
+/// The project a call reads: the named one, else the chat caller's own (by the plain `<workspaces_dir>/<ws>/<name>` the GUI records
+/// under: the caller's own path is canonical); an external caller must name one.
+pub async fn named_or_own_project(project: Option<&str>, ctx: &ScopeContext) -> rt::Result<ProjectRef> {
+    if let Some(project) = project {
+        return resolve_project(&*ctx.api, project, ctx.caller.thread()).await;
+    }
+    let Some(caller) = ctx.caller.thread() else {
+        return Err(ToolError::new("INVALID_ARGUMENT", "project is required: an absolute path or \"<workspace>/<project>\".").into());
+    };
+    if caller.project_path.is_empty() {
+        return Err(ToolError::new("PROJECT_NOT_FOUND", "This chat has no project: pass project (list_projects).").into());
+    }
+    resolve_project(&*ctx.api, &format!("{}/{}", caller.workspace, basename(&caller.project_path)), None).await
 }
 
 // Canonical projects, workspaces and path classification

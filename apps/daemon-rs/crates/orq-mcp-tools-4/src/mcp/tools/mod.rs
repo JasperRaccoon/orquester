@@ -20,10 +20,8 @@ pub mod workflows_guide;
 use orq_api_5::api_pkg::{ApprovalPreviewFieldRow, ApprovalPreviewSection, ApprovalPreviewWarningLevel};
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonOutcome, DaemonRequestOptions};
 use orq_mcp_1::mcp::errors::ToolError;
-use orq_mcp_2::mcp::addressing::{ProjectRef, resolve_project};
 use orq_mcp_catalog_1::mcp::catalog::contract::{ScopeClaim, ScopeContext, ScopeReads, ScopeSelf, ThreadCaller, ToolCaller};
 use rt::json::{self, Map, Value};
-use rt::path::basename;
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::json;
 
@@ -32,13 +30,6 @@ use serde_json::json;
 /// `object[key] = value`.
 fn set(object: &mut Map<String, Value>, key: &str, value: impl Serialize) {
     object.insert(key.to_owned(), json::to_value(&value));
-}
-
-/// `{ ...target, ...source }`.
-fn spread(target: &mut Map<String, Value>, source: Map<String, Value>) {
-    for (key, value) in source {
-        target.insert(key, value);
-    }
 }
 
 /// The object `json!({ … })` made.
@@ -88,21 +79,6 @@ fn with_query<const N: usize>(query: [(&str, &str); N]) -> DaemonRequestOptions 
 /// `{ body }`.
 fn with_body(body: Value) -> DaemonRequestOptions {
     DaemonRequestOptions { body: Some(body), ..Default::default() }
-}
-
-/// The project a call reads: the named one, else the chat caller's own (by the plain `<workspaces_dir>/<ws>/<name>` the GUI records
-/// under: the caller's own path is canonical); an external caller must name one.
-async fn named_or_own_project(project: Option<&str>, ctx: &ScopeContext) -> rt::Result<ProjectRef> {
-    if let Some(project) = project {
-        return resolve_project(&*ctx.api, project, ctx.caller.thread()).await;
-    }
-    let Some(caller) = ctx.caller.thread() else {
-        return Err(tool_error("INVALID_ARGUMENT", "project is required: an absolute path or \"<workspace>/<project>\"."));
-    };
-    if caller.project_path.is_empty() {
-        return Err(tool_error("PROJECT_NOT_FOUND", "This chat has no project: pass project (list_projects)."));
-    }
-    resolve_project(&*ctx.api, &format!("{}/{}", caller.workspace, basename(&caller.project_path)), None).await
 }
 
 /// The calling chat of a chat tool: the executor never serves one to an external caller (defence in depth).

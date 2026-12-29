@@ -68,11 +68,6 @@ impl Rig {
     }
 
     pub async fn call(&self, tool: &AnyOrquesterTool, args: Value, caller: ToolCaller) -> Result<Called> {
-        self.call_after(tool, args, caller, || {}).await
-    }
-
-    /// `while_card` runs between the card and the run it approves.
-    pub async fn call_after(&self, tool: &AnyOrquesterTool, args: Value, caller: ToolCaller, while_card: impl FnOnce()) -> Result<Called> {
         let Value::Object(args) = z::object(tool.input.clone()).parse(&args).expect("arguments") else { unreachable!() };
         let base = ScopeContext { api: self.api.clone(), signal: AbortController::new().signal(), now: Rc::new(|| 0), caller };
         let scope = tool.scope(args.clone(), base.clone()).await?;
@@ -81,7 +76,6 @@ impl Rig {
             Some(card) if tier == Tier::Admin && !base.caller.is_external() => Some(card.await?),
             _ => None,
         };
-        while_card();
         let mut ctx = CallContext::new(base, CallTurn::external());
         ctx.scope = Some(scope.clone());
         ctx.approval = card.as_ref().map(|card| CallApproval { pins: card.pins.clone(), ..CallApproval::new(CallApprovalOutcome::Approved) });

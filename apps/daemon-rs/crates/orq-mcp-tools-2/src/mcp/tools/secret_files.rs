@@ -25,10 +25,10 @@ use orq_api_5::api_pkg::{
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonApi, DaemonMethod, DaemonRequestOptions};
 use orq_mcp_1::mcp::errors::{ToolError, daemon_error, expect_ok};
 use orq_mcp_1::mcp::result::{MAX_ECHO_CHARS, MAX_RESULT_BYTES, clip_text, result_bytes};
-use orq_mcp_2::mcp::addressing::{ProjectRef, resolve_project};
+use orq_mcp_2::mcp::addressing::{ProjectRef, named_or_own_project, resolve_project};
 use orq_mcp_catalog_1::mcp::catalog::contract::{
     AnyOrquesterTool, ApprovalPreview, Audience, CallContext, DESTRUCTIVE, OrquesterTool, READ_ONLY, ScopeClaim, ScopeContext, ScopeReads, Tier, ToolCaller,
-    ToolResultKind, ToolSpec, define_tool,
+    ToolSpec, define_tool,
 };
 use rt::Result;
 use rt::json::{self, Map, Value};
@@ -83,17 +83,7 @@ struct Target {
 
 /// The project a status call reads: the named one, else the chat caller's own; an external caller must name one.
 async fn status_target(project: Option<&str>, ctx: &ScopeContext) -> Result<Target> {
-    if let Some(project) = project {
-        return Ok(named(resolve_project(&*ctx.api, project, ctx.caller.thread()).await?));
-    }
-    if let Some(own) = own_project_name(&ctx.caller) {
-        return Ok(named(resolve_project(&*ctx.api, &own, None).await?));
-    }
-    Err(if ctx.caller.is_external() {
-        tool_error("INVALID_ARGUMENT", "project is required: an absolute path or \"<workspace>/<project>\".")
-    } else {
-        tool_error("PROJECT_NOT_FOUND", "This chat has no project: pass project (list_projects).")
-    })
+    Ok(named(named_or_own_project(project, ctx).await?))
 }
 
 fn named(r#ref: ProjectRef) -> Target {
@@ -329,7 +319,6 @@ fn secret_files_status() -> AnyOrquesterTool {
         toolset: ToolsetId::SecretFiles,
         tier: Tier::Read.into(),
         annotations: READ_ONLY,
-        result_kind: ToolResultKind::Json,
     };
     let scope = async |args: StatusArgs, ctx: ScopeContext| {
         let target = status_target(args.project.as_deref(), &ctx).await?;
@@ -638,7 +627,6 @@ fn push_secret_files() -> AnyOrquesterTool {
         toolset: ToolsetId::SecretFiles,
         tier: Tier::Admin.into(),
         annotations: DESTRUCTIVE,
-        result_kind: ToolResultKind::Json,
     };
     let scope = async |args: PushArgs, ctx: ScopeContext| {
         let plan = push_plan(args.files.as_deref(), &ctx).await?;
