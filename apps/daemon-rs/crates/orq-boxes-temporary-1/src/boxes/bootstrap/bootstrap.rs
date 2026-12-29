@@ -24,6 +24,7 @@
 use indexmap::IndexMap;
 use orq_api_5::api_pkg::ByoMachineKind;
 use orq_boxes_1::boxes::contracts::{BootstrapInput, BoxBootstrap};
+use orq_root_1::shell_quote::sh_quote;
 use rt::url::Url;
 use rt::{Error, Result};
 
@@ -210,10 +211,6 @@ fn validate_input(input: &BootstrapInput) -> Result<String> {
     normalize_daemon_url(&input.daemon_url)
 }
 
-/// Single-quote a value for POSIX sh.
-fn sh_quote(value: &str) -> String {
-    format!("'{}'", value.replace('\'', r"'\''"))
-}
 /// Each value single-quoted for POSIX sh, as separate words.
 fn sh_words(values: &[&str]) -> String {
     values.iter().map(|value| sh_quote(value)).collect::<Vec<_>>().join(" ")

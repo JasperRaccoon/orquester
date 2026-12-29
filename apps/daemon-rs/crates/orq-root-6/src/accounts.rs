@@ -11,6 +11,7 @@ use orq_providers_1::providers::types::{
     ProviderIdentity, PullRequestInfo, ReleaseInfo, UrlContext, build_credential_file_line,
 };
 use orq_root_1::agent_hooks::{WriteFileAtomicOptions, write_file_atomic};
+use orq_root_1::shell_quote::sh_quote;
 use orq_root_3::workflows::git_remote::{
     DEFAULT_CLONE_TIMEOUT_MS, LsRemoteResult, clone_args, clone_ref_problem, is_full_sha, is_missing_remote_ref, may_be_abbreviated_sha, parse_ls_remote,
     parse_remote_url, redact_url_userinfo, remote_url_problem, resolve_abbreviated_sha,
@@ -230,11 +231,6 @@ fn ssh_host_from_repos(repos: &[RepoSummary]) -> Option<String> {
     let url = Url::parse(ssh).ok()?;
     let port = if url.port().is_empty() { String::new() } else { format!(":{}", url.port()) };
     Some(format!("{}{port}", url.hostname()))
-}
-
-/// Single-quote a value for a `source`-able env file (`'` → `'\''`).
-fn shell_quote(value: &str) -> String {
-    format!("'{}'", value.replace('\'', r"'\''"))
 }
 
 /// The base URL is stored without them, but an older record may have some.
@@ -1217,7 +1213,7 @@ impl AccountsService {
             ("TOKEN", token),
             ("AUTH", if cloud { "basic" } else { "bearer" }),
         ]
-        .map(|(name, value)| format!("BITBUCKET_{name}={}\n", shell_quote(value)))
+        .map(|(name, value)| format!("BITBUCKET_{name}={}\n", sh_quote(value)))
         .concat();
         self.ensure_keys_dir().await;
         write_private_file(&self.cli_env_path(account), &body).await

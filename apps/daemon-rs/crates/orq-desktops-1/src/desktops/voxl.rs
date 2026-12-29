@@ -10,6 +10,7 @@
 use super::host_status::resolve_tool;
 use orq_api_5::api_pkg::DesktopVoxlStatus;
 use orq_config_3::config_pkg::{DESKTOP_MAX_HEIGHT, DESKTOP_MAX_WIDTH, DESKTOP_MIN_HEIGHT, DESKTOP_MIN_WIDTH, voxl_binary_path};
+use orq_root_1::shell_quote::sh_quote;
 use rt::env::Env;
 use rt::fs::{constants, sync};
 use rt::path;
@@ -69,11 +70,6 @@ pub struct VoxlEnvOptions {
     pub port: u16,
 }
 
-/// POSIX single-quoting: `'` becomes `'\''`.
-fn shell_quote(value: &str) -> String {
-    format!("'{}'", value.replace('\'', "'\\''"))
-}
-
 /// `voxl.env`, which voxl-run.sh sources with `set -a`. `ORQ_VOXL_PORT` is the daemon's own note of the port (read back after a daemon
 /// restart, with the password). `RUST_LOG=info`: the listen line the daemon waits for is an info line, whatever RUST_LOG the tmux server has.
 pub fn voxl_env_file_content(options: &VoxlEnvOptions) -> String {
@@ -86,7 +82,7 @@ pub fn voxl_env_file_content(options: &VoxlEnvOptions) -> String {
         ("ORQ_VOXL_PORT", &options.port.to_string()),
     ]
     .iter()
-    .map(|(key, value)| format!("{key}={}\n", shell_quote(value)))
+    .map(|(key, value)| format!("{key}={}\n", sh_quote(value)))
     .collect()
 }
 

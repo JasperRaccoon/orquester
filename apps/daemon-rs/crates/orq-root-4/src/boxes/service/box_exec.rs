@@ -143,11 +143,6 @@ fn lines(stream: &Readable, tail: &Rc<RefCell<String>>, on_line: Option<Rc<dyn F
     ended.promise()
 }
 
-/// One shell-safe single-quoted POSIX word.
-pub fn sh_quote(value: &str) -> String {
-    format!("'{}'", value.replace('\'', "'\\''"))
-}
-
 /// Strip what looks like a credential from text bound for the setup log: URL userinfo, bearer tokens, and the token shapes of the
 /// services boxes touch (GitHub, Tailscale).
 pub fn redact_setup_text(text: &str) -> String {

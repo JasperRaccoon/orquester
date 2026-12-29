@@ -8,7 +8,7 @@
 use orq_api_5::api_pkg::BoxOs;
 use indexmap::IndexSet;
 use orq_boxes_remote_2::boxes::remote::git_auth::BoxGitConfigEntry;
-use orq_root_4::boxes::service::box_exec::sh_quote;
+use orq_root_1::shell_quote::sh_quote;
 
 /// A git `user.name` and `user.email`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

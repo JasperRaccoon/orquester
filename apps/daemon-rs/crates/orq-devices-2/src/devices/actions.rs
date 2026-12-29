@@ -25,6 +25,7 @@ use orq_api_5::api_pkg::{DeviceActionInput, DeviceActionKind, DeviceDirection, D
 use orq_config_3::config_pkg::StoredDeviceLease;
 use orq_devices_1::devices::errors::{DeviceError, DeviceErrorCodeOrGeneric, is_device_error};
 use orq_devices_1::devices::host::{DeviceActionImage, DeviceActionOutcome, DeviceHostTool, DeviceImageMimeType, DeviceInstalledApp, DeviceRect, DeviceRunOptions};
+use orq_root_1::shell_quote::sh_quote;
 use rt::abort::AbortSignal;
 use rt::console::Logger;
 use rt::fs::{self, ReadStreamOptions, RmOptions};
@@ -212,11 +213,6 @@ fn swipe_points(direction: DeviceDirection, screen: ScreenSize) -> (DevicePoint,
     }
 }
 
-/// Quote one argument for the device's `sh` (adb shell joins its arguments into one command line).
-fn shell_quote(value: &str) -> String {
-    format!("'{}'", value.replace('\'', r"'\''"))
-}
-
 /// A URL `open_url` accepts: any scheme (deep links too), no whitespace or control characters.
 fn check_url(url: &str) -> rt::Result<&str> {
     if rt::re!(r"[\s\u0000-\u001f\u007f]").test(url) {
@@ -307,7 +303,7 @@ fn plan_action(input: &DeviceActionInput, ctx: &PlanContext<'_>) -> rt::Result<A
             Ok(if ios {
                 ActionPlan::Host { tool: DeviceHostTool::Simctl, args: strings(["terminate", ctx.device_id, app]) }
             } else {
-                ActionPlan::Host { tool: DeviceHostTool::Adb, args: strings(["-s", ctx.device_id, "shell", &format!("am force-stop {}", shell_quote(app))]) }
+                ActionPlan::Host { tool: DeviceHostTool::Adb, args: strings(["-s", ctx.device_id, "shell", &format!("am force-stop {}", sh_quote(app))]) }
             })
         }
         // agent-device opens a URL inside the session's app; the system should pick the handler.
@@ -316,7 +312,7 @@ fn plan_action(input: &DeviceActionInput, ctx: &PlanContext<'_>) -> rt::Result<A
             Ok(if ios {
                 ActionPlan::Host { tool: DeviceHostTool::Simctl, args: strings(["openurl", ctx.device_id, url]) }
             } else {
-                let start = format!("am start -a android.intent.action.VIEW -d {}", shell_quote(url));
+                let start = format!("am start -a android.intent.action.VIEW -d {}", sh_quote(url));
                 ActionPlan::Host { tool: DeviceHostTool::Adb, args: strings(["-s", ctx.device_id, "shell", &start]) }
             })
         }

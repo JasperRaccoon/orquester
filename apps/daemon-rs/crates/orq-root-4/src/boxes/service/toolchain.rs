@@ -4,7 +4,7 @@
 //! for the version files it finds, corepack for `packageManager`, then each lockfile's install command. Pure: the step reads the
 //! files and runs the commands. Every command is a POSIX shell script run in the project directory; Windows boxes get no plan.
 use indexmap::{IndexMap, IndexSet};
-use super::box_exec::sh_quote;
+use orq_root_1::shell_quote::sh_quote;
 use orq_api_5::api_pkg::BoxOs;
 use rt::{json, num, re, str16};
 

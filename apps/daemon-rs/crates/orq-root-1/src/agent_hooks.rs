@@ -1,4 +1,5 @@
 //! Port of apps/daemon/src/agent-hooks.ts: the managed status hooks installed into the agents' own configs, and the daemon's atomic file write.
+use crate::shell_quote::sh_quote;
 use indexmap::IndexMap;
 use rt::console::{Logger, console};
 use rt::fs::{self, MkdirOptions, RmOptions};
@@ -8,11 +9,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::cell::RefCell;
 use std::rc::Rc;
-
-/// POSIX single-quote: safe against every shell metacharacter, embedded quotes included.
-fn shell_quote_posix(value: &str) -> String {
-    format!("'{}'", value.replace('\'', r"'\''"))
-}
 
 /// How long a session launch waits for hook installation at most. The install keeps running (and stays coalesced in the
 /// in-flight map); this only stops a wedged filesystem on a config home from blocking session creation.
@@ -116,7 +112,7 @@ pub struct CodexManagedHookGroup {
 pub fn codex_managed_hook_group(script_path: &str, event: &CodexManagedHookEvent) -> CodexManagedHookGroup {
     CodexManagedHookGroup {
         matcher: event.matcher.map(str::to_owned),
-        hooks: vec![CodexManagedHookHandler { r#type: "command".into(), command: format!("{} codex {}", shell_quote_posix(script_path), event.name), timeout: 10 }],
+        hooks: vec![CodexManagedHookHandler { r#type: "command".into(), command: format!("{} codex {}", sh_quote(script_path), event.name), timeout: 10 }],
     }
 }
 
@@ -316,7 +312,7 @@ impl AgentHooks {
             if let Some(matcher) = matcher {
                 managed.insert("matcher".into(), (*matcher).into());
             }
-            let command = format!("{} claude {event}", shell_quote_posix(&self.script_path()));
+            let command = format!("{} claude {event}", sh_quote(&self.script_path()));
             managed.insert("hooks".into(), json!([{ "type": "command", "command": command, "timeout": 10 }]));
             let managed = Value::Object(managed);
             // Replace stale managed versions; append when absent; leave user hooks untouched.
@@ -452,7 +448,7 @@ const GROK_EVENTS: &[&str] = &["Stop", "Notification", "PermissionDenied", "User
 fn grok_hook_document(script_path: &str) -> String {
     let mut hooks = Map::new();
     for event in GROK_EVENTS {
-        let command = format!("{} grok {event}", shell_quote_posix(script_path));
+        let command = format!("{} grok {event}", sh_quote(script_path));
         hooks.insert((*event).into(), json!([{ "hooks": [{ "type": "command", "command": command, "timeout": 10 }] }]));
     }
     format!("{}\n", json::stringify_pretty(&json!({ "hooks": hooks }), 2))

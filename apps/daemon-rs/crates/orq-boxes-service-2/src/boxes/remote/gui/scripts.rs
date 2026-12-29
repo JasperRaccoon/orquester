@@ -5,7 +5,7 @@
 //! a progress line for the tab, so they `say` what they are about to do. Exit codes: 0 done, 3 a required step failed, 4 the box cannot have it
 //! (architecture). Pure: the installer runs them.
 use super::probe::{BoxPackageManager, PROBE_PATH, PackageChoice};
-use orq_root_4::boxes::service::box_exec::sh_quote;
+use orq_root_1::shell_quote::sh_quote;
 
 /// Google's Linux package signing key.
 pub const GOOGLE_SIGNING_KEY_URL: &str = "https://dl.google.com/linux/linux_signing_key.pub";

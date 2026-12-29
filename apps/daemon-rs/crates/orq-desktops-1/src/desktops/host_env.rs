@@ -3,6 +3,7 @@
 //! Pure builders for a desktop's on-disk layout, its host script arguments and its apps' environment. No I/O here.
 use orq_api_5::api_pkg::DESKTOP_ENV_KEY_PATTERN;
 use orq_config_3::config_pkg::DesktopSize;
+use orq_root_1::shell_quote::sh_quote;
 use rt::env::Env;
 use rt::path;
 use std::sync::LazyLock;
@@ -170,11 +171,6 @@ pub fn build_app_env(options: &AppEnvOptions) -> Env {
     env
 }
 
-/// POSIX single-quoting: `'` becomes `'\''`. Safe for any value without NUL.
-fn shell_quote(value: &str) -> String {
-    format!("'{}'", value.replace('\'', "'\\''"))
-}
-
 /// The `<appId>.env` file app-run.sh sources with `set -a`: one `KEY='value'` line per variable (keys that are not valid shell names are
 /// skipped: they could not be assigned anyway), then ORQ_APP_CWD and ORQ_APP_COMMAND. Written 0600 and deleted by the script once read.
 pub fn app_env_file_content(env: &Env, cwd: &str, command: &str) -> String {
@@ -186,10 +182,10 @@ pub fn app_env_file_content(env: &Env, cwd: &str, command: &str) -> String {
         if !DESKTOP_ENV_KEY_PATTERN.test(key) || value.contains('\0') {
             continue;
         }
-        lines.push(format!("{key}={}", shell_quote(value)));
+        lines.push(format!("{key}={}", sh_quote(value)));
     }
-    lines.push(format!("ORQ_APP_CWD={}", shell_quote(cwd)));
-    lines.push(format!("ORQ_APP_COMMAND={}", shell_quote(command)));
+    lines.push(format!("ORQ_APP_CWD={}", sh_quote(cwd)));
+    lines.push(format!("ORQ_APP_COMMAND={}", sh_quote(command)));
     format!("{}\n", lines.join("\n"))
 }
 
