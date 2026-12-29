@@ -528,8 +528,8 @@ export class AccountsService {
     let keygenArgs = ["-t", "ed25519", "-f", keyPath, "-N", "", "-C", `orquester:${label}`];
     if (providerId === "bitbucket-server") {
       try {
-        const props = await probeServer(baseUrl!, caCertPath);
-        if (!serverVersionSupportsEd25519(props.version)) {
+        const version = await probeServer(baseUrl!, caCertPath);
+        if (!serverVersionSupportsEd25519(version)) {
           // ed25519 needs Server ≥ 6.6 — older instances only accept RSA.
           keygenArgs = ["-t", "rsa", "-b", "4096", "-f", keyPath, "-N", "", "-C", `orquester:${label}`];
         }

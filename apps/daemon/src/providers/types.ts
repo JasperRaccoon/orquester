@@ -253,6 +253,11 @@ export interface GitProvider {
   ): Promise<ConditionalPage<ReleaseInfo>>;
 }
 
+/** The first two fields of an OpenSSH public key ("<type> <base64>"). */
+export function keyBody(publicKey: string): string {
+  return publicKey.trim().split(/\s+/).slice(0, 2).join(" ");
+}
+
 /** One git-credential-store line; username+token percent-encoded. */
 export function buildCredentialFileLine(spec: CredentialSpec, token: string): string {
   return `https://${encodeURIComponent(spec.username)}:${encodeURIComponent(token)}@${spec.host}\n`;

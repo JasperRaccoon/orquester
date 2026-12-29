@@ -1,9 +1,9 @@
 //! Port of apps/daemon/src/providers/github.ts
 //!
 //! Token-only GitHub REST helpers + the [`GitProvider`] implementation. No accounts-service dependency: that one reads the token
-//! and delegates here. Every call is Bearer auth, `Accept: application/vnd.github+json`, and an account error (400 for 401/403 so
-//! the route maps a bad/expired token to a client error, else 502) on any non-2xx. The token appears only in the `Authorization`
-//! header: never in a URL, argv, or log line.
+//! and delegates here. Every call is Bearer auth, `Accept: application/vnd.github+json`, and a non-2xx fails with the
+//! [`GitRemoteError`] [`github_error`] builds. The token appears only in the `Authorization` header: never in a URL, argv, or log
+//! line.
 use super::rate_gate::{HostRateGate, HostRateGateOptions, RequestMode, rate_gate_for};
 use super::types::{
     AccountUrlContext, CloneUrls, ConditionalListOptions, ConditionalPage, CreateRepoOpts, CredentialSpec, FoundSshKey, GitProvider, GitRemoteError,

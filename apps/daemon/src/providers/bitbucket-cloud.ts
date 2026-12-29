@@ -19,7 +19,7 @@ import type {
   SshProbe,
   UrlContext
 } from "./types";
-import { GitRemoteError, POLL_PAGE_SIZE, retryAfterMs } from "./types";
+import { GitRemoteError, keyBody, POLL_PAGE_SIZE, retryAfterMs } from "./types";
 
 /**
  * Bitbucket Cloud (`bitbucket.org`) provider.
@@ -297,11 +297,6 @@ const ownerListCache = new TtlCache<OwnerSummary[]>(LIST_TTL_MS);
 
 function listCacheKey(creds: ProviderCreds): string {
   return `${creds.email ?? ""}\0${creds.token}`;
-}
-
-/** The first two fields of an OpenSSH public key ("<type> <base64>"). */
-function keyBody(publicKey: string): string {
-  return publicKey.trim().split(/\s+/).slice(0, 2).join(" ");
 }
 
 /**

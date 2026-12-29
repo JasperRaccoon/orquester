@@ -554,7 +554,7 @@ impl AccountsService {
         if let (GitProviderId::BitbucketServer, Some(base_url)) = (new.provider, &new.base_url) {
             match probe_server(base_url, ca).await {
                 // ed25519 needs Server ≥ 6.6: older instances only accept RSA.
-                Ok(props) if !server_version_supports_ed25519(&props.version) => key_type = &["-t", "rsa", "-b", "4096"],
+                Ok(version) if !server_version_supports_ed25519(&version) => key_type = &["-t", "rsa", "-b", "4096"],
                 Ok(_) => {}
                 Err(error) => {
                     clean_up_key(&key_path, ca).await;

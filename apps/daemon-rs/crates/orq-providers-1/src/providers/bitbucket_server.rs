@@ -133,7 +133,7 @@ async fn dc_fetch(url: &str, init: RequestInit) -> rt::Result<Response> {
 }
 
 /// Authenticated DC REST call returning the decoded body (`Null` without one) and response headers; every non-2xx fails with a
-/// [`GitRemoteError`]. (TS can also send an `etag` and answer its 304; no caller does.)
+/// [`GitRemoteError`].
 ///
 /// Every call goes through the instance-and-account rate gate: DC rate limiting is an admin-configured token bucket, and a poll
 /// pages through up to ~30 requests, so after a 429 the rest wait out one shared pause instead of each retrying into it.
@@ -216,16 +216,9 @@ async fn dc_all(creds: &ProviderCreds, path: &str) -> rt::Result<Vec<Value>> {
     }
 }
 
-/// What an instance's `application-properties` say ([`probe_server`]).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct ServerProperties {
-    pub version: String,
-    pub display_name: String,
-}
-
-/// Unauthenticated instance probe; also used at connect time for context-path validation (a wrong context path 404s here before
-/// the token is ever sent).
-pub async fn probe_server(base_url: &str, ca_cert_path: Option<&str>) -> rt::Result<ServerProperties> {
+/// Unauthenticated instance probe answering the server version; also used at connect time for context-path validation (a wrong
+/// context path 404s here before the token is ever sent).
+pub async fn probe_server(base_url: &str, ca_cert_path: Option<&str>) -> rt::Result<String> {
     let init = RequestInit {
         headers: [("Accept", "application/json"), ("User-Agent", "orquester")].into(),
         dispatcher: dispatcher_for(ca_cert_path).await?.map(Into::into),
@@ -250,10 +243,7 @@ pub async fn probe_server(base_url: &str, ca_cert_path: Option<&str>) -> rt::Res
     if props.is_null() {
         return Err(read_of_null("version"));
     }
-    Ok(ServerProperties {
-        version: defined_text(props.get("version")).unwrap_or_default(),
-        display_name: defined_text(props.get("displayName")).unwrap_or_default(),
-    })
+    Ok(defined_text(props.get("version")).unwrap_or_default())
 }
 
 /// ed25519 host/user keys need Server ≥ 6.6; older instances get RSA-4096.
