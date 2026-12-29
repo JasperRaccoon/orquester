@@ -1,30 +1,19 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import test from "node:test";
 
 import { ANDROID_SYSTEM_IMAGE } from "@orquester/api";
 
+import { write as touch } from "../../fs-testing.ts";
 import type { ExecFn, ExecOptions } from "../android/exec.ts";
 import { parseIni } from "../android/avd-config.ts";
 import type { DeviceHostProgress } from "../host.ts";
+import { withTempDir } from "../testing.ts";
 import type { DownloadFn } from "./download.ts";
 import { createDeviceToolchain } from "./index.ts";
 
-async function withAppDir(run: (dir: string) => Promise<void>): Promise<void> {
-  const dir = await mkdtemp(join(tmpdir(), "orq-devices-toolchain-"));
-  try {
-    await run(dir);
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
-}
-
-async function touch(path: string, text = ""): Promise<void> {
-  await mkdir(dirname(path), { recursive: true });
-  await writeFile(path, text);
-}
+const withAppDir = (run: (dir: string) => Promise<void>) => withTempDir("orq-devices-toolchain-", run);
 
 /** A fake Android SDK: unzip, sdkmanager and avdmanager create the files the real ones would. */
 function fakeSdk(sdk: string, log: { command: string; args: string[]; options?: ExecOptions }[], failInstallOnce = { value: false }): ExecFn {

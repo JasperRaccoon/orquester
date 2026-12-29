@@ -21,6 +21,16 @@ import { DeviceScreenshots } from "./screenshots.ts";
 import { DeviceService, type DeviceServiceDeps } from "./service.ts";
 import { DeviceLeaseStore, DevicePoolStore, DeviceSettingsStore } from "./store.ts";
 
+/** Runs `run` with a new temporary directory, then removes it. */
+export async function withTempDir(prefix: string, run: (dir: string) => Promise<void>): Promise<void> {
+  const dir = await mkdtemp(join(tmpdir(), prefix));
+  try {
+    await run(dir);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
 /** A ready agent lease of a Pixel 9 on `local`, with `overrides` over it. */
 export function testLease(overrides: Partial<StoredDeviceLease> = {}): StoredDeviceLease {
   return {

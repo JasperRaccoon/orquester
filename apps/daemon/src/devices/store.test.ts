@@ -1,25 +1,17 @@
 import assert from "node:assert/strict";
 import { rmdirSync } from "node:fs";
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 
 import { DEFAULT_DEVICES_SETTINGS } from "@orquester/config";
 
 import { DeviceLeaseStore, DeviceSettingsStore } from "./store.ts";
-import { testLease } from "./testing.ts";
+import { testLease, withTempDir } from "./testing.ts";
 
 const quiet = { warn: () => undefined, error: () => undefined };
 
-async function withDir(run: (dir: string) => Promise<void>): Promise<void> {
-  const dir = await mkdtemp(join(tmpdir(), "orq-devices-store-"));
-  try {
-    await run(dir);
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
-}
+const withDir = (run: (dir: string) => Promise<void>) => withTempDir("orq-devices-store-", run);
 
 const lease = (id: string) => testLease({ id });
 
