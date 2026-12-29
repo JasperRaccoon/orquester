@@ -76,7 +76,7 @@ const realClock: Clock = {
   }
 };
 
-function clampMemoryMb(value: number | undefined): number {
+export function clampMemoryMb(value: number | undefined): number {
   const { default: fallback, min, max } = WORKFLOW_LIMITS.codeMemoryMb;
   if (value === undefined || !Number.isFinite(value)) {
     return fallback;
@@ -119,7 +119,8 @@ function asRecord(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
 }
 
-function parseResult(value: unknown): SandboxExit["result"] | undefined {
+/** The result shape the executors read out of `result.json`; undefined for anything else. */
+export function parseResult(value: unknown): SandboxExit["result"] | undefined {
   const record = asRecord(value);
   if (record === null) {
     return undefined;

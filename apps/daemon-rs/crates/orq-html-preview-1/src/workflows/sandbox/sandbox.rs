@@ -77,7 +77,7 @@ impl Clock for RealClock {
     }
 }
 
-fn clamp_memory_mb(value: Option<i64>) -> i64 {
+pub fn clamp_memory_mb(value: Option<i64>) -> i64 {
     let limits = WORKFLOW_LIMITS.code_memory_mb;
     value.map_or(limits.default, |value| value.max(limits.min).min(limits.max))
 }
@@ -97,7 +97,8 @@ async fn file_size(path: &str) -> i64 {
     fs::stat(path).await.map_or(0, |stats| stats.size)
 }
 
-fn parse_result(value: Option<&Value>) -> Option<SandboxResult> {
+/// The result shape the executors read out of `result.json`; `None` for anything else.
+pub fn parse_result(value: Option<&Value>) -> Option<SandboxResult> {
     let record = json::record(value)?;
     if record.get("stop") == Some(&Value::Bool(true)) {
         return Some(SandboxResult::Stop { reason: text(record, "reason") });
