@@ -154,7 +154,8 @@ async fn a_browser_client_gets_frames_and_drives_its_tab_until_revoked() {
     for ignored in ["not json", "null", "1"] {
         client.send(ignored).unwrap();
     }
-    for touch in [json!({ "kind": "start" }), json!({ "kind": "move", "points": [null] }), json!({ "kind": "start", "points": [{ "x": 1, "y": 2 }] }), json!({ "kind": "end" })] {
+    let malformed = [json!({ "kind": "start" }), json!({ "kind": "move", "points": [null] }), json!({ "kind": "tap", "points": [] })];
+    for touch in malformed.into_iter().chain([json!({ "kind": "start", "points": [{ "x": 1, "y": 2 }] }), json!({ "kind": "end" })]) {
         let mut frame = json!({ "t": "touch", "id": TAB });
         frame.as_object_mut().unwrap().extend(touch.as_object().unwrap().clone());
         client.send(json::stringify(&frame)).unwrap();

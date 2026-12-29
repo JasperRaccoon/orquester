@@ -51,7 +51,7 @@ test("a malformed frame on the browser socket is ignored", async (t) => {
   const socket = await app.injectWS(`/ws-browser?token=${token}`);
   const answer = new Promise<string>((resolve) => socket.once("message", (data: Buffer) => resolve(data.toString())));
   const touch = (fields: object) => JSON.stringify({ t: "touch", id: "tab", ...fields });
-  const malformed = ["not json", "null", "1", touch({ kind: "start" }), touch({ kind: "move", points: [null] })];
+  const malformed = ["not json", "null", "1", touch({ kind: "start" }), touch({ kind: "move", points: [null] }), touch({ kind: "tap", points: [] })];
   for (const frame of [...malformed, touch({ kind: "start", points: [{ x: 1, y: 2 }] }), touch({ kind: "end" }), '{"t":"ping"}']) socket.send(frame);
   assert.deepEqual(JSON.parse(await answer), { t: "pong" });
   assert.deepEqual(touches, [["start", [{ x: 1, y: 2 }]], ["end", []]]);

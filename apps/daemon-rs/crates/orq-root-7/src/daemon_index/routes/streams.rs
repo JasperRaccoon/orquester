@@ -334,7 +334,7 @@ impl BrowserClient {
                 browsers.dispatch_key(id, kind, key, code, text("text"), whole("modifiers"), key_code);
             }
             "touch" => {
-                let kind = BrowserTouchKind::from_name(text("kind").unwrap_or("")).unwrap_or(BrowserTouchKind::End);
+                let Some(kind) = BrowserTouchKind::from_name(text("kind").unwrap_or("")) else { return };
                 let point = |point: &Value| {
                     Some(BrowserTouchPoint { x: point.get("x").and_then(Value::as_f64)?, y: point.get("y").and_then(Value::as_f64)? })
                 };
