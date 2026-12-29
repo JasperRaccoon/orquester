@@ -3562,6 +3562,8 @@
    "apps/daemon/src/jwt-testing.ts",
    "apps/daemon/src/knowledge/routes-data.testing.ts",
    "apps/daemon/src/knowledge/search/search.bench.ts",
+   "apps/daemon/src/local-time-zone.test.ts",
+   "apps/daemon/src/local-time-zone.ts",
    "apps/daemon/src/mcp/testing/call-tool.ts",
    "apps/daemon/src/path-probes.ts",
    "apps/daemon/src/server-testing.ts",

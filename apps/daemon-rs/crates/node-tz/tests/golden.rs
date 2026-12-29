@@ -38,6 +38,7 @@ fn local_times_resolve_as_new_date_does() {
     }
 }
 
+/// Among them "a TZ that is a zone file's path becomes the zone's name; any other stays".
 #[test]
 fn the_process_zone_follows_tz() {
     for (tz, winter, now) in golden::<Vec<(String, i32, i32)>>("system") {

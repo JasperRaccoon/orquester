@@ -3,7 +3,7 @@
 //! `chrono-tz` lags the tzdata releases (Vancouver, Edmonton and Casablanca changed in 2026), so it is not used.
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::{LazyLock, OnceLock};
+use std::sync::{LazyLock, Mutex, OnceLock, PoisonError};
 
 const DATA: &str = include_str!("../data/zones.txt");
 const DAY_MS: i64 = 86_400_000;
@@ -190,9 +190,11 @@ impl Zone {
     pub fn utc() -> Zone {
         Zone { kind: Kind::Fixed(0), canonical: "UTC".into() }
     }
-    /// The process's own zone, as Node picks it: `TZ`, else `/etc/localtime`, else UTC.
+    /// The process's own zone, as Node picks it: `TZ`, else `/etc/localtime`, else UTC. A `TZ` that is a zone file's path stands for
+    /// the zone's name, where Node reads only the standard time.
     pub fn system() -> Zone {
         if let Ok(tz) = std::env::var("TZ") {
+            let tz = zone_of_file(&tz).unwrap_or(tz);
             if is_zone_id(&tz) {
                 let id = tz.strip_prefix(':').unwrap_or(&tz);
                 let id = id.strip_prefix("posix/").or_else(|| id.strip_prefix("right/")).unwrap_or(id);
@@ -202,7 +204,7 @@ impl Zone {
                 return match Zone::find_exact(id).filter(|zone| !doubted(zone)) {
                     Some(zone) => zone,
                     None if offset == 0 => Zone::utc(),
-                    // `JST-9`, or the path of a zone file: the C library's standard time, all year.
+                    // `JST-9`, or the path of a file that is no named zone: the C library's standard time, all year.
                     None => Zone::at_offset(offset),
                 };
             }
@@ -303,6 +305,28 @@ fn is_zone_id(tz: &str) -> bool {
     digits.len() <= 2 && !digits.contains(|c: char| !c.is_ascii_digit()) || ["PST8PDT", "MST7MDT", "CST6CDT", "EST5EDT"].contains(&tz)
 }
 
+/// The zone whose file `tz` is the path of (`:/etc/localtime`, links followed). The last answer is kept: every local time asks.
+fn zone_of_file(tz: &str) -> Option<String> {
+    static LAST: Mutex<Option<(String, Option<String>)>> = Mutex::new(None);
+    let path = tz.strip_prefix(':').unwrap_or(tz);
+    if !path.starts_with('/') {
+        return None;
+    }
+    let mut last = LAST.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some((_, name)) = last.as_ref().filter(|(asked, _)| asked == tz) {
+        return name.clone();
+    }
+    let name = std::fs::canonicalize(path).ok().and_then(|file| zone_name(file.to_str()?).map(str::to_owned));
+    *last = Some((tz.to_owned(), name.clone()));
+    name
+}
+
+/// The zone a file under a `zoneinfo` directory describes.
+fn zone_name(file: &str) -> Option<&str> {
+    let (_, name) = file.split_once("/zoneinfo/")?;
+    Some(name.strip_prefix("posix/").or_else(|| name.strip_prefix("right/")).unwrap_or(name))
+}
+
 /// Seconds east of UTC of the standard time the C library reads in `TZ`.
 fn c_library_offset() -> i32 {
     unsafe extern "C" {
@@ -320,9 +344,8 @@ fn c_library_offset() -> i32 {
 fn host_zone() -> Option<Zone> {
     let localtime = std::fs::canonicalize("/etc/localtime").ok()?;
     let text = localtime.to_str()?;
-    if let Some((_, tail)) = text.split_once("/zoneinfo/") {
-        let tail = tail.strip_prefix("posix/").or_else(|| tail.strip_prefix("right/")).unwrap_or(tail);
-        return Some(Zone::find_exact(tail).unwrap_or_else(Zone::utc));
+    if let Some(name) = zone_name(text) {
+        return Some(Zone::find_exact(name).unwrap_or_else(Zone::utc));
     }
     // A copy instead of a link: the zone file with the same bytes.
     let bytes = std::fs::read(&localtime).ok()?;
