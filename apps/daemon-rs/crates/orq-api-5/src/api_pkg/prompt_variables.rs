@@ -316,8 +316,5 @@ fn format_prompt_time(now: Date, time_zone: Option<&str>) -> String {
 }
 
 #[cfg(test)]
-#[path = "prompt_variable_values_test.rs"]
-mod prompt_variable_values_test;
-#[cfg(test)]
 #[path = "prompt_variables_test.rs"]
 mod prompt_variables_test;

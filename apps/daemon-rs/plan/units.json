@@ -827,7 +827,6 @@
    "apps/daemon/src/devices/direct/gate.test.ts",
    "packages/api/src/changed-file-kind.test.ts",
    "packages/api/src/machines.test.ts",
-   "packages/api/src/prompt-variable-values.test.ts",
    "packages/api/src/prompt-variables.test.ts",
    "packages/api/src/self-update.test.ts",
    "packages/api/src/session-profiles.test.ts",
@@ -1294,7 +1293,8 @@
    "apps/daemon/src/workflows/nodes/http.ts",
    "apps/daemon/src/workflows/nodes/process.ts",
    "apps/daemon/src/workflows/sandbox/log-reader.ts",
-   "apps/daemon/src/workflows/sandbox/redact.ts"
+   "apps/daemon/src/workflows/sandbox/redact.ts",
+   "apps/daemon/src/zip-records.ts"
   ],
   "tests": [
    "apps/daemon/src/git-remote-url.test.ts",
@@ -1889,6 +1889,7 @@
    "apps/daemon/src/devices/hosts/box/local-namespace.ts",
    "apps/daemon/src/devices/hosts/box/remote.ts",
    "apps/daemon/src/devices/hosts/box/rental.ts",
+   "apps/daemon/src/devices/hosts/android-common.ts",
    "apps/daemon/src/devices/hosts/local-android.ts"
   ],
   "tests": [
@@ -3556,6 +3557,7 @@
    "apps/daemon/src/server-testing.ts",
    "apps/daemon/src/usage-sources.bench.ts",
    "apps/daemon/src/usage-tokens.bench.ts",
+   "apps/daemon/src/workflows/testing/scratch.ts",
    "apps/daemon/src/ws-data.ts",
    "apps/daemon/src/ws-testing.ts",
    "packages/api/src/agent-chat/message-liveness.test.ts",
