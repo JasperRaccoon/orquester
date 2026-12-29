@@ -6,21 +6,14 @@
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { mulberry } from '../../../rt-js/tests/oracle/lib.mjs';
 import { decode, encode, evaluate, lib } from './encode.mjs';
 
 const [out = fileURLToPath(new URL('../golden', import.meta.url)), seeds = '1', first = '1'] = process.argv.slice(2);
 const { parse, LocalDate, LocalTime, LocalDateTime, OffsetDateTime } = lib;
 
-function mulberry(seed) {
-  let a = (seed * 2654435761) >>> 0;
-  return () => {
-    a = (a + 0x6d2b79f5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-let random = mulberry(1);
+const randomOf = (seed) => mulberry((seed * 2654435761) >>> 0);
+let random = randomOf(1);
 const int = (n) => Math.floor(random() * n);
 const pick = (list) => list[int(list.length)];
 const chance = (p) => random() < p;
@@ -282,7 +275,7 @@ function format() {
 const collect = (name, count, build) => {
   const vectors = [];
   for (let i = 0; i < count; i++) {
-    random = mulberry(+first * 100003 + i);
+    random = randomOf(+first * 100003 + i);
     try {
       vectors.push(JSON.stringify(evaluate({ call: build(i) })));
     } catch (error) {

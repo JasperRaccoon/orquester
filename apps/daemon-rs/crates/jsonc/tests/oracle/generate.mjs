@@ -4,6 +4,7 @@
 import { createRequire } from "node:module";
 import { writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { mulberry } from "../../../rt-js/tests/oracle/lib.mjs";
 
 const require = createRequire(new URL("../../../../../daemon/package.json", import.meta.url));
 const j = require("jsonc-parser");
@@ -11,14 +12,7 @@ if (require("jsonc-parser/package.json").version !== "3.3.1") throw new Error("e
 const count = Number(process.argv[2] ?? 80);
 const out = process.argv[3] ?? fileURLToPath(new URL("../golden/oracle.json", import.meta.url));
 
-// Deterministic randomness (mulberry32).
-let seed = Number(process.env.SEED ?? 1);
-const random = () => {
-  seed = (seed + 0x6d2b79f5) | 0;
-  let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
-  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-};
+const random = mulberry(Number(process.env.SEED ?? 1));
 const int = (n) => Math.floor(random() * n);
 const pick = (list) => list[int(list.length)];
 

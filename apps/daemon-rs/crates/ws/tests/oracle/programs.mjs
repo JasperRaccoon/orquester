@@ -8,6 +8,7 @@ import { duplexPair } from "node:stream";
 import zlib from "node:zlib";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { mulberry } from "../../../rt-js/tests/oracle/lib.mjs";
 
 const require = createRequire(new URL("../../../../../daemon/package.json", import.meta.url));
 const { WebSocket, WebSocketServer } = require("ws");
@@ -363,10 +364,6 @@ function named() {
 }
 
 // Random ones.
-function rng(seed) {
-  let s = seed >>> 0;
-  return () => { s = (s + 0x6d2b79f5) >>> 0; let t = s; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 2 ** 32; };
-}
 function random(r) {
   const int = (n) => Math.floor(r() * n);
   const pick = (...a) => a[int(a.length)];
@@ -422,7 +419,7 @@ function random(r) {
 
 const [count = 150, seed = 1, width = 12] = process.argv.slice(2).map(Number);
 const list = process.argv[2] ? [] : Object.entries(named()).map(([name, spec]) => ({ name, spec }));
-const r = rng(seed);
+const r = mulberry(seed);
 for (let i = 0; i < count; i++) list.push({ name: `random ${seed}.${i}`, spec: random(r) });
 // The first ones pay for the compiling.
 for (const spec of Object.values(named()).slice(0, 12)) await program(spec);

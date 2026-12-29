@@ -2,6 +2,7 @@
 // Run from anywhere: node tests/oracle/graphlib.mjs
 import { createRequire } from "node:module";
 import { writeFileSync } from "node:fs";
+import { mulberry } from "../../../rt-js/tests/oracle/lib.mjs";
 
 const require = createRequire(new URL("../../../../../../packages/api/package.json", import.meta.url));
 const dagre = require("@dagrejs/dagre");
@@ -9,13 +10,7 @@ const { layout, debug } = dagre;
 const graphlib = createRequire(require.resolve("@dagrejs/dagre"))("@dagrejs/graphlib");
 const { Graph, alg, json } = graphlib;
 
-let seed = 7;
-const random = () => {
-  seed = (seed + 0x6d2b79f5) | 0;
-  let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
-  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-};
+const random = mulberry(7);
 const int = (from, to) => from + Math.floor(random() * (to - from + 1));
 const pick = (list) => list[Math.floor(random() * list.length)];
 const chance = (p) => random() < p;

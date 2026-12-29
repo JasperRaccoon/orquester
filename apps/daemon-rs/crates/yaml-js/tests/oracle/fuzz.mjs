@@ -1,14 +1,9 @@
 // Seeded random cases: sources assembled from YAML fragments, mutated real documents, random values, random edits.
+import { mulberry } from "../../../rt-js/tests/oracle/lib.mjs";
 import { PARSE_OPTIONS, STRINGIFY_OPTIONS, TEXT_OPTIONS } from "./cases.mjs";
 
 export function fuzz(n, seed, corpus, docs, strings, encode) {
-  let a = seed * 0x9e3779b1;
-  const rnd = () => {
-    a = (a + 0x6d2b79f5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
+  const rnd = mulberry(seed * 0x9e3779b1);
   const int = (k) => Math.floor(rnd() * k);
   const pick = (l) => l[int(l.length)];
   const chance = (p) => rnd() < p;

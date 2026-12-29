@@ -3,6 +3,7 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
+import { mulberry } from "../../../rt-js/tests/oracle/lib.mjs";
 import { sdk, writeGolden } from "./fake.mjs";
 
 const S = "11111111-1111-4111-8111-111111111111";
@@ -93,13 +94,7 @@ await want("parallel tools, answered twice", [u("u1", null), calls("c1", "u1", "
 
 // ---- fuzz
 const [count = 150, seed = 7, output] = process.argv.slice(2);
-let state = Number(seed);
-const rnd = () => {
-  state = (state + 0x6d2b79f5) | 0;
-  let t = Math.imul(state ^ (state >>> 15), 1 | state);
-  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-};
+const rnd = mulberry(Number(seed));
 const chance = (p) => rnd() < p;
 const pick = (list) => list[Math.floor(rnd() * list.length)];
 const fuzz = [];
