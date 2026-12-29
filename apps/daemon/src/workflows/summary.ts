@@ -30,12 +30,8 @@ export interface WorkflowSummaryDeps {
   runStore: Pick<RunStore, "latestForWorkflow" | "activeForWorkflow">;
   /** The engine's live trigger state (schedule cursors, git poller), when it runs. */
   triggerState?: (workflowId: string, nodeId: string) => TriggerState | undefined;
-  /** How a project-repo trigger names the project; derived from the definition when absent. */
-  projectName?: string;
   /** Validation context (secret names, saved prompt ids, workflow ids, agent catalogue) for the errors. */
   validation?: ValidateWorkflowOptions;
-  /** "Today" for the next-run text. */
-  now?: Date;
 }
 
 /**
@@ -80,7 +76,7 @@ function workflowProjectName(workflow: Workflow): string | undefined {
 }
 
 export function buildWorkflowSummary(workflow: Workflow, deps: WorkflowSummaryDeps): WorkflowSummary {
-  const projectName = deps.projectName ?? workflowProjectName(workflow);
+  const projectName = workflowProjectName(workflow);
   const triggers: WorkflowTriggerSummary[] = [];
   const runTrigger = manualTriggerFor(workflow);
   for (const node of workflow.nodes) {
@@ -92,8 +88,7 @@ export function buildWorkflowSummary(workflow: Workflow, deps: WorkflowSummaryDe
       text: triggerSummaryText(node, {
         ...(projectName !== undefined ? { projectName } : {}),
         nextRunAt: state?.nextRunAt ?? null,
-        timeZone: workflow.settings.timezone,
-        ...(deps.now !== undefined ? { now: deps.now } : {})
+        timeZone: workflow.settings.timezone
       })
     };
     if (state?.nextRunAt !== undefined) trigger.nextRunAt = state.nextRunAt;

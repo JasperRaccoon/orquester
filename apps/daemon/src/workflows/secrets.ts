@@ -34,17 +34,6 @@ export interface WorkflowSecretsServiceOptions {
   logger?: Pick<Console, "warn" | "error">;
 }
 
-/** A copy whose every map has no prototype (structuredClone would give them `Object.prototype`). */
-function cloneSecretsFile(file: WorkflowSecretsFile): WorkflowSecretsFile {
-  const copy = createDefaultWorkflowSecretsFile();
-  Object.assign(copy.global, file.global);
-  for (const [id, scope] of Object.entries(file.workflows)) copy.workflows[id] = Object.assign(nullProtoRecord(), scope);
-  Object.assign(copy.extra!, file.extra ?? {});
-  Object.assign(copy.rejected!.global, file.rejected?.global ?? {});
-  Object.assign(copy.rejected!.workflows, file.rejected?.workflows ?? {});
-  return copy;
-}
-
 function validName(name: unknown): name is string {
   return typeof name === "string" && WORKFLOW_SECRET_NAME_PATTERN.test(name);
 }
@@ -78,7 +67,7 @@ export class WorkflowSecretsService implements SecretStore {
     try {
       this.data = parseWorkflowSecretsFile(JSON.parse(text));
     } catch (error) {
-      // The parse error of a JSON file quotes no value (JSON.parse names a position only).
+      // A JSON error's message is never logged: it may quote the text, a secret included.
       const detail = error instanceof SyntaxError ? "not JSON" : error instanceof Error ? error.message : "invalid";
       const aside = `${this.file}.corrupt-${new Date().toISOString().replace(/[:.]/g, "-")}`;
       try {
@@ -91,11 +80,6 @@ export class WorkflowSecretsService implements SecretStore {
       this.data = createDefaultWorkflowSecretsFile();
       this.logger.warn(`workflow-secrets.json is unreadable (${detail}); moved it to ${aside} and started with no secrets.`);
     }
-  }
-
-  /** Whether mutations are refused this run (the file on disk cannot be replaced safely). */
-  get blocked(): string | null {
-    return this.blockedReason;
   }
 
   list(workflowId?: string): WorkflowSecretName[] {
@@ -146,14 +130,9 @@ export class WorkflowSecretsService implements SecretStore {
       throw new WorkflowError(400, "SECRET_INVALID", "workflowId must be a non-empty string.");
     }
     const entry = { value, updatedAt: new Date().toISOString() };
-    const next = cloneSecretsFile(this.data);
-    if (workflowId === undefined) next.global[name] = entry;
-    else {
-      const scope = Object.hasOwn(next.workflows, workflowId) ? next.workflows[workflowId]! : nullProtoRecord<typeof entry>();
-      scope[name] = entry;
-      next.workflows[workflowId] = scope;
-    }
-    this.data = next;
+    if (workflowId !== undefined && !Object.hasOwn(this.data.workflows, workflowId)) this.data.workflows[workflowId] = nullProtoRecord();
+    const scope = workflowId === undefined ? this.data.global : this.data.workflows[workflowId]!;
+    scope[name] = entry;
     await this.persist();
     this.emitChanged(workflowId ?? null);
   }
@@ -166,13 +145,8 @@ export class WorkflowSecretsService implements SecretStore {
     if (workflowId !== undefined && (typeof workflowId !== "string" || !Object.hasOwn(this.data.workflows, workflowId))) return false;
     const scope = workflowId === undefined ? this.data.global : this.data.workflows[workflowId]!;
     if (!Object.hasOwn(scope, name)) return false;
-    const next = cloneSecretsFile(this.data);
-    if (workflowId === undefined) delete next.global[name];
-    else {
-      delete next.workflows[workflowId]![name];
-      if (Object.keys(next.workflows[workflowId]!).length === 0) delete next.workflows[workflowId];
-    }
-    this.data = next;
+    delete scope[name];
+    if (workflowId !== undefined && Object.keys(scope).length === 0) delete this.data.workflows[workflowId];
     await this.persist();
     this.emitChanged(workflowId ?? null);
     return true;
@@ -181,9 +155,7 @@ export class WorkflowSecretsService implements SecretStore {
   /** Cascade of a workflow delete. A read-only store holds nothing to delete and must not fail the delete it follows. */
   async deleteForWorkflow(workflowId: string): Promise<void> {
     if (this.blockedReason !== null || typeof workflowId !== "string" || !Object.hasOwn(this.data.workflows, workflowId)) return;
-    const next = cloneSecretsFile(this.data);
-    delete next.workflows[workflowId];
-    this.data = next;
+    delete this.data.workflows[workflowId];
     await this.persist();
     this.emitChanged(workflowId);
   }

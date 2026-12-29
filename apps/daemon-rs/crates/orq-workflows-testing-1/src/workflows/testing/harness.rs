@@ -7,7 +7,7 @@ use super::fakes::{
 use async_trait::async_trait;
 use indexmap::IndexMap;
 use orq_api_5::api_pkg::{
-    AgentAccountsResponse, HtmlRenderReference, UsageResponse, Workflow, WorkflowNodeType, WorkflowRunStatus, WorkflowRunSummary, WorkflowSummary,
+    AgentAccountsResponse, HtmlRenderReference, UsageResponse, Workflow, WorkflowNodeType, WorkflowRunStatus, WorkflowRunSummary,
     WorkflowsEventType,
 };
 use orq_config_3::config_pkg::AccountCooldown;
@@ -19,6 +19,7 @@ use orq_workflows_1::workflows::contracts::{
     AccountsReader, ChatClient, Clock, CooldownStore, MintId, NodeExecutionContext, NodeExecutor, NodeExecutorRegistry, NodeResult,
     PromptRenderInput, PromptRendered, PromptRenderer, RunStore, SandboxRunner, SavedPromptBody, UsageReader, WorkflowNotifier,
 };
+use orq_workflows_2::workflows::summary::{WorkflowSummaryDeps, build_workflow_summary};
 use orq_workflows_3::workflows::engine::{EngineServiceDeps, WorkflowEngineOptions, WorkflowRuntimeEngine, create_workflow_engine};
 use orq_workflows_nodes_1::workflows::nodes::{NodeExecutorsOptions, create_node_executors};
 use rt::events::Subscription;
@@ -235,27 +236,8 @@ pub fn create_harness(options: HarnessOptions) -> Harness {
     let notified: Rc<RefCell<Vec<NotifiedRun>>> = Rc::default();
     let mut executors = create_node_executors(NodeExecutorsOptions::default());
     executors.extend(options.executors);
-    let runs = run_store.clone();
-    let summarize = move |workflow: &Rc<Workflow>| {
-        Ok(WorkflowSummary {
-            id: workflow.id.clone(),
-            name: workflow.name.clone(),
-            description: None,
-            enabled: workflow.enabled,
-            revision: workflow.revision,
-            project: workflow.project.clone(),
-            triggers: Vec::new(),
-            node_count: workflow.nodes.len(),
-            error_count: 0,
-            errors: None,
-            errors_omitted: None,
-            last_run: runs.latest_for_workflow(&workflow.id),
-            active_runs: runs.active_for_workflow(&workflow.id),
-            notify: None,
-            created_at: workflow.created_at.clone(),
-            updated_at: workflow.updated_at.clone(),
-        })
-    };
+    let summaries = WorkflowSummaryDeps::new(run_store.clone());
+    let summarize = move |workflow: &Rc<Workflow>| Ok(build_workflow_summary(workflow, &summaries));
     let published = events.clone();
     let engine = create_workflow_engine(WorkflowEngineOptions {
         store: store.clone(),

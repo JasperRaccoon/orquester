@@ -13,7 +13,7 @@
 //!      detached and survive); the stores flush after it.
 //!
 //! The summary is built here and never delegates to `engine.summarize`: the routes' `summarize_workflow` delegates TO the engine, which calls
-//! this builder; a builder that called back would recurse (the engine refuses the loop and fails).
+//! this builder; a builder that called back would recurse without end.
 //!
 //! Trigger state changes without a definition change (a scheduler reconcile computing `next_run_at` after the edit's own `workflow.upserted`
 //! went out, a poll starting or stopping to fail): a small watcher republishes `workflow.upserted` when a workflow's (next_run_at, last_error)
@@ -147,6 +147,7 @@ fn errors_print(error_count: Value, errors: &Value) -> Value {
 // moves without an edit (a provider probed, a CLI updated): a row whose errors changed goes out again, so the rail's problem chip follows the
 // catalogue. Reading the context is what refreshes a stale catalogue reading (`current()`), so this also keeps it fresh.
 impl Shared {
+    /// Live trigger state of one trigger node (schedule: `next_run_at`; git: `last_poll_at` / `last_error`).
     fn trigger_state(&self, workflow_id: &str, node_id: &str) -> Option<TriggerState> {
         let (scheduler, poller) = (self.scheduler.borrow().clone(), self.poller.borrow().clone());
         let schedule = scheduler.and_then(|scheduler| scheduler.trigger_state(workflow_id, node_id));
@@ -163,9 +164,7 @@ impl Shared {
         let deps = WorkflowSummaryDeps {
             run_store: self.run_store.clone(),
             trigger_state: Some(Rc::new(move |workflow_id, node_id| this.trigger_state(workflow_id, node_id))),
-            project_name: None,
             validation: Some(self.service.validation_options(Some(&workflow.id))),
-            now: None,
         };
         build_workflow_summary(workflow, &deps)
     }
@@ -281,11 +280,6 @@ impl WorkflowDaemon {
     /// The rail row: the ONE builder (never `summarize_workflow`, which delegates back to the engine).
     pub fn summarize(&self, workflow: &Rc<Workflow>) -> WorkflowSummary {
         self.shared.summarize(workflow)
-    }
-
-    /// Live trigger state of one trigger node (schedule: `next_run_at`; git: `last_poll_at` / `last_error`).
-    pub fn trigger_state(&self, workflow_id: &str, node_id: &str) -> Option<TriggerState> {
-        self.shared.trigger_state(workflow_id, node_id)
     }
 
     /// After `agent_chat.init()`, with the daemon's own client: resume, run, then arm the triggers. Fails only when the runtime does not start;

@@ -1,5 +1,3 @@
-// projects.ts, prompt-renderer.ts, notifier.ts, sweepers.ts, scheduler-queue.ts, factory.ts.
-
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";

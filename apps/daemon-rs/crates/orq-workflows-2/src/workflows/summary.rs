@@ -8,7 +8,6 @@ use orq_api_5::api_pkg::{
     workflow_agent_catalog_key, workflow_run_inputs, workflow_summary_errors,
 };
 use orq_config_3::config_pkg::{WorkflowProject, WorkflowProjectSource};
-use rt::date::Date;
 use rt::{json, path, sort};
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -36,17 +35,13 @@ pub struct WorkflowSummaryDeps {
     pub run_store: Rc<dyn RunSummaries>,
     /// The engine's live trigger state (schedule cursors, git poller), when it runs: `(workflow_id, node_id)`.
     pub trigger_state: Option<Rc<dyn Fn(&str, &str) -> Option<TriggerState>>>,
-    /// How a project-repo trigger names the project; derived from the definition when absent.
-    pub project_name: Option<String>,
     /// Validation context (secret names, saved prompt ids, workflow ids, agent catalogue) for the errors.
     pub validation: Option<ValidateWorkflowOptions>,
-    /// "Today" for the next-run text.
-    pub now: Option<Date>,
 }
 impl WorkflowSummaryDeps {
     /// The run store alone.
     pub fn new(run_store: Rc<dyn RunSummaries>) -> Self {
-        Self { run_store, trigger_state: None, project_name: None, validation: None, now: None }
+        Self { run_store, trigger_state: None, validation: None }
     }
 }
 
@@ -110,7 +105,7 @@ fn workflow_project_name(workflow: &Workflow) -> Option<String> {
 
 /// The rail row.
 pub fn build_workflow_summary(workflow: &Rc<Workflow>, deps: &WorkflowSummaryDeps) -> WorkflowSummary {
-    let project_name = deps.project_name.clone().or_else(|| workflow_project_name(workflow));
+    let project_name = workflow_project_name(workflow);
     let run_trigger = manual_trigger_for(&workflow.nodes, None).map(|trigger| &trigger.node.id);
     let mut triggers = Vec::new();
     for node in workflow.nodes.iter().filter(|node| is_trigger_type(node.node_type())) {
@@ -119,7 +114,7 @@ pub fn build_workflow_summary(workflow: &Rc<Workflow>, deps: &WorkflowSummaryDep
             project_name: project_name.clone(),
             next_run_at: state.next_run_at.clone().flatten(),
             time_zone: Some(workflow.settings.timezone.clone()),
-            now: deps.now,
+            now: None,
         };
         // What a run must pass, on the manual trigger a run starts from: the Run now form and `list_workflows` read it
         // here.

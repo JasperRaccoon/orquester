@@ -1,11 +1,12 @@
 // Automated workflows — an engine wired to in-memory fakes, for tests.
 
-import type { UsageResponse, Workflow, WorkflowSummary, WorkflowsEventType } from "@orquester/api";
+import type { UsageResponse, Workflow, WorkflowsEventType } from "@orquester/api";
 
 import type { DaemonApi } from "../../mcp/daemon-api.ts";
 import type { NodeExecutionContext, NodeExecutor, NodeExecutorRegistry, NodeResult, WorkflowNotifier } from "../contracts.ts";
 import { createWorkflowEngine, type WorkflowRuntimeEngine } from "../engine.ts";
 import { createNodeExecutors } from "../nodes/index.ts";
+import { buildWorkflowSummary } from "../summary.ts";
 import {
   FakeProjects,
   FakeSandbox,
@@ -91,20 +92,7 @@ export function createHarness(options: HarnessOptions = {}): Harness {
   const events: PublishedEvent[] = [];
   const notified: { status: string; workflowId: string }[] = [];
   const executors: NodeExecutorRegistry = { ...createNodeExecutors(), ...(options.executors ?? {}) };
-  const summarize = (workflow: Workflow): WorkflowSummary => ({
-    id: workflow.id,
-    name: workflow.name,
-    enabled: workflow.enabled,
-    revision: workflow.revision,
-    project: workflow.project,
-    triggers: [],
-    nodeCount: workflow.nodes.length,
-    errorCount: 0,
-    activeRuns: runStore.activeForWorkflow(workflow.id),
-    ...(runStore.latestForWorkflow(workflow.id) ? { lastRun: runStore.latestForWorkflow(workflow.id)! } : {}),
-    createdAt: workflow.createdAt,
-    updatedAt: workflow.updatedAt
-  });
+  const summarize = (workflow: Workflow) => buildWorkflowSummary(workflow, { runStore });
   const engine = createWorkflowEngine({
     store,
     runStore,

@@ -161,11 +161,6 @@ export class WorkflowService implements WorkflowStore {
     }
   }
 
-  /** Why mutations are refused this run, or null. */
-  get blocked(): string | null {
-    return this.blockedReason;
-  }
-
   // ---- WorkflowStore ------------------------------------------------------------------------
 
   list(): Workflow[] {
@@ -213,21 +208,13 @@ export class WorkflowService implements WorkflowStore {
 
   /** The Agent Profile ids validation checks agent blocks against, or undefined while not known. */
   profileIds(): string[] | undefined {
-    try {
-      const ids = this.sessionProfileIds();
-      return ids ? [...ids] : undefined;
-    } catch {
-      return undefined;
-    }
+    const ids = this.sessionProfileIds();
+    return ids ? [...ids] : undefined;
   }
 
   /** The host's agent catalogue as validation last read it, or undefined. */
   catalog(): WorkflowAgentCatalog | undefined {
-    try {
-      return this.agentCatalog();
-    } catch {
-      return undefined;
-    }
+    return this.agentCatalog();
   }
 
   problems(workflow: Workflow): WorkflowProblem[] {
