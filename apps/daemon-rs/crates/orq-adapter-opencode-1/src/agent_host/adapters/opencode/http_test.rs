@@ -1,6 +1,6 @@
 //! The client over a fake `fetch`: what it sends, and what it makes of the answers of the `opencode` fixtures.
 use super::*;
-use rt::fetch::{BodyInit, fetch_fn};
+use rt::fetch::{BodyInit, Headers, fetch_fn};
 use serde_json::json;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -32,19 +32,17 @@ async fn failure(status: u16, body: &'static str) -> Error {
 #[rt::test]
 async fn request_carries_directory_credential_and_body() {
     let (client, calls) = client(200, r#"{"id":"ses_1"}"#);
-    let query = IndexMap::from([("limit".to_owned(), Some("5".to_owned())), ("before".to_owned(), None)]);
-    let options = OpenCodeRequestOptions::new(1_000).body(&json!({ "title": "t" })).query(query);
+    let options = OpenCodeRequestOptions::new(1_000).body(&json!({ "title": "t" }));
     assert_eq!(client.post::<Value>("/session", options).await.unwrap(), json!({ "id": "ses_1" }));
 
     let calls = calls.borrow();
     let (url, init) = &calls[0];
-    assert_eq!(url, "http://opencode.test/session?directory=%2Frepo+a&limit=5");
+    assert_eq!(url, "http://opencode.test/session?directory=%2Frepo+a");
     assert_eq!(init.method.as_deref(), Some("POST"));
     assert!(matches!(&init.body, BodyInit::Text(text) if text == r#"{"title":"t"}"#));
     // base64("opencode:pw")
     let expected = [("accept", "application/json"), ("authorization", "Basic b3BlbmNvZGU6cHc="), ("content-type", "application/json")];
-    let expected: IndexMap<String, String> = expected.map(|(name, value)| (name.to_owned(), value.to_owned())).into();
-    assert_eq!(client.headers(&[("content-type", "application/json")]), expected);
+    assert_eq!(Headers::new(init.headers.clone()).unwrap().iter().collect::<Vec<_>>(), expected);
 }
 
 /// an answer without a body reads as nothing
@@ -74,16 +72,13 @@ async fn error_envelopes_give_their_message() {
     }
 }
 
-/// only a 404 or an unsealed NotFoundError says the session is gone
+/// only a 404 says the session is gone
 #[rt::test]
 async fn only_a_confirmed_404_is_not_found() {
     let not_found = r#"{"name":"NotFoundError","data":{"message":"gone"}}"#;
     assert!(is_open_code_not_found(&failure(404, not_found).await));
-    // A malformed id answers 500: whatever is named under it is sealed.
+    // A malformed id answers 500, whatever it is named.
     assert!(!is_open_code_not_found(&failure(500, not_found).await));
-    let wrapped = |status| async move { Error::new("resume failed").with_cause(failure(status, not_found).await) };
-    assert!(is_open_code_not_found(&wrapped(404).await));
-    assert!(!is_open_code_not_found(&wrapped(500).await));
     assert!(!is_open_code_not_found(&Error::new("socket hang up")));
 }
 

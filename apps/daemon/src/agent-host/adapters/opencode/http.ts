@@ -1,12 +1,10 @@
 /**
  * Agent host — the OpenCode HTTP client.
  *
- * Plain `fetch`, not `@opencode-ai/sdk`: the SDK in this workspace is 1.18.31
- * while the CLI on this host is **1.18.5**, and the SDK additionally offers
- * `POST /session/{id}/permissions/{permissionID}` — a trap.
- * Every call the adapter makes is one of ~20 routes captured
- * verbatim in `apps/daemon/test/fixtures/opencode/`, so a hand-rolled client
- * is both smaller and pinned to what the server actually answers.
+ * Plain `fetch`, not `@opencode-ai/sdk`: every call the adapter makes is one of
+ * ~20 routes captured verbatim in `apps/daemon/test/fixtures/opencode/`, so a
+ * hand-rolled client is both smaller and pinned to what the server actually
+ * answers.
  *
  * Three rules hold for every call:
  * - **Every call has a deadline**. `withDeadline` aborts the underlying
@@ -72,46 +70,12 @@ function describe(cause: unknown): string {
  * Only this may fall through to a fresh session; anything else must propagate,
  * or a transient blip silently resets a live thread to an empty one.
  *
- * 1.18.5 makes the good case easy — `{"name":"NotFoundError","data":{…}}` with
- * a 404 — and shows exactly what this guards against: a **malformed** session
- * id answers **500** (fixtures README observation 12), which must never read
- * as "session gone, start a new one". An explicit non-404 status therefore
- * **seals its subtree**: a wrapped `NotFoundError` name underneath a 500 does
- * not reclassify it.
+ * A missing session answers 404; a **malformed** session id answers **500**
+ * (fixtures README observation 12), which must never read as "session gone,
+ * start a new one".
  */
 export function isOpenCodeNotFound(cause: unknown): boolean {
-  const seen = new Set<unknown>();
-  const queue: unknown[] = [cause];
-  for (let steps = 0; queue.length > 0 && steps < 32; steps += 1) {
-    const node = queue.shift();
-    if (!isRecord(node) || seen.has(node)) {
-      continue;
-    }
-    seen.add(node);
-
-    const response = node.response;
-    const statuses = [
-      node.status,
-      node.statusCode,
-      isRecord(response) ? response.status : undefined
-    ].filter((status): status is number => typeof status === "number");
-    if (statuses.includes(404)) {
-      return true;
-    }
-    if (statuses.length > 0) {
-      continue;
-    }
-
-    if (typeof node.name === "string" && node.name.toLowerCase() === "notfounderror") {
-      return true;
-    }
-    for (const key of ["cause", "body", "error", "data"] as const) {
-      if (node[key] !== undefined) {
-        queue.push(node[key]);
-      }
-    }
-  }
-  return false;
+  return cause instanceof OpenCodeHttpError && cause.status === 404;
 }
 
 interface OpenCodeClientOptions {
@@ -126,11 +90,9 @@ interface OpenCodeClientOptions {
 
 interface OpenCodeRequestOptions {
   timeoutMs: number;
-  /** Suppressed from the deadline label only; the path is enough for logs. */
+  /** The deadline's label; `opencode <method> <path>` by default. */
   label?: string;
   body?: unknown;
-  query?: Record<string, string | undefined>;
-  signal?: AbortSignal;
 }
 
 /**
@@ -156,14 +118,9 @@ export class OpenCodeClient {
     this.doFetch = options.fetchImpl ?? fetch;
   }
 
-  url(path: string, query?: Record<string, string | undefined>): string {
+  url(path: string): string {
     const url = new URL(`${this.baseUrl}${path}`);
     url.searchParams.set("directory", this.directory);
-    for (const [key, value] of Object.entries(query ?? {})) {
-      if (value !== undefined) {
-        url.searchParams.set(key, value);
-      }
-    }
     return url.toString();
   }
 
@@ -180,12 +137,11 @@ export class OpenCodeClient {
     path: string,
     options: OpenCodeRequestOptions
   ): Promise<T> {
-    const url = this.url(path, options.query);
+    const url = this.url(path);
     const controller = new AbortController();
     const abort = (): void => controller.abort();
     this.hostSignal?.addEventListener("abort", abort, { once: true });
-    options.signal?.addEventListener("abort", abort, { once: true });
-    if (this.hostSignal?.aborted === true || options.signal?.aborted === true) {
+    if (this.hostSignal?.aborted === true) {
       controller.abort();
     }
 
@@ -227,7 +183,6 @@ export class OpenCodeClient {
       );
     } finally {
       this.hostSignal?.removeEventListener("abort", abort);
-      options.signal?.removeEventListener("abort", abort);
     }
   }
 
