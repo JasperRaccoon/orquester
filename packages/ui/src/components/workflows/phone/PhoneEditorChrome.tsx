@@ -33,7 +33,7 @@ import {
 import { cn } from "../../../lib/cn";
 import type { EditorSaveState } from "../../../lib/workflows/editor-store";
 import { ActivityPulse } from "../../ui/activity-pulse";
-import { Glide } from "../../ui/glide";
+import { Segmented } from "../../ui/segmented";
 import { SwitchTrack, useWorkflowNameField } from "../EditorToolbar";
 import { ActionSheet } from "./WorkflowSheet";
 
@@ -171,36 +171,22 @@ export const PhoneViewSwitch: React.FC<{
   liveRuns: number;
 }> = ({ view, onView, liveRuns }) => (
   <div className="shrink-0 border-b border-neutral-800 bg-neutral-950 px-3 py-2 short:py-1">
-    <div role="radiogroup" aria-label="View" className="relative mx-auto flex max-w-2xl gap-0.5 rounded-lg bg-neutral-800/50 p-0.5">
-      <Glide active={view} className="bg-neutral-700/80 shadow-sm [[data-mode=light]_&]:bg-neutral-950" />
-      {(
-        [
-          ["steps", "Steps"],
-          ["canvas", "Canvas"],
-          ["runs", "Runs"]
-        ] as const
-      ).map(([id, label]) => {
-        const active = view === id;
-        return (
-          <button
-            key={id}
-            type="button"
-            role="radio"
-            aria-checked={active}
-            data-glide={active ? "" : undefined}
-            onClick={() => onView(id)}
-            className={cn(
-              "relative flex h-10 flex-1 items-center justify-center gap-1.5 rounded-md text-sm font-medium transition-colors duration-150 short:h-8",
-              FOCUS,
-              active ? "text-neutral-50" : "text-neutral-400 active:text-neutral-200 can-hover:hover:text-neutral-200"
-            )}
-          >
-            {id === "runs" && liveRuns > 0 ? <ActivityPulse size={10} label={`${liveRuns} running`} /> : null}
-            {label}
-          </button>
-        );
-      })}
-    </div>
+    <Segmented
+      label="View"
+      value={view}
+      onChange={onView}
+      fill
+      className="mx-auto max-w-2xl [&>button]:h-10 [&>button]:text-sm short:[&>button]:h-8"
+      options={[
+        { value: "steps", label: "Steps" },
+        { value: "canvas", label: "Canvas" },
+        {
+          value: "runs",
+          label: "Runs",
+          icon: liveRuns > 0 ? <ActivityPulse size={10} label={`${liveRuns} running`} /> : undefined
+        }
+      ]}
+    />
   </div>
 );
 
