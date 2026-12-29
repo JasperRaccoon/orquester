@@ -22,8 +22,8 @@
 //! - `message_docs` is the keyed side of `messages_fts`, the way `items` is the keyed side of `activities_fts`: an FTS5 table has no index
 //!   on its UNINDEXED columns, so "replace message X" or "drop thread Y" against it directly is a full scan. The FTS row's `rowid` IS the
 //!   keyed row's `rowid`. It is also every message's SPAN: written by the first line that names the message (`first_*`), following its
-//!   latest (`seq`), whether or not the message ever has text, a history page must not cut one streamed message in two. A file from before
-//!   these columns fails to prepare and is rebuilt. And its AUTHOR: `role` and `agent_id` (the owning subagent, NULL for the parent
+//!   latest (`seq`), whether or not the message ever has text, a history page must not cut one streamed message in two. And its
+//!   AUTHOR: `role` and `agent_id` (the owning subagent, NULL for the parent
 //!   conversation's own), both the first line's, the fold takes a message's role and owner from its first event and never changes them.
 //!   They are what lets the right rail's History reach a thread's own prompts through the partial index `message_docs_prompts`, which holds
 //!   the parent's `user` rows alone: the FTS row's `role` is UNINDEXED and holds no owner at all, so without them every message of the
@@ -34,26 +34,8 @@
 //!   private use.
 use orq_api_agent_chat_13::api_pkg::agent_chat::CompactionMarkerState;
 
-/// 6: a revert keeps the rows of a surviving turn that lies past a removed one (`truncated_ranges` in `indexer.rs`): a resumed thread's
-/// first live turn is numbered before the replayed history and written after it. No statement changed; a version-5 file lacks those rows.
-///
-/// 5: the merge of two different 4s (2026-09-27), so neither build's version-4 file is this one's. (a) A revert clips every surviving
-/// turn's range at its cut, the first removed turn's first line (`clip_at_cut` in `indexer.rs`). A late event naming a turn stretches its
-/// range past the next turn's start (a turn-end capture, a first-load closer, every row of a call a background agent started there), and a
-/// rewind that kept such a turn left it reaching into the turns it removed, whose rows "Load older" then served again; no statement changed
-/// for it. (b) `message_docs.role` / `.agent_id` / `.turn_id` / `.created_at` and `message_docs_prompts`, each message's author, turn and
-/// stamp, for the thread's prompt list (`queries.rs` `prompts`), and a revert that drops a thread's user messages by the fold's own rule
-/// rather than by position. A version-4 file of the prompts build fits every statement but holds `turns` rows that may reach past a cut;
-/// one of the clipping build has none of (b)'s columns. Both are rebuilt by this number, never by a statement failing to prepare.
-///
-/// 4: taken by each of those two builds for its own half, (a) or (b).
-///
-/// 3: `markers` follows the compaction-marker rule the UI and the MCP share (`IndexedMarkerKind`), the legacy `thread.state.changed` marker
-/// counts, a subagent's own compaction does not. No statement changed; a version-2 file's markers were derived by the old rule, so it is
-/// rebuilt.
-///
-/// 2: `threads.inflight`. Version 1 never shipped, but a file a dev build left behind must read as "another version", deleted and rebuilt,
-/// rather than as a file whose statements fail to prepare.
+/// Compared for equality only: any other version is deleted and rebuilt. Two builds once each shipped a different 4, so never reuse a
+/// number: after merging two bumps, take a new one.
 pub const INDEX_SCHEMA_VERSION: i64 = 6;
 
 /// The `meta` key that carries [`INDEX_SCHEMA_VERSION`].
