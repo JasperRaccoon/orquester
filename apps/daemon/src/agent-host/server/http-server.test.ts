@@ -88,6 +88,7 @@ async function harness(
     adapters?: TestHostOptions["adapters"];
     sessionToolsRefresh?: Parameters<typeof createAgentHostServer>[0]["sessionToolsRefresh"];
     ownership?: TestHostOptions["ownership"];
+    addProviderWatcher?: () => () => void;
   } = {}
 ): Promise<Harness> {
   const dir = await mkdtemp(join(tmpdir(), "agent-host-test-"));
@@ -111,7 +112,8 @@ async function harness(
     startedAt: "1970-01-01T00:00:00.000Z",
     pid: 4242,
     onStop: async () => ({ ok: true, markedThreadIds: [] }),
-    ...(options.sessionToolsRefresh ? { sessionToolsRefresh: options.sessionToolsRefresh } : {})
+    ...(options.sessionToolsRefresh ? { sessionToolsRefresh: options.sessionToolsRefresh } : {}),
+    ...(options.addProviderWatcher ? { addProviderWatcher: options.addProviderWatcher } : {})
   });
   endThreadStreams = (threadId) => server.endThreadStreams(threadId);
   await server.listen();
@@ -1801,7 +1803,14 @@ describe("agent host server — host updates", () => {
 
   it("an event stream whose client goes away while it waits at the thread's gate is never subscribed", async () => {
     const ownership = createThreadOwnership({ foreignThreadIds: ["arriving"] });
-    const h = await harness({ ownership });
+    const watcher: string[] = [];
+    const h = await harness({
+      ownership,
+      addProviderWatcher: () => {
+        watcher.push("taken");
+        return () => watcher.push("released");
+      }
+    });
     const subscribed: string[] = [];
     const subscribe = h.host.orchestrator.subscribe;
     h.host.orchestrator.subscribe = (threadId, listener) => {
@@ -1814,6 +1823,7 @@ describe("agent host server — host updates", () => {
     // The request goes on in the microtasks of the adoption's end.
     await new Promise((resolve) => setImmediate(resolve));
     assert.equal(ownership.inFlight("arriving"), 0);
+    assert.deepEqual(watcher, ["taken", "released"]);
     assert.deepEqual(subscribed, []);
   });
 });
