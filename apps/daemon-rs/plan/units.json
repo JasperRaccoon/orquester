@@ -2929,6 +2929,7 @@
   "files": [
    "apps/daemon/src/agent-chat/home-prep.ts",
    "apps/daemon/src/agent-chat/owner.ts",
+   "apps/daemon/src/agent-chat/service.testing.ts",
    "apps/daemon/src/agent-chat/service.ts"
   ],
   "tests": [
@@ -3546,10 +3547,11 @@
    "apps/daemon/src/git.bench.ts",
    "apps/daemon/src/knowledge/routes-data.testing.ts",
    "apps/daemon/src/knowledge/search/search.bench.ts",
+   "apps/daemon/src/path-probes.ts",
    "apps/daemon/src/server-testing.ts",
    "apps/daemon/src/usage-sources.bench.ts",
-   "apps/daemon/src/ws-data.ts",
    "apps/daemon/src/usage-tokens.bench.ts",
+   "apps/daemon/src/ws-data.ts",
    "packages/api/src/agent-chat/message-liveness.test.ts",
    "packages/api/src/agent-chat/message-liveness.ts",
    "packages/api/src/workflows/outline.test.ts",
