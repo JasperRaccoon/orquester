@@ -106,7 +106,6 @@ fn gives_identical_handlers_distinct_ids() {
 // codex hooks: re-keying hooks.state
 
 const SYS: &str = "/home/u/.codex/hooks.json";
-const PATHS: [&str; 3] = [SYS, "/appdir/agent-accounts/codex/a1/home/hooks.json", "/appdir/agent-accounts/codex/a2/home/hooks.json"];
 
 fn managed(event: &str) -> Rc<CodexHookHandler> {
     handler(json!({ "type": "command", "command": format!("'/appdir/hooks/agent-hook.sh' codex {event}"), "timeout": 10 }))
@@ -114,16 +113,14 @@ fn managed(event: &str) -> Rc<CodexHookHandler> {
 
 type State = IndexMap<String, HookStateEntry>;
 
-/// Every handler trusted and on under every path, but for the `enabled` given for its position.
+/// Every handler trusted and on under `SYS`, but for the `enabled` given for its position.
 fn state_for(doc: &CodexHooksDocument, enabled: &[(&str, bool)]) -> State {
     let mut state = State::new();
     for entry in list_hook_entries(doc) {
         let position = entry.position();
         let hash = codex_hook_hash(&entry.event_snake, &entry.handler, entry.matcher.as_deref()).unwrap();
         let enabled = enabled.iter().find(|(id, _)| *id == hook_position_id(&position)).is_none_or(|(_, enabled)| *enabled);
-        for path in PATHS {
-            state.insert(state_key(path, &position), fields(json!({ "enabled": enabled, "trusted_hash": hash })));
-        }
+        state.insert(state_key(SYS, &position), fields(json!({ "enabled": enabled, "trusted_hash": hash })));
     }
     state
 }

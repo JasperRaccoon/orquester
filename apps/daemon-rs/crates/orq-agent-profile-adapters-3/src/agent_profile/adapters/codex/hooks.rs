@@ -22,7 +22,6 @@ use orq_root_1::agent_hooks::is_managed_group;
 use rt::crypto::sha256_hex;
 use rt::json::{self, Map, Value};
 use rt::{Error, Result};
-use serde::{Serialize, Serializer};
 use serde_json::json;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -68,11 +67,6 @@ impl CodexHookGroup {
         }
     }
 }
-impl Serialize for CodexHookGroup {
-    fn serialize<S: Serializer>(&self, s: S) -> std::result::Result<S::Ok, S::Error> {
-        self.to_value().serialize(s)
-    }
-}
 
 /// The whole file; keys other than `hooks` are kept.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -87,11 +81,6 @@ impl CodexHooksDocument {
     pub fn to_value(&self) -> Value {
         let hooks = self.hooks.iter().map(|(event, groups)| (event.clone(), Value::Array(groups.iter().map(CodexHookGroup::to_value).collect())));
         Value::Object(with_field(&self.fields, "hooks", Value::Object(hooks.collect())))
-    }
-}
-impl Serialize for CodexHooksDocument {
-    fn serialize<S: Serializer>(&self, s: S) -> std::result::Result<S::Ok, S::Error> {
-        self.to_value().serialize(s)
     }
 }
 
@@ -168,7 +157,7 @@ pub fn parse_hooks_document(text: &str) -> Result<CodexHooksDocument> {
 
 /// The file's text: two-space JSON and a final newline.
 pub fn serialize_hooks_document(doc: &CodexHooksDocument) -> String {
-    format!("{}\n", json::stringify_pretty(doc, 2))
+    format!("{}\n", json::stringify_pretty(&doc.to_value(), 2))
 }
 
 /// `PreToolUse` → `pre_tool_use`.
@@ -300,7 +289,7 @@ pub fn parse_state_key(key: &str) -> Option<HookStateKey> {
     Some(HookStateKey { path: found.str(1).to_owned(), position })
 }
 
-/// `<event_snake>:<group>:<handler>` (TS `positionId`).
+/// `<event_snake>:<group>:<handler>`.
 pub fn hook_position_id(position: &HookPosition) -> String {
     format!("{}:{}:{}", position.event_snake, position.group_index, position.handler_index)
 }

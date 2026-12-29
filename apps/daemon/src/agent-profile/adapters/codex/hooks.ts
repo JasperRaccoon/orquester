@@ -24,7 +24,7 @@
 
 import { createHash } from "node:crypto";
 import { isManagedGroup } from "../../../agent-hooks.ts";
-import { hookItemId } from "../../infra/index.ts";
+import { hookItemId, stableStringify } from "../../infra/index.ts";
 
 /** A handler as `hooks.json` holds it; unknown fields of an existing handler are kept verbatim. */
 export interface CodexHookHandler {
@@ -144,21 +144,6 @@ const DEFAULT_TIMEOUT_SEC = 600;
 const SHORT_TIMEOUT_DEFAULT_SEC = 1;
 const SHORT_TIMEOUT_MAX_SEC = 3;
 
-/** Recursively sorted keys (Codex's canonical JSON); arrays keep their order. */
-function canonicalize(value: unknown): unknown {
-  if (Array.isArray(value)) {
-    return value.map(canonicalize);
-  }
-  if (isRecord(value)) {
-    const sorted: Record<string, unknown> = {};
-    for (const key of Object.keys(value).sort()) {
-      sorted[key] = canonicalize(value[key]);
-    }
-    return sorted;
-  }
-  return value;
-}
-
 /** The timeout Codex runs (and hashes) a handler with. */
 function effectiveTimeoutSec(snake: string, timeout: unknown): number {
   const short = SHORT_TIMEOUT_EVENTS.has(snake);
@@ -200,7 +185,7 @@ export function codexHookHash(snake: string, handler: CodexHookHandler, matcher:
   if (matcher !== undefined && !MATCHERLESS_EVENTS.has(snake)) {
     identity.matcher = matcher;
   }
-  return `sha256:${createHash("sha256").update(JSON.stringify(canonicalize(identity))).digest("hex")}`;
+  return `sha256:${createHash("sha256").update(stableStringify(identity)).digest("hex")}`;
 }
 
 /** The fields a hook item's id hashes: matcher plus the handler as written. */
@@ -252,7 +237,7 @@ export function parseStateKey(key: string): ({ path: string } & HookPosition) | 
   };
 }
 
-function positionId(position: HookPosition): string {
+export function hookPositionId(position: HookPosition): string {
   return `${position.eventSnake}:${position.groupIndex}:${position.handlerIndex}`;
 }
 
@@ -263,7 +248,7 @@ interface RekeyInput {
   /** The handlers after the edit. */
   after: readonly CodexHookEntry[];
   /**
-   * Where the edit itself moved each old position (`positionId` of before →
+   * Where the edit itself moved each old position (`hookPositionId` of before →
    * position after); an old position missing from the map was removed.
    */
   moved: ReadonlyMap<string, HookPosition>;
@@ -301,7 +286,7 @@ interface RekeyResult {
 export function rekeyHookState(input: RekeyInput): RekeyResult {
   const hashesAfter = new Map<string, string | null>();
   for (const entry of input.after) {
-    hashesAfter.set(positionId(entry), codexHookHash(entry.eventSnake, entry.handler, entry.matcher));
+    hashesAfter.set(hookPositionId(entry), codexHookHash(entry.eventSnake, entry.handler, entry.matcher));
   }
   const pathSet = new Set(input.paths);
   const desired = new Map<string, HookStateEntry>();
@@ -328,7 +313,7 @@ export function rekeyHookState(input: RekeyInput): RekeyResult {
       eventSnake: parsed.eventSnake,
       entry,
       trusted: typeof entry.trusted_hash === "string" ? entry.trusted_hash : null,
-      structural: input.moved.get(positionId(parsed))
+      structural: input.moved.get(hookPositionId(parsed))
     });
   }
   const claim = (item: Pending, position: HookPosition): boolean => {
@@ -342,7 +327,7 @@ export function rekeyHookState(input: RekeyInput): RekeyResult {
 
   const rest1 = pending.filter((item) => {
     const s = item.structural;
-    if (s !== undefined && (item.trusted === null || hashesAfter.get(positionId(s)) === item.trusted)) {
+    if (s !== undefined && (item.trusted === null || hashesAfter.get(hookPositionId(s)) === item.trusted)) {
       return !claim(item, s);
     }
     return true;
@@ -354,7 +339,7 @@ export function rekeyHookState(input: RekeyInput): RekeyResult {
     for (const candidate of input.after) {
       if (
         candidate.eventSnake === item.eventSnake &&
-        hashesAfter.get(positionId(candidate)) === item.trusted &&
+        hashesAfter.get(hookPositionId(candidate)) === item.trusted &&
         claim(item, candidate)
       ) {
         return false;
@@ -384,14 +369,12 @@ export function rekeyHookState(input: RekeyInput): RekeyResult {
   }
   for (const [key, entry] of desired) {
     const current = input.state[key];
-    if (current === undefined || JSON.stringify(canonicalize(current)) !== JSON.stringify(canonicalize(entry))) {
+    if (current === undefined || stableStringify(current) !== stableStringify(entry)) {
       write.set(key, entry);
     }
   }
   return { write, remove };
 }
-
-export { positionId as hookPositionId };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);

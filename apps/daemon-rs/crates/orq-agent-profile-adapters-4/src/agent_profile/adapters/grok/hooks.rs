@@ -23,11 +23,6 @@ pub struct HookLocation {
     pub handler: JsonObject,
 }
 
-/// Whether `value` is an object.
-pub fn is_json_object(value: &Value) -> bool {
-    value.is_object()
-}
-
 /// The matcher when it is a non-empty string: `""` and absent are the same matcher to Grok.
 pub fn normalize_matcher(matcher: Option<&Value>) -> Option<&str> {
     matcher?.as_str().filter(|matcher| !matcher.is_empty())

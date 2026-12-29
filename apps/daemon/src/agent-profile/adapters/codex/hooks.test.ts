@@ -95,21 +95,16 @@ describe("codex hooks — identity and trust", () => {
 
 describe("codex hooks — re-keying hooks.state", () => {
   const SYS = "/home/u/.codex/hooks.json";
-  const A1 = "/appdir/agent-accounts/codex/a1/home/hooks.json";
-  const A2 = "/appdir/agent-accounts/codex/a2/home/hooks.json";
-  const PATHS = [SYS, A1, A2];
   const managed = (event: string) => ({ type: "command", command: `'/appdir/hooks/agent-hook.sh' codex ${event}`, timeout: 10 });
 
   function stateFor(doc: CodexHooksDocument, overrides: Record<string, Record<string, unknown>> = {}) {
     const state: Record<string, Record<string, unknown>> = {};
     for (const entry of listHookEntries(doc)) {
-      for (const path of PATHS) {
-        state[stateKey(path, entry)] = {
-          enabled: true,
-          trusted_hash: codexHookHash(entry.eventSnake, entry.handler, entry.matcher)!,
-          ...(overrides[hookPositionId(entry)] ?? {})
-        };
-      }
+      state[stateKey(SYS, entry)] = {
+        enabled: true,
+        trusted_hash: codexHookHash(entry.eventSnake, entry.handler, entry.matcher)!,
+        ...(overrides[hookPositionId(entry)] ?? {})
+      };
     }
     return state;
   }
