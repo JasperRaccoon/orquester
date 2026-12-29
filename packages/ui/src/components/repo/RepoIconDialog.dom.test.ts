@@ -1,7 +1,7 @@
 /**
  * The repo icon dialog in a DOM: the emoji field is
  * validated before anything is sent, a website failure shows the daemon's
- * refusal in friendly words, and closing mid-request drops only the dialog's
+ * own words, and closing mid-request drops only the dialog's
  * feedback — the store still takes the answer.
  */
 
@@ -165,17 +165,17 @@ describe("repo icon dialog", () => {
     assert.equal(closes, 1);
   });
 
-  it("shows a website failure inline in friendly words", async () => {
+  it("shows a website failure inline in the daemon's words", async () => {
     await render();
     await click(Array.from(document.querySelectorAll('[role="tab"]')).find((tab) => tab.textContent === "Website"));
     await type("Website domain", "https://matssmile.com/about");
     await click(button("Fetch icon"));
     assert.equal(button("Fetch icon")?.disabled, true);
     await act(async () => {
-      api.calls[0].reject(Object.assign(new Error("failed"), { status: 502, body: { code: "FAVICON_UNREACHABLE" }, serverMessage: null }));
+      api.calls[0].reject(Object.assign(new Error("failed"), { status: 502, body: { code: "FAVICON_UNREACHABLE" }, serverMessage: "Couldn't reach matssmile.com." }));
       await api.calls[0].promise.catch(() => undefined);
     });
-    assert.match(document.querySelector('[role="alert"]')?.textContent ?? "", /matssmile\.com/);
+    assert.equal(document.querySelector('[role="alert"]')?.textContent, "Couldn't reach matssmile.com.");
     assert.equal(button("Fetch icon")?.disabled, false);
   });
 
