@@ -9,7 +9,8 @@ import { PluginsService } from "../plugins/plugins-service.ts";
 import { fakeKnowledgeHost, makeModel, makeUvBuild, tempRoot } from "./install/testing.ts";
 import { createKnowledgeGraphUpdater } from "./install/updater.ts";
 import { registerKnowledgeSettingsRoutes } from "./settings-routes.ts";
-import { KnowledgeSettingsError, KnowledgeSettingsService, knowledgeSettingsFrom } from "./settings.ts";
+import { KnowledgeSettingsService, knowledgeSettingsFrom } from "./settings.ts";
+import { KnowledgeError } from "./store/errors.ts";
 
 // The plugin's settings on its plugins.json record, through a real
 // PluginsService over a temp appdir (the runtime install is faked): defaults,
@@ -82,7 +83,7 @@ async function harness(t: TestContext, seed?: unknown) {
 
 async function refused(promise: Promise<unknown>, pattern: RegExp, code = "KNOWLEDGE_INVALID"): Promise<void> {
   await assert.rejects(promise, (error: unknown) => {
-    assert.ok(error instanceof KnowledgeSettingsError);
+    assert.ok(error instanceof KnowledgeError);
     assert.equal(error.status, 400);
     assert.equal(error.code, code);
     assert.match(error.message, pattern);

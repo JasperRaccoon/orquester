@@ -117,7 +117,7 @@ impl Harness {
         .unwrap();
         plugins.start().await;
         let settings =
-            KnowledgeSettingsService::new(KnowledgeSettingsServiceOptions { plugins: plugins.clone(), accounts: Rc::new(Accounts), logger: None });
+            KnowledgeSettingsService::new(KnowledgeSettingsServiceOptions { plugins: plugins.clone(), accounts: Rc::new(Accounts) });
         let changes = Rc::new(Cell::new(0));
         let counted = changes.clone();
         settings.on_change(Rc::new(move || counted.set(counted.get() + 1)));
@@ -134,7 +134,7 @@ impl Harness {
     }
     async fn refused(&self, body: Value, pattern: &Regex, code: KnowledgeErrorCode) {
         let error = self.settings.update(&body).await.expect_err(&body.to_string());
-        let error = error.downcast_ref::<KnowledgeSettingsError>().unwrap();
+        let error = error.downcast_ref::<KnowledgeError>().unwrap();
         assert_eq!((error.status, error.code), (400, code), "{body}");
         assert!(pattern.test(&error.message), "{body}: {}", error.message);
     }

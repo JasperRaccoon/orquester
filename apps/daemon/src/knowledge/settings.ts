@@ -32,26 +32,14 @@ import {
   SYSTEM_ACCOUNT_ID,
   knowledgeLegacyAccountId,
   knowledgeLegacyAccountPolicy,
-  type KnowledgeErrorCode,
   type KnowledgeSettings
 } from "@orquester/api";
-import { accountPolicySchema, createDefaultPluginsConfig, pluginStateOf, storedKnowledgeSettings, type AccountPolicy } from "@orquester/config";
+import { accountPolicySchema, storedKnowledgeSettings, type AccountPolicy } from "@orquester/config";
 import type { KnowledgeSettingsPort } from "./ports.ts";
+import { KnowledgeError } from "./store/errors.ts";
 
 /** Longest model id accepted (ids are short; this only bounds what is stored). */
 export const KNOWLEDGE_MODEL_MAX = 200;
-
-/** A refusal the settings routes answer: `status` with `{ code, message }`. */
-export class KnowledgeSettingsError extends Error {
-  constructor(
-    readonly status: 400 | 404 | 409 | 500,
-    readonly code: KnowledgeErrorCode,
-    message: string
-  ) {
-    super(message);
-    this.name = "KnowledgeSettingsError";
-  }
-}
 
 /** What the settings need from `PluginsService`. */
 export interface KnowledgeSettingsPlugins {
@@ -83,7 +71,7 @@ export interface KnowledgeSettingsServiceOptions {
  * to what that build runs ({@link knowledgeLegacyAccountPolicy}).
  */
 export function knowledgeSettingsFrom(stored: unknown, claudeAccountIds: readonly string[]): KnowledgeSettings {
-  const fields = storedKnowledgeSettings(pluginStateOf({ ...createDefaultPluginsConfig(), plugins: { k: { settings: stored } } }, "k"));
+  const fields = storedKnowledgeSettings({ settings: stored });
   const concurrency =
     fields.concurrency !== undefined && Number.isSafeInteger(fields.concurrency) && fields.concurrency >= KNOWLEDGE_CONCURRENCY_MIN
       ? fields.concurrency
@@ -140,7 +128,7 @@ export class KnowledgeSettingsService implements KnowledgeSettingsPort {
   /**
    * Validate and store a partial update; fields absent from `body` keep their
    * value, and keys this build does not know are ignored. Resolves the settings
-   * as stored. Throws {@link KnowledgeSettingsError} (400): `KNOWLEDGE_INVALID`,
+   * as stored. Throws {@link KnowledgeError} (400): `KNOWLEDGE_INVALID`,
    * or `KNOWLEDGE_UNKNOWN_ACCOUNT` for a policy account of another agent, or a
    * legacy `accountId` that is no Claude account.
    */
@@ -259,10 +247,10 @@ export class KnowledgeSettingsService implements KnowledgeSettingsPort {
   }
 }
 
-function invalid(message: string): KnowledgeSettingsError {
-  return new KnowledgeSettingsError(400, "KNOWLEDGE_INVALID", message);
+function invalid(message: string): KnowledgeError {
+  return new KnowledgeError("KNOWLEDGE_INVALID", message);
 }
 
-function unknownAccount(message: string): KnowledgeSettingsError {
-  return new KnowledgeSettingsError(400, "KNOWLEDGE_UNKNOWN_ACCOUNT", message);
+function unknownAccount(message: string): KnowledgeError {
+  return new KnowledgeError("KNOWLEDGE_UNKNOWN_ACCOUNT", message);
 }

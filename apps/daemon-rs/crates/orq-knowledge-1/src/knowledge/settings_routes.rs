@@ -1,5 +1,5 @@
 //! Port of apps/daemon/src/knowledge/settings-routes.ts
-use super::settings::{KnowledgeSettingsError, KnowledgeSettingsService};
+use super::settings::KnowledgeSettingsService;
 use fastify::{Fastify, Payload, Reply};
 use orq_agent_host_checkpoints_1::plugins::errors::PluginsError;
 use orq_api_5::api_pkg::knowledge_routes;
@@ -37,9 +37,6 @@ struct Routes {
 }
 impl Routes {
     fn fail(&self, reply: &Reply, error: &Error) -> Result<Payload> {
-        if let Some(refused) = error.downcast_ref::<KnowledgeSettingsError>() {
-            return reply.code(refused.status.into()).send(json!({ "code": refused.code, "message": refused.message }));
-        }
         if let Some(refused) = error.downcast_ref::<PluginsError>() {
             return reply.code(refused.status.into()).send(json!({ "code": refused.code, "message": refused.message }));
         }

@@ -22,12 +22,11 @@ use orq_api_5::api_pkg::{
 };
 use orq_config_3::config_pkg::{ACCOUNT_POLICY_SCHEMA, AccountPolicy, PluginState, stored_knowledge_settings};
 use orq_knowledge_linking_1::knowledge::ports::KnowledgeSettingsPort;
-use orq_knowledge_linking_1::knowledge::store::errors::KnowledgeLogger;
+use orq_knowledge_linking_1::knowledge::store::errors::KnowledgeError;
 use orq_root_4::agent_accounts::AgentAccountsService;
 use rt::events::{Emitter, Subscription};
-use rt::json::{self, Map, Value};
-use rt::{Error, ErrorClass, Result, str16};
-use std::borrow::Cow;
+use rt::json::{self, Value};
+use rt::{Error, Result, str16};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -39,37 +38,6 @@ pub const KNOWLEDGE_MODEL_MAX: usize = 200;
 
 /// `Number.MAX_SAFE_INTEGER`.
 const MAX_SAFE_INTEGER: i64 = 9_007_199_254_740_991;
-
-/// A refusal the settings routes answer: `status` with `{ code, message }`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct KnowledgeSettingsError {
-    /// 400, 404, 409 or 500.
-    pub status: u16,
-    pub code: KnowledgeErrorCode,
-    pub message: String,
-}
-impl KnowledgeSettingsError {
-    pub fn new(status: u16, code: KnowledgeErrorCode, message: impl Into<String>) -> Self {
-        Self { status, code, message: message.into() }
-    }
-}
-impl ErrorClass for KnowledgeSettingsError {
-    fn name(&self) -> Cow<'static, str> {
-        "KnowledgeSettingsError".into()
-    }
-    fn message(&self) -> String {
-        self.message.clone()
-    }
-    fn code(&self) -> Option<String> {
-        Some(self.code.as_str().to_owned())
-    }
-    fn props(&self) -> Map<String, Value> {
-        Map::from_iter([("status".to_owned(), self.status.into())])
-    }
-    fn own_keys(&self) -> &'static [&'static str] {
-        &["status", "code", "name"]
-    }
-}
 
 /// A managed account, as the settings read it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -96,8 +64,6 @@ impl KnowledgeSettingsAccounts for AgentAccountsService {
 pub struct KnowledgeSettingsServiceOptions {
     pub plugins: Rc<dyn KnowledgeSettingsPlugins>,
     pub accounts: Rc<dyn KnowledgeSettingsAccounts>,
-    /// `console` when `None`; only `warn` is used.
-    pub logger: Option<Rc<dyn KnowledgeLogger>>,
 }
 
 /// The stored `settings` value (`None`: none), read field by field over the defaults. `claude_account_ids` (the host's Claude accounts, in their order) is
@@ -159,7 +125,7 @@ impl KnowledgeSettingsService {
         self.options.accounts.accounts().into_iter().filter(|account| account.agent == "claude").map(|account| account.id).collect()
     }
     /// Validate and store a partial update; fields absent from `body` keep their value, and keys this build does not know are ignored. Resolves the settings
-    /// as stored. Refused with [`KnowledgeSettingsError`] (400): `KNOWLEDGE_INVALID`, or `KNOWLEDGE_UNKNOWN_ACCOUNT` for a policy account of another agent, or
+    /// as stored. Refused with [`KnowledgeError`] (400): `KNOWLEDGE_INVALID`, or `KNOWLEDGE_UNKNOWN_ACCOUNT` for a policy account of another agent, or
     /// a legacy `accountId` that is no Claude account. A request without a body is `Value::Null`.
     pub async fn update(&self, body: &Value) -> Result<KnowledgeSettings> {
         let patch = self.validate(body)?;
@@ -289,11 +255,11 @@ impl KnowledgeSettingsPort for KnowledgeSettingsService {
 }
 
 fn invalid(message: impl Into<String>) -> Error {
-    KnowledgeSettingsError::new(400, KnowledgeErrorCode::Invalid, message).into()
+    KnowledgeError::new(KnowledgeErrorCode::Invalid, message).into()
 }
 
 fn unknown_account(message: impl Into<String>) -> Error {
-    KnowledgeSettingsError::new(400, KnowledgeErrorCode::UnknownAccount, message).into()
+    KnowledgeError::new(KnowledgeErrorCode::UnknownAccount, message).into()
 }
 
 #[cfg(test)]
