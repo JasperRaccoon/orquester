@@ -10,6 +10,7 @@ import { beforeEach, describe, it, mock } from "node:test";
 
 import type { AuthLoginRequest, AuthSecondFactorChallenge, AuthSecondFactorLoginRequest } from "@orquester/api";
 
+import { mapStorage } from "../lib/agent-chat/test-helpers.ts";
 import { fakeIndexedDb } from "../lib/agent-chat/testing/indexed-db.ts";
 import { ApiError, type ApiClient } from "../lib/api-client.ts";
 import type { UiConnection } from "../types";
@@ -18,11 +19,7 @@ import { useAppStore } from "./app.ts";
 const database = fakeIndexedDb();
 globalThis.indexedDB = database.factory;
 const storage = new Map<string, string>();
-(globalThis as { localStorage?: unknown }).localStorage = {
-  getItem: (key: string) => storage.get(key) ?? null,
-  setItem: (key: string, value: string) => void storage.set(key, value),
-  removeItem: (key: string) => void storage.delete(key)
-};
+(globalThis as { localStorage?: unknown }).localStorage = mapStorage(() => storage);
 // Rebuilding a client opens the shared terminal WebSocket: keep it inert here.
 (globalThis as { WebSocket?: unknown }).WebSocket = class {
   static OPEN = 1;

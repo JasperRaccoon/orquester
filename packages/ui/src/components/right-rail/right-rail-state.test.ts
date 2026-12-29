@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 
+import { mapStorage } from "../../lib/agent-chat/test-helpers.ts";
 import { resetRightRailWidth, rightRailState, setRightRailOpen, setRightRailWidth, subscribeRightRail, toggleRightRailPanel } from "./right-rail-state.ts";
 
 const key = "orquester:right-rail";
@@ -11,10 +12,7 @@ beforeEach(() => {
   stored = new Map();
   Object.defineProperty(globalThis, "localStorage", {
     configurable: true,
-    value: {
-      getItem: (name: string) => stored.get(name) ?? null,
-      setItem: (name: string, value: string) => stored.set(name, value)
-    }
+    value: mapStorage(() => stored)
   });
   setRightRailOpen(null);
   resetRightRailWidth();

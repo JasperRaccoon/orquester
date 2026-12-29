@@ -10,16 +10,13 @@ import { beforeEach, describe, it } from "node:test";
 
 import type { ProjectSummary, SessionSummary } from "@orquester/api";
 
+import { mapStorage } from "../lib/agent-chat/test-helpers.ts";
 import { ApiError, type ApiClient } from "../lib/api-client.ts";
 import { loadSessionProfiles, resetSessionProfiles } from "../lib/session-profiles/store.ts";
 import { useAppStore } from "./app.ts";
 
 const storage = new Map<string, string>();
-(globalThis as { localStorage?: unknown }).localStorage = {
-  getItem: (key: string) => storage.get(key) ?? null,
-  setItem: (key: string, value: string) => void storage.set(key, value),
-  removeItem: (key: string) => void storage.delete(key)
-};
+(globalThis as { localStorage?: unknown }).localStorage = mapStorage(() => storage);
 
 const P = "/w/acme/app";
 const store = () => useAppStore.getState();
