@@ -284,7 +284,7 @@ export function callerTraitsFromDaemon(deps: {
 }
 
 // ---------------------------------------------------------------------------
-// The runtime the daemon wires (index.ts `umcp:t3`)
+// The runtime the daemon wires (`startDaemon`)
 // ---------------------------------------------------------------------------
 
 /** The cards, the store and the port, built together. */

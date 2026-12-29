@@ -111,7 +111,7 @@ export interface WorkflowRouteDeps {
   service: WorkflowService;
   secrets: WorkflowSecretsService;
   runStore: FileRunStore;
-  /** The engine once attached (`attachWorkflowEngine`), else null. Read per request. */
+  /** The engine once `startDaemon` has attached it, else null. Read per request. */
   engine: () => WorkflowEngine | null;
   /** Saved prompt ids, for `POST /api/workflows/validate`. */
   savedPromptIds: () => string[];

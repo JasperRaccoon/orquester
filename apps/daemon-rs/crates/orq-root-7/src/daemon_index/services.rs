@@ -76,7 +76,6 @@ use orq_root_6::registry::{RegistryActionStarted, RegistryService};
 use orq_root_6::sessions::ISessionManager;
 use orq_secret_files_2::secret_files::service::SecretFilesService;
 use orq_secrets_1::secrets::wiring::DaemonSecrets;
-use orq_session_profiles_3::session_profiles::lifecycle::SessionProfileLifecycle;
 use orq_session_profiles_3::session_profiles::service::SessionProfileService;
 use orq_storage_1::storage::guard::StorageGuard;
 use orq_storage_1::storage::scan_service::StorageScanService;
@@ -85,7 +84,6 @@ use orq_workflows_1::workflows::reference_index::WorkflowReferenceIndex;
 use orq_workflows_2::workflows::run_store::FileRunStore;
 use orq_workflows_2::workflows::secrets::WorkflowSecretsService;
 use orq_workflows_2::workflows::service::WorkflowService;
-use orq_workflows_2::workflows::state_store::WorkflowStateStore;
 use rt::abort::AbortSignal;
 use rt::console::Logger;
 use rt::events::Subscription;
@@ -143,8 +141,6 @@ pub struct Services {
     pub agent_profile: Option<Rc<dyn AgentProfiles>>,
     /// Orquester-owned per-session Agent Profiles.
     pub session_profiles: Option<Rc<SessionProfileService>>,
-    /// Agent Profiles' prepared dirs.
-    pub session_profile_lifecycle: Option<Rc<SessionProfileLifecycle>>,
     /// Automated workflow definitions.
     pub workflows: Option<Rc<WorkflowService>>,
     /// The reference index the saved-prompt and Agent Profile routes read, per request. `None`: that of `workflows` (route tests stub
@@ -154,8 +150,6 @@ pub struct Services {
     pub workflow_secrets: Option<Rc<WorkflowSecretsService>>,
     /// Workflow runs on disk.
     pub workflow_runs: Option<Rc<FileRunStore>>,
-    /// Schedule/git cursors and account cooldowns; the engine and triggers own its contents.
-    pub workflow_state: Option<Rc<WorkflowStateStore>>,
     /// The workflow engine, once `start_daemon` attached it.
     pub workflow_engine: RefCell<Option<Rc<dyn WorkflowEngine>>>,
     /// Temporary-project deletes for the workflow delete cascade when the engine cannot do them.
@@ -736,11 +730,7 @@ impl DesktopActionPort for DesktopActions {
 
 /// What the routes call of [`AgentProfileService`].
 #[async_trait(?Send)]
-pub trait AgentProfiles: AgentProfileRouteService {
-    /// The approval-card reads. `None` (a stub's): their routes answer 503.
-    fn previews(self: Rc<Self>) -> Option<Rc<dyn AgentProfilePreviewReads>> {
-        None
-    }
+pub trait AgentProfiles: AgentProfileRouteService + AgentProfilePreviewReads {
     /// The MCP server `id` as the daemon-pointing check reads it.
     async fn mcp_candidate(&self, _agent: AgentProfileAgentId, _id: &str) -> Result<Option<McpCandidate>> {
         missing("services.agentProfile.mcpCandidate")
@@ -749,9 +739,6 @@ pub trait AgentProfiles: AgentProfileRouteService {
 
 #[async_trait(?Send)]
 impl AgentProfiles for AgentProfileService {
-    fn previews(self: Rc<Self>) -> Option<Rc<dyn AgentProfilePreviewReads>> {
-        Some(self)
-    }
     async fn mcp_candidate(&self, agent: AgentProfileAgentId, id: &str) -> Result<Option<McpCandidate>> {
         Self::mcp_candidate(self, agent, id).await
     }

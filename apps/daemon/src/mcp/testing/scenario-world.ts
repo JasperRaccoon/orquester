@@ -569,7 +569,7 @@ export async function scenarioWorld(seed: WorkspaceSeed): Promise<ScenarioWorld>
   const remote = Fastify({ logger: false });
   let internalApi!: InjectDaemonApi;
 
-  // Agent tools: cards and grants (index.ts umcp:t3).
+  // Agent tools: cards and grants, as `startDaemon` wires them.
   const runtime = createAgentToolsRuntime({
     baseDir: appdir,
     publish: (channel, type, payload) => broadcaster.publish(channel, type, payload),
@@ -585,7 +585,7 @@ export async function scenarioWorld(seed: WorkspaceSeed): Promise<ScenarioWorld>
   await runtime.load();
   const disconnectExecutor = connectExecutor(runtime, executorPorts);
 
-  // Lineage queue and reply router (umcp:t5).
+  // Lineage queue and reply router.
   let n = 0;
   const lineage = new LineageService({
     sessions: host.listing, outboxFile: agentChatMergeOutboxFile(appdir), recheckMs: 0, newId: () => `m-${(n += 1)}`,
@@ -600,7 +600,7 @@ export async function scenarioWorld(seed: WorkspaceSeed): Promise<ScenarioWorld>
   await router.load();
   lineage.setDeliveryListener(router);
 
-  // Saved prompts (umcp:t12) and workflows (the engine as startDaemon wires it).
+  // Saved prompts and workflows (the engine as startDaemon wires it).
   const savedPrompts = new SavedPromptsService({ file: savedPromptsPath(appdir), workspacesDir: () => workspacesDir, fsRoot: () => workspacesDir, logger: quiet });
   await savedPrompts.load();
   const secrets = new WorkflowSecretsService({ file: workflowSecretsPath(appdir), logger: quiet });
@@ -644,13 +644,13 @@ export async function scenarioWorld(seed: WorkspaceSeed): Promise<ScenarioWorld>
     converter: createProfileConverter({ tempRoot: agentProfileImportsDir(appdir) })
   });
 
-  // Daemon-pointing MCP servers (umcp:t11): the daemon's bearer and port as the transport checks them.
+  // Daemon-pointing MCP servers: the daemon's bearer and port as the transport checks them.
   const detector = new DaemonMcpDetector(
     { verifyBearer: (token) => token === DAEMON_BEARER, httpPort: () => DAEMON_PORT, publicOrigins: () => [], env: () => undefined },
     { homes, accountHomes: async () => [], projects: () => listProjectDirs(workspacesDir), workspacesRoot: () => workspacesDir, logger: quiet }
   );
 
-  // The chat manifest and its pushes (umcp:t6); the fake host applies every push live.
+  // The chat manifest and its pushes; the fake host applies every push live.
   const refresher = new SessionToolsRefresher({
     thread: (id) => {
       const tab = host.tabs.get(id);

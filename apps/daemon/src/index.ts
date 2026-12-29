@@ -157,18 +157,13 @@ import { ChatScheduledPrompts } from "./agent-chat/scheduled-prompts.ts";
 import { registerScheduledPromptRoutes } from "./agent-chat/scheduled-prompt-routes.ts";
 import { createCooldownStore } from "./workflows/agent/cooldowns.ts";
 import { realClock } from "./workflows/factory.ts";
-// umcp:t5 begin
 import { registerReplySubscriptionRoutes } from "./agent-chat/lineage-routes.ts";
 import { ReplyRouter } from "./agent-chat/replies.ts";
 import { agentChatReplyOutboxFile, selfUpdateRequestPath, tailnetStorePath } from "@orquester/config";
-// umcp:t5 end
 import { registerSecretRequestRoutes, SecretRequestRegistry } from "./agent-chat/secret-requests.ts";
-// umcp:t3 begin
 import { connectExecutor, createAgentToolsRuntime, type AgentToolsRuntime } from "./agent-tools/approval-port.ts";
 import { registerAgentToolsRuntimeRoutes } from "./agent-tools/routes.ts";
 import { executorPorts } from "./mcp/executor.ts";
-// umcp:t3 end
-// umcp:t6 begin
 import { agentHostRoutes, SESSION_TOOLS_REFRESH_TIMEOUT_MS, type SessionToolsRefreshResponse } from "./agent-host/host-protocol.ts";
 import { catalogFor } from "./mcp/catalog/index.ts";
 import { canonicalProjectPath } from "./agent-tools/approval-port.ts";
@@ -176,10 +171,7 @@ import { registerSessionToolsManifestRoute, SessionToolsRefresher } from "./sess
 import { AGENT_PROFILE_CHANNEL, authRoutes, storageRoutes, type AgentProfileAgentId } from "@orquester/api";
 import { PUSH_CHANNEL, PUSH_NOTIFICATION_EVENT_TYPE } from "@orquester/api";
 import { SECRET_FILES_CHANGED, SECRET_FILES_CHANNEL, SECRET_FILES_PLUGIN_ID, type PluginsResponse } from "@orquester/api";
-// umcp:t6 end
-// umcp:t9 begin
 import { registerPushNotifyRoute } from "./push.ts";
-// umcp:t9 end
 import type { ActivityCause } from "./ansi-activity";
 import { TodoError, TodoListManager } from "./todos";
 import { RecentProjectsService, describeProjectPath } from "./recent-projects";
@@ -246,9 +238,7 @@ import { createAgentProfileAdapters } from "./agent-profile/adapters/index.ts";
 import { createProfileConverter } from "./agent-profile/convert.ts";
 import { ProfileImportStore } from "./agent-profile/import.ts";
 import { resolveAgentHomes } from "./agent-profile/homes.ts";
-// umcp:t11 begin
 import { DaemonMcpDetector, listProjectDirs, registerDaemonMcpServersRoutes } from "./agent-profile/daemon-mcp.ts";
-// umcp:t11 end
 import type { ValidationCatalog } from "./workflows/agent/validation-catalog.ts";
 import { consoleWorkflowLogger, createWorkflowDaemon } from "./workflows/daemon-wiring.ts";
 import { createInternalDaemonApi } from "./chat-client/index.ts";
@@ -306,7 +296,6 @@ import {
   type ClientConfig,
   type ConfigVars,
   type DaemonConfig,
-  type DaemonPaths,
   type RemoteConnectionConfig,
   type RemotesConfig,
   type WorkspaceMeta,
@@ -367,7 +356,7 @@ import fastifyStatic from "@fastify/static";
 import websocketPlugin from "@fastify/websocket";
 import { WebSocket as UpstreamWebSocket } from "ws";
 import Fastify, { type FastifyInstance, type FastifyReply } from "fastify";
-import { createReadStream, existsSync, realpathSync, statSync } from "node:fs";
+import { createReadStream, existsSync, realpathSync, statSync, watch } from "node:fs";
 import { chmod, link, lstat, mkdir, open, readFile, readdir, realpath, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
 import { homedir, platform as osPlatform } from "node:os";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
@@ -736,12 +725,6 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
       env.CLAUDE_CONFIG_DIR
         ? join(env.CLAUDE_CONFIG_DIR, ".claude.json")
         : join(resolved.vars.userhome, ".claude.json"),
-    // The ONE path a chat launch may grant Claude project trust for. Accepting
-    // the request's `cwd` would let a client permanently enable an arbitrary
-    // directory's Claude hooks (arbitrary shell as the daemon user, which holds
-    // scoped passwordless sudo) — and, for a system-home thread, for every
-    // future terminal `claude` tab on that path too. Same confinement the fs
-    // routes use: realpath, must be inside `fsRoot`.
     // Attachment read-back. The host resolved and guarded the path (it
     // owns that namespace); the daemon only streams it, with the same
     // attachment headers the other download routes use.
@@ -756,6 +739,12 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
         .header("Content-Disposition", contentDisposition(basename(path)))
         .send(createReadStream(path));
     },
+    // The ONE path a chat launch may grant Claude project trust for. Accepting
+    // the request's `cwd` would let a client permanently enable an arbitrary
+    // directory's Claude hooks (arbitrary shell as the daemon user, which holds
+    // scoped passwordless sudo) — and, for a system-home thread, for every
+    // future terminal `claude` tab on that path too. Same confinement the fs
+    // routes use: realpath, must be inside `fsRoot`.
     resolveTrustedProjectDir: async (projectPath) => {
       if (!projectPath) return null;
       try {
@@ -773,7 +762,6 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
     logger: console
   });
 
-  // boxes: begin
   // Git hosting accounts and the built-in plugins are built here (started below, where they were)
   // because the box modules need both before the session manager exists.
   const accounts = new AccountsService(resolved.accountsFile, resolved.keysDir);
@@ -820,7 +808,6 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
     sshConfigInclude: async () => (await readAppConfigFile(resolved.appConfigFile)).agents.sshConfigInclude,
     logger: console
   });
-  // boxes: end
   // Tailnet: the daemon's tailnet HTTPS address with its 30 s repair, the
   // operator grant and shared previews, whether or not the boxes plugin is on. It compares serve
   // routes with where the HTTP transport actually listens (`httpListening`, set by startHttp).
@@ -1021,7 +1008,7 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
   // Automated workflows: definitions, secrets, runs and runtime
   // state. Each store is tolerant at load — a file it cannot parse is moved aside, one it cannot
   // read leaves that store read-only (503 WORKFLOWS_UNAVAILABLE) — so none of them blocks boot.
-  // The ENGINE is attached later (attachWorkflowEngine, after agentChat.init()); until then the
+  // The ENGINE is attached later (`services.workflowEngine`, after agentChat.init()); until then the
   // routes serve definitions, secrets and run history from these stores alone.
   const workflowSecrets = new WorkflowSecretsService({ file: resolved.workflowSecretsFile, logger: console });
   await workflowSecrets.load();
@@ -1195,7 +1182,6 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
   await usageTokens.init();
   await subagentCacheTtl.init();
   {
-    const { watch } = await import("node:fs");
     // With dozens of live agent sessions the watchers fire continuously; keep
     // the debounce coarse and route the transcript scan through the scanner's
     // rate-limited entry point (leading + trailing run per 30 s window). An
@@ -1316,11 +1302,8 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
         id: event.id,
         activity: event.activity
       } satisfies SessionActivityEvent);
-      // This gate was widened from "agent" to include "agent-chat".
-      // A chat tab produces no bells and no managed-hook events, so in practice
-      // its pushes come from the protocol path in `agent-chat/summary.ts`; the
-      // gate is widened anyway so a future chat-side `activity` emission is not
-      // silently swallowed here.
+      // A chat tab emits no bell or hook activity (its pushes come from
+      // `agent-chat/summary.ts`); it still passes, so one that did would be pushed.
       if (event.kind !== "agent" && event.kind !== "agent-chat") {
         return;
       }
@@ -1658,7 +1641,6 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
     // A pending card is a pending question for the tab, the Attention Center and push.
     onChange: (threadId) => agentChat.secretRequestsChanged(threadId)
   });
-  agentChat.setSecretRequests(secretRequests);
   // Knowledge Graph plugin: the server's knowledge graphs for agent chats. Built
   // here (it follows the plugin record, the chats' tabs and the Agent Profiles), started below once
   // the daemon's in-process API exists; while the plugin is off nothing of it is read, indexed or loaded.
@@ -1795,8 +1777,7 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
     desktops, desktopAudio,
     agentProfile,
     sessionProfiles,
-    sessionProfileLifecycle,
-    workflows, workflowSecrets, workflowRuns, workflowState, workflowEngine: null, internalApi: null,
+    workflows, workflowSecrets, workflowRuns, workflowEngine: null, internalApi: null,
     lineage,
     limitRecovery,
     scheduledPrompts,
@@ -1814,7 +1795,6 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
     tailnet,
     storage: { scans: storageScans, guard: storageGuard }
   };
-  // umcp:t3 begin
   // Orquester approval cards (memory only; a journal of open ids resolves a crash's leftovers as
   // cancelled) and `agent-tools.json` (the grants). A pending card is pending user input like a
   // secret card; a closed chat's cards and chat grants go.
@@ -1833,37 +1813,31 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
     list: (threadId) => secretRequests.list(threadId),
     approvals: (threadId) => agentToolsRuntime.approvals.pendingTitles(threadId)
   });
-  agentChat.chat.lifecycle.on("closed", ({ id, rolledBack }: { id: string; rolledBack?: boolean }) => {
-    if (!rolledBack) agentToolsRuntime.threadClosed(id);
-  });
+  // What a closed chat leaves behind ends with it; a fork's own rollback is not a close.
+  const onChatClosed = (closed: (id: string) => void): void => {
+    agentChat.chat.lifecycle.on("closed", ({ id, rolledBack }: { id: string; rolledBack?: boolean }) => {
+      if (!rolledBack) closed(id);
+    });
+  };
+  onChatClosed((id) => agentToolsRuntime.threadClosed(id));
   services.agentToolsRuntime = agentToolsRuntime;
   // The catalog executor (both transports) asks THIS port for cards and grants. Before this runs
   // no transport serves yet; after the disconnect at stop, cards are refused. Every chat tool is on
   // in every chat: there are no toolsets to resolve.
   const disconnectExecutor = connectExecutor(agentToolsRuntime, executorPorts);
-  // umcp:t3 end
-  // boxes: begin
   // Temporary boxes for agent chats: the box MCP tools' daemon side.
   // The box service attaches itself with `temporaryBoxTools.connect({ boxes, hub, registry })` once
   // its records are loaded; until then the box tools are not advertised and answer BOXES_DISABLED.
   // A closed chat's temporary boxes are destroyed (`chat-closed`).
   const temporaryBoxTools = new TemporaryBoxTools({ isChatOpen: (id) => agentChat.chat.has(id), logger: console });
-  agentChat.chat.lifecycle.on("closed", ({ id, rolledBack }: { id: string; rolledBack?: boolean }) => {
-    if (!rolledBack) temporaryBoxTools.chatClosed(id);
-  });
+  onChatClosed((id) => temporaryBoxTools.chatClosed(id));
   services.temporaryBoxTools = temporaryBoxTools;
   services.agentSsh = boxes.agentSsh;
-  // Devices: a closed chat's leases end (their devices are turned off).
-  agentChat.chat.lifecycle.on("closed", ({ id, rolledBack }: { id: string; rolledBack?: boolean }) => {
-    if (!rolledBack) devices.chatClosed(id);
-  });
-  // Secrets: a closed chat's runs stop.
-  agentChat.chat.lifecycle.on("closed", ({ id, rolledBack }: { id: string; rolledBack?: boolean }) => {
-    if (!rolledBack) secrets.chatClosed(id);
-  });
-  // Tailnet: a closed chat's shared previews stop being shared.
-  agentChat.chat.lifecycle.on("closed", ({ id, rolledBack }: { id: string; rolledBack?: boolean }) => {
-    if (!rolledBack) tailnet.chatClosed(id);
+  // Its device leases end (the devices are turned off), its secret runs stop and its previews stop being shared.
+  onChatClosed((id) => {
+    devices.chatClosed(id);
+    secrets.chatClosed(id);
+    tailnet.chatClosed(id);
   });
   await devices.start().catch((error) => console.error("Device service start failed", error instanceof Error ? error.message : error));
   // GPT Image: follows the plugin switch and the Codex accounts (their plans) from now on.
@@ -1874,8 +1848,6 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
   await boxes
     .attach({ sessions, browsers, agentChat, agentProfile, temporaryBoxTools, sessionsLoaded: () => sessionsReattached })
     .catch((error) => console.error("Box wiring failed", error instanceof Error ? error.message : error));
-  // boxes: end
-  // umcp:t6 begin
   // The chat transport: per-thread manifests for the agent host (every
   // chat tool; no always-Admin one for a workflow-owned chat), pushed to
   // it when a refused launch's denials become known (applied in-session
@@ -1926,22 +1898,13 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
     logger: console
   });
   agentChat.chat.lifecycle.on("closed", ({ id }: { id: string }) => sessionToolsRefresher.forget(id));
-  // boxes: when boxes become rentable (or stop being), every open chat gets its new tool list.
-  temporaryBoxTools.onAvailabilityChange(() => {
-    void sessionToolsRefresher.refresh(null).catch((error) => console.warn("session-tools: box tools refresh failed", error instanceof Error ? error.message : String(error)));
-  });
-  // Devices: likewise when the device tools come or go.
-  devices.onToolsChange(() => {
-    void sessionToolsRefresher.refresh(null).catch((error) => console.warn("session-tools: device tools refresh failed", error instanceof Error ? error.message : String(error)));
-  });
-  // GPT Image: likewise when the plugin toggles or the Codex accounts change what can make images.
-  gptImage.onToolsChange(() => {
-    void sessionToolsRefresher.refresh(null).catch((error) => console.warn("session-tools: image tool refresh failed", error instanceof Error ? error.message : String(error)));
-  });
-  // Tailnet previews: likewise when Tailscale on this host starts or stops being able to serve HTTPS.
-  tailnet.onToolsChange(() => {
-    void sessionToolsRefresher.refresh(null).catch((error) => console.warn("session-tools: tailnet tools refresh failed", error instanceof Error ? error.message : String(error)));
-  });
+  // Every open chat gets its new tool list when boxes, devices, image generation or shared previews come or go.
+  const pushTools = (): void =>
+    void sessionToolsRefresher.refresh(null).catch((error) => console.warn("session-tools: refresh failed", error instanceof Error ? error.message : String(error)));
+  temporaryBoxTools.onAvailabilityChange(pushTools);
+  devices.onToolsChange(pushTools);
+  gptImage.onToolsChange(pushTools);
+  tailnet.onToolsChange(pushTools);
   // A changed MCP server config (agent profile) is read afresh by the next manifest.
   const agentProfileSink = {
     send: (data: string) => {
@@ -1958,7 +1921,6 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
   };
   broadcaster.add(agentProfileSink);
   services.sessionToolsRefresher = sessionToolsRefresher;
-  // umcp:t6 end
 
   // The agent host, adopted or spawned AFTER reattach so the
   // chat tab records are already loaded, and before any transport serves.
@@ -1982,7 +1944,6 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
     authRequired: false,
     mode: "local"
   });
-  // umcp:t5 begin
   // Reply subscriptions: persisted before posting, delivered
   // through the lineage delivery queue. The router starts and stops with that queue (its
   // `attachApi` below binds both); its routes are SOCKET-ONLY — the unix app alone.
@@ -2000,15 +1961,13 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
     replies: () => replies,
     isChatSession: (id) => agentChat.chat.has(id)
   });
-  // umcp:t5 end
   await unixServer.listen({ path: paths.socketPath });
 
   // The daemon's in-process client of its OWN REST API for the workflow engine's agent blocks.
   // Bound to the UNIX app on purpose: it is always on and
   // never rebuilt, and it needs no bearer — the HTTP app is hot-reloadable (a reference to it goes
   // stale on the next config change) and would 401 an unauthenticated call. Every route gate the
-  // GUI meets applies to the engine through it by construction. `fsRoot`/`workspacesDir` are read
-  // once here, as the MCP's per-request client reads them.
+  // GUI meets applies to the engine through it by construction.
   services.internalApi = createInternalDaemonApi({
     app: unixServer,
     broadcaster,
@@ -2056,24 +2015,19 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
   scheduledPrompts.attachApi(services.internalApi);
   idleCompaction.attachApi(services.internalApi);
   delegateStops.attachApi(services.internalApi);
-  // umcp:t6 — every chat tool is on in every chat: a provider session the host kept across this
+  // Every chat tool is on in every chat: a provider session the host kept across this
   // boot (launched by an older build, with fewer tools) is handed the current manifest once. The
   // host answers `unchanged` for an equal list, else applies it in-session or at the chat's next
   // idle point (never under a running turn). Best effort.
-  void sessionToolsRefresher.refresh(null).catch((error) => console.warn("session-tools: boot refresh failed", error instanceof Error ? error.message : String(error)));
+  pushTools();
 
-  /**
-   * Attach the workflow engine: after `agentChat.init()` (above — a resumed agent block re-enters
-   * its watcher against the adopted host) and after `services.internalApi` exists (the engine's
-   * ChatClient rides it). From then on the workflow routes run, test and cancel through it; before
-   * it they answer 503 ENGINE_UNAVAILABLE and history is read from the run store alone. `start`
-   * resumes every unfinished run, starts the queue and the sweepers, then arms the scheduler and the
-   * git poller. `stop()` below stops it before flushing the workflow stores.
-   */
-  const attachWorkflowEngine = (engine: WorkflowEngine): void => {
-    services.workflowEngine = engine;
-  };
-  attachWorkflowEngine(workflowDaemon.runtime.engine);
+  // Attach the workflow engine: after `agentChat.init()` (above — a resumed agent block re-enters
+  // its watcher against the adopted host) and after `services.internalApi` exists (the engine's
+  // ChatClient rides it). From then on the workflow routes run, test and cancel through it; before
+  // it they answer 503 ENGINE_UNAVAILABLE and history is read from the run store alone. `start`
+  // resumes every unfinished run, starts the queue and the sweepers, then arms the scheduler and the
+  // git poller. `stop()` below stops it before flushing the workflow stores.
+  services.workflowEngine = workflowDaemon.runtime.engine;
   // Runs resume and missed schedules fire as the engine starts, and their account selection reads
   // usage at once: let the first reading land first (the persisted one, usually no request at all;
   // up to 15 s when it has to be fetched). Only the engine waits for it — the remote transport below
@@ -2221,21 +2175,17 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
     busySwitch.stop();
     scheduledPrompts.stop();
     idleCompaction.stop();
-    // umcp:t3 begin
     // Disconnect FIRST, while the transports may still serve: new calls get no card or grant
     // (PERMISSION_DENIED). Then pending cards end `cancelled`
     // ("restarting"), and a call already past the port lookup is cancelled the same way.
     disconnectExecutor();
     await agentToolsRuntime.shutdown().catch((error) => console.error("Agent tools stop failed", error));
-    // umcp:t3 end
     // boxes: host-side port forwards close; detached jobs keep running in their boxes.
     await temporaryBoxTools.shutdown().catch((error) => console.error("Temporary box tools stop failed", error));
     // boxes: timers, setup runs, watchers and box links stop (boxes and their processes keep running).
     await boxes.stop().catch((error) => console.error("Box wiring stop failed", error));
-    // umcp:t6 begin
     broadcaster.remove(agentProfileSink);
     sessionToolsRefresher.stop();
-    // umcp:t6 end
     await htmlPreview.stop();
     await agentChat.stop();
     await browsers.shutdown();
@@ -2341,18 +2291,14 @@ interface Services {
   agentProfile: AgentProfileService;
   /** Orquester-owned per-session Agent Profiles. */
   sessionProfiles: SessionProfileService;
-  /** Agent Profiles' prepared dirs: `ensureReady(profileId, agent, accountId)` for launches, `status`, `markStale`. */
-  sessionProfileLifecycle: SessionProfileLifecycle;
   /** Automated workflow definitions. */
   workflows: WorkflowService;
   /** Workflow secrets — names out, values only to the engine. */
   workflowSecrets: WorkflowSecretsService;
   /** Workflow runs on disk. */
   workflowRuns: FileRunStore;
-  /** Schedule/git cursors and account cooldowns; the engine and triggers own its contents. */
-  workflowState: WorkflowStateStore;
   /**
-   * The workflow engine, once `attachWorkflowEngine` (in `startDaemon`) has run; null before.
+   * The workflow engine, once `startDaemon` has attached it; null before.
    * The routes read it per request.
    */
   workflowEngine: WorkflowEngine | null;
@@ -2367,14 +2313,10 @@ interface Services {
   internalApi: InjectDaemonApi | null;
   /** Pending `request_secret` cards, memory only (optional: route-level tests build a partial `services`). */
   secretRequests?: SecretRequestRegistry;
-  // umcp:t3 begin
   /** Approval cards and their grants. Optional: route tests build a partial `services`. */
   agentToolsRuntime?: AgentToolsRuntime;
-  // umcp:t3 end
-  // umcp:t6 begin
   /** The chat transport's manifests and manifest pushes. Optional: route tests build a partial `services`. */
   sessionToolsRefresher?: SessionToolsRefresher;
-  // umcp:t6 end
   // boxes: temporary boxes for agent chats (routes and the box tools' operations). Optional: route tests build a partial `services`.
   temporaryBoxTools?: TemporaryBoxTools;
   /** Agent SSH: the opt-in `Include` line follows `agents.sshConfigInclude`. Optional: route tests build a partial `services`. */
@@ -2646,14 +2588,13 @@ export function createServer(
     endOnRevoke(session.id, reply);
   });
 
-  // umcp:t2 begin — principals (`@orquester/api` principal.ts).
+  // Principals (`@orquester/api` principal.ts).
   // After the bearer hook: an unauthenticated request never reaches the token registry. Both apps
   // resolve the in-process principal token; a request without one is the user's (the GUI, a local
   // CLI, a direct REST call with the bearer). The remote app also strips socket-trusted body
   // fields (`causedBy` on turns and merge-backs) before any route reads them.
   registerPrincipalHook(app);
   if (options.mode === "remote") registerRemoteFieldStripping(app);
-  // umcp:t2 end
 
   // Public `info` (whether auth is needed — never the hash, a salt or the username), `login` and `secondFactorLogin`;
   // the session and token management routes behind the bearer hook (auth/routes.ts).
@@ -4868,12 +4809,10 @@ export function createServer(
       });
     }
   }
-  // umcp:t3 begin
   // Approval cards and agent tools: daemon-owned, both transports (the bearer hook guards remote).
   if (services.agentToolsRuntime) {
     registerAgentToolsRuntimeRoutes(app, services.agentToolsRuntime);
   }
-  // umcp:t3 end
   // boxes: the temporary-box routes, both transports (ownership by the request's principal).
   if (services.temporaryBoxTools) {
     registerTemporaryBoxRoutes(app, services.temporaryBoxTools);
@@ -5339,7 +5278,7 @@ export function createServer(
     }
   });
 
-  // umcp:t12 begin — the saved-prompt routes live with their service:
+  // The saved-prompt routes live with their service:
   // `createdBy` and the pin refusal read the server-stamped principal, and the
   // list rows carry `usedByWorkflows` (with each workflow's workspace) from the workflow store's
   // reference index. The atomic todo-item toggle beside the other /api/todos routes (update_todos toggle).
@@ -5349,7 +5288,6 @@ export function createServer(
     workspacesDir: () => resolved.workspacesDir
   });
   registerTodoToggleRoute(app, todos);
-  // umcp:t12 end
 
   // Repo identities. Both transports; the bearer hook gates HTTP like every
   // /api route — no ?token= exemption (clients fetch icon bytes with auth).
@@ -5425,7 +5363,7 @@ export function createServer(
     workflowReferences: () => services.workflows.references
   });
 
-  // umcp:t11 begin — daemon-pointing MCP servers: every MCP
+  // Daemon-pointing MCP servers: every MCP
   // server in a CLI's user config (system home and every managed account home) or a project-level
   // config that reaches THIS daemon's /mcp, by its bearer (the transport's own constant-time check;
   // the credential never leaves the daemon) or its URL. GET on both transports (the chat manifest's
@@ -5456,7 +5394,6 @@ export function createServer(
     ),
     current: (agent, id) => services.agentProfile.mcpCandidate(agent, id)
   });
-  // umcp:t11 end
 
   // Web Push (PWA attention notifications). Allowed on both transports like
   // /api/sessions and /api/accounts — the response never carries the VAPID
@@ -5492,9 +5429,8 @@ export function createServer(
   // Send a test push to every subscription; returns how many were delivered.
   app.post("/api/push/test", async (): Promise<PushTestResponse> => ({ sent: await push.sendTest() }));
 
-  // umcp:t9 begin — `notify_user`'s push: rate-limited by request.principal.
+  // `notify_user`'s push: rate-limited by request.principal.
   registerPushNotifyRoute(app, push);
-  // umcp:t9 end
 
   // Daemon event bus (newline-delimited JSON): lifecycle broadcasts + heartbeat.
   app.get<{ Querystring: { project?: string } }>("/events", async (request, reply) => {
@@ -5834,7 +5770,7 @@ export function createServer(
     });
   }
 
-  // umcp:t6 begin — the in-chat server's per-thread manifest:
+  // The in-chat server's per-thread manifest:
   // SOCKET-ONLY, and the agent host's bearer besides (it names a thread's MCP denials).
   if (options.mode === "local" && services.sessionToolsRefresher) {
     registerSessionToolsManifestRoute(app, {
@@ -5842,7 +5778,6 @@ export function createServer(
       refresher: services.sessionToolsRefresher
     });
   }
-  // umcp:t6 end
 
   // Agent Profiles: the agent host's refresh before every session start
   // of a profile thread. SOCKET-ONLY, and the agent host's bearer besides (it answers a thread's
@@ -5856,8 +5791,8 @@ export function createServer(
     });
   }
 
-  // umcp:t2 begin — both transports of the unified catalog, through ONE
-  // executor whose port (`executorPorts.approvals`) the umcp:t3 block wires.
+  // Both transports of the unified catalog, through ONE executor whose port
+  // (`executorPorts.approvals`) `connectExecutor` wires in `startDaemon`.
   // Session tools — the agent host's call-back route, SOCKET-ONLY: never
   // on remote HTTP. It also requires the host's own bearer, and derives
   // the caller from the thread's tab record and snapshot. Handlers reach
@@ -5895,7 +5830,6 @@ export function createServer(
       credentialId: () => externalCredentialId(config.transports.http.username)
     });
   }
-  // umcp:t2 end
 
   // Serve the static web client build for everything outside the API, with an
   // SPA fallback to index.html. Reserved prefixes stay JSON 404s.

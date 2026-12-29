@@ -208,7 +208,7 @@ server's `XDG_CONFIG_HOME`: `buildXdgConfigShadow` of the real `~/.config` minus
 
 ## Preparation lifecycle (`lifecycle.ts`)
 
-Wired in `index.ts` as `services.sessionProfileLifecycle`. Prepared dirs are per key
+Wired in `index.ts` (`startDaemon`). Prepared dirs are per key
 `(profileId, agent, accountKey)`: `sessionProfileAccountKey(accountId)` for a `perAccount`
 preparer (System = `system`, its account home is the agent's system home), else `shared`.
 

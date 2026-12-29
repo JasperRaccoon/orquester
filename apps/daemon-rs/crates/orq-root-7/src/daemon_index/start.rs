@@ -1570,7 +1570,6 @@ pub async fn start_daemon(options: StartDaemonOptions) -> Result<RunningDaemon> 
             on_change: Some(Rc::new(move |thread_id| agent_chat.secret_requests_changed(thread_id))),
         })
     };
-    agent_chat.set_secret_requests(secret_requests.clone());
     // The Knowledge Graph plugin: the server's knowledge graphs for agent chats. Built here, started below once the daemon's in-process API
     // exists; while the plugin is off nothing of it is read, indexed or loaded.
     let knowledge = {
@@ -1745,12 +1744,10 @@ pub async fn start_daemon(options: StartDaemonOptions) -> Result<RunningDaemon> 
         desktop_audio: Some(desktop_audio.clone()),
         agent_profile: Some(agent_profile.clone()),
         session_profiles: Some(session_profiles),
-        session_profile_lifecycle: Some(session_profile_lifecycle.clone()),
         workflows: Some(workflows.clone()),
         workflow_references: None,
         workflow_secrets: Some(workflow_secrets.clone()),
         workflow_runs: Some(workflow_runs.clone()),
-        workflow_state: Some(workflow_state.clone()),
         workflow_engine: RefCell::default(),
         internal_api: RefCell::default(),
         lineage: Some(lineage.clone()),

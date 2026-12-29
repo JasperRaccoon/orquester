@@ -74,7 +74,6 @@ export interface HtmlPreviewRequest {
 
 export type { HtmlPreview };
 
-// boxes: begin
 /**
  * One temporary-box operation's options: who acts (`withPrincipal` forces the caller's, as for
  * `request`) and the call's abort. The daemon enforces ownership with that principal: an agent
@@ -130,7 +129,6 @@ export interface DaemonChatBox {
   label: string;
   usesAccount(accountId: string): boolean;
 }
-// boxes: end
 
 /**
  * The one seam between the MCP tools and the daemon. Production
@@ -172,7 +170,6 @@ export interface DaemonApi {
   chatImageRoots?(threadId: string): ChatImageRoots;
   /** One stored attachment of `threadId`, as its host path; null when that thread has none by that id. */
   chatAttachmentPath?(threadId: string, attachmentId: string): Promise<string | null>;
-  // boxes: begin
   // The temporary-box operations: streamed or abortable, so not routes
   // (the box records are: `temporaryBoxRoutes`). Optional so the many test doubles of this seam
   // need not grow them; the box tools answer BOXES_DISABLED without them.
@@ -192,7 +189,6 @@ export interface DaemonApi {
   boxForwardPort?(boxId: string, port: number, opts?: DaemonBoxCallOptions): Promise<DaemonOutcome<BoxForwardResult>>;
   /** The boxes a chat's account reaches: its project's box, and any temporary box that chat owns (`threadId`). None on the host. */
   boxesOfChat?(target: { projectPath: string; threadId?: string }): DaemonChatBox[];
-  // boxes: end
   // Devices: the calling chat's devices, for an agent principal only (the chat is
   // the principal's, never an argument). Optional like the box operations; the device tools answer
   // DEVICES_DISABLED without them, and they answer it themselves while the plugin is off.
@@ -410,7 +406,6 @@ export class InjectDaemonApi implements DaemonApi {
     }
   }
 
-  // boxes: begin
   async boxWaitReady(boxId: string, timeoutMs: number, opts?: DaemonBoxCallOptions): Promise<DaemonOutcome<BoxSummary>> {
     return this.opts.boxes ? this.opts.boxes.waitReady(boxId, timeoutMs, opts) : BOXES_UNWIRED;
   }
@@ -457,7 +452,6 @@ export class InjectDaemonApi implements DaemonApi {
       };
     });
   }
-  // boxes: end
 
   // Devices: each operation acts for the principal's chat (`runDeviceTool`).
   private devices(): DeviceToolsPort | null {

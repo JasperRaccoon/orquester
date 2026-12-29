@@ -919,7 +919,6 @@ export class AccountsService {
   async hostingToken(id: string): Promise<string | null> {
     return (await this.requireAccount(id)).token || null;
   }
-  // boxes: end
 
   /**
    * The `-c` config and env a remote git command runs with — exactly what a clone uses. SSH URLs
