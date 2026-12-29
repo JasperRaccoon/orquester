@@ -214,15 +214,8 @@ test("the session-tool call route is socket-only, and the socket still requires 
     await remote.close();
   }
   // The unix socket: mounted, but only the host's own token passes.
-  const config = createDefaultDaemonConfig({ env: {} });
-  const root = "/nonexistent-orquester-auth-path-test";
-  const resolved = { daemonDir: root, baseDir: root, workspacesDir: root, workspacesMetaFile: `${root}/workspaces.json`, fsRoot: root } as unknown as CreateServerArgs[1];
   const seen: Array<string | undefined> = [];
-  const local = createServer(
-    config,
-    resolved,
-    createDefaultClientConfig(`${root}/daemon.sock`),
-    createWriteStream("/dev/null"),
+  const local = remoteApp(
     {
       agentChat: {
         authorizeHostRequest: (authorization: string | undefined) => {
@@ -234,8 +227,8 @@ test("the session-tool call route is socket-only, and the socket still requires 
         routeDeps: () => undefined,
         protectedPids: () => []
       }
-    } as unknown as CreateServerArgs[4],
-    { authRequired: false, mode: "local" }
+    },
+    "local"
   );
   try {
     const anonymous = await local.inject({ method: "POST", url: route, payload: body });
