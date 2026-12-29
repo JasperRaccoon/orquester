@@ -164,9 +164,6 @@ fn mean_normalized(vectors: &[Rc<[f32]>]) -> Vec<f32> {
 
 /// The cosines the thresholds are calibrated from, embedding exactly as search does: queries as [`KnowledgeEmbedKind::Query`], every chunk as
 /// `embedding_passage(embedding_header(meta), chunk)` of [`KnowledgeEmbedKind::Passage`].
-///
-/// [`KnowledgeEmbedKind::Query`]: orq_knowledge_transfer_1::knowledge::search::embedder::KnowledgeEmbedKind::Query
-/// [`KnowledgeEmbedKind::Passage`]: orq_knowledge_transfer_1::knowledge::search::embedder::KnowledgeEmbedKind::Passage
 pub async fn calibration_data(embedder: &dyn KnowledgeEmbedder, entries: &[EvalEntry], queries: &[EvalQuery]) -> Result<CalibrationReport> {
     let mut chunk_vectors: IndexMap<&str, Vec<Rc<[f32]>>> = IndexMap::new();
     for entry in entries {

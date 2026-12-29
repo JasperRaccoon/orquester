@@ -157,32 +157,24 @@ export class ConceptVectors {
     if (!embedder || !concepts) return;
     const cache = await this.cacheFor(embedder);
     const vectors = new Map<string, Float32Array>();
-    const missing: { id: string; key: string; text: string }[] = [];
+    // By key: concepts sharing a text are embedded once.
+    const missing = new Map<string, { text: string; ids: string[] }>();
     const live = new Set<string>();
     for (const concept of concepts) {
       const text = conceptEmbeddingText(concept);
       const key = conceptVectorKey(text);
       live.add(key);
       const cached = cache.get(key);
+      const known = missing.get(key);
       if (cached && cached.length === embedder.dimensions) vectors.set(concept.id, cached);
-      else missing.push({ id: concept.id, key, text });
+      else if (known) known.ids.push(concept.id);
+      else missing.set(key, { text, ids: [concept.id] });
     }
-    let complete = true;
     try {
-      // Concepts sharing a text are embedded once.
-      const byKey = new Map<string, { text: string; ids: string[] }>();
-      for (const item of missing) {
-        const known = byKey.get(item.key);
-        if (known) known.ids.push(item.id);
-        else byKey.set(item.key, { text: item.text, ids: [item.id] });
-      }
-      const todo = [...byKey];
+      const todo = [...missing];
       for (let start = 0; start < todo.length; start += CONCEPT_EMBED_BATCH) {
         // A newer graph, another model or a stop: this computation is moot (the cache keeps its progress).
-        if (this.stopped || this.dirty || this.embedders.current() !== embedder) {
-          complete = false;
-          return;
-        }
+        if (this.stopped || this.dirty || this.embedders.current() !== embedder) return;
         if (start > 0) await this.pause();
         const batch = todo.slice(start, start + CONCEPT_EMBED_BATCH);
         const out = await embedder.embed(
@@ -197,13 +189,10 @@ export class ConceptVectors {
           for (const id of item.ids) vectors.set(id, vector);
         }
       }
-    } catch (error) {
-      complete = false;
-      throw error;
     } finally {
       await cache.flush().catch(() => undefined);
     }
-    if (!complete || this.stopped || this.embedders.current() !== embedder) return;
+    if (this.stopped || this.embedders.current() !== embedder) return;
     await cache.retain(live).catch(() => undefined);
     this.set = { modelId: embedder.modelId, vectors };
     for (const listener of this.listeners) {

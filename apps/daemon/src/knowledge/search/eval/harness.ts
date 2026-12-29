@@ -11,6 +11,7 @@ import type { KnowledgeSearchRequest, KnowledgeSimilarityGraphResponse } from "@
 import type { KnowledgeEmbedder } from "../embedder.ts";
 import { KnowledgeGraph } from "../graph.ts";
 import { KnowledgeSearch } from "../search.ts";
+import { dot } from "../similarity.ts";
 import { FakeEmbedderSource, FakeStore, silentLogger } from "../test-fakes.ts";
 import { chunkBody, embeddingHeader, embeddingPassage } from "../text.ts";
 import type { EvalEntry, EvalQuery } from "./corpus.ts";
@@ -131,12 +132,6 @@ function spread(values: number[]): Spread {
   return { n: sorted.length, min: sorted[0] ?? Number.NaN, p10: at(0.1), p50: at(0.5), p90: at(0.9), max: sorted.at(-1) ?? Number.NaN };
 }
 
-const dot = (a: Float32Array, b: Float32Array) => {
-  let sum = 0;
-  for (let i = 0; i < a.length; i += 1) sum += a[i]! * b[i]!;
-  return sum;
-};
-
 function meanNormalized(vectors: readonly Float32Array[]): Float32Array {
   const out = new Float32Array(vectors[0]!.length);
   for (const vector of vectors) for (let i = 0; i < out.length; i += 1) out[i]! += vector[i]!;
@@ -146,8 +141,8 @@ function meanNormalized(vectors: readonly Float32Array[]): Float32Array {
 }
 
 /**
- * The cosines the thresholds are calibrated from, embedding exactly as search does once it
- * is wired in: queries as `embed(…, "query")`, every chunk as
+ * The cosines the thresholds are calibrated from, embedding exactly as search does: queries as
+ * `embed(…, "query")`, every chunk as
  * `embed(embeddingPassage(embeddingHeader(meta), chunk), "passage")`.
  */
 export async function calibrationData(embedder: KnowledgeEmbedder, entries: readonly EvalEntry[], queries: readonly EvalQuery[]): Promise<CalibrationReport> {
