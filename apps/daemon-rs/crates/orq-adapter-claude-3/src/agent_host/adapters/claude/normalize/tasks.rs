@@ -10,7 +10,7 @@ use orq_adapter_claude_2::agent_host::adapters::claude::workflow::{WORKFLOW_TASK
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     CanonicalItemType, ContentDeltaPayload, ItemLifecyclePayload, RuntimeContentStreamKind, RuntimeEvent, RuntimeEventBase,
     RuntimeEventBody, RuntimeEventRaw, RuntimeItemStatus, RuntimeTaskCompletedStatus, RuntimeTaskStatus, TaskAgentLinkage,
-    TaskCompletedPayload, TaskProgressPayload, TaskStartedPayload, TaskUpdatedPayload,
+    TaskCompletedPayload, TaskProgressPayload, TaskStartedPayload, TaskUpdatedPayload, non_blank,
 };
 use rt::json::{self, Map, Value};
 use rt::str16;
@@ -73,11 +73,6 @@ fn background_shell_detail(command: Option<&str>) -> Option<String> {
 /// Task types that are watch loops or shells rather than agents.
 pub(super) fn is_background_task_type(task_type: &str) -> bool {
     task_type == "local_bash" || task_type == "shell" || task_type.starts_with("monitor")
-}
-
-/// A prompt as the provider wrote it, whitespace and all, or `None` when it holds no text.
-fn verbatim_prompt(value: Option<&Value>) -> Option<String> {
-    value?.as_str().filter(|text| !str16::trim(text).is_empty()).map(str::to_owned)
 }
 
 fn is_agent_flavoured(task_type: Option<&str>, agent_id: Option<&str>) -> bool {
@@ -203,7 +198,7 @@ impl ClaudeNormalizer {
         let prompt = if is_shell {
             None
         } else {
-            verbatim_prompt(message.get("prompt")).or_else(|| verbatim_prompt(launch_input("prompt")))
+            non_blank(message.str("prompt")).or_else(|| non_blank(launch_input("prompt")?.as_str())).map(str::to_owned)
         };
 
         let owned = |key: &str| message.str(key).map(str::to_owned);

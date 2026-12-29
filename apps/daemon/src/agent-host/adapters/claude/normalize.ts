@@ -41,7 +41,7 @@ import type {
   TaskWorkflowPhase,
   UserInputQuestion
 } from "@orquester/api/agent-chat";
-import { isUnfinishedGoal } from "@orquester/api/agent-chat";
+import { isUnfinishedGoal, nonBlank } from "@orquester/api/agent-chat";
 import type { SDKMessage, SDKResultMessage } from "@anthropic-ai/claude-agent-sdk";
 
 import type { Clock, IdGen } from "../../adapter.ts";
@@ -2748,7 +2748,7 @@ export class ClaudeNormalizer {
     const prompt =
       message.task_type !== undefined && isBackgroundTaskType(message.task_type)
         ? undefined
-        : (verbatimPrompt(message.prompt) ?? verbatimPrompt(launchInput?.prompt));
+        : (nonBlank(message.prompt) ?? nonBlank(launchInput?.prompt));
 
     // A `Workflow` call's or a background Bash's result can beat the start
     // edge: what it already said about the task is kept.
@@ -4760,14 +4760,6 @@ function backgroundShellDetail(command: string | undefined): string | undefined 
 /** Task types that are watch loops or shells rather than agents. */
 function isBackgroundTaskType(taskType: string): boolean {
   return taskType === "local_bash" || taskType === "shell" || taskType.startsWith("monitor");
-}
-
-/**
- * A prompt as the provider wrote it — whitespace and all, never trimmed — or
- * `undefined` when it holds no text.
- */
-function verbatimPrompt(value: unknown): string | undefined {
-  return typeof value === "string" && value.trim().length > 0 ? value : undefined;
 }
 
 function isAgentFlavoured(taskType: string | undefined, agentId: string | undefined): boolean {

@@ -18,9 +18,9 @@ use orq_agent_host_support_2::agent_host::support::deadline::DeadlineExceededErr
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     ACTIVE_SUBAGENT_STATUSES, AdapterCapabilities, AutoContinue, CONTINUATION_STOPPED_WORK_MAX, ContinuationStoppedWork, ContinuationStoppedWorkKind,
     ContinueAfterRestart, PendingRequests, RuntimeSubagent, RuntimeSubagentAgentKind, RuntimeSubagentKind, ThreadSessionStatus, Turn, TurnState,
-    UserInputResponseMode,
+    UserInputResponseMode, non_blank,
 };
-use rt::{Error, Regex, date, str16};
+use rt::{Error, Regex, date};
 use std::ops::Deref;
 use std::rc::Rc;
 
@@ -278,8 +278,4 @@ fn shells_survive(survival: StopSurvival<'_>) -> bool {
 
 fn is_own_work(row: &RuntimeSubagent) -> bool {
     row.parent_agent_id.is_none() && !matches!(row.kind, RuntimeSubagentKind::Loop | RuntimeSubagentKind::Goal)
-}
-
-fn non_blank(value: Option<&str>) -> Option<&str> {
-    value.filter(|value| !str16::trim(value).is_empty())
 }

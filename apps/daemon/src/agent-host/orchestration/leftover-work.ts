@@ -39,6 +39,7 @@ import {
   CALL_ROW_KINDS,
   commandOutputText,
   foldSubagentActivities,
+  nonBlank,
   openWorkOf,
   TERMINAL_SUBAGENT_STATUSES,
   type AgentAdapterId,
@@ -217,10 +218,6 @@ function asRecord(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === "object" && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : null;
-}
-
-function nonBlank(value: unknown): string | undefined {
-  return typeof value === "string" && value.trim().length > 0 ? value : undefined;
 }
 
 /** An id as the fold reads one: any non-empty string, blank or not. */

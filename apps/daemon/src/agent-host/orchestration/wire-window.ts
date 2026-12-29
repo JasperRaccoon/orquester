@@ -60,6 +60,7 @@ import {
   isAgentOwnedActivity,
   isCompactionActivity,
   isPlanImplementationMessage,
+  nonBlank,
   openWorkOf,
   REQUEST_ACTIVITY_KINDS,
   SETTLED_TURN_STATES,
@@ -270,8 +271,7 @@ function asRecord(value: unknown): Record<string, unknown> | null {
 }
 
 function idIn(activity: ThreadActivityItem, key: "toolUseId" | "taskId"): string | null {
-  const id = asRecord(activity.payload)?.[key];
-  return typeof id === "string" && id.trim().length > 0 ? id : null;
+  return nonBlank(asRecord(activity.payload)?.[key]) ?? null;
 }
 
 function requestIdOf(activity: ThreadActivityItem): string | null {

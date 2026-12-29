@@ -21,7 +21,7 @@
 //!   a background shell's item closes before its task.
 //!
 //! **A message still `streaming: true` is left as the log has it**: a settle appended here would stretch an old message's span in the thread
-//! index to the end of the log, and rows in between would be on no history page. Its readers decide instead (`is_message_streaming`).
+//! index to the end of the log, and rows in between would be on no history page. The clients decide instead (`isMessageStreaming`).
 //!
 //! **A first load also names the launches an older host never wrote** ([`legacy_launch_starts`]).
 use indexmap::{IndexMap, IndexSet};
@@ -32,7 +32,7 @@ use orq_agent_host_orchestration_2::agent_host::orchestration::events::{
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     ACTIVE_SUBAGENT_STATUSES, AgentAdapterId, CALL_ROW_KINDS, OpenCall, RosterOptions, RuntimeItemStatus, RuntimeSubagent,
     RuntimeSubagentAgentKind, TERMINAL_SUBAGENT_STATUSES, ThreadActivityItem, ThreadActivityTone, ThreadFoldState, UserInputResponseMode,
-    anchors_call, command_output_text, fold_subagent_activities, open_work_of,
+    anchors_call, command_output_text, fold_subagent_activities, non_blank, open_work_of,
 };
 use rt::{json, str16};
 use serde_json::{Map, Value};
@@ -163,7 +163,7 @@ pub fn background_work_stopped_notice(closings: &[LeftoverClosing]) -> Option<St
             if field(payload, "leftRunning") == Some(&Value::Bool(true)) {
                 return None;
             }
-            let name = non_blank(field(payload, "title")).or_else(|| non_blank(field(payload, "detail"))).unwrap_or(task_id);
+            let name = text_of(payload, "title").or_else(|| text_of(payload, "detail")).unwrap_or(task_id);
             let background = field(payload, "agentKind").and_then(Value::as_str) == Some("background");
             Some(StoppedWorkTask { name: name.to_owned(), background })
         })
@@ -199,8 +199,8 @@ fn field<'a>(value: &'a Value, key: &str) -> Option<&'a Value> {
     value.as_object()?.get(key)
 }
 
-fn non_blank(value: Option<&Value>) -> Option<&str> {
-    value?.as_str().filter(|text| !str16::trim(text).is_empty())
+fn text_of<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
+    non_blank(json::get_str(value, &[key]))
 }
 
 /// An id as the fold reads one: any non-empty string, blank or not.
@@ -217,7 +217,7 @@ fn owner_of(activity: &ThreadActivityItem) -> Option<&str> {
 /// The calls some row of `activities` anchors ([`anchors_call`]), keyed as `open_work_of` keys them: the non-blank `toolUseId`, as written.
 fn anchored_calls_of(activities: &[Rc<ThreadActivityItem>]) -> HashSet<&str> {
     let anchors = activities.iter().filter(|activity| CALL_ROW_KINDS.contains(&activity.activity_kind.as_str()) && anchors_call(activity));
-    anchors.filter_map(|activity| non_blank(field(&activity.payload, "toolUseId"))).collect()
+    anchors.filter_map(|activity| text_of(&activity.payload, "toolUseId")).collect()
 }
 
 /// `x !== undefined && x !== null`.
@@ -257,7 +257,7 @@ fn changed_files_of(payload: &Value) -> Option<Value> {
 fn call_closer(call: &OpenCall, input: LeftoverWorkInput<'_>) -> ThreadActivityItem {
     let latest = &call.latest_lifecycle;
     let (payload, opening) = (&latest.payload, &call.opening.payload);
-    let either = |key: &str| non_blank(field(payload, key)).or_else(|| non_blank(field(opening, key)));
+    let either = |key: &str| text_of(payload, key).or_else(|| text_of(opening, key));
     let title = either("title");
     let (data, truncated) = closer_data(payload, opening);
     let owner = owner_of(latest);
@@ -306,7 +306,7 @@ struct TaskRows<'a> {
 
 /// The trimmed id the roster keys a task on.
 fn task_id_of(activity: &ThreadActivityItem) -> Option<&str> {
-    non_blank(field(&activity.payload, "taskId")).map(str16::trim)
+    text_of(&activity.payload, "taskId").map(str16::trim)
 }
 
 /// Each task's rows, by the trimmed id the roster keys it on. One pass.
@@ -341,8 +341,8 @@ fn task_closer(agent: &RuntimeSubagent, rows: &TaskRows<'_>, input: LeftoverWork
     // The row that opened the task decides both the window and the turn the stop rides; without one in the window, its latest row does.
     let opener = rows.start.unwrap_or(rows.latest);
     // The rows' own spelling: `open_work_of` keys a task on it untrimmed.
-    let task_id = rows.start.and_then(|start| non_blank(field(&start.payload, "taskId")));
-    let task_id = task_id.or_else(|| non_blank(field(&rows.latest.payload, "taskId"))).unwrap_or(&agent.id);
+    let task_id = rows.start.and_then(|start| text_of(&start.payload, "taskId"));
+    let task_id = task_id.or_else(|| text_of(&rows.latest.payload, "taskId")).unwrap_or(&agent.id);
     let mut payload = Map::new();
     payload.insert("taskId".to_owned(), task_id.into());
     payload.insert("status".to_owned(), "stopped".into());
@@ -427,7 +427,7 @@ pub fn legacy_launch_starts(state: &ThreadFoldState, next_id: &dyn Fn() -> Strin
             continue;
         }
         let starts = activity.activity_kind == "task.started";
-        let launches = starts && non_blank(field(&activity.payload, "toolUseId")).is_some();
+        let launches = starts && text_of(&activity.payload, "toolUseId").is_some();
         if let Some(known) = agents.get_mut(task_id) {
             known.latest = activity;
             known.launched |= launches;
@@ -451,7 +451,7 @@ pub fn legacy_launch_starts(state: &ThreadFoldState, next_id: &dyn Fn() -> Strin
         let Some(folded) = folded.filter(settled) else { continue };
         let mut payload = Map::new();
         // The rows' own spelling, as a closer writes it.
-        payload.insert("taskId".to_owned(), non_blank(field(&agent.start.payload, "taskId")).unwrap_or(task_id).into());
+        payload.insert("taskId".to_owned(), text_of(&agent.start.payload, "taskId").unwrap_or(task_id).into());
         payload.extend(linkage_of(agent.latest, folded.agent_kind));
         payload.insert("toolUseId".to_owned(), legacy_launch_id(task_id).into());
         starts.push(ThreadActivityItem {

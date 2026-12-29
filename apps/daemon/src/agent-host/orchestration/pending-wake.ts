@@ -21,6 +21,7 @@
 import {
   INERT_TASK_TYPES,
   isUsageLimitContinueMessage,
+  nonBlank,
   type PendingWake,
   type PendingWakeTask,
   type RuntimeEvent,
@@ -288,8 +289,4 @@ function capText(value: unknown, max: number): string | undefined {
   const text = value.trim();
   if (text.length === 0) return undefined;
   return text.length <= max ? text : `${text.slice(0, max)}… (cut; see the full output)`;
-}
-
-function nonBlank(value: unknown): string | undefined {
-  return typeof value === "string" && value.trim().length > 0 ? value : undefined;
 }

@@ -31,6 +31,7 @@
 import {
   INERT_TASK_TYPES,
   MONITOR_TASK_TYPES,
+  nonBlank,
   type BackgroundLiveness,
   type RuntimeEvent
 } from "@orquester/api/agent-chat";
@@ -344,8 +345,4 @@ export function createLivenessRegistry(
       stateByThreadId.delete(threadId);
     }
   };
-}
-
-function nonBlank(value: unknown): string | undefined {
-  return typeof value === "string" && value.trim().length > 0 ? value : undefined;
 }

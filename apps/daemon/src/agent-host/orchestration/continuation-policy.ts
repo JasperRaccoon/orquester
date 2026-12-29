@@ -28,6 +28,7 @@ import {
   type AutoContinue,
   type ContinuationStoppedWork,
   type ContinueAfterRestart,
+  nonBlank,
   type RuntimeSubagent,
   type ThreadFoldState,
   type Turn
@@ -268,8 +269,4 @@ function isOwnWork(row: RuntimeSubagent): boolean {
 
 function keyOf(item: ContinuationStoppedWork): string {
   return `${item.kind}:${item.name}`;
-}
-
-function nonBlank(value: string | undefined | null): string | undefined {
-  return typeof value === "string" && value.trim().length > 0 ? value : undefined;
 }

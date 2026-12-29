@@ -22,6 +22,7 @@
 
 import {
   isUnfinishedGoal,
+  nonBlank,
   parseAgentGoal,
   sameGoalState,
   type AgentGoal,
@@ -145,28 +146,23 @@ interface GoalFrame {
   readonly elapsedMs?: number;
 }
 
-/** A string with something in it, kept verbatim. */
-function text(value: unknown): string | undefined {
-  return typeof value === "string" && value.trim().length > 0 ? value : undefined;
-}
-
 function count(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
 }
 
 function readGoalFrame(update: Record<string, unknown>): GoalFrame {
   return {
-    goalId: text(update["goal_id"]),
-    objective: text(update["objective"]),
+    goalId: nonBlank(update["goal_id"]),
+    objective: nonBlank(update["objective"]),
     status: update["status"],
-    phase: text(update["phase"]),
+    phase: nonBlank(update["phase"]),
     planning: update["planning"] === true,
     rounds: count(update["total_worker_rounds"]),
-    event: text(update["last_event"]),
-    eventAt: text(update["last_event_timestamp"]),
-    detail: text(update["last_event_detail"]),
-    verdict: text(update["last_classifier_verdict"]),
-    verdictPath: text(update["last_classifier_details_path"]),
+    event: nonBlank(update["last_event"]),
+    eventAt: nonBlank(update["last_event_timestamp"]),
+    detail: nonBlank(update["last_event_detail"]),
+    verdict: nonBlank(update["last_classifier_verdict"]),
+    verdictPath: nonBlank(update["last_classifier_details_path"]),
     verdictRuns: count(update["classifier_runs_attempted"]),
     verdictMaxRuns: count(update["classifier_max_runs"]),
     verifying: update["verifying_completion"] === true,

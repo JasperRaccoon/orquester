@@ -21,7 +21,7 @@ use super::runtime_seams::{Clock, system_clock};
 use indexmap::IndexMap;
 use orq_agent_host_1::agent_host::services::{LiveBackgroundTask, LiveBackgroundTaskKind, LivenessRegistry, TaskLivenessProbe};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
-    BackgroundLiveness, INERT_TASK_TYPES, MONITOR_TASK_TYPES, RuntimeEvent, RuntimeEventBody, RuntimeTaskStatus, TaskAgentLinkage,
+    BackgroundLiveness, INERT_TASK_TYPES, MONITOR_TASK_TYPES, RuntimeEvent, RuntimeEventBody, RuntimeTaskStatus, TaskAgentLinkage, non_blank,
 };
 use rt::str16;
 use std::cell::RefCell;
@@ -313,10 +313,6 @@ fn drop_if_empty(threads: &mut IndexMap<String, ThreadLivenessState>, thread_id:
     if threads.get(thread_id).is_some_and(|state| state.agents.is_empty() && state.monitors.is_empty()) {
         threads.shift_remove(thread_id);
     }
-}
-
-fn non_blank(value: Option<&str>) -> Option<&str> {
-    value.filter(|text| !str16::trim(text).is_empty())
 }
 
 #[cfg(test)]

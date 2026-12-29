@@ -45,8 +45,8 @@ fn is_call_lifecycle_kind(activity_kind: &str) -> bool {
     CALL_OPENER_KINDS.contains(&activity_kind) || CALL_CLOSER_KINDS.contains(&activity_kind)
 }
 
-/// A non-blank id, as written: views compare ids verbatim.
-fn non_blank(value: Option<&str>) -> Option<&str> {
+/// A string that is not blank, as written: untrimmed, since views compare ids verbatim.
+pub fn non_blank(value: Option<&str>) -> Option<&str> {
     value.filter(|id| !str16::trim(id).is_empty())
 }
 

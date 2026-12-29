@@ -11,7 +11,7 @@
 //! Every read of a frame is field-wise with a fallback: a malformed field is dropped, a malformed frame is a debug line, never an
 //! error and never a `runtime.warning`.
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
-    AgentGoal, AgentGoalChange, AgentGoalStatus, GoalUpdatedPayload, is_unfinished_goal, parse_agent_goal, same_goal_state,
+    AgentGoal, AgentGoalChange, AgentGoalStatus, GoalUpdatedPayload, is_unfinished_goal, non_blank, parse_agent_goal, same_goal_state,
 };
 use rt::{json, num, str16};
 use serde_json::{Map, Value, json};
@@ -97,7 +97,7 @@ struct GoalFrame {
 
 /// A string with something in it, kept verbatim.
 fn text(value: Option<&Value>) -> Option<String> {
-    value?.as_str().filter(|value| !str16::trim(value).is_empty()).map(str::to_owned)
+    non_blank(value?.as_str()).map(str::to_owned)
 }
 
 fn count(value: Option<&Value>) -> Option<f64> {

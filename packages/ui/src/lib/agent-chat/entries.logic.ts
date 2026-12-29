@@ -38,6 +38,7 @@ import {
   isAgentOwnedActivity,
   isCompactionActivity,
   isPlanImplementationMessage,
+  nonBlank,
   reEmittedAssistantCopies,
   sessionToolNameOfData,
   secretRequestRecordOf,
@@ -554,10 +555,6 @@ export function isAgentInternalActivity(activity: ThreadActivityItem): boolean {
  */
 const CALL_LIFECYCLE_KINDS: ReadonlySet<string> = new Set([...CALL_OPENER_KINDS, ...CALL_CLOSER_KINDS]);
 
-/** A non-blank agent id as written: views compare ids verbatim (`ownedByAgent`). */
-const nonBlankId = (value: unknown): string | undefined =>
-  typeof value === "string" && value.trim().length > 0 ? value : undefined;
-
 /** `toolUseId` → the agent that owns the call, read off its lifecycle rows. */
 function callOwnersOf(items: readonly ThreadItem[]): Map<string, string> {
   const owners = new Map<string, string>();
@@ -889,7 +886,7 @@ function activityFacts(activity: ThreadActivityItem): ActivityFacts {
     anchorsCall: kind === "tool.started" && anchorsCall(activity),
     agentInternal: isAgentInternalActivity(activity),
     unstampedChunk: isUnstampedOutputChunk(activity),
-    callOwner: lifecycle ? (nonBlankId(activity.agentId) ?? nonBlankId(payload?.agentId)) : undefined,
+    callOwner: lifecycle ? (nonBlank(activity.agentId) ?? nonBlank(payload?.agentId)) : undefined,
     notFileChange: payload?.itemType !== "file_change"
   };
   factsByActivity.set(activity, facts);

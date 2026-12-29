@@ -34,7 +34,7 @@
 use indexmap::IndexSet;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     CALL_CLOSER_KINDS, CALL_OPENER_KINDS, REQUEST_ACTIVITY_KINDS, StartedTurn, ThreadActivityItem, ThreadItem, ThreadMessageRole, Turn,
-    is_agent_owned_activity, is_compaction_activity, is_plan_implementation_message, open_work_of, started_turns,
+    is_agent_owned_activity, is_compaction_activity, is_plan_implementation_message, non_blank, open_work_of, started_turns,
 };
 use rt::{json, str16};
 use std::collections::{HashMap, HashSet};
@@ -241,7 +241,7 @@ fn activity_id(activity: &Rc<ThreadActivityItem>) -> RowId {
 }
 
 fn id_in<'a>(activity: &'a ThreadActivityItem, key: &str) -> Option<&'a str> {
-    json::get_str(&activity.payload, &[key]).filter(|id| !str16::trim(id).is_empty())
+    non_blank(json::get_str(&activity.payload, &[key]))
 }
 
 fn request_id_of(activity: &ThreadActivityItem) -> Option<&str> {

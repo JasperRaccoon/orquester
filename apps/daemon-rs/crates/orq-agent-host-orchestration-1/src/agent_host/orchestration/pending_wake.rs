@@ -17,7 +17,7 @@ use super::continuation_prompt::{
 use orq_agent_host_support_1::agent_host::host_protocol::CONTINUATION_PROMPT;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     ContinuationStoppedWork, ContinuationStoppedWorkKind, INERT_TASK_TYPES, PendingWake, PendingWakeTask, RuntimeEvent, RuntimeEventBody, RuntimeSubagent,
-    RuntimeSubagentAgentKind, RuntimeSubagentStatus, TaskAgentLinkage, Turn, is_usage_limit_continue_message,
+    RuntimeSubagentAgentKind, RuntimeSubagentStatus, TaskAgentLinkage, Turn, is_usage_limit_continue_message, non_blank,
 };
 use rt::{date, str16};
 use std::rc::Rc;
@@ -283,8 +283,4 @@ fn cap_text(value: Option<&str>, max: usize) -> Option<String> {
         return None;
     }
     Some(if str16::len(text) <= max { text.to_owned() } else { format!("{}… (cut; see the full output)", str16::slice(text, 0, max as i64)) })
-}
-
-fn non_blank(value: Option<&str>) -> Option<&str> {
-    value.filter(|text| !str16::trim(text).is_empty())
 }

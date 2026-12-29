@@ -18,12 +18,11 @@
 import { constants as fsConstants, promises as fs } from "node:fs";
 import * as nodePath from "node:path";
 
-import type { RuntimeTaskStatus, TaskRunHandles, TaskWorkflowPhase } from "@orquester/api/agent-chat";
+import { nonBlank, type RuntimeTaskStatus, type TaskRunHandles, type TaskWorkflowPhase } from "@orquester/api/agent-chat";
 
 import {
   asCount,
   asRecord,
-  asText,
   isSafeId,
   parseWorkflowProgress,
   workflowAgentPromptOf,
@@ -167,21 +166,21 @@ function agentsFromJournal(journal: unknown[]): WorkflowAgentEntry[] {
   const phaseIndex = new Map<string, number>();
   for (const value of journal) {
     const entry = asRecord(value);
-    const key = asText(entry?.key);
-    const agentId = asText(entry?.agentId);
+    const key = nonBlank(entry?.key);
+    const agentId = nonBlank(entry?.agentId);
     // It becomes a file name, as on the live path (`parseWorkflowProgress`).
     if (entry === undefined || key === undefined || agentId === undefined || !isSafeId(agentId)) {
       continue;
     }
     if (entry.type === "started") {
       const previous = byKey.get(key);
-      const phaseTitle = asText(entry.phase) ?? previous?.phaseTitle;
+      const phaseTitle = nonBlank(entry.phase) ?? previous?.phaseTitle;
       if (phaseTitle !== undefined && !phaseIndex.has(phaseTitle)) {
         phaseIndex.set(phaseTitle, phaseIndex.size + 1);
       }
       byKey.set(key, {
         index: previous?.index ?? byKey.size + 1,
-        label: asText(entry.label) ?? previous?.label ?? `agent ${byKey.size + 1}`,
+        label: nonBlank(entry.label) ?? previous?.label ?? `agent ${byKey.size + 1}`,
         state: "progress",
         startedAt: 0,
         agentId,
@@ -232,7 +231,7 @@ export async function readWorkflowHistoryRun(input: {
   }
   // The CLI writes the snapshot of one run; a resumed run reuses the id, so
   // only a snapshot of THIS launch's task describes it.
-  if (snapshot !== undefined && asText(snapshot.taskId) !== undefined && snapshot.taskId !== launch.taskId) {
+  if (snapshot !== undefined && nonBlank(snapshot.taskId) !== undefined && snapshot.taskId !== launch.taskId) {
     snapshot = undefined;
   }
 
@@ -295,9 +294,9 @@ export async function readWorkflowHistoryRun(input: {
     });
   }
 
-  const workflowName = asText(snapshot?.workflowName);
-  const description = asText(snapshot?.summary) ?? launch.summary;
-  const script = asText(snapshot?.script);
+  const workflowName = nonBlank(snapshot?.workflowName);
+  const description = nonBlank(snapshot?.summary) ?? launch.summary;
+  const script = nonBlank(snapshot?.script);
   const tokens = asCount(snapshot?.totalTokens);
   const toolCalls = asCount(snapshot?.totalToolCalls);
   const durationMs = asCount(snapshot?.durationMs);

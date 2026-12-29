@@ -75,8 +75,8 @@ function asRecord(value: unknown): Record<string, unknown> | null {
     : null;
 }
 
-/** A non-blank id, as written: views compare ids verbatim. */
-function nonBlank(value: unknown): string | undefined {
+/** A string that is not blank, as written: untrimmed, since views compare ids verbatim. */
+export function nonBlank(value: unknown): string | undefined {
   return typeof value === "string" && value.trim().length > 0 ? value : undefined;
 }
 

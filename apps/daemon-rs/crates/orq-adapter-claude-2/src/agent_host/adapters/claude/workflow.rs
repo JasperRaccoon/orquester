@@ -13,9 +13,8 @@
 //!
 //! *T3: `ClaudeAdapter.ts:1378-1484` parses the same array.*
 use indexmap::IndexMap;
-use orq_api_agent_chat_13::api_pkg::agent_chat::{RuntimeTaskStatus, TaskRunHandles, TaskWorkflowPhase};
+use orq_api_agent_chat_13::api_pkg::agent_chat::{RuntimeTaskStatus, TaskRunHandles, TaskWorkflowPhase, non_blank};
 use rt::json::{self, Map, Value};
-use rt::str16;
 
 /// The coordinator's SDK task type.
 pub const WORKFLOW_TASK_TYPE: &str = "local_workflow";
@@ -58,7 +57,7 @@ pub struct WorkflowProgressSnapshot {
 
 /// The string `value` is, as it is written, unless it is blank.
 pub(super) fn as_text(value: Option<&Value>) -> Option<String> {
-    value?.as_str().filter(|text| !str16::trim(text).is_empty()).map(str::to_owned)
+    non_blank(value?.as_str()).map(str::to_owned)
 }
 
 pub(super) fn as_count(value: Option<&Value>) -> Option<i64> {
