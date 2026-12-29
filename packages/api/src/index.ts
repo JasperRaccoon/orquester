@@ -1673,7 +1673,7 @@ export interface SessionSummary {
   boxId?: string;
 
   // --- agent chat (kind "agent-chat") -------------------------------------
-  // The seven derived chat fields (and `goal`),
+  // The derived chat fields (and `goal`),
   // so the tab strip, Attention Center, command
   // palette and push gate render a chat tab's status without opening a thread
   // stream. This list is the contract those surfaces read; no surface may

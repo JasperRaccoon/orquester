@@ -1,11 +1,7 @@
 /**
- * Agent host — the two host-local routes the shared `agentHostRoutes` table
- * does not carry (attachments, derived summary fields).
- *
- * They live here rather than in `host-protocol.ts` because that file is the
- * foundation package's and changes to it are additive-only and shared; these
- * are host↔daemon internals that no client ever sees. Import the path
- * builders from here rather than hand-writing the strings.
+ * Agent host — the host-local routes the shared `agentHostRoutes` table does
+ * not carry. They are host↔daemon internals no client ever sees: take the paths
+ * from here, never write them by hand.
  */
 
 import type {
@@ -43,9 +39,8 @@ export const agentHostExtraRoutes = {
   mcpApp: (threadId: string, operation: McpAppOperation): string => `${thread(threadId)}/mcp-apps/${operation}`,
 
   /**
-   * The seven derived `SessionSummary` fields (with
-   * `goal`). `backgroundLiveness` is in-memory in the host, so the daemon
-   * cannot compute it from the log.
+   * The derived `SessionSummary` fields. `backgroundLiveness` is in-memory in
+   * the host, so the daemon cannot compute it from the log.
    */
   summary: (threadId: string): string => `${thread(threadId)}/summary`
 } as const;
@@ -64,7 +59,7 @@ export interface AgentHostPendingRequest {
 }
 
 /**
- * `GET …/summary`. The seven fields the daemon hangs on `SessionSummary`,
+ * `GET …/summary`. The derived fields the daemon hangs on `SessionSummary`,
  * plus the open requests behind two of those booleans.
  */
 export interface AgentHostThreadSummary extends AgentChatSessionSummaryFields {

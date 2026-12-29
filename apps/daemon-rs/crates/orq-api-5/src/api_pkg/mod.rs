@@ -2378,7 +2378,7 @@ pub struct SessionSummary {
     /// none).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scheduled_prompts: Option<Vec<ScheduledPromptView>>,
-    // agent chat (kind "agent-chat") The seven derived chat fields (and `goal`),
+    // agent chat (kind "agent-chat") The derived chat fields (and `goal`),
     // so the tab strip, Attention Center, command palette and push gate render a chat tab's status without
     // opening a thread stream. This list is the contract those surfaces read; no surface may invent a name for one of them.
     // Absent for every other kind and for persisted records.

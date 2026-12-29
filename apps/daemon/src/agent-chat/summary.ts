@@ -2,10 +2,10 @@
  * The daemon's coarse view of every chat thread.
  *
  * It reads `GET /threads/:id/summary` on the agent-host socket — the host's
- * own projection of the seven derived fields — and from that one read produces
+ * own projection of the derived fields — and from that one read produces
  * everything the daemon owes the rest of the app:
  *
- * 1. the seven `SessionSummary` fields, so every surface that already reads only
+ * 1. the derived `SessionSummary` fields, so every surface that already reads only
  *    a `SessionSummary` — tab strip, Attention Center, command palette, push
  *    gate — keeps working with no thread subscription;
  * 2. `session.activity`, resolved by the ONE ladder of `activity-ladder.ts`
@@ -35,7 +35,8 @@ import type {
   LatestTurnSummary,
   ThreadSessionStatus,
   ThreadUsageLimitNotice,
-  TurnState
+  TurnState,
+  TurnTokenUsage
 } from "@orquester/api/agent-chat";
 import { parseAgentGoal, parseDelegateView, SETTLED_TURN_STATES } from "@orquester/api/agent-chat";
 import {
@@ -136,11 +137,18 @@ export interface ThreadUsageReading {
   limits: AgentHostThreadUsageLimits;
 }
 
+/** The host's own fields and requests as last read, before the daemon's secret requests are folded in. */
+interface HostReading {
+  fields: AgentChatSessionSummaryFields;
+  pending: readonly AgentHostPendingRequest[];
+  /** The latest turn's usage, for `agentChat.turn` only: the tab's `latestTurn` does not carry it. */
+  turnUsage?: TurnTokenUsage;
+}
+
 /** What the service remembers per thread, beyond the summary itself. */
 interface ThreadState {
   fields: AgentChatSessionSummaryFields;
-  /** The host's own fields and requests as last read, before the daemon's secret requests are folded in. */
-  host: { fields: AgentChatSessionSummaryFields; pending: readonly AgentHostPendingRequest[] };
+  host: HostReading;
   activity: SessionActivity;
   /**
    * The open requests as of the last poll, keyed by `requestId`. Diffed against
@@ -303,7 +311,7 @@ export class AgentChatSummaryService {
   secretRequestsChanged(threadId: string): void {
     const state = this.threads.get(threadId);
     if (state === undefined) return;
-    this.applyFields(threadId, state.host.fields, state.host.pending, state.polledAt);
+    this.applyFields(threadId, state.host, state.polledAt);
   }
 
   /**
@@ -347,7 +355,12 @@ export class AgentChatSummaryService {
     } catch {
       return;
     }
-    this.applyFields(threadId, sanitizeFields(raw), sanitizePendingRequests(raw), readAt);
+    const host: HostReading = {
+      fields: sanitizeFields(raw),
+      pending: sanitizePendingRequests(raw),
+      turnUsage: sanitizeTurnUsage(raw)
+    };
+    this.applyFields(threadId, host, readAt);
     this.applyUsageLimits(threadId, sanitizeUsageLimits(raw));
     this.applyUsageLimitNotice(threadId, raw);
     this.applyIdleCompaction(threadId, raw);
@@ -398,13 +411,12 @@ export class AgentChatSummaryService {
   }
 
   /**
-   * Merge the seven fields onto the tab, resolve the ladder, broadcast what
+   * Merge the host's fields onto the tab, resolve the ladder, broadcast what
    * changed, and push.
    */
   private applyFields(
     threadId: string,
-    hostFields: AgentChatSessionSummaryFields,
-    hostPending: readonly AgentHostPendingRequest[],
+    host: HostReading,
     /** When the host fields were read: a re-resolve between polls keeps the poll's instant. */
     readAt: number
   ): void {
@@ -415,15 +427,14 @@ export class AgentChatSummaryService {
       return;
     }
     const previous = this.threads.get(threadId);
-    const host = { fields: hostFields, pending: hostPending };
     const secrets = this.secretRequests?.list(threadId) ?? [];
     // An approval card is pending user input exactly as a secret card is: the
     // field, the needs-input rung, an `agentChat.pending` row and a push — never its preview.
     const approvals = this.secretRequests?.approvals?.(threadId) ?? [];
     const fields: AgentChatSessionSummaryFields =
-      secrets.length + approvals.length > 0 ? { ...hostFields, hasPendingUserInput: true } : hostFields;
+      secrets.length + approvals.length > 0 ? { ...host.fields, hasPendingUserInput: true } : host.fields;
     const pendingRequests: AgentHostPendingRequest[] = [
-      ...hostPending,
+      ...host.pending,
       ...secrets.map((request) => ({
         requestId: secretPendingRequestId(request.requestId),
         kind: "question" as const,
@@ -493,7 +504,7 @@ export class AgentChatSummaryService {
 
     this.publishTab(threadId, fields, activity, previous?.activity);
 
-    this.publishTurnTransition(threadId, previousTurn, latestTurn);
+    this.publishTurnTransition(threadId, previousTurn, latestTurn, host.turnUsage);
 
     // Push only on a NEW attention, never on every tick that keeps it raised —
     // and never on the FIRST observation of a thread.
@@ -606,13 +617,15 @@ export class AgentChatSummaryService {
   private publishTurnTransition(
     threadId: string,
     before: LatestTurnSummary | null,
-    after: LatestTurnSummary | null
+    after: LatestTurnSummary | null,
+    tokenUsage: TurnTokenUsage | undefined
   ): void {
     if (after === null || !turnMoved(before, after)) return;
     const payload: AgentChatTurnEventPayload = {
       id: threadId,
       turnId: after.turnId,
-      state: after.state
+      state: after.state,
+      ...(tokenUsage !== undefined ? { tokenUsage } : {})
     };
     this.opts.broadcaster.publish("sessions", "agentChat.turn", payload);
     if (SETTLED_TURN_STATES.has(after.state)) {
@@ -772,8 +785,7 @@ export function sanitizeIdleCompactionCandidate(value: unknown): IdleCompactionC
 }
 
 /**
- * Keep only the seven fields (added `goal`), each only when
- * it has the right shape.
+ * Keep only the derived fields, each only when it has the right shape.
  *
  * This is another process's JSON reaching typed code, so it goes through
  * field-wise validation with a fallback exactly as AGENTS.md requires of every
@@ -830,6 +842,12 @@ function sanitizeFields(value: unknown): AgentChatSessionSummaryFields {
     if (view !== undefined) fields.delegateView = view;
   }
   return fields;
+}
+
+/** `latestTurn.tokenUsage`, or `undefined` when the host sent none that is an object. */
+function sanitizeTurnUsage(value: unknown): TurnTokenUsage | undefined {
+  const usage = (value as { latestTurn?: { tokenUsage?: unknown } | null } | null)?.latestTurn?.tokenUsage;
+  return usage && typeof usage === "object" && !Array.isArray(usage) ? (usage as TurnTokenUsage) : undefined;
 }
 
 /**

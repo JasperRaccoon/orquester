@@ -582,6 +582,23 @@ async fn a_turn_transition_becomes_the_coarse_agent_chat_turn_bus_event() {
     h.close().await;
 }
 
+/// agentChat.turn carries the settled turn's token usage, which the tab does not
+#[rt::test(paused)]
+async fn agent_chat_turn_carries_the_settled_turns_token_usage_which_the_tab_does_not() {
+    let h = harness().await;
+    seed_tab(&h.chat, "t1");
+    let usage = json!({ "usageScope": "main_agent", "usageStatus": "complete", "inputTokens": 3, "outputTokens": 5, "hasSubagents": false });
+    for (state, usage) in [("running", json!("x")), ("completed", usage.clone())] {
+        let turn = json!({ "turnId": "a", "state": state, "startedAt": null, "completedAt": null, "tokenUsage": usage });
+        h.read("t1", json!({ "latestTurn": turn })).await;
+    }
+    let turns = [json!({ "id": "t1", "turnId": "a", "state": "running" }), json!({ "id": "t1", "turnId": "a", "state": "completed", "tokenUsage": usage })];
+    assert_eq!(h.events("agentChat.turn"), turns);
+    let tab = json::to_value(&h.chat.get("t1").unwrap().latest_turn);
+    assert_eq!(tab, json!({ "turnId": "a", "state": "completed", "startedAt": null, "completedAt": null }));
+    h.close().await;
+}
+
 /// a settled turn reopens the version drain window
 #[rt::test(paused)]
 async fn a_settled_turn_reopens_the_version_drain_window() {

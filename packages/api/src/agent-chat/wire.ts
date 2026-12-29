@@ -1788,7 +1788,7 @@ export type ReplyWaitResponse =
   | { outcome: "closed" };
 
 // ---------------------------------------------------------------------------
-// The seven derived `SessionSummary` fields
+// The derived `SessionSummary` fields
 // ---------------------------------------------------------------------------
 
 /**

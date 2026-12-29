@@ -535,6 +535,23 @@ test("a turn transition becomes the coarse agentChat.turn bus event", async (t) 
   );
 });
 
+test("agentChat.turn carries the settled turn's token usage, which the tab does not", async (t) => {
+  const h = await harness(t);
+  seedTab(h.chat, "t1");
+  const tokenUsage = { usageScope: "main_agent", usageStatus: "complete", inputTokens: 3, outputTokens: 5, hasSubagents: false };
+  const running = { turnId: "a", state: "running", startedAt: null, completedAt: null };
+  await h.read("t1", { latestTurn: { ...running, tokenUsage: "x" } });
+  await h.read("t1", { latestTurn: { ...running, state: "completed", tokenUsage } });
+  assert.deepEqual(
+    h.published.filter((p) => p.type === "agentChat.turn").map((p) => p.payload),
+    [
+      { id: "t1", turnId: "a", state: "running" },
+      { id: "t1", turnId: "a", state: "completed", tokenUsage }
+    ]
+  );
+  assert.deepEqual(h.chat.get("t1")?.latestTurn, { ...running, state: "completed" });
+});
+
 test("a settled turn reopens the version drain window", async (t) => {
   const settled: number[] = [];
   const h = await harness(

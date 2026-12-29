@@ -2,10 +2,10 @@
 //!
 //! The daemon's coarse view of every chat thread.
 //!
-//! It reads `GET /threads/:id/summary` on the agent-host socket, the host's own projection of the seven derived fields, and from that one
+//! It reads `GET /threads/:id/summary` on the agent-host socket, the host's own projection of the derived fields, and from that one
 //! read produces everything the daemon owes the rest of the app:
 //!
-//! 1. the seven `SessionSummary` fields, so every surface that already reads only a `SessionSummary` (tab strip, Attention Center, command
+//! 1. the derived `SessionSummary` fields, so every surface that already reads only a `SessionSummary` (tab strip, Attention Center, command
 //!    palette, push gate) keeps working with no thread subscription;
 //! 2. `session.activity`, resolved by the ONE ladder of `activity_ladder.rs` (never re-derived per surface), plus the coarse bus events;
 //! 3. the "needs your input" / "finished" pushes, produced from protocol state instead of bells and hooks, behind the existing 30 s
@@ -28,7 +28,7 @@ use orq_api_5::api_pkg::{SessionActivity, SessionActivityEvent, SessionActivityS
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     AccountHomeKind, AgentChatGoalSummary, AgentChatPendingEventPayload, AgentChatPendingKind, AgentChatSessionSummaryFields,
     AgentChatTurnEventPayload, AgentGoalStatus, AgentProvidersChangedPayload, BackgroundLiveness, IdleCompactionCandidate, LatestTurnSummary,
-    ProviderUsageWindow, ThreadSessionStatus, ThreadUsageLimitNotice, TurnState, UsageLimitKind, parse_delegate_view,
+    ProviderUsageWindow, ThreadSessionStatus, ThreadUsageLimitNotice, TurnState, TurnTokenUsage, UsageLimitKind, parse_delegate_view,
 };
 use orq_root_5::push::{PushService, StructuralPushType};
 use rt::console::Logger;
@@ -149,6 +149,8 @@ pub struct ThreadUsageReading {
 struct HostReading {
     fields: AgentChatSessionSummaryFields,
     pending: Vec<AgentHostPendingRequest>,
+    /// The latest turn's usage, for `agentChat.turn` only: the tab's `latest_turn` does not carry it.
+    turn_usage: Option<TurnTokenUsage>,
 }
 
 /// What the service remembers per thread, beyond the summary itself.
@@ -377,7 +379,9 @@ impl AgentChatSummaryService {
             return;
         }
         let raw = response.value.unwrap_or(Value::Null);
-        self.apply_fields(thread_id, HostReading { fields: sanitize_fields(&raw), pending: sanitize_pending_requests(&raw) }, read_at);
+        let host =
+            HostReading { fields: sanitize_fields(&raw), pending: sanitize_pending_requests(&raw), turn_usage: sanitize_turn_usage(&raw) };
+        self.apply_fields(thread_id, host, read_at);
         self.apply_usage_limits(thread_id, sanitize_usage_limits(&raw));
         self.apply_usage_limit_notice(thread_id, &raw);
         self.apply_idle_compaction(thread_id, &raw);
@@ -442,7 +446,7 @@ impl AgentChatSummaryService {
         }
     }
 
-    /// Merge the seven fields onto the tab, resolve the ladder, broadcast what changed, and push. `read_at`: when the host fields were read;
+    /// Merge the host's fields onto the tab, resolve the ladder, broadcast what changed, and push. `read_at`: when the host fields were read;
     /// a re-resolve between polls keeps the poll's instant.
     fn apply_fields(&self, thread_id: &str, host: HostReading, read_at: i64) {
         if !self.opts.chat.has(thread_id) {
@@ -514,6 +518,7 @@ impl AgentChatSummaryService {
         let attention_to_push =
             resolution.attention.is_some() && previous.as_ref().is_some_and(|state| attention_changed || state.push_held);
         let push_held = attention_to_push && push_type.is_none();
+        let turn_usage = host.turn_usage.clone();
         let state = ThreadState { fields: fields.clone(), host, activity: activity.clone(), pending, polled_at: read_at, push_held };
         self.threads.borrow_mut().insert(thread_id.to_owned(), state);
         // Background work ending reopens the drain window exactly as a turn settling does: a deploy's handover otherwise waits for the
@@ -527,7 +532,7 @@ impl AgentChatSummaryService {
 
         self.publish_tab(thread_id, &fields, activity, previous.as_ref().map(|state| &state.activity));
 
-        self.publish_turn_transition(thread_id, previous_turn.as_ref(), latest_turn.as_ref());
+        self.publish_turn_transition(thread_id, previous_turn.as_ref(), latest_turn.as_ref(), turn_usage);
 
         // Push only on a NEW attention, never on every tick that keeps it raised, and never on the FIRST observation of a thread.
         //
@@ -627,10 +632,15 @@ impl AgentChatSummaryService {
     }
 
     /// `agentChat.turn`: one per turn transition. Nothing higher-rate rides the bus.
-    fn publish_turn_transition(&self, thread_id: &str, before: Option<&LatestTurnSummary>, after: Option<&LatestTurnSummary>) {
+    fn publish_turn_transition(
+        &self,
+        thread_id: &str,
+        before: Option<&LatestTurnSummary>,
+        after: Option<&LatestTurnSummary>,
+        token_usage: Option<TurnTokenUsage>,
+    ) {
         let Some(after) = after.filter(|after| turn_moved(before, after)) else { return };
-        let payload =
-            AgentChatTurnEventPayload { id: thread_id.to_owned(), turn_id: after.turn_id.clone(), state: after.state, token_usage: None };
+        let payload = AgentChatTurnEventPayload { id: thread_id.to_owned(), turn_id: after.turn_id.clone(), state: after.state, token_usage };
         self.opts.broadcaster.publish("sessions", "agentChat.turn", json::to_value(&payload));
         if after.state.is_settled()
             && let Some(listener) = &self.opts.on_turn_settled
@@ -778,7 +788,7 @@ fn read_idle_compaction_candidate(row: &Map<String, Value>) -> Option<IdleCompac
     })
 }
 
-/// Keep only the seven fields (added `goal`), each only when it has the right shape.
+/// Keep only the derived fields, each only when it has the right shape.
 ///
 /// This is another process's JSON reaching typed code, so it goes through field-wise validation with a fallback exactly as AGENTS.md requires
 /// of every persisted/adapter load: a field written by a newer host with an unexpected type is dropped rather than trusted, because the ladder
@@ -815,6 +825,12 @@ fn sanitize_fields(value: &Value) -> AgentChatSessionSummaryFields {
         // A delegated child's model and latest word (`delegation.rs`), read field-wise like the rest.
         delegate_view: nullable(row.get("delegateView"), parse_delegate_view),
     }
+}
+
+/// `latestTurn.tokenUsage`, or `None` when the host sent none that is an object.
+fn sanitize_turn_usage(value: &Value) -> Option<TurnTokenUsage> {
+    let usage = value.get("latestTurn")?.get("tokenUsage").filter(|usage| usage.is_object())?;
+    serde_json::from_value(usage.clone()).ok()
 }
 
 /// The goal, or `None` when the host sent none that the ladder can trust: the objective must be a non-empty string and the

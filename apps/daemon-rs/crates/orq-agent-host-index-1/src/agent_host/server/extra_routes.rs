@@ -31,7 +31,7 @@ pub mod agent_host_extra_routes {
     pub fn mcp_app(thread_id: &str, operation: McpAppOperation) -> String {
         format!("{}/mcp-apps/{}", thread(thread_id), operation.as_str())
     }
-    /// The seven derived `SessionSummary` fields (with `goal`). `background_liveness` is in-memory in the host, so the
+    /// The derived `SessionSummary` fields. `background_liveness` is in-memory in the host, so the
     /// daemon cannot compute it from the log.
     pub fn summary(thread_id: &str) -> String {
         format!("{}/summary", thread(thread_id))
@@ -55,15 +55,15 @@ pub struct AgentHostPendingRequest {
     pub title: String,
 }
 
-/// `GET …/summary`. The seven fields the daemon hangs on `SessionSummary`, plus the open requests behind two of those booleans.
+/// `GET …/summary`. The derived fields the daemon hangs on `SessionSummary`, plus the open requests behind two of those booleans.
 /// The daemon reads the answer field-wise off its JSON (`agent-chat/summary.ts`): a host of another version may answer it.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentHostThreadSummary {
     #[serde(flatten)]
     pub fields: AgentChatSessionSummaryFields,
-    /// The latest turn's usage. On the wire as `latestTurn.tokenUsage`, which the shared `latestTurn` does not declare and no reader keeps:
-    /// written, never read.
+    /// The latest turn's usage. On the wire as `latestTurn.tokenUsage`, which the shared `latestTurn` does not declare: the daemon reads it off the
+    /// JSON for `agentChat.turn`.
     #[serde(skip)]
     pub latest_turn_token_usage: Option<TurnTokenUsage>,
     #[serde(default)]
