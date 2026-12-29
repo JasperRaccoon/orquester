@@ -124,6 +124,8 @@ pub fn spawn<T: Clone + 'static>(fut: impl Future<Output = T> + 'static) -> Prom
 }
 
 /// Runs `task` after everything queued, whether that failed or not. The queue moves on once whoever waits for `task` has been told.
+/// With nothing queued `task` starts within this call, unlike a JavaScript `.then`: one that clears the slot its caller keeps this promise in
+/// yields first.
 pub fn enqueue_on<T: Clone + 'static>(queue: &RefCell<Promise<()>>, task: impl Future<Output = T> + 'static) -> Promise<T> {
     let settled = Deferred::new();
     let previous = queue.replace(settled.promise());
