@@ -1,4 +1,4 @@
-/** Types of `hub-paths.mjs` (plain JavaScript: the stream gate uploads it to the owner's machines). */
+/** Types of `hub-paths.mjs` (plain JavaScript: the daemon uploads it with the stream gate to the owner's machines). */
 
 export interface HubHttpRoute {
   readonly pattern: RegExp;

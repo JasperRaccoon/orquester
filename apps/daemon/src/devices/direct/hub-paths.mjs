@@ -1,9 +1,9 @@
 // Allowlists adapted from T3 Code (MIT, Copyright 2026 T3 Tools Inc.): apps/server/src/device/DeviceHubProxy.ts
 /**
  * The hub paths a viewer may reach, and the headers that may pass, in ONE place: the daemon's hub
- * proxy (`../hub-proxy.ts`) and the stream gate on the owner's machines (`gate.mjs`, which uploads
- * this file beside itself) both read them. Plain JavaScript with no imports, so the gate runs it on
- * the machine unchanged (types in `hub-paths.d.mts`).
+ * proxy (`../hub-proxy.ts`) and the stream gate on the owner's machines (`gate.mjs`; the daemon
+ * uploads this file beside it) both read them. Plain JavaScript with no imports, so the gate runs it
+ * on the machine unchanged.
  *
  * Only the paths the Device panel uses: the device list, serve-sim helper streams, input socket and
  * screenshot, serve-emu socket, screenshot and fold. serve-sim's grid start is the box host's own

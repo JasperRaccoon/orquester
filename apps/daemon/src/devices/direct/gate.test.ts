@@ -28,7 +28,6 @@ async function listen(server: Server): Promise<number> {
 /** A hub that answers only its own token, and records what reached it. */
 async function fakeHub() {
   const seen: { url: string; authorization: string | undefined; origin: string | undefined }[] = [];
-  const messages: string[] = [];
   const server = createServer((req, res) => {
     seen.push({ url: req.url ?? "", authorization: req.headers.authorization, origin: req.headers.origin });
     if (req.headers.authorization !== "Bearer hub-token") {
@@ -46,10 +45,7 @@ async function fakeHub() {
       return;
     }
     wss.handleUpgrade(req, socket, head, (ws) => {
-      ws.on("message", (data) => {
-        messages.push(data.toString());
-        ws.send(`echo:${data.toString()}`);
-      });
+      ws.on("message", (data) => ws.send(`echo:${data.toString()}`));
     });
   });
   const port = await listen(server);
@@ -58,7 +54,7 @@ async function fakeHub() {
     server.closeAllConnections();
     return new Promise<void>((resolve) => server.close(() => resolve()));
   });
-  return { port, seen, messages };
+  return { port, seen };
 }
 
 async function startGate(hubPort: number, clock = { now: NOW }) {
