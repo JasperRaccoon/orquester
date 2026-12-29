@@ -224,7 +224,7 @@ export const TailnetSettings: React.FC = () => {
 
       <SettingsSection
         title="Shared previews"
-        description="Dev servers open to your tailnet. A share stops with the chat that made it, or when its port closes."
+        description="Dev servers open to your tailnet. A share stops with the last chat sharing it, or when its port closes."
       >
         {previews.map((entry) => (
           <SettingRow
