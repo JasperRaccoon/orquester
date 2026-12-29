@@ -165,10 +165,10 @@ fn self_fixable(host: &PlacementHost) -> bool {
 //     more host; and `minWarmHosts` hosts kept up per platform.
 // Waiting: a request no host can take waits until `capacityWaitSeconds` after it was made, then fails `DEVICE_CAPACITY` (`budget`
 //   when `maxHourlyUsd` was what blocked a rental); at once when no host could ever free a slot. One waiting on a starting host
-//   waits up to `host_wait_seconds`.
+//   waits up to HOST_WAIT_SECONDS.
 // Scale down (the only idle teardown of rented hosts): a drained rented host with no lease goes; a ready rented host idle for
-//   `idleTeardownMinutes` goes unless it is one of the platform's `minWarmHosts`; one that is not ready (unreachable, needs setup)
-//   and has no lease goes after the same time (it bills either way). Failed hosts are their factory's to clean up.
+//   `idleTeardownMinutes` goes unless it is one of the platform's `minWarmHosts` or, without it, the pool would rent one more
+//   ahead of demand; one that is not ready (unreachable, needs setup) and has no lease goes after the same time (it bills either way). Failed hosts are their factory's to clean up.
 // Android hosts never run more than ANDROID_HOST_HARD_CAP devices.
 
 /// No host runs more Android emulators than this (the 17th aborts and may take others down).
@@ -176,7 +176,7 @@ const ANDROID_HOST_HARD_CAP: i64 = 16;
 /// Devices a new Android pool host is planned with before one was measured (16 vCPU Blacksmith Linux: 8).
 const DEFAULT_ANDROID_POOL_CAPACITY: i64 = 8;
 /// How long a request may wait on a starting host before it fails.
-const DEFAULT_HOST_WAIT_SECONDS: i64 = 600;
+const HOST_WAIT_SECONDS: i64 = 600;
 
 /// Seconds from renting a host to its first device (~30–40 s Linux with caches; a Mac takes minutes).
 const fn host_start_seconds(platform: DevicePlatform) -> i64 {
@@ -298,8 +298,6 @@ pub struct PoolInput<'a> {
     pub learned: &'a [PoolLearnedCapacity],
     /// Spend on rented device hosts so far this month (USD).
     pub month_spent_usd: f64,
-    /// 600 when `None`.
-    pub host_wait_seconds: Option<i64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -481,6 +479,11 @@ impl<'a> Slots<'a> {
         let input = self.input;
         *self.free.entry(&host.id).or_insert_with(|| if is_ready(host) { input.slots_of(host, platform) } else { 0 })
     }
+    /// What a pool host has left, whether or not a request was tried on it.
+    fn left(&self, host: &PoolHost, platform: DevicePlatform) -> i64 {
+        let seen = if is_ready(host) { &self.free } else { &self.future };
+        seen.get(host.id.as_str()).copied().unwrap_or_else(|| self.input.slots_of(host, platform))
+    }
     fn future_room(&mut self, host: &'a PoolHost, platform: DevicePlatform) -> i64 {
         let input = self.input;
         *self.future.entry(&host.id).or_insert_with(|| input.slots_of(host, platform))
@@ -559,7 +562,7 @@ pub fn decide_pool(input: PoolInput<'_>) -> PoolDecision {
     let (settings, now) = (input.settings, input.now);
     let pool = &settings.pool;
     let mode = pool.placement;
-    let host_wait_ms = input.host_wait_seconds.unwrap_or(DEFAULT_HOST_WAIT_SECONDS) * 1000;
+    let host_wait_ms = HOST_WAIT_SECONDS * 1000;
     let mut decision = PoolDecision::default();
     for &platform in DEVICE_PLATFORMS {
         let offer = input.offers.get(platform);
@@ -706,6 +709,14 @@ pub fn decide_pool(input: PoolInput<'_>) -> PoolDecision {
         }
     }
 
+    // Whether a platform is in use with fewer than a quarter of a host's slots free on `hosts` and the planned ones.
+    let short_of_headroom = |platform: DevicePlatform, hosts: &[&PoolHost], plan: Planned| {
+        let in_use = plan.hosts > 0 || hosts.iter().any(|host| host.used > 0 || slots.busy.contains(host.id.as_str()));
+        let spare = plan.spare + hosts.iter().map(|host| slots.left(host, platform)).sum::<i64>();
+        // ceil(perHostCapacity / 4)
+        in_use && spare < ((decision.per_host_capacity.get(platform) + 3) / 4).max(1)
+    };
+
     // Ahead of demand: headroom while in use, and the warm minimum (standing approval only).
     for &platform in DEVICE_PLATFORMS {
         let Some(offer) = input.offer_of(platform).filter(|_| platform_enabled(settings, platform)) else { continue };
@@ -716,19 +727,8 @@ pub fn decide_pool(input: PoolInput<'_>) -> PoolDecision {
             .collect();
         let plan = rentals.planned(platform);
         let up = mine.len() as i64 + plan.hosts;
-        let in_use = plan.hosts > 0 || mine.iter().any(|host| host.used > 0 || slots.busy.contains(host.id.as_str()));
-        let spare = plan.spare
-            + mine
-                .iter()
-                .map(|host| {
-                    let left = if is_ready(host) { &slots.free } else { &slots.future };
-                    left.get(host.id.as_str()).copied().unwrap_or_else(|| input.slots_of(host, platform))
-                })
-                .sum::<i64>();
-        // ceil(perHostCapacity / 4)
-        let headroom = ((decision.per_host_capacity.get(platform) + 3) / 4).max(1);
         let want_warm = (min_warm_hosts(pool, platform) - up).max(0);
-        let want_headroom = i64::from(in_use && spare < headroom);
+        let want_headroom = i64::from(short_of_headroom(platform, &mine, plan));
         for index in 0..want_warm.max(want_headroom) {
             if rentals.cap_block(offer).is_some() || !rentals.standing(offer) {
                 break;
@@ -774,11 +774,25 @@ pub fn decide_pool(input: PoolInput<'_>) -> PoolDecision {
         let mut count = up.len() as i64 + rentals.planned(platform).hosts;
         let mut idle: Vec<&PoolHost> = up.iter().copied().filter(|host| is_ready(host) && unused(host)).collect();
         rt::sort::sort_by(&mut idle, |a, b| input.idle_from(a).cmp(&input.idle_from(b)).then_with(|| rt::intl::locale_compare(&a.id, &b.id)));
+        let offer = input.offer_of(platform).filter(|_| platform_enabled(settings, platform));
+        // Without `host` the pool would rent one more ahead of demand (whatever this month's spend: it falls with the host).
+        let rented_again = |host: &PoolHost, gone: &IndexSet<&str>| {
+            let left = |entry: &PoolHost| entry.id != host.id && !gone.contains(entry.id.as_str());
+            let (count, hourly) = pool_hosts
+                .iter()
+                .filter(|entry| !left(entry))
+                .fold((rentals.host_count, rentals.hourly), |(count, hourly), entry| (count - 1, hourly - entry.hourly_usd.unwrap_or(0.0)));
+            offer.is_some_and(|offer| {
+                (offer.pre_approved || (pool.rent_without_asking && offer.hourly_usd.is_some()))
+                    && count < pool.max_hosts
+                    && hourly + offer.hourly_usd.unwrap_or(0.0) <= pool.max_hourly_usd + EPSILON
+            }) && short_of_headroom(platform, &up.iter().copied().filter(|entry| left(entry)).collect::<Vec<_>>(), rentals.planned(platform))
+        };
         for host in idle {
             if gone.contains(host.id.as_str()) {
                 continue;
             }
-            if host.destroyable && now - input.idle_from(host) >= idle_ms && count > keep {
+            if host.destroyable && now - input.idle_from(host) >= idle_ms && count > keep && !rented_again(host, &gone) {
                 decision.scale_down.push(PoolScaleDown { host_id: host.id.clone(), reason: PoolScaleDownReason::Idle });
                 gone.insert(&host.id);
                 count -= 1;

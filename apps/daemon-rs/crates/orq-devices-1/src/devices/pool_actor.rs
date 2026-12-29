@@ -51,6 +51,8 @@ use std::rc::Rc;
 const POOL_TICK_MS: i64 = 30_000;
 /// After a failed rental, no rental ahead of demand for this long.
 const RENTAL_BACKOFF_MS: i64 = 5 * 60_000;
+/// A host whose teardown failed is not torn down again for this long.
+const TEARDOWN_BACKOFF_MS: i64 = 5 * 60_000;
 /// Caches older than this are refreshed while the pool rents without asking (evicted after 7 days unused).
 const CACHE_REFRESH_MS: i64 = 6 * 24 * 60 * 60_000;
 /// A cache miss warms at most once in this long.
@@ -235,8 +237,6 @@ pub struct DevicePoolDeps {
     pub logger: Rc<dyn Logger>,
     /// Run the periodic tick and cache polls (true when `None`; tests call `tick()` / `poll_cache_run`). Queue deadlines always run.
     pub timers: Option<bool>,
-    /// Overrides the 20 s between cache polls (tests).
-    pub cache_poll_ms: Option<i64>,
     /// Whether the pool may place on a host now (a Hidden machine's, or one with "Device simulators" off, it may not); absent:
     /// every host.
     pub placeable: Option<Rc<dyn Fn(&dyn DeviceHost) -> bool>>,
@@ -299,6 +299,10 @@ fn round(usd: f64) -> f64 {
 fn parse_ms(iso: Option<&str>) -> Option<i64> {
     iso.filter(|iso| !iso.is_empty()).and_then(rt::date::parse_ms)
 }
+/// When the caches were last warmed: the last run that succeeded (`last_warm_at` is any dispatched run's).
+fn warmed_at(cache: &DevicePoolCacheState) -> Option<&str> {
+    if cache.last_conclusion.as_deref() == Some("success") { cache.last_warm_at.as_deref() } else { cache.last_success_at.as_deref() }
+}
 fn setup_step(id: &str, label: String, state: DeviceSetupStepState, detail: Option<&str>) -> DeviceSetupStep {
     DeviceSetupStep { id: id.to_owned(), label, state, detail: detail.map(str::to_owned) }
 }
@@ -315,6 +319,8 @@ pub struct DevicePool {
     pending: RefCell<IndexMap<String, Rc<PendingRental>>>,
     /// Hosts whose `destroy` is in flight.
     destroying: RefCell<IndexSet<String>>,
+    /// When each host's last teardown failed (ms).
+    teardown_failed_at: RefCell<IndexMap<String, i64>>,
     /// Since when each host has had no lease (ms).
     idle_since: RefCell<IndexMap<String, i64>>,
     /// Hosts present at the last tick (a new box host may be a pending rental's).
@@ -339,6 +345,7 @@ impl DevicePool {
             reserved: RefCell::default(),
             pending: RefCell::default(),
             destroying: RefCell::default(),
+            teardown_failed_at: RefCell::default(),
             idle_since: RefCell::default(),
             seen: RefCell::default(),
             rental_failed_at: RefCell::default(),
@@ -606,9 +613,6 @@ impl DevicePool {
     }
 
     async fn start_cache_run(self: Rc<Self>, warmer: Rc<dyn DeviceCacheWarmer>, platform: DevicePlatform, trigger: CacheRunTrigger) -> Rc<CacheRun> {
-        if let Some(running) = self.running_cache_run(platform) {
-            return running;
-        }
         let now = (self.deps.now)();
         let detail = match trigger {
             CacheRunTrigger::Owner => None,
@@ -634,13 +638,14 @@ impl DevicePool {
                         step.state = state;
                     }
                 }
-                let warmed_at = rt::date::iso((self.deps.now)());
+                let dispatched_at = rt::date::iso((self.deps.now)());
                 self.edit_cache_state(platform, |cache| {
-                    cache.last_warm_at = Some(warmed_at.clone());
+                    cache.last_success_at = warmed_at(cache).map(str::to_owned);
+                    cache.last_warm_at = Some(dispatched_at.clone());
                     cache.last_run_id = Some(started.run_id);
                     cache.last_conclusion = None;
                     if trigger == CacheRunTrigger::Miss {
-                        cache.last_auto_warm_at = Some(warmed_at);
+                        cache.last_auto_warm_at = Some(dispatched_at);
                     }
                 });
                 self.deps.store.persist().detach();
@@ -658,7 +663,7 @@ impl DevicePool {
             return;
         }
         let (this, polled) = (self.clone(), run.clone());
-        let timer = set_timeout(self.deps.cache_poll_ms.unwrap_or(CACHE_POLL_MS), move || {
+        let timer = set_timeout(CACHE_POLL_MS, move || {
             if let Some(warmer) = this.warmer() {
                 rt::spawn(this.clone().poll_run(warmer, platform, polled)).detach();
                 return;
@@ -764,10 +769,11 @@ impl DevicePool {
             if self.running_cache_run(platform).is_some() {
                 continue;
             }
-            if self.cache_attempt_at.borrow().get(&platform).is_some_and(|attempted| now - attempted < CACHE_RETRY_MS) {
+            let cache = self.deps.store.state().cache.get(device_cache_os(platform).as_str()).cloned().unwrap_or_default();
+            let attempted = self.cache_attempt_at.borrow().get(&platform).copied().or_else(|| parse_ms(cache.last_warm_at.as_deref()));
+            if attempted.is_some_and(|attempted| now - attempted < CACHE_RETRY_MS) {
                 continue;
             }
-            let cache = self.deps.store.state().cache.get(device_cache_os(platform).as_str()).cloned().unwrap_or_default();
             let missed = self.deps.hosts.list().iter().any(|host| {
                 host.kind() == DeviceHostKind::Box && host.platforms().contains(&platform) && host.cache_state() == Some(DeviceHostCacheState::Miss)
             });
@@ -784,7 +790,7 @@ impl DevicePool {
                 && settings.pool.placement != DevicePlacementMode::LocalOnly
                 && settings.pool.rent_without_asking
                 && self.provisioner(platform).is_some();
-            let last = parse_ms(cache.last_warm_at.as_deref());
+            let last = parse_ms(warmed_at(&cache));
             if rents && last.is_none_or(|last| now - last >= CACHE_REFRESH_MS) {
                 rt::spawn(self.clone().start_cache_run(warmer.clone(), platform, CacheRunTrigger::Refresh)).detach();
             }
@@ -849,7 +855,6 @@ impl DevicePool {
             learned: &learned,
             // Spent this month plus what running hosts are committed to (the factories' rule too).
             month_spent_usd: spent.month_usd + spent.committed_usd.unwrap_or(0.0),
-            host_wait_seconds: None,
         })
     }
 
@@ -992,6 +997,7 @@ impl DevicePool {
             self.seen.borrow_mut().shift_remove(&id);
             self.idle_since.borrow_mut().shift_remove(&id);
             self.destroying.borrow_mut().shift_remove(&id);
+            self.teardown_failed_at.borrow_mut().shift_remove(&id);
             {
                 let mut state = self.deps.store.state_mut();
                 let before = (state.draining_host_ids.len(), state.rentals.len());
@@ -1099,7 +1105,7 @@ impl DevicePool {
             }
         }
         for down in &decision.scale_down {
-            self.teardown(&down.host_id, down.reason);
+            self.teardown(&down.host_id, down.reason, now);
         }
     }
 
@@ -1167,7 +1173,10 @@ impl DevicePool {
         .detach();
     }
 
-    fn teardown(self: &Rc<Self>, host_id: &str, reason: PoolScaleDownReason) {
+    fn teardown(self: &Rc<Self>, host_id: &str, reason: PoolScaleDownReason, now: i64) {
+        if self.teardown_failed_at.borrow().get(host_id).is_some_and(|failed| now - failed < TEARDOWN_BACKOFF_MS) {
+            return;
+        }
         let Some(host) = self.deps.hosts.get(host_id).filter(|host| host.can_destroy()) else { return };
         if !self.destroying.borrow_mut().insert(host_id.to_owned()) {
             return;
@@ -1179,6 +1188,7 @@ impl DevicePool {
             rt::promise::tick().await;
             if let Err(error) = destroyed {
                 this.destroying.borrow_mut().shift_remove(&host_id);
+                this.teardown_failed_at.borrow_mut().insert(host_id, (this.deps.now)());
                 this.deps.logger.warn(&format!("[devices] destroying {} failed {}", host.label(), error.message()));
             }
             this.kick();
@@ -1314,7 +1324,7 @@ impl DevicePool {
             });
             let warmed = DEVICE_PLATFORMS
                 .iter()
-                .map(|&platform| (platform, state.cache.get(device_cache_os(platform).as_str()).and_then(|cache| cache.last_warm_at.clone())));
+                .map(|&platform| (platform, state.cache.get(device_cache_os(platform).as_str()).and_then(warmed_at).map(str::to_owned)));
             (state.draining_host_ids.clone(), learned.collect(), warmed.collect())
         };
         let spent = self.spent();

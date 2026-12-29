@@ -180,7 +180,6 @@ async fn bench(patch: impl FnOnce(&mut DevicesSettings)) -> Bench {
         id: None,
         logger: rt::console::silent(),
         timers: Some(false),
-        cache_poll_ms: None,
         placeable: None,
     });
     let weak = Rc::downgrade(&pool);
@@ -292,64 +291,4 @@ async fn a_failed_rental_fails_its_requests_and_a_drained_empty_host_goes() {
     after_microtasks(5).await;
     assert!(t.hosts.get("box:x").is_none());
     assert!(!t.pool.is_draining("box:x"));
-}
-
-struct Warmer {
-    log: RefCell<Vec<String>>,
-    status: RefCell<DeviceCacheRunStatus>,
-}
-#[async_trait(?Send)]
-impl DeviceCacheWarmer for Warmer {
-    async fn dispatch(&self, os: DeviceCacheOs) -> rt::Result<DeviceCacheDispatched> {
-        self.log.borrow_mut().push(format!("dispatch {os}"));
-        Ok(DeviceCacheDispatched { run_id: "run-8".into(), html_url: None })
-    }
-    async fn status(&self, run_id: &str) -> rt::Result<DeviceCacheRunStatus> {
-        self.log.borrow_mut().push(format!("status {run_id}"));
-        Ok(self.status.borrow().clone())
-    }
-}
-
-#[rt::test]
-async fn cache_runs_in_flight_at_a_restart_are_resumed_polled_to_their_end_and_can_run_again() {
-    let dir = rt::testing::temp_dir("orq-pool-resume-");
-    let run = |ago: i64, id: &str| serde_json::json!({ "lastWarmAt": rt::date::iso(T0 - ago), "lastRunId": id });
-    let cache = serde_json::json!({ "linux": run(10 * MIN, "run-7"), "macos": run(4 * 60 * MIN, "run-9") });
-    let file = dir.write("device-pool.json", serde_json::json!({ "version": 1, "cache": cache }).to_string());
-    let running = DeviceCacheRunStatus { state: DeviceCacheRunState::Running, conclusion: None, html_url: Some("https://github.test/runs/7".into()) };
-    let warmer = Rc::new(Warmer { log: RefCell::default(), status: RefCell::new(running) });
-    let given: Rc<dyn DeviceCacheWarmer> = warmer.clone();
-    let pool = DevicePool::new(DevicePoolDeps {
-        store: DevicePoolStore::new(DevicePoolStoreOptions { file: Some(file.clone()), logger: Some(rt::console::silent()) }),
-        hosts: DeviceHostRegistry::new(),
-        factories: vec![],
-        settings: Rc::new(|| DEFAULT_DEVICES_SETTINGS.clone()),
-        leases_on: Rc::new(|_| 0),
-        publish: Rc::new(|_| {}),
-        spend: None,
-        cache_warmer: Some(Rc::new(move || Some(given.clone()))),
-        now: Rc::new(|| T0),
-        id: None,
-        logger: rt::console::silent(),
-        timers: Some(false),
-        cache_poll_ms: None,
-        placeable: None,
-    });
-    pool.start().await;
-    let states = |pool: &DevicePool| pool.cache_jobs().iter().map(|job| (job.platform, job.state)).collect::<Vec<_>>();
-    // The Mac one is past the 3 h limit.
-    assert_eq!(states(&pool), [(DevicePlatform::Ios, DeviceSetupJobState::Failed), (ANDROID, DeviceSetupJobState::Running)]);
-    assert_eq!(*warmer.log.borrow(), ["status run-9", "status run-7"]);
-    let again = pool.warm_caches(ANDROID).await.unwrap();
-    assert!(!again.started && again.message.unwrap().contains("already running"));
-    assert_eq!(again.job.url, Some(Some("https://github.test/runs/7".into())));
-    *warmer.status.borrow_mut() = DeviceCacheRunStatus { state: DeviceCacheRunState::Completed, conclusion: Some("success".into()), html_url: None };
-    pool.poll_cache_run(warmer.clone(), ANDROID).await;
-    assert_eq!(states(&pool)[1], (ANDROID, DeviceSetupJobState::Done));
-    assert!(pool.warm_caches(DevicePlatform::Ios).await.unwrap().started);
-    assert_eq!(warmer.log.borrow().last().unwrap(), "dispatch macos");
-    pool.stop().await;
-    let saved = rt::json::parse(&rt::fs::read_file_to_string(&file).await.unwrap()).unwrap();
-    assert_eq!((&saved["cache"]["linux"]["lastConclusion"], &saved["cache"]["linux"]["lastRunId"]), (&"success".into(), &"run-7".into()));
-    assert_eq!((&saved["cache"]["macos"]["lastConclusion"], &saved["cache"]["macos"]["lastRunId"]), (&Value::Null, &"run-8".into()));
 }

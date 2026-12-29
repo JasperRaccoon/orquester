@@ -884,6 +884,7 @@ zod::schema! {
         ("lastAutoWarmAt", z::string().nullable().default(Value::Null)),
         ("lastRunId", z::string().nullable().default(Value::Null)),
         ("lastConclusion", z::string().nullable().default(Value::Null)),
+        ("lastSuccessAt", z::string().nullable().default(Value::Null)),
     ])
     .passthrough();
 }
@@ -934,6 +935,8 @@ pub struct DevicePoolCacheState {
     pub last_run_id: Option<String>,
     /// `success`, `failure`, … once the last run completed; `None` while unknown.
     pub last_conclusion: Option<String>,
+    /// When the last run that succeeded before this one was dispatched; `None`: none known.
+    pub last_success_at: Option<String>,
     /// Keys this build does not know.
     #[serde(flatten)]
     pub extra: Map<String, Value>,

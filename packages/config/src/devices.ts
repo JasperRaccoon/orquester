@@ -620,7 +620,9 @@ export const devicePoolCacheSchema = z
     /** The last dispatched run's id; with no `lastConclusion` yet it is in flight (polled again after a restart). */
     lastRunId: z.string().nullable().default(null),
     /** `success`, `failure`, … once the last run completed; null while unknown. */
-    lastConclusion: z.string().nullable().default(null)
+    lastConclusion: z.string().nullable().default(null),
+    /** When the last run that succeeded before this one was dispatched; null: none known. */
+    lastSuccessAt: z.string().nullable().default(null)
   })
   .passthrough();
 export type DevicePoolCacheState = z.infer<typeof devicePoolCacheSchema>;

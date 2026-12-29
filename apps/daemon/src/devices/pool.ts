@@ -128,10 +128,10 @@ export function choosePlacement(input: PlacementInput): Placement {
 //     of a host's slots are free, one more host; and `minWarmHosts` hosts kept up per platform.
 // Waiting: a request no host can take waits until `capacityWaitSeconds` after it was made, then
 //   fails `DEVICE_CAPACITY` (`budget` when `maxHourlyUsd` was what blocked a rental); at once when
-//   no host could ever free a slot. One waiting on a starting host waits up to `hostWaitSeconds`.
+//   no host could ever free a slot. One waiting on a starting host waits up to HOST_WAIT_SECONDS.
 // Scale down (the only idle teardown of rented hosts): a drained rented host with no lease goes; a
 //   ready rented host idle for `idleTeardownMinutes` goes unless it is one of the platform's
-//   `minWarmHosts`; one that is not ready (unreachable, needs setup) and has no lease goes after
+//   `minWarmHosts` or, without it, the pool would rent one more ahead of demand; one that is not ready (unreachable, needs setup) and has no lease goes after
 //   the same time (it bills either way). Failed hosts are their factory's to clean up.
 // Android hosts never run more than {@link ANDROID_HOST_HARD_CAP} devices.
 
@@ -142,7 +142,7 @@ const DEFAULT_ANDROID_POOL_CAPACITY = 8;
 /** Seconds from renting a host to its first device (~30–40 s Linux with caches; a Mac takes minutes). */
 const HOST_START_SECONDS: Readonly<Record<DevicePlatform, number>> = { android: 40, ios: 300 };
 /** How long a request may wait on a starting host before it fails. */
-const DEFAULT_HOST_WAIT_SECONDS = 600;
+const HOST_WAIT_SECONDS = 600;
 
 /** A host as the pool sees it (a rental in flight is a `pending` one). */
 export interface PoolHost {
@@ -209,8 +209,6 @@ export interface PoolInput {
   learned: readonly PoolLearnedCapacity[];
   /** Spend on rented device hosts so far this month (USD). */
   monthSpentUsd: number;
-  /** Default {@link DEFAULT_HOST_WAIT_SECONDS}. */
-  hostWaitSeconds?: number;
 }
 
 export interface PoolPlacement {
@@ -289,7 +287,7 @@ export function decidePool(input: PoolInput): PoolDecision {
   const { settings, now } = input;
   const pool = settings.pool;
   const mode = pool.placement;
-  const hostWaitMs = (input.hostWaitSeconds ?? DEFAULT_HOST_WAIT_SECONDS) * 1000;
+  const hostWaitMs = HOST_WAIT_SECONDS * 1000;
   const decision: PoolDecision = {
     placements: [],
     queue: [],
@@ -459,20 +457,24 @@ export function decidePool(input: PoolInput): PoolDecision {
     }
   }
 
+  const slotsLeft = (host: PoolHost, platform: DevicePlatform): number =>
+    (host.status === "ready" && !host.pending ? free : future).get(host.id) ?? slotsOf(host, platform);
+  /** Whether a platform is in use with fewer than a quarter of a host's slots free on `hosts` and the planned ones. */
+  const shortOfHeadroom = (platform: DevicePlatform, hosts: readonly PoolHost[]): boolean => {
+    const plan = planned.get(platform) ?? { hosts: 0, spare: 0 };
+    const inUse = plan.hosts > 0 || hosts.some((host) => host.used > 0 || busy.has(host.id));
+    const spare = plan.spare + hosts.reduce((sum, host) => sum + slotsLeft(host, platform), 0);
+    return inUse && spare < Math.max(1, Math.ceil(decision.perHostCapacity[platform] / 4));
+  };
+
   // Ahead of demand: headroom while in use, and the warm minimum (standing approval only).
   for (const platform of DEVICE_PLATFORMS) {
     const offer = offerOf(platform);
     if (!offer || !platformEnabled(settings, platform)) continue;
     const mine = poolHosts.filter((host) => host.platforms.includes(platform) && !host.draining && (host.status === "ready" || isStarting(host)));
-    const plan = planned.get(platform) ?? { hosts: 0, spare: 0 };
-    const up = mine.length + plan.hosts;
-    const inUse = plan.hosts > 0 || mine.some((host) => host.used > 0 || busy.has(host.id));
-    const spare =
-      plan.spare +
-      mine.reduce((sum, host) => sum + (host.status === "ready" && !host.pending ? (free.get(host.id) ?? slotsOf(host, platform)) : (future.get(host.id) ?? slotsOf(host, platform))), 0);
-    const headroom = Math.max(1, Math.ceil(decision.perHostCapacity[platform] / 4));
+    const up = mine.length + (planned.get(platform)?.hosts ?? 0);
     const wantWarm = Math.max(0, pool.minWarmHosts[platform] - up);
-    const wantHeadroom = inUse && spare < headroom ? 1 : 0;
+    const wantHeadroom = shortOfHeadroom(platform, mine) ? 1 : 0;
     for (let index = 0; index < Math.max(wantWarm, wantHeadroom); index += 1) {
       if (capBlock(offer) || !standing(offer)) break;
       rent(platform, offer, { reason: index < wantWarm ? "warm" : "headroom", approvedBy: "standing", requestIds: [] }, 0);
@@ -481,10 +483,15 @@ export function decidePool(input: PoolInput): PoolDecision {
 
   // --- Scale down --------------------------------------------------------------------------------
   const gone = new Set<string>();
+  const destroy = (host: PoolHost, reason: "idle" | "drained"): void => {
+    decision.scaleDown.push({ hostId: host.id, reason });
+    gone.add(host.id);
+    hostCount -= 1;
+    hourly -= host.hourlyUsd ?? 0;
+  };
   for (const host of poolHosts) {
     if (host.destroyable && !host.pending && host.draining && host.used === 0 && !busy.has(host.id)) {
-      decision.scaleDown.push({ hostId: host.id, reason: "drained" });
-      gone.add(host.id);
+      destroy(host, "drained");
     }
   }
   const idleMs = pool.idleTeardownMinutes * 60_000;
@@ -492,8 +499,7 @@ export function decidePool(input: PoolInput): PoolDecision {
   for (const host of poolHosts) {
     const since = host.idleSince ?? host.startedAt ?? now;
     if (host.destroyable && !host.pending && !gone.has(host.id) && !settled.has(host.status) && host.used === 0 && !busy.has(host.id) && now - since >= idleMs) {
-      decision.scaleDown.push({ hostId: host.id, reason: "idle" });
-      gone.add(host.id);
+      destroy(host, "idle");
     }
   }
   for (const platform of DEVICE_PLATFORMS) {
@@ -503,11 +509,18 @@ export function decidePool(input: PoolInput): PoolDecision {
     const idle = up
       .filter((host) => host.status === "ready" && !host.pending && host.used === 0 && !busy.has(host.id))
       .sort((a, b) => (a.idleSince ?? a.startedAt ?? now) - (b.idleSince ?? b.startedAt ?? now) || a.id.localeCompare(b.id));
+    const offer = platformEnabled(settings, platform) ? offerOf(platform) : null;
+    /** Without `host` the pool would rent one more ahead of demand (whatever this month's spend: it falls with the host). */
+    const rentedAgain = (host: PoolHost): boolean =>
+      offer !== null &&
+      (offer.preApproved || (pool.rentWithoutAsking && offer.hourlyUsd !== null)) &&
+      hostCount <= pool.maxHosts &&
+      hourly - (host.hourlyUsd ?? 0) + (offer.hourlyUsd ?? 0) <= pool.maxHourlyUsd + EPSILON &&
+      shortOfHeadroom(platform, up.filter((entry) => entry !== host && !gone.has(entry.id)));
     for (const host of idle) {
       const since = host.idleSince ?? host.startedAt ?? now;
-      if (host.destroyable && !gone.has(host.id) && now - since >= idleMs && count - 1 >= keep) {
-        decision.scaleDown.push({ hostId: host.id, reason: "idle" });
-        gone.add(host.id);
+      if (host.destroyable && !gone.has(host.id) && now - since >= idleMs && count - 1 >= keep && !rentedAgain(host)) {
+        destroy(host, "idle");
         count -= 1;
       } else if (!gone.has(host.id) && !decision.warmHostIds.includes(host.id) && decision.warmHostIds.filter((id) => up.some((entry) => entry.id === id)).length < keep) {
         decision.warmHostIds.push(host.id);

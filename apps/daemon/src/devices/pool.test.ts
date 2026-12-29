@@ -199,7 +199,7 @@ test("decidePool: starting hosts' future slots are used before renting; queued w
   // A pending rental (no host yet) is a starting host too.
   const pending = poolHost("pending:1", { status: "starting", total: 0, pending: true, startedAt: NOW });
   assert.deepEqual(queued(decide({ hosts: [pending], requests: [req("r1")] })), { r1: "host-starting:-" });
-  // Waiting on a starting host is cut at hostWaitSeconds.
+  // Waiting on a starting host is cut at HOST_WAIT_SECONDS.
   assert.deepEqual(failed(decide({ hosts: [starting], requests: [req("r1", { requestedAt: NOW - 11 * MIN })] })), { r1: "DEVICE_CAPACITY" });
 });
 
@@ -211,7 +211,7 @@ test("decidePool scale up: one host per perHostCapacity unmet requests, learned 
   const learned = decide({ requests, learned: [{ platform: "android", provider: "blacksmith", size: "16vcpu", capacity: 12 }] });
   assert.equal(learned.perHostCapacity.android, 12);
   assert.equal(learned.scaleUp[0]!.count, 1);
-  // Headroom: the new host has 2 slots left (≥ 12/4 = 3? no) → one more ahead of demand.
+  // Headroom: the new host has 1 of 8 slots left (fewer than 8/4 = 2) → one more ahead of demand.
   const tight = decide({ requests: Array.from({ length: 7 }, (_, index) => req(`r${index}`)) });
   assert.deepEqual(tight.scaleUp.map((entry) => [entry.reason, entry.count]), [["demand", 1], ["headroom", 1]]);
 });
@@ -280,6 +280,21 @@ test("decidePool scale down: idle hosts after idleTeardownMinutes, keeping minWa
   assert.deepEqual(decide({ hosts: [poolHost("box:x", { draining: true }), poolHost("box:y", { draining: true, used: 1 })] }).scaleDown, [{ hostId: "box:x", reason: "drained" }]);
   // A host that just got a request is not idle.
   assert.deepEqual(decide({ hosts: [idle("box:a", 60)], requests: [req("r1")] }).scaleDown, []);
+});
+
+test("decidePool scale down: the spare host is kept while the pool would rent it again", () => {
+  const spare = poolHost("box:b", { idleSince: NOW - 30 * MIN });
+  const down = (used: number, patch?: (s: DevicesSettings) => void, spares = [spare]) =>
+    decide({ hosts: [poolHost("box:a", { used }), ...spares], settings: poolSettings(patch) }).scaleDown.map((entry) => entry.hostId);
+  // box:a alone has 1 of 8 slots free: fewer than the headroom of 2.
+  assert.deepEqual(down(7), []);
+  assert.deepEqual(down(6), ["box:b"]);
+  // One spare host is enough.
+  assert.deepEqual(down(7, undefined, [spare, poolHost("box:c", { idleSince: NOW - 25 * MIN })]), ["box:b"]);
+  // No rental would follow: no standing approval, or the caps leave no room for it.
+  assert.deepEqual(down(7, (s) => void (s.pool.rentWithoutAsking = false)), ["box:b"]);
+  assert.deepEqual(down(7, (s) => void (s.pool.maxHosts = 1)), ["box:b"]);
+  assert.deepEqual(down(7, (s) => void (s.pool.maxHourlyUsd = 2)), ["box:b"]);
 });
 
 test("decidePool: a platform switched off fails its queued requests; platforms are planned apart", () => {
