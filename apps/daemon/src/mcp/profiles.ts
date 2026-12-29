@@ -26,8 +26,6 @@ const DESCRIPTION_CHARS = 200;
 /** The longest preparation reason `list_agents` lists. */
 const REASON_CHARS = 300;
 
-type Raw = Record<string, unknown>;
-
 /** The rows of a list body, each re-built from checked fields; a row that does not read is left out. */
 function profileRows(body: unknown): ProfileRow[] {
   const profiles = isRecord(body) && Array.isArray(body.profiles) ? body.profiles : [];
