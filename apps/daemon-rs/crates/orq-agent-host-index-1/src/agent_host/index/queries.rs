@@ -9,7 +9,7 @@ use super::indexer::MAX_INDEXED_TEXT_CHARS;
 use super::sqlite::SqliteDatabase;
 use super::{
     ActivitySeqBeforeInput, IndexedItemPosition, IndexedPrompt, IndexedPromptsPage, IndexedTurn, LatestSeqs, LatestSeqsQuery, PromptsInput,
-    SearchInput, SeqRange, SpanningMessage, TurnsBeforeInput,
+    SearchInput, SeqRange, SpanningMessage,
 };
 use ::sqlite::{Row, Statement, params};
 use indexmap::IndexMap;
@@ -42,9 +42,6 @@ pub struct ThreadIndexQueries {
     revert_seq: Statement,
     keeps_user_message: Statement,
     total_turns: Statement,
-    newest_turns: Statement,
-    turns_below_ordinal: Statement,
-    first_ordinal_from_anchor: Statement,
     item_position: Statement,
     item_position_by_seq: Statement,
     has_items_before: Statement,
@@ -83,16 +80,6 @@ pub fn create_thread_index_queries(db: &SqliteDatabase) -> Result<ThreadIndexQue
         // A user message's row outlives every revert that keeps it, and no other (`drop_reverted_user_messages` in `indexer.rs`).
         keeps_user_message: db.prepare("SELECT 1 AS hit FROM message_docs WHERE thread_id = ? AND message_id = ? AND role = 'user' LIMIT 1")?,
         total_turns: db.prepare("SELECT COUNT(*) AS total FROM turns WHERE thread_id = ?")?,
-        newest_turns: db.prepare(select_turn!("WHERE thread_id = ? ORDER BY ordinal DESC LIMIT ?"))?,
-        turns_below_ordinal: db.prepare(select_turn!(
-            "WHERE thread_id = ? AND ordinal < ?
-       ORDER BY ordinal DESC LIMIT ?"
-        ))?,
-        // A cursor whose own turn is gone (reverted since the page was served): the first turn at or after its anchor, in content order.
-        first_ordinal_from_anchor: db.prepare(
-            "SELECT MIN(ordinal) AS ordinal FROM turns
-       WHERE thread_id = ? AND (requested_at > ? OR (requested_at = ? AND turn_id >= ?))",
-        )?,
         item_position: db.prepare("SELECT seq, byte_offset, byte_length FROM items WHERE thread_id = ? AND item_id = ?")?,
         item_position_by_seq: db.prepare("SELECT seq, byte_offset, byte_length FROM items WHERE thread_id = ? AND seq = ? LIMIT 1")?,
         has_items_before: db.prepare("SELECT 1 AS hit FROM items WHERE thread_id = ? AND seq < ? LIMIT 1")?,
@@ -215,17 +202,6 @@ pub fn create_thread_index_queries(db: &SqliteDatabase) -> Result<ThreadIndexQue
 }
 
 impl ThreadIndexQueries {
-    /// The exclusive upper ordinal of the page below `turn_id`: its own ordinal while the turn is indexed, else the first turn at or after
-    /// the content anchor, so a cursor still means "older than this" after a revert or a rebuild, which is why it names content and not a
-    /// row (T3's rule).
-    fn upper_ordinal(&self, thread_id: &str, anchor_at: &str, turn_id: &str) -> Result<i64> {
-        if let Some(own) = self.turn_by_id(thread_id, turn_id)? {
-            return Ok(own.ordinal);
-        }
-        let row = self.first_ordinal_from_anchor.get((thread_id, anchor_at, anchor_at, turn_id))?;
-        Ok(row.and_then(|row| row.int("ordinal")).unwrap_or(MAX_SAFE_INTEGER))
-    }
-
     /// [`ThreadIndex::turn_by_ordinal`](super::ThreadIndex::turn_by_ordinal).
     pub fn turn_by_ordinal(&self, thread_id: &str, ordinal: i64) -> Result<Option<IndexedTurn>> {
         if !(1..=MAX_SAFE_INTEGER).contains(&ordinal) {
@@ -349,28 +325,6 @@ impl ThreadIndexQueries {
     /// [`ThreadIndex::total_turns`](super::ThreadIndex::total_turns).
     pub fn total_turns(&self, thread_id: &str) -> Result<i64> {
         Ok(self.total_turns.get(thread_id)?.and_then(|row| row.int("total")).unwrap_or(0))
-    }
-    /// [`ThreadIndex::turns_before`](super::ThreadIndex::turns_before).
-    ///
-    /// Pages walk the ORDINAL order, the log's own order, which is what makes a page's turns one contiguous byte range. The cursor's
-    /// `(requested_at, turn_id)` locates the boundary; it orders nothing itself, because two turns replayed in the same millisecond, or a
-    /// clock stepped backwards, would otherwise interleave pages.
-    pub fn turns_before(&self, thread_id: &str, input: TurnsBeforeInput) -> Result<Vec<IndexedTurn>> {
-        let limit = input.limit;
-        if limit < 1 {
-            return Ok(Vec::new());
-        }
-        let before = input.before.filter(|before| before.thread_id == thread_id);
-        let upper = match (&before, &input.before_turn) {
-            (Some(before), _) => Some(self.upper_ordinal(thread_id, &before.before_anchor_at, &before.before_turn_id)?),
-            (None, Some(turn)) => Some(self.upper_ordinal(thread_id, &turn.requested_at, &turn.turn_id)?),
-            (None, None) => None,
-        };
-        let rows = match upper {
-            None => self.newest_turns.all((thread_id, limit))?,
-            Some(upper) => self.turns_below_ordinal.all((thread_id, upper, limit))?,
-        };
-        Ok(rows.iter().rev().filter_map(to_indexed_turn).collect())
     }
     /// [`ThreadIndex::rewindable`](super::ThreadIndex::rewindable).
     ///

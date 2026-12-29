@@ -1,5 +1,5 @@
 /**
- * The index's reads: paging by cursor and by turn, the rewind
+ * The index's reads: paging by activity count, the rewind
  * gate, search that can never be a query syntax error, and
  * the thread's own prompts (the right rail's History).
  */
@@ -20,7 +20,6 @@ import {
   createUnavailableThreadIndex,
   type IndexedPrompt,
   type IndexedPromptsPage,
-  type IndexedTurn,
   type ThreadIndex
 } from "./index.ts";
 import { defaultSqliteDriver } from "./sqlite.ts";
@@ -66,111 +65,6 @@ async function indexed(
   index.observe({ threadId: log.threadId, ...meta, ...log.append(...drafts) });
   await index.drain();
 }
-
-function ordinals(turns: IndexedTurn[]): number[] {
-  return turns.map((turn) => turn.ordinal);
-}
-
-function sevenTurns(): Draft[] {
-  return [
-    created(),
-    ...[1, 2, 3, 4, 5, 6, 7].flatMap((n) => liveTurn({ n, prompt: `prompt number ${n}` }))
-  ];
-}
-
-describe("thread index: turnsBefore", () => {
-  it("pages from the newest turns down, oldest first within a page", async () => {
-    const log = new TestLog();
-    await indexed(log, sevenTurns());
-    const id = log.threadId;
-
-    const newest = index.turnsBefore(id, { before: null, limit: 3 });
-    assert.deepEqual(ordinals(newest), [5, 6, 7]);
-
-    const byTurn = index.turnsBefore(id, { before: null, beforeTurn: newest[0]!, limit: 3 });
-    assert.deepEqual(ordinals(byTurn), [2, 3, 4]);
-
-    const third = index.turnByOrdinal(id, 3)!;
-    const byCursor = index.turnsBefore(id, {
-      before: { threadId: id, beforeAnchorAt: third.requestedAt, beforeTurnId: third.turnId },
-      limit: 3
-    });
-    assert.deepEqual(ordinals(byCursor), [1, 2], "a short last page");
-
-    const first = index.turnByOrdinal(id, 1)!;
-    assert.deepEqual(
-      index.turnsBefore(id, {
-        before: { threadId: id, beforeAnchorAt: first.requestedAt, beforeTurnId: first.turnId },
-        limit: 3
-      }),
-      []
-    );
-    assert.deepEqual(index.turnsBefore(id, { before: null, limit: 0 }), []);
-    assert.deepEqual(index.turnsBefore("no-such-thread", { before: null, limit: 3 }), []);
-  });
-
-  it("the cursor wins over beforeTurn, and a foreign cursor reads as none", async () => {
-    const log = new TestLog();
-    await indexed(log, sevenTurns());
-    const id = log.threadId;
-    const second = index.turnByOrdinal(id, 2)!;
-    const sixth = index.turnByOrdinal(id, 6)!;
-    const cursor = { threadId: id, beforeAnchorAt: second.requestedAt, beforeTurnId: second.turnId };
-
-    assert.deepEqual(
-      ordinals(index.turnsBefore(id, { before: cursor, beforeTurn: sixth, limit: 3 })),
-      [1]
-    );
-    assert.deepEqual(
-      ordinals(
-        index.turnsBefore(id, {
-          before: { ...cursor, threadId: "another-thread" },
-          beforeTurn: sixth,
-          limit: 2
-        })
-      ),
-      [4, 5]
-    );
-  });
-
-  it("a cursor whose turn is gone still means 'older than its anchor'", async () => {
-    const log = new TestLog();
-    await indexed(log, sevenTurns());
-    const id = log.threadId;
-    const fourth = index.turnByOrdinal(id, 4)!;
-    const page = index.turnsBefore(id, {
-      before: { threadId: id, beforeAnchorAt: fourth.requestedAt, beforeTurnId: "t-reverted" },
-      limit: 10
-    });
-    assert.deepEqual(ordinals(page), [1, 2, 3]);
-  });
-
-  it("pages by the log's order even when turn timestamps tie or run backwards", async () => {
-    const log = new TestLog();
-    const sameInstant = "2026-01-01T00:00:00.000Z";
-    const replayed = (prompt: string, turnId: string): Draft[] => [
-      { ...userMessage(`u-${turnId}`, prompt), occurredAt: sameInstant },
-      { ...turnStart(`u-${turnId}`, turnId), occurredAt: sameInstant },
-      { ...session("ready", null, turnId), occurredAt: sameInstant }
-    ];
-    // Ordinal order is t-z, t-a, t-m; (requested_at, turn_id) order is not.
-    await indexed(log, [
-      created(),
-      ...replayed("zulu", "t-z"),
-      ...replayed("alpha", "t-a"),
-      ...replayed("mike", "t-m")
-    ]);
-    const id = log.threadId;
-    const newest = index.turnsBefore(id, { before: null, limit: 1 });
-    assert.deepEqual(newest.map((turn) => turn.turnId), ["t-m"]);
-    const rest = index.turnsBefore(id, { before: null, beforeTurn: newest[0]!, limit: 5 });
-    assert.deepEqual(rest.map((turn) => turn.turnId), ["t-z", "t-a"]);
-    assert.ok(
-      rest[0]!.endByte === rest[1]!.firstByte && rest[1]!.endByte === newest[0]!.firstByte,
-      "the three ranges meet in ordinal order"
-    );
-  });
-});
 
 describe("thread index: rewindable", () => {
   it("withholds exactly the turns a settled compaction lies after — mid-turn included", async () => {
@@ -380,8 +274,8 @@ describe("thread index: activity paging", () => {
   it("itemPosition: an activity's latest line", async () => {
     const log = await pagedThread();
     const id = log.threadId;
-    assert.deepEqual(index.itemPosition(id, "x1"), { seq: 14, ...line(log, 14) });
-    assert.deepEqual(index.itemPosition(id, "x2"), { seq: 6, ...line(log, 6) });
+    assert.deepEqual(index.itemPosition(id, "x1"), log.at(14));
+    assert.deepEqual(index.itemPosition(id, "x2"), log.at(6));
     assert.equal(index.itemPosition(id, "a1"), null, "messages are not items");
     assert.equal(index.itemPosition(id, "nope"), null);
     assert.equal(index.itemPosition("other-thread", "x1"), null);
@@ -390,8 +284,8 @@ describe("thread index: activity paging", () => {
   it("itemPositionBySeq: only an activity's latest line answers", async () => {
     const log = await pagedThread();
     const id = log.threadId;
-    assert.deepEqual(index.itemPositionBySeq(id, 6), { seq: 6, ...line(log, 6) });
-    assert.deepEqual(index.itemPositionBySeq(id, 14), { seq: 14, ...line(log, 14) });
+    assert.deepEqual(index.itemPositionBySeq(id, 6), log.at(6));
+    assert.deepEqual(index.itemPositionBySeq(id, 14), log.at(14));
     assert.equal(index.itemPositionBySeq(id, 5), null, "x1 was rewritten at 14");
     assert.equal(index.itemPositionBySeq(id, 7), null, "a message line");
     assert.equal(index.itemPositionBySeq(id, 99), null);
@@ -442,6 +336,29 @@ describe("thread index: activity paging", () => {
     assert.deepEqual(ids(18, 30), []);
     assert.deepEqual(ids(5, 5), [], "an empty range");
     assert.deepEqual(ids(9, 4), [], "a reversed range");
+  });
+
+  it("turnsInSeqRange: the log's order even when turn timestamps tie or run backwards", async () => {
+    const log = new TestLog();
+    const sameInstant = "2026-01-01T00:00:00.000Z";
+    const replayed = (prompt: string, turnId: string): Draft[] => [
+      { ...userMessage(`u-${turnId}`, prompt), occurredAt: sameInstant },
+      { ...turnStart(`u-${turnId}`, turnId), occurredAt: sameInstant },
+      { ...session("ready", null, turnId), occurredAt: sameInstant }
+    ];
+    // Ordinal order is t-z, t-a, t-m; (requested_at, turn_id) order is not.
+    await indexed(log, [
+      created(),
+      ...replayed("zulu", "t-z"),
+      ...replayed("alpha", "t-a"),
+      ...replayed("mike", "t-m")
+    ]);
+    const turns = index.turnsInSeqRange(log.threadId, { fromSeq: 1, toSeq: log.lastSeq + 1 });
+    assert.deepEqual(turns.map((turn) => turn.turnId), ["t-z", "t-a", "t-m"]);
+    assert.ok(
+      turns[0]!.endByte === turns[1]!.firstByte && turns[1]!.endByte === turns[2]!.firstByte,
+      "the three ranges meet in ordinal order"
+    );
   });
 
   it("turnOfSeq: the containing turn, the newest start when ranges overlap", async () => {
@@ -594,11 +511,6 @@ describe("thread index: activity paging", () => {
   });
 });
 
-function line(log: TestLog, seq: number): { byteOffset: number; byteLength: number } {
-  const position = log.at(seq);
-  return { byteOffset: position.byteOffset, byteLength: position.byteLength };
-}
-
 describe("thread index: message spans", () => {
   /**
    * seq: 1 created · 2 u1 · 3 row · 4 running t1 · 5 m1 chunk 1 · 6 b1 · 7 m1 chunk 2 · 8 b2
@@ -651,9 +563,9 @@ describe("thread index: message spans", () => {
   it("eventPositionBySeq answers for an activity line and a message's first line, nothing else", async () => {
     const log = await streamedAroundActivities();
     const id = log.threadId;
-    assert.deepEqual(index.eventPositionBySeq(id, 6), { seq: 6, ...line(log, 6) }, "an activity");
-    assert.deepEqual(index.eventPositionBySeq(id, 5), { seq: 5, ...line(log, 5) }, "m1 began here");
-    assert.deepEqual(index.eventPositionBySeq(id, 2), { seq: 2, ...line(log, 2) }, "the prompt");
+    assert.deepEqual(index.eventPositionBySeq(id, 6), log.at(6), "an activity");
+    assert.deepEqual(index.eventPositionBySeq(id, 5), log.at(5), "m1 began here");
+    assert.deepEqual(index.eventPositionBySeq(id, 2), log.at(2), "the prompt");
     assert.equal(index.eventPositionBySeq(id, 7), null, "a middle chunk");
     assert.equal(index.eventPositionBySeq(id, 10), null, "a final chunk");
     assert.equal(index.eventPositionBySeq(id, 3), null, "a turn row");
@@ -1062,7 +974,7 @@ describe("thread index: the thread's prompts", () => {
       messageId: "u1",
       text: "first prompt",
       cut: false,
-      line: { seq, ...line(log, seq) },
+      line: log.at(seq),
       lastSeq: seq
     });
     for (const messageId of ["a1", "owned", "u2", "nope", ""]) {
@@ -1093,21 +1005,7 @@ describe("thread index: the thread's prompts", () => {
     assert.equal(page(id).prompts.find((entry) => entry.messageId === "long")!.truncated, true);
   });
 
-  it("a revert drops a turn-less prompt no turn claims, before the cut — as the fold does", async () => {
-    const log = new TestLog();
-    await indexed(log, [
-      created(),
-      ...liveTurn({ n: 1, prompt: "one" }),
-      // Sent while idle: the host starts no turn for it, and no turn claims it.
-      userMessage("goal-idle", "/goal pause"),
-      ...liveTurn({ n: 2, prompt: "two" }),
-      reverted(1)
-    ]);
-    assert.deepEqual(ids(page(log.threadId)), ["u1"]);
-    assert.equal(promptOf(log.threadId, "goal-idle"), null);
-  });
-
-  it("…unless the fold's fallback restores it, for retained turns that have no prompt", async () => {
+  it("a revert keeps a turn-less prompt the fold's fallback restores, for retained turns that have no prompt", async () => {
     const log = new TestLog();
     await indexed(log, [
       created(),

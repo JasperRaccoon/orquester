@@ -14,7 +14,6 @@ import {
   THREAD_SEARCH_MAX_QUERY_CHARS,
   THREAD_SEARCH_MAX_RESULTS,
   recallablePromptText,
-  type HistoryCursor,
   type ThreadPromptEntry,
   type ThreadSearchHit
 } from "@orquester/api/agent-chat";
@@ -24,39 +23,32 @@ import type {
   IndexedPrompt,
   IndexedPromptsPage,
   IndexedTurn,
-  LatestSeqs,
-  LatestSeqsQuery,
-  SpanningMessage
+  SpanningMessage,
+  ThreadIndex
 } from "./index.ts";
 import { MAX_INDEXED_TEXT_CHARS } from "./indexer.ts";
 import type { SqliteDatabase } from "./sqlite.ts";
 
-export interface ThreadIndexQueries {
-  turnByOrdinal(threadId: string, ordinal: number): IndexedTurn | null;
-  itemPosition(threadId: string, itemId: string): IndexedItemPosition | null;
-  itemPositionBySeq(threadId: string, seq: number): IndexedItemPosition | null;
-  hasItemsBefore(threadId: string, seq: number): boolean;
-  activitySeqBefore(threadId: string, input: { beforeSeq: number; count: number }): number | null;
-  turnsInSeqRange(threadId: string, input: { fromSeq: number; toSeq: number }): IndexedTurn[];
-  turnOfSeq(threadId: string, seq: number): IndexedTurn | null;
-  eventPositionBySeq(threadId: string, seq: number): IndexedItemPosition | null;
-  messagesSpanning(threadId: string, seq: number): SpanningMessage[];
-  latestSeqs(threadId: string, ids: LatestSeqsQuery): LatestSeqs;
-  firstBoundaryAfter(threadId: string, seq: number): IndexedItemPosition | null;
-  latestRevertSeq(threadId: string): number;
-  turnById(threadId: string, turnId: string): IndexedTurn | null;
-  turnByPrompt(threadId: string, messageId: string): IndexedTurn | null;
-  keepsUserMessage(threadId: string, messageId: string): boolean;
-  totalTurns(threadId: string): number;
-  turnsBefore(
-    threadId: string,
-    input: { before: HistoryCursor | null; beforeTurn?: IndexedTurn | null; limit: number }
-  ): IndexedTurn[];
-  rewindable(threadId: string, turn: IndexedTurn): boolean;
-  search(input: { q: string; limit: number; projectPath?: string }): ThreadSearchHit[];
+/** {@link ThreadIndex}'s reads; a failed one throws, and `prompt` answers null for an absent prompt. */
+export type ThreadIndexQueries = Omit<
+  ThreadIndex,
+  | "available"
+  | "observe"
+  | "drain"
+  | "catchUp"
+  | "deleteThread"
+  | "cursor"
+  | "coverage"
+  | "beginCatchUpSweep"
+  | "readFailures"
+  | "prompts"
+  | "prompt"
+  | "stop"
+  | "close"
+> & {
   prompts(threadId: string, input: { before?: string | null; limit: number }): IndexedPromptsPage;
   prompt(threadId: string, messageId: string): IndexedPrompt | null;
-}
+};
 
 const TURN_COLUMNS = `turn_id, ordinal, user_message_id, requested_at, started_at, completed_at,
   first_seq, last_seq, first_byte, end_byte`;
@@ -81,19 +73,6 @@ export function createThreadIndexQueries(db: SqliteDatabase): ThreadIndexQueries
       "SELECT 1 AS hit FROM message_docs WHERE thread_id = ? AND message_id = ? AND role = 'user' LIMIT 1"
     ),
     totalTurns: db.prepare("SELECT COUNT(*) AS total FROM turns WHERE thread_id = ?"),
-    newestTurns: db.prepare(
-      `SELECT ${TURN_COLUMNS} FROM turns WHERE thread_id = ? ORDER BY ordinal DESC LIMIT ?`
-    ),
-    turnsBelowOrdinal: db.prepare(
-      `SELECT ${TURN_COLUMNS} FROM turns WHERE thread_id = ? AND ordinal < ?
-       ORDER BY ordinal DESC LIMIT ?`
-    ),
-    // A cursor whose own turn is gone (reverted since the page was served):
-    // the first turn at or after its anchor, in content order.
-    firstOrdinalFromAnchor: db.prepare(
-      `SELECT MIN(ordinal) AS ordinal FROM turns
-       WHERE thread_id = ? AND (requested_at > ? OR (requested_at = ? AND turn_id >= ?))`
-    ),
     itemPosition: db.prepare(
       "SELECT seq, byte_offset, byte_length FROM items WHERE thread_id = ? AND item_id = ?"
     ),
@@ -253,27 +232,117 @@ export function createThreadIndexQueries(db: SqliteDatabase): ThreadIndexQueries
     return sql.compactedAfter.get(threadId, turn.firstSeq) === undefined;
   }
 
+  /** The started turn the message opened (the first, as search reveals it, if several name it), or null. */
+  function turnOpenedBy(threadId: string, messageId: string): IndexedTurn | null {
+    return sql.turnsOpenedBy
+      .all(threadId, messageId)
+      .map(toIndexedTurn)
+      .reduce<IndexedTurn | null>(
+        (first, turn) => (turn !== null && (first === null || turn.ordinal < first.ordinal) ? turn : first),
+        null
+      );
+  }
+
+  function promptEntry(threadId: string, candidate: PromptCandidate, text: string): ThreadPromptEntry {
+    const opened = turnOpenedBy(threadId, candidate.messageId);
+    const shown = headOf(text, THREAD_PROMPT_TEXT_MAX_CHARS);
+    return {
+      messageId: candidate.messageId,
+      turnId: opened?.turnId ?? candidate.turnId,
+      turnOrdinal: opened?.ordinal ?? null,
+      rewindable: opened === null ? null : rewindable(threadId, opened),
+      text: shown,
+      truncated: shown.length < text.length,
+      createdAt: candidate.createdAt,
+      seq: candidate.seq
+    };
+  }
+
   /**
-   * The exclusive upper ordinal of the page below `turnId`: its own ordinal
-   * while the turn is indexed, else the first turn at or after the content
-   * anchor — so a cursor still means "older than this" after a revert or a
-   * rebuild, which is why it names content and not a row (T3's rule).
+   * One page of the thread's own prompts, newest first: `limit` of the
+   * candidates `recallablePromptText` accepts, strictly older than the
+   * `before` cursor. Rows the rule refuses — a provider-internal row, the
+   * verbatim `/compact`, an Implement, an image-only message — never cost the
+   * page a slot: the walk goes on down the thread, `max(limit + 1,
+   * PROMPTS_MIN_BATCH)` rows a read, until the page is full plus ONE prompt,
+   * whose existence is what `before` says — or until the thread is exhausted
+   * (`before` null), or until {@link PROMPTS_SCAN_BUDGET} rows have been walked:
+   * then the page stops where it is, however few prompts it holds (none,
+   * even), with `before` at the last row it walked, and the next page goes on
+   * from there. A malformed or foreign cursor reads as none — a first page, as
+   * the history cursor does.
+   *
+   * `turnOrdinal` and `rewindable` belong to the turn a prompt OPENED (the
+   * started turn naming it as its prompt — `/revert`'s count, and the history
+   * page's rule); a steer, or a prompt no started turn claims yet, has neither.
+   * Its `turnId` is then the turn the message itself names: the one a steer
+   * steered, null for a prompt still waiting for its turn.
    */
-  function upperOrdinal(threadId: string, anchorAt: string, turnId: string): number {
-    const own = turnById(threadId, turnId);
-    if (own !== null) {
-      return own.ordinal;
+  function prompts(
+    threadId: string,
+    input: { before?: string | null; limit: number }
+  ): IndexedPromptsPage {
+    const limit = clampPromptsLimit(input.limit);
+    const cursor =
+      typeof input.before === "string" && input.before.length > 0
+        ? decodePromptsCursor(input.before, threadId)
+        : null;
+    let bound = cursor ?? Number.MAX_SAFE_INTEGER;
+    const accepted: Array<{ candidate: PromptCandidate; text: string }> = [];
+    const batch = Math.max(limit + 1, PROMPTS_MIN_BATCH);
+    const budget = Math.max(PROMPTS_SCAN_BUDGET, batch);
+    let scanned = 0;
+    // Why the walk stopped short of a full page plus one: the thread ran out
+    // (nothing older), or the budget did (more may be older).
+    let exhausted = false;
+    while (accepted.length <= limit) {
+      if (scanned >= budget) {
+        break;
+      }
+      const count = Math.min(batch, budget - scanned);
+      const rows = sql.promptsBefore.all(threadId, boundOf(bound), count);
+      scanned += rows.length;
+      let moved = false;
+      for (const row of rows.map(toPromptCandidate)) {
+        // Newest first and below the bound; a row that would not move the bound
+        // down could only walk in a circle, and an unplaceable one is skipped.
+        if (row === null || !(row.seq < bound)) {
+          continue;
+        }
+        bound = row.seq;
+        moved = true;
+        const text = recallablePromptText(row.text);
+        if (text === null) {
+          continue;
+        }
+        accepted.push({ candidate: row, text });
+        if (accepted.length > limit) {
+          break;
+        }
+      }
+      // Counted in rows READ, placed or not: a short read is the end.
+      if (rows.length < count || !moved) {
+        exhausted = true;
+        break;
+      }
     }
-    const row = asRecord(sql.firstOrdinalFromAnchor.get(threadId, anchorAt, anchorAt, turnId));
-    const ordinal = row?.ordinal;
-    return typeof ordinal === "number" ? ordinal : Number.MAX_SAFE_INTEGER;
+    const page = accepted.slice(0, limit);
+    const oldest = page[page.length - 1];
+    let before: string | null = null;
+    if (accepted.length > limit && oldest !== undefined) {
+      before = encodePromptsCursor(threadId, oldest.candidate.seq);
+    } else if (!exhausted && bound < Number.MAX_SAFE_INTEGER) {
+      // Out of budget: the next page starts below the last row walked.
+      before = encodePromptsCursor(threadId, bound);
+    }
+    return {
+      prompts: page.map(({ candidate, text }) => promptEntry(threadId, candidate, text)),
+      before
+    };
   }
 
   return {
     itemPosition(threadId, itemId) {
-      if (typeof itemId !== "string") {
-        return null;
-      }
       return toItemPosition(sql.itemPosition.get(threadId, itemId));
     },
 
@@ -285,9 +354,6 @@ export function createThreadIndexQueries(db: SqliteDatabase): ThreadIndexQueries
     },
 
     hasItemsBefore(threadId, seq) {
-      if (typeof seq !== "number" || Number.isNaN(seq)) {
-        return false;
-      }
       return sql.hasItemsBefore.get(threadId, boundOf(seq)) !== undefined;
     },
 
@@ -298,9 +364,6 @@ export function createThreadIndexQueries(db: SqliteDatabase): ThreadIndexQueries
      * when none precedes `beforeSeq`. A `count` below 1 reads as 1.
      */
     activitySeqBefore(threadId, input) {
-      if (typeof input.beforeSeq !== "number" || Number.isNaN(input.beforeSeq)) {
-        return null;
-      }
       const before = boundOf(input.beforeSeq);
       const requested = Math.floor(input.count);
       const count = Number.isFinite(requested) && requested > 1 ? requested : 1;
@@ -315,13 +378,7 @@ export function createThreadIndexQueries(db: SqliteDatabase): ThreadIndexQueries
     /** Turns whose `[firstSeq, lastSeq]` meets `[fromSeq, toSeq)`, in ordinal order. */
     turnsInSeqRange(threadId, input) {
       const { fromSeq, toSeq } = input;
-      if (
-        typeof fromSeq !== "number" ||
-        typeof toSeq !== "number" ||
-        Number.isNaN(fromSeq) ||
-        Number.isNaN(toSeq) ||
-        toSeq <= fromSeq
-      ) {
+      if (toSeq <= fromSeq) {
         return [];
       }
       return sql.turnsInSeqRange
@@ -338,9 +395,6 @@ export function createThreadIndexQueries(db: SqliteDatabase): ThreadIndexQueries
      * at or before `seq` (rows that precede the first prompt).
      */
     turnOfSeq(threadId, seq) {
-      if (typeof seq !== "number" || Number.isNaN(seq)) {
-        return null;
-      }
       const bound = boundOf(seq);
       const containing = sql.turnOfSeq.get(threadId, threadId, bound, bound, bound);
       // A malformed selected row must still be rejected, rather than hidden
@@ -369,9 +423,6 @@ export function createThreadIndexQueries(db: SqliteDatabase): ThreadIndexQueries
      * still written at or after it. Oldest first.
      */
     messagesSpanning(threadId, seq) {
-      if (typeof seq !== "number" || Number.isNaN(seq)) {
-        return [];
-      }
       const bound = boundOf(seq);
       return sql.messagesSpanning
         .all(threadId, bound, bound)
@@ -403,9 +454,6 @@ export function createThreadIndexQueries(db: SqliteDatabase): ThreadIndexQueries
      * or null when the index positions none.
      */
     firstBoundaryAfter(threadId, seq) {
-      if (typeof seq !== "number" || Number.isNaN(seq)) {
-        return null;
-      }
       const bound = boundOf(seq);
       const item = toItemPosition(sql.itemAfter.get(threadId, bound));
       const message = toItemPosition(sql.messageAfter.get(threadId, bound));
@@ -455,36 +503,6 @@ export function createThreadIndexQueries(db: SqliteDatabase): ThreadIndexQueries
       return typeof total === "number" ? total : 0;
     },
 
-    /**
-     * Pages walk the ORDINAL order — the log's own order, which is what makes
-     * a page's turns one contiguous byte range. The cursor's
-     * `(requested_at, turn_id)` locates the boundary; it orders nothing
-     * itself, because two turns replayed in the same millisecond, or a clock
-     * stepped backwards, would otherwise interleave pages.
-     */
-    turnsBefore(threadId, input) {
-      const limit = Math.floor(input.limit);
-      if (!Number.isFinite(limit) || limit < 1) {
-        return [];
-      }
-      const before =
-        input.before !== null && input.before.threadId === threadId ? input.before : null;
-      let upper: number | null = null;
-      if (before !== null) {
-        upper = upperOrdinal(threadId, before.beforeAnchorAt, before.beforeTurnId);
-      } else if (input.beforeTurn !== undefined && input.beforeTurn !== null) {
-        upper = upperOrdinal(threadId, input.beforeTurn.requestedAt, input.beforeTurn.turnId);
-      }
-      const rows =
-        upper === null
-          ? sql.newestTurns.all(threadId, limit)
-          : sql.turnsBelowOrdinal.all(threadId, upper, limit);
-      return rows
-        .map(toIndexedTurn)
-        .filter((turn): turn is IndexedTurn => turn !== null)
-        .reverse();
-    },
-
     rewindable,
 
     search(input) {
@@ -512,30 +530,7 @@ export function createThreadIndexQueries(db: SqliteDatabase): ThreadIndexQueries
       return rows.slice(0, limit).map((row) => row.hit);
     },
 
-    prompts(threadId, input) {
-      return readPromptsPage(threadId, input, {
-        olderThan: (beforeSeq, count) => {
-          const rows = sql.promptsBefore.all(threadId, boundOf(beforeSeq), count);
-          return {
-            candidates: rows
-              .map(toPromptCandidate)
-              .filter((candidate): candidate is PromptCandidate => candidate !== null),
-            scanned: rows.length
-          };
-        },
-        // The first, as search reveals it.
-        turnOpenedBy: (messageId) =>
-          sql.turnsOpenedBy
-            .all(threadId, messageId)
-            .map(toIndexedTurn)
-            .reduce<IndexedTurn | null>(
-              (first, turn) =>
-                turn !== null && (first === null || turn.ordinal < first.ordinal) ? turn : first,
-              null
-            ),
-        rewindable: (turn) => rewindable(threadId, turn)
-      });
-    },
+    prompts,
 
     /**
      * The prompt's text as the index holds it, judged by the list's own rule:
@@ -594,23 +589,6 @@ interface PromptCandidate {
 }
 
 /**
- * The SQL reads used by {@link readPromptsPage}.
- */
-interface PromptSource {
-  /**
-   * Up to `count` of the thread's parent `user` rows whose `seq` is below
-   * `beforeSeq`, newest first: `candidates` are the ones that could be
-   * placed, and `scanned` how many rows the read returned, placed or not — a
-   * read shorter than `count` is what says the thread has no more.
-   */
-  olderThan(beforeSeq: number, count: number): { candidates: PromptCandidate[]; scanned: number };
-  /** The started turn the message opened (the first, if several name it), or null. */
-  turnOpenedBy(messageId: string): IndexedTurn | null;
-  /** The history page's rule, for a turn a prompt opened. */
-  rewindable(turn: IndexedTurn): boolean;
-}
-
-/**
  * Rows one page may walk before it stops and hands back a cursor instead —
  * the bound on a page's synchronous work: a Claude thread resumed from its
  * transcript can hold thousands of `<task-notification>` rows between two
@@ -620,109 +598,6 @@ const PROMPTS_SCAN_BUDGET = 2_000;
 
 /** Rows one read takes at the least, whatever the page's `limit`. */
 const PROMPTS_MIN_BATCH = 256;
-
-/**
- * One page of the thread's own prompts, newest first: `limit` of the
- * candidates `recallablePromptText` accepts, strictly older than the
- * `before` cursor. Rows the rule refuses — a provider-internal row, the
- * verbatim `/compact`, an Implement, an image-only message — never cost the
- * page a slot: the walk goes on down the thread, `max(limit + 1,
- * PROMPTS_MIN_BATCH)` rows a read, until the page is full plus ONE prompt,
- * whose existence is what `before` says — or until the thread is exhausted
- * (`before` null), or until {@link PROMPTS_SCAN_BUDGET} rows have been walked:
- * then the page stops where it is, however few prompts it holds (none,
- * even), with `before` at the last row it walked, and the next page goes on
- * from there. A malformed or foreign cursor reads as none — a first page, as
- * the history cursor does.
- *
- * `turnOrdinal` and `rewindable` belong to the turn a prompt OPENED (the
- * started turn naming it as its prompt — `/revert`'s count, and the history
- * page's rule); a steer, or a prompt no started turn claims yet, has neither.
- * Its `turnId` is then the turn the message itself names: the one a steer
- * steered, null for a prompt still waiting for its turn.
- */
-function readPromptsPage(
-  threadId: string,
-  input: { before?: string | null; limit: number },
-  source: PromptSource
-): IndexedPromptsPage {
-  const limit = clampPromptsLimit(input.limit);
-  const cursor =
-    typeof input.before === "string" && input.before.length > 0
-      ? decodePromptsCursor(input.before, threadId)
-      : null;
-  let bound = cursor ?? Number.MAX_SAFE_INTEGER;
-  const accepted: Array<{ candidate: PromptCandidate; text: string }> = [];
-  const batch = Math.max(limit + 1, PROMPTS_MIN_BATCH);
-  const budget = Math.max(PROMPTS_SCAN_BUDGET, batch);
-  let scanned = 0;
-  // Why the walk stopped short of a full page plus one: the thread ran out
-  // (nothing older), or the budget did (more may be older).
-  let exhausted = false;
-  while (accepted.length <= limit) {
-    if (scanned >= budget) {
-      break;
-    }
-    const count = Math.min(batch, budget - scanned);
-    const read = source.olderThan(bound, count);
-    scanned += read.scanned;
-    let moved = false;
-    for (const row of read.candidates) {
-      // Newest first and below the bound, by the source's contract; a row
-      // that would not move the bound down could only walk in a circle.
-      if (!(row.seq < bound)) {
-        continue;
-      }
-      bound = row.seq;
-      moved = true;
-      const text = recallablePromptText(row.text);
-      if (text === null) {
-        continue;
-      }
-      accepted.push({ candidate: row, text });
-      if (accepted.length > limit) {
-        break;
-      }
-    }
-    // Counted in rows READ, placed or not: a short read is the end.
-    if (read.scanned < count || !moved) {
-      exhausted = true;
-      break;
-    }
-  }
-  const page = accepted.slice(0, limit);
-  const oldest = page[page.length - 1];
-  let before: string | null = null;
-  if (accepted.length > limit && oldest !== undefined) {
-    before = encodePromptsCursor(threadId, oldest.candidate.seq);
-  } else if (!exhausted && bound < Number.MAX_SAFE_INTEGER) {
-    // Out of budget: the next page starts below the last row walked.
-    before = encodePromptsCursor(threadId, bound);
-  }
-  return {
-    prompts: page.map(({ candidate, text }) => promptEntry(candidate, text, source)),
-    before
-  };
-}
-
-function promptEntry(
-  candidate: PromptCandidate,
-  text: string,
-  source: PromptSource
-): ThreadPromptEntry {
-  const opened = source.turnOpenedBy(candidate.messageId);
-  const shown = headOf(text, THREAD_PROMPT_TEXT_MAX_CHARS);
-  return {
-    messageId: candidate.messageId,
-    turnId: opened?.turnId ?? candidate.turnId,
-    turnOrdinal: opened?.ordinal ?? null,
-    rewindable: opened === null ? null : source.rewindable(opened),
-    text: shown,
-    truncated: shown.length < text.length,
-    createdAt: candidate.createdAt,
-    seq: candidate.seq
-  };
-}
 
 /** `limit` clamped to `[1, THREAD_PROMPTS_MAX_LIMIT]`; anything not a finite number is the default. */
 function clampPromptsLimit(limit: number): number {
