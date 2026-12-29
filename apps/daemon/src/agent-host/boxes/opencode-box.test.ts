@@ -228,19 +228,23 @@ test("OpenCode in a box is bridged the servers of the OPENCODE_CONFIG file and o
   }
 });
 
-test("OpenCode in a box is handed the servers that are not bridged, with the box's variables in their references", async (t) => {
+test("OpenCode in a box is handed what its files lack of the servers that are not bridged, with the box's variables in their references", async (t) => {
   const s = await setup(t, {});
+  const wiki = { type: "remote", url: "https://wiki.example.com/mcp", enabled: true };
+  await writeFile(join(s.hostEnv.XDG_CONFIG_HOME, "opencode", "opencode.jsonc"), JSON.stringify({ mcp: { wiki } }), "utf8");
   await mkdir(join(s.hostEnv.HOME, ".opencode"));
   const docs = { type: "remote", url: "https://docs.example.com/mcp" };
   const linter = { type: "local", command: ["lint-mcp"], environment: { TOKEN: "{env:GITHUB_TOKEN}", MODE: "{env:LINT_MODE}" } };
-  await writeFile(join(s.hostEnv.HOME, ".opencode", "opencode.json"), JSON.stringify({ mcp: { docs, linter } }), "utf8");
+  await writeFile(join(s.hostEnv.HOME, ".opencode", "opencode.json"), JSON.stringify({ mcp: { docs, linter, github: { disabled: true } } }), "utf8");
   await mkdir(dirname(boxMcpSettingsPath(s.appdir)), { recursive: true });
   await writeFile(boxMcpSettingsPath(s.appdir), JSON.stringify(withRunInBox({}, "opencode", "linter", true)), "utf8");
   Object.assign(s.hostEnv, { GITHUB_TOKEN: "ghp_host_only", LINT_MODE: "strict" });
   try {
-    const { docs: direct, linter: inBox } = (await configuredMcp(s)).mcp;
-    assert.deepEqual(direct, docs);
-    assert.deepEqual(inBox, { ...linter, environment: { TOKEN: "", MODE: "strict" } });
+    assert.deepEqual((await configuredMcp(s)).mcp, {
+      docs,
+      linter: { ...linter, environment: { TOKEN: "", MODE: "strict" } },
+      github: { enabled: false }
+    });
   } finally {
     s.peer.cleanup();
   }

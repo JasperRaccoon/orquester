@@ -14,8 +14,8 @@
  * - MCP: the servers of the config files this server loads (the global dir,
  *   `OPENCODE_CONFIG`, `~/.opencode` and `OPENCODE_CONFIG_DIR`, a profile server's
  *   own ones) that must run here are bridged through the same
- *   `OPENCODE_CONFIG_CONTENT`, which OpenCode merges over its config files; the
- *   others ride it as they are configured.
+ *   `OPENCODE_CONFIG_CONTENT`, which OpenCode merges over its config files. So
+ *   do the "Run in box" ones, and what the files that stay on the host configure.
  * - Of the `OPENCODE_CONFIG` file and `~/.opencode` only the MCP servers reach the
  *   box: config sync keeps host paths, and the box's OpenCode reads `~/.opencode`
  *   from the box's own home. Their agents, commands and plugins stay on the host.
@@ -111,26 +111,33 @@ function withEnabledSpelling(entry: unknown): unknown {
  * The `mcp` entries of the config a server started with `env` loads, deep-merged in OpenCode's order
  * (1.19.5): the files of the global dir, `OPENCODE_CONFIG`, `~/.opencode`, then `OPENCODE_CONFIG_DIR`.
  * The project's own `opencode.json` lives in the box and runs there, as a relative
- * `OPENCODE_CONFIG` does. `references`: the variables `{env:VAR}` reads.
+ * `OPENCODE_CONFIG` does. `references`: the variables `{env:VAR}` reads. `hostOnly`: the names that a
+ * file which never reaches the box configures.
  */
 async function configuredMcpEntries(
   env: Record<string, string>,
   home: string,
   references: Record<string, string>
-): Promise<Record<string, unknown>> {
+): Promise<{ entries: Record<string, unknown>; hostOnly: Set<string> }> {
   const dirs = openCodeDirs(env, home);
-  const files = ["config.json", "opencode.json", "opencode.jsonc"].map((name) => join(dirs.config, name));
-  if (env.OPENCODE_CONFIG !== undefined && isAbsolute(env.OPENCODE_CONFIG)) files.push(env.OPENCODE_CONFIG);
-  for (const dir of [join(env[OPENCODE_TEST_HOME_ENV] || home, ".opencode"), dirs.extraConfig]) {
-    if (dir !== null) files.push(...OPENCODE_HOME_CONFIG_FILES.map((name) => join(dir, name)));
-  }
+  const homeDir = join(env[OPENCODE_TEST_HOME_ENV] || home, ".opencode");
+  const hostFiles = OPENCODE_HOME_CONFIG_FILES.map((name) => join(homeDir, name));
+  if (env.OPENCODE_CONFIG !== undefined && isAbsolute(env.OPENCODE_CONFIG)) hostFiles.unshift(env.OPENCODE_CONFIG);
+  const { extraConfig } = dirs;
+  const files = [
+    ...["config.json", "opencode.json", "opencode.jsonc"].map((name) => join(dirs.config, name)),
+    ...hostFiles,
+    ...(extraConfig !== null ? OPENCODE_HOME_CONFIG_FILES.map((name) => join(extraConfig, name)) : [])
+  ];
   let entries: Record<string, unknown> = {};
+  const hostOnly = new Set<string>();
   for (const file of files) {
     const mcp = (await readConfig(file, references, home))?.mcp;
     if (!isRecord(mcp)) continue;
+    if (hostFiles.includes(file)) for (const name of Object.keys(mcp)) hostOnly.add(name);
     entries = mergeRecords(entries, Object.fromEntries(Object.entries(mcp).map(([name, entry]) => [name, withEnabledSpelling(entry)])));
   }
-  return entries;
+  return { entries, hostOnly };
 }
 
 /**
@@ -204,17 +211,19 @@ export async function prepareOpenCodeBoxServer(input: {
         const serverEnv = { ...hostEnv };
         for (const name of spec.unsetEnv) delete serverEnv[name];
         Object.assign(serverEnv, spec.env);
-        const specs = Object.entries(await configuredMcpEntries(serverEnv, home, serverEnv)).flatMap(
+        const specs = Object.entries((await configuredMcpEntries(serverEnv, home, serverEnv)).entries).flatMap(
           ([name, entry]) => openCodeMcpSpec(name, entry) ?? []
         );
         const plan = await launch.bridgeMcpServers(specs, { owner: "caller" });
         const mcp: Record<string, unknown> = {};
-        const unbridged = [...plan.inBox, ...plan.direct];
-        if (unbridged.length > 0) {
-          // The box may lack the file that names one, or hold it with its values blanked. It runs there,
-          // so its references name the box's variables: never a credential the box env leaves out.
-          const entries = await configuredMcpEntries(serverEnv, home, launch.env(serverEnv).env);
-          for (const server of unbridged) mcp[server.name] = entries[server.name];
+        // A "Run in box" server's values are blanked in the box's files, and what a host-only file says is
+        // in none of them. The rest stays with those files: the box project's own config wins over them.
+        // References name the box's variables: never a credential the box env leaves out.
+        const { entries, hostOnly } = await configuredMcpEntries(serverEnv, home, launch.env(serverEnv).env);
+        for (const { name } of [...plan.inBox, ...plan.direct.filter((server) => hostOnly.has(server.name))]) mcp[name] = entries[name];
+        for (const name of hostOnly) {
+          const entry = entries[name];
+          if (isRecord(entry) && entry.enabled === false) mcp[name] = { enabled: false };
         }
         for (const server of plan.bridged) {
           const local = { type: "local", command: [server.command, ...server.args], enabled: true };

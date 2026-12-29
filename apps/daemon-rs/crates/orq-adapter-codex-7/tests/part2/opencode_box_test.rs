@@ -251,24 +251,25 @@ async fn open_code_in_a_box_is_bridged_the_servers_of_the_other_config_files() {
     s.peer.cleanup();
 }
 
-/// OpenCode in a box is handed the servers that are not bridged, with the box's variables in their references
+/// OpenCode in a box is handed what its files lack of the servers that are not bridged, with the box's variables in their references
 #[rt::test]
-async fn open_code_in_a_box_is_handed_the_servers_that_are_not_bridged() {
+async fn open_code_in_a_box_is_handed_what_its_files_lack_of_the_servers_that_are_not_bridged() {
     let mut s = setup(json!({}));
+    let wiki = json!({ "type": "remote", "url": "https://wiki.example.com/mcp", "enabled": true });
+    write_json(&s.xdg.join("config/opencode/opencode.jsonc"), &json!({ "mcp": { "wiki": wiki } }));
     mkdirs(&s.home.join(".opencode"));
     let docs = json!({ "type": "remote", "url": "https://docs.example.com/mcp" });
     let linter =
         json!({ "type": "local", "command": ["lint-mcp"], "environment": { "TOKEN": "{env:GITHUB_TOKEN}", "MODE": "{env:LINT_MODE}" } });
-    write_json(&s.home.join(".opencode/opencode.json"), &json!({ "mcp": { "docs": docs, "linter": linter } }));
+    write_json(&s.home.join(".opencode/opencode.json"), &json!({ "mcp": { "docs": docs, "linter": linter, "github": { "disabled": true } } }));
     let settings = box_mcp_settings_path(&s.appdir);
     mkdirs(&dirname(&settings));
     write_json(&settings, &with_run_in_box(&json!({}), "opencode", "linter", true));
     s.host_env.insert("GITHUB_TOKEN".to_owned(), "ghp_host_only".to_owned());
     s.host_env.insert("LINT_MODE".to_owned(), "strict".to_owned());
     let (mcp, _) = configured_mcp(&s, OpenCodeBoxServerSpec::default()).await;
-    assert_eq!(mcp["docs"], docs);
     let in_box = json!({ "type": "local", "command": ["lint-mcp"], "environment": { "TOKEN": "", "MODE": "strict" } });
-    assert_eq!(mcp["linter"], in_box);
+    assert_eq!(mcp, json!({ "docs": docs, "linter": in_box, "github": { "enabled": false } }));
     s.peer.cleanup();
 }
 
