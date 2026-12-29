@@ -635,6 +635,13 @@ function versionKey(connection: BoxConnection, bin: string): string {
   return `${connection.boxId}\u0000${bin}`;
 }
 
+/** A box's git runner, on `connection` with the login PATH `path`. */
+interface BoxGit {
+  connection: BoxConnection;
+  path: string;
+  runner: GitRunner;
+}
+
 class AgentHostBoxesImpl implements AgentHostBoxes {
   readonly appdir: string;
   readonly tokens: BoxTokenSource;
@@ -650,7 +657,7 @@ class AgentHostBoxesImpl implements AgentHostBoxes {
   /** One install (or lookup) of a CLI per box at a time. */
   private readonly cliLookups = new Map<string, Promise<{ bin: string; path: string }>>();
   private readonly versions = new Map<string, Promise<string | null>>();
-  private readonly gitRunners = new Map<string, Promise<GitRunner>>();
+  private readonly gitRunners = new Map<string, Promise<BoxGit>>();
   /** The live launch of each thread whose CLI reads its login from a file in the box (Claude). */
   readonly credentialLaunches = new Map<string, BoxLaunch>();
   private readonly loginFiles: Pick<CredentialFiles, "read" | "watch">;
@@ -983,14 +990,32 @@ class AgentHostBoxesImpl implements AgentHostBoxes {
     if (entry === undefined) {
       entry = (async () => {
         const connection = await this.pool.get(box);
-        return createBoxGitRunner({ connection, path: await boxLoginPath(connection) });
+        const path = await boxLoginPath(connection);
+        return { connection, path, runner: createBoxGitRunner({ connection, path }) };
       })();
       this.gitRunners.set(box.boxId, entry);
       entry.catch(() => {
         if (this.gitRunners.get(box.boxId) === entry) this.gitRunners.delete(box.boxId);
       });
+    } else {
+      this.renewGitRunner(box.boxId, entry);
     }
-    return entry;
+    return entry.then(({ runner }) => runner);
+  }
+
+  /**
+   * Replace a box's git runner once its login PATH is another: a runner made while the PATH probe
+   * failed has only the fallback one. The probe may take its whole deadline again, so no git
+   * command waits for it.
+   */
+  private renewGitRunner(boxId: string, entry: Promise<BoxGit>): void {
+    void entry
+      .then(async ({ connection, path: held }) => {
+        const path = await boxLoginPath(connection);
+        if (path === held || this.gitRunners.get(boxId) !== entry) return;
+        this.gitRunners.set(boxId, Promise.resolve({ connection, path, runner: createBoxGitRunner({ connection, path }) }));
+      })
+      .catch(() => undefined);
   }
 
   /** The "Run in box" switches for `agent`: Agent config's (`box-mcp.json`) plus the profile's own items. */

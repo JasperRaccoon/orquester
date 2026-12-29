@@ -62,26 +62,33 @@ test("a CLI that installs with npm, in a box without npm: Node.js goes in first,
   assert.ok(progress.some((line) => /Node\.js/.test(line)));
 });
 
-/** A Codex chat launched in `box`. */
-function launchCodex(box: Awaited<ReturnType<typeof boxWithoutNpm>>) {
-  const boxes = createAgentHostBoxes({
+/** The box service of an agent host whose only box is `box`. */
+function boxesOf(box: Awaited<ReturnType<typeof boxWithoutNpm>>) {
+  return createAgentHostBoxes({
     appdir: join(box.connection.sys.home, "appdir"),
     connector: () => box.connection,
     tokens: recordingTokens({ accessToken: "t", expiresAt: null }),
     sync: recordingSync(),
     logger: { debug: () => undefined, info: () => undefined, warn: () => undefined, error: () => undefined }
   });
-  return boxes.launch({
+}
+
+/** `box` as a thread names it. */
+const threadBox = ({ connection }: Awaited<ReturnType<typeof boxWithoutNpm>>) => ({
+  boxId: connection.boxId,
+  socketPath: "/unused",
+  sys: connection.sys,
+  paths: connection.paths,
+  tooling: { pathPrepend: [], env: {}, nodeRequire: [] },
+  systemPackages: true
+});
+
+/** A Codex chat launched in `box`. */
+function launchCodex(box: Awaited<ReturnType<typeof boxWithoutNpm>>) {
+  return boxesOf(box).launch({
     threadId: "t1",
     agent: "codex",
-    box: {
-      boxId: box.connection.boxId,
-      socketPath: "/unused",
-      sys: box.connection.sys,
-      paths: box.connection.paths,
-      tooling: { pathPrepend: [], env: {}, nodeRequire: [] },
-      systemPackages: true
-    },
+    box: threadBox(box),
     home: { kind: "account", accountId: "a", path: "/accounts/codex/a/home" },
     cwd: "/w/p"
   });
@@ -126,6 +133,33 @@ test("a login PATH probe that failed is asked again by the next chat, and one th
   assert.ok((await boxLoginPath(box.connection)).split(":").includes(stubs));
   await boxLoginPath(box.connection);
   assert.equal(probes(), 2);
+});
+
+test("a box's git takes the login PATH a later probe reports, after one that failed", async (t) => {
+  const box = await boxWithoutNpm(t);
+  const { home } = box.connection.sys;
+  await writeFile(join(home, "stubs", "git"), "#!/bin/sh\necho own git\n", { mode: 0o755 });
+  replaceFirst(box, "-lc", "exit 1");
+  const boxes = boxesOf(box);
+  await boxes.gitRunner(threadBox(box));
+  // The next git command asks for the PATH again, without waiting for it.
+  await boxes.gitRunner(threadBox(box));
+  await boxLoginPath(box.connection);
+  const git = await boxes.gitRunner(threadBox(box));
+  assert.equal((await git.run({ operation: "version", cwd: home, args: ["--version"] })).stdout, "own git\n");
+});
+
+test("a lookup of the agent CLI that takes too long is the box's error: nothing is installed", async (t) => {
+  const box = await boxWithoutNpm(t);
+  replaceFirst(box, 'command -v "$1"', "exec /bin/sleep 600");
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const refused = assert.rejects(
+    ensureBoxAgentCli(box.connection, "codex", { path: box.path }),
+    (error: unknown) => error instanceof BoxLaunchError && error.code === "BOX_UNAVAILABLE" && /timed out/.test(error.message)
+  );
+  t.mock.timers.tick(30_000);
+  await refused;
+  assert.equal(await readFile(box.log, "utf8"), "");
 });
 
 test("Node.js that cannot be installed is the chat's error, with its cause rather than npm's absence", async (t) => {

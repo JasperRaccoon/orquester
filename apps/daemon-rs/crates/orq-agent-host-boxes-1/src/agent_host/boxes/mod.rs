@@ -808,6 +808,19 @@ fn version_key(connection: &Rc<dyn BoxConnection>, bin: &str) -> String {
     format!("{}\0{bin}", connection.box_id())
 }
 
+/// A box's git runner, on `connection` with the login PATH `path`.
+struct BoxGit {
+    connection: Rc<dyn BoxConnection>,
+    path: String,
+    runner: Rc<dyn GitRunner>,
+}
+impl BoxGit {
+    fn new(connection: Rc<dyn BoxConnection>, path: String) -> Rc<Self> {
+        let runner = create_box_git_runner(BoxGitRunnerInput { connection: connection.clone(), path: path.clone() });
+        Rc::new(Self { connection, path, runner })
+    }
+}
+
 /// The service behind [`create_agent_host_boxes`].
 struct AgentHostBoxesImpl {
     appdir: String,
@@ -824,7 +837,7 @@ struct AgentHostBoxesImpl {
     /// One install (or lookup) of a CLI per box at a time.
     cli_lookups: RefCell<IndexMap<String, Promise<Result<BoxCli>>>>,
     versions: RefCell<IndexMap<String, Promise<Option<String>>>>,
-    git_runners: RefCell<IndexMap<String, Promise<Result<Rc<dyn GitRunner>>>>>,
+    git_runners: RefCell<IndexMap<String, Promise<Result<Rc<BoxGit>>>>>,
     /// The live launch of each thread whose CLI reads its login from a file in the box (Claude).
     credential_launches: RefCell<IndexMap<String, Rc<BoxLaunch>>>,
     login_files: Rc<dyn BoxLoginFiles>,
@@ -1125,6 +1138,21 @@ impl AgentHostBoxesImpl {
         entry
     }
 
+    /// Replace a box's git runner once its login PATH is another: a runner made while the PATH probe failed has only the fallback one. The probe
+    /// may take its whole deadline again, so no git command waits for it.
+    fn renew_git_runner(self: &Rc<Self>, box_id: &str, entry: &Promise<Result<Rc<BoxGit>>>) {
+        let (this, box_id, entry) = (self.clone(), box_id.to_owned(), entry.clone());
+        rt::spawn(async move {
+            let Ok(held) = entry.clone().await else { return };
+            let Ok(path) = box_login_path(&held.connection, false).await else { return };
+            if path != held.path && this.git_runners.borrow().get(&box_id).is_some_and(|current| current.ptr_eq(&entry)) {
+                let renewed = Promise::resolved(Ok(BoxGit::new(held.connection.clone(), path)));
+                this.git_runners.borrow_mut().insert(box_id, renewed);
+            }
+        })
+        .detach();
+    }
+
     /// Run a thread's turn-start or turn-end daemon calls one after another, in the order the turns started and ended: a start mark sent while
     /// the previous turn's end is still in flight would otherwise be cleared by it, and a short turn's end could overtake its own start. Never
     /// blocks the turn (callers do not wait); every call has its own deadline, so the chain always moves on. `run` logs its own failures.
@@ -1223,14 +1251,16 @@ impl AgentHostBoxes for Rc<AgentHostBoxesImpl> {
     }
 
     fn git_runner(&self, box_: &HostThreadBox) -> Promise<Result<Rc<dyn GitRunner>>> {
-        if let Some(runner) = self.git_runners.borrow().get(&box_.box_id) {
-            return runner.clone();
+        let held = self.git_runners.borrow().get(&box_.box_id).cloned();
+        if let Some(entry) = held {
+            self.renew_git_runner(&box_.box_id, &entry);
+            return rt::spawn(async move { Ok(entry.await?.runner.clone()) });
         }
         let (this, wanted) = (self.clone(), box_.clone());
         let entry = rt::spawn(async move {
             let connection = this.pool.get(&wanted, WaitBoxConnectedOptions::default()).await?;
             let path = box_login_path(&connection, false).await?;
-            Ok(create_box_git_runner(BoxGitRunnerInput { connection, path }))
+            Ok(BoxGit::new(connection, path))
         });
         self.git_runners.borrow_mut().insert(box_.box_id.clone(), entry.clone());
         let (this, box_id, opening) = (self.clone(), box_.box_id.clone(), entry.clone());
@@ -1240,7 +1270,7 @@ impl AgentHostBoxes for Rc<AgentHostBoxesImpl> {
             }
         })
         .detach();
-        entry
+        rt::spawn(async move { Ok(entry.await?.runner.clone()) })
     }
 }
 

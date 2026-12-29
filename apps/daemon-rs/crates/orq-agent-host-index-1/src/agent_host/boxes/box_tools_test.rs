@@ -1,9 +1,12 @@
 //! Port of apps/daemon/src/agent-host/boxes/box-tools.test.ts
 use super::testing::{recording_sync, recording_tokens};
 use crate::agent_host::index::testing::test_logger;
-use orq_agent_host_boxes_1::agent_host::boxes::{AgentHostBoxesOptions, BoxConnector, BoxLaunch, BoxLaunchAgent, BoxLaunchInput, create_agent_host_boxes};
+use orq_agent_host_boxes_1::agent_host::boxes::{
+    AgentHostBoxes, AgentHostBoxesOptions, BoxConnector, BoxLaunch, BoxLaunchAgent, BoxLaunchInput, create_agent_host_boxes,
+};
 use orq_agent_host_orchestration_1::agent_host::boxes::box_tools::{EnsureBoxAgentCliInput, box_login_path, ensure_box_agent_cli};
 use orq_agent_host_orchestration_1::agent_host::boxes::errors::{BoxLaunchError, BoxLaunchErrorCode};
+use orq_agent_host_orchestration_1::agent_host::checkpoints::git::GitRunInput;
 use orq_agent_host_support_1::agent_host::host_protocol::HostThreadBox;
 use orq_api_5::api_pkg::BoxOs;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{AccountHome, AccountHomeKind, AgentAdapterId};
@@ -114,30 +117,38 @@ async fn a_cli_that_installs_with_npm_in_a_box_without_npm_nodejs_goes_in_first_
     assert!(progress.borrow().iter().any(|line| line.contains("Node.js")));
 }
 
-/// A Codex chat launched in the box.
-async fn launch_codex(connection: &Rc<dyn BoxConnection>) -> Rc<BoxLaunch> {
+/// The box service of an agent host whose only box is `connection`.
+fn boxes_of(connection: &Rc<dyn BoxConnection>) -> Rc<dyn AgentHostBoxes> {
     let opened = connection.clone();
     let connector: BoxConnector = Rc::new(move |_, _| {
         let connection = opened.clone();
         Box::pin(async move { Ok(connection) })
     });
-    let boxes = create_agent_host_boxes(AgentHostBoxesOptions::new(
+    create_agent_host_boxes(AgentHostBoxesOptions::new(
         rt::path::join(&[&connection.sys().home, "appdir"]),
         Some(connector),
         recording_tokens(AgentTokenGrant { access_token: "t".into(), expires_at: None, ..AgentTokenGrant::default() }),
         recording_sync(),
         test_logger(),
-    ));
-    let box_ = HostThreadBox {
+    ))
+}
+
+/// The box as a thread names it.
+fn thread_box(connection: &Rc<dyn BoxConnection>) -> HostThreadBox {
+    HostThreadBox {
         box_id: connection.box_id().to_owned(),
         socket_path: "/unused".into(),
         sys: (*connection.sys()).clone(),
         paths: connection.paths(),
         system_packages: Some(true),
         ..HostThreadBox::default()
-    };
+    }
+}
+
+/// A Codex chat launched in the box.
+async fn launch_codex(connection: &Rc<dyn BoxConnection>) -> Rc<BoxLaunch> {
     let home = AccountHome { kind: AccountHomeKind::Account, account_id: Some("a".into()), path: "/accounts/codex/a/home".into() };
-    boxes.launch(BoxLaunchInput::new("t1", BoxLaunchAgent::Codex, box_, home, "/w/p")).await.unwrap()
+    boxes_of(connection).launch(BoxLaunchInput::new("t1", BoxLaunchAgent::Codex, thread_box(connection), home, "/w/p")).await.unwrap()
 }
 
 /// a chat's launch in a box whose system is Orquester's to change: the Node.js install gets libatomic too
@@ -175,6 +186,37 @@ async fn a_login_path_probe_that_failed_is_asked_again_by_the_next_chat_and_one_
     assert!(has_stubs().await);
     assert!(has_stubs().await);
     assert_eq!(probes.get(), 2);
+}
+
+/// a box's git takes the login PATH a later probe reports, after one that failed
+#[rt::test]
+async fn a_boxs_git_takes_the_login_path_a_later_probe_reports_after_one_that_failed() {
+    let npmless = box_without_npm(None);
+    let git = npmless.home.write("stubs/git", "#!/bin/sh\necho own git\n");
+    sync::chmod(&git, 0o755).unwrap();
+    npmless.replace_first("-lc", "exit 1");
+    let (boxes, box_) = (boxes_of(&npmless.connection), thread_box(&npmless.connection));
+    boxes.git_runner(&box_).await.unwrap();
+    // The next git command asks for the PATH again, without waiting for it.
+    boxes.git_runner(&box_).await.unwrap();
+    box_login_path(&npmless.connection, false).await.unwrap();
+    rt::promise::after_microtasks(12).await;
+    let git = boxes.git_runner(&box_).await.unwrap();
+    let version = GitRunInput { operation: "version".into(), cwd: npmless.home.path().into(), args: vec!["--version".into()], ..GitRunInput::default() };
+    assert_eq!(git.run(version).await.unwrap().stdout, "own git\n");
+}
+
+/// a lookup of the agent CLI that takes too long is the box's error: nothing is installed
+#[rt::test(paused)]
+async fn a_lookup_of_the_agent_cli_that_takes_too_long_is_the_boxs_error_nothing_is_installed() {
+    let npmless = box_without_npm(None);
+    npmless.replace_first("command -v \"$1\"", "exec /bin/sleep 600");
+    let input = EnsureBoxAgentCliInput { path: npmless.path.clone(), ..EnsureBoxAgentCliInput::default() };
+    let error = ensure_box_agent_cli(&npmless.connection, AgentAdapterId::Codex, input).await.unwrap_err();
+    let refused = error.downcast_ref::<BoxLaunchError>().expect("a BoxLaunchError");
+    assert_eq!(refused.code, BoxLaunchErrorCode::BoxUnavailable);
+    assert!(refused.message.contains("timed out"), "{}", refused.message);
+    assert_eq!(npmless.calls(), Vec::<String>::new());
 }
 
 /// Node.js that cannot be installed is the chat's error, with its cause rather than npm's absence
