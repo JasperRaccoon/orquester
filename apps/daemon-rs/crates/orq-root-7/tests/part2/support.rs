@@ -9,7 +9,7 @@ use orq_agent_chat_3::agent_chat::proxy_routes::AgentChatRouteDeps;
 use orq_agent_chat_3::agent_chat::visual_urls::create_visual_url_signer;
 use orq_api_5::api_pkg::{AgentAccountsResponse, AgentEventRequest, CreateSessionRequest, RegistryResponse, SessionActivity, SessionSummary};
 use orq_api_agent_chat_13::api_pkg::agent_chat::RuntimeMode;
-use orq_config_3::config_pkg::{AgentAdapterId, DaemonConfig, create_default_client_config, create_default_daemon_config};
+use orq_config_3::config_pkg::{AgentAdapterId, DaemonConfig, create_default_client_config};
 use orq_desktops_1::desktops::manager::{
     DesktopManager, DesktopManagerOptions, DesktopTmux, NewServiceSessionOptions, NewServiceWindowOptions, ServiceWindow,
 };
@@ -22,25 +22,21 @@ use orq_mcp_catalog_1::mcp::catalog::contract::{ApprovalPort, ThreadCaller, Tool
 use orq_root_3::broadcaster::Broadcaster;
 use orq_root_6::sessions::{ISessionManager, RenameSessionOptions, SessionLifecycle};
 use orq_root_7::daemon_index::{
-    AgentAccountHomes, BrowserTabs, CreateServerOptions, GitAccounts, RegistryRoutes, ResolvedPaths, ServerMode, Services, create_server,
+    AgentAccountHomes, BrowserTabs, CreateServerOptions, GitAccounts, RegistryRoutes, ResolvedPaths, Services, create_server,
 };
 use orq_session_profiles_1::session_profiles::store::{SessionProfileReader, StoredSessionProfile, StoredSessionProfileList};
 use rt::abort::AbortSignal;
-use rt::env::Env;
 use rt::events::Subscription;
 use rt::fs::{MkdirOptions, sync};
-use rt::json::{Value, from_value, to_value};
+use rt::json::{Value, to_value};
 use rt::testing::{TempDir, temp_dir};
 use rt::{Error, Result};
 use std::cell::RefCell;
 use std::rc::Rc;
 
-pub const USERNAME: &str = "admin";
-/// Only a session token authenticates; the hash just turns remote auth on.
-pub const PASSWORD_HASH: &str = "$2a$12$0123456789012345678901uFAKEfakeFAKEfakeFAKEfa";
-
-pub const LOCAL: CreateServerOptions = CreateServerOptions::new(false, ServerMode::Local);
-pub const REMOTE: CreateServerOptions = CreateServerOptions::new(true, ServerMode::Remote);
+#[path = "../common/mod.rs"]
+mod common;
+pub use common::{LOCAL, PASSWORD_HASH, REMOTE, USERNAME, config, session};
 
 /// `assert.match(text, pattern)`.
 #[macro_export]
@@ -70,14 +66,6 @@ pub fn resolved_under(root: &str) -> ResolvedPaths {
 pub fn server_with(config: DaemonConfig, resolved: impl Into<Rc<ResolvedPaths>>, services: Services, options: CreateServerOptions) -> Fastify {
     let client = create_default_client_config("/nonexistent-orquester-test/daemon.sock").unwrap();
     create_server(Rc::new(RefCell::new(config)), resolved.into(), Rc::new(client), Rc::new(|_| {}), Rc::new(services), options)
-}
-
-/// The default config with a username and a password hash.
-pub fn config() -> DaemonConfig {
-    let mut config = create_default_daemon_config(&Env::default()).unwrap();
-    config.transports.http.username = USERNAME.to_owned();
-    config.transports.http.password_hash = Some(PASSWORD_HASH.to_owned());
-    config
 }
 
 /// [`server_with`] over every path under `root`.
@@ -110,16 +98,6 @@ pub async fn send(app: &Fastify, method: &str, url: &str, payload: Value) -> Inj
 #[track_caller]
 pub fn body(response: &InjectResponse) -> Value {
     response.json().unwrap()
-}
-
-/// A session summary: `fields` over a running terminal.
-pub fn session(fields: Value) -> SessionSummary {
-    let mut summary = serde_json::json!({
-        "id": "s", "kind": "shell", "refId": "sh", "title": "", "projectPath": "", "cwd": "", "cols": 0, "rows": 0,
-        "status": "running", "order": 0, "createdAt": ""
-    });
-    summary.as_object_mut().unwrap().extend(fields.as_object().unwrap().clone());
-    from_value(summary).unwrap()
 }
 
 /// Terminal sessions without a PTY: the tabs a test lists, and the one summary every launch answers.
