@@ -14,6 +14,7 @@ use orq_knowledge_linking_1::knowledge::install::testing::{
 };
 use orq_knowledge_linking_1::knowledge::install::updater::{KnowledgeGraphUpdaterOptions, create_knowledge_graph_updater};
 use rt::fs::{MkdirOptions, mkdir, read_file_to_string, write_file};
+use rt::json::with;
 use rt::path::dirname;
 use rt::regex::Regex;
 use rt::testing::{TempDir, temp_dir};
@@ -39,13 +40,6 @@ fn claude() -> Vec<String> {
 /// As the wire says it: `80` and `80.0` are one number there.
 fn wire(value: &impl serde::Serialize) -> Value {
     json::parse(&json::stringify(value)).unwrap()
-}
-
-/// `value` with the fields of `patch`.
-fn with(mut value: Value, patch: Value) -> Value {
-    let Value::Object(patch) = patch else { panic!("a patch is an object") };
-    value.as_object_mut().unwrap().extend(patch);
-    value
 }
 
 fn auto(patch: Value) -> Value {

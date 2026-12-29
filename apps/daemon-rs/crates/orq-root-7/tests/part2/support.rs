@@ -8,7 +8,7 @@ use orq_agent_chat_3::agent_chat::proxy_routes::AgentChatRouteDeps;
 use orq_agent_chat_3::agent_chat::visual_urls::create_visual_url_signer;
 use orq_api_5::api_pkg::{AgentAccountsResponse, RegistryResponse};
 use orq_api_agent_chat_13::api_pkg::agent_chat::RuntimeMode;
-use orq_config_3::config_pkg::{AgentAdapterId, DaemonConfig, create_default_client_config};
+use orq_config_3::config_pkg::{DaemonConfig, create_default_client_config};
 use orq_desktops_1::desktops::manager::{
     DesktopManager, DesktopManagerOptions, DesktopTmux, NewServiceSessionOptions, NewServiceWindowOptions, ServiceWindow,
 };
@@ -16,7 +16,7 @@ use orq_knowledge_1::knowledge::settings::{KnowledgeSettingsAccount, KnowledgeSe
 use orq_contracts_1::mcp::daemon_api_contract::DaemonApi;
 use orq_mcp_6::mcp::daemon_api::{InjectDaemonApi, InjectDaemonApiOptions};
 use orq_mcp_7::mcp::executor::{CallEnv, ExecutorDeps, ToolCall, execute_tool_call};
-use orq_mcp_catalog_1::mcp::catalog::approval_double::FakeApprovalPort;
+use orq_mcp_catalog_1::mcp::catalog::approval_double::{FakeApprovalPort, test_caller};
 use orq_mcp_catalog_1::mcp::catalog::contract::{ApprovalPort, ThreadCaller, ToolCaller};
 use orq_root_3::broadcaster::Broadcaster;
 use orq_root_7::daemon_index::{
@@ -30,6 +30,7 @@ use rt::testing::{TempDir, temp_dir};
 use rt::{Error, Result};
 use std::cell::RefCell;
 use std::rc::Rc;
+pub use rt::json::with;
 
 #[path = "../common/mod.rs"]
 mod common;
@@ -249,20 +250,13 @@ pub fn inject_api(app: &Fastify, workspaces: &str) -> Rc<InjectDaemonApi> {
 /// A Claude chat `me` of `project` (`<root>/<workspace>/<name>`; "" is none) in `mode`.
 pub fn chat_of(project: &str, title: &str, mode: RuntimeMode) -> ThreadCaller {
     ThreadCaller {
-        thread_id: "me".into(),
         title: title.into(),
         project_path: project.into(),
         workspace: project.rsplit('/').nth(1).unwrap_or_default().into(),
         cwd: if project.is_empty() { "/".into() } else { project.into() },
-        box_paths: None,
-        project_box_id: None,
-        agent_id: AgentAdapterId::Claude,
         call_id: "c1".into(),
         runtime_mode: mode,
-        planning: false,
-        workflow_owned: false,
-        exchange: None,
-        delivered: None,
+        ..test_caller()
     }
 }
 
@@ -325,10 +319,4 @@ pub fn pluck(entries: &Value, key: &str) -> Vec<String> {
 /// A string field, "" when it is no string.
 pub fn text_of(value: &Value, key: &str) -> String {
     value[key].as_str().unwrap_or_default().to_owned()
-}
-
-/// `{ ...value, ...patch }`.
-pub fn with(mut value: Value, patch: Value) -> Value {
-    rt::json::spread(value.as_object_mut().unwrap(), &patch);
-    value
 }

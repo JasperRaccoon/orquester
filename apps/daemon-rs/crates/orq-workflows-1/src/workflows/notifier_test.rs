@@ -2,7 +2,7 @@
 use super::*;
 use crate::workflows::contracts::ClockTimer;
 use rt::date::Date;
-use rt::json;
+use rt::json::{self, with};
 use serde_json::{Value, json};
 use std::cell::Cell;
 
@@ -55,11 +55,6 @@ fn wf(name: &str, on_failure: bool, on_success: bool) -> Workflow {
         "nodes": [], "edges": [], "createdAt": "2026-09-28T09:00:00.000Z", "updatedAt": "2026-09-28T09:00:00.000Z"
     }))
     .unwrap()
-}
-
-fn with(mut base: Value, over: Value) -> Value {
-    base.as_object_mut().unwrap().extend(over.as_object().unwrap().clone());
-    base
 }
 
 fn run(status: &str, over: Value) -> WorkflowRunSummary {

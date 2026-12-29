@@ -14,15 +14,16 @@ use orq_api_5::api_pkg::{
     knowledge_routes, knowledge_worker_text_size,
 };
 use orq_api_agent_chat_13::api_pkg::agent_chat::RuntimeMode;
-use orq_config_3::config_pkg::AgentAdapterId;
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonMethod, DaemonResponse};
 use orq_knowledge_linking_1::knowledge::store::validate::{KNOWLEDGE_AUTHOR_MAX, KNOWLEDGE_HANDLE_MAX, KNOWLEDGE_KIND_MAX, KNOWLEDGE_URL_MAX};
 use orq_knowledge_search_3::knowledge::search::search::KNOWLEDGE_QUERY_MAX;
 use orq_mcp_3::mcp::testing::{Call, FakeDaemonApi};
 use orq_mcp_7::mcp::executor::{CallEnv, ExecutorDeps, ToolCall, execute_tool_call};
+use orq_mcp_catalog_1::mcp::catalog::approval_double::test_caller;
 use orq_mcp_catalog_1::mcp::catalog::contract::{ThreadCaller, ToolCaller};
 use orq_mcp_tools_6::mcp::tools::knowledge::{WorkerTaskPart, split_worker_text};
 use rt::abort::AbortController;
+use rt::json::with;
 use rt::regex::Regex;
 use rt::{json, re, str16};
 use serde_json::{Value, json};
@@ -37,15 +38,8 @@ fn caller() -> ThreadCaller {
         project_path: "/w/acme/web".into(),
         workspace: "acme".into(),
         cwd: "/w/acme/web".into(),
-        box_paths: None,
-        project_box_id: None,
-        agent_id: AgentAdapterId::Claude,
-        call_id: "call-1".into(),
         runtime_mode: RuntimeMode::ApprovalRequired,
-        planning: false,
-        workflow_owned: false,
-        exchange: None,
-        delivered: None,
+        ..test_caller()
     }
 }
 fn planning() -> ThreadCaller {
@@ -141,13 +135,6 @@ fn no_match(text: &str, pattern: &Regex) {
     assert!(!pattern.test(text), "/{}/\n{text}", pattern.source());
 }
 
-/// `{ ...base, ...over }`.
-fn with(mut base: Value, over: Value) -> Value {
-    if let (Some(base), Value::Object(over)) = (base.as_object_mut(), over) {
-        base.extend(over);
-    }
-    base
-}
 fn seo() -> Value {
     json!({
         "id": "kc_seo0000000", "name": "SEO", "description": "Ranking in search engines.", "color": "chart-1", "createdAt": "t", "updatedAt": "t",

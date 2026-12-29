@@ -23,6 +23,7 @@ use orq_workflows_2::workflows::service::{WorkflowService, WorkflowServiceOption
 use orq_workflows_2::workflows::summary::{WorkflowSummaryDeps, build_workflow_summary};
 use rt::console::silent;
 use rt::http::RequestOptions;
+use rt::json::with;
 use rt::testing::{TempDir, hold_file_calls, temp_dir};
 use rt::uri::encode_uri_component;
 use rt::url::Url;
@@ -86,11 +87,6 @@ async fn harness() -> Harness {
     harness_with(HarnessOptions::default()).await
 }
 
-/// `base` with `over`'s fields.
-fn with(mut base: Value, over: Value) -> Value {
-    json::spread(base.as_object_mut().unwrap(), &over);
-    base
-}
 fn create_body(over: Value) -> Value {
     let base = json!({
         "name": "Nightly",

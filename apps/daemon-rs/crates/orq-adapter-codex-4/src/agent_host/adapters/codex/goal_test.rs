@@ -6,13 +6,7 @@ use super::super::test_support::{normaliser, notify, payload, type_of};
 use super::*;
 use orq_adapter_codex_3::agent_host::adapters::codex::goal::{CodexGoalTrackerOptions, codex_goal_carry};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{AgentGoal, AgentGoalChange};
-
-fn with(mut base: Value, overrides: Value) -> Value {
-    for (key, value) in overrides.as_object().expect("overrides are an object") {
-        base[key.as_str()] = value.clone();
-    }
-    base
-}
+use rt::json::with;
 
 /// A `ThreadGoal` exactly as the app-server spells it.
 fn codex_goal(overrides: Value) -> Value {

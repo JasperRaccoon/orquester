@@ -9,6 +9,7 @@
 //! as its parent, its parts, its completion, and `busy` → `idle` → `session.idle`. Each frame here mirrors fixture 12's own (lines
 //! 122-123, 186-187, 197-202, 177-179), which `normalize_replay_test.rs` clones verbatim.
 use crate::agent_host::adapters::opencode::protocol::OpenCodeRawEvent;
+use rt::json::with;
 use serde_json::{Map, Value, json};
 
 /// When these frames say they happened, `created` as 1.18.32 stamps a message: milliseconds since the epoch (fixture 12, line
@@ -17,14 +18,6 @@ const CREATED: i64 = 1_789_961_358_831;
 
 fn frame(r#type: &str, properties: Value) -> OpenCodeRawEvent {
     OpenCodeRawEvent { id: None, r#type: r#type.to_owned(), properties: Some(properties) }
-}
-
-/// `{ ...base, ...over }`.
-fn spread(mut base: Value, over: Value) -> Value {
-    if let (Value::Object(base), Value::Object(over)) = (&mut base, over) {
-        base.extend(over);
-    }
-    base
 }
 
 /// What [`injected_answer`] says.
@@ -126,10 +119,10 @@ pub fn woken_reply(input: WokenReplyInput) -> WokenReply {
             "time": { "created": CREATED },
             "sessionID": session_id
         });
-        frame("message.updated", json!({ "sessionID": session_id, "info": spread(base, over) }))
+        frame("message.updated", json!({ "sessionID": session_id, "info": with(base, over) }))
     };
     let part = |fields: Value| {
-        let part = spread(json!({ "messageID": reply_id, "sessionID": session_id }), fields);
+        let part = with(json!({ "messageID": reply_id, "sessionID": session_id }), fields);
         frame("message.part.updated", json!({ "sessionID": session_id, "part": part, "time": CREATED }))
     };
     let text_id = format!("prt_text_{reply_id}");
@@ -324,7 +317,7 @@ pub fn child_launch(input: ChildLaunchInput) -> Vec<OpenCodeRawEvent> {
             "status": "completed",
             "title": description,
             "input": task_input,
-            "metadata": spread(metadata, json!({ "background": true, "jobId": child_id })),
+            "metadata": with(metadata, json!({ "background": true, "jobId": child_id })),
             "output": envelope,
             "time": { "start": CREATED, "end": CREATED + 40 }
         })));

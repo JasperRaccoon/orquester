@@ -4,13 +4,8 @@ use orq_api_workflows_2::api_pkg::workflows::types::{WorkflowNode, WorkflowNodeT
 use orq_api_workflows_3::api_pkg::workflows::block_types::default_node_config;
 use orq_api_workflows_3::api_pkg::workflows::testing::T0;
 use orq_config_3::config_pkg::workflows::{WORKFLOW_NODE_SCHEMA, WORKFLOW_RECORD_SCHEMA};
-use rt::json::{self, Value};
+use rt::json::{self, Value, with};
 use serde_json::json;
-
-fn with(mut target: Value, source: &Value) -> Value {
-    json::spread(target.as_object_mut().unwrap(), source);
-    target
-}
 
 /// `testNode(id, type, config, extra)`; `extra` also names the block (default: its id).
 pub fn node(id: &str, r#type: &str, config: Value, extra: Value) -> Value {
@@ -58,9 +53,4 @@ pub fn workflow_with(nodes: &[Value], edges: &[Value], overrides: Value) -> Valu
 }
 pub fn workflow(nodes: &[Value], edges: &[Value]) -> Value {
     workflow_with(nodes, edges, Value::Null)
-}
-
-/// `{ ...value, ...source }`.
-pub fn spread(value: &Value, source: Value) -> Value {
-    with(value.clone(), &source)
 }

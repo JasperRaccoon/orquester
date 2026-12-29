@@ -5,6 +5,7 @@
 use super::*;
 use orq_api_1::api_pkg::agent_chat::session_tools::{bound_session_tool_data, session_tool_marked_data};
 use orq_api_agent_chat_6::api_pkg::agent_chat::html_render::*;
+use rt::json::with;
 use serde_json::json;
 
 const ID: &str = "thread-1-0f8fad5b-d9cb-469f-a165-70867728950e-html";
@@ -14,12 +15,6 @@ fn reference() -> Value {
 }
 fn result_json() -> String {
     rt::json::stringify(&json!({ "htmlRender": reference(), "message": "Shown to the reader above your reply." }))
-}
-/// `{ ...value, ...changes }`.
-fn with(value: &Value, changes: Value) -> Value {
-    let mut out = value.clone();
-    rt::json::spread(out.as_object_mut().unwrap(), &changes);
-    out
 }
 /// The reader over the reference with `changes`.
 fn read(changes: Value) -> Option<HtmlRenderReference> {

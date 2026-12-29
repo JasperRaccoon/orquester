@@ -1,13 +1,9 @@
 //! Port of packages/config/src/workflows-config.test.ts
 use super::*;
+use rt::json::with;
 
 const STAMP: &str = "2026-10-18T00:00:00.000Z";
 
-/// `{ ...a, ...b }`.
-fn with(mut a: Value, b: Value) -> Value {
-    json::spread(a.as_object_mut().unwrap(), &b);
-    a
-}
 fn agent_node(config: Value) -> Value {
     json!({ "id": "n1", "type": "agent", "name": "Fix", "position": { "x": 0, "y": 0 }, "config": config })
 }

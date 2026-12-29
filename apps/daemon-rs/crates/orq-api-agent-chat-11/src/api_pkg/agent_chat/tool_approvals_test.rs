@@ -6,7 +6,7 @@ use indexmap::{IndexMap, IndexSet};
 use orq_api_1::api_pkg::agent_chat::session_tools::session_tool_marked_data;
 use orq_api_agent_chat_8::api_pkg::agent_chat::slim::slim_activity_payload;
 use orq_api_agent_chat_10::api_pkg::agent_chat::tool_approvals::*;
-use rt::json::{spread, stringify, to_value};
+use rt::json::{stringify, to_value, with};
 use rt::str16;
 use serde_json::{Value, json};
 
@@ -21,13 +21,6 @@ fn check(body: Value) -> ToolApprovalAnswerCheck {
 
 fn approve() -> ToolApprovalAnswer {
     ToolApprovalAnswer::new(ToolApprovalDecision::Approve)
-}
-
-/// `{ ...base, ...extra }`
-fn with(base: &Value, extra: Value) -> Value {
-    let mut base = base.clone();
-    spread(base.as_object_mut().unwrap(), &extra);
-    base
 }
 
 /// the answer validator: approve with every secret, optionally a grant it offers

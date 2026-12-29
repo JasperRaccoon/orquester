@@ -6,6 +6,7 @@ use crate::agent_host::adapters::claude::fixtures::{counting_ids, fixed_clock, r
 use orq_api_agent_chat_13::api_pkg::agent_chat::{RuntimePlanStep, RuntimePlanStepStatus, RuntimeTurnState, ToolProgressPayload};
 use std::cell::RefCell;
 use std::rc::Rc;
+use rt::json::with;
 
 fn normalizer() -> ClaudeNormalizer {
     ClaudeNormalizer::new(NormalizerOptions::new("t", fixed_clock(None), counting_ids()))
@@ -18,11 +19,6 @@ fn begin(normalizer: &ClaudeNormalizer, turn_id: &str) -> Vec<RuntimeEvent> {
 }
 fn begin_synthetic(normalizer: &ClaudeNormalizer, turn_id: &str) -> Vec<RuntimeEvent> {
     normalizer.begin_turn(ClaudeTurnStart { turn_id: turn_id.to_owned(), synthetic: true, ..Default::default() })
-}
-/// `{ ...base, ...extra }`.
-fn with(mut base: Value, extra: &Value) -> Value {
-    json::spread(base.as_object_mut().unwrap(), extra);
-    base
 }
 /// One of the parent's own stream events.
 fn stream(normalizer: &ClaudeNormalizer, event: Value) -> Vec<RuntimeEvent> {

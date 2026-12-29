@@ -10,6 +10,7 @@ use super::*;
 use orq_adapter_grok_1::agent_host::adapters::grok::goal::goal_command_from_reminder;
 use orq_adapter_grok_1::agent_host::adapters::grok::plan::PlanPathHost;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{AgentGoal, AgentGoalChange, AgentGoalStatus, GoalUpdatedPayload};
+use rt::json::with;
 use serde_json::json;
 
 const GOAL_ID: &str = "3f6b2c1e-8a4d-4f0b-9c2e-7d5a1b9e0c44";
@@ -19,12 +20,6 @@ const OTHER_OBJECTIVE: &str = "Write the release notes for the audit fixes.";
 const ROUND_ONE: &str = "Handlers inventoried in {SCRATCH}/request-audit.md; the patient and invoice routes now scope by clinic.";
 const ROUND_TWO: &str = "The remaining write paths scope by clinic and the regression tests pass.";
 const MINUTE: i64 = 60_000;
-
-/// `{ ...base, ...overrides }`.
-fn with(mut base: Value, overrides: Value) -> Value {
-    json::spread(base.as_object_mut().unwrap(), &overrides);
-    base
-}
 
 fn without(mut base: Value, key: &str) -> Value {
     json::delete(base.as_object_mut().unwrap(), key);

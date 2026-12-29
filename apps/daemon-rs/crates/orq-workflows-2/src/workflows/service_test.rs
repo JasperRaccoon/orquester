@@ -3,7 +3,8 @@ use super::super::test_support::{Lines, names_in, rejects};
 use super::*;
 use orq_api_5::api_pkg::WorkflowRunSummary;
 use rt::fs::sync;
-use rt::testing::temp_dir;
+use rt::json::with;
+use rt::testing::{read_json, temp_dir};
 use serde_json::json;
 
 fn make_service(file: &str) -> (Rc<WorkflowService>, Rc<Lines>) {
@@ -24,10 +25,6 @@ async fn loaded(file: &str) -> Rc<WorkflowService> {
     service
 }
 
-fn with(mut base: Value, over: Value) -> Value {
-    json::spread(base.as_object_mut().unwrap(), &over);
-    base
-}
 fn request(over: Value) -> Value {
     let base = json!({
         "name": "Nightly",
@@ -52,9 +49,6 @@ fn set_name(revision: i64, name: &str) -> Value {
 fn has_error(problems: &[WorkflowProblem], code: &str) -> bool {
     let problems = json::to_value(problems);
     problems.as_array().unwrap().iter().any(|problem| problem["severity"] == "error" && problem["code"] == code)
-}
-fn read(file: &str) -> Value {
-    json::parse(&sync::read_file_to_string(file).unwrap()).unwrap()
 }
 
 /// create → read back; persisted atomically at 0600; a reload lists it
@@ -82,7 +76,7 @@ async fn rejected_entries_and_unknown_keys_are_kept() {
     let file = dir.join("workflows.json");
     let good = loaded(&file).await.create(&request(json!({}))).await.unwrap().workflow;
     let newer_shape = json!({ "id": "future", "name": "From a newer build", "project": { "kind": "cloud" }, "createdAt": "x" });
-    let mut workflows = read(&file)["workflows"].as_array().unwrap().clone();
+    let mut workflows = read_json(&file)["workflows"].as_array().unwrap().clone();
     workflows.extend([newer_shape.clone(), json::to_value(&good)]);
     dir.write("workflows.json", json!({ "version": 1, "workflows": workflows, "futureKey": { "keep": true } }).to_string());
 
@@ -91,7 +85,7 @@ async fn rejected_entries_and_unknown_keys_are_kept() {
     assert_eq!(listed, [good.id.clone()], "the malformed entry and the repeated id are not listed");
 
     service.patch(&good.id, &set_name(good.revision, "Renamed")).await.unwrap();
-    let written = read(&file);
+    let written = read_json(&file);
     assert_eq!(written["futureKey"], json!({ "keep": true }));
     assert_eq!(written["workflows"][1], newer_shape);
     assert_eq!(written["workflows"][2]["id"], good.id, "the repeated id rides along verbatim");

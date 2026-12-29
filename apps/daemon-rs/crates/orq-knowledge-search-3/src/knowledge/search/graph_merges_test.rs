@@ -7,7 +7,7 @@ use orq_knowledge_search_1::knowledge::search::graph::{
     SimilarConceptHit, is_machine_slug,
 };
 use orq_knowledge_search_1::knowledge::search::visibility::{KnowledgeScope, knowledge_scope};
-use rt::json::{self, Value};
+use rt::json::{self, Value, with};
 use rt::re;
 use serde_json::json;
 use std::cell::Cell;
@@ -27,13 +27,6 @@ fn plain(id: &str, name: &str, entries: &[&str]) -> Value {
 }
 fn link(id: &str, from: &str, to: &str, entries: &[&str], r#type: &str) -> Value {
     edge(id, from, to, Some(&files(entries)), r#type)
-}
-/// The edge with these fields replaced.
-fn with(mut edge: Value, fields: Value) -> Value {
-    for (key, value) in fields.as_object().unwrap() {
-        edge[key] = value.clone();
-    }
-    edge
 }
 fn nodes() -> Vec<Value> {
     let the = json!({

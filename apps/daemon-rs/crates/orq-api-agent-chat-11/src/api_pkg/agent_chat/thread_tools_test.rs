@@ -9,7 +9,7 @@ use orq_api_agent_chat_4::api_pkg::agent_chat::lineage::{ThreadLineageRelation, 
 use orq_api_agent_chat_4::api_pkg::agent_chat::thread::CausedBy;
 use orq_api_agent_chat_5::api_pkg::agent_chat::thread_tools::*;
 use orq_api_agent_chat_8::api_pkg::agent_chat::slim::slim_activity_payload;
-use rt::json::{parse, spread, stringify};
+use rt::json::{parse, stringify, with};
 use rt::str16;
 use serde_json::{Value, json};
 
@@ -24,13 +24,6 @@ fn thread_ref() -> ThreadToolReference {
 /// A long result, as delegate_task's can be once it quotes a reply: slimming summarises it.
 fn result_text() -> String {
     stringify(&json!({ "notice": "data", "taskId": "c7", "result": "x".repeat(20_000), "threadRef": thread_ref() }))
-}
-
-/// `{ ...base, ...extra }`
-fn with(base: &Value, extra: Value) -> Value {
-    let mut base = base.clone();
-    spread(base.as_object_mut().unwrap(), &extra);
-    base
 }
 
 fn new_message(origin: ThreadMessageOrigin, from_title: &str, text: &str) -> String {

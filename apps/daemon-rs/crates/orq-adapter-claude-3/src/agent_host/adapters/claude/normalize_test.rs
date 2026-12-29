@@ -12,7 +12,7 @@ use orq_api_agent_chat_13::api_pkg::agent_chat::{
     RuntimeItemStatus, RuntimePlanStepStatus, RuntimeSessionState, RuntimeTaskCompletedStatus, RuntimeThreadState, RuntimeTurnState,
     ThreadStateChangedPayload, ThreadTokenUsage, TurnCompletedPayload, TurnTokenUsageStatus,
 };
-use rt::json::{self, Value};
+use rt::json::{self, Value, with};
 use serde_json::json;
 use std::cell::Cell;
 use std::rc::Rc;
@@ -29,12 +29,6 @@ fn feed(normalizer: &ClaudeNormalizer, frame: Value) -> Vec<RuntimeEvent> {
 fn feed_all(normalizer: &ClaudeNormalizer, frames: &[Value]) -> Vec<RuntimeEvent> {
     frames.iter().flat_map(|frame| feed(normalizer, frame.clone())).collect()
 }
-/// `{ ...frame, ...extra }`.
-fn with(mut frame: Value, extra: Value) -> Value {
-    json::spread(frame.as_object_mut().unwrap(), &extra);
-    frame
-}
-
 fn count(events: &[RuntimeEvent], kind: &str) -> usize {
     events.iter().filter(|event| event.event_type().as_str() == kind).count()
 }

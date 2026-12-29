@@ -9,6 +9,7 @@ use rt::abort::AbortSignal;
 use rt::json::{Value, from_value};
 use rt::{Promise, Regex};
 use serde::de::DeserializeOwned;
+pub use rt::json::with;
 use serde_json::json;
 use std::rc::Rc;
 
@@ -16,14 +17,6 @@ use std::rc::Rc;
 #[track_caller]
 pub fn of<T: DeserializeOwned>(value: Value) -> T {
     from_value(value).unwrap()
-}
-
-/// `value` with the top-level keys of `over` over its own.
-pub fn with(mut value: Value, over: Value) -> Value {
-    if let (Value::Object(value), Value::Object(over)) = (&mut value, over) {
-        value.extend(over);
-    }
-    value
 }
 
 /// A ready agent lease of a Pixel 9 on `local`, with the keys of `over` over it.

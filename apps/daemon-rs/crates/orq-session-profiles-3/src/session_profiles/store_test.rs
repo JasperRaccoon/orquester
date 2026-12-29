@@ -6,7 +6,7 @@ use orq_root_3::session_profiles::errors::SessionProfileError;
 use orq_root_3::session_profiles::layout::{ProfileLayout, profile_layout};
 use orq_session_profiles_1::session_profiles::store::{CreateStoredProfileInput, SessionProfileStoreOptions, UpdateStoredProfileInput};
 use rt::fs::{self, MkdirOptions, RmOptions};
-use rt::json::{self, Value};
+use rt::json::{self, Value, with};
 use rt::path::join;
 use rt::testing::{TempDir, temp_dir};
 use serde_json::json;
@@ -75,11 +75,6 @@ fn mcp() -> Value {
 /// The `github` MCP server with one env entry.
 fn mcp_with_env(entry: Value) -> Value {
     json!({ "kind": "mcp", "mcp": { "name": "github", "transport": "stdio", "command": "gh-mcp", "env": [entry] } })
-}
-
-fn with(mut item: Value, changes: Value) -> Value {
-    json::spread(item.as_object_mut().unwrap(), &changes);
-    item
 }
 
 fn patch(changes: Value) -> UpdateStoredProfileInput {

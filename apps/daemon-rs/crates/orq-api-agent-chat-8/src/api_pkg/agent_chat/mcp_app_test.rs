@@ -3,18 +3,13 @@
 //! `packages/shared/src/mcpApp.test.ts`. The injected scripts are browser code: their three tests run them in Node.
 use super::*;
 use crate::api_pkg::agent_chat::slim::slim_activity_payload;
+use rt::json::with;
 use serde_json::json;
 
 const ATTACHMENT: &str = "thread_1-0f8fad5b-d9cb-469f-a165-70867728950e-html";
 
 fn reference() -> Value {
     json!({ "attachmentId": ATTACHMENT, "server": "charts", "tool": "show_chart", "resourceUri": "ui://charts/view.html" })
-}
-/// `{ ...value, ...changes }`.
-fn with(value: &Value, changes: Value) -> Value {
-    let mut out = value.clone();
-    rt::json::spread(out.as_object_mut().unwrap(), &changes);
-    out
 }
 fn json_of<T: Serialize>(value: Option<T>) -> Option<Value> {
     value.map(|value| rt::json::to_value(&value))

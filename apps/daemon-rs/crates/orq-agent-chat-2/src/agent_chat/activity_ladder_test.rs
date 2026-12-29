@@ -3,6 +3,7 @@
 //! The ONE ladder. Every rung, in priority order, plus the two race fallbacks: each of these
 //! encodes a bug T3 hit.
 use super::*;
+use rt::json::with;
 use serde_json::{Value, json};
 
 fn fields(value: Value) -> AgentChatSessionSummaryFields {
@@ -28,12 +29,6 @@ const DONE: Option<&str> = Some("2026-09-21T00:01:00.000Z");
 fn settled() -> Value {
     turn("completed", DONE)
 }
-/// `{ ...a, ...b }`.
-fn with(mut a: Value, b: Value) -> Value {
-    a.as_object_mut().unwrap().extend(b.as_object().unwrap().clone());
-    a
-}
-
 #[rt::test]
 async fn rung_1_a_pending_approval_outranks_everything() {
     let resolved = resolve(json!({

@@ -1,5 +1,6 @@
 use super::*;
 use orq_api_workflows_2::api_pkg::workflows::types::{Workflow, WorkflowNodeType};
+use rt::json::with;
 use serde_json::json;
 
 use super::super::testing::{test_edge, test_node, test_workflow};
@@ -34,11 +35,6 @@ fn note_json() -> Value {
 fn decls() -> Vec<WorkflowInputDecl> {
     [env_json(), count_json(), dry_json(), note_json()].map(decl).into()
 }
-fn with(mut value: Value, more: Value) -> Value {
-    rt::json::spread(value.as_object_mut().unwrap(), &more);
-    value
-}
-
 fn validate(inputs: &[WorkflowInputDecl], input: Value) -> WorkflowInputCheck {
     validate_workflow_input(Some(inputs), Some(&input), ValidateWorkflowInputOptions::default()).unwrap()
 }

@@ -1,6 +1,6 @@
 //! Port of packages/config/src/knowledge-concept-merges.test.ts
 use crate::config_pkg::{KnowledgeConceptMergesFile, knowledge_concept_merges_path, parse_knowledge_concept_merges_file, serialize_knowledge_concept_merges_file};
-use rt::json::{self, Value};
+use rt::json::{self, Value, with};
 use serde_json::json;
 
 fn read(raw: Value) -> KnowledgeConceptMergesFile {
@@ -9,12 +9,6 @@ fn read(raw: Value) -> KnowledgeConceptMergesFile {
 fn written(file: &KnowledgeConceptMergesFile) -> Value {
     json::parse(&serialize_knowledge_concept_merges_file(file)).unwrap()
 }
-fn with(value: &Value, over: Value) -> Value {
-    let mut out = value.clone();
-    json::spread(out.as_object_mut().unwrap(), &over);
-    out
-}
-
 /// the concept merges file sits in the plugin dir
 #[test]
 fn the_concept_merges_file_sits_in_the_plugin_dir() {

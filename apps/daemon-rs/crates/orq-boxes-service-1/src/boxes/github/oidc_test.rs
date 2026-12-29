@@ -2,6 +2,7 @@
 use super::*;
 use rt::crypto::{generate_key_pair_rsa};
 use rt::fetch::{FetchOverrideGuard, Response, fetch_fn, override_fetch};
+use rt::json::with;
 use serde_json::json;
 use std::sync::LazyLock;
 
@@ -31,13 +32,6 @@ fn key_pair() -> Pair {
 }
 static PRIMARY: LazyLock<Pair> = LazyLock::new(key_pair);
 static OTHER: LazyLock<Pair> = LazyLock::new(key_pair);
-
-/// `{ ...jwk, ...more }`.
-fn with(jwk: &Value, more: Value) -> Value {
-    let mut jwk = jwk.as_object().unwrap().clone();
-    json::spread(&mut jwk, &more);
-    jwk.into()
-}
 
 fn signed(claims: Value, kid: &str, key: &KeyObject, alg: &str) -> String {
     let header = json!({ "alg": alg, "typ": "JWT", "kid": kid });

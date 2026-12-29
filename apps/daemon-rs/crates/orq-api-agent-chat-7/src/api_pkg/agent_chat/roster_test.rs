@@ -4,6 +4,7 @@
 //! difference: this design LISTS background rows instead of dropping them.
 use super::*;
 use orq_api_agent_chat_4::api_pkg::agent_chat::thread::ThreadActivityTone;
+use rt::json::with;
 use serde_json::json;
 use std::cell::Cell;
 
@@ -28,14 +29,9 @@ fn activity_with_id(activity_kind: &str, payload: Value, id: &str) -> Row {
     Rc::new(ThreadActivityItem { id: id.into(), ..ThreadActivityItem::clone(&activity(activity_kind, payload)) })
 }
 
-fn merged(mut base: Value, extra: Value) -> Value {
-    base.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
-    base
-}
-
 /// An agent-stamped task payload: the roster's normal input.
 fn agent_task(task_id: &str, extra: Value) -> Value {
-    merged(json!({ "taskId": task_id, "agentKind": "agent" }), extra)
+    with(json!({ "taskId": task_id, "agentKind": "agent" }), extra)
 }
 
 fn fold(rows: &[Row]) -> Vec<Rc<RuntimeSubagent>> {
@@ -403,7 +399,7 @@ fn a_stop_that_left_the_process_running_is_marked() {
     reset_activity_ids();
     let note = "Left running when the agent host stopped — stop it from Settings → System.";
     let has_marker = |agent: &RuntimeSubagent| serde_json::to_value(agent).unwrap().get("leftRunning").is_some();
-    let background = |id: &str, extra: Value| merged(json!({ "taskId": id, "agentKind": "background" }), extra);
+    let background = |id: &str, extra: Value| with(json!({ "taskId": id, "agentKind": "background" }), extra);
     let agents = fold(&[
         activity("task.started", background("shell-1", json!({ "title": "pnpm dev" }))),
         activity("task.completed", background("shell-1", json!({ "status": "stopped", "summary": note, "leftRunning": true }))),
@@ -699,7 +695,7 @@ fn claude_coordinator(extra: Value) -> Value {
             "runHandles": { "runId": "run-1", "scriptPath": "/tmp/wf.js", "transcriptDir": "/tmp/wf" }
         }),
     );
-    merged(base, extra)
+    with(base, extra)
 }
 
 fn claude_member(n: i64, extra: Value) -> Value {
@@ -717,7 +713,7 @@ fn claude_member(n: i64, extra: Value) -> Value {
             "timelineBypass": true
         }),
     );
-    merged(base, extra)
+    with(base, extra)
 }
 
 fn claude_workflow_run() -> Vec<Row> {
@@ -845,7 +841,7 @@ fn missing_phases_are_reconstructed_from_members() {
         reset_activity_ids();
         let member = |id: &str, phase: i64, extra: Value| {
             let payload = json!({ "parentAgentId": "wf", "phaseIndex": phase, "status": "running" });
-            activity("task.progress", agent_task(id, merged(payload, extra)))
+            activity("task.progress", agent_task(id, with(payload, extra)))
         };
         let model = derive_agent_panel_model(&fold(&[
             activity("task.started", agent_task("wf", json!({ "taskType": "local_workflow" }))),

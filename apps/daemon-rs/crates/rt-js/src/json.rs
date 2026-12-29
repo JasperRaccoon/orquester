@@ -7,6 +7,7 @@ use serde::Serialize;
 use serde::de::{self, DeserializeOwned, DeserializeSeed, IntoDeserializer, Visitor};
 use serde::ser;
 pub use serde_json::{Map, Number, Value};
+use std::borrow::Borrow;
 use std::fmt;
 
 pub use serde_json::value::RawValue;
@@ -1433,6 +1434,12 @@ pub fn spread(target: &mut Map<String, Value>, source: &Value) {
             target.insert(k.clone(), v.clone());
         }
     }
+}
+/// `{ ...base, ...over }`, a new object. `base` must be one; an `over` that is none adds nothing.
+pub fn with(base: impl Borrow<Value>, over: impl Borrow<Value>) -> Value {
+    let mut merged = base.borrow().clone();
+    spread(merged.as_object_mut().expect("an object"), over.borrow());
+    merged
 }
 /// `delete map[key]`, keeping the order of the rest (`Map::remove` does not); returns the value.
 pub fn delete(map: &mut Map<String, Value>, key: &str) -> Option<Value> {

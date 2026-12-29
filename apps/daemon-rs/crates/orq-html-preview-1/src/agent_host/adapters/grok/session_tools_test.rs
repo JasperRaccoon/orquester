@@ -8,7 +8,7 @@ use orq_adapter_grok_2::agent_host::adapters::grok::session_tools::{
     GrokSessionToolsLaunch, GrokToolCallView, grok_session_mcp_servers, grok_session_meta, grok_session_tool_name, is_grok_session_tool_call,
 };
 use orq_adapter_grok_3::agent_host::adapters::grok::acp::redact::{RedactAcpOptions, redact_acp_frame};
-use rt::json;
+use rt::json::{self, with};
 use serde_json::{Value, json};
 
 fn launch() -> GrokSessionToolsLaunch {
@@ -30,13 +30,6 @@ fn name_after(call: &Value, uses_tool: bool) -> Option<String> {
     let name = grok_session_tool_name(Some(view), uses_tool);
     assert_eq!(is_grok_session_tool_call(Some(view), uses_tool), name.is_some());
     name
-}
-
-/// `{ ...base, ...overrides }`.
-fn with(base: &Value, overrides: Value) -> Value {
-    let mut merged = base.clone();
-    json::spread(merged.as_object_mut().unwrap(), &overrides);
-    merged
 }
 
 /// the mcpServers entry is ACP http, named orquester, with the bearer as a header

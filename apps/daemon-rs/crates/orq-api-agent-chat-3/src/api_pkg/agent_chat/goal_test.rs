@@ -7,7 +7,7 @@
 //! them, and its function, symbol, bigint and `Date` inputs have no counterpart.
 use super::adapter_types::parse_goal_support;
 use orq_api_agent_chat_1::api_pkg::agent_chat::goal::*;
-use rt::json::to_value;
+use rt::json::{to_value, with};
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -32,13 +32,6 @@ fn full() -> Value {
 
 fn goal(objective: &str) -> AgentGoal {
     AgentGoal::new(objective, AgentGoalStatus::Active)
-}
-
-/// `{ ...base, ...extra }`.
-fn with(base: &Value, extra: Value) -> Value {
-    let mut merged = base.as_object().unwrap().clone();
-    rt::json::spread(&mut merged, &extra);
-    Value::Object(merged)
 }
 
 fn without(base: &Value, key: &str) -> Value {

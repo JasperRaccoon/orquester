@@ -1,13 +1,9 @@
 //! Port of packages/config/src/repo-identities.test.ts
 use crate::config_pkg::{RepoIdentitiesFile, is_repo_icon_file_name, parse_repo_identities_config, repo_icon_file_of_entry, repo_icons_dir, repo_identities_path};
-use rt::json::{self, Value};
+use rt::json::{self, Value, with};
 use rt::re;
 use serde_json::json;
 
-fn with(mut value: Value, overrides: Value) -> Value {
-    json::spread(value.as_object_mut().unwrap(), &overrides);
-    value
-}
 fn without(mut value: Value, key: &str) -> Value {
     json::delete(value.as_object_mut().unwrap(), key);
     value

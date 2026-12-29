@@ -155,6 +155,7 @@ pub(crate) mod shorthand {
     use orq_boxes_1::boxes::contracts::{ProviderCredentials, ProviderInstanceRef};
     use rt::Result;
     use serde::Serialize;
+    pub(crate) use rt::json::with;
     use serde_json::{Value, json};
     use std::fmt::Debug;
 
@@ -190,12 +191,6 @@ pub(crate) mod shorthand {
     }
     pub(crate) fn instance(fields: Value) -> ProviderInstanceRef {
         fields.as_object().cloned().unwrap()
-    }
-    /// `{ ...base, ...fields }`.
-    pub(crate) fn with(base: &Value, fields: Value) -> Value {
-        let mut all = base.as_object().cloned().unwrap();
-        rt::json::spread(&mut all, &fields);
-        Value::Object(all)
     }
     /// `assert.rejects(result, /…text…/)`.
     #[track_caller]
