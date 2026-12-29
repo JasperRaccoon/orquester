@@ -19,7 +19,7 @@ export interface KnowledgeEntryFilter {
   savedBefore: string | null;
 }
 
-export const NO_FILTER: KnowledgeEntryFilter = Object.freeze({
+const NO_FILTER: KnowledgeEntryFilter = Object.freeze({
   kinds: null,
   authors: null,
   years: null,
