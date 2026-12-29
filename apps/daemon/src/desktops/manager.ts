@@ -68,7 +68,7 @@ import { DesktopScreenshotStore } from "./screenshots.ts";
 import { DesktopStore } from "./store.ts";
 import { DesktopWindowNotFoundError, DesktopWindowTracker, type DesktopWindowTrackerOptions } from "./windows.ts";
 import { VOXL_WINDOW } from "./voxl.ts";
-import { DesktopVoxlStreams, type VoxlLease } from "./voxl-streams.ts";
+import { DesktopVoxlStreams, parseIntText, type VoxlLease } from "./voxl-streams.ts";
 import { x11SocketPath } from "./x11/connection.ts";
 import { newXauthority } from "./x11/xauth.ts";
 
@@ -1842,12 +1842,6 @@ function appOwner(layout: DesktopLayout): DesktopGroupOwner {
 /** The host group's leader is desktop-host.sh, run with the desktop dir as an argument. */
 function hostOwner(layout: DesktopLayout): DesktopGroupOwner {
   return { argument: layout.dir };
-}
-
-/** The integer a small status file (`ready`, `.pgid`, `.exit`) holds, or null. */
-function parseIntText(text: string | null): number | null {
-  const trimmed = text?.trim() ?? "";
-  return /^-?\d+$/.test(trimmed) ? Number(trimmed) : null;
 }
 
 /** The integer in a small status file, or null (also when it cannot be read: a box link that dropped). */

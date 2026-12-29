@@ -538,7 +538,7 @@ impl DesktopVoxlStreams {
                     attempt += 1;
                     continue;
                 }
-                let code = parse_code(machine.read_text(&files.exit).await.ok().flatten().as_deref());
+                let code = parse_int_text(machine.read_text(&files.exit).await.ok().flatten().as_deref());
                 return Err(VoxlUnavailableError::new(exit_reason("voxl exited while starting", code, &voxl_failure_line(&log))).into());
             }
             if !settled {
@@ -597,7 +597,7 @@ impl DesktopVoxlStreams {
         handled.set(true);
         proc.unwatch();
         entry.proc.take();
-        let code = parse_code(machine.read_text(&files.exit).await.ok().flatten().as_deref());
+        let code = parse_int_text(machine.read_text(&files.exit).await.ok().flatten().as_deref());
         let line = voxl_failure_line(&log_tail(machine, &files.log).await);
         if !self.current(entry, epoch) {
             return;
@@ -723,15 +723,15 @@ async fn healthy(machine: &Rc<dyn DesktopHost>, port: u16) -> bool {
 }
 
 /// `<what> (<code>): <line>`.
-fn exit_reason(what: &str, code: Option<String>, line: &str) -> String {
+fn exit_reason(what: &str, code: Option<i64>, line: &str) -> String {
     let code = code.map(|code| format!(" ({code})")).unwrap_or_default();
     if line.is_empty() { format!("{what}{code}.") } else { format!("{what}{code}: {line}") }
 }
 
-/// The exit status in `voxl.exit`, as JS writes that number.
-fn parse_code(text: Option<&str>) -> Option<String> {
+/// The integer a small status file (`ready`, `.pgid`, `.exit`) holds, or `None`.
+pub fn parse_int_text(text: Option<&str>) -> Option<i64> {
     let trimmed = rt::str16::trim(text.unwrap_or_default());
-    rt::re!(r"^-?\d+$").test(trimmed).then(|| rt::num::to_string(rt::num::number(trimmed)))
+    rt::re!(r"^-?\d+$").test(trimmed).then(|| rt::num::number(trimmed) as i64)
 }
 
 #[cfg(test)]

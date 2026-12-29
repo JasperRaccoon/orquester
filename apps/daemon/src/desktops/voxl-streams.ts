@@ -369,7 +369,7 @@ export class DesktopVoxlStreams {
       if (exited) {
         const log = await tail();
         if (voxlBindFailed(log) && attempt === 1) continue;
-        const code = parseCode(await machine.readText(files.exit).catch(() => null));
+        const code = parseIntText(await machine.readText(files.exit).catch(() => null));
         const line = voxlFailureLine(log);
         throw new VoxlUnavailableError(`voxl exited while starting${code === null ? "" : ` (${code})`}${line ? `: ${line}` : "."}`);
       }
@@ -408,7 +408,7 @@ export class DesktopVoxlStreams {
           proc.exitWatch?.close();
           proc.exitWatch = null;
           entry.proc = null;
-          const code = parseCode(await machine.readText(files.exit).catch(() => null));
+          const code = parseIntText(await machine.readText(files.exit).catch(() => null));
           const line = voxlFailureLine(await machine.readTail(files.log, LOG_TAIL_BYTES).catch(() => ""));
           if (!this.current(entry, epoch)) return;
           this.failed(entry, epoch, `voxl exited${code === null ? "" : ` (${code})`}${line ? `: ${line}` : "."}`);
@@ -501,7 +501,8 @@ export class DesktopVoxlStreams {
   }
 }
 
-function parseCode(text: string | null): number | null {
+/** The integer a small status file (`ready`, `.pgid`, `.exit`) holds, or null. */
+export function parseIntText(text: string | null): number | null {
   const trimmed = text?.trim() ?? "";
   return /^-?\d+$/.test(trimmed) ? Number(trimmed) : null;
 }

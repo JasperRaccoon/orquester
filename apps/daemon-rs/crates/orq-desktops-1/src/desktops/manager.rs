@@ -11,7 +11,7 @@ use super::host_status::{DesktopHostInstallError, DesktopHostInstallErrorReason}
 use super::reconcile::{AppExits, ReconcileInput, ReconciledAppStatus, ReconciledDesktop, ReconciledDesktopStatus, reconcile};
 use super::store::{DesktopStore, DesktopStoreOptions, DesktopsSnapshot};
 use super::voxl::{ReadVoxlStatus, VOXL_WINDOW};
-use super::voxl_streams::{AcquireVoxl, DesktopVoxlStreams, DesktopVoxlStreamsOptions, VoxlAttachOptions, VoxlDesktop, VoxlDetachOptions};
+use super::voxl_streams::{AcquireVoxl, DesktopVoxlStreams, DesktopVoxlStreamsOptions, VoxlAttachOptions, VoxlDesktop, VoxlDetachOptions, parse_int_text};
 use super::ws_routes::OpenVncStream;
 use async_trait::async_trait;
 use indexmap::{IndexMap, IndexSet};
@@ -2353,12 +2353,6 @@ fn app_owner(layout: &DesktopLayout) -> DesktopGroupOwner {
 /// The host group's leader is desktop-host.sh, run with the desktop dir as an argument.
 fn host_owner(layout: &DesktopLayout) -> DesktopGroupOwner {
     DesktopGroupOwner::Argument(layout.dir.clone())
-}
-
-/// The integer a small status file (`ready`, `.pgid`, `.exit`) holds, or `None`.
-fn parse_int_text(text: Option<&str>) -> Option<i64> {
-    let trimmed = str16::trim(text.unwrap_or(""));
-    rt::re!(r"^-?\d+$").test(trimmed).then(|| num::number(trimmed) as i64)
 }
 
 /// The integer in a small status file, or `None` (also when it cannot be read: a box link that dropped).
