@@ -7,10 +7,10 @@ import { useUsageNow, useUsageResetFormat } from "../../hooks";
 import { shortAccountLabel } from "../../lib/account-label";
 import type { UsageResetFormat } from "../../lib/usage-display";
 import { cn } from "../../lib/cn";
+import { relativeTime } from "../../lib/relative-time";
 import { LoginExpiryWarning } from "../auth/LoginExpiryWarning";
 import { UsageMeter } from "./UsageMeter";
 import {
-  formatAgo,
   formatReset,
   formatUsageCapacity,
   labelForAgent,
@@ -111,7 +111,7 @@ const Login: React.FC<{
   const historical = isHistorical(reading);
   const windows = normalizeUsageWindows(agentId, reading.lastKnown ?? reading);
   const asOf = reading.lastKnown?.asOf ?? reading.asOf;
-  const age = historical && windows.length > 0 ? formatAgo(asOf, now) || "Last known" : null;
+  const age = historical && windows.length > 0 ? relativeTime(asOf, now) || "Last known" : null;
   return (
     <div role="rowgroup" aria-label={name}>
       {(name !== undefined || age) && (
@@ -153,7 +153,7 @@ const AgentLimits: React.FC<{ agent: AgentUsage }> = ({ agent }) => {
         {/* Each account carries its own plan; shown here only when pooled. */}
         {accounts.length === 0 && agent.plan && <span className="shrink-0 text-xs text-neutral-500">{agent.plan}</span>}
         <span className={cn("ml-auto shrink-0 text-xs", !hasData || isOld ? "text-warn" : "text-neutral-500")}>
-          {!hasData ? "Signed in, reading usage…" : isOld ? `Updated ${formatAgo(agent.asOf, now)}` : RESET_HEADING[format]}
+          {!hasData ? "Signed in, reading usage…" : isOld ? `Updated ${relativeTime(agent.asOf, now)}` : RESET_HEADING[format]}
         </span>
       </header>
       <div className="flex flex-col gap-2.5 md:pl-6">

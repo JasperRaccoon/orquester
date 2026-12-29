@@ -10,10 +10,10 @@ import { useAppStore } from "../../store/app";
 import { Button, Skeleton } from "../ui";
 import { Badge, EmptyState } from "./primitives";
 import { cn } from "../../lib/cn";
+import { relativeTime } from "../../lib/relative-time";
 import { UsageAccountCard, maxWindowCount } from "../topbar/UsageAccountCard";
 import {
   STALE_MIN,
-  formatAgo,
   labelForAgent,
   minutesSince,
   missingUsageAgents,
@@ -100,7 +100,7 @@ const AgentCard: React.FC<{
             {!hasData
               ? "Signed in, reading usage…"
               : agent.asOf
-                ? `Updated ${formatAgo(agent.asOf, now)}`
+                ? `Updated ${relativeTime(agent.asOf, now)}`
                 : null}
           </p>
         </div>

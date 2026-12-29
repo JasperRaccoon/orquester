@@ -7,9 +7,10 @@ import { getRegistryIcon } from "../../icons";
 import { useUsageNow } from "../../hooks";
 import { useAppStore } from "../../store/app";
 import { cn } from "../../lib/cn";
+import { relativeTime } from "../../lib/relative-time";
 import { UsageCostTab, usePopoverCost } from "./UsageCostTab";
 import { limitColumns, UsageLimitsTab } from "./UsageLimitsTab";
-import { barClass, formatAgo, formatChipWindows, formatClock, labelForAgent, missingUsageAgents, pickDriver } from "./usage-format";
+import { barClass, formatChipWindows, formatClock, labelForAgent, missingUsageAgents, pickDriver } from "./usage-format";
 
 type UsageTab = "windows" | "cost";
 
@@ -34,7 +35,7 @@ const PanelHeader: React.FC<{
     <div className="flex flex-wrap items-center gap-1 px-2 pb-2 pt-1.5">
       <Segmented size="sm" label="Usage view" value={tab} options={TABS} onChange={onTab} />
       <span className="ml-1 min-w-0 flex-1 truncate text-xs text-neutral-500 max-md:order-last max-md:basis-full max-md:pt-1" title={asOf ? `Read at ${formatClock(asOf)}` : undefined}>
-        {asOf ? `Updated ${formatAgo(asOf, now)}` : "Updating…"}
+        {asOf ? `Updated ${relativeTime(asOf, now)}` : "Updating…"}
       </span>
       <IconButton
         label="Refresh usage"
