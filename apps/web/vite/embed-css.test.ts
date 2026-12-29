@@ -24,11 +24,11 @@ describe("embedShadowCss", () => {
 
   it("makes theme variables overridable through --orq-* and leaves the others", async () => {
     const out = await shadow(
-      "[data-mode=\"light\"] { --n-50: 9 9 11; --sem-ok-70-muted: 2 44 34; --diff-add-bg: rgb(220 252 231); --git-added: rgb(21 128 61); --ac-x: 1 }"
+      "[data-mode=\"light\"] { --n-50: 9 9 11; --sem-ok-vivid: 22 163 74; --diff-add-bg: rgb(220 252 231); --git-added: rgb(21 128 61); --ac-x: 1 }"
     );
     assert.equal(
       out,
-      "[data-mode=\"light\"] { --n-50: var(--orq-n-50, 9 9 11); --sem-ok-70-muted: var(--orq-sem-ok-70-muted, 2 44 34); " +
+      "[data-mode=\"light\"] { --n-50: var(--orq-n-50, 9 9 11); --sem-ok-vivid: var(--orq-sem-ok-vivid, 22 163 74); " +
         "--diff-add-bg: var(--orq-diff-add-bg, rgb(220 252 231)); --git-added: rgb(21 128 61); --ac-x: 1 }"
     );
   });
