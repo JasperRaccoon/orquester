@@ -140,7 +140,8 @@ pub fn build_agent_cli_env(options: AgentCliEnvOptions<'_>, process_env: Option<
     Ok(env)
 }
 
-fn current_user(process_env: &Env) -> Option<String> {
+/// The name of the user the daemon runs as; without a passwd entry, what the environment calls it.
+pub fn current_user(process_env: &Env) -> Option<String> {
     match rt::os::user_info() {
         Ok(user) => Some(user.username),
         Err(_) => process_env.get("USER").or_else(|| process_env.get("LOGNAME")).cloned(),

@@ -17,9 +17,10 @@
 // The workflow ids and the launch marker are set LAST: a block's env cannot shadow them.
 
 import { randomUUID } from "node:crypto";
-import { homedir, tmpdir, userInfo } from "node:os";
+import { homedir, tmpdir } from "node:os";
 
 import { AGENT_LAUNCH_ENV_VAR } from "../../agent-host/support/leftover-processes.ts";
+import { currentUser } from "../../agent-profile/infra/cli-runner.ts";
 import { sessionNodeOptions } from "../../plugins/session-env.ts";
 import { sessionPath } from "../../tmux.ts";
 
@@ -35,14 +36,6 @@ export interface SandboxEnvInput {
   env: Readonly<Record<string, string>>;
   /** `<appdir>/tmp`. */
   tmpDir: string;
-}
-
-function currentUser(processEnv: NodeJS.ProcessEnv): string | undefined {
-  try {
-    return userInfo().username;
-  } catch {
-    return processEnv.USER ?? processEnv.LOGNAME;
-  }
 }
 
 /** The default `<appdir>/tmp`: the daemon's own TMPDIR (systemd points it there), else the OS's. */

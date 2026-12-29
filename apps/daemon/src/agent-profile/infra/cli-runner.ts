@@ -124,7 +124,8 @@ export function buildAgentCliEnv(
   return env;
 }
 
-function currentUser(processEnv: NodeJS.ProcessEnv): string | undefined {
+/** The name of the user the daemon runs as; without a passwd entry, what the environment calls it. */
+export function currentUser(processEnv: NodeJS.ProcessEnv): string | undefined {
   try {
     return userInfo().username;
   } catch {
