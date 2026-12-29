@@ -212,3 +212,37 @@ async fn an_update_that_rewrites_the_binary_is_re_probed() {
     assert_eq!(after.version.as_deref(), Some("1.19.3"));
     world.end().await;
 }
+
+/// a binary that was removed, and one installed elsewhere, is noticed by the next refresh
+#[rt::test]
+async fn a_removed_or_moved_binary_is_noticed() {
+    // Uninstalled from one PATH directory and installed again into another one.
+    let _turn = one_at_a_time();
+    let (peer, other) = (make_peer(), make_peer());
+    let bin = Rc::new(RefCell::new(Some(peer.bin.clone())));
+    let (dir, on_path) = (peer.dir.clone(), bin.clone());
+    let env = move || {
+        let path = rt::env::get("PATH").unwrap_or_default();
+        [("PATH", path.as_str()), ("HOME", dir.as_str()), ("TMPDIR", dir.as_str()), ("MOCK_MODE", "ok")].map(|(name, value)| (name.to_owned(), value.to_owned())).into_iter().collect::<Env>()
+    };
+    let context = AdapterContext {
+        resolve_bin: Rc::new(move |_| {
+            let bin = on_path.borrow().clone();
+            Box::pin(async move { Ok(bin) })
+        }),
+        ..context(&peer.dir, &peer.bin, env, Rc::new(|_, _| {}), AbortSignal::never())
+    };
+    let adapter = create_open_code_adapter(context).await.unwrap();
+    let refresh = |cwd: Option<String>| adapter.refresh_snapshot(RefreshSnapshotInput { cwd, ..Default::default() });
+    assert!(refresh(None).await.unwrap().installed);
+    fs::sync::unlink(&peer.bin).unwrap();
+    bin.replace(None);
+    assert!(!refresh(None).await.unwrap().installed);
+    bin.replace(Some(other.bin.clone()));
+    let moved = refresh(Some(other.dir.clone())).await.unwrap();
+    assert_eq!(moved.version.as_deref(), Some(MINIMUM_OPENCODE_VERSION));
+    assert_eq!(moved.status, ProviderSnapshotStatus::Ready, "the project's server runs the new binary");
+    adapter.stop_all().await.unwrap();
+    peer.cleanup();
+    other.cleanup();
+}

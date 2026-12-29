@@ -21,7 +21,7 @@
  */
 
 import assert from "node:assert/strict";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 
@@ -231,5 +231,28 @@ test("an update that rewrites the binary is re-probed, not answered from the TTL
   } finally {
     await adapter.stopAll();
     peer.cleanup();
+  }
+});
+
+test("a binary that was removed, and one installed elsewhere, is noticed by the next refresh", async () => {
+  // Uninstalled from one PATH directory and installed again into another one.
+  const peer = makePeer();
+  const other = makePeer();
+  let bin: string | null = peer.bin;
+  const ctx = peerCtx(peer, { MOCK_MODE: "ok" });
+  const adapter = await createOpenCodeAdapter({ ...ctx, resolveBin: async () => bin });
+  try {
+    assert.equal((await adapter.refreshSnapshot()).installed, true);
+    rmSync(peer.bin);
+    bin = null;
+    assert.equal((await adapter.refreshSnapshot()).installed, false);
+    bin = other.bin;
+    const moved = await adapter.refreshSnapshot({ cwd: other.dir });
+    assert.equal(moved.version, MINIMUM_OPENCODE_VERSION);
+    assert.equal(moved.status, "ready", "the project's server runs the new binary");
+  } finally {
+    await adapter.stopAll();
+    peer.cleanup();
+    other.cleanup();
   }
 });

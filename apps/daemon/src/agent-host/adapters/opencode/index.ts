@@ -191,7 +191,6 @@ class OpenCodeAdapterImpl implements AgentAdapter {
    * port) is a new key rather than a stale map.
    */
   private readonly contextLimits = new Map<string, Promise<Map<string, number>>>();
-  private binPath: string | undefined;
   private stopped = false;
   /**
    * Server recycling. Each live session's start input,
@@ -437,15 +436,12 @@ class OpenCodeAdapterImpl implements AgentAdapter {
 
   // -- binary --------------------------------------------------------------
 
+  /** Looked up on every call: the binary can be moved or removed while the host runs. */
   private async resolveBin(): Promise<string> {
-    if (this.binPath !== undefined) {
-      return this.binPath;
-    }
     const resolved = await this.ctx.resolveBin(OPENCODE_REF_ID);
     if (resolved === null || resolved.length === 0) {
       throw new Error("OpenCode is not installed: no `opencode` binary on the session PATH.");
     }
-    this.binPath = resolved;
     return resolved;
   }
 

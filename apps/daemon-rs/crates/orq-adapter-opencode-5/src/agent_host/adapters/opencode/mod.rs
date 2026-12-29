@@ -200,7 +200,6 @@ struct OpenCodeAdapter {
     /// `provider/model → limit.context`, per SERVER (denominator). Keyed on the server URL, so the project's threads share one
     /// `GET /provider` rather than each paying for the catalogue, and a restarted server (new port) is a new key rather than a stale map.
     context_limits: RefCell<IndexMap<String, Promise<Rc<IndexMap<String, i64>>>>>,
-    bin_path: RefCell<Option<String>>,
     /// Server recycling. Each live session's start input, so a thread whose idle session a recycle let go of can be told apart
     /// and, as a backstop, brought back by `send_turn` (`recycled`).
     start_inputs: RefCell<IndexMap<String, StartSessionInput>>,
@@ -249,7 +248,6 @@ impl OpenCodeAdapter {
             cached_cli_inventory: RefCell::default(),
             cached_bin_signature: RefCell::default(),
             context_limits: RefCell::default(),
-            bin_path: RefCell::default(),
             start_inputs: RefCell::default(),
             recycled: RefCell::default(),
             recycle_pending: RefCell::default(),
@@ -416,16 +414,10 @@ impl OpenCodeAdapter {
 
     // --- Binary ---
 
-    /// The `opencode` binary of the session PATH, resolved once.
+    /// The `opencode` binary of the session PATH. Looked up on every call: it can be moved or removed while the host runs.
     async fn resolve_bin(&self) -> Result<String> {
-        let known = self.bin_path.borrow().clone();
-        if let Some(known) = known {
-            return Ok(known);
-        }
         let resolved = self.ctx.resolve_bin(OPENCODE_REF_ID).await?.filter(|bin| !bin.is_empty());
-        let resolved = resolved.ok_or_else(|| Error::new("OpenCode is not installed: no `opencode` binary on the session PATH."))?;
-        self.bin_path.replace(Some(resolved.clone()));
-        Ok(resolved)
+        resolved.ok_or_else(|| Error::new("OpenCode is not installed: no `opencode` binary on the session PATH."))
     }
 
     /// `opencode --version`, bounded, never a shell, and cached for the TTL. A read that found no version is never cached, and never replaces the one
