@@ -570,11 +570,19 @@ test("get_workflow_runs {runId, nodeId, log}: a page that ends inside a characte
   await s.write("-");
   await s.read();
   const window = s.windows[0]!;
-  for (let lead = window - 40; lead <= window; lead += 1) {
-    const raw = `${"a".repeat(lead)}hunter2語${"b".repeat(100)}`;
-    await s.write(raw);
-    assert.ok((await s.pages()) === s.masked(raw), `a secret ${window - lead} bytes before the window's end`);
-  }
+  const log = (head: string, lead: number) => `${head.padEnd(lead, "a")}hunter2語`.padEnd(2 * window, "b");
+  const sweep = async (head: string, end: number) => {
+    for (let lead = end - 40; lead <= end; lead += 1) {
+      const raw = log(head, lead);
+      await s.write(raw);
+      assert.ok((await s.pages()) === s.masked(raw), `a secret ${end - lead} bytes before the window's end`);
+    }
+  };
+  await sweep("", window);
+  // A secret at the start makes the first page a narrower window, served whole.
+  await s.write(log("hunter2", window >> 1));
+  await s.read({ outputOffset: 0 });
+  await sweep("hunter2", s.windows.at(-1)!);
 });
 
 test("delete_workflow needs confirm: true", async (t) => {

@@ -794,6 +794,7 @@ export function blockSections(node: WorkflowNode, prompts: ReadonlyMap<string, R
     case "agent": {
       const chain = Array.isArray(config.chain) ? config.chain.filter(isRecord) : [];
       const session = isRecord(config.session) ? config.session : { kind: "new" };
+      const profile = String(config.profileId ?? "Global");
       const rows = [
         ...chain.map((entry, index) => {
           const accounts = isRecord(entry.accounts) ? entry.accounts : {};
@@ -805,7 +806,7 @@ export function blockSections(node: WorkflowNode, prompts: ReadonlyMap<string, R
         { label: "Permission mode", value: "Full access, unattended", state: "flagged" as const },
         { label: "Session", value: session.kind === "continue" ? `continues the session of block ${String(session.fromNode)}` : `a new chat${session.title ? ` "${String(session.title)}"` : ""}` },
         // A continued chat keeps the profile it was opened with.
-        ...(session.kind === "continue" ? [] : [{ label: "Agent Profile", value: typeof config.profileId === "string" ? (profiles.get(config.profileId) ?? config.profileId) : "Global" }]),
+        ...(session.kind === "continue" ? [] : [{ label: "Agent Profile", value: profiles.get(profile) ?? profile }]),
         { label: "Runs up to", value: `${String(config.maxMinutes ?? 240)} min` },
         ...agentSettings(config),
         ...extras

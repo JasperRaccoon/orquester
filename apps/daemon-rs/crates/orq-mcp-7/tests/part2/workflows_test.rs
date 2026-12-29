@@ -920,11 +920,20 @@ async fn a_log_page_loses_and_repeats_nothing_at_its_end() {
     s.write("-");
     s.read(json!({})).await;
     let window = s.windows.borrow()[0];
-    for lead in window - 40..=window {
-        let raw = format!("{}hunter2語{}", "a".repeat(lead), "b".repeat(100));
-        s.write(&raw);
-        assert!(s.pages().await == masked(&raw), "a secret {} bytes before the window's end", window - lead);
-    }
+    let log = |head: &str, lead: usize| format!("{head}{}hunter2語{}", "a".repeat(lead - head.len()), "b".repeat(2 * window - lead));
+    let sweep = async |head: &str, end: usize| {
+        for lead in end - 40..=end {
+            let raw = log(head, lead);
+            s.write(&raw);
+            assert!(s.pages().await == masked(&raw), "a secret {} bytes before the window's end", end - lead);
+        }
+    };
+    sweep("", window).await;
+    // A secret at the start makes the first page a narrower window, served whole.
+    s.write(&log("hunter2", window / 2));
+    s.read(json!({ "outputOffset": 0 })).await;
+    let narrower = *s.windows.borrow().last().unwrap();
+    sweep("hunter2", narrower).await;
 }
 
 /// delete_workflow needs confirm: true
