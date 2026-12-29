@@ -6,9 +6,9 @@
  *
  * Rules the implementation owes:
  * - the fold keeps a **tombstone set**: a `*.resolved` row — including the
- *   `user-input.resolved` row `/dismiss` appends — closes the request id
- *   permanently, so a `*.requested` row arriving out of order can never
- *   reopen it;
+ *   `user-input.resolved` row `/dismiss` appends — closes the request id for
+ *   requests stamped at or before it, so an out-of-order or replayed
+ *   `*.requested` row cannot reopen it; a later-stamped one opens fresh;
  * - a `provider.*.respond.failed` row closes a request **only** when its
  *   detail says the request was stale or unknown; any other failure leaves it
  *   open so the user can retry;
@@ -197,28 +197,16 @@ function parseQuestions(value: unknown): UserInputQuestion[] {
  * Reduce request state once for the host and every client. Layout stays with
  * each surface.
  *
- * Request ids are unique, so a terminal row stays final even when provider
- * sequences and host-generated activities arrive in a different order.
+ * **Tombstones are ORDER-AWARE.** A resolution removes whatever is open under
+ * its id and closes the requests stamped at or before it. A request stamped
+ * strictly later is a different one that reuses the id (Codex restarts its
+ * counter with each provider session) and opens fresh. Without the closing
+ * half, a replayed `*.requested` reopens a dead card once its `*.resolved` row
+ * has aged out of the retention window; without the opening half, an old
+ * tombstone swallows a real approval and the provider blocks forever.
  *
- * **Tombstones are ORDER-AWARE.** A resolution closes the request that
- * *precedes* it; a request that arrives *after* it is a different request and
- * opens fresh. Both halves are load-bearing and each one is a shipped bug:
- * - without the closing half, a `*.resolved` row that aged out of the 500-row
- *   retention window stopped closing its request, so a replayed `*.requested`
- *   reopened a dead card and the provider rejected the answer;
- * - without the opening half, a provider that RECYCLES a request id had its
- *   new request swallowed by the old tombstone. Codex mints
- *   `codex-<threadId>-<n>` from a per-provider-session counter, but a thread
- *   outlives its provider sessions: after a restart and a `thread/resume` the
- *   counter restarted at 1 and a real file-change approval was deleted by a
- *   resolution from minutes earlier — no card, no attention flag, composer
- *   unblocked, and the provider blocked forever.
- *
- * Inside `activities` the list order decides, so a resolution simply removes
- * whatever is open and a later row re-opens. `closed` covers the ids whose
- * resolution is no longer IN the list; `closedAt` carries when that resolution
- * happened, which is what lets a genuinely newer request through. A seed
- * without stamps stays conservative and closes unconditionally.
+ * `closed` covers the ids whose resolution is no longer IN the list,
+ * `closedAt` when that resolution happened.
  */
 export function derivePendingRequests(
   activities: readonly ThreadActivityItem[],

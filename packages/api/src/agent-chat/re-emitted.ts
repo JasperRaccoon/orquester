@@ -4,15 +4,12 @@
  *
  * Hosts before the pre-turn-stream fix wrote a CLI-started Claude turn's
  * opening paragraph a SECOND time at `result`, and `events.ndjson` is never
- * rewritten, so those logs keep the copy. Two readers leave it out, both in
- * the parent view only (a drill-in shows its subagent's messages as they
- * are): the GUI's timeline (`splitThreadItems`, `packages/ui`
- * `entries.logic.ts`, opted in by the store from the thread head's adapter)
- * and the Orquester MCP (`get_session`'s `lastReply` and `send_message`'s
- * `reply`, `apps/daemon/src/mcp/views.ts`; `read_transcript`'s rows,
- * `transcript.ts`). Both ask {@link repairsReEmittedAssistantCopies} whether a
- * thread gets the repair, and {@link reEmittedAssistantCopies} which messages
- * it drops.
+ * rewritten, so those logs keep the copy. The GUI's timeline, the Orquester
+ * MCP (`lastReply`, `reply`, the transcript's rows) and the workflow agent
+ * block's final text leave it out, in the parent view only: a drill-in shows
+ * its subagent's messages as they are. Each asks
+ * {@link repairsReEmittedAssistantCopies} whether a thread gets the repair, and
+ * {@link reEmittedAssistantCopies} which messages it drops.
  */
 
 import type { AgentAdapterId } from "./adapter-types.ts";
@@ -29,30 +26,19 @@ export function repairsReEmittedAssistantCopies(adapter: AgentAdapterId | string
 }
 
 /**
- * The re-emitted assistant copies in one view — `ownerAgentId`'s messages, so
- * one author's: per turn, its LAST assistant message when it is finished and
- * repeats the turn's FIRST finished one word for word. That is exactly where
- * the copy sits and what it copies: hosts before the pre-turn-stream fix
- * flushed a CLI-started Claude turn's opening paragraph AGAIN at `result`,
- * under a new id, where it rendered below the final summary, became the turn's
- * answer and folded the real one away (live thread 19976137, seq 38664/38963;
- * 160 turns across three threads). `events.ndjson` is never rewritten, so
- * those logs keep the copy; the first occurrence stays where it was said.
- * Only a Claude log can hold one, so only a Claude thread asks for this
- * ({@link repairsReEmittedAssistantCopies}): Codex narration may legitimately
- * repeat itself. And nothing else is dropped, because a long Claude turn — a
- * goal run is ONE turn of many rounds — may well repeat itself, or end two
- * rounds on the same words: dropping the later one would take the turn's real
- * answer. Counted in the view the caller hands in, as every repair of a view
- * is: a view that starts mid-turn (retention, a history page) compares with
- * its own first message. `ownerAgentId` absent is the parent's view.
+ * The ids of the re-emitted assistant copies in one view: `ownerAgentId`'s
+ * messages, so one author's (absent is the parent's view). Per turn, its LAST
+ * assistant message when it is finished and repeats the turn's FIRST finished
+ * one word for word: exactly where the copy sits and what it copies. Nothing
+ * else is dropped, because a long Claude turn (a goal run is ONE turn of many
+ * rounds) may well repeat itself, or end two rounds on the same words:
+ * dropping the later one would take the turn's real answer. Counted in the
+ * view the caller hands in: a view that starts mid-turn (retention, a history
+ * page) compares with its own first message.
  *
  * "Finished" is the message's raw `streaming` flag as the log left it, never
- * its read-side liveness (`isMessageStreaming`, `message-liveness.ts`), on
- * purpose: a message a dead host left flagged `streaming` reads as settled to
- * every other reader, but here it only makes the repair skip it — the rule
- * can then fail to drop a copy, never drop a message that might still be
- * live.
+ * its read-side liveness (`isMessageStreaming`), on purpose: the rule can then
+ * fail to drop a copy, never drop a message that might still be live.
  */
 export function reEmittedAssistantCopies(items: readonly ThreadItem[], ownerAgentId?: string): Set<string> {
   const firstFinished = new Map<string, ThreadMessageItem>();

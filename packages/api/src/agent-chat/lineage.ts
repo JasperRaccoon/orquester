@@ -367,10 +367,6 @@ const MERGE_BACK_LABELS: Record<ThreadLineageRelation, string> = {
   opened: "opened chat"
 };
 
-function headerLabel(relation: ThreadLineageRelation): string {
-  return MERGE_BACK_LABELS[relation];
-}
-
 /** Quote a title for the header: one line, `"` and `\` escaped. */
 function quoteTitle(title: string): string {
   const oneLine = title.replace(/\s+/g, " ").trim().slice(0, 200) || "Untitled";
@@ -388,7 +384,7 @@ export function buildMergeBackMessage(input: {
   relation: ThreadLineageRelation;
   text: string;
 }): string {
-  return `[Merged back from ${headerLabel(input.relation)} "${quoteTitle(input.childTitle)}"]\n${MERGE_BACK_EXPLANATIONS[input.relation]}\n\n${input.text.trim()}`;
+  return `[Merged back from ${MERGE_BACK_LABELS[input.relation]} "${quoteTitle(input.childTitle)}"]\n${MERGE_BACK_EXPLANATIONS[input.relation]}\n\n${input.text.trim()}`;
 }
 
 /** The characters {@link buildMergeBackMessage} adds around `text`, at most. */

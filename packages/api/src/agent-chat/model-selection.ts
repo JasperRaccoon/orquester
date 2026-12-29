@@ -41,11 +41,6 @@ export function findReasoningDescriptor(model: ProviderModel | null): SelectProv
  * The model a selection names, else the default — the provider's `isDefault` model that is not
  * legacy, else its first non-legacy model, else its first model (a legacy model is never
  * chosen by default, but one named explicitly is honoured).
- *
- * **Behaviour change ** from the UI copy it replaced, which fell back to `isDefault ??
- * models[0]` legacy or not: a provider whose default-flagged or first model is legacy now gets its
- * first non-legacy model as the composer's default. Identical for every catalogue without legacy
- * models.
  */
 export function resolveSelectedModel(models: readonly ProviderModel[], selection: ModelSelection | null): ProviderModel | null {
   if (selection) {
@@ -65,7 +60,7 @@ export function resolveSelectedModel(models: readonly ProviderModel[], selection
  * `list_agents`' `defaultModel` (via {@link providerPickerView}) must both use, so the
  * reported default is exactly what a launch naming no model gets: `requested` when it names a
  * catalogue model (legacy included, marked by `isLegacy`), null for an unknown slug (the
- * caller refuses or passes it through as today), else the {@link resolveSelectedModel} default.
+ * caller refuses or passes it through), else the {@link resolveSelectedModel} default.
  */
 export function resolveLaunchModel(models: readonly ProviderModel[], requested?: string | null): ProviderModel | null {
   if (requested !== undefined && requested !== null && requested !== "") {
