@@ -97,18 +97,21 @@ fn unwired() -> rt::Error {
     ToolError::new("BOXES_DISABLED", "Temporary boxes are not available right now.").into()
 }
 
+const NO_TRANSFER: &str = "This chat has no project, so there is nowhere on the host to move files from or to.";
+
 /// The claim of a transfer: the box call's, plus the host path it reads (upload) or writes (download). The gate classifies that path
 /// like any other tool's (outside every project is refused; another project's is a card below Full access) before the daemon's own check
 /// that it lies in this chat's project (`boxes/temporary/tools.rs`).
 fn transfer_scope(local_path: &str, ctx: &ScopeContext, reads: ScopeReads, writes: bool) -> Result<ScopeClaim> {
-    let paths = ctx.caller.thread().map(|thread| Ok::<_, rt::Error>(vec![host_path(thread, local_path)?])).transpose()?;
+    let paths = ctx.caller.thread().map(|thread| Ok::<_, rt::Error>(vec![host_path(thread, local_path, NO_TRANSFER)?])).transpose()?;
     Ok(ScopeClaim { paths, ..own_chat_claim(ctx, reads, writes) })
 }
 
-/// A host path the agent gave ([`caller_host_path`]): relative ones are taken from its cwd (else its project root).
-fn host_path(caller: &ThreadCaller, path: &str) -> Result<String> {
+/// A host path the agent gave ([`caller_host_path`]): relative ones are taken from its cwd (else its project root). A
+/// chat without a project is refused with `no_project`.
+pub fn host_path(caller: &ThreadCaller, path: &str, no_project: &str) -> Result<String> {
     if caller.project_path.is_empty() {
-        return Err(ToolError::new("NO_PROJECT", "This chat has no project, so there is nowhere on the host to move files from or to.").into());
+        return Err(ToolError::new("NO_PROJECT", no_project).into());
     }
     caller_host_path(Some(caller), path, if caller.cwd.is_empty() { &caller.project_path } else { &caller.cwd })
 }
@@ -839,7 +842,7 @@ async fn run_transfer(args: TransferArgs, ctx: CallContext, tool: &'static str) 
     let thread = chat_caller(&ctx.caller, tool)?;
     let ops = ctx.api.optional();
     let Some(transfer) = (if tool == "box_upload" { ops.box_upload } else { ops.box_download }) else { return Err(unwired()) };
-    let request = BoxTransferRequest { local_path: host_path(thread, &args.local_path)?, remote_path: args.remote_path };
+    let request = BoxTransferRequest { local_path: host_path(thread, &args.local_path, NO_TRANSFER)?, remote_path: args.remote_path };
     let BoxTransferResult { kind, bytes, local_path, remote_path } = unwrap(transfer(args.box_id, request, aborted_with(&ctx)).await?)?;
     let mut result = Map::new();
     set(&mut result, "kind", kind);

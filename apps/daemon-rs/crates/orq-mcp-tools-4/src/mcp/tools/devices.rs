@@ -34,13 +34,12 @@ use orq_contracts_1::mcp::daemon_api_contract::{
 };
 use orq_mcp_1::mcp::errors::tool_error;
 use orq_mcp_1::mcp::result::clip_text;
-use orq_mcp_2::mcp::addressing::caller_host_path;
 use orq_mcp_catalog_1::mcp::catalog::approval_card::{caution, fields, row};
 use orq_mcp_catalog_1::mcp::catalog::contract::{
     AnyOrquesterTool, ApprovalPreview, Audience, CallContext, DESTRUCTIVE, OrquesterTool, PerCall, ScopeClaim, ScopeContext, ScopeReads, ScopeResolution,
-    ThreadCaller, Tier, ToolAnnotations, ToolArgs, ToolRunResult, ToolSpec, define_tool,
+    Tier, ToolAnnotations, ToolArgs, ToolRunResult, ToolSpec, define_tool,
 };
-use orq_mcp_tools_1::mcp::tools::boxes::money;
+use orq_mcp_tools_1::mcp::tools::boxes::{host_path, money};
 use orq_session_tools_1::session_tools::results::{SessionToolImage, image_result};
 use rt::json::{self, Map, Value, set};
 use rt::{Result, num, str16};
@@ -601,13 +600,7 @@ fn device_forward_port() -> AnyOrquesterTool {
 
 // device_install / close_device
 
-/// A host path the agent gave (`caller_host_path`): relative ones are taken from its cwd (else its project root).
-fn host_path(caller: &ThreadCaller, path: &str) -> Result<String> {
-    if caller.project_path.is_empty() {
-        return Err(tool_error("NO_PROJECT", "This chat has no project, so there is no build to install."));
-    }
-    caller_host_path(Some(caller), path, if caller.cwd.is_empty() { &caller.project_path } else { &caller.cwd })
-}
+const NO_BUILD: &str = "This chat has no project, so there is no build to install.";
 
 #[derive(Deserialize)]
 struct InstallArgs {
@@ -618,7 +611,7 @@ struct InstallArgs {
 async fn run_install(args: InstallArgs, ctx: CallContext) -> Result<Map<String, Value>> {
     let caller = chat_caller(&ctx.caller, "device_install")?;
     let install = method(ctx.api.optional().device_install)?;
-    let input = DeviceToolInstallInput { device: args.device, path: host_path(caller, &args.path)? };
+    let input = DeviceToolInstallInput { device: args.device, path: host_path(caller, &args.path, NO_BUILD)? };
     let installed = unwrap(install(input, with_signal(&ctx)).await?)?;
     Ok(object(json!({
         "device": handle(&installed.lease),
@@ -643,7 +636,7 @@ fn device_install() -> AnyOrquesterTool {
         annotations: hints(true, false),
     };
     let scope = async |args: InstallArgs, ctx: ScopeContext| {
-        let paths = ctx.caller.thread().map(|caller| host_path(caller, &args.path)).transpose()?;
+        let paths = ctx.caller.thread().map(|caller| host_path(caller, &args.path, NO_BUILD)).transpose()?;
         Ok(ScopeClaim { paths: paths.map(|path| vec![path]), ..own_chat_claim(&ctx, ScopeReads::Content, true) })
     };
     let note = "Build for the simulator/emulator first (an iOS device build will not install).";

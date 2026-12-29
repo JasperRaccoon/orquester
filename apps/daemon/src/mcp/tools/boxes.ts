@@ -134,9 +134,9 @@ function transferScope(args: { local_path: string }, ctx: ScopeContext, reads: S
   return ctx.caller.kind === "thread" ? { ...scope, paths: [hostPath(ctx.caller, args.local_path)] } : scope;
 }
 
-/** A host path the agent gave (`callerHostPath`): relative ones are taken from its cwd (else its project root). */
-function hostPath(caller: ThreadCaller, path: string): string {
-  if (caller.projectPath === "") throw new ToolError("NO_PROJECT", "This chat has no project, so there is nowhere on the host to move files from or to.");
+/** A host path the agent gave (`callerHostPath`): relative ones are taken from its cwd (else its project root). A chat without a project is refused with `noProject`. */
+export function hostPath(caller: ThreadCaller, path: string, noProject = "This chat has no project, so there is nowhere on the host to move files from or to."): string {
+  if (caller.projectPath === "") throw new ToolError("NO_PROJECT", noProject);
   return callerHostPath(caller, path, caller.cwd || caller.projectPath);
 }
 

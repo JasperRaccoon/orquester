@@ -48,13 +48,12 @@ import {
 } from "@orquester/api";
 
 import type { DeviceToolList } from "../../devices/tools-port.ts";
-import { callerHostPath } from "../addressing.ts";
-import { chatCaller, defineTool, DESTRUCTIVE, ownChatClaim, type AnyOrquesterTool, type ApprovalPreview, type ScopeClaim, type ScopeContext, type ThreadCaller, type ToolCaller } from "../catalog/contract.ts";
+import { chatCaller, defineTool, DESTRUCTIVE, ownChatClaim, type AnyOrquesterTool, type ApprovalPreview, type ScopeClaim, type ScopeContext, type ToolCaller } from "../catalog/contract.ts";
 import type { DaemonApi } from "../daemon-api.ts";
 import { ToolError, unwrap } from "../errors.ts";
 import { clipText } from "../result.ts";
 import { imageResult } from "../../session-tools/results.ts";
-import { money } from "./boxes.ts";
+import { hostPath, money } from "./boxes.ts";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -458,11 +457,7 @@ const deviceForwardPort = defineTool({
 // device_install / close_device
 // ---------------------------------------------------------------------------
 
-/** A host path the agent gave (`callerHostPath`): relative ones are taken from its cwd (else its project root). */
-function hostPath(caller: ThreadCaller, path: string): string {
-  if (caller.projectPath === "") throw new ToolError("NO_PROJECT", "This chat has no project, so there is no build to install.");
-  return callerHostPath(caller, path, caller.cwd || caller.projectPath);
-}
+const NO_BUILD = "This chat has no project, so there is no build to install.";
 
 const deviceInstall = defineTool({
   name: "device_install",
@@ -479,13 +474,13 @@ const deviceInstall = defineTool({
   tier: "act",
   scope: async (args, ctx) => {
     const claim = ownChatClaim(ctx, "content", true);
-    return ctx.caller.kind === "thread" ? { ...claim, paths: [hostPath(ctx.caller, args.path)] } : claim;
+    return ctx.caller.kind === "thread" ? { ...claim, paths: [hostPath(ctx.caller, args.path, NO_BUILD)] } : claim;
   },
   annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   async run(args, { api, caller, signal }) {
     const thread = chatCaller(caller, "device_install");
     const installed = unwrap(
-      await method(api, "deviceInstall")({ ...(args.device !== undefined ? { device: args.device } : {}), path: hostPath(thread, args.path) }, { signal })
+      await method(api, "deviceInstall")({ ...(args.device !== undefined ? { device: args.device } : {}), path: hostPath(thread, args.path, NO_BUILD) }, { signal })
     );
     return { device: installed.lease.key ?? installed.lease.id, app: installed.appId, summary: installed.summary, deviceRef: deviceRef(installed.lease) };
   }
