@@ -58,7 +58,8 @@ impl Fixture {
         let root = temp_dir("orq-search-");
         let outside = temp_dir("orq-outside-");
         let secret = outside.write("secret.txt", "cat secret cat\n");
-        let long = format!("{}NEEDLE tail\n", "x".repeat(320));
+        let faces = "\u{1f600}".repeat(200);
+        let long = format!("{faces}xNEEDLE{faces}\n");
         let huge = format!("cat here\n{}", "a".repeat(1024 * 1024 + 16));
         for (path, content) in [
             // Several `cat` hits, some as whole words, some not.
@@ -68,7 +69,7 @@ impl Fixture {
             // İ folds to "i̇" (i + combining dot), so a folded needle "i" ends INSIDE the expansion.
             ("uni/istanbul.txt", "İstanbul\n"),
             ("src/crlf.txt", "alpha cat\r\nbeta cat\r\n"),
-            // A long line (>300 chars) with the match near the very end.
+            // A long line (>300 chars) whose window around the match starts and ends inside a surrogate pair.
             ("src/long.txt", long.as_str()),
             // An embedded NUL in the first 8 KiB must skip the whole file.
             ("bin/binary.bin", "cat\0cat\0cat"),
@@ -139,9 +140,10 @@ async fn node_literal_match_reports_the_column() {
 async fn node_long_line_is_windowed() {
     let answer = node(query("NEEDLE")).await.unwrap();
     let found = &file_of(&answer, "src/long.txt").unwrap().matches[0];
-    assert_eq!((found.column, found.match_length), (320, 6));
+    assert_eq!((found.column, found.match_length), (401, 6));
     assert!(found.start < found.column, "windowed start diverges below the true column on a long line");
-    assert!(found.text.contains("NEEDLE"));
+    assert_eq!(marked(found), "NEEDLE");
+    assert_eq!(found.text, format!("{}xNEEDLE{}", "\u{1f600}".repeat(39), "\u{1f600}".repeat(107)));
 }
 
 // --- unicode case-fold offset correctness --------------------------------------

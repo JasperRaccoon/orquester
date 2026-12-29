@@ -1335,8 +1335,8 @@ function formatLineMatch(line: string, start: number, end: number): Omit<FsSearc
   if (line.length <= SEARCH_LINE_TEXT_LIMIT) return { text: line, start, end, column: start, matchLength };
 
   let windowStart = Math.max(0, Math.min(start - 80, line.length - SEARCH_LINE_TEXT_LIMIT));
-  // Neither end of the window splits a surrogate pair.
-  if (/^[\uDC00-\uDFFF]/.test(line[windowStart]!)) windowStart = Math.max(0, windowStart - 1);
+  // Neither end of the window splits a surrogate pair. The start moves towards the match, so the match's end stays inside.
+  if (windowStart > 0 && /[\uDC00-\uDFFF]/.test(line[windowStart]!)) windowStart += 1;
   const text = headChars(line.slice(windowStart), SEARCH_LINE_TEXT_LIMIT);
   const adjustedStart = Math.max(0, start - windowStart);
   return {

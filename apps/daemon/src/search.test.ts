@@ -157,7 +157,7 @@ test("node: long line windows start/end but keeps true column", async () => {
   assert.equal(m.matchLength, 6);
   assert.ok(m.start < m.column, "windowed start diverges below the true column on a long line");
   assert.equal(m.text.slice(m.start, m.end), "NEEDLE");
-  assert.equal(m.text, `${"\u{1f600}".repeat(40)}xNEEDLE${"\u{1f600}".repeat(106)}`);
+  assert.equal(m.text, `${"\u{1f600}".repeat(39)}xNEEDLE${"\u{1f600}".repeat(107)}`);
 });
 
 // --- unicode case-fold offset correctness --------------------------------------

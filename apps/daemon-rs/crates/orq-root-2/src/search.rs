@@ -1504,8 +1504,12 @@ fn line_match(line: i64, text: &str, MatchSpan { start, end }: MatchSpan) -> FsS
     if length <= SEARCH_LINE_TEXT_LIMIT {
         return FsSearchMatch { line, text: text.to_owned(), start, end, column: start, match_length };
     }
-    // Neither end of the window splits a surrogate pair.
-    let window = &text[str16::byte_index(text, (start - 80).min(length - SEARCH_LINE_TEXT_LIMIT).max(0) as usize)..];
+    // Neither end of the window splits a surrogate pair. The start moves towards the match, so the match's end stays inside.
+    let from = (start - 80).min(length - SEARCH_LINE_TEXT_LIMIT).max(0);
+    let mut window = &text[str16::byte_index(text, from as usize)..];
+    if str16::len(window) as i64 > length - from {
+        window = &window[window.chars().next().map_or(0, char::len_utf8)..];
+    }
     let window_start = length - str16::len(window) as i64;
     let window = str16::head(window, SEARCH_LINE_TEXT_LIMIT as usize);
     let adjusted_start = (start - window_start).max(0);
