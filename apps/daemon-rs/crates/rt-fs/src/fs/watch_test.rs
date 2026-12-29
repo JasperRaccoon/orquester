@@ -79,6 +79,21 @@ async fn run(root: &str, ops: &Value) -> Value {
     log.take().into()
 }
 
+/// The log with each run of `rename`s after a recursive `rm` sorted: it empties a directory in the order the file system
+/// lists it, which is another one on ext4 than on tmpfs or btrfs.
+#[cfg(target_os = "linux")]
+fn in_any_listing_order(log: &Value) -> Vec<Value> {
+    let mut log = log.as_array().unwrap().clone();
+    for turn in log.split_mut(|line| line[0] == "wait:") {
+        if turn.contains(&json!(["rm:", null])) {
+            for run in turn.chunk_by_mut(|a, b| a[1] == "rename" && b[1] == "rename") {
+                run.sort_by_key(Value::to_string);
+            }
+        }
+    }
+    log
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn watchers_tell_what_node_does() {
@@ -91,7 +106,7 @@ fn watchers_tell_what_node_does() {
     run_test(true, async {
         for (n, (ops, want)) in cases.iter().enumerate() {
             let got = run(&format!("{base}/{n}"), ops).await;
-            if got != *want {
+            if in_any_listing_order(&got) != in_any_listing_order(want) {
                 wrong.push(format!("{ops}\n  node {want}\n  port {got}"));
             }
         }
