@@ -62,7 +62,7 @@ export type KnowledgeLinkingRouteService = Pick<
  */
 export interface KnowledgeLinkingRoutePort {
   snapshot(graph?: string): KnowledgeLinkingSnapshot;
-  rebuild(graph?: string): Promise<unknown>;
+  rebuild(graph?: string): Promise<void>;
   rebuildEstimate(graph?: string): Promise<KnowledgeRebuildEstimate>;
   isActiveWorker: KnowledgeLinkingRouteService["isActiveWorker"];
   workerNext: KnowledgeLinkingRouteService["workerNext"];

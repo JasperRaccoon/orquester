@@ -448,7 +448,7 @@ class NoLinking implements KnowledgeLinking {
     return { linking: this.status(), lastRun: null, recentRuns: [], workers: [], tokens: NO_TOKENS, lastError: null };
   }
 
-  async rebuild(): Promise<{ queued: boolean; running: boolean }> {
+  async rebuild(): Promise<void> {
     // The runtime is there (the route checked): linking itself failed, an unexpected error.
     throw new KnowledgeError("KNOWLEDGE_ERROR", this.message);
   }

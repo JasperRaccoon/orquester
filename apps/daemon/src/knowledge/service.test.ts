@@ -112,7 +112,7 @@ function recordingLinking(options: { failStart?: boolean } = {}) {
       pairChecks,
       gapQueued: () => new Set(["ke_aaaaaaaaaaaa"]),
       snapshot: () => ({ linking: { state: "idle" }, lastRun: null, recentRuns: [], workers: [], tokens: { week: { in: 1, out: 2 }, total: { in: 3, out: 4 } }, lastError: null }),
-      rebuild: async () => ({ queued: true, running: false }),
+      rebuild: async () => undefined,
       rebuildEstimate: async () => ({ entries: 7, tasks: 12 }),
       isActiveWorker: (owner: SessionOwner | undefined) => owner?.kind === "knowledge-indexer" && owner.runId === "kr_1",
       workerNext: async (sessionId) => {
@@ -573,7 +573,7 @@ test("pair checks that change which entries contradict announce the graph once; 
     pairChecks,
     gapQueued: () => new Set(),
     snapshot: () => ({ linking: { state: "idle" }, lastRun: null, recentRuns: [], workers: [], tokens: { week: { in: 0, out: 0 }, total: { in: 0, out: 0 } }, lastError: null }),
-    rebuild: async () => ({ queued: false, running: false }),
+    rebuild: async () => undefined,
     rebuildEstimate: async () => ({ entries: 0, tasks: 0 }),
     isActiveWorker: () => false,
     workerNext: async () => ({ kind: "done", reason: "run-finished" }),

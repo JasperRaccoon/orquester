@@ -44,7 +44,7 @@ function graphLinking(built?: (linking: KnowledgeLinking) => void, sources?: (ro
       pairChecks: { all: () => [], get: () => null, onChange: () => () => {} },
       gapQueued: () => new Set(),
       snapshot: () => ({ linking: { state: "idle" }, lastRun: null, recentRuns: [], workers: [], tokens: { week: { in: 0, out: 0 }, total: { in: 0, out: 0 } }, lastError: null }),
-      rebuild: async () => ({ queued: false, running: false }),
+      rebuild: async () => undefined,
       rebuildEstimate: async () => ({ entries: 0, tasks: 0 }),
       isActiveWorker: () => false,
       workerNext: async () => ({ kind: "done", reason: "run-finished" }),

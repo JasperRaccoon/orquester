@@ -28,7 +28,6 @@ function setup(options: { counts?: Partial<KnowledgeStatusCounts>; owners?: Reco
     rebuild: async () => {
       calls.push({ method: "rebuild", args: [] });
       if (options.rebuildError) throw options.rebuildError;
-      return { queued: false, running: true };
     },
     rebuildEstimate: async () => ({ entries: 2, tasks: 7 }),
     isActiveWorker: (owner) => owner?.kind === "knowledge-indexer" && owner.runId === "kr_live",
