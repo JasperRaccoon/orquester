@@ -150,12 +150,6 @@ function materialize(list: readonly RegistryEntryDef[]): RegistryDef[] {
   });
 }
 
-const DEFAULT_SHELLS: RegistryDef[] = materialize(REGISTRY.shells as readonly RegistryEntryDef[]);
-const DEFAULT_AGENTS: RegistryDef[] = materialize(REGISTRY.agents as readonly RegistryEntryDef[]);
-const DEFAULT_IDES: RegistryDef[] = materialize(REGISTRY.ides as readonly RegistryEntryDef[]);
-const DEFAULT_FILE_EXPLORERS: RegistryDef[] = materialize(REGISTRY.fileExplorers as readonly RegistryEntryDef[]);
-const DEFAULT_BROWSERS: RegistryDef[] = materialize(REGISTRY.browsers as readonly RegistryEntryDef[]);
-
 /**
  * Owns the catalog of launchable shells, agents, IDEs, file explorers and
  * browsers. Resolves each entry's binary against PATH (and common install
@@ -173,11 +167,7 @@ export class RegistryService {
 
   async init(): Promise<void> {
     const defs: RegistryDef[] = [
-      ...DEFAULT_SHELLS,
-      ...DEFAULT_AGENTS,
-      ...DEFAULT_IDES,
-      ...DEFAULT_FILE_EXPLORERS,
-      ...DEFAULT_BROWSERS,
+      ...[REGISTRY.shells, REGISTRY.agents, REGISTRY.ides, REGISTRY.fileExplorers, REGISTRY.browsers].flatMap((list) => materialize(list)),
       ...(await this.loadOverrides("shells.json", "shell")),
       ...(await this.loadOverrides("agents.json", "agent")),
       ...(await this.loadOverrides("ides.json", "ide")),
@@ -222,8 +212,10 @@ export class RegistryService {
     const arg = entry.kind === "browser" ? pathToFileURL(path).href : path;
     try {
       const child = spawn(entry.resolvedBin, [arg], { detached: true, stdio: "ignore" });
+      // A program that cannot start has no pid; its `error` event ends the daemon when nobody listens.
+      child.on("error", () => {});
       child.unref();
-      return { ok: true };
+      return child.pid === undefined ? { ok: false, message: `Could not start ${entry.resolvedBin}.` } : { ok: true };
     } catch (error) {
       return { ok: false, message: error instanceof Error ? error.message : "spawn failed" };
     }
@@ -485,13 +477,8 @@ function parseEnvLine(line: string): { key: string; value: string } | undefined 
 
 function parseEnvValue(value: string): string {
   if (value.length >= 2 && value.startsWith('"') && value.endsWith('"')) {
-    return value
-      .slice(1, -1)
-      .replace(/\\n/g, "\n")
-      .replace(/\\r/g, "\r")
-      .replace(/\\t/g, "\t")
-      .replace(/\\"/g, '"')
-      .replace(/\\\\/g, "\\");
+    const escapes: Record<string, string> = { n: "\n", r: "\r", t: "\t" };
+    return value.slice(1, -1).replace(/\\([nrt"\\])/g, (_, c: string) => escapes[c] ?? c);
   }
   if (value.length >= 2 && value.startsWith("'") && value.endsWith("'")) {
     return value.slice(1, -1);

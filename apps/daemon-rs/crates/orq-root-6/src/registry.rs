@@ -244,8 +244,11 @@ impl RegistryService {
         let arg = if entry.kind == RegistryKind::Browser { rt::url::path_to_file_url(path).href().to_owned() } else { path.to_owned() };
         match process::spawn(&bin, &[arg], SpawnOptions { detached: true, stdio: Stdio::Ignore.into(), ..Default::default() }) {
             Ok(child) => {
+                // A program that cannot start has no pid, and its reason comes as an `error` event.
+                child.on_error(|_| {});
                 child.unref();
-                OpenResult { ok: true, message: None }
+                let ok = child.pid.is_some();
+                OpenResult { ok, message: (!ok).then(|| format!("Could not start {bin}.")) }
             }
             Err(error) => OpenResult { ok: false, message: Some(error.message().to_owned()) },
         }
@@ -492,7 +495,13 @@ fn parse_env_line(line: &str) -> Option<(String, String)> {
 
 fn parse_env_value(value: &str) -> String {
     if value.len() >= 2 && value.starts_with('"') && value.ends_with('"') {
-        return value[1..value.len() - 1].replace("\\n", "\n").replace("\\r", "\r").replace("\\t", "\t").replace("\\\"", "\"").replace("\\\\", "\\");
+        let unescaped = |found: &rt::regex::Match| match found.str(1) {
+            "n" => "\n".to_owned(),
+            "r" => "\r".to_owned(),
+            "t" => "\t".to_owned(),
+            character => character.to_owned(),
+        };
+        return rt::re!(r#"\\([nrt"\\])"#, "g").replace_with(&value[1..value.len() - 1], unescaped);
     }
     if value.len() >= 2 && value.starts_with('\'') && value.ends_with('\'') {
         return value[1..value.len() - 1].to_owned();

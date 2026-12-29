@@ -25,18 +25,24 @@ HTTP_PROXY='http://proxy.example:8080'
 export NO_PROXY="localhost,127.0.0.1,::1"
 bad-key=ignored
 NO_VALUE
+ESCAPED="C:\\new\\\"x\"\n\d"
 "#,
     );
     assert_eq!(
         rt::json::to_value(&parsed),
-        json!({ "HTTPS_PROXY": "http://proxy.example:8080", "HTTP_PROXY": "http://proxy.example:8080", "NO_PROXY": "localhost,127.0.0.1,::1" })
+        json!({
+            "HTTPS_PROXY": "http://proxy.example:8080",
+            "HTTP_PROXY": "http://proxy.example:8080",
+            "NO_PROXY": "localhost,127.0.0.1,::1",
+            "ESCAPED": "C:\\new\\\"x\"\n\\d",
+        })
     );
 }
 
 /// "RegistryService applies per-launcher env files without exposing them in registry responses"
 #[rt::test]
 async fn applies_per_launcher_env_files_without_exposing_them() {
-    let _sandbox = sandbox();
+    let sandbox = sandbox();
     let root = temp_dir("orquester-registry-env-");
     root.write("agents.json", json!([{ "id": "opencode", "name": "OpenCode", "kind": "agent", "bin": ["/usr/bin/true"] }]).to_string());
     root.write(
@@ -54,6 +60,25 @@ async fn applies_per_launcher_env_files_without_exposing_them() {
     let listed = registry.list().agents.into_iter().find(|entry| entry.id == "opencode").unwrap();
     assert!(listed.enabled);
     assert_eq!(listed.env, None);
+    let home_bin = sandbox.join(".local/bin/agy");
+    assert!(registry.get("agy").unwrap().bin.contains(&home_bin), "$HOME is the one init() runs with");
+}
+
+/// "opening a target whose binary has gone reports that it did not start"
+#[rt::test]
+async fn opening_a_target_whose_binary_has_gone_reports_it() {
+    let _sandbox = sandbox();
+    let root = temp_dir("orquester-registry-open-");
+    let bin = root.join("editor");
+    std::os::unix::fs::symlink("/bin/sh", &bin).unwrap();
+    root.write("ides.json", json!([{ "id": "editor", "name": "Editor", "bin": bin }]).to_string());
+    let registry = RegistryService::new(&*root);
+    registry.init().await;
+    assert_eq!(registry.open_target("editor", &root), OpenResult { ok: true, message: None });
+
+    std::fs::remove_file(&bin).unwrap();
+    let gone = OpenResult { ok: false, message: Some(format!("Could not start {bin}.")) };
+    assert_eq!(registry.open_target("editor", &root), gone);
 }
 
 /// A registry whose OpenCode answers `--version` with this script.
