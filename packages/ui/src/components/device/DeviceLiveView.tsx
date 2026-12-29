@@ -19,7 +19,7 @@ import { useDocumentVisible } from "../../hooks/use-document-visible";
 import { useMediaQuery } from "../../hooks/use-media-query";
 import { attachmentRefFromUpload } from "../../lib/agent-chat/transport";
 import type { ApiClient } from "../../lib/api-client";
-import { boxesErrorText } from "../../lib/boxes/errors";
+import { errorText } from "../../lib/error-text";
 import { copyText } from "../../lib/clipboard";
 import { cn } from "../../lib/cn";
 import { deliverToComposerDraft } from "../../lib/composer-inbox";
@@ -206,7 +206,7 @@ export function DeviceLiveView(props: DeviceLiveViewProps): React.ReactElement {
           if (why === "input") setToast(takeOverToast(props.agentName));
           else setToast(null);
         })
-        .catch((err) => props.onNotice(boxesErrorText(err), "danger"))
+        .catch((err) => props.onNotice(errorText(err), "danger"))
         .finally(() => setControllerBusy(false));
     },
     [api, controllerBusy, lease.id, props.agentName, props.onNotice]
@@ -356,7 +356,7 @@ export function DeviceLiveView(props: DeviceLiveViewProps): React.ReactElement {
       .then(({ entry }) => {
         if (kind === "restart_app") props.onNotice(entry.summary);
       })
-      .catch((err) => props.onNotice(boxesErrorText(err), "danger"))
+      .catch((err) => props.onNotice(errorText(err), "danger"))
       .finally(() => setPending(null));
   };
   /** Where the last turn left the device: an app that keeps its orientation reports no change. */
@@ -404,8 +404,8 @@ export function DeviceLiveView(props: DeviceLiveViewProps): React.ReactElement {
       logLocalDeviceAction(lease.id, "Added a screenshot to the message");
       props.onNotice("Screenshot added to your message");
     } catch (err) {
-      logLocalDeviceAction(lease.id, "Screenshot", { ok: false, error: boxesErrorText(err) });
-      props.onNotice(boxesErrorText(err), "danger");
+      logLocalDeviceAction(lease.id, "Screenshot", { ok: false, error: errorText(err) });
+      props.onNotice(errorText(err), "danger");
     } finally {
       setShooting(false);
     }
@@ -425,7 +425,7 @@ export function DeviceLiveView(props: DeviceLiveViewProps): React.ReactElement {
     if (!foldTarget) return;
     const abort = new AbortController();
     requestAndroidFold(foldTarget, undefined, abort.signal).then(setFold, (err) => {
-      if (!abort.signal.aborted) setFoldError(boxesErrorText(err));
+      if (!abort.signal.aborted) setFoldError(errorText(err));
     });
     return () => abort.abort();
   }, [foldTarget]);
@@ -440,7 +440,7 @@ export function DeviceLiveView(props: DeviceLiveViewProps): React.ReactElement {
         setFold(state);
         logLocalDeviceAction(lease.id, FOLD_WORDS[pose]);
       })
-      .catch((err) => setFoldError(boxesErrorText(err)))
+      .catch((err) => setFoldError(errorText(err)))
       .finally(() => setFoldPending(false));
   };
   const viewMode = unavailable ? "flat" : mode;

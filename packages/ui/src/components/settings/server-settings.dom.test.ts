@@ -56,6 +56,6 @@ it("a save that never reached the server says so", async () => {
   assert.ok(dir, "the workspaces directory is editable");
   await type(dir, "/w2");
   await click(buttonNamed("Save changes"));
-  assert.match(document.querySelector('[role="alert"]')?.textContent ?? "", /connect ECONNREFUSED/);
+  assert.match(document.querySelector('[role="alert"]')?.textContent ?? "", /Could not reach Orquester/);
   assert.ok(buttonNamed("Save changes"), "the edit is kept to save again");
 });

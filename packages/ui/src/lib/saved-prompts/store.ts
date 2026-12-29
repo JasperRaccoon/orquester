@@ -33,8 +33,7 @@ import type {
   UpdateSavedPromptRequest
 } from "@orquester/api";
 
-import { errorStatus } from "../error-text";
-import { savedPromptErrorText } from "./errors";
+import { errorStatus, errorText } from "../error-text";
 import { belongsToProject, normalizeProjectPath } from "./list.logic";
 import { isRecord } from "../json-record";
 import { timeOf } from "../relative-time";
@@ -340,7 +339,7 @@ function loadFailureText(error: unknown): string {
   if (errorStatus(error) === 404) {
     return "This daemon does not support saved prompts yet — update it.";
   }
-  return savedPromptErrorText(error, "The daemon did not answer.");
+  return errorText(error, "The daemon did not answer.");
 }
 
 /**
@@ -350,7 +349,7 @@ function loadFailureText(error: unknown): string {
  * project's own are missing.
  */
 function refusedProjectText(error: unknown): string {
-  const reason = savedPromptErrorText(error, "the daemon refused this project");
+  const reason = errorText(error, "the daemon refused this project");
   return `${reason} — only global prompts are listed.`;
 }
 
@@ -515,7 +514,7 @@ async function mutate(
     if (gen !== generation) return { ok: false, error: "The connection changed before the daemon answered." };
     return { ok: true, prompt: apply(answer) };
   } catch (error) {
-    const message = savedPromptErrorText(error);
+    const message = errorText(error);
     if (gen === generation) {
       if (!options.quiet) {
         savedPromptsStore.setState({

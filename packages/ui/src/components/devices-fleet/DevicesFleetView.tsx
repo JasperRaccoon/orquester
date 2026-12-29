@@ -14,7 +14,7 @@ import { AlertTriangle, Loader2, RotateCw, TabletSmartphone } from "lucide-react
 import type { DeviceLeaseSummary } from "@orquester/api";
 
 import type { ApiClient } from "../../lib/api-client";
-import { boxesErrorText } from "../../lib/boxes/errors";
+import { errorText } from "../../lib/error-text";
 import { useNow } from "../../lib/boxes/hooks";
 import { useDevicesLoaded, useDevicesState } from "../../lib/devices/hooks";
 import { devicesStore, loadDeviceActions, loadDevices } from "../../lib/devices/store";
@@ -132,7 +132,7 @@ export const DevicesFleetView: React.FC<DevicesFleetViewProps> = ({ thumbnailDep
     setRetrying(true);
     loadDevices(api)
       .then(() => setLoadError(null))
-      .catch((error: unknown) => setLoadError(boxesErrorText(error, "The daemon did not answer.")))
+      .catch((error: unknown) => setLoadError(errorText(error, "The daemon did not answer.")))
       .finally(() => setRetrying(false));
   }, [api]);
   // The store loads with the plugin; one more try when the view opens before it has.

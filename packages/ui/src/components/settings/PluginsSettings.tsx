@@ -60,7 +60,7 @@ import {
   SettingsSection
 } from "./primitives";
 import { BoxesPluginSection } from "../boxes/settings/BoxesPluginSection";
-import { boxesErrorText } from "../../lib/boxes/errors";
+import { errorText } from "../../lib/error-text";
 import { takeBoxesSettingsFocus, useBoxesSettingsFocus } from "../../lib/boxes/hooks";
 import { useBoxes } from "../../lib/boxes/store";
 import { KnowledgePluginSection } from "../knowledge/KnowledgePluginSection";
@@ -134,7 +134,7 @@ export const PluginsSettings: React.FC = () => {
 
   const load = useCallback(() => {
     setLoadError(null);
-    loadPlugins().catch((err: unknown) => setLoadError(boxesErrorText(err)));
+    loadPlugins().catch((err: unknown) => setLoadError(errorText(err)));
   }, [loadPlugins]);
 
   // On open, on a connection switch and after every reconnect: the broadcast
@@ -156,7 +156,7 @@ export const PluginsSettings: React.FC = () => {
       if (next && useAppStore.getState().api === requestedOn) upsertPlugin(next);
     } catch (err) {
       if (useAppStore.getState().api !== requestedOn) return;
-      setActionError({ pluginId: plugin.id, title: ACTION_FAILED[action], detail: boxesErrorText(err) });
+      setActionError({ pluginId: plugin.id, title: ACTION_FAILED[action], detail: errorText(err) });
     } finally {
       setPending(null);
     }

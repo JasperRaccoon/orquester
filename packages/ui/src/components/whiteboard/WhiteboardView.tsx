@@ -5,7 +5,7 @@ import { EmptyState } from "../main/EmptyState";
 import { useApi } from "../../context/orquester-context";
 import { useAppStore } from "../../store/app";
 import { ApiError } from "../../lib/api-client";
-import { boxesErrorText } from "../../lib/boxes/errors";
+import { errorText } from "../../lib/error-text";
 import { WhiteboardConflictError, isWhiteboardScene, whiteboardText } from "../../lib/whiteboard";
 import type { WhiteboardSync } from "./ExcalidrawBoard";
 
@@ -76,7 +76,7 @@ export const WhiteboardView: React.FC<{ path: string; title: string; active: boo
         if (signal?.aborted || reloadOnly) return;
         setLoad({
           status: "error",
-          message: isGone(err) ? "The file may have been moved, renamed or deleted." : boxesErrorText(err, String(err))
+          message: isGone(err) ? "The file may have been moved, renamed or deleted." : errorText(err, String(err))
         });
       }
     },

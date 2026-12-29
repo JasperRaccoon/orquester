@@ -4,7 +4,7 @@ import type { BoxSetupStepState, BoxSummary } from "@orquester/api";
 
 import { cn } from "../../../lib/cn";
 import { useAppStore } from "../../../store/app";
-import { boxesErrorText } from "../../../lib/boxes/errors";
+import { errorText } from "../../../lib/error-text";
 import { useNow } from "../../../lib/boxes/hooks";
 import { destroyBox, useBoxes, useBoxesLoaded, useBoxesTotals } from "../../../lib/boxes/store";
 import { ActivityPulse, Button, ConfirmDialog, Modal, ModalCloseButton, Skeleton } from "../../ui";
@@ -57,7 +57,7 @@ export const BoxesList: React.FC<{ runningOnly?: boolean }> = ({ runningOnly = f
     try {
       await destroyBox(api, box.id);
     } catch (err) {
-      setError({ boxId: box.id, message: boxesErrorText(err, "Could not destroy the box.") });
+      setError({ boxId: box.id, message: errorText(err, "Could not destroy the box.") });
     } finally {
       setDestroying(null);
     }
@@ -261,7 +261,7 @@ const SetupLogDialog: React.FC<{ box: BoxSummary; onClose: () => void }> = ({ bo
       .boxSetupLog(box.id, controller.signal)
       .then(setLog)
       .catch((err: unknown) => {
-        if (!controller.signal.aborted) setError(boxesErrorText(err, "Could not read the setup log."));
+        if (!controller.signal.aborted) setError(errorText(err, "Could not read the setup log."));
       });
     return () => controller.abort();
   }, [api, box.id]);

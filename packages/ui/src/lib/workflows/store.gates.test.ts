@@ -304,7 +304,7 @@ describe("deciding", () => {
       loads += 1;
       throw Object.assign(new Error("gone"), { status: 404 });
     };
-    api.decideError = Object.assign(new Error("No such gate"), { status: 404, code: "GATE_NOT_FOUND" });
+    api.decideError = Object.assign(new Error("No such gate"), { status: 404, serverMessage: "No such gate", code: "GATE_NOT_FOUND" });
     const result = await decideWorkflowGate(api, "r1", "g1", { choice: "approve" });
     assert.deepEqual(result, { ok: false, error: "No such gate", code: "GATE_NOT_FOUND" });
     await new Promise((resolve) => setImmediate(resolve));

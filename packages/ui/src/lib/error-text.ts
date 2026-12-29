@@ -1,13 +1,21 @@
+import { UnexpectedResponseError, classifyConnectionError } from "./connection/failure";
+
+const nonBlank = (text: unknown): string | null => (typeof text === "string" && text.trim() ? text.trim() : null);
+
 /**
- * What to show for a failed call: the daemon's own reason when it sent one, else the error's
- * message. With a `fallback`, an API error without a reason (its message only names the route and
- * status) and an error without a message give the fallback.
+ * What to say of a failed request: the daemon's own reason (`ApiError.serverMessage`), else that it
+ * answered an error or could not be reached, else the error's own text, else `fallback`. An
+ * `ApiError` is told by its fields, so stores import this without the client.
  */
-export function errorText(error: unknown, fallback?: string): string {
-  const reason = (error as { serverMessage?: unknown } | null | undefined)?.serverMessage;
-  if (typeof reason === "string" && reason) return reason;
-  if (fallback === undefined) return error instanceof Error ? error.message : String(error);
-  return error instanceof Error && reason === undefined && error.message ? error.message : fallback;
+export function errorText(error: unknown, fallback = "The request failed."): string {
+  const reason = nonBlank((error as { serverMessage?: unknown } | null | undefined)?.serverMessage);
+  if (reason) return reason;
+  // Its text names the answer: a proxy's or a portal's page is not Orquester's.
+  if (error instanceof UnexpectedResponseError) return error.message;
+  const { kind, status } = classifyConnectionError(error);
+  if (status !== undefined) return `Orquester answered ${status}.`;
+  if (kind === "unreachable" || kind === "refused" || kind === "dns") return "Could not reach Orquester.";
+  return nonBlank(typeof error === "string" ? error : (error as { message?: unknown } | null | undefined)?.message) ?? fallback;
 }
 
 /** The HTTP status an `ApiError` carries (duck-typed, so stores import it without the client), else null. */

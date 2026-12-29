@@ -20,7 +20,7 @@ import { Hand, ListTree, Lock } from "lucide-react";
 
 import type { DesktopActor, DesktopControl, DesktopController, DesktopSummary } from "@orquester/api";
 
-import { boxesErrorText } from "../../../lib/boxes/errors";
+import { errorText } from "../../../lib/error-text";
 import { cn } from "../../../lib/cn";
 import { parseDesktopSummary } from "../../../lib/desktop-state";
 import { desktopActionsStore, loadDesktopActionLog } from "../../../lib/desktops/actions-store";
@@ -124,7 +124,7 @@ export function useDesktopHandoff(targets: DesktopHandoffTargets, desktop: Deskt
           return true;
         })
         .catch((err: unknown) => {
-          setToast({ text: boxesErrorText(err), tone: "danger", giveBack: false });
+          setToast({ text: errorText(err), tone: "danger", giveBack: false });
           return false;
         })
         .finally(() => {

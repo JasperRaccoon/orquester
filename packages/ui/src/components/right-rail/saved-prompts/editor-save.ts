@@ -15,7 +15,7 @@ import type {
   UpdateSavedPromptRequest
 } from "@orquester/api";
 
-import { savedPromptErrorText } from "../../../lib/saved-prompts/errors";
+import { errorText } from "../../../lib/error-text";
 import type { SavedPromptResult } from "../../../lib/saved-prompts/store";
 import type { SavedPromptEditorRequest } from "./editor-bridge";
 import {
@@ -75,7 +75,7 @@ export function createSavedPromptSaver(deps: SavedPromptSaverDeps): SavedPromptS
       try {
         result = await pending;
       } catch (error) {
-        result = { ok: false, error: savedPromptErrorText(error) };
+        result = { ok: false, error: errorText(error) };
       } finally {
         saving = false;
       }

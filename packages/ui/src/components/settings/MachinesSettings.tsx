@@ -2,7 +2,7 @@ import React, { useId, useState } from "react";
 import { ChevronDown, KeyRound, Loader2, Network, Power, RotateCw, ShieldAlert, Terminal, Trash2 } from "lucide-react";
 import { EPHEMERAL_VMS_PLUGIN_ID, MACHINE_OS_LABELS, type MachineProblem, type MachineSshHostKey, type MachineSummary, type MachineVisibility } from "@orquester/api";
 
-import { boxesErrorText } from "../../lib/boxes/errors";
+import { errorText } from "../../lib/error-text";
 import { useNow } from "../../lib/boxes/hooks";
 import { cn } from "../../lib/cn";
 import { useSettingsMachines } from "../../lib/machines/hooks";
@@ -161,7 +161,7 @@ const MachineRow: React.FC<{
     try {
       await action();
     } catch (err) {
-      setError(boxesErrorText(err, fallback));
+      setError(errorText(err, fallback));
     } finally {
       setBusy(null);
     }
@@ -404,7 +404,7 @@ const PairOverSshDialog: React.FC<{ machine: MachineSummary; onClose: () => void
       else if (answer.status === "pairing") setStep({ kind: "pairing" });
       else setStep({ kind: "form", problem: answer.problem });
     } catch (err) {
-      setStep({ kind: "form", problem: { code: "pair-bootstrap-failed", machineId: machine.id, message: boxesErrorText(err, "Pairing could not start.") } });
+      setStep({ kind: "form", problem: { code: "pair-bootstrap-failed", machineId: machine.id, message: errorText(err, "Pairing could not start.") } });
     } finally {
       setBusy(false);
     }

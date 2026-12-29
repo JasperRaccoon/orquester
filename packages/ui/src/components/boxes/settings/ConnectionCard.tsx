@@ -3,7 +3,7 @@ import { Loader2, PlugZap, Trash2, Wand2 } from "lucide-react";
 import type { BoxConnectionMode, BoxConnectionSettings } from "@orquester/api";
 
 import { useAppStore } from "../../../store/app";
-import { boxesErrorText } from "../../../lib/boxes/errors";
+import { errorText } from "../../../lib/error-text";
 import { relativeTime } from "../../../lib/relative-time";
 import { saveBoxConnection, setupBoxTailscaleServe, testBoxConnection, useBoxConnection } from "../../../lib/boxes/store";
 import { cn } from "../../../lib/cn";
@@ -86,7 +86,7 @@ export const ConnectionCard: React.FC = () => {
         setDraft(connectionDraft(next));
       }
     } catch (err) {
-      setError({ title: FAILURE_TITLES[kind], message: boxesErrorText(err) });
+      setError({ title: FAILURE_TITLES[kind], message: errorText(err) });
     } finally {
       setBusy(null);
     }

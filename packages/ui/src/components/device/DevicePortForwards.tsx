@@ -10,7 +10,7 @@ import { Loader2, Plus, X } from "lucide-react";
 
 import { DEVICE_METRO_PORT, type DeviceLeaseSummary, type DevicePortForward } from "@orquester/api";
 
-import { boxesErrorText } from "../../lib/boxes/errors";
+import { errorText } from "../../lib/error-text";
 import { addDeviceForward, loadDeviceForwards, removeDeviceForward, type DeviceForwardsApi } from "../../lib/devices/store";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -53,7 +53,7 @@ export function DevicePortForwards(props: {
         if (abort.signal.aborted) return;
         // The section stays, so a port can still be added.
         setForwards([]);
-        notice.current(boxesErrorText(err), "danger");
+        notice.current(errorText(err), "danger");
       }
     );
     return () => abort.abort();
@@ -65,7 +65,7 @@ export function DevicePortForwards(props: {
     setSaving(port);
     removeDeviceForward(api, lease.id, port)
       .then((list) => setForwards(list))
-      .catch((err) => onNotice(boxesErrorText(err), "danger"))
+      .catch((err) => onNotice(errorText(err), "danger"))
       .finally(() => setSaving(null));
   };
 
@@ -85,7 +85,7 @@ export function DevicePortForwards(props: {
         setTargetPort("");
         onNotice(`The device reaches the project's port ${target} at localhost:${device}`);
       })
-      .catch((err) => setError(boxesErrorText(err)))
+      .catch((err) => setError(errorText(err)))
       .finally(() => setSaving(null));
   };
 

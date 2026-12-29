@@ -26,7 +26,7 @@ import type { BoxConfigChangeSet, BoxSummary } from "@orquester/api";
 
 import { useApi } from "../../../context/orquester-context";
 import { useUsageNow } from "../../../hooks/use-usage-display";
-import { boxesErrorText } from "../../../lib/boxes/errors";
+import { errorText } from "../../../lib/error-text";
 import { cn } from "../../../lib/cn";
 import { launchWithNotice } from "../../../lib/launch-notice";
 import { ActivityPulse, Button, ConfirmDialog, ResizeHandle } from "../../ui";
@@ -63,7 +63,7 @@ const TemporaryBoxCard: React.FC<{ box: BoxSummary; now: number }> = ({ box, now
     try {
       await destroyBox(api, box.id);
     } catch (failure) {
-      setError(boxesErrorText(failure));
+      setError(errorText(failure));
     } finally {
       setDestroying(false);
     }

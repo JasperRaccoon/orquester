@@ -23,7 +23,7 @@ import { DEVICE_PROFILES, deviceRoutes, isActiveDeviceLease, VPHONE_HOST_PREFIX,
 
 import { useBackClose } from "../../hooks/use-back-close";
 import { useIsDesktop } from "../../hooks/use-media-query";
-import { boxesErrorText } from "../../lib/boxes/errors";
+import { errorText } from "../../lib/error-text";
 import { useNow } from "../../lib/boxes/hooks";
 import { loadBoxOffers } from "../../lib/boxes/store";
 import { cn } from "../../lib/cn";
@@ -130,7 +130,7 @@ export const DevicePanel: React.FC<RightRailPanelProps> = ({ sessionId, variant 
     loadDeviceActions(api, activeId, abort.signal).then(
       () => setLogState({ leaseId: activeId, loading: false, error: null }),
       (err) => {
-        if (!abort.signal.aborted) setLogState({ leaseId: activeId, loading: false, error: boxesErrorText(err) });
+        if (!abort.signal.aborted) setLogState({ leaseId: activeId, loading: false, error: errorText(err) });
       }
     );
     return () => abort.abort();
@@ -164,7 +164,7 @@ export const DevicePanel: React.FC<RightRailPanelProps> = ({ sessionId, variant 
         if (replacing) void releaseDevice(api, replacing.id).catch(() => undefined);
       })
       .catch((err) => {
-        const text = boxesErrorText(err);
+        const text = errorText(err);
         if (replacing) setNotice({ text, tone: "danger" });
         else setPickError(text);
       })
@@ -179,7 +179,7 @@ export const DevicePanel: React.FC<RightRailPanelProps> = ({ sessionId, variant 
     setBusy(true);
     releaseDevice(api, leaseId, shutdown)
       .then(() => setNotice({ text: shutdown ? "Device powered off and released" : "Device released", tone: "info" }))
-      .catch((err) => setNotice({ text: boxesErrorText(err), tone: "danger" }))
+      .catch((err) => setNotice({ text: errorText(err), tone: "danger" }))
       .finally(() => setBusy(false));
   };
 

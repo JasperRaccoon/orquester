@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 
 import { useAppStore } from "../../store/app";
-import { boxesErrorText } from "../boxes/errors";
+import { errorText } from "../error-text";
 import { loadMachines, useMachinesState } from "./store";
 
 /** Both settings pages use the same live list, including machines that are not device hosts. */
@@ -15,7 +15,7 @@ export function useSettingsMachines() {
     const controller = new AbortController();
     setLoadError(null);
     loadMachines(api, controller.signal).catch((err) => {
-      if (!controller.signal.aborted) setLoadError(boxesErrorText(err, "Could not load the machines."));
+      if (!controller.signal.aborted) setLoadError(errorText(err, "Could not load the machines."));
     });
     return () => controller.abort();
   }, [api]);

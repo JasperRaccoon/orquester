@@ -40,8 +40,7 @@ import {
   type WorkflowWriteResponse
 } from "@orquester/api";
 
-import { errorStatus } from "../error-text";
-import { savedPromptErrorText as errorText } from "../saved-prompts/errors";
+import { errorStatus, errorText } from "../error-text";
 import { SnapshotHistory } from "./history";
 import { sanitizeWorkflowRecord } from "./sanitize";
 import { errorCode, workflowsStore } from "./store";

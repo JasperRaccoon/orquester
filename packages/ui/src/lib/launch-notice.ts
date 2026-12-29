@@ -1,4 +1,3 @@
-import { ApiError } from "./api-client";
 import { errorText } from "./error-text";
 import { useAppStore } from "../store/app";
 
@@ -12,9 +11,7 @@ export async function noticeOnFailure(action: Promise<unknown>, title: string): 
     await action;
     return true;
   } catch (error) {
-    const message =
-      error instanceof ApiError ? (error.serverMessage ?? `The daemon answered ${error.status}.`) : errorText(error);
-    useAppStore.getState().setNotice({ title, message });
+    useAppStore.getState().setNotice({ title, message: errorText(error) });
     return false;
   }
 }

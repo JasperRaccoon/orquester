@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { Loader2, X } from "lucide-react";
 import { DEFAULT_HTTP_HOST, DEFAULT_HTTP_PORT, type DaemonConfig } from "@orquester/config";
-import { apiErrorText } from "../../lib/api-client";
+import { errorText } from "../../lib/error-text";
 import { cn } from "../../lib/cn";
 import { Button, Input } from "../ui";
 import { useApi } from "../../context/orquester-context";
@@ -35,12 +35,6 @@ const passwordSetIn = (config: DaemonConfig): boolean => Boolean(config.transpor
 const validPort = (value: string): boolean => {
   const n = Number(value);
   return Number.isInteger(n) && n >= 1 && n <= 65535;
-};
-
-/** The daemon's own message where it sent one, else the connection error. */
-const errorText = (err: unknown): string => {
-  const message = err instanceof Error && err.message ? err.message : "The server did not answer.";
-  return apiErrorText(err, message);
 };
 
 type SaveResult = { tone: "ok" | "danger"; title: string; detail?: string };
@@ -159,7 +153,7 @@ export const ServerSettings: React.FC = () => {
       setResult({
         tone: "danger",
         title: "Could not save",
-        detail: errorText(err)
+        detail: errorText(err, "The server did not answer.")
       });
     } finally {
       setBusy(false);

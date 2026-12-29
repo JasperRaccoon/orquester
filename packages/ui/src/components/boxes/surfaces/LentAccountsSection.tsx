@@ -8,7 +8,7 @@ import { Loader2 } from "lucide-react";
 import type { BoxSummary } from "@orquester/api";
 
 import { getRegistryIcon } from "../../../icons";
-import { boxesErrorText } from "../../../lib/boxes/errors";
+import { errorText } from "../../../lib/error-text";
 import { endAccountLend, endAccountLends } from "../../../lib/boxes/store";
 import { cn } from "../../../lib/cn";
 import { useAppStore } from "../../../store/app";
@@ -116,7 +116,7 @@ export const LentAccountsSection: React.FC<{
     try {
       await (target === ALL ? endAccountLends(api, box.id) : endAccountLend(api, box.id, target));
     } catch (failure) {
-      setError(boxesErrorText(failure));
+      setError(errorText(failure));
     } finally {
       setEnding(null);
     }

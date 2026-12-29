@@ -7,7 +7,7 @@ import { useAppStore } from "../../../store/app";
 import { loadBoxKinds, loadBoxOffers, loadBoxProviders, useBoxKinds, useBoxProviders } from "../../../lib/boxes/store";
 import { useBoxesEnabled } from "../../../lib/boxes/hooks";
 import { formatLifetime } from "../../../lib/boxes/format";
-import { boxesErrorText } from "../../../lib/boxes/errors";
+import { errorText } from "../../../lib/error-text";
 import { ActivityPulse, Button, Select } from "../../ui";
 import {
   RUNS_ON_INITIAL,
@@ -38,8 +38,6 @@ const KIND_ICON: Record<BoxKind, React.ReactNode> = {
   "windows-gpu": <Cpu size={14} />,
   macos: <Apple size={14} />
 };
-
-const errorText = (err: unknown): string => boxesErrorText(err, "Could not load the offers.");
 
 export interface RunsOn {
   /** The plugin is on: the row shows. */
@@ -89,7 +87,7 @@ export function useRunsOn(open: boolean): RunsOn {
     let current = true;
     loadBoxOffers(api, provider, kind)
       .then((offers) => current && dispatch({ type: "offers-loaded", offers }))
-      .catch((err: unknown) => current && dispatch({ type: "offers-failed", provider, kind, message: errorText(err) }));
+      .catch((err: unknown) => current && dispatch({ type: "offers-failed", provider, kind, message: errorText(err, "Could not load the offers.") }));
     return () => {
       current = false;
     };

@@ -5,7 +5,7 @@
  * `instanceof ApiError`, so the store stays importable without the client.
  */
 
-import { savedPromptErrorText } from "../saved-prompts/errors";
+import { errorText } from "../error-text";
 
 function errorObject(error: unknown): Record<string, unknown> | null {
   if (typeof error !== "object" || error === null) return null;
@@ -32,5 +32,5 @@ export function agentProfileErrorCode(error: unknown): string | null {
 export function agentProfileErrorText(error: unknown, fallback = "Something went wrong."): string {
   const nested = errorObject(error)?.message;
   if (typeof nested === "string" && nested.trim().length > 0) return nested.trim();
-  return savedPromptErrorText(error, fallback);
+  return errorText(error, fallback);
 }

@@ -7,7 +7,7 @@
 import { DEVICE_PLATFORM_LABELS, type DeviceHostSummary, type DeviceLeaseSummary } from "@orquester/api";
 
 import type { ApiClient } from "../../lib/api-client";
-import { boxesErrorText } from "../../lib/boxes/errors";
+import { errorText } from "../../lib/error-text";
 import { showDeviceInPanel } from "../../lib/devices/panel-focus";
 import { requestSessionDeepLink } from "../../lib/session-deep-link";
 import { useAppStore } from "../../store/app";
@@ -33,7 +33,7 @@ export async function setHostDraining(api: FleetApi, host: Pick<DeviceHostSummar
   try {
     await api.setDeviceHostDraining(host.id, draining);
   } catch (error) {
-    notice(`Could not ${draining ? "drain" : "resume"} ${host.label}: ${boxesErrorText(error)}`);
+    notice(`Could not ${draining ? "drain" : "resume"} ${host.label}: ${errorText(error)}`);
   }
 }
 
@@ -42,7 +42,7 @@ export async function destroyHost(api: FleetApi, host: Pick<DeviceHostSummary, "
   try {
     await api.destroyDeviceHost(host.id);
   } catch (error) {
-    notice(`Could not destroy ${host.label}: ${boxesErrorText(error)}`);
+    notice(`Could not destroy ${host.label}: ${errorText(error)}`);
   }
 }
 
@@ -55,7 +55,7 @@ export async function warmHostCaches(api: FleetApi, host: Pick<DeviceHostSummary
       const answer = await api.warmDeviceCaches(platform);
       lines.push(answer.message ?? (answer.started ? `Warming the ${name} caches: new hosts start from them once the run saves them.` : `The ${name} caches are already being warmed.`));
     } catch (error) {
-      lines.push(`Could not warm the ${name} caches: ${boxesErrorText(error)}`);
+      lines.push(`Could not warm the ${name} caches: ${errorText(error)}`);
     }
   }
   if (lines.length > 0) notice(lines.join(" "));

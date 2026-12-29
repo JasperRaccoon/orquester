@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { Bot, FolderCog, KeyRound, Receipt } from "lucide-react";
 
 import { useAppStore } from "../../../store/app";
-import { boxesErrorText } from "../../../lib/boxes/errors";
+import { errorText } from "../../../lib/error-text";
 import { loadBlacksmithSetup, loadBoxConnection, loadBoxes, loadBoxesList, useActiveBoxes, useBoxes } from "../../../lib/boxes/store";
 import { useNow } from "../../../lib/boxes/hooks";
 import { LoadErrorNotice, Notice, SettingsSection } from "../../settings/primitives";
@@ -37,7 +37,7 @@ export const BoxesPluginSection: React.FC<{ enabled: boolean }> = ({ enabled }) 
     if (!api) return;
     setLoadError(null);
     Promise.all([loadBoxes(api), loadBoxConnection(api), loadBlacksmithSetup(api)]).catch((err: unknown) =>
-      setLoadError(boxesErrorText(err, "Could not load the plugin's state."))
+      setLoadError(errorText(err, "Could not load the plugin's state."))
     );
   }, [api]);
 

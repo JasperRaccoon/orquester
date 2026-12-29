@@ -7,7 +7,7 @@
 
 import type { BoxConnectionMode, BoxConnectionSettings, SetBoxConnectionRequest } from "@orquester/api";
 
-import { boxesErrorText } from "../../../lib/boxes/errors";
+import { errorText } from "../../../lib/error-text";
 import type { Tone } from "../../settings/primitives";
 
 export type TailscaleCredentialKind = "api-token" | "oauth";
@@ -213,5 +213,5 @@ export function tailscaleSetupFailure(err: unknown): { message: string; commands
     record.code === "BOX_TAILSCALE_NEEDS_PERMISSION" && Array.isArray(record.commands)
       ? record.commands.filter((command): command is string => typeof command === "string" && command.length > 0 && command.length < 500).slice(0, 4)
       : [];
-  return { message: boxesErrorText(err, "Tailscale could not be set up."), commands };
+  return { message: errorText(err, "Tailscale could not be set up."), commands };
 }
