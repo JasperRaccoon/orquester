@@ -137,7 +137,7 @@ export class BoxDesktopTmux implements DesktopTmux {
     return windows;
   }
 
-  /** Kill a session by its exact name; a gone one (or a link that dropped) is no error, as on the host. */
+  /** Kill a session by its exact name; a gone one, or a link that drops during the command, is no error; a link already down throws. */
   async killServiceSession(name: string): Promise<void> {
     await this.run(["kill-session", "-t", `=${name}`]).catch(() => undefined);
   }

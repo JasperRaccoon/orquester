@@ -391,9 +391,7 @@ export class BoxDesktopHost implements DesktopHost {
   watch(dir: string, onChange: (name: string | null) => void, onError: (error: Error) => void): DesktopWatch {
     const watchId = `desktop-${randomUUID()}`;
     let closed = false;
-    let connection: BoxConnection | undefined;
-    let offEvent: (() => void) | null = null;
-    let offStatus: (() => void) | null = null;
+    const connection = this.options.connection();
     const start = (): void => {
       if (closed || !connection?.connected) return;
       connection.request("fs.watch", { watchId, path: dir, recursive: false }).then(
@@ -402,30 +400,22 @@ export class BoxDesktopHost implements DesktopHost {
           if (!closed) onChange(null);
         },
         (error: unknown) => {
-          if (!closed && connection?.connected) onError(error instanceof Error ? error : new Error(String(error)));
+          if (!closed && connection.connected) onError(error instanceof Error ? error : new Error(String(error)));
         }
       );
     };
-    const attach = (): void => {
-      const current = this.options.connection();
-      if (!current || current === connection) return;
-      offEvent?.();
-      offStatus?.();
-      connection = current;
-      offEvent = current.onEvent("fs.change", (data) => {
-        const event = data as BoxFsChangeEvent | null;
-        if (closed || event?.watchId !== watchId || !Array.isArray(event.changes)) return;
-        for (const change of event.changes) {
-          if (change.path === dir) onChange(null);
-          else if (posix.dirname(change.path) === dir) onChange(posix.basename(change.path));
-        }
-      });
-      // A watch ends with its link: put it back on every reconnect.
-      offStatus = current.onStatus((up) => {
-        if (up) start();
-      });
-    };
-    attach();
+    const offEvent = connection?.onEvent("fs.change", (data) => {
+      const event = data as BoxFsChangeEvent | null;
+      if (closed || event?.watchId !== watchId || !Array.isArray(event.changes)) return;
+      for (const change of event.changes) {
+        if (change.path === dir) onChange(null);
+        else if (posix.dirname(change.path) === dir) onChange(posix.basename(change.path));
+      }
+    });
+    // A watch ends with its link: put it back on every reconnect.
+    const offStatus = connection?.onStatus((up) => {
+      if (up) start();
+    });
     start();
     return {
       close: () => {

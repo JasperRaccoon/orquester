@@ -128,7 +128,7 @@ impl DesktopTmux for BoxDesktopTmux {
         };
         Ok(stdout.split('\n').filter_map(window).collect())
     }
-    /// Kill a session by its exact name; a gone one (or a link that dropped) is no error, as on the host.
+    /// Kill a session by its exact name; a gone one, or a link that drops during the command, is no error; a link already down is.
     async fn kill_service_session(&self, name: &str) -> Result<()> {
         let connection = (self.connection)()?;
         // Gone already, or the link dropped.

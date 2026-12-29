@@ -42,7 +42,7 @@ pub struct DesktopAudioEncoderExit {
     pub expected: bool,
 }
 
-/// The encoder process as the hub uses it (`pid`, `stdout`, `stderr`, `kill`, `error` and `close`): a host ffmpeg child, or (boxes) an
+/// The encoder process as the hub uses it (`stdout`, `stderr`, `kill`, `error` and `close`): a host ffmpeg child, or (boxes) an
 /// ffmpeg in a VM, made with [`ChildProcess::from_parts`]. `close` comes after stdout has ended, like a child's.
 pub type DesktopAudioEncoderProcess = ChildProcess;
 

@@ -16,7 +16,7 @@
 use super::tmux::BoxDesktopTmux;
 use async_trait::async_trait;
 use orq_api_5::api_pkg::DesktopVoxlStatus;
-use orq_api_5::api_pkg::{BoxChannelSpec, BoxFsUnwatchParams, BoxFsWatchParams, BoxNoParams, box_methods};
+use orq_api_5::api_pkg::{BoxChannelSpec, BoxFsUnwatchParams, BoxFsWatchParams, box_methods};
 use orq_boxes_1::boxes::contracts::{BoxConnection, BoxConnectionExt, BoxExecOptions, BoxProcess, BoxProcessExt, BoxRequestOptions, BoxToolingProvisioner};
 use orq_boxes_remote_1::boxes::remote::fs::errors::errno_of;
 use orq_boxes_remote_1::boxes::remote::fs::project_fs::{
@@ -720,7 +720,6 @@ pub fn box_audio_encoder(connection: Option<Rc<dyn BoxConnection>>, args: Vec<St
     };
     let (stdout, killed) = (proc.stdout(), proc.clone());
     let child = ChildProcess::from_parts(ChildParts {
-        pid: proc.pid(),
         stdout: Some(stdout.clone()),
         stderr: Some(proc.stderr()),
         kill: Some(Rc::new(move |signal| killed.kill(Some(signal)))),
