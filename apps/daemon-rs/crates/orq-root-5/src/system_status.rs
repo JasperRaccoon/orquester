@@ -231,13 +231,13 @@ fn stat_fields(content: &str) -> Option<Vec<&str>> {
 }
 
 /// Sum the aggregate `cpu ` line of /proc/stat. `idle` counts iowait too (procps' convention): a process blocked on I/O is not consuming
-/// the CPU.
+/// the CPU. `total` leaves out the last two fields (guest, guest_nice): the kernel already counts them in user and nice.
 pub fn parse_cpu_sample(content: &str) -> Option<CpuSample> {
     let line = content.split('\n').find(|line| line.starts_with("cpu "))?;
     let words = words(line);
     let fields: Option<Vec<i64>> = (1..words.len()).map(|index| finite(number(&words, index))).collect();
     let fields = fields.filter(|fields| fields.len() >= 4)?;
-    Some(CpuSample { total: fields.iter().sum(), idle: fields.get(3)? + fields.get(4).unwrap_or(&0) })
+    Some(CpuSample { total: fields.iter().take(8).sum(), idle: fields.get(3)? + fields.get(4).unwrap_or(&0) })
 }
 
 /// Busy share (whole percent) of the jiffies between two /proc/stat samples, or `None` if unusable.
@@ -349,10 +349,10 @@ pub fn parse_proc_io(content: &str) -> Option<ProcIo> {
     Some(ProcIo { read_bytes: finite(read_bytes?)?, write_bytes: finite(write_bytes?)? })
 }
 
-/// Interfaces whose traffic is not the host's own wire traffic: loopback, and container/VPN plumbing whose bytes ALSO cross the physical
-/// interface (counting both would double them).
+/// Interfaces whose traffic is not the host's own wire traffic: loopback, and devices stacked on a physical interface (veth pairs, bridges,
+/// bonds, VLANs, overlays and tunnels) whose bytes ALSO cross it (counting both would double them).
 pub fn is_virtual_interface(name: &str) -> bool {
-    re!(r"^(lo|veth|docker|br-|virbr|cni|flannel|cali|vxlan|tailscale|tun|tap|wg|zt)").test(name)
+    re!(r"^(lo|veth|docker|podman|br|[a-z]+br\d|bond|team|vlan|cni|flannel|cali|vxlan|tailscale|tun|tap|wg|zt)|\.\d+$").test(name)
 }
 
 /// Summed rx/tx bytes of /proc/net/dev over every non-virtual interface.
@@ -1048,7 +1048,8 @@ impl SystemStatusService {
     /// Signal `pid` (as in [`Self::process_details`]) and everything under it: SIGTERM when `signal` is `None`, else the string "SIGTERM" or
     /// "SIGKILL"; any other value is refused. Refused unless `pid` is inside this daemon's own tree or runs as the daemon's own user, and
     /// refused outright for the daemon itself, every process it runs under, the tmux server (the session-persistence layer) and anything
-    /// the host reports via `protected_pids`.
+    /// the host reports via `protected_pids`. Refused too when the system let no signal through because every process left runs as another
+    /// user.
     pub async fn kill(self: &Rc<Self>, pid: f64, signal: Option<&Value>) -> KillResult {
         if !SYSTEM_STATUS_SUPPORTED {
             return refused(KillProcessErrorCode::UnsupportedPlatform, "Process management is only available on Linux.");
@@ -1112,18 +1113,24 @@ impl SystemStatusService {
             }
         }
 
-        let mut killed = 0;
+        let (mut killed, mut denied) = (0, false);
         for (target, starttime) in targets {
             if read_proc_identity(target).await.is_none_or(|identity| identity.starttime != starttime) {
                 continue;
             }
-            // Already gone (ESRCH) or not ours (EPERM): best-effort by design.
-            if process::kill(target, if signal == KillProcessSignal::Sigkill { process::SIGKILL } else { process::SIGTERM }).is_ok() {
-                killed += 1;
+            match process::kill(target, if signal == KillProcessSignal::Sigkill { process::SIGKILL } else { process::SIGTERM }) {
+                Ok(()) => killed += 1,
+                // Best-effort: already gone (ESRCH) or another user's (EPERM).
+                Err(error) => denied |= error.code() == Some("EPERM"),
             }
         }
         // The tree just changed; don't let a poll a moment later show the corpses.
         self.tree_cache.replace(None);
+        // Our tree can hold another user's process (a `sudo` in a terminal tab).
+        if killed == 0 && denied {
+            let error = "Process runs as another user, so the daemon is not allowed to signal it.";
+            return refused(KillProcessErrorCode::ProcessNotManaged, error);
+        }
         KillResult::Killed { killed, signal }
     }
 

@@ -104,8 +104,8 @@ async function allGone(gone: Promise<void>, label: string): Promise<void> {
 }
 
 test("parseCpuSample sums the aggregate line and counts iowait as idle", () => {
-  const sample = parseCpuSample("cpu  100 2 30 900 50 0 8 0 0 0\ncpu0 1 1 1 1\n");
-  assert.deepEqual(sample, { total: 1090, idle: 950 });
+  const sample = parseCpuSample("cpu  100 2 30 900 50 0 8 0 60 1\ncpu0 1 1 1 1\n");
+  assert.deepEqual(sample, { total: 1090, idle: 950 }, "guest time is already in user and nice");
 });
 
 test("parseCpuSample tolerates junk", () => {
@@ -317,14 +317,16 @@ test("parseNetDev sums physical interfaces and skips loopback, bridges and tunne
     "    lo: 900 1 0 0 0 0 0 0 900 1 0 0 0 0 0 0",
     "  eth0: 100 1 0 0 0 0 0 0 200 1 0 0 0 0 0 0",
     "  ens4: 10 1 0 0 0 0 0 0 20 1 0 0 0 0 0 0",
+    "  br0: 110 1 0 0 0 0 0 0 220 1 0 0 0 0 0 0",
     "docker0: 50 1 0 0 0 0 0 0 50 1 0 0 0 0 0 0",
     "veth1a2b: 50 1 0 0 0 0 0 0 50 1 0 0 0 0 0 0",
     "tailscale0: 70 1 0 0 0 0 0 0 70 1 0 0 0 0 0 0"
   ].join("\n");
   assert.deepEqual(parseNetDev(dev), { rxBytes: 110, txBytes: 220 });
   assert.equal(parseNetDev(dev.split("\n").slice(0, 3).join("\n")), null, "loopback alone is no measurement");
-  assert.equal(isVirtualInterface("br-12ab"), true);
-  assert.equal(isVirtualInterface("wg0"), true);
+  for (const name of ["br-12ab", "vmbr0", "lxdbr0", "podman0", "bond0", "eth0.100", "wg0"]) {
+    assert.equal(isVirtualInterface(name), true, name);
+  }
   assert.equal(isVirtualInterface("enp3s0"), false);
 });
 
@@ -685,6 +687,24 @@ test("a marked process whose parent still runs outside every root is no orphan: 
       }
     }
     await allGone(gone, "the test's own processes exiting");
+  }
+});
+
+test("kill() refuses when the system lets it signal nothing, instead of reporting an exited process", async (t) => {
+  if (!SYSTEM_STATUS_SUPPORTED) return;
+  const child = spawn("sleep", ["30"], { stdio: "ignore" });
+  const exited = once(child, "exit").then(() => undefined);
+  try {
+    await once(child, "spawn");
+    const signal = t.mock.method(process, "kill", () => {
+      throw Object.assign(new Error("kill EPERM"), { code: "EPERM" });
+    });
+    const refused = await service().kill(child.pid!);
+    signal.mock.restore();
+    assert.equal(refused.ok === false && refused.code, "PROCESS_NOT_MANAGED");
+  } finally {
+    child.kill("SIGKILL");
+    await allGone(exited, "the sleep exiting");
   }
 });
 

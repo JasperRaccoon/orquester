@@ -114,8 +114,8 @@ async fn all_gone<T: Clone + 'static>(gone: Promise<Result<T>>, label: &str) -> 
 /// "parseCpuSample sums the aggregate line and counts iowait as idle"
 #[test]
 fn parse_cpu_sample_sums_the_aggregate_line_and_counts_iowait_as_idle() {
-    let sample = parse_cpu_sample("cpu  100 2 30 900 50 0 8 0 0 0\ncpu0 1 1 1 1\n");
-    assert_eq!(sample, Some(CpuSample { total: 1090, idle: 950 }));
+    let sample = parse_cpu_sample("cpu  100 2 30 900 50 0 8 0 60 1\ncpu0 1 1 1 1\n");
+    assert_eq!(sample, Some(CpuSample { total: 1090, idle: 950 }), "guest time is already in user and nice");
 }
 
 /// "parseCpuSample tolerates junk"
@@ -323,14 +323,16 @@ fn parse_net_dev_sums_physical_interfaces_only() {
         "    lo: 900 1 0 0 0 0 0 0 900 1 0 0 0 0 0 0",
         "  eth0: 100 1 0 0 0 0 0 0 200 1 0 0 0 0 0 0",
         "  ens4: 10 1 0 0 0 0 0 0 20 1 0 0 0 0 0 0",
+        "  br0: 110 1 0 0 0 0 0 0 220 1 0 0 0 0 0 0",
         "docker0: 50 1 0 0 0 0 0 0 50 1 0 0 0 0 0 0",
         "veth1a2b: 50 1 0 0 0 0 0 0 50 1 0 0 0 0 0 0",
         "tailscale0: 70 1 0 0 0 0 0 0 70 1 0 0 0 0 0 0",
     ];
     assert_eq!(parse_net_dev(&dev.join("\n")), Some(NetCounters { rx_bytes: 110, tx_bytes: 220 }));
     assert_eq!(parse_net_dev(&dev[..3].join("\n")), None, "loopback alone is no measurement");
-    assert!(is_virtual_interface("br-12ab"));
-    assert!(is_virtual_interface("wg0"));
+    for name in ["br-12ab", "vmbr0", "lxdbr0", "podman0", "bond0", "eth0.100", "wg0"] {
+        assert!(is_virtual_interface(name), "{name}");
+    }
     assert!(!is_virtual_interface("enp3s0"));
 }
 
@@ -664,6 +666,20 @@ async fn a_marked_process_with_a_live_parent_outside_every_root_is_no_orphan() {
     }
     drop(doomed);
     all_gone(gone, "the test's own processes exiting").await;
+}
+
+/// "kill() refuses when the system lets it signal nothing, instead of reporting an exited process"
+#[rt::test]
+#[cfg_attr(target_os = "macos", ignore = "reads /proc")]
+async fn kill_refuses_when_the_system_lets_it_signal_nothing() {
+    // A childless process this user may not signal (the probe answers EPERM), put in the tree as an extra root. None when we are root.
+    let listed = service().processes(SystemProcessesScope::Host).await.processes;
+    let denied = |pid: i64| process::kill(pid, Signal::NONE).is_err_and(|error| error.code() == Some("EPERM"));
+    let Some(foreign) = listed.iter().map(|row| row.pid).find(|&pid| pid > 1 && denied(pid) && listed.iter().all(|row| row.ppid != pid)) else {
+        return;
+    };
+    let rooted = SystemStatusOptions { extra_root_pids: Some(Rc::new(move || Ok(vec![foreign]))), ..options() };
+    assert_eq!(code_of(&SystemStatusService::new(rooted).term(foreign).await), Some(KillProcessErrorCode::ProcessNotManaged));
 }
 
 /// "kill() refuses a protectedPids entry and every process it runs under"

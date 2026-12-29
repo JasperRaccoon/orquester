@@ -176,7 +176,9 @@ const MIN_SAMPLE_INTERVAL_MS = 1000;
 /**
  * Sum the aggregate `cpu ` line of /proc/stat. `idle` counts iowait too (procps'
  * convention): a process blocked on I/O is not consuming the CPU, so charging
- * iowait as busy would show a disk-bound box as pegged.
+ * iowait as busy would show a disk-bound box as pegged. `total` leaves out the
+ * last two fields (guest, guest_nice): the kernel already counts them in user
+ * and nice.
  */
 export function parseCpuSample(content: string): CpuSample | null {
   const line = content.split("\n").find((candidate) => candidate.startsWith("cpu "));
@@ -188,7 +190,7 @@ export function parseCpuSample(content: string): CpuSample | null {
     return null;
   }
   return {
-    total: fields.reduce((sum, value) => sum + value, 0),
+    total: fields.slice(0, 8).reduce((sum, value) => sum + value, 0),
     idle: fields[3] + (fields[4] ?? 0)
   };
 }
@@ -384,11 +386,12 @@ export function parseProcIo(content: string): ProcIo | null {
 
 /**
  * Interfaces whose traffic is not the host's own wire traffic: loopback, and
- * container/VPN plumbing (veth pairs, bridges, overlay and tunnel devices) whose
- * bytes ALSO cross the physical interface — counting both would double them.
+ * devices stacked on a physical interface (veth pairs, bridges, bonds, VLANs,
+ * overlays and tunnels) whose bytes ALSO cross it — counting both would double
+ * them.
  */
 export function isVirtualInterface(name: string): boolean {
-  return /^(lo|veth|docker|br-|virbr|cni|flannel|cali|vxlan|tailscale|tun|tap|wg|zt)/.test(name);
+  return /^(lo|veth|docker|podman|br|[a-z]+br\d|bond|team|vlan|cni|flannel|cali|vxlan|tailscale|tun|tap|wg|zt)|\.\d+$/.test(name);
 }
 
 /** Summed rx/tx bytes of /proc/net/dev over every non-virtual interface. */
@@ -1182,7 +1185,8 @@ export class SystemStatusService {
    * tmux server — the tmux server IS the session-persistence layer, so killing
    * it would take down every terminal on the box, and it is never a legitimate
    * target even though it sits at the top of the session panes — and for
-   * anything the host reports via `protectedPids`.
+   * anything the host reports via `protectedPids`. Refused too when the system
+   * let no signal through because every process left runs as another user.
    */
   async kill(pid: number, signal: unknown = "SIGTERM"): Promise<KillResult> {
     if (!SYSTEM_STATUS_SUPPORTED) {
@@ -1280,6 +1284,7 @@ export class SystemStatusService {
     }
 
     let killed = 0;
+    let denied = false;
     for (const target of targets) {
       const identity = await readProcIdentity(target.pid);
       if (identity === null || identity.starttime !== target.starttime) {
@@ -1288,12 +1293,21 @@ export class SystemStatusService {
       try {
         process.kill(target.pid, signal);
         killed += 1;
-      } catch {
-        // Already gone (ESRCH) or not ours (EPERM) — best-effort by design.
+      } catch (error) {
+        // Best-effort: already gone (ESRCH) or another user's (EPERM).
+        denied ||= (error as NodeJS.ErrnoException).code === "EPERM";
       }
     }
     // The tree just changed; don't let a poll a moment later show the corpses.
     this.treeCache = null;
+    // Our tree can hold another user's process (a `sudo` in a terminal tab).
+    if (killed === 0 && denied) {
+      return {
+        ok: false,
+        code: "PROCESS_NOT_MANAGED",
+        error: "Process runs as another user, so the daemon is not allowed to signal it."
+      };
+    }
     return { ok: true, killed, signal };
   }
 
