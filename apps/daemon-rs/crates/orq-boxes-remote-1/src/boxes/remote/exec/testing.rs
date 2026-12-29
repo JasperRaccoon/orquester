@@ -25,7 +25,7 @@ use std::ops::Deref;
 use std::rc::{Rc, Weak};
 
 /// `setImmediate(f)`: after the streams' pending work.
-fn set_immediate(f: impl FnOnce() + 'static) {
+pub(crate) fn set_immediate(f: impl FnOnce() + 'static) {
     rt::spawn(async move {
         rt::promise::after_microtasks(12).await;
         f();

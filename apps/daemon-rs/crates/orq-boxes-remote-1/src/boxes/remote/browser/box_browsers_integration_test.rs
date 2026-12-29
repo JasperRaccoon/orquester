@@ -7,7 +7,7 @@
 //! `proc.signal`, `proc.release` and a watching `attach` over the real child processes.
 use super::box_browsers_test::{installed, manager, project};
 use super::*;
-use crate::boxes::remote::exec::testing::{box_record, fake_boxes};
+use crate::boxes::remote::exec::testing::{box_record, fake_boxes, set_immediate};
 use orq_api_5::api_pkg::{BrowserNavAction, BrowserPickPayload, BrowserRunsIn, BrowserStateMessage, BrowserStatus, BrowserSummary};
 use orq_boxes_1::boxes::contracts::BoxProcessEvents;
 use orq_boxes_client_1::boxes::testing::{BoxSysInfoOverrides, LocalBoxConnection, LocalBoxConnectionOptions, ScriptedProcess, local_box_connection};
@@ -27,14 +27,6 @@ fn skip() -> bool {
         eprintln!("skipped: {CHROME} is not installed");
     }
     missing
-}
-
-fn set_immediate(f: impl FnOnce() + 'static) {
-    rt::spawn(async move {
-        rt::promise::after_microtasks(12).await;
-        f();
-    })
-    .detach();
 }
 
 struct Detached {
