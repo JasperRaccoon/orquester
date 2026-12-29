@@ -459,8 +459,6 @@ interface LeaseState {
   sessionOpen: boolean;
   /** Android pixels per dp from a snapshot, when the lease has no screen. */
   density: number | null;
-  /** The screen in points from a snapshot's viewport. */
-  viewport: { width: number; height: number } | null;
 }
 
 const LOG_LINES = 300;
@@ -512,7 +510,7 @@ export function createDeviceActionExecutor(deps: DeviceActionExecutorDeps): Devi
   const stateOf = (lease: StoredDeviceLease): LeaseState => {
     let state = states.get(lease.id);
     if (!state) {
-      state = { refs: {}, sessionOpen: false, density: null, viewport: null };
+      state = { refs: {}, sessionOpen: false, density: null };
       states.set(lease.id, state);
     }
     return state;
@@ -596,10 +594,31 @@ export function createDeviceActionExecutor(deps: DeviceActionExecutorDeps): Devi
     if (typeof android?.pixelDensity === "number" && android.pixelDensity > 0) state.density = android.pixelDensity;
     const upp = unitsPerPoint(ctx.lease, state);
     const viewport = data.viewport as { width?: unknown; height?: unknown } | undefined;
-    if (typeof viewport?.width === "number" && typeof viewport.height === "number") state.viewport = { width: viewport.width / upp, height: viewport.height / upp };
+    const sized = typeof viewport?.width === "number" && typeof viewport.height === "number";
     const rendered = renderSnapshot(data, upp);
     state.refs = rendered.refs;
-    return rendered;
+    return { ...rendered, viewport: sized ? { width: (viewport.width as number) / upp, height: (viewport.height as number) / upp } : null };
+  };
+
+  /**
+   * The screen in points as it is now. The lease's size is the boot's: a rotation or a fold, the
+   * agent's or the user's, changes it, so it stands in only when the device does not tell.
+   */
+  const currentScreen = async (ctx: DeviceActionContext, signal: AbortSignal): Promise<{ width: number; height: number } | null> => {
+    const { lease } = ctx;
+    const booted = lease.screen ? { width: lease.screen.width, height: lease.screen.height } : null;
+    try {
+      if (platformOf(lease) === "ios") return (await snapshot(ctx, signal)).viewport ?? booted;
+      const state = stateOf(lease);
+      if (!booted && state.density === null) await snapshot(ctx, signal);
+      const displays = await hostRun(ctx, "adb", ["-s", lease.deviceId!, "shell", "dumpsys", "window", "displays"], signal, "Reading the screen size");
+      const size = /\bcur=(\d+)x(\d+)/.exec(displays);
+      const upp = unitsPerPoint(lease, state);
+      return size ? { width: Number(size[1]) / upp, height: Number(size[2]) / upp } : booted;
+    } catch (error) {
+      if (signal.aborted || !booted) throw error;
+      return booted;
+    }
   };
 
   const special = async (ctx: DeviceActionContext, input: DeviceActionInput, kind: "snapshot" | "screenshot" | "logs" | "rotate-emulator", signal: AbortSignal): Promise<DeviceActionOutcome> => {
@@ -655,13 +674,10 @@ export function createDeviceActionExecutor(deps: DeviceActionExecutorDeps): Devi
     const { lease } = ctx;
     if (lease.deviceId === null) throw new DeviceError("UNAVAILABLE", "The device is still starting. Call list_devices to see when it is ready.");
     const state = stateOf(lease);
-    let upp = unitsPerPoint(lease, state);
-    const screenPoints = () => (lease.screen ? { width: lease.screen.width, height: lease.screen.height } : state.viewport);
-    if (input.action === "swipe" && input.direction !== undefined && !screenPoints()) {
-      await snapshot(ctx, signal);
-      upp = unitsPerPoint(lease, state);
-    }
-    const plan = planAction(input, { platform: platformOf(lease), deviceId: lease.deviceId, unitsPerPoint: upp, screen: screenPoints() });
+    const directed = input.action === "swipe" && input.direction !== undefined;
+    const screen = directed ? await currentScreen(ctx, signal) : null;
+    const upp = unitsPerPoint(lease, state);
+    const plan = planAction(input, { platform: platformOf(lease), deviceId: lease.deviceId, unitsPerPoint: upp, screen });
     if (plan.via === "special") return special(ctx, input, plan.kind, signal);
     if (plan.via === "host") {
       for (const args of plan.calls) await hostRun(ctx, plan.tool, args, signal, defaultSummary(input));
@@ -700,6 +716,11 @@ export function createDeviceActionExecutor(deps: DeviceActionExecutorDeps): Devi
         const to = input.to ?? pointOf(data, "x2", "y2", upp);
         if (from) outcome.from = from;
         if (to) outcome.to = to;
+        if (directed && platformOf(lease) === "ios") {
+          // The size came from a snapshot, which re-issued the refs.
+          state.refs = {};
+          outcome.text = "Refs from earlier snapshots expired: take a snapshot.";
+        }
         break;
       }
       case "scroll": {

@@ -143,6 +143,27 @@ async fn actions_reach_the_agent_device_protocol() {
     refused(execute(&executor, &ios, json!({ "action": "press", "key": "lock" })).await, "INVALID_ARGUMENT", "");
 }
 
+/// execute: a swipe by direction fits the screen as it is after a rotation or a fold, not as it was at boot
+#[rt::test]
+async fn a_directed_swipe_fits_the_current_screen() {
+    let (agent, executor) = scripted(|calls| match command(calls) {
+        "snapshot" => ok(json!({ "nodes": [], "viewport": { "x": 0, "y": 0, "width": 500, "height": 300 } })),
+        _ => ok(json!({})),
+    });
+    let host = FakeDeviceHost::local();
+    let swipe = json!({ "action": "swipe", "direction": "up" });
+    // The device does not tell: the boot's size.
+    execute(&executor, &android(&host), swipe.clone()).await.unwrap();
+    assert_eq!(agent.last(), call("swipe", &["360", "896", "360", "384"], None));
+    let displays = "  Display: mDisplayId=0\n    init=720x1280 320dpi cur=1280x720 app=1280x656\n";
+    host.run_impl.replace(Rc::new(|_, _| Box::pin(async { Ok(printed(displays)) })));
+    execute(&executor, &android(&host), swipe.clone()).await.unwrap();
+    assert_eq!(agent.last(), call("swipe", &["640", "504", "640", "216"], None));
+
+    execute(&executor, &ios(&mac_host(), json!({ "id": "ios" })), swipe).await.unwrap();
+    assert_eq!(agent.last(), call("swipe", &["250", "210", "250", "90"], None));
+}
+
 /// execute: snapshot keeps refs; a ref tap logs its point, target and diff; fill keeps its text out of argv
 #[rt::test]
 async fn a_ref_tap_logs_its_point_and_fill_keeps_its_text_private() {

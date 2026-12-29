@@ -68,6 +68,23 @@ class ScriptedAgentDevice implements AgentDeviceClient {
   }
 }
 
+test("execute: a swipe by direction fits the screen as it is after a rotation or a fold, not as it was at boot", async () => {
+  const agent = new ScriptedAgentDevice((command) => ok(command === "snapshot" ? { nodes: [], viewport: { x: 0, y: 0, width: 500, height: 300 } } : {}));
+  const executor = createDeviceActionExecutor({ agentDevice: agent, logger: quiet });
+  const host = new FakeDeviceHost();
+  const swipe: DeviceActionInput = { action: "swipe", direction: "up" };
+  // The device does not tell: the boot's size.
+  await executor.execute({ host, lease: lease() }, swipe, signal);
+  assert.deepEqual(agent.calls.at(-1), { command: "swipe", args: ["360", "896", "360", "384"] });
+  host.runImpl = async () => ({ exitCode: 0, stdout: "  Display: mDisplayId=0\n    init=720x1280 320dpi cur=1280x720 app=1280x656\n", stderr: "" });
+  await executor.execute({ host, lease: lease() }, swipe, signal);
+  assert.deepEqual(agent.calls.at(-1), { command: "swipe", args: ["640", "504", "640", "216"] });
+
+  const mac = new FakeDeviceHost("box:mac", "box", ["ios"]);
+  await executor.execute({ host: mac, lease: lease({ id: "ios", platform: "ios", deviceId: "UDID-1" }) }, swipe, signal);
+  assert.deepEqual(agent.calls.at(-1), { command: "swipe", args: ["250", "210", "250", "90"] });
+});
+
 test("execute: snapshot keeps refs; a ref tap logs its point, target and diff; fill keeps its text out of argv", async () => {
   const agent = new ScriptedAgentDevice((command) => {
     if (command === "snapshot") return result("snapshot-noopen");

@@ -564,8 +564,6 @@ struct LeaseState {
     session_open: Cell<bool>,
     /// Android pixels per dp from a snapshot, when the lease has no screen.
     density: Cell<Option<f64>>,
-    /// The screen in points from a snapshot's viewport.
-    viewport: Cell<Option<ScreenSize>>,
 }
 impl LeaseState {
     fn expire_refs(&self) {
@@ -720,7 +718,8 @@ impl Executor {
         Ok(result.stdout)
     }
 
-    async fn snapshot(&self, ctx: &DeviceActionContext, signal: &AbortSignal) -> rt::Result<RenderedSnapshot> {
+    /// The snapshot, and the screen in points when it told its viewport.
+    async fn snapshot(&self, ctx: &DeviceActionContext, signal: &AbortSignal) -> rt::Result<(RenderedSnapshot, Option<ScreenSize>)> {
         let state = self.state_of(&ctx.lease);
         let data = self.call(ctx, "snapshot", &strings(["-i"]), signal, &CallOptions::timeout(45_000)).await?;
         let number = |key: &str, field: &str| data.get(key).and_then(|value| json::get_num(value, &[field]));
@@ -728,12 +727,37 @@ impl Executor {
             state.density.set(Some(density));
         }
         let upp = units_per_point(&ctx.lease, &state);
-        if let (Some(width), Some(height)) = (number("viewport", "width"), number("viewport", "height")) {
-            state.viewport.set(Some(ScreenSize { width: width / upp, height: height / upp }));
-        }
+        let viewport = number("viewport", "width").zip(number("viewport", "height"));
+        let viewport = viewport.map(|(width, height)| ScreenSize { width: width / upp, height: height / upp });
         let rendered = render_snapshot(&data, upp);
         state.refs.replace(rendered.refs.clone());
-        Ok(rendered)
+        Ok((rendered, viewport))
+    }
+
+    /// The screen in points as it is now. The lease's size is the boot's: a rotation or a fold, the agent's or the user's, changes it, so it
+    /// stands in only when the device does not tell.
+    async fn current_screen(&self, ctx: &DeviceActionContext, device_id: &str, signal: &AbortSignal) -> rt::Result<Option<ScreenSize>> {
+        let lease = &ctx.lease;
+        let booted = lease.screen.as_ref().and_then(Option::as_ref).map(|screen| ScreenSize { width: screen.width, height: screen.height });
+        let read = async {
+            if platform_of(lease) == DevicePlatform::Ios {
+                return Ok(self.snapshot(ctx, signal).await?.1);
+            }
+            let state = self.state_of(lease);
+            if booted.is_none() && state.density.get().is_none() {
+                self.snapshot(ctx, signal).await?;
+            }
+            let args = strings(["-s", device_id, "shell", "dumpsys", "window", "displays"]);
+            let displays = self.host_run(ctx, DeviceHostTool::Adb, &args, signal, "Reading the screen size").await?;
+            let upp = units_per_point(lease, &state);
+            let size = rt::re!(r"\bcur=(\d+)x(\d+)").exec(&displays);
+            Ok(size.map(|size| ScreenSize { width: num::number(size.str(1)) / upp, height: num::number(size.str(2)) / upp }))
+        };
+        match read.await {
+            Ok(screen) => Ok(screen.or(booted)),
+            Err(error) if signal.aborted() || booted.is_none() => Err(error),
+            Err(_) => Ok(booted),
+        }
     }
 
     async fn screenshot(&self, ctx: &DeviceActionContext, signal: &AbortSignal) -> rt::Result<DeviceActionOutcome> {
@@ -756,7 +780,7 @@ impl Executor {
     async fn special(&self, ctx: &DeviceActionContext, input: &DeviceActionInput, device_id: &str, kind: Special, signal: &AbortSignal) -> rt::Result<DeviceActionOutcome> {
         match kind {
             Special::Snapshot => {
-                let rendered = self.snapshot(ctx, signal).await?;
+                let (rendered, _) = self.snapshot(ctx, signal).await?;
                 let summary = format!("Read the screen ({} elements)", rendered.count);
                 Ok(DeviceActionOutcome { text: Some(rendered.text), summary: Some(summary), refs: Some(rendered.refs), ..Default::default() })
             }
@@ -803,16 +827,10 @@ impl Executor {
             return Err(unavailable("The device is still starting. Call list_devices to see when it is ready."));
         };
         let state = self.state_of(lease);
-        let mut upp = units_per_point(lease, &state);
-        let screen_points = || match lease.screen.as_ref().and_then(Option::as_ref) {
-            Some(screen) => Some(ScreenSize { width: screen.width, height: screen.height }),
-            None => state.viewport.get(),
-        };
-        if input.action == DeviceActionKind::Swipe && input.direction.is_some() && screen_points().is_none() {
-            self.snapshot(ctx, signal).await?;
-            upp = units_per_point(lease, &state);
-        }
-        let plan = plan_action(input, &PlanContext { platform: platform_of(lease), device_id, units_per_point: upp, screen: screen_points() })?;
+        let directed = input.action == DeviceActionKind::Swipe && input.direction.is_some();
+        let screen = if directed { self.current_screen(ctx, device_id, signal).await? } else { None };
+        let upp = units_per_point(lease, &state);
+        let plan = plan_action(input, &PlanContext { platform: platform_of(lease), device_id, units_per_point: upp, screen })?;
         let AgentDeviceCall { command, args, options } = match plan {
             ActionPlan::Special(kind) => return self.special(ctx, input, device_id, kind, signal).await,
             ActionPlan::Host { tool, args } => {
@@ -848,6 +866,11 @@ impl Executor {
             DeviceActionKind::Swipe => {
                 outcome.from = input.from.or_else(|| point_of(&data, "x1", "y1", upp));
                 outcome.to = input.to.or_else(|| point_of(&data, "x2", "y2", upp));
+                if directed && platform_of(lease) == DevicePlatform::Ios {
+                    // The size came from a snapshot, which re-issued the refs.
+                    state.expire_refs();
+                    outcome.text = Some("Refs from earlier snapshots expired: take a snapshot.".to_owned());
+                }
             }
             DeviceActionKind::Scroll => {
                 outcome.from = point_of(&data, "x1", "y1", upp);
