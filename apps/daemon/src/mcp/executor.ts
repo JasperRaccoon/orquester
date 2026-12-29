@@ -20,7 +20,7 @@
  * {credentialId}` for an external client (`./principal.ts`).
  */
 
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { basename } from "node:path";
 
 import { z } from "zod";
@@ -42,7 +42,7 @@ import {
   type ToolApprovalReference,
   type WorkspaceSummary
 } from "@orquester/api";
-import type { CallerPrincipal } from "@orquester/api/agent-chat";
+import { agentAdapterLabel, type CallerPrincipal } from "@orquester/api/agent-chat";
 
 import { canonicalProject, projectNamesFor, type CanonicalProject } from "./addressing.ts";
 import { audienceShape } from "./catalog/contract.ts";
@@ -155,19 +155,6 @@ function deepFreeze<T>(value: T): T {
   return value;
 }
 
-/** SHA-256 of a value's canonical JSON (sorted keys). */
-export function argumentsHash(value: unknown): string {
-  const canonical = (v: unknown): unknown =>
-    Array.isArray(v)
-      ? v.map(canonical)
-      : v !== null && typeof v === "object"
-        ? Object.fromEntries(Object.keys(v as Record<string, unknown>).sort().map((key) => [key, canonical((v as Record<string, unknown>)[key])]))
-        : v;
-  return createHash("sha256").update(JSON.stringify(canonical(value)) ?? "undefined").digest("hex");
-}
-
-const AGENT_LABELS: Readonly<Record<string, string>> = { claude: "Claude", codex: "Codex", grok: "Grok", opencode: "OpenCode" };
-
 /** The agent's own reason (`reason` on every Admin tool), when the arguments carry one. */
 function agentReason(args: unknown): string | undefined {
   const reason = (args as { reason?: unknown } | null)?.reason;
@@ -201,7 +188,7 @@ async function gitAccountLabels(api: DaemonApi): Promise<Map<string, string>> {
 
 /** The card a boundary decision opens when the tool has no `approval()` of its own. */
 function boundaryPreview(tool: AnyOrquesterTool, caller: ThreadCaller, args: unknown, decision: Extract<GateDecision, { kind: "card" }>, where: string): ApprovalPreview {
-  const agent = AGENT_LABELS[caller.agentId] ?? caller.agentId;
+  const agent = agentAdapterLabel(caller.agentId);
   const sections: ApprovalPreviewSection[] = [
     { kind: "text", text: `${agent} asks for ${decision.reason} with ${tool.name}.` },
     { kind: "code", title: "Arguments", language: "json", text: JSON.stringify(args, null, 2) }
@@ -225,14 +212,10 @@ interface CallRecord {
  * no secrets: ids, kind, family, the card's title, the outcome and the user's deny reason.
  */
 export function withApprovalReference(result: CallToolResult, reference: ToolApprovalReference): CallToolResult {
-  const structured =
-    result.structuredContent !== null && typeof result.structuredContent === "object" && !Array.isArray(result.structuredContent)
-      ? (result.structuredContent as Record<string, unknown>)
-      : {};
   return {
     ...result,
-    content: [...(Array.isArray(result.content) ? result.content : []), { type: "text", text: JSON.stringify({ [TOOL_APPROVAL_REFERENCE_KEY]: reference }) }],
-    structuredContent: { ...structured, [TOOL_APPROVAL_REFERENCE_KEY]: reference }
+    content: [...result.content, { type: "text", text: JSON.stringify({ [TOOL_APPROVAL_REFERENCE_KEY]: reference }) }],
+    structuredContent: { ...result.structuredContent, [TOOL_APPROVAL_REFERENCE_KEY]: reference }
   };
 }
 
@@ -342,9 +325,6 @@ async function execute(deps: ExecutorDeps, call: { name: string; arguments: unkn
           approval = once;
           record.reference = withoutChosenGrant(record.reference, outcome);
         }
-      } else if (outcome.grantChosen === true) {
-        // A port that recorded the grant at answer time (test doubles): its children join it now.
-        await recordChildrenInGrant(deps, caller, card, approval);
       }
     }
   }
@@ -379,9 +359,7 @@ type CardOutcome =
       family: string;
       frozenArgs: Record<string, unknown>;
       reference: ToolApprovalReference;
-      /** The user chose a grant on this card (sub-workflows join that grant). */
-      grantChosen?: boolean;
-      /** Records the chosen grant (the real port defers it until the post-card gate re-run passed). */
+      /** Records the grant the user chose on this card, which its sub-workflows join (the real port defers it until the post-card gate re-run passed). */
       commitGrant?: () => Promise<{ grantId: string; grantScope: "chat" | "project" } | null>;
     }
   | { kind: "refused"; error: ToolError; reference: ToolApprovalReference }
@@ -399,9 +377,8 @@ async function passCard(
   ownProject: CanonicalProject | null
 ): Promise<CardOutcome> {
   const port = deps.approvals === undefined ? executorPorts.approvals : deps.approvals;
-  // What runs is what was shown: a deep, frozen copy, hashed.
+  // What runs is what was shown: a deep, frozen copy.
   const frozenArgs = deepFreeze(structuredClone(args));
-  const hash = argumentsHash(frozenArgs);
   const where = facts.targets.find((target) => target.class !== "own");
   const awayWorkspace = facts.pendingTargets[0]?.workspace ?? facts.workspaceTargets.find((target) => target.class !== "own")?.workspace;
   const unknown = facts.unknownTargets[0];
@@ -525,10 +502,6 @@ async function passCard(
     ...(outcome.outcome === "approved" && outcome.grantId && outcome.grantScope ? { grantScope: outcome.grantScope } : {}),
     ...(outcome.outcome === "denied" && outcome.reason ? { reason: clipText(outcome.reason, TOOL_APPROVAL_DENY_REASON_MAX_CHARS) } : {})
   };
-  // The user answered: the row keeps that answer even when the call is refused for staleness.
-  if (argumentsHash(frozenArgs) !== hash) {
-    return { kind: "refused", reference, error: new ToolError("PREVIEW_STALE", "The arguments changed after the card opened; nothing was done.") };
-  }
   switch (outcome.outcome) {
     case "approved":
       return {
@@ -545,7 +518,6 @@ async function passCard(
         preview,
         family,
         frozenArgs,
-        ...(outcome.grantChosen !== undefined ? { grantChosen: true } : {}),
         ...(outcome.grantChosen !== undefined && outcome.commitGrant ? { commitGrant: outcome.commitGrant } : {})
       };
     case "denied":
@@ -594,7 +566,7 @@ async function callersInOneGrant(port: ApprovalPort, caller: ThreadCaller, proje
 }
 
 /** The tool row's reference without the grant a card chose but that was never recorded. */
-function withoutChosenGrant(reference: ToolApprovalReference | undefined, outcome: { grantChosen?: boolean; commitGrant?: unknown }): ToolApprovalReference | undefined {
+function withoutChosenGrant(reference: ToolApprovalReference | undefined, outcome: { commitGrant?: unknown }): ToolApprovalReference | undefined {
   if (!reference || !outcome.commitGrant) return reference;
   const { grantId: _id, grantScope: _scope, ...rest } = reference;
   return rest;

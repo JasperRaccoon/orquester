@@ -8,14 +8,14 @@ use crate::assert_matches_re;
 use crate::support::*;
 use indexmap::IndexSet;
 use mcp_sdk::types::CallToolResult;
-use orq_api_5::api_pkg::Workflow;
+use orq_api_5::api_pkg::{ToolApprovalGrantScope, Workflow};
 use orq_api_agent_chat_13::api_pkg::agent_chat::RuntimeMode;
 use orq_contracts_1::mcp::daemon_api_contract::DaemonApi;
 use orq_mcp_1::mcp::result::MAX_RESULT_BYTES;
 use orq_mcp_3::mcp::testing::{FakeDaemonApi, ServeWorkflowReferencesOptions, bus_event_on, serve_workflow_references};
 use orq_mcp_7::mcp::executor::{CallEnv, ExecutorDeps, ToolCall, execute_tool_call};
 use orq_mcp_catalog_1::mcp::catalog::approval_double::{CardAnswer, FakeApprovalPort};
-use orq_mcp_catalog_1::mcp::catalog::contract::{ApprovalOutcome, ApprovedOutcome, ThreadCaller};
+use orq_mcp_catalog_1::mcp::catalog::contract::{ApprovalOutcome, ApprovedOutcome, CommitGrant, CommittedGrant, ThreadCaller};
 use orq_mcp_tools_2::mcp::tools::workflow_preview::{changes_secret_use, workflow_union, workflows_referencing_prompt};
 use rt::abort::{AbortController, AbortSignal};
 use rt::{Deferred, json, str16};
@@ -1565,7 +1565,7 @@ async fn a_caller_outside_the_grant_cards() {
     let stored = Rc::new(RefCell::new(vec![read(&child), read(&user_parent)]));
     let unreadable: Rc<RefCell<Vec<Value>>> = Rc::default();
     let (workflows, records) = (stored.clone(), unreadable.clone());
-    let options = ServeWorkflowReferencesOptions { unreadable: Some(Rc::new(move || records.borrow().clone())), ..Default::default() };
+    let options = ServeWorkflowReferencesOptions { unreadable: Some(Rc::new(move || records.borrow().clone())) };
     serve_workflow_references(&s.api, move || workflows.borrow().clone(), options);
     let reference_reads = || {
         let index = |call: &&Value| call["method"] == "GET" && text_of(call, "path").starts_with("/api/workflow-references/");
@@ -1740,8 +1740,8 @@ async fn a_create_records_its_children_when_the_grant_is_chosen() {
     let entry = |id: &str| (id.to_owned(), "g_9".to_owned());
     s.call_chat("create_workflow", calling_the_child(), &port).await;
     assert_eq!(recorded(), [entry("wf-new")], "joining: only the new workflow (after it ran)");
-    let chosen = orq_api_5::api_pkg::ToolApprovalGrantScope::from_name("chat");
-    port.answer_with(ApprovalOutcome::from(ApprovedOutcome { grant_chosen: chosen, ..joining }));
+    let commit = CommitGrant::new(|| async { Ok(Some(CommittedGrant { grant_id: "g_9".into(), grant_scope: ToolApprovalGrantScope::Chat })) });
+    port.answer_with(ApprovalOutcome::from(ApprovedOutcome { grant_chosen: Some(ToolApprovalGrantScope::Chat), commit_grant: Some(commit), ..joining }));
     s.call_chat("create_workflow", calling_the_child(), &port).await;
     assert_eq!(recorded()[1..], [entry("wf-child"), entry("wf-new")], "an explicit grant choice records the child too");
 }
@@ -1878,7 +1878,7 @@ async fn workflows_referencing_a_prompt() {
     let stored = vec![read(s.definition_with(uses)), read(s.definition_with(other))];
     let unreadable: Rc<RefCell<Vec<Value>>> = Rc::default();
     let records = unreadable.clone();
-    let options = ServeWorkflowReferencesOptions { unreadable: Some(Rc::new(move || records.borrow().clone())), ..Default::default() };
+    let options = ServeWorkflowReferencesOptions { unreadable: Some(Rc::new(move || records.borrow().clone())) };
     serve_workflow_references(&s.api, move || stored.clone(), options);
     let found = workflows_referencing_prompt(&*s.api, "p1").await.unwrap().unwrap();
     assert_eq!(found.len(), 1);

@@ -17,10 +17,9 @@ use orq_mcp_3::mcp::testing::FakeDaemonApi;
 use orq_mcp_7::mcp::executor::{CallEnv, ExecutorDeps, RefreshCaller, ToolCall, execute_tool_call};
 use orq_mcp_catalog_1::mcp::catalog::approval_double::FakeApprovalPort;
 use orq_mcp_catalog_1::mcp::catalog::contract::{
-    AnyOrquesterTool, ApprovalCancelReason, ApprovalOutcome, ApprovalPreview, ApprovedOutcome, Audience, CallApproval,
-    CallApprovalOutcome, CallContext, CallerExchange, CommitGrant, CommittedGrant, MUTATING, OrquesterTool, PendingProject, PerCall,
-    ProvenanceOptions, READ_ONLY, ScopeClaim, ScopeContext, ScopeResolution, ThreadCaller, Tier, ToolArgs, ToolCaller, ToolResultKind,
-    ToolRunResult, ToolSpec, ToolsetId, WorkflowInGrant, define_tool,
+    AnyOrquesterTool, ApprovalCancelReason, ApprovalOutcome, ApprovalPreview, ApprovedOutcome, Audience, CallApproval, CallApprovalOutcome, CallContext,
+    CallerExchange, CommitGrant, CommittedGrant, MUTATING, OrquesterTool, PendingProject, PerCall, ProvenanceOptions, READ_ONLY, ScopeClaim, ScopeContext,
+    ScopeResolution, ThreadCaller, Tier, ToolArgs, ToolCaller, ToolRunResult, ToolSpec, ToolsetId, WorkflowInGrant, define_tool,
 };
 use orq_mcp_gate_1::mcp::gate::turn_policy::NEW_SESSION;
 use rt::abort::{AbortController, AbortSignal};
@@ -79,7 +78,6 @@ fn spec(name: &str, title: &str, input: ZodRawShape, audiences: &[Audience], tie
         toolset: ToolsetId::Core,
         tier,
         annotations,
-        result_kind: ToolResultKind::Json,
     }
 }
 fn no_input() -> ZodRawShape {
@@ -135,10 +133,7 @@ fn rig(over: Over) -> Rig {
     };
     let both_input = z::shape([("text", z::string()), ("delegate", z::boolean().optional()), ("value", z::string().optional())]);
     let desktop_input = z::shape([("command", z::string()), ("reason", z::string().optional()), ("big", z::boolean().optional())]);
-    let mut notes = spec("notes_tool", "Notes", no_input(), CHAT, Tier::Act);
-    notes.toolset = ToolsetId::Notes;
-    let mut image = spec("image", "Image", no_input(), CHAT, Tier::Read);
-    image.result_kind = ToolResultKind::Image;
+    let image = spec("image", "Image", no_input(), CHAT, Tier::Read);
     let mut tools: Vec<AnyOrquesterTool> = vec![
         define_tool(
             OrquesterTool::new(spec("both_ways", "Both ways", both_input, BOTH, Tier::Read), fixed(claim()), record(nothing))
@@ -146,7 +141,6 @@ fn rig(over: Over) -> Rig {
                 .with_external_only_input(&["value"]),
         ),
         define_tool(OrquesterTool::new(spec("chat_only", "Chat only", no_input(), CHAT, Tier::Read), fixed(claim()), record(nothing))),
-        define_tool(OrquesterTool::new(notes, fixed(ScopeClaim { writes: true, ..claim() }), record(nothing))),
         define_tool(
             OrquesterTool::new(spec("open_desktop", "Open a desktop", desktop_input, BOTH, Tier::Admin), fixed(writes_in(&own)), record(nothing))
                 .with_admin_family(AdminFamily::Desktops)
@@ -312,17 +306,14 @@ async fn strict_parse_per_audience() {
     ok(&r.call_as("both_ways", json!({ "text": "a", "value": "v" }), EXTERNAL).await);
 }
 
-/// TOOL_NOT_FOUND for another audience's tool or an unknown name; a tool of any group runs for any chat (no switch)
+/// TOOL_NOT_FOUND for another audience's tool or an unknown name
 #[rt::test]
-async fn tool_not_found_and_no_switch() {
+async fn tool_not_found_for_another_audience_or_an_unknown_name() {
     let r = plain();
     refused(&r.call_as("chat_only", json!({}), EXTERNAL).await, "TOOL_NOT_FOUND");
     let unknown = r.call(&"x".repeat(5_000), json!({})).await;
     assert!(refused(&unknown, "TOOL_NOT_FOUND").len() < 200, "the name is quoted capped");
     assert_eq!(r.ran(), 0);
-    // `notes` was an off-by-default toolset: its tools now run like any other, for every agent.
-    ok(&r.call("notes_tool", json!({})).await);
-    assert_eq!(r.ran(), 1);
 }
 
 /// Admin from a workflow-owned chat is ADMIN_NOT_AVAILABLE at once: no preview, no card, no run

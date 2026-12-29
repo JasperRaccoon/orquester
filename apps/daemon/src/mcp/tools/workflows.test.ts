@@ -1219,7 +1219,7 @@ test("a create records its children only on an explicit grant choice", async (t)
   const port = new FakeApprovalPort({ outcome: "approved", approvalId: "", grantId: "g_9" });
   await call(api, "create_workflow", { ...draft(), nodes, edges: [] }, { who: chat(api), port });
   assert.deepEqual(port.recorded.map((r) => r.workflowId), ["wf-new"], "joining: only the new workflow (after it ran)");
-  port.answerWith({ outcome: "approved", approvalId: "", grantId: "g_9", grantChosen: "chat" });
+  port.answerWith({ outcome: "approved", approvalId: "", grantId: "g_9", grantChosen: "chat", commitGrant: async () => ({ grantId: "g_9", grantScope: "chat" }) });
   await call(api, "create_workflow", { ...draft(), nodes, edges: [] }, { who: chat(api), port });
   assert.deepEqual(port.recorded.slice(1).map((r) => [r.workflowId, r.grantId]), [["wf-child", "g_9"], ["wf-new", "g_9"]], "an explicit grant choice records the child too");
 });

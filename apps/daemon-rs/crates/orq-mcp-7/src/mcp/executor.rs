@@ -26,7 +26,8 @@ use orq_api_5::api_pkg::{
     sanitize_approval_label,
 };
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
-    AgentPrincipal, BuildThreadMessageInput, CallerPrincipal, InteractionMode, PrincipalExchange, RuntimeMode, ThreadHeadQuery, build_thread_message,
+    AgentPrincipal, BuildThreadMessageInput, CallerPrincipal, InteractionMode, PrincipalExchange, RuntimeMode, ThreadHeadQuery, agent_adapter_label,
+    build_thread_message,
 };
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonApi, DaemonMethod};
 use orq_mcp_1::mcp::errors::ToolError;
@@ -45,7 +46,7 @@ use orq_mcp_gate_1::mcp::gate::scope::gate_facts;
 use orq_mcp_gate_1::mcp::gate::turn_policy::{NEW_SESSION, assert_exchange_room, assert_target_mode_not_broader, caused_by_for};
 use orq_session_tools_1::session_tools::contract::SessionSecretRequests;
 use rt::abort::AbortSignal;
-use rt::{LocalBoxFuture, Result, console, json, sort, str16};
+use rt::{LocalBoxFuture, Result, console, json, str16};
 use serde_json::{Map, Value};
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -176,35 +177,6 @@ fn permission_denied(message: String) -> rt::Error {
     ToolError::new("PERMISSION_DENIED", message).into()
 }
 
-/// SHA-256 (hex) of a value's canonical JSON (sorted keys).
-pub fn arguments_hash(value: &Value) -> String {
-    fn canonical(value: &Value) -> Value {
-        match value {
-            Value::Array(items) => items.iter().map(canonical).collect(),
-            Value::Object(fields) => {
-                let mut keys: Vec<&String> = fields.keys().collect();
-                sort::sort(&mut keys);
-                let mut sorted: Map<String, Value> =
-                    keys.into_iter().filter_map(|key| Some((key.clone(), canonical(fields.get(key)?)))).collect();
-                json::order_keys(&mut sorted);
-                Value::Object(sorted)
-            }
-            value => value.clone(),
-        }
-    }
-    rt::crypto::sha256_hex(json::stringify(&canonical(value)))
-}
-
-fn agent_label(agent_id: &str) -> &str {
-    match agent_id {
-        "claude" => "Claude",
-        "codex" => "Codex",
-        "grok" => "Grok",
-        "opencode" => "OpenCode",
-        other => other,
-    }
-}
-
 /// The agent's own reason (`reason` on every Admin tool), when the arguments carry one.
 fn agent_reason(args: &ToolArgs) -> Option<String> {
     let reason = args.get("reason")?.as_str().filter(|reason| !str16::trim(reason).is_empty())?;
@@ -242,7 +214,7 @@ async fn git_account_labels(api: &Rc<dyn DaemonApi>) -> HashMap<String, String> 
 
 /// The card a boundary decision opens when the tool has no `approval` of its own.
 fn boundary_preview(tool: &AnyOrquesterTool, caller: &ThreadCaller, args: &ToolArgs, decision: &GateCard, place: &str) -> ApprovalPreview {
-    let agent = agent_label(caller.agent_id.as_str());
+    let agent = agent_adapter_label(caller.agent_id.as_str());
     let sections = vec![
         ApprovalPreviewSection::Text { title: None, text: format!("{agent} asks for {} with {}.", decision.reason, tool.name), partial: None },
         ApprovalPreviewSection::Code {
@@ -426,9 +398,6 @@ async fn execute(deps: &ExecutorDeps, call: ToolCall, env: CallEnv, record: &mut
                         granted.grant_id = None;
                         record.reference = Some(without_chosen_grant(&passed));
                     }
-                } else if passed.grant_chosen {
-                    // A port that recorded the grant at answer time (test doubles): its children join it now.
-                    record_children_in_grant(deps, &current, &shown, &granted).await;
                 }
                 approval = Some(granted);
                 card = Some(shown);
@@ -466,9 +435,7 @@ struct Passed {
     family: ApprovalFamily,
     frozen_args: ToolArgs,
     reference: ToolApprovalReference,
-    /// The user chose a grant on this card (sub-workflows join that grant).
-    grant_chosen: bool,
-    /// Records the chosen grant (the real port defers it until the post-card gate re-run passed).
+    /// Records the grant the user chose on this card, which its sub-workflows join (the real port defers it until the post-card gate re-run passed).
     commit_grant: Option<CommitGrant>,
 }
 
@@ -491,9 +458,8 @@ async fn pass_card(
     own_project: Option<&CanonicalProject>,
 ) -> Result<CardOutcome> {
     let port = deps.port();
-    // What runs is what was shown: a deep copy nothing can change, hashed.
+    // What runs is what was shown: a deep copy nothing can change.
     let frozen_args = args.clone();
-    let hash = arguments_hash(&Value::Object(frozen_args.clone()));
     let away = facts.targets.iter().find(|target| target.class != TargetClass::Own);
     let away_workspace = facts
         .pending_targets
@@ -582,7 +548,6 @@ async fn pass_card(
                 family,
                 frozen_args,
                 reference,
-                grant_chosen: false,
                 commit_grant: None,
             }));
         }
@@ -680,11 +645,6 @@ async fn pass_card(
         }
         ApprovalOutcome::TimedOut { .. } | ApprovalOutcome::Cancelled { .. } => {}
     }
-    // The user answered: the row keeps that answer even when the call is refused for staleness.
-    if arguments_hash(&Value::Object(frozen_args.clone())) != hash {
-        let error = ToolError::new("PREVIEW_STALE", "The arguments changed after the card opened; nothing was done.");
-        return Ok(CardOutcome::Refused { error, reference });
-    }
     Ok(match outcome {
         ApprovalOutcome::Approved(ApprovedOutcome { approval_id, grant_id, grant_chosen, commit_grant, secrets, remember, .. }) => {
             CardOutcome::Passed(Passed {
@@ -700,7 +660,6 @@ async fn pass_card(
                 family,
                 frozen_args,
                 reference,
-                grant_chosen: grant_chosen.is_some(),
                 commit_grant: commit_grant.filter(|_| grant_chosen.is_some()),
             })
         }
@@ -856,7 +815,7 @@ async fn turn_for(deps: &ExecutorDeps, tool: &AnyOrquesterTool, caller: &ToolCal
             return Err(permission_denied(format!("{} cannot cause a turn in this chat itself.", tool.name)));
         }
         let head = read_thread_head(api, target, &ThreadHeadQuery::default()).await?.head;
-        assert_target_mode_not_broader(&caller.into(), target, head.runtime_mode.as_str())?;
+        assert_target_mode_not_broader(caller.runtime_mode, target, head.runtime_mode)?;
     }
     turn.caused_by = Some(caused_by);
     Ok(turn)
