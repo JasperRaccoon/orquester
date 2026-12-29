@@ -147,8 +147,6 @@ export interface OpenCodeSessionInfo {
   parentID?: string;
   title?: string;
   directory?: string;
-  version?: string;
-  time?: { created?: number; updated?: number };
 }
 
 export type OpenCodeMessageRole = "user" | "assistant";
@@ -167,9 +165,6 @@ export interface OpenCodeMessageInfo {
    * conversation. A user message carries its diffs here instead (fixture 09).
    */
   summary?: unknown;
-  tokens?: OpenCodeTokens;
-  cost?: number;
-  finish?: string;
   time?: { created?: number; completed?: number };
 }
 

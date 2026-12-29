@@ -162,15 +162,6 @@ fn count_opt<'de, D: Deserializer<'de>>(d: D) -> Result<Option<i64>, D::Error> {
     Ok(value.as_i64().or_else(|| value.as_f64().map(|n| n.round() as i64)))
 }
 
-/// `session.time`, in ms since the epoch.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct OpenCodeSessionTime {
-    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
-    pub created: Option<f64>,
-    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
-    pub updated: Option<f64>,
-}
-
 /// An upstream session.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct OpenCodeSessionInfo {
@@ -182,10 +173,6 @@ pub struct OpenCodeSessionInfo {
     pub title: Option<String>,
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub directory: Option<String>,
-    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
-    pub version: Option<String>,
-    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
-    pub time: Option<OpenCodeSessionTime>,
     /// Every other key of the object.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
@@ -223,12 +210,6 @@ pub struct OpenCodeMessageInfo {
     /// prompt of the conversation. A user message carries its diffs here instead (fixture 09).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub summary: Option<Value>,
-    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
-    pub tokens: Option<OpenCodeTokens>,
-    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
-    pub cost: Option<f64>,
-    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
-    pub finish: Option<String>,
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub time: Option<OpenCodeMessageTime>,
     /// Every other key of the object (`providerID`, `modelID`, `model`, `error`, …).
@@ -412,15 +393,6 @@ impl OpenCodePart {
             Self::Other(part) => &part.message_id,
         }
     }
-    /// `part.sessionID`.
-    pub fn session_id(&self) -> Option<&str> {
-        match self {
-            Self::Text(part) => part.session_id.as_deref(),
-            Self::Tool(part) => part.session_id.as_deref(),
-            Self::StepFinish(part) => part.session_id.as_deref(),
-            Self::Other(part) => part.session_id.as_deref(),
-        }
-    }
 }
 
 /// Fails only on a value that is no object.
@@ -596,11 +568,6 @@ pub struct OpenCodeRawEvent {
     /// `None` when the frame had no such key.
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "rt::serde_ext::present")]
     pub properties: Option<Value>,
-}
-
-/// Whether this is a JSON object.
-pub fn is_record(value: &Value) -> bool {
-    value.is_object()
 }
 
 /// A frame off the SSE stream, before any type check: `None` unless it is an object with a non-empty `type`.
