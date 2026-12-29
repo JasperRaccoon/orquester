@@ -1,12 +1,11 @@
 //! Port of apps/daemon/src/agent-host/ingestion/history.test.ts
 //!
 //! Historical runtime events rebuild the timeline without changing live work.
-use super::test_harness::{FakeClock, RecordingSink, RuntimeEventOverrides, counter_id_gen, runtime_event_json};
+use super::test_harness::{FakeClock, RecordingSink, RuntimeEventOverrides, counter_id_gen, fold_appended, runtime_event_json};
 use super::*;
 use orq_agent_host_orchestration_2::agent_host::orchestration::liveness::create_liveness_registry;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
-    HISTORICAL_RAW_SOURCE, RuntimeEventRaw, RuntimeEventRawSource, ThreadFoldState, ThreadItem, ThreadMessageItem, TurnTokenUsageStatus,
-    apply_domain_event, create_empty_thread_state,
+    HISTORICAL_RAW_SOURCE, RuntimeEventRaw, RuntimeEventRawSource, ThreadItem, ThreadMessageItem, TurnTokenUsageStatus,
 };
 
 const THREAD_ID: &str = "t1";
@@ -38,27 +37,8 @@ async fn replay(events: &[Rc<RuntimeEvent>]) -> Replay {
     Replay { sink, liveness, checkpoint_calls }
 }
 
-fn fold(events: &[AppendableDomainEvent]) -> ThreadFoldState {
-    let created: DomainEvent = serde_json::from_value(json!({
-        "seq": 1, "eventId": "created", "threadId": THREAD_ID, "occurredAt": "2026-09-21T09:00:00.000Z", "commandId": null,
-        "causationEventId": null, "metadata": {}, "type": "thread.created",
-        "payload": {
-            "projectPath": "/w/p", "cwd": "/w/p", "title": "New thread", "adapter": "claude", "refId": "claude", "accountId": "acc1",
-            "home": "system", "modelSelection": { "model": "sonnet" }, "runtimeMode": "approval-required"
-        }
-    }))
-    .unwrap();
-    let mut state = apply_domain_event(create_empty_thread_state(), &created);
-    for (event, seq) in events.iter().zip(2..) {
-        let mut event = event.clone();
-        event.seq = seq;
-        state = apply_domain_event(state, &event);
-    }
-    state
-}
-
 fn messages(events: &[AppendableDomainEvent]) -> Vec<Rc<ThreadMessageItem>> {
-    let items = fold(events).items;
+    let items = fold_appended(events).items;
     items.iter().filter_map(|item| if let ThreadItem::Message(message) = item { Some(message.clone()) } else { None }).collect()
 }
 
@@ -110,7 +90,7 @@ async fn a_historical_turn_settles_without_touching_session_status() {
     .await;
 
     assert_eq!(sink.of_type(DomainEvent::as_session_set).len(), 0, "history must not move the live session");
-    let state = fold(&sink.events());
+    let state = fold_appended(&sink.events());
     assert_eq!(state.head.as_ref().map(|head| head.session.status), Some(ThreadSessionStatus::Idle));
     let turn = state.turns.iter().find(|turn| turn.turn_id.as_deref() == Some("turn-1")).expect("the replayed turn produced no row");
     assert_eq!(turn.state, TurnState::Completed);
@@ -123,7 +103,7 @@ async fn a_historical_turn_settles_without_touching_session_status() {
 #[rt::test]
 async fn a_half_replayed_transcript_leaves_no_running_turn() {
     let Replay { sink, .. } = replay(&[turn_event("turn.started", json!({}))]).await;
-    assert_eq!(fold(&sink.events()).turns.len(), 0);
+    assert_eq!(fold_appended(&sink.events()).turns.len(), 0);
 }
 
 /// "an interrupted historical turn replays as interrupted, not completed"
@@ -131,7 +111,7 @@ async fn a_half_replayed_transcript_leaves_no_running_turn() {
 async fn an_interrupted_historical_turn_replays_as_interrupted() {
     let Replay { sink, .. } =
         replay(&[turn_event("turn.started", json!({})), turn_event("turn.completed", json!({ "state": "interrupted" }))]).await;
-    assert_eq!(fold(&sink.events()).turns.first().map(|turn| turn.state), Some(TurnState::Interrupted));
+    assert_eq!(fold_appended(&sink.events()).turns.first().map(|turn| turn.state), Some(TurnState::Interrupted));
 }
 
 /// "history feeds neither liveness nor the checkpoint service"
@@ -144,7 +124,7 @@ async fn history_feeds_neither_liveness_nor_the_checkpoint_service() {
         turn_event("turn.completed", json!({ "state": "completed" })),
     ])
     .await;
-    assert_eq!(liveness.live_agent_count(THREAD_ID), 0, "a replayed task is not live work");
+    assert_eq!(liveness.liveness(THREAD_ID), None, "a replayed task is not live work");
     assert_eq!(*checkpoint_calls.borrow(), Vec::<String>::new(), "history never invokes checkpoint creation");
     assert_eq!(sink.of_type(DomainEvent::as_turn_diff_completed).len(), 0);
 }

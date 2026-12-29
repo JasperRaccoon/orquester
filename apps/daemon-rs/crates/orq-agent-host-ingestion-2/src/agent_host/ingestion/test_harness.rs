@@ -7,7 +7,7 @@ use orq_agent_host_1::agent_host::services::{AppendableDomainEvent, LiveBackgrou
 use orq_agent_host_boxes_1::agent_host::adapter::{Clock, IdGen};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     BackgroundLiveness, DomainEvent, DomainEventBase, DomainEventOf, ProviderRefs, RuntimeEvent, RuntimeEventBase, RuntimeEventBody, RuntimeEventRaw,
-    ThreadActivityAppendedPayload, ThreadMessageSentPayload,
+    ThreadActivityAppendedPayload, ThreadFoldState, ThreadMessageSentPayload, apply_domain_event, create_empty_thread_state,
 };
 use rt::date::Date;
 use std::cell::{Cell, RefCell};
@@ -143,9 +143,6 @@ impl LivenessRegistry for RecordingLiveness {
     fn liveness(&self, _thread_id: &str) -> Option<BackgroundLiveness> {
         None
     }
-    fn live_agent_count(&self, _thread_id: &str) -> i64 {
-        0
-    }
     fn live_tasks(&self, _thread_id: &str) -> Vec<LiveBackgroundTask> {
         Vec::new()
     }
@@ -192,6 +189,27 @@ pub fn runtime_event(body: RuntimeEventBody, overrides: RuntimeEventOverrides) -
 pub fn runtime_event_json(r#type: &str, payload: serde_json::Value, overrides: RuntimeEventOverrides) -> Rc<RuntimeEvent> {
     let body = serde_json::from_value(serde_json::json!({ "type": r#type, "payload": payload }));
     runtime_event(body.unwrap_or_else(|error| panic!("{type}: {error}")), overrides)
+}
+
+/// Stamp sequences the way the store does and fold. `thread.created` is the host's, not ingestion's, so it is prepended here: ingestion only
+/// ever runs on a thread that already exists.
+pub fn fold_appended(events: &[AppendableDomainEvent]) -> ThreadFoldState {
+    let created: DomainEvent = serde_json::from_value(serde_json::json!({
+        "seq": 1, "eventId": "created", "threadId": "t1", "occurredAt": "2026-09-21T09:59:00.000Z", "commandId": null,
+        "causationEventId": null, "metadata": {}, "type": "thread.created",
+        "payload": {
+            "projectPath": "/w/p", "cwd": "/w/p", "title": "New thread", "adapter": "claude", "refId": "claude", "accountId": "acc1",
+            "home": "system", "modelSelection": { "model": "sonnet" }, "runtimeMode": "approval-required",
+        },
+    }))
+    .expect("thread.created");
+    let mut state = apply_domain_event(create_empty_thread_state(), &created);
+    for (event, seq) in events.iter().zip(2..) {
+        let mut event = event.clone();
+        event.seq = seq;
+        state = apply_domain_event(state, &event);
+    }
+    state
 }
 
 /// The next [`runtime_event`] is `re1` again.

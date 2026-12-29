@@ -7,14 +7,14 @@ use orq_adapter_claude_3::agent_host::adapters::claude::fixtures::{counting_ids,
 use orq_adapter_claude_3::agent_host::adapters::claude::normalize::{ClaudeNormalizer, ClaudeTurnStart, NormalizerOptions};
 use orq_agent_host_1::agent_host::services::{AppendableDomainEvent, IngestionDrainOptions};
 use orq_agent_host_ingestion_2::agent_host::ingestion::test_harness::{
-    FakeClock, RecordingLiveness, RecordingSink, RuntimeEventOverrides, counter_id_gen, runtime_event_json,
+    FakeClock, RecordingLiveness, RecordingSink, RuntimeEventOverrides, counter_id_gen, fold_appended, runtime_event_json,
 };
 use orq_agent_host_ingestion_2::agent_host::ingestion::{IngestionOptions, create_ingestion};
 use orq_agent_host_store_1::agent_host::orchestration::leftover_work::{LeftoverWorkInput, leftover_work_closings};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     DomainEvent, RuntimeEvent, RuntimeItemStatus, RuntimeSubagent, RuntimeSubagentAgentKind, RuntimeSubagentStatus, ThreadActivityItem,
     ThreadFoldState, ThreadItem, ThreadMessageItem, ThreadMessageKind, ThreadSessionStatus, Turn, TurnState, TurnTokenUsageStatus,
-    apply_domain_event, create_empty_thread_state, slim_activity_payload, to_thread_snapshot,
+    apply_domain_event, slim_activity_payload, to_thread_snapshot,
 };
 use orq_mcp_3::mcp::transcript::{TranscriptEntry, TranscriptEntryKind, TranscriptInclude, TranscriptOptions, transcript_entries};
 use rt::json::{self, Value};
@@ -54,30 +54,8 @@ async fn ingested(events: impl IntoIterator<Item = Rc<RuntimeEvent>>) -> Vec<App
     sink.events()
 }
 
-/// Stamp sequences the way the store does and fold. `thread.created` is the host's, not ingestion's, so it is prepended here: ingestion only
-/// ever runs on a thread that already exists.
-fn fold(events: Vec<AppendableDomainEvent>) -> ThreadFoldState {
-    let created: DomainEvent = serde_json::from_value(json!({
-        "seq": 1, "eventId": "created", "threadId": THREAD_ID, "occurredAt": "2026-09-21T09:59:00.000Z", "commandId": null,
-        "causationEventId": null, "metadata": {}, "type": "thread.created",
-        "payload": {
-            "projectPath": "/w/p", "cwd": "/w/p", "title": "New thread", "adapter": "claude", "refId": "claude", "accountId": "acc1",
-            "home": "system", "modelSelection": { "model": "sonnet" }, "runtimeMode": "approval-required",
-        },
-    }))
-    .expect("thread.created");
-    let mut state = apply_domain_event(create_empty_thread_state(), &created);
-    let mut seq = 1;
-    for mut event in events {
-        seq += 1;
-        event.seq = seq;
-        state = apply_domain_event(state, &event);
-    }
-    state
-}
-
 async fn folded(events: impl IntoIterator<Item = Rc<RuntimeEvent>>) -> ThreadFoldState {
-    fold(ingested(events).await)
+    fold_appended(&ingested(events).await)
 }
 
 /// The event that follows `state` in its log.
@@ -199,8 +177,7 @@ async fn a_later_delta_never_strips_the_fields() {
 /// "a user Stop via ${label} settles the turn INTERRUPTED"
 #[rt::test(paused)]
 async fn a_user_stop_settles_the_turn_interrupted() {
-    // Seen in the running system: an Escape-interrupted Codex turn rendered "Worked for 9.7s" as completed. All four adapters end
-    // an interrupt through one of these two frames, so both are covered end to end.
+    // Every adapter ends an interrupt through one of these two frames.
     for (r#type, payload) in [
         ("turn.completed", json!({ "state": "interrupted" })),
         ("turn.completed", json!({ "state": "cancelled" })),
@@ -274,10 +251,9 @@ async fn a_replayed_terminal_event_rewrites_nothing() {
 
 // A re-engaged subagent folds as a new run (the relaunch contract).
 //
-// The relaunch contract every agent-surfacing adapter keeps (AGENTS.md, "Agent rows must survive resumes and retention", rule 1), in the shapes
-// OpenCode and Codex write: an agent's first start carries a launch id, a re-engagement starts it again under a NEW one before any row of the
-// new run, and the run ends with the adapter's usual end row. The fold did not change for it; these pin that its rules read those rows as a new
-// run, and why only a start will do.
+// The relaunch contract every agent-surfacing adapter keeps, in the shapes OpenCode and Codex write: an agent's first start carries a launch id,
+// a re-engagement starts it again under a NEW one before any row of the new run, and the run ends with the adapter's usual end row. These pin
+// that the fold's rules read those rows as a new run, and why only a start will do.
 
 const CHILD: &str = "child-1";
 
