@@ -21,8 +21,6 @@ use rt::serde_ext::{lenient, lenient_vec};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
-pub use orq_adapter_codex_3::agent_host::adapters::opencode::protocol::OpenCodeSessionInfo;
-
 /// `openCodeRoutes`: every path, relative to the server's base URL.
 pub mod open_code_routes {
     use rt::uri::encode_uri_component;
@@ -177,8 +175,6 @@ pub struct ForkBody {
     /// Absent = fork the whole history (and re-mint every message id).
     #[serde(rename = "messageID", default, skip_serializing_if = "Option::is_none")]
     pub message_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub directory: Option<String>,
 }
 
 // --- Response views ---
@@ -247,12 +243,6 @@ pub struct OpenCodeCommandRow {
     /// Present on every row in 1.18.5, but one optional field from throwing.
     #[serde(default, deserialize_with = "lenient_strings", skip_serializing_if = "Option::is_none")]
     pub hints: Option<Vec<String>>,
-    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
-    pub agent: Option<String>,
-    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
-    pub model: Option<String>,
-    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
-    pub subtask: Option<bool>,
 }
 
 rt::string_enum! {

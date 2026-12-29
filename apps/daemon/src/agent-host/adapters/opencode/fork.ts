@@ -2,7 +2,7 @@
  * OpenCode adapter — forking a conversation into ANOTHER thread (thread
  * lineage).
  *
- * Native: `POST /session/:id/fork {messageID?, directory}` copies the source
+ * Native: `POST /session/:id/fork {messageID?}` copies the source
  * session's messages BEFORE `messageID` (all of them without one) into a new
  * session, re-minting every message id (fixtures README observation 17) —
  * the call a rewind already makes (`session.ts` `rollbackThread`), and which
@@ -14,11 +14,11 @@
 
 import { AGENT_HOST_DEADLINES } from "../../support/deadline.ts";
 import type { OpenCodeClient } from "./http.ts";
+import type { OpenCodeSessionInfo } from "./protocol.ts";
 import {
   openCodeRoutes,
   type ForkBody,
-  type OpenCodeMessageWithParts,
-  type OpenCodeSessionInfo
+  type OpenCodeMessageWithParts
 } from "./routes.ts";
 
 export const OPENCODE_FORK_NO_SESSION =
@@ -59,7 +59,6 @@ export async function forkOpenCodeSession(input: {
   client: OpenCodeClient;
   sourceSessionId: string;
   firstRemovedMessageId: string | null;
-  directory: string;
 }): Promise<string> {
   const listMessages = async (sessionId: string): Promise<OpenCodeMessageWithParts[]> => {
     const list = await input.client.get<OpenCodeMessageWithParts[]>(
@@ -77,10 +76,9 @@ export async function forkOpenCodeSession(input: {
     openCodeRoutes.fork(input.sourceSessionId),
     {
       timeoutMs: AGENT_HOST_DEADLINES.sessionOpenMs,
-      body: {
-        ...(plan.messageID !== undefined ? { messageID: plan.messageID } : {}),
-        directory: input.directory
-      } satisfies ForkBody
+      body: (plan.messageID !== undefined
+        ? { messageID: plan.messageID }
+        : {}) satisfies ForkBody
     }
   );
   if (fork === undefined || typeof fork.id !== "string") {

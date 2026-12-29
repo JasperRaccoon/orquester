@@ -15,7 +15,7 @@
  * call site later.
  */
 
-import type { OpenCodeMessageInfo, OpenCodePart, OpenCodeSessionInfo } from "./protocol.ts";
+import type { OpenCodeMessageInfo, OpenCodePart } from "./protocol.ts";
 import type { OpenCodePermissionRuleset } from "./ruleset.ts";
 
 export const openCodeRoutes = {
@@ -111,7 +111,6 @@ export interface SummarizeBody {
 export interface ForkBody {
   /** Absent = fork the whole history (and re-mint every message id). */
   messageID?: string;
-  directory?: string;
 }
 
 // ---------------------------------------------------------------------------
@@ -132,9 +131,6 @@ export interface OpenCodeCommandRow {
   source?: string;
   /** Present on every row in 1.18.5, but one optional field from throwing. */
   hints?: string[];
-  agent?: string;
-  model?: string;
-  subtask?: boolean;
 }
 
 export interface OpenCodeAgentRow {
@@ -175,5 +171,3 @@ export interface ProviderListResponse {
   connected: string[];
   default?: Record<string, string>;
 }
-
-export type { OpenCodeSessionInfo };
