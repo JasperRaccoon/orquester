@@ -71,6 +71,18 @@ fn mcp_secret_values() {
     assert!(resolved.skipped[0].reason.contains("GONE is missing"));
 }
 
+/// takes an MCP variable or header named `missing` like any other
+#[test]
+fn mcp_variable_named_missing() {
+    let mcp = json!({ "transport": "http", "url": "https://x", "envKeys": ["missing"], "headerKeys": ["missing"] });
+    let mut source = source([json!({ "id": "m1", "kind": "mcp", "name": "m1", "mcp": mcp })]);
+    source.secrets = from_value(json!({ "m1": { "env": { "missing": "s3cret" }, "headers": { "missing": "h3ader" } } })).unwrap();
+    let resolved = resolve_for_agent(&source, Claude);
+    assert_eq!(resolved.skipped, []);
+    assert_eq!(resolved.mcp_servers[0].env["missing"], "s3cret");
+    assert_eq!(resolved.mcp_servers[0].headers["missing"], "h3ader");
+}
+
 /// skips an MCP transport the agent lacks, for that agent only
 #[test]
 fn mcp_transport_the_agent_lacks() {

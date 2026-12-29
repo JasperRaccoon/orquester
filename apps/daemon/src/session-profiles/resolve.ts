@@ -5,8 +5,8 @@
  * Pure: `store.readSource(profileId)` does the reading (and holds the secret values);
  * {@link resolveForAgent} only filters and shapes. An item is in the result when it is enabled,
  * readable, its scope includes the agent, and the agent can express it. An enabled, in-scope item
- * that cannot be used is listed in `skipped` with the reason — never silently dropped, and it
- * never blocks the other items or agents.
+ * that cannot be used is listed in `skipped` with the reason (the lifecycle logs it) — never
+ * silently dropped, and it never blocks the other items or agents.
  *
  * Commands are NOT converted here: Codex ships them as skills, and that is the Codex preparer's
  * job.
@@ -215,13 +215,13 @@ function inScope(record: SessionProfileItemRecord, agent: SessionProfileAgentId)
   return record.agents === "all" || record.agents.includes(agent);
 }
 
-/** Picks `keys` out of `values`; `null` (with the first missing key) when one has no value. */
-function pickSecrets(keys: string[] | undefined, values: Record<string, string> | undefined): Record<string, string> | { missing: string } {
+/** Picks `keys` out of `values`; the keys without a value go to `missing`. */
+function pickSecrets(keys: string[] | undefined, values: Record<string, string> | undefined, missing: string[]): Record<string, string> {
   const out: Record<string, string> = {};
   for (const key of keys ?? []) {
     const value = values?.[key];
-    if (typeof value !== "string") return { missing: key };
-    out[key] = value;
+    if (typeof value === "string") out[key] = value;
+    else missing.push(key);
   }
   return out;
 }
@@ -283,11 +283,11 @@ export function resolveForAgent(source: SessionProfileSource, agent: SessionProf
         break;
       case "mcp": {
         const secrets = source.secrets[record.id];
-        const env = pickSecrets(record.mcp.envKeys, secrets?.env);
-        const headers = pickSecrets(record.mcp.headerKeys, secrets?.headers);
-        const missing = "missing" in env ? env.missing : "missing" in headers ? headers.missing : null;
-        if (missing !== null) {
-          skip(`The value of ${missing} is missing; enter it again.`);
+        const missing: string[] = [];
+        const env = pickSecrets(record.mcp.envKeys, secrets?.env, missing);
+        const headers = pickSecrets(record.mcp.headerKeys, secrets?.headers, missing);
+        if (missing.length > 0) {
+          skip(`The value of ${missing[0]} is missing; enter it again.`);
           break;
         }
         const { mcp } = record;
@@ -298,9 +298,9 @@ export function resolveForAgent(source: SessionProfileSource, agent: SessionProf
           ...(mcp.command !== undefined ? { command: mcp.command } : {}),
           ...(mcp.args !== undefined ? { args: [...mcp.args] } : {}),
           ...(mcp.cwd !== undefined ? { cwd: mcp.cwd } : {}),
-          env: env as Record<string, string>,
+          env,
           ...(mcp.url !== undefined ? { url: mcp.url } : {}),
-          headers: headers as Record<string, string>,
+          headers,
           advanced: { ...(mcp.advanced ?? {}) }
         });
         break;

@@ -62,6 +62,15 @@ describe("resolveForAgent", () => {
     assert.match(resolved.skipped[0]!.reason, /GONE is missing/);
   });
 
+  it("takes an MCP variable or header named `missing` like any other", () => {
+    const server = ok({ id: "m1", kind: "mcp", name: "m1", mcp: { transport: "http", url: "https://x", envKeys: ["missing"], headerKeys: ["missing"] } });
+    const secrets = { m1: { env: { missing: "s3cret" }, headers: { missing: "h3ader" } } };
+    const resolved = resolveForAgent(source([server], { secrets }), "claude");
+    assert.deepEqual(resolved.skipped, []);
+    assert.deepEqual(resolved.mcpServers[0]?.env, { missing: "s3cret" });
+    assert.deepEqual(resolved.mcpServers[0]?.headers, { missing: "h3ader" });
+  });
+
   it("skips an MCP transport the agent lacks, for that agent only", () => {
     const items = [ok({ id: "m1", kind: "mcp", name: "events", mcp: { transport: "sse", url: "https://x" } })];
     assert.equal(resolveForAgent(source(items), "claude").mcpServers.length, 1);

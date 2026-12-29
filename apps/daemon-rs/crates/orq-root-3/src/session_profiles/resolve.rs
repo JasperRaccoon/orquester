@@ -5,8 +5,8 @@
 //!
 //! Pure: `store.read_source(profile_id)` does the reading (and holds the secret values); [`resolve_for_agent`] only filters and
 //! shapes. An item is in the result when it is enabled, readable, its scope includes the agent, and the agent can express it. An
-//! enabled, in-scope item that cannot be used is listed in `skipped` with the reason: never silently dropped, and it never blocks
-//! the other items or agents.
+//! enabled, in-scope item that cannot be used is listed in `skipped` with the reason (the lifecycle logs it): never silently
+//! dropped, and it never blocks the other items or agents.
 //!
 //! Commands are NOT converted here: Codex ships them as skills, and that is the Codex preparer's job.
 //!
@@ -258,8 +258,7 @@ fn item_kind(kind: SessionProfileItemRecordKind) -> SessionProfileItemKind {
     }
 }
 
-/// Picks `keys` out of `values`; the first missing key when one has no value. (TS tells the two apart by a `missing` property, so
-/// there a variable named `missing` reads as a missing one and its VALUE ends up in the reason; here it is a variable like any other.)
+/// Picks `keys` out of `values`; the first missing key when one has no value.
 fn pick_secrets(keys: Option<&[String]>, values: Option<&IndexMap<String, String>>) -> Result<IndexMap<String, String>, String> {
     let pick = |key: &String| values.and_then(|values| values.get(key)).map(|value| (key.clone(), value.clone())).ok_or_else(|| key.clone());
     keys.unwrap_or_default().iter().map(pick).collect()
