@@ -5,7 +5,7 @@ use super::super::fixtures::tiktok_guides::{
 use super::*;
 use orq_knowledge_linking_1::knowledge::ports::KnowledgeVectorIndex;
 use orq_knowledge_search_1::knowledge::search::fake_vector_index::{FakeVectorIndex, around, axis};
-use rt::testing::{TempDir, temp_dir};
+use rt::testing::{TempDir, read_json, temp_dir};
 use std::cell::Cell;
 
 const NOW_ISO: &str = "2026-10-27T12:00:00.000Z";
@@ -36,9 +36,6 @@ fn never(_: &PairKey, _: PairCandidateReason) -> bool {
 
 fn checks_at(path: &str, hash_of: impl Fn(&str) -> Option<String> + 'static) -> Rc<KnowledgePairChecks> {
     KnowledgePairChecks::new(KnowledgePairChecksOptions { path: path.into(), hash_of: Rc::new(hash_of), now: Rc::new(now), logger: None })
-}
-async fn read_json(path: &str) -> Value {
-    json::parse(&fs::read_file_to_string(path).await.unwrap()).unwrap()
 }
 async fn write_json(path: &str, value: &Value) {
     fs::write_file(path, json::stringify(value)).await.unwrap();
@@ -217,7 +214,7 @@ async fn checks_are_recorded_persisted_and_reloaded_and_only_current_ones_show()
     off.off();
     checks.flush().await;
 
-    let file = read_json(&path).await;
+    let file = read_json(&path);
     assert_eq!(file["version"], 1);
     let stored: Vec<_> = file["checks"].as_array().unwrap().iter().map(|c| json!([c["a"], c["hashA"], c["hashB"]])).collect();
     assert_eq!(stored, [json!(["ke_a", "ha", "hb"]), json!(["ke_a", "ha", "hc"])]);
@@ -237,7 +234,7 @@ async fn unknown_fields_and_records_survive_and_a_newer_file_is_never_written() 
     checks.load().await;
     checks.record(&pair("ke_a", "ke_b", "ha", "hb"), CONTRADICTS, Some("now they disagree"), PAIR_CHECK_INPUT_VERSION).await;
     checks.flush().await;
-    let written = read_json(&path).await;
+    let written = read_json(&path);
     assert_eq!(written["extra"], 1);
     assert_eq!(written["checks"][1], json!({ "broken": true }));
     assert_eq!(written["checks"][0]["model"], "m", "the record's unknown field survives its update");
@@ -298,7 +295,7 @@ async fn an_item_without_an_answer_in_three_rounds_is_given_up_on() {
     assert!(!reread.gave_up("other"));
     reread.answered("other").await;
     reread.flush().await;
-    let written = read_json(&path).await;
+    let written = read_json(&path);
     let attempts: Vec<_> = written["attempts"].as_array().unwrap().iter().map(|r| json!([r["key"], r["failures"], r["gaveUpAt"]])).collect();
     assert_eq!(attempts, [json!([key, 3, NOW_ISO])]);
 }
@@ -641,7 +638,7 @@ async fn a_pair_asked_again_is_recorded_on_the_current_version() {
     checks.record(&pair, CONTRADICTS, Some("Gmail vs Outlook/Proton."), PAIR_CHECK_INPUT_VERSION).await;
     assert!(checks.is_checked(&pair, Some(&long), None), "asked once");
     checks.flush().await;
-    let written = read_json(&path).await;
+    let written = read_json(&path);
     let record = written["checks"].as_array().unwrap().iter().find(|c| c["a"] == "ke_long" && c["b"] == "ke_short").unwrap();
     assert_eq!(record["inputVersion"], PAIR_CHECK_INPUT_VERSION);
     let reread = checks_at(&path, h);
@@ -721,7 +718,7 @@ async fn an_answer_left_before_a_restart_is_recorded_and_every_task_file_removed
     let answered = write_pair_check_task(root.path(), &ab, entries(entry("ke_b", "B", "y")), now()).await.unwrap();
     let ac = PairKey { b: "ke_c".into(), ..ab.clone() };
     let open = write_pair_check_task(root.path(), &ac, entries(entry("ke_c", "C", "z")), now()).await.unwrap();
-    let task = read_json(&root.join(&format!("agent_inbox/{answered}.task.json"))).await;
+    let task = read_json(&root.join(&format!("agent_inbox/{answered}.task.json")));
     assert_eq!(task["step"], PAIR_CHECK_STEP);
     assert_eq!(task["pair"], json!({ "a": "ke_a", "b": "ke_b", "hashA": "ha", "hashB": "hb" }));
     assert_eq!(task["inputVersion"], PAIR_CHECK_INPUT_VERSION);
@@ -784,7 +781,7 @@ async fn a_round_task_answer_left_before_a_restart_goes_to_its_source_if_it_vali
     let good = write("cluster-name", "cluster-name k1", "U1", json!({ "key": "k1" })).await;
     let bad = write("cluster-name", "cluster-name k2", "U2", json!({ "key": "k2" })).await;
     let orphan = write("unknown-step", "x", "U3", json!(1)).await;
-    let task = read_json(&root.join(&format!("agent_inbox/{good}.task.json"))).await;
+    let task = read_json(&root.join(&format!("agent_inbox/{good}.task.json")));
     assert_eq!(task["step"], "cluster-name");
     assert_eq!(task["payload"], json!({ "key": "k1" }));
     for (id, answer) in [(good, r#"{"label":"App Store review"}"#), (bad, r#"{"label":""}"#), (orphan, "{}")] {

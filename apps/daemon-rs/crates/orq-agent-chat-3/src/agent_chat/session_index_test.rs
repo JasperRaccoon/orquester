@@ -13,7 +13,7 @@ use orq_root_6::sessions::{
     SessionsIndexUnreadableError, drain_session_index_writes,
 };
 use rt::json::{self, Value, from_value, stringify};
-use rt::testing::{TempDir, temp_dir};
+use rt::testing::{TempDir, read_json, temp_dir};
 use rt::{Result, fs};
 use serde_json::json;
 use std::cell::RefCell;
@@ -119,10 +119,6 @@ fn index_of(records: Vec<Value>) -> String {
     stringify(&json!({ "version": 1, "sessions": records }))
 }
 
-async fn read_index(index_path: &str) -> Value {
-    json::parse(&fs::read_file_to_string(index_path).await.unwrap()).unwrap()
-}
-
 fn record_of<'a>(index: &'a Value, id: &str) -> Option<&'a Value> {
     index["sessions"].as_array().unwrap().iter().find(|record| record["id"] == id)
 }
@@ -214,7 +210,7 @@ async fn one_persisted_index_holds_updated_chat_and_terminal_records() {
     h.chat.rename("chat-1", "renamed", "claude");
     h.manager.persist_index_now();
     h.drain().await;
-    let index = read_index(&h.index_path).await;
+    let index = read_json(&h.index_path);
     let mut rows = ids(&index);
     rows.sort_unstable();
     assert_eq!(rows, ["bash-1", "chat-1"]);
@@ -244,7 +240,7 @@ async fn concurrent_writes_retain_the_latest_complete_index() {
         h.manager.persist_index_now();
     }
     h.drain().await;
-    let index = read_index(&h.index_path).await;
+    let index = read_json(&h.index_path);
     assert_eq!(ids(&index), ["short"]);
     assert_eq!(index["sessions"][0]["chat"]["lastSeq"], 7);
     h.close().await;
@@ -324,7 +320,7 @@ async fn tmux_what_this_build_cannot_read_is_written_back_as_found() {
     h.manager.reattach().await.unwrap();
     h.manager.persist_index_now();
     h.drain().await;
-    let written = read_index(&h.index_path).await;
+    let written = read_json(&h.index_path);
     assert_eq!(written["newerKey"], json!({ "keep": true }));
     assert_eq!(record_of(&written, "future-1"), Some(&future));
     assert!(record_of(&written, "chat-1").is_some(), "the chat tab too");
@@ -355,7 +351,7 @@ async fn direct_pty_never_writes_over_the_unreadable_and_keeps_unknown_records()
     assert_eq!(chat.get("chat-1").unwrap().kind, RegistryKind::AgentChat);
     readable.persist_index_now();
     drain_session_index_writes(Some(&index_path)).await;
-    let written = read_index(&index_path).await;
+    let written = read_json(&index_path);
     assert_eq!(written["newerKey"], 1);
     assert_eq!(record_of(&written, "future-1"), Some(&future));
 }
@@ -372,7 +368,7 @@ async fn tmux_panes_that_survived_a_corrupt_index_are_never_reaped_until_they_en
     };
     let unclaimed = async || {
         drain_session_index_writes(Some(&index_path)).await;
-        read_index(&index_path).await.get("unclaimedPanes").cloned()
+        read_json(&index_path).get("unclaimedPanes").cloned()
     };
     // The corrupt index is moved aside; the surviving pane has no record, so it is written as unclaimed.
     let first = boot(&["bash-1"]);

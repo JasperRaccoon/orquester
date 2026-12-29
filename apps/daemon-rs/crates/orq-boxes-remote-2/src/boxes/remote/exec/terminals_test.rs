@@ -10,8 +10,7 @@ use orq_boxes_remote_1::boxes::remote::exec::testing::{
 use orq_config_3::config_pkg::StoredBoxProject;
 use orq_html_preview_1::plugins::session_env::set_session_node_preload;
 use orq_root_6::sessions::{LocalSessionManager, SessionManagerOptions, drain_session_index_writes};
-use rt::fs::sync;
-use rt::testing::temp_dir;
+use rt::testing::{read_json, temp_dir};
 
 const PROJECT: &str = "/srv/workspaces/acme/app";
 
@@ -403,10 +402,6 @@ async fn a_resize_made_while_the_box_is_away_reaches_the_pty_once_the_shell_is_r
     r.connection.restore_link();
     resumed.await;
     assert_eq!(*control.resizes.borrow(), [FakeProcResize { cols: 132, rows: 50 }]);
-}
-
-fn read_json(path: &str) -> Value {
-    rt::json::parse(&sync::read_file_to_string(path).unwrap()).unwrap()
 }
 
 /// "a terminal closed while its box is away is ended on reconnect, across a daemon restart"

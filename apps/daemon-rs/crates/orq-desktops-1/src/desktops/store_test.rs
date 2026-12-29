@@ -2,7 +2,7 @@
 use super::*;
 use orq_config_3::config_pkg::DESKTOP_RECORD_SCHEMA;
 use rt::console::silent;
-use rt::testing::{TempDir, temp_dir};
+use rt::testing::{TempDir, read_json, temp_dir};
 use serde_json::json;
 
 fn store_in(dir: &TempDir) -> (Rc<DesktopStore>, String) {
@@ -14,9 +14,6 @@ fn desktop(id: &str) -> DesktopRecord {
 }
 fn snapshot_of(store: &DesktopStore, desktops: Vec<DesktopRecord>) {
     store.set_snapshot(Rc::new(move || DesktopsSnapshot { desktops: desktops.clone(), recent: IndexMap::new() }));
-}
-async fn read(file: &str) -> Value {
-    json::parse(&fs::read_file_to_string(file).await.unwrap()).unwrap()
 }
 fn ids(file: &Value) -> Vec<&str> {
     file["desktops"].as_array().unwrap().iter().map(|desktop| desktop["id"].as_str().unwrap()).collect()
@@ -34,7 +31,7 @@ async fn a_missing_file_is_an_empty_index_and_writes_are_0600() {
     snapshot_of(&store, vec![desktop("d1")]);
     store.persist().await;
     assert_eq!(fs::stat(&file).await.unwrap().mode & 0o777, 0o600);
-    assert_eq!(ids(&read(&file).await), ["d1"]);
+    assert_eq!(ids(&read_json(&file)), ["d1"]);
 }
 
 /// rejected records and unknown keys are written back verbatim
@@ -55,7 +52,7 @@ async fn rejected_records_and_unknown_keys_are_written_back() {
     assert_eq!(loaded.desktops.iter().map(|desktop| desktop.id.as_str()).collect::<Vec<_>>(), ["d1"]);
     store.set_snapshot(Rc::new(move || DesktopsSnapshot { desktops: loaded.desktops.clone(), recent: loaded.recent.clone() }));
     store.persist().await;
-    let written = read(&file).await;
+    let written = read_json(&file);
     assert_eq!(written["future"], json!({ "keep": true }));
     assert_eq!(written["desktops"][0]["extraField"], "kept");
     assert_eq!(written["desktops"][1], bad);
@@ -107,7 +104,7 @@ async fn an_unreadable_file_is_left_alone() {
     snapshot_of(&store, vec![desktop("d1")]);
     store.persist().await;
     fs::chmod(&file, 0o600).await.unwrap();
-    assert_eq!(read(&file).await["desktops"], json!([]));
+    assert_eq!(read_json(&file)["desktops"], json!([]));
 }
 
 /// chained writes land in order: the last snapshot wins
@@ -123,5 +120,5 @@ async fn chained_writes_land_in_order() {
     current.replace(vec![desktop("a"), desktop("b")]);
     let second = store.persist();
     futures::join!(first, second);
-    assert_eq!(ids(&read(&file).await), ["a", "b"]);
+    assert_eq!(ids(&read_json(&file)), ["a", "b"]);
 }

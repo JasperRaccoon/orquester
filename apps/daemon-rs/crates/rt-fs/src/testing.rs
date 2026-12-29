@@ -2,6 +2,7 @@
 use crate::fs::{MkdirOptions, RmOptions, sync};
 use crate::{os, path};
 use rt_core::{Error, LocalBoxFuture, Result};
+use rt_js::json::{self, Value};
 use std::cell::RefCell;
 use std::ops::Deref;
 use std::os::fd::RawFd;
@@ -26,6 +27,12 @@ pub fn fixture(relative: &str) -> String {
 #[track_caller]
 pub fn fixture_bytes(relative: &str) -> Vec<u8> {
     sync::read_file(&fixture_path(relative)).unwrap_or_else(|e| panic!("{e}"))
+}
+
+/// `JSON.parse(readFileSync(file, "utf8"))`.
+#[track_caller]
+pub fn read_json(file: &str) -> Value {
+    sync::read_file_to_string(file).and_then(|text| json::parse(&text)).unwrap_or_else(|e| panic!("{file}: {e}"))
 }
 
 /// A directory of the test's own, removed with everything in it when dropped. It derefs to its path.

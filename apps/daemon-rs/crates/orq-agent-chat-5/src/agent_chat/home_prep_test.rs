@@ -2,13 +2,9 @@
 //!
 //! The write lands on the user's own credential-bearing `~/.claude.json`, so mode, symlinks and other keys must survive it.
 use super::*;
-use rt::testing::temp_dir;
+use rt::testing::{read_json, temp_dir};
 use serde_json::json;
 use std::cell::RefCell;
-
-async fn written(file: &str) -> Value {
-    json::parse(&fs::read_file_to_string(file).await.unwrap()).unwrap()
-}
 
 async fn write_with_mode(file: &str, value: &Value, mode: i64) {
     fs::write_file(file, json::stringify(value)).await.unwrap();
@@ -22,7 +18,7 @@ async fn a_malformed_projects_map_is_replaced_rather_than_crashing_the_launch() 
     let file = dir.join(".claude.json");
     fs::write_file(&file, json::stringify(&json!({ "projects": "nonsense" }))).await.unwrap();
     assert!(mark_claude_project_trusted(&file, "/w/p", None).await);
-    assert_eq!(written(&file).await["projects"]["/w/p"], json!({ "hasTrustDialogAccepted": true, "hasCompletedProjectOnboarding": true }));
+    assert_eq!(read_json(&file)["projects"]["/w/p"], json!({ "hasTrustDialogAccepted": true, "hasCompletedProjectOnboarding": true }));
 }
 
 /// "markClaudeProjectTrusted writes 0600 and survives an absent file"
@@ -31,7 +27,7 @@ async fn mark_claude_project_trusted_writes_0600_and_survives_an_absent_file() {
     let dir = temp_dir("orq-home-prep-");
     let file = dir.join(".claude.json");
     assert!(mark_claude_project_trusted(&file, "/w/p", None).await);
-    let config = written(&file).await;
+    let config = read_json(&file);
     assert_eq!(config["hasCompletedOnboarding"], json!(true));
     assert_eq!(config["projects"]["/w/p"], json!({ "hasTrustDialogAccepted": true, "hasCompletedProjectOnboarding": true }));
     // Explicitly asserted, not assumed: a mode on a write is inert for an existing file, which is why the write forces the mode itself.
@@ -56,7 +52,7 @@ async fn a_pre_existing_0644_config_is_narrowed_to_0600_never_left_wide() {
     write_with_mode(&file, &before, 0o644).await;
     assert!(mark_claude_project_trusted(&file, "/w/p", None).await);
     assert_eq!(fs::stat(&file).await.unwrap().mode & 0o777, 0o600);
-    let config = written(&file).await;
+    let config = read_json(&file);
     assert_eq!(config["oauthAccount"], json!({ "id": "x" }), "the credential block survives");
     let projects = &config["projects"];
     assert_eq!(projects["/w/p"]["allowedTools"], json!(["Bash"]));
@@ -75,7 +71,7 @@ async fn a_symlinked_config_is_written_through_never_replaced_by_a_regular_file(
     fs::symlink(&real, &link).await.unwrap();
     assert!(mark_claude_project_trusted(&link, "/w/p", None).await);
     assert!(fs::lstat(&link).await.unwrap().is_symbolic_link(), "the link survives the write");
-    let config = written(&real).await;
+    let config = read_json(&real);
     assert_eq!(config["keep"], json!(true));
     assert_eq!(config["projects"]["/w/p"]["hasTrustDialogAccepted"], json!(true));
 }

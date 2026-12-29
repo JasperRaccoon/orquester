@@ -26,7 +26,7 @@ use orq_knowledge_search_1::knowledge::search::graph::GraphConcept;
 use orq_workflows_agent_1::workflows::agent::testing::fake_clock::{FakeClock, flush_async, flush_async_rounds};
 use rt::process::{ChildParts, ChildProcess, SIGKILL, SIGTERM, Signal};
 use rt::stream::PassThrough;
-use rt::testing::{TempDir, temp_dir};
+use rt::testing::{TempDir, read_json, temp_dir};
 use rt::{LocalBoxFuture, re};
 use std::collections::HashMap;
 
@@ -461,7 +461,7 @@ impl Harness {
     }
     /// `state.json` as it is right now.
     async fn on_disk(&self) -> KnowledgeLinkingStateRecord {
-        parse_knowledge_linking_state(&read_json(&self.state_path()).await).unwrap()
+        parse_knowledge_linking_state(&read_json(&self.state_path())).unwrap()
     }
     fn state_path(&self) -> String {
         knowledge_state_path(self.appdir.path(), None)
@@ -507,9 +507,6 @@ impl Harness {
     }
 }
 
-async fn read_json(path: &str) -> Value {
-    json::parse(&fs::read_file_to_string(path).await.unwrap()).unwrap()
-}
 async fn write_json(path: &str, value: &Value) {
     fs::write_file(path, json::stringify(value)).await.unwrap();
 }
@@ -759,7 +756,7 @@ async fn an_interrupted_schema_growth_grows_the_schema_once() {
     let run = second.state().await.current_run.unwrap();
     assert_eq!(run.mode, KnowledgeRunRecordMode::GrowSchema, "still recorded as the schema-growth run it is");
     for file in [&manifest, &committed] {
-        let left = read_json(file).await;
+        let left = read_json(file);
         assert_eq!(json::keys(left.as_object().unwrap()), ["ke_old000000003.md"], "the unfinished back-fill's entries are extracted again");
     }
     second.service.stop().await;
@@ -1331,7 +1328,7 @@ async fn an_update_that_died_after_the_ingest_is_re_run_from_the_last_good_manif
     let mut sources: Vec<String> = lines_of(&paths.nodes).await.iter().map(|node| node["source_files"][0].as_str().unwrap().to_owned()).collect();
     sources.sort();
     assert_eq!(sources, [format!("{}.md", id(1)), format!("{}.md", id(2))], "the edited entry is extracted again and the deleted one is gone");
-    let shard = read_json(&path::join(&[&paths.intermediate, "raw_extractions_shards", &format!("{}.md.json", id(2))])).await;
+    let shard = read_json(&path::join(&[&paths.intermediate, "raw_extractions_shards", &format!("{}.md.json", id(2))]));
     assert_eq!(shard["sha"], crypto::sha256_hex("two, edited"));
     assert_eq!(h.store.link_state(&id(2)), LINKED);
     stop_all().await;
@@ -1714,7 +1711,7 @@ async fn a_newer_state_is_kept_and_nothing_is_linked() {
     h.service.idle().await;
     assert_eq!(children.len(), 0, "no myKG child on a newer build's session");
     assert!(paused(&h.service.status()).is_some());
-    let written = read_json(&h.state_path()).await;
+    let written = read_json(&h.state_path());
     assert_eq!(written["version"], 2);
     assert_eq!(written["futureField"], json!({ "kept": true }));
     assert_eq!(written["currentRun"]["stage"], "newer");
@@ -2243,7 +2240,7 @@ async fn a_version_1_check_of_a_cut_body_is_asked_again_once() {
     assert!(asked[0].input.contains("Use Gmail specifically, never Outlook."), "with the passage that bears on the other entry");
     assert!(asked[0].input.contains("(Excerpts chosen for relevance to the other entry"));
     h.service.pair_checks.flush().await;
-    let written = read_json(&file).await;
+    let written = read_json(&file);
     let checks: Vec<_> = written["checks"].as_array().unwrap().iter().map(|c| json!([c["a"], c["b"], c["inputVersion"], c["note"]])).collect();
     assert_eq!(checks, [json!([id(1), id(2), PAIR_CHECK_INPUT_VERSION, "Both say the same."])]);
 
@@ -2596,7 +2593,7 @@ async fn an_item_no_chat_answers_acceptably_is_given_up_on() {
     let file = knowledge_pair_checks_path(h.appdir.path(), None);
     let attempts = async || {
         h.service.pair_checks.flush().await;
-        let written = read_json(&file).await;
+        let written = read_json(&file);
         written["attempts"].as_array().unwrap().iter().map(|a| (a["label"].as_str().unwrap().to_owned(), a["failures"].as_i64().unwrap())).collect::<Vec<_>>()
     };
     // Each round, two chats gave up on it (each refused MAX_REFUSALS times), then it was out of the round: a third chat answered the rest instead of failing the round's

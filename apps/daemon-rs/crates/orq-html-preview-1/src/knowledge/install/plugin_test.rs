@@ -20,7 +20,7 @@ use orq_knowledge_linking_1::knowledge::install::testing::{
 use orq_knowledge_linking_1::knowledge::install::updater::{KnowledgeGraphUpdaterOptions, create_knowledge_graph_updater};
 use orq_knowledge_linking_1::knowledge::ports::{KnowledgeRuntime, KnowledgeRuntimePort, KnowledgeVectorThresholds};
 use rt::fs::{self, MkdirOptions, RmOptions};
-use rt::testing::{TempDir, temp_dir};
+use rt::testing::{TempDir, read_json, temp_dir};
 use rt::{Env, Result, json, path};
 use serde_json::{Value, json};
 use std::cell::RefCell;
@@ -152,7 +152,7 @@ impl Harness {
         self.settle().await;
     }
     async fn on_disk(&self) -> Value {
-        read_json(&self.file).await["plugins"][ID.as_str()].clone()
+        read_json(&self.file)["plugins"][ID.as_str()].clone()
     }
     async fn versions(&self) -> Vec<String> {
         let mut names = fs::readdir(&path::join(&[&self.runtime_dir, "versions"])).await.unwrap_or_default();
@@ -197,7 +197,7 @@ impl Harness {
     /// Make `version` look installed by an Orquester build that shipped another prompt overlay; its manifest.
     async fn stale_overlay(&self, version: &str) -> String {
         let file = self.in_version(version, &["runtime.json"]);
-        let mut manifest = read_json(&file).await;
+        let mut manifest = read_json(&file);
         manifest["overlay"]["digest"] = "0".repeat(64).into();
         fs::write_file(&file, json::stringify(&manifest)).await.unwrap();
         file
@@ -206,7 +206,7 @@ impl Harness {
     /// `models/`.
     async fn old_model(&self, version: &str) {
         let file = self.in_version(version, &["runtime.json"]);
-        let mut manifest = read_json(&file).await;
+        let mut manifest = read_json(&file);
         manifest["embeddingModel"] =
             json!({ "id": "Xenova/all-MiniLM-L6-v2", "revision": "751bff37182d3f1213fa05d7196b954e230abad9", "dimensions": 384 });
         fs::write_file(&file, json::stringify(&manifest)).await.unwrap();
@@ -217,9 +217,6 @@ impl Harness {
     }
 }
 
-async fn read_json(file: &str) -> Value {
-    json::parse(&fs::read_file_to_string(file).await.unwrap()).unwrap()
-}
 async fn rm(path: &str) {
     fs::rm(path, RmOptions { recursive: true, ..Default::default() }).await.unwrap();
 }
@@ -401,7 +398,7 @@ async fn an_older_overlay_is_still_a_rollback_target() {
     let plugin = h.info().await;
     assert_eq!((version(&plugin.current), version(&plugin.previous)), (Some(MYKG_PINNED_VERSION), Some(NEWER)));
     assert_eq!(plugin.skipped_version.as_deref(), Some(NEWER));
-    assert_ne!(read_json(&manifest).await["overlay"]["digest"], "0".repeat(64));
+    assert_ne!(read_json(&manifest)["overlay"]["digest"], "0".repeat(64));
 }
 
 /// an update over a current version with an older overlay keeps it as the rollback target
@@ -465,7 +462,7 @@ async fn a_failed_model_repair_is_not_retried_every_hour() {
     assert!(failed.last_error.unwrap().message.contains("does not match its sha256"));
     assert_eq!(h.active_version().as_deref(), Some(MYKG_PINNED_VERSION));
     assert_eq!(h.model_ready(), Some(false));
-    let manifest = read_json(&h.in_version(MYKG_PINNED_VERSION, &["runtime.json"])).await;
+    let manifest = read_json(&h.in_version(MYKG_PINNED_VERSION, &["runtime.json"]));
     assert_eq!(manifest["embeddingModel"]["id"], "Xenova/all-MiniLM-L6-v2", "the version was left as it was");
     assert_eq!(h.on_disk().await["lastError"]["version"], MYKG_PINNED_VERSION);
 

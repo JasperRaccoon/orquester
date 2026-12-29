@@ -5,7 +5,7 @@ use orq_api_5::api_pkg::device_profile;
 use orq_boxes_client_1::boxes::testing::BoxSysInfoOverrides;
 use orq_devices_1::devices::host::{DeviceRect, device_host_summary};
 use rt::abort::AbortController;
-use rt::testing::{TempDir, temp_dir};
+use rt::testing::{TempDir, read_json, temp_dir};
 
 fn rpc() -> IndexMap<String, FakeRpc> {
     let about = json!({ "label": "About", "identifier": "", "role": "button", "value": "", "enabled": true, "clickable": true, "frame": { "x": 20, "y": 380, "width": 390, "height": 52 } });
@@ -135,9 +135,6 @@ fn refusal<T: std::fmt::Debug>(answer: rt::Result<T>) -> (String, String) {
     let error = error.downcast_ref::<DeviceError>().unwrap_or_else(|| panic!("no DeviceError: {error:?}"));
     (error.code.to_string(), error.message.clone())
 }
-async fn read_json(path: &str) -> Value {
-    json::parse(&fs::read_file_to_string(path).await.unwrap()).unwrap()
-}
 async fn mode_of(path: &str) -> i64 {
     fs::stat(path).await.unwrap().mode & 0o777
 }
@@ -239,7 +236,7 @@ async fn agent_actions_and_installs_go_to_the_vms_vphoned_release_stops_and_dele
 
     let record = w.dir.join("state/orq-lease2.json");
     assert_eq!(mode_of(&record).await, 0o600);
-    assert_eq!(read_json(&record).await["token"], w.launch_token());
+    assert_eq!(read_json(&record)["token"], w.launch_token());
 
     let snapshot = w.act(&active, json!({ "action": "snapshot" })).await.unwrap();
     assert!(snapshot.text.unwrap().contains("About"));
@@ -319,17 +316,17 @@ async fn released_while_the_mac_is_offline_or_a_delete_that_failed_a_tombstone_u
     let before = w.exec_count();
     w.host.release(&lease("lease8", "orq-lease8"), DeviceReleaseOptions { shutdown: true }).await.unwrap();
     assert_eq!(w.exec_count(), before, "offline: nothing runs on the Mac");
-    assert_eq!(read_json(&record).await, tombstone);
+    assert_eq!(read_json(&record), tombstone);
     assert_eq!(mode_of(&record).await, 0o600);
 
     // Back online: the next check tries; the delete fails while the machine is still there, so the tombstone stays.
     let (logs, file) = (w.logs.clone(), record.clone());
-    let busy = async move || logs.text().contains("machine is busy") && read_json(&file).await["released"] == true;
+    let busy = async move || logs.text().contains("machine is busy") && read_json(&file)["released"] == true;
     let remembered = rt::spawn(until(w.host.clone(), busy));
     w.mac.set_connected(true);
     w.host.refresh_readiness(None).await.unwrap();
     remembered.await;
-    assert_eq!(read_json(&record).await, tombstone);
+    assert_eq!(read_json(&record), tombstone);
 
     // The next check deletes it, and the tombstone goes.
     let file = record.clone();

@@ -2,8 +2,8 @@
 //! password binding and the tolerant file.
 use super::*;
 use rt::console::silent;
-use serde_json::{Value, json};
-use rt::testing::{TempDir, temp_dir};
+use serde_json::json;
+use rt::testing::{TempDir, read_json, temp_dir};
 
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 
@@ -51,10 +51,6 @@ async fn api(store: &Rc<AuthSessionStore>, label: &str) -> AuthIssuedTokenRespon
     store.create(AuthSessionKind::Api, label, None).await.unwrap()
 }
 
-async fn read_json(file: &str) -> Value {
-    json::parse(&fs::read_file_to_string(file).await.unwrap()).unwrap()
-}
-
 /// a minted token verifies; the file holds only its digest, at 0600
 #[rt::test]
 async fn a_minted_token_verifies() {
@@ -70,7 +66,7 @@ async fn a_minted_token_verifies() {
     assert!(!text.contains(&token), "the token never reaches the disk");
     assert!(!text.contains(&token[4..]), "nor its random part");
     assert_eq!(fs::stat(&file).await.unwrap().mode & 0o777, 0o600);
-    assert!(re!(r"^[0-9a-f]{64}$").test(read_json(&file).await["sessions"][0]["tokenDigest"].as_str().unwrap()));
+    assert!(re!(r"^[0-9a-f]{64}$").test(read_json(&file)["sessions"][0]["tokenDigest"].as_str().unwrap()));
 }
 
 /// verify refuses anything but a live token
@@ -132,13 +128,13 @@ async fn last_used_at_is_written_rarely() {
     clock.advance(60_000);
     store.verify(Some(&token));
     store.flush().await;
-    assert_eq!(read_json(&file).await["sessions"][0]["lastUsedAt"], json!(session.last_used_at), "a use a minute later stays in memory");
+    assert_eq!(read_json(&file)["sessions"][0]["lastUsedAt"], json!(session.last_used_at), "a use a minute later stays in memory");
     assert_ne!(store.list(None)[0].last_used_at, session.last_used_at);
 
     clock.advance(10 * 60_000);
     store.verify(Some(&token));
     store.flush().await;
-    assert_eq!(read_json(&file).await["sessions"][0]["lastUsedAt"], json!(date::iso(clock.0.get())));
+    assert_eq!(read_json(&file)["sessions"][0]["lastUsedAt"], json!(date::iso(clock.0.get())));
 }
 
 /// revoke one, revoke all but the current, and listeners hear each revocation
@@ -199,7 +195,7 @@ async fn a_password_change_revokes_device_sessions() {
 async fn unknown_fields_and_records_are_kept() {
     let (_dir, file) = temp_file();
     let live = device(&on_disk(&file).await, "live").await;
-    let mut raw = read_json(&file).await;
+    let mut raw = read_json(&file);
     raw["futureTopLevel"] = json!({ "keep": true });
     raw["sessions"][0]["futureField"] = json!(42);
     // A newer build's kind: kept, never accepted (its digest is the live token's own).
@@ -216,7 +212,7 @@ async fn unknown_fields_and_records_are_kept() {
     assert_eq!(ids, [live.session.id]);
     api(&store, "new").await;
 
-    let written = read_json(&file).await;
+    let written = read_json(&file);
     assert_eq!(written["futureTopLevel"], json!({ "keep": true }));
     assert_eq!(written["sessions"][0]["futureField"], 42);
     let sessions = written["sessions"].as_array().unwrap();

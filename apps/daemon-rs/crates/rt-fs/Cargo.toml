@@ -5,6 +5,7 @@ edition.workspace = true
 
 [dependencies]
 rt-core.workspace = true
+rt-js.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
 futures.workspace = true

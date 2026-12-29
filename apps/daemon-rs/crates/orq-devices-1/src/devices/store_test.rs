@@ -2,7 +2,7 @@
 use super::*;
 use orq_config_3::config_pkg::DEFAULT_DEVICES_SETTINGS;
 use rt::fs;
-use rt::testing::temp_dir;
+use rt::testing::{read_json, temp_dir};
 use serde_json::json;
 
 fn options(file: &str) -> DeviceStoreOptions {
@@ -10,9 +10,6 @@ fn options(file: &str) -> DeviceStoreOptions {
 }
 fn patch(value: Value) -> DevicesSettingsPatch {
     rt::json::from_value(value).unwrap()
-}
-async fn read_back(file: &str) -> Value {
-    rt::json::parse(&fs::read_file_to_string(file).await.unwrap()).unwrap()
 }
 fn lease(id: &str) -> StoredDeviceLease {
     rt::json::from_value(json!({
@@ -45,7 +42,7 @@ async fn settings_missing_file_reads_the_defaults_and_an_update_keeps_unknown_ke
     assert!(again.load().await.android.enabled);
     let next = again.update(&patch(json!({ "ios": { "enabled": true } }))).await.unwrap();
     assert!(next.ios.enabled);
-    let written = read_back(&file).await;
+    let written = read_json(&file);
     assert_eq!(written["other"], json!(1));
     assert_eq!(written["settings"]["android"]["extra"], json!("x"));
     assert_eq!(written["settings"]["ios"]["enabled"], json!(true));
@@ -60,12 +57,12 @@ async fn settings_unread_vphone_hosts_survive_an_update_unless_named() {
     let store = DeviceSettingsStore::new(options(&file));
     assert_eq!(store.load().await.research.vphone_hosts.keys().collect::<Vec<_>>(), ["box1"]);
     store.update(&patch(json!({ "ios": { "enabled": true } }))).await.unwrap();
-    let written = read_back(&file).await;
+    let written = read_json(&file);
     assert_eq!(written["settings"]["research"]["vphoneHosts"]["odd key"], json!({ "enabled": true }));
     assert_eq!(written["settings"]["research"]["vphoneHosts"]["box2"], json!("later-shape"));
     // A patch that sets box2 replaces the kept value.
     store.update(&patch(json!({ "research": { "vphoneHosts": { "box2": { "enabled": true } } } }))).await.unwrap();
-    let written = read_back(&file).await;
+    let written = read_json(&file);
     assert_eq!(written["settings"]["research"]["vphoneHosts"]["box2"]["enabled"], json!(true));
     assert_eq!(written["settings"]["research"]["vphoneHosts"]["odd key"], json!({ "enabled": true }));
 }
@@ -118,7 +115,7 @@ async fn settings_update_is_saved_although_the_write_of_the_one_before_it_failed
     assert!(first.is_err());
     second.unwrap();
     assert!(store.settings().ios.enabled);
-    assert_eq!(read_back(&file).await["settings"]["ios"]["enabled"], true);
+    assert_eq!(read_json(&file)["settings"]["ios"]["enabled"], true);
 }
 
 /// "leases: written from the snapshot when the write runs; unreadable entries and keys survive"
@@ -132,13 +129,13 @@ async fn leases_are_written_from_the_snapshot_when_the_write_runs() {
     let current = Rc::new(RefCell::new(loaded.clone()));
     // Nothing is written before the service hands its snapshot over.
     store.persist().await;
-    assert_eq!(read_back(&file).await["leases"].as_array().unwrap().len(), 2);
+    assert_eq!(read_json(&file)["leases"].as_array().unwrap().len(), 2);
     let live = current.clone();
     store.set_snapshot(Rc::new(move || live.borrow().clone()));
     let write = store.persist();
     current.borrow_mut().push(lease("b"));
     write.await;
-    let written = read_back(&file).await;
+    let written = read_json(&file);
     assert_eq!(written["keep"], json!(true));
     assert_eq!(written["leases"].as_array().unwrap().iter().map(|entry| entry["id"].clone()).collect::<Vec<_>>(), [json!("a"), json!("b"), json!(7)]);
 }

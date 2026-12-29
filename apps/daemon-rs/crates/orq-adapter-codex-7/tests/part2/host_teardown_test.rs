@@ -9,7 +9,7 @@
 //!
 //! The provider CLIs on the host's PATH are the committed mocks, behind shims in the temp HOME's `.local/bin` (`host_session_path` puts it on the session
 //! PATH); `PATH=/usr/bin:/bin` resolves no other adapter's CLI. Linux-only where the leftover sweep reads `/proc`, as those assertions do.
-use crate::support::{mkdirs, read_json, write_executable};
+use crate::support::{mkdirs, write_executable};
 use orq_adapter_codex_7::agent_host::adapters::codex::testing::{MockCodexServer, MockConfig, MockTurnScript, write_mock_codex_server};
 use orq_agent_chat_2::agent_chat::host_client::{AgentHostClient, AgentHostClientOptions, HostClient, HostJsonInit};
 use orq_agent_host_2::agent_host::main::{AgentHost, StartAgentHostOptions, start_agent_host};
@@ -26,7 +26,7 @@ use rt::fs::{RmOptions, sync};
 use rt::http::{Server, create_server};
 use rt::path::join;
 use rt::process::node_path;
-use rt::testing::{TempDir, fixture_path, temp_dir};
+use rt::testing::{TempDir, fixture_path, read_json, temp_dir};
 use rt::{Deferred, Env, Promise, json};
 use serde_json::{Value, json};
 use std::cell::RefCell;

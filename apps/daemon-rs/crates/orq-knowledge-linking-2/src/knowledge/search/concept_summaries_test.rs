@@ -12,7 +12,7 @@ use orq_knowledge_search_3::knowledge::search::concept_summaries::{
     parse_concept_summary_answer, validate_concept_summary_answer,
 };
 use orq_knowledge_search_3::knowledge::search::test_fakes::{FakeStore, edge, load_graph, node, silent_logger};
-use rt::testing::{TempDir, temp_dir};
+use rt::testing::{TempDir, read_json, temp_dir};
 use rt::{fs, json, re, str16};
 use serde_json::{Value, json};
 use std::rc::Rc;
@@ -221,7 +221,7 @@ async fn a_summary_is_kept_until_its_entries_change() {
     summaries.record(&warmup.payload, &warmup_answer(warmup)).await.unwrap();
     summaries.record(&warmup.payload, "not json").await.unwrap(); // ignored
     summaries.record(&json!({ "nonsense": true }), &warmup_answer(warmup)).await.unwrap(); // ignored
-    let file = read_file(&f.path).await;
+    let file = read_json(&f.path);
     assert_eq!(file["version"], KNOWLEDGE_CONCEPT_SUMMARIES_VERSION);
     let kept = file["summaries"].as_array().unwrap();
     assert_eq!(kept.len(), 1);
@@ -378,7 +378,7 @@ async fn an_authors_own_entry_is_read_and_its_basis_must_be_visible() {
     let claim = "Views matter less than replays.";
     let answer = json!({ "text": "How many people watched.", "positions": [{ "entryId": DAN, "claim": claim }] });
     summaries.record(&task.payload, &json::stringify(&answer)).await.unwrap();
-    let file = read_file(&f.path).await;
+    let file = read_json(&f.path);
     let kept = file["summaries"].as_array().unwrap().iter().find(|s| s["conceptId"] == "metric-alone").unwrap();
     assert_eq!(kept["attributed"], json!([DAN]));
 

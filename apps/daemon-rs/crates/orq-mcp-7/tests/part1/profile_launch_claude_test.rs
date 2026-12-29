@@ -20,6 +20,7 @@ use orq_session_profiles_3::session_profiles::preparer::SessionProfilePreparer;
 use orq_session_profiles_3::session_profiles::preparers::claude::ClaudePreparer;
 use rt::fs::{MkdirOptions, RmOptions, sync as fs};
 use rt::path::join;
+use rt::testing::read_json;
 use rt::{Result, json, sort};
 use serde_json::{Map, Value, json};
 use std::rc::Rc;
@@ -249,9 +250,6 @@ async fn refuses_a_section_path_that_leaves_the_prepared_dir() {
 
 fn mode(path: &str) -> i64 {
     fs::lstat(path).unwrap().mode & 0o777
-}
-fn read_json(path: &str) -> Value {
-    json::parse(&fs::read_file_to_string(path).unwrap()).unwrap()
 }
 fn contents(settings: Value, mcp_config: Option<Value>) -> ClaudeProfileLaunchContents {
     let doc = |value: Value| value.as_object().unwrap().clone();

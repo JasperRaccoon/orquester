@@ -10,7 +10,7 @@ use orq_config_3::config_pkg::{knowledge_graph_plugin_dir, knowledge_graphs_dir}
 use orq_knowledge_search_3::knowledge::search::test_fakes::silent_logger;
 use rt::fs::{read_file_to_string, write_file};
 use rt::json::Value;
-use rt::testing::{TempDir, temp_dir};
+use rt::testing::{TempDir, read_json, temp_dir};
 
 const A: &str = "ke_aaaaaaaaaaaa";
 const B: &str = "ke_bbbbbbbbbbbb";
@@ -38,14 +38,10 @@ async fn put_entries(appdir: &str, graph_dir: &str, ids: &[&str], collections: &
     }
 }
 
-async fn read_json(path: &str) -> Value {
-    json::parse(&read_file_to_string(path).await.unwrap()).unwrap()
-}
-
 /// Adds `fields` to a graph's record.
 async fn patch_record(graph_dir: &str, fields: Value) {
     let path = knowledge_graph_record_path(graph_dir);
-    let mut record = read_json(&path).await;
+    let mut record = read_json(&path);
     record.as_object_mut().unwrap().extend(fields.as_object().unwrap().clone());
     write_file(&path, json::stringify(&record)).await.unwrap();
 }
@@ -109,7 +105,7 @@ impl Setup {
         path
     }
     async fn record(&self, graph_id: &str) -> Value {
-        read_json(&knowledge_graph_record_path(&knowledge_graph_dir(&self.appdir, graph_id))).await
+        read_json(&knowledge_graph_record_path(&knowledge_graph_dir(&self.appdir, graph_id)))
     }
     /// The graph the file became.
     async fn imported(&self, file: &str, offer_update: bool) -> KnowledgeGraphView {
@@ -199,7 +195,7 @@ async fn an_import_records_the_copys_lineages_and_a_baseline() {
 
     let copy_dir = knowledge_graph_dir(&h.appdir, &copy.info.id);
     let baseline = read_graph_baseline(&copy_dir).await.unwrap();
-    let collections = read_json(&knowledge_collections_path(&h.appdir, Some(&copy_dir))).await["collections"].clone();
+    let collections = read_json(&knowledge_collections_path(&h.appdir, Some(&copy_dir)))["collections"].clone();
     let contracts = collections.as_array().unwrap().iter().find(|collection| collection["name"] == "Contracts").unwrap()["id"].as_str().unwrap();
     assert_eq!(
         baseline.collections,

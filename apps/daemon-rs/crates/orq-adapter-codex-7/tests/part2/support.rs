@@ -49,10 +49,6 @@ pub fn write_json(path: &str, value: &impl Serialize) {
     sync::write_file(path, json::stringify(value)).unwrap();
 }
 
-pub fn read_json(path: &str) -> Value {
-    json::parse(&sync::read_file_to_string(path).unwrap()).unwrap()
-}
-
 pub fn mkdirs(path: &str) {
     sync::mkdir(path, MkdirOptions::RECURSIVE).unwrap();
 }

@@ -21,8 +21,8 @@ use rt::abort::{AbortController, AbortSignal};
 use rt::console::silent;
 use rt::date::iso;
 use rt::json::Value;
-use rt::testing::temp_dir;
-use rt::{Deferred, Promise, fs};
+use rt::testing::{read_json, temp_dir};
+use rt::{Deferred, Promise};
 use serde_json::json;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -169,9 +169,6 @@ fn pool_of(t: &TestDeviceService, host_id: &str) -> DeviceHostPoolInfo {
 }
 fn draining(t: &TestDeviceService) -> Vec<String> {
     t.service.pool_summary().draining_host_ids.unwrap()
-}
-async fn read_json(path: &str) -> Value {
-    rt::json::parse(&fs::read_file_to_string(path).await.unwrap()).unwrap()
 }
 fn plucked(list: &Value, keys: &[&str]) -> Value {
     list.as_array().unwrap().iter().map(|entry| keys.iter().map(|key| entry[*key].clone()).collect::<Value>()).collect()
@@ -330,7 +327,7 @@ async fn standing_approval_rents_records_and_learns() {
     assert_eq!(*rented.factory.provisioned.borrow(), [FakeProvisioned { platform: ANDROID, approved: true }]);
     t.service.pool.tick();
     t.service.flush().await;
-    let file = read_json(&rt::path::join(&[&t.dir, "device-pool.json"])).await;
+    let file = read_json(&rt::path::join(&[&t.dir, "device-pool.json"]));
     assert_eq!(plucked(&file["rentals"], &["hostId", "provider", "size", "measured"]), json!([["box:b1", "blacksmith", "16vcpu", true]]));
     let learned = plucked(&file["learnedCapacity"], &["platform", "provider", "size", "capacity"]);
     assert_eq!(learned, json!([["android", "blacksmith", "16vcpu", 8]]));
@@ -648,7 +645,7 @@ async fn caches_warm_on_request_on_a_miss_and_weekly() {
     t.service.pool.tick();
     assert_eq!(dispatched(), 3);
     t.service.flush().await;
-    let file = read_json(&rt::path::join(&[&t.dir, "device-pool.json"])).await;
+    let file = read_json(&rt::path::join(&[&t.dir, "device-pool.json"]));
     assert_eq!(file["cache"]["linux"]["lastRunId"], "3");
     assert_eq!(file["cache"]["linux"]["lastConclusion"], Value::Null, "a new run has no conclusion yet");
     t.cleanup().await.unwrap();
@@ -733,7 +730,7 @@ async fn a_cache_run_in_flight_at_a_restart_is_resumed() {
     pool.poll_cache_run(warmer.clone(), ANDROID).await;
     assert_eq!(pool.cache_jobs()[0].state, DeviceSetupJobState::Done);
     pool.stop().await;
-    let saved = read_json(&file).await;
+    let saved = read_json(&file);
     assert_eq!(saved["cache"]["linux"]["lastConclusion"], "success");
     assert_eq!(saved["cache"]["linux"]["lastRunId"], "run-7");
 }
@@ -751,7 +748,7 @@ async fn a_resumed_cache_run_past_its_limit_fails() {
     assert_eq!((job.platform, job.state), (DevicePlatform::Ios, DeviceSetupJobState::Failed));
     assert!(job.error.is_some_and(|error| !error.is_empty()));
     pool.stop().await;
-    assert_eq!(read_json(&file).await["cache"]["macos"]["lastConclusion"], "timed-out");
+    assert_eq!(read_json(&file)["cache"]["macos"]["lastConclusion"], "timed-out");
 }
 
 /// no host and none rentable (the factory cannot quote): PLATFORM_NOT_READY, not a full fleet

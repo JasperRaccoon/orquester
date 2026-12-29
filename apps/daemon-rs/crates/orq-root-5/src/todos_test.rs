@@ -3,7 +3,7 @@
 use super::*;
 use futures::future::try_join_all;
 use rt::re;
-use rt::testing::temp_dir;
+use rt::testing::{read_json, temp_dir};
 use serde_json::json;
 
 #[derive(Default)]
@@ -48,10 +48,6 @@ async fn load(index_path: &str) -> Rc<TodoListManager> {
     todos.load().await;
     todos
 }
-async fn read(path: &str) -> Value {
-    rt::json::parse(&fs::read_file_to_string(path).await.unwrap()).unwrap()
-}
-
 /// "a list this build cannot read does not hide the others, and every rewrite puts it back"
 #[rt::test]
 async fn an_unreadable_list_is_kept_and_hides_no_other() {
@@ -64,7 +60,7 @@ async fn an_unreadable_list_is_kept_and_hides_no_other() {
     let ids: Vec<String> = todos.list("project", "/w/acme/api").into_iter().map(|todo| todo.id).collect();
     assert_eq!(ids, ["a", "b"]);
     todos.delete("b").await.unwrap();
-    assert_eq!(read(&dir.join("todos.json")).await, json!({ "version": 1, "todos": [stored("a"), newer], "theme": "kept" }));
+    assert_eq!(read_json(&dir.join("todos.json")), json!({ "version": 1, "todos": [stored("a"), newer], "theme": "kept" }));
 }
 
 /// "an index that does not parse is moved aside before the first change is written"
@@ -78,7 +74,7 @@ async fn an_index_that_does_not_parse_is_moved_aside() {
     aside.retain(|name| name.starts_with("todos.json.corrupt-"));
     assert_eq!(aside.len(), 1);
     assert_eq!(fs::read_file_to_string(&dir.join(&aside[0])).await.unwrap(), "{ not json");
-    assert_eq!(read(&dir.join("todos.json")).await["todos"].as_array().unwrap().len(), 1);
+    assert_eq!(read_json(&dir.join("todos.json"))["todos"].as_array().unwrap().len(), 1);
 }
 
 /// "an index that cannot be read refuses every change until the next start"

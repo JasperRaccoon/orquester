@@ -16,7 +16,7 @@ use orq_knowledge_search_3::knowledge::search::concept_family_summaries::{
 };
 use orq_knowledge_search_3::knowledge::search::concept_summaries::ATTRIBUTED_NOTE;
 use orq_knowledge_search_3::knowledge::search::test_fakes::{FakeStore, load_graph, silent_logger};
-use rt::testing::{TempDir, temp_dir};
+use rt::testing::{TempDir, read_json, temp_dir};
 use rt::{fs, json, re, str16};
 use serde_json::{Value, json};
 use std::cell::RefCell;
@@ -293,7 +293,7 @@ async fn a_family_is_asked_again_when_it_changes() {
     summaries.record(&task.payload, &warmup_answer(&task)).await.unwrap();
     summaries.record(&task.payload, "not json").await.unwrap(); // ignored
     summaries.record(&json!({ "nonsense": true }), &warmup_answer(&task)).await.unwrap(); // ignored
-    let file = read_file(&f.path).await;
+    let file = read_json(&f.path);
     assert_eq!(file["version"], KNOWLEDGE_CONCEPT_FAMILIES_VERSION);
     let kept = file["families"].as_array().unwrap();
     assert_eq!(kept.len(), 1);
@@ -319,7 +319,7 @@ async fn a_family_is_asked_again_when_it_changes() {
     let other = tasks(&again).await.remove(0);
     let answer = json!({ "name": "Daily scrolling during the warm-up", "text": "How much to scroll.", "positions": [] });
     again.record(&other.payload, &json::stringify(&answer)).await.unwrap();
-    let after = read_file(&f.path).await;
+    let after = read_json(&f.path);
     let concepts: Vec<_> = after["families"].as_array().unwrap().iter().map(|family| family["concepts"].clone()).collect();
     assert_eq!(concepts, [json!(["tactic-warm-swipe", "tactic-warm-3"])]);
 

@@ -5,8 +5,8 @@ use super::super::totp::generate_totp_secret;
 use super::*;
 use rt::console::silent;
 use rt::fs::RmOptions;
-use serde_json::{Value, json};
-use rt::testing::{TempDir, temp_dir};
+use serde_json::json;
+use rt::testing::{TempDir, read_json, temp_dir};
 
 fn temp_file() -> (TempDir, String) {
     let dir = temp_dir("orquester-second-factor-");
@@ -65,10 +65,6 @@ async fn enabled() -> Enabled {
     let secret = generate_totp_secret();
     let codes = codes_of(store.enable(&secret, &authenticator_code(&secret, time.now())).await.unwrap());
     Enabled { _dir: dir, file, time, store, secret, codes }
-}
-
-async fn read_json(file: &str) -> Value {
-    json::parse(&fs::read_file_to_string(file).await.unwrap()).unwrap()
 }
 
 /// no file is off; enabling persists the secret and only digests of the recovery codes, at 0600
@@ -205,14 +201,14 @@ async fn a_failed_write_changes_nothing() {
 async fn unknown_fields_survive() {
     let on = enabled().await;
     let file = &on.file;
-    let mut raw = read_json(file).await;
+    let mut raw = read_json(file);
     raw["futureKey"] = json!([1]);
     raw["totp"]["futureField"] = json!("kept");
     fs::write_file(file, json::stringify(&raw)).await.unwrap();
     let reloaded = open(file, None).await;
     reloaded.record_failed_challenge("203.0.113.9").await.unwrap();
     assert_eq!(reloaded.status().last_failed_challenge.unwrap().ip, "203.0.113.9");
-    let written = read_json(file).await;
+    let written = read_json(file);
     assert_eq!(written["futureKey"], json!([1]));
     assert_eq!(written["totp"]["futureField"], "kept");
 
@@ -220,7 +216,7 @@ async fn unknown_fields_survive() {
     assert_eq!(reloaded.status().last_failed_challenge, None);
     assert!(reloaded.disable().await.unwrap());
     assert!(!reloaded.disable().await.unwrap());
-    let written = read_json(file).await;
+    let written = read_json(file);
     assert_eq!(written.get("totp"), None);
     assert_eq!(written["recoveryCodes"], json!([]));
     assert_eq!(written["futureKey"], json!([1]));

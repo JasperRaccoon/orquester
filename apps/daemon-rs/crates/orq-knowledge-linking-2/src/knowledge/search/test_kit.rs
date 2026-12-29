@@ -102,9 +102,6 @@ pub(crate) async fn seen_from(search: &KnowledgeSearch, id: &str, collection: &s
     search.concept_detail(id, &KnowledgeVisibility::Collections { ids: vec![collection.into()] }).await
 }
 
-pub(crate) async fn read_file(path: &str) -> Value {
-    json::parse(&fs::read_file_to_string(path).await.unwrap()).unwrap()
-}
 /// Whether an unreadable `name` was moved aside in `dir`.
 pub(crate) async fn moved_aside(dir: &TempDir, name: &str) -> bool {
     fs::readdir(dir.path()).await.unwrap().iter().any(|file| file.starts_with(&format!("{name}.unreadable-")))

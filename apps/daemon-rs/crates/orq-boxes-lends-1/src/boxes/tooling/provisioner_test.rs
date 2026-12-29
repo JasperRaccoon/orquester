@@ -26,7 +26,7 @@ use rt::fetch::{FetchOverrideGuard, Response, ResponseInit, fetch_fn, override_f
 use rt::fs::{MkdirOptions, RmOptions, WriteFileOptions};
 use rt::process::{Signal, SpawnSyncOptions, SpawnSyncReturns, node_path, spawn_sync};
 use rt::stream::{PassThrough, Readable, Writable};
-use rt::testing::{TempDir, temp_dir};
+use rt::testing::{TempDir, read_json, temp_dir};
 use rt::{Deferred, json, re, uri};
 use serde_json::{Value, json};
 
@@ -300,7 +300,7 @@ impl Harness {
         box_tooling_archive_path(&self.appdir, &key)
     }
     async fn state(&self) -> Value {
-        read_json(&self.tooling("ts-rust/state.json")).await
+        read_json(&self.tooling("ts-rust/state.json"))
     }
     fn status(&self) -> (PluginBoxToolingState, Option<String>) {
         let status = self.provisioner.tooling_status("box-1").remove(0);
@@ -308,9 +308,6 @@ impl Harness {
     }
 }
 
-async fn read_json(path: &str) -> Value {
-    json::parse(&fs::read_file_to_string(path).await.unwrap()).unwrap()
-}
 async fn list_dir(path: &str) -> Vec<String> {
     let mut names = fs::readdir(path).await.unwrap_or_default();
     names.sort();
@@ -330,7 +327,7 @@ async fn provision_installs_the_release_and_the_preload_redirects_tsc() {
     let binary = format!("{}/tsrs", h.version_dir(V1));
     assert_ne!(fs::stat(&binary).await.unwrap().mode & 0o100, 0);
     assert!(fs::exists(&format!("{}/lib.d.ts", h.version_dir(V1))).await, "the whole package dir is the version dir");
-    let marker = read_json(&format!("{}/{TOOLING_INSTALL_MARKER}", h.version_dir(V1))).await;
+    let marker = read_json(&format!("{}/{TOOLING_INSTALL_MARKER}", h.version_dir(V1)));
     assert_eq!(marker["integrity"], h.registry.releases.borrow()[V1].tarball.integrity);
     assert_eq!(list_dir(&h.tooling("tsrs/.tmp")).await, Vec::<String>::new(), "no staging left");
     assert_eq!(h.state().await, json!({ "enabled": true, "engine": "tsrs", "version": V1 }));
