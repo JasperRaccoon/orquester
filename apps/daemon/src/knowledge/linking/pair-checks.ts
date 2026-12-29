@@ -894,7 +894,9 @@ export async function pairCheckCandidates(options: PairCheckCandidatesOptions): 
       for (let j = i + 1; j < n; j += 1) {
         const y = rowVectors[j]!;
         if (x.length !== y.length) continue;
-        const sim = dot(x, y);
+        // `dot` inline: a call per pair makes this loop about three times slower.
+        let sim = 0;
+        for (let d = 0; d < x.length; d += 1) sim += x[d]! * y[d]!;
         offer(i, j, sim);
         offer(j, i, sim);
         if (sim >= good) {
