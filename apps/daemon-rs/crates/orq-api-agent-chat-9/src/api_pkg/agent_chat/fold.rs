@@ -1555,7 +1555,7 @@ fn requested_turn(payload: &ThreadTurnStartRequestedPayload, at: &str, head: Opt
 // --- Entry points ---
 
 /// Apply one persisted event. `state` comes back untouched when the event is not for it: `event.seq <= state.seq` (which makes
-/// the overlapping snapshot/replay/live windows of safe) or another thread's event. Keep the old state with
+/// the overlapping snapshot/replay/live windows safe) or another thread's event. Keep the old state with
 /// `state.clone()`.
 ///
 /// An event whose `type` this build does not know folds to a no-op and still advances `seq`: the log outlives a rollback,

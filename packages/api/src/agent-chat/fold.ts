@@ -965,7 +965,7 @@ type Mutation = {
  * path.
  *
  * Events with `seq <= state.seq` are dropped — that is what makes the
- * overlapping snapshot/replay/live windows of safe.
+ * overlapping snapshot/replay/live windows safe.
  *
  * An event whose `type` this build does not know folds to a no-op and still
  * advances `seq`: the log outlives a rollback, so a newer host's event
