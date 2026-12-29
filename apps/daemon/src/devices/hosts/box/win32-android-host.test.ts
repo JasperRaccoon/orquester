@@ -6,7 +6,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
-import { describe, it } from "node:test";
+import { describe, it, type TestContext } from "node:test";
 
 import { type BoxAgentCapability, DEFAULT_DEVICES_SETTINGS, deviceProfile } from "@orquester/api";
 import type { StoredBox, StoredDeviceLease } from "@orquester/config";
@@ -34,8 +34,8 @@ const EMULATOR_EXE = "C:\\Users\\user\\.orquester\\devices\\android-sdk\\emulato
 function miniPc(probe: Record<string, unknown>, options: { capabilities?: BoxAgentCapability[]; appDir?: string } = {}) {
   const scripts: string[] = [];
   const leases: StoredDeviceLease[] = [];
-  /** Its files by path, its processes (`WIN_PROCESSES_SCRIPT` rows), its emulator starts, and this machine's port for every forward. */
-  const machine: { files: Map<string, string>; processes: unknown[][]; launches: { args: string; session: string }[]; hostPort: number } = { files: new Map(), processes: [], launches: [], hostPort: 0 };
+  /** Its files by path, its processes (`WIN_PROCESSES_SCRIPT` rows), its emulator starts, this machine's port for every forward, and who signed in after the probe. */
+  const machine: { files: Map<string, string>; processes: unknown[][]; launches: { args: string; session: string }[]; hostPort: number; consoleUser: string } = { files: new Map(), processes: [], launches: [], hostPort: 0, consoleUser: "" };
   const link = {
     boxId: "minipc",
     connected: true,
@@ -53,7 +53,7 @@ function miniPc(probe: Record<string, unknown>, options: { capabilities?: BoxAge
         }
         machine.processes.push([5001, 1, "qemu-system-x86_64.exe", 1795329177591, 0, EMULATOR_EXE, ""]);
       }
-      const answer = script.includes("Win32_OptionalFeature") ? probe : { processes: machine.processes, sockets: [], pid: 5001 };
+      const answer = script.includes("Win32_OptionalFeature") ? probe : { processes: machine.processes, sockets: [], pid: 5001, consoleUser: machine.consoleUser };
       process.finish(0, options.args?.includes("sys.boot_completed") ? "1\n" : JSON.stringify(answer));
       return process;
     },
@@ -154,17 +154,33 @@ describe("Windows Android host", () => {
     await host.dispose();
   });
 
-  it("a lease whose -gpu host start finds nobody signed in at the desktop boots cold in a service session's mode", async (t) => {
+  /** A mini PC with everything a prepare needs in place and orq-agent's desktop helper installed. */
+  async function preparedPc(t: TestContext, probe: Record<string, unknown>) {
     const appDir = await mkdtemp(join(tmpdir(), "orq-windows-host-"));
     t.after(() => rm(appDir, { recursive: true, force: true }));
     // The hub and the agent-device daemon, both healthy.
     const helpers = createServer((_request, response) => response.end("ok"));
     await new Promise<void>((resolve) => helpers.listen(0, "127.0.0.1", resolve));
     t.after(() => helpers.close());
-    const { host, link, machine } = miniPc(probeJson, { capabilities: ["desktop-session"], appDir });
-    machine.files = preparedFiles();
-    machine.hostPort = (helpers.address() as AddressInfo).port;
-    machine.processes = [[4001, 1, "node.exe", 1795329177591, 0, `${ROOT}/node/node.exe`, `${ROOT}/node/node.exe ${ROOT}/hub-launcher.mjs`]];
+    const pc = miniPc(probe, { capabilities: ["desktop-session"], appDir });
+    pc.machine.files = preparedFiles();
+    pc.machine.hostPort = (helpers.address() as AddressInfo).port;
+    pc.machine.processes = [[4001, 1, "node.exe", 1795329177591, 0, `${ROOT}/node/node.exe`, `${ROOT}/node/node.exe ${ROOT}/hub-launcher.mjs`]];
+    return pc;
+  }
+
+  it("somebody who signs in after the probe ends the missing desktop session", async (t) => {
+    const { host, link, machine } = await preparedPc(t, { ...probeJson, consoleUser: null });
+    await host.prepare(link, new AbortController().signal);
+    assert.deepEqual(host.problems().map(({ code }) => code), ["no-desktop-session"]);
+    machine.consoleUser = "MINIPC\\user";
+    await host.prepare(link, new AbortController().signal);
+    assert.deepEqual(host.problems(), []);
+    await host.dispose();
+  });
+
+  it("a lease whose -gpu host start finds nobody signed in at the desktop boots cold in a service session's mode", async (t) => {
+    const { host, link, machine } = await preparedPc(t, probeJson);
     await host.prepare(link, new AbortController().signal);
 
     const booted = await host.boot({ leaseId: "L1", profile: deviceProfile("pixel-9")!, fresh: false }, new AbortController().signal);

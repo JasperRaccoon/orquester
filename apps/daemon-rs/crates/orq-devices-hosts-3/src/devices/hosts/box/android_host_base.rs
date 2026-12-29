@@ -170,6 +170,8 @@ pub trait BoxAndroidHostHooks {
     fn hub_started(&self) -> rt::Result<()> {
         Ok(())
     }
+    /// Runs after each sample of the machine.
+    async fn sampled(&self) {}
     /// Read the installed parts of readiness again.
     async fn refresh_status(&self) -> rt::Result<()> {
         Ok(())
@@ -1092,6 +1094,7 @@ where
         if self.capacity().total != before {
             self.emit_change();
         }
+        self.sampled().await;
     }
 
     /// An emulator that died by itself frees its slot, and its lease becomes lost: `list_devices` no longer has it.

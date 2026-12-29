@@ -65,6 +65,7 @@ import {
   tryGpuModes,
   whpxProblem,
   whpxReady,
+  WIN_CONSOLE_USER_SCRIPT,
   WIN_INSTALL_ARCHIVE_SCRIPT,
   WIN_PROBE_SCRIPT,
   WINDOWS_ANDROID_ARTIFACTS,
@@ -231,6 +232,16 @@ export class BoxWindowsAndroidHost extends BoxAndroidHostBase<BoxAndroidHostBase
     }
     if (before !== null && before !== JSON.stringify(this.problems())) this.emitChange();
     return probe;
+  }
+
+  /** With nobody signed in at the last probe, look again: automatic sign-in may finish after orq-agent connects. */
+  protected override async sample(): Promise<void> {
+    await super.sample();
+    if (!this.probe || this.probe.consoleUser) return;
+    const value = await runPowerShell(() => this.link(), WIN_CONSOLE_USER_SCRIPT).catch(() => null);
+    if (typeof value?.consoleUser !== "string" || !value.consoleUser) return;
+    this.probe = { ...this.probe, consoleUser: value.consoleUser };
+    this.emitChange();
   }
 
   /** Which pinned archives are in place (their pin file and marker file). */

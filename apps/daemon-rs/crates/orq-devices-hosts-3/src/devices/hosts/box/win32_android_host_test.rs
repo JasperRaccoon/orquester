@@ -20,7 +20,7 @@ use orq_devices_hosts_2::devices::hosts::r#box::testing::FakeProcess;
 use rt::abort::AbortController;
 use rt::console::silent;
 use rt::events::Subscription;
-use rt::http::create_server;
+use rt::http::{Server, create_server};
 use rt::stream::{Duplex, Readable};
 use rt::testing::temp_dir;
 use serde_json::json;
@@ -74,6 +74,8 @@ struct MiniPcLink {
     launches: RefCell<Vec<(String, bool)>>,
     /// This machine's port for every forward.
     host_port: Cell<u16>,
+    /// Who signed in after the probe.
+    console_user: RefCell<String>,
     /// The machine's processes (`WIN_PROCESSES_SCRIPT` rows).
     processes: RefCell<Vec<Value>>,
     leases: RefCell<Vec<StoredDeviceLease>>,
@@ -134,7 +136,7 @@ impl BoxConnection for MiniPcLink {
         } else if script.contains("Win32_OptionalFeature") {
             self.probe.clone()
         } else {
-            json::stringify(&json!({ "processes": *self.processes.borrow(), "sockets": [], "pid": 5001 }))
+            json::stringify(&json!({ "processes": *self.processes.borrow(), "sockets": [], "pid": 5001, "consoleUser": *self.console_user.borrow() }))
         };
         self.scripts.borrow_mut().push(script);
         process.finish(0, stdout, "");
@@ -188,6 +190,7 @@ fn mini_pc_in(app_dir: &str, overrides: Value) -> (Rc<BoxWindowsAndroidHost>, Rc
         files: RefCell::default(),
         launches: RefCell::default(),
         host_port: Cell::default(),
+        console_user: RefCell::default(),
         processes: RefCell::default(),
         leases: RefCell::default(),
         scripts: RefCell::default(),
@@ -335,22 +338,44 @@ async fn an_emulator_stopped_on_reattach_frees_its_slot() {
     host.dispose().await.unwrap();
 }
 
-/// a lease whose -gpu host start finds nobody signed in at the desktop boots cold in a service session's mode
-#[rt::test]
-async fn a_lease_whose_host_gpu_start_finds_no_desktop_session_boots_cold_in_a_service_sessions_mode() {
-    let app_dir = temp_dir("orq-windows-host-");
+/// A mini PC with everything a prepare needs in place and orq-agent's desktop helper installed; its hub and agent-device answer at the server.
+async fn prepared_pc(app_dir: &str, overrides: Value) -> (Rc<BoxWindowsAndroidHost>, Rc<MiniPcLink>, Server) {
     // The hub and the agent-device daemon, both healthy.
     let helpers = create_server(|_, response| {
         response.end_with("ok");
     });
     helpers.listen((0, "127.0.0.1")).await.unwrap();
-    let (host, link) = mini_pc_in(app_dir.path(), json!({}));
+    let (host, link) = mini_pc_in(app_dir, overrides);
     link.capabilities.replace(vec![BoxAgentCapability::DesktopSession]);
     link.files.replace(prepared_files());
     link.host_port.set(helpers.port());
     let node = format!("{ROOT}/node/node.exe");
     let command_line = format!("{node} {ROOT}/hub-launcher.mjs");
     link.processes.borrow_mut().push(json!([4001, 1, "node.exe", 1_795_329_177_591_i64, 0, node, command_line]));
+    (host, link, helpers)
+}
+
+/// somebody who signs in after the probe ends the missing desktop session
+#[rt::test]
+async fn somebody_who_signs_in_after_the_probe_ends_the_missing_desktop_session() {
+    let app_dir = temp_dir("orq-windows-host-");
+    let (host, link, helpers) = prepared_pc(app_dir.path(), json!({ "consoleUser": null })).await;
+    let signal = AbortController::new().signal();
+    host.prepare(link.clone(), &signal, None).await.unwrap();
+    assert_eq!(host.problems().iter().map(|problem| problem.code).collect::<Vec<_>>(), [MachineProblemCode::NoDesktopSession]);
+    link.console_user.replace(r"MINIPC\user".to_owned());
+    host.prepare(link.clone(), &signal, None).await.unwrap();
+    assert_eq!(host.problems(), []);
+    host.dispose().await.unwrap();
+    helpers.close_all_connections();
+    helpers.close().await.unwrap();
+}
+
+/// a lease whose -gpu host start finds nobody signed in at the desktop boots cold in a service session's mode
+#[rt::test]
+async fn a_lease_whose_host_gpu_start_finds_no_desktop_session_boots_cold_in_a_service_sessions_mode() {
+    let app_dir = temp_dir("orq-windows-host-");
+    let (host, link, helpers) = prepared_pc(app_dir.path(), json!({})).await;
     let signal = AbortController::new().signal();
     host.prepare(link.clone(), &signal, None).await.unwrap();
 

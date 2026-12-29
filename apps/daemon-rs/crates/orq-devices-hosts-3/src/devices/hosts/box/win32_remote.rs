@@ -298,6 +298,10 @@ Write-OrqJson @{ sockets = $rows }
 pub const WIN_MEMORY_SCRIPT: &str = r#"Write-OrqJson @{ freeMemBytes = [int64](Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory * 1024 }
 "#;
 
+/// `MACHINE\user` signed in at the console, empty when nobody is.
+pub const WIN_CONSOLE_USER_SCRIPT: &str = r#"Write-OrqJson @{ consoleUser = [string](Get-CimInstance Win32_ComputerSystem).UserName }
+"#;
+
 // The probe
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

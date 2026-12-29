@@ -26,7 +26,7 @@ use super::android_host_base::{
 use super::win32_executor::{PowerShellOptions, WindowsExecutorOptions, run_power_shell, windows_box_executor};
 use super::win32_remote::{
     WINDOWS_ANDROID_ARTIFACTS, WINDOWS_EMULATOR_BYTES, WINDOWS_EMULATOR_PACKAGE_XML, WINDOWS_HOST_GPU_MODE, WINDOWS_SOFTWARE_GPU_MODE,
-    WINDOWS_TOOLCHAIN_DISK_BYTES, WIN_INSTALL_ARCHIVE_SCRIPT, WIN_PROBE_SCRIPT, NoDesktopSessionError, WindowsAndroidCapacityInput,
+    WINDOWS_TOOLCHAIN_DISK_BYTES, WIN_CONSOLE_USER_SCRIPT, WIN_INSTALL_ARCHIVE_SCRIPT, WIN_PROBE_SCRIPT, NoDesktopSessionError, WindowsAndroidCapacityInput,
     WindowsAndroidEnvOptions, WindowsAndroidProbe, WindowsArtifact, WindowsArtifactId, WindowsGpuAdapter, WindowsGpuAttempt, WindowsGpuMode,
     WindowsGpuPlanInput, WindowsLeaseLaunch, WindowsProblemsInput, build_windows_android_env, has_windows_avd_ram, parse_windows_probe,
     patch_windows_avd_config, read_gpu_failures, try_gpu_modes, whpx_problem, whpx_ready, windows_android_capacity, windows_artifact_zip,
@@ -245,6 +245,18 @@ impl BoxAndroidHostHooks for BoxWindowsAndroidHost {
         checks.push(readiness_check("gpu", "Graphics", true, &self.graphics(), None));
         checks.extend(helper_checks(self.local_cli.borrow().is_some(), self.hub().as_deref(), self.agent().as_deref()));
         mark_working(checks, self.working.borrow().as_deref())
+    }
+    /// With nobody signed in at the last probe, look again: automatic sign-in may finish after orq-agent connects.
+    async fn sampled(&self) {
+        if self.own.probe.borrow().as_ref().is_none_or(|probe| probe.console_user.is_some()) {
+            return;
+        }
+        let Ok(value) = run_power_shell(&link_fn(&self.deps), WIN_CONSOLE_USER_SCRIPT, PowerShellOptions::default()).await else { return };
+        let Some(user) = value.get("consoleUser").and_then(Value::as_str).filter(|user| !user.is_empty()) else { return };
+        if let Some(probe) = self.own.probe.borrow_mut().as_mut() {
+            probe.console_user = Some(user.to_owned());
+        }
+        self.emit_change();
     }
     fn capacity_total(&self) -> i64 {
         let probe = self.own.probe.borrow();
