@@ -38,6 +38,8 @@ pub struct ProbeContext {
 pub fn probe_result(facts: &IndexMap<String, String>, context: &ProbeContext) -> MachineProbeResult {
     let ProbeContext { machine_id, machine_name, user } = context;
     let fact = |name: &str| facts.get(name).map(String::as_str);
+    // The user in a command to paste: a shell would drop the backslash of a domain account (`CORP\bob`).
+    let shell_user = if re!(r"^[\w.@-]+$").test(user) { user.clone() } else { format!("'{}'", user.replace('\'', r"'\''")) };
     let mut problems: Vec<MachineProblem> = vec![];
     let problem = |code: MachineProblemCode, message: String, fix: String| MachineProblem {
         code,
@@ -58,7 +60,7 @@ pub fn probe_result(facts: &IndexMap<String, String>, context: &ProbeContext) ->
         problems.push(problem(
             MachineProblemCode::LingerOff,
             format!("Linger is off for {user} on {machine_name}, so orq-agent stops when {user} logs out and doesn't start at boot."),
-            format!("On {machine_name}: sudo loginctl enable-linger {user}"),
+            format!("On {machine_name}: sudo loginctl enable-linger {shell_user}"),
         ));
     }
     match fact("kvm") {
@@ -80,7 +82,7 @@ pub fn probe_result(facts: &IndexMap<String, String>, context: &ProbeContext) ->
                 if group == "root" {
                     format!("On {machine_name}: give the {user} account read-write access to /dev/kvm (a udev rule), then restart it.")
                 } else {
-                    format!("On {machine_name}: sudo usermod -aG {group} {user}, then restart {machine_name}.")
+                    format!("On {machine_name}: sudo usermod -aG {group} {shell_user}, then restart {machine_name}.")
                 },
             ));
         }

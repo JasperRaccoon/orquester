@@ -310,6 +310,16 @@ test("a ~/.ssh/config user Orquester wouldn't accept typed is still the one the 
   }
 });
 
+test("the commands to run on a Linux machine quote a domain account", async (t) => {
+  const stderr = "orq-probe: linger=off\norq-probe: kvm=missing:kvm\n";
+  const { pairing } = await setup(t, { known: "same", configUser: "CORP\\bob", bootstrap: () => ({ code: 0, stdout: "", stderr, timedOut: false }) });
+  assert.equal((await pairing.pairOverSsh({ ...TARGET, ssh: {} }, {})).status, "pairing");
+  assert.deepEqual(
+    pairing.lastProbe(TARGET.machineId)!.problems.map((problem) => problem.fix),
+    ["On jasper: sudo loginctl enable-linger 'CORP\\bob'", "On jasper: sudo usermod -aG kvm 'CORP\\bob', then restart jasper."]
+  );
+});
+
 test("Windows gaps are named with their fixes, and a non-administrator is refused naming the account", async (t) => {
   const gaps = ["orq-probe: sudo=yes", "orq-probe: whpx=off", "orq-probe: autologon=off", "orq-probe: desktop=none", "orq-probe: desktop-helper=installed"].join("\r\n");
   const machine = await setup(t, { known: "same", windows: true, bootstrap: () => ({ code: 0, stdout: "", stderr: `${gaps}\r\n`, timedOut: false }) });

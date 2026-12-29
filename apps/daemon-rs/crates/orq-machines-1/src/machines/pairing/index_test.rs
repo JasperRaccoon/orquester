@@ -436,6 +436,16 @@ async fn a_config_user_not_accepted_typed_is_named_in_problems() {
     }
 }
 
+/// the commands to run on a Linux machine quote a domain account
+#[rt::test]
+async fn commands_to_run_on_a_linux_machine_quote_a_domain_account() {
+    let bootstrap = ran(0, "orq-probe: linger=off\norq-probe: kvm=missing:kvm\n");
+    let t = setup(FakeMachine { known: Known::Same, config_user: "CORP\\bob", bootstrap, ..Default::default() }, false);
+    assert!(is_pairing(&t.pair(MachineTarget { ssh: Default::default(), ..target() }, Default::default()).await));
+    let fixes: Vec<_> = t.pairing.last_probe("ts:nJasper").unwrap().problems.into_iter().filter_map(|problem| problem.fix).collect();
+    assert_eq!(fixes, [r"On jasper: sudo loginctl enable-linger 'CORP\bob'", r"On jasper: sudo usermod -aG kvm 'CORP\bob', then restart jasper."]);
+}
+
 /// Windows gaps are named with their fixes, and a non-administrator is refused naming the account
 #[rt::test]
 async fn windows_gaps_are_named_and_a_non_administrator_is_refused() {
