@@ -1058,6 +1058,7 @@ apps/daemon/src/agent-host/checkpoints/service.ts	orq-agent-host-checkpoints-1	s
 apps/daemon/src/agent-host/checkpoints/test-support.ts	orq-agent-host-checkpoints-1	src/agent_host/checkpoints/test_support.rs
 apps/daemon/src/plugins/catalog.ts	orq-agent-host-checkpoints-1	src/plugins/catalog.rs
 apps/daemon/src/plugins/errors.ts	orq-agent-host-checkpoints-1	src/plugins/errors.rs
+apps/daemon/src/plugins/install-step.ts	orq-agent-host-checkpoints-1	src/plugins/install_step.rs
 apps/daemon/src/plugins/testing.ts	orq-agent-host-checkpoints-1	src/plugins/testing.rs
 apps/daemon/src/plugins/ts-rust/box-tooling.ts	orq-agent-host-checkpoints-1	src/plugins/ts_rust/box_tooling.rs
 apps/daemon/src/plugins/ts-rust/installer.ts	orq-agent-host-checkpoints-1	src/plugins/ts_rust/installer.rs
@@ -1105,6 +1106,7 @@ apps/daemon/src/knowledge/linking/workers.ts	orq-knowledge-linking-1	src/knowled
 apps/daemon/src/knowledge/ports.ts	orq-knowledge-linking-1	src/knowledge/ports.rs
 apps/daemon/src/knowledge/routes-graphs.ts	orq-knowledge-linking-1	src/knowledge/routes_graphs.rs
 apps/daemon/src/knowledge/store/errors.ts	orq-knowledge-linking-1	src/knowledge/store/errors.rs
+apps/daemon/src/knowledge/store/fs.ts	orq-knowledge-linking-1	src/knowledge/store/fs.rs
 apps/daemon/src/knowledge/store/validate.ts	orq-knowledge-linking-1	src/knowledge/store/validate.rs
 apps/daemon/src/agent-host/adapters/claude/config-dir.ts	orq-adapter-claude-4	src/agent_host/adapters/claude/config_dir.rs
 apps/daemon/src/agent-host/adapters/claude/deps.ts	orq-adapter-claude-4	src/agent_host/adapters/claude/deps.rs
@@ -1159,7 +1161,6 @@ apps/daemon/src/knowledge/search/text.ts	orq-knowledge-transfer-1	src/knowledge/
 apps/daemon/src/knowledge/search/vector-cache.ts	orq-knowledge-transfer-1	src/knowledge/search/vector_cache.rs
 apps/daemon/src/knowledge/search/vector-index.ts	orq-knowledge-transfer-1	src/knowledge/search/vector_index.rs
 apps/daemon/src/knowledge/store/entry-file.ts	orq-knowledge-transfer-1	src/knowledge/store/entry_file.rs
-apps/daemon/src/knowledge/store/fs.ts	orq-knowledge-transfer-1	src/knowledge/store/fs.rs
 apps/daemon/src/knowledge/store/ids.ts	orq-knowledge-transfer-1	src/knowledge/store/ids.rs
 apps/daemon/src/knowledge/store/normalize.ts	orq-knowledge-transfer-1	src/knowledge/store/normalize.rs
 apps/daemon/src/knowledge/store/store.ts	orq-knowledge-transfer-1	src/knowledge/store/store.rs
@@ -1487,6 +1488,7 @@ apps/daemon/src/knowledge/visibility.ts	orq-knowledge-1	src/knowledge/visibility
 apps/daemon/src/agent-tools/approval-port.ts	orq-auth-1	src/agent_tools/approval_port.rs
 apps/daemon/src/agent-tools/routes.ts	orq-auth-1	src/agent_tools/routes.rs
 apps/daemon/src/agent-tools/service.ts	orq-auth-1	src/agent_tools/service.rs
+apps/daemon/src/agent-tools/testing.ts	orq-auth-1	src/agent_tools/testing.rs
 apps/daemon/src/auth/routes.ts	orq-auth-1	src/auth/routes.rs
 apps/daemon/src/auth/second-factor.ts	orq-auth-1	src/auth/second_factor.rs
 apps/daemon/src/auth/sessions.ts	orq-auth-1	src/auth/sessions.rs

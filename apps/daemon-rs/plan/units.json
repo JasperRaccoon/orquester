@@ -2106,6 +2106,7 @@
    "apps/daemon/src/agent-host/checkpoints/test-support.ts",
    "apps/daemon/src/plugins/catalog.ts",
    "apps/daemon/src/plugins/errors.ts",
+   "apps/daemon/src/plugins/install-step.ts",
    "apps/daemon/src/plugins/testing.ts",
    "apps/daemon/src/plugins/ts-rust/box-tooling.ts",
    "apps/daemon/src/plugins/ts-rust/installer.ts",
@@ -2216,6 +2217,7 @@
    "apps/daemon/src/knowledge/ports.ts",
    "apps/daemon/src/knowledge/routes-graphs.ts",
    "apps/daemon/src/knowledge/store/errors.ts",
+   "apps/daemon/src/knowledge/store/fs.ts",
    "apps/daemon/src/knowledge/store/validate.ts"
   ],
   "tests": [
@@ -2351,7 +2353,6 @@
    "apps/daemon/src/knowledge/search/vector-cache.ts",
    "apps/daemon/src/knowledge/search/vector-index.ts",
    "apps/daemon/src/knowledge/store/entry-file.ts",
-   "apps/daemon/src/knowledge/store/fs.ts",
    "apps/daemon/src/knowledge/store/ids.ts",
    "apps/daemon/src/knowledge/store/normalize.ts",
    "apps/daemon/src/knowledge/store/store.ts",
@@ -3286,6 +3287,7 @@
    "apps/daemon/src/agent-tools/approval-port.ts",
    "apps/daemon/src/agent-tools/routes.ts",
    "apps/daemon/src/agent-tools/service.ts",
+   "apps/daemon/src/agent-tools/testing.ts",
    "apps/daemon/src/auth/routes.ts",
    "apps/daemon/src/auth/second-factor.ts",
    "apps/daemon/src/auth/sessions.ts",

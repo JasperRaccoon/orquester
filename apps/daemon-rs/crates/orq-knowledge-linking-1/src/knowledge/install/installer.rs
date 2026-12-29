@@ -34,6 +34,7 @@ use super::pins::{
 };
 use crate::knowledge::linking::mykg_config::{MYKG_PROFILE, MykgConfigOptions, write_mykg_config};
 use crate::knowledge::ports::KnowledgeRuntime;
+use orq_agent_host_checkpoints_1::plugins::install_step::{InstallStep, run_tar, seconds, step};
 use orq_agent_host_checkpoints_1::plugins::updater::PluginRelease;
 use orq_api_5::api_pkg::KNOWLEDGE_CONCURRENCY_DEFAULT;
 use orq_config_3::config_pkg::PluginInstalledVersion;
@@ -90,6 +91,12 @@ impl KnowledgeInstallError {
     /// `new KnowledgeInstallError(step, message)`.
     pub fn new(step: KnowledgeInstallStep, message: impl Into<String>) -> Self {
         Self { step, message: message.into() }
+    }
+}
+impl InstallStep for KnowledgeInstallStep {
+    type Failure = KnowledgeInstallError;
+    fn failure(self, message: String) -> KnowledgeInstallError {
+        KnowledgeInstallError::new(self, message)
     }
 }
 impl ErrorClass for KnowledgeInstallError {
@@ -553,7 +560,7 @@ async fn install_through(
     step(KnowledgeInstallStep::Extract, EXTRACT_TIMEOUT_MS, signal, async |bounded: AbortSignal| {
         fs::mkdir(&in_staging("uv"), MkdirOptions::new().mode(0o700)).await?;
         // Relative archive path with cwd: GNU tar would read a `C:`-style path as a remote host.
-        run_tar(&["-xzf", "uv.tar.gz", "-C", "uv"], staging, knowledge_child_env(runtime_dir, &options.env), bounded).await?;
+        run_tar(&["-xzf", "uv.tar.gz", "-C", "uv"], staging, Some(knowledge_child_env(runtime_dir, &options.env)), bounded).await?;
         if !fs::is_file(&uv_bin).await {
             return Err(Error::new(format!("the uv archive has no uv-{}/uv", build.target)));
         }
@@ -990,42 +997,6 @@ pub async fn run_command(command: &str, args: &[String], options: CommandOptions
 }
 
 // helpers
-
-/// `Math.round(ms / 1000)`.
-fn seconds(ms: i64) -> i64 {
-    num::round_i64(ms as f64 / 1000.0)
-}
-
-/// Run one install step: abort-aware, bounded by `timeout_ms` (0 = no own bound), and any failure answered as a [`KnowledgeInstallError`] for that
-/// step.
-async fn step<T>(name: KnowledgeInstallStep, timeout_ms: i64, signal: &AbortSignal, body: impl AsyncFnOnce(AbortSignal) -> Result<T>) -> Result<T> {
-    let timeout = (timeout_ms > 0).then(|| AbortSignal::timeout(timeout_ms));
-    let bounded = timeout.as_ref().map_or_else(|| signal.clone(), |timeout| AbortSignal::any(&[signal.clone(), timeout.clone()]));
-    let result = if signal.aborted() { Err(Error::new("cancelled")) } else { body(bounded).await };
-    result.map_err(|error| {
-        if error.is::<KnowledgeInstallError>() {
-            return error;
-        }
-        let message = if signal.aborted() {
-            "cancelled".to_owned()
-        } else if timeout.is_some_and(|timeout| timeout.aborted()) {
-            format!("timed out after {}s", seconds(timeout_ms))
-        } else {
-            error.message().to_owned()
-        };
-        KnowledgeInstallError::new(name, message).into()
-    })
-}
-
-async fn run_tar(args: &[&str], cwd: &str, env: Env, signal: AbortSignal) -> Result<()> {
-    let options =
-        ExecFileOptions { cwd: Some(cwd.to_owned()), env: Some(env), signal: Some(signal), max_buffer: Some(4 * 1024 * 1024), ..Default::default() };
-    let Err(error) = exec_file("tar", args, options).await else { return Ok(()) };
-    // What `spawn` threw: `execFile`'s callback never runs.
-    let Some(failed) = error.downcast_ref::<ExecException>() else { return Err(error) };
-    let detail = re!(r"\r?\n").split(str16::trim(&failed.stderr)).first().copied().unwrap_or_default();
-    Err(Error::new(format!("tar failed: {}", if detail.is_empty() { error.message() } else { detail })))
-}
 
 /// The sha256 hex of a file's bytes.
 pub async fn sha256_hex(file: &str) -> Result<String> {

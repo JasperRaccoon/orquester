@@ -15,6 +15,7 @@
 //! A release is downloaded into `.tmp/`, its sha512 checked against the registry's `dist.integrity` before anything is extracted,
 //! smoke-tested, and only then renamed into `versions/<version>`. Any failure removes the staging dir and leaves `versions/` as it was. Which
 //! version is current is the plugins service's business (plugins.json); this module never reads or writes it.
+use crate::plugins::install_step::{InstallStep, run_tar, seconds, step};
 use orq_api_5::api_pkg::TsCheckerEngine;
 use orq_config_3::config_pkg::PluginInstalledVersion;
 use rt::abort::AbortSignal;
@@ -23,7 +24,7 @@ use rt::fetch::{RequestInit, fetch};
 use rt::fs::{self, MkdirOptions, ReadStreamOptions, RmOptions, WriteStreamOptions, create_read_stream, create_write_stream};
 use rt::process::{ExecException, ExecFileOptions, SIGKILL, exec_file};
 use rt::stream::{PipelineOptions, pipeline_with};
-use rt::{Env, Error, ErrorClass, LocalBoxFuture, Regex, Result, crypto, num, path, str16, uri};
+use rt::{Env, Error, ErrorClass, LocalBoxFuture, Regex, Result, crypto, path, str16, uri};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::borrow::Cow;
@@ -59,6 +60,12 @@ impl TsRustInstallError {
     /// `new TsRustInstallError(step, message)`.
     pub fn new(step: TsRustInstallStep, message: impl Into<String>) -> Self {
         Self { step, message: message.into() }
+    }
+}
+impl InstallStep for TsRustInstallStep {
+    type Failure = TsRustInstallError;
+    fn failure(self, message: String) -> TsRustInstallError {
+        TsRustInstallError::new(self, message)
     }
 }
 impl ErrorClass for TsRustInstallError {
@@ -322,7 +329,7 @@ async fn install_through(
     step(TsRustInstallStep::Extract, EXTRACT_TIMEOUT_MS, &options.signal, async |bounded: AbortSignal| {
         fs::mkdir(&extract, MkdirOptions::new().mode(0o700)).await?;
         // Relative archive path with cwd: GNU tar would read a `C:`-style path as a remote host.
-        run("tar", &["-xzf", "package.tgz", "-C", "extract"], staging, bounded).await?;
+        run_tar(&["-xzf", "package.tgz", "-C", "extract"], staging, None, bounded).await?;
         if !fs::stat(&binary).await.is_ok_and(|info| info.is_file()) {
             // The path inside the package: `lib/tsc` (tsc-rs), `tsrs`.
             let inside: Vec<&str> = engine.package_dir.split('/').skip(1).chain([binary_name]).collect();
@@ -461,41 +468,6 @@ pub async fn run_version_command(binary: &str, options: SmokeTestOptions) -> Res
         return Ok(SmokeTestResult { stdout, spawn_error: Some(code.to_owned()), ..Default::default() });
     }
     Ok(SmokeTestResult { exit_code: failed.exit_code, stdout, timed_out: failed.killed && failed.signal == Some(SIGKILL), spawn_error: None })
-}
-
-/// `Math.round(ms / 1000)`.
-fn seconds(ms: i64) -> i64 {
-    num::round_i64(ms as f64 / 1000.0)
-}
-
-/// Run one install step: abort-aware, bounded by `timeout_ms` (0 = no own bound), and any failure answered as a [`TsRustInstallError`] for
-/// that step.
-async fn step<T>(name: TsRustInstallStep, timeout_ms: i64, signal: &AbortSignal, body: impl AsyncFnOnce(AbortSignal) -> Result<T>) -> Result<T> {
-    let timeout = (timeout_ms > 0).then(|| AbortSignal::timeout(timeout_ms));
-    let bounded = timeout.as_ref().map_or_else(|| signal.clone(), |timeout| AbortSignal::any(&[signal.clone(), timeout.clone()]));
-    let result = if signal.aborted() { Err(Error::new("cancelled")) } else { body(bounded).await };
-    result.map_err(|error| {
-        if error.is::<TsRustInstallError>() {
-            return error;
-        }
-        let message = if signal.aborted() {
-            "cancelled".to_owned()
-        } else if timeout.is_some_and(|timeout| timeout.aborted()) {
-            format!("timed out after {}s", seconds(timeout_ms))
-        } else {
-            error.message().to_owned()
-        };
-        TsRustInstallError::new(name, message).into()
-    })
-}
-
-async fn run(command: &str, args: &[&str], cwd: &str, signal: AbortSignal) -> Result<()> {
-    let options = ExecFileOptions { cwd: Some(cwd.to_owned()), signal: Some(signal), max_buffer: Some(4 * 1024 * 1024), ..Default::default() };
-    let Err(error) = exec_file(command, args, options).await else { return Ok(()) };
-    // What `spawn` threw: `execFile`'s callback never runs.
-    let Some(failed) = error.downcast_ref::<ExecException>() else { return Err(error) };
-    let detail = rt::re!(r"\r?\n").split(str16::trim(&failed.stderr)).first().copied().unwrap_or_default();
-    Err(Error::new(format!("{command} failed: {}", if detail.is_empty() { error.message() } else { detail })))
 }
 
 /// The base64 sha512 digests an SRI string names (other algorithms are ignored).

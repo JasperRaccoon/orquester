@@ -44,6 +44,7 @@ import { KNOWLEDGE_CONCURRENCY_DEFAULT } from "@orquester/api";
 import type { PluginInstalledVersion } from "@orquester/config";
 import { isFile } from "../../path-probes.ts";
 import type { KnowledgeRuntime } from "../ports.ts";
+import { installSteps, runTar } from "../../plugins/install-step.ts";
 import type { PluginRelease } from "../../plugins/updater.ts";
 import { MYKG_PROFILE, writeMykgConfig } from "../linking/mykg-config.ts";
 import {
@@ -98,6 +99,8 @@ export class KnowledgeInstallError extends Error {
     this.name = "KnowledgeInstallError";
   }
 }
+
+const step = installSteps(KnowledgeInstallError);
 
 /** A myKG release resolved from PyPI. */
 export interface MykgRelease extends PluginRelease {
@@ -479,7 +482,7 @@ export async function installKnowledgeRuntime(
     await step("extract", EXTRACT_TIMEOUT_MS, signal, async (bounded) => {
       await mkdir(join(staging, "uv"), { mode: 0o700 });
       // Relative archive path with cwd: GNU tar would read a `C:`-style path as a remote host.
-      await runTar(["-xzf", "uv.tar.gz", "-C", "uv"], staging, knowledgeChildEnv(runtimeDir, options.env), bounded);
+      await runTar(["-xzf", "uv.tar.gz", "-C", "uv"], { cwd: staging, env: knowledgeChildEnv(runtimeDir, options.env), signal: bounded });
       if (!(await isFile(uvBin))) throw new Error(`the uv archive has no uv-${build.target}/uv`);
       await chmod(uvBin, 0o755);
     });
@@ -886,42 +889,6 @@ export function runCommand(command: string, args: readonly string[], options: Co
 }
 
 // ---- helpers -------------------------------------------------------------------------------------
-
-/**
- * Run one install step: abort-aware, bounded by `timeoutMs` (0 = no own bound),
- * and any failure rethrown as a {@link KnowledgeInstallError} for that step.
- */
-async function step<T>(
-  name: KnowledgeInstallStep,
-  timeoutMs: number,
-  signal: AbortSignal,
-  body: (bounded: AbortSignal) => Promise<T>
-): Promise<T> {
-  const timeout = timeoutMs > 0 ? AbortSignal.timeout(timeoutMs) : null;
-  const bounded = timeout ? AbortSignal.any([signal, timeout]) : signal;
-  try {
-    if (signal.aborted) throw new Error("cancelled");
-    return await body(bounded);
-  } catch (error) {
-    if (error instanceof KnowledgeInstallError) throw error;
-    if (signal.aborted) throw new KnowledgeInstallError(name, "cancelled");
-    if (timeout?.aborted) throw new KnowledgeInstallError(name, `timed out after ${Math.round(timeoutMs / 1000)}s`);
-    throw new KnowledgeInstallError(name, error instanceof Error ? error.message : String(error));
-  }
-}
-
-function runTar(args: string[], cwd: string, env: NodeJS.ProcessEnv, signal: AbortSignal): Promise<void> {
-  return new Promise((resolve, reject) => {
-    execFile("tar", args, { cwd, env, signal, windowsHide: true, maxBuffer: 4 * 1024 * 1024 }, (error, _stdout, stderr) => {
-      if (error) {
-        const detail = String(stderr).trim().split(/\r?\n/)[0];
-        reject(new Error(detail ? `tar failed: ${detail}` : `tar failed: ${error.message}`));
-        return;
-      }
-      resolve();
-    });
-  });
-}
 
 export async function sha256Hex(file: string): Promise<string> {
   const hash = createHash("sha256");

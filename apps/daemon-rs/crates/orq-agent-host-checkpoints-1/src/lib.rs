@@ -1,4 +1,4 @@
-//! orq-agent-host-checkpoints-1: port of 13 TypeScript modules (see plan/PORTMAP.tsv).
+//! orq-agent-host-checkpoints-1: port of 14 TypeScript modules (see plan/PORTMAP.tsv).
 /// `src/agent-host/`: the checkpoint service. `checkpoints/{git,box_git}` are in `orq-agent-host-orchestration-1`.
 pub mod agent_host {
     pub mod checkpoints;
@@ -8,6 +8,7 @@ pub mod agent_host {
 pub mod plugins {
     pub mod catalog;
     pub mod errors;
+    pub mod install_step;
     pub mod testing;
     pub mod ts_rust {
         pub mod box_tooling;
