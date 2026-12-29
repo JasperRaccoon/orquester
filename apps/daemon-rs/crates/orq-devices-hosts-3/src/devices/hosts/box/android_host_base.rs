@@ -6,7 +6,7 @@ use super::android_executor::BoxLinkFn;
 use async_trait::async_trait;
 use indexmap::{IndexMap, IndexSet};
 use orq_api_5::api_pkg::{
-    AndroidAbi, DeviceCapacity, DeviceHostBoxInfo, DeviceHostKind, DeviceHostPoolInfo, DeviceHostReadiness, DeviceHostStatus, DeviceHostStreamInfo,
+    AndroidAbi, DeviceCapacity, DeviceHostBoxInfo, DeviceHostKind, DeviceHostPoolInfo, DeviceHostReadiness, DeviceHostStreamInfo,
     DevicePlatform, DeviceProfile, DeviceReadinessCheck, DeviceReadinessState, DeviceStreamInfo, DeviceStreamKind, DeviceSummary, DevicesSettings,
     MachineProblem, device_key, device_profile,
 };
@@ -45,6 +45,8 @@ use orq_devices_hosts_1::devices::hosts::r#box::android_remote::{
 use orq_devices_hosts_1::devices::hosts::r#box::remote::{installed_tool_version, output_tail};
 use orq_devices_hosts_2::devices::direct::machine_gate::DirectStreamGate;
 use orq_devices_hosts_2::devices::hosts::r#box::agent_device_config::{box_agent_device_config_path, remove_agent_device_config};
+use orq_devices_hosts_2::devices::hosts::r#box::host_status::{box_info, phase_state};
+pub(super) use orq_devices_hosts_2::devices::hosts::r#box::host_status::Phase;
 use orq_devices_hosts_2::devices::hosts::r#box::local_agent_device::{EnsureLocalAgentDeviceInput, ensure_local_agent_device, local_agent_device_entry};
 use orq_devices_hosts_2::devices::hosts::r#box::shared_load::MachineDeviceLoad;
 use rt::abort::{AbortController, AbortSignal};
@@ -86,16 +88,6 @@ pub struct BoxAndroidHostBaseDeps {
     pub logger: Rc<dyn Logger>,
     /// An own machine: the stream gate for the viewer's direct routes.
     pub direct_gate: Option<Rc<DirectStreamGate>>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Phase {
-    Pending,
-    Preparing,
-    Ready,
-    NeedsSetup,
-    Failed,
-    Stopped,
 }
 
 /// Reports a launch's step under way.
@@ -213,30 +205,30 @@ pub trait BoxAndroidHostHooks {
 /// A machine's Android emulators; `K` holds what only one kind of host keeps. Its [`DeviceHost`] methods take `&self`; what outlives a
 /// call upgrades `this`.
 pub struct BoxAndroidHostBase<K> {
-    pub(super) this: Weak<Self>,
+    this: Weak<Self>,
     pub(super) id: String,
     pub(super) deps: BoxAndroidHostBaseDeps,
     /// What only this kind of host keeps.
     pub(super) own: K,
     /// `change`.
-    pub(super) events: Emitter<()>,
+    events: Emitter<()>,
     /// Where the Android tooling runs: the machine.
     pub(super) x: Rc<dyn DeviceExecutor>,
     pub(super) phase: Cell<Phase>,
-    pub(super) detail: RefCell<Option<String>>,
+    detail: RefCell<Option<String>>,
     /// The readiness check being worked on while preparing.
     pub(super) working: RefCell<Option<String>>,
     pub(super) checked_at: RefCell<Option<String>>,
-    pub(super) preparing: RefCell<Option<Promise<rt::Result<()>>>>,
+    preparing: RefCell<Option<Promise<rt::Result<()>>>>,
     /// Aborts the prepare in progress ([`Self::stop_preparing`]).
-    pub(super) prepare_abort: RefCell<AbortController>,
-    pub(super) progress_listeners: RefCell<Vec<ProgressFn>>,
+    prepare_abort: RefCell<AbortController>,
+    progress_listeners: RefCell<Vec<ProgressFn>>,
     pub(super) layout: RefCell<Option<Rc<AndroidLayout>>>,
     pub(super) env: RefCell<Option<Env>>,
     pub(super) hub: RefCell<Option<Rc<HubSupervisor>>>,
-    pub(super) hub_record: RefCell<Option<HubRecord>>,
+    hub_record: RefCell<Option<HubRecord>>,
     pub(super) agent: RefCell<Option<Rc<AgentDeviceDaemon>>>,
-    pub(super) agent_forward: RefCell<Option<Rc<dyn BoxHostForward>>>,
+    agent_forward: RefCell<Option<Rc<dyn BoxHostForward>>>,
     /// The agent-device CLI on this machine (entry script), once found or installed.
     pub(super) local_cli: RefCell<Option<String>>,
     /// The hub's and agent-device's installed versions; `None` until read.
@@ -244,22 +236,22 @@ pub struct BoxAndroidHostBase<K> {
     /// By serial. Whoever changes a record changes it here: what callers hold are copies.
     pub(super) emulators: RefCell<IndexMap<String, EmulatorRecord>>,
     /// Open proxied streams per device.
-    pub(super) viewers: RefCell<IndexMap<String, i64>>,
+    viewers: RefCell<IndexMap<String, i64>>,
     /// Console ports being booted (not yet in `emulators`).
-    pub(super) reserved: Rc<RefCell<IndexSet<i64>>>,
+    reserved: Rc<RefCell<IndexSet<i64>>>,
     pub(super) queue: KeyedQueue,
     /// Boots in flight (a teardown waits for them).
-    pub(super) in_flight: RefCell<Vec<Promise<()>>>,
+    in_flight: RefCell<Vec<Promise<()>>>,
     /// Keys of the state file this build does not know, and what is remembered of the GPU.
     pub(super) state_extra: RefCell<Map<String, Value>>,
     /// The last write of the state file; writes run one after another.
-    pub(super) state_writes: RefCell<Promise<()>>,
+    state_writes: RefCell<Promise<()>>,
     pub(super) mem_available: Cell<Option<i64>>,
     /// When the probe or the memory sample last ran (the capacity basis's `probed_at`).
     pub(super) sampled_at: RefCell<Option<String>>,
-    pub(super) timers: RefCell<Vec<Timer>>,
-    pub(super) tearing_down: Cell<bool>,
-    pub(super) disposed: Cell<bool>,
+    timers: RefCell<Vec<Timer>>,
+    tearing_down: Cell<bool>,
+    disposed: Cell<bool>,
 }
 impl<K: 'static> BoxAndroidHostBase<K>
 where
@@ -355,19 +347,9 @@ where
 
     /// The state while the machine is there and connected.
     pub(super) fn phase_state(&self) -> DeviceHostState {
-        let state = |status, detail: String| DeviceHostState { status, detail: Some(detail) };
-        let detail = self.detail.borrow().clone();
-        match self.phase.get() {
-            Phase::Pending => state(DeviceHostStatus::Starting, format!("Connecting to the {}…", Self::PLACE)),
-            Phase::Preparing => state(DeviceHostStatus::Starting, detail.unwrap_or_else(|| format!("Preparing the {}…", Self::PLACE))),
-            Phase::Ready => {
-                let total = self.capacity().total;
-                state(DeviceHostStatus::Ready, format!("Up to {total} Android device{} at once.", if total == 1 { "" } else { "s" }))
-            }
-            Phase::NeedsSetup => DeviceHostState { status: DeviceHostStatus::NeedsSetup, detail },
-            Phase::Stopped => state(DeviceHostStatus::NeedsSetup, "Idle: its device helpers start again when a device is opened.".to_owned()),
-            Phase::Failed => DeviceHostState { status: DeviceHostStatus::Failed, detail },
-        }
+        let total = self.capacity().total;
+        let ready = format!("Up to {total} Android device{} at once.", if total == 1 { "" } else { "s" });
+        phase_state(self.phase.get(), self.detail.borrow().clone(), Self::PLACE, Some(ready))
     }
 
     /// Install and start what is missing (joins a run in progress). It runs whether or not the answer is awaited. Fails with a
@@ -1247,14 +1229,7 @@ where
         self.host_capacity()
     }
     fn box_info(&self) -> Option<DeviceHostBoxInfo> {
-        let record = (self.deps.record)()?;
-        Some(DeviceHostBoxInfo {
-            box_id: record.id.clone(),
-            provider: record.provider.clone(),
-            hourly_usd: if record.provider == "byo" { Some(0.0) } else { record.hourly_usd.flatten() },
-            started_at: record.ready_at.clone().flatten().unwrap_or_else(|| record.created_at.clone()),
-            deadline_at: record.deadline_at.clone().flatten(),
-        })
+        box_info((self.deps.record)().as_deref())
     }
     fn pool(&self) -> Option<DeviceHostPoolInfo> {
         self.host_pool()
@@ -1420,7 +1395,7 @@ where
 
 pub(super) type CheckRenderFn = Rc<dyn Fn(String, AbortSignal) -> LocalBoxFuture<'static, rt::Result<()>>>;
 
-pub(super) fn released_early<T>() -> rt::Result<T> {
+fn released_early<T>() -> rt::Result<T> {
     refuse(Code::Cancelled, "The device was released before it finished starting.")
 }
 
@@ -1432,7 +1407,7 @@ pub(super) fn not_ready(message: String) -> Error {
     DeviceError::new(Code::PlatformNotReady, message).into()
 }
 
-pub(super) fn host_gone() -> Error {
+fn host_gone() -> Error {
     Error::new("the device host is gone")
 }
 
@@ -1451,7 +1426,7 @@ pub(super) fn stdout_of(result: &ExecResult) -> &str {
     if result.exit_code == 0 { &result.stdout } else { "" }
 }
 
-pub(super) fn box_port(port: i64) -> rt::Result<u16> {
+fn box_port(port: i64) -> rt::Result<u16> {
     u16::try_from(port).map_err(|_| Error::new(format!("{port} is not a port")))
 }
 
@@ -1460,7 +1435,7 @@ pub(super) fn sdk_paths(layout: &AndroidLayout) -> SdkPaths {
 }
 
 /// The hub's forwarded port here.
-pub(super) fn hub_endpoint(forward: Rc<dyn BoxHostForward>) -> HubEndpoint {
+fn hub_endpoint(forward: Rc<dyn BoxHostForward>) -> HubEndpoint {
     HubEndpoint {
         origin: format!("http://127.0.0.1:{}", forward.host_port()),
         close: Rc::new(move || {
@@ -1471,19 +1446,19 @@ pub(super) fn hub_endpoint(forward: Rc<dyn BoxHostForward>) -> HubEndpoint {
 }
 
 /// The Android profiles the settings name.
-pub(super) fn android_profiles(settings: &DevicesSettings) -> impl Iterator<Item = &'static DeviceProfile> {
+fn android_profiles(settings: &DevicesSettings) -> impl Iterator<Item = &'static DeviceProfile> {
     settings.android.profiles.iter().filter_map(|id| device_profile(id)).filter(|profile| profile.platform == DevicePlatform::Android)
 }
 
 /// A host's uploaded file keeps its base name, made safe.
-pub(super) fn safe_file_name(name: &str) -> String {
+fn safe_file_name(name: &str) -> String {
     let base = rt::re!(r"[^A-Za-z0-9._-]", "g").replace(&posix::basename(name), "_");
     let base = str16::slice(base.trim_start_matches('.'), 0, 120).into_owned();
     if base.is_empty() { "upload".to_owned() } else { base }
 }
 
 /// The hub's and agent-device's installed versions under `tools`.
-pub(super) async fn installed_tool_versions(x: &Rc<dyn DeviceExecutor>, tools: &str) -> rt::Result<(Option<String>, Option<String>)> {
+async fn installed_tool_versions(x: &Rc<dyn DeviceExecutor>, tools: &str) -> rt::Result<(Option<String>, Option<String>)> {
     let read = |name: DeviceToolName| {
         let (x, file) = (x.clone(), posix::join(&[tools, "node_modules", name.as_str(), "package.json"]));
         async move { Ok(installed_tool_version(x.read_text(&file).await?.as_deref())) }
@@ -1503,7 +1478,7 @@ pub(super) fn tools_current(versions: Option<&(Option<String>, Option<String>)>)
 }
 
 /// agent-device's Android helper APKs, installed into golden snapshots.
-pub(super) async fn helper_apks(x: &dyn DeviceExecutor, tools: &str) -> Vec<String> {
+async fn helper_apks(x: &dyn DeviceExecutor, tools: &str) -> Vec<String> {
     let mut apks = Vec::new();
     for helper in ["snapshot-helper", "ime-helper"] {
         let dir = posix::join(&[tools, "node_modules", "agent-device", "android", helper, "dist"]);
@@ -1514,7 +1489,7 @@ pub(super) async fn helper_apks(x: &dyn DeviceExecutor, tools: &str) -> Vec<Stri
 }
 
 /// A golden boot as the state file records it: no lease holds it.
-pub(super) fn golden_record(record: GoldenBootRecord, profile_id: &str) -> EmulatorRecord {
+fn golden_record(record: GoldenBootRecord, profile_id: &str) -> EmulatorRecord {
     EmulatorRecord {
         serial: record.serial,
         pid: record.pid,
@@ -1531,13 +1506,13 @@ pub(super) fn golden_record(record: GoldenBootRecord, profile_id: &str) -> Emula
     }
 }
 
-pub(super) fn golden_detail(golden: Option<&BoxGolden>) -> String {
+fn golden_detail(golden: Option<&BoxGolden>) -> String {
     let Some(golden) = golden else { return "Later".to_owned() };
     let made = if golden.source == BoxGoldenSource::Cache { "From the cache" } else { "Made here" };
     format!("{made} (GPU {})", golden.gpu)
 }
 
-pub(super) fn failed_step(check: &str, message: &str) -> DeviceHostProgress {
+fn failed_step(check: &str, message: &str) -> DeviceHostProgress {
     DeviceHostProgress { detail: Some(message.to_owned()), ..DeviceHostProgress::new(check, check, DeviceHostProgressState::Failed) }
 }
 
@@ -1546,7 +1521,7 @@ pub(super) fn creating_avd(profile: &DeviceProfile) -> DeviceHostProgress {
 }
 
 /// A boot's progress while its golden snapshot is made: all of it is the `prepare-device` step.
-pub(super) fn preparing_device(on_progress: &Option<ProgressFn>) -> ProgressFn {
+fn preparing_device(on_progress: &Option<ProgressFn>) -> ProgressFn {
     let on_progress = on_progress.clone();
     Rc::new(move |progress| {
         if let Some(on_progress) = &on_progress {
@@ -1556,14 +1531,14 @@ pub(super) fn preparing_device(on_progress: &Option<ProgressFn>) -> ProgressFn {
 }
 
 /// What the agent reads; the details (paths, emulator output) go to the daemon log.
-pub(super) fn not_prepared(profile: &DeviceProfile) -> Error {
+fn not_prepared(profile: &DeviceProfile) -> Error {
     let message = format!(
         "Preparing {} for first use failed. Try again; if it keeps failing, ask the owner to check Settings → Devices (the daemon log has the details).",
         profile.label
     );
     DeviceError::new(Code::Unavailable, message).into()
 }
-pub(super) fn not_started(profile: &DeviceProfile) -> Error {
+fn not_started(profile: &DeviceProfile) -> Error {
     let message = format!(
         "{} did not start. Try opening it again; if it keeps failing, ask the owner to check Settings → Devices (the daemon log has the details).",
         profile.label
@@ -1572,7 +1547,7 @@ pub(super) fn not_started(profile: &DeviceProfile) -> Error {
 }
 
 /// A profile's AVD in the device list.
-pub(super) fn shutdown_device(host_id: &str, profile: &DeviceProfile) -> DeviceSummary {
+fn shutdown_device(host_id: &str, profile: &DeviceProfile) -> DeviceSummary {
     let name = avd_name(&profile.id);
     DeviceSummary {
         key: device_key(host_id, &name),
@@ -1588,7 +1563,7 @@ pub(super) fn shutdown_device(host_id: &str, profile: &DeviceProfile) -> DeviceS
 }
 
 /// A running emulator in the device list.
-pub(super) fn running_device(host_id: &str, record: &EmulatorRecord) -> DeviceSummary {
+fn running_device(host_id: &str, record: &EmulatorRecord) -> DeviceSummary {
     let profile = device_profile(&record.profile);
     DeviceSummary {
         key: device_key(host_id, &record.serial),
@@ -1604,7 +1579,7 @@ pub(super) fn running_device(host_id: &str, record: &EmulatorRecord) -> DeviceSu
 }
 
 /// The QEMU process of a launch, looked for every `poll_ms` (100 times at most) while its launcher lives.
-pub(super) async fn started_qemu(x: &dyn DeviceExecutor, pgid: i64, poll_ms: i64, log_path: &str, signal: &AbortSignal) -> rt::Result<i64> {
+async fn started_qemu(x: &dyn DeviceExecutor, pgid: i64, poll_ms: i64, log_path: &str, signal: &AbortSignal) -> rt::Result<i64> {
     for _ in 0..100 {
         if let Some(pid) = find_qemu_pid(pgid, Some(x)).await? {
             return Ok(pid);
@@ -1618,7 +1593,7 @@ pub(super) async fn started_qemu(x: &dyn DeviceExecutor, pgid: i64, poll_ms: i64
 }
 
 /// Whether `pid` still is this appdir's emulator ([`verify_emulator`]).
-pub(super) fn still_ours(
+fn still_ours(
     x: &Rc<dyn DeviceExecutor>,
     pid: i64,
     marker: &ProcessMarker,
@@ -1633,7 +1608,7 @@ pub(super) fn still_ours(
 
 /// What a finished lease boot answers: the screen is the AVD's config's. The device runs: a link lost here only leaves its screen
 /// unnamed.
-pub(super) async fn booted_device(x: &dyn DeviceExecutor, avd_home: &str, profile: &DeviceProfile, record: EmulatorRecord) -> rt::Result<DeviceBootResult> {
+async fn booted_device(x: &dyn DeviceExecutor, avd_home: &str, profile: &DeviceProfile, record: EmulatorRecord) -> rt::Result<DeviceBootResult> {
     let config = x.read_text(&posix::join(&[&avd_dir(avd_home, &profile.id), "config.ini"])).await.ok().flatten().unwrap_or_default();
     Ok(DeviceBootResult {
         stream: DeviceStreamInfo { kind: DeviceStreamKind::ServeEmu, device_param: record.serial.clone() },
@@ -1645,7 +1620,7 @@ pub(super) async fn booted_device(x: &dyn DeviceExecutor, avd_home: &str, profil
 }
 
 /// Gives a running emulator no other lease holds to `request`'s; `None`: it is not free (or a fresh one was asked for).
-pub(super) fn attach_record(emulators: &mut IndexMap<String, EmulatorRecord>, device_id: &str, request: &DeviceBootRequest) -> Option<DeviceBootResult> {
+fn attach_record(emulators: &mut IndexMap<String, EmulatorRecord>, device_id: &str, request: &DeviceBootRequest) -> Option<DeviceBootResult> {
     let record = emulators.get_mut(device_id)?;
     let free = record.lease_id.as_ref().is_none_or(|lease| *lease == request.lease_id);
     if record.golden || !free || request.fresh {
@@ -1663,7 +1638,7 @@ pub(super) fn attach_record(emulators: &mut IndexMap<String, EmulatorRecord>, de
 }
 
 /// A console port nothing listens on there and no emulator holds, reserved until released.
-pub(super) async fn allocate_ports(
+async fn allocate_ports(
     x: &dyn DeviceExecutor,
     reserved: &Rc<RefCell<IndexSet<i64>>>,
     emulators: &RefCell<IndexMap<String, EmulatorRecord>>,

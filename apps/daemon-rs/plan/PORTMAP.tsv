@@ -2,6 +2,7 @@
 packages/config/src/agent-tools.ts	orq-config-1	src/config_pkg/agent_tools.rs
 packages/config/src/boxes.ts	orq-config-1	src/config_pkg/boxes.rs
 packages/config/src/glob.ts	orq-config-1	src/config_pkg/glob.rs
+packages/config/src/records.ts	orq-config-1	src/config_pkg/records.rs
 packages/config/src/secret-files.ts	orq-config-1	src/config_pkg/secret_files.rs
 packages/config/src/session-profiles.ts	orq-config-1	src/config_pkg/session_profiles.rs
 packages/config/src/workflows.ts	orq-config-1	src/config_pkg/workflows.rs
@@ -1342,6 +1343,7 @@ apps/daemon/src/devices/direct/routes.ts	orq-devices-hosts-2	src/devices/direct/
 apps/daemon/src/devices/direct/serve.ts	orq-devices-hosts-2	src/devices/direct/serve.rs
 apps/daemon/src/devices/hosts/box/agent-device-config.ts	orq-devices-hosts-2	src/devices/hosts/box/agent_device_config.rs
 apps/daemon/src/devices/hosts/box/android-darwin.ts	orq-devices-hosts-2	src/devices/hosts/box/android_darwin.rs
+apps/daemon/src/devices/hosts/box/host-status.ts	orq-devices-hosts-2	src/devices/hosts/box/host_status.rs
 apps/daemon/src/devices/hosts/box/host.ts	orq-devices-hosts-2	src/devices/hosts/box/host.rs
 apps/daemon/src/devices/hosts/box/local-agent-device.ts	orq-devices-hosts-2	src/devices/hosts/box/local_agent_device.rs
 apps/daemon/src/devices/hosts/box/problems.ts	orq-devices-hosts-2	src/devices/hosts/box/problems.rs
@@ -1418,7 +1420,7 @@ apps/daemon/src/secrets/wiring.ts	orq-secrets-1	src/secrets/wiring.rs
 apps/daemon/src/devices/hosts/box-host.ts	orq-devices-hosts-3	src/devices/hosts/box_host.rs
 apps/daemon/src/devices/hosts/box/android-executor-darwin.ts	orq-devices-hosts-3	src/devices/hosts/box/android_executor_darwin.rs
 apps/daemon/src/devices/hosts/box/android-executor.ts	orq-devices-hosts-3	src/devices/hosts/box/android_executor.rs
-apps/daemon/src/devices/hosts/box/android-host-base.ts	orq-devices-hosts-3	src/devices/hosts/box/android_host.rs
+apps/daemon/src/devices/hosts/box/android-host-base.ts	orq-devices-hosts-3	src/devices/hosts/box/android_host_base.rs
 apps/daemon/src/devices/hosts/box/android-host.ts	orq-devices-hosts-3	src/devices/hosts/box/android_host.rs
 apps/daemon/src/devices/hosts/box/win32-android-host.ts	orq-devices-hosts-3	src/devices/hosts/box/win32_android_host.rs
 apps/daemon/src/devices/hosts/box/win32-executor.ts	orq-devices-hosts-3	src/devices/hosts/box/win32_executor.rs
