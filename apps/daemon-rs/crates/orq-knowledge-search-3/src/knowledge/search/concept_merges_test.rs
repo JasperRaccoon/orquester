@@ -14,7 +14,7 @@ use orq_knowledge_search_1::knowledge::search::graph::KnowledgeGraph;
 use orq_knowledge_search_1::knowledge::search::visibility::{KnowledgeScope, knowledge_scope};
 use rt::json::{self, Value};
 use rt::testing::{TempDir, temp_dir};
-use rt::{date, fs, path};
+use rt::{date, fs, path, re};
 use serde_json::json;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -245,6 +245,50 @@ async fn a_checked_pair_is_found_again_by_type_and_name() {
     assert_eq!(planned.merges[0].merged, ["obligation-confidencialidad"]);
 }
 
+/// an undone merge stays undone after myKG renamed its concepts' ids, checked pair or not
+#[rt::test]
+async fn an_undone_merge_stays_undone_under_new_ids() {
+    let concepts = vec![
+        c("tactic-go-to-market", "Go to market", 1),
+        c("tactic-launch-plan", "Launch plan", 1),
+        c("tactic-trial-new", "Card-required trial", 1),
+        c("tactic-trials-new", "Card-required trials", 1),
+    ];
+    let vectors = [around(0.1, 2), around(0.1, 3), around(1.0, 2), around(1.0, 2)];
+    let undone = |id: &str, concepts: &[&str], names: Option<Vec<String>>| KnowledgeConceptMergeRejection {
+        id: id.into(),
+        r#type: "Tactic".into(),
+        concepts: strings(concepts),
+        names,
+        rejected_at: "t".into(),
+        ..Default::default()
+    };
+    let input = ConceptMergePlanInput {
+        vectors: Rc::new(concepts.iter().map(|concept| concept.id.clone()).zip(vectors).collect()),
+        concepts,
+        thresholds: BARS,
+        checked: vec![CheckedConceptPair {
+            a: "tactic-gotomarket".into(),
+            b: "tactic-launchplan".into(),
+            similarity: 0.9,
+            keep: None,
+            r#type: Some("Tactic".into()),
+            name_a: Some("Go-to-market".into()),
+            name_b: Some("Launch plan".into()),
+        }],
+        now: "now".into(),
+        pause: Some(no_pause()),
+        ..Default::default()
+    };
+    let rejected = vec![
+        // Undone by a build that stored no names: they come from the pair's check.
+        undone("cm_checked", &["tactic-gotomarket", "tactic-launchplan"], None),
+        undone("cm_rule", &["tactic-trial", "tactic-trials"], Some(strings(["Card-required trial", "Card-required trials"]))),
+    ];
+    assert_eq!(plan_concept_merges(input.clone()).await.merges.len(), 2);
+    assert_eq!(plan_concept_merges(ConceptMergePlanInput { rejected, ..input }).await.merges, []);
+}
+
 /// a merge that grows becomes a new merge replacing the old one
 #[rt::test]
 async fn a_merge_that_grows_replaces_the_old_one() {
@@ -283,6 +327,9 @@ fn nodes() -> Vec<Value> {
     ]
 }
 
+/// Bars that merge the fixture's near-equal names.
+const MERGING: ConceptMergeThresholds = ConceptMergeThresholds { merge: 0.85, similar: 0.5, contained: None };
+
 struct Coordinator {
     dir: TempDir,
     path: String,
@@ -298,10 +345,14 @@ impl Coordinator {
     /// Started over a file with this text (`None`: no file), at these thresholds (`None`: the model is not calibrated).
     async fn start(file: Option<&str>, thresholds: Option<ConceptMergeThresholds>) -> Self {
         let dir = temp_dir("kg-concept-merges-");
-        let path = dir.join("concept-merges.json");
         if let Some(file) = file {
-            fs::write_file(&path, file).await.unwrap();
+            fs::write_file(&dir.join("concept-merges.json"), file).await.unwrap();
         }
+        Self::start_in(dir, thresholds).await
+    }
+    /// Started over what is in `dir`.
+    async fn start_in(dir: TempDir, thresholds: Option<ConceptMergeThresholds>) -> Self {
+        let path = dir.join("concept-merges.json");
         let store = FakeStore::new();
         store.collection(A, "A");
         store.collection(B, "B");
@@ -332,9 +383,9 @@ impl Coordinator {
         let (all, profile) = (scope(&KnowledgeVisibility::All), scope(&only(&[A])));
         Self { dir, path, graph, merges, embedder, logger, changes, all, profile }
     }
-    /// At bars that merge the fixture's near-equal names.
+    /// At [`MERGING`].
     async fn merging(file: Option<&str>) -> Self {
-        Self::start(file, Some(ConceptMergeThresholds { merge: 0.85, similar: 0.5, contained: None })).await
+        Self::start(file, Some(MERGING)).await
     }
     async fn load(&self, nodes: &[Value]) {
         load_graph(&self.graph, nodes, &[]).await.unwrap();
@@ -391,8 +442,9 @@ async fn list_is_scoped_and_undo_takes_a_merge_apart() {
     assert!(h.graph.has_concept("tactic-warm-up-the"));
     assert_eq!(h.merges.count(), 1);
     let file = h.read().await;
-    let rejected: Vec<Value> = file["rejected"].as_array().unwrap().iter().map(|undone| json!([undone["id"], undone["concepts"]])).collect();
-    assert_eq!(rejected, [json!([warm_up, ["tactic-warm-up", "tactic-warm-up-the"]])]);
+    let rejected: Vec<Value> = file["rejected"].as_array().unwrap().iter().map(|undone| json!([undone["id"], undone["concepts"], undone["names"]])).collect();
+    let names = ["Warm up TikTok account", "Warm up the TikTok account"];
+    assert_eq!(rejected, [json!([warm_up, ["tactic-warm-up", "tactic-warm-up-the"], names])]);
     // Another load and plan: still apart.
     let mut more = nodes();
     more.push(plain("tactic-annual-2", "The annual billing discount", &[E_B]));
@@ -421,6 +473,7 @@ async fn merges_from_the_file_apply_before_the_first_load() {
     assert_eq!(h.graph.concept_merges().iter().map(|merge| merge.id.as_str()).collect::<Vec<_>>(), ["cm_file"]);
     assert!(h.graph.has_concept("tactic-warm-up-the"), "no thresholds for the model: nothing new is merged");
     assert_eq!(h.graph.concept("tactic-annual", &h.all).unwrap().similar_concepts, []);
+    assert_eq!(h.read().await, file);
     h.merges.stop().await;
 }
 
@@ -432,8 +485,26 @@ async fn a_newer_builds_file_is_left_alone() {
     h.load(&nodes()).await;
     h.merges.idle().await;
     assert_eq!(h.merges.count(), 0);
+    assert!(!h.merges.undo("cm_x", &h.all).await.unwrap());
     assert_eq!(fs::read_file_to_string(&h.path).await.unwrap(), raw);
     assert!(h.logger.lines.borrow().iter().any(|line| line.contains("newer version")));
+    h.merges.stop().await;
+}
+
+/// a file that cannot be read is not written over: nothing is merged
+#[rt::test]
+async fn a_file_that_cannot_be_read_is_not_written_over() {
+    let dir = temp_dir("kg-concept-merges-");
+    let path = dir.join("concept-merges.json");
+    // A link to itself: reading it fails (ELOOP) whoever runs the test, renaming a file over it does not.
+    fs::symlink(&path, &path).await.unwrap();
+    let h = Coordinator::start_in(dir, Some(MERGING)).await;
+    h.load(&nodes()).await;
+    h.merges.idle().await;
+    assert_eq!(h.merges.count(), 0);
+    assert_eq!(fs::readlink(&path).await.unwrap(), path);
+    let lines = h.logger.lines.borrow().clone();
+    assert!(lines.iter().any(|line| re!(r"concept-merges\.json could not be read.*ELOOP").test(line)), "{lines:?}");
     h.merges.stop().await;
 }
 
@@ -538,5 +609,8 @@ fn backing_of_a_compound_claim() {
     assert!(backing(COMPOUND, "ke_jason", &[&reset, &far]).is_empty(), "far by concept vector");
     let posts = other("t-3x", "Post 3x a day on 5 accounts");
     assert!(backing("Post twice a day, then once a day", "ke_p", &[&posts]).is_empty(), "twice is a number");
+    let property = other("t-property", "Use property injection");
+    let inject = "Use constructor injection and factory reset the iPhone";
+    assert!(backing(inject, "ke_p", &[&reset, &property]).is_empty(), "constructor is a word, not a number");
     assert!(backing("Factory reset the iPhone", "ke_p", &[&reset]).is_empty(), "not compound");
 }

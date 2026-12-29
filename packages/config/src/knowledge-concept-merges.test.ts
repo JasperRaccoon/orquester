@@ -16,7 +16,7 @@ test("a record this build cannot read is kept verbatim; unknown fields and keys 
       { id: "cm_a", type: "Tactic", into: "tactic-x", merged: ["tactic-y"], similarity: 0.9, createdAt: "t" },
       { id: "cm_c", type: "Tool", into: "tool-a", merged: ["tool-b"], similarity: "high" }
     ],
-    rejected: [{ id: "cm_z", type: "Tactic", concepts: ["tactic-p", "tactic-q"], rejectedAt: "t" }, { id: "cm_y", concepts: ["one"] }],
+    rejected: [{ id: "cm_z", type: "Tactic", concepts: ["tactic-p", "tactic-q"], names: "bad", rejectedAt: "t" }, { id: "cm_y", concepts: ["one"] }],
     future: { kept: true }
   };
   const file = parseKnowledgeConceptMergesFile(raw);
@@ -31,6 +31,7 @@ test("a record this build cannot read is kept verbatim; unknown fields and keys 
     file.rejected.map((r) => r.id),
     ["cm_z"]
   );
+  assert.equal(file.rejected[0]!.names, undefined);
   const written = JSON.parse(serializeKnowledgeConceptMergesFile(file)) as Record<string, unknown>;
   assert.deepEqual(written.future, { kept: true });
   assert.equal((written.merges as unknown[]).length, 4);

@@ -33,7 +33,7 @@ fn an_unreadable_record_is_kept_and_unknown_fields_survive() {
             { "id": "cm_c", "type": "Tool", "into": "tool-a", "merged": ["tool-b"], "similarity": "high" }
         ],
         "rejected": [
-            { "id": "cm_z", "type": "Tactic", "concepts": ["tactic-p", "tactic-q"], "rejectedAt": "t" },
+            { "id": "cm_z", "type": "Tactic", "concepts": ["tactic-p", "tactic-q"], "names": "bad", "rejectedAt": "t" },
             { "id": "cm_y", "concepts": ["one"] }
         ],
         "future": { "kept": true }
@@ -44,6 +44,7 @@ fn an_unreadable_record_is_kept_and_unknown_fields_survive() {
     assert_eq!(file.merges[0].extra["note"], "newer");
     assert_eq!(file.unreadable.merges.len(), 2);
     assert_eq!(file.rejected.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), ["cm_z"]);
+    assert_eq!(file.rejected[0].names, None);
     let written = written(&file);
     assert_eq!(written["future"], json!({ "kept": true }));
     assert_eq!(written["merges"].as_array().unwrap().len(), 4);

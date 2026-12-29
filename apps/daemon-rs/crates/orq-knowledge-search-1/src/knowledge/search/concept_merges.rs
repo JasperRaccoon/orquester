@@ -18,13 +18,13 @@ use super::graph::{ConceptMergeOverlay, GraphConcept, GraphEdge, KnowledgeGraph,
 use super::visibility::KnowledgeScope;
 use async_trait::async_trait;
 use indexmap::{IndexMap, IndexSet};
-use orq_api_5::api_pkg::{KnowledgeConcept, KnowledgeConceptMerge, KnowledgeConceptMergeSource, KnowledgeConceptRef, KnowledgeErrorCode};
+use orq_api_5::api_pkg::{KnowledgeConcept, KnowledgeConceptMerge, KnowledgeConceptMergeSource, KnowledgeConceptRef};
 use orq_config_3::config_pkg::{
     KnowledgeConceptMergeCheck, KnowledgeConceptMergeRecord, KnowledgeConceptMergeRejection, KnowledgeConceptMergesFile,
     empty_knowledge_concept_merges_file, parse_knowledge_concept_merges_file, serialize_knowledge_concept_merges_file,
 };
 use orq_knowledge_linking_1::knowledge::install::pins::EMBEDDING_MODEL_ID;
-use orq_knowledge_linking_1::knowledge::store::errors::{KnowledgeError, KnowledgeLogger};
+use orq_knowledge_linking_1::knowledge::store::errors::KnowledgeLogger;
 use orq_knowledge_transfer_1::knowledge::search::embedder::KnowledgeEmbedderSource;
 use orq_knowledge_transfer_1::knowledge::store::fs::write_file_atomic;
 use rt::crypto::sha256_hex;
@@ -326,8 +326,6 @@ fn part_number_word(token: &str) -> Option<&'static str> {
         "eight" => "8",
         "nine" => "9",
         "ten" => "10",
-        // TS looks the word up in a plain object, which finds `Object.prototype.constructor` too: this word counts as a number of its own.
-        "constructor" => "constructor",
         _ => return None,
     })
 }
@@ -586,13 +584,13 @@ pub struct ConceptMergePlanInput {
     pub thresholds: ConceptMergeThresholds,
     /// The merges made so far (kept: their concepts stay together).
     pub existing: Vec<KnowledgeConceptMergeRecord>,
-    /// Undone merges: no two concepts of one are merged again.
+    /// Undone merges: no two concepts of one are merged again (one whose id is gone is found by its name).
     pub rejected: Vec<KnowledgeConceptMergeRejection>,
     /// Pairs LLM checks confirmed (merged with `source: "checked"`, whatever the name guards say).
     pub checked: Vec<CheckedConceptPair>,
     /// ISO date-time.
     pub now: String,
-    /// Awaited every few hundred rows of comparisons.
+    /// Awaited every [`PAUSE_EVERY_ROWS`] rows of comparisons.
     pub pause: Option<ConceptPause>,
 }
 
@@ -650,11 +648,27 @@ struct MergeGroups<'a> {
     forbidden: HashMap<&'a str, HashSet<&'a str>>,
 }
 impl<'a> MergeGroups<'a> {
-    fn new(input: &'a ConceptMergePlanInput, by_id: &'a IndexMap<&'a str, &'a PlanConcept>) -> Self {
+    /// `current`: the concept an id, or else a type and name, stands for.
+    fn new(
+        input: &'a ConceptMergePlanInput,
+        by_id: &'a IndexMap<&'a str, &'a PlanConcept>,
+        current: impl Fn(&str, Option<&str>, Option<&str>) -> Option<&'a PlanConcept>,
+    ) -> Self {
+        // An undone merge without names (an older build's) takes them from its concepts' checks.
+        let mut checked_names: HashMap<&str, &str> = HashMap::new();
+        for pair in &input.checked {
+            checked_names.extend(pair.name_a.as_deref().map(|name| (pair.a.as_str(), name)));
+            checked_names.extend(pair.name_b.as_deref().map(|name| (pair.b.as_str(), name)));
+        }
         let mut forbidden: HashMap<&str, HashSet<&str>> = HashMap::new();
         for rejection in &input.rejected {
-            for a in &rejection.concepts {
-                for b in rejection.concepts.iter().filter(|b| a != *b) {
+            let concepts = rejection.concepts.iter().enumerate().filter_map(|(i, id)| {
+                let own = rejection.names.as_ref().and_then(|names| names.get(i)).map(String::as_str).filter(|name| !name.is_empty());
+                current(id, Some(&rejection.r#type), own.or_else(|| checked_names.get(id.as_str()).copied()))
+            });
+            let concepts: Vec<&str> = concepts.map(|concept| concept.id.as_str()).collect();
+            for a in &concepts {
+                for b in concepts.iter().filter(|b| a != *b) {
                     forbidden.entry(a).or_default().insert(b);
                 }
             }
@@ -722,7 +736,7 @@ impl<'a> MergeGroups<'a> {
 /// The merges after a planning pass: every existing merge stays (its concepts that exist are seeded together), and same-type pairs that pass
 /// [`concept_merge_refusal`] join them, closest first, transitively (union-find), except across an undone merge. A group equal to an existing merge keeps that
 /// record; a new or grown group becomes a new record (replacing the merges it absorbed) with the kept concept of [`kept_concept`] and the lowest similarity
-/// that joined it. Merges whose concepts are gone are kept as they are.
+/// that joined it. A merge whose concepts are gone is dropped, unless no concept is loaded at all.
 ///
 /// Beside the cosine pairs: the Person rule's groups ([`person_rule_groups`]) and the pairs LLM checks confirmed (`checked`) join groups first, never across an
 /// undone merge. Persons join a group only when every two of it are one person (the same name, or a pair of the Person rule), and an earlier Person merge (not
@@ -731,7 +745,17 @@ impl<'a> MergeGroups<'a> {
 pub async fn plan_concept_merges(input: ConceptMergePlanInput) -> ConceptMergePlan {
     let input = &input;
     let by_id: IndexMap<&str, &PlanConcept> = input.concepts.iter().map(|concept| (concept.id.as_str(), concept)).collect();
-    let mut groups = MergeGroups::new(input, &by_id);
+    // A concept by type and name (None: two concepts share it), for checked pairs and undone merges whose ids are gone.
+    let mut by_name: HashMap<String, Option<&str>> = HashMap::new();
+    if !input.checked.is_empty() || !input.rejected.is_empty() {
+        for concept in &input.concepts {
+            by_name.entry(name_key(&concept.r#type, &concept.name)).and_modify(|id| *id = None).or_insert(Some(&concept.id));
+        }
+    }
+    let current = |id: &str, r#type: Option<&str>, name: Option<&str>| -> Option<&PlanConcept> {
+        by_id.get(id).or_else(|| by_id.get((*by_name.get(&name_key(r#type?, name?))?)?)).copied()
+    };
+    let mut groups = MergeGroups::new(input, &by_id, &current);
 
     // Seed the merges made so far (a concept already claimed by an earlier one stays there, as the graph applies them).
     let mut claimed: HashSet<&str> = HashSet::new();
@@ -775,16 +799,6 @@ pub async fn plan_concept_merges(input: ConceptMergePlanInput) -> ConceptMergePl
         }
     }
     let mut keep_of: HashMap<String, &str> = HashMap::new();
-    // A concept by type and name (None: two concepts share it), for checked pairs whose ids are gone.
-    let mut by_name: HashMap<String, Option<&str>> = HashMap::new();
-    if !input.checked.is_empty() {
-        for concept in &input.concepts {
-            by_name.entry(name_key(&concept.r#type, &concept.name)).and_modify(|id| *id = None).or_insert(Some(&concept.id));
-        }
-    }
-    let current = |id: &str, r#type: Option<&str>, name: Option<&str>| -> Option<&PlanConcept> {
-        by_id.get(id).or_else(|| by_id.get((*by_name.get(&name_key(r#type?, name?))?)?)).copied()
-    };
     for pair in &input.checked {
         let r#type = pair.r#type.as_deref();
         let (a, b) = (current(&pair.a, r#type, pair.name_a.as_deref()), current(&pair.b, r#type, pair.name_b.as_deref()));
@@ -945,8 +959,8 @@ pub struct KnowledgeConceptMerges {
     thresholds_of: Rc<dyn Fn(&str) -> Option<ConceptMergeThresholds>>,
     pause: Option<ConceptPause>,
     file: RefCell<Rc<KnowledgeConceptMergesFile>>,
-    /// Set when the file is not this build's to write (a newer version): nothing is merged or undone.
-    read_only: RefCell<Option<String>>,
+    /// Set when the file is not to be written (a newer build's, or one that could not be read): nothing is merged.
+    read_only: Cell<bool>,
     /// Settled once every change of the file asked for so far is done.
     chain: RefCell<Promise<()>>,
     listeners: Emitter<()>,
@@ -977,7 +991,7 @@ impl KnowledgeConceptMerges {
             thresholds_of: options.thresholds.unwrap_or_else(|| Rc::new(concept_thresholds_for)),
             pause: options.pause,
             file: RefCell::new(Rc::new(empty_knowledge_concept_merges_file())),
-            read_only: RefCell::default(),
+            read_only: Cell::new(false),
             chain: RefCell::new(Promise::resolved(())),
             listeners: Emitter::new(),
             planned_listeners: Emitter::new(),
@@ -1054,9 +1068,9 @@ impl KnowledgeConceptMerges {
         self.planned_listeners.on(move |()| listener())
     }
     /// What the LLM concept checks choose candidates from: myKG's concepts, their vectors from a calibrated model, the undone merges and the checks so far;
-    /// `None` until the vectors are complete, or while the file is a newer build's.
+    /// `None` until the vectors are complete, or while the file is not to be written.
     pub fn check_state(&self) -> Option<ConceptCheckState> {
-        if self.read_only.borrow().is_some() || self.stopped.get() {
+        if self.read_only.get() || self.stopped.get() {
             return None;
         }
         let (set, thresholds) = self.calibrated()?;
@@ -1079,7 +1093,7 @@ impl KnowledgeConceptMerges {
         let recording = rt::spawn(async move {
             let same = check.same;
             let recorded = this.serialize(move |this| async move {
-                if this.read_only.borrow().is_some() || this.stopped.get() {
+                if this.read_only.get() || this.stopped.get() {
                     return Ok(false);
                 }
                 let mut record = check;
@@ -1137,17 +1151,17 @@ impl KnowledgeConceptMerges {
             }
             let mut file = KnowledgeConceptMergesFile::clone(&this.file());
             let Some(at) = file.merges.iter().position(|merge| merge.id == id) else { return Ok(false) };
-            if let Some(reason) = this.read_only.borrow().clone() {
-                return Err(KnowledgeError::with_status(KnowledgeErrorCode::Error, reason, 409).into());
-            }
             let record = file.merges.remove(at);
             let mut concepts = record.merged;
             concepts.retain(|concept| *concept != record.into);
             concepts.insert(0, record.into);
+            let by_id = this.concepts_by_id();
+            let names = concepts.iter().map(|concept| by_id.get(concept).map(|concept| concept.name().to_owned()).unwrap_or_default()).collect();
             file.rejected.push(KnowledgeConceptMergeRejection {
                 id: record.id,
                 r#type: record.r#type,
                 concepts,
+                names: Some(names),
                 rejected_at: iso((this.now)()),
                 extra: Map::new(),
             });
@@ -1353,7 +1367,7 @@ impl KnowledgeConceptMerges {
     }
 
     async fn plan_now(&self) -> Result<()> {
-        if self.stopped.get() || self.read_only.borrow().is_some() {
+        if self.stopped.get() || self.read_only.get() {
             return Ok(());
         }
         let Some((set, thresholds)) = self.calibrated() else { return Ok(()) };
@@ -1411,7 +1425,8 @@ impl KnowledgeConceptMerges {
             Ok(text) => text,
             Err(error) => {
                 if error.code() != Some("ENOENT") {
-                    self.logger.warn(&format!("knowledge: concept-merges.json could not be read ({})", error.message()));
+                    self.read_only.set(true);
+                    self.logger.warn(&format!("knowledge: concept-merges.json could not be read, so nothing is written to it ({})", error.message()));
                 }
                 return;
             }
@@ -1427,12 +1442,11 @@ impl KnowledgeConceptMerges {
         let version = raw.ok().as_ref().and_then(|raw| raw.get("version")).and_then(Value::as_f64);
         if let Some(version) = version.filter(|version| num::is_integer(*version) && *version > 1.0) {
             // A newer build's file: not this build's to rewrite. No merges apply here.
-            let reason = format!(
-                "concept-merges.json was written by a newer version of Orquester (version {}); concept merges can't be changed until Orquester is updated.",
+            self.read_only.set(true);
+            self.logger.warn(&format!(
+                "knowledge: concept-merges.json was written by a newer version of Orquester (version {}); concept merges can't be changed until Orquester is updated.",
                 num::to_string(version)
-            );
-            self.logger.warn(&format!("knowledge: {reason}"));
-            *self.read_only.borrow_mut() = Some(reason);
+            ));
             return;
         }
         let aside = format!("{}.corrupt-{}", self.path, (self.now)());

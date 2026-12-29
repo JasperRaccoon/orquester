@@ -29,7 +29,7 @@ import {
   type KnowledgeConceptMergesFile
 } from "@orquester/config";
 import { EMBEDDING_MODEL_ID } from "../install/pins.ts";
-import { KnowledgeError, type KnowledgeLogger } from "../store/errors.ts";
+import type { KnowledgeLogger } from "../store/errors.ts";
 import { writeFileAtomic } from "../store/fs.ts";
 import { ConceptVectors, type ConceptVectorSet } from "./concept-vectors.ts";
 import type { KnowledgeEmbedderSource } from "./embedder.ts";
@@ -54,37 +54,25 @@ export interface ConceptMergeThresholds {
 }
 
 /**
- * multilingual-e5-small, calibrated on the live graph of 2026-10-27 (4,161 concepts, 34 types,
- * session 2026-10-27T03-33-47; nodes.jsonl copied read-only) with concept texts as
- * {@link conceptEmbeddingText} builds them:
+ * multilingual-e5-small, calibrated on the live graph of 2026-10-27 (4,161 concepts, 34 types) with
+ * concept texts as `conceptEmbeddingText` builds them:
  *
  * - e5 squeezes concept texts of one type together: 845k same-type pairs score ≥ 0.85 and 40k
  *   ≥ 0.90, and cosine alone cannot tell a duplicate from a sibling ("Toyota" ~ "Tabari" 0.994,
  *   "Opt-in visitor-to-trial" ~ "Opt-out visitor-to-trial" 0.979, "Guideline 4.7.4" ~ "4.7.5"
  *   0.985). So the name guards ({@link conceptMergeRefusal}) do most of the work, and cosine only
  *   has to keep same-worded but differently-meant names apart.
- * - Of the pairs passing every guard, everything ≥ 0.91 read as the same thing (175 pairs): e.g.
- *   "Location services off" = "Keep location services off" 0.920, "Transparent upstream proxy on
- *   the router" = "Upstream proxy on router" 0.923, "Conversion events for signup and payment" =
- *   "Conversion event for signup and one for payment" 0.911, "Warm up TikTok account" = "Warm up the
- *   TikTok account" 0.976. Below it the first wrong ones appear: "sign_in_with_apple package" (a
- *   Tool) ~ "Sign in with Apple" 0.904, "Share of subscription revenue by plan" ~ "Weekly plans'
- *   share of subscription revenue" 0.896. → `merge` 0.91: 118 merges folding 153 concepts.
- * - Nearest same-type neighbours stay on topic down to about 0.93 ("Proper warm-up of TikTok
- *   accounts" → "Account warm-up on the US feed" 0.970, "Production A/B DAU lift" → "Production
- *   A/B lessons lift" 0.941) and drift below it ("Tracking phone silent mode at notification
- *   arrival" → "No SIM in the phone" 0.922). → `similar` 0.93 (3 concepts in 5 have one or more).
- *   It is above `merge` because a merge also needs the name guards: a similar concept is any
- *   unmerged one at or above it.
- * - Backing (live graph of 2026-10-27 late, 126 entries; claims on different entries with the same
- *   numbers and negations): of the 105 pairs where one name holds every word (3 or more) of the
- *   other, all read as the same claim, a part of it or a restatement down to 0.859 ("Per-user
- *   ad-value model driving UA bidding…" ~ "Ad-value models"; "Create TikTok accounts with a 2-3
- *   account limit per device" ~ "2–3 accounts per device" 0.906, whose nearest neighbours by cosine
- *   alone are other TikTok tactics at 0.92) → `contained` 0.85. Cosine alone is no backing, even
- *   at `similar`: "Buying press releases…" ~ "Look for creators who get rebooked" 0.930, "Allow
- *   OAI-SearchBot" ~ "Block OAI-SearchBot" 0.934, "Bumble annual revenue" ~ "Candy Crush annual
- *   revenue" 0.941; hence the name rules of {@link conceptBacks}.
+ * - Of the pairs passing every guard, everything ≥ 0.91 read as the same thing (175 pairs); below
+ *   it the first wrong ones appear ("sign_in_with_apple package" (a Tool) ~ "Sign in with Apple"
+ *   0.904). → `merge` 0.91: 118 merges folding 153 concepts.
+ * - Nearest same-type neighbours stay on topic down to about 0.93 and drift below it. → `similar`
+ *   0.93 (3 concepts in 5 have one or more). It is above `merge` because a merge also needs the
+ *   name guards: a similar concept is any unmerged one at or above it.
+ * - Backing (claims on different entries with the same numbers and negations): of the 105 pairs
+ *   where one name holds every word (3 or more) of the other, all read as the same claim, a part of
+ *   it or a restatement down to 0.859 → `contained` 0.85. Cosine alone is no backing, even at
+ *   `similar`: "Allow OAI-SearchBot" ~ "Block OAI-SearchBot" 0.934; hence the name rules of
+ *   {@link conceptBacks}.
  */
 export const E5_SMALL_CONCEPT_THRESHOLDS: ConceptMergeThresholds = { merge: 0.91, similar: 0.93, contained: 0.85 };
 
@@ -280,7 +268,7 @@ export const COMPOUND_PART_TYPES: ReadonlySet<string> = new Set(["Tactic", "Rule
 /** A compound claim is backed when two or more of its parts are, holding at least this share of its words. */
 const COMPOUND_BACKED_SHARE = 0.5;
 /** Small numbers as words, read as numbers in a part ("twice a day" → 2). */
-const PART_NUMBER_WORDS: Readonly<Record<string, string>> = { one: "1", once: "1", two: "2", twice: "2", three: "3", four: "4", five: "5", six: "6", seven: "7", eight: "8", nine: "9", ten: "10" };
+const PART_NUMBER_WORDS: ReadonlyMap<string, string> = new Map(Object.entries({ one: "1", once: "1", two: "2", twice: "2", three: "3", four: "4", five: "5", six: "6", seven: "7", eight: "8", nine: "9", ten: "10" }));
 
 /**
  * A claim name's parts, when it lists several steps ("Buy a used iPhone 12 (~$50), factory reset it
@@ -320,7 +308,10 @@ export function compoundBacking(
   const own = new Set(compound.entryIds);
   const numbersOf = (name: string): Set<string> => {
     const out = conceptNameNumbers(name);
-    for (const token of conceptNameTokens(name)) if (PART_NUMBER_WORDS[token]) out.add(PART_NUMBER_WORDS[token]!);
+    for (const token of conceptNameTokens(name)) {
+      const number = PART_NUMBER_WORDS.get(token);
+      if (number !== undefined) out.add(number);
+    }
     return out;
   };
   const candidates = others
@@ -331,7 +322,7 @@ export function compoundBacking(
   let backedParts = 0;
   const by = new Set<string>();
   for (const part of parts) {
-    const words = [...conceptNameTokens(part)].filter((token) => !/^\d/.test(token) && !PART_NUMBER_WORDS[token]);
+    const words = [...conceptNameTokens(part)].filter((token) => !/^\d/.test(token) && !PART_NUMBER_WORDS.has(token));
     total += words.length;
     const telling = words.filter((word) => !common.has(word));
     if (words.length < 2 || telling.length === 0) continue;
@@ -528,12 +519,12 @@ export interface ConceptMergePlanInput {
   thresholds: ConceptMergeThresholds;
   /** The merges made so far (kept: their concepts stay together). */
   existing: readonly KnowledgeConceptMergeRecord[];
-  /** Undone merges: no two concepts of one are merged again. */
+  /** Undone merges: no two concepts of one are merged again (one whose id is gone is found by its name). */
   rejected: readonly KnowledgeConceptMergeRejection[];
   /** Pairs LLM checks confirmed (merged with `source: "checked"`, whatever the name guards say). */
   checked?: readonly CheckedConceptPair[];
   now: string;
-  /** Awaited every few hundred rows of comparisons (default: one turn of the event loop). */
+  /** Awaited every {@link PAUSE_EVERY_ROWS} rows of comparisons (default: one turn of the event loop). */
   pause?: () => Promise<void>;
 }
 
@@ -562,8 +553,9 @@ const nextTurn = (): Promise<void> => new Promise((resolve) => setImmediate(reso
  * together), and same-type pairs that pass {@link conceptMergeRefusal} join them, closest first,
  * transitively (union-find) — except across an undone merge. A group equal to an existing merge
  * keeps that record; a new or grown group becomes a new record (replacing the merges it absorbed)
- * with the kept concept of {@link keptConcept} and the lowest similarity that joined it. Merges
- * whose concepts are gone are kept as they are. `changed`: whether the list differs from `existing`.
+ * with the kept concept of {@link keptConcept} and the lowest similarity that joined it. A merge
+ * whose concepts are gone is dropped, unless no concept is loaded at all. `changed`: whether the list
+ * differs from `existing`.
  *
  * Beside the cosine pairs: the Person rule's groups ({@link personRuleGroups}) and the pairs LLM
  * checks confirmed (`checked`) join groups first, never across an undone merge. Persons join a
@@ -595,10 +587,25 @@ export async function planConceptMerges(input: ConceptMergePlanInput): Promise<{
     parent.set(concept.id, concept.id);
     members.set(concept.id, [concept.id]);
   }
+  // A concept by type and name (null: two concepts share it), for checked pairs and undone merges whose ids are gone.
+  const byName = new Map<string, string | null>();
+  for (const concept of input.concepts) {
+    const key = nameKey(concept.type, concept.name);
+    byName.set(key, byName.has(key) ? null : concept.id);
+  }
+  const current = (id: string, type: string | undefined, name: string | undefined): string | undefined =>
+    byId.has(id) ? id : type !== undefined && name !== undefined ? (byName.get(nameKey(type, name)) ?? undefined) : undefined;
+  // An undone merge without names (an older build's) takes them from its concepts' checks.
+  const checkedNames = new Map<string, string>();
+  for (const { a, b, nameA, nameB } of input.checked ?? []) {
+    if (nameA !== undefined) checkedNames.set(a, nameA);
+    if (nameB !== undefined) checkedNames.set(b, nameB);
+  }
   const forbidden = new Map<string, Set<string>>();
   for (const rejection of input.rejected) {
-    for (const a of rejection.concepts) {
-      for (const b of rejection.concepts) {
+    const concepts = rejection.concepts.flatMap((id, i) => current(id, rejection.type, rejection.names?.[i] || checkedNames.get(id)) ?? []);
+    for (const a of concepts) {
+      for (const b of concepts) {
         if (a === b) continue;
         let set = forbidden.get(a);
         if (!set) forbidden.set(a, (set = new Set()));
@@ -659,14 +666,6 @@ export async function planConceptMerges(input: ConceptMergePlanInput): Promise<{
     for (const id of group.slice(1)) union(group[0]!, id, vectorDot(group[0]!, id), true);
   }
   const keepOf = new Map<string, string>();
-  // A concept by type and name (null: two concepts share it), for checked pairs whose ids are gone.
-  const byName = new Map<string, string | null>();
-  for (const concept of input.concepts) {
-    const key = nameKey(concept.type, concept.name);
-    byName.set(key, byName.has(key) ? null : concept.id);
-  }
-  const current = (id: string, type: string | undefined, name: string | undefined): string | undefined =>
-    byId.has(id) ? id : type !== undefined && name !== undefined ? (byName.get(nameKey(type, name)) ?? undefined) : undefined;
   for (const pair of input.checked ?? []) {
     const idA = current(pair.a, pair.type, pair.nameA);
     const idB = current(pair.b, pair.type, pair.nameB);
@@ -770,11 +769,6 @@ export interface KnowledgeConceptMergesOptions {
   pause?: () => Promise<void>;
 }
 
-/** The merge records a graph overlay applies: the file's, in order. */
-function overlayOf(file: KnowledgeConceptMergesFile): KnowledgeConceptMergeRecord[] {
-  return file.merges;
-}
-
 /**
  * Concept merges on one knowledge base: reads `concept-merges.json` and applies it to the graph
  * before the first load ({@link start}), follows every load with concept vectors, plans merges
@@ -790,8 +784,8 @@ export class KnowledgeConceptMerges {
   private readonly pause: (() => Promise<void>) | undefined;
   readonly vectors: ConceptVectors;
   private file: KnowledgeConceptMergesFile = emptyKnowledgeConceptMergesFile();
-  /** Set when the file is not this build's to write (a newer version): nothing is merged or undone. */
-  private readOnly: string | null = null;
+  /** Set when the file is not to be written (a newer build's, or one that could not be read): nothing is merged. */
+  private readOnly = false;
   private chain: Promise<unknown> = Promise.resolve();
   private readonly listeners = new Set<() => void>();
   private readonly plannedListeners = new Set<() => void>();
@@ -822,7 +816,7 @@ export class KnowledgeConceptMerges {
   async start(): Promise<void> {
     await this.read();
     // Nothing to overlay leaves the graph (and its revision) as it is.
-    if (this.file.merges.length > 0) this.graph.setConceptMerges(overlayOf(this.file));
+    if (this.file.merges.length > 0) this.graph.setConceptMerges(this.file.merges);
     this.graph.setSimilarConcepts((id) => this.similar(id));
     this.graph.setConceptSimilarity((a, b) => this.similarity(a, b));
     this.graph.setBackingConcepts(
@@ -884,7 +878,7 @@ export class KnowledgeConceptMerges {
   /**
    * What the LLM concept checks (`concept-merge-checks.ts`) choose candidates from: myKG's concepts,
    * their vectors from a calibrated model, the undone merges and the checks so far; null until the
-   * vectors are complete, or while the file is a newer build's.
+   * vectors are complete, or while the file is not to be written.
    */
   checkState(): {
     concepts: readonly GraphConcept[];
@@ -951,13 +945,14 @@ export class KnowledgeConceptMerges {
       if (!this.graph.visibleConceptMerges(scope).some((merge) => merge.id === id)) return false;
       const record = this.file.merges.find((merge) => merge.id === id);
       if (!record) return false;
-      if (this.readOnly) throw new KnowledgeError("KNOWLEDGE_ERROR", this.readOnly, 409);
+      const concepts = [record.into, ...record.merged.filter((m) => m !== record.into)];
+      const byId = this.conceptsById();
       const next: KnowledgeConceptMergesFile = {
         ...this.file,
         merges: this.file.merges.filter((merge) => merge !== record),
         rejected: [
           ...this.file.rejected,
-          { id: record.id, type: record.type, concepts: [record.into, ...record.merged.filter((m) => m !== record.into)], rejectedAt: this.now().toISOString() }
+          { id: record.id, type: record.type, concepts, names: concepts.map((concept) => byId.get(concept)?.name ?? ""), rejectedAt: this.now().toISOString() }
         ]
       };
       await this.write(next);
@@ -1153,7 +1148,7 @@ export class KnowledgeConceptMerges {
   /** Re-apply the file's merges; tell the listeners (when `notify`) if the merges in effect changed. */
   private applyOverlay(notify = true): void {
     const before = JSON.stringify(this.graph.conceptMerges());
-    this.graph.setConceptMerges(overlayOf(this.file));
+    this.graph.setConceptMerges(this.file.merges);
     if (!notify || JSON.stringify(this.graph.conceptMerges()) === before) return;
     for (const listener of this.listeners) {
       try {
@@ -1169,7 +1164,9 @@ export class KnowledgeConceptMerges {
     try {
       text = await readFile(this.path, "utf8");
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") this.logger.warn(`knowledge: concept-merges.json could not be read (${(error as Error).message})`);
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+      this.readOnly = true;
+      this.logger.warn(`knowledge: concept-merges.json could not be read, so nothing is written to it (${(error as Error).message})`);
       return;
     }
     let raw: unknown;
@@ -1181,8 +1178,10 @@ export class KnowledgeConceptMerges {
       const version = (raw as { version?: unknown } | null)?.version;
       if (typeof version === "number" && Number.isInteger(version) && version > 1) {
         // A newer build's file: not this build's to rewrite. No merges apply here.
-        this.readOnly = `concept-merges.json was written by a newer version of Orquester (version ${version}); concept merges can't be changed until Orquester is updated.`;
-        this.logger.warn(`knowledge: ${this.readOnly}`);
+        this.readOnly = true;
+        this.logger.warn(
+          `knowledge: concept-merges.json was written by a newer version of Orquester (version ${version}); concept merges can't be changed until Orquester is updated.`
+        );
         return;
       }
       const aside = `${this.path}.corrupt-${this.now().getTime()}`;

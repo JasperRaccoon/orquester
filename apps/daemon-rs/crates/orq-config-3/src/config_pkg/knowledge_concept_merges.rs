@@ -37,6 +37,7 @@ zod::schema! {
         ("id", z::string().min(1)),
         ("type", z::string().min(1)),
         ("concepts", z::array(z::string().min(1)).min(2)),
+        ("names", or_absent(z::array(z::string()))),
         ("rejectedAt", z::string().catch("")),
     ])
     .passthrough();
@@ -97,6 +98,9 @@ pub struct KnowledgeConceptMergeRejection {
     pub r#type: String,
     /// Every concept of the undone merge (its `into` first).
     pub concepts: Vec<String>,
+    /// The names of `concepts`, in their order (`""`: not known): finds a concept again when its id changed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub names: Option<Vec<String>>,
     pub rejected_at: String,
     /// Keys this build does not know, kept on a rewrite.
     #[serde(flatten)]

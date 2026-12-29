@@ -51,6 +51,8 @@ export const knowledgeConceptMergeRejectionSchema = z
     type: z.string().min(1),
     /** Every concept of the undone merge (its `into` first). */
     concepts: z.array(z.string().min(1)).min(2),
+    /** The names of `concepts`, in their order (`""`: not known): finds a concept again when its id changed. */
+    names: z.array(z.string()).optional().catch(undefined),
     rejectedAt: z.string().catch("")
   })
   .passthrough();
