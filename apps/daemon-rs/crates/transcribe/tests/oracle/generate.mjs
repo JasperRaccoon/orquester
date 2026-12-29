@@ -26,7 +26,7 @@ save("layout.json", { layouts: generated.STRUCT_LAYOUT, ids: generated.ABI_STRUC
 const LEFT_OUT = ["timings", "aborted"];
 const plain = (v) => JSON.parse(JSON.stringify(v, (k, x) => (LEFT_OUT.includes(k) ? undefined : x)));
 const scores = async (call) => { const { probs, firstFrame } = await call; return { probs, firstFrame }; };
-const failure = (e) => ({ error: e.constructor.name, message: e.message.replaceAll(dir, "<dir>"), status: e.status, ...(e.partialResult ? { partial: plain(e.partialResult) } : {}) });
+const failure = (e) => ({ error: e.constructor.name, message: e.message.replaceAll(dir, "<dir>"), status: e.status });
 const attempt = async (f) => { try { return plain((await f()) ?? null); } catch (e) { return failure(e); } };
 const load = (name, options = {}) => t.TranscribeModel.load(at(name), { backend: "cpu", ...options });
 /** The clip the Rust test makes too: silence, a tone, silence. */

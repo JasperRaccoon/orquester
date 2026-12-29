@@ -9,7 +9,6 @@ use std::rc::Rc;
 pub type OnClose = Rc<dyn Fn()>;
 pub type OnError = Rc<dyn Fn(Error)>;
 pub type OnMessage = Rc<dyn Fn(JSONRPCMessage, MessageExtraInfo)>;
-pub type OnResumptionToken = Rc<dyn Fn(&str)>;
 
 /// What carries messages to the other side, used as `Rc<dyn Transport>`. An implementation keeps a [`Callbacks`] and gives it
 /// in `callbacks`; its `start`, `send` and `close` run at once up to where they wait, as any promise's body.
@@ -93,8 +92,6 @@ impl Callbacks {
 pub struct TransportSendOptions {
     /// The request this one belongs to, whose stream it goes on.
     pub related_request_id: Option<RequestId>,
-    /// Told each event id, to resume from.
-    pub onresumptiontoken: Option<OnResumptionToken>,
 }
 
 /// What a transport knows about a message besides itself.

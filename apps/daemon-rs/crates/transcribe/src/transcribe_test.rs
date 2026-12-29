@@ -66,11 +66,7 @@ fn result(r: TranscriptionResult) -> Value {
 fn failure(e: &Error, dir: &str) -> Value {
     let e = e.downcast_ref::<TranscribeError>().expect("a TranscribeError");
     let message = if dir.is_empty() { e.message.clone() } else { e.message.replace(dir, "<dir>") };
-    let mut v = json!({ "error": e.class, "message": message, "status": e.status });
-    if let Some(p) = &e.partial_result {
-        v["partial"] = result((**p).clone());
-    }
-    v
+    json!({ "error": e.class, "message": message, "status": e.status })
 }
 /// The value, or the error as the generator records it.
 fn outcome<T>(r: Result<T>, dir: &str, f: impl FnOnce(T) -> Value) -> Value {
@@ -423,9 +419,10 @@ fn the_library_is_found_as_the_package_does() {
 
 /// With `ORQUESTER_SPEECH_MODEL_DIR` (the files of `speech/models.ts` and whisper.cpp's `jfk.wav`).
 #[test]
+#[ignore = "needs ORQUESTER_SPEECH_MODEL_DIR"]
 fn real_models_say_what_they_say_in_node() {
-    let Some(dir) = std::env::var_os("ORQUESTER_SPEECH_MODEL_DIR").map(PathBuf::from) else { return };
-    let Ok(wav) = std::fs::read(dir.join("jfk.wav")) else { return };
+    let dir = PathBuf::from(std::env::var_os("ORQUESTER_SPEECH_MODEL_DIR").expect("ORQUESTER_SPEECH_MODEL_DIR is set"));
+    let wav = std::fs::read(dir.join("jfk.wav")).expect("jfk.wav is in ORQUESTER_SPEECH_MODEL_DIR");
     run_test(false, async move {
         let g = golden("real.json");
         let start = wav.windows(4).position(|w| w == b"data").unwrap() + 8;

@@ -200,7 +200,7 @@ impl Lib {
             return Ok(());
         }
         let text = "transcribe_cpp ABI layout check failed — this is a version/build skew between the binding and the native library:\n  ";
-        Err(errors::with_status("AbiError", format!("{text}{}", wrong.join("\n  ")), ERR_BAD_STRUCT_SIZE, None))
+        Err(errors::with_status("AbiError", format!("{text}{}", wrong.join("\n  ")), ERR_BAD_STRUCT_SIZE))
     }
     /// The mapped error unless the status is OK.
     pub fn check(&self, status: c_int, context: &str) -> Result<()> {

@@ -31,7 +31,7 @@ async function run({ kind, url = "http://host/mcp", options = {}, steps }) {
   for (const { op, ...s } of steps) {
     const call = calls[s.fetch];
     if (op === "start") track("start", transport.start());
-    else if (op === "send") track(s.id, transport.send(s.message, s.tokens && { onresumptiontoken: (t) => note("token", t) }));
+    else if (op === "send") track(s.id, transport.send(s.message));
     else if (op === "answer") {
       const body = s.body === "stream" ? new ReadableStream({ start(c) { call.controller = c; }, cancel() { note("cancelled", s.fetch); } }) : s.body ?? null;
       call.resolve(new Response(body, { status: s.status ?? 200, statusText: s.statusText, headers: s.headers }));
@@ -56,7 +56,7 @@ async function run({ kind, url = "http://host/mcp", options = {}, steps }) {
 
 const start = { op: "start" }, close = { op: "close" };
 const request = (id, method = "ping") => ({ jsonrpc: "2.0", id, method });
-const send = (message, more) => ({ op: "send", id: `s${message.id ?? ""}`, message, ...more });
+const send = (message) => ({ op: "send", id: `s${message.id ?? ""}`, message });
 const json = { "content-type": "application/json" }, events = { "content-type": "text/event-stream" };
 const answer = (fetch, more) => ({ op: "answer", fetch, ...more });
 const stream = (fetch, headers) => answer(fetch, { headers: { ...events, ...headers }, body: "stream" });
@@ -75,8 +75,8 @@ const http = {
     send(request(1)), answer(0, { headers: json, body: "{" }), send(request(2)), answer(1, { headers: json, body: "{\"a\":1}" }), send(request(3)), answer(2, { headers: { "content-type": "text/html" }, body: "<p>" }), send(request(4)), answer(3, {}), send(request(5)), answer(4, { status: 500, statusText: "Oops", body: "it broke é" }), send(request(6)), answer(5, { status: 404 }),
     send(request(7)), answer(6, { status: 401, headers: { "www-authenticate": "Bearer" }, body: "who" }), send(request(8)), { op: "fail", fetch: 7, cause: "connect ECONNREFUSED" }, send(request(9)), answer(8, { status: 202 }), send(request(10)), answer(9, { headers: json, body: "[]" }), send(request(11)), answer(10, { headers: json, body: JSON.stringify([result(11), 5]) })] },
   "nothing asked": { steps: [start, send({ jsonrpc: "2.0", method: "n" }), answer(0, { headers: json, body: "stream" }), send(result(1)), answer(1, { status: 200 }), send({ jsonrpc: "2.0", method: "n" }), answer(2, { status: 202, body: "stream" }), send([request(1), { jsonrpc: "2.0", method: "n" }]), answer(3, { headers: json, body: JSON.stringify([result(1)]) })] },
-  "a stream": { steps: [start, send(request(1), { tokens: true }), stream(0), chunk(0, event({ jsonrpc: "2.0", method: "progress" }, "e1").slice(0, 20)), chunk(0, event({ jsonrpc: "2.0", method: "progress" }, "e1").slice(20)), { op: "chunk", fetch: 0, bytes: Buffer.from("data: {\"jsonrpc\":\"2.0\",\"method\":\"é").subarray(0, -1).toString("base64") }, { op: "chunk", fetch: 0, bytes: Buffer.from([0xa9]).toString("base64") }, chunk(0, "\"}\n\nevent: other\ndata: 1\n\nid: e2\ndata:\n\ndata: {nope\n\ndata: {\"x\":1}\n\nevent: message\n" + event(result(1))), { op: "end", fetch: 0 }, advance(30000)] },
-  "a stream that ends early": { steps: [start, send(request(1), { tokens: true }), stream(0), chunk(0, event({ jsonrpc: "2.0", method: "m" }, "e1")), { op: "end", fetch: 0 }, advance(999), advance(1), stream(1), chunk(1, "retry: 50\n" + event({ jsonrpc: "2.0", method: "m" }, "e2")), { op: "break", fetch: 1 }, advance(50), stream(2), chunk(2, event(result(1))), { op: "end", fetch: 2 }, advance(30000)] },
+  "a stream": { steps: [start, send(request(1)), stream(0), chunk(0, event({ jsonrpc: "2.0", method: "progress" }, "e1").slice(0, 20)), chunk(0, event({ jsonrpc: "2.0", method: "progress" }, "e1").slice(20)), { op: "chunk", fetch: 0, bytes: Buffer.from("data: {\"jsonrpc\":\"2.0\",\"method\":\"é").subarray(0, -1).toString("base64") }, { op: "chunk", fetch: 0, bytes: Buffer.from([0xa9]).toString("base64") }, chunk(0, "\"}\n\nevent: other\ndata: 1\n\nid: e2\ndata:\n\ndata: {nope\n\ndata: {\"x\":1}\n\nevent: message\n" + event(result(1))), { op: "end", fetch: 0 }, advance(30000)] },
+  "a stream that ends early": { steps: [start, send(request(1)), stream(0), chunk(0, event({ jsonrpc: "2.0", method: "m" }, "e1")), { op: "end", fetch: 0 }, advance(999), advance(1), stream(1), chunk(1, "retry: 50\n" + event({ jsonrpc: "2.0", method: "m" }, "e2")), { op: "break", fetch: 1 }, advance(50), stream(2), chunk(2, event(result(1))), { op: "end", fetch: 2 }, advance(30000)] },
   "a stream with no ids is lost": { steps: [start, send(request(1)), stream(0), chunk(0, event({ jsonrpc: "2.0", method: "m" })), { op: "break", fetch: 0 }, advance(30000)] },
   "tries again so often": { steps: [start, send(initialized), answer(0, { status: 202 }), stream(1), { op: "end", fetch: 1 }, advance(1000), { op: "fail", fetch: 2 }, advance(1499), advance(1), answer(3, { status: 503, statusText: "Busy" }), advance(2250), advance(60000)] },
   "options of trying again": { options: { reconnectionOptions: { initialReconnectionDelay: 100, maxReconnectionDelay: 150, reconnectionDelayGrowFactor: 4, maxRetries: 3 } }, steps: [start, send(initialized), answer(0, { status: 202 }), stream(1, {}), { op: "end", fetch: 1 }, advance(100), { op: "fail", fetch: 2 }, advance(149), advance(1), { op: "fail", fetch: 3 }, advance(150), { op: "fail", fetch: 4 }, advance(1000)] },

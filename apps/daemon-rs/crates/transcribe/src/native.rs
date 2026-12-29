@@ -58,7 +58,6 @@ fn start(resolved: &Resolved, cuda: Option<PathBuf>) -> Result<&'static Lib> {
                 lib.status_string(status)
             ),
             status,
-            None,
         )),
     };
     STARTED.get_or_init(|| outcome).clone()

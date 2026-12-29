@@ -1,7 +1,7 @@
 //! Port of `@modelcontextprotocol/sdk/client/streamableHttp.js`, without its OAuth provider: a 401 is an error like others.
 use super::common_headers;
 use crate::eventsource_parser::{EventSourceParser, Parsed};
-use crate::shared::transport::{Callbacks, MessageExtraInfo, OnResumptionToken, Transport, TransportSendOptions};
+use crate::shared::transport::{Callbacks, MessageExtraInfo, Transport, TransportSendOptions};
 use crate::types::*;
 use async_trait::async_trait;
 use rt::abort::{AbortController, AbortSignal};
@@ -68,12 +68,6 @@ impl ErrorClass for StreamableHTTPError {
     fn class_name(&self) -> Cow<'static, str> {
         "StreamableHTTPError".into()
     }
-}
-
-#[derive(Clone, Default)]
-struct StartSse {
-    resumption_token: Option<String>,
-    onresumptiontoken: Option<OnResumptionToken>,
 }
 
 /// `StreamableHTTPClientTransport`: POSTs each message; answers come in the response, as JSON or a stream, and what the
@@ -147,12 +141,13 @@ impl StreamableHTTPClientTransport {
         fetch(self.url.href().into(), init)
     }
 
-    async fn start_sse(&self, options: StartSse) -> Result<()> {
+    /// Opens the stream of a GET, from after the event `last_event_id` when there is one.
+    async fn start_sse(&self, last_event_id: Option<&str>) -> Result<()> {
         let opened = async {
             let mut headers = self.headers()?;
             headers.set("Accept", "text/event-stream")?;
-            if let Some(token) = options.resumption_token.as_ref().filter(|t| !t.is_empty()) {
-                headers.set("last-event-id", token)?;
+            if let Some(id) = last_event_id {
+                headers.set("last-event-id", id)?;
             }
             let init = RequestInit { method: Some("GET".into()), headers: headers.into(), signal: self.signal(), ..RequestInit::default() };
             let response = self.fetch(init).await?;
@@ -164,22 +159,22 @@ impl StreamableHTTPClientTransport {
                 }
                 return Err(self.refused(&response, "Failed to open SSE stream"));
             }
-            self.handle_sse_stream(response.body(), options, true);
+            self.handle_sse_stream(response.body(), true);
             Ok(())
         };
         self.reported(opened.await)
     }
-    /// `_startOrAuthSse(options).catch(onerror)`.
-    fn start_sse_later(&self, options: StartSse) {
+    /// `_startOrAuthSse({}).catch(onerror)`.
+    fn start_sse_later(&self) {
         let Some(me) = self.this.upgrade() else { return };
         spawn(async move {
-            let result = me.start_sse(options).await;
+            let result = me.start_sse(None).await;
             // Once more, as the SDK does.
             let _ = me.reported(result);
         })
         .detach();
     }
-    fn schedule_reconnection(&self, options: StartSse, attempt: u32) {
+    fn schedule_reconnection(&self, last_event_id: Option<String>, attempt: u32) {
         let o = &self.options.reconnection_options;
         if attempt >= o.max_retries {
             return self.callbacks.onerror(Error::new(format!("Maximum reconnection attempts ({}) exceeded.", o.max_retries)));
@@ -189,21 +184,21 @@ impl StreamableHTTPClientTransport {
         let Some(me) = self.this.upgrade() else { return };
         let timer = set_timeout(delay, move || {
             spawn(async move {
-                if let Err(e) = me.start_sse(options.clone()).await {
+                if let Err(e) = me.start_sse(last_event_id.as_deref()).await {
                     me.callbacks.onerror(Error::new(format!("Failed to reconnect SSE stream: {}", e.message())));
-                    me.schedule_reconnection(options, attempt + 1);
+                    me.schedule_reconnection(last_event_id, attempt + 1);
                 }
             })
             .detach();
         });
         *self.reconnection.borrow_mut() = Some(timer);
     }
-    fn handle_sse_stream(&self, stream: Option<ReadableStream>, options: StartSse, reconnectable: bool) {
+    fn handle_sse_stream(&self, stream: Option<ReadableStream>, reconnectable: bool) {
         let (Some(stream), Some(me)) = (stream, self.this.upgrade()) else { return };
         spawn(async move {
             let mut last_event_id = None;
             let mut answered = false;
-            if let Err(e) = me.read_events(stream, &options, &mut last_event_id, &mut answered).await {
+            if let Err(e) = me.read_events(stream, &mut last_event_id, &mut answered).await {
                 // In the original it comes through two more streams: what else failed is told first.
                 after_microtasks(4).await;
                 me.callbacks.onerror(Error::new(format!("SSE stream disconnected: {e}")));
@@ -211,12 +206,12 @@ impl StreamableHTTPClientTransport {
             // A stream that gave no id cannot be taken up, and one that gave its answer need not.
             let resumes = (reconnectable || last_event_id.is_some()) && !answered;
             if resumes && me.signal().is_some_and(|s| !s.aborted()) {
-                me.schedule_reconnection(StartSse { resumption_token: last_event_id, onresumptiontoken: options.onresumptiontoken }, 0);
+                me.schedule_reconnection(last_event_id, 0);
             }
         })
         .detach();
     }
-    async fn read_events(&self, stream: ReadableStream, options: &StartSse, last_event_id: &mut Option<String>, answered: &mut bool) -> Result<()> {
+    async fn read_events(&self, stream: ReadableStream, last_event_id: &mut Option<String>, answered: &mut bool) -> Result<()> {
         let reader = stream.get_reader()?;
         let (mut decoder, mut parser) = (TextDecoder::new(), EventSourceParser::new());
         while let Some(chunk) = reader.read().await? {
@@ -229,9 +224,6 @@ impl StreamableHTTPClientTransport {
                     Parsed::Event(event) => event,
                 };
                 if let Some(id) = event.id.filter(|id| !id.is_empty()) {
-                    if let Some(f) = &options.onresumptiontoken {
-                        f(&id);
-                    }
                     *last_event_id = Some(id);
                 }
                 if event.data.is_empty() || event.event.is_some_and(|e| e != "message") {
@@ -252,7 +244,7 @@ impl StreamableHTTPClientTransport {
         }
         Ok(())
     }
-    async fn post(&self, message: Value, options: TransportSendOptions) -> Result<()> {
+    async fn post(&self, message: Value) -> Result<()> {
         let mut headers = self.headers()?;
         headers.set("content-type", "application/json")?;
         headers.set("accept", "application/json, text/event-stream")?;
@@ -274,7 +266,7 @@ impl StreamableHTTPClientTransport {
         if response.status() == 202 {
             cancel(&response).await?;
             if is_initialized_notification(&message) {
-                self.start_sse_later(StartSse::default());
+                self.start_sse_later();
             }
             return Ok(());
         }
@@ -288,7 +280,7 @@ impl StreamableHTTPClientTransport {
         }
         let content_type = response.header("content-type").map(str::to_string);
         if content_type.as_ref().is_some_and(|t| t.contains("text/event-stream")) {
-            self.handle_sse_stream(response.body(), StartSse { onresumptiontoken: options.onresumptiontoken, ..StartSse::default() }, false);
+            self.handle_sse_stream(response.body(), false);
         } else if content_type.as_ref().is_some_and(|t| t.contains("application/json")) {
             let messages = match response.json().await? {
                 Value::Array(all) => all.iter().map(|m| JSONRPCMessageSchema.parse(m)).collect::<Result<Vec<_>>>()?,
@@ -324,8 +316,8 @@ impl Transport for StreamableHTTPClientTransport {
         Ok(())
     }
     /// An error goes to `onerror` as well.
-    async fn send(&self, message: JSONRPCMessage, options: TransportSendOptions) -> Result<()> {
-        self.reported(self.post(message, options).await)
+    async fn send(&self, message: JSONRPCMessage, _options: TransportSendOptions) -> Result<()> {
+        self.reported(self.post(message).await)
     }
     async fn close(&self) -> Result<()> {
         if let Some(timer) = self.reconnection.take() {

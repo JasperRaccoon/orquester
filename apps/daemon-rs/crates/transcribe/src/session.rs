@@ -57,8 +57,7 @@ impl Session {
     }
 
     /// `session.run(pcm, options)`: transcribes one clip of mono samples at the model's rate, off the
-    /// event loop. A run cut short fails with `OutputTruncated` or `OutputRepetition`, whose
-    /// `partial_result` has what was recovered.
+    /// event loop. A run cut short fails with `OutputTruncated` or `OutputRepetition`.
     pub async fn run(&self, pcm: &[f32], options: TranscribeOptions) -> Result<TranscriptionResult> {
         let (lib, core) = (self.0.lib, self.0.core.clone());
         let h = core.handle()?;
@@ -71,19 +70,13 @@ impl Session {
                 unsafe { (lib.f.run)(ptr, pcm.as_ptr(), pcm.len() as c_int, &params.run) }
             };
             let status = core.call("run()", &h, run).await?;
-            let result = || -> Result<TranscriptionResult> {
-                let transcript = materialize(lib, h.ptr)?;
-                Ok(TranscriptionResult { transcript, truncated: unsafe { (lib.f.was_truncated)(h.ptr) } })
-            };
-            let (class, text) = match status {
-                ERR_OUTPUT_TRUNCATED => ("OutputTruncated", "run output truncated"),
-                ERR_OUTPUT_REPETITION => ("OutputRepetition", "run stopped: output began repeating"),
-                _ => {
-                    lib.check(status, "transcribe_run")?;
-                    return result();
-                }
-            };
-            Err(errors::with_status(class, text, status, Some(Arc::new(result()?))))
+            match status {
+                ERR_OUTPUT_TRUNCATED => return Err(errors::with_status("OutputTruncated", "run output truncated", status)),
+                ERR_OUTPUT_REPETITION => return Err(errors::with_status("OutputRepetition", "run stopped: output began repeating", status)),
+                _ => lib.check(status, "transcribe_run")?,
+            }
+            let transcript = materialize(lib, h.ptr)?;
+            Ok(TranscriptionResult { transcript, truncated: unsafe { (lib.f.was_truncated)(h.ptr) } })
         };
         self.0.core.exclusive(Some("run"), body).await
     }

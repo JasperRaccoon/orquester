@@ -2,7 +2,7 @@
 //! timeouts over a [`Transport`], for [`Server`](crate::server::Server) and [`Client`](crate::client::Client) alike.
 //!
 //! Without a task store: a message that belongs to a task is refused as the SDK refuses it when none is configured.
-use crate::shared::transport::{MessageExtraInfo, OnResumptionToken, RequestInfo, Transport, TransportSendOptions};
+use crate::shared::transport::{MessageExtraInfo, RequestInfo, Transport, TransportSendOptions};
 use crate::types::*;
 use crate::zod4::Schema;
 use indexmap::IndexMap;
@@ -35,7 +35,6 @@ pub struct RequestOptions {
     /// In ms, whatever progress there is.
     pub max_total_timeout: Option<i64>,
     pub related_request_id: Option<RequestId>,
-    pub onresumptiontoken: Option<OnResumptionToken>,
     /// `{ taskId }`: the task it belongs to.
     pub related_task: Option<Value>,
 }
@@ -446,10 +445,7 @@ impl Protocol {
         message.extend(params.map(|p| ("params".into(), p)));
 
         let answer = Deferred::new();
-        let sending = TransportSendOptions {
-            related_request_id: options.related_request_id.clone(),
-            onresumptiontoken: options.onresumptiontoken.clone(),
-        };
+        let sending = TransportSendOptions { related_request_id: options.related_request_id.clone() };
         let cancel: Rc<dyn Fn(Error)> = {
             let (this, sending, answer) = (self.this.clone(), sending.clone(), answer.clone());
             Rc::new(move |reason: Error| {
@@ -516,7 +512,7 @@ impl Protocol {
         if related_task_id(options.related_task.as_ref()).is_some() {
             return Err(no_task_queue());
         }
-        let sending = TransportSendOptions { related_request_id: options.related_request_id, ..TransportSendOptions::default() };
+        let sending = TransportSendOptions { related_request_id: options.related_request_id };
         let mut message = Some(json::to_value(&notification));
         edit(&mut message, |m| {
             m.insert("jsonrpc".into(), JSONRPC_VERSION.into());

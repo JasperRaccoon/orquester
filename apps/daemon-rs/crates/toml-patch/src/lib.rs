@@ -54,7 +54,7 @@ pub use toml_document::TomlDocument;
 pub use toml_format::{FormatArg, MultilineContainerMode, NewLine, PartialTomlFormat, TomlFormat};
 pub use value::{BigInt, ToTomlTable, TomlTable, TomlValue};
 
-use decode_utf8::{UTF8_BOM, decode_utf8_bytes, strip_leading_bom};
+use decode_utf8::{UTF8_BOM, strip_leading_bom};
 use parse_toml::Blocks;
 use rt_core::Result;
 
@@ -66,10 +66,6 @@ pub fn parse(toml: impl AsRef<str>) -> Result<TomlTable> {
 pub fn parse_with(toml: impl AsRef<str>, options: ParseOptions) -> Result<TomlTable> {
     let input: Vec<u16> = strip_leading_bom(toml.as_ref()).encode_utf16().collect();
     to_js::to_js(Blocks::new(&input), &input, options)
-}
-/// `parse(bytes, options)`: UTF-8, a `TypeError` when it is not.
-pub fn parse_bytes(toml: &[u8], options: ParseOptions) -> Result<TomlTable> {
-    parse_with(decode_utf8_bytes(toml)?, options)
 }
 /// `stringify(value)`.
 pub fn stringify(value: &(impl ToTomlTable + ?Sized)) -> Result<String> {
