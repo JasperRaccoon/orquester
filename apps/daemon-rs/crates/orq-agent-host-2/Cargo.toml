@@ -70,7 +70,6 @@ orq-mcp-tools-1.workspace = true
 orq-mcp-tools-3.workspace = true
 orq-session-profiles-1.workspace = true
 orq-session-profiles-3.workspace = true
-orq-session-tools-1.workspace = true
 sqlite.workspace = true
 tokio.workspace = true
 toml-patch.workspace = true
