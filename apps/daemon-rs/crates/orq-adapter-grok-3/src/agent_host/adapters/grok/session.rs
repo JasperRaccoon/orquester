@@ -1476,7 +1476,7 @@ impl GrokSession {
             request_id,
             request_type,
             detail: permission_detail(tool_call),
-            args: params.get("toolCall").cloned().unwrap_or(Value::Null),
+            args: params.get("toolCall").cloned().unwrap_or_else(|| json!({})),
             raw: raw_frame(ACP_RAW_SOURCE, "session/request_permission", params),
         }));
 

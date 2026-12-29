@@ -7,6 +7,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import type { XaiAskUserQuestionParams } from "./acp/_generated/xai.ts";
+import { readableQuestion } from "./frames.ts";
 import { answersToXaiResponse } from "./questions.ts";
 
 /** Verbatim from the capture: note the question carries no `id`. */
@@ -98,4 +99,13 @@ test("a preview rides as an annotation on a single-select question only", () => 
     questions: [{ ...withPreview.questions[0], multiSelect: true }]
   };
   assert.equal(answersToXaiResponse(multi, { [TEXT]: "alpha.txt" }).annotations, undefined);
+});
+
+test("a question that came without its list, or with odd options, is still answered", () => {
+  assert.deepEqual(answersToXaiResponse(readableQuestion(undefined), { [TEXT]: "x" }), { outcome: "accepted", answers: {} });
+  const odd = readableQuestion({ questions: [null, { question: TEXT, options: [3, { label: "alpha.txt", preview: 4 }] }] });
+  assert.deepEqual(answersToXaiResponse(odd, { [TEXT]: "alpha.txt" }), {
+    outcome: "accepted",
+    answers: { [TEXT]: ["alpha.txt"] }
+  });
 });

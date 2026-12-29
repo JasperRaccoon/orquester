@@ -6,6 +6,8 @@
 import { recordOrUndefined } from "@orquester/config/json";
 
 import { shapedFrame, type FrameShape } from "../../support/frame-shape.ts";
+import type { RequestPermissionRequest } from "./acp/_generated/schema.ts";
+import type { XaiAskUserQuestionParams, XaiExitPlanModeParams } from "./acp/_generated/xai.ts";
 
 const CHUNK: FrameShape = { content: { type: "string", text: "text" } };
 const TOOL_CALL: FrameShape = { title: "string", kind: "string", status: "string" };
@@ -35,4 +37,34 @@ const UPDATE_SHAPES: Readonly<Record<string, FrameShape>> = {
 export function readableNotification(params: unknown): Record<string, unknown> {
   const name = recordOrUndefined(recordOrUndefined(params)?.update)?.sessionUpdate;
   return shapedFrame(params, { update: (typeof name === "string" ? UPDATE_SHAPES[name] : undefined) ?? {} });
+}
+
+const PERMISSION: FrameShape = { toolCall: TOOL_CALL, options: [{ optionId: "text", kind: "string" }] };
+const QUESTION: FrameShape = {
+  questions: [
+    {
+      id: "string",
+      question: "text",
+      options: [{ label: "text", description: "string", preview: "string" }],
+      multiSelect: "boolean"
+    }
+  ]
+};
+
+/** `session/request_permission`. One that offers no option can only be cancelled. */
+export function readablePermission(params: unknown): RequestPermissionRequest {
+  const { toolCall = {}, options = [], ...rest } = shapedFrame(params, PERMISSION);
+  return { ...rest, toolCall, options } as unknown as RequestPermissionRequest;
+}
+
+/** `_x.ai/ask_user_question`. */
+export function readableQuestion(params: unknown): XaiAskUserQuestionParams {
+  const { questions = [], ...rest } = shapedFrame(params, QUESTION);
+  const asked = (questions as { options?: unknown }[]).map(({ options = [], ...question }) => ({ ...question, options }));
+  return { ...rest, questions: asked } as unknown as XaiAskUserQuestionParams;
+}
+
+/** `_x.ai/exit_plan_mode`. */
+export function readableExitPlan(params: unknown): XaiExitPlanModeParams {
+  return shapedFrame(params, { planContent: "string" }) as unknown as XaiExitPlanModeParams;
 }

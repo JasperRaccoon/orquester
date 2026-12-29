@@ -29,6 +29,7 @@ import { MCP_APP_CAPTURE_TIMEOUT_MS, type McpAppReference } from "@orquester/api
 
 import { createDeferred } from "../../orchestration/runtime-seams.ts";
 import { AGENT_HOST_DEADLINES } from "../../support/deadline.ts";
+import { asReceived } from "../../support/frame-shape.ts";
 import {
   AGENT_LAUNCH_ENV_VAR,
   processStillRunning,
@@ -60,7 +61,6 @@ import type {
   McpServer,
   NewSessionResponse,
   PromptResponse,
-  RequestPermissionRequest,
   RequestPermissionResponse,
   SessionNotification
 } from "./acp/_generated/schema.ts";
@@ -68,7 +68,6 @@ import {
   XAI_EXTENSION_NOTIFICATIONS,
   XAI_EXTENSION_REQUESTS,
   type XaiAskUserQuestionParams,
-  type XaiExitPlanModeParams,
   type XaiPromptCompleteParams
 } from "./acp/_generated/xai.ts";
 import {
@@ -92,6 +91,7 @@ import { type GrokProfileSpawn, withAgentOptions } from "./profile-launch.ts";
 // boxes:
 import { join } from "node:path";
 import type { GrokBoxLaunch } from "./box-launch.ts";
+import { readableExitPlan, readablePermission, readableQuestion } from "./frames.ts";
 import { GrokNormalizer, XAI_RAW_SOURCE, ACP_RAW_SOURCE, type GrokTurnOutcome } from "./normalize.ts";
 import {
   approvalGrantKey,
@@ -947,23 +947,24 @@ export class GrokSession {
 
     peer.onRequest(
       "session/request_permission",
-      heldRequest(async (params) => await this.onPermissionRequest(params as RequestPermissionRequest))
+      heldRequest(async (params) => await this.onPermissionRequest(params))
     );
 
     peer.registerExtension(
       XAI_EXTENSION_REQUESTS.ask_user_question,
-      heldRequest(async (params) => await this.onAskUserQuestion(params as XaiAskUserQuestionParams))
+      heldRequest(async (params) => await this.onAskUserQuestion(params))
     );
 
     peer.registerExtension(
       XAI_EXTENSION_REQUESTS.exit_plan_mode,
-      heldRequest(async (params) => await this.onExitPlanMode(params as XaiExitPlanModeParams))
+      heldRequest(async (params) => await this.onExitPlanMode(params))
     );
   }
 
   // ------------------------------------------------------------- approvals
 
-  private async onPermissionRequest(params: RequestPermissionRequest): Promise<RequestPermissionResponse> {
+  private async onPermissionRequest(received: unknown): Promise<RequestPermissionResponse> {
+    const params = readablePermission(received);
     // Asked at all, the CLI is not resolving approvals itself — even where
     // the answer below needs no card (fixture 33's session-tool call
     // still opens and resolves its own interaction around our answer).
@@ -1033,8 +1034,8 @@ export class GrokSession {
         requestId,
         requestType,
         detail: permissionDetail(params.toolCall),
-        args: params.toolCall,
-        raw: { source: ACP_RAW_SOURCE, method: "session/request_permission", payload: params }
+        args: asReceived(params.toolCall),
+        raw: { source: ACP_RAW_SOURCE, method: "session/request_permission", payload: received }
       })
     );
 
@@ -1058,7 +1059,8 @@ export class GrokSession {
 
   // --------------------------------------------------------------- questions
 
-  private async onAskUserQuestion(params: XaiAskUserQuestionParams): Promise<unknown> {
+  private async onAskUserQuestion(received: unknown): Promise<unknown> {
+    const params = readableQuestion(received);
     const turnId = this.questionTurnId(params);
     if (turnId !== null) {
       this.wakes.merge("a question the user must answer arrived");
@@ -1086,7 +1088,7 @@ export class GrokSession {
         raw: {
           source: XAI_RAW_SOURCE,
           method: XAI_EXTENSION_REQUESTS.ask_user_question,
-          payload: params
+          payload: received
         }
       })
     );
@@ -1148,7 +1150,8 @@ export class GrokSession {
    * The reply is a FLAT `{outcome, feedback}` — observed verbatim — unlike
    * `session/request_permission`, which nests as `{outcome:{outcome}}`.
    */
-  private async onExitPlanMode(params: XaiExitPlanModeParams): Promise<unknown> {
+  private async onExitPlanMode(received: unknown): Promise<unknown> {
+    const params = readableExitPlan(received);
     this.wakes.merge("a plan the user must see arrived");
     const planContent = params.planContent?.trim();
     const markdown =
@@ -1163,7 +1166,7 @@ export class GrokSession {
         {
           source: XAI_RAW_SOURCE,
           method: XAI_EXTENSION_REQUESTS.exit_plan_mode,
-          payload: params
+          payload: received
         }
       )
     );
