@@ -547,6 +547,28 @@ describe("Plugins into the profile's own cache", () => {
     assert.equal(await readFile(join(market, "skills", "b", "SKILL.md"), "utf8"), "x", "the marketplace's own files stay");
   });
 
+  it("Claude: an event the catalogue entry declares hooks for runs none of the plugin's own hook files in a profile's copy", async () => {
+    const h = await harness();
+    const market = join(h.claudeDir, "plugins", "marketplaces", "acme");
+    const plugin = join(market, "plugins", "hooked");
+    const hook = (command: string) => [{ hooks: [{ type: "command", command }] }];
+    const entryHooks = { Stop: hook("entry") };
+    const ownHooks = { Stop: hook("own"), Start: hook("own") };
+    await writeJson(join(market, ".claude-plugin", "marketplace.json"), { plugins: [{ name: "hooked", source: "./plugins/hooked", hooks: entryHooks }] });
+    await writeJson(join(plugin, ".claude-plugin", "plugin.json"), { name: "hooked", hooks: ["./extra.json", ownHooks] });
+    for (const file of ["hooks/hooks.json", "extra.json"]) await writeJson(join(plugin, file), { description: file, hooks: ownHooks });
+    const profile = await h.service.create({ name: "Hooked" });
+    const added = await h.service.addPlugin(profile.id, { revision: "1", agent: "claude", source: { type: "marketplace", marketplace: "acme", plugin: "hooked" } });
+    const cache = profileLayout(join(h.appdir, "daemon", "session-profiles", "profiles", profile.id)).pluginCacheDir(byName(added.profile, "plugin", "hooked")!.id);
+    const read = async (path: string) => JSON.parse(await readFile(path, "utf8"));
+    const kept = { Start: ownHooks.Start };
+    assert.deepEqual((await read(join(cache, ".claude-plugin", "plugin.json"))).hooks, ["./extra.json", kept, entryHooks]);
+    for (const file of ["hooks/hooks.json", "extra.json"]) {
+      assert.deepEqual(await read(join(cache, file)), { description: file, hooks: kept });
+      assert.deepEqual((await read(join(plugin, file))).hooks, ownHooks, "the marketplace's own files stay");
+    }
+  });
+
   it("a plugin at the root of its marketplace's checkout comes without the checkout's .git, nor does an export hold one", async () => {
     const h = await harness();
     const market = join(h.claudeDir, "plugins", "marketplaces", "acme");
@@ -808,7 +830,7 @@ describe("Export and import of a profile", () => {
       ["curl -su user:s3cret --proxy-user=me:s3cret y", "curl -su user:REDACTED --proxy-user=me:REDACTED y"],
       ["curl 'https://h.test/x?a=1&token=s3cret&team=eng' -u me", "curl 'https://h.test/x?a=1&token=REDACTED&team=eng' -u me"]
     ];
-    const args = { args: ["--token", "s3cret", ["-u", "me:s3cret"], { apiKey: "s3cret" }, "--port", "80"] };
+    const args = { args: ["--token", "s3cret", ["-u", "me:s3cret"], { apiKey: "s3cret" }, "--port", "80"], tokens: ["s3cret", ["s3cret"], 1] };
     for (const draft of [
       ...commands.map(([command], index) => ({ kind: "hook", agents: ["claude"], name: `h${index}`, hook: { event: "Stop", command } })),
       { kind: "mcp", agents: "all", mcp: { name: "server", transport: "stdio", command: "run", advanced: args } }
@@ -821,7 +843,7 @@ describe("Export and import of a profile", () => {
     const manifest = JSON.parse((await readZipEntries(zipPath)).find((entry) => entry.path === "profile.json")!.data.toString("utf8"));
     const record = (name: string) => manifest.items.find((item: { name: string }) => item.name === name);
     assert.deepEqual(commands.map((_, index) => record(`h${index}`).hook.command), commands.map(([, redacted]) => redacted));
-    assert.deepEqual(record("server").mcp.advanced, { args: ["--token", "REDACTED", ["-u", "me:REDACTED"], { apiKey: "REDACTED" }, "--port", "80"] });
+    assert.deepEqual(record("server").mcp.advanced, { args: ["--token", "REDACTED", ["-u", "me:REDACTED"], { apiKey: "REDACTED" }, "--port", "80"], tokens: ["REDACTED", ["REDACTED"], 1] });
   });
 
   it("imports the export of a profile with thousands of files", async () => {

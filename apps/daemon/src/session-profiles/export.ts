@@ -28,8 +28,8 @@
  *   - a credential-named key of JSON text: `'{"token":"…"}'`;
  *   - the password of `-u user:…`, `--user user:…` and `--proxy-user user:…`;
  *   - `Bearer …` / `Basic …` / `Token …`, and a credential-named header `X-Api-Key: …`;
- *   - in `advanced`, the string value of every credential-named key, and the entry after a
- *     credential-named flag in a list.
+ *   - in `advanced`, the string value of every credential-named key (each string of its list), and
+ *     the entry after a credential-named flag in a list.
  * In one argument, or one quoted word of a command line, such a value runs to the end, spaces
  * included; in a script (after `-c`) it is one shell word, its quoted and bare parts together.
  * A credential name contains token, secret, password/passwd/pwd, api-key/apikey, access-key,
@@ -235,7 +235,7 @@ function redactArgs(args: readonly unknown[]): unknown[] {
 /** `advanced` settings: credential-named keys' strings, and the text rules on every string. */
 function redactValue(value: unknown, key: string | null): unknown {
   if (typeof value === "string") return key !== null && credentialName(key) ? EXPORT_REDACTED : redactText(redactWord(value));
-  if (Array.isArray(value)) return redactArgs(value);
+  if (Array.isArray(value)) return key !== null && credentialName(key) ? value.map((entry) => redactValue(entry, key)) : redactArgs(value);
   if (value !== null && typeof value === "object") {
     return Object.fromEntries(Object.entries(value as Record<string, unknown>).map(([name, entry]) => [name, redactValue(entry, name)]));
   }

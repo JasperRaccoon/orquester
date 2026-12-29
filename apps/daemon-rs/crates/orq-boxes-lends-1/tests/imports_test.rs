@@ -717,6 +717,35 @@ async fn a_root_plugins_copy_has_only_its_listed_skills() {
     assert_eq!(read(&join(&[&market, "skills", "b", "SKILL.md"])).await, "x", "the marketplace's own files stay");
 }
 
+/// "Claude: an event the catalogue entry declares hooks for runs none of the plugin's own hook files in a profile's copy"
+#[rt::test]
+async fn an_entrys_hooks_replace_those_of_the_plugins_hook_files() {
+    let h = harness().await;
+    let market = join(&[&h.claude_dir, "plugins", "marketplaces", "acme"]);
+    let plugin = join(&[&market, "plugins", "hooked"]);
+    let hook = |command: &str| json!([{ "hooks": [{ "type": "command", "command": command }] }]);
+    let entry_hooks = json!({ "Stop": hook("entry") });
+    let own_hooks = json!({ "Stop": hook("own"), "Start": hook("own") });
+    let entry = json!({ "name": "hooked", "source": "./plugins/hooked", "hooks": entry_hooks });
+    write_json(&join(&[&market, ".claude-plugin", "marketplace.json"]), json!({ "plugins": [entry] })).await;
+    write_json(&join(&[&plugin, ".claude-plugin", "plugin.json"]), json!({ "name": "hooked", "hooks": ["./extra.json", own_hooks] })).await;
+    let files = ["hooks/hooks.json", "extra.json"];
+    for file in files {
+        write_json(&join(&[&plugin, file]), json!({ "description": file, "hooks": own_hooks })).await;
+    }
+    let profile = h.create("Hooked").await;
+    let added = h.add_plugin(&profile.id, "1", Claude, marketplace("acme", "hooked")).await.unwrap();
+    let cache = h.layout(&profile.id).plugin_cache_dir(&by_name(&added.profile, "plugin", "hooked").id);
+    let read = async |path: String| json::parse(&read(&path).await).unwrap();
+    let kept = json!({ "Start": hook("own") });
+    let manifest = read(join(&[&cache, ".claude-plugin", "plugin.json"])).await;
+    assert_eq!(manifest["hooks"], json!(["./extra.json", kept, entry_hooks]));
+    for file in files {
+        assert_eq!(read(join(&[&cache, file])).await, json!({ "description": file, "hooks": kept }));
+        assert_eq!(read(join(&[&plugin, file])).await["hooks"], own_hooks, "the marketplace's own files stay");
+    }
+}
+
 /// "a plugin at the root of its marketplace's checkout comes without the checkout's .git, nor does an export hold one"
 #[rt::test]
 async fn a_checkouts_git_directory_never_enters_a_profile() {
@@ -1032,7 +1061,7 @@ async fn an_export_redacts_every_shape_of_a_credential() {
         ("curl -su user:s3cret --proxy-user=me:s3cret y", "curl -su user:REDACTED --proxy-user=me:REDACTED y"),
         ("curl 'https://h.test/x?a=1&token=s3cret&team=eng' -u me", "curl 'https://h.test/x?a=1&token=REDACTED&team=eng' -u me"),
     ];
-    let args = json!({ "args": ["--token", "s3cret", ["-u", "me:s3cret"], { "apiKey": "s3cret" }, "--port", "80"] });
+    let args = json!({ "args": ["--token", "s3cret", ["-u", "me:s3cret"], { "apiKey": "s3cret" }, "--port", "80"], "tokens": ["s3cret", ["s3cret"], 1] });
     let hook = |(index, (command, _)): (usize, &(&str, &str))| {
         json!({ "kind": "hook", "agents": ["claude"], "name": format!("h{index}"), "hook": { "event": "Stop", "command": command } })
     };
@@ -1050,7 +1079,10 @@ async fn an_export_redacts_every_shape_of_a_credential() {
     for (index, (_, redacted)) in commands.iter().enumerate() {
         assert_eq!(record(&format!("h{index}"))["hook"]["command"], *redacted);
     }
-    let args = json!({ "args": ["--token", "REDACTED", ["-u", "me:REDACTED"], { "apiKey": "REDACTED" }, "--port", "80"] });
+    let args = json!({
+        "args": ["--token", "REDACTED", ["-u", "me:REDACTED"], { "apiKey": "REDACTED" }, "--port", "80"],
+        "tokens": ["REDACTED", ["REDACTED"], 1]
+    });
     assert_eq!(record("server")["mcp"]["advanced"], args);
 }
 

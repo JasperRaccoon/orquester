@@ -30,7 +30,8 @@
 //! - a credential-named key of JSON text: `'{"token":"…"}'`;
 //! - the password of `-u user:…`, `--user user:…` and `--proxy-user user:…`;
 //! - `Bearer …` / `Basic …` / `Token …`, and a credential-named header `X-Api-Key: …`;
-//! - in `advanced`, the string value of every credential-named key, and the entry after a credential-named flag in a list.
+//! - in `advanced`, the string value of every credential-named key (each string of its list), and the entry after a credential-named flag in
+//!   a list.
 //!
 //! In one argument, or one quoted word of a command line, such a value runs to the end, spaces included; in a script (after `-c`) it is one
 //! shell word, its quoted and bare parts together.
@@ -229,6 +230,7 @@ fn redact_value(value: &Value, key: Option<&str>) -> Value {
     match value {
         Value::String(_) if key.is_some_and(credential_name) => EXPORT_REDACTED.into(),
         Value::String(text) => redact_text(&redact_word(text)).into(),
+        Value::Array(entries) if key.is_some_and(credential_name) => entries.iter().map(|entry| redact_value(entry, key)).collect(),
         Value::Array(entries) => {
             let before = |index: usize| index.checked_sub(1).and_then(|index| entries[index].as_str());
             let redacted = entries.iter().enumerate().map(|(index, entry)| match entry {
