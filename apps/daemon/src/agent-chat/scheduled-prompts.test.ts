@@ -5,7 +5,7 @@ import type { EventMessage } from "@orquester/api";
 import { parseSessionsConfig } from "@orquester/config";
 
 import type { DaemonApi, DaemonMethod, DaemonRequestOptions, DaemonResponse } from "../mcp/daemon-api.ts";
-import { ManualClock } from "../workflows/testing/manual-trigger-clock.ts";
+import { ManualClock } from "../workflows/testing/fakes.ts";
 import { ChatSessionManager } from "./chat-sessions.ts";
 import { ChatScheduledPrompts, ScheduledPromptError } from "./scheduled-prompts.ts";
 
@@ -79,7 +79,7 @@ function harness(opts: { chat?: ChatSessionManager; clock?: ManualClock; api?: F
   scheduler.start();
   if (opts.attach !== false) scheduler.attachApi(api);
   const advance = async (ms: number): Promise<void> => {
-    clock.advance(ms);
+    clock.advanceSync(ms);
     await scheduler.idle();
   };
   return { clock, chat, api, scheduler, advance };

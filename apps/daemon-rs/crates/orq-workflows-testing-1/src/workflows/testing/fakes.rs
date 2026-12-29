@@ -10,22 +10,23 @@
 use async_trait::async_trait;
 use indexmap::{IndexMap, IndexSet};
 use orq_api_5::api_pkg::{
-    ListWorkflowRunsResponse, Workflow, WorkflowEdge, WorkflowNode, WorkflowNodeType, WorkflowRunSummary, WorkflowSecretName, WorkflowSecretScope,
-    default_node_config, is_run_active,
+    ListWorkflowRunsResponse, Workflow, WorkflowEdge, WorkflowNode, WorkflowNodeType, WorkflowRunSummary, default_node_config,
+    is_run_active,
 };
 use orq_config_3::config_pkg::WORKFLOW_RECORD_SCHEMA;
 use orq_workflows_1::workflows::contracts::{
     Clock, ClockTimer, CreateTempProject, ListRunsOptions, MintId, NodeExecutionContext, NodeExecutor, NodeResult, PersistedRun, ProjectContext,
-    ProjectOps, RunStore, SandboxExit, SandboxHandle, SandboxRunner, SandboxSpawnRequest, SandboxWaitOptions, SecretResolver, SecretStore,
-    WorkflowLogger, WorkflowStore,
+    ProjectOps, RunStore, SandboxExit, SandboxHandle, SandboxRunner, SandboxSpawnRequest, SandboxWaitOptions, SecretResolver, WorkflowLogger,
+    WorkflowStore,
 };
 use orq_workflows_2::workflows::run_context::to_run_summary;
+use orq_workflows_2::workflows::summary::RunSummaries;
 use rt::date::Date;
 use rt::events::{Emitter, Subscription};
 use rt::fs::{MkdirOptions, mkdir};
 use rt::json::{self, Map, Value};
 use rt::path::join;
-use rt::{Deferred, Error, LocalBoxFuture, Result, str16};
+use rt::{Deferred, Error, LocalBoxFuture, Result};
 use serde_json::json;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -90,6 +91,12 @@ struct ManualTimer {
     f: Box<dyn FnOnce()>,
 }
 
+/// An ISO instant in ms. Panics when it is none.
+#[track_caller]
+fn instant(text: &str) -> i64 {
+    rt::date::parse_ms(text).unwrap_or_else(|| panic!("ManualClock: {text} is no date"))
+}
+
 /// A clock that only moves when told to; timers fire in order, promise chains settling between them.
 pub struct ManualClock {
     current: Cell<i64>,
@@ -105,30 +112,50 @@ impl ManualClock {
     /// A clock at `start`, an ISO instant.
     #[track_caller]
     pub fn starting_at(start: &str) -> Rc<Self> {
-        let ms = rt::date::parse_ms(start).unwrap_or_else(|| panic!("ManualClock: {start} is no date"));
-        Rc::new(Self { current: Cell::new(ms), seq: Cell::new(0), timers: Rc::default() })
+        Rc::new(Self { current: Cell::new(instant(start)), seq: Cell::new(0), timers: Rc::default() })
     }
     /// Move time forward by `ms`, firing every timer due on the way (and those they arm within the window).
     pub async fn advance(&self, ms: i64) {
         let target = self.current.get() + ms;
         flush().await;
-        while let Some(due) = self.take_due(target) {
-            self.current.set(self.current.get().max(due.at));
-            (due.f)();
+        while self.fire_due(target) {
             flush().await;
         }
         self.current.set(target);
         flush().await;
     }
-    /// The first timer due by `target`, no longer armed.
-    fn take_due(&self, target: i64) -> Option<ManualTimer> {
-        let mut timers = self.timers.borrow_mut();
-        let (index, _) = timers.iter().enumerate().filter(|(_, timer)| timer.at <= target).min_by_key(|(_, timer)| (timer.at, timer.seq))?;
-        Some(timers.remove(index))
+    /// [`ManualClock::advance`] without letting any promise chain settle.
+    pub fn advance_sync(&self, ms: i64) {
+        let target = self.current.get() + ms;
+        while self.fire_due(target) {}
+        self.current.set(target);
+    }
+    /// Moves to the first timer due by `target` and fires it; false when there is none.
+    fn fire_due(&self, target: i64) -> bool {
+        let due = {
+            let mut timers = self.timers.borrow_mut();
+            let due = timers.iter().enumerate().filter(|(_, timer)| timer.at <= target).min_by_key(|(_, timer)| (timer.at, timer.seq));
+            due.map(|(index, _)| index).map(|index| timers.remove(index))
+        };
+        let Some(due) = due else { return false };
+        self.current.set(self.current.get().max(due.at));
+        (due.f)();
+        true
+    }
+    /// Delays (ms from now) of every armed timer, soonest first.
+    pub fn pending(&self) -> Vec<i64> {
+        let mut delays: Vec<_> = self.timers.borrow().iter().map(|timer| timer.at - self.current.get()).collect();
+        delays.sort();
+        delays
     }
     /// Jump the wall clock without firing anything (a daemon that was down).
     pub fn jump(&self, ms: i64) {
         self.current.set(self.current.get() + ms);
+    }
+    /// [`ManualClock::jump`], to an ISO instant.
+    #[track_caller]
+    pub fn jump_to(&self, to: &str) {
+        self.current.set(instant(to));
     }
 }
 impl Clock for ManualClock {
@@ -321,46 +348,19 @@ impl InMemorySecretStore {
     pub fn new() -> Rc<Self> {
         Rc::default()
     }
-}
-impl SecretResolver for InMemorySecretStore {
-    fn resolve(&self, workflow_id: &str) -> IndexMap<String, String> {
-        let mut out = self.global.borrow().clone();
-        out.extend(self.scoped.borrow().get(workflow_id).cloned().unwrap_or_default());
-        out
-    }
-}
-#[async_trait(?Send)]
-impl SecretStore for InMemorySecretStore {
-    fn list(&self, workflow_id: Option<&str>) -> Vec<WorkflowSecretName> {
-        let row = |(name, value): (&String, &String), workflow_id: Option<&str>| WorkflowSecretName {
-            name: name.clone(),
-            scope: if workflow_id.is_some() { WorkflowSecretScope::Workflow } else { WorkflowSecretScope::Global },
-            workflow_id: workflow_id.map(str::to_owned),
-            updated_at: "2026-09-28T09:00:00.000Z".into(),
-            short: str16::len(value) < 4,
-        };
-        let mut out: Vec<_> = self.global.borrow().iter().map(|secret| row(secret, None)).collect();
-        if let Some(id) = workflow_id.filter(|id| !id.is_empty()) {
-            out.extend(self.scoped.borrow().get(id).into_iter().flatten().map(|secret| row(secret, Some(id))));
-        }
-        out
-    }
-    async fn set(&self, name: &str, value: &str, workflow_id: Option<&str>) -> Result<()> {
+    pub async fn set(&self, name: &str, value: &str, workflow_id: Option<&str>) -> Result<()> {
         match workflow_id {
             None => self.global.borrow_mut().insert(name.into(), value.into()),
             Some(id) => self.scoped.borrow_mut().entry(id.into()).or_default().insert(name.into(), value.into()),
         };
         Ok(())
     }
-    async fn delete(&self, name: &str, workflow_id: Option<&str>) -> Result<bool> {
-        Ok(match workflow_id {
-            None => self.global.borrow_mut().shift_remove(name).is_some(),
-            Some(id) => self.scoped.borrow_mut().get_mut(id).is_some_and(|map| map.shift_remove(name).is_some()),
-        })
-    }
-    async fn delete_for_workflow(&self, workflow_id: &str) -> Result<()> {
-        self.scoped.borrow_mut().shift_remove(workflow_id);
-        Ok(())
+}
+impl SecretResolver for InMemorySecretStore {
+    fn resolve(&self, workflow_id: &str) -> IndexMap<String, String> {
+        let mut out = self.global.borrow().clone();
+        out.extend(self.scoped.borrow().get(workflow_id).cloned().unwrap_or_default());
+        out
     }
 }
 
@@ -482,6 +482,15 @@ impl RunStore for InMemoryRunStore {
     }
     async fn sweep(&self) -> Result<()> {
         Ok(())
+    }
+}
+
+impl RunSummaries for InMemoryRunStore {
+    fn latest_for_workflow(&self, workflow_id: &str) -> Option<WorkflowRunSummary> {
+        RunStore::latest_for_workflow(self, workflow_id)
+    }
+    fn active_for_workflow(&self, workflow_id: &str) -> Vec<WorkflowRunSummary> {
+        RunStore::active_for_workflow(self, workflow_id)
     }
 }
 

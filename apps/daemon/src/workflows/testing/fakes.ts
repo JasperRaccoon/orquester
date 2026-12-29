@@ -12,8 +12,7 @@ import {
   type Workflow,
   type WorkflowNode,
   type WorkflowNodeType,
-  type WorkflowRunSummary,
-  type WorkflowSecretName
+  type WorkflowRunSummary
 } from "@orquester/api";
 import { workflowRecordSchema as configRecordSchema } from "@orquester/config";
 
@@ -49,7 +48,6 @@ interface ManualTimer {
   at: number;
   seq: number;
   fn: () => void;
-  cancelled: boolean;
 }
 
 /** A clock that only moves when told to; timers fire in order, promise chains settling between them. */
@@ -58,8 +56,8 @@ export class ManualClock implements Clock {
   private timers: ManualTimer[] = [];
   private seq = 0;
 
-  constructor(start = "2026-09-28T10:00:00.000Z") {
-    this.current = Date.parse(start);
+  constructor(start: number | string = "2026-09-28T10:00:00.000Z") {
+    this.current = new Date(start).getTime();
   }
 
   now(): Date {
@@ -67,11 +65,11 @@ export class ManualClock implements Clock {
   }
 
   setTimeout(fn: () => void, ms: number): { cancel(): void } {
-    const timer: ManualTimer = { at: this.current + Math.max(0, ms), seq: this.seq++, fn, cancelled: false };
+    const timer: ManualTimer = { at: this.current + Math.max(0, ms), seq: this.seq++, fn };
     this.timers.push(timer);
     return {
       cancel: () => {
-        timer.cancelled = true;
+        this.timers = this.timers.filter((other) => other !== timer);
       }
     };
   }
@@ -80,25 +78,41 @@ export class ManualClock implements Clock {
   async advance(ms: number): Promise<void> {
     const target = this.current + ms;
     await flush();
-    for (;;) {
-      const due = this.timers
-        .filter((timer) => !timer.cancelled && timer.at <= target)
-        .sort((x, y) => x.at - y.at || x.seq - y.seq)[0];
-      if (!due) break;
-      this.current = Math.max(this.current, due.at);
-      due.cancelled = true;
-      this.timers = this.timers.filter((timer) => timer !== due);
-      due.fn();
-      await flush();
-    }
+    while (this.fireDue(target)) await flush();
     this.current = target;
-    this.timers = this.timers.filter((timer) => !timer.cancelled);
     await flush();
+  }
+
+  /** `advance` without letting any promise chain settle. */
+  advanceSync(ms: number): void {
+    const target = this.current + ms;
+    while (this.fireDue(target));
+    this.current = target;
+  }
+
+  /** Moves to the first timer due by `target` and fires it; false when there is none. */
+  private fireDue(target: number): boolean {
+    const due = this.timers.filter((timer) => timer.at <= target).sort((x, y) => x.at - y.at || x.seq - y.seq)[0];
+    if (!due) return false;
+    this.current = Math.max(this.current, due.at);
+    this.timers = this.timers.filter((timer) => timer !== due);
+    due.fn();
+    return true;
+  }
+
+  /** Delays (ms from now) of every armed timer, soonest first. */
+  pending(): number[] {
+    return this.timers.map((timer) => timer.at - this.current).sort((x, y) => x - y);
   }
 
   /** Jump the wall clock without firing anything (a daemon that was down). */
   jump(ms: number): void {
     this.current += ms;
+  }
+
+  /** `jump`, to an ISO instant. */
+  jumpTo(instant: string): void {
+    this.current = Date.parse(instant);
   }
 }
 
@@ -206,17 +220,6 @@ export class InMemorySecretStore implements SecretStore {
   readonly global = new Map<string, string>();
   readonly scoped = new Map<string, Map<string, string>>();
 
-  list(workflowId?: string): WorkflowSecretName[] {
-    const out: WorkflowSecretName[] = [];
-    for (const [name, value] of this.global) out.push({ name, scope: "global", updatedAt: "2026-09-28T09:00:00.000Z", short: value.length < 4 });
-    if (workflowId) {
-      for (const [name, value] of this.scoped.get(workflowId) ?? []) {
-        out.push({ name, scope: "workflow", workflowId, updatedAt: "2026-09-28T09:00:00.000Z", short: value.length < 4 });
-      }
-    }
-    return out;
-  }
-
   resolve(workflowId: string): Record<string, string> {
     return { ...Object.fromEntries(this.global), ...Object.fromEntries(this.scoped.get(workflowId) ?? []) };
   }
@@ -228,14 +231,6 @@ export class InMemorySecretStore implements SecretStore {
       map.set(name, value);
       this.scoped.set(workflowId, map);
     }
-  }
-
-  async delete(name: string, workflowId?: string): Promise<boolean> {
-    return workflowId === undefined ? this.global.delete(name) : (this.scoped.get(workflowId)?.delete(name) ?? false);
-  }
-
-  async deleteForWorkflow(workflowId: string): Promise<void> {
-    this.scoped.delete(workflowId);
   }
 }
 

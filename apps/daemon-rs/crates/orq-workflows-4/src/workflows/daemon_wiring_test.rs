@@ -2,11 +2,7 @@
 //! `catalog-events.test.ts` and `e2e.test.ts` cover through the routes (ported with their harness, downstream).
 use super::*;
 use async_trait::async_trait;
-use orq_api_5::api_pkg::{AgentAccountsResponse, HtmlRenderReference, UsageResponse};
-use orq_contracts_1::mcp::daemon_api_contract::{
-    DaemonEventListener, DaemonMethod, DaemonOutcome, DaemonRequestOptions, DaemonResponse, HtmlPreview, HtmlPreviewRequest,
-    HtmlRenderPublishRequest, UploadAttachmentMeta, UploadAttachmentResponse,
-};
+use orq_api_5::api_pkg::{AgentAccountsResponse, UsageResponse};
 use orq_providers_1::providers::types::{ConditionalListOptions, ConditionalPage, PullRequestInfo, ReleaseInfo};
 use orq_root_3::git::GitService;
 use orq_root_3::workflows::git_remote::LsRemoteResult;
@@ -15,60 +11,13 @@ use orq_workflows_2::workflows::run_store::RunStoreOptions;
 use orq_workflows_2::workflows::secrets::WorkflowSecretsServiceOptions;
 use orq_workflows_2::workflows::service::{WorkflowEventsInput, WorkflowServiceOptions, publish_workflow_events};
 use orq_workflows_2::workflows::state_store::WorkflowStateStoreOptions;
-use orq_workflows_agent_1::workflows::agent::testing::fake_chat_host::{DEFAULT_FAKE_AGENTS, FakeChatHost, FakeChatHostOptions, FakeModel};
+use orq_workflows_agent_1::workflows::agent::testing::fake_chat_host::{FakeChatHost, FakeChatHostOptions};
 use orq_workflows_agent_1::workflows::agent::testing::fake_clock::FakeClock;
 use orq_workflows_agent_3::workflows::agent::testing::fake_context::silent_logger;
-use orq_workflows_testing_1::workflows::testing::manual_trigger_clock::ManualClock;
+use orq_workflows_testing_1::workflows::testing::fakes::ManualClock;
 use orq_workflows_triggers_1::workflows::triggers::clock::{SystemTriggerClockGuard, mock_system_trigger_clock};
-use rt::stream::Readable;
 use rt::testing::{TempDir, temp_dir};
 use rt::{Deferred, Error, path};
-
-/// The fake host, with a bus for the registry's events too (it only speaks for sessions).
-struct Host {
-    chat: Rc<FakeChatHost>,
-    registry: rt::events::Emitter<EventMessage>,
-}
-impl Host {
-    fn providers_changed(&self) {
-        self.registry.emit(&EventMessage {
-            id: "r1".into(),
-            channel: "registry".into(),
-            r#type: "agent.providers.changed".into(),
-            created_at: "2026-09-29T12:00:00.000Z".into(),
-            payload: json!({}),
-        });
-    }
-}
-#[async_trait(?Send)]
-impl DaemonApi for Host {
-    async fn request(&self, method: DaemonMethod, path: &str, opts: DaemonRequestOptions) -> Result<DaemonResponse> {
-        self.chat.request(method, path, opts).await
-    }
-    async fn upload_attachment(&self, session_id: &str, meta: UploadAttachmentMeta, bytes: Readable) -> Result<UploadAttachmentResponse> {
-        self.chat.upload_attachment(session_id, meta, bytes).await
-    }
-    fn subscribe(&self, listener: DaemonEventListener) -> Subscription {
-        let chat = self.chat.subscribe(listener.clone());
-        let registry = self.registry.on(move |event| listener(event).unwrap());
-        Subscription::new(move || {
-            chat.off();
-            registry.off();
-        })
-    }
-    async fn publish_html_render(&self, request: HtmlRenderPublishRequest) -> Result<DaemonOutcome<HtmlRenderReference>> {
-        self.chat.publish_html_render(request).await
-    }
-    async fn preview_html_render(&self, request: HtmlPreviewRequest) -> Result<DaemonOutcome<HtmlPreview>> {
-        self.chat.preview_html_render(request).await
-    }
-    fn fs_root(&self) -> String {
-        self.chat.fs_root()
-    }
-    fn workspaces_dir(&self) -> String {
-        self.chat.workspaces_dir()
-    }
-}
 
 type RowCheck = Box<dyn Fn(&Value) -> bool>;
 
@@ -129,7 +78,7 @@ struct Booted {
     service: Rc<WorkflowService>,
     state: Rc<WorkflowStateStore>,
     bus: Rc<Bus>,
-    host: Rc<Host>,
+    host: Rc<FakeChatHost>,
     clock: Rc<ManualClock>,
     _mocked: SystemTriggerClockGuard,
     root: TempDir,
@@ -152,7 +101,7 @@ impl Booted {
 async fn boot() -> Booted {
     let root = temp_dir("workflow-wiring-");
     let at = |name: &str| path::join(&[root.path(), name]);
-    let clock = ManualClock::new("2026-09-29T12:00:00.000Z");
+    let clock = ManualClock::starting_at("2026-09-29T12:00:00.000Z");
     let mocked = mock_system_trigger_clock(clock.clone());
     let catalog: Rc<RefCell<Option<Rc<dyn ValidationCatalog>>>> = Rc::default();
     let bound = catalog.clone();
@@ -199,45 +148,9 @@ async fn boot() -> Booted {
         broadcaster: wf.events.clone(),
         summarize: Rc::new(move |workflow| Ok(rows.summarize(workflow))),
     });
-    let chat = FakeChatHost::new(FakeChatHostOptions::new(FakeClock::starting_at("2026-09-29T12:00:00.000Z")));
-    let host = Rc::new(Host { chat, registry: Default::default() });
+    let host = FakeChatHost::new(FakeChatHostOptions::new(FakeClock::starting_at("2026-09-29T12:00:00.000Z")));
     wf.start(host.clone()).await.unwrap();
     Booted { wf, service, state, bus, host, clock, _mocked: mocked, root }
-}
-
-/// a provider change re-judges the rows: the problem goes out, and comes back, without an edit
-#[rt::test]
-async fn a_provider_change_re_judges_the_rows() {
-    let h = boot().await;
-    let slugs = |with_new: bool| {
-        let mut agents = DEFAULT_FAKE_AGENTS.clone();
-        if with_new {
-            agents.iter_mut().find(|agent| agent.id == "claude").unwrap().models.push(FakeModel::new("opus[1m]", "Opus (1M)"));
-        }
-        agents
-    };
-    h.host.chat.agents.replace(slugs(true));
-    h.wf.validation_catalog.ready().await;
-    let chain = json!([{ "agent": "claude", "model": "opus[1m]" }]);
-    let nodes = json!([
-        { "id": "t", "type": "trigger.manual", "name": "Start", "config": {} },
-        { "id": "a", "type": "agent", "name": "NightlyTask", "config": { "prompt": { "kind": "text", "text": "Tidy" }, "chain": chain } }
-    ]);
-    let id = h.create(nodes, json!([{ "source": "t", "target": "a" }])).await;
-    assert_eq!(h.bus.rows.borrow().last().unwrap()["errorCount"], 0);
-
-    h.host.chat.agents.replace(slugs(false));
-    let wanted = id.clone();
-    let broken = h.bus.next(move |row| row["id"] == wanted.as_str() && row["errorCount"] == 1);
-    h.host.providers_changed();
-    let broken = broken.await;
-    assert_eq!((&broken["errors"][0]["code"], &broken["errors"][0]["field"]), (&json!("unknown_model"), &json!("config.chain.0.model")));
-
-    h.host.chat.agents.replace(slugs(true));
-    let fixed = h.bus.next(|row| row["errorCount"] == 0);
-    h.host.providers_changed();
-    assert_eq!(fixed.await.get("errors"), None);
-    h.close().await;
 }
 
 /// The next run computed after an edit's own event goes out once; a poll that starts to fail goes out on the watcher's next look; a stopped
@@ -256,23 +169,23 @@ async fn moved_trigger_state_goes_out_once() {
     let settled = h.bus.next(move |row| row["triggers"][0]["nextRunAt"] == next_run);
     let id = h.create(nodes, json!([{ "source": "s", "target": "c" }, { "source": "g", "target": "c" }])).await;
     settled.await;
-    assert_eq!(h.wf.trigger_state(&id, "s"), Some(TriggerState { next_run_at: Some(Some(next_run.into())), ..TriggerState::default() }));
-    assert_eq!(h.wf.trigger_state(&id, "c"), None);
+    assert_eq!(h.wf.shared.trigger_state(&id, "s"), Some(TriggerState { next_run_at: Some(Some(next_run.into())), ..TriggerState::default() }));
+    assert_eq!(h.wf.shared.trigger_state(&id, "c"), None);
     h.wf.poller.idle().await;
 
     // The watcher's look at 15 s finds the first poll (within 10 s) failed.
     let sent = h.bus.rows.borrow().len();
-    h.clock.advance(12_000);
+    h.clock.advance_sync(12_000);
     h.wf.poller.idle().await;
     assert_eq!(h.bus.rows.borrow().len(), sent, "nothing goes out before the watcher looks");
-    h.clock.advance(3_000);
+    h.clock.advance_sync(3_000);
     let rows = h.bus.rows.borrow().clone();
     assert_eq!(rows.len(), sent + 1);
-    let git = h.wf.trigger_state(&id, "g").unwrap();
+    let git = h.wf.shared.trigger_state(&id, "g").unwrap();
     assert!(git.next_run_at.is_none() && git.last_error.clone().flatten().is_some());
     assert_eq!(rows[sent]["triggers"][1]["lastError"], json!(git.last_error.flatten()));
     // Unmoved, it is not said again.
-    h.clock.advance(TRIGGER_STATE_CHECK_MS);
+    h.clock.advance_sync(TRIGGER_STATE_CHECK_MS);
     assert_eq!(h.bus.rows.borrow().len(), sent + 1);
 
     // Other channels pass through as they are.

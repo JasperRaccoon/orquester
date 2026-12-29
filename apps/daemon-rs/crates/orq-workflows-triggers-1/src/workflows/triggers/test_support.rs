@@ -6,7 +6,7 @@ use orq_api_5::api_pkg::{RunWorkflowResponse, Workflow, WorkflowNode, WorkflowNo
 use orq_config_3::config_pkg::WORKFLOW_RECORD_SCHEMA;
 use orq_workflows_1::workflows::contracts::{EnabledTrigger, FireRequest, TriggerHost, WorkflowLogger};
 use orq_workflows_2::workflows::state_store::{WorkflowStateStore, WorkflowStateStoreOptions};
-use orq_workflows_testing_1::workflows::testing::manual_trigger_clock::ManualClock;
+use orq_workflows_testing_1::workflows::testing::fakes::ManualClock;
 use rt::Result;
 use rt::events::{Emitter, Subscription};
 use rt::json::{self, Value};
@@ -178,10 +178,10 @@ pub async fn advance(clock: &ManualClock, idle: impl AsyncFn(), ms: i64) {
     let mut remaining = ms;
     idle().await;
     while let Some(next) = clock.pending().first().copied().filter(|next| *next <= remaining) {
-        clock.advance(next);
+        clock.advance_sync(next);
         remaining -= next;
         idle().await;
     }
-    clock.advance(remaining);
+    clock.advance_sync(remaining);
     idle().await;
 }

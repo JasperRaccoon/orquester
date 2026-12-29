@@ -9,7 +9,7 @@ import type { Workflow, WorkflowNode } from "@orquester/api";
 import { workflowRecordSchema } from "@orquester/config";
 import type { FireRequest, TriggerHost, WorkflowLogger } from "../contracts.ts";
 import { WorkflowStateStore } from "../state-store.ts";
-import type { ManualClock } from "../testing/manual-trigger-clock.ts";
+import type { ManualClock } from "../testing/fakes.ts";
 
 export interface FakeHost extends TriggerHost {
   workflows: Workflow[];
@@ -112,11 +112,11 @@ export async function advance(clock: ManualClock, idle: () => Promise<void>, ms:
   for (;;) {
     const next = clock.pending()[0];
     if (next === undefined || next > remaining) {
-      clock.advance(remaining);
+      clock.advanceSync(remaining);
       await idle();
       return;
     }
-    clock.advance(next);
+    clock.advanceSync(next);
     remaining -= next;
     await idle();
   }

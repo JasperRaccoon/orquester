@@ -7,7 +7,7 @@ use orq_api_5::api_pkg::WorkflowNodeType;
 use orq_providers_1::providers::types::{ConditionalListOptions, ConditionalPage, PullRequestInfo, ReleaseInfo};
 use orq_root_3::workflows::git_remote::LsRemoteResult;
 use orq_root_6::accounts::LsRemoteOptions;
-use orq_workflows_testing_1::workflows::testing::manual_trigger_clock::ManualClock;
+use orq_workflows_testing_1::workflows::testing::fakes::ManualClock;
 use rt::json::{self, Value};
 use serde_json::json;
 use std::cell::RefCell;
@@ -141,7 +141,7 @@ impl GitRemoteReader for CountingRemote {
 async fn a_later_origin_is_picked_up_by_the_periodic_re_resolve() {
     let _random = mock_poll_random(|| 0.5);
     let remotes = Remotes::default();
-    let clock = ManualClock::new("2026-09-28T10:00:00.000Z");
+    let clock = ManualClock::starting_at("2026-09-28T10:00:00.000Z");
     let remote = Rc::new(CountingRemote::default());
     let state = memory_state();
     let push = json!({ "repo": { "kind": "project" }, "event": { "kind": "push", "branches": ["main"] } });

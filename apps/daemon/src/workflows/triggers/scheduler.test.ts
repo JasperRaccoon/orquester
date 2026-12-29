@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ManualClock } from "../testing/manual-trigger-clock.ts";
+import { ManualClock } from "../testing/fakes.ts";
 import { createScheduler } from "./scheduler.ts";
 import { WorkflowStateStore } from "../state-store.ts";
 import { advance, fakeHost, memoryState, node, silentLogger, workflow } from "./test-support.ts";
@@ -75,7 +75,7 @@ test("the timer never sleeps more than 60 s, and a clock jump is noticed within 
   await scheduler.start();
   await run(10 * MIN);
   // The machine sleeps through tomorrow's 09:00 by 5 minutes; the next tick fires it (within grace).
-  clock.jump("2026-09-29T09:05:00.000Z");
+  clock.jumpTo("2026-09-29T09:05:00.000Z");
   await run(60_000);
   assert.equal(host.fired.length, 1);
   assert.equal((host.fired[0]!.payload as { scheduledFor: string }).scheduledFor, "2026-09-29T09:00:00.000Z");
@@ -135,7 +135,7 @@ test("edits rearm: a changed cron or zone recomputes from now; disable prunes, r
   await scheduler.idle();
   assert.equal(scheduler.triggerState("wf", "s1"), null);
   assert.deepEqual(state.get().schedules, {});
-  clock.jump("2026-09-28T10:40:00.000Z");
+  clock.jumpTo("2026-09-28T10:40:00.000Z");
 
   // Re-enabled after 10:30Z passed: computed from now, the 10:30 slot is not fired.
   host.put(workflow("wf", [schedule("s1", "0 * * * *", { kind: "hours", every: 1, atMinute: 0 })], { settings: { timezone: "Asia/Kolkata" } }));
@@ -162,7 +162,7 @@ test("an unrelated edit keeps the cursor; a disabled node is not scheduled; an i
   await scheduler.start();
   assert.equal(scheduler.triggerState("wf", "off"), null);
   assert.deepEqual(scheduler.triggerState("wf", "bad"), { nextRunAt: null, lastFiredAt: null });
-  clock.jump("2026-09-28T10:16:00.000Z");
+  clock.jumpTo("2026-09-28T10:16:00.000Z");
   host.changed();
   await scheduler.idle();
   assert.equal((host.fired[0]!.payload as { scheduledFor: string }).scheduledFor, "2026-09-28T10:15:00.000Z", "the unchanged cursor still fires its overdue slot");

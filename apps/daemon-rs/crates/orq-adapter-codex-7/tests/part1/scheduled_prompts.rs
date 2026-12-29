@@ -11,7 +11,7 @@ use orq_contracts_1::mcp::daemon_api_contract::{
     HtmlRenderPublishRequest, UploadAttachmentMeta, UploadAttachmentResponse,
 };
 use orq_workflows_1::workflows::contracts::{Clock, ClockTimer};
-use orq_workflows_testing_1::workflows::testing::manual_trigger_clock::ManualClock;
+use orq_workflows_testing_1::workflows::testing::fakes::ManualClock;
 use rt::date::Date;
 use rt::events::Subscription;
 use rt::stream::Readable;
@@ -117,7 +117,7 @@ struct HarnessOptions {
 }
 impl Default for HarnessOptions {
     fn default() -> Self {
-        Self { chat: new_chat(), clock: ManualClock::new(&iso(t0())), api: Rc::default(), attach: true }
+        Self { chat: new_chat(), clock: ManualClock::starting_at(&iso(t0())), api: Rc::default(), attach: true }
     }
 }
 fn harness(HarnessOptions { chat, clock, api, attach }: HarnessOptions) -> Harness {
@@ -132,7 +132,7 @@ fn harness(HarnessOptions { chat, clock, api, attach }: HarnessOptions) -> Harne
 }
 impl Harness {
     async fn advance(&self, ms: i64) {
-        self.clock.advance(ms);
+        self.clock.advance_sync(ms);
         self.scheduler.idle().await;
     }
     async fn create(&self, body: Value) -> Result<()> {
@@ -326,7 +326,7 @@ async fn restart_a_prompt_that_came_due_while_the_daemon_was_down_goes_out_on_bo
     first.scheduler.stop();
 
     // Down past its time; the next boot reads `sessions.json` back.
-    let clock = ManualClock::new(&iso(t0() + 3 * HOUR));
+    let clock = ManualClock::starting_at(&iso(t0() + 3 * HOUR));
     let second = harness(HarnessOptions { chat: restart_records(&first.chat), clock, attach: false, ..Default::default() });
     assert_eq!(second.first().state, ScheduledPromptState::Scheduled);
     second.advance(0).await;

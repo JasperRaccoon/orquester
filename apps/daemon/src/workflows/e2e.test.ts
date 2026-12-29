@@ -27,7 +27,7 @@ import type {
 } from "@orquester/api";
 import { workflowRunsDir } from "@orquester/config";
 
-import { ManualClock } from "./testing/manual-trigger-clock.ts";
+import { ManualClock } from "./testing/fakes.ts";
 import { systemTriggerClock } from "./triggers/clock.ts";
 import { advance } from "./triggers/test-support.ts";
 import { boot, FakeGitRemote, runFinished, tempAppdir, waitForFileState, type Booted } from "./testing/daemon-harness.ts";

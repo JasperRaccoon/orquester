@@ -4,7 +4,7 @@ import test, { after, mock } from "node:test";
 mock.method(Math, "random", () => 0.5);
 after(() => mock.restoreAll());
 import type { LsRemoteResult } from "../git-remote/index.ts";
-import { ManualClock } from "../testing/manual-trigger-clock.ts";
+import { ManualClock } from "../testing/fakes.ts";
 import { createGitPoller } from "./git-poller.ts";
 import { createRepoResolver } from "./repo-resolve.ts";
 import { advance, fakeHost, memoryState, node, silentLogger, workflow } from "./test-support.ts";
