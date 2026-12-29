@@ -588,9 +588,9 @@ impl ThreadIndexer {
     /// By turn ORDER: the turn fold keeps the first `turn_count` started turns, and every row from the first removed turn's first line
     /// on goes (its turn rows, its text, its item positions, its markers), except inside a surviving turn's own range, which can lie past
     /// it: a resumed thread's first live turn is numbered before the replayed history and written after it. A surviving range loses what it
-    /// holds of the next removed turn (`clip_at_cut`). User messages alone are decided the fold's way instead, by turn and by claim (`drop_reverted_user_messages`):
-    /// position is not what the fold goes by, and a prompt can sit before the cut (an idle `/goal` no turn claims, a resumed thread's first
-    /// live prompt, whose turn's range `open_turn` began after the replay) while the fold drops it.
+    /// holds of the next removed turn (`clip_at_cut`). User messages alone are decided the fold's way instead, by turn and by claim
+    /// (`drop_reverted_user_messages`): position is not what the fold goes by, and a prompt can sit before the cut (an idle `/goal` no turn
+    /// claims, a resumed thread's first live prompt, whose turn's range `open_turn` began after the replay) while the fold drops it.
     fn apply_revert(&self, memory: &mut ThreadMemory, prev: &[Turn], next: &Rc<Vec<Turn>>, here: Position, end: i64, turn_count: i64) -> Result<()> {
         let kept: HashSet<&str> = started_turns(next).iter().map(|turn| turn.turn_id).collect();
         let mut removed: Vec<&str> = Vec::new();

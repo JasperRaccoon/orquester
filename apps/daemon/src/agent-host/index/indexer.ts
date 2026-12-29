@@ -34,9 +34,9 @@
  * turn list. The reverted turns' bytes and the revert itself belong to
  * nobody, and nothing grows until the next turn starts. Their rows are
  * truncated from the first removed turn's first line on, a surviving turn's
- * own range excepted (`truncatedRanges`) — but the user messages, which a revert judges by the fold's own rule instead
- * (`dropRevertedUserMessages`), so the prompt list drops what the timeline
- * drops.
+ * own range excepted (`truncatedRanges`) — but the user messages, which a
+ * revert judges by the fold's own rule instead (`dropRevertedUserMessages`),
+ * so the prompt list drops what the timeline drops.
  *
  * Messages are indexed when they finish (`streaming: false`), with the fold's
  * own text rule; activities on every write (last write wins, like
@@ -829,11 +829,11 @@ export function createThreadIndexer(input: {
    * a surviving turn's own range, which can lie past it: a resumed thread's
    * first live turn is numbered before the replayed history and written after
    * it. A surviving range loses what it holds of the next removed turn
-   * (`clipAtCut`). User messages alone are decided the fold's way instead, by turn and by claim
-   * (`dropRevertedUserMessages`): position is not what the fold goes by, and
-   * a prompt can sit before the cut — an idle `/goal` no turn claims, a
-   * resumed thread's first live prompt, whose turn's range `openTurn` began
-   * after the replay — while the fold drops it.
+   * (`clipAtCut`). User messages alone are decided the fold's way instead, by
+   * turn and by claim (`dropRevertedUserMessages`): position is not what the
+   * fold goes by, and a prompt can sit before the cut — an idle `/goal` no
+   * turn claims, a resumed thread's first live prompt, whose turn's range
+   * `openTurn` began after the replay — while the fold drops it.
    */
   function applyRevert(
     memory: ThreadMemory,
