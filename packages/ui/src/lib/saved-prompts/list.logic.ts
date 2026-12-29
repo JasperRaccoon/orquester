@@ -6,21 +6,12 @@
  * Pure (no React, no store), so every rule is testable on its own.
  */
 
-import { promptVariablesUsed, type PromptVariableName, type SavedPrompt } from "@orquester/api";
+import { normalizePromptProjectPath, promptVariablesUsed, type PromptVariableName, type SavedPrompt } from "@orquester/api";
 
 import { timeOf } from "../relative-time";
 
 /** The panel's switch: everything the project can use (global + its own), or only its own. */
 export type SavedPromptScopeFilter = "all" | "project";
-
-/**
- * A project directory as the panel compares it: trailing separators stripped,
- * so `/w/ws/app/` and `/w/ws/app` are one project. The root stays the root.
- */
-export function normalizeProjectPath(path: string): string {
-  const stripped = path.replace(/[\\/]+$/, "");
-  return stripped.length > 0 || path.length === 0 ? stripped : path.charAt(0);
-}
 
 /**
  * A prompt belongs to its own folder, and — shared by its repository — to every checkout whose key
@@ -33,8 +24,8 @@ export function belongsToProject(
   projectRepoKey?: string
 ): boolean {
   if (prompt.projectPath === null) return false;
-  const wanted = normalizeProjectPath(projectPath);
-  return wanted.length > 0 && (normalizeProjectPath(prompt.projectPath) === wanted
+  const wanted = normalizePromptProjectPath(projectPath);
+  return wanted.length > 0 && (normalizePromptProjectPath(prompt.projectPath) === wanted
     || (!!prompt.repoKey && prompt.repoKey === projectRepoKey));
 }
 

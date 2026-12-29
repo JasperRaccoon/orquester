@@ -7,13 +7,12 @@
  * one place that knows where each label lives.
  */
 
-import { projectNamesFromPath } from "@orquester/api";
+import { normalizePromptProjectPath, projectNamesFromPath } from "@orquester/api";
 import { REGISTRY, type RegistryEntryDef } from "@orquester/registry";
 
 import { useAppStore } from "../../store/app";
 import { providerForRefId, providersStore } from "../agent-chat/providers";
 import { peekThreadStore } from "../agent-chat/store";
-import { normalizeProjectPath } from "./list.logic";
 import { agentLabelFor, modelLabelFor } from "./variables";
 
 export interface SavedPromptLabels {
@@ -27,12 +26,12 @@ export interface SavedPromptLabels {
 
 export function savedPromptLabels(projectPath: string, sessionId: string | null): SavedPromptLabels {
   const app = useAppStore.getState();
-  const wanted = normalizeProjectPath(projectPath);
+  const wanted = normalizePromptProjectPath(projectPath);
   const project =
     wanted.length === 0
       ? null
       : ([app.currentProject, ...app.projects].find(
-          (candidate) => candidate !== null && normalizeProjectPath(candidate.path) === wanted
+          (candidate) => candidate !== null && normalizePromptProjectPath(candidate.path) === wanted
         ) ?? null);
   const fromPath = projectNamesFromPath(projectPath);
   const labels: SavedPromptLabels = {

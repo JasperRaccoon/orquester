@@ -26,15 +26,16 @@
 
 import { createStore } from "zustand/vanilla";
 
-import type {
-  CreateSavedPromptRequest,
-  SavedPrompt,
-  SavedPromptListResponse,
-  UpdateSavedPromptRequest
+import {
+  normalizePromptProjectPath,
+  type CreateSavedPromptRequest,
+  type SavedPrompt,
+  type SavedPromptListResponse,
+  type UpdateSavedPromptRequest
 } from "@orquester/api";
 
 import { errorStatus, errorText } from "../error-text";
-import { belongsToProject, normalizeProjectPath } from "./list.logic";
+import { belongsToProject } from "./list.logic";
 import { isRecord } from "../json-record";
 import { timeOf } from "../relative-time";
 
@@ -122,7 +123,7 @@ const PROJECT_KEY_PREFIX = "project:";
 
 /** The load a `projectPath` means: the global list alone for none, else global + that project. */
 export function savedPromptsLoadKey(projectPath: string | null): string {
-  const normalized = projectPath === null ? "" : normalizeProjectPath(projectPath);
+  const normalized = projectPath === null ? "" : normalizePromptProjectPath(projectPath);
   return normalized.length === 0 ? GLOBAL_KEY : `${PROJECT_KEY_PREFIX}${normalized}`;
 }
 

@@ -11,14 +11,13 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import type { SavedPrompt } from "@orquester/api";
+import { normalizePromptProjectPath, type SavedPrompt } from "@orquester/api";
 
 import { useApi } from "../../../context/orquester-context";
 import { activeChatTab } from "../../../lib/agent-chat-active-tab";
 import { savedPromptLabels } from "../../../lib/saved-prompts/context";
 import { useSavedPrompts } from "../../../lib/saved-prompts/hooks";
 import {
-  normalizeProjectPath,
   savedPromptSections,
   savedPromptsEmptyState,
   savedPromptsLoadErrorLine,
@@ -102,7 +101,7 @@ export const SavedPromptsPanel: React.FC<RightRailPanelProps> = ({
 }) => {
   const api = useApi();
   const view = useSavedPrompts(projectPath);
-  const projectAvailable = normalizeProjectPath(projectPath).length > 0;
+  const projectAvailable = normalizePromptProjectPath(projectPath).length > 0;
 
   const [query, setQuery] = useState("");
   const [scope, setScopeState] = useState<SavedPromptScopeFilter>(() => remembered.scope);
