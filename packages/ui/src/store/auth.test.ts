@@ -370,6 +370,14 @@ describe("the remote list on a client whose home is the remote (web)", () => {
     assert.equal(store().activeConnectionId, CONNECTION.id);
   });
 
+  it("keeps the home itself when it is asked to remove it", async () => {
+    const saved: unknown[] = [];
+    await onAnotherServer(saved);
+    await store().removeRemote(CONNECTION.id);
+    assert.deepEqual(store().connections.map((c) => c.id), [CONNECTION.id, "other"]);
+    assert.deepEqual(saved, []);
+  });
+
   it("stays as it was, with a notice, when it cannot be saved", async () => {
     await onAnotherServer([], 500);
     assert.equal(await store().addRemote({ name: "New", baseUrl: "https://new.example" }), null);

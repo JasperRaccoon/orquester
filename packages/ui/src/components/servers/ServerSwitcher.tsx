@@ -69,6 +69,7 @@ const RemoveServerButton: React.FC<{ onRequest: () => void }> = ({ onRequest }) 
 export const ServerSwitcher: React.FC = () => {
   const connections = useAppStore((s) => s.connections);
   const activeId = useAppStore((s) => s.activeConnectionId);
+  const homeId = useAppStore((s) => s.homeConnectionId);
   const status = useAppStore((s) => s.connectionStatus);
   const select = useAppStore((s) => s.selectConnection);
   const removeRemote = useAppStore((s) => s.removeRemote);
@@ -143,7 +144,7 @@ export const ServerSwitcher: React.FC = () => {
                   {connection.name}
                 </span>
               </DropdownItem>
-              {connection.kind === "remote" && (
+              {connection.kind === "remote" && connection.id !== homeId && (
                 <RemoveServerButton
                   onRequest={() => setPendingRemove({ id: connection.id, name: connection.name })}
                 />
