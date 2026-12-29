@@ -10,6 +10,7 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import type { AgentAdapterId } from "@orquester/api/agent-chat";
 import { z } from "zod";
 
+import { testCaller } from "../mcp/catalog/approval-double.ts";
 import {
   defineTool,
   MUTATING,
@@ -142,21 +143,16 @@ export function executeTestChatCall(
   ctx: TestCallContext
 ): Promise<CallToolResult> {
   const byName = new Map(tools.map((tool) => [tool.name, tool]));
-  const caller: ThreadCaller = {
-    kind: "thread",
+  const caller = testCaller({
     threadId: ctx.threadId,
     title: "",
     projectPath: ctx.projectPath,
-    workspace: "",
     cwd: ctx.cwd,
     agentId: ctx.agentId,
     callId: ctx.callId,
     runtimeMode: "approval-required",
-    planning: false,
-    workflowOwned: false,
-    exchange: null,
     ...(ctx.delivered ? { delivered: ctx.delivered } : {})
-  };
+  });
   return executeToolCall(
     {
       lookup: (name, audience) => (audience === "chat" ? byName.get(name) : undefined),
