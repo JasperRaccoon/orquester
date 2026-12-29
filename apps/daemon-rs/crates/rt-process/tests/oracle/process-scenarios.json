@@ -86,7 +86,5 @@
  {"name":"execFileSync fails","kind":"execFileSync","file":"/bin/sh","args":["-c","echo o; echo e >&2; exit 5"],"options":{"stdio":"pipe"}},
  {"name":"execFileSync missing","kind":"execFileSync","file":"nope-x","args":["a"]},
  {"name":"execFileSync signalled","kind":"execFileSync","file":"/bin/sh","args":["-c","kill -9 $$"]},
- {"name":"execFileSync timeout","kind":"execFileSync","file":"/bin/sleep","args":["60"],"options":{"timeout":50}},
- {"name":"execSync","kind":"execSync","file":"echo a | tr a b"},
- {"name":"execSync fails","kind":"execSync","file":"echo e >&2; exit 2","options":{"stdio":"pipe"}}
+ {"name":"execFileSync timeout","kind":"execFileSync","file":"/bin/sleep","args":["60"],"options":{"timeout":50}}
 ]

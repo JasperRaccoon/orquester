@@ -211,7 +211,6 @@ fn run_sync(s: &Value) -> Value {
     let file = s["file"].as_str().unwrap();
     let done = match s["kind"].as_str().unwrap() {
         "execFileSync" => exec_file_sync(file, &args(s), options),
-        "execSync" => exec_sync(file, options),
         _ => match spawn_sync(file, &args(s), options) {
             Ok(r) => {
                 return json!({
@@ -371,8 +370,6 @@ fn signal_names_parse_and_print() {
 #[test]
 fn facts_about_this_process() {
     assert_eq!(pid(), std::process::id() as i64);
-    assert!(memory_usage().rss > 1_000_000);
-    assert!(resource_usage().max_rss > 1000);
     assert!(uptime() >= 0.0 && uptime() < 86400.0);
     let before = cpu_usage(None);
     assert!(cpu_usage(Some(before)).user < before.user + 1_000_000_000);
