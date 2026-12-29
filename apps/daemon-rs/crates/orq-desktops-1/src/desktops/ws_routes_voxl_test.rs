@@ -262,13 +262,36 @@ async fn the_viewer_closing_closes_voxls_socket_and_releases_the_lease() {
 #[rt::test]
 async fn every_frame_arrives_intact_through_a_viewer_that_stops_reading() {
     let voxl = FakeVoxl::start().await;
-    let (lease, _) = voxl.lease(PASSWORD);
+    let (mut lease, _) = voxl.lease(PASSWORD);
+    // The relay's connection to voxl.
+    let relayed = Rc::<RefCell<Option<Duplex>>>::default();
+    let (connect, dialed) = (lease.connect.clone(), relayed.clone());
+    lease.connect = Rc::new(move || {
+        let (connecting, dialed) = (connect(), dialed.clone());
+        Box::pin(async move {
+            let stream = connecting.await?;
+            *dialed.borrow_mut() = Some(stream.clone());
+            Ok(stream)
+        })
+    });
     let app = App::start(leasing(&lease)).await;
     let client = dial(&app.url(TOKEN));
     client.opened().await.unwrap();
     let upstream = voxl.next_client().await;
     // 48 MiB in 1 MiB frames while the viewer reads nothing: far past the relay's 8 MiB mark, so the relay pauses voxl's socket and must resume
     // it as the viewer drains.
+    let relayed = relayed.take().expect("connected");
+    let stalled = Deferred::new();
+    let (stream, paused) = (relayed.clone(), stalled.clone());
+    // A pause that outlives the turn is the relay's own: the WebSocket parser ends its pauses at once.
+    relayed.on_data(move |_| {
+        let (stream, paused) = (stream.clone(), paused.clone());
+        rt::time::set_timeout(0, move || {
+            if stream.is_paused() {
+                paused.resolve("paused");
+            }
+        });
+    });
     const FRAMES: usize = 48;
     const FRAME: usize = 1024 * 1024;
     client.pause();
@@ -281,11 +304,16 @@ async fn every_frame_arrives_intact_through_a_viewer_that_stops_reading() {
             sent.promise()
         })
         .collect();
+    let sent = rt::spawn(async move {
+        for sent in sent {
+            assert!(sent.await);
+        }
+        "read everything"
+    });
+    assert_eq!(rt::promise::race([stalled.promise(), sent.clone()]).await, "paused");
     client.resume();
     let got = received.await;
-    for sent in sent {
-        assert!(sent.await);
-    }
+    sent.await;
     assert_eq!(got.len(), FRAMES);
     for (i, (binary, data)) in got.iter().enumerate() {
         assert!(binary);

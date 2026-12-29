@@ -94,7 +94,7 @@ function tokenOf(query: unknown): string | undefined {
   return typeof token === "string" ? token : undefined;
 }
 
-/** Register both desktop WebSocket routes on a child context (root @fastify/websocket already registered). */
+/** Register the desktop WebSocket routes on a child context (root @fastify/websocket already registered). */
 export async function registerDesktopWsRoutes(app: FastifyInstance, deps: DesktopWsDeps): Promise<void> {
   void app.register(async (instance) => {
     instance.get<{ Params: { id: string } }>("/ws-desktop/:id", { websocket: true }, (socket, request) => {
@@ -165,7 +165,6 @@ export async function registerDesktopWsRoutes(app: FastifyInstance, deps: Deskto
         closeBoth(1011, NOT_RUNNING);
         return;
       }
-      if (closed) return;
       const onOpen = () => {
         if (closed) return;
         upstreamOpen = true;

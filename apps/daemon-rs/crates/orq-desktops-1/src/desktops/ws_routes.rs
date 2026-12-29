@@ -149,9 +149,6 @@ fn serve_vnc(deps: &DesktopWsDeps, socket: &WebSocket, request: &Request) -> Res
 
     let id = request.param("id");
     if let Some(path) = (deps.vnc_socket_path)(id) {
-        if relay.closed.get() {
-            return Ok(());
-        }
         let conn = rt::net::create_connection(path);
         relay.follow(conn.as_duplex());
         conn.on_connect(move || relay.opened());
@@ -161,9 +158,6 @@ fn serve_vnc(deps: &DesktopWsDeps, socket: &WebSocket, request: &Request) -> Res
         relay.close_both(1011, NOT_RUNNING);
         return Ok(());
     };
-    if relay.closed.get() {
-        return Ok(());
-    }
     // A VM desktop: the stream is open once the box answered the channel.
     let opening = open_remote();
     rt::spawn(async move {
