@@ -160,7 +160,7 @@ fn favicon_target(service: &RepoIdentitiesService, request: &Request) -> Result<
     let (repo_key, domain) = (body_field(request, "repoKey"), body_field(request, "domain"));
     let repo_key = repo_key.as_str().unwrap_or("");
     if let Some(problem) = repo_key_problem(repo_key) {
-        return refuse(RepoIdentityServiceErrorCode::InvalidRepoKey, problem);
+        return refuse(RepoIdentityServiceErrorCode::InvalidRepoKey, problem.to_owned());
     }
     let domain = domain.as_str().unwrap_or("");
     let trimmed = str16::trim(domain);

@@ -4,9 +4,9 @@
 //! managed file's versions (newest first), the excluded candidates, and per clone the version it last received or pushed.
 //! Content lives beside it as blobs named by their sha256. Host-only: nothing here is sent to a client as is.
 //!
-//! The repo-key and managed-path rules are MIRRORED from `repoKeyProblem` and `secretFilePathProblem` of `@orquester/api`;
-//! keep them in step. A vault this build cannot read is kept VERBATIM in `rejected`; a bad outer shape is an error, so the
-//! daemon moves the file aside. Any change to an existing field's TYPE or MEANING must bump the file `version`.
+//! `@orquester/api` re-exports the repo-key and managed-path rules for the rest of the daemon. A vault this build cannot
+//! read is kept VERBATIM in `rejected`; a bad outer shape is an error, so the daemon moves the file aside. Any change to an
+//! existing field's TYPE or MEANING must bump the file `version`.
 use indexmap::IndexMap;
 use rt::json::{self, Map as JsonMap, Value};
 use rt::{Error, Regex, re, str16};
@@ -33,11 +33,14 @@ pub fn is_secret_blob_sha256(value: &str) -> bool {
     SECRET_BLOB_SHA256_PATTERN.test(value)
 }
 
-// Mirrors of @orquester/api (see the header).
-const REPO_KEY_MAX: usize = 512;
-const SECRET_FILE_PATH_MAX: usize = 512;
+pub const REPO_KEY_MAX: usize = 512;
+/// A managed path, in UTF-16 units.
+pub const SECRET_FILE_PATH_MAX: usize = 512;
 
-fn repo_key_problem(repo_key: &str) -> Option<&'static str> {
+/// Why `repo_key` is not a repo key, or `None` when it is one: a lowercased `host/owner[/…]/repo` of at most
+/// [`REPO_KEY_MAX`] chars, never a filesystem path, never `..`. (TS takes `unknown`: pass `""` for a non-string, it answers
+/// the same.)
+pub fn repo_key_problem(repo_key: &str) -> Option<&'static str> {
     if repo_key.is_empty() {
         return Some("The repo key is empty.");
     }
@@ -60,7 +63,11 @@ fn repo_key_problem(repo_key: &str) -> Option<&'static str> {
     None
 }
 
-fn secret_file_path_problem(path: &str) -> Option<&'static str> {
+/// Why `path` is not a managed-file path, or `None` when it is one: relative to the clone root, `/`-separated, no empty /
+/// `.` / `..` segments, no backslash, no control characters, no `.git` segment (any case), at most
+/// [`SECRET_FILE_PATH_MAX`]. (Symlinks and containment are checked on disk by the daemon. TS takes `unknown`: pass `""` for a
+/// non-string, it answers the same.)
+pub fn secret_file_path_problem(path: &str) -> Option<&'static str> {
     if path.is_empty() {
         return Some("The path is empty.");
     }

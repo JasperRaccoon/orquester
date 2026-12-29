@@ -49,8 +49,6 @@ pub use orq_config_3::config_pkg::repo_identities::RepoIconStoredContentType as 
 /// UTF-16 units, after trimming.
 pub const REPO_LABEL_MAX: usize = 80;
 
-pub const REPO_KEY_MAX: usize = 512;
-
 /// UTF-8 bytes of one emoji (ZWJ family sequences run long).
 pub const REPO_EMOJI_MAX_BYTES: usize = 32;
 
@@ -204,31 +202,7 @@ pub enum RepoIdentityChangedPayload {
 
 // Validation shared by the daemon and the UI
 
-/// Why `repo_key` is not a repo key, or `None` when it is one: a lowercased `host/owner[/…]/repo` of at most
-/// [`REPO_KEY_MAX`] chars, never a filesystem path, never `..`. (TS takes `unknown`: pass `""` for a non-string, it answers
-/// the same.)
-pub fn repo_key_problem(repo_key: &str) -> Option<String> {
-    if repo_key.is_empty() {
-        return Some("The repo key is empty.".into());
-    }
-    if str16::len(repo_key) > REPO_KEY_MAX {
-        return Some("The repo key is too long.".into());
-    }
-    if rt::re!(r"[\s\u0000-\u001f\u007f]").test(repo_key) {
-        return Some("The repo key may not contain whitespace or control characters.".into());
-    }
-    if repo_key != repo_key.to_lowercase() {
-        return Some("The repo key must be lowercase.".into());
-    }
-    if rt::re!(r"^[/\\]|^[a-z]:", "i").test(repo_key) || repo_key.contains('\\') {
-        return Some("The repo key may not be a path.".into());
-    }
-    let segments: Vec<&str> = repo_key.split('/').collect();
-    if segments.len() < 3 || segments.iter().any(|s| matches!(*s, "" | "." | "..")) {
-        return Some("The repo key must look like host/owner/repo.".into());
-    }
-    None
-}
+pub use orq_config_3::config_pkg::secret_files::{REPO_KEY_MAX, repo_key_problem};
 
 /// The label as stored: trimmed; `None` when blank (clear it). See [`repo_label_problem`].
 pub fn normalize_repo_label(label: Option<&str>) -> Option<String> {

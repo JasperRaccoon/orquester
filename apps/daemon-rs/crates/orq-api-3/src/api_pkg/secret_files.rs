@@ -9,7 +9,7 @@
 //! Nothing here ever carries secret CONTENT: paths, opaque version ids, timestamps, states and key-name compares only. The
 //! vault lives on the daemon (`<appdir>/daemon/secret-files/`).
 use indexmap::IndexMap;
-use rt::{str16, string_enum};
+use rt::string_enum;
 use serde::{Deserialize, Serialize};
 
 // Limits (enforced by the daemon; the UI mirrors them)
@@ -19,9 +19,6 @@ pub const SECRET_FILE_MAX_BYTES: usize = 1024 * 1024;
 
 /// Managed files per vault.
 pub const SECRET_FILES_MAX_PER_VAULT: usize = 50;
-
-/// A managed path, in UTF-16 units.
-pub const SECRET_FILE_PATH_MAX: usize = 512;
 
 /// Vault versions kept per file (current + history), for manual recovery only.
 pub const SECRET_FILE_HISTORY_MAX: usize = 10;
@@ -521,34 +518,7 @@ pub enum SecretFilesChangedPayload {
 
 // Shared rules
 
-/// Why `path` is not a managed-file path, or `None` when it is one: relative to the clone root, `/`-separated, no empty /
-/// `.` / `..` segments, no backslash, no control characters, no `.git` segment (any case), at most
-/// [`SECRET_FILE_PATH_MAX`]. (Symlinks and containment are checked on disk by the daemon. TS takes `unknown`: pass `""` for a
-/// non-string, it answers the same.)
-pub fn secret_file_path_problem(path: &str) -> Option<&'static str> {
-    if path.is_empty() {
-        return Some("The path is empty.");
-    }
-    if str16::len(path) > SECRET_FILE_PATH_MAX {
-        return Some("The path is too long.");
-    }
-    if rt::re!(r"[\u0000-\u001f\u007f]").test(path) {
-        return Some("The path may not contain control characters.");
-    }
-    if path.contains('\\') {
-        return Some("Use / to separate folders.");
-    }
-    if path.starts_with('/') || rt::re!(r"^[a-z]:", "i").test(path) {
-        return Some("The path must be relative to the project folder.");
-    }
-    if path.split('/').any(|segment| matches!(segment, "" | "." | "..")) {
-        return Some("The path may not contain empty, '.' or '..' parts.");
-    }
-    if path.split('/').any(|segment| segment.to_lowercase() == ".git") {
-        return Some("Files inside .git can't be managed.");
-    }
-    None
-}
+pub use orq_config_3::config_pkg::secret_files::{SECRET_FILE_PATH_MAX, secret_file_path_problem};
 
 /// Folders agent tools keep their own checkouts and state in — Claude Code's `.claude/worktrees/…` (including leftovers whose
 /// worktree was removed but whose files weren't), Codex, Cursor, OpenCode, Grok — plus `node_modules`. A secret file inside one is

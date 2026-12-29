@@ -5,9 +5,8 @@
 // client as-is.
 //
 // This module imports only zod (and this package's own helpers): the path helpers live in
-// index.ts, which re-exports this file. `@orquester/config` does not depend on `@orquester/api`,
-// so the repo-key and managed-path rules are MIRRORED below from `repoKeyProblem` and
-// `secretFilePathProblem` there; keep them in step.
+// index.ts, which re-exports this file. `@orquester/api` re-exports the repo-key and managed-path
+// rules below for the daemon and the UI.
 //
 // Tolerance (AGENTS.md), the `parseRepoIdentitiesConfig` pattern: every object is `passthrough`, so
 // a field a newer build added survives this build's rewrite; a vault this build cannot read (a
@@ -34,12 +33,16 @@ export function isSecretBlobSha256(value: unknown): value is string {
   return typeof value === "string" && SECRET_BLOB_SHA256_PATTERN.test(value);
 }
 
-// Mirrors of @orquester/api (see the header).
-const REPO_KEY_MAX = 512;
-const SECRET_FILE_PATH_MAX = 512;
+export const REPO_KEY_MAX = 512;
+/** A managed path, in UTF-16 units. */
+export const SECRET_FILE_PATH_MAX = 512;
 
-function repoKeyProblem(repoKey: string): string | null {
-  if (repoKey.length === 0) return "The repo key is empty.";
+/**
+ * Why `repoKey` is not a repo key, or null when it is one: a lowercased `host/owner[/…]/repo`
+ * of at most {@link REPO_KEY_MAX} chars — never a filesystem path, never `..`.
+ */
+export function repoKeyProblem(repoKey: unknown): string | null {
+  if (typeof repoKey !== "string" || repoKey.length === 0) return "The repo key is empty.";
   if (repoKey.length > REPO_KEY_MAX) return "The repo key is too long.";
   if (/[\s\u0000-\u001f\u007f]/.test(repoKey)) return "The repo key may not contain whitespace or control characters.";
   if (repoKey !== repoKey.toLowerCase()) return "The repo key must be lowercase.";
@@ -51,8 +54,14 @@ function repoKeyProblem(repoKey: string): string | null {
   return null;
 }
 
-function secretFilePathProblem(path: string): string | null {
-  if (path.length === 0) return "The path is empty.";
+/**
+ * Why `path` is not a managed-file path, or null when it is one: relative to
+ * the clone root, `/`-separated, no empty / `.` / `..` segments, no backslash,
+ * no control characters, no `.git` segment (any case), at most {@link SECRET_FILE_PATH_MAX}.
+ * (Symlinks and containment are checked on disk by the daemon.)
+ */
+export function secretFilePathProblem(path: unknown): string | null {
+  if (typeof path !== "string" || path.length === 0) return "The path is empty.";
   if (path.length > SECRET_FILE_PATH_MAX) return "The path is too long.";
   if (/[\u0000-\u001f\u007f]/.test(path)) return "The path may not contain control characters.";
   if (path.includes("\\")) return "Use / to separate folders.";
