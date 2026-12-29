@@ -11,7 +11,7 @@
  *   restores that copy instead of crash-looping.
  */
 
-import { readFile, rename } from "node:fs/promises";
+import { rename } from "node:fs/promises";
 import bcrypt from "bcryptjs";
 import {
   createDefaultDaemonConfig,
@@ -19,7 +19,7 @@ import {
   type DaemonConfig,
   type DaemonPaths
 } from "@orquester/config";
-import { writeFileAtomic } from "./agent-hooks.ts";
+import { readTextOrNull, writeFileAtomic } from "./agent-hooks.ts";
 
 export function lastGoodDaemonConfigPath(configPath: string): string {
   return `${configPath}.last-good`;
@@ -118,13 +118,4 @@ async function readLastGood(path: string, defaults: DaemonConfig): Promise<Daemo
 
 function serialize(config: DaemonConfig): string {
   return `${JSON.stringify(config, null, 2)}\n`;
-}
-
-async function readTextOrNull(path: string): Promise<string | null> {
-  try {
-    return await readFile(path, "utf8");
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
-    throw error;
-  }
 }

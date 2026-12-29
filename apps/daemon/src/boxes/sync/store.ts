@@ -25,7 +25,7 @@ import {
   type StoredBoxConfigChangeSet
 } from "@orquester/config";
 
-import { writeFileAtomic } from "../../agent-hooks.ts";
+import { readTextOrNull, writeFileAtomic } from "../../agent-hooks.ts";
 
 export const DECIDED_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 export const MAX_DECIDED_SETS = 500;
@@ -67,12 +67,7 @@ export class BoxConfigChangeStore {
   }
 
   private async read(): Promise<void> {
-    let text: string | null = null;
-    try {
-      text = await readFile(this.path, "utf8");
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-    }
+    const text = await readTextOrNull(this.path);
     let value: unknown = {};
     if (text !== null) {
       try {

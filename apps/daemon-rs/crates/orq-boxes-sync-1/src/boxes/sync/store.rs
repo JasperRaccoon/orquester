@@ -12,7 +12,7 @@ use orq_config_3::config_pkg::{
     BOX_CONFIG_CHANGES_VERSION, BOX_SYNC_BASELINE_ENTRY_SCHEMA, BOX_SYNC_BASELINE_SCHEMA, BOX_SYNC_BASELINE_VERSION, BoxSyncBaselineEntry,
     StoredBoxConfigChangeSet, box_config_changes_path, box_sync_baseline_path, parse_box_config_changes_store,
 };
-use orq_root_1::agent_hooks::{WriteFileAtomicOptions, write_file_atomic};
+use orq_root_1::agent_hooks::{WriteFileAtomicOptions, read_text_or_null, write_file_atomic};
 use rt::date::Date;
 use rt::fs::{MkdirOptions, RmOptions};
 use rt::path::posix::dirname;
@@ -111,13 +111,8 @@ impl BoxConfigChangeStore {
         loading
     }
     async fn read(&self) -> Result<()> {
-        let text = match rt::fs::read_file_to_string(&self.path).await {
-            Ok(text) => Some(text),
-            Err(error) if error.code() == Some("ENOENT") => None,
-            Err(error) => return Err(error),
-        };
         let mut value = Value::Object(Map::new());
-        if let Some(text) = text {
+        if let Some(text) = read_text_or_null(&self.path).await? {
             match rt::json::parse(&text) {
                 Ok(parsed) => value = parsed,
                 // Not JSON: keep it aside for the owner instead of overwriting it with the next write.

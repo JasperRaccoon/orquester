@@ -8,7 +8,7 @@
  */
 
 import { watch } from "node:fs";
-import { lstat, readFile } from "node:fs/promises";
+import { lstat } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 
 import type { BoxLendAgent } from "@orquester/api";
@@ -16,6 +16,7 @@ import { isRecord } from "@orquester/config/json";
 
 import { decodeJwtPayload, grokAuthEntry } from "../../agent-account-identity.ts";
 import { assertOwnedAccountHome, CREDENTIAL_FILENAME } from "../../agent-account-paths.ts";
+import { readTextOrNull } from "../../agent-hooks.ts";
 import type { AgentTokenGrant, BoxAgentId, BoxConnection } from "../contracts.ts";
 
 export function credentialPath(home: string, agent: BoxAgentId): string {
@@ -247,14 +248,7 @@ export interface CredentialFiles {
 export function nodeCredentialFiles(accountsDir: string): CredentialFiles {
   return {
     assertOwnedHome: (agent, accountId, home) => assertOwnedAccountHome(accountsDir, agent, accountId, home),
-    async read(path) {
-      try {
-        return await readFile(path, "utf8");
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
-        throw error;
-      }
-    },
+    read: readTextOrNull,
     async ageOfNewest(paths) {
       let newest: number | null = null;
       for (const path of paths) {

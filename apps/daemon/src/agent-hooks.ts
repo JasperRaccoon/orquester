@@ -272,15 +272,12 @@ export class AgentHooks {
   private async installClaude(configDir: string): Promise<void> {
     const settingsPath = join(configDir, "settings.json");
     let settings: Record<string, unknown> = {};
-    try {
-      settings = JSON.parse(await readFile(settingsPath, "utf8")) as Record<string, unknown>;
+    const text = await readTextOrNull(settingsPath);
+    if (text !== null) {
+      // A malformed user file is an error: never clobber it.
+      settings = JSON.parse(text) as Record<string, unknown>;
       if (settings === null || typeof settings !== "object" || Array.isArray(settings)) {
         throw new Error("settings.json is not an object");
-      }
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
-        // Malformed user file: never clobber it.
-        throw error;
       }
     }
     // Deep-validate before mutating: an unrecognized hooks shape (string,
@@ -349,7 +346,7 @@ export class AgentHooks {
     // multiline string's content can contain table-header-looking lines.
     // Guarding up front leaves BOTH files untouched (no half-installed inert
     // hooks, no error-log churn from rewriting an already-current hooks.json).
-    const toml = await readIfPresent(configTomlPath);
+    const toml = (await readTextOrNull(configTomlPath)) ?? "";
     if (toml.includes('"""') || toml.includes("'''")) {
       throw new Error(
         "config.toml contains multiline strings; skipping managed hooks (run /hooks in Codex to approve manually)"
@@ -361,8 +358,9 @@ export class AgentHooks {
     // `description`); we only mutate the `hooks` member. Deep-validate before
     // mutating — an unrecognized shape aborts untouched.
     let doc: Record<string, unknown> = {};
-    try {
-      const parsed = JSON.parse(await readFile(hooksJsonPath, "utf8")) as unknown;
+    const text = await readTextOrNull(hooksJsonPath);
+    if (text !== null) {
+      const parsed = JSON.parse(text) as unknown;
       if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
         throw new Error("hooks.json is not an object; leaving it untouched");
       }
@@ -372,10 +370,6 @@ export class AgentHooks {
         (typeof doc.hooks !== "object" || doc.hooks === null || Array.isArray(doc.hooks))
       ) {
         throw new Error("hooks.json has an unrecognized hooks shape; leaving it untouched");
-      }
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
-        throw error; // malformed user file — do not clobber
       }
     }
     const docHooks = (doc.hooks as Record<string, unknown[]> | undefined) ?? {};
@@ -450,21 +444,19 @@ export class AgentHooks {
   }
 }
 
-/** The file's text, or "" when it does not exist. */
-async function readIfPresent(path: string): Promise<string> {
+/** The file's text, or null when it does not exist. */
+export async function readTextOrNull(path: string): Promise<string | null> {
   try {
     return await readFile(path, "utf8");
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
-      throw error;
-    }
-    return "";
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw error;
   }
 }
 
 /** Writes a file that is ours alone when it does not hold `content` already. */
 async function writeIfDifferent(path: string, content: string): Promise<void> {
-  if ((await readIfPresent(path)) !== content) {
+  if (((await readTextOrNull(path)) ?? "") !== content) {
     await writeFileAtomic(path, content, 0o644);
   }
 }

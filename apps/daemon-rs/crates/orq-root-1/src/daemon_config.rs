@@ -5,7 +5,7 @@
 //! - Every write is temp + fsync + rename, so a full disk or a power cut leaves the previous file, never an empty one.
 //! - Every good boot keeps a copy beside it (`daemon.json.last-good`). A boot that finds daemon.json unreadable or missing moves
 //!   the bad file aside and restores that copy instead of crash-looping.
-use crate::agent_hooks::{WriteFileAtomicOptions, write_file_atomic};
+use crate::agent_hooks::{WriteFileAtomicOptions, read_text_or_null, write_file_atomic};
 use orq_config_3::config_pkg::{DaemonConfig, DaemonPaths, create_default_daemon_config, parse_daemon_config};
 use rt::json::{self, Map, Value};
 use rt::{Env, Error, bcrypt, console, date, fs};
@@ -110,14 +110,6 @@ async fn read_last_good(path: &str, defaults: &DaemonConfig) -> Option<DaemonCon
 
 fn serialize(config: &DaemonConfig) -> String {
     format!("{}\n", json::stringify_pretty(config, 2))
-}
-
-async fn read_text_or_null(path: &str) -> rt::Result<Option<String>> {
-    match fs::read_file_to_string(path).await {
-        Ok(text) => Ok(Some(text)),
-        Err(error) if error.code() == Some("ENOENT") => Ok(None),
-        Err(error) => Err(error),
-    }
 }
 
 #[cfg(test)]

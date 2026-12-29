@@ -171,7 +171,7 @@ async fn write_and_rename(tmp: &str, target: &str, content: &str, mode: i64, opt
 }
 
 /// The file's text, `None` when it does not exist.
-async fn read_if_present(path: &str) -> rt::Result<Option<String>> {
+pub async fn read_text_or_null(path: &str) -> rt::Result<Option<String>> {
     match fs::read_file_to_string(path).await {
         Ok(text) => Ok(Some(text)),
         Err(error) if error.code() == Some("ENOENT") => Ok(None),
@@ -295,7 +295,7 @@ impl AgentHooks {
     async fn install_claude(&self, config_dir: &str) -> rt::Result<()> {
         let settings_path = path::join(&[config_dir, "settings.json"]);
         // A malformed user file is an error: never clobber it.
-        let mut settings = match read_if_present(&settings_path).await? {
+        let mut settings = match read_text_or_null(&settings_path).await? {
             None => Map::new(),
             Some(text) => match json::parse(&text)? {
                 Value::Object(settings) => settings,
@@ -344,14 +344,14 @@ impl AgentHooks {
 
         // config.toml FIRST, and multiline strings refused before hooks.json is touched: the line-based trust upsert can't
         // parse them (their content can look like a table header), and this leaves BOTH files untouched.
-        let toml = read_if_present(&config_toml_path).await?.unwrap_or_default();
+        let toml = read_text_or_null(&config_toml_path).await?.unwrap_or_default();
         if toml.contains("\"\"\"") || toml.contains("'''") {
             return Err(Error::new("config.toml contains multiline strings; skipping managed hooks (run /hooks in Codex to approve manually)"));
         }
 
         // 1) hooks.json: Claude-shaped { hooks: { Event: [group…] } }. The user's document is kept (Codex documents top-level
         // metadata like `description`); only `hooks` changes.
-        let mut doc = match read_if_present(&hooks_json_path).await? {
+        let mut doc = match read_text_or_null(&hooks_json_path).await? {
             None => Map::new(),
             Some(text) => match json::parse(&text)? {
                 Value::Object(doc) => doc,
@@ -426,7 +426,7 @@ impl AgentHooks {
 
 /// Writes a file that is ours alone when it does not hold `content` already.
 async fn write_if_different(path: &str, content: &str) -> rt::Result<()> {
-    if read_if_present(path).await?.unwrap_or_default() != content {
+    if read_text_or_null(path).await?.unwrap_or_default() != content {
         write_file_atomic(path, content, 0o644, true, Default::default()).await?;
     }
     Ok(())

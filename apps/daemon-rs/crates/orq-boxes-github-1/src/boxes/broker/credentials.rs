@@ -11,6 +11,7 @@ use async_trait::async_trait;
 use indexmap::IndexMap;
 use orq_api_5::api_pkg::{BoxFsKind, BoxFsStatParams, BoxLendAgent, box_methods};
 use orq_boxes_1::boxes::contracts::{AgentTokenGrant, BoxAgentId, BoxConnection, BoxConnectionExt, BoxReadFileOptions, BoxRequestOptions};
+use orq_root_1::agent_hooks::read_text_or_null;
 use orq_root_4::agent_account_identity::{decode_jwt_payload, grok_auth_entry};
 use orq_root_4::agent_account_paths::{assert_owned_account_home, credential_filename};
 use orq_root_4::agent_accounts::ManagedAgent;
@@ -296,11 +297,7 @@ impl CredentialFiles for NodeCredentialFiles {
     }
 
     async fn read(&self, path: &str) -> Result<Option<String>> {
-        match fs::read_file_to_string(path).await {
-            Ok(text) => Ok(Some(text)),
-            Err(error) if error.code() == Some("ENOENT") => Ok(None),
-            Err(error) => Err(error),
-        }
+        read_text_or_null(path).await
     }
 
     async fn age_of_newest(&self, paths: &[String]) -> Option<i64> {
