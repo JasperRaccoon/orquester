@@ -138,11 +138,11 @@ The commit also carried other agents' pending lines in `Cargo.lock` and `plan/ex
 `crates/yaml-js` is a complete port of yaml 2.9.1 for the daemon's uses, committed as 03d47796. Clippy is clean.
 
 **Exports**
-- Crate root: `parse`, `parse_json`, `parse_document`, `parse_all_documents`, `stringify`, `set_warning_handler`.
-- Modules (main types also re-exported at the root): `value` (`Value`, `Object`), `options` (one `Options` struct with the package defaults), `document` (`Document`: `create_node`, `to_js`, `to_string_with`), `node`, `tags` (`Tag`, `Schema`, `TagSpec`), `errors` (`YAMLError`), `directives`.
+- Crate root: `parse`, `parse_json`, `parse_document`, `stringify`, `set_warning_handler`.
+- Modules (main types also re-exported at the root): `value` (`Value`, `Object`), `options` (one `Options` struct with the members the daemon sets), `document` (`Document`: `to_js`, `to_string_with`), `node`, `tags` (`Tag`, `Schema`, `TagSpec`), `errors` (`YAMLError`), `directives`.
 
-**Tests:** `scripts/x test -p yaml-js`: 16 passed, 0 failed (9 API, 6 golden, 1 doctest).
-- About 9,900 golden cases are checked in, covering values, output text, and error code, message and position.
+**Tests:** `scripts/x test -p yaml-js`: 15 passed, 0 failed (8 API, 6 golden, 1 doctest).
+- About 6,700 golden cases are checked in, covering values, output text, and error code, message and position.
 - The last local fuzz round was about 1.36M cases with 4 differences, all in the self-reference gap below. About 1,100 SKILL.md front matters on this host also matched; neither set is checked in.
 - To fuzz again: `TZ=UTC node tests/oracle/gen.mjs --fuzz N SEED DIR`, then run the tests with `YAML_JS_GOLDEN_DIR=DIR`.
 
@@ -236,11 +236,11 @@ Both crates are finished and committed: `onnx` in c61e7157, `transcribe` in 98be
 - `testing::mock_create` is the fake-session seam. `tokenizers` has `Tokenizer` (`encode`, `encode_with`: ids only) and `AddedToken`.
 
 **transcribe** (all re-exported at the root)
-- `artifact_dir`, `TranscribeModel`, `Session`, `Stream`, `VadSession`, `TranscribeError`, and the option, result and enum types.
+- `TranscribeModel`, `Session`, `Stream`, `VadSession`, `TranscribeError`, and the option, result and enum types.
 
 **rt-core additions**: `npm::{package_dir, package_dir_from}`, and `Debug` for `AbortSignal`.
 
-**Tests**: onnx `15 passed; 0 failed; 0 ignored`; transcribe `10 passed; 0 failed; 0 ignored`; clippy `--all-targets` clean. Real models matched Node when run with `ORQUESTER_KG_MODEL_DIR` / `ORQUESTER_SPEECH_MODEL_DIR`; without those variables, the real-model checks return early and count as passed. I deleted the downloaded models afterwards.
+**Tests**: onnx `15 passed; 0 failed; 0 ignored`; transcribe `9 passed; 0 failed; 0 ignored`; clippy `--all-targets` clean. Real models matched Node when run with `ORQUESTER_KG_MODEL_DIR` / `ORQUESTER_SPEECH_MODEL_DIR`; without those variables, the real-model checks return early and count as passed. I deleted the downloaded models afterwards.
 
 **Must know**
 - Native libraries come from the installed npm packages; `ORQUESTER_NODE_MODULES` is searched first. Overrides: `ORQUESTER_ONNXRUNTIME_LIB`, `TRANSCRIBE_LIBRARY`. Once loaded, they stay for the process lifetime.
@@ -252,17 +252,17 @@ Both crates are finished and committed: `onnx` in c61e7157, `transcribe` in 98be
 
 **Not covered (unused by the daemon)**
 - onnx: token decoding, text pairs, token types, string tensors, fetches, run options, non-CPU providers, external data, preallocated outputs, profiling.
-- transcribe: diarize/langid/turn roles, `runBatch`, `tokenize`, backend listing and device choice, log handler, source-build lookup, macOS exit hook.
+- transcribe: diarize/langid/turn roles, `runBatch`, `tokenize`, `vad.run`, abort signals, vocabulary/prompt/prefix, family extensions other than `parakeet_buffered`, a model's roles/arch/variant/`vadInfo`, backend listing and device choice, log handler, source-build lookup, macOS exit hook.
 
 ## zod
 Crate `crates/zod`, commit 631199f7 (it also adds `rt::json::order_keys` in rt-js).
 
 **Exports**
 - `z`: constructors (`z::object([("a", z::string().min(1))])`, `enum_`, `union`, `discriminated_union`, `lazy`, `preprocess`, `custom`, `coerce::*`, …).
-- Root: `Schema` (all methods and parsing), `schema!` / `StaticSchema`, `Val`, `UNDEFINED`, `NEVER`, `ZodError`, `ZodIssue`, `ZodIssueCode`, `IssueData`, `PathSegment`, `ZodParams`, `ParseParams`, `RefinementCtx`, `set_error_map`, `zod_to_json_schema` and its options.
+- Root: `Schema` (all methods and parsing), `schema!` / `StaticSchema`, `Val`, `UNDEFINED`, `NEVER`, `ZodError`, `ZodIssue`, `ZodIssueCode`, `IssueData`, `PathSegment`, `ZodParams`, `ParseParams`, `RefinementCtx`, `zod_to_json_schema` and its options.
 - `mcp`: the MCP SDK's conversion (`object_from_shape`, `normalize_object_schema`, `to_json_schema_compat`, `tool_input_schema`).
 
-**Tests:** `scripts/x test -p zod`: 14 passed, 0 failed (11 API, 2 replays, 1 doctest). The replay covers 446 repo schemas (370 distinct, 4941 inputs) plus 220 random ones, sync and async, with 6 JSON Schema variants each. Four larger runs of 1500 random schemas gave about 171,600 comparisons, 0 wrong. `rt-js` passes (21 tests).
+**Tests:** `scripts/x test -p zod`: 14 passed, 0 failed (11 API, 2 replays, 1 doctest). The replay covers 446 repo schemas (370 distinct, 4941 inputs) plus 220 random ones, sync and async, with 4 JSON Schema variants each. Four larger runs of 1500 random schemas gave about 171,600 comparisons, 0 wrong. `rt-js` passes (21 tests).
 
 **For users of the crate**
 - Declare a TS `const` schema with `zod::schema! { pub static X = …; }`, not a function: its identity decides `$ref` in JSON Schema.
@@ -273,8 +273,7 @@ Crate `crates/zod`, commit 631199f7 (it also adds `rt::json::order_keys` in rt-j
 - Calling a method on the wrong kind of schema panics with `TypeError: schema.x is not a function`.
 
 **Not covered**
-- Not used in the repo, so left out: date, bigint, map, set, function, promise, symbol, nan, `deepPartial`, and JSON Schema options other than `$refStrategy`, `pipeStrategy`, `strictUnions`.
-- A `Value` cannot hold a key that is present but `undefined`, so `z.intersection` (unused in the repo) treats it as missing where zod reports an issue. The generator skips those inputs.
+- Not used in the repo, so left out: string formats other than `url` and `datetime`, `nativeEnum`, `intersection`, `setErrorMap`, `flatten`, `format`, date, bigint, map, set, function, promise, symbol, nan, `deepPartial`, and JSON Schema options other than `$refStrategy`, `pipeStrategy`, `strictUnions`.
 - An emoji in `includes`/`startsWith`/`endsWith` gives U+FFFD in the JSON Schema `pattern`, where node gives lone surrogates.
 - `rt`'s `Url::can_parse` refuses `http://xn--/`, which Node accepts, so `.url()` differs there. I dropped that input from the test and did not fix `rt`.
 
@@ -401,19 +400,19 @@ All three pieces are done and committed under `crates` (commits e269e632, fde03a
 **Exports**
 - `lockfile`: `lock, unlock, check`; `Release, LockOptions, UnlockOptions, CheckOptions, Retries, RetryOptions, timeouts, OnCompromised, LockFs, NodeFs, Callback, testing::tick`. This also adds `rt::process::signal_listener_count`.
 - `rt::bcrypt`: `gen_salt_sync, hash_sync, compare, compare_sync, Salt, mock_gen_salt_sync`.
-- `web-push-js`: `generate_vapid_keys, set_vapid_details, clear_vapid_details, set_gcm_api_key, encrypt, get_vapid_headers, generate_request_details, send_notification, mock_send_notification, WebPushError, SendResult, PushSubscription, PushKeys, Payload, RequestOptions, RequestDetails, VapidDetails, VapidKeys, EncryptionResult, ContentEncoding, Urgency, Proxy, ProxyOptions, supported_content_encodings`.
+- `web-push-js`: `generate_vapid_keys, set_vapid_details, clear_vapid_details, encrypt, get_vapid_headers, generate_request_details, send_notification, mock_send_notification, WebPushError, SendResult, PushSubscription, PushKeys, Payload, RequestOptions, RequestDetails, VapidDetails, VapidKeys, EncryptionResult, Urgency`.
 
-**Tests:** all pass, judged against the npm originals: lockfile 7 passed (260 golden programs), bcrypt 4, web-push-js 5 (65 scenarios over real loopback connections, plus golden requests and encryption). Without `openssl` the send test skips itself.
+**Tests:** all pass, judged against the npm originals: lockfile 7 passed (260 golden programs), bcrypt 4, web-push-js 5 (43 scenarios over real loopback connections, plus golden requests and encryption). Without `openssl` the send test skips itself.
 
 **For users of the crates**
 - `sendNotification` failures: read `e.downcast_ref::<WebPushError>()` or `e.prop("statusCode")`. Connection errors pass through with their own `code()`.
-- As in the original, a push answer cut short in its body never settles, even with `timeout` set if the peer closed. The doc comment on `send_notification` wrongly says `timeout` ends that wait.
-- `vapidDetails: null` is `no_vapid_details: true`; `None` uses the `set_vapid_details` value. Global details, the GCM key and mocks are per thread.
+- As in the original, a push answer cut short in its body never settles, even with `timeout` set if the peer closed.
+- `vapidDetails: null` is `no_vapid_details: true`; `None` uses the `set_vapid_details` value. Global details and mocks are per thread.
 - `TTL` and `Content-Length` in `RequestDetails.headers` are strings.
 - Push service headers and body are exact, except salt, keys and signature, which are random by design.
 
 **Differences and gaps**
 - `lockfile`: `minTimeout > maxTimeout` always rejects; the original can throw uncaught.
-- `web-push-js`: an all-zero VAPID private key is an error, though the original signs with it. Endpoint port `:0` goes to 443. An out-of-range port is refused even with a proxy.
-- Wrong-typed JS options cannot be expressed in Rust. Text values for urgency and encoding give the original errors through `parse()`.
-- The web-push source (MPL-2.0) was never opened. The `url.parse` and https-proxy-agent parts are MIT ports, with notices in `web-push-js/LICENSE`.
+- `web-push-js`: an all-zero VAPID private key is an error, though the original signs with it. Endpoint port `:0` goes to 443. Left out: the `proxy` option, GCM API keys and the `aesgcm` encoding.
+- Wrong-typed JS options cannot be expressed in Rust. Text values for urgency give the original error through `parse()`.
+- The web-push source (MPL-2.0) was never opened. The `url.parse` part is an MIT port, with its notice in `web-push-js/LICENSE`.
