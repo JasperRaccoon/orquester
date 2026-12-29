@@ -16,7 +16,7 @@ let createRoot: typeof import("react-dom/client").createRoot;
 let StandaloneWorkflowCanvas: typeof import("./WorkflowCanvas").StandaloneWorkflowCanvas;
 
 // React Flow measures with these; jsdom has no layout.
-installDom({ pretendToBeVisual: true }, {
+const dom = installDom({ pretendToBeVisual: true }, {
   ResizeObserver: class {
     observe(): void {}
     unobserve(): void {}

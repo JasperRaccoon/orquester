@@ -29,7 +29,7 @@ import type {
 import type { KnowledgeFocus } from "../../store/app";
 import { collection, collections, entry, graph, graphs, knowledgePlugin, legalGraph, node, status, summary, updatePreview } from "../../lib/knowledge/fixtures.test-helpers";
 import type { KnowledgeGraphCanvasProps } from "./KnowledgeGraphCanvas";
-import { installDom } from "../../testing/dom";
+import { installDom, matchMediaStub } from "../../testing/dom";
 
 // Loaded once the DOM globals exist: react-dom decides at load time which DOM events it can use
 // (a text field's `onChange` needs the `input` event).
@@ -438,7 +438,7 @@ describe("the Knowledge view", () => {
     const setDesktop = (desktop: boolean | null) => {
       const target = dom.window as unknown as { matchMedia?: unknown };
       if (desktop === null) delete target.matchMedia;
-      else target.matchMedia = () => ({ matches: desktop, addEventListener: () => undefined, removeEventListener: () => undefined });
+      else target.matchMedia = matchMediaStub(() => desktop);
     };
     afterEach(() => setDesktop(null));
 

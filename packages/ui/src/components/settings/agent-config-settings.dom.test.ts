@@ -8,7 +8,6 @@ import assert from "node:assert/strict";
 import { afterEach, before, beforeEach, describe, it, mock } from "node:test";
 import { createElement } from "react";
 import type { Root } from "react-dom/client";
-import { JSDOM } from "jsdom";
 import type { AgentProfileAgentId, AgentProfileSnapshot, ProfileImportScanResponse, ProfileItem } from "@orquester/api";
 
 import { OrquesterProvider } from "../../context/orquester-context";

@@ -12,7 +12,7 @@ import { createRoot, type Root } from "react-dom/client";
 
 import { IconButton } from "./icon-button";
 import { Modal } from "./modal";
-import { installDom } from "../../testing/dom";
+import { installDom, matchMediaStub } from "../../testing/dom";
 
 let root: Root;
 let host: HTMLElement;
@@ -69,7 +69,7 @@ describe("a modal's exit", () => {
     const proto = dom.window.HTMLElement.prototype as unknown as Record<string, unknown>;
     proto.animate = () => ({});
     proto.scrollTo = () => undefined;
-    (dom.window as unknown as Record<string, unknown>).matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
+    (dom.window as unknown as Record<string, unknown>).matchMedia = matchMediaStub();
     const opener = document.createElement("button");
     document.body.appendChild(opener);
     opener.focus();
