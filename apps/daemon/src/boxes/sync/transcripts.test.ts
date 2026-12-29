@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { chmod, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { Readable } from "node:stream";
 import { test } from "node:test";
 
@@ -346,6 +346,22 @@ test("a pull fails when a dir of the session is closed to the box's agent; the r
     message: `the box's agent may not read ${join(dir, "s1", "subagents")}`
   });
   assert.equal(await readFile(join(f.shared, claudeProjectDirName(f.cwd), "s1.jsonl"), "utf8"), LINE(1));
+});
+
+test("a file the box's agent may not stat keeps the host's copy and fails the pull", async (t) => {
+  const f = await fixture(t);
+  const file = join(f.home, "projects", claudeProjectDirName(f.cwd), "s1", "tool-results", "r1.txt");
+  const request = { agent: "claude" as const, configRoot: f.home, cwd: f.cwd, sessionRef: "s1" };
+  await put(f.box.local(file), "result");
+  await f.sync.pullAfterTurn("b1", request, signal());
+  const ask = f.box.request.bind(f.box);
+  f.box.request = (async (method: "fs.readdir", params: { path: string }) => {
+    const answer = await ask(method, params);
+    if (method !== "fs.readdir" || params.path !== dirname(file)) return answer;
+    return answer.map((entry) => ({ ...entry, size: 0, mtimeMs: 0, closed: true }));
+  }) as typeof f.box.request;
+  await assert.rejects(f.sync.pullAfterTurn("b1", request, signal()), { message: `the box's agent may not read ${file}` });
+  assert.equal(await readFile(file, "utf8"), "result");
 });
 
 test("Codex: rollouts of the thread mirror by tail; nothing else under the home moves", async (t) => {

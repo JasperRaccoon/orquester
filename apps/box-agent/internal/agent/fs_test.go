@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"orquester/box-agent/internal/wire"
 )
 
 func TestRenameNoReplace(t *testing.T) {
@@ -38,6 +40,29 @@ func TestRenameNoReplace(t *testing.T) {
 	}
 	if _, err := os.Lstat(path("tmp")); !os.IsNotExist(err) {
 		t.Fatalf("the source is still there: %v", err)
+	}
+}
+
+func TestReaddirMarksWhatItMayNotStat(t *testing.T) {
+	if os.Geteuid() <= 0 {
+		t.Skip("root and Windows ignore a directory's mode")
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "f.txt"), []byte("hello"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Its names can be read, what they name cannot.
+	if err := os.Chmod(dir, 0o444); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
+	raw, _ := json.Marshal(map[string]any{"path": dir})
+	listed, err := handleFsReaddir(t.Context(), nil, nil, raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if entries := listed.([]wire.FsDirEntry); len(entries) != 1 || entries[0] != (wire.FsDirEntry{Name: "f.txt", Kind: "file", Closed: true}) {
+		t.Fatalf("listed %+v", entries)
 	}
 }
 

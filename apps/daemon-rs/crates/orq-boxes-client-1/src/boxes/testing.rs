@@ -365,6 +365,7 @@ impl LocalBoxState {
                         name: entry.name,
                         size: stats.map_or(0, |s| s.size),
                         mtime_ms: stats.map_or(0.0, |s| s.mtime_ms()),
+                        closed: false,
                     });
                 }
                 Ok(to_value(&out))

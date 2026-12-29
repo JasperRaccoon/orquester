@@ -158,6 +158,8 @@ type FsDirEntry struct {
 	Kind    string  `json:"kind"`
 	Size    int64   `json:"size"`
 	MtimeMs float64 `json:"mtimeMs"`
+	// The agent may not stat it: Size and MtimeMs are 0 and say nothing.
+	Closed bool `json:"closed,omitempty"`
 }
 
 type ListeningPort struct {

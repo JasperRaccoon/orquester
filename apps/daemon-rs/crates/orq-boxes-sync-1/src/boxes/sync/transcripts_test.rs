@@ -500,6 +500,31 @@ async fn closed_session_dir_fails_the_pull() {
     assert_eq!(read(&join(&[&f.shared, &folder, "s1.jsonl"])), line(1));
 }
 
+/// a file the box's agent may not stat keeps the host's copy and fails the pull
+#[rt::test]
+async fn a_file_that_cannot_be_statted_keeps_the_hosts_copy() {
+    let f = fixture();
+    let dir = join(&[&f.home, "projects", &claude_project_dir_name(&f.cwd), "s1", "tool-results"]);
+    let file = join(&[&dir, "r1.txt"]);
+    put(&f.connection.local(&file), "result");
+    f.sync.pull_after_turn("b1", &f.claude(Some("s1")), signal()).await.unwrap();
+    let ask = f.connection.request.borrow().clone();
+    f.connection.request.replace(Rc::new(move |method, params, options| {
+        let refused = method == "fs.readdir" && params["path"] == *dir;
+        let answer = ask(method, params, options);
+        Box::pin(async move {
+            let mut answer = answer.await?;
+            for entry in answer.as_array_mut().filter(|_| refused).into_iter().flatten() {
+                (entry["size"], entry["mtimeMs"], entry["closed"]) = (0.into(), 0.into(), true.into());
+            }
+            Ok(answer)
+        })
+    }));
+    let error = f.sync.pull_after_turn("b1", &f.claude(Some("s1")), signal()).await.unwrap_err();
+    assert_eq!(error.message(), format!("the box's agent may not read {file}"));
+    assert_eq!(read(&file), "result");
+}
+
 /// Codex: rollouts of the thread mirror by tail; nothing else under the home moves
 #[rt::test]
 async fn codex_rollouts() {

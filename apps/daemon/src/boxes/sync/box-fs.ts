@@ -50,6 +50,12 @@ export async function boxStat(connection: BoxConnection, hostPath: string, signa
   return connection.request("fs.stat", { path: boxPathOf(connection, hostPath), followSymlinks: true }, { signal });
 }
 
+/** The box's agent may not read or change the path (any other failure says nothing about it). */
+export function isClosedError(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException | null)?.code;
+  return code === "EACCES" || code === "EPERM";
+}
+
 /**
  * The box's answer; null when it says that the path is not there, `"closed"` when its agent may
  * not read it. Any other failure (a lost link, a timeout) says nothing about the path and is thrown.
@@ -59,8 +65,7 @@ async function orClosed<T>(answer: Promise<T>): Promise<T | null | "closed"> {
     return await answer;
   } catch (error) {
     if (isAbsentError(error)) return null;
-    const code = (error as NodeJS.ErrnoException | null)?.code;
-    if (code === "EACCES" || code === "EPERM") return "closed";
+    if (isClosedError(error)) return "closed";
     throw error;
   }
 }
@@ -124,7 +129,9 @@ export async function walkBox(
                 queue.push({ path: child, depth: depth + 1 });
               }
             } else if (entry.kind === "file") {
-              if (accept(child, false)) tree.files.set(child, { path: child, size: entry.size, mtimeMs: entry.mtimeMs });
+              if (!accept(child, false)) continue;
+              if (entry.closed === true) tree.closed.add(child);
+              else tree.files.set(child, { path: child, size: entry.size, mtimeMs: entry.mtimeMs });
             } else if (entry.kind === "symlink" && accept(child, false)) {
               const target = await orClosed(boxStat(connection, child, signal));
               if (target === "closed") tree.closed.add(child);
@@ -225,7 +232,7 @@ export async function statBoxFiles(connection: BoxConnection, paths: readonly st
     const entries = await listBoxDir(connection, dir, signal);
     if (entries === "closed") return;
     for (const entry of entries) {
-      if (entry?.kind !== "file" || !names.has(entry.name)) continue;
+      if (entry?.kind !== "file" || entry.closed === true || !names.has(entry.name)) continue;
       const path = `${dir}/${entry.name}`;
       out.set(path, { path, size: entry.size, mtimeMs: entry.mtimeMs });
     }

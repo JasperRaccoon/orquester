@@ -72,6 +72,7 @@ struct Listed {
     kind: String,
     size: i64,
     mtime_ms: f64,
+    closed: bool,
 }
 
 /// What the box says about a path.
@@ -82,13 +83,18 @@ enum BoxAnswer<T> {
     Closed,
 }
 
+/// The box's agent may not read or change the path (any other failure says nothing about it).
+pub fn is_closed_error(error: &Error) -> bool {
+    matches!(error.code(), Some("EACCES" | "EPERM"))
+}
+
 /// The box's answer. A failure that says nothing about the path (a lost link, a timeout) is returned.
 fn or_closed<T>(answer: Result<Option<T>>) -> Result<BoxAnswer<T>> {
     match answer {
         Ok(Some(answer)) => Ok(BoxAnswer::Found(answer)),
         Ok(None) => Ok(BoxAnswer::Absent),
         Err(error) if is_absent_error(&error) => Ok(BoxAnswer::Absent),
-        Err(error) if matches!(error.code(), Some("EACCES" | "EPERM")) => Ok(BoxAnswer::Closed),
+        Err(error) if is_closed_error(&error) => Ok(BoxAnswer::Closed),
         Err(error) => Err(error),
     }
 }
@@ -108,6 +114,7 @@ async fn list_box_dir(connection: &dyn BoxConnection, host_path: &str, signal: O
             kind: entry.get("kind").and_then(Value::as_str).unwrap_or_default().to_owned(),
             size: entry.get("size").and_then(Value::as_f64).unwrap_or_default() as i64,
             mtime_ms: entry.get("mtimeMs").and_then(Value::as_f64).unwrap_or_default(),
+            closed: entry.get("closed").and_then(Value::as_bool).unwrap_or_default(),
         })
     };
     Ok(Some(entries.iter().filter_map(listed).collect()))
@@ -165,7 +172,12 @@ pub async fn walk_box(
                         }
                     }
                     "file" => {
-                        if accept(&child, false) {
+                        if !accept(&child, false) {
+                            continue;
+                        }
+                        if entry.closed {
+                            tree.borrow_mut().closed.insert(child);
+                        } else {
                             let file = BoxFile { path: child.clone(), size: entry.size, mtime_ms: entry.mtime_ms };
                             tree.borrow_mut().files.insert(child, file);
                         }
@@ -291,7 +303,7 @@ pub async fn stat_box_files(connection: &dyn BoxConnection, paths: &[String], si
     for_each_limited(&by_dir, STAT_READDIR_CONCURRENCY, async |(dir, names)| {
         signal.map_or(Ok(()), AbortSignal::throw_if_aborted)?;
         for entry in list_box_dir(connection, dir, signal).await?.unwrap_or_default() {
-            if entry.kind != "file" || !names.contains(&entry.name) {
+            if entry.kind != "file" || entry.closed || !names.contains(&entry.name) {
                 continue;
             }
             let path = format!("{dir}/{}", entry.name);

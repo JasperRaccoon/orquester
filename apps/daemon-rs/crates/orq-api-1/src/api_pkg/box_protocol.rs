@@ -591,6 +591,9 @@ pub struct BoxFsDirEntry {
     /// Fractional milliseconds.
     #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub mtime_ms: f64,
+    /// The box's agent may not stat it: `size` and `mtime_ms` are 0 and say nothing. An older agent leaves this out.
+    #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "std::ops::Not::not")]
+    pub closed: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

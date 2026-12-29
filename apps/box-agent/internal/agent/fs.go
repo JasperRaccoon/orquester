@@ -84,10 +84,18 @@ func handleFsReaddir(_ context.Context, _ *Agent, _ *Link, raw json.RawMessage) 
 	out := make([]wire.FsDirEntry, 0, len(entries))
 	for _, entry := range entries {
 		item := wire.FsDirEntry{Name: entry.Name(), Kind: kindOf(entry.Type())}
-		if info, err := entry.Info(); err == nil {
+		info, err := entry.Info()
+		switch {
+		case err == nil:
 			item.Size = info.Size()
 			item.MtimeMs = mtimeMs(info)
 			item.Kind = kindOf(info.Mode())
+		case errors.Is(err, fs.ErrNotExist):
+			continue
+		case errors.Is(err, fs.ErrPermission):
+			item.Closed = true
+		default:
+			return nil, err
 		}
 		out = append(out, item)
 	}

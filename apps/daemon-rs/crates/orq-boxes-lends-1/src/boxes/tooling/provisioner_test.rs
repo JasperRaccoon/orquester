@@ -586,7 +586,7 @@ impl WindowsBox {
                 let (files, dirs) = (self.files.borrow(), self.dirs.borrow());
                 let names: IndexSet<&str> =
                     files.keys().chain(dirs.iter()).filter_map(|key| key.strip_prefix(&format!("{path}\\"))?.split('\\').next()).collect();
-                let entry = |name: &str| BoxFsDirEntry { name: name.into(), kind: BoxFsKind::Dir, size: 0, mtime_ms: 0.0 };
+                let entry = |name: &str| BoxFsDirEntry { name: name.into(), kind: BoxFsKind::Dir, ..Default::default() };
                 Ok(json::to_value(&names.into_iter().map(entry).collect::<Vec<_>>()))
             }
             _ => Err(Error::new(format!("unexpected {method}"))),
