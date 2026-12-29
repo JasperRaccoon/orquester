@@ -18,6 +18,8 @@ import type {
   Turn
 } from "@orquester/api/agent-chat";
 
+import type { AgentChatTransport } from "./transport";
+
 let seqCounter = 0;
 let idCounter = 0;
 
@@ -221,4 +223,24 @@ export const claudeWorkflow = {
       ...extra
     };
   }
+};
+
+const unused = async (): Promise<never> => {
+  throw new Error("Unexpected transport request");
+};
+
+/** The base of a fake transport, which adds `stream`: it serves no provider, and every other request fails. */
+export const inertTransport: Omit<AgentChatTransport, "stream"> = {
+  command: unused,
+  switchAccount: unused,
+  switchProfile: unused,
+  read: unused,
+  readItem: unused,
+  readHistory: unused,
+  search: unused,
+  turnDiff: unused,
+  providers: async () => ({ providers: [], hostInstanceId: "h1" }),
+  refreshProvider: unused,
+  upload: unused,
+  fetchAttachment: unused
 };

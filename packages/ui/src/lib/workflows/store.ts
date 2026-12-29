@@ -61,7 +61,6 @@ import { resetGateFocus } from "./gate-focus";
 import { cancelledWithRun, mergeGate, sanitizeDecideAnswer, sanitizeGateList, type GatesByRun } from "./gates";
 
 import {
-  isRecord,
   sanitizeBlocks,
   sanitizeEdgeCounts,
   sanitizeEdgeIds,
@@ -74,6 +73,7 @@ import {
   sanitizeWorkflowRun,
   sanitizeWorkflowSummary
 } from "./sanitize";
+import { isRecord } from "../json-record";
 
 // ---------------------------------------------------------------------------
 // The routes this store calls — `ApiClient` satisfies it; tests pass a fake.

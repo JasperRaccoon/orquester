@@ -21,6 +21,7 @@ import { compactPreviewText, DELEGATE_PREVIEW_CHARS } from "@orquester/api/agent
 
 import type { WorkLogEntry } from "./contracts";
 import { workEntryDisplayIndicatesToolFailure } from "./presentation.logic";
+import { asRecord } from "../json-record";
 
 // ---------------------------------------------------------------------------
 // The tool call that delegates
@@ -42,10 +43,6 @@ export interface DelegateChildRef {
   title: string;
   /** When the call ran: the child's start when its tab is gone. */
   createdAt: string;
-}
-
-function asRecord(value: unknown): Record<string, unknown> | null {
-  return value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
 }
 
 /** A call's arguments, whatever the provider's layout: `arguments` (Codex, OpenCode) or `input` (Claude), object or JSON text. */

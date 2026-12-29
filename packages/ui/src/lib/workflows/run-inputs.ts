@@ -15,14 +15,11 @@ import {
   type WorkflowInputError,
   type WorkflowTriggerSummary
 } from "@orquester/api";
+import { isRecord } from "../json-record";
 
 /** One field's value: text and enum choices as strings (an enum with nothing picked is `undefined`), numbers as numbers, booleans as booleans. */
 export type RunInputValue = string | number | boolean | undefined;
 export type RunInputValues = Readonly<Record<string, RunInputValue>>;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
 
 /** The form's empty value for an input (what an absent input shows). */
 function emptyValue(decl: WorkflowInputDecl): RunInputValue {

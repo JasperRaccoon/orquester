@@ -7,57 +7,29 @@
  */
 
 import assert from "node:assert/strict";
-import { after, afterEach, before, beforeEach, describe, it, mock } from "node:test";
+import { afterEach, before, beforeEach, describe, it, mock } from "node:test";
 import { createElement } from "react";
 import type { Root } from "react-dom/client";
-import { JSDOM } from "jsdom";
 import type { SessionProfileDetail, SessionProfileItem, SessionProfileSummary } from "@orquester/api";
 
 import { OrquesterProvider } from "../../../context/orquester-context";
 import type { ApiClient } from "../../../lib/api-client";
 import { applySessionProfileEvent, resetSessionProfiles } from "../../../lib/session-profiles/store";
 import { useAppStore } from "../../../store/app";
+import { installDom, matchMediaStub } from "../../../testing/dom";
 
 let act: typeof import("react-dom/test-utils").act;
 let createRoot: typeof import("react-dom/client").createRoot;
 let SessionProfilesPanel: typeof import("./SessionProfilesPanel").SessionProfilesPanel;
 
-let dom: JSDOM;
-const globals = ["window", "document", "HTMLElement", "Element", "Node", "navigator", "KeyboardEvent", "MouseEvent", "Event", "localStorage"] as const;
-const saved = new Map<string, PropertyDescriptor | undefined>();
+const dom = installDom({}, { matchMedia: matchMediaStub((query) => query === "(min-width: 768px)" || query === "(min-width: 640px)") });
 
 before(async () => {
-  dom = new JSDOM("<!doctype html><body></body>", { url: "http://localhost/" });
-  (dom.window as unknown as { matchMedia: unknown }).matchMedia = (query: string) => ({
-    matches: query === "(min-width: 768px)" || query === "(min-width: 640px)",
-    addEventListener: () => undefined,
-    removeEventListener: () => undefined,
-    addListener: () => undefined,
-    removeListener: () => undefined
-  });
   (dom.window.HTMLElement.prototype as unknown as { scrollTo: () => void }).scrollTo = () => undefined;
   (dom.window.HTMLElement.prototype as unknown as { scrollIntoView: () => void }).scrollIntoView = () => undefined;
-  for (const name of globals) {
-    saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
-    Object.defineProperty(globalThis, name, {
-      value: (dom.window as unknown as Record<string, unknown>)[name],
-      configurable: true,
-      writable: true
-    });
-  }
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   ({ act } = await import("react-dom/test-utils"));
   ({ createRoot } = await import("react-dom/client"));
   ({ SessionProfilesPanel } = await import("./SessionProfilesPanel"));
-});
-
-after(() => {
-  for (const name of globals) {
-    const descriptor = saved.get(name);
-    if (descriptor) Object.defineProperty(globalThis, name, descriptor);
-    else delete (globalThis as Record<string, unknown>)[name];
-  }
-  delete (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
 });
 
 const zero = { total: 0, enabled: 0 };

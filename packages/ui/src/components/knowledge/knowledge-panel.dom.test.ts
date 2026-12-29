@@ -6,10 +6,9 @@
  */
 
 import assert from "node:assert/strict";
-import { after, afterEach, before, beforeEach, describe, it } from "node:test";
+import { afterEach, before, beforeEach, describe, it } from "node:test";
 import { createElement, useState } from "react";
 import type { Root } from "react-dom/client";
-import { JSDOM } from "jsdom";
 import {
   KNOWLEDGE_CHANGED_EVENT,
   KNOWLEDGE_CHANNEL,
@@ -23,6 +22,7 @@ import {
 
 import { collection, collections, entry, event, status, summary } from "../../lib/knowledge/fixtures.test-helpers";
 import type { KnowledgeSelection } from "./KnowledgePanel";
+import { installDom, matchMediaStub } from "../../testing/dom";
 
 let act: typeof import("react-dom/test-utils").act;
 let createRoot: typeof import("react-dom/client").createRoot;
@@ -32,56 +32,14 @@ let knowledgeStore: typeof import("../../lib/knowledge/store").knowledgeStore;
 let setPlainTextBody: typeof import("./panel.logic").setPlainTextBody;
 let KnowledgePanel: typeof import("./KnowledgePanel").KnowledgePanel;
 
-let dom: JSDOM;
-const globals = [
-  "window",
-  "document",
-  "HTMLElement",
-  "Element",
-  "Node",
-  "navigator",
-  "KeyboardEvent",
-  "MouseEvent",
-  "FocusEvent",
-  "Event",
-  "getComputedStyle",
-  "requestAnimationFrame",
-  "cancelAnimationFrame"
-] as const;
-const saved = new Map<string, PropertyDescriptor | undefined>();
+const dom = installDom({ pretendToBeVisual: true }, { matchMedia: matchMediaStub() });
 
 before(async () => {
-  dom = new JSDOM("<!doctype html><body></body>", { url: "http://localhost/", pretendToBeVisual: true });
-  (dom.window as unknown as { matchMedia: unknown }).matchMedia = () => ({
-    matches: false,
-    addEventListener: () => undefined,
-    removeEventListener: () => undefined,
-    addListener: () => undefined,
-    removeListener: () => undefined
-  });
-  for (const name of globals) {
-    saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
-    Object.defineProperty(globalThis, name, {
-      value: (dom.window as unknown as Record<string, unknown>)[name],
-      configurable: true,
-      writable: true
-    });
-  }
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   ({ act } = await import("react-dom/test-utils"));
   ({ createRoot } = await import("react-dom/client"));
   ({ resetKnowledge, applyKnowledgeEvent, knowledgeStore } = await import("../../lib/knowledge/store"));
   ({ setPlainTextBody } = await import("./panel.logic"));
   ({ KnowledgePanel } = await import("./KnowledgePanel"));
-});
-
-after(() => {
-  for (const name of globals) {
-    const descriptor = saved.get(name);
-    if (descriptor) Object.defineProperty(globalThis, name, descriptor);
-    else delete (globalThis as Record<string, unknown>)[name];
-  }
-  delete (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
 });
 
 let OPEN: string;

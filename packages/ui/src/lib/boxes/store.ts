@@ -66,7 +66,6 @@ import {
 } from "@orquester/api";
 
 import {
-  isRecord,
   sanitizeBlacksmithSetup,
   sanitizeBoxConfigChangeSet,
   sanitizeBoxConfigChangesResponse,
@@ -79,6 +78,7 @@ import {
   sanitizeBoxResponse,
   sanitizeByoPairingResponse
 } from "./validate";
+import { isRecord } from "../json-record";
 
 /** The routes this store calls — `ApiClient` satisfies it; tests pass a fake. */
 export interface BoxesApi {

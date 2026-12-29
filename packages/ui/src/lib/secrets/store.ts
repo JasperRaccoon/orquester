@@ -30,6 +30,7 @@ import {
   type UpdateSecretAllowedCommandRequest,
   type UpdateSecretRequest
 } from "@orquester/api";
+import { isRecord } from "../json-record";
 
 /** The routes this store calls — `ApiClient` satisfies it; tests pass a fake. */
 export interface SecretsApi {
@@ -77,10 +78,6 @@ export function secretsListKey(projectPath: string | null): string {
 // ---------------------------------------------------------------------------
 // Validation
 // ---------------------------------------------------------------------------
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
 
 const str = (value: unknown): value is string => typeof value === "string";
 

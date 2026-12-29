@@ -2,22 +2,16 @@ import assert from "node:assert/strict";
 import { after, afterEach, before, beforeEach, it } from "node:test";
 import { createElement } from "react";
 import type { Root } from "react-dom/client";
-import { JSDOM } from "jsdom";
 import { EXCALIDRAW_PLUGIN_ID, type FsEntry, type PluginInfo } from "@orquester/api";
 import { OrquesterProvider } from "../../context/orquester-context";
 import type { ApiClient } from "../../lib/api-client";
+import { installDom } from "../../testing/dom";
 
 let act: typeof import("react").act;
 let createRoot: typeof import("react-dom/client").createRoot;
 let FileBrowser: typeof import("./FileBrowser").FileBrowser;
 let useAppStore: typeof import("../../store/app").useAppStore;
 let EditorView: typeof import("@uiw/react-codemirror").EditorView;
-let dom: JSDOM;
-const globals = [
-  "window", "document", "HTMLElement", "Element", "Node", "navigator", "Event", "MouseEvent", "localStorage",
-  "MutationObserver", "getComputedStyle", "requestAnimationFrame", "cancelAnimationFrame", "DocumentFragment", "Range", "Window", "ResizeObserver"
-] as const;
-const saved = new Map<string, PropertyDescriptor | undefined>();
 
 const ROOT = "/workspace/project";
 const file = (name: string): FsEntry => ({ name, path: `${ROOT}/${name}`, kind: "file", size: 8 });
@@ -25,33 +19,17 @@ let root: Root;
 let entries: FsEntry[];
 let contents: Record<string, string>;
 
+const dom = installDom({ pretendToBeVisual: true }, { ResizeObserver: class { observe() {} unobserve() {} disconnect() {} } });
+
 before(async () => {
-  dom = new JSDOM("<!doctype html><body></body>", { url: "http://localhost/", pretendToBeVisual: true });
   // jsdom has no layout: CodeMirror measures its cursor with these.
   Object.assign(dom.window.Range.prototype, { getClientRects: () => [], getBoundingClientRect: () => new dom.window.DOMRect() });
-  Object.assign(dom.window, { ResizeObserver: class { observe() {} unobserve() {} disconnect() {} } });
-  for (const name of globals) {
-    saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
-    const value = (dom.window as unknown as Record<string, unknown>)[name];
-    Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
-  }
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   ({ act } = await import("react"));
   ({ createRoot } = await import("react-dom/client"));
   ({ FileBrowser } = await import("./FileBrowser"));
   await import("./FilePreview");
   ({ useAppStore } = await import("../../store/app"));
   ({ EditorView } = await import("@uiw/react-codemirror"));
-});
-
-after(() => {
-  dom.window.close();
-  for (const name of globals) {
-    const descriptor = saved.get(name);
-    if (descriptor) Object.defineProperty(globalThis, name, descriptor);
-    else delete (globalThis as Record<string, unknown>)[name];
-  }
-  delete (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
 });
 
 beforeEach(async () => {

@@ -23,10 +23,8 @@ import {
   type WorkflowGateDeciderKind,
   type WorkflowGateState
 } from "@orquester/api";
+import { isRecord } from "../json-record";
 
-// Local, not `sanitize.ts`'s: that module reads gates through this one.
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 const str = (value: unknown): string | undefined => (typeof value === "string" ? value : undefined);
 const nonEmpty = (value: unknown): string | undefined =>
   typeof value === "string" && value.length > 0 ? value : undefined;

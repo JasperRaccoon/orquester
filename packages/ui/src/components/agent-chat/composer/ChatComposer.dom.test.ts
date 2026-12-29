@@ -1,14 +1,12 @@
 import assert from "node:assert/strict";
 import { after, afterEach, before, it } from "node:test";
-import { JSDOM } from "jsdom";
 import { createElement } from "react";
 import type { Root } from "react-dom/client";
+import { installDom, layoutStubs } from "../../../testing/dom";
 import type { ApiClient } from "../../../lib/api-client";
 import { DEFAULT_VOICE } from "../../../lib/voice/preferences";
 import { NO_PENDING_REQUESTS } from "./composer-pending-send";
 
-const dom = new JSDOM("<!doctype html><body></body>", { url: "http://localhost/", pretendToBeVisual: true });
-const saved = new Map<string, PropertyDescriptor | undefined>();
 const pending = (): Promise<never> => new Promise(() => {});
 
 let act: typeof import("react").act;
@@ -20,64 +18,47 @@ let recording: Promise<void>;
 /** The composer of `sessionId` on the page, its uploads waiting on `transport.upload`. */
 let mount: (sessionId: string, transport?: Record<string, unknown>) => Promise<HTMLElement>;
 
-before(async () => {
-  class InertObserver {
-    observe(): void {}
-    unobserve(): void {}
-    disconnect(): void {}
-  }
-  Object.assign(dom.window, {
-    isSecureContext: true,
-    ResizeObserver: InertObserver,
-    matchMedia: () => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {} })
-  });
-  // jsdom lays nothing out; the composer reads its shell's boxes as "this tab is showing".
-  dom.window.Element.prototype.getClientRects = () => [{}] as unknown as DOMRectList;
-  const tracks = () => [{ stop() {} }];
-  const getUserMedia = async () => ({ getTracks: tracks, getAudioTracks: tracks });
-  Object.defineProperty(dom.window.navigator, "mediaDevices", { value: { getUserMedia } });
-  let started = (): void => {};
-  const window = dom.window as unknown as Record<string, unknown>;
-  const globals: Record<string, unknown> = {
-    window,
-    IS_REACT_ACT_ENVIRONMENT: true,
-    AudioWorkletNode: class {
-      port = {
-        close() {},
-        onmessage(_event: { data: unknown }) {},
-        postMessage(message: string) {
-          if (message === "start") started();
-          else this.onmessage({ data: "stopped" });
-        }
-      };
-      disconnect() {}
-    },
-    AudioWorkletProcessor: class {},
-    registerProcessor: () => {},
-    AudioContext: class {
-      audioWorklet = { addModule: async () => {} };
-      async resume() {}
-      async close() {}
-      createMediaStreamSource() {
-        return { connect() {} };
+let started = (): void => {};
+const dom = installDom({ pretendToBeVisual: true }, {
+  ...layoutStubs(),
+  isSecureContext: true,
+  AudioWorkletNode: class {
+    port = {
+      close() {},
+      onmessage(_event: { data: unknown }) {},
+      postMessage(message: string) {
+        if (message === "start") started();
+        else this.onmessage({ data: "stopped" });
       }
-    },
-    WebSocket: class {
-      constructor() {
-        speech = this;
-      }
-      onmessage(_event: { data: string }) {}
-      send() {}
-      close() {}
+    };
+    disconnect() {}
+  },
+  AudioWorkletProcessor: class {},
+  registerProcessor: () => {},
+  AudioContext: class {
+    audioWorklet = { addModule: async () => {} };
+    async resume() {}
+    async close() {}
+    createMediaStreamSource() {
+      return { connect() {} };
     }
-  };
-  for (const name of ["document", "navigator", "HTMLElement", "Element", "Node", "localStorage", "getComputedStyle", "ResizeObserver"]) {
-    globals[name] = window[name];
+  },
+  WebSocket: class {
+    constructor() {
+      speech = this;
+    }
+    onmessage(_event: { data: string }) {}
+    send() {}
+    close() {}
   }
-  for (const [name, value] of Object.entries(globals)) {
-    saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
-    Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
-  }
+});
+// jsdom lays nothing out; the composer reads its shell's boxes as "this tab is showing".
+dom.window.Element.prototype.getClientRects = () => [{}] as unknown as DOMRectList;
+const tracks = () => [{ stop() {} }];
+const getUserMedia = async () => ({ getTracks: tracks, getAudioTracks: tracks });
+Object.assign(dom.window.navigator, { mediaDevices: { getUserMedia } });
+
+before(async () => {
   ({ act } = await import("react"));
   const { createRoot } = await import("react-dom/client");
   const { OrquesterProvider } = await import("../../../context/orquester-context");

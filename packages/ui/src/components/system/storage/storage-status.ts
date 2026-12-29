@@ -15,6 +15,7 @@ import {
   type StorageStatusResponse,
   type StorageVolume
 } from "@orquester/api";
+import { isRecord } from "../../../lib/json-record";
 
 type Listener = (status: StorageStatusResponse) => void;
 
@@ -36,8 +37,6 @@ export function applyStorageEvent(event: EventMessage): void {
   for (const listener of [...listeners]) listener(status);
 }
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 const isString = (value: unknown): value is string => typeof value === "string";
 const isNumber = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
 const numberOrNull = (value: unknown): number | null | undefined =>

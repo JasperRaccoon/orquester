@@ -43,16 +43,11 @@ import {
 import { agentProfileErrorCode } from "../agent-profile/errors";
 import { errorStatus } from "../error-text";
 import { createPendingCards } from "../pending-cards";
+import { asRecord } from "../json-record";
 
 // ---------------------------------------------------------------------------
 // Parsers (untrusted wire JSON → typed state)
 // ---------------------------------------------------------------------------
-
-type JsonRecord = Record<string, unknown>;
-
-function asRecord(value: unknown): JsonRecord | null {
-  return value !== null && typeof value === "object" && !Array.isArray(value) ? (value as JsonRecord) : null;
-}
 
 const nonEmpty = (value: unknown): value is string => typeof value === "string" && value.length > 0;
 

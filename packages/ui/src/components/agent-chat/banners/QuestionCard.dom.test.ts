@@ -12,7 +12,6 @@ import assert from "node:assert/strict";
 import { after, afterEach, before, beforeEach, describe, it } from "node:test";
 import { createElement, type ComponentProps } from "react";
 import type { Root } from "react-dom/client";
-import { JSDOM } from "jsdom";
 
 import {
   MAX_TURN_ATTACHMENTS,
@@ -21,6 +20,7 @@ import {
   type UserInputQuestion
 } from "@orquester/api/agent-chat";
 
+import { installDom, matchMediaStub } from "../../../testing/dom";
 import { answerQuestionFromComposer } from "./question-composer-bridge";
 
 // Loaded once the DOM globals exist: react-dom decides at load time which DOM events it can use
@@ -33,42 +33,12 @@ let OrquesterProvider: typeof import("../../../context/orquester-context").Orque
 let AppChatHostProvider: typeof import("../chat-host-app").AppChatHostProvider;
 let visualSnippetDocument: typeof import("../visual/VisualSnippet").visualSnippetDocument;
 
-let dom: JSDOM;
-const globals = [
-  "window",
-  "document",
-  "HTMLElement",
-  "HTMLInputElement",
-  "HTMLTextAreaElement",
-  "Node",
-  "navigator",
-  "KeyboardEvent",
-  "MouseEvent",
-  "FocusEvent",
-  "Event",
-  "getComputedStyle"
-] as const;
-const saved = new Map<string, PropertyDescriptor | undefined>();
+const dom = installDom({}, {
+  // The dock's one breakpoint: a desktop viewport.
+  matchMedia: matchMediaStub(() => true)
+});
 
 before(async () => {
-  dom = new JSDOM("<!doctype html><body></body>", { url: "http://localhost/" });
-  // The dock's one breakpoint: a desktop viewport.
-  (dom.window as unknown as { matchMedia: unknown }).matchMedia = (query: string) => ({
-    matches: true,
-    media: query,
-    addEventListener: () => {},
-    removeEventListener: () => {}
-  });
-  for (const name of globals) {
-    saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
-    const value = (dom.window as unknown as Record<string, unknown>)[name];
-    Object.defineProperty(globalThis, name, {
-      value: typeof value === "function" && name === "getComputedStyle" ? value.bind(dom.window) : value,
-      configurable: true,
-      writable: true
-    });
-  }
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   ({ act } = await import("react-dom/test-utils"));
   ({ createRoot } = await import("react-dom/client"));
   ({ QuestionCard } = await import("./QuestionCard"));
@@ -76,15 +46,6 @@ before(async () => {
   ({ OrquesterProvider } = await import("../../../context/orquester-context"));
   ({ AppChatHostProvider } = await import("../chat-host-app"));
   ({ visualSnippetDocument } = await import("../visual/VisualSnippet"));
-});
-
-after(() => {
-  for (const name of globals) {
-    const descriptor = saved.get(name);
-    if (descriptor) Object.defineProperty(globalThis, name, descriptor);
-    else delete (globalThis as Record<string, unknown>)[name];
-  }
-  delete (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
 });
 
 function question(overrides: Partial<UserInputQuestion> = {}): UserInputQuestion {

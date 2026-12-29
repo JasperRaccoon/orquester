@@ -18,7 +18,7 @@ import {
 import { OrquesterProvider, type OrquesterProviderProps } from "../../../context/orquester-context";
 import { ensureThreadStore, releaseThreadStore } from "../../../lib/agent-chat/store";
 import type { AgentChatTransport } from "../../../lib/agent-chat/transport";
-import { head, snapshot } from "../../../lib/agent-chat/test-helpers";
+import { head, inertTransport, snapshot } from "../../../lib/agent-chat/test-helpers";
 import type { AgentDrillInProps } from "../contracts";
 import { AgentDrillIn } from "./AgentDrillIn";
 
@@ -41,29 +41,11 @@ console.error = (...args: unknown[]) => {
 // ---------------------------------------------------------------------------
 
 const frameHandlers = new Map<string, (frame: AgentChatStreamFrame) => void>();
-const unused = async (): Promise<never> => {
-  throw new Error("unused");
-};
 const transport: AgentChatTransport = {
+  ...inertTransport,
   stream(sessionId, _options, handlers) {
     frameHandlers.set(sessionId, (frame) => handlers.onFrames([frame]));
     return { lastSeq: 0, hostInstanceId: null, retry: () => {}, close: () => {} };
-  },
-  command: unused,
-  switchAccount: unused,
-  switchProfile: unused,
-  read: unused,
-  readItem: unused,
-  readHistory: unused,
-  search: unused,
-  turnDiff: unused,
-  async providers() {
-    return { providers: [], hostInstanceId: "h1" };
-  },
-  refreshProvider: unused,
-  upload: unused,
-  async fetchAttachment() {
-    return new ArrayBuffer(0);
   }
 };
 

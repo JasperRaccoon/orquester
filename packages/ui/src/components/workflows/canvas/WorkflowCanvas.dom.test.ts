@@ -1,58 +1,36 @@
 /** The canvas, mounted with React Flow: what a click leaves selected, and the size a note is drawn at. */
 
 import assert from "node:assert/strict";
-import { after, afterEach, before, beforeEach, describe, it, mock } from "node:test";
+import { afterEach, before, beforeEach, describe, it, mock } from "node:test";
 import { createElement } from "react";
 import type { Root } from "react-dom/client";
-import { JSDOM } from "jsdom";
 
 import type { Workflow } from "@orquester/api";
 
 import type { EditorSelection } from "../../../lib/workflows/editor-store";
 import { edge, node, workflow } from "../../../lib/workflows/testing";
+import { installDom } from "../../../testing/dom";
 
 let act: typeof import("react-dom/test-utils").act;
 let createRoot: typeof import("react-dom/client").createRoot;
 let StandaloneWorkflowCanvas: typeof import("./WorkflowCanvas").StandaloneWorkflowCanvas;
 
-let dom: JSDOM;
-const globals = ["window", "document", "HTMLElement", "Element", "Node", "navigator", "KeyboardEvent", "MouseEvent", "Event", "SVGElement", "requestAnimationFrame", "cancelAnimationFrame", "ResizeObserver", "DOMMatrixReadOnly"] as const;
-const saved = new Map<string, PropertyDescriptor | undefined>();
+// React Flow measures with these; jsdom has no layout.
+installDom({ pretendToBeVisual: true }, {
+  ResizeObserver: class {
+    observe(): void {}
+    unobserve(): void {}
+    disconnect(): void {}
+  },
+  DOMMatrixReadOnly: class {
+    m22 = 1;
+  }
+});
 
 before(async () => {
-  dom = new JSDOM("<!doctype html><body></body>", { url: "http://localhost/", pretendToBeVisual: true });
-  // React Flow measures with these; jsdom has no layout.
-  Object.assign(dom.window, {
-    ResizeObserver: class {
-      observe(): void {}
-      unobserve(): void {}
-      disconnect(): void {}
-    },
-    DOMMatrixReadOnly: class {
-      m22 = 1;
-    }
-  });
-  for (const name of globals) {
-    saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
-    Object.defineProperty(globalThis, name, {
-      value: (dom.window as unknown as Record<string, unknown>)[name],
-      configurable: true,
-      writable: true
-    });
-  }
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   ({ act } = await import("react-dom/test-utils"));
   ({ createRoot } = await import("react-dom/client"));
   ({ StandaloneWorkflowCanvas } = await import("./WorkflowCanvas"));
-});
-
-after(() => {
-  for (const name of globals) {
-    const descriptor = saved.get(name);
-    if (descriptor) Object.defineProperty(globalThis, name, descriptor);
-    else delete (globalThis as Record<string, unknown>)[name];
-  }
-  delete (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
 });
 
 let mount: HTMLDivElement;

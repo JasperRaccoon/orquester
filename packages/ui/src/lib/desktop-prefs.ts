@@ -5,6 +5,7 @@ import {
   DESKTOP_MIN_WIDTH
 } from "@orquester/config";
 import { browserStorage } from "./browser-storage";
+import { isRecord } from "./json-record";
 
 /**
  * Per-desktop viewer preferences, per device: stored in
@@ -56,10 +57,6 @@ function defaultDesktopPrefs(coarsePointer: boolean): DesktopPrefs {
   return coarsePointer
     ? { muted: false, volume: 1, view: "fixed", fixedSize: { ...DESKTOP_FIXED_SIZES[0] }, fixedMode: "scale" }
     : { muted: false, volume: 1, view: "fit" };
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function validSize(value: unknown): { width: number; height: number } | undefined {

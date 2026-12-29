@@ -27,6 +27,7 @@
 
 import React from "react";
 
+import { asRecord } from "../../lib/json-record";
 import type { DockPanelId } from "./types";
 
 const RIGHT_RAIL_STORAGE_KEY = "orquester:right-rail";
@@ -159,10 +160,7 @@ export function clampRightRailWidth(px: number, rowWidth?: number | null, panel:
  * `open`, an explicit `null` — is a panel.
  */
 function sanitizeRightRailState(value: unknown): RightRailState {
-  const record =
-    typeof value === "object" && value !== null && !Array.isArray(value)
-      ? (value as Record<string, unknown>)
-      : {};
+  const record = asRecord(value) ?? {};
   const open = isDockPanelId(record.open) ? record.open : RIGHT_RAIL_DEFAULT_STATE.open;
   const widthOf = (raw: unknown, panel: DockPanelId): number =>
     typeof raw === "number" && Number.isFinite(raw) && raw > 0 ? clampRightRailWidth(raw, null, panel) : RIGHT_RAIL_WIDTH_RANGES[panel].default;

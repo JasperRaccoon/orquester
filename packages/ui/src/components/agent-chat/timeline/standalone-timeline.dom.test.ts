@@ -10,10 +10,10 @@ import assert from "node:assert/strict";
 import { after, afterEach, before, it, mock } from "node:test";
 import { createElement } from "react";
 import type { Root } from "react-dom/client";
-import { JSDOM } from "jsdom";
 
 import { foldThread, type DomainEvent } from "@orquester/api/agent-chat";
 
+import { installDom, layoutStubs } from "../../../testing/dom";
 import { activity, ev, message, resetBuilders } from "../../../lib/agent-chat/test-helpers";
 
 let act: typeof import("react").act;
@@ -22,64 +22,15 @@ let ChatTimeline: typeof import("./ChatTimeline").ChatTimeline;
 let deriveTimelineEntriesFromItems: typeof import("../../../lib/agent-chat/entries.logic").deriveTimelineEntriesFromItems;
 let deriveTimelineRowsWithState: typeof import("../../../lib/agent-chat/rows.logic").deriveTimelineRowsWithState;
 
-let dom: JSDOM;
-const globals = [
-  "window", "document", "HTMLElement", "Element", "Node", "Text", "navigator", "KeyboardEvent",
-  "MouseEvent", "FocusEvent", "Event", "getComputedStyle", "requestAnimationFrame", "cancelAnimationFrame",
-  "ResizeObserver", "IntersectionObserver", "MutationObserver", "CSS"
-] as const;
-const saved = new Map<string, PropertyDescriptor | undefined>();
-
-class InertObserver {
-  observe(): void {}
-  unobserve(): void {}
-  disconnect(): void {}
-}
+const dom = installDom({ pretendToBeVisual: true }, layoutStubs());
+Object.assign(HTMLElement.prototype, { scrollTo: () => {}, scrollIntoView: () => {} });
 
 before(async () => {
-  dom = new JSDOM("<!doctype html><body></body>", { url: "http://localhost/", pretendToBeVisual: true });
-  // What jsdom lacks and a browser has: layout observers, media queries, scrolling.
-  const window = dom.window as unknown as Record<string, unknown>;
-  window.matchMedia = (query: string) => ({
-    matches: false,
-    media: query,
-    addEventListener: () => {},
-    removeEventListener: () => {},
-    addListener: () => {},
-    removeListener: () => {}
-  });
-  window.ResizeObserver = InertObserver;
-  window.IntersectionObserver = InertObserver;
-  window.CSS = { escape: (value: string) => value.replace(/["\\]/g, "\\$&") };
-  (dom.window.HTMLElement.prototype as unknown as { scrollTo: () => void }).scrollTo = () => {};
-  (dom.window.HTMLElement.prototype as unknown as { scrollIntoView: () => void }).scrollIntoView = () => {};
-  for (const name of globals) {
-    saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
-    const value = window[name];
-    Object.defineProperty(globalThis, name, {
-      value:
-        typeof value === "function" && (name === "getComputedStyle" || name.endsWith("AnimationFrame"))
-          ? (value as (...args: unknown[]) => unknown).bind(dom.window)
-          : value,
-      configurable: true,
-      writable: true
-    });
-  }
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   ({ act } = await import("react"));
   ({ createRoot } = await import("react-dom/client"));
   ({ ChatTimeline } = await import("./ChatTimeline"));
   ({ deriveTimelineEntriesFromItems } = await import("../../../lib/agent-chat/entries.logic"));
   ({ deriveTimelineRowsWithState } = await import("../../../lib/agent-chat/rows.logic"));
-});
-
-after(() => {
-  for (const name of globals) {
-    const descriptor = saved.get(name);
-    if (descriptor) Object.defineProperty(globalThis, name, descriptor);
-    else delete (globalThis as Record<string, unknown>)[name];
-  }
-  delete (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
 });
 
 let root: Root | null = null;

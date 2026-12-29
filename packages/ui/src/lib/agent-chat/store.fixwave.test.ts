@@ -20,7 +20,7 @@ import type { AgentChatThreadState } from "./store";
 let createThreadStore: typeof import("./store")["createThreadStore"];
 import type { AgentChatTransport } from "./transport";
 let AgentChatCommandError: typeof import("./transport")["AgentChatCommandError"];
-import { activity, head, resetBuilders, snapshot, stamp } from "./test-helpers";
+import { activity, head, inertTransport, resetBuilders, snapshot, stamp } from "./test-helpers";
 
 interface Posted {
   name: string;
@@ -43,6 +43,7 @@ function fakeTransport(): {
   };
 
   const transport: AgentChatTransport = {
+    ...inertTransport,
     stream(_sessionId, _options, handlers) {
       onFrames = handlers.onFrames;
       return { lastSeq: 0, hostInstanceId: null, retry: () => {}, close: () => {} };
@@ -51,40 +52,12 @@ function fakeTransport(): {
       posted.push({ name, body: body as unknown as Record<string, unknown> });
       return { seq: posted.length };
     },
-    // the account switch rides its own daemon-owned route.
-    async switchAccount() {
-      return { seq: 0 };
-    },
-    async switchProfile() {
-      return { seq: 0 };
-    },
     async read() {
       return { kind: "snapshot", thread: snapshot() };
     },
     async readItem(_sessionId, itemId) {
       itemReads.push(itemId);
       return readItem(itemId);
-    },
-    async readHistory() {
-      throw new Error("unused");
-    },
-    async search() {
-      throw new Error("unused");
-    },
-    async turnDiff() {
-      throw new Error("unused");
-    },
-    async providers() {
-      return { providers: [], hostInstanceId: "h1" };
-    },
-    async refreshProvider() {
-      throw new Error("unused");
-    },
-    async upload() {
-      return { type: "file", id: "/a/b", name: "b", sizeBytes: 1 };
-    },
-    async fetchAttachment() {
-      return new ArrayBuffer(0);
     }
   };
 

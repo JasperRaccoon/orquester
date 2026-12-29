@@ -25,6 +25,7 @@ import type {
 } from "@orquester/api/agent-chat";
 
 import type { AgentChatTransport } from "./transport";
+import { isRecord } from "../json-record";
 
 export interface ProvidersState {
   providers: ProviderSnapshot[];
@@ -58,9 +59,6 @@ const FALLBACK_CAPABILITIES: AdapterCapabilities = {
   reportsContextWindow: false,
   compaction: { type: "native" }
 };
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 const asArray = <T>(value: unknown): T[] => (Array.isArray(value) ? (value as T[]) : []);
 

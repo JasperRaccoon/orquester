@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
-import { after, afterEach, before, it } from "node:test";
+import { afterEach, before, it } from "node:test";
 import { createElement } from "react";
 import type { Root } from "react-dom/client";
-import { JSDOM } from "jsdom";
+import { installDom } from "../../testing/dom";
 
 // Loaded once the DOM globals exist: React DOM reads them when it loads.
 let act: typeof import("react-dom/test-utils").act;
@@ -10,22 +10,11 @@ let createRoot: typeof import("react-dom/client").createRoot;
 let TodoView: typeof import("./TodoView").TodoView;
 let useAppStore: typeof import("../../store/app").useAppStore;
 
-let dom: JSDOM;
 let root: Root;
-const globals = ["window", "document", "HTMLElement", "Element", "Node", "navigator", "Event"] as const;
-const saved = new Map<string, PropertyDescriptor | undefined>();
+
+const dom = installDom({ pretendToBeVisual: true });
 
 before(async () => {
-  dom = new JSDOM("<!doctype html><body></body>", { url: "http://localhost/", pretendToBeVisual: true });
-  for (const name of globals) {
-    saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
-    Object.defineProperty(globalThis, name, {
-      value: (dom.window as unknown as Record<string, unknown>)[name],
-      configurable: true,
-      writable: true
-    });
-  }
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   ({ act } = await import("react-dom/test-utils"));
   ({ createRoot } = await import("react-dom/client"));
   ({ TodoView } = await import("./TodoView"));
@@ -34,15 +23,6 @@ before(async () => {
 
 afterEach(async () => {
   await act(async () => root.unmount());
-});
-
-after(() => {
-  for (const name of globals) {
-    const descriptor = saved.get(name);
-    if (descriptor) Object.defineProperty(globalThis, name, descriptor);
-    else delete (globalThis as Record<string, unknown>)[name];
-  }
-  delete (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
 });
 
 it("leaves the Enter that confirms an input-method candidate to the input method", async () => {

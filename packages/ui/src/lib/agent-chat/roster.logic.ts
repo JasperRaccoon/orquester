@@ -28,6 +28,7 @@ import {
   type RuntimeSubagentStatus,
   type ThreadItem
 } from "@orquester/api/agent-chat";
+import { asRecord } from "../json-record";
 
 export function isActiveSubagentStatus(status: RuntimeSubagentStatus): boolean {
   return ACTIVE_SUBAGENT_STATUSES.has(status);
@@ -150,10 +151,7 @@ export function isBackgroundShellItems(items: readonly ThreadItem[], agentId: st
     if (item.kind !== "activity") {
       continue;
     }
-    const payload =
-      item.payload !== null && typeof item.payload === "object" && !Array.isArray(item.payload)
-        ? (item.payload as Record<string, unknown>)
-        : null;
+    const payload = asRecord(item.payload);
     if (payload === null) {
       continue;
     }

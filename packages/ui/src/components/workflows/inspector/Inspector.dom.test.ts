@@ -5,10 +5,9 @@
  */
 
 import assert from "node:assert/strict";
-import { after, afterEach, before, beforeEach, describe, it } from "node:test";
+import { afterEach, before, beforeEach, describe, it } from "node:test";
 import { createElement } from "react";
 import type { Root } from "react-dom/client";
-import { JSDOM } from "jsdom";
 
 import type { GateBlockConfig, HttpBlockConfig, SavedPrompt, Workflow, WorkflowNode } from "@orquester/api";
 
@@ -17,46 +16,24 @@ import type { ApiClient } from "../../../lib/api-client";
 import { resetSavedPrompts, savedPromptsStore } from "../../../lib/saved-prompts/store";
 import { WorkflowEditor, type WorkflowEditorApi } from "../../../lib/workflows/editor-store";
 import { node, T0, workflow } from "../../../lib/workflows/testing";
+import { installDom } from "../../../testing/dom";
 
 let act: typeof import("react").act;
 let createRoot: typeof import("react-dom/client").createRoot;
 let Inspector: typeof import("./Inspector").Inspector;
 
-let dom: JSDOM;
-const globals = [
-  "window", "document", "HTMLElement", "Element", "Node", "navigator", "Event", "MouseEvent", "KeyboardEvent", "localStorage",
-  "MutationObserver", "getComputedStyle", "requestAnimationFrame", "cancelAnimationFrame", "DocumentFragment", "Range", "Window", "ResizeObserver"
-] as const;
-const saved = new Map<string, PropertyDescriptor | undefined>();
-
 let root: Root;
 let editor: WorkflowEditor;
 let unsubscribe: () => void;
 
+const dom = installDom({ pretendToBeVisual: true }, { ResizeObserver: class { observe() {} unobserve() {} disconnect() {} } });
+
 before(async () => {
-  dom = new JSDOM("<!doctype html><body></body>", { url: "http://localhost/", pretendToBeVisual: true });
   // jsdom has no layout: CodeMirror measures its cursor with these.
   Object.assign(dom.window.Range.prototype, { getClientRects: () => [], getBoundingClientRect: () => new dom.window.DOMRect() });
-  Object.assign(dom.window, { ResizeObserver: class { observe() {} unobserve() {} disconnect() {} } });
-  for (const name of globals) {
-    saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
-    const value = (dom.window as unknown as Record<string, unknown>)[name];
-    Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
-  }
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   ({ act } = await import("react"));
   ({ createRoot } = await import("react-dom/client"));
   ({ Inspector } = await import("./Inspector"));
-});
-
-after(() => {
-  dom.window.close();
-  for (const name of globals) {
-    const descriptor = saved.get(name);
-    if (descriptor) Object.defineProperty(globalThis, name, descriptor);
-    else delete (globalThis as Record<string, unknown>)[name];
-  }
-  delete (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
 });
 
 beforeEach(() => {

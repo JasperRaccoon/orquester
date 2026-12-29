@@ -36,6 +36,7 @@ import type {
 import { errorStatus } from "../error-text";
 import { savedPromptErrorText } from "./errors";
 import { belongsToProject, normalizeProjectPath } from "./list.logic";
+import { isRecord } from "../json-record";
 
 /** The routes this store calls — `ApiClient` satisfies it; tests pass a fake. */
 export interface SavedPromptsApi {
@@ -136,9 +137,6 @@ function setLoad(key: string, load: SavedPromptsLoad): void {
 // ---------------------------------------------------------------------------
 // Wire validation
 // ---------------------------------------------------------------------------
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 /**
  * One prompt from the wire, repaired field-wise — or `null` when it cannot be

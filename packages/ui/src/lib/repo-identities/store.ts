@@ -36,6 +36,7 @@ import {
   type SetRepoEmojiRequest,
   type SetRepoLabelRequest
 } from "@orquester/api";
+import { isRecord } from "../json-record";
 
 /** The routes this store calls — `ApiClient` satisfies it; tests pass a fake. */
 export interface RepoIdentitiesApi {
@@ -79,9 +80,6 @@ const tombstones = new Map<string, number>();
 // ---------------------------------------------------------------------------
 // Wire validation
 // ---------------------------------------------------------------------------
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 const nonEmpty = (value: unknown): value is string => typeof value === "string" && value.length > 0;
 

@@ -30,6 +30,7 @@ import {
   type UpdateMachineRequest,
   type WakeMachineResponse
 } from "@orquester/api";
+import { isRecord } from "../json-record";
 
 /** The client calls the store makes (`ApiClient` satisfies it; tests pass a fake). */
 export interface MachinesApi {
@@ -57,7 +58,6 @@ export const machinesStore = createStore<MachinesState>(() => INITIAL);
 // Validation
 // ---------------------------------------------------------------------------
 
-const isRecord = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
 const str = (value: unknown): value is string => typeof value === "string";
 const strOrNull = (value: unknown): string | null => (str(value) ? value : null);
 const OSES: readonly MachineOs[] = ["linux", "macos", "windows", "other"];

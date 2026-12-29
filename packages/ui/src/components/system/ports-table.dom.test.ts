@@ -1,48 +1,28 @@
 /** The ports table in a DOM: copying an address reports what the clipboard really did. */
 
 import assert from "node:assert/strict";
-import { after, afterEach, before, it } from "node:test";
+import { afterEach, before, it } from "node:test";
 import { createElement } from "react";
 import type { Root } from "react-dom/client";
-import { JSDOM } from "jsdom";
 import type { SystemPortsResponse } from "@orquester/api";
+import { installDom } from "../../testing/dom";
 
 // Loaded once the DOM globals exist: React DOM reads them when it loads.
 let act: typeof import("react-dom/test-utils").act;
 let createRoot: typeof import("react-dom/client").createRoot;
 let PortsTable: typeof import("./PortsTable").PortsTable;
 
-let dom: JSDOM;
 let root: Root;
-const globals = ["window", "document", "HTMLElement", "Element", "Node", "navigator", "MouseEvent", "Event"] as const;
-const saved = new Map<string, PropertyDescriptor | undefined>();
+
+installDom();
 
 before(async () => {
-  dom = new JSDOM("<!doctype html><body></body>", { url: "http://localhost/" });
-  for (const name of globals) {
-    saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
-    Object.defineProperty(globalThis, name, {
-      value: (dom.window as unknown as Record<string, unknown>)[name],
-      configurable: true,
-      writable: true
-    });
-  }
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   ({ act } = await import("react-dom/test-utils"));
   ({ createRoot } = await import("react-dom/client"));
   ({ PortsTable } = await import("./PortsTable"));
 });
 
 afterEach(async () => act(async () => root.unmount()));
-
-after(() => {
-  for (const name of globals) {
-    const descriptor = saved.get(name);
-    if (descriptor) Object.defineProperty(globalThis, name, descriptor);
-    else delete (globalThis as Record<string, unknown>)[name];
-  }
-  delete (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
-});
 
 const snapshot = {
   supported: true,

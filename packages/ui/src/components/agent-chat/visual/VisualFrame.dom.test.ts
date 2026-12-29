@@ -5,13 +5,13 @@
  */
 
 import assert from "node:assert/strict";
-import { after, afterEach, before, describe, it } from "node:test";
+import { afterEach, before, describe, it } from "node:test";
 import { createElement } from "react";
 import type { Root } from "react-dom/client";
-import { JSDOM } from "jsdom";
 
 import type { HtmlRenderTheme } from "@orquester/api/agent-chat";
 
+import { installDom } from "../../../testing/dom";
 import type { ChatHost } from "../chat-host";
 
 let act: typeof import("react-dom/test-utils").act;
@@ -19,35 +19,13 @@ let createRoot: typeof import("react-dom/client").createRoot;
 let chatHost: typeof import("../chat-host");
 let VisualFrame: typeof import("./VisualFrame").VisualFrame;
 
-let dom: JSDOM;
-const globals = ["window", "document", "HTMLElement", "Element", "Node", "navigator", "getComputedStyle"] as const;
-const saved = new Map<string, PropertyDescriptor | undefined>();
+const dom = installDom();
 
 before(async () => {
-  dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://localhost/" });
-  for (const name of globals) {
-    saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
-    const value = (dom.window as unknown as Record<string, unknown>)[name];
-    Object.defineProperty(globalThis, name, {
-      value: typeof value === "function" && name === "getComputedStyle" ? value.bind(dom.window) : value,
-      configurable: true,
-      writable: true
-    });
-  }
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   ({ act } = await import("react-dom/test-utils"));
   ({ createRoot } = await import("react-dom/client"));
   chatHost = await import("../chat-host");
   ({ VisualFrame } = await import("./VisualFrame"));
-});
-
-after(() => {
-  for (const name of globals) {
-    const descriptor = saved.get(name);
-    if (descriptor) Object.defineProperty(globalThis, name, descriptor);
-    else delete (globalThis as Record<string, unknown>)[name];
-  }
-  delete (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
 });
 
 let root: Root | null = null;

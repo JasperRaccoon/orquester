@@ -12,13 +12,10 @@ import type {
   DesktopWindowsPayload
 } from "@orquester/api";
 import { parseDesktopControl } from "./desktops/handoff.logic";
+import { isRecord } from "./json-record";
 
 const DESKTOP_STATUSES = new Set(["starting", "running", "stopped", "error"]);
 const APP_STATUSES = new Set(["starting", "running", "exited"]);
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 function isStringOrNull(value: unknown): value is string | null {
   return value === null || typeof value === "string";

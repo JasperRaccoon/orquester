@@ -29,6 +29,7 @@ import type { ThreadActivityItem, ThreadItem, ThreadMessageItem } from "@orquest
 import { TASK_PROMPT_MAX_CHARS } from "@orquester/api/agent-chat";
 
 import { agentItemFilter } from "./entries.logic";
+import { asRecord } from "../json-record";
 
 /** What the prompt row says of the prompt beside its text. */
 export interface AgentPrompt {
@@ -67,11 +68,6 @@ const messageByLaunch = new WeakMap<ThreadActivityItem, { agentId: string; messa
 export function agentPromptOf(message: ThreadMessageItem): AgentPrompt | null {
   return promptByMessage.get(message) ?? null;
 }
-
-const asRecord = (value: unknown): Record<string, unknown> | null =>
-  typeof value === "object" && value !== null && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
 
 /** The launch `item` is, of `agentId`: a `task.started` naming it. */
 function launchOf(item: ThreadItem, agentId: string): ThreadActivityItem | null {

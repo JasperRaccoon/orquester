@@ -9,7 +9,6 @@ import assert from "node:assert/strict";
 import { after, afterEach, before, beforeEach, describe, it, mock } from "node:test";
 import { createElement, StrictMode } from "react";
 import type { Root } from "react-dom/client";
-import { JSDOM } from "jsdom";
 import type {
   KnowledgeConceptDetail,
   KnowledgeEntriesQuery,
@@ -30,6 +29,7 @@ import type {
 import type { KnowledgeFocus } from "../../store/app";
 import { collection, collections, entry, graph, graphs, knowledgePlugin, legalGraph, node, status, summary, updatePreview } from "../../lib/knowledge/fixtures.test-helpers";
 import type { KnowledgeGraphCanvasProps } from "./KnowledgeGraphCanvas";
+import { installDom } from "../../testing/dom";
 
 // Loaded once the DOM globals exist: react-dom decides at load time which DOM events it can use
 // (a text field's `onChange` needs the `input` event).
@@ -41,48 +41,15 @@ let resetKnowledge: typeof import("../../lib/knowledge/store").resetKnowledge;
 let KnowledgeView: typeof import("./KnowledgeView").KnowledgeView;
 let KnowledgeGraphUpdateDialog: typeof import("./KnowledgeGraphUpdateDialog").KnowledgeGraphUpdateDialog;
 
-let dom: JSDOM;
-const globals = [
-  "window",
-  "document",
-  "HTMLElement",
-  "HTMLInputElement",
-  "HTMLTextAreaElement",
-  "Node",
-  "navigator",
-  "KeyboardEvent",
-  "MouseEvent",
-  "FocusEvent",
-  "Event"
-] as const;
-const saved = new Map<string, PropertyDescriptor | undefined>();
+const dom = installDom();
 
 before(async () => {
-  dom = new JSDOM("<!doctype html><body></body>", { url: "http://localhost/" });
-  for (const name of globals) {
-    saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
-    Object.defineProperty(globalThis, name, {
-      value: (dom.window as unknown as Record<string, unknown>)[name],
-      configurable: true,
-      writable: true
-    });
-  }
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   ({ act } = await import("react-dom/test-utils"));
   ({ createRoot } = await import("react-dom/client"));
   ({ useAppStore } = await import("../../store/app"));
   ({ knowledgeStore, resetKnowledge } = await import("../../lib/knowledge/store"));
   ({ KnowledgeView } = await import("./KnowledgeView"));
   ({ KnowledgeGraphUpdateDialog } = await import("./KnowledgeGraphUpdateDialog"));
-});
-
-after(() => {
-  for (const name of globals) {
-    const descriptor = saved.get(name);
-    if (descriptor) Object.defineProperty(globalThis, name, descriptor);
-    else delete (globalThis as Record<string, unknown>)[name];
-  }
-  delete (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
 });
 
 /** The canvas stand-in: a button per node, marking the selected and the highlighted ones. */

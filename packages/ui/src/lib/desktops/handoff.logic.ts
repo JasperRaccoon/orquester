@@ -19,10 +19,7 @@ import {
 } from "@orquester/api";
 
 import type { DesktopInputSink } from "../../components/desktop/stream/types";
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
+import { isRecord } from "../json-record";
 
 /** A short one-line text, or undefined (empty, or not a string). Longer ones are cut. */
 function oneLine(value: unknown, max: number): string | undefined {

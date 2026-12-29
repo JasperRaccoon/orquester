@@ -15,8 +15,9 @@ import { createStore } from "zustand/vanilla";
 
 import type { WorkflowRunSummary, WorkflowSettings } from "@orquester/api";
 
-import { sanitizeRunSummary, isRecord } from "./sanitize";
+import { sanitizeRunSummary } from "./sanitize";
 import { workflowsStore } from "./store";
+import { isRecord } from "../json-record";
 
 // ---------------------------------------------------------------------------
 // Rules

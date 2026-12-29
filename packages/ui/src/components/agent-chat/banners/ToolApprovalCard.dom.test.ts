@@ -9,7 +9,6 @@ import assert from "node:assert/strict";
 import { after, afterEach, before, beforeEach, describe, it } from "node:test";
 import { createElement } from "react";
 import type { Root } from "react-dom/client";
-import { JSDOM } from "jsdom";
 
 import {
   parseToolApprovalSummary,
@@ -18,39 +17,20 @@ import {
   type ToolApprovalAnswer
 } from "@orquester/api/agent-chat";
 
+import { installDom } from "../../../testing/dom";
+
 // Loaded once the DOM globals exist: react-dom decides at load time which DOM events it can use
 // (a text field's `onChange` needs the `input` event).
 let act: typeof import("react-dom/test-utils").act;
 let createRoot: typeof import("react-dom/client").createRoot;
 let ToolApprovalCard: typeof import("./ToolApprovalCard").ToolApprovalCard;
 
-let dom: JSDOM;
-const globals = ["window", "document", "HTMLElement", "Node", "navigator", "KeyboardEvent", "MouseEvent", "Event"] as const;
-const saved = new Map<string, PropertyDescriptor | undefined>();
+const dom = installDom();
 
 before(async () => {
-  dom = new JSDOM("<!doctype html><body></body>", { url: "http://localhost/" });
-  for (const name of globals) {
-    saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
-    Object.defineProperty(globalThis, name, {
-      value: (dom.window as unknown as Record<string, unknown>)[name],
-      configurable: true,
-      writable: true
-    });
-  }
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   ({ act } = await import("react-dom/test-utils"));
   ({ createRoot } = await import("react-dom/client"));
   ({ ToolApprovalCard } = await import("./ToolApprovalCard"));
-});
-
-after(() => {
-  for (const name of globals) {
-    const descriptor = saved.get(name);
-    if (descriptor) Object.defineProperty(globalThis, name, descriptor);
-    else delete (globalThis as Record<string, unknown>)[name];
-  }
-  delete (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
 });
 
 const START = Date.parse("2026-10-15T10:00:00.000Z");

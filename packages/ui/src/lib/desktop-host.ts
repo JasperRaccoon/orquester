@@ -17,6 +17,7 @@ import {
   type PushNotificationKind,
   type SessionActivity
 } from "@orquester/api";
+import { isRecord } from "./json-record";
 
 /** What clicking a notification opens. */
 export type DesktopNotificationTarget =
@@ -72,9 +73,6 @@ const KINDS: ReadonlySet<PushNotificationKind> = new Set<PushNotificationKind>([
   "agent",
   "workflow"
 ]);
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 const idOf = (value: unknown): string | null => (typeof value === "string" && ID.test(value) ? value : null);
 

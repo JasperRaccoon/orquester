@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
-import { after, afterEach, before, it } from "node:test";
+import { afterEach, before, it } from "node:test";
 import { createElement } from "react";
 import type { Root } from "react-dom/client";
-import { JSDOM } from "jsdom";
+import { installDom, matchMediaStub } from "../../testing/dom";
 
 // Loaded once the DOM globals exist: React DOM and xterm read them when they load.
 let act: typeof import("react-dom/test-utils").act;
@@ -11,28 +11,23 @@ let OrquesterProvider: typeof import("../../context/orquester-context").Orqueste
 let TerminalView: typeof import("./TerminalView").TerminalView;
 let useAppStore: typeof import("../../store/app").useAppStore;
 
-let dom: JSDOM;
 let root: Root;
 /** The terminal box's width in px. */
 let width = 800;
 let height = 480;
 let boxChanged: () => void = () => {};
-const globals = [
-  "window", "self", "document", "HTMLElement", "Element", "Node", "navigator", "Event", "KeyboardEvent", "MutationObserver",
-  "getComputedStyle", "requestAnimationFrame", "cancelAnimationFrame", "ResizeObserver", "IntersectionObserver"
-] as const;
-const saved = new Map<string, PropertyDescriptor | undefined>();
 
-before(async () => {
-  dom = new JSDOM("<!doctype html><body></body>", { url: "http://192.168.0.2/", pretendToBeVisual: true });
-  const window = dom.window as unknown as Record<string, unknown>;
-  window.matchMedia = () => ({ matches: false, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {} });
-  window.ResizeObserver = class {
+const dom = installDom({ url: "http://192.168.0.2/", pretendToBeVisual: true }, {
+  matchMedia: matchMediaStub(),
+  ResizeObserver: class {
     constructor(callback: () => void) { boxChanged = callback; }
     observe() {}
     disconnect() {}
-  };
-  window.IntersectionObserver = class { observe() {} disconnect() {} };
+  },
+  IntersectionObserver: class { observe() {} disconnect() {} }
+});
+
+before(async () => {
   dom.window.HTMLCanvasElement.prototype.getContext = () => null;
   Object.defineProperty(dom.window.document, "fonts", { value: { check: () => true, load: async () => [{}] } });
   // jsdom has no layout: the box is `width` by `height`, and a character is as wide as its font size.
@@ -46,7 +41,7 @@ before(async () => {
     offsetHeight: { configurable: true, get(this: HTMLElement) { return this.style.fontSize ? parseFloat(this.style.fontSize) : height; } }
   });
   const computed = dom.window.getComputedStyle.bind(dom.window);
-  window.getComputedStyle = (el: Element) => {
+  globalThis.getComputedStyle = dom.window.getComputedStyle = (el: Element) => {
     const style = computed(el);
     return new Proxy(style, {
       get: (target, key) => {
@@ -55,11 +50,6 @@ before(async () => {
       }
     });
   };
-  for (const name of globals) {
-    saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
-    Object.defineProperty(globalThis, name, { value: window[name], configurable: true, writable: true });
-  }
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   ({ act } = await import("react-dom/test-utils"));
   ({ createRoot } = await import("react-dom/client"));
   ({ OrquesterProvider } = await import("../../context/orquester-context"));
@@ -69,15 +59,6 @@ before(async () => {
 
 afterEach(async () => {
   await act(async () => root.unmount());
-});
-
-after(() => {
-  for (const name of globals) {
-    const descriptor = saved.get(name);
-    if (descriptor) Object.defineProperty(globalThis, name, descriptor);
-    else delete (globalThis as Record<string, unknown>)[name];
-  }
-  delete (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
 });
 
 /** Shows a shell; answers the sizes sent for it, and where its output goes in. */

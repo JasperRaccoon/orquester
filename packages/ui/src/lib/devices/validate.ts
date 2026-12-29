@@ -41,10 +41,7 @@ import {
   type DeviceSetupStep
 } from "@orquester/api";
 import { readDevicesSettings } from "@orquester/config";
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
+import { isRecord } from "../json-record";
 
 const str = (value: unknown): value is string => typeof value === "string";
 const num = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);

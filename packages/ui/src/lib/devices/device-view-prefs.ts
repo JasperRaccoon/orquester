@@ -7,6 +7,7 @@
  */
 
 import { browserStorage } from "../browser-storage";
+import { isRecord } from "../json-record";
 
 export type DeviceViewMode = "3d" | "flat";
 
@@ -25,10 +26,6 @@ const PANEL_KEY = "orq.device.panel";
 
 const DEFAULT_DEVICE_VIEW_PREFS: Readonly<DeviceViewPrefs> = Object.freeze({ mode: null });
 const DEFAULT_DEVICE_PANEL_PREFS: Readonly<DevicePanelPrefs> = Object.freeze({ logOpen: false });
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 /** The key a device model's preference lives under: the profile ("pixel-9"), else the device name. */
 export function deviceViewKey(device: { platform: string; profile: string; name?: string }): string {

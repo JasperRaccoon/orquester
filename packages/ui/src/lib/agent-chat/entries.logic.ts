@@ -53,6 +53,7 @@ import { desktopRowLinkOfActivityData } from "../desktops/chat-rows.logic";
 import type { WorkLogEntry, WorkLogToolLifecycleStatus } from "./contracts";
 import { goalMarkerOf, goalUpdateOf, isHiddenGoalActivity } from "./goal.logic";
 import { normalizeCompactToolLabel } from "./presentation.logic";
+import { asRecord } from "../json-record";
 
 // ---------------------------------------------------------------------------
 // Shapes
@@ -96,11 +97,6 @@ export interface TimelineEntriesProjection {
 // ---------------------------------------------------------------------------
 // Payload readers (allow-list, and nothing else)
 // ---------------------------------------------------------------------------
-
-const asRecord = (value: unknown): Record<string, unknown> | null =>
-  value !== null && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
 
 const asTrimmedString = (value: unknown): string | undefined => {
   if (typeof value !== "string") {

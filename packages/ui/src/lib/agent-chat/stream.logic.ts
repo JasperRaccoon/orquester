@@ -19,6 +19,7 @@ import {
 } from "@orquester/api/agent-chat";
 
 import { backoffDelayMs } from "../connection/backoff";
+import { isRecord } from "../json-record";
 
 /**
  * Incremental NDJSON line splitter.
@@ -75,9 +76,6 @@ export type StreamLine =
   /** The host could not serve the stream (`AgentChatStreamErrorLine`); it closes after it. */
   | { kind: "error"; error: AgentChatStreamErrorLine }
   | { kind: "malformed"; line: string };
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 /**
  * Validate a decoded line into a stream frame.

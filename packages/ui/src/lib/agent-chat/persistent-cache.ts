@@ -68,6 +68,7 @@ import {
 import type { AgentChatHistoryState, AgentChatThreadSlice } from "./contracts";
 import { historyBoundsFromSnapshot } from "./history.logic";
 import { omittedAgentIdsOf, type AgentChatReducerState } from "./reducer.logic";
+import { isRecord } from "../json-record";
 
 // ---------------------------------------------------------------------------
 // Bounds and cadence
@@ -321,9 +322,6 @@ export interface PersistedThread {
   /** Exactly what a `snapshot` frame carries. */
   snapshot: ThreadSnapshotPayload;
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 const isSequence = (value: unknown): value is number =>
   typeof value === "number" && Number.isSafeInteger(value) && value > 0;

@@ -8,13 +8,13 @@ import { registerHooks } from "node:module";
 import { after, afterEach, before, beforeEach, describe, it, mock } from "node:test";
 import { createElement, type ReactNode } from "react";
 import type { Root } from "react-dom/client";
-import { JSDOM } from "jsdom";
 
 import type { FsUploadRequest } from "@orquester/api";
 import type { OrquesterProviderProps } from "../../context/orquester-context";
 import { ApiError } from "../../lib/api-client";
 import { WhiteboardConflictError, emptyWhiteboardFile } from "../../lib/whiteboard";
 import type { WhiteboardSync } from "./ExcalidrawBoard";
+import { installDom } from "../../testing/dom";
 
 interface EditorProps {
   onChange: (elements: unknown[], appState: { viewBackgroundColor: string }, files: object) => void;
@@ -36,22 +36,11 @@ let OrquesterProvider: typeof import("../../context/orquester-context").Orqueste
 let WhiteboardView: typeof import("./WhiteboardView").WhiteboardView;
 let ExcalidrawBoard: typeof import("./ExcalidrawBoard").default;
 
-let dom: JSDOM;
 let hooks: ReturnType<typeof registerHooks>;
-const globals = ["window", "document", "HTMLElement", "Node", "navigator"] as const;
-const saved = new Map<string, PropertyDescriptor | undefined>();
+
+installDom();
 
 before(async () => {
-  dom = new JSDOM("<!doctype html><body></body>", { url: "http://localhost/" });
-  for (const name of globals) {
-    saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
-    Object.defineProperty(globalThis, name, {
-      value: (dom.window as unknown as Record<string, unknown>)[name],
-      configurable: true,
-      writable: true
-    });
-  }
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   hooks = registerHooks({
     resolve(specifier, context, next) {
       if (specifier === "@excalidraw/excalidraw") return { url: STUB, shortCircuit: true };
@@ -68,12 +57,6 @@ before(async () => {
 
 after(() => {
   hooks.deregister();
-  for (const name of globals) {
-    const descriptor = saved.get(name);
-    if (descriptor) Object.defineProperty(globalThis, name, descriptor);
-    else delete (globalThis as Record<string, unknown>)[name];
-  }
-  delete (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
   delete stand.excalidrawProps;
 });
 

@@ -1,44 +1,19 @@
 /** The chat view's chrome must not re-render on every streamed delta. */
 import assert from "node:assert/strict";
-import { after, before, it } from "node:test";
+import { before, it } from "node:test";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
-import { JSDOM } from "jsdom";
 
 import type { AgentChatStreamFrame } from "@orquester/api/agent-chat";
 
+import { installDom } from "../../testing/dom";
 import { OrquesterProvider, type OrquesterProviderProps } from "../../context/orquester-context";
 import { useAgentChatThreadChrome, type AgentChatThreadChrome } from "./hooks";
 import { ensureThreadStore } from "./store";
 import { ev, foldTurn, head, message, snapshot } from "./test-helpers";
 import type { AgentChatTransport } from "./transport";
 
-const globals = ["window", "document"] as const;
-const saved = new Map<string, PropertyDescriptor | undefined>();
-let dom: JSDOM;
-
-before(() => {
-  dom = new JSDOM("<!doctype html><body></body>", { url: "http://localhost/" });
-  for (const name of globals) {
-    saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
-    Object.defineProperty(globalThis, name, {
-      value: (dom.window as unknown as Record<string, unknown>)[name],
-      configurable: true,
-      writable: true
-    });
-  }
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-});
-
-after(() => {
-  for (const name of globals) {
-    const descriptor = saved.get(name);
-    if (descriptor) Object.defineProperty(globalThis, name, descriptor);
-    else delete (globalThis as Record<string, unknown>)[name];
-  }
-  delete (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
-  dom.window.close();
-});
+installDom();
 
 it("a streamed delta re-renders none of the chrome, a title change does", async () => {
   const sessionId = "chrome";

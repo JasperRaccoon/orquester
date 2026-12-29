@@ -8,11 +8,11 @@ import assert from "node:assert/strict";
 import { after, afterEach, before, beforeEach, describe, it } from "node:test";
 import { createElement, type ReactNode } from "react";
 import type { Root } from "react-dom/client";
-import { JSDOM } from "jsdom";
 
 import { OrquesterProvider } from "../../context/orquester-context";
 import type { ApiClient } from "../../lib/api-client";
 import { noteServerInfo, recordConnectionFailure, resetConnectionLog } from "../../lib/connection/connection-log";
+import { installDom } from "../../testing/dom";
 
 // Loaded once the DOM globals exist: react-dom decides at load time which DOM events it can use.
 let act: typeof import("react-dom/test-utils").act;
@@ -23,9 +23,6 @@ let useAppStore: typeof import("../../store/app").useAppStore;
 const CREDENTIAL = Buffer.from("mapacho:$2a$12$abcdefghijklmnopqrstuvABCDEFGHIJKLMNOPQRSTUVWXYZ0123").toString("base64");
 const ENDPOINT = "https://orq.example.com";
 
-let dom: JSDOM;
-const globals = ["window", "document", "HTMLElement", "Node", "navigator", "WebSocket"] as const;
-const saved = new Map<string, PropertyDescriptor | undefined>();
 let clipboard: string[] = [];
 let sockets: string[] = [];
 
@@ -41,18 +38,13 @@ class ClosingSocket {
   close(): void {}
 }
 
+const dom = installDom({ url: `${ENDPOINT}/` }, { WebSocket: ClosingSocket });
+
 before(async () => {
-  dom = new JSDOM("<!doctype html><body></body>", { url: `${ENDPOINT}/` });
   Object.defineProperty(dom.window.navigator, "clipboard", {
     value: { writeText: async (text: string) => void clipboard.push(text) },
     configurable: true
   });
-  const values: Record<string, unknown> = { ...(dom.window as unknown as Record<string, unknown>), WebSocket: ClosingSocket };
-  for (const name of globals) {
-    saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
-    Object.defineProperty(globalThis, name, { value: values[name], configurable: true, writable: true });
-  }
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   // The page's own build, read when the client loads.
   (globalThis as { __ORQUESTER_BUILD__?: string }).__ORQUESTER_BUILD__ = "aaaaaaa";
   ({ act } = await import("react-dom/test-utils"));
@@ -62,12 +54,6 @@ before(async () => {
 });
 
 after(() => {
-  for (const name of globals) {
-    const descriptor = saved.get(name);
-    if (descriptor) Object.defineProperty(globalThis, name, descriptor);
-    else delete (globalThis as Record<string, unknown>)[name];
-  }
-  delete (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
   delete (globalThis as { __ORQUESTER_BUILD__?: string }).__ORQUESTER_BUILD__;
 });
 

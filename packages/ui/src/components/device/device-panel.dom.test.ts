@@ -5,11 +5,11 @@
  */
 
 import assert from "node:assert/strict";
-import { after, afterEach, before, beforeEach, describe, it, mock } from "node:test";
+import { afterEach, before, beforeEach, describe, it, mock } from "node:test";
 import { createElement } from "react";
 import type { Root } from "react-dom/client";
-import { JSDOM } from "jsdom";
 import { DEFAULT_DEVICES_SETTINGS, DEVICE_PROFILES, type DeviceActionEntry, type DeviceHostSummary, type DeviceLeaseSummary, type DevicesSettings } from "@orquester/api";
+import { installDom } from "../../testing/dom";
 
 let act: typeof import("react-dom/test-utils").act;
 let createRoot: typeof import("react-dom/client").createRoot;
@@ -21,17 +21,9 @@ let devicesStore: typeof import("../../lib/devices/store").devicesStore;
 let resetDevices: typeof import("../../lib/devices/store").resetDevices;
 let useAppStore: typeof import("../../store/app").useAppStore;
 
-let dom: JSDOM;
-const globals = ["window", "document", "HTMLElement", "HTMLInputElement", "HTMLCanvasElement", "Element", "Node", "navigator", "MouseEvent", "Event", "localStorage"] as const;
-const saved = new Map<string, PropertyDescriptor | undefined>();
+const dom = installDom({ pretendToBeVisual: true });
 
 before(async () => {
-  dom = new JSDOM("<!doctype html><body></body>", { url: "http://localhost/", pretendToBeVisual: true });
-  for (const name of globals) {
-    saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
-    Object.defineProperty(globalThis, name, { value: (dom.window as unknown as Record<string, unknown>)[name], configurable: true, writable: true });
-  }
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   ({ act } = await import("react-dom/test-utils"));
   ({ createRoot } = await import("react-dom/client"));
   ({ DevicePanel } = await import("./DevicePanel"));
@@ -40,15 +32,6 @@ before(async () => {
   ({ DeviceAgentOverlay } = await import("./DeviceAgentOverlay"));
   ({ devicesStore, resetDevices } = await import("../../lib/devices/store"));
   ({ useAppStore } = await import("../../store/app"));
-});
-
-after(() => {
-  for (const name of globals) {
-    const descriptor = saved.get(name);
-    if (descriptor) Object.defineProperty(globalThis, name, descriptor);
-    else delete (globalThis as Record<string, unknown>)[name];
-  }
-  delete (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
 });
 
 function lease(overrides: Partial<DeviceLeaseSummary> = {}): DeviceLeaseSummary {

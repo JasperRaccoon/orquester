@@ -15,8 +15,8 @@ import {
   type TailnetPreviewShare,
   type TailnetServeState
 } from "@orquester/api";
+import { isRecord } from "../json-record";
 
-const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const text = (value: unknown): string | null => (typeof value === "string" && value.trim() !== "" ? value : null);
 const isPort = (value: unknown): value is number => typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 65535;
 const SERVE_STATES: ReadonlySet<string> = new Set<TailnetServeState>(["off", "serving", "repairing", "taken", "failed"]);

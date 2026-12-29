@@ -17,9 +17,7 @@ import {
   type GptImageSettings,
   type GptImageSettingsResponse
 } from "@orquester/api";
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
+import { isRecord } from "../json-record";
 
 const text = (value: unknown): string | null => (typeof value === "string" && value.trim() !== "" ? value : null);
 

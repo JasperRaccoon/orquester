@@ -10,32 +10,20 @@ import { OrquesterProvider,type OrquesterProviderProps } from "../../context/orq
 import type { AgentChatStatusView } from "./contracts";
 import { useAgentChatStatus } from "./hooks";
 import { releaseThreadStore,retainThreadStore } from "./store";
-import { activity,head,snapshot } from "./test-helpers";
+import { activity, head, inertTransport, snapshot } from "./test-helpers";
 import type { AgentChatTransport } from "./transport";
 
 const sessionId = "status-clock";
 let push: (frame: AgentChatStreamFrame) => void;
 let opened: () => void;
 const streamReady = new Promise<void>((resolve) => { opened = resolve; });
-const unused = async (): Promise<never> => { throw new Error("Unexpected transport request"); };
 const transport: AgentChatTransport = {
+  ...inertTransport,
   stream(_sessionId, _options, handlers) {
     push = (frame) => handlers.onFrames([frame]);
     opened();
     return { lastSeq: 0, hostInstanceId: null, retry() {}, close() {} };
-  },
-  command: unused,
-  switchAccount: unused,
-  switchProfile: unused,
-  read: unused,
-  readItem: unused,
-  readHistory: unused,
-  search: unused,
-  turnDiff: unused,
-  providers: unused,
-  refreshProvider: unused,
-  upload: unused,
-  fetchAttachment: unused
+  }
 };
 
 before(async () => {

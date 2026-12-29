@@ -56,13 +56,11 @@ import {
   type BoxSummary,
   type BoxWindowsImageState
 } from "@orquester/api";
+import { isRecord } from "../json-record";
 
 // ---------------------------------------------------------------------------
 // Primitives
 // ---------------------------------------------------------------------------
-
-export const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 const nonEmpty = (value: unknown): value is string => typeof value === "string" && value.length > 0;
 

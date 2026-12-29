@@ -7,12 +7,12 @@
  */
 
 import assert from "node:assert/strict";
-import { after, afterEach, before, beforeEach, describe, it } from "node:test";
+import { afterEach, before, beforeEach, describe, it } from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { Root } from "react-dom/client";
-import { JSDOM } from "jsdom";
 
+import { installDom, matchMediaStub } from "../../../../testing/dom";
 import { collection, collections, entry, knowledgePlugin } from "../../../../lib/knowledge/fixtures.test-helpers";
 
 let act: typeof import("react-dom/test-utils").act;
@@ -26,42 +26,9 @@ let chatHost: typeof import("../../chat-host");
 let KnowledgeCitation: typeof import("../../../knowledge/KnowledgeCitation").KnowledgeCitation;
 let ApiError: typeof import("../../../../lib/api-client").ApiError;
 
-let dom: JSDOM;
-const globals = [
-  "window",
-  "document",
-  "HTMLElement",
-  "Element",
-  "Node",
-  "navigator",
-  "KeyboardEvent",
-  "MouseEvent",
-  "PointerEvent",
-  "FocusEvent",
-  "Event",
-  "getComputedStyle",
-  "requestAnimationFrame",
-  "cancelAnimationFrame"
-] as const;
-const saved = new Map<string, PropertyDescriptor | undefined>();
+const dom = installDom({ pretendToBeVisual: true }, { matchMedia: matchMediaStub() });
 
 before(async () => {
-  dom = new JSDOM("<!doctype html><body></body>", { url: "http://localhost/", pretendToBeVisual: true });
-  (dom.window as unknown as { matchMedia: unknown }).matchMedia = () => ({
-    matches: false,
-    addEventListener: () => undefined,
-    removeEventListener: () => undefined,
-    addListener: () => undefined,
-    removeListener: () => undefined
-  });
-  for (const name of globals) {
-    saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
-    const value =
-      (dom.window as unknown as Record<string, unknown>)[name] ??
-      (name === "PointerEvent" ? (dom.window as unknown as Record<string, unknown>).MouseEvent : undefined);
-    Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
-  }
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   ({ act } = await import("react-dom/test-utils"));
   ({ createRoot } = await import("react-dom/client"));
   ({ useAppStore } = await import("../../../../store/app"));
@@ -70,15 +37,6 @@ before(async () => {
   chatHost = await import("../../chat-host");
   ({ KnowledgeCitation } = await import("../../../knowledge/KnowledgeCitation"));
   ({ ApiError } = await import("../../../../lib/api-client"));
-});
-
-after(() => {
-  for (const name of globals) {
-    const descriptor = saved.get(name);
-    if (descriptor) Object.defineProperty(globalThis, name, descriptor);
-    else delete (globalThis as Record<string, unknown>)[name];
-  }
-  delete (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
 });
 
 const LIVE = "ke_aaaaaaaaaaaa";

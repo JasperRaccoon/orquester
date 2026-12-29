@@ -80,13 +80,11 @@ import type {
   KnowledgeLinkGap,
   KnowledgeSingleSource
 } from "@orquester/api";
+import { isRecord } from "../json-record";
 
 // ---------------------------------------------------------------------------
 // Primitives
 // ---------------------------------------------------------------------------
-
-export const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 const str = (value: unknown, fallback = ""): string => (typeof value === "string" ? value : fallback);
 const nullableStr = (value: unknown): string | null => (typeof value === "string" && value !== "" ? value : null);

@@ -6,13 +6,14 @@
  */
 
 import assert from "node:assert/strict";
-import { after, afterEach, before, beforeEach, describe, it } from "node:test";
+import { afterEach, before, beforeEach, describe, it } from "node:test";
 import { createElement } from "react";
 import type { Root } from "react-dom/client";
-import { JSDOM, VirtualConsole } from "jsdom";
+import { VirtualConsole } from "jsdom";
 import type { StorageNode, StorageNodeKind } from "@orquester/api";
 
 import { layoutTreemap, type TreemapTile } from "./storage-treemap.logic";
+import { installDom } from "../../../testing/dom";
 
 let act: typeof import("react-dom/test-utils").act;
 let createRoot: typeof import("react-dom/client").createRoot;
@@ -31,36 +32,13 @@ class FixedResizeObserver {
   unobserve() {}
 }
 
-let dom: JSDOM;
-const globals = ["window", "document", "HTMLElement", "Element", "Node", "navigator", "MouseEvent", "Event", "ResizeObserver"] as const;
-const saved = new Map<string, PropertyDescriptor | undefined>();
+// A silent console: jsdom reports every `getContext` as "not implemented".
+const dom = installDom({ pretendToBeVisual: true, virtualConsole: new VirtualConsole() }, { ResizeObserver: FixedResizeObserver });
 
 before(async () => {
-  // A silent console: jsdom reports every `getContext` as "not implemented".
-  dom = new JSDOM("<!doctype html><body></body>", { url: "http://localhost/", pretendToBeVisual: true, virtualConsole: new VirtualConsole() });
-  const values: Record<string, unknown> = { ...(dom.window as unknown as Record<string, unknown>), ResizeObserver: FixedResizeObserver };
-  for (const name of globals) {
-    saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
-    Object.defineProperty(globalThis, name, {
-      value: values[name] ?? (dom.window as unknown as Record<string, unknown>)[name],
-      configurable: true,
-      writable: true
-    });
-  }
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   ({ act } = await import("react-dom/test-utils"));
   ({ createRoot } = await import("react-dom/client"));
   ({ StorageTreemap } = await import("./StorageTreemap"));
-});
-
-after(() => {
-  dom.window.close();
-  for (const name of globals) {
-    const descriptor = saved.get(name);
-    if (descriptor) Object.defineProperty(globalThis, name, descriptor);
-    else delete (globalThis as Record<string, unknown>)[name];
-  }
-  delete (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
 });
 
 function node(name: string, kind: StorageNodeKind, sizeBytes: number, children?: StorageNode[]): StorageNode {

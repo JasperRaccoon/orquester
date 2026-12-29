@@ -5,10 +5,9 @@
  */
 
 import assert from "node:assert/strict";
-import { after, afterEach, before, beforeEach, describe, it } from "node:test";
+import { afterEach, before, beforeEach, describe, it } from "node:test";
 import { act, createElement, type ReactElement } from "react";
 import type { Root } from "react-dom/client";
-import { JSDOM } from "jsdom";
 
 import type { DeviceLeaseSummary } from "@orquester/api";
 
@@ -16,6 +15,7 @@ import { IDLE_DUO_CONTROL, type DuoCommand, type DuoControlState } from "./strea
 import type { DeviceScreenConfig } from "./stream/types";
 import { browserApis, fakeStreamingFetch, fakeWebSocketClass, restoreBrowserApis, settle } from "./stream/testing/fakes";
 import type { DuoFold } from "./useDuoFold";
+import { installDom } from "../../testing/dom";
 
 let createRoot: typeof import("react-dom/client").createRoot;
 let DeviceLiveView: typeof import("./DeviceLiveView").DeviceLiveView;
@@ -23,32 +23,16 @@ let DeviceActionLog: typeof import("./DeviceActionLog").DeviceActionLog;
 let DevicePortForwards: typeof import("./DevicePortForwards").DevicePortForwards;
 let useDuoFold: typeof import("./useDuoFold").useDuoFold;
 
-let dom: JSDOM;
-const globals = ["window", "document", "HTMLElement", "HTMLInputElement", "HTMLCanvasElement", "Element", "Node", "navigator", "MouseEvent", "Event", "InputEvent", "CompositionEvent", "localStorage"] as const;
-const saved = new Map<string, PropertyDescriptor | undefined>();
+const dom = installDom({ pretendToBeVisual: true });
 
 before(async () => {
-  dom = new JSDOM("<!doctype html><body></body>", { url: "http://localhost/", pretendToBeVisual: true });
-  for (const name of globals) {
-    saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
-    Object.defineProperty(globalThis, name, { value: (dom.window as unknown as Record<string, unknown>)[name], configurable: true, writable: true });
-  }
   // The browser says it has WebGL 2, so 3D is tried.
   dom.window.HTMLCanvasElement.prototype.getContext = (() => ({ drawImage() {}, getExtension: () => null })) as never;
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   ({ createRoot } = await import("react-dom/client"));
   ({ DeviceLiveView } = await import("./DeviceLiveView"));
   ({ DeviceActionLog } = await import("./DeviceActionLog"));
   ({ DevicePortForwards } = await import("./DevicePortForwards"));
   ({ useDuoFold } = await import("./useDuoFold"));
-});
-
-after(() => {
-  for (const [name, descriptor] of saved) {
-    if (descriptor) Object.defineProperty(globalThis, name, descriptor);
-    else delete (globalThis as Record<string, unknown>)[name];
-  }
-  delete (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
 });
 
 let root: Root;

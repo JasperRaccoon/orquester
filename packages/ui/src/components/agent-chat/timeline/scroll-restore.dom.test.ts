@@ -7,13 +7,13 @@
  */
 
 import assert from "node:assert/strict";
-import { after, afterEach, before, describe, it } from "node:test";
+import { afterEach, before, describe, it } from "node:test";
 import { createElement } from "react";
 import type { Root } from "react-dom/client";
-import { JSDOM } from "jsdom";
 
 import type { AgentChatStreamFrame, ThreadSnapshotPayload, Turn } from "@orquester/api/agent-chat";
 
+import { installDom, layoutStubs } from "../../../testing/dom";
 import type { AgentChatTimelineRow } from "../../../lib/agent-chat/contracts";
 import type { AgentChatTransport } from "../../../lib/agent-chat/transport";
 import { activity, head, message, snapshot } from "../../../lib/agent-chat/test-helpers";
@@ -27,80 +27,16 @@ let AppChatHostProvider: typeof import("../chat-host-app").AppChatHostProvider;
 let ensureThreadStore: typeof import("../../../lib/agent-chat/store").ensureThreadStore;
 let releaseThreadStore: typeof import("../../../lib/agent-chat/store").releaseThreadStore;
 
-let dom: JSDOM;
-const globals = [
-  "window",
-  "document",
-  "HTMLElement",
-  "Element",
-  "Node",
-  "navigator",
-  "KeyboardEvent",
-  "MouseEvent",
-  "FocusEvent",
-  "Event",
-  "getComputedStyle",
-  "localStorage",
-  "sessionStorage",
-  "requestAnimationFrame",
-  "cancelAnimationFrame",
-  "ResizeObserver",
-  "IntersectionObserver",
-  "MutationObserver",
-  "CSS"
-] as const;
-const saved = new Map<string, PropertyDescriptor | undefined>();
-
-class InertObserver {
-  observe(): void {}
-  unobserve(): void {}
-  disconnect(): void {}
-}
+const dom = installDom({ pretendToBeVisual: true }, layoutStubs());
+Object.assign(HTMLElement.prototype, { scrollTo: () => {}, scrollIntoView: () => {} });
 
 before(async () => {
-  dom = new JSDOM("<!doctype html><body></body>", { url: "http://localhost/", pretendToBeVisual: true });
-  const window = dom.window as unknown as Record<string, unknown>;
-  window.matchMedia = (query: string) => ({
-    matches: false,
-    media: query,
-    addEventListener: () => {},
-    removeEventListener: () => {},
-    addListener: () => {},
-    removeListener: () => {}
-  });
-  window.ResizeObserver = InertObserver;
-  window.IntersectionObserver = InertObserver;
-  window.CSS = { escape: (value: string) => value.replace(/["\\]/g, "\\$&") };
-  (dom.window.HTMLElement.prototype as unknown as { scrollTo: () => void }).scrollTo = () => {};
-  (dom.window.HTMLElement.prototype as unknown as { scrollIntoView: () => void }).scrollIntoView = () => {};
-  for (const name of globals) {
-    saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
-    const value = window[name];
-    Object.defineProperty(globalThis, name, {
-      value:
-        typeof value === "function" && (name === "getComputedStyle" || name.endsWith("AnimationFrame"))
-          ? (value as (...args: unknown[]) => unknown).bind(dom.window)
-          : value,
-      configurable: true,
-      writable: true
-    });
-  }
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   ({ act } = await import("react"));
   ({ createRoot } = await import("react-dom/client"));
   ({ ChatTimeline } = await import("./ChatTimeline"));
   ({ OrquesterProvider } = await import("../../../context/orquester-context"));
   ({ AppChatHostProvider } = await import("../chat-host-app"));
   ({ ensureThreadStore, releaseThreadStore } = await import("../../../lib/agent-chat/store"));
-});
-
-after(() => {
-  for (const name of globals) {
-    const descriptor = saved.get(name);
-    if (descriptor) Object.defineProperty(globalThis, name, descriptor);
-    else delete (globalThis as Record<string, unknown>)[name];
-  }
-  delete (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
 });
 
 /** A transport whose stream the test drives; every other call stays unanswered. */

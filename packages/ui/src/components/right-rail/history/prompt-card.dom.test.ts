@@ -1,53 +1,29 @@
 /** An open History card in a DOM: what "Save as prompt" hands to the editor, and how a rewind's answer shows. */
 
 import assert from "node:assert/strict";
-import { after, afterEach, before, describe, it } from "node:test";
+import { afterEach, before, describe, it } from "node:test";
 import { createElement } from "react";
 import type { Root } from "react-dom/client";
-import { JSDOM } from "jsdom";
 
 import { buildThreadMessage } from "@orquester/api/agent-chat";
 
 import type { RewindOutcome } from "../../../lib/prompt-history/rewind.logic";
 import { subscribeSavedPromptEditor, type SavedPromptEditorRequest } from "../saved-prompts/editor-bridge";
 import type { PromptCardProps } from "./PromptCard";
+import { installDom } from "../../../testing/dom";
 
 let act: typeof import("react-dom/test-utils").act;
 let createRoot: typeof import("react-dom/client").createRoot;
 let PromptCard: typeof import("./PromptCard").PromptCard;
 let PromptIndexCache: typeof import("../../../lib/prompt-history/index-cache").PromptIndexCache;
 
-let dom: JSDOM;
-const globals = [
-  "window", "document", "HTMLElement", "Element", "Node", "navigator", "localStorage",
-  "getComputedStyle", "requestAnimationFrame", "cancelAnimationFrame"
-] as const;
-const saved = new Map<string, PropertyDescriptor | undefined>();
+installDom({ pretendToBeVisual: true });
 
 before(async () => {
-  dom = new JSDOM("<!doctype html><body></body>", { url: "http://localhost/", pretendToBeVisual: true });
-  for (const name of globals) {
-    saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
-    Object.defineProperty(globalThis, name, {
-      value: (dom.window as unknown as Record<string, unknown>)[name],
-      configurable: true,
-      writable: true
-    });
-  }
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   ({ act } = await import("react-dom/test-utils"));
   ({ createRoot } = await import("react-dom/client"));
   ({ PromptCard } = await import("./PromptCard"));
   ({ PromptIndexCache } = await import("../../../lib/prompt-history/index-cache"));
-});
-
-after(() => {
-  for (const name of globals) {
-    const descriptor = saved.get(name);
-    if (descriptor) Object.defineProperty(globalThis, name, descriptor);
-    else delete (globalThis as Record<string, unknown>)[name];
-  }
-  delete (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
 });
 
 let root: Root | null = null;

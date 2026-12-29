@@ -7,12 +7,12 @@
  */
 
 import assert from "node:assert/strict";
-import { after, afterEach, before, beforeEach, describe, it, mock } from "node:test";
+import { afterEach, before, beforeEach, describe, it, mock } from "node:test";
 import { createElement } from "react";
 import type { Root } from "react-dom/client";
-import { JSDOM } from "jsdom";
 import { parseForgeLink, type ForgeLink, type GitHubLinkPreview } from "@orquester/api";
 
+import { installDom, matchMediaStub } from "../../../testing/dom";
 import type { ApiClient } from "../../../lib/api-client";
 
 let act: typeof import("react-dom/test-utils").act;
@@ -21,58 +21,16 @@ let ForgeLinkPill: typeof import("./ForgeLinkPill").ForgeLinkPill;
 let OrquesterProvider: typeof import("../../../context/orquester-context").OrquesterProvider;
 let AppChatHostProvider: typeof import("../chat-host-app").AppChatHostProvider;
 
-let dom: JSDOM;
-const globals = [
-  "window",
-  "document",
-  "HTMLElement",
-  "Element",
-  "Node",
-  "navigator",
-  "KeyboardEvent",
-  "MouseEvent",
-  "PointerEvent",
-  "FocusEvent",
-  "Event",
-  "localStorage",
-  "getComputedStyle",
-  "requestAnimationFrame",
-  "cancelAnimationFrame"
-] as const;
-const saved = new Map<string, PropertyDescriptor | undefined>();
+installDom({ pretendToBeVisual: true }, { matchMedia: matchMediaStub() });
+// jsdom lacks PointerEvent; a MouseEvent carries what React reads.
+Object.assign(globalThis, { PointerEvent: MouseEvent });
 
 before(async () => {
-  dom = new JSDOM("<!doctype html><body></body>", { url: "http://localhost/", pretendToBeVisual: true });
-  (dom.window as unknown as { matchMedia: unknown }).matchMedia = () => ({
-    matches: false,
-    addEventListener: () => undefined,
-    removeEventListener: () => undefined,
-    addListener: () => undefined,
-    removeListener: () => undefined
-  });
-  for (const name of globals) {
-    saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
-    const value =
-      (dom.window as unknown as Record<string, unknown>)[name] ??
-      // Older jsdom builds lack PointerEvent; a MouseEvent carries what React reads.
-      (name === "PointerEvent" ? (dom.window as unknown as Record<string, unknown>).MouseEvent : undefined);
-    Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
-  }
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   ({ act } = await import("react-dom/test-utils"));
   ({ createRoot } = await import("react-dom/client"));
   ({ ForgeLinkPill } = await import("./ForgeLinkPill"));
   ({ OrquesterProvider } = await import("../../../context/orquester-context"));
   ({ AppChatHostProvider } = await import("../chat-host-app"));
-});
-
-after(() => {
-  for (const name of globals) {
-    const descriptor = saved.get(name);
-    if (descriptor) Object.defineProperty(globalThis, name, descriptor);
-    else delete (globalThis as Record<string, unknown>)[name];
-  }
-  delete (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
 });
 
 const PR_URL = "https://github.com/acme/app/pull/12";

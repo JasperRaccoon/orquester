@@ -29,7 +29,7 @@ let updateThreadDraft: typeof import("./store")["updateThreadDraft"];
 import type { AgentChatTransport } from "./transport";
 let AgentChatCommandError: typeof import("./transport")["AgentChatCommandError"];
 import type { AgentChatTimelineRow } from "./contracts";
-import { activity, CLAUDE_WORKFLOW_ID, claudeWorkflow, ev, foldTurn, head, message, resetBuilders, snapshot, stamp } from "./test-helpers";
+import { activity, CLAUDE_WORKFLOW_ID, claudeWorkflow, ev, foldTurn, head, inertTransport, message, resetBuilders, snapshot, stamp } from "./test-helpers";
 
 /** A `localStorage` over the record `backing` returns, which a suite may replace per test. */
 function stubLocalStorage(backing: () => Record<string, string>): void {
@@ -72,6 +72,7 @@ function fakeTransport(): {
   let beforeAnswer: (() => void) | null = null;
 
   const transport: AgentChatTransport = {
+    ...inertTransport,
     stream(_sessionId, _options, handlers) {
       onFrames = handlers.onFrames;
       onGone = handlers.onGone ?? null;
@@ -109,30 +110,6 @@ function fakeTransport(): {
     },
     async read() {
       return { kind: "snapshot", thread: snapshot() };
-    },
-    async readItem() {
-      throw new Error("unused");
-    },
-    async readHistory() {
-      throw new Error("unused");
-    },
-    async search() {
-      throw new Error("unused");
-    },
-    async turnDiff() {
-      throw new Error("unused");
-    },
-    async providers() {
-      return { providers: [], hostInstanceId: "h1" };
-    },
-    async refreshProvider() {
-      throw new Error("unused");
-    },
-    async upload() {
-      return { type: "file", id: "/a/b", name: "b", sizeBytes: 1 };
-    },
-    async fetchAttachment() {
-      return new ArrayBuffer(0);
     }
   };
 

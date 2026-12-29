@@ -21,15 +21,11 @@ import type { ThreadActivityItem } from "@orquester/api/agent-chat";
 
 import type { ActivePlanState, AgentChatActions } from "./contracts";
 import type { ProposedPlanEntry } from "./entries.logic";
+import { asRecord } from "../json-record";
 
 // ---------------------------------------------------------------------------
 // The checklist
 // ---------------------------------------------------------------------------
-
-const asRecord = (value: unknown): Record<string, unknown> | null =>
-  value !== null && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
 
 function planStateFromActivity(activity: ThreadActivityItem): ActivePlanState | null {
   const payload = asRecord(activity.payload);

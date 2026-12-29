@@ -36,6 +36,7 @@ import type { ThreadActivityItem, ThreadItem } from "@orquester/api/agent-chat";
 
 import type { AgentChatTimelineRow, WorkLogEntry } from "../../../lib/agent-chat/contracts";
 import { itemsForAgent, sameItems, workLogEntryFromActivity } from "../../../lib/agent-chat/entries.logic";
+import { asRecord } from "../../../lib/json-record";
 
 /** The three frames of one tool call's lifecycle; they are one row. */
 const LIFECYCLE_KINDS: ReadonlySet<string> = new Set([
@@ -51,12 +52,6 @@ const TASK_KINDS: ReadonlySet<string> = new Set([
   "task.updated",
   "task.completed"
 ]);
-
-function asRecord(value: unknown): Record<string, unknown> | null {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
-}
 
 /**
  * The command, from the tool call's own input.

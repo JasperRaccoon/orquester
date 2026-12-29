@@ -51,18 +51,7 @@ import type { AgentChatThreadState, ThreadStore } from "./store";
 let createThreadStore: typeof import("./store")["createThreadStore"];
 import type { AgentChatTransport } from "./transport";
 let AgentChatCommandError: typeof import("./transport")["AgentChatCommandError"];
-import {
-  activity,
-  ev,
-  foldTurn,
-  head,
-  historyPage,
-  historyTurn,
-  message,
-  resetBuilders,
-  snapshot,
-  stamp
-} from "./test-helpers";
+import { activity, ev, foldTurn, head, historyPage, historyTurn, inertTransport, message, resetBuilders, snapshot, stamp } from "./test-helpers";
 
 type Destroyable = ThreadStore & { destroy?: () => void };
 
@@ -91,6 +80,7 @@ function fakeTransport() {
   let reads = 0;
 
   const transport: AgentChatTransport = {
+    ...inertTransport,
     stream(_sessionId, _options, handlers) {
       onFrames = handlers.onFrames;
       return { lastSeq: 0, hostInstanceId: null, retry: () => {}, close: () => {} };
@@ -99,42 +89,15 @@ function fakeTransport() {
       posted.push({ name, body: body as unknown as Record<string, unknown> });
       return { seq: posted.length };
     },
-    async switchAccount() {
-      return { seq: 0 };
-    },
-    async switchProfile() {
-      return { seq: 0 };
-    },
     async read() {
       reads += 1;
       return readAnswer();
-    },
-    async readItem() {
-      throw new Error("unused");
     },
     readHistory(sessionId, query) {
       historyCalls.push({ sessionId, query });
       const answer = deferred<ThreadHistoryPage>();
       pending.push(answer);
       return answer.promise;
-    },
-    async search() {
-      throw new Error("unused");
-    },
-    async turnDiff() {
-      throw new Error("unused");
-    },
-    async providers() {
-      return { providers: [], hostInstanceId: "h1" };
-    },
-    async refreshProvider() {
-      throw new Error("unused");
-    },
-    async upload() {
-      return { type: "file", id: "/a/b", name: "b", sizeBytes: 1 };
-    },
-    async fetchAttachment() {
-      return new ArrayBuffer(0);
     }
   };
 

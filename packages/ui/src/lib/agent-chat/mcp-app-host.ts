@@ -16,6 +16,7 @@ import {
   type McpAppCallToolResult,
   type McpAppReference
 } from "@orquester/api/agent-chat";
+import { asRecord, isRecord } from "../json-record";
 
 /** Requests an app may have in flight at once; more are refused, not queued. */
 const MAX_PENDING_REQUESTS = 16;
@@ -55,12 +56,6 @@ export type McpAppDownload =
   | { readonly kind: "embedded"; readonly name: string; readonly mimeType: string; readonly bytes: Uint8Array }
   | { readonly kind: "link"; readonly name: string; readonly uri: string; readonly mimeType?: string };
 
-function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : undefined;
-}
-
 function decodeBase64(text: string): Uint8Array | undefined {
   try {
     const binary = atob(text);
@@ -78,7 +73,7 @@ function decodeBase64(text: string): Uint8Array | undefined {
  */
 export function mcpResourceBytes(content: unknown): Uint8Array | undefined {
   const record = asRecord(content);
-  if (record === undefined) return undefined;
+  if (record === null) return undefined;
   if (typeof record.text === "string") return encoder.encode(record.text);
   if (typeof record.blob === "string") return decodeBase64(record.blob);
   return undefined;
@@ -242,7 +237,7 @@ export function makeMcpAppHost(options: McpAppHostOptions): McpAppHost {
       case "tools/call": {
         const name = params.name;
         const args = params.arguments ?? {};
-        if (typeof name !== "string" || name.trim() === "" || asRecord(args) === undefined) {
+        if (typeof name !== "string" || name.trim() === "" || !isRecord(args)) {
           fail(id, -32602, "tools/call needs a tool name and object arguments.");
           return;
         }
@@ -311,7 +306,7 @@ export function makeMcpAppHost(options: McpAppHostOptions): McpAppHost {
           fail(id, -32601, "This agent cannot take context from an app.");
           return;
         }
-        if ((content !== undefined && !Array.isArray(content)) || (structured !== undefined && asRecord(structured) === undefined)) {
+        if ((content !== undefined && !Array.isArray(content)) || (structured !== undefined && !isRecord(structured))) {
           fail(id, -32602, "Model context needs content blocks or an object of structured content.");
           return;
         }
@@ -385,7 +380,7 @@ export function makeMcpAppHost(options: McpAppHostOptions): McpAppHost {
   const handle: McpAppHost = {
     receive: (data) => {
       const message = asRecord(data);
-      if (disposed || message === undefined || message.jsonrpc !== "2.0") return;
+      if (disposed || message === null || message.jsonrpc !== "2.0") return;
       if (jsonBytes(message) > MCP_APP_MAX_MESSAGE_BYTES) {
         if (isId(message.id) && typeof message.method === "string") fail(message.id, -32600, "Message too large.");
         return;
@@ -465,9 +460,9 @@ function readDownloads(contents: unknown): ReadonlyArray<McpAppDownload> | undef
   const files: McpAppDownload[] = [];
   for (const value of contents) {
     const entry = asRecord(value);
-    if (entry === undefined) return undefined;
+    if (entry === null) return undefined;
     const resource = asRecord(entry.resource);
-    if (entry.type === "resource" && resource !== undefined) {
+    if (entry.type === "resource" && resource !== null) {
       const bytes = mcpResourceBytes(resource);
       if (bytes === undefined) return undefined;
       files.push({

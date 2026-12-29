@@ -3,7 +3,8 @@ import { after, afterEach, before, beforeEach, describe, it, mock } from "node:t
 import { createElement } from "react";
 import { act } from "react-dom/test-utils";
 import { createRoot, type Root } from "react-dom/client";
-import { JSDOM, VirtualConsole } from "jsdom";
+import { VirtualConsole } from "jsdom";
+import { installDom } from "../../../../testing/dom.ts";
 import { MermaidBlock } from "./MermaidBlock.tsx";
 import { setPeleLoader, type PeleEngine } from "./mermaid-engine.ts";
 
@@ -14,47 +15,22 @@ import { setPeleLoader, type PeleEngine } from "./mermaid-engine.ts";
 
 const FLOWCHART = 'flowchart LR\n  A[Start] --> B{Is it?}\n  B -->|Yes| C[OK]\n  click A "https://evil.example/"';
 
-let dom: JSDOM;
 let container: HTMLElement;
 let root: Root;
 const savedConsoleError = console.error;
-const globals = ["window", "document", "HTMLElement", "Node", "navigator", "DOMParser", "XMLSerializer", "getComputedStyle"] as const;
-const saved = new Map<string, PropertyDescriptor | undefined>();
-
-before(() => {
-  // Pele probes for a canvas to measure text and falls back without one; jsdom
-  // reports the missing canvas as an error, which is noise here.
-  const virtualConsole = new VirtualConsole();
-  virtualConsole.on("jsdomError", (error) => {
-    if (!/HTMLCanvasElement\.prototype\.getContext/.test(error.message)) savedConsoleError(error);
-  });
-  dom = new JSDOM("<!doctype html><body></body>", { url: "http://localhost/", virtualConsole });
-  // Pele waits for its host to have a width; jsdom lays nothing out.
-  Object.defineProperty(dom.window.HTMLElement.prototype, "clientWidth", { configurable: true, get: () => 640 });
-  for (const name of globals) {
-    saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
-    Object.defineProperty(globalThis, name, {
-      value:
-        name === "getComputedStyle"
-          ? dom.window.getComputedStyle.bind(dom.window)
-          : (dom.window as unknown as Record<string, unknown>)[name],
-      configurable: true,
-      writable: true
-    });
-  }
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-});
-
 after(() => {
   setPeleLoader(null);
-  for (const name of globals) {
-    const descriptor = saved.get(name);
-    if (descriptor) Object.defineProperty(globalThis, name, descriptor);
-    else delete (globalThis as Record<string, unknown>)[name];
-  }
-  delete (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
   console.error = savedConsoleError;
 });
+// Pele probes for a canvas to measure text and falls back without one; jsdom
+// reports the missing canvas as an error, which is noise here.
+const virtualConsole = new VirtualConsole();
+virtualConsole.on("jsdomError", (error) => {
+  if (!/HTMLCanvasElement\.prototype\.getContext/.test(error.message)) savedConsoleError(error);
+});
+const dom = installDom({ virtualConsole });
+// Pele waits for its host to have a width; jsdom lays nothing out.
+Object.defineProperty(dom.window.HTMLElement.prototype, "clientWidth", { get: () => 640 });
 
 beforeEach(() => {
   mock.timers.enable({ apis: ["setTimeout"] });

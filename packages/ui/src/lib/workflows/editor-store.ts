@@ -42,8 +42,9 @@ import {
 
 import { errorStatus } from "../error-text";
 import { SnapshotHistory } from "./history";
-import { isRecord, sanitizeWorkflowRecord } from "./sanitize";
+import { sanitizeWorkflowRecord } from "./sanitize";
 import { errorCode, errorText, workflowsStore } from "./store";
+import { isRecord } from "../json-record";
 
 /** Autosave fires this long after the last change. */
 const AUTOSAVE_DELAY_MS = 600;

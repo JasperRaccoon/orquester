@@ -5,7 +5,7 @@
  */
 
 import assert from "node:assert/strict";
-import { after, afterEach, before, beforeEach, describe, it, mock } from "node:test";
+import { afterEach, before, beforeEach, describe, it, mock } from "node:test";
 import { createElement } from "react";
 import type { Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
@@ -15,6 +15,7 @@ import { OrquesterProvider } from "../../context/orquester-context";
 import type { ApiClient } from "../../lib/api-client";
 import { useAppStore } from "../../store/app";
 import { openAgentProfileEditor } from "../right-rail/agent-profile/editor-bridge";
+import { installDom, matchMediaStub } from "../../testing/dom";
 
 // Loaded once the DOM globals exist: react-dom decides at load time which DOM events it can use
 // (the editor's text fields need the `input` event).
@@ -22,41 +23,15 @@ let act: typeof import("react-dom/test-utils").act;
 let createRoot: typeof import("react-dom/client").createRoot;
 let SettingsModal: typeof import("./SettingsModal").SettingsModal;
 
-let dom: JSDOM;
-const globals = ["window", "Window", "document", "HTMLElement", "Element", "Node", "navigator", "KeyboardEvent", "MouseEvent", "Event", "MutationObserver", "localStorage"] as const;
-const saved = new Map<string, PropertyDescriptor | undefined>();
+// A desktop viewport: `useIsDesktop` reads `(min-width: 768px)`.
+const dom = installDom({ pretendToBeVisual: true }, { matchMedia: matchMediaStub((query) => query === "(min-width: 768px)") });
 
 before(async () => {
-  dom = new JSDOM("<!doctype html><body></body>", { url: "http://localhost/", pretendToBeVisual: true });
-  // A desktop viewport: `useIsDesktop` reads `(min-width: 768px)`.
-  (dom.window as unknown as { matchMedia: unknown }).matchMedia = (query: string) => ({
-    matches: query === "(min-width: 768px)",
-    addEventListener: () => undefined,
-    removeEventListener: () => undefined
-  });
   // JSDOM does no layout: the modal scrolls a new page to its top.
   (dom.window.HTMLElement.prototype as unknown as { scrollTo: () => void }).scrollTo = () => undefined;
-  for (const name of globals) {
-    saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
-    Object.defineProperty(globalThis, name, {
-      value: (dom.window as unknown as Record<string, unknown>)[name],
-      configurable: true,
-      writable: true
-    });
-  }
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   ({ act } = await import("react-dom/test-utils"));
   ({ createRoot } = await import("react-dom/client"));
   ({ SettingsModal } = await import("./SettingsModal"));
-});
-
-after(() => {
-  for (const name of globals) {
-    const descriptor = saved.get(name);
-    if (descriptor) Object.defineProperty(globalThis, name, descriptor);
-    else delete (globalThis as Record<string, unknown>)[name];
-  }
-  delete (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
 });
 
 const mcp: ProfileItem = {

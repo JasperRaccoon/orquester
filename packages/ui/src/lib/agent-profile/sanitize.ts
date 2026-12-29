@@ -24,12 +24,10 @@ import {
   type ProfileItemWarning,
   type ProfileMutationResponse
 } from "@orquester/api";
+import { isRecord } from "../json-record";
 
 const SOURCE_TYPES: readonly ProfileItemSourceType[] = ["user", "plugin", "inherited", "bundled", "orquester", "cli"];
 const WARNING_ACTIONS = ["trust", "open-file"] as const;
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 const str = (value: unknown): string | undefined => (typeof value === "string" ? value : undefined);
 const nonEmpty = (value: unknown): string | undefined =>

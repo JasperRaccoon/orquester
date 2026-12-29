@@ -50,6 +50,7 @@ import {
   type TimelineRowsProjection
 } from "./rows.logic";
 import { AgentChatCommandError } from "./transport";
+import { isRecord } from "../json-record";
 
 /** How many older pages (400 activities each) a reveal may pull in before it gives up. */
 export const HISTORY_REVEAL_PAGE_CAP = 25;
@@ -112,9 +113,6 @@ export const EMPTY_HISTORY: AgentChatHistoryState = {
 // ---------------------------------------------------------------------------
 // Bounds and resets
 // ---------------------------------------------------------------------------
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 const isNullableString = (value: unknown): value is string | null =>
   value === null || typeof value === "string";

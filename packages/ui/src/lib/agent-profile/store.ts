@@ -51,6 +51,7 @@ import { browserStorage } from "../browser-storage";
 import { errorStatus } from "../error-text";
 import { agentProfileErrorCode, agentProfileErrorText } from "./errors";
 import { sanitizeAgentProfileSnapshot, sanitizeMutationResponse, sanitizeOverview } from "./sanitize";
+import { asRecord } from "../json-record";
 
 /** The routes this store calls — `ApiClient` satisfies it; tests pass a fake. */
 export interface AgentProfileApi {
@@ -602,10 +603,6 @@ interface AgentProfilePrefs {
   agent: AgentProfileAgentId | null;
   /** The kind tab last shown per agent — only kinds that agent has. */
   tabs: Partial<Record<AgentProfileAgentId, ProfileItemKind>>;
-}
-
-function asRecord(value: unknown): Record<string, unknown> | null {
-  return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
 }
 
 function parseJsonRecord(raw: string | null | undefined): Record<string, unknown> | null {

@@ -39,6 +39,7 @@ import {
 } from "../../../../packages/ui/src/lib/agent-chat/reducer.logic";
 
 import type { EmbedLoaders, EmbedPendingRequest } from "./types";
+import { isRecord } from "../../../../packages/ui/src/lib/json-record";
 
 /** What the element renders: replaced whole on every change, kept otherwise. */
 export interface EmbedThreadView {
@@ -60,9 +61,6 @@ const project = (reducer: AgentChatReducerState, layers: TimelineLayers): Timeli
 // ---------------------------------------------------------------------------
 // Frames from the host
 // ---------------------------------------------------------------------------
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 /**
  * A frame this bundle knows, by the fields `applyFrame` reads first — or

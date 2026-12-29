@@ -4,11 +4,8 @@ import assert from "node:assert/strict";
 import { after, before, beforeEach, it } from "node:test";
 import { act, createElement, useRef } from "react";
 import type { Root } from "react-dom/client";
-import { JSDOM } from "jsdom";
+import { installDom } from "../../testing/dom";
 
-const globals = ["window", "document", "HTMLElement", "Element", "Node", "navigator"] as const;
-const saved = new Map<string, PropertyDescriptor | undefined>();
-let dom: JSDOM;
 let root: Root;
 let useDesktopHiddenInput: typeof import("./DesktopKeyboard").useDesktopHiddenInput;
 let sent: unknown[];
@@ -19,25 +16,17 @@ const Field = ({ apple }: { apple: boolean }) => {
   return createElement("input", { ref });
 };
 
+after(() => {
+  act(() => root.unmount());
+});
+
+const dom = installDom();
+document.body.innerHTML = "<main></main>";
+
 before(async () => {
-  dom = new JSDOM("<!doctype html><body><main></main></body>", { url: "http://localhost/" });
-  for (const name of globals) {
-    saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
-    Object.defineProperty(globalThis, name, { value: (dom.window as unknown as Record<string, unknown>)[name], configurable: true, writable: true });
-  }
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const { createRoot } = await import("react-dom/client");
   ({ useDesktopHiddenInput } = await import("./DesktopKeyboard"));
   root = createRoot(document.querySelector("main")!);
-});
-
-after(() => {
-  act(() => root.unmount());
-  for (const [name, descriptor] of saved) {
-    if (descriptor) Object.defineProperty(globalThis, name, descriptor);
-    else delete (globalThis as Record<string, unknown>)[name];
-  }
-  delete (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
 });
 
 beforeEach(() => {

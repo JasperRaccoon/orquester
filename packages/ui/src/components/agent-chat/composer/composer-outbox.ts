@@ -63,6 +63,7 @@ import {
   parsePersistedContextRecords
 } from "../../../lib/agent-chat/composer.logic";
 import type { QueuedComposerMessage } from "../../../lib/agent-chat/contracts";
+import { isRecord } from "../../../lib/json-record";
 
 /** The tab's `sessionStorage` key. */
 export const COMPOSER_OUTBOX_KEY = "orquester:agent-chat-outbox";
@@ -212,11 +213,6 @@ export function outboxQueueFresh(input: {
 // ---------------------------------------------------------------------------
 // Load (field-wise, with a fallback)
 // ---------------------------------------------------------------------------
-
-type UnknownRecord = Record<string, unknown>;
-
-const isRecord = (value: unknown): value is UnknownRecord =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 const isId = (value: unknown): value is string => typeof value === "string" && value.length > 0;
 

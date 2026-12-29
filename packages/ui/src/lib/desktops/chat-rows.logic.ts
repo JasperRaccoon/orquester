@@ -10,6 +10,7 @@
 
 import { isDesktopActionKind, type DesktopActionKind } from "@orquester/api";
 import { sessionToolNameOfData, sessionToolReferences } from "@orquester/api/agent-chat";
+import { isRecord } from "../json-record";
 
 /** The result key the daemon keeps through slimming (`SESSION_TOOL_REFERENCE_KEYS`). */
 export const DESKTOP_TOOL_REFERENCE_KEY = "desktopRef";
@@ -26,10 +27,6 @@ export interface DesktopRowLink {
 
 /** The desktop's title as the store knows it. */
 export type DesktopTitleResolver = (desktopId: string) => string | undefined;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 const ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const SCREENSHOT_ID = /^[A-Za-z0-9_-]{1,64}$/;

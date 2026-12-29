@@ -4,27 +4,25 @@ import assert from "node:assert/strict";
 import { after, before, it } from "node:test";
 import { act, createElement } from "react";
 import type { Root } from "react-dom/client";
-import { JSDOM } from "jsdom";
 
 import type { ApiClient } from "../../lib/api-client";
 import type { ProjectSummary, WorkspaceSummary } from "@orquester/api";
+import { installDom } from "../../testing/dom";
 
-const globals = ["window", "document", "HTMLElement", "Element", "Node", "navigator", "localStorage", "requestAnimationFrame", "cancelAnimationFrame"] as const;
-const saved = new Map<string, PropertyDescriptor | undefined>();
-let dom: JSDOM;
 let root: Root;
 let palette: typeof import("./CommandPalette");
 
 const project = (name: string) => ({ name, path: `/ws/acme/${name}`, workspace: "acme", isArchived: false }) as unknown as ProjectSummary;
 
+after(async () => {
+  await act(async () => root.unmount());
+});
+
+const dom = installDom({ pretendToBeVisual: true });
+document.body.innerHTML = "<main></main>";
+
 before(async () => {
-  dom = new JSDOM("<!doctype html><body><main></main></body>", { url: "http://localhost/", pretendToBeVisual: true });
   dom.window.Element.prototype.scrollIntoView = () => undefined;
-  for (const name of globals) {
-    saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
-    Object.defineProperty(globalThis, name, { value: (dom.window as unknown as Record<string, unknown>)[name], configurable: true, writable: true });
-  }
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const { createRoot } = await import("react-dom/client");
   const { OrquesterProvider } = await import("../../context/orquester-context");
   const { useAppStore } = await import("../../store/app");
@@ -35,15 +33,6 @@ before(async () => {
   await act(async () =>
     root.render(createElement(OrquesterProvider, { runtime: "web", api, useTitlebar: false, children: createElement(palette.CommandPalette) }))
   );
-});
-
-after(async () => {
-  await act(async () => root.unmount());
-  for (const [name, descriptor] of saved) {
-    if (descriptor) Object.defineProperty(globalThis, name, descriptor);
-    else delete (globalThis as Record<string, unknown>)[name];
-  }
-  delete (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
 });
 
 it("the keys that pick and confirm an IME candidate neither move the highlight nor open a row", async () => {

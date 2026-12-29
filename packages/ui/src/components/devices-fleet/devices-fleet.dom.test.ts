@@ -6,10 +6,9 @@
  */
 
 import assert from "node:assert/strict";
-import { after, afterEach, before, beforeEach, describe, it } from "node:test";
+import { afterEach, before, beforeEach, describe, it } from "node:test";
 import { createElement } from "react";
 import type { Root } from "react-dom/client";
-import { JSDOM } from "jsdom";
 
 import { DEVICES_PLUGIN_ID, type DevicesStateResponse, type PluginInfo, type SessionSummary } from "@orquester/api";
 
@@ -17,6 +16,7 @@ import type { ApiClient } from "../../lib/api-client";
 import { knowledgePlugin } from "../../lib/knowledge/fixtures.test-helpers";
 import { fixtureLease, fleetFixture } from "./fixtures.test-helpers";
 import type { ThumbnailDeps } from "./thumbnail-poller";
+import { installDom } from "../../testing/dom";
 
 // Loaded once the DOM globals exist: react-dom decides at load time which DOM events it can use.
 let act: typeof import("react-dom/test-utils").act;
@@ -30,21 +30,9 @@ let takeSessionDeepLink: typeof import("../../lib/session-deep-link").takeSessio
 let selectedDeviceLease: typeof import("../../lib/devices/panel-focus").selectedDeviceLease;
 let resetDevicePanelFocus: typeof import("../../lib/devices/panel-focus").resetDevicePanelFocus;
 
-let dom: JSDOM;
-const globals = ["window", "document", "HTMLElement", "Element", "Node", "navigator", "KeyboardEvent", "MouseEvent", "Event", "localStorage"] as const;
-const saved = new Map<string, PropertyDescriptor | undefined>();
+installDom();
 
 before(async () => {
-  dom = new JSDOM("<!doctype html><body></body>", { url: "http://localhost/" });
-  for (const name of globals) {
-    saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
-    Object.defineProperty(globalThis, name, {
-      value: (dom.window as unknown as Record<string, unknown>)[name],
-      configurable: true,
-      writable: true
-    });
-  }
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   ({ act } = await import("react-dom/test-utils"));
   ({ createRoot } = await import("react-dom/client"));
   ({ ActivityBar } = await import("../sidebar/ActivityBar"));
@@ -54,15 +42,6 @@ before(async () => {
   ({ resetDevices } = await import("../../lib/devices/store"));
   ({ takeSessionDeepLink } = await import("../../lib/session-deep-link"));
   ({ selectedDeviceLease, resetDevicePanelFocus } = await import("../../lib/devices/panel-focus"));
-});
-
-after(() => {
-  for (const name of globals) {
-    const descriptor = saved.get(name);
-    if (descriptor) Object.defineProperty(globalThis, name, descriptor);
-    else delete (globalThis as Record<string, unknown>)[name];
-  }
-  delete (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
 });
 
 const devicesPlugin = (enabled: boolean): PluginInfo => ({ ...knowledgePlugin(enabled), id: DEVICES_PLUGIN_ID, name: "Device simulators" });

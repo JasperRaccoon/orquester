@@ -54,6 +54,7 @@ import {
   type UpdateSecretFilesRequest
 } from "@orquester/api";
 import { isValidName } from "@orquester/config";
+import { isRecord } from "../json-record";
 
 /** The routes this store calls — `ApiClient` satisfies it; tests pass a fake. */
 export interface SecretFilesApi {
@@ -121,9 +122,6 @@ const SUPERSEDED_BOOTS_MAX = 32;
 // ---------------------------------------------------------------------------
 // Wire validation
 // ---------------------------------------------------------------------------
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 const nonEmpty = (value: unknown): value is string => typeof value === "string" && value.length > 0;
 

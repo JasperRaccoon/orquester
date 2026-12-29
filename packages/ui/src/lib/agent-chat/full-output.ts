@@ -37,6 +37,7 @@ import {
 
 import { PROMPT_CUT_AT_REST_NOTE } from "./agent-prompt.logic";
 import type { WorkLogEntry } from "./contracts";
+import { asRecord } from "../json-record";
 
 /**
  * Where a row's whole output is read: its item, or — first — its call's
@@ -91,11 +92,6 @@ export type FullOutput =
   | { kind: "streamed"; text: string; running: boolean; cut: boolean }
   | { kind: "kept"; text: string }
   | { kind: "item"; item: ThreadItem };
-
-const asRecord = (value: unknown): Record<string, unknown> | null =>
-  typeof value === "object" && value !== null && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
 
 /** The host's join as the viewer shows it, or `null` when it holds nothing to show. */
 function streamedFrom(join: ThreadItemOutputResponse | null): FullOutput | null {

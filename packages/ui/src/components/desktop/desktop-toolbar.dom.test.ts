@@ -1,38 +1,23 @@
 /** The desktop's toolbar in a DOM: the window pills under a finger, and the clipboard panel. */
 
 import assert from "node:assert/strict";
-import { after, afterEach, before, beforeEach, it, mock } from "node:test";
+import { afterEach, before, beforeEach, it, mock } from "node:test";
 import { act, createElement } from "react";
 import type { Root } from "react-dom/client";
-import { JSDOM } from "jsdom";
 import type { DesktopSummary, DesktopWindow, DesktopWindowAction } from "@orquester/api";
 
 import type { DesktopToolbarProps } from "./DesktopToolbar";
+import { installDom } from "../../testing/dom";
 
-const globals = ["window", "document", "HTMLElement", "Element", "Node", "navigator"] as const;
-const saved = new Map<string, PropertyDescriptor | undefined>();
-let dom: JSDOM;
 let createRoot: typeof import("react-dom/client").createRoot;
 let DesktopToolbar: typeof import("./DesktopToolbar").DesktopToolbar;
 let root: Root;
 
+const dom = installDom({ url: "http://192.168.1.20/", pretendToBeVisual: true });
+
 before(async () => {
-  dom = new JSDOM("<!doctype html><body></body>", { url: "http://192.168.1.20/", pretendToBeVisual: true });
-  for (const name of globals) {
-    saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
-    Object.defineProperty(globalThis, name, { value: (dom.window as unknown as Record<string, unknown>)[name], configurable: true, writable: true });
-  }
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   ({ createRoot } = await import("react-dom/client"));
   ({ DesktopToolbar } = await import("./DesktopToolbar"));
-});
-
-after(() => {
-  for (const [name, descriptor] of saved) {
-    if (descriptor) Object.defineProperty(globalThis, name, descriptor);
-    else delete (globalThis as Record<string, unknown>)[name];
-  }
-  delete (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
 });
 
 beforeEach(() => {

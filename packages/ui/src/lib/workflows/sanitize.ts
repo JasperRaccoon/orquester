@@ -35,9 +35,7 @@ import type {
   WorkflowTriggerKind,
   WorkflowTriggerSummary
 } from "@orquester/api";
-
-export const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
+import { isRecord } from "../json-record";
 
 const str = (value: unknown): string | undefined => (typeof value === "string" ? value : undefined);
 const nonEmpty = (value: unknown): string | undefined =>

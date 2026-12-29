@@ -4,41 +4,31 @@ import assert from "node:assert/strict";
 import { after, before, it } from "node:test";
 import { act, createElement } from "react";
 import type { Root } from "react-dom/client";
-import { JSDOM } from "jsdom";
 import type { BrowserClientMessage, BrowserSummary } from "@orquester/api";
 
 import type { ApiClient } from "../../lib/api-client";
+import { installDom } from "../../testing/dom";
 
-const globals = ["window", "document", "HTMLElement", "Element", "Node", "navigator", "Event", "localStorage"] as const;
-const saved = new Map<string, PropertyDescriptor | undefined>();
 let root: Root;
 let setApi: (api: ApiClient | null) => void;
 let BrowserView: typeof import("./BrowserView").BrowserView;
 
+after(async () => {
+  await act(async () => root.unmount());
+  setApi(null);
+});
+
+const dom = installDom({ pretendToBeVisual: true });
+document.body.innerHTML = "<main></main>";
+
 before(async () => {
-  const dom = new JSDOM("<!doctype html><body><main></main></body>", { url: "http://localhost/", pretendToBeVisual: true });
-  for (const name of globals) {
-    saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
-    Object.defineProperty(globalThis, name, { value: (dom.window as unknown as Record<string, unknown>)[name], configurable: true, writable: true });
-  }
   // The canvas shows the mobile viewport at its own size: a client point is the page's point.
   dom.window.HTMLCanvasElement.prototype.getBoundingClientRect = () => new dom.window.DOMRect(0, 0, 390, 844);
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const { createRoot } = await import("react-dom/client");
   const { useAppStore } = await import("../../store/app");
   setApi = (api) => useAppStore.setState({ api });
   ({ BrowserView } = await import("./BrowserView"));
   root = createRoot(document.querySelector("main")!);
-});
-
-after(async () => {
-  await act(async () => root.unmount());
-  setApi(null);
-  for (const [name, descriptor] of saved) {
-    if (descriptor) Object.defineProperty(globalThis, name, descriptor);
-    else delete (globalThis as Record<string, unknown>)[name];
-  }
-  delete (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
 });
 
 const browser: BrowserSummary = {

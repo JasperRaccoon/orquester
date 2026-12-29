@@ -41,7 +41,7 @@ let releaseThreadStore: typeof import("./store")["releaseThreadStore"];
 let retainThreadStore: typeof import("./store")["retainThreadStore"];
 import type { AgentChatTransport } from "./transport";
 let AgentChatCommandError: typeof import("./transport")["AgentChatCommandError"];
-import { head, snapshot, stamp } from "./test-helpers";
+import { head, inertTransport, snapshot, stamp } from "./test-helpers";
 
 const DRAFTS_KEY = "orquester:agent-chat-drafts";
 const COMPOSER_OUTBOX_KEY = "orquester:agent-chat-outbox";
@@ -96,10 +96,8 @@ interface Attempt {
 function fakeHost() {
   const attempts: Attempt[] = [];
   let onFrames: ((frames: AgentChatStreamFrame[]) => void) | null = null;
-  const unused = async (): Promise<never> => {
-    throw new Error("unused");
-  };
   const transport: AgentChatTransport = {
+    ...inertTransport,
     stream(_sessionId, _options, handlers) {
       onFrames = handlers.onFrames;
       return { lastSeq: 0, hostInstanceId: null, retry: () => {}, close: () => {} };
@@ -114,21 +112,6 @@ function fakeHost() {
           fail: reject
         });
       });
-    },
-    switchAccount: unused,
-    switchProfile: unused,
-    read: unused,
-    readItem: unused,
-    readHistory: unused,
-    search: unused,
-    turnDiff: unused,
-    async providers() {
-      return { providers: [], hostInstanceId: "h1" };
-    },
-    refreshProvider: unused,
-    upload: unused,
-    async fetchAttachment() {
-      return new ArrayBuffer(0);
     }
   };
   return {

@@ -6,6 +6,7 @@
 
 import type { DuoPose } from "./stream/types";
 import type { AndroidFoldPosture } from "./three/DeviceAndroidFoldControls";
+import { isRecord } from "../../lib/json-record";
 
 export interface AndroidFoldState {
   supported: boolean;
@@ -20,8 +21,6 @@ export function androidFoldPose(posture: AndroidFoldPosture | null): DuoPose | n
   if (posture === null) return null;
   return posture === "closed" ? "closed" : posture === "opened" ? "open" : "book";
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
 /** The route's answer, or null when it is not one. */
 function parseAndroidFold(payload: unknown): AndroidFoldState | null {
