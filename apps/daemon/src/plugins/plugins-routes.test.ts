@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { createWriteStream } from "node:fs";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { type TestContext, test } from "node:test";
@@ -19,10 +18,10 @@ import {
   pluginRoutes
 } from "@orquester/api";
 import { readFile } from "node:fs/promises";
-import { createDefaultClientConfig, createDefaultDaemonConfig, pluginsConfigPath } from "@orquester/config";
+import { pluginsConfigPath } from "@orquester/config";
 import Fastify, { type InjectOptions } from "fastify";
 import { Broadcaster } from "../broadcaster.ts";
-import { createServer } from "../index.ts";
+import { testServer } from "../server-testing.ts";
 import { PluginsService, publishPluginEvents } from "./plugins-service.ts";
 import { registerPluginRoutes } from "./routes.ts";
 import { combinedRegistryDeps, fakeRegistry, publish, tempRoot } from "./testing.ts";
@@ -36,9 +35,6 @@ import { testAuthSessions } from "../auth/testing.ts";
 // enabling triggering the first install, the broadcast payload, and auth on
 // the remote transport. Nothing listens.
 
-type CreateServerArgs = Parameters<typeof createServer>;
-const USERNAME = "admin";
-const PASSWORD_HASH = "$2a$12$0123456789012345678901uFAKEfakeFAKEfakeFAKEfa";
 const { authSessions: AUTH_SESSIONS, bearer: BEARER } = await testAuthSessions();
 const ID = TS_RUST_PLUGIN_ID;
 
@@ -85,22 +81,9 @@ async function harness(t: TestContext, options: { mode?: "local" | "remote"; see
   publishPluginEvents(plugins, broadcaster);
   await plugins.start();
 
-  const config = createDefaultDaemonConfig({ env: {} });
-  config.transports.http.username = USERNAME;
-  config.transports.http.passwordHash = PASSWORD_HASH;
-  const resolved = {
-    baseDir,
-    daemonDir: join(baseDir, "daemon"),
-    workspacesDir,
-    workspacesMetaFile: join(baseDir, "daemon", "workspaces.json"),
-    fsRoot: workspacesDir
-  } as unknown as CreateServerArgs[1];
   const mode = options.mode ?? "local";
-  const app = createServer(
-    config,
-    resolved,
-    createDefaultClientConfig(join(root, "daemon.sock")),
-    createWriteStream("/dev/null"),
+  const app = testServer(
+    workspacesDir,
     {
       authSessions: AUTH_SESSIONS,
       plugins,
@@ -112,8 +95,8 @@ async function harness(t: TestContext, options: { mode?: "local" | "remote"; see
       accounts: { unbindWorkspace: async () => {} },
       todos: { deleteByWorkspace: async () => {} },
       savedPrompts: { deleteForWorkspace: async () => {} }
-    } as unknown as CreateServerArgs[4],
-    { mode }
+    },
+    mode
   );
   t.after(async () => {
     await app.close();

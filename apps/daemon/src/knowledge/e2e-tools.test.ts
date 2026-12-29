@@ -13,7 +13,7 @@
  */
 
 import assert from "node:assert/strict";
-import { createWriteStream, realpathSync } from "node:fs";
+import { realpathSync } from "node:fs";
 import { mkdtemp, readFile, readdir, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -44,8 +44,6 @@ import {
   type KnowledgeWorkerTask
 } from "@orquester/api";
 import {
-  createDefaultClientConfig,
-  createDefaultDaemonConfig,
   knowledgeEntriesDir,
   knowledgeGraphDir,
   knowledgeGraphPluginDir,
@@ -56,7 +54,6 @@ import {
 } from "@orquester/config";
 import yauzl from "yauzl";
 
-import { createServer } from "../index.ts";
 import { catalogFor } from "../mcp/catalog/index.ts";
 import type { ThreadCaller } from "../mcp/catalog/contract.ts";
 import { testCaller } from "../mcp/catalog/approval-double.ts";
@@ -65,6 +62,7 @@ import { executeToolCall } from "../mcp/executor.ts";
 import { chatSummary } from "../mcp/fixtures.ts";
 import { FakeDaemonApi } from "../mcp/testing.ts";
 import { exists } from "../path-probes.ts";
+import { testServer } from "../server-testing.ts";
 import { SessionProfileService } from "../session-profiles/service.ts";
 import { SessionProfileStore } from "../session-profiles/store.ts";
 import { KNOWLEDGE_WORKER_TOOLS } from "../session-tools/manifest.ts";
@@ -76,8 +74,6 @@ import { FAKE_RUNTIME, FakeWorkerPort, fakeSpawn } from "./linking/testing.ts";
 import { silentLogger } from "./search/test-fakes.ts";
 import { KnowledgeService, type KnowledgeSessionInfo } from "./service.ts";
 import { FakeKnowledgePlugins, FakeRuntime, fakeEmbedders } from "./test-fakes.ts";
-
-type CreateServerArgs = Parameters<typeof createServer>;
 
 async function harness(t: TestContext) {
   const root = realpathSync(await mkdtemp(join(tmpdir(), "kg-e2e-")));
@@ -150,15 +146,7 @@ async function harness(t: TestContext) {
     embedders: embedders.factory,
     logger
   });
-  const resolved = { daemonDir: join(appdir, "daemon"), baseDir: appdir, workspacesDir, workspacesMetaFile: join(root, "workspaces.json"), fsRoot: workspacesDir };
-  const app = createServer(
-    createDefaultDaemonConfig({ env: {} }),
-    resolved as unknown as CreateServerArgs[1],
-    createDefaultClientConfig(join(root, "daemon.sock")),
-    createWriteStream("/dev/null"),
-    { knowledge } as unknown as CreateServerArgs[4],
-    { mode: "local" }
-  );
+  const app = testServer(workspacesDir, { knowledge }, "local");
   t.after(async () => {
     await app.close();
     await knowledge.stop();

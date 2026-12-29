@@ -1,12 +1,10 @@
 import assert from "node:assert/strict";
-import { createWriteStream } from "node:fs";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import type { SessionSummary } from "@orquester/api";
-import { createDefaultClientConfig, createDefaultDaemonConfig } from "@orquester/config";
-import { createServer } from "../index.js";
+import { testServer } from "../server-testing.ts";
 import type { CreateAgentChatRequest } from "./service.ts";
 import { chatTab } from "./testing.ts";
 
@@ -14,24 +12,14 @@ import { chatTab } from "./testing.ts";
 // of project-create-routes.test.ts — nothing listens and no host exists: `agentChat.createSession`
 // is a fake that records what the route handed it.
 
-type CreateServerArgs = Parameters<typeof createServer>;
-
 const OWNER = { kind: "workflow", workflowId: "wf-1", runId: "run-1", nodeId: "node-1" } as const;
 
 async function harness(): Promise<{
   created: CreateAgentChatRequest[];
-  inject: ReturnType<typeof createServer>["inject"];
+  inject: ReturnType<typeof testServer>["inject"];
   close: () => Promise<void>;
 }> {
   const root = await mkdtemp(join(tmpdir(), "orquester-owner-"));
-  const workspacesDir = join(root, "workspaces");
-  await mkdir(workspacesDir, { recursive: true });
-  const resolved = {
-    daemonDir: join(root, "daemon"),
-    workspacesDir,
-    workspacesMetaFile: join(root, "daemon", "workspaces.json"),
-    fsRoot: workspacesDir
-  } as unknown as CreateServerArgs[1];
   const created: CreateAgentChatRequest[] = [];
   const services = {
     sessions: { list: () => [] },
@@ -49,15 +37,8 @@ async function harness(): Promise<{
         });
       }
     }
-  } as unknown as CreateServerArgs[4];
-  const app = createServer(
-    createDefaultDaemonConfig({ env: {} }),
-    resolved,
-    createDefaultClientConfig(join(root, "daemon.sock")),
-    createWriteStream("/dev/null"),
-    services,
-    { mode: "local" }
-  );
+  };
+  const app = testServer(root, services, "local");
   return {
     created,
     inject: app.inject.bind(app),
