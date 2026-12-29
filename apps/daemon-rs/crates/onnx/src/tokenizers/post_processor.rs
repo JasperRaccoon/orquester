@@ -1,5 +1,5 @@
 //! `create_post_processor` and the post-processors: the special tokens around the text.
-use super::js::{property_of_undefined, string, text};
+use super::js::{string, text};
 use super::model::Token;
 use rt_core::{Error, Result};
 use serde_json::Value;
@@ -32,7 +32,7 @@ impl PostProcessor {
         }
         let framed = |roberta: bool| -> Result<Self> {
             let first = |key: &str| {
-                let value = config.get(key).ok_or_else(|| property_of_undefined("0"))?;
+                let value = config.get(key).ok_or_else(|| Error::undefined_read("0"))?;
                 Ok::<Token, Error>(string(value.get(0)).into())
             };
             Ok(Self::Framed { cls: first("cls")?, sep: first("sep")?, roberta })

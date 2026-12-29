@@ -229,7 +229,6 @@ impl View<'_> {
     /// rows needed are taken out of it, and the group is dropped before the next: peak memory is O(one row group + limit rows). The last
     /// group decompressed is retained across calls (the single-slot cache), so scrolling a contiguous sorted window is near-free.
     async fn read_rows_by_index(&self, indices: &[u32], first_column: &str) -> Result<Vec<Object>> {
-        let missing = |key: &str| Error::type_error(format!("Cannot read properties of undefined (reading '{key}')"));
         // Cumulative row offsets so a row index maps to its row group.
         let mut bounds = Vec::new();
         let mut acc: i64 = 0;
@@ -253,7 +252,7 @@ impl View<'_> {
         let mut result: IndexMap<i64, Option<Object>> = IndexMap::new();
         let mut last = None;
         for (group_index, rows) in by_group {
-            let &(start, end) = bounds.get(group_index).ok_or_else(|| missing("start"))?;
+            let &(start, end) = bounds.get(group_index).ok_or_else(|| Error::undefined_read("start"))?;
             let group_rows = match &seed {
                 Some((seeded, rows)) if *seeded == group_index => rows.clone(),
                 _ => Rc::new(read_rows(self.file, self.metadata, start, end).await?),
@@ -267,7 +266,7 @@ impl View<'_> {
             ROW_GROUP_SLOT.set(Some(RowGroupSlot { path: self.path.clone(), mtime_ms: self.mtime_ms, group_index, rows }));
         }
         // A footer that promises more rows than its groups hold.
-        indices.iter().map(|row| result.get(&i64::from(*row)).cloned().flatten().ok_or_else(|| missing(first_column))).collect()
+        indices.iter().map(|row| result.get(&i64::from(*row)).cloned().flatten().ok_or_else(|| Error::undefined_read(first_column))).collect()
     }
 }
 

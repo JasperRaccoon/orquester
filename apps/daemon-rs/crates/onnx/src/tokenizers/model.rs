@@ -1,5 +1,5 @@
 //! The tokenizer models: `WordPiece`, `Unigram`, `BPE` and the vocabulary-only `Legacy`.
-use super::js::{array_of, or, property_of_undefined, string};
+use super::js::{array_of, or, string};
 use rt_core::{Error, Result};
 use serde_json::{Map, Value};
 use std::cmp::Ordering;
@@ -28,7 +28,7 @@ pub struct Model {
 impl Model {
     /// `create_tokenizer_model(model, config)`.
     pub fn new(model: &Value, config: &Value) -> Result<Self> {
-        let Some(fields) = model.as_object() else { return Err(property_of_undefined("type")) };
+        let Some(fields) = model.as_object() else { return Err(Error::undefined_read("type")) };
         match fields.get("type").and_then(Value::as_str) {
             Some("WordPiece") => Self::word_piece(fields),
             Some("Unigram") => Self::unigram(fields),
@@ -125,7 +125,7 @@ impl Model {
 
     fn bpe(fields: &Map<String, Value>) -> Result<Self> {
         let vocab = Self::vocab_of(fields)?;
-        let merges = fields.get("merges").and_then(Value::as_array).ok_or_else(|| property_of_undefined("0"))?;
+        let merges = fields.get("merges").and_then(Value::as_array).ok_or_else(|| Error::undefined_read("0"))?;
         let mut ranks = HashMap::with_capacity(merges.len());
         for (rank, merge) in merges.iter().enumerate() {
             let pair = match merge {

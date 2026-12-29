@@ -1,6 +1,6 @@
 //! VARIANT columns (`variant.js`).
 use crate::convert::{date_from_days, pow10, timestamp};
-use crate::reader::{MAX_DEPTH, Reader, bad_array, decode, null_read, too_deep, undefined_read};
+use crate::reader::{MAX_DEPTH, Reader, bad_array, decode, null_read, too_deep};
 use crate::value::{Object, Value};
 use bytes::Bytes;
 use rt_core::{Error, Result};
@@ -20,7 +20,7 @@ pub(crate) fn decode_variant_column(value: Value) -> Result<Value> {
     let dictionary = match object.get("metadata") {
         Value::Bytes(bytes) => parse_metadata(bytes)?,
         Value::Null => return Err(null_read("buffer")),
-        _ => return Err(undefined_read("buffer")),
+        _ => return Err(Error::undefined_read("buffer")),
     };
     let when = |value: &Value, read: &dyn Fn(&Value) -> Result<Value>| if value.is_truthy() { read(value) } else { Ok(value.clone()) };
     let shredded = when(object.get("typed_value"), &|v| decode_typed_value(v, &dictionary))?;
@@ -43,7 +43,7 @@ pub(crate) fn decode_variant_column(value: Value) -> Result<Value> {
 }
 
 fn read_bytes(value: &Value, dictionary: &Dictionary) -> Result<Value> {
-    let Value::Bytes(bytes) = value else { return Err(undefined_read("buffer")) };
+    let Value::Bytes(bytes) = value else { return Err(Error::undefined_read("buffer")) };
     read_variant(&mut Reader::new(Bytes::copy_from_slice(bytes)), dictionary, 0)
 }
 

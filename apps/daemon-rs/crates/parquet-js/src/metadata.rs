@@ -2,7 +2,7 @@
 //! types have (`Some("INT32")`); `None` is `undefined`, an unknown number included.
 use crate::buffer::AsyncBuffer;
 use crate::convert;
-use crate::reader::{Reader, decode, null_read, outside, undefined_read};
+use crate::reader::{Reader, decode, null_read, outside};
 use crate::schema::{SchemaTree, schema_tree};
 use crate::thrift::{Fields, FieldsExt, Thrift, deserialize};
 use crate::value::Value;
@@ -414,7 +414,7 @@ fn logical_type(logical: &Fields) -> Result<LogicalType> {
 }
 
 fn time_unit(unit: Option<&Thrift>) -> Result<&'static str> {
-    let unit = unit.ok_or_else(|| undefined_read("field_1"))?.as_fields();
+    let unit = unit.ok_or_else(|| Error::undefined_read("field_1"))?.as_fields();
     let names = [(1, "MILLIS"), (2, "MICROS"), (3, "NANOS")];
     names.into_iter().find(|(id, _)| unit.contains_key(id)).map(|(_, name)| name).ok_or_else(|| Error::new("parquet time unit required"))
 }
@@ -477,7 +477,7 @@ fn mark_geo_columns(schema: &mut [SchemaElement], key_values: Option<&[KeyValue]
         let id = Some(&column["crs"]["id"]).filter(|id| !id.is_null()).unwrap_or(&column["crs"]["ids"][0]);
         let text = |v: &serde_json::Value| Value::from(v.clone()).to_js_string();
         let crs = if rt_js::json::truthy(id) {
-            let code = id.get("code").ok_or_else(|| undefined_read("toString"))?;
+            let code = id.get("code").ok_or_else(|| Error::undefined_read("toString"))?;
             if code.is_null() {
                 return Err(null_read("toString"));
             }

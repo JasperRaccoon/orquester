@@ -2,7 +2,6 @@
 use super::brotli_huffman::{BitReader, Code, INPUT_MASK, read_huffman_code, read_symbol};
 use super::brotli_tables::{CONTEXT_LOOKUP, TRANSFORMS};
 use super::{gzip, output};
-use crate::reader::undefined_read;
 use rt_core::{Error, Result};
 use std::sync::LazyLock;
 
@@ -65,7 +64,7 @@ struct Blocks {
 }
 impl Blocks {
     fn read_length(&self, reader: &mut BitReader) -> Result<u32> {
-        let (offset, bits) = BLOCK_LENGTHS.get(read_symbol(&self.length_codes, 0, reader)?).ok_or_else(|| undefined_read("offset"))?;
+        let (offset, bits) = BLOCK_LENGTHS.get(read_symbol(&self.length_codes, 0, reader)?).ok_or_else(|| Error::undefined_read("offset"))?;
         Ok(offset + reader.read_bits(*bits))
     }
     /// Takes one from the block, after moving to the next when it is used up: whether it moved.
@@ -106,7 +105,7 @@ impl TreeGroup {
         Ok(group)
     }
     fn symbol(&self, tree: usize, reader: &mut BitReader) -> Result<usize> {
-        let tree = self.trees.get(tree).ok_or_else(|| undefined_read("bits"))?;
+        let tree = self.trees.get(tree).ok_or_else(|| Error::undefined_read("bits"))?;
         read_symbol(&self.codes, *tree, reader)
     }
 }
@@ -397,9 +396,9 @@ pub(super) fn decompress_brotli(input: &[u8], output_length: i64) -> Result<Vec<
                 for _ in 0..insert {
                     reader.read_more()?;
                     literals.step(reader)?;
-                    let mode = context_modes.get(literals.kind).copied().ok_or_else(|| undefined_read("bits"))?;
+                    let mode = context_modes.get(literals.kind).copied().ok_or_else(|| Error::undefined_read("bits"))?;
                     let context = CONTEXT_LOOKUP[CONTEXT_OFFSETS[mode] + usize::from(previous[0])] | CONTEXT_LOOKUP[CONTEXT_OFFSETS[mode + 1] + usize::from(previous[1])];
-                    let tree = literal_map.get((literals.kind << 6) + usize::from(context)).copied().ok_or_else(|| undefined_read("bits"))?;
+                    let tree = literal_map.get((literals.kind << 6) + usize::from(context)).copied().ok_or_else(|| Error::undefined_read("bits"))?;
                     let literal = literal_group.symbol(tree.into(), reader)? as u8;
                     previous = [literal, previous[0]];
                     ring[pos & mask] = literal;
@@ -415,7 +414,7 @@ pub(super) fn decompress_brotli(input: &[u8], output_length: i64) -> Result<Vec<
                 if distance_code < 0 {
                     reader.read_more()?;
                     distances.step(reader)?;
-                    let tree = distance_map.get((distances.kind << 2) + if copy > 4 { 3 } else { copy - 2 }).copied().ok_or_else(|| undefined_read("bits"))?;
+                    let tree = distance_map.get((distances.kind << 2) + if copy > 4 { 3 } else { copy - 2 }).copied().ok_or_else(|| Error::undefined_read("bits"))?;
                     distance_code = distance_group.symbol(tree.into(), reader)? as i64;
                     if distance_code >= direct_codes {
                         distance_code -= direct_codes;

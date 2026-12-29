@@ -2807,8 +2807,8 @@ struct ThreadView {
 }
 impl ThreadView {
     fn read(mut thread: Value) -> rt::Result<Self> {
-        let Some(Value::Array(items)) = thread.get_mut("items").map(Value::take) else { return Err(undefined_read("find")) };
-        let turns = json::get_array(&thread, &["turns"]).ok_or_else(|| undefined_read("find"))?;
+        let Some(Value::Array(items)) = thread.get_mut("items").map(Value::take) else { return Err(rt::Error::undefined_read("find")) };
+        let turns = json::get_array(&thread, &["turns"]).ok_or_else(|| rt::Error::undefined_read("find"))?;
         Ok(Self {
             turns: turns.iter().map(TurnView::read).collect(),
             items,
@@ -2818,17 +2818,12 @@ impl ThreadView {
     }
 }
 
-/// What reading `key` of a missing part of an answer throws.
-fn undefined_read(key: &str) -> rt::Error {
-    rt::Error::type_error(format!("Cannot read properties of undefined (reading '{key}')"))
-}
-
 /// Whether a head or a snapshot has an open approval or question.
 fn asks_user(thread: &Value) -> rt::Result<bool> {
-    let pending = json::get_object(thread, &["pending"]).ok_or_else(|| undefined_read("approvals"))?;
+    let pending = json::get_object(thread, &["pending"]).ok_or_else(|| rt::Error::undefined_read("approvals"))?;
     let some = |key: &str| {
         let list = pending.get(key).and_then(Value::as_array);
-        list.map(|list| !list.is_empty()).ok_or_else(|| undefined_read("length"))
+        list.map(|list| !list.is_empty()).ok_or_else(|| rt::Error::undefined_read("length"))
     };
     Ok(some("approvals")? || some("userInputs")?)
 }
@@ -2851,7 +2846,7 @@ async fn read_history_for(api: &dyn DaemonApi, sub: &ReplySubscriptionRecord, fi
             Ok(res) if res.status < 400 => res,
             _ => return unknown,
         };
-        let turns = json::get_array(&res.body, &["turns"]).ok_or_else(|| undefined_read("find"))?;
+        let turns = json::get_array(&res.body, &["turns"]).ok_or_else(|| rt::Error::undefined_read("find"))?;
         let found = turns.iter().find(|turn| {
             let is = |key: &str, id: Option<&str>| id.is_some() && json::get_str(turn, &[key]) == id;
             is("turnId", sub.turn_id.as_deref()) || is("userMessageId", message_id)
@@ -2861,7 +2856,7 @@ async fn read_history_for(api: &dyn DaemonApi, sub: &ReplySubscriptionRecord, fi
                 return Ok(Outside::Found(None));
             }
             let turn_id = json::get_str(turn, &["turnId"]).unwrap_or_default();
-            let items = json::get_array(&res.body, &["items"]).ok_or_else(|| undefined_read("filter"))?;
+            let items = json::get_array(&res.body, &["items"]).ok_or_else(|| rt::Error::undefined_read("filter"))?;
             return Ok(Outside::Found(Some(ReplyResult::Turn {
                 turn_id: Some(turn_id.to_owned()),
                 state: ReplyWaitTurnState::Completed,
@@ -2869,7 +2864,7 @@ async fn read_history_for(api: &dyn DaemonApi, sub: &ReplySubscriptionRecord, fi
                 error: None,
             })));
         }
-        let page = json::get_object(&res.body, &["page"]).ok_or_else(|| undefined_read("beforeCursor"))?;
+        let page = json::get_object(&res.body, &["page"]).ok_or_else(|| rt::Error::undefined_read("beforeCursor"))?;
         let Some(next) = page.get("beforeCursor") else { return unknown };
         cursor = next.clone();
     }

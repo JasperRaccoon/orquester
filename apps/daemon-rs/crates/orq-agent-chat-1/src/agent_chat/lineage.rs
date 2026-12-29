@@ -200,7 +200,7 @@ pub struct ReceiverGate {
 impl ReceiverGate {
     /// From a `/head` answer as it came: a field of it this build cannot read must not stop deliveries.
     pub fn read(thread: &Value) -> rt::Result<Self> {
-        let missing = |key: &str| rt::Error::type_error(format!("Cannot read properties of undefined (reading '{key}')"));
+        let missing = rt::Error::undefined_read;
         let pending = json::get_object(thread, &["pending"]).ok_or_else(|| missing("approvals"))?;
         let session = json::get_object(thread, &["head", "session"]).ok_or_else(|| missing("status"))?;
         let list = |key: &str| pending.get(key).and_then(Value::as_array).ok_or_else(|| missing("length"));

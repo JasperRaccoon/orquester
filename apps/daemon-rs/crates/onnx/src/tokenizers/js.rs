@@ -23,10 +23,6 @@ pub fn string(value: Option<&Value>) -> String {
 pub fn text<'a>(config: &'a Value, key: &str) -> Option<&'a str> {
     config.get(key).and_then(Value::as_str)
 }
-/// V8's text for `value.property` on undefined.
-pub fn property_of_undefined(property: &str) -> Error {
-    Error::type_error(format!("Cannot read properties of undefined (reading '{property}')"))
-}
 /// An array, or V8's text for iterating something else.
 pub fn array_of<'a>(value: Option<&'a Value>, name: &str) -> Result<&'a Vec<Value>> {
     value.and_then(Value::as_array).ok_or_else(|| Error::type_error(format!("{name} is not iterable")))

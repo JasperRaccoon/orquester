@@ -223,7 +223,7 @@ pub struct Services {
 
 /// `service`, or what reading `property` of an absent one throws in TS (a 500).
 pub(super) fn present<T: Clone>(service: &Option<T>, property: &str) -> Result<T> {
-    service.clone().ok_or_else(|| Error::type_error(format!("Cannot read properties of undefined (reading '{property}')")))
+    service.clone().ok_or_else(|| Error::undefined_read(property))
 }
 
 fn missing<T>(method: &str) -> Result<T> {

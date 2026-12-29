@@ -31,11 +31,6 @@ impl fmt::Debug for ModificationOptions {
     }
 }
 
-/// What V8 says of `undefined.<property>`.
-fn undefined_read(property: &str) -> Error {
-    Error::type_error(format!("Cannot read properties of undefined (reading '{property}')"))
-}
-
 /// The edits that set the value at `path`, creating what is missing on the way; `None` removes it. Apply them with [`crate::apply_edits`].
 /// Fails when the path does not fit the document: a key into an array, a removal from an empty text or of a missing array item.
 pub fn modify(text: &str, path: &[Segment], value: Option<&Value>, options: &ModificationOptions) -> Result<EditResult> {
@@ -77,7 +72,7 @@ pub fn modify(text: &str, path: &[Segment], value: Option<&Value>, options: &Mod
     let children = parent.children();
     let count = children.len() as i64;
     let child = |index: i64| usize::try_from(index).ok().and_then(|index| children.get(index));
-    let end_of = |index: i64| child(index).map(|node| node.offset() + node.length()).ok_or_else(|| undefined_read("offset"));
+    let end_of = |index: i64| child(index).map(|node| node.offset() + node.length()).ok_or_else(|| Error::undefined_read("offset"));
 
     match (parent.node_type(), last_segment) {
         (NodeType::Object, Some(Segment::Key(key))) => {
@@ -135,14 +130,14 @@ pub fn modify(text: &str, path: &[Segment], value: Option<&Value>, options: &Mod
                 let parent_end_offset = parent.offset() + parent.length();
                 edit(offset, parent_end_offset - 2 - offset, String::new())
             } else {
-                let offset = child(*index).ok_or_else(|| undefined_read("offset"))?.offset();
-                let next = child(index + 1).ok_or_else(|| undefined_read("offset"))?.offset();
+                let offset = child(*index).ok_or_else(|| Error::undefined_read("offset"))?.offset();
+                let next = child(index + 1).ok_or_else(|| Error::undefined_read("offset"))?.offset();
                 edit(offset, next - offset, String::new())
             }
         }
         (NodeType::Array, Some(Segment::Index(index))) => {
             if !options.is_array_insertion && count > *index {
-                let to_modify = child(*index).ok_or_else(|| undefined_read("offset"))?;
+                let to_modify = child(*index).ok_or_else(|| Error::undefined_read("offset"))?;
                 edit(to_modify.offset(), to_modify.length(), new_value())
             } else if count == 0 || *index == 0 {
                 edit(parent.offset() + 1, 0, if count == 0 { new_value() } else { format!("{},", new_value()) })
@@ -184,7 +179,7 @@ fn with_formatting(text: &[u16], edit: Edit, options: &ModificationOptions) -> R
     for edit in edits.iter().rev() {
         begin = begin.min(edit.offset);
         end = end.max(edit.offset + edit.length);
-        end += edit.content.as_ref().ok_or_else(|| undefined_read("length"))?.len() as i64 - edit.length;
+        end += edit.content.as_ref().ok_or_else(|| Error::undefined_read("length"))?.len() as i64 - edit.length;
     }
     new_text = apply_ascending(new_text, &edits);
     // create a single edit with all changes
