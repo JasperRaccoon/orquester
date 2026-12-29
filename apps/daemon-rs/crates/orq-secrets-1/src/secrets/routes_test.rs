@@ -54,7 +54,6 @@ async fn owner_changes_and_an_agent_lists_its_own_project() {
         machine_name: None,
         publish: None,
         logger: Some(silent()),
-        now: None,
     });
     service.load().await;
     let server = Fastify::new(FastifyOptions::default());
