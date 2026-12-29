@@ -4169,7 +4169,6 @@ version = "0.0.0"
 dependencies = [
  "bytes",
  "fastify",
- "futures",
  "indexmap",
  "nix",
  "orq-api-5",
