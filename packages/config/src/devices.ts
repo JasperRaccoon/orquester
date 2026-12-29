@@ -217,11 +217,6 @@ export const DEFAULT_DEVICES_SETTINGS: DevicesSettings = Object.freeze({
   research: { vphoneHosts: {} }
 }) as DevicesSettings;
 
-/** A fresh, mutable copy of the defaults. */
-function defaultDevicesSettings(): DevicesSettings {
-  return structuredClone(DEFAULT_DEVICES_SETTINGS);
-}
-
 type Limit = { readonly min: number; readonly max: number };
 
 /** An integer in `limit`, or `fallback` when the stored value is not a finite number (out-of-range values are clamped). */
@@ -404,7 +399,7 @@ export interface DevicesSettingsFile {
 }
 
 export function createDefaultDevicesSettingsFile(): DevicesSettingsFile {
-  return { version: DEVICES_SETTINGS_VERSION, settings: defaultDevicesSettings(), extra: {} };
+  return { version: DEVICES_SETTINGS_VERSION, settings: structuredClone(DEFAULT_DEVICES_SETTINGS), extra: {} };
 }
 
 /**

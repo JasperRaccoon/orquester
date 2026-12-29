@@ -962,13 +962,6 @@ impl DevicePoolCaches {
             _ => None,
         }
     }
-    /// `cache[os]`, to change in place.
-    pub fn get_mut(&mut self, os: &str) -> Option<&mut DevicePoolCacheState> {
-        match self.0.get_mut(os) {
-            Some(DevicePoolCacheEntry::State(state)) => Some(state),
-            _ => None,
-        }
-    }
     /// `cache[os] = state`.
     pub fn set(&mut self, os: &str, state: DevicePoolCacheState) {
         self.0.insert(os.to_string(), DevicePoolCacheEntry::State(state));
