@@ -17,7 +17,7 @@
 //!   [`SECRET_SCRUB_LONG_CHARS`] of any) is masked elsewhere: in other runtime events, in raw frames, and in streamed text. A short or plain-word
 //!   value ("password1" is distinctive, "password" is not) would shred the transcript wherever the word appears; such values rely on the shape
 //!   strip alone. Masking replaces exact occurrences only, so nothing a user wrote is touched unless it holds the exact value;
-//! - **streamed text** (assistant and reasoning deltas, tool output) is masked AFTER ingestion joins the chunks into the rows it writes
+//! - **streamed text** (assistant and reasoning deltas, tool output, plans) is masked AFTER ingestion joins the chunks into the rows it writes
 //!   ([`SessionSecretRedactor::mask_outgoing`]), holding back the tail that could still begin a value until the next chunk, the stream's end or the
 //!   thread's flush, so a value split across chunks or flushes is caught.
 //!
@@ -117,6 +117,7 @@ const JOINED_STREAMS: &[RuntimeContentStreamKind] = &[
     RuntimeContentStreamKind::AssistantText,
     RuntimeContentStreamKind::ReasoningText,
     RuntimeContentStreamKind::ReasoningSummaryText,
+    RuntimeContentStreamKind::PlanText,
     RuntimeContentStreamKind::CommandOutput,
     RuntimeContentStreamKind::FileChangeOutput,
 ];
@@ -124,7 +125,8 @@ const JOINED_STREAMS: &[RuntimeContentStreamKind] = &[
 /// A chunk whose text is masked once joined. Masked alone, a value that ends in it would hide that a longer value it begins goes on in the next
 /// chunk.
 fn is_joined_chunk(event: &RuntimeEvent) -> bool {
-    event.as_content_delta().is_some_and(|delta| JOINED_STREAMS.contains(&delta.payload.stream_kind))
+    matches!(event.body, RuntimeEventBody::TurnProposedDelta(_))
+        || event.as_content_delta().is_some_and(|delta| JOINED_STREAMS.contains(&delta.payload.stream_kind))
 }
 
 /// `original`, `event` as JSON, with its payload and its raw frame's masked, `None` when it stays as it is; its envelope, [`PROTOCOL_FIELDS`] and a
@@ -252,6 +254,13 @@ fn tool_use_id_of(activity: &ThreadActivityItem) -> Option<&str> {
     json::get_str(&activity.payload, &["toolUseId"])
 }
 
+/// A plan row's text: the whole plan so far, as each row replaces the one before it.
+fn plan_markdown_of(activity: &ThreadActivityItem) -> Option<&str> {
+    matches!(activity.activity_kind.as_str(), "turn.proposed.delta" | "turn.proposed.completed")
+        .then(|| json::get_str(&activity.payload, &["planMarkdown"]))
+        .flatten()
+}
+
 /// The row that ENDS a call's output stream: its `tool.completed`, a denial, or any lifecycle row carrying a terminal status. A running call's
 /// `tool.updated` / `tool.progress` rows interleave with its output chunks (OpenCode sends one per running frame, Codex a `patchUpdated`, Grok an
 /// `item.updated`) and must NOT release the held tail: the next chunk may complete the value.
@@ -304,11 +313,11 @@ fn with_text(row: &AppendableDomainEvent, message: &ThreadMessageSentPayload, te
     AppendableDomainEvent { base: row.base.clone(), body: ThreadMessageSentPayload { text, ..message.clone() }.into() }
 }
 
-/// An output row with this chunk.
-fn with_delta(row: &AppendableDomainEvent, activity: &ThreadActivityItem, delta: String) -> AppendableDomainEvent {
+/// An activity row with this text in its payload's `field`.
+fn with_payload_text(row: &AppendableDomainEvent, activity: &ThreadActivityItem, field: &str, text: String) -> AppendableDomainEvent {
     let mut activity = activity.clone();
     if let Value::Object(payload) = &mut activity.payload {
-        payload.insert("delta".to_owned(), Value::String(delta));
+        payload.insert(field.to_owned(), Value::String(text));
     }
     AppendableDomainEvent { base: row.base.clone(), body: ThreadActivityAppendedPayload { activity: Rc::new(activity), origin: rt::Origin::new() }.into() }
 }
@@ -323,26 +332,34 @@ struct Outgoing<'a> {
     out: Vec<AppendableDomainEvent>,
 }
 impl Outgoing<'_> {
-    /// Join, split off the tail that could still begin a value, and mask the rest. The tail is held unmasked, as a value in it may be the beginning of
-    /// a longer one; it never starts inside a value that is complete.
-    fn step(&mut self, key: &str, text: &str, template: &AppendableDomainEvent) -> String {
-        let joined = format!("{}{text}", self.held.get(key).map_or("", |carry| &carry.text));
-        let masked = replace_all(&joined, self.values);
+    /// `text` split at the tail that could still begin a value, what precedes it masked. The tail stays unmasked, as a value in it may be the beginning
+    /// of a longer one; it never starts inside a value that is complete.
+    fn split<'t>(&self, text: &'t str) -> (String, &'t str) {
+        let masked = replace_all(text, self.values);
         // The longest tail first.
-        let mut left = str16::len(&joined);
-        for (at, c) in joined.char_indices() {
-            let (head, tail) = joined.split_at(at);
+        let mut left = str16::len(text);
+        for (at, c) in text.char_indices() {
+            let (head, tail) = text.split_at(at);
             if left < self.longest && self.values.iter().any(|value| value.len() > tail.len() && value.starts_with(tail)) {
                 let kept = replace_all(head, self.values);
                 if format!("{kept}{}", replace_all(tail, self.values)) == masked {
-                    self.held.insert(key.to_owned(), Carry { text: tail.to_owned(), template: template.clone() });
-                    return kept.into_owned();
+                    return (kept.into_owned(), tail);
                 }
             }
             left -= c.len_utf16();
         }
-        self.held.shift_remove(key);
-        masked.into_owned()
+        (masked.into_owned(), "")
+    }
+    /// Join a chunk with its stream's held tail, and hold the next one.
+    fn step(&mut self, key: &str, text: &str, template: &AppendableDomainEvent) -> String {
+        let joined = format!("{}{text}", self.held.get(key).map_or("", |carry| &carry.text));
+        let (kept, tail) = self.split(&joined);
+        if tail.is_empty() {
+            self.held.shift_remove(key);
+        } else {
+            self.held.insert(key.to_owned(), Carry { text: tail.to_owned(), template: template.clone() });
+        }
+        kept
     }
     fn release(&mut self, key: &str) {
         let Some(Carry { text, mut template }) = self.held.shift_remove(key) else { return };
@@ -357,7 +374,7 @@ impl Outgoing<'_> {
             }
             DomainEventBody::ThreadActivityAppended(appended) => {
                 let activity = ThreadActivityItem { id: (self.mint_id)(), ..(*appended.activity).clone() };
-                with_delta(&template, &activity, text)
+                with_payload_text(&template, &activity, "delta", text)
             }
             _ => return,
         };
@@ -395,7 +412,16 @@ impl Outgoing<'_> {
                 if let Some((key, delta)) = output_key(activity) {
                     let kept = self.step(&key, delta, &event);
                     if !kept.is_empty() {
-                        self.out.push(with_delta(&event, activity, kept));
+                        self.out.push(with_payload_text(&event, activity, "delta", kept));
+                    }
+                    return;
+                }
+                if let Some(markdown) = plan_markdown_of(activity) {
+                    let running = activity.activity_kind == "turn.proposed.delta";
+                    let text = if running { self.split(markdown).0 } else { replace_all(markdown, self.values).into_owned() };
+                    // A plan whose whole text is held back waits for its next row.
+                    if !str16::trim(&text).is_empty() {
+                        self.out.push(with_payload_text(&event, activity, "planMarkdown", text));
                     }
                     return;
                 }
@@ -545,7 +571,8 @@ impl SessionSecretRedactor {
     /// The rows ingestion is about to write, with streamed text masked across chunks: each assistant/reasoning message and each tool's output stream
     /// is joined with the tail held back from its previous chunk, masked, and written up to the longest tail that could still begin a value. A tail
     /// is released when its stream ends (the message's closing row, the tool's next non-output row) or, with `final_`, at the thread's flush.
-    /// `mint_id` names a release row. A row it cannot handle is passed on masked whole.
+    /// `mint_id` names a release row. A plan's rows each carry the whole plan so far: a running one is written without that tail, the completed one
+    /// whole. A row it cannot handle is passed on masked whole.
     pub fn mask_outgoing(
         &self,
         thread_id: &str,

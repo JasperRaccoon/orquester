@@ -137,6 +137,24 @@ describe("streamed text is masked after it is joined", () => {
     assert.equal(outputText(sink, call.itemId), `TOKEN=${SECRET_REDACTED_TEXT}\nOTHER=${SECRET_REDACTED_TEXT}`);
   });
 
+  for (const type of ["content.delta", "turn.proposed.delta"] as const) {
+    it(`a value split across two ${type} chunks of a plan`, async () => {
+      const { ingestion, sink, advance } = harness();
+      const turn = { turnId: "turn-1" };
+      for (const delta of [`# Plan\nuse ${VALUE.slice(0, 9)}`, `${VALUE.slice(9)}, end Zq7`]) {
+        await ingestion.ingest(
+          type === "content.delta" ? runtimeEvent(type, { streamKind: "plan_text", delta }, turn) : runtimeEvent(type, { delta }, turn)
+        );
+        advance(250);
+        await settle();
+      }
+      await ingestion.ingest(runtimeEvent("turn.completed", { state: "completed" }, turn));
+      await ingestion.drain();
+      const plans = sink.activities().map((event) => (event.payload.activity.payload as { planMarkdown: string }).planMarkdown);
+      assert.deepEqual(plans, ["# Plan\nuse ", `# Plan\nuse ${SECRET_REDACTED_TEXT}, end `, `# Plan\nuse ${SECRET_REDACTED_TEXT}, end Zq7`]);
+    });
+  }
+
   it("a tool's held tail is released when its call ends", async () => {
     const { ingestion, sink, advance } = harness();
     const call = { turnId: "turn-1", itemId: "call-3" };
