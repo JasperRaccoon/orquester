@@ -18,7 +18,7 @@
 import type { Dirent } from "node:fs";
 import { lstat, readFile, readdir } from "node:fs/promises";
 import { basename, join } from "node:path";
-import { SKILL_FILE, isValidCommandName, isValidSkillName, parseMarkdownDocument } from "../infra/index.ts";
+import { SKILL_FILE, frontmatterDescription, isValidCommandName, isValidSkillName, parseMarkdownDocument } from "../infra/index.ts";
 
 /** Directory levels below the scan root a skill or `commands` folder may sit at. */
 const SCAN_MAX_DEPTH = 6;
@@ -65,11 +65,6 @@ export function toSkillName(raw: string): string | null {
 
 async function sortedEntries(dir: string): Promise<Dirent[]> {
   return (await readdir(dir, { withFileTypes: true })).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
-}
-
-function description(frontmatter: Record<string, unknown>): string | undefined {
-  const value = frontmatter.description;
-  return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
 }
 
 /** The first symlink under `dir` (relative), or null; never follows one. */
@@ -158,7 +153,7 @@ class Scanner {
       this.notes.push(`Skipped ${ref}: no valid skill name could be made from it.`);
       return;
     }
-    this.add({ ref, kind: "skill", name, description: description(document.frontmatter), path: dir });
+    this.add({ ref, kind: "skill", name, description: frontmatterDescription(document.frontmatter), path: dir });
   }
 
   private async commands(dir: string, rel: string, entries: Dirent[]): Promise<void> {
@@ -195,7 +190,7 @@ class Scanner {
       this.notes.push(`Skipped ${ref}: it could not be read (${document.problem}).`);
       return;
     }
-    this.add({ ref, kind: "command", name, description: description(document.frontmatter), path });
+    this.add({ ref, kind: "command", name, description: frontmatterDescription(document.frontmatter), path });
   }
 
   finish(): ImportScan {

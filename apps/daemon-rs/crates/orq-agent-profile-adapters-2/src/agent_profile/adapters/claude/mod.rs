@@ -37,8 +37,8 @@ use orq_agent_profile_infra_1::agent_profile::errors::profile_errors;
 use orq_agent_profile_infra_2::agent_profile::infra::{
     AgentCliRun, CopyTreeOptions, FrontmatterYamlOptions, MarkdownDocument, MarkdownItemDraft, MarkdownWriteOptions, ProfileBackups,
     ProfileStash, ProfileWriteOptions, RedactCliOutputOptions, RunAgentCliFn, ScanCommandsOptions, ScannedCommand, ScannedSkill, SecretDigester,
-    StashEntry, assert_command_name, assert_mcp_server_name, assert_safe_segment, assert_skill_name, content_hash, copy_tree, frontmatter_to_json,
-    item_id, keep_both_taken_sets, line_count, parse_markdown_document, path_kind, read_skill_files, read_text_if_exists, remove_profile_path,
+    StashEntry, assert_command_name, assert_mcp_server_name, assert_safe_segment, assert_skill_name, content_hash, copy_tree, frontmatter_description,
+    frontmatter_to_json, item_id, keep_both_taken_sets, line_count, parse_markdown_document, path_kind, read_skill_files, read_text_if_exists, remove_profile_path,
     run_agent_cli_or_throw, scan_commands, scan_skills, serialize_markdown_document, unique_name, unique_name_async, write_command,
     write_profile_file, write_profile_file_verified, write_skill,
 };
@@ -641,12 +641,11 @@ impl ClaudeProfileAdapter {
             let Some(payload_path) = entry.payload_path.clone() else { continue };
             let text = read_text_if_exists(&payload_path).await.ok().flatten();
             let document = text.as_deref().and_then(|text| parse_markdown_document(text, FrontmatterYamlOptions::default()).ok());
-            let description = document.as_ref().and_then(|document| Some(str16::trim(document.frontmatter.get("description")?.as_str()?)));
             let item = ProfileItem {
                 id: entry.id.clone(),
                 kind: ProfileItemKind::Command,
                 name: entry.name.clone(),
-                description: json::non_empty(description).map(str::to_owned),
+                description: document.and_then(|document| frontmatter_description(&document.frontmatter)),
                 enabled: false,
                 toggleable: true,
                 editable: false,

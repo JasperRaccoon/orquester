@@ -58,7 +58,8 @@ pub struct ScannedCommand {
     pub error: Option<String>,
 }
 
-fn describe(frontmatter: &Frontmatter) -> Option<String> {
+/// The frontmatter's `description`, trimmed, when it is a non-empty string.
+pub fn frontmatter_description(frontmatter: &Frontmatter) -> Option<String> {
     let value = str16::trim(frontmatter.get("description")?.as_str()?);
     (!value.is_empty()).then(|| value.to_owned())
 }
@@ -101,7 +102,7 @@ async fn read_document(file: &str) -> ReadDocument {
         Err(error) => Err(error),
     };
     match parsed {
-        Ok(document) => ReadDocument { description: describe(&document.frontmatter), frontmatter: document.frontmatter, error: None },
+        Ok(document) => ReadDocument { description: frontmatter_description(&document.frontmatter), frontmatter: document.frontmatter, error: None },
         Err(error) => ReadDocument { error: Some(format!("{file}: {}", error.message())), ..Default::default() },
     }
 }

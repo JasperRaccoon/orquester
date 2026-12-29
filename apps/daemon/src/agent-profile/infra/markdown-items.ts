@@ -58,7 +58,8 @@ export interface ScannedCommand {
   error?: string;
 }
 
-function describe(frontmatter: Record<string, unknown>): string | undefined {
+/** The frontmatter's `description`, trimmed, when it is a non-empty string. */
+export function frontmatterDescription(frontmatter: Record<string, unknown>): string | undefined {
   const value = frontmatter.description;
   return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
 }
@@ -92,7 +93,7 @@ async function readDocument(
 ): Promise<{ frontmatter: Record<string, unknown>; description?: string; error?: string }> {
   try {
     const { frontmatter } = parseMarkdownDocument(await readFile(file, "utf8"));
-    return { frontmatter, description: describe(frontmatter) };
+    return { frontmatter, description: frontmatterDescription(frontmatter) };
   } catch (error) {
     return { frontmatter: {}, error: `${file}: ${errorText(error)}` };
   }

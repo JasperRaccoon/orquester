@@ -22,8 +22,8 @@ pub use orq_agent_profile_infra_1::agent_profile::infra::fs_write::{
     write_profile_file, write_profile_file_verified,
 };
 pub use orq_agent_profile_infra_1::agent_profile::infra::markdown_items::{
-    MarkdownItemDraft, MarkdownWriteOptions, SKILL_FILE, ScanCommandsOptions, ScannedCommand, ScannedSkill, line_count, read_skill_files,
-    scan_commands, scan_skills, write_command, write_skill,
+    MarkdownItemDraft, MarkdownWriteOptions, SKILL_FILE, ScanCommandsOptions, ScannedCommand, ScannedSkill, frontmatter_description, line_count,
+    read_skill_files, scan_commands, scan_skills, write_command, write_skill,
 };
 pub use orq_agent_profile_infra_1::agent_profile::infra::names::{
     KeepBothTakenSets, assert_command_name, assert_inside, assert_mcp_server_name, assert_safe_segment, assert_skill_name, is_valid_command_name,

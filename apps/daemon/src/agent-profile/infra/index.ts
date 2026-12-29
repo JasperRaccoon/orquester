@@ -34,6 +34,7 @@ export {
   SKILL_FILE,
   type ScannedCommand,
   type ScannedSkill,
+  frontmatterDescription,
   lineCount,
   readSkillFiles,
   scanCommands,

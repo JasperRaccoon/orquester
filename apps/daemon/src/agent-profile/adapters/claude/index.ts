@@ -65,6 +65,7 @@ import {
   assertSkillName,
   contentHash,
   copyTree,
+  frontmatterDescription,
   itemId,
   keepBothTakenSets,
   lineCount,
@@ -696,8 +697,7 @@ export class ClaudeProfileAdapter implements ProfileAdapter {
       const text = await readTextIfExists(entry.payloadPath).catch(() => null);
       let description: string | undefined;
       try {
-        const value = text === null ? undefined : parseMarkdownDocument(text).frontmatter.description;
-        description = typeof value === "string" && value.trim() ? value.trim() : undefined;
+        description = text === null ? undefined : frontmatterDescription(parseMarkdownDocument(text).frontmatter);
       } catch {
         description = undefined;
       }
