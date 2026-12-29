@@ -346,13 +346,25 @@ async fn a_switch_to_global_drops_it() {
     host.stop().await.unwrap();
 }
 
-/// "account-only (profile absent): the thread keeps its profile across the account switch"
+/// "account-only (profile absent, as an older daemon sends it): the thread keeps its profile across the account switch"
 #[rt::test]
 async fn an_account_only_switch_keeps_the_profile() {
     let (host, thread_id) = idle_profile_thread().await;
-    let switch = SetThreadIdentityRequest { home_path: Some("/homes/acc2".to_owned()), ..identity("acc2", AccountHomeKind::Account) };
+    let switch = SetThreadIdentityRequest {
+        home_path: Some("/homes/acc2".to_owned()),
+        launch_env: Some(env("CLAUDE_CONFIG_DIR", "/homes/acc2")),
+        ..identity("acc2", AccountHomeKind::Account)
+    };
     host.orchestrator.set_identity(&thread_id, switch).await.unwrap();
-    assert_eq!(launch_of(&host, &thread_id).profile, Some(p1()));
+    assert_eq!(
+        launch_of(&host, &thread_id),
+        ThreadLaunchConfig {
+            launch_env: Some(env("CLAUDE_CONFIG_DIR", "/homes/acc2")),
+            home_path: Some("/homes/acc2".to_owned()),
+            profile: Some(p1()),
+            ..Default::default()
+        }
+    );
     assert_eq!(head_profile(&host, &thread_id).as_deref(), Some("p1"));
     assert!(has_kind(&host, &thread_id, "session.identity-changed"));
     assert!(!has_kind(&host, &thread_id, PROFILE_CHANGED_ACTIVITY_KIND));
@@ -476,27 +488,5 @@ async fn open_code_takes_a_profile_switch_but_no_account_switch() {
 
     let account = SetThreadIdentityRequest { profile: Some(Some(p2())), ..identity("acc2", AccountHomeKind::Account) };
     assert_code(host.orchestrator.set_identity(&thread_id, account).await, "INVALID_COMMAND");
-    host.stop().await.unwrap();
-}
-
-/// "an older daemon's account switch (no profile, no serverPool) keeps the profile"
-#[rt::test]
-async fn an_older_daemons_account_switch_keeps_the_profile() {
-    let (host, thread_id) = idle_profile_thread().await;
-    let switch = SetThreadIdentityRequest {
-        home_path: Some("/homes/acc2".to_owned()),
-        launch_env: Some(env("CLAUDE_CONFIG_DIR", "/homes/acc2")),
-        ..identity("acc2", AccountHomeKind::Account)
-    };
-    host.orchestrator.set_identity(&thread_id, switch).await.unwrap();
-    assert_eq!(
-        launch_of(&host, &thread_id),
-        ThreadLaunchConfig {
-            launch_env: Some(env("CLAUDE_CONFIG_DIR", "/homes/acc2")),
-            home_path: Some("/homes/acc2".to_owned()),
-            profile: Some(p1()),
-            ..Default::default()
-        }
-    );
     host.stop().await.unwrap();
 }

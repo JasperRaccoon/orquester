@@ -70,9 +70,7 @@ async function turn(host: TestHost, threadId = "thread-1", input = "work"): Prom
 }
 
 /** A profile thread that ran one turn: it has a cursor, a live session, and is idle. */
-async function idleProfileThread(
-  options: { profile?: HostThreadProfile } = {}
-): Promise<{ host: TestHost; threadId: string }> {
+async function idleProfileThread(): Promise<{ host: TestHost; threadId: string }> {
   const host = createTestHost();
   void host.orchestrator.consume(host.adapter);
   const threadId = await host.createThread({
@@ -80,7 +78,7 @@ async function idleProfileThread(
     home: "account",
     homePath: "/homes/acc1",
     launchEnv: { CLAUDE_CONFIG_DIR: "/homes/acc1" },
-    profile: options.profile ?? P1
+    profile: P1
   });
   await turn(host, threadId);
   await completeTurn(host, threadId);
@@ -303,15 +301,20 @@ describe("switching the profile mid-chat", () => {
     await host.stop();
   });
 
-  it("account-only (profile absent): the thread keeps its profile across the account switch", async () => {
+  it("account-only (profile absent, as an older daemon sends it): the thread keeps its profile across the account switch", async () => {
     const { host, threadId } = await idleProfileThread();
     await host.orchestrator.setIdentity(threadId, {
       commandId: cmd(),
       accountId: "acc2",
       home: "account",
-      homePath: "/homes/acc2"
+      homePath: "/homes/acc2",
+      launchEnv: { CLAUDE_CONFIG_DIR: "/homes/acc2" }
     });
-    assert.deepEqual(host.launchConfigs.entries.get(threadId)?.profile, P1);
+    assert.deepEqual(host.launchConfigs.entries.get(threadId), {
+      launchEnv: { CLAUDE_CONFIG_DIR: "/homes/acc2" },
+      homePath: "/homes/acc2",
+      profile: P1
+    });
     assert.equal(host.store.heads.get(threadId)?.profileId, "p1");
     assert.ok(kinds(host, threadId).includes("session.identity-changed"));
     assert.ok(!kinds(host, threadId).includes(PROFILE_CHANGED_ACTIVITY_KIND));
@@ -434,23 +437,6 @@ describe("switching the profile mid-chat", () => {
       () => host.orchestrator.setIdentity(threadId, { commandId: cmd(), accountId: "acc2", home: "account", profile: P2 }),
       (error: { code?: string }) => error.code === "INVALID_COMMAND"
     );
-    await host.stop();
-  });
-
-  it("an older daemon's account switch (no profile, no serverPool) keeps the profile", async () => {
-    const { host, threadId } = await idleProfileThread();
-    await host.orchestrator.setIdentity(threadId, {
-      commandId: cmd(),
-      accountId: "acc2",
-      home: "account",
-      homePath: "/homes/acc2",
-      launchEnv: { CLAUDE_CONFIG_DIR: "/homes/acc2" }
-    });
-    assert.deepEqual(host.launchConfigs.entries.get(threadId), {
-      launchEnv: { CLAUDE_CONFIG_DIR: "/homes/acc2" },
-      homePath: "/homes/acc2",
-      profile: P1
-    });
     await host.stop();
   });
 });
