@@ -13,6 +13,7 @@
 use super::lifecycle::{BoxLifecycle, CreateBoxSpec, GIT_ACCOUNT_ID, StoredBoxProject};
 use super::placement::{PlacementRequest, resolve_placement};
 use super::settings::{BoxHostingAccounts, BoxSettings, CreateBoxRepoOptions};
+use indexmap::IndexSet;
 use orq_api_5::api_pkg::{BoxDestroyedReason, BoxErrorCode, BoxProviderId, BoxPurpose, ProjectSummary, RepoVisibility, project_box_info};
 use orq_config_3::config_pkg::{StoredBox, is_valid_name};
 use orq_root_3::workflows::git_remote::{clone_ref_problem, strip_url_credentials};
@@ -24,6 +25,7 @@ use rt::fs::{self, MkdirOptions};
 use rt::path::{join, resolve};
 use rt::{Error, LocalBoxFuture, Result, date, promise, re, str16};
 use serde_json::Value;
+use std::cell::RefCell;
 use std::rc::Rc;
 
 const MAX_TEMPLATE_COMMAND: usize = 4096;
@@ -74,10 +76,22 @@ pub fn is_box_location(location: &Value) -> bool {
 /// The box side of the project routes.
 pub struct BoxProjects {
     deps: BoxProjectsDeps,
+    /// The paths of creates in progress: their records are written only at the end.
+    creating: RefCell<IndexSet<String>>,
+}
+/// Holds a path in [`BoxProjects::creating`] until its create ends.
+struct Creating<'a> {
+    paths: &'a RefCell<IndexSet<String>>,
+    path: &'a str,
+}
+impl Drop for Creating<'_> {
+    fn drop(&mut self) {
+        self.paths.borrow_mut().shift_remove(self.path);
+    }
 }
 impl BoxProjects {
     pub fn new(deps: BoxProjectsDeps) -> Rc<Self> {
-        Rc::new(Self { deps })
+        Rc::new(Self { deps, creating: RefCell::default() })
     }
 
     /// Check the request, make the stub directory and the record, and start setup in the background.
@@ -154,6 +168,11 @@ impl BoxProjects {
         let Some(name) = name.filter(|name| is_valid_name(name)) else { return Err(invalid("Invalid name.")) };
 
         let path = join(&[&workspace_dir, &name]);
+        if !self.creating.borrow_mut().insert(path.clone()) {
+            return Err(conflict(format!("\"{name}\" is already being created.")));
+        }
+        let reserved = path.clone();
+        let _creating = Creating { paths: &self.creating, path: &reserved };
         let empty = match fs::readdir(&path).await {
             Ok(occupants) => occupants.is_empty(),
             Err(error) => error.code() == Some("ENOENT"),
@@ -169,6 +188,7 @@ impl BoxProjects {
             let options = CreateBoxRepoOptions {
                 owner: text("owner").unwrap_or_default(),
                 name: name.clone(),
+                // Only an explicit "public" makes the code public.
                 visibility: if text("visibility").as_deref() == Some("public") { RepoVisibility::Public } else { RepoVisibility::Private },
                 description: text("description").filter(|description| !description.is_empty()),
             };
@@ -269,15 +289,17 @@ impl BoxProjects {
     /// Before a project's directory is removed: destroy its box and wait until the provider confirms. Fails (keep the project) when it
     /// cannot.
     pub async fn before_delete(&self, project_path: &str) -> Result<()> {
-        let Some(record) = self.exact(project_path).filter(|record| record.state != "destroyed") else { return Ok(()) };
-        self.deps.lifecycle.destroy(&record.id, BoxDestroyedReason::Deleted, None).await?;
+        for record in self.claiming(project_path) {
+            if record.state != "destroyed" {
+                self.deps.lifecycle.destroy(&record.id, BoxDestroyedReason::Deleted, None).await?;
+            }
+        }
         Ok(())
     }
 
-    /// After the project's directory is gone: the record stays (costs) but no longer owns the path.
+    /// After the project's directory is gone: its records stay (costs) but none owns the path any more.
     pub async fn after_delete(&self, project_path: &str) -> Result<()> {
-        let Some(record) = self.exact(project_path) else { return Ok(()) };
-        self.set_deleted(&record.id, date::iso((self.deps.now)())).await
+        self.mark_deleted(self.claiming(project_path)).await
     }
 
     /// Before a whole workspace is removed: destroy every box of its projects. Fails (keep the workspace) when any destroy does.
@@ -293,21 +315,19 @@ impl BoxProjects {
 
     /// After the workspace's directory is gone: as [`Self::after_delete`] for each of its projects.
     pub async fn after_workspace_delete(&self, workspace_dir: &str) -> Result<()> {
-        let at = date::iso((self.deps.now)());
-        for record in self.under_workspace(workspace_dir) {
-            self.set_deleted(&record.id, at.clone()).await?;
-        }
-        Ok(())
+        self.mark_deleted(self.under_workspace(workspace_dir)).await
     }
 
-    async fn set_deleted(&self, box_id: &str, at: String) -> Result<()> {
-        self.deps
-            .store
-            .update(box_id, move |next| {
+    async fn mark_deleted(&self, records: Vec<Rc<StoredBox>>) -> Result<()> {
+        let at = date::iso((self.deps.now)());
+        for record in records {
+            let at = at.clone();
+            let mark = move |next: &mut StoredBox| {
                 next.extra.insert(PROJECT_DELETED_FIELD.into(), at.into());
                 Ok(())
-            })
-            .await?;
+            };
+            self.deps.store.update(&record.id, mark).await?;
+        }
         Ok(())
     }
 
@@ -318,10 +338,20 @@ impl BoxProjects {
         (resolve(&[path]) == resolve(&[project_path])).then_some(record)
     }
 
+    /// Every record that names the project's path: the newest owns it, an older one is a box it had before.
+    fn claiming(&self, project_path: &str) -> Vec<Rc<StoredBox>> {
+        let path = resolve(&[project_path]);
+        self.records_at(|root| root == path)
+    }
+
     fn under_workspace(&self, workspace_dir: &str) -> Vec<Rc<StoredBox>> {
         let root = format!("{}/", resolve(&[workspace_dir]));
-        let inside = |record: &StoredBox| record.project.iter().flatten().any(|project| resolve(&[&project.path]).starts_with(&root));
+        self.records_at(|path| path.starts_with(&root))
+    }
+
+    fn records_at(&self, matches: impl Fn(&str) -> bool) -> Vec<Rc<StoredBox>> {
+        let at = |record: &StoredBox| record.project.iter().flatten().any(|project| matches(&resolve(&[&project.path])));
         let records = self.deps.store.list().into_iter();
-        records.filter(|record| record.purpose == "project" && !project_deleted(record) && inside(record)).collect()
+        records.filter(|record| record.purpose == "project" && !project_deleted(record) && at(record)).collect()
     }
 }

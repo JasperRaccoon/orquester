@@ -24,7 +24,7 @@ import { cloneRefProblem, stripUrlCredentials } from "../../workflows/git-remote
 import { BoxError } from "./errors.ts";
 import type { BoxLifecycle, StoredBoxProject } from "./lifecycle.ts";
 import { resolvePlacement } from "./placement.ts";
-import { PROJECT_DELETED_FIELD, type StoreBoxRegistry } from "./registry.ts";
+import { PROJECT_DELETED_FIELD, projectDeleted, type StoreBoxRegistry } from "./registry.ts";
 import type { BoxHostingAccounts, BoxSettings } from "./settings.ts";
 import type { BoxStore } from "./store.ts";
 
@@ -60,6 +60,9 @@ export function isBoxLocation(location: unknown): location is BoxLocationRequest
 }
 
 export class BoxProjects {
+  /** The paths of creates in progress: their records are written only at the end. */
+  private readonly creating = new Set<string>();
+
   constructor(private readonly deps: BoxProjectsDeps) {}
 
   async create(input: CreateBoxProjectInput): Promise<ProjectSummary> {
@@ -119,77 +122,83 @@ export class BoxProjects {
     if (!isValidName(name)) throw invalid("Invalid name.");
 
     const path = join(workspaceDir, name);
-    const occupants = await readdir(path).catch((error: NodeJS.ErrnoException) => (error.code === "ENOENT" ? [] : null));
-    if (occupants === null || occupants.length > 0) throw invalid(`"${name}" already exists and is not empty.`, 409);
-    const existing = this.deps.registry.projectRecord(path);
-    if (existing && existing.state !== "destroyed" && resolve(existing.project!.path) === resolve(path)) {
-      throw invalid(`"${name}" already has a box.`, 409);
-    }
-
-    if (source === "create") {
-      const create = body as Extract<CreateProjectRequest, { source: "create" }>;
-      const repo = await this.deps.accounts.createRepo(requireAccount(), {
-        owner: create.owner,
-        name,
-        visibility: create.visibility,
-        ...(create.description ? { description: create.description } : {})
-      });
-      url = repo.url;
-    }
-
-    const remoteUrl = url === null ? null : stripUrlCredentials(url.trim());
-    const remote = remoteUrl ? remoteRepoFields(remoteUrl) : null;
-    const repoId = remoteUrl ? normalizeGitUrl(remoteUrl) : null;
-    const project: StoredBoxProject = {
-      workspace,
-      name,
-      path,
-      source: templateCommand !== undefined ? "template" : source,
-      ...(remoteUrl ? { remoteUrl } : {}),
-      ...(remote ? { cloneUrl: remote.cloneUrl, repoKey: remote.repoKey, repoName: remote.repoName } : {}),
-      ...(repoId ? { repoId } : {}),
-      ...(ref !== undefined ? { ref } : {}),
-      ...(templateCommand !== undefined ? { templateCommand } : {}),
-      ...(accountId ? { gitAccountId: accountId } : {})
-    };
-
-    const createdStub = occupants.length === 0;
-    await mkdir(path, { recursive: true });
-    let record;
+    if (this.creating.has(path)) throw invalid(`"${name}" is already being created.`, 409);
+    this.creating.add(path);
     try {
-      if (placement.adapter.id === "byo") {
-        record = await this.deps.leaseMachine(placement.size.id, project);
-      } else {
-        record = await this.deps.lifecycle.create({
-          purpose: "project",
-          kind: placement.kind,
-          provider: placement.adapter.id,
-          size: placement.size.id,
-          sizeLabel: placement.size.label,
-          region: placement.region.id,
-          regionLabel: placement.region.label,
-          image: placement.image,
-          hourlyUsd: placement.size.hourlyUsd,
-          lifetimeMinutes: placement.lifetimeMinutes,
-          project,
-          threadId: null,
-          purposeNote: null
-        });
+      const occupants = await readdir(path).catch((error: NodeJS.ErrnoException) => (error.code === "ENOENT" ? [] : null));
+      if (occupants === null || occupants.length > 0) throw invalid(`"${name}" already exists and is not empty.`, 409);
+      const existing = this.exact(path);
+      if (existing && existing.state !== "destroyed") {
+        throw invalid(`"${name}" already has a box.`, 409);
       }
-    } catch (error) {
-      if (createdStub) await rmdir(path).catch(() => undefined);
-      throw error;
+
+      if (source === "create") {
+        const create = body as Extract<CreateProjectRequest, { source: "create" }>;
+        const repo = await this.deps.accounts.createRepo(requireAccount(), {
+          owner: create.owner,
+          name,
+          // Only an explicit "public" makes the code public.
+          visibility: create.visibility === "public" ? "public" : "private",
+          ...(create.description ? { description: create.description } : {})
+        });
+        url = repo.url;
+      }
+
+      const remoteUrl = url === null ? null : stripUrlCredentials(url.trim());
+      const remote = remoteUrl ? remoteRepoFields(remoteUrl) : null;
+      const repoId = remoteUrl ? normalizeGitUrl(remoteUrl) : null;
+      const project: StoredBoxProject = {
+        workspace,
+        name,
+        path,
+        source: templateCommand !== undefined ? "template" : source,
+        ...(remoteUrl ? { remoteUrl } : {}),
+        ...(remote ? { cloneUrl: remote.cloneUrl, repoKey: remote.repoKey, repoName: remote.repoName } : {}),
+        ...(repoId ? { repoId } : {}),
+        ...(ref !== undefined ? { ref } : {}),
+        ...(templateCommand !== undefined ? { templateCommand } : {}),
+        ...(accountId ? { gitAccountId: accountId } : {})
+      };
+
+      await mkdir(path, { recursive: true });
+      let record;
+      try {
+        if (placement.adapter.id === "byo") {
+          record = await this.deps.leaseMachine(placement.size.id, project);
+        } else {
+          record = await this.deps.lifecycle.create({
+            purpose: "project",
+            kind: placement.kind,
+            provider: placement.adapter.id,
+            size: placement.size.id,
+            sizeLabel: placement.size.label,
+            region: placement.region.id,
+            regionLabel: placement.region.label,
+            image: placement.image,
+            hourlyUsd: placement.size.hourlyUsd,
+            lifetimeMinutes: placement.lifetimeMinutes,
+            project,
+            threadId: null,
+            purposeNote: null
+          });
+        }
+      } catch (error) {
+        await rmdir(path).catch(() => undefined);
+        throw error;
+      }
+      const summary = this.deps.registry.summarize(record);
+      return {
+        name,
+        workspace,
+        path,
+        isArchived: false,
+        ...(repoId ? { repoId } : {}),
+        ...(remote ?? {}),
+        ...(summary ? { box: projectBoxInfo(summary) } : {})
+      };
+    } finally {
+      this.creating.delete(path);
     }
-    const summary = this.deps.registry.summarize(record);
-    return {
-      name,
-      workspace,
-      path,
-      isArchived: false,
-      ...(repoId ? { repoId } : {}),
-      ...(remote ?? {}),
-      ...(summary ? { box: projectBoxInfo(summary) } : {})
-    };
   }
 
   /** `listProjects` rows with their box: repo fields from the record, and the `box` summary. */
@@ -211,19 +220,14 @@ export class BoxProjects {
 
   /** Before a project's directory is removed: destroy its box and wait until the provider confirms. Throws (keep the project) when it cannot. */
   async beforeDelete(projectPath: string): Promise<void> {
-    const record = this.exact(projectPath);
-    if (!record || record.state === "destroyed") return;
-    await this.deps.lifecycle.destroy(record.id, "deleted");
+    for (const record of this.claiming(projectPath)) {
+      if (record.state !== "destroyed") await this.deps.lifecycle.destroy(record.id, "deleted");
+    }
   }
 
-  /** After the project's directory is gone: the record stays (costs) but no longer owns the path. */
+  /** After the project's directory is gone: its records stay (costs) but none owns the path any more. */
   async afterDelete(projectPath: string): Promise<void> {
-    const record = this.exact(projectPath);
-    if (!record) return;
-    const at = new Date(this.deps.now()).toISOString();
-    await this.deps.store.update(record.id, (next) => {
-      next[PROJECT_DELETED_FIELD] = at;
-    });
+    await this.markDeleted(this.claiming(projectPath));
   }
 
   /** Before a whole workspace is removed: destroy every box of its projects. Throws (keep the workspace) when any destroy fails. */
@@ -245,8 +249,12 @@ export class BoxProjects {
   }
 
   async afterWorkspaceDelete(workspaceDir: string): Promise<void> {
+    await this.markDeleted(this.underWorkspace(workspaceDir));
+  }
+
+  private async markDeleted(records: StoredBox[]): Promise<void> {
     const at = new Date(this.deps.now()).toISOString();
-    for (const record of this.underWorkspace(workspaceDir)) {
+    for (const record of records) {
       await this.deps.store.update(record.id, (next) => {
         next[PROJECT_DELETED_FIELD] = at;
       });
@@ -258,10 +266,18 @@ export class BoxProjects {
     return record?.project && resolve(record.project.path) === resolve(projectPath) ? record : undefined;
   }
 
-  private underWorkspace(workspaceDir: string) {
+  /** Every record that names the project's path: the newest owns it, an older one is a box it had before. */
+  private claiming(projectPath: string): StoredBox[] {
+    const path = resolve(projectPath);
+    return this.recordsAt((root) => root === path);
+  }
+
+  private underWorkspace(workspaceDir: string): StoredBox[] {
     const root = resolve(workspaceDir);
-    return this.deps.store
-      .list()
-      .filter((record) => record.purpose === "project" && record.project && typeof record[PROJECT_DELETED_FIELD] !== "string" && resolve(record.project.path).startsWith(`${root}/`));
+    return this.recordsAt((path) => path.startsWith(`${root}/`));
+  }
+
+  private recordsAt(matches: (projectPath: string) => boolean): StoredBox[] {
+    return this.deps.store.list().filter((record) => record.purpose === "project" && record.project && !projectDeleted(record) && matches(resolve(record.project.path)));
   }
 }

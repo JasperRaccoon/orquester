@@ -44,6 +44,7 @@ import { errorLine } from "./errors.ts";
 import {
   DESTROY_CONFIRM_MS,
   instanceMarker,
+  PENDING_DESTROY_MESSAGE,
   PENDING_DESTROY_REASON,
   type BoxClock,
   type BoxConnectivity,
@@ -194,15 +195,17 @@ export function decideReconcile(input: ReconcileInput): ReconcileDecision {
     const status = input.statuses.get(record.id) ?? null;
     const gone = listed && record.providerRef !== undefined && instance === undefined && status?.state === "gone";
     const pendingReason = isDestroyedReason(record[PENDING_DESTROY_REASON]) ? record[PENDING_DESTROY_REASON] : "deleted";
+    const storedMessage = record[PENDING_DESTROY_MESSAGE];
+    const pendingMessage = typeof storedMessage === "string" && storedMessage ? storedMessage : null;
     const foundRef = !record.providerRef && instance ? { ref: instance.ref } : {};
 
     switch (record.state) {
       case "destroying":
-        actions.push({ kind: "destroy", boxId: record.id, reason: pendingReason, message: null });
+        actions.push({ kind: "destroy", boxId: record.id, reason: pendingReason, message: pendingMessage });
         break;
       case "destroy-failed": {
         if (gone) {
-          actions.push({ kind: "mark-gone", boxId: record.id, reason: pendingReason, message: null });
+          actions.push({ kind: "mark-gone", boxId: record.id, reason: pendingReason, message: pendingMessage });
           break;
         }
         // First seen failed: the destroy that failed just ran, so the first retry waits.
@@ -214,7 +217,7 @@ export function decideReconcile(input: ReconcileInput): ReconcileDecision {
           retries.set(record.id, previousRetry);
           break;
         }
-        actions.push({ kind: "destroy", boxId: record.id, reason: pendingReason, message: null, ...foundRef });
+        actions.push({ kind: "destroy", boxId: record.id, reason: pendingReason, message: pendingMessage, ...foundRef });
         retries.set(record.id, { attempt: previousRetry.attempt + 1, at: now + retryDelay(previousRetry.attempt + 1) });
         break;
       }
@@ -340,10 +343,6 @@ export class BoxReconciler {
     this.startedAt = deps.clock.now();
   }
 
-  get isActive(): boolean {
-    return this.active;
-  }
-
   /** Arm the timers and run once now. */
   start(): void {
     if (this.active) return;
@@ -433,8 +432,8 @@ export class BoxReconciler {
     this.deadlineTimer.unref?.();
   }
 
-  /** One full pass: list, decide, act. Public for tests and for the routes' "check now". */
-  async runOnce(): Promise<ReconcileAction[]> {
+  /** One full pass: list, decide, act. Public for tests (`reconcileNow`). */
+  async runOnce(): Promise<void> {
     const { store, providers, lifecycle, connectivity } = this.deps;
     const listings = new Map<string, ProviderManagedInstance[] | null>();
     const credentials = new Map<string, Record<string, string>>();
@@ -499,7 +498,6 @@ export class BoxReconciler {
     for (const action of decision.actions) {
       await this.act(action, credentials).catch((error) => this.deps.logger.error(`Box reconcile: ${action.kind} failed`, errorLine(error)));
     }
-    return decision.actions;
   }
 
   private async act(action: ReconcileAction, credentials: ReadonlyMap<string, Record<string, string>>): Promise<void> {

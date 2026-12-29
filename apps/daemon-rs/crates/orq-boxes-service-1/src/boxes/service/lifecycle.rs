@@ -8,8 +8,9 @@
 //! - Setup runs in the background, one step at a time; every step's state is persisted (and so broadcast) as it changes, and its progress
 //!   goes to the box's setup log. A temporary box runs create, connect and ready only; a device host create, connect, `devices` (the
 //!   device service's [`DeviceHostPreparer`]) and ready.
-//! - Failing to create, connect or make the host paths tears the box down (`provisioning-failed`); any later step fails on its own and
-//!   the box still becomes ready, its `state_reason` naming the step. A pipeline resumed after a restart skips the steps already finished.
+//! - Failing to create, connect, make the host paths or (device host) prepare the devices tears the box down (`provisioning-failed`); any
+//!   other step fails on its own and the box still becomes ready, its `state_reason` naming the step. A pipeline resumed after a restart
+//!   skips the steps already finished.
 //! - Destroy aborts setup, asks the provider to destroy the instance and waits until the provider reports it gone; anything less leaves
 //!   `destroy-failed` (the box may still bill) and fails. A provider create call already sent is never aborted: destroy waits for it and
 //!   destroys what it returned. A record without an instance ref whose create was sent (it failed, or a restart cut it off) is looked up
@@ -249,7 +250,7 @@ const FILE_READ_MAX: usize = 64 * 1024;
 /// A field (in `StoredBox.extra`) kept on a record while a destroy is in flight, so a destroy interrupted by a restart resumes with its
 /// reason.
 pub const PENDING_DESTROY_REASON: &str = "pendingDestroyReason";
-const PENDING_DESTROY_MESSAGE: &str = "pendingDestroyMessage";
+pub const PENDING_DESTROY_MESSAGE: &str = "pendingDestroyMessage";
 /// Written (in `StoredBox.extra`) just before the provider's create call: an instance may exist even without a `provider_ref`.
 pub const CREATE_REQUESTED_AT: &str = "createRequestedAt";
 
@@ -837,15 +838,7 @@ impl BoxLifecycle {
         }
         let linked: RefCell<Option<Rc<dyn BoxConnection>>> = RefCell::default();
         let connect = async |log: StepLog| {
-            let timeout_ms = record_deadline_ms(&*self.require(box_id)?);
-            let minutes = timeout_ms / 60_000;
-            log(&format!("Waiting up to {minutes} min for orq-agent to connect."));
-            let options = BoxWaitConnectedOptions { signal: Some(signal.clone()), timeout_ms: Some(timeout_ms) };
-            let connection = match self.deps.hub.wait_connected(box_id, options).await {
-                Ok(connection) => connection,
-                Err(error) if signal.aborted() => return Err(error),
-                Err(error) => return Err(Error::new(format!("orq-agent did not connect within {minutes} min ({}).", error_line(&error)))),
-            };
+            let connection = self.wait_for_agent(box_id, signal, &log).await?;
             let sys = connection.sys();
             let (reported, clock) = (sys.clone(), self.deps.clock.clone());
             self.deps
@@ -864,13 +857,12 @@ impl BoxLifecycle {
         let mut link = linked.take();
         if link.is_none() && connected {
             // A setup resumed after its connect step finished (a restart) has no link yet: wait for it.
-            let timeout_ms = record_deadline_ms(&*self.require(box_id)?);
-            let options = BoxWaitConnectedOptions { signal: Some(signal.clone()), timeout_ms: Some(timeout_ms) };
-            link = match self.deps.hub.wait_connected(box_id, options).await {
-                Ok(connection) => Some(connection),
+            let log = self.step_log(box_id, Step::Connect);
+            match self.wait_for_agent(box_id, signal, &log).await {
+                Ok(connection) => link = Some(connection),
                 Err(error) if signal.aborted() => return Err(error),
-                Err(_) => None,
-            };
+                Err(error) => self.fail_step(box_id, Step::Connect, &error, &log).await?,
+            }
         }
         let Some(link) = link.filter(|_| connected) else { return Ok(Some(self.step_message(box_id, Step::Connect))) };
 
@@ -915,6 +907,18 @@ impl BoxLifecycle {
         };
         self.run_step(box_id, Step::Ready, signal, ready).await?;
         Ok(None)
+    }
+
+    /// The box's link, waited for up to its kind's connect deadline.
+    async fn wait_for_agent(&self, box_id: &str, signal: &AbortSignal, log: &StepLog) -> Result<Rc<dyn BoxConnection>> {
+        let timeout_ms = record_deadline_ms(&*self.require(box_id)?);
+        let minutes = timeout_ms / 60_000;
+        log(&format!("Waiting up to {minutes} min for orq-agent to connect."));
+        let options = BoxWaitConnectedOptions { signal: Some(signal.clone()), timeout_ms: Some(timeout_ms) };
+        match self.deps.hub.wait_connected(box_id, options).await {
+            Err(error) if !signal.aborted() => Err(Error::new(format!("orq-agent did not connect within {minutes} min ({}).", error_line(&error)))),
+            waited => waited,
+        }
     }
 
     async fn create_instance(&self, box_id: &str, adapter: &Rc<dyn BoxProviderAdapter>, signal: &AbortSignal) -> Result<StepOutcome> {
@@ -1387,8 +1391,7 @@ impl BoxLifecycle {
             Some("failed") if !matches!(id, BoxSetupStepId::Create | BoxSetupStepId::Connect | BoxSetupStepId::Paths) => return Ok(true),
             _ => {}
         }
-        let (setup_log, log_id) = (self.deps.setup_log.clone(), box_id.to_owned());
-        let log: StepLog = Rc::new(move |line| setup_log.append(&log_id, &format!("[{id}] {line}")).detach());
+        let log = self.step_log(box_id, id);
         let running = StepPatch { state: BoxSetupStepState::Running, started_at: Some(self.iso()), finished_at: None, message: None };
         self.patch_step(box_id, id, running).await?;
         log(&format!("{}…", &SETUP_STEP_LABELS[id]));
@@ -1411,11 +1414,20 @@ impl BoxLifecycle {
         if signal.aborted() || is_abort_error(&error) {
             return Err(error);
         }
-        let message = error_line(&error);
+        self.fail_step(box_id, id, &error, &log).await?;
+        Ok(false)
+    }
+
+    fn step_log(&self, box_id: &str, id: BoxSetupStepId) -> StepLog {
+        let (setup_log, box_id) = (self.deps.setup_log.clone(), box_id.to_owned());
+        Rc::new(move |line| setup_log.append(&box_id, &format!("[{id}] {line}")).detach())
+    }
+
+    async fn fail_step(&self, box_id: &str, id: BoxSetupStepId, error: &Error, log: &StepLog) -> Result<()> {
+        let message = error_line(error);
         log(&format!("Failed: {message}"));
         let failed = StepPatch { state: BoxSetupStepState::Failed, started_at: None, finished_at: Some(self.iso()), message: Some(message) };
-        self.patch_step(box_id, id, failed).await?;
-        Ok(false)
+        self.patch_step(box_id, id, failed).await
     }
 
     fn step_message(&self, box_id: &str, id: BoxSetupStepId) -> String {
@@ -1485,8 +1497,9 @@ impl BoxLifecycle {
                 record.state = "destroying".into();
                 record.state_reason = Some(Some("Destroying…".into()));
                 record.extra.insert(PENDING_DESTROY_REASON.into(), reason.as_str().into());
-                if let Some(message) = pending {
-                    record.extra.insert(PENDING_DESTROY_MESSAGE.into(), message.into());
+                match pending {
+                    Some(message) => _ = record.extra.insert(PENDING_DESTROY_MESSAGE.into(), message.into()),
+                    None => _ = json::delete(&mut record.extra, PENDING_DESTROY_MESSAGE),
                 }
                 Ok(())
             })
