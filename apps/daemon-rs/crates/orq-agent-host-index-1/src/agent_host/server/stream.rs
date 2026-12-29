@@ -11,7 +11,7 @@
 //! Differs from T3 in its carrier only: one chunked NDJSON HTTP response per open thread instead of an Effect-RPC WebSocket, so the
 //! budget's charge is released on the socket's **drain** rather than on an RPC ACK.
 use indexmap::IndexSet;
-use orq_agent_host_ingestion_2::agent_host::ingestion::slim_activity_event;
+use orq_agent_host_ingestion_2::agent_host::ingestion::{COALESCE_WINDOW_MS, MAX_PENDING_UPDATES, slim_activity_event, stable_tool_call_id};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     AGENT_CHAT_HEARTBEAT_LINE, AGENT_CHAT_HEARTBEAT_MS, AGENT_CHAT_STREAM_BUFFER_LIMIT_BYTES, AGENT_ROWS_FRAME_MAX_BYTES, AgentChatErrorCode,
     AgentChatStreamErrorLine, AgentChatStreamFrame, AgentRowsFrame, DomainEvent, DomainEventBody, HistoryImportFrame, HistoryImportPhase,
@@ -20,7 +20,7 @@ use orq_api_agent_chat_13::api_pkg::agent_chat::{
 use rt::events::Subscription;
 use rt::http::ServerResponse;
 use rt::time::{Timer, set_timeout};
-use rt::{LocalBoxFuture, Result, json, str16};
+use rt::{LocalBoxFuture, Result, json};
 use serde_json::Value;
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
@@ -33,10 +33,6 @@ const STREAM_OVERFLOW_MESSAGE: &str = "The live event buffer is full. Resume fro
 
 /// The most agents one stream holds asked-for but unwritten (`request_agent_rows`); a roster lists 100.
 const AGENT_ROWS_QUEUE_LIMIT: usize = 1_024;
-
-/// *T3: `ThreadLiveEventCoalescer.ts:18-19`.*
-const COALESCE_WINDOW_MS: i64 = 50;
-const MAX_PENDING_UPDATES: usize = 512;
 
 /// What the coalescing reads of an activity row.
 struct ActivityView<'a> {
@@ -72,15 +68,6 @@ fn is_tool_updated(event: &DomainEvent) -> bool {
     activity_of(event).is_some_and(|activity| activity.kind == "tool.updated")
 }
 
-/// A tool call's stable id. Anonymous calls pass through: labels are not unique when tools execute in parallel.
-fn stable_tool_call_identity(payload: &Value) -> Option<&str> {
-    let id_at = |path: &[&str]| json::non_empty(json::get_str(payload, path).map(str16::trim));
-    id_at(&["toolUseId"])
-        .or_else(|| id_at(&["toolCallId"]))
-        .or_else(|| id_at(&["data", "toolUseId"]))
-        .or_else(|| id_at(&["data", "toolCallId"]))
-}
-
 /// Retain only the latest in-flight update per stable tool-call id in one run. Survivors keep sequence order.
 ///
 /// *T3: `ThreadLiveEventCoalescer.ts:56-94`.*
@@ -90,7 +77,7 @@ fn coalesce_tool_updates(events: Vec<Rc<DomainEvent>>) -> Vec<Rc<DomainEvent>> {
         let mut latest = Vec::new();
         for event in pending.drain(..).rev() {
             let key = activity_of(&event)
-                .and_then(|activity| Some((activity.turn_id.to_owned(), stable_tool_call_identity(activity.payload)?.to_owned())));
+                .and_then(|activity| Some((activity.turn_id.to_owned(), stable_tool_call_id(activity.payload)?.to_owned())));
             if key.is_none_or(|key| seen.insert(key)) {
                 latest.push(event);
             }

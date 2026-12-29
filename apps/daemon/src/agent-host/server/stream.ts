@@ -29,7 +29,12 @@ import {
   type DomainEvent,
   type HistoryImportProgress
 } from "@orquester/api/agent-chat";
-import { slimActivityEvent } from "../ingestion/index.ts";
+import {
+  COALESCE_WINDOW_MS,
+  MAX_PENDING_UPDATES,
+  slimActivityEvent,
+  stableToolCallId
+} from "../ingestion/index.ts";
 
 /**
  * The one non-`AgentChatStreamFrame` line the stream may write: the budget
@@ -43,44 +48,12 @@ const STREAM_OVERFLOW_FRAME = {
 /** The most agents one stream holds asked-for but unwritten (`requestAgentRows`); a roster lists 100. */
 const AGENT_ROWS_QUEUE_LIMIT = 1_024;
 
-/** *T3: `ThreadLiveEventCoalescer.ts:18-19`.* */
-const COALESCE_WINDOW_MS = 50;
-const MAX_PENDING_UPDATES = 512;
+type ActivityAppendedEvent = Extract<DomainEvent, { type: "thread.activity-appended" }>;
 
-function isToolUpdated(event: DomainEvent): boolean {
+function isToolUpdated(event: DomainEvent): event is ActivityAppendedEvent {
   return (
     event.type === "thread.activity-appended" &&
     event.payload.activity.activityKind === "tool.updated"
-  );
-}
-
-function asTrimmedString(value: unknown): string | null {
-  if (typeof value !== "string") return null;
-  const trimmed = value.trim();
-  return trimmed.length > 0 ? trimmed : null;
-}
-
-/**
- * A tool call's stable id. Anonymous calls pass through: labels are not unique
- * when tools execute in parallel.
- */
-function stableToolCallIdentity(event: DomainEvent): string | null {
-  if (event.type !== "thread.activity-appended") return null;
-  const activity = event.payload.activity;
-  const payload = activity.payload;
-  if (typeof payload !== "object" || payload === null || Array.isArray(payload)) {
-    return null;
-  }
-  const record = payload as Record<string, unknown>;
-  const data =
-    typeof record.data === "object" && record.data !== null && !Array.isArray(record.data)
-      ? (record.data as Record<string, unknown>)
-      : null;
-  return (
-    asTrimmedString(record.toolUseId) ??
-    asTrimmedString(record.toolCallId) ??
-    asTrimmedString(data?.toolUseId) ??
-    asTrimmedString(data?.toolCallId)
   );
 }
 
@@ -92,7 +65,7 @@ function stableToolCallIdentity(event: DomainEvent): string | null {
  */
 function coalesceToolUpdates(events: readonly DomainEvent[]): DomainEvent[] {
   const survivors: DomainEvent[] = [];
-  let pending: DomainEvent[] = [];
+  let pending: ActivityAppendedEvent[] = [];
 
   const flush = (): void => {
     if (pending.length === 0) return;
@@ -100,10 +73,9 @@ function coalesceToolUpdates(events: readonly DomainEvent[]): DomainEvent[] {
     const latest: DomainEvent[] = [];
     for (let index = pending.length - 1; index >= 0; index -= 1) {
       const event = pending[index]!;
-      const identity = stableToolCallIdentity(event);
-      const turnId =
-        event.type === "thread.activity-appended" ? (event.payload.activity.turnId ?? "") : "";
-      const key = identity ? `${turnId}\u0000${identity}` : null;
+      const { activity } = event.payload;
+      const identity = stableToolCallId(activity);
+      const key = identity !== null ? `${activity.turnId ?? ""}\u0000${identity}` : null;
       if (key && seen.has(key)) continue;
       if (key) seen.add(key);
       latest.push(event);
