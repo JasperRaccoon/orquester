@@ -26,6 +26,7 @@ pub enum Headless {
     /// `false`: with windows.
     Off,
 }
+
 /// `LaunchOptions`; write `LaunchOptions { args, ..Default::default() }`, whose values are puppeteer's defaults.
 #[derive(Clone)]
 pub struct LaunchOptions {

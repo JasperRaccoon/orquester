@@ -140,6 +140,7 @@ impl JSHandle {
         JsValue::Json(Value::String(shown))
     }
 }
+
 /// `releaseObject`: sent and forgotten.
 pub(crate) fn release_object(client: &Rc<crate::connection::CdpCDPSession>, object: &Value) {
     if let Some(id) = text(object, "objectId") {

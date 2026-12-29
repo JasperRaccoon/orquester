@@ -273,20 +273,20 @@ impl NetworkManager {
         };
         self.on_response(&queued.response, Some(event));
         if let Some(e) = &queued.finished {
-            self.finished(client, e);
+            self.finished(e);
         }
         if let Some(e) = &queued.failed {
-            self.failed(client, e);
+            self.failed(e);
         }
     }
-    fn on_loading_finished(&self, client: &Client, event: &Value) {
+    fn on_loading_finished(&self, _: &Client, event: &Value) {
         if !self.queue(event, |q, e| q.finished = Some(e)) {
-            self.finished(client, event);
+            self.finished(event);
         }
     }
-    fn on_loading_failed(&self, client: &Client, event: &Value) {
+    fn on_loading_failed(&self, _: &Client, event: &Value) {
         if !self.queue(event, |q, e| q.failed = Some(e)) {
-            self.failed(client, event);
+            self.failed(event);
         }
     }
     /// The end of a request waits for its response, when that waits for an `ExtraInfo`.
@@ -295,24 +295,22 @@ impl NetworkManager {
         let queued = known.get_mut(text_or_empty(event, "requestId")).and_then(|k| k.queued.as_mut());
         queued.map(|q| put(q, event.clone())).is_some()
     }
-    fn finished(&self, client: &Client, event: &Value) {
-        if let Some(request) = self.ended(client, event) {
+    fn finished(&self, event: &Value) {
+        if let Some(request) = self.ended(event) {
             self.request_finished.emit(&request);
         }
     }
-    fn failed(&self, client: &Client, event: &Value) {
-        if let Some(request) = self.ended(client, event) {
+    fn failed(&self, event: &Value) {
+        if let Some(request) = self.ended(event) {
             request.set_failure(text_or_empty(event, "errorText"));
             self.request_failed.emit(&request);
         }
     }
-    fn ended(&self, client: &Client, event: &Value) -> Option<HTTPRequest> {
+    fn ended(&self, event: &Value) -> Option<HTTPRequest> {
         let id = text_or_empty(event, "requestId");
         // Some requests are never told of before they end (crbug.com/750469).
         let request = self.request_of(id)?;
         let _known = self.known.borrow_mut().remove(id);
-        // The document of a frame in another process starts on its parent's session and ends on its own.
-        request.set_client(client);
         Some(request)
     }
 }
