@@ -453,7 +453,7 @@ test("imports: take → importItem for each pick in the agent's queue → releas
       if (importId === "gone") throw profileErrors.importNotFound(importId);
       return {
         items: picks.map((name) => ({ kind: "command" as const, name, frontmatter: {}, body: "" })),
-        notes: [],
+        notes: picks.map((name) => `${name}: converted`),
         release: async () => {
           released.push(importId);
         }
@@ -464,6 +464,7 @@ test("imports: take → importItem for each pick in the agent's queue → releas
 
   const response = await h.service.createFromImport("grok", "imp-1", ["one", "two"], "replace");
   assert.deepEqual(response.itemIds, ["command:one", "command:two"]);
+  assert.deepEqual(response.notes, ["one: converted", "two: converted"], "what the conversion changed is reported");
   assert.deepEqual(released, ["imp-1"]);
 
   // A pick the agent cannot receive refuses the whole import before anything is written.

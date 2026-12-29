@@ -434,7 +434,8 @@ impl ProfileImports for CommandImports {
             let (released, import_id) = (released.clone(), import_id.clone());
             Box::pin(async move { released.borrow_mut().push(import_id) })
         });
-        Ok(ProfileImportTake::new(picks.iter().map(command).collect(), Vec::new(), release))
+        let notes = picks.iter().map(|name| format!("{name}: converted")).collect();
+        Ok(ProfileImportTake::new(picks.iter().map(command).collect(), notes, release))
     }
 }
 
@@ -548,6 +549,7 @@ async fn imports_are_taken_written_and_released() {
 
     let response = service.create_from_import(Grok, "imp-1", &picks(&["one", "two"]), Replace).await.unwrap();
     assert_eq!(response.item_ids, ["command:one", "command:two"]);
+    assert_eq!(response.notes, ["one: converted", "two: converted"], "what the conversion changed is reported");
     assert_eq!(*released.borrow(), ["imp-1"]);
 
     // A pick the agent cannot receive refuses the whole import before anything is written.

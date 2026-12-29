@@ -124,9 +124,9 @@ export interface AgentProfileServiceOptions {
   /** The import scanner; absent → every import answers 503. */
   imports?: ProfileImports;
   /**
-   * Called after every successful write to `agent`, fire-and-forget: its
-   * errors (thrown or rejected) are logged and swallowed. The OpenCode server
-   * recycling hook.
+   * Called after every write to `agent` that succeeded, or failed after
+   * changing something, fire-and-forget: its errors (thrown or rejected) are
+   * logged and swallowed. The OpenCode server recycling hook.
    */
   afterWrite?: (agent: AgentProfileAgentId) => void | Promise<void>;
   logger?: ProfileServiceLogger;
@@ -310,7 +310,10 @@ export class AgentProfileService {
       if (item.kind === "plugin") {
         // Codex reports the unversioned cache directory; the files are in its version directory.
         const installed = await readInstalledPlugin(item.path, item.meta?.version);
-        return { itemId: id, revision: item.revision, ...installed.tree, provides: installed.provides, ...(installed.unreadable ? { unreadable: installed.unreadable } : {}) };
+        const { provides, unreadable } = installed;
+        // A plugin that is one file goes by its own name: the stash keeps it as `payload`.
+        const files = provides ? installed.tree.files : installed.tree.files.map((file) => ({ ...file, path: item.name }));
+        return { itemId: id, revision: item.revision, ...installed.tree, files, ...(provides ? { provides } : {}), ...(unreadable ? { unreadable } : {}) };
       }
       const tree = await readPreviewTree(item.path);
       return { itemId: id, revision: item.revision, ...tree };
@@ -396,7 +399,6 @@ export class AgentProfileService {
     const portable = await this.enqueue(fromAgent, () => source.exportItem(id));
     const owned: PortableItem[] = [portable];
     try {
-      if (!PROFILE_COPYABLE_KINDS.includes(portable.kind)) throw notCopyable(portable.kind);
       const conversion = await this.converter(portable, fromAgent, toAgent);
       owned.push(conversion.item);
       assertPortableReceivable(toAgent, conversion.item);
@@ -509,8 +511,9 @@ export class AgentProfileService {
 
   /**
    * Imports the picked candidates of a scan. The import seam already
-   * produced items for this agent, so no conversion runs; `release()` is called
-   * whatever happens.
+   * produced items for this agent, so no conversion runs; what its own
+   * conversion changed comes first in the notes. `release()` is called whatever
+   * happens.
    */
   async createFromImport(
     agent: AgentProfileAgentId,
@@ -531,7 +534,7 @@ export class AgentProfileService {
       }
       return await this.mutate(agent, async (adapter) => {
         const itemIds: string[] = [];
-        const notes: string[] = [];
+        const notes: string[] = [...taken.notes];
         for (const item of taken.items) {
           const result = await adapter.importItem(item, { onConflict });
           itemIds.push(...result.itemIds);
@@ -635,9 +638,6 @@ export class AgentProfileService {
     const portable = await this.enqueue(fromAgent, () => source.exportItem(id));
     const owned: PortableItem[] = [portable];
     try {
-      if (!PROFILE_COPYABLE_KINDS.includes(portable.kind)) {
-        throw notCopyable(portable.kind);
-      }
       const conversion = await this.converter(portable, fromAgent, toAgent);
       owned.push(conversion.item);
       assertPortableReceivable(toAgent, conversion.item);
