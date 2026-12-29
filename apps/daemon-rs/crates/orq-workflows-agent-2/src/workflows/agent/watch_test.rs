@@ -1,4 +1,5 @@
 //! Port of apps/daemon/src/workflows/agent/watch.test.ts
+use super::super::classify::take_baseline;
 use super::*;
 use async_trait::async_trait;
 use orq_api_5::api_pkg::{EventMessage, HtmlRenderReference, RegistryKind, SessionStatus};
@@ -9,7 +10,6 @@ use orq_contracts_1::mcp::daemon_api_contract::{
     DaemonEventListener, DaemonOutcome, DaemonRefusal, DaemonResponse, HtmlPreview, HtmlPreviewRequest, HtmlRenderPublishRequest,
     UploadAttachmentMeta, UploadAttachmentResponse,
 };
-use orq_workflows_1::workflows::contracts::ClockTimer;
 use orq_workflows_agent_1::workflows::agent::testing::fake_clock::FakeClock;
 use rt::abort::AbortController;
 use rt::events::Emitter;
@@ -17,84 +17,9 @@ use rt::stream::Readable;
 
 const T0: &str = "2026-11-14T06:00:00.000Z";
 
-/// Stands still; its timers never fire.
-struct StoppedClock;
-impl Clock for StoppedClock {
-    fn now(&self) -> Date {
-        Date::parse(T0)
-    }
-    fn set_timeout(&self, _f: Box<dyn FnOnce()>, _ms: i64) -> ClockTimer {
-        ClockTimer::new(|| ())
-    }
-}
-
 /// One chat, idle on every other count: settled turn, no requests, no background work.
-struct FakeApi(SessionSummary);
-
-#[async_trait(?Send)]
-impl DaemonApi for FakeApi {
-    async fn request(&self, method: DaemonMethod, path: &str, _opts: DaemonRequestOptions) -> Result<DaemonResponse> {
-        if method == DaemonMethod::Get && path == "/api/sessions" {
-            return Ok(DaemonResponse { status: 200, body: json!([json::to_value(&self.0)]) });
-        }
-        if method == DaemonMethod::Get && path == agent_chat_routes::thread(&self.0.id) {
-            let head = json!({
-                "id": self.0.id, "projectPath": "/w/p", "cwd": "/w/p", "title": "chat", "adapter": "claude", "refId": "claude", "accountId": "",
-                "home": "account", "modelSelection": { "model": "" }, "runtimeMode": "auto",
-                "session": { "status": "ready", "activeTurnId": null }, "turnCount": 0, "seq": 0, "createdAt": T0, "updatedAt": T0,
-            });
-            let pending = json!({ "approvals": [], "userInputs": [] });
-            let thread =
-                json!({ "head": head, "turns": [], "pending": pending, "items": [], "checkpoints": [], "roster": [], "seq": 0 });
-            return Ok(DaemonResponse { status: 200, body: json!({ "kind": "snapshot", "thread": thread }) });
-        }
-        Ok(DaemonResponse { status: 404, body: Value::Null })
-    }
-    async fn upload_attachment(&self, _session_id: &str, _meta: UploadAttachmentMeta, _bytes: Readable) -> Result<UploadAttachmentResponse> {
-        Err(Error::new("no uploads in tests"))
-    }
-    fn subscribe(&self, _listener: DaemonEventListener) -> Subscription {
-        Subscription::new(|| ())
-    }
-    async fn publish_html_render(&self, _request: HtmlRenderPublishRequest) -> Result<DaemonOutcome<HtmlRenderReference>> {
-        Ok(Err(DaemonRefusal::new("UNAVAILABLE", "no pages in tests")))
-    }
-    async fn preview_html_render(&self, _request: HtmlPreviewRequest) -> Result<DaemonOutcome<HtmlPreview>> {
-        Ok(Err(DaemonRefusal::new("UNAVAILABLE", "no pages in tests")))
-    }
-    fn fs_root(&self) -> String {
-        "/w".into()
-    }
-    fn workspaces_dir(&self) -> String {
-        "/w".into()
-    }
-}
-
-async fn wait(summary: SessionSummary) -> IdleWaitResult {
-    wait_for_idle(WaitForIdleInput {
-        api: Rc::new(FakeApi(summary)),
-        session_id: "s1".into(),
-        clock: Rc::new(StoppedClock),
-        signal: AbortSignal::never(),
-        until: Date::parse(T0),
-        logger: None,
-    })
-    .await
-}
-
-/// a chat a busy account switch fences is not idle: a gate's message waits instead of re-posting into the fence
-#[rt::test]
-async fn a_chat_a_busy_account_switch_fences_is_not_idle() {
-    let switch = ChatBusySwitchState {
-        command_id: "sw-1".into(),
-        from_account_id: "acc1".into(),
-        to_account_id: "acc2".into(),
-        started_at: T0.into(),
-        step: ChatBusySwitchStep::Settling,
-        goal: None,
-    };
-    let latest = LatestTurnSummary { turn_id: Some("t1".into()), state: TurnState::Completed, started_at: None, completed_at: None, origin: rt::Origin::new() };
-    let summary = SessionSummary {
+fn idle() -> SessionSummary {
+    SessionSummary {
         id: "s1".into(),
         kind: RegistryKind::AgentChat,
         ref_id: "claude".into(),
@@ -105,22 +30,107 @@ async fn a_chat_a_busy_account_switch_fences_is_not_idle() {
         created_at: T0.into(),
         chat: AgentChatSessionSummaryFields {
             chat_session_status: Some(ThreadSessionStatus::Ready),
-            latest_turn: Some(Some(latest)),
+            latest_turn: Some(Some(latest_turn("t1", TurnState::Completed))),
             background_liveness: Some(None),
             ..Default::default()
         },
-        account_switch: Some(Some(switch)),
         ..Default::default()
+    }
+}
+fn latest_turn(id: &str, state: TurnState) -> LatestTurnSummary {
+    let completed_at = (state != TurnState::Running).then(|| T0.into());
+    LatestTurnSummary { turn_id: Some(id.into()), state, started_at: None, completed_at, origin: rt::Origin::new() }
+}
+fn with_latest_turn(summary: SessionSummary, turn: LatestTurnSummary) -> SessionSummary {
+    SessionSummary { chat: AgentChatSessionSummaryFields { latest_turn: Some(Some(turn)), ..summary.chat.clone() }, ..summary }
+}
+fn switching() -> ChatBusySwitchState {
+    ChatBusySwitchState {
+        command_id: "sw-1".into(),
+        from_account_id: "acc1".into(),
+        to_account_id: "acc2".into(),
+        started_at: T0.into(),
+        step: ChatBusySwitchStep::Settling,
+        goal: None,
+    }
+}
+
+/// a chat a busy account switch fences is not idle: a gate's message waits instead of re-posting into the fence
+#[rt::test]
+async fn a_chat_a_busy_account_switch_fences_is_not_idle() {
+    let wait = async |account_switch| {
+        let api = Rc::<LiveApi>::default();
+        api.summary.replace(Some(SessionSummary { account_switch: Some(account_switch), ..idle() }));
+        wait_for_idle(WaitForIdleInput {
+            api,
+            session_id: "s1".into(),
+            clock: FakeClock::starting_at(T0),
+            signal: AbortSignal::never(),
+            until: Date::parse(T0),
+            logger: None,
+        })
+        .await
     };
-    assert_eq!(wait(summary.clone()).await, IdleWaitResult::Timeout);
-    assert_eq!(wait(SessionSummary { account_switch: Some(None), ..summary }).await, IdleWaitResult::Idle);
+    assert_eq!(wait(Some(switching())).await, IdleWaitResult::Timeout);
+    assert_eq!(wait(None).await, IdleWaitResult::Idle);
+}
+
+/// a busy account switch does not end a watch: the turn it stops is no failure, the turn that continues is watched
+#[rt::test]
+async fn a_busy_account_switch_does_not_end_a_watch() {
+    let turns = |turns: &[(&str, TurnState)]| {
+        let turn = |(id, state): &(&str, TurnState)| json!({ "turnId": id, "state": state, "requestedAt": T0, "completedAt": (*state != TurnState::Running).then_some(T0) });
+        turns.iter().map(turn).collect::<Value>()
+    };
+    let watch = || {
+        let (api, clock) = (Rc::<LiveApi>::default(), FakeClock::starting_at(T0));
+        let stopped = with_latest_turn(idle(), latest_turn("t2", TurnState::Interrupted));
+        api.summary.replace(Some(SessionSummary { account_switch: Some(Some(switching())), ..stopped.clone() }));
+        api.turns.replace(turns(&[("t2", TurnState::Interrupted)]));
+        let outcome = rt::spawn(watch_agent(WatchInput {
+            api: api.clone(),
+            session_id: "s1".into(),
+            baseline: take_baseline(Some(&idle()), None, Date::parse(T0)),
+            clock: clock.clone(),
+            signal: AbortSignal::never(),
+            deadline_at: Date::new(clock.now().get_time() + 3_600_000.0),
+            when_only_watch_loops_remain: AgentWatchLoopsPolicy::Finish,
+            handled: IndexSet::new(),
+            on_activity: None,
+            logger: None,
+        }));
+        (api, clock, stopped, outcome)
+    };
+
+    let (api, clock, stopped, outcome) = watch();
+    clock.advance(0).await;
+    assert_eq!(outcome.peek(), None, "the switch stopped the turn");
+    // The fence lifts with the continue turn posted; the summary still names the stopped one.
+    api.summary.replace(Some(stopped));
+    api.turns.replace(turns(&[("t2", TurnState::Interrupted), ("t3", TurnState::Running)]));
+    clock.advance(10_000).await;
+    assert_eq!(outcome.peek(), None, "the thread already has the turn that continues");
+    api.summary.replace(Some(with_latest_turn(idle(), latest_turn("t3", TurnState::Completed))));
+    api.turns.replace(turns(&[("t2", TurnState::Interrupted), ("t3", TurnState::Completed)]));
+    clock.advance(15_000).await;
+    assert_eq!(outcome.peek(), Some(WatchOutcome::Done));
+
+    // A switch that ends with nothing continuing leaves the stopped turn as the answer.
+    let (api, clock, stopped, outcome) = watch();
+    clock.advance(0).await;
+    api.summary.replace(Some(stopped));
+    clock.advance(10_000).await;
+    assert_eq!(outcome.peek(), Some(WatchOutcome::Failed { message: "The agent's turn was interrupted.".into() }));
 }
 
 // Not in the TypeScript suite.
 
-/// Session `s1`, busy or idle, and one thread item; counts its listeners and its session reads.
+/// Session `s1` (`summary`, else just busy or idle), its turns and one thread item; counts its listeners and its session reads.
 #[derive(Default)]
 struct LiveApi {
+    summary: RefCell<Option<SessionSummary>>,
+    /// `Null`: none.
+    turns: RefCell<Value>,
     busy: Cell<bool>,
     item: RefCell<Option<DaemonResponse>>,
     reads: Cell<usize>,
@@ -137,11 +147,18 @@ impl DaemonApi for LiveApi {
     async fn request(&self, _method: DaemonMethod, path: &str, _opts: DaemonRequestOptions) -> Result<DaemonResponse> {
         if path == "/api/sessions" {
             self.reads.set(self.reads.get() + 1);
+            if let Some(summary) = &*self.summary.borrow() {
+                return Ok(DaemonResponse { status: 200, body: json!([json::to_value(summary)]) });
+            }
             let status = if self.busy.get() { "running" } else { "ready" };
             return Ok(DaemonResponse { status: 200, body: json!([{ "id": "s1", "kind": "agent-chat", "chatSessionStatus": status }]) });
         }
         if path == agent_chat_routes::thread("s1") {
-            return Ok(DaemonResponse { status: 200, body: json!({ "kind": "snapshot", "thread": thread_with(json!([])) }) });
+            let mut thread = thread_with(json!([]));
+            if !self.turns.borrow().is_null() {
+                thread["turns"] = self.turns.borrow().clone();
+            }
+            return Ok(DaemonResponse { status: 200, body: json!({ "kind": "snapshot", "thread": thread }) });
         }
         assert_eq!(path, agent_chat_routes::item("s1", "p1"));
         self.item.borrow().clone().ok_or_else(|| Error::new("the host is gone"))

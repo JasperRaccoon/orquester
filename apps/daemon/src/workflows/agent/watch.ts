@@ -5,7 +5,10 @@
 // a parked Claude turn writes its usage-limit warning without moving the summary. No sleeps: every
 // wait is the injected clock's timer or a bus event.
 //
-// What it decides, in order, on every observation (only rows / turns after the block's baseline):
+// While a busy account switch is in flight on the chat (`summary.accountSwitch`) it decides nothing:
+// the daemon stops the turn itself, refuses answers meanwhile, and continues the work on the other account.
+//
+// What it decides, in order, on every other observation (only rows / turns after the block's baseline):
 //   1. an account failure (usage limit / auth, `failureReasonOfActivity`) → the failover loop;
 //   2. an open question → answer it (never /dismiss) — message-mode ones too;
 //   3. an open approval (should not happen under full access) → accept;
@@ -34,6 +37,7 @@ import {
   agentChatRoutes,
   isPlanImplementationMessage,
   type ActivityFailureReason,
+  type LatestTurnSummary,
   type PendingApproval,
   type PendingUserInput,
   type ThreadItemResponse,
@@ -226,6 +230,8 @@ export function autonomousDecision(request: PendingApproval): string {
   return offered.find((d) => d === "acceptForSession") ?? offered[0]!;
 }
 
+const turnFailed = (turn: LatestTurnSummary | null): boolean => isSettled(turn) && turn!.state !== "completed";
+
 /** Watch a session until something needs doing, the work is done, the deadline passes or the run is cancelled. */
 export async function watchAgent(input: WatchInput): Promise<WatchOutcome> {
   const { api, sessionId, baseline, clock, signal } = input;
@@ -247,7 +253,11 @@ export async function watchAgent(input: WatchInput): Promise<WatchOutcome> {
       if (signal.aborted) return { kind: "cancelled" };
       let nextWake = now + DEFAULT_WATCH_TIMINGS.rereadMs;
       if (obs?.gone) return { kind: "closed" };
-      if (obs?.summary && obs.snapshot) {
+      if (obs?.summary?.accountSwitch) {
+        doneSince = null;
+        doneKey = null;
+        monitorSince = null;
+      } else if (obs?.summary && obs.snapshot) {
         const s = obs.summary;
         const snap = obs.snapshot;
         const at = clock.now().getTime();
@@ -288,7 +298,8 @@ export async function watchAgent(input: WatchInput): Promise<WatchOutcome> {
           // A session that reads `error` — while the thread agrees — ends the block, unless it
           // already read `error` before this block's command and nothing new has settled since.
           const sessionError = s.chatSessionStatus === "error" && snap.head.session.status === "error";
-          const failedTurn = newTurn && isSettled(latest) && latest!.state !== "completed";
+          // The summary may still name the turn a switch stopped when the thread already has the one that continues.
+          const failedTurn = newTurn && turnFailed(latest) && (snapLast === undefined || turnFailed(snapLast));
           if (failedTurn || (sessionError && (newTurn || baseline.sessionStatus !== "error"))) {
             return { kind: "failed", message: agentErrorMessage(snap, baseline) };
           }
@@ -305,15 +316,15 @@ export async function watchAgent(input: WatchInput): Promise<WatchOutcome> {
           const endedAt = backgroundEndedAt(snap, baseline, backgroundGoneAt);
           const completedAt = latest!.completedAt ? Date.parse(latest!.completedAt) : Number.NaN;
           const wakeMayCome = endedAt !== null && !(Number.isFinite(completedAt) && completedAt >= endedAt);
-          const quiet = wakeMayCome ? Math.max(DEFAULT_WATCH_TIMINGS.quietMs, DEFAULT_WATCH_TIMINGS.wakeQuietMs) : DEFAULT_WATCH_TIMINGS.quietMs;
+          const quiet = wakeMayCome ? DEFAULT_WATCH_TIMINGS.wakeQuietMs : DEFAULT_WATCH_TIMINGS.quietMs;
           if (at - doneSince >= quiet) return { kind: "done" };
           nextWake = Math.min(nextWake, doneSince + quiet);
         } else if (completed && rung === "monitoring" && input.whenOnlyWatchLoopsRemain === "finish") {
           doneSince = null;
           doneKey = null;
           if (monitorSince === null) monitorSince = at;
-          if (at - monitorSince >= Math.max(DEFAULT_WATCH_TIMINGS.monitorGraceMs, DEFAULT_WATCH_TIMINGS.quietMs)) return { kind: "done" };
-          nextWake = Math.min(nextWake, monitorSince + Math.max(DEFAULT_WATCH_TIMINGS.monitorGraceMs, DEFAULT_WATCH_TIMINGS.quietMs));
+          if (at - monitorSince >= DEFAULT_WATCH_TIMINGS.monitorGraceMs) return { kind: "done" };
+          nextWake = Math.min(nextWake, monitorSince + DEFAULT_WATCH_TIMINGS.monitorGraceMs);
         } else {
           doneSince = null;
           doneKey = null;

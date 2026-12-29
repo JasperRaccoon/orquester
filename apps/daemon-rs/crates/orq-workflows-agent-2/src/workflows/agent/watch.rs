@@ -6,7 +6,10 @@
 //! about its session, plus a safety re-read every 10 s: a parked Claude turn writes its usage-limit warning without moving the summary.
 //! No sleeps: every wait is the injected clock's timer or a bus event.
 //!
-//! What it decides, in order, on every observation (only rows / turns after the block's baseline):
+//! While a busy account switch is in flight on the chat (`summary.account_switch`) it decides nothing: the daemon stops the turn itself,
+//! refuses answers meanwhile, and continues the work on the other account.
+//!
+//! What it decides, in order, on every other observation (only rows / turns after the block's baseline):
 //!   1. an account failure (usage limit / auth, `failure_reason_of_activity`) → the failover loop;
 //!   2. an open question → answer it (never /dismiss), message-mode ones too;
 //!   3. an open approval (should not happen under full access) → accept;
@@ -220,7 +223,7 @@ fn is_idle(obs: &Observation) -> bool {
         return false;
     }
     // A busy account switch fences the chat's turns until it ends (`agent-chat/busy-switch.ts`).
-    if s.account_switch.as_ref().is_some_and(Option::is_some) {
+    if is_switching(s) {
         return false;
     }
     let head = &snap.head.session;
@@ -316,6 +319,15 @@ pub fn autonomous_decision(request: &PendingApproval) -> String {
     decision.as_str().to_owned()
 }
 
+fn turn_failed(state: Option<TurnState>) -> bool {
+    is_settled(state) && state != Some(TurnState::Completed)
+}
+
+/// Whether a busy account switch is in flight on the chat.
+fn is_switching(s: &SessionSummary) -> bool {
+    s.account_switch.as_ref().is_some_and(Option::is_some)
+}
+
 /// Watches a session until something needs doing, the work is done, the deadline passes or the run is cancelled.
 pub async fn watch_agent(input: WatchInput) -> WatchOutcome {
     let WatchInput { api, session_id, baseline, clock, signal, .. } = &input;
@@ -346,7 +358,11 @@ pub async fn watch_agent(input: WatchInput) -> WatchOutcome {
         if obs.as_ref().is_some_and(|obs| obs.gone) {
             return WatchOutcome::Closed;
         }
-        if let Some(Observation { summary: Some(s), snapshot: Some(snap), .. }) = &obs {
+        if obs.as_ref().and_then(|obs| obs.summary.as_ref()).is_some_and(is_switching) {
+            done_since = None;
+            done_key = None;
+            monitor_since = None;
+        } else if let Some(Observation { summary: Some(s), snapshot: Some(snap), .. }) = &obs {
             let at = clock.now().get_time();
 
             if let Some(failure) = failure_after_baseline(snap, baseline) {
@@ -392,7 +408,9 @@ pub async fn watch_agent(input: WatchInput) -> WatchOutcome {
                 let session_error =
                     s.chat_session_status == Some(ThreadSessionStatus::Error) && snap.head.session.status == ThreadSessionStatus::Error;
                 let latest_state = latest.map(|latest| latest.state);
-                let failed_turn = new_turn && is_settled(latest_state) && latest_state != Some(TurnState::Completed);
+                // The summary may still name the turn a switch stopped when the thread already has the one that continues.
+                let thread_agrees = snap.turns.last().is_none_or(|last| turn_failed(Some(last.state)));
+                let failed_turn = new_turn && turn_failed(latest_state) && thread_agrees;
                 if failed_turn || (session_error && (new_turn || baseline.session_status.as_deref() != Some("error"))) {
                     return WatchOutcome::Failed { message: agent_error_message(Some(snap), baseline) };
                 }
@@ -415,7 +433,7 @@ pub async fn watch_agent(input: WatchInput) -> WatchOutcome {
                     let completed_at = latest.completed_at.as_deref().map_or(f64::NAN, date::parse);
                     // An unreadable `completed_at` (NaN) may be before the work's end.
                     let wake_may_come = ended_at.is_some_and(|ended_at| completed_at.is_nan() || completed_at < ended_at);
-                    let quiet = if wake_may_come { QUIET_MS.max(WAKE_QUIET_MS) } else { QUIET_MS };
+                    let quiet = if wake_may_come { WAKE_QUIET_MS } else { QUIET_MS };
                     if at - since >= quiet {
                         return WatchOutcome::Done;
                     }
@@ -425,11 +443,10 @@ pub async fn watch_agent(input: WatchInput) -> WatchOutcome {
                     done_since = None;
                     done_key = None;
                     let since = *monitor_since.get_or_insert(at);
-                    let grace = MONITOR_GRACE_MS.max(QUIET_MS);
-                    if at - since >= grace {
+                    if at - since >= MONITOR_GRACE_MS {
                         return WatchOutcome::Done;
                     }
-                    next_wake = next_wake.min(since + grace);
+                    next_wake = next_wake.min(since + MONITOR_GRACE_MS);
                 }
                 _ => {
                     done_since = None;
