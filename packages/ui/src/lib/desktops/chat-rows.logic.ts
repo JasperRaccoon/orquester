@@ -8,7 +8,7 @@
  * Everything a provider relayed is validated here before a row uses it.
  */
 
-import { isDesktopActionKind, type DesktopActionKind } from "@orquester/api";
+import { isDesktopActionKind, relayedLine, type DesktopActionKind } from "@orquester/api";
 import { sessionToolNameOfData, sessionToolReferences } from "@orquester/api/agent-chat";
 import { isRecord } from "../json-record";
 
@@ -32,24 +32,17 @@ const ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const SCREENSHOT_ID = /^[A-Za-z0-9_-]{1,64}$/;
 const SUMMARY_MAX = 200;
 
-function oneLine(value: unknown, max: number): string | undefined {
-  if (typeof value !== "string") return undefined;
-  if (/[\u0000-\u001f\u007f\u2028\u2029]/.test(value)) return undefined;
-  const text = value.trim();
-  return text.length > 0 && text.length <= max ? text : undefined;
-}
-
 /** `value` as a desktop link, or undefined when it is not one. */
 export function readDesktopRowLink(value: unknown): DesktopRowLink | undefined {
   if (!isRecord(value)) return undefined;
   const { desktopId, projectPath, screenshotId } = value;
   if (typeof desktopId !== "string" || !ID.test(desktopId)) return undefined;
   const link: DesktopRowLink = { desktopId };
-  const path = oneLine(projectPath, 4096);
+  const path = relayedLine(projectPath, 4096);
   if (path !== undefined && path.startsWith("/")) link.projectPath = path;
   if (typeof screenshotId === "string" && SCREENSHOT_ID.test(screenshotId)) link.screenshotId = screenshotId;
   if (isDesktopActionKind(value.action)) link.action = value.action;
-  const summary = oneLine(value.summary, SUMMARY_MAX);
+  const summary = relayedLine(value.summary, SUMMARY_MAX);
   if (summary !== undefined) link.summary = summary;
   return link;
 }

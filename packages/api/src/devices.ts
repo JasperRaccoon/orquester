@@ -1413,10 +1413,10 @@ export function readDeviceToolReference(value: unknown): DeviceToolReference | u
   const out: DeviceToolReference = { device };
   if (typeof leaseId === "string" && REF_PART.test(leaseId)) out.leaseId = leaseId;
   if (typeof screenshotId === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(screenshotId)) out.screenshotId = screenshotId;
-  const name = oneLine(value.name, DEVICE_REF_NAME_MAX);
+  const name = relayedLine(value.name, DEVICE_REF_NAME_MAX);
   if (name !== undefined) out.name = name;
   if (isDeviceActionKind(value.action)) out.action = value.action;
-  const summary = oneLine(value.summary, DEVICE_REF_SUMMARY_MAX);
+  const summary = relayedLine(value.summary, DEVICE_REF_SUMMARY_MAX);
   if (summary !== undefined) out.summary = summary;
   return out;
 }
@@ -1425,7 +1425,7 @@ const DEVICE_REF_NAME_MAX = 120;
 const DEVICE_REF_SUMMARY_MAX = 200;
 
 /** A short one-line text a provider relayed, or undefined (control characters or line breaks: refused). */
-function oneLine(value: unknown, max: number): string | undefined {
+export function relayedLine(value: unknown, max: number): string | undefined {
   if (typeof value !== "string") return undefined;
   if (/[\u0000-\u001f\u007f\u2028\u2029]/.test(value)) return undefined;
   const text = value.trim();
