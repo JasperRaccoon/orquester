@@ -8,6 +8,7 @@ import {
   nextDesktopQuality
 } from "../../../lib/desktop-quality";
 import { openDesktopVncChannel, type DesktopVncChannel } from "../../../lib/desktop-vnc-socket";
+import { errorText } from "../../../lib/error-text";
 import { exitPoint } from "../desktop-pointer";
 import { blockTouches } from "./block-touches";
 import { WheelAccumulator } from "./wheel-steps";
@@ -56,10 +57,6 @@ function loadRfb(): Promise<RfbCtor> {
     throw err;
   });
   return rfbModule;
-}
-
-function errorText(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
 }
 
 /**
