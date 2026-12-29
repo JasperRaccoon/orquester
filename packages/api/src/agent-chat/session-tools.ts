@@ -194,14 +194,10 @@ export function sessionToolMarkedData(data: unknown, registered: ReadonlySet<str
  *   bytes), read back with `imageToolReferenceOfActivityPayload`.
  */
 export const SESSION_TOOL_REFERENCE_KEYS: readonly string[] = [
-  // Devices: `open_device`, `device_action`, … (`DeviceToolReference`).
   "deviceRef",
-  // Desktops: `desktop_action`, … (`DesktopToolReference`).
   "desktopRef",
   "htmlRender",
-  // `show_image` / `generate_image`: the inline image row's images (`ImageToolReference`, `chat-images.ts`).
   "imageRef",
-  // `request_secret`: name, purpose and outcome — the card's record, never the value (`secret-requests.ts`).
   "secretRequest",
   "threadRef",
   "toolApproval"

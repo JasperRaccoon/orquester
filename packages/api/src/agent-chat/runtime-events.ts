@@ -291,16 +291,13 @@ export interface UserInputQuestion {
    * composer can render the provider's wording rather than a generic one; a
    * provider that has no such notion leaves it absent.
    *
-   * *Added for the real 0.154.0 shape; `apps/daemon/test/fixtures/codex/README.md`
-   * observation 11.*
+   * *`apps/daemon/test/fixtures/codex/README.md` observation 11.*
    */
   isOther?: boolean;
   /**
    * The answer is a secret and the input must be **masked**, and never carried
    * into a draft or persisted beside the message. Codex's `isSecret`; absent
    * means false.
-   *
-   * *Added for the real 0.154.0 shape; fixtures README observation 11.*
    */
   isSecret?: boolean;
 }
@@ -620,9 +617,6 @@ export interface ThreadStateChangedPayload {
    * agent's whole memory of it. Claude sends it as a synthetic user message
    * right after the boundary; the marker carries it instead of the timeline
    * showing it as a message nobody typed. A failed compaction has none.
-   *
-   * *Added by the compaction-summary fix; additive (rollback boundary: an
-   * older fold that ignores it still renders the marker).*
    */
   summary?: string;
 }
@@ -776,21 +770,13 @@ export interface RequestResolvedPayload {
   decision?: ApprovalDecision;
   resolution?: unknown;
   /**
-   * Nobody answered it, and the wait on it has ended — the adapter settled the
-   * card itself, one of two ways. (1) The session's own teardown — a Stop, an
-   * interrupt, a steer's cancel, a rewind, the process's exit — in all four
-   * adapters: Claude, Codex, Grok and OpenCode each answer the request with
-   * the cancel, deny or reject their protocol expects while the transport
-   * lives, and nothing once it is gone. (2) Codex only: the work that asked
-   * is over (the turn that raised the card ended, or a collab child's own turn
-   * or thread did) or the server resolved the request itself
-   * (`serverRequest/resolved`), and Codex answers nothing on the wire.
-   * Ingestion writes the host's own cancelled row for it
-   * (`cancelledRequestActivity`: "Request cancelled"), never "Approval
-   * resolved", which would say someone answered. `decision` is `"cancel"`.
-   * One closing row per card: an adapter that withdraws a card writes nothing
-   * more for it. The user's own answers, a `cancel` among them, are never
-   * marked.
+   * Nobody answered it, and the wait on it has ended: the adapter settled the
+   * card itself, at the session's teardown (a Stop, an interrupt, a rewind, the
+   * process's exit) or — Codex only — because the work that asked is over or the
+   * server resolved the request (`serverRequest/resolved`). Ingestion writes
+   * the host's own cancelled row for it ("Request cancelled"), never "Approval
+   * resolved". `decision` is `"cancel"`; one closing row per card. The user's
+   * own answers, a `cancel` among them, are never marked.
    */
   withdrawn?: true;
 }
@@ -806,8 +792,6 @@ export interface UserInputRequestedPayload {
    * supersedes its deprecated `autoResolutionMs`; `dismissible` is its inverse
    * for a protocol-reply request, and this field is the provider's own signal
    * rather than our derivation. Absent when the provider does not say.
-   *
-   * *Added for the real 0.154.0 shape; fixtures README observation 11.*
    */
   isBlocking?: boolean;
 }
@@ -837,53 +821,28 @@ export interface TaskStartedPayload extends TaskAgentLinkage {
    * The prompt THIS launch of the agent was given, verbatim — never a summary,
    * never the description (which is the task's name). It rides the first
    * `task.started` of a run; a relaunch's start (a new launch id) carries the
-   * relaunch's own prompt — a resumed Claude agent's message, a Grok
-   * `resume_from`'s, an OpenCode `task_id` re-prompt's, a Codex follow-up's —
-   * when the provider reports one. Absent when it does not, and never on a
-   * shell or a monitor: a shell's command is its description. A start
-   * emitted before the provider could refuse the launch keeps the request it
-   * carried — a Grok spawn whose own card the user declined (fixture 25,
-   * turn 2), which ends `stopped` with the provider's refusal: once emitted,
-   * a start cannot be withdrawn.
-   *
-   * It is what the agent's drill-in shows at its top.
-   * Ingestion keeps it on the `task.started` row as
-   * `payload.prompt`, whole up to {@link TASK_PROMPT_MAX_CHARS} UTF-16 units
-   * and marked `promptTruncated` past them; the wire slimmer caps it, like
-   * every string, at 16 KiB of UTF-8 (`truncated`) — fewer characters
-   * than that whenever the text is not ASCII — and `GET …/items/:itemId`
-   * then serves the stored value.
+   * relaunch's own prompt. Absent when the provider does not report one, and
+   * never on a shell or a monitor. A start cannot be withdrawn once emitted, so
+   * one emitted before a refusal keeps the request it carried. Ingestion keeps
+   * it on the row as `payload.prompt`, whole up to
+   * {@link TASK_PROMPT_MAX_CHARS} and marked `promptTruncated` past them.
    */
   prompt?: string;
 }
 
 /**
  * How much of an agent's launch prompt ({@link TaskStartedPayload.prompt}) a
- * `task.started` row keeps AT REST: 32 000 UTF-16 code units — one per
- * character, two for a character outside the Basic Multilingual Plane (an
- * emoji) — cut on a code-point boundary and marked `promptTruncated: true`
- * when cut.
+ * `task.started` row keeps AT REST, in UTF-16 code units, cut on a code-point
+ * boundary and marked `promptTruncated: true` when cut. The wire cuts on
+ * another scale (`SLIM_MAX_STRING_BYTES`, 16 KiB of UTF-8, marked `truncated`);
+ * `GET …/items/:itemId` returns the stored value.
  *
- * The wire cuts on another scale. Every string of an activity payload is
- * capped at `SLIM_MAX_STRING_BYTES`, 16 KiB of UTF-8: about 16 000
- * ASCII characters but only about 5 400 CJK ones, so a prompt the row keeps
- * whole can still reach the client cut, stamped `truncated`. The item read,
- * `GET …/items/:itemId`, returns the STORED value: the whole prompt when it
- * fit this cap, else its head marked `promptTruncated`.
- *
- * The rest of a prompt cut here is on no read of the start row. It survives
- * only where the launching call's own rows keep the call's whole input:
- * ingestion stores a `tool.completed` row whole (only a `tool.updated` row is
- * slimmed at rest), and its item read serves it whole where the wire copy
- * drops the call's input. So once the call has completed, its
- * `tool.completed` row — the one whose `toolUseId` is the start's — holds the
- * prompt: Claude's `Agent` call as `data.input.prompt`, Grok's
- * `spawn_subagent` call as `data.rawInput.prompt`, OpenCode's `task` part as
- * `data.state.input.prompt`. A row an adapter or a host writes to close a
- * call nobody answered (a Stop's cut, a first load's closer) may not carry
- * it. Codex keeps it on no row: its collab call's row holds a 180-character
- * `detail` preview. The client reads none of these for a prompt: its prompt
- * row says only that the start was kept.
+ * The whole of a prompt cut here survives only on the launching call's
+ * `tool.completed` row (the one whose `toolUseId` is the start's), stored
+ * unslimmed: Claude's `Agent` call as `data.input.prompt`, Grok's
+ * `spawn_subagent` as `data.rawInput.prompt`, OpenCode's `task` part as
+ * `data.state.input.prompt`; Codex keeps it on no row. A row an adapter or the
+ * host writes to close a call nobody answered may not carry it.
  *
  * Bounded because an agent's start row is never evicted from the fold (it
  * anchors the agent's row): a fleet's prompts stay in memory, in the fold

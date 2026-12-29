@@ -165,10 +165,11 @@ function stripString(text: string, depth: number): string {
  * `value` with every `request_secret` result's value removed, wherever it
  * sits: an object carrying {@link SECRET_REQUEST_RESULT_KEY} loses
  * {@link SECRET_REQUEST_VALUE_KEY}, a string holding such a result as JSON —
- * once or twice serialised — is rewritten without it, and a string that names
- * both keys but does not parse is replaced whole. Fails closed: past the
- * depth bound a value is replaced, never passed through. Returns `value`
- * itself (same reference) when nothing changed, so a caller can skip a copy.
+ * once or twice serialised — is rewritten without it, and a string with the
+ * shape of a result that does not parse is replaced whole, whether or not a
+ * value is in it. Fails closed: past the depth bound a value is replaced,
+ * never passed through. Returns `value` itself (same reference) when nothing
+ * changed, so a caller can skip a copy.
  */
 export function stripSecretRequestValues<T>(value: T): T {
   return strip(value, 0) as T;
