@@ -504,7 +504,7 @@ pub async fn inside_git_metadata(project_root: &str, requested: &str, resolved: 
             return Ok(true);
         }
         let parent = path::dirname(&dir);
-        if dir == project_root || parent == dir || path::relative(project_root, &dir).starts_with("..") {
+        if dir == project_root || parent == dir || !path::is_inside(project_root, &dir) {
             return Ok(false);
         }
         dir = parent;
@@ -711,6 +711,8 @@ pub struct TemporaryBoxTools {
     project_forwards: RefCell<IndexMap<String, PortForwards<dyn ProjectBoxForward>>>,
     /// Box cleanups in flight (a destroy and its change event both ask for one).
     closing: RefCell<IndexMap<String, Promise<()>>>,
+    /// The job recoveries under way, by `<boxId>|<jobId>`.
+    recoveries: RefCell<IndexMap<String, Promise<BoxOutcome<Rc<Job>>>>>,
     /// Per project box: download staging paths it could not remove, retried when it reconnects or is used again, dropped when it
     /// is destroyed.
     left_staging: RefCell<IndexMap<String, Rc<LeftStaging>>>,
@@ -729,6 +731,7 @@ impl TemporaryBoxTools {
             forwards: RefCell::default(),
             project_forwards: RefCell::default(),
             closing: RefCell::default(),
+            recoveries: RefCell::default(),
             left_staging: RefCell::default(),
         })
     }
@@ -1015,7 +1018,8 @@ impl TemporaryBoxTools {
     /// aborted. A job this daemon does not follow (it restarted) is followed again from the box's buffer.
     pub async fn job_output(self: &Rc<Self>, box_id: &str, job_id: &str, wait_ms: i64, options: BoxCallOptions) -> BoxOutcome<BoxJobOutput> {
         self.owned(&options.principal.unwrap_or_default(), box_id)?;
-        let known = self.jobs.borrow().get(job_id).filter(|job| job.box_id == box_id).cloned();
+        let recovering = self.recoveries.borrow().contains_key(&format!("{box_id}|{job_id}"));
+        let known = self.jobs.borrow().get(job_id).filter(|job| job.box_id == box_id && !recovering).cloned();
         let job = match known {
             Some(job) => job,
             None => self.recover_job(box_id, job_id).await?,
@@ -2012,8 +2016,27 @@ impl TemporaryBoxTools {
         .detach();
     }
 
+    /// [`Self::attach_again`]; concurrent calls for one job share one recovery.
+    fn recover_job(self: &Rc<Self>, box_id: &str, job_id: &str) -> Promise<BoxOutcome<Rc<Job>>> {
+        let key = format!("{box_id}|{job_id}");
+        if let Some(running) = self.recoveries.borrow().get(&key) {
+            return running.clone();
+        }
+        let done = Deferred::new();
+        let recovery = done.promise();
+        self.recoveries.borrow_mut().insert(key.clone(), recovery.clone());
+        let (tools, box_id, job_id) = (self.clone(), box_id.to_owned(), job_id.to_owned());
+        rt::spawn(async move {
+            let followed = tools.attach_again(&box_id, &job_id).await;
+            tools.recoveries.borrow_mut().shift_remove(&key);
+            done.resolve(followed);
+        })
+        .detach();
+        recovery
+    }
+
     /// A job the box runs but this daemon does not follow (it restarted): followed again from the box's buffer.
-    async fn recover_job(self: &Rc<Self>, box_id: &str, job_id: &str) -> BoxOutcome<Rc<Job>> {
+    async fn attach_again(self: &Rc<Self>, box_id: &str, job_id: &str) -> BoxOutcome<Rc<Job>> {
         let unknown = || refusal(404, "JOB_NOT_FOUND", "No background job with that id in this box (a job's record ends when the box is destroyed).");
         if !rt::re!(r"^job-[A-Za-z0-9-]{1,80}$").test(job_id) {
             return Err(unknown());

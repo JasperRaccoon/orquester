@@ -53,6 +53,7 @@ import type { CallerPrincipal } from "@orquester/api/agent-chat";
 import { assertInsideFsRoot, FsSandboxError } from "@orquester/config/fs";
 
 import { errorText } from "../../error-text.ts";
+import { isInside } from "../../path-probes.ts";
 import type { BoxConnection, BoxHub, BoxProcess, BoxRegistry } from "../contracts.ts";
 import { BoxFsUnavailableError } from "../remote/fs/errors.ts";
 import { locateProjectFs, type BoxProjectFs, type ProjectFsLocation } from "../remote/fs/project-fs.ts";
@@ -392,7 +393,7 @@ export async function insideGitMetadata(projectRoot: string, requested: string, 
   let adding = gitDirEntry(basename(resolved)) ?? gitDirEntry(boxBasename(requested));
   for (let dir = dirname(resolved); ; dir = dirname(dir), adding = null) {
     if (await looksLikeGitDir(dir, fs, adding)) return true;
-    if (dir === projectRoot || dirname(dir) === dir || relative(projectRoot, dir).startsWith("..")) return false;
+    if (dir === projectRoot || dirname(dir) === dir || !isInside(projectRoot, dir)) return false;
   }
 }
 
@@ -494,6 +495,8 @@ export class TemporaryBoxTools {
   private readonly projectForwards = new Map<string, Map<number, Promise<ProjectBoxForward>>>();
   /** Box cleanups in flight (a destroy and its change event both ask for one). */
   private readonly closing = new Map<string, Promise<void>>();
+  /** The job recoveries under way, by `<boxId>|<jobId>`. */
+  private readonly recoveries = new Map<string, Promise<BoxOutcome<Job>>>();
   /** Per project box: download staging paths it could not remove, retried when it reconnects or is used again, dropped when it is destroyed ({@link leaveStaging}). */
   private readonly leftStaging = new Map<string, { fs: BoxProjectFs; paths: Set<string>; unsubscribe: () => void }>();
   private readonly clock: TemporaryBoxClock;
@@ -733,7 +736,7 @@ export class TemporaryBoxTools {
     if (!found.ok) return found;
     let job = this.jobs.get(jobId);
     if (job && job.boxId !== boxId) job = undefined;
-    if (!job) {
+    if (!job || this.recoveries.has(`${boxId}|${jobId}`)) {
       const recovered = await this.recoverJob(boxId, jobId);
       if (!recovered.ok) return recovered;
       job = recovered.value;
@@ -1580,8 +1583,18 @@ export class TemporaryBoxTools {
     });
   }
 
+  /** {@link attachAgain}; concurrent calls for one job share one recovery. */
+  private recoverJob(boxId: string, jobId: string): Promise<BoxOutcome<Job>> {
+    const key = `${boxId}|${jobId}`;
+    const running = this.recoveries.get(key);
+    if (running) return running;
+    const recovery = this.attachAgain(boxId, jobId).finally(() => this.recoveries.delete(key));
+    this.recoveries.set(key, recovery);
+    return recovery;
+  }
+
   /** A job the box runs but this daemon does not follow (it restarted): followed again from the box's buffer. */
-  private async recoverJob(boxId: string, jobId: string): Promise<BoxOutcome<Job>> {
+  private async attachAgain(boxId: string, jobId: string): Promise<BoxOutcome<Job>> {
     const unknown = refuse(404, "JOB_NOT_FOUND", "No background job with that id in this box (a job's record ends when the box is destroyed).");
     if (!/^job-[A-Za-z0-9-]{1,80}$/.test(jobId)) return unknown;
     const connection = this.connection?.hub.get(boxId);

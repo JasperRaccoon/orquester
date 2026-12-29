@@ -658,7 +658,10 @@ async fn a_job_that_finished_meanwhile_shows_its_output() {
         let listed = json!([{ "procId": "job-old", "pid": null, "running": false, "exitCode": 3, "signal": null, "outputBytes": 9, "bufferStart": 0 }]);
         Box::pin(async move { Ok(listed) })
     }));
-    w.connection.attach.replace(Rc::new(|_, from_offset| {
+    let attached = Rc::new(Cell::new(0));
+    let attaching = attached.clone();
+    w.connection.attach.replace(Rc::new(move |_, from_offset| {
+        attaching.set(attaching.get() + 1);
         let replay = ScriptedProcess::new(None, Some("job-old"));
         // The channel opens later: the replayed output, then the exit.
         let opening = replay.clone();
@@ -671,8 +674,12 @@ async fn a_job_that_finished_meanwhile_shows_its_output() {
         .detach();
         Ok(replay)
     }));
-    let read = w.tools.job_output("box-a", "job-old", 0, by(w.agent())).await.unwrap();
-    assert_eq!((read.running, read.exit_code, read.output.text.as_str()), (false, Some(3), "all done\n"));
+    let read = || w.tools.job_output("box-a", "job-old", 0, by(w.agent()));
+    let (first, second) = futures::join!(read(), read());
+    for read in [first.unwrap(), second.unwrap()] {
+        assert_eq!((read.running, read.exit_code, read.output.text.as_str()), (false, Some(3), "all done\n"));
+    }
+    assert_eq!(attached.get(), 1, "reads made at once follow it once");
 }
 
 // Files
@@ -977,6 +984,15 @@ async fn box_project_left_staging_is_retried() {
         Box::pin(removal)
     }));
 
+    // An extraction still under way when the link comes back would make the staging again.
+    let extracting: Rc<RefCell<Option<Promise<Result<()>>>>> = Rc::default();
+    let (write_tar, extraction) = (w.project_box.write_tar.borrow().clone(), extracting.clone());
+    w.project_box.write_tar.replace(Rc::new(move |path, tar, options| {
+        let written = rt::spawn(write_tar(path, tar, options));
+        extraction.replace(Some(written.clone()));
+        Box::pin(written)
+    }));
+
     // The project box's link drops mid-download: its staging cannot be removed then.
     let project_box = w.project_box.clone();
     let read_tar = w.connection.read_tar.replace(Rc::new(move |_, _| {
@@ -988,6 +1004,8 @@ async fn box_project_left_staging_is_retried() {
         Box::pin(async move { Ok(Readable::from_stream(dropping)) })
     }));
     refused(w.fetch(&w.at_box("bp-left"), &w.at("drop/copy")).await, "BOX_NOT_READY");
+    let extracted = extracting.take().expect("the download reached the project box");
+    let _ = extracted.await;
     assert_eq!(names(&w.in_box("drop")), [".orq-download-id1"]);
     w.project_box.set_connected(true);
     assert_eq!(removals.borrow().len(), 1, "the reconnect removes it");
@@ -1229,6 +1247,8 @@ async fn download_never_writes_git_metadata() {
     link(&w.at_project("repo/.git"), &w.at_project("meta-link"));
     // Git follows symlinked objects/refs: still a git directory.
     git_dir(&w.at_project("linked.git"), true);
+    mkdirs(&w.at_project("..mirror/hooks"));
+    git_dir(&w.at_project("..mirror"), false);
     mkdirs(&w.at_box("evil"));
     write_exec(&w.at_box("evil/pre-commit"), HOOK);
     write(&w.at_box("evil/config"), EVIL_CONFIG);
@@ -1246,6 +1266,8 @@ async fn download_never_writes_git_metadata() {
         "mirror.git/config",
         "mirror.git/hooks/post-update",
         "linked.git/config",
+        // Two dots only begin the folder's name.
+        "..mirror/hooks/post-update",
     ] {
         refused(w.download(&w.at_box("evil/pre-commit"), &w.at_project(local)).await, "PERMISSION_DENIED");
     }

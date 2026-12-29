@@ -417,7 +417,9 @@ test("background jobs: one that finished while the daemon was down shows its out
     method === "proc.list"
       ? [{ procId: "job-old", pid: null, running: false, exitCode: 3, signal: null, outputBytes: 9, bufferStart: 0 }]
       : await request(method as "proc.release", params)) as typeof connection.request;
+  let attached = 0;
   connection.attach = (procId, fromOffset) => {
+    attached += 1;
     const process = new ScriptedProcess(null, procId);
     // The channel opens later: the replayed output, then the exit.
     setImmediate(() => {
@@ -426,9 +428,12 @@ test("background jobs: one that finished while the daemon was down shows its out
     });
     return process;
   };
-  const read = await tools.jobOutput("box-a", "job-old", 0, { principal: agent() });
-  assert.ok(read.ok);
-  assert.deepEqual([read.value.running, read.value.exitCode, read.value.output.text], [false, 3, "all done\n"]);
+  const reads = await Promise.all([1, 2].map(() => tools.jobOutput("box-a", "job-old", 0, { principal: agent() })));
+  for (const read of reads) {
+    assert.ok(read.ok);
+    assert.deepEqual([read.value.running, read.value.exitCode, read.value.output.text], [false, 3, "all done\n"]);
+  }
+  assert.equal(attached, 1, "reads made at once follow it once");
 });
 
 // ---------------------------------------------------------------------------
@@ -692,6 +697,15 @@ test("box project: download staging the project box could not remove is retried 
     return removal;
   }) as typeof projectBox.request;
 
+  // An extraction still under way when the link comes back would make the staging again.
+  let extracted: Promise<unknown> = Promise.resolve();
+  const writeTar = projectBox.writeTar;
+  projectBox.writeTar = (...args) => {
+    const written = writeTar(...args);
+    extracted = written.catch(() => undefined);
+    return written;
+  };
+
   // The project box's link drops mid-download: its staging cannot be removed then.
   const readTar = connection.readTar;
   connection.readTar = async () =>
@@ -702,6 +716,7 @@ test("box project: download staging the project box could not remove is retried 
     })());
   const dropped = await tools.download("box-a", { remotePath: join(BOX, "bp-left"), localPath: join(project, "drop", "copy") }, { principal });
   assert.ok(!dropped.ok && dropped.code === "BOX_NOT_READY", dropped.ok ? "" : dropped.message);
+  await extracted;
   assert.deepEqual(readdirSync(inBox("drop")), [".orq-download-id1"]);
   projectBox.setConnected(true);
   assert.equal(removals.length, 1, "the reconnect removes it");
@@ -900,6 +915,8 @@ test("download: never into git metadata — a .git path (any spelling), through 
   symlinkSync(join(repo, ".git"), join(PROJECT, "meta-link"));
   // Git follows symlinked objects/refs: still a git directory.
   gitDir(join(PROJECT, "linked.git"), true);
+  mkdirSync(join(PROJECT, "..mirror", "hooks"), { recursive: true });
+  gitDir(join(PROJECT, "..mirror"), false);
   mkdirSync(join(BOX, "evil"), { recursive: true });
   writeFileSync(join(BOX, "evil", "pre-commit"), "#!/bin/sh\ntouch /tmp/pwned\n", { mode: 0o755 });
   writeFileSync(join(BOX, "evil", "config"), "[core]\n\tfsmonitor = /tmp/x\n");
@@ -916,7 +933,9 @@ test("download: never into git metadata — a .git path (any spelling), through 
     join(PROJECT, "meta-link", "hooks", "pre-commit"),
     join(PROJECT, "mirror.git", "config"),
     join(PROJECT, "mirror.git", "hooks", "post-update"),
-    join(PROJECT, "linked.git", "config")
+    join(PROJECT, "linked.git", "config"),
+    // Two dots only begin the folder's name.
+    join(PROJECT, "..mirror", "hooks", "post-update")
   ]) {
     const result = await tools.download("box-a", { remotePath: join(BOX, "evil", "pre-commit"), localPath: localPath.startsWith("/") ? localPath : join(PROJECT, localPath) }, { principal: agent() });
     assert.ok(!result.ok && result.code === "PERMISSION_DENIED", `${localPath} is refused`);
