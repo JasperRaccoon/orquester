@@ -18,13 +18,14 @@ use orq_agent_host_orchestration_4::agent_host::orchestration::orchestrator::Thr
 use orq_agent_host_support_1::agent_host::host_protocol::{
     CreateHostThreadRequest, HostThreadCreateFields, SessionToolsManifest, agent_host_routes, daemon_routes_for_host,
 };
+use orq_agent_host_support_2::agent_host::support::leftover_processes_testing::{grok_mock_leftovers, kill_processes_with, processes_with};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{AccountHomeKind, AgentChatCommandName};
 use orq_config_3::config_pkg::{agent_chat_thread_events_path, agent_chat_thread_meta_path, agent_host_socket_path, agent_host_token_path};
 use rt::crypto::random_uuid;
 use rt::fs::{RmOptions, sync};
 use rt::http::{Server, create_server};
 use rt::path::join;
-use rt::process::{SIGKILL, kill, node_path};
+use rt::process::node_path;
 use rt::testing::{TempDir, fixture_path, temp_dir};
 use rt::{Deferred, Env, Promise, json};
 use serde_json::{Value, json};
@@ -35,56 +36,11 @@ fn grok_mock() -> String {
     fixture_path("agent-host/adapters/grok/testing/mock-grok.mjs")
 }
 
-fn proc_file(pid: i64, file: &str) -> Option<String> {
-    sync::read_file(&format!("/proc/{pid}/{file}")).ok().map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
-}
-/// Whether `pid` still runs (a zombie is gone).
-fn running(pid: i64) -> bool {
-    let state = proc_file(pid, "stat").and_then(|stat| stat[stat.rfind(')')? + 2..].chars().next());
-    state.is_some_and(|state| state != 'Z' && state != 'X')
-}
-/// Every live process whose environment carries `entry` exactly, with its argv; none where there is no `/proc`.
-fn processes_with(entry: &str) -> Vec<(i64, Vec<String>)> {
-    let pids = sync::readdir("/proc").unwrap_or_default().into_iter().filter_map(|name| name.parse::<i64>().ok());
-    pids.filter(|pid| *pid > 1 && *pid != rt::process::pid())
-        .filter(|pid| proc_file(*pid, "environ").is_some_and(|environ| environ.split('\0').any(|it| it == entry)) && running(*pid))
-        .map(|pid| {
-            let cmdline = proc_file(pid, "cmdline").unwrap_or_default();
-            (pid, cmdline.split('\0').filter(|arg| !arg.is_empty()).map(str::to_owned).collect())
-        })
-        .collect()
-}
-
-/// What the Grok mock's `leftover` scenario started, by role.
-#[derive(Debug, Default)]
-struct Launched {
-    helper: Vec<i64>,
-    shell: Vec<i64>,
-    member: Vec<i64>,
-    daemon: Vec<i64>,
-}
-/// …under `mark`.
-fn launched(mark: &str) -> Launched {
-    let mut found = Launched::default();
-    for (pid, argv) in processes_with(&format!("GROK_RIG_MARK={mark}")) {
-        match argv.join(" ").as_str() {
-            "sleep 301" => found.helper.push(pid),
-            "sleep 302" => found.member.push(pid),
-            "sleep 303" => found.daemon.push(pid),
-            line if argv[0] == "sh" && line.contains("sleep 302 &") => found.shell.push(pid),
-            _ => {}
-        }
-    }
-    found
-}
-
 /// Kills whatever carries its `NAME=value` when dropped, so nothing a test started outlives the suite.
 struct Reaper(String);
 impl Drop for Reaper {
     fn drop(&mut self) {
-        for (pid, _) in processes_with(&self.0) {
-            let _ = kill(pid, SIGKILL);
-        }
+        kill_processes_with(&self.0);
     }
 }
 
@@ -285,14 +241,14 @@ mod teardown {
         let _reaper = Reaper(format!("GROK_RIG_MARK={mark}"));
         let rig = boot_host(("grok", &grok_mock()), &[]).await;
         grok_turn_with_leftovers(&rig, &[("GROK_RIG_MARK", &mark)]).await;
-        let before = launched(&mark);
+        let before = grok_mock_leftovers(&mark);
         assert_eq!(before.helper.len(), 1, "the helper runs");
         assert_eq!(before.shell.len(), 1, "and so does the shell the turn left");
 
         // What production does at a deploy, a host restart or a SIGTERM, and then exits the moment it resolves.
         rig.host.stop().await.unwrap();
 
-        let after = launched(&mark);
+        let after = grok_mock_leftovers(&mark);
         assert!(after.helper.is_empty(), "the session's helper is swept before the teardown resolves");
         assert_eq!(after.shell, before.shell, "a deploy never kills running work");
         assert_eq!(after.member, before.member);
@@ -322,11 +278,11 @@ mod teardown {
         let _reaper = Reaper(format!("GROK_RIG_MARK={mark}"));
         let rig = boot_host(("grok", &grok_mock()), &[]).await;
         grok_turn_with_leftovers(&rig, &[("GROK_RIG_MARK", &mark), ("GROK_MOCK_HELPER_IGNORES_TERM", "1")]).await;
-        assert_eq!(launched(&mark).helper.len(), 1, "the helper runs");
+        assert_eq!(grok_mock_leftovers(&mark).helper.len(), 1, "the helper runs");
 
         // Grok's lifecycle test owns the exact TERM-to-KILL grace. Here the host's completion callback must wait for the real helper to be gone.
         stop_through_http(&rig, &[]).await;
-        assert!(launched(&mark).helper.is_empty(), "only the SIGKILL ends it, and it came");
+        assert!(grok_mock_leftovers(&mark).helper.is_empty(), "only the SIGKILL ends it, and it came");
         rig.host.stop().await.unwrap();
     }
 
@@ -346,7 +302,7 @@ mod teardown {
         rig.turn("go").await;
         started.await;
         let child = || -> Vec<i64> {
-            processes_with(&marker).into_iter().filter(|(_, argv)| argv.contains(&server.0.bin)).map(|(pid, _)| pid).collect()
+            processes_with(&marker).into_iter().filter(|(_, cmdline)| cmdline.split('\0').any(|arg| arg == server.0.bin)).map(|(pid, _)| pid).collect()
         };
         assert_eq!(child().len(), 1, "the session's app-server runs");
 

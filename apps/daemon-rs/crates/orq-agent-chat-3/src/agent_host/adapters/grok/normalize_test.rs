@@ -16,6 +16,7 @@ use orq_api_agent_chat_13::api_pkg::agent_chat::{
     McpAppReference, RuntimeEvent, html_render_reference_of_activity_payload, mcp_app_reference_of_activity_payload, slim_activity_payload,
 };
 use orq_html_preview_1::agent_host::adapters::grok::fixtures::{agent_frames, read_capture};
+use orq_html_preview_1::agent_host::adapters::grok::testing::spawn_frames::{SUB_A, SUB_B, completion, spawn_end, spawn_start, text_answer};
 use rt::json;
 use serde_json::{Value, json};
 use std::cell::Cell;
@@ -102,39 +103,8 @@ fn a_cli_end_after_the_adapters_close_lands_once() {
 
 // --- spawn_subagent → the roster ---
 
-/// The vendor block of `spawn_subagent`. `kind` is not captured for this tool; `other` is in the CLI's kind vocabulary and nothing reads it.
-fn spawn_tool() -> Value {
-    json!({ "version": 1, "name": "spawn_subagent", "kind": "other", "namespace": "grok_build", "label": "Spawn Subagent", "read_only": false })
-}
-
-/// Subagent ids are UUIDv7 ("Subagent id must be a UUIDv7", the CLI's own message).
-const SUB_A: &str = "01a0c1a9-7b2e-7c3d-8e4f-0123456789ab";
-const SUB_B: &str = "01a0c1aa-1111-7222-8333-444455556666";
 /// A background shell's id: the CLI's task ids are UUIDv7 too (fixture 11's starts `01a0c1a7`).
 const SHELL: &str = "01a0c1a7-3335-7fc3-894b-56f0bb60a6db";
-
-fn spawn_start(call_id: &str, input: Value) -> Value {
-    json!({
-        "sessionUpdate": "tool_call",
-        "toolCallId": call_id,
-        "title": "spawn_subagent",
-        "rawInput": input,
-        "_meta": { "x.ai/tool": spawn_tool() },
-    })
-}
-
-fn spawn_end(call_id: &str, status: &str, text: &str, raw_output: Option<Value>) -> Value {
-    let mut update = json!({
-        "sessionUpdate": "tool_call_update",
-        "toolCallId": call_id,
-        "status": status,
-        "content": [{ "type": "content", "content": { "type": "text", "text": text } }],
-    });
-    if let Some(raw_output) = raw_output {
-        update["rawOutput"] = raw_output;
-    }
-    update
-}
 
 /// The one agent a launch starts (or reopens).
 fn started_by(grok: &GrokNormalizer, call_id: &str, input: Value) -> Value {
@@ -146,21 +116,6 @@ fn started_by(grok: &GrokNormalizer, call_id: &str, input: Value) -> Value {
 /// The agent's end row, if the frame ended it.
 fn ended_by(grok: &GrokNormalizer, end: Value) -> Vec<Value> {
     only(&acp(grok, end), "task.completed")
-}
-
-/// The foreground completion tag: the child ran to its end (`SubagentCompletedOutput`).
-fn completion(subagent_id: Option<&str>) -> Option<Value> {
-    let mut tag = json!({ "type": "SubagentCompleted" });
-    if let Some(id) = subagent_id {
-        tag["subagent_id"] = id.into();
-    }
-    Some(tag)
-}
-
-/// A spawn's text answer: a background launch's, or a foreground one the CLI moved to the background ("Subagent took longer than the foreground
-/// budget and was moved to the background…", the binary's own string). T3's tests name the `Text` shape; not captured here.
-fn text_answer(subagent_id: &str, lead: &str) -> Option<Value> {
-    Some(json!({ "type": "Text", "text": format!("{lead}\nsubagent_id: {subagent_id}\ntype: general-purpose\ndescription: run tests") }))
 }
 
 const STARTED: &str = "Subagent started.";

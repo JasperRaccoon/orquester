@@ -23,6 +23,7 @@
 pub mod fixtures;
 pub mod testing {
     pub mod capture_driver;
+    pub mod spawn_frames;
 }
 
 use async_trait::async_trait;

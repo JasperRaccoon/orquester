@@ -4,6 +4,7 @@
 use super::leftover_processes::{Kernel, set_kernel};
 use async_trait::async_trait;
 use indexmap::IndexMap;
+use rt::fs::sync;
 use rt::process::{SIGKILL, Signal};
 use rt::{Error, Result, num, re};
 use std::cell::{Cell, RefCell};
@@ -213,6 +214,58 @@ pub fn observe_signals(told: impl Fn(i64, Signal) + 'static) -> ObservedSignals 
     let kernel = set_kernel(None);
     set_kernel(Some(Rc::new(ObservingKernel { kernel: kernel.clone(), told })));
     ObservedSignals(Some(kernel))
+}
+
+fn proc_file(pid: i64, file: &str) -> Option<String> {
+    sync::read_file(&format!("/proc/{pid}/{file}")).ok().map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+}
+
+/// Whether `pid` still runs on the real `/proc` (a zombie is gone).
+pub fn is_running(pid: i64) -> bool {
+    let state = proc_file(pid, "stat").and_then(|stat| stat[stat.rfind(')')? + 2..].chars().next());
+    state.is_some_and(|state| state != 'Z' && state != 'X')
+}
+
+/// Every other live process whose environment carries `entry` (`NAME=value`) exactly, with its NUL-separated `cmdline`; none where there is no
+/// `/proc`.
+pub fn processes_with(entry: &str) -> Vec<(i64, String)> {
+    let pids = sync::readdir("/proc").unwrap_or_default().into_iter().filter_map(|name| name.parse::<i64>().ok());
+    pids.filter(|pid| *pid > 1 && *pid != rt::process::pid())
+        .filter(|pid| proc_file(*pid, "environ").is_some_and(|environ| environ.split('\0').any(|it| it == entry)) && is_running(*pid))
+        .filter_map(|pid| Some((pid, proc_file(pid, "cmdline")?)))
+        .collect()
+}
+
+/// What the Grok mock's `leftover` scenarios left running, by role.
+#[derive(Debug, Default)]
+pub struct GrokMockLeftovers {
+    pub helper: Vec<i64>,
+    pub shell: Vec<i64>,
+    pub member: Vec<i64>,
+    pub daemon: Vec<i64>,
+}
+
+/// What they left running under `GROK_RIG_MARK=<mark>`.
+pub fn grok_mock_leftovers(mark: &str) -> GrokMockLeftovers {
+    let mut found = GrokMockLeftovers::default();
+    for (pid, cmdline) in processes_with(&format!("GROK_RIG_MARK={mark}")) {
+        let argv: Vec<&str> = cmdline.split('\0').filter(|arg| !arg.is_empty()).collect();
+        match argv.join(" ").as_str() {
+            "sleep 301" => found.helper.push(pid),
+            "sleep 302" => found.member.push(pid),
+            "sleep 303" => found.daemon.push(pid),
+            line if argv.first() == Some(&"sh") && line.contains("sleep 302 &") => found.shell.push(pid),
+            _ => {}
+        }
+    }
+    found
+}
+
+/// Kill whatever carries `entry`, so nothing a test started outlives the suite.
+pub fn kill_processes_with(entry: &str) {
+    for (pid, _) in processes_with(entry) {
+        let _ = rt::process::kill(pid, SIGKILL);
+    }
 }
 
 /// Drain promise continuations after a timer tick or a mocked OS reply (`setImmediate`). No timer advances meanwhile.

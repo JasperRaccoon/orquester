@@ -25,7 +25,9 @@ use orq_agent_host_orchestration_1::agent_host::orchestration::fork::with_fork_h
 use orq_agent_host_session_tools_2::agent_host::session_tools::SessionToolsHost;
 use orq_agent_host_store_1::agent_host::orchestration::resume::resume_cursor_for;
 use orq_agent_host_support_1::agent_host::support::lifeline::is_lifeline_watcher;
-use orq_agent_host_support_2::agent_host::support::leftover_processes_testing::observe_signals;
+use orq_agent_host_support_2::agent_host::support::leftover_processes_testing::{
+    GrokMockLeftovers, grok_mock_leftovers, is_running, kill_processes_with, observe_signals, processes_with,
+};
 use orq_agent_host_support_2::agent_host::support::leftover_work::read_leftover_work;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{AgentAdapterId, AgentGoal, ApprovalDecision, MAX_TURN_INPUT_CHARS, ProviderSession, RuntimeMode};
 use orq_html_preview_1::agent_host::adapters::grok::create_grok_adapter;
@@ -201,9 +203,7 @@ impl Rig {
 /// Kill what a test left alive, so nothing outlives the suite, a failed one's included.
 impl Drop for Rig {
     fn drop(&mut self) {
-        for pid in processes_with("GROK_RIG_MARK", &self.mark) {
-            let _ = kill(pid, SIGKILL);
-        }
+        kill_processes_with(&format!("GROK_RIG_MARK={}", self.mark));
     }
 }
 
@@ -314,7 +314,7 @@ async fn a_handshake_that_never_answers_times_out() {
     tokio::time::resume();
     assert_matches_re!(opening.await.unwrap_err().message(), "initialize: timed out after 30000ms");
     // The timed-out real CLI is gone before start rejects.
-    let cli = processes_with("GROK_RIG_MARK", &r.mark).into_iter().map(cmdline_of);
+    let cli = processes_with(&format!("GROK_RIG_MARK={}", r.mark)).into_iter().map(|(_, cmdline)| cmdline);
     let cli: Vec<String> = cli.filter(|command| command.contains("mock-grok.mjs") && !is_lifeline_watcher(command)).collect();
     assert_eq!(cli, NO_ROWS);
     assert_eq!(lifecycle_rows(&r.drained().await), NO_ROWS, "the timeout is the report, never a crash");
@@ -393,9 +393,9 @@ async fn an_autocompact_limit_is_the_processs_threshold() {
     let r = rig_with(RigOptions { bin: Some(Some(bin)), ..Default::default() }).await;
     let limits = IndexMap::from([("grok-4.6".to_owned(), 300_000)]);
     r.open(StartSessionInput { auto_compact_limits: Some(limits), ..r.input() }).await.unwrap();
-    let own = processes_with("GROK_RIG_MARK", &r.mark);
-    let limited = processes_with("GROK_AUTO_COMPACT_THRESHOLD_PERCENT", "60");
-    assert!(limited.iter().any(|pid| own.contains(pid)), "300k of the catalogue's 500k, before any probe ran");
+    let own = processes_with(&format!("GROK_RIG_MARK={}", r.mark));
+    let limited = processes_with("GROK_AUTO_COMPACT_THRESHOLD_PERCENT=60");
+    assert!(limited.iter().any(|(pid, _)| own.iter().any(|(own, _)| own == pid)), "300k of the catalogue's 500k, before any probe ran");
     r.turn("hi").await;
     let metered = r.events.first("thread.token-usage.updated").await;
     assert_eq!(metered["payload"]["usage"]["maxTokens"], 500_000);
@@ -1233,25 +1233,6 @@ async fn send_turn_refuses_always_approve() {
 // during the turn a shell (`sh -c 'sleep 302 & …'`) whose member `sleep 302` stays in its session while `sleep 303` daemonizes into one of its own. They
 // are found by the launch marker they inherited and the sessions recorded while the CLI lived, never by the parent chain they lost.
 
-fn proc_file(pid: i64, file: &str) -> Option<String> {
-    fs::read_file(&format!("/proc/{pid}/{file}")).ok().map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
-}
-/// Whether `pid` is a live (non-zombie) process.
-fn is_running(pid: i64) -> bool {
-    let state = proc_file(pid, "stat").and_then(|stat| stat[stat.rfind(')')? + 2..].chars().next());
-    state.is_some_and(|state| state != 'Z' && state != 'X')
-}
-/// `/proc/<pid>/cmdline`, NUL-separated; `""` for a process gone or unreadable.
-fn cmdline_of(pid: i64) -> String {
-    proc_file(pid, "cmdline").unwrap_or_default()
-}
-/// Every live process whose environment carries `name=value`; none where there is no `/proc`.
-fn processes_with(name: &str, value: &str) -> Vec<i64> {
-    let entry = format!("{name}={value}");
-    let pids = fs::readdir("/proc").unwrap_or_default().into_iter().filter_map(|entry| entry.parse::<i64>().ok()).filter(|pid| *pid > 1);
-    pids.filter(|pid| proc_file(*pid, "environ").is_some_and(|environ| environ.split('\0').any(|it| it == entry)) && is_running(*pid)).collect()
-}
-
 #[cfg(target_os = "linux")]
 mod leftover_work {
     use super::*;
@@ -1265,27 +1246,8 @@ mod leftover_work {
     }
 
     /// What the rig's launch left running, by role.
-    #[derive(Debug, Default)]
-    struct Leftovers {
-        helper: Vec<i64>,
-        shell: Vec<i64>,
-        member: Vec<i64>,
-        daemon: Vec<i64>,
-    }
-    fn leftovers(r: &Rig) -> Leftovers {
-        let mut found = Leftovers::default();
-        for pid in processes_with("GROK_RIG_MARK", &r.mark) {
-            let cmdline = cmdline_of(pid);
-            let argv: Vec<&str> = cmdline.split('\0').filter(|arg| !arg.is_empty()).collect();
-            match argv.join(" ").as_str() {
-                "sleep 301" => found.helper.push(pid),
-                "sleep 302" => found.member.push(pid),
-                "sleep 303" => found.daemon.push(pid),
-                line if argv.first() == Some(&"sh") && line.contains("sleep 302 &") => found.shell.push(pid),
-                _ => {}
-            }
-        }
-        found
+    fn leftovers(r: &Rig) -> GrokMockLeftovers {
+        grok_mock_leftovers(&r.mark)
     }
     const NOTHING: [i64; 0] = [];
 
@@ -1426,7 +1388,7 @@ mod leftover_work {
     }
 
     /// A card open while the shell's task runs, in a CLI that exits once the card is answered.
-    async fn rig_that_exits_on_its_answer() -> (Rig, Value, Leftovers) {
+    async fn rig_that_exits_on_its_answer() -> (Rig, Value, GrokMockLeftovers) {
         let r = rig("leftover-question-exit").await;
         r.start().await;
         r.turn("go").await;
@@ -1545,7 +1507,7 @@ mod leftover_work {
         let unknown = json!({ "schemaVersion": 1, "sessionId": "01a0c19e-0000-7000-8000-000000000000" });
         let error = r.open(StartSessionInput { resume_cursor: Some(unknown), ..r.input() }).await.unwrap_err();
         assert_matches_re!(error.message(), "Path not found");
-        assert_eq!(processes_with("GROK_RIG_MARK", &r.mark), NOTHING, "nothing of the launch is left running");
+        assert_eq!(processes_with(&format!("GROK_RIG_MARK={}", r.mark)), [], "nothing of the launch is left running");
         r.dispose().await;
     }
 
@@ -1579,15 +1541,15 @@ mod leftover_work {
         assert_eq!(leftovers(&r).helper.len(), 1, "the helper runs");
         // The marked processes running the mock: the CLI itself, and the host-death lifeline's watcher (`support/lifeline.rs`), a child of the CLI that
         // keeps the wrapper's argv.
-        let mock = processes_with("GROK_RIG_MARK", &r.mark).into_iter().filter(|pid| cmdline_of(*pid).contains("mock-grok.mjs"));
-        let (watchers, cli): (Vec<i64>, Vec<i64>) = mock.partition(|pid| is_lifeline_watcher(&cmdline_of(*pid)));
+        let mock = processes_with(&format!("GROK_RIG_MARK={}", r.mark)).into_iter().filter(|(_, cmdline)| cmdline.contains("mock-grok.mjs"));
+        let (watchers, cli): (Vec<_>, Vec<_>) = mock.partition(|(_, cmdline)| is_lifeline_watcher(cmdline));
         assert_eq!(cli.len(), 1, "the CLI runs");
         assert_eq!(watchers.len(), 1, "with its lifeline watcher");
-        kill(cli[0], SIGKILL).unwrap();
+        kill(cli[0].0, SIGKILL).unwrap();
         opening.await.unwrap_err();
         assert_eq!(leftovers(&r).helper, NOTHING, "its exit swept the helper it booted");
         // The host lives: the CLI's exit released the watcher, which goes by itself.
-        gone(watchers[0]).await;
+        gone(watchers[0].0).await;
         assert_eq!(lifecycle_rows(&r.events.all()), NO_ROWS, "the open's rejection is its whole report");
         r.dispose().await;
     }
