@@ -18,7 +18,7 @@ const CLONE = "/ws/acme/engine";
 async function setup(t: test.TestContext, argRoots = ["/ws"]): Promise<{ fs: BoxProjectFs; connection: BoxDiskConnection; local: (rel?: string) => string; disk: string }> {
   const disk = await realpath(await mkdtemp(join(tmpdir(), "orq-box-secrets-")));
   t.after(() => rm(disk, { recursive: true, force: true }));
-  // `ln` names the temp file and the target by their box paths.
+  // `link` names the temp file and the target by their box paths.
   const connection = boxDiskConnection({ disk, argRoots });
   const fs = new BoxProjectFs(connection);
   const root = connection.local(fs.toBox(CLONE));
@@ -85,7 +85,7 @@ test("writeBoxCloneFile writes atomically with the mode, never creates folders, 
 });
 
 test("without hard links, createOnly never replaces a file that appeared meanwhile", async (t) => {
-  // No argument is mapped into the box's disk, so `ln` fails.
+  // No argument is mapped into the box's disk, so `link` fails.
   const { fs, local, connection } = await setup(t, []);
   const request = connection.request.bind(connection);
   connection.request = (async (method: string, params: unknown, options?: unknown) => {
@@ -98,6 +98,28 @@ test("without hard links, createOnly never replaces a file that appeared meanwhi
   );
   assert.equal(await readFile(local(".env"), "utf8"), "RIVAL=1\n");
   assert.deepEqual(await readdir(local()), [".env"], "no temp left");
+});
+
+test("createOnly never writes into a directory that appeared at the target meanwhile", async (t) => {
+  for (const appear of [
+    (target: string, folder: string) => symlink(folder, target),
+    (target: string) => mkdir(target)
+  ]) {
+    const { fs, local, connection } = await setup(t);
+    const folder = connection.local("/etc");
+    await mkdir(folder);
+    const request = connection.request.bind(connection);
+    connection.request = (async (method: string, params: unknown, options?: unknown) => {
+      if (method === "fs.chmod") await appear(local(".env"), folder);
+      return (request as (m: string, p: unknown, o?: unknown) => Promise<unknown>)(method, params, options);
+    }) as typeof connection.request;
+    await assert.rejects(
+      writeBoxCloneFile(fs, CLONE, ".env", new TextEncoder().encode("A=1\n"), undefined, { createOnly: true }),
+      (error: unknown) => error instanceof CloneFileError && error.exists === true
+    );
+    assert.deepEqual(await readdir(local(".env")), [], "no copy of the secret in the directory");
+    assert.deepEqual(await readdir(local()), [".env"], "no temp left");
+  }
 });
 
 test("writeBoxCloneFile refuses a symlink at the target and never writes through it", async (t) => {

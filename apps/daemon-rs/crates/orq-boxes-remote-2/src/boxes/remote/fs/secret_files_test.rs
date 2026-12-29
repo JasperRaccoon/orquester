@@ -31,7 +31,7 @@ fn setup() -> Fixture {
 }
 fn setup_with(arg_roots: Vec<String>) -> Fixture {
     let dir = temp_dir("orq-box-secrets-");
-    // `ln` names the temp file and the target by their box paths.
+    // `link` names the temp file and the target by their box paths.
     let options = BoxDiskOptions { disk: sync::realpath(dir.path()).unwrap(), arg_roots, ..Default::default() };
     let connection = box_disk_connection(options);
     let fs = BoxProjectFs::new(connection.clone());
@@ -134,7 +134,7 @@ async fn write_box_clone_file_writes_atomically_with_the_mode() {
 /// "without hard links, createOnly never replaces a file that appeared meanwhile"
 #[rt::test]
 async fn without_hard_links_create_only_never_replaces_a_file_that_appeared_meanwhile() {
-    // No argument is mapped into the box's disk, so `ln` fails.
+    // No argument is mapped into the box's disk, so `link` fails.
     let f = setup_with(vec![]);
     let (below, rival) = (f.connection.request.borrow().clone(), f.local(".env"));
     f.connection.request.replace(Rc::new(move |method, params, options| {
@@ -146,6 +146,27 @@ async fn without_hard_links_create_only_never_replaces_a_file_that_appeared_mean
     assert!(f.write(".env", "A=1\n", None, create_only()).await.unwrap_err().exists);
     assert_eq!(f.read_local(".env"), "RIVAL=1\n");
     assert_eq!(sync::readdir(&f.root).unwrap(), [".env"], "no temp left");
+}
+
+/// "createOnly never writes into a directory that appeared at the target meanwhile"
+#[rt::test]
+async fn create_only_never_writes_into_a_directory_that_appeared_at_the_target_meanwhile() {
+    for linked in [true, false] {
+        let f = setup();
+        let (below, target, folder) = (f.connection.request.borrow().clone(), f.local(".env"), f.connection.local("/etc"));
+        mkdirs(&folder);
+        f.connection.request.replace(Rc::new(move |method, params, options| {
+            match method.as_str() {
+                "fs.chmod" if linked => sync::symlink(&folder, &target).unwrap(),
+                "fs.chmod" => mkdirs(&target),
+                _ => {}
+            }
+            below(method, params, options)
+        }));
+        assert!(f.write(".env", "A=1\n", None, create_only()).await.unwrap_err().exists);
+        assert!(sync::readdir(&f.local(".env")).unwrap().is_empty(), "no copy of the secret in the directory");
+        assert_eq!(sync::readdir(&f.root).unwrap(), [".env"], "no temp left");
+    }
 }
 
 /// "writeBoxCloneFile refuses a symlink at the target and never writes through it"

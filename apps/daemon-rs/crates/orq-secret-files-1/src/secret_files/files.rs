@@ -137,15 +137,16 @@ enum Inspected {
 }
 
 /// The errno codes met while resolving or reading a path that mean `unreadable`.
-pub const UNREADABLE_CODES: &[&str] = &["EACCES", "EPERM", "EIO", "ENAMETOOLONG", "EOVERFLOW", "ENXIO"];
+const UNREADABLE_CODES: &[&str] = &["EACCES", "EPERM", "EIO", "ENAMETOOLONG", "EOVERFLOW", "ENXIO"];
 
-enum PathProblem {
+/// What [`classify_path_error`] makes of an fs error.
+pub enum PathProblem {
     Missing,
     Refused(CloneFileRefusal),
 }
 
 /// Map an fs error met while resolving a path to a result, or rethrow it.
-fn classify_path_error(error: Error) -> rt::Result<PathProblem> {
+pub fn classify_path_error(error: Error) -> rt::Result<PathProblem> {
     match error.code() {
         Some("ENOENT" | "ENOTDIR") => Ok(PathProblem::Missing),
         Some("ELOOP") => Ok(PathProblem::Refused(CloneFileRefusal::Symlink)),
@@ -158,7 +159,8 @@ fn is_inside(root_real: &str, candidate: &str) -> bool {
     if root_real.ends_with('/') { candidate.starts_with(root_real) } else { candidate.starts_with(&format!("{root_real}/")) }
 }
 
-fn assert_path(rel_path: &str) -> rt::Result<Vec<&str>> {
+/// The segments of a valid secret file path; an `Err` for any other.
+pub fn assert_path(rel_path: &str) -> rt::Result<Vec<&str>> {
     match secret_file_path_problem(rel_path) {
         Some(problem) => Err(Error::new(format!("Invalid secret file path: {problem}"))),
         None => Ok(rel_path.split('/').collect()),

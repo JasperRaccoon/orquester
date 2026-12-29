@@ -9,7 +9,7 @@
 //! - reads capped at SECRET_FILE_MAX_BYTES, retried when the file is swapped between the checks and the read (the identity is
 //!   compared after the read);
 //! - writes land in a temp file beside the target, whose realpath must be the path asked for (a parent swapped for a symlink is
-//!   caught), then are renamed into place; `create_only` never replaces anything (a hard link `ln` in a POSIX box; elsewhere a rename
+//!   caught), then are renamed into place; `create_only` never replaces anything (a hard link in a POSIX box; elsewhere a rename
 //!   that refuses a taken name);
 //! - a clone root whose realpath leaves the workspaces root is never written.
 //!
@@ -23,11 +23,11 @@ use super::project_fs::{
 };
 use async_trait::async_trait;
 use indexmap::{IndexMap, IndexSet};
-use orq_api_5::api_pkg::{BoxFsUnwatchParams, BoxFsWatchParams, BoxOs, SECRET_FILE_MAX_BYTES, box_methods, secret_file_path_problem};
+use orq_api_5::api_pkg::{BoxFsUnwatchParams, BoxFsWatchParams, BoxOs, SECRET_FILE_MAX_BYTES, box_methods};
 use orq_boxes_1::boxes::contracts::{BoxConnection, BoxConnectionExt, BoxRegistry};
 use orq_secret_files_1::secret_files::files::{
-    CloneFileError, CloneFileRead, CloneFileRefusal, EXISTS_MESSAGE, GitRunner, REFUSAL_MESSAGES, UNREADABLE_CODES, WriteCloneFileOptions,
-    default_git_runner, read_clone_file, scan_candidates, tracked_paths, write_clone_file,
+    CloneFileError, CloneFileRead, CloneFileRefusal, EXISTS_MESSAGE, GitRunner, PathProblem, REFUSAL_MESSAGES, WriteCloneFileOptions,
+    assert_path, classify_path_error as classify_host_path_error, default_git_runner, read_clone_file, scan_candidates, tracked_paths, write_clone_file,
 };
 use orq_secret_files_2::secret_files::service::{
     SecretFilesDirIdentityFn, SecretFilesFileOps, SecretFilesWatchChange, SecretFilesWatchFailure, SecretFilesWatchFn, SecretFilesWatchHandle,
@@ -51,33 +51,13 @@ enum Inspected {
     Refused(CloneFileRefusal),
 }
 
-enum PathProblem {
-    Missing,
-    Refused(CloneFileRefusal),
-}
-
 /// As `files.rs`: an fs error met while resolving a path, as a result; anything else is an `Err`.
 fn classify_path_error(error: Error) -> Result<PathProblem> {
-    if error.is::<BoxFsUnavailableError>() {
-        return Ok(PathProblem::Refused(CloneFileRefusal::Unreadable));
-    }
-    match errno_of(&error) {
-        Some("ENOENT" | "ENOTDIR") => Ok(PathProblem::Missing),
-        Some("ELOOP") => Ok(PathProblem::Refused(CloneFileRefusal::Symlink)),
-        Some(code) if UNREADABLE_CODES.contains(&code) => Ok(PathProblem::Refused(CloneFileRefusal::Unreadable)),
-        _ => Err(error),
-    }
+    if error.is::<BoxFsUnavailableError>() { Ok(PathProblem::Refused(CloneFileRefusal::Unreadable)) } else { classify_host_path_error(error) }
 }
 
 fn is_inside(root_real: &str, candidate: &str) -> bool {
     candidate.strip_prefix(root_real).is_some_and(|rest| root_real.ends_with('/') || rest.starts_with('/'))
-}
-
-fn segments_of(rel_path: &str) -> Result<Vec<&str>> {
-    if let Some(problem) = secret_file_path_problem(rel_path) {
-        return Err(Error::new(format!("Invalid secret file path: {problem}")));
-    }
-    Ok(rel_path.split('/').collect())
 }
 
 /// An lstat whose "nothing there" errors read as `None`, and whose other path errors are the refusal.
@@ -93,7 +73,7 @@ async fn lstat(fs: &BoxProjectFs, path: &str) -> Result<std::result::Result<Opti
 
 /// `files.rs`'s `inspect`, in the box (host-form paths throughout; the box realpaths).
 async fn inspect(fs: &BoxProjectFs, clone_root: &str, rel_path: &str) -> Result<Inspected> {
-    let segments = segments_of(rel_path)?;
+    let segments = assert_path(rel_path)?;
     let root_real = match fs.realpath(clone_root).await {
         Ok(real) => real,
         Err(error) => {
@@ -280,20 +260,23 @@ pub async fn write_box_clone_file(
     })
 }
 
-/// Create `abs` from the written temp file without replacing anything. A POSIX box has `ln` (link(2): fails when anything is at the
-/// path). Without hard links (a Windows box, a file system that refuses them) the rename itself refuses a taken name; the check
-/// before it is for an older `orq-agent`, which ignores `no_replace`.
+/// Create `abs` from the written temp file without replacing anything. A POSIX box has `link` (link(2): fails when anything is at the
+/// path; `ln` would link into a directory there). Without it or hard links (a Windows box, a file system that refuses them) the
+/// rename itself refuses a taken name; the check before it is for an older `orq-agent`, which ignores `no_replace`.
 async fn create_from(fs: &BoxProjectFs, tmp: &str, abs: &str) -> Result<()> {
     if fs.connection.sys().os != BoxOs::Win32 {
         let options = BoxCommandOptions {
-            command: "ln".into(),
-            args: vec!["--".into(), fs.to_box(tmp)?, fs.to_box(abs)?],
+            command: "link".into(),
+            args: vec![fs.to_box(tmp)?, fs.to_box(abs)?],
             timeout_ms: Some(30_000),
             max_stdout_bytes: Some(64 * 1024),
             ..Default::default()
         };
-        if run_box_command(fs, options).await?.code == Some(0) {
-            return Ok(());
+        match run_box_command(fs, options).await {
+            Ok(run) if run.code == Some(0) => return Ok(()),
+            // A box without the command.
+            Err(error) if errno_of(&error) != Some("ENOENT") => return Err(error),
+            _ => {}
         }
     }
     if fs.stat(abs, ProjectFsStatOptions::LSTAT).await?.is_some() {
@@ -380,7 +363,7 @@ impl SecretFilesWatchHandle for BoxDirWatch {
 }
 
 /// Watch one directory of a box clone (non-recursive) through `fs.watch`. The box's watch dies with the link, so a link drop or
-/// return reports a change (the service's check runs and re-arms) and then the watch as failed. Fails while the link is down.
+/// return reports a change (the service's check runs and re-arms) and then the watch as failed.
 pub fn watch_box_dir(
     fs: &BoxProjectFs,
     dir: &str,
@@ -420,9 +403,6 @@ pub fn watch_box_dir(
         this.fail(&Error::new("The box link changed; the watch is re-armed by the next check."));
     }));
     watch.listening.borrow_mut().extend([events, status]);
-    if !fs.connection.connected() {
-        return Err(fs.not_connected().into());
-    }
     let params = BoxFsWatchParams { watch_id: watch.watch_id.clone(), path: fs.to_box(dir)?, recursive: false, ignore: None };
     let this = watch.clone();
     rt::spawn(async move {

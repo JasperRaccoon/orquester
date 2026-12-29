@@ -10,7 +10,7 @@
  *   between the checks and the read (the identity is compared after the read);
  * - writes land in a temp file beside the target, whose realpath must be the
  *   path asked for (a parent swapped for a symlink is caught), then are renamed
- *   into place; `createOnly` never replaces anything (a hard link `ln` in a
+ *   into place; `createOnly` never replaces anything (a hard link in a
  *   POSIX box; elsewhere a rename that refuses a taken name);
  * - a clone root whose realpath leaves the workspaces root is never written.
  *
@@ -22,13 +22,14 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { posix } from "node:path";
 
-import { SECRET_FILE_MAX_BYTES, secretFilePathProblem, type BoxFsChangeEvent } from "@orquester/api";
+import { SECRET_FILE_MAX_BYTES, type BoxFsChangeEvent } from "@orquester/api";
 
 import {
   CloneFileError,
   EXISTS_MESSAGE,
   REFUSAL_MESSAGES,
-  UNREADABLE_CODES,
+  assertPath,
+  classifyPathError as classifyHostPathError,
   defaultGitRunner,
   readCloneFile,
   scanCandidates,
@@ -61,27 +62,16 @@ type Inspected =
 
 /** As `files.ts`: an fs error met while resolving a path, as a result; anything else rethrows. */
 function classifyPathError(error: unknown): "missing" | CloneFileRefusal {
-  if (error instanceof BoxFsUnavailableError) return "unreadable";
-  const code = errnoOf(error);
-  if (code === "ENOENT" || code === "ENOTDIR") return "missing";
-  if (code === "ELOOP") return "symlink";
-  if (code && UNREADABLE_CODES.has(code)) return "unreadable";
-  throw error;
+  return error instanceof BoxFsUnavailableError ? "unreadable" : classifyHostPathError(error);
 }
 
 function isInside(rootReal: string, candidate: string): boolean {
   return candidate.startsWith(rootReal.endsWith("/") ? rootReal : `${rootReal}/`);
 }
 
-function segmentsOf(relPath: string): string[] {
-  const problem = secretFilePathProblem(relPath);
-  if (problem) throw new Error(`Invalid secret file path: ${problem}`);
-  return relPath.split("/");
-}
-
 /** `files.ts`'s `inspect`, in the box (host-form paths throughout; the box realpaths). */
 async function inspect(fs: BoxProjectFs, cloneRoot: string, relPath: string): Promise<Inspected> {
-  const segments = segmentsOf(relPath);
+  const segments = assertPath(relPath);
   let rootReal: string;
   try {
     rootReal = await fs.realpath(cloneRoot);
@@ -248,15 +238,22 @@ export async function writeBoxCloneFile(
 
 /**
  * Create `abs` from the written temp file without replacing anything. A POSIX
- * box has `ln` (link(2): fails when anything is at the path). Without hard
- * links (a Windows box, a file system that refuses them) the rename itself
- * refuses a taken name; the check before it is for an older `orq-agent`, which
- * ignores `noReplace`.
+ * box has `link` (link(2): fails when anything is at the path; `ln` would link
+ * into a directory there). Without it or hard links (a Windows box, a file
+ * system that refuses them) the rename itself refuses a taken name; the check
+ * before it is for an older `orq-agent`, which ignores `noReplace`.
  */
 async function createFrom(fs: BoxProjectFs, tmp: string, abs: string): Promise<void> {
   if (fs.connection.sys.os !== "win32") {
-    const run = await runBoxCommand(fs, { command: "ln", args: ["--", fs.toBox(tmp), fs.toBox(abs)], timeoutMs: 30_000, maxStdoutBytes: 64 * 1024 });
-    if (run.code === 0) return;
+    const linked = await runBoxCommand(fs, { command: "link", args: [fs.toBox(tmp), fs.toBox(abs)], timeoutMs: 30_000, maxStdoutBytes: 64 * 1024 }).then(
+      (run) => run.code === 0,
+      (error: unknown) => {
+        // A box without the command.
+        if (errnoOf(error) === "ENOENT") return false;
+        throw error;
+      }
+    );
+    if (linked) return;
   }
   if ((await fs.stat(abs, { followSymlinks: false })) !== null) throw new CloneFileError(EXISTS_MESSAGE, { exists: true });
   try {
@@ -326,7 +323,6 @@ export function watchBoxDir(fs: BoxProjectFs, dir: string, onChange: (filename: 
       if (fs.connection.connected) void fs.connection.request("fs.unwatch", { watchId }).catch(() => undefined);
     }
   };
-  if (!fs.connection.connected) throw fs.notConnected();
   void fs.connection.request("fs.watch", { watchId, path: fs.toBox(dir), recursive: false }).catch((error: unknown) =>
     fail(error instanceof Error ? error : new Error("The box could not watch the folder."))
   );

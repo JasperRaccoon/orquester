@@ -94,10 +94,10 @@ function errorCode(error: unknown): string | undefined {
   return typeof code === "string" ? code : undefined;
 }
 
-export const UNREADABLE_CODES = new Set(["EACCES", "EPERM", "EIO", "ENAMETOOLONG", "EOVERFLOW", "ENXIO"]);
+const UNREADABLE_CODES = new Set(["EACCES", "EPERM", "EIO", "ENAMETOOLONG", "EOVERFLOW", "ENXIO"]);
 
 /** Map an fs error met while resolving a path to a result, or rethrow it. */
-function classifyPathError(error: unknown): "missing" | CloneFileRefusal {
+export function classifyPathError(error: unknown): "missing" | CloneFileRefusal {
   const code = errorCode(error);
   if (code === "ENOENT" || code === "ENOTDIR") return "missing";
   if (code === "ELOOP") return "symlink";
@@ -110,7 +110,7 @@ function isInside(rootReal: string, candidate: string): boolean {
   return candidate.startsWith(prefix);
 }
 
-function assertPath(relPath: string): string[] {
+export function assertPath(relPath: string): string[] {
   const problem = secretFilePathProblem(relPath);
   if (problem) throw new Error(`Invalid secret file path: ${problem}`);
   return relPath.split("/");
