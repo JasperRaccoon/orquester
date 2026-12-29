@@ -1,4 +1,4 @@
-//! Literal port of `jsonc-parser` 3.3.1 (MIT, Microsoft; see `LICENSE.md`): parse, edit and format JSON with comments.
+//! Port of `jsonc-parser` 3.3.1 (MIT, Microsoft; see `LICENSE.md`) as far as the daemon uses it: parse and edit JSON with comments.
 //!
 //! - Every `offset`, `length` and column counts UTF-16 units, as in JS: slice the text with `rt::str16`, never with `&text[a..b]`.
 //!   They are `i64`; an [`Edit`] of a malformed document can have a negative length, and [`apply_edits`] applies it as JS does.
@@ -8,7 +8,6 @@
 //!   What a `Value` cannot hold: `1e999` (`Infinity`) is `Null`, which is how JS serialises it, and a lone surrogate escape is U+FFFD.
 //! - Functions that walk a document return `rt::Result` only because nesting past [`MAX_DEPTH`] throws the
 //!   `RangeError: Maximum call stack size exceeded` it throws in Node. Syntax errors never fail: they go to `errors`.
-#![allow(clippy::type_complexity)]
 
 mod edit;
 mod format;
@@ -22,12 +21,10 @@ mod text;
 mod oracle_test;
 
 pub use edit::{ModificationOptions, modify};
-pub use format::{FormattingOptions, format};
+pub use format::FormattingOptions;
 pub use parser::{
-    JSONPath, JSONVisitor, Location, MAX_DEPTH, Node, NodeType, ParseError, ParseOptions, PathSupplier, Segment, find_node_at_location,
-    find_node_at_offset, get_location, get_node_path, get_node_value, parse, parse_tree, strip_comments, visit,
+    JSONPath, MAX_DEPTH, Node, NodeType, ParseError, ParseOptions, Segment, find_node_at_location, parse, parse_tree,
 };
-pub use scanner::{JSONScanner, ScanError, SyntaxKind, create_scanner};
 
 use rt_core::{Error, Result};
 
@@ -86,15 +83,8 @@ pub struct Edit {
     pub content: String,
 }
 
-/// The edits of one [`format()`] or [`modify`] call; do not concatenate the results of several calls.
+/// The edits of one [`modify`] call; do not concatenate the results of several calls.
 pub type EditResult = Vec<Edit>;
-
-/// A range of the text, in UTF-16 units.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Range {
-    pub offset: i64,
-    pub length: i64,
-}
 
 /// The text with `edits` applied, whatever their order; `Err("Overlapping edit")` when two of them overlap.
 pub fn apply_edits(text: &str, edits: &[Edit]) -> Result<String> {

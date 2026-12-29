@@ -82,39 +82,19 @@ for (let i = 0; i < count; i += 1) {
 
 const PARSE_OPTIONS = [{}, { allowTrailingComma: true, disallowComments: false }, { disallowComments: true, allowEmptyContent: true }];
 const FORMATTING = [
-  { insertSpaces: true, tabSize: 2, eol: "\n" }, { insertSpaces: false }, { insertSpaces: true, eol: "\r\n", insertFinalNewline: true }, { insertSpaces: true, tabSize: 2, keepLines: true },
-  { insertSpaces: true, tabSize: 0, eol: "" }, { insertSpaces: true, tabSize: 25, eol: "\n\n", insertFinalNewline: true, keepLines: true }, { insertSpaces: true, tabSize: -1 }, { insertSpaces: true, tabSize: 1, insertFinalNewline: true },
+  { insertSpaces: true, tabSize: 2, eol: "\n" }, { insertSpaces: false }, { insertSpaces: true, eol: "\r\n", insertFinalNewline: true }, { insertSpaces: true, tabSize: 2 },
+  { insertSpaces: true, tabSize: 0, eol: "" }, { insertSpaces: true, tabSize: 25, eol: "\n\n", insertFinalNewline: true }, { insertSpaces: true, tabSize: -1 }, { insertSpaces: true, tabSize: 1, insertFinalNewline: true },
 ];
 const VALUES = [undefined, undefined, null, true, 1, -1.5, 1e21, 1e-7, 9007199254740991, 12345678901234567000, "x", "é\"\\\n\u0001\u2028😀", [], {}, [1, [2, {}]], { a: 1 }, { z: { y: [true, { "10": 1, "9": "b" }] }, k: [] }];
 
-function visitAll(doc, options, suppress, omit) {
-  const events = [];
-  const rec = (name, withPath) => (...args) => {
-    const path = withPath ? args.pop()() : undefined;
-    events.push(path === undefined ? [name, ...args] : [name, ...args, path]);
-  };
-  const begin = (name) => (offset, length, line, ch, path) => {
-    events.push([name, offset, length, line, ch, path()]);
-    return !(suppress && events.length % 3 === 0);
-  };
-  const visitor = {
-    onObjectBegin: begin("objectBegin"), onObjectProperty: rec("objectProperty", true), onObjectEnd: rec("objectEnd"), onArrayBegin: begin("arrayBegin"), onArrayEnd: rec("arrayEnd"),
-    onLiteralValue: (v, ...args) => { const path = args.pop()(); events.push(["literalValue", text(v), ...args, path]); },
-    onSeparator: rec("separator"), onComment: rec("comment"), onError: rec("error"),
-  };
-  for (const name of omit) delete visitor[name];
-  const result = j.visit(doc, visitor, options);
-  return { result, events };
-}
-
 /** The node and its descendants in document order, each with its number of children. */
-const node = (n) => [[n.type, text(n.value), n.offset, n.length, n.colonOffset ?? null, (n.children ?? []).length], ...(n.children ?? []).flatMap(node)];
-function scan(doc, ignoreTrivia) {
-  const s = j.createScanner(doc, ignoreTrivia);
+const node = (n) => [[n.type, text(n.value), n.offset, n.length, (n.children ?? []).length], ...(n.children ?? []).flatMap(node)];
+function scan(doc) {
+  const s = j.createScanner(doc);
   const tokens = [];
   for (;;) {
     const kind = s.scan();
-    tokens.push([kind, s.getPosition(), s.getTokenOffset(), s.getTokenLength(), s.getTokenStartLine(), s.getTokenStartCharacter(), s.getTokenError(), s.getTokenValue()]);
+    tokens.push([kind, s.getPosition(), s.getTokenOffset(), s.getTokenLength(), s.getTokenError(), s.getTokenValue()]);
     if (kind === 17) return tokens;
   }
 }
@@ -134,20 +114,10 @@ const lines = docs.map((doc) => {
     const value = j.parse(doc, errors, options);
     const tree = j.parseTree(doc, treeErrors, options);
     if (JSON.stringify(errors) !== JSON.stringify(treeErrors)) throw new Error("errors differ");
-    return { options, value: text(value), errors: errors.map((e) => [e.error, j.printParseErrorCode(e.error), e.offset, e.length]), tree: tree ? node(tree) : null, nodeValue: tree ? text(j.getNodeValue(tree)) : null };
+    return { options, value: text(value), errors: errors.map((e) => [e.error, j.printParseErrorCode(e.error), e.offset, e.length]), tree: tree ? node(tree) : null };
   });
   const root = j.parseTree(doc);
   const paths = allPaths(root);
-  const offsets = [...new Set([0, doc.length, doc.length + 2, ...Array.from({ length: 4 }, () => int(doc.length + 1))])];
-  const locations = offsets.map((offset) => {
-    const l = j.getLocation(doc, offset);
-    const patterns = [[], l.path, ["*"], ["**"], ["a", "**"], ["**", "a"], ["*", 0], ["**", "*"]];
-    return { offset, path: l.path, key: l.isAtPropertyKey, previous: l.previousNode ? node(l.previousNode) : null, matches: patterns.map((p) => [p, l.matches(p)]) };
-  });
-  const at = root ? offsets.flatMap((offset) => [false, true].map((right) => {
-    const n = j.findNodeAtOffset(root, offset, right);
-    return [offset, right, n ? [n.type, n.offset, n.length, j.getNodePath(n)] : null];
-  })) : [];
   const probe = () => {
     const base = paths.length > 0 && int(8) > 0 ? pick(paths) : [];
     return pick([base, base, base, [...base, pick(KEYS)], [...base, int(4)], [...base, -1], [...base.slice(0, -1), int(5) - 1], [...base, "new", "deep"], [...base, "new", 0], ["nope", 1, "x"]]);
@@ -156,32 +126,17 @@ const lines = docs.map((doc) => {
     const n = root && j.findNodeAtLocation(root, path);
     return [path, n ? [n.type, n.offset, n.length] : null];
   });
-  const formats = Array.from({ length: 4 }, (_, i) => {
-    const offset = int(doc.length + 1);
-    const range = i < 2 ? undefined : { offset, length: int(doc.length - offset + 1) };
-    const options = pick(FORMATTING);
-    return { range: range ?? null, options, ...edits(doc, () => j.format(doc, range, options)) };
-  });
   const modifies = Array.from({ length: 8 }, (_, i) => {
     const path = probe(), v = pick(VALUES), formattingOptions = int(4) === 0 ? undefined : pick(i < 4 ? FORMATTING.slice(0, 1) : FORMATTING);
-    const isArrayInsertion = int(3) === 0, insertionIndex = int(4) === 0 ? int(4) - 1 : null;
-    const options = { formattingOptions, isArrayInsertion };
-    let names = null;
-    if (insertionIndex !== null) options.getInsertionIndex = (properties) => { names = properties; return insertionIndex; };
-    const result = edits(doc, () => j.modify(doc, path, v, options));
-    return { path, value: text(v), formattingOptions: formattingOptions ?? null, isArrayInsertion, insertionIndex, names, ...result };
+    const isArrayInsertion = int(3) === 0;
+    const result = edits(doc, () => j.modify(doc, path, v, { formattingOptions, isArrayInsertion }));
+    return { path, value: text(v), formattingOptions: formattingOptions ?? null, isArrayInsertion, ...result };
   });
   const raw = Array.from({ length: 3 }, () => {
     const list = Array.from({ length: 1 + int(3) }, () => ({ offset: int(doc.length + 2), length: int(4) - (int(10) === 0 ? 2 : 0), content: pick(["", "x", "é😀", "\n"]) }));
     return { edits: list.map((e) => [e.offset, e.length, e.content]), applied: attempt(() => j.applyEdits(doc, list)) };
   });
-  const omit = pick([[], ["onArrayBegin"], ["onObjectBegin", "onError"], ["onObjectEnd"], ["onArrayEnd", "onSeparator", "onComment"], ["onObjectProperty", "onLiteralValue"]]);
-  return {
-    doc, scan: [scan(doc, false), scan(doc, true)], parses,
-    visits: [{ options: {}, suppress: false, omit: [], ...visitAll(doc, {}, false, []) }, { options: PARSE_OPTIONS[1], suppress: true, omit, ...visitAll(doc, PARSE_OPTIONS[1], true, omit) }],
-    locations, at, found, formats, modifies, raw,
-    strip: [null, " ", "", "ab", "$$[$&]", "$`-$'$1$"].map((r) => [r, r === null ? j.stripComments(doc) : j.stripComments(doc, r)]),
-  };
+  return { doc, scan: scan(doc), parses, found, modifies, raw };
 });
 writeFileSync(out, `[\n${lines.map((l) => JSON.stringify(wellFormed(l))).join(",\n")}\n]\n`);
 console.log(lines.length, "documents");

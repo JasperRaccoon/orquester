@@ -2,11 +2,10 @@
 use crate::ParseErrorCode;
 use crate::json;
 use crate::scanner::{JSONScanner, ScanError, SyntaxKind};
-use crate::text::{decode, encode, substring};
+use crate::text::encode;
 use rt_core::{Error, Result};
+use rt_js::json::order_keys;
 use serde_json::{Map, Value};
-use std::borrow::Cow;
-use std::cell::Cell;
 use std::fmt;
 use std::rc::Rc;
 
@@ -129,7 +128,6 @@ struct NodeData {
     value: Option<Value>,
     offset: i64,
     length: i64,
-    colon_offset: Option<i64>,
     parent: Option<usize>,
     children: Vec<usize>,
 }
@@ -165,10 +163,6 @@ impl Node {
     pub fn length(&self) -> i64 {
         self.data().length
     }
-    /// Where a property's `:` is.
-    pub fn colon_offset(&self) -> Option<i64> {
-        self.data().colon_offset
-    }
     /// The enclosing node; `None` for the root. A value inside an object has the property as its parent.
     pub fn parent(&self) -> Option<Node> {
         self.data().parent.map(|index| self.at(index))
@@ -180,10 +174,6 @@ impl Node {
     /// `node.children?.[index]`.
     pub fn child(&self, index: usize) -> Option<Node> {
         self.data().children.get(index).map(|index| self.at(*index))
-    }
-    /// `(node.children ?? []).length`.
-    pub fn children_len(&self) -> usize {
-        self.data().children.len()
     }
 }
 
@@ -204,86 +194,32 @@ impl fmt::Debug for Node {
     }
 }
 
-/// Where an offset is in the document; made by [`get_location`].
-#[derive(Clone, Debug)]
-pub struct Location {
-    /// The previous property key (a `Property` node with its name as `value`) or literal value; it has no parent or children.
-    pub previous_node: Option<Node>,
-    /// The path to the offset; an incomplete key is `""`.
-    pub path: JSONPath,
-    /// Whether the offset is at a property key.
-    pub is_at_property_key: bool,
-}
-
-impl Location {
-    /// Whether the path matches: `"*"` stands for any one segment, `"**"` for any number of them.
-    pub fn matches(&self, pattern: &[Segment]) -> bool {
-        let mut k = 0;
-        for segment in &self.path {
-            let Some(p) = pattern.get(k) else { break };
-            if p == segment || p.as_key() == Some("*") {
-                k += 1;
-            } else if p.as_key() != Some("**") {
-                return false;
-            }
-        }
-        k == pattern.len()
-    }
-}
-
-/// Where a visitor call happened, and the path when the visitor asked for it.
-struct At<'a> {
+/// The token a handler is called for.
+#[derive(Clone, Copy)]
+struct At {
     offset: i64,
     length: i64,
-    start_line: i64,
-    start_character: i64,
-    path: &'a [Segment],
+}
+impl At {
+    fn end(self) -> i64 {
+        self.offset + self.length
+    }
 }
 
-/// Why a walk ended early.
-enum Stop {
-    /// The original's `throw earlyReturnException`.
-    Early,
-    TooDeep,
-}
-type Flow = std::result::Result<(), Stop>;
-
-/// The callbacks of a walk. `visit`'s own, with its suppression rules, are the implementation for [`JSONVisitor`].
+/// The callbacks of a walk.
 trait Handler {
-    /// Whether `At::path` is kept up to date.
-    const PATHS: bool = false;
-    fn object_begin(&mut self, _at: &At) -> Flow {
-        Ok(())
-    }
-    fn object_property(&mut self, _name: &str, _at: &At) -> Flow {
-        Ok(())
-    }
-    fn object_end(&mut self, _at: &At) -> Flow {
-        Ok(())
-    }
-    fn array_begin(&mut self, _at: &At) -> Flow {
-        Ok(())
-    }
-    fn array_end(&mut self, _at: &At) -> Flow {
-        Ok(())
-    }
-    fn literal_value(&mut self, _value: Value, _node_type: NodeType, _at: &At) -> Flow {
-        Ok(())
-    }
-    fn separator(&mut self, _character: char, _at: &At) -> Flow {
-        Ok(())
-    }
-    fn comment(&mut self, _at: &At) -> Flow {
-        Ok(())
-    }
-    fn error(&mut self, _error: ParseErrorCode, _at: &At) -> Flow {
-        Ok(())
-    }
+    fn object_begin(&mut self, at: At);
+    fn object_property(&mut self, name: &str, at: At);
+    fn object_end(&mut self, at: At);
+    fn array_begin(&mut self, at: At);
+    fn array_end(&mut self, at: At);
+    fn literal_value(&mut self, value: Value, node_type: NodeType, at: At);
+    fn comma(&mut self, _at: At) {}
+    fn error(&mut self, error: ParseErrorCode, at: At);
 }
 
 struct Walker<'a, H> {
     scanner: JSONScanner<'a>,
-    json_path: JSONPath,
     options: ParseOptions,
     handler: &'a mut H,
 }
@@ -291,7 +227,7 @@ struct Walker<'a, H> {
 /// An array or object being read. The original recurses here; this keeps its own stack.
 enum Frame {
     Object { needs_comma: bool },
-    Array { needs_comma: bool, is_first_element: bool },
+    Array { needs_comma: bool },
 }
 
 /// What reading a value's first token led to.
@@ -300,135 +236,126 @@ enum Started {
     Value(bool),
 }
 
-/// Calls a handler with the scanner's current token.
-macro_rules! call {
-    ($walker:expr, $method:ident $(, $arg:expr)*) => {{
-        let at = At {
-            offset: $walker.scanner.get_token_offset(),
-            length: $walker.scanner.get_token_length(),
-            start_line: $walker.scanner.get_token_start_line(),
-            start_character: $walker.scanner.get_token_start_character(),
-            path: &$walker.json_path,
-        };
-        $walker.handler.$method($($arg,)* &at)
-    }};
-}
-
 impl<H: Handler> Walker<'_, H> {
-    fn scan_next(&mut self) -> std::result::Result<SyntaxKind, Stop> {
+    /// The scanner's current token.
+    fn at(&self) -> At {
+        At { offset: self.scanner.get_token_offset(), length: self.scanner.get_token_length() }
+    }
+    fn error(&mut self, error: ParseErrorCode) {
+        self.handler.error(error, self.at());
+    }
+
+    fn scan_next(&mut self) -> SyntaxKind {
         loop {
             let token = self.scanner.scan();
             match self.scanner.get_token_error() {
                 ScanError::None => {}
-                ScanError::InvalidUnicode => call!(self, error, ParseErrorCode::InvalidUnicode)?,
-                ScanError::InvalidEscapeCharacter => call!(self, error, ParseErrorCode::InvalidEscapeCharacter)?,
-                ScanError::UnexpectedEndOfNumber => call!(self, error, ParseErrorCode::UnexpectedEndOfNumber)?,
+                ScanError::InvalidUnicode => self.error(ParseErrorCode::InvalidUnicode),
+                ScanError::InvalidEscapeCharacter => self.error(ParseErrorCode::InvalidEscapeCharacter),
+                ScanError::UnexpectedEndOfNumber => self.error(ParseErrorCode::UnexpectedEndOfNumber),
                 ScanError::UnexpectedEndOfComment => {
                     if !self.options.disallow_comments {
-                        call!(self, error, ParseErrorCode::UnexpectedEndOfComment)?;
+                        self.error(ParseErrorCode::UnexpectedEndOfComment);
                     }
                 }
-                ScanError::UnexpectedEndOfString => call!(self, error, ParseErrorCode::UnexpectedEndOfString)?,
-                ScanError::InvalidCharacter => call!(self, error, ParseErrorCode::InvalidCharacter)?,
+                ScanError::UnexpectedEndOfString => self.error(ParseErrorCode::UnexpectedEndOfString),
+                ScanError::InvalidCharacter => self.error(ParseErrorCode::InvalidCharacter),
             }
             match token {
                 SyntaxKind::LineCommentTrivia | SyntaxKind::BlockCommentTrivia => {
                     if self.options.disallow_comments {
-                        call!(self, error, ParseErrorCode::InvalidCommentToken)?;
-                    } else {
-                        call!(self, comment)?;
+                        self.error(ParseErrorCode::InvalidCommentToken);
                     }
                 }
-                SyntaxKind::Unknown => call!(self, error, ParseErrorCode::InvalidSymbol)?,
+                SyntaxKind::Unknown => self.error(ParseErrorCode::InvalidSymbol),
                 SyntaxKind::Trivia | SyntaxKind::LineBreakTrivia => {}
-                token => return Ok(token),
+                token => return token,
             }
         }
     }
 
-    fn handle_error(&mut self, error: ParseErrorCode, skip_until_after: &[SyntaxKind], skip_until: &[SyntaxKind]) -> Flow {
-        call!(self, error, error)?;
+    fn handle_error(&mut self, error: ParseErrorCode, skip_until_after: &[SyntaxKind], skip_until: &[SyntaxKind]) {
+        self.error(error);
         if skip_until_after.len() + skip_until.len() > 0 {
             let mut token = self.scanner.get_token();
             while token != SyntaxKind::EOF {
                 if skip_until_after.contains(&token) {
-                    self.scan_next()?;
+                    self.scan_next();
                     break;
                 } else if skip_until.contains(&token) {
                     break;
                 }
-                token = self.scan_next()?;
+                token = self.scan_next();
             }
         }
-        Ok(())
     }
 
     fn token(&self) -> SyntaxKind {
         self.scanner.get_token()
     }
 
-    fn parse_literal(&mut self) -> std::result::Result<bool, Stop> {
+    fn parse_literal(&mut self) -> bool {
         let (value, node_type) = match self.token() {
             SyntaxKind::StringLiteral => (Value::String(self.scanner.get_token_value()), NodeType::String),
             SyntaxKind::NumericLiteral => match self.scanner.get_token_value().parse::<f64>() {
                 Ok(value) => (json::number(value), NodeType::Number),
                 Err(_) => {
-                    self.handle_error(ParseErrorCode::InvalidNumberFormat, &[], &[])?;
+                    self.error(ParseErrorCode::InvalidNumberFormat);
                     (Value::from(0), NodeType::Number)
                 }
             },
             SyntaxKind::NullKeyword => (Value::Null, NodeType::Null),
             SyntaxKind::TrueKeyword => (Value::Bool(true), NodeType::Boolean),
             SyntaxKind::FalseKeyword => (Value::Bool(false), NodeType::Boolean),
-            _ => return Ok(false),
+            _ => return false,
         };
-        call!(self, literal_value, value, node_type)?;
-        self.scan_next()?;
-        Ok(true)
+        self.handler.literal_value(value, node_type, self.at());
+        self.scan_next();
+        true
     }
 
     /// `parseValue`, up to the container's opening token.
-    fn start_value(&mut self) -> std::result::Result<Started, Stop> {
+    fn start_value(&mut self) -> Started {
         let frame = match self.token() {
             SyntaxKind::OpenBracketToken => {
-                call!(self, array_begin)?;
-                Frame::Array { needs_comma: false, is_first_element: true }
+                self.handler.array_begin(self.at());
+                Frame::Array { needs_comma: false }
             }
             SyntaxKind::OpenBraceToken => {
-                call!(self, object_begin)?;
+                self.handler.object_begin(self.at());
                 Frame::Object { needs_comma: false }
             }
-            _ => return Ok(Started::Value(self.parse_literal()?)),
+            _ => return Started::Value(self.parse_literal()),
         };
-        self.scan_next()?; // consume open brace or bracket
-        Ok(Started::Container(frame))
+        self.scan_next(); // consume open brace or bracket
+        Started::Container(frame)
     }
 
     /// The comma between two members. `true`: it was a trailing one, the container ends here.
-    fn parse_comma(&mut self, needs_comma: bool, close: SyntaxKind) -> std::result::Result<bool, Stop> {
+    fn parse_comma(&mut self, needs_comma: bool, close: SyntaxKind) -> bool {
         if self.token() == SyntaxKind::CommaToken {
             if !needs_comma {
-                self.handle_error(ParseErrorCode::ValueExpected, &[], &[])?;
+                self.error(ParseErrorCode::ValueExpected);
             }
-            call!(self, separator, ',')?;
-            self.scan_next()?; // consume comma
-            return Ok(self.token() == close && self.options.allow_trailing_comma);
+            self.handler.comma(self.at());
+            self.scan_next(); // consume comma
+            return self.token() == close && self.options.allow_trailing_comma;
         } else if needs_comma {
-            self.handle_error(ParseErrorCode::CommaExpected, &[], &[])?;
+            self.error(ParseErrorCode::CommaExpected);
         }
-        Ok(false)
+        false
     }
 
-    fn end_container(&mut self, close: SyntaxKind, expected: ParseErrorCode) -> Flow {
+    fn end_container(&mut self, close: SyntaxKind, expected: ParseErrorCode) {
         if self.token() != close {
-            self.handle_error(expected, &[close], &[])
+            self.handle_error(expected, &[close], &[]);
         } else {
-            self.scan_next().map(drop) // consume close brace or bracket
+            self.scan_next(); // consume close brace or bracket
         }
     }
 
     /// Reads one value with everything in it; `false` when there is none at the current token.
-    fn parse_value(&mut self) -> std::result::Result<bool, Stop> {
+    fn parse_value(&mut self) -> Result<bool> {
         const MEMBER_END: &[SyntaxKind] = &[SyntaxKind::CloseBraceToken, SyntaxKind::CommaToken];
         const ITEM_END: &[SyntaxKind] = &[SyntaxKind::CloseBracketToken, SyntaxKind::CommaToken];
         let mut stack: Vec<Frame> = Vec::new();
@@ -436,7 +363,7 @@ impl<H: Handler> Walker<'_, H> {
         let mut finished: Option<bool> = None;
         loop {
             if finished.is_none() && stack.is_empty() {
-                match self.start_value()? {
+                match self.start_value() {
                     Started::Container(frame) => stack.push(frame),
                     Started::Value(found) => return Ok(found),
                 }
@@ -447,64 +374,51 @@ impl<H: Handler> Walker<'_, H> {
                 Frame::Object { needs_comma } => {
                     if let Some(found) = finished.take() {
                         if !found {
-                            self.handle_error(ParseErrorCode::ValueExpected, &[], MEMBER_END)?;
-                        }
-                        if H::PATHS {
-                            self.json_path.pop(); // remove processed property name
+                            self.handle_error(ParseErrorCode::ValueExpected, &[], MEMBER_END);
                         }
                         *needs_comma = true;
                     }
                     if !matches!(self.token(), SyntaxKind::CloseBraceToken | SyntaxKind::EOF)
-                        && !self.parse_comma(*needs_comma, SyntaxKind::CloseBraceToken)?
+                        && !self.parse_comma(*needs_comma, SyntaxKind::CloseBraceToken)
                     {
                         if self.token() != SyntaxKind::StringLiteral {
-                            self.handle_error(ParseErrorCode::PropertyNameExpected, &[], MEMBER_END)?;
-                            self.handle_error(ParseErrorCode::ValueExpected, &[], MEMBER_END)?;
+                            self.handle_error(ParseErrorCode::PropertyNameExpected, &[], MEMBER_END);
+                            self.handle_error(ParseErrorCode::ValueExpected, &[], MEMBER_END);
                             *needs_comma = true;
                             continue;
                         }
                         let name = self.scanner.get_token_value();
-                        call!(self, object_property, &name)?;
-                        if H::PATHS {
-                            self.json_path.push(Segment::Key(name)); // add property name afterwards
-                        }
-                        self.scan_next()?;
+                        self.handler.object_property(&name, self.at());
+                        self.scan_next();
                         if self.token() == SyntaxKind::ColonToken {
-                            call!(self, separator, ':')?;
-                            self.scan_next()?; // consume colon
+                            self.scan_next(); // consume colon
                             start_next = true;
                         } else {
-                            self.handle_error(ParseErrorCode::ColonExpected, &[], MEMBER_END)?;
+                            self.handle_error(ParseErrorCode::ColonExpected, &[], MEMBER_END);
                             finished = Some(true); // the property is over, without a value
                             continue;
                         }
                     }
                 }
-                Frame::Array { needs_comma, is_first_element } => {
+                Frame::Array { needs_comma } => {
                     if let Some(found) = finished.take() {
                         if !found {
-                            self.handle_error(ParseErrorCode::ValueExpected, &[], ITEM_END)?;
+                            self.handle_error(ParseErrorCode::ValueExpected, &[], ITEM_END);
                         }
                         *needs_comma = true;
                     }
                     if !matches!(self.token(), SyntaxKind::CloseBracketToken | SyntaxKind::EOF)
-                        && !self.parse_comma(*needs_comma, SyntaxKind::CloseBracketToken)?
+                        && !self.parse_comma(*needs_comma, SyntaxKind::CloseBracketToken)
                     {
-                        if *is_first_element {
-                            *is_first_element = false;
-                            if H::PATHS {
-                                self.json_path.push(Segment::Index(0));
-                            }
-                        } else if let Some(Segment::Index(index)) = self.json_path.last_mut() {
-                            *index += 1;
-                        }
                         start_next = true;
                     }
                 }
             }
             if start_next {
-                match self.start_value()? {
-                    Started::Container(_) if stack.len() >= MAX_DEPTH => return Err(Stop::TooDeep),
+                match self.start_value() {
+                    Started::Container(_) if stack.len() >= MAX_DEPTH => {
+                        return Err(Error::range_error("Maximum call stack size exceeded"));
+                    }
                     Started::Container(frame) => stack.push(frame),
                     Started::Value(found) => finished = Some(found),
                 }
@@ -512,15 +426,12 @@ impl<H: Handler> Walker<'_, H> {
             }
             match stack.pop() {
                 Some(Frame::Object { .. }) => {
-                    call!(self, object_end)?;
-                    self.end_container(SyntaxKind::CloseBraceToken, ParseErrorCode::CloseBraceExpected)?;
+                    self.handler.object_end(self.at());
+                    self.end_container(SyntaxKind::CloseBraceToken, ParseErrorCode::CloseBraceExpected);
                 }
-                Some(Frame::Array { is_first_element, .. }) => {
-                    call!(self, array_end)?;
-                    if H::PATHS && !is_first_element {
-                        self.json_path.pop(); // remove array index
-                    }
-                    self.end_container(SyntaxKind::CloseBracketToken, ParseErrorCode::CloseBracketExpected)?;
+                Some(Frame::Array { .. }) => {
+                    self.handler.array_end(self.at());
+                    self.end_container(SyntaxKind::CloseBracketToken, ParseErrorCode::CloseBracketExpected);
                 }
                 None => {}
             }
@@ -528,114 +439,22 @@ impl<H: Handler> Walker<'_, H> {
         }
     }
 
-    fn run(&mut self) -> std::result::Result<bool, Stop> {
-        self.scan_next()?;
-        if self.token() == SyntaxKind::EOF {
-            if self.options.allow_empty_content {
-                return Ok(true);
+    fn run(&mut self) -> Result<()> {
+        if self.scan_next() == SyntaxKind::EOF {
+            if !self.options.allow_empty_content {
+                self.error(ParseErrorCode::ValueExpected);
             }
-            self.handle_error(ParseErrorCode::ValueExpected, &[], &[])?;
-            return Ok(false);
-        }
-        if !self.parse_value()? {
-            self.handle_error(ParseErrorCode::ValueExpected, &[], &[])?;
-            return Ok(false);
-        }
-        if self.token() != SyntaxKind::EOF {
-            self.handle_error(ParseErrorCode::EndOfFileExpected, &[], &[])?;
-        }
-        Ok(true)
-    }
-}
-
-/// `Ok(None)`: the handler ended the walk early.
-fn walk<H: Handler>(text: &[u16], handler: &mut H, options: ParseOptions) -> Result<Option<bool>> {
-    let mut walker = Walker { scanner: JSONScanner::new(Cow::Borrowed(text), false), json_path: Vec::new(), options, handler };
-    match walker.run() {
-        Ok(valid) => Ok(Some(valid)),
-        Err(Stop::Early) => Ok(None),
-        Err(Stop::TooDeep) => Err(Error::range_error("Maximum call stack size exceeded")),
-    }
-}
-
-/// Finds where `position` is in the document: its path, and the key or value before it.
-pub fn get_location(text: &str, position: i64) -> Result<Location> {
-    let mut finder = LocationFinder { position, segments: Vec::new(), previous_node: None, is_at_property_key: false };
-    walk(&encode(text), &mut finder, ParseOptions::default())?;
-    let previous_node = finder.previous_node.map(|(node_type, value, offset, length)| Node {
-        tree: Rc::new(vec![NodeData { node_type, value: Some(value), offset, length, colon_offset: None, parent: None, children: Vec::new() }]),
-        index: 0,
-    });
-    Ok(Location { previous_node, path: finder.segments, is_at_property_key: finder.is_at_property_key })
-}
-
-struct LocationFinder {
-    position: i64,
-    segments: JSONPath,
-    previous_node: Option<(NodeType, Value, i64, i64)>,
-    is_at_property_key: bool,
-}
-
-impl LocationFinder {
-    fn stop_if(&self, reached: bool) -> Flow {
-        if reached { Err(Stop::Early) } else { Ok(()) }
-    }
-}
-
-impl Handler for LocationFinder {
-    fn object_begin(&mut self, at: &At) -> Flow {
-        self.stop_if(self.position <= at.offset)?;
-        self.previous_node = None;
-        self.is_at_property_key = self.position > at.offset;
-        self.segments.push(Segment::from("")); // a placeholder (will be replaced)
-        Ok(())
-    }
-    fn object_property(&mut self, name: &str, at: &At) -> Flow {
-        self.stop_if(self.position < at.offset)?;
-        self.previous_node = Some((NodeType::Property, Value::from(name), at.offset, at.length));
-        if let Some(last) = self.segments.last_mut() {
-            *last = Segment::from(name);
-        }
-        self.stop_if(self.position <= at.offset + at.length)
-    }
-    fn object_end(&mut self, at: &At) -> Flow {
-        self.stop_if(self.position <= at.offset)?;
-        self.previous_node = None;
-        self.segments.pop();
-        Ok(())
-    }
-    fn array_begin(&mut self, at: &At) -> Flow {
-        self.stop_if(self.position <= at.offset)?;
-        self.previous_node = None;
-        self.segments.push(Segment::Index(0));
-        Ok(())
-    }
-    fn array_end(&mut self, at: &At) -> Flow {
-        self.object_end(at)
-    }
-    fn literal_value(&mut self, value: Value, node_type: NodeType, at: &At) -> Flow {
-        self.stop_if(self.position < at.offset)?;
-        self.previous_node = Some((node_type, value, at.offset, at.length));
-        self.stop_if(self.position <= at.offset + at.length)
-    }
-    fn separator(&mut self, character: char, at: &At) -> Flow {
-        self.stop_if(self.position <= at.offset)?;
-        if character == ':' && matches!(self.previous_node, Some((NodeType::Property, ..))) {
-            self.is_at_property_key = false;
-            self.previous_node = None;
-        } else if character == ',' {
-            match self.segments.last_mut() {
-                Some(Segment::Index(index)) => *index += 1,
-                Some(key) => {
-                    self.is_at_property_key = true;
-                    *key = Segment::from("");
-                }
-                None => {}
-            }
-            self.previous_node = None;
+        } else if !self.parse_value()? {
+            self.error(ParseErrorCode::ValueExpected);
+        } else if self.token() != SyntaxKind::EOF {
+            self.error(ParseErrorCode::EndOfFileExpected);
         }
         Ok(())
     }
+}
+
+fn walk(text: &[u16], handler: &mut impl Handler, options: ParseOptions) -> Result<()> {
+    Walker { scanner: JSONScanner::new(text), options, handler }.run()
 }
 
 /// Parses as much as it can of the text into a value; `None` when there is none. Check `errors` to know whether the text was valid.
@@ -670,46 +489,43 @@ impl ValueBuilder<'_> {
             None => self.root = Some(value),
         }
     }
-    fn end(&mut self) -> Flow {
+    fn end(&mut self) {
         match self.stack.pop() {
             Some(Partial::Array(items)) => self.on_value(Value::Array(items), false),
-            Some(Partial::Object { map, null_proto, .. }) => self.on_value(Value::Object(json::js_key_order(map)), null_proto),
+            Some(Partial::Object { mut map, null_proto, .. }) => {
+                order_keys(&mut map);
+                self.on_value(Value::Object(map), null_proto);
+            }
             None => {}
         }
-        Ok(())
     }
 }
 
 impl Handler for ValueBuilder<'_> {
-    fn object_begin(&mut self, _at: &At) -> Flow {
+    fn object_begin(&mut self, _at: At) {
         self.stack.push(Partial::Object { map: Map::new(), current_property: None, null_proto: false });
-        Ok(())
     }
-    fn object_property(&mut self, name: &str, _at: &At) -> Flow {
+    fn object_property(&mut self, name: &str, _at: At) {
         if let Some(Partial::Object { current_property, .. }) = self.stack.last_mut() {
             *current_property = Some(name.to_owned());
         }
-        Ok(())
     }
-    fn object_end(&mut self, _at: &At) -> Flow {
+    fn object_end(&mut self, _at: At) {
         self.end()
     }
-    fn array_begin(&mut self, _at: &At) -> Flow {
+    fn array_begin(&mut self, _at: At) {
         self.stack.push(Partial::Array(Vec::new()));
-        Ok(())
     }
-    fn array_end(&mut self, _at: &At) -> Flow {
+    fn array_end(&mut self, _at: At) {
         self.end()
     }
-    fn literal_value(&mut self, value: Value, node_type: NodeType, _at: &At) -> Flow {
+    fn literal_value(&mut self, value: Value, node_type: NodeType, _at: At) {
         self.on_value(value, node_type == NodeType::Null);
-        Ok(())
     }
-    fn error(&mut self, error: ParseErrorCode, at: &At) -> Flow {
+    fn error(&mut self, error: ParseErrorCode, at: At) {
         if let Some(errors) = &mut self.errors {
             errors.push(ParseError { error, offset: at.offset, length: at.length });
         }
-        Ok(())
     }
 }
 
@@ -739,7 +555,7 @@ impl TreeBuilder<'_> {
     fn push(&mut self, node_type: NodeType, offset: i64, length: i64, value: Option<Value>) -> usize {
         let index = self.nodes.len();
         let parent = (index > 0).then_some(self.current_parent);
-        self.nodes.push(NodeData { node_type, value, offset, length, colon_offset: None, parent, children: Vec::new() });
+        self.nodes.push(NodeData { node_type, value, offset, length, parent, children: Vec::new() });
         if let Some(parent) = parent {
             self.nodes[parent].children.push(index);
         }
@@ -758,50 +574,36 @@ impl TreeBuilder<'_> {
 }
 
 impl Handler for TreeBuilder<'_> {
-    fn object_begin(&mut self, at: &At) -> Flow {
+    fn object_begin(&mut self, at: At) {
         self.current_parent = self.push(NodeType::Object, at.offset, -1, None);
-        Ok(())
     }
-    fn object_property(&mut self, name: &str, at: &At) -> Flow {
+    fn object_property(&mut self, name: &str, at: At) {
         self.current_parent = self.push(NodeType::Property, at.offset, -1, None);
         self.push(NodeType::String, at.offset, at.length, Some(Value::from(name)));
-        Ok(())
     }
-    fn object_end(&mut self, at: &At) -> Flow {
-        self.ensure_property_complete(at.offset + at.length); // in case of a missing value for a property
-        self.complete(at.offset + at.length);
-        self.ensure_property_complete(at.offset + at.length);
-        Ok(())
+    fn object_end(&mut self, at: At) {
+        self.ensure_property_complete(at.end()); // in case of a missing value for a property
+        self.complete(at.end());
+        self.ensure_property_complete(at.end());
     }
-    fn array_begin(&mut self, at: &At) -> Flow {
+    fn array_begin(&mut self, at: At) {
         self.current_parent = self.push(NodeType::Array, at.offset, -1, None);
-        Ok(())
     }
-    fn array_end(&mut self, at: &At) -> Flow {
-        self.complete(at.offset + at.length);
-        self.ensure_property_complete(at.offset + at.length);
-        Ok(())
+    fn array_end(&mut self, at: At) {
+        self.complete(at.end());
+        self.ensure_property_complete(at.end());
     }
-    fn literal_value(&mut self, value: Value, node_type: NodeType, at: &At) -> Flow {
+    fn literal_value(&mut self, value: Value, node_type: NodeType, at: At) {
         self.push(node_type, at.offset, at.length, Some(value));
-        self.ensure_property_complete(at.offset + at.length);
-        Ok(())
+        self.ensure_property_complete(at.end());
     }
-    fn separator(&mut self, character: char, at: &At) -> Flow {
-        if self.nodes[self.current_parent].node_type == NodeType::Property {
-            if character == ':' {
-                self.nodes[self.current_parent].colon_offset = Some(at.offset);
-            } else if character == ',' {
-                self.ensure_property_complete(at.offset);
-            }
-        }
-        Ok(())
+    fn comma(&mut self, at: At) {
+        self.ensure_property_complete(at.offset);
     }
-    fn error(&mut self, error: ParseErrorCode, at: &At) -> Flow {
+    fn error(&mut self, error: ParseErrorCode, at: At) {
         if let Some(errors) = &mut self.errors {
             errors.push(ParseError { error, offset: at.offset, length: at.length });
         }
-        Ok(())
     }
 }
 
@@ -829,238 +631,4 @@ pub fn find_node_at_location(root: &Node, path: &[Segment]) -> Option<Node> {
         };
     }
     Some(node)
-}
-
-/// The path of a node from the root of its tree.
-pub fn get_node_path(node: &Node) -> JSONPath {
-    let mut path = Vec::new();
-    let mut node = node.clone();
-    while let Some(parent) = node.parent() {
-        match parent.node_type() {
-            NodeType::Property => {
-                let key = parent.child(0).and_then(|key| Some(key.value()?.as_str()?.to_owned()));
-                path.extend(key.map(Segment::Key));
-            }
-            NodeType::Array => {
-                path.extend(parent.data().children.iter().position(|index| *index == node.index).map(Segment::from));
-            }
-            _ => {}
-        }
-        node = parent;
-    }
-    path.reverse();
-    path
-}
-
-/// The value of a node; `None` for a property node. Unlike [`parse`], it keeps a `"__proto__"` key.
-pub fn get_node_value(node: &Node) -> Option<Value> {
-    let tree = &node.tree;
-    let mut end = node.index;
-    while let Some(last) = tree[end].children.last() {
-        end = *last;
-    }
-    // Descendants come after their parent in the tree: from the last one back, a node's children are ready when it is reached.
-    let mut values: Vec<Option<Value>> = vec![None; end + 1 - node.index];
-    for index in (node.index..=end).rev() {
-        let data = &tree[index];
-        let value = match data.node_type {
-            NodeType::Array => Some(Value::Array(data.children.iter().filter_map(|child| values[child - node.index].take()).collect())),
-            NodeType::Object => {
-                let mut map = Map::new();
-                for property in &data.children {
-                    let [key, value] = tree[*property].children.as_slice() else { continue };
-                    let key = tree[*key].value.as_ref().and_then(Value::as_str);
-                    if let (Some(key), Some(value)) = (key, values[value - node.index].take()) {
-                        map.insert(key.to_owned(), value);
-                    }
-                }
-                Some(Value::Object(json::js_key_order(map)))
-            }
-            NodeType::Property => None,
-            NodeType::Null | NodeType::String | NodeType::Number | NodeType::Boolean => data.value.clone(),
-        };
-        values[index - node.index] = value;
-    }
-    values.swap_remove(0)
-}
-
-/// The innermost node around `offset`; with `include_right_bound`, a node that ends at `offset` counts too.
-pub fn find_node_at_offset(node: &Node, offset: i64, include_right_bound: bool) -> Option<Node> {
-    let contains = |node: &NodeData| {
-        let end = node.offset + node.length;
-        (offset >= node.offset && offset < end) || (include_right_bound && offset == end)
-    };
-    if !contains(node.data()) {
-        return None;
-    }
-    let mut index = node.index;
-    loop {
-        let children = &node.tree[index].children;
-        match children.iter().take_while(|child| node.tree[**child].offset <= offset).find(|child| contains(&node.tree[**child])) {
-            Some(child) => index = *child,
-            None => return Some(node.at(index)),
-        }
-    }
-}
-
-/// Gives the path of the document element being visited, from inside a [`JSONVisitor`] callback.
-pub type PathSupplier<'p> = &'p dyn Fn() -> JSONPath;
-
-/// The callbacks of [`visit`], all optional. Their numbers are the token's `offset`, `length`, `start_line` and `start_character` (from 0).
-#[derive(Default)]
-pub struct JSONVisitor<'a> {
-    /// At `{`. Returning `false` skips the object's contents (TS's `void` is `true`).
-    pub on_object_begin: Option<Box<dyn FnMut(i64, i64, i64, i64, PathSupplier) -> bool + 'a>>,
-    /// At a property's name; the path is the enclosing object's.
-    pub on_object_property: Option<Box<dyn FnMut(&str, i64, i64, i64, i64, PathSupplier) + 'a>>,
-    /// At `}`, or where the object breaks off.
-    pub on_object_end: Option<Box<dyn FnMut(i64, i64, i64, i64) + 'a>>,
-    /// At `[`. Returning `false` skips the array's items (TS's `void` is `true`).
-    pub on_array_begin: Option<Box<dyn FnMut(i64, i64, i64, i64, PathSupplier) -> bool + 'a>>,
-    /// At `]`, or where the array breaks off.
-    pub on_array_end: Option<Box<dyn FnMut(i64, i64, i64, i64) + 'a>>,
-    /// At a string, number, boolean or null value.
-    pub on_literal_value: Option<Box<dyn FnMut(&Value, i64, i64, i64, i64, PathSupplier) + 'a>>,
-    /// At a `','` or `':'`.
-    pub on_separator: Option<Box<dyn FnMut(char, i64, i64, i64, i64) + 'a>>,
-    /// At a comment, when comments are allowed.
-    pub on_comment: Option<Box<dyn FnMut(i64, i64, i64, i64) + 'a>>,
-    /// At a syntax error.
-    pub on_error: Option<Box<dyn FnMut(ParseErrorCode, i64, i64, i64, i64) + 'a>>,
-}
-
-struct Visiting<'v, 'a> {
-    visitor: &'v mut JSONVisitor<'a>,
-    /// Depth of the begin callbacks suppressed; the others are called only at 0. As in the original, a container
-    /// whose begin callback is not set does not add to it, but its end callback takes from it.
-    suppressed_callbacks: usize,
-}
-
-impl Visiting<'_, '_> {
-    fn end(suppressed_callbacks: &mut usize, callback: &mut Option<Box<dyn FnMut(i64, i64, i64, i64) + '_>>, at: &At) -> Flow {
-        if let Some(callback) = callback {
-            *suppressed_callbacks = suppressed_callbacks.saturating_sub(1);
-            if *suppressed_callbacks == 0 {
-                callback(at.offset, at.length, at.start_line, at.start_character);
-            }
-        }
-        Ok(())
-    }
-    fn begin(
-        suppressed_callbacks: &mut usize,
-        callback: &mut Option<Box<dyn FnMut(i64, i64, i64, i64, PathSupplier) -> bool + '_>>,
-        at: &At,
-    ) -> Flow {
-        if let Some(callback) = callback {
-            if *suppressed_callbacks > 0 {
-                *suppressed_callbacks += 1;
-            } else if !callback(at.offset, at.length, at.start_line, at.start_character, &|| at.path.to_vec()) {
-                *suppressed_callbacks = 1;
-            }
-        }
-        Ok(())
-    }
-}
-
-impl Handler for Visiting<'_, '_> {
-    const PATHS: bool = true;
-    fn object_begin(&mut self, at: &At) -> Flow {
-        Self::begin(&mut self.suppressed_callbacks, &mut self.visitor.on_object_begin, at)
-    }
-    fn object_property(&mut self, name: &str, at: &At) -> Flow {
-        if let Some(f) = self.visitor.on_object_property.as_mut().filter(|_| self.suppressed_callbacks == 0) {
-            f(name, at.offset, at.length, at.start_line, at.start_character, &|| at.path.to_vec());
-        }
-        Ok(())
-    }
-    fn object_end(&mut self, at: &At) -> Flow {
-        Self::end(&mut self.suppressed_callbacks, &mut self.visitor.on_object_end, at)
-    }
-    fn array_begin(&mut self, at: &At) -> Flow {
-        Self::begin(&mut self.suppressed_callbacks, &mut self.visitor.on_array_begin, at)
-    }
-    fn array_end(&mut self, at: &At) -> Flow {
-        Self::end(&mut self.suppressed_callbacks, &mut self.visitor.on_array_end, at)
-    }
-    fn literal_value(&mut self, value: Value, _node_type: NodeType, at: &At) -> Flow {
-        if let Some(f) = self.visitor.on_literal_value.as_mut().filter(|_| self.suppressed_callbacks == 0) {
-            f(&value, at.offset, at.length, at.start_line, at.start_character, &|| at.path.to_vec());
-        }
-        Ok(())
-    }
-    fn separator(&mut self, character: char, at: &At) -> Flow {
-        if let Some(f) = self.visitor.on_separator.as_mut().filter(|_| self.suppressed_callbacks == 0) {
-            f(character, at.offset, at.length, at.start_line, at.start_character);
-        }
-        Ok(())
-    }
-    fn comment(&mut self, at: &At) -> Flow {
-        if let Some(f) = self.visitor.on_comment.as_mut().filter(|_| self.suppressed_callbacks == 0) {
-            f(at.offset, at.length, at.start_line, at.start_character);
-        }
-        Ok(())
-    }
-    fn error(&mut self, error: ParseErrorCode, at: &At) -> Flow {
-        if let Some(f) = self.visitor.on_error.as_mut().filter(|_| self.suppressed_callbacks == 0) {
-            f(error, at.offset, at.length, at.start_line, at.start_character);
-        }
-        Ok(())
-    }
-}
-
-/// Parses the text, calling `visitor` for each element reached; `false` when it holds no value.
-pub fn visit(text: &str, visitor: &mut JSONVisitor, options: ParseOptions) -> Result<bool> {
-    let mut visiting = Visiting { visitor, suppressed_callbacks: 0 };
-    Ok(walk(&encode(text), &mut visiting, options)?.unwrap_or(true))
-}
-
-/// Removes the comments; with `replace_ch`, each of their characters but line breaks becomes it (a JS replacement string).
-/// As in the original, the replacement also covers the character before each comment a second time.
-pub fn strip_comments(text: &str, replace_ch: Option<&str>) -> String {
-    let units = encode(text);
-    let mut scanner = JSONScanner::new(Cow::Borrowed(&units), false);
-    let mut parts: Vec<u16> = Vec::new();
-    let mut offset = 0;
-    loop {
-        let pos = scanner.get_position();
-        let kind = scanner.scan();
-        if matches!(kind, SyntaxKind::LineCommentTrivia | SyntaxKind::BlockCommentTrivia | SyntaxKind::EOF) {
-            if offset != pos {
-                parts.extend_from_slice(substring(&units, offset, pos));
-            }
-            if let Some(replace_ch) = replace_ch {
-                replace_all_but_line_breaks(scanner.token_value_units(), &encode(replace_ch), &mut parts);
-            }
-            offset = scanner.get_position();
-        }
-        if kind == SyntaxKind::EOF {
-            return decode(&parts);
-        }
-    }
-}
-
-/// `value.replace(/[^\r\n]/g, replacement)`, with the replacement's `$$`, `$&`, `` $` `` and `$'`.
-fn replace_all_but_line_breaks(value: &[u16], replacement: &[u16], out: &mut Vec<u16>) {
-    const DOLLAR: u16 = b'$' as u16;
-    for (i, unit) in value.iter().enumerate() {
-        if *unit == 0x0a || *unit == 0x0d {
-            out.push(*unit);
-            continue;
-        }
-        let mut rest = replacement;
-        while let Some((c, tail)) = rest.split_first() {
-            let next = if *c == DOLLAR { tail.first().and_then(|n| u8::try_from(*n).ok()) } else { None };
-            rest = tail.get(1..).unwrap_or(&[]);
-            match next {
-                Some(b'$') => out.push(DOLLAR),
-                Some(b'&') => out.push(*unit),
-                Some(b'`') => out.extend_from_slice(&value[..i]),
-                Some(b'\'') => out.extend_from_slice(&value[i + 1..]),
-                _ => {
-                    out.push(*c);
-                    rest = tail;
-                }
-            }
-        }
-    }
 }

@@ -22,14 +22,13 @@
 //! layout survive on both sides.
 use super::rules::{ConfigKeyPattern, SyncCodecId};
 use indexmap::{IndexMap, IndexSet};
-use jsonc::{FormattingOptions, JSONVisitor, ModificationOptions, ParseOptions, Segment, apply_edits, modify, visit};
+use jsonc::{FormattingOptions, ModificationOptions, NodeType, ParseOptions, Segment, apply_edits, modify, parse_tree};
 use orq_agent_profile_adapters_4::agent_profile::adapters::grok::toml_patch::{TomlEdit, TomlTable, TomlValue, edit_toml, parse_toml};
 use orq_api_5::api_pkg::{BoxPathMap, box_to_host_path, host_to_box_path};
 use rt::stream::Bytes;
 use rt::{Error, Regex, Result};
 use serde_json::{Map, Value};
 use std::borrow::Cow;
-use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 
 /// What a codec knows of the box.
@@ -212,10 +211,8 @@ const JSON_FORMAT: ModificationOptions = ModificationOptions {
         insert_spaces: true,
         eol: Some(Cow::Borrowed("\n")),
         insert_final_newline: false,
-        keep_lines: false,
     }),
     is_array_insertion: false,
-    get_insertion_index: None,
 };
 
 fn parse_json_doc(text: &str) -> Result<Option<Doc>> {
@@ -231,28 +228,19 @@ fn parse_json_doc(text: &str) -> Result<Option<Doc>> {
 /// others would stay in the text.
 fn with_unique_keys(text: &str) -> Result<String> {
     let options = ParseOptions { allow_trailing_comma: true, ..Default::default() };
-    let objects: RefCell<Vec<HashSet<String>>> = RefCell::default();
-    let repeated = Cell::new(false);
-    let mut visitor = JSONVisitor {
-        on_object_begin: Some(Box::new(|_, _, _, _, _| {
-            objects.borrow_mut().push(HashSet::new());
-            true
-        })),
-        on_object_property: Some(Box::new(|name, _, _, _, _, _| {
-            if objects.borrow_mut().last_mut().is_some_and(|keys| !keys.insert(name.to_owned())) {
-                repeated.set(true);
-            }
-        })),
-        on_object_end: Some(Box::new(|_, _, _, _| {
-            objects.borrow_mut().pop();
-        })),
-        ..Default::default()
-    };
-    visit(text, &mut visitor, options)?;
-    if !repeated.get() {
+    let mut nodes: Vec<jsonc::Node> = parse_tree(text, None, options)?.into_iter().collect();
+    let mut repeated = false;
+    while let Some(node) = nodes.pop() {
+        let children = node.children();
+        if node.node_type() == NodeType::Object {
+            let mut keys = HashSet::new();
+            repeated |= !children.iter().filter_map(|property| property.child(0)).all(|key| keys.insert(key.value().map(Value::to_string)));
+        }
+        nodes.extend(children);
+    }
+    if !repeated {
         return Ok(text.to_owned());
     }
-    let options = ParseOptions { allow_trailing_comma: true, ..Default::default() };
     let value = jsonc::parse(text, None, options)?.unwrap_or_default();
     Ok(format!("{}\n", rt::json::stringify_pretty(&value, 2)))
 }

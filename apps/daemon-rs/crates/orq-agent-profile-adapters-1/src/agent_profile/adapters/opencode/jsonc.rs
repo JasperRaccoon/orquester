@@ -35,7 +35,6 @@ const FORMATTING: FormattingOptions = FormattingOptions {
     insert_spaces: true,
     eol: Some(Cow::Borrowed("\n")),
     insert_final_newline: false,
-    keep_lines: false,
 };
 
 /// TS `Record<string, unknown>` of a config file. Remove keys with `shift_remove`: `remove` does not keep their order.

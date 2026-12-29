@@ -143,17 +143,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "brotli"
-version = "8.0.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5cc91aac060a7a1e25823bdccbfb6af1875b88f17c6daac97894eed8207166b3"
-dependencies = [
- "alloc-no-stdlib",
- "alloc-stdlib",
- "brotli-decompressor",
-]
-
-[[package]]
 name = "brotli-decompressor"
 version = "5.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1001,6 +990,7 @@ name = "jsonc"
 version = "0.0.0"
 dependencies = [
  "rt-core",
+ "rt-js",
  "ryu-js",
  "serde_json",
 ]
@@ -4028,6 +4018,7 @@ dependencies = [
  "orq-mcp-3",
  "orq-mcp-4",
  "orq-mcp-catalog-1",
+ "orq-mcp-tools-1",
  "orq-session-tools-1",
  "rt",
  "serde",
@@ -5227,7 +5218,6 @@ dependencies = [
 name = "rt-zlib"
 version = "0.0.0"
 dependencies = [
- "brotli",
  "brotli-decompressor",
  "bytes",
  "futures",
@@ -5491,7 +5481,6 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
- "tokio",
 ]
 
 [[package]]
@@ -5691,6 +5680,7 @@ dependencies = [
  "libc",
  "libloading",
  "rt-core",
+ "rt-fs",
  "serde_json",
  "tempfile",
 ]
