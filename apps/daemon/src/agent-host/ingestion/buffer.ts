@@ -44,8 +44,7 @@ export interface BufferFlush {
 
 /**
  * A set of independently paced buffers, keyed by message id (or item id for
- * tool output). `onFlush` is called synchronously from `append`, and
- * asynchronously from the 250 ms timer.
+ * tool output).
  */
 export class DeltaBufferSet {
   readonly #now: () => number;
