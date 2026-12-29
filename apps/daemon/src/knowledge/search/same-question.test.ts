@@ -66,6 +66,8 @@ test("a compound's main step: before a colon, else its first part without a trai
   assert.equal(compoundMainStep("Create a new iCloud account with fresh Gmail and Apple ID"), "Create a new iCloud account");
   assert.equal(compoundMainStep("Remove the SIM card and stay on VPN 24/7"), "Remove the SIM card");
   assert.equal(compoundMainStep("UGC and slideshows system: research, make a lot, kill losers, remake winners"), "UGC and slideshows system");
+  assert.equal(compoundMainStep("Remove the SIM card and reply at 18:00"), "Remove the SIM card", "a time's colon ends no step");
+  assert.equal(compoundMainStep("Post at 18:00: hook first, then the offer"), "Post at 18:00");
   assert.equal(compoundMainStep("Use an erased iPhone"), null);
   assert.equal(compoundMainStep("Show up on both ChatGPT and Gemini"), null, "an \"and\" between names joins no steps");
   assert.equal(compoundMainStep("Install a VPN (NordVPN, Los Angeles or San Francisco) before downloading TikTok"), null, "parentheses never split");
@@ -80,17 +82,14 @@ test("a concept names a topic when two or more of its words, half of them, are t
 
 test("answered elsewhere: another entry's concept of the type answers the same question, or names a compound's main step", () => {
   const others = conceptsByType(
-    ["ke_ema", "ke_claude", "ke_self"],
+    ["ke_ema", "ke_claude"],
     (id) =>
       ({
         ke_ema: [tactic("t-icloud", "Create a US iCloud account using a virtual number via TextMe"), { id: "r-warm", type: "Result", name: "Warm-up length" }],
-        ke_claude: [tactic("t-nosim", "No SIM in the phone"), tactic("t-real", "Warm up by hand like a real user")],
-        ke_self: [tactic("t-own", "Something only here")]
-      })[id] ?? [],
-    "ke_self"
+        ke_claude: [tactic("t-nosim", "No SIM in the phone"), tactic("t-real", "Warm up by hand like a real user")]
+      })[id] ?? []
   );
   assert.deepEqual([...others.keys()].sort(), ["result", "tactic"]);
-  assert.ok(!others.get("tactic")!.some((c) => c.id === "t-own"), "the entry's own concepts are left out");
   const pairs = new Set(["t-sim|t-real"]);
   const rule: SameQuestion = (a, b) => pairs.has(`${a.id}|${b.id}`);
   const common = new Set(["account", "new", "card"]);

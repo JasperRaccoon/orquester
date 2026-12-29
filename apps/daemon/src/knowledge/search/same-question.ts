@@ -11,15 +11,8 @@
  * {@link SAME_QUESTION_MIN_SIMILARITY} and a telling name word in common ({@link questionWords}).
  * Callers only ever ask about two concepts of one type.
  *
- * Plugging in concept families (`search/concept-families.ts`, whose `familyOf(conceptId)` answers a
- * family's member concept ids): in `knowledge/service.ts`, once the families are loaded (after
- * `concepts.start()`, which gives the fallback its vectors), call
- * `graph.setSameQuestion(sameQuestionWithFamilies(familyOf, (a, b) => graph.sameQuestionFallback(a, b)))`,
- * and call it again whenever the families change: it moves `KnowledgeGraph.backingRevision`, which
- * insights' caches are keyed on (an entry's novelty is computed per read). The ids asked about are the
- * graph's own (`canonicalConceptId`: a merged concept under the one kept); map family members through
- * it if they are not. Nothing else changes: novelty, single-source claims and the pair checks'
- * numbers tier all ask `graph.sameQuestion`.
+ * `KnowledgeGraph.setConceptFamilies` plugs concept families in and reads them live. The ids
+ * asked about are the graph's own (`canonicalConceptId`: a merged concept under the one kept).
  */
 
 import type { KnowledgeConceptRef } from "@orquester/api";
@@ -37,15 +30,9 @@ export type SameQuestion = (a: SameQuestionConcept, b: SameQuestionConcept) => b
  * answer the same question (multilingual-e5-small; live graph of 2026-10-28, 1,861 claim concepts on
  * 126 entries, same-type pairs on different entries sharing such a word). At ≥ 0.93, 310 pairs; of
  * 30 drawn at random 24 name one subject ("Warm up the account for 48 hours before posting" ~ "3-5
- * days of warming up" 0.933, "Simulate real user behavior" ~ "Warm up and post by hand, spacing likes
- * and follows like a real user" 0.956, "Ask for a review only after a win" ~ "Ask for a review right
- * after a win through requestReview" 0.934), the rest one word and no more ("Add Privacy Policy URL in
- * App Store Connect" ~ "Update the App Privacy answers in App Store Connect"). In 0.92–0.93, 242
- * pairs, about 2 in 3 ("Crypto mining (even background)…" ~ "Offering crypto for completing tasks");
- * below 0.92 most share a word and nothing else ("Surveillance pricing" ~ "Offer a free trial in
- * pricing configuration" 0.891). The same bar as concept merges' `similar` (nearest same-type
- * neighbours stay on topic down to it). Synonyms below it ("Use an erased iPhone" ~ "Factory reset the
- * iPhone" 0.893, "Use a new email" ~ "Use Outlook or Proton" 0.908) need concept families.
+ * days of warming up" 0.933), the rest one word and no more. In 0.92–0.93, 242 pairs, about 2 in 3;
+ * below 0.92 most share a word and nothing else. The same bar as concept merges' `similar`. Synonyms
+ * below it ("Use an erased iPhone" ~ "Factory reset the iPhone" 0.893) need concept families.
  */
 export const SAME_QUESTION_MIN_SIMILARITY = 0.93;
 
@@ -135,6 +122,8 @@ export function sameQuestionWithFamilies(familyOf: (conceptId: string) => readon
 
 /** A qualifier after a compound's first step ("… with fresh Gmail"): a detail of the step, not the step. */
 const STEP_QUALIFIER = /\s+(?:with|using|via|through)\s+.*$/i;
+/** A colon that ends what it follows: not one between two digits, as in a time or a ratio ("18:00", "9:16"). */
+const ENDING_COLON = /(?<!\d):|:(?!\d)/;
 
 /**
  * A compound claim's main step: what it names before a colon, whole ("UGC and slideshows system:
@@ -147,11 +136,10 @@ const STEP_QUALIFIER = /\s+(?:with|using|via|through)\s+.*$/i;
 export function compoundMainStep(name: string): string | null {
   const parts = compoundParts(name);
   if (parts.length < 2) return null;
-  const colon = name.replace(/\([^)]*\)/g, (inside) => "\u0000".repeat(inside.length)).indexOf(":");
+  const colon = name.replace(/\([^)]*\)/g, (inside) => "\u0000".repeat(inside.length)).search(ENDING_COLON);
   if (colon > 0) return name.slice(0, colon).trim();
   if (parts.some((part) => conceptNameTokens(part).size < 2)) return null;
-  const step = parts[0]!.replace(STEP_QUALIFIER, "").trim();
-  return step.length > 0 ? step : parts[0]!;
+  return parts[0]!.replace(STEP_QUALIFIER, "");
 }
 
 /** A name's words as {@link namesTopic} compares them: {@link tokenize}'s, "-ing" folded ("Starting" / "Start"). */
@@ -226,12 +214,11 @@ export function answeredElsewhereTest(
   };
 }
 
-/** The concepts linked to `entryIds` (each once, `skip` aside), by lower-cased type ({@link OtherConcepts}). */
-export function conceptsByType(entryIds: Iterable<string>, conceptsOf: (entryId: string) => readonly SameQuestionConcept[], skip?: string): OtherConcepts {
+/** The concepts linked to `entryIds` (each once), by lower-cased type ({@link OtherConcepts}). */
+export function conceptsByType(entryIds: Iterable<string>, conceptsOf: (entryId: string) => readonly SameQuestionConcept[]): OtherConcepts {
   const out = new Map<string, SameQuestionConcept[]>();
   const seen = new Set<string>();
   for (const entryId of entryIds) {
-    if (entryId === skip) continue;
     for (const concept of conceptsOf(entryId)) {
       if (seen.has(concept.id)) continue;
       seen.add(concept.id);

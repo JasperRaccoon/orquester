@@ -291,15 +291,15 @@ pub fn round(value: f64) -> f64 {
 }
 
 /// The best `size` similarities offered, and their mean (an entry's usual closeness: the `r` of CSLS).
-struct TopSimilarities {
+pub struct TopSimilarities {
     best: Vec<f64>,
     size: usize,
 }
 impl TopSimilarities {
-    fn new(size: usize) -> Self {
+    pub fn new(size: usize) -> Self {
         Self { best: Vec::with_capacity(size), size }
     }
-    fn offer(&mut self, similarity: f64) {
+    pub fn offer(&mut self, similarity: f64) {
         if self.best.len() == self.size {
             if self.best.last().is_none_or(|last| similarity <= *last) {
                 return;
@@ -312,7 +312,7 @@ impl TopSimilarities {
         }
         self.best.insert(at, similarity);
     }
-    fn mean(&self) -> f64 {
+    pub fn mean(&self) -> f64 {
         if self.best.is_empty() { 0.0 } else { self.best.iter().fold(0.0, |sum, value| sum + value) / self.best.len() as f64 }
     }
 }
@@ -851,7 +851,7 @@ impl KnowledgeSimilarity {
                     Rc::new(move |a, b| graph.same_question(a, b))
                 });
                 answered_elsewhere_test(
-                    concepts_by_type(others, |entry_id| graph.concepts_of_entry(entry_id, scope), None),
+                    concepts_by_type(others, |entry_id| graph.concepts_of_entry(entry_id, scope)),
                     same_question,
                     graph.common_concept_words(),
                 )
