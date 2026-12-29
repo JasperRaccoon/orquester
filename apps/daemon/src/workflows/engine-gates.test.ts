@@ -19,17 +19,13 @@ import {
   controlledExecutor,
   edge,
   FakeProjects,
-  FakeSandbox,
   flush,
-  InMemoryRunStore,
-  InMemorySecretStore,
-  InMemoryWorkflowStore,
-  ManualClock,
+  HeldRunStore,
   node,
   sequentialIds,
   workflow
 } from "./testing/fakes.ts";
-import { createHarness, scripted, type Harness, type HarnessOptions } from "./testing/harness.ts";
+import { createHarness, restartable, scripted, type Harness } from "./testing/harness.ts";
 
 const T = (id = "T") => node(id, "trigger.manual");
 const USER: CallerPrincipal = { kind: "user" };
@@ -49,31 +45,15 @@ function gateFlow(config: Record<string, unknown> = {}, extra: Partial<Omit<Work
   );
 }
 
-interface Env {
-  shared: Required<Pick<HarnessOptions, "clock" | "runStore" | "store" | "secrets" | "projects" | "sandbox" | "mintId">>;
-  pushed: WorkflowGateState[];
-  boot(opts?: { executors?: NodeExecutorRegistry; chatApi?: FakeDaemonApi }): Harness;
-}
-
-/** Engines over the same "disk": stop one, boot the next (a restart). Pushes are collected. */
-function env(workflows: Workflow[]): Env {
-  const shared = {
-    clock: new ManualClock(),
-    runStore: new InMemoryRunStore(),
-    store: new InMemoryWorkflowStore(workflows),
-    secrets: new InMemorySecretStore(),
-    projects: new FakeProjects(),
-    sandbox: new FakeSandbox(),
-    mintId: sequentialIds("id")
-  };
+/** Engines over the same "disk" (a restart), with the pushes collected. */
+function env(workflows: Workflow[]) {
+  const { shared, boot } = restartable(workflows);
   const pushed: WorkflowGateState[] = [];
   const notifier: WorkflowNotifier = { runFinished: () => undefined, gateWaiting: (gate) => pushed.push(structuredClone(gate)) };
   return {
     shared,
     pushed,
-    boot(opts = {}) {
-      return createHarness({ ...shared, notifier, executors: { code: scripted("code"), ...(opts.executors ?? {}) }, ...(opts.chatApi ? { chatApi: opts.chatApi } : {}) });
-    }
+    boot: ({ executors, chatApi }: { executors?: NodeExecutorRegistry; chatApi?: FakeDaemonApi } = {}) => boot({ code: scripted("code"), ...executors }, { notifier, chatApi })
   };
 }
 
@@ -277,23 +257,7 @@ describe("gate: the person decides", () => {
   });
 
   test("a decision made while the push is being recorded is never missed", async () => {
-    // A store whose writes can be held: the push's save waits while the person decides.
-    class HeldRunStore extends InMemoryRunStore {
-      held: Promise<void> | null = null;
-      release: () => void = () => undefined;
-      hold(): void {
-        this.held = new Promise((resolve) => {
-          this.release = () => {
-            this.held = null;
-            resolve();
-          };
-        });
-      }
-      override async save(run: Parameters<InMemoryRunStore["save"]>[0]): Promise<void> {
-        if (this.held) await this.held;
-        return super.save(run);
-      }
-    }
+    // The push's save waits while the person decides.
     const runStore = new HeldRunStore();
     const notifier: WorkflowNotifier = { runFinished: () => undefined, gateWaiting: () => runStore.hold() };
     const h = createHarness({ workflows: [gateFlow()], runStore, notifier, executors: { code: scripted("code") }, mintId: sequentialIds("id") });
@@ -338,21 +302,10 @@ function orphanGates(run: PersistedRun): string[] {
 
 describe("gate: the record and its wait reach disk together", () => {
   /** Every snapshot the engine writes. */
-  class RecordingRunStore extends InMemoryRunStore {
+  class RecordingRunStore extends HeldRunStore {
     readonly saves: PersistedRun[] = [];
-    held: Promise<void> | null = null;
-    release: () => void = () => undefined;
-    hold(): void {
-      this.held = new Promise((resolve) => {
-        this.release = () => {
-          this.held = null;
-          resolve();
-        };
-      });
-    }
     override async save(run: PersistedRun): Promise<void> {
       this.saves.push(structuredClone(run));
-      if (this.held) await this.held;
       return super.save(run);
     }
   }

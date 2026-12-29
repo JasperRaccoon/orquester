@@ -5,24 +5,16 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 
-import type { Workflow } from "@orquester/api";
 
 import type { NodeExecutorRegistry, PersistedRun, ProjectContext } from "./contracts.ts";
 import { createHttpExecutor } from "./nodes/http.ts";
 import {
   edge,
-  FakeProjects,
-  FakeSandbox,
   flush,
-  InMemoryRunStore,
-  InMemorySecretStore,
-  InMemoryWorkflowStore,
-  ManualClock,
   node,
-  sequentialIds,
   workflow
 } from "./testing/fakes.ts";
-import { createHarness, scripted, type Harness } from "./testing/harness.ts";
+import { createHarness, restartable, scripted } from "./testing/harness.ts";
 
 const T = (id = "T") => node(id, "trigger.manual");
 
@@ -30,24 +22,6 @@ function deferred<T = void>(): { promise: Promise<T>; resolve(value: T): void } 
   let resolve!: (value: T) => void;
   const promise = new Promise<T>((r) => (resolve = r));
   return { promise, resolve };
-}
-
-function restartable(workflows: Workflow[]) {
-  const shared = {
-    clock: new ManualClock(),
-    runStore: new InMemoryRunStore(),
-    store: new InMemoryWorkflowStore(workflows),
-    secrets: new InMemorySecretStore(),
-    projects: new FakeProjects(),
-    sandbox: new FakeSandbox(),
-    mintId: sequentialIds("run")
-  };
-  return {
-    shared,
-    boot(executors: NodeExecutorRegistry = {}): Harness {
-      return createHarness({ ...shared, executors });
-    }
-  };
 }
 
 describe("engine fixes: nothing runs unrecorded after stop()", () => {

@@ -130,3 +130,20 @@ export function createHarness(options: HarnessOptions = {}): Harness {
     eventsOf: (type) => events.filter((event) => event.type === type).map((event) => event.payload as Record<string, unknown>)
   };
 }
+
+/** Engines over the same "disk": stop one, boot the next (a restart). What a test replaces in `shared`, the next boot takes. */
+export function restartable(workflows: Workflow[], runStore = new InMemoryRunStore()) {
+  const shared = {
+    clock: new ManualClock(),
+    runStore,
+    store: new InMemoryWorkflowStore(workflows),
+    secrets: new InMemorySecretStore(),
+    projects: new FakeProjects(),
+    sandbox: new FakeSandbox(),
+    mintId: sequentialIds("run")
+  };
+  return {
+    shared,
+    boot: (executors: NodeExecutorRegistry = {}, options: Pick<HarnessOptions, "notifier" | "chatApi"> = {}): Harness => createHarness({ ...shared, executors, ...options })
+  };
+}

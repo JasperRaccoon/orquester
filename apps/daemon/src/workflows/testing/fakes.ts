@@ -327,6 +327,25 @@ export class InMemoryRunStore implements RunStore {
   }
 }
 
+/** A run store whose writes can be held. */
+export class HeldRunStore extends InMemoryRunStore {
+  held: Promise<void> | null = null;
+  private releaseHeld: (() => void) | null = null;
+  hold(): void {
+    this.held = new Promise((resolve) => {
+      this.releaseHeld = resolve;
+    });
+  }
+  release(): void {
+    this.releaseHeld?.();
+    this.held = null;
+  }
+  override async save(run: PersistedRun): Promise<void> {
+    if (this.held) await this.held;
+    return super.save(run);
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Projects
 // ---------------------------------------------------------------------------

@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 
-import type { Workflow } from "@orquester/api";
 
 import type { NodeExecutionContext, NodeExecutorRegistry, NodeResult, PersistedRun } from "./contracts.ts";
 import { createHttpExecutor } from "./nodes/http.ts";
@@ -9,38 +8,15 @@ import {
   controlledExecutor,
   edge,
   FakeProjects,
-  FakeSandbox,
   flush,
+  HeldRunStore,
   InMemoryRunStore,
-  InMemorySecretStore,
-  InMemoryWorkflowStore,
-  ManualClock,
   node,
-  sequentialIds,
   workflow
 } from "./testing/fakes.ts";
-import { createHarness, scripted, type Harness } from "./testing/harness.ts";
+import { createHarness, restartable, scripted, type Harness } from "./testing/harness.ts";
 
 const T = (id = "T") => node(id, "trigger.manual");
-
-/** Two engines over the same disk: the first one "crashes" (stops), the second resumes. */
-function restartable(workflows: Workflow[]) {
-  const shared = {
-    clock: new ManualClock(),
-    runStore: new InMemoryRunStore(),
-    store: new InMemoryWorkflowStore(workflows),
-    secrets: new InMemorySecretStore(),
-    projects: new FakeProjects(),
-    sandbox: new FakeSandbox(),
-    mintId: sequentialIds("run")
-  };
-  return {
-    shared,
-    boot(executors: NodeExecutorRegistry = {}): Harness {
-      return createHarness({ ...shared, executors });
-    }
-  };
-}
 
 /** The run on disk the parent's block started. */
 function childOf(store: InMemoryRunStore, runId: string, nodeId: string): PersistedRun {
@@ -74,25 +50,6 @@ function makeLegacy(store: InMemoryRunStore, runId: string, nodeId: string): voi
   delete child.parentAttempt;
   child.id = "legacy-child";
   store.runs.set(child.id, child);
-}
-
-// A run store whose writes can be held, so the stop is still in progress when the block persists.
-class HeldRunStore extends InMemoryRunStore {
-  private held: Promise<void> | null = null;
-  private releaseHeld: (() => void) | null = null;
-  hold(): void {
-    this.held = new Promise((resolve) => {
-      this.releaseHeld = resolve;
-    });
-  }
-  release(): void {
-    this.releaseHeld?.();
-    this.held = null;
-  }
-  override async save(run: Parameters<InMemoryRunStore["save"]>[0]): Promise<void> {
-    if (this.held) await this.held;
-    return super.save(run);
-  }
 }
 
 async function blockOf(h: Harness, runId: string, nodeId: string) {

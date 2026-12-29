@@ -3,22 +3,16 @@ import { describe, test } from "node:test";
 
 import { isGateWaiting, type Workflow, type WorkflowGateState, type WorkflowRun } from "@orquester/api";
 
-import type { NodeExecutionContext, NodeExecutor, NodeExecutorRegistry, NodeResult, WaitingOn, WorkflowNotifier } from "./contracts.ts";
+import type { NodeExecutionContext, NodeExecutor, NodeResult, WaitingOn, WorkflowNotifier } from "./contracts.ts";
 import {
   controlledExecutor,
   edge,
-  FakeProjects,
-  FakeSandbox,
   flush,
-  InMemoryRunStore,
-  InMemorySecretStore,
-  InMemoryWorkflowStore,
-  ManualClock,
+  HeldRunStore,
   node,
-  sequentialIds,
   workflow
 } from "./testing/fakes.ts";
-import { createHarness, scripted, type Harness } from "./testing/harness.ts";
+import { createHarness, restartable, scripted, type Harness } from "./testing/harness.ts";
 import { loopTemplate, previousSessionId } from "./agent/loop-turn.ts";
 import { createGateExecutor } from "./nodes/gate.ts";
 
@@ -590,40 +584,6 @@ describe("engine: loop edges", () => {
 // Restart safety
 // ---------------------------------------------------------------------------
 
-function restartable(workflows: Workflow[], runStore = new InMemoryRunStore()) {
-  const shared = {
-    clock: new ManualClock(),
-    runStore,
-    store: new InMemoryWorkflowStore(workflows),
-    secrets: new InMemorySecretStore(),
-    projects: new FakeProjects(),
-    sandbox: new FakeSandbox(),
-    mintId: sequentialIds("run")
-  };
-  return {
-    shared,
-    boot: (executors: NodeExecutorRegistry = {}, notifier?: WorkflowNotifier): Harness => createHarness({ ...shared, executors, ...(notifier ? { notifier } : {}) })
-  };
-}
-
-class HeldRunStore extends InMemoryRunStore {
-  private held: Promise<void> | null = null;
-  private releaseHeld: (() => void) | null = null;
-  hold(): void {
-    this.held = new Promise((resolve) => {
-      this.releaseHeld = resolve;
-    });
-  }
-  release(): void {
-    this.releaseHeld?.();
-    this.held = null;
-  }
-  override async save(run: Parameters<InMemoryRunStore["save"]>[0]): Promise<void> {
-    if (this.held) await this.held;
-    return super.save(run);
-  }
-}
-
 /** A "shell" block that persists a process wait and runs until stopped; it records how each execution began and ended. */
 function longRunning() {
   const log: { resumed: boolean; abortedAtStart: boolean; ended?: string }[] = [];
@@ -687,7 +647,7 @@ describe("engine: loops across a daemon restart", () => {
     const env = restartable([fixReview(1)]);
     const pushed: WorkflowGateState[] = [];
     const rev = reviewing("Rev", ["changes", "changes", "approved"]);
-    const first = env.boot({ agent: scripted("agent", { Rev: rev }), code: scripted("code") }, pushing(pushed));
+    const first = env.boot({ agent: scripted("agent", { Rev: rev }), code: scripted("code") }, { notifier: pushing(pushed) });
     const { runId } = await first.engine.run("w1", {});
     await flush();
     const gate = await limitGate(first, runId!);
@@ -695,7 +655,7 @@ describe("engine: loops across a daemon restart", () => {
     await first.engine.stop();
 
     const agent = scripted("agent", { Rev: rev });
-    const second = env.boot({ agent, code: scripted("code") }, pushing(pushed));
+    const second = env.boot({ agent, code: scripted("code") }, { notifier: pushing(pushed) });
     await second.engine.resume();
     await flush();
     const resumed = await limitGate(second, runId!);
@@ -729,7 +689,7 @@ describe("engine: loops across a daemon restart", () => {
     delete stored.pendingPersonGates;
     await env.shared.runStore.save(stored);
 
-    const second = env.boot({ agent: scripted("agent", { Rev: rev }) }, pushing(pushed));
+    const second = env.boot({ agent: scripted("agent", { Rev: rev }) }, { notifier: pushing(pushed) });
     await second.engine.resume();
     await flush();
     const reopened = await limitGate(second, runId!);
