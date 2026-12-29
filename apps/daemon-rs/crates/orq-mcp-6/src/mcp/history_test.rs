@@ -622,12 +622,14 @@ async fn a_drill_ins_page_limit_starts_at_its_launch() {
     let back = || host([10, 9, 8, 7, 6].map(|k| page(&t.rows_of(k, k), t.cursor_at(k, k as i64 * 10))).to_vec());
     assert_eq!(left(&back(), &launched_in(4), 2, 12, None).await, limit(2, 6), "the parent view");
     assert_eq!(left(&back(), &launched_in(4), 2, 12, Some("a1")).await, limit(4, 6), "a1 has no rows before turn 4");
-    assert!(unavailable_hint(&limit(4, 6).unwrap(), 12).ends_with("Read them with beforeTurn: 7, turns: 3."));
+    let hint = unavailable_hint(&limit(4, 6).unwrap(), 12);
+    assert!(hint.starts_with("Turns 4–6 ") && hint.ends_with(" Read them with beforeTurn: 7, turns: 3."), "{hint}");
     assert_eq!(left(&back(), &launched_in(7), 2, 12, Some("a1")).await, None, "launched after every turn the walk left");
     // The limit inside the range's last turn: turn 9 alone outlasts five pages.
     let inside = || host([90, 80, 70, 60, 50].map(|seq| page(&[], t.cursor_at(9, seq))).to_vec());
     assert_eq!(left(&inside(), &launched_in(8), 6, 9, Some("a1")).await, limit(8, 9));
-    assert!(unavailable_hint(&limit(8, 9).unwrap(), 9).ends_with("Read turn 8 with beforeTurn: 9, turns: 1."));
+    let hint = unavailable_hint(&limit(8, 9).unwrap(), 9);
+    assert!(hint.starts_with("Turn 9 is larger ") && hint.ends_with(" Read turn 8 with beforeTurn: 9, turns: 1."), "{hint}");
     assert_eq!(left(&inside(), &launched_in(9), 6, 9, Some("a1")).await, limit(9, 9));
 }
 
