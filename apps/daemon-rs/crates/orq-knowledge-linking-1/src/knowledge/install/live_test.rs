@@ -41,8 +41,7 @@ async fn the_pinned_runtime_installs_and_runs() {
     let started = rt::time::now_ms();
     let path_env = || rt::env::get("PATH").map(|value| ("PATH".to_owned(), value));
     let proxy = rt::env::truthy("HTTPS_PROXY").map(|value| ("HTTPS_PROXY".to_owned(), value));
-    let options =
-        InstallKnowledgeRuntimeOptions { uv, env: path_env().into_iter().chain(proxy).collect(), signal: signal.clone(), ..Default::default() };
+    let options = InstallKnowledgeRuntimeOptions { uv, env: path_env().into_iter().chain(proxy).collect(), signal: signal.clone(), ..Default::default() };
     let installed = install_knowledge_runtime(&runtime_dir, &release, &deps, options).await.unwrap();
     let seconds = num::round((rt::time::now_ms() - started) as f64 / 1000.0);
     assert_eq!(installed.version, MYKG_PINNED_VERSION);
@@ -101,5 +100,5 @@ async fn the_pinned_runtime_installs_and_runs() {
         sizes.push(exec_file("du", &["-sh", dir], ExecFileOptions::default()).await.unwrap().stdout);
     }
     let manifest = read_knowledge_manifest(&version_dir).await.unwrap();
-    println!("installed myKG {} with uv {} in {seconds}s; sizes:\n{}", installed.version, manifest.uv_version, sizes.concat());
+    println!("installed myKG {} with uv {} in {seconds}s; sizes:\n{}", installed.version, manifest["uvVersion"].as_str().unwrap(), sizes.concat());
 }

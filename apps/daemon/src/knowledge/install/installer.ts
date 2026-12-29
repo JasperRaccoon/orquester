@@ -60,7 +60,7 @@ import {
   type UvBuild,
   tiktokenCacheKey
 } from "./pins.ts";
-import { MYKG_PROMPTS_ROOT, applyOverlay, overlayApplied, overlayDigest } from "./overlay.ts";
+import { applyOverlay, overlayApplied, overlayDigest } from "./overlay.ts";
 
 const REGISTRY_TIMEOUT_MS = 30_000;
 const DOWNLOAD_TIMEOUT_MS = 10 * 60_000;
@@ -416,13 +416,9 @@ export interface InstallKnowledgeRuntimeOptions {
   /** The daemon's env: only PATH and proxy/TLS settings reach the children. */
   env: NodeJS.ProcessEnv;
   signal: AbortSignal;
-  /** The prompt overlay root and the locks dir (the shipped ones by default; tests pass fixtures). */
-  overlayRoot?: string;
-  locksDir?: string;
   /** The embedding model and the tiktoken encodings (the pinned ones by default). */
   model?: EmbeddingModelSpec;
   encodings?: readonly TiktokenEncodingSpec[];
-  smokeTestTimeoutMs?: number;
 }
 
 /**
@@ -446,8 +442,6 @@ export async function installKnowledgeRuntime(
   if (!SHA256_PATTERN.test(release.wheelSha256)) {
     throw new KnowledgeInstallError("install", `invalid wheel sha256 for myKG ${release.version}`);
   }
-  const overlayRoot = options.overlayRoot ?? MYKG_PROMPTS_ROOT;
-  const locksDir = options.locksDir ?? MYKG_LOCKS_DIR;
   const model = options.model ?? EMBEDDING_MODEL;
   const encodings = options.encodings ?? TIKTOKEN_ENCODINGS;
   const { uv: build, signal } = options;
@@ -503,9 +497,7 @@ export async function installKnowledgeRuntime(
       venv
     ]);
 
-    const requirements = await step("packages", 0, signal, () =>
-      writeRequirements(staging, release, locksDir)
-    );
+    const requirements = await step("packages", 0, signal, () => writeRequirements(staging, release));
     await runStep("packages", PACKAGES_TIMEOUT_MS, uvBin, [
       "pip",
       "install",
@@ -518,9 +510,9 @@ export async function installKnowledgeRuntime(
 
     const overlay = await step("overlay", 0, signal, async () => {
       const promptsDir = await installedPromptsDir(venv);
-      const files = await applyOverlay(MYKG_LINE, promptsDir, overlayRoot);
-      if (!(await overlayApplied(MYKG_LINE, promptsDir, overlayRoot))) throw new Error("the prompt overlay did not take");
-      return { line: MYKG_LINE, digest: await overlayDigest(MYKG_LINE, overlayRoot), files };
+      const files = await applyOverlay(MYKG_LINE, promptsDir);
+      if (!(await overlayApplied(MYKG_LINE, promptsDir))) throw new Error("the prompt overlay did not take");
+      return { line: MYKG_LINE, digest: await overlayDigest(MYKG_LINE), files };
     });
 
     await step("tiktoken", DOWNLOAD_TIMEOUT_MS, signal, async (bounded) => {
@@ -535,7 +527,7 @@ export async function installKnowledgeRuntime(
     });
 
     await step("smoke-test", 0, signal, async () => {
-      const timeoutMs = options.smokeTestTimeoutMs ?? KNOWLEDGE_SMOKE_TEST_TIMEOUT_MS;
+      const timeoutMs = KNOWLEDGE_SMOKE_TEST_TIMEOUT_MS;
       const env = { ...mykgEnv(runtimeDir, venv, options.env), TIKTOKEN_CACHE_DIR: tiktokenDir };
       const help = await deps.run(join(venv, "bin", "mykg"), ["--help"], { cwd: staging, env, timeoutMs, signal });
       assertSucceeded(help, "mykg --help", timeoutMs);
@@ -748,12 +740,12 @@ function parseConfigCheck(stdout: string): { profile?: unknown } | null {
  * checks a constraint's hashes, and `--require-hashes` refuses a package with
  * none, so no byte installs unverified on either path.
  */
-async function writeRequirements(staging: string, release: MykgRelease, locksDir: string): Promise<string[]> {
+async function writeRequirements(staging: string, release: MykgRelease): Promise<string[]> {
   const own = MYKG_LOCKS[release.version];
-  if (own) return ["--require-hashes", "-r", join(locksDir, own)];
+  if (own) return ["--require-hashes", "-r", join(MYKG_LOCKS_DIR, own)];
   const pinnedLock = MYKG_LOCKS[MYKG_PINNED_VERSION];
   if (!pinnedLock) throw new Error(`no lock for myKG ${MYKG_PINNED_VERSION}`);
-  const constraints = lockWithout(await readFile(join(locksDir, pinnedLock), "utf8"), MYKG_PACKAGE);
+  const constraints = lockWithout(await readFile(join(MYKG_LOCKS_DIR, pinnedLock), "utf8"), MYKG_PACKAGE);
   await writeFile(join(staging, "constraints.txt"), constraints);
   await writeFile(join(staging, "requirements.txt"), `${MYKG_PACKAGE}==${release.version} --hash=sha256:${release.wheelSha256}\n`);
   return ["--require-hashes", "-r", join(staging, "requirements.txt"), "-c", join(staging, "constraints.txt")];
@@ -831,34 +823,29 @@ export async function clearKnowledgeStaging(runtimeDir: string): Promise<void> {
 
 // ---- real deps -----------------------------------------------------------------------------------
 
-/** Network over `fetchImpl` (the global `fetch` by default), the real process runner and clock. */
-export function knowledgeInstallerDepsWithFetch(
-  fetchImpl: typeof fetch = (input, init) => fetch(input, init)
-): KnowledgeInstallerDeps {
-  const get = async (url: string, signal: AbortSignal, accept?: string): Promise<Response> => {
-    const response = await fetchImpl(url, { signal, redirect: "follow", ...(accept ? { headers: { accept } } : {}) });
-    if (!response.ok) throw new Error(`HTTP ${response.status} from ${url}`);
-    return response;
-  };
-  return {
-    fetchJson: async (url, signal) => (await get(url, signal, "application/json")).json(),
-    fetchText: async (url, signal) => (await get(url, signal)).text(),
-    download: async (url, dest, signal) => {
-      const response = await get(url, signal);
-      if (!response.body) throw new Error(`HTTP ${response.status} from ${url} had no body`);
-      await pipeline(
-        Readable.fromWeb(response.body as Parameters<typeof Readable.fromWeb>[0]),
-        createWriteStream(dest, { mode: 0o644 }),
-        { signal }
-      );
-    },
-    run: runCommand,
-    now: () => new Date()
-  };
+/** A successful answer of `url`, redirects followed. */
+async function get(url: string, signal: AbortSignal, accept?: string): Promise<Response> {
+  const response = await fetch(url, { signal, redirect: "follow", ...(accept ? { headers: { accept } } : {}) });
+  if (!response.ok) throw new Error(`HTTP ${response.status} from ${url}`);
+  return response;
 }
 
-/** The real deps over the global `fetch`. Used by the daemon, never by the unit tests. */
-export const defaultKnowledgeInstallerDeps: KnowledgeInstallerDeps = knowledgeInstallerDepsWithFetch();
+/** The global `fetch`, the real process runner and clock. Used by the daemon, never by the unit tests. */
+export const defaultKnowledgeInstallerDeps: KnowledgeInstallerDeps = {
+  fetchJson: async (url, signal) => (await get(url, signal, "application/json")).json(),
+  fetchText: async (url, signal) => (await get(url, signal)).text(),
+  download: async (url, dest, signal) => {
+    const response = await get(url, signal);
+    if (!response.body) throw new Error(`HTTP ${response.status} from ${url} had no body`);
+    await pipeline(
+      Readable.fromWeb(response.body as Parameters<typeof Readable.fromWeb>[0]),
+      createWriteStream(dest, { mode: 0o644 }),
+      { signal }
+    );
+  },
+  run: runCommand,
+  now: () => new Date()
+};
 
 /** execFile: no shell, exactly the given env, SIGKILL on timeout, output captured (16 MB cap). */
 export function runCommand(command: string, args: readonly string[], options: CommandOptions): Promise<CommandResult> {

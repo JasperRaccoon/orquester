@@ -27,7 +27,7 @@
 //! --help`, then has the installed myKG load and validate the config linking generates (its profile, its LLM adapter, its tiktoken encoding from the
 //! cache, offline), with no extraction and no LLM call. Children get a built-from-scratch env (never the daemon's own): no credentials in argv or
 //! env, nothing written under the daemon user's HOME.
-use super::overlay::{MYKG_PROMPTS_ROOT, apply_overlay, overlay_applied, overlay_digest};
+use super::overlay::{apply_overlay, overlay_applied, overlay_digest};
 use super::pins::{
     EMBEDDING_MODEL, EmbeddingModelSpec, MYKG_LINE, MYKG_LOCKS, MYKG_PACKAGE, MYKG_PINNED_VERSION, MYKG_PINNED_WHEEL_SHA256, PYPI, PYTHON_VERSION,
     TIKTOKEN_ENCODINGS, TiktokenEncodingSpec, UvBuild, tiktoken_cache_key,
@@ -39,14 +39,13 @@ use orq_api_5::api_pkg::KNOWLEDGE_CONCURRENCY_DEFAULT;
 use orq_config_3::config_pkg::PluginInstalledVersion;
 use rt::abort::AbortSignal;
 use rt::date::Date;
-use rt::fetch::{FetchFn, RequestInit, Response, global_fetch};
+use rt::fetch::{RequestInit, Response, fetch};
 use rt::fs::{self, MkdirOptions, ReadStreamOptions, RmOptions, WriteFileOptions, WriteStreamOptions, create_read_stream, create_write_stream};
 use rt::json::{self, Value};
 use rt::process::{ExecException, ExecFileOptions, SIGKILL, exec_file};
 use rt::stream::{PipelineOptions, pipeline_with};
 use rt::{Env, Error, ErrorClass, LocalBoxFuture, Regex, Result, crypto, num, path, re, str16, uri};
-use serde::de::DeserializeOwned;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::Map;
 use std::borrow::Cow;
 use std::rc::Rc;
@@ -164,53 +163,40 @@ pub struct KnowledgeInstallerDeps {
 }
 
 /// [`KnowledgeRuntimeManifest`]'s `overlay`.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct KnowledgeManifestOverlay {
-    pub line: String,
-    pub digest: String,
-    pub files: Vec<String>,
-    /// Keys this build does not know, kept on a rewrite.
-    #[serde(flatten)]
-    pub extra: Map<String, Value>,
+#[derive(Serialize)]
+struct KnowledgeManifestOverlay {
+    line: String,
+    digest: String,
+    files: Vec<String>,
 }
 
-/// [`KnowledgeRuntimeManifest`]'s `embeddingModel`. The prefixes and token limit are recorded since multilingual-e5-small (absent before).
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct KnowledgeManifestModel {
-    pub id: String,
-    pub revision: String,
-    #[serde(with = "rt::serde_ext::int")]
-    pub dimensions: i64,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub query_prefix: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub passage_prefix: Option<String>,
-    #[serde(with = "rt::serde_ext::int_opt", skip_serializing_if = "Option::is_none")]
-    pub max_tokens: Option<i64>,
+/// [`KnowledgeRuntimeManifest`]'s `embeddingModel`. A manifest from before multilingual-e5-small has no prefixes and no token limit.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct KnowledgeManifestModel {
+    id: String,
+    revision: String,
+    dimensions: i64,
+    query_prefix: String,
+    passage_prefix: String,
+    max_tokens: i64,
 }
 
-/// What `versions/<v>/runtime.json` records; written only after the smoke test passed.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct KnowledgeRuntimeManifest {
+/// What an install writes to `versions/<v>/runtime.json`, only after the smoke test passed ([`read_knowledge_manifest`] reads it).
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct KnowledgeRuntimeManifest {
     /// 1.
-    #[serde(with = "rt::serde_ext::int")]
-    pub schema: i64,
-    pub mykg_version: String,
-    pub wheel_sha256: String,
-    pub uv_version: String,
-    pub python: String,
-    pub overlay: KnowledgeManifestOverlay,
-    pub embedding_model: KnowledgeManifestModel,
+    schema: i64,
+    mykg_version: String,
+    wheel_sha256: String,
+    uv_version: String,
+    python: String,
+    overlay: KnowledgeManifestOverlay,
+    embedding_model: KnowledgeManifestModel,
     /// The tiktoken encodings in `tiktoken/` (absent in a manifest written before they were prefetched).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub tiktoken_encodings: Option<Vec<String>>,
-    pub installed_at: String,
-    /// Keys this build does not know, kept on a rewrite.
-    #[serde(flatten)]
-    pub extra: Map<String, Value>,
+    tiktoken_encodings: Vec<String>,
+    installed_at: String,
 }
 
 const MANIFEST_FILE: &str = "runtime.json";
@@ -263,30 +249,8 @@ pub fn knowledge_runtime_of(runtime_dir: &str, version: &str, model: Option<&Emb
     }
 }
 
-/// A supported `runtime.json`, unknown fields included (a rewrite keeps them); `None` when unreadable.
-pub async fn read_knowledge_manifest(version_dir: &str) -> Option<KnowledgeRuntimeManifest> {
-    /// `map[key]`, taken out; the default when it is missing or something else.
-    fn take<T: DeserializeOwned + Default>(map: &mut Map<String, Value>, key: &str) -> T {
-        map.shift_remove(key).and_then(|value| json::from_value(value).ok()).unwrap_or_default()
-    }
-    let mut manifest = read_manifest(version_dir).await?;
-    let digest = field(manifest.get("overlay"), "digest").and_then(Value::as_str).unwrap_or_default().to_owned();
-    Some(KnowledgeRuntimeManifest {
-        schema: manifest.shift_remove("schema").as_ref().and_then(json::int).unwrap_or_default(),
-        mykg_version: take(&mut manifest, "mykgVersion"),
-        wheel_sha256: take(&mut manifest, "wheelSha256"),
-        uv_version: take(&mut manifest, "uvVersion"),
-        python: take(&mut manifest, "python"),
-        overlay: KnowledgeManifestOverlay { digest, ..take(&mut manifest, "overlay") },
-        embedding_model: take(&mut manifest, "embeddingModel"),
-        tiktoken_encodings: take(&mut manifest, "tiktokenEncodings"),
-        installed_at: take(&mut manifest, "installedAt"),
-        extra: manifest,
-    })
-}
-
-/// [`read_knowledge_manifest`], as it is on disk.
-async fn read_manifest(version_dir: &str) -> Option<Map<String, Value>> {
+/// A supported `runtime.json` as it is on disk, unknown fields included (a rewrite keeps them); `None` when unreadable.
+async fn read_knowledge_manifest(version_dir: &str) -> Option<Map<String, Value>> {
     let text = fs::read_file_to_string(&path::join(&[version_dir, MANIFEST_FILE])).await.ok()?;
     let Value::Object(manifest) = json::parse(&text).ok()? else { return None };
     let supported = manifest.get("schema").and_then(json::int) == Some(1)
@@ -310,7 +274,10 @@ pub struct KnowledgeReadyOptions {
 /// entry point and python (through the venv's link to the shared interpreter) are there; plus what `options` asks.
 pub async fn knowledge_mykg_ready(runtime_dir: &str, version: &str, options: &KnowledgeReadyOptions) -> bool {
     let Some(manifest) = read_knowledge_manifest(&knowledge_version_dir(runtime_dir, version)).await else { return false };
-    if manifest.mykg_version != version || options.overlay_digest_now.as_ref().is_some_and(|digest| *digest != manifest.overlay.digest) {
+    let digest = field(manifest.get("overlay"), "digest").and_then(Value::as_str);
+    if manifest.get("mykgVersion").and_then(Value::as_str) != Some(version)
+        || options.overlay_digest_now.as_deref().is_some_and(|now| Some(now) != digest)
+    {
         return false;
     }
     let runtime = knowledge_runtime_of(runtime_dir, version, None, true);
@@ -329,7 +296,7 @@ pub async fn knowledge_mykg_ready(runtime_dir: &str, version: &str, options: &Kn
 /// names another), and every file has its pinned size (the hashes were checked when they were downloaded).
 pub async fn knowledge_model_ready(runtime_dir: &str, version: &str, model: Option<&EmbeddingModelSpec>) -> bool {
     let model = model.unwrap_or(&EMBEDDING_MODEL);
-    let Some(manifest) = read_manifest(&knowledge_version_dir(runtime_dir, version)).await else { return false };
+    let Some(manifest) = read_knowledge_manifest(&knowledge_version_dir(runtime_dir, version)).await else { return false };
     let recorded = |key| field(manifest.get("embeddingModel"), key).and_then(Value::as_str);
     if manifest.get("mykgVersion").and_then(Value::as_str) != Some(version)
         || recorded("id") != Some(&model.id)
@@ -505,14 +472,9 @@ pub struct InstallKnowledgeRuntimeOptions {
     /// The daemon's env: only PATH and proxy/TLS settings reach the children.
     pub env: Env,
     pub signal: AbortSignal,
-    /// The prompt overlay root and the locks dir (the shipped ones by default; tests pass fixtures).
-    pub overlay_root: Option<String>,
-    pub locks_dir: Option<String>,
     /// The embedding model and the tiktoken encodings (the pinned ones by default).
     pub model: Option<EmbeddingModelSpec>,
     pub encodings: Option<Vec<TiktokenEncodingSpec>>,
-    /// A minute by default.
-    pub smoke_test_timeout_ms: Option<i64>,
 }
 
 /// Download uv, install the managed Python, build the venv with `release`, overlay the prompts, prefetch tiktoken's encodings, smoke-test (`--help`
@@ -547,8 +509,6 @@ async fn install_through(
     options: &InstallKnowledgeRuntimeOptions,
     staging: &str,
 ) -> Result<PluginInstalledVersion> {
-    let overlay_root = options.overlay_root.as_deref().unwrap_or(&MYKG_PROMPTS_ROOT);
-    let locks_dir = options.locks_dir.as_deref().unwrap_or(&MYKG_LOCKS_DIR);
     let model = options.model.as_ref().unwrap_or(&EMBEDDING_MODEL);
     let encodings = options.encodings.as_deref().unwrap_or(TIKTOKEN_ENCODINGS);
     let (build, signal) = (&options.uv, &options.signal);
@@ -607,19 +567,19 @@ async fn install_through(
     let venv_args = ["venv", "--relocatable", "--no-project", "--python", PYTHON_VERSION, "--python-preference", "only-managed", &venv];
     run_uv(KnowledgeInstallStep::Venv, VENV_TIMEOUT_MS, args(&venv_args)).await?;
 
-    let requirements = step(KnowledgeInstallStep::Packages, 0, signal, async |_: AbortSignal| write_requirements(staging, release, locks_dir).await).await?;
+    let requirements = step(KnowledgeInstallStep::Packages, 0, signal, async |_: AbortSignal| write_requirements(staging, release).await).await?;
     let mut pip_args = args(&["pip", "install", "--python", &path::join(&[&venv, "bin", "python"]), "--compile-bytecode", "--no-build"]);
     pip_args.extend(requirements);
     run_uv(KnowledgeInstallStep::Packages, PACKAGES_TIMEOUT_MS, pip_args).await?;
 
     let overlay = step(KnowledgeInstallStep::Overlay, 0, signal, async |_: AbortSignal| {
         let prompts_dir = installed_prompts_dir(&venv).await?;
-        let files = apply_overlay(MYKG_LINE, &prompts_dir, Some(overlay_root)).await?;
-        if !overlay_applied(MYKG_LINE, &prompts_dir, Some(overlay_root)).await? {
+        let files = apply_overlay(MYKG_LINE, &prompts_dir, None).await?;
+        if !overlay_applied(MYKG_LINE, &prompts_dir, None).await? {
             return Err(Error::new("the prompt overlay did not take"));
         }
-        let digest = overlay_digest(MYKG_LINE, Some(overlay_root)).await?;
-        Ok(KnowledgeManifestOverlay { line: MYKG_LINE.to_owned(), digest, files, ..Default::default() })
+        let digest = overlay_digest(MYKG_LINE, None).await?;
+        Ok(KnowledgeManifestOverlay { line: MYKG_LINE.to_owned(), digest, files })
     })
     .await?;
 
@@ -637,7 +597,7 @@ async fn install_through(
     .await?;
 
     step(KnowledgeInstallStep::SmokeTest, 0, signal, async |_: AbortSignal| {
-        let timeout_ms = options.smoke_test_timeout_ms.unwrap_or(KNOWLEDGE_SMOKE_TEST_TIMEOUT_MS);
+        let timeout_ms = KNOWLEDGE_SMOKE_TEST_TIMEOUT_MS;
         let mut env = mykg_env(runtime_dir, &venv, &options.env);
         env.insert("TIKTOKEN_CACHE_DIR".to_owned(), tiktoken_dir.clone());
         let run = |cwd: &str| CommandOptions { cwd: cwd.to_owned(), env: env.clone(), timeout_ms, signal: signal.clone() };
@@ -681,9 +641,8 @@ async fn install_through(
             python: PYTHON_VERSION.to_owned(),
             overlay,
             embedding_model: manifest_model(model),
-            tiktoken_encodings: Some(encodings.iter().map(|encoding| encoding.name.to_string()).collect()),
+            tiktoken_encodings: encodings.iter().map(|encoding| encoding.name.to_string()).collect(),
             installed_at: installed_at.clone(),
-            extra: Map::new(),
         };
         let text = format!("{}\n", json::stringify_pretty(&manifest, 2));
         fs::write_file_with(&path::join(&[&built, MANIFEST_FILE]), text, WriteFileOptions::new().mode(0o644)).await?;
@@ -736,9 +695,9 @@ fn manifest_model(model: &EmbeddingModelSpec) -> KnowledgeManifestModel {
         id: model.id.clone(),
         revision: model.revision.clone(),
         dimensions: model.dimensions,
-        query_prefix: Some(model.query_prefix.clone()),
-        passage_prefix: Some(model.passage_prefix.clone()),
-        max_tokens: Some(model.max_tokens),
+        query_prefix: model.query_prefix.clone(),
+        passage_prefix: model.passage_prefix.clone(),
+        max_tokens: model.max_tokens,
     }
 }
 
@@ -746,7 +705,7 @@ fn manifest_model(model: &EmbeddingModelSpec) -> KnowledgeManifestModel {
 /// is complete as an install of this Orquester would leave it (`options`: the shipped overlay's digest, every encoding), and only the model is
 /// missing or another one (an install from before the model change).
 pub async fn knowledge_model_repairable(runtime_dir: &str, release: &MykgRelease, options: &KnowledgeReadyOptions) -> bool {
-    let manifest = read_manifest(&knowledge_version_dir(runtime_dir, &release.version)).await;
+    let manifest = read_knowledge_manifest(&knowledge_version_dir(runtime_dir, &release.version)).await;
     manifest.is_some_and(|manifest| manifest.get("wheelSha256").and_then(Value::as_str) == Some(&release.wheel_sha256))
         && knowledge_mykg_ready(runtime_dir, &release.version, options).await
         && !knowledge_model_ready(runtime_dir, &release.version, options.model.as_ref()).await
@@ -795,7 +754,7 @@ async fn install_model_through(
     .await?;
     let installed_at = (deps.now)().to_iso_string()?;
     step(KnowledgeInstallStep::Install, 0, &options.signal, async |_: AbortSignal| {
-        let mut manifest = read_manifest(&version_dir).await.unwrap_or_default();
+        let mut manifest = read_knowledge_manifest(&version_dir).await.unwrap_or_default();
         let recorded = |key: &str| manifest.get(key).and_then(Value::as_str);
         if recorded("mykgVersion") != Some(&release.version) || recorded("wheelSha256") != Some(&release.wheel_sha256) {
             return Err(Error::new(format!("myKG {} is not installed from the same wheel any more", release.version)));
@@ -866,8 +825,8 @@ fn config_check_profile(stdout: &str) -> Option<String> {
 /// The `uv pip install` arguments for `release`: the shipped lock with every hash when there is one for it; else its wheel by sha256, with every
 /// other entry of the pinned lock (version, marker and hashes) as a constraint. uv checks a constraint's hashes, and `--require-hashes` refuses a
 /// package with none, so no byte installs unverified on either path.
-async fn write_requirements(staging: &str, release: &MykgRelease, locks_dir: &str) -> Result<Vec<String>> {
-    let lock_of = |version: &str| MYKG_LOCKS.iter().find(|(locked, _)| *locked == version).map(|(_, file)| path::join(&[locks_dir, file]));
+async fn write_requirements(staging: &str, release: &MykgRelease) -> Result<Vec<String>> {
+    let lock_of = |version: &str| MYKG_LOCKS.iter().find(|(locked, _)| *locked == version).map(|(_, file)| path::join(&[&MYKG_LOCKS_DIR, file]));
     if let Some(own) = lock_of(&release.version) {
         return Ok(vec!["--require-hashes".to_owned(), "-r".to_owned(), own]);
     }
@@ -973,23 +932,14 @@ pub async fn clear_knowledge_staging(runtime_dir: &str) -> Result<()> {
 
 // real deps
 
-/// Network over `fetch_impl` (default: the global fetch), the real process runner and clock.
-pub fn knowledge_installer_deps_with_fetch(fetch_impl: Option<FetchFn>) -> KnowledgeInstallerDeps {
-    let fetch_impl = fetch_impl.unwrap_or_else(global_fetch);
-    let (json_fetch, text_fetch) = (fetch_impl.clone(), fetch_impl.clone());
+/// The global fetch, the real process runner and clock. Used by the daemon, never by the unit tests.
+pub fn default_knowledge_installer_deps() -> KnowledgeInstallerDeps {
     KnowledgeInstallerDeps {
-        fetch_json: Rc::new(move |url, signal| {
-            let fetch_impl = json_fetch.clone();
-            Box::pin(async move { get(&fetch_impl, &url, signal, Some("application/json")).await?.json().await })
-        }),
-        fetch_text: Rc::new(move |url, signal| {
-            let fetch_impl = text_fetch.clone();
-            Box::pin(async move { get(&fetch_impl, &url, signal, None).await?.text().await })
-        }),
-        download: Rc::new(move |url, dest, signal| {
-            let fetch_impl = fetch_impl.clone();
+        fetch_json: Rc::new(|url, signal| Box::pin(async move { get(&url, signal, Some("application/json")).await?.json().await })),
+        fetch_text: Rc::new(|url, signal| Box::pin(async move { get(&url, signal, None).await?.text().await })),
+        download: Rc::new(|url, dest, signal| {
             Box::pin(async move {
-                let response = get(&fetch_impl, &url, signal.clone(), None).await?;
+                let response = get(&url, signal.clone(), None).await?;
                 let Some(body) = response.body() else {
                     return Err(Error::new(format!("HTTP {} from {url} had no body", response.status())));
                 };
@@ -1003,21 +953,16 @@ pub fn knowledge_installer_deps_with_fetch(fetch_impl: Option<FetchFn>) -> Knowl
 }
 
 /// A successful answer of `url`, redirects followed.
-async fn get(fetch_impl: &FetchFn, url: &str, signal: AbortSignal, accept: Option<&str>) -> Result<Response> {
+async fn get(url: &str, signal: AbortSignal, accept: Option<&str>) -> Result<Response> {
     let mut init = RequestInit { signal: Some(signal), ..Default::default() };
     if let Some(accept) = accept {
         init.headers = [("accept", accept)].into();
     }
-    let response = fetch_impl(url.to_owned(), init).await?;
+    let response = fetch(url.to_owned(), init).await?;
     if !response.ok() {
         return Err(Error::new(format!("HTTP {} from {url}", response.status())));
     }
     Ok(response)
-}
-
-/// The real deps over the global fetch. Used by the daemon, never by the unit tests.
-pub fn default_knowledge_installer_deps() -> KnowledgeInstallerDeps {
-    knowledge_installer_deps_with_fetch(None)
 }
 
 /// execFile: no shell, exactly the given env, SIGKILL on timeout, output captured (16 MB cap). Fails only where Node's `spawn` throws.

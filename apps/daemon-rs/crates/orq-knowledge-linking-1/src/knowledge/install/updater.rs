@@ -156,7 +156,6 @@ impl PluginUpdateTarget for MykgTarget {
             signal,
             model: Some(self.model.clone()),
             encodings: Some(self.encodings.clone()),
-            ..Default::default()
         };
         install_knowledge_runtime(&self.runtime_dir, release, &self.deps, options).await
     }

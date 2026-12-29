@@ -55,7 +55,8 @@ export async function tempRoot(prefix: string): Promise<string> {
 }
 
 /** A uv release archive (`uv-<target>/uv`, a shell script) under `dir`, and the build that names it. */
-export async function makeUvBuild(dir: string, target = "x86_64-unknown-linux-gnu"): Promise<{ build: UvBuild; tgz: Buffer }> {
+export async function makeUvBuild(dir: string): Promise<{ build: UvBuild; tgz: Buffer }> {
+  const target = "x86_64-unknown-linux-gnu";
   const src = await mkdtemp(join(dir, "uv-src-"));
   await mkdir(join(src, `uv-${target}`));
   // Shipped without the exec bit: the installer must chmod it.
@@ -148,7 +149,6 @@ export function pypiWheel(version: string, sha: string, options: { yanked?: bool
 export function fakeKnowledgeHost(options: {
   uv: { build: UvBuild; tgz: Buffer };
   model: { spec: EmbeddingModelSpec; files: Map<string, Buffer> };
-  now?: string;
 }): FakeKnowledgeHost {
   const { build, tgz } = options.uv;
   const host: FakeKnowledgeHost = {
@@ -259,7 +259,7 @@ export function fakeKnowledgeHost(options: {
       await writeFile(dest, bytes);
     },
     run,
-    now: () => new Date(options.now ?? "2026-10-23T12:00:00.000Z")
+    now: () => new Date("2026-10-23T12:00:00.000Z")
   };
   return host;
 }

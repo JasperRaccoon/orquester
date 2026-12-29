@@ -57,9 +57,9 @@ async fn harness_on(platform: &str) -> Harness {
     let base_dir = dir.join("appdir");
     let workspaces = dir.join("workspaces");
     fs::mkdir(&workspaces, MkdirOptions::RECURSIVE).await.unwrap();
-    let uv = make_uv_build(dir.path(), None).await.unwrap();
+    let uv = make_uv_build(dir.path()).await.unwrap();
     let model = make_model(FakeModelOptions::default());
-    let host = fake_knowledge_host(FakeKnowledgeHostOptions { uv: uv.clone(), model: model.clone(), now: None });
+    let host = fake_knowledge_host(FakeKnowledgeHostOptions { uv: uv.clone(), model: model.clone() });
     let registries =
         [TsCheckerEngine::Tsrs, TsCheckerEngine::TscRs].map(|engine| fake_registry(None, Some(TS_CHECKER_ENGINE_SPECS[engine]), None));
     let env = Env::from([("PATH".to_owned(), rt::env::get("PATH").unwrap_or_default())]);
@@ -533,8 +533,9 @@ async fn a_failed_install_is_not_retried_by_the_hourly_check() {
     assert_eq!(h.active_version().as_deref(), Some(MYKG_PINNED_VERSION));
 
     let downloads = h.downloads();
+    let lookups = h.host.calls.borrow().json.len();
     h.hour().await;
-    assert!(!h.host.calls.borrow().json.is_empty(), "the hourly check ran");
+    assert!(h.host.calls.borrow().json.len() > lookups, "the hourly check ran");
     assert_eq!(h.downloads(), downloads, "it did not download the failed release again");
     assert_eq!(error_step(&h.info().await), Some("overlay"), "its error stays");
 

@@ -85,9 +85,9 @@ impl Harness {
             mkdir(&dirname(&file), MkdirOptions::RECURSIVE).await.unwrap();
             write_file(&file, seed).await.unwrap();
         }
-        let uv = make_uv_build(root.path(), None).await.unwrap();
+        let uv = make_uv_build(root.path()).await.unwrap();
         let model = make_model(FakeModelOptions::default());
-        let host = fake_knowledge_host(FakeKnowledgeHostOptions { uv: uv.clone(), model: model.clone(), now: None });
+        let host = fake_knowledge_host(FakeKnowledgeHostOptions { uv: uv.clone(), model: model.clone() });
         let workspaces = root.join("workspaces");
         let plugins = PluginsService::new(PluginsServiceOptions {
             env: Some(Default::default()),
