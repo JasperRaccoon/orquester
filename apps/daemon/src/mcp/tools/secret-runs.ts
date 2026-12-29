@@ -38,7 +38,7 @@ import {
 
 import { chatCaller, defineTool, MUTATING, ownChatClaim, READ_ONLY, type AnyOrquesterTool, type ApprovalPreview, type ScopeClaim, type ScopeContext, type ThreadCaller } from "../catalog/contract.ts";
 import type { DaemonApi } from "../daemon-api.ts";
-import { daemonError, ToolError } from "../errors.ts";
+import { daemonError, ToolError, unwrap } from "../errors.ts";
 
 const HOST_NAME = "Orquester host";
 /** How long run_with_secrets waits for the run to end by default, in seconds. */
@@ -266,18 +266,17 @@ const runWithSecrets = defineTool({
     chatCaller(caller, "run_with_secrets");
     if (!api.secretRunStart || !api.secretRunRead) throw new ToolError("SECRETS_UNAVAILABLE", "Commands with secrets are not available here.");
     const approved = approval?.outcome === "approved" ? { remember: approval.remember === true } : undefined;
-    const started = await api.secretRunStart({ body: runBody(args), ...(approved ? { approved } : {}) }, { signal });
-    if (!started.ok) throw new ToolError(started.code, started.message);
-    let run = started.value;
+    const started = unwrap(await api.secretRunStart({ body: runBody(args), ...(approved ? { approved } : {}) }, { signal }));
+    let run = started;
     const wait = (args.wait_seconds ?? DEFAULT_START_WAIT_SECONDS) * 1000;
     if (run.status === "running" && wait > 0 && !signal.aborted) {
       const read = await api.secretRunRead(run.runId, wait, { signal });
       if (read.ok) run = read.value;
     }
     const remembered =
-      started.value.remembered === true
+      started.remembered === true
         ? { remembered: "The owner allowed this command for these secrets: run exactly the same way (command, machine, directory, variable names), it runs without asking." }
-        : started.value.remembered === false
+        : started.remembered === false
           ? { remembered_not_kept: "The owner chose Always allow, but it could not be kept for every secret; the next run may ask again." }
           : {};
     return { ...runView(run), ...remembered };
@@ -304,9 +303,7 @@ const getSecretRun = defineTool({
   async run(args, { api, caller, signal }) {
     chatCaller(caller, "get_secret_run");
     if (!api.secretRunRead) throw new ToolError("SECRETS_UNAVAILABLE", "Commands with secrets are not available here.");
-    const read = await api.secretRunRead(args.run_id, (args.wait_seconds ?? 0) * 1000, { signal });
-    if (!read.ok) throw new ToolError(read.code, read.message);
-    return runView(read.value);
+    return runView(unwrap(await api.secretRunRead(args.run_id, (args.wait_seconds ?? 0) * 1000, { signal })));
   }
 });
 
@@ -324,9 +321,7 @@ const cancelSecretRun = defineTool({
   async run(args, { api, caller }) {
     chatCaller(caller, "cancel_secret_run");
     if (!api.secretRunCancel) throw new ToolError("SECRETS_UNAVAILABLE", "Commands with secrets are not available here.");
-    const cancelled = await api.secretRunCancel(args.run_id);
-    if (!cancelled.ok) throw new ToolError(cancelled.code, cancelled.message);
-    return runView(cancelled.value);
+    return runView(unwrap(await api.secretRunCancel(args.run_id)));
   }
 });
 
