@@ -329,15 +329,15 @@ export const hyperstackAdapter: BoxProviderAdapter = {
         options
       );
       vm = data?.instances?.[0];
+      if (!vm || num(vm.id) === null) throw new Error(`${PROVIDER}: the create response carried no VM id`);
     } catch (error) {
-      // Nothing billable was accepted with a 4xx: drop the key pair again. Other failures may have
-      // created the VM; the key pair stays with it for destroy/the reconciler to remove.
-      if (keypairId !== null && error instanceof ProviderHttpError && error.status >= 400 && error.status < 500) {
-        await deleteKeypair(credentials, keypairId, options).catch(() => undefined);
+      // Drop the key pair here: without a VM nothing else finds it. A create cut off by the daemon's
+      // stop may have made one, which the next daemon takes over with its key pair.
+      if (keypairId !== null && !options.signal.aborted) {
+        await deleteKeypair(credentials, keypairId, { signal: AbortSignal.timeout(30_000) }).catch(() => undefined);
       }
       throw error;
     }
-    if (!vm || num(vm.id) === null) throw new Error(`${PROVIDER}: the create response carried no VM id`);
     return {
       ref: { vmId: vm.id, region: request.region, environment, keypairId, keyName },
       hourlyUsd: flavorPrice(flavor, prices).usd

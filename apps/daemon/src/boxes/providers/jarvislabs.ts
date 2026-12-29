@@ -36,6 +36,7 @@ import { detachedStartCommand, gpuSizeLabel, hourly, num, requireCredential, str
 import { tableHourlyUsd } from "./gpu-price-tables.ts";
 import { ProviderHttpError, boxIdFromInstanceName, providerRequest } from "./http.ts";
 import type { ProviderRequest, ProviderResponse } from "./http.ts";
+import { baseSizeId, offersByRegionalPrice } from "./vm-common.ts";
 
 const PROVIDER = "Jarvislabs";
 export const JARVIS_HOSTS: Readonly<Record<string, string>> = {
@@ -206,6 +207,12 @@ async function deleteScript(credentials: ProviderCredentials, id: number, option
   await call({ method: "DELETE", url: `${DEFAULT_HOST}scripts/?script_id=${id}`, headers: headers(credentials), okStatuses: [404] }, options);
 }
 
+/** Delete a box's script, looked up by name when its id is not known. */
+async function removeScript(credentials: ProviderCredentials, name: string, id: number | null, options: ProviderCallOptions): Promise<void> {
+  const scriptId = id ?? (await scriptIdByName(credentials, name, options));
+  if (scriptId !== null) await deleteScript(credentials, scriptId, options);
+}
+
 export const jarvislabsAdapter: BoxProviderAdapter = {
   id: "jarvislabs",
   label: "Jarvislabs",
@@ -223,7 +230,7 @@ export const jarvislabsAdapter: BoxProviderAdapter = {
   async offers(credentials, kind, options): Promise<ProviderOffers> {
     if (kind !== "linux-gpu") return { sizes: [], regions: [], images: [], priceSource: "live" };
     const rows = await serverMeta(credentials, options);
-    const byGpu = new Map<string, BoxSizeOffer>();
+    const byGpu = new Map<string, { base: Parameters<typeof offersByRegionalPrice>[0]; prices: Map<string, number> }>();
     const regions = new Map<string, BoxRegionOffer>();
     let fromTable = false;
     for (const row of rows) {
@@ -236,8 +243,7 @@ export const jarvislabsAdapter: BoxProviderAdapter = {
       regions.set(region, { id: region, label: known?.label ?? region, country: known?.country ?? null });
       const existing = byGpu.get(row.gpu_type!);
       if (existing) {
-        if (!existing.regions.includes(region)) existing.regions.push(region);
-        if ((existing.hourlyUsd ?? Infinity) > price.usd) existing.hourlyUsd = price.usd;
+        existing.prices.set(region, Math.min(price.usd, existing.prices.get(region) ?? Infinity));
         continue;
       }
       const vram = num(row.vram);
@@ -245,52 +251,48 @@ export const jarvislabsAdapter: BoxProviderAdapter = {
       const vcpu = num(row.cpus_per_gpu) ?? 0;
       const ramGb = num(row.ram_per_gpu) ?? 0;
       byGpu.set(row.gpu_type!, {
-        id: row.gpu_type!,
-        label: gpuSizeLabel(gpu, { vcpu, ramGb }),
-        vcpu,
-        ramGb,
-        diskGb: JARVIS_STORAGE_GB,
-        gpu,
-        hourlyUsd: price.usd,
-        regions: [region]
+        base: { label: gpuSizeLabel(gpu, { vcpu, ramGb }), vcpu, ramGb, diskGb: JARVIS_STORAGE_GB, gpu },
+        prices: new Map([[region, price.usd]])
       });
     }
-    const sizes = [...byGpu.values()].sort((a, b) => (a.hourlyUsd ?? Infinity) - (b.hourlyUsd ?? Infinity));
+    const sizes: BoxSizeOffer[] = [...byGpu].flatMap(([gpuType, { base, prices }]) => offersByRegionalPrice(base, gpuType, prices));
+    sizes.sort((a, b) => (a.hourlyUsd ?? Infinity) - (b.hourlyUsd ?? Infinity));
     return { sizes, regions: [...regions.values()].sort((a, b) => a.id.localeCompare(b.id)), images: [], priceSource: fromTable ? "table" : "live" };
   },
 
   async create(credentials, request, options): Promise<ProviderCreateResult> {
     const host = hostFor(request.region);
+    const gpuType = baseSizeId(request.size);
     const rows = await serverMeta(credentials, options);
-    const row = rows.find((candidate) => candidate.gpu_type === request.size && candidate.region === request.region);
-    if (!row) throw new Error(`${PROVIDER}: ${request.size} is not offered in ${request.region}`);
+    const row = rows.find((candidate) => candidate.gpu_type === gpuType && candidate.region === request.region);
+    if (!row) throw new Error(`${PROVIDER}: ${gpuType} is not offered in ${request.region}`);
     const name = jlName(request.name);
 
-    // 1. The startup script, uploaded under the box's name (the upload answers without an id).
-    const upload = multipartScript(jarvisStartupScript(request.bootstrap.posixScript), "orq-bootstrap.sh");
-    const { data: uploaded } = await call<JlEnvelope>(
-      {
-        method: "POST",
-        url: `${DEFAULT_HOST}scripts/add?name=${encodeURIComponent(name)}`,
-        headers: { ...headers(credentials), "Content-Type": upload.contentType },
-        body: upload.body,
-        attempts: 1
-      },
-      options
-    );
-    const scriptId = await scriptIdByName(credentials, name, options);
-    if (scriptId === null) throw new Error(`${PROVIDER}: the startup script was not stored${bodyMessage(uploaded) ? ` (${bodyMessage(uploaded)})` : ""}`);
-
-    // 2. The instance. One attempt: the API has no idempotency key.
-    let created: ProviderResponse<JlEnvelope & { machine_id?: number }>;
+    let scriptId: number | null = null;
     try {
-      created = await call<JlEnvelope & { machine_id?: number }>(
+      // 1. The startup script, uploaded under the box's name (the upload answers without an id).
+      const upload = multipartScript(jarvisStartupScript(request.bootstrap.posixScript), "orq-bootstrap.sh");
+      const { data: uploaded } = await call<JlEnvelope>(
+        {
+          method: "POST",
+          url: `${DEFAULT_HOST}scripts/add?name=${encodeURIComponent(name)}`,
+          headers: { ...headers(credentials), "Content-Type": upload.contentType },
+          body: upload.body,
+          attempts: 1
+        },
+        options
+      );
+      scriptId = await scriptIdByName(credentials, name, options);
+      if (scriptId === null) throw new Error(`${PROVIDER}: the startup script was not stored${bodyMessage(uploaded) ? ` (${bodyMessage(uploaded)})` : ""}`);
+
+      // 2. The instance. One attempt: the API has no idempotency key.
+      const created = await call<JlEnvelope & { machine_id?: number }>(
         {
           method: "POST",
           url: `${host}templates/${TEMPLATE}/create`,
           headers: headers(credentials),
           body: {
-            gpu_type: request.size,
+            gpu_type: gpuType,
             num_gpus: 1,
             hdd: JARVIS_STORAGE_GB,
             region: request.region,
@@ -309,19 +311,17 @@ export const jarvislabsAdapter: BoxProviderAdapter = {
         },
         options
       );
-    } catch (error) {
-      // A 4xx created nothing; anything else may have, and destroy/the reconciler removes the script with it.
-      if (error instanceof ProviderHttpError && error.status >= 400 && error.status < 500) {
-        await deleteScript(credentials, scriptId, options).catch(() => undefined);
+      const id = num(created.data?.machine_id);
+      if (id === null) {
+        throw new ProviderHttpError(PROVIDER, created.status, `${PROVIDER}: ${bodyMessage(created.data) ?? "the instance was not created"}`, created.data);
       }
+      return { ref: { machineId: id, region: request.region, scriptId, name }, hourlyUsd: rowPrice(row).usd };
+    } catch (error) {
+      // Drop the script here: without an instance nothing else finds it. A create cut off by the
+      // daemon's stop may have made one, which the next daemon takes over with its script.
+      if (!options.signal.aborted) await removeScript(credentials, name, scriptId, { signal: AbortSignal.timeout(30_000) }).catch(() => undefined);
       throw error;
     }
-    const id = num(created.data?.machine_id);
-    if (id === null) {
-      await deleteScript(credentials, scriptId, options).catch(() => undefined);
-      throw new ProviderHttpError(PROVIDER, created.status, `${PROVIDER}: ${bodyMessage(created.data) ?? "the instance was not created"}`, created.data);
-    }
-    return { ref: { machineId: id, region: request.region, scriptId, name }, hourlyUsd: rowPrice(row).usd };
   },
 
   async status(credentials, ref, options): Promise<ProviderInstanceStatus> {

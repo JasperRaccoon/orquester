@@ -206,7 +206,7 @@ export const massedAdapter: BoxProviderAdapter = {
     const sshKeyId = num(keyData?.sshKey?.id);
     const keyName = str(keyData?.sshKey?.name) ?? request.name;
 
-    let uuid: string | null = null;
+    let uuid: string | null;
     try {
       // One attempt: launch has no idempotency key.
       const { data } = await providerRequest<{ response?: string; warning?: string }>(
@@ -229,14 +229,15 @@ export const massedAdapter: BoxProviderAdapter = {
         options
       );
       uuid = str(data?.response);
+      if (!uuid) throw new Error(`${PROVIDER}: the launch response carried no instance id`);
     } catch (error) {
-      // A 4xx launched nothing: drop the key again. Anything else may have launched; destroy removes it.
-      if (sshKeyId !== null && error instanceof ProviderHttpError && error.status >= 400 && error.status < 500) {
-        await deleteSshKey(credentials, sshKeyId, options).catch(() => undefined);
+      // Drop the key here: without an instance nothing else finds it. A launch cut off by the daemon's
+      // stop may have started one, which the next daemon takes over with its key.
+      if (sshKeyId !== null && !options.signal.aborted) {
+        await deleteSshKey(credentials, sshKeyId, { signal: AbortSignal.timeout(30_000) }).catch(() => undefined);
       }
       throw error;
     }
-    if (!uuid) throw new Error(`${PROVIDER}: the launch response carried no instance id`);
     return {
       ref: { uuid, sshKeyId, product: request.size },
       hourlyUsd: hourly((num(product.instance_type?.price_cents_per_hour) ?? 0) / 100)

@@ -143,6 +143,22 @@ test("hyperstack: a rejected VM create removes the key pair it imported; unknown
   await assert.rejects(hyperstackAdapter.create(creds, sampleCreateRequest({ size: "n3-B200x1", region: "US-1" }), callOptions(t, unknown.fetch)), /not offered/);
 });
 
+test("hyperstack: a VM create that fails on Hyperstack's side removes the key pair too", async (t) => {
+  const { fetch, seen } = routedFetch([
+    { path: "/v1/core/flavors?region=CANADA-1", replies: [{ body: f("flavors.json") }] },
+    { path: "/v1/pricebook", replies: [{ body: f("pricebook.json") }] },
+    { method: "POST", path: "/v1/core/environments", replies: [{ body: f("environment-created.json") }] },
+    { method: "POST", path: "/v1/core/keypairs", replies: [{ body: f("keypair-imported.json") }] },
+    { method: "POST", path: "/v1/core/virtual-machines", replies: [{ status: 503, body: '{"message":"Service unavailable"}' }] },
+    { method: "DELETE", path: "/v1/core/keypair/5521", replies: [{ body: f("keypair-deleted.json") }] }
+  ]);
+  await assert.rejects(
+    hyperstackAdapter.create(creds, sampleCreateRequest({ size: "n3-RTX-A6000x1", region: "CANADA-1", image: "Ubuntu Server 24.04 LTS (Noble Numbat)" }), callOptions(t, fetch)),
+    /Service unavailable/
+  );
+  assert.equal(seen.filter((call) => call.method === "DELETE").length, 1);
+});
+
 test("hyperstack: status maps VM states and 404 → gone", async (t) => {
   const running = routedFetch([{ path: "/v1/core/virtual-machines/7613", replies: [{ body: f("vm-get.json") }] }]);
   assert.deepEqual(await hyperstackAdapter.status(creds, { vmId: 7613 }, callOptions(t, running.fetch)), {

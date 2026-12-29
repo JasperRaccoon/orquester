@@ -93,6 +93,34 @@ test("massed: a refused launch removes the key; the launch is never retried", as
   await assert.rejects(massedAdapter.create(creds, sampleCreateRequest({ size: "gpu_8x_b200", region: "any" }), callOptions(t, unknown.fetch)), /unknown product/);
 });
 
+test("massed: a launch that fails on Massed's side removes the key; one cut off by the daemon's stop keeps it", async (t) => {
+  const routes = (launch: { status?: number; body: string }) => [
+    { path: "/api/v1/gpu-inventory", replies: [{ body: f("gpu-inventory.json") }] },
+    { method: "POST", path: "/api/v1/ssh-keys", replies: [{ body: f("ssh-key-created.json") }] },
+    { method: "POST", path: "/api/v1/instance/launch", replies: [launch] },
+    { method: "DELETE", path: "/api/v1/ssh-keys/412", replies: [{ body: f("ssh-key-deleted.json") }] }
+  ];
+  const request = sampleCreateRequest({ size: "gpu_1x_a6000", region: "us-central-1", image: "3" });
+  for (const [launch, message] of [
+    [{ status: 503, body: '{"message":"Service unavailable"}' }, /Service unavailable/],
+    [{ body: "{}" }, /carried no instance id/]
+  ] as const) {
+    const { fetch, seen } = routedFetch(routes(launch));
+    await assert.rejects(massedAdapter.create(creds, request, callOptions(t, fetch)), message);
+    assert.equal(seen.filter((call) => call.method === "DELETE").length, 1);
+  }
+
+  const stop = new AbortController();
+  const stopped = routedFetch(routes({ body: "{}" }));
+  callOptions(t, (async (url: string, init: RequestInit) => {
+    if (url.endsWith("/instance/launch")) stop.abort(new Error("the daemon stops"));
+    init.signal!.throwIfAborted();
+    return stopped.fetch(url, init);
+  }) as typeof fetch);
+  await assert.rejects(massedAdapter.create(creds, request, { signal: stop.signal }), /the daemon stops/);
+  assert.ok(!stopped.seen.some((call) => call.method === "DELETE"));
+});
+
 test("massed: status maps booted/booting/terminated and 404 → gone", async (t) => {
   const running = routedFetch([{ path: `/api/v1/instance/${UUID}`, replies: [{ body: f("instance.json") }] }]);
   assert.deepEqual(await massedAdapter.status(creds, { uuid: UUID }, callOptions(t, running.fetch)), {
