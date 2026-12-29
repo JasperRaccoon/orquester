@@ -13,6 +13,8 @@
  * throwing inside the demux.
  */
 
+import { isRecord } from "@orquester/config/json";
+
 // ---------------------------------------------------------------------------
 // Event names
 // ---------------------------------------------------------------------------
@@ -333,10 +335,6 @@ export interface OpenCodeRawEvent {
 }
 
 const HANDLED = new Set<string>(HANDLED_EVENT_TYPES);
-
-export function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 /** A frame off the SSE stream, before any type check. */
 export function asRawEvent(value: unknown): OpenCodeRawEvent | null {

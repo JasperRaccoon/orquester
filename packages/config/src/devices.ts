@@ -15,6 +15,7 @@
  */
 
 import { z } from "zod";
+import { isRecord } from "./json.ts";
 
 // ---------------------------------------------------------------------------
 // Settings
@@ -300,8 +301,6 @@ const poolSchema = z
   })
   .passthrough();
 
-const isPlainObject = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
-
 const vphoneSource = z.string().trim().refine(isVphoneSource).nullable().catch(null);
 const vphoneHostSchema = z
   .object({
@@ -319,9 +318,9 @@ const vphoneHostSchema = z
 function splitVphoneHosts(value: unknown): { kept: [string, Record<string, unknown>][]; dropped: Record<string, unknown> } {
   const kept: [string, Record<string, unknown>][] = [];
   const dropped: Record<string, unknown> = {};
-  if (!isPlainObject(value)) return { kept, dropped };
+  if (!isRecord(value)) return { kept, dropped };
   for (const [key, entry] of Object.entries(value)) {
-    if (kept.length < DEVICES_VPHONE_HOSTS_MAX && DEVICES_VPHONE_HOST_KEY.test(key) && isPlainObject(entry)) kept.push([key, entry]);
+    if (kept.length < DEVICES_VPHONE_HOSTS_MAX && DEVICES_VPHONE_HOST_KEY.test(key) && isRecord(entry)) kept.push([key, entry]);
     else dropped[key] = entry;
   }
   return { kept, dropped };
@@ -338,7 +337,7 @@ const researchSchema = z.object({ vphoneHosts: vphoneHostsSchema }).passthrough(
 
 // A missing or non-object section reads as `{}`, so each of its fields takes its own default.
 const section = <T extends z.ZodTypeAny>(schema: T) =>
-  z.preprocess((value) => (isPlainObject(value) ? value : {}), schema);
+  z.preprocess((value) => (isRecord(value) ? value : {}), schema);
 
 export const devicesSettingsSchema = z
   .object({
@@ -359,9 +358,9 @@ export const devicesSettingsSchema = z
  * stays the Linux hosts' limit.
  */
 function adoptLegacyRentSwitch(record: Record<string, unknown>): Record<string, unknown> {
-  const ios = isPlainObject(record.ios) ? record.ios : null;
+  const ios = isRecord(record.ios) ? record.ios : null;
   if (!ios) return record;
-  const pool = isPlainObject(record.pool) ? { ...record.pool } : {};
+  const pool = isRecord(record.pool) ? { ...record.pool } : {};
   let changed = false;
   if (typeof pool.rentWithoutAsking !== "boolean" && ios.rentWithoutAsking === true) {
     pool.rentWithoutAsking = true;
@@ -384,7 +383,7 @@ function adoptLegacyRentSwitch(record: Record<string, unknown>): Record<string, 
 
 /** Any value → valid settings, field by field (unknown keys kept). Never throws. */
 export function readDevicesSettings(value: unknown): DevicesSettings {
-  const record = isPlainObject(value) ? adoptLegacyRentSwitch(value) : {};
+  const record = isRecord(value) ? adoptLegacyRentSwitch(value) : {};
   return devicesSettingsSchema.parse(record) as DevicesSettings;
 }
 
@@ -416,7 +415,7 @@ export function parseDevicesSettingsFile(raw: unknown): DevicesSettingsFile {
     throw new Error(`Not a version-${DEVICES_SETTINGS_VERSION} devices settings file (version ${JSON.stringify(record.version)})`);
   }
   const extra = Object.fromEntries(Object.entries(record).filter(([key]) => key !== "version" && key !== "settings"));
-  const research = isPlainObject(record.settings) && isPlainObject(record.settings.research) ? record.settings.research : null;
+  const research = isRecord(record.settings) && isRecord(record.settings.research) ? record.settings.research : null;
   const dropped = splitVphoneHosts(research?.vphoneHosts).dropped;
   return {
     version: DEVICES_SETTINGS_VERSION,
@@ -472,7 +471,7 @@ function mergeObject(target: Record<string, unknown>, patch: Record<string, unkn
   const next = { ...target };
   for (const [key, value] of Object.entries(patch)) {
     if (value === undefined) continue;
-    next[key] = isPlainObject(value) ? mergeObject(isPlainObject(next[key]) ? next[key] : {}, value) : value;
+    next[key] = isRecord(value) ? mergeObject(isRecord(next[key]) ? next[key] : {}, value) : value;
   }
   return next;
 }

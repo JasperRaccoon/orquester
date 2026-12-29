@@ -13,6 +13,7 @@
 // `validateWorkflow` (@orquester/api), never on read.
 
 import { z } from "zod";
+import { isRecord } from "./json.ts";
 
 // ---------------------------------------------------------------------------
 // Primitives
@@ -208,12 +209,12 @@ export type AccountPolicy = z.infer<typeof accountPolicySchema>;
  * out, and keys this build does not know are kept. Undefined when `value` is not an object.
  */
 export function readAccountPolicy(value: unknown): AccountPolicy | undefined {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
+  if (!isRecord(value)) return undefined;
   const shape = accountPolicySchema.shape;
   const scopedRule = shape.scoped.unwrap().element;
   const fields: Record<string, z.ZodTypeAny> = shape;
   const out: Record<string, unknown> = {};
-  for (const [key, field] of Object.entries(value as Record<string, unknown>)) {
+  for (const [key, field] of Object.entries(value)) {
     if (key === "__proto__") continue;
     if (key === "accounts" && Array.isArray(field)) {
       out.accounts = field.filter((item): item is string => typeof item === "string" && item.length > 0);
@@ -709,8 +710,8 @@ export function createDefaultWorkflowStateFile(): WorkflowStateFile {
 
 function tolerantRecord<T>(raw: unknown, schema: z.ZodType<T, z.ZodTypeDef, unknown>): Record<string, T> {
   const out: Record<string, T> = {};
-  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return out;
-  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+  if (!isRecord(raw)) return out;
+  for (const [key, value] of Object.entries(raw)) {
     const parsed = schema.safeParse(value);
     if (parsed.success) out[key] = parsed.data;
   }
@@ -719,7 +720,7 @@ function tolerantRecord<T>(raw: unknown, schema: z.ZodType<T, z.ZodTypeDef, unkn
 
 /** Tolerant throughout: state is a cache of progress — a bad entry is dropped, never fatal. */
 export function parseWorkflowStateFile(raw: unknown): WorkflowStateFile {
-  const record = raw !== null && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+  const record = isRecord(raw) ? raw : {};
   const etagSchema = z.object({ etag: z.string(), body: z.unknown() });
   return {
     version: 1,
@@ -774,10 +775,6 @@ export function createDefaultWorkflowSecretsFile(): WorkflowSecretsFile {
   };
 }
 
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
 /** Throws on a foreign version (the daemon moves the file aside); tolerant per entry otherwise. */
 export function parseWorkflowSecretsFile(raw: unknown): WorkflowSecretsFile {
   const outer = z
@@ -787,11 +784,11 @@ export function parseWorkflowSecretsFile(raw: unknown): WorkflowSecretsFile {
       workflows: z.unknown().optional()
     })
     .safeParse(raw);
-  if (!outer.success || !isPlainRecord(raw)) {
+  if (!outer.success || !isRecord(raw)) {
     throw new Error("Not a version-1 workflow secrets file");
   }
-  if (raw.global !== undefined && !isPlainRecord(raw.global)) throw new Error("Not a version-1 workflow secrets file");
-  if (raw.workflows !== undefined && !isPlainRecord(raw.workflows)) throw new Error("Not a version-1 workflow secrets file");
+  if (raw.global !== undefined && !isRecord(raw.global)) throw new Error("Not a version-1 workflow secrets file");
+  if (raw.workflows !== undefined && !isRecord(raw.workflows)) throw new Error("Not a version-1 workflow secrets file");
   const file = createDefaultWorkflowSecretsFile();
   const rejected = file.rejected;
   /** Accepted entries into `into`; the rest into `aside` (verbatim). */
@@ -804,7 +801,7 @@ export function parseWorkflowSecretsFile(raw: unknown): WorkflowSecretsFile {
   };
   named((raw.global as Record<string, unknown> | undefined) ?? {}, file.global, rejected.global);
   for (const [id, value] of Object.entries((raw.workflows as Record<string, unknown> | undefined) ?? {})) {
-    if (!isPlainRecord(value) || id.length === 0) {
+    if (!isRecord(value) || id.length === 0) {
       rejected.workflows[id] = value;
       continue;
     }
@@ -828,7 +825,7 @@ export function serializeWorkflowSecretsFile(file: WorkflowSecretsFile): Record<
   for (const [id, value] of Object.entries(rejected.workflows)) workflows[id] = value;
   for (const [id, scope] of Object.entries(file.workflows)) {
     const aside = rejected.workflows[id];
-    workflows[id] = Object.assign(nullProtoRecord<unknown>(), isPlainRecord(aside) ? aside : {}, scope);
+    workflows[id] = Object.assign(nullProtoRecord<unknown>(), isRecord(aside) ? aside : {}, scope);
   }
   return Object.assign(nullProtoRecord<unknown>(), file.extra, { version: 1, global, workflows });
 }

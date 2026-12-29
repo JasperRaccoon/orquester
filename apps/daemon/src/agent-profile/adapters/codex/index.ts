@@ -42,6 +42,7 @@
  *   with a warning, and can only be deleted (or copied to another agent).
  */
 
+import { errorText } from "../../../error-text.ts";
 import { SecretDigester } from "../../infra/secret-digest.ts";
 import { randomUUID } from "node:crypto";
 import { realpath, stat } from "node:fs/promises";
@@ -63,6 +64,7 @@ import {
   type ProfileItemWarning
 } from "@orquester/api";
 import { agentProfileImportsDir, agentProfileStashDir } from "@orquester/config";
+import { isRecord } from "@orquester/config/json";
 import { CodexRpcError } from "../../../agent-host/adapters/codex/protocol.ts";
 import { profileErrors } from "../../errors.ts";
 import {
@@ -204,16 +206,8 @@ interface Loaded {
 
 const USER_SOURCE = { type: "user", label: "User" } as const;
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 function record(value: unknown): Record<string, unknown> {
   return isRecord(value) ? value : {};
-}
-
-function message(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 async function realOrSelf(path: string): Promise<string> {
@@ -368,7 +362,7 @@ export class CodexProfileAdapter implements ProfileAdapter {
 
   private warn(what: string, error: unknown): void {
     this.ctx.logger.warn(
-      `agent-profile codex: ${what}: ${redactCliOutput(message(error), { homeDirs: [this.ctx.homes.home] })}`
+      `agent-profile codex: ${what}: ${redactCliOutput(errorText(error), { homeDirs: [this.ctx.homes.home] })}`
     );
   }
 
@@ -397,7 +391,7 @@ export class CodexProfileAdapter implements ProfileAdapter {
     if (configResult.status === "fulfilled") {
       userConfig = configResult.value;
     } else if (installed) {
-      configError = message(configResult.reason);
+      configError = errorText(configResult.reason);
       fileErrors.push({ path: this.configPath, message: configError });
     }
     const skillsList = skillsResult.status === "fulfilled" ? skillsResult.value : null;
@@ -415,7 +409,7 @@ export class CodexProfileAdapter implements ProfileAdapter {
       hooksText = await readTextIfExists(this.hooksPath);
       hooksDoc = hooksText === null ? emptyHooksDocument() : parseHooksDocument(hooksText);
     } catch (error) {
-      hooksError = message(error);
+      hooksError = errorText(error);
       fileErrors.push({ path: this.hooksPath, message: hooksError });
     }
     const hookEntries = hooksDoc === null ? [] : listHookEntries(hooksDoc);
@@ -439,7 +433,7 @@ export class CodexProfileAdapter implements ProfileAdapter {
     try {
       instructions = (await this.readInstructions()).info;
     } catch (error) {
-      fileErrors.push({ path: this.instructionsPath, message: message(error) });
+      fileErrors.push({ path: this.instructionsPath, message: errorText(error) });
       instructions = { path: this.instructionsPath, exists: true, bytes: 0, lines: 0, revision: "", warnings: [] };
     }
 
@@ -564,7 +558,7 @@ export class CodexProfileAdapter implements ProfileAdapter {
       try {
         scanned = await scanSkills(root);
       } catch (error) {
-        fileErrors.push({ path: root, message: message(error) });
+        fileErrors.push({ path: root, message: errorText(error) });
         return;
       }
       for (const skill of scanned) {
@@ -895,7 +889,7 @@ export class CodexProfileAdapter implements ProfileAdapter {
     try {
       commands = await scanCommands(this.promptsRoot, { nested: false });
     } catch (error) {
-      fileErrors.push({ path: this.promptsRoot, message: message(error) });
+      fileErrors.push({ path: this.promptsRoot, message: errorText(error) });
       return;
     }
     for (const command of commands) {
@@ -1751,7 +1745,7 @@ function parseDocumentOrUnreadable(path: string, text: string): { frontmatter: R
     const { frontmatter, body } = parseMarkdownDocument(text);
     return { frontmatter, body };
   } catch (error) {
-    throw profileErrors.unreadable(path, message(error));
+    throw profileErrors.unreadable(path, errorText(error));
   }
 }
 

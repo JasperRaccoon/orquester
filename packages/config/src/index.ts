@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isRecord } from "./json.ts";
 import { KNOWLEDGE_ROOT_GRAPH_ID } from "./knowledge-graphs.ts";
 import { readAccountPolicy, type AccountPolicy } from "./workflows.ts";
 
@@ -1288,9 +1289,6 @@ export type UsageHistoryFileRead =
   /** `version` null: not a ledger at all; else a ledger of another version. */
   | { ok: false; version: number | null };
 
-const isPlainObject = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === "object" && !Array.isArray(value);
-
 function parseUsageHistoryRow(row: unknown[], sessions: unknown[], cwds: unknown[]): UsageHistoryRow | null {
   const [source, agent, model, speed, hour, cwdIndex] = row;
   if (!USAGE_HISTORY_SOURCES.includes(source as never) || !USAGE_HISTORY_SPEEDS.includes(speed as never)) return null;
@@ -1323,7 +1321,7 @@ function parseUsageHistoryRow(row: unknown[], sessions: unknown[], cwds: unknown
  * whose hour is before `minHour` are left out (retention).
  */
 export function parseUsageHistoryFile(raw: unknown, opts: { minHour?: number } = {}): UsageHistoryFileRead {
-  if (!isPlainObject(raw) || typeof raw.version !== "number") return { ok: false, version: null };
+  if (!isRecord(raw) || typeof raw.version !== "number") return { ok: false, version: null };
   if (raw.version !== USAGE_HISTORY_VERSION) return { ok: false, version: raw.version };
   const { version: _version, recordedSince, sessions, cwds, buckets, ...extra } = raw;
   const file: UsageHistoryFile = {
@@ -1646,10 +1644,6 @@ export function parseAppConfig(value: unknown): AppConfig {
 /** The `app.json` groups a client writes as a whole object, which an update merges field-wise. */
 const APP_CONFIG_GROUPS: ReadonlySet<string> = new Set(["usage", "agents"]);
 
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
 /**
  * Apply a client's `PUT /api/config/app` body to what `app.json` holds now, without losing what the
  * client does not know.
@@ -1666,18 +1660,18 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
  * merge, so known fields are normalized and unknown ones survive.
  */
 export function applyAppConfigUpdate(storedRaw: unknown, update: unknown): { config: AppConfig; stored: Record<string, unknown> } {
-  const base = isPlainRecord(storedRaw) ? storedRaw : {};
-  const patch = isPlainRecord(update) ? update : {};
+  const base = isRecord(storedRaw) ? storedRaw : {};
+  const patch = isRecord(update) ? update : {};
   const merged: Record<string, unknown> = { ...base };
   for (const [key, value] of Object.entries(patch)) {
     const current = base[key];
-    merged[key] = APP_CONFIG_GROUPS.has(key) && isPlainRecord(value) && isPlainRecord(current) ? { ...current, ...value } : value;
+    merged[key] = APP_CONFIG_GROUPS.has(key) && isRecord(value) && isRecord(current) ? { ...current, ...value } : value;
   }
   const config = parseAppConfig(merged);
   const stored: Record<string, unknown> = { ...merged };
   for (const [key, value] of Object.entries(config)) {
     const raw = merged[key];
-    stored[key] = isPlainRecord(value) && isPlainRecord(raw) ? { ...raw, ...value } : value;
+    stored[key] = isRecord(value) && isRecord(raw) ? { ...raw, ...value } : value;
   }
   return { config, stored };
 }

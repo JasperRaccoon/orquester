@@ -17,6 +17,7 @@ import {
   USAGE_MODEL_ID_MAX,
   type UsagePricingFile
 } from "@orquester/config";
+import { isRecord } from "@orquester/config/json";
 
 import { writeFileAtomic } from "./agent-hooks.ts";
 import { aliasesHaveCycle, pricingTable, setUsagePricingConfig, type UsagePricingConfig } from "./usage-pricing.ts";
@@ -32,8 +33,6 @@ export class UsagePricingUnavailableError extends Error {
 }
 
 const RATE_FIELDS = ["input", "output", "cacheRead", "cacheWrite5m", "cacheWrite1h"] as const;
-
-const isRecord = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
 
 function modelId(raw: string): string {
   const id = normalizeUsageModelId(raw);

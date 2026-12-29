@@ -31,6 +31,7 @@ import {
   type AgentHostRegistryEntry,
   type RuntimePlatform
 } from "@orquester/config";
+import { isRecord } from "@orquester/config/json";
 import { codeStampsDiffer } from "../agent-host/support/code-stamp.ts";
 import {
   AGENT_HOST_ENV,
@@ -2921,10 +2922,6 @@ export function legacyGoalTurnOf(body: unknown): LegacyGoalTurn | null {
     turnId: activeTurnId,
     startedAt: Number.isFinite(startedAt) ? startedAt : null
   };
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 /**

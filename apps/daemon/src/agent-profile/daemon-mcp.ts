@@ -64,6 +64,7 @@ import {
   type DaemonPointingReason,
   type DaemonPointingServer
 } from "@orquester/api";
+import { isRecord } from "@orquester/config/json";
 import type { AgentHomes } from "./adapters/types.ts";
 import { parseToml, isTable, type TomlTable } from "./adapters/grok/toml-patch.ts";
 import { parseJsoncObject } from "./adapters/opencode/jsonc.ts";
@@ -109,10 +110,6 @@ const OPENCODE_FILES = ["config.json", "opencode.json", "opencode.jsonc"] as con
 const OPENCODE_PROJECT_FILES = ["opencode.json", "opencode.jsonc"] as const;
 /** A config file larger than this is not read (no CLI config is close). */
 const MAX_CONFIG_BYTES = 8 * 1024 * 1024;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
 
 function strings(value: unknown): string[] {
   if (typeof value === "string") return [value];

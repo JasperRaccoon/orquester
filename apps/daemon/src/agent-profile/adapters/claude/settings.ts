@@ -18,15 +18,12 @@
  * - `hooks.<Event>[group].hooks[handler]` — user hooks.
  */
 
+import { isRecord } from "@orquester/config/json";
 import { isManagedGroup } from "../../../agent-hooks.ts";
 import { hookItemId, type ProfileBackups, readTextIfExists, writeProfileFileVerified } from "../../infra/index.ts";
 import { profileErrors } from "../../errors.ts";
 
 export type SettingsDoc = Record<string, unknown>;
-
-export function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 /**
  * A JSON parser's complaint without the text it quotes. V8's `SyntaxError`

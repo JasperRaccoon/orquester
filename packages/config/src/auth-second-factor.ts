@@ -21,6 +21,7 @@
 // **Any change to an existing field's TYPE or MEANING must bump the file `version`.**
 
 import { z } from "zod";
+import { isRecord } from "./json.ts";
 
 export const authTotpRecordSchema = z
   .object({
@@ -66,10 +67,6 @@ export function createDefaultAuthSecondFactorFile(): AuthSecondFactorFile {
 
 const KNOWN_KEYS = new Set(["version", "totp", "recoveryCodes", "lastFailedChallenge"]);
 
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
 /**
  * Read `auth-second-factor.json`. THROWS on anything that is not a version-1 file (not an object,
  * another `version`, a `totp` that does not read, `recoveryCodes` not a list): the caller must then
@@ -77,7 +74,7 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
  * a notice, not a credential).
  */
 export function parseAuthSecondFactorFile(raw: unknown): AuthSecondFactorFile {
-  if (!isPlainRecord(raw)) throw new Error("Not a second-factor file (not an object)");
+  if (!isRecord(raw)) throw new Error("Not a second-factor file (not an object)");
   if (raw.version !== 1) {
     throw new Error(`Not a version-1 second-factor file (version ${JSON.stringify(raw.version)})`);
   }

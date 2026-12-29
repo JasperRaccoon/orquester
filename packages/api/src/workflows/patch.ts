@@ -15,6 +15,7 @@ import {
   type WorkflowNode,
   type WorkflowProject
 } from "@orquester/config";
+import { isRecord } from "@orquester/config/json";
 
 import { defaultNodeConfig, defaultNodeName } from "./block-types.ts";
 import { rewriteNodeReferences } from "./expressions.ts";
@@ -52,10 +53,6 @@ export interface PatchEnvironment {
 }
 
 const nowIso = (env: PatchEnvironment): string => (typeof env.now === "function" ? env.now() : env.now).toISOString();
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
 
 const firstIssue = (issues: readonly Parameters<typeof issueText>[0][]): string => (issues[0] ? issueText(issues[0]) : "invalid");
 

@@ -36,6 +36,7 @@
  */
 
 import { dirname, isAbsolute, join, resolve, sep } from "node:path";
+import { isRecord } from "@orquester/config/json";
 import { parseMarkdownDocument } from "../agent-profile/infra/frontmatter.ts";
 import { HostProjectFs, type ProjectFs, type ProjectFsDirEntry } from "../boxes/remote/fs/project-fs.ts";
 
@@ -98,14 +99,10 @@ async function frontmatterName(file: string, fs: ClaudeNamesFs): Promise<string 
 export async function readJsonObject(file: string, fs: ClaudeNamesFs = HOST_FS): Promise<Doc | null> {
   try {
     const value: unknown = JSON.parse(await readText(file, fs));
-    return isPlainObject(value) ? value : null;
+    return isRecord(value) ? value : null;
   } catch {
     return null;
   }
-}
-
-export function isPlainObject(value: unknown): value is Doc {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 /**
@@ -208,7 +205,7 @@ export async function claudePluginEntryIds(root: string, pluginName: string, man
       commandNames.push(path.slice(path.lastIndexOf(sep) + 1, -".md".length));
     }
   }
-  if (isPlainObject(plugin.commands)) {
+  if (isRecord(plugin.commands)) {
     // The object form names its commands itself.
     commandNames.push(...Object.keys(plugin.commands));
   }
@@ -282,10 +279,10 @@ export async function claudeProjectMcpServers(cwd: string, fs: ClaudeNamesFs = H
 /** `{ mcpServers: { … } }` (or a bare map) → its object-valued entries. */
 export function mcpServersOf(doc: Doc | null): Record<string, Doc> {
   if (doc === null) return {};
-  const map = isPlainObject(doc.mcpServers) ? doc.mcpServers : doc;
+  const map = isRecord(doc.mcpServers) ? doc.mcpServers : doc;
   const out: Record<string, Doc> = {};
   for (const [name, def] of Object.entries(map)) {
-    if (isPlainObject(def)) out[name] = def;
+    if (isRecord(def)) out[name] = def;
   }
   return out;
 }
@@ -294,7 +291,7 @@ export function mcpServersOf(doc: Doc | null): Record<string, Doc> {
 export async function claudeInstalledPluginIds(configDir: string): Promise<string[]> {
   const doc = await readJsonObject(join(configDir, "plugins", "installed_plugins.json"));
   if (doc === null) return [];
-  const plugins = isPlainObject(doc.plugins) ? doc.plugins : doc;
+  const plugins = isRecord(doc.plugins) ? doc.plugins : doc;
   return Object.keys(plugins).filter((id) => id.includes("@"));
 }
 

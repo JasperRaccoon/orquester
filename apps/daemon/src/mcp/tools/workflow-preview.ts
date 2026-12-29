@@ -46,6 +46,7 @@ import {
 } from "@orquester/api";
 
 import { agentAdapterLabel } from "@orquester/api/agent-chat";
+import { isRecord } from "@orquester/config/json";
 import { canonicalProject, projectNamesFor } from "../addressing.ts";
 import type { ScopeClaim, ToolCaller } from "../catalog/contract.ts";
 import type { DaemonApi, DaemonResponse } from "../daemon-api.ts";
@@ -55,10 +56,6 @@ import { clipText } from "../result.ts";
 // ---------------------------------------------------------------------------
 // Route helpers
 // ---------------------------------------------------------------------------
-
-export function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
 
 const ERROR_HINTS: Record<string, string> = {
   WORKFLOW_NOT_FOUND: " list_workflows shows the workflows and their ids.",

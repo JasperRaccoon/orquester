@@ -15,8 +15,8 @@
 
 import type { CanUseTool, EffortLevel, Options as ClaudeQueryOptions } from "@anthropic-ai/claude-agent-sdk";
 import type { ModelSelection, ProviderModel, RuntimeMode } from "@orquester/api/agent-chat";
+import { isRecord } from "@orquester/config/json";
 
-import { isPlainObject } from "../../../agent-isolation/claude-names.ts";
 import { CLAUDE_QUESTION_PREVIEW_FORMAT } from "./questions.ts";
 import { CLAUDE_PROFILE_ENV, type ClaudeProfileLaunch, type ClaudeProfileLaunchFiles } from "./profile-launch.ts";
 import { claudeDeniedMcpServers, claudeDisallowedTools, claudeSessionToolsHooks, type ClaudeSessionToolsLaunch } from "./session-tools.ts";
@@ -385,14 +385,14 @@ function buildProfileFiles(
   ];
   // The chat's NODE_OPTIONS joins the carried env rather than replacing it.
   const env = {
-    ...(isPlainObject(carried.env) ? carried.env : {}),
-    ...(isPlainObject(chatSettings.env) ? chatSettings.env : {})
+    ...(isRecord(carried.env) ? carried.env : {}),
+    ...(isRecord(chatSettings.env) ? chatSettings.env : {})
   };
   // One file here, so the CLI's own per-model merge of the two never happens: done by hand.
-  const modelSettings: Record<string, unknown> = { ...(isPlainObject(carried.modelSettings) ? carried.modelSettings : {}) };
-  for (const [model, own] of Object.entries(isPlainObject(chatSettings.modelSettings) ? chatSettings.modelSettings : {})) {
+  const modelSettings: Record<string, unknown> = { ...(isRecord(carried.modelSettings) ? carried.modelSettings : {}) };
+  for (const [model, own] of Object.entries(isRecord(chatSettings.modelSettings) ? chatSettings.modelSettings : {})) {
     const before = modelSettings[model];
-    modelSettings[model] = isPlainObject(before) && isPlainObject(own) ? { ...before, ...own } : own;
+    modelSettings[model] = isRecord(before) && isRecord(own) ? { ...before, ...own } : own;
   }
   const settings: Record<string, unknown> = {
     ...carried,

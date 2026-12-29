@@ -56,6 +56,7 @@ import {
   type WorkflowWriteResponse
 } from "@orquester/api";
 import { parseWorkflowsFile } from "@orquester/config";
+import { isRecord } from "@orquester/config/json";
 import { writeFileAtomic } from "../agent-hooks.ts";
 import type { Broadcaster } from "../broadcaster.ts";
 import type { WorkflowStore } from "./contracts.ts";
@@ -75,10 +76,6 @@ export interface WorkflowServiceOptions {
   sessionProfileIds?: () => readonly string[] | undefined;
   /** The host's agent catalogue (agent/validation-catalog.ts), when read — validation context. */
   agentCatalog?: () => WorkflowAgentCatalog | undefined;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
 function patchError(error: unknown, what: "op" | "item"): WorkflowError {

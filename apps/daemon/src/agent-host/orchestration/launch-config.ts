@@ -27,9 +27,10 @@
 
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join } from "node:path";
+import { isRecord } from "@orquester/config/json";
 
 import type { HostThreadBox, HostThreadProfile, HostThreadServerPool } from "../host-protocol.ts";
-import { isRecord, parseHostThreadBox, stringList, stringRecord } from "../boxes/launch-info.ts";
+import { parseHostThreadBox, stringList, stringRecord } from "../boxes/launch-info.ts";
 
 export interface ThreadLaunchConfig {
   /** Layered over the adapter's own extras; the daemon's values win. */

@@ -23,6 +23,7 @@ import {
   type DevicesSettingsPatch,
   type DevicesVphoneHostSettings
 } from "@orquester/config";
+import { isRecord } from "@orquester/config/json";
 
 import { sessionToolNameOfData, sessionToolReferences } from "./agent-chat/session-tools.ts";
 import type { MachineProblem } from "./machines.ts";
@@ -1121,10 +1122,6 @@ export interface DeviceSetupEventPayload {
 // ---------------------------------------------------------------------------
 
 export type DeviceParseResult<T> = { ok: true; value: T } | { ok: false; message: string };
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
 
 const ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:@/-]{0,255}$/;
 const APP_ID_PATTERN = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,254}$/;

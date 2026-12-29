@@ -33,12 +33,13 @@ import type {
   ThreadSnapshot,
   TurnTokenUsage
 } from "@orquester/api/agent-chat";
+import { isRecord } from "@orquester/config/json";
 
 import { stripAttachmentPathLines } from "../attachment-lines.ts";
 import { stripForkHandoff } from "../../orchestration/fork.ts";
 import { isHostRestartPrompt } from "../../orchestration/pending-wake.ts";
 import { isoFromEpochMs, toToolLifecycleItemType } from "./normalize.ts";
-import { isRecord, type OpenCodeMessageInfo, type OpenCodePart } from "./protocol.ts";
+import type { OpenCodeMessageInfo, OpenCodePart } from "./protocol.ts";
 
 /** Replayed turns produce no usable per-turn usage — see the module header. */
 const UNAVAILABLE_USAGE: TurnTokenUsage = {

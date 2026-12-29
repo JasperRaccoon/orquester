@@ -15,9 +15,9 @@
 import { stat } from "node:fs/promises";
 import { isAbsolute } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isRecord } from "@orquester/config/json";
 import { profileErrors } from "../../errors.ts";
 import { assertInside } from "../../infra/index.ts";
-import { isJsonObject } from "./jsonc.ts";
 
 /** A command's settings besides its template (body), with their types. */
 const COMMAND_FIELDS = {
@@ -54,7 +54,7 @@ function checkField(key: CommandField, value: unknown, fromDraft: boolean): void
 /** A draft may set only OpenCode's command keys (`null` removes any key). */
 export function checkCommandDraftFrontmatter(frontmatter: unknown): Record<string, unknown> {
   if (frontmatter === undefined) return {};
-  if (!isJsonObject(frontmatter)) {
+  if (!isRecord(frontmatter)) {
     throw profileErrors.invalidItem("The command's frontmatter must be a set of fields.");
   }
   for (const [key, value] of Object.entries(frontmatter)) {

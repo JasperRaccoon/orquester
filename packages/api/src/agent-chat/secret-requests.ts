@@ -23,6 +23,8 @@
  * record, the tool row's `secretRequest` reference).
  */
 
+import { isRecord } from "@orquester/config/json";
+
 /** The session tool's bare name. */
 export const SECRET_REQUEST_TOOL_NAME = "request_secret";
 
@@ -112,10 +114,6 @@ export interface SecretRequestRecord {
   name: string;
   purpose?: string;
   outcome: SecretRequestOutcome;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
 /** True for a result object of `request_secret` (with or without its value). */

@@ -11,10 +11,10 @@
  * daemon's code and message only.
  */
 
+import { isRecord } from "@orquester/config/json";
 import type { AgentTokenGrant, BoxSyncScope, BoxTranscriptRequest } from "../../boxes/contracts.ts";
 import { postToDaemon } from "../daemon-request.ts";
 import { daemonRoutesForHost, type BoxSyncRequest, type BoxTokenRequest } from "../host-protocol.ts";
-import { isRecord } from "./launch-info.ts";
 
 /** The token broker, as a box launch sees it. */
 export interface BoxTokenSource {

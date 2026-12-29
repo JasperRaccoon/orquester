@@ -18,6 +18,7 @@
 // same two texts (`loopTemplate`) and session choice (`chooseLoopSession`) for its own later pass.
 
 import { escapePromptVariables, frameUntrustedValue, promptDataNote, type SessionSummary } from "@orquester/api";
+import { isRecord } from "@orquester/config/json";
 
 import { listSessions, ToolError, type DaemonApi } from "../../chat-client/index.ts";
 import type { Clock, NodeLoopContext, WorkflowLogger } from "../contracts.ts";
@@ -33,10 +34,6 @@ const PREVIOUS_TEXT_BYTES = 8 * 1024;
 const PREVIOUS_OUTPUTS_BYTES = 8 * 1024;
 /** How long a `continue` waits for the previous chat to settle (a reset stopped it mid-turn). */
 const IDLE_WAIT_MS = 120_000;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
 
 /** "Workflow loop: pass 2 of up to 3." */
 export function loopHeader(loop: NodeLoopContext): string {

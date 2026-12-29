@@ -23,6 +23,7 @@ import {
   type ThreadSnapshotPayload,
   type TurnDiffResponse
 } from "@orquester/api/agent-chat";
+import { isRecord } from "@orquester/config/json";
 import { canonicalProject, resolveProject } from "../addressing.ts";
 import { ACCOUNT_SPEND, boxAccountCard, exposedBox, requireBoxAccountCard, type BoxAccountExposure } from "./boxes.ts";
 import { findAgent, loadAgents, resolveModelSelection, validateAccountId, type ResolvedSelection } from "../agents.ts";
@@ -581,8 +582,6 @@ const REWIND_WAIT_MS = 10_000;
 const REWIND_RECHECK_MS = 1_000;
 /** What a failed rewind appends, as an `error` activity, for any rewind that failed (orchestrator.ts `revertEffect`). */
 const REVERT_FAILED_ACTIVITY_KIND = "checkpoint.revert.failed";
-
-const isRecord = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === "object" && !Array.isArray(v);
 
 function isRevertFailure(item: ThreadItem): item is ThreadActivityItem {
   return item.kind === "activity" && item.activityKind === REVERT_FAILED_ACTIVITY_KIND;

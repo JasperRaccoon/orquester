@@ -9,13 +9,10 @@
  */
 
 import { BOX_WINDOWS_PATH_PREFIX, hostToBoxPath, type BoxPathMap, type BoxSysInfo } from "@orquester/api";
+import { isRecord } from "@orquester/config/json";
 
 import type { SessionToolingContribution } from "../../boxes/contracts.ts";
 import type { HostThreadBox } from "../host-protocol.ts";
-
-export function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 export function stringList(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string" && entry.length > 0) : [];

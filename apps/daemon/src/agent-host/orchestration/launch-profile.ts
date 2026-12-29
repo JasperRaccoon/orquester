@@ -14,6 +14,7 @@
  * version does not apply to this start) — never Global.
  */
 
+import { isRecord } from "@orquester/config/json";
 import {
   daemonRoutesForHost,
   type ThreadLaunchProfileRequest,
@@ -41,10 +42,6 @@ export type FetchLaunchProfile = (
 export const LAUNCH_PROFILE_TIMEOUT_MS = 120_000;
 
 const MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 /** The daemon's 200 answer, field-wise; null when it is not one. */
 export function parseLaunchProfileResponse(value: unknown): ThreadLaunchProfileResponse | null {

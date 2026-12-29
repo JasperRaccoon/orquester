@@ -36,6 +36,7 @@ import {
 } from "@orquester/api/agent-chat";
 import type { SessionSummary } from "@orquester/api";
 import type { EventEmitter } from "node:events";
+import { isRecord } from "@orquester/config/json";
 
 import type { DaemonApi } from "../mcp/daemon-api.ts";
 import { readThreadHead } from "../mcp/reads.ts";
@@ -409,10 +410,6 @@ export class ChatScheduledPrompts {
       return this.view(sessionId);
     });
   }
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 /** A create body, checked; the turn's own parts are the host's to judge when it is posted. */

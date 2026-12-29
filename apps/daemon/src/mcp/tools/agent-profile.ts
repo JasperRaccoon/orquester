@@ -41,6 +41,7 @@ import {
   type SecretEntryDraft,
   type SecretEntryView
 } from "@orquester/api";
+import { isRecord } from "@orquester/config/json";
 
 import { defineTool, DESTRUCTIVE, READ_ONLY, type AnyOrquesterTool, type CallContext, type ScopeClaim } from "../catalog/contract.ts";
 import { ToolError } from "../errors.ts";
@@ -75,10 +76,6 @@ const MAX_PATH_CHARS = 4_096;
 const MAX_TEXT_CHARS = 4 * 1024 * 1024;
 /** Changes one edit_agent_profile call may carry (one card). */
 export const MAX_PROFILE_CHANGES = 10;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
 
 /** Agent profiles are global: no project, no session. */
 const GLOBAL_SCOPE = (writes: boolean): ScopeClaim => ({ projects: [], sessions: [], reads: writes ? "none" : "metadata", writes, causesTurnIn: [] });

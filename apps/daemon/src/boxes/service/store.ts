@@ -39,6 +39,7 @@ import {
   storedBoxSchema,
   type StoredBox
 } from "@orquester/config";
+import { isRecord } from "@orquester/config/json";
 import { z } from "zod";
 
 import { BoxError } from "./errors.ts";
@@ -72,14 +73,10 @@ const tailscaleSecretsSchema = z
   .object({ apiToken: z.string().optional(), oauthClientId: z.string().optional(), oauthClientSecret: z.string().optional() })
   .passthrough();
 
-function isObject(value: unknown): value is JsonObject {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 /** A map field of `parent`, created when missing or not an object (the bad value is only replaced on write). */
 function objectField(parent: JsonObject, key: string): JsonObject {
   const current = parent[key];
-  if (isObject(current)) return current;
+  if (isRecord(current)) return current;
   const created: JsonObject = {};
   parent[key] = created;
   return created;
@@ -164,8 +161,8 @@ export class BoxStore implements BoxRecordStore {
   }
 
   async load(): Promise<void> {
-    const movedAside = await this.loadFile(this.boxes, (data) => isObject(data) && (data.boxes === undefined || isObject(data.boxes)));
-    await this.loadFile(this.secrets, (data) => isObject(data));
+    const movedAside = await this.loadFile(this.boxes, (data) => isRecord(data) && (data.boxes === undefined || isRecord(data.boxes)));
+    await this.loadFile(this.secrets, (data) => isRecord(data));
     this.reindex();
     if (movedAside !== null) await this.pauseOrphanSweep(movedAside);
     this.events.emit("changed", null);
@@ -210,7 +207,7 @@ export class BoxStore implements BoxRecordStore {
   /** Every record id in boxes.json, including records this build cannot parse. */
   ids(): Set<string> {
     const boxes = this.boxes.data.boxes;
-    return new Set(isObject(boxes) ? Object.keys(boxes) : []);
+    return new Set(isRecord(boxes) ? Object.keys(boxes) : []);
   }
 
   /** Add a new record (written before any provider call). Refuses an id that exists. */
@@ -284,7 +281,7 @@ export class BoxStore implements BoxRecordStore {
 
   providerCredentials(providerId: string): Record<string, string> | null {
     const providers = this.secrets.data.providers;
-    if (!isObject(providers)) return null;
+    if (!isRecord(providers)) return null;
     const parsed = credentialsSchema.safeParse(providers[providerId]);
     return parsed.success && Object.keys(parsed.data).length > 0 ? parsed.data : null;
   }
@@ -327,7 +324,7 @@ export class BoxStore implements BoxRecordStore {
 
   windowsPassword(boxId: string): string | null {
     const passwords = this.secrets.data.windowsPasswords;
-    if (!isObject(passwords)) return null;
+    if (!isRecord(passwords)) return null;
     const value = passwords[boxId];
     return typeof value === "string" ? value : null;
   }
@@ -470,7 +467,7 @@ export class BoxStore implements BoxRecordStore {
   private reindex(): void {
     const records = new Map<string, StoredBox>();
     const boxes = this.boxes.data.boxes;
-    if (isObject(boxes)) {
+    if (isRecord(boxes)) {
       for (const [id, raw] of Object.entries(boxes)) {
         const parsed = storedBoxSchema.safeParse(raw);
         if (parsed.success && parsed.data.id === id) records.set(id, Object.freeze(parsed.data) as StoredBox);

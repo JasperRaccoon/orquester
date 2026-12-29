@@ -18,6 +18,7 @@
  * recycle them).
  */
 
+import { errorText } from "../../../error-text.ts";
 import { SecretDigester } from "../../infra/secret-digest.ts";
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
@@ -36,6 +37,7 @@ import type {
   ProfileItemWarning
 } from "@orquester/api";
 import { agentProfileImportsDir } from "@orquester/config";
+import { isRecord } from "@orquester/config/json";
 import { profileErrors } from "../../errors.ts";
 import {
   type ProfileBackups,
@@ -90,7 +92,6 @@ import {
   insertJsoncArrayItem,
   insertJsoncMember,
   jsoncValueText,
-  isJsonObject,
   parseJsoncObject,
   replaceJsoncObject,
   setJsonc
@@ -169,10 +170,6 @@ interface PluginFragment {
 
 function warning(code: string, message: string, action?: ProfileItemWarning["action"]): ProfileItemWarning {
   return action ? { code, message, action } : { code, message };
-}
-
-function message(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 function mutation(itemIds: string[], extra: string[] = []): AdapterMutationResult {
@@ -320,11 +317,11 @@ export class OpenCodeProfileAdapter implements ProfileAdapter {
   }
 
   private loadMcp(config: ConfigState, add: (entry: Entry) => void): void {
-    const servers = isJsonObject(config.merged.mcp) ? config.merged.mcp : {};
-    const targetMcp = isJsonObject(config.targetValue?.mcp) ? config.targetValue.mcp : {};
+    const servers = isRecord(config.merged.mcp) ? config.merged.mcp : {};
+    const targetMcp = isRecord(config.targetValue?.mcp) ? config.targetValue.mcp : {};
     for (const [name, effective] of Object.entries(servers)) {
-      if (!isJsonObject(effective)) continue;
-      const files = config.files.filter((file) => isJsonObject(file.value?.mcp) && name in (file.value.mcp as JsonObject));
+      if (!isRecord(effective)) continue;
+      const files = config.files.filter((file) => isRecord(file.value?.mcp) && name in (file.value.mcp as JsonObject));
       const definedIn = files.filter((file) => mcpEntryType((file.value!.mcp as JsonObject)[name]) !== null);
       const elsewhere = files.filter((file) => file.path !== config.targetPath);
       const definition = mcpEntryType(effective) !== null;
@@ -344,7 +341,7 @@ export class OpenCodeProfileAdapter implements ProfileAdapter {
           )
         );
       }
-      const targetEntry = isJsonObject(targetMcp[name]) ? (targetMcp[name] as JsonObject) : null;
+      const targetEntry = isRecord(targetMcp[name]) ? (targetMcp[name] as JsonObject) : null;
       const onlyInTarget = elsewhere.length === 0;
       add({
         kind: "mcp",
@@ -484,10 +481,10 @@ export class OpenCodeProfileAdapter implements ProfileAdapter {
         add(this.commandFileEntry(command, root));
       }
     }
-    const commands = isJsonObject(config.merged.command) ? config.merged.command : {};
-    const targetCommands = isJsonObject(config.targetValue?.command) ? config.targetValue.command : {};
+    const commands = isRecord(config.merged.command) ? config.merged.command : {};
+    const targetCommands = isRecord(config.targetValue?.command) ? config.targetValue.command : {};
     for (const [name, entry] of Object.entries(commands)) {
-      if (!isJsonObject(entry)) continue;
+      if (!isRecord(entry)) continue;
       const id = itemId("command", name);
       const existing = entries.get(id);
       if (existing !== undefined) {
@@ -497,7 +494,7 @@ export class OpenCodeProfileAdapter implements ProfileAdapter {
         continue;
       }
       const elsewhere = config.files.filter(
-        (file) => file.path !== config.targetPath && isJsonObject(file.value?.command) && name in (file.value.command as JsonObject)
+        (file) => file.path !== config.targetPath && isRecord(file.value?.command) && name in (file.value.command as JsonObject)
       );
       const onlyInTarget = elsewhere.length === 0;
       const warnings: ProfileItemWarning[] = [];
@@ -512,7 +509,7 @@ export class OpenCodeProfileAdapter implements ProfileAdapter {
         origin: "config",
         name,
         entry,
-        targetEntry: isJsonObject(targetCommands[name]) ? (targetCommands[name] as JsonObject) : null,
+        targetEntry: isRecord(targetCommands[name]) ? (targetCommands[name] as JsonObject) : null,
         item: {
           id,
           kind: "command",
@@ -542,7 +539,7 @@ export class OpenCodeProfileAdapter implements ProfileAdapter {
       try {
         checkCommandFrontmatter(command.frontmatter);
       } catch (error) {
-        warnings.push(warning("opencode-command-invalid", `OpenCode cannot load its config with this file: ${message(error)}`, "open-file"));
+        warnings.push(warning("opencode-command-invalid", `OpenCode cannot load its config with this file: ${errorText(error)}`, "open-file"));
       }
     }
     if (command.invokedAs !== undefined) {
@@ -749,7 +746,7 @@ export class OpenCodeProfileAdapter implements ProfileAdapter {
       return { frontmatter: doc.frontmatter, body: doc.body };
     }
     const data = stash.original.type === "fragment" ? (stash.original.data as Partial<CommandFragment>) : {};
-    const { template, ...frontmatter } = isJsonObject(data.entry) ? data.entry : {};
+    const { template, ...frontmatter } = isRecord(data.entry) ? data.entry : {};
     return { frontmatter, body: typeof template === "string" ? template : "" };
   }
 
@@ -993,7 +990,7 @@ export class OpenCodeProfileAdapter implements ProfileAdapter {
   }
 
   private async installPlugin(draft: PluginInstallDraft | undefined, policy: ProfileConflictPolicy): Promise<AdapterMutationResult> {
-    if (!isJsonObject(draft) || !("spec" in draft)) {
+    if (!isRecord(draft) || !("spec" in draft)) {
       throw profileErrors.invalidItem("OpenCode plugins are npm packages or local files, not marketplace plugins.");
     }
     const spec = await checkPluginSpec(draft.spec, this.ctx.homes.home);
@@ -1030,7 +1027,7 @@ export class OpenCodeProfileAdapter implements ProfileAdapter {
     if (!entry.item.editable) {
       throw profileErrors.notEditable(entry.item.name);
     }
-    if (!isJsonObject(draft) || draft.kind !== entry.kind) {
+    if (!isRecord(draft) || draft.kind !== entry.kind) {
       throw profileErrors.invalidItem(`The draft is not a ${entry.kind}.`);
     }
     if (entry.kind === "mcp" && draft.kind === "mcp") {
@@ -1116,7 +1113,7 @@ export class OpenCodeProfileAdapter implements ProfileAdapter {
   /** The target's `permission.skill.<name>`. */
   private ownSkillRule(config: ConfigState, name: string): unknown {
     const permission = config.targetValue?.permission;
-    const rules = isJsonObject(permission) && isJsonObject(permission.skill) ? permission.skill : {};
+    const rules = isRecord(permission) && isRecord(permission.skill) ? permission.skill : {};
     return Object.hasOwn(rules, name) ? rules[name] : undefined;
   }
 
@@ -1222,16 +1219,16 @@ export class OpenCodeProfileAdapter implements ProfileAdapter {
         text = setJsonc(text, [...path, "enabled"], true);
       }
       const merged = mergedWithTarget(model.config, text);
-      const effective = isJsonObject(merged.mcp) ? merged.mcp[entry.name] : undefined;
-      if (isJsonObject(effective) && effective.enabled === false) {
+      const effective = isRecord(merged.mcp) ? merged.mcp[entry.name] : undefined;
+      if (isRecord(effective) && effective.enabled === false) {
         // Another file turns it off: the target (loaded last) turns it back on.
         text = setJsonc(text, [...path, "enabled"], true);
       }
     }
     const after = mergedWithTarget(model.config, text);
-    const effective = isJsonObject(after.mcp) ? after.mcp[entry.name] : undefined;
+    const effective = isRecord(after.mcp) ? after.mcp[entry.name] : undefined;
     // (An override-only entry that is dropped leaves nothing: fine when turning on.)
-    if (isJsonObject(effective) ? (effective.enabled !== false) !== enabled : !enabled) {
+    if (isRecord(effective) ? (effective.enabled !== false) !== enabled : !enabled) {
       throw profileErrors.invalidItem(`The config still turns "${entry.name}" ${enabled ? "off" : "on"} after this edit; change it by hand.`);
     }
     await this.writeConfig(model.config, text);
@@ -1260,7 +1257,7 @@ export class OpenCodeProfileAdapter implements ProfileAdapter {
       if (action === undefined) return text;
       return setJsonc(text, ["permission"], { "*": permission, skill: fresh(action) });
     }
-    if (!isJsonObject(permission)) {
+    if (!isRecord(permission)) {
       throw profileErrors.invalidItem('"permission" in the config is neither an action nor a set of rules; fix it by hand first.');
     }
     const skill = permission.skill;
@@ -1271,7 +1268,7 @@ export class OpenCodeProfileAdapter implements ProfileAdapter {
       if (action === undefined) return text;
       return setJsonc(text, ["permission", "skill"], { "*": skill, [name]: action });
     }
-    if (!isJsonObject(skill)) {
+    if (!isRecord(skill)) {
       throw profileErrors.invalidItem('"permission.skill" in the config is neither an action nor a set of rules; fix it by hand first.');
     }
     let next = text;
@@ -1342,7 +1339,7 @@ export class OpenCodeProfileAdapter implements ProfileAdapter {
     let text: string;
     if (entry.kind === "command" && entry.origin === "config") {
       if (entry.targetEntry === null) throw profileErrors.notToggleable(item.name);
-      const keys = Object.keys(isJsonObject(model.config.targetValue?.command) ? model.config.targetValue.command : {});
+      const keys = Object.keys(isRecord(model.config.targetValue?.command) ? model.config.targetValue.command : {});
       const at = keys.indexOf(entry.name);
       const raw = jsoncValueText(model.config.targetText, ["command", entry.name]);
       data = {
@@ -1386,20 +1383,20 @@ export class OpenCodeProfileAdapter implements ProfileAdapter {
     }
     this.requireConfig(model.config);
     const data = stash.original.data;
-    if (!isJsonObject(data) || data.origin !== "config") {
+    if (!isRecord(data) || data.origin !== "config") {
       throw profileErrors.invalidItem(`The turned-off copy of "${item.name}" cannot be read.`);
     }
     let text = model.config.targetText;
     if (entry.kind === "command") {
       const target = model.config.targetValue ?? {};
       const fragment = data as unknown as CommandFragment;
-      if (!isJsonObject(fragment.entry) || typeof fragment.name !== "string") {
+      if (!isRecord(fragment.entry) || typeof fragment.name !== "string") {
         throw profileErrors.invalidItem(`The turned-off copy of "${item.name}" cannot be read.`);
       }
-      if (isJsonObject(target.command) && fragment.name in target.command) {
+      if (isRecord(target.command) && fragment.name in target.command) {
         throw profileErrors.stashConflict(`command.${fragment.name} in ${model.config.targetPath}`);
       }
-      const keys = Object.keys(isJsonObject(target.command) ? target.command : {});
+      const keys = Object.keys(isRecord(target.command) ? target.command : {});
       // Back after the key it followed (first when it was first; last when that key is gone).
       const at = fragment.after === null ? 0 : typeof fragment.after === "string" && keys.includes(fragment.after) ? keys.indexOf(fragment.after) + 1 : keys.length;
       text = insertJsoncMember(text, ["command"], fragment.name, at, fragment.entry, typeof fragment.text === "string" ? fragment.text : undefined);
@@ -1555,7 +1552,7 @@ export class OpenCodeProfileAdapter implements ProfileAdapter {
       // Written by another agent or the converter (YAML 1.2); rewritten below for OpenCode.
       doc = parseOpenCodeDocument(text, { yaml: undefined });
     } catch (error) {
-      throw profileErrors.importFailed(`${SKILL_FILE} of "${requested}" cannot be read: ${message(error)}`);
+      throw profileErrors.importFailed(`${SKILL_FILE} of "${requested}" cannot be read: ${errorText(error)}`);
     }
     this.checkSkillDescription(doc.frontmatter);
     const model = await this.load();

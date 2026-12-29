@@ -1,5 +1,6 @@
 import { chmod, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { isRecord } from "@orquester/config/json";
 import { decodeJwtPayload, grokAuthEntry } from "./agent-account-identity.ts";
 
 /**
@@ -187,8 +188,4 @@ async function removeGeneratedWrapper(path: string): Promise<void> {
   } catch {
     /* absent or unreadable — not ours to touch */
   }
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }

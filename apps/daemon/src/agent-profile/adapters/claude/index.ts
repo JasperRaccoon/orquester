@@ -49,6 +49,8 @@ import {
   type ProfileItemSource
 } from "@orquester/api";
 import { agentProfileImportsDir } from "@orquester/config";
+import { isRecord } from "@orquester/config/json";
+import { errorText } from "../../../error-text.ts";
 import { profileErrors } from "../../errors.ts";
 import { SecretDigester } from "../../infra/secret-digest.ts";
 import {
@@ -124,7 +126,6 @@ import {
   insertSettingsHook,
   isMcpDenied,
   isPluginEnabled,
-  isRecord,
   listSettingsHooks,
   normalizeMatcher,
   parseJsonObject,
@@ -154,10 +155,6 @@ const ORQUESTER_SOURCE: ProfileItemSource = { type: "orquester", label: "Orquest
 
 function pluginSource(plugin: InstalledPlugin): ProfileItemSource {
   return { type: "plugin", label: `Plugin · ${plugin.name}`, pluginId: plugin.id };
-}
-
-function message(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 type Entry =
@@ -273,7 +270,7 @@ export class ClaudeProfileAdapter implements ProfileAdapter {
     try {
       return await run();
     } catch (error) {
-      state.fileErrors.push({ path, message: message(error) });
+      state.fileErrors.push({ path, message: errorText(error) });
       return fallback;
     }
   }
@@ -288,8 +285,8 @@ export class ClaudeProfileAdapter implements ProfileAdapter {
       const text = await readTextIfExists(path);
       return { value: text === null ? null : parse(text) };
     } catch (error) {
-      fileErrors.push({ path, message: message(error) });
-      return { value: null, error: message(error) };
+      fileErrors.push({ path, message: errorText(error) });
+      return { value: null, error: errorText(error) };
     }
   }
 
@@ -806,7 +803,7 @@ export class ClaudeProfileAdapter implements ProfileAdapter {
       const { frontmatter, body } = parseMarkdownDocument(text);
       return { frontmatter, body };
     } catch (error) {
-      throw profileErrors.unreadable(file, message(error));
+      throw profileErrors.unreadable(file, errorText(error));
     }
   }
 
@@ -1401,7 +1398,7 @@ export class ClaudeProfileAdapter implements ProfileAdapter {
     try {
       catalog = await readMarketplaceCatalog(known.installLocation);
     } catch (error) {
-      throw profileErrors.unreadable(join(known.installLocation, ".claude-plugin", "marketplace.json"), message(error));
+      throw profileErrors.unreadable(join(known.installLocation, ".claude-plugin", "marketplace.json"), errorText(error));
     }
     const installed = new Set(state.plugins.map((p) => p.id));
     return catalog.map((entry) => ({ ...entry, installed: installed.has(`${entry.name}@${marketplace}`) }));
@@ -1442,7 +1439,7 @@ export class ClaudeProfileAdapter implements ProfileAdapter {
     try {
       return { marketplaceDir: known.installLocation, ...(await claudePluginSource(known.installLocation, plugin)) };
     } catch (error) {
-      throw profileErrors.unreadable(join(known.installLocation, ".claude-plugin", "marketplace.json"), message(error));
+      throw profileErrors.unreadable(join(known.installLocation, ".claude-plugin", "marketplace.json"), errorText(error));
     }
   }
 
@@ -1508,7 +1505,7 @@ export class ClaudeProfileAdapter implements ProfileAdapter {
     try {
       document = parseMarkdownDocument(text);
     } catch (error) {
-      throw profileErrors.invalidItem(`SKILL.md does not parse: ${message(error)}`);
+      throw profileErrors.invalidItem(`SKILL.md does not parse: ${errorText(error)}`);
     }
     if (document.frontmatter.name === name) return;
     const frontmatter = "name" in document.frontmatter ? { ...document.frontmatter, name } : { name, ...document.frontmatter };

@@ -39,12 +39,12 @@ import { chmod, lstat, mkdir, open, readFile, rename, rm } from "node:fs/promise
 import { dirname, join, resolve, sep } from "node:path";
 
 import type { SdkPluginConfig } from "@anthropic-ai/claude-agent-sdk";
+import { isRecord } from "@orquester/config/json";
 
 import {
   claudeInstalledPluginIds,
   claudeProjectEntryNames,
   claudeProjectMcpServers,
-  isPlainObject,
   mcpServersOf,
   readJsonObject,
   type ClaudeNamesFs
@@ -175,12 +175,12 @@ export async function loadClaudeProfileLaunch(
     )
   );
   const claudeJson = await readJsonObject(where.claudeJson);
-  const projectEntry = isPlainObject(claudeJson?.projects) ? claudeJson.projects[resolve(input.cwd)] : undefined;
+  const projectEntry = isRecord(claudeJson?.projects) ? claudeJson.projects[resolve(input.cwd)] : undefined;
 
   const disabledMcp = new Set([
     ...stringList(carriedSettings.disabledMcpjsonServers),
     ...projectSettings.flatMap((doc) => stringList(doc?.disabledMcpjsonServers)),
-    ...(isPlainObject(projectEntry) ? stringList(projectEntry.disabledMcpjsonServers) : [])
+    ...(isRecord(projectEntry) ? stringList(projectEntry.disabledMcpjsonServers) : [])
   ]);
   const mcpServers: Record<string, Doc> = {};
   // A managed profile without built-in tools (the Knowledge indexer) gets its own servers only:
@@ -195,7 +195,7 @@ export async function loadClaudeProfileLaunch(
   const disabledPluginIds = [
     ...new Set([
       ...(await claudeInstalledPluginIds(where.configDir)),
-      ...projectSettings.flatMap((doc) => (isPlainObject(doc?.enabledPlugins) ? Object.keys(doc.enabledPlugins) : []))
+      ...projectSettings.flatMap((doc) => (isRecord(doc?.enabledPlugins) ? Object.keys(doc.enabledPlugins) : []))
     ])
   ];
 

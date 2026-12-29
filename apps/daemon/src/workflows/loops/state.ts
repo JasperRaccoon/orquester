@@ -20,6 +20,7 @@ import {
   type WorkflowEdgeLoop,
   type WorkflowNode
 } from "@orquester/api";
+import { isRecord } from "@orquester/config/json";
 
 import type { NodeLoopContext, PersistedBlockPass, PersistedBlockState, PersistedRun, WaitingOn } from "../contracts.ts";
 import { isFinishedBlockStatus } from "../run-context.ts";
@@ -52,10 +53,6 @@ export function loopCount(run: Pick<PersistedRun, "loopCounters">, edgeId: strin
 export function loopLimit(run: Pick<PersistedRun, "loopLimits">, edge: LoopEdge): number {
   const raised = run.loopLimits?.[edge.id];
   return typeof raised === "number" && raised > edge.loop.maxLoops ? raised : edge.loop.maxLoops;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
 function clipFeedback(text: string): string | undefined {

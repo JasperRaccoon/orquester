@@ -14,6 +14,7 @@
 // **Any change to an existing field's TYPE or MEANING must bump the file `version`.**
 
 import { z } from "zod";
+import { isRecord } from "./json.ts";
 
 export const KNOWLEDGE_CLUSTER_LABELS_VERSION = 1;
 
@@ -44,13 +45,9 @@ export function emptyKnowledgeClusterLabelsFile(): KnowledgeClusterLabelsFile {
   return { version: KNOWLEDGE_CLUSTER_LABELS_VERSION, labels: [], unreadable: [], extra: {}, readOnly: false };
 }
 
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
 /** Reads a `cluster-labels.json` value; anything that is not an object reads as an empty file. */
 export function readKnowledgeClusterLabelsFile(value: unknown): KnowledgeClusterLabelsFile {
-  if (!isPlainObject(value)) return emptyKnowledgeClusterLabelsFile();
+  if (!isRecord(value)) return emptyKnowledgeClusterLabelsFile();
   const version = Number.isInteger(value.version) ? (value.version as number) : KNOWLEDGE_CLUSTER_LABELS_VERSION;
   const labels: KnowledgeClusterLabelRecord[] = [];
   const unreadable: unknown[] = [];

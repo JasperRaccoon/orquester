@@ -21,13 +21,13 @@ import { readFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 
 import { parse as parseJsonc } from "jsonc-parser";
+import { isRecord } from "@orquester/config/json";
 
 import type { AdapterContext, StartSessionInput } from "../../adapter.ts";
 import { requireBoxes, type BoxLaunch } from "../../boxes/index.ts";
 import { BoxLaunchError } from "../../boxes/errors.ts";
 import { openCodeMcpSpec, type McpServerSpec } from "../../boxes/mcp-plan.ts";
 import { checkMinimumVersion } from "../../orchestration/version-gate.ts";
-import { isRecord } from "./protocol.ts";
 
 /** The env changes of a keyed server (`OpenCodeServerPoolSpec`), host-shaped; none for the global one. */
 export interface OpenCodeBoxServerSpec {

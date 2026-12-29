@@ -10,6 +10,7 @@
  */
 
 import type { FastifyInstance } from "fastify";
+import { isRecord } from "@orquester/config/json";
 
 import { daemonRoutesForHost, type BoxSyncRequest, type BoxTranscriptRef } from "../agent-host/host-protocol.ts";
 import type { BoxConfigSync, BoxTranscriptSync } from "../boxes/contracts.ts";
@@ -23,10 +24,6 @@ export interface BoxHostRoutesDeps {
 }
 
 const AGENTS = new Set(["claude", "codex", "grok", "opencode"]);
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 function isAbsoluteHostPath(value: unknown): value is string {
   return typeof value === "string" && value.startsWith("/") && value.length < 4096 && !value.includes("\0");

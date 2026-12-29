@@ -12,9 +12,10 @@
  */
 
 import { lock, type LockOptions } from "proper-lockfile";
+import { isRecord } from "@orquester/config/json";
 import { profileErrors } from "../../errors.ts";
 import { type ProfileBackups, readTextIfExists, writeProfileFileVerified } from "../../infra/index.ts";
-import { isRecord, parseJsonObject } from "./settings.ts";
+import { parseJsonObject } from "./settings.ts";
 
 /** The lock settings Claude's own writers are compatible with (see the module header). */
 const CLAUDE_JSON_LOCK_OPTIONS: LockOptions = {

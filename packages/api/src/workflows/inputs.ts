@@ -10,6 +10,7 @@
 // same coercion (`coerceTypedValue`).
 
 import type { WorkflowEdge, WorkflowInputDecl, WorkflowNode, WorkflowNodeOf } from "@orquester/config";
+import { isRecord } from "@orquester/config/json";
 
 import type { TemplateReference } from "./expressions.ts";
 import { WORKFLOW_LIMITS, type WorkflowInputError, type WorkflowProblem } from "./types.ts";
@@ -27,10 +28,6 @@ export type WorkflowCoercion = { ok: true; value: unknown } | { ok: false; expec
  * no `+`, no leading or trailing `.`, no exponent, no hex / binary / octal, no Infinity.
  */
 const NUMBER_TEXT = /^-?\d+(?:\.\d+)?$/;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
 
 /** "must be one of: a, b" — the values listed, at most 20. */
 function oneOf(values: readonly string[] | undefined): string {

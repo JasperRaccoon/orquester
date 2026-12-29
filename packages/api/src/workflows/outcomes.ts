@@ -3,6 +3,7 @@
 // handle a disabled or pinned block with outcomes takes. Pure; shared by the daemon (the
 // engine and the tool), the validator and the editor.
 
+import { isRecord } from "@orquester/config/json";
 import { agentOutcomeIds, choiceHandle, gateChoiceIds, outcomeHandle, outputHandles } from "./graph.ts";
 import { coerceTypedValue } from "./inputs.ts";
 import { WORKFLOW_LIMITS, type WorkflowNode, type WorkflowOutcomeDecl, type WorkflowOutputDecl } from "./types.ts";
@@ -59,8 +60,6 @@ export interface StepReportArgs {
 export type StepReportCheck =
   | { ok: true; report: { outcome?: string; summary: string; outputs?: Record<string, unknown> } }
   | { ok: false; problems: string[] };
-
-const isRecord = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
 
 /** UTF-8 bytes of a JSON value. */
 function jsonBytes(value: unknown): number {

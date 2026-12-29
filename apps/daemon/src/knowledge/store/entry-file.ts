@@ -1,5 +1,6 @@
 import type { KnowledgeEntryMeta, KnowledgeEntrySource } from "@orquester/api";
 import { KNOWLEDGE_ENTRY_FRONTMATTER_KEYS, knowledgeEntryFrontmatterSchema } from "@orquester/config";
+import { isRecord } from "@orquester/config/json";
 import { parseDocument, stringify } from "yaml";
 
 /**
@@ -20,14 +21,10 @@ export interface ParsedEntryFile {
 
 const SAVED_BY: readonly string[] = ["agent", "user"] satisfies readonly KnowledgeEntrySource["by"][];
 
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
 /** `meta.savedFrom` over the stored mapping (if kept in `extra`): its unknown keys and an unknown `by` survive. */
 function savedFromFrontmatter(source: KnowledgeEntrySource, stored: unknown): Record<string, unknown> {
   const known: Record<string, unknown> = source.sessionId ? { by: source.by, sessionId: source.sessionId } : { by: source.by };
-  if (!isPlainRecord(stored)) return known;
+  if (!isRecord(stored)) return known;
   const by = typeof stored.by === "string" && !SAVED_BY.includes(stored.by) ? stored.by : source.by;
   return { ...stored, ...known, by };
 }
@@ -109,7 +106,7 @@ export function parseEntryFile(text: string, expectedId: string): ParsedEntryFil
   );
   const storedSavedFrom = (raw as Record<string, unknown>).savedFrom;
   if (
-    isPlainRecord(storedSavedFrom) &&
+    isRecord(storedSavedFrom) &&
     (by !== savedFrom.by || Object.keys(storedSavedFrom).some((key) => key !== "by" && key !== "sessionId"))
   ) {
     extra.savedFrom = storedSavedFrom;

@@ -15,6 +15,7 @@
  */
 
 import { z } from "zod";
+import { isRecord } from "./json.ts";
 
 export const MACHINES_STORE_VERSION = 1;
 
@@ -186,8 +187,6 @@ export interface MachinesFile {
 export function createDefaultMachinesFile(): MachinesFile {
   return { version: MACHINES_STORE_VERSION, machines: {}, rejected: {}, extra: {} };
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
 
 /** The parts of a record whose own fields are read one by one. */
 const isFieldGroup = (field: unknown): field is "capabilities" | "ssh" => field === "capabilities" || field === "ssh";

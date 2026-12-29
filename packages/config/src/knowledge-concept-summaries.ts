@@ -16,6 +16,7 @@
 // **Any change to an existing field's TYPE or MEANING must bump the file `version`.**
 
 import { z } from "zod";
+import { isRecord } from "./json.ts";
 
 export const KNOWLEDGE_CONCEPT_SUMMARIES_VERSION = 1;
 
@@ -56,13 +57,9 @@ export function emptyKnowledgeConceptSummariesFile(): KnowledgeConceptSummariesF
   return { version: KNOWLEDGE_CONCEPT_SUMMARIES_VERSION, summaries: [], unreadable: [], extra: {}, readOnly: false };
 }
 
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
 /** Reads a `concept-summaries.json` value; anything that is not an object reads as an empty file. A concept's first readable record wins. */
 export function readKnowledgeConceptSummariesFile(value: unknown): KnowledgeConceptSummariesFile {
-  if (!isPlainObject(value)) return emptyKnowledgeConceptSummariesFile();
+  if (!isRecord(value)) return emptyKnowledgeConceptSummariesFile();
   const version = Number.isInteger(value.version) ? (value.version as number) : KNOWLEDGE_CONCEPT_SUMMARIES_VERSION;
   const summaries: KnowledgeConceptSummaryRecord[] = [];
   const unreadable: unknown[] = [];

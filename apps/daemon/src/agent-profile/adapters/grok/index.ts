@@ -76,6 +76,8 @@ import {
   PROFILE_MCP_NAME_MAX
 } from "@orquester/api";
 import { agentProfileImportsDir } from "@orquester/config";
+import { isRecord } from "@orquester/config/json";
+import { errorText } from "../../../error-text.ts";
 import { AgentProfileError, profileErrors } from "../../errors.ts";
 import {
   type AgentCliResult,
@@ -124,7 +126,6 @@ import {
   type JsonObject,
   hookId,
   insertHandler,
-  isJsonObject,
   listHandlers,
   normalizeMatcher,
   parseHookFile,
@@ -237,16 +238,12 @@ interface GrokProfileAdapterDeps {
   runCli?: typeof runAgentCliOrThrow;
 }
 
-function message(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
 /**
  * A parser's complaint without the text it quotes: TOML and JSON errors
  * echo the offending line, which can hold a secret (an MCP env value).
  */
 function safeParseError(kind: "TOML" | "JSON", error: unknown): string {
-  const text = message(error);
+  const text = errorText(error);
   const at = /\((\d+), (\d+)\)/.exec(text) ?? /line (\d+) column (\d+)/i.exec(text);
   if (at !== null) {
     return `Not valid ${kind} (line ${at[1]}, column ${at[2]}).`;
@@ -603,7 +600,7 @@ export class GrokProfileAdapter implements ProfileAdapter {
       const { frontmatter, body } = parseMarkdownDocument(await readFile(file, "utf8"));
       return { frontmatter, body };
     } catch (error) {
-      throw profileErrors.unreadable(file, message(error));
+      throw profileErrors.unreadable(file, errorText(error));
     }
   }
 
@@ -645,7 +642,7 @@ export class GrokProfileAdapter implements ProfileAdapter {
     try {
       text = await readTextIfExists(path);
     } catch (error) {
-      return { path, text: null, doc: {}, error: message(error) };
+      return { path, text: null, doc: {}, error: errorText(error) };
     }
     if (text === null) {
       return { path, text: null, doc: {} };
@@ -672,13 +669,13 @@ export class GrokProfileAdapter implements ProfileAdapter {
         text = await readFile(path, "utf8");
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code === "EISDIR") continue;
-        states.set(name, { path, text: "", data: null, error: message(error) });
+        states.set(name, { path, text: "", data: null, error: errorText(error) });
         continue;
       }
       try {
         states.set(name, { path, text, data: parseHookFile(text) });
       } catch (error) {
-        const detail = error instanceof SyntaxError ? safeParseError("JSON", error) : message(error);
+        const detail = error instanceof SyntaxError ? safeParseError("JSON", error) : errorText(error);
         states.set(name, { path, text, data: null, error: detail });
       }
     }
@@ -721,8 +718,8 @@ export class GrokProfileAdapter implements ProfileAdapter {
       const data = parseGrokInspect(output.stdout);
       return data === null ? { data: null, error: "`grok inspect --json` did not print an inspect report." } : { data };
     } catch (error) {
-      this.ctx.logger.warn(`agent-profile grok: grok inspect failed: ${message(error)}`);
-      return { data: null, error: message(error) };
+      this.ctx.logger.warn(`agent-profile grok: grok inspect failed: ${errorText(error)}`);
+      return { data: null, error: errorText(error) };
     }
   }
 
@@ -850,7 +847,7 @@ export class GrokProfileAdapter implements ProfileAdapter {
     try {
       text = await readTextIfExists(path);
     } catch (error) {
-      fileErrors?.push({ path, message: message(error) });
+      fileErrors?.push({ path, message: errorText(error) });
       return {};
     }
     if (text === null) return {};
@@ -861,10 +858,10 @@ export class GrokProfileAdapter implements ProfileAdapter {
       fileErrors?.push({ path, message: safeParseError("JSON", error) });
       return {};
     }
-    const servers = isJsonObject(parsed) && isJsonObject(parsed.mcpServers) ? parsed.mcpServers : {};
+    const servers = isRecord(parsed) && isRecord(parsed.mcpServers) ? parsed.mcpServers : {};
     const out: Record<string, Record<string, unknown>> = {};
     for (const [name, def] of Object.entries(servers)) {
-      if (isJsonObject(def)) out[name] = def;
+      if (isRecord(def)) out[name] = def;
     }
     return out;
   }
@@ -876,9 +873,9 @@ export class GrokProfileAdapter implements ProfileAdapter {
     if (ref.origin === "plugin" && ref.sourcePath !== undefined) {
       try {
         const parsed: unknown = JSON.parse(await readFile(join(ref.sourcePath, ".mcp.json"), "utf8"));
-        const servers = isJsonObject(parsed) && isJsonObject(parsed.mcpServers) ? parsed.mcpServers : parsed;
-        const def = isJsonObject(servers) ? servers[ref.name] : undefined;
-        return isJsonObject(def) ? def : null;
+        const servers = isRecord(parsed) && isRecord(parsed.mcpServers) ? parsed.mcpServers : parsed;
+        const def = isRecord(servers) ? servers[ref.name] : undefined;
+        return isRecord(def) ? def : null;
       } catch {
         return null;
       }
@@ -934,7 +931,7 @@ export class GrokProfileAdapter implements ProfileAdapter {
     // A directory that cannot be listed is a file error; the others are still shown.
     const listed = <T>(root: string, scanned: Promise<T[]>): Promise<T[]> =>
       scanned.catch((error: unknown) => {
-        fileErrors.push({ path: root, message: message(error) });
+        fileErrors.push({ path: root, message: errorText(error) });
         return [];
       });
     const skillsIn = (root: string) => listed(root, scanSkills(root));
@@ -1064,7 +1061,7 @@ export class GrokProfileAdapter implements ProfileAdapter {
   }
 
   private fragmentLocation(data: unknown): HookLocation | null {
-    if (!isJsonObject(data) || typeof data.file !== "string" || typeof data.event !== "string" || !isJsonObject(data.handler)) {
+    if (!isRecord(data) || typeof data.file !== "string" || typeof data.event !== "string" || !isRecord(data.handler)) {
       return null;
     }
     if (!data.file.endsWith(".json") || data.file.includes("/") || data.file.includes("\\") || data.file.startsWith(".")) {
@@ -1103,13 +1100,13 @@ export class GrokProfileAdapter implements ProfileAdapter {
     } catch {
       return out;
     }
-    const repos = isJsonObject(parsed) && isJsonObject(parsed.repos) ? parsed.repos : {};
+    const repos = isRecord(parsed) && isRecord(parsed.repos) ? parsed.repos : {};
     for (const repo of Object.values(repos)) {
-      if (!isJsonObject(repo) || !isJsonObject(repo.plugins)) continue;
-      const marketplace = isJsonObject(repo.marketplace) && typeof repo.marketplace.source_display_name === "string" ? repo.marketplace.source_display_name : undefined;
+      if (!isRecord(repo) || !isRecord(repo.plugins)) continue;
+      const marketplace = isRecord(repo.marketplace) && typeof repo.marketplace.source_display_name === "string" ? repo.marketplace.source_display_name : undefined;
       const names = Object.keys(repo.plugins);
       for (const [name, info] of Object.entries(repo.plugins)) {
-        const version = isJsonObject(info) && typeof info.version === "string" ? info.version : undefined;
+        const version = isRecord(info) && typeof info.version === "string" ? info.version : undefined;
         out.set(name, {
           ...(typeof repo.path === "string" ? { path: repo.path } : {}),
           ...(version !== undefined ? { version } : {}),
@@ -1126,7 +1123,7 @@ export class GrokProfileAdapter implements ProfileAdapter {
     for (const candidate of [".grok-plugin/plugin.json", ".claude-plugin/plugin.json", "plugin.json"]) {
       try {
         const parsed: unknown = JSON.parse(await readFile(join(path, candidate), "utf8"));
-        if (!isJsonObject(parsed)) continue;
+        if (!isRecord(parsed)) continue;
         return {
           ...(typeof parsed.name === "string" ? { name: parsed.name } : {}),
           ...(typeof parsed.version === "string" ? { version: parsed.version } : {}),
@@ -1244,12 +1241,12 @@ export class GrokProfileAdapter implements ProfileAdapter {
         if (text === null) continue;
         parsed = JSON.parse(text);
       } catch (error) {
-        if (own) fileErrors.push({ path, message: error instanceof SyntaxError ? safeParseError("JSON", error) : message(error) });
+        if (own) fileErrors.push({ path, message: error instanceof SyntaxError ? safeParseError("JSON", error) : errorText(error) });
         continue;
       }
-      const extra = isJsonObject(parsed) && isJsonObject(parsed.extraKnownMarketplaces) ? parsed.extraKnownMarketplaces : {};
+      const extra = isRecord(parsed) && isRecord(parsed.extraKnownMarketplaces) ? parsed.extraKnownMarketplaces : {};
       for (const [name, value] of Object.entries(extra)) {
-        if (seen.has(name) || !isJsonObject(value) || !isJsonObject(value.source)) continue;
+        if (seen.has(name) || !isRecord(value) || !isRecord(value.source)) continue;
         const src = value.source;
         const kind = src.source;
         const market: MarketplaceSource | null =
@@ -1365,7 +1362,7 @@ export class GrokProfileAdapter implements ProfileAdapter {
     try {
       text = await readTextIfExists(this.agentsPath);
     } catch (error) {
-      throw profileErrors.unreadable(this.agentsPath, message(error));
+      throw profileErrors.unreadable(this.agentsPath, errorText(error));
     }
     return { text: text ?? "", info: await this.instructionsInfo(text) };
   }
@@ -1388,7 +1385,7 @@ export class GrokProfileAdapter implements ProfileAdapter {
     try {
       legacy = await readTextIfExists(this.legacyPath);
     } catch (error) {
-      throw profileErrors.unreadable(this.legacyPath, message(error));
+      throw profileErrors.unreadable(this.legacyPath, errorText(error));
     }
     if (legacy === null) {
       throw profileErrors.invalid("There is no GROK.md to move.");
@@ -1406,7 +1403,7 @@ export class GrokProfileAdapter implements ProfileAdapter {
     try {
       return await readTextIfExists(this.agentsPath);
     } catch (error) {
-      throw profileErrors.unreadable(this.agentsPath, message(error));
+      throw profileErrors.unreadable(this.agentsPath, errorText(error));
     }
   }
 
@@ -1435,7 +1432,7 @@ export class GrokProfileAdapter implements ProfileAdapter {
     try {
       next = editToml(before, list);
     } catch (error) {
-      throw new AgentProfileError(500, "WRITE_VERIFY_FAILED", `${config.path} could not be edited safely (${message(error)}); nothing was written.`);
+      throw new AgentProfileError(500, "WRITE_VERIFY_FAILED", `${config.path} could not be edited safely (${errorText(error)}); nothing was written.`);
     }
     if (next === before) return;
     try {
@@ -1534,7 +1531,7 @@ export class GrokProfileAdapter implements ProfileAdapter {
   }
 
   private async createMcp(draft: McpServerDraft, onConflict: ProfileConflictPolicy): Promise<AdapterMutationResult> {
-    if (!isJsonObject(draft)) throw profileErrors.invalid("An MCP server draft is required.");
+    if (!isRecord(draft)) throw profileErrors.invalid("An MCP server draft is required.");
     assertMcpServerName(draft.name);
     const model = await this.load();
     this.requireConfig(model);
@@ -1604,7 +1601,7 @@ export class GrokProfileAdapter implements ProfileAdapter {
     if (Object.keys(headers).length > 0) table.headers = headers;
 
     const advanced = draft.advanced ?? {};
-    if (!isJsonObject(advanced)) throw profileErrors.invalidItem("Advanced settings must be an object.");
+    if (!isRecord(advanced)) throw profileErrors.invalidItem("Advanced settings must be an object.");
     for (const key of Object.keys(advanced)) {
       if (!GROK_ADVANCED_KEYS.includes(key)) throw profileErrors.invalidItem(`Grok has no MCP setting "${key}".`);
     }
@@ -1647,8 +1644,8 @@ export class GrokProfileAdapter implements ProfileAdapter {
     if (entries === undefined) return out;
     if (!Array.isArray(entries)) throw profileErrors.invalidItem(`The ${what}s must be a list.`);
     for (const entry of entries) {
-      if (!isJsonObject(entry) || typeof entry.key !== "string" || !keyPattern.test(entry.key)) {
-        throw profileErrors.invalidItem(`${JSON.stringify(isJsonObject(entry) ? entry.key : entry)} is not a valid ${what} name.`);
+      if (!isRecord(entry) || typeof entry.key !== "string" || !keyPattern.test(entry.key)) {
+        throw profileErrors.invalidItem(`${JSON.stringify(isRecord(entry) ? entry.key : entry)} is not a valid ${what} name.`);
       }
       if (Object.hasOwn(out, entry.key)) throw profileErrors.invalidItem(`The ${what} ${entry.key} is listed twice.`);
       if ("keep" in entry && entry.keep === true) {
@@ -1666,7 +1663,7 @@ export class GrokProfileAdapter implements ProfileAdapter {
   }
 
   private async createSkill(document: MarkdownDocumentDraft, onConflict: ProfileConflictPolicy): Promise<AdapterMutationResult> {
-    if (!isJsonObject(document)) throw profileErrors.invalid("A skill document is required.");
+    if (!isRecord(document)) throw profileErrors.invalid("A skill document is required.");
     assertSkillName(document.name);
     assertSafeSegment(document.name);
     const notes: string[] = [];
@@ -1703,7 +1700,7 @@ export class GrokProfileAdapter implements ProfileAdapter {
   }
 
   private async createCommand(document: MarkdownDocumentDraft, onConflict: ProfileConflictPolicy): Promise<AdapterMutationResult> {
-    if (!isJsonObject(document)) throw profileErrors.invalid("A command document is required.");
+    if (!isRecord(document)) throw profileErrors.invalid("A command document is required.");
     this.assertFlatCommand(document.name);
     let name = document.name;
     const notes: string[] = [];
@@ -1724,7 +1721,7 @@ export class GrokProfileAdapter implements ProfileAdapter {
 
   /** A hook draft as Grok's handler JSON; `base` keeps a handler's other fields on edit. */
   private hookFromDraft(draft: HookDraft, file: string, base?: JsonObject): HookLocation {
-    if (!isJsonObject(draft)) throw profileErrors.invalid("A hook draft is required.");
+    if (!isRecord(draft)) throw profileErrors.invalid("A hook draft is required.");
     const events = PROFILE_HOOK_EVENTS.grok ?? [];
     if (typeof draft.event !== "string" || !events.includes(draft.event)) {
       throw profileErrors.invalidItem(`"${String(draft.event)}" is not a Grok hook event (${events.join(", ")}).`);
@@ -1760,7 +1757,7 @@ export class GrokProfileAdapter implements ProfileAdapter {
   }
 
   private async installPlugin(draft: PluginInstallDraft, onConflict: ProfileConflictPolicy): Promise<AdapterMutationResult> {
-    if (!isJsonObject(draft)) throw profileErrors.invalid("A plugin draft is required.");
+    if (!isRecord(draft)) throw profileErrors.invalid("A plugin draft is required.");
     let source: string;
     let knownName: string | undefined;
     if ("spec" in draft) {
@@ -1783,7 +1780,7 @@ export class GrokProfileAdapter implements ProfileAdapter {
   }
 
   private async addMarketplace(draft: MarketplaceDraft, onConflict: ProfileConflictPolicy): Promise<AdapterMutationResult> {
-    if (!isJsonObject(draft) || !isJsonObject(draft.source)) throw profileErrors.invalid("A marketplace source is required.");
+    if (!isRecord(draft) || !isRecord(draft.source)) throw profileErrors.invalid("A marketplace source is required.");
     const source = draft.source;
     let argument: string;
     let ref: string | undefined;
@@ -1836,7 +1833,7 @@ export class GrokProfileAdapter implements ProfileAdapter {
     const entry = this.find(model, id, revision);
     const { item, ref } = entry;
     if (item.locked) throw profileErrors.locked(item.name);
-    if (!isJsonObject(draft) || draft.kind !== item.kind) {
+    if (!isRecord(draft) || draft.kind !== item.kind) {
       throw profileErrors.invalid(`The draft is not a ${item.kind}.`);
     }
     if (!item.editable) throw profileErrors.notEditable(item.name);
@@ -1861,7 +1858,7 @@ export class GrokProfileAdapter implements ProfileAdapter {
   }
 
   private async updateMcp(model: Model, ref: Extract<Ref, { type: "mcp-own" }>, draft: McpServerDraft): Promise<AdapterMutationResult> {
-    if (!isJsonObject(draft)) throw profileErrors.invalid("An MCP server draft is required.");
+    if (!isRecord(draft)) throw profileErrors.invalid("An MCP server draft is required.");
     assertMcpServerName(draft.name);
     const table = this.buildMcpTable(draft, ref.table, true);
     if (draft.name === ref.name) {
@@ -1880,7 +1877,7 @@ export class GrokProfileAdapter implements ProfileAdapter {
   }
 
   private async updateSkill(ref: Extract<Ref, { type: "skill" }>, document: MarkdownDocumentDraft): Promise<AdapterMutationResult> {
-    if (!isJsonObject(document)) throw profileErrors.invalid("A skill document is required.");
+    if (!isRecord(document)) throw profileErrors.invalid("A skill document is required.");
     if (document.name !== ref.dirName) {
       throw profileErrors.invalid("Grok skills cannot be renamed here: create one under the new name and delete this one.");
     }
@@ -1890,7 +1887,7 @@ export class GrokProfileAdapter implements ProfileAdapter {
   }
 
   private async updateCommand(model: Model, ref: Extract<Ref, { type: "command" }>, document: MarkdownDocumentDraft): Promise<AdapterMutationResult> {
-    if (!isJsonObject(document)) throw profileErrors.invalid("A command document is required.");
+    if (!isRecord(document)) throw profileErrors.invalid("A command document is required.");
     this.assertFlatCommand(document.name);
     if (document.name === ref.name) {
       await writeCommand(this.commandsDir, document, { backups: this.backups, agent: AGENT, mergeExisting: true });
@@ -2106,7 +2103,7 @@ export class GrokProfileAdapter implements ProfileAdapter {
     }
     const byName = new Map<string, MarketplacePluginEntry>();
     for (const raw of Array.isArray(parsed) ? parsed : []) {
-      if (!isJsonObject(raw) || raw.marketplace !== marketplace || typeof raw.name !== "string") continue;
+      if (!isRecord(raw) || raw.marketplace !== marketplace || typeof raw.name !== "string") continue;
       const installed = raw.status === "installed";
       const previous = byName.get(raw.name);
       byName.set(raw.name, {
@@ -2134,7 +2131,7 @@ export class GrokProfileAdapter implements ProfileAdapter {
       try {
         return { marketplaceDir: source.path, ...(await catalogPluginSource(source.path, plugin)) };
       } catch (error) {
-        throw profileErrors.unreadable(source.path, message(error));
+        throw profileErrors.unreadable(source.path, errorText(error));
       }
     }
     const url = source.type === "github" ? `https://github.com/${source.repo}.git` : source.url;

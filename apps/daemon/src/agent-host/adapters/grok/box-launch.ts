@@ -27,11 +27,11 @@ import { readFile } from "node:fs/promises";
 
 import { boxToHostPath } from "@orquester/api";
 import { parse as parseToml } from "@decimalturn/toml-patch";
+import { isRecord } from "@orquester/config/json";
 
 import type { AdapterContext, StartSessionInput } from "../../adapter.ts";
 import { requireBoxes, type BoxLaunch } from "../../boxes/index.ts";
 import { runInBox, type BoxCommandResult } from "../../boxes/box-tools.ts";
-import { isRecord } from "../../boxes/launch-info.ts";
 import { claudeMcpSpec, expandMcpSpec, tomlMcpSpec, type McpServerSpec } from "../../boxes/mcp-plan.ts";
 import { redactStderr, stripAnsi } from "../../support/stderr.ts";
 import { parsePluginNames, type GrokPluginNamesResult, type grokDiscoveredPluginNames } from "../../../agent-isolation/grok.ts";

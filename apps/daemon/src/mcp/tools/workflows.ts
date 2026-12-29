@@ -14,6 +14,7 @@
 
 import { z } from "zod";
 import { WORKFLOW_SECRET_MAX_VALUE_BYTES, WORKFLOW_SECRET_NAME_PATTERN } from "@orquester/config";
+import { isRecord } from "@orquester/config/json";
 import {
   applyWorkflowPatch,
   savedPromptIdsOf,
@@ -86,7 +87,6 @@ import {
   homeScope,
   inputsView,
   invalidInputError,
-  isRecord,
   passedPhrase,
   previewPins,
   problemSections,

@@ -7,6 +7,7 @@
 // an import refuses a file of a higher version instead of guessing at it.
 
 import { z } from "zod";
+import { isRecord } from "./json.ts";
 
 import { KNOWLEDGE_GRAPH_LINEAGE_ID_PATTERN } from "./knowledge-graphs.ts";
 
@@ -64,12 +65,8 @@ export type KnowledgeGraphExportMarkerRead =
   /** Not a graph file's marker (another export's, or no marker at all). */
   | { kind: "foreign" };
 
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
 export function readKnowledgeGraphExportMarker(raw: unknown): KnowledgeGraphExportMarkerRead {
-  if (!isPlainObject(raw) || raw.format !== KNOWLEDGE_GRAPH_EXPORT_FORMAT) return { kind: "foreign" };
+  if (!isRecord(raw) || raw.format !== KNOWLEDGE_GRAPH_EXPORT_FORMAT) return { kind: "foreign" };
   if (Number.isInteger(raw.version) && (raw.version as number) > KNOWLEDGE_GRAPH_EXPORT_VERSION) return { kind: "newer", version: raw.version as number };
   const parsed = knowledgeGraphExportMarkerSchema.safeParse(raw);
   return parsed.success ? { kind: "marker", marker: parsed.data } : { kind: "foreign" };

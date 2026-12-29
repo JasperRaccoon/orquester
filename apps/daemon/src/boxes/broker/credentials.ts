@@ -12,6 +12,7 @@ import { lstat, readFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 
 import type { BoxLendAgent } from "@orquester/api";
+import { isRecord } from "@orquester/config/json";
 
 import { decodeJwtPayload, grokAuthEntry } from "../../agent-account-identity.ts";
 import { assertOwnedAccountHome, CREDENTIAL_FILENAME } from "../../agent-account-paths.ts";
@@ -19,10 +20,6 @@ import type { AgentTokenGrant, BoxAgentId, BoxConnection } from "../contracts.ts
 
 export function credentialPath(home: string, agent: BoxAgentId): string {
   return join(home, CREDENTIAL_FILENAME[agent]);
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function nonEmptyString(value: unknown): string | null {

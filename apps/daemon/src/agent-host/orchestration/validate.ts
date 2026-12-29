@@ -20,6 +20,7 @@ import {
   type ModelSelection,
   type RuntimeMode
 } from "@orquester/api/agent-chat";
+import { isRecord } from "@orquester/config/json";
 
 import { invalidCommand } from "./errors.ts";
 
@@ -34,10 +35,6 @@ const APPROVAL_DECISIONS: ReadonlySet<string> = new Set<ApprovalDecision>([
 const IMAGE_MIME_TYPES: ReadonlySet<string> = new Set<string>(
   SUPPORTED_ATTACHMENT_IMAGE_MIME_TYPES
 );
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 export function requireBody(value: unknown): Record<string, unknown> {
   if (!isRecord(value)) {

@@ -13,6 +13,7 @@
 import { randomUUID } from "node:crypto";
 import { copyFile, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
+import { isRecord } from "@orquester/config/json";
 
 export const MYKG_SESSIONS_DIR = "mykg_sessions";
 
@@ -173,8 +174,6 @@ export interface MykgProgress {
   /** Pass 2's batches (one per entry with `batch_per_file`), while it runs. */
   pass2: { done: number; total: number } | null;
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
 
 async function readJson(path: string): Promise<unknown> {
   try {

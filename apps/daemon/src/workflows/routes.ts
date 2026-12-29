@@ -84,6 +84,7 @@ import {
   WORKFLOW_NODE_TYPES,
   WORKFLOW_SECRET_NAME_PATTERN
 } from "@orquester/config";
+import { isRecord } from "@orquester/config/json";
 import { USER_PRINCIPAL, type CallerPrincipal } from "@orquester/api/agent-chat";
 import type { ZodTypeAny } from "zod";
 import { zodToJsonSchema } from "zod-to-json-schema";
@@ -322,10 +323,6 @@ function sendBodyError(reply: FastifyReply, error: unknown): FastifyReply {
 /** Who starts a run, from the request's principal: a chat, else the person. */
 function startedByOf(principal: CallerPrincipal | undefined): WorkflowRunStartedBy {
   return principal?.kind === "agent" ? { kind: "thread", sessionId: principal.threadId } : { kind: "human" };
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
 function intQuery(value: unknown, fallback: number, min: number, max: number, name: string): number {

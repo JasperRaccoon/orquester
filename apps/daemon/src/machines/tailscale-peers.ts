@@ -12,6 +12,7 @@ import { execFile } from "node:child_process";
 import { request } from "node:http";
 
 import { machineOsOfTailscale, type MachineOs, type MachineProblem } from "@orquester/api";
+import { isRecord } from "@orquester/config/json";
 
 /** Where `tailscaled` listens on Linux (world-writable on hosts where the daemon user may read status). */
 export const TAILSCALED_SOCKET = "/var/run/tailscale/tailscaled.sock";
@@ -47,8 +48,6 @@ export interface TailnetStatus {
 }
 
 export type TailnetRead = { ok: true; status: TailnetStatus; via: "localapi" | "cli" } | { ok: false; problem: MachineProblem };
-
-const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const STABLE_ID = /^[A-Za-z0-9._-]{1,128}$/;
 const IPV4 = /^\d{1,3}(\.\d{1,3}){3}$/;
 

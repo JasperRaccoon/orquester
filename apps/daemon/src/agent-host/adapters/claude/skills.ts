@@ -27,12 +27,12 @@ import * as nodePath from "node:path";
 
 import type { Skill } from "@orquester/api/agent-chat";
 import { parse, type ParseError } from "jsonc-parser";
+import { isRecord } from "@orquester/config/json";
 
 import {
   claudePluginNameOf,
   claudePluginSkillName,
   claudeProjectDirs,
-  isPlainObject,
   readClaudePluginManifest,
   readJsonObject
 } from "../../../agent-isolation/claude-names.ts";
@@ -457,7 +457,7 @@ function installedPluginOf(value: unknown): InstalledPlugin | null {
 /** `installed_plugins.json`'s `plugins` map, or undefined when the file is missing or malformed. */
 async function readInstalledPlugins(pluginsDir: string): Promise<Record<string, unknown[]> | undefined> {
   const plugins = (await readJsonObject(nodePath.join(pluginsDir, "installed_plugins.json")))?.plugins;
-  if (!isPlainObject(plugins)) return undefined;
+  if (!isRecord(plugins)) return undefined;
   const result: Record<string, unknown[]> = {};
   for (const [key, entries] of Object.entries(plugins)) {
     if (Array.isArray(entries)) result[key] = entries;

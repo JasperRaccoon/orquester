@@ -23,6 +23,7 @@
 // never framed. The editor's `untrusted_prompt_input` warning (validate.ts) still flags the direct
 // references.
 
+import { isRecord } from "@orquester/config/json";
 import { downstreamOf } from "./graph.ts";
 import {
   expressionValueToText,
@@ -179,10 +180,6 @@ const TRUSTED_GIT_PATHS: readonly Path[] = [
 
 function gitPathUntrusted(path: Path): boolean {
   return !TRUSTED_GIT_PATHS.some((trusted) => trusted.length <= path.length && trusted.every((key, i) => path[i] === key));
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
 /** Whether a run's trigger payload says its sub-workflow input is untrusted, or it is a git event. */

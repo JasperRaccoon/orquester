@@ -42,13 +42,13 @@ import type {
   UserInputQuestion
 } from "@orquester/api/agent-chat";
 import { nonBlank, parseSessionToolName } from "@orquester/api/agent-chat";
+import { isRecord } from "@orquester/config/json";
 
 import {
   KNOWN_IGNORED_EVENT_TYPES,
   asHandledEvent,
   eventSessionId,
   isHandledEventType,
-  isRecord,
   isRequestEventType,
   type OpenCodeHandledEvent,
   type OpenCodePart,

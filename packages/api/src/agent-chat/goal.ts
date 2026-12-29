@@ -14,9 +14,11 @@
  * {@link parseThreadGoal} first: field-wise, unknown keys dropped, never a
  * throw.
  *
- * Imports nothing, on purpose: `runtime-events.ts` and `thread.ts` read these
- * types, and the fold reads these helpers.
+ * Imports only the leaf JSON guard, on purpose: `runtime-events.ts` and
+ * `thread.ts` read these types, and the fold reads these helpers.
  */
+
+import { isRecord } from "@orquester/config/json";
 
 // ---------------------------------------------------------------------------
 // The shape
@@ -105,10 +107,6 @@ export interface GoalUpdatedPayload {
 
 const GOAL_STATUSES: ReadonlySet<string> = new Set(AGENT_GOAL_STATUSES);
 const GOAL_CHANGES: ReadonlySet<string> = new Set(AGENT_GOAL_CHANGES);
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
 
 function nonEmptyString(value: unknown): string | undefined {
   return typeof value === "string" && value.length > 0 ? value : undefined;

@@ -17,6 +17,7 @@ import { open, readdir, stat } from "node:fs/promises";
 import { join } from "node:path";
 
 import type { ChatThreadUsageResponse, ChatThreadUsageRow } from "@orquester/api";
+import { isRecord } from "@orquester/config/json";
 
 import { HOUR_MS, type UsageRecord, type UsageRecordSource } from "./usage-records.ts";
 
@@ -71,7 +72,6 @@ interface ThreadEntry {
 const finite = (value: unknown): number | undefined => (typeof value === "number" && Number.isFinite(value) ? value : undefined);
 /** A token count as the ledger sums it: a finite number, never below 0. */
 const count = (value: unknown): number => Math.max(0, finite(value) ?? 0);
-const isRecord = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
 
 function modelOf(payload: Record<string, unknown>): string | undefined {
   const selection = payload.modelSelection;

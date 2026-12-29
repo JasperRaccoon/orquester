@@ -20,6 +20,7 @@ import { createHash } from "node:crypto";
 import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { type ProfileItemKind, isProfileItemKind } from "@orquester/api";
+import { isRecord } from "@orquester/config/json";
 import { profileErrors } from "../errors.ts";
 import { assertSafeSegment } from "./names.ts";
 import { moveEntry, pathKind } from "./tree.ts";
@@ -70,10 +71,6 @@ function encodeStashId(id: string): string {
   const encoded = Buffer.from(id, "utf8").toString("base64url");
   // `~` is outside base64url's alphabet, so a hashed name never collides with an encoded one.
   return encoded.length <= MAX_ENCODED_ID ? encoded : `~${createHash("sha256").update(id).digest("hex")}`;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 /** The manifest if `value` is a well-formed one; unknown extra fields are dropped. */

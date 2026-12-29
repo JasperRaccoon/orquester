@@ -21,6 +21,7 @@
 // saved-prompts rule).
 
 import { z } from "zod";
+import { isRecord } from "./json.ts";
 
 // ---------------------------------------------------------------------------
 // The grant table — shared with `@orquester/api` (`GRANT_TABLE` re-exports it)
@@ -107,17 +108,13 @@ export function createDefaultAgentToolsFile(): AgentToolsFile {
 
 const KNOWN_KEYS = new Set(["version", "grants"]);
 
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
 /**
  * Read `agent-tools.json`. Tolerant of what another build of the same version wrote; THROWS on
  * anything that is not a version-1 file (not an object, another `version`, `grants` not a list)
  * so the caller moves it aside and applies the defaults — grants then read as none.
  */
 export function parseAgentToolsFile(raw: unknown): AgentToolsFile {
-  if (!isPlainRecord(raw)) throw new Error("Not an agent-tools file (not an object)");
+  if (!isRecord(raw)) throw new Error("Not an agent-tools file (not an object)");
   if (raw.version !== undefined && raw.version !== 1) {
     throw new Error(`Not a version-1 agent-tools file (version ${JSON.stringify(raw.version)})`);
   }
@@ -234,7 +231,7 @@ export function findGrant(file: AgentToolsFile, query: AgentToolGrantQuery): Age
 
 /** `record` without its own key `key`, or `record` itself when it has none (or is not an object). */
 function withoutKey(record: unknown, key: string): unknown {
-  if (!isPlainRecord(record) || !Object.prototype.hasOwnProperty.call(record, key)) return record;
+  if (!isRecord(record) || !Object.prototype.hasOwnProperty.call(record, key)) return record;
   return Object.fromEntries(Object.entries(record).filter(([k]) => k !== key));
 }
 
@@ -249,9 +246,9 @@ export function removeThreadFromAgentTools(file: AgentToolsFile, threadId: strin
   let extra = file.extra;
   if (extra) {
     const toolsets = extra.toolsets;
-    const threads = isPlainRecord(toolsets) ? withoutKey(toolsets.threads, threadId) : undefined;
+    const threads = isRecord(toolsets) ? withoutKey(toolsets.threads, threadId) : undefined;
     const declines = withoutKey(extra.toolsetDeclines, threadId);
-    if (isPlainRecord(toolsets) && threads !== toolsets.threads) extra = { ...extra, toolsets: { ...toolsets, threads } };
+    if (isRecord(toolsets) && threads !== toolsets.threads) extra = { ...extra, toolsets: { ...toolsets, threads } };
     if (declines !== extra.toolsetDeclines) extra = { ...extra, toolsetDeclines: declines };
   }
   if (grants.length === file.grants.length && extra === file.extra) return file;

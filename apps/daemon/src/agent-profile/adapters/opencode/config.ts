@@ -13,8 +13,9 @@
 
 import { join } from "node:path";
 import type { ProfileFileError } from "@orquester/api";
+import { isRecord } from "@orquester/config/json";
 import { readTextIfExists } from "../../infra/index.ts";
-import { BOM, type JsonObject, isJsonObject, parseJsoncObject } from "./jsonc.ts";
+import { BOM, type JsonObject, parseJsoncObject } from "./jsonc.ts";
 
 /** The global config files in OpenCode's load order. */
 export const CONFIG_FILE_NAMES = ["config.json", "opencode.json", "opencode.jsonc"] as const;
@@ -66,10 +67,10 @@ function decodeConfigFile(value: JsonObject): JsonObject {
   if (typeof out.permission === "string") {
     out = { ...out, permission: { "*": out.permission } };
   }
-  if (isJsonObject(out.mcp) && Object.values(out.mcp).some((entry) => isJsonObject(entry) && typeof entry.disabled === "boolean")) {
+  if (isRecord(out.mcp) && Object.values(out.mcp).some((entry) => isRecord(entry) && typeof entry.disabled === "boolean")) {
     const mcp: JsonObject = {};
     for (const [name, entry] of Object.entries(out.mcp)) {
-      if (isJsonObject(entry) && typeof entry.disabled === "boolean") {
+      if (isRecord(entry) && typeof entry.disabled === "boolean") {
         const { disabled, ...rest } = entry;
         mcp[name] = { ...rest, enabled: !disabled };
       } else {
@@ -86,7 +87,7 @@ function mergeDeep(target: JsonObject, source: JsonObject): JsonObject {
   const out: JsonObject = { ...target };
   for (const [key, value] of Object.entries(source)) {
     const existing = out[key];
-    out[key] = isJsonObject(existing) && isJsonObject(value) ? mergeDeep(existing, value) : value;
+    out[key] = isRecord(existing) && isRecord(value) ? mergeDeep(existing, value) : value;
   }
   return out;
 }
@@ -191,7 +192,7 @@ function rulesFromConfig(permission: JsonObject): PermissionRule[] {
   for (const [key, value] of Object.entries(permission)) {
     if (typeof value === "string") {
       rules.push({ permission: key, pattern: "*", action: value });
-    } else if (isJsonObject(value)) {
+    } else if (isRecord(value)) {
       for (const [pattern, action] of Object.entries(value)) {
         if (typeof action === "string") {
           rules.push({ permission: key, pattern, action });
@@ -205,7 +206,7 @@ function rulesFromConfig(permission: JsonObject): PermissionRule[] {
 /** The legacy `tools: {name: bool}` map OpenCode folds in front of `permission`. */
 function toolsPermission(tools: unknown): JsonObject {
   const out: JsonObject = {};
-  if (!isJsonObject(tools)) return out;
+  if (!isRecord(tools)) return out;
   for (const [name, on] of Object.entries(tools)) {
     const action = on ? "allow" : "deny";
     if (name === "write" || name === "edit" || name === "patch") {
@@ -219,8 +220,8 @@ function toolsPermission(tools: unknown): JsonObject {
 
 /** The global `permission` rules as OpenCode reads them: the legacy `tools` map folded in front. */
 export function permissionConfig(merged: JsonObject): JsonObject {
-  const config: JsonObject = isJsonObject(merged.permission) ? merged.permission : {};
-  return isJsonObject(merged.tools) ? mergeDeep(toolsPermission(merged.tools), config) : config;
+  const config: JsonObject = isRecord(merged.permission) ? merged.permission : {};
+  return isRecord(merged.tools) ? mergeDeep(toolsPermission(merged.tools), config) : config;
 }
 
 /**
@@ -228,11 +229,11 @@ export function permissionConfig(merged: JsonObject): JsonObject {
  * after the global ones) decide the skill differently from the global config.
  */
 export function agentsOverridingSkill(merged: JsonObject, name: string): string[] {
-  const agents = isJsonObject(merged.agent) ? merged.agent : {};
+  const agents = isRecord(merged.agent) ? merged.agent : {};
   const global = skillAllowed(merged, name);
   return Object.entries(agents).flatMap(([agent, value]) => {
-    const permission = isJsonObject(value) ? value.permission : undefined;
-    const own = isJsonObject(permission) ? permission : typeof permission === "string" ? { "*": permission } : null;
+    const permission = isRecord(value) ? value.permission : undefined;
+    const own = isRecord(permission) ? permission : typeof permission === "string" ? { "*": permission } : null;
     if (own === null) return [];
     return (evaluatePermission(merged, "skill", name, own) !== "deny") === global ? [] : [agent];
   });

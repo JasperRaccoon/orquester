@@ -43,6 +43,7 @@ import { chmod, copyFile, lstat, mkdir, readdir, readFile, stat } from "node:fs/
 import { homedir } from "node:os";
 import { dirname, extname, isAbsolute, join, resolve } from "node:path";
 import { OPENCODE_SESSION_TOOLS_SERVER_PATTERN, SESSION_TOOLS_SERVER_NAME } from "@orquester/api/agent-chat";
+import { isRecord } from "@orquester/config/json";
 import { OPENCODE_STATUS_PLUGIN_FILE, openCodeStatusPluginSource } from "../../agent-hooks.ts";
 import { opencodeRuntimeConfig } from "../../agent-isolation/runtime-settings.ts";
 import {
@@ -53,7 +54,7 @@ import {
 } from "../../agent-isolation/opencode-home.ts";
 import { buildXdgConfigShadow } from "../../agent-isolation/xdg-shadow.ts";
 import { CONFIG_FILE_NAMES, mergeConfigValues, readConfigState } from "../../agent-profile/adapters/opencode/config.ts";
-import { isJsonObject, type JsonObject } from "../../agent-profile/adapters/opencode/jsonc.ts";
+import type { JsonObject } from "../../agent-profile/adapters/opencode/jsonc.ts";
 import { mcpEntryFromPortable } from "../../agent-profile/adapters/opencode/mcp.ts";
 import { checkCommandFrontmatter } from "../../agent-profile/adapters/opencode/validate.ts";
 import type { PortableMcpServer } from "../../agent-profile/adapters/types.ts";
@@ -105,7 +106,7 @@ function absolutizeFileRefs(value: unknown, baseDir: string): unknown {
     );
   }
   if (Array.isArray(value)) return value.map((entry) => absolutizeFileRefs(entry, baseDir));
-  if (isJsonObject(value)) {
+  if (isRecord(value)) {
     return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, absolutizeFileRefs(entry, baseDir)]));
   }
   return value;
@@ -123,10 +124,10 @@ async function globalConfig(dir: string): Promise<JsonObject> {
 
 /** `permission` with `skill` rules denying `hidden` added LAST (OpenCode's last matching rule wins). */
 export function withSkillsDenied(permission: unknown, hidden: readonly string[]): JsonObject {
-  const base: JsonObject = typeof permission === "string" ? { "*": permission } : isJsonObject(permission) ? { ...permission } : {};
+  const base: JsonObject = typeof permission === "string" ? { "*": permission } : isRecord(permission) ? { ...permission } : {};
   const current = base.skill;
   delete base.skill;
-  const skill: JsonObject = typeof current === "string" ? { "*": current } : isJsonObject(current) ? { ...current } : {};
+  const skill: JsonObject = typeof current === "string" ? { "*": current } : isRecord(current) ? { ...current } : {};
   for (const name of hidden) {
     delete skill[name];
     skill[name] = "deny";

@@ -19,21 +19,22 @@ import type {
   SecretEntryDraft,
   SecretEntryView
 } from "@orquester/api";
+import { isRecord } from "@orquester/config/json";
 import { profileErrors } from "../../errors.ts";
 import type { PortableMcpServer } from "../types.ts";
-import { type JsonObject, isJsonObject } from "./jsonc.ts";
+import type { JsonObject } from "./jsonc.ts";
 
 type McpEntryType = "local" | "remote";
 
 /** The entry's type when it is a definition; `null` for an override-only entry. */
 export function mcpEntryType(entry: unknown): McpEntryType | null {
-  if (!isJsonObject(entry)) return null;
+  if (!isRecord(entry)) return null;
   return entry.type === "local" || entry.type === "remote" ? entry.type : null;
 }
 
 function stringRecord(value: unknown): Record<string, string> {
   const out: Record<string, string> = {};
-  if (!isJsonObject(value)) return out;
+  if (!isRecord(value)) return out;
   for (const [key, v] of Object.entries(value)) {
     if (typeof v === "string") out[key] = v;
   }
@@ -113,7 +114,7 @@ function resolveSecrets(
   if (drafts === undefined || drafts.length === 0) return undefined;
   const out: Record<string, string> = {};
   for (const draft of drafts) {
-    if (!isJsonObject(draft) || typeof draft.key !== "string" || draft.key.trim().length === 0) {
+    if (!isRecord(draft) || typeof draft.key !== "string" || draft.key.trim().length === 0) {
       throw profileErrors.invalidItem(`Every ${label} entry needs a name.`);
     }
     const key = draft.key;
@@ -153,7 +154,7 @@ export function mcpEntryFromDraft(draft: McpServerDraft, existing: JsonObject | 
   if (draft.transport !== "stdio" && draft.transport !== "http") {
     throw profileErrors.invalidItem(`Unknown transport "${String(draft.transport)}".`);
   }
-  const advanced = isJsonObject(draft.advanced) ? draft.advanced : {};
+  const advanced = isRecord(draft.advanced) ? draft.advanced : {};
   for (const key of Object.keys(advanced)) {
     if (key !== "timeout") {
       throw profileErrors.invalidItem(`OpenCode has no "${key}" setting for MCP servers.`);

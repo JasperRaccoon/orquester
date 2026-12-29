@@ -22,6 +22,7 @@ import {
   type SecretEntryDraft,
   type SecretEntryView
 } from "@orquester/api";
+import { isRecord } from "@orquester/config/json";
 import { profileErrors } from "../../errors.ts";
 import { assertMcpServerName } from "../../infra/index.ts";
 import type { PortableMcpServer } from "../types.ts";
@@ -34,10 +35,6 @@ const ADVANCED_KEYS: readonly string[] = MCP_ADVANCED_FIELDS.codex.map((field) =
 /** Advanced fields that belong to the HTTP transport only. */
 const HTTP_ONLY_ADVANCED = new Set(["bearer_token_env_var"]);
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 function stringTable(value: unknown): Record<string, string> {
   const table: Record<string, string> = {};

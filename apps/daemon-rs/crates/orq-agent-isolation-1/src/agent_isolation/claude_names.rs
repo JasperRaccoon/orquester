@@ -126,11 +126,6 @@ pub async fn read_json_object(file: &str, fs: Option<&dyn ClaudeNamesFs>) -> Opt
     }
 }
 
-/// Whether `value` is a JSON object; [`Value::as_object`] is the narrowing the TS type guard gives.
-pub fn is_plain_object(value: &Value) -> bool {
-    value.is_object()
-}
-
 /// Claude Code refuses to load a plugin whose name is empty or holds `@`, `:`, whitespace, a path separator or an invisible/control
 /// character (its manifest validation). Dots are fine: `my.plugin:skill` loads and dispatches as written.
 pub fn is_valid_claude_plugin_name(name: &str) -> bool {

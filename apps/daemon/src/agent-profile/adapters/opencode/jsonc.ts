@@ -24,6 +24,7 @@ import {
   parseTree,
   printParseErrorCode
 } from "jsonc-parser";
+import { isRecord } from "@orquester/config/json";
 import { AgentProfileError } from "../../errors.ts";
 import { stableStringify } from "../../infra/index.ts";
 
@@ -34,10 +35,6 @@ export const BOM = "﻿";
 const FORMATTING = { insertSpaces: true, tabSize: 2, eol: "\n" } as const;
 
 export type JsonObject = Record<string, unknown>;
-
-export function isJsonObject(value: unknown): value is JsonObject {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 type JsoncParseResult = { ok: true; value: JsonObject } | { ok: false; error: string };
 
@@ -67,7 +64,7 @@ export function parseJsoncObject(input: string): JsoncParseResult {
     const more = errors.length > 1 ? ` (and ${errors.length - 1} more)` : "";
     return { ok: false, error: `${printParseErrorCode(first.error)} at ${position(text, first.offset)}${more}` };
   }
-  if (!isJsonObject(value)) {
+  if (!isRecord(value)) {
     return { ok: false, error: "the file is not a JSON object" };
   }
   return { ok: true, value };
@@ -424,7 +421,7 @@ function deepEqual(a: unknown, b: unknown): boolean {
  * objects on both sides are diffed the same way. New keys are appended.
  */
 export function replaceJsoncObject(text: string, path: JSONPath, before: unknown, after: JsonObject): string {
-  if (!isJsonObject(before)) {
+  if (!isRecord(before)) {
     return setJsonc(text, path, after);
   }
   let next = text;
@@ -441,7 +438,7 @@ export function replaceJsoncObject(text: string, path: JSONPath, before: unknown
     if (deepEqual(old, value)) {
       continue;
     }
-    if (isJsonObject(old) && isJsonObject(value)) {
+    if (isRecord(old) && isRecord(value)) {
       next = replaceJsoncObject(next, [...path, key], old, value);
     } else {
       next = setJsonc(next, [...path, key], value);

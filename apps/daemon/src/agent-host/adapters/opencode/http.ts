@@ -18,8 +18,8 @@
  *   used on GET and HEAD.
  */
 
+import { isRecord } from "@orquester/config/json";
 import { withDeadline } from "../../support/deadline.ts";
-import { isRecord } from "./protocol.ts";
 
 /** A non-2xx answer, carrying the status and the parsed body. */
 export class OpenCodeHttpError extends Error {

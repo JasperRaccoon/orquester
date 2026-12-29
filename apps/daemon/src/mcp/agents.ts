@@ -1,5 +1,6 @@
 import type { AgentAccountsResponse, RegistryEntry, RegistryResponse } from "@orquester/api";
 import { agentChatRoutes, defaultRuntimeModeFor, parseGoalSupport, providerPickerView, RUNTIME_MODES, type AdapterCapabilities, type AdapterGoalSupport, type AgentAdapterId, type ModelSelection, type PickerOptionView, type ProviderModel, type ProviderOptionDescriptor, type ProviderSnapshot, type RuntimeMode } from "@orquester/api/agent-chat";
+import { isRecord } from "@orquester/config/json";
 import type { DaemonApi } from "./daemon-api.ts";
 import { ToolError } from "./errors.ts";
 import { clipText, MAX_ECHO_CHARS, resultBytes } from "./result.ts";
@@ -33,7 +34,6 @@ export function supportsFrom(caps: AdapterCapabilities | undefined): AgentSuppor
 }
 
 type Raw = Record<string, unknown>;
-const isRecord = (v: unknown): v is Raw => v !== null && typeof v === "object" && !Array.isArray(v);
 const nonEmpty = (v: unknown): v is string => typeof v === "string" && v !== "";
 
 /**

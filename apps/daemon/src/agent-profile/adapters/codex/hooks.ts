@@ -23,6 +23,7 @@
  */
 
 import { createHash } from "node:crypto";
+import { isRecord } from "@orquester/config/json";
 import { isManagedGroup } from "../../../agent-hooks.ts";
 import { hookItemId, stableStringify } from "../../infra/index.ts";
 
@@ -374,8 +375,4 @@ export function rekeyHookState(input: RekeyInput): RekeyResult {
     }
   }
   return { write, remove };
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }

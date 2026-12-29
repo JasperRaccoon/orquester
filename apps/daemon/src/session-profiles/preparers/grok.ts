@@ -35,10 +35,11 @@ import { chmod, copyFile, lstat, mkdir, readFile, symlink } from "node:fs/promis
 import { dirname, join } from "node:path";
 import { parse as parseToml, stringify as stringifyToml } from "@decimalturn/toml-patch";
 import { daemonConfigDir } from "@orquester/config";
+import { isRecord } from "@orquester/config/json";
 import { SESSION_TOOLS_SERVER_NAME } from "@orquester/api/agent-chat";
 import { prepareGrokManagedHooks } from "../../agent-hooks.ts";
 import { copyEntry } from "../../agent-profile/infra/tree.ts";
-import { isPlainObject, readJsonObject } from "../../agent-isolation/claude-names.ts";
+import { readJsonObject } from "../../agent-isolation/claude-names.ts";
 import { grokSkillIgnoreList, renderGrokProfileConfigToml } from "../../agent-isolation/grok.ts";
 import { grokRuntimeConfig } from "../../agent-isolation/runtime-settings.ts";
 import type { GrokPreparedSection } from "../manifest/grok.ts";
@@ -92,7 +93,7 @@ async function readGlobalConfig(path: string): Promise<Doc> {
   }
   try {
     const parsed: unknown = parseToml(text);
-    return isPlainObject(parsed) ? parsed : {};
+    return isRecord(parsed) ? parsed : {};
   } catch (error) {
     throw new Error(`The Global Grok config (${path}) does not parse: ${error instanceof Error ? error.message : String(error)}`);
   }

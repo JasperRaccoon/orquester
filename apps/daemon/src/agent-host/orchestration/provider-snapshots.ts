@@ -32,6 +32,7 @@ import type {
   RuntimeEvent,
   WorkspaceSnapshot
 } from "@orquester/api/agent-chat";
+import { isRecord } from "@orquester/config/json";
 
 import type { AdapterLogger } from "../adapter.ts";
 import type { ProviderSnapshotRegistry } from "../services.ts";
@@ -262,10 +263,6 @@ export interface ManagedProviderSnapshotRegistry extends ProviderSnapshotRegistr
    */
   suspendPersistence(): void;
   resumePersistence(): void;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 /** One cached row whose stamp is this host's: what it was probed against, and the snapshot. */

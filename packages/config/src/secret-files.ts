@@ -17,6 +17,7 @@
 // **Any change to an existing field's TYPE or MEANING must bump the file `version`.**
 
 import { z } from "zod";
+import { isRecord } from "./json.ts";
 import { nullProtoRecord } from "./workflows.ts";
 
 /** The index file's name inside `secretFilesDir`. */
@@ -81,17 +82,13 @@ function workspaceNameProblem(name: string): string | null {
     : "not a workspace name";
 }
 
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
 /**
  * A map keyed by stored text (project paths, file paths), built on a null prototype so a key such
  * as `__proto__` stays an own key. Any bad key or value fails the whole map.
  */
 function stringMap<T extends z.ZodTypeAny>(value: T, keyProblem: (key: string) => string | null) {
   return z.unknown().transform((raw, ctx): Record<string, z.output<T>> => {
-    if (!isPlainRecord(raw)) {
+    if (!isRecord(raw)) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, message: "expected an object" });
       return z.NEVER;
     }
@@ -228,7 +225,7 @@ export function parseSecretVaultsConfig(raw: unknown): SecretVaultsFile {
   const outer = z
     .object({ version: z.literal(1).default(1), vaults: z.array(z.unknown()).default([]) })
     .safeParse(raw);
-  if (!outer.success || !isPlainRecord(raw)) {
+  if (!outer.success || !isRecord(raw)) {
     const issue = outer.success ? undefined : outer.error.issues[0];
     const where = issue && issue.path.length > 0 ? issue.path.join(".") : "the file";
     throw new Error(`Not a version-1 secret vaults file (${where}: ${issue?.message ?? "invalid"})`);

@@ -13,6 +13,7 @@
  */
 
 import { z } from "zod";
+import { isRecord } from "./json.ts";
 
 export const TAILNET_STORE_VERSION = 1;
 
@@ -68,8 +69,6 @@ export interface TailnetFile {
 export function createDefaultTailnetFile(): TailnetFile {
   return { version: TAILNET_STORE_VERSION, https: null, previews: {}, rejected: {}, extra: {} };
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
 
 /** Parse `tailnet.json`; throws only when the file is not a version-1 tailnet file at all. */
 export function parseTailnetFile(raw: unknown): TailnetFile {

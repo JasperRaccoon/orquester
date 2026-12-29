@@ -869,6 +869,7 @@
   "files": [
    "apps/daemon/src/agent-hooks.ts",
    "apps/daemon/src/daemon-config.ts",
+   "apps/daemon/src/shell-quote.ts",
    "apps/daemon/src/subagent-cache-ttl.ts",
    "apps/daemon/src/tolerant-json-store.ts",
    "apps/daemon/src/usage-pricing-store.ts",
@@ -1154,6 +1155,7 @@
    "apps/daemon/src/agent-chat/host-directory.ts",
    "apps/daemon/src/agent-chat/host-registry.ts",
    "apps/daemon/src/agent-chat/profile-launch-route.ts",
+   "apps/daemon/src/agent-chat/route-support.ts",
    "apps/daemon/src/agent-chat/secret-requests.ts",
    "apps/daemon/src/agent-chat/supervisor.ts",
    "apps/daemon/src/agent-chat/tool-approvals.testing.ts",
@@ -2674,6 +2676,7 @@
    "apps/daemon/src/desktops/host-env.ts",
    "apps/daemon/src/desktops/host-status.ts",
    "apps/daemon/src/desktops/http-routes.ts",
+   "apps/daemon/src/desktops/integration-testing.ts",
    "apps/daemon/src/desktops/manager.ts",
    "apps/daemon/src/desktops/ogg-opus.ts",
    "apps/daemon/src/desktops/reconcile.ts",
@@ -3523,7 +3526,6 @@
    "apps/daemon/src/agent-host/adapters/opencode/testing/fixtures.ts",
    "apps/daemon/src/agent-host/index/history.bench.ts",
    "apps/daemon/src/agent-host/index/queries.bench.ts",
-   "apps/daemon/src/desktops/integration-testing.ts",
    "apps/daemon/src/devices/android/integration.it.ts",
    "apps/daemon/src/devices/hosts/box/android-integration.it.ts",
    "apps/daemon/src/devices/hosts/box/simslim.it.ts",
@@ -3549,7 +3551,8 @@
    "packages/api/src/agent-chat/message-liveness.ts",
    "packages/api/src/workflows/outline.test.ts",
    "packages/api/src/workflows/outline.ts",
-   "packages/api/src/workflows/templates.ts"
+   "packages/api/src/workflows/templates.ts",
+   "packages/config/src/json.ts"
   ],
   "tests": []
  }

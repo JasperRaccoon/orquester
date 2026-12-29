@@ -18,8 +18,8 @@
  */
 
 import type { BoxSysInfo } from "@orquester/api";
+import { isRecord } from "@orquester/config/json";
 
-import { isRecord } from "./launch-info.ts";
 import { newMcpBridgeServerId, type McpBridgeTarget } from "./mcp-bridge-registry.ts";
 
 /** One MCP server, whatever CLI config it was read from. */

@@ -3,6 +3,7 @@
 // chat's. Everything through the daemon's own `sessionProfileRoutes.list` (DaemonApi), field-wise:
 // an older daemon without the route, or a body that does not read, is "no profiles known".
 import { sessionProfileRoutes, type SessionProfilePrepareState } from "@orquester/api";
+import { isRecord } from "@orquester/config/json";
 import type { DaemonApi } from "./daemon-api.ts";
 import { daemonError, ToolError } from "./errors.ts";
 import { clipText, MAX_ECHO_CHARS } from "./result.ts";
@@ -26,7 +27,6 @@ const DESCRIPTION_CHARS = 200;
 const REASON_CHARS = 300;
 
 type Raw = Record<string, unknown>;
-const isRecord = (v: unknown): v is Raw => v !== null && typeof v === "object" && !Array.isArray(v);
 
 /** The rows of a list body, each re-built from checked fields; a row that does not read is left out. */
 function profileRows(body: unknown): ProfileRow[] {

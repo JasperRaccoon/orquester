@@ -20,6 +20,7 @@ import { execFile } from "node:child_process";
 import { userInfo } from "node:os";
 
 import type { BoxLocalTailscale } from "@orquester/api";
+import { isRecord } from "@orquester/config/json";
 
 /** The HTTPS port "Set up for me" serves Orquester on (443 is often another server's). */
 export const DEFAULT_TAILSCALE_SERVE_PORT = 10000;
@@ -151,8 +152,6 @@ export interface ParsedStatus {
   /** `CertDomains` lists this machine's name: HTTPS certificates are on. */
   httpsCerts: boolean;
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
 /** `tailscale status --json`: null when the CLI didn't report a backend state. */
 export function parseTailscaleStatus(json: string): ParsedStatus | null {

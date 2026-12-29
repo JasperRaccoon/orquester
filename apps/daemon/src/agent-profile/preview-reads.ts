@@ -15,6 +15,7 @@ import { createHash } from "node:crypto";
 import { lstat, open, readdir, readFile, readlink, realpath } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { ProfilePluginHook, ProfilePluginMcpServer, ProfilePluginPreviewResponse, ProfilePreviewFile, ProfilePreviewTree } from "@orquester/api";
+import { isRecord } from "@orquester/config/json";
 
 const PREVIEW_TREE_MAX_FILES = 2_000;
 /** Above the card's 1 MiB full-preview cap: a tree this large could never be shown anyway. */
@@ -31,10 +32,6 @@ interface PreviewBudget {
 const newBudget = (): PreviewBudget => ({ bytes: PREVIEW_TREE_MAX_BYTES, textBytes: PREVIEW_TREE_MAX_TEXT_BYTES });
 
 const decoder = new TextDecoder("utf-8", { fatal: true });
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
 
 function hasExecutableMagic(bytes: Buffer): boolean {
   if (bytes.length >= 2 && bytes[0] === 0x23 && bytes[1] === 0x21) return true; // #!

@@ -18,6 +18,7 @@
 // **Any change to an existing field's TYPE or MEANING must bump the file `version`.**
 
 import { z } from "zod";
+import { isRecord } from "./json.ts";
 
 /** `device`: a password login (sliding idle expiry). `api`: a named token (no expiry). */
 export type AuthSessionKind = "device" | "api";
@@ -54,17 +55,13 @@ export function createDefaultAuthSessionsFile(): AuthSessionsFile {
 
 const KNOWN_KEYS = new Set(["version", "passwordFingerprint", "sessions"]);
 
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
 /**
  * Read `auth-sessions.json`. Tolerant of what another build of the same version wrote; THROWS on
  * anything that is not a version-1 file (not an object, another `version`, `sessions` not a list).
  * A record whose id or token digest repeats an earlier one is kept but never honoured.
  */
 export function parseAuthSessionsFile(raw: unknown): AuthSessionsFile {
-  if (!isPlainRecord(raw)) throw new Error("Not an auth-sessions file (not an object)");
+  if (!isRecord(raw)) throw new Error("Not an auth-sessions file (not an object)");
   if (raw.version !== undefined && raw.version !== 1) {
     throw new Error(`Not a version-1 auth-sessions file (version ${JSON.stringify(raw.version)})`);
   }

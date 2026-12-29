@@ -1,4 +1,5 @@
 import { agentChatRoutes, decodeHistoryCursor, encodeHistoryCursor, isAgentAnchorRow, isCompactionActivity, openWorkOf, startedTurns, THREAD_HISTORY_MAX_TURNS, type Checkpoint, type StartedTurn, type ThreadActivityItem, type ThreadHistoryBounds, type ThreadHistoryPage, type ThreadItem, type ThreadSnapshotPayload } from "@orquester/api/agent-chat";
+import { isRecord } from "@orquester/config/json";
 import type { DaemonApi } from "./daemon-api.ts";
 import { itemTurnId } from "./transcript.ts";
 
@@ -24,8 +25,6 @@ interface OlderHistory {
   snapshot: ThreadSnapshotPayload;
   unavailable: HistoryUnavailable | null;
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
 /**
  * The snapshot read_transcript builds the turns `[start, end]` from: the retained window, plus the pages of older

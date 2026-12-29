@@ -25,8 +25,9 @@
 import { lstat, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
+import { isRecord } from "@orquester/config/json";
 
-import { isPlainObject, readJsonObject, type ClaudeNamesFs } from "../../../agent-isolation/claude-names.ts";
+import { readJsonObject, type ClaudeNamesFs } from "../../../agent-isolation/claude-names.ts";
 import { HostProjectFs } from "../../../boxes/remote/fs/project-fs.ts";
 import { claudeConfigDir } from "./config-dir.ts";
 
@@ -80,7 +81,7 @@ export async function claudeSettingsEnvs(input: {
   if (input.sources === "global") files.push({ path: user, fs: HOST_FS });
   else files.unshift({ path: user, fs: HOST_FS });
   const docs = await Promise.all(files.map((file) => readJsonObject(file.path, file.fs)));
-  return docs.flatMap((doc) => (isPlainObject(doc?.env) ? [doc.env] : []));
+  return docs.flatMap((doc) => (isRecord(doc?.env) ? [doc.env] : []));
 }
 
 /** The `NODE_OPTIONS` the CLI would take from its settings files: the highest string one. */

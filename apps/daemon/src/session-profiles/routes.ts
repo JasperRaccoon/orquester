@@ -46,6 +46,7 @@ import {
   type SessionProfileSettingsDraft,
   type UpdateSessionProfileRequest
 } from "@orquester/api";
+import { isRecord } from "@orquester/config/json";
 import { AgentProfileError } from "../agent-profile/errors.ts";
 import {
   BODY_LIMIT,
@@ -54,7 +55,6 @@ import {
   TEXT_MAX,
   URL_MAX,
   bodyTooLargeText,
-  isRecord,
   objectBody,
   optionalString,
   parseDocumentDraft,

@@ -12,6 +12,7 @@
 // **Any change to an existing field's TYPE or MEANING must bump the file `version`.**
 
 import { z } from "zod";
+import { isRecord } from "./json.ts";
 import { nullProtoRecord } from "./workflows.ts";
 
 /** An environment variable name: what a command receives the value as. */
@@ -99,10 +100,6 @@ export function createDefaultSecretsFile(): SecretsFile {
   return { version: 1, secrets: [], rejected: [], extra: nullProtoRecord() };
 }
 
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
 /** The key two secrets of one name may not share: their scope. */
 export function secretScopeKey(secret: { projectPath: string | null; repoKey?: string | null }): string {
   if (secret.projectPath === null) return "global";
@@ -111,7 +108,7 @@ export function secretScopeKey(secret: { projectPath: string | null; repoKey?: s
 
 /** Throws on a foreign version or shape (the daemon moves the file aside); tolerant per record. */
 export function parseSecretsFile(raw: unknown): SecretsFile {
-  if (!isPlainRecord(raw)) throw new Error("Not a version-1 secrets file");
+  if (!isRecord(raw)) throw new Error("Not a version-1 secrets file");
   const version = raw.version === undefined ? 1 : raw.version;
   if (version !== 1) throw new Error("Not a version-1 secrets file");
   if (raw.secrets !== undefined && !Array.isArray(raw.secrets)) throw new Error("Not a version-1 secrets file");

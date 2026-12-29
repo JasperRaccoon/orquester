@@ -50,6 +50,7 @@ import {
 } from "../upload-stream.ts";
 import { AgentProfileError, profileErrors } from "./errors.ts";
 import { agentProfilePreviewRoutes } from "@orquester/api";
+import { isRecord } from "@orquester/config/json";
 import {
   BODY_LIMIT,
   LIST_MAX,
@@ -57,7 +58,6 @@ import {
   TEXT_MAX,
   URL_MAX,
   bodyTooLargeText,
-  isRecord,
   objectBody,
   optionalString,
   parseDocumentDraft,

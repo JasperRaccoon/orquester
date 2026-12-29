@@ -2,11 +2,8 @@
 // sub-workflow", "a workflow uses a saved prompt" and "a workflow uses an Agent Profile". One source for the daemon's reference index
 // (`apps/daemon/src/workflows/reference-index.ts`), the MCP's previews and the saved-prompt rows.
 
+import { isRecord } from "@orquester/config/json";
 import type { WorkflowNode, WorkflowProject } from "./types.ts";
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
 
 /** What one definition names: its project, its blocks' overrides, its sub-workflows. */
 export interface WorkflowMembers {

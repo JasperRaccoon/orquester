@@ -20,9 +20,9 @@ import {
   type SecretEntryDraft,
   type SecretEntryView
 } from "@orquester/api";
+import { isRecord } from "@orquester/config/json";
 import { profileErrors } from "../../errors.ts";
 import type { PortableMcpServer } from "../types.ts";
-import { isRecord } from "./settings.ts";
 
 /** The wire transport of a definition; `null` for a type the editor cannot represent (`ws`, `sdk`, …). */
 export function mcpTransportOf(def: Record<string, unknown>): McpTransport | null {

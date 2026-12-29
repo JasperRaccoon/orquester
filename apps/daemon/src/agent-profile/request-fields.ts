@@ -4,6 +4,7 @@
  */
 
 import type { HookDraft, MarkdownDocumentDraft, SecretEntryDraft } from "@orquester/api";
+import { isRecord } from "@orquester/config/json";
 import { profileErrors } from "./errors.ts";
 
 /** A JSON body carrying a skill, a command or an instruction file: room for large markdown. */
@@ -16,10 +17,6 @@ export const LIST_MAX = 500;
 export const NAME_MAX = 256;
 
 const invalid = profileErrors.invalid;
-
-export function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
 
 export function objectBody(body: unknown): Record<string, unknown> {
   if (!isRecord(body)) throw invalid("The request body must be a JSON object.");

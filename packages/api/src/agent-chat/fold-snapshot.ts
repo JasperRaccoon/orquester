@@ -49,6 +49,7 @@
  * No Node APIs: `@orquester/api` is shared with the browser client.
  */
 
+import { isRecord } from "@orquester/config/json";
 import type { ModelSelection } from "./adapter-types.ts";
 import type { FoldEvictions, ThreadFoldState } from "./fold.ts";
 import { parseThreadGoal } from "./goal.ts";
@@ -330,10 +331,6 @@ type Check = (value: unknown) => boolean;
  * rejects a field `T` does not have.
  */
 type Shape<T> = { readonly [K in keyof T]-?: Check };
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
 
 function isString(value: unknown): value is string {
   return typeof value === "string";

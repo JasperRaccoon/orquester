@@ -20,6 +20,7 @@
 // **Any change to an existing field's TYPE or MEANING must bump the file `version`.**
 
 import { z } from "zod";
+import { isRecord } from "./json.ts";
 
 export const KNOWLEDGE_LINKING_STATE_VERSION = 1;
 /** Run summaries kept (newest first). */
@@ -149,7 +150,7 @@ const relinkAttemptsSchema = z
   .unknown()
   .transform((value) => {
     const out: Record<string, KnowledgeRelinkAttemptRecord> = {};
-    for (const [id, item] of isPlainObject(value) ? Object.entries(value) : []) {
+    for (const [id, item] of isRecord(value) ? Object.entries(value) : []) {
       const parsed = knowledgeRelinkAttemptSchema.safeParse(item);
       // `defineProperty`, not assignment: an id such as `__proto__` stays an own key.
       if (parsed.success) Object.defineProperty(out, id, { value: parsed.data, enumerable: true, writable: true, configurable: true });
@@ -280,7 +281,7 @@ export type KnowledgeLinkingStateRead =
  * a version-1 object nor an object of a higher integer version.
  */
 export function readKnowledgeLinkingState(value: unknown): KnowledgeLinkingStateRead {
-  if (isPlainObject(value) && Number.isInteger(value.version) && (value.version as number) > KNOWLEDGE_LINKING_STATE_VERSION) {
+  if (isRecord(value) && Number.isInteger(value.version) && (value.version as number) > KNOWLEDGE_LINKING_STATE_VERSION) {
     const parsed = knowledgeLinkingStateSchema.safeParse({ ...value, version: KNOWLEDGE_LINKING_STATE_VERSION });
     if (!parsed.success) throw new Error("Not a readable knowledge linking state.");
     const state = parsed.data as Record<string, unknown>;
@@ -297,17 +298,13 @@ export function serializeKnowledgeLinkingState(state: KnowledgeLinkingStateRecor
   return `${JSON.stringify({ ...state, version }, null, 2)}\n`;
 }
 
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
 /** Deep equality of JSON values (object key order aside). */
 function jsonEqual(a: unknown, b: unknown): boolean {
   if (a === b) return true;
   if (Array.isArray(a) || Array.isArray(b)) {
     return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((item, index) => jsonEqual(item, b[index]));
   }
-  if (!isPlainObject(a) || !isPlainObject(b)) return false;
+  if (!isRecord(a) || !isRecord(b)) return false;
   const keys = Object.keys(a);
   if (keys.length !== Object.keys(b).length) return false;
   return keys.every((key) => Object.prototype.hasOwnProperty.call(b, key) && jsonEqual(a[key], b[key]));
@@ -384,7 +381,7 @@ export function emptyKnowledgePairChecksFile(): KnowledgePairChecksFile {
 
 /** Reads a `pair-checks.json` value; anything that is not an object reads as an empty file. */
 export function readKnowledgePairChecksFile(value: unknown): KnowledgePairChecksFile {
-  if (!isPlainObject(value)) return emptyKnowledgePairChecksFile();
+  if (!isRecord(value)) return emptyKnowledgePairChecksFile();
   const version = Number.isInteger(value.version) ? (value.version as number) : KNOWLEDGE_PAIR_CHECKS_VERSION;
   const checks: KnowledgePairCheckRecord[] = [];
   const rejected: unknown[] = [];

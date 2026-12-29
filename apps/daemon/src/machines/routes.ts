@@ -34,6 +34,7 @@ import {
   type WakeMachineResponse
 } from "@orquester/api";
 import type { CallerPrincipal } from "@orquester/api/agent-chat";
+import { isRecord } from "@orquester/config/json";
 
 import type { MachineRegistry, MachineViewer } from "./registry.ts";
 import { MachineStoreError } from "./store.ts";
@@ -66,8 +67,6 @@ class MachineRouteError extends Error {
 
 const notFound = (): MachineRouteError => new MachineRouteError(404, "MACHINE_NOT_FOUND", "No such machine.");
 const invalid = (message: string): MachineRouteError => new MachineRouteError(400, "MACHINE_INVALID_REQUEST", message);
-
-const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 /** An `~/.ssh/config` host alias or SSH user: one token, no options, no shell. */
 const SSH_TOKEN = /^[A-Za-z0-9][A-Za-z0-9._@-]{0,127}$/;
 const FINGERPRINT = /^SHA256:[A-Za-z0-9+/=]{20,100}$/;

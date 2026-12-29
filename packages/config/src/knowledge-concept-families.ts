@@ -18,6 +18,7 @@
 // **Any change to an existing field's TYPE or MEANING must bump the file `version`.**
 
 import { z } from "zod";
+import { isRecord } from "./json.ts";
 
 export const KNOWLEDGE_CONCEPT_FAMILIES_VERSION = 1;
 
@@ -58,13 +59,9 @@ export function emptyKnowledgeConceptFamiliesFile(): KnowledgeConceptFamiliesFil
   return { version: KNOWLEDGE_CONCEPT_FAMILIES_VERSION, families: [], unreadable: [], extra: {}, readOnly: false };
 }
 
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
 /** Reads a `concept-families.json` value; anything that is not an object reads as an empty file. A family's first readable record wins. */
 export function readKnowledgeConceptFamiliesFile(value: unknown): KnowledgeConceptFamiliesFile {
-  if (!isPlainObject(value)) return emptyKnowledgeConceptFamiliesFile();
+  if (!isRecord(value)) return emptyKnowledgeConceptFamiliesFile();
   const version = Number.isInteger(value.version) ? (value.version as number) : KNOWLEDGE_CONCEPT_FAMILIES_VERSION;
   const families: KnowledgeConceptFamilyRecord[] = [];
   const unreadable: unknown[] = [];

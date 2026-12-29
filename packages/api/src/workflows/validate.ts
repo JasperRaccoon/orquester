@@ -14,6 +14,7 @@ import {
   type WorkflowEdge,
   type WorkflowNode
 } from "@orquester/config";
+import { isRecord } from "@orquester/config/json";
 
 import { utf8ByteLength } from "../agent-chat/handoff.ts";
 import { UNSET_SUBWORKFLOW_ID } from "./block-types.ts";
@@ -97,10 +98,6 @@ export interface ValidateWorkflowResult {
 /** True when any problem is an error (enabling is refused). */
 export function hasWorkflowErrors(problems: readonly WorkflowProblem[]): boolean {
   return problems.some((problem) => problem.severity === "error");
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
 interface ZodIssueLike {

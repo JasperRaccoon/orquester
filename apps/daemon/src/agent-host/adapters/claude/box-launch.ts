@@ -33,6 +33,7 @@
  */
 
 import { readFile } from "node:fs/promises";
+import { isRecord } from "@orquester/config/json";
 
 import type { ClaudeNamesFs } from "../../../agent-isolation/claude-names.ts";
 import type { BoxConnection } from "../../../boxes/contracts.ts";
@@ -42,7 +43,7 @@ import type { AdapterContext, StartSessionInput } from "../../adapter.ts";
 import { requireBoxes, type BoxLaunch } from "../../boxes/index.ts";
 import { claudeMcpSpec, expandEnvReferences, expandMcpSpec, type McpBridgePlan, type McpServerSpec } from "../../boxes/mcp-plan.ts";
 import { BoxLaunchError } from "../../boxes/errors.ts";
-import { isRecord, joinBoxPath } from "../../boxes/launch-info.ts";
+import { joinBoxPath } from "../../boxes/launch-info.ts";
 import type { TailSource } from "../../support/tail-file.ts";
 import { claudeBoxCredentials, isOwnBoxLogin, NOT_OURS, readOwnBoxFile } from "../../../boxes/broker/credentials.ts";
 import { claudeConfigDir, claudeJsonPath } from "./config-dir.ts";

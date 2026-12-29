@@ -72,6 +72,7 @@ import { createHash } from "node:crypto";
 import { join } from "node:path";
 
 import { WORKFLOW_GRAPH_ID_PATTERN } from "@orquester/config";
+import { isRecord } from "@orquester/config/json";
 
 import type {
   Clock,
@@ -299,11 +300,9 @@ const NOT_A_REPORTING_STEP = "This chat is not a workflow step that reports a re
 const NOT_RETRIED: ReadonlySet<WorkflowBlockError["kind"]> = new Set<WorkflowBlockError["kind"]>(["all_burnt", "limit_exceeded", "loop_limit", "gate_expired"]);
 
 function isRetryable(error: WorkflowBlockError): boolean {
-  if (isRecordLike(error.detail) && error.detail.childRunUnknown === true) return false;
+  if (isRecord(error.detail) && error.detail.childRunUnknown === true) return false;
   return !NOT_RETRIED.has(error.kind);
 }
-
-const isRecordLike = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
 
 /**
  * A WaitingOn that means the block is WAITING (not working): a timer (Wait, retry delay), or an

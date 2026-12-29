@@ -27,6 +27,7 @@ import type {
   RuntimeMode,
   ThreadSnapshot
 } from "@orquester/api/agent-chat";
+import { isRecord } from "@orquester/config/json";
 
 import {
   APPROVAL_REDIRECT_MESSAGE,
@@ -61,7 +62,6 @@ import {
 } from "./normalize.ts";
 import {
   asRawEvent,
-  isRecord,
   type OpenCodePart,
   type OpenCodePermissionRequest,
   type OpenCodeQuestionRequest,

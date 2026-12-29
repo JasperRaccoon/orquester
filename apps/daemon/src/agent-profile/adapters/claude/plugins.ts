@@ -8,9 +8,10 @@
 import { readdir, readFile } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
 import type { MarketplaceSource } from "@orquester/api";
+import { isRecord } from "@orquester/config/json";
 import type { PluginFetchSource } from "../types.ts";
 import { readTextIfExists } from "../../infra/index.ts";
-import { isRecord, parseJsonText } from "./settings.ts";
+import { parseJsonText } from "./settings.ts";
 
 /** One user-scope record of `installed_plugins.json`. */
 export interface InstalledPlugin {

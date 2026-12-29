@@ -38,6 +38,7 @@ import {
   type WorkflowNode,
   type WorkflowRun
 } from "@orquester/api";
+import { isRecord } from "@orquester/config/json";
 import type { NodeExecutionContext } from "./contracts.ts";
 import { loopNamespace } from "./loops/state.ts";
 import { isFinishedBlockStatus, truncateUtf8 } from "./run-context.ts";
@@ -86,10 +87,6 @@ function jsonType(value: unknown): string {
   if (value === null) return "null";
   if (Array.isArray(value)) return "array";
   return typeof value;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
 /** A value's type in one word or two: "string", "array (3)", "object (5 keys)". */

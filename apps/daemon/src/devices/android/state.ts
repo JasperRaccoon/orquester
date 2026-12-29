@@ -8,6 +8,7 @@
 
 import { randomUUID } from "node:crypto";
 import { readFile, rename, writeFile } from "node:fs/promises";
+import { isRecord } from "@orquester/config/json";
 
 export const HOST_STATE_VERSION = 1;
 
@@ -44,8 +45,6 @@ export interface HostStateFile {
   /** Keys this build does not know, kept on rewrite. */
   extra: Record<string, unknown>;
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const posInt = (value: unknown): value is number => typeof value === "number" && Number.isInteger(value) && value > 0;
 const str = (value: unknown): value is string => typeof value === "string" && value.length > 0;
 

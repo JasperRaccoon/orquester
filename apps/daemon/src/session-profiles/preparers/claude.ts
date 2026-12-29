@@ -27,12 +27,12 @@
 import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { SESSION_TOOLS_SERVER_NAME } from "@orquester/api/agent-chat";
+import { isRecord } from "@orquester/config/json";
 import { copyEntry } from "../../agent-profile/infra/tree.ts";
 import { generateClaudeLocalPlugin } from "../../agent-isolation/claude-plugin.ts";
 import {
   claudePluginEntryIds,
   claudePluginNameOf,
-  isPlainObject,
   mcpServersOf,
   readClaudePluginManifest,
   readJsonObject
@@ -99,7 +99,7 @@ function substitute(value: unknown, vars: Record<string, string>): unknown {
     return value.replace(/\$\{([A-Z_]+)\}/g, (whole, name: string) => vars[name] ?? whole);
   }
   if (Array.isArray(value)) return value.map((entry) => substitute(entry, vars));
-  if (isPlainObject(value)) {
+  if (isRecord(value)) {
     return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, substitute(entry, vars)]));
   }
   return value;
@@ -109,7 +109,7 @@ function substitute(value: unknown, vars: Record<string, string>): unknown {
 async function pluginMcpServers(root: string, manifest: Record<string, unknown>): Promise<Record<string, Record<string, unknown>>> {
   const servers = { ...mcpServersOf(await readJsonObject(join(root, ".mcp.json"))) };
   const declared = manifest.mcpServers;
-  if (isPlainObject(declared)) {
+  if (isRecord(declared)) {
     Object.assign(servers, mcpServersOf(declared));
   } else {
     const files = typeof declared === "string" ? [declared] : Array.isArray(declared) ? declared : [];

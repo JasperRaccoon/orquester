@@ -50,6 +50,7 @@ import {
 } from "@orquester/api";
 import type { CallerPrincipal } from "@orquester/api/agent-chat";
 import { agentAccountsFile, createDefaultAgentAccounts, type AgentAccountsIndex, type StoredAccountLend, type StoredBox } from "@orquester/config";
+import { isRecord } from "@orquester/config/json";
 
 import { BoxTokenTracker } from "../../agent-host/boxes/token-policy.ts";
 import { ACCOUNT_ID_PATTERN } from "../../agent-account-paths.ts";
@@ -181,10 +182,6 @@ function appdirInUse(path: string): AccountLendError {
     "LEND_APPDIR_IN_USE",
     `${path} on this machine is a real login or account index, not a lent one, so lending here would overwrite it. It may be a real Orquester install at the same appdir; lend to a VM without one.`
   );
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function capitalized(agent: BoxLendAgent): string {
