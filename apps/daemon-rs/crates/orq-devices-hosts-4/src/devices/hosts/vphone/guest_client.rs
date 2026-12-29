@@ -113,12 +113,12 @@ impl VphoneGuestClient {
         let request = rt::json::stringify(&json!({ "id": id, "method": method, "params": params }));
         let response = self.http("POST", "/v1/rpc", Some(GuestBody::Bytes(request)), options, JSON_TYPE).await?;
         let body = record_of(&response.body);
-        if let Some(error) = body.as_ref().and_then(|body| as_record(body.get("error")?)) {
+        if let Some(error) = body.as_ref().and_then(|body| body.get("error")?.as_object()) {
             let text = |key: &str| error.get(key).and_then(Value::as_str);
             return Err(VphoneRpcError::new(text("code").unwrap_or("error"), text("message").map_or_else(|| format!("{method} failed"), str::to_owned)).into());
         }
         match body {
-            Some(body) if response.status == 200 => Ok(body.get("result").and_then(as_record).cloned().unwrap_or_default()),
+            Some(body) if response.status == 200 => Ok(body.get("result").and_then(Value::as_object).cloned().unwrap_or_default()),
             _ => Err(VphoneRpcError::new(format!("http_{}", response.status), format!("{method} answered {}", response.status)).into()),
         }
     }
@@ -134,7 +134,7 @@ impl VphoneGuestClient {
         let response = self.http("PUT", &path, Some(GuestBody::Stream(body)), call, "application/octet-stream").await?;
         if !(200..300).contains(&response.status) {
             let body = record_of(&response.body);
-            let error = body.as_ref().and_then(|body| as_record(body.get("error")?));
+            let error = body.as_ref().and_then(|body| body.get("error")?.as_object());
             let text = |key: &str| error.and_then(|error| error.get(key)?.as_str()).map(str::to_owned);
             let code = text("code").unwrap_or_else(|| format!("http_{}", response.status));
             return Err(VphoneRpcError::new(code, text("message").unwrap_or_else(|| format!("Upload answered {}", response.status))).into());
@@ -275,15 +275,10 @@ fn abort_error() -> Error {
     Error::named("AbortError", "The request was cancelled.")
 }
 
-/// The JSON object in a body; `None` for anything else.
-fn record_of(body: &[u8]) -> Option<Map<String, Value>> {
+/// The JSON object in a body; `None` for anything else (TS `asRecord(parseJson(body))`).
+pub(super) fn record_of(body: &[u8]) -> Option<Map<String, Value>> {
     match rt::json::parse_bytes(body) {
         Ok(Value::Object(record)) => Some(record),
         _ => None,
     }
-}
-
-/// The value when it is an object (not an array, not null).
-pub fn as_record(value: &Value) -> Option<&Map<String, Value>> {
-    value.as_object()
 }
