@@ -6,6 +6,8 @@
 //!
 //! These are pure functions over the parsed JSON: the adapter reads and writes the files. Every edit answers a fresh object and keeps
 //! keys it does not know (other top-level keys, other group and handler fields).
+//!
+//! TS's `isJsonObject` guard is `Value::as_object` here.
 use orq_agent_profile_infra_2::agent_profile::infra::{hook_item_id, stable_stringify};
 use rt::json::{self, Map, Value};
 
