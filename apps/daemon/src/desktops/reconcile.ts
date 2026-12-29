@@ -77,10 +77,7 @@ export function reconcile(input: ReconcileInput): ReconcileResult {
       status: "running",
       display: display,
       apps: record.apps.map((app): ReconciledApp => {
-        if (exits.has(app.id)) {
-          return { id: app.id, status: "exited", exitCode: exits.get(app.id) ?? null };
-        }
-        if (app.status !== "exited" && windows.has(appWindowName(app.id))) {
+        if (!exits.has(app.id) && app.status !== "exited" && windows.has(appWindowName(app.id))) {
           return { id: app.id, status: "running", exitCode: null };
         }
         return exitedApp(app, exits);
