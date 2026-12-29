@@ -587,8 +587,13 @@ impl GitHubLinkPreviewService {
 
         let cached = state.cache.borrow().get(&key).cloned();
         if let Some(cached) = cached {
-            if cached.expires_at > now_ms() {
-                return Ok(cached.outcome?);
+            let left = cached.expires_at - now_ms();
+            if left > 0 {
+                return Ok(cached.outcome.map_err(|error| match error.code {
+                    // A kept rate limit ends with its entry, so that is the wait left.
+                    GitHubLinkPreviewErrorCode::RateLimited => GitHubLinkPreviewError { retry_after_ms: Some(left), ..error },
+                    _ => error,
+                })?);
             }
             state.cache.borrow_mut().shift_remove(&key);
         }

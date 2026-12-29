@@ -357,6 +357,18 @@ describe("GitHubLinkPreviewService", () => {
     assert.equal(error.retryAfterMs, 90_000);
   });
 
+  it("a cached RATE_LIMITED answer names the wait that is left", async (t) => {
+    let now = 0;
+    const { calls, fetchImpl } = scripted({ "/repos/acme/app/pulls/12": { status: 429, headers: { "retry-after": "900" } } });
+    const { svc } = service(t, fetchImpl, { now: () => now });
+    assert.equal((await refusal(svc.preview(PULL))).retryAfterMs, 900_000);
+    now += 14 * 60_000;
+    const again = await refusal(svc.preview(PULL));
+    assert.equal(again.code, "RATE_LIMITED");
+    assert.equal(again.retryAfterMs, 60_000);
+    assert.equal(calls.length, 1);
+  });
+
   it("maps network failures and 5xx to UPSTREAM, cached briefly", async (t) => {
     let now = 0;
     const { calls, fetchImpl } = scripted({

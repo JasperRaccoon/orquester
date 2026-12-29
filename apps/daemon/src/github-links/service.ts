@@ -316,7 +316,8 @@ export class GitHubLinkPreviewService {
     const key = `${credentialKey}|${githubPreviewKey(target)}`;
 
     const cached = this.cache.get(key);
-    if (cached && cached.expiresAt > Date.now()) return this.settle(cached.outcome);
+    const left = cached ? cached.expiresAt - Date.now() : 0;
+    if (cached && left > 0) return this.settle(cached.outcome, left);
     if (cached) this.cache.delete(key);
 
     let pending = this.inflight.get(key);
@@ -331,9 +332,12 @@ export class GitHubLinkPreviewService {
     return this.settle(await pending);
   }
 
-  private settle(outcome: Outcome): GitHubLinkPreview {
+  /** `cachedForMs`: how long a cached outcome still holds. A kept rate limit ends with its entry, so that is the wait left. */
+  private settle(outcome: Outcome, cachedForMs?: number): GitHubLinkPreview {
     if (outcome.ok) return outcome.preview;
-    throw outcome.error;
+    const { error } = outcome;
+    if (cachedForMs !== undefined && error.code === "RATE_LIMITED") throw new GitHubLinkPreviewError(error.code, error.message, cachedForMs);
+    throw error;
   }
 
   private remember(key: string, outcome: Outcome): void {
