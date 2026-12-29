@@ -81,16 +81,15 @@ use orq_boxes_1::boxes::contracts::{
     BoxConnection, BoxConnectionExt, BoxHub, BoxReadFileOptions, BoxRequestOptions, BoxSyncAgent, BoxTranscriptRequest as TranscriptRequest,
     BoxTranscriptSync, BoxWriteFileOptions,
 };
+use orq_root_1::keyed_queue::KeyedQueue;
 use rt::abort::AbortSignal;
 use rt::console::Logger;
 use rt::fs::{ReadStreamOptions, RmOptions, WriteFileOptions, constants, create_read_stream};
 use rt::process::{SpawnOptions, Stdio, spawn};
-use rt::promise::{Deferred, Promise};
 use rt::stream::Bytes;
-use rt::{Error, LocalBoxFuture, Result, path};
+use rt::{Deferred, Error, LocalBoxFuture, Result, path};
 use serde_json::Value;
 use std::cell::RefCell;
-use std::future::Future;
 use std::rc::{Rc, Weak};
 
 /// A host process that ended.
@@ -305,8 +304,8 @@ pub struct BoxTranscriptSyncService {
     deny_roots: Vec<String>,
     /// `<boxId>|<box file>` → both copies when the file was last mirrored or pushed.
     mirrored: RefCell<IndexMap<String, Mirrored>>,
-    /// Per box: the tail of its operation queue.
-    queues: RefCell<IndexMap<String, Promise<()>>>,
+    /// One operation at a time per box.
+    queue: KeyedQueue,
 }
 impl BoxTranscriptSyncService {
     /// Starts nothing.
@@ -317,7 +316,7 @@ impl BoxTranscriptSyncService {
             run_host: options.run_host.clone().unwrap_or_else(|| Rc::new(default_run_host)),
             deny_roots: options.deny_roots.clone().unwrap_or_else(|| default_sync_deny_roots(&options.appdir)),
             mirrored: RefCell::default(),
-            queues: RefCell::default(),
+            queue: KeyedQueue::default(),
             options,
         })
     }
@@ -419,33 +418,6 @@ impl BoxTranscriptSyncService {
     fn connection(&self, box_id: &str) -> Result<Connection> {
         let connection = self.options.hub.get(box_id).filter(|connection| connection.connected());
         connection.ok_or_else(|| Error::new("The box is not connected.").with_code("BOX_NOT_READY"))
-    }
-
-    /// Run `operation` after every earlier operation on the box (failed ones included).
-    fn queued<T: Clone + 'static>(&self, box_id: &str, operation: impl Future<Output = Result<T>> + 'static) -> Promise<Result<T>> {
-        let before = self.queues.borrow().get(box_id).cloned();
-        let result = rt::spawn(async move {
-            if let Some(before) = before {
-                before.await;
-            }
-            rt::promise::after_microtasks(1).await;
-            operation.await
-        });
-        let settled = result.clone();
-        let tail = rt::spawn(async move {
-            let _ = settled.await;
-        });
-        self.queues.borrow_mut().insert(box_id.to_owned(), tail.clone());
-        let (me, box_id) = (self.me(), box_id.to_owned());
-        rt::spawn(async move {
-            tail.clone().await;
-            let mut queues = me.queues.borrow_mut();
-            if queues.get(&box_id).is_some_and(|last| last.ptr_eq(&tail)) {
-                queues.shift_remove(&box_id);
-            }
-        })
-        .detach();
-        result
     }
 
     /// The cwd as the box may spell it: its mapped path, and its realpath in the box when different.
@@ -1129,12 +1101,12 @@ impl BoxTranscriptSync for BoxTranscriptSyncService {
     async fn push_for_resume(&self, box_id: &str, request: &TranscriptRequest, signal: AbortSignal) -> Result<()> {
         check_session_ref(request)?;
         let (me, id, request) = (self.me(), box_id.to_owned(), request.clone());
-        self.queued(box_id, async move { me.push_now(&id, &request, &signal).await }).await
+        self.queue.run(box_id, async move { me.push_now(&id, &request, &signal).await }).await
     }
     async fn pull_after_turn(&self, box_id: &str, request: &TranscriptRequest, signal: AbortSignal) -> Result<()> {
         check_session_ref(request)?;
         let (me, id, request) = (self.me(), box_id.to_owned(), request.clone());
-        self.queued(box_id, async move { me.pull_now(&id, &request, &signal).await }).await
+        self.queue.run(box_id, async move { me.pull_now(&id, &request, &signal).await }).await
     }
 }
 

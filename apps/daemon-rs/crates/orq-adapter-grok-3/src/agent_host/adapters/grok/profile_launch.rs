@@ -21,7 +21,7 @@
 //! SHARED HOME, NOT PER-THREAD. Every chat of a profile version uses the one home; the rendered `config.toml` does not depend on the thread, the
 //! project or the account, so concurrent spawns write the same content. Renders in this host are serialized per home; the file is swapped by
 //! rename, so a starting CLI reads the old or the new file, never a torn one.
-use indexmap::{IndexMap, IndexSet};
+use indexmap::IndexSet;
 use orq_adapter_codex_3::agent_isolation::grok::{
     GROK_AUTH_PATH_ENV, GROK_PROFILE_ENV, GrokDiscoveredPluginNamesOptions, GrokPluginNamesResult, GrokProfileConfigInput, GrokSkillIgnoreListOptions,
     grok_discovered_plugin_names, grok_skill_ignore_list, render_grok_profile_config_toml,
@@ -29,11 +29,10 @@ use orq_adapter_codex_3::agent_isolation::grok::{
 use orq_adapters_1::agent_host::adapters::profile_manifest::{ProfileLaunchError, load_profile_manifest};
 use orq_agent_host_support_1::agent_host::host_protocol::HostThreadProfile;
 use orq_agent_host_support_1::agent_host::store::files::replace_file;
+use orq_root_1::keyed_queue::KeyedQueue;
 use orq_session_profiles_1::session_profiles::manifest::grok::GrokPreparedSection;
 use rt::path::{is_absolute, join, relative};
-use rt::{Env, Error, LocalBoxFuture, Promise, Result, fs, os};
-use std::cell::RefCell;
-use std::future::Future;
+use rt::{Env, Error, LocalBoxFuture, Result, fs, os};
 use std::rc::Rc;
 use toml_patch::TomlValue;
 
@@ -81,7 +80,7 @@ pub async fn prepare_grok_profile_spawn(input: GrokProfileSpawnInput) -> Result<
         agent_args.extend(["--plugin-dir".to_owned(), join(&[&home, path])]);
     }
     let env = profile_env(Env::new(), &home);
-    render_serialized(&home, render_config(home.clone(), section, input)).await?;
+    RENDERS.with(|renders| renders.run(&home, render_config(home.clone(), section, input))).await?;
     Ok(Some(GrokProfileSpawn { env, agent_args }))
 }
 
@@ -113,33 +112,7 @@ fn is_inside(dir: &str, path: &str) -> bool {
 
 thread_local! {
     /// One render at a time per home in this host; a failed render does not block the next.
-    static RENDERS: RefCell<IndexMap<String, Promise<()>>> = RefCell::default();
-}
-
-async fn render_serialized(home: &str, work: impl Future<Output = Result<()>> + 'static) -> Result<()> {
-    let previous = RENDERS.with_borrow(|renders| renders.get(home).cloned());
-    let next = rt::spawn(async move {
-        if let Some(previous) = previous {
-            previous.await;
-        }
-        work.await
-    });
-    let ended = next.clone();
-    let settled = rt::spawn(async move {
-        let _ = ended.await;
-    });
-    RENDERS.with_borrow_mut(|renders| renders.insert(home.to_owned(), settled.clone()));
-    let home = home.to_owned();
-    rt::spawn(async move {
-        settled.clone().await;
-        RENDERS.with_borrow_mut(|renders| {
-            if renders.get(&home).is_some_and(|last| last.ptr_eq(&settled)) {
-                renders.shift_remove(&home);
-            }
-        });
-    })
-    .detach();
-    next.await
+    static RENDERS: KeyedQueue = KeyedQueue::default();
 }
 
 async fn render_config(home: String, section: GrokPreparedSection, input: GrokProfileSpawnInput) -> Result<()> {

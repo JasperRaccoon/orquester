@@ -1,7 +1,7 @@
 use super::*;
 use rt::fs::{MkdirOptions, WriteFileOptions, read_file_to_string, stat, symlink};
 use rt::json::to_value;
-use rt::promise::Deferred;
+use rt::promise::{Deferred, Promise};
 use rt::testing::{TempDir, temp_dir};
 use rt::time::advance;
 use serde_json::json;

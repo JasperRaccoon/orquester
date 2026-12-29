@@ -1,6 +1,7 @@
 //! Port of apps/daemon/src/agent-host/support/leftover-work.test.ts
 use super::super::leftover_processes_testing::{KernelProcess, drain, mock_proc};
 use super::*;
+use rt::Deferred;
 use rt::process::SIGTERM;
 use rt::testing::{TempDir, temp_dir};
 use rt::time::{advance, mock_now};
@@ -131,7 +132,7 @@ async fn concurrent_records_are_serialised() {
     });
     rt::promise::all(records).await.unwrap();
     assert_eq!(read_leftover_work(&path).await.len(), 6);
-    assert!(CHAINS.with_borrow(HashMap::is_empty));
+    assert!(WRITES.with(|writes| writes.pending().is_empty()));
 }
 
 /// the sweep stops each launch's work by its own marker and sessions — nothing else — then forgets it

@@ -43,6 +43,7 @@ use orq_boxes_github_1::boxes::broker::credentials::{
     BOX_FILE_MARKER, CredentialFiles, OwnBoxFile, box_login_file, credential_path, grant_from_credentials, is_own_box_login, read_own_box_file,
 };
 use orq_config_3::config_pkg::{AgentAccountAgent, AgentAccountRecord, StoredAccountLend, StoredBox, agent_accounts_file, create_default_agent_accounts};
+use orq_root_1::keyed_queue::KeyedQueue;
 use orq_root_4::agent_account_paths::ACCOUNT_ID_PATTERN;
 use orq_root_4::agent_accounts::AgentAccountsService;
 use orq_root_4::boxes::service::errors::error_line;
@@ -269,7 +270,6 @@ struct ParsedLend {
 }
 
 /// Work chained per box: each entry is the tail of its queue, gone once nothing runs.
-type Queues = RefCell<IndexMap<String, Promise<()>>>;
 
 fn invalid(message: impl Into<String>) -> Error {
     AccountLendError::new(400, "BOX_INVALID_REQUEST", message).into()
@@ -404,9 +404,10 @@ pub struct AccountLends {
     tracker: Rc<BoxTokenTracker>,
     /// Lend id → its runtime.
     runtimes: RefCell<IndexMap<String, Rc<LendRuntime>>>,
-    queues: Queues,
+    /// One piece of file work at a time per box.
+    queue: KeyedQueue,
     /// One `lend` at a time per box: a second one finds the first's lends installed, or gone.
-    lending: Queues,
+    lending: KeyedQueue,
     /// Boxes with an ended lend whose login a live chat still reads.
     kept_for_chats: RefCell<IndexSet<String>>,
     /// Box id → the lends the `lend` in progress there gives a new end time: their deadline waits for its outcome.
@@ -427,8 +428,8 @@ impl AccountLends {
             tracker: Rc::new(BoxTokenTracker::new(now.clone())),
             now,
             runtimes: RefCell::default(),
-            queues: Queues::default(),
-            lending: Queues::default(),
+            queue: KeyedQueue::default(),
+            lending: KeyedQueue::default(),
             kept_for_chats: RefCell::default(),
             extending: RefCell::default(),
             host_watches: RefCell::default(),
@@ -529,7 +530,7 @@ impl AccountLends {
     }
     fn pending(&self) -> Vec<Promise<()>> {
         let mut pending = self.background.borrow().clone();
-        pending.extend(self.queues.borrow().values().cloned());
+        pending.extend(self.queue.pending());
         pending.extend(self.all_runtimes().iter().map(|runtime| runtime.keeper.idle()));
         pending
     }
@@ -613,7 +614,7 @@ impl AccountLends {
     /// not end it meanwhile. One at a time per box, so a second call for an account never answers with the first's unfinished install. Starts when called.
     pub fn lend(&self, principal: &CallerPrincipal, box_id: &str, body: &Value) -> Promise<Result<LendAccountsResponse>> {
         let (this, id, principal, body) = (self.rc(), box_id.to_owned(), principal.clone(), body.clone());
-        let run = self.chain(|this| &this.lending, box_id, async move {
+        let run = self.lending.run(box_id, async move {
             let lent = this.lend_now(&principal, &id, &body).await;
             this.release_deadlines(&id);
             lent
@@ -1458,33 +1459,7 @@ impl AccountLends {
     fn serial<F: Future<Output = Result<()>> + 'static>(&self, box_id: &str, job: impl FnOnce(Rc<Self>) -> F + 'static) -> Promise<Result<()>> {
         let this = self.rc();
         // Nothing reaches a box once the service stopped.
-        self.chain(|this| &this.queues, box_id, async move { if this.stopped.get() { Err(stopping()) } else { job(this).await } })
-    }
-
-    /// Runs `job` after what `queues` holds for `key`, never inside this call.
-    fn chain<T: Clone + 'static>(&self, queues: fn(&Self) -> &Queues, key: &str, job: impl Future<Output = Result<T>> + 'static) -> Promise<Result<T>> {
-        let previous = queues(self).borrow().get(key).cloned();
-        let run = rt::spawn(async move {
-            tick().await;
-            if let Some(previous) = previous {
-                previous.await;
-            }
-            job.await
-        });
-        let done = Deferred::new();
-        let tail = done.promise();
-        queues(self).borrow_mut().insert(key.to_owned(), tail.clone());
-        let (this, key, finished) = (self.rc(), key.to_owned(), run.clone());
-        rt::spawn(async move {
-            _ = finished.await;
-            done.resolve(());
-            let mut queues = queues(&this).borrow_mut();
-            if queues.get(&key).is_some_and(|current| current.ptr_eq(&tail)) {
-                queues.shift_remove(&key);
-            }
-        })
-        .detach();
-        run
+        self.queue.run(box_id, async move { if this.stopped.get() { Err(stopping()) } else { job(this).await } })
     }
 
     /// The chat is known to be gone: with no session list, nothing is known.

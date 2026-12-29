@@ -7,12 +7,13 @@ use orq_api_5::api_pkg::{
     GIT_WORKING_DIFF_DEFAULT_MAX_BYTES, GIT_WORKING_DIFF_MAX_BYTES, GitBranch, GitBranchesResponse, GitCommitDetail, GitCommitFile, GitDiffResponse, GitFileChange,
     GitFileStatus, GitLogEntry, GitOpResult, GitStashEntry, GitStatusResponse, GitWorkingDiffResponse,
 };
+use orq_root_1::keyed_queue::KeyedQueue;
 use orq_workflows_1::workflows::projects::{GitStatusReader, ProjectGit};
 use orq_workflows_1::workflows::prompt_renderer::PromptGit;
 use rt::json::{Map, Value};
 use rt::process::{ExecFileOptions, ExecOutput, exec_file};
 use rt::time::{Timer, set_timeout};
-use rt::{Env, Error, ErrorClass, LocalBoxFuture, Promise, Result, buffer, date, json, num, path, str16};
+use rt::{Env, Error, ErrorClass, LocalBoxFuture, Result, buffer, date, json, num, path, str16};
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -177,10 +178,10 @@ pub trait GitOriginReader {
 pub struct GitService {
     /// Pinned HOME: the one `~` the daemon (and its terminals) use.
     home: String,
-    /// Tail promise of each repository's mutation queue. Git protects individual files with lockfiles, but concurrent fetches can both
+    /// One mutation at a time per repository (canonical cwd). Git protects individual files with lockfiles, but concurrent fetches can both
     /// read the same old ref and then race its compare-and-swap update. Keeping this in the shared daemon service serializes
     /// mutations across transports, browser tabs, and clients.
-    mutation_tails: RefCell<IndexMap<String, Promise<()>>>,
+    mutations: KeyedQueue,
     /// `path_to_top` of the watched projects, whose polls would otherwise each ask git for it.
     paths_to_top: RefCell<IndexMap<String, String>>,
     runner: GitRunner,
@@ -276,34 +277,10 @@ impl GitService {
         Err(GitError::new(500, err_text(&error)).into())
     }
 
-    /// Queue one mutation behind earlier mutations for the same canonical cwd.
-    async fn mutate<T: Clone + 'static>(&self, cwd: &str, operation: impl Future<Output = Result<T>> + 'static) -> Result<T> {
-        let previous = self.mutation_tails.borrow().get(cwd).cloned();
-        let result = rt::spawn(async move {
-            if let Some(previous) = previous {
-                previous.await;
-            }
-            operation.await
-        });
-        let settled = result.clone();
-        let tail = rt::spawn(async move {
-            // Its error is the caller's.
-            let _ = settled.await;
-        });
-        self.mutation_tails.borrow_mut().insert(cwd.to_owned(), tail.clone());
-
-        let result = result.await;
-        let mut tails = self.mutation_tails.borrow_mut();
-        if tails.get(cwd).is_some_and(|last| last.ptr_eq(&tail)) {
-            tails.shift_remove(cwd);
-        }
-        result
-    }
-
     /// One queued mutation that is one git command.
     async fn mutate_with(self: &Rc<Self>, cwd: &str, args: Vec<String>, opts: ExecOptions) -> Result<GitOpResult> {
         let (this, dir) = (self.clone(), cwd.to_owned());
-        self.mutate(cwd, async move { this.exec(&dir, args, opts).await.map(|output| done(&output)) }).await
+        self.mutations.run(cwd, async move { this.exec(&dir, args, opts).await.map(|output| done(&output)) }).await
     }
 
     /// Fetch every remote while already inside this repository's mutation queue.
@@ -357,7 +334,7 @@ impl GitService {
             return Err(GitError::new(400, "A stash sha is required.").into());
         }
         let (this, dir) = (self.clone(), cwd.to_owned());
-        self.mutate(cwd, async move {
+        self.mutations.run(cwd, async move {
             let r#ref = format!("stash@{{{index}}}");
             let resolved = this.exec(&dir, strings(&["rev-parse", "--verify", "--quiet", &format!("{ref}^{{commit}}")]), ALLOW_FAIL).await?;
             if resolved.code != 0 || str16::trim(&resolved.stdout) != wanted {
@@ -377,7 +354,7 @@ impl GitService {
     pub fn with_options(options: GitServiceOptions) -> Rc<Self> {
         Rc::new(Self {
             home: rt::env::get("HOME").unwrap_or_else(rt::os::homedir),
-            mutation_tails: RefCell::default(),
+            mutations: KeyedQueue::default(),
             paths_to_top: RefCell::default(),
             runner: options.runner.unwrap_or_else(host_runner),
             route: options.route,
@@ -756,7 +733,7 @@ impl GitService {
         let wanted: Vec<String> = files.iter().map(|file| file.trim_end_matches('/').to_owned()).collect();
         let requested = move |path: &str| wanted.iter().any(|want| path == want || path.starts_with(&format!("{want}/")));
         let (this, dir) = (self.clone(), cwd.to_owned());
-        self.mutate(cwd, async move {
+        self.mutations.run(cwd, async move {
             let stdout = this.exec(&dir, strings(&["status", "--porcelain=v1", "-z"]), ExecOptions::default()).await?.stdout;
 
             let mut tracked: IndexSet<&str> = IndexSet::new();
@@ -845,7 +822,7 @@ impl GitService {
     /// Fetch all remotes, pruning stale tracking refs.
     pub async fn fetch(self: &Rc<Self>, cwd: &str) -> Result<GitOpResult> {
         let (this, dir) = (self.clone(), cwd.to_owned());
-        self.mutate(cwd, async move { this.fetch_all(&dir).await.map(|output| done(&output)) }).await
+        self.mutations.run(cwd, async move { this.fetch_all(&dir).await.map(|output| done(&output)) }).await
     }
 
     /// Pull the current branch as two explicit steps in one mutation slot: fetch every remote (pruning stale refs), then merge the
@@ -855,7 +832,7 @@ impl GitService {
     /// and commit.
     pub async fn pull(self: &Rc<Self>, cwd: &str) -> Result<GitOpResult> {
         let (this, dir) = (self.clone(), cwd.to_owned());
-        self.mutate(cwd, async move {
+        self.mutations.run(cwd, async move {
             let fetched = this.fetch_all(&dir).await?;
             let merged = this.exec(&dir, strings(&["merge", "--no-edit", "@{upstream}"]), ExecOptions::default()).await?;
             Ok(GitOpResult { ok: true, output: combine(&[&fetched.stdout, &fetched.stderr, &merged.stdout, &merged.stderr]) })

@@ -24,8 +24,9 @@ use orq_boxes_temporary_1::boxes::temporary::project_forwards::{
     ProjectBoxForward, ProjectBoxForwardBind, ProjectBoxForwardOpener, ProjectBoxForwardOptions,
 };
 use orq_config_3::config_pkg::StoredDeviceLease;
-use orq_devices_1::devices::errors::{DeviceError, DeviceErrorCodeOrGeneric};
+use orq_devices_1::devices::errors::{invalid, unavailable};
 use orq_devices_1::devices::host::DeviceCommandResult;
+use orq_root_1::keyed_queue::KeyedQueue;
 use rt::console::Logger;
 use rt::json::Value;
 use rt::net::{self, ConnectOptions, Server, ServerOptions, Socket, create_server};
@@ -137,12 +138,6 @@ pub fn stored_forwards(lease: &StoredDeviceLease) -> Vec<DevicePortForward> {
 fn valid_port(value: i64, min: i64) -> bool {
     (min..=MAX_PORT).contains(&value)
 }
-fn invalid(message: impl Into<String>) -> Error {
-    DeviceError::new(DeviceErrorCodeOrGeneric::InvalidArgument, message).into()
-}
-fn unavailable(message: impl Into<String>) -> Error {
-    DeviceError::new(DeviceErrorCodeOrGeneric::Unavailable, message).into()
-}
 async fn close_quietly(listener: Option<Rc<dyn DeviceListener>>) {
     if let Some(listener) = listener {
         listener.close().await.ok();
@@ -166,12 +161,12 @@ pub struct DeviceForwards {
     wanted: RefCell<IndexMap<String, Vec<DevicePortForward>>>,
     /// What listens now, by lease and device port.
     active: RefCell<IndexMap<String, ActiveForwards>>,
-    /// One change at a time per lease: the tail of its queue.
-    queues: RefCell<IndexMap<String, Promise<()>>>,
+    /// One change at a time per lease.
+    queue: KeyedQueue,
 }
 impl DeviceForwards {
     pub fn new(deps: DeviceForwardsDeps) -> Rc<Self> {
-        Rc::new(Self { deps, wanted: RefCell::default(), active: RefCell::default(), queues: RefCell::default() })
+        Rc::new(Self { deps, wanted: RefCell::default(), active: RefCell::default(), queue: KeyedQueue::default() })
     }
 
     /// The lease's wanted forwards (a copy).
@@ -190,7 +185,7 @@ impl DeviceForwards {
     /// owner or agent.
     pub fn add(self: &Rc<Self>, target: DeviceForwardTarget, request: DeviceForwardRequest) -> Promise<rt::Result<Vec<DevicePortForward>>> {
         let (this, lease_id) = (self.clone(), target.lease.id.clone());
-        self.serial(&target.lease.id.clone(), async move {
+        self.queue.run(&target.lease.id.clone(), async move {
             let forward = DevicePortForward { device_port: request.device_port, target_port: request.target_port.unwrap_or(request.device_port), auto: request.auto };
             if !valid_port(forward.device_port, MIN_DEVICE_PORT) {
                 return Err(invalid(format!("The device port must be a whole number from {MIN_DEVICE_PORT} to {MAX_PORT}.")));
@@ -226,7 +221,7 @@ impl DeviceForwards {
     /// Remove one forward (none on that port: the list as it is).
     pub fn remove(self: &Rc<Self>, target: DeviceForwardTarget, device_port: i64) -> Promise<rt::Result<Vec<DevicePortForward>>> {
         let (this, lease_id) = (self.clone(), target.lease.id.clone());
-        self.serial(&target.lease.id.clone(), async move {
+        self.queue.run(&target.lease.id.clone(), async move {
             let mut wanted = this.list(&lease_id);
             if !wanted.iter().any(|entry| entry.device_port == device_port) {
                 return Ok(wanted);
@@ -246,7 +241,7 @@ impl DeviceForwards {
             return Promise::resolved(());
         }
         let this = self.clone();
-        self.serial(&target.lease.id.clone(), async move {
+        self.queue.run(&target.lease.id.clone(), async move {
             let active = this.active_of(&lease_id);
             for forward in this.list(&lease_id) {
                 let current = active.borrow().get(&forward.device_port).cloned();
@@ -309,12 +304,11 @@ impl DeviceForwards {
     /// `None`: the device is gone (lost), nothing to undo on it. Never fails.
     pub fn close(self: &Rc<Self>, lease_id: &str, target: Option<DeviceForwardTarget>) -> Promise<()> {
         // A change still queued may be making the lease's first forward.
-        let queued = self.queues.borrow().contains_key(lease_id);
-        if !queued && !self.wanted.borrow().contains_key(lease_id) && !self.active.borrow().contains_key(lease_id) {
+        if !self.queue.has(lease_id) && !self.wanted.borrow().contains_key(lease_id) && !self.active.borrow().contains_key(lease_id) {
             return Promise::resolved(());
         }
         let (this, id) = (self.clone(), lease_id.to_owned());
-        self.serial(lease_id, async move {
+        self.queue.run(lease_id, async move {
             let listening = |this: &Self| this.active.borrow().get(&id).cloned();
             let device_ports: Vec<i64> = listening(&this).map(|active| active.borrow().keys().copied().collect()).unwrap_or_default();
             for device_port in device_ports {
@@ -425,33 +419,6 @@ impl DeviceForwards {
             self.wanted.borrow_mut().insert(lease_id.to_owned(), forwards);
         }
         (self.deps.changed)(lease_id, &self.list(lease_id));
-    }
-
-    /// Runs `run` once every change queued before it for the lease ended.
-    fn serial<T: Clone + 'static>(self: &Rc<Self>, lease_id: &str, run: impl Future<Output = T> + 'static) -> Promise<T> {
-        let before = self.queues.borrow().get(lease_id).cloned();
-        let result = rt::spawn(async move {
-            match before {
-                Some(before) => before.await,
-                None => rt::promise::tick().await,
-            }
-            run.await
-        });
-        let ended = result.clone();
-        let tail = rt::spawn(async move {
-            ended.await;
-        });
-        self.queues.borrow_mut().insert(lease_id.to_owned(), tail.clone());
-        let (this, id) = (self.clone(), lease_id.to_owned());
-        rt::spawn(async move {
-            tail.clone().await;
-            let mut queues = this.queues.borrow_mut();
-            if queues.get(&id).is_some_and(|last| last.ptr_eq(&tail)) {
-                queues.shift_remove(&id);
-            }
-        })
-        .detach();
-        result
     }
 }
 

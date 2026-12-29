@@ -29,6 +29,7 @@ use orq_boxes_1::boxes::contracts::{BoxConnectionExt, BoxForwardOutcome, BoxHub,
 use orq_boxes_client_1::boxes::client::mux::BOX_DISCONNECTED;
 use orq_boxes_remote_1::boxes::remote::fs::errors::{BoxFsUnavailableCode, BoxFsUnavailableError};
 use orq_config_3::config_pkg::StoredBox;
+use orq_root_1::keyed_queue::KeyedQueue;
 use rt::events::Subscription;
 use rt::stream::Duplex;
 use rt::{Error, ErrorClass, LocalBoxFuture, Promise, Result};
@@ -36,7 +37,6 @@ use serde_json::{Map, Value, json};
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::HashSet;
-use std::future::Future;
 use std::rc::Rc;
 
 /// Ports tried in all (the preferred one first) before giving up.
@@ -162,8 +162,8 @@ struct ForwardsState {
     /// Project box → its port → forward.
     by_box: RefCell<IndexMap<String, IndexMap<u16, Rc<Entry>>>>,
     targets: RefCell<IndexMap<String, Rc<Entry>>>,
-    /// Project box → the last call queued for it.
-    queues: RefCell<IndexMap<String, Promise<()>>>,
+    /// One change at a time per project box.
+    queue: KeyedQueue,
 }
 impl ForwardsState {
     fn warn(&self, message: &str, meta: Value) {
@@ -204,7 +204,7 @@ impl ForwardsState {
         }
         gone.iter().for_each(|entry| self.remove(entry));
         let (state, id) = (self.clone(), box_id.to_owned());
-        self.serial(box_id, async move {
+        self.queue.run(box_id, async move {
             stale(&state, &id).iter().for_each(|entry| state.remove(entry));
             state.publish(&id, false).await.map(|_| ())
         })
@@ -374,33 +374,6 @@ impl ForwardsState {
             targets.shift_remove(&entry.target);
         }
     }
-
-    /// Runs `run` once every call queued before it for the project box ended.
-    fn serial<T: Clone + 'static>(self: &Rc<Self>, project_box_id: &str, run: impl Future<Output = T> + 'static) -> Promise<T> {
-        let before = self.queues.borrow().get(project_box_id).cloned();
-        let result = rt::spawn(async move {
-            match before {
-                Some(before) => before.await,
-                None => rt::promise::tick().await,
-            }
-            run.await
-        });
-        let ended = result.clone();
-        let tail = rt::spawn(async move {
-            ended.await;
-        });
-        self.queues.borrow_mut().insert(project_box_id.to_owned(), tail.clone());
-        let (state, id) = (self.clone(), project_box_id.to_owned());
-        rt::spawn(async move {
-            tail.clone().await;
-            let mut queues = state.queues.borrow_mut();
-            if queues.get(&id).is_some_and(|last| last.ptr_eq(&tail)) {
-                queues.shift_remove(&id);
-            }
-        })
-        .detach();
-        result
-    }
 }
 
 /// The forward [`ProjectBoxForwards::open`] hands out.
@@ -418,11 +391,11 @@ impl ProjectBoxForward for LiveForward {
     }
     async fn alive(&self) -> bool {
         let (state, entry) = (self.state.clone(), self.entry.clone());
-        self.state.serial(&self.entry.project_box_id, async move { state.is_live(&entry) }).await
+        self.state.queue.run(&self.entry.project_box_id, async move { state.is_live(&entry) }).await
     }
     async fn close(&self) -> Result<()> {
         let (state, entry) = (self.state.clone(), self.entry.clone());
-        let closing = self.state.serial(&self.entry.project_box_id, async move {
+        let closing = self.state.queue.run(&self.entry.project_box_id, async move {
             if !state.is_live(&entry) {
                 return Ok(());
             }
@@ -442,7 +415,7 @@ impl ProjectBoxForwards {
     /// Registers the hub's `host-tcp` handler and follows the registry's changes and the hub's connections.
     pub fn new(deps: ProjectBoxForwardsDeps) -> Rc<Self> {
         let ProjectBoxForwardsDeps { hub, registry, .. } = deps.clone();
-        let state = Rc::new(ForwardsState { deps, by_box: RefCell::default(), targets: RefCell::default(), queues: RefCell::default() });
+        let state = Rc::new(ForwardsState { deps, by_box: RefCell::default(), targets: RefCell::default(), queue: KeyedQueue::default() });
         let serving = state.clone();
         hub.handle_channel(
             BoxChannelKind::HostTcp,
@@ -456,7 +429,7 @@ impl ProjectBoxForwards {
             registry.on_change(Rc::new(move |box_id| changing.record_changed(box_id))),
             hub.on_connection_change(Rc::new(move |box_id, connected| {
                 if connected && connecting.has(box_id) {
-                    connecting.serial(box_id, connecting.clone().recheck(box_id.to_owned())).detach();
+                    connecting.queue.run(box_id, connecting.clone().recheck(box_id.to_owned())).detach();
                 }
             })),
         ];
@@ -478,7 +451,7 @@ impl ProjectBoxForwardOpener for ProjectBoxForwards {
         options: ProjectBoxForwardOptions,
     ) -> Promise<Result<Rc<dyn ProjectBoxForward>>> {
         let opening = self.state.clone().open(project_box_id.to_owned(), preferred_port, upstream, options);
-        self.state.serial(project_box_id, opening)
+        self.state.queue.run(project_box_id, opening)
     }
 }
 
