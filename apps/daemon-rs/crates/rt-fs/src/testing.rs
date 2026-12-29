@@ -204,12 +204,25 @@ pub(crate) fn file_read(path: &str, bytes: usize) {
         f(path, bytes);
     }
 }
+#[cfg(not(target_os = "macos"))]
+fn path_of(fd: RawFd) -> Option<String> {
+    let path = std::fs::read_link(format!("/proc/self/fd/{fd}")).ok()?;
+    Some(path.to_string_lossy().into_owned())
+}
+#[cfg(target_os = "macos")]
+fn path_of(fd: RawFd) -> Option<String> {
+    let mut path = [0u8; libc::PATH_MAX as usize];
+    // SAFETY: F_GETPATH writes at most PATH_MAX bytes, a NUL at their end.
+    let done = unsafe { libc::fcntl(fd, libc::F_GETPATH, path.as_mut_ptr()) };
+    let path = std::ffi::CStr::from_bytes_until_nul(&path).ok().filter(|_| done != -1)?;
+    Some(path.to_string_lossy().into_owned())
+}
 /// [`file_read`] of an open file.
 pub(crate) fn handle_read(fd: RawFd, bytes: usize) {
     if ON_FILE_READ.with_borrow(Option::is_some)
-        && let Ok(path) = std::fs::read_link(format!("/proc/self/fd/{fd}"))
+        && let Some(path) = path_of(fd)
     {
-        file_read(&path.to_string_lossy(), bytes);
+        file_read(&path, bytes);
     }
 }
 
