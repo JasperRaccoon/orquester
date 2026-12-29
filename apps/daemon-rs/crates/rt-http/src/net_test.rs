@@ -368,11 +368,11 @@ fn server_timeouts() {
 #[test]
 fn closing_a_server() {
     scenario("closing a server", |log, _| async move {
-        let late: Rc<RefCell<Option<ServerResponse>>> = Rc::default();
+        let late: Deferred<ServerResponse> = Deferred::new();
         let l = late.clone();
         let server = create_server(move |req, res| {
             if req.url() == "/late" {
-                *l.borrow_mut() = Some(res.clone());
+                l.resolve(res.clone());
             } else {
                 res.end_with("x");
             }
@@ -382,16 +382,17 @@ fn closing_a_server() {
         let own = RequestOptions { agent: (&agent).into(), ..at(&server) };
         log.say(ask(own.clone(), None).await);
         let busy = spawn(ask(path(&own, "/late"), None));
-        while late.borrow().is_none() {
-            sleep(5).await;
-        }
-        let port = server.port();
+        let res = late.promise().await;
+        let (port, accepted) = (server.port(), Deferred::new());
+        let a = accepted.clone();
+        server.on_connection(move |_| {
+            a.resolve(());
+        });
         let fresh = spawn(async move { raw(port, "").await });
-        sleep(20).await;
+        accepted.promise().await;
         let (closing, l) = (server.close(), log.clone());
         let closed = spawn(async move { l.say(format!("closed {}", outcome(closing.await))) });
         log.say(format!("listening {}", server.listening()));
-        let res = late.take().unwrap();
         res.end_with("done");
         log.say(busy.await);
         sleep(20).await;
