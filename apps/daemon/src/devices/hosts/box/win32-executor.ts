@@ -29,15 +29,14 @@
  */
 
 import { posix } from "node:path";
-import { StringDecoder } from "node:string_decoder";
 
 import type { BoxConnection } from "../../../boxes/contracts.ts";
 import { androidLayoutAt, appdirMarker } from "../../android/env.ts";
-import { type ExecFn, type ExecOptions, type ExecResult, splitLines } from "../../android/exec.ts";
+import { type ExecFn, type ExecOptions, type ExecResult } from "../../android/exec.ts";
 import type { DeviceExecutor } from "../../android/executor.ts";
 import type { ProcStat, TcpRow } from "../../android/procs.ts";
 import type { DownloadFn } from "../../toolchain/download.ts";
-import { boxExecutor } from "./android-executor.ts";
+import { boxExecutor, listening, pickHubPort, runBoxProcess } from "./android-executor.ts";
 import {
   fromWindowsPath,
   NoDesktopSessionError,
@@ -54,14 +53,10 @@ import {
   type WindowsSession
 } from "./win32-remote.ts";
 
-const OUTPUT_CAP = 1024 * 1024;
-const KILL_GRACE_MS = 5_000;
 /** A read (process list, sockets, memory): PowerShell starts in about a second on a small machine. */
 const READ_MS = 60_000;
 /** Process reads this close together share one query (a boot wait reads stat, then ownership). */
 export const PROCESS_CACHE_MS = 750;
-const HUB_PORT_MIN = 20_000;
-const HUB_PORT_SPAN = 10_000;
 
 export interface WindowsRunOptions extends ExecOptions {
   /** Run in the signed-in user's desktop session (the box must advertise `desktop-session`). */
@@ -74,97 +69,21 @@ export interface WindowsExecutorOptions {
 }
 
 /** A program run to completion on the box; resolves like the local runner (`-1`: it did not start). `errorCode`: the box's refusal code. */
-export function runOnWindows(link: () => BoxConnection, command: string, args: readonly string[], options: WindowsRunOptions = {}): Promise<ExecResult & { errorCode?: string }> {
-  return new Promise((resolve) => {
-    if (options.signal?.aborted) {
-      resolve({ exitCode: -1, stdout: "", stderr: "aborted" });
-      return;
-    }
-    let proc;
-    try {
-      const env: Record<string, string> = {};
-      for (const [key, value] of Object.entries(options.env ?? {})) if (value !== undefined) env[key] = toWindowsPath(value);
-      proc = link().exec({
-        command: toWindowsPath(command),
-        args: args.map(toWindowsPath),
-        ...(options.env ? { env } : {}),
-        ...(options.cwd ? { cwd: toWindowsPath(options.cwd) } : {}),
-        ...(options.session === "desktop" ? { session: "desktop" as const } : {})
-      });
-    } catch (error) {
-      resolve({ exitCode: -1, stdout: "", stderr: error instanceof Error ? error.message : String(error) });
-      return;
-    }
-    let stdout = "";
-    let stderr = "";
-    let pendingOut = "";
-    let pendingErr = "";
-    let timedOut = false;
-    let settled = false;
-    let open = 2;
-    let exit: { code: number | null; signal: NodeJS.Signals | null } | null = null;
-    let errorCode: string | undefined;
-    let killTimer: ReturnType<typeof setTimeout> | null = null;
-    const terminate = () => {
-      if (exit) return;
-      proc.kill("SIGTERM");
-      killTimer ??= setTimeout(() => proc.kill("SIGKILL"), KILL_GRACE_MS);
-      killTimer.unref?.();
-    };
-    const timer = options.timeoutMs !== undefined ? setTimeout(() => ((timedOut = true), terminate()), options.timeoutMs) : null;
-    timer?.unref?.();
-    const onAbort = () => terminate();
-    options.signal?.addEventListener("abort", onAbort, { once: true });
-    const finish = () => {
-      if (settled || open > 0 || !exit) return;
-      settled = true;
-      if (timer) clearTimeout(timer);
-      if (killTimer) clearTimeout(killTimer);
-      options.signal?.removeEventListener("abort", onAbort);
-      if (options.onLine) for (const rest of [pendingOut, pendingErr]) if (rest.trim()) options.onLine(rest.trim());
-      const code = exit.code ?? (exit.signal ? 128 + (exit.signal === "SIGKILL" ? 9 : 15) : -1);
-      resolve({ exitCode: code, stdout, stderr, ...(timedOut ? { timedOut } : {}), ...(errorCode ? { errorCode } : {}) });
-    };
-    const collect = (stream: NodeJS.ReadableStream, which: "out" | "err") => {
-      const decoder = new StringDecoder("utf8");
-      let ended = false;
-      const end = () => {
-        if (ended) return;
-        ended = true;
-        open -= 1;
-        finish();
-      };
-      stream.once("end", end);
-      stream.once("close", end);
-      stream.once("error", end);
-      stream.on("data", (chunk: Buffer | string) => {
-        const text = typeof chunk === "string" ? chunk : decoder.write(chunk);
-        if (which === "out") {
-          stdout = (stdout + text).slice(-OUTPUT_CAP);
-          if (options.onLine) pendingOut = splitLines(pendingOut + text, options.onLine);
-        } else {
-          stderr = (stderr + text).slice(-OUTPUT_CAP);
-          if (options.onLine) pendingErr = splitLines(pendingErr + text, options.onLine);
-        }
-      });
-    };
-    collect(proc.stdout, "out");
-    collect(proc.stderr, "err");
-    proc.stdin.on("error", () => undefined);
-    if (options.input !== undefined) proc.stdin.end(options.input);
-    else proc.stdin.end();
-    proc.once("error", (error: Error & { code?: string }) => {
-      exit = { code: -1, signal: null };
-      if (typeof error.code === "string") errorCode = error.code;
-      stderr = stderr || error.message;
-      open = 0;
-      finish();
-    });
-    proc.once("exit", (code, signal) => {
-      exit = { code, signal };
-      finish();
-    });
-  });
+export async function runOnWindows(link: () => BoxConnection, command: string, args: readonly string[], options: WindowsRunOptions = {}): Promise<ExecResult & { errorCode?: string }> {
+  const env: Record<string, string> = {};
+  for (const [key, value] of Object.entries(options.env ?? {})) if (value !== undefined) env[key] = toWindowsPath(value);
+  const { exit, ...rest } = await runBoxProcess(
+    link,
+    {
+      command: toWindowsPath(command),
+      args: args.map(toWindowsPath),
+      ...(options.env ? { env } : {}),
+      ...(options.cwd ? { cwd: toWindowsPath(options.cwd) } : {}),
+      ...(options.session === "desktop" ? { session: "desktop" as const } : {})
+    },
+    options
+  );
+  return { exitCode: exit.code ?? (exit.signal ? 128 + (exit.signal === "SIGKILL" ? 9 : 15) : -1), ...rest };
 }
 
 /** A PowerShell script's JSON line; `env` carries its values (`ORQ_*`). Rejects when it did not run or printed none. */
@@ -270,7 +189,6 @@ export function windowsBoxExecutor(link: () => BoxConnection, options: WindowsEx
     }
     return rows;
   };
-  const listening = async (): Promise<Set<number>> => new Set((await tcpRows()).filter((row) => row.state === "0A").map((row) => row.localPort));
 
   const kill = async (pid: number): Promise<boolean> => {
     connected();
@@ -350,17 +268,10 @@ export function windowsBoxExecutor(link: () => BoxConnection, options: WindowsEx
     tcpRows,
 
     async isPortFree(port) {
-      return !(await listening()).has(port);
+      return !(await listening(tcpRows)).has(port);
     },
 
-    async pickFreePort() {
-      const taken = await listening();
-      for (let tries = 0; tries < 200; tries++) {
-        const port = HUB_PORT_MIN + Math.floor(Math.random() * HUB_PORT_SPAN);
-        if (!taken.has(port)) return port;
-      }
-      throw new Error("no free port on the box");
-    },
+    pickFreePort: () => pickHubPort(tcpRows, "no free port on the box"),
 
     async memAvailable() {
       connected();

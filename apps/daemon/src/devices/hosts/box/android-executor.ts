@@ -17,7 +17,7 @@ import { posix } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 
 import { BOX_DISCONNECTED } from "../../../boxes/client/mux.ts";
-import type { BoxConnection } from "../../../boxes/contracts.ts";
+import type { BoxConnection, BoxExecOptions } from "../../../boxes/contracts.ts";
 import type { DownloadFn } from "../../toolchain/download.ts";
 import { type ExecFn, type ExecOptions, type ExecResult, splitLines } from "../../android/exec.ts";
 import type { DeviceExecutor } from "../../android/executor.ts";
@@ -80,7 +80,6 @@ export function boxExecutor(link: () => BoxConnection): DeviceExecutor {
   };
 
   const tcpRows = async (): Promise<TcpRow[]> => parseProcNetTcp((await read("/bin/sh", ["-c", "cat /proc/net/tcp /proc/net/tcp6 2> /dev/null; true"])).stdout);
-  const listening = async (): Promise<Set<number>> => new Set((await tcpRows()).filter((row) => row.state === "0A").map((row) => row.localPort));
 
   const kill = async (target: string, signal: NodeJS.Signals): Promise<boolean> =>
     (await read("/bin/sh", ["-c", 'kill -s "$1" -- "$2" 2> /dev/null', "orq-kill", signal.replace(/^SIG/, ""), target])).exitCode === 0;
@@ -182,10 +181,10 @@ export function boxExecutor(link: () => BoxConnection): DeviceExecutor {
     tcpRows,
 
     async isPortFree(port) {
-      return !(await listening()).has(port);
+      return !(await listening(tcpRows)).has(port);
     },
 
-    pickFreePort: () => pickHubPort(listening, "no free port in the box"),
+    pickFreePort: () => pickHubPort(tcpRows, "no free port in the box"),
 
     async memAvailable() {
       return parseMemAvailable((await read("cat", ["/proc/meminfo"])).stdout);
@@ -195,9 +194,14 @@ export function boxExecutor(link: () => BoxConnection): DeviceExecutor {
   };
 }
 
-/** A hub port not in `listening()`; rejects with `none`. */
-export async function pickHubPort(listening: () => Promise<ReadonlySet<number>>, none: string): Promise<number> {
-  const taken = await listening();
+/** The ports something listens on. */
+export async function listening(tcpRows: () => Promise<TcpRow[]>): Promise<Set<number>> {
+  return new Set((await tcpRows()).filter((row) => row.state === "0A").map((row) => row.localPort));
+}
+
+/** A hub port nothing listens on; rejects with `none`. */
+export async function pickHubPort(tcpRows: () => Promise<TcpRow[]>, none: string): Promise<number> {
+  const taken = await listening(tcpRows);
   for (let tries = 0; tries < 200; tries++) {
     const port = HUB_PORT_MIN + Math.floor(Math.random() * HUB_PORT_SPAN);
     if (!taken.has(port)) return port;
@@ -216,20 +220,36 @@ export function scriptDownload(exec: ExecFn, script: string, place: string): Dow
 }
 
 /** Run one program in the box to completion; resolves like the local runner (`-1`: it did not start). */
-function runInBox(link: () => BoxConnection, command: string, args: readonly string[], options: ExecOptions): Promise<ExecResult> {
+async function runInBox(link: () => BoxConnection, command: string, args: readonly string[], options: ExecOptions): Promise<ExecResult> {
+  const env: Record<string, string> = {};
+  for (const [key, value] of Object.entries(options.env ?? {})) if (value !== undefined) env[key] = value;
+  const { exit, errorCode: _, ...output } = await runBoxProcess(link, { command, args: [...args], ...(options.env ? { env } : {}), ...(options.cwd ? { cwd: options.cwd } : {}) }, options);
+  return { exitCode: exit.code ?? (exit.signal ? 128 + (exit.signal === "SIGKILL" ? 9 : exit.signal === "SIGTERM" ? 15 : 0) : -1), ...output };
+}
+
+/** How a program of {@link runBoxProcess} ended. */
+export interface BoxEnd {
+  exit: { code: number | null; signal: NodeJS.Signals | null };
+  stdout: string;
+  stderr: string;
+  timedOut?: true;
+  /** The code of the error the box refused it with. */
+  errorCode?: string;
+}
+
+/**
+ * Run `spec` in the box to its end: SIGTERM at the timeout or abort, SIGKILL after a grace; the last
+ * 1 MiB of each stream is kept. It never rejects: exit code `-1` is a program that did not start.
+ */
+export function runBoxProcess(link: () => BoxConnection, spec: BoxExecOptions, options: Pick<ExecOptions, "input" | "onLine" | "signal" | "timeoutMs">): Promise<BoxEnd> {
   return new Promise((resolve) => {
-    if (options.signal?.aborted) {
-      resolve({ exitCode: -1, stdout: "", stderr: "aborted" });
-      return;
-    }
+    const notStarted = (stderr: string) => resolve({ exit: { code: -1, signal: null }, stdout: "", stderr });
+    if (options.signal?.aborted) return notStarted("aborted");
     let proc;
     try {
-      const env: Record<string, string> = {};
-      for (const [key, value] of Object.entries(options.env ?? {})) if (value !== undefined) env[key] = value;
-      proc = link().exec({ command, args: [...args], ...(options.env ? { env } : {}), ...(options.cwd ? { cwd: options.cwd } : {}) });
+      proc = link().exec(spec);
     } catch (error) {
-      resolve({ exitCode: -1, stdout: "", stderr: linkError(error) });
-      return;
+      return notStarted(linkError(error));
     }
     let stdout = "";
     let stderr = "";
@@ -239,6 +259,7 @@ function runInBox(link: () => BoxConnection, command: string, args: readonly str
     let settled = false;
     let open = 2;
     let exit: { code: number | null; signal: NodeJS.Signals | null } | null = null;
+    let errorCode: string | undefined;
     let killTimer: ReturnType<typeof setTimeout> | null = null;
 
     const terminate = () => {
@@ -252,19 +273,14 @@ function runInBox(link: () => BoxConnection, command: string, args: readonly str
     const onAbort = () => terminate();
     options.signal?.addEventListener("abort", onAbort, { once: true });
 
-    const finish = (result: ExecResult) => {
-      if (settled) return;
+    const finish = () => {
+      if (settled || open > 0 || !exit) return;
       settled = true;
       if (timer) clearTimeout(timer);
       if (killTimer) clearTimeout(killTimer);
       options.signal?.removeEventListener("abort", onAbort);
       if (options.onLine) for (const rest of [pendingOut, pendingErr]) if (rest.trim()) options.onLine(rest.trim());
-      resolve(result);
-    };
-    const maybeDone = () => {
-      if (open > 0 || !exit) return;
-      const code = exit.code ?? (exit.signal ? 128 + (exit.signal === "SIGKILL" ? 9 : exit.signal === "SIGTERM" ? 15 : 0) : -1);
-      finish({ exitCode: code, stdout, stderr, ...(timedOut ? { timedOut } : {}) });
+      resolve({ exit, stdout, stderr, ...(timedOut ? { timedOut } : {}), ...(errorCode ? { errorCode } : {}) });
     };
     const collect = (stream: NodeJS.ReadableStream, which: "out" | "err") => {
       const decoder = new StringDecoder("utf8");
@@ -273,7 +289,7 @@ function runInBox(link: () => BoxConnection, command: string, args: readonly str
         if (ended) return;
         ended = true;
         open -= 1;
-        maybeDone();
+        finish();
       };
       stream.once("end", end);
       stream.once("close", end);
@@ -294,15 +310,16 @@ function runInBox(link: () => BoxConnection, command: string, args: readonly str
     proc.stdin.on("error", () => undefined);
     if (options.input !== undefined) proc.stdin.end(options.input);
     else proc.stdin.end();
-    proc.once("error", (error) => {
+    proc.once("error", (error: Error & { code?: unknown }) => {
       exit = { code: -1, signal: null };
+      if (typeof error.code === "string") errorCode = error.code;
       stderr = stderr || error.message;
       open = 0;
-      maybeDone();
+      finish();
     });
     proc.once("exit", (code, signal) => {
       exit = { code, signal };
-      maybeDone();
+      finish();
     });
   });
 }

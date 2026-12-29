@@ -25,7 +25,7 @@ import type { BoxConnection } from "../../../boxes/contracts.ts";
 import type { ExecResult } from "../../android/exec.ts";
 import type { DeviceExecutor } from "../../android/executor.ts";
 import type { ProcStat, TcpRow } from "../../android/procs.ts";
-import { boxExecutor, pickHubPort, scriptDownload } from "./android-executor.ts";
+import { boxExecutor, listening, pickHubPort, scriptDownload } from "./android-executor.ts";
 
 const PROC_READ_MS = 20_000;
 
@@ -193,7 +193,6 @@ export function boxDarwinExecutor(link: () => BoxConnection): DeviceExecutor {
   const ps = (args: string[]) => read("/bin/ps", args, { LC_ALL: "C", TZ: "UTC", PATH: "/usr/bin:/bin:/usr/sbin:/sbin" });
 
   const tcpRows = async (): Promise<TcpRow[]> => parseNetstatTcp((await read("/usr/sbin/netstat", ["-an", "-p", "tcp"])).stdout);
-  const listening = async (): Promise<Set<number>> => new Set((await tcpRows()).filter((row) => row.state === "0A").map((row) => row.localPort));
 
   return {
     get where() {
@@ -248,10 +247,10 @@ export function boxDarwinExecutor(link: () => BoxConnection): DeviceExecutor {
     tcpRows,
 
     async isPortFree(port) {
-      return !(await listening()).has(port);
+      return !(await listening(tcpRows)).has(port);
     },
 
-    pickFreePort: () => pickHubPort(listening, "no free port on the Mac"),
+    pickFreePort: () => pickHubPort(tcpRows, "no free port on the Mac"),
 
     async memAvailable() {
       return parseVmStat((await read("/usr/bin/vm_stat", [])).stdout);

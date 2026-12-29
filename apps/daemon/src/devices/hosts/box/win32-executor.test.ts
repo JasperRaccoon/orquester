@@ -1,36 +1,17 @@
 import assert from "node:assert/strict";
-import { EventEmitter } from "node:events";
 import { readFileSync } from "node:fs";
-import { PassThrough } from "node:stream";
 import { describe, it } from "node:test";
 
 import type { BoxAgentCapability } from "@orquester/api";
 
 import type { BoxConnection, BoxExecOptions, BoxProcess } from "../../../boxes/contracts.ts";
 import { emulatorArgs } from "../../android/emulator.ts";
+import { FakeProcess } from "./testing.ts";
 import { windowsBoxExecutor } from "./win32-executor.ts";
 import { NoDesktopSessionError } from "./win32-remote.ts";
 
 const fixture = (name: string) => readFileSync(new URL(`../../fixtures/win32/${name}`, import.meta.url), "utf8");
 const ROOT = "C:/Users/user/.orquester/devices";
-
-/** A box process that writes `stdout` and exits 0, or whose open fails with `errorCode`. */
-function scriptedProcess(stdout: string, errorCode?: string): BoxProcess {
-  const emitter = new EventEmitter();
-  const out = new PassThrough();
-  const err = new PassThrough();
-  Object.assign(emitter, { stdin: new PassThrough(), stdout: out, stderr: err, pid: 1, procId: null, exitCode: null, signalCode: null, killed: false, kill: () => false, resize: () => {} });
-  setImmediate(() => {
-    if (errorCode) {
-      emitter.emit("error", Object.assign(new Error(`refused: ${errorCode}`), { code: errorCode }));
-      return;
-    }
-    out.end(stdout);
-    err.end("");
-    emitter.emit("exit", 0, null);
-  });
-  return emitter as unknown as BoxProcess;
-}
 
 /** A Windows box link answering each exec with `answer`; every exec is kept. */
 function windowsLink(answer: (options: BoxExecOptions) => { stdout?: string; errorCode?: string }, capabilities: BoxAgentCapability[] = []) {
@@ -42,7 +23,10 @@ function windowsLink(answer: (options: BoxExecOptions) => { stdout?: string; err
     exec(options: BoxExecOptions): BoxProcess {
       execs.push(options);
       const { stdout = "", errorCode } = answer(options);
-      return scriptedProcess(stdout, errorCode);
+      const process = new FakeProcess(1, null);
+      if (errorCode) setImmediate(() => process.emit("error", Object.assign(new Error(`refused: ${errorCode}`), { code: errorCode })));
+      else process.finish(0, stdout);
+      return process;
     }
   } as unknown as BoxConnection;
   return { link, execs };

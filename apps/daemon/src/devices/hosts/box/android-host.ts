@@ -35,47 +35,33 @@
  * capacity that counts what the Mac's iOS simulators hold.
  */
 
-import { randomUUID } from "node:crypto";
-import { EventEmitter } from "node:events";
-import { readFileSync } from "node:fs";
 import { posix } from "node:path";
-import type { Readable } from "node:stream";
 
 import {
   ANDROID_SYSTEM_IMAGE,
   boxDeviceHostId,
   DEVICE_ERROR_CODES,
   DEVICE_PLATFORM_LABELS,
-  deviceKey,
-  deviceProfile,
   type DeviceCapacity,
   type DeviceHostBoxInfo,
   type DeviceHostPoolInfo,
   type DeviceHostReadiness,
   type DeviceProfile,
   type DeviceReadinessCheck,
-  type DevicesSettings,
-  type DeviceSummary,
   type MachineProblem
 } from "@orquester/api";
-import type { StoredBox, StoredDeviceLease } from "@orquester/config";
 
-import type { BoxConnection, BoxHostForward } from "../../../boxes/contracts.ts";
+import type { BoxConnection } from "../../../boxes/contracts.ts";
 import { DEVICE_TOOL_VERSIONS } from "../../../boxes/github/device-cache.ts";
-import { AgentDeviceDaemon } from "../../android/agent-device-daemon.ts";
 import { avdHardware, avdName } from "../../android/avd-config.ts";
-import { allocateEmulatorPorts, emulatorLogFailure, findQemuPid, type KvmMode, serialOf, signalLauncher, spawnEmulator, stopEmulator, verifyEmulator, waitForBootCompleted, type EmulatorLaunch } from "../../android/emulator.ts";
-import { adbServerPort, androidLayoutAt, appdirMarker, buildAndroidEnv, type AndroidLayout } from "../../android/env.ts";
-import { lastLine } from "../../android/exec.ts";
+import type { KvmMode } from "../../android/emulator.ts";
+import { adbServerPort, androidLayoutAt, buildAndroidEnv } from "../../android/env.ts";
 import type { DeviceExecutor } from "../../android/executor.ts";
-import { createGoldenSnapshot, LEASE_BOOT_SCRIPT } from "../../android/golden.ts";
-import { HUB_LAUNCHER, HubSupervisor } from "../../android/hub.ts";
-import { delay, processMatches } from "../../android/procs.ts";
+import { createGoldenSnapshot } from "../../android/golden.ts";
 import { evaluateReadiness, FIX_ACTIONS, type ReadinessProbe } from "../../android/readiness.ts";
-import { emptyHostState, type EmulatorRecord, type HostStateFile, type HubRecord, parseHostState, planReattach, serializeHostState } from "../../android/state.ts";
-import type { DirectStreamGate } from "../../direct/machine-gate.ts";
+import type { EmulatorRecord } from "../../android/state.ts";
 import { DeviceError, isDeviceError } from "../../errors.ts";
-import type { AgentDeviceCommand, DeviceBootRequest, DeviceBootResult, DeviceCommandResult, DeviceDirectStream, DeviceHost, DeviceHostProgress, DeviceHostState } from "../../host.ts";
+import type { DeviceBootRequest, DeviceBootResult, DeviceDirectStream, DeviceHostProgress, DeviceHostState } from "../../host.ts";
 import {
   acceptLicenses,
   adbPath,
@@ -85,17 +71,15 @@ import {
   installCmdlineTools,
   installSdkPackages,
   packageInstalledOn,
-  packageRevision,
   profileHash,
   readAvdMarker,
   SDK_PACKAGES,
   type SdkDeps
 } from "../../toolchain/android-sdk.ts";
-import type { DeviceToolchain } from "../../toolchain/index.ts";
 import { SCRCPY_SERVER, scrcpyJarPath } from "../../toolchain/npm-tools.ts";
-import { boxAgentDeviceConfigPath, removeAgentDeviceConfig } from "./agent-device-config.ts";
 import { installMacFfmpeg, installMacJre } from "../../toolchain/macos.ts";
 import { macAndroidBlocker, macAndroidCapacity, macAndroidCapacityBasis, macAndroidChecks, macAndroidRoot, macBaseEnv, macBasicsDetail, MAC_ANDROID_PROBE_SCRIPT, MAC_ANDROID_SYSTEM_IMAGE, type MacAndroidProbe, macProfile, macUncheckedChecks, parseMacAndroidProbe } from "./android-darwin.ts";
+import { BoxAndroidHostBase, type BoxAndroidHostBaseDeps, errorText, markWorking } from "./android-host-base.ts";
 import { boxDarwinExecutor } from "./android-executor-darwin.ts";
 import { boxExecutor } from "./android-executor.ts";
 import {
@@ -128,12 +112,12 @@ import {
 import { NO_LOAD, type MachineDeviceLoad } from "./shared-load.ts";
 import { unreachableProblem } from "./problems.ts";
 import { DEADLINE_MARGIN_MS, provisioningDetail } from "./host.ts";
-import { ensureLocalAgentDevice, localAgentDeviceEntry } from "./local-agent-device.ts";
-import { installedToolVersion, INSTALL_TOOLS_SCRIPT, outputTail, writeBoxToolLocks } from "./remote.ts";
+import { ensureLocalAgentDevice } from "./local-agent-device.ts";
+import { INSTALL_TOOLS_SCRIPT, outputTail, writeBoxToolLocks } from "./remote.ts";
 
 /** Command and polling deadlines. */
 const TIMING = {
-  commandMs: 2 * 60_000,
+  probeMs: 2 * 60_000,
   installMs: 15 * 60_000,
   /** The SDK and system image download and install. */
   sdkMs: 45 * 60_000,
@@ -142,50 +126,20 @@ const TIMING = {
   /** A golden snapshot's cold boot (per GPU mode tried). */
   goldenBootMs: 4 * 60_000,
   sampleMs: 15_000,
-  agentCheckMs: 30_000,
-  /** A teardown's wait for boots in flight. */
-  teardownWaitMs: 2 * 60_000
+  pidPollMs: 300,
+  killServerMs: 10_000
 };
 
-export interface BoxAndroidHostDeps {
-  boxId: string;
+export interface BoxAndroidHostDeps extends BoxAndroidHostBaseDeps {
   kind: "box" | "byo";
-  label: string;
-  appDir: string;
-  /** This machine's pinned tools (the agent-device CLI the actions layer runs here). */
-  toolchain?: DeviceToolchain;
-  record(): StoredBox | undefined;
-  connection(): BoxConnection | undefined;
-  settings(): DevicesSettings;
-  activeLeases(): readonly StoredDeviceLease[];
   /** Rented hosts: destroy the box. */
   destroyBox?(): Promise<void>;
-  logger: Pick<Console, "info" | "warn" | "error">;
   /** The machine's OS: `darwin` is an owner's Apple Silicon Mac (arm64-v8a, Hypervisor.framework); absent: Linux. */
   os?: "linux" | "darwin";
   /** Its host id (absent: `box:<boxId>`; a Mac's Android host is `box:<boxId>:android`). */
   hostId?: string;
   /** What the machine's other device host holds now (a Mac's iOS simulators); absent: nothing else runs there. */
   siblingLoad?(): MachineDeviceLoad;
-  /** An own machine: the stream gate for the viewer's direct routes. */
-  directGate?: DirectStreamGate;
-}
-
-type Phase = "pending" | "preparing" | "ready" | "needs-setup" | "failed" | "stopped";
-
-/** One at a time per key. */
-class KeyedQueue {
-  private readonly tails = new Map<string, Promise<unknown>>();
-
-  run<T>(key: string, fn: () => Promise<T>): Promise<T> {
-    const next = (this.tails.get(key) ?? Promise.resolve()).catch(() => undefined).then(fn);
-    const tail = next.catch(() => undefined);
-    this.tails.set(key, tail);
-    void tail.then(() => {
-      if (this.tails.get(key) === tail) this.tails.delete(key);
-    });
-    return next;
-  }
 }
 
 /** What prepare found restored (the device-host workflow restores the device caches before `orq-agent` starts). */
@@ -195,50 +149,18 @@ interface CacheFinding {
   golden: boolean;
 }
 
-export class BoxAndroidHost implements DeviceHost {
-  readonly id: string;
+export class BoxAndroidHost extends BoxAndroidHostBase<BoxAndroidHostDeps> {
   readonly kind: "box" | "byo";
-  readonly label: string;
-  readonly platforms = ["android"] as const;
 
-  private readonly events = new EventEmitter();
-  private readonly x: DeviceExecutor;
-  private phase: Phase = "pending";
-  private detail: string | null = null;
-  private working: string | null = null;
+  protected readonly x: DeviceExecutor;
+  protected readonly timing = TIMING;
   private probe: AndroidBoxProbe | null = null;
   private readinessProbe: ReadinessProbe | null = null;
-  private checkedAt: string | null = null;
-  private preparing: Promise<void> | null = null;
-  private readonly progressListeners = new Set<(progress: DeviceHostProgress) => void>();
-  private layoutValue: AndroidLayout | null = null;
-  private env: NodeJS.ProcessEnv | null = null;
-  private hub: HubSupervisor | null = null;
-  private hubRecord: HubRecord | null = null;
-  private agent: AgentDeviceDaemon | null = null;
-  private agentForward: BoxHostForward | null = null;
-  private localCli: string | null = null;
-  private toolVersions: { hub: string | null; agent: string | null } | null = null;
-  private readonly emulators = new Map<string, EmulatorRecord>();
-  /** Open proxied streams per device. */
-  private readonly viewers = new Map<string, number>();
-  private readonly reserved = new Set<number>();
-  private readonly queue = new KeyedQueue();
-  private readonly inFlight = new Set<Promise<unknown>>();
-  private stateExtra: HostStateFile["extra"] = {};
-  private stateWrites: Promise<void> = Promise.resolve();
-  private memAvailable: number | null = null;
-  /** When the probe or the memory sample last ran (the capacity basis's `probedAt`). */
-  private sampledAt: string | null = null;
-  private timers: ReturnType<typeof setInterval>[] = [];
   private cache: CacheFinding | null = null;
-  private tearingDown = false;
-  private disposed = false;
 
-  constructor(private readonly deps: BoxAndroidHostDeps) {
-    this.id = deps.hostId ?? boxDeviceHostId(deps.boxId);
+  constructor(deps: BoxAndroidHostDeps) {
+    super(deps, deps.hostId ?? boxDeviceHostId(deps.boxId));
     this.kind = deps.kind;
-    this.label = deps.label;
     this.x = deps.os === "darwin" ? boxDarwinExecutor(() => this.link()) : boxExecutor(() => this.link());
     deps.directGate?.onChange(() => this.emitChange());
   }
@@ -252,15 +174,6 @@ export class BoxAndroidHost implements DeviceHost {
   deviceLoad(): MachineDeviceLoad {
     const devices = Math.max(this.deps.activeLeases().length, this.leasedCount());
     return { devices, bytes: devices * BOX_EMULATOR_BYTES };
-  }
-
-  /** The machine's other device host changed what it holds: capacity may have changed. */
-  siblingChanged(): void {
-    this.emitChange();
-  }
-
-  get boxId(): string {
-    return this.deps.boxId;
   }
 
   // -------------------------------------------------------------------------
@@ -294,11 +207,6 @@ export class BoxAndroidHost implements DeviceHost {
     }
   }
 
-  readiness(): DeviceHostReadiness {
-    const checks = this.checks();
-    return { ready: checks.every((check) => check.state === "ok"), checks, checkedAt: this.checkedAt };
-  }
-
   async refreshReadiness(signal?: AbortSignal): Promise<DeviceHostReadiness> {
     const link = this.deps.connection();
     if (link?.connected && this.phase !== "preparing" && this.layoutValue) {
@@ -322,7 +230,7 @@ export class BoxAndroidHost implements DeviceHost {
   }
 
   /** From the probe: CPUs, free memory, and on an own machine its free disk too (rented runners have room to spare); on a Mac what its simulators hold too. */
-  private capacityTotal(): number {
+  protected capacityTotal(): number {
     const running = [...this.emulators.values()].filter((record) => !record.golden).length;
     if (this.mac) {
       const probe = this.probe as MacAndroidProbe | null;
@@ -397,68 +305,11 @@ export class BoxAndroidHost implements DeviceHost {
     return this.cache.tools && this.cache.sdk && this.cache.golden ? "hit" : "miss";
   }
 
-  hubOrigin(): string | null {
-    return this.hub?.origin() ?? null;
-  }
-
-  hubToken(): string | null {
-    return this.hub?.token() ?? null;
-  }
-
-  /** Android streams by serial (serve-emu); there is no iOS here. */
-  streamCapabilities(): { iosH264: boolean } {
-    return { iosH264: false };
-  }
-
-  viewerActive(): void {
-    this.hub?.noteViewer();
-  }
-
-  viewersChanged(deviceId: string, count: number): void {
-    if (count > 0) this.viewers.set(deviceId, count);
-    else this.viewers.delete(deviceId);
-    this.hub?.setViewers([...this.viewers.values()].reduce((sum, n) => sum + n, 0));
-  }
-
-  agentDeviceConfigPath(): string | null {
-    return this.agent?.configPath() ?? null;
-  }
-
-  /** agent-device runs on this machine and reaches the box's daemon through the `--config` file's forwarded URL. */
-  agentDeviceCommand(): AgentDeviceCommand {
-    const entry = this.localCli ?? localAgentDeviceEntry(this.deps.appDir, this.deps.toolchain);
-    if (!entry) throw new DeviceError("UNAVAILABLE", `agent-device is not installed on this machine yet; it installs when ${this.label} is prepared. Try again shortly.`);
-    this.localCli = entry;
-    return { command: process.execPath, args: [entry], env: {} };
-  }
-
-  isReady(): boolean {
-    return this.phase === "ready" && this.deps.connection()?.connected === true;
-  }
-
   // -------------------------------------------------------------------------
   // Preparing
   // -------------------------------------------------------------------------
 
-  async ensureReady(signal: AbortSignal, onProgress: (progress: DeviceHostProgress) => void): Promise<void> {
-    const link = this.deps.connection();
-    if (!link?.connected) throw new DeviceError(DEVICE_ERROR_CODES.PLATFORM_NOT_READY, `${this.label} is not connected${this.kind === "byo" ? ": start orq-agent on it" : ""}.`);
-    await this.prepare(link, signal, onProgress);
-  }
-
-  /** Install and start what is missing (joins a run in progress). */
-  prepare(_link: BoxConnection, signal: AbortSignal, onProgress?: (progress: DeviceHostProgress) => void): Promise<void> {
-    if (onProgress) this.progressListeners.add(onProgress);
-    const run =
-      this.preparing ??
-      (this.preparing = this.runPrepare(signal).finally(() => {
-        this.preparing = null;
-        this.progressListeners.clear();
-      }));
-    return onProgress ? run.finally(() => this.progressListeners.delete(onProgress)) : run;
-  }
-
-  private async runPrepare(signal: AbortSignal): Promise<void> {
+  protected async runPrepare(signal: AbortSignal): Promise<void> {
     this.setPhase("preparing", "Checking the host…");
     try {
       const basics = this.mac ? "hvf" : "kvm";
@@ -504,7 +355,7 @@ export class BoxAndroidHost implements DeviceHost {
       this.step("hub", "Starting the device hub", "running", 82);
       this.setDetail("Starting the device hub…");
       await this.x.exec(adbPath(layout.sdk), ["start-server"], { env: this.env!, timeoutMs: 30_000 });
-      await this.ensureHub(probe);
+      await this.ensureHub();
       // The viewer's direct routes (best effort: without them it streams through the daemon).
       void this.deps.directGate?.ensure({ nodePath: probe.nodePath!, root: layout.devices, hubStateDir: layout.hubState, env: gateEnv(boxBaseEnv(probe)) });
       this.step("hub", "Starting the device hub", "done", 88);
@@ -512,7 +363,7 @@ export class BoxAndroidHost implements DeviceHost {
       this.working = "agent-device";
       this.step("agent-device", "Starting agent-device", "running", 90);
       this.setDetail("Starting agent-device…");
-      await this.ensureAgentDevice(probe, signal);
+      await this.ensureAgentDevice(signal);
       this.step("agent-device", "Starting agent-device", "done", 94);
 
       this.working = "tool:agent-device-local";
@@ -565,7 +416,7 @@ export class BoxAndroidHost implements DeviceHost {
 
   private async probeBox(signal?: AbortSignal): Promise<AndroidBoxProbe> {
     const root = this.mac ? macAndroidRoot(this.link().sys.home) : boxAndroidRoot({ provider: this.deps.record()?.provider ?? "byo", home: this.link().sys.home });
-    const result = await this.x.exec("/bin/sh", ["-c", this.mac ? MAC_ANDROID_PROBE_SCRIPT : ANDROID_PROBE_SCRIPT, "probe", root], { timeoutMs: TIMING.commandMs, ...(signal ? { signal } : {}) });
+    const result = await this.x.exec("/bin/sh", ["-c", this.mac ? MAC_ANDROID_PROBE_SCRIPT : ANDROID_PROBE_SCRIPT, "probe", root], { timeoutMs: TIMING.probeMs, ...(signal ? { signal } : {}) });
     if (result.exitCode !== 0) throw new Error(`the probe did not run: ${outputTail(result.stderr) || `exit ${result.exitCode}`}`);
     const probe = this.mac ? parseMacAndroidProbe(result.stdout) : parseAndroidProbe(result.stdout);
     const before = this.probe === null ? null : JSON.stringify(this.problems());
@@ -636,7 +487,7 @@ export class BoxAndroidHost implements DeviceHost {
   }
 
   /** A profile as this host runs it (a Mac: its arm64-v8a image). */
-  private hostProfile(profile: DeviceProfile): DeviceProfile {
+  protected override hostProfile(profile: DeviceProfile): DeviceProfile {
     return this.mac ? macProfile(profile) : profile;
   }
 
@@ -678,17 +529,6 @@ export class BoxAndroidHost implements DeviceHost {
       throw new DeviceError(DEVICE_ERROR_CODES.PLATFORM_NOT_READY, `Installing the device tools on ${this.label} failed: ${outputTail(result.stderr || result.stdout) || `exit ${result.exitCode}`}`);
     }
     this.step("tools", "Installing the device tools", "done", 20);
-  }
-
-  private async readToolVersions(): Promise<void> {
-    const tools = this.layout().tools;
-    const read = async (name: string) => installedToolVersion(await this.x.readText(posix.join(tools, "node_modules", name, "package.json")));
-    const [hub, agent] = await Promise.all([read("expo-device-hub"), read("agent-device")]);
-    this.toolVersions = { hub, agent };
-  }
-
-  private toolsCurrent(): boolean {
-    return this.toolVersions?.hub === DEVICE_TOOL_VERSIONS["expo-device-hub"] && this.toolVersions?.agent === DEVICE_TOOL_VERSIONS["agent-device"];
   }
 
   /** The SDK packages and system image; resolves whether everything was there already (the cache). */
@@ -733,10 +573,6 @@ export class BoxAndroidHost implements DeviceHost {
     }
   }
 
-  private async emulatorRevision(): Promise<string | null> {
-    return packageRevision(this.layout().sdk, "emulator", this.x);
-  }
-
   /**
    * The profile's usable golden snapshot, made here when missing (its AVD made first). Null when it
    * cannot be made now (instances of an older AVD run): the lease then boots cold.
@@ -761,6 +597,7 @@ export class BoxAndroidHost implements DeviceHost {
       const modes = this.gpuModes(revision);
       const hostGpu = this.probe ? usableHostGpu(this.probe.gpu) : null;
       const failures: string[] = [];
+      let hostFailed = false;
       for (const gpu of modes) {
         await clearGolden(layout.avd, profile.id, this.x);
         try {
@@ -797,6 +634,9 @@ export class BoxAndroidHost implements DeviceHost {
             onProgress
           );
           if (gpu === HOST_GPU_MODE) await this.rememberHostGpu(null);
+          // `host` failed where a software mode works: later goldens skip it on this GPU and emulator. When no mode
+          // works, the machine has another problem (a full disk, a lost link).
+          else if (hostFailed && hostGpu) await this.rememberHostGpu(gpuSignature(hostGpu, revision));
           const abi = profileAbi(profile);
           const marker: BoxGoldenMarker = { snapshot: BOX_GOLDEN_SNAPSHOT, gpu, configHash: profileHash(profile), emulatorRevision: revision, createdAt: new Date().toISOString(), ...(abi !== "x86_64" ? { abi } : {}) };
           await this.x.writeText(posix.join(avdDir(layout.avd, profile.id), BOX_GOLDEN_MARKER), `${JSON.stringify(marker)}\n`);
@@ -804,8 +644,7 @@ export class BoxAndroidHost implements DeviceHost {
           return { snapshot: BOX_GOLDEN_SNAPSHOT, gpu, source: "built" as const };
         } catch (error) {
           if (signal.aborted) throw error;
-          // `host` failed on this GPU and emulator: later goldens go straight to the software modes.
-          if (gpu === HOST_GPU_MODE && hostGpu) await this.rememberHostGpu(gpuSignature(hostGpu, revision));
+          if (gpu === HOST_GPU_MODE) hostFailed = true;
           failures.push(`${gpu}: ${errorText(error)}`);
           this.deps.logger.warn(`[devices] golden ${profile.id} on ${this.id} with -gpu ${gpu} failed: ${errorText(error)}`);
         }
@@ -842,132 +681,11 @@ export class BoxAndroidHost implements DeviceHost {
     await this.persistState();
   }
 
-  private async helperApks(): Promise<string[]> {
-    const pkg = posix.join(this.layout().tools, "node_modules", "agent-device", "android");
-    const apks: string[] = [];
-    for (const helper of ["snapshot-helper", "ime-helper"]) {
-      const dir = posix.join(pkg, helper, "dist");
-      for (const file of await this.x.list(dir).catch(() => [] as string[])) if (file.endsWith(".apk")) apks.push(posix.join(dir, file));
-    }
-    return apks;
-  }
-
-  private async ensureHub(probe: AndroidBoxProbe): Promise<void> {
-    const layout = this.layout();
-    const launcher = posix.join(layout.devices, "hub-launcher.mjs");
-    const text = readFileSync(HUB_LAUNCHER, "utf8");
-    if ((await this.x.readText(launcher)) !== text) await this.x.writeText(launcher, text, { mode: 0o600 });
-    this.hub ??= new HubSupervisor({
-      nodePath: probe.nodePath!,
-      cli: () => posix.join(layout.tools, "node_modules", "expo-device-hub", "dist", "server", "cli.mjs"),
-      env: this.env!,
-      hubStateDir: layout.hubState,
-      logPath: posix.join(layout.logs, "hub.log"),
-      marker: this.marker(),
-      persist: async (record) => {
-        this.hubRecord = record;
-        await this.persistState();
-      },
-      onChange: () => this.emitChange(),
-      logger: this.deps.logger,
-      executor: this.x,
-      launcher,
-      endpoint: async (port) => {
-        const forward = await this.link().forwardToHost(port);
-        return { origin: `http://127.0.0.1:${forward.hostPort}`, close: () => forward.close() };
-      }
-    });
-    if (this.hub.status() === "running") return;
-    if (this.hubRecord && (await this.hub.attach(this.hubRecord))) return;
-    await this.hub.start();
-  }
-
-  private async ensureAgentDevice(probe: AndroidBoxProbe, signal: AbortSignal): Promise<void> {
-    const layout = this.layout();
-    this.agent ??= new AgentDeviceDaemon({
-      exec: this.x.exec,
-      nodePath: probe.nodePath!,
-      entry: () => posix.join(layout.tools, "node_modules", "agent-device", "bin", "agent-device.mjs"),
-      env: this.env!,
-      stateDir: layout.agentDeviceState,
-      configPath: boxAgentDeviceConfigPath(this.deps.appDir, this.id),
-      logger: this.deps.logger,
-      executor: this.x,
-      endpoint: async (port) => {
-        await this.agentForward?.close().catch(() => undefined);
-        this.agentForward = await this.link().forwardToHost(port);
-        return `http://127.0.0.1:${this.agentForward.hostPort}`;
-      }
-    });
-    await this.agent.ensure(signal);
-  }
-
-  /** Reattach to what the box's state file records (a daemon restart, a dropped link): keep what a live lease holds, stop the rest. */
-  private async reattach(): Promise<void> {
-    const layout = this.layout();
-    const state = parseHostState((await this.x.readText(layout.stateFile)) ?? "");
-    this.stateExtra = state.extra;
-    const marker = this.marker();
-    const ours = new Set<number>();
-    for (const emulator of state.emulators) if (await verifyEmulator(this.x, emulator.pid, marker, emulator.startTicks)) ours.add(emulator.pid);
-    const launcher = posix.join(layout.devices, "hub-launcher.mjs");
-    if (state.hub && (await processMatches(state.hub.pid, marker, [launcher], this.x))) ours.add(state.hub.pid);
-    const live = new Set(this.deps.activeLeases().map((lease) => lease.id));
-    const plan = planReattach(state, ours, live);
-    for (const emulator of plan.keep) if (!this.emulators.has(emulator.serial)) this.emulators.set(emulator.serial, emulator);
-    for (const emulator of plan.forget) this.emulators.delete(emulator.serial);
-    if (plan.keep.length > 0) this.deps.logger.info(`[devices] ${this.id}: reattached to ${plan.keep.length} running emulator(s)`);
-    if (this.hub?.status() !== "running") this.hubRecord = plan.hub === "reattach" ? state.hub : null;
-    await this.persistState();
-    for (const emulator of plan.reap) {
-      this.deps.logger.info(`[devices] ${this.id}: stopping ${emulator.serial} (${emulator.profile}): no lease holds it`);
-      await this.stopRecord(emulator).catch(() => undefined);
-    }
-  }
-
   // -------------------------------------------------------------------------
   // Devices
   // -------------------------------------------------------------------------
 
-  async listDevices(): Promise<DeviceSummary[]> {
-    const devices: DeviceSummary[] = [];
-    if (this.layoutValue && this.deps.connection()?.connected) {
-      for (const profile of this.profiles()) {
-        if ((await boxAvdState(this.x, this.layoutValue.avd, profile)) === "missing") continue;
-        const name = avdName(profile.id);
-        devices.push({ key: deviceKey(this.id, name), hostId: this.id, id: name, platform: "android", name: profile.label, osVersion: profile.os, profile: profile.id, booted: false, leaseId: null });
-      }
-    }
-    for (const record of this.emulators.values()) {
-      if (record.golden) continue;
-      const profile = deviceProfile(record.profile);
-      devices.push({
-        key: deviceKey(this.id, record.serial),
-        hostId: this.id,
-        id: record.serial,
-        platform: "android",
-        name: profile?.label ?? record.avd,
-        osVersion: profile?.os ?? "Android",
-        profile: record.profile,
-        booted: true,
-        leaseId: record.leaseId
-      });
-    }
-    return devices;
-  }
-
-  boot(request: DeviceBootRequest, signal: AbortSignal, onProgress?: (progress: DeviceHostProgress) => void): Promise<DeviceBootResult> {
-    if (this.tearingDown) return Promise.reject(new DeviceError("UNAVAILABLE", `${this.label} is being turned off.`));
-    const run = this.bootNow(request, signal, onProgress);
-    this.inFlight.add(run);
-    void run.then(
-      () => this.inFlight.delete(run),
-      () => this.inFlight.delete(run)
-    );
-    return run;
-  }
-
-  private async bootNow(request: DeviceBootRequest, signal: AbortSignal, onProgress?: (progress: DeviceHostProgress) => void): Promise<DeviceBootResult> {
+  protected async bootNow(request: DeviceBootRequest, signal: AbortSignal, onProgress?: (progress: DeviceHostProgress) => void): Promise<DeviceBootResult> {
     const progress = (step: string, label: string) => onProgress?.({ step, label, state: "running" });
     const profile = this.hostProfile(request.profile);
     if (profile.platform !== "android") throw new DeviceError("INVALID_ARGUMENT", `${this.label} runs Android emulators: ${profile.label} is not one.`);
@@ -1020,307 +738,34 @@ export class BoxAndroidHost implements DeviceHost {
     };
   }
 
-  /** One emulator launch to `sys.boot_completed`; on failure nothing of it keeps running. */
-  private async launch(
-    profile: DeviceProfile,
-    leaseId: string,
-    launch: Pick<EmulatorLaunch, "gpu" | "snapshot" | "coldBoot">,
-    signal: AbortSignal,
-    progress: (step: string, label: string) => void
-  ): Promise<EmulatorRecord> {
-    const layout = this.layout();
-    const env = this.env!;
-    const marker = this.marker();
-    const ports = await this.reservePorts(true);
-    const serial = serialOf(ports.consolePort);
-    const logPath = posix.join(layout.logs, `${serial}.log`);
-    let record: EmulatorRecord | null = null;
-    let pgid: number | null = null;
-    try {
-      await this.x.remove(logPath);
-      const hostGpu = launch.gpu === HOST_GPU_MODE && this.probe ? usableHostGpu(this.probe.gpu) : null;
-      pgid = (
-        await spawnEmulator({
-          sdk: layout.sdk,
-          env: hostGpu ? { ...env, ...hostGpu.env } : env,
-          kvm: this.kvmMode(),
-          launch: { avd: avdName(profile.id), consolePort: ports.consolePort, grpcPort: ports.grpcPort, ...launch },
-          logPath,
-          executor: this.x
-        })
-      ).pgid;
-      let pid: number | null = null;
-      for (let tries = 0; tries < 100 && pid === null; tries++) {
-        pid = await findQemuPid(pgid, this.x);
-        if (pid === null) {
-          if (!(await this.x.procStat(pgid))) break;
-          await delay(300, signal);
-        }
-      }
-      if (pid === null) throw new Error(`the emulator exited at start (log: ${logPath})`);
-      const startTicks = (await this.x.procStat(pid))?.startTicks;
-      record = {
-        serial,
-        pid,
-        pgid,
-        ...(startTicks !== undefined ? { startTicks } : {}),
-        consolePort: ports.consolePort,
-        grpcPort: ports.grpcPort,
-        profile: profile.id,
-        avd: avdName(profile.id),
-        leaseId,
-        golden: false,
-        startedAt: new Date().toISOString(),
-        logPath
-      };
-      this.emulators.set(serial, record);
-      ports.release();
-      await this.persistState();
-      this.emitChange();
-      progress("wait-boot", `Waiting for ${profile.label} to boot`);
-      const qemu = pid;
-      const identity = startTicks ?? null;
-      await waitForBootCompleted({
-        exec: this.x.exec,
-        adb: adbPath(layout.sdk),
-        env,
-        serial,
-        alive: async () => (await verifyEmulator(this.x, qemu, marker, identity)) !== null,
-        failed: async () => emulatorLogFailure((await this.x.readText(logPath)) ?? ""),
-        signal,
-        timeoutMs: TIMING.bootMs
-      });
-      await this.x.exec(adbPath(layout.sdk), ["-s", serial, "shell", LEASE_BOOT_SCRIPT], { env, timeoutMs: 30_000 });
-      return record;
-    } catch (error) {
-      ports.release();
-      if (record) await this.stopRecord(record).catch(() => undefined);
-      else if (pgid !== null) await signalLauncher(this.x, pgid, marker, "SIGKILL").catch(() => false);
-      this.emitChange();
-      throw error;
-    }
-  }
-
-  private attachExisting(request: DeviceBootRequest): DeviceBootResult {
-    const record = this.emulators.get(request.deviceId!);
-    if (!record || record.golden || (record.leaseId !== null && record.leaseId !== request.leaseId) || request.fresh) {
-      throw new DeviceError(DEVICE_ERROR_CODES.DEVICE_NOT_FOUND, `${request.deviceId} is not a free emulator on ${this.label}. Open a new device instead.`);
-    }
-    record.leaseId = request.leaseId;
-    void this.persistState();
-    this.emitChange();
-    const profile = deviceProfile(record.profile);
-    return { deviceId: record.serial, name: profile?.label ?? record.avd, osVersion: profile?.os ?? "Android", stream: { kind: "serve-emu", deviceParam: record.serial } };
-  }
-
-  async shutdown(deviceId: string): Promise<void> {
-    const record = this.emulators.get(deviceId);
-    if (record) await this.stopRecord(record);
-  }
-
-  async release(lease: StoredDeviceLease, _options?: { shutdown: boolean }): Promise<void> {
-    // Every lease's emulator is a read-only instance made for it: it always goes. Unreachable: the
-    // next prepare reaps it (no live lease holds it then).
-    if (lease.deviceId === null || !this.deps.connection()?.connected) return;
-    // Only the emulator booted for THIS lease: a lost lease's serial may name a golden boot now.
-    const record = this.emulators.get(lease.deviceId);
-    if (!record || record.golden || record.leaseId !== lease.id) return;
-    await this.stopRecord(record);
-  }
-
-  private async stopRecord(record: EmulatorRecord): Promise<void> {
-    const layout = this.layout();
-    const how = await stopEmulator({
-      exec: this.x.exec,
-      adb: adbPath(layout.sdk),
-      env: this.env!,
-      serial: record.serial,
-      pid: record.pid,
-      pgid: record.pgid,
-      marker: this.marker(),
-      startTicks: record.startTicks ?? null,
-      executor: this.x
-    });
-    if (how === "sigkill") this.deps.logger.warn(`[devices] ${record.serial} on ${this.id} needed SIGKILL to stop`);
-    // `record` may be the state file's copy of the one held here.
-    if (this.emulators.get(record.serial)?.pid === record.pid) this.emulators.delete(record.serial);
-    if (this.viewers.delete(record.serial)) this.hub?.setViewers([...this.viewers.values()].reduce((sum, n) => sum + n, 0));
-    await this.persistState();
-    this.emitChange();
-  }
-
-  async run(command: "simctl" | "adb", args: readonly string[], options: { signal?: AbortSignal; timeoutMs?: number } = {}): Promise<DeviceCommandResult> {
-    if (command !== "adb") throw new DeviceError("INVALID_ARGUMENT", `${this.label} runs Android emulators: there is no ${command} there.`);
-    this.requireLink();
-    if (!this.layoutValue || !this.env) throw new DeviceError(DEVICE_ERROR_CODES.PLATFORM_NOT_READY, `${this.label} is not ready yet.`);
-    const result = await this.x.exec(adbPath(this.layoutValue.sdk), args, { env: this.env, timeoutMs: options.timeoutMs ?? TIMING.commandMs, ...(options.signal ? { signal: options.signal } : {}) });
-    if (result.exitCode === -1) throw new DeviceError("UNAVAILABLE", `adb could not run on ${this.label}: ${lastLine(result)}`);
-    return { exitCode: result.exitCode, stdout: result.stdout, stderr: result.stderr };
-  }
-
-  async uploadFile(stream: Readable, name: string, signal?: AbortSignal): Promise<{ path: string }> {
-    const link = this.requireLink();
-    const safe = posix.basename(name).replace(/[^A-Za-z0-9._-]/g, "_").replace(/^\.+/, "").slice(0, 120) || "upload";
-    const path = posix.join(this.layout().uploads, randomUUID(), safe);
-    await link.writeFile(path, stream, { mkdirs: true, mode: 0o600 });
-    signal?.throwIfAborted();
-    return { path };
-  }
-
   async destroy(): Promise<void> {
     if (!this.deps.destroyBox) throw new DeviceError("INVALID_ARGUMENT", `${this.label} is your own machine: it is never destroyed.`);
     await this.deps.destroyBox();
   }
 
   // -------------------------------------------------------------------------
-  // Lifecycle (the factory calls these)
-  // -------------------------------------------------------------------------
-
-  /** The box's link came back or dropped, or its record changed. A drop forgets the forwards (the hub and devices keep running there). */
-  linkChanged(): void {
-    if (!this.deps.connection()?.connected && this.phase === "ready") {
-      void this.hub?.forget();
-      this.agent?.forget();
-      void this.agentForward?.close().catch(() => undefined);
-      this.agentForward = null;
-      this.phase = "pending";
-    }
-    this.emitChange();
-  }
-
-  /** An idle own machine: stop the hub and the agent-device daemon in it (the next prepare starts them). */
-  async stopHelpers(): Promise<void> {
-    await this.deps.directGate?.stop();
-    await this.hub?.stop().catch(() => undefined);
-    await this.agent?.stop().catch(() => undefined);
-    await this.agentForward?.close().catch(() => undefined);
-    this.agentForward = null;
-    this.stopTimers();
-    this.setPhase("stopped", null);
-  }
-
-  /** The plugin or Android went off: no new boot; boots in flight end (bounded); every emulator and helper in the box stops. */
-  async teardown(): Promise<void> {
-    this.tearingDown = true;
-    if (this.inFlight.size > 0) {
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      await Promise.race([Promise.allSettled([...this.inFlight]), new Promise<void>((resolve) => (timer = setTimeout(resolve, TIMING.teardownWaitMs)))]);
-      clearTimeout(timer);
-    }
-    if (this.deps.connection()?.connected && this.layoutValue && this.env) {
-      for (const record of [...this.emulators.values()]) await this.stopRecord(record).catch((error) => this.deps.logger.warn(`[devices] stopping ${record.serial} on ${this.id} failed`, errorText(error)));
-      await this.stopHelpers();
-      await this.x.exec(adbPath(this.layoutValue.sdk), ["kill-server"], { env: this.env, timeoutMs: 10_000 }).catch(() => undefined);
-    }
-    await this.dispose();
-  }
-
-  onChange(listener: () => void): () => void {
-    this.events.on("change", listener);
-    return () => void this.events.off("change", listener);
-  }
-
-  /** Stop watching: the hub, agent-device and emulators keep running in the box (a restart reattaches). */
-  async dispose(): Promise<void> {
-    this.disposed = true;
-    this.stopTimers();
-    await this.deps.directGate?.dispose();
-    await this.hub?.forget().catch(() => undefined);
-    this.agent?.forget();
-    await this.agentForward?.close().catch(() => undefined);
-    this.agentForward = null;
-    await removeAgentDeviceConfig(boxAgentDeviceConfigPath(this.deps.appDir, this.id)).catch(() => undefined);
-    await this.stateWrites;
-    this.events.removeAllListeners();
-  }
-
-  // -------------------------------------------------------------------------
   // Internals
   // -------------------------------------------------------------------------
 
-  private link(): BoxConnection {
-    const link = this.deps.connection();
-    if (!link) throw new Error(`${this.label} has never connected`);
-    return link;
+  protected nodePath(): string {
+    return this.probe!.nodePath!;
   }
 
-  private layout(): AndroidLayout {
-    if (!this.layoutValue) throw new DeviceError(DEVICE_ERROR_CODES.PLATFORM_NOT_READY, `${this.label} is not prepared yet.`);
-    return this.layoutValue;
-  }
-
-  private marker(): { key: string; value: string } {
-    return appdirMarker(this.layout());
-  }
-
-  private kvmMode(): KvmMode {
+  protected kvmMode(): KvmMode {
     return this.probe?.kvm.access === "sg" ? "sg" : "direct";
   }
 
-  private profiles(): DeviceProfile[] {
-    return this.deps.settings().android.profiles.flatMap((id) => {
-      const profile = deviceProfile(id);
-      return profile && profile.platform === "android" ? [this.hostProfile(profile)] : [];
-    });
+  protected launchEnv(gpu: string | undefined): NodeJS.ProcessEnv {
+    const hostGpu = gpu === HOST_GPU_MODE && this.probe ? usableHostGpu(this.probe.gpu) : null;
+    return hostGpu ? { ...this.env!, ...hostGpu.env } : this.env!;
   }
 
-  private instancesOf(profileId: string): number {
-    return [...this.emulators.values()].filter((record) => record.profile === profileId).length;
+  protected logFiles(logPath: string): string[] {
+    return [logPath];
   }
 
-  private leasedCount(): number {
-    return [...this.emulators.values()].filter((record) => record.leaseId !== null && !record.golden).length;
-  }
-
-  private requireLink(): BoxConnection {
-    const link = this.deps.connection();
-    if (!link?.connected) throw new DeviceError("UNAVAILABLE", `${this.label} is unreachable right now; its devices keep running. Try again shortly.`);
-    return link;
-  }
-
-  private requireReady(): void {
-    this.requireLink();
-    if (this.phase !== "ready" || !this.env) throw new DeviceError(DEVICE_ERROR_CODES.PLATFORM_NOT_READY, `${this.label} is not ready yet (${this.state().detail ?? this.state().status}).`);
-  }
-
-  /** A lease's slot is free (checked again under the port queue: {@link reservePorts}). */
-  private requireRoom(): void {
-    const total = this.capacityTotal();
-    if (this.leasedCount() + this.reserved.size >= total) {
-      throw new DeviceError("DEVICE_CAPACITY", `${this.label} runs ${this.leasedCount()} of at most ${total} emulators now. Release a device first.`);
-    }
-  }
-
-  /** One allocation at a time; a lease's slot is re-checked against capacity in the same queue. */
-  private reservePorts(forLease = false): Promise<{ consolePort: number; grpcPort: number; release(): void }> {
-    return this.queue.run(" ports", async () => {
-      if (forLease) this.requireRoom();
-      const listening = new Set((await this.x.tcpRows()).filter((row) => row.state === "0A").map((row) => row.localPort));
-      const taken = new Set<number>([...this.reserved, ...[...this.emulators.values()].map((record) => record.consolePort)]);
-      const ports = await allocateEmulatorPorts(taken, async (port) => !listening.has(port));
-      if (!ports) throw new DeviceError("DEVICE_CAPACITY", `No free emulator port (5554–5682) is left on ${this.label}.`);
-      this.reserved.add(ports.consolePort);
-      let released = false;
-      return {
-        ...ports,
-        release: () => {
-          if (released) return;
-          released = true;
-          this.reserved.delete(ports.consolePort);
-        }
-      };
-    });
-  }
-
-  private persistState(): Promise<void> {
-    if (!this.layoutValue) return this.stateWrites;
-    const file = this.layoutValue.stateFile;
-    const write = async () => {
-      const text = serializeHostState({ ...emptyHostState(), hub: this.hubRecord, emulators: [...this.emulators.values()], extra: this.stateExtra });
-      await this.x.writeText(file, text, { mode: 0o600 });
-    };
-    this.stateWrites = this.stateWrites.then(write, write).catch((error) => this.deps.logger.warn(`[devices] writing ${this.id}'s state file failed`, errorText(error)));
-    return this.stateWrites;
+  protected async emulatorLog(logPath: string): Promise<string> {
+    return (await this.x.readText(logPath)) ?? "";
   }
 
   /** The SDK / AVD / tool part of readiness, from the box. */
@@ -1353,7 +798,7 @@ export class BoxAndroidHost implements DeviceHost {
     this.emitChange();
   }
 
-  private checks(): DeviceReadinessCheck[] {
+  protected checks(): DeviceReadinessCheck[] {
     const evaluated = this.readinessProbe ? evaluateReadiness(this.readinessProbe) : null;
     const base: DeviceReadinessCheck[] = evaluated
       ? (this.mac && this.probe ? macAndroidChecks(evaluated, this.probe as MacAndroidProbe) : evaluated).map((check) => ({ ...check, ...(check.fixActionId ? { fixActionId: FIX_ACTIONS.sdk } : {}) }))
@@ -1363,89 +808,8 @@ export class BoxAndroidHost implements DeviceHost {
             { id: "kvm", label: "Hardware virtualization (/dev/kvm)", state: "missing", detail: "Not checked yet" },
             { id: "node", label: "Node.js 22 or newer", state: "missing", detail: "Not checked yet" }
           ];
-    const hubOk = this.hub?.status() === "running";
-    const agentOk = this.agent?.configPath() != null;
-    const helpers: DeviceReadinessCheck[] = [
-      { id: "tool:agent-device-local", label: "agent-device on this machine", state: this.localCli ? "ok" : "missing", detail: this.localCli ? DEVICE_TOOL_VERSIONS["agent-device"] : "Not installed", fixActionId: FIX_ACTIONS.sdk },
-      { id: "hub", label: "Device hub", state: hubOk ? "ok" : "missing", detail: hubOk ? "Running" : (this.hub?.detail() ?? "Not running"), fixActionId: FIX_ACTIONS.sdk },
-      { id: "agent-device", label: "agent-device daemon", state: agentOk ? "ok" : "missing", detail: agentOk ? "Running" : (this.agent?.error() ?? "Not running"), fixActionId: FIX_ACTIONS.sdk }
-    ];
-    return markWorking([...base, ...helpers], this.working);
+    return markWorking([...base, ...this.helperChecks()], this.working);
   }
-
-  private startTimers(): void {
-    if (this.timers.length > 0) return;
-    this.timers.push(
-      setInterval(() => void this.sample(), TIMING.sampleMs),
-      setInterval(() => void this.checkAgentDevice(), TIMING.agentCheckMs)
-    );
-    for (const timer of this.timers) timer.unref?.();
-  }
-
-  private stopTimers(): void {
-    for (const timer of this.timers.splice(0)) clearInterval(timer);
-  }
-
-  private async sample(): Promise<void> {
-    if (!this.deps.connection()?.connected) return;
-    const before = this.capacity().total;
-    const memory = await this.x.memAvailable().catch(() => null);
-    if (memory !== null) {
-      this.memAvailable = memory;
-      this.sampledAt = new Date().toISOString();
-    }
-    if (this.capacity().total !== before) this.emitChange();
-  }
-
-  private async checkAgentDevice(): Promise<void> {
-    if (this.disposed || this.phase !== "ready" || !this.agent || !this.deps.connection()?.connected) return;
-    if (await this.agent.check()) return;
-    await this.agent.ensure().catch(() => undefined);
-    this.emitChange();
-  }
-
-  private setPhase(phase: Phase, detail: string | null): void {
-    if (this.disposed) return;
-    const changed = phase !== this.phase || detail !== this.detail;
-    this.phase = phase;
-    this.detail = detail;
-    if (changed) this.emitChange();
-  }
-
-  private setDetail(detail: string): void {
-    this.detail = detail;
-    this.emitChange();
-  }
-
-  private step(step: string, label: string, state: DeviceHostProgress["state"], percent: number, detail?: string): void {
-    this.emitProgress({ step, label, state, percent, ...(detail !== undefined ? { detail } : {}) });
-  }
-
-  private emitProgress(progress: DeviceHostProgress): void {
-    for (const listener of [...this.progressListeners]) listener(progress);
-  }
-
-  private emitChange(): void {
-    if (!this.disposed) this.events.emit("change");
-  }
-}
-
-/** The checks a step works on, for steps whose checks do not start with its name. */
-const STEP_CHECKS: Record<string, (id: string) => boolean> = {
-  tools: (id) => id === "tool:expo-device-hub" || id === "tool:agent-device",
-  "android-sdk": (id) => id === "android-sdk" || id === "system-image",
-  avds: (id) => id.startsWith("avd:")
-};
-
-/** The checks of what is being worked on now read `working`. */
-export function markWorking(checks: DeviceReadinessCheck[], step: string | null): DeviceReadinessCheck[] {
-  if (step === null) return checks;
-  const worksOn = STEP_CHECKS[step] ?? ((id: string) => id.startsWith(step));
-  return checks.map((check) => (worksOn(check.id) ? { ...check, state: "working" } : check));
-}
-
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 /** The stream gate's environment: the probed PATH (and locale), defined values only. */
