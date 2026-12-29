@@ -7,7 +7,7 @@ use orq_agent_host_ingestion_2::agent_host::ingestion::test_harness::{
     FakeClock, RecordingLiveness, RuntimeEventOverrides, counter_id_gen, runtime_event_json,
 };
 use orq_agent_host_ingestion_2::agent_host::ingestion::{IngestionOptions, create_ingestion};
-use orq_agent_host_store_1::agent_host::store::tool_output::{ToolOutputJoin, join_tool_output, tool_output_window};
+use orq_agent_host_store_1::agent_host::store::tool_output::{ToolOutputJoin, join_tool_output};
 use orq_agent_host_store_1::agent_host::store::tool_output_cache::{ToolOutputCache, ToolOutputCacheOptions, create_tool_output_cache};
 use orq_agent_host_store_1::agent_host::store::{AgentThreadStore, ThreadStoreOptions, create_thread_store};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
@@ -115,34 +115,36 @@ fn cap_cuts_on_a_character_boundary() {
     assert!(join_tool_output(&events, "done") == Some(joined("call-1", &prefix, true, true)));
 }
 
-/// toolOutputWindow windows a whole join: the default size, the end, and the flags
+/// a join's windows: the default size, the end, and at least one character
 #[test]
-fn window_of_a_whole_join() {
-    const TASK: &str = "bgshell:task-1";
-    let whole = joined(TASK, "one\n  two\n", false, true);
+fn windows_of_a_join() {
+    let join_of = |output: &str| {
+        let mut join = ToolOutputJoin::new("call-1");
+        join.push(&chunk("o1", "call-1", output));
+        join
+    };
     let window = |offset, text: &str, next_offset: Option<i64>| ThreadItemOutputWindowResponse {
-        tool_use_id: TASK.to_owned(),
+        tool_use_id: "call-1".to_owned(),
         offset,
         text: text.to_owned(),
         total_bytes: 10,
         next_offset,
         complete: false,
-        truncated: true,
+        truncated: false,
     };
-    assert_eq!(tool_output_window(&whole, query(0, 4)), window(0, "one\n", Some(4)));
-    assert_eq!(tool_output_window(&whole, query(4, 4)), window(4, "  tw", Some(8)));
+    let join = join_of("one\n  two\n");
+    assert_eq!(join.window(query(0, 4)), window(0, "one\n", Some(4)));
+    assert_eq!(join.window(query(4, 4)), window(4, "  tw", Some(8)));
     // No query at all: from 0, the default size: here the whole join, so no nextOffset.
-    assert_eq!(tool_output_window(&whole, query(None, None)), window(0, "one\n  two\n", None));
+    assert_eq!(join.window(query(None, None)), window(0, "one\n  two\n", None));
     // Past the end: at the end, empty, no nextOffset.
-    assert_eq!(tool_output_window(&whole, query(99, None)), window(10, "", None));
-    // maxBytes below 1 is one character.
-    assert_eq!(tool_output_window(&whole, query(None, 0)).text, "o");
-    let wide = joined(TASK, &"x".repeat(MIB + 10), false, true);
-    assert_eq!(tool_output_window(&wide, query(None, None)).next_offset, Some(65_536));
+    assert_eq!(join.window(query(99, None)), window(10, "", None));
+    assert_eq!(join.window(query(None, 0)).text, "o");
+    assert_eq!(join_of(&"x".repeat(MIB + 10)).window(query(None, None)).next_offset, Some(65_536));
 }
 
-/// `ToolOutputJoin` answers the same windows from the events themselves, as they arrive: what is left of "a lone high surrogate at the
-/// join's end …" (see NOT_PORTED.md).
+/// A join answers from the events that arrived so far: what is left of "a lone high surrogate at the join's end …"
+/// (see NOT_PORTED.md).
 #[test]
 fn join_grows_with_its_events() {
     let mut join = ToolOutputJoin::new("call-1");

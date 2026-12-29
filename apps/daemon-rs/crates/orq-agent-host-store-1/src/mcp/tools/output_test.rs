@@ -1,10 +1,10 @@
 //! Port of apps/daemon/src/mcp/tools/output.test.ts
 //!
-//! The `read_tool_output` tool, read over a host that windows with this crate's `tool_output_window` as well as one that answers the whole join.
-use crate::agent_host::store::tool_output::tool_output_window;
+//! The `read_tool_output` tool, read over a host that windows with this crate's `ToolOutputJoin` as well as one that answers the whole join.
+use crate::agent_host::store::tool_output::ToolOutputJoin;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     THREAD_ITEM_OUTPUT_MAX_BYTES, ThreadActivityItem, ThreadActivityTone, ThreadItemOutputResponse, ThreadItemOutputWindowQuery,
-    ThreadMessageRole, agent_chat_routes, slim_activity_payload,
+    ThreadItemOutputWindowResponse, ThreadMessageRole, agent_chat_routes, slim_activity_payload,
 };
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonMethod, DaemonResponse};
 use orq_mcp_1::mcp::errors::ToolError;
@@ -289,7 +289,7 @@ enum Host {
     /// Answers the join WHOLE, whatever window the query asks for: a host from before windows (it has the route, and matches it on the path
     /// alone), which is what answers until its drain-restart after a deploy. read_tool_output windows such a body itself.
     IgnoresTheWindow,
-    /// A join comes back one window at a time, cut by the host's storage rules ([`tool_output_window`]); any other answer (a 404, a 503, a
+    /// A join comes back one window at a time, cut by the host's storage rules ([`ToolOutputJoin`]); any other answer (a 404, a 503, a
     /// broken body) as it is.
     Windows,
 }
@@ -309,7 +309,14 @@ impl Host {
             let asked = |key: &str| call.query.as_ref().unwrap()[key].parse::<i64>().unwrap();
             let window = ThreadItemOutputWindowQuery { offset: Some(asked("offset")), max_bytes: Some(asked("maxBytes")) };
             let body: ThreadItemOutputResponse = json::from_value(joined.body.clone())?;
-            Ok(reply(200, json::to_value(&tool_output_window(&body, window))))
+            let mut join = ToolOutputJoin::new(body.tool_use_id.as_str());
+            let chunk = activity("tool.output", json!({ "toolUseId": body.tool_use_id, "delta": body.output }));
+            join.push(&json::from_value(json!({
+                "seq": 1, "eventId": "ev-1", "threadId": "c1", "type": "thread.activity-appended", "payload": { "activity": json::to_value(&chunk) },
+                "occurredAt": "2026-09-23T10:00:00.000Z", "commandId": null, "causationEventId": null, "metadata": {},
+            }))?);
+            let window = ThreadItemOutputWindowResponse { complete: body.complete, truncated: body.truncated, ..join.window(window) };
+            Ok(reply(200, json::to_value(&window)))
         })
     }
 }

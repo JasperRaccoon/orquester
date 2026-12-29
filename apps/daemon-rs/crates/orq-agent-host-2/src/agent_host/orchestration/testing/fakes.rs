@@ -26,7 +26,7 @@ use orq_api_agent_chat_13::api_pkg::agent_chat::{
     ThreadItemOutputWindowQuery, ThreadItemOutputWindowResponse, parse_fold_snapshot_file, serialize_fold_state,
 };
 use orq_agent_host_store_1::agent_host::store::binding::{MergeSessionBindingInput, merge_session_binding};
-use orq_agent_host_store_1::agent_host::store::tool_output::{join_tool_output, tool_output_window};
+use orq_agent_host_store_1::agent_host::store::tool_output::{ToolOutputJoin, join_tool_output};
 use rt::date::Date;
 use rt::{Error, Promise, Result, json};
 use serde_json::{Value, json};
@@ -383,8 +383,15 @@ impl HostThreadStore for FakeThreadStore {
         item_id: &str,
         window: ThreadItemOutputWindowQuery,
     ) -> Promise<Result<Option<ThreadItemOutputWindowResponse>>> {
-        let reading = self.read_tool_output(thread_id, item_id);
-        rt::spawn(async move { Ok(reading.await?.map(|joined| tool_output_window(&joined, window))) })
+        let (reading, item_id) = (self.read_all(thread_id), item_id.to_owned());
+        rt::spawn(async move {
+            let events = reading.await?.events;
+            Ok(join_tool_output(&events, &item_id).map(|joined| {
+                let mut join = ToolOutputJoin::new(joined.tool_use_id);
+                events.iter().for_each(|event| join.push(event));
+                join.window(window)
+            }))
+        })
     }
     /// Host updates: another host's thread, read with no write.
     fn read_thread_read_only(&self, thread_id: &str) -> Promise<Result<Option<ForeignThreadRead>>> {

@@ -21,7 +21,7 @@ import type { AppendableDomainEvent } from "../services.ts";
 import { createThreadStore } from "./index.ts";
 import { created, tempRoot } from "./testing.ts";
 import { createToolOutputCache } from "./tool-output-cache.ts";
-import { ToolOutputJoin, joinToolOutput, toolOutputWindow } from "./tool-output.ts";
+import { ToolOutputJoin, joinToolOutput } from "./tool-output.ts";
 
 let seq = 0;
 /** One logged event, as the store decodes it back. */
@@ -82,18 +82,22 @@ test("a lone high surrogate at the join's end reads as U+FFFD, and becomes the 4
   assert.equal(join.window({}).text, "a😀b���c");
 });
 
-test("toolOutputWindow windows a whole join: the default size, the end, and the flags", () => {
-  const joined = { toolUseId: "bgshell:task-1", output: "one\n  two\n", complete: false, truncated: true };
-  assert.deepEqual(toolOutputWindow(joined, { offset: 0, maxBytes: 4 }), { toolUseId: "bgshell:task-1", offset: 0, text: "one\n", totalBytes: 10, nextOffset: 4, complete: false, truncated: true });
-  assert.deepEqual(toolOutputWindow(joined, { offset: 4, maxBytes: 4 }), { toolUseId: "bgshell:task-1", offset: 4, text: "  tw", totalBytes: 10, nextOffset: 8, complete: false, truncated: true });
+test("a join's windows: the default size, the end, and at least one character", () => {
+  const joinOf = (output: string): ToolOutputJoin => {
+    const join = new ToolOutputJoin("call-1");
+    join.push(chunk("o1", "call-1", output));
+    return join;
+  };
+  const join = joinOf("one\n  two\n");
+  const answer = { toolUseId: "call-1", totalBytes: 10, complete: false, truncated: false };
+  assert.deepEqual(join.window({ offset: 0, maxBytes: 4 }), { ...answer, offset: 0, text: "one\n", nextOffset: 4 });
+  assert.deepEqual(join.window({ offset: 4, maxBytes: 4 }), { ...answer, offset: 4, text: "  tw", nextOffset: 8 });
   // No query at all: from 0, the default size — here the whole join, so no nextOffset.
-  assert.deepEqual(toolOutputWindow(joined, {}), { toolUseId: "bgshell:task-1", offset: 0, text: "one\n  two\n", totalBytes: 10, complete: false, truncated: true });
+  assert.deepEqual(join.window({}), { ...answer, offset: 0, text: "one\n  two\n" });
   // Past the end: at the end, empty, no nextOffset.
-  assert.deepEqual(toolOutputWindow(joined, { offset: 99 }), { toolUseId: "bgshell:task-1", offset: 10, text: "", totalBytes: 10, complete: false, truncated: true });
-  // maxBytes below 1 is one character.
-  assert.equal(toolOutputWindow(joined, { maxBytes: 0 }).text, "o");
-  const wide = { ...joined, output: "x".repeat(1_048_576 + 10) };
-  assert.equal(toolOutputWindow(wide, {}).nextOffset, 65_536);
+  assert.deepEqual(join.window({ offset: 99 }), { ...answer, offset: 10, text: "" });
+  assert.equal(join.window({ maxBytes: 0 }).text, "o");
+  assert.equal(joinOf("x".repeat(1_048_576 + 10)).window({}).nextOffset, 65_536);
 });
 
 // --- the real pipeline -------------------------------------------------------------------------------------------

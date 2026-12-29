@@ -138,33 +138,6 @@ fn utf8_window(bytes: &[u8], offset: usize, max_bytes: usize) -> (usize, usize) 
     (start, end)
 }
 
-/// The window of a join's `bytes` a query asks for: from the start and of the default size when absent. The route clamps both.
-fn window_of(
-    bytes: &[u8],
-    query: ThreadItemOutputWindowQuery,
-    tool_use_id: &str,
-    complete: bool,
-    truncated: bool,
-) -> ThreadItemOutputWindowResponse {
-    let offset = query.offset.map_or(0, |offset| offset as usize);
-    let max_bytes = query.max_bytes.map_or(THREAD_ITEM_OUTPUT_WINDOW_DEFAULT_BYTES, |max| max as usize);
-    let (start, end) = utf8_window(bytes, offset, max_bytes);
-    ThreadItemOutputWindowResponse {
-        tool_use_id: tool_use_id.to_owned(),
-        offset: start as i64,
-        text: rt::buffer::to_utf8_range(bytes, start, end),
-        total_bytes: bytes.len() as i64,
-        next_offset: (end < bytes.len()).then_some(end as i64),
-        complete,
-        truncated,
-    }
-}
-
-/// One window of a whole join: the answer of a store that keeps no cache (the orchestrator's fallback).
-pub fn tool_output_window(joined: &ThreadItemOutputResponse, query: ThreadItemOutputWindowQuery) -> ThreadItemOutputWindowResponse {
-    window_of(joined.output.as_bytes(), query, &joined.tool_use_id, joined.complete, joined.truncated)
-}
-
 /// A join's running counts: `bytes` is the counter the cap is decided on.
 #[derive(Clone, Copy, Debug, Default)]
 struct JoinCounters {
@@ -217,9 +190,20 @@ impl ToolOutputJoin {
     pub fn capacity(&self) -> usize {
         self.buffer.capacity()
     }
-    /// The window of the join a query asks for.
+    /// The window of the join a query asks for: from the start and of the default size when absent. The route clamps both.
     pub fn window(&self, query: ThreadItemOutputWindowQuery) -> ThreadItemOutputWindowResponse {
-        window_of(&self.buffer, query, &self.tool_use_id, self.counters.complete, self.counters.truncated)
+        let offset = query.offset.map_or(0, |offset| offset as usize);
+        let max_bytes = query.max_bytes.map_or(THREAD_ITEM_OUTPUT_WINDOW_DEFAULT_BYTES, |max| max as usize);
+        let (start, end) = utf8_window(&self.buffer, offset, max_bytes);
+        ThreadItemOutputWindowResponse {
+            tool_use_id: self.tool_use_id.clone(),
+            offset: start as i64,
+            text: rt::buffer::to_utf8_range(&self.buffer, start, end),
+            total_bytes: self.buffer.len() as i64,
+            next_offset: (end < self.buffer.len()).then_some(end as i64),
+            complete: self.complete(),
+            truncated: self.truncated(),
+        }
     }
 }
 

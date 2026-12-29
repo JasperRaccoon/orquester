@@ -49,7 +49,7 @@ import type {
 } from "../../services.ts";
 import type { AdapterLogger, Clock, IdGen } from "../../adapter.ts";
 import { mergeSessionBinding } from "../../store/binding.ts";
-import { joinToolOutput, toolOutputWindow } from "../../store/tool-output.ts";
+import { ToolOutputJoin, joinToolOutput } from "../../store/tool-output.ts";
 import type { LaunchConfigStore, ThreadLaunchConfig } from "../launch-config.ts";
 
 // ---------------------------------------------------------------------------
@@ -184,7 +184,10 @@ export function createFakeThreadStore(): FakeThreadStore {
       window: ThreadItemOutputWindowQuery
     ): Promise<ThreadItemOutputWindowResponse | null> {
       const joined = await store.readToolOutput(threadId, itemId);
-      return joined === null ? null : toolOutputWindow(joined, window);
+      if (joined === null) return null;
+      const join = new ToolOutputJoin(joined.toolUseId);
+      for (const event of (await store.readAll(threadId)).events) join.push(event);
+      return join.window(window);
     },
 
     /**

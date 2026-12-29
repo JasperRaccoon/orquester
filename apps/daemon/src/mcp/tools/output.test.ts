@@ -1,8 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { z } from "zod";
-import { THREAD_ITEM_OUTPUT_MAX_BYTES,agentChatRoutes,slimActivityPayload,type ThreadItem,type ThreadItemOutputResponse } from "@orquester/api/agent-chat";
-import { toolOutputWindow } from "../../agent-host/store/tool-output.ts";
+import { THREAD_ITEM_OUTPUT_MAX_BYTES,agentChatRoutes,slimActivityPayload,type DomainEvent,type ThreadItem,type ThreadItemOutputResponse } from "@orquester/api/agent-chat";
+import { ToolOutputJoin } from "../../agent-host/store/tool-output.ts";
 import { ToolError } from "../errors.ts";
 import { activity,chatSummary,message,shellSummary } from "../fixtures.ts";
 import { ok } from "../result.ts";
@@ -186,7 +186,7 @@ function streaming(item: ThreadItem, joined: HostAnswer): FakeDaemonApi {
 
 /**
  * The same daemon over a host that windows: a join `joined` names comes back one window at a time, cut by the host's
- * storage rules (`toolOutputWindow`); any other answer — a 404, a 503, a broken body — as it is.
+ * storage rules (`ToolOutputJoin`); any other answer — a 404, a 503, a broken body — as it is.
  */
 function windowing(item: ThreadItem, joined: HostAnswer): FakeDaemonApi {
   return holding(item).on("GET", agentChatRoutes.itemOutput("c1", item.id), ({ query }) => {
@@ -194,7 +194,10 @@ function windowing(item: ThreadItem, joined: HostAnswer): FakeDaemonApi {
     if (joined.status !== 200 || typeof body?.output !== "string") return joined;
     // The MCP schema supplies valid numeric window values; HTTP parsing has its own route tests.
     const window = { offset: Number(query?.offset), maxBytes: Number(query?.maxBytes) };
-    return { status: 200, body: toolOutputWindow(body as ThreadItemOutputResponse, window) };
+    const { toolUseId, output, complete, truncated } = body as ThreadItemOutputResponse;
+    const join = new ToolOutputJoin(toolUseId);
+    join.push({ type: "thread.activity-appended", payload: { activity: activity("tool.output", { toolUseId, delta: output }) } } as DomainEvent);
+    return { status: 200, body: { ...join.window(window), complete, truncated } };
   });
 }
 

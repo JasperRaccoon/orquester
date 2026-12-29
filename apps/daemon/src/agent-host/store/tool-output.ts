@@ -198,33 +198,6 @@ function utf8Window(bytes: Uint8Array, offset: number, maxBytes: number): { star
   return { start, end };
 }
 
-/** The window of a join's `bytes` a query asks for: from the start and of the default size when absent. The route clamps both. */
-function windowOf(
-  bytes: Buffer,
-  query: ThreadItemOutputWindowQuery,
-  join: { toolUseId: string; complete: boolean; truncated: boolean }
-): ThreadItemOutputWindowResponse {
-  const { offset = 0, maxBytes = THREAD_ITEM_OUTPUT_WINDOW_DEFAULT_BYTES } = query;
-  const { start, end } = utf8Window(bytes, offset, maxBytes);
-  return {
-    toolUseId: join.toolUseId,
-    offset: start,
-    text: bytes.toString("utf8", start, end),
-    totalBytes: bytes.length,
-    ...(end < bytes.length ? { nextOffset: end } : {}),
-    complete: join.complete,
-    truncated: join.truncated
-  };
-}
-
-/** One window of a whole join — the answer of a store that keeps no cache (the orchestrator's fallback). */
-export function toolOutputWindow(
-  joined: ThreadItemOutputResponse,
-  query: ThreadItemOutputWindowQuery
-): ThreadItemOutputWindowResponse {
-  return windowOf(Buffer.from(joined.output, "utf8"), query, joined);
-}
-
 const isHighSurrogate = (unit: number): boolean => unit >= 0xd800 && unit <= 0xdbff;
 
 /** The first capacity a join's buffer grows to. */
@@ -284,9 +257,20 @@ export class ToolOutputJoin {
     return this.buffer.subarray(0, this.length + 3);
   }
 
-  /** The window of the join a query asks for (`utf8Window`). */
+  /** The window of the join a query asks for: from the start and of the default size when absent. The route clamps both. */
   window(query: ThreadItemOutputWindowQuery): ThreadItemOutputWindowResponse {
-    return windowOf(this.bytes(), query, this);
+    const { offset = 0, maxBytes = THREAD_ITEM_OUTPUT_WINDOW_DEFAULT_BYTES } = query;
+    const bytes = this.bytes();
+    const { start, end } = utf8Window(bytes, offset, maxBytes);
+    return {
+      toolUseId: this.toolUseId,
+      offset: start,
+      text: bytes.toString("utf8", start, end),
+      totalBytes: bytes.length,
+      ...(end < bytes.length ? { nextOffset: end } : {}),
+      complete: this.complete,
+      truncated: this.truncated
+    };
   }
 
   private append(piece: string): void {
