@@ -10,7 +10,7 @@
 // `(.*)*`, `(\w+\s?)*`) or backreferences are refused, a pattern is at most 1 000 characters, and
 // only the first 100 KB of the left side is searched.
 
-import type { WorkflowRule } from "@orquester/config";
+import type { WorkflowNodeConfig, WorkflowRule } from "@orquester/config";
 import {
   evaluateExpression,
   renderTemplate,
@@ -306,11 +306,6 @@ export async function evaluateRuleAsync(rule: WorkflowRule, ctx: ExpressionConte
   }
 }
 
-export interface SwitchConfigLike {
-  cases: readonly { label?: string; combine: "all" | "any"; rules: readonly WorkflowRule[] }[];
-  fallback: boolean;
-}
-
 /** `all`: every rule holds (an empty list holds); `any`: at least one does. Every rule is evaluated. */
 export async function evaluateRulesAsync(
   combine: "all" | "any",
@@ -332,7 +327,7 @@ export async function evaluateRulesAsync(
 
 /** The first matching case wins; otherwise use `default` when enabled, or no output. */
 export async function evaluateSwitchAsync(
-  config: SwitchConfigLike,
+  config: WorkflowNodeConfig<"switch">,
   ctx: ExpressionContext,
   matcher: RuleMatcher
 ): Promise<{ handle: string | null; warnings: string[] }> {

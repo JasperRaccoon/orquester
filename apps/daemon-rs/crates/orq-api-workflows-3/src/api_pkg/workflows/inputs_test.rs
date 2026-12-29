@@ -5,10 +5,10 @@ use serde_json::json;
 use super::super::testing::{test_edge, test_node, test_workflow};
 
 type Spec = WorkflowTypedValueSpec<'static>;
-const STRING: Spec = Spec::of(WorkflowOutputType::String);
-const NUMBER: Spec = Spec::of(WorkflowOutputType::Number);
-const BOOLEAN: Spec = Spec::of(WorkflowOutputType::Boolean);
-const JSON: Spec = Spec::of(WorkflowOutputType::Json);
+const STRING: Spec = Spec { r#type: WorkflowOutputType::String, values: None };
+const NUMBER: Spec = Spec { r#type: WorkflowOutputType::Number, values: None };
+const BOOLEAN: Spec = Spec { r#type: WorkflowOutputType::Boolean, values: None };
+const JSON: Spec = Spec { r#type: WorkflowOutputType::Json, values: None };
 
 fn decl(value: Value) -> WorkflowInputDecl {
     rt::json::from_value(value).unwrap()

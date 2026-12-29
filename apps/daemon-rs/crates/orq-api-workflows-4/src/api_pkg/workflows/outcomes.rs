@@ -7,7 +7,7 @@ use std::borrow::Cow;
 
 use indexmap::IndexSet;
 use orq_api_workflows_2::api_pkg::workflows::types::{
-    ReportWorkflowStepRequest, WORKFLOW_LIMITS, WorkflowNodeConfig, WorkflowNodeType, WorkflowOutcomeDecl, WorkflowOutputDecl,
+    WORKFLOW_LIMITS, WorkflowNodeConfig, WorkflowNodeType, WorkflowOutcomeDecl, WorkflowOutputDecl,
     WorkflowOutputType,
 };
 use orq_api_workflows_3::api_pkg::workflows::graph::{
@@ -111,15 +111,6 @@ impl From<&Value> for StepReportArgs {
     fn from(body: &Value) -> Self {
         let read = |key: &str| body.as_object().and_then(|body| body.get(key)).cloned();
         Self { outcome: read("outcome"), summary: read("summary"), outputs: read("outputs") }
-    }
-}
-impl From<&ReportWorkflowStepRequest> for StepReportArgs {
-    fn from(request: &ReportWorkflowStepRequest) -> Self {
-        Self {
-            outcome: request.outcome.clone().map(Value::String),
-            summary: Some(Value::String(request.summary.clone())),
-            outputs: request.outputs.clone().map(Value::Object),
-        }
     }
 }
 

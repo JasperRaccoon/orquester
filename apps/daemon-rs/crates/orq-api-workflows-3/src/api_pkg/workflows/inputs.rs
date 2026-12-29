@@ -30,12 +30,6 @@ pub struct WorkflowTypedValueSpec<'a> {
     pub r#type: WorkflowOutputType,
     pub values: Option<&'a [String]>,
 }
-impl WorkflowTypedValueSpec<'_> {
-    /// A type with no `values`.
-    pub const fn of(r#type: WorkflowOutputType) -> Self {
-        Self { r#type, values: None }
-    }
-}
 impl<'a> From<&'a WorkflowInputDecl> for WorkflowTypedValueSpec<'a> {
     fn from(decl: &'a WorkflowInputDecl) -> Self {
         let r#type = match decl.r#type {

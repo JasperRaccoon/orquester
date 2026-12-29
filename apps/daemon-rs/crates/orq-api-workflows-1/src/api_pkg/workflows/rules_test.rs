@@ -1,5 +1,6 @@
 use super::*;
 use crate::api_pkg::workflows::expressions::ExpressionNodeState;
+use orq_config_3::config_pkg::SwitchCase;
 use serde_json::json;
 
 fn node(output: Value) -> ExpressionNodeState {
@@ -185,13 +186,14 @@ async fn collects_every_rules_warnings() {
     assert_eq!(evaluate_rules_async(WorkflowCombine::Any, &rules, &context(), &matcher()).await.warnings.len(), 2);
 }
 
-fn switch_config() -> SwitchConfigLike {
-    let case = |label: &str, over: &str| SwitchCaseLike {
-        label: Some(label.into()),
+fn switch_config() -> SwitchConfig {
+    let case = |label: &str, over: &str| SwitchCase {
+        label: label.into(),
         combine: WorkflowCombine::All,
         rules: vec![rule("{{ nodes.Fetch.output.count }}", Gt, over)],
+        extra: Default::default(),
     };
-    SwitchConfigLike { cases: vec![case("big", "5"), case("some", "0"), case("also", "1")], fallback: true }
+    SwitchConfig { cases: vec![case("big", "5"), case("some", "0"), case("also", "1")], fallback: true, extra: Default::default() }
 }
 
 /// takes the first matching case
