@@ -104,8 +104,7 @@ impl ProviderProbe {
 /// `undefined`), which never mismatches, and `Some(None)` is a known absence (`null`), which does.
 ///
 /// `bin_path` is the CLI the snapshot describes: an `npm install -g` that moves the binary, or a launcher whose bin disappeared, invalidates the cache
-/// the same boot rather than showing a version and a model list belonging to a binary that is no longer there. `version` is the CLI version the probe
-/// read, kept for diagnosis and for the (rare) case where the path is stable across a reinstall.
+/// the same boot rather than showing a version and a model list belonging to a binary that is no longer there.
 ///
 /// **`bin_path` alone is not enough.** The native Claude installer resolves as a SYMLINK (`~/.local/bin/claude` →
 /// `~/.local/share/claude/versions/<v>`), so an update moves the symlink's target and leaves the path the probe resolved exactly where it was. The stat
@@ -115,8 +114,6 @@ impl ProviderProbe {
 pub struct ProviderCacheIdentity {
     /// The CLI this snapshot was probed against, absolute, or `Some(None)` for none.
     pub bin_path: Option<Option<String>>,
-    /// The CLI version the probe read, when it read one.
-    pub version: Option<Option<String>>,
     /// `realpath(bin_path)`: where the resolved bin actually pointed.
     pub bin_real_path: Option<Option<String>>,
     /// `mtimeMs` of the real file, truncated to whole milliseconds.
@@ -137,8 +134,7 @@ impl ProviderCacheIdentity {
 /// Only a field **both** sides actually know is compared: a value the current probe cannot name (no identity resolver, an unreadable path) is not evidence
 /// of a mismatch and must never throw away a good cache or kick a probe. A known absence on both sides ("no such binary, then and now") correlates.
 ///
-/// `version` is deliberately NOT compared: the cached row stamps the version the probe read, which the current side cannot know without spawning the CLI,
-/// exactly what this check exists to avoid.
+/// The CLI version is deliberately no part of it: the current side cannot know it without spawning the CLI, exactly what this check exists to avoid.
 ///
 /// *T3: `Layers/ProviderRegistry.ts:330-346` (`isCachedProviderCorrelated`).*
 fn same_bin_identity(left: &ProviderCacheIdentity, right: &ProviderCacheIdentity) -> bool {
@@ -189,6 +185,7 @@ struct PersistedIdentity {
     bin_mtime_ms: Option<Option<i64>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     bin_size_bytes: Option<Option<i64>>,
+    /// The CLI version the probe read, for diagnosis; no read uses it.
     version: Option<String>,
 }
 
@@ -260,7 +257,6 @@ fn parse_cached_snapshots(raw: &Value, current: &IndexMap<AgentAdapterId, Adapte
         let Ok(snapshot) = json::from_value(Value::Object(snapshot)) else { continue };
         let identity = ProviderCacheIdentity {
             bin_path: normalise_identity_field(identity.get("binPath")),
-            version: normalise_identity_field(identity.get("version")),
             // A row written before the stat fields existed simply leaves them unknown, and therefore never a mismatch.
             bin_real_path: normalise_identity_field(identity.get("binRealPath")),
             bin_mtime_ms: normalise_identity_number(identity.get("binMtimeMs")),
@@ -499,7 +495,7 @@ impl ManagedProviderSnapshotRegistry {
             // A pending seed is NOT cacheable: it is the absence of a probe, and hydrating it next boot would masquerade as one.
             .filter(|(_, snapshot)| !is_pending_snapshot(snapshot))
             .map(|(id, snapshot)| {
-                let ProviderCacheIdentity { bin_path, version: _, bin_real_path, bin_mtime_ms, bin_size_bytes } =
+                let ProviderCacheIdentity { bin_path, bin_real_path, bin_mtime_ms, bin_size_bytes } =
                     identities.get(id).cloned().unwrap_or_default();
                 let identity = PersistedIdentity {
                     adapter_id: *id,
@@ -530,7 +526,6 @@ impl ManagedProviderSnapshotRegistry {
         if unchanged {
             return false;
         }
-        self.probed.borrow_mut().insert(id);
         self.change_count.set(self.change_count.get() + 1);
         self.persist();
         self.listeners.emit(&id);
@@ -548,18 +543,24 @@ impl ManagedProviderSnapshotRegistry {
             probe.timeout_ms.unwrap_or(AGENT_HOST_DEADLINES.auth_probe_ms),
         );
         let fresh = with_deadline((probe.refresh)(ProbeInput { cwd: cwd.clone(), background }), deadline).await?;
-        // The identity this probe ran under, recorded before the store so the cache it writes can be correlated on the next boot (layer two).
-        match self.identity_of(adapter_id) {
-            Some(identity) => {
-                self.identities.borrow_mut().insert(adapter_id, identity);
+        let previous = self.held(adapter_id);
+        // Only a probe that fills the machine-level fields counts as one: a cwd probe leaves the held row, so its identity and its place in the boot
+        // refresh stay what they were.
+        if cwd.is_none() || previous.is_none() {
+            // The identity this probe ran under, recorded before the store so the cache it writes can be correlated on the next boot (layer two).
+            match self.identity_of(adapter_id) {
+                Some(identity) => {
+                    self.identities.borrow_mut().insert(adapter_id, identity);
+                }
+                None => {
+                    self.identities.borrow_mut().shift_remove(&adapter_id);
+                }
             }
-            None => {
-                self.identities.borrow_mut().shift_remove(&adapter_id);
-            }
+            self.probed.borrow_mut().insert(adapter_id);
         }
         // The running adapter's own word on what it can do. A cwd probe merges onto the stored row, so the block is re-stamped either way.
         self.current_capabilities.borrow_mut().insert(adapter_id, fresh.capabilities.clone());
-        let merged = merge_workspace_overlay(self.held(adapter_id).as_deref(), fresh, cwd.as_deref());
+        let merged = merge_workspace_overlay(previous.as_deref(), fresh, cwd.as_deref());
         let snapshot = Rc::new(self.with_current_capabilities(merged));
         let changed = self.store(snapshot.clone());
         Ok(DetailedRefresh { snapshot, changed })
@@ -611,8 +612,7 @@ impl ManagedProviderSnapshotRegistry {
     /// Has this adapter's CLI moved since the snapshot we are about to serve was probed? If so, kick **one** background refresh and serve the current
     /// snapshot anyway.
     ///
-    /// The incident this closes: an update from Settings → Agents repointed `~/.local/bin/claude` at a new version and the host kept serving the catalogue it
-    /// probed two hours earlier. Nothing told the host the binary had changed; now the read itself does.
+    /// A CLI updated under a running host changes its model list; nothing else tells the host, so the read looks.
     ///
     /// Four rules hold it in place:
     /// - **Never awaited.** A read returns what it holds; the refresh lands later and reaches the client through the change listener.
@@ -657,14 +657,10 @@ impl ManagedProviderSnapshotRegistry {
         let Some(snapshot) = self.held(adapter_id) else { return };
         if let Some(error) = event.payload.error.as_deref().filter(|error| !error.is_empty()) {
             self.store(ProviderSnapshot {
-                // `error`, not `degraded`. The client's `authErrorMessage` (toast) fires for `auth.status === "unauthenticated"` or
-                // `status === "error"`, and deliberately not for `degraded`, which `codex/probe.ts` and `opencode/index.ts` set for reasons that have nothing
-                // to do with auth.
+                // `error`, not `degraded`: the client's `authErrorNotice` raises its notice for `error` with auth not `authenticated`. A turn-time failure is
+                // no sign-in verdict, so auth moves to `unknown`.
                 status: ProviderSnapshotStatus::Error,
                 message: Some(error.to_owned()),
-                // The probe decides `authenticated` vs `unauthenticated`; a turn-time failure only says the credential did not work just now, so the enum moves
-                // to `unknown` rather than claiming a verdict the probe has not reached. The toast's second arm asks only for "not authenticated", so `unknown`
-                // still reaches it.
                 auth: ProviderAuth { status: ProviderAuthStatus::Unknown, ..snapshot.auth.clone() },
                 checked_at: self.clock.now_iso(),
                 origin: if snapshot.message.is_some() { snapshot.origin.clone() } else { snapshot.origin.then("message") },
@@ -672,8 +668,8 @@ impl ManagedProviderSnapshotRegistry {
             });
             return;
         }
-        // A clean `auth.status` clears a previously reported error. Both spellings are accepted so a snapshot stored by an older host still clears.
-        if matches!(snapshot.status, ProviderSnapshotStatus::Error | ProviderSnapshotStatus::Degraded) && snapshot.message.is_some() {
+        // A clean `auth.status` clears a previously reported error. `degraded` is a probe's own verdict, which only a probe takes back.
+        if snapshot.status == ProviderSnapshotStatus::Error && snapshot.message.is_some() {
             self.store(ProviderSnapshot {
                 status: ProviderSnapshotStatus::Ready,
                 message: None,
@@ -736,8 +732,6 @@ impl ManagedProviderSnapshotRegistry {
                 // than serve a missing CLI until the next refresh.
                 continue;
             }
-            // Everything the probe learned, with what the adapter can do TODAY: the cached block is the probing host's.
-            let snapshot = self.with_current_capabilities(snapshot);
             self.snapshots.borrow_mut().insert(id, Rc::new(snapshot));
             // The identity the CACHED snapshot was produced under, not the one just read: `identities` means "what this snapshot describes", and the correlation
             // above already proved the two agree on everything both sides know.

@@ -429,6 +429,17 @@ async fn stores_error_not_degraded() {
     rig.finish().await;
 }
 
+/// "a clean auth.status leaves a probe's `degraded` verdict alone"
+#[rt::test]
+async fn a_clean_auth_status_leaves_a_degraded_verdict_alone() {
+    let rig = Rig::new();
+    rig.probe.answers("claude", json!({ "status": "degraded", "message": "Not signed in.", "auth": { "status": "unauthenticated" } }));
+    rig.refresh().await;
+    rig.registry.apply_auth_status(CLAUDE, &auth_status("auth-1", "1970-01-01T00:00:01.000Z", json!({ "isAuthenticating": true })));
+    assert_eq!(*rig.held(), *rig.probe.next.borrow());
+    rig.finish().await;
+}
+
 /// "clears back to ready on a clean auth.status"
 #[rt::test]
 async fn clears_back_to_ready_on_a_clean_auth_status() {
@@ -590,6 +601,23 @@ async fn a_cached_not_installed_row_with_a_resolved_binary_is_re_probed() {
     rig.finish().await;
 }
 
+/// "a per-cwd probe over the pending seed leaves the provider to the boot refresh"
+#[rt::test]
+async fn a_per_cwd_probe_over_the_seed_leaves_the_provider_to_the_boot_refresh() {
+    let rig = Rig::seeded(&pending_dir(), "/usr/bin/claude");
+    rig.registry.ensure_workspace_snapshot(CLAUDE, "/work/p");
+    immediate().await;
+    immediate().await;
+    rig.registry.start_boot_refresh();
+    immediate().await;
+    immediate().await;
+    assert_eq!(rig.calls(), 2, "the cwd probe, then the boot pass");
+    let held = rig.held();
+    assert_eq!(held.status, ProviderSnapshotStatus::Ready);
+    assert_eq!(held.workspace_snapshots.as_ref().unwrap()[0].cwd, "/work/p", "the overlay stays");
+    rig.finish().await;
+}
+
 /// "the first watcher's priming is a no-op once the boot probe has run"
 #[rt::test]
 async fn the_first_watchers_priming_is_a_no_op_after_the_boot_probe() {
@@ -607,10 +635,7 @@ async fn the_first_watchers_priming_is_a_no_op_after_the_boot_probe() {
 
 // a MOVED binary re-probes itself on the next read
 //
-// The owner incident: `claude` was updated from Settings → Agents from 2.1.278 to 2.1.280 (which resolves the `opus` alias to a newer model) and a chat opened
-// two hours later still offered the OLD alias, because the host's in-memory snapshot was the one probed under 2.1.278 and nothing ever told it the CLI had
-// changed. The registry-resolved bin is the native installer's SYMLINK (`~/.local/bin/claude` → `~/.local/share/claude/versions/<v>`), so `bin_path` alone never
-// moves, only what it points at does: exactly why the identity has to carry the stat and not just the path.
+// The installer's bin is a symlink: an update moves its target, never `bin_path`, so the identity must carry the stat.
 
 /// A [`Rig`] whose bin is a symlink, as on the real host.
 struct MovableBin {
@@ -730,6 +755,27 @@ async fn the_refreshed_snapshot_is_cached_under_the_new_identity() {
     assert_eq!(after["identity"]["binRealPath"], json!(target), "what it points at did");
     assert_ne!(after["identity"]["binRealPath"], first_real);
     assert_eq!(after["snapshot"]["version"], "2.1.280");
+    bin.rig.finish().await;
+}
+
+/// "a per-cwd probe keeps the held catalogue's own bin identity, so the next read re-probes"
+#[rt::test]
+async fn a_per_cwd_probe_keeps_the_held_catalogues_identity() {
+    let bin = MovableBin::new().await;
+    let rig = &bin.rig;
+    rig.refresh().await;
+    bin.install("2.1.280").await;
+    rig.probe.answers("claude", json!({ "version": "2.1.280" }));
+    rig.registry.ensure_workspace_snapshot(CLAUDE, "/work/p");
+    immediate().await;
+    immediate().await;
+    assert_eq!(rig.calls(), 2, "the cwd probe ran under the new binary");
+
+    assert_eq!(rig.registry.all()[0].version.as_deref(), Some("2.1.278"), "the machine catalogue is still the old one");
+    immediate().await;
+    immediate().await;
+    assert_eq!(rig.calls(), 3);
+    assert_eq!(rig.version().as_deref(), Some("2.1.280"));
     bin.rig.finish().await;
 }
 

@@ -116,6 +116,65 @@ async function withRegistry<T>(
   }
 }
 
+const pendingClaude = (checkedAt: string): ProviderSnapshot =>
+  snapshotFor("claude", {
+    installed: false,
+    version: null,
+    status: "unknown",
+    message: "Claude provider status has not been checked in this session yet.",
+    auth: { status: "unknown" },
+    checkedAt,
+    models: [{ slug: "opus", name: "Opus", isDefault: true, capabilities: null }]
+  });
+
+interface Harness {
+  registry: ReturnType<typeof createProviderSnapshotRegistry>;
+  probe: {
+    calls: number;
+    next: ProviderSnapshot;
+    gate?: { promise: Promise<void>; open(): void } | undefined;
+  };
+  stateDir: string;
+}
+
+async function withSeeded<T>(
+  run: (input: Harness) => Promise<T>,
+  options: {
+    binPath?: string;
+    stateDir?: string;
+    pending?: (checkedAt: string) => ProviderSnapshot;
+  } = {}
+): Promise<T> {
+  const stateDir = options.stateDir ?? (await mkdtemp(join(tmpdir(), "provider-pending-")));
+  const probe: Harness["probe"] = { calls: 0, next: snapshotFor("claude") };
+  const registry = createProviderSnapshotRegistry({
+    probes: [
+      {
+        id: "claude",
+        pending: options.pending ?? pendingClaude,
+        identity: () => ({ binPath: options.binPath ?? "/usr/bin/claude" }),
+        refresh: async () => {
+          probe.calls += 1;
+          if (probe.gate) await probe.gate.promise;
+          return probe.next;
+        }
+      }
+    ],
+    stateDir,
+    logger: createRecordingLogger(),
+    clock: createTestClock(0)
+  });
+  try {
+    return await run({ registry, probe, stateDir });
+  } finally {
+    registry.stop();
+    await registry.flush();
+    if (options.stateDir === undefined) {
+      await rm(stateDir, { recursive: true, force: true, maxRetries: 3 });
+    }
+  }
+}
+
 describe("provider snapshot registry", () => {
   it("the registry honours a probe's own ceiling", async (t) => {
     t.mock.timers.enable({ apis: ["setTimeout"] });
@@ -395,6 +454,25 @@ describe("an auth.status error is written in the shape the toast reads", () => {
     });
   });
 
+  it("a clean auth.status leaves a probe's `degraded` verdict alone", async () => {
+    await withRegistry(async ({ registry, probe }) => {
+      probe.next = snapshotFor("claude", {
+        status: "degraded",
+        message: "Not signed in.",
+        auth: { status: "unauthenticated" }
+      });
+      await registry.refresh("claude");
+      registry.applyAuthStatus("claude", {
+        eventId: "auth-1",
+        threadId: "thread-1",
+        createdAt: "1970-01-01T00:00:01.000Z",
+        type: "auth.status",
+        payload: { isAuthenticating: true }
+      } as unknown as RuntimeEvent);
+      assert.deepEqual(registry.get("claude"), probe.next);
+    });
+  });
+
   it("clears back to ready on a clean auth.status", async () => {
     await withRegistry(async ({ registry }) => {
       await registry.refresh("claude");
@@ -435,63 +513,6 @@ describe("an auth.status error is written in the shape the toast reads", () => {
  * (the correlated cache hydrated over the seed).*
  */
 describe("boot: pending seed, correlated cache, forced boot probe", () => {
-  const pendingClaude = (checkedAt: string): ProviderSnapshot =>
-    snapshotFor("claude", {
-      installed: false,
-      version: null,
-      status: "unknown",
-      message: "Claude provider status has not been checked in this session yet.",
-      auth: { status: "unknown" },
-      checkedAt,
-      models: [{ slug: "opus", name: "Opus", isDefault: true, capabilities: null }]
-    });
-
-  interface Harness {
-    registry: ReturnType<typeof createProviderSnapshotRegistry>;
-    probe: {
-      calls: number;
-      next: ProviderSnapshot;
-      gate?: { promise: Promise<void>; open(): void } | undefined;
-    };
-    stateDir: string;
-  }
-
-  async function withSeeded<T>(
-    run: (input: Harness) => Promise<T>,
-    options: { binPath?: string | null; stateDir?: string } = {}
-  ): Promise<T> {
-    const stateDir = options.stateDir ?? (await mkdtemp(join(tmpdir(), "provider-pending-")));
-    const probe: Harness["probe"] = { calls: 0, next: snapshotFor("claude") };
-    const registry = createProviderSnapshotRegistry({
-      probes: [
-        {
-          id: "claude",
-          pending: pendingClaude,
-          identity: () => ({
-            binPath: options.binPath === undefined ? "/usr/bin/claude" : options.binPath
-          }),
-          refresh: async () => {
-            probe.calls += 1;
-            if (probe.gate) await probe.gate.promise;
-            return probe.next;
-          }
-        }
-      ],
-      stateDir,
-      logger: createRecordingLogger(),
-      clock: createTestClock(0)
-    });
-    try {
-      return await run({ registry, probe, stateDir });
-    } finally {
-      registry.stop();
-      await registry.flush();
-      if (options.stateDir === undefined) {
-        await rm(stateDir, { recursive: true, force: true, maxRetries: 3 });
-      }
-    }
-  }
-
   it("layer 1: seeds a pending snapshot at construction, before load() and before any probe", async () => {
     await withSeeded(async ({ registry, probe }) => {
       // Nothing was awaited between construction and this line.
@@ -683,6 +704,20 @@ describe("boot: pending seed, correlated cache, forced boot probe", () => {
     }
   });
 
+  it("a per-cwd probe over the pending seed leaves the provider to the boot refresh", async () => {
+    await withSeeded(async ({ registry, probe }) => {
+      registry.ensureWorkspaceSnapshot("claude", "/work/p");
+      await new Promise((resolve) => setImmediate(resolve));
+      await new Promise((resolve) => setImmediate(resolve));
+      registry.startBootRefresh();
+      await new Promise((resolve) => setImmediate(resolve));
+      await new Promise((resolve) => setImmediate(resolve));
+      assert.equal(probe.calls, 2, "the cwd probe, then the boot pass");
+      assert.equal(registry.get("claude")?.status, "ready");
+      assert.equal(registry.get("claude")?.workspaceSnapshots?.[0]?.cwd, "/work/p", "the overlay stays");
+    });
+  });
+
   it("the first watcher's priming is a no-op once the boot probe has run", async () => {
     await withSeeded(async ({ registry, probe }) => {
       registry.startBootRefresh();
@@ -702,27 +737,10 @@ describe("boot: pending seed, correlated cache, forced boot probe", () => {
 // ---------------------------------------------------------------------------
 
 /**
- * The owner incident: `claude` was updated from Settings → Agents from 2.1.278
- * to 2.1.280 (which resolves the `opus` alias to a newer model) and a chat
- * opened two hours later still offered the OLD alias, because the host's
- * in-memory snapshot was the one probed under 2.1.278 and nothing ever told it
- * the CLI had changed. The registry-resolved bin is the native installer's
- * SYMLINK (`~/.local/bin/claude` → `~/.local/share/claude/versions/<v>`), so
- * `binPath` alone never moves — only what it points at does, which is exactly
- * why the identity has to carry the stat and not just the path.
+ * The installer's bin is a symlink: an update moves its target, never `binPath`,
+ * so the identity must carry the stat.
  */
 describe("a moved CLI binary re-probes itself on the next read", () => {
-  const pendingClaudeSnapshot = (checkedAt: string): ProviderSnapshot =>
-    snapshotFor("claude", {
-      installed: false,
-      version: null,
-      status: "unknown",
-      message: "Claude provider status has not been checked in this session yet.",
-      auth: { status: "unknown" },
-      checkedAt,
-      models: [{ slug: "opus", name: "Opus", isDefault: true, capabilities: null }]
-    });
-
   interface BinHarness {
     registry: ReturnType<typeof createProviderSnapshotRegistry>;
     probe: { calls: number; next: ProviderSnapshot };
@@ -756,7 +774,7 @@ describe("a moved CLI binary re-probes itself on the next read", () => {
       probes: [
         {
           id: "claude",
-          pending: pendingClaudeSnapshot,
+          pending: pendingClaude,
           identity: () => ({ binPath }),
           refresh: async () => {
             probe.calls += 1;
@@ -868,6 +886,24 @@ describe("a moved CLI binary re-probes itself on the next read", () => {
     });
   });
 
+  it("a per-cwd probe keeps the held catalogue's own bin identity, so the next read re-probes", async () => {
+    await withMovableBin(async ({ registry, probe, installVersion }) => {
+      await registry.refresh("claude");
+      await installVersion("2.1.280");
+      probe.next = snapshotFor("claude", { version: "2.1.280" });
+      registry.ensureWorkspaceSnapshot("claude", "/work/p");
+      await new Promise((resolve) => setImmediate(resolve));
+      await new Promise((resolve) => setImmediate(resolve));
+      assert.equal(probe.calls, 2, "the cwd probe ran under the new binary");
+
+      assert.equal(registry.all()[0]?.version, "2.1.278", "the machine catalogue is still the old one");
+      await new Promise((resolve) => setImmediate(resolve));
+      await new Promise((resolve) => setImmediate(resolve));
+      assert.equal(probe.calls, 3);
+      assert.equal(registry.get("claude")?.version, "2.1.280");
+    });
+  });
+
   it("the disk cache refuses to hydrate a row whose bin identity moved", async () => {
     await withMovableBin(async ({ registry, stateDir, binPath, installVersion }) => {
       // A cache written while the symlink still pointed at the old install …
@@ -928,39 +964,6 @@ describe("goals: capabilities are the adapter's, not the cache's", () => {
       capabilities: withGoals
     });
 
-  async function withCurrentAdapter<T>(
-    run: (input: {
-      registry: ReturnType<typeof createProviderSnapshotRegistry>;
-      probe: { calls: number; next: ProviderSnapshot };
-      stateDir: string;
-    }) => Promise<T>,
-    stateDir: string
-  ): Promise<T> {
-    const probe = { calls: 0, next: snapshotFor("claude", { capabilities: withGoals }) };
-    const registry = createProviderSnapshotRegistry({
-      probes: [
-        {
-          id: "claude",
-          pending: pendingWithGoals,
-          identity: () => ({ binPath: "/usr/bin/claude" }),
-          refresh: async () => {
-            probe.calls += 1;
-            return probe.next;
-          }
-        }
-      ],
-      stateDir,
-      logger: createRecordingLogger(),
-      clock: createTestClock(0)
-    });
-    try {
-      return await run({ registry, probe, stateDir });
-    } finally {
-      registry.stop();
-      await registry.flush();
-    }
-  }
-
   it("a correlated cached row from before `goals` existed is served with today's capabilities", async () => {
     const stateDir = await mkdtemp(join(tmpdir(), "provider-capabilities-"));
     try {
@@ -971,7 +974,7 @@ describe("goals: capabilities are the adapter's, not the cache's", () => {
           snapshot: snapshotFor("claude", { version: "2.1.280" })
         }
       });
-      await withCurrentAdapter(async ({ registry, probe }) => {
+      await withSeeded(async ({ registry, probe }) => {
         await registry.load();
         const served = registry.get("claude")!;
         assert.equal(served.version, "2.1.280", "the cached row is still the one served");
@@ -990,7 +993,7 @@ describe("goals: capabilities are the adapter's, not the cache's", () => {
           payload: { limits: { windows: [{ id: "weekly", kind: "weekly", label: "W", usedPercent: 5 }] } }
         } as unknown as RuntimeEvent);
         assert.deepEqual(registry.get("claude")?.capabilities, withGoals);
-      }, stateDir);
+      }, { stateDir, pending: pendingWithGoals });
     } finally {
       await rm(stateDir, { recursive: true, force: true, maxRetries: 3 });
     }
@@ -1005,7 +1008,7 @@ describe("goals: capabilities are the adapter's, not the cache's", () => {
         ...withGoals,
         goals: { command: "host" as const, actions: ["pause"] as const, continuesAcrossTurns: true }
       };
-      await withCurrentAdapter(async ({ registry, probe }) => {
+      await withSeeded(async ({ registry, probe }) => {
         probe.next = snapshotFor("claude", { version: "2.1.281", capabilities: probed });
         await registry.refresh("claude");
         assert.deepEqual(registry.get("claude")?.capabilities, probed);
@@ -1018,7 +1021,7 @@ describe("goals: capabilities are the adapter's, not the cache's", () => {
         });
         await registry.load();
         assert.deepEqual(registry.get("claude")?.capabilities, probed);
-      }, stateDir);
+      }, { stateDir, pending: pendingWithGoals });
     } finally {
       await rm(stateDir, { recursive: true, force: true, maxRetries: 3 });
     }
