@@ -21,6 +21,7 @@
  */
 
 import { nonBlank, type RuntimeTaskStatus, type TaskRunHandles, type TaskWorkflowPhase } from "@orquester/api/agent-chat";
+import { asRecord } from "@orquester/config/json";
 
 /** The coordinator's SDK task type. */
 export const WORKFLOW_TASK_TYPE = "local_workflow";
@@ -58,11 +59,6 @@ interface WorkflowProgressSnapshot {
   agents: WorkflowAgentEntry[];
 }
 
-export const asRecord = (value: unknown): Record<string, unknown> | undefined =>
-  value !== null && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : undefined;
-
 export const asCount = (value: unknown): number | undefined =>
   typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : undefined;
 
@@ -90,7 +86,7 @@ export function parseWorkflowProgress(message: unknown): WorkflowProgressSnapsho
   for (const value of raw) {
     const entry = asRecord(value);
     const index = asCount(entry?.index);
-    if (entry === undefined || index === undefined) {
+    if (entry === null || index === undefined) {
       continue;
     }
     if (entry.type === "workflow_phase") {

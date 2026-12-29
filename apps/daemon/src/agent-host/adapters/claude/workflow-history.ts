@@ -19,10 +19,10 @@ import { constants as fsConstants, promises as fs } from "node:fs";
 import * as nodePath from "node:path";
 
 import { nonBlank, type RuntimeTaskStatus, type TaskRunHandles, type TaskWorkflowPhase } from "@orquester/api/agent-chat";
+import { asRecord } from "@orquester/config/json";
 
 import {
   asCount,
-  asRecord,
   isSafeId,
   parseWorkflowProgress,
   workflowAgentPromptOf,
@@ -169,7 +169,7 @@ function agentsFromJournal(journal: unknown[]): WorkflowAgentEntry[] {
     const key = nonBlank(entry?.key);
     const agentId = nonBlank(entry?.agentId);
     // It becomes a file name, as on the live path (`parseWorkflowProgress`).
-    if (entry === undefined || key === undefined || agentId === undefined || !isSafeId(agentId)) {
+    if (entry === null || key === undefined || agentId === undefined || !isSafeId(agentId)) {
       continue;
     }
     if (entry.type === "started") {
@@ -223,19 +223,19 @@ export async function readWorkflowHistoryRun(input: {
     sessionDir,
     input.projectsDir
   );
-  let snapshot: Record<string, unknown> | undefined;
+  let snapshot: Record<string, unknown> | null = null;
   try {
-    snapshot = snapshotText !== undefined ? asRecord(JSON.parse(snapshotText)) : undefined;
+    snapshot = snapshotText !== undefined ? asRecord(JSON.parse(snapshotText)) : null;
   } catch {
-    snapshot = undefined;
+    // A snapshot that does not parse is no snapshot.
   }
   // The CLI writes the snapshot of one run; a resumed run reuses the id, so
   // only a snapshot of THIS launch's task describes it.
-  if (snapshot !== undefined && nonBlank(snapshot.taskId) !== undefined && snapshot.taskId !== launch.taskId) {
-    snapshot = undefined;
+  if (snapshot !== null && nonBlank(snapshot.taskId) !== undefined && snapshot.taskId !== launch.taskId) {
+    snapshot = null;
   }
 
-  const progress = snapshot !== undefined ? parseWorkflowProgress({ workflow_progress: snapshot.workflowProgress }) : undefined;
+  const progress = snapshot !== null ? parseWorkflowProgress({ workflow_progress: snapshot.workflowProgress }) : undefined;
   let entries = progress?.agents ?? [];
   let phases = progress?.phases ?? [];
   if (entries.length === 0) {
