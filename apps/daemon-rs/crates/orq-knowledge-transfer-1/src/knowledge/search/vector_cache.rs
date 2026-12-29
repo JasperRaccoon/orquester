@@ -4,6 +4,7 @@ use orq_knowledge_linking_1::knowledge::store::fs::write_file_atomic;
 use indexmap::IndexMap;
 use rt::fs::{self, MkdirOptions, RmOptions};
 use rt::path::join;
+use rt::promise::enqueue_on;
 use rt::{Error, Promise, Regex, Result, json, re};
 use serde::{Deserialize, Serialize};
 use std::cell::{Cell, RefCell};
@@ -262,18 +263,13 @@ impl VectorCache {
     /// Runs `task` once every write before it is done, and logs its failure. It runs to its end even when the caller stops waiting.
     fn serialize<F: Future<Output = Result<()>> + 'static>(&self, task: impl FnOnce(Rc<Self>) -> F + 'static) -> Promise<Result<()>> {
         let Some(this) = self.this.upgrade() else { return Promise::resolved(Ok(())) };
-        let before = self.chain.borrow().clone();
-        let run = rt::spawn(async move {
-            before.await;
+        enqueue_on(&self.chain, async move {
             let done = task(this.clone()).await;
             if let Err(error) = &done {
                 this.write_failed(error);
             }
             done
-        });
-        let settled = run.clone();
-        *self.chain.borrow_mut() = rt::spawn(async move { let _ = settled.await; });
-        run
+        })
     }
 }
 

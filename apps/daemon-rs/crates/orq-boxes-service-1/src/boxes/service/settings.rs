@@ -25,7 +25,7 @@ use orq_root_4::boxes::service::summary::is_active_record;
 use rt::abort::AbortSignal;
 use rt::console::Logger;
 use rt::fetch::{Redirect, RequestInit};
-use rt::promise::Deferred;
+use rt::promise::{Deferred, enqueue_on};
 use rt::url::Url;
 use rt::{Error, Promise, Result, date, num, promise, re, sort, str16};
 use serde::{Deserialize, Serialize};
@@ -1219,17 +1219,7 @@ impl BoxSettings {
     /// One run of the automatic steps at a time.
     fn run_blacksmith_checks(&self) -> Promise<Result<()>> {
         let Some(this) = self.this.upgrade() else { return Promise::resolved(Err(Error::new("the box settings are gone"))) };
-        let previous = self.blacksmith_runs.borrow().clone();
-        let run = rt::spawn(async move {
-            previous.await;
-            this.check_blacksmith_steps().await
-        });
-        let ended = run.clone();
-        let settled = rt::spawn(async move {
-            let _ = ended.await;
-        });
-        self.blacksmith_runs.replace(settled);
-        run
+        enqueue_on(&self.blacksmith_runs, async move { this.check_blacksmith_steps().await })
     }
 
     async fn check_blacksmith_steps(&self) -> Result<()> {

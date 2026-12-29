@@ -19,7 +19,7 @@ use rt::date::Date;
 use rt::fs::{self, MkdirOptions, ReadStreamOptions, RmOptions, create_read_stream};
 use rt::json::Value;
 use rt::path::join;
-use rt::promise::{Deferred, tick};
+use rt::promise::{Deferred, enqueue_on, tick};
 use rt::time::{Timer, now_ms};
 use rt::{LocalBoxFuture, Promise, Result};
 use std::cell::{Cell, RefCell};
@@ -522,15 +522,10 @@ impl StorageScanService {
 
     /// Runs `task` after the writes before it, whether or not anyone awaits it.
     fn write<T: Clone + 'static>(&self, task: impl Future<Output = Result<T>> + 'static) -> Promise<Result<T>> {
-        let previous = self.writes.borrow().clone();
-        let result = rt::spawn(async move {
-            previous.await;
+        enqueue_on(&self.writes, async move {
             tick().await;
             task.await
-        });
-        let written = result.clone();
-        self.writes.replace(rt::spawn(async move { _ = written.await }));
-        result
+        })
     }
 
     // Nightly schedule

@@ -43,6 +43,7 @@ use rt::date::Date;
 use rt::env::Env;
 use rt::events::{Emitter, Subscription};
 use rt::process::{SIGKILL, SIGTERM};
+use rt::promise::enqueue_on;
 use rt::time::{Timer, set_timeout};
 use rt::{Error, LocalBoxFuture, Promise, Result, crypto, intl, json, num, sort, str16};
 use serde_json::{Value, json};
@@ -2294,17 +2295,10 @@ impl DesktopManager {
     /// Run `job` after every earlier lifecycle operation of this desktop, and never within the caller's own step. It runs to its end even when
     /// the promise is dropped.
     fn enqueue<T: Clone + 'static>(&self, desk: &Runtime, job: impl Future<Output = Result<T>> + 'static) -> Promise<Result<T>> {
-        let previous = desk.queue.borrow().clone();
-        let run = rt::spawn(async move {
-            previous.await;
+        enqueue_on(&desk.queue, async move {
             rt::promise::after_microtasks(1).await;
             job.await
-        });
-        let ended = run.clone();
-        desk.queue.replace(rt::spawn(async move {
-            let _ = ended.await;
-        }));
-        run
+        })
     }
 
     /// Wait (bounded) for `file` to appear in `dir`.

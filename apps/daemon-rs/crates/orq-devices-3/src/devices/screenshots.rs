@@ -10,6 +10,7 @@ use rt::Promise;
 use rt::console::Logger;
 use rt::fs::{self, MkdirOptions, RmOptions, WriteFileOptions};
 use rt::path::join;
+use rt::promise::enqueue_on;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -60,18 +61,9 @@ impl DeviceScreenshots {
             return Ok(None);
         }
         let id: String = rt::crypto::random_uuid().replace('-', "").chars().take(20).collect();
-        let (this, before) = (self.clone(), self.writes.borrow().clone());
+        let this = self.clone();
         let (thread_id, lease_id) = (thread_id.to_owned(), lease_id.to_owned());
-        let result = rt::spawn(async move {
-            before.await;
-            this.keep(thread_id, lease_id, id, image).await
-        });
-        let written = result.clone();
-        self.writes.replace(rt::spawn(async move {
-            // A failed write does not stop the next one.
-            written.await.ok();
-        }));
-        result.await
+        enqueue_on(&self.writes, async move { this.keep(thread_id, lease_id, id, image).await }).await
     }
 
     /// A kept screenshot's bytes and type, or `None`.

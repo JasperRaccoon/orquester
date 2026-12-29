@@ -9,6 +9,7 @@ use rt::events::{Emitter, Subscription};
 use rt::fs::read_file_to_string;
 use rt::json::{self, Value};
 use rt::path::join;
+use rt::promise::enqueue_on;
 use rt::{Error, Promise, Result};
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
@@ -315,16 +316,7 @@ impl KnowledgeEmbedder for OnnxSentenceEmbedder {
     async fn embed(&self, texts: &[String], kind: KnowledgeEmbedKind) -> Result<Vec<Rc<[f32]>>> {
         let Some(this) = self.this.upgrade() else { return Ok(Vec::new()) };
         let texts = texts.to_vec();
-        let before = self.queue.borrow().clone();
-        let run = rt::spawn(async move {
-            before.await;
-            this.embed_now(&texts, kind).await
-        });
-        let settled = run.clone();
-        *self.queue.borrow_mut() = rt::spawn(async move {
-            let _ = settled.await;
-        });
-        run.await
+        enqueue_on(&self.queue, async move { this.embed_now(&texts, kind).await }).await
     }
 }
 

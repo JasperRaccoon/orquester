@@ -35,6 +35,7 @@ use orq_root_1::agent_hooks::{WriteFileAtomicOptions, write_file_atomic};
 use rt::console::Logger;
 use rt::events::Emitter;
 use rt::fs;
+use rt::promise::enqueue_on;
 use rt::{Error, Promise, Result, crypto, date, json, re};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -432,9 +433,7 @@ impl BoxStore {
     /// state. An `Err` from `mutate` or the write changes nothing.
     fn change(&self, which: StoreFile, mutate: impl FnOnce(&mut JsonObject) -> Result<bool> + 'static) -> Promise<Result<()>> {
         let Some(me) = self.me.upgrade() else { return Promise::resolved(Err(Error::new("the box store is gone"))) };
-        let previous = self.queue.borrow().clone();
-        let run = rt::spawn(async move {
-            previous.await;
+        enqueue_on(&self.queue, async move {
             let file = me.file(which);
             if let Some(reason) = &*file.blocked.borrow() {
                 let message = format!("{} is read-only: {reason}. Nothing is saved until it is fixed and the daemon restarts.", file.label);
@@ -450,12 +449,7 @@ impl BoxStore {
                 me.reindex();
             }
             Ok(())
-        });
-        let landed = run.clone();
-        *self.queue.borrow_mut() = rt::spawn(async move {
-            let _ = landed.await;
-        });
-        run
+        })
     }
 
     async fn write(&self, file: &FileState, data: &JsonObject) -> Result<()> {
