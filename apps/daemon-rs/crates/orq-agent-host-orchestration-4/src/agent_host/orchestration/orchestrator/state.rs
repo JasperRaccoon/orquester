@@ -77,14 +77,13 @@ pub(crate) const GOAL_HELD_FOR_UPDATE_KEY: &str = "heldForUpdate";
 pub(crate) const GOAL_RESUME_FAILED_SUMMARY: &str = "The goal could not be resumed after the update. Send /goal resume to continue it.";
 
 /// Events that change `meta.json`'s own fields, so the head is rewritten.
-pub(crate) const HEAD_WRITING_EVENTS: [&str; 7] = [
+pub(crate) const HEAD_WRITING_EVENTS: [&str; 6] = [
     "thread.created",
     "thread.meta-updated",
     "thread.runtime-mode-set",
     "thread.session-set",
     "thread.turn-diff-completed",
     "thread.reverted",
-    "thread.deleted",
 ];
 
 /// Provider work for a thread's effect queue ([`Core::run_effect`]).

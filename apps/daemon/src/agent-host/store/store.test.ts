@@ -577,6 +577,23 @@ test("listThreads names every directory on disk; deleteThread removes one whole"
   await assert.rejects(fs.stat(threadDir(rootDir, "a")));
 });
 
+test("a raw frame that comes after the delete does not make the directory again", async (t) => {
+  const rootDir = await tempRoot();
+  const store = createThreadStore({ rootDir, clock: fixedClock(), idGen: countingIds() });
+  t.after(() => store.close());
+  await store.append({ threadId: "a", events: [created("a")] });
+  await store.deleteThread("a");
+  store.logRawFrame("a", { type: "late" });
+  await store.drain();
+  assert.deepEqual(await store.listThreads(), []);
+
+  // The same id created again is logged as any other.
+  await store.append({ threadId: "a", events: [created("a")] });
+  store.logRawFrame("a", { type: "first" });
+  await store.drain();
+  await fs.stat(path.join(threadDir(rootDir, "a"), "raw.ndjson"));
+});
+
 // --- receipts --------------------------------------------------------------
 
 test("a receipt is written with the events and replays their sequence", async (t) => {

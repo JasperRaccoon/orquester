@@ -370,6 +370,10 @@ impl Core {
                 Some(runtime) => runtime,
                 None => core.load_runtime(&thread_id).await?,
             };
+            // A deleted chat's late rows have no log to go to; writing them would make its directory again.
+            if runtime.state.borrow().head.is_none() && runtime.parse_error.borrow().is_none() {
+                return Ok(());
+            }
             // The pending-turn rule is the host's, not any one writer's: an adapter that reports `ready` while a turn start is in flight must not settle
             // the row the command opened. Nor is a closure the host already wrote written twice (`repeats_host_closure`).
             let mut guarded = Vec::with_capacity(events.len());

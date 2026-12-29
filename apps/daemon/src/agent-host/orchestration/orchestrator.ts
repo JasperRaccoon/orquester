@@ -801,8 +801,7 @@ const HEAD_WRITING_EVENTS: ReadonlySet<string> = new Set([
   "thread.runtime-mode-set",
   "thread.session-set",
   "thread.turn-diff-completed",
-  "thread.reverted",
-  "thread.deleted"
+  "thread.reverted"
 ]);
 
 // ---------------------------------------------------------------------------
@@ -7330,6 +7329,8 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       return;
     }
     const runtime = runtimes.get(threadId) ?? (await loadRuntime(threadId));
+    // A deleted chat's late rows have no log to go to; writing them would make its directory again.
+    if (runtime.state.head === null && runtime.parseError === null) return;
     // The pending-turn rule is the host's, not any one writer's: an adapter
     // that reports `ready` while a turn start is in flight must not settle the
     // row the command opened. Nor is a closure the host already wrote written

@@ -449,6 +449,24 @@ async fn list_and_delete_threads() {
     assert!(sync::stat(&thread_dir(&root, "a")).is_err());
 }
 
+/// a raw frame that comes after the delete does not make the directory again
+#[rt::test]
+async fn a_raw_frame_after_the_delete_makes_no_directory() {
+    let root = temp_root();
+    let store = open(&root);
+    append(&store, "a", vec![created("a")]).await;
+    store.delete_thread("a").await.unwrap();
+    store.log_raw_frame("a", &json!({ "type": "late" }));
+    store.drain().await.unwrap();
+    assert!(store.list_threads().await.unwrap().is_empty());
+
+    // The same id created again is logged as any other.
+    append(&store, "a", vec![created("a")]).await;
+    store.log_raw_frame("a", &json!({ "type": "first" }));
+    store.drain().await.unwrap();
+    assert!(sync::stat(&path::join(&[&thread_dir(&root, "a"), "raw.ndjson"])).is_ok());
+}
+
 // --- receipts ---
 
 fn append_receipt() -> AppendReceipt {

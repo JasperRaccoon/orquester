@@ -567,6 +567,8 @@ export function createThreadStore(options: ThreadStoreOptions): AgentThreadStore
   }
 
   const loaded = new Set<string>();
+  /** Threads deleted here: a provider's late raw frame must not make the directory again. */
+  const deleted = new Set<string>();
   /**
    * In-flight first loads, keyed by thread, inserted synchronously before the
    * first await: every caller awaits the same promise, so nobody sees a
@@ -1357,6 +1359,7 @@ export function createThreadStore(options: ThreadStoreOptions): AgentThreadStore
         if (lines.length > 0) {
           const eventsPath = threadEventsPath(rootDir, input.threadId);
           try {
+            deleted.delete(input.threadId);
             await fsp.mkdir(threadDir(rootDir, input.threadId), { recursive: true });
             const handle = await fsp.open(eventsPath, "a", 0o600);
             try {
@@ -1670,6 +1673,7 @@ export function createThreadStore(options: ThreadStoreOptions): AgentThreadStore
         if (deleteThreadRefs !== undefined && cwd !== undefined) {
           await deleteThreadRefs({ threadId, cwd });
         }
+        deleted.add(threadId);
         entry.raw?.close();
         entry.raw = null;
         entry.binding = undefined;
@@ -1865,6 +1869,7 @@ export function createThreadStore(options: ThreadStoreOptions): AgentThreadStore
     },
 
     logRawFrame(threadId: string, frame: unknown): void {
+      if (deleted.has(threadId)) return;
       const entry = runtime(threadId);
       if (entry.raw === null) {
         // One writer per thread: two writers rotating the same file race.

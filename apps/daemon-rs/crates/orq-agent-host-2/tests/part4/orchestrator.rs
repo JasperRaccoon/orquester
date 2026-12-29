@@ -1715,6 +1715,17 @@ async fn a_command_while_its_thread_is_deleted_is_refused() {
     stop(&host).await;
 }
 
+/// "a deleted chat's late rows are dropped, never a new log"
+#[rt::test]
+async fn a_deleted_chats_late_rows_are_dropped() {
+    let host = test_host();
+    let id = thread(&host).await;
+    host.orchestrator.delete_thread(&id).await.unwrap();
+    adapter_resolution(&host, "late", Card::Approval, json!({}), &id).await;
+    assert!(host.store.list_threads().await.unwrap().is_empty());
+    stop(&host).await;
+}
+
 /// "session/stop cancels a pending question with the host's cancel, never an empty answer"
 #[rt::test]
 async fn session_stop_cancels_a_pending_question() {

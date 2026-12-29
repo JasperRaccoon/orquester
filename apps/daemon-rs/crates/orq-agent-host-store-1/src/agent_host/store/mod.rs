@@ -516,6 +516,8 @@ struct Files {
     pending_dir: String,
     threads: RefCell<IndexMap<String, Rc<ThreadRuntime>>>,
     loaded: RefCell<IndexSet<String>>,
+    /// Threads deleted here: a provider's late raw frame must not make the directory again.
+    deleted: RefCell<IndexSet<String>>,
     /// In-flight first loads, keyed by thread: every caller awaits the same promise, so the seed happens exactly once and nobody sees a
     /// half-seeded runtime (a `seq` of 0 there would mint sequences already on disk).
     loading: RefCell<IndexMap<String, Promise<Rc<ThreadRuntime>>>>,
@@ -540,6 +542,7 @@ pub fn create_thread_store(options: ThreadStoreOptions) -> Rc<dyn AgentThreadSto
             options,
             threads: RefCell::default(),
             loaded: RefCell::default(),
+            deleted: RefCell::default(),
             loading: RefCell::default(),
             receipts: RefCell::default(),
             receipt_queue: RefCell::new(Promise::resolved(())),
@@ -1175,6 +1178,7 @@ impl Files {
 
         if !stamped.is_empty() {
             let events_path = self.events_path(&thread_id);
+            self.deleted.borrow_mut().shift_remove(&thread_id);
             if let Err(error) = self.write_lines(&thread_id, &events_path, &lines).await {
                 // A batch that failed never happened (the caller is told so, and nothing was published or receipted), but a failed write may
                 // still have landed some or all of it. Roll the log back to where it stood, sequences too: a partial write left in place is a
@@ -1407,6 +1411,7 @@ impl Files {
         if let (Some(delete_thread_refs), Some(cwd)) = (&self.options.delete_thread_refs, cwd) {
             delete_thread_refs(DeleteThreadRefsInput { thread_id: thread_id.to_owned(), cwd }).await?;
         }
+        self.deleted.borrow_mut().insert(thread_id.to_owned());
         if let Some(raw) = entry.raw.take() {
             raw.close();
         }
@@ -1558,6 +1563,9 @@ impl Files {
     }
 
     fn log_raw_frame(&self, thread_id: &str, frame: &Value) {
+        if self.deleted.borrow().contains(thread_id) {
+            return;
+        }
         let Ok(entry) = self.runtime(thread_id) else { return };
         // One writer per thread: two writers rotating the same file race.
         let mut raw = entry.raw.borrow_mut();

@@ -1931,6 +1931,15 @@ describe("orchestrator — error state and session stop", () => {
     await host.stop();
   });
 
+  it("a deleted chat's late rows are dropped, never a new log", async () => {
+    const host = createTestHost();
+    const threadId = await host.createThread();
+    await host.orchestrator.deleteThread(threadId);
+    await adapterResolution(host, "late", "approval", {}, threadId);
+    assert.deepEqual(await host.store.listThreads(), []);
+    await host.stop();
+  });
+
   it("session/stop cancels a pending question with the host's cancel, never an empty answer", async () => {
     const host = createTestHost();
     const threadId = await host.createThread();
