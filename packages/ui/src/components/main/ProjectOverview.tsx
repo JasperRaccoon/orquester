@@ -114,7 +114,7 @@ const StartChat: React.FC<{ agent: RegistryEntry; lead?: boolean }> = ({ agent, 
 const ResumeRow: React.FC<{
   conversation: AgentConversationSummary;
   agentName: string;
-  /** Called once the resumed tab has been requested (the empty chat closes itself). */
+  /** Called once the resumed tab is open (the empty chat closes itself). */
   onPicked?: () => void;
 }> = ({ conversation, agentName, onPicked }) => {
   const openTab = useAppStore((s) => s.openTab);

@@ -419,8 +419,7 @@ export function instructionsLine(
  * segmented control of four icon + name buttons: those measure about 308 px
  * with a wide system font (DejaVu Sans at 12 px) — the buttons, their gaps
  * and the group's padding — and the panel keeps 24 px of padding, so a panel
- * any narrower would clip "OpenCode". The dock's default 320 px (319 inside
- * its border) shows the dropdown; a 360 px phone's section (352) the segments.
+ * any narrower would clip "OpenCode".
  */
 const AGENT_PICKER_SEGMENTED_MIN_WIDTH = 336;
 

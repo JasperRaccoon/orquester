@@ -119,7 +119,7 @@ export const ProfileItemRow: React.FC<ProfileItemRowProps> = (props) => {
             !item.enabled && "opacity-55"
           )}
         >
-          {/* Clips, so a dock squeezed below its minimum never draws the badge over the switch. */}
+          {/* Clips, so a narrow panel never draws the badge over the switch. */}
           <span className="flex min-w-0 items-center gap-1.5 overflow-hidden">
             {item.locked ? (
               <span className="inline-flex shrink-0 text-neutral-500" title={disabledReason ?? "Locked"}>
