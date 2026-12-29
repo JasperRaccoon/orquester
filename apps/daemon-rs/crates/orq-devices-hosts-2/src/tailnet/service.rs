@@ -836,6 +836,8 @@ impl Tailnet {
         if let Some(existing) = existing {
             if existing.ending {
                 self.remove_preview(&existing, true).await?;
+                // The new share may still fail: the old one is gone either way.
+                self.publish();
             } else {
                 let mut sharers = sharers_of(&existing);
                 if !sharers.contains(&input.thread_id) {

@@ -606,6 +606,8 @@ export function createTailnetService(deps: TailnetServiceDeps): TailnetService {
       const existing = file.previews[String(hostPort)];
       if (existing?.ending) {
         await removePreview(existing, true);
+        // The new share may still fail: the old one is gone either way.
+        publish();
       } else if (existing) {
         const sharers = sharersOf(existing);
         if (!sharers.includes(input.threadId)) {

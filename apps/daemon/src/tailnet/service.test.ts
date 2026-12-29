@@ -332,6 +332,15 @@ test("a chat closed while the routes cannot be read: its preview's route goes wi
   await h.service.check();
   assert.equal(h.ts.routes.has(5173), true);
   assert.deepEqual(h.service.previews().map((preview) => preview.threadId), ["t2"]);
+
+  // Shared again when nothing listens any more: the share fails, and the old one is announced gone.
+  h.ts.running = false;
+  h.service.chatClosed("t2");
+  await h.service.check();
+  h.ts.running = true;
+  h.listening.delete(5173);
+  await assert.rejects(h.service.sharePreview({ port: 5173, threadId: "t3" }), /Nothing listens on port 5173/);
+  assert.deepEqual(h.events.at(-1)?.previews, []);
 });
 
 test("a port several chats share stays served until the last one stopped sharing it or closed", async (t) => {

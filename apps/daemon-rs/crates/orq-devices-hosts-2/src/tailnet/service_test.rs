@@ -429,6 +429,16 @@ async fn a_chat_closed_while_the_routes_cannot_be_read_its_previews_route_goes_w
     service.check().await.unwrap();
     assert!(ts.route(5173).is_some());
     assert_eq!(sharers(&service), [Some("t2".to_owned())]);
+
+    // Shared again when nothing listens any more: the share fails, and the old one is announced gone.
+    ts.stopped.set(true);
+    service.chat_closed("t2");
+    service.check().await.unwrap();
+    ts.stopped.set(false);
+    world.listening.borrow_mut().shift_remove(&5173);
+    let refused = service.share_preview(share_input(5173, Some("t3"))).await.unwrap_err();
+    assert!(refused.message().contains("Nothing listens on port 5173"), "{refused}");
+    assert!(world.events.borrow().last().unwrap().previews.is_empty());
     service.stop().await;
 }
 
