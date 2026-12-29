@@ -158,9 +158,8 @@ async function listAll<T>(
 ): Promise<T[]> {
   const items: T[] = [];
   for (let page = 1; ; page++) {
-    const separator = path.includes("?") ? "&" : "?";
     const { data } = await linodeRequest<LinodePage>(
-      { url: `${API}${path}${separator}page=${page}&page_size=${PAGE_SIZE}`, headers: { ...headers(credentials), ...extraHeaders } },
+      { url: `${API}${path}?page=${page}&page_size=${PAGE_SIZE}`, headers: { ...headers(credentials), ...extraHeaders } },
       options
     );
     items.push(...((data.data as T[] | undefined) ?? []));

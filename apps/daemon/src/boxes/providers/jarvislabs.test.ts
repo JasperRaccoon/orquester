@@ -114,21 +114,18 @@ test("jarvislabs: create uploads the startup script, finds its id, creates once 
   assert.deepEqual(result, { ref: { machineId: 314159, region: "india-chennai-01", scriptId: 27, name: "orq-box-0123abcd" }, hourlyUsd: 2.19 });
 });
 
-test("jarvislabs: a create answered without machine_id fails and removes the script; long names are cut to 40", async (t) => {
+test("jarvislabs: a create answered without machine_id fails and removes the script", async (t) => {
   const { fetch, seen } = routedFetch([
     { path: "/misc/server_meta", replies: [{ body: f("server-meta.json") }] },
     { method: "POST", path: "/scripts/add", replies: [{ body: f("script-added.json") }] },
-    { path: "/scripts/", replies: [{ body: JSON.stringify({ success: true, script_meta: [{ script_id: 31, script_name: "orq-0123456789abcdef0123456789abcdef0123" }] }) }] },
+    { path: "/scripts/", replies: [{ body: f("scripts.json") }] },
     { method: "POST", path: "/templates/pytorch/create", replies: [{ body: f("create-no-id.json") }] },
-    { method: "DELETE", path: "/scripts/?script_id=31", replies: [{ body: f("script-deleted.json") }] }
+    { method: "DELETE", path: "/scripts/?script_id=27", replies: [{ body: f("script-deleted.json") }] }
   ]);
-  const boxId = "0123456789abcdef0123456789abcdef0123456789";
   await assert.rejects(
-    jarvislabsAdapter.create(creds, sampleCreateRequest({ boxId, size: "L4", region: "india-noida-01" }), callOptions(t, fetch)),
+    jarvislabsAdapter.create(creds, sampleCreateRequest({ size: "L4", region: "india-noida-01" }), callOptions(t, fetch)),
     /Insufficient balance/
   );
-  const create = seen.find((call) => call.url.includes("/templates/pytorch/create"))!;
-  assert.equal((create.body as { name: string }).name, "orq-0123456789abcdef0123456789abcdef0123");
   assert.equal(seen.filter((call) => call.method === "DELETE").length, 1);
 
   const missingScript = routedFetch([
@@ -165,7 +162,7 @@ test("jarvislabs: a create that fails on Jarvislabs' side leaves no script behin
   }
 });
 
-test("jarvislabs: status reads users/fetch; success:false (any spelling) means gone", async (t) => {
+test("jarvislabs: status reads users/fetch; a not-found reply (any spelling of success) or a destroying instance means gone", async (t) => {
   const running = routedFetch([{ path: "/users/fetch/314159", replies: [{ body: f("fetch-one.json") }] }]);
   assert.deepEqual(await jarvislabsAdapter.status(creds, { machineId: 314159 }, callOptions(t, running.fetch)), {
     state: "running",

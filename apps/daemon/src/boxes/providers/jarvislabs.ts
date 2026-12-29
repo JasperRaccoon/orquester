@@ -13,8 +13,7 @@
  * `posixScript` detached. Sizes are Jarvislabs `gpu_type`s (1 GPU), regions
  * their region names; prices come live from `misc/server_meta`, with the bundled
  * table as fallback. The marker is the instance name `orq-<boxId>` (Jarvislabs
- * allows 40 characters; longer names are cut, and their box id is left to the
- * box record).
+ * allows 40 characters).
  */
 
 import { randomBytes } from "node:crypto";
@@ -52,7 +51,6 @@ const REGION_LABELS: Record<string, { label: string; country: string | null }> =
 };
 const TEMPLATE = "pytorch";
 export const JARVIS_STORAGE_GB = 100;
-const NAME_MAX = 40;
 
 interface JlServerMeta {
   gpu_type?: string;
@@ -105,10 +103,6 @@ function bodyMessage(body: unknown): string | null {
   const record = body as Record<string, unknown>;
   for (const key of ["message", "error", "detail"]) if (typeof record[key] === "string" && record[key]) return record[key] as string;
   return null;
-}
-
-function jlName(name: string): string {
-  return name.slice(0, NAME_MAX);
 }
 
 function instanceState(status: string | undefined): ProviderInstanceState {
@@ -266,7 +260,7 @@ export const jarvislabsAdapter: BoxProviderAdapter = {
     const rows = await serverMeta(credentials, options);
     const row = rows.find((candidate) => candidate.gpu_type === gpuType && candidate.region === request.region);
     if (!row) throw new Error(`${PROVIDER}: ${gpuType} is not offered in ${request.region}`);
-    const name = jlName(request.name);
+    const { name } = request;
 
     let scriptId: number | null = null;
     try {
@@ -367,8 +361,7 @@ export const jarvislabsAdapter: BoxProviderAdapter = {
       .map((instance) => ({
         ref: { machineId: instance.machine_id, region: instance.region ?? null, name: instance.name },
         name: instance.name!,
-        // A name at the 40-character limit may be cut; its box id is then unknown here.
-        boxId: instance.name!.length < NAME_MAX ? boxIdFromInstanceName(instance.name!) : null,
+        boxId: boxIdFromInstanceName(instance.name!),
         createdAt: null,
         state: instanceState(instance.status)
       }));

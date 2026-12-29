@@ -111,8 +111,7 @@ function sizeFor(sizeId: string): MorphSize {
 }
 
 function hourlyUsd(size: MorphSize): number {
-  const mcus = Math.max(size.vcpus, Math.ceil(size.memoryGb / MORPH_MCU_RAM_GB), Math.ceil(size.diskGb / MORPH_MCU_DISK_GB));
-  return roundUsd(mcus * MORPH_USD_PER_MCU);
+  return roundUsd(size.vcpus * MORPH_USD_PER_MCU);
 }
 
 function mapState(status: string): ProviderInstanceState {
