@@ -2,9 +2,7 @@
 //!
 //! `projectHistory`, replayed from the real `session/load` capture.
 //!
-//! Fixture `06-session-load-replay.ndjson` is a fresh process loading the session `02` created: the agent replays the transcript as
-//! `session/update` frames with `_meta.isReplay: true` plus the xAI-private ones under `_x.ai/session/update`, the method name T3 does not
-//! register, which is why an adapter that knows only `_x.ai/session_notification` sees none of the `turn_completed` rows that delimit the turns.
+//! Fixture `06-session-load-replay.ndjson` is a fresh process loading the session `02` created (see `history.rs`).
 use crate::grok_rows::{activity_payload, completed_item, grok_normalizer, only, table, turn_cursor, with};
 use orq_adapter_grok_2::agent_host::adapters::grok::history::{GrokHistoryCollector, ProjectHistoryDeps, project_grok_history};
 use orq_adapter_grok_2::agent_host::adapters::grok::normalize::{GrokEventStamp, GrokNormalizer};
@@ -84,13 +82,6 @@ impl Replay {
     fn project(&mut self) -> Vec<RuntimeEvent> {
         project(self.turns())
     }
-}
-
-/// a live turn contributes nothing — its events are already in the host's log
-#[test]
-fn a_live_turn_contributes_nothing() {
-    let items = vec![json!({ "kind": "observed_turn", "providerPromptId": "p1", "stopReason": "end_turn" })];
-    assert_eq!(project(vec![ProviderThreadTurnSnapshot { id: "grok-turn-1".to_owned(), items }]), []);
 }
 
 /// each replayed turn projects started / items / completed, in order

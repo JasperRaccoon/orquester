@@ -93,18 +93,6 @@ pub struct GrokHistoryTaskCompleted {
     pub exit_code: Option<i64>,
 }
 
-/// A [`GrokHistoryItem::ObservedTurn`].
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct GrokHistoryObservedTurn {
-    pub provider_prompt_id: Option<String>,
-    pub stop_reason: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub cancellation_category: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub error_message: Option<String>,
-}
-
 /// One opaque item of a `ThreadSnapshot` turn (opaque to the host; this is the shape THIS adapter puts in them, as JSON:
 /// `rt::json::to_value(&item)`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -116,8 +104,6 @@ pub enum GrokHistoryItem {
     ToolCall(GrokHistoryToolCall),
     /// A background task's end the replay recorded (`subagent_finished`, `task_completed`): the live path's `task.completed` row.
     TaskCompleted(GrokHistoryTaskCompleted),
-    /// A turn this process observed live; it carries no restorable content.
-    ObservedTurn(GrokHistoryObservedTurn),
 }
 
 /// What [`project_grok_history`] is given.
@@ -130,8 +116,7 @@ pub struct ProjectHistoryDeps {
 /// Project a `ThreadSnapshot` into the events a timeline is rebuilt from.
 ///
 /// Per turn: `turn.started`, then an `item.completed` for each restorable item, then `turn.completed {state:"completed", tokenUsage:
-/// unavailable}`. A turn with nothing restorable (the `observed_turn` marker, i.e. a turn this process ran and already streamed)
-/// contributes nothing, because its events are already in the host's log and projecting them again would double them.
+/// unavailable}`. A turn with nothing restorable contributes nothing.
 ///
 /// Empty when there is nothing to project.
 pub fn project_grok_history(snapshot: &ThreadSnapshot, deps: &ProjectHistoryDeps) -> Vec<RuntimeEvent> {
@@ -139,12 +124,7 @@ pub fn project_grok_history(snapshot: &ThreadSnapshot, deps: &ProjectHistoryDeps
 }
 
 fn project_turn(turn: &ProviderThreadTurnSnapshot, deps: &ProjectHistoryDeps) -> Vec<RuntimeEvent> {
-    let items: Vec<GrokHistoryItem> = turn
-        .items
-        .iter()
-        .filter_map(|item| json::from_ref(item).ok())
-        .filter(|item| !matches!(item, GrokHistoryItem::ObservedTurn(_)))
-        .collect();
+    let items: Vec<GrokHistoryItem> = turn.items.iter().filter_map(|item| json::from_ref(item).ok()).collect();
     if items.is_empty() {
         return Vec::new();
     }
@@ -197,7 +177,6 @@ fn project_turn(turn: &ProviderThreadTurnSnapshot, deps: &ProjectHistoryDeps) ->
                 let payload = TaskCompletedPayload { linkage, summary, exit_code, ..TaskCompletedPayload::new(task_id, status) };
                 event(RuntimeEventBody::TaskCompleted(payload), None)
             }
-            GrokHistoryItem::ObservedTurn(_) => continue,
         });
     }
 
