@@ -64,7 +64,7 @@ import { HUB_LAUNCHER, HubSupervisor } from "../android/hub.ts";
 import { delay, isProcessAlive, listProcStats, processMatches, readMemAvailable, signalGroup, waitForExit } from "../android/procs.ts";
 import { evaluateReadiness, ffmpegHasLibx264, FIX_ACTIONS, groupMembers, type KvmProbe, type ReadinessProbe } from "../android/readiness.ts";
 import { type EmulatorRecord, emptyHostState, type HostStateFile, type HubRecord, planReattach, readHostState, writeHostState } from "../android/state.ts";
-import { DeviceError } from "../errors.ts";
+import { DeviceError, errorText } from "../errors.ts";
 import type { AgentDeviceCommand, DeviceBootRequest, DeviceBootResult, DeviceCommandResult, DeviceHost, DeviceHostFactory, DeviceHostFactoryContext, DeviceHostProgress, DeviceHostState } from "../host.ts";
 import { adbPath, clearGolden, goldenReady, readAvdMarker, writeGoldenMarker } from "../toolchain/android-sdk.ts";
 import { DEVICE_TOOL_NAMES, type LocalDeviceToolchain } from "../toolchain/index.ts";
@@ -430,7 +430,7 @@ export class LocalAndroidHost implements DeviceHost {
     } catch (error) {
       if (signal.aborted) throw new DeviceError("CANCELLED", "The setup was cancelled.");
       if (error instanceof DeviceError) throw error;
-      throw new DeviceError("UNAVAILABLE", error instanceof Error ? error.message : String(error));
+      throw new DeviceError("UNAVAILABLE", errorText(error));
     } finally {
       this.installing = false;
       this.changed();
@@ -751,7 +751,7 @@ export class LocalAndroidHost implements DeviceHost {
       if (signal.aborted) throw new DeviceError("CANCELLED", "The device was released before it finished starting.");
       if (error instanceof DeviceError) throw error;
       // The details (the log path, emulator output) go to the daemon log only.
-      const reason = error instanceof Error ? error.message : String(error);
+      const reason = errorText(error);
       this.deps.logger.warn(`[devices] ${profile.id} on ${serial} did not boot: ${reason} (log: ${logPath})`);
       throw new DeviceError("UNAVAILABLE", `${profile.label} did not start. Try opening it again; if it keeps failing, ask the owner to check Settings → Devices (the daemon log has the details).`);
     }
@@ -926,10 +926,6 @@ export class LocalAndroidHost implements DeviceHost {
       if (info && now - info.mtimeMs > UPLOAD_MAX_AGE_MS) await rm(join(this.layout.uploads, entry), { recursive: true, force: true });
     }
   }
-}
-
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 /**

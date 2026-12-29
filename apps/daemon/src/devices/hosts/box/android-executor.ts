@@ -22,6 +22,7 @@ import type { DownloadFn } from "../../toolchain/download.ts";
 import { type ExecFn, type ExecOptions, type ExecResult, splitLines } from "../../android/exec.ts";
 import type { DeviceExecutor } from "../../android/executor.ts";
 import { parseMemAvailable, parseProcNetTcp, parseProcStat, type ProcStat, type TcpRow } from "../../android/procs.ts";
+import { errorText } from "../../errors.ts";
 
 const OUTPUT_CAP = 1024 * 1024;
 const KILL_GRACE_MS = 5_000;
@@ -60,10 +61,6 @@ mv "$dest.part" "$dest"
 
 function cap(text: string): string {
   return text.length > OUTPUT_CAP ? text.slice(text.length - OUTPUT_CAP) : text;
-}
-
-function linkError(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 /** The executor of the box behind `link` (the connection object stays valid across reconnects). */
@@ -138,7 +135,7 @@ export function boxExecutor(link: () => BoxConnection): DeviceExecutor {
       try {
         return (await link().request("fs.readdir", { path })).map((entry) => entry.name);
       } catch (error) {
-        if (!link().connected) throw new Error(linkError(error));
+        if (!link().connected) throw new Error(errorText(error));
         return [];
       }
     },
@@ -249,7 +246,7 @@ export function runBoxProcess(link: () => BoxConnection, spec: BoxExecOptions, o
     try {
       proc = link().exec(spec);
     } catch (error) {
-      return notStarted(linkError(error));
+      return notStarted(errorText(error));
     }
     let stdout = "";
     let stderr = "";

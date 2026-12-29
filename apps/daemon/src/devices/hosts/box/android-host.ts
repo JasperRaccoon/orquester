@@ -60,7 +60,7 @@ import type { DeviceExecutor } from "../../android/executor.ts";
 import { createGoldenSnapshot } from "../../android/golden.ts";
 import { evaluateReadiness, FIX_ACTIONS, type ReadinessProbe } from "../../android/readiness.ts";
 import type { EmulatorRecord } from "../../android/state.ts";
-import { DeviceError, isDeviceError } from "../../errors.ts";
+import { DeviceError, errorText, isDeviceError } from "../../errors.ts";
 import type { DeviceBootRequest, DeviceBootResult, DeviceDirectStream, DeviceHostProgress, DeviceHostState } from "../../host.ts";
 import {
   acceptLicenses,
@@ -79,7 +79,7 @@ import {
 import { SCRCPY_SERVER, scrcpyJarPath } from "../../toolchain/npm-tools.ts";
 import { installMacFfmpeg, installMacJre } from "../../toolchain/macos.ts";
 import { macAndroidBlocker, macAndroidCapacity, macAndroidCapacityBasis, macAndroidChecks, macAndroidRoot, macBaseEnv, macBasicsDetail, MAC_ANDROID_PROBE_SCRIPT, MAC_ANDROID_SYSTEM_IMAGE, type MacAndroidProbe, macProfile, macUncheckedChecks, parseMacAndroidProbe } from "./android-darwin.ts";
-import { BoxAndroidHostBase, type BoxAndroidHostBaseDeps, errorText, markWorking } from "./android-host-base.ts";
+import { BoxAndroidHostBase, type BoxAndroidHostBaseDeps, markWorking } from "./android-host-base.ts";
 import { boxDarwinExecutor } from "./android-executor-darwin.ts";
 import { boxExecutor } from "./android-executor.ts";
 import {

@@ -42,7 +42,7 @@ import { delay, processMatches } from "../../android/procs.ts";
 import { FIX_ACTIONS } from "../../android/readiness.ts";
 import { emptyHostState, type EmulatorRecord, type HostStateFile, type HubRecord, parseHostState, planReattach, serializeHostState } from "../../android/state.ts";
 import type { DirectStreamGate } from "../../direct/machine-gate.ts";
-import { DeviceError } from "../../errors.ts";
+import { DeviceError, errorText } from "../../errors.ts";
 import type { AgentDeviceCommand, DeviceBootRequest, DeviceBootResult, DeviceCommandResult, DeviceHost, DeviceHostProgress, DeviceHostState } from "../../host.ts";
 import { adbPath, packageRevision } from "../../toolchain/android-sdk.ts";
 import type { DeviceToolchain } from "../../toolchain/index.ts";
@@ -798,8 +798,4 @@ export function markWorking(checks: DeviceReadinessCheck[], step: string | null)
   if (step === null) return checks;
   const worksOn = STEP_CHECKS[step] ?? ((id: string) => id.startsWith(step));
   return checks.map((check) => (worksOn(check.id) ? { ...check, state: "working" } : check));
-}
-
-export function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }

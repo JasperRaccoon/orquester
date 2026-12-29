@@ -30,7 +30,7 @@ import { DEVICE_METRO_PORT, type DevicePortForward } from "@orquester/api";
 import type { StoredDeviceLease } from "@orquester/config";
 
 import type { DaemonBoxes } from "../boxes/wiring.ts";
-import { DeviceError } from "./errors.ts";
+import { DeviceError, errorText } from "./errors.ts";
 import type { DeviceCommandResult } from "./host.ts";
 
 /** A machine a device or a project runs on. */
@@ -351,10 +351,6 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
       }
     );
   });
-}
-
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 // ---------------------------------------------------------------------------

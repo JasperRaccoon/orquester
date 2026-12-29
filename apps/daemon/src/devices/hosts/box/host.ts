@@ -51,7 +51,7 @@ import type { StoredBox, StoredDeviceLease } from "@orquester/config";
 import type { BoxConnection, BoxHostForward } from "../../../boxes/contracts.ts";
 import { DEVICE_TOOL_VERSIONS, SIMSLIM_INSTALL_SCRIPT, SIMSLIM_RELEASE } from "../../../boxes/github/device-cache.ts";
 import type { DirectStreamGate } from "../../direct/machine-gate.ts";
-import { DeviceError, isDeviceError } from "../../errors.ts";
+import { DeviceError, errorText, isDeviceError } from "../../errors.ts";
 import type { DeviceToolchain } from "../../toolchain/index.ts";
 import type {
   AgentDeviceCommand,
@@ -1366,8 +1366,4 @@ async function readSmallFile(link: BoxConnection, path: string): Promise<string 
   } catch {
     return null;
   }
-}
-
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }

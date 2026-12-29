@@ -74,7 +74,7 @@ import type { StoredDeviceLease } from "@orquester/config";
 
 import { DeviceActionLog, type DeviceActionDraft } from "./action-log.ts";
 import type { DeviceActionExecutor, DeviceActionResult } from "./actions.ts";
-import { DeviceError, isDeviceError } from "./errors.ts";
+import { DeviceError, errorText, isDeviceError } from "./errors.ts";
 import {
   DeviceHostRegistry,
   deviceHostSummary,
@@ -1718,8 +1718,4 @@ function waitProgress(platform: DevicePlatform, reason: DevicePoolWaitReason, ho
 /** The answer to an open whose lease was lost (its host went away) before the device was ready. */
 function lostWhileBooting(lease: StoredDeviceLease): DeviceError {
   return new DeviceError(DEVICE_ERROR_CODES.DEVICE_LOST, `${lease.name} was lost before it finished starting: ${lease.error ?? "Its host is gone."}`);
-}
-
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }

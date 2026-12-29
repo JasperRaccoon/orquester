@@ -38,7 +38,7 @@ import {
 import type { StoredDeviceLease } from "@orquester/config";
 
 import type { BoxConnection, BoxHostForward, BoxProcess } from "../../../boxes/contracts.ts";
-import { DeviceError, isDeviceError } from "../../errors.ts";
+import { DeviceError, errorText, isDeviceError } from "../../errors.ts";
 import type {
   DeviceActionOutcome,
   DeviceActionRequest,
@@ -805,8 +805,4 @@ function parseScreen(result: Record<string, unknown>): { width: number; height: 
     height /= scale;
   }
   return { width: Math.round(Math.min(width, height)), height: Math.round(Math.max(width, height)), scale };
-}
-
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }

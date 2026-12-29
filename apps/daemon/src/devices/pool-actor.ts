@@ -47,7 +47,7 @@ import {
 } from "@orquester/api";
 import type { DevicePoolCacheState } from "@orquester/config";
 
-import { DeviceError, isDeviceError } from "./errors.ts";
+import { DeviceError, errorText, isDeviceError } from "./errors.ts";
 import type { DeviceHost, DeviceHostFactory, DeviceHostProgress, DeviceHostRegistry, DeviceRentalCaps, DeviceRentalQuote } from "./host.ts";
 import {
   decidePool,
@@ -968,8 +968,4 @@ export class DevicePool {
   private newId(): string {
     return this.deps.id?.() ?? randomUUID();
   }
-}
-
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
