@@ -4,7 +4,7 @@ import fs from "node:fs";
 import fsPromises from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { setImmediate as drain } from "node:timers/promises";
-import { chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, realpath, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test, { type TestContext } from "node:test";
@@ -44,7 +44,8 @@ interface Scratch {
 }
 
 async function scratch(): Promise<Scratch> {
-  const root = await mkdtemp(join(tmpdir(), "orquester-saved-prompts-"));
+  // Resolved: a write renames onto the real path, and a temporary directory can be a symlink (macOS).
+  const root = await realpath(await mkdtemp(join(tmpdir(), "orquester-saved-prompts-")));
   const workspacesDir = join(root, "workspaces");
   await mkdir(workspacesDir, { recursive: true });
   const file = join(root, "daemon", "saved-prompts.json");
