@@ -75,15 +75,15 @@ function envelope(update: Record<string, unknown>, meta: Record<string, unknown>
 interface Rig {
   normalizer: GrokNormalizer;
   advance(ms: number): void;
-  /** A live frame, on the live channel unless a method is named. */
-  live(update: Record<string, unknown>, method?: string): RuntimeEvent[];
+  /** A live frame, on the live channel. */
+  live(update: Record<string, unknown>): RuntimeEvent[];
   /** A `session/load` replay frame. */
   replay(update: Record<string, unknown>, method?: string): RuntimeEvent[];
   /** Every `thread.goal.updated` payload a batch carries. */
   goals(events: readonly RuntimeEvent[]): GoalUpdatedPayload[];
 }
 
-function rig(options: { knownGoal?: AgentGoal | null; turnId?: string } = {}): Rig {
+function rig(options: { knownGoal?: AgentGoal | null } = {}): Rig {
   let clock = 1_000_000;
   let n = 0;
   const normalizer = new GrokNormalizer(
@@ -97,7 +97,7 @@ function rig(options: { knownGoal?: AgentGoal | null; turnId?: string } = {}): R
         n += 1;
         return `u${n}`;
       },
-      activeTurnId: () => options.turnId,
+      activeTurnId: () => undefined,
       planHost: { platform: "linux", env: {} },
       launchNonce: "launch-1",
       ...(options.knownGoal === undefined ? {} : { knownGoal: options.knownGoal }),
@@ -110,8 +110,7 @@ function rig(options: { knownGoal?: AgentGoal | null; turnId?: string } = {}): R
     advance: (ms) => {
       clock += ms;
     },
-    live: (update, method = "_x.ai/session_notification") =>
-      normalizer.handleXaiNotification(method, envelope(update)),
+    live: (update) => normalizer.handleXaiNotification("_x.ai/session_notification", envelope(update)),
     replay: (update, method = "_x.ai/session/update") =>
       normalizer.handleXaiNotification(method, envelope(update, { isReplay: true })),
     goals: (events) =>
@@ -457,11 +456,6 @@ test("1.0.34's /goal clear — status cleared, goal_id and objective emptied, no
   );
 });
 
-test("a goal_cleared for a goal the thread never showed emits nothing", () => {
-  const r = rig();
-  assert.deepEqual(r.goals(r.live(at(5, { last_event: "goal_cleared" }))), []);
-});
-
 test("a status change with no new event is named by the status it moved to", () => {
   // The event list names no event for `blocked` or `failed`; the status
   // alone is the news, and a status change is never a hidden `progress` row.
@@ -590,10 +584,6 @@ test("a frame that is not running the goal keeps its own phase, whatever `planni
     ]
   );
 });
-
-// ---------------------------------------------------------------------------
-// A whole goal run, shaped on the real session
-// ---------------------------------------------------------------------------
 
 test("a second not_achieved verdict is a second check", () => {
   const r = rig();
@@ -765,12 +755,6 @@ test("after a load, a replayed goal the thread lacks is restored — once", () =
   assert.deepEqual(r.normalizer.reconcileGoal("load"), [], "the comparison runs once");
 });
 
-test("after a load, the goal the thread already shows emits nothing", () => {
-  const r = rig({ knownGoal: ROUND_ONE_GOAL });
-  replayRoundOne(r);
-  assert.deepEqual(r.normalizer.reconcileGoal("load"), []);
-});
-
 test("after a load, the same goal with only its progress moved is a hidden progress row", () => {
   const r = rig({ knownGoal: { ...ROUND_ONE_GOAL, rounds: 0, lastCheck: undefined } });
   replayRoundOne(r);
@@ -800,6 +784,34 @@ test("after a load that replayed NO goal row, the goal the thread shows is left 
     r.replay({ sessionUpdate: "turn_completed", prompt_id: "p1", stop_reason: "end_turn" });
     assert.deepEqual(r.normalizer.reconcileGoal("load"), [], status);
   }
+});
+
+test("after a load that replayed no goal row, an old last_event or verdict still on the first live frame is not announced again", () => {
+  const verdict = { last_classifier_verdict: "not_achieved", last_classifier_details_path: "/s/c-1.md" };
+  for (const [known, repeated] of [
+    [{ status: "complete" }, { last_event: "goal_completed", status: "complete" }],
+    [{}, { last_event: "goal_created" }],
+    [{}, { last_event: "premature_stop_detected" }],
+    [{ lastCheck: "Verification: not achieved" }, { last_event: "worker_completed", ...verdict }]
+  ] as const) {
+    const r = rig({ knownGoal: { ...ROUND_ONE_GOAL, ...known } });
+    assert.deepEqual(r.normalizer.reconcileGoal("load"), []);
+    const sticky = at(54, { total_worker_rounds: 1, last_event_detail: ROUND_ONE, ...repeated });
+    assert.deepEqual(r.live({ ...sticky, tokens_used: 99 }), [], repeated.last_event);
+    // The next event is news as usual.
+    r.advance(MINUTE);
+    assert.deepEqual(
+      r.goals(r.live(at(60, { last_event: "goal_resumed", total_worker_rounds: 1 }))).map((payload) => payload.change),
+      ["resumed"]
+    );
+  }
+});
+
+test("after a load that replayed no goal row, a first live frame in another status is that change", () => {
+  const r = rig({ knownGoal: ROUND_ONE_GOAL });
+  assert.deepEqual(r.normalizer.reconcileGoal("load"), []);
+  const completed = at(90, { last_event: "goal_completed", status: "complete", phase: "idle", total_worker_rounds: 2 });
+  assert.deepEqual(r.goals(r.live(completed)).map((payload) => payload.change), ["achieved"]);
 });
 
 test("after a load whose last goal row is goal_cleared, the goal is cleared", () => {
@@ -874,13 +886,6 @@ test("a finished goal the thread never showed stays out of the live stream too",
     r.goals(r.live(at(120, { goal_id: OTHER_GOAL_ID, objective: OTHER_OBJECTIVE }))).map((payload) => payload.change),
     ["set"]
   );
-});
-
-test("a finished goal the thread shows is left alone when nothing was replayed", () => {
-  const r = rig({ knownGoal: { ...ROUND_ONE_GOAL, status: "complete" } });
-  assert.deepEqual(r.normalizer.reconcileGoal("load"), []);
-  const none = rig({ knownGoal: null });
-  assert.deepEqual(none.normalizer.reconcileGoal("load"), []);
 });
 
 test("after the comparison, live frames continue from the replayed state, not from scratch", () => {

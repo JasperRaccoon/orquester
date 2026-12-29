@@ -145,10 +145,6 @@ interface GoalFrame {
   readonly elapsedMs?: number;
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
 /** A string with something in it, kept verbatim. */
 function text(value: unknown): string | undefined {
   return typeof value === "string" && value.trim().length > 0 ? value : undefined;
@@ -158,10 +154,7 @@ function count(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
 }
 
-function readGoalFrame(update: unknown): GoalFrame | null {
-  if (!isRecord(update) || update["sessionUpdate"] !== "goal_updated") {
-    return null;
-  }
+function readGoalFrame(update: Record<string, unknown>): GoalFrame {
   return {
     goalId: text(update["goal_id"]),
     objective: text(update["objective"]),
@@ -322,7 +315,7 @@ export class GrokGoalTracker {
   }
 
   /** A LIVE `goal_updated` body: the update to emit, or `null` when it is no news. */
-  live(update: unknown): GoalUpdatedPayload | null {
+  live(update: Record<string, unknown>): GoalUpdatedPayload | null {
     const frame = this.read(update);
     if (frame === null) {
       return null;
@@ -340,7 +333,7 @@ export class GrokGoalTracker {
    * provider's state and the frame memory and is never emitted — as it
    * arrives, the thread would take history for news.
    */
-  replayed(update: unknown): void {
+  replayed(update: Record<string, unknown>): void {
     const frame = this.read(update);
     if (frame === null) {
       return;
@@ -384,6 +377,7 @@ export class GrokGoalTracker {
       return null;
     }
     const provider = this.provider ?? null;
+    this.provider = provider;
     const shown = this.shown;
     const showsRunning = shown !== null && isUnfinishedGoal(shown);
     if (provider === null) {
@@ -417,18 +411,13 @@ export class GrokGoalTracker {
   // ------------------------------------------------------------- internals
 
   /** Read a body, dropping a byte-identical repeat. */
-  private read(update: unknown): GoalFrame | null {
-    const frame = readGoalFrame(update);
-    if (frame === null) {
-      this.options.debug?.("grok: goal_updated without an update object; dropped");
-      return null;
-    }
+  private read(update: Record<string, unknown>): GoalFrame | null {
     const key = JSON.stringify(update);
     if (key === this.lastFrame) {
       return null;
     }
     this.lastFrame = key;
-    return frame;
+    return readGoalFrame(update);
   }
 
   /**
@@ -439,13 +428,16 @@ export class GrokGoalTracker {
   private step(frame: GoalFrame, reference: AgentGoal | null): Step | null {
     const eventKey = eventKeyOf(frame);
     const verdictKey = verdictKeyOf(frame);
-    const newEvent = eventKey !== undefined && eventKey !== this.lastEvent;
     // While `verifying_completion` is set the frame still carries the PREVIOUS
     // verdict — the next verification is running — so it is not read then
     // (observation 57): reading it would make every new round a second check.
     const freshVerdict =
       !frame.verifying && frame.verdict === "not_achieved" && verdictKey !== this.lastVerdict;
     const same = reference !== null && sameGoal(reference, frame) ? reference : null;
+    // The session's first goal frame, for a goal the thread already shows (a load that replayed no
+    // goal row): its event and verdict are sticky and may be old, so only what moved is news.
+    const baseline = same !== null && this.provider === undefined;
+    const newEvent = !baseline && eventKey !== undefined && eventKey !== this.lastEvent;
 
     if (frame.event === "goal_cleared" || frame.status === "cleared") {
       // A level, not an edge: the provider has no goal until the next one is
@@ -503,7 +495,7 @@ export class GrokGoalTracker {
       // A goal the thread does not show, met mid-flight: its creation was
       // before this session's first frame.
       change = "restored";
-    } else if (freshVerdict) {
+    } else if (freshVerdict && !baseline) {
       change = "checked";
     } else if (goal.status !== same.status) {
       change = statusChange(goal.status);

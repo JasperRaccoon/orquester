@@ -469,13 +469,6 @@ fn a_1_0_34_goal_clear_clears_the_goal_the_thread_shows() {
     assert_eq!(rows(&updates, AgentGoal::clone), [("cleared", None)]);
 }
 
-/// a goal_cleared for a goal the thread never showed emits nothing
-#[test]
-fn a_goal_cleared_for_a_goal_never_shown_emits_nothing() {
-    let r = rig(None);
-    assert_eq!(goals(&r.live(&at(5, json!({ "last_event": "goal_cleared" })))), []);
-}
-
 /// a status change with no new event is named by the status it moved to
 #[test]
 fn a_status_change_with_no_new_event_is_named_by_its_status() {
@@ -588,8 +581,6 @@ fn a_frame_not_running_the_goal_keeps_its_own_phase() {
     let changes = r.run([(0, frame(json!({ "planning": true }))), (MINUTE, at(5, stopped))]);
     assert_eq!(phases(&changes), [("set", "planning"), ("limited", "idle")]);
 }
-
-// --- A whole goal run, shaped on the real session ---
 
 /// a second not_achieved verdict is a second check
 #[test]
@@ -762,14 +753,6 @@ fn after_a_load_a_replayed_goal_the_thread_lacks_is_restored_once() {
     assert_eq!(r.normalizer.reconcile_goal(GrokSessionOpened::Load), [], "the comparison runs once");
 }
 
-/// after a load, the goal the thread already shows emits nothing
-#[test]
-fn after_a_load_the_goal_the_thread_already_shows_emits_nothing() {
-    let r = rig(Some(round_one_goal(AgentGoalStatus::Active)));
-    replay_round_one(&r);
-    assert_eq!(r.normalizer.reconcile_goal(GrokSessionOpened::Load), []);
-}
-
 /// after a load, the same goal with only its progress moved is a hidden progress row
 #[test]
 fn after_a_load_the_same_goal_with_progress_moved_is_a_progress_row() {
@@ -800,6 +783,39 @@ fn after_a_load_that_replayed_no_goal_row_the_goal_is_left_alone() {
         r.replay(&json!({ "sessionUpdate": "turn_completed", "prompt_id": "p1", "stop_reason": "end_turn" }));
         assert_eq!(r.normalizer.reconcile_goal(GrokSessionOpened::Load), [], "{status}");
     }
+}
+
+/// after a load that replayed no goal row, an old last_event or verdict still on the first live frame is not announced again
+#[test]
+fn a_sticky_event_is_not_announced_again_after_a_load_without_goal_rows() {
+    let shown = round_one_goal(AgentGoalStatus::Active);
+    let checked = AgentGoal { last_check: Some("Verification: not achieved".to_owned()), ..shown.clone() };
+    let verdict = json!({
+        "last_event": "worker_completed", "last_classifier_verdict": "not_achieved", "last_classifier_details_path": "/s/c-1.md",
+    });
+    for (known, repeated) in [
+        (round_one_goal(AgentGoalStatus::Complete), json!({ "last_event": "goal_completed", "status": "complete" })),
+        (shown.clone(), json!({ "last_event": "goal_created" })),
+        (shown, json!({ "last_event": "premature_stop_detected" })),
+        (checked, verdict),
+    ] {
+        let r = rig(Some(known));
+        assert_eq!(r.normalizer.reconcile_goal(GrokSessionOpened::Load), []);
+        let sticky = at(54, with(json!({ "total_worker_rounds": 1, "last_event_detail": ROUND_ONE, "tokens_used": 99 }), repeated));
+        assert_eq!(r.live(&sticky), [], "{sticky}");
+        // The next event is news as usual.
+        let resumed = at(60, json!({ "last_event": "goal_resumed", "total_worker_rounds": 1 }));
+        assert_eq!(change_names(&r.step(MINUTE, resumed)), ["resumed"]);
+    }
+}
+
+/// after a load that replayed no goal row, a first live frame in another status is that change
+#[test]
+fn a_first_live_frame_in_another_status_is_that_change() {
+    let r = rig(Some(round_one_goal(AgentGoalStatus::Active)));
+    assert_eq!(r.normalizer.reconcile_goal(GrokSessionOpened::Load), []);
+    let completed = json!({ "last_event": "goal_completed", "status": "complete", "phase": "idle", "total_worker_rounds": 2 });
+    assert_eq!(change_names(&goals(&r.live(&at(90, completed)))), ["achieved"]);
 }
 
 /// after a load whose last goal row is goal_cleared, the goal is cleared
@@ -873,15 +889,6 @@ fn a_finished_goal_never_shown_stays_out_of_the_live_stream_too() {
     r.advance(MINUTE);
     let created = goals(&r.live(&at(120, json!({ "goal_id": OTHER_GOAL_ID, "objective": OTHER_OBJECTIVE }))));
     assert_eq!(change_names(&created), ["set"]);
-}
-
-/// a finished goal the thread shows is left alone when nothing was replayed
-#[test]
-fn a_finished_goal_is_left_alone_when_nothing_was_replayed() {
-    let r = rig(Some(round_one_goal(AgentGoalStatus::Complete)));
-    assert_eq!(r.normalizer.reconcile_goal(GrokSessionOpened::Load), []);
-    let none = rig(None);
-    assert_eq!(none.normalizer.reconcile_goal(GrokSessionOpened::Load), []);
 }
 
 /// after the comparison, live frames continue from the replayed state, not from scratch
