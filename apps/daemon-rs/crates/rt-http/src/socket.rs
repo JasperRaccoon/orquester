@@ -128,10 +128,6 @@ impl Socket {
     pub fn is_same(&self, other: &Socket) -> bool {
         Rc::ptr_eq(&self.0, &other.0)
     }
-    /// The same stream, whatever wraps it: how `server.emit("connection", duplex)` finds `req.socket` again.
-    pub fn is_stream(&self, stream: &dyn AnyStream) -> bool {
-        self.0.duplex.ptr_eq(stream)
-    }
     /// A handle that does not keep the socket alive.
     pub fn downgrade(&self) -> WeakSocket {
         WeakSocket(Rc::downgrade(&self.0))
@@ -210,10 +206,6 @@ impl Socket {
             Conn::Plain => self.0.duplex.end(),
         }
     }
-    /// `ref()`: nothing to do here (the process exits explicitly).
-    pub fn ref_(&self) {}
-    /// `unref()`: nothing to do here (the process exits explicitly).
-    pub fn unref(&self) {}
     /// `write(chunk)`.
     pub fn write(&self, chunk: impl IntoChunk) -> bool {
         self.write_raw(chunk.into_chunk(), None)

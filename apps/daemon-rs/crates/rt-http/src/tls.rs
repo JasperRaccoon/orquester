@@ -171,11 +171,7 @@ impl TlsSocket {
     pub fn net(&self) -> Option<&net::Socket> {
         if let Raw::Net(s) = &self.i.raw { Some(s) } else { None }
     }
-    /// `on("secureConnect", f)`: the handshake is over and the certificate good.
-    pub fn on_secure_connect(&self, f: impl Fn() + 'static) -> Subscription {
-        self.i.on_secure.on(move |()| f())
-    }
-    /// `once("secureConnect", f)`.
+    /// `once("secureConnect", f)`: the handshake is over and the certificate good.
     pub fn once_secure_connect(&self, f: impl Fn() + 'static) -> Subscription {
         self.i.on_secure.once(move |()| f())
     }
@@ -190,10 +186,6 @@ impl TlsSocket {
     /// `socket.authorizationError`: why the certificate was refused, also with `no_reject_unauthorized`.
     pub fn authorization_error(&self) -> Option<Error> {
         self.i.refusal()
-    }
-    /// `socket.alpnProtocol`.
-    pub fn alpn_protocol(&self) -> Option<String> {
-        self.i.conn.borrow().as_ref()?.alpn_protocol().map(|p| String::from_utf8_lossy(p).into_owned())
     }
 }
 
