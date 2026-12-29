@@ -91,6 +91,10 @@ impl Hub {
     fn add(&self, connection: &Rc<LocalBoxConnection>) {
         self.connections.borrow_mut().insert(connection.box_id().to_owned(), connection.clone());
     }
+    fn set_connected(&self, box_id: &str, connected: bool) {
+        self.connections.borrow()[box_id].set_connected(connected);
+        self.changes.emit(&(box_id.to_owned(), connected));
+    }
 }
 #[async_trait(?Send)]
 impl BoxHub for Hub {
@@ -285,13 +289,7 @@ async fn the_proxy_serves_a_chat_only_its_own_alias() {
     hub.add(&connection);
     hub.add(&built_in_server_box("m1", dir.path(), port));
     registry.set(record("b1"));
-    registry.set(StoredBox {
-        purpose: "machine".into(),
-        provider: "byo".into(),
-        machine_name: Some("Jasper".into()),
-        thread_id: Some(None),
-        ..record("m1")
-    });
+    registry.set(StoredBox { purpose: "machine".into(), provider: "byo".into(), machine_name: Some("Jasper".into()), thread_id: Some(None), ..record("m1") });
     agent_ssh.start().await.unwrap();
     agent_ssh.sync_machines(vec![MachineSshAccessEntry { machine_id: "ts:jasper".into(), box_id: "m1".into(), alias: "jasper".into() }]).await;
     agent_ssh.settled("t-1", "b1").await;
@@ -312,7 +310,7 @@ async fn the_proxy_serves_a_chat_only_its_own_alias() {
     let revoked = helper("orq-jasper", None).await;
     assert_eq!(revoked.code, Some(255));
     assert!(revoked.stderr.contains("not a live Orquester alias"), "{}", revoked.stderr);
-    connection.set_connected(false);
+    hub.set_connected("b1", false);
     let offline = helper("orq-b1", Some("t-1")).await;
     assert_eq!(offline.code, Some(255));
     assert!(offline.stderr.contains("offline"), "{}", offline.stderr);
@@ -331,12 +329,7 @@ async fn phase_1_a_lent_machine_gets_one_tagged_line_until_it_is_handed_back() {
     fs::write_file_with(&authorized, owners, WriteFileOptions::new().mode(0o600)).await.unwrap();
     hub.add(&plain_box("m1", &machine_home));
     let deadline = rt::time::now_ms() + 2 * 3_600_000;
-    let lent = StoredBox {
-        provider: "byo".into(),
-        machine_name: Some("Jasper PC".into()),
-        deadline_at: Some(Some(rt::date::iso(deadline))),
-        ..record("m1")
-    };
+    let lent = StoredBox { provider: "byo".into(), machine_name: Some("Jasper PC".into()), deadline_at: Some(Some(rt::date::iso(deadline))), ..record("m1") };
     registry.set(lent.clone());
     agent_ssh.start().await.unwrap();
 
@@ -360,8 +353,7 @@ async fn a_machine_handed_back_while_away_loses_its_line_at_its_next_connect() {
     let World { dir, registry, hub, agent_ssh, .. } = setup().await;
     dir.write("sshd/ssh_host_ed25519_key.pub", &format!("{HOST_KEY}\n"));
     let machine_home = dir.join("away-home");
-    let machine = plain_box("m2", &machine_home);
-    hub.add(&machine);
+    hub.add(&plain_box("m2", &machine_home));
     let lent = StoredBox { provider: "byo".into(), machine_name: Some("away".into()), ..record("m2") };
     registry.set(lent.clone());
     agent_ssh.start().await.unwrap();
@@ -369,14 +361,72 @@ async fn a_machine_handed_back_while_away_loses_its_line_at_its_next_connect() {
     let authorized = format!("{machine_home}/.ssh/authorized_keys");
     assert!(read(&authorized).await.contains("orquester chat=t-1 box=m2"));
 
-    machine.set_connected(false);
-    registry.set(StoredBox { purpose: "machine".into(), thread_id: Some(None), state: "offline".into(), ..lent.clone() });
+    hub.set_connected("m2", false);
+    registry.set(StoredBox { purpose: "machine".into(), thread_id: Some(None), state: "offline".into(), ..lent });
     agent_ssh.settled("t-1", "m2").await;
     assert!(read(&authorized).await.contains("orquester chat=t-1 box=m2"), "unreachable while away");
-    machine.set_connected(true);
-    registry.set(StoredBox { purpose: "machine".into(), thread_id: Some(None), state: "ready".into(), ..lent });
-    agent_ssh.settled("t-1", "m2").await;
+    hub.set_connected("m2", true);
+    // Waits for the work the connect started, and starts none itself.
+    agent_ssh.stop().await;
     assert_eq!(read(&authorized).await, "");
+}
+
+/// "a box that reconnects gets its keys again, though nothing about it changed"
+#[rt::test]
+async fn a_box_that_reconnects_gets_its_keys_again() {
+    let port = echo_server().await;
+    let World { dir, registry, hub, agent_ssh, .. } = setup().await;
+    let connection = built_in_server_box("b1", dir.path(), port);
+    hub.add(&connection);
+    registry.set(record("b1"));
+    agent_ssh.start().await.unwrap();
+    agent_ssh.settled("t-1", "b1").await;
+    connection.calls.borrow_mut().clear();
+
+    hub.set_connected("b1", false);
+    hub.set_connected("b1", true);
+    agent_ssh.settled("t-1", "b1").await;
+    assert_eq!(keys_pushed(&connection), Some(vec!["orquester chat=t-1 box=b1".to_owned()]));
+    agent_ssh.stop().await;
+}
+
+/// "an authorized_keys file too large to be read whole is left as it is: no alias without the built-in SSH server, one with it"
+#[rt::test]
+async fn an_authorized_keys_file_too_large_to_be_read_whole_is_left_as_it_is() {
+    let port = echo_server().await;
+    let World { dir, registry, hub, agent_ssh, .. } = setup().await;
+    dir.write("sshd/ssh_host_ed25519_key.pub", &format!("{HOST_KEY}\n"));
+    let padding = "# padding\n".repeat(110_000);
+    let owners = format!("{padding}ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOwnersLaptopKey000000000000000000000000 me@laptop\n");
+    hub.add(&plain_box("m1", &dir.join("m1-home")));
+    hub.add(&built_in_server_box("b1", dir.path(), port));
+    for id in ["m1", "b1"] {
+        dir.write(&format!("{id}-home/.ssh/authorized_keys"), &owners);
+        registry.set(record(id));
+    }
+    agent_ssh.start().await.unwrap();
+
+    assert_eq!(agent_ssh.settled("t-1", "m1").await, None);
+    assert_eq!(agent_ssh.settled("t-1", "b1").await.map(|info| info.alias).as_deref(), Some("orq-b1"));
+    for id in ["m1", "b1"] {
+        assert!(read(&dir.join(&format!("{id}-home/.ssh/authorized_keys"))).await == owners, "{id}'s file is unchanged");
+    }
+    agent_ssh.stop().await;
+}
+
+/// "two machines of the same name lent at the same time get an alias each"
+#[rt::test]
+async fn two_machines_of_the_same_name_get_an_alias_each() {
+    let port = echo_server().await;
+    let World { dir, registry, hub, agent_ssh, .. } = setup().await;
+    for (id, thread_id) in [("m1", "t-1"), ("m2", "t-2")] {
+        hub.add(&built_in_server_box(id, dir.path(), port));
+        let thread_id = Some(Some(thread_id.into()));
+        registry.set(StoredBox { provider: "byo".into(), machine_name: Some("Laptop".into()), thread_id, ..record(id) });
+    }
+    agent_ssh.start().await.unwrap();
+    assert_eq!(agent_ssh.settled("t-1", "m1").await.map(|info| info.alias).as_deref(), Some("orq-laptop"));
+    assert_eq!(agent_ssh.settled("t-2", "m2").await.map(|info| info.alias).as_deref(), Some("orq-laptop-2"));
     agent_ssh.stop().await;
 }
 
@@ -530,18 +580,27 @@ impl ProjectBoxForwardOpener for Forwards {
     }
 }
 
-/// "a box project's chat gets the alias in its own box, dialling a forward that goes through the same checks"
-#[rt::test]
-async fn a_box_projects_chat_gets_the_alias_in_its_own_box() {
+/// A box project `/work/app` in box `p1`, whose chat `t-1` owns the box `b1`; forwards listen on this machine.
+/// With the project's home and its box.
+async fn box_project() -> (World, String, Rc<LocalBoxConnection>) {
     let port = echo_server().await;
     let chats = Rc::new(Chats { open: RefCell::new(HashSet::from(["t-1", "t-2"])), project_path: Some("/work/app") });
-    let World { dir, registry, hub, chats, agent_ssh, .. } = setup_with(chats, Some(Rc::new(Forwards))).await;
+    let world = setup_with(chats, Some(Rc::new(Forwards))).await;
+    let World { dir, registry, hub, .. } = &world;
     let project_home = dir.join("project-home");
-    hub.add(&plain_box("p1", &project_home));
+    let project_box = plain_box("p1", &project_home);
+    hub.add(&project_box);
     let project = StoredBoxProject { path: "/work/app".into(), ..Default::default() };
     registry.set(StoredBox { purpose: "project".into(), thread_id: Some(None), project: Some(Some(project)), ..record("p1") });
     hub.add(&built_in_server_box("b1", dir.path(), port));
     registry.set(record("b1"));
+    (world, project_home, project_box)
+}
+
+/// "a box project's chat gets the alias in its own box, dialling a forward that goes through the same checks"
+#[rt::test]
+async fn a_box_projects_chat_gets_the_alias_in_its_own_box() {
+    let (World { dir: _dir, chats, agent_ssh, .. }, project_home, _) = box_project().await;
     agent_ssh.start().await.unwrap();
 
     let info = agent_ssh.settled("t-1", "b1").await;
@@ -561,6 +620,27 @@ async fn a_box_projects_chat_gets_the_alias_in_its_own_box() {
     agent_ssh.chat_closed("t-1").await;
     assert!(!fs::exists(&box_conf).await);
     assert!(!fs::exists(&format!("{box_dir}/keys/orq-b1")).await);
+    agent_ssh.stop().await;
+}
+
+/// "an alias whose pin could not be written into the project box is not offered, and the next reconcile writes it"
+#[rt::test]
+async fn an_alias_whose_pin_could_not_be_written_is_offered_once_it_is() {
+    let (World { dir: _dir, agent_ssh, .. }, project_home, project_box) = box_project().await;
+    let write_file = project_box.write_file.borrow().clone();
+    let working = write_file.clone();
+    project_box.write_file.replace(Rc::new(move |path, data, options| {
+        if path.ends_with("/known_hosts") {
+            return Box::pin(async { Err(Error::new("timed out")) });
+        }
+        write_file(path, data, options)
+    }));
+    agent_ssh.start().await.unwrap();
+    assert_eq!(agent_ssh.settled("t-1", "b1").await, None);
+
+    project_box.write_file.replace(working);
+    assert_eq!(agent_ssh.settled("t-1", "b1").await.map(|info| info.alias).as_deref(), Some("orq-b1"));
+    assert_eq!(read(&format!("{project_home}/.ssh/orquester/known_hosts")).await, format!("orq-b1 {HOST_KEY}\n"));
     agent_ssh.stop().await;
 }
 

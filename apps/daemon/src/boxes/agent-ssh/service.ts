@@ -47,21 +47,19 @@ import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { chmod, mkdir, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import type { Duplex, Readable } from "node:stream";
+import type { Duplex } from "node:stream";
 import { fileURLToPath } from "node:url";
 
 import {
   agentSshAlias,
   agentSshAliasName,
   agentSshKeyComment,
-  AGENT_SSH_ALIAS_PREFIX,
   type AgentSshKeyTag,
   type SshProxyRequest
 } from "@orquester/api";
 import {
   agentChatThreadSshDir,
   agentChatThreadSshKeyPath,
-  machineSshDir,
   machineSshKeyPath,
   managedSshConfigDir,
   managedSshConfigPath,
@@ -73,6 +71,7 @@ import {
 import type { MachineSshAccessEntry, MachineSshAccessPort } from "../../machines/ports.ts";
 import type { BoxConnection, BoxHub, BoxRegistry } from "../contracts.ts";
 import type { ProjectBoxForward, ProjectBoxForwards } from "../temporary/project-forwards.ts";
+import { readBoxText } from "../tooling/install.ts";
 import { authorizedKeyLine, rewriteAuthorizedKeys } from "./authorized-keys.ts";
 import { SshProxyServer, type SshProxyOutcome } from "./proxy-server.ts";
 import { normalizeHostKey, parseKnownHosts, parseManagedConfig, renderAliasConfig, renderKnownHosts, withIncludeLine, withoutIncludeLine } from "./ssh-files.ts";
@@ -125,10 +124,6 @@ export interface AgentSshDeps {
   includeSetting(): Promise<boolean>;
   /** The node that runs the helper. Default: this process's. */
   nodePath?: string;
-  /** Default {@link SSH_PROXY_HELPER_PATH}. */
-  helperPath?: string;
-  /** Default `ssh-keygen` (from PATH). */
-  sshKeygen?: string;
   /** Tests: where Phase 1 reads the sshd host keys in the box. */
   sshdHostKeyFiles?: readonly string[];
   now?: () => number;
@@ -164,12 +159,13 @@ interface Wanted {
 /** An alias's copy in a box project's own box. */
 interface Placement {
   readonly threadId: string;
-  readonly name: string;
   readonly alias: string;
   readonly forward: ProjectBoxForward;
   readonly home: string;
   /** What was written, to skip a rewrite that changes nothing. */
   readonly written: string;
+  /** The box's known_hosts holds its pins: offered to the chat only then. */
+  pinned: boolean;
 }
 
 const keyOf = (boxId: string, threadId: string | null) => `${boxId}/${threadId ?? "*"}`;
@@ -181,15 +177,6 @@ function errorText(error: unknown): string {
 /** One POSIX shell word, for the commands shown to agents. */
 function shellWord(value: string): string {
   return /^[A-Za-z0-9_./:@%+=-]+$/.test(value) ? value : `'${value.replace(/'/g, `'\\''`)}'`;
-}
-
-async function readBoxText(connection: BoxConnection, path: string): Promise<string | null> {
-  const info = await connection.request("fs.stat", { path }, { timeoutMs: BOX_REQUEST_TIMEOUT_MS });
-  if (!info || info.kind !== "file") return null;
-  const stream: Readable = await connection.readFile(path, { length: MAX_BOX_FILE_BYTES });
-  const chunks: Buffer[] = [];
-  for await (const chunk of stream) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as string));
-  return Buffer.concat(chunks).toString("utf8");
 }
 
 async function ensureBoxDir(connection: BoxConnection, path: string): Promise<void> {
@@ -240,15 +227,7 @@ async function applySshConfigInclude(home: string, enabled: boolean): Promise<vo
   }
   const next = enabled ? withIncludeLine(content) : withoutIncludeLine(content);
   if (next === content) return;
-  const tmp = `${target}.orquester-${randomBytes(4).toString("hex")}`;
-  try {
-    await writeFile(tmp, next, { mode });
-    await chmod(tmp, mode);
-    await rename(tmp, target);
-  } catch (error) {
-    await rm(tmp, { force: true });
-    throw error;
-  }
+  await writePrivateFile(target, next, mode);
 }
 
 export class AgentSsh {
@@ -271,6 +250,8 @@ export class AgentSsh {
   private chatsKnown = false;
   private readonly unsubscribers: (() => void)[] = [];
   private files: Promise<void> = Promise.resolve();
+  /** Aliases are issued one at a time over all boxes, so that no two of them choose the same name. */
+  private issuing: Promise<void> = Promise.resolve();
   /** The Include line is in `~/.ssh/config` (the setting is on and writing it worked). */
   private includeActive = false;
   private proxy: SshProxyServer | null = null;
@@ -301,7 +282,7 @@ export class AgentSsh {
       this.warn("agent SSH: the Include setting could not be read; leaving ~/.ssh/config alone", error);
     }
     // Both ways: a line left by a run whose removal failed goes too (a file without it is not written).
-    if (include !== null) await this.applyInclude(include);
+    if (include !== null) await this.setIncludeEnabled(include);
     await this.recover();
     const proxy = new SshProxyServer({
       socketPath: sshProxySocketPath(this.deps.baseDir),
@@ -348,9 +329,9 @@ export class AgentSsh {
     const alias = this.aliases.get(keyOf(boxId, threadId));
     if (!alias?.ready) return null;
     const placed = this.placementOf(threadId, alias.name);
-    if (placed) return { alias: alias.alias, command: `ssh -F ${shellWord(`${placed.home}/.ssh/orquester/${alias.name}.conf`)} ${alias.alias}` };
+    if (placed?.pinned) return { alias: alias.alias, command: `ssh -F ${shellWord(`${placed.home}/.ssh/orquester/${alias.name}.conf`)} ${alias.alias}` };
     // A box project's chat runs ssh in its box, where the host's config is out of reach.
-    if (this.chatInBox(threadId)) return null;
+    if (this.chatProjectBox(threadId) !== null) return null;
     return { alias: alias.alias, command: this.hostCommand(alias) };
   }
 
@@ -429,7 +410,14 @@ export class AgentSsh {
 
   /** The `agentPrefs.sshConfigInclude` setting changed: the line goes in or out at once. */
   async setIncludeEnabled(enabled: boolean): Promise<void> {
-    await this.applyInclude(enabled);
+    // Off at once: until the line is surely in, agents are shown the `-F` form, which always works.
+    this.includeActive = false;
+    try {
+      await this.serialFiles(() => applySshConfigInclude(this.deps.home, enabled));
+      this.includeActive = enabled;
+    } catch (error) {
+      this.warn(`agent SSH: the Include line could not be ${enabled ? "added to" : "removed from"} ~/.ssh/config`, error);
+    }
   }
 
   // -------------------------------------------------------------------------
@@ -503,7 +491,10 @@ export class AgentSsh {
         existing.expiresAt = want.expiresAt;
         continue;
       }
-      await this.issueOnHost(boxId, want).catch((error) => this.warn("agent SSH: an alias could not be issued", error, { boxId }));
+      this.issuing = this.issuing
+        .then(() => this.issueOnHost(boxId, want))
+        .catch((error) => this.warn("agent SSH: an alias could not be issued", error, { boxId }));
+      await this.issuing;
     }
     await this.syncBox(boxId, fresh);
     await this.writeKnownHosts();
@@ -554,10 +545,6 @@ export class AgentSsh {
     if (!projectPath) return null;
     const location = this.deps.registry.locate(projectPath);
     return location.kind === "box" ? location.boxId : null;
-  }
-
-  private chatInBox(threadId: string): boolean {
-    return this.chatProjectBox(threadId) !== null;
   }
 
   /** A name no live alias holds (a machine-level name moves a chat's alias that held it aside). */
@@ -681,7 +668,13 @@ export class AgentSsh {
     const exists = (await connection.request("fs.stat", { path }, { timeoutMs: BOX_REQUEST_TIMEOUT_MS })) !== null;
     if (!exists && aliases.length === 0) return;
     if (exists) path = await connection.request("fs.realpath", { path }, { timeoutMs: BOX_REQUEST_TIMEOUT_MS });
-    const content = exists ? ((await readBoxText(connection, path)) ?? "") : "";
+    const content = exists ? await readBoxText(connection, path, MAX_BOX_FILE_BYTES) : "";
+    if (content === null) {
+      // Written back from what was read, a file not read whole would lose the owner's keys.
+      if (aliases.length > 0) throw new Error("authorized_keys is not a regular file of at most 1 MiB; it is left as it is.");
+      this.deps.logger?.warn("agent SSH: authorized_keys is not a regular file of at most 1 MiB; lines Orquester left there stay", { boxId });
+      return;
+    }
     const lines = aliases
       .filter((alias) => alias.publicKey !== null)
       .map((alias) => authorizedKeyLine(alias.publicKey!, agentSshKeyComment({ threadId: alias.threadId, boxId }), alias.expiresAt));
@@ -695,7 +688,7 @@ export class AgentSsh {
   private async readSshdHostKeys(connection: BoxConnection): Promise<string[]> {
     const keys: string[] = [];
     for (const path of this.deps.sshdHostKeyFiles ?? SSHD_HOST_KEY_FILES) {
-      const text = await readBoxText(connection, path).catch(() => null);
+      const text = await readBoxText(connection, path, MAX_BOX_FILE_BYTES).catch(() => null);
       const key = text ? normalizeHostKey(text) : null;
       if (key) keys.push(key);
     }
@@ -775,16 +768,20 @@ export class AgentSsh {
           await connection.writeFile(`${dir}/${alias.name}.conf`, conf, { mode: 0o600 });
           changed = true;
         }
-        current.set(alias.name, { threadId: alias.threadId!, name: alias.name, alias: alias.alias, forward, home, written });
+        const pinned = existing?.written === written && existing.pinned;
+        current.set(alias.name, { threadId: alias.threadId!, alias: alias.alias, forward, home, written, pinned });
       }
       if (changed) {
         const pins = new Map<string, readonly string[]>();
         for (const alias of wanted) if (current.has(alias.name)) pins.set(alias.alias, alias.hostKeys);
         await connection.writeFile(`${dir}/known_hosts`, renderKnownHosts(pins), { mode: 0o600 });
+        for (const placement of current.values()) placement.pinned = true;
         await this.sweepBoxDir(connection, dir, current);
       }
     } catch (error) {
       this.warn("agent SSH: a box project's ssh files could not be written", error, { boxId: projectBoxId });
+      // The next reconcile writes and sweeps everything again.
+      this.fresh.add(projectBoxId);
     }
     this.storePlacements(projectBoxId, current);
   }
@@ -823,7 +820,7 @@ export class AgentSsh {
       await this.serialFiles(() => rm(path, { force: true }));
       return;
     }
-    const proxy = [this.deps.nodePath ?? process.execPath, this.deps.helperPath ?? SSH_PROXY_HELPER_PATH, sshProxySocketPath(this.deps.baseDir), alias.alias];
+    const proxy = [this.deps.nodePath ?? process.execPath, SSH_PROXY_HELPER_PATH, sshProxySocketPath(this.deps.baseDir), alias.alias];
     if (alias.threadId !== null) proxy.push(alias.threadId);
     const content = renderAliasConfig({
       alias: alias.alias,
@@ -858,7 +855,7 @@ export class AgentSsh {
     const tmp = `${keyPath}.tmp-${randomBytes(4).toString("hex")}`;
     try {
       await new Promise<void>((resolve, reject) => {
-        const child = execFile(this.deps.sshKeygen ?? "ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-C", comment, "-f", tmp], { timeout: 30_000 }, (error) =>
+        const child = execFile("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-C", comment, "-f", tmp], { timeout: 30_000 }, (error) =>
           error ? reject(new Error(`ssh-keygen failed (${(error as NodeJS.ErrnoException).code ?? "error"})`)) : resolve()
         );
         child.stdin?.end();
@@ -886,7 +883,7 @@ export class AgentSsh {
       if (!file.endsWith(".conf")) continue;
       const name = file.slice(0, -".conf".length);
       const parsed = parseManagedConfig(await readFile(join(this.configDir, file), "utf8").catch(() => ""));
-      if (!parsed || parsed.alias !== agentSshAlias(name) || !parsed.alias.startsWith(AGENT_SSH_ALIAS_PREFIX)) continue;
+      if (!parsed || parsed.alias !== agentSshAlias(name)) continue;
       const { tag } = parsed;
       const keyPath = tag.threadId === null ? machineSshKeyPath(this.deps.baseDir, parsed.alias) : agentChatThreadSshKeyPath(this.deps.baseDir, tag.threadId, parsed.alias);
       const publicKey = normalizeHostKey(await readFile(`${keyPath}.pub`, "utf8").catch(() => ""));
@@ -916,17 +913,6 @@ export class AgentSsh {
     for (const alias of this.aliases.values()) {
       if (alias.threadId !== null || this.machinesSynced || this.machineEntries.has(alias.boxId)) continue;
       this.machineEntries.set(alias.boxId, { machineId: "", boxId: alias.boxId, alias: alias.name });
-    }
-  }
-
-  private async applyInclude(enabled: boolean): Promise<void> {
-    // Off at once: until the line is surely in, agents are shown the `-F` form, which always works.
-    this.includeActive = false;
-    try {
-      await this.serialFiles(() => applySshConfigInclude(this.deps.home, enabled));
-      this.includeActive = enabled;
-    } catch (error) {
-      this.warn(`agent SSH: the Include line could not be ${enabled ? "added to" : "removed from"} ~/.ssh/config`, error);
     }
   }
 
