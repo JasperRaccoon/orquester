@@ -29,9 +29,9 @@ import {
   type KnowledgeConceptMergesFile
 } from "@orquester/config";
 import { EMBEDDING_MODEL_ID } from "../install/pins.ts";
-import type { KnowledgeLogger } from "../store/errors.ts";
+import { type KnowledgeLogger, notifyListeners } from "../store/errors.ts";
 import { writeFileAtomic } from "../store/fs.ts";
-import { ConceptVectors, type ConceptVectorSet } from "./concept-vectors.ts";
+import { ConceptVectors, type ConceptVectorSet, PAUSE_EVERY_ROWS, dot, nextTurn } from "./concept-vectors.ts";
 import type { KnowledgeEmbedderSource } from "./embedder.ts";
 import type { GraphConcept, KnowledgeGraph } from "./graph.ts";
 import type { KnowledgeScope } from "./visibility.ts";
@@ -538,15 +538,6 @@ export function conceptMergeId(type: string, conceptIds: readonly string[]): str
 export function keptConcept<T extends PlanConcept>(concepts: readonly T[]): T {
   return [...concepts].sort((a, b) => b.entryCount - a.entryCount || a.name.length - b.name.length || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))[0]!;
 }
-
-function dot(a: Float32Array, b: Float32Array): number {
-  let sum = 0;
-  for (let i = 0; i < a.length; i += 1) sum += a[i]! * b[i]!;
-  return sum;
-}
-
-const PAUSE_EVERY_ROWS = 16;
-const nextTurn = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
 
 /**
  * The merges after a planning pass: every existing merge stays (its concepts that exist are seeded
@@ -1137,13 +1128,7 @@ export class KnowledgeConceptMerges {
         this.applyOverlay();
       }
       if (!this.stopped) {
-        for (const listener of [...this.plannedListeners]) {
-          try {
-            listener();
-          } catch (error) {
-            this.logger.warn(`knowledge: a concept planning listener failed (${(error as Error).message})`);
-          }
-        }
+        notifyListeners(this.plannedListeners, [], (error) => this.logger.warn(`knowledge: a concept planning listener failed (${(error as Error).message})`));
       }
     }).catch((error: Error) => this.logger.warn(`knowledge: planning concept merges failed (${error.message})`));
   }
@@ -1153,13 +1138,7 @@ export class KnowledgeConceptMerges {
     const before = JSON.stringify(this.graph.conceptMerges());
     this.graph.setConceptMerges(this.file.merges);
     if (!notify || JSON.stringify(this.graph.conceptMerges()) === before) return;
-    for (const listener of this.listeners) {
-      try {
-        listener();
-      } catch (error) {
-        this.logger.warn(`knowledge: a concept merges listener failed (${(error as Error).message})`);
-      }
-    }
+    notifyListeners(this.listeners, [], (error) => this.logger.warn(`knowledge: a concept merges listener failed (${(error as Error).message})`));
   }
 
   private async read(): Promise<void> {

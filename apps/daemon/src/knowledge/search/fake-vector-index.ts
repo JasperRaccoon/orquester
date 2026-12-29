@@ -5,6 +5,7 @@
  */
 
 import type { KnowledgeVectorHit, KnowledgeVectorIndex, KnowledgeVectorThresholds } from "../ports.ts";
+import { dot } from "./concept-vectors.ts";
 
 export const FAKE_THRESHOLDS: KnowledgeVectorThresholds = Object.freeze({ minimum: 0.3, good: 0.5, strong: 0.7, duplicate: 0.9 });
 
@@ -15,12 +16,6 @@ function normalize(vector: ArrayLike<number>): Float32Array {
   norm = Math.sqrt(norm) || 1;
   for (let i = 0; i < out.length; i += 1) out[i]! /= norm;
   return out;
-}
-
-function dot(a: Float32Array, b: Float32Array): number {
-  let sum = 0;
-  for (let i = 0; i < a.length; i += 1) sum += a[i]! * b[i]!;
-  return sum;
 }
 
 /** The unit vector along `axis` in `dims` dimensions. */

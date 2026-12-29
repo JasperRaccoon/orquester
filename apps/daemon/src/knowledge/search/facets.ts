@@ -6,6 +6,7 @@
 
 import { KNOWLEDGE_FACET_MAX_VALUES, type KnowledgeCollection, type KnowledgeEntryMeta, type KnowledgeFacetCount, type KnowledgeFacets } from "@orquester/api";
 import { entryYear, normalizeAuthor } from "./filters.ts";
+import { oneLine } from "./text.ts";
 import { type KnowledgeScope, UNFILED, visibleCollections } from "./visibility.ts";
 
 /** One facet value being counted: the spellings seen for it, so the most used one names it. */
@@ -41,8 +42,6 @@ function mostUsed(tally: ReadonlyMap<string, number>): string {
   return best;
 }
 
-const collapse = (value: string): string => value.replace(/\s+/g, " ").trim();
-
 /** Most frequent first, then by label, then by value; at most KNOWLEDGE_FACET_MAX_VALUES. */
 function topByCount(values: KnowledgeFacetCount[]): KnowledgeFacetCount[] {
   return values
@@ -75,11 +74,11 @@ export function computeKnowledgeFacets(
   const seesUnfiled = scope.canSee === null;
 
   for (const meta of metas) {
-    const kind = collapse(meta.kind);
+    const kind = oneLine(meta.kind);
     if (kind.length > 0) bump(kinds, kind.toLowerCase(), kind);
 
-    const handle = meta.handle ? collapse(meta.handle).replace(/^@+/, "") : "";
-    const author = meta.author ? collapse(meta.author) : "";
+    const handle = meta.handle ? oneLine(meta.handle).replace(/^@+/, "") : "";
+    const author = meta.author ? oneLine(meta.author) : "";
     if (handle.length > 0) bump(authors, `@${normalizeAuthor(handle)}`, handle, author || null);
     else if (author.length > 0) bump(authors, normalizeAuthor(author), author);
 

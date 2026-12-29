@@ -41,7 +41,7 @@ import {
   type KnowledgeConceptFamilyRecord
 } from "@orquester/config";
 import type { KnowledgeRoundTask, KnowledgeRoundTaskOptions, KnowledgeRoundTaskSource } from "../ports.ts";
-import type { KnowledgeLogger } from "../store/errors.ts";
+import { type KnowledgeLogger, notifyListeners } from "../store/errors.ts";
 import { loadStoreFile, writeFileAtomic } from "../store/fs.ts";
 import type { ConceptAttribution } from "./concept-attribution.ts";
 import type { ConceptFamily } from "./concept-families.ts";
@@ -55,13 +55,13 @@ import {
   bySourceOrder,
   conceptMembersHash,
   numbersOf,
-  oneLine,
   validatePositions,
   type RankedEntry
 } from "./concept-summaries.ts";
 import { isSurveyEntry } from "./contradictions.ts";
 import { relevantExcerpt } from "./excerpts.ts";
 import type { GraphConcept } from "./graph.ts";
+import { oneLine } from "./text.ts";
 
 export const FAMILY_SUMMARY_STEP = "family-summary";
 /** Families named per round at most. */
@@ -379,13 +379,7 @@ export class KnowledgeConceptFamilySummaries implements KnowledgeConceptFamilySu
     });
     this.chain = run.catch(() => undefined);
     await run.catch((error: unknown) => this.logger.warn(`knowledge: a family summary could not be saved (${String(error)})`));
-    for (const listener of [...this.changeListeners]) {
-      try {
-        listener();
-      } catch (error) {
-        this.logger.warn(`knowledge: a family summaries listener failed (${String(error)})`);
-      }
-    }
+    notifyListeners(this.changeListeners, [], (error) => this.logger.warn(`knowledge: a family summaries listener failed (${String(error)})`));
   }
 
   private setFile(file: KnowledgeConceptFamiliesFile): void {

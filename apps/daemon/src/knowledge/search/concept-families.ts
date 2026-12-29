@@ -30,8 +30,9 @@
 
 import { createHash } from "node:crypto";
 import { EMBEDDING_MODEL_ID } from "../install/pins.ts";
-import type { KnowledgeLogger } from "../store/errors.ts";
+import { type KnowledgeLogger, notifyListeners } from "../store/errors.ts";
 import { conceptNameTokens } from "./concept-merges.ts";
+import { dot, nextTurn } from "./concept-vectors.ts";
 import type { GraphConcept } from "./graph.ts";
 
 /** Types grouped into families: claims and the things claims are about (concept summaries' `CLAIM_TYPES`). */
@@ -207,12 +208,6 @@ export interface ConceptFamiliesInput {
   vocabulary: FamilyVocabulary;
 }
 
-function dot(a: Float32Array, b: Float32Array): number {
-  let sum = 0;
-  for (let i = 0; i < a.length; i += 1) sum += a[i]! * b[i]!;
-  return sum;
-}
-
 /** The family id of a member set ({@link ConceptFamily.id}). */
 export function conceptFamilyId(type: string, members: readonly string[]): string {
   const anchor = [...members].sort()[0] ?? "";
@@ -383,7 +378,6 @@ export async function planConceptFamilies(input: ConceptFamiliesInput, pause: ()
 }
 
 const PAUSE_EVERY_ROWS = 32;
-const nextTurn = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
 
 /** The current graph's concepts as families read them (a merge: its sources' names and vectors). */
 export function familyConceptsOf(concepts: readonly GraphConcept[]): FamilyConcept[] {
@@ -527,12 +521,6 @@ export class KnowledgeConceptFamilies implements KnowledgeConceptFamiliesPort {
     this.byConcept = new Map(families.flatMap((family) => family.concepts.map((id) => [id, family] as const)));
     if (JSON.stringify(families) === before) return;
     this.rev += 1;
-    for (const listener of [...this.listeners]) {
-      try {
-        listener();
-      } catch (error) {
-        this.logger.warn(`knowledge: a concept families listener failed (${(error as Error).message})`);
-      }
-    }
+    notifyListeners(this.listeners, [], (error) => this.logger.warn(`knowledge: a concept families listener failed (${(error as Error).message})`));
   }
 }

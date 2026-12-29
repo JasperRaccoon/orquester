@@ -51,13 +51,14 @@ import {
   type KnowledgeConceptSummaryRecord
 } from "@orquester/config";
 import type { KnowledgeRoundTask, KnowledgeRoundTaskOptions, KnowledgeRoundTaskSource } from "../ports.ts";
-import type { KnowledgeLogger } from "../store/errors.ts";
+import { type KnowledgeLogger, notifyListeners } from "../store/errors.ts";
 import { loadStoreFile, writeFileAtomic } from "../store/fs.ts";
 import type { ConceptAttribution } from "./concept-attribution.ts";
 import { conceptExcerpt } from "./concept-merge-checks.ts";
 import { isSurveyEntry } from "./contradictions.ts";
 import { relevantExcerpt } from "./excerpts.ts";
 import type { GraphConcept } from "./graph.ts";
+import { oneLine } from "./text.ts";
 
 export const CONCEPT_SUMMARY_STEP = "concept-summary";
 /** Concepts summarized per round at most. */
@@ -106,8 +107,6 @@ export interface ConceptSummaryConcept {
   aliases: readonly string[];
   description: string | null;
 }
-
-export const oneLine = (text: string): string => text.replace(/\s+/g, " ").trim();
 
 /** The line an attributed entry carries in a task (`concept-attribution.ts`). */
 export const ATTRIBUTED_NOTE = "Linked: through its author, whom another entry names as recommending this; it may use other words for it.";
@@ -420,13 +419,7 @@ export class KnowledgeConceptSummaries implements KnowledgeConceptSummariesPort,
     });
     this.chain = run.catch(() => undefined);
     await run.catch((error: unknown) => this.logger.warn(`knowledge: a concept summary could not be saved (${String(error)})`));
-    for (const listener of [...this.changeListeners]) {
-      try {
-        listener();
-      } catch (error) {
-        this.logger.warn(`knowledge: a concept summaries listener failed (${String(error)})`);
-      }
-    }
+    notifyListeners(this.changeListeners, [], (error) => this.logger.warn(`knowledge: a concept summaries listener failed (${String(error)})`));
   }
 
   private setFile(file: KnowledgeConceptSummariesFile): void {

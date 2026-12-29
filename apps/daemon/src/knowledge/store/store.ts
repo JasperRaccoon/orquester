@@ -34,7 +34,7 @@ import {
 } from "@orquester/config";
 import type { KnowledgeEntryChange, KnowledgeStorePort } from "../ports.ts";
 import { parseEntryFile, renderMykgInput, serializeEntryFile } from "./entry-file.ts";
-import { KnowledgeError, type KnowledgeLogger } from "./errors.ts";
+import { KnowledgeError, type KnowledgeLogger, notifyListeners } from "./errors.ts";
 import { isTempName, readTextOrNull, removeIfExists, writeFileAtomic } from "./fs.ts";
 import { newKnowledgeCollectionId, newKnowledgeEntryId } from "./ids.ts";
 import {
@@ -209,13 +209,7 @@ export class KnowledgeStore implements KnowledgeStorePort {
       });
     } finally {
       if (changed.length > 0) {
-        for (const listener of this.linkStateListeners) {
-          try {
-            listener(changed);
-          } catch (error) {
-            this.logger.error(`knowledge: a link-state listener failed (${(error as Error).message})`);
-          }
-        }
+        notifyListeners(this.linkStateListeners, [changed], (error) => this.logger.error(`knowledge: a link-state listener failed (${(error as Error).message})`));
       }
     }
   }
@@ -749,13 +743,7 @@ export class KnowledgeStore implements KnowledgeStorePort {
   }
 
   private emit(change: KnowledgeEntryChange): void {
-    for (const listener of this.listeners) {
-      try {
-        listener(change);
-      } catch (error) {
-        this.logger.error(`knowledge: a store listener failed (${(error as Error).message})`);
-      }
-    }
+    notifyListeners(this.listeners, [change], (error) => this.logger.error(`knowledge: a store listener failed (${(error as Error).message})`));
   }
 
   private entryPath(id: string): string {

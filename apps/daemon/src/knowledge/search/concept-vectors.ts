@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { KnowledgeLogger } from "../store/errors.ts";
+import { type KnowledgeLogger, notifyListeners } from "../store/errors.ts";
 import type { KnowledgeEmbedder, KnowledgeEmbedderSource } from "./embedder.ts";
 import { VectorCache } from "./vector-cache.ts";
 
@@ -48,7 +48,17 @@ export interface ConceptVectorsOptions {
   pause?: () => Promise<void>;
 }
 
-const nextTurn = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
+/** One turn of the event loop: the pause of the concept modules where none is injected. */
+export const nextTurn = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
+/** Rows of concept comparisons between two pauses. */
+export const PAUSE_EVERY_ROWS = 16;
+
+/** The dot product of two vectors: the cosine, both being L2-normalized. NaN when `b` is the shorter one. */
+export function dot(a: Float32Array, b: Float32Array): number {
+  let sum = 0;
+  for (let i = 0; i < a.length; i += 1) sum += a[i]! * b[i]!;
+  return sum;
+}
 
 /**
  * Concept vectors: every concept of the graph embedded with the
@@ -195,12 +205,6 @@ export class ConceptVectors {
     if (this.stopped || this.embedders.current() !== embedder) return;
     await cache.retain(live).catch(() => undefined);
     this.set = { modelId: embedder.modelId, vectors };
-    for (const listener of this.listeners) {
-      try {
-        listener();
-      } catch (error) {
-        this.logger.warn(`knowledge: a concept vectors listener failed (${(error as Error).message})`);
-      }
-    }
+    notifyListeners(this.listeners, [], (error) => this.logger.warn(`knowledge: a concept vectors listener failed (${(error as Error).message})`));
   }
 }

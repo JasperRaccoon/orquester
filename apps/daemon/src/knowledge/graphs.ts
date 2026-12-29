@@ -69,6 +69,7 @@ import {
   type KnowledgeGraphRecordConfig
 } from "@orquester/config";
 
+import { oneLine } from "./search/text.ts";
 import { KnowledgeError, type KnowledgeLogger } from "./store/errors.ts";
 import { readTextOrNull, writeFileAtomic } from "./store/fs.ts";
 import { newKnowledgeGraphId, newKnowledgeLineageId } from "./store/ids.ts";
@@ -156,10 +157,6 @@ async function namesIn(dir: string): Promise<string[]> {
     if (isNotFound(error)) return [];
     throw error;
   }
-}
-
-function oneLine(text: string): string {
-  return text.replace(/\s+/g, " ").trim();
 }
 
 export class KnowledgeGraphRegistry {

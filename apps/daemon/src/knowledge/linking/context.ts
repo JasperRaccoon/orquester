@@ -31,6 +31,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { knowledgeWorkerTextSize, type KnowledgeConceptRef } from "@orquester/api";
 import type { KnowledgeStorePort, KnowledgeVectorIndex } from "../ports.ts";
+import { oneLine } from "../search/text.ts";
 import type { InboxTaskEnvelope } from "./inbox.ts";
 import { MYKG_CHUNK_TOKENS } from "./mykg-config.ts";
 
@@ -161,10 +162,6 @@ export function neighbourContextBlock(entryId: string, view: KnowledgeLinkGraphV
     fit += 1;
   }
   return fit === 0 ? null : [head, ...lines.slice(0, fit)].join("\n");
-}
-
-function oneLine(text: string): string {
-  return text.replace(/\s+/g, " ").trim();
 }
 
 /** The document a Pass 2 prompt extracts from (after its last `DOCUMENT` header), or null. */

@@ -66,9 +66,12 @@ import {
 } from "@orquester/config";
 import type { KnowledgeConceptRef, KnowledgeEntry } from "@orquester/api";
 import type { KnowledgePairCheck, KnowledgePairChecksPort, KnowledgeRoundTask, KnowledgeRoundTaskSource } from "../ports.ts";
+import { dot } from "../search/concept-vectors.ts";
 import { isSurveyEntry, noteUsesSideLetters, sideNames, stripNonConflictSentences } from "../search/contradictions.ts";
 import { relevantExcerpt, type Excerpt } from "../search/excerpts.ts";
 import { normalizeAuthor } from "../search/filters.ts";
+import { oneLine } from "../search/text.ts";
+import { notifyListeners } from "../store/errors.ts";
 import { readTextOrNull } from "../store/fs.ts";
 import type { KnowledgeLinkGraphView } from "./context.ts";
 import { INBOX_DIR, OUTBOX_DIR, readEnvelope } from "./inbox.ts";
@@ -402,13 +405,7 @@ export class KnowledgePairChecks implements KnowledgePairChecksPort {
   }
 
   private emit(): void {
-    for (const listener of [...this.listeners]) {
-      try {
-        listener();
-      } catch (error) {
-        this.options.logger?.warn("knowledge pair checks: a listener failed", { error: String(error) });
-      }
-    }
+    notifyListeners(this.listeners, [], (error) => this.options.logger?.warn("knowledge pair checks: a listener failed", { error: String(error) }));
   }
 }
 
@@ -771,9 +768,7 @@ export async function pairCheckCandidates(options: PairCheckCandidatesOptions): 
     const x = vectors.get(a);
     const y = vectors.get(b);
     if (!x || !y || x.length !== y.length) return null;
-    let dot = 0;
-    for (let d = 0; d < x.length; d += 1) dot += x[d]! * y[d]!;
-    return dot;
+    return dot(x, y);
   };
   const found = new Map<string, PairCandidate>();
   const consider = (x: string, y: string, sim: number | null, reason: PairCandidateReason, focus: readonly KnowledgeConceptRef[] = []): void => {
@@ -853,9 +848,7 @@ export async function pairCheckCandidates(options: PairCheckCandidatesOptions): 
           if (j === i || (j < i && y.name.numbers.size > 0)) continue;
           const unsaid = ADVICE_TYPES.has(x.concept.type);
           if (!numbersDiffer(x.name, y.name, unsaid) || x.vector.length !== y.vector.length) continue;
-          let sim = 0;
-          for (let d = 0; d < x.vector.length; d += 1) sim += x.vector[d]! * y.vector[d]!;
-          const sameClaim = sim >= PAIR_CHECK_NUMBERS_MIN_SIMILARITY && numbersOnlyDiffer(x.name, y.name, unsaid);
+          const sameClaim = dot(x.vector, y.vector) >= PAIR_CHECK_NUMBERS_MIN_SIMILARITY && numbersOnlyDiffer(x.name, y.name, unsaid);
           if (!sameClaim && !sameQuestion?.(x.concept, y.concept)) continue;
           for (const a of entriesOfConcept.get(x.concept.id)!) {
             if (conceptIdsOf.get(a)!.has(y.concept.id)) continue;
@@ -901,8 +894,7 @@ export async function pairCheckCandidates(options: PairCheckCandidatesOptions): 
       for (let j = i + 1; j < n; j += 1) {
         const y = rowVectors[j]!;
         if (x.length !== y.length) continue;
-        let sim = 0;
-        for (let d = 0; d < x.length; d += 1) sim += x[d]! * y[d]!;
+        const sim = dot(x, y);
         offer(i, j, sim);
         offer(j, i, sim);
         if (sim >= good) {
@@ -1060,12 +1052,12 @@ export function pairCheckInput(a: PairCheckSide, b: PairCheckSide, focus: readon
   const block = (label: string, entry: PairCheckSide, other: PairCheckSide, name: string): string => {
     const excerpt = pairCheckExcerpt(entry, other, focus);
     const heading = `${label} (${entry.id})`;
-    const author = entry.author?.replace(/\s+/g, " ").trim();
+    const author = oneLine(entry.author ?? "");
     const handle = entry.handle?.trim().replace(/^@+/, "");
     return [
       heading,
       "=".repeat(heading.length),
-      `Title: ${entry.title.replace(/\s+/g, " ").trim()}`,
+      `Title: ${oneLine(entry.title)}`,
       `Author: ${[author, handle ? `@${handle}` : null].filter(Boolean).join(" ") || "(none shown)"}`,
       `Name it in the note as: ${name}`,
       ...(excerpt.excerpted ? [`(Excerpts chosen for relevance to the other entry: the opening and the passages that bear on it, of a ${excerpt.chars.toLocaleString("en-US")}-character text.)`] : []),

@@ -12,7 +12,7 @@ import {
 } from "@orquester/api";
 import { isKnowledgeEntryId } from "@orquester/config";
 import type { KnowledgeGraphPort, KnowledgeStorePort } from "../ports.ts";
-import type { KnowledgeLogger } from "../store/errors.ts";
+import { type KnowledgeLogger, notifyListeners } from "../store/errors.ts";
 import { Bm25Index } from "./bm25.ts";
 import { type KnowledgeConceptFamiliesPort, familyWords } from "./concept-families.ts";
 import { commonNameWords } from "./concept-merges.ts";
@@ -873,13 +873,7 @@ export class KnowledgeGraph implements KnowledgeGraphPort {
       this.content += 1;
     }
     this.swap(buildGraphSnapshot(base, this.merges));
-    for (const listener of this.loadListeners) {
-      try {
-        listener();
-      } catch (error) {
-        this.logger.warn(`knowledge: a graph load listener failed (${(error as Error).message})`);
-      }
-    }
+    notifyListeners(this.loadListeners, [], (error) => this.logger.warn(`knowledge: a graph load listener failed (${(error as Error).message})`));
     return this.counts();
   }
 

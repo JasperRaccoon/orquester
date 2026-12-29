@@ -36,7 +36,7 @@ import {
 } from "@orquester/api";
 import { accountPolicySchema, storedKnowledgeSettings, type AccountPolicy } from "@orquester/config";
 import type { KnowledgeSettingsPort } from "./ports.ts";
-import { KnowledgeError } from "./store/errors.ts";
+import { KnowledgeError, notifyListeners } from "./store/errors.ts";
 
 /** Longest model id accepted (ids are short; this only bounds what is stored). */
 export const KNOWLEDGE_MODEL_MAX = 200;
@@ -237,13 +237,7 @@ export class KnowledgeSettingsService implements KnowledgeSettingsPort {
     const next = this.key();
     if (next === this.snapshot) return;
     this.snapshot = next;
-    for (const listener of [...this.listeners]) {
-      try {
-        listener();
-      } catch (error) {
-        (this.options.logger ?? console).warn("knowledge: a settings listener failed", error);
-      }
-    }
+    notifyListeners(this.listeners, [], (error) => (this.options.logger ?? console).warn("knowledge: a settings listener failed", error));
   }
 }
 

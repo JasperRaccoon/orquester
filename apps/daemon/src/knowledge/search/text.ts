@@ -99,12 +99,12 @@ function capTokens(text: string, budget: number): string {
 export function embeddingHeader(meta: { title: string; author: string | null; handle: string | null; kind: string }): string {
   const handle = meta.handle ? `@${meta.handle.trim().replace(/^@+/, "")}` : "";
   const who = capTokens(
-    [meta.author?.replace(/\s+/g, " ").trim() ?? "", handle].filter((part) => part.length > 0 && part !== "@").join(" "),
+    [oneLine(meta.author ?? ""), handle].filter((part) => part.length > 0 && part !== "@").join(" "),
     HEADER_WHO_TOKENS
   );
-  const rest = [who ? `by ${who}` : "", capTokens(meta.kind.replace(/\s+/g, " ").trim(), HEADER_KIND_TOKENS)].filter((part) => part.length > 0);
+  const rest = [who ? `by ${who}` : "", capTokens(oneLine(meta.kind), HEADER_KIND_TOKENS)].filter((part) => part.length > 0);
   const restTokens = rest.length > 0 ? estimateTextTokens(HEADER_SEPARATOR + rest.join(HEADER_SEPARATOR)) : 0;
-  const title = capTokens(meta.title.replace(/\s+/g, " ").trim(), HEADER_TOKEN_BUDGET - restTokens);
+  const title = capTokens(oneLine(meta.title), HEADER_TOKEN_BUDGET - restTokens);
   return [title, ...rest].filter((part) => part.length > 0).join(HEADER_SEPARATOR);
 }
 
@@ -258,7 +258,8 @@ export function chunkBody(body: string): TextSpan[] {
 
 const SNIPPET_MAX = 240;
 
-function squash(text: string): string {
+/** `text` trimmed and on one-space gaps. */
+export function oneLine(text: string): string {
   return text.replace(/\s+/g, " ").trim();
 }
 
@@ -275,7 +276,7 @@ function passages(text: string): string[] {
   const out: string[] = [];
   for (const line of text.split(/\n+/)) {
     for (const piece of line.split(/(?<=[.!?])\s+(?=\S)/)) {
-      const clean = squash(piece);
+      const clean = oneLine(piece);
       if (clean.length > 0) out.push(clean);
     }
   }

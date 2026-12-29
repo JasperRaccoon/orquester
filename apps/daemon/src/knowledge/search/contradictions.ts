@@ -32,7 +32,7 @@
 import type { KnowledgeConceptRef, KnowledgeEntryMeta } from "@orquester/api";
 import type { KnowledgePairChecksPort } from "../ports.ts";
 import type { GraphEdge, KnowledgeGraph } from "./graph.ts";
-import { tokenize } from "./text.ts";
+import { oneLine, tokenize } from "./text.ts";
 import type { KnowledgeScope } from "./visibility.ts";
 
 /** The concept-graph relation that says one concept contradicts another. */
@@ -207,7 +207,7 @@ const SHORT_TITLE_WORDS = 6;
 
 /** A title's first clause (before ":", " — ", " (" or " | "), at most {@link SHORT_TITLE_WORDS} words, in quotes. */
 function shortTitle(title: string): string {
-  const clause = title.replace(/\s+/g, " ").trim().split(/:\s| [—–|] | \(/)[0]!.trim() || title.trim();
+  const clause = oneLine(title).split(/:\s| [—–|] | \(/)[0]!.trim() || title.trim();
   const words = clause.split(" ");
   return `“${words.length > SHORT_TITLE_WORDS ? `${words.slice(0, SHORT_TITLE_WORDS).join(" ")}…` : clause}”`;
 }
@@ -218,7 +218,7 @@ function shortTitle(title: string): string {
  */
 export function sideNames(a: ContradictionSide, b: ContradictionSide): [string, string] {
   const name = (side: ContradictionSide): string | null => {
-    const author = side.author?.replace(/\s+/g, " ").trim();
+    const author = oneLine(side.author ?? "");
     if (author) return author;
     const handle = side.handle?.trim().replace(/^@+/, "");
     return handle ? `@${handle}` : null;
@@ -243,7 +243,7 @@ export function nameNoteSides(note: string, a: ContradictionSide, b: Contradicti
 /** The edge's `context` (graph.ts reads myKG's attribute as text) as one line, or null. */
 function contextOf(edge: GraphEdge): string | null {
   if (typeof edge.context !== "string") return null;
-  const text = edge.context.replace(/\s+/g, " ").trim();
+  const text = oneLine(edge.context);
   return text.length > 0 ? text : null;
 }
 

@@ -40,7 +40,7 @@ import type { KnowledgeClusterLabelsPort } from "./cluster-labels.ts";
 import type { KnowledgeGraph } from "./graph.ts";
 import { NEAR_COPY_MIN_RESEMBLANCE, resemblance, shingles } from "./near-copy.ts";
 import { answeredElsewhereTest, conceptsByType, namesTopic } from "./same-question.ts";
-import { tokenize } from "./text.ts";
+import { oneLine, tokenize } from "./text.ts";
 import { type KnowledgeScope, entryInScope, visibleCollections } from "./visibility.ts";
 
 /** `similar` on an entry (all reasons together). */
@@ -150,7 +150,7 @@ function clusterWeight(similarity: number, minimum: number): number {
 }
 
 /** A label compared without case or spacing ("App Store" as a Channel and as a Platform are one). */
-const labelKey = (name: string): string => name.normalize("NFC").toLowerCase().replace(/\s+/g, " ").trim();
+const labelKey = (name: string): string => oneLine(name.normalize("NFC").toLowerCase());
 
 export type KnowledgeSavedSimilar = NonNullable<KnowledgeSaveResult["similar"]>[number];
 /** A similarity cluster as entries name it (`KnowledgeNovelty.cluster`, `KnowledgeSaveResult.cluster`). */
@@ -481,7 +481,7 @@ export class KnowledgeSimilarity {
       for (const other of this.store.listMeta()) {
         if (other.id === id || !entryInScope(other, scope)) continue;
         if (handle && other.handle && normalizeAuthor(other.handle) === handle) same.push({ meta: other, value: other.handle.trim().replace(/^@+/, "") });
-        else if (author && other.author && normalizeAuthor(other.author) === author) same.push({ meta: other, value: other.author.replace(/\s+/g, " ").trim() });
+        else if (author && other.author && normalizeAuthor(other.author) === author) same.push({ meta: other, value: oneLine(other.author) });
       }
       same.sort((a, b) => newestFirst(a.meta, b.meta));
       for (const { meta: otherMeta, value } of same.slice(0, SAME_AUTHOR_MAX)) candidate(otherMeta).author = value;
@@ -1274,7 +1274,7 @@ function clusterLabels(
       if (!key) continue;
       const seen = names.get(key);
       if (seen) seen.refs.push(concept);
-      else names.set(key, { name: concept.name.replace(/\s+/g, " ").trim(), refs: [concept] });
+      else names.set(key, { name: oneLine(concept.name), refs: [concept] });
     }
     return names;
   });

@@ -62,3 +62,14 @@ export interface KnowledgeLogger {
   warn(message: string): void;
   error(message: string): void;
 }
+
+/** Calls the listeners registered right now with `args`; one that throws goes to `failed` and the rest are still called. */
+export function notifyListeners<Args extends unknown[]>(listeners: Iterable<(...args: Args) => void>, args: Args, failed: (error: unknown) => void): void {
+  for (const listener of [...listeners]) {
+    try {
+      listener(...args);
+    } catch (error) {
+      failed(error);
+    }
+  }
+}

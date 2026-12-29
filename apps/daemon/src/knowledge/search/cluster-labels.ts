@@ -30,8 +30,9 @@ import {
   type KnowledgeClusterLabelsFile
 } from "@orquester/config";
 import type { KnowledgeRoundTask, KnowledgeRoundTaskOptions, KnowledgeRoundTaskSource } from "../ports.ts";
-import type { KnowledgeLogger } from "../store/errors.ts";
+import { type KnowledgeLogger, notifyListeners } from "../store/errors.ts";
 import { loadStoreFile, writeFileAtomic } from "../store/fs.ts";
+import { oneLine } from "./text.ts";
 
 export const CLUSTER_NAME_STEP = "cluster-name";
 /** Clusters smaller than this keep their concept label. */
@@ -123,12 +124,11 @@ export function parseClusterLabelAnswer(text: string, forbidden: readonly string
   } catch {
     return null;
   }
-  return validateClusterLabelAnswer(value, forbidden) === null ? (value as { label: string }).label.trim().replace(/\s+/g, " ") : null;
+  return validateClusterLabelAnswer(value, forbidden) === null ? oneLine((value as { label: string }).label) : null;
 }
 
 /** The task's user message. */
 export function clusterNameInput(description: ClusterDescription): string {
-  const oneLine = (text: string): string => text.replace(/\s+/g, " ").trim();
   return [
     `ENTRY TITLES (${description.titles.length})`,
     ...description.titles.map((title) => `- ${oneLine(title)}`),
@@ -307,13 +307,7 @@ export class KnowledgeClusterLabels implements KnowledgeClusterLabelsPort, Knowl
     });
     this.chain = run.catch(() => undefined);
     await run.catch((error: unknown) => this.logger.warn(`knowledge: a cluster label could not be saved (${String(error)})`));
-    for (const listener of [...this.changeListeners]) {
-      try {
-        listener();
-      } catch (error) {
-        this.logger.warn(`knowledge: a cluster labels listener failed (${String(error)})`);
-      }
-    }
+    notifyListeners(this.changeListeners, [], (error) => this.logger.warn(`knowledge: a cluster labels listener failed (${String(error)})`));
   }
 
   /** Clusters queued for a name (tests). */

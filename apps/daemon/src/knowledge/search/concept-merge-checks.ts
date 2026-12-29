@@ -48,7 +48,9 @@ import {
   type ConceptMergeThresholds,
   type KnowledgeConceptMerges
 } from "./concept-merges.ts";
+import { PAUSE_EVERY_ROWS, dot, nextTurn } from "./concept-vectors.ts";
 import type { GraphConcept } from "./graph.ts";
+import { oneLine } from "./text.ts";
 
 export const CONCEPT_CHECK_STEP = "concept-check";
 /** Concept pairs asked about per round at most. */
@@ -228,15 +230,6 @@ export interface ConceptCheckCandidatesInput {
   pause?: () => Promise<void>;
 }
 
-const nextTurn = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
-const PAUSE_EVERY_ROWS = 16;
-
-function dot(a: Float32Array, b: Float32Array): number {
-  let sum = 0;
-  for (let i = 0; i < a.length; i += 1) sum += a[i]! * b[i]!;
-  return sum;
-}
-
 /** Pairs worth asking about, best first (see the module header). */
 export async function conceptCheckCandidates(input: ConceptCheckCandidatesInput): Promise<ConceptCheckCandidate[]> {
   const pause = input.pause ?? nextTurn;
@@ -329,8 +322,6 @@ export interface ConceptCheckSide {
   description: string | null;
   excerpt: { title: string; text: string } | null;
 }
-
-const oneLine = (text: string): string => text.replace(/\s+/g, " ").trim();
 
 /** The task's user message. */
 export function conceptCheckInput(a: ConceptCheckSide, b: ConceptCheckSide): string {
