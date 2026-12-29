@@ -171,7 +171,7 @@ describe("a blocked provider command is refused before it is committed", () => {
       input: "/always-approve"
     });
     await host.settle();
-    assert.equal(messages(host, threadId).length, 1, "only Grok blocks it (§4.6.5(c))");
+    assert.equal(messages(host, threadId).length, 1, "only Grok blocks it");
     await host.stop();
   });
 });

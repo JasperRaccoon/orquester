@@ -285,7 +285,7 @@ export interface XaiGoalUpdate {
   /**
    * Sticky: it names the LAST event, repeated on every frame until the next
    * one. Observed `goal_created`, `worker_completed`, `goal_completed`; the
-   * rest are named by the binary (goals §3.3).
+   * rest are named by the binary.
    */
   readonly last_event:
     | "goal_created"

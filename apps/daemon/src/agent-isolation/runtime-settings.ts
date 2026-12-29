@@ -120,7 +120,7 @@ const CODEX_DROPPED_CONFIG: Readonly<Record<string, string>> = {
   developer_instructions: "instructions",
   model_instructions_file: "instructions",
   experimental_instructions_file: "instructions",
-  sqlite_home: "would point the profile home at the account's state DBs (spec §6.2: never)"
+  sqlite_home: "would point the profile home at the account's state DBs"
 };
 
 const CODEX_DROPPED = new Set(Object.keys(CODEX_DROPPED_CONFIG));

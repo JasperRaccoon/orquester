@@ -114,7 +114,7 @@ async fn leaves_the_same_text_alone_on_another_provider() {
     let thread_id = host.create_thread(Default::default()).await.unwrap();
     command(&host, &thread_id, "turn", json!({ "commandId": cmd(), "input": "/always-approve" })).await.unwrap();
     host.settle().await.unwrap();
-    assert_eq!(rendered(&host, &thread_id).len(), 1, "only Grok blocks it (§4.6.5(c))");
+    assert_eq!(rendered(&host, &thread_id).len(), 1, "only Grok blocks it");
     host.stop().await.unwrap();
 }
 

@@ -735,7 +735,7 @@ function handle(frame) {
       send({ method: "thread/started", params: { thread: threadObject() } });
       return;
     case "thread/fork":
-      // Thread lineage (spec 2026-10-14 §6): a new thread forked from params.threadId.
+      // Thread lineage: a new thread forked from params.threadId.
       if (config.failFork) { send({ id, error: { code: -32600, message: "no rollout found for thread id " + params.threadId } }); return; }
       send({ id, result: { ...threadResponse(), thread: { ...threadObject(), id: config.forkThreadId ?? "thread-mock-fork", forkedFromId: params.threadId } } });
       return;

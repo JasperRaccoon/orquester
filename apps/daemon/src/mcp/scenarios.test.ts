@@ -254,7 +254,7 @@ describe("reads across projects and workspaces", () => {
 
       // Same workspace: metadata free in every mode; content free from Auto, a card below.
       const detail = ok(await w.uncarded("sup", "get_session", { sessionId: "orq3-chat" }));
-      assert.equal(detail.contentOmitted, true, "no content rights below Auto: content omitted, never carded (§13 a)");
+      assert.equal(detail.contentOmitted, true, "no content rights below Auto: content omitted, never carded");
       assert.doesNotMatch(JSON.stringify(detail), /Sibling reply text/);
       const read = await w.carded("sup", "read_transcript", { sessionId: "orq3-chat" }, { decision: "approve" });
       assert.equal(read.card.family, "cross-project-read");

@@ -111,7 +111,7 @@ fn a_childs_thread_start_is_dropped() {
 #[test]
 fn an_unknown_child_method_is_surfaced() {
     let events = notify(&parent_normaliser(), "some/futureNotification", &json!({ "threadId": CHILD }));
-    assert_eq!(types(&events), ["runtime.warning"], "surfaced, never silently dropped (§10)");
+    assert_eq!(types(&events), ["runtime.warning"], "surfaced, never silently dropped");
 }
 
 /// "a settling turn does not reap a DIFFERENT turn's items"

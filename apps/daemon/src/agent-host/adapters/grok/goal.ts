@@ -325,9 +325,9 @@ export class GrokGoalTracker {
    * - the provider has none — fresh, or its last row cleared the goal — and
    *   the thread shows one unfinished ⇒ `cleared`;
    * - the thread shows a goal running and the provider's last goal ENDED:
-   *   the same goal ⇒ `achieved`/`failed` (the rule item 5 gives
-   *   Claude); another goal ⇒ the one shown is gone, `cleared`, and nothing is
-   *   said of the other, which the thread never showed running;
+   *   the same goal ⇒ `achieved`/`failed`; another goal ⇒ the one shown is
+   *   gone, `cleared`, and nothing is said of the other, which the thread
+   *   never showed running;
    * - a finished goal while the thread shows nothing running ⇒ nothing;
    * - the same goal, objective and status, only its progress moved ⇒
    *   `progress`;

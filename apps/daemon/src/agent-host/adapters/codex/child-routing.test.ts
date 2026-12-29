@@ -142,7 +142,7 @@ describe("a collab child never hijacks the parent's turn", () => {
     assert.deepEqual(
       events.map((event) => event.type),
       ["runtime.warning"],
-      "surfaced, never silently dropped (§10)"
+      "surfaced, never silently dropped"
     );
   });
 });

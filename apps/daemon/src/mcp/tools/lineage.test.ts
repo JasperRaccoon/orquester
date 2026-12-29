@@ -51,7 +51,7 @@ test("fork_session forks through a transcript turn number and returns the new se
   assert.equal(result.strategy, "native");
   assert.equal((result.session as { id: string }).id, "f1");
   const post = api.calls.find((c) => c.method === "POST")!;
-  assert.deepEqual(withoutId(post.body), { unattended: true, title: "B", turnId: "t1", role: "assistant" }, "a tool's fork is unattended (Agent Profiles §5.5); no profileId: the original's");
+  assert.deepEqual(withoutId(post.body), { unattended: true, title: "B", turnId: "t1", role: "assistant" }, "a tool's fork is unattended; no profileId: the original's");
 
   await tool("fork_session").run({ sessionId: "c1", throughTurn: 0 }, api);
   assert.deepEqual(withoutId(api.calls.filter((c) => c.method === "POST").at(-1)!.body), { unattended: true, turnId: "t1", role: "user" });

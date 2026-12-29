@@ -1137,7 +1137,7 @@ async fn a_goal_resume_that_fails_on_the_next_host_takes_the_holds_promise_back(
     next.boot().await;
     assert_eq!(provider_order(&next), RESUMED);
     assert_eq!(resume_failed_rows(&next).len(), 1);
-    assert!(!held(&next), "cleared, as §5.5 clears its own");
+    assert!(!held(&next), "a refused resume clears the hold");
     assert_eq!(goal_of(&next, THREAD)["status"], "paused");
     next.stop().await.unwrap();
 }

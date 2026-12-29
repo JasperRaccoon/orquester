@@ -372,7 +372,7 @@ async fn reads_across_projects_and_workspaces() {
     // Same workspace: metadata free in every mode; content free from Auto, a card below.
     let sibling = || json!({ "sessionId": "orq3-chat" });
     let detail = ok(&uncarded(&w, "sup", "get_session", sibling()).await);
-    assert_eq!(detail["contentOmitted"], true, "no content rights below Auto: content omitted, never carded (§13 a)");
+    assert_eq!(detail["contentOmitted"], true, "no content rights below Auto: content omitted, never carded");
     assert!(!stringify(&detail).contains("Sibling reply text"), "{detail}");
     let read = carded(&w, "sup", "read_transcript", sibling(), approve()).await;
     assert_eq!(read.card["family"], "cross-project-read");

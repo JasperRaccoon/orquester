@@ -1229,7 +1229,7 @@ describe("the handover, and the next host", () => {
     assert.deepEqual(providerOrder(next), ["startSession", "goalCommand:resume"]);
     const failed = resumeFailedRows(next, threadId);
     assert.equal(failed.length, 1);
-    assert.equal(next.store.heads.get(threadId)?.goalHeldForHandover, undefined, "cleared, as §5.5 clears its own");
+    assert.equal(next.store.heads.get(threadId)?.goalHeldForHandover, undefined, "a refused resume clears the hold");
     assert.equal(next.orchestrator.summary(threadId)?.goal?.status, "paused");
     await next.stop();
   });

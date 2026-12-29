@@ -580,7 +580,7 @@ pub struct XaiGoalUpdate {
     pub finished_subagent_tokens: i64,
     /// Sticky: it names the LAST event, repeated on every frame until the next
     /// one. Observed `goal_created`, `worker_completed`, `goal_completed`; the
-    /// rest are named by the binary (goals §3.3).
+    /// rest are named by the binary.
     #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub last_event: XaiGoalUpdateLastEvent,
     /// RFC 3339 with nanoseconds, e.g. `2026-08-31T11:16:34.622415836+00:00`.

@@ -263,7 +263,7 @@ describe("commands", () => {
     const { api, fake, state } = await store();
     await api.getState().actions.setAccount({ accountId: "acc-2" });
     assert.equal(fake.posted.length, 1);
-    assert.equal(fake.posted[0]?.name, "account", "never a §6.2 command");
+    assert.equal(fake.posted[0]?.name, "account", "never an agent-host command");
     assert.equal(fake.posted[0]?.body.accountId, "acc-2");
     assert.equal(typeof fake.posted[0]?.body.commandId, "string");
     assert.ok(fake.posted[0]?.body.commandId);
@@ -277,7 +277,7 @@ describe("commands", () => {
     await api.getState().actions.setProfile({ profileId: "p-dev" });
     await api.getState().actions.setProfile({ profileId: null });
     assert.equal(fake.posted.length, 2);
-    assert.equal(fake.posted[0]?.name, "profile", "never a §6.2 command");
+    assert.equal(fake.posted[0]?.name, "profile", "never an agent-host command");
     assert.equal(fake.posted[0]?.body.profileId, "p-dev");
     assert.equal(fake.posted[1]?.body.profileId, null, "null is Global");
     assert.ok(fake.posted[0]?.body.commandId);

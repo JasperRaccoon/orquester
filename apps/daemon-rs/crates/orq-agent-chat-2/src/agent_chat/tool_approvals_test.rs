@@ -396,7 +396,7 @@ async fn a_daemon_that_died_with_cards_open_resolves_them_as_cancelled_at_the_ne
     assert_eq!(after.logs.borrow().len(), 2);
     assert!(after.logs.borrow().iter().all(|line| rt::re!(r"outcome=cancelled\b").test(line)));
     let late = after.answer("t1", "a1", json!({ "decision": "approve" })).await;
-    assert_eq!(refused(late), (404, "APPROVAL_NOT_FOUND"), "the old card is gone (spec §13) and can never be approved");
+    assert_eq!(refused(late), (404, "APPROVAL_NOT_FOUND"), "the old card is gone and can never be approved");
     let cleared = json::parse(&fs::read_file_to_string(&journal_file).await.unwrap()).unwrap();
     assert_eq!(cleared["open"], json!([]));
     // A garbled journal is ignored.

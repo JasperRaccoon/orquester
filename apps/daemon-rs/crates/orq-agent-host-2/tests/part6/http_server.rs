@@ -251,7 +251,7 @@ async fn reports_live_and_active_turn_threads_for_the_drain_restart() {
     let body = h.get(agent_host_routes::HEALTH).await.body;
     assert_eq!(body["liveThreadIds"], json!([thread_id]));
     assert_eq!(body["activeTurnThreadIds"], json!([thread_id]));
-    assert_eq!(body["backgroundWorkThreadIds"], json!([]), "the drain-restart also waits on live background work (§3.1)");
+    assert_eq!(body["backgroundWorkThreadIds"], json!([]), "the drain-restart also waits on live background work");
     h.stop().await;
 }
 

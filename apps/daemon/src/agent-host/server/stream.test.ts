@@ -195,7 +195,7 @@ describe("thread stream — the live tail is attached before the read", () => {
     assert.equal(
       (frames.at(-1) as { hostInstanceId: string }).hostInstanceId,
       "host-1",
-      "a restarted host is not a reconnect (§8)"
+      "a restarted host is not a reconnect"
     );
     stream.close();
   });

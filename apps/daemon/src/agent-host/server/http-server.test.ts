@@ -250,7 +250,7 @@ describe("agent host server — readiness", () => {
     assert.deepEqual(
       body.backgroundWorkThreadIds,
       [],
-      "the drain-restart also waits on live background work (§3.1)"
+      "the drain-restart also waits on live background work"
     );
   });
 });
