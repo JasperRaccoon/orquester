@@ -31,10 +31,14 @@ fn as_trimmed_string(value: Option<&Value>) -> Option<&str> {
 }
 
 /// The stable tool-call identity a coalescing run keys on. Only a real id counts: labels are not unique when tools execute in parallel, so
-/// an anonymous call must pass through rather than swallow its siblings.
-fn stable_tool_call_id(activity: &ThreadActivityItem) -> Option<&str> {
-    let payload = record(Some(&activity.payload))?;
-    as_trimmed_string(payload.get("toolUseId")).or_else(|| as_trimmed_string(record(payload.get("data"))?.get("toolUseId")))
+/// an anonymous call must pass through rather than swallow its siblings. It takes the activity's payload.
+pub fn stable_tool_call_id(payload: &Value) -> Option<&str> {
+    let payload = record(Some(payload))?;
+    let nested = record(payload.get("data"));
+    as_trimmed_string(payload.get("toolUseId"))
+        .or_else(|| as_trimmed_string(payload.get("toolCallId")))
+        .or_else(|| as_trimmed_string(nested?.get("toolUseId")))
+        .or_else(|| as_trimmed_string(nested?.get("toolCallId")))
 }
 
 fn coalesce_key(activity: &ThreadActivityItem, identity: &str) -> String {
@@ -48,7 +52,7 @@ pub fn coalesce_tool_updates(activities: &[Rc<ThreadActivityItem>]) -> Vec<Rc<Th
     let mut latest = Vec::new();
     for activity in activities.iter().rev() {
         // An older row of a call already kept.
-        if stable_tool_call_id(activity).is_some_and(|identity| !seen.insert(coalesce_key(activity, identity))) {
+        if stable_tool_call_id(&activity.payload).is_some_and(|identity| !seen.insert(coalesce_key(activity, identity))) {
             continue;
         }
         latest.push(activity.clone());
@@ -90,14 +94,14 @@ fn drop_stale_context_window_activities(activities: Vec<Rc<ThreadActivityItem>>)
         .collect()
 }
 
-/// Identity used to retain only the newest lifecycle row for each call: the stable `toolUseId`, then the nested one, and finally the
+/// Identity used to retain only the newest lifecycle row for each call: the stable tool-call id, and else the
 /// itemType/label/detail triple. Rows with no identity are left untouched.
 ///
 /// The label normalisation mirrors the clients' `normalizeCompactToolLabel`: a completion's title may gain a trailing
 /// "complete"/"completed" the in-flight updates lack.
 fn tool_lifecycle_identity(activity: &ThreadActivityItem) -> Option<String> {
     let payload = record(Some(&activity.payload))?;
-    if let Some(tool_use_id) = stable_tool_call_id(activity) {
+    if let Some(tool_use_id) = stable_tool_call_id(&activity.payload) {
         return Some(format!("id:{tool_use_id}"));
     }
     let item_type = as_trimmed_string(payload.get("itemType")).unwrap_or("");

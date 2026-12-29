@@ -43,13 +43,18 @@ function asTrimmedString(value: unknown): string | null {
  * counts: labels are not unique when tools execute in parallel, so an
  * anonymous call must pass through rather than swallow its siblings.
  */
-function stableToolCallId(activity: ThreadActivityItem): string | null {
+export function stableToolCallId(activity: ThreadActivityItem): string | null {
   const payload = asRecord(activity.payload);
   if (payload === null) {
     return null;
   }
   const nested = asRecord(payload.data);
-  return asTrimmedString(payload.toolUseId) ?? asTrimmedString(nested?.toolUseId) ?? null;
+  return (
+    asTrimmedString(payload.toolUseId) ??
+    asTrimmedString(payload.toolCallId) ??
+    asTrimmedString(nested?.toolUseId) ??
+    asTrimmedString(nested?.toolCallId)
+  );
 }
 
 function coalesceKey(activity: ThreadActivityItem, identity: string): string {
@@ -127,8 +132,7 @@ function dropStaleContextWindowActivities(
 
 /**
  * Identity used to retain only the newest lifecycle row for each call.
- * Prefer the stable `toolUseId`, then the nested one, and finally the
- * itemType/label/detail triple. Rows with no identity are left untouched.
+ * Prefer the stable tool-call id, and else the itemType/label/detail triple. Rows with no identity are left untouched.
  *
  * The label normalisation mirrors the clients' `normalizeCompactToolLabel`: a
  * completion's title may gain a trailing "complete"/"completed" the in-flight
