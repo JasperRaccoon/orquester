@@ -17,7 +17,6 @@ use orq_desktops_1::desktops::manager::DesktopError;
 use orq_desktops_1::desktops::voxl::ReadVoxlStatus;
 use rt::{Error, Result};
 use rt::events::Subscription;
-use serde_json::Value;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -55,6 +54,11 @@ fn gone_state(state: &str) -> bool {
     matches!(state, "destroying" | "destroy-failed" | "destroyed")
 }
 const NOT_CONNECTED: &str = "The VM is not connected right now; try again once it is back.";
+
+/// The refusal of a box without a desktop host.
+fn no_desktops() -> DesktopError {
+    DesktopError::new(409, DESKTOP_UNAVAILABLE_CODE, "This project's VM cannot run desktops.")
+}
 
 /// A box whose `orq-agent` predates `unix` channels. The hub asks an outdated agent to update on every connect; one keeping processes alive for the
 /// daemon (terminals, agent chats) defers the update until they have ended.
@@ -126,7 +130,7 @@ impl BoxDesktops {
     }
     fn connection(&self, box_id: &str) -> Result<Rc<dyn BoxConnection>> {
         if self.box_host(box_id).is_none() {
-            return Err(DesktopError::new(409, DESKTOP_UNAVAILABLE_CODE, "This project's VM cannot run desktops.").into());
+            return Err(no_desktops().into());
         }
         let connection = self.deps.hub.get(box_id).filter(|connection| connection.connected());
         connection.ok_or_else(|| DesktopError::new(409, "DESKTOP_BOX_UNREACHABLE", NOT_CONNECTED).into())
@@ -143,8 +147,8 @@ impl DesktopBoxes for BoxDesktops {
             return Ok(agent_too_old_status());
         }
         let status = self.deps.installer.desktop_status(connection, BoxGuiStatusOptions::default()).await?;
-        // Gone since: TypeScript's own words.
-        let host = self.box_host(box_id).ok_or_else(|| Error::named("TypeError", "Cannot read properties of null (reading 'voxl')"))?;
+        // The box may have started going away while its status was read.
+        let host = self.box_host(box_id).ok_or_else(no_desktops)?;
         // voxl is optional: a status read only checks a copy already there.
         let voxl = host.voxl(DesktopVoxlOptions { probe_only: true }).await.unwrap_or_else(|error| DesktopVoxlStatus {
             available: false,

@@ -20,8 +20,6 @@ import { type BoxGuiInstaller, BoxGuiUnavailableError } from "../gui/index.ts";
 import { BoxDesktopHost } from "./host.ts";
 import { boxDesktopRefusal } from "./suggestions.ts";
 
-export { BoxDesktopHost } from "./host.ts";
-
 export interface BoxDesktopsDeps {
   registry: Pick<BoxRegistry, "get" | "onChange">;
   hub: Pick<BoxHub, "get" | "onConnectionChange">;
@@ -39,6 +37,11 @@ function goneState(state: StoredBox["state"]): boolean {
 }
 
 const NOT_CONNECTED = "The VM is not connected right now; try again once it is back.";
+
+/** The refusal of a box without a desktop host. */
+function noDesktops(): DesktopError {
+  return new DesktopError(409, DESKTOP_UNAVAILABLE_CODE, "This project's VM cannot run desktops.");
+}
 
 /**
  * A box whose `orq-agent` predates `unix` channels. The hub asks an outdated
@@ -102,8 +105,11 @@ export class BoxDesktops implements DesktopBoxes {
     const connection = this.connection(boxId);
     if (!(await this.unixChannels(boxId))) return agentTooOldStatus();
     const status = await this.deps.installer.desktopStatus(connection);
+    // The box may have started going away while its status was read.
+    const host = this.host(boxId);
+    if (!host) throw noDesktops();
     // voxl is optional: a status read only checks a copy already there.
-    const voxl = await this.host(boxId)!.voxl({ probeOnly: true }).catch((error: unknown) => ({
+    const voxl = await host.voxl({ probeOnly: true }).catch((error: unknown) => ({
       available: false,
       version: null,
       path: null,
@@ -153,7 +159,7 @@ export class BoxDesktops implements DesktopBoxes {
   }
 
   private connection(boxId: string): BoxConnection {
-    if (this.host(boxId) === null) throw new DesktopError(409, DESKTOP_UNAVAILABLE_CODE, "This project's VM cannot run desktops.");
+    if (this.host(boxId) === null) throw noDesktops();
     const connection = this.deps.hub.get(boxId);
     if (!connection?.connected) throw new DesktopError(409, "DESKTOP_BOX_UNREACHABLE", NOT_CONNECTED);
     return connection;
