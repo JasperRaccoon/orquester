@@ -451,7 +451,7 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
               "Attachment exceeds the 50 MiB limit."
             );
           }
-          await handle.write(buffer);
+          await handle.writeFile(buffer);
         }
       } finally {
         await handle.close();

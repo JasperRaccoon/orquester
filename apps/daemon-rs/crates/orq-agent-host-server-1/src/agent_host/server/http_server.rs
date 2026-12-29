@@ -465,7 +465,7 @@ impl ServerState {
                         response.set_header("connection", "close")?;
                         return Err(too_large());
                     }
-                    handle.write(&chunk, None).await?;
+                    handle.write_file(&chunk).await?;
                 }
                 Ok(())
             };

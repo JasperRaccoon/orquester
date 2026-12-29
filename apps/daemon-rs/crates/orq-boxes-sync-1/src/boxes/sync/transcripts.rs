@@ -842,7 +842,10 @@ impl BoxTranscriptSyncService {
                     if position + length > size {
                         return Err(Error::new("the box sent more than it said"));
                     }
-                    handle.write(&chunk, Some(position)).await?;
+                    let written = handle.write(&chunk, Some(position)).await?;
+                    if written != chunk.len() {
+                        return Err(Error::new(format!("short write: {written} of {length} bytes")));
+                    }
                     position += length;
                 }
                 if position != size {

@@ -642,7 +642,8 @@ export class BoxTranscriptSyncService implements BoxTranscriptSync {
         for await (const chunk of stream) {
           const buffer = chunk as Buffer;
           if (position + buffer.length > file.size) throw new Error("the box sent more than it said");
-          await handle.write(buffer, 0, buffer.length, position);
+          const { bytesWritten } = await handle.write(buffer, 0, buffer.length, position);
+          if (bytesWritten !== buffer.length) throw new Error(`short write: ${bytesWritten} of ${buffer.length} bytes`);
           position += buffer.length;
         }
         if (position !== file.size) throw new Error(`short read: ${position - hostSize} of ${file.size - hostSize} bytes`);
