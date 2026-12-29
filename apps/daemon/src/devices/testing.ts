@@ -385,6 +385,11 @@ export function solidPng(width: number, height: number, rgba: [number, number, n
       raw[offset + 3] = rgba[3];
     }
   }
+  return rawPng(width, height, 6, raw);
+}
+
+/** `raw` (each row behind its filter byte) as an 8-bit PNG: color type 2 is RGB, 6 is RGBA. */
+export function rawPng(width: number, height: number, colorType: 2 | 6, raw: Buffer): Buffer {
   const chunk = (type: string, body: Buffer) => {
     const out = Buffer.alloc(12 + body.length);
     out.writeUInt32BE(body.length, 0);
@@ -397,6 +402,6 @@ export function solidPng(width: number, height: number, rgba: [number, number, n
   ihdr.writeUInt32BE(width, 0);
   ihdr.writeUInt32BE(height, 4);
   ihdr[8] = 8;
-  ihdr[9] = 6;
+  ihdr[9] = colorType;
   return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk("IHDR", ihdr), chunk("IDAT", deflateSync(raw)), chunk("IEND", Buffer.alloc(0))]);
 }

@@ -683,10 +683,15 @@ pub fn solid_png(width: u32, height: u32) -> Bytes {
 pub fn solid_png_rgba(width: u32, height: u32, rgba: [u8; 4]) -> Bytes {
     let mut row = vec![0];
     row.extend(rgba.repeat(width as usize));
+    raw_png(width, height, 6, row.repeat(height as usize))
+}
+
+/// `raw` (each row behind its filter byte) as an 8-bit PNG: color type 2 is RGB, 6 is RGBA.
+pub fn raw_png(width: u32, height: u32, color_type: u8, raw: Vec<u8>) -> Bytes {
     let mut ihdr = Vec::from(width.to_be_bytes());
     ihdr.extend(height.to_be_bytes());
-    ihdr.extend([8, 6, 0, 0, 0]);
-    let idat = zlib::deflate_sync(row.repeat(height as usize), ZlibOptions::default()).expect("the default options deflate");
+    ihdr.extend([8, color_type, 0, 0, 0]);
+    let idat = zlib::deflate_sync(raw, ZlibOptions::default()).expect("the default options deflate");
     let mut png = vec![0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
     for (kind, body) in [(b"IHDR", &ihdr[..]), (b"IDAT", &idat[..]), (b"IEND", &[][..])] {
         png.extend((body.len() as u32).to_be_bytes());
