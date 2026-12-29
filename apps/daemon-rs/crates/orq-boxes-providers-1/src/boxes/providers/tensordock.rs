@@ -12,14 +12,16 @@
 //! Sizes: one per GPU model (`v0Name`, e.g. `geforcertx4090-pcie-24gb`), always
 //! 1 GPU with [`TENSORDOCK_VCPU`] vCPU, [`TENSORDOCK_RAM_GB`] GB RAM and
 //! [`TENSORDOCK_STORAGE_GB`] GB disk (TensorDock's minimum), priced from the
-//! live per-location rates. Regions are location ids, or `any` for the cheapest
-//! location with that GPU at create time. Instances carry no tags: the marker is
+//! live per-location rates (one offer per price). Regions are location ids, or
+//! `any` for the cheapest location with that GPU at create time. Instances carry
+//! no tags: the marker is
 //! the instance name `orq-<boxId>`.
 use super::gpu_common::{
-    GpuSizeLabelExtras, bearer, gone, gpu_size_label, hourly, is_not_found, list, no_offers, num, object, present, sort_by_price, str, text, text_or_null,
+    GpuSizeLabelExtras, bearer, gone, gpu_size_label, hourly, list, no_offers, num, object, present, shown, sort_by_price, str, text_or_null,
     validate_with,
 };
-use super::http::{ProviderMethod, ProviderRequest, box_id_from_instance_name, provider_request};
+use super::http::{ProviderMethod, ProviderRequest, box_id_from_instance_name, is_not_found, provider_request};
+use super::vm_common::{RegionalSizeBase, base_size_id, offers_by_regional_price};
 use async_trait::async_trait;
 use indexmap::IndexMap;
 use orq_api_5::api_pkg::{
@@ -87,7 +89,7 @@ async fn list_locations(credentials: &ProviderCredentials, options: &ProviderCal
 
 fn location_label(location: &Value) -> String {
     let parts: Vec<&str> = ["city", "stateprovince", "country"].into_iter().filter_map(|key| str(location.get(key))).collect();
-    if parts.is_empty() { text(location.get("id")) } else { parts.join(", ") }
+    if parts.is_empty() { shown(location.get("id")) } else { parts.join(", ") }
 }
 
 /// TensorDock's status words vary in case (`running`, `Running`, `StoppedDisassociated`).
@@ -176,32 +178,20 @@ impl BoxProviderAdapter for TensordockAdapter {
         if kind != BoxKind::LinuxGpu {
             return Ok(no_offers());
         }
-        struct Entry<'a> {
-            gpu: &'a Value,
-            price: f64,
-            regions: Vec<String>,
-        }
         let locations = list_locations(credentials, options).await?;
-        let mut by_gpu: IndexMap<&str, Entry> = IndexMap::new();
+        let mut by_gpu: IndexMap<&str, (&Value, IndexMap<String, Option<f64>>)> = IndexMap::new();
         let mut regions = vec![BoxRegionOffer { id: TENSORDOCK_ANY_REGION.into(), label: "Cheapest location".into(), country: None }];
         for location in &locations {
             let mut used = false;
-            let id = text(location.get("id"));
+            let id = shown(location.get("id"));
             for gpu in list(location.get("gpus"), "location.gpus")? {
                 let Some(v0_name) = json::get_str(gpu, &["v0Name"]).filter(|_| fits(gpu)) else { continue };
                 let Some(price) = tensordock_hourly(gpu) else { continue };
                 used = true;
-                match by_gpu.get_mut(v0_name) {
-                    None => {
-                        by_gpu.insert(v0_name, Entry { gpu, price, regions: vec![id.clone()] });
-                    }
-                    Some(entry) => {
-                        entry.regions.push(id.clone());
-                        if price < entry.price {
-                            (entry.gpu, entry.price) = (gpu, price);
-                        }
-                    }
-                }
+                let (_, prices) = by_gpu.entry(v0_name).or_insert_with(|| (gpu, IndexMap::new()));
+                let cheapest = prices.entry(TENSORDOCK_ANY_REGION.to_owned()).or_insert(Some(price));
+                *cheapest = cheapest.map(|cheapest| cheapest.min(price));
+                prices.insert(id.clone(), Some(price));
             }
             if used {
                 regions.push(BoxRegionOffer { label: location_label(location), id, country: text_or_null(location.get("country")) });
@@ -209,14 +199,13 @@ impl BoxProviderAdapter for TensordockAdapter {
         }
         let mut sizes: Vec<BoxSizeOffer> = by_gpu
             .into_iter()
-            .map(|(v0_name, Entry { gpu, price, regions })| {
+            .flat_map(|(v0_name, (gpu, prices))| {
                 let info = BoxGpuInfo {
                     model: text_or_null(gpu.get("displayName")).unwrap_or_else(|| v0_name.to_owned()),
                     count: 1,
                     vram_gb: rt::re!(r"(\d+)gb$", "i").exec(v0_name).map(|vram| rt::num::number(vram.str(1))),
                 };
-                BoxSizeOffer {
-                    id: v0_name.to_owned(),
+                let base = RegionalSizeBase {
                     label: gpu_size_label(
                         &BoxGpuInfo { vram_gb: None, ..info.clone() },
                         GpuSizeLabelExtras { vcpu: Some(TENSORDOCK_VCPU), ram_gb: Some(TENSORDOCK_RAM_GB), note: None },
@@ -225,9 +214,8 @@ impl BoxProviderAdapter for TensordockAdapter {
                     ram_gb: TENSORDOCK_RAM_GB,
                     disk_gb: Some(TENSORDOCK_STORAGE_GB),
                     gpu: Some(info),
-                    hourly_usd: Some(price),
-                    regions: std::iter::once(TENSORDOCK_ANY_REGION.to_owned()).chain(regions).collect(),
-                }
+                };
+                offers_by_regional_price(&base, v0_name, &prices)
             })
             .collect();
         sort_by_price(&mut sizes);
@@ -244,19 +232,17 @@ impl BoxProviderAdapter for TensordockAdapter {
         if request.kind != BoxKind::LinuxGpu {
             return Err(Error::new(format!("{PROVIDER}: only Linux + GPU boxes are supported")));
         }
-        if request.ssh_public_key.is_empty() {
-            return Err(Error::new(format!("{PROVIDER}: Ubuntu instances need an SSH public key")));
-        }
+        let size = base_size_id(&request.size);
         // Price (and, for `any`, place) the box from the live location rates.
         let locations = list_locations(credentials, options).await?;
         let any = request.region == TENSORDOCK_ANY_REGION;
         let mut best: Option<(String, f64)> = None;
         for location in &locations {
-            let id = text(location.get("id"));
+            let id = shown(location.get("id"));
             if !any && id != request.region {
                 continue;
             }
-            let gpu = list(location.get("gpus"), "location.gpus")?.iter().find(|gpu| gpu["v0Name"] == request.size.as_str() && fits(gpu));
+            let gpu = list(location.get("gpus"), "location.gpus")?.iter().find(|gpu| gpu["v0Name"] == size && fits(gpu));
             if let Some(price) = gpu.and_then(tensordock_hourly)
                 && best.as_ref().is_none_or(|(_, cheapest)| price < *cheapest)
             {
@@ -265,7 +251,7 @@ impl BoxProviderAdapter for TensordockAdapter {
         }
         let Some((location_id, price)) = best else {
             let place = if any { "" } else { " in that location" };
-            return Err(Error::new(format!("{PROVIDER}: {} is not available{place} right now", request.size)));
+            return Err(Error::new(format!("{PROVIDER}: {size} is not available{place} right now")));
         };
 
         let body = json!({
@@ -279,7 +265,7 @@ impl BoxProviderAdapter for TensordockAdapter {
                         "vcpu_count": TENSORDOCK_VCPU,
                         "ram_gb": TENSORDOCK_RAM_GB,
                         "storage_gb": TENSORDOCK_STORAGE_GB,
-                        "gpus": { request.size.as_str(): { "count": 1 } },
+                        "gpus": { size: { "count": 1 } },
                     },
                     "location_id": location_id,
                     // TensorDock needs a dedicated IP or at least one forward; orq-agent dials out, so only the
@@ -305,7 +291,7 @@ impl BoxProviderAdapter for TensordockAdapter {
             return Err(Error::new(format!("{PROVIDER}: the create response carried no instance id")));
         };
         Ok(ProviderCreateResult {
-            ref_: object([("instanceId", Some(json!(id))), ("locationId", Some(json!(location_id))), ("gpu", Some(json!(request.size)))]),
+            ref_: object([("instanceId", Some(json!(id))), ("locationId", Some(json!(location_id))), ("gpu", Some(json!(size)))]),
             hourly_usd: Some(price),
             ..Default::default()
         })

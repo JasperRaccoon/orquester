@@ -48,17 +48,18 @@ async fn linux_gpu_only_and_validate_checks_the_token() {
     assert!(message.contains("Unauthorized"), "{message}");
 }
 
-/// tensordock: offers price the fixed size per location and keep the cheapest per GPU
+/// tensordock: offers price the fixed size per location, one offer per price, `any` on the cheapest
 #[rt::test]
-async fn offers_keep_the_cheapest_location_per_gpu() {
+async fn offers_price_the_fixed_size_per_location() {
     let stub = routed_fetch(vec![locations()]);
     let offers = tensordock_adapter().offers(&creds(), BoxKind::LinuxGpu, &call_options(&stub.fetch)).await.unwrap();
     assert_eq!(offers.price_source.as_str(), "live");
     assert_eq!(
         rows(&offers.sizes, |size| json!([size.id, size.hourly_usd, size.regions])),
         json!([
-            // Frankfurt: 0.32 + 8×0.0025 + 32×0.0015 + 100×0.00005; Austin would be 0.443.
-            ["geforcertx4090-pcie-24gb", 0.393, ["any", AUSTIN, FRANKFURT]],
+            // Frankfurt: 0.32 + 8×0.0025 + 32×0.0015 + 100×0.00005.
+            ["geforcertx4090-pcie-24gb", 0.393, ["any", FRANKFURT]],
+            [format!("geforcertx4090-pcie-24gb@{AUSTIN}"), 0.443, [AUSTIN]],
             ["h100-sxm5-80gb", 2.293, ["any", AUSTIN]]
         ])
     );
@@ -116,11 +117,13 @@ async fn create_places_on_the_cheapest_location() {
 async fn create_honours_a_chosen_location_and_never_retries() {
     let no_capacity = answer(503, r#"{"error":"no capacity on this location"}"#);
     let pinned = routed_fetch(vec![locations(), route("POST", "/api/v2/instances", [no_capacity])]);
-    let chosen = request("geforcertx4090-pcie-24gb", AUSTIN);
+    let chosen = request(&format!("geforcertx4090-pcie-24gb@{AUSTIN}"), AUSTIN);
     assert_fails(tensordock_adapter().create(&creds(), &chosen, &call_options(&pinned.fetch)).await, "no capacity");
     let posts = of_method(&pinned.seen.borrow(), "POST");
     assert_eq!(posts.len(), 1, "a create is never retried");
-    assert_eq!(posts[0].body["data"]["attributes"]["location_id"], AUSTIN);
+    let attributes = &posts[0].body["data"]["attributes"];
+    assert_eq!(attributes["location_id"], AUSTIN);
+    assert_eq!(attributes["resources"]["gpus"], json!({ "geforcertx4090-pcie-24gb": { "count": 1 } }));
 
     let none = routed_fetch(vec![locations()]);
     let options = call_options(&none.fetch);

@@ -11,8 +11,8 @@
  * Sizes: one per GPU model (`v0Name`, e.g. `geforcertx4090-pcie-24gb`), always
  * 1 GPU with {@link TENSORDOCK_VCPU} vCPU, {@link TENSORDOCK_RAM_GB} GB RAM and
  * {@link TENSORDOCK_STORAGE_GB} GB disk (TensorDock's minimum), priced from the
- * live per-location rates. Regions are location ids, or `any` for the cheapest
- * location with that GPU at create time. Instances carry no tags: the marker is
+ * live per-location rates (one offer per price). Regions are location ids, or
+ * `any` for the cheapest location with that GPU at create time. Instances carry no tags: the marker is
  * the instance name `orq-<boxId>`.
  */
 
@@ -31,6 +31,7 @@ import type {
 } from "../contracts.ts";
 import { gpuSizeLabel, hourly, isNotFound, num, requireCredential, str, validateWith } from "./gpu-common.ts";
 import { boxIdFromInstanceName, providerRequest } from "./http.ts";
+import { baseSizeId, offersByRegionalPrice } from "./vm-common.ts";
 
 const PROVIDER = "TensorDock";
 const API = "https://dashboard.tensordock.com/api/v2";
@@ -169,7 +170,7 @@ export const tensordockAdapter: BoxProviderAdapter = {
   async offers(credentials, kind, options): Promise<ProviderOffers> {
     if (kind !== "linux-gpu") return { sizes: [], regions: [], images: [], priceSource: "live" };
     const locations = await listLocations(credentials, options);
-    const byGpu = new Map<string, { gpu: TdLocationGpu; price: number; regions: string[] }>();
+    const byGpu = new Map<string, { gpu: TdLocationGpu; prices: Map<string, number> }>();
     const regions: BoxRegionOffer[] = [{ id: TENSORDOCK_ANY_REGION, label: "Cheapest location", country: null }];
     for (const location of locations) {
       let used = false;
@@ -178,28 +179,27 @@ export const tensordockAdapter: BoxProviderAdapter = {
         const price = tensordockHourly(gpu);
         if (price === null) continue;
         used = true;
-        const entry = byGpu.get(gpu.v0Name);
-        if (!entry) byGpu.set(gpu.v0Name, { gpu, price, regions: [location.id] });
-        else {
-          entry.regions.push(location.id);
-          if (price < entry.price) Object.assign(entry, { gpu, price });
-        }
+        const entry = byGpu.get(gpu.v0Name) ?? { gpu, prices: new Map<string, number>() };
+        entry.prices.set(TENSORDOCK_ANY_REGION, Math.min(price, entry.prices.get(TENSORDOCK_ANY_REGION) ?? Infinity));
+        entry.prices.set(location.id, price);
+        byGpu.set(gpu.v0Name, entry);
       }
       if (used) regions.push({ id: location.id, label: locationLabel(location), country: location.country ?? null });
     }
-    const sizes: BoxSizeOffer[] = [...byGpu.entries()].map(([v0Name, { gpu, price, regions: where }]) => {
+    const sizes: BoxSizeOffer[] = [...byGpu.entries()].flatMap(([v0Name, { gpu, prices }]) => {
       const vram = /(\d+)gb$/i.exec(v0Name);
       const info = { model: gpu.displayName ?? v0Name, count: 1, vramGb: vram ? Number(vram[1]) : null };
-      return {
-        id: v0Name,
-        label: gpuSizeLabel({ ...info, vramGb: null }, { vcpu: TENSORDOCK_VCPU, ramGb: TENSORDOCK_RAM_GB }),
-        vcpu: TENSORDOCK_VCPU,
-        ramGb: TENSORDOCK_RAM_GB,
-        diskGb: TENSORDOCK_STORAGE_GB,
-        gpu: info,
-        hourlyUsd: price,
-        regions: [TENSORDOCK_ANY_REGION, ...where]
-      };
+      return offersByRegionalPrice(
+        {
+          label: gpuSizeLabel({ ...info, vramGb: null }, { vcpu: TENSORDOCK_VCPU, ramGb: TENSORDOCK_RAM_GB }),
+          vcpu: TENSORDOCK_VCPU,
+          ramGb: TENSORDOCK_RAM_GB,
+          diskGb: TENSORDOCK_STORAGE_GB,
+          gpu: info
+        },
+        v0Name,
+        prices
+      );
     });
     sizes.sort((a, b) => (a.hourlyUsd ?? Infinity) - (b.hourlyUsd ?? Infinity));
     return { sizes, regions, images: [...TENSORDOCK_IMAGES], priceSource: "live" };
@@ -207,17 +207,17 @@ export const tensordockAdapter: BoxProviderAdapter = {
 
   async create(credentials, request, options): Promise<ProviderCreateResult> {
     if (request.kind !== "linux-gpu") throw new Error(`${PROVIDER}: only Linux + GPU boxes are supported`);
-    if (!request.sshPublicKey) throw new Error(`${PROVIDER}: Ubuntu instances need an SSH public key`);
+    const size = baseSizeId(request.size);
     // Price (and, for `any`, place) the box from the live location rates.
     const locations = await listLocations(credentials, options);
     let best: { location: TdLocation; price: number } | null = null;
     for (const location of locations) {
       if (request.region !== TENSORDOCK_ANY_REGION && location.id !== request.region) continue;
-      const gpu = location.gpus?.find((candidate) => candidate.v0Name === request.size && fits(candidate));
+      const gpu = location.gpus?.find((candidate) => candidate.v0Name === size && fits(candidate));
       const price = gpu ? tensordockHourly(gpu) : null;
       if (price !== null && (!best || price < best.price)) best = { location, price };
     }
-    if (!best) throw new Error(`${PROVIDER}: ${request.size} is not available${request.region === TENSORDOCK_ANY_REGION ? "" : " in that location"} right now`);
+    if (!best) throw new Error(`${PROVIDER}: ${size} is not available${request.region === TENSORDOCK_ANY_REGION ? "" : " in that location"} right now`);
 
     const body = {
       data: {
@@ -230,7 +230,7 @@ export const tensordockAdapter: BoxProviderAdapter = {
             vcpu_count: TENSORDOCK_VCPU,
             ram_gb: TENSORDOCK_RAM_GB,
             storage_gb: TENSORDOCK_STORAGE_GB,
-            gpus: { [request.size]: { count: 1 } }
+            gpus: { [size]: { count: 1 } }
           },
           location_id: best.location.id,
           // TensorDock needs a dedicated IP or at least one forward; orq-agent dials out, so only the
@@ -249,7 +249,7 @@ export const tensordockAdapter: BoxProviderAdapter = {
     );
     const id = str(data?.data?.id);
     if (!id) throw new Error(`${PROVIDER}: the create response carried no instance id`);
-    return { ref: { instanceId: id, locationId: best.location.id, gpu: request.size }, hourlyUsd: best.price };
+    return { ref: { instanceId: id, locationId: best.location.id, gpu: size }, hourlyUsd: best.price };
   },
 
   async status(credentials, ref, options): Promise<ProviderInstanceStatus> {
