@@ -7,7 +7,7 @@
  */
 
 import assert from "node:assert/strict";
-import { after, afterEach, before, beforeEach, describe, it, mock } from "node:test";
+import { afterEach, before, beforeEach, describe, it, mock } from "node:test";
 import { createElement } from "react";
 import type { Root } from "react-dom/client";
 

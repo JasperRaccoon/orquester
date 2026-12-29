@@ -9,7 +9,7 @@
  */
 
 import assert from "node:assert/strict";
-import { after, afterEach, before, beforeEach, describe, it } from "node:test";
+import { afterEach, before, beforeEach, describe, it } from "node:test";
 import { createElement, type ComponentProps } from "react";
 import type { Root } from "react-dom/client";
 

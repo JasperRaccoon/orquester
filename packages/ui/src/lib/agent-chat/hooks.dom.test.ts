@@ -1,6 +1,6 @@
 /** The chat view's chrome must not re-render on every streamed delta. */
 import assert from "node:assert/strict";
-import { before, it } from "node:test";
+import { it } from "node:test";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 

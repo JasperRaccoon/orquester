@@ -11,6 +11,7 @@ import { afterEach, before, beforeEach, describe, it } from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { Root } from "react-dom/client";
+import { JSDOM } from "jsdom";
 
 import { installDom, matchMediaStub } from "../../../../testing/dom";
 import { collection, collections, entry, knowledgePlugin } from "../../../../lib/knowledge/fixtures.test-helpers";

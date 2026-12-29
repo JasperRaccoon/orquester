@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { after, afterEach, before, it } from "node:test";
+import { afterEach, before, it } from "node:test";
 import { createElement } from "react";
 import type { Root } from "react-dom/client";
 import { installDom, layoutStubs } from "../../../testing/dom";
@@ -113,14 +113,6 @@ before(async () => {
 
 afterEach(async () => {
   await act(async () => root.unmount());
-});
-
-after(() => {
-  for (const [name, descriptor] of saved) {
-    if (descriptor) Object.defineProperty(globalThis, name, descriptor);
-    else Reflect.deleteProperty(globalThis, name);
-  }
-  dom.window.close();
 });
 
 /** Pastes into the composer; answers whether the composer took the paste over. */
