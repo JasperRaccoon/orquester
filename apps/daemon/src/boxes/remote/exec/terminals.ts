@@ -48,7 +48,7 @@ import { SessionError, type ISessionManager, type SessionIndexContributor } from
 import { captureArgs, historyLimitArgs, tmuxName } from "../../../tmux.ts";
 import type { BoxConnection, BoxHub, BoxProcess, BoxRegistry, BoxToolingProvisioner } from "../../contracts.ts";
 import { boxToolingEnv, toolingFor } from "./env.ts";
-import { runInBox, waitSpawned } from "./run.ts";
+import { isLinkLost, runInBox, waitSpawned } from "./run.ts";
 
 /** The private tmux server box terminals use (`tmux -L`), apart from the box user's own. */
 export const BOX_TMUX_SERVER = "orquester";
@@ -56,6 +56,8 @@ export const BOX_TMUX_SERVER = "orquester";
 const CLOSE_GRACE_MS = 5_000;
 /** Recoveries in a row (a reattach that errors again) before a terminal is given up as lost. */
 const MAX_RECOVERIES = 3;
+/** How often a `has-session` that was cut off is asked while the link is up. */
+const MAX_TMUX_ASKS = 3;
 
 interface BoxTerminal {
   summary: SessionSummary & { boxId: string };
@@ -69,6 +71,8 @@ interface BoxTerminal {
   tracker: ActivityTracker;
   emitter: EventEmitter;
   reattaching: boolean;
+  /** Another reattach was asked for while one was under way. */
+  reattachAgain: boolean;
   recoveries: number;
 }
 
@@ -136,6 +140,12 @@ export function boxShellCommand(
   return { command: sys.shell, args: ["-l"] };
 }
 
+/** Whether a failed tmux command says there is no such session (an exit code, or no tmux at all); else it was cut off. */
+function tmuxAnswered(error: unknown): boolean {
+  const code = (error as { code?: unknown } | null)?.code;
+  return typeof code === "number" || code === "ENOENT";
+}
+
 /** Owns every terminal whose shell runs in a box. */
 export class BoxTerminalManager {
   /** Emits "created" | "exited" | "updated" (SessionSummary), "closed" ({ id }), "activity" and "output" like the host backends. */
@@ -180,6 +190,12 @@ export class BoxTerminalManager {
     this.saveClosedAway();
   }
 
+  /** A shell still to be ended: now if the box is there, else on its next connect. */
+  private oweEnd(boxId: string, procId: string): void {
+    this.markClosedAway(boxId, procId, true);
+    if (this.deps.hub.get(boxId)?.connected) void this.endClosedAway(boxId);
+  }
+
   /** Write the pending kills (atomically, in order); a failed write is logged and the memory copy stays. */
   private saveClosedAway(): void {
     const file = this.deps.pendingKillsFile;
@@ -216,12 +232,12 @@ export class BoxTerminalManager {
     );
   }
 
-  /** Pending kills, for tests and status: box id → procIds. */
+  /** Pending kills: box id → procIds (tests). */
   pendingKills(): Map<string, string[]> {
     return new Map([...this.closedAway].map(([boxId, procIds]) => [boxId, [...procIds]]));
   }
 
-  /** Resolves once every pending-kills write queued so far is on disk (tests, shutdown). */
+  /** Resolves once every pending-kills write queued so far is on disk (tests). */
   pendingKillsSaved(): Promise<void> {
     return this.saveQueue;
   }
@@ -286,10 +302,12 @@ export class BoxTerminalManager {
     session.offsetKnown = true;
     this.sessions.set(id, session);
     try {
-      await this.spawn(session, connection);
+      if (!(await this.spawn(session, connection))) throw new Error("The terminal was closed before its shell started.");
     } catch (error) {
       this.sessions.delete(id);
       session.tracker.dispose();
+      // The box may run the shell all the same: it is owed an end like a tab closed while away.
+      if (isLinkLost(error)) this.oweEnd(boxId, id);
       throw new SessionError(`Could not start a shell in the box: ${error instanceof Error ? error.message : String(error)}`);
     }
     // Typed like a keystroke, as on the host: it queues in the box PTY until the shell reads.
@@ -304,27 +322,43 @@ export class BoxTerminalManager {
     const tracker = new ActivityTracker((activity, cause) => {
       this.lifecycle.emit("activity", { id: summary.id, activity, cause, hasHookSource: tracker.hasHookSource, kind: summary.kind });
     });
-    return { summary, proc: null, offset: 0, offsetKnown: false, buffer: new TerminalOutputRing(), tracker, emitter: new EventEmitter(), reattaching: false, recoveries: 0 };
+    return { summary, proc: null, offset: 0, offsetKnown: false, buffer: new TerminalOutputRing(), tracker, emitter: new EventEmitter(), reattaching: false, reattachAgain: false, recoveries: 0 };
   }
 
-  /** Start (or, for tmux, re-join) the terminal's process under its procId. */
-  private async spawn(session: BoxTerminal, connection: BoxConnection): Promise<void> {
+  /** Whether the tab is still there, running, and the daemon is not shutting down: ask again after every await. */
+  private isOpen(session: BoxTerminal): boolean {
+    return !this.shuttingDown && this.sessions.get(session.summary.id) === session && session.summary.status === "running";
+  }
+
+  /** Start (or, for tmux, re-join) the terminal's process under its procId. False when the tab was closed meanwhile: no shell is left behind. */
+  private async spawn(session: BoxTerminal, connection: BoxConnection): Promise<boolean> {
     const { id, cols, rows, boxId } = session.summary;
     const env: Record<string, string> = {
       TERM: "xterm-256color",
       COLORTERM: "truecolor",
       ...(await boxToolingEnv(connection, toolingFor(this.deps.tooling, boxId)))
     };
+    if (!this.isOpen(session)) return false;
     const cwd = boxCwd(connection, session.summary.cwd);
     const { command, args } = boxShellCommand(connection, { id, cwd, cols, rows, env });
     const proc = connection.exec({ command, args, cwd, env, pty: { cols, rows, term: "xterm-256color" }, detach: { procId: id } });
-    await waitSpawned(proc);
-    this.wire(session, proc, 0);
+    let wired = false;
+    await waitSpawned(proc, () => {
+      if (this.sessions.get(id) !== session) {
+        void this.endShell(connection, boxId, id, proc);
+        return;
+      }
+      wired = true;
+      this.wire(session, proc, 0);
+    });
+    return wired;
   }
 
   private wire(session: BoxTerminal, proc: BoxProcess, startOffset: number): void {
     const { id } = session.summary;
     session.proc = proc;
+    // A reattach that led here is over: the stream may already fail and need another.
+    session.reattaching = false;
     session.offset = startOffset;
     const decoder = new StringDecoder("utf8");
     const onData = (chunk: Buffer): void => {
@@ -345,7 +379,11 @@ export class BoxTerminalManager {
     proc.stdin.on("error", () => {
       // A write racing the process's end; the exit (or detach) says what happened.
     });
-    proc.on("exit", (code) => void this.onProcessExit(session, proc, code));
+    proc.on("exit", (code) => {
+      // Output that came with the exit can still be queued: deliver it while the process counts as this tab's.
+      for (const stream of [proc.stdout, proc.stderr]) while (stream.read() !== null);
+      void this.onProcessExit(session, proc, code);
+    });
     proc.on("detached", () => {
       // The link dropped; the process keeps running in the box. Reattached on reconnect.
       if (session.proc === proc) session.proc = null;
@@ -373,28 +411,43 @@ export class BoxTerminalManager {
   private async onProcessExit(session: BoxTerminal, proc: BoxProcess, code: number | null): Promise<void> {
     if (session.proc !== proc) return;
     session.proc = null;
-    if (this.sessions.get(session.summary.id) !== session || this.shuttingDown) return;
-    const connection = this.deps.hub.get(session.summary.boxId);
+    if (!this.isOpen(session)) return;
+    const { id, boxId } = session.summary;
+    const connection = this.deps.hub.get(boxId);
     // A tmux client ending while its tmux session lives (detached with prefix-d, killed) is not
     // the shell ending: a new client re-joins it, as the tab still shows that shell.
-    if (connection?.connected && connection.sys.tmux && (await this.tmuxAlive(connection, session.summary.id))) {
-      await connection.request("proc.release", { procId: session.summary.id }).catch(() => undefined);
+    if (connection?.connected && connection.sys.tmux) {
       try {
-        await this.spawn(session, connection);
-        return;
+        const alive = await this.tmuxAlive(connection, id);
+        if (!this.isOpen(session)) return;
+        if (alive) {
+          await connection.request("proc.release", { procId: id }).catch(() => undefined);
+          await this.spawn(session, connection);
+          return;
+        }
       } catch (error) {
-        this.deps.logger?.warn("box terminal could not re-join its tmux session", { sessionId: session.summary.id, error: error instanceof Error ? error.message : String(error) });
+        // Its shell may be alive in its tmux session: the tab stays running and the next connect tries again.
+        this.deps.logger?.warn("box terminal could not re-join its tmux session", { sessionId: id, boxId, error: error instanceof Error ? error.message : String(error) });
+        if (isLinkLost(error)) await this.reattach(session);
+        return;
       }
     }
     this.markExited(session, code);
   }
 
+  /**
+   * Whether the terminal's tmux session exists. A `has-session` cut off by the link or its timeout
+   * decides nothing: it is asked again while the link is up, then throws.
+   */
   private async tmuxAlive(connection: BoxConnection, id: string): Promise<boolean> {
-    try {
-      await runInBox(connection, "tmux", ["-L", BOX_TMUX_SERVER, "has-session", "-t", tmuxName(id)], { timeout: 15_000 });
-      return true;
-    } catch {
-      return false;
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        await runInBox(connection, "tmux", ["-L", BOX_TMUX_SERVER, "has-session", "-t", tmuxName(id)], { timeout: 15_000 });
+        return true;
+      } catch (error) {
+        if (tmuxAnswered(error)) return false;
+        if (!connection.connected || attempt >= MAX_TMUX_ASKS) throw error;
+      }
     }
   }
 
@@ -415,40 +468,56 @@ export class BoxTerminalManager {
 
   /** Re-establish a running terminal's stream after a reconnect or a restart (see the module doc). */
   private async reattach(session: BoxTerminal): Promise<void> {
-    if (session.reattaching || session.proc !== null || session.summary.status !== "running") return;
+    if (session.proc !== null || session.summary.status !== "running") return;
+    if (session.reattaching) {
+      // The one under way may be failing with a link that is gone: it starts over.
+      session.reattachAgain = true;
+      return;
+    }
     const { id, boxId } = session.summary;
     const connection = this.deps.hub.get(boxId);
     if (!connection?.connected) return;
     session.reattaching = true;
+    session.reattachAgain = false;
+    // Once wired the reattach is over, and another may run by the time this returns.
+    let wired = false;
     try {
-      const procs = await connection.request("proc.list", {}).catch(() => connection.detachedProcs());
-      if (this.sessions.get(id) !== session) return;
+      const listed = await connection.request("proc.list", {}).catch(() => null);
+      if (!this.isOpen(session)) return;
       // A process a restarted orq-agent lost (stopped, its output gone) cannot be attached: as if it were not listed.
-      const info = procs.find((proc) => proc.procId === id && proc.lost === undefined);
+      const info = (listed ?? connection.detachedProcs()).find((proc) => proc.procId === id && proc.lost === undefined);
       if (info) {
         const start = Math.max(session.offsetKnown ? session.offset : info.bufferStart, info.bufferStart);
         // After a restart the hot ring is rebuilt from the box's buffer.
         if (!session.offsetKnown) session.buffer.clear();
         const proc = connection.attach(id, start);
-        await waitSpawned(proc);
-        if (this.sessions.get(id) !== session) {
-          proc.kill("SIGHUP");
-          return;
-        }
-        session.offsetKnown = true;
-        this.wire(session, proc, start);
-        // The tab may have been resized while the stream was gone (the resize then reached no
-        // process): the PTY gets the tab's size again.
-        try {
-          proc.resize(session.summary.cols, session.summary.rows);
-        } catch {
-          // a stream that is gone again; the next reattach resends it
-        }
+        await waitSpawned(proc, () => {
+          if (this.sessions.get(id) !== session) {
+            proc.kill("SIGHUP");
+            return;
+          }
+          wired = true;
+          session.offsetKnown = true;
+          this.wire(session, proc, start);
+          // The tab may have been resized while the stream was gone (the resize then reached no
+          // process): the PTY gets the tab's size again.
+          try {
+            proc.resize(session.summary.cols, session.summary.rows);
+          } catch {
+            // a stream that is gone again; the next reattach resends it
+          }
+        });
         return;
       }
-      if (connection.sys.tmux && (await this.tmuxAlive(connection, id))) {
-        await this.spawn(session, connection);
-        return;
+      // The list of the last hello does not name a process started since.
+      if (listed === null) throw new Error("The box's processes could not be listed.");
+      if (connection.sys.tmux) {
+        const alive = await this.tmuxAlive(connection, id);
+        if (!this.isOpen(session)) return;
+        if (alive) {
+          wired = await this.spawn(session, connection);
+          return;
+        }
       }
       // Its shell ended while nobody watched (or the box restarted without tmux).
       this.markExited(session, null);
@@ -456,7 +525,10 @@ export class BoxTerminalManager {
       // Stays running; the next connect tries again.
       this.deps.logger?.warn("box terminal reattach failed", { sessionId: id, boxId, error: error instanceof Error ? error.message : String(error) });
     } finally {
-      session.reattaching = false;
+      if (!wired) {
+        session.reattaching = false;
+        if (session.reattachAgain) void this.reattach(session);
+      }
     }
   }
 
@@ -484,21 +556,30 @@ export class BoxTerminalManager {
     if (this.closedAway.delete(boxId)) this.saveClosedAway();
   }
 
+  /** End a closed terminal's shell; one that cannot be ended (the link dropped mid-way) is owed like one closed while away. */
+  private async endShell(connection: BoxConnection, boxId: string, procId: string, proc: BoxProcess | null): Promise<void> {
+    if (!(await this.terminate(connection, procId, proc))) this.oweEnd(boxId, procId);
+  }
+
   /**
-   * End a terminal's processes in the box: its tmux session, then the process (SIGHUP, SIGKILL
-   * after a grace), then its release. True once nothing of it is left in the box.
+   * End a terminal's processes in the box: the process (SIGHUP, SIGKILL after a grace), then its
+   * tmux session (a client that was still starting may create it until it ended), then its
+   * release. True once nothing of it is left in the box.
    */
   private async terminate(connection: BoxConnection, procId: string, proc: BoxProcess | null): Promise<boolean> {
+    const killTmuxSession = async (): Promise<void> => {
+      if (!connection.sys.tmux) return;
+      await runInBox(connection, "tmux", ["-L", BOX_TMUX_SERVER, "kill-session", "-t", tmuxName(procId)], { timeout: 15_000 }).catch((error: unknown) => {
+        if (!tmuxAnswered(error)) throw error;
+      });
+    };
     try {
-      if (connection.sys.tmux) {
-        await runInBox(connection, "tmux", ["-L", BOX_TMUX_SERVER, "kill-session", "-t", tmuxName(procId)], { timeout: 15_000 }).catch(() => undefined);
-      }
       let handle = proc;
       if (handle === null) {
         const info = (await connection.request("proc.list", {})).find((entry) => entry.procId === procId);
-        if (!info) return true;
-        if (!info.running) {
-          await connection.request("proc.release", { procId });
+        if (!info?.running) {
+          await killTmuxSession();
+          if (info) await connection.request("proc.release", { procId });
           return true;
         }
         handle = connection.attach(procId, info.outputBytes);
@@ -517,6 +598,7 @@ export class BoxTerminalManager {
       grace.unref?.();
       await ended;
       clearTimeout(grace);
+      await killTmuxSession();
       // Still running (the link dropped mid-close): the release answers BUSY and this is retried.
       await connection.request("proc.release", { procId });
       return true;
@@ -631,12 +713,7 @@ export class BoxTerminalManager {
       const { boxId } = session.summary;
       const connection = this.deps.hub.get(boxId);
       if (connection?.connected) {
-        // A close that cannot finish (the link dropped mid-way) is owed like one made while away.
-        void this.terminate(connection, id, proc).then((ended) => {
-          if (ended) return;
-          this.markClosedAway(boxId, id, true);
-          if (this.deps.hub.get(boxId)?.connected) void this.endClosedAway(boxId);
-        });
+        void this.endShell(connection, boxId, id, proc);
       } else {
         this.markClosedAway(boxId, id, true);
       }
@@ -666,10 +743,6 @@ export class BoxTerminalManager {
   shutdown(): void {
     this.shuttingDown = true;
     for (const session of this.sessions.values()) session.proc = null;
-  }
-
-  closeAll(): void {
-    for (const id of [...this.sessions.keys()]) this.close(id);
   }
 
   /** `sessions.json` records of the running box terminals. */

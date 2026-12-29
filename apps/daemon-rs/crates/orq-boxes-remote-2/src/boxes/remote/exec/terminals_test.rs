@@ -116,6 +116,7 @@ struct RigOptions {
     tmux: bool,
     tmux_alive: bool,
     tooling: bool,
+    on_has_session: Option<Rc<dyn Fn()>>,
     pending_kills_file: Option<String>,
 }
 
@@ -135,7 +136,7 @@ impl Drop for Rig {
 
 fn rig(options: RigOptions) -> Rig {
     let tmux_calls: Rc<RefCell<Vec<Vec<String>>>> = Rc::default();
-    let (calls, tmux_alive) = (tmux_calls.clone(), options.tmux_alive);
+    let (calls, tmux_alive, on_has_session) = (tmux_calls.clone(), options.tmux_alive, options.on_has_session);
     let connection = fake_agent_connection(FakeAgentConnectionOptions {
         sys: BoxSysInfoOverrides {
             tmux: Some(options.tmux),
@@ -159,7 +160,12 @@ fn rig(options: RigOptions) -> Rig {
             if spec.command == "tmux" {
                 calls.borrow_mut().push(spec.args.clone());
                 return match spec.args.get(2).map(String::as_str) {
-                    Some("has-session") => answer(i64::from(!tmux_alive), None),
+                    Some("has-session") => {
+                        if let Some(asked) = &on_has_session {
+                            asked();
+                        }
+                        answer(i64::from(!tmux_alive), None)
+                    }
                     Some("display-message") => answer(0, Some("0\n")),
                     Some("capture-pane") => answer(0, Some("captured pane\n")),
                     _ => answer(0, None),
@@ -278,7 +284,7 @@ async fn a_box_projects_terminal_runs_a_detached_login_shell_in_the_box() {
     assert_eq!(r.sessions.list(Some(PROJECT)).iter().map(|session| &session.id).collect::<Vec<_>>(), [id]);
 }
 
-/// Not in the TS suite: a shell over at once, whose start and end the link reports in one read.
+/// "a shell that is over at once opens its tab, keeps its output and ends it"
 #[rt::test]
 async fn a_shell_whose_exit_arrives_with_its_spawn_ends_the_tab() {
     let r = rig(RigOptions::default());
@@ -312,7 +318,7 @@ async fn with_tmux_in_the_box_the_shell_is_a_private_tmux_session_and_close_kill
     let released = r.connection.next_call("proc.release");
     assert!(r.sessions.close(id));
     assert_eq!(closed.await.id, *id);
-    // Killing the tmux session first, then the client (SIGHUP), then releasing the procId.
+    // Ending the client (SIGHUP), then its tmux session, then releasing the procId.
     assert_eq!(released.await, json!({ "procId": id }));
     assert!(r.tmux_calls.borrow().iter().any(|args| args[2] == "kill-session" && args.contains(&name)));
     assert_eq!(*control.signals.borrow(), ["SIGHUP"]);
@@ -434,6 +440,27 @@ async fn a_terminal_closed_while_its_box_is_away_is_ended_on_reconnect_across_a_
     box2.dispose();
 }
 
+/// "a shell whose start the box could not confirm fails the create, and is ended once the box is back"
+#[rt::test]
+async fn a_shell_whose_start_the_box_could_not_confirm_fails_the_create_and_is_ended_once_the_box_is_back() {
+    let r = rig(RigOptions::default());
+    r.connection.withhold_opens(1);
+    let started = r.connection.next_exec(|spec| spec.detach.is_some());
+    let sessions = r.sessions.clone();
+    let created = rt::spawn(async move { sessions.create(shell(Some(PROJECT))).await });
+    let proc_id = started.await.detach.unwrap().proc_id;
+    let control = r.connection.proc(&proc_id).unwrap();
+    r.connection.drop_link();
+    let refused = created.await.unwrap_err();
+    assert!(refused.message().contains("Could not start a shell in the box"), "{refused}");
+    assert!(r.sessions.list(None).is_empty());
+
+    let released = r.connection.next_call("proc.release");
+    r.connection.restore_link();
+    assert_eq!(released.await, json!({ "procId": proc_id }));
+    assert_eq!(*control.signals.borrow(), ["SIGHUP"]);
+}
+
 /// "the shell's exit ends the tab and releases its procId"
 #[rt::test]
 async fn the_shells_exit_ends_the_tab_and_releases_its_proc_id() {
@@ -510,4 +537,46 @@ async fn after_an_orq_agent_restart_a_tmux_terminal_rejoins_its_session_and_with
         plain.connection.restore_link();
         assert_eq!(exited.await.id, id);
     }
+}
+
+/// "a has-session cut off by a dropped link does not end the terminal: the next connect re-joins it"
+#[rt::test]
+async fn a_has_session_cut_off_by_a_dropped_link_does_not_end_the_terminal() {
+    let r = rig(RigOptions { tmux: true, tmux_alive: true, ..Default::default() });
+    let id = r.sessions.create(shell(Some(PROJECT))).await.unwrap().id;
+    r.connection.drop_link();
+    r.connection.restart_agent(FakeAgentRestart::Forget);
+    let asked = r.connection.next_exec(|spec| spec.args.get(2).is_some_and(|verb| verb == "has-session"));
+    r.connection.restore_link();
+    asked.await;
+    r.connection.drop_link();
+    let rejoin = r.connection.next_exec(|spec| spec.detach.is_some());
+    r.connection.restore_link();
+    assert_eq!(rejoin.await.detach, Some(BoxDetachSpec { proc_id: id.clone(), buffer_bytes: None }));
+    assert_eq!(r.sessions.get(&id).unwrap().status, SessionStatus::Running);
+    assert_eq!(r.box_.records().len(), 1, "still in sessions.json");
+}
+
+/// "a tab closed while its tmux session is being re-joined starts no new shell in the box"
+#[rt::test]
+async fn a_tab_closed_while_its_tmux_session_is_being_rejoined_starts_no_new_shell() {
+    let close: Rc<RefCell<Option<Box<dyn Fn()>>>> = Rc::default();
+    let closing = close.clone();
+    let on_has_session: Rc<dyn Fn()> = Rc::new(move || {
+        if let Some(close) = closing.take() {
+            close();
+        }
+    });
+    let r = rig(RigOptions { tmux: true, tmux_alive: true, on_has_session: Some(on_has_session), ..Default::default() });
+    let id = r.sessions.create(shell(Some(PROJECT))).await.unwrap().id;
+    let (sessions, closed) = (r.sessions.clone(), id.clone());
+    close.replace(Some(Box::new(move || _ = sessions.close(&closed))));
+    let released = r.connection.next_call("proc.release");
+    // Detached with prefix-d.
+    r.connection.proc(&id).unwrap().exit(Some(0), None);
+    released.await;
+    let next = r.sessions.create(shell(Some(PROJECT))).await.unwrap().id;
+    let started: Vec<String> = r.connection.execs.borrow().iter().filter_map(|spec| Some(spec.detach.as_ref()?.proc_id.clone())).collect();
+    assert_eq!(started, [id.clone(), next]);
+    assert!(r.tmux_calls.borrow().iter().any(|args| args[2] == "kill-session" && args.contains(&format!("orq-{id}"))));
 }

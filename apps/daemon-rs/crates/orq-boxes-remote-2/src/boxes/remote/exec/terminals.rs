@@ -20,7 +20,7 @@
 //! [`BoxAwareSessionManager`] routes the `ISessionManager` surface between the host backend (tmux or direct PTY, untouched) and
 //! [`BoxTerminalManager`].
 use super::env::{box_tooling_env, tooling_for};
-use super::run::{BoxRunOptions, run_in_box, wait_spawned};
+use super::run::{BoxRunError, BoxRunErrorCode, BoxRunOptions, is_link_lost, run_in_box, wait_spawned};
 use async_trait::async_trait;
 use indexmap::{IndexMap, IndexSet};
 use orq_api_5::api_pkg::{
@@ -57,6 +57,8 @@ pub const BOX_TMUX_SERVER: &str = "orquester";
 const CLOSE_GRACE_MS: i64 = 5_000;
 /// Recoveries in a row (a reattach that errors again) before a terminal is given up as lost.
 const MAX_RECOVERIES: u32 = 3;
+/// How often a `has-session` that was cut off is asked while the link is up.
+const MAX_TMUX_ASKS: u32 = 3;
 
 /// One terminal. Identity (`Rc::ptr_eq`) is what TS's `===` compares.
 struct BoxTerminal {
@@ -75,6 +77,8 @@ struct BoxTerminal {
     output: Emitter<String>,
     exit: Emitter<i64>,
     reattaching: Cell<bool>,
+    /// Another reattach was asked for while one was under way.
+    reattach_again: Cell<bool>,
     recoveries: Cell<u32>,
 }
 impl BoxTerminal {
@@ -313,6 +317,13 @@ impl BoxTerminalManager {
         });
         self.save_queue.replace(saving);
     }
+    /// A shell still to be ended: now if the box is there, else on its next connect.
+    fn owe_end(self: &Rc<Self>, box_id: &str, proc_id: &str) {
+        self.mark_closed_away(box_id, proc_id, true);
+        if self.connection(box_id).is_some() {
+            self.end_closed_away_soon(box_id);
+        }
+    }
     /// `void this.endClosedAway(boxId)`.
     fn end_closed_away_soon(self: &Rc<Self>, box_id: &str) {
         let (this, box_id) = (self.clone(), box_id.to_owned());
@@ -337,11 +348,11 @@ impl BoxTerminalManager {
         .await;
     }
 
-    /// Pending kills, for tests and status: box id → procIds.
+    /// Pending kills: box id → procIds (tests).
     pub fn pending_kills(&self) -> IndexMap<String, Vec<String>> {
         self.closed_away.borrow().iter().map(|(box_id, proc_ids)| (box_id.clone(), proc_ids.iter().cloned().collect())).collect()
     }
-    /// Resolves once every pending-kills write queued so far is on disk (tests, shutdown).
+    /// Resolves once every pending-kills write queued so far is on disk (tests).
     pub fn pending_kills_saved(&self) -> Promise<()> {
         self.save_queue.borrow().clone()
     }
@@ -413,9 +424,17 @@ impl BoxTerminalManager {
         let session = self.new_terminal(summary);
         session.offset_known.set(true);
         self.sessions.borrow_mut().insert(id.clone(), session.clone());
-        if let Err(error) = self.spawn(&session, &connection).await {
+        let spawned = match self.spawn(&session, &connection).await {
+            Ok(false) => Err(Error::new("The terminal was closed before its shell started.")),
+            spawned => spawned,
+        };
+        if let Err(error) = spawned {
             self.sessions.borrow_mut().shift_remove(&id);
             session.tracker.dispose();
+            // The box may run the shell all the same: it is owed an end like a tab closed while away.
+            if is_link_lost(&error) {
+                self.owe_end(box_id, &id);
+            }
             return Err(SessionError::new(format!("Could not start a shell in the box: {}", error.message())).into());
         }
         // Typed like a keystroke, as on the host: it queues in the box PTY until the shell reads.
@@ -444,18 +463,28 @@ impl BoxTerminalManager {
             output: Emitter::new(),
             exit: Emitter::new(),
             reattaching: Cell::new(false),
+            reattach_again: Cell::new(false),
             recoveries: Cell::new(0),
         })
     }
 
-    /// Start (or, for tmux, re-join) the terminal's process under its procId.
-    async fn spawn(self: &Rc<Self>, session: &Rc<BoxTerminal>, connection: &Rc<dyn BoxConnection>) -> Result<()> {
+    /// Whether the tab is still there, running, and the daemon is not shutting down: ask again after every await.
+    fn is_open(&self, session: &Rc<BoxTerminal>) -> bool {
+        !self.shutting_down.get() && self.owns(session) && session.running()
+    }
+
+    /// Start (or, for tmux, re-join) the terminal's process under its procId. False when the tab was closed meanwhile: no shell is
+    /// left behind.
+    async fn spawn(self: &Rc<Self>, session: &Rc<BoxTerminal>, connection: &Rc<dyn BoxConnection>) -> Result<bool> {
         let (cols, rows) = {
             let summary = session.summary.borrow();
             (summary.cols, summary.rows)
         };
         let mut env = IndexMap::from([("TERM", "xterm-256color"), ("COLORTERM", "truecolor")].map(|(name, value)| (name.to_owned(), value.to_owned())));
         env.extend(box_tooling_env(connection, &tooling_for(self.deps.tooling.as_deref(), &session.box_id)).await?);
+        if !self.is_open(session) {
+            return Ok(false);
+        }
         let cwd = box_cwd(&**connection, &session.summary.borrow().cwd)?;
         let options = BoxShellOptions { id: session.id.clone(), cwd, cols, rows, env };
         let BoxShellCommand { command, args } = box_shell_command(&connection.sys(), &options);
@@ -468,8 +497,18 @@ impl BoxTerminalManager {
             detach: Some(BoxDetachSpec { proc_id: session.id.clone(), buffer_bytes: None }),
             ..Default::default()
         })?;
-        let (this, session, running) = (self.clone(), session.clone(), proc.clone());
-        wait_spawned(&*proc, move || this.wire(&session, running, 0)).await
+        let (this, terminal, link, running) = (self.clone(), session.clone(), connection.clone(), proc.clone());
+        let wired = Rc::new(Cell::new(false));
+        let joined = wired.clone();
+        wait_spawned(&*proc, move || {
+            if !this.owns(&terminal) {
+                return this.end_shell_soon(&link, &terminal, Some(running));
+            }
+            joined.set(true);
+            this.wire(&terminal, running, 0);
+        })
+        .await?;
+        Ok(wired.get())
     }
 
     /// The process's listeners hold neither it nor the terminal.
@@ -553,19 +592,37 @@ impl BoxTerminalManager {
             return;
         }
         session.proc.take();
-        if !self.owns(session) || self.shutting_down.get() {
+        if !self.is_open(session) {
             return;
         }
         // A tmux client ending while its tmux session lives (detached with prefix-d, killed) is not the shell ending: a new client
         // re-joins it, as the tab still shows that shell.
         if let Some(connection) = self.connection(&session.box_id)
             && connection.sys().tmux
-            && tmux_alive(&connection, &session.id).await
         {
-            let _ = release(&connection, &session.id).await;
-            match self.spawn(session, &connection).await {
-                Ok(()) => return,
-                Err(error) => self.warn("box terminal could not re-join its tmux session", [("sessionId", &session.id), ("error", error.message())]),
+            let rejoined = async {
+                let alive = tmux_alive(&connection, &session.id).await?;
+                if alive && self.is_open(session) {
+                    let _ = release(&connection, &session.id).await;
+                    self.spawn(session, &connection).await?;
+                }
+                Ok::<_, Error>(alive)
+            };
+            match rejoined.await {
+                Ok(true) => return,
+                Ok(false) => {}
+                // Its shell may be alive in its tmux session: the tab stays running and the next connect tries again.
+                Err(error) => {
+                    let fields = [("sessionId", session.id.as_str()), ("boxId", &session.box_id), ("error", error.message())];
+                    self.warn("box terminal could not re-join its tmux session", fields);
+                    if is_link_lost(&error) {
+                        self.reattach_soon(session);
+                    }
+                    return;
+                }
+            }
+            if !self.is_open(session) {
+                return;
             }
         }
         self.mark_exited(session, code);
@@ -600,11 +657,17 @@ impl BoxTerminalManager {
     }
     /// Re-establish a running terminal's stream after a reconnect or a restart (see the module doc).
     async fn reattach(self: &Rc<Self>, session: &Rc<BoxTerminal>) {
-        if session.reattaching.get() || session.proc.borrow().is_some() || !session.running() {
+        if session.proc.borrow().is_some() || !session.running() {
+            return;
+        }
+        if session.reattaching.get() {
+            // The one under way may be failing with a link that is gone: it starts over.
+            session.reattach_again.set(true);
             return;
         }
         let Some(connection) = self.connection(&session.box_id) else { return };
         session.reattaching.set(true);
+        session.reattach_again.set(false);
         match self.try_reattach(session, &connection).await {
             // Over since `wire`: another reattach may run by now.
             Ok(true) => return,
@@ -615,18 +678,20 @@ impl BoxTerminalManager {
             }
         }
         session.reattaching.set(false);
+        if session.reattach_again.get() {
+            self.reattach_soon(session);
+        }
     }
     /// True once the terminal's stream is wired again.
     async fn try_reattach(self: &Rc<Self>, session: &Rc<BoxTerminal>, connection: &Rc<dyn BoxConnection>) -> Result<bool> {
         let id = &session.id;
-        let procs = match connection.request(box_methods::ProcList, BoxNoParams {}, Default::default()).await {
-            Ok(procs) => procs,
-            Err(_) => connection.detached_procs(),
-        };
-        if !self.owns(session) {
+        let listed = connection.request(box_methods::ProcList, BoxNoParams {}, Default::default()).await.ok();
+        if !self.is_open(session) {
             return Ok(false);
         }
         // A process a restarted orq-agent lost (stopped, its output gone) cannot be attached: as if it were not listed.
+        let fresh = listed.is_some();
+        let procs = listed.unwrap_or_else(|| connection.detached_procs());
         if let Some(info) = procs.iter().find(|proc| proc.proc_id == *id && proc.lost.is_none()) {
             let known = session.offset_known.get();
             let start = if known { session.offset.get().max(info.buffer_start) } else { info.buffer_start };
@@ -657,9 +722,18 @@ impl BoxTerminalManager {
             .await?;
             return Ok(wired.get());
         }
-        if connection.sys().tmux && tmux_alive(connection, id).await {
-            self.spawn(session, connection).await?;
-            return Ok(true);
+        if !fresh {
+            // The list of the last hello does not name a process started since.
+            return Err(Error::new("The box's processes could not be listed."));
+        }
+        if connection.sys().tmux {
+            let alive = tmux_alive(connection, id).await?;
+            if !self.is_open(session) {
+                return Ok(false);
+            }
+            if alive {
+                return self.spawn(session, connection).await;
+            }
         }
         // Its shell ended while nobody watched (or the box restarted without tmux).
         self.mark_exited(session, None);
@@ -698,8 +772,20 @@ impl BoxTerminalManager {
         }
     }
 
-    /// End a terminal's processes in the box: its tmux session, then the process (SIGHUP, SIGKILL after a grace), then its release.
-    /// True once nothing of it is left in the box.
+    /// End a closed terminal's shell in the background; one that cannot be ended (the link dropped mid-way) is owed like one closed
+    /// while away.
+    fn end_shell_soon(self: &Rc<Self>, connection: &Rc<dyn BoxConnection>, session: &Rc<BoxTerminal>, proc: Option<Rc<dyn BoxProcess>>) {
+        let (this, connection, session) = (self.clone(), connection.clone(), session.clone());
+        rt::spawn(async move {
+            if !this.terminate(&connection, &session.id, proc).await {
+                this.owe_end(&session.box_id, &session.id);
+            }
+        })
+        .detach();
+    }
+
+    /// End a terminal's processes in the box: the process (SIGHUP, SIGKILL after a grace), then its tmux session (a client that was
+    /// still starting may create it until it ended), then its release. True once nothing of it is left in the box.
     async fn terminate(&self, connection: &Rc<dyn BoxConnection>, proc_id: &str, proc: Option<Rc<dyn BoxProcess>>) -> bool {
         match try_terminate(connection, proc_id, proc).await {
             Ok(()) => true,
@@ -812,19 +898,7 @@ impl BoxTerminalManager {
             self.mark_closed_away(&session.box_id, id, true);
             return true;
         };
-        let this = self.clone();
-        rt::spawn(async move {
-            let BoxTerminal { id, box_id, .. } = &*session;
-            // A close that cannot finish (the link dropped mid-way) is owed like one made while away.
-            if this.terminate(&connection, id, proc).await {
-                return;
-            }
-            this.mark_closed_away(box_id, id, true);
-            if this.connection(box_id).is_some() {
-                this.end_closed_away_soon(box_id);
-            }
-        })
-        .detach();
+        self.end_shell_soon(&connection, &session, proc);
         true
     }
     pub fn close_by_project_prefix(self: &Rc<Self>, prefix: &str) {
@@ -851,12 +925,6 @@ impl BoxTerminalManager {
         self.shutting_down.set(true);
         for session in self.all() {
             session.proc.take();
-        }
-    }
-    pub fn close_all(self: &Rc<Self>) {
-        let ids: Vec<String> = self.sessions.borrow().keys().cloned().collect();
-        for id in ids {
-            self.close(&id);
         }
     }
     /// `sessions.json` records of the running box terminals.
@@ -923,8 +991,37 @@ async fn release(connection: &Rc<dyn BoxConnection>, proc_id: &str) -> Result<()
     connection.request(box_methods::ProcRelease, BoxProcReleaseParams { proc_id: proc_id.to_owned() }, Default::default()).await.map(|_| ())
 }
 
-async fn tmux_alive(connection: &Rc<dyn BoxConnection>, id: &str) -> bool {
-    run_in_box(&**connection, "tmux", &tmux_args(&["has-session", "-t", &tmux_name(id)]), tmux_options()).await.is_ok()
+/// Whether a failed tmux command says there is no such session (an exit code, or no tmux at all); else it was cut off.
+fn tmux_answered(error: &Error) -> bool {
+    error.code() == Some("ENOENT") || error.downcast_ref::<BoxRunError>().is_some_and(|error| matches!(error.code, Some(BoxRunErrorCode::Exit(_))))
+}
+
+/// Whether the terminal's tmux session exists. A `has-session` cut off by the link or its timeout decides nothing: it is asked again
+/// while the link is up, then it is an `Err`.
+async fn tmux_alive(connection: &Rc<dyn BoxConnection>, id: &str) -> Result<bool> {
+    let mut asked = 0;
+    loop {
+        match run_in_box(&**connection, "tmux", &tmux_args(&["has-session", "-t", &tmux_name(id)]), tmux_options()).await {
+            Ok(_) => return Ok(true),
+            Err(error) if tmux_answered(&error) => return Ok(false),
+            Err(error) => {
+                asked += 1;
+                if !connection.connected() || asked >= MAX_TMUX_ASKS {
+                    return Err(error);
+                }
+            }
+        }
+    }
+}
+
+async fn kill_tmux_session(connection: &Rc<dyn BoxConnection>, id: &str) -> Result<()> {
+    if !connection.sys().tmux {
+        return Ok(());
+    }
+    match run_in_box(&**connection, "tmux", &tmux_args(&["kill-session", "-t", &tmux_name(id)]), tmux_options()).await {
+        Err(error) if !tmux_answered(&error) => Err(error),
+        _ => Ok(()),
+    }
 }
 
 /// The in-box pane of a terminal, framed as the host's `capture_pane` does (tmux.rs); "" when it holds nothing.
@@ -944,18 +1041,18 @@ async fn capture(connection: &Rc<dyn BoxConnection>, id: &str) -> Result<String>
 
 /// [`BoxTerminalManager::terminate`].
 async fn try_terminate(connection: &Rc<dyn BoxConnection>, proc_id: &str, proc: Option<Rc<dyn BoxProcess>>) -> Result<()> {
-    if connection.sys().tmux {
-        let _ = run_in_box(&**connection, "tmux", &tmux_args(&["kill-session", "-t", &tmux_name(proc_id)]), tmux_options()).await;
-    }
     let handle = match proc {
         Some(proc) => proc,
         None => {
             let procs = connection.request(box_methods::ProcList, BoxNoParams {}, Default::default()).await?;
-            let Some(info) = procs.iter().find(|entry| entry.proc_id == proc_id) else { return Ok(()) };
-            if !info.running {
-                return release(connection, proc_id).await;
+            let info = procs.iter().find(|entry| entry.proc_id == proc_id);
+            match info {
+                Some(info) if info.running => connection.attach(proc_id, info.output_bytes)?,
+                _ => {
+                    kill_tmux_session(connection, proc_id).await?;
+                    return if info.is_some() { release(connection, proc_id).await } else { Ok(()) };
+                }
             }
-            connection.attach(proc_id, info.output_bytes)?
         }
     };
     let ended: Deferred<()> = Deferred::new();
@@ -976,6 +1073,7 @@ async fn try_terminate(connection: &Rc<dyn BoxConnection>, proc_id: &str, proc: 
     let grace = set_timeout(CLOSE_GRACE_MS, move || _ = killed.kill(Some(SIGKILL))).unref();
     ended.promise().await;
     grace.clear();
+    kill_tmux_session(connection, proc_id).await?;
     // Still running (the link dropped mid-close): the release answers BUSY and this is retried.
     release(connection, proc_id).await
 }

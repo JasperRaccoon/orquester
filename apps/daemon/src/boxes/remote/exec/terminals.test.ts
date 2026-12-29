@@ -11,7 +11,7 @@ import { setSessionNodePreload } from "../../../plugins/session-env.ts";
 import type { RegistryService } from "../../../registry.ts";
 import { drainSessionIndexWrites, LocalSessionManager, SessionError, type ISessionManager } from "../../../sessions.ts";
 import { BOX_TMUX_SERVER, BoxAwareSessionManager, BoxTerminalManager, composeIndexContributors } from "./terminals.ts";
-import { boxRecord, fakeAgentConnection, fakeBoxes, type FakeAgentConnection, type FakeProcBehavior } from "./testing.ts";
+import { boxRecord, fakeAgentConnection, fakeBoxes, shortProcess, type FakeAgentConnection, type FakeProcBehavior } from "./testing.ts";
 
 const PROJECT = "/srv/workspaces/acme/app";
 
@@ -72,7 +72,7 @@ interface Rig {
   tmuxCalls: string[][];
 }
 
-function rig(options: { tmux?: boolean; tmuxAlive?: boolean; tooling?: boolean; pendingKillsFile?: string } = {}): Rig {
+function rig(options: { tmux?: boolean; tmuxAlive?: boolean; tooling?: boolean; pendingKillsFile?: string; onHasSession?: () => void } = {}): Rig {
   const tmuxCalls: string[][] = [];
   const connection = fakeAgentConnection({
     sys: { tmux: options.tmux ?? false, shell: "/bin/bash", home: "/home/box", agentPath: "/opt/orq/orq-agent" },
@@ -81,7 +81,10 @@ function rig(options: { tmux?: boolean; tmuxAlive?: boolean; tooling?: boolean; 
       if (spec.command === "tmux") {
         tmuxCalls.push(spec.args ?? []);
         const verb = spec.args?.[2];
-        if (verb === "has-session") return { code: options.tmuxAlive ? 0 : 1 };
+        if (verb === "has-session") {
+          options.onHasSession?.();
+          return { code: options.tmuxAlive ? 0 : 1 };
+        }
         if (verb === "display-message") return { code: 0, stdout: "0\n" };
         if (verb === "capture-pane") return { code: 0, stdout: "captured pane\n" };
         return { code: 0 };
@@ -170,6 +173,20 @@ test("a box project's terminal runs a detached login shell in the box; input, ou
   }
 });
 
+test("a shell that is over at once opens its tab, keeps its output and ends it", async () => {
+  const r = rig();
+  try {
+    r.connection.exec = () => shortProcess("bye\n", 3);
+    const exited = once<SessionSummary>(r.sessions.lifecycle, "exited");
+    const summary = await r.sessions.create({ kind: "shell", refId: "bash", projectPath: PROJECT });
+    const ended = await exited;
+    assert.deepEqual([ended.id, ended.status, ended.exitCode], [summary.id, "exited", 3]);
+    assert.equal(r.box.buffer(summary.id), "bye\n");
+  } finally {
+    r.box.dispose();
+  }
+});
+
 test("with tmux in the box the shell is a private tmux session; close kills it", async () => {
   const r = rig({ tmux: true, tooling: true });
   try {
@@ -190,7 +207,7 @@ test("with tmux in the box the shell is a private tmux session; close kills it",
     const released = r.connection.nextCall("proc.release");
     assert.equal(r.sessions.close(summary.id), true);
     assert.equal((await closed).id, summary.id);
-    // Killing the tmux session first, then the client (SIGHUP), then releasing the procId.
+    // Ending the client (SIGHUP), then its tmux session, then releasing the procId.
     assert.deepEqual(await released, { procId: summary.id });
     assert.ok(r.tmuxCalls.some((args) => args[2] === "kill-session" && args.includes(`orq-${summary.id}`)));
     assert.deepEqual(control.signals, ["SIGHUP"]);
@@ -323,6 +340,27 @@ test("a terminal closed while its box is away is ended on reconnect, across a da
   }
 });
 
+test("a shell whose start the box could not confirm fails the create, and is ended once the box is back", async () => {
+  const r = rig();
+  try {
+    r.connection.withholdOpens(1);
+    const started = r.connection.nextExec((spec) => spec.detach !== undefined);
+    const refused = assert.rejects(r.sessions.create({ kind: "shell", refId: "bash", projectPath: PROJECT }), /Could not start a shell in the box/);
+    const { procId } = (await started).detach!;
+    const control = r.connection.proc(procId)!;
+    r.connection.dropLink();
+    await refused;
+    assert.deepEqual(r.sessions.list(), []);
+
+    const released = r.connection.nextCall("proc.release");
+    r.connection.restoreLink();
+    assert.deepEqual(await released, { procId });
+    assert.deepEqual(control.signals, ["SIGHUP"]);
+  } finally {
+    r.box.dispose();
+  }
+});
+
 test("the shell's exit ends the tab and releases its procId", async () => {
   const r = rig();
   try {
@@ -415,3 +453,40 @@ for (const mode of ["forget", "lose"] as const) {
     }
   });
 }
+
+test("a has-session cut off by a dropped link does not end the terminal: the next connect re-joins it", async () => {
+  const r = rig({ tmux: true, tmuxAlive: true });
+  try {
+    const summary = await r.sessions.create({ kind: "shell", refId: "bash", projectPath: PROJECT });
+    r.connection.dropLink();
+    r.connection.restartAgent();
+    const asked = r.connection.nextExec((spec) => spec.args?.[2] === "has-session");
+    r.connection.restoreLink();
+    await asked;
+    r.connection.dropLink();
+    const rejoin = r.connection.nextExec((spec) => spec.detach !== undefined);
+    r.connection.restoreLink();
+    assert.deepEqual((await rejoin).detach, { procId: summary.id });
+    assert.equal(r.sessions.get(summary.id)?.status, "running");
+    assert.equal(r.box.records().length, 1, "still in sessions.json");
+  } finally {
+    r.box.dispose();
+  }
+});
+
+test("a tab closed while its tmux session is being re-joined starts no new shell in the box", async () => {
+  let closing = "";
+  const r: Rig = rig({ tmux: true, tmuxAlive: true, onHasSession: () => r.sessions.close(closing) });
+  try {
+    closing = (await r.sessions.create({ kind: "shell", refId: "bash", projectPath: PROJECT })).id;
+    const released = r.connection.nextCall("proc.release");
+    // Detached with prefix-d.
+    r.connection.proc(closing)!.exit(0);
+    await released;
+    const next = await r.sessions.create({ kind: "shell", refId: "bash", projectPath: PROJECT });
+    assert.deepEqual(r.connection.execs.flatMap((spec) => spec.detach?.procId ?? []), [closing, next.id]);
+    assert.ok(r.tmuxCalls.some((args) => args[2] === "kill-session" && args.includes(`orq-${closing}`)));
+  } finally {
+    r.box.dispose();
+  }
+});

@@ -106,8 +106,8 @@ pub fn is_link_lost(error: &Error) -> bool {
 /// when the link dropped before the box confirmed a detached one. Await it before anything else awaits: its listeners are attached
 /// on the first poll.
 ///
-/// `listen` runs within the spawn event: attach the listeners of what follows there, not after the await. JS resumes after
-/// `await waitSpawned(proc)` before the link reports anything more; a task here may resume only after the exit of a short process.
+/// `listen` runs within the spawn event: attach the listeners of what follows there, not after the await, which
+/// may resume only after the exit of a process that is over at once.
 pub async fn wait_spawned(proc: &dyn BoxProcess, listen: impl FnOnce() + 'static) -> Result<()> {
     if proc.pid().is_some() {
         listen();
