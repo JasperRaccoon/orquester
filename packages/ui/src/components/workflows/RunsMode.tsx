@@ -488,7 +488,9 @@ const PhoneRuns: React.FC<WorkflowRunsModeProps> = (context) => {
                 workflow={definition}
                 overlay={overlay}
                 readOnly
-                selection={{ nodeIds: view.blockId ? [view.blockId] : [], edgeIds: [] }}
+                // Only the block whose sheet is open: a tap on a connection reports the selected
+                // block again, and a tap on a selected block reports nothing.
+                selection={{ nodeIds: detailsFor ? [detailsFor] : [], edgeIds: [] }}
                 onSelectionChange={(next) => {
                   const id = next.nodeIds[next.nodeIds.length - 1];
                   if (id) openStep(id);

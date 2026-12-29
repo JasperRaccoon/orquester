@@ -213,4 +213,14 @@ describe("the run on the canvas", () => {
     click(".react-flow__edge");
     assert.match(passShown() ?? "", /^#1/);
   });
+
+  it("on a phone, a tap on a connection opens no sheet, and a tap on any block opens its own", async () => {
+    await open(true);
+    await clickAndSettle(buttonNamed("Canvas", mount));
+    const sheet = () => dom.window.document.querySelector('[role="dialog"]')?.getAttribute("aria-label") ?? null;
+    click(".react-flow__edge");
+    assert.equal(sheet(), null);
+    click('.react-flow__node[data-id="Gate"]');
+    assert.match(sheet() ?? "", /^Gate/);
+  });
 });
