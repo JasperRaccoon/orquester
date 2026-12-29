@@ -6,7 +6,7 @@
 //! child must never touch the parent's turn, usage baseline or thread state, and an UNKNOWN child method is passed to
 //! the parent rather than dropped ("two shipped bugs came from a catch-all").
 use super::super::normalise::{CodexNormaliser, CodexNormaliserOptions, RuntimeEventDraft};
-use super::super::test_support::{CHILD, PARENT, command_item, notify, parent_normaliser, payload, turn, type_of, types};
+use super::super::test_support::{CHILD, PARENT, agent_message_item, command_item, notify, parent_normaliser, payload, turn, type_of, types};
 use orq_adapter_codex_3::agent_host::adapters::codex::usage::{CodexUsageTracker, CompleteTurnOptions};
 use orq_api_agent_chat_13::api_pkg::agent_chat::TurnTokenUsageStatus;
 use serde_json::{Value, json};
@@ -30,9 +30,7 @@ fn start_item(thread_id: &str, turn_id: &str, item: Value) -> Value {
 }
 
 fn message(id: &str) -> Value {
-    json!({
-        "type": "agentMessage", "id": id, "text": "", "phase": "commentary", "memoryCitation": null, "delivery": null, "questions": null,
-    })
+    agent_message_item(id, "", Some("commentary"))
 }
 
 fn settle(normaliser: &CodexNormaliser, turn_id: &str) -> Vec<RuntimeEventDraft> {

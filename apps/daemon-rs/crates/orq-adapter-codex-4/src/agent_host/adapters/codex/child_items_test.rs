@@ -9,7 +9,7 @@
 //! No capture spawns a child (fixtures README observation 20), so these drive the normaliser with frames of the protocol's shapes, and the
 //! last tests run them through ingestion and the real fold.
 use super::super::fold_testing::{fold_codex_log, ingest_codex_drafts};
-use super::super::test_support::{CHILD, CHILD_PATH, PARENT, command_item, item_id_of, notify, parent_normaliser, payload, turn, type_of};
+use super::super::test_support::{CHILD, CHILD_PATH, PARENT, agent_message_item, command_item, item_id_of, notify, parent_normaliser, payload, turn, type_of};
 use super::*;
 use orq_api_agent_chat_13::api_pkg::agent_chat::RuntimeSubagent;
 
@@ -247,12 +247,6 @@ fn a_childs_file_change_is_its_own() {
     assert_eq!(payload(&chunk[0])["streamKind"], "file_change_output");
 }
 
-fn agent_message(id: &str, text: &str) -> Value {
-    json!({
-        "type": "agentMessage", "id": id, "text": text, "phase": "final_answer", "memoryCitation": null, "delivery": null, "questions": null,
-    })
-}
-
 /// "a child's message and reasoning items are neither item rows nor roster ticks"
 #[test]
 fn a_childs_messages_are_no_rows() {
@@ -261,7 +255,7 @@ fn a_childs_messages_are_no_rows() {
     let n = launched();
     let reasoning = json!({ "type": "reasoning", "id": "rs_1", "summary": [], "content": [] });
     assert_eq!(item_started(&n, CHILD, CHILD_TURN, reasoning), []);
-    assert_eq!(item_completed(&n, CHILD, CHILD_TURN, agent_message("msg_1", "done")), []);
+    assert_eq!(item_completed(&n, CHILD, CHILD_TURN, agent_message_item("msg_1", "done", Some("final_answer"))), []);
 }
 
 // A child's call through ingestion and the fold
@@ -350,7 +344,7 @@ async fn paired_end_records_make_one_end() {
         let steps = [
             turn_started(&n, PARENT, PARENT_TURN),
             launch_child(&n),
-            item_completed(&n, CHILD, CHILD_TURN, agent_message("msg_answer", "3 files, all clean.")),
+            item_completed(&n, CHILD, CHILD_TURN, agent_message_item("msg_answer", "3 files, all clean.", Some("final_answer"))),
             item_started(&n, PARENT, PARENT_TURN, end_record()),
             turn_completed(&n, CHILD, CHILD_TURN, kind),
             item_completed(&n, PARENT, PARENT_TURN, end_record()),

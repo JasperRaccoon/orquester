@@ -10,16 +10,14 @@
 //!
 //! Everything is asserted on the REAL fold, because that is what the timeline reads. Nothing here sleeps: every test waits on `drain()`. It
 //! lives here, not beside ingestion, because it needs the Codex normaliser.
-use crate::agent_host::adapters::codex::fold_testing::fold_codex_log;
 use crate::agent_host::adapters::codex::history::project_codex_history;
 use crate::agent_host::adapters::codex::normalise::RuntimeEventDraft;
-use crate::agent_host::adapters::codex::test_support::{fixture_names, normaliser, notifications, notify};
+use crate::agent_host::adapters::codex::test_support::{agent_message_item, fixture_names, normaliser, notifications, notify};
 use indexmap::IndexMap;
-use orq_agent_host_1::agent_host::services::{AppendableDomainEvent, IngestionDrainOptions};
-use orq_agent_host_ingestion_2::agent_host::ingestion::test_harness::{FakeClock, RecordingLiveness, RecordingSink, counter_id_gen};
-use orq_agent_host_ingestion_2::agent_host::ingestion::{IngestionOptions, create_ingestion};
+use orq_agent_host_1::agent_host::services::AppendableDomainEvent;
+use orq_agent_host_ingestion_2::agent_host::ingestion::test_harness::{fold_appended, ingested};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
-    DomainEvent, HISTORICAL_RAW_SOURCE, ProviderThreadTurnSnapshot, RuntimeEvent, ThreadItem, ThreadMessageItem, ThreadMessageRole, ThreadSnapshot,
+    HISTORICAL_RAW_SOURCE, ProviderThreadTurnSnapshot, RuntimeEvent, ThreadItem, ThreadMessageItem, ThreadMessageRole, ThreadSnapshot,
 };
 use serde_json::{Value, json};
 use std::rc::Rc;
@@ -48,39 +46,18 @@ fn stamped(draft: RuntimeEventDraft) -> RuntimeEvent {
     draft.stamp(String::new(), THREAD_ID.to_owned(), CREATED_AT.to_owned())
 }
 
+/// The rows ingestion appends for these, whose ids are `pe1`, `pe2`, ….
 async fn ingest_all(events: Vec<RuntimeEvent>) -> Vec<AppendableDomainEvent> {
-    let sink = RecordingSink::new();
-    let ingestion = create_ingestion(IngestionOptions {
-        clock: Some(FakeClock::new(None)),
-        id_gen: Some(counter_id_gen(None)),
-        ..IngestionOptions::new(sink.sink(), Rc::new(RecordingLiveness))
-    });
-    for (index, mut event) in events.into_iter().enumerate() {
-        event.event_id = format!("pe{}", index + 1);
-        ingestion.ingest(Rc::new(event)).await.expect("ingest");
-    }
-    ingestion.drain(IngestionDrainOptions::default()).await.expect("drain");
-    sink.events()
+    ingested(events.into_iter().zip(1..).map(|(mut event, n)| {
+        event.event_id = format!("pe{n}");
+        Rc::new(event)
+    }))
+    .await
 }
 
-/// Stamp sequences the way the store does and fold. `thread.created` is the host's, not ingestion's, so it is prepended here.
+/// The messages of the thread these events fold to, by id.
 fn fold_messages(events: &[AppendableDomainEvent]) -> IndexMap<String, Rc<ThreadMessageItem>> {
-    let created: DomainEvent = serde_json::from_value(json!({
-        "seq": 1, "eventId": "created", "threadId": THREAD_ID, "occurredAt": "2026-09-21T09:59:00.000Z", "commandId": null,
-        "causationEventId": null, "metadata": {}, "type": "thread.created",
-        "payload": {
-            "projectPath": "/w/p", "cwd": "/w/p", "title": "New thread", "adapter": "codex", "refId": "codex", "accountId": "acc1",
-            "home": "system", "modelSelection": { "model": "gpt-5.5" }, "runtimeMode": "approval-required",
-        },
-    }))
-    .expect("thread.created");
-    let mut log = vec![created];
-    for event in events {
-        let mut event = event.clone();
-        event.seq = log.len() as i64 + 1;
-        log.push(event);
-    }
-    let state = fold_codex_log(&log);
+    let state = fold_appended(events);
     let messages = state.items.iter().filter_map(|item| match item {
         ThreadItem::Message(message) => Some((message.id.clone(), message.clone())),
         ThreadItem::Activity(_) => None,
@@ -91,12 +68,6 @@ fn fold_messages(events: &[AppendableDomainEvent]) -> IndexMap<String, Rc<Thread
 /// What the user sees of one message: its text and which kind of bubble.
 fn seen(messages: &IndexMap<String, Rc<ThreadMessageItem>>, id: &str) -> Value {
     messages.get(id).map_or(Value::Null, |message| json!([message.text, message.message_kind]))
-}
-
-/// A Codex `agentMessage`: complete, as `thread/turns/list` returns it, or as the live `item/*` notifications carry it (`text` empty on
-/// `item/started`).
-fn agent_message(id: &str, text: &str, phase: &str) -> Value {
-    json!({ "type": "agentMessage", "id": id, "text": text, "phase": phase, "memoryCitation": null, "delivery": null, "questions": null })
 }
 
 /// Server notifications through a fresh, REAL Codex normaliser, stamped as the session stamps them.
@@ -121,7 +92,7 @@ fn codex_turn(id: &str, status: &str) -> Value {
 async fn a_replayed_phase_word_is_kept() {
     // On a replayed row `detail` IS the text, even when it spells the phase. The live stream keeps the same message (its text arrives as
     // deltas), so treating it as a marker here would lose it from the resumed thread only.
-    let items = vec![agent_message("a1", "commentary", "commentary"), agent_message("a2", "final_answer", "final_answer")];
+    let items = vec![agent_message_item("a1", "commentary", Some("commentary")), agent_message_item("a2", "final_answer", Some("final_answer"))];
     let turn = ProviderThreadTurnSnapshot { id: "turn-1".to_owned(), items };
     let drafts = project_codex_history(&ThreadSnapshot { thread_id: THREAD_ID.to_owned(), turns: vec![turn] });
     let messages = fold_messages(&ingest_all(drafts.into_iter().map(stamped).collect()).await);
@@ -280,15 +251,15 @@ async fn an_abandoned_commentary_and_its_answer_are_two() {
     };
     let events = through_codex_normaliser(&[
         turn_frame("turn/started", "inProgress"),
-        item_frame("item/started", "startedAtMs", 1, agent_message("msg-a", "", "commentary")),
+        item_frame("item/started", "startedAtMs", 1, agent_message_item("msg-a", "", Some("commentary"))),
         delta_frame("msg-a", "I'll keep the plan self-contained "),
         delta_frame("msg-a", "and mark the one repo-derived"),
         // The upstream stream is cut here: `msg-a` never completes, and Codex silently re-samples (fixture 05's own shape, t 17754–21063), with
         // the re-sample being the final answer, the case that lost the answer.
-        item_frame("item/started", "startedAtMs", 2, agent_message("msg-b", "", "final_answer")),
+        item_frame("item/started", "startedAtMs", 2, agent_message_item("msg-b", "", Some("final_answer"))),
         delta_frame("msg-b", "LICENSE is MIT, "),
         delta_frame("msg-b", "held by the project authors."),
-        item_frame("item/completed", "completedAtMs", 3, agent_message("msg-b", answer, "final_answer")),
+        item_frame("item/completed", "completedAtMs", 3, agent_message_item("msg-b", answer, Some("final_answer"))),
         turn_frame("turn/completed", "completed"),
     ]);
     // The adapter really abandons `msg-a`: its only completion is the empty one the normaliser synthesises.

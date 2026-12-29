@@ -57,6 +57,11 @@ pub fn turn(id: &str, status: &str) -> Value {
     })
 }
 
+/// An `agentMessage` item, as `item/*` and `thread/turns/list` carry it.
+pub fn agent_message_item(id: &str, text: &str, phase: Option<&str>) -> Value {
+    json!({ "type": "agentMessage", "id": id, "text": text, "phase": phase, "memoryCitation": null, "delivery": null, "questions": null })
+}
+
 /// A `commandExecution` item.
 pub fn command_item(id: &str, status: &str, aggregated_output: Option<&str>) -> Value {
     let completed = status == "completed";

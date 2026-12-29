@@ -4,7 +4,7 @@
 //!
 //! `07-thread-resume-new-process.ndjson` is the capture where a second process resumes a thread and hydrates it with `thread/turns/list`. Its
 //! payload is exactly what `readThread` returns, so the test feeds the recorded bytes through the projection.
-use super::super::test_support::{payload, read_fixture, type_of};
+use super::super::test_support::{agent_message_item, payload, read_fixture, type_of};
 use super::*;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{HISTORICAL_RAW_SOURCE, ProviderThreadTurnSnapshot};
 use std::collections::HashMap;
@@ -194,9 +194,7 @@ fn preserves_a_declined_status() {
 fn skips_an_empty_message() {
     let types = item_types(vec![
         json!({ "type": "userMessage", "id": "u1", "clientId": null, "content": [] }),
-        json!({
-            "type": "agentMessage", "id": "a1", "text": "   ", "phase": null, "memoryCitation": null, "delivery": null, "questions": null,
-        }),
+        agent_message_item("a1", "   ", None),
     ]);
     assert!(types.is_empty());
 }
