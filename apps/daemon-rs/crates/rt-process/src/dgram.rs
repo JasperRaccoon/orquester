@@ -1,6 +1,6 @@
 //! `node:dgram`: UDP sockets.
 use crate::dns::{LookupOptions, lookup};
-use crate::errors::{coded, errno_exception, exception_with_host_port, io_exception};
+use crate::errors::{coded, exception_with_host_port, io_exception};
 use rt_core::events::{Emitter, Subscription};
 use rt_core::promise::{Deferred, Promise, spawn};
 use rt_core::{Error, Result};
@@ -42,7 +42,6 @@ struct Inner {
     closed: Deferred<()>,
     message: Emitter<Message>,
     error: Emitter<Error>,
-    listening: Emitter<()>,
     close: Emitter<()>,
 }
 
@@ -55,7 +54,6 @@ pub fn create_socket(kind: SocketType) -> Socket {
         closed: Deferred::new(),
         message: Emitter::new(),
         error: Emitter::new(),
-        listening: Emitter::new(),
         close: Emitter::new(),
     }))
 }
@@ -114,7 +112,6 @@ impl Socket {
                 }
             }
         });
-        self.0.listening.emit(&());
         Ok(())
     }
     async fn resolve(&self, host: &str) -> Result<IpAddr> {
@@ -150,13 +147,6 @@ impl Socket {
     pub fn set_broadcast(&self, on: bool) -> Result<()> {
         self.running()?.set_broadcast(on).map_err(|e| io_exception(&e, "setBroadcast"))
     }
-    /// `setTTL(ttl)`.
-    pub fn set_ttl(&self, ttl: u32) -> Result<()> {
-        if !(1..=255).contains(&ttl) {
-            return Err(errno_exception(libc::EINVAL, "setTTL"));
-        }
-        self.running()?.set_ttl(ttl).map_err(|e| io_exception(&e, "setTTL"))
-    }
     /// `address()`: `{ address, family, port }`.
     pub fn address(&self) -> Result<AddressInfo> {
         let at = self.running()?.local_addr().map_err(|e| io_exception(&e, "getsockname"))?;
@@ -179,14 +169,8 @@ impl Socket {
     pub fn on_error(&self, f: impl Fn(&Error) + 'static) -> Subscription {
         self.0.error.on(f)
     }
-    /// `on("listening", f)`.
-    pub fn on_listening(&self, f: impl Fn() + 'static) -> Subscription {
-        self.0.listening.on(move |_| f())
-    }
     /// `on("close", f)`.
     pub fn on_close(&self, f: impl Fn() + 'static) -> Subscription {
         self.0.close.on(move |_| f())
     }
-    /// `unref()`: nothing to do here (the process exits explicitly).
-    pub fn unref(&self) {}
 }

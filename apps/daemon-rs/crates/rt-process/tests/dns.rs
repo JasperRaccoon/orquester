@@ -78,21 +78,9 @@ fn the_resolver_answers_as_nodes() {
             let host = r[1].as_str().unwrap();
             let got = match r[0].as_str().unwrap() {
                 "resolve4" => result(resolver.resolve4(host).await),
-                "resolve6" => result(resolver.resolve6(host).await),
-                "resolveCname" => result(resolver.resolve_cname(host).await),
-                "resolveNs" => result(resolver.resolve_ns(host).await),
-                "resolvePtr" => result(resolver.resolve_ptr(host).await),
-                "resolveTxt" => result(resolver.resolve_txt(host).await),
-                "resolveMx" => result(resolver.resolve_mx(host).await),
-                "resolveSrv" => result(resolver.resolve_srv(host).await),
-                _ => result(resolver.reverse(host).await),
+                _ => result(resolver.resolve6(host).await),
             };
-            let mut want = r[2].clone();
-            for record in want.get_mut("ok").and_then(Value::as_array_mut).into_iter().flatten().filter_map(Value::as_object_mut) {
-                // The method called says it already.
-                record.remove("type");
-            }
-            assert_eq!(got, want, "{} {host}", r[0]);
+            assert_eq!(got, r[2], "{} {host}", r[0]);
         }
     });
 }

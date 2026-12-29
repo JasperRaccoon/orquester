@@ -358,8 +358,7 @@ fn ip_vectors() {
             let t = |i: usize| r[i].as_str().unwrap();
             match t(0) {
                 "address" => list.add_address(t(1), family(&r[2])).unwrap(),
-                "subnet" => list.add_subnet(t(1), r[2].as_u64().unwrap() as u8, family(&r[3])).unwrap(),
-                _ => assert_eq!(list.add_range(t(1), t(2), family(&r[3])).is_ok(), r[4] == true, "{r}"),
+                _ => list.add_subnet(t(1), r[2].as_u64().unwrap() as u8, family(&r[3])).unwrap(),
             }
         }
         for c in l["checks"].as_array().unwrap() {

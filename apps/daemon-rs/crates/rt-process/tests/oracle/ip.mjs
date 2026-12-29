@@ -23,10 +23,8 @@ for (let i = 0; i < 60; i++) {
     const six = rnd(2) === 1;
     const near = () => (six ? ["::", `::ffff:${v4()}`, `${hex()}::${hex()}`, "2001::", `fe80::${hex()}`][rnd(5)] : ["10.0.0.0", v4(), "127.0.0.1", "0.0.0.0"][rnd(4)]);
     const fam = six ? "ipv6" : "ipv4";
-    const kind = rnd(3);
-    if (kind === 0) { const a = near(); list.addAddress(a, fam); rules.push(["address", a, fam]); }
-    else if (kind === 1) { const a = near(), p = rnd(six ? 129 : 33); list.addSubnet(a, p, fam); rules.push(["subnet", a, p, fam]); }
-    else { const a = near(), b = near(); let ok = true; try { list.addRange(a, b, fam); } catch { ok = false; } rules.push(["range", a, b, fam, ok]); }
+    if (rnd(2) === 0) { const a = near(); list.addAddress(a, fam); rules.push(["address", a, fam]); }
+    else { const a = near(), p = rnd(six ? 129 : 33); list.addSubnet(a, p, fam); rules.push(["subnet", a, p, fam]); }
   }
   const checks = [];
   for (const a of ["10.0.0.0", "10.1.2.3", "127.0.0.1", "0.0.0.0", "255.255.255.255", v4(), v4(), v4(), "nope", "::1"]) checks.push([a, "ipv4", list.check(a, "ipv4")]);

@@ -92,8 +92,6 @@ pub struct SocketOptions {
     pub no_readable: bool,
     /// `writable: false`.
     pub no_writable: bool,
-    /// `pauseOnCreate`: reads nothing until `resume()`.
-    pub pause_on_create: bool,
     pub high_water_mark: Option<usize>,
     pub signal: Option<AbortSignal>,
 }
@@ -265,9 +263,7 @@ impl Socket {
         socket.duplex.close_with_handle();
         if let Some(stream) = stream {
             socket.inner.adopt(stream);
-            if options.pause_on_create {
-                socket.duplex.pause();
-            } else if !options.no_readable {
+            if !options.no_readable {
                 socket.duplex.read_n(0);
             }
         }
