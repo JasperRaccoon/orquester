@@ -55,5 +55,6 @@ for (const TZ of ["Europe/Berlin", "America/New_York", "America/Vancouver", "Afr
 fs.writeFileSync(path.join(dir, "local.json"), JSON.stringify(local));
 
 // The process's zone for a TZ value.
-fs.writeFileSync(path.join(dir, "system.json"), JSON.stringify([":Europe/Berlin", "asia/tokyo", "PST8PDT", "EST5EDT", "posix/Asia/Tokyo", "Bogus", "UTC", ""].map((TZ) =>
+fs.writeFileSync(path.join(dir, "system.json"), JSON.stringify([":Europe/Berlin", "asia/tokyo", "PST8PDT", "EST5EDT", "posix/Asia/Tokyo", "Bogus", "UTC", "",
+  "Etc/GMT+5", "Etc/GMT-3", "GMT0", "UTC0", "JST-9", "EST5", "EST", "JST", "/usr/share/zoneinfo/Europe/Berlin", ":/usr/share/zoneinfo/Asia/Tokyo"].map((TZ) =>
   [TZ, ...JSON.parse(execFileSync(process.execPath, ["-p", "JSON.stringify([new Date(0).getTimezoneOffset() * -60, new Date(1.78e12).getTimezoneOffset() * -60])"], { env: { ...process.env, TZ } }))])));

@@ -179,9 +179,13 @@ impl Zone {
             return None;
         }
         let negative = name.starts_with('-') && hours + minutes > 0;
-        let sign = if negative { '-' } else { '+' };
         let seconds = (hours * 60 + minutes) * 60;
-        Some(Zone { kind: Kind::Fixed(if negative { -seconds } else { seconds }), canonical: format!("{sign}{hours:02}:{minutes:02}").into() })
+        Some(Self::at_offset(if negative { -seconds } else { seconds }))
+    }
+    /// Always `seconds` east of UTC, named `±HH:MM`.
+    fn at_offset(seconds: i32) -> Zone {
+        let (sign, minutes) = (if seconds < 0 { '-' } else { '+' }, seconds.abs() / 60);
+        Zone { kind: Kind::Fixed(seconds), canonical: format!("{sign}{:02}:{:02}", minutes / 60, minutes % 60).into() }
     }
     pub fn utc() -> Zone {
         Zone { kind: Kind::Fixed(0), canonical: "UTC".into() }
@@ -189,16 +193,27 @@ impl Zone {
     /// The process's own zone, as Node picks it: `TZ`, else `/etc/localtime`, else UTC.
     pub fn system() -> Zone {
         if let Ok(tz) = std::env::var("TZ") {
-            let id = tz.strip_prefix(':').unwrap_or(&tz);
-            let id = id.strip_prefix("posix/").or_else(|| id.strip_prefix("right/")).unwrap_or(id);
-            // ICU ignores POSIX rule strings (`CST6CDT5,J129`), and with them every name with a digit but these.
-            let olson = !id.contains(|c: char| c.is_ascii_digit() || c == ',') || ["PST8PDT", "MST7MDT", "CST6CDT", "EST5EDT"].contains(&id);
-            if olson {
-                return Zone::find_exact(id).unwrap_or_else(Zone::utc);
+            if is_zone_id(&tz) {
+                let id = tz.strip_prefix(':').unwrap_or(&tz);
+                let id = id.strip_prefix("posix/").or_else(|| id.strip_prefix("right/")).unwrap_or(id);
+                let offset = c_library_offset();
+                // ICU doubts a name this short when the C library reads another zone in it (`JST`, which has no zone file).
+                let doubted = |zone: &Zone| (3..=4).contains(&id.len()) && zone.standard_offset() != offset;
+                return match Zone::find_exact(id).filter(|zone| !doubted(zone)) {
+                    Some(zone) => zone,
+                    None if offset == 0 => Zone::utc(),
+                    // `JST-9`, or the path of a zone file: the C library's standard time, all year.
+                    None => Zone::at_offset(offset),
+                };
             }
         }
         static HOST: LazyLock<Zone> = LazyLock::new(|| host_zone().unwrap_or_else(Zone::utc));
         HOST.clone()
+    }
+    /// The offset without daylight saving time, this year.
+    fn standard_offset(&self) -> i32 {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64);
+        self.offset_seconds(now).min(self.offset_seconds(now + 182 * DAY_MS))
     }
     /// The canonical name: `resolvedOptions().timeZone`.
     pub fn name(&self) -> &str {
@@ -250,11 +265,6 @@ pub fn fields_of(ms: i64) -> Fields {
     }
 }
 
-/// The tzdata release of the table (`process.versions.tz`).
-pub fn tzdata_version() -> &'static str {
-    DATA.lines().next().and_then(|l| l.strip_prefix("T ")).unwrap_or("")
-}
-
 /// Every accepted name with its canonical one, sorted by name.
 pub fn names() -> impl Iterator<Item = (&'static str, &'static str)> {
     TABLE.entries.iter().map(|e| (e.name, e.canonical))
@@ -284,6 +294,27 @@ pub fn civil_from_days(days: i64) -> (i64, i64, i64) {
 /// 0 = Sunday.
 fn weekday(days: i64) -> i64 {
     (days + 4).rem_euclid(7)
+}
+
+/// ICU's `isValidOlsonID`: a `TZ` with more than two digits at its end is a rule string (`CST6CDT5,J129`), which it
+/// ignores for the host's zone.
+fn is_zone_id(tz: &str) -> bool {
+    let digits = tz.trim_start_matches(|c: char| !c.is_ascii_digit() && c != ',');
+    digits.len() <= 2 && !digits.contains(|c: char| !c.is_ascii_digit()) || ["PST8PDT", "MST7MDT", "CST6CDT", "EST5EDT"].contains(&tz)
+}
+
+/// Seconds east of UTC of the standard time the C library reads in `TZ`.
+fn c_library_offset() -> i32 {
+    unsafe extern "C" {
+        fn tzset();
+        #[link_name = "timezone"]
+        static SECONDS_WEST: std::ffi::c_long;
+    }
+    // SAFETY: POSIX's own function and global; `tzset` takes the C library's lock, and no thread sets `TZ` meanwhile.
+    unsafe {
+        tzset();
+        -(std::ptr::read_volatile(&raw const SECONDS_WEST) as i32)
+    }
 }
 
 fn host_zone() -> Option<Zone> {
