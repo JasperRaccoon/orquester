@@ -859,17 +859,7 @@ export class ClaudeSession {
           void this.leftovers?.recordHelpers();
         }
         const endingTurnId = endsTurn ? this.normalizer.turnState?.turnId : undefined;
-        try {
-          this.emit(this.normalizer.handleMessage(message));
-        } catch (error) {
-          this.emit([
-            this.normalizer.error(
-              `Failed to process a Claude frame: ${describeFailure(error)}`,
-              "unknown",
-              message
-            )
-          ]);
-        }
+        this.emit(this.normalizer.handleMessage(message));
         if (refreshesContextWindow) {
           // The boundary's own `post_tokens` row has already gone out above;
           // this refines it with the CLI's own accounting a moment later, and

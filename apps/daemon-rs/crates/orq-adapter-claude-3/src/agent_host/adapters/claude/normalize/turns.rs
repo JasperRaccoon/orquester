@@ -149,7 +149,7 @@ impl ClaudeNormalizer {
     /// Feed the held message into the turn that just opened (see `pre_turn_stream`).
     pub(super) fn replay_pre_turn_stream(&self) -> Vec<RuntimeEvent> {
         let held = self.pre_turn_stream.take().unwrap_or_default();
-        held.iter().flat_map(|frame| self.handle_stream_event(frame)).collect()
+        held.iter().flat_map(|frame| self.guarded(frame, self.handle_stream_event(frame))).collect()
     }
 
     /// Settle the in-flight turn. Every open tool item and assistant text block is closed first, so a running state never outlives its turn.

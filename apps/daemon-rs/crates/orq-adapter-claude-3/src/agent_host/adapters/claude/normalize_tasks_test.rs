@@ -184,6 +184,23 @@ fn a_resumed_agents_frames_wait_for_a_description() {
     assert_eq!(completions_of(&done, "toolu_child")[0].3, Some("task-r"), "later frames resolve through the remembered alias");
 }
 
+/// "replays its held frames when the background level is the first to describe it"
+#[test]
+fn the_background_level_replays_the_frames_of_an_agent_it_describes_first() {
+    let normalizer = normalizer();
+    feed(&normalizer, resumed_started());
+    let resumed = json!({ "task_description": "Audit PM sheet" });
+    let call = |id: &str| with(nested_tool_use_of(id, "Bash", json!({ "command": "ls" }), "toolu_old"), &resumed);
+    let level = json!({
+        "type": "system", "subtype": "background_tasks_changed", "uuid": "u1", "session_id": "s",
+        "tasks": [{ "task_id": "task-r", "task_type": "local_agent", "description": "Audit PM sheet" }]
+    });
+    let events: Vec<_> = [call("toolu_1"), level, call("toolu_2")].into_iter().flat_map(|frame| feed(&normalizer, frame)).collect();
+    let started: Vec<_> =
+        of_type(&events, "item.started").iter().map(|event| (event.item_id.as_deref(), event.agent_id.as_deref())).collect();
+    assert_eq!(started, [(Some("toolu_1"), Some("task-r")), (Some("toolu_2"), Some("task-r"))]);
+}
+
 // --- an agent's start carries the prompt its launch was given ---
 
 fn task_started(extra: Value) -> Value {
@@ -533,6 +550,43 @@ fn the_level_never_invents_a_terminal_status() {
     // The real bookend still lands, with the real status.
     let done = feed(&normalizer, notification(json!({})));
     assert_eq!(payload_of(first_of(&done, "task.completed"))["status"], "completed");
+}
+
+/// "a frame whose shape drifted is an error row, and drops no live task"
+#[test]
+fn a_frame_whose_shape_drifted_is_an_error_row() {
+    let normalizer = normalizer();
+    feed(&normalizer, shell_started(json!({ "is_backgrounded": true })));
+    let system = |rest: Value| with(json!({ "type": "system", "uuid": "u", "session_id": "s" }), &rest);
+    let undefined = |key: &str| format!("Cannot read properties of undefined (reading '{key}')");
+    for (frame, reason) in [
+        (system(json!({ "subtype": "background_tasks_changed" })), "message.tasks is not iterable".to_owned()),
+        (
+            system(json!({ "subtype": "background_tasks_changed", "tasks": [null] })),
+            "Cannot read properties of null (reading 'task_id')".to_owned(),
+        ),
+        (system(json!({ "subtype": "task_updated", "task_id": SHELL_TASK_ID })), undefined("is_backgrounded")),
+        (json!({ "type": "stream_event", "uuid": "u", "session_id": "s", "parent_tool_use_id": null }), undefined("type")),
+    ] {
+        let events = feed(&normalizer, frame.clone());
+        let expected = json!({ "message": format!("Failed to process a Claude frame: {reason}"), "class": "unknown", "detail": frame });
+        assert_eq!(payload_of(first_of(&events, "runtime.error")), expected);
+    }
+    assert!(normalizer.live_tasks().contains(SHELL_TASK_ID));
+}
+
+/// "a malformed frame of a held message is an error row, and the turn that replays it opens"
+#[test]
+fn a_malformed_held_frame_is_an_error_row_of_the_turn_that_replays_it() {
+    let normalizer = normalizer();
+    stream(&normalizer, message_start("m1"));
+    stream(&normalizer, json!({ "type": "content_block_delta", "index": 0 }));
+    stream(&normalizer, block_delta(json!({ "type": "text_delta", "text": "Hi" })));
+    let events = begin(&normalizer, "turn-1");
+    assert_eq!(of_type(&events, "runtime.error").len(), 1);
+    let error = payload_of(first_of(&events, "runtime.error"));
+    assert_eq!(error["message"], "Failed to process a Claude frame: Cannot read properties of undefined (reading 'type')");
+    assert_eq!(payload_of(first_of(&events, "content.delta"))["delta"], "Hi");
 }
 
 /// "answers the host's liveness check by the CLI's own accounting, never by silence"
@@ -978,6 +1032,13 @@ fn a_terminal_task_updated_closes_them_too() {
     let ended = feed(&normalizer, task_updated(AGENT_TASK_ID, patch));
     let task = ("task.updated", None, None, None, status("cancelled"));
     assert_eq!(ended.iter().map(row).collect::<Vec<_>>(), [forced("toolu_X", Some("turn-1")), task]);
+}
+
+/// "an end time no date can hold is left out, and the row is kept"
+#[test]
+fn an_end_time_no_date_can_hold_is_left_out() {
+    let updated = feed(&normalizer(), task_updated("task-1", json!({ "status": "running", "end_time": 1e20 })));
+    assert_eq!(payload_of(first_of(&updated, "task.updated")), json!({ "taskId": "task-1", "status": "running" }));
 }
 
 /// "a running status patch closes nothing"

@@ -1,4 +1,5 @@
 //! `normalize.ts` 348–409, 2178–2209, 2829–3130, 3480–3712 and 4878–4917: tasks, subagents and background shells.
+use super::demux::holder;
 use super::events::EventExtra;
 use super::state::{TaskAgentState, ToolInFlight};
 use super::{BackgroundShellChange, ClaudeNormalizer, background_shell_item_id, parse_background_shell_exit_code};
@@ -13,7 +14,7 @@ use orq_api_agent_chat_13::api_pkg::agent_chat::{
     TaskCompletedPayload, TaskProgressPayload, TaskStartedPayload, TaskUpdatedPayload, non_blank,
 };
 use rt::json::{self, Map, Value};
-use rt::str16;
+use rt::{Error, Result, str16};
 use serde_json::json;
 
 /// At most this much of the command rides the shell item's one-line detail (UTF-16 units).
@@ -367,9 +368,11 @@ impl ClaudeNormalizer {
 
     /// `system/task_updated`. The provider does NOT repeat the linkage on this row, so the identity is carried forward from the adapter's own map
     /// (fixtures README observation 4).
-    pub(super) fn handle_task_updated(&self, message: &SDKMessage, raw: RuntimeEventRaw) -> Vec<RuntimeEvent> {
+    pub(super) fn handle_task_updated(&self, message: &SDKMessage, raw: RuntimeEventRaw) -> Result<Vec<RuntimeEvent>> {
         let task_id = message.str("task_id").unwrap_or_default();
-        let patch = |key: &str| json::get(message, &["patch", key]);
+        let known = self.task_agents.borrow().contains_key(task_id);
+        let patched = holder(message.get("patch"), if known { "is_backgrounded" } else { "status" })?;
+        let patch = |key: &str| patched.get(key);
         let is_backgrounded = patch("is_backgrounded").and_then(Value::as_bool);
         let mut events = Vec::new();
         let promoted = is_backgrounded.is_some_and(|is_backgrounded| {
@@ -385,7 +388,7 @@ impl ClaudeNormalizer {
         }
         if self.is_suppressed(task_id) {
             // Never surfaced, and not being promoted: it stays the blocking tool call's own row and owns nothing on the roster.
-            return events;
+            return Ok(events);
         }
         let status = patch("status").and_then(Value::as_str).and_then(claude_task_patch_status);
         if matches!(status, Some(RuntimeTaskStatus::Completed | RuntimeTaskStatus::Failed | RuntimeTaskStatus::Cancelled)) {
@@ -412,7 +415,7 @@ impl ClaudeNormalizer {
             is_backgrounded,
         };
         events.push(RuntimeEvent::new(base, RuntimeEventBody::TaskUpdated(payload)));
-        events
+        Ok(events)
     }
 
     fn is_suppressed(&self, task_id: &str) -> bool {
@@ -478,11 +481,13 @@ impl ClaudeNormalizer {
     /// `system/background_tasks_changed`, a **level** signal: the whole live background set, re-sent whenever membership changes. Deliberately
     /// NOT correlated with the `task_started`/`task_notification` edges (fixtures README observation 18): closing the task here wrote a "Task
     /// stopped" row a moment before the real "Task completed", and the roster fold keeps the FIRST terminal status. It names a task before its
-    /// start edge and clears liveness promptly; neither is a roster event, so it emits none.
-    pub(super) fn handle_background_tasks_changed(&self, message: &SDKMessage) {
+    /// start edge and clears liveness promptly; neither is a roster event. The only events it returns are the held nested frames of a subagent it
+    /// names first.
+    pub(super) fn handle_background_tasks_changed(&self, message: &SDKMessage) -> Result<Vec<RuntimeEvent>> {
+        let tasks = json::get_array(message, &["tasks"]).ok_or_else(|| Error::type_error("message.tasks is not iterable"))?;
         let mut present = IndexSet::new();
-        for task in json::get_array(message, &["tasks"]).into_iter().flatten() {
-            let task_id = json::get_str(task, &["task_id"]).unwrap_or_default();
+        for task in tasks {
+            let task_id = json::get_str(holder(Some(task), "task_id")?, &["task_id"]).unwrap_or_default();
             present.insert(task_id);
             let mut agents = self.task_agents.borrow_mut();
             let agent = agents
@@ -511,6 +516,7 @@ impl ClaudeNormalizer {
         if changed {
             self.live_tasks_changed();
         }
+        Ok(self.flush_pending_nested())
     }
 
     /// A task's terminal edge closes whatever of its own calls is still open, `failed`, each on its own turn, BEFORE the task's row: a running

@@ -622,6 +622,42 @@ describe("claude normaliser — a RESUMED subagent keeps its old parent_tool_use
     const completed = done.find((event) => event.type === "item.completed" && event.itemId === "toolu_child");
     assert.equal(completed?.agentId, "task-r", "later frames resolve through the remembered alias");
   });
+
+  it("replays its held frames when the background level is the first to describe it", () => {
+    const { feed } = feedable();
+    feed({
+      type: "system",
+      subtype: "task_started",
+      task_id: "task-r",
+      tool_use_id: "toolu_new",
+      task_type: "local_agent",
+      uuid: "u0",
+      session_id: "s"
+    });
+    const call = (id: string): unknown => ({
+      type: "assistant",
+      parent_tool_use_id: "toolu_old",
+      task_description: "Audit PM sheet",
+      uuid: id,
+      session_id: "s",
+      message: { role: "assistant", content: [{ type: "tool_use", id, name: "Bash", input: { command: "ls" } }] }
+    });
+    const events = [
+      call("toolu_1"),
+      {
+        type: "system",
+        subtype: "background_tasks_changed",
+        tasks: [{ task_id: "task-r", task_type: "local_agent", description: "Audit PM sheet" }],
+        uuid: "u1",
+        session_id: "s"
+      },
+      call("toolu_2")
+    ].flatMap(feed);
+    assert.deepEqual(
+      allOf(events, "item.started").map((event) => [event.itemId, event.agentId]),
+      [["toolu_1", "task-r"], ["toolu_2", "task-r"]]
+    );
+  });
 });
 
 describe("claude normaliser — an agent's start carries the prompt its launch was given", () => {
@@ -1647,6 +1683,51 @@ describe("claude normaliser — background_tasks_changed is a LEVEL, not an edge
     assert.equal(payloadOf(done.find((event) => event.type === "task.completed")).status, "completed");
   });
 
+  it("a frame whose shape drifted is an error row, and drops no live task", () => {
+    const { normalizer, feed } = feedable();
+    feed({
+      type: "system",
+      subtype: "task_started",
+      task_id: "bash-1",
+      task_type: "local_bash",
+      description: "npm run dev",
+      uuid: "u0",
+      session_id: "s"
+    });
+    const failuresOf = (frame: Frame): string[] =>
+      allOf(feed(frame), "runtime.error").map((event) => {
+        assert.deepEqual([event.payload.class, event.payload.detail], ["unknown", frame]);
+        return event.payload.message;
+      });
+    const system = { type: "system", uuid: "u", session_id: "s" };
+    assert.deepEqual(failuresOf({ ...system, subtype: "background_tasks_changed" }), [
+      "Failed to process a Claude frame: message.tasks is not iterable"
+    ]);
+    assert.deepEqual(failuresOf({ ...system, subtype: "background_tasks_changed", tasks: [null] }), [
+      "Failed to process a Claude frame: Cannot read properties of null (reading 'task_id')"
+    ]);
+    assert.deepEqual(failuresOf({ ...system, subtype: "task_updated", task_id: "bash-1" }), [
+      "Failed to process a Claude frame: Cannot read properties of undefined (reading 'is_backgrounded')"
+    ]);
+    assert.deepEqual(failuresOf({ type: "stream_event", uuid: "u", session_id: "s", parent_tool_use_id: null }), [
+      "Failed to process a Claude frame: Cannot read properties of undefined (reading 'type')"
+    ]);
+    assert.ok(normalizer.liveTasks().has("bash-1"));
+  });
+
+  it("a malformed frame of a held message is an error row, and the turn that replays it opens", () => {
+    const { normalizer, feed } = feedable();
+    feed(stream({ type: "message_start", message: { id: "m1" } }));
+    feed(stream({ type: "content_block_delta", index: 0 }));
+    feed(stream({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "Hi" } }));
+    const events = normalizer.beginTurn({ turnId: "turn-1" });
+    assert.deepEqual(
+      allOf(events, "runtime.error").map((event) => event.payload.message),
+      ["Failed to process a Claude frame: Cannot read properties of undefined (reading 'type')"]
+    );
+    assert.deepEqual(assistantText(events).map(([, text]) => text), ["Hi"]);
+  });
+
   it("answers the host's liveness check by the CLI's own accounting, never by silence", () => {
     const { normalizer, feed } = feedable();
     normalizer.beginTurn({ turnId: "turn-1" });
@@ -2624,6 +2705,22 @@ describe("claude normaliser — a background subagent outlives the parent's turn
       ]
     );
     assert.equal(completionsOf(ended, "toolu_X")[0]?.payload.status, "failed");
+  });
+
+  it("an end time no date can hold is left out, and the row is kept", () => {
+    const { feed } = feedable();
+    const [row] = allOf(
+      feed({
+        type: "system",
+        subtype: "task_updated",
+        task_id: "task-1",
+        patch: { status: "running", end_time: 1e20 },
+        uuid: "u",
+        session_id: "s"
+      }),
+      "task.updated"
+    );
+    assert.deepEqual(row?.payload, { taskId: "task-1", status: "running" });
   });
 
   it("a running status patch closes nothing", () => {

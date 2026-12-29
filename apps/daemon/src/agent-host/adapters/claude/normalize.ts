@@ -46,6 +46,7 @@ import { recordOrUndefined } from "@orquester/config/json";
 import type { SDKMessage, SDKResultMessage } from "@anthropic-ai/claude-agent-sdk";
 
 import type { Clock, IdGen } from "../../adapter.ts";
+import { describeFailure } from "../../orchestration/events.ts";
 import {
   classifyToolItemType,
   cliDenialReason,
@@ -996,7 +997,7 @@ export class ClaudeNormalizer {
     if (held === undefined) {
       return [];
     }
-    return held.frames.flatMap((frame) => this.handleStreamEvent(frame));
+    return held.frames.flatMap((frame) => this.guarded(frame, () => this.handleStreamEvent(frame)));
   }
 
   /**
@@ -1273,7 +1274,25 @@ export class ClaudeNormalizer {
       return events;
     }
     events.push(...this.releasePendingCompaction());
+    events.push(...this.guarded(message, () => this.frameEvents(message)));
+    return events;
+  }
 
+  /**
+   * What one frame means, or the error row for a frame whose shape the CLI
+   * changed under this adapter: a property read that throws ends neither the
+   * message loop nor the turn a held frame is replayed into.
+   */
+  private guarded(message: SDKMessage, read: () => RuntimeEvent[]): RuntimeEvent[] {
+    try {
+      return read();
+    } catch (error) {
+      return [this.error(`Failed to process a Claude frame: ${describeFailure(error)}`, "unknown", message)];
+    }
+  }
+
+  private frameEvents(message: SDKMessage): RuntimeEvent[] {
+    const events: RuntimeEvent[] = [];
     const rawType = (message as { type?: unknown }).type;
     if (rawType === "active_goal") {
       // Declared by the SDK (`SDKActiveGoalMessage`) but only in its stdout
@@ -3394,10 +3413,9 @@ export class ClaudeNormalizer {
         )
       );
     }
-    const endedAt =
-      typeof patch.end_time === "number" && Number.isFinite(patch.end_time)
-        ? new Date(patch.end_time).toISOString()
-        : undefined;
+    const end = typeof patch.end_time === "number" ? new Date(patch.end_time) : undefined;
+    // Past ±8.64e15 ms a Date is invalid and `toISOString()` throws: such a time is omitted.
+    const endedAt = end !== undefined && !Number.isNaN(end.getTime()) ? end.toISOString() : undefined;
     // The provider does NOT repeat the linkage on this row — it carries only
     // `{task_id, patch}` (fixtures README observation 4) — so the adapter
     // carries the identity forward from its own map: every task
@@ -3499,7 +3517,8 @@ export class ClaudeNormalizer {
    * the task here would beat its real terminal row, and the roster keeps the
    * first terminal status, so the shell would read as interrupted. The level
    * names a task before its start edge and clears liveness; neither is a
-   * roster event, so this returns nothing.
+   * roster event. The only events it returns are the held nested frames of a
+   * subagent it names first.
    */
   private handleBackgroundTasksChanged(
     message: Extract<SDKMessage, { type: "system"; subtype: "background_tasks_changed" }>
@@ -3533,7 +3552,7 @@ export class ClaudeNormalizer {
     if (changed) {
       this.options.onLiveTasksChanged?.(this.liveTaskIds);
     }
-    return [];
+    return this.flushPendingNested();
   }
 
   /**
@@ -3596,7 +3615,7 @@ export class ClaudeNormalizer {
   private readonly nestedParentAliases = new Map<string, string>();
   /**
    * Nested frames whose owner is not known YET (the description arrives on a
-   * later `task_progress`), per parent id, in arrival order. Never released
+   * later `task_progress` or `background_tasks_changed`), per parent id, in arrival order. Never released
    * into the parent's timeline: an unattributed subagent frame reads as the
    * parent's own work, which is exactly the bug this exists for. Replayed the
    * moment the owner is known; dropped when the turn ends.
@@ -4719,8 +4738,8 @@ function mergeDeltaFrames(
     before.type !== "content_block_delta" ||
     after.type !== "content_block_delta" ||
     before.index !== after.index ||
-    before.delta === undefined ||
-    after.delta === undefined ||
+    !before.delta ||
+    !after.delta ||
     before.delta.type !== after.delta.type
   ) {
     return undefined;

@@ -12,7 +12,7 @@ use orq_api_agent_chat_13::api_pkg::agent_chat::{
     ThreadStateChangedPayload, ToolDeniedPayload, ToolProgressPayload,
 };
 use rt::json::{self, Map, Value};
-use rt::str16;
+use rt::{Error, Result, str16};
 
 /// Wire-only frames that are real but absent from the SDK's exported union. `command_lifecycle` alone is two or three frames per turn
 /// (fixtures README observation 6); without this they would each become a spurious `runtime.warning`.
@@ -59,6 +59,16 @@ fn said(message: &SDKMessage, key: &str) -> Option<String> {
     json::non_empty(message.str(key)).map(str::to_owned)
 }
 
+/// `value`, whose property `key` is read next: the error JS raises when there is nothing to read it from.
+pub(super) fn holder<'v>(value: Option<&'v Value>, key: &str) -> Result<&'v Value> {
+    let missing = match value {
+        None => "undefined",
+        Some(Value::Null) => "null",
+        Some(value) => return Ok(value),
+    };
+    Err(Error::type_error(format!("Cannot read properties of {missing} (reading '{key}')")))
+}
+
 /// `compact_metadata.preserved_messages.anchor_uuid`, falling back to `preserved_segment.anchor_uuid`: the same uuid in every capture, but the
 /// two blocks are written independently and either may be absent.
 fn compaction_anchor_uuid(compact_metadata: Option<&Value>) -> Option<String> {
@@ -95,21 +105,35 @@ impl ClaudeNormalizer {
         if summary.is_some() {
             return events;
         }
+        events.extend(self.guarded(message, self.frame_events(message)));
+        events
+    }
 
+    /// What one frame means, or the error row for a frame whose shape the CLI changed under this adapter: it ends neither the message loop nor
+    /// the turn a held frame is replayed into.
+    pub(super) fn guarded(&self, message: &SDKMessage, read: Result<Vec<RuntimeEvent>>) -> Vec<RuntimeEvent> {
+        read.unwrap_or_else(|error| {
+            let text = format!("Failed to process a Claude frame: {}", error.message());
+            vec![self.error(&text, RuntimeErrorClass::Unknown, Some(message.as_value().clone()), None)]
+        })
+    }
+
+    fn frame_events(&self, message: &SDKMessage) -> Result<Vec<RuntimeEvent>> {
+        let mut events = Vec::new();
         let kind = message.type_();
         if UNDECLARED_TOP_LEVEL_TYPES.contains(&kind) {
             // Wire-only bookkeeping with no user-facing lifecycle.
-            return events;
+            return Ok(events);
         }
         match kind {
             // Declared by the SDK (`SDKActiveGoalMessage`) but only in its stdout union, never in `SDKMessage`; it is not bookkeeping to drop:
             // it IS the goal.
             "active_goal" => events.extend(self.handle_active_goal(message)),
-            "stream_event" => events.extend(self.handle_stream_event(message)),
+            "stream_event" => events.extend(self.handle_stream_event(message)?),
             "user" => events.extend(self.handle_user_message(message)),
             "assistant" => events.extend(self.handle_assistant_message(message)),
             "result" => events.extend(self.handle_result_message(message)),
-            "system" => events.extend(self.handle_system_message(message)),
+            "system" => events.extend(self.handle_system_message(message)?),
             "tool_progress" => events.push(self.tool_progress_event(message)),
             "auth_status" => {
                 let raw = RuntimeEventRaw {
@@ -134,7 +158,7 @@ impl ClaudeNormalizer {
                 events.push(self.warning(&text, Some(message.as_value().clone()), None));
             }
         }
-        events
+        Ok(events)
     }
 
     /// A call's heartbeat, owned by the CALL: the in-flight tool's owner, else the agent its frame's `parent_tool_use_id` names. `task_id`
@@ -225,11 +249,11 @@ impl ClaudeNormalizer {
     }
 
     /// The `system` subtypes.
-    fn handle_system_message(&self, message: &SDKMessage) -> Vec<RuntimeEvent> {
+    fn handle_system_message(&self, message: &SDKMessage) -> Result<Vec<RuntimeEvent>> {
         let subtype = message.subtype().unwrap_or_default();
         if UNDECLARED_SYSTEM_SUBTYPES.contains(&subtype) {
             // Informational CLI notices; the work log already shows the underlying git/gh tool calls.
-            return Vec::new();
+            return Ok(Vec::new());
         }
 
         let raw_subtype = js_string(message.get("subtype"));
@@ -240,7 +264,7 @@ impl ClaudeNormalizer {
         let detail = || Some(message.as_value().clone());
         let running = |reason: String| self.session_state_changed(RuntimeSessionState::Running, Some(&reason));
 
-        match subtype {
+        Ok(match subtype {
             "init" => self.handle_init(message, raw),
             "status" => self.handle_status(message, raw),
             "compact_boundary" => {
@@ -277,12 +301,9 @@ impl ClaudeNormalizer {
 
             "task_started" => self.handle_task_started(message, raw),
             "task_progress" => self.handle_task_progress(message, raw),
-            "task_updated" => self.handle_task_updated(message, raw),
+            "task_updated" => self.handle_task_updated(message, raw)?,
             "task_notification" => self.handle_task_notification(message, raw),
-            "background_tasks_changed" => {
-                self.handle_background_tasks_changed(message);
-                Vec::new()
-            }
+            "background_tasks_changed" => self.handle_background_tasks_changed(message)?,
 
             // A transport-level retry heartbeat. Surfacing each attempt as a warning spammed T3's work log during a 502 storm; the terminal
             // result reports the real failure. Keep the session visibly alive.
@@ -367,7 +388,7 @@ impl ClaudeNormalizer {
                 let text = describe_unknown_sdk_message(&format!("Claude system message '{raw_subtype}'"), message);
                 vec![self.warning(&text, detail(), None)]
             }
-        }
+        })
     }
 
     /// `system/status`: ~3 per turn (fixtures README observation 6), deduped on the derived state, so the bus does not carry one event per frame.
