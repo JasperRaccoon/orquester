@@ -65,6 +65,7 @@ import {
   type ScopeContext,
   type Tier
 } from "../catalog/contract.ts";
+import { unifiedDiff } from "./agent-profile-preview.ts";
 import { agentLabel } from "./desktop-preview.ts";
 import { workflowsReferencingPrompt } from "./workflow-preview.ts";
 
@@ -271,26 +272,32 @@ function matches(prompt: SavedPrompt, query: string): boolean {
   return [prompt.title, prompt.description, prompt.body, ...prompt.tags].some((text) => text.toLowerCase().includes(needle));
 }
 
-/** Rows that fit one result, in order; `omittedPrompts` counts those left out; a lone row too big keeps its body's head. */
-function fitRows(rows: PromptRow[]): { prompts: PromptRow[]; truncated?: true; omittedPrompts?: number } {
-  if (resultBytes({ prompts: rows }) <= MAX_RESULT_BYTES) return { prompts: rows };
-  const frame = (omitted: number) => resultBytes({ prompts: [], truncated: true, omittedPrompts: omitted });
+/** `row` with as much of its body's head as fits one result; `around`: that result, holding the row with an empty body. */
+function withBodyHead(row: PromptRow, around: (row: PromptRow) => unknown): PromptRow {
+  const cut: PromptRow = { ...row, body: "", bodyTruncated: true };
+  return { ...cut, body: fitJsonBytes(row.body ?? "", MAX_RESULT_BYTES - resultBytes(around(cut))).text };
+}
+
+/**
+ * Rows that fit one result, in order; `omittedPrompts` counts those left out; a lone row too big keeps its body's head.
+ * `sharedElsewhere`: the prompts of other workspaces, left out when 0.
+ */
+function fitRows(rows: PromptRow[], sharedElsewhere: number): { prompts: PromptRow[]; truncated?: true; omittedPrompts?: number; sharedElsewhere?: number } {
+  const shared = sharedElsewhere > 0 ? { sharedElsewhere } : {};
+  const whole = { prompts: rows, ...shared };
+  if (resultBytes(whole) <= MAX_RESULT_BYTES) return whole;
+  const frame = (prompts: PromptRow[], omitted: number) => ({ prompts, truncated: true, omittedPrompts: omitted, ...shared });
   const kept: PromptRow[] = [];
   let used = 0;
   for (const row of rows) {
     const cost = resultBytes(row) + (kept.length ? 1 : 0);
-    if (frame(rows.length - kept.length - 1) + used + cost > MAX_RESULT_BYTES) break;
+    if (resultBytes(frame([], rows.length - kept.length - 1)) + used + cost > MAX_RESULT_BYTES) break;
     used += cost;
     kept.push(row);
   }
-  if (kept.length === 0 && rows[0]) {
-    const first: PromptRow = { ...rows[0], body: "", bodyTruncated: true };
-    const room = MAX_RESULT_BYTES - resultBytes({ prompts: [first], truncated: true, omittedPrompts: rows.length - 1 });
-    first.body = fitJsonBytes(rows[0].body ?? "", room).text;
-    kept.push(first);
-  }
+  if (kept.length === 0 && rows[0]) kept.push(withBodyHead(rows[0], (row) => frame([row], rows.length - 1)));
   const omitted = rows.length - kept.length;
-  return { prompts: kept, truncated: true, ...(omitted > 0 ? { omittedPrompts: omitted } : {}) };
+  return { prompts: kept, truncated: true, ...(omitted > 0 ? { omittedPrompts: omitted } : {}), ...shared };
 }
 
 const listSavedPrompts = defineTool({
@@ -313,7 +320,6 @@ const listSavedPrompts = defineTool({
     return { projects: place.projectPath ? [place.projectPath] : [], sessions: [], reads: "metadata", writes: false, causesTurnIn: [] };
   },
   annotations: READ_ONLY,
-  resultKind: "json",
   async run(args, ctx) {
     const place = await placeOf(args.project, ctx);
     const own = ctx.caller.kind === "thread" && ctx.caller.projectPath ? await canonicalProject(ctx.api, ctx.caller.projectPath) : null;
@@ -327,8 +333,7 @@ const listSavedPrompts = defineTool({
     // The project's own first, then the global ones; pinned first within each; then by title.
     shown.sort((a, b) => Number(a.projectPath === null) - Number(b.projectPath === null) || Number(b.pinned) - Number(a.pinned) || a.title.localeCompare(b.title));
     const creators = await creatorFilter(ctx.api, ctx.caller, shown);
-    const rows = fitRows(shown.map((prompt) => rowOf(prompt, args.includeBody === true, ctx.caller, ctx.api.workspacesDir, place, creators)));
-    return elsewhere > 0 ? { ...rows, sharedElsewhere: elsewhere } : rows;
+    return fitRows(shown.map((prompt) => rowOf(prompt, args.includeBody === true, ctx.caller, ctx.api.workspacesDir, place, creators)), elsewhere);
   }
 });
 
@@ -418,6 +423,9 @@ function pinsOf(prompt: SavedPrompt, usesUnknown: boolean): Record<string, strin
   };
 }
 
+/** The card's diff of a text; the added newline keeps an edit of a trailing newline visible. */
+const textDiff = (before: string, after: string, name: string): string => unifiedDiff(`${before}\n`, `${after}\n`, `a/${name}`, `b/${name}`);
+
 /** The card. */
 async function preview(args: UpdateArgs, ctx: ScopeContext): Promise<ApprovalPreview> {
   const agent = ctx.caller.kind === "thread" ? agentLabel(ctx.caller.agentId) : "An agent";
@@ -460,8 +468,8 @@ async function preview(args: UpdateArgs, ctx: ScopeContext): Promise<ApprovalPre
   if (args.action === "delete") {
     sections.push({ kind: "fields", rows: promptFields(prompt) }, { kind: "code", title: "Body (deleted)", text: prompt.body });
   } else {
-    if (args.title !== undefined && args.title.trim() !== prompt.title) sections.push({ kind: "diff", title: "Title", unifiedDiff: unifiedDiff(prompt.title, args.title.trim(), "title") });
-    if (args.body !== undefined && args.body !== prompt.body) sections.push({ kind: "diff", title: "Body", unifiedDiff: unifiedDiff(prompt.body, args.body, "body") });
+    if (args.title !== undefined && args.title.trim() !== prompt.title) sections.push({ kind: "diff", title: "Title", unifiedDiff: textDiff(prompt.title, args.title.trim(), "title") });
+    if (args.body !== undefined && args.body !== prompt.body) sections.push({ kind: "diff", title: "Body", unifiedDiff: textDiff(prompt.body, args.body, "body") });
     const rows: { label: string; value: string }[] = [];
     if (args.description !== undefined && args.description.trim() !== prompt.description) {
       rows.push({ label: "Description (before)", value: prompt.description || "—" }, { label: "Description (after)", value: args.description.trim() || "—" });
@@ -523,6 +531,13 @@ async function recheck(target: Target, ctx: CallContext): Promise<void> {
   }
 }
 
+/** What a write answers: the prompt's row with its body, of which a too big one keeps the head (`bodyTruncated`). */
+async function written(prompt: SavedPrompt, place: Place, ctx: CallContext): Promise<{ prompt: PromptRow }> {
+  const row = rowOf(prompt, true, ctx.caller, ctx.api.workspacesDir, place, await creatorFilter(ctx.api, ctx.caller, [prompt]));
+  const result = { prompt: row };
+  return resultBytes(result) <= MAX_RESULT_BYTES ? result : { prompt: withBodyHead(row, (cut) => ({ prompt: cut })) };
+}
+
 const updateSavedPrompts = defineTool({
   name: "update_saved_prompts",
   title: "Change saved prompts",
@@ -553,9 +568,7 @@ const updateSavedPrompts = defineTool({
   },
   approval: preview,
   annotations: closedWorld({ readOnlyHint: false, destructiveHint: true, idempotentHint: false }),
-  resultKind: "json",
   async run(args, ctx) {
-    checkAction(args, ctx.caller.kind === "external");
     // One read of the prompt and its uses: what the recheck judged is what is written.
     const target = await targetOf(args, ctx);
     await recheck(target, ctx);
@@ -572,7 +585,7 @@ const updateSavedPrompts = defineTool({
       const res = await ctx.api.request("POST", ROUTE, { body });
       if (res.status >= 400) throw daemonError(res);
       const made = res.body as SavedPrompt;
-      return { prompt: rowOf(made, true, ctx.caller, ctx.api.workspacesDir, place, await creatorFilter(ctx.api, ctx.caller, [made])) };
+      return written(made, place, ctx);
     }
     const id = prompt!.id;
     // The uses this call was judged on (its card's, or the Act the recheck confirmed), re-checked by
@@ -606,92 +619,9 @@ const updateSavedPrompts = defineTool({
       ...(prompt!.usedByWorkflows ? { usedByWorkflows: prompt!.usedByWorkflows } : {}),
       ...(target.usesUnknown ? { usesUnknown: true as const } : {})
     };
-    return { prompt: rowOf(updated, true, ctx.caller, ctx.api.workspacesDir, place, await creatorFilter(ctx.api, ctx.caller, [updated])) };
+    return written(updated, place, ctx);
   }
 });
-
-// ---------------------------------------------------------------------------
-// A unified diff for the card (complete: every changed line is shown)
-// ---------------------------------------------------------------------------
-
-/** The longest-common-subsequence table is used while it stays small; past it, the changed middle is one block. */
-const LCS_MAX_CELLS = 4_000_000;
-const CONTEXT = 3;
-
-type Op = { op: " " | "-" | "+"; line: string };
-
-function lineOps(a: readonly string[], b: readonly string[]): Op[] {
-  let start = 0;
-  while (start < a.length && start < b.length && a[start] === b[start]) start += 1;
-  let endA = a.length;
-  let endB = b.length;
-  while (endA > start && endB > start && a[endA - 1] === b[endB - 1]) {
-    endA -= 1;
-    endB -= 1;
-  }
-  const midA = a.slice(start, endA);
-  const midB = b.slice(start, endB);
-  const middle: Op[] = [];
-  if (midA.length > 0 && midB.length > 0 && (midA.length + 1) * (midB.length + 1) <= LCS_MAX_CELLS) {
-    const width = midB.length + 1;
-    const table = new Uint32Array((midA.length + 1) * width);
-    for (let i = midA.length - 1; i >= 0; i -= 1) {
-      for (let j = midB.length - 1; j >= 0; j -= 1) {
-        table[i * width + j] = midA[i] === midB[j] ? table[(i + 1) * width + j + 1]! + 1 : Math.max(table[(i + 1) * width + j]!, table[i * width + j + 1]!);
-      }
-    }
-    let i = 0;
-    let j = 0;
-    while (i < midA.length && j < midB.length) {
-      if (midA[i] === midB[j]) {
-        middle.push({ op: " ", line: midA[i]! });
-        i += 1;
-        j += 1;
-      } else if (table[(i + 1) * width + j]! >= table[i * width + j + 1]!) {
-        middle.push({ op: "-", line: midA[i]! });
-        i += 1;
-      } else {
-        middle.push({ op: "+", line: midB[j]! });
-        j += 1;
-      }
-    }
-    for (; i < midA.length; i += 1) middle.push({ op: "-", line: midA[i]! });
-    for (; j < midB.length; j += 1) middle.push({ op: "+", line: midB[j]! });
-  } else {
-    middle.push(...midA.map((line) => ({ op: "-" as const, line })), ...midB.map((line) => ({ op: "+" as const, line })));
-  }
-  return [...a.slice(0, start).map((line) => ({ op: " " as const, line })), ...middle, ...a.slice(endA).map((line) => ({ op: " " as const, line }))];
-}
-
-/** `before` → `after` as a unified diff with 3 lines of context, labelled `name`. */
-function unifiedDiff(before: string, after: string, name: string): string {
-  const ops = lineOps(before.split("\n"), after.split("\n"));
-  const out = [`--- a/${name}`, `+++ b/${name}`];
-  let index = 0;
-  while (index < ops.length) {
-    if (ops[index]!.op === " ") {
-      index += 1;
-      continue;
-    }
-    // One hunk: from CONTEXT lines before this change to CONTEXT lines after the last change it absorbs.
-    const from = Math.max(0, index - CONTEXT);
-    let to = index;
-    for (let k = index; k < ops.length; k += 1) {
-      if (ops[k]!.op !== " ") to = k;
-      else if (k - to > 2 * CONTEXT) break;
-    }
-    const end = Math.min(ops.length, to + CONTEXT + 1);
-    const lineA = ops.slice(0, from).filter((op) => op.op !== "+").length + 1;
-    const lineB = ops.slice(0, from).filter((op) => op.op !== "-").length + 1;
-    const hunk = ops.slice(from, end);
-    const countA = hunk.filter((op) => op.op !== "+").length;
-    const countB = hunk.filter((op) => op.op !== "-").length;
-    out.push(`@@ -${countA === 0 ? lineA - 1 : lineA},${countA} +${countB === 0 ? lineB - 1 : lineB},${countB} @@`);
-    for (const op of hunk) out.push(`${op.op}${op.line}`);
-    index = end;
-  }
-  return out.join("\n");
-}
 
 /** This family in the catalog (`../catalog/index.ts`). */
 export const savedPromptsFamily: readonly AnyOrquesterTool[] = [listSavedPrompts, updateSavedPrompts];

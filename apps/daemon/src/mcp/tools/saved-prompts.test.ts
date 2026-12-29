@@ -22,6 +22,7 @@ import { FakeApprovalPort } from "../catalog/approval-double.ts";
 import type { ThreadCaller } from "../catalog/contract.ts";
 import { InjectDaemonApi } from "../daemon-api.ts";
 import { executeToolCall } from "../executor.ts";
+import { MAX_RESULT_BYTES, resultBytes } from "../result.ts";
 
 type CreateServerArgs = Parameters<typeof createServer>;
 type Outcome = { ok: true; value: Record<string, unknown> } | { ok: false; code: string; message: string };
@@ -456,4 +457,28 @@ test("list_saved_prompts rows say usesUnknown when the index cannot tell; a glob
   assert.deepEqual(await creator("auto", threadless.id), { kind: "agent" });
   assert.deepEqual(await creator("full-access", threadless.id), { kind: "agent", agent: "codex", title: "Somewhere" });
   assert.deepEqual(await creator("auto", newer.id), { kind: "workflow", title: "Nightly" }, "a non-agent record names no chat: shown as it is");
+});
+
+test("list_saved_prompts: a cut result has room for the count of the prompts of other workspaces", async (t) => {
+  const h = await harness(t, { remotes: { "acme/api": SITE, "beta/app": SITE } });
+  await h.userPrompt({ title: "Big", body: "漢".repeat(32_000), projectPath: h.own });
+  await h.userPrompt({ title: "Small" });
+  await h.userPrompt({ title: "Beta", projectPath: join(h.workspacesDir, "beta", "app") });
+  const listed = await h.value("list_saved_prompts", { includeBody: true }, h.chat({ runtimeMode: "auto" }));
+  assert.deepEqual([(listed.prompts as Row[]).map((row) => row.title), listed.omittedPrompts, listed.sharedElsewhere], [["Big"], 1, 1]);
+  assert.ok(resultBytes(listed) <= MAX_RESULT_BYTES);
+});
+
+test("update_saved_prompts: a body too big for one result comes back as its head, marked bodyTruncated, with the prompt's id", async (t) => {
+  const h = await harness(t);
+  const body = "漢".repeat(25_000);
+  const created = await h.value("update_saved_prompts", { action: "create", title: "Big", body, global: true });
+  const updated = await h.value("update_saved_prompts", { action: "update", id: (created.prompt as Row).id, body: `${body}字` });
+  for (const [answer, stored] of [[created, body], [updated, `${body}字`]] as const) {
+    const row = answer.prompt as Row & { bodyTruncated?: true };
+    assert.deepEqual([h.library.get(row.id)?.title, row.bodyChars, row.bodyTruncated], ["Big", stored.length, true]);
+    assert.ok(row.body.length > 0 && stored.startsWith(row.body));
+    assert.ok(resultBytes(answer) <= MAX_RESULT_BYTES);
+  }
+  assert.equal(h.library.get((created.prompt as Row).id)?.body, `${body}字`, "stored whole");
 });

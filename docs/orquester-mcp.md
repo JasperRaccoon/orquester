@@ -389,8 +389,9 @@ cost (whole buckets of rows, oldest first; `truncated`, `rowsDropped`), `read_fi
 shrinks; `truncated`, `nextOffset`; a directory: at most 500 entries, `truncated`),
 `get_git_state` (cut to fit, `truncated`), `read_tool_output` (the window shrinks; `nextOffset`),
 `list_todos` (the oldest lists, counted by `omittedLists`; a newest list too big on its own is cut,
-marked `bodyTruncated`) and the todo writes (a body too big for one result comes back as its head,
-marked `bodyTruncated`). Long texts inside a session view — the plan, the last reply — are capped at
+marked `bodyTruncated`), `list_saved_prompts` (the first prompts that fit, `truncated`,
+`omittedPrompts`; a first one too big on its own is cut, marked `bodyTruncated`), and the todo and
+saved-prompt writes (a body too big for one result comes back as its head, marked `bodyTruncated`). Long texts inside a session view — the plan, the last reply — are capped at
 16 384 characters, and a subagent's title, progress and error at 200. The plan and the last reply
 are also cut by bytes when a session result would pass the cap. The reply goes first, then the
 plan, each cut on a character boundary and only as far as needed, with its `truncated` flag set
@@ -1412,8 +1413,8 @@ that is never covered by a grant.
 |---|---|---|---|
 | `list_todos` | `workspace?` or `project?` (exactly one) | `{todos: Todo[], truncated?, omittedLists?}` | The Todo tab |
 | `update_todos` | `action` (`"create"` \| `"update"` \| `"toggle"` \| `"delete"`), `workspace?` or `project?`, `id?`, `name?`, `body?`, `item?`, `checked?` | create / update: `{todo: Todo}`; toggle: `{id, item, checked, body, bodyTruncated?}`; delete: `{deleted: true, id}` | Adding, renaming, editing, ticking, deleting a list |
-| `list_saved_prompts` | `project?`, `query?`, `includeBody? = false` | `{prompts: [{id, title, description, tags, scope, projectPath?, repoKey?, pinned, createdBy?, usedByWorkflows?, usedByWorkflowsElsewhere?, usesUnknown?, bodyChars, body?}], truncated?, omittedPrompts?, sharedElsewhere?}` | The right rail's Saved prompts |
-| `update_saved_prompts` | `action` (`"create"` \| `"update"` \| `"delete"`), `id?`, `title?`, `body?`, `description?`, `tags?`, `project?` or `global?`, `pinned?`, `reason?` | `{prompt}` (its row, with its body), or `{deleted: true, id}` | Saving, editing, pinning, deleting a prompt |
+| `list_saved_prompts` | `project?`, `query?`, `includeBody? = false` | `{prompts: [{id, title, description, tags, scope, projectPath?, repoKey?, pinned, createdBy?, usedByWorkflows?, usedByWorkflowsElsewhere?, usesUnknown?, bodyChars, body?, bodyTruncated?}], truncated?, omittedPrompts?, sharedElsewhere?}` | The right rail's Saved prompts |
+| `update_saved_prompts` | `action` (`"create"` \| `"update"` \| `"delete"`), `id?`, `title?`, `body?`, `description?`, `tags?`, `project?` or `global?`, `pinned?`, `reason?` | `{prompt}` (its row, with its body; `bodyTruncated?`), or `{deleted: true, id}` | Saving, editing, pinning, deleting a prompt |
 
 `Todo = {id, name, scope: "workspace" | "project", body, createdAt, updatedAt, bodyTruncated?}`. A
 list belongs to a workspace (`workspace`, by name) or to a project (`project`, a path or
