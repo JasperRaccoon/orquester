@@ -45,6 +45,7 @@ use orq_agent_host_1::agent_host::services::{
     EventCursor, EventPosition, EventRangeResult, EventsFromResult, ForeignThreadRead, IdGen, LoadHeadOptions, PruneAttachmentsInput,
     SaveFoldSnapshotInput, ThreadStore, ThreadTail, UpsertSessionBindingInput,
 };
+use orq_agent_host_orchestration_1::agent_host::orchestration::errors::thread_not_found;
 use orq_agent_host_orchestration_2::agent_host::orchestration::runtime_seams::{system_clock, system_id_gen};
 use orq_agent_host_support_1::agent_host::store::files::{
     CompleteLineSpans, FileWindow, atomic_write_file, file_size_or_zero, read_file_or_null, read_file_window, read_last_complete_line,
@@ -519,7 +520,7 @@ struct Files {
     pending_dir: String,
     threads: RefCell<IndexMap<String, Rc<ThreadRuntime>>>,
     loaded: RefCell<IndexSet<String>>,
-    /// Threads deleted here: a provider's late raw frame must not make the directory again.
+    /// Threads deleted here: a provider's late raw frame or a late attachment must not make the directory again.
     deleted: RefCell<IndexSet<String>>,
     /// In-flight first loads, keyed by thread: every caller awaits the same promise, so the seed happens exactly once and nobody sees a
     /// half-seeded runtime (a `seq` of 0 there would mint sequences already on disk).
@@ -926,6 +927,20 @@ impl Files {
     /// Chain one mutation onto a thread's write queue.
     fn enqueue<T: Clone + 'static>(&self, thread_id: &str, task: impl Future<Output = Result<T>> + 'static) -> Result<Promise<Result<T>>> {
         Ok(enqueue_on(&self.runtime(thread_id)?.queue, task))
+    }
+
+    /// Fill the thread's attachments folder in its write queue: a deletion comes wholly before it, and the folder is then not made again, or
+    /// wholly after it and takes what it wrote.
+    async fn write_attachment(self: &Rc<Self>, thread_id: &str, write: impl Future<Output = Result<()>> + 'static) -> Result<()> {
+        let (files, thread) = (self.clone(), thread_id.to_owned());
+        self.enqueue(thread_id, async move {
+            if files.deleted.borrow().contains(&thread) {
+                return Err(thread_not_found(&thread).into());
+            }
+            fs::mkdir(&files.attachments_dir(&thread), MkdirOptions::RECURSIVE).await?;
+            write.await
+        })?
+        .await
     }
 
     /// The highest `seq` any line of the log mentions, ignoring whether the line folds. A corrupt line still occupied a sequence; re-using it
@@ -1441,7 +1456,7 @@ impl Files {
         Ok(())
     }
 
-    async fn put_attachment(&self, input: AttachmentPutInput) -> Result<AttachmentRef> {
+    async fn put_attachment(self: &Rc<Self>, input: AttachmentPutInput) -> Result<AttachmentRef> {
         assert_safe_thread_id(&input.thread_id)?;
         let stat = fs::stat(&input.source_path).await?;
         if !stat.is_file() {
@@ -1463,12 +1478,14 @@ impl Files {
         let Some(id) = create_attachment_id(&input.thread_id, &self.ids.uuid(), Some(&extension)) else {
             return Err(Error::new("agent-chat: thread id cannot be expressed as an attachment segment"));
         };
-        let dir = self.attachments_dir(&input.thread_id);
-        fs::mkdir(&dir, MkdirOptions::RECURSIVE).await?;
-        let destination = path::join(&[&dir, &attachment_file_name(&id)]);
+        let destination = path::join(&[&self.attachments_dir(&input.thread_id), &attachment_file_name(&id)]);
         // COPIED, never hard-linked: an agent editing the delivered file in place must not mutate the retry source.
-        fs::copy_file(&input.source_path, &destination, 0).await?;
-        fs::chmod(&destination, 0o600).await?;
+        let (from, to) = (input.source_path, destination.clone());
+        let copy = async move {
+            fs::copy_file(&from, &to, 0).await?;
+            fs::chmod(&to, 0o600).await
+        };
+        self.write_attachment(&input.thread_id, copy).await?;
 
         // `path` is the absolute path the composer names in the prompt. Only the upload reply carries it; `validate` strips it from
         // commands.
@@ -1484,7 +1501,7 @@ impl Files {
         Ok(attachment)
     }
 
-    async fn copy_pages(&self, from_thread_id: &str, to_thread_id: &str, keep: AttachmentFilter, options: CopyPagesOptions) -> Result<Vec<String>> {
+    async fn copy_pages(self: &Rc<Self>, from_thread_id: &str, to_thread_id: &str, keep: AttachmentFilter, options: CopyPagesOptions) -> Result<Vec<String>> {
         assert_safe_thread_id(from_thread_id)?;
         assert_safe_thread_id(to_thread_id)?;
         let (from_dir, to_dir) = (self.attachments_dir(from_thread_id), self.attachments_dir(to_thread_id));
@@ -1512,13 +1529,12 @@ impl Files {
             if !fs::lstat(&source).await.is_ok_and(|stat| stat.is_file()) {
                 continue;
             }
-            fs::mkdir(&to_dir, MkdirOptions::RECURSIVE).await?;
             let destination = path::join(&[&to_dir, &entry]);
-            let copy = async {
+            let copy = async move {
                 fs::copy_file(&source, &destination, fs::constants::COPYFILE_EXCL).await?;
                 fs::chmod(&destination, 0o600).await
             };
-            match copy.await {
+            match self.write_attachment(to_thread_id, copy).await {
                 Err(error) if error.code() != Some("EEXIST") => return Err(error),
                 _ => copied.push(attachment_id),
             }

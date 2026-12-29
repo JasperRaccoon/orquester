@@ -8,7 +8,7 @@ use super::store_testing::{
 };
 use super::{AgentThreadStore, ThreadStoreOptions, create_thread_store};
 use orq_agent_host_1::agent_host::services::{
-    AppendInput, AppendReceipt, AppendableDomainEvent, AttachmentPutInput, LoadHeadOptions, PruneAttachmentsInput,
+    AppendInput, AppendReceipt, AppendableDomainEvent, AttachmentPutInput, CopyPagesOptions, LoadHeadOptions, PruneAttachmentsInput,
 };
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     AttachmentRef, CommandReceipt, CommandReceiptError, CommandReceiptStatus, ContinueAfterRestart, ThreadForkStrategy, ThreadHead, ThreadItem, fold_thread,
@@ -656,6 +656,28 @@ async fn put_attachment_copies_and_stats() {
     // Copied, not linked: editing the delivered file must not touch the source.
     sync::write_file(&resolved, [2; 8]).unwrap();
     assert_eq!(size_of(&source), 64);
+}
+
+/// an attachment stored after its thread's deletion is refused and makes no folder
+#[rt::test]
+async fn an_attachment_stored_after_its_threads_deletion_is_refused_and_makes_no_folder() {
+    let root = temp_root();
+    let store = open(&root);
+    let source = write_source(&root, "shot.png", 64);
+    let missing = |error: Error| assert_eq!((error.code(), error.message()), (Some("THREAD_NOT_FOUND"), "Thread 't1' was not found."));
+
+    put(&store, "before.png", Some("image/png"), source.clone()).await;
+    // One already asked for as the deletion starts, one after it.
+    let deletion = store.delete_thread("t1");
+    let during = store.put_attachment(put_input("during.png", Some("image/png"), source.clone()));
+    deletion.await.unwrap();
+    missing(during.await.unwrap_err());
+    missing(store.put_attachment(put_input("after.png", Some("image/png"), source.clone())).await.unwrap_err());
+    let page = AttachmentPutInput { thread_id: "t2".to_owned(), ..put_input("page.html", Some("text/html"), source) };
+    store.put_attachment(page).await.unwrap();
+    let copying = store.copy_pages("t2", "t1", Rc::new(|_| true), CopyPagesOptions::default()).unwrap();
+    missing(copying.await.unwrap_err());
+    assert!(sync::stat(&thread_dir(&root, "t1")).is_err());
 }
 
 /// resolveAttachment reads legacy ids without an extension suffix

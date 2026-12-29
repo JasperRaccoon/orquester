@@ -791,6 +791,24 @@ test("putAttachment copies the file, names the thread in the id and stats the si
   assert.equal((await fs.stat(source)).size, 64);
 });
 
+test("an attachment stored after its thread's deletion is refused and makes no folder", async (t) => {
+  const rootDir = await tempRoot();
+  const store = createThreadStore({ rootDir, clock: fixedClock(), idGen: countingIds() });
+  t.after(() => store.close());
+  const source = await writeSource(path.join(rootDir, "src"), "shot.png", 64);
+  const put = (threadId: string, name: string) => store.putAttachment({ threadId, name, mimeType: "image/png", sourcePath: source });
+  const missing = { code: "THREAD_NOT_FOUND", message: "Thread 't1' was not found." };
+
+  await put("t1", "before.png");
+  // One already asked for as the deletion starts, one after it.
+  const deletion = store.deleteThread("t1");
+  await Promise.all([deletion, assert.rejects(put("t1", "during.png"), missing)]);
+  await assert.rejects(put("t1", "after.png"), missing);
+  await store.putAttachment({ threadId: "t2", name: "page.html", mimeType: "text/html", sourcePath: source });
+  await assert.rejects(store.copyPages!("t2", "t1", () => true), missing);
+  await assert.rejects(fs.stat(path.join(rootDir, "threads", "t1")), { code: "ENOENT" });
+});
+
 test("resolveAttachment reads legacy ids without an extension suffix", async (t) => {
   const rootDir = await tempRoot();
   const store = createThreadStore({ rootDir, clock: fixedClock(), idGen: countingIds() });

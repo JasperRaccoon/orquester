@@ -91,6 +91,7 @@ import type {
   ThreadStore,
   ThreadTail
 } from "../services.ts";
+import { threadNotFound } from "../orchestration/errors.ts";
 import { THREAD_ID_PATTERN } from "../orchestration/ownership.ts";
 import { systemClock, systemIdGen } from "../orchestration/runtime-seams.ts";
 import {
@@ -570,7 +571,7 @@ export function createThreadStore(options: ThreadStoreOptions): AgentThreadStore
   }
 
   const loaded = new Set<string>();
-  /** Threads deleted here: a provider's late raw frame must not make the directory again. */
+  /** Threads deleted here: a provider's late raw frame or a late attachment must not make the directory again. */
   const deleted = new Set<string>();
   /**
    * In-flight first loads, keyed by thread, inserted synchronously before the
@@ -801,6 +802,18 @@ export function createThreadStore(options: ThreadStoreOptions): AgentThreadStore
       () => undefined
     );
     return next;
+  }
+
+  /**
+   * Fill the thread's attachments folder in its write queue: a deletion comes wholly before it, and
+   * the folder is then not made again, or wholly after it and takes what it wrote.
+   */
+  function writeAttachment(threadId: string, write: () => Promise<void>): Promise<void> {
+    return enqueue(threadId, async () => {
+      if (deleted.has(threadId)) throw threadNotFound(threadId);
+      await fsp.mkdir(threadAttachmentsDir(rootDir, threadId), { recursive: true });
+      await write();
+    });
   }
 
   /**
@@ -1744,13 +1757,13 @@ export function createThreadStore(options: ThreadStoreOptions): AgentThreadStore
       if (attachmentId === null) {
         throw new Error("agent-chat: thread id cannot be expressed as an attachment segment");
       }
-      const dir = threadAttachmentsDir(rootDir, input.threadId);
-      await fsp.mkdir(dir, { recursive: true });
-      const destination = path.join(dir, attachmentFileName(attachmentId));
+      const destination = path.join(threadAttachmentsDir(rootDir, input.threadId), attachmentFileName(attachmentId));
       // COPIED, never hard-linked: an agent editing the delivered file in
       // place must not mutate the retry source.
-      await fsp.copyFile(input.sourcePath, destination);
-      await fsp.chmod(destination, 0o600);
+      await writeAttachment(input.threadId, async () => {
+        await fsp.copyFile(input.sourcePath, destination);
+        await fsp.chmod(destination, 0o600);
+      });
 
       if (
         mimeType !== undefined &&
@@ -1809,14 +1822,15 @@ export function createThreadStore(options: ThreadStoreOptions): AgentThreadStore
         if (stat === null || !stat.isFile()) {
           continue;
         }
-        await fsp.mkdir(toDir, { recursive: true });
         const destination = path.join(toDir, entry);
-        try {
-          await fsp.copyFile(source, destination, fsConstants.COPYFILE_EXCL);
-          await fsp.chmod(destination, 0o600);
-        } catch (error) {
-          if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-        }
+        await writeAttachment(toThreadId, async () => {
+          try {
+            await fsp.copyFile(source, destination, fsConstants.COPYFILE_EXCL);
+            await fsp.chmod(destination, 0o600);
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+          }
+        });
         copied.push(attachmentId);
       }
       return copied;
