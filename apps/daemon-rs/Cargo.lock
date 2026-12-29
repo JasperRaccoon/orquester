@@ -4765,6 +4765,7 @@ dependencies = [
  "orq-workflows-1",
  "orq-workflows-2",
  "orq-workflows-3",
+ "orq-workflows-agent-1",
  "orq-workflows-agent-3",
  "orq-workflows-gates-1",
  "orq-workflows-nodes-1",
