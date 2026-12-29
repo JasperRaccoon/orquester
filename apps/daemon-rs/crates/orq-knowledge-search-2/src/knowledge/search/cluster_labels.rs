@@ -22,7 +22,7 @@ use orq_config_3::config_pkg::{
 };
 use orq_knowledge_linking_1::knowledge::ports::{KnowledgeRoundTask, KnowledgeRoundTaskOptions, KnowledgeRoundTaskSource};
 use orq_knowledge_linking_1::knowledge::store::errors::KnowledgeLogger;
-use orq_knowledge_transfer_1::knowledge::search::text::one_line;
+use orq_knowledge_transfer_1::knowledge::search::text::{fold_accents, one_line, script_words};
 use orq_knowledge_linking_1::knowledge::store::fs::{load_store_file, write_file_atomic};
 use rt::console::Console;
 use rt::date::Date;
@@ -97,12 +97,11 @@ pub const CLUSTER_NAME_SYSTEM: &str = concat!(
 
 /// A name as compared: no case, accents, "@", possessive ("Candy Crush's" is "Candy Crush") or apostrophes.
 fn fold(text: &str) -> String {
-    let text = re!(r"[\u0300-\u036f]", "g").replace(&str16::nfkd(text), "").to_lowercase();
+    let text = fold_accents(text);
     let text = re!(r"^@+").replace(&text, "");
     let text = re!(r"['‘’]s\b", "g").replace(&text, "");
     let text = re!(r"['‘’]", "g").replace(&text, "");
-    let text = re!(r"[^a-z0-9]+", "g").replace(&text, " ");
-    str16::trim(&text).to_owned()
+    script_words(&text).collect::<Vec<_>>().join(" ")
 }
 
 /// `None` when `value` is a valid answer for a cluster whose label must not be any of `forbidden`, else why not.

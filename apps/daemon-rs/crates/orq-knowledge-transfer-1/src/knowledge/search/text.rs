@@ -2,6 +2,7 @@
 //!
 //! Text helpers shared by BM25, chunking and snippets. Deterministic. Offsets and lengths are UTF-16 units.
 use super::vector_index::VectorEntryText;
+use orq_knowledge_linking_1::knowledge::store::validate::head_units;
 pub use rt::str16::one_line;
 use rt::json::{self, Value};
 use rt::{Regex, re, str16};
@@ -64,6 +65,31 @@ pub fn tokenize(text: &str) -> Vec<String> {
     out
 }
 
+/// Lower case, without the accents of Latin, Greek and Cyrillic letters. The marks that spell other scripts (a vowel sign, a voiced kana) stay: without
+/// them two names would read the same.
+pub fn fold_accents(text: &str) -> String {
+    if text.is_ascii() {
+        return text.to_ascii_lowercase();
+    }
+    let accent = |c: &char| matches!(c, '\u{300}'..='\u{36f}' | '\u{fe00}'..='\u{fe0f}' | '\u{20d0}'..='\u{20f0}');
+    str16::nfkd(text).chars().filter(|c| !accent(c)).collect::<String>().to_lowercase()
+}
+
+/// The words of a [folded](fold_accents) text: runs of letters and digits of any script, with their marks.
+pub fn script_words(folded: &str) -> impl Iterator<Item = &str> {
+    let runs = folded.split(|c| !is(c, LETTER | MARK | NUMERIC));
+    runs.map(|run| run.trim_start_matches(|c| is(c, MARK))).filter(|word| !word.is_empty())
+}
+
+pub fn is_spaceless(word: &str) -> bool {
+    word.chars().any(|c| is(c, SPACELESS))
+}
+
+/// Whether a word is too short to say what a name is about: under 3 letters, under 2 in a script without spaces ("広告").
+pub fn is_short_word(word: &str) -> bool {
+    str16::len(word) < if is_spaceless(word) { 2 } else { 3 }
+}
+
 fn stem(word: &str) -> String {
     let length = str16::len(word);
     if length > 4
@@ -94,6 +120,8 @@ const NUMERIC: u16 = 1 << 2;
 const LOWER: u16 = 1 << 3;
 /// `\p{Lu}`
 const UPPER: u16 = 1 << 4;
+/// Letters of scripts that write no spaces between words.
+const SPACELESS: u16 = 1 << 8;
 /// Han, Hiragana, Katakana and Hangul.
 const CJK: u16 = 1 << 5;
 const LATIN: u16 = 1 << 6;
@@ -124,6 +152,14 @@ fn classes(c: char) -> u16 {
         (LOWER, re!(r"\p{Ll}", "u").test(text)),
         (UPPER, re!(r"\p{Lu}", "u").test(text)),
         (CJK, re!(r"[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]", "u").test(text)),
+        (
+            SPACELESS,
+            re!(
+                r"[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]",
+                "u"
+            )
+            .test(text),
+        ),
         (LATIN, re!(r"\p{Script=Latin}", "u").test(text)),
         (WELL_COVERED, re!(r"[\p{Script=Cyrillic}\p{Script=Greek}\p{Script=Arabic}\p{Script=Hebrew}\p{Script=Devanagari}]", "u").test(text)),
     ];
