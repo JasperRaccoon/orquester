@@ -30,7 +30,7 @@ use super::android_executor::box_executor;
 use super::android_executor_darwin::box_darwin_executor;
 use super::android_host_base::{
     BoxAndroidHostBase, BoxAndroidHostBaseDeps, BoxAndroidHostHooks, CheckRenderFn, LaunchProgress, Phase, creating_avd, failure_of, helper_checks, mark_working,
-    or_exit, readiness_check, sdk_paths, stdout_of, tool_current,
+    readiness_check, sdk_paths, stdout_of, tool_current,
 };
 use async_trait::async_trait;
 use orq_api_5::api_pkg::{
@@ -67,6 +67,7 @@ use orq_devices_hosts_2::devices::hosts::r#box::android_darwin::{
     mac_android_capacity_basis, mac_android_checks, mac_android_root, mac_base_env, mac_basics_detail, mac_profile, mac_unchecked_checks,
     parse_mac_android_probe,
 };
+use orq_devices_hosts_2::devices::hosts::r#box::host::or_exit;
 use orq_devices_hosts_2::devices::hosts::r#box::host_status::{box_state, near_deadline};
 use orq_devices_hosts_2::devices::hosts::r#box::problems::{UnreachableOs, unreachable_problem};
 use orq_devices_hosts_2::devices::hosts::r#box::shared_load::{MachineDeviceLoad, NO_LOAD};

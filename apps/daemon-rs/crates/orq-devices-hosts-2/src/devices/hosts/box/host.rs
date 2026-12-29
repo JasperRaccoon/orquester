@@ -1822,7 +1822,8 @@ async fn read_small_file(link: &dyn BoxConnection, path: &str) -> Option<String>
     link.read_file(path, options).await.ok()?.collect_text().await.ok()
 }
 
-fn box_port(port: i64) -> rt::Result<u16> {
+/// A port a box reported.
+pub fn box_port(port: i64) -> rt::Result<u16> {
     u16::try_from(port).map_err(|_| Error::new(format!("{port} is not a port")))
 }
 
@@ -1845,7 +1846,8 @@ fn output_of(result: &RemoteResult) -> &str {
     if result.stderr.is_empty() { &result.stdout } else { &result.stderr }
 }
 
-fn or_exit(tail: String, exit_code: i64) -> String {
+/// What a failed command said, else its exit code.
+pub fn or_exit(tail: String, exit_code: i64) -> String {
     if tail.is_empty() { format!("exit {exit_code}") } else { tail }
 }
 

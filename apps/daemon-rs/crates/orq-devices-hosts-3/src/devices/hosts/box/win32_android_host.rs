@@ -21,7 +21,7 @@
 //! session the box has none of now. Video goes through the daemon's hub proxy (the direct stream gate does not run on Windows yet).
 use super::android_host_base::{
     BoxAndroidHostBase, BoxAndroidHostBaseDeps, BoxAndroidHostHooks, CheckRenderFn, LaunchProgress, Phase, creating_avd, failure_of, helper_checks, link_fn,
-    mark_working, or_exit, readiness_check, sdk_paths, stdout_of, tool_current,
+    mark_working, readiness_check, sdk_paths, stdout_of, tool_current,
 };
 use super::win32_executor::{PowerShellOptions, WindowsExecutorOptions, run_power_shell, windows_box_executor};
 use super::win32_remote::{
@@ -52,6 +52,7 @@ use orq_devices_2::devices::toolchain::android_sdk::{CreateAvdDeps, adb_path, av
 use orq_devices_2::devices::toolchain::DeviceToolName;
 use orq_devices_hosts_1::devices::hosts::r#box::android_remote::{BoxAvdState, BoxGolden, box_avd_state, box_golden};
 use orq_devices_hosts_1::devices::hosts::r#box::remote::write_box_tool_locks;
+use orq_devices_hosts_2::devices::hosts::r#box::host::or_exit;
 use orq_devices_hosts_2::devices::hosts::r#box::problems::{UnreachableOs, unreachable_problem};
 use rt::abort::AbortSignal;
 use rt::json::{self, Value};

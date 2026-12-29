@@ -48,6 +48,7 @@ use orq_devices_hosts_1::devices::hosts::r#box::android_remote::{
 use orq_devices_hosts_1::devices::hosts::r#box::remote::{installed_tool_version, output_tail};
 use orq_devices_hosts_2::devices::direct::machine_gate::DirectStreamGate;
 use orq_devices_hosts_2::devices::hosts::r#box::agent_device_config::{box_agent_device_config_path, remove_agent_device_config};
+use orq_devices_hosts_2::devices::hosts::r#box::host::{box_port, or_exit};
 use orq_devices_hosts_2::devices::hosts::r#box::host_status::{box_info, phase_state};
 pub(super) use orq_devices_hosts_2::devices::hosts::r#box::host_status::Phase;
 use orq_devices_hosts_2::devices::hosts::r#box::local_agent_device::{EnsureLocalAgentDeviceInput, ensure_local_agent_device, local_agent_device_entry};
@@ -1375,10 +1376,6 @@ fn host_gone() -> Error {
     Error::new("the device host is gone")
 }
 
-pub(super) fn or_exit(tail: String, exit_code: i64) -> String {
-    if tail.is_empty() { format!("exit {exit_code}") } else { tail }
-}
-
 /// The end of what a failed command said: its stderr, else its stdout, else its exit code.
 pub(super) fn failure_of(result: &ExecResult) -> String {
     let output = if result.stderr.is_empty() { &result.stdout } else { &result.stderr };
@@ -1388,10 +1385,6 @@ pub(super) fn failure_of(result: &ExecResult) -> String {
 /// A command's stdout; empty when it failed.
 pub(super) fn stdout_of(result: &ExecResult) -> &str {
     if result.exit_code == 0 { &result.stdout } else { "" }
-}
-
-fn box_port(port: i64) -> rt::Result<u16> {
-    u16::try_from(port).map_err(|_| Error::new(format!("{port} is not a port")))
 }
 
 pub(super) fn sdk_paths(layout: &AndroidLayout) -> SdkPaths {
