@@ -170,6 +170,12 @@ impl SpeechEngine {
         }
     }
 
+    /// The load in progress, when it was aborted and has not settled yet.
+    fn dying(&self) -> Option<Promise<rt::Result<()>>> {
+        let aborted = self.loader.borrow().as_ref().is_some_and(|loader| loader.signal().aborted());
+        self.loading.borrow().clone().filter(|_| aborted)
+    }
+
     fn unload_later(self: &Rc<Self>) {
         self.clear_idle();
         let engine = Rc::downgrade(self);
@@ -252,6 +258,10 @@ impl SpeechEngine {
         signal: &AbortSignal,
         progress: SpeechProgress,
     ) -> rt::Result<()> {
+        // A load that its last waiter left is still ending: the next one starts after it.
+        while let Some(dying) = self.dying() {
+            let _ = dying.await;
+        }
         signal.throw_if_aborted()?;
         let key = format!("{model}:{cpu_only}");
         if self.active.get().is_some() && self.active.get() != owner {
@@ -275,14 +285,18 @@ impl SpeechEngine {
         *self.key.borrow_mut() = Some(key);
         let loader = AbortController::new();
         *self.loader.borrow_mut() = Some(loader.clone());
-        let loading = rt::spawn(self.clone().load(model, cpu_only, download, loader.signal(), progress));
-        *self.loading.borrow_mut() = Some(loading.clone());
+        let engine = self.clone();
+        let loading = rt::spawn(async move {
+            let loaded = engine.clone().load(model, cpu_only, download, loader.signal(), progress).await;
+            *engine.loader.borrow_mut() = None;
+            *engine.loading.borrow_mut() = None;
+            loaded
+        });
+        *self.loading.borrow_mut() = Some(loading.clone()).filter(|loading| !loading.is_settled());
         let loaded = self.wait(loading, signal).await;
         if loaded.is_ok() && self.active.get().is_none() {
             self.unload_later();
         }
-        *self.loader.borrow_mut() = None;
-        *self.loading.borrow_mut() = None;
         loaded
     }
 
@@ -290,7 +304,7 @@ impl SpeechEngine {
     /// a CPU one, with the whole utterance replayed.
     pub async fn start(self: &Rc<Self>, options: SpeechOptions, signal: &AbortSignal) -> rt::Result<Rc<dyn SpeechRecording>> {
         let key = format!("{}:{}", options.model, options.cpu_only);
-        if self.active.get().is_some() || (self.loading.borrow().is_some() && self.key.borrow().as_ref() != Some(&key)) {
+        if self.active.get().is_some() || (self.loading.borrow().is_some() && self.dying().is_none() && self.key.borrow().as_ref() != Some(&key)) {
             return Err(SpeechBusy.into());
         }
         signal.throw_if_aborted()?;

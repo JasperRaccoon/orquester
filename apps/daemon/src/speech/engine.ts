@@ -66,6 +66,11 @@ export class SpeechEngine {
     this.worker?.stop();
   }
 
+  /** The load in progress was aborted and has not settled yet. */
+  private get dying() {
+    return this.loader?.signal.aborted ?? false;
+  }
+
   private unloadLater() {
     clearTimeout(this.idle);
     this.idle = setTimeout(() => this.shutdown(), 5 * 60_000).unref();
@@ -87,6 +92,8 @@ export class SpeechEngine {
   }
 
   async prepare(model: SpeechModel, cpuOnly: boolean, download: boolean, signal: AbortSignal, progress: (percent: number) => void) {
+    // A load that its last waiter left is still ending: the next one starts after it.
+    while (this.dying) await this.loading?.catch(() => {});
     signal.throwIfAborted();
     const key = model + ":" + cpuOnly;
     if (this.active && this.active !== signal) throw new SpeechBusy();
@@ -117,18 +124,16 @@ export class SpeechEngine {
         }
       }
     };
-    this.loading = load();
-    try {
-      await this.wait(this.loading, signal);
-      if (!this.active) this.unloadLater();
-    } finally {
+    this.loading = load().finally(() => {
       this.loader = undefined;
       this.loading = undefined;
-    }
+    });
+    await this.wait(this.loading, signal);
+    if (!this.active) this.unloadLater();
   }
 
   async start(options: SpeechOptions, signal: AbortSignal) {
-    if (this.active || (this.loading && this.key !== options.model + ":" + options.cpuOnly)) throw new SpeechBusy();
+    if (this.active || (this.loading && !this.dying && this.key !== options.model + ":" + options.cpuOnly)) throw new SpeechBusy();
     signal.throwIfAborted();
     this.active = signal;
     clearTimeout(this.idle);
