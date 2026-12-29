@@ -12,20 +12,10 @@ import { act } from "react-dom/test-utils";
 import { createRoot, type Root } from "react-dom/client";
 
 import { LazyBoundary, lazyDialog, lazyNamed } from "./lazy";
+import { deferred } from "../../lib/deferred.test-helpers";
 import { installDom } from "../../testing/dom";
 
 installDom();
-
-/** A module promise the test settles by hand. */
-function deferredModule<M>() {
-  let resolve!: (module: M) => void;
-  let reject!: (error: unknown) => void;
-  const promise = new Promise<M>((res, rej) => {
-    resolve = res;
-    reject = rej;
-  });
-  return { promise, resolve, reject };
-}
 
 class Outer extends React.Component<React.PropsWithChildren, { error: unknown }> {
   state: { error: unknown } = { error: null };
@@ -62,7 +52,7 @@ describe("lazy views", () => {
       const [value, setValue] = React.useState("initial");
       return createElement("button", { onClick: () => setValue("edited") }, open ? `dialog open ${value}` : "dialog closed");
     };
-    const pending = deferredModule<{ Dialog: typeof Dialog }>();
+    const pending = deferred<{ Dialog: typeof Dialog }>();
     const LazyDialog = lazyDialog(
       lazyNamed(() => {
         loads += 1;
@@ -94,7 +84,7 @@ describe("lazy views", () => {
   });
 
   it("a chunk that fails to load leaves a Reload card in place of the view", async () => {
-    const pending = deferredModule<{ View: React.FC }>();
+    const pending = deferred<{ View: React.FC }>();
     const View = lazyNamed(() => pending.promise, "View");
     act(() =>
       root.render(
@@ -115,7 +105,7 @@ describe("lazy views", () => {
     const Throws: React.FC = () => {
       throw new Error("render crash");
     };
-    const pending = deferredModule<{ Throws: React.FC }>();
+    const pending = deferred<{ Throws: React.FC }>();
     const View = lazyNamed(() => pending.promise, "Throws");
     act(() => root.render(createElement(Outer, null, createElement(LazyBoundary, null, createElement(View)))));
     await act(async () => {

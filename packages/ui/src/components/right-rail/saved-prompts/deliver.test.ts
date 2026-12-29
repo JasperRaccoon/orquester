@@ -1,25 +1,13 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
+import { deferred } from "../../../lib/deferred.test-helpers.ts";
 import type { ResolveSavedPromptResult } from "../../../lib/saved-prompts/variables.ts";
 import { type ChatDelivery } from "../chat-target.ts";
 import {
   createSavedPromptDeliverer,
   type SavedPromptDelivererDeps
 } from "./deliver.ts";
-
-interface Deferred<T> {
-  promise: Promise<T>;
-  resolve: (value: T) => void;
-}
-
-function deferred<T>(): Deferred<T> {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((res) => {
-    resolve = res;
-  });
-  return { promise, resolve };
-}
 
 /** A fake chat: records what reached it, and which chat is on screen. */
 function fakes(overrides: Partial<SavedPromptDelivererDeps> = {}) {

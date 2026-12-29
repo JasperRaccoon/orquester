@@ -12,6 +12,7 @@ import type { Root } from "react-dom/client";
 import type { RepoIdentityResponse } from "@orquester/api";
 
 import type { ApiClient } from "../../lib/api-client";
+import { type Deferred, deferred } from "../../lib/deferred.test-helpers";
 import { buttonNamed, click, installDom, type } from "../../testing/dom";
 
 let act: typeof import("react-dom/test-utils").act;
@@ -32,25 +33,17 @@ before(async () => {
 
 const KEY = "github.com/jasperraccoon/jasperengine";
 
-interface Pending {
+interface Pending extends Deferred<RepoIdentityResponse> {
   name: string;
   args: unknown[];
-  resolve: (value: RepoIdentityResponse) => void;
-  reject: (error: unknown) => void;
-  promise: Promise<RepoIdentityResponse>;
 }
 
 function fakeApi() {
   const calls: Pending[] = [];
   const call = (name: string) => (...args: unknown[]) => {
-    let resolve!: Pending["resolve"];
-    let reject!: Pending["reject"];
-    const promise = new Promise<RepoIdentityResponse>((res, rej) => {
-      resolve = res;
-      reject = rej;
-    });
-    calls.push({ name, args, resolve, reject, promise });
-    return promise;
+    const answer = deferred<RepoIdentityResponse>();
+    calls.push({ name, args, ...answer });
+    return answer.promise;
   };
   const api = {
     connection: { id: "c1" },

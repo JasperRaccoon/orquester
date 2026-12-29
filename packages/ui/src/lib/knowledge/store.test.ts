@@ -34,22 +34,7 @@ import {
   type KnowledgeApi
 } from "./store.ts";
 import { collection, collections, event, flush, graph, graphs, legalGraph, status } from "./fixtures.test-helpers.ts";
-
-interface Deferred<T> {
-  promise: Promise<T>;
-  resolve: (value: T) => void;
-  reject: (error: unknown) => void;
-}
-
-function deferred<T>(): Deferred<T> {
-  let resolve!: (value: T) => void;
-  let reject!: (error: unknown) => void;
-  const promise = new Promise<T>((res, rej) => {
-    resolve = res;
-    reject = rej;
-  });
-  return { promise, resolve, reject };
-}
+import { type Deferred, deferred } from "../deferred.test-helpers.ts";
 
 /** A fake whose reads answer from queues of deferreds (or at once with `auto`). */
 function fakeApi(id = "c1") {

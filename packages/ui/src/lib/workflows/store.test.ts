@@ -17,6 +17,7 @@ import type {
   WorkflowSummary,
   WorkflowWriteResponse
 } from "@orquester/api";
+import { type Deferred, deferred } from "../deferred.test-helpers.ts";
 
 import {
   applyWorkflowsEvent,
@@ -92,19 +93,6 @@ function record(overrides: Partial<Workflow> & { id: string }): Workflow {
 
 function block(overrides: Partial<WorkflowBlockRun> & { nodeId: string }): WorkflowBlockRun {
   return { name: overrides.nodeId, type: "shell", status: "running", attempt: 1, ...overrides };
-}
-
-interface Deferred<T> {
-  promise: Promise<T>;
-  resolve: (value: T) => void;
-}
-
-function deferred<T>(): Deferred<T> {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((res) => {
-    resolve = res;
-  });
-  return { promise, resolve };
 }
 
 const settle = () => new Promise<void>((resolve) => setImmediate(resolve));

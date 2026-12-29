@@ -7,6 +7,7 @@ import type {
   SavedPromptListResponse,
   UpdateSavedPromptRequest
 } from "@orquester/api";
+import { type Deferred, deferred } from "../deferred.test-helpers.ts";
 import { promptsForProject } from "./list.logic.ts";
 
 import {
@@ -43,22 +44,6 @@ function prompt(overrides: Partial<SavedPrompt> & { id: string }): SavedPrompt {
     useCount: 0,
     ...overrides
   };
-}
-
-interface Deferred<T> {
-  promise: Promise<T>;
-  resolve: (value: T) => void;
-  reject: (error: unknown) => void;
-}
-
-function deferred<T>(): Deferred<T> {
-  let resolve!: (value: T) => void;
-  let reject!: (error: unknown) => void;
-  const promise = new Promise<T>((res, rej) => {
-    resolve = res;
-    reject = rej;
-  });
-  return { promise, resolve, reject };
 }
 
 /** Let every queued microtask and promise continuation run. */

@@ -50,26 +50,11 @@ let providersStore: typeof import("./providers")["providersStore"];
 import type { AgentChatThreadState, ThreadStore } from "./store";
 let createThreadStore: typeof import("./store")["createThreadStore"];
 import type { AgentChatTransport } from "./transport";
+import { type Deferred, deferred } from "../deferred.test-helpers";
 let AgentChatCommandError: typeof import("./transport")["AgentChatCommandError"];
 import { activity, ev, foldTurn, head, historyPage, historyTurn, inertTransport, message, resetBuilders, snapshot, stamp } from "./test-helpers";
 
 type Destroyable = ThreadStore & { destroy?: () => void };
-
-interface Deferred<T> {
-  promise: Promise<T>;
-  resolve(value: T): void;
-  reject(error: unknown): void;
-}
-
-function deferred<T>(): Deferred<T> {
-  let resolve!: (value: T) => void;
-  let reject!: (error: unknown) => void;
-  const promise = new Promise<T>((onResolve, onReject) => {
-    resolve = onResolve;
-    reject = onReject;
-  });
-  return { promise, resolve, reject };
-}
 
 function fakeTransport() {
   let onFrames: ((frames: AgentChatStreamFrame[]) => void) | null = null;

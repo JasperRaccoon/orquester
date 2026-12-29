@@ -39,20 +39,10 @@ import {
   sanitizeBoxesResponse
 } from "./validate.ts";
 import { box, change, kind, offers, provider } from "./fixtures.test-helpers.ts";
+import { deferred } from "../deferred.test-helpers.ts";
 
 const TOTALS = { activeCount: 1, hourlyUsd: 0.0119, monthEstimatedUsd: 3.1 };
 const listOf = (...boxes: ReturnType<typeof box>[]): BoxesResponse => ({ boxes, totals: TOTALS });
-
-/** A deferred answer: the test decides when (and with what) a read resolves. */
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  let reject!: (error: unknown) => void;
-  const promise = new Promise<T>((res, rej) => {
-    resolve = res;
-    reject = rej;
-  });
-  return { promise, resolve, reject };
-}
 
 function fakeApi(overrides: Partial<Record<keyof BoxesApi, unknown>> = {}, connection = "c1") {
   const calls: string[] = [];

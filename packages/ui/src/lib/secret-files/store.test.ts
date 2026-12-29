@@ -7,6 +7,7 @@ import type {
   SecretVaultResponse,
   SecretVaultsResponse
 } from "@orquester/api";
+import { type Deferred, deferred } from "../deferred.test-helpers.ts";
 
 import {
   applySecretFilesEvent,
@@ -53,22 +54,6 @@ function vault(overrides: Partial<SecretVaultDetail> = {}): SecretVaultDetail {
     ],
     ...overrides
   };
-}
-
-interface Deferred<T> {
-  promise: Promise<T>;
-  resolve: (value: T) => void;
-  reject: (error: unknown) => void;
-}
-
-function deferred<T>(): Deferred<T> {
-  let resolve!: (value: T) => void;
-  let reject!: (error: unknown) => void;
-  const promise = new Promise<T>((res, rej) => {
-    resolve = res;
-    reject = rej;
-  });
-  return { promise, resolve, reject };
 }
 
 const notFound = () => Object.assign(new Error("not found"), { status: 404, body: { code: "VAULT_NOT_FOUND" } });

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { beforeEach, describe, it } from "node:test";
 
 import type { RepoIdentitiesResponse, RepoIdentity, RepoIdentityResponse } from "@orquester/api";
+import { type Deferred, deferred } from "../deferred.test-helpers.ts";
 
 import {
   applyRepoIdentityEvent,
@@ -24,22 +25,6 @@ function identity(overrides: Partial<RepoIdentity> = {}): RepoIdentity {
 }
 
 const at = (minute: number) => `2026-10-18T10:${String(minute).padStart(2, "0")}:00.000Z`;
-
-interface Deferred<T> {
-  promise: Promise<T>;
-  resolve: (value: T) => void;
-  reject: (error: unknown) => void;
-}
-
-function deferred<T>(): Deferred<T> {
-  let resolve!: (value: T) => void;
-  let reject!: (error: unknown) => void;
-  const promise = new Promise<T>((res, rej) => {
-    resolve = res;
-    reject = rej;
-  });
-  return { promise, resolve, reject };
-}
 
 /** A fake client: every call waits on a deferred the test settles. */
 function fakeApi(connectionId = "c1") {
