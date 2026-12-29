@@ -446,7 +446,7 @@ async fn desktop_action_runs_with_the_calls_signal_and_answers_a_refusal() {
         text: Some("hi".into()),
         ..DesktopActionRequest::new(DesktopActionKind::Type, DesktopActor::External { label: "MCP client".into() })
     };
-    let opts = DaemonDesktopCallOptions { principal: None, signal: Some(call.signal()) };
+    let opts = DaemonOperationOptions { principal: None, signal: Some(call.signal()) };
     let answer = bound.desktop_action.unwrap()("dt-1".into(), request, opts).await.unwrap();
     let refusal = json!({ "code": "DESKTOP_CONTROLLED_BY_USER", "message": "The user has control of this desktop." });
     assert_eq!(answer, DaemonResponse { status: 409, body: refusal });

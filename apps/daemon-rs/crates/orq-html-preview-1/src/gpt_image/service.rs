@@ -28,9 +28,8 @@ use orq_api_5::api_pkg::{
     AgentAccount, AgentAccountAgent, GPT_IMAGE_DEFAULT_PROJECT_FOLDER, GPT_IMAGE_DEFAULT_SETTINGS, GptImageSaveTo, GptImageSettings,
     GptImageSettingsResponse, PluginId,
 };
-use orq_api_agent_chat_13::api_pkg::agent_chat::chat_image_extension;
+use orq_api_agent_chat_13::api_pkg::agent_chat::{chat_image_extension, sniff_chat_image};
 use orq_config_3::config_pkg::{PluginState, StoredGptImageSaveTo, is_safe_gpt_image_folder, stored_gpt_image_settings};
-use orq_mcp_5::mcp::chat_images::sniff_image;
 use rt::abort::AbortSignal;
 use rt::console::Logger;
 use rt::events::{Emitter, Subscription};
@@ -364,7 +363,7 @@ impl GptImageService {
             }
         };
 
-        let Some(sniffed) = sniff_image(&image.bytes) else {
+        let Some(sniffed) = sniff_chat_image(&image.bytes) else {
             self.warn(&format!("gpt-image: the image endpoint sent {} bytes that are no PNG, JPEG, WebP or GIF", image.bytes.len()));
             return refuse(GptImageErrorCode::GptImageUnexpected, "Unexpected response from ChatGPT.");
         };

@@ -2,10 +2,10 @@
 //!
 //! The chat image resolver: where an image may be read from, what counts as an image, and which image
 //! `recent:N` names. `show_image` itself is tested through the executor in `tools/visuals_test.rs`.
-use super::{ChatImageInput, ResolvedChatImage, resolve_chat_images, sniff_image};
+use super::{ChatImageInput, ResolvedChatImage, resolve_chat_images};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     ChatImageMimeType, MAX_TURN_IMAGE_BYTES, RuntimeMode, SniffedChatImage, agent_chat_routes, bound_session_tool_data,
-    session_tool_marked_data,
+    session_tool_marked_data, sniff_chat_image,
 };
 use orq_config_3::config_pkg::AgentAdapterId;
 use orq_contracts_1::mcp::daemon_api_contract::{BoxChatFile, ChatImageRoots, DaemonMethod, DaemonRefusal, DaemonResponse};
@@ -80,18 +80,18 @@ fn gif(width: u16, height: u16) -> Vec<u8> {
     bytes
 }
 
-/// sniffImage tells the four types and their pixel sizes by content alone
+/// sniffChatImage tells the four types and their pixel sizes by content alone
 #[test]
-fn sniff_image_tells_the_four_types_and_their_sizes() {
+fn sniff_chat_image_tells_the_four_types_and_their_sizes() {
     let sniffed = |mime_type, width, height| Some(SniffedChatImage { mime_type, width: Some(width), height: Some(height) });
-    assert_eq!(sniff_image(&png(640, 480)), sniffed(ChatImageMimeType::Png, 640, 480));
-    assert_eq!(sniff_image(&jpeg(1920, 1080)), sniffed(ChatImageMimeType::Jpeg, 1920, 1080));
-    assert_eq!(sniff_image(&webp("VP8 ", 300, 200)), sniffed(ChatImageMimeType::Webp, 300, 200));
-    assert_eq!(sniff_image(&webp("VP8L", 1024, 768)), sniffed(ChatImageMimeType::Webp, 1024, 768));
-    assert_eq!(sniff_image(&webp("VP8X", 5000, 4000)), sniffed(ChatImageMimeType::Webp, 5000, 4000));
-    assert_eq!(sniff_image(&gif(16, 32)), sniffed(ChatImageMimeType::Gif, 16, 32));
-    assert_eq!(sniff_image(b"<svg xmlns='http://www.w3.org/2000/svg'/>"), None);
-    assert_eq!(sniff_image(b"%PDF-1.7"), None);
+    assert_eq!(sniff_chat_image(&png(640, 480)), sniffed(ChatImageMimeType::Png, 640, 480));
+    assert_eq!(sniff_chat_image(&jpeg(1920, 1080)), sniffed(ChatImageMimeType::Jpeg, 1920, 1080));
+    assert_eq!(sniff_chat_image(&webp("VP8 ", 300, 200)), sniffed(ChatImageMimeType::Webp, 300, 200));
+    assert_eq!(sniff_chat_image(&webp("VP8L", 1024, 768)), sniffed(ChatImageMimeType::Webp, 1024, 768));
+    assert_eq!(sniff_chat_image(&webp("VP8X", 5000, 4000)), sniffed(ChatImageMimeType::Webp, 5000, 4000));
+    assert_eq!(sniff_chat_image(&gif(16, 32)), sniffed(ChatImageMimeType::Gif, 16, 32));
+    assert_eq!(sniff_chat_image(b"<svg xmlns='http://www.w3.org/2000/svg'/>"), None);
+    assert_eq!(sniff_chat_image(b"%PDF-1.7"), None);
 }
 
 fn chat_caller() -> ThreadCaller {
@@ -354,6 +354,50 @@ async fn recent_counts_this_chats_images_newest_first() {
     assert_eq!(widths(&["recent:1", "recent:2", "recent:3"]).await, [at("t1-shown-png", 4), at("t1-p2-png", 3), at("t1-p1-png", 2)]);
     assert_eq!(widths(&["recent:4"]).await, [at("t1-old-png", 1)]);
     refused(resolve(&["recent:5"]).await, "INVALID_ARGUMENT", r"^images\[0\]: this chat has only 4 images", "past the oldest");
+}
+
+/// recent:N never counts the images of a chat whose older history was not all read
+#[rt::test]
+async fn recent_never_counts_images_of_a_chat_not_read_whole() {
+    let s = layout();
+    let path = write(&s.own, "t1-new.png", png(2, 2));
+    s.attachments.borrow_mut().insert("t1-new-png".into(), path);
+    let turn = |id: &str| {
+        let turn = &rt::json::to_value(&orq_mcp_3::mcp::fixtures::snapshot())["turns"][0];
+        let mut turn = turn.clone();
+        turn["turnId"] = id.into();
+        turn
+    };
+    let chat = |indexed: bool, before: Option<&str>, total_turns: i64| {
+        let mut thread = rt::json::to_value(&orq_mcp_3::mcp::fixtures::snapshot());
+        thread["items"] = json!([message("m9", &[("t1-new-png", "image")])]);
+        thread["turns"] = json!([turn("a"), turn("b")]);
+        thread["history"] = json!({ "indexed": indexed, "hasOlder": before.is_some(), "beforeCursor": before, "oldestRetainedOrdinal": null, "totalTurns": total_turns });
+        let body = json!({ "kind": "snapshot", "thread": thread });
+        s.api.on(DaemonMethod::Get, &agent_chat_routes::thread(THREAD), DaemonResponse { status: 200, body });
+    };
+    let pages = |status: i64, body: Value| s.api.on(DaemonMethod::Get, &agent_chat_routes::history(THREAD), DaemonResponse { status, body });
+    let unavailable = async |what: &str| {
+        refused(resolve_ref(&s.api, "recent:2").await, "INDEX_UNAVAILABLE", r"^images\[0\]: found 1 image in this chat's latest messages", what);
+    };
+
+    // The host's index cannot serve a page, or a block of it.
+    chat(true, Some("cursor"), 2);
+    pages(503, json!({ "error": { "code": "INDEX_UNAVAILABLE", "message": "rebuilding" } }));
+    unavailable("a 503").await;
+    assert_eq!(resolve_ref(&s.api, "recent:1").await.unwrap()[0].attachment_id.as_deref(), Some("t1-new-png"));
+    pages(200, json!({ "items": [], "page": { "beforeCursor": null } }));
+    unavailable("an empty page").await;
+    // No index at all, then one that has not caught up with this chat.
+    chat(false, None, 0);
+    unavailable("no index").await;
+    chat(true, None, 1);
+    unavailable("an index behind").await;
+    // More pages than one call reads.
+    chat(true, Some("cursor"), 2);
+    pages(200, json!({ "items": [message("m1", &[])], "page": { "beforeCursor": "older" } }));
+    let searched = r"^images\[0\]: found 1 image in the part of this chat that was searched";
+    refused(resolve_ref(&s.api, "recent:2").await, "INVALID_ARGUMENT", searched, "the page limit");
 }
 
 /// Not in the TS suite: TS tells an attachment by its `type` alone, so a row an older host wrote without a size still counts.

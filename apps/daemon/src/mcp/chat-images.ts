@@ -32,6 +32,7 @@ import {
   MAX_TURN_IMAGE_BYTES,
   parseChatImageSource,
   sniffChatImage,
+  startedTurns,
   THREAD_HISTORY_MAX_TURNS,
   type ChatImageMimeType,
   type ThreadItem
@@ -86,15 +87,9 @@ function inside(parent: string, child: string): boolean {
   return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
 }
 
-/**
- * The image type by its magic bytes and its pixel size (`sniffChatImage`, shared with the Codex adapter's
- * `image_generation` items).
- */
-export const sniffImage = sniffChatImage;
-
 /** `bytes` as an image named after `name` with its real type's extension, or the refusal. */
 function asImage(bytes: Buffer, name: string, extra: Pick<ResolvedChatImage, "attachmentId" | "path"> = {}): ResolvedChatImage {
-  const sniffed = sniffImage(bytes);
+  const sniffed = sniffChatImage(bytes);
   if (sniffed === null) throw NOT_AN_IMAGE();
   const stem = basename(name, extname(name)).replace(/[\u0000-\u001f\u007f/\\]+/g, " ").trim().slice(0, 100) || "image";
   return { bytes, name: `${stem}.${CHAT_IMAGE_EXTENSIONS[sniffed.mimeType]}`, ...sniffed, ...extra };
@@ -207,6 +202,16 @@ interface ChatImageAt {
   name?: string;
 }
 
+interface RecentImages {
+  /** Newest first. */
+  images: ChatImageAt[];
+  /**
+   * Why older images may exist that are not in `images`: the host's index could not serve the history
+   * (`unavailable`), or RECENT_HISTORY_PAGES ran out (`limit`). Null: `images` is all there is, or all asked for.
+   */
+  unread: "unavailable" | "limit" | null;
+}
+
 /** A row's images in the order it shows them: a user message's image attachments, an image row's images. */
 function imagesOfItem(item: ThreadItem): ChatImageAt[] {
   if (item.kind === "message") {
@@ -220,7 +225,7 @@ function imagesOfItem(item: ThreadItem): ChatImageAt[] {
  * The calling thread's newest `n` images, newest first: its retained window, then pages of older history while the
  * window holds fewer (each row once — a page may repeat a few window rows). A subagent's rows are not the chat's.
  */
-async function recentImages(api: DaemonApi, threadId: string, n: number): Promise<ChatImageAt[]> {
+async function recentImages(api: DaemonApi, threadId: string, n: number): Promise<RecentImages> {
   const found: ChatImageAt[] = [];
   const seenImages = new Set<string>();
   const seenRows = new Set<string>();
@@ -241,18 +246,33 @@ async function recentImages(api: DaemonApi, threadId: string, n: number): Promis
   const snapshot = await readThread(api, threadId);
   take(snapshot.items);
   const bounds = snapshot.history;
+  // Without an index, or with one that has not caught up with this thread, `hasOlder: false` means "unknown".
+  if (bounds?.indexed === false || (bounds?.indexed === true && !bounds.hasOlder && bounds.totalTurns < startedTurns(snapshot.turns).length)) {
+    return { images: found, unread: found.length < n ? "unavailable" : null };
+  }
   let more = bounds?.indexed === true && bounds.hasOlder === true;
   let cursor = typeof bounds?.beforeCursor === "string" ? bounds.beforeCursor : null;
-  for (let pages = 0; more && found.length < n && pages < RECENT_HISTORY_PAGES; pages += 1) {
+  for (let pages = 0; more && found.length < n; pages += 1) {
+    if (pages === RECENT_HISTORY_PAGES) return { images: found, unread: "limit" };
     const query: Record<string, string> = { turns: String(THREAD_HISTORY_MAX_TURNS), ...(cursor !== null ? { before: cursor } : {}) };
     const res = await api.request("GET", agentChatRoutes.history(threadId), { query }).catch(() => null);
     const page = res !== null && res.status < 400 ? (res.body as { items?: unknown; page?: { beforeCursor?: unknown } } | null) : null;
-    if (!page || !Array.isArray(page.items)) break;
+    if (!page || !Array.isArray(page.items)) return { images: found, unread: "unavailable" };
     take(page.items as ThreadItem[]);
     cursor = typeof page.page?.beforeCursor === "string" ? page.page.beforeCursor : null;
     more = cursor !== null;
+    // An empty page with no cursor is a block the host could not read back, never the thread's start.
+    if (!more && page.items.length === 0) return { images: found, unread: "unavailable" };
   }
-  return found;
+  return { images: found, unread: null };
+}
+
+/** The refusal of a `recent:N` past the images found: a count of the chat's images only when all of it was read. */
+function noSuchRecent({ images, unread }: RecentImages): ToolError {
+  const count = `${images.length === 0 ? "no" : images.length} image${images.length === 1 ? "" : "s"}`;
+  if (unread === "unavailable") return new ToolError("INDEX_UNAVAILABLE", `found ${count} in this chat's latest messages, and its older history cannot be read right now. Try again shortly.`);
+  if (unread === "limit") return new ToolError("INVALID_ARGUMENT", `found ${count} in the part of this chat that was searched; older messages were not. Name an older image by attachment:<id>.`);
+  return new ToolError("INVALID_ARGUMENT", images.length === 0 ? "this chat has no images yet." : `this chat has only ${count}.`);
 }
 
 // ---------------------------------------------------------------------------
@@ -265,7 +285,7 @@ async function recentImages(api: DaemonApi, threadId: string, n: number): Promis
  */
 export async function resolveChatImages(api: DaemonApi, caller: ToolCaller, inputs: readonly ChatImageInput[], label = "images"): Promise<ResolvedChatImage[]> {
   const thread = chatThread(caller);
-  let recent: { n: number; images: ChatImageAt[] } | null = null;
+  let recent: RecentImages | null = null;
   const out: ResolvedChatImage[] = [];
   for (const [index, input] of inputs.entries()) {
     try {
@@ -284,11 +304,9 @@ export async function resolveChatImages(api: DaemonApi, caller: ToolCaller, inpu
       }
       // One walk serves every recent:N of the call: the deepest asked.
       const deepest = Math.max(...inputs.map((entry) => { const parsed = parseChatImageSource(entry.ref); return parsed?.kind === "recent" ? parsed.n : 0; }));
-      if (recent === null || recent.n < deepest) recent = { n: deepest, images: await recentImages(api, thread.threadId, deepest) };
+      recent ??= await recentImages(api, thread.threadId, deepest);
       const image = recent.images[source.n - 1];
-      if (image === undefined) {
-        throw new ToolError("INVALID_ARGUMENT", recent.images.length === 0 ? "this chat has no images yet." : `this chat has only ${recent.images.length} image${recent.images.length === 1 ? "" : "s"}.`);
-      }
+      if (image === undefined) throw noSuchRecent(recent);
       out.push(await readAttachment(api, thread.threadId, image.attachmentId, image.name));
     } catch (error) {
       if (error instanceof ToolError) throw new ToolError(error.code, `${label}[${index}]: ${error.message}`, error.detail);

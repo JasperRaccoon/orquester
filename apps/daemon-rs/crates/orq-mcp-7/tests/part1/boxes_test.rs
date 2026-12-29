@@ -19,7 +19,7 @@ use orq_boxes_temporary_1::boxes::temporary::testing::{ManualClock, box_summary}
 use orq_boxes_temporary_1::boxes::temporary::tools::TemporaryBoxClock;
 use orq_contracts_1::mcp::daemon_api_contract::{
     BoxBackgroundResult, BoxExecResult, BoxForegroundResult, BoxForwardResult, BoxJobOutput, BoxOutputTail, BoxShell, BoxTransferKind, BoxTransferResult,
-    DaemonApi, DaemonBoxCallOptions, DaemonOutcome, DaemonRefusal,
+    DaemonApi, DaemonOperationOptions, DaemonOutcome, DaemonRefusal,
 };
 use orq_mcp_3::mcp::testing::FakeDaemonApi;
 use orq_mcp_7::mcp::executor::{CallEnv, ExecutorDeps, ToolCall, audience_schema, execute_tool_call};
@@ -101,7 +101,7 @@ struct BoxCall {
     principal: Option<CallerPrincipal>,
 }
 type Ops = Rc<RefCell<Vec<BoxCall>>>;
-fn record(ops: &Ops, op: &'static str, args: Value, opts: DaemonBoxCallOptions) {
+fn record(ops: &Ops, op: &'static str, args: Value, opts: DaemonOperationOptions) {
     ops.borrow_mut().push(BoxCall { op, args, principal: opts.principal });
 }
 

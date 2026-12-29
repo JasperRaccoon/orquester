@@ -258,7 +258,7 @@ impl TemporaryBoxesConnection {
 
 /// Call options of the operations: who acts (forced by `with_principal`; `None`: the user), and the call's abort. The same type
 /// as the `DaemonApi`'s, which passes it on.
-pub use orq_contracts_1::mcp::daemon_api_contract::DaemonBoxCallOptions as BoxCallOptions;
+pub use orq_contracts_1::mcp::daemon_api_contract::DaemonOperationOptions as BoxCallOptions;
 
 // Output tails
 

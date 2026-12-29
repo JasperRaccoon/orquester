@@ -39,14 +39,14 @@ use orq_api_5::api_pkg::{
 };
 use orq_boxes_temporary_1::boxes::temporary::contract::{BoxExecRequest, BoxExecResult, BoxOutputTail, BoxShell, BoxTransferRequest, BoxTransferResult};
 use orq_contracts_1::mcp::daemon_api_contract::{
-    DaemonApi, DaemonBoxCallOptions, DaemonChatBox, DaemonChatBoxTarget, DaemonMethod, DaemonOutcome, DaemonRequestOptions, DaemonResponse,
+    DaemonApi, DaemonChatBox, DaemonChatBoxTarget, DaemonMethod, DaemonOperationOptions, DaemonOutcome, DaemonRequestOptions, DaemonResponse,
 };
 use orq_mcp_1::mcp::errors::{ToolError, daemon_error};
 use orq_mcp_1::mcp::result::{MAX_ECHO_CHARS, clip_text};
 use orq_mcp_2::mcp::addressing::caller_host_path;
 use orq_mcp_catalog_1::mcp::catalog::contract::{
-    AnyOrquesterTool, ApprovalPreview, Audience, CallContext, DESTRUCTIVE, MUTATING, OrquesterTool, PerCall, ScopeClaim, ScopeContext, ScopeReads, ScopeResolution,
-    ScopeSelf, ThreadCaller, Tier, ToolAnnotations, ToolCaller, ToolResultKind, ToolSpec, define_tool,
+    AnyOrquesterTool, ApprovalPreview, Audience, CallContext, DESTRUCTIVE, MUTATING, OrquesterTool, PerCall, ScopeClaim, ScopeContext, ScopeReads,
+    ScopeResolution, ScopeSelf, ThreadCaller, Tier, ToolAnnotations, ToolCaller, ToolSpec, define_tool,
 };
 use rt::intl::{DateTimeFormat, DateTimeFormatOptions};
 use rt::json::{self, Map, Value};
@@ -497,8 +497,8 @@ fn with_body(body: &impl Serialize) -> DaemonRequestOptions {
 }
 
 /// `{ signal }`: the principal is the caller's own, which `DaemonApi` forces.
-fn aborted_with(ctx: &CallContext) -> DaemonBoxCallOptions {
-    DaemonBoxCallOptions { signal: Some(ctx.signal.clone()), principal: None }
+fn aborted_with(ctx: &CallContext) -> DaemonOperationOptions {
+    DaemonOperationOptions { signal: Some(ctx.signal.clone()), principal: None }
 }
 
 /// The data every tool here shares: chat only, filed under `boxes`, a JSON result.
@@ -512,7 +512,6 @@ fn box_tool<A>(name: &str, title: &str, description: &str, tier: Tier, annotatio
         toolset: ToolsetId::Boxes,
         tier: tier.into(),
         annotations,
-        result_kind: ToolResultKind::Json,
     }
 }
 

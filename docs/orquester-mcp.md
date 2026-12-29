@@ -2679,7 +2679,8 @@ Free plan). It calls the ChatGPT image endpoint the Codex CLI uses
   the user or generated or shown in it; `recent:1` is the latest), `attachment:<id>` (an
   `attachmentId` an earlier result returned, of this chat only), or a path (as `read_file` takes
   it, or inside this chat's own attachments). Any entry switches the call to editing. A bad entry
-  fails the call as `images[i]: …` before anything is sent.
+  fails the call as `images[i]: …` before anything is sent. A `recent:N` the chat's latest messages
+  do not hold, while the host's index cannot serve the older ones, is `INDEX_UNAVAILABLE`: try again.
 - **Size and quality** are chosen by the endpoint (the spike found `size` and `quality` ignored), so
   the tool has neither. `transparent: true` returns a PNG with an alpha channel.
 - **Where it goes.** Every image is stored as an attachment of the calling chat and shown there

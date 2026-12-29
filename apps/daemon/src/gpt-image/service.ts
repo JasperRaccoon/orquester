@@ -27,10 +27,9 @@ import {
   type GptImageSettings,
   type GptImageSettingsResponse
 } from "@orquester/api";
-import { CHAT_IMAGE_EXTENSIONS } from "@orquester/api/agent-chat";
+import { CHAT_IMAGE_EXTENSIONS, sniffChatImage } from "@orquester/api/agent-chat";
 import { isSafeGptImageFolder, storedGptImageSettings } from "@orquester/config";
 
-import { sniffImage } from "../mcp/chat-images.ts";
 import type { PluginsService } from "../plugins/plugins-service.ts";
 import { SlotGate } from "../slot-gate.ts";
 import {
@@ -298,7 +297,7 @@ export class GptImageService implements GptImageToolPort {
     }
     if (made === null) throw new GptImageError("GPT_IMAGE_UNEXPECTED", "Unexpected response from ChatGPT.");
 
-    const sniffed = sniffImage(made.image.bytes);
+    const sniffed = sniffChatImage(made.image.bytes);
     if (!sniffed) {
       this.deps.logger?.warn?.(`gpt-image: the image endpoint sent ${made.image.bytes.length} bytes that are no PNG, JPEG, WebP or GIF`);
       throw new GptImageError("GPT_IMAGE_UNEXPECTED", "Unexpected response from ChatGPT.");

@@ -24,13 +24,13 @@ use orq_api_5::api_pkg::{
     is_read_only_desktop_action,
 };
 use orq_config_3::config_pkg::{DESKTOP_MAX_HEIGHT, DESKTOP_MAX_WIDTH, DESKTOP_MIN_HEIGHT, DESKTOP_MIN_WIDTH};
-use orq_contracts_1::mcp::daemon_api_contract::{DaemonApi, DaemonDesktopCallOptions, DaemonMethod, DaemonRequestOptions, DaemonResponse};
+use orq_contracts_1::mcp::daemon_api_contract::{DaemonApi, DaemonMethod, DaemonOperationOptions, DaemonRequestOptions, DaemonResponse};
 use orq_mcp_1::mcp::errors::{ToolError, daemon_error};
 use orq_mcp_1::mcp::result::{MAX_ECHO_CHARS, clip_text, json_bytes};
 use orq_mcp_2::mcp::addressing::{caller_host_path, project_names_for, resolve_project};
 use orq_mcp_catalog_1::mcp::catalog::contract::{
     AnyOrquesterTool, ApprovalPreview, Audience, CallContext, OrquesterTool, PerCall, READ_ONLY, ScopeClaim, ScopeContext, ScopeReads, ThreadCaller, Tier,
-    ToolAnnotations, ToolCaller, ToolResultKind, ToolRunResult, ToolSpec, define_tool,
+    ToolAnnotations, ToolCaller, ToolRunResult, ToolSpec, define_tool,
 };
 use orq_session_tools_1::session_tools::results::{SessionToolImage, image_result};
 use rt::json::{self, Map, Value};
@@ -203,7 +203,6 @@ fn get_desktops() -> AnyOrquesterTool {
         toolset: ToolsetId::Desktops,
         tier: Tier::Read.into(),
         annotations: READ_ONLY,
-        result_kind: ToolResultKind::Json,
     };
     let scope = async |args: GetArgs, ctx: ScopeContext| {
         if args.app_id.is_some() && args.desktop_id.is_none() {
@@ -438,7 +437,6 @@ fn control_desktop() -> AnyOrquesterTool {
         tier: PerCall::by(|args: &ControlArgs, _| if matches!(args.action, Action::Open | Action::LaunchApp) { Tier::Admin } else { Tier::Act }),
         // Launching an app runs anything, so no closed world; stop and close destroy unsaved work.
         annotations: ToolAnnotations { read_only_hint: Some(false), destructive_hint: Some(true), idempotent_hint: Some(false), open_world_hint: None },
-        result_kind: ToolResultKind::Json,
     };
     let scope = async |args: ControlArgs, ctx: ScopeContext| {
         check_action(&args, ctx.caller.is_external())?;
@@ -754,7 +752,6 @@ fn desktop_action() -> AnyOrquesterTool {
         tier: PerCall::by(|args: &DesktopActionArgs, _| if is_read_only_desktop_action(args.action) { Tier::Read } else { Tier::Act }),
         // Input can do anything an app lets a person do.
         annotations: ToolAnnotations { read_only_hint: Some(false), destructive_hint: Some(true), idempotent_hint: Some(false), open_world_hint: None },
-        result_kind: ToolResultKind::Image,
     };
     let scope = async |args: DesktopActionArgs, ctx: ScopeContext| {
         check_desktop_action(&args)?;
@@ -778,7 +775,7 @@ async fn run_desktop_action(args: DesktopActionArgs, ctx: CallContext) -> Result
     let request = action_request(args, actor_of(&ctx.caller));
     // Abortable where the daemon offers it: the call going away ends a wait and stops a long type.
     let answer = match api.optional().desktop_action {
-        Some(act) => act(desktop_id.to_owned(), request, DaemonDesktopCallOptions { principal: None, signal: Some(ctx.signal.clone()) }).await?,
+        Some(act) => act(desktop_id.to_owned(), request, DaemonOperationOptions { principal: None, signal: Some(ctx.signal.clone()) }).await?,
         None => {
             let opts = DaemonRequestOptions { body: Some(json::to_value(&request)), ..Default::default() };
             api.request(DaemonMethod::Post, &desktop_routes::actions(desktop_id), opts).await?

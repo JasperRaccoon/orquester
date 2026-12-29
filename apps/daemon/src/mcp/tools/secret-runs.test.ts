@@ -17,14 +17,14 @@ import type { SecretRunSummary, SecretSummary } from "@orquester/api";
 
 import { FakeApprovalPort } from "../catalog/approval-double.ts";
 import type { ThreadCaller } from "../catalog/contract.ts";
-import type { DaemonOutcome, DaemonSecretRunOptions } from "../daemon-api.ts";
+import type { DaemonOutcome, DaemonOperationOptions } from "../daemon-api.ts";
 import { executeToolCall } from "../executor.ts";
 import { FakeDaemonApi } from "../testing.ts";
 
 class RunsApi extends FakeDaemonApi {
   starts: { body: unknown; approved?: { remember: boolean } }[] = [];
   next: DaemonOutcome<SecretRunSummary> | null = null;
-  async secretRunStart(request: { body: unknown; approved?: { remember: boolean } }, _opts?: DaemonSecretRunOptions): Promise<DaemonOutcome<SecretRunSummary>> {
+  async secretRunStart(request: { body: unknown; approved?: { remember: boolean } }, _opts?: DaemonOperationOptions): Promise<DaemonOutcome<SecretRunSummary>> {
     this.starts.push(structuredClone(request));
     return this.next ?? { ok: true, value: summary("succeeded") };
   }

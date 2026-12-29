@@ -201,15 +201,15 @@ pub struct ChatImageRoots {
     pub app_dir: Option<String>,
 }
 
-// Temporary boxes
-
-/// One temporary-box operation's options: who acts (`with_principal` forces the caller's, as for `request`) and the call's
-/// abort. The daemon enforces ownership with that principal: an agent reaches only its own chat's boxes.
+/// The options of a box, desktop or secret-run operation: who acts (`with_principal` forces the caller's, as for `request`) and the
+/// call's abort. The daemon enforces ownership with that principal: an agent reaches only its own chat's boxes and secret runs.
 #[derive(Clone, Debug, Default)]
-pub struct DaemonBoxCallOptions {
+pub struct DaemonOperationOptions {
     pub principal: Option<CallerPrincipal>,
     pub signal: Option<AbortSignal>,
 }
+
+// Temporary boxes
 
 rt::string_enum! {
     pub enum BoxShell { Bash = "bash", Sh = "sh", Powershell = "powershell", Cmd = "cmd" }
@@ -565,13 +565,6 @@ pub struct DeviceToolForwardResult {
 
 // Desktops
 
-/// `desktop_action`'s options: who acts (forced by `with_principal`, as for `request`) and the call's abort.
-#[derive(Clone, Debug, Default)]
-pub struct DaemonDesktopCallOptions {
-    pub principal: Option<CallerPrincipal>,
-    pub signal: Option<AbortSignal>,
-}
-
 /// What [`DaemonApiOptional::desktop_action`] runs an action on (the desktop manager).
 #[async_trait(?Send)]
 pub trait DesktopActionPort {
@@ -667,13 +660,6 @@ pub struct SecretRunStartRequest {
     pub approved: Option<SecretRunApproval>,
 }
 
-/// The secret-run operations' options: who acts (forced by `with_principal`) and the call's signal.
-#[derive(Clone, Debug, Default)]
-pub struct DaemonSecretRunOptions {
-    pub principal: Option<CallerPrincipal>,
-    pub signal: Option<AbortSignal>,
-}
-
 /// What `run_with_secrets` and `get_secret_run` run on (`secrets/wiring.ts`). Every call is for one agent chat: `thread_id` and
 /// its canonical `project_path` come from the bound principal, never from arguments.
 #[async_trait(?Send)]
@@ -735,20 +721,20 @@ pub struct DaemonApiOptional {
 
     // The temporary-box operations (the box records are routes: `temporaryBoxRoutes`). Without them: BOXES_DISABLED.
     /// `(box_id, timeout_ms, opts)`: until the box is ready (event-driven), it fails, the timeout passes or the call aborts.
-    pub box_wait_ready: Option<Rc<dyn Fn(String, i64, DaemonBoxCallOptions) -> DaemonCall<BoxSummary>>>,
+    pub box_wait_ready: Option<Rc<dyn Fn(String, i64, DaemonOperationOptions) -> DaemonCall<BoxSummary>>>,
     /// `(box_id, request, opts)`: run a command in the box, foreground (output tails) or a background job.
-    pub box_exec: Option<Rc<dyn Fn(String, BoxExecRequest, DaemonBoxCallOptions) -> DaemonCall<BoxExecResult>>>,
+    pub box_exec: Option<Rc<dyn Fn(String, BoxExecRequest, DaemonOperationOptions) -> DaemonCall<BoxExecResult>>>,
     /// `(box_id, job_id, wait_ms, opts)`: a job's state and output tail; `wait_ms` > 0 waits for its exit (bounded).
-    pub box_job_output: Option<Rc<dyn Fn(String, String, i64, DaemonBoxCallOptions) -> DaemonCall<BoxJobOutput>>>,
+    pub box_job_output: Option<Rc<dyn Fn(String, String, i64, DaemonOperationOptions) -> DaemonCall<BoxJobOutput>>>,
     /// `(box_id, request, opts)`: a file or directory from the calling chat's project into the box, streamed.
-    pub box_upload: Option<Rc<dyn Fn(String, BoxTransferRequest, DaemonBoxCallOptions) -> DaemonCall<BoxTransferResult>>>,
+    pub box_upload: Option<Rc<dyn Fn(String, BoxTransferRequest, DaemonOperationOptions) -> DaemonCall<BoxTransferResult>>>,
     /// `(box_id, request, opts)`: a file or directory from the box into the calling chat's project, streamed.
-    pub box_download: Option<Rc<dyn Fn(String, BoxTransferRequest, DaemonBoxCallOptions) -> DaemonCall<BoxTransferResult>>>,
+    pub box_download: Option<Rc<dyn Fn(String, BoxTransferRequest, DaemonOperationOptions) -> DaemonCall<BoxTransferResult>>>,
     /// `(remote_path, max_bytes, opts)`: one regular file of the calling box chat's OWN project box, as the agent there names it,
     /// read whole up to `max_bytes`. Without it: UNAVAILABLE.
-    pub box_read_chat_file: Option<Rc<dyn Fn(String, i64, DaemonBoxCallOptions) -> DaemonCall<BoxChatFile>>>,
+    pub box_read_chat_file: Option<Rc<dyn Fn(String, i64, DaemonOperationOptions) -> DaemonCall<BoxChatFile>>>,
     /// `(box_id, port, opts)`: a box port on a host loopback port, until the box is destroyed.
-    pub box_forward_port: Option<Rc<dyn Fn(String, i64, DaemonBoxCallOptions) -> DaemonCall<BoxForwardResult>>>,
+    pub box_forward_port: Option<Rc<dyn Fn(String, i64, DaemonOperationOptions) -> DaemonCall<BoxForwardResult>>>,
     /// `(target)`: the boxes a chat's account reaches: its project's box, and any temporary box that chat owns (`thread_id`).
     /// None on the host.
     pub boxes_of_chat: Option<Rc<dyn Fn(&DaemonChatBoxTarget) -> Vec<DaemonChatBox>>>,
@@ -772,7 +758,7 @@ pub struct DaemonApiOptional {
 
     /// `(desktop_id, request, opts)`: one desktop_action, answered as its route (`desktopRoutes.actions`) answers, but abortable:
     /// the call going away ends a wait and stops a long type or drag. Without it the tool posts to the route.
-    pub desktop_action: Option<Rc<dyn Fn(String, DesktopActionRequest, DaemonDesktopCallOptions) -> LocalBoxFuture<'static, Result<DaemonResponse>>>>,
+    pub desktop_action: Option<Rc<dyn Fn(String, DesktopActionRequest, DaemonOperationOptions) -> LocalBoxFuture<'static, Result<DaemonResponse>>>>,
 
     /// Generate or edit one image with the plugin's ChatGPT account, for an agent principal's chat; writes the project copy when
     /// asked. Without it: GPT_IMAGE_DISABLED.
@@ -786,9 +772,9 @@ pub struct DaemonApiOptional {
     // Runs of commands with secrets, for an agent principal's own chat only. No route reaches them; `approved` is set only by
     // run_with_secrets after the owner's card. Without them: SECRETS_UNAVAILABLE.
     /// `(request, opts)`.
-    pub secret_run_start: Option<Rc<dyn Fn(SecretRunStartRequest, DaemonSecretRunOptions) -> DaemonCall<SecretRunSummary>>>,
+    pub secret_run_start: Option<Rc<dyn Fn(SecretRunStartRequest, DaemonOperationOptions) -> DaemonCall<SecretRunSummary>>>,
     /// `(run_id, wait_ms, opts)`.
-    pub secret_run_read: Option<Rc<dyn Fn(String, i64, DaemonSecretRunOptions) -> DaemonCall<SecretRunSummary>>>,
+    pub secret_run_read: Option<Rc<dyn Fn(String, i64, DaemonOperationOptions) -> DaemonCall<SecretRunSummary>>>,
     /// `(run_id, opts)`.
-    pub secret_run_cancel: Option<Rc<dyn Fn(String, DaemonSecretRunOptions) -> DaemonCall<SecretRunSummary>>>,
+    pub secret_run_cancel: Option<Rc<dyn Fn(String, DaemonOperationOptions) -> DaemonCall<SecretRunSummary>>>,
 }
