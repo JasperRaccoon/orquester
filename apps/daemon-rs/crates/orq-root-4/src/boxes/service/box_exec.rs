@@ -94,10 +94,6 @@ pub async fn run_box_command(connection: &(impl BoxExecLink + ?Sized), spec: Box
     proc.once_error(move |error| {
         failed.reject(error.clone());
     });
-    let aborted = proc.clone();
-    options.signal.on_abort(move |_| {
-        aborted.kill(Some(rt::process::SIGTERM));
-    });
     let (code, signal) = exit.promise().await?;
     for output in outputs {
         output.await;
@@ -150,11 +146,6 @@ fn lines(stream: &Readable, tail: &Rc<RefCell<String>>, on_line: Option<Rc<dyn F
 /// One shell-safe single-quoted POSIX word.
 pub fn sh_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
-}
-
-/// One PowerShell single-quoted string.
-pub fn ps_quote(value: &str) -> String {
-    format!("'{}'", value.replace('\'', "''"))
 }
 
 /// Strip what looks like a credential from text bound for the setup log: URL userinfo, bearer tokens, and the token shapes of the

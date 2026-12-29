@@ -76,11 +76,7 @@ impl ErrorClass for BoxError {
 
 /// One line from a thrown value, for a `stateReason` or a setup step message; "Unknown error" when it says nothing.
 pub fn error_line(error: &Error) -> String {
-    error_line_or(error, "Unknown error")
-}
-/// [`error_line`] with its `fallback` argument.
-pub fn error_line_or(error: &Error, fallback: &str) -> String {
-    let line = error.message().split('\n').map(str16::trim).find(|part| !part.is_empty()).unwrap_or(fallback);
+    let line = error.message().split('\n').map(str16::trim).find(|part| !part.is_empty()).unwrap_or("Unknown error");
     if str16::len(line) > 300 { format!("{}…", str16::slice(line, 0, 297)) } else { line.to_owned() }
 }
 

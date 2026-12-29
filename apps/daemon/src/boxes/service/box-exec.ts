@@ -89,8 +89,6 @@ export async function runBoxCommand(
   const exit = new Promise<{ code: number | null; signal: string | null }>((resolve, reject) => {
     proc.once("exit", (code, signal) => resolve({ code, signal }));
     proc.once("error", reject);
-    const onAbort = () => proc.kill("SIGTERM");
-    options.signal.addEventListener("abort", onAbort, { once: true });
   });
   const status = await exit;
   await outputs;
@@ -101,11 +99,6 @@ export async function runBoxCommand(
 /** One shell-safe single-quoted POSIX word. */
 export function shQuote(value: string): string {
   return `'${value.replace(/'/g, "'\\''")}'`;
-}
-
-/** One PowerShell single-quoted string. */
-export function psQuote(value: string): string {
-  return `'${value.replace(/'/g, "''")}'`;
 }
 
 /**

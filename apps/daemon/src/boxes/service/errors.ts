@@ -15,7 +15,8 @@ export class BoxError extends Error {
 }
 
 /** One line from an unknown thrown value, for a `stateReason` or a setup step message. */
-export function errorLine(error: unknown, fallback = "Unknown error"): string {
+export function errorLine(error: unknown): string {
+  const fallback = "Unknown error";
   const message = error instanceof Error ? error.message : typeof error === "string" ? error : fallback;
   const line = message.split("\n").find((part) => part.trim().length > 0)?.trim() ?? fallback;
   return line.length > 300 ? `${line.slice(0, 297)}…` : line;
