@@ -139,6 +139,27 @@ test("list drops entries whose directory is gone, and persists the prune", async
   await rm(root, { recursive: true, force: true });
 });
 
+test("two lists at once prune the gone project only, with one event", async () => {
+  const root = await scratch();
+  const service = new RecentProjectsService(join(root, "recent-projects.json"), () => root);
+  await service.load();
+  const [first, gone, last] = ["first", "gone", "last"].map((name) => join(root, "acme", name));
+  for (const path of [first, gone, last]) {
+    await mkdir(path, { recursive: true });
+    await service.markInteracted(path);
+  }
+  const changes: unknown[] = [];
+  service.lifecycle.on("changed", (list) => changes.push(list));
+  await rm(gone, { recursive: true, force: true });
+
+  for (const list of await Promise.all([service.list(), service.list()])) {
+    assert.deepEqual(list.map((e) => e.path), [last, first]);
+  }
+  assert.equal(changes.length, 1);
+
+  await rm(root, { recursive: true, force: true });
+});
+
 test("list joins the workspaces side-table for the archive curtain", async () => {
   const root = await scratch();
   const plain = join(root, "acme", "plain");

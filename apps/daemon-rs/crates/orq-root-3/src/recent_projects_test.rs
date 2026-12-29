@@ -185,6 +185,25 @@ async fn list_prunes_gone_directories() {
     assert_eq!(on_disk["projects"].as_array().unwrap().iter().map(|entry| &entry["path"]).collect::<Vec<_>>(), [&json!(kept)]);
 }
 
+/// two lists at once prune the gone project only, with one event
+#[rt::test]
+async fn two_lists_at_once_prune_the_gone_project_only() {
+    let root = scratch();
+    let service = service(&root, None);
+    service.load().await;
+    let (first, gone, last) = (root.join("acme/first"), root.join("acme/gone"), root.join("acme/last"));
+    for path in [&first, &gone, &last] {
+        service.mark_interacted(&dir(path.clone()).await).await;
+    }
+    let changes = record_changes(&service);
+    rt::fs::rm(&gone, RmOptions { recursive: true, ..RmOptions::FORCE }).await.unwrap();
+
+    for list in futures::future::join_all([service.list(), service.list()]).await {
+        assert_eq!(paths(&list), [&last, &first]);
+    }
+    assert_eq!(changes.borrow().len(), 1);
+}
+
 /// list joins the workspaces side-table for the archive curtain
 #[rt::test]
 async fn list_joins_the_archive_curtain() {

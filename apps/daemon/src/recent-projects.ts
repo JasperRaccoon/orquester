@@ -1,6 +1,6 @@
 import { EventEmitter } from "node:events";
-import { mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
-import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
+import { readFile, stat } from "node:fs/promises";
+import { isAbsolute, relative, resolve, sep } from "node:path";
 import type { RecentProjectSummary } from "@orquester/api";
 import {
   MAX_RECENT_PROJECTS,
@@ -9,6 +9,7 @@ import {
   isValidName,
   parseRecentProjectsConfig
 } from "@orquester/config";
+import { writeFileAtomic } from "./agent-hooks.ts";
 
 /**
  * Derive the {name, workspace} pair the project routes use from a path, which
@@ -56,10 +57,12 @@ function byRecency(a: RecentProject, b: RecentProject): number {
  */
 export class RecentProjectsService {
   private entries: RecentProject[] = [];
-  /** `<workspace>/<project>` keys behind the archive curtain, as of the last `list()`. */
+  /** `<workspace>/<project>` keys behind the archive curtain, as of the last `refreshArchived()`. */
   private archived = new Set<string>();
-  /** Workspace names archived wholesale, as of the last `list()`. */
+  /** Workspace names archived wholesale, as of the last `refreshArchived()`. */
   private archivedWorkspaces = new Set<string>();
+  /** The latest write of the index, for the next one to wait on. Never rejects. */
+  private writes: Promise<void> = Promise.resolve();
   readonly lifecycle = new EventEmitter();
 
   constructor(
@@ -96,8 +99,9 @@ export class RecentProjectsService {
    */
   async list(): Promise<RecentProjectSummary[]> {
     await this.refreshArchived();
+    const looked = this.entries;
     const alive = await Promise.all(
-      this.entries.map(async (entry) => {
+      looked.map(async (entry) => {
         try {
           return (await stat(entry.path)).isDirectory();
         } catch (error) {
@@ -105,8 +109,11 @@ export class RecentProjectsService {
         }
       })
     );
-    if (alive.includes(false)) {
-      this.entries = this.entries.filter((_, i) => alive[i]);
+    // By entry, not by position: a mark or another `list()` may have changed the list during the stats.
+    const gone = new Set(looked.filter((_, i) => !alive[i]));
+    const kept = this.entries.filter((entry) => !gone.has(entry));
+    if (kept.length < this.entries.length) {
+      this.entries = kept;
       await this.persist();
       this.lifecycle.emit("changed", this.decorate());
     }
@@ -210,15 +217,16 @@ export class RecentProjectsService {
     return decorated[0] ?? record;
   }
 
-  private async persist(): Promise<void> {
-    const tmpPath = `${this.indexPath}.tmp`;
-    try {
-      await mkdir(dirname(this.indexPath), { recursive: true });
+  /** Writes run one after another, each with the list as it is when it runs. */
+  private persist(): Promise<void> {
+    this.writes = this.writes.then(async () => {
       const data = { version: 1 as const, projects: this.entries };
-      await writeFile(tmpPath, `${JSON.stringify(data, null, 2)}\n`, "utf8");
-      await rename(tmpPath, this.indexPath);
-    } catch (error) {
-      console.error("Failed to persist recent projects index", error);
-    }
+      try {
+        await writeFileAtomic(this.indexPath, `${JSON.stringify(data, null, 2)}\n`, 0o600, false);
+      } catch (error) {
+        console.error("Failed to persist recent projects index", error);
+      }
+    });
+    return this.writes;
   }
 }

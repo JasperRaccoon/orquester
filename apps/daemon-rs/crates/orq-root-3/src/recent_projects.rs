@@ -2,11 +2,12 @@
 use indexmap::IndexSet;
 use orq_api_5::api_pkg::RecentProjectSummary;
 use orq_config_3::config_pkg::{MAX_RECENT_PROJECTS, RecentProject, WorkspacesConfig, is_valid_name, parse_recent_projects_config};
+use orq_root_1::agent_hooks::{WriteFileAtomicOptions, write_file_atomic};
 use rt::console::{self, Logger, console};
 use rt::events::Emitter;
-use rt::fs::{self, MkdirOptions};
-use rt::path::{dirname, is_absolute, relative, resolve};
-use rt::{LocalBoxFuture, date, json, sort, str16};
+use rt::fs;
+use rt::path::{is_absolute, relative, resolve};
+use rt::{LocalBoxFuture, Promise, date, json, sort, str16};
 use serde::Serialize;
 use std::cell::RefCell;
 use std::cmp::Ordering;
@@ -75,10 +76,12 @@ pub struct RecentProjectsLifecycle {
 /// tmp+rename write and reloaded on boot: the durability model of the todo/session indexes. Server-side (not per-browser
 /// localStorage) so every device sees the same list. Shared as `Rc<RecentProjectsService>`.
 pub struct RecentProjectsService {
-    entries: RefCell<Vec<RecentProject>>,
-    /// `<workspace>/<project>` keys behind the archive curtain, as of the last `list()`.
+    entries: Rc<RefCell<Vec<RecentProject>>>,
+    /// The latest write of the index, for the next one to wait on.
+    writes: RefCell<Promise<()>>,
+    /// `<workspace>/<project>` keys behind the archive curtain, as of the last `refresh_archived()`.
     archived: RefCell<IndexSet<String>>,
-    /// Workspace names archived wholesale, as of the last `list()`.
+    /// Workspace names archived wholesale, as of the last `refresh_archived()`.
     archived_workspaces: RefCell<IndexSet<String>>,
     pub lifecycle: RecentProjectsLifecycle,
     index_path: String,
@@ -97,7 +100,8 @@ impl RecentProjectsService {
         read_workspaces_meta: Option<ReadWorkspacesMeta>,
     ) -> Self {
         Self {
-            entries: RefCell::default(),
+            entries: Rc::default(),
+            writes: RefCell::new(Promise::resolved(())),
             archived: RefCell::default(),
             archived_workspaces: RefCell::default(),
             lifecycle: RecentProjectsLifecycle::default(),
@@ -129,17 +133,23 @@ impl RecentProjectsService {
     /// something actually disappeared.
     pub async fn list(&self) -> Vec<RecentProjectSummary> {
         self.refresh_archived().await;
-        let paths: Vec<String> = self.entries.borrow().iter().map(|entry| entry.path.clone()).collect();
+        let looked = self.entries.borrow().clone();
         let stat = |path: String| async move {
             match fs::stat(&path).await {
                 Ok(stat) => stat.is_directory(),
                 Err(error) => error.code() != Some("ENOENT"),
             }
         };
-        let alive = rt::promise::all_settled(paths.into_iter().map(stat)).await;
-        if alive.contains(&false) {
-            let mut kept = alive.into_iter();
-            self.entries.borrow_mut().retain(|_| kept.next() == Some(true));
+        let alive = rt::promise::all_settled(looked.iter().map(|entry| stat(entry.path.clone()))).await;
+        // By entry, not by position: a mark or another `list()` may have changed the list during the stats.
+        let gone: Vec<RecentProject> = looked.into_iter().zip(alive).filter(|(_, alive)| !alive).map(|(entry, _)| entry).collect();
+        let pruned = {
+            let mut entries = self.entries.borrow_mut();
+            let before = entries.len();
+            entries.retain(|entry| !gone.contains(entry));
+            entries.len() < before
+        };
+        if pruned {
             self.persist().await;
             self.lifecycle.changed.emit(&self.decorate());
         }
@@ -184,17 +194,18 @@ impl RecentProjectsService {
         *self.archived_workspaces.borrow_mut() = workspaces;
     }
 
+    /// Writes run one after another, each with the list as it is when it runs.
     async fn persist(&self) {
-        let written = async {
-            let tmp_path = format!("{}.tmp", self.index_path);
-            fs::mkdir(&dirname(&self.index_path), MkdirOptions::RECURSIVE).await?;
-            let text = json::stringify_pretty(&RecentProjectsFile { version: 1, projects: &self.entries.borrow() }, 2);
-            fs::write_file(&tmp_path, format!("{text}\n")).await?;
-            fs::rename(&tmp_path, &self.index_path).await
-        };
-        if let Err(error) = written.await {
-            console::error(&format!("Failed to persist recent projects index {error:?}"));
-        }
+        let (path, entries, previous) = (self.index_path.clone(), self.entries.clone(), self.writes.borrow().clone());
+        let written = rt::spawn(async move {
+            previous.await;
+            let text = format!("{}\n", json::stringify_pretty(&RecentProjectsFile { version: 1, projects: &entries.borrow() }, 2));
+            if let Err(error) = write_file_atomic(&path, &text, 0o600, false, WriteFileAtomicOptions::default()).await {
+                console::error(&format!("Failed to persist recent projects index {error:?}"));
+            }
+        });
+        self.writes.replace(written.clone());
+        written.await;
     }
 
     /// Record one interaction with `raw_path` (already sandbox-validated by the caller). `None` when the path is not a project:
