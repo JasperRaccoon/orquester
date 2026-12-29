@@ -90,6 +90,9 @@ export const httpGrokDeviceAuth: DeviceAuth<string, GrokDeviceTokens> = {
     });
     // A transient network failure is not a verdict — keep waiting.
     if ("error" in res) return { status: "wait" };
+    // Nor is a server that is overloaded or down.
+    if (res.status === 429) return { status: "wait", slowDown: true };
+    if (res.status >= 500) return { status: "wait" };
     const b = res.body;
     if (res.status >= 200 && res.status < 300) {
       const accessToken = typeof b.access_token === "string" ? b.access_token : "";

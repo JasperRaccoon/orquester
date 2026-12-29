@@ -72,6 +72,10 @@ impl DeviceAuth<String, GrokDeviceTokens> for HttpGrokDeviceAuth {
         let fields = [("grant_type", "urn:ietf:params:oauth:grant-type:device_code"), ("device_code", device_code), ("client_id", GROK_OIDC_CLIENT_ID)];
         // A transient network failure is not a verdict: keep waiting.
         let Ok((status, b)) = form(TOKEN_URL, fields).await else { return Ok(DeviceAuthPoll::Wait { slow_down: false }) };
+        // Nor is a server that is overloaded or down.
+        if status == 429 || status >= 500 {
+            return Ok(DeviceAuthPoll::Wait { slow_down: status == 429 });
+        }
         let string = |key: &str| json::get_str(&b, &[key]).unwrap_or("").to_owned();
         if (200..300).contains(&status) {
             readable(&b, "access_token")?;

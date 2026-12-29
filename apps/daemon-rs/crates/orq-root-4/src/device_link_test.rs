@@ -5,7 +5,7 @@ use crate::codex_device_auth::{CodexDeviceHandle, CodexDeviceTokens, HttpCodexDe
 use crate::device_link::{DeviceAuth, DeviceLinkErrorCode, DeviceLinkOptions, DeviceLinkService};
 use crate::grok_device_auth::{GrokDeviceTokens, HttpGrokDeviceAuth, grok_auth_json_from_device_tokens};
 use orq_api_5::api_pkg::{AccountLinkState, AgentAccount, DeviceLink, DeviceLinkStatus};
-use rt::fetch::{FetchOverrideGuard, Headers, Response, fetch_fn, override_fetch};
+use rt::fetch::{FetchOverrideGuard, Headers, Response, ResponseInit, fetch_fn, override_fetch};
 use rt::fs::{RmOptions, sync};
 use rt::json::{self, Value};
 use rt::testing::{TempDir, temp_dir};
@@ -13,7 +13,7 @@ use rt::url::UrlSearchParams;
 use rt::{Deferred, Result, date, time};
 use serde_json::json;
 use std::cell::{Cell, RefCell};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::rc::Rc;
 
 /// An account service in a directory of its own, and a clock started at `now`.
@@ -58,15 +58,23 @@ impl Accounts {
     }
 }
 
+/// `Response`s of an authorization server that is down, then overloaded.
+fn outage() -> VecDeque<Result<Response>> {
+    let answer = |body: &str, status| Response::new(body.to_owned(), ResponseInit { status, ..Default::default() });
+    [answer("<html>unavailable</html>", 503), answer("", 429)].into()
+}
+
 /// What the fake Grok endpoints answer.
 struct Grok {
+    /// The first polls' answers.
+    outage: VecDeque<Result<Response>>,
     start_status: u16,
     poll_status: u16,
     poll_body: Value,
 }
 impl Default for Grok {
     fn default() -> Self {
-        Self { start_status: 200, poll_status: 200, poll_body: json!({ "access_token": "at-dev", "refresh_token": "rt-dev", "expires_in": 21600 }) }
+        Self { outage: VecDeque::new(), start_status: 200, poll_status: 200, poll_body: json!({ "access_token": "at-dev", "refresh_token": "rt-dev", "expires_in": 21600 }) }
     }
 }
 struct GrokFixture {
@@ -75,10 +83,11 @@ struct GrokFixture {
     token_requests: Rc<Cell<usize>>,
     _fetch: FetchOverrideGuard,
 }
-async fn setup(answers: Grok) -> GrokFixture {
+async fn setup(mut answers: Grok) -> GrokFixture {
     let accounts = accounts_fixture("orq-grok-link-", "2026-09-28T12:00:00Z").await;
     let token_requests = Rc::new(Cell::new(0));
     let (polled, starts) = (token_requests.clone(), Cell::new(0));
+    let outage = RefCell::new(std::mem::take(&mut answers.outage));
     let fetch = override_fetch(fetch_fn(move |url, _| {
         let response = if url == "https://auth.x.ai/oauth2/device/code" {
             starts.set(starts.get() + 1);
@@ -91,7 +100,8 @@ async fn setup(answers: Grok) -> GrokFixture {
         } else {
             assert_eq!(url, "https://auth.x.ai/oauth2/token");
             polled.set(polled.get() + 1);
-            Response::from_json(&answers.poll_body, answers.poll_status)
+            let down = outage.borrow_mut().pop_front();
+            down.unwrap_or_else(|| Response::from_json(&answers.poll_body, answers.poll_status))
         };
         async move { response }
     }));
@@ -110,6 +120,16 @@ async fn poll_to_completion<H: 'static, T: 'static>(service: &Rc<DeviceLinkServi
     time::advance(5_000).await;
     completed.promise().await;
     changed.off();
+}
+/// The first polls answer an HTML 503, then a 429; the link is still waiting after both.
+async fn poll_past_outage<H: 'static, T: 'static>(service: &Rc<DeviceLinkService<H, T>>, polls: &Cell<usize>) {
+    for poll in [1, 2] {
+        time::advance(5_000).await;
+        assert_eq!(polls.get(), poll);
+        assert_eq!((service.status().state, service.status().last_error), (AccountLinkState::Linking, None));
+    }
+    time::advance(5_000).await;
+    assert_eq!(polls.get(), 2, "a 429 widens the interval");
 }
 fn idle() -> DeviceLinkStatus {
     DeviceLinkStatus { state: AccountLinkState::Idle, link: None, last_error: None }
@@ -182,6 +202,17 @@ async fn a_poll_that_throws_ends_the_link() {
     assert!(error.contains("access_token"), "{error}");
 }
 
+/// a Grok poll waits out a server that is down or overloaded
+#[rt::test(paused)]
+async fn a_grok_poll_waits_out_an_outage() {
+    let h = setup(Grok { outage: outage(), ..Default::default() }).await;
+    assert!(h.service.start().await.unwrap().is_ok());
+    poll_past_outage(&h.service, &h.token_requests).await;
+    poll_to_completion(&h.service).await;
+    assert_eq!(h.service.status(), idle());
+    assert_eq!(h.accounts.list().len(), 1);
+}
+
 /// a failed import is reported as the link's error
 #[rt::test(paused)]
 async fn a_failed_import_is_the_links_error() {
@@ -208,10 +239,10 @@ struct CodexFixture {
     polls: Rc<Cell<usize>>,
     _fetch: FetchOverrideGuard,
 }
-async fn setup_codex(pending_polls: usize, poll_status: u16, token_status: u16) -> CodexFixture {
+async fn setup_codex(outage: VecDeque<Result<Response>>, pending_polls: usize, poll_status: u16, token_status: u16) -> CodexFixture {
     let accounts = accounts_fixture("orq-codex-link-", "2026-10-18T12:00:00Z").await;
     let (requests, polls) = (Rc::new(RefCell::new(vec![])), Rc::new(Cell::new(0)));
-    let (log, polled) = (requests.clone(), polls.clone());
+    let (log, polled, outage) = (requests.clone(), polls.clone(), RefCell::new(outage));
     let fetch = override_fetch(fetch_fn(move |url, init| {
         let content_type = Headers::new(init.headers).unwrap().get("content-type").map(str::to_owned);
         log.borrow_mut().push(Request { url: url.clone(), body: init.body.text(), content_type });
@@ -223,7 +254,10 @@ async fn setup_codex(pending_polls: usize, poll_status: u16, token_status: u16) 
             }
             "https://auth.openai.com/api/accounts/deviceauth/token" => {
                 polled.set(polled.get() + 1);
-                if polled.get() <= pending_polls {
+                let down = outage.borrow_mut().pop_front();
+                if let Some(down) = down {
+                    down
+                } else if polled.get() <= pending_polls {
                     Response::from_json(&json!({ "error": "pending" }), 403)
                 } else {
                     let body = json!({ "authorization_code": "auth-code", "code_challenge": "challenge", "code_verifier": "verifier" });
@@ -246,7 +280,7 @@ async fn setup_codex(pending_polls: usize, poll_status: u16, token_status: u16) 
 /// a Codex link polls past pending, exchanges the code, and imports a codex auth.json
 #[rt::test(paused)]
 async fn a_codex_link_polls_past_pending() {
-    let h = setup_codex(1, 200, 200).await;
+    let h = setup_codex(VecDeque::new(), 1, 200, 200).await;
     let started = h.service.start().await.unwrap().unwrap();
     let link = DeviceLink {
         url: "https://auth.openai.com/codex/device".into(),
@@ -291,7 +325,7 @@ async fn a_codex_link_polls_past_pending() {
 /// a Codex link whose code exchange fails ends with that error and imports nothing
 #[rt::test(paused)]
 async fn a_failed_codex_exchange_imports_nothing() {
-    let h = setup_codex(0, 200, 400).await;
+    let h = setup_codex(VecDeque::new(), 0, 200, 400).await;
     assert!(h.service.start().await.unwrap().is_ok());
     poll_to_completion(&h.service).await;
     assert!(h.service.status().last_error.unwrap().contains("OpenAI token exchange failed"));
@@ -301,8 +335,19 @@ async fn a_failed_codex_exchange_imports_nothing() {
 /// a Codex poll error other than pending is the link's verdict
 #[rt::test(paused)]
 async fn another_codex_poll_error_is_the_verdict() {
-    let h = setup_codex(0, 500, 200).await;
+    let h = setup_codex(VecDeque::new(), 0, 400, 200).await;
     assert!(h.service.start().await.unwrap().is_ok());
     poll_to_completion(&h.service).await;
     assert!(h.service.status().last_error.unwrap().contains("OpenAI device authorization failed"));
+}
+
+/// a Codex poll waits out a server that is down or overloaded
+#[rt::test(paused)]
+async fn a_codex_poll_waits_out_an_outage() {
+    let h = setup_codex(outage(), 0, 200, 200).await;
+    assert!(h.service.start().await.unwrap().is_ok());
+    poll_past_outage(&h.service, &h.polls).await;
+    poll_to_completion(&h.service).await;
+    assert_eq!(h.service.status(), idle());
+    assert_eq!(h.accounts.list().len(), 1);
 }

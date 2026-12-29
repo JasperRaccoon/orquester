@@ -25,7 +25,7 @@ async function accountsFixture(t: TestContext, prefix: string) {
   return { accounts, accountsDir };
 }
 
-async function setup(t: TestContext, opts: { startStatus?: number; pollStatus?: number; pollBody?: unknown } = {}) {
+async function setup(t: TestContext, opts: { startStatus?: number; outage?: Response[]; pollStatus?: number; pollBody?: unknown } = {}) {
   const { accounts, accountsDir } = await accountsFixture(t, "orq-grok-link-");
   t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.parse("2026-09-28T12:00:00Z") });
   let starts = 0;
@@ -41,6 +41,7 @@ async function setup(t: TestContext, opts: { startStatus?: number; pollStatus?: 
     }
     assert.equal(String(url), "https://auth.x.ai/oauth2/token");
     tokenRequests += 1;
+    if (opts.outage?.length) return opts.outage.shift()!;
     return Response.json(opts.pollBody !== undefined ? opts.pollBody : {
       access_token: "at-dev", refresh_token: "rt-dev", expires_in: 21600
     }, { status: opts.pollStatus ?? 200 });
@@ -54,6 +55,23 @@ async function setup(t: TestContext, opts: { startStatus?: number; pollStatus?: 
   t.after(() => { service.cancel(); });
   return { service, accounts, accountsDir, tokenRequests: () => tokenRequests };
 }
+
+/** The first polls answer an HTML 503, then a 429; the link is still waiting after both. */
+async function pollPastOutage(t: TestContext, h: { service: Pick<DeviceLinkService<unknown, unknown>, "status">; polls: () => number }): Promise<void> {
+  const settled = () => new Promise<void>((resolve) => setImmediate(resolve));
+  for (const polls of [1, 2]) {
+    t.mock.timers.tick(5_000);
+    await settled();
+    assert.equal(h.polls(), polls);
+    assert.deepEqual([h.service.status().state, h.service.status().lastError], ["linking", null]);
+  }
+  t.mock.timers.tick(5_000);
+  await settled();
+  assert.equal(h.polls(), 2, "a 429 widens the interval");
+}
+
+/** `Response`s of an authorization server that is down, then overloaded. */
+const outage = () => [new Response("<html>unavailable</html>", { status: 503 }), new Response("", { status: 429 })];
 
 async function pollToCompletion(t: TestContext, service: DeviceLinkService<unknown, unknown>): Promise<void> {
   const completed = new Promise<void>((resolve) => {
@@ -125,6 +143,15 @@ test("a poll that throws ends the link with its message", async (t) => {
   assert.match(h.service.status().lastError ?? "", /access_token/);
 });
 
+test("a Grok poll waits out a server that is down or overloaded", async (t) => {
+  const h = await setup(t, { outage: outage() });
+  assert.equal((await h.service.start()).ok, true);
+  await pollPastOutage(t, { service: h.service, polls: h.tokenRequests });
+  await pollToCompletion(t, h.service);
+  assert.equal(h.service.status().lastError, null);
+  assert.equal(h.accounts.list().accounts.length, 1);
+});
+
 test("a failed import is reported as the link's error", async (t) => {
   const h = await setup(t);
   await rm(h.accountsDir, { recursive: true });
@@ -136,7 +163,7 @@ test("a failed import is reported as the link's error", async (t) => {
   assert.deepEqual(h.accounts.list().accounts, []);
 });
 
-async function setupCodex(t: TestContext, opts: { pendingPolls?: number; pollStatus?: number; tokenStatus?: number } = {}) {
+async function setupCodex(t: TestContext, opts: { pendingPolls?: number; outage?: Response[]; pollStatus?: number; tokenStatus?: number } = {}) {
   const { accounts } = await accountsFixture(t, "orq-codex-link-");
   t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.parse("2026-10-18T12:00:00Z") });
   const requests: { url: string; body: string; contentType: string | null }[] = [];
@@ -152,6 +179,7 @@ async function setupCodex(t: TestContext, opts: { pendingPolls?: number; pollSta
         });
       case "https://auth.openai.com/api/accounts/deviceauth/token":
         polls += 1;
+        if (opts.outage?.length) return opts.outage.shift()!;
         if (polls <= (opts.pendingPolls ?? 0)) return Response.json({ error: "pending" }, { status: 403 });
         return Response.json(
           { authorization_code: "auth-code", code_challenge: "challenge", code_verifier: "verifier" },
@@ -224,8 +252,17 @@ test("a Codex link whose code exchange fails ends with that error and imports no
 });
 
 test("a Codex poll error other than pending is the link's verdict", async (t) => {
-  const h = await setupCodex(t, { pollStatus: 500 });
+  const h = await setupCodex(t, { pollStatus: 400 });
   assert.equal((await h.service.start()).ok, true);
   await pollToCompletion(t, h.service);
   assert.match(h.service.status().lastError ?? "", /OpenAI device authorization failed/);
+});
+
+test("a Codex poll waits out a server that is down or overloaded", async (t) => {
+  const h = await setupCodex(t, { outage: outage() });
+  assert.equal((await h.service.start()).ok, true);
+  await pollPastOutage(t, h);
+  await pollToCompletion(t, h.service);
+  assert.equal(h.service.status().lastError, null);
+  assert.equal(h.accounts.list().accounts.length, 1);
 });

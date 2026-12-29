@@ -122,6 +122,10 @@ impl DeviceAuth<CodexDeviceHandle, CodexDeviceTokens> for HttpCodexDeviceAuth {
         let Ok((status, body)) = post(POLL_URL, json::stringify(&asked), "application/json").await else {
             return Ok(DeviceAuthPoll::Wait { slow_down: false });
         };
+        // Nor is a server that is overloaded or down.
+        if status == 429 || status >= 500 {
+            return Ok(DeviceAuthPoll::Wait { slow_down: status == 429 });
+        }
         // Not approved yet.
         if status == 403 || status == 404 {
             return Ok(DeviceAuthPoll::Wait { slow_down: false });

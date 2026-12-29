@@ -104,6 +104,9 @@ export const httpCodexDeviceAuth: DeviceAuth<CodexDeviceHandle, CodexDeviceToken
     );
     // A transient network failure is not a verdict — keep waiting.
     if ("error" in res) return { status: "wait" };
+    // Nor is a server that is overloaded or down.
+    if (res.status === 429) return { status: "wait", slowDown: true };
+    if (res.status >= 500) return { status: "wait" };
     // Not approved yet.
     if (res.status === 403 || res.status === 404) return { status: "wait" };
     if (res.status < 200 || res.status >= 300) {
