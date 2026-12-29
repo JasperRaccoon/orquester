@@ -12,7 +12,7 @@ import type { Root } from "react-dom/client";
 import type { WorkflowBlockRun, WorkflowRun } from "@orquester/api";
 
 import { edge, gate, loopEdge, node, T0, workflow } from "../../lib/workflows/testing";
-import { buttonNamed, installDom, matchMediaStub } from "../../testing/dom";
+import { buttonNamed, click as clickAndSettle, installDom, matchMediaStub } from "../../testing/dom";
 
 let act: typeof import("react-dom/test-utils").act;
 let createRoot: typeof import("react-dom/client").createRoot;
@@ -23,7 +23,22 @@ let requestGateFocus: typeof import("../../lib/workflows/gate-focus").requestGat
 let store: typeof import("../../lib/workflows/store");
 let useAppStore: typeof import("../../store/app").useAppStore;
 
-const dom = installDom({ pretendToBeVisual: true }, { matchMedia: matchMediaStub() });
+// React Flow draws a connection only between blocks it has measured; jsdom has no layout.
+const dom = installDom({ pretendToBeVisual: true }, {
+  matchMedia: matchMediaStub(),
+  ResizeObserver: class {
+    constructor(private readonly report: (entries: { target: Element; contentRect: { width: number; height: number } }[]) => void) {}
+    observe(target: Element): void {
+      this.report([{ target, contentRect: { width: 100, height: 100 } }]);
+    }
+    unobserve(): void {}
+    disconnect(): void {}
+  },
+  DOMMatrixReadOnly: class {
+    m22 = 1;
+  }
+});
+for (const side of ["offsetWidth", "offsetHeight"]) Object.defineProperty(dom.window.HTMLElement.prototype, side, { value: 100 });
 
 before(async () => {
   ({ act } = await import("react-dom/test-utils"));
@@ -187,4 +202,15 @@ describe("a run that was picked and cannot be loaded", () => {
       assert.ok(mount.querySelector('ol[aria-label="Steps"]'));
     });
   }
+});
+
+describe("the run on the canvas", () => {
+  it("a click on a connection keeps the pass picked in the block's details", async () => {
+    await open(false);
+    await clickAndSettle(buttonNamed("Canvas", mount));
+    click('[role="group"][aria-label="Passes"] button');
+    assert.match(passShown() ?? "", /^#1/);
+    click(".react-flow__edge");
+    assert.match(passShown() ?? "", /^#1/);
+  });
 });

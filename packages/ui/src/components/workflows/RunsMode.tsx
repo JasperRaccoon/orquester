@@ -315,8 +315,9 @@ const DesktopRuns: React.FC<WorkflowRunsModeProps> = (context) => {
                     readOnly
                     selection={{ nodeIds: blockId ? [blockId] : [], edgeIds: [] }}
                     onSelectionChange={(next) => {
-                      if (next.nodeIds.length === 0) return;
-                      view.pick(next.nodeIds[next.nodeIds.length - 1]!);
+                      // A click on a connection reports the block already on screen: that opens nothing.
+                      const nodeId = next.nodeIds[next.nodeIds.length - 1];
+                      if (nodeId && nodeId !== blockId) view.pick(nodeId);
                     }}
                     summaryContext={context.summaryContext}
                     minimap={false}
