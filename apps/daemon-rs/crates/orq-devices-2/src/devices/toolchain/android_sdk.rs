@@ -5,7 +5,7 @@
 //! machine), or a box host's SDK (Linux x86_64, or an Apple Silicon Mac: [`CMDLINE_TOOLS_MAC_ARM64`], arm64-v8a images).
 use orq_api_5::api_pkg::{ANDROID_SYSTEM_IMAGE, DeviceProfile};
 use orq_devices_1::devices::android::avd_config::{PatchAvdOptions, avd_config_hash, avd_hardware, avd_name, has_avd_placeholders, parse_ini, patch_avd_config};
-use orq_devices_1::devices::android::exec::{ExecFn, ExecOptions, ExecResult, last_line};
+use orq_devices_1::devices::android::exec::{ExecFn, ExecOptions, ExecResult, failure, last_line};
 use orq_devices_1::devices::android::executor::{DeviceExecutor, local_executor};
 use orq_devices_1::devices::toolchain::download::{DownloadFn, DownloadOptions, PinnedDownload};
 use rt::abort::AbortSignal;
@@ -18,32 +18,19 @@ use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::rc::Rc;
 
-/// A pinned cmdline-tools archive.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct CmdlineTools {
-    pub download: PinnedDownload,
-    pub revision: &'static str,
-}
-
 /// cmdline-tools 15859902 (rev 22.0), the build that was measured; SHA-256 of Google's archive.
-pub const CMDLINE_TOOLS: CmdlineTools = CmdlineTools {
-    download: PinnedDownload {
-        url: Cow::Borrowed("https://dl.google.com/android/repository/commandlinetools-linux-15859902_latest.zip"),
-        sha256: Cow::Borrowed("4e4c464f145a7512b57d088ac6c278c03c9eea610886b35a5e0804e74eedf583"),
-        size: Some(181_833_628),
-    },
-    revision: "22.0",
+pub const CMDLINE_TOOLS: PinnedDownload = PinnedDownload {
+    url: Cow::Borrowed("https://dl.google.com/android/repository/commandlinetools-linux-15859902_latest.zip"),
+    sha256: Cow::Borrowed("4e4c464f145a7512b57d088ac6c278c03c9eea610886b35a5e0804e74eedf583"),
+    size: Some(181_833_628),
 };
 
 /// The same cmdline-tools build (15859902, rev 22.0) for Apple Silicon Macs: Google's `commandlinetools-mac_arm64` archive
 /// (repository2-3.xml lists its SHA-1 c4e0dbc53f1a4ce04fc2b11d4e2c4675001a95af; this is the SHA-256 of that same file).
-pub const CMDLINE_TOOLS_MAC_ARM64: CmdlineTools = CmdlineTools {
-    download: PinnedDownload {
-        url: Cow::Borrowed("https://dl.google.com/android/repository/commandlinetools-mac_arm64-15859902_latest.zip"),
-        sha256: Cow::Borrowed("835b62a26162b229b441d1f6d4680383815a270809eb33522c0d480fa5002c4e"),
-        size: Some(156_083_281),
-    },
-    revision: "22.0",
+pub const CMDLINE_TOOLS_MAC_ARM64: PinnedDownload = PinnedDownload {
+    url: Cow::Borrowed("https://dl.google.com/android/repository/commandlinetools-mac_arm64-15859902_latest.zip"),
+    sha256: Cow::Borrowed("835b62a26162b229b441d1f6d4680383815a270809eb33522c0d480fa5002c4e"),
+    size: Some(156_083_281),
 };
 
 rt::string_enum! {
@@ -56,7 +43,7 @@ rt::string_enum! {
 }
 
 /// The pinned cmdline-tools archive for `platform`.
-pub fn cmdline_tools_for(platform: SdkHostPlatform) -> CmdlineTools {
+pub fn cmdline_tools_for(platform: SdkHostPlatform) -> PinnedDownload {
     match platform {
         SdkHostPlatform::DarwinArm64 => CMDLINE_TOOLS_MAC_ARM64,
         SdkHostPlatform::LinuxX64 => CMDLINE_TOOLS,
@@ -187,7 +174,7 @@ pub async fn install_cmdline_tools(paths: &SdkPaths, deps: &SdkDeps, signal: &Ab
             on_progress(percent, &format!("Downloading Android command-line tools ({} MB)", num::round_i64(received as f64 / 1e6)));
         })),
     };
-    (deps.download)(cmdline_tools_for(deps.platform.unwrap_or(SdkHostPlatform::LinuxX64)).download, zip.clone(), options).await?;
+    (deps.download)(cmdline_tools_for(deps.platform.unwrap_or(SdkHostPlatform::LinuxX64)), zip.clone(), options).await?;
     let staging = join(&[&paths.sdk, ".staging-cmdline-tools"]);
     x.remove(&staging).await?;
     x.mkdir(&staging, None).await?;
@@ -215,11 +202,6 @@ pub async fn install_cmdline_tools(paths: &SdkPaths, deps: &SdkDeps, signal: &Ab
     x.remove(&staging).await?;
     unpacked?;
     x.remove(&zip).await
-}
-
-/// Why a program failed: its last output line, else its exit code.
-pub(super) fn failure(result: &ExecResult) -> String {
-    Some(last_line(result)).filter(|line| !line.is_empty()).unwrap_or_else(|| format!("exit {}", result.exit_code))
 }
 
 /// Accept the SDK licences (the owner's Install click is the acceptance).

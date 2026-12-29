@@ -18,11 +18,10 @@ import { type DeviceExecutor, LOCAL_EXECUTOR } from "../android/executor.ts";
 import type { DownloadFn, PinnedDownload } from "./download.ts";
 
 /** cmdline-tools 15859902 (rev 22.0), the build that was measured; SHA-256 of Google's archive. */
-export const CMDLINE_TOOLS: PinnedDownload & { revision: string } = {
+export const CMDLINE_TOOLS: PinnedDownload = {
   url: "https://dl.google.com/android/repository/commandlinetools-linux-15859902_latest.zip",
   sha256: "4e4c464f145a7512b57d088ac6c278c03c9eea610886b35a5e0804e74eedf583",
-  size: 181_833_628,
-  revision: "22.0"
+  size: 181_833_628
 };
 
 /**
@@ -30,18 +29,17 @@ export const CMDLINE_TOOLS: PinnedDownload & { revision: string } = {
  * `commandlinetools-mac_arm64` archive (repository2-3.xml lists its SHA-1
  * c4e0dbc53f1a4ce04fc2b11d4e2c4675001a95af; this is the SHA-256 of that same file).
  */
-export const CMDLINE_TOOLS_MAC_ARM64: PinnedDownload & { revision: string } = {
+export const CMDLINE_TOOLS_MAC_ARM64: PinnedDownload = {
   url: "https://dl.google.com/android/repository/commandlinetools-mac_arm64-15859902_latest.zip",
   sha256: "835b62a26162b229b441d1f6d4680383815a270809eb33522c0d480fa5002c4e",
-  size: 156_083_281,
-  revision: "22.0"
+  size: 156_083_281
 };
 
 /** The machine an SDK is installed for: `sdkmanager` picks the platform's emulator and platform-tools itself; cmdline-tools is ours to pick. */
 export type SdkHostPlatform = "linux-x64" | "darwin-arm64";
 
 /** The pinned cmdline-tools archive for `platform`. */
-export function cmdlineToolsFor(platform: SdkHostPlatform): PinnedDownload & { revision: string } {
+export function cmdlineToolsFor(platform: SdkHostPlatform): PinnedDownload {
   return platform === "darwin-arm64" ? CMDLINE_TOOLS_MAC_ARM64 : CMDLINE_TOOLS;
 }
 

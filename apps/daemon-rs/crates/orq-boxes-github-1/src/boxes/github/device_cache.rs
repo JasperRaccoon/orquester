@@ -120,8 +120,8 @@ yes 2> /dev/null | "$SM" --sdk_root="$SDK" --licenses > /dev/null || true
 "$SM" --sdk_root="$SDK" --install {packages}
 "$SDK/emulator/emulator" -version | head -1
 "#,
-    url = sq(&CMDLINE_TOOLS.download.url),
-    sha256 = sq(&CMDLINE_TOOLS.download.sha256),
+    url = sq(&CMDLINE_TOOLS.url),
+    sha256 = sq(&CMDLINE_TOOLS.sha256),
     packages = ANDROID_SDK_PACKAGES.iter().map(|id| sq(id)).collect::<Vec<_>>().join(" ")
 )
 });
@@ -443,7 +443,7 @@ fn short_hash(value: &Value) -> String {
 /// The Android cache's key: a hash of everything the cache holds (the pinned cmdline-tools, the packages, the script that makes the
 /// AVDs), so a change to any of it is a new key.
 pub static ANDROID_CACHE_KEY: LazyLock<String> = LazyLock::new(|| {
-    let hash = short_hash(&json!({ "cmdlineTools": CMDLINE_TOOLS.download.sha256, "packages": ANDROID_SDK_PACKAGES, "avds": *ANDROID_AVD_STEP_SCRIPT }));
+    let hash = short_hash(&json!({ "cmdlineTools": CMDLINE_TOOLS.sha256, "packages": ANDROID_SDK_PACKAGES, "avds": *ANDROID_AVD_STEP_SCRIPT }));
     format!("orq-devices-android-{hash}-{ANDROID_CACHE_VERSION}")
 });
 pub const ANDROID_CACHE_PATHS: &[&str] = &[BOX_ANDROID_SDK_DIR, BOX_ANDROID_AVD_DIR];
