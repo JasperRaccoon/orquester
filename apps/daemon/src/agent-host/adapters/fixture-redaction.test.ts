@@ -21,6 +21,7 @@ import * as nodePath from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
+import { recordOrUndefined as asRecord } from "@orquester/config/json";
 
 const FIXTURES_DIR = nodePath.resolve(
   nodePath.dirname(fileURLToPath(import.meta.url)),
@@ -226,12 +227,6 @@ class StreamJoiner {
       text: stream.parts.join("")
     }));
   }
-}
-
-function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : undefined;
 }
 
 function str(value: unknown): string | undefined {

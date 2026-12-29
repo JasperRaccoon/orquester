@@ -18,6 +18,7 @@
  * request checks), `slim.ts` and the UI read one copy.
  */
 
+import { recordOrUndefined as asRecord } from "@orquester/config/json";
 import { HTML_RENDER_KEY_DOWN_METHOD, HTML_RENDER_SHORTCUTS_METHOD } from "./html-render.ts";
 import { isSessionToolsServerName, sessionToolNameOfData } from "./session-tools.ts";
 
@@ -89,12 +90,6 @@ export interface McpAppCallToolResult {
 export interface McpAppToolCall {
   readonly arguments: Record<string, unknown>;
   readonly result?: McpAppCallToolResult;
-}
-
-function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : undefined;
 }
 
 function asName(value: unknown): string | undefined {

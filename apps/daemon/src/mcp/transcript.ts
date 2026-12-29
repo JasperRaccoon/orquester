@@ -1,4 +1,5 @@
 import { ACTIVE_SUBAGENT_STATUSES, agentCallOwnersOf, anchorsCall, CALL_ROW_KINDS, commandDisplayDetail, compactionMarkerState, deriveAgentPanelModel, GOAL_ACTIVITY_KIND, GOAL_COMMAND_FAILED_ACTIVITY_KIND, GOAL_STATUS_ACTIVITY_KIND, isAgentOwnedActivity, isCompactionActivity, isHiddenGoalChange, isPlanImplementationMessage, nonBlank, parseGoalUpdatedPayload, reEmittedAssistantCopies, repairsReEmittedAssistantCopies, startedTurns, type RuntimeSubagent, type StartedTurn, type ThreadActivityItem, type ThreadItem, type ThreadSnapshotPayload } from "@orquester/api/agent-chat";
+import { recordOrUndefined as asRecord } from "@orquester/config/json";
 import { capText, clipText, fitJsonBytes, jsonBytes, resultBytes } from "./result.ts";
 
 type TranscriptInclude = "reasoning" | "tools" | "activity";
@@ -115,7 +116,6 @@ export const SUBAGENT_TEXT_CHARS = 200;
 
 type P = Record<string, unknown>;
 const str = (v: unknown): string | undefined => (typeof v === "string" && v ? v : undefined);
-const asRecord = (v: unknown): P | undefined => (typeof v === "object" && v !== null && !Array.isArray(v) ? (v as P) : undefined);
 const subagentTitle = (title: string | null | undefined): string | null => (title == null ? null : clipText(title, SUBAGENT_TEXT_CHARS));
 /**
  * Label plus detail, as the GUI's row shows them; runtime.error and runtime.warning keep their text in

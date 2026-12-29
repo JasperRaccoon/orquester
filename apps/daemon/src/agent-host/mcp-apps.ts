@@ -30,6 +30,7 @@ import {
   type ThreadItem
 } from "@orquester/api/agent-chat";
 
+import { recordOrUndefined as asRecord } from "@orquester/config/json";
 import { McpAppSessionUnavailableError, type AgentAdapter } from "./adapter.ts";
 import { AgentChatCommandError, commandRejected as rejected, invalidCommand as invalid } from "./orchestration/errors.ts";
 
@@ -47,12 +48,6 @@ export interface McpAppRequestDeps {
 
 export function isMcpAppOperation(value: string): value is McpAppOperation {
   return (MCP_APP_OPERATIONS as readonly string[]).includes(value);
-}
-
-function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : undefined;
 }
 
 function boundedString(value: unknown, max: number): string | undefined {

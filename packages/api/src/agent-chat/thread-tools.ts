@@ -12,6 +12,7 @@
  * Pure and dependency-free: the daemon writes it, the UI reads it.
  */
 
+import { recordOrUndefined as asRecord } from "@orquester/config/json";
 import type { ComposerContextRecord } from "./adapter-types.ts";
 import { headChars, oneLine } from "./goal.ts";
 import { parseMergeBackMessage } from "./lineage.ts";
@@ -37,12 +38,6 @@ export interface ThreadToolReference {
 export const THREAD_TOOL_REFERENCE_TITLE_MAX = 200;
 
 const RELATIONS: ReadonlySet<string> = new Set<ThreadToolRelation>(["delegate", "fork", "opened", "parent", "thread"]);
-
-function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : undefined;
-}
 
 /** A reference built for a result: the title trimmed to its cap. */
 export function threadToolReference(threadId: string, title: string, relation: ThreadToolRelation): ThreadToolReference {

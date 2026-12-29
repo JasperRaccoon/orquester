@@ -15,6 +15,7 @@
  * Nothing here logs or returns a token or an account id.
  */
 
+import { recordOrUndefined as asRecord } from "@orquester/config/json";
 import { retryAfterMs } from "../providers/types.ts";
 
 export const GPT_IMAGE_MODEL = "gpt-image-2";
@@ -92,10 +93,6 @@ export function requestHeaders(credentials: UpstreamCredentials): Record<string,
     "Content-Type": "application/json",
     Accept: "application/json"
   };
-}
-
-function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
 }
 
 function clip(text: string): string {

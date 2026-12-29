@@ -14,6 +14,7 @@
  * for a Codex item — as `data.imageRef` on the `image_generation` item.
  */
 
+import { recordOrUndefined as asRecord } from "@orquester/config/json";
 import { headChars } from "./goal.ts";
 import { SESSION_TOOL_REFERENCE_MAX_BYTES, sessionToolNameOfData, sessionToolReferences } from "./session-tools.ts";
 
@@ -83,12 +84,6 @@ export interface ImageToolReference {
   images: ChatImageReference[];
   /** `generate_image`: the prompt the model actually used, when it came back. */
   revisedPrompt?: string;
-}
-
-function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : undefined;
 }
 
 function oneLine(value: unknown, max: number): string | undefined {

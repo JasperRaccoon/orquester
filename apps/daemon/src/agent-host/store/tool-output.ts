@@ -41,11 +41,7 @@ import {
   type ThreadItemOutputWindowQuery,
   type ThreadItemOutputWindowResponse
 } from "@orquester/api/agent-chat";
-
-const asRecord = (value: unknown): Record<string, unknown> | undefined =>
-  typeof value === "object" && value !== null && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : undefined;
+import { recordOrUndefined as asRecord } from "@orquester/config/json";
 
 /** A write's `payload.toolUseId` when it names a call: a non-empty string. */
 function toolUseIdOf(payload: unknown): string | undefined {

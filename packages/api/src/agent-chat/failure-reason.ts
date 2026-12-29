@@ -16,6 +16,7 @@
  * `reason` (a newer host's) is not an account failure this reader knows.
  */
 
+import { recordOrUndefined as asRecord } from "@orquester/config/json";
 import type { RuntimeFailureReason } from "./runtime-events.ts";
 import type { ThreadActivityItem, ThreadActivityTone } from "./thread.ts";
 
@@ -59,12 +60,6 @@ const LEGACY_FAILURE_PREFIXES: ReadonlyArray<{
   { prefix: "Grok usage limit reached.", reason: "usage_limit" },
   { prefix: "Claude is not logged in", reason: "auth" }
 ];
-
-function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : undefined;
-}
 
 function isoOrUndefined(value: unknown): string | undefined {
   if (typeof value !== "string" || value.trim().length === 0) {

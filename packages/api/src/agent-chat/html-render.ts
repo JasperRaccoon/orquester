@@ -24,6 +24,7 @@
  *   parsers below. The method names are MCP Apps' (`ui/…`) where one exists.
  */
 
+import { recordOrUndefined as asRecord } from "@orquester/config/json";
 import { headChars } from "./goal.ts";
 import { sessionToolNameOfData, sessionToolReferences } from "./session-tools.ts";
 
@@ -183,12 +184,6 @@ export function htmlRenderFileName(title: string): string {
 // ---------------------------------------------------------------------------
 // Finding the reference in a tool row, whatever the provider
 // ---------------------------------------------------------------------------
-
-function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : undefined;
-}
 
 /** The result field the reference travels in, and its slim-kept session-tool reference key. */
 const HTML_RENDER_REFERENCE_KEY = "htmlRender";

@@ -21,6 +21,7 @@ import type { GrokNormalizer } from "./normalize.ts";
 import type { PlanPathHost } from "./plan.ts";
 import type { ChildSession, HeldSpawn, subagentFromToolCall, SubagentLaunch, SubagentTrack } from "./subagents.ts";
 import type { FinishedCall, ToolTrack } from "./tool-calls.ts";
+export { recordOrUndefined as asRecord } from "@orquester/config/json";
 
 export const ACP_RAW_SOURCE: RuntimeEventRawSource = "acp.jsonrpc";
 export const XAI_RAW_SOURCE: RuntimeEventRawSource = "acp.grok.extension";
@@ -226,12 +227,6 @@ export function textArgument(
 ): string | undefined {
   const value = record?.[key];
   return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
-}
-
-export function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : undefined;
 }
 
 /** Drop the oldest entries a map may lose until it is back within `limit`. */

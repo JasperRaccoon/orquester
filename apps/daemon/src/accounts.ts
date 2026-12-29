@@ -23,6 +23,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 
+import { recordOrUndefined as asRecord } from "@orquester/config/json";
 import { AccountError } from "./account-error";
 import { writeFileAtomic } from "./agent-hooks";
 import { ensureKnownHosts } from "./known-hosts";
@@ -234,10 +235,6 @@ function sshHostFromRepos(repos: RepoSummary[]): string | undefined {
   } catch {
     return undefined;
   }
-}
-
-function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
 }
 
 /**

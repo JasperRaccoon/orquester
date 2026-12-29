@@ -12,6 +12,7 @@ import {
   type ThreadItemOutputWindowResponse,
   type ThreadItemResponse
 } from "@orquester/api/agent-chat";
+import { recordOrUndefined as asRecord } from "@orquester/config/json";
 import type { DaemonApi } from "../daemon-api.ts";
 import { daemonError, ToolError } from "../errors.ts";
 import { requireChatSession } from "../reads.ts";
@@ -45,9 +46,6 @@ type StreamedOutput = { window: ThreadItemOutputWindowResponse } | { whole: Thre
 
 /** The window this call reads: UTF-8 bytes of the item's text. */
 interface ByteWindow { offset: number; maxBytes: number }
-
-const asRecord = (value: unknown): Record<string, unknown> | undefined =>
-  typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
 
 /** A thread item as far as this tool reads one: a message with its text, or an activity with its summary. */
 function isThreadItem(value: unknown): value is ThreadItem {

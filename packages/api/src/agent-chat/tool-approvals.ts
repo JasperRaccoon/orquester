@@ -21,6 +21,7 @@
  * Pure and dependency-free (besides sibling contracts): the daemon writes, the UI reads.
  */
 
+import { recordOrUndefined as asRecord } from "@orquester/config/json";
 import { SECRET_VALUE_MAX_CHARS } from "./secret-requests.ts";
 import { sessionToolNameOfData, sessionToolReferences } from "./session-tools.ts";
 
@@ -262,10 +263,6 @@ export interface ToolApprovalReference {
   grantScope?: ToolApprovalGrantScope;
   /** `denied`: the user's words (sanitised prose, ≤ {@link TOOL_APPROVAL_DENY_REASON_MAX_CHARS}). */
   reason?: string;
-}
-
-function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
 }
 
 const SHORT_ID = (value: unknown): value is string => typeof value === "string" && value.length > 0 && value.length <= 200;
