@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
 import type { AnyOrquesterTool, CallContext } from "../catalog/contract.ts";
-import { testCaller } from "../catalog/approval-double.ts";
+import { externalContext, testCaller } from "../catalog/approval-double.ts";
 import { FakeDaemonApi } from "../testing.ts";
 import { gitFamily } from "./git.ts";
 import { executeToolCall } from "../executor.ts";
@@ -20,7 +20,7 @@ async function rig(t: TestContext) {
   const api = new FakeDaemonApi(); api.fsRoot = root; api.workspacesDir = root;
   const project = join(root, "acme", "api");
   const chat = testCaller({ projectPath: project, workspace: "acme", cwd: project, runtimeMode: "auto" });
-  const ctx = (caller: CallContext["caller"] = { kind: "external" }): CallContext => ({ api, signal: new AbortController().signal, now: () => 0, caller, turn: { interactionMode: "default", provenance: (_o, text) => text } });
+  const ctx = (caller: CallContext["caller"] = { kind: "external" }): CallContext => ({ ...externalContext({ api }), caller });
   const parse = (args: Record<string, unknown>) => z.object(getGitState.input).strict().parse(args);
   const run = async (args: Record<string, unknown>, caller?: CallContext["caller"]) => (await getGitState.run(parse(args), ctx(caller))) as Record<string, any>;
   const execute = (args: Record<string, unknown>, caller: CallContext["caller"] = { kind: "external" }) => executeToolCall({ approvals: null }, { name: "get_git_state", arguments: args }, { api, caller, signal: new AbortController().signal });
