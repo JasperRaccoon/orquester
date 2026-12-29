@@ -67,13 +67,12 @@ use orq_devices_hosts_2::devices::hosts::r#box::android_darwin::{
     mac_android_capacity_basis, mac_android_checks, mac_android_root, mac_base_env, mac_basics_detail, mac_profile, mac_unchecked_checks,
     parse_mac_android_probe,
 };
-use orq_devices_hosts_2::devices::hosts::r#box::host::{DEADLINE_MARGIN_MS, provisioning_detail};
+use orq_devices_hosts_2::devices::hosts::r#box::host_status::{box_state, near_deadline};
 use orq_devices_hosts_2::devices::hosts::r#box::problems::{UnreachableOs, unreachable_problem};
 use orq_devices_hosts_2::devices::hosts::r#box::shared_load::{MachineDeviceLoad, NO_LOAD};
 use rt::abort::AbortSignal;
 use rt::json::Value;
 use rt::path::posix;
-use rt::time::now_ms;
 use rt::{Env, Error, LocalBoxFuture, Promise, num};
 use std::cell::{Cell, RefCell};
 use std::ops::{Deref, DerefMut};
@@ -178,8 +177,7 @@ impl BoxAndroidHost {
 
     /// Whether its box's time limit is near: no new lease is placed on it.
     pub fn draining(&self) -> bool {
-        let deadline = (self.deps.record)().and_then(|record| record.deadline_at.clone().flatten()).filter(|deadline| !deadline.is_empty());
-        deadline.and_then(|deadline| rt::date::parse_ms(&deadline)).is_some_and(|at| at - now_ms() < DEADLINE_MARGIN_MS)
+        near_deadline((self.deps.record)().as_deref())
     }
 }
 #[async_trait(?Send)]
@@ -197,25 +195,11 @@ impl BoxAndroidHostHooks for BoxAndroidHost {
         self.own.kind
     }
     fn host_state(&self) -> DeviceHostState {
-        let state = |status, detail: String| DeviceHostState { status, detail: Some(detail) };
         if !(self.deps.settings)().android.enabled {
-            return state(DeviceHostStatus::Disabled, format!("{} is off in Settings → Devices.", DEVICE_PLATFORM_LABELS.android));
+            let detail = format!("{} is off in Settings → Devices.", DEVICE_PLATFORM_LABELS.android);
+            return DeviceHostState { status: DeviceHostStatus::Disabled, detail: Some(detail) };
         }
-        let Some(record) = (self.deps.record)().filter(|record| !matches!(record.state.as_str(), "destroyed" | "destroying" | "destroy-failed")) else {
-            return state(DeviceHostStatus::Stopping, "The host is being torn down.".to_owned());
-        };
-        if record.state == "pairing" {
-            return state(DeviceHostStatus::NeedsSetup, "Pair this machine first (Settings → Ephemeral AI VMs).".to_owned());
-        }
-        let phase = self.phase.get();
-        if record.state == "provisioning" && phase != Phase::Preparing {
-            return state(DeviceHostStatus::Starting, provisioning_detail(&record));
-        }
-        if !self.connected() {
-            let offline = if self.is_byo() { "Your machine is offline (its orq-agent is not connected)." } else { "Reconnecting to the host…" };
-            return state(DeviceHostStatus::Unreachable, offline.to_owned());
-        }
-        self.phase_state()
+        box_state((self.deps.record)().as_deref(), self.connected(), self.own.kind, self.phase.get()).unwrap_or_else(|| self.phase_state())
     }
     async fn refresh_host(&self, signal: Option<&AbortSignal>) {
         if self.connected()

@@ -1,4 +1,4 @@
-//! orq-devices-hosts-2: port of 18 TypeScript modules (see plan/PORTMAP.tsv).
+//! orq-devices-hosts-2: port of 19 TypeScript modules (see plan/PORTMAP.tsv).
 pub mod devices {
     /// `src/devices/direct/`: the viewer's direct route to an owner's machine. `gate.mjs` and `hub-paths.mjs` stay JavaScript (assets).
     pub mod direct {
@@ -12,6 +12,7 @@ pub mod devices {
             pub mod agent_device_config;
             pub mod android_darwin;
             pub mod host;
+            pub mod host_status;
             pub mod local_agent_device;
             pub mod problems;
             pub mod shared_load;

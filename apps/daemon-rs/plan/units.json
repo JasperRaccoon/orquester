@@ -5,6 +5,7 @@
    "packages/config/src/agent-tools.ts",
    "packages/config/src/boxes.ts",
    "packages/config/src/glob.ts",
+   "packages/config/src/records.ts",
    "packages/config/src/secret-files.ts",
    "packages/config/src/session-profiles.ts",
    "packages/config/src/workflows.ts"

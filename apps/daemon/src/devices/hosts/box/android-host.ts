@@ -98,7 +98,7 @@ import {
 } from "./android-remote.ts";
 import { NO_LOAD, type MachineDeviceLoad } from "./shared-load.ts";
 import { unreachableProblem } from "./problems.ts";
-import { DEADLINE_MARGIN_MS, provisioningDetail } from "./host.ts";
+import { boxState, nearDeadline } from "./host-status.ts";
 import { INSTALL_TOOLS_SCRIPT, outputTail, writeBoxToolLocks } from "./remote.ts";
 
 /** Command and polling deadlines. */
@@ -165,14 +165,7 @@ export class BoxAndroidHost extends BoxAndroidHostBase<BoxAndroidHostDeps> {
 
   state(): DeviceHostState {
     if (!this.deps.settings().android.enabled) return { status: "disabled", detail: `${DEVICE_PLATFORM_LABELS.android} is off in Settings → Devices.` };
-    const record = this.deps.record();
-    if (!record || record.state === "destroyed" || record.state === "destroying" || record.state === "destroy-failed") return { status: "stopping", detail: "The host is being torn down." };
-    if (record.state === "pairing") return { status: "needs-setup", detail: "Pair this machine first (Settings → Ephemeral AI VMs)." };
-    if (record.state === "provisioning" && this.phase !== "preparing") return { status: "starting", detail: provisioningDetail(record) };
-    if (!this.deps.connection()?.connected) {
-      return { status: "unreachable", detail: this.kind === "byo" ? "Your machine is offline (its orq-agent is not connected)." : "Reconnecting to the host…" };
-    }
-    return this.phaseState();
+    return boxState(this.deps.record(), this.deps.connection()?.connected === true, this.kind, this.phase) ?? this.phaseState();
   }
 
   async refreshReadiness(signal?: AbortSignal): Promise<DeviceHostReadiness> {
@@ -246,9 +239,7 @@ export class BoxAndroidHost extends BoxAndroidHostBase<BoxAndroidHostDeps> {
   }
 
   draining(): boolean {
-    const deadline = this.deps.record()?.deadlineAt;
-    const at = deadline ? Date.parse(deadline) : NaN;
-    return Number.isFinite(at) && at - Date.now() < DEADLINE_MARGIN_MS;
+    return nearDeadline(this.deps.record());
   }
 
   /**

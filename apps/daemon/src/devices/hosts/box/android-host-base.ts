@@ -50,6 +50,7 @@ import { SCRCPY_SERVER, scrcpyJarPath } from "../../toolchain/npm-tools.ts";
 import { boxAgentDeviceConfigPath, removeAgentDeviceConfig } from "./agent-device-config.ts";
 import { listening } from "./android-executor.ts";
 import { BOX_GOLDEN_MARKER, BOX_GOLDEN_SNAPSHOT, boxAvdState, type BoxGolden, type BoxGoldenMarker, profileAbi, screenOfConfig } from "./android-remote.ts";
+import { boxInfo, type Phase, phaseState } from "./host-status.ts";
 import { ensureLocalAgentDevice, localAgentDeviceEntry } from "./local-agent-device.ts";
 import { installedToolVersion } from "./remote.ts";
 import type { MachineDeviceLoad } from "./shared-load.ts";
@@ -87,8 +88,6 @@ export interface BoxAndroidHostBaseDeps {
   /** An own machine: the stream gate for the viewer's direct routes. */
   directGate?: DirectStreamGate;
 }
-
-export type Phase = "pending" | "preparing" | "ready" | "needs-setup" | "failed" | "stopped";
 
 /** Reports a launch's step under way. */
 export type LaunchProgress = (step: string, label: string) => void;
@@ -225,34 +224,12 @@ export abstract class BoxAndroidHostBase<Deps extends BoxAndroidHostBaseDeps> im
 
   /** The state while the machine is there and connected. */
   protected phaseState(): DeviceHostState {
-    switch (this.phase) {
-      case "pending":
-        return { status: "starting", detail: `Connecting to the ${this.place}…` };
-      case "preparing":
-        return { status: "starting", detail: this.detail ?? `Preparing the ${this.place}…` };
-      case "ready": {
-        const total = this.capacity().total;
-        return { status: "ready", detail: `Up to ${total} Android device${total === 1 ? "" : "s"} at once.` };
-      }
-      case "needs-setup":
-        return { status: "needs-setup", detail: this.detail };
-      case "stopped":
-        return { status: "needs-setup", detail: "Idle: its device helpers start again when a device is opened." };
-      case "failed":
-        return { status: "failed", detail: this.detail };
-    }
+    const total = this.capacity().total;
+    return phaseState(this.phase, this.detail, this.place, `Up to ${total} Android device${total === 1 ? "" : "s"} at once.`);
   }
 
   box(): DeviceHostBoxInfo | null {
-    const record = this.deps.record();
-    if (!record) return null;
-    return {
-      boxId: record.id,
-      provider: record.provider,
-      hourlyUsd: record.provider === "byo" ? 0 : (record.hourlyUsd ?? null),
-      startedAt: record.readyAt ?? record.createdAt,
-      deadlineAt: record.deadlineAt ?? null
-    };
+    return boxInfo(this.deps.record());
   }
 
   readiness(): DeviceHostReadiness {

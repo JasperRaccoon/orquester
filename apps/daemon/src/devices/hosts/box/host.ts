@@ -64,6 +64,7 @@ import type {
   DeviceHostState
 } from "../../host.ts";
 import { boxAgentDeviceConfigPath, removeAgentDeviceConfig, writeAgentDeviceConfig } from "./agent-device-config.ts";
+import { boxInfo, boxState, nearDeadline, type Phase, phaseState } from "./host-status.ts";
 import { ensureLocalAgentDevice, localAgentDeviceEntry } from "./local-agent-device.ts";
 import {
   AGENT_DEVICE_START_SCRIPT,
@@ -146,9 +147,6 @@ const TIMING = {
 /** agent-device's iOS simulator runner build under the box user's home (the runner cache restores it). */
 const APPLE_RUNNER_BUILD_DIR = ".agent-device/apple-runner/derived/ios-simulator";
 
-/** A host whose box's time limit ends within this takes no new lease. */
-export const DEADLINE_MARGIN_MS = 20 * 60_000;
-
 export interface BoxDeviceHostDeps {
   boxId: string;
   kind: "box" | "byo";
@@ -175,8 +173,6 @@ export interface BoxDeviceHostDeps {
 
 /** Pool simulators per profile on a rented host. */
 const DEFAULT_SIM_POOL_SIZE = 2;
-
-type Phase = "pending" | "preparing" | "ready" | "needs-setup" | "failed" | "stopped";
 
 interface Forwarded {
   token: string;
@@ -257,32 +253,7 @@ export class BoxDeviceHost implements DeviceHost {
 
   state(): DeviceHostState {
     if (!this.platformEnabled()) return { status: "disabled", detail: `${DEVICE_PLATFORM_LABELS.ios} is off in Settings → Devices.` };
-    const record = this.deps.record();
-    if (!record || record.state === "destroyed" || record.state === "destroying" || record.state === "destroy-failed") {
-      return { status: "stopping", detail: "The host is being torn down." };
-    }
-    if (record.state === "pairing") return { status: "needs-setup", detail: "Pair this machine first (Settings → Ephemeral AI VMs)." };
-    if (record.state === "provisioning" && this.phase !== "preparing") return { status: "starting", detail: provisioningDetail(record) };
-    if (!this.deps.connection()?.connected) {
-      return {
-        status: "unreachable",
-        detail: this.kind === "byo" ? "Your machine is offline (its orq-agent is not connected)." : "Reconnecting to the host…"
-      };
-    }
-    switch (this.phase) {
-      case "pending":
-        return { status: "starting", detail: "Connecting to the host…" };
-      case "preparing":
-        return { status: "starting", detail: this.detail ?? "Preparing the host…" };
-      case "ready":
-        return { status: "ready", detail: null };
-      case "needs-setup":
-        return { status: "needs-setup", detail: this.detail };
-      case "stopped":
-        return { status: "needs-setup", detail: "Idle: its device helpers start again when a device is opened." };
-      case "failed":
-        return { status: "failed", detail: this.detail };
-    }
+    return boxState(this.deps.record(), this.deps.connection()?.connected === true, this.kind, this.phase) ?? phaseState(this.phase, this.detail, "host", null);
   }
 
   readiness(): DeviceHostReadiness {
@@ -353,15 +324,7 @@ export class BoxDeviceHost implements DeviceHost {
   }
 
   box(): DeviceHostBoxInfo | null {
-    const record = this.deps.record();
-    if (!record) return null;
-    return {
-      boxId: record.id,
-      provider: record.provider,
-      hourlyUsd: record.provider === "byo" ? 0 : (record.hourlyUsd ?? null),
-      startedAt: record.readyAt ?? record.createdAt,
-      deadlineAt: record.deadlineAt ?? null
-    };
+    return boxInfo(this.deps.record());
   }
 
   /** Near its time limit a rented host drains: no new lease is placed on it (no Resume undoes it). */
@@ -370,9 +333,7 @@ export class BoxDeviceHost implements DeviceHost {
   }
 
   draining(): boolean {
-    const deadline = this.deps.record()?.deadlineAt;
-    const at = deadline ? Date.parse(deadline) : NaN;
-    return Number.isFinite(at) && at - Date.now() < DEADLINE_MARGIN_MS;
+    return nearDeadline(this.deps.record());
   }
 
   hubOrigin(): string | null {
@@ -1339,21 +1300,6 @@ export class BoxDeviceHost implements DeviceHost {
 
   private emitChange(): void {
     if (!this.disposed) this.events.emit("change");
-  }
-}
-
-/** What a box being set up is doing now (its running setup step). */
-export function provisioningDetail(record: StoredBox): string {
-  const running = (record.setup ?? []).find((step) => step.state === "running");
-  switch (running?.id) {
-    case "create":
-      return `Renting a ${record.kind === "macos" ? "Mac" : "Linux"} host (${record.sizeLabel ?? record.size})…`;
-    case "connect":
-      return "Waiting for the host to start…";
-    case "devices":
-      return running.message ? `Preparing: ${running.message}` : "Preparing the host…";
-    default:
-      return "Setting up the host…";
   }
 }
 

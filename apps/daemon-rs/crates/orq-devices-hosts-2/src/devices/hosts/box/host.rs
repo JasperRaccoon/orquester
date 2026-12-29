@@ -21,6 +21,7 @@
 //! stops the hub's capture of it, shuts it down and deletes it. Without simslim (an Intel Mac, a runtime before iOS 18.5, a failed
 //! install) simulators boot stock. `capacity` comes from host RAM and `simslim top` (`simslim_capacity.rs`).
 use super::agent_device_config::{AgentDeviceEndpoint, box_agent_device_config_path, remove_agent_device_config, write_agent_device_config};
+use super::host_status::{Phase, box_info, box_state, near_deadline, phase_state};
 use super::local_agent_device::{EnsureLocalAgentDeviceInput, ensure_local_agent_device, local_agent_device_entry};
 use super::problems::{MacEnvironment, UnreachableOs, mac_problems, unreachable_problem};
 use super::shared_load::{MachineDeviceLoad, NO_LOAD};
@@ -113,9 +114,6 @@ const TIMING: BoxHostTiming = BoxHostTiming {
 /// agent-device's iOS simulator runner build under the box user's home (the runner cache restores it).
 const APPLE_RUNNER_BUILD_DIR: &str = ".agent-device/apple-runner/derived/ios-simulator";
 
-/// A host whose box's time limit ends within this takes no new lease.
-pub const DEADLINE_MARGIN_MS: i64 = 20 * 60_000;
-
 /// What [`BoxDeviceHost::new`] needs.
 #[derive(Clone)]
 pub struct BoxDeviceHostDeps {
@@ -147,16 +145,6 @@ pub struct BoxDeviceHostDeps {
 
 /// Pool simulators per profile on a rented host.
 const DEFAULT_SIM_POOL_SIZE: usize = 2;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Phase {
-    Pending,
-    Preparing,
-    Ready,
-    NeedsSetup,
-    Failed,
-    Stopped,
-}
 
 #[derive(Clone)]
 struct Forwarded {
@@ -303,8 +291,7 @@ impl BoxDeviceHost {
 
     /// Whether its box's time limit is near: no new lease is placed on it.
     pub fn draining(&self) -> bool {
-        let deadline = (self.deps.record)().and_then(|record| record.deadline_at.clone().flatten()).filter(|deadline| !deadline.is_empty());
-        deadline.and_then(|deadline| rt::date::parse_ms(&deadline)).is_some_and(|at| at - now_ms() < DEADLINE_MARGIN_MS)
+        near_deadline((self.deps.record)().as_deref())
     }
 
     /// The agent-device CLI runs on this machine (this daemon's Node and the pinned install under `devices_tools_dir`) and reaches the
@@ -426,33 +413,13 @@ impl DeviceHost for BoxDeviceHost {
         &[DevicePlatform::Ios]
     }
     fn state(&self) -> DeviceHostState {
-        let state = |status, detail: String| DeviceHostState { status, detail: Some(detail) };
         if !self.platform_enabled() {
-            return state(DeviceHostStatus::Disabled, format!("{} is off in Settings → Devices.", DEVICE_PLATFORM_LABELS.ios));
+            return DeviceHostState { status: DeviceHostStatus::Disabled, detail: Some(format!("{} is off in Settings → Devices.", DEVICE_PLATFORM_LABELS.ios)) };
         }
-        let Some(record) = (self.deps.record)().filter(|record| !matches!(record.state.as_str(), "destroyed" | "destroying" | "destroy-failed")) else {
-            return state(DeviceHostStatus::Stopping, "The host is being torn down.".to_owned());
-        };
-        if record.state == "pairing" {
-            return state(DeviceHostStatus::NeedsSetup, "Pair this machine first (Settings → Ephemeral AI VMs).".to_owned());
-        }
+        let connected = (self.deps.connection)().is_some_and(|link| link.connected());
         let phase = self.phase.get();
-        if record.state == "provisioning" && phase != Phase::Preparing {
-            return state(DeviceHostStatus::Starting, provisioning_detail(&record));
-        }
-        if !(self.deps.connection)().is_some_and(|link| link.connected()) {
-            let offline = if self.is_byo() { "Your machine is offline (its orq-agent is not connected)." } else { "Reconnecting to the host…" };
-            return state(DeviceHostStatus::Unreachable, offline.to_owned());
-        }
-        let detail = self.detail.borrow().clone();
-        match phase {
-            Phase::Pending => state(DeviceHostStatus::Starting, "Connecting to the host…".to_owned()),
-            Phase::Preparing => state(DeviceHostStatus::Starting, detail.unwrap_or_else(|| "Preparing the host…".to_owned())),
-            Phase::Ready => DeviceHostState { status: DeviceHostStatus::Ready, detail: None },
-            Phase::NeedsSetup => DeviceHostState { status: DeviceHostStatus::NeedsSetup, detail },
-            Phase::Stopped => state(DeviceHostStatus::NeedsSetup, "Idle: its device helpers start again when a device is opened.".to_owned()),
-            Phase::Failed => DeviceHostState { status: DeviceHostStatus::Failed, detail },
-        }
+        box_state((self.deps.record)().as_deref(), connected, self.deps.kind, phase)
+            .unwrap_or_else(|| phase_state(phase, self.detail.borrow().clone(), "host", None))
     }
     fn readiness(&self) -> DeviceHostReadiness {
         let checks = self.checks();
@@ -489,14 +456,7 @@ impl DeviceHost for BoxDeviceHost {
         DeviceCapacity { used, total, basis }
     }
     fn box_info(&self) -> Option<DeviceHostBoxInfo> {
-        let record = (self.deps.record)()?;
-        Some(DeviceHostBoxInfo {
-            box_id: record.id.clone(),
-            provider: record.provider.clone(),
-            hourly_usd: if record.provider == "byo" { Some(0.0) } else { record.hourly_usd.flatten() },
-            started_at: record.ready_at.clone().flatten().unwrap_or_else(|| record.created_at.clone()),
-            deadline_at: record.deadline_at.clone().flatten(),
-        })
+        box_info((self.deps.record)().as_deref())
     }
     /// Near its time limit a rented host drains: no new lease is placed on it (no Resume undoes it).
     fn pool(&self) -> Option<DeviceHostPoolInfo> {
@@ -1823,23 +1783,6 @@ impl BoxDeviceHost {
         for listener in listeners {
             listener(progress.clone());
         }
-    }
-}
-
-/// What a box being set up is doing now (its running setup step).
-pub fn provisioning_detail(record: &StoredBox) -> String {
-    let running = record.setup.iter().flatten().find(|step| step.state == "running");
-    match running.map(|step| step.id.as_str()) {
-        Some("create") => {
-            let kind = if record.kind == "macos" { "Mac" } else { "Linux" };
-            format!("Renting a {kind} host ({})…", record.size_label.as_ref().unwrap_or(&record.size))
-        }
-        Some("connect") => "Waiting for the host to start…".to_owned(),
-        Some("devices") => {
-            let message = running.and_then(|step| step.message.as_ref()?.as_deref()).filter(|message| !message.is_empty());
-            message.map_or_else(|| "Preparing the host…".to_owned(), |message| format!("Preparing: {message}"))
-        }
-        _ => "Setting up the host…".to_owned(),
     }
 }
 
