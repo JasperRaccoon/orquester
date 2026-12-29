@@ -4,9 +4,8 @@
 //! tries, the environment problems an own machine's probe names with their fixes, the ffmpeg install, the box's device layout (the
 //! Blacksmith device caches restore `android-sdk`, `avd` and `tools` under [`BOX_DEVICES_DIR`]), whether a profile's AVD and golden
 //! snapshot came from the cache or were made here, the rental spec of a Linux device host, and its capacity.
-use super::remote::{kilobytes, probe_path, version_major};
+use super::remote::{kilobytes, probe_path, probe_values, version_major};
 use super::rental::DeviceHostRentalSpec;
-use indexmap::IndexMap;
 use orq_api_5::api_pkg::{
     ANDROID_SYSTEM_IMAGE, AndroidAbi, BoxSizeOffer, DeviceCapacityBasis, DeviceHostAccel, DeviceHostKind, DeviceProfile, DeviceScreen, DevicesSettings,
     MachineProblem, MachineProblemCode, android_image_abi,
@@ -177,21 +176,16 @@ pub struct AndroidGpuProbe {
 
 /// Reads [`ANDROID_PROBE_SCRIPT`]'s output.
 pub fn parse_android_probe(stdout: &str) -> AndroidBoxProbe {
-    let mut values: IndexMap<&str, &str> = IndexMap::new();
+    let values = probe_values(stdout);
     let mut render = Vec::new();
     for line in rt::re!(r"\r?\n").split(stdout) {
-        let Some((key, value)) = line.split_once('=').filter(|(key, _)| !key.is_empty()) else { continue };
-        let value = str16::trim(value);
-        if key == "render" {
-            let mut parts = value.split(':');
-            let (node, driver, access) = (parts.next().unwrap_or_default(), parts.next().unwrap_or_default(), parts.next());
-            if !node.is_empty() {
-                let driver = if driver.is_empty() { "unknown" } else { driver };
-                render.push(RenderNodeProbe { node: node.to_owned(), driver: driver.to_owned(), usable: access == Some("1") });
-            }
-            continue;
+        let Some(value) = line.strip_prefix("render=") else { continue };
+        let mut parts = str16::trim(value).split(':');
+        let (node, driver, access) = (parts.next().unwrap_or_default(), parts.next().unwrap_or_default(), parts.next());
+        if !node.is_empty() {
+            let driver = if driver.is_empty() { "unknown" } else { driver };
+            render.push(RenderNodeProbe { node: node.to_owned(), driver: driver.to_owned(), usable: access == Some("1") });
         }
-        values.insert(key, value);
     }
     let raw = |key: &str| values.get(key).copied();
     let text = |key: &str| raw(key).filter(|value| !value.is_empty()).map(str::to_owned);

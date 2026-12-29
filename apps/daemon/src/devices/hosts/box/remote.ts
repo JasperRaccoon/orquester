@@ -121,24 +121,32 @@ export interface RemoteProbe {
   diskFreeBytes: number | null;
 }
 
-export function parseProbe(stdout: string): RemoteProbe {
+/** The `key=value` lines a probe printed; a repeated key keeps its last value. */
+export function probeValues(stdout: string): Map<string, string> {
   const values = new Map<string, string>();
   for (const line of stdout.split(/\r?\n/)) {
     const at = line.indexOf("=");
     if (at > 0) values.set(line.slice(0, at), line.slice(at + 1).trim());
   }
-  const text = (key: string) => {
-    const value = values.get(key);
-    return value === undefined || value === "" ? null : value;
-  };
+  return values;
+}
+
+/** `v22.11.0` → 22; null when it is no version. */
+export function versionMajor(version: string | null): number | null {
+  const major = /^v?(\d+)\./.exec(version ?? "")?.[1];
+  return major === undefined ? null : Number(major);
+}
+
+export function parseProbe(stdout: string): RemoteProbe {
+  const values = probeValues(stdout);
+  const text = (key: string) => values.get(key) || null;
   const nodeVersion = text("node_version");
-  const major = nodeVersion ? Number(/^v?(\d+)\./.exec(nodeVersion)?.[1]) : NaN;
   const flag = (key: string) => (values.get(key) === "1" ? true : values.get(key) === "0" ? false : null);
   return {
     path: text("path") ?? "/usr/bin:/bin:/usr/sbin:/sbin",
     os: text("os") ?? "unknown",
     nodePath: text("node"),
-    nodeMajor: Number.isFinite(major) ? major : null,
+    nodeMajor: versionMajor(nodeVersion),
     nodeVersion,
     npmPath: text("npm"),
     vm: flag("vm"),

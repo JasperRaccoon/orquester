@@ -20,7 +20,7 @@ import { localCapacity } from "../../android/capacity.ts";
 import type { DeviceExecutor } from "../../android/executor.ts";
 import type { KvmProbe } from "../../android/readiness.ts";
 import { type AvdMarker, avdDir, profileHash } from "../../toolchain/android-sdk.ts";
-import { kilobytes } from "./remote.ts";
+import { kilobytes, probeValues, versionMajor } from "./remote.ts";
 import type { DeviceHostRentalSpec } from "./rental.ts";
 
 /** Where a Linux box keeps its device state: the device caches' dir on rented boxes, `~/.orquester/devices` on an owner's own machine. */
@@ -145,26 +145,14 @@ export interface AndroidGpuProbe {
 }
 
 export function parseAndroidProbe(stdout: string): AndroidBoxProbe {
-  const values = new Map<string, string>();
+  const values = probeValues(stdout);
   const render: AndroidGpuProbe["render"] = [];
-  for (const line of stdout.split(/\r?\n/)) {
-    const at = line.indexOf("=");
-    if (at <= 0) continue;
-    const key = line.slice(0, at);
-    const value = line.slice(at + 1).trim();
-    if (key === "render") {
-      const [node, driver, access] = value.split(":");
-      if (node) render.push({ node, driver: driver || "unknown", usable: access === "1" });
-      continue;
-    }
-    values.set(key, value);
+  for (const [, value] of stdout.matchAll(/^render=(.*)$/gm)) {
+    const [node, driver, access] = value!.trim().split(":");
+    if (node) render.push({ node, driver: driver || "unknown", usable: access === "1" });
   }
-  const text = (key: string) => {
-    const value = values.get(key);
-    return value === undefined || value === "" ? null : value;
-  };
+  const text = (key: string) => values.get(key) || null;
   const nodeVersion = text("node_version");
-  const major = nodeVersion ? Number(/^v?(\d+)\./.exec(nodeVersion)?.[1]) : NaN;
   const kvmValue = values.get("kvm");
   const kvm: KvmProbe =
     kvmValue === "direct"
@@ -181,7 +169,7 @@ export function parseAndroidProbe(stdout: string): AndroidBoxProbe {
     user: text("user") ?? "orquester",
     nodePath: text("node"),
     nodeVersion,
-    nodeMajor: Number.isFinite(major) ? major : null,
+    nodeMajor: versionMajor(nodeVersion),
     kvm,
     ffmpeg: ffmpeg === "libx264" || ffmpeg === "no-libx264" ? ffmpeg : "missing",
     java: values.get("java") === "1",

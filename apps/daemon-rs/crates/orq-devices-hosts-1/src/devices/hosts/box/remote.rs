@@ -123,14 +123,15 @@ pub struct RemoteProbe {
     pub disk_free_bytes: Option<i64>,
 }
 
+/// The `key=value` lines a probe printed; a repeated key keeps its last value.
+pub fn probe_values(stdout: &str) -> IndexMap<&str, &str> {
+    let pairs = rt::re!(r"\r?\n").split(stdout).into_iter().filter_map(|line| line.split_once('=')).filter(|(key, _)| !key.is_empty());
+    pairs.map(|(key, value)| (key, str16::trim(value))).collect()
+}
+
 /// Reads [`PROBE_SCRIPT`]'s output.
 pub fn parse_probe(stdout: &str) -> RemoteProbe {
-    let mut values: IndexMap<&str, &str> = IndexMap::new();
-    for line in rt::re!(r"\r?\n").split(stdout) {
-        if let Some((key, value)) = line.split_once('=').filter(|(key, _)| !key.is_empty()) {
-            values.insert(key, str16::trim(value));
-        }
-    }
+    let values = probe_values(stdout);
     let raw = |key: &str| values.get(key).copied();
     let text = |key: &str| raw(key).filter(|value| !value.is_empty()).map(str::to_owned);
     let flag = |key: &str| match raw(key) {

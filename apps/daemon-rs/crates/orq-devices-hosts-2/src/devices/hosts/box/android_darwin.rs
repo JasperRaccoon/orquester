@@ -10,7 +10,6 @@
 //! - capacity from the probe and what the Mac's iOS simulators hold ([`mac_android_capacity`]);
 //! - the readiness checks in Mac words (Hypervisor.framework, ffmpeg and Java installed by the host).
 use super::shared_load::{IOS_SIM_CPUS, MachineDeviceLoad};
-use indexmap::IndexMap;
 use orq_api_5::api_pkg::{
     ANDROID_SYSTEM_IMAGE, AndroidAbi, DeviceCapacityBasis, DeviceHostAccel, DeviceProfile, DeviceReadinessCheck, DeviceReadinessState,
     android_system_image_for,
@@ -22,9 +21,9 @@ use orq_devices_hosts_1::devices::hosts::r#box::android_remote::{
     ANDROID_HOST_HARD_CAP, AndroidBoxProbe, AndroidGpuProbe, AppleGpuProbe, BOX_DISK_RESERVED_BYTES, BOX_EMULATOR_BYTES, BOX_EMULATOR_DISK_BYTES,
     VCPUS_PER_EMULATOR,
 };
-use orq_devices_hosts_1::devices::hosts::r#box::remote::version_major;
+use orq_devices_hosts_1::devices::hosts::r#box::remote::{probe_values, version_major};
 use rt::path::posix;
-use rt::{Env, num, str16};
+use rt::{Env, num};
 use std::ops::{Deref, DerefMut};
 use std::sync::LazyLock;
 
@@ -121,12 +120,7 @@ impl DerefMut for MacAndroidProbe {
 
 /// Reads [`MAC_ANDROID_PROBE_SCRIPT`]'s output.
 pub fn parse_mac_android_probe(stdout: &str) -> MacAndroidProbe {
-    let mut values: IndexMap<&str, &str> = IndexMap::new();
-    for line in rt::re!(r"\r?\n").split(stdout) {
-        if let Some((key, value)) = line.split_once('=').filter(|(key, _)| !key.is_empty()) {
-            values.insert(key, str16::trim(value));
-        }
-    }
+    let values = probe_values(stdout);
     let raw = |key: &str| values.get(key).copied();
     let text = |key: &str| raw(key).filter(|value| !value.is_empty()).map(str::to_owned);
     let count = |key: &str| raw(key).filter(|value| !value.is_empty()).map(num::number).filter(|value| value.is_finite() && *value >= 0.0);
