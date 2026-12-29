@@ -50,6 +50,8 @@ both daemons, with its tests, in the same change.
   `rt::Result<T>`. TS `class FooError extends Error` → a struct implementing `rt::ErrorClass`; `throw new FooError(..)` → `return Err(FooError{..}.into())`;
   `e instanceof FooError` → `e.downcast_ref::<FooError>()`; `e.code === "ENOENT"` → `e.code() == Some("ENOENT")`.
 - fs/net/child errors carry Node's codes AND Node's message text (`ENOENT: no such file or directory, open '/x'`): they reach users.
+- A TS `catch` that only guards against what a type rules out here has no counterpart, nor has its log line or fallback text: a listener
+  or a stop that returns nothing, a thrown value that is no `Error` (`"Cannot read file."`), a field serde has already checked.
 - `catch {}` in TS swallows; do the same, no added logging. Never `unwrap()`/`expect()` on something that can fail at run time; a panic
   would kill the daemon where TS only rejected one request. Index with `.get()`.
 

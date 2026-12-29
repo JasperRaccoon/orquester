@@ -34,9 +34,12 @@ It needs, beside itself:
 - **`assets/`**: scripts and files it hands to other programs. Found through `ORQUESTER_DAEMON_ASSETS`, else beside the
   binary or up to four folders above it (so `target/release/` works in place), else where it was built.
 - **The repository around the assets**, for the web build it serves, `GET /api/info` and on-demand `orq-agent` builds.
-- **`node` on the `PATH`**: workflow code blocks, the device tools and box scripts are JavaScript and run in it. The
-  daemon and the agent host themselves do not.
-- **`node_modules/onnxruntime-node`** (from `pnpm install`), for the shared library the embeddings and dictation run on.
+- **`node`**: `ORQUESTER_NODE`, else the one beside the binary, else the first on the `PATH`. Workflow code blocks, the device
+  tools and box scripts are JavaScript and run in it. The daemon and the agent host themselves do not.
+- **`node_modules/onnxruntime-node`** (from `pnpm install`), for the shared library the embeddings and dictation run on. Looked for
+  in the folder `ORQUESTER_NODE_MODULES` names, then around the binary and the assets; `ORQUESTER_ONNXRUNTIME_LIB` names the library.
+
+These variables and `self-check` are this daemon's alone.
 
 `--exit-with-stdin` (in both daemons) stops it, as SIGTERM does, once its stdin ends: the desktop app runs it so.
 `orquester-daemon self-check` starts nothing: it prints whether the binary finds its assets and a node.
