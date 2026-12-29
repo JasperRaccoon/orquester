@@ -31,7 +31,7 @@ use orq_agent_host_support_1::agent_host::host_protocol::HostThreadProfile;
 use orq_agent_host_support_1::agent_host::store::files::replace_file;
 use orq_root_1::keyed_queue::KeyedQueue;
 use orq_session_profiles_1::session_profiles::manifest::grok::GrokPreparedSection;
-use rt::path::{is_absolute, join, relative};
+use rt::path::{is_absolute, is_inside, join};
 use rt::{Env, Error, LocalBoxFuture, Result, fs, os};
 use std::rc::Rc;
 use toml_patch::TomlValue;
@@ -103,11 +103,6 @@ pub fn with_agent_options(args: &[&str], agent_args: &[String]) -> Vec<String> {
         out.splice(at + 1..at + 1, agent_args.iter().cloned());
     }
     out
-}
-
-fn is_inside(dir: &str, path: &str) -> bool {
-    let rel = relative(dir, path);
-    rel.is_empty() || (!rel.starts_with("..") && !is_absolute(&rel))
 }
 
 thread_local! {

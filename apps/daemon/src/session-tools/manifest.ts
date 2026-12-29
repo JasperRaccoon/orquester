@@ -14,13 +14,12 @@
  * daemon-pointing servers and passes them in.
  */
 
-import { isAbsolute, relative, resolve } from "node:path";
-
 import type { DaemonPointingServer } from "@orquester/api";
 import type { AgentAdapterId } from "@orquester/api/agent-chat";
 
 import type { SessionToolsManifest } from "../agent-host/host-protocol.ts";
 import type { AnyOrquesterTool } from "../mcp/catalog/contract.ts";
+import { isInside } from "../path-probes.ts";
 import { composeOrquesterInstructions, KNOWLEDGE_WORKER_INSTRUCTIONS } from "./instructions.ts";
 
 /** The thread a manifest is for, as the daemon's records say. */
@@ -127,11 +126,7 @@ function advertisedChatTools(input: ManifestInput): string[] {
 }
 
 /** `dir` is `parent` or a directory inside it (lexically). */
-export const isWithinDir = (dir: string, parent: string): boolean => {
-  if (dir === "" || parent === "") return false;
-  const rel = relative(resolve(parent), resolve(dir));
-  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
-};
+export const isWithinDir = (dir: string, parent: string): boolean => dir !== "" && parent !== "" && isInside(parent, dir);
 
 /**
  * Whether a project-scope config in `dir` is one this thread's CLI loads: its project root, or a

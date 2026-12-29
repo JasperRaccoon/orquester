@@ -24,7 +24,7 @@
 import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { realpath, stat } from "node:fs/promises";
-import { isAbsolute, relative } from "node:path";
+import { isAbsolute } from "node:path";
 
 import {
   DEFAULT_DEVICE_PROFILE,
@@ -72,6 +72,7 @@ import {
 } from "@orquester/api";
 import type { StoredDeviceLease } from "@orquester/config";
 
+import { isInside } from "../path-probes.ts";
 import { DeviceActionLog, type DeviceActionDraft } from "./action-log.ts";
 import type { DeviceActionExecutor, DeviceActionResult } from "./actions.ts";
 import { DeviceError, errorText, isDeviceError, releasedWhileBooting } from "./errors.ts";
@@ -1535,8 +1536,7 @@ export class DeviceService implements DeviceToolsPort {
     } catch {
       throw new DeviceError("INVALID_ARGUMENT", `${path} does not exist.`);
     }
-    const rel = relative(root, real);
-    if (rel.startsWith("..") || isAbsolute(rel)) throw new DeviceError("INVALID_ARGUMENT", "`path` must be inside this chat's project.");
+    if (!isInside(root, real)) throw new DeviceError("INVALID_ARGUMENT", "`path` must be inside this chat's project.");
     return real;
   }
 

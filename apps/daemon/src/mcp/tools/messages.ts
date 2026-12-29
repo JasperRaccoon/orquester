@@ -11,7 +11,7 @@
 // `thread_send {wait}` alias; `reply: "none"` is `dispatchTurn` without the wait.
 import { createHash, randomUUID } from "node:crypto";
 import { stat } from "node:fs/promises";
-import { isAbsolute, relative as relativePath, resolve as resolvePath } from "node:path";
+import { resolve as resolvePath } from "node:path";
 import { z } from "zod";
 import type { AgentConversationsResponse, ApprovalPreviewSection, CreateSessionRequest, SessionSummary } from "@orquester/api";
 import { agentChatRoutes, buildPlanImplementationPrompt, defaultRuntimeModeFor, GOAL_ACTIVITY_KIND, GOAL_COMMAND_FAILED_ACTIVITY_KIND, GOAL_STATUS_ACTIVITY_KIND, isGoalCommandText, isHiddenGoalChange, MAX_TURN_INPUT_CHARS, parseGoalSupport, parseGoalUpdatedPayload, parseThreadGoal, replyNoticeText, resolveLaunchModel, SETTLED_TURN_STATES, THREAD_MESSAGE_OVERHEAD_CHARS, threadMessageContext, TURN_NOT_IDLE, UNTRUSTED_NOTICE, WAIT_CYCLE, type AttachmentRef, type CausedBy, type ComposerContextRecord, type CreateAgentChatSessionFields, type ProviderModel, type ReplySubscriptionResponse, type ReplyWaitResponse, type RuntimeMode, type ThreadGoal, type ThreadItem, type ThreadItemResponse, type ThreadMessageOrigin, type ThreadSnapshotPayload } from "@orquester/api/agent-chat";
@@ -30,6 +30,7 @@ import { awaitReplySubscription, remainingFrom, SessionEvents, turnBaseline, wai
 import { agentLabel, defineTool, MUTATING, type AnyOrquesterTool, type ApprovalPreview, type CallContext, type ScopeContext, type ThreadCaller, type ToolCaller } from "../catalog/contract.ts";
 import { NEW_SESSION, openedThreadRuntimeMode, runtimeModesUpTo } from "../gate/turn-policy.ts";
 import { asWaiter } from "../../agent-chat/waits.ts";
+import { isInside } from "../../path-probes.ts";
 import { ACCOUNT_SPEND, BOX_ACCOUNT_PIN, boxAccountCard, exposedBox, requireBoxAccountCard, type BoxAccountExposure } from "./boxes.ts";
 import { MAX_RUNNING_SESSIONS_PER_PROJECT, optionsSchema, runtimeModeSchema } from "./sessions.ts";
 import { chatThreadRef, sessionCard, sessionClaim, threadCaller } from "./session-access.ts";
@@ -778,8 +779,7 @@ async function cwdInProject(api: ScopeContext["api"], caller: ToolCaller, projec
     throw error;
   }
   const root = await realPathInSandbox(api, projectPath);
-  const rel = root === null ? null : relativePath(root, real);
-  if (rel === null || rel.startsWith("..") || isAbsolute(rel)) throw new ToolError("PERMISSION_DENIED", `cwd "${clipText(input, MAX_ECHO_CHARS)}" is not inside the project the session opens in.`);
+  if (root === null || !isInside(root, real)) throw new ToolError("PERMISSION_DENIED", `cwd "${clipText(input, MAX_ECHO_CHARS)}" is not inside the project the session opens in.`);
   const directory = await stat(real).then((info) => info.isDirectory(), () => false);
   if (!directory) throw new ToolError("INVALID_ARGUMENT", `cwd "${clipText(input, MAX_ECHO_CHARS)}" is not an existing directory.`);
   return cwd;

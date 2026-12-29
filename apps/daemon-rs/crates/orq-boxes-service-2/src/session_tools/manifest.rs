@@ -15,7 +15,7 @@ use orq_agent_host_support_1::agent_host::host_protocol::SessionToolsManifest;
 use orq_api_5::api_pkg::{DaemonPointingScope, DaemonPointingServer, ToolsetId};
 use orq_config_3::config_pkg::AgentAdapterId;
 use orq_mcp_catalog_1::mcp::catalog::contract::{AnyOrquesterTool, Tier};
-use rt::path::{is_absolute, relative, resolve};
+use rt::path::is_inside;
 
 /// The thread a manifest is for, as the daemon's records say.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -142,11 +142,7 @@ fn advertised_chat_tools(input: &ManifestInput) -> Vec<String> {
 }
 /// `dir` is `parent` or a directory inside it (lexically).
 pub fn is_within_dir(dir: &str, parent: &str) -> bool {
-    if dir.is_empty() || parent.is_empty() {
-        return false;
-    }
-    let rel = relative(&resolve(&[parent]), &resolve(&[dir]));
-    rel.is_empty() || (!rel.starts_with("..") && !is_absolute(&rel))
+    !dir.is_empty() && !parent.is_empty() && is_inside(parent, dir)
 }
 
 /// Whether a project-scope config in `dir` is one this thread's CLI loads: its project root, or a directory on the way from it down to the thread's

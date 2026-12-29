@@ -38,7 +38,7 @@
 
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { isAbsolute, join, relative } from "node:path";
+import { isAbsolute, join } from "node:path";
 
 import { parse as parseToml } from "@decimalturn/toml-patch";
 
@@ -51,6 +51,7 @@ import {
   type GrokPluginNamesResult
 } from "../../../agent-isolation/grok.ts";
 import { KeyedQueue } from "../../../keyed-queue.ts";
+import { isInside } from "../../../path-probes.ts";
 import type { GrokPreparedSection } from "../../../session-profiles/manifest/grok.ts";
 import type { HostThreadProfile } from "../../host-protocol.ts";
 import { replaceFile } from "../../store/files.ts";
@@ -120,11 +121,6 @@ export function withAgentOptions(args: readonly string[], agentArgs: readonly st
     return [...args];
   }
   return [...args.slice(0, at + 1), ...agentArgs, ...args.slice(at + 1)];
-}
-
-function isInside(dir: string, path: string): boolean {
-  const rel = relative(dir, path);
-  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
 }
 
 /** One render at a time per home in this host; a failed render does not block the next. */

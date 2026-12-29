@@ -13,10 +13,11 @@
  */
 
 import { lstat, mkdir, open, realpath, unlink } from "node:fs/promises";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { join, relative, resolve, sep } from "node:path";
 
 import { GPT_IMAGE_DEFAULT_PROJECT_FOLDER, type GptImageSaveTo } from "@orquester/api";
 
+import { isInside } from "../path-probes.ts";
 import { GptImageError } from "./errors.ts";
 
 const SLUG_MAX_CHARS = 40;
@@ -48,12 +49,6 @@ export function promptSlug(prompt: string): string {
   return slug || "image";
 }
 
-/** `dir` is `parent` or inside it (both already resolved). */
-function within(dir: string, parent: string): boolean {
-  const rel = relative(parent, dir);
-  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
-}
-
 export type PlannedSave = { kind: "chat"; reason?: string } | { kind: "project"; projectPath: string; target: string };
 
 const NOT_ALLOWED = (what: string) => new GptImageError("INVALID_ARGUMENT", `save_as: ${what}`);
@@ -76,8 +71,9 @@ export function plannedSave(input: { saveAs?: string; setting: GptImageSaveTo; p
   if (raw === "" || raw.length > SAVE_AS_MAX_LENGTH || /[\u0000-\u001f\u007f]/.test(raw)) throw NOT_ALLOWED("give a project-relative path, e.g. assets/logo.png or assets/.");
   const folder = raw.endsWith("/");
   const root = resolve(input.projectPath);
-  const rel = relative(root, resolve(root, raw));
-  if (rel.startsWith("..") || isAbsolute(rel)) throw NOT_ALLOWED("path is not allowed: it must be inside this chat's project.");
+  const wantedPath = resolve(root, raw);
+  if (!isInside(root, wantedPath)) throw NOT_ALLOWED("path is not allowed: it must be inside this chat's project.");
+  const rel = relative(root, wantedPath);
   if (rel === "") {
     if (!folder) throw NOT_ALLOWED("give a file name or a folder ending in /.");
     return { kind: "project", projectPath: input.projectPath, target: "./" };
@@ -103,7 +99,7 @@ async function containedFolder(realProject: string, relDir: string): Promise<str
       });
     }
     const real = await realpath(next);
-    if (!within(real, realProject)) throw NOT_ALLOWED("path is not allowed: it leads outside this chat's project.");
+    if (!isInside(realProject, real)) throw NOT_ALLOWED("path is not allowed: it leads outside this chat's project.");
     if (!(await lstat(real)).isDirectory()) throw NOT_ALLOWED(`${segment} is a file, not a folder.`);
     current = real;
   }
@@ -125,7 +121,7 @@ export async function saveIntoProject(input: {
 }): Promise<{ path: string; relativePath: string }> {
   const realRoot = await realpath(input.fsRoot);
   const realProject = await realpath(input.projectPath);
-  if (!within(realProject, realRoot)) throw NOT_ALLOWED("path is not allowed: this chat's project is outside the workspaces folder.");
+  if (!isInside(realRoot, realProject)) throw NOT_ALLOWED("path is not allowed: this chat's project is outside the workspaces folder.");
   const folderTarget = input.target.endsWith("/");
   const relDir = folderTarget ? input.target.slice(0, -1) : input.target.split("/").slice(0, -1).join("/");
   // The bytes decide the extension: `icon.jpg` for a PNG becomes `icon.png`.

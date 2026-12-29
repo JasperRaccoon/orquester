@@ -53,7 +53,7 @@ use orq_mcp_tools_1::mcp::tools::boxes::{ACCOUNT_SPEND, BOX_ACCOUNT_PIN, BoxAcco
 use orq_mcp_tools_3::mcp::tools::session_access::{SessionCardMore, chat_thread_ref, session_card, session_claim};
 use orq_mcp_tools_3::mcp::tools::sessions::{MAX_RUNNING_SESSIONS_PER_PROJECT, OPTIONS_SCHEMA, RUNTIME_MODE_SCHEMA};
 use rt::json::{self, Map, Value, object_of, set, set_text};
-use rt::path::{is_absolute, relative, resolve};
+use rt::path::{is_inside, resolve};
 use rt::promise::Deferred;
 use rt::time::monotonic_ms;
 use rt::{Promise, Result, crypto, date, fs, str16};
@@ -1248,7 +1248,7 @@ async fn cwd_in_project(api: &dyn DaemonApi, caller: Option<&ThreadCaller>, proj
         real => real?,
     };
     let root = real_path_in_sandbox(api, project_path).await;
-    let inside = root.map(|root| relative(&root, &real)).is_some_and(|rel| !rel.starts_with("..") && !is_absolute(&rel));
+    let inside = root.is_some_and(|root| is_inside(&root, &real));
     let shown = clip_text(input, MAX_ECHO_CHARS);
     if !inside {
         return Err(ToolError::new("PERMISSION_DENIED", format!("cwd \"{shown}\" is not inside the project the session opens in.")).into());

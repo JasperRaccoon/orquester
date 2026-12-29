@@ -52,6 +52,8 @@ test("save_as outside the project is refused before anything is generated", () =
   for (const saveAs of ["../other/x.png", "/etc/x.png", "assets/../../x.png", "/w/ws/other/x.png"]) {
     assert.throws(() => plannedSave({ saveAs, setting: CHAT, projectPath: project, inBox: false }), (error: unknown) => error instanceof GptImageError && error.code === "INVALID_ARGUMENT", saveAs);
   }
+  // Two dots only begin the folder's name here.
+  assert.deepEqual(plannedSave({ saveAs: "..drafts/x.png", setting: CHAT, projectPath: project, inBox: false }), { kind: "project", projectPath: project, target: "..drafts/x.png" });
   // An absolute path inside the project is the same as its relative spelling.
   assert.deepEqual(plannedSave({ saveAs: "/w/ws/app/assets/", setting: CHAT, projectPath: project, inBox: false }), { kind: "project", projectPath: project, target: "assets/" });
 });

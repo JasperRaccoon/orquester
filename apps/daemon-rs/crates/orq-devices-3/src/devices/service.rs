@@ -67,7 +67,7 @@ use rt::console::Logger;
 use rt::events::{Emitter, Subscription};
 use rt::fetch::FetchFn;
 use rt::json::Value;
-use rt::path::{is_absolute, relative};
+use rt::path::{is_absolute, is_inside};
 use rt::time::{Timer, set_interval, set_timeout};
 use rt::{Deferred, Promise, fs};
 use serde::Serialize;
@@ -1927,8 +1927,7 @@ impl DeviceService {
             Ok((real, root))
         };
         let Ok((real, root)) = resolved().await else { return Err(refusal(Code::InvalidArgument, format!("{path} does not exist."))) };
-        let rel = relative(&root, &real);
-        if rel.starts_with("..") || is_absolute(&rel) {
+        if !is_inside(&root, &real) {
             return Err(refusal(Code::InvalidArgument, "`path` must be inside this chat's project."));
         }
         Ok(real)

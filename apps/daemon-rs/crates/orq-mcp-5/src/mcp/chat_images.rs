@@ -31,7 +31,7 @@ use orq_mcp_2::mcp::addressing::caller_host_path;
 use orq_mcp_4::mcp::reads::read_thread;
 use orq_mcp_catalog_1::mcp::catalog::contract::{ThreadCaller, ToolCaller};
 use rt::fs::constants::{O_NOFOLLOW, O_NONBLOCK, O_RDONLY};
-use rt::path::{basename, basename_ext, extname, is_absolute, relative, resolve};
+use rt::path::{basename, basename_ext, extname, is_inside, resolve};
 use rt::stream::{Bytes, Readable};
 use rt::{Error, Result, console, fs, json, promise, str16};
 use serde::{Deserialize, Serialize};
@@ -95,12 +95,6 @@ fn chat_thread(caller: &ToolCaller) -> Result<&ThreadCaller> {
 
 fn is_missing(error: &Error) -> bool {
     matches!(error.code(), Some("ENOENT" | "ENOTDIR"))
-}
-
-/// `child` is `parent` or inside it (both absolute and normalized).
-fn inside(parent: &str, child: &str) -> bool {
-    let rel = relative(parent, child);
-    rel.is_empty() || (!rel.starts_with("..") && !is_absolute(&rel))
 }
 
 /// What a resolved image says of where it came from.
@@ -209,20 +203,20 @@ async fn read_host_path(api: &dyn DaemonApi, caller: &ThreadCaller, raw: &str) -
     let real = match fs::realpath(&target).await {
         Ok(real) => real,
         // Missing: "not found" only where a file could be shown from, so no other path is probed.
-        Err(_) if !roots.lexical.iter().chain(allowed).any(|root| inside(&resolve(&[root]), &target)) => return Err(not_allowed()),
+        Err(_) if !roots.lexical.iter().chain(allowed).any(|root| is_inside(&resolve(&[root]), &target)) => return Err(not_allowed()),
         Err(error) if is_missing(&error) => return Err(not_found()),
         Err(_) => return Err(invalid("file could not be read.")),
     };
-    if !allowed.iter().any(|root| inside(root, &real)) {
+    if !allowed.iter().any(|root| is_inside(root, &real)) {
         return Err(not_allowed());
     }
     // Another thread's attachments and the pending uploads never, wherever they sit (a temp directory set above the appdir, an appdir
     // inside the workspaces), whether or not this chat has an attachments directory yet.
-    let own = roots.attachments.as_deref().is_some_and(|dir| inside(dir, &real));
-    if !own && roots.guarded.iter().any(|dir| inside(dir, &real)) {
+    let own = roots.attachments.as_deref().is_some_and(|dir| is_inside(dir, &real));
+    if !own && roots.guarded.iter().any(|dir| is_inside(dir, &real)) {
         return Err(not_allowed());
     }
-    let in_sandbox = roots.sandbox.as_deref().is_some_and(|dir| inside(dir, &real));
+    let in_sandbox = roots.sandbox.as_deref().is_some_and(|dir| is_inside(dir, &real));
     read_image_file(&real, &basename(&real), Origin { path: in_sandbox.then(|| real.clone()), ..Default::default() }).await
 }
 
@@ -250,7 +244,7 @@ async fn read_attachment(api: &dyn DaemonApi, thread_id: &str, attachment_id: &s
     let path = path.ok_or_else(missing)?;
     let roots = host_roots(api, thread_id).await;
     let real = fs::realpath(&path).await.map_err(|_| missing())?;
-    if !roots.attachments.is_some_and(|dir| inside(&dir, &real)) {
+    if !roots.attachments.is_some_and(|dir| is_inside(&dir, &real)) {
         return Err(missing());
     }
     read_image_file(&real, name.unwrap_or("image"), Origin { attachment_id: Some(attachment_id.to_owned()), ..Default::default() }).await

@@ -76,6 +76,8 @@ fn save_as_outside_the_project_is_refused_before_anything_is_generated() {
         let error = plan(Some(save_as), &CHAT, project, false).unwrap_err();
         assert!(error.downcast_ref::<GptImageError>().is_some_and(|error| error.code == GptImageErrorCode::InvalidArgument), "{save_as}");
     }
+    // Two dots only begin the folder's name here.
+    assert_eq!(plan(Some("..drafts/x.png"), &CHAT, project, false).unwrap(), project_save(project, "..drafts/x.png"));
     // An absolute path inside the project is the same as its relative spelling.
     assert_eq!(plan(Some("/w/ws/app/assets/"), &CHAT, project, false).unwrap(), project_save(project, "assets/"));
 }

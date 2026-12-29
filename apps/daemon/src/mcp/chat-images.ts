@@ -21,7 +21,7 @@
 
 import { constants } from "node:fs";
 import { open, realpath } from "node:fs/promises";
-import { basename, extname, isAbsolute, relative, resolve } from "node:path";
+import { basename, extname, resolve } from "node:path";
 import { Readable } from "node:stream";
 
 import { agentChatPendingAttachmentsDir, agentChatThreadsDir } from "@orquester/config";
@@ -38,6 +38,7 @@ import {
   type ThreadItem
 } from "@orquester/api/agent-chat";
 
+import { isInside } from "../path-probes.ts";
 import { callerHostPath } from "./addressing.ts";
 import type { ThreadCaller, ToolCaller } from "./catalog/contract.ts";
 import type { DaemonApi } from "./daemon-api.ts";
@@ -80,12 +81,6 @@ function chatThread(caller: ToolCaller): ThreadCaller {
 }
 
 const errnoOf = (error: unknown): unknown => (typeof error === "object" && error !== null ? (error as { code?: unknown }).code : undefined);
-
-/** `child` is `parent` or inside it (both absolute and normalized). */
-function inside(parent: string, child: string): boolean {
-  const rel = relative(parent, child);
-  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
-}
 
 /** `bytes` as an image named after `name` with its real type's extension, or the refusal. */
 function asImage(bytes: Buffer, name: string, extra: Pick<ResolvedChatImage, "attachmentId" | "path"> = {}): ResolvedChatImage {
@@ -158,16 +153,16 @@ async function readHostPath(api: DaemonApi, caller: ThreadCaller, raw: string): 
     real = await realpath(target);
   } catch (error) {
     // Missing: "not found" only where a file could be shown from, so no other path is probed.
-    if (![...roots.lexical, ...allowed].some((root) => inside(resolve(root), target))) throw NOT_ALLOWED();
+    if (![...roots.lexical, ...allowed].some((root) => isInside(resolve(root), target))) throw NOT_ALLOWED();
     const code = errnoOf(error);
     throw code === "ENOENT" || code === "ENOTDIR" ? NOT_FOUND() : new ToolError("INVALID_ARGUMENT", "file could not be read.");
   }
-  if (!allowed.some((root) => inside(root, real))) throw NOT_ALLOWED();
+  if (!allowed.some((root) => isInside(root, real))) throw NOT_ALLOWED();
   // Another thread's attachments and the pending uploads never, wherever they sit (a temp directory set above the appdir,
   // an appdir inside the workspaces) — whether or not this chat has an attachments directory yet.
-  const own = roots.attachments !== null && inside(roots.attachments, real);
-  if (!own && roots.guarded.some((dir) => inside(dir, real))) throw NOT_ALLOWED();
-  const inSandbox = roots.sandbox !== null && inside(roots.sandbox, real);
+  const own = roots.attachments !== null && isInside(roots.attachments, real);
+  if (!own && roots.guarded.some((dir) => isInside(dir, real))) throw NOT_ALLOWED();
+  const inSandbox = roots.sandbox !== null && isInside(roots.sandbox, real);
   return readImageFile(real, basename(real), inSandbox ? { path: real } : {});
 }
 
@@ -189,7 +184,7 @@ async function readAttachment(api: DaemonApi, threadId: string, attachmentId: st
   if (path === null) throw missing;
   const roots = await hostRoots(api, threadId);
   const real = await realpath(path).catch(() => null);
-  if (real === null || roots.attachments === null || !inside(roots.attachments, real)) throw missing;
+  if (real === null || roots.attachments === null || !isInside(roots.attachments, real)) throw missing;
   return readImageFile(real, name ?? "image", { attachmentId });
 }
 
