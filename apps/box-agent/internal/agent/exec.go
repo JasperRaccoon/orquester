@@ -546,7 +546,7 @@ func (a *Agent) openDetached(ch *Channel, spec *wire.ExecSpec, start *startSpec)
 func (a *Agent) launchDetached(id string, capacity int64, start *startSpec) (*detachedProc, error) {
 	a.startMu.RLock()
 	defer a.startMu.RUnlock()
-	if a.stopped() {
+	if a.installed || a.stopped() {
 		return nil, nil
 	}
 	proc, err := start.launch()

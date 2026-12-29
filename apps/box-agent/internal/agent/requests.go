@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -196,22 +197,31 @@ func handleAgentUpdate(ctx context.Context, a *Agent, _ *Link, raw json.RawMessa
 	if p.URL == "" || len(p.SHA256) != 64 {
 		return nil, rpcErr("BAD_REQUEST", "agent.update needs url and a sha256 hex digest")
 	}
-	if running := a.procs.runningCount(); running > 0 {
-		// Replacing the executable would orphan detached processes' output:
-		// defer until they have all exited and been released.
+	// Replacing the executable would orphan detached processes' output:
+	// defer until they have all exited and been released.
+	busy := func() error {
 		a.updateMu.Lock()
 		a.pendingUpdate = p
 		a.updateMu.Unlock()
 		// The last process may have ended before the update was stored.
 		a.applyPendingUpdate()
-		return nil, rpcErr("BUSY", fmt.Sprintf("%d detached processes running; the update is applied once they end", running))
+		return rpcErr("BUSY", "detached processes are running; the update is applied once they end")
+	}
+	if a.procs.runningCount() > 0 {
+		return nil, busy()
 	}
 	path, err := a.stageUpdate(ctx, p.URL, p.SHA256)
 	if err != nil {
 		return nil, err
 	}
+	// Told OK, the daemon waits for a restart and serves this link no more: a failure is answered.
+	if err := a.installUpdate(path); errors.Is(err, errUpdateBusy) {
+		return nil, busy()
+	} else if err != nil {
+		return nil, err
+	}
 	// Answer first, then restart: the daemon sees the link drop and come back.
-	return thenRun{nil, func() { a.updateFailed(p, a.installAndRestart(path)) }}, nil
+	return thenRun{nil, func() { a.stopWith(0, true) }}, nil
 }
 
 func handleAgentShutdown(_ context.Context, a *Agent, _ *Link, raw json.RawMessage) (any, error) {

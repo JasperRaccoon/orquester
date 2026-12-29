@@ -47,7 +47,7 @@ func (a *Agent) endUpdate() {
 	a.updateMu.Unlock()
 }
 
-// stageUpdate downloads a build as the only running update; installAndRestart ends it.
+// stageUpdate downloads a build as the only running update; installUpdate ends it.
 func (a *Agent) stageUpdate(ctx context.Context, url, sha string) (string, error) {
 	if err := a.beginUpdate(ctx); err != nil {
 		return "", err
@@ -154,10 +154,10 @@ func executablePath() (string, error) {
 // errUpdateBusy: restarting would orphan detached processes' output.
 var errUpdateBusy = errors.New("detached processes are running; not updating now")
 
-// installAndRestart moves the staged build over the executable and stops the
-// agent with a restart request (main re-executes it). It refuses with
-// errUpdateBusy when a detached process started during the download.
-func (a *Agent) installAndRestart(staged string) (err error) {
+// installUpdate moves the staged build over the executable; the caller then stops the agent with a
+// restart request (main re-executes it). It refuses with errUpdateBusy when a detached process
+// started during the download.
+func (a *Agent) installUpdate(staged string) (err error) {
 	defer func() {
 		if err != nil {
 			a.endUpdate()
@@ -177,8 +177,8 @@ func (a *Agent) installAndRestart(staged string) (err error) {
 		os.Remove(staged)
 		return fmt.Errorf("installing the update: %w", err)
 	}
+	a.installed = true
 	a.log.Printf("update installed; restarting")
-	a.stopWith(0, true)
 	return nil
 }
 
@@ -191,7 +191,11 @@ func (a *Agent) selfUpdate(ctx context.Context, url, sha string) error {
 	if err != nil {
 		return err
 	}
-	return a.installAndRestart(staged)
+	if err := a.installUpdate(staged); err != nil {
+		return err
+	}
+	a.stopWith(0, true)
+	return nil
 }
 
 // applyPendingUpdate runs an update deferred by BUSY once nothing would be orphaned.

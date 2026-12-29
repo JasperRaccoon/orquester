@@ -38,18 +38,39 @@ func TestADeferredUpdateWaitsForAProcessStartedDuringTheDownload(t *testing.T) {
 	})
 	sum := sha256.Sum256(build)
 	update := &wire.UpdateParams{URL: "/build", SHA256: hex.EncodeToString(sum[:])}
-	result := make(chan error, 1)
-	go func() { result <- d.agent.selfUpdate(t.Context(), update.URL, update.SHA256) }()
-	<-downloading
-	d.openExec(1, map[string]any{"command": "sleep 1000", "shell": true, "detach": map[string]any{"procId": "late"}})
-	close(finish)
-	err = <-result
-	if err == nil || d.agent.stopped() {
-		t.Fatalf("the update restarted orq-agent over a running process (err = %v)", err)
+	d.send(map[string]any{"t": "req", "id": 1, "method": "agent.update", "params": update})
+	// startDuring starts a process while the build downloads, then lets the update end without installing it.
+	startDuring := func(ch int, procID string) {
+		<-downloading
+		d.agent.updateMu.Lock()
+		update := d.agent.updating
+		d.agent.updateMu.Unlock()
+		d.openExec(ch, map[string]any{"command": "sleep 1000", "shell": true, "detach": map[string]any{"procId": procID}})
+		finish <- struct{}{}
+		select {
+		case <-update:
+		case <-d.agent.stop:
+			t.Fatal("the update restarted orq-agent over a running process")
+		}
 	}
-	d.agent.updateFailed(update, err)
-
-	d.send(map[string]any{"t": "req", "id": 2, "method": "proc.signal", "params": map[string]any{"procId": "late", "signal": "SIGKILL"}})
+	kill := func(procID string) {
+		d.send(map[string]any{"t": "req", "id": 2, "method": "proc.signal", "params": map[string]any{"procId": procID, "signal": "SIGKILL"}})
+	}
+	startDuring(1, "late")
+	res := d.expect("the answer to agent.update", func(msg map[string]any) bool { return msg["t"] == "res" && msg["id"] == float64(1) })
+	if failure, _ := res["error"].(map[string]any); failure["code"] != "BUSY" {
+		t.Fatalf("an update over a process that started meanwhile: %v; want BUSY", res)
+	}
+	// The deferred update waits for a process that starts during its own download too.
+	kill("late")
+	startDuring(3, "later")
+	kill("later")
+	select {
+	case <-downloading:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the update was not tried again once the process ended")
+	}
+	finish <- struct{}{}
 	select {
 	case <-d.agent.stop:
 	case <-time.After(10 * time.Second):

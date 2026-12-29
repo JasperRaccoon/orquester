@@ -236,8 +236,9 @@ type Agent struct {
 	pendingUpdate *wire.UpdateParams
 	// startMu: held shared while a detached process starts, and alone while an update is
 	// installed, so none starts after the update saw that nothing runs.
-	startMu  sync.RWMutex
-	updating chan struct{} // open while an update runs (beginUpdate); nil otherwise
+	startMu   sync.RWMutex
+	installed bool          // an update is installed, orq-agent is about to restart (guarded by startMu)
+	updating  chan struct{} // open while an update runs (beginUpdate); nil otherwise
 	// rejectUpdating: an update the daemon asked for by a reject runs or waits for its turn.
 	rejectUpdating atomic.Bool
 
