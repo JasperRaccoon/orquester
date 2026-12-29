@@ -2,7 +2,7 @@
 // release downloads and its list of workflow runs. The "daemon" is a shell script that answers self-check.
 
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
@@ -11,6 +11,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, test } from "node:test";
 import { zstdCompressSync } from "node:zlib";
+import { git as gitIn } from "./git-fixture.mjs";
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), "prebuilt-daemon.mjs");
 const BIN = "apps/daemon-rs/bin";
@@ -37,12 +38,7 @@ function write(path, body) {
   writeFileSync(path, body);
 }
 
-function git(...args) {
-  const env = { PATH: process.env.PATH, HOME: root, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" };
-  const result = spawnSync("git", ["-C", release, "-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], { encoding: "utf8", env });
-  assert.equal(result.status, 0, result.stderr);
-  return result.stdout.trim();
-}
+const git = (...args) => gitIn(release, ...args);
 
 function commit(path, body) {
   write(join(release, path), body);
