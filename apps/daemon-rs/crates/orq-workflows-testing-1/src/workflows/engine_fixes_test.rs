@@ -11,6 +11,7 @@ use orq_root_3::workflows::nodes::http::create_http_executor;
 use orq_workflows_1::workflows::contracts::{
     NodeResult, PersistedRun, RunStore, SandboxExit, SandboxResult, TempProjectSource, WorkflowEngine,
 };
+use orq_workflows_nodes_1::workflows::nodes::gate::{GateExecutorOptions, create_gate_executor};
 use rt::Error;
 use rt::fetch::{Response, fetch_fn, override_fetch};
 use rt::json::Value;
@@ -98,6 +99,39 @@ async fn a_block_whose_wait_cannot_be_saved_fails_without_starting_its_work() {
     assert!(h.sandbox.processes.borrow().is_empty(), "nothing was spawned");
     let message = "The block's progress could not be saved: ENOSPC: no space left on device";
     assert_eq!(ended.run["blocks"]["A"]["error"], json!({ "kind": "internal", "message": message }));
+}
+
+/// a gate whose reviewer's wait cannot be saved asks the person, and starts no reviewer
+#[rt::test]
+async fn a_gate_whose_reviewers_wait_cannot_be_saved_asks_the_person() {
+    let decider = json!({ "kind": "agent", "prompt": { "kind": "text", "text": "Review." }, "chain": [{ "agent": "claude", "model": "opus" }] });
+    let asked: Rc<RefCell<Vec<String>>> = Rc::default();
+    let started = asked.clone();
+    let agent = executor(Agent, move |ctx| {
+        let started = started.clone();
+        async move {
+            let waiting_on = json!({
+                "kind": "agent", "sessionId": "", "commandId": "", "command": "turn", "baseline": null, "deadlineAt": "2099-01-01T00:00:00.000Z",
+                "phase": "creating", "state": {},
+            });
+            ctx.set_waiting_on(wait_on(waiting_on)).await?;
+            started.borrow_mut().push(ctx.node.id.clone());
+            Ok(ok(json!({})))
+        }
+    });
+    let gate = create_gate_executor(GateExecutorOptions { agent: Some(agent) });
+    let h = harness(vec![just(node("G", Gate, json!({ "question": "Ship?", "decider": decider })))], execs![gate]);
+    h.run_store.on_save.set(|run| async move {
+        if js(&run)["blocks"]["G"]["waitingOn"]["agent"].is_object() { Err(Error::new("ENOSPC")) } else { Ok(None) }
+    });
+    let run_id = h.begin("w1", json!({})).await;
+    flush().await;
+    let gate = h.seen(&run_id).await["gates"][gate_id_of(&h, &run_id).await].take();
+    assert!(asked.borrow().is_empty(), "no reviewer was started");
+    assert_eq!(gate["phase"], "person");
+    let reason = "Reviewer agent (claude) could not be asked: The block's progress could not be saved: ENOSPC";
+    assert_eq!(gate["escalationReason"], reason);
+    h.cancel(&run_id).await;
 }
 
 /// a block whose next step cannot be saved stops the step at work
@@ -247,6 +281,19 @@ async fn a_failed_creation_removes_what_it_left() {
     assert_eq!(ended.result["status"], "failed");
     assert_eq!(*h.projects.deleted.borrow(), [TEMP_PATH]);
     assert_eq!(h.stored(&ended.run_id).await["tempProject"], json!({ "path": TEMP_PATH, "deleted": true }));
+}
+
+/// a project whose record cannot be saved is not created
+#[rt::test]
+async fn a_project_whose_record_cannot_be_saved_is_not_created() {
+    let h = harness(vec![empty_temp_workflow()], execs![scripted(Code, [])]);
+    h.run_store.on_save.set(|run| async move {
+        if js(&run)["tempProject"]["pending"] == true { Err(Error::new("ENOSPC")) } else { Ok(None) }
+    });
+    let ended = h.run_to_end("w1", json!({})).await;
+    assert_eq!(ended.result["status"], "failed");
+    assert_eq!(ended.result["error"], "Could not create the temporary project: the run could not be saved: ENOSPC");
+    assert!(h.projects.created.borrow().is_empty());
 }
 
 /// A running run on disk, of `definition`.

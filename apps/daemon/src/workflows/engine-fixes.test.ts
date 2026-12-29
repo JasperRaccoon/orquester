@@ -5,7 +5,8 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 
-import type { NodeExecutorRegistry, PersistedRun, ProjectContext } from "./contracts.ts";
+import type { NodeExecutor, NodeExecutorRegistry, PersistedRun, ProjectContext } from "./contracts.ts";
+import { createGateExecutor } from "./nodes/gate.ts";
 import { createHttpExecutor } from "./nodes/http.ts";
 import { edge, flush, node, workflow } from "./testing/fakes.ts";
 import { createHarness, restartable, scripted } from "./testing/harness.ts";
@@ -93,6 +94,33 @@ describe("engine fixes: a run.json that cannot be written", () => {
     assert.equal(h.sandbox.processes.length, 0, "nothing was spawned");
     const error = (await h.engine.getRun(runId!))!.blocks.A!.error;
     assert.deepEqual(error, { kind: "internal", message: "The block's progress could not be saved: ENOSPC: no space left on device" });
+  });
+
+  test("a gate whose reviewer's wait cannot be saved asks the person, and starts no reviewer", async () => {
+    const decider = { kind: "agent", prompt: { kind: "text", text: "Review." }, chain: [{ agent: "claude", model: "opus" }] };
+    const asked: string[] = [];
+    const agent: NodeExecutor<"agent"> = {
+      type: "agent",
+      execute: async (ctx) => {
+        await ctx.setWaitingOn({ kind: "agent", sessionId: "", commandId: "", command: "turn", baseline: null, deadlineAt: "2099-01-01T00:00:00.000Z", phase: "creating", state: {} });
+        asked.push(ctx.node.id);
+        return { status: "succeeded", output: {} };
+      }
+    };
+    const h = createHarness({ workflows: [workflow("w1", [T(), node("G", "gate", { question: "Ship?", decider })], [edge("T", "G")])], executors: { gate: createGateExecutor({ agent }) } });
+    const save = h.runStore.save.bind(h.runStore);
+    h.runStore.save = async (run) => {
+      const wait = run.blocks.G?.waitingOn;
+      if (wait?.kind === "gate" && wait.agent) throw new Error("ENOSPC");
+      return save(run);
+    };
+    const { runId } = await h.engine.run("w1", {});
+    await flush();
+    const [gate] = Object.values((await h.engine.getRun(runId!))!.gates!);
+    assert.deepEqual(asked, [], "no reviewer was started");
+    assert.equal(gate!.phase, "person");
+    assert.equal(gate!.escalationReason, "Reviewer agent (claude) could not be asked: The block's progress could not be saved: ENOSPC");
+    await h.engine.cancel(runId!);
   });
 
   test("a block whose next step cannot be saved stops the step at work", async () => {
@@ -228,6 +256,20 @@ describe("engine fixes: temporary projects", () => {
     assert.equal(result.status, "failed");
     assert.deepEqual(h.projects.deleted, ["/w/ws/wf-nightly-run0001"]);
     assert.deepEqual((await h.runStore.load(runId!))!.tempProject, { path: "/w/ws/wf-nightly-run0001", deleted: true });
+  });
+
+  test("a project whose record cannot be saved is not created", async () => {
+    const h = createHarness({ workflows: [tempWorkflow({ kind: "empty" })], executors: { code: code() } });
+    const save = h.runStore.save.bind(h.runStore);
+    h.runStore.save = async (run) => {
+      if (run.tempProject?.pending) throw new Error("ENOSPC");
+      return save(run);
+    };
+    const { runId } = await h.engine.run("w1", {});
+    const result = await h.engine.waitForRun(runId!);
+    assert.equal(result.status, "failed");
+    assert.equal(result.error, "Could not create the temporary project: the run could not be saved: ENOSPC");
+    assert.deepEqual(h.projects.created, []);
   });
 
   test("a run whose saved state cannot be read is due for the sweeper", async () => {
