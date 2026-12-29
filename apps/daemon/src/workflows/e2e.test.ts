@@ -30,7 +30,7 @@ import { workflowRunsDir } from "@orquester/config";
 import { ManualClock } from "./testing/fakes.ts";
 import { systemTriggerClock } from "./triggers/clock.ts";
 import { advance } from "./triggers/test-support.ts";
-import { boot, FakeGitRemote, runFinished, tempAppdir, waitForFileState, type Booted } from "./testing/daemon-harness.ts";
+import { boot, FakeGitRemote, json, runFinished, tempAppdir, waitForFileState, type Booted } from "./testing/daemon-harness.ts";
 
 const SECRET = "tok-e2e-5ecret-value";
 
@@ -56,11 +56,6 @@ before(async () => {
 after(async () => {
   await new Promise<void>((resolve) => hook.close(() => resolve()));
 });
-
-async function json<T>(h: Booted, method: "GET" | "POST" | "PUT" | "DELETE", url: string, payload?: unknown): Promise<{ status: number; body: T }> {
-  const res = await h.inject({ method, url, ...(payload !== undefined ? { payload: payload as Record<string, unknown> } : {}) });
-  return { status: res.statusCode, body: (res.body ? JSON.parse(res.body) : null) as T };
-}
 
 async function create(h: Booted, body: Record<string, unknown>): Promise<WorkflowWriteResponse> {
   const res = await json<WorkflowWriteResponse>(h, "POST", "/api/workflows", body);

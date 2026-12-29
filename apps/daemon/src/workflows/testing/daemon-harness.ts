@@ -221,6 +221,12 @@ export async function boot(root: string, opts: BootOptions = {}): Promise<Booted
   };
 }
 
+/** One JSON request to the app; `body` is null when the answer has none. */
+export async function json<T>(h: Booted, method: "GET" | "POST" | "PUT" | "DELETE", url: string, payload?: unknown): Promise<{ status: number; body: T }> {
+  const res = await h.inject({ method, url, ...(payload !== undefined ? { payload: payload as Record<string, unknown> } : {}) });
+  return { status: res.statusCode, body: (res.body ? JSON.parse(res.body) : null) as T };
+}
+
 /** A run's end on the bus. */
 export const runFinished =
   (runId: string) =>

@@ -18,15 +18,10 @@ import type { AgentBlockOutput } from "./agent/executor.ts";
 import { account } from "./agent/testing/fake-context.ts";
 import { FakeChatHost } from "./agent/testing/fake-chat-host.ts";
 import { FakeClock } from "./agent/testing/fake-clock.ts";
-import { Chats, driveUntil, finishedIn, waitForFileState, type Booted } from "./testing/daemon-harness.ts";
+import { Chats, driveUntil, finishedIn, json, waitForFileState } from "./testing/daemon-harness.ts";
 
 const FIXED = { strategy: "fixed", includeSystem: false, soonestResetWindow: "weekly", leastUsedMetric: "max", unknownUsage: "last" } as const;
 const ACCOUNTS = [account("claude", "a1", "alpha")];
-
-async function json<T>(h: Booted, method: "GET" | "POST", url: string, payload?: unknown): Promise<{ status: number; body: T }> {
-  const res = await h.inject({ method, url, ...(payload !== undefined ? { payload: payload as Record<string, unknown> } : {}) });
-  return { status: res.statusCode, body: JSON.parse(res.body) as T };
-}
 
 function agentConfig(chain: unknown[], text: string): Record<string, unknown> {
   return { prompt: { kind: "text", text }, chain, autonomyNote: true };

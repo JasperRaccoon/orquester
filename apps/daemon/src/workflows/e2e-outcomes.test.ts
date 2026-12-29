@@ -19,7 +19,7 @@ import type { AgentBlockOutput } from "./agent/executor.ts";
 import { account } from "./agent/testing/fake-context.ts";
 import { FakeChatHost, type ProviderStep } from "./agent/testing/fake-chat-host.ts";
 import { FakeClock } from "./agent/testing/fake-clock.ts";
-import { Chats, driveUntil, finishedIn, waitForFileState, type Booted } from "./testing/daemon-harness.ts";
+import { Chats, driveUntil, finishedIn, json, waitForFileState, type Booted } from "./testing/daemon-harness.ts";
 
 const FIXED = { strategy: "fixed", includeSystem: false, soonestResetWindow: "weekly", leastUsedMetric: "max", unknownUsage: "last" } as const;
 const CHAIN = [{ agent: "claude", model: "opus", accounts: { ...FIXED, accounts: ["a1"] } }];
@@ -27,11 +27,6 @@ const OUTCOMES = [
   { id: "approved", label: "Approved", description: "Ready to ship." },
   { id: "changes_requested", label: "Changes requested" }
 ];
-
-async function json<T>(h: Booted, method: "GET" | "POST", url: string, payload?: unknown): Promise<{ status: number; body: T }> {
-  const res = await h.inject({ method, url, ...(payload !== undefined ? { payload: payload as Record<string, unknown> } : {}) });
-  return { status: res.statusCode, body: JSON.parse(res.body) as T };
-}
 
 const threadCaller = (threadId: string): ThreadCaller => ({
   kind: "thread", threadId, title: "Review", projectPath: "", workspace: "", cwd: "/", agentId: "claude", callId: `call-${threadId}`,

@@ -17,15 +17,10 @@ import { workflowRunsDir } from "@orquester/config";
 import { account } from "./agent/testing/fake-context.ts";
 import { FakeChatHost, type FakeBehaviour } from "./agent/testing/fake-chat-host.ts";
 import { FakeClock } from "./agent/testing/fake-clock.ts";
-import { Chats, driveUntil, finishedIn, waitForFileState, type Booted } from "./testing/daemon-harness.ts";
+import { Chats, driveUntil, finishedIn, json, waitForFileState, type Booted } from "./testing/daemon-harness.ts";
 
 const FIXED = { strategy: "fixed", includeSystem: false, soonestResetWindow: "weekly", leastUsedMetric: "max", unknownUsage: "last" } as const;
 const ACCOUNTS = [account("claude", "a1", "alpha")];
-
-async function json<T>(h: Booted, method: "GET" | "POST", url: string, payload?: unknown): Promise<{ status: number; body: T }> {
-  const res = await h.inject({ method, url, ...(payload !== undefined ? { payload: payload as Record<string, unknown> } : {}) });
-  return { status: res.statusCode, body: JSON.parse(res.body) as T };
-}
 
 async function setup(behaviour: FakeBehaviour, t: TestContext) {
   const clock = new FakeClock("2026-11-10T12:00:00.000Z");
