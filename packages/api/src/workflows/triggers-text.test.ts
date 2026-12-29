@@ -22,4 +22,13 @@ describe("repoDisplayName", () => {
     assert.equal(repoDisplayName("https://bb.example.com/ctx/projects/PRJ/repos/api/browse"), "PRJ/api");
     assert.equal(repoDisplayName("https://bb.example.com/users/ann/repos/api"), "~ann/api");
   });
+
+  it("keeps the original case, a folder named scm on a cloud host, and a text that is no URL", () => {
+    assert.equal(repoDisplayName("git@github.com:AppsStats/Apps-Stats.git"), "AppsStats/Apps-Stats");
+    assert.equal(repoDisplayName("https://bb.corp.example/bitbucket/scm/PRJ/api.git"), "PRJ/api");
+    assert.equal(repoDisplayName("https://bb.corp.example/projects/PRJ/repos/api.git/browse"), "PRJ/api");
+    assert.equal(repoDisplayName("https://gitlab.com/scm/acme/app.git"), "scm/acme/app");
+    assert.equal(repoDisplayName("ssh://git@altssh.gitlab.com:443/scm/acme/app.git"), "scm/acme/app");
+    assert.equal(repoDisplayName("  not a url  "), "not a url");
+  });
 });

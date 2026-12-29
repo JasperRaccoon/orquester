@@ -61,7 +61,11 @@ fn bitbucket_server_forms() {
 /// repoKeyOf: other hosts keep their whole path (GitLab subgroups)
 #[test]
 fn other_hosts_keep_the_whole_path() {
-    for form in ["https://gitlab.com/group/sub/repo.git", "git@gitlab.com:group/sub/repo.git"] {
+    for form in [
+        "https://gitlab.com/group/sub/repo.git",
+        "git@gitlab.com:group/sub/repo.git",
+        "ssh://git@altssh.gitlab.com:443/group/sub/repo.git",
+    ] {
         assert_eq!(repo_key_of(form).as_deref(), Some("gitlab.com/group/sub/repo"), "{form}");
     }
 }
@@ -71,6 +75,7 @@ fn other_hosts_keep_the_whole_path() {
 fn scm_is_an_ordinary_folder_on_a_cloud_host() {
     for (form, key) in [
         ("https://gitlab.com/scm/acme/app.git", "gitlab.com/scm/acme/app"),
+        ("ssh://git@altssh.gitlab.com:443/scm/acme/app.git", "gitlab.com/scm/acme/app"),
         ("git@gitlab.com:corp/scm/backend/api.git", "gitlab.com/corp/scm/backend/api"),
         ("https://github.com/acme/scm/tree/main", "github.com/acme/scm"),
         ("https://bitbucket.org/acme/scm/src/main/", "bitbucket.org/acme/scm"),
@@ -95,15 +100,6 @@ fn refuses_what_git_would_not_be_handed() {
     ] {
         assert_eq!(repo_key_of(bad), None, "{bad:?}");
     }
-}
-
-/// repoDisplayName keeps the original case
-#[test]
-fn display_name_keeps_the_case() {
-    assert_eq!(repo_display_name("git@github.com:AppsStats/Apps-Stats.git"), "AppsStats/Apps-Stats");
-    assert_eq!(repo_display_name("https://bb.corp.example/bitbucket/scm/PRJ/api.git"), "PRJ/api");
-    assert_eq!(repo_display_name("https://gitlab.com/group/sub/repo.git"), "group/sub/repo");
-    assert_eq!(repo_display_name("  not a url  "), "not a url");
 }
 
 /// remoteUrlProblem accepts the four transports and refuses the rest

@@ -1,8 +1,7 @@
 //! Port of apps/daemon/src/workflows/git-remote/remote-url.ts
 //!
-//! Pure helpers over git remote URLs: the repo key one git-trigger poller is shared under, the display name a trigger card shows,
-//! and the shape check every URL passes before it reaches
-//! `git ls-remote` / `git clone`.
+//! Pure helpers over git remote URLs: the repo key one git-trigger poller is shared under, and the shape check
+//! every URL passes before it reaches `git ls-remote` / `git clone`.
 use rt::str16;
 
 /// A remote URL split into its host (lowercased, no port, no userinfo) and its path segments.
@@ -20,6 +19,7 @@ const HOST_ALIASES: &[(&str, &str)] = &[
     ("ssh.bitbucket.org", "bitbucket.org"),
     ("www.bitbucket.org", "bitbucket.org"),
     ("altssh.bitbucket.org", "bitbucket.org"),
+    ("altssh.gitlab.com", "gitlab.com"),
 ];
 
 /// Forges whose repo path is always exactly `owner/repo` (anything after is a browse suffix).
@@ -120,12 +120,6 @@ fn dc_segments(segments: &[String]) -> Option<Vec<String>> {
 pub fn repo_key_of(url: &str) -> Option<String> {
     let parsed = parse_remote_url(url)?;
     Some(format!("{}/{}", parsed.host, parsed.segments.join("/")).to_lowercase())
-}
-
-/// "owner/repo" as the trigger card shows it (original case; DC `PROJECT/repo`, a GitLab subgroup `group/sub/repo`). Falls back to
-/// the trimmed input when it cannot be parsed.
-pub fn repo_display_name(url: &str) -> String {
-    parse_remote_url(url).map_or_else(|| str16::trim(url).to_owned(), |parsed| parsed.segments.join("/"))
 }
 
 /// The URL with its credentials removed, so a remote read off a checkout (or typed into a trigger) never carries a token into a

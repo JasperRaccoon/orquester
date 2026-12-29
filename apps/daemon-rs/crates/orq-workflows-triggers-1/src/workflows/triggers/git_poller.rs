@@ -20,7 +20,9 @@
 use super::repo_resolve::{ResolveRepo, ResolvedRepo};
 use async_trait::async_trait;
 use indexmap::{IndexMap, IndexSet};
-use orq_api_5::api_pkg::{GitTriggerPullRequest, WorkflowNodeType, WorkflowRunSkipReason, WorkflowTriggerKind, WorkflowTriggerPayload};
+use orq_api_5::api_pkg::{
+    GitTriggerPullRequest, WorkflowNodeType, WorkflowRunSkipReason, WorkflowTriggerKind, WorkflowTriggerPayload, repo_display_name,
+};
 use orq_config_3::config_pkg::{GitRepoRef, GitTriggerCursor, GitTriggerEvent, TriggerGitConfig, WorkflowEtag, WorkflowStateFile};
 use orq_mcp_7::workflows::triggers::git_events::{
     DetectedEvent, Detection, MAX_FIRES_PER_POLL, RepoInfo, detect_pull_requests, detect_push, detect_releases, detect_tags, event_key_of,
@@ -28,7 +30,7 @@ use orq_mcp_7::workflows::triggers::git_events::{
 };
 use orq_providers_1::providers::types::{ConditionalListOptions, ConditionalPage, MAX_RETRY_AFTER_MS, PullRequestInfo, ReleaseInfo};
 use orq_root_3::workflows::git_remote::{
-    LsRemoteResult, is_full_sha, parse_remote_url, redact_url_userinfo, repo_display_name, repo_key_of, strip_url_credentials,
+    LsRemoteResult, is_full_sha, parse_remote_url, redact_url_userinfo, repo_key_of, strip_url_credentials,
 };
 use orq_root_6::accounts::{AccountsService, LsRemoteOptions};
 use orq_workflows_1::workflows::contracts::{Clock, ClockTimer, EnabledTrigger, FireRequest, TriggerHost, WorkflowLogger};
@@ -252,7 +254,7 @@ fn describe_poll_error(error: &Error) -> String {
         _ => {
             let flat = str16::one_line(&redact_url_userinfo(error.message()));
             if str16::len(&flat) > 300 {
-                format!("{}…", str16::slice(&flat, 0, 299))
+                format!("{}…", &flat[..str16::byte_index(&flat, 299)])
             } else if flat.is_empty() {
                 "poll failed".into()
             } else {

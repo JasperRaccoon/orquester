@@ -1,5 +1,6 @@
 //! Port of apps/daemon/src/repo-id.ts
-use orq_root_3::workflows::git_remote::remote_url::{repo_display_name, repo_key_of, strip_url_credentials};
+use orq_api_5::api_pkg::repo_display_name;
+use orq_root_3::workflows::git_remote::remote_url::{repo_key_of, strip_url_credentials};
 use rt::path::{is_absolute, join, resolve};
 use rt::{Result, fs, re, str16};
 

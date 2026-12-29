@@ -36,6 +36,21 @@ fn names_a_repository_as_the_git_poller_does() {
     }
 }
 
+/// keeps the original case, a folder named scm on a cloud host, and a text that is no URL
+#[test]
+fn keeps_case_scm_folders_and_plain_text() {
+    for (url, name) in [
+        ("git@github.com:AppsStats/Apps-Stats.git", "AppsStats/Apps-Stats"),
+        ("https://bb.corp.example/bitbucket/scm/PRJ/api.git", "PRJ/api"),
+        ("https://bb.corp.example/projects/PRJ/repos/api.git/browse", "PRJ/api"),
+        ("https://gitlab.com/scm/acme/app.git", "scm/acme/app"),
+        ("ssh://git@altssh.gitlab.com:443/scm/acme/app.git", "scm/acme/app"),
+        ("  not a url  ", "not a url"),
+    ] {
+        assert_eq!(repo_display_name(url), name);
+    }
+}
+
 const NOW: &str = "2026-09-28T12:00:00.000Z";
 
 /// Not in the TS suite: the time today, the weekday within six days, the date otherwise; an unknown zone falls back to the runtime's.

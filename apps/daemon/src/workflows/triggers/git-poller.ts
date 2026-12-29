@@ -18,10 +18,11 @@
 // A failed poll fires nothing: the channel backs off exponentially (to 15 min, or longer when the
 // provider said `retryAfterMs`), and every affected cursor shows `lastError` + `failures`.
 
+import { headChars, repoDisplayName } from "@orquester/api";
 import type { GitTriggerCursor, GitTriggerEvent, WorkflowStateFile } from "@orquester/config";
 import type { Clock, FireRequest, TriggerHost, WorkflowLogger } from "../contracts.ts";
 import type { WorkflowStateStore } from "../state-store.ts";
-import { isFullSha, parseRemoteUrl, redactUrlUserinfo, repoDisplayName, repoKeyOf, stripUrlCredentials, type LsRemoteResult } from "../git-remote/index.ts";
+import { isFullSha, parseRemoteUrl, redactUrlUserinfo, repoKeyOf, stripUrlCredentials, type LsRemoteResult } from "../git-remote/index.ts";
 import type { ConditionalListOptions, ConditionalPage, PullRequestInfo, ReleaseInfo } from "../../providers/types.ts";
 import { MAX_RETRY_AFTER_MS } from "../../providers/types.ts";
 import {
@@ -170,7 +171,7 @@ function describePollError(error: unknown): string {
       return "timed out";
     default: {
       const flat = redactUrlUserinfo(message).replace(/\s+/g, " ").trim();
-      return flat.length > 300 ? `${flat.slice(0, 299)}…` : flat || "poll failed";
+      return flat.length > 300 ? `${headChars(flat, 299)}…` : flat || "poll failed";
     }
   }
 }

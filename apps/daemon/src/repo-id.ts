@@ -1,6 +1,7 @@
 import { readFile, realpath, stat } from "node:fs/promises";
 import { isAbsolute, join, resolve, sep } from "node:path";
-import { repoDisplayName, repoKeyOf, stripUrlCredentials } from "./workflows/git-remote/remote-url";
+import { repoDisplayName } from "@orquester/api";
+import { repoKeyOf, stripUrlCredentials } from "./workflows/git-remote/remote-url";
 
 /** What one read of a checkout's `.git`/config yields: its `repoId` and the raw `origin` URL. */
 export interface RepoInfo {
