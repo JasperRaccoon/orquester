@@ -56,7 +56,7 @@ const MODIFIERS: { name: ModifierName; label: string }[] = [
 
 // Per-kind auto-dismiss for the upload status line (ms). A hard failure warrants
 // a longer read than a benign over-the-cap skip; `uploading` isn't timed — it's
-// superseded by the success (null) or error that follows.
+// superseded by what follows it (null, the skipped files or an error).
 const STATUS_CLEAR_MS: Record<UploadStatus["kind"], number | null> = {
   uploading: null,
   skipped: 4000,

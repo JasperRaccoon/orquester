@@ -933,8 +933,8 @@ export const TerminalView: React.FC<{
   };
 
   // Auto-clear a transient status line so it doesn't linger. An in-flight
-  // upload is never timed out: its bar is superseded by the success (null) or
-  // error the helper reports when it finishes.
+  // upload is never timed out: its bar is superseded by what the helper reports
+  // when it finishes (null, the skipped files or an error).
   useEffect(() => {
     if (!status || status.kind === "uploading") {
       return;
