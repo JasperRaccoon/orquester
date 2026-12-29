@@ -2,7 +2,7 @@
 //!
 //! The concept-family calibration on the pinned model (see `E5_SMALL_FAMILY_PARAMS`), on concept names from the live graph of 2026-10-28 and the live
 //! graph's word counts (2,979 names). Runs only with ORQUESTER_KG_MODEL_DIR (a dir holding the model), as in embedder.model.test.ts.
-use super::{ConceptFamiliesInput, E5_SMALL_FAMILY_PARAMS, FamilyConcept, families_of, family_params_for, family_vocabulary_of, family_words};
+use super::{ConceptFamiliesInput, E5_SMALL_FAMILY_PARAMS, FamilyConcept, family_params_for, family_vocabulary_of, family_words, plan_concept_families};
 use crate::knowledge::search::concept_vectors::{ConceptText, concept_embedding_text, dot};
 use orq_knowledge_linking_1::knowledge::install::pins::EMBEDDING_MODEL;
 use orq_knowledge_transfer_1::knowledge::search::embedder::{KnowledgeEmbedKind, KnowledgeEmbedder, OnnxEmbedderOptions, OnnxSentenceEmbedder};
@@ -113,12 +113,13 @@ async fn calibration_on_the_pinned_model() {
 
     let vectors = Rc::new(concepts.iter().map(|c| c.id.clone()).zip(out).collect());
     let name_of = |id: &String| concepts.iter().find(|c| c.id == *id).unwrap().name.clone();
-    let families = families_of(ConceptFamiliesInput {
+    let input = ConceptFamiliesInput {
         concepts: concepts.clone(),
         vectors,
-        params: None,
-        vocabulary: Some(family_vocabulary_of(counts, LIVE_NAMES)),
-    });
+        params: E5_SMALL_FAMILY_PARAMS,
+        vocabulary: family_vocabulary_of(counts, LIVE_NAMES),
+    };
+    let families = plan_concept_families(input, None).await;
     let sorted = |mut group: Vec<String>| {
         group.sort();
         group

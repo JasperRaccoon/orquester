@@ -50,7 +50,6 @@ impl Fixture {
             canonical: &|id| self.graph.canonical_concept_id(id),
             entries: &self.store.list_meta(),
             concepts_of_entry: &|id| self.graph.concept_ids_of_entry(id),
-            vocabulary: None,
         })
     }
     /// Whether "No SIM in the phone" is attributed to jason's post.

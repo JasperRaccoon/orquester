@@ -7,7 +7,7 @@
  * spread across guides was never put together. A family groups them: concepts of one claim type
  * ({@link FAMILY_TYPES}) that answer the same question.
  *
- * - The rule ({@link familiesOf}, deterministic): two concepts of one type are linked when their
+ * - The rule ({@link planConceptFamilies}, deterministic): two concepts of one type are linked when their
  *   vectors are close ({@link ConceptFamilyParams.near}, below the merge and similar-concept bars)
  *   AND their names share a topic word ({@link familyWords}: no glue or generic words, no numbers).
  *   A word on many names ({@link familyVocabulary}: "account", "tiktok", "device") links only with a
@@ -56,29 +56,20 @@ export interface ConceptFamilyParams {
 
 /**
  * multilingual-e5-small, calibrated on the live graph of 2026-10-28 (2,979 concepts after 256
- * merges; 1,841 of the family types; nodes.jsonl and concept vectors copied read-only):
+ * merges; 1,841 of the family types):
  *
  * - The audit's groups sit at 0.85–0.98 within ("3-5 days of warming up" ~ "Warm up each account
- *   for 3 days" 0.979, "No SIM rather than a foreign SIM" ~ "No SIM in the phone" 0.879, "Factory
- *   reset the iPhone" ~ "Use an erased iPhone" 0.893, "Use a new device for each account" ~ "5
- *   TikTok accounts on each iPhone" 0.881), below `similar` (0.93) and `merge` (0.91): cosine alone
- *   cannot tell them from look-alikes ("Remove entitlements you don't actively use" ~ "Use an erased
- *   iPhone" 0.931, sharing only "use"). → `near` 0.87; `commonNear` 0.88 (0.90 lost "2–3 accounts
- *   per device" ~ "5 TikTok accounts on each iPhone" 0.889).
+ *   for 3 days" 0.979, "Factory reset the iPhone" ~ "Use an erased iPhone" 0.893), below `similar`
+ *   (0.93) and `merge` (0.91): cosine alone cannot tell them from look-alikes ("Remove entitlements
+ *   you don't actively use" ~ "Use an erased iPhone" 0.931, sharing only "use"). → `near` 0.87;
+ *   `commonNear` 0.88 (0.90 lost "2–3 accounts per device" ~ "5 TikTok accounts on each iPhone" 0.889).
  * - Common words alone at 0.90 (one sufficing) made 433 families, "Guideline 1.4" ~ "Guideline
- *   2.2" and "Locking accounts after chargebacks" ~ "One device per account" among them; requiring
- *   two, with little else in the names, removed those.
+ *   2.2" among them; requiring two, with little else in the names, removed those.
  * - Average linkage at 0.6 with a link worth its cosine let "IP" (20 names) pull "One trial per
- *   IP" and "Buy an ISP proxy at IPRoyal" into the Scamalytics checks and split them; `specific`
- *   6.5 lets the two-word and rarer links merge first. `link` 0.65: 0.6 and 0.7 gave the same
- *   audit groups with 5 more or 7 fewer concepts in families.
- * - Result: 365 families over 1,147 concepts (171 of 2, 1 of 11, none larger; 0.3 s); the warm-up (11:
- *   jason's 48 hours, Alex's, yanme's 3 days, Evgeniy's 3–5, Ema's 5–7, Erikas's swiping and daily
- *   scrolling, …), accounts-per-device (7, Alex's "2–3 maximum per device" with them), SIM (4),
- *   Scamalytics (4), factory reset / erased iPhone
- *   and US-number groups come out whole or nearly ("Remove the SIM card and stay on VPN 24/7" joins
- *   "Align SIM, IP, store and language"; "ISP proxy plus IPQS/Scamalytics check" the IP risk-score
- *   family; "Use a US number" the "specific numbers" one), the entitlements look-alike does not.
+ *   IP" into the Scamalytics checks and split them; `specific` 6.5 lets the two-word and rarer
+ *   links merge first. `link` 0.65: 0.6 and 0.7 gave the same audit groups with 5 more or 7 fewer
+ *   concepts in families.
+ * - Result: 365 families over 1,147 concepts (171 of 2, 1 of 11, none larger; 0.3 s).
  */
 export const E5_SMALL_FAMILY_PARAMS: ConceptFamilyParams = { near: 0.87, commonNear: 0.88, link: 0.65, maxSize: 12, specific: 6.5 };
 
@@ -211,9 +202,9 @@ export interface ConceptFamily {
 export interface ConceptFamiliesInput {
   concepts: readonly FamilyConcept[];
   vectors: ReadonlyMap<string, Float32Array>;
-  params?: ConceptFamilyParams;
-  /** {@link familyVocabulary} of every concept name; default: computed from `concepts`. */
-  vocabulary?: FamilyVocabulary;
+  params: ConceptFamilyParams;
+  /** {@link familyVocabulary} of every concept name. */
+  vocabulary: FamilyVocabulary;
 }
 
 function dot(a: Float32Array, b: Float32Array): number {
@@ -300,8 +291,8 @@ function cluster(items: readonly Prepared[], links: ReadonlyMap<number, Readonly
       }
     }
     if (!best) break;
-    const { a, b } = best;
-    const [keep, drop] = a < b ? [a, b] : [b, a];
+    // `a` is the smaller of the two.
+    const { a: keep, b: drop } = best;
     members.get(keep)!.push(...members.get(drop)!);
     members.delete(drop);
     const rowKeep = sums.get(keep)!;
@@ -340,8 +331,8 @@ function cluster(items: readonly Prepared[], links: ReadonlyMap<number, Readonly
   return families;
 }
 
-/** One type's links: index → index → link (both directions). */
-function linksOf(items: readonly Prepared[], params: ConceptFamilyParams, vocabulary: FamilyVocabulary, from = 0, to = items.length, into = new Map<number, Map<number, number>>()): Map<number, Map<number, number>> {
+/** The links of the concepts at `from` up to `to` with every later one, into `into`: index → index → link (both directions). */
+function linksOf(items: readonly Prepared[], params: ConceptFamilyParams, vocabulary: FamilyVocabulary, from: number, to: number, into: Map<number, Map<number, number>>): void {
   for (let i = from; i < to; i += 1) {
     for (let j = i + 1; j < items.length; j += 1) {
       const link = linkOf(items[i]!, items[j]!, params, vocabulary);
@@ -354,7 +345,6 @@ function linksOf(items: readonly Prepared[], params: ConceptFamilyParams, vocabu
       back.set(i, link);
     }
   }
-  return into;
 }
 
 function familiesFrom(type: string, items: readonly Prepared[], groups: readonly number[][]): ConceptFamily[] {
@@ -363,7 +353,6 @@ function familiesFrom(type: string, items: readonly Prepared[], groups: readonly
     const concepts = group.map((i) => items[i]!.concept);
     const entries = new Set<string>();
     for (const concept of concepts) for (const id of concept.entryIds) entries.add(id);
-    if (concepts.length < 2 || entries.size < 2) continue;
     concepts.sort((a, b) => b.entryIds.length - a.entryIds.length || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
     const ids = concepts.map((concept) => concept.id);
     out.push({ id: conceptFamilyId(type, ids), type, concepts: ids, entryIds: [...entries].sort() });
@@ -376,21 +365,11 @@ function sortFamilies(families: ConceptFamily[]): ConceptFamily[] {
 }
 
 /**
- * The families of a set of concepts (see the module header), largest first; deterministic. For
- * other modules that need the rule itself; the live families are {@link KnowledgeConceptFamilies}'.
+ * The families of a set of concepts (see the module header), largest first; deterministic. Takes a
+ * turn of the event loop every {@link PAUSE_EVERY_ROWS} rows (the daemon's background computation).
  */
-export function familiesOf(input: ConceptFamiliesInput): ConceptFamily[] {
-  const params = input.params ?? E5_SMALL_FAMILY_PARAMS;
-  const vocabulary = input.vocabulary ?? familyVocabulary(input.concepts.map((concept) => concept.name));
-  const out: ConceptFamily[] = [];
-  for (const [type, items] of prepare(input)) out.push(...familiesFrom(type, items, cluster(items, linksOf(items, params, vocabulary), params)));
-  return sortFamilies(out);
-}
-
-/** {@link familiesOf}, a turn of the event loop every {@link PAUSE_EVERY_ROWS} rows (the daemon's background computation). */
 export async function planConceptFamilies(input: ConceptFamiliesInput, pause: () => Promise<void> = nextTurn): Promise<ConceptFamily[]> {
-  const params = input.params ?? E5_SMALL_FAMILY_PARAMS;
-  const vocabulary = input.vocabulary ?? familyVocabulary(input.concepts.map((concept) => concept.name));
+  const { params, vocabulary } = input;
   const out: ConceptFamily[] = [];
   for (const [type, items] of prepare(input)) {
     const links = new Map<number, Map<number, number>>();
@@ -446,10 +425,8 @@ export interface KnowledgeConceptFamiliesOptions {
   canonical(conceptId: string): string;
   /** Moves when the concepts may have changed (`KnowledgeGraph.revision`): a read then computes the families again. */
   revision?(): number;
-  /** Every concept's vector (myKG's ids, before the overlay), complete; null until then (`ConceptVectors.current`). */
+  /** Every concept's vector (myKG's ids, before the overlay), complete; null until then (`ConceptVectors.current`). A model without {@link familyParamsFor} bars makes no families. */
   vectors(): { modelId: string; vectors: ReadonlyMap<string, Float32Array> } | null;
-  /** The bars (tests); default {@link familyParamsFor} the vectors' model (none: no families). */
-  params?: ConceptFamilyParams;
   pause?: () => Promise<void>;
   logger?: KnowledgeLogger;
 }
@@ -534,7 +511,7 @@ export class KnowledgeConceptFamilies implements KnowledgeConceptFamiliesPort {
   private async compute(): Promise<void> {
     this.computedAt = this.options.revision?.();
     const set = this.options.vectors();
-    const params = set ? (this.options.params ?? familyParamsFor(set.modelId)) : null;
+    const params = set ? familyParamsFor(set.modelId) : null;
     let families: ConceptFamily[] = [];
     if (set && params) {
       const concepts = this.options.concepts();

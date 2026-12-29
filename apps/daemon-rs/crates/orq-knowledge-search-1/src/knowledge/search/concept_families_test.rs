@@ -1,7 +1,7 @@
 //! Port of apps/daemon/src/knowledge/search/concept-families.test.ts
 use super::{
     ConceptFamiliesInput, ConceptFamily, E5_SMALL_FAMILY_PARAMS, FamilyConcept, FamilyVocabulary, KnowledgeConceptFamilies, KnowledgeConceptFamiliesOptions,
-    KnowledgeConceptFamiliesPort, KnowledgeConceptFamilyLookup, concept_family_id, families_of, family_concepts_of, family_vocabulary_of, family_words,
+    KnowledgeConceptFamiliesPort, KnowledgeConceptFamilyLookup, concept_family_id, family_concepts_of, family_vocabulary_of, family_words,
     plan_concept_families,
 };
 use crate::knowledge::search::concept_vectors::{ConceptPause, ConceptVectorSet};
@@ -89,15 +89,18 @@ fn input(items: &[Item], vocabulary: FamilyVocabulary) -> ConceptFamiliesInput {
     ConceptFamiliesInput {
         concepts: items.iter().map(|item| item.concept.clone()).collect(),
         vectors: Rc::new(items.iter().map(|item| (item.concept.id.clone(), item.vector.clone())).collect()),
-        params: None,
-        vocabulary: Some(vocabulary),
+        params: E5_SMALL_FAMILY_PARAMS,
+        vocabulary,
     }
 }
-fn families(items: &[Item]) -> Vec<ConceptFamily> {
-    families_with(items, &rare())
+fn at_once() -> ConceptPause {
+    Rc::new(|| Box::pin(async {}))
 }
-fn families_with(items: &[Item], vocabulary: &FamilyVocabulary) -> Vec<ConceptFamily> {
-    families_of(input(items, vocabulary.clone()))
+async fn families(items: &[Item]) -> Vec<ConceptFamily> {
+    families_with(items, &rare()).await
+}
+async fn families_with(items: &[Item], vocabulary: &FamilyVocabulary) -> Vec<ConceptFamily> {
+    plan_concept_families(input(items, vocabulary.clone()), Some(at_once())).await
 }
 fn sorted<S: Into<String>>(list: impl IntoIterator<Item = S>) -> Vec<String> {
     let mut list = list.into_iter().map(Into::into).collect();
@@ -125,8 +128,8 @@ fn topic_words() {
 }
 
 /// "close concepts sharing a topic word form a family; the same closeness with only a generic word does not"
-#[test]
-fn close_concepts_sharing_a_topic_word_form_a_family() {
+#[rt::test]
+async fn close_concepts_sharing_a_topic_word_form_a_family() {
     let axis = Axis::from(10);
     let items = [
         axis.concept("Warm up the account for 48 hours", 0),
@@ -134,7 +137,7 @@ fn close_concepts_sharing_a_topic_word_form_a_family() {
         axis.concept("3-5 days of warming up", 0),
     ];
     assert_eq!(
-        names(&items, &families(&items)),
+        names(&items, &families(&items).await),
         [["3-5 days of warming up", "Warm up each account for 3 days", "Warm up the account for 48 hours"]]
     );
     // "Remove entitlements you don't actively use" ~ "Use an erased iPhone" at 0.93: only "use" in common.
@@ -142,26 +145,26 @@ fn close_concepts_sharing_a_topic_word_form_a_family() {
         axis.concept_with("Remove entitlements you don't actively use", 1, similarity(0.93)),
         axis.concept_with("Use an erased iPhone", 1, similarity(0.93)),
     ];
-    assert_eq!(families(&look_alikes), []);
+    assert_eq!(families(&look_alikes).await, []);
 }
 
 /// "below the bar, no family"
-#[test]
-fn below_the_bar_no_family() {
+#[rt::test]
+async fn below_the_bar_no_family() {
     let axis = Axis::from(15);
     let items = [
         axis.concept_with("No SIM in the phone", 2, similarity(0.86)),
         axis.concept_with("Never keep a foreign SIM in the phone", 2, similarity(0.86)),
     ];
-    assert_eq!(families(&items), []);
+    assert_eq!(families(&items).await, []);
     let close =
         [axis.concept_with("No SIM in the phone", 3, similarity(0.88)), axis.concept_with("Never keep a foreign SIM", 3, similarity(0.88))];
-    assert_eq!(families(&close).len(), 1);
+    assert_eq!(families(&close).await.len(), 1);
 }
 
 /// "common words link only two at a time, with nothing else in the shorter name; frequent ones never"
-#[test]
-fn common_words_link_only_two_at_a_time() {
+#[rt::test]
+async fn common_words_link_only_two_at_a_time() {
     let axis = Axis::from(19);
     let vocabulary = vocabulary(&[("account", 79), ("devic", 101), ("tiktok", 63), ("guidelin", 143), ("lock", 2), ("chargeback", 2)], 2979);
     let device = [
@@ -170,7 +173,7 @@ fn common_words_link_only_two_at_a_time() {
         axis.concept("5 TikTok accounts on each iPhone", 4),
     ];
     assert_eq!(
-        names(&device, &families_with(&device, &vocabulary)),
+        names(&device, &families_with(&device, &vocabulary).await),
         [["2–3 accounts per device", "5 TikTok accounts on each iPhone", "One device per account"]]
     );
     // One common word ("account"), however close: no link.
@@ -178,38 +181,38 @@ fn common_words_link_only_two_at_a_time() {
         axis.concept_with("One device per account", 5, similarity(0.95)),
         axis.concept_with("Locking accounts after chargebacks", 5, similarity(0.95)),
     ];
-    assert_eq!(families_with(&lone, &vocabulary), []);
+    assert_eq!(families_with(&lone, &vocabulary).await, []);
     // Two common words, but the shorter name says more ("lock", "chargeback"): no link.
     let more = [
         axis.concept_with("TikTok account device", 6, similarity(0.95)),
         axis.concept_with("Lock TikTok account chargeback", 6, similarity(0.95)),
     ];
-    assert_eq!(families_with(&more, &vocabulary), []);
+    assert_eq!(families_with(&more, &vocabulary).await, []);
     let guideline = |name| axis.concept_with(name, 7, Options { r#type: Some("Guideline"), similarity: Some(0.97), ..Options::default() });
     let guidelines = [guideline("Guideline 1.4"), guideline("Guideline 2.2")];
-    assert_eq!(families_with(&guidelines, &vocabulary), []);
+    assert_eq!(families_with(&guidelines, &vocabulary).await, []);
 }
 
 /// "common words: each name may have one word the other lacks; more, and no link"
-#[test]
-fn common_words_each_name_may_have_one_word_the_other_lacks() {
+#[rt::test]
+async fn common_words_each_name_may_have_one_word_the_other_lacks() {
     let axis = Axis::from(28);
     let vocabulary = vocabulary(&[("account", 79), ("devic", 101), ("tiktok", 63), ("us", 78), ("number", 25)], 2979);
     let swap = [
         axis.concept("Create TikTok accounts (2–3 maximum per device)", 40),
         axis.concept("Start with used iPhones and TikTok accounts from zero", 40),
     ];
-    assert_eq!(families_with(&swap, &vocabulary).len(), 1, "maximum ~ zero: one word each");
+    assert_eq!(families_with(&swap, &vocabulary).await.len(), 1, "maximum ~ zero: one word each");
     let more = [
         axis.concept("Create TikTok accounts (2–3 maximum per device)", 41),
         axis.concept("One new device for each US number/TikTok account", 41),
     ];
-    assert_eq!(families_with(&more, &vocabulary), [], "maximum ~ us, number: the longer says two things more");
+    assert_eq!(families_with(&more, &vocabulary).await, [], "maximum ~ us, number: the longer says two things more");
 }
 
 /// "a concept left in a group of one guide's steps still joins the family it links best to"
-#[test]
-fn a_concept_left_in_a_group_of_one_guide_still_joins_a_family() {
+#[rt::test]
+async fn a_concept_left_in_a_group_of_one_guide_still_joins_a_family() {
     // Two steps of Alex's guide pair up first (0.99, "account"), a group of one entry; the others pair (0.95, "warm"); the warm-up step links to both of
     // them (0.986), the VPN step to neither.
     let axis = Axis::from(32);
@@ -231,33 +234,33 @@ fn a_concept_left_in_a_group_of_one_guide_still_joins_a_family() {
         item("Warm up for 3 days", "ke_yanme", unit(&[(50, 1.0), (52, 0.2), (53, 0.1)])),
         item("Warm up for 48 hours", "ke_jason", unit(&[(50, 1.0), (52, 0.2), (54, 0.1)])),
     ];
-    assert_eq!(names(&items, &families(&items)), [["Warm up for 3 days", "Warm up for 48 hours", "Warm up the account before posting"]]);
+    assert_eq!(names(&items, &families(&items).await), [["Warm up for 3 days", "Warm up for 48 hours", "Warm up the account before posting"]]);
 }
 
 /// "a family needs two entries; only claim types; never across types"
-#[test]
-fn a_family_needs_two_entries_and_one_claim_type() {
+#[rt::test]
+async fn a_family_needs_two_entries_and_one_claim_type() {
     let axis = Axis::from(36);
     let entries = || Options { entries: Some(&["ke_one"]), ..Options::default() };
     let one = [axis.concept_with("No SIM in the phone", 8, entries()), axis.concept_with("Never keep a foreign SIM", 8, entries())];
-    assert_eq!(families(&one), []);
+    assert_eq!(families(&one).await, []);
     let persons = [axis.concept_with("Alex warm", 9, typed("Person")), axis.concept_with("Alex warm up", 9, typed("Person"))];
-    assert_eq!(families(&persons), []);
+    assert_eq!(families(&persons).await, []);
     let mixed = [axis.concept_with("Scamalytics", 10, typed("Tool")), axis.concept("Check a Scamalytics score", 10)];
-    assert_eq!(families(&mixed), []);
+    assert_eq!(families(&mixed).await, []);
     for r#type in ["Tactic", "Tool", "Metric", "Result", "Guideline"] {
         let member = |letter: &str| {
             let id = format!("{type}-{letter}");
             axis.concept_with(&format!("Scamalytics {type} {letter}"), 11, Options { r#type: Some(r#type), id: Some(&id), ..Options::default() })
         };
         let pair = [member("a"), member("b")];
-        assert_eq!(families(&pair).len(), 1, "{type}");
+        assert_eq!(families(&pair).await.len(), 1, "{type}");
     }
 }
 
 /// "average linkage: one shared word does not chain two questions together"
-#[test]
-fn one_shared_word_does_not_chain_two_questions() {
+#[rt::test]
+async fn one_shared_word_does_not_chain_two_questions() {
     let axis = Axis::from(52);
     // A–B share "sim", B–C share "vpn", A–C nothing: B joins one side only.
     let items = [
@@ -265,7 +268,7 @@ fn one_shared_word_does_not_chain_two_questions() {
         axis.concept("Remove the SIM card and stay on VPN", 12),
         axis.concept("Keep the VPN active", 12),
     ];
-    let result = names(&items, &families(&items));
+    let result = names(&items, &families(&items).await);
     assert_eq!(result.len(), 1);
     assert_eq!(result[0].len(), 2);
     // A group joins another only when most pairs across them link.
@@ -275,25 +278,21 @@ fn one_shared_word_does_not_chain_two_questions() {
         axis.concept("No SIM in the phone", 13),
         axis.concept("Never keep a foreign SIM", 13),
     ];
-    let mut groups = names(&two, &families(&two));
+    let mut groups = names(&two, &families(&two).await);
     groups.sort_by_key(|group| group.join(","));
     assert_eq!(groups, [["Never keep a foreign SIM", "No SIM in the phone"], ["Warm up for 3 days", "Warm up for 48 hours"]]);
 }
 
 /// "a family has at most maxSize concepts"
-#[test]
-fn a_family_has_at_most_max_size_concepts() {
+#[rt::test]
+async fn a_family_has_at_most_max_size_concepts() {
     let axis = Axis::from(59);
     let max = E5_SMALL_FAMILY_PARAMS.max_size;
     let items: Vec<Item> =
         ('a'..).take(max + 3).map(|letter| axis.concept_with(&format!("Warm up variant {letter}"), 14, similarity(0.95))).collect();
-    let result = families(&items);
+    let result = families(&items).await;
     assert!(result.iter().all(|family| family.concepts.len() <= max));
     assert_eq!(result[0].concepts.len(), max);
-}
-
-fn at_once() -> ConceptPause {
-    Rc::new(|| Box::pin(async {}))
 }
 
 /// "deterministic: the same families whatever the input order; the id follows the first member"
@@ -307,11 +306,9 @@ async fn deterministic_whatever_the_input_order() {
         axis.concept("Never keep a foreign SIM", 16),
         axis.concept("Warm up for 5-7 days", 15),
     ];
-    let forward = families(&items);
+    let forward = families(&items).await;
     let reversed: Vec<Item> = items.iter().rev().cloned().collect();
-    assert_eq!(families(&reversed), forward);
-    let planned = plan_concept_families(input(&items, rare()), Some(at_once())).await;
-    assert_eq!(planned, forward);
+    assert_eq!(families(&reversed).await, forward);
     for family in &forward {
         assert_eq!(family.id, concept_family_id(&family.r#type, &family.concepts));
     }
@@ -345,15 +342,16 @@ fn vectors_of<const N: usize>(vectors: [(&str, Rc<[f32]>); N]) -> Vectors {
 }
 
 /// "a merged concept reads its sources' names and vectors"
-#[test]
-fn a_merged_concept_reads_its_sources() {
+#[rt::test]
+async fn a_merged_concept_reads_its_sources() {
     let merged = graph_concept("tactic-a", "Kept name", "ke_a", &[("tactic-a", "Kept name"), ("tactic-b", "Warm up for 3 days")]);
     let mut concepts = family_concepts_of(&[merged]);
     assert_eq!(concepts[0].names, ["Kept name", "Warm up for 3 days"]);
     assert_eq!(concepts[0].vector_ids, ["tactic-a", "tactic-b"]);
     let vectors = vectors_of([("tactic-a", around(20, 21, 0.5)), ("tactic-b", around(22, 23, 0.9)), ("tactic-c", around(22, 24, 0.9))]);
     concepts.extend(family_concepts_of(&[graph_concept("tactic-c", "Warm up for 48 hours", "ke_c", &[])]));
-    let result = families_of(ConceptFamiliesInput { concepts, vectors: Rc::new(vectors), params: None, vocabulary: Some(rare()) });
+    let input = ConceptFamiliesInput { concepts, vectors: Rc::new(vectors), params: E5_SMALL_FAMILY_PARAMS, vocabulary: rare() };
+    let result = plan_concept_families(input, Some(at_once())).await;
     let members: Vec<Vec<String>> = result.iter().map(|family| sorted(family.concepts.iter().cloned())).collect();
     assert_eq!(members, [["tactic-a", "tactic-c"]]);
 }
@@ -391,9 +389,7 @@ async fn the_live_families() {
         vectors: Rc::new(move || {
             Some(Rc::new(ConceptVectorSet { model_id: vectors.model_id.borrow().clone(), vectors: Rc::new(vectors.vectors.borrow().clone()) }))
         }),
-        params: None,
         pause: Some(at_once()),
-        logger: None,
     });
     let _ = live.on_change(Rc::new(move || changed.changes.set(changed.changes.get() + 1)));
     let family_of = |id: &str| live.family_of(id).map(|members| sorted(members.iter().cloned()));

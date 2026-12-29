@@ -12,7 +12,7 @@
 //!   slugs ("person-personematotaro") are no names. Surveys (`is_survey_entry`) are no one's own position, nor research notes.
 //! - Only when no entry of that Person is behind the concept already, and only the Person's entry most about it: the one linking the most concepts that
 //!   share a topic word with it (`family_words`, common words aside), at least one; the newest on a tie.
-use super::concept_families::{FamilyVocabulary, family_vocabulary, family_words};
+use super::concept_families::{FAMILY_TYPES, family_vocabulary, family_words};
 use super::contradictions::is_survey_entry;
 use super::graph::{GraphConcept, GraphEdge, authored_by_person, person_author_keys};
 use indexmap::{IndexMap, IndexSet};
@@ -22,9 +22,6 @@ use std::cell::RefCell;
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
-
-/// Types an attributed entry is read for (concept summaries' `CLAIM_TYPES`).
-const ATTRIBUTED_TYPES: &[&str] = &["Tactic", "Tool", "Metric", "Result", "Guideline"];
 
 /// One entry attributed to a concept.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -47,21 +44,12 @@ pub struct ConceptAttributionInput<'a> {
     pub entries: &'a [Rc<KnowledgeEntryMeta>],
     /// The concepts (the graph's ids) linked to an entry.
     pub concepts_of_entry: &'a dyn Fn(&str) -> Rc<[String]>,
-    /// Topic word counts (`None`: of `concepts`' names).
-    pub vocabulary: Option<&'a FamilyVocabulary>,
 }
 
 /// For every claim concept (the graph's ids) the entries attributed to it, in a stable order.
 pub fn concept_attributions(input: ConceptAttributionInput<'_>) -> IndexMap<String, Vec<ConceptAttribution>> {
     let by_id: HashMap<&str, &Rc<GraphConcept>> = input.concepts.iter().map(|concept| (concept.id(), concept)).collect();
-    let computed;
-    let vocabulary = match input.vocabulary {
-        Some(vocabulary) => vocabulary,
-        None => {
-            computed = family_vocabulary(input.concepts.iter().map(|concept| concept.name()));
-            &computed
-        }
-    };
+    let vocabulary = family_vocabulary(input.concepts.iter().map(|concept| concept.name()));
     let words_memo: RefCell<HashMap<String, Rc<IndexSet<String>>>> = RefCell::default();
     // The telling topic words of a concept's names: common and frequent ones aside.
     let words_of = |concept: &GraphConcept| {
@@ -98,8 +86,7 @@ pub fn concept_attributions(input: ConceptAttributionInput<'_>) -> IndexMap<Stri
         let person_id = (input.canonical)(&edge.from);
         let concept_id = (input.canonical)(&edge.to);
         let (Some(own), Some(concept)) = (own_entries.get(person_id.as_str()), by_id.get(concept_id.as_str())) else { continue };
-        let is_person = by_id.get(person_id.as_str()).is_some_and(|person| person.concept_type() == "Person");
-        if !ATTRIBUTED_TYPES.contains(&concept.concept_type()) || !is_person {
+        if !FAMILY_TYPES.contains(&concept.concept_type()) {
             continue;
         }
         if !seen.insert((person_id.clone(), concept_id.clone())) {
