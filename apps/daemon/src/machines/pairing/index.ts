@@ -443,15 +443,18 @@ function literalHosts(text: string): string[] {
   return names;
 }
 
-/** `ssh -G`'s answer: only the fields pairing reads. `proxied` when a ProxyJump or ProxyCommand is set. */
+/**
+ * `ssh -G`'s answer: only the fields pairing reads. `user` is any account name ssh logs in with
+ * (`CORP\bob`, `John Doe`); `proxied` when a ProxyJump or ProxyCommand is set.
+ */
 function parseSshConfig(text: string): { user: string | null; port: number | null; hostname: string | null; proxied: boolean } {
   let user: string | null = null;
   let port: number | null = null;
   let hostname: string | null = null;
   let proxied = false;
   for (const line of text.split("\n")) {
-    const [key, value] = line.trim().split(/\s+/, 2);
-    if (key === "user" && value && USER_PATTERN.test(value)) user = value;
+    const [, key, value] = /^(\S+)\s+(.+)$/.exec(line.trim()) ?? [];
+    if (key === "user" && value) user = value;
     if (key === "port" && value && /^\d{1,5}$/.test(value)) port = Number(value);
     if (key === "hostname" && value) hostname = value.toLowerCase().replace(/\.$/, "");
     if ((key === "proxyjump" || key === "proxycommand") && value && value !== "none") proxied = true;

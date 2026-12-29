@@ -176,9 +176,8 @@ pub fn probe_result(facts: &IndexMap<String, String>, context: &ProbeContext, pr
             format!(
                 "Automatic sign-in is off on {machine_name}, so after a restart nothing runs in its desktop session (Android emulators need it) until {user} signs in there."
             ),
-            // TS loses the backslashes of the registry path (its template literal does not escape them).
             format!(
-                "Turn on automatic sign-in for {user} on {machine_name}: run Sysinternals Autologon (autologon.exe, which keeps the password encrypted), or, for an account without a password, set AutoAdminLogon=1 and DefaultUserName={user} under HKLMSOFTWAREMicrosoftWindows NTCurrentVersionWinlogon. Then restart {machine_name}."
+                "Turn on automatic sign-in for {user} on {machine_name}: run Sysinternals Autologon (autologon.exe, which keeps the password encrypted), or, for an account without a password, set AutoAdminLogon=1 and DefaultUserName={user} under HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon. Then restart {machine_name}."
             ),
         ));
     } else if desktop == Some("none") {

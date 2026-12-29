@@ -126,7 +126,7 @@ export function probeResult(facts: ReadonlyMap<string, string>, context: ProbeCo
     add(
       "no-desktop-session",
       `Automatic sign-in is off on ${machineName}, so after a restart nothing runs in its desktop session (Android emulators need it) until ${user} signs in there.`,
-      `Turn on automatic sign-in for ${user} on ${machineName}: run Sysinternals Autologon (autologon.exe, which keeps the password encrypted), or, for an account without a password, set AutoAdminLogon=1 and DefaultUserName=${user} under HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon. Then restart ${machineName}.`
+      `Turn on automatic sign-in for ${user} on ${machineName}: run Sysinternals Autologon (autologon.exe, which keeps the password encrypted), or, for an account without a password, set AutoAdminLogon=1 and DefaultUserName=${user} under HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon. Then restart ${machineName}.`
     );
   } else if (desktop === "none") {
     add("no-desktop-session", `Nobody is signed in at ${machineName}'s screen right now, so programs that need its desktop can't start there.`, `Restart ${machineName} (automatic sign-in then signs ${desktopUser} in), or sign in at it.`);

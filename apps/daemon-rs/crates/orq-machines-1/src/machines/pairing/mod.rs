@@ -562,6 +562,7 @@ fn literal_hosts(text: &str) -> Vec<String> {
 /// `ssh -G`'s answer: only the fields pairing reads.
 #[derive(Default)]
 struct SshConfig {
+    /// Any account name ssh logs in with (`CORP\bob`, `John Doe`).
     user: Option<String>,
     port: Option<i64>,
     hostname: Option<String>,
@@ -571,12 +572,13 @@ struct SshConfig {
 fn parse_ssh_config(text: &str) -> SshConfig {
     let mut config = SshConfig::default();
     for line in text.split('\n') {
-        let [key, value] = re!(r"\s+").split_limit(str16::trim(line), 2)[..] else { continue };
-        match key {
-            "user" if user_pattern().test(value) => config.user = Some(value.to_owned()),
+        let Some(entry) = re!(r"^(\S+)\s+(.+)$").exec(str16::trim(line)) else { continue };
+        let value = entry.str(2);
+        match entry.str(1) {
+            "user" => config.user = Some(value.to_owned()),
             "port" if re!(r"^\d{1,5}$").test(value) => config.port = value.parse().ok(),
-            "hostname" if !value.is_empty() => config.hostname = Some(plain_host(value)),
-            "proxyjump" | "proxycommand" if !value.is_empty() && value != "none" => config.proxied = true,
+            "hostname" => config.hostname = Some(plain_host(value)),
+            "proxyjump" | "proxycommand" if value != "none" => config.proxied = true,
             _ => {}
         }
     }

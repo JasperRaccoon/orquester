@@ -291,6 +291,28 @@ test("a Windows machine is confirmed by cmd.exe and paired by PowerShell reading
   assert.deepEqual(probe.problems, []);
 });
 
+test("a ~/.ssh/config user Orquester wouldn't accept typed is still the one the problems name", async (t) => {
+  for (const user of ["CORP\\bob", "John Doe"]) {
+    let run: SshRunResult = { code: 0, stdout: "", stderr: "orq-probe: autologon=off\r\n", timedOut: false };
+    const { pairing, home } = await setup(t, {
+      known: "same",
+      windows: true,
+      aliases: { minipc: `host minipc\nuser ${user}\nhostname ${ADDRESS}\nport 22\n` },
+      bootstrap: () => run
+    });
+    await mkdir(join(home, ".ssh"), { recursive: true });
+    await writeFile(join(home, ".ssh", "config"), "Host minipc\n");
+    assert.equal((await pairing.pairOverSsh({ ...MINI_PC, ssh: {} }, {})).status, "pairing");
+    const fix = pairing.lastProbe(MINI_PC.machineId)!.problems[0]!.fix!;
+    assert.ok(fix.startsWith(`Turn on automatic sign-in for ${user} on minipc`), fix);
+
+    // A command to paste leaves such a user to ~/.ssh/config: a shell would drop its backslash or split it.
+    run = { code: 255, stdout: "", stderr: "Permission denied (publickey).\r\n", timedOut: false };
+    const refused = await pairing.pairOverSsh({ ...MINI_PC, ssh: {} }, {});
+    assert.match(refused.status === "failed" ? refused.problem.fix! : "", /`ssh-copy-id -i \S+ minipc`/);
+  }
+});
+
 test("Windows gaps are named with their fixes, and a non-administrator is refused naming the account", async (t) => {
   const gaps = ["orq-probe: sudo=yes", "orq-probe: whpx=off", "orq-probe: autologon=off", "orq-probe: desktop=none", "orq-probe: desktop-helper=installed"].join("\r\n");
   const machine = await setup(t, { known: "same", windows: true, bootstrap: () => ({ code: 0, stdout: "", stderr: `${gaps}\r\n`, timedOut: false }) });
@@ -301,7 +323,7 @@ test("Windows gaps are named with their fixes, and a non-administrator is refuse
     ["whpx-off", "no-desktop-session"]
   );
   assert.match(problems[0]!.fix!, /Enable-WindowsOptionalFeature -Online -FeatureName HypervisorPlatform/);
-  assert.match(problems[1]!.fix!, /Autologon.*DefaultUserName=user/s);
+  assert.match(problems[1]!.fix!, /Autologon.*DefaultUserName=user under HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon\./s);
   assert.ok(!/password=|DefaultPassword/i.test(JSON.stringify(problems)), "no fix asks to store a password in the registry");
 
   const refused = await setup(t, {

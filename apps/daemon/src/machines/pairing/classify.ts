@@ -40,8 +40,9 @@ function where(context: SshFailureContext): string {
   return context.destination === context.machineName && !port ? context.machineName : `${context.machineName} (${context.destination}${port})`;
 }
 
+/** A user a shell would split or unescape (`CORP\bob`) can only come from `~/.ssh/config`, which applies it without being named. */
 function login(context: SshFailureContext): string {
-  return context.user ? `${context.user}@${context.destination}` : context.destination;
+  return context.user && /^[\w.@$-]+$/.test(context.user) ? `${context.user}@${context.destination}` : context.destination;
 }
 
 /**

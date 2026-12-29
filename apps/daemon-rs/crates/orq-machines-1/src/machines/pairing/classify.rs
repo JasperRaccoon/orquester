@@ -39,7 +39,8 @@ pub fn classify_ssh_failure(result: &SshRunResult, context: &SshFailureContext) 
         return None;
     }
     let user = context.user.as_deref().filter(|user| !user.is_empty());
-    let login = user.map_or_else(|| destination.clone(), |user| format!("{user}@{destination}"));
+    // A user a shell would split or unescape (`CORP\bob`) can only come from `~/.ssh/config`, which applies it without being named.
+    let login = user.filter(|user| re!(r"^[\w.@$-]+$").test(user)).map_or_else(|| destination.clone(), |user| format!("{user}@{destination}"));
     let port = context.port.filter(|port| *port != 22).map(|port| format!(":{port}")).unwrap_or_default();
     // `jasper` or `jasper (jasper.tail1234.ts.net:2222)`: what the owner recognizes.
     let where_ =
