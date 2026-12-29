@@ -73,6 +73,18 @@ fn a_repos_own_mise_config_is_installed() {
     assert!(result.notes.join("\n").contains("Ignored the version in .node-version"));
 }
 
+/// an .nvmrc that names an LTS line installs that line; one no build knows is ignored with a note
+#[test]
+fn an_nvmrc_lts_line_installs_that_line() {
+    let install = |nvmrc: &str| plan(&[(".nvmrc", nvmrc)]).commands[1].label.clone();
+    assert_eq!(install("lts/iron\n"), "mise use -g node@20");
+    assert_eq!(install("lts/Jod\n"), "mise use -g node@22");
+    assert_eq!(install("lts/*\n"), "mise use -g node@lts");
+    let unknown = plan(&[(".nvmrc", "lts/nosuchline\n")]);
+    assert_eq!(unknown.mode, ToolchainPlanMode::None);
+    assert!(unknown.notes.join("\n").contains("Ignored the version in .nvmrc"));
+}
+
 /// nothing to do, and Windows, are reported as such
 #[test]
 fn nothing_to_do_and_windows_are_reported() {
@@ -247,7 +259,7 @@ async fn node_already_there_changes_nothing() {
     assert!(fs::read_file(&stubs.at(".profile")).await.is_err());
 }
 
-/// no Node.js: mise installs the LTS globally and the profiles get its shims and npm's global bin, once
+/// no Node.js: mise installs the LTS globally and the profiles get its shims and npm's global bin, once; the package manager is left alone
 #[rt::test]
 async fn mise_installs_node_and_the_profiles_get_its_shims_once() {
     let stubs = node_stubs(NodeStubsOptions::default()).await;
@@ -273,14 +285,6 @@ async fn libatomic_goes_in_before_node() {
     assert!(re!("^apt-get install .*libatomic1$", "m").test(&read(&stubs.log).await));
 }
 
-/// no Node.js and system packages off limits (the owner's own machine): the package manager is left alone
-#[rt::test]
-async fn system_packages_off_limits_leave_the_package_manager_alone() {
-    let stubs = node_stubs(NodeStubsOptions::default()).await;
-    assert_eq!(stubs.run(false).await.code, 0);
-    assert!(!read(&stubs.log).await.contains("apt-get"));
-}
-
 /// libatomic that cannot be installed does not stop the Node.js install: an image may have it already
 #[rt::test]
 async fn a_failed_libatomic_install_does_not_stop_node() {
@@ -288,6 +292,24 @@ async fn a_failed_libatomic_install_does_not_stop_node() {
     let ran = stubs.run(true).await;
     assert_eq!(ran.code, 0, "{}", ran.out);
     assert!(re!("^mise use -g node@lts$", "m").test(&read(&stubs.log).await));
+}
+
+/// a Node.js without corepack gets it from npm, and pnpm is on the PATH of the install after it
+#[rt::test]
+async fn corepack_comes_from_npm_where_node_lacks_it() {
+    let stubs = node_stubs(NodeStubsOptions { node: true, ..Default::default() }).await;
+    let (bin, log) = (&stubs.bin, &stubs.log);
+    fs::symlink("/bin/mkdir", &join(&[bin, "mkdir"])).await.unwrap();
+    // npm puts corepack in its prefix; corepack puts pnpm in the install directory it is given.
+    stub(bin, "pnpm.src", &format!(r#"echo "pnpm $*" >> "{log}""#)).await;
+    stub(bin, "corepack.src", &format!(r#"[ "$1" != enable ] || /bin/cp "{bin}/pnpm.src" "$3/pnpm""#)).await;
+    let npm = format!("echo \"npm $1 $2\" >> \"{log}\"\n/bin/cp \"{bin}/corepack.src\" \"$HOME/.npm-global/bin/corepack\"");
+    stub(bin, "npm", &npm).await;
+    for command in plan(&[("pnpm-lock.yaml", "")]).commands {
+        let ran = run(command.script, &[("HOME", stubs.home.path()), ("PATH", bin)]).await;
+        assert_eq!(ran.code, 0, "{}: {}", command.label, ran.out);
+    }
+    assert_eq!(read(log).await, "npm install -g\npnpm install --frozen-lockfile\n");
 }
 
 /// a failed Node.js install fails the node script

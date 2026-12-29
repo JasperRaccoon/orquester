@@ -72,14 +72,29 @@ export interface ToolchainInput {
   contents: Readonly<Record<string, string>>;
 }
 
-/** Where mise puts itself and its shims; prepended to PATH in every command. */
-const PATH_PREAMBLE = 'export PATH="$HOME/.local/bin:$HOME/.local/share/mise/shims:$PATH" MISE_YES=1';
+/** Where mise puts itself and its shims, and npm's and corepack's global commands; prepended to PATH in every command. */
+const PATH_PREAMBLE = 'export PATH="$HOME/.local/bin:$HOME/.local/share/mise/shims:$HOME/.npm-global/bin:$PATH" MISE_YES=1';
 const ENSURE_MISE = "command -v mise >/dev/null 2>&1 || curl -fsSL https://mise.run | sh";
 const SHIMS_MARKER = "# orquester: mise shims";
 const SHIMS_LINE = `export PATH="$HOME/.local/share/mise/shims:$PATH" ${SHIMS_MARKER}`;
 const NPM_GLOBAL_MARKER = "# orquester: npm global bin";
 /** Where the box's agent CLI installs put npm's global packages (`ensureBoxAgentCli`). */
 const NPM_GLOBAL_LINE = `export PATH="$HOME/.npm-global/bin:$PATH" ${NPM_GLOBAL_MARKER}`;
+
+/** Node.js's LTS lines by codename, as version files name them (`lts/iron`). */
+const NODE_LTS_MAJORS: Readonly<Record<string, string>> = {
+  argon: "4",
+  boron: "6",
+  carbon: "8",
+  dubnium: "10",
+  erbium: "12",
+  fermium: "14",
+  gallium: "16",
+  hydrogen: "18",
+  iron: "20",
+  jod: "22",
+  krypton: "24"
+};
 
 const VERSION_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/;
 
@@ -109,9 +124,27 @@ function firstToken(text: string | undefined): string | null {
 function nodeVersion(text: string | undefined): string | null {
   const token = firstToken(text);
   if (token === null) return null;
-  if (/^lts/i.test(token)) return "lts";
+  if (/^lts(\/\*)?$/i.test(token)) return "lts";
+  const line = /^lts\/([a-z]+)$/i.exec(token)?.[1]?.toLowerCase();
+  // A line this build does not know stays as written, which `addTool` ignores with a note.
+  if (line !== undefined) return NODE_LTS_MAJORS[line] ?? token;
   if (token === "node" || token === "stable" || token === "latest") return "latest";
   return token.replace(/^v/i, "");
+}
+
+/**
+ * corepack's pnpm and yarn in npm's global dir under the home, which needs no root and is on the PATH of
+ * every command here. corepack itself comes from npm where Node.js does not bundle it (25 and later);
+ * `--force` replaces a pnpm or yarn installed there, as `corepack enable` does.
+ */
+function corepackScript(): string {
+  return script(
+    ensureTool("node", "node@lts"),
+    'mkdir -p "$HOME/.npm-global/bin"',
+    ...persistLine(NPM_GLOBAL_MARKER, NPM_GLOBAL_LINE),
+    'corepack --version >/dev/null 2>&1 || npm install -g --force --prefix "$HOME/.npm-global" corepack',
+    'corepack enable --install-directory "$HOME/.npm-global/bin"'
+  );
 }
 
 function goVersion(text: string | undefined): string | null {
@@ -315,7 +348,7 @@ export function planToolchain(input: ToolchainInput): ToolchainPlan {
   }
 
   if (packageManagerOf(contents["package.json"]) !== null || has("pnpm-lock.yaml") || has("yarn.lock")) {
-    commands.push({ label: "corepack enable", script: script(ensureTool("node", "node@lts"), "corepack enable") });
+    commands.push({ label: "corepack enable", script: corepackScript() });
   }
   if (has("pnpm-lock.yaml")) {
     commands.push({ label: "pnpm install --frozen-lockfile", script: script("pnpm install --frozen-lockfile") });

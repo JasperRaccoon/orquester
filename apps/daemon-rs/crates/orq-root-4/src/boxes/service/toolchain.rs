@@ -85,14 +85,29 @@ pub struct ToolchainInput {
     pub contents: IndexMap<String, String>,
 }
 
-/// Where mise puts itself and its shims; prepended to PATH in every command.
-const PATH_PREAMBLE: &str = r#"export PATH="$HOME/.local/bin:$HOME/.local/share/mise/shims:$PATH" MISE_YES=1"#;
+/// Where mise puts itself and its shims, and npm's and corepack's global commands; prepended to PATH in every command.
+const PATH_PREAMBLE: &str = r#"export PATH="$HOME/.local/bin:$HOME/.local/share/mise/shims:$HOME/.npm-global/bin:$PATH" MISE_YES=1"#;
 const ENSURE_MISE: &str = "command -v mise >/dev/null 2>&1 || curl -fsSL https://mise.run | sh";
 const SHIMS_MARKER: &str = "# orquester: mise shims";
 const SHIMS_LINE: &str = r#"export PATH="$HOME/.local/share/mise/shims:$PATH" # orquester: mise shims"#;
 const NPM_GLOBAL_MARKER: &str = "# orquester: npm global bin";
 /// Where the box's agent CLI installs put npm's global packages (`ensureBoxAgentCli`).
 const NPM_GLOBAL_LINE: &str = r#"export PATH="$HOME/.npm-global/bin:$PATH" # orquester: npm global bin"#;
+
+/// Node.js's LTS lines by codename, as version files name them (`lts/iron`).
+const NODE_LTS_MAJORS: &[(&str, &str)] = &[
+    ("argon", "4"),
+    ("boron", "6"),
+    ("carbon", "8"),
+    ("dubnium", "10"),
+    ("erbium", "12"),
+    ("fermium", "14"),
+    ("gallium", "16"),
+    ("hydrogen", "18"),
+    ("iron", "20"),
+    ("jod", "22"),
+    ("krypton", "24"),
+];
 
 fn script<S: Into<String>>(lines: impl IntoIterator<Item = S>) -> String {
     let lines: Vec<String> = std::iter::once(PATH_PREAMBLE.to_owned()).chain(lines.into_iter().map(Into::into)).collect();
@@ -125,13 +140,29 @@ fn first_token(text: Option<&str>) -> Option<String> {
 
 fn node_version(text: Option<&str>) -> Option<String> {
     let token = first_token(text)?;
-    if re!(r"^lts", "i").test(&token) {
+    if re!(r"^lts(/\*)?$", "i").test(&token) {
         return Some("lts".into());
+    }
+    if let Some(line) = re!(r"^lts/([a-z]+)$", "i").exec(&token).map(|found| found.str(1).to_lowercase()) {
+        // A line this build does not know stays as written, which `plan_toolchain` ignores with a note.
+        let major = NODE_LTS_MAJORS.iter().find(|(codename, _)| *codename == line).map(|(_, major)| (*major).to_owned());
+        return Some(major.unwrap_or(token));
     }
     if token == "node" || token == "stable" || token == "latest" {
         return Some("latest".into());
     }
     Some(re!(r"^v", "i").replace(&token, ""))
+}
+
+/// corepack's pnpm and yarn in npm's global dir under the home, which needs no root and is on the PATH of every command here. corepack
+/// itself comes from npm where Node.js does not bundle it (25 and later); `--force` replaces a pnpm or yarn installed there, as
+/// `corepack enable` does.
+fn corepack_script() -> String {
+    let mut lines = vec![ensure_tool("node", "node@lts"), r#"mkdir -p "$HOME/.npm-global/bin""#.into()];
+    lines.extend(persist_line(NPM_GLOBAL_MARKER, NPM_GLOBAL_LINE));
+    lines.push(r#"corepack --version >/dev/null 2>&1 || npm install -g --force --prefix "$HOME/.npm-global" corepack"#.into());
+    lines.push(r#"corepack enable --install-directory "$HOME/.npm-global/bin""#.into());
+    script(lines)
 }
 
 fn go_version(text: Option<&str>) -> Option<String> {
@@ -151,6 +182,7 @@ fn rust_version(toml: Option<&str>, plain: Option<&str>) -> Option<String> {
 fn has_package_manager(text: Option<&str>) -> bool {
     text.and_then(|text| json::parse(text).ok()).is_some_and(|parsed| json::get_str(&parsed, &["packageManager"]).is_some_and(|v| !v.is_empty()))
 }
+
 /// Install bubblewrap (Codex's Linux sandbox) where it is missing: as root or through passwordless sudo, with whichever package
 /// manager the box has. Exits 0 when it cannot (no root, no package manager: a container): the caller treats a failure as a note,
 /// never a failed step.
@@ -336,7 +368,7 @@ pub fn plan_toolchain(input: &ToolchainInput) -> ToolchainPlan {
     }
 
     if has_package_manager(contents("package.json")) || has("pnpm-lock.yaml") || has("yarn.lock") {
-        commands.push(command("corepack enable", script([ensure_tool("node", "node@lts"), "corepack enable".into()])));
+        commands.push(command("corepack enable", corepack_script()));
     }
     if has("pnpm-lock.yaml") {
         commands.push(command("pnpm install --frozen-lockfile", script(["pnpm install --frozen-lockfile"])));

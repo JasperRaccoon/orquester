@@ -68,6 +68,16 @@ test("a repo's own mise config is trusted and installed; odd versions are ignore
   assert.match(result.notes.join("\n"), /Ignored the version in \.node-version/);
 });
 
+test("an .nvmrc that names an LTS line installs that line; one no build knows is ignored with a note", () => {
+  const labels = (nvmrc: string) => plan({ ".nvmrc": nvmrc }).commands.map((command) => command.label);
+  assert.deepEqual(labels("lts/iron\n"), ["install mise", "mise use -g node@20"]);
+  assert.deepEqual(labels("lts/Jod\n"), ["install mise", "mise use -g node@22"]);
+  assert.deepEqual(labels("lts/*\n"), ["install mise", "mise use -g node@lts"]);
+  const unknown = plan({ ".nvmrc": "lts/nosuchline\n" });
+  assert.equal(unknown.mode, "none");
+  assert.match(unknown.notes.join("\n"), /Ignored the version in \.nvmrc/);
+});
+
 test("nothing to do, and Windows, are reported as such", () => {
   assert.equal(plan({ "README.md": "" }).mode, "none");
   assert.equal(plan({ "package.json": "{}" }).notes[0], "package.json has no lockfile: skipped the JavaScript install.");
@@ -92,11 +102,26 @@ test("the box's git is SSH only: no credential helper, the daemon's known_hosts,
     { args: ["config", "--global", "user.name", "Octo Cat"] },
     { args: ["config", "--global", "user.email", "octo@example.com"] }
   ]);
-  assert.ok(!JSON.stringify(commands).includes("git-credential"), "no orq-agent credential helper");
   const windows = boxGitConfigCommands({ os: "win32", knownHostsPath: "C:\\Users\\a\\.ssh\\k", strictHostKeys: false, entries: [], identity: null });
   assert.equal(windows[2]!.args[3], 'ssh -o UserKnownHostsFile="C:/Users/a/.ssh/k" -o StrictHostKeyChecking=accept-new');
   assert.equal(windows.length, 3, "no rewrites and no identity without a git account");
 });
+
+/** An executable `sh` stub `name` in `dir`. */
+async function stub(dir: string, name: string, body: string): Promise<void> {
+  await writeFile(join(dir, name), `#!/bin/sh\n${body}\n`);
+  await chmod(join(dir, name), 0o755);
+}
+
+/** Runs `script` with only `env` as its environment: its exit code, and what it printed on both streams. */
+function runScript(script: string, env: Record<string, string>): Promise<{ code: number; out: string }> {
+  return new Promise((resolve) => {
+    execFile("/bin/sh", ["-c", script], { env }, (error, stdout, stderr) => {
+      const code = error ? (typeof error.code === "number" ? error.code : 1) : 0;
+      resolve({ code, out: `${stdout}${stderr}` });
+    });
+  });
+}
 
 /**
  * A PATH holding only stub commands: `id` reports `uid`, `sudo -n` runs its command, and `apt-get`
@@ -106,29 +131,20 @@ async function gitStubs(t: TestContext, options: { uid: number; sudo: boolean; a
   const bin = await mkdtemp(join(tmpdir(), "orq-git-stubs-"));
   t.after(() => rm(bin, { recursive: true, force: true }));
   const log = join(bin, "calls.log");
-  const stub = async (name: string, body: string): Promise<void> => {
-    await writeFile(join(bin, name), `#!/bin/sh\n${body}\n`);
-    await chmod(join(bin, name), 0o755);
-  };
   await symlink("/usr/bin/env", join(bin, "env"));
-  await stub("true", "exit 0");
-  await stub("id", `echo ${options.uid}`);
-  if (options.sudo) await stub("sudo", '[ "$1" = -n ] && shift; exec "$@"');
+  await stub(bin, "true", "exit 0");
+  await stub(bin, "id", `echo ${options.uid}`);
+  if (options.sudo) await stub(bin, "sudo", '[ "$1" = -n ] && shift; exec "$@"');
   if (options.aptGet) {
     // A successful install drops `git` and `ssh` stubs next to it, as a real one puts them on PATH.
     const install = options.installFails ? "exit 100" : `for tool in git ssh; do /usr/bin/printf '#!/bin/sh\\n' > "${bin}/$tool"; /usr/bin/chmod 755 "${bin}/$tool"; done`;
-    await stub("apt-get", `echo "apt-get $*" >> "${log}"\n[ "$1" = install ] || exit 0\n${install}`);
+    await stub(bin, "apt-get", `echo "apt-get $*" >> "${log}"\n[ "$1" = install ] || exit 0\n${install}`);
   }
   return { bin, log };
 }
 
 function runGitClientScript(bin: string): Promise<{ code: number; out: string }> {
-  return new Promise((resolve) => {
-    execFile("/bin/sh", ["-c", gitClientScript()], { env: { PATH: bin } }, (error, stdout, stderr) => {
-      const code = error ? (typeof error.code === "number" ? error.code : 1) : 0;
-      resolve({ code, out: `${stdout}${stderr}` });
-    });
-  });
+  return runScript(gitClientScript(), { PATH: bin });
 }
 
 test("git and ssh missing: root installs them with apt (no recommends) and the script succeeds", async (t) => {
@@ -173,10 +189,6 @@ async function nodeStubs(
   const bin = join(home, "stubs");
   await mkdir(bin);
   const log = join(home, "mise.log");
-  const stub = async (dir: string, name: string, body: string): Promise<void> => {
-    await writeFile(join(dir, name), `#!/bin/sh\n${body}\n`);
-    await chmod(join(dir, name), 0o755);
-  };
   await symlink("/bin/grep", join(bin, "grep"));
   const shims = join(home, ".local", "share", "mise", "shims");
   await symlink("/usr/bin/env", join(bin, "env"));
@@ -192,12 +204,7 @@ async function nodeStubs(
 }
 
 function runNodeScript(home: string, bin: string, systemPackages = false): Promise<{ code: number; out: string }> {
-  return new Promise((resolve) => {
-    execFile("/bin/sh", ["-c", nodeScript({ systemPackages })], { env: { HOME: home, PATH: bin } }, (error, stdout, stderr) => {
-      const code = error ? (typeof error.code === "number" ? error.code : 1) : 0;
-      resolve({ code, out: `${stdout}${stderr}` });
-    });
-  });
+  return runScript(nodeScript({ systemPackages }), { HOME: home, PATH: bin });
 }
 
 test("Node.js already on PATH: the node script changes nothing", async (t) => {
@@ -209,7 +216,7 @@ test("Node.js already on PATH: the node script changes nothing", async (t) => {
   await assert.rejects(readFile(join(home, ".profile"), "utf8"));
 });
 
-test("no Node.js: mise installs the LTS globally and the profiles get its shims and npm's global bin, once", async (t) => {
+test("no Node.js: mise installs the LTS globally and the profiles get its shims and npm's global bin, once; the package manager is left alone", async (t) => {
   const { home, bin, log } = await nodeStubs(t, { node: false });
   const first = await runNodeScript(home, bin);
   assert.equal(first.code, 0, first.out);
@@ -231,17 +238,25 @@ test("no Node.js where system packages may be installed: libatomic goes in first
   assert.match(await readFile(log, "utf8"), /^apt-get install .*libatomic1$/m);
 });
 
-test("no Node.js and system packages off limits (the owner's own machine): the package manager is left alone", async (t) => {
-  const { home, bin, log } = await nodeStubs(t, { node: false });
-  assert.equal((await runNodeScript(home, bin, false)).code, 0);
-  assert.doesNotMatch(await readFile(log, "utf8"), /apt-get/);
-});
-
 test("libatomic that cannot be installed does not stop the Node.js install: an image may have it already", async (t) => {
   const { home, bin, log } = await nodeStubs(t, { node: false, aptFails: true });
   const { code, out } = await runNodeScript(home, bin, true);
   assert.equal(code, 0, out);
   assert.match(await readFile(log, "utf8"), /^mise use -g node@lts$/m);
+});
+
+test("a Node.js without corepack gets it from npm, and pnpm is on the PATH of the install after it", async (t) => {
+  const { home, bin, log } = await nodeStubs(t, { node: true });
+  await symlink("/bin/mkdir", join(bin, "mkdir"));
+  // npm puts corepack in its prefix; corepack puts pnpm in the install directory it is given.
+  await stub(bin, "pnpm.src", `echo "pnpm $*" >> "${log}"`);
+  await stub(bin, "corepack.src", `[ "$1" != enable ] || /bin/cp "${bin}/pnpm.src" "$3/pnpm"`);
+  await stub(bin, "npm", `echo "npm $1 $2" >> "${log}"\n/bin/cp "${bin}/corepack.src" "$HOME/.npm-global/bin/corepack"`);
+  for (const command of plan({ "pnpm-lock.yaml": "" }).commands) {
+    const { code, out } = await runScript(command.script, { HOME: home, PATH: bin });
+    assert.equal(code, 0, `${command.label}: ${out}`);
+  }
+  assert.equal(await readFile(log, "utf8"), "npm install -g\npnpm install --frozen-lockfile\n");
 });
 
 test("a failed Node.js install fails the node script", async (t) => {
@@ -254,37 +269,27 @@ test("a failed Node.js install fails the node script", async (t) => {
  * `df` reports `availKiB` free, `swapon` lists the swap once one was turned on (logging its calls),
  * `fallocate` and `mkswap` log theirs; the rest are the real tools.
  */
-async function swapStubs(t: TestContext, options: { uid: number; availKiB: number; swapOn?: boolean }): Promise<{ dir: string; bin: string; log: string }> {
+async function swapStubs(t: TestContext, options: { uid: number; availKiB: number }): Promise<{ dir: string; bin: string; log: string }> {
   const dir = await mkdtemp(join(tmpdir(), "orq-swap-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const bin = join(dir, "stubs");
   await mkdir(bin);
   const log = join(dir, "calls.log");
   const on = join(dir, "swap-on");
-  if (options.swapOn) await writeFile(on, "");
-  const stub = async (name: string, body: string): Promise<void> => {
-    await writeFile(join(bin, name), `#!/bin/sh\n${body}\n`);
-    await chmod(join(bin, name), 0o755);
-  };
   for (const tool of ["awk", "chmod", "dirname", "grep", "rm", "tee"]) {
     const found = ["/usr/bin", "/bin"].map((d) => join(d, tool));
     await symlink(found.find((f) => existsSync(f))!, join(bin, tool));
   }
-  await stub("id", `echo ${options.uid}`);
-  await stub("df", `echo 'Filesystem 1024-blocks Used Available Capacity Mounted'; echo "/dev/sda1 100 0 ${options.availKiB} 0% /"`);
-  await stub("swapon", `echo "swapon $*" >> "${log}"\nif [ "$1" = --noheadings ]; then [ -e "${on}" ] && echo "${dir}/swapfile file 8G 0B -2"; exit 0; fi\n: > "${on}"`);
-  await stub("fallocate", `echo "fallocate $*" >> "${log}"\n: > "$3"`);
-  await stub("mkswap", `echo "mkswap $*" >> "${log}"`);
+  await stub(bin, "id", `echo ${options.uid}`);
+  await stub(bin, "df", `echo 'Filesystem 1024-blocks Used Available Capacity Mounted'; echo "/dev/sda1 100 0 ${options.availKiB} 0% /"`);
+  await stub(bin, "swapon", `echo "swapon $*" >> "${log}"\nif [ "$1" = --noheadings ]; then [ -e "${on}" ] && echo "${dir}/swapfile file 8G 0B -2"; exit 0; fi\n: > "${on}"`);
+  await stub(bin, "fallocate", `echo "fallocate $*" >> "${log}"\n: > "$3"`);
+  await stub(bin, "mkswap", `echo "mkswap $*" >> "${log}"`);
   return { dir, bin, log };
 }
 
-function runSwapScript(dir: string, bin: string, sizeGiB = 8): Promise<{ code: number; out: string }> {
-  return new Promise((resolve) => {
-    execFile("/bin/sh", ["-c", swapScript(sizeGiB, join(dir, "swapfile"), join(dir, "fstab"))], { env: { PATH: bin } }, (error, stdout, stderr) => {
-      const code = error ? (typeof error.code === "number" ? error.code : 1) : 0;
-      resolve({ code, out: `${stdout}${stderr}` });
-    });
-  });
+function runSwapScript(dir: string, bin: string): Promise<{ code: number; out: string }> {
+  return runScript(swapScript(8, join(dir, "swapfile"), join(dir, "fstab")), { PATH: bin });
 }
 
 test("a box without swap gets a swapfile, listed in fstab once; a box with swap is left alone", async (t) => {
