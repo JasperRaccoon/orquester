@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { GitBranch, Info } from "lucide-react";
 import type { GitBranchesResponse, GitStatusResponse } from "@orquester/api";
-import { ApiError } from "../../lib/api-client";
+import { boxesErrorText } from "../../lib/boxes/errors";
 import { EmptyState } from "../main/EmptyState";
 import { Segmented } from "../ui";
 import { ChangesPanel } from "./ChangesPanel";
@@ -38,14 +38,6 @@ const AUTO_FETCH_INTERVAL_MS = 60_000;
  */
 const STATUS_POLL_MS = 3000;
 const WATCHED_POLL_MS = 30_000;
-
-/** Best human-readable message for a failed git op: daemon's message, else generic. */
-const opErrorMessage = (error: unknown): string => {
-  if (error instanceof ApiError && error.serverMessage) {
-    return error.serverMessage;
-  }
-  return error instanceof Error && error.message ? error.message : "Git operation failed.";
-};
 
 /**
  * Root of the Git tab (GitHub-Desktop style). Owns the repo's status + branches
@@ -214,7 +206,7 @@ export const GitView: React.FC<{ projectPath: string; active?: boolean }> = ({
       try {
         await op();
       } catch (err) {
-        setError(opErrorMessage(err));
+        setError(boxesErrorText(err, "Git operation failed."));
       } finally {
         setBusy(null);
         // A manual fetch/pull just hit the remote, so reset the auto-fetch clock
@@ -236,7 +228,7 @@ export const GitView: React.FC<{ projectPath: string; active?: boolean }> = ({
     },
     [api, projectPath, runOp]
   );
-  const onPanelError = useCallback((err: unknown) => setError(opErrorMessage(err)), []);
+  const onPanelError = useCallback((err: unknown) => setError(boxesErrorText(err, "Git operation failed.")), []);
 
   if (status && !status.isRepo) {
     return (

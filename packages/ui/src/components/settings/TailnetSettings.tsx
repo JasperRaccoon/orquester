@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { Check, Copy, ExternalLink, Loader2, Square } from "lucide-react";
 import { useStore } from "zustand";
 import type { MachineProblem, TailnetHttpsStatus, TailnetPreviewShare } from "@orquester/api";
+import { boxesErrorText } from "../../lib/boxes/errors";
 import { copyText } from "../../lib/clipboard";
 import { loadTailnet, setTailnetHttps, setTailnetPreviews, tailnetStore } from "../../lib/tailnet/store";
 import { confirmUsersOfError, problemOfError } from "../../lib/tailnet/validate";
@@ -85,7 +86,7 @@ export const TailnetSettings: React.FC = () => {
     } catch (error) {
       const problem = problemOfError(error);
       if (problem) setActionProblem(problem);
-      else setActionError((error as { serverMessage?: string | null }).serverMessage ?? (error instanceof Error ? error.message : "The request failed."));
+      else setActionError(boxesErrorText(error));
     } finally {
       setBusy(null);
     }
