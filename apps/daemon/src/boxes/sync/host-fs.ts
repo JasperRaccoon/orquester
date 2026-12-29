@@ -37,9 +37,9 @@ export async function orAbsent<T>(operation: Promise<T>): Promise<T | null> {
   }
 }
 
-/** Files larger than this never sync (logged once per walk). */
+/** Files larger than this never sync. */
 export const MAX_SYNC_FILE_BYTES = 64 * 1024 * 1024;
-/** A root with more files than this stops at the cap (logged). */
+/** A walk lists no more files of a root than this. */
 export const MAX_SYNC_FILES_PER_ROOT = 20_000;
 const MAX_DEPTH = 24;
 
@@ -69,11 +69,10 @@ export interface HostTree {
   /** Logical dirs (included ones and everything below them). */
   dirs: Set<string>;
   watch: HostWatchTarget[];
-  /** Paths skipped by the deny list or the size cap (never their content). */
-  skipped: string[];
   /**
-   * Paths whose state could not be read (permissions, I/O errors): nothing at or below them is
-   * known, so a pass neither pushes nor deletes there.
+   * Paths whose state could not be read (permissions, I/O errors) or that are over a limit (file
+   * size, files per root, depth): nothing at or below them is known, so a pass neither pushes nor
+   * deletes there.
    */
   unreadable: string[];
   /** Mirrored top-level links (see {@link HostWalkOptions.mirrorLink}): entry name → the target's realpath. Not descended. */
@@ -98,10 +97,10 @@ export function relOf(root: string, path: string): string | null {
  * Walk `root` under `rule`: only included top-level entries, excluded names skipped, the deny
  * list checked on the logical path and on every realpath. A symlink cycle (a dir whose realpath
  * is already an ancestor's) is not entered. Only a path that is not there counts as absent: one
- * whose state cannot be read lands in `unreadable` (see {@link HostTree.unreadable}).
+ * whose state cannot be read, or that is over a limit, lands in {@link HostTree.unreadable}.
  */
 export async function walkHost(root: string, rule: SyncRule, denyRoots: readonly string[], options: HostWalkOptions = {}): Promise<HostTree> {
-  const tree: HostTree = { files: new Map(), dirs: new Set(), watch: [], skipped: [], unreadable: [], links: new Map() };
+  const tree: HostTree = { files: new Map(), dirs: new Set(), watch: [], unreadable: [], links: new Map() };
   /** `operation`'s result; null when absent; `undefined` (and `path` recorded) when unreadable. */
   const read = async <T>(path: string, operation: Promise<T>): Promise<T | null | undefined> => {
     try {
@@ -116,9 +115,11 @@ export async function walkHost(root: string, rule: SyncRule, denyRoots: readonly
   tree.watch.push({ dir: rootReal, recursive: true, name: null, logical: root });
 
   const visit = async (path: string, rel: string, depth: number, ancestors: ReadonlySet<string>): Promise<void> => {
-    if (tree.files.size >= MAX_SYNC_FILES_PER_ROOT || depth > MAX_DEPTH) return;
-    if (!isSyncedRel(rule, rel)) {
-      if (rule.include.has(rel.split("/")[0]!) && !rule.excluded(rel)) tree.skipped.push(path);
+    if (!isSyncedRel(rule, rel)) return;
+    const full = tree.files.size >= MAX_SYNC_FILES_PER_ROOT;
+    // A top-level entry is looked at in a full tree too: a mirrored link adds no files.
+    if (depth > MAX_DEPTH || (full && depth > 1)) {
+      tree.unreadable.push(path);
       return;
     }
     const link = await read(path, lstat(path));
@@ -128,14 +129,15 @@ export async function walkHost(root: string, rule: SyncRule, denyRoots: readonly
     const real = await read(path, realpath(path));
     if (real === undefined) return;
     if (info === null || real === null) return; // dangling link
-    if (isDeniedRealPath(real, denyRoots) || real.includes(SYNC_TEMP_MARKER)) {
-      tree.skipped.push(path);
-      return;
-    }
+    if (isDeniedRealPath(real, denyRoots) || real.includes(SYNC_TEMP_MARKER)) return;
     if (info.isDirectory()) {
       if (ancestors.has(real)) return;
       if (depth === 1 && link.isSymbolicLink() && options.mirrorLink?.(rel, real, rootReal)) {
         tree.links.set(rel, real);
+        return;
+      }
+      if (full) {
+        tree.unreadable.push(path);
         return;
       }
       const names = await read(path, readdir(path));
@@ -148,8 +150,8 @@ export async function walkHost(root: string, rule: SyncRule, denyRoots: readonly
       return;
     }
     if (!info.isFile()) return;
-    if (info.size > MAX_SYNC_FILE_BYTES) {
-      tree.skipped.push(path);
+    if (full || info.size > MAX_SYNC_FILE_BYTES) {
+      tree.unreadable.push(path);
       return;
     }
     if (link.isSymbolicLink()) tree.watch.push({ dir: dirname(real), recursive: false, name: basename(real), logical: path });
@@ -168,15 +170,17 @@ export async function walkHost(root: string, rule: SyncRule, denyRoots: readonly
 
 /**
  * One logical path, as {@link walkHost} would report it (null = absent, excluded, denied or not a
- * file). A path whose state cannot be read throws: it is never "absent".
+ * file). A path whose state cannot be read, or a file over {@link MAX_SYNC_FILE_BYTES}, throws: it
+ * is never "absent".
  */
 export async function hostFileAt(root: string, rule: SyncRule, path: string, denyRoots: readonly string[]): Promise<HostFile | null> {
   const rel = relOf(root, path);
   if (rel === null || !isSyncedRel(rule, rel)) return null;
   const info = await orAbsent(stat(path));
-  if (info === null || !info.isFile() || info.size > MAX_SYNC_FILE_BYTES) return null;
+  if (info === null || !info.isFile()) return null;
   const real = await orAbsent(realpath(path));
   if (real === null || isDeniedRealPath(real, denyRoots)) return null;
+  if (info.size > MAX_SYNC_FILE_BYTES) throw new Error(`${path} is larger than ${MAX_SYNC_FILE_BYTES} bytes`);
   return { path, rel, real, size: info.size, mtimeMs: info.mtimeMs, mode: info.mode & 0o777 };
 }
 
@@ -195,6 +199,9 @@ export function pathMapKey(paths: BoxPathMap): string {
   return paths.kind === "identity" ? "identity" : `win:${paths.prefix}`;
 }
 
+/** Hashes kept by {@link HostViewHashes}; past it the oldest goes. */
+const MAX_CACHED_HASHES = 50_000;
+
 interface CachedHash {
   size: number;
   mtimeMs: number;
@@ -208,8 +215,6 @@ interface CachedHash {
 export class HostViewHashes {
   private readonly cache = new Map<string, CachedHash>();
 
-  constructor(private readonly maxEntries = 50_000) {}
-
   async hash(file: HostFile, rule: SyncRule, ctx: CodecContext): Promise<string | null> {
     const codecId = rule.codec(file.rel);
     const key = `${codecId}|${pathMapKey(ctx.paths)}|${file.real}`;
@@ -222,7 +227,7 @@ export class HostViewHashes {
       const view = syncCodec(codecId).hostView(await readFile(file.real), ctx);
       hash = view === null ? null : sha256(view);
     }
-    if (this.cache.size >= this.maxEntries) {
+    if (this.cache.size >= MAX_CACHED_HASHES) {
       const oldest = this.cache.keys().next().value;
       if (oldest !== undefined) this.cache.delete(oldest);
     }
@@ -281,7 +286,8 @@ export async function writeHostStreamAtomic(
         bytes += buffer.length;
         if (bytes > options.maxBytes) throw new Error(`more than ${options.maxBytes} bytes`);
         hash.update(buffer);
-        await handle.write(buffer);
+        // Not `write`: that one may write only a part (a disk about to be full) and say so in its result.
+        await handle.writeFile(buffer);
       }
       await handle.sync();
     } finally {

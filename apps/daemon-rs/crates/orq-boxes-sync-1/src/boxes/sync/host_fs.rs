@@ -31,9 +31,9 @@ pub fn or_absent<T>(result: Result<T>) -> Result<Option<T>> {
     }
 }
 
-/// Files larger than this never sync (logged once per walk).
+/// Files larger than this never sync.
 pub const MAX_SYNC_FILE_BYTES: i64 = 64 * 1024 * 1024;
-/// A root with more files than this stops at the cap (logged).
+/// A walk lists no more files of a root than this.
 pub const MAX_SYNC_FILES_PER_ROOT: usize = 20_000;
 const MAX_DEPTH: usize = 24;
 
@@ -68,10 +68,8 @@ pub struct HostTree {
     /// Logical dirs (included ones and everything below them).
     pub dirs: IndexSet<String>,
     pub watch: Vec<HostWatchTarget>,
-    /// Paths skipped by the deny list or the size cap (never their content).
-    pub skipped: Vec<String>,
-    /// Paths whose state could not be read (permissions, I/O errors): nothing at or below them is known, so a pass neither pushes nor
-    /// deletes there.
+    /// Paths whose state could not be read (permissions, I/O errors) or that are over a limit (file size, files per root, depth): nothing at
+    /// or below them is known, so a pass neither pushes nor deletes there.
     pub unreadable: Vec<String>,
     /// Mirrored top-level links (see [`HostWalkOptions::mirror_link`]): entry name → the target's realpath. Not descended.
     pub links: IndexMap<String, String>,
@@ -132,7 +130,7 @@ pub fn rel_of<'a>(root: &str, path: &'a str) -> Option<&'a str> {
 
 /// Walk `root` under `rule`: only included top-level entries, excluded names skipped, the deny list checked on the logical path and on every
 /// realpath. A symlink cycle (a dir whose realpath is already an ancestor's) is not entered. Only a path that is not there counts as absent:
-/// one whose state cannot be read lands in [`HostTree::unreadable`].
+/// one whose state cannot be read, or that is over a limit, lands in [`HostTree::unreadable`].
 pub async fn walk_host(root: &str, rule: &SyncRule, deny_roots: &[String], options: HostWalkOptions) -> HostTree {
     let mut walk = HostWalk { rule, deny_roots, options, root_real: String::new(), tree: HostTree::default() };
     let Some(Some(root_real)) = walk.read(root, realpath(root).await) else { return walk.tree };
@@ -169,13 +167,13 @@ impl HostWalk<'_> {
 
     fn visit<'b>(&'b mut self, path: String, rel: String, depth: usize, ancestors: &'b [String]) -> LocalBoxFuture<'b, ()> {
         Box::pin(async move {
-            if self.tree.files.len() >= MAX_SYNC_FILES_PER_ROOT || depth > MAX_DEPTH {
+            if !is_synced_rel(self.rule, &rel) {
                 return;
             }
-            if !is_synced_rel(self.rule, &rel) {
-                if self.rule.include.contains(rel.split('/').next().unwrap_or_default()) && !self.rule.excluded(&rel) {
-                    self.tree.skipped.push(path);
-                }
+            let full = self.tree.files.len() >= MAX_SYNC_FILES_PER_ROOT;
+            // A top-level entry is looked at in a full tree too: a mirrored link adds no files.
+            if depth > MAX_DEPTH || (full && depth > 1) {
+                self.tree.unreadable.push(path);
                 return;
             }
             let Some(Some(link)) = self.read(&path, lstat(&path).await) else { return };
@@ -183,7 +181,6 @@ impl HostWalk<'_> {
             let Some(real) = self.read(&path, realpath(&path).await) else { return };
             let (Some(info), Some(real)) = (info, real) else { return }; // dangling link
             if is_denied_real_path(&real, self.deny_roots) || real.contains(SYNC_TEMP_MARKER) {
-                self.tree.skipped.push(path);
                 return;
             }
             if info.is_directory() {
@@ -195,6 +192,10 @@ impl HostWalk<'_> {
                     && self.options.mirror_link.clone().is_some_and(|mirror_link| mirror_link(&rel, &real, &self.root_real))
                 {
                     self.tree.links.insert(rel, real);
+                    return;
+                }
+                if full {
+                    self.tree.unreadable.push(path);
                     return;
                 }
                 // Unreadable, or gone meanwhile.
@@ -213,8 +214,8 @@ impl HostWalk<'_> {
             if !info.is_file() {
                 return;
             }
-            if info.size > MAX_SYNC_FILE_BYTES {
-                self.tree.skipped.push(path);
+            if full || info.size > MAX_SYNC_FILE_BYTES {
+                self.tree.unreadable.push(path);
                 return;
             }
             if link.is_symbolic_link() {
@@ -230,14 +231,15 @@ fn host_file(path: String, rel: String, real: String, info: &Stats) -> HostFile 
     HostFile { path, rel, real, size: info.size, mtime_ms: info.mtime_ms(), mode: info.mode & 0o777 }
 }
 
-/// One logical path, as [`walk_host`] would report it (`None` = absent, excluded, denied or not a file). A path whose state cannot be read
-/// fails: it is never "absent".
+/// One logical path, as [`walk_host`] would report it (`None` = absent, excluded, denied or not a file). A path whose state cannot be read,
+/// or a file over [`MAX_SYNC_FILE_BYTES`], fails: it is never "absent".
 pub async fn host_file_at(root: &str, rule: &SyncRule, path: &str, deny_roots: &[String]) -> Result<Option<HostFile>> {
     let Some(rel) = rel_of(root, path).filter(|rel| is_synced_rel(rule, rel)) else { return Ok(None) };
-    let Some(info) = or_absent(stat(path).await)?.filter(|info| info.is_file() && info.size <= MAX_SYNC_FILE_BYTES) else {
-        return Ok(None);
-    };
+    let Some(info) = or_absent(stat(path).await)?.filter(Stats::is_file) else { return Ok(None) };
     let Some(real) = or_absent(realpath(path).await)?.filter(|real| !is_denied_real_path(real, deny_roots)) else { return Ok(None) };
+    if info.size > MAX_SYNC_FILE_BYTES {
+        return Err(Error::new(format!("{path} is larger than {MAX_SYNC_FILE_BYTES} bytes")));
+    }
     Ok(Some(host_file(path.to_owned(), rel.to_owned(), real, &info)))
 }
 
@@ -265,6 +267,9 @@ pub fn path_map_key(paths: &BoxPathMap) -> String {
     }
 }
 
+/// Hashes kept by [`HostViewHashes`]; past it the oldest goes.
+const MAX_CACHED_HASHES: usize = 50_000;
+
 struct CachedHash {
     size: i64,
     mtime_ms: f64,
@@ -273,24 +278,11 @@ struct CachedHash {
 
 /// View hashes of host files, keyed by (realpath, codec, path map) and reused while the file's size and mtime stay the same. `None` = the
 /// file cannot be synced (a config that does not parse).
+#[derive(Default)]
 pub struct HostViewHashes {
-    max_entries: usize,
     cache: RefCell<IndexMap<String, CachedHash>>,
 }
-impl Default for HostViewHashes {
-    fn default() -> Self {
-        Self::new()
-    }
-}
 impl HostViewHashes {
-    /// Room for 50 000 files.
-    pub fn new() -> Self {
-        Self::with_max_entries(50_000)
-    }
-    /// The oldest entry goes once `max_entries` are kept.
-    pub fn with_max_entries(max_entries: usize) -> Self {
-        Self { max_entries, cache: RefCell::default() }
-    }
     /// The hash of the file's host view.
     pub async fn hash(&self, file: &HostFile, rule: &SyncRule, ctx: &CodecContext) -> Result<Option<String>> {
         let codec_id = rule.codec(&file.rel);
@@ -307,7 +299,7 @@ impl HostViewHashes {
             sync_codec(codec_id).host_view(&rt::fs::read_file(&file.real).await?.into(), ctx)?.map(sha256)
         };
         let mut cache = self.cache.borrow_mut();
-        if cache.len() >= self.max_entries {
+        if cache.len() >= MAX_CACHED_HASHES {
             cache.shift_remove_index(0);
         }
         cache.insert(key, CachedHash { size: file.size, mtime_ms: file.mtime_ms, hash: hash.clone() });
@@ -420,7 +412,8 @@ async fn write_temp(handle: &FileHandle, source: HostWriteSource, max_bytes: i64
             return Err(Error::new(format!("more than {max_bytes} bytes")));
         }
         hash.push(&chunk);
-        handle.write(&chunk, None).await?;
+        // Not `write`: that one may write only a part (a disk about to be full) and say so in its result.
+        handle.write_file(&chunk).await?;
     }
     handle.sync().await?;
     Ok(HostWritten { bytes, sha256: hash.digest_hex() })

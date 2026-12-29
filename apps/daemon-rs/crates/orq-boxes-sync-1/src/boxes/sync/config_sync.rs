@@ -30,7 +30,8 @@
 //! targets; MCP secrets restored by the codec) and then pushes it to every other box; deny puts the
 //! host's version back in the box (or deletes a file the box added). A set whose host copy moved
 //! since it was made is marked `stale` instead and the host copy wins; a file whose box copy moved
-//! since (a newer change, in a newer set) is left out of the decision.
+//! since (a newer change, in a newer set) is left out of the decision. An approved file that could
+//! not be written to the host fails the decision and the set stays pending.
 //!
 //! **Sending.** A pass with at least `bulk_min_files` raw files to send (a new box's first sync, a
 //! plugin update) sends them as ONE gzipped tar stream extracted in the box (`tar-write`), then
@@ -100,14 +101,14 @@ use rt::path;
 use rt::promise::Promise;
 use rt::stream::Bytes;
 use rt::time::{Timer, set_timeout};
-use rt::{ErrorClass, Result};
+use rt::{Error, ErrorClass, Result};
 use serde_json::{Map, Value};
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::future::Future;
 use std::rc::{Rc, Weak};
 
-/// TS's `{ info?, warn? }`: a method left out does nothing.
+/// TS's `{ warn? }`: a method left out does nothing.
 pub use rt::console::Logger as BoxSyncLogger;
 
 /// What a [`BoxConfigSyncService`] is made with.
@@ -118,12 +119,8 @@ pub struct BoxConfigSyncOptions {
     pub hub: Rc<dyn BoxHub>,
     /// Broadcast hook for `BOX_CONFIG_CHANGES_EVENT` (wired to the daemon broadcaster).
     pub publish: Option<Rc<dyn Fn(&BoxConfigChangesResponse)>>,
-    /// Only `info` and `warn` are used.
+    /// Only `warn` is used.
     pub logger: Option<Rc<dyn BoxSyncLogger>>,
-    /// Agent Profiles prepared root; roots inside it are host → box only. Default from `appdir`; `Some(None)`: there is none.
-    pub prepared_root: Option<Option<String>>,
-    /// Realpath roots never read nor written. Default: the daemon's keys, secret stores, box dir, profile sources.
-    pub deny_roots: Option<Vec<String>>,
     /// Host change → box push delay (coalesces bursts). Default 250.
     pub host_debounce_ms: Option<i64>,
     /// Quiet time before box changes made outside a turn become a change set. Default 3000.
@@ -149,8 +146,6 @@ impl BoxConfigSyncOptions {
             hub,
             publish: None,
             logger: None,
-            prepared_root: None,
-            deny_roots: None,
             host_debounce_ms: None,
             idle_flush_ms: None,
             turn_mark_max_ms: None,
@@ -348,9 +343,9 @@ fn dirs_above(root: &str, path: &str) -> Vec<String> {
     dirs
 }
 
-/// Whether `path` is one of `unreadable` or below one.
-fn is_unreadable(unreadable: &[String], path: &str) -> bool {
-    unreadable.iter().any(|dir| is_inside_path(path, dir))
+/// Whether `path` (below `root`) is one of `unreadable` or below one.
+fn is_unreadable(unreadable: &IndexSet<String>, root: &str, path: &str) -> bool {
+    unreadable.contains(path) || unreadable.contains(root) || dirs_above(root, path).iter().any(|dir| unreadable.contains(dir))
 }
 
 fn to_wire_state(state: &str) -> Option<BoxConfigChangeState> {
@@ -402,9 +397,11 @@ pub struct BoxConfigSyncService {
     baselines: Rc<BoxSyncBaselines>,
     hashes: HostViewHashes,
     hasher: BoxHasher,
-    prepared_root: Option<String>,
+    /// Agent Profiles prepared root; roots inside it are host → box only.
+    prepared_root: String,
     /// Connections whose box got the managed hook script (a `WeakSet`).
     hook_scripts: RefCell<Vec<Weak<dyn BoxConnection>>>,
+    /// Realpath roots never read nor written: the daemon's keys, secret stores, box dir, profile sources.
     deny_roots: Vec<String>,
     host_debounce_ms: i64,
     idle_flush_ms: i64,
@@ -424,11 +421,11 @@ impl BoxConfigSyncService {
             runtimes: RefCell::default(),
             store: BoxConfigChangeStore::new(&options.appdir, Some(now.clone())),
             baselines: BoxSyncBaselines::new(&options.appdir),
-            hashes: HostViewHashes::new(),
+            hashes: HostViewHashes::default(),
             hasher: options.hasher.clone().unwrap_or_else(|| Rc::new(exec_box_hasher)),
-            prepared_root: options.prepared_root.clone().unwrap_or_else(|| Some(session_profile_prepared_root_dir(&options.appdir))),
+            prepared_root: session_profile_prepared_root_dir(&options.appdir),
             hook_scripts: RefCell::default(),
-            deny_roots: options.deny_roots.clone().unwrap_or_else(|| default_sync_deny_roots(&options.appdir)),
+            deny_roots: default_sync_deny_roots(&options.appdir),
             host_debounce_ms: options.host_debounce_ms.unwrap_or(250),
             idle_flush_ms: options.idle_flush_ms.unwrap_or(3000),
             turn_mark_max_ms: options.turn_mark_max_ms.unwrap_or(6 * 60 * 60_000),
@@ -493,8 +490,8 @@ impl BoxConfigSyncService {
         });
         Ok(changes)
     }
-    /// Approve or deny a pending set. Fails with a [`BoxSyncError`] (404 / 409) when it cannot be decided. A set whose host copy moved since is
-    /// not a failure: it comes back `stale`.
+    /// Approve or deny a pending set. Fails with a [`BoxSyncError`] (404 / 409, or 500 when the host write failed) when it cannot be decided. A
+    /// set whose host copy moved since is not a failure: it comes back `stale`.
     pub async fn decide(&self, id: &str, decision: BoxConfigChangeDecision) -> Result<BoxConfigChangeSet> {
         self.store.load().await?;
         let found = self.store.get(id).ok_or_else(|| BoxSyncError::new("BOX_CONFIG_CHANGE_NOT_FOUND", "No such box config change.", 404))?;
@@ -642,7 +639,7 @@ impl BoxConfigSyncService {
     }
 
     fn root_kind(&self, root: &str) -> SyncRootKind {
-        sync_root_kind(root, self.prepared_root.as_deref())
+        sync_root_kind(root, Some(&self.prepared_root))
     }
 
     fn resolve_roots(&self, scope: &BoxSyncScope) -> Result<Vec<Rc<SyncRoot>>> {
@@ -1214,8 +1211,8 @@ impl BoxConfigSyncService {
         // Host side (`Paths` mode: looked up per candidate below).
         let mut host: IndexMap<String, HostFile> = IndexMap::new();
         let mut host_dirs: Rc<IndexSet<String>> = Rc::default();
-        // Host paths whose state could not be read: nothing at or below them is pushed, deleted or recorded.
-        let mut unreadable: Vec<String> = Vec::new();
+        // Host paths whose state is not known (`HostTree::unreadable`): nothing at or below them is pushed, deleted or recorded.
+        let mut unreadable: IndexSet<String> = IndexSet::new();
         if !matches!(mode, PassMode::Paths(_)) {
             let mirror_link = Self::mirrors_links(runtime, connection, root).then(|| {
                 let root = root.root.clone();
@@ -1227,7 +1224,7 @@ impl BoxConfigSyncService {
             let mut tree = walk_host(&root.root, &rule, &self.deny_roots, HostWalkOptions { mirror_link }).await;
             host = tree.files;
             host_dirs = Rc::new(tree.dirs);
-            unreadable = tree.unreadable;
+            unreadable = tree.unreadable.into_iter().collect();
             Self::update_links(runtime, root, &tree.links);
             let verify = matches!(mode, PassMode::Full);
             if !self.align_box_tops(runtime, connection, root, &tree.links, &host_dirs, &baseline, verify, signal).await? {
@@ -1291,7 +1288,9 @@ impl BoxConfigSyncService {
                         host.insert(path.clone(), file);
                     }
                     Ok(None) => {}
-                    Err(_) => unreadable.push(path.clone()),
+                    Err(_) => {
+                        unreadable.insert(path.clone());
+                    }
                 }
             }
         }
@@ -1305,14 +1304,20 @@ impl BoxConfigSyncService {
                 Err(error) if is_absent_error(&error) => {
                     removed_since.insert(path.clone());
                 }
-                Err(_) => unreadable.push(path.clone()),
+                Err(_) => {
+                    unreadable.insert(path.clone());
+                }
             }
         }
         if !removed_since.is_empty() {
             host.retain(|path, _| !removed_since.contains(path));
         }
         if !unreadable.is_empty() {
-            self.warn(format!("box sync ({}): {} host path(s) could not be read; the box keeps its copies there", runtime.box_id, unreadable.len()));
+            let count = unreadable.len();
+            self.warn(format!(
+                "box sync ({}): {count} host path(s) could not be read or are over a sync limit; the box keeps its copies there",
+                runtime.box_id
+            ));
         }
 
         // Box view hashes.
@@ -1338,12 +1343,14 @@ impl BoxConfigSyncService {
                     // The box view may depend on the host copy (Codex's project trust: `codecs.rs`).
                     let mut host_bytes: Option<Bytes> = None;
                     if let Some(host_file) = host.get(path)
-                        && !is_unreadable(&unreadable, path)
+                        && !is_unreadable(&unreadable, &root.root, path)
                     {
                         match rt::fs::read_file(&host_file.real).await {
                             Ok(bytes) => host_bytes = Some(bytes.into()),
                             Err(error) if is_absent_error(&error) => {}
-                            Err(_) => unreadable.push(path.clone()),
+                            Err(_) => {
+                                unreadable.insert(path.clone());
+                            }
                         }
                     }
                     let hash = match bytes {
@@ -1382,7 +1389,7 @@ impl BoxConfigSyncService {
         let mut sorted: Vec<String> = candidates.into_iter().collect();
         rt::sort::sort(&mut sorted);
         for path in sorted {
-            if !accept(&path) || is_unreadable(&unreadable, &path) {
+            if !accept(&path) || is_unreadable(&unreadable, &root.root, &path) {
                 continue;
             }
             let on_host = host.contains_key(&path);
@@ -1952,7 +1959,9 @@ impl BoxConfigSyncService {
             let Some(root) = self.root_of(runtime, &file) else { continue };
             // `None`: no longer a synced path (rules or deny list), never applied.
             let Some(seen) = self.observe(connection, &root, &file.path).await? else { continue };
-            let (host_moved, box_same) = (seen.hh != file.host_hash.flatten(), seen.bh == file.box_hash.flatten());
+            // A host copy that is what the box has is approved as it is (an earlier try wrote it).
+            let applied = decision == BoxConfigChangeDecision::Approve && seen.hh == seen.bh;
+            let (host_moved, box_same) = (seen.hh != file.host_hash.flatten() && !applied, seen.bh == file.box_hash.flatten());
             let item = Item { path: file.path, root, seen };
             if host_moved {
                 stale.push(item);
@@ -1979,12 +1988,23 @@ impl BoxConfigSyncService {
         }
 
         let approved = decision == BoxConfigChangeDecision::Approve;
+        let mut failures: Vec<String> = Vec::new();
         for Item { path, root, seen } in &items {
-            if approved {
-                self.apply_to_host(connection, root, path, seen, &baseline, &ctx).await?;
-            } else {
+            if !approved {
                 self.revert_box(connection, root, path, seen, &baseline, &ctx).await?;
+            } else if let Err(error) = self.apply_to_host(connection, root, path, seen, &baseline, &ctx).await {
+                if !connection.connected() {
+                    return Err(error);
+                }
+                failures.push(format!("{path}: {}", error.message()));
             }
+        }
+        if !failures.is_empty() {
+            // The set stays pending: it can be approved again, or denied.
+            self.baselines.mark_dirty(&runtime.box_id);
+            let reasons = failures.join("; ");
+            self.warn(format!("box sync ({}): an approved change was not applied: {reasons}", runtime.box_id));
+            return Err(BoxSyncError::new("BOX_SYNC_FAILED", format!("Not written to this host: {reasons}"), 500).into());
         }
         let decided_at = self.now_iso()?;
         {
@@ -2020,7 +2040,7 @@ impl BoxConfigSyncService {
         let Some(bh) = &seen.bh else {
             if let Some(file) = &seen.host_file {
                 if is_denied_real_path(&file.real, &self.deny_roots) {
-                    return Ok(());
+                    return Err(Error::new("its host path is denied"));
                 }
                 rt::fs::rm(&file.real, RmOptions::FORCE).await?;
             }
@@ -2032,8 +2052,7 @@ impl BoxConfigSyncService {
             None => host_write_target(path).await,
         };
         if is_denied_real_path(&target, &self.deny_roots) {
-            self.warn("box sync: an approved change targets a denied host path; skipped");
-            return Ok(());
+            return Err(Error::new("its host path is denied"));
         }
         let mode = match &seen.host_file {
             Some(file) => file.mode,
@@ -2044,20 +2063,10 @@ impl BoxConfigSyncService {
             // Too large to read for the card (raw codec: the bytes are the view): the card stands on the hash the box gave. The bytes travel
             // once, into a host temp file hashed on the host, and replace the host file only when they are exactly what was approved.
             rt::fs::mkdir(&path::dirname(&target), MkdirOptions::RECURSIVE.mode(0o700)).await?;
-            let write = async || -> Result<()> {
-                let options = BoxReadFileOptions { length: Some(MAX_SYNC_FILE_BYTES + 1), ..Default::default() };
-                let stream = connection.read_file(&box_path_of(&**connection, path)?, options).await?;
-                let check = |written: &super::host_fs::HostWritten| (written.sha256 != *bh).then(|| "the box sent other bytes than the approved ones".to_owned());
-                write_host_stream_atomic(&target, stream.into(), mode, HostWriteOptions { max_bytes: MAX_SYNC_FILE_BYTES, check: Some(&check) }).await?;
-                Ok(())
-            };
-            if let Err(error) = write().await {
-                if !connection.connected() {
-                    return Err(error);
-                }
-                self.warn(format!("box sync ({}): an approved change was not applied: {}", connection.box_id(), error.message()));
-                return Ok(());
-            }
+            let options = BoxReadFileOptions { length: Some(MAX_SYNC_FILE_BYTES + 1), ..Default::default() };
+            let stream = connection.read_file(&box_path_of(&**connection, path)?, options).await?;
+            let check = |written: &super::host_fs::HostWritten| (written.sha256 != *bh).then(|| "the box sent other bytes than the approved ones".to_owned());
+            write_host_stream_atomic(&target, stream.into(), mode, HostWriteOptions { max_bytes: MAX_SYNC_FILE_BYTES, check: Some(&check) }).await?;
             baseline.borrow_mut().insert(path.to_owned(), baseline_entry(bh, seen.box_size, seen.box_mtime_ms));
             return Ok(());
         }

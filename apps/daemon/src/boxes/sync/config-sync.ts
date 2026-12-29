@@ -29,7 +29,8 @@
  * targets; MCP secrets restored by the codec) and then pushes it to every other box; deny puts the
  * host's version back in the box (or deletes a file the box added). A set whose host copy moved
  * since it was made is marked `stale` instead and the host copy wins; a file whose box copy moved
- * since (a newer change, in a newer set) is left out of the decision.
+ * since (a newer change, in a newer set) is left out of the decision. An approved file that could
+ * not be written to the host fails the decision and the set stays pending.
  *
  * **Sending.** A pass with at least `bulkMinFiles` raw files to send (a new box's first sync, a
  * plugin update) sends them as ONE gzipped tar stream extracted in the box (`tar-write`), then
@@ -138,7 +139,6 @@ import {
 import { BoxConfigChangeStore, BoxSyncBaselines } from "./store.ts";
 
 export interface BoxSyncLogger {
-  info?(message: string): void;
   warn?(message: string): void;
 }
 
@@ -148,10 +148,6 @@ export interface BoxConfigSyncOptions {
   /** Broadcast hook for `BOX_CONFIG_CHANGES_EVENT` (wired to the daemon broadcaster). */
   publish?: (payload: BoxConfigChangesResponse) => void;
   logger?: BoxSyncLogger;
-  /** Agent Profiles prepared root; roots inside it are host → box only. Default from `appdir`. */
-  preparedRoot?: string | null;
-  /** Realpath roots never read nor written. Default: the daemon's keys, secret stores, box dir, profile sources. */
-  denyRoots?: readonly string[];
   /** Host change → box push delay (coalesces bursts). */
   hostDebounceMs?: number;
   /** Quiet time before box changes made outside a turn become a change set. */
@@ -317,9 +313,11 @@ export class BoxConfigSyncService implements BoxConfigSync {
   private readonly baselines: BoxSyncBaselines;
   private readonly hashes = new HostViewHashes();
   private readonly hasher: BoxHasher;
-  private readonly preparedRoot: string | null;
+  /** Agent Profiles prepared root; roots inside it are host → box only. */
+  private readonly preparedRoot: string;
   /** Connections whose box got the managed hook script ({@link BoxConfigSyncService.ensureHookScript}). */
   private readonly hookScripts = new WeakSet<BoxConnection>();
+  /** Realpath roots never read nor written: the daemon's keys, secret stores, box dir, profile sources. */
   private readonly denyRoots: readonly string[];
   private readonly hostDebounceMs: number;
   private readonly idleFlushMs: number;
@@ -335,8 +333,8 @@ export class BoxConfigSyncService implements BoxConfigSync {
     this.store = new BoxConfigChangeStore(options.appdir, this.now);
     this.baselines = new BoxSyncBaselines(options.appdir);
     this.hasher = options.hasher ?? execBoxHasher;
-    this.preparedRoot = options.preparedRoot === undefined ? sessionProfilePreparedRootDir(options.appdir) : options.preparedRoot;
-    this.denyRoots = options.denyRoots ?? defaultSyncDenyRoots(options.appdir);
+    this.preparedRoot = sessionProfilePreparedRootDir(options.appdir);
+    this.denyRoots = defaultSyncDenyRoots(options.appdir);
     this.hostDebounceMs = options.hostDebounceMs ?? 250;
     this.idleFlushMs = options.idleFlushMs ?? 3000;
     this.turnMarkMaxMs = options.turnMarkMaxMs ?? 6 * 60 * 60_000;
@@ -458,7 +456,7 @@ export class BoxConfigSyncService implements BoxConfigSync {
       });
   }
 
-  /** Approve or deny a pending set. Throws {@link BoxSyncError} (404 / 409) when it cannot be decided. */
+  /** Approve or deny a pending set. Throws {@link BoxSyncError} (404 / 409, or 500 when the host write failed) when it cannot be decided. */
   async decide(id: string, decision: "approve" | "deny"): Promise<BoxConfigChangeSet> {
     await this.store.load();
     const found = this.store.get(id);
@@ -999,8 +997,8 @@ export class BoxConfigSyncService implements BoxConfigSync {
     // Host side (`paths` mode: looked up per candidate below).
     const host = new Map<string, HostFile>();
     let hostDirs = new Set<string>();
-    /** Host paths whose state could not be read: nothing at or below them is pushed, deleted or recorded. */
-    const unreadable: string[] = [];
+    /** Host paths whose state is not known ({@link HostTree.unreadable}): nothing at or below them is pushed, deleted or recorded. */
+    let unreadable = new Set<string>();
     if (mode !== "paths") {
       const mirror = this.mirrorsLinks(runtime, connection, root);
       const tree = await walkHost(root.root, rule, this.denyRoots, {
@@ -1010,7 +1008,7 @@ export class BoxConfigSyncService implements BoxConfigSync {
       });
       for (const [path, file] of tree.files) host.set(path, file);
       hostDirs = tree.dirs;
-      unreadable.push(...tree.unreadable);
+      unreadable = new Set(tree.unreadable);
       this.updateLinks(runtime, root, tree.links);
       if (!(await this.alignBoxTops(runtime, connection, root, tree.links, hostDirs, baseline, mode === "full", signal))) {
         // This box cannot make links: everything is materialized here from now on.
@@ -1069,7 +1067,7 @@ export class BoxConfigSyncService implements BoxConfigSync {
           const file = await hostFileAt(root.root, rule, path, this.denyRoots);
           if (file) host.set(path, file);
         } catch {
-          unreadable.push(path);
+          unreadable.add(path);
         }
       }
     }
@@ -1079,13 +1077,19 @@ export class BoxConfigSyncService implements BoxConfigSync {
         hostHash.set(path, await this.hashes.hash(file, root.rule, ctx));
       } catch (error) {
         if (isAbsentError(error)) host.delete(path); // removed since the walk
-        else unreadable.push(path);
+        else unreadable.add(path);
       }
     }
-    if (unreadable.length > 0) {
-      this.options.logger?.warn?.(`box sync (${runtime.boxId}): ${unreadable.length} host path(s) could not be read; the box keeps its copies there`);
+    if (unreadable.size > 0) {
+      this.options.logger?.warn?.(`box sync (${runtime.boxId}): ${unreadable.size} host path(s) could not be read or are over a sync limit; the box keeps its copies there`);
     }
-    const isUnreadable = (path: string): boolean => unreadable.some((dir) => isInsidePath(path, dir));
+    const isUnreadable = (path: string): boolean => {
+      for (let at = path; isInsidePath(at, root.root); at = posix.dirname(at)) {
+        if (unreadable.has(at)) return true;
+        if (at === root.root) break;
+      }
+      return false;
+    };
 
     // Box view hashes.
     const boxHash = new Map<string, string | null>();
@@ -1109,7 +1113,7 @@ export class BoxConfigSyncService implements BoxConfigSync {
           try {
             hostBytes = await readFile(hostFile.real);
           } catch (error) {
-            if (!isAbsentError(error)) unreadable.push(path);
+            if (!isAbsentError(error)) unreadable.add(path);
           }
         }
         boxHash.set(path, bytes === null ? null : sha256(syncCodec(root.rule.codec(relOf(root.root, path)!)).boxView(bytes, hostBytes, ctx)));
@@ -1569,7 +1573,9 @@ export class BoxConfigSyncService implements BoxConfigSync {
       const seen = await this.observe(connection, root, file.path);
       if (seen === null) continue; // no longer a synced path (rules or deny list): never applied
       const item = { file, root, seen };
-      if (seen.hh !== (file.hostHash ?? null)) stale.push(item);
+      // A host copy that is what the box has is approved as it is (an earlier try wrote it).
+      const applied = decision === "approve" && seen.hh === seen.bh;
+      if (seen.hh !== (file.hostHash ?? null) && !applied) stale.push(item);
       else if (seen.bh === (file.boxHash ?? null)) items.push(item);
       // else: the box copy moved on since; a newer change covers it.
     }
@@ -1585,7 +1591,22 @@ export class BoxConfigSyncService implements BoxConfigSync {
     }
 
     if (decision === "approve") {
-      for (const { file, root, seen } of items) await this.applyToHost(connection, root, file.path, seen, baseline, ctx);
+      const failures: string[] = [];
+      for (const { file, root, seen } of items) {
+        try {
+          await this.applyToHost(connection, root, file.path, seen, baseline, ctx);
+        } catch (error) {
+          if (!connection.connected) throw error;
+          failures.push(`${file.path}: ${error instanceof Error ? error.message : String(error)}`);
+        }
+      }
+      if (failures.length > 0) {
+        // The set stays pending: it can be approved again, or denied.
+        this.baselines.markDirty(runtime.boxId);
+        const reasons = failures.join("; ");
+        this.options.logger?.warn?.(`box sync (${runtime.boxId}): an approved change was not applied: ${reasons}`);
+        throw new BoxSyncError("BOX_SYNC_FAILED", `Not written to this host: ${reasons}`, 500);
+      }
     } else {
       for (const { file, root, seen } of items) await this.revertBox(connection, root, file.path, seen, baseline, ctx);
     }
@@ -1617,34 +1638,25 @@ export class BoxConfigSyncService implements BoxConfigSync {
   ): Promise<void> {
     if (seen.bh === null) {
       if (seen.hostFile) {
-        if (isDeniedRealPath(seen.hostFile.real, this.denyRoots)) return;
+        if (isDeniedRealPath(seen.hostFile.real, this.denyRoots)) throw new Error("its host path is denied");
         await rm(seen.hostFile.real, { force: true });
       }
       baseline.delete(path);
       return;
     }
     const target = seen.hostFile ? seen.hostFile.real : await hostWriteTarget(path);
-    if (isDeniedRealPath(target, this.denyRoots)) {
-      this.options.logger?.warn?.("box sync: an approved change targets a denied host path; skipped");
-      return;
-    }
+    if (isDeniedRealPath(target, this.denyRoots)) throw new Error("its host path is denied");
     const mode = seen.hostFile ? seen.hostFile.mode : seen.boxMode !== null && (seen.boxMode & 0o111) !== 0 ? 0o700 : 0o600;
     if (seen.tooLarge) {
       // Too large to read for the card (raw codec: the bytes are the view): the card stands on
       // the hash the box gave. The bytes travel once, into a host temp file hashed on the host,
       // and replace the host file only when they are exactly what was approved.
       await mkdir(posix.dirname(target), { recursive: true, mode: 0o700 });
-      try {
-        const stream = await connection.readFile(boxPathOf(connection, path), { length: MAX_SYNC_FILE_BYTES + 1 });
-        await writeHostStreamAtomic(target, stream, mode, {
-          maxBytes: MAX_SYNC_FILE_BYTES,
-          check: ({ sha256: hash }) => (hash === seen.bh ? null : "the box sent other bytes than the approved ones")
-        });
-      } catch (error) {
-        if (!connection.connected) throw error;
-        this.options.logger?.warn?.(`box sync (${connection.boxId}): an approved change was not applied: ${error instanceof Error ? error.message : String(error)}`);
-        return;
-      }
+      const stream = await connection.readFile(boxPathOf(connection, path), { length: MAX_SYNC_FILE_BYTES + 1 });
+      await writeHostStreamAtomic(target, stream, mode, {
+        maxBytes: MAX_SYNC_FILE_BYTES,
+        check: ({ sha256: hash }) => (hash === seen.bh ? null : "the box sent other bytes than the approved ones")
+      });
       baseline.set(path, { h: seen.bh, s: seen.boxSize, m: seen.boxMtimeMs });
       return;
     }

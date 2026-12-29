@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/boxes/sync/config-sync.test.ts
 use super::super::box_fs::{BoxHasher, exec_box_hasher};
-use super::super::host_fs::HOST_FS_FAULT;
+use super::super::host_fs::{HOST_FS_FAULT, MAX_SYNC_FILES_PER_ROOT};
 use super::super::testing::{FakeBoxHub, MappedBoxConnection, MappedBoxConnectionOptions, fake_box_hub, mapped_box_connection};
 use super::super::watches::{BoxConfigWatches, BoxConfigWatchesOptions};
 use super::*;
@@ -669,6 +669,8 @@ async fn box_credentials_invisible() {
     assert_eq!(read(&join(&[&f.home, ".credentials.json"])), "CREDENTIALS-CONTENT");
     assert_eq!(f.published_count(), 0, "no change set mentions them");
     let mut touched = f.box1.writes.borrow().clone();
+    touched.extend(f.box1.reads.borrow().iter().cloned());
+    touched.extend(f.box1.exec_args.borrow().iter().flatten().cloned());
     touched.extend(f.box1.calls.borrow().iter().filter_map(|call| call.params["path"].as_str().map(str::to_owned)));
     let denied = |path: &String| path.ends_with(".credentials.json") || path.ends_with("token.json");
     assert!(!touched.iter().any(denied), "never read, written, statted or removed");
@@ -708,6 +710,77 @@ async fn unreadable_host_is_no_deletion() {
     sync.close().await.unwrap();
 }
 
+/// a host file that grows past the size cap keeps the box's copy
+#[rt::test]
+async fn oversized_host_file_is_no_deletion() {
+    let f = fixture();
+    let sync = f.make();
+    ensure(&sync, "b1", &f.scope).await;
+    let rules = join(&[&f.home, "CLAUDE.md"]);
+    let box_rules = f.box1.local(&rules);
+    rt::fs::truncate(&rules, MAX_SYNC_FILE_BYTES + 1).await.unwrap();
+    sync.watch("b1", &f.scope).unwrap();
+    sync.host_changed("b1").await.unwrap();
+    sync.idle(None).await.unwrap();
+    assert_eq!(read(&box_rules), "# Global rules\n");
+    // A box edit of it is no "added" file whose approval would replace the host's.
+    put(&box_rules, "edited in the box\n");
+    sync.turn_ended("b1", "t1").await.unwrap();
+    assert_eq!(read(&box_rules), "edited in the box\n");
+    assert_eq!(f.published_count(), 0);
+    sync.close().await.unwrap();
+}
+
+/// what a host walk leaves out at the file cap is reported as unknown, not as absent
+#[rt::test]
+async fn file_cap_is_reported_as_unknown() {
+    let f = fixture();
+    // One dir of files seen through many links: the cap counts paths.
+    let shared = join(&[&f.base, "shared"]);
+    for index in 0..200 {
+        put(&join(&[&shared, &format!("{index:03}.md")]), "x");
+    }
+    let agents = join(&[&f.home, "agents"]);
+    mkdir(&agents);
+    let links = MAX_SYNC_FILES_PER_ROOT / 200;
+    for index in 0..=links {
+        fs::symlink(&shared, &join(&[&agents, &format!("{index:03}")])).unwrap();
+    }
+    let rule = sync_rule_for(SyncAgent::Claude, SyncRootKind::Account);
+    let tree = walk_host(&f.home, &rule, &[], HostWalkOptions { mirror_link: Some(Rc::new(|name, _, _| name == "skills")) }).await;
+    assert_eq!(tree.files.len(), MAX_SYNC_FILES_PER_ROOT);
+    assert!(tree.files.contains_key(&join(&[&f.home, "CLAUDE.md"])), "sorted before the cap");
+    for path in [join(&[&agents, &format!("{links:03}")]), join(&[&f.home, "plugins"]), join(&[&f.home, "settings.json"])] {
+        assert!(tree.unreadable.contains(&path), "{path}");
+    }
+    assert!(tree.links.contains_key("skills"), "a mirrored link adds no files: still listed");
+    assert!(host_file_at(&f.home, &rule, &join(&[&f.home, "settings.json"]), &[]).await.unwrap().is_some());
+}
+
+/// a host write the disk has no room for fails and leaves the file as it was (this test runs itself again in a process whose files may
+/// not grow past a few KiB: the write that crosses the limit is cut short without an error)
+#[rt::test]
+async fn host_write_without_room() {
+    const LIMITED: &str = "ORQ_HOST_WRITE_TEST_LIMITED";
+    let mut env = rt::process::env();
+    if env.insert(LIMITED.into(), "1".into()).is_none() {
+        let this = format!("{}::host_write_without_room", module_path!().split_once("::").unwrap().1);
+        let args = ["-c", r#"trap "" XFSZ; ulimit -f 12; exec "$0" --exact "$1""#, &rt::process::exec_path(), &this];
+        let ran = rt::process::exec_file_sync("sh", &args, rt::process::SpawnSyncOptions { env: Some(env), ..Default::default() }).unwrap();
+        assert!(ran.contains("1 passed"), "{ran}");
+        return;
+    }
+    let dir = temp_dir("orq-host-write-");
+    let target = join(&[&dir, "config.json"]);
+    put(&target, "before");
+    let error = write_host_file_atomic(&target, vec![b'a'; 100_000].into(), 0o600).await.unwrap_err();
+    assert_eq!(error.code(), Some("EFBIG"));
+    assert_eq!(read(&target), "before");
+    assert_eq!(fs::readdir(&dir).unwrap(), ["config.json"], "no temp file is left");
+    write_host_file_atomic(&target, "after".into(), 0o600).await.unwrap();
+    assert_eq!(read(&target), "after");
+}
+
 /// a large box file is applied only with the exact bytes its card was made of
 #[rt::test]
 async fn large_file_exact_bytes() {
@@ -738,14 +811,24 @@ async fn large_file_exact_bytes() {
     sync.decide(&honest.id, BoxConfigChangeDecision::Approve).await.unwrap();
     assert!(fs::read_file(&join(&[&assets, "honest.bin"])).unwrap() == big);
 
-    // Swapped after the card: never written.
+    // Swapped after the card: never written, and the card is not approved. A file beside it that could be written is.
     put(&join(&[&box_assets, "lies.bin"]), &big);
+    put(&join(&[&box_assets, "small.md"]), "small\n");
     sync.turn_ended("b1", "t2").await.unwrap();
     let card = f.pending_set();
     put(&join(&[&box_assets, "lies.bin"]), vec![b'e'; big.len()]);
-    sync.decide(&card.id, BoxConfigChangeDecision::Approve).await.unwrap();
+    let error = sync.decide(&card.id, BoxConfigChangeDecision::Approve).await.unwrap_err();
+    let error = error.downcast_ref::<BoxSyncError>().unwrap();
+    assert_eq!(error.code, "BOX_SYNC_FAILED");
+    assert!(error.message.contains("lies.bin") && !error.message.contains("small.md"), "{}", error.message);
     assert!(!exists(&join(&[&assets, "lies.bin"])), "other bytes than the approved ones never reach the host");
-    assert_eq!(fs::readdir(&assets).unwrap(), ["honest.bin"], "and no temp file is left");
+    assert_eq!(sorted(fs::readdir(&assets).unwrap()), ["honest.bin", "small.md"], "and no temp file is left");
+    let changes = sync.list_changes().await.unwrap();
+    assert_eq!(changes.iter().find(|change| change.id == card.id).unwrap().state, BoxConfigChangeState::Pending);
+    // The box's file is the approved one again: the same card can be approved.
+    put(&join(&[&box_assets, "lies.bin"]), &big);
+    assert_eq!(sync.decide(&card.id, BoxConfigChangeDecision::Approve).await.unwrap().state, BoxConfigChangeState::Approved);
+    assert!(fs::read_file(&join(&[&assets, "lies.bin"])).unwrap() == big);
     sync.close().await.unwrap();
 }
 
@@ -1043,7 +1126,7 @@ async fn only_installed_plugins() {
     sync.close().await.unwrap();
 }
 
-/// the box CLI's housekeeping (in-use markers, marketplace refresh, old-version GC) makes no change set; a real install does
+/// the box CLI's housekeeping (in-use markers, marketplace refresh, an orphaned old version) makes no change set; a real install does
 #[rt::test]
 async fn box_cli_housekeeping() {
     let f = fixture();
@@ -1053,15 +1136,14 @@ async fn box_cli_housekeeping() {
     let on_box = |parts: &[&str]| f.on_box1(parts);
     let marketplace = join(&[&plugins, "marketplaces", "m"]);
 
-    // What a box CLI start did (set d71dfec9): its own in-use marker, the official marketplace refreshed from a snapshot (.gcs-sha added,
-    // .github gone), known_marketplaces.json rewritten, an orphaned version collected.
+    // What a box CLI start did: its own in-use marker, the official marketplace refreshed from a snapshot (.gcs-sha added,
+    // .github gone), known_marketplaces.json rewritten, a version nothing installed names left behind.
     sync.turn_started("b1", "t1").unwrap();
     put(&on_box(&[&cache, "m", "p", "1.0", ".in_use", "1935"]), "");
     put(&on_box(&[&marketplace, ".gcs-sha"]), "abc123\n");
     rm_tree(&on_box(&[&marketplace, ".github"]));
     put(&on_box(&[&plugins, "known_marketplaces.json"]), r#"{"m":{"source":{"source":"gcs"},"lastUpdated":"2026-10-23"}}"#);
     put(&on_box(&[&cache, "m", "p", "0.8", "old.md"]), "orphan\n");
-    rm_tree(&on_box(&[&cache, "m", "p", "0.8"]));
     sync.turn_ended("b1", "t1").await.unwrap();
     assert_eq!(f.published_count(), 0, "no change set");
 
