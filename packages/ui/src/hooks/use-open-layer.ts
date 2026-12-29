@@ -1,6 +1,6 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 
-import { openLayer } from "../lib/open-layers";
+import { openLayer, openTrackedLayer } from "../lib/open-layers";
 
 /**
  * Count the calling layer as open while `open` is true and it is mounted, so
@@ -27,4 +27,19 @@ import { openLayer } from "../lib/open-layers";
  */
 export function useOpenLayer(open: boolean): void {
   useEffect(() => open ? openLayer() : undefined, [open]);
+}
+
+/** {@link useOpenLayer} for a layer whose Escape listener asks whether it is the newest (`openTrackedLayer`); null while closed. */
+export function useTrackedLayer(open: boolean): { readonly current: ReturnType<typeof openTrackedLayer> | null } {
+  const ref = useRef<ReturnType<typeof openTrackedLayer> | null>(null);
+  useEffect(() => {
+    if (!open) return undefined;
+    const layer = openTrackedLayer();
+    ref.current = layer;
+    return () => {
+      layer.release();
+      ref.current = null;
+    };
+  }, [open]);
+  return ref;
 }

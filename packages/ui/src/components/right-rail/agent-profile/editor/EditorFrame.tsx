@@ -5,7 +5,7 @@
  * the soft keyboard (the workflows editor's rule, `useVisualViewportBox`).
  *
  * A fixed overlay, so it pads its own safe-area insets. An open layer while it
- * shows (`useOpenLayer`) and a keyboard surface (`aria-modal`): the chat
+ * shows (`useTrackedLayer`) and a keyboard surface (`aria-modal`): the chat
  * stands down for its keys. Its Escape — unless something inside took it, or a
  * newer layer sits above it — asks to close (the unsaved-changes guard), and
  * says so with `preventDefault()`. On a phone the Back button asks the same.
@@ -25,9 +25,8 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
-import { useOpenLayer } from "../../../../hooks/use-open-layer";
+import { useTrackedLayer } from "../../../../hooks/use-open-layer";
 import { KEYBOARD_SURFACE_PROPS } from "../../../../lib/keyboard-surfaces";
-import { openTrackedLayer } from "../../../../lib/open-layers";
 import { pushBackClose } from "../../../../lib/back-close";
 import { useVisualViewportBox } from "../../../workflows/phone/use-visual-viewport";
 import { Button } from "../../../ui/button";
@@ -60,24 +59,13 @@ const FrameBody: React.FC<EditorFrameProps> = ({
   onDiscard,
   children
 }) => {
-  // Mounted only while the editor shows.
-  useOpenLayer(true);
+  // Mounted only while the editor shows. A menu opened inside it is a newer layer and owns Escape.
+  const tracked = useTrackedLayer(true);
   const phone = variant === "phone";
   const box = useVisualViewportBox(phone);
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const latest = useRef({ onRequestClose, onKeepEditing, confirmingDiscard });
   latest.current = { onRequestClose, onKeepEditing, confirmingDiscard };
-
-  // Its place among the open layers: a menu opened inside it is newer and owns Escape.
-  const tracked = useRef<{ release: () => void; isTopmost: () => boolean } | null>(null);
-  useEffect(() => {
-    const layer = openTrackedLayer();
-    tracked.current = layer;
-    return () => {
-      layer.release();
-      if (tracked.current === layer) tracked.current = null;
-    };
-  }, []);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {

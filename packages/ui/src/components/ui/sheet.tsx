@@ -1,9 +1,9 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useBackClose } from "../../hooks/use-back-close";
+import { useTrackedLayer } from "../../hooks/use-open-layer";
 import { useViewportHeight } from "../../hooks/use-viewport-height";
 import { cn } from "../../lib/cn";
-import { openTrackedLayer } from "../../lib/open-layers";
 import { usePortalContainer } from "../../lib/portal-container";
 import { DropdownContext } from "./dropdown";
 import { leave } from "./leave";
@@ -31,16 +31,7 @@ const DISMISS_VELOCITY = 0.5;
  * phone's Back (`useBackClose`). Pulling its handle down dismisses it.
  */
 export const BottomSheet: React.FC<BottomSheetProps> = ({ open, onClose, title, label, children }) => {
-  const layerRef = useRef<{ release: () => void; isTopmost: () => boolean } | null>(null);
-  useEffect(() => {
-    if (!open) return undefined;
-    const layer = openTrackedLayer();
-    layerRef.current = layer;
-    return () => {
-      layer.release();
-      if (layerRef.current === layer) layerRef.current = null;
-    };
-  }, [open]);
+  const layerRef = useTrackedLayer(open);
   useBackClose(open, onClose);
   const portalContainer = usePortalContainer();
   useEffect(() => {

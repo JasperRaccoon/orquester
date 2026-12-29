@@ -2,9 +2,9 @@ import React, { useEffect, useLayoutEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 import { useBackClose } from "../../hooks/use-back-close";
+import { useTrackedLayer } from "../../hooks/use-open-layer";
 import { useViewportHeight } from "../../hooks/use-viewport-height";
 import { cn } from "../../lib/cn";
-import { openTrackedLayer } from "../../lib/open-layers";
 import { usePortalContainer } from "../../lib/portal-container";
 import { IconButton } from "./icon-button";
 import { isLeaving, leave } from "./leave";
@@ -22,7 +22,7 @@ export interface ModalProps {
 
 /**
  * Centered modal dialog rendered in a portal; closes on backdrop click / Escape.
- * An open layer while it is up (`openTrackedLayer`), so the app-level key
+ * An open layer while it is up (`useTrackedLayer`), so the app-level key
  * handlers that run before its `document` listener leave its Escape to it.
  *
  * Its Escape is its own only while it is the newest open layer: a menu opened
@@ -37,17 +37,8 @@ export interface ModalProps {
  * newest first.
  */
 export const Modal: React.FC<ModalProps> = ({ open, onClose, onBackdropClick, children, className, ariaLabel }) => {
-  const layerRef = useRef<{ release: () => void; isTopmost: () => boolean } | null>(null);
+  const layerRef = useTrackedLayer(open);
   const portalContainer = usePortalContainer();
-  useEffect(() => {
-    if (!open) return undefined;
-    const layer = openTrackedLayer();
-    layerRef.current = layer;
-    return () => {
-      layer.release();
-      if (layerRef.current === layer) layerRef.current = null;
-    };
-  }, [open]);
   useBackClose(open, onClose);
   const dialogRef = useRef<HTMLDivElement | null>(null);
   // What had focus when the modal opened. Read while rendering, before the

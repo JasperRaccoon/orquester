@@ -7,7 +7,7 @@
  * A fixed overlay, so it keeps itself above the soft keyboard — it is laid out
  * inside the VISUAL viewport (`useVisualViewportBox`) and scrolls the focused
  * field into view — and pads its own bottom safe-area inset, since it sits
- * outside the app shell. An open layer (`openTrackedLayer`) and a keyboard
+ * outside the app shell. An open layer (`useTrackedLayer`) and a keyboard
  * surface while it shows: Escape and the phone's Back button close it.
  */
 
@@ -15,8 +15,8 @@ import React, { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 
+import { useTrackedLayer } from "../../../hooks/use-open-layer";
 import { cn } from "../../../lib/cn";
-import { openTrackedLayer } from "../../../lib/open-layers";
 import { KEYBOARD_SURFACE_PROPS } from "../../../lib/keyboard-surfaces";
 import { pushBackClose } from "../../../lib/back-close";
 import { PhoneLayoutContext } from "./phone-context";
@@ -62,15 +62,7 @@ const SheetFrame: React.FC<WorkflowSheetProps> = ({
   children
 }) => {
   // Its place among the open layers: a dropdown or menu opened inside it is newer, and owns Escape.
-  const tracked = useRef<{ release: () => void; isTopmost: () => boolean } | null>(null);
-  useEffect(() => {
-    const layer = openTrackedLayer();
-    tracked.current = layer;
-    return () => {
-      layer.release();
-      if (tracked.current === layer) tracked.current = null;
-    };
-  }, []);
+  const tracked = useTrackedLayer(true);
   const box = useVisualViewportBox(true);
   const sheetRef = useRef<HTMLDivElement | null>(null);
   const closeRef = useRef(onClose);
