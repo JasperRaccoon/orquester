@@ -1,82 +1,12 @@
-//! Snappy: hyparquet's own reader (`snappy.js`), and hysnappy's, which is Google's decoder in WebAssembly.
-use super::output;
+//! Snappy as hysnappy reads it, which is Google's decoder in WebAssembly.
+use super::MAX_OUTPUT;
 use rt_core::{Error, Result};
-
-/// `snappyUncompress(input, new Uint8Array(outputLength))`, used when no compressors are given.
-pub(crate) fn snappy_uncompress(input: &[u8], output_length: i64) -> Result<Vec<u8>> {
-    let fail = |message: &str| Err(Error::new(message));
-    let mut out = output(output_length)?;
-    let size = input.len();
-    let (mut pos, mut at) = (0usize, 0usize);
-    while let Some(c) = input.get(pos) {
-        pos += 1;
-        if *c < 128 {
-            break;
-        }
-    }
-    if !out.is_empty() && pos >= size {
-        return fail("invalid snappy length header");
-    }
-    let little = |pos: usize, n: usize| input.iter().skip(pos).take(n).rev().fold(0u32, |v, b| v << 8 | u32::from(*b));
-    while let Some(&c) = input.get(pos) {
-        pos += 1;
-        if pos >= size {
-            return fail("missing eof marker");
-        }
-        if c & 3 == 0 {
-            let mut length = i64::from(c >> 2) + 1;
-            if length > 60 {
-                if pos + 3 >= size {
-                    return fail("snappy error literal pos + 3 >= inputLength");
-                }
-                let bytes = length as usize - 60;
-                length = i64::from(little(pos, bytes) as i32) + 1;
-                pos += bytes;
-            }
-            if pos as i64 + length > size as i64 {
-                return fail("snappy error literal exceeds input length");
-            }
-            // A negative length moves both positions back in JS, for ever; nothing real does that.
-            let length = usize::try_from(length).map_err(|_| Error::new("snappy error literal exceeds input length"))?;
-            for i in 0..length {
-                if let (Some(to), Some(from)) = (out.get_mut(at + i), input.get(pos + i)) {
-                    *to = *from;
-                }
-            }
-            pos += length;
-            at += length;
-            continue;
-        }
-        let bytes = match c & 3 {
-            1 => 1,
-            2 => 2,
-            _ => 4,
-        };
-        if pos + bytes > size {
-            return fail("snappy error end of input");
-        }
-        let raw = i64::from(little(pos, bytes) as i32);
-        pos += bytes;
-        let (length, offset) = if bytes == 1 { (usize::from(c >> 2 & 7) + 4, raw + (i64::from(c >> 5) << 8)) } else { (usize::from(c >> 2) + 1, raw) };
-        if offset == 0 {
-            return fail(&format!("invalid offset {offset} pos {pos} inputLength {size}"));
-        }
-        if offset > at as i64 {
-            return fail("cannot copy from before start of buffer");
-        }
-        for i in at..at + length {
-            let from = usize::try_from(i as i64 - offset).ok().and_then(|f| out.get(f)).copied().unwrap_or(0);
-            if let Some(to) = out.get_mut(i) {
-                *to = from;
-            }
-        }
-        at += length;
-    }
-    if at != out.len() { fail("premature end of input") } else { Ok(out) }
-}
 
 /// `hysnappy`: the length in the data rules, and `output_length` cuts or pads what it gives.
 pub(super) fn hysnappy(input: &[u8], output_length: i64) -> Result<Vec<u8>> {
+    if output_length > MAX_OUTPUT as i64 {
+        return Err(Error::type_error("WebAssembly.Memory.grow(): Argument 0 must be in the unsigned long range"));
+    }
     let header = || Error::new("invalid snappy length header");
     let broken = || Error::new("missing eof marker");
     let mut expected = 0u32;

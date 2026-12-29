@@ -1,7 +1,6 @@
 //! Reading rows (`read.js`, `plan.js`, `rowgroup.js`).
 use crate::assemble::{Subcolumns, assemble_nested};
 use crate::buffer::AsyncBuffer;
-use crate::compressors::Compressors;
 use crate::convert::Column;
 use crate::decoded::Decoded;
 use crate::metadata::{FileMetaData, MetadataOptions, parquet_metadata_async, parquet_schema};
@@ -22,8 +21,6 @@ pub struct ReadOptions<'a> {
     pub row_start: Option<u64>,
     /// Exclusive; the end of the file by default.
     pub row_end: Option<u64>,
-    /// `Some(compressors)` reads every codec; without it only uncompressed and snappy pages are read.
-    pub compressors: Option<Compressors>,
     /// `Some(false)` leaves a BYTE_ARRAY of no declared kind as bytes instead of text.
     pub utf8: Option<bool>,
 }
@@ -131,7 +128,7 @@ pub async fn parquet_read_objects(file: &dyn AsyncBuffer, options: ReadOptions<'
                 let buffer = prefetched(file, &fetches, &fetched, chunk.range).await?;
                 let element = &path.last().ok_or_else(|| Error::new("parquet schema element not found: "))?.element;
                 let column = Column { element, schema_path: path, utf8: options.utf8 != Some(false) };
-                let decoder = ColumnDecoder { column, kind: chunk.kind, codec: chunk.codec, compressors: options.compressors };
+                let decoder = ColumnDecoder { column, kind: chunk.kind, codec: chunk.codec };
                 read_column(buffer, group.select_start, group.select_end, &decoder)
             };
             let first_data = read(first).await?;

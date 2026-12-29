@@ -7,7 +7,7 @@ use async_trait::async_trait;
 use indexmap::IndexMap;
 use orq_api_5::api_pkg::{FsParquetResponse, ParquetColumn};
 use parquet_js::{
-    AsyncBuffer, FileMetaData, MetadataOptions, Object, ReadOptions, SchemaTree, Value, async_buffer_from_file, compressors, parquet_metadata_async,
+    AsyncBuffer, FileMetaData, MetadataOptions, Object, ReadOptions, SchemaTree, Value, async_buffer_from_file, parquet_metadata_async,
     parquet_read_objects, parquet_schema,
 };
 use rt::{Error, ErrorClass, Result, date::Date, fs, intl, json, num, str16};
@@ -179,7 +179,7 @@ fn type_label(node: &SchemaTree) -> &'static str {
 async fn read_rows(file: &dyn AsyncBuffer, metadata: &FileMetaData, start: i64, end: i64) -> Result<Vec<Object>> {
     // A corrupt row count below zero reads nothing.
     let (start, end) = (start.max(0) as u64, end.max(0) as u64);
-    let options = ReadOptions { metadata: Some(metadata), row_start: Some(start), row_end: Some(end), compressors: Some(compressors), ..Default::default() };
+    let options = ReadOptions { metadata: Some(metadata), row_start: Some(start), row_end: Some(end), ..Default::default() };
     parquet_read_objects(file, options).await
 }
 
@@ -200,7 +200,7 @@ impl View<'_> {
         if let Some(order) = cached {
             return Ok(order);
         }
-        let options = ReadOptions { metadata: Some(self.metadata), columns: Some(&[column]), compressors: Some(compressors), ..Default::default() };
+        let options = ReadOptions { metadata: Some(self.metadata), columns: Some(&[column]), ..Default::default() };
         let values = parquet_read_objects(self.file, options).await?;
         let rows = self.metadata.num_rows;
         let rows = u32::try_from(rows).map_err(|_| Error::range_error(format!("Invalid typed array length: {rows}")))?;

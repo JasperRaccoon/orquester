@@ -6,13 +6,11 @@ mod brotli_huffman;
 mod brotli_tables;
 mod gzip;
 mod lz4;
-pub(crate) mod snappy;
+mod snappy;
 mod zstd;
 
 /// `(input, output_length)` to the page.
 pub type Decompressor = fn(&[u8], i64) -> Result<Vec<u8>>;
-/// A codec's name to its decompressor.
-pub type Compressors = fn(&str) -> Option<Decompressor>;
 
 /// `compressors`: SNAPPY, GZIP, BROTLI, ZSTD, LZ4, LZ4_RAW.
 pub fn compressors(codec: &str) -> Option<Decompressor> {
@@ -27,8 +25,8 @@ pub fn compressors(codec: &str) -> Option<Decompressor> {
     })
 }
 
-/// No page is larger: thrift holds its size in 31 bits.
-pub(crate) const MAX_OUTPUT: usize = i32::MAX as usize;
+/// A real header holds the size in an i32; a broken one may ask for more than there is memory.
+const MAX_OUTPUT: usize = i32::MAX as usize;
 
 /// `new Uint8Array(length)`.
 fn output(length: i64) -> Result<Vec<u8>> {
