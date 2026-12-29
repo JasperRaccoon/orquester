@@ -201,20 +201,22 @@ test("a running emulator whose process cannot be read (out of file descriptors) 
     const alive = await fakeEmulator(appDir, avd.avd);
     emulators.set("emulator-5586", alive);
     const pid = alive.pid!;
+    const hub = { pid: 999_999, port: 1, startedAt: "" };
     await mkdir(dirname(avd.stateFile), { recursive: true });
     await writeHostState(avd.stateFile, {
       version: 1,
-      hub: null,
+      hub,
       emulators: [{ serial: "emulator-5586", pid, pgid: pid, consolePort: 5586, grpcPort: 8570, profile: "pixel-9", avd: "orq-pixel-9", leaseId: "live", golden: false, startedAt: "", logPath: "" }],
       extra: {}
     });
     leases.push(lease("live", "emulator-5586"));
-    await host.reattach();
     const read = fsPromises.readFile;
     t.mock.method(fsPromises, "readFile", ((path, ...rest) =>
       String(path).startsWith("/proc/") ? Promise.reject(Object.assign(new Error("EMFILE: too many open files"), { code: "EMFILE" })) : read(path, ...rest)) as typeof read);
     syncBuiltinESMExports();
     try {
+      // The records are kept; only the search for strays fails.
+      await assert.rejects(host.reattach(), { code: "EMFILE" });
       await host.start();
     } finally {
       t.mock.restoreAll();
@@ -222,6 +224,8 @@ test("a running emulator whose process cannot be read (out of file descriptors) 
     }
     assert.deepEqual((await host.listDevices()).map((device) => [device.id, device.leaseId]), [["emulator-5586", "live"]]);
     assert.equal(await isProcessAlive(pid), true);
+    await host.shutdown("emulator-5586");
+    assert.deepEqual((await readHostState(avd.stateFile)).hub, hub, "a hub nobody could ask about stays recorded");
   });
 });
 

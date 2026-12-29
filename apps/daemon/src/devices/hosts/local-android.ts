@@ -210,17 +210,17 @@ export class LocalAndroidHost implements DeviceHost {
     this.stateExtra = state.extra;
     const ours = new Set<number>();
     for (const emulator of state.emulators) {
-      // A check that got no answer says nothing about the emulator: it stays, and the next sample asks again.
+      // A check that got no answer says nothing about the process: it stays, and the next sample (or hub start) asks again.
       if (await verifyEmulator(LOCAL_EXECUTOR, emulator.pid, this.marker, emulator.startTicks).catch(() => true)) ours.add(emulator.pid);
     }
-    if (state.hub && (await processMatches(state.hub.pid, this.marker, [HUB_LAUNCHER]))) ours.add(state.hub.pid);
+    if (state.hub && (await processMatches(state.hub.pid, this.marker, [HUB_LAUNCHER]).catch(() => true))) ours.add(state.hub.pid);
     const live = new Set(this.ctx.activeLeases(this.id).map((lease) => lease.id));
     const plan = planReattach(state, ours, live);
     for (const emulator of plan.keep) this.emulators.set(emulator.serial, emulator);
     if (plan.keep.length > 0) this.deps.logger.info(`[devices] reattached to ${plan.keep.length} running emulator(s)`);
-    if (state.hub && plan.hub === "reattach" && !(await this.hub.attach(state.hub))) {
-      // Ours but not answering: stop it; the services start a fresh one.
-      await this.hub.stop();
+    if (state.hub && plan.hub === "reattach" && !(await this.hub.attach(state.hub).catch(() => false))) {
+      // Ours but not answering: stop it; the services start a fresh one. One that cannot be stopped stays recorded.
+      await this.hub.stop().catch((error) => this.deps.logger.warn("[devices] stopping the device hub failed", errorText(error)));
     }
     this.hubRecord = this.hub.pid() !== null && state.hub ? state.hub : null;
     await this.persistState();

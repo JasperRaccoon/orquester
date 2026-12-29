@@ -163,9 +163,16 @@ export class HubSupervisor {
     else if (previous === null || previous > 0) this.lastViewerLeftAt = Date.now();
   }
 
-  /** Reattach to a recorded hub that is still ours and healthy; false when it is not (one of ours is then stopped by the next start or stop). */
+  /**
+   * Reattach to a recorded hub that is still ours and healthy; false when it is not (one of ours is then stopped by the next start
+   * or stop). Rejects when the machine cannot tell; the hub is then recorded all the same.
+   */
   async attach(record: HubRecord): Promise<boolean> {
-    if (!(await processMatches(record.pid, this.deps.marker, [this.launcher], this.x))) return false;
+    const ours = await processMatches(record.pid, this.deps.marker, [this.launcher], this.x).catch((error: unknown) => {
+      this.record = record;
+      throw error;
+    });
+    if (!ours) return false;
     this.record = record;
     const token = await this.readToken(record);
     if (!token || !(await this.healthy(record.port))) return false;

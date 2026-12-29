@@ -214,12 +214,14 @@ impl HubSupervisor {
     }
 
     /// Reattach to a recorded hub that is still ours and healthy; false when it is not (one of ours is then stopped by the next start
-    /// or stop).
+    /// or stop). Fails when the machine cannot tell; the hub is then recorded all the same.
     pub async fn attach(self: &Rc<Self>, record: HubRecord) -> rt::Result<bool> {
-        if !process_matches(record.pid, &self.deps.marker, &[&self.launcher], Some(&*self.x)).await? {
+        let ours = process_matches(record.pid, &self.deps.marker, &[&self.launcher], Some(&*self.x)).await;
+        if matches!(ours, Ok(false)) {
             return Ok(false);
         }
         self.record.replace(Some(record.clone()));
+        ours?;
         let Some(token) = self.read_token(&record).await else { return Ok(false) };
         if !self.healthy(record.port).await {
             return Ok(false);

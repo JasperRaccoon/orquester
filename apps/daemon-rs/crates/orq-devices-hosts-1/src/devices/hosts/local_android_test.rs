@@ -342,19 +342,28 @@ async fn an_emulator_that_cannot_be_read_keeps_its_slot() {
     let pid = running.pid.unwrap();
     fs::mkdir(&dirname(&layout.state_file), MkdirOptions::RECURSIVE).await.unwrap();
     let emulators = vec![record("emulator-5586", pid, "live")];
-    write_host_state(&layout.state_file, &HostStateFile { emulators, ..empty_host_state() }).await.unwrap();
+    let hub = Some(HubRecord { pid: 999_999, port: 1, started_at: String::new() });
+    write_host_state(&layout.state_file, &HostStateFile { hub: hub.clone(), emulators, ..empty_host_state() }).await.unwrap();
     h.leases.borrow_mut().push(lease("live", "emulator-5586"));
-    host.reattach().await.unwrap();
-    let mut open = Vec::new();
-    while let Ok(file) = std::fs::File::open("/dev/null") {
-        open.push(file);
-    }
+    // The descriptors run out once the state file is read.
+    let open = Rc::new(RefCell::new(Vec::new()));
+    let taken = open.clone();
+    let reads = rt::testing::on_file_read(move |_, _| {
+        while let Ok(file) = std::fs::File::open("/dev/null") {
+            taken.borrow_mut().push(file);
+        }
+    });
+    // The records are kept; only the search for strays fails.
+    assert_eq!(host.reattach().await.unwrap_err().code(), Some("EMFILE"));
     host.start().await.unwrap();
-    drop(open);
+    drop(reads);
+    open.borrow_mut().clear();
     let devices = host.list_devices(None).await.unwrap();
     let listed: Vec<_> = devices.iter().map(|device| (device.id.as_str(), device.lease_id.as_deref())).collect();
     assert_eq!(listed, [("emulator-5586", Some("live"))]);
     assert!(alive(pid).await);
+    host.shutdown("emulator-5586", None).await.unwrap();
+    assert_eq!(read_host_state(&layout.state_file).await.hub, hub, "a hub nobody could ask about stays recorded");
     h.close().await;
 }
 

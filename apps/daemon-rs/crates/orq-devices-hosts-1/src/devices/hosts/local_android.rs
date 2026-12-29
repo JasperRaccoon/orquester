@@ -366,14 +366,14 @@ impl LocalAndroidHost {
         self.state_extra.replace(state.extra.clone());
         let mut ours: IndexSet<i64> = IndexSet::new();
         for emulator in &state.emulators {
-            // A check that got no answer says nothing about the emulator: it stays, and the next sample asks again.
+            // A check that got no answer says nothing about the process: it stays, and the next sample (or hub start) asks again.
             if verify_emulator(&*local_executor(), emulator.pid, &self.marker, emulator.start_ticks).await.is_ok_and(|stat| stat.is_none()) {
                 continue;
             }
             ours.insert(emulator.pid);
         }
         if let Some(hub) = &state.hub
-            && process_matches(hub.pid, &self.marker, &[&HUB_LAUNCHER], None).await?
+            && process_matches(hub.pid, &self.marker, &[&HUB_LAUNCHER], None).await.unwrap_or(true)
         {
             ours.insert(hub.pid);
         }
@@ -387,10 +387,11 @@ impl LocalAndroidHost {
         }
         if let Some(hub) = &state.hub
             && plan.hub == ReattachHub::Reattach
-            && !self.hub.attach(hub.clone()).await?
+            && !self.hub.attach(hub.clone()).await.unwrap_or(false)
+            // Ours but not answering: stop it; the services start a fresh one. One that cannot be stopped stays recorded.
+            && let Err(error) = self.hub.stop().await
         {
-            // Ours but not answering: stop it; the services start a fresh one.
-            self.hub.stop().await?;
+            self.deps.logger.warn(&format!("[devices] stopping the device hub failed {}", error.message()));
         }
         self.hub_record.replace(state.hub.filter(|_| self.hub.pid().is_some()));
         self.persist_state().await;
