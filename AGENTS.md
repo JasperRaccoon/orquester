@@ -34,7 +34,7 @@
 - `apps/desktop` owns the Electron shell and its bridge to the daemon.
 - `apps/web` owns the remote Vite client and PWA assets.
 - `packages/ui` owns the shared React UI and client state used by both frontends.
-- `packages/api` owns transport contracts and the reference API client.
+- `packages/api` owns transport contracts.
 - `packages/config` owns appdir paths, defaults, and persisted-data schemas.
 - `packages/registry` owns the static catalog of launchable tools.
 - Packages import each other's TypeScript source; preserve that dependency pattern.
