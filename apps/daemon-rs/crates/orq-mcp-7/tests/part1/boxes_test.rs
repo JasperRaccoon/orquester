@@ -839,6 +839,19 @@ async fn create_box_with_no_free_machine() {
     let outcome = w.call_with(w.chat(), &port, "create_box", create_args(json!({ "provider": "byo" }))).await;
     assert_eq!(card_count(&port), 0);
     denied(outcome, "BOX_NOT_READY");
+
+    let machine = |name: &str, os: &str, block: &str| json!({ "id": name, "name": name, "os": os, "state": "ready", "createBoxBlock": block });
+    let machines = [
+        machine("jasper", "linux", "kept for device simulators"),
+        machine("minipc", "linux", "in use by a chat or a project"),
+        machine("studio", "macos", "not connected"),
+    ];
+    w.api.serve("GET", machine_routes::LIST, 200, json!({ "machines": machines, "problems": [] }));
+    let none = json!({ "kind": "linux", "providers": [], "fromHourlyUsd": null, "maxLifetimeMinutes": null, "unavailableReason": null });
+    w.api.serve("GET", box_routes::KINDS, 200, json!({ "kinds": [none] }));
+    let named = w.call_with(w.chat(), &port, "create_box", create_args(json!({ "provider": "byo" }))).await;
+    let message = denied(named, "BOX_NOT_READY");
+    assert_matches_re!(message, r"jasper is kept for device simulators; minipc is in use by a chat or a project\. Ask the owner\.$");
 }
 
 // Lending accounts

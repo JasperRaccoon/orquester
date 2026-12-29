@@ -65,6 +65,22 @@ fn wakes(api: &FakeDaemonApi) -> usize {
     api.calls.borrow().iter().filter(|call| call.method == DaemonMethod::Post && paths.contains(&call.path)).count()
 }
 
+/// list_machines gives the command that reaches a machine, and why create_box cannot take one
+#[rt::test]
+async fn list_machines_gives_the_command_and_the_block() {
+    let api = FakeDaemonApi::new();
+    let mut free = summary(STUDIO, "studio", MachineVisibility::Free, "ready");
+    free["sshAlias"] = "orq-studio".into();
+    free["sshCommand"] = "ssh -F /h/studio.conf orq-studio".into();
+    let mut kept = summary(MINIPC, "minipc", MachineVisibility::Free, "ready");
+    kept["createBoxBlock"] = "kept for device simulators".into();
+    api.serve("GET", machine_routes::LIST, 200, json!({ "machines": [free, kept], "problems": [] }));
+    let listed = body(&execute(&approvals(None), &api, chat_of("/w/acme/lab"), "list_machines", json!({})).await);
+    let shown = |index: usize| ["can_create_box", "create_box_block", "ssh_command"].map(|key| listed["machines"][index][key].clone());
+    assert_eq!(shown(0), [json!(true), Value::Null, json!("ssh -F /h/studio.conf orq-studio")]);
+    assert_eq!(shown(1), [json!(false), json!("kept for device simulators"), Value::Null]);
+}
+
 /// wake_machine: a Hidden machine (the daemon answers it as unknown) is refused with no card and no wake
 #[rt::test]
 async fn a_hidden_machine_is_refused_with_no_card() {

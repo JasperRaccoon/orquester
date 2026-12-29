@@ -65,7 +65,6 @@ export function createDaemonMachines(deps: DaemonMachinesDeps): DaemonMachines {
       const sys = connection.sys;
       return { connected: connection.connected, hostname: sys.hostname, os: machineOsOfBox(sys.os), elevated: sys.canElevate || sys.isRoot };
     },
-    summary: (boxId) => service.registry.summary(boxId),
     onChange: (listener) => {
       const offRecords = service.registry.onChange(() => listener());
       const offLinks = hub.onConnectionChange(() => listener());

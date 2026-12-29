@@ -52,6 +52,19 @@ async function wake(api: FakeDaemonApi, port: FakeApprovalPort) {
 
 const wakes = (api: FakeDaemonApi) => api.calls.filter((call) => call.method === "POST" && (call.path === machineRoutes.wake(STUDIO) || call.path === `internal:approved-wake:${STUDIO}`)).length;
 
+test("list_machines gives the command that reaches a machine, and why create_box cannot take one", async () => {
+  const api = new FakeDaemonApi();
+  const free = { ...summary(STUDIO, "studio", "free", "ready"), sshAlias: "orq-studio", sshCommand: "ssh -F /h/studio.conf orq-studio" };
+  const kept = { ...summary(MINIPC, "minipc", "free", "ready"), createBoxBlock: "kept for device simulators" };
+  api.on("GET", machineRoutes.list, { status: 200, body: { machines: [free, kept], problems: [] } });
+  const result: CallToolResult = await executeToolCall({ approvals: null }, { name: "list_machines", arguments: {} }, { caller: chat, api, signal: new AbortController().signal });
+  const { machines } = result.structuredContent as { machines: Record<string, unknown>[] };
+  assert.deepEqual(machines.map((machine) => [machine.can_create_box, machine.create_box_block, machine.ssh_command]), [
+    [true, undefined, "ssh -F /h/studio.conf orq-studio"],
+    [false, "kept for device simulators", undefined]
+  ]);
+});
+
 test("wake_machine: a Hidden machine (the daemon answers it as unknown) is refused with no card and no wake", async () => {
   const api = daemon(null);
   const port = new FakeApprovalPort();

@@ -27,7 +27,6 @@
  */
 
 import {
-  agentSshAlias,
   agentSshAliasName,
   boxMachineId,
   machineOsOfBox,
@@ -35,7 +34,6 @@ import {
   tailnetMachineId,
   TAILNET_MACHINE_ID_PREFIX,
   type BoxNic,
-  type BoxSummary,
   type MachineCapability,
   type MachineOs,
   type MachinePolicy,
@@ -46,12 +44,14 @@ import {
 } from "@orquester/api";
 import type { StoredBox, StoredMachine } from "@orquester/config";
 
+import { byoMachineIdle } from "../boxes/providers/byo.ts";
 import type {
   MachineAccessPort,
   MachineBoxPolicy,
   MachinePairingPort,
   MachineSshAccessEntry,
   MachineSshAccessPort,
+  MachineSshAlias,
   MachineTarget,
   MachineWakePort
 } from "./ports.ts";
@@ -80,8 +80,6 @@ export interface MachineBoxSource {
   byoRecords(): readonly StoredBox[];
   /** The box's link since its first connect in this process; null before. */
   connection(boxId: string): MachineBoxConnection | null;
-  /** The box as the box routes show it (its per-chat `sshAlias`). */
-  summary(boxId: string): BoxSummary | undefined;
   /** A box record or connection changed. Returns the unsubscribe. */
   onChange(listener: () => void): () => void;
   /** Keep the record's "Use for device simulators" flag in step with the policy. */
@@ -346,6 +344,11 @@ export class MachineRegistry implements MachineAccessPort {
     const at = new Date(this.now()).toISOString();
     await this.deps.store.update((records) => {
       const record: StoredMachine = { ...(records[machineId] ?? {}) };
+      if (change.visibility !== undefined && record.unreadable) {
+        // Chosen again: the stored value this build could not read must not replace the choice.
+        const { visibility: _visibility, ...unreadable } = record.unreadable;
+        record.unreadable = unreadable;
+      }
       if (change.visibility !== undefined || change.capabilities !== undefined) {
         record.visibility = change.visibility ?? current.visibility;
         record.capabilities = { ...record.capabilities, ...current.capabilities, ...change.capabilities };
@@ -613,6 +616,26 @@ export class MachineRegistry implements MachineAccessPort {
     return "offline";
   }
 
+  /** Why a chat cannot take the machine with `create_box` now, as it follows "<name> is …"; undefined when it can. */
+  private createBoxBlock(machine: Merged, link: MachineBoxConnection | null): string | undefined {
+    const box = machine.box;
+    if (box?.state === "pairing" || (!box && this.pairingNow.has(machine.id))) return "still being paired";
+    if (!box) return "not paired with Orquester";
+    if (box.purpose !== "machine") return "in use by a chat or a project";
+    if (!this.policy(machine).capabilities.commands) return "not to run commands (its owner switched that off)";
+    if (box.deviceHost === true) return "kept for device simulators";
+    return byoMachineIdle(box, link?.connected === true) ? undefined : "not connected";
+  }
+
+  /** The alias `viewer` may `ssh` to now: the machine's own, or its chat's of an Ask-first machine lent to it. */
+  private sshAliasOf(machine: Merged, viewer: MachineViewer): MachineSshAlias | null {
+    if (!machine.box || !this.sshAccess) return null;
+    const threadId = viewer.kind === "agent" ? viewer.threadId : null;
+    const shared = this.aliases.has(machine.id) ? this.sshAccess.machineAlias(machine.box.id, threadId) : null;
+    if (shared || threadId === null || machine.box.purpose !== "temporary" || machine.box.threadId !== threadId) return shared;
+    return this.sshAccess.chatAlias(threadId, machine.box.id);
+  }
+
   /** Machine-level aliases: Free use with Commands and SSH on, paired; made unique in id order. */
   private machineAliases(): Map<string, string> {
     const aliases = new Map<string, string>();
@@ -651,13 +674,8 @@ export class MachineRegistry implements MachineAccessPort {
             : "Turn it on (Wake-on-LAN needs a wired connection and another paired machine on its network)."
       });
     }
-    let sshAlias: string | undefined;
-    const aliasName = this.aliases.get(machine.id);
-    if (aliasName !== undefined) sshAlias = agentSshAlias(aliasName);
-    else if (viewer.kind === "agent" && viewer.threadId !== null && machine.box && machine.box.purpose === "temporary" && machine.box.threadId === viewer.threadId) {
-      // An Ask-first machine lent to this very chat: the chat's own alias for it.
-      sshAlias = this.deps.boxes.summary(machine.box.id)?.sshAlias;
-    }
+    const ssh = this.sshAliasOf(machine, viewer);
+    const createBoxBlock = this.createBoxBlock(machine, link);
     const sudo = probe?.sudo ?? (link ? { passwordless: link.elevated } : {});
     const saved = viewer.kind === "owner" ? machine.stored?.ssh : undefined;
     const sshOverrides = {
@@ -680,7 +698,8 @@ export class MachineRegistry implements MachineAccessPort {
       capabilities: { ...policy.capabilities },
       boxId: machine.box?.id ?? null,
       ...(machine.self ? { self: true } : {}),
-      ...(sshAlias !== undefined ? { sshAlias } : {}),
+      ...(ssh ? { sshAlias: ssh.alias, sshCommand: ssh.command } : {}),
+      ...(createBoxBlock !== undefined ? { createBoxBlock } : {}),
       ...(Object.keys(sshOverrides).length > 0 ? { sshOverrides } : {}),
       wake: { canWake: wake.canWake, ...(wake.via !== undefined ? { via: wake.via } : {}) },
       sudo: { ...sudo },

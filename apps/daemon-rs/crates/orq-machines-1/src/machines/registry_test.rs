@@ -60,9 +60,6 @@ impl MachineBoxSource for Boxes {
     fn connection(&self, box_id: &str) -> Option<MachineBoxConnection> {
         self.links.borrow().get(box_id).cloned()
     }
-    fn summary(&self, _box_id: &str) -> Option<BoxSummary> {
-        None
-    }
     fn on_change(&self, listener: Rc<dyn Fn()>) -> Subscription {
         self.changes.on(move |()| listener())
     }
@@ -262,12 +259,18 @@ async fn states_follow_the_link_and_the_peer() {
 }
 
 #[derive(Default)]
-struct Synced(RefCell<Vec<Vec<MachineSshAccessEntry>>>);
+struct Synced(RefCell<Vec<Vec<MachineSshAccessEntry>>>, Cell<bool>);
 #[async_trait(?Send)]
 impl MachineSshAccessPort for Synced {
     async fn sync(&self, entries: Vec<MachineSshAccessEntry>) -> Result<()> {
         self.0.borrow_mut().push(entries);
         Ok(())
+    }
+    fn machine_alias(&self, box_id: &str, _thread_id: Option<&str>) -> Option<MachineSshAlias> {
+        self.1.get().then(|| MachineSshAlias { alias: "orq-jasper".into(), command: format!("ssh -F {box_id}.conf orq-jasper") })
+    }
+    fn chat_alias(&self, thread_id: &str, box_id: &str) -> Option<MachineSshAlias> {
+        Some(MachineSshAlias { alias: "orq-lent".into(), command: format!("ssh -F {thread_id}-{box_id}.conf orq-lent") })
     }
 }
 
@@ -309,6 +312,43 @@ async fn an_unreadable_field_keeps_the_owners_policy_and_record() {
     registry.stop().await;
 }
 
+/// Hidden chosen for a machine whose stored visibility is unreadable is stored as hidden
+#[rt::test]
+async fn hidden_chosen_over_an_unreadable_visibility_is_stored() {
+    let h = Harness::new();
+    h.dir.write("daemon/machines.json", json!({ "version": 1, "machines": { MAC: { "visibility": ["free"] } } }).to_string());
+    let Opened { registry, .. } = h.open().await;
+    registry.update_policy(MAC, change(None, Some(PartialMachineCapabilities { chats: Some(true), ..NOTHING }))).await.unwrap();
+    assert_eq!(h.file().await["machines"][MAC]["visibility"], json!(["free"]), "another change keeps the value a newer version may read");
+    registry.update_policy(MAC, change(Some(MachineVisibility::Hidden), None)).await.unwrap();
+    assert_eq!(h.file().await["machines"][MAC]["visibility"], "hidden");
+    registry.stop().await;
+}
+
+/// a machine create_box cannot take says why, though it is ready
+#[rt::test]
+async fn a_machine_create_box_cannot_take_says_why() {
+    let h = Harness::new();
+    h.boxes.add("byo-jasper", named("jasper"), Some(link(true, "jasper", MachineOs::Linux)));
+    let Opened { registry, .. } = h.open().await;
+    let shown = || {
+        let machine = get(&registry, JASPER).unwrap();
+        (machine.state, machine.create_box_block)
+    };
+    assert_eq!(shown(), (MachineState::Ready, None));
+    registry.update_policy(JASPER, change(None, Some(PartialMachineCapabilities { devices: Some(true), ..NOTHING }))).await.unwrap();
+    registry.rebuild();
+    assert_eq!(shown(), (MachineState::Ready, Some("kept for device simulators".into())));
+    h.boxes.edit("byo-jasper", |record| {
+        record.purpose = "temporary".into();
+        record.thread_id = Some(Some("chat-1".into()));
+    });
+    registry.rebuild();
+    assert_eq!(shown(), (MachineState::Ready, Some("in use by a chat or a project".into())));
+    assert_eq!(get(&registry, MINIPC).unwrap().create_box_block.as_deref(), Some("not paired with Orquester"));
+    registry.stop().await;
+}
+
 /// policy effects: the device switch reaches the box, Hidden refuses the box but never a rental and takes it back from its chat, Free use with SSH
 /// gets the machine alias
 #[rt::test]
@@ -334,6 +374,10 @@ async fn policy_effects_reach_the_box_and_its_alias() {
     assert!(registry.allows_box("byo-jasper", MachineCapability::Commands), "Ask first still lets a chat use it (after its card)");
     assert!(h.boxes.released.borrow().is_empty());
     assert_eq!(get(&registry, JASPER).unwrap().ssh_alias, None, "no machine alias while Ask first");
+    let lent = registry.get(JASPER, &agent).unwrap().ssh_command;
+    assert_eq!(lent.as_deref(), Some("ssh -F chat-1-byo-jasper.conf orq-lent"), "the chat it is lent to has its own");
+    let other = MachineViewer::Agent { thread_id: Some("chat-2".into()) };
+    assert_eq!(registry.get(JASPER, &other).unwrap().ssh_alias, None);
 
     registry.update_policy(JASPER, change(Some(MachineVisibility::Hidden), None)).await.unwrap();
     assert!(!registry.allows_box("byo-jasper", MachineCapability::Commands));
@@ -348,7 +392,10 @@ async fn policy_effects_reach_the_box_and_its_alias() {
 
     let free = change(Some(MachineVisibility::Free), Some(PartialMachineCapabilities { commands: Some(true), ..NOTHING }));
     registry.update_policy(JASPER, free).await.unwrap();
-    assert_eq!(get(&registry, JASPER).unwrap().ssh_alias.as_deref(), Some("orq-jasper"));
+    assert_eq!(get(&registry, JASPER).unwrap().ssh_alias, None, "no alias before it works");
+    synced.1.set(true);
+    let jasper = get(&registry, JASPER).unwrap();
+    assert_eq!((jasper.ssh_alias.as_deref(), jasper.ssh_command.as_deref()), (Some("orq-jasper"), Some("ssh -F byo-jasper.conf orq-jasper")));
     let entry = MachineSshAccessEntry { machine_id: JASPER.into(), box_id: "byo-jasper".into(), alias: "jasper".into() };
     assert_eq!(synced.0.borrow().last(), Some(&vec![entry]));
     registry.update_policy(JASPER, change(None, Some(PartialMachineCapabilities { commands: Some(false), ..NOTHING }))).await.unwrap();

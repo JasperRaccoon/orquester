@@ -322,6 +322,14 @@ export class AgentSsh {
     return { alias: alias.alias, command: this.hostCommand(alias) };
   }
 
+  /** The box's live machine-level alias, for `threadId`'s chat (null: anyone on this host); null when it has none (yet). */
+  machineAliasFor(boxId: string, threadId: string | null): AgentSshAliasInfo | null {
+    const alias = this.aliases.get(keyOf(boxId, null));
+    // Machine-level aliases have no copy in a project's box, where a box project's chat runs ssh.
+    if (!alias?.ready || (threadId !== null && this.chatProjectBox(threadId) !== null)) return null;
+    return { alias: alias.alias, command: this.hostCommand(alias) };
+  }
+
   /** {@link aliasFor} once the box's alias work in flight is done (bounded): `create_box` answers with it. */
   async settled(threadId: string, boxId: string): Promise<AgentSshAliasInfo | null> {
     const chatBox = this.chatProjectBox(threadId);
@@ -943,6 +951,10 @@ function labelOf(record: StoredBox): string {
 }
 
 /** The machines registry's port onto the agent SSH service (`machines/ports.ts`). */
-export function createMachineSshAccess(agentSsh: Pick<AgentSsh, "syncMachines">): MachineSshAccessPort {
-  return { sync: (entries) => agentSsh.syncMachines(entries) };
+export function createMachineSshAccess(agentSsh: Pick<AgentSsh, "syncMachines" | "machineAliasFor" | "aliasFor">): MachineSshAccessPort {
+  return {
+    sync: (entries) => agentSsh.syncMachines(entries),
+    machineAlias: (boxId, threadId) => agentSsh.machineAliasFor(boxId, threadId),
+    chatAlias: (threadId, boxId) => agentSsh.aliasFor(threadId, boxId)
+  };
 }

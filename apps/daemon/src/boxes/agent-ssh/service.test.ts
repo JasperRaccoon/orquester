@@ -164,7 +164,7 @@ test("Phase 2: a chat's ready box gets an alias whose ProxyCommand reaches orq-a
 
 test("the proxy serves a chat only its own alias, and every chat a live machine-level alias until the registry drops it", async (t) => {
   const port = await echoServer(t);
-  const { dir, baseDir, registry, hub, agentSsh } = await setup(t);
+  const { dir, baseDir, home, registry, hub, agentSsh } = await setup(t);
   hub.connections.set("b1", builtInServerBox(t, "b1", dir, port));
   hub.connections.set("m1", builtInServerBox(t, "m1", dir, port));
   registry.set(record("b1"));
@@ -180,8 +180,10 @@ test("the proxy serves a chat only its own alias, and every chat a live machine-
   assert.equal(other.code, 255);
   assert.match(other.stderr, /belongs to another chat/);
   assert.deepEqual(await helper("orq-jasper"), { code: 0, stdout: "hello", stderr: "" });
+  assert.deepEqual(agentSsh.machineAliasFor("m1", null), { alias: "orq-jasper", command: `ssh -F ${managedSshConfigPath(home, "jasper")} orq-jasper` });
 
   await agentSsh.syncMachines([]);
+  assert.equal(agentSsh.machineAliasFor("m1", null), null);
   const revoked = await helper("orq-jasper");
   assert.equal(revoked.code, 255);
   assert.match(revoked.stderr, /not a live Orquester alias/);
@@ -452,6 +454,9 @@ test("a box project's chat gets the alias in its own box, dialling a forward tha
     socket.on("close", () => resolve(text));
   });
   assert.equal(echoed, "via the project box");
+  await agentSsh.syncMachines([{ machineId: "ts:jasper", boxId: "b1", alias: "jasper" }]);
+  assert.equal(agentSsh.machineAliasFor("b1", null)?.alias, "orq-jasper");
+  assert.equal(agentSsh.machineAliasFor("b1", "t-1"), null, "the host's config is out of the chat's reach");
 
   open.delete("t-1");
   await agentSsh.chatClosed("t-1");

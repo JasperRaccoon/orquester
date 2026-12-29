@@ -51,11 +51,23 @@ pub struct MachineSshAccessEntry {
     pub alias: String,
 }
 
-/// Machine-level agent SSH aliases; implemented by the agent SSH feature. The registry calls `sync` with the complete current set whenever policies
-/// or pairings change; entries not in the set are revoked.
+/// An alias that works right now, and the command that opens a shell with it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MachineSshAlias {
+    pub alias: String,
+    pub command: String,
+}
+
+/// Agent SSH aliases of the owner's machines; implemented by the agent SSH feature. The registry calls `sync` with the complete current set of
+/// machine-level ones whenever policies or pairings change; entries not in the set are revoked.
 #[async_trait(?Send)]
 pub trait MachineSshAccessPort {
     async fn sync(&self, entries: Vec<MachineSshAccessEntry>) -> Result<()>;
+    /// The box's machine-level alias for `thread_id`'s chat (`None`: anyone on the daemon's host); `None` when it has none (yet) or the chat runs
+    /// where it does not work.
+    fn machine_alias(&self, box_id: &str, thread_id: Option<&str>) -> Option<MachineSshAlias>;
+    /// The chat's own alias of a box lent to it; `None` when it has none (yet).
+    fn chat_alias(&self, thread_id: &str, box_id: &str) -> Option<MachineSshAlias>;
 }
 
 /// Who a wake is for. The owner's own wake may be sent by any of their connected machines; an agent's (`agent`) never by a Hidden one, and its

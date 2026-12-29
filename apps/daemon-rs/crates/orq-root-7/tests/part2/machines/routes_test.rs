@@ -2,7 +2,7 @@
 use crate::support::{body, call, send};
 use async_trait::async_trait;
 use fastify::{Fastify, FastifyOptions, Inject, InjectResponse};
-use orq_api_5::api_pkg::{BoxSummary, MachineOs, MachineSummary, RemoveByoMachineResponse, RestartMachineResponse, WakeMachineResponse, machine_routes};
+use orq_api_5::api_pkg::{MachineOs, MachineSummary, RemoveByoMachineResponse, RestartMachineResponse, WakeMachineResponse, machine_routes};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{AgentPrincipal, CallerPrincipal, PRINCIPAL_TOKEN_HEADER};
 use orq_boxes_remote_1::boxes::remote::exec::testing::box_record;
 use orq_boxes_service_2::machines::ports::{MachineCanWake, MachineWakeOptions, MachineWakePort};
@@ -38,9 +38,6 @@ impl MachineBoxSource for Boxes {
     }
     fn connection(&self, box_id: &str) -> Option<MachineBoxConnection> {
         (box_id == "byo-jasper").then(|| MachineBoxConnection { connected: true, hostname: "jasper".into(), os: MachineOs::Linux, elevated: true })
-    }
-    fn summary(&self, _box_id: &str) -> Option<BoxSummary> {
-        None
     }
     fn on_change(&self, _listener: Rc<dyn Fn()>) -> Subscription {
         Subscription::new(|| ())

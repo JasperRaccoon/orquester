@@ -658,6 +658,14 @@ test("create_box with provider byo when none of the owner's machines is free: a 
   const refused = await call(api, "create_box", { ...createArgs, provider: "byo" }, { port });
   assert.equal(port.cards.length, 0);
   assert.ok(!refused.ok && refused.code === "BOX_NOT_READY");
+
+  const machine = (name: string, os: string, createBoxBlock?: string) => ({ id: name, name, os, state: "ready", createBoxBlock });
+  const machines = [machine("jasper", "linux", "kept for device simulators"), machine("minipc", "linux", "in use by a chat or a project"), machine("studio", "macos", "not connected")];
+  api.on("GET", machineRoutes.list, { status: 200, body: { machines, problems: [] } })
+    .on("GET", boxRoutes.kinds, { status: 200, body: { kinds: [{ kind: "linux", providers: [], fromHourlyUsd: null, maxLifetimeMinutes: null, unavailableReason: null }] } });
+  const named = await call(api, "create_box", { ...createArgs, provider: "byo" }, { port });
+  assert.ok(!named.ok && named.code === "BOX_NOT_READY");
+  assert.match(named.message, /jasper is kept for device simulators; minipc is in use by a chat or a project\. Ask the owner\.$/);
 });
 
 // ---------------------------------------------------------------------------

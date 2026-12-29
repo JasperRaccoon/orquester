@@ -35,7 +35,6 @@ async function harness(t: test.TestContext, options: { machinesJson?: string; le
   const boxes: MachineBoxSource = {
     byoRecords: () => records,
     connection: (boxId) => (boxId === "byo-jasper" ? { connected: true, hostname: "jasper", os: "linux", elevated: true } : null),
-    summary: () => undefined,
     onChange: () => () => undefined,
     setDeviceHost: async () => undefined,
     release: async () => undefined

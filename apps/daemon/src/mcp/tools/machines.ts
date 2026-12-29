@@ -14,7 +14,7 @@
  *
  * The daemon decides what is visible: `GET machineRoutes.list` with the chat's agent principal
  * answers only machines that are not Hidden, not the daemon's own host and not switched off for
- * every use, with the SSH alias this chat may use right now. Nothing here filters or knows about
+ * every use, with the SSH command this chat may use right now. Nothing here filters or knows about
  * Hidden machines.
  *
  * Everything goes through `DaemonApi`: this module imports types and pure contracts only.
@@ -41,7 +41,9 @@ function machineView(machine: MachineSummary): Record<string, unknown> {
       commands_and_ssh: machine.capabilities.commands,
       agent_chats_and_projects: machine.capabilities.chats
     },
-    ...(machine.sshAlias ? { ssh_alias: machine.sshAlias } : {}),
+    can_create_box: !machine.createBoxBlock,
+    ...(machine.createBoxBlock ? { create_box_block: machine.createBoxBlock } : {}),
+    ...(machine.sshAlias && machine.sshCommand ? { ssh_alias: machine.sshAlias, ssh_command: machine.sshCommand } : {}),
     can_wake: machine.wake.canWake
   };
 }
@@ -50,7 +52,7 @@ const listMachines = defineTool({
   name: "list_machines",
   title: "List the owner's machines",
   description:
-    "The owner's own machines you may use: name, OS, state (ready, offline, asleep, not-paired, pairing), visibility, capabilities, ssh_alias (run `ssh <alias>` from bash when present) and can_wake (wake_machine turns it on). \"ask first\": using it needs the owner's approval card (create_box with provider \"byo\"); \"free use\": no card.",
+    "The owner's own machines you may use: name, OS, state (ready, offline, asleep, not-paired, pairing), visibility, capabilities, can_create_box (whether create_box with provider \"byo\" can take it now; if not, create_box_block says why it is not), ssh_command (when present, run it from bash as it is) and can_wake (wake_machine turns it on). \"ask first\": using it needs the owner's approval card (create_box); \"free use\": no card.",
   input: {},
   audiences: ["chat"],
   toolset: "machines",

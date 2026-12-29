@@ -106,6 +106,7 @@ export function sanitizeMachine(value: unknown): MachineSummary | null {
     boxId: strOrNull(value.boxId),
     ...(value.self === true ? { self: true } : {}),
     ...(str(value.sshAlias) ? { sshAlias: value.sshAlias } : {}),
+    ...(str(value.sshCommand) ? { sshCommand: value.sshCommand } : {}),
     ...(isRecord(value.sshOverrides) ? { sshOverrides: readSshOverrides(value.sshOverrides) } : {}),
     wake: { canWake: wake.canWake === true, ...(str(wake.via) ? { via: wake.via } : {}) },
     sudo: typeof sudo.passwordless === "boolean" ? { passwordless: sudo.passwordless } : {},

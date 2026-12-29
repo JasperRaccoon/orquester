@@ -48,7 +48,7 @@ const WORKFLOW_OWNED_LINE = "This chat runs inside an automated workflow: change
  * rent a VM advised the user which server to buy, or reached for the provider's CLI (tool-use eval).
  */
 const BOXES_LINE =
-  "Machines: asked to rent a VM or server (any provider), or short of CPU, RAM, an OS or a GPU: create_box, never a provider's CLI or API token. Work on a box with plain `ssh orq-<name>`, scp or rsync (the ssh_command create_box and list_boxes give); box_exec, box_upload and box_download remain available.";
+  "Machines: asked to rent a VM or server (any provider), or short of CPU, RAM, an OS or a GPU: create_box, never a provider's CLI or API token. Work on a box from bash with the ssh_command create_box and list_boxes give (same -F file for scp, rsync); box_exec, box_upload and box_download remain available.";
 
 /** The one line the devices toolset adds (the rest travels in `open_device`'s quick start). */
 const DEVICES_LINE =
@@ -67,7 +67,7 @@ const IMAGES_LINE =
  * visible to agents. It names no machine: Hidden ones are never mentioned, and list_machines shows
  * only the visible ones.
  */
-const MACHINES_LINE = "Owner's machines: list_machines shows the ones you may use (OS, state, SSH alias); use one only when the task needs it.";
+const MACHINES_LINE = "Owner's machines: list_machines shows the ones you may use (OS, state, ssh_command); use one only when the task needs it.";
 
 /**
  * Secrets management: the one line added while its tools are advertised (the plugin is on). Without

@@ -57,7 +57,7 @@ use orq_api_5::api_pkg::{
     agent_ssh_alias, agent_ssh_alias_name, agent_ssh_key_comment, box_methods,
 };
 use orq_boxes_1::boxes::contracts::{BoxConnection, BoxConnectionExt, BoxHub, BoxRegistry, BoxRequestOptions, BoxWriteFileOptions, ProjectLocation};
-use orq_boxes_service_2::machines::ports::{MachineSshAccessEntry, MachineSshAccessPort};
+use orq_boxes_service_2::machines::ports::{MachineSshAccessEntry, MachineSshAccessPort, MachineSshAlias};
 use orq_boxes_sync_1::boxes::tooling::install::read_box_text;
 use orq_boxes_temporary_1::boxes::temporary::contract::{TemporaryBoxSsh, TemporaryBoxSshAlias};
 use orq_boxes_temporary_1::boxes::temporary::project_forwards::{ProjectBoxForward, ProjectBoxForwardOpener, ProjectBoxForwardOptions, ProjectBoxUpstream};
@@ -440,6 +440,15 @@ impl AgentSsh {
         }
         // A box project's chat runs ssh in its box, where the host's config is out of reach.
         if self.chat_project_box(thread_id).is_some() {
+            return None;
+        }
+        Some(AgentSshAliasInfo { alias: alias.alias.clone(), command: self.host_command(&alias) })
+    }
+    /// The box's live machine-level alias, for `thread_id`'s chat (`None`: anyone on this host); `None` when it has none (yet).
+    pub fn machine_alias_for(&self, box_id: &str, thread_id: Option<&str>) -> Option<AgentSshAliasInfo> {
+        let alias = self.alias(&key_of(box_id, None)).filter(|alias| alias.ready.get())?;
+        // Machine-level aliases have no copy in a project's box, where a box project's chat runs ssh.
+        if thread_id.is_some_and(|thread_id| self.chat_project_box(thread_id).is_some()) {
             return None;
         }
         Some(AgentSshAliasInfo { alias: alias.alias.clone(), command: self.host_command(&alias) })
@@ -1309,5 +1318,11 @@ impl MachineSshAccessPort for MachineSshAccess {
     async fn sync(&self, entries: Vec<MachineSshAccessEntry>) -> Result<()> {
         self.0.sync_machines(entries).await;
         Ok(())
+    }
+    fn machine_alias(&self, box_id: &str, thread_id: Option<&str>) -> Option<MachineSshAlias> {
+        self.0.machine_alias_for(box_id, thread_id).map(|AgentSshAliasInfo { alias, command }| MachineSshAlias { alias, command })
+    }
+    fn chat_alias(&self, thread_id: &str, box_id: &str) -> Option<MachineSshAlias> {
+        self.0.alias_for(thread_id, box_id).map(|AgentSshAliasInfo { alias, command }| MachineSshAlias { alias, command })
     }
 }

@@ -24,13 +24,15 @@ use super::tailscale_peers::{TailnetNode, TailnetRead, TailnetReader};
 use async_trait::async_trait;
 use indexmap::{IndexMap, IndexSet};
 use orq_api_5::api_pkg::{
-    BoxNic, BoxOs, BoxProviderId, BoxPurpose, BoxState, BoxSummary, MACHINE_CAPABILITIES, MachineCapabilities, MachineCapability, MachineOs,
+    BoxNic, BoxOs, BoxProviderId, BoxPurpose, BoxState, MACHINE_CAPABILITIES, MachineCapabilities, MachineCapability, MachineOs,
     MachinePolicy, MachineProblem, MachineProblemCode, MachineSshOverrides, MachineState, MachineSudoInfo, MachineSummary, MachineWakeInfo,
-    MachinesResponse, TAILNET_MACHINE_ID_PREFIX, UpdateMachineRequest, agent_ssh_alias, agent_ssh_alias_name, box_machine_id, machine_os_of_box,
+    MachinesResponse, TAILNET_MACHINE_ID_PREFIX, UpdateMachineRequest, agent_ssh_alias_name, box_machine_id, machine_os_of_box,
     resolve_machine_policy, tailnet_machine_id,
 };
+use orq_boxes_providers_2::boxes::providers::byo::byo_machine_idle;
 use orq_boxes_service_2::machines::ports::{
-    MachineAccessPort, MachineBoxPolicy, MachinePairingPort, MachineSshAccessEntry, MachineSshAccessPort, MachineTarget, MachineWakeOptions,
+    MachineAccessPort, MachineBoxPolicy, MachinePairingPort, MachineSshAccessEntry, MachineSshAccessPort, MachineSshAlias, MachineTarget,
+    MachineWakeOptions,
     MachineWakePort,
 };
 use orq_boxes_service_2::machines::wake::{WakeMachineView, merge_wol_nics};
@@ -68,8 +70,6 @@ pub trait MachineBoxSource {
     fn byo_records(&self) -> Vec<Rc<StoredBox>>;
     /// The box's link since its first connect in this process; `None` before.
     fn connection(&self, box_id: &str) -> Option<MachineBoxConnection>;
-    /// The box as the box routes show it (its per-chat `ssh_alias`).
-    fn summary(&self, box_id: &str) -> Option<BoxSummary>;
     /// A box record or connection changed. The subscription's `off()` ends it.
     fn on_change(&self, listener: Rc<dyn Fn()>) -> Subscription;
     /// Keep the record's "Use for device simulators" flag in step with the policy.
@@ -331,6 +331,10 @@ impl MachineRegistry {
         let box_id = machine.r#box.as_ref().map(|r#box| r#box.id.clone());
         let write = |records: &mut IndexMap<String, StoredMachine>| {
             let record = records.entry(machine_id.to_owned()).or_default();
+            if change.visibility.is_some() {
+                // Chosen again: the stored value this build could not read must not replace the choice.
+                record.unreadable.retain(|field, _| field != "visibility");
+            }
             if change.visibility.is_some() || change.capabilities.is_some() {
                 record.visibility = Some(change.visibility.unwrap_or(current.visibility).as_str().to_owned());
                 let mut capabilities = current.capabilities;
@@ -625,6 +629,41 @@ impl MachineRegistry {
         }
     }
 
+    /// Why a chat cannot take the machine with `create_box` now, as it follows "<name> is …"; `None` when it can.
+    fn create_box_block(&self, machine: &Merged, link: Option<&MachineBoxConnection>) -> Option<&'static str> {
+        let Some(r#box) = &machine.r#box else {
+            let pairing = self.pairing_now.borrow().contains(&machine.id);
+            return Some(if pairing { "still being paired" } else { "not paired with Orquester" });
+        };
+        if r#box.state == BoxState::Pairing.as_str() {
+            Some("still being paired")
+        } else if r#box.purpose != BoxPurpose::Machine.as_str() {
+            Some("in use by a chat or a project")
+        } else if !policy(machine).capabilities.commands {
+            Some("not to run commands (its owner switched that off)")
+        } else if r#box.device_host == Some(true) {
+            Some("kept for device simulators")
+        } else {
+            (!byo_machine_idle(r#box, link.is_some_and(|link| link.connected))).then_some("not connected")
+        }
+    }
+
+    /// The alias `viewer` may `ssh` to now: the machine's own, or its chat's of an Ask-first machine lent to it.
+    fn ssh_alias_of(&self, machine: &Merged, viewer: &MachineViewer) -> Option<MachineSshAlias> {
+        let r#box = machine.r#box.as_ref()?;
+        let port = self.ssh_access.borrow().clone()?;
+        let thread_id = match viewer {
+            MachineViewer::Agent { thread_id } => thread_id.as_deref(),
+            MachineViewer::Owner => None,
+        };
+        let has_own = self.aliases.borrow().contains_key(&machine.id);
+        let shared = if has_own { port.machine_alias(&r#box.id, thread_id) } else { None };
+        shared.or_else(|| {
+            let lent_to = r#box.thread_id.as_ref().and_then(Option::as_deref).filter(|_| is_temporary(r#box));
+            thread_id.filter(|thread_id| lent_to == Some(*thread_id)).and_then(|thread_id| port.chat_alias(thread_id, &r#box.id))
+        })
+    }
+
     fn summarize(&self, machine: &Merged, viewer: &MachineViewer) -> MachineSummary {
         let policy = policy(machine);
         let (peer, r#box) = (machine.peer.as_ref(), machine.r#box.as_ref());
@@ -653,16 +692,8 @@ impl MachineRegistry {
                 fix: Some(fix.to_owned()),
             });
         }
-        let alias = self.aliases.borrow().get(&machine.id).map(|alias| agent_ssh_alias(alias));
-        let ssh_alias = alias.or_else(|| match (viewer, r#box) {
-            // An Ask-first machine lent to this very chat: the chat's own alias for it.
-            (MachineViewer::Agent { thread_id: Some(thread_id) }, Some(r#box))
-                if is_temporary(r#box) && r#box.thread_id.as_ref().and_then(Option::as_ref) == Some(thread_id) =>
-            {
-                self.deps.boxes.summary(&r#box.id).and_then(|summary| summary.ssh_alias)
-            }
-            _ => None,
-        });
+        let create_box_block = self.create_box_block(machine, link.as_ref()).map(str::to_owned);
+        let (ssh_alias, ssh_command) = self.ssh_alias_of(machine, viewer).map(|ssh| (ssh.alias, ssh.command)).unzip();
         let sudo = probed_sudo.unwrap_or_else(|| MachineSudoInfo { passwordless: link.as_ref().map(|link| link.elevated) });
         let overrides = if agent { MachineSshOverrides::default() } else { ssh_overrides(machine.stored.as_ref()) };
         MachineSummary {
@@ -683,6 +714,8 @@ impl MachineRegistry {
             box_id: r#box.map(|r#box| r#box.id.clone()),
             self_: machine.self_.then_some(true),
             ssh_alias,
+            ssh_command,
+            create_box_block,
             ssh_overrides: Some(overrides).filter(|overrides| *overrides != MachineSshOverrides::default()),
             wake: MachineWakeInfo { can_wake: wake.can_wake, via: wake.via },
             sudo,

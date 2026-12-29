@@ -284,7 +284,7 @@ async fn phase_2_a_ready_box_gets_an_alias_and_destroying_it_revokes_it() {
 #[rt::test]
 async fn the_proxy_serves_a_chat_only_its_own_alias() {
     let port = echo_server().await;
-    let World { dir, base_dir, registry, hub, agent_ssh, .. } = setup().await;
+    let World { dir, base_dir, home, registry, hub, agent_ssh, .. } = setup().await;
     let connection = built_in_server_box("b1", dir.path(), port);
     hub.add(&connection);
     hub.add(&built_in_server_box("m1", dir.path(), port));
@@ -305,8 +305,11 @@ async fn the_proxy_serves_a_chat_only_its_own_alias() {
     assert_eq!(other.code, Some(255));
     assert!(other.stderr.contains("belongs to another chat"), "{}", other.stderr);
     assert_eq!(helper("orq-jasper", None).await, ok("hello"));
+    let command = format!("ssh -F {} orq-jasper", managed_ssh_config_path(&home, "jasper"));
+    assert_eq!(agent_ssh.machine_alias_for("m1", None), Some(AgentSshAliasInfo { alias: "orq-jasper".into(), command }));
 
     agent_ssh.sync_machines(vec![]).await;
+    assert_eq!(agent_ssh.machine_alias_for("m1", None), None);
     let revoked = helper("orq-jasper", None).await;
     assert_eq!(revoked.code, Some(255));
     assert!(revoked.stderr.contains("not a live Orquester alias"), "{}", revoked.stderr);
@@ -615,6 +618,9 @@ async fn a_box_projects_chat_gets_the_alias_in_its_own_box() {
     let socket = connect(ConnectOptions::from((forward_port, "127.0.0.1")));
     socket.end_with("via the project box");
     assert_eq!(socket.collect_text().await.unwrap(), "via the project box");
+    agent_ssh.sync_machines(vec![MachineSshAccessEntry { machine_id: "ts:jasper".into(), box_id: "b1".into(), alias: "jasper".into() }]).await;
+    assert_eq!(agent_ssh.machine_alias_for("b1", None).map(|info| info.alias).as_deref(), Some("orq-jasper"));
+    assert_eq!(agent_ssh.machine_alias_for("b1", Some("t-1")), None, "the host's config is out of the chat's reach");
 
     chats.open.borrow_mut().remove("t-1");
     agent_ssh.chat_closed("t-1").await;

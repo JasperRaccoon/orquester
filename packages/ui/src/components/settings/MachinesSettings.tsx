@@ -300,7 +300,7 @@ const MachineRow: React.FC<{
               />
             ))}
             {tailnetName && <InfoRow label="Tailnet name" mono value={tailnetName} />}
-            {machine.sshAlias && <InfoRow label="Agents reach it with" mono value={`ssh ${machine.sshAlias}`} />}
+            {machine.sshAlias && <InfoRow label="Agents reach it with" mono value={machine.sshCommand ?? `ssh ${machine.sshAlias}`} />}
             {canRestart(machine) && (
               <SettingRow label="Restart" description="Closes the programs open on it.">
                 <Button size="sm" variant="outline" disabled={busy !== null} aria-label={`Restart ${machine.name}`} onClick={() => setConfirmRestart(true)}>

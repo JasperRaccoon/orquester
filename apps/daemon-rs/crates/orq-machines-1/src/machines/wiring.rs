@@ -19,7 +19,7 @@ use async_trait::async_trait;
 use fastify::Fastify;
 use indexmap::IndexMap;
 use orq_api_5::api_pkg::{
-    BOX_NICS_EVENT, BoxDestroyedReason, BoxLocalTailscale, BoxNic, BoxProviderId, BoxSummary, MACHINES_CHANGED_EVENT, MACHINES_CHANNEL, RemoveByoMachineResponse,
+    BOX_NICS_EVENT, BoxDestroyedReason, BoxLocalTailscale, BoxNic, BoxProviderId, MACHINES_CHANGED_EVENT, MACHINES_CHANNEL, RemoveByoMachineResponse,
     WakeMachineResponse, machine_os_of_box,
 };
 use orq_boxes_1::boxes::contracts::{BoxConnection, BoxRegistry};
@@ -96,9 +96,6 @@ impl MachineBoxSource for BoxSource {
             os: machine_os_of_box(sys.os),
             elevated: sys.can_elevate || sys.is_root,
         })
-    }
-    fn summary(&self, box_id: &str) -> Option<BoxSummary> {
-        self.service.registry.summary(box_id)
     }
     fn on_change(&self, listener: Rc<dyn Fn()>) -> Subscription {
         let changed = listener.clone();

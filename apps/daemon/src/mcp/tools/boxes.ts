@@ -73,6 +73,7 @@ import {
   type LendAccountsRequest,
   type LendAccountsResponse,
   type MachinesResponse,
+  type MachineSummary,
   type TemporaryBoxesResponse
 } from "@orquester/api";
 
@@ -241,6 +242,12 @@ export async function planBox(
   const label = BOX_KIND_LABELS[args.kind];
   const availability = kinds.kinds.find((entry) => entry.kind === args.kind);
   const connected = availability?.providers ?? [];
+  if (args.provider === BYO_PROVIDER_ID && !connected.includes(BYO_PROVIDER_ID)) {
+    throw new ToolError(
+      "BOX_NOT_READY",
+      `${await noMachine(api, args.kind)} Ask the owner${connected.length > 0 ? `, or rent one from ${connected.join(", ")}` : ""}.`
+    );
+  }
   if (connected.length === 0) {
     const candidates = providers.providers.filter((provider) => provider.kinds.includes(args.kind)).map((provider) => provider.label);
     throw new ToolError(
@@ -253,12 +260,6 @@ export async function planBox(
   }
   let providerId: BoxProviderId;
   if (args.provider !== undefined) {
-    if (args.provider === BYO_PROVIDER_ID && !connected.includes(BYO_PROVIDER_ID)) {
-      throw new ToolError(
-        "BOX_NOT_READY",
-        `None of the owner's own ${KIND_WORDS[args.kind]} machines is free and online right now (they are paired in ${SETUP_HINT}). Ask the owner, or rent one${connected.length > 0 ? ` from ${connected.join(", ")}` : ""}.`
-      );
-    }
     if (!isBoxProviderId(args.provider) || !connected.includes(args.provider)) {
       throw new ToolError("INVALID_ARGUMENT", `provider must be one of the connected providers for ${label}: ${connected.join(", ")}.`);
     }
@@ -302,6 +303,20 @@ export async function planBox(
     lifetimeMinutes,
     hourlyUsd: size.hourlyUsd
   };
+}
+
+/** Why none of the owner's machines of `kind` can be taken: each one this chat may see, with its reason. */
+async function noMachine(api: DaemonApi, kind: BoxKind): Promise<string> {
+  const machines = await listedMachines(api);
+  const blocked = machines.filter((machine) => machine.createBoxBlock && machine.os === kind);
+  if (blocked.length === 0) return `None of the owner's own ${KIND_WORDS[kind]} machines is free and online right now (they are paired in ${SETUP_HINT}).`;
+  return `None of the owner's own ${KIND_WORDS[kind]} machines can be taken right now: ${blocked.map((machine) => `${machine.name} is ${machine.createBoxBlock}`).join("; ")}.`;
+}
+
+/** The machines the daemon shows this chat; none when they cannot be read. */
+async function listedMachines(api: DaemonApi): Promise<MachineSummary[]> {
+  const res = await api.request("GET", machineRoutes.list);
+  return res.status < 400 ? (res.body as MachinesResponse).machines : [];
 }
 
 /** The caution on a card raised by an unattended chat. */
@@ -385,9 +400,7 @@ function planPins(plan: BoxPlan): Record<string, string> {
  */
 async function freeUseMachine(api: DaemonApi, plan: BoxPlan): Promise<boolean> {
   if (plan.provider.id !== BYO_PROVIDER_ID) return false;
-  const res = await api.request("GET", machineRoutes.list);
-  if (res.status >= 400) return false;
-  const machine = (res.body as MachinesResponse).machines.find((entry) => entry.boxId === plan.size.id);
+  const machine = (await listedMachines(api)).find((entry) => entry.boxId === plan.size.id);
   return machine?.visibility === "free" && machine.capabilities.commands;
 }
 
@@ -407,7 +420,7 @@ const createBox = defineTool({
   name: "create_box",
   title: "Rent a temporary box",
   description:
-    "Rent a cloud machine for this chat when the host can't do the job (CPU, RAM, another OS, a GPU, isolation). It COSTS the owner money: each box needs their approval card (up to 30 min); if denied, don't retry: ask. Waits until ready (minutes). It starts empty. Work on it from bash with the result's ssh_command (ssh orq-<name>; scp and rsync the same way); box_exec, box_upload and box_download also work. destroy_box when done; it is also destroyed at its time limit and when this chat closes.",
+    "Rent a cloud machine for this chat when the host can't do the job (CPU, RAM, another OS, a GPU, isolation). It COSTS the owner money: each box needs their approval card (up to 30 min); if denied, don't retry: ask. Waits until ready (minutes). It starts empty. Work on it from bash with the result's ssh_command (scp and rsync with the same -F file); box_exec, box_upload and box_download also work. destroy_box when done; it is also destroyed at its time limit and when this chat closes.",
   input: {
     kind: z.enum(BOX_KINDS as unknown as [BoxKind, ...BoxKind[]]),
     provider: z
@@ -520,8 +533,7 @@ const listBoxes = defineTool({
     if (listed.some((box) => box.provider === BYO_PROVIDER_ID)) {
       // Machines: an owner's machine shows only while the daemon lists
       // it to this chat (never a Hidden one); a failed read shows none of them.
-      const machines = await api.request("GET", machineRoutes.list);
-      const visible = new Set(machines.status < 400 ? (machines.body as MachinesResponse).machines.map((machine) => machine.boxId) : []);
+      const visible = new Set((await listedMachines(api)).map((machine) => machine.boxId));
       listed = listed.filter((box) => box.provider !== BYO_PROVIDER_ID || visible.has(box.id));
     }
     return { boxes: listed.map(boxView), lent_accounts: lent.lends.map(lentView) };

@@ -12,7 +12,7 @@
 //! machines that are not Hidden.
 //!
 //! The daemon decides what is visible: `GET machine_routes::list` with the chat's agent principal answers only machines that are not
-//! Hidden, not the daemon's own host and not switched off for every use, with the SSH alias this chat may use right now. Nothing
+//! Hidden, not the daemon's own host and not switched off for every use, with the SSH command this chat may use right now. Nothing
 //! here filters or knows about Hidden machines.
 //!
 //! Everything goes through `DaemonApi`: this module uses types and pure contracts only.
@@ -50,8 +50,14 @@ fn machine_view(machine: &MachineSummary) -> Map<String, Value> {
             "agent_chats_and_projects": machine.capabilities.chats,
         },
     }));
-    if let Some(alias) = json::non_empty(machine.ssh_alias.as_deref()) {
+    let block = json::non_empty(machine.create_box_block.as_deref());
+    set(&mut view, "can_create_box", block.is_none());
+    if let Some(block) = block {
+        set(&mut view, "create_box_block", block);
+    }
+    if let (Some(alias), Some(command)) = (json::non_empty(machine.ssh_alias.as_deref()), json::non_empty(machine.ssh_command.as_deref())) {
         set(&mut view, "ssh_alias", alias);
+        set(&mut view, "ssh_command", command);
     }
     set(&mut view, "can_wake", machine.wake.can_wake);
     view
@@ -72,7 +78,7 @@ fn list_machines() -> AnyOrquesterTool {
     let spec = ToolSpec {
         name: "list_machines".into(),
         title: "List the owner's machines".into(),
-        description: "The owner's own machines you may use: name, OS, state (ready, offline, asleep, not-paired, pairing), visibility, capabilities, ssh_alias (run `ssh <alias>` from bash when present) and can_wake (wake_machine turns it on). \"ask first\": using it needs the owner's approval card (create_box with provider \"byo\"); \"free use\": no card.".into(),
+        description: "The owner's own machines you may use: name, OS, state (ready, offline, asleep, not-paired, pairing), visibility, capabilities, can_create_box (whether create_box with provider \"byo\" can take it now; if not, create_box_block says why it is not), ssh_command (when present, run it from bash as it is) and can_wake (wake_machine turns it on). \"ask first\": using it needs the owner's approval card (create_box); \"free use\": no card.".into(),
         input: Default::default(),
         audiences: vec![Audience::Chat],
         toolset: ToolsetId::Machines,

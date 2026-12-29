@@ -15,6 +15,7 @@ orq-api-5.workspace = true
 orq-api-agent-chat-13.workspace = true
 orq-boxes-1.workspace = true
 orq-boxes-lends-1.workspace = true
+orq-boxes-providers-2.workspace = true
 orq-boxes-service-1.workspace = true
 orq-boxes-service-2.workspace = true
 orq-boxes-temporary-1.workspace = true

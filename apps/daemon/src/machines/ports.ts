@@ -52,13 +52,23 @@ export interface MachineSshAccessEntry {
   alias: string;
 }
 
+/** An alias that works right now, and the command that opens a shell with it. */
+export interface MachineSshAlias {
+  alias: string;
+  command: string;
+}
+
 /**
- * Machine-level agent SSH aliases; implemented by the agent SSH feature. The registry calls `sync`
- * with the complete current set whenever policies or pairings change; entries not in the set are
- * revoked.
+ * Agent SSH aliases of the owner's machines; implemented by the agent SSH feature. The registry
+ * calls `sync` with the complete current set of machine-level ones whenever policies or pairings
+ * change; entries not in the set are revoked.
  */
 export interface MachineSshAccessPort {
   sync(entries: readonly MachineSshAccessEntry[]): Promise<void>;
+  /** The box's machine-level alias for `threadId`'s chat (null: anyone on the daemon's host); null when it has none (yet) or the chat runs where it does not work. */
+  machineAlias(boxId: string, threadId: string | null): MachineSshAlias | null;
+  /** The chat's own alias of a box lent to it; null when it has none (yet). */
+  chatAlias(threadId: string, boxId: string): MachineSshAlias | null;
 }
 
 /**

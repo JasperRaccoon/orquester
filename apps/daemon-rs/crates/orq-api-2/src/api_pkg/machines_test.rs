@@ -59,6 +59,8 @@ fn a_machine_serialises_as_ts_writes_it() {
         box_id: None,
         self_: Some(true),
         ssh_alias: None,
+        ssh_command: None,
+        create_box_block: None,
         ssh_overrides: Some(MachineSshOverrides { user: Some(None), port: Some(Some(22)), ..Default::default() }),
         wake: MachineWakeInfo::default(),
         sudo: MachineSudoInfo::default(),

@@ -140,6 +140,13 @@ export interface MachineSummary {
   self?: boolean;
   /** The `orq-<name>` alias the caller may `ssh` to right now; absent when none. */
   sshAlias?: string;
+  /**
+   * The command that opens a shell with {@link sshAlias} where the caller runs, `-F <its config>`
+   * included while `~/.ssh/config` does not read it. Present exactly when `sshAlias` is.
+   */
+  sshCommand?: string;
+  /** Why `create_box` cannot take the machine now, as it follows "<name> is …"; absent when it can. */
+  createBoxBlock?: string;
   /** The owner's saved "Pair over SSH" settings (owner only; absent when none are saved). */
   sshOverrides?: MachineSshOverrides;
   wake: MachineWakeInfo;
