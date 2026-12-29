@@ -1037,9 +1037,11 @@ export class SessionManager extends SessionStore implements ISessionManager {
     for (const id of carried) known.add(id);
 
     // Reap orphan tmux sessions (alive but unknown to the index) — but only when
-    // the index was read successfully. With an unreadable index every live
-    // session looks "unknown", so reaping would wipe them all; stay hands-off.
-    if (indexLoaded) {
+    // the index was read successfully, and holds the panes an earlier unreadable
+    // one left. Otherwise every live session looks "unknown", so reaping would
+    // wipe them all; stay hands-off.
+    const indexTrusted = indexLoaded && !panesUnlisted(this.indexPreserved);
+    if (indexTrusted) {
       for (const id of live ?? []) {
         if (!known.has(id)) {
           void this.tmux.killSession(id);
@@ -1049,9 +1051,10 @@ export class SessionManager extends SessionStore implements ISessionManager {
     // With a corrupt index moved aside, the fresh index this run writes would not know the panes
     // that survived the restart, and the NEXT boot would reap them as orphans: they are written
     // as `unclaimedPanes` instead (their records are in the moved-aside file), kept — never
-    // attached, never reaped — for as long as they live.
-    const unclaimed = indexLoaded ? carried : [...(live ?? [])].filter((id) => !known.has(id));
-    this.indexPreserved = withUnclaimedPanes(this.indexPreserved, unclaimed);
+    // attached, never reaped — for as long as they live. While tmux cannot list them, the index
+    // says so, and the next boot that can does this.
+    const unclaimed = indexTrusted ? carried : [...carried, ...[...(live ?? [])].filter((id) => !known.has(id))];
+    this.indexPreserved = withUnclaimedPanes(this.indexPreserved, unclaimed, !indexTrusted && live === null);
     await this.holdUnclaimedAccounts(unclaimed);
 
     await this.persistIndex();
@@ -1493,7 +1496,16 @@ function unclaimedPanesOf(preserved: SessionsIndexPreserved): string[] {
   return Array.isArray(value) ? value.filter((id): id is string => typeof id === "string" && id.length > 0) : [];
 }
 
-function withUnclaimedPanes(preserved: SessionsIndexPreserved, panes: readonly string[]): SessionsIndexPreserved {
-  const extra = Object.fromEntries(Object.entries(preserved.extra).filter(([key]) => key !== UNCLAIMED_PANES_KEY));
-  return { rejected: preserved.rejected, extra: panes.length > 0 ? { ...extra, [UNCLAIMED_PANES_KEY]: [...panes] } : extra };
+/** The `sessions.json` key that says panes may live which no index holds: tmux could not list them when the index was unreadable. */
+const PANES_UNLISTED_KEY = "panesUnlisted";
+
+function panesUnlisted(preserved: SessionsIndexPreserved): boolean {
+  return preserved.extra[PANES_UNLISTED_KEY] === true;
+}
+
+function withUnclaimedPanes(preserved: SessionsIndexPreserved, panes: readonly string[], unlisted: boolean): SessionsIndexPreserved {
+  const extra = Object.fromEntries(Object.entries(preserved.extra).filter(([key]) => key !== UNCLAIMED_PANES_KEY && key !== PANES_UNLISTED_KEY));
+  if (panes.length > 0) extra[UNCLAIMED_PANES_KEY] = [...panes];
+  if (unlisted) extra[PANES_UNLISTED_KEY] = true;
+  return { rejected: preserved.rejected, extra };
 }

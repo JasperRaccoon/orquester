@@ -1216,16 +1216,17 @@ impl ISessionManager for SessionManager {
         let unknown = live.iter().flatten().filter(|id| !known.contains(*id)).cloned();
         // With a corrupt index moved aside, the fresh index this run writes would not know the panes that survived the restart, and the NEXT
         // boot would reap them as orphans: they are written as `unclaimedPanes` instead (their records are in the moved-aside file), kept (never
-        // attached, never reaped) for as long as they live.
-        let unclaimed = if loaded {
-            // Reap orphan tmux sessions (alive but unknown to the index), but only when the index was read successfully: with an unreadable
-            // index every live session looks "unknown", so reaping would wipe them all.
+        // attached, never reaped) for as long as they live. While tmux cannot list them, the index says so, and the next boot that can does this.
+        let trusted = loaded && !panes_unlisted(&self.index_preserved.borrow());
+        let unclaimed = if trusted {
+            // Reap orphan tmux sessions (alive but unknown to the index), but only when the index was read successfully, and holds the panes an
+            // earlier unreadable one left: otherwise every live session looks "unknown", so reaping would wipe them all.
             unknown.for_each(|id| self.kill_tmux_session(&id));
             carried
         } else {
-            unknown.collect()
+            carried.iter().cloned().chain(unknown).collect()
         };
-        with_unclaimed_panes(&mut self.index_preserved.borrow_mut(), &unclaimed);
+        with_unclaimed_panes(&mut self.index_preserved.borrow_mut(), &unclaimed, !trusted && live.is_none());
         self.hold_unclaimed_accounts(&unclaimed).await;
 
         self.persist_index().await;
@@ -1648,10 +1649,21 @@ fn unclaimed_panes_of(preserved: &SessionsIndexPreserved) -> Vec<String> {
     panes.into_iter().flatten().filter_map(|id| json::non_empty(id.as_str())).map(str::to_owned).collect()
 }
 
-fn with_unclaimed_panes(preserved: &mut SessionsIndexPreserved, panes: &[String]) {
+/// The `sessions.json` key that says panes may live which no index holds: tmux could not list them when the index was unreadable.
+const PANES_UNLISTED_KEY: &str = "panesUnlisted";
+
+fn panes_unlisted(preserved: &SessionsIndexPreserved) -> bool {
+    preserved.extra.get(PANES_UNLISTED_KEY) == Some(&Value::Bool(true))
+}
+
+fn with_unclaimed_panes(preserved: &mut SessionsIndexPreserved, panes: &[String], unlisted: bool) {
     json::delete(&mut preserved.extra, UNCLAIMED_PANES_KEY);
+    json::delete(&mut preserved.extra, PANES_UNLISTED_KEY);
     if !panes.is_empty() {
         preserved.extra.insert(UNCLAIMED_PANES_KEY.to_owned(), json!(panes));
+    }
+    if unlisted {
+        preserved.extra.insert(PANES_UNLISTED_KEY.to_owned(), true.into());
     }
 }
 

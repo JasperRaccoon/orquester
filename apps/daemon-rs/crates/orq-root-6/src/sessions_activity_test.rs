@@ -43,6 +43,7 @@ struct FakeTmux {
     /// The session no PTY can be had for.
     refused: RefCell<Option<String>>,
     attached: RefCell<Vec<String>>,
+    killed: RefCell<Vec<String>>,
 }
 #[async_trait(?Send)]
 impl SessionTmux for FakeTmux {
@@ -84,10 +85,22 @@ impl SessionTmux for FakeTmux {
     async fn session_env(&self, _id: &str) -> Option<Env> {
         None
     }
-    async fn kill_session(&self, _id: &str) {}
+    async fn kill_session(&self, id: &str) {
+        self.killed.borrow_mut().push(id.to_owned());
+    }
 }
 fn fake_tmux() -> Rc<FakeTmux> {
-    Rc::new(FakeTmux { alive: RefCell::default(), asked: Deferred::new(), live: Some(vec![]), refused: RefCell::default(), attached: RefCell::default() })
+    tmux_of(Some(vec![]))
+}
+fn tmux_of(live: Option<Vec<String>>) -> Rc<FakeTmux> {
+    Rc::new(FakeTmux {
+        alive: RefCell::default(),
+        asked: Deferred::new(),
+        live,
+        refused: RefCell::default(),
+        attached: RefCell::default(),
+        killed: RefCell::default(),
+    })
 }
 
 /// "a create that cannot write its launch script leaves no session behind"
@@ -187,6 +200,7 @@ async fn a_tab_whose_attach_pty_cannot_be_spawned_on_boot_keeps_its_record() {
         live: Some(vec!["one".to_owned(), "two".to_owned()]),
         refused: RefCell::new(Some("one".to_owned())),
         attached: RefCell::default(),
+        killed: RefCell::default(),
     });
     let manager = SessionManager::new(Rc::new(OneEntry::sh(&[])), tmux.clone(), index_path.as_str(), SessionManagerOptions::default());
     manager.reattach().await.unwrap();
@@ -219,6 +233,7 @@ async fn a_boot_where_tmux_cannot_list_its_sessions_keeps_every_tab() {
         live: None,
         refused: RefCell::default(),
         attached: RefCell::default(),
+        killed: RefCell::default(),
     });
     tmux.alive.borrow().resolve(Ok(true));
     let manager = SessionManager::new(Rc::new(OneEntry::sh(&[])), tmux, index_path.as_str(), SessionManagerOptions::default());
@@ -229,6 +244,26 @@ async fn a_boot_where_tmux_cannot_list_its_sessions_keeps_every_tab() {
     let written = rt::testing::read_json(&index_path);
     assert_eq!((&written["sessions"][0]["id"], &written["unclaimedPanes"]), (&json!("one"), &json!(["pane"])));
     manager.close_all();
+    drain_session_index_writes(None).await;
+}
+
+/// "tmux: panes an unreadable index lost while tmux could not list them are unclaimed, not reaped, at a later boot"
+#[rt::test]
+async fn panes_lost_while_tmux_could_not_list_them_are_unclaimed_at_a_later_boot() {
+    let root = rt::testing::temp_dir("orquester-session-unlisted-");
+    let index_path = root.write("sessions.json", "{");
+    // A boot (`None`: tmux cannot tell): the panes it left unclaimed, and those it reaped.
+    let boot = async |live: Option<&[&str]>| {
+        let tmux = tmux_of(live.map(|live| live.iter().map(|id| (*id).to_owned()).collect()));
+        let manager = SessionManager::new(Rc::new(OneEntry::sh(&[])), tmux.clone(), index_path.as_str(), SessionManagerOptions::default());
+        let _ = manager.reattach().await;
+        rt::promise::after_microtasks(12).await;
+        (manager.unclaimed_panes(), tmux.killed.borrow().clone())
+    };
+    boot(None).await;
+    boot(None).await;
+    assert_eq!(boot(Some(&["pane"])).await, (vec!["pane".to_owned()], vec![]));
+    assert_eq!(boot(Some(&["pane", "orphan"])).await, (vec!["pane".to_owned()], vec!["orphan".to_owned()]));
     drain_session_index_writes(None).await;
 }
 
@@ -261,6 +296,7 @@ async fn a_tab_and_an_unclaimed_account_are_kept_while_tmux_cannot_tell() {
         live: Some(vec!["pane".to_owned()]),
         refused: RefCell::default(),
         attached: RefCell::default(),
+        killed: RefCell::default(),
     });
     tmux.alive.borrow().resolve(Err(Error::new("tmux has-session failed (1): ")));
     let options = SessionManagerOptions { all_account_ids: Some(Rc::new(|| vec!["acc-1".to_owned()])), ..Default::default() };

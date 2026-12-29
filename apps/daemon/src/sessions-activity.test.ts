@@ -208,6 +208,43 @@ test("tmux: a boot where tmux cannot list its sessions keeps every tab and uncla
   }
 });
 
+test("tmux: panes an unreadable index lost while tmux could not list them are unclaimed, not reaped, at a later boot", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "orquester-session-unlisted-"));
+  const indexPath = join(root, "sessions.json");
+  await writeFile(indexPath, "{", "utf8");
+  t.mock.method(console, "error", () => {});
+  const killed: string[] = [];
+  /** A boot; `live` null: tmux cannot tell. */
+  const boot = async (live: string[] | null) => {
+    const tmux = {
+      ...fakeTmux(Promise.resolve(true)),
+      listSessions: async () => {
+        if (live === null) throw new Error("tmux list-sessions failed (1): ");
+        return live;
+      },
+      windowSizes: async () => new Map(),
+      setWindowSizeLatest: async () => undefined,
+      scrubGlobalSecrets: async () => undefined,
+      sessionEnv: async () => null,
+      killSession: async (id: string) => void killed.push(id),
+    } as Partial<Tmux> as Tmux;
+    const mgr = new SessionManager(shRegistry([]), tmux, indexPath);
+    await mgr.reattach().catch(() => undefined);
+    return mgr;
+  };
+  try {
+    await boot(null);
+    await boot(null);
+    assert.deepEqual((await boot(["pane"])).unclaimedPanes(), ["pane"]);
+    assert.deepEqual(killed, []);
+    assert.deepEqual((await boot(["pane", "orphan"])).unclaimedPanes(), ["pane"]);
+    assert.deepEqual(killed, ["orphan"]);
+  } finally {
+    await drainSessionIndexWrites();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("tmux: a tab whose attach client ended while its pane runs on is attached again by the next input", async () => {
   const root = await mkdtemp(join(tmpdir(), "orquester-session-detached-"));
   let asked!: () => void;
