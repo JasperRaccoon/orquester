@@ -136,9 +136,9 @@ describe("Load full output", () => {
       assert.ok(load);
       act(() => load.click());
       render(undefined, { ...looped, attempt: 1, output: { text: "second" }, outputTruncated: true }, "output");
-      await act(async () => (failed ? reject(new Error("too late")) : resolve({ output: { text: "whole" } })));
+      await act(async () => (failed ? reject(new Error("too late")) : resolve({ output: { text: "first in full" } })));
       assert.match(mount.textContent ?? "", /second/);
-      assert.doesNotMatch(mount.textContent ?? "", /whole|too late/);
+      assert.doesNotMatch(mount.textContent ?? "", /first in full|too late/);
     });
   }
 });
