@@ -5,6 +5,7 @@ import { useBackClose } from "../../hooks/use-back-close";
 import { useViewportHeight } from "../../hooks/use-viewport-height";
 import { useOpenLayer } from "../../hooks/use-open-layer";
 import { cn } from "../../lib/cn";
+import { isComposingKey } from "../../lib/ime";
 import { Button, Glide, Kbd, SkeletonRows } from "../ui";
 import { LimitedMarker } from "../ui/limited-marker";
 import { leave } from "../ui/leave";
@@ -230,8 +231,8 @@ export const CommandPalette: React.FC = () => {
       return;
     }
     const onKey = (event: KeyboardEvent) => {
-      // An Escape that dismisses an IME candidate list is not the palette's.
-      if (event.key !== "Escape" || event.isComposing) {
+      // An Escape that dismisses an IME candidate list is not the palette's (Safari marks it only by code 229).
+      if (event.key !== "Escape" || event.isComposing || event.keyCode === 229) {
         return;
       }
       event.preventDefault();
@@ -473,7 +474,7 @@ export const CommandPalette: React.FC = () => {
 
   const onInputKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
     // An input method's own keys (picking or confirming a candidate) are not the list's.
-    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+    if (isComposingKey(event)) return;
     if (event.key === "ArrowDown") {
       event.preventDefault();
       navSourceRef.current = "keyboard";

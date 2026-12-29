@@ -49,8 +49,8 @@ after(async () => {
 it("the keys that pick and confirm an IME candidate neither move the highlight nor open a row", async () => {
   await act(async () => void palette.openCommandPalette());
   const input = document.querySelector<HTMLInputElement>('[role="combobox"]')!;
-  const press = (key: string, isComposing: boolean) =>
-    act(async () => void input.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key, isComposing, bubbles: true, cancelable: true })));
+  const press = (key: string, isComposing: boolean, keyCode = 0) =>
+    act(async () => void input.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key, isComposing, keyCode, bubbles: true, cancelable: true })));
   const first = input.getAttribute("aria-activedescendant");
   assert.ok(first);
 
@@ -58,6 +58,9 @@ it("the keys that pick and confirm an IME candidate neither move the highlight n
   assert.equal(input.getAttribute("aria-activedescendant"), first);
   await press("Enter", true);
   await press("Escape", true);
+  // Safari ends the composition before the key that ended it, and marks that key by its code alone.
+  await press("Enter", false, 229);
+  await press("Escape", false, 229);
   assert.equal(palette.isCommandPaletteOpen(), true);
 
   await press("ArrowDown", false);
