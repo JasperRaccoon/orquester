@@ -22,6 +22,7 @@
  */
 
 import type { ApprovalDecision, ApprovalOption } from "@orquester/api/agent-chat";
+import { isRecord } from "@orquester/config/json";
 
 import type { CodexProtocol } from "./_generated/index.ts";
 
@@ -205,6 +206,9 @@ function availableDecisionToApproval(entry: CommandDecision): ApprovalOption | u
       }
     }
   }
+  if (!isRecord(entry)) {
+    return undefined;
+  }
   if ("acceptWithExecpolicyAmendment" in entry) {
     return {
       decision: "acceptAlways",
@@ -235,7 +239,7 @@ export function unknownAvailableDecisions(
   const unknown: string[] = [];
   for (const entry of available) {
     if (availableDecisionToApproval(entry) === undefined) {
-      unknown.push(typeof entry === "string" ? entry : Object.keys(entry).join(","));
+      unknown.push(isRecord(entry) ? Object.keys(entry).join(",") : String(entry));
     }
   }
   return unknown;

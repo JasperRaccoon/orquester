@@ -2380,9 +2380,7 @@ export class CodexSession {
     switch (request.method) {
       case "item/commandExecution/requestApproval": {
         const params = readable as CodexProtocol.v2.CommandExecutionRequestApprovalParams;
-        const available = Array.isArray(params.availableDecisions)
-          ? params.availableDecisions.filter((entry) => typeof entry === "string" || isRecord(entry))
-          : null;
+        const available = Array.isArray(params.availableDecisions) ? params.availableDecisions : null;
         const unknown = unknownAvailableDecisions(available);
         if (unknown.length > 0) {
           this.emit({

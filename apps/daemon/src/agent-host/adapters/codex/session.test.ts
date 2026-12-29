@@ -502,6 +502,8 @@ describe("codex session — approvals", () => {
     const card = await r.events.waitForType("request.opened");
     const { detail, reason, options, args } = card.payload as { detail?: string; reason?: string; options: { decision: string }[]; args: unknown };
     assert.deepEqual([detail, reason, options.map((option) => option.decision)], [undefined, "why", ["accept"]]);
+    const warned = r.events.events.filter((event) => event.type === "runtime.warning").map((event) => event.payload.message);
+    assert.deepEqual(warned, ["codex advertised unknown approval decisions: 3"]);
     assert.deepEqual(JSON.parse(JSON.stringify(args)), { command: 5, reason: " why " });
   });
 

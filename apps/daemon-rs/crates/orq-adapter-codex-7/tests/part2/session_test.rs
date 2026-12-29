@@ -672,6 +672,8 @@ async fn a_request_that_lacks_its_questions_is_refused_and_one_with_odd_fields_g
     assert_eq!((card.get("detail"), &card["reason"]), (None, &json!("why")));
     assert_eq!(list_of(&card["options"], "decision"), ["accept"]);
     assert_eq!(card["args"], json!({ "command": 5, "reason": " why " }));
+    let warned: Vec<Value> = r.of_type(T::RuntimeWarning).iter().map(|event| payload(&**event)["message"].clone()).collect();
+    assert_eq!(warned, ["codex advertised unknown approval decisions: 3"]);
     r.stop().await;
 }
 
