@@ -799,7 +799,7 @@ export class BoxTranscriptSyncService implements BoxTranscriptSync {
           command: this.options.opencode?.boxCommand ?? "opencode",
           args: ["import", boxTmp],
           cwd: hostToBoxPath(connection.paths, request.cwd),
-            timeoutMs: OPENCODE_TIMEOUT_MS
+          timeoutMs: OPENCODE_TIMEOUT_MS
         },
         signal
       );

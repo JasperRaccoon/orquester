@@ -428,7 +428,7 @@ function hostileBox(box: MappedBoxConnection, inject: (boxDir: string) => BoxFsD
 const evil = (name: string, kind: BoxFsDirEntry["kind"] = "file"): BoxFsDirEntry => ({ name, kind, size: 6, mtimeMs: 1 });
 
 for (const sessionRef of ["s1", null]) {
-  test(`a box listing with traversal names never writes outside the session dir (sessionRef${sessionRef})`, async (t) => {
+  test(`a box listing with traversal names never writes outside the session dir (sessionRef ${sessionRef})`, async (t) => {
     const f = await fixture(t);
     const hostDir = join(f.shared, claudeProjectDirName(f.cwd));
     const boxDir = join(f.home, "projects", claudeProjectDirName(f.cwd));
