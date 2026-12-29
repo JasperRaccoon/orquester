@@ -5,12 +5,12 @@
  * - **The manifest route** (`daemonRoutesForHost.sessionToolsManifest`, socket-only, the agent
  *   host's bearer): `{tools, instructions, deny}` for one provider session of a thread, built from
  *   the thread's tab, the workflow-owned trait (owner + lineage walk) and the daemon-pointing MCP
- *   servers (`GET /api/agent-profile/daemon-mcp-servers`; none until it answers).
+ *   servers (`GET /api/agent-profile/daemon-mcp-servers`; 503 until it has answered once).
  *   Every chat tool is advertised to every chat (no always-Admin one to a workflow-owned chat).
  * - **Push** (`agentHostRoutes.sessionToolsRefresh`): a chat whose launch manifest was refused
  *   (503, its denials unknown) gets its manifest pushed once a daemon-pointing read succeeds — the
  *   host's launch waiting for its denials takes it — and {@link SessionToolsRefresher.refresh}
- *   pushes one chat's, or every open chat's ({@link REFRESH_CONCURRENCY} at a time), manifest. The
+ *   pushes every open chat's manifest ({@link REFRESH_CONCURRENCY} at a time). The
  *   host applies it in-session where the provider re-lists on `tools/list_changed` (Claude) and
  *   otherwise marks the live session stale (restart with resume at its next idle point, never
  *   under a running turn); an equal list is `unchanged`.
@@ -138,25 +138,6 @@ export interface SessionToolsRefreshDeps {
   logger?: { log?(message: string): void; warn?(message: string, detail?: unknown): void };
 }
 
-/**
- * Fastify's own 404 for a route the app does not have (`{message: "Route GET:<url> not found",
- * error: "Not Found", statusCode: 404}`, nothing else): the detection route does not exist. Any
- * other 404 body — an error envelope, a flat code — came from a route that does.
- */
-export function isFastifyRouteMiss(body: unknown): boolean {
-  if (body === null || typeof body !== "object" || Array.isArray(body)) return false;
-  const record = body as Record<string, unknown>;
-  const keys = Object.keys(record).sort();
-  return (
-    keys.length === 3 &&
-    keys.join(",") === "error,message,statusCode" &&
-    record.statusCode === 404 &&
-    record.error === "Not Found" &&
-    typeof record.message === "string" &&
-    /^Route [A-Z]+:\S* not found$/.test(record.message)
-  );
-}
-
 export class SessionToolsRefresher {
   /**
    * The last GOOD read of the daemon-pointing servers per scope (`""`: every project's; else a
@@ -165,8 +146,10 @@ export class SessionToolsRefresher {
   private readonly pointing = new Map<string, { at: number; servers: readonly DaemonPointingServer[]; stale: boolean }>();
   /** The read in flight per scope: concurrent manifests share it, and it outlives their timeouts. */
   private readonly pointingReads = new Map<string, Promise<PointingRead>>();
+  /** How often the daemon-pointing reads were invalidated: a read that one overtook is made again. */
+  private invalidations = 0;
   /**
-   * Chats whose launch manifest was refused (503), and since when: pushed once a read succeeds, and
+   * Chats whose manifest was refused (503), and since when (a launch's newest refusal): pushed once a read succeeds, and
    * kept until a push really reached the host (or {@link REFUSED_PUSH_WINDOW_MS} passed).
    */
   private readonly refused = new Map<string, number>();
@@ -199,10 +182,8 @@ export class SessionToolsRefresher {
    * Fails CLOSED: every failed read is a warning and answers the last GOOD list (also
    * after an invalidation, which only marks it stale), or `null` when none was ever read — the
    * manifest is then unavailable (503) and the host waits for its denials (bounded), else refuses
-   * the launch. Only a route-miss 404 (a daemon without the detection) means "none", and only when
-   * its body is exactly Fastify's default not-found body ({@link isFastifyRouteMiss}). Every answer
-   * of the detection itself that is not a 200 list — its own 404 or 400 (e.g. a `projectPath`
-   * outside the workspaces root) in any envelope — is a failed read.
+   * the launch. Every answer that is not a 200 list — a 404 or 400 (e.g. a `projectPath` outside
+   * the workspaces root) in any envelope — is a failed read.
    */
   daemonPointing(): Promise<readonly DaemonPointingServer[] | null>;
   /** `"uncontained"`: the detection refuses that scope for good (no per-cwd scan possible). */
@@ -238,29 +219,32 @@ export class SessionToolsRefresher {
     return "failed" in answer ? failed(answer.failed) : answer.servers;
   }
 
-  /** One read of the detection route; a good answer is cached and releases the refused chats. Never throws. */
+  /**
+   * Reads the detection route; a good answer is cached and releases the refused chats. A list an
+   * invalidation overtook may miss the change, so it is only the fallback and the route is read
+   * again. Never throws.
+   */
   private async readPointing(api: DaemonApi, key: string, scope: PointingScope | undefined): Promise<PointingRead> {
     try {
+      const invalidations = this.invalidations;
       const res = await api.request("GET", AGENT_PROFILE_DAEMON_MCP_SERVERS_ROUTE, scope ? { query: { projectPath: scope.projectPath, cwd: scope.cwd } } : undefined);
       // A chat-cwd read the detection refuses outright (its project's or cwd's real path is not
       // inside the workspaces root): no per-cwd scan is possible — never a failure that lasts.
       const code = (res.body as { error?: { code?: unknown } } | null)?.error?.code;
       if (scope && res.status === 400 && code === "PATH_NOT_CONTAINED") return { uncontained: true };
-      let servers: DaemonPointingServer[];
-      if (res.status === 404 && isFastifyRouteMiss(res.body)) servers = [];
-      else {
-        const listed = (res.body as Partial<DaemonMcpServersResponse> | null)?.servers;
-        if (res.status !== 200 || !Array.isArray(listed)) return { failed: `HTTP ${res.status}` };
-        servers = listed.filter(
-          (server): server is DaemonPointingServer =>
-            server !== null && typeof server === "object" && typeof server.name === "string" && typeof server.agent === "string" && typeof server.home === "string"
-        );
-      }
+      const listed = (res.body as Partial<DaemonMcpServersResponse> | null)?.servers;
+      if (res.status !== 200 || !Array.isArray(listed)) return { failed: `HTTP ${res.status}` };
+      const servers = listed.filter(
+        (server): server is DaemonPointingServer =>
+          server !== null && typeof server === "object" && typeof server.name === "string" && typeof server.agent === "string" && typeof server.home === "string"
+      );
+      const stale = invalidations !== this.invalidations;
       this.pointing.delete(key);
-      this.pointing.set(key, { at: this.now(), servers, stale: false });
+      this.pointing.set(key, { at: this.now(), servers, stale });
       // Bounded: the oldest chat-cwd read goes first (the all-projects one, "", always stays).
       const scoped = [...this.pointing.keys()].filter((entry) => entry !== "");
       for (const old of scoped.slice(0, Math.max(0, scoped.length - MAX_POINTING_SCOPES))) this.pointing.delete(old);
+      if (stale) return await this.readPointing(api, key, scope);
       this.releaseRefused();
       return { servers };
     } catch (error) {
@@ -284,6 +268,7 @@ export class SessionToolsRefresher {
 
   /** A newer read is wanted (a new or changed MCP server config); the last good lists stay the fallback. */
   invalidateDaemonPointing(): void {
+    this.invalidations += 1;
     for (const [key, entry] of this.pointing) this.pointing.set(key, { ...entry, stale: true });
   }
 
@@ -332,7 +317,8 @@ export class SessionToolsRefresher {
       else if (own !== "uncontained") daemonPointing = [...daemonPointing, ...own];
     }
     if (daemonPointing === null) {
-      if (!this.refused.has(threadId)) this.refused.set(threadId, this.now());
+      // The host waits from its newest launch on; a look only stands in until one is refused.
+      if (purpose === "launch" || !this.refused.has(threadId)) this.refused.set(threadId, this.now());
       return "unavailable";
     }
     const scanned = inside && !uncontained;
@@ -385,17 +371,11 @@ export class SessionToolsRefresher {
       thread: manifestThread,
       catalog: this.deps.catalog(),
       daemonPointing,
-      // boxes: the box tools only while a box can be rented.
       boxesAvailable: this.deps.boxesAvailable?.() === true,
-      // Devices: the device tools only while devices can be used.
       devicesAvailable: this.deps.devicesAvailable?.() === true,
-      // GPT Image: generate_image only while an account can make images.
       imagesAvailable: this.deps.imagesAvailable?.() === true,
-      // Machines: list_machines only while a machine is visible to agents.
       machinesAvailable: this.deps.machinesAvailable?.() === true,
-      // Tailnet previews: share_preview only while Tailscale can serve HTTPS.
       tailnetAvailable: this.deps.tailnetAvailable?.() === true,
-      // Secrets management: its run tools only while the plugin is on.
       secretsAvailable: this.deps.secretsAvailable?.() === true,
       ...(knowledge ? { knowledge } : {})
     });
@@ -441,10 +421,10 @@ export class SessionToolsRefresher {
     return answer?.applied ?? "no-host";
   }
 
-  /** Push the new manifest of one chat, or of every open chat ({@link REFRESH_CONCURRENCY} at a time). */
-  async refresh(threadId: string | null): Promise<Map<string, RefreshAnswer>> {
+  /** Push every open chat its new manifest ({@link REFRESH_CONCURRENCY} at a time). */
+  async refresh(): Promise<Map<string, RefreshAnswer>> {
     const answers = new Map<string, RefreshAnswer>();
-    const ids = threadId === null ? this.deps.openThreads() : [threadId];
+    const ids = this.deps.openThreads();
     let next = 0;
     const worker = async (): Promise<void> => {
       while (next < ids.length && !this.stopped) {

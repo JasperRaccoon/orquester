@@ -19,7 +19,6 @@ import { defineTool, READ_ONLY, type AnyOrquesterTool, type ToolsetId } from "..
 import { chatSummary } from "../mcp/fixtures.ts";
 import { FakeDaemonApi } from "../mcp/testing.ts";
 import {
-  isFastifyRouteMiss,
   registerSessionToolsManifestRoute,
   SessionToolsRefresher,
   type SessionToolsRefreshDeps
@@ -36,9 +35,6 @@ const tool = (name: string, toolset: ToolsetId, tier: "read" | "admin" = "read")
 
 const CATALOG = [tool("list_sessions", "core"), tool("list_workflows", "reads"), tool("update_todos", "notes"), tool("create_workflow", "workflow-authoring", "admin")];
 const ALL = CATALOG.map((entry) => entry.name);
-
-/** Fastify's default not-found body (no `code`): a route the daemon does not have. */
-const ROUTE_MISS = { message: "Route GET:/api/agent-profile/daemon-mcp-servers not found", error: "Not Found", statusCode: 404 };
 
 /** A rig: one chat per agent, the host recorded. */
 function rig(over: Partial<SessionToolsRefreshDeps> = {}) {
@@ -60,8 +56,7 @@ function rig(over: Partial<SessionToolsRefreshDeps> = {}) {
     ...over
   };
   api.on("GET", "/api/sessions", { status: 200, body: [chatSummary({ id: "claude-1" }), chatSummary({ id: "codex-1", refId: "codex" })] });
-  // A daemon without the detection (an older one): Fastify's own route-miss 404.
-  api.on("GET", AGENT_PROFILE_DAEMON_MCP_SERVERS_ROUTE, { status: 404, body: ROUTE_MISS });
+  api.on("GET", AGENT_PROFILE_DAEMON_MCP_SERVERS_ROUTE, { status: 200, body: { servers: [] } });
   const refresher = new SessionToolsRefresher(deps);
   return { api, pushed, warnings, refresher, setHostAnswer: (answer: SessionToolsRefreshResponse["applied"] | null) => (hostAnswer = answer) };
 }
@@ -93,10 +88,10 @@ test("the manifest: every chat tool, for any agent with nothing configured; its 
   assert.deepEqual((await manifestOf(r, "claude-1")).tools, ["list_sessions", "list_workflows", "update_todos"]);
 });
 
-test("the daemon-pointing read: none from a daemon without it, reused while fresh, read again once invalidated", async () => {
+test("the daemon-pointing read: reused while fresh, read again once invalidated", async () => {
   let now = 0;
   const r = rig({ now: () => now });
-  assert.deepEqual(await r.refresher.daemonPointing(), [], "404 → none (no detection is not a failure)");
+  assert.deepEqual(await r.refresher.daemonPointing(), [], "none configured");
   r.api.on("GET", AGENT_PROFILE_DAEMON_MCP_SERVERS_ROUTE, { status: 200, body: { servers: [{ agent: "claude", home: "system", scope: "user", name: "a", reason: "url" }] } });
   assert.deepEqual(await r.refresher.daemonPointing(), [], "cached for 30 s");
   r.refresher.invalidateDaemonPointing();
@@ -118,15 +113,6 @@ test("fail closed after an invalidation too: a failed re-read answers the last G
   assert.ok(r.warnings.length >= 1);
 });
 
-test("only a route-miss 404 means \"no detection\"; a 404 with our own code is a failure", async () => {
-  const r = rig();
-  r.api.on("GET", AGENT_PROFILE_DAEMON_MCP_SERVERS_ROUTE, { status: 404, body: { code: "THREAD_NOT_FOUND", message: "x" } });
-  assert.equal(await r.refresher.daemonPointing(), null, "never read: unavailable");
-  assert.equal(r.warnings.length, 1);
-  r.api.on("GET", AGENT_PROFILE_DAEMON_MCP_SERVERS_ROUTE, { status: 404, body: { message: "Route GET:/api/agent-profile/daemon-mcp-servers not found", error: "Not Found", statusCode: 404 } });
-  assert.deepEqual(await r.refresher.daemonPointing(), []);
-});
-
 test("the route's own refusals (its {error: {code}} envelope: a 404, a 400 for a projectPath outside the workspaces root) are failed reads: the last good list, else unavailable (503)", async () => {
   const t11NotFound = { status: 404, body: { error: { code: "AGENT_NOT_FOUND", message: "x" } } };
   const t11Outside = { status: 400, body: { error: { code: "INVALID_REQUEST", message: "projectPath is not a project under the workspaces root." } } };
@@ -142,9 +128,6 @@ test("the route's own refusals (its {error: {code}} envelope: a 404, a 400 for a
     good.api.on("GET", AGENT_PROFILE_DAEMON_MCP_SERVERS_ROUTE, answer);
     assert.deepEqual((await manifestOf(good, "claude-1")).deny, ["orquester_remote"], `${answer.status}: the last good list stays`);
   }
-  // Only Fastify's exact default body is a route miss: a look-alike with more fields is not.
-  assert.equal(isFastifyRouteMiss({ ...ROUTE_MISS, code: "X" }), false);
-  assert.equal(isFastifyRouteMiss({ message: "Route GET:/x not found", error: "Not Found", statusCode: 404 }), true);
 });
 
 test("fail closed: with no good read ever, a failed read makes the manifest unavailable (503), every failure warned", async (t) => {
@@ -214,7 +197,7 @@ test("a refresh of every open chat pushes each chat exactly once and reports eac
       return { applied: "next-idle" };
     }
   });
-  const answers = await r.refresher.refresh(null);
+  const answers = await r.refresher.refresh();
   assert.deepEqual(pushed.sort(), [...ids].sort());
   assert.deepEqual([...answers].sort(), ids.map((id) => [id, "next-idle"]).sort());
 });
@@ -367,6 +350,43 @@ test("a refused chat stays remembered until a push actually reached the host", a
   assert.deepEqual(pushes, ["codex-1", "codex-1"], "a delivered manifest is not pushed again");
 });
 
+test("a chat refused a second time is pushed its manifest within the window of its newest launch", async () => {
+  let now = 4_000;
+  const r = rig({ now: () => now });
+  r.api.on("GET", AGENT_PROFILE_DAEMON_MCP_SERVERS_ROUTE, { status: 500, body: {} });
+  assert.equal(await r.refresher.manifest("codex-1"), "unavailable");
+  now = 20_000;
+  assert.equal(await r.refresher.manifest("codex-1"), "unavailable");
+  r.api.on("GET", AGENT_PROFILE_DAEMON_MCP_SERVERS_ROUTE, { status: 200, body: { servers: [] } });
+  now = 28_000;
+  await r.refresher.daemonPointing();
+  await new Promise<void>(setImmediate);
+  assert.deepEqual(r.pushed.map((entry) => entry.threadId), ["codex-1"]);
+});
+
+test("a daemon-pointing read that an invalidation overtook is made again, never served as fresh", async () => {
+  const r = rig();
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  const request = r.api.request.bind(r.api);
+  let reads = 0;
+  r.api.request = async (method, path, opts) => {
+    const answer = await request(method, path, opts);
+    if (path === AGENT_PROFILE_DAEMON_MCP_SERVERS_ROUTE && ++reads === 1) await gate;
+    return answer;
+  };
+  const before = r.refresher.daemonPointing();
+  await new Promise<void>(setImmediate);
+  assert.equal(reads, 1, "the first read has its (old) list and is still in flight");
+  r.api.on("GET", AGENT_PROFILE_DAEMON_MCP_SERVERS_ROUTE, { status: 200, body: { servers: [{ agent: "claude", home: "system", scope: "user", name: "added", reason: "url" }] } });
+  r.refresher.invalidateDaemonPointing();
+  const during = manifestOf(r, "claude-1");
+  release();
+  assert.deepEqual((await before)!.map((server) => server.name), ["added"]);
+  assert.deepEqual((await during).deny, ["added"]);
+  assert.deepEqual((await manifestOf(r, "claude-1")).deny, ["added"]);
+  assert.equal(reads, 2, "the second read is cached");
+});
 
 test("Knowledge Graph: the chat's knowledge view is read fresh for every manifest; failing or unanswered it counts as off", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });

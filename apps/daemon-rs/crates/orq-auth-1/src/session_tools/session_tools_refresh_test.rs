@@ -56,11 +56,6 @@ fn catalog(more: &[&str]) -> Rc<[AnyOrquesterTool]> {
     .collect()
 }
 
-/// Fastify's default not-found body (no `code`): a route the daemon does not have.
-fn route_miss() -> Value {
-    json!({ "message": "Route GET:/api/agent-profile/daemon-mcp-servers not found", "error": "Not Found", "statusCode": 404 })
-}
-
 #[derive(Default)]
 struct Warnings(RefCell<Vec<String>>);
 impl Logger for Warnings {
@@ -119,8 +114,7 @@ fn rig_with(over: impl FnOnce(&mut SessionToolsRefreshDeps)) -> Rig {
     over(&mut deps);
     let r = Rig { api, pushed, warnings, refresher: SessionToolsRefresher::new(deps), host_answer };
     r.sessions(&[tab("claude-1", "claude"), tab("codex-1", "codex")]);
-    // A daemon without the detection (an older one): Fastify's own route-miss 404.
-    r.pointing(404, route_miss());
+    r.pointing(200, servers(&[]));
     r
 }
 
@@ -210,13 +204,13 @@ async fn the_manifest() {
     assert_eq!(r.manifest("claude-1").await.tools, OWNED);
 }
 
-/// the daemon-pointing read: none from a daemon without it, reused while fresh, read again once invalidated
+/// the daemon-pointing read: reused while fresh, read again once invalidated
 #[rt::test]
 async fn the_daemon_pointing_read() {
     let now = Rc::new(Cell::new(0));
     let clock = now.clone();
     let r = rig_with(|deps| deps.now = Some(Rc::new(move || clock.get())));
-    assert_eq!(r.daemon_pointing().await, Some(vec![]), "404 → none (no detection is not a failure)");
+    assert_eq!(r.daemon_pointing().await, Some(vec![]), "none configured");
     r.pointing(200, servers(&[("claude", "a", "url")]));
     assert_eq!(r.daemon_pointing().await, Some(vec![]), "cached for 30 s");
     r.refresher.invalidate_daemon_pointing();
@@ -240,17 +234,6 @@ async fn a_failed_re_read_answers_the_last_good_list() {
     assert!(r.warnings.len() >= 1);
 }
 
-/// only a route-miss 404 means "no detection"; a 404 with our own code is a failure
-#[rt::test]
-async fn only_a_route_miss_means_no_detection() {
-    let r = rig();
-    r.pointing(404, json!({ "code": "THREAD_NOT_FOUND", "message": "x" }));
-    assert_eq!(r.daemon_pointing().await, None, "never read: unavailable");
-    assert_eq!(r.warnings.len(), 1);
-    r.pointing(404, route_miss());
-    assert_eq!(r.daemon_pointing().await, Some(vec![]));
-}
-
 /// the route's own refusals (its {error: {code}} envelope: a 404, a 400 for a projectPath
 /// outside the workspaces root) are failed reads: the last good list, else unavailable (503)
 #[rt::test]
@@ -260,11 +243,7 @@ async fn the_detections_own_refusals_are_failed_reads() {
         let never = rig();
         never.pointing(status, body.clone());
         assert_eq!(never.daemon_pointing().await, None, "{status}: never read → unavailable");
-        assert_eq!(
-            never.launch("claude-1").await,
-            ThreadManifest::Unavailable,
-            "the manifest route answers 503; the host uses its keyed fallback"
-        );
+        assert_eq!(never.launch("claude-1").await, ThreadManifest::Unavailable, "the manifest route answers 503; the host uses its keyed fallback");
         let good = rig();
         good.pointing(200, servers(&[("claude", "orquester_remote", "bearer")]));
         assert_eq!(good.daemon_pointing().await.unwrap().len(), 1);
@@ -272,11 +251,6 @@ async fn the_detections_own_refusals_are_failed_reads() {
         good.pointing(status, body);
         assert_eq!(good.manifest("claude-1").await.deny, ["orquester_remote"], "{status}: the last good list stays");
     }
-    // Only Fastify's exact default body is a route miss: a look-alike with more fields is not.
-    let mut look_alike = route_miss();
-    look_alike["code"] = json!("X");
-    assert!(!is_fastify_route_miss(&look_alike));
-    assert!(is_fastify_route_miss(&json!({ "message": "Route GET:/x not found", "error": "Not Found", "statusCode": 404 })));
 }
 
 /// fail closed: with no good read ever, a failed read makes the manifest unavailable (503), every failure warned
@@ -359,7 +333,7 @@ async fn a_refresh_pushes_every_open_chat_once() {
             Box::pin(async { Ok(Some(SessionToolsRefreshResponse { applied: SessionToolsRefreshApplied::NextIdle })) })
         });
     });
-    let answers = r.refresher.refresh(None).await;
+    let answers = r.refresher.refresh().await;
     let mut pushed = pushed.take();
     pushed.sort();
     assert_eq!(pushed, ids);
@@ -461,9 +435,7 @@ async fn a_chat_in_a_directory_is_denied_the_servers_on_the_way() {
     });
     let queries: Rc<RefCell<Vec<Value>>> = Rc::default();
     let asked = queries.clone();
-    let project = |path: &str, name: &str| {
-        json!({ "agent": "codex", "home": "system", "scope": "project", "projectPath": path, "name": name, "reason": "url" })
-    };
+    let project = |path: &str, name: &str| json!({ "agent": "codex", "home": "system", "scope": "project", "projectPath": path, "name": name, "reason": "url" });
     r.api.on_fn(DaemonMethod::Get, AGENT_PROFILE_DAEMON_MCP_SERVERS_ROUTE, move |call| {
         asked.borrow_mut().push(json::to_value(&call.query));
         let servers = if call.query.as_ref().is_some_and(|query| query.contains_key("cwd")) {
@@ -524,6 +496,54 @@ async fn a_refused_chat_stays_remembered_until_a_push_landed() {
     assert_ne!(r.launch("codex-1").await, ThreadManifest::Unavailable);
     after_microtasks(20).await;
     assert_eq!(*pushes.borrow(), ["codex-1", "codex-1"], "a delivered manifest is not pushed again");
+}
+
+/// a chat refused a second time is pushed its manifest within the window of its newest launch
+#[rt::test]
+async fn a_chat_refused_again_is_pushed_within_its_newest_window() {
+    let now = Rc::new(Cell::new(4_000));
+    let clock = now.clone();
+    let r = rig_with(|deps| deps.now = Some(Rc::new(move || clock.get())));
+    r.pointing(500, json!({}));
+    assert_eq!(r.launch("codex-1").await, ThreadManifest::Unavailable);
+    now.set(20_000);
+    assert_eq!(r.launch("codex-1").await, ThreadManifest::Unavailable);
+    r.pointing(200, servers(&[]));
+    now.set(28_000);
+    r.daemon_pointing().await;
+    after_microtasks(20).await;
+    assert_eq!(r.pushed.borrow().iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(), ["codex-1"]);
+}
+
+/// a daemon-pointing read that an invalidation overtook is made again, never served as fresh
+#[rt::test]
+async fn a_read_an_invalidation_overtook_is_made_again() {
+    let r = Rc::new(rig());
+    let gate = Deferred::<()>::new();
+    let (api, held, reads) = (Rc::downgrade(&r.api), gate.promise(), Rc::new(Cell::new(0)));
+    let counted = reads.clone();
+    r.api.overrides.borrow_mut().request = Some(Rc::new(move |method, path, opts| {
+        let (api, held, counted) = (api.upgrade().unwrap(), held.clone(), counted.clone());
+        Box::pin(async move {
+            let answer = api.default_request(method, &path, opts).await;
+            if path == AGENT_PROFILE_DAEMON_MCP_SERVERS_ROUTE && counted.replace(counted.get() + 1) == 0 {
+                held.await;
+            }
+            answer
+        })
+    }));
+    let (one, two) = (r.clone(), r.clone());
+    let before = rt::spawn(async move { one.daemon_pointing().await });
+    after_microtasks(20).await;
+    assert_eq!(reads.get(), 1, "the first read has its (old) list and is still in flight");
+    r.pointing(200, servers(&[("claude", "added", "url")]));
+    r.refresher.invalidate_daemon_pointing();
+    let during = rt::spawn(async move { two.manifest("claude-1").await.deny });
+    gate.resolve(());
+    assert_eq!(before.await.unwrap(), ["added"]);
+    assert_eq!(during.await, ["added"]);
+    assert_eq!(r.manifest("claude-1").await.deny, ["added"]);
+    assert_eq!(reads.get(), 2, "the second read is cached");
 }
 
 /// What the chat's knowledge read does.

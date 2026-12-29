@@ -1570,7 +1570,7 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
     // The runtime's view of the bus: its trigger-state watcher notes every row that goes out.
     broadcaster: workflowDaemon.events,
     // The builder itself — never `summarizeWorkflow`, which delegates to the engine, which calls
-    // this builder (the recursion the engine refuses).
+    // this builder (an endless recursion).
     summarize: (workflow) => workflowDaemon.summarize(workflow)
   });
 

@@ -329,7 +329,7 @@ async fn secret_files_projects(resolved: Rc<ResolvedPaths>) -> Result<Vec<Secret
 fn refresh_tools(services: &Late<Rc<Services>>) {
     let refresher = services.get().and_then(|services| services.session_tools_refresher.borrow().clone());
     if let Some(refresher) = refresher {
-        spawn(async move { drop(refresher.refresh(None).await) }).detach();
+        spawn(async move { drop(refresher.refresh().await) }).detach();
     }
 }
 
@@ -752,7 +752,6 @@ pub async fn start_daemon(options: StartDaemonOptions) -> Result<RunningDaemon> 
             let boxes = boxes.clone();
             Some(Rc::new(move |addresses| tailnet_address_users(&boxes.service.settings.connection_settings(), &boxes.registry.list(), addresses)))
         },
-        now: None,
         logger: Some(logger.clone()),
     });
 
@@ -1028,7 +1027,7 @@ pub async fn start_daemon(options: StartDaemonOptions) -> Result<RunningDaemon> 
             read_grok: Some(reader(AgentAccountAgent::Grok)),
             get_prefs: Rc::new(move || {
                 let file = file.clone();
-                Box::pin(async move { Ok(read_usage_prefs(&file).await) })
+                Box::pin(async move { read_usage_prefs(&file).await })
             }),
         })
     };
@@ -1918,7 +1917,7 @@ pub async fn start_daemon(options: StartDaemonOptions) -> Result<RunningDaemon> 
         let refresher = session_tools_refresher.clone();
         Rc::new(move || {
             let refresher = refresher.clone();
-            spawn(async move { drop(refresher.refresh(None).await) }).detach();
+            spawn(async move { drop(refresher.refresh().await) }).detach();
         })
     };
     {
@@ -2052,7 +2051,7 @@ pub async fn start_daemon(options: StartDaemonOptions) -> Result<RunningDaemon> 
             let started = monotonic_ms();
             knowledge.start().await;
             console::log(&format!("[boot] knowledge open in {}", boot_seconds(monotonic_ms() - started)));
-            refresher.refresh(None).await;
+            refresher.refresh().await;
         })
         .detach();
     }
