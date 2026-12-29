@@ -909,8 +909,8 @@ async fn build_stream(local_path: &str) -> rt::Result<(Readable, String)> {
         return Ok((fs::create_read_stream(local_path, ReadStreamOptions::default()).into(), name));
     }
     let options = SpawnOptions { stdio: [Stdio::Ignore, Stdio::Pipe, Stdio::Pipe].into(), ..Default::default() };
-    let child = spawn("tar", &["-cf", "-", "-C", &dirname(local_path), &name], options)?;
-    // tar ends its output normally after skipping a file it cannot read: only its exit code completes the archive.
+    let child = spawn("tar", &["-cf", "-", "-C", &dirname(local_path), "--", &name], options)?;
+    // `--`: a bundle name with a leading dash is not an option. tar ends its output normally after skipping a file it cannot read: only its exit code completes the archive.
     let archive = PassThrough::new();
     let fail = {
         let (archive, name) = (archive.clone(), name.clone());

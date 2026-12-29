@@ -265,6 +265,11 @@ test("install: a build streams to the host, then the host's installApp or agent-
   assert.equal(ios.appId, "com.example.ios");
   assert.equal(mac.uploads[0]!.name, "Demo.app.tar");
   assert.ok(mac.uploads[0]!.bytes >= 1024, "a tar archive");
+
+  await mkdir(join(dir, "--version.app"));
+  await writeFile(join(dir, "--version.app", "Info.plist"), "<plist/>");
+  await executor.install({ host: mac, lease: lease({ platform: "ios", deviceId: "UDID-1" }) }, join(dir, "--version.app"), signal);
+  assert.ok(mac.uploads[1]!.bytes >= 1024, "its name is not a tar option");
 });
 
 test("install: an .app that tar cannot read whole is refused", { skip: process.getuid?.() === 0 ? "root ignores file modes" : false }, async (t) => {

@@ -744,8 +744,8 @@ export function createDeviceActionExecutor(deps: DeviceActionExecutorDeps): Devi
     const info = await stat(localPath);
     if (!info.isDirectory()) return { stream: createReadStream(localPath), name: basename(localPath) };
     const name = basename(localPath);
-    const child = spawn("tar", ["-cf", "-", "-C", dirname(localPath), name], { stdio: ["ignore", "pipe", "pipe"], shell: false });
-    // tar ends its output normally after skipping a file it cannot read: only its exit code completes the archive.
+    const child = spawn("tar", ["-cf", "-", "-C", dirname(localPath), "--", name], { stdio: ["ignore", "pipe", "pipe"], shell: false });
+    // `--`: a bundle name with a leading dash is not an option. tar ends its output normally after skipping a file it cannot read: only its exit code completes the archive.
     const archive = new PassThrough();
     const fail = (reason: string) => archive.destroy(new DeviceError("UNAVAILABLE", `Packing ${name} failed: ${reason.slice(0, 300)}`));
     let stderr = "";

@@ -360,6 +360,10 @@ async fn a_build_streams_to_the_host_and_is_installed() {
     let (name, bytes) = uploads(&mac).remove(0);
     assert_eq!(name, "Demo.app.tar");
     assert!(bytes >= 1024, "a tar archive");
+
+    dir.write("--version.app/Info.plist", "<plist/>");
+    executor.install(&ios(&mac, json!({})), &dir.join("--version.app"), &signal).await.unwrap();
+    assert!(uploads(&mac)[1].1 >= 1024, "its name is not a tar option");
 }
 
 /// install: an .app that tar cannot read whole is refused
