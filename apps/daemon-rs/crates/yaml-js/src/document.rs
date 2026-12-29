@@ -34,7 +34,7 @@ pub struct Document {
 pub type DocumentOptions = Options;
 impl std::fmt::Debug for Options {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Options").field("version", &self.version).field("schema", &self.schema).field("line_width", &self.line_width).finish_non_exhaustive()
+        f.debug_struct("Options").field("version", &self.version).field("line_width", &self.line_width).finish_non_exhaustive()
     }
 }
 
@@ -44,7 +44,7 @@ impl Document {
         let mut doc = Self::with_directives(options, Directives::new(options.version.as_str()))?;
         let value = value.into();
         if !value.is_undefined() {
-            doc.contents = doc.create_node(value, options)?;
+            doc.contents = Creator::new(&doc.schema, &doc.contents).create_root(&value)?.0;
         }
         Ok(doc)
     }
@@ -65,7 +65,7 @@ impl Document {
             errors: Vec::new(),
             warnings: Vec::new(),
             directives,
-            schema: schema_for(version, options)?,
+            schema: Schema::new(options, version)?,
             options: options.clone(),
             range: None,
         };
@@ -74,11 +74,7 @@ impl Document {
     }
     /// `doc.toJS()`
     pub fn to_js(&self) -> Result<Value> {
-        self.to_js_with(&Options::default())
-    }
-    /// `doc.toJS({ mapAsMap, maxAliasCount })`: reads `map_as_map` and `max_alias_count`.
-    pub fn to_js_with(&self, options: &Options) -> Result<Value> {
-        to_js::to_js(self, &self.contents, options)
+        to_js::to_js(self, &self.contents)
     }
     /// `doc.toString(options)`: an error when the document has errors. Reads the `ToStringOptions` members only.
     pub fn to_string_with(&self, options: &Options) -> Result<String> {
@@ -90,24 +86,6 @@ impl Document {
         }
         stringify::stringify_document(self, options)
     }
-
-    /// `doc.createNode(value, options)`: the value as nodes of this document's schema.
-    pub fn create_node(&self, value: impl Into<Value>, options: &Options) -> Result<Node> {
-        let (mut node, _) = Creator::new(&self.schema, &self.contents, options).create_root(&value.into(), options.tag.as_deref())?;
-        if options.flow
-            && let Node::Collection(c) = &mut node
-        {
-            c.flow = Some(true);
-        }
-        Ok(node)
-    }
-}
-
-fn schema_for(version: Version, options: &Options) -> Result<Schema> {
-    match version {
-        Version::V1_1 => Schema::new(options, "yaml-1.1", false),
-        Version::V1_2 | Version::Next => Schema::new(options, "core", true),
-    }
 }
 
 pub(crate) fn anchor_names(root: &Node) -> HashSet<String> {
@@ -118,11 +96,11 @@ pub(crate) fn anchor_names(root: &Node) -> HashSet<String> {
     });
     names
 }
-/// The prefix with the first number that makes it new.
-pub(crate) fn find_new_anchor(prefix: &str, exclude: &HashSet<String>) -> String {
+/// `a` with the first number that makes it new.
+pub(crate) fn find_new_anchor(exclude: &HashSet<String>) -> String {
     let mut i = 1;
     loop {
-        let name = format!("{prefix}{i}");
+        let name = format!("a{i}");
         if !exclude.contains(&name) {
             return name;
         }

@@ -1423,8 +1423,8 @@ struct Composer<'a> {
     docs: Vec<Document>,
 }
 
-/// The documents of a token stream; `end_offset` forces one out of an empty stream.
-pub fn compose(tokens: Vec<Token<'_>>, options: &Options, end_offset: Option<i64>) -> Result<Vec<Document>> {
+/// The documents of a token stream that ends at `end`; an empty one gives an empty document.
+pub fn compose(tokens: Vec<Token<'_>>, options: &Options, end: i64) -> Result<Vec<Document>> {
     let mut c = Composer {
         options,
         directives: Directives::new(options.version.as_str()),
@@ -1440,7 +1440,7 @@ pub fn compose(tokens: Vec<Token<'_>>, options: &Options, end_offset: Option<i64
     if let Some(mut doc) = c.doc.take() {
         c.decorate(&mut doc, true);
         c.docs.push(doc);
-    } else if let Some(end) = end_offset {
+    } else {
         let mut doc = Document::with_directives(options, c.directives.at_document())?;
         if c.at_directives {
             c.sink.at(end, "MISSING_CHAR", "Missing directives-end indicator line");

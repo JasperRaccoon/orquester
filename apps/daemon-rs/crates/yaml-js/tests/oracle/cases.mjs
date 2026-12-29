@@ -50,15 +50,14 @@ export const STRINGS = [
 ];
 
 const PARSE_OPTIONS = [
-  undefined, { prettyErrors: false }, { version: "1.1" }, { version: "1.1", customTags: "js-yaml" }, { strict: false }, { uniqueKeys: false }, { merge: true }, { schema: "json" }, { schema: "failsafe" }, { schema: "yaml-1.1" },
-  { logLevel: "silent" }, { customTags: ["!up", "timestamp", "merge"] }, { customTags: ["binary", "set", "omap", "pairs", "floatTime", "intTime"] }, { resolveKnownTags: false }, { mapAsMap: true }, { maxAliasCount: 0 }, { version: "next" }
+  undefined, { prettyErrors: false }, { version: "1.1" }, { version: "1.1", customTags: "js-yaml" }, { strict: false }, { uniqueKeys: false },
+  { logLevel: "silent" }, { customTags: ["!up", "timestamp", "merge"] }, { customTags: ["binary", "set", "omap", "pairs", "floatTime", "intTime"] }, { version: "next" }
 ];
 const TEXT_OPTIONS = [
-  undefined, { lineWidth: 0 }, { indent: 4 }, { indentSeq: false }, { collectionStyle: "flow" }, { collectionStyle: "block" }, { defaultStringType: "QUOTE_DOUBLE" }, { defaultStringType: "QUOTE_SINGLE" }, { defaultStringType: "BLOCK_LITERAL" }, { defaultStringType: "BLOCK_FOLDED" },
-  { defaultStringType: "QUOTE_DOUBLE", defaultKeyType: "PLAIN", lineWidth: 0 }, { singleQuote: true }, { singleQuote: false }, { blockQuote: false }, { blockQuote: "folded" }, { blockQuote: "literal" }, { lineWidth: 20 }, { lineWidth: 30, minContentWidth: 0 }, { directives: true }, { directives: false },
-  { doubleQuotedAsJSON: true, defaultStringType: "QUOTE_DOUBLE" }, { doubleQuotedMinMultiLineLength: 5, defaultStringType: "QUOTE_DOUBLE" }, { flowCollectionPadding: false, collectionStyle: "flow" }, { nullStr: "~", trueStr: "yes", falseStr: "no" }, { simpleKeys: true }, { trailingComma: true, collectionStyle: "flow", lineWidth: 20 }, { verifyAliasOrder: false }, { indent: 1 }, { indent: 0 }
+  undefined, { lineWidth: 0 }, { defaultStringType: "QUOTE_DOUBLE", defaultKeyType: "PLAIN", lineWidth: 0 }, { indent: 4 }, { defaultStringType: "QUOTE_DOUBLE" }, { defaultStringType: "QUOTE_SINGLE" },
+  { defaultStringType: "BLOCK_LITERAL" }, { defaultStringType: "BLOCK_FOLDED" }, { lineWidth: 20 }, { lineWidth: 10 }, { indent: 1 }, { indent: 0 }
 ];
-const STRINGIFY_OPTIONS = [...TEXT_OPTIONS, { lineWidth: 0, version: "1.1" }, { version: "1.1" }, { schema: "json" }, { schema: "failsafe" }, { flow: true }, { sortMapEntries: true }, { aliasDuplicateObjects: false }, { anchorPrefix: "id" }, { keepUndefined: true }, { customTags: ["timestamp", "binary", "set", "omap"] }];
+const STRINGIFY_OPTIONS = [...TEXT_OPTIONS, { lineWidth: 0, version: "1.1" }, { version: "1.1" }, { customTags: ["timestamp", "binary", "set", "omap"] }];
 
 function values() {
   const shared = { x: 1, y: [1, 2] };
@@ -81,10 +80,10 @@ export function cases(corpus, encode) {
     documents: DOCS.flatMap((src, i) => [
       { k: "doc", src },
       ...PARSE_OPTIONS.slice(1).filter((_, j) => j < 3 || (i + j) % 4 === 0).map((o, j) => ({ k: "doc", src, o, so: mix(i + j, TEXT_OPTIONS) })),
-      { k: "all", src }, { k: "parse", src }
+      { k: "parse", src }
     ]),
     strings: STRINGS.flatMap((s, i) => [
-      ...STRINGIFY_OPTIONS.filter((_, j) => j < 2 || j === 10 || (i + j) % 5 === 0).map((o) => ({ k: "stringify", v: { $: "o", v: [["key", s], [s, [s]]] }, o })),
+      ...STRINGIFY_OPTIONS.filter((_, j) => j < 3 || (i + j) % 5 === 0).map((o) => ({ k: "stringify", v: { $: "o", v: [["key", s], [s, [s]]] }, o })),
       { k: "stringify", v: s }, { k: "stringify", v: s, o: { version: "1.1", lineWidth: 0 } }
     ]),
     values: values().flatMap((v, i) => STRINGIFY_OPTIONS.filter((_, j) => j === 0 || (i + j) % 3 === 0).map((o) => ({ k: "stringify", v: encode(v), o })))

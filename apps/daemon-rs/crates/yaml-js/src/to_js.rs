@@ -12,6 +12,9 @@ use rt_core::{Error, Result};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+/// `maxAliasCount`: the limit on alias expansion.
+const MAX_ALIAS_COUNT: i64 = 100;
+
 struct Anchor<'d> {
     node: &'d Node,
     alias_count: i64,
@@ -21,9 +24,7 @@ struct Anchor<'d> {
 }
 struct Ctx<'d> {
     doc: &'d Document,
-    map_as_map: bool,
     map_key_warned: bool,
-    max_alias_count: i64,
     anchors: HashMap<*const Node, Anchor<'d>>,
     /// The aliases and anchored nodes, in document order.
     alias_nodes: Option<Vec<&'d Node>>,
@@ -36,13 +37,11 @@ enum Target {
     Set(Vec<Value>),
 }
 
-/// `node.toJS(doc, options)`
-pub fn to_js<'d>(doc: &'d Document, node: &'d Node, options: &Options) -> Result<Value> {
+/// `node.toJS(doc)`
+pub fn to_js<'d>(doc: &'d Document, node: &'d Node) -> Result<Value> {
     let mut ctx = Ctx {
         doc,
-        map_as_map: options.map_as_map,
         map_key_warned: false,
-        max_alias_count: options.max_alias_count,
         anchors: HashMap::new(),
         alias_nodes: None,
         circular: None,
@@ -118,7 +117,7 @@ impl<'d> Ctx<'d> {
                 Ok(anchor.res.clone().unwrap_or_else(|| self.circular.get_or_insert_with(|| Value::object(Object::new())).clone()))
             }
             Node::Pair(pair) => {
-                let mut target = if self.map_as_map { Target::Map(Vec::new()) } else { Target::Object(Object::new()) };
+                let mut target = Target::Object(Object::new());
                 self.add_pair(&mut target, pair)?;
                 Ok(target.finish())
             }
@@ -142,8 +141,6 @@ impl<'d> Ctx<'d> {
             Node::Collection(c) => {
                 let mut target = if c.kind == CollectionKind::Set {
                     Target::Set(Vec::new())
-                } else if self.map_as_map {
-                    Target::Map(Vec::new())
                 } else {
                     Target::Object(Object::with_capacity(c.items.len()))
                 };
@@ -293,28 +290,23 @@ impl<'d> Ctx<'d> {
     }
     /// `alias.resolve(doc, ctx)`
     fn resolve(&mut self, alias: &'d Node, source: &str) -> Result<Option<&'d Node>> {
-        if self.max_alias_count == 0 {
-            return Err(reference_error("Alias resolution is disabled"));
-        }
         let Some(found) = self.find_source(alias, source) else { return Ok(None) };
         let id = std::ptr::from_ref(found);
         if !self.anchors.contains_key(&id) {
             self.value_of(found)?;
         }
-        if self.max_alias_count >= 0 {
-            let needs_count = match self.anchors.get_mut(&id) {
-                Some(data) => {
-                    data.count += 1;
-                    data.alias_count == 0
-                }
-                None => false,
-            };
-            let counted = if needs_count { Some(self.alias_count(found)) } else { None };
-            if let Some(data) = self.anchors.get_mut(&id) {
-                data.alias_count = counted.unwrap_or(data.alias_count);
-                if data.count.saturating_mul(data.alias_count) > self.max_alias_count {
-                    return Err(reference_error("Excessive alias count indicates a resource exhaustion attack"));
-                }
+        let needs_count = match self.anchors.get_mut(&id) {
+            Some(data) => {
+                data.count += 1;
+                data.alias_count == 0
+            }
+            None => false,
+        };
+        let counted = if needs_count { Some(self.alias_count(found)) } else { None };
+        if let Some(data) = self.anchors.get_mut(&id) {
+            data.alias_count = counted.unwrap_or(data.alias_count);
+            if data.count.saturating_mul(data.alias_count) > MAX_ALIAS_COUNT {
+                return Err(reference_error("Excessive alias count indicates a resource exhaustion attack"));
             }
         }
         Ok(Some(found))

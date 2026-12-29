@@ -117,13 +117,10 @@ const observe = (doc, so) => ({
 export function runDoc(c) {
   return attempt(() => YAML.parseDocument(c.src, options(c.o)), (doc) => observe(doc, c.so));
 }
-export function runAll(c) {
-  return attempt(() => YAML.parseAllDocuments(c.src, options(c.o)), (docs) => ({ docs: Array.isArray(docs) ? [...docs].map((d) => observe(d, c.so)) : [] }));
-}
 export function runParse(c) {
   return attempt(() => YAML.parse(c.src, options({ logLevel: "error", ...c.o })), value);
 }
 export function runStringify(c) {
   return attempt(() => YAML.stringify(decode(c.v), options(c.o)), (s) => ({ s: wf(s ?? "") }));
 }
-export const RUN = { doc: runDoc, all: runAll, parse: runParse, stringify: runStringify };
+export const RUN = { doc: runDoc, parse: runParse, stringify: runStringify };

@@ -113,7 +113,6 @@ export function fuzz(n, seed, corpus, docs, strings, encode) {
   const list = [];
   for (let i = 0; i < n; i++) {
     list.push({ k: "doc", src: source(), o: opts(PARSE_OPTIONS), so: opts(TEXT_OPTIONS) });
-    if (i % 3 === 0) list.push({ k: "all", src: source(), o: opts(PARSE_OPTIONS), so: opts(TEXT_OPTIONS) });
     list.push({ k: "stringify", v: encode(value(3, [])), o: opts(STRINGIFY_OPTIONS) });
   }
   return list;

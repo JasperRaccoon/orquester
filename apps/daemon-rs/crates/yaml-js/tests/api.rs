@@ -42,9 +42,9 @@ fn deep_nesting_does_not_overflow_the_stack() {
         }
         let fits = format!("{}{}", "[".repeat(1400), "]".repeat(1400));
         let value = parse(&fits, &opts()).unwrap();
-        let flow = Options { collection_style: CollectionStyle::Flow, line_width: 0, flow_collection_padding: false, ..opts() };
+        let text = parse_document(&fits, &opts()).unwrap().to_string_with(&Options { line_width: 0, ..opts() }).unwrap();
         assert_eq!(value.to_json(), value.clone().to_json());
-        assert_eq!(parse(&stringify(&value, &flow).unwrap(), &opts()).unwrap(), value);
+        assert_eq!(parse(&text, &opts()).unwrap(), value);
     };
     std::thread::Builder::new().stack_size(1024 * 1024).spawn(run).expect("thread").join().expect("no overflow");
 }
@@ -106,16 +106,6 @@ fn custom_tags_resolve_and_stringify() {
     assert_eq!(parse("x C", &o).unwrap_err().message(), "not a temperature at line 1, column 1:\n\nx C\n^^^\n");
     let e = parse("a", &Options { custom_tags: Some(CustomTags::List(vec!["nope".into()])), ..opts() }).unwrap_err();
     assert!(e.message().starts_with("Unknown custom tag \"nope\"; use one of "), "{e}");
-}
-
-#[test]
-fn entries_sort_with_a_comparator() {
-    let by_value = |a: &Pair, b: &Pair| {
-        let n = |p: &Pair| p.value.value().and_then(Value::as_f64).unwrap_or_default();
-        n(b).total_cmp(&n(a))
-    };
-    let o = Options { sort_map_entries: SortMapEntries::By(Arc::new(by_value)), ..opts() };
-    assert_eq!(stringify(json!({"a": 1, "b": 3, "c": 2}), &o).unwrap(), "b: 3\nc: 2\na: 1\n");
 }
 
 /// A date used as a key is `String(date)`: local time and, for the common zones, V8's long zone name.

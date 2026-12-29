@@ -15,12 +15,12 @@
 //!   `NaN`, `-0` and shared references (`&a1`/`*a1` in the output) only survive that way.
 //! - Containers are `Arc`s, and a clone is the same JS object. `stringify` writes the second occurrence of the same
 //!   `Arc` as an alias, as the original does for the same object.
-//! - All the option objects of the package are the one struct [`Options`], whose `Default` holds the package's defaults.
+//! - All the option objects of the package are the one struct [`Options`], with the members the daemon sets; the rest is the package's default.
 //! - A parse failure is a `rt_core::Error` with the package's text; `e.downcast_ref::<YAMLError>()` has `code`, `pos`, `line_pos`.
 //! - A document that contains itself (`&a [*a]`) parses, but `to_js` fails as `JSON.stringify` does on the original's result.
 //! - The value of a `!!merge` scalar is the string `<<`, a `Symbol` in the original.
 //! - Not here, since nothing in the daemon uses it: `reviver`/`replacer` functions, `intAsBigInt`, `keepSourceTokens`,
-//!   `version: null`, a function for `uniqueKeys`, `visitAsync`, and the CST and `Lexer`/`Parser` classes.
+//!   `version: null`, a function for `uniqueKeys`, `parseAllDocuments`, editing a document, and the CST and `Lexer`/`Parser` classes.
 //! - Strings are UTF-8: a lone surrogate (`"\ud800"`) becomes U+FFFD. Offsets, columns and widths are UTF-16 units.
 
 mod compose;
@@ -45,7 +45,7 @@ pub use directives::Directives;
 pub use document::Document;
 pub use errors::{LinePos, YAMLError, YAMLParseError, YAMLWarning, set_warning_handler};
 pub use node::{Alias, Collection, CollectionKind, Node, NodeBase, Pair, Scalar, ScalarType, Visit};
-pub use options::{BlockQuote, CollectionStyle, CustomTags, LogLevel, Options, SortMapEntries, Version};
-pub use public_api::{parse, parse_all_documents, parse_document, parse_json, stringify};
+pub use options::{CustomTags, LogLevel, Options, Version};
+pub use public_api::{parse, parse_document, parse_json, stringify};
 pub use tags::{Schema, Tag, TagDefault, TagSpec};
 pub use value::{Object, Value};

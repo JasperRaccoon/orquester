@@ -71,42 +71,10 @@ fn options(json: &Json) -> Options {
                     ),
                 })
             }
-            "merge" => o.merge = b(),
-            "resolveKnownTags" => o.resolve_known_tags = Some(b()),
-            "schema" => o.schema = Some(s()),
-            "sortMapEntries" => o.sort_map_entries = if b() { SortMapEntries::Yes } else { SortMapEntries::No },
-            "aliasDuplicateObjects" => o.alias_duplicate_objects = b(),
-            "anchorPrefix" => o.anchor_prefix = s(),
-            "flow" => o.flow = b(),
-            "keepUndefined" => o.keep_undefined = b(),
-            "mapAsMap" => o.map_as_map = b(),
-            "maxAliasCount" => o.max_alias_count = i(),
-            "blockQuote" => {
-                o.block_quote = match v.as_str() {
-                    Some("folded") => BlockQuote::Folded,
-                    Some("literal") => BlockQuote::Literal,
-                    _ if b() => BlockQuote::True,
-                    _ => BlockQuote::False,
-                }
-            }
-            "collectionStyle" => o.collection_style = if v == "flow" { CollectionStyle::Flow } else { CollectionStyle::Block },
             "defaultKeyType" => o.default_key_type = Some(style(&s())),
             "defaultStringType" => o.default_string_type = style(&s()),
-            "directives" => o.directives = Some(b()),
-            "doubleQuotedAsJSON" => o.double_quoted_as_json = b(),
-            "doubleQuotedMinMultiLineLength" => o.double_quoted_min_multi_line_length = i(),
-            "falseStr" => o.false_str = s(),
-            "trueStr" => o.true_str = s(),
-            "nullStr" => o.null_str = s(),
-            "flowCollectionPadding" => o.flow_collection_padding = b(),
             "indent" => o.indent = i() as usize,
-            "indentSeq" => o.indent_seq = b(),
             "lineWidth" => o.line_width = i(),
-            "minContentWidth" => o.min_content_width = i(),
-            "simpleKeys" => o.simple_keys = b(),
-            "singleQuote" => o.single_quote = Some(b()),
-            "trailingComma" => o.trailing_comma = b(),
-            "verifyAliasOrder" => o.verify_alias_order = b(),
             other => panic!("option {other}"),
         }
     }
@@ -241,17 +209,6 @@ fn check(case: &Json) -> Check {
             let o = if case["o"].get("logLevel").is_none() { Options { log_level: LogLevel::Error, ..o } } else { o };
             check_value(out, &parse(src, &o))
         }
-        "all" => match (out.get("e"), parse_all_documents(src, &o)) {
-            (Some(e), Err(got)) => check_error(e, &got),
-            (None, Ok(docs)) => {
-                let want = out["docs"].as_array().cloned().unwrap_or_default();
-                if want.len() != docs.len() {
-                    return Err(format!("{} documents, got {}", want.len(), docs.len()));
-                }
-                want.iter().zip(&docs).try_for_each(|(w, d)| check_doc(w, d, &case["so"]))
-            }
-            (_, got) => Err(format!("want {out}\n got {got:?}")),
-        },
         _ => {
             let doc = match (out.get("e"), parse_document(src, &o)) {
                 (Some(e), Err(got)) => return check_error(e, &got),
@@ -294,7 +251,7 @@ fn golden(name: &str) {
 fn corpus() {
     golden("corpus.json");
 }
-/// Every hand-written source under the parse and `toString` options, `parseAllDocuments` and `parse`.
+/// Every hand-written source under the parse and `toString` options, and `parse`.
 #[test]
 fn documents() {
     golden("documents.json");

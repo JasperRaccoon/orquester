@@ -2,7 +2,6 @@
 use crate::js;
 use crate::tags::{MAP_TAG, OMAP_TAG, SEQ_TAG, SET_TAG};
 use crate::value::Value;
-use rt_core::{Error, Result};
 
 /// What every node can carry.
 #[derive(Clone, Debug, Default)]
@@ -143,154 +142,6 @@ impl Collection {
             }
         })
     }
-    fn keyed(&self) -> bool {
-        self.kind != CollectionKind::Seq
-    }
-    fn position(&self, key: &Value) -> Option<usize> {
-        if self.keyed() {
-            find_pair(&self.items, key)
-        } else {
-            item_index(key).filter(|&i| i < self.items.len())
-        }
-    }
-    /// `collection.get(key, true)`: the node at a key or index; a set answers with the [`Pair`], whose `key` is the member.
-    pub fn get(&self, key: impl Into<Value>) -> Option<&Node> {
-        match self.items.get(self.position(&key.into())?).filter(|n| !n.is_undefined())? {
-            Node::Pair(p) if self.keyed() && self.kind != CollectionKind::Set => Some(&p.value).filter(|v| !v.is_nullish()),
-            node => Some(node),
-        }
-    }
-    /// The node at a key or index, for editing.
-    pub fn get_mut(&mut self, key: impl Into<Value>) -> Option<&mut Node> {
-        let i = self.position(&key.into())?;
-        let whole = matches!(self.kind, CollectionKind::Seq | CollectionKind::Set);
-        let item = self.items.get_mut(i).filter(|n| !n.is_undefined())?;
-        if whole || !matches!(item, Node::Pair(_)) {
-            return Some(item);
-        }
-        let Node::Pair(p) = item else { return None };
-        Some(&mut p.value).filter(|v| !v.is_nullish())
-    }
-    /// `collection.has(key)`
-    pub fn has(&self, key: impl Into<Value>) -> bool {
-        self.position(&key.into()).is_some()
-    }
-    /// `collection.delete(key)`: whether there was one.
-    pub fn delete(&mut self, key: impl Into<Value>) -> bool {
-        let at = self.position(&key.into());
-        if let Some(i) = at {
-            self.items.remove(i);
-        }
-        at.is_some()
-    }
-    /// `collection.set(key, value)`: replaces the value (a scalar's node, comments and anchor stay) or appends it.
-    pub fn set(&mut self, key: impl Into<Value>, value: impl Into<Node>) -> Result<()> {
-        self.set_node(key.into(), value.into(), None)
-    }
-    /// `collection.add(value)`: a [`Pair`] for a map (an existing key is an error), any node for a sequence.
-    pub fn add(&mut self, value: impl Into<Node>) -> Result<()> {
-        self.add_node(value.into(), None)
-    }
-    pub(crate) fn add_node(&mut self, value: Node, sort: Option<&crate::options::SortMapEntries>) -> Result<()> {
-        if !self.keyed() {
-            self.items.push(value);
-            return Ok(());
-        }
-        let pair = match value {
-            Node::Pair(p) => *p,
-            Node::Value(Value::Object(o)) if o.contains_key("key") => Pair::new(o["key"].clone(), o.get("value").cloned().unwrap_or(Value::Null)),
-            other => Pair::new(other, Value::Null),
-        };
-        self.add_pair(pair, false, sort)
-    }
-    pub(crate) fn add_pair(&mut self, pair: Pair, overwrite: bool, sort: Option<&crate::options::SortMapEntries>) -> Result<()> {
-        if let Some(i) = find_pair_node(&self.items, &pair.key) {
-            if self.kind == CollectionKind::Set {
-                return Ok(());
-            }
-            if !overwrite {
-                return Err(Error::new(format!("Key {} already set", pair.key.to_js_string())));
-            }
-            if let Some(Node::Pair(prev)) = self.items.get_mut(i) {
-                assign(&mut prev.value, pair.value);
-            }
-            return Ok(());
-        }
-        let at = sort.and_then(|sort| {
-            self.items.iter().position(|it| it.as_pair().is_some_and(|it| crate::create_node::compare_pairs(sort, &pair, it).is_lt()))
-        });
-        match at.filter(|_| self.kind != CollectionKind::Set) {
-            Some(i) => self.items.insert(i, pair.into()),
-            None => self.items.push(pair.into()),
-        }
-        Ok(())
-    }
-    pub(crate) fn set_node(&mut self, key: Value, value: Node, sort: Option<&crate::options::SortMapEntries>) -> Result<()> {
-        match self.kind {
-            CollectionKind::Map | CollectionKind::OMap => self.add_pair(Pair::new(key, value), true, sort),
-            CollectionKind::Set => {
-                let Node::Value(Value::Bool(add)) = value else {
-                    return Err(Error::new(format!("Expected boolean value for set(key, value) in a YAML set, not {}", value.type_of())));
-                };
-                match find_pair(&self.items, &key) {
-                    Some(i) if !add => {
-                        self.items.remove(i);
-                    }
-                    None if add => self.items.push(Pair::new(key, Value::Null).into()),
-                    _ => {}
-                }
-                Ok(())
-            }
-            CollectionKind::Seq => {
-                let Some(i) = item_index(&key) else {
-                    return Err(Error::new(format!("Expected a valid index, not {}.", js::to_js_string(&key))));
-                };
-                if i >= self.items.len() {
-                    self.items.resize_with(i, || Node::Value(Value::Undefined));
-                    self.items.push(value);
-                } else {
-                    assign(&mut self.items[i], value);
-                }
-                Ok(())
-            }
-        }
-    }
-}
-
-/// Replaces `prev`; a scalar keeps its node, comments and anchor when the new value is a primitive.
-fn assign(prev: &mut Node, value: Node) {
-    if let (Node::Scalar(s), Node::Value(v)) = (&mut *prev, &value)
-        && !v.is_object_type()
-    {
-        s.value = v.clone();
-    } else {
-        *prev = value;
-    }
-}
-fn find_pair(items: &[Node], key: &Value) -> Option<usize> {
-    items.iter().position(|it| match it {
-        Node::Pair(p) => match &p.key {
-            Node::Value(v) => v.strict_equals(key),
-            Node::Scalar(s) => !s.merge_key && s.value.strict_equals(key),
-            _ => false,
-        },
-        _ => false,
-    })
-}
-fn find_pair_node(items: &[Node], key: &Node) -> Option<usize> {
-    match key {
-        Node::Value(v) => find_pair(items, v),
-        Node::Scalar(s) => find_pair(items, &s.value),
-        _ => None,
-    }
-}
-fn item_index(key: &Value) -> Option<usize> {
-    let n = match key {
-        Value::String(s) if !s.is_empty() => js::string_to_number(s),
-        Value::Number(n) => *n,
-        _ => return None,
-    };
-    (n.fract() == 0.0 && (0.0..4_294_967_296.0).contains(&n)).then_some(n as usize)
 }
 
 /// `new Pair(key, value)`.
@@ -352,32 +203,14 @@ impl Node {
     pub fn is_nullish(&self) -> bool {
         matches!(self, Node::Value(v) if v.is_nullish())
     }
-    /// A gap in a sequence, left by setting an item after its end.
-    fn is_undefined(&self) -> bool {
-        matches!(self, Node::Value(Value::Undefined))
-    }
     pub fn as_scalar(&self) -> Option<&Scalar> {
-        if let Node::Scalar(s) = self { Some(s) } else { None }
-    }
-    pub fn as_scalar_mut(&mut self) -> Option<&mut Scalar> {
         if let Node::Scalar(s) = self { Some(s) } else { None }
     }
     pub fn as_collection(&self) -> Option<&Collection> {
         if let Node::Collection(c) = self { Some(c) } else { None }
     }
-    pub fn as_collection_mut(&mut self) -> Option<&mut Collection> {
-        if let Node::Collection(c) = self { Some(c) } else { None }
-    }
     pub fn as_pair(&self) -> Option<&Pair> {
         if let Node::Pair(p) = self { Some(p) } else { None }
-    }
-    /// The value of a scalar or plain value: what `get(key)` returns without `keepScalar`.
-    pub fn value(&self) -> Option<&Value> {
-        match self {
-            Node::Value(v) => Some(v),
-            Node::Scalar(s) => Some(&s.value),
-            _ => None,
-        }
     }
     /// The comments, anchor, tag and range; `None` for a plain value or a pair.
     pub fn base(&self) -> Option<&NodeBase> {
@@ -452,15 +285,6 @@ impl Node {
             _ => None,
         }
     }
-    pub(crate) fn type_of(&self) -> &'static str {
-        match self {
-            Node::Value(Value::Undefined) => "undefined",
-            Node::Value(Value::Bool(_)) => "boolean",
-            Node::Value(Value::Number(_)) => "number",
-            Node::Value(Value::String(_)) => "string",
-            _ => "object",
-        }
-    }
     /// `String(node)`.
     pub(crate) fn to_js_string(&self) -> String {
         match self {
@@ -504,7 +328,8 @@ impl From<Pair> for Node {
         Node::Pair(Box::new(p))
     }
 }
-macro_rules! from_value {
-    ($($t:ty)*) => {$(impl From<$t> for Node { fn from(v: $t) -> Self { Node::Value(v.into()) } })*};
+impl From<Value> for Node {
+    fn from(v: Value) -> Self {
+        Node::Value(v)
+    }
 }
-from_value!(Value &Value bool f64 i64 i32 u64 u32 usize &str String &String serde_json::Value &serde_json::Value);
