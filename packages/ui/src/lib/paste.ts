@@ -1,3 +1,5 @@
+import { randomId } from "./random-id";
+
 /**
  * Paste-to-PTY helpers shared by the desktop paste handler (TerminalView's
  * capture-phase `paste` listener) and the mobile key bar's Paste button — the
@@ -42,5 +44,5 @@ export function pasteTextForSession(isAgent: boolean, text: string): string {
 export function pastedFile(blob: Blob, mimeType: string): File {
   const subtype = (mimeType.split(";")[0] || "").split("/")[1] || "bin";
   const ext = subtype.replace(/[^a-z0-9]/gi, "") || "bin";
-  return new File([blob], `pasted-${crypto.randomUUID().slice(0, 8)}.${ext}`, { type: blob.type || mimeType });
+  return new File([blob], `pasted-${randomId("").replace(/-/g, "").slice(0, 8)}.${ext}`, { type: blob.type || mimeType });
 }

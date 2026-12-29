@@ -51,6 +51,27 @@ it("leaves the Enter that confirms an input-method candidate to the input method
   assert.deepEqual(items(), ["日本", "にほん"]);
 });
 
+it("lists and adds to-dos on a plain-http page, where crypto.randomUUID is missing", async () => {
+  Object.defineProperty(globalThis.crypto, "randomUUID", { value: undefined, configurable: true });
+  try {
+    useAppStore.setState({
+      todos: [{ id: "t1", name: "List", body: "- [ ] a\n- [x] b" }] as never,
+      saveTodoBody: async () => undefined
+    });
+    const mount = dom.window.document.body.appendChild(dom.window.document.createElement("div"));
+    root = createRoot(mount);
+    await act(async () => root.render(createElement(TodoView, { todoId: "t1", active: true })));
+    const add = mount.querySelector<HTMLInputElement>('input[aria-label="Add a to-do"]')!;
+    await type(add, "c");
+    await act(async () => {
+      add.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    });
+    assert.deepEqual([...mount.querySelectorAll("textarea")].map((el) => el.value), ["a", "b", "c"]);
+  } finally {
+    delete (globalThis.crypto as { randomUUID?: unknown }).randomUUID;
+  }
+});
+
 it("keeps newer edits when an earlier save's event comes late", async () => {
   const record = { id: "t1", scope: "project", refKey: "/w/p", name: "List", body: "- [ ] a", createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z" };
   const saves: Array<{ body: string; answer: () => Promise<void> }> = [];

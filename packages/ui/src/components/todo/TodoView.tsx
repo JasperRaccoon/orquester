@@ -2,6 +2,7 @@ import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "re
 import { Check, Eye, EyeOff, GripVertical, Plus, Trash2, X } from "lucide-react";
 import { cn } from "../../lib/cn";
 import { isComposingKey } from "../../lib/ime";
+import { randomId } from "../../lib/random-id";
 import { Button, ConfirmDialog, IconButton } from "../ui";
 import { EmptyState } from "../main/EmptyState";
 import { useTodoDoc } from "../../hooks/use-todo-doc";
@@ -140,7 +141,7 @@ export const TodoView: React.FC<TodoViewProps> = ({ todoId, active }) => {
       e.preventDefault();
       const before = item.text.slice(0, start);
       const after = item.text.slice(end);
-      const newItem: TodoItem = { id: crypto.randomUUID(), checked: false, text: after };
+      const newItem: TodoItem = { id: randomId(), checked: false, text: after };
       const idx = items.findIndex((i) => i.id === item.id);
       const next = items.map((i) => (i.id === item.id ? { ...i, text: before } : i));
       next.splice(idx + 1, 0, newItem);
@@ -209,7 +210,7 @@ export const TodoView: React.FC<TodoViewProps> = ({ todoId, active }) => {
     }
     if (e.key === "Enter" && adding.trim()) {
       e.preventDefault();
-      const item: TodoItem = { id: crypto.randomUUID(), checked: false, text: adding.trim() };
+      const item: TodoItem = { id: randomId(), checked: false, text: adding.trim() };
       setItems([...items, item]);
       setAdding("");
       focusLater(item.id, "end"); // caret rides into the new to-do (Enter again splits from there)
