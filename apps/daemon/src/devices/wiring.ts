@@ -8,13 +8,10 @@
  * 1. {@link createDaemonDevices} — once the plugins, the box wiring and the agent chat exist.
  * 2. `start()` — after `plugins.start()`: follows the plugin from then on.
  * 3. Routes, per transport: `registerRoutes(app)` and `registerWsRoutes(instance, …)`.
- * 4. `chatClosed(id)` — a chat tab closed: its leases end.
+ * 4. `chatClosed(id)` — a chat tab closed: its leases end and its kept screenshots go (also while the plugin is off).
  * 5. `toolsAvailable()` / `onToolsChange` — the session-tools manifest advertises the `devices`
  *    toolset while it is true.
  * 6. `stop()` at shutdown: the service stops (devices keep running; a restart reattaches).
- *
- * The host factories and the action executor are built here from the seams of their modules
- * (`hosts/`, `toolchain/`, `agent-device.ts`, `actions.ts`, `hub-proxy.ts`).
  */
 
 import { mkdir } from "node:fs/promises";
@@ -108,7 +105,7 @@ function boxCacheWarmer(boxes: Pick<DaemonBoxes, "service"> | null): DeviceCache
 
 export function createDaemonDevices(deps: DaemonDevicesDeps): DaemonDevices {
   const { logger } = deps;
-  const toolchain = createDeviceToolchain({ appDir: deps.baseDir, env: deps.env, logger });
+  const toolchain = createDeviceToolchain({ appDir: deps.baseDir, env: deps.env });
   const agentDevice = createAgentDeviceClient({ toolchain, env: deps.env });
   const actions = deps.actions ?? createDeviceActionExecutor({ agentDevice, logger });
   const toolListeners = new Set<() => void>();
@@ -116,6 +113,8 @@ export function createDaemonDevices(deps: DaemonDevicesDeps): DaemonDevices {
     for (const listener of [...toolListeners]) listener();
   };
 
+  /** Shared by every service built here, and there while the plugin is off: a chat may close then. */
+  const screenshots = new DeviceScreenshots(deviceScreenshotsDir(deps.baseDir), logger);
   let service: DeviceService | null = null;
   let stopped = false;
   let following = false;
@@ -152,7 +151,7 @@ export function createDaemonDevices(deps: DaemonDevicesDeps): DaemonDevices {
       poolStore: new DevicePoolStore({ file: devicePoolPath(deps.baseDir), logger }),
       factories,
       actions,
-      screenshots: new DeviceScreenshots(deviceScreenshotsDir(deps.baseDir), logger),
+      screenshots,
       publish,
       threadTitle: deps.threadTitle,
       threadProject: deps.threadProject,
@@ -239,9 +238,8 @@ export function createDaemonDevices(deps: DaemonDevicesDeps): DaemonDevices {
     },
 
     chatClosed(threadId) {
-      const current = service;
-      if (!current) return;
-      void current.releaseThread(threadId).catch((error) => logger.warn("[devices] releasing a closed chat's devices failed", error instanceof Error ? error.message : String(error)));
+      const released = service ? service.releaseThread(threadId) : screenshots.forgetThread(threadId);
+      void released.catch((error) => logger.warn("[devices] releasing a closed chat's devices failed", error instanceof Error ? error.message : String(error)));
     },
 
     toolsAvailable: () => service?.toolsAvailable() ?? false,
