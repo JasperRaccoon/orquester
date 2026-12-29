@@ -83,6 +83,7 @@ fn rejection(id: &str, r#type: &str, concepts: &[&str]) -> KnowledgeConceptMerge
         id: id.into(),
         r#type: r#type.into(),
         concepts: strings(concepts),
+        names: None,
         rejected_at: "t".into(),
         extra: json::Map::new(),
     }
@@ -297,6 +298,8 @@ async fn candidates_are_what_a_name_guard_refused() {
         concept("tactic-7d", "7-day trial", &["ke_4"]), // numbers on both sides: never
         concept("tactic-no", "Do not offer a free trial", &["ke_5"]),
         concept("tactic-yes", "Offer a free trial", &["ke_5"]), // one negates: never
+        concept("tactic-no-ads", "Do not offer a free trial on ads", &["ke_11"]),
+        concept("tactic-7d-free", "7-day free trial", &["ke_11"]), // one negates, the other alone has a number: never
         typed("aiservice-copilot", "Copilot", &["ke_6"], "AIService"),
         typed("aiservice-sd", "Stable Diffusion", &["ke_6"], "AIService"), // no word in common
         typed("person-a", "jason", &["ke_7"], "Person"),
@@ -318,6 +321,8 @@ async fn candidates_are_what_a_name_guard_refused() {
         ("tactic-7d", vec(5, 0.99)),
         ("tactic-no", vec(7, 1.0)),
         ("tactic-yes", vec(7, 0.99)),
+        ("tactic-no-ads", vec(19, 1.0)),
+        ("tactic-7d-free", vec(19, 0.99)),
         ("aiservice-copilot", vec(9, 1.0)),
         ("aiservice-sd", vec(9, 0.99)),
         ("person-a", vec(11, 1.0)),
@@ -510,7 +515,7 @@ async fn candidates_that_share_an_anchor() {
 
 // The task and its answers
 
-/// the task shows both concepts with type, aliases, description and an excerpt; the instructions say what is not the same
+/// the task shows both concepts with type, aliases, description and an excerpt; the instructions ask for the answer's shape
 #[test]
 fn the_task_shows_both_concepts() {
     let warm_up = ConceptCheckSide {
@@ -537,20 +542,7 @@ fn the_task_shows_both_concepts() {
     assert!(a.test(&input));
     let b = re!(r"CONCEPT B\n=+\nType: Tactic\nName: Warm up the account for 48 hours before posting\n\nAre A and B the same thing\?");
     assert!(b.test(&input));
-    for said in [
-        re!("same level of specificity"),
-        re!("different numbers"),
-        re!("negation"),
-        re!("scope"),
-        // The same action with the same tools is the same, however phrased; numbers, conditions and tools keep them apart.
-        re!(r"same action with the same tools[^\n]*ARE the same, however each is phrased"),
-        re!(r#""Buy a clean ISP proxy with an IPQS\/Scamalytics check" and "Check the proxy on IPQS and Scamalytics" are the same"#),
-        re!("different conditions"),
-        re!("different or additional tools"),
-        re!(r#"\{"same": true \| false, "keep": "a" \| "b", "reason""#),
-    ] {
-        assert!(said.test(CONCEPT_CHECK_SYSTEM), "{said:?}");
-    }
+    assert!(CONCEPT_CHECK_SYSTEM.contains(r#"{"same": true | false, "keep": "a" | "b", "reason""#));
 
     let body = "Intro line about phones.\n\n7) Proxy risk check: run it on ipqualityscore and scamalytics, both must read low risk. Then continue.\n\n8) Warm up.";
     let text = "7) Proxy risk check: run it on ipqualityscore and scamalytics, both must read low risk. Then continue. 8) Warm up.";

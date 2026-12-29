@@ -10,7 +10,7 @@
 //! Candidates ([`concept_check_candidates`]): same type (never Person: the deterministic Person rule covers handles, and names alone cannot tell two
 //! people apart); cosine ≥ the model's bar ([`E5_SMALL_CONCEPT_CHECK_BARS`]: higher for concepts that share no entry); refused by a name guard that
 //! an LLM can overrule: `lexical`, `list`, `numbers` only when one name has no number, `negation` only when both names negate (one negated name is
-//! never the same as a plain one); at least one name word in common; not merged together already, not in an undone merge, not checked at these
+//! never the same as a plain one, whichever guard refused them); at least one name word in common; not merged together already, not in an undone merge, not checked at these
 //! names. Names that nearly coincide ([`CONCEPT_CHECK_ALIKE_WORDS`]+ words in common, at least half of their words) are asked about at a lower bar
 //! (`alike_names`), with or without a shared entry: two entries often name one thing in two wordings ("US App Store download and warm-up" / "… plus
 //! warm-up"). Concepts of two different entries that share an anchor: a distinctive Tool, Organization or Product both link to or name
@@ -304,9 +304,8 @@ pub async fn concept_check_candidates(input: ConceptCheckCandidatesInput) -> Vec
                 {
                     continue;
                 }
-                if refusal == ConceptMergeRefusal::Negation
-                    && (concept_name_negations(x.concept.name()).is_empty() || concept_name_negations(y.concept.name()).is_empty())
-                {
+                // A plain name and a negated one, whatever refused them: the numbers guard is read before the negations.
+                if concept_name_negations(x.concept.name()).is_empty() != concept_name_negations(y.concept.name()).is_empty() {
                     continue;
                 }
                 if !anchored && !x.tokens.iter().any(|token| y.tokens.contains(token)) {

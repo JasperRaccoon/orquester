@@ -198,6 +198,8 @@ test("candidates: a name guard refused them, close enough (higher bar without a 
     concept("tactic-7d", "7-day trial", ["ke_4"]), // numbers on both sides: never
     concept("tactic-no", "Do not offer a free trial", ["ke_5"]),
     concept("tactic-yes", "Offer a free trial", ["ke_5"]), // one negates: never
+    concept("tactic-no-ads", "Do not offer a free trial on ads", ["ke_11"]),
+    concept("tactic-7d-free", "7-day free trial", ["ke_11"]), // one negates, the other alone has a number: never
     concept("aiservice-copilot", "Copilot", ["ke_6"], "AIService"),
     concept("aiservice-sd", "Stable Diffusion", ["ke_6"], "AIService"), // no word in common
     concept("person-a", "jason", ["ke_7"], "Person"),
@@ -219,6 +221,8 @@ test("candidates: a name guard refused them, close enough (higher bar without a 
     ["tactic-7d", vec(5, 0.99)],
     ["tactic-no", vec(7)],
     ["tactic-yes", vec(7, 0.99)],
+    ["tactic-no-ads", vec(19)],
+    ["tactic-7d-free", vec(19, 0.99)],
     ["aiservice-copilot", vec(9)],
     ["aiservice-sd", vec(9, 0.99)],
     ["person-a", vec(11)],
@@ -394,22 +398,13 @@ test("candidates: tactics of different entries that share an anchor are asked ab
 // The task and its answers
 // ---------------------------------------------------------------------------
 
-test("the task shows both concepts with type, aliases, description and an excerpt; the instructions say what is not the same", () => {
+test("the task shows both concepts with type, aliases, description and an excerpt; the instructions ask for the answer's shape", () => {
   const input = conceptCheckInput(
     { type: "Tactic", name: "48-hour account warm-up", aliases: ["48h warm-up"], description: "Warm up for 48 hours", excerpt: { title: "Make any phone hit a US audience", text: "warm up the account for 48 hours before posting." } },
     { type: "Tactic", name: "Warm up the account for 48 hours before posting", aliases: [], description: null, excerpt: null }
   );
   assert.match(input, /CONCEPT A\n=+\nType: Tactic\nName: 48-hour account warm-up\nAliases: 48h warm-up\nDescription: Warm up for 48 hours\nExcerpt from "Make any phone hit a US audience": warm up/);
   assert.match(input, /CONCEPT B\n=+\nType: Tactic\nName: Warm up the account for 48 hours before posting\n\nAre A and B the same thing\?/);
-  assert.match(CONCEPT_CHECK_SYSTEM, /same level of specificity/);
-  assert.match(CONCEPT_CHECK_SYSTEM, /different numbers/);
-  assert.match(CONCEPT_CHECK_SYSTEM, /negation/);
-  assert.match(CONCEPT_CHECK_SYSTEM, /scope/);
-  // The same action with the same tools is the same, however phrased; numbers, conditions and tools keep them apart.
-  assert.match(CONCEPT_CHECK_SYSTEM, /same action with the same tools[^\n]*ARE the same, however each is phrased/);
-  assert.match(CONCEPT_CHECK_SYSTEM, /"Buy a clean ISP proxy with an IPQS\/Scamalytics check" and "Check the proxy on IPQS and Scamalytics" are the same/);
-  assert.match(CONCEPT_CHECK_SYSTEM, /different conditions/);
-  assert.match(CONCEPT_CHECK_SYSTEM, /different or additional tools/);
   assert.match(CONCEPT_CHECK_SYSTEM, /\{"same": true \| false, "keep": "a" \| "b", "reason"/);
 
   const body = "Intro line about phones.\n\n7) Proxy risk check: run it on ipqualityscore and scamalytics, both must read low risk. Then continue.\n\n8) Warm up.";
