@@ -129,7 +129,8 @@ export function boxExecutor(link: () => BoxConnection): DeviceExecutor {
       try {
         return (await link().request("fs.readdir", { path })).map((entry) => entry.name);
       } catch (error) {
-        if (!link().connected) throw new Error(errorText(error));
+        // The link may be back already: its loss is no answer about the dir.
+        if ((error as { code?: unknown }).code === BOX_DISCONNECTED || !link().connected) throw new Error(errorText(error));
         return [];
       }
     },

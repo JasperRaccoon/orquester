@@ -183,7 +183,8 @@ impl DeviceExecutor for BoxExecutor {
         };
         match listed.await {
             Ok(entries) => Ok(entries.into_iter().map(|entry| entry.name).collect()),
-            Err(error) if !(self.link)()?.connected() => Err(Error::new(error.message())),
+            // The link may be back already: its loss is no answer about the dir.
+            Err(error) if error.code() == Some(BOX_DISCONNECTED) || !(self.link)()?.connected() => Err(Error::new(error.message())),
             Err(_) => Ok(Vec::new()),
         }
     }

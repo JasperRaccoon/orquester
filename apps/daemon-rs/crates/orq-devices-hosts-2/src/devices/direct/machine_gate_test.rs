@@ -345,3 +345,25 @@ async fn a_link_lost_while_the_gates_config_is_read_keeps_the_secret_there() {
     assert_eq!(sync::read_file_to_string(&config).unwrap(), before);
     m.close().await;
 }
+
+/// a link lost for a moment while the gate starts does not fail its start
+#[rt::test]
+async fn a_link_lost_for_a_moment_while_the_gate_starts_does_not_fail_its_start() {
+    let m = machine(BoxOs::Linux).await;
+    let read = m.link.read_file.borrow().clone();
+    let state_reads = Rc::new(Cell::new(0));
+    let reads = state_reads.clone();
+    m.link.read_file.replace(Rc::new(move |path, options| {
+        reads.set(reads.get() + i32::from(path.ends_with("/state.json")));
+        // The first looks for a running gate, the second for the one just started.
+        if path.ends_with("/state.json") && reads.get() == 2 {
+            return Box::pin(async { Err(Error::new("the box disconnected").with_code(BOX_DISCONNECTED)) });
+        }
+        read(path, options)
+    }));
+    let gate = m.gate();
+    gate.ensure(m.place.clone()).await;
+    assert!(gate.stream().is_some());
+    assert!(state_reads.get() > 2);
+    m.close().await;
+}

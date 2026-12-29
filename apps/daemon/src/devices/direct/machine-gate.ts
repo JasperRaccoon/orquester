@@ -331,7 +331,8 @@ export class DirectStreamGate {
     const deadline = Date.now() + START_MS;
     for (;;) {
       if (exited !== null) throw new Error(`the gate exited at start (${exited}): ${stderr.trim().split("\n").pop() ?? ""}`);
-      const started = parseJson(await readText(link, files.state));
+      // The gate starts on without the link, which may come back before the deadline.
+      const started = parseJson(await readText(link, files.state).catch(() => null));
       if (started && Number.isInteger(started.port) && started.version === GATE_VERSION) {
         const found = await this.connect(link, started.port as number);
         const status = found ? await this.request(found, "status").catch(() => null) : null;

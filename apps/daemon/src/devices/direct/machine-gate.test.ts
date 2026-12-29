@@ -271,3 +271,18 @@ test("a link lost while the gate's config is read keeps the secret there", async
   assert.equal(second.stream(), null);
   assert.equal(await readFile(config, "utf8"), before);
 });
+
+test("a link lost for a moment while the gate starts does not fail its start", async () => {
+  const m = await machine("linux");
+  const read = m.link.readFile;
+  let stateReads = 0;
+  m.link.readFile = async (path, options) => {
+    // The first looks for a running gate, the second for the one just started.
+    if (path.endsWith("/state.json") && ++stateReads === 2) throw Object.assign(new Error("the box disconnected"), { code: "BOX_DISCONNECTED" });
+    return read(path, options);
+  };
+  const gate = m.gate();
+  await gate.ensure(m.place);
+  assert.ok(gate.stream());
+  assert.ok(stateReads > 2);
+});

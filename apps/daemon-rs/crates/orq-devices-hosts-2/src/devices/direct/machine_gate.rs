@@ -508,7 +508,8 @@ impl DirectStreamGate {
                 let last = str16::trim(&stderr).rsplit('\n').next().unwrap_or_default();
                 return Err(Error::new(format!("the gate exited at start ({exited}): {last}")));
             }
-            let started = parse_object(read_text(link, &files.state).await?.as_deref()).filter(|state| text_is(state, "version", &GATE_VERSION));
+            // The gate starts on without the link, which may come back before the deadline.
+            let started = parse_object(read_text(link, &files.state).await.ok().flatten().as_deref()).filter(|state| text_is(state, "version", &GATE_VERSION));
             if let Some(port) = started.as_ref().and_then(port_of)
                 && let Some(found) = self.connect(link, port).await
             {
