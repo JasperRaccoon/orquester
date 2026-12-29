@@ -3,6 +3,7 @@
 //! The unix-socket API end to end: a real `rt::http` server on a real socket, driven by a real orchestrator over the in-memory fakes.
 use crate::common::*;
 use crate::recording_orchestrator::RecordingOrchestrator;
+use orq_agent_host_1::agent_host::services::ThreadStore;
 use orq_agent_host_boxes_1::agent_host::adapter::RecycleIdleServersResult;
 use orq_agent_host_index_1::agent_host::index::testing::{OverriddenThreadIndex, test_logger};
 use orq_agent_host_index_1::agent_host::index::{
@@ -17,6 +18,7 @@ use orq_agent_host_support_1::agent_host::host_protocol::{
     AgentHostCapability, AgentHostHealthResponse, SessionToolsRefreshApplied, SessionToolsRefreshResponse, agent_host_routes, agent_host_supports,
 };
 use orq_agent_host_support_2::agent_host::support::deadline::DeadlineExceededError;
+use rt::events::Subscription;
 use rt::http::{ClientRequest, ServerResponse};
 use rt::promise::tick;
 use rt::uri::encode_uri_component;
@@ -30,6 +32,7 @@ struct HarnessOptions {
     adapters: IndexMap<AgentAdapterId, Rc<ScriptedAdapter>>,
     session_tools_refresh: Option<SessionToolsRefresh>,
     ownership: Option<Rc<ThreadOwnership>>,
+    add_provider_watcher: Option<Rc<dyn Fn() -> Subscription>>,
 }
 
 struct Harness {
@@ -62,6 +65,7 @@ async fn harness(options: HarnessOptions) -> Harness {
     server.orchestrator = orchestrator.clone();
     server.pid = Some(4242);
     server.session_tools_refresh = options.session_tools_refresh;
+    server.add_provider_watcher = options.add_provider_watcher;
     let server = create_agent_host_server(server);
     *slot.borrow_mut() = Some(server.clone());
     server.listen().await.unwrap();
@@ -1250,10 +1254,21 @@ async fn confirm_only_answers_a_child_the_host_holds_and_never_creates_one() {
     assert_eq!((absent.status, absent.code()), (404, "THREAD_NOT_FOUND"));
     assert_eq!(h.get(&agent_host_routes::read("fork-child-3")).await.status, 404, "nothing was created");
 
-    // Two forks of one child at once: one `thread.created`, both answered with it. Straight at the orchestrator, where they overlap; over the
-    // socket the first is done before the second arrives.
+    // Two forks of one child at once: one `thread.created`, both answered with it. The first is held at its write until the second is in; the
+    // in-memory store would answer it before that.
+    let (written, store) = (Deferred::new(), h.host.store.clone());
+    let held = written.promise();
+    h.host.store.overrides.append.set(Rc::new(move |input| {
+        store.overrides.append.clear();
+        let (store, held) = (store.clone(), held.clone());
+        rt::spawn(async move {
+            held.await;
+            store.append(input).await
+        })
+    }));
     let cut = || h.host.orchestrator.fork_thread(&parent_id, serde_json::from_value(body.clone()).unwrap());
     let (one, two) = (cut(), cut());
+    written.resolve(());
     assert_eq!([one.await.unwrap().head.id.as_str(), two.await.unwrap().head.id.as_str()], ["fork-child-3", "fork-child-3"]);
     let created = h.host.store.logs.borrow()["fork-child-3"].iter().filter(|event| rt::json::to_value(&***event)["type"] == "thread.created").count();
     assert_eq!(created, 1);
@@ -1560,13 +1575,26 @@ async fn a_request_whose_client_goes_away_while_it_waits_at_the_threads_gate_is_
 #[rt::test]
 async fn an_event_stream_whose_client_goes_away_while_it_waits_at_the_threads_gate_is_never_subscribed() {
     let ownership = foreign("arriving");
-    let h = harness(HarnessOptions { ownership: Some(ownership.clone()), ..Default::default() }).await;
+    let watcher = Rc::<RefCell<Vec<&str>>>::default();
+    let watched = watcher.clone();
+    let add_provider_watcher: Rc<dyn Fn() -> Subscription> = Rc::new(move || {
+        watched.borrow_mut().push("taken");
+        let watched = watched.clone();
+        Subscription::new(move || watched.borrow_mut().push("released"))
+    });
+    let h = harness(HarnessOptions {
+        ownership: Some(ownership.clone()),
+        add_provider_watcher: Some(add_provider_watcher),
+        ..Default::default()
+    })
+    .await;
     let finish_adoption = ownership.adopt("arriving").unwrap().expect("it was foreign");
     leave_at_gate(&h, &agent_host_routes::events("arriving")).await;
     finish_adoption();
     // The request goes on in the microtasks of the adoption's end.
     tick().await;
     assert_eq!(ownership.in_flight("arriving"), 0);
+    assert_eq!(*watcher.borrow(), ["taken", "released"]);
     assert_eq!(*h.orchestrator.subscribed.borrow(), [""; 0]);
     h.stop().await;
 }
