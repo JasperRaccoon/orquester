@@ -431,6 +431,12 @@ describe("resize resync", () => {
     assert.deepEqual(socket.take(), []);
   });
 
+  test("a frame that is no object is ignored", async () => {
+    const { socket, stream } = rig();
+    for (const raw of ["null", "1", '"ping"', "[]", "{"]) await stream.onMessage(raw);
+    assert.deepEqual(socket.take(), []);
+  });
+
   test("input and resize reach the session", async () => {
     const { sessions, message } = rig();
     await message({ t: "input", id: "s", data: "ls\r" });

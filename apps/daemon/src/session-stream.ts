@@ -291,10 +291,13 @@ export function createSessionStream(
 
   return {
     async onMessage(raw: string): Promise<void> {
-      let msg: { t?: string; id?: string; data?: string; cols?: number; rows?: number };
+      let msg: { t?: string; id?: string; data?: string; cols?: number; rows?: number } | null;
       try {
         msg = JSON.parse(raw);
       } catch {
+        return;
+      }
+      if (msg === null) {
         return;
       }
       // Liveness probe: mobile browsers kill a backgrounded tab's socket

@@ -482,6 +482,16 @@ async fn an_unsub_while_waiting_for_the_resize_cancels_it() {
     assert!(rig.socket.take().is_empty());
 }
 
+/// "a frame that is no object is ignored"
+#[rt::test]
+async fn a_frame_that_is_no_object_is_ignored() {
+    let rig = Rig::new();
+    for raw in ["null", "1", "\"ping\"", "[]", "{"] {
+        rig.stream.on_message(raw).await;
+    }
+    assert!(rig.socket.take().is_empty());
+}
+
 /// "input and resize reach the session"
 #[rt::test]
 async fn input_and_resize_reach_the_session() {
