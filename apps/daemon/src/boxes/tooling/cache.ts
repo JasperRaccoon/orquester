@@ -61,8 +61,8 @@ export class ToolingArchiveCache {
     return await abortable(pending, signal);
   }
 
-  /** Delete every cached version of `tool` not in `keep` (all platforms). */
-  async prune(tool: string, keep: ReadonlySet<string>): Promise<void> {
+  /** Delete every cached version of `tool` (all platforms) that `inUse` denies when its turn comes. */
+  async prune(tool: string, inUse: (version: string) => boolean): Promise<void> {
     if (!isSafeToolingSegment(tool)) return;
     const dir = join(boxToolingCacheDir(this.options.baseDir), tool);
     const versions = await readdir(dir).catch((error: NodeJS.ErrnoException) => {
@@ -72,7 +72,7 @@ export class ToolingArchiveCache {
     for (const version of versions) {
       // A download in flight for that version is kept too: a provision is about to use it.
       const downloading = [...this.inflight.keys()].some((file) => resolve(dirname(file)) === resolve(dir, version));
-      if (!keep.has(version) && !downloading) {
+      if (!inUse(version) && !downloading) {
         await rm(join(dir, version), { recursive: true, force: true });
       }
     }

@@ -27,7 +27,7 @@ use rt::fs::{MkdirOptions, RmOptions, WriteFileOptions};
 use rt::process::{Signal, SpawnSyncOptions, SpawnSyncReturns, node_path, spawn_sync};
 use rt::stream::{PassThrough, Readable, Writable};
 use rt::testing::{TempDir, temp_dir};
-use rt::{json, re, uri};
+use rt::{Deferred, json, re, uri};
 use serde_json::{Value, json};
 
 const V1: &str = "0.16.0-ts7.1.0-dev.20260929";
@@ -126,11 +126,12 @@ fn off_with(tsrs: Option<&str>) -> TsRustToolingState {
 
 struct Hub {
     connection: Rc<LocalBoxConnection>,
+    others: RefCell<Vec<Rc<LocalBoxConnection>>>,
     changes: Emitter<bool>,
 }
 impl Hub {
     fn new(connection: &Rc<LocalBoxConnection>) -> Rc<Self> {
-        Rc::new(Self { connection: connection.clone(), changes: Emitter::new() })
+        Rc::new(Self { connection: connection.clone(), others: RefCell::default(), changes: Emitter::new() })
     }
     fn set_connected(&self, connected: bool) {
         self.connection.set_connected(connected);
@@ -140,7 +141,9 @@ impl Hub {
 #[async_trait(?Send)]
 impl BoxHub for Hub {
     fn get(&self, box_id: &str) -> Option<Rc<dyn BoxConnection>> {
-        (box_id == self.connection.box_id()).then(|| self.connection.clone() as Rc<dyn BoxConnection>)
+        let others = self.others.borrow();
+        let found = std::iter::once(&self.connection).chain(others.iter()).find(|connection| connection.box_id() == box_id)?;
+        Some(found.clone())
     }
     async fn wait_connected(&self, _: &str, _: BoxWaitConnectedOptions) -> Result<Rc<dyn BoxConnection>> {
         unreachable!()
@@ -210,6 +213,18 @@ async fn write_typescript_project(project: &str) {
     fs::write_file(&format!("{project}/other.js"), "process.stdout.write(\"other\\n\");\n").await.unwrap();
 }
 
+/// A Linux box in the local double.
+fn linux_box(box_id: &str, data_dir: &str) -> Rc<LocalBoxConnection> {
+    let sys = BoxSysInfoOverrides {
+        os: Some(BoxOs::Linux),
+        arch: Some(BoxArch::X64),
+        libc: Some(Some(BoxLibc::Glibc)),
+        data_dir: Some(data_dir.to_owned()),
+        ..Default::default()
+    };
+    local_box_connection(LocalBoxConnectionOptions { box_id: Some(box_id.to_owned()), sys, ..Default::default() })
+}
+
 struct Harness {
     root: TempDir,
     appdir: String,
@@ -229,14 +244,7 @@ impl Harness {
         let (appdir, workspaces, data_dir) = (root.join("appdir"), root.join("workspaces"), root.join("box/orq-agent"));
         let project = format!("{workspaces}/acme/app");
         write_typescript_project(&project).await;
-        let sys = BoxSysInfoOverrides {
-            os: Some(BoxOs::Linux),
-            arch: Some(BoxArch::X64),
-            libc: Some(Some(BoxLibc::Glibc)),
-            data_dir: Some(data_dir.clone()),
-            ..Default::default()
-        };
-        let connection = local_box_connection(LocalBoxConnectionOptions { box_id: Some("box-1".into()), sys, ..Default::default() });
+        let connection = linux_box("box-1", &data_dir);
         let hub = Hub::new(&connection);
         if !connected {
             hub.set_connected(false);
@@ -418,6 +426,52 @@ async fn off_a_new_version_and_a_disconnected_box_follow_the_plugin() {
     h.provisioner.settled().await;
     assert_eq!(h.status().0, PluginBoxToolingState::Off);
     assert_eq!(h.state().await, json!({ "enabled": false }));
+    h.provisioner.stop().await;
+}
+
+/// Hold the box's archive uploads: the first resolves once one has begun, the second lets them go.
+fn hold_upload(connection: &LocalBoxConnection) -> (Deferred<()>, Deferred<()>) {
+    let (begun, release) = (Deferred::new(), Deferred::new());
+    let (at, held, write) = (begun.clone(), release.promise(), connection.write_file.borrow().clone());
+    connection.write_file.replace(Rc::new(move |path, data, options| {
+        let (at, held, write) = (at.clone(), held.clone(), write.clone());
+        Box::pin(async move {
+            if path.ends_with("archive.tgz") {
+                at.resolve(());
+                held.await;
+            }
+            write(path, data, options).await
+        })
+    }));
+    (begun, release)
+}
+
+/// "a provision that ends keeps the archive another box is uploading"
+#[rt::test]
+async fn a_provision_that_ends_keeps_the_archive_another_box_is_uploading() {
+    let h = Harness::new(on_with(Some(V1)), true).await;
+    h.publish(V1).await;
+    h.publish(V2).await;
+    let other = linux_box("box-2", &h.root.join("box-2/orq-agent"));
+    h.hub.others.borrow_mut().push(other.clone());
+    let (first_begun, release_first) = hold_upload(&h.connection);
+    let (second_begun, release_second) = hold_upload(&other);
+
+    let provision = |box_id: &'static str| {
+        let provisioner = h.provisioner.clone();
+        rt::spawn(async move { provisioner.provision(box_id, AbortSignal::timeout(60_000)).await })
+    };
+    let first = provision("box-1");
+    first_begun.promise().await;
+    h.source.state.replace(on_with(Some(V2)));
+    let second = provision("box-2");
+    second_begun.promise().await;
+    release_first.resolve(());
+    first.await.unwrap();
+    release_second.resolve(());
+    second.await.unwrap();
+    assert_eq!(h.provisioner.tooling_status("box-2")[0].message, Some(format!("tsrs {V2}")));
+    assert_eq!(list_dir(&format!("{}/tsrs", box_tooling_cache_dir(&h.appdir))).await, [V1, V2]);
     h.provisioner.stop().await;
 }
 

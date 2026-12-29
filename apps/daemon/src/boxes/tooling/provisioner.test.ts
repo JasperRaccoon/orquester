@@ -95,9 +95,10 @@ function fakeSource(state: TsRustToolingState) {
 const onWith = (tsrs: string | null): TsRustToolingState => ({ enabled: true, engine: undefined, current: { tsrs, "tsc-rs": null } });
 
 function fakeHub(connection: BoxConnection & { setConnected?(connected: boolean): void }) {
+  const boxes = new Map<string, BoxConnection>([[connection.boxId, connection]]);
   const listeners = new Set<(boxId: string, connected: boolean) => void>();
   const hub: Pick<BoxHub, "get" | "onConnectionChange"> = {
-    get: (boxId) => (boxId === connection.boxId ? connection : undefined),
+    get: (boxId) => boxes.get(boxId),
     onConnectionChange: (listener) => {
       listeners.add(listener);
       return () => listeners.delete(listener);
@@ -105,6 +106,7 @@ function fakeHub(connection: BoxConnection & { setConnected?(connected: boolean)
   };
   return {
     hub,
+    add: (box: BoxConnection) => void boxes.set(box.boxId, box),
     setConnected(connected: boolean) {
       connection.setConnected?.(connected);
       for (const listener of listeners) listener(connection.boxId, connected);
@@ -132,6 +134,8 @@ interface Harness {
   project: string;
   connection: LocalBoxConnection;
   setConnected(connected: boolean): void;
+  /** Connect another box with the same target as box-1. */
+  addBox(boxId: string): LocalBoxConnection;
   registry: ReturnType<typeof registryFetch>;
   source: ReturnType<typeof fakeSource>;
   provisioner: BoxToolingProvisionerHandle;
@@ -151,8 +155,10 @@ async function harness(t: TestContext, options: { state?: TsRustToolingState; co
   const dataDir = join(root, "box", "orq-agent");
   const project = join(workspaces, "acme", "app");
   await writeTypescriptProject(project);
-  const connection = localBoxConnection({ boxId: "box-1", sys: { os: "linux", arch: "x64", libc: "glibc", dataDir } });
-  const { hub, setConnected } = fakeHub(connection);
+  const linuxBox = (boxId: string, boxDataDir: string) =>
+    localBoxConnection({ boxId, sys: { os: "linux", arch: "x64", libc: "glibc", dataDir: boxDataDir } });
+  const connection = linuxBox("box-1", dataDir);
+  const { hub, add, setConnected } = fakeHub(connection);
   if (options.connected === false) setConnected(false);
   const registry = registryFetch("tsrs", "@tsrs/linux-x64-gnu");
   t.mock.method(globalThis, "fetch", registry.fetch);
@@ -165,6 +171,11 @@ async function harness(t: TestContext, options: { state?: TsRustToolingState; co
     project,
     connection,
     setConnected,
+    addBox(boxId) {
+      const box = linuxBox(boxId, join(root, boxId, "orq-agent"));
+      add(box);
+      return box;
+    },
     registry,
     source,
     provisioner: undefined as never,
@@ -315,6 +326,37 @@ test("off, a new version, a disconnected box: every box follows the plugin", { s
   await h.provisioner.settled();
   assert.equal(h.provisioner.toolingStatus("box-1")[0]?.state, "off");
   assert.deepEqual(JSON.parse(await readFile(join(pluginDir, "state.json"), "utf8")), { enabled: false });
+});
+
+/** Hold the box's archive uploads; resolves with the release function once one has begun. */
+function holdUpload(connection: LocalBoxConnection): Promise<() => void> {
+  const writeFile = connection.writeFile.bind(connection);
+  return new Promise((begun) => {
+    connection.writeFile = async (path, data, options) => {
+      if (path.endsWith("archive.tgz")) await new Promise<void>((release) => begun(release));
+      return writeFile(path, data, options);
+    };
+  });
+}
+
+test("a provision that ends keeps the archive another box is uploading", { skip: posix ? false : "shell-script stand-in" }, async (t) => {
+  const h = await harness(t, { state: onWith(V1) });
+  await h.publish(V1);
+  await h.publish(V2);
+  const firstUpload = holdUpload(h.connection);
+  const secondUpload = holdUpload(h.addBox("box-2"));
+
+  const first = h.provisioner.provision("box-1", signal());
+  const releaseFirst = await firstUpload;
+  h.source.state = onWith(V2);
+  const second = h.provisioner.provision("box-2", signal());
+  const releaseSecond = await secondUpload;
+  releaseFirst();
+  await first;
+  releaseSecond();
+  await second;
+  assert.equal(h.provisioner.toolingStatus("box-2")[0]?.message, `tsrs ${V2}`);
+  assert.deepEqual(await listDir(join(boxToolingCacheDir(h.appdir), "tsrs")), [V1, V2]);
 });
 
 test("failures leave the box as it was and show as the box's status", { skip: posix ? false : "shell-script stand-in" }, async (t) => {

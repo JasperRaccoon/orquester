@@ -3,7 +3,7 @@
 //! The host cache of verified tooling archives for boxes: `box_tooling_archive_path(appdir, { tool, version, os, arch, libc })`. Only the
 //! daemon downloads; a box receives bytes the daemon checked against the release's sha512 integrity. A cached file is hashed again before every use, so
 //! a truncated or altered file is downloaded afresh rather than sent.
-use indexmap::{IndexMap, IndexSet};
+use indexmap::IndexMap;
 use orq_agent_host_checkpoints_1::plugins::ts_rust::installer::{sha512_base64, sha512_digests};
 use orq_boxes_1::boxes::contracts::ToolTarget;
 use orq_boxes_sync_1::boxes::tooling::types::{ToolArtifact, ToolingStep, ToolingStepError};
@@ -82,8 +82,8 @@ impl ToolingArchiveCache {
         });
         abortable(pending, signal).await
     }
-    /// Delete every cached version of `tool` not in `keep` (all platforms).
-    pub async fn prune(&self, tool: &str, keep: &IndexSet<String>) -> Result<()> {
+    /// Delete every cached version of `tool` (all platforms) that `in_use` denies when its turn comes.
+    pub async fn prune(&self, tool: &str, in_use: impl Fn(&str) -> bool) -> Result<()> {
         if !is_safe_tooling_segment(tool) {
             return Ok(());
         }
@@ -96,7 +96,7 @@ impl ToolingArchiveCache {
             // A download in flight for that version is kept too: a provision is about to use it.
             let version_dir = path::resolve(&[&dir, &version]);
             let downloading = self.inflight.borrow().keys().any(|file| path::resolve(&[&path::dirname(file)]) == version_dir);
-            if !keep.contains(&version) && !downloading {
+            if !in_use(&version) && !downloading {
                 fs::rm(&path::join(&[&dir, &version]), RmOptions::new().recursive(true).force(true)).await?;
             }
         }

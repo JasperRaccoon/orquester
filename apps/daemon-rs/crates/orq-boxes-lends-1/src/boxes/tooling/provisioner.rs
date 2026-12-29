@@ -155,6 +155,8 @@ struct BoxEntry {
     contributions: RefCell<IndexMap<String, SessionToolingContribution>>,
     /// Archives the last good plan of each plugin uses (kept in the host cache).
     artifacts: RefCell<IndexMap<String, Vec<ToolArtifact>>>,
+    /// Archives the running provision needs: a box can be uploading one while another box's provision ends.
+    installing: RefCell<Vec<ToolArtifact>>,
     /// `forget` ran: a provision still running for it changes nothing any more.
     forgotten: Cell<bool>,
 }
@@ -168,6 +170,7 @@ impl BoxEntry {
             statuses: RefCell::default(),
             contributions: RefCell::default(),
             artifacts: RefCell::default(),
+            installing: RefCell::default(),
             forgotten: Cell::default(),
         })
     }
@@ -180,6 +183,11 @@ impl BoxEntry {
             None => _ = contributions.shift_remove(plugin_id),
             Some(contribution) => _ = contributions.insert(plugin_id.to_owned(), contribution),
         }
+    }
+    /// Whether the last good plan or the running provision uses this archive.
+    fn uses(&self, tool: &str, version: &str) -> bool {
+        let is_it = |artifact: &ToolArtifact| artifact.tool == tool && artifact.version == version;
+        self.installing.borrow().iter().any(is_it) || self.artifacts.borrow().values().flatten().any(is_it)
     }
 }
 
@@ -316,7 +324,9 @@ impl BoxToolingProvisionerHandle {
         let id = plugin.id();
         self.set_status(box_id, entry, id, PluginBoxToolingState::Installing, None);
         let step = Cell::new(ToolingStep::Resolve);
-        let error = self.apply_plan(box_id, entry, connection, plugin, signal, &step).await.err()?;
+        let applied = self.apply_plan(box_id, entry, connection, plugin, signal, &step).await;
+        entry.installing.take();
+        let error = applied.err()?;
         let failed = error.downcast_ref::<ToolingStepError>().cloned();
         let failed = failed.unwrap_or_else(|| ToolingStepError::new(step.get(), error.message()));
         let message = format!("{}: {}", failed.step, failed.message);
@@ -349,6 +359,7 @@ impl BoxToolingProvisionerHandle {
             }
             ToolingPlan::Off { files } => (files, None),
             ToolingPlan::Install { artifacts, files, contribution, summary } => {
+                entry.installing.replace(artifacts.clone());
                 for artifact in &artifacts {
                     step.set(ToolingStep::Download);
                     let archive_path = self.cache.ensure(artifact, &context.target, signal).await?;
@@ -378,16 +389,11 @@ impl BoxToolingProvisionerHandle {
         Ok(())
     }
 
-    /// Drop cached archives of the tools just installed that no box's last good plan uses.
+    /// Drop cached archives of the tools just installed that no box's last good plan or running provision uses.
     async fn prune_cache(&self, tools: IndexSet<String>) {
         for tool in tools {
-            let mut keep = IndexSet::new();
-            for entry in self.boxes.borrow().values() {
-                for artifact in entry.artifacts.borrow().values().flatten().filter(|artifact| artifact.tool == tool) {
-                    keep.insert(artifact.version.clone());
-                }
-            }
-            if let Err(error) = self.cache.prune(&tool, &keep).await {
+            let in_use = |version: &str| self.boxes.borrow().values().any(|entry| entry.uses(&tool, version));
+            if let Err(error) = self.cache.prune(&tool, in_use).await {
                 self.logger.warn(&format!("Failed to prune cached {tool} archives {error:?}"));
             }
         }
