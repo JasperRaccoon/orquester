@@ -15,6 +15,7 @@ import { dirname } from "node:path";
 import type { Duplex } from "node:stream";
 
 import { SSH_PROXY_PROTOCOL_VERSION, type SshProxyErrorCode, type SshProxyRequest, type SshProxyResponse } from "@orquester/api";
+import { isRecord } from "@orquester/config/json";
 
 /** Longest first line accepted (a request is well under 300 bytes). */
 const MAX_REQUEST_BYTES = 4096;
@@ -43,7 +44,7 @@ export function parseSshProxyRequest(line: string): SshProxyRequest | null {
   } catch {
     return null;
   }
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
+  if (!isRecord(value)) return null;
   const record = value as Record<string, unknown>;
   if (record.v !== SSH_PROXY_PROTOCOL_VERSION || typeof record.alias !== "string" || !ALIAS.test(record.alias)) return null;
   if (record.threadId !== undefined && (typeof record.threadId !== "string" || !THREAD.test(record.threadId))) return null;

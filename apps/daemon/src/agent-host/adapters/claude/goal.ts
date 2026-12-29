@@ -35,6 +35,7 @@ import type {
   GoalUpdatedPayload
 } from "@orquester/api/agent-chat";
 import { nonNegativeNumber, parseAgentGoal, sameGoalState } from "@orquester/api/agent-chat";
+import { isRecord } from "@orquester/config/json";
 
 import type { Clock } from "../../adapter.ts";
 import { extractTextContent, trimmedString } from "./classify.ts";
@@ -339,7 +340,7 @@ export interface ClaudeGoalStatusRow {
 
 /** A transcript row as a {@link ClaudeGoalStatusRow}, or `undefined` for every other row. */
 export function parseGoalStatusRow(value: unknown): ClaudeGoalStatusRow | undefined {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+  if (!isRecord(value)) {
     return undefined;
   }
   const row = value as { type?: unknown; attachment?: unknown };

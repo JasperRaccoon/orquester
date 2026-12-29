@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { chmod, mkdir, open, readFile, realpath, rename, rm, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { isRecord } from "@orquester/config/json";
 import { stableStringify } from "./agent-profile/infra/hash.ts";
 import { shQuote } from "./shell-quote.ts";
 
@@ -276,7 +277,7 @@ export class AgentHooks {
     if (text !== null) {
       // A malformed user file is an error: never clobber it.
       settings = JSON.parse(text) as Record<string, unknown>;
-      if (settings === null || typeof settings !== "object" || Array.isArray(settings)) {
+      if (!isRecord(settings)) {
         throw new Error("settings.json is not an object");
       }
     }
@@ -284,7 +285,7 @@ export class AgentHooks {
     // array, …) must abort untouched, not be silently replaced.
     if (
       "hooks" in settings &&
-      (typeof settings.hooks !== "object" || settings.hooks === null || Array.isArray(settings.hooks))
+      !isRecord(settings.hooks)
     ) {
       throw new Error("settings.json has an unrecognized hooks shape; leaving it untouched");
     }
@@ -361,13 +362,13 @@ export class AgentHooks {
     const text = await readTextOrNull(hooksJsonPath);
     if (text !== null) {
       const parsed = JSON.parse(text) as unknown;
-      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      if (!isRecord(parsed)) {
         throw new Error("hooks.json is not an object; leaving it untouched");
       }
       doc = parsed as Record<string, unknown>;
       if (
         "hooks" in doc &&
-        (typeof doc.hooks !== "object" || doc.hooks === null || Array.isArray(doc.hooks))
+        !isRecord(doc.hooks)
       ) {
         throw new Error("hooks.json has an unrecognized hooks shape; leaving it untouched");
       }

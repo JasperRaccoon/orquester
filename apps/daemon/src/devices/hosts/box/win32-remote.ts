@@ -27,6 +27,7 @@
 import { posix } from "node:path";
 
 import type { DeviceCapacityBasis, MachineProblem } from "@orquester/api";
+import { isRecord } from "@orquester/config/json";
 
 import { localCapacity } from "../../android/capacity.ts";
 import { type AndroidLayout, buildAndroidEnv } from "../../android/env.ts";
@@ -151,7 +152,7 @@ export function parsePowerShellJson(stdout: string): Record<string, unknown> | n
     if (!line.startsWith("{")) continue;
     try {
       const value: unknown = JSON.parse(line);
-      if (value !== null && typeof value === "object" && !Array.isArray(value)) return value as Record<string, unknown>;
+      if (isRecord(value)) return value;
     } catch {
       // not the line we want
     }
@@ -620,7 +621,7 @@ export type WindowsGpuFailures = Partial<Record<typeof WINDOWS_HOST_GPU_MODE | t
 
 /** The remembered failures from the state file's `windowsGpuFailed` (tolerant of anything else). */
 export function readGpuFailures(value: unknown): WindowsGpuFailures {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  if (!isRecord(value)) return {};
   const record = value as Record<string, unknown>;
   const failures: WindowsGpuFailures = {};
   for (const mode of [WINDOWS_HOST_GPU_MODE, WINDOWS_ANGLE_GPU_MODE] as const) if (typeof record[mode] === "string") failures[mode] = record[mode] as string;

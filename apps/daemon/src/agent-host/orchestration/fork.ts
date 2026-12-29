@@ -38,6 +38,7 @@ import {
   type Turn
 } from "@orquester/api/agent-chat";
 import { parseForkHandoff, type ForkHandoffRecord } from "@orquester/config";
+import { isRecord } from "@orquester/config/json";
 
 import { headOfText } from "../ingestion/text-boundary.ts";
 
@@ -286,8 +287,8 @@ const CONTINUATION_GIT_STATUS_MAX_CHARS = 64 * 1024;
  * `gitStatus` kept only as a string, capped); anything else — absent included — is none.
  */
 export function parseForkContinuation(raw: unknown): { gitStatus?: string } | undefined {
-  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return undefined;
-  const gitStatus = (raw as Record<string, unknown>).gitStatus;
+  if (!isRecord(raw)) return undefined;
+  const gitStatus = raw.gitStatus;
   return typeof gitStatus === "string" ? { gitStatus: headOfText(gitStatus, CONTINUATION_GIT_STATUS_MAX_CHARS) } : {};
 }
 

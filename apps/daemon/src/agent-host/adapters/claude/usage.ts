@@ -27,6 +27,7 @@ import type {
   ThreadTokenUsage,
   TurnTokenUsage
 } from "@orquester/api/agent-chat";
+import { isRecord } from "@orquester/config/json";
 
 import { nonNegativeInt } from "./classify.ts";
 
@@ -67,15 +68,15 @@ function lastClaudeUsageIteration(
   const iterations = Array.isArray(value.iterations) ? value.iterations : [];
   for (let index = iterations.length - 1; index >= 0; index -= 1) {
     const iteration: unknown = iterations[index];
-    if (iteration !== null && typeof iteration === "object" && !Array.isArray(iteration)) {
-      return iteration as Record<string, unknown>;
+    if (isRecord(iteration)) {
+      return iteration;
     }
   }
   return undefined;
 }
 
 export function claudeTotalProcessedTokens(value: unknown): number | undefined {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+  if (!isRecord(value)) {
     return undefined;
   }
   const usage = value as Record<string, unknown>;
@@ -148,12 +149,12 @@ const PROMPT_CACHE_5M_MS = 5 * 60_000;
  */
 // Adapted from T3 Code (MIT): apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts
 export function claudePromptCacheTtlMs(value: unknown): number | undefined {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+  if (!isRecord(value)) {
     return undefined;
   }
   const usage = value as Record<string, unknown>;
   const creation = usage.cache_creation ?? lastClaudeUsageIteration(usage)?.cache_creation;
-  if (creation === null || typeof creation !== "object" || Array.isArray(creation)) {
+  if (!isRecord(creation)) {
     return undefined;
   }
   const split = creation as Record<string, unknown>;
@@ -179,11 +180,11 @@ export function toThreadTokenUsage(snapshot: ClaudeTokenUsageSnapshot): ThreadTo
  * the running total and summing across results would double-count.
  */
 export function totalProcessedFromModelUsage(modelUsage: unknown): number | undefined {
-  if (modelUsage === null || typeof modelUsage !== "object" || Array.isArray(modelUsage)) {
+  if (!isRecord(modelUsage)) {
     return undefined;
   }
   let total = 0;
-  for (const value of Object.values(modelUsage as Record<string, unknown>)) {
+  for (const value of Object.values(modelUsage)) {
     if (value === null || typeof value !== "object") {
       continue;
     }
@@ -222,7 +223,7 @@ export function contextUsageSnapshot(
   response: unknown,
   lastKnownTotalProcessedTokens: number | undefined
 ): ClaudeTokenUsageSnapshot | undefined {
-  if (response === null || typeof response !== "object" || Array.isArray(response)) {
+  if (!isRecord(response)) {
     return undefined;
   }
   const record = response as Record<string, unknown>;
@@ -268,7 +269,7 @@ function autoCompactFromBuffers(categories: unknown, maxTokens: number | undefin
 }
 
 export function maxContextWindowFromModelUsage(modelUsage: unknown): number | undefined {
-  if (modelUsage === null || typeof modelUsage !== "object" || Array.isArray(modelUsage)) {
+  if (!isRecord(modelUsage)) {
     return undefined;
   }
   let max: number | undefined;
@@ -297,7 +298,7 @@ export function normalizeTurnTokenUsage(input: {
   terminalStatus: RuntimeTurnState;
 }): TurnTokenUsage {
   const { usage: rawUsage, resultSubtype, hasSubagents, terminalStatus } = input;
-  if (rawUsage === null || typeof rawUsage !== "object" || Array.isArray(rawUsage)) {
+  if (!isRecord(rawUsage)) {
     return { usageStatus: "unavailable", usageScope: "main_agent", hasSubagents };
   }
   const usage = rawUsage as Record<string, unknown>;
@@ -399,7 +400,7 @@ export function compactBoundarySnapshot(input: {
  * input yields `undefined` rather than a partial guess.
  */
 export function normalizeTaskUsage(usage: unknown): RuntimeTaskUsage | undefined {
-  if (usage === null || typeof usage !== "object" || Array.isArray(usage)) {
+  if (!isRecord(usage)) {
     return undefined;
   }
   const record = usage as Record<string, unknown>;
@@ -622,12 +623,12 @@ export function usageResponseToLimits(input: {
  */
 function unifiedWindowsToUpdate(info: Record<string, unknown>): ProviderUsageWindow[] {
   const unified = info.unifiedWindows;
-  if (unified === null || typeof unified !== "object" || Array.isArray(unified)) {
+  if (!isRecord(unified)) {
     return [];
   }
   const windows: ProviderUsageWindow[] = [];
   for (const [key, build] of ACCOUNT_WINDOWS) {
-    const entry = (unified as Record<string, unknown>)[key];
+    const entry = unified[key];
     if (entry === null || typeof entry !== "object") {
       continue;
     }

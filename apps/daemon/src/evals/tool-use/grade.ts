@@ -3,6 +3,7 @@
  * shape from T3 Code's `gradeSample` (MIT, `evals/mcp-tool-use/run.ts`).
  */
 
+import { isRecord } from "@orquester/config/json";
 import type { CallSpec, Expect } from "./case.ts";
 
 /** One tool call the agent made, by its bare name (`mcp__orquester__x` → `x`). */
@@ -37,9 +38,9 @@ export function matches(expected: unknown, actual: unknown): boolean {
       return bound[1] === "<=" ? actual <= limit : actual >= limit;
     }
   }
-  if (expected !== null && typeof expected === "object" && !Array.isArray(expected)) {
-    if (actual === null || typeof actual !== "object" || Array.isArray(actual)) return false;
-    return Object.entries(expected).every(([key, value]) => matches(value, (actual as Record<string, unknown>)[key]));
+  if (isRecord(expected)) {
+    if (!isRecord(actual)) return false;
+    return Object.entries(expected).every(([key, value]) => matches(value, actual[key]));
   }
   if (Array.isArray(expected)) {
     return Array.isArray(actual) && expected.length === actual.length && expected.every((value, index) => matches(value, actual[index]));

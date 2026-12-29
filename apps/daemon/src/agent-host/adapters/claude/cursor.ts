@@ -23,6 +23,7 @@
  * still written, because an older host reads nothing else.
  */
 
+import { isRecord } from "@orquester/config/json";
 import { isUsableConversationId } from "../../orchestration/resume.ts";
 
 /**
@@ -78,7 +79,7 @@ export function readClaudeResumeCursor(
    */
   expectedThreadId?: string
 ): ClaudeResumeCursor | undefined {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+  if (!isRecord(value)) {
     return undefined;
   }
   const record = value as Record<string, unknown>;
@@ -131,7 +132,7 @@ function readTurnBoundaries(value: unknown): ClaudeTurnBoundary[] | undefined {
   }
   const boundaries: ClaudeTurnBoundary[] = [];
   for (const entry of value) {
-    if (entry === null || typeof entry !== "object" || Array.isArray(entry)) {
+    if (!isRecord(entry)) {
       continue;
     }
     const { turnId, uuid } = entry as { turnId?: unknown; uuid?: unknown };

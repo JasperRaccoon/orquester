@@ -14,6 +14,7 @@ import {
   htmlRenderThemeFromPalette,
   type HtmlRenderTheme
 } from "@orquester/api/agent-chat";
+import { isRecord } from "@orquester/config/json";
 
 export type ColorScheme = "mono" | "warm" | "slate" | "rose" | "matcha" | "dune" | "amethyst";
 
@@ -225,7 +226,7 @@ export function loadThemePrefs(): ThemePrefs {
       return fallback;
     }
     const parsed: unknown = JSON.parse(raw);
-    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    if (!isRecord(parsed)) {
       return fallback;
     }
     const rec = parsed as Record<string, unknown>;

@@ -42,7 +42,7 @@ import type {
   UserInputQuestion
 } from "@orquester/api/agent-chat";
 import { headChars, isUnfinishedGoal, nonBlank } from "@orquester/api/agent-chat";
-import { recordOrUndefined } from "@orquester/config/json";
+import { isRecord, recordOrUndefined } from "@orquester/config/json";
 import type { SDKMessage, SDKResultMessage } from "@anthropic-ai/claude-agent-sdk";
 
 import type { Clock, IdGen } from "../../adapter.ts";
@@ -3901,7 +3901,7 @@ export class ClaudeNormalizer {
       const hadSteps = this.stepList.size > 0;
       this.stepList.clear();
       for (const entry of rows) {
-        if (entry === null || typeof entry !== "object" || Array.isArray(entry)) {
+        if (!isRecord(entry)) {
           continue;
         }
         const row = entry as Record<string, unknown>;
@@ -3921,10 +3921,7 @@ export class ClaudeNormalizer {
     }
 
     if (tool.toolName === "TaskCreate") {
-      const task =
-        result?.task !== null && typeof result?.task === "object" && !Array.isArray(result.task)
-          ? (result.task as Record<string, unknown>)
-          : undefined;
+      const task = recordOrUndefined(result?.task);
       const id = trimmedString(task?.id) ?? trimmedString(result?.taskId);
       const subject = trimmedString(task?.subject) ?? trimmedString(tool.input.subject);
       if (id === undefined || subject === undefined) {
@@ -4765,7 +4762,7 @@ function extractPlanStepsFromTodoInput(
 export function extractExitPlanModePlan(
   value: unknown
 ): { planMarkdown: string; planFilePath?: string } | undefined {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+  if (!isRecord(value)) {
     return undefined;
   }
   const record = value as Record<string, unknown>;

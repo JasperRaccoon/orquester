@@ -11,6 +11,7 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isRecord } from "@orquester/config/json";
 
 export const GROK_FIXTURES_DIR = join(
   dirname(fileURLToPath(import.meta.url)),
@@ -41,7 +42,7 @@ export interface JsonRpcFrame {
 }
 
 function isJsonRpc(frame: unknown): frame is JsonRpcFrame {
-  return frame !== null && typeof frame === "object" && !Array.isArray(frame);
+  return isRecord(frame);
 }
 
 /** Every frame the AGENT sent us, in order. */

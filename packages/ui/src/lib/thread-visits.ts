@@ -1,5 +1,7 @@
 // Ported from T3 Code (MIT): apps/web/src/uiStateStore.ts:250-296,
 // apps/web/src/components/Sidebar.logic.ts:635-644
+import { isRecord } from "@orquester/config/json";
+
 /**
  * Unread state for chat tabs.
  *
@@ -33,11 +35,11 @@ function isStamp(value: unknown): value is string {
 }
 
 function sanitizeThreadVisits(raw: unknown): ThreadVisits {
-  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+  if (!isRecord(raw)) {
     return {};
   }
   const entries: Array<[string, string]> = [];
-  for (const [id, stamp] of Object.entries(raw as Record<string, unknown>)) {
+  for (const [id, stamp] of Object.entries(raw)) {
     if (id.length > 0 && isStamp(stamp)) {
       entries.push([id, stamp]);
     }

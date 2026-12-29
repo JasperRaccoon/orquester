@@ -5,6 +5,8 @@
 // host's root `orquester-update.service` (started by a systemd path unit) to run the deploy's
 // update cycle; that service records its run in a status file the daemon reads back as `run`.
 
+import { isRecord } from "@orquester/config/json";
+
 export const selfUpdateRoutes = {
   /** GET: {@link SelfUpdateStatusResponse}. POST: start an update — 202 {@link SelfUpdateStartResponse}, 409 when busy or unavailable. */
   status: "/api/self-update",
@@ -86,7 +88,7 @@ const SHA = /^[0-9a-f]{40}$/;
  * field is dropped rather than failing the record.
  */
 export function parseSelfUpdateRun(value: unknown): SelfUpdateRun | null {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) return null;
+  if (!isRecord(value)) return null;
   const record = value as Record<string, unknown>;
   const state = record.state;
   if (typeof state !== "string" || !(RUN_STATES as readonly string[]).includes(state)) return null;

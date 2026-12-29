@@ -15,6 +15,8 @@
  * Pure: no I/O. The bridge (`bridge.ts`) drives the sockets.
  */
 
+import { isRecord } from "@orquester/config/json";
+
 /** serve-sim avcc envelope tags. */
 const AVCC_TAG = { description: 1, keyframe: 2, delta: 3, seed: 4 } as const;
 
@@ -65,7 +67,7 @@ export function decodeScreenReply(message: Buffer): HostScreenReply {
   } catch {
     throw new Error("host screen reply header is not JSON");
   }
-  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) throw new Error("host screen reply header is not an object");
+  if (!isRecord(raw)) throw new Error("host screen reply header is not an object");
   const record = raw as Record<string, unknown>;
   const error = record.error;
   const status = record.status === "frame" || record.status === "unchanged" || record.status === "dropped" ? record.status : null;

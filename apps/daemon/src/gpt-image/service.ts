@@ -29,6 +29,7 @@ import {
 } from "@orquester/api";
 import { CHAT_IMAGE_EXTENSIONS, sniffChatImage } from "@orquester/api/agent-chat";
 import { isSafeGptImageFolder, storedGptImageSettings } from "@orquester/config";
+import { isRecord } from "@orquester/config/json";
 
 import { abortableDelay } from "../boxes/providers/http.ts";
 import type { PluginsService } from "../plugins/plugins-service.ts";
@@ -203,7 +204,7 @@ export class GptImageService implements GptImageToolPort {
    * account's id; a project `saveTo` needs a safe relative folder (`isSafeGptImageFolder`).
    */
   async updateSettings(body: unknown): Promise<GptImageSettingsResponse> {
-    if (typeof body !== "object" || body === null || Array.isArray(body)) throw new GptImageSettingsError("GPT_IMAGE_INVALID", "Send a JSON object.");
+    if (!isRecord(body)) throw new GptImageSettingsError("GPT_IMAGE_INVALID", "Send a JSON object.");
     const record = body as Record<string, unknown>;
     const patch: Record<string, unknown> = {};
     if (record.account !== undefined) {
@@ -215,7 +216,7 @@ export class GptImageService implements GptImageToolPort {
     }
     if (record.saveTo !== undefined) {
       const saveTo = record.saveTo as Record<string, unknown> | null;
-      if (typeof saveTo !== "object" || saveTo === null || Array.isArray(saveTo)) throw new GptImageSettingsError("GPT_IMAGE_INVALID", 'saveTo must be {kind: "chat"} or {kind: "project", folder}.');
+      if (!isRecord(saveTo)) throw new GptImageSettingsError("GPT_IMAGE_INVALID", 'saveTo must be {kind: "chat"} or {kind: "project", folder}.');
       if (saveTo.kind === "chat") patch.saveTo = { kind: "chat" };
       else if (saveTo.kind === "project") {
         const folder = saveTo.folder === undefined ? GPT_IMAGE_DEFAULT_PROJECT_FOLDER : typeof saveTo.folder === "string" ? saveTo.folder.trim() : saveTo.folder;

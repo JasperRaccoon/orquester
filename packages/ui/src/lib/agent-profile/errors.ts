@@ -5,18 +5,19 @@
  * `instanceof ApiError`, so the store stays importable without the client.
  */
 
+import { isRecord } from "@orquester/config/json";
 import { errorText } from "../error-text";
 
 function errorObject(error: unknown): Record<string, unknown> | null {
   if (typeof error !== "object" || error === null) return null;
   const body = (error as { body?: unknown }).body;
-  if (typeof body !== "object" || body === null || Array.isArray(body)) return null;
-  const inner = (body as Record<string, unknown>).error;
-  if (typeof inner === "object" && inner !== null && !Array.isArray(inner)) {
-    return inner as Record<string, unknown>;
+  if (!isRecord(body)) return null;
+  const inner = body.error;
+  if (isRecord(inner)) {
+    return inner;
   }
   // A flat `{code, message}` body, as some routes of other versions send.
-  return body as Record<string, unknown>;
+  return body;
 }
 
 /** The daemon's error code (`body.error.code`, e.g. `PROFILE_CONFLICT`), else `null`. */

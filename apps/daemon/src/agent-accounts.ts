@@ -25,6 +25,7 @@ import {
   type AgentAccountRecord,
   type AgentAccountsIndex
 } from "@orquester/config";
+import { isRecord } from "@orquester/config/json";
 import { assertOwnedAccountHome, AgentAccountError, ACCOUNT_ID_PATTERN, ACCOUNT_MARKER, CREDENTIAL_FILENAME } from "./agent-account-paths.ts";
 import { writeFileAtomic } from "./agent-hooks.ts";
 import { KeyedQueue } from "./keyed-queue.ts";
@@ -179,7 +180,7 @@ export class AgentAccountsService {
 
   /** Takes every record this version can use; throws when the value is no accounts index. */
   private acceptIndex(value: unknown): void {
-    if (typeof value !== "object" || value === null || Array.isArray(value)) throw new Error("not a JSON object");
+    if (!isRecord(value)) throw new Error("not a JSON object");
     const { accounts = [], defaults, ...rest } = value as { accounts?: unknown; defaults?: unknown; [key: string]: unknown };
     if (!Array.isArray(accounts)) throw new Error("accounts is not a list");
     const usable: AgentAccountRecord[] = [];
@@ -767,7 +768,7 @@ export class AgentAccountsService {
       const text = await readFile(homeFile, "utf8");
       if (text.trim() !== "") {
         existing = JSON.parse(text);
-        if (!existing || typeof existing !== "object" || Array.isArray(existing)) throw new TypeError("not a JSON object");
+        if (!isRecord(existing)) throw new TypeError("not a JSON object");
       }
     } catch (error) {
       // A missing file is the first seed. Anything else holds the account's identity: never seeded over, and

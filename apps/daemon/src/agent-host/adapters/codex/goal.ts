@@ -37,6 +37,7 @@ import {
   type AgentGoalStatus,
   type GoalUpdatedPayload
 } from "@orquester/api/agent-chat";
+import { isRecord } from "@orquester/config/json";
 
 import type { CodexProtocol } from "./_generated/index.ts";
 
@@ -131,7 +132,7 @@ function agentGoalStatusFromCodex(status: unknown): AgentGoalStatus | null {
  * is left out rather than failing the goal (`parseAgentGoal`). Never throws.
  */
 export function agentGoalFromCodex(value: unknown): AgentGoal | null {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+  if (!isRecord(value)) {
     return null;
   }
   const record = value as Record<string, unknown>;

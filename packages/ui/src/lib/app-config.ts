@@ -5,6 +5,7 @@ import {
   type AppConfig,
   type UsagePrefs
 } from "@orquester/config";
+import { isRecord } from "@orquester/config/json";
 
 /**
  * Persistence for the app's own config. It is per-client, so each runtime
@@ -50,7 +51,7 @@ export function normalizeAgentPrefs(value: unknown, fallback: AgentPrefs): Agent
  * (which also migrates the legacy pre-record shape).
  */
 function sanitizeStoredAppConfig(raw: unknown): Partial<AppConfig> {
-  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+  if (!isRecord(raw)) {
     return {};
   }
   const rec = raw as Record<string, unknown>;

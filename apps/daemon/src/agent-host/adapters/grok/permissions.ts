@@ -23,6 +23,7 @@
  */
 
 import type { ApprovalDecision, CanonicalRequestType } from "@orquester/api/agent-chat";
+import { isRecord } from "@orquester/config/json";
 
 import { stableStringify } from "../../../agent-profile/infra/hash.ts";
 import type { PermissionOption, RequestPermissionRequest } from "./acp/_generated/schema.ts";
@@ -107,7 +108,7 @@ export function approvalGrantKey(toolCall: RequestPermissionRequest["toolCall"])
   const command = extractToolCommand(rawInput, title);
 
   let operationInput = rawInput;
-  if (rawInput !== null && typeof rawInput === "object" && !Array.isArray(rawInput)) {
+  if (isRecord(rawInput)) {
     const record = rawInput as Record<string, unknown>;
     if (record["variant"] === "Bash") {
       const { description: _description, ...shellInput } = record;
@@ -120,7 +121,7 @@ export function approvalGrantKey(toolCall: RequestPermissionRequest["toolCall"])
     rawInput !== null &&
     typeof rawInput === "object" &&
     !Array.isArray(rawInput) &&
-    Object.keys(rawInput as Record<string, unknown>).length > 0;
+    Object.keys(rawInput).length > 0;
   if (command === undefined && !hasInput) {
     return undefined;
   }

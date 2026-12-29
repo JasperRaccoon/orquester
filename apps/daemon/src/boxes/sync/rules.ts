@@ -24,6 +24,7 @@
 import { posix } from "node:path";
 
 import { boxesDir, boxSecretsPath, keysDir, secretFilesDir, sessionProfileSourcesDir, workflowSecretsPath } from "@orquester/config";
+import { isRecord } from "@orquester/config/json";
 
 import type { BoxAgentId } from "../contracts.ts";
 
@@ -321,9 +322,9 @@ export function installedPluginCacheDirs(data: Buffer | string): string[] | null
     return null;
   }
   const plugins = typeof parsed === "object" && parsed !== null ? (parsed as { plugins?: unknown }).plugins : undefined;
-  if (typeof plugins !== "object" || plugins === null || Array.isArray(plugins)) return null;
+  if (!isRecord(plugins)) return null;
   const out = new Set<string>();
-  for (const [id, installs] of Object.entries(plugins as Record<string, unknown>)) {
+  for (const [id, installs] of Object.entries(plugins)) {
     const at = id.lastIndexOf("@");
     const name = at > 0 ? id.slice(0, at) : null;
     const marketplace = at > 0 ? id.slice(at + 1) : null;

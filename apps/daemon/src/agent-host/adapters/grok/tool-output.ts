@@ -23,6 +23,7 @@
  */
 
 import type { CanonicalRequestType, ToolLifecycleItemType } from "@orquester/api/agent-chat";
+import { isRecord } from "@orquester/config/json";
 
 /** Bounded output keeps the LAST this-many characters. */
 const TOOL_CALL_CONTENT_MAX_CHARS = 8_000;
@@ -73,7 +74,7 @@ function boundToolOutputText(text: string): string {
  * defeats coalescing outright.
  */
 export function boundRawOutput(rawOutput: unknown): unknown {
-  if (rawOutput === null || typeof rawOutput !== "object" || Array.isArray(rawOutput)) {
+  if (!isRecord(rawOutput)) {
     return rawOutput;
   }
   const source = rawOutput as Record<string, unknown>;
@@ -96,7 +97,7 @@ export function boundRawOutput(rawOutput: unknown): unknown {
     // One level down: Grok nests its real payload under a discriminated key
     // (`{"type":"ReadFile","FileContent":{content,…}}`), so a top-level-only
     // walk would bound nothing on a read.
-    if (value !== null && typeof value === "object" && !Array.isArray(value)) {
+    if (isRecord(value)) {
       const bounded = boundRawOutput(value);
       if (bounded !== value) {
         changed = true;
@@ -221,10 +222,10 @@ export function toolProgressLength(snapshot: ToolCallSnapshot): number {
     length = Math.max(length, sum);
   }
   const raw = snapshot.rawOutput;
-  if (raw !== null && typeof raw === "object" && !Array.isArray(raw)) {
+  if (isRecord(raw)) {
     let sum = 0;
     for (const field of RAW_OUTPUT_TEXT_FIELDS) {
-      const value = (raw as Record<string, unknown>)[field];
+      const value = raw[field];
       if (typeof value === "string") {
         sum += value.length;
       }
@@ -351,7 +352,7 @@ export function normalizeToolKind(kind: unknown): string | undefined {
  * *T3: `AcpRuntimeModel.ts:468-539` + `extractCommandFromTitle` at `:256`.*
  */
 export function extractToolCommand(rawInput: unknown, title: string | undefined): string | undefined {
-  if (rawInput !== null && typeof rawInput === "object" && !Array.isArray(rawInput)) {
+  if (isRecord(rawInput)) {
     const record = rawInput as Record<string, unknown>;
     const command = record["command"];
     if (typeof command === "string" && command.trim().length > 0) {

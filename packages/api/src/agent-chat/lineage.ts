@@ -12,6 +12,7 @@
  * record that carries it.
  */
 
+import { isRecord } from "@orquester/config/json";
 import type { ModelSelection } from "./adapter-types.ts";
 import { headChars, oneLine } from "./goal.ts";
 import type { CausedBy } from "./thread.ts";
@@ -98,7 +99,7 @@ function lineageId(value: unknown): string | undefined {
  * lineage it cannot read.
  */
 export function parseThreadLineage(value: unknown): ThreadLineage | undefined {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+  if (!isRecord(value)) {
     return undefined;
   }
   const record = value as Record<string, unknown>;
@@ -115,9 +116,9 @@ export function parseThreadLineage(value: unknown): ThreadLineage | undefined {
     typeof record.createdAt === "string" && record.createdAt.length > 0 ? record.createdAt : "";
   const point = record.forkedFrom;
   let forkedFrom: ThreadForkPoint | undefined;
-  if (point !== null && typeof point === "object" && !Array.isArray(point)) {
-    const messageId = lineageId((point as Record<string, unknown>).messageId);
-    const turnId = lineageId((point as Record<string, unknown>).turnId);
+  if (isRecord(point)) {
+    const messageId = lineageId(point.messageId);
+    const turnId = lineageId(point.turnId);
     if (messageId !== undefined && turnId !== undefined) {
       forkedFrom = { messageId, turnId };
     }

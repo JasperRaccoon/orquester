@@ -8,6 +8,7 @@
  * `RuntimeMode` is T3's name for the *permission* mode.
  */
 
+import { isRecord } from "@orquester/config/json";
 import type { ProviderUsageLimits } from "./runtime-events.ts";
 
 export type AgentAdapterId = "claude" | "codex" | "opencode" | "grok" | "antigravity";
@@ -319,7 +320,7 @@ export const GOAL_ACTIONS = [
  * repair and the MCP's catalogue both read it through here.
  */
 export function parseGoalSupport(value: unknown): AdapterGoalSupport | null {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+  if (!isRecord(value)) {
     return null;
   }
   const { command, actions, continuesAcrossTurns } = value as Record<string, unknown>;

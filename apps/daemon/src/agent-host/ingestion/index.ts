@@ -30,6 +30,7 @@ import {
   type ThreadActivityItem,
   type ThreadSessionState
 } from "@orquester/api/agent-chat";
+import { isRecord } from "@orquester/config/json";
 
 import type { Clock, IdGen } from "../adapter.ts";
 import type { AppendableDomainEvent, Ingestion, LivenessRegistry } from "../services.ts";
@@ -418,7 +419,7 @@ export function createIngestion(options: IngestionOptions): Ingestion {
     data?: unknown;
   }): string | undefined {
     const data = payload.data;
-    if (typeof data === "object" && data !== null && !Array.isArray(data)) {
+    if (isRecord(data)) {
       const text = (data as { text?: unknown }).text;
       if (typeof text === "string" && text.trim().length > 0) {
         return text;

@@ -38,6 +38,7 @@
  */
 
 import type { KnowledgeConceptMergeCheck, KnowledgeConceptMergeRejection } from "@orquester/config";
+import { isRecord } from "@orquester/config/json";
 import { EMBEDDING_MODEL_ID } from "../install/pins.ts";
 import type { KnowledgeRoundTask, KnowledgeRoundTaskOptions, KnowledgeRoundTaskSource } from "../ports.ts";
 import { jsonOrUndefined } from "../store/fs.ts";
@@ -412,7 +413,7 @@ export async function conceptExcerptFor(
 
 /** `null` when `value` is a valid answer, else why not (the worker is asked to answer again). */
 export function validateConceptCheckAnswer(value: unknown): string | null {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) return 'The answer must be a JSON object {"same": …, "keep": …, "reason": …}.';
+  if (!isRecord(value)) return 'The answer must be a JSON object {"same": …, "keep": …, "reason": …}.';
   const record = value as Record<string, unknown>;
   const extra = Object.keys(record).filter((key) => key !== "same" && key !== "keep" && key !== "reason");
   if (extra.length > 0) return `The answer has keys it must not have (${extra.slice(0, 3).join(", ")}): only "same", "keep" and "reason".`;

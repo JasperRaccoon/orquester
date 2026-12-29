@@ -46,6 +46,7 @@ import {
   type DeviceStreamTicketResponse,
   type DeviceUserActionResponse
 } from "@orquester/api";
+import { isRecord } from "@orquester/config/json";
 
 import { DeviceError, devicesDisabled, isDeviceError } from "./errors.ts";
 import type { HubProxy } from "./hub-proxy.ts";
@@ -93,7 +94,7 @@ const FORWARDS_ARE_A_PERSONS = "Only a person changes port forwards here; agents
 
 /** The body of POST {@link deviceRoutes.forwards}: ports as whole numbers (the service checks their ranges). */
 function parseAddForwardRequest(value: unknown): { ok: true; value: AddDevicePortForwardRequest } | { ok: false; message: string } {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) return { ok: false, message: "The body must be a JSON object." };
+  if (!isRecord(value)) return { ok: false, message: "The body must be a JSON object." };
   const { devicePort, targetPort } = value as Record<string, unknown>;
   if (typeof devicePort !== "number" || !Number.isInteger(devicePort)) return { ok: false, message: "`devicePort` must be a whole number." };
   if (targetPort !== undefined && (typeof targetPort !== "number" || !Number.isInteger(targetPort))) return { ok: false, message: "`targetPort` must be a whole number." };

@@ -30,6 +30,7 @@ import {
   type KnowledgeClusterLabelRecord,
   type KnowledgeClusterLabelsFile
 } from "@orquester/config";
+import { isRecord } from "@orquester/config/json";
 import type { KnowledgeRoundTask, KnowledgeRoundTaskOptions, KnowledgeRoundTaskSource } from "../ports.ts";
 import { type KnowledgeLogger, notifyListeners } from "../store/errors.ts";
 import { jsonOrUndefined, loadStoreFile, writeFileAtomic } from "../store/fs.ts";
@@ -94,7 +95,7 @@ const fold = (text: string): string =>
 
 /** `null` when `value` is a valid answer for a cluster whose label must not be any of `forbidden`, else why not. */
 export function validateClusterLabelAnswer(value: unknown, forbidden: readonly string[] = []): string | null {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) return 'The answer must be a JSON object {"label": "<topic name>"}.';
+  if (!isRecord(value)) return 'The answer must be a JSON object {"label": "<topic name>"}.';
   const record = value as Record<string, unknown>;
   const extra = Object.keys(record).filter((key) => key !== "label");
   if (extra.length > 0) return `The answer has keys it must not have (${extra.slice(0, 3).join(", ")}): only "label".`;

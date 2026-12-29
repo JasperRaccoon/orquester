@@ -1,6 +1,7 @@
 /** Agent chat draft persistence and field-wise attachment/context validation. */
 
 import type { AttachmentRef, ComposerContextRecord } from "@orquester/api/agent-chat";
+import { isRecord } from "@orquester/config/json";
 
 // Drafts
 // ---------------------------------------------------------------------------
@@ -171,11 +172,11 @@ export function parsePersistedDrafts(raw: string | null): Record<string, Compose
   } catch {
     return {};
   }
-  if (typeof decoded !== "object" || decoded === null || Array.isArray(decoded)) {
+  if (!isRecord(decoded)) {
     return {};
   }
   const result: Record<string, ComposerDraft> = {};
-  for (const [sessionId, value] of Object.entries(decoded as Record<string, unknown>)) {
+  for (const [sessionId, value] of Object.entries(decoded)) {
     if (typeof value !== "object" || value === null) {
       continue;
     }

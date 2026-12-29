@@ -16,6 +16,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { Tool } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { SESSION_TOOLS_SERVER_NAME } from "@orquester/api/agent-chat";
+import { isRecord } from "@orquester/config/json";
 
 import { audienceDescription, audienceShape, type AnyOrquesterTool } from "../../mcp/catalog/contract.ts";
 import { catalogFor } from "../../mcp/catalog/index.ts";
@@ -88,7 +89,7 @@ function compactSchema(value: unknown, names = false): unknown {
 }
 
 function isEmptyObject(value: unknown): boolean {
-  return value !== null && typeof value === "object" && !Array.isArray(value) && Object.keys(value).length === 0;
+  return isRecord(value) && Object.keys(value).length === 0;
 }
 
 /** Every tool the host can advertise: the catalog's chat tools, then the legacy names it lacks. */

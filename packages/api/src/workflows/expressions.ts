@@ -17,6 +17,8 @@
 // are refused as keys; only OWN properties of plain objects and arrays are ever read (anything
 // inherited reads as missing); `secrets` must name exactly one secret (never the whole store).
 
+import { isRecord } from "@orquester/config/json";
+
 // ---------------------------------------------------------------------------
 // Types
 // ---------------------------------------------------------------------------
@@ -461,7 +463,7 @@ export interface ExpressionResult {
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
+  if (!isRecord(value)) return false;
   const proto = Object.getPrototypeOf(value) as unknown;
   return proto === Object.prototype || proto === null;
 }

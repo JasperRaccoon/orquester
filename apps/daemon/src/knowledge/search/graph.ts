@@ -11,6 +11,7 @@ import {
   type KnowledgeGraphResponse
 } from "@orquester/api";
 import { isKnowledgeEntryId } from "@orquester/config";
+import { isRecord } from "@orquester/config/json";
 import { isFile } from "../../path-probes.ts";
 import type { KnowledgeGraphPort, KnowledgeStorePort } from "../ports.ts";
 import { type KnowledgeLogger, notifyListeners } from "../store/errors.ts";
@@ -183,7 +184,7 @@ function attributeOf(raw: unknown): { value: string; confidence: number } | null
 }
 
 function parseConcept(raw: unknown): GraphConcept | null {
-  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return null;
+  if (!isRecord(raw)) return null;
   const node = raw as Record<string, unknown>;
   if (typeof node.id !== "string" || node.id.length === 0 || typeof node.type !== "string") return null;
   const rawAttributes = node.attributes !== null && typeof node.attributes === "object" ? (node.attributes as Record<string, unknown>) : {};
@@ -214,7 +215,7 @@ function parseConcept(raw: unknown): GraphConcept | null {
 }
 
 function parseEdge(raw: unknown): GraphEdge | null {
-  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return null;
+  if (!isRecord(raw)) return null;
   const edge = raw as Record<string, unknown>;
   if (typeof edge.id !== "string" || typeof edge.type !== "string" || typeof edge.from !== "string" || typeof edge.to !== "string") {
     return null;

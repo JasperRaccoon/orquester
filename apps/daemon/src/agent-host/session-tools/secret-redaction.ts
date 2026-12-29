@@ -57,6 +57,7 @@ import {
   type RuntimeEvent,
   type ThreadActivityItem
 } from "@orquester/api/agent-chat";
+import { isRecord } from "@orquester/config/json";
 
 import type { AppendableDomainEvent } from "../services.ts";
 
@@ -256,11 +257,11 @@ function endsToolStream(activity: ThreadActivityItem): boolean {
  * nested value is replaced — nothing unchecked is kept but {@link PROTOCOL_FIELDS}.
  */
 function closedPayload(payload: unknown, values: readonly string[]): unknown {
-  if (payload === null || typeof payload !== "object" || Array.isArray(payload)) {
+  if (!isRecord(payload)) {
     return SECRET_REDACTED_TEXT;
   }
   return Object.fromEntries(
-    Object.entries(payload as Record<string, unknown>).map(([key, entry]) => [
+    Object.entries(payload).map(([key, entry]) => [
       key,
       typeof entry === "string"
         ? PROTOCOL_FIELDS.has(key)

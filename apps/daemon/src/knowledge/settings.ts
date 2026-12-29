@@ -35,6 +35,7 @@ import {
   type KnowledgeSettings
 } from "@orquester/api";
 import { accountPolicySchema, storedKnowledgeSettings, type AccountPolicy } from "@orquester/config";
+import { isRecord } from "@orquester/config/json";
 import type { KnowledgeSettingsPort } from "./ports.ts";
 import { KnowledgeError, notifyListeners } from "./store/errors.ts";
 
@@ -143,7 +144,7 @@ export class KnowledgeSettingsService implements KnowledgeSettingsPort {
 
   /** The stored-settings patch (a key set to undefined is removed from the record). */
   private validate(body: unknown): Record<string, unknown> {
-    if (typeof body !== "object" || body === null || Array.isArray(body)) {
+    if (!isRecord(body)) {
       throw invalid("Send a JSON object with accountPolicy, model, concurrency and/or relink.");
     }
     const input = body as Record<string, unknown>;
@@ -199,7 +200,7 @@ export class KnowledgeSettingsService implements KnowledgeSettingsPort {
    * time); only another agent's account is refused.
    */
   private validatePolicy(value: unknown): AccountPolicy {
-    if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    if (!isRecord(value)) {
       throw invalid("`accountPolicy` must be an account policy object.");
     }
     const parsed = accountPolicySchema.safeParse(value);

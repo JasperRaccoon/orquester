@@ -65,6 +65,7 @@ import {
   type KnowledgeRoundAttemptRecord
 } from "@orquester/config";
 import type { KnowledgeConceptRef, KnowledgeEntry } from "@orquester/api";
+import { isRecord } from "@orquester/config/json";
 import type { KnowledgePairCheck, KnowledgePairChecksPort, KnowledgeRoundTask, KnowledgeRoundTaskSource } from "../ports.ts";
 import { PART_NUMBER_WORDS } from "../search/concept-merges.ts";
 import { dot } from "../search/concept-vectors.ts";
@@ -150,7 +151,7 @@ export type PairCheckVerdict = (typeof KNOWLEDGE_PAIR_CHECK_VERDICTS)[number];
 
 /** `null` when `value` is a valid verdict, else why not (the worker is asked to answer again). */
 export function validatePairCheckAnswer(value: unknown): string | null {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) return 'The answer must be a JSON object {"verdict": …, "note": …}.';
+  if (!isRecord(value)) return 'The answer must be a JSON object {"verdict": …, "note": …}.';
   const record = value as Record<string, unknown>;
   const extra = Object.keys(record).filter((key) => key !== "verdict" && key !== "note");
   if (extra.length > 0) return `The answer has keys it must not have (${extra.slice(0, 3).join(", ")}): only "verdict" and "note".`;

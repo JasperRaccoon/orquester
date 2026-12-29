@@ -40,6 +40,7 @@ import {
   type KnowledgeConceptFamiliesFile,
   type KnowledgeConceptFamilyRecord
 } from "@orquester/config";
+import { isRecord } from "@orquester/config/json";
 import type { KnowledgeRoundTask, KnowledgeRoundTaskOptions, KnowledgeRoundTaskSource } from "../ports.ts";
 import { type KnowledgeLogger, notifyListeners } from "../store/errors.ts";
 import { jsonOrUndefined, loadStoreFile, writeFileAtomic } from "../store/fs.ts";
@@ -134,7 +135,7 @@ function sharedNumbers(names: readonly string[]): Set<string> {
  * member names, else why not (the worker answers again).
  */
 export function validateFamilySummaryAnswer(value: unknown, entryIds: readonly string[], names: readonly string[] = []): string | null {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) return 'The answer must be a JSON object {"name": …, "text": …, "positions": […]}.';
+  if (!isRecord(value)) return 'The answer must be a JSON object {"name": …, "text": …, "positions": […]}.';
   const record = value as Record<string, unknown>;
   const extra = Object.keys(record).filter((key) => key !== "name" && key !== "text" && key !== "positions");
   if (extra.length > 0) return `The answer has keys it must not have (${extra.slice(0, 3).join(", ")}): only "name", "text" and "positions".`;

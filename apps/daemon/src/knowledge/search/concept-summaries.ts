@@ -50,6 +50,7 @@ import {
   type KnowledgeConceptSummariesFile,
   type KnowledgeConceptSummaryRecord
 } from "@orquester/config";
+import { isRecord } from "@orquester/config/json";
 import type { KnowledgeRoundTask, KnowledgeRoundTaskOptions, KnowledgeRoundTaskSource } from "../ports.ts";
 import { type KnowledgeLogger, notifyListeners } from "../store/errors.ts";
 import { jsonOrUndefined, loadStoreFile, writeFileAtomic } from "../store/fs.ts";
@@ -154,7 +155,7 @@ export function numbersOf(text: string): Set<string> {
  * with these names (its numbers may appear in the text), else why not (the worker answers again).
  */
 export function validateConceptSummaryAnswer(value: unknown, entryIds: readonly string[], names: readonly string[] = []): string | null {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) return 'The answer must be a JSON object {"text": …, "positions": […]}.';
+  if (!isRecord(value)) return 'The answer must be a JSON object {"text": …, "positions": […]}.';
   const record = value as Record<string, unknown>;
   const extra = Object.keys(record).filter((key) => key !== "text" && key !== "positions");
   if (extra.length > 0) return `The answer has keys it must not have (${extra.slice(0, 3).join(", ")}): only "text" and "positions".`;
@@ -173,7 +174,7 @@ export function validatePositions(positions: readonly unknown[], entryIds: reado
   const known = new Set(entryIds);
   const seen = new Set<string>();
   for (const [i, item] of positions.entries()) {
-    if (item === null || typeof item !== "object" || Array.isArray(item)) return `positions[${i}] must be an object {"entryId": …, "claim": …}.`;
+    if (!isRecord(item)) return `positions[${i}] must be an object {"entryId": …, "claim": …}.`;
     const position = item as Record<string, unknown>;
     const keys = Object.keys(position).filter((key) => key !== "entryId" && key !== "claim");
     if (keys.length > 0) return `positions[${i}] has keys it must not have (${keys.slice(0, 3).join(", ")}): only "entryId" and "claim".`;

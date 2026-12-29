@@ -1,3 +1,4 @@
+import { isRecord } from "@orquester/config/json";
 import { readVoicePreferences, type VoicePreferences } from "./voice/preferences";
 import { defaultRuntimeModeFor, RUNTIME_MODES, type AgentRuntimeMode } from "@orquester/api";
 
@@ -51,7 +52,7 @@ function isRuntimeMode(value: unknown): value is AgentRuntimeMode {
 
 /** Field-wise validation with a per-field fallback; never throws. */
 function sanitizeChatPrefs(raw: unknown): ChatPrefs {
-  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+  if (!isRecord(raw)) {
     return DEFAULT_CHAT_PREFS;
   }
   const rec = raw as Record<string, unknown>;
@@ -64,8 +65,8 @@ function sanitizeChatPrefs(raw: unknown): ChatPrefs {
     out.showSkillsInSlashMenu = rec.showSkillsInSlashMenu;
   }
   const modes = rec.runtimeModeByAgent;
-  if (typeof modes === "object" && modes !== null && !Array.isArray(modes)) {
-    for (const [agentId, mode] of Object.entries(modes as Record<string, unknown>)) {
+  if (isRecord(modes)) {
+    for (const [agentId, mode] of Object.entries(modes)) {
       if (agentId.length > 0 && isRuntimeMode(mode)) {
         out.runtimeModeByAgent[agentId] = mode;
       }

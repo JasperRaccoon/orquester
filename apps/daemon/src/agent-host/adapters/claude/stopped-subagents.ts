@@ -22,6 +22,7 @@ import { randomUUID } from "node:crypto";
 import { promises as fs } from "node:fs";
 import * as nodePath from "node:path";
 
+import { isRecord } from "@orquester/config/json";
 import { errorText } from "../../../error-text.ts";
 import { locateClaudeTranscript } from "./goal-transcript.ts";
 
@@ -82,7 +83,7 @@ async function clearOne(path: string): Promise<boolean> {
   } catch (error) {
     throw new Error(`not valid JSON (${errorText(error)})`);
   }
-  if (doc === null || typeof doc !== "object" || Array.isArray(doc)) throw new Error("not a JSON object");
+  if (!isRecord(doc)) throw new Error("not a JSON object");
   if (!Object.hasOwn(doc, STOPPED_BY_USER_KEY)) return false;
   const { [STOPPED_BY_USER_KEY]: _dropped, ...kept } = doc as Record<string, unknown>;
   const mode = stat.mode & 0o7777;

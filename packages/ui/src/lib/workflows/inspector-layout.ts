@@ -5,6 +5,7 @@
  * must never reach typed code).
  */
 
+import { isRecord } from "@orquester/config/json";
 import { browserStorage } from "../browser-storage";
 
 export const INSPECTOR_MIN_WIDTH = 320;
@@ -42,7 +43,7 @@ function parseEditorLayout(raw: unknown): WorkflowEditorLayout {
       return { ...DEFAULT_EDITOR_LAYOUT };
     }
   }
-  if (value === null || typeof value !== "object" || Array.isArray(value)) return { ...DEFAULT_EDITOR_LAYOUT };
+  if (!isRecord(value)) return { ...DEFAULT_EDITOR_LAYOUT };
   const record = value as Record<string, unknown>;
   return {
     inspectorWidth:

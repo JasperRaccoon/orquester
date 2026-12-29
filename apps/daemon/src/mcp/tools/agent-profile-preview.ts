@@ -47,6 +47,7 @@ import {
   type CreateProfileItemRequest,
   type ProfileItemDraft
 } from "@orquester/api";
+import { isRecord } from "@orquester/config/json";
 
 import { serializeMarkdownDocument, mergeFrontmatter } from "../../agent-profile/infra/frontmatter.ts";
 import {
@@ -543,7 +544,7 @@ function pluginServerDefinitions(files: readonly ProfilePreviewFile[], name: str
     const record = doc as Record<string, unknown>;
     const servers = record.mcpServers !== null && typeof record.mcpServers === "object" ? (record.mcpServers as Record<string, unknown>) : record;
     const def = servers[name];
-    if (def === null || typeof def !== "object" || Array.isArray(def)) continue;
+    if (!isRecord(def)) continue;
     const server = def as Record<string, unknown>;
     const envRefs = mcpEnvRefs(server);
     out.push({

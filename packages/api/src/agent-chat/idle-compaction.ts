@@ -18,6 +18,7 @@
  * left alone (the cache is gone, so compacting would pay the read it was meant to save).
  */
 
+import { isRecord } from "@orquester/config/json";
 import { isAgentOwnedActivity, isCompactionActivity } from "./compaction.ts";
 import type { PendingMergeBack, ThreadLineageRelation } from "./lineage.ts";
 import type { ThreadActivityItem, ThreadItem, ThreadMessageSentBy, Turn } from "./thread.ts";
@@ -68,7 +69,7 @@ function isUserCompact(text: string): boolean {
 
 function contextReadingOf(activity: ThreadActivityItem): { usedTokens: number; expiresAt?: string; ttlMs?: number } | null {
   const payload = activity.payload;
-  if (payload === null || typeof payload !== "object" || Array.isArray(payload)) return null;
+  if (!isRecord(payload)) return null;
   const record = payload as Record<string, unknown>;
   const usedTokens = record.usedTokens;
   if (typeof usedTokens !== "number" || !Number.isFinite(usedTokens)) return null;

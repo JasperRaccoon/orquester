@@ -29,6 +29,7 @@
 
 import { homedir } from "node:os";
 
+import { isRecord } from "@orquester/config/json";
 import { xaiToolMeta } from "./xai-meta.ts";
 
 /** Returned when the agent exits plan mode without having written one. */
@@ -160,7 +161,7 @@ export function planMarkdownFromToolCall(
   };
 
   const raw = input.rawInput;
-  if (raw !== null && typeof raw === "object" && !Array.isArray(raw)) {
+  if (isRecord(raw)) {
     const record = raw as Record<string, unknown>;
     const path = record["file_path"] ?? record["path"] ?? record["target_file"];
     const found = take(record["content"], path);

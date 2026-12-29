@@ -8,6 +8,7 @@
  * delegated rows, the marker row), so no surface can drift.
  */
 
+import { isRecord } from "@orquester/config/json";
 import type { ComposerContextRecord } from "./adapter-types.ts";
 import { headChars, oneLine } from "./goal.ts";
 import { SETTLED_TURN_STATES, type ThreadItem, type Turn } from "./thread.ts";
@@ -97,7 +98,7 @@ export interface DelegateView {
 
 /** A view read off the wire field-wise; `undefined` for anything that is not one. */
 export function parseDelegateView(value: unknown): DelegateView | undefined {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) return undefined;
+  if (!isRecord(value)) return undefined;
   const record = value as Record<string, unknown>;
   const model = typeof record.model === "string" && record.model.trim().length > 0 ? headChars(record.model.trim(), 200) : null;
   return { model, preview: parseDelegatePreview(record.preview) ?? null };
@@ -105,7 +106,7 @@ export function parseDelegateView(value: unknown): DelegateView | undefined {
 
 /** A preview read off the wire: field-wise, `undefined` for anything that is not one. */
 export function parseDelegatePreview(value: unknown): DelegatePreview | undefined {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) return undefined;
+  if (!isRecord(value)) return undefined;
   const record = value as Record<string, unknown>;
   if (record.kind !== "result" && record.kind !== "progress") return undefined;
   if (typeof record.text !== "string" || typeof record.at !== "string") return undefined;
@@ -140,7 +141,7 @@ const MAX_CAUSE_TITLE_CHARS = 300;
 
 /** A cause read field-wise; `undefined` for anything that is not one (dropped, never refused). */
 export function parseInterruptCause(value: unknown): InterruptCause | undefined {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) return undefined;
+  if (!isRecord(value)) return undefined;
   const record = value as Record<string, unknown>;
   if (record.kind !== "parent-stopped") return undefined;
   const parentSessionId = record.parentSessionId;

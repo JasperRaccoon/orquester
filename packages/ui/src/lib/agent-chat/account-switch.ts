@@ -18,6 +18,7 @@ import type {
   ChatBusySwitchStep,
   ThreadSessionStatus
 } from "@orquester/api/agent-chat";
+import { isRecord } from "@orquester/config/json";
 
 import { shortAccountLabel } from "../account-label";
 import type { WorkLogEntry } from "./contracts";
@@ -288,7 +289,7 @@ export function chatAccountSwitchGate(state: ChatAccountSwitchState): ChatAccoun
  * any version. A record without the fields the chip reads is no switch.
  */
 export function busySwitchInFlight(value: unknown): ChatBusySwitchState | null {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
+  if (!isRecord(value)) return null;
   const record = value as Record<string, unknown>;
   const { commandId, fromAccountId, toAccountId, startedAt, step, goal } = record;
   if (

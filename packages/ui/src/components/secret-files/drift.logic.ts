@@ -17,6 +17,7 @@ import {
   type SecretVaultDetail,
   type SecretVaultSummary
 } from "@orquester/api";
+import { isRecord } from "@orquester/config/json";
 
 import { errorStatus } from "../../lib/error-text";
 
@@ -378,7 +379,7 @@ export function findBarDismissal(
 const MAX_BAR_DISMISSALS = 200;
 
 const isBarDismissal = (value: unknown): value is BarDismissal => {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  if (!isRecord(value)) return false;
   const record = value as Record<string, unknown>;
   return (
     typeof record.key === "string" &&

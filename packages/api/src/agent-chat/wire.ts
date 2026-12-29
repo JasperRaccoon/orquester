@@ -11,6 +11,7 @@
  * its signature instead of the bearer.
  */
 
+import { isRecord } from "@orquester/config/json";
 import type {
   AccountHomeKind,
   AgentAdapterId,
@@ -1454,7 +1455,7 @@ const isByteCount = (value: unknown): value is number =>
  * and no offsets.
  */
 export function isThreadItemOutputWindow(body: unknown): body is ThreadItemOutputWindowResponse {
-  if (typeof body !== "object" || body === null || Array.isArray(body)) return false;
+  if (!isRecord(body)) return false;
   const value = body as Record<string, unknown>;
   return (
     typeof value.toolUseId === "string" &&

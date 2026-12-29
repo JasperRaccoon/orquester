@@ -30,6 +30,7 @@ import {
   type GoalUpdatedPayload,
   type ThreadActivityItem
 } from "@orquester/api/agent-chat";
+import { isRecord } from "@orquester/config/json";
 
 import type { WorkLogEntry } from "./contracts";
 
@@ -163,7 +164,7 @@ export interface GoalSummaryMarker {
  * An older host omits `continuing`, and its paused goal reads as a pause.
  */
 export function goalSummaryMarker(goal: unknown): GoalSummaryMarker | null {
-  if (goal === null || typeof goal !== "object" || Array.isArray(goal)) {
+  if (!isRecord(goal)) {
     return null;
   }
   const { objective, status } = goal as { objective?: unknown; status?: unknown };

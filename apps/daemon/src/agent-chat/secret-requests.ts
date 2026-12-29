@@ -33,6 +33,7 @@ import {
   type SecretRequestOutcome,
   type SecretRequestSummary
 } from "@orquester/api/agent-chat";
+import { isRecord } from "@orquester/config/json";
 
 import type {
   SessionSecretRequestInput,
@@ -228,7 +229,7 @@ const STATUS: Record<SecretRequestErrorCode, number> = {
  * trimmed; no message ever quotes it.
  */
 function parseSecretAnswer(body: unknown): SecretAnswer | null {
-  if (body === null || typeof body !== "object" || Array.isArray(body)) return null;
+  if (!isRecord(body)) return null;
   const record = body as Record<string, unknown>;
   if (record.answer === "decline") return { answer: "decline" };
   if (record.answer !== "provide" || typeof record.value !== "string") return null;

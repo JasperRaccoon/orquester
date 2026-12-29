@@ -24,6 +24,7 @@
  */
 
 import { parse, parseDocument, patch, stringify } from "@decimalturn/toml-patch";
+import { isRecord } from "@orquester/config/json";
 import { stableStringify } from "../../infra/index.ts";
 
 export type TomlTable = Record<string, unknown>;
@@ -60,7 +61,7 @@ function toPlain(value: unknown): unknown {
 }
 
 export function isTable(value: unknown): value is TomlTable {
-  return typeof value === "object" && value !== null && !Array.isArray(value) && !(value instanceof Date);
+  return isRecord(value) && !(value instanceof Date);
 }
 
 /** The value at `path`, or `undefined` when any segment is missing or not a table. */

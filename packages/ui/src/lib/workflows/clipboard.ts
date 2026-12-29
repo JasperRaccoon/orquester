@@ -23,6 +23,7 @@ import {
   type WorkflowNode
 } from "@orquester/api";
 import { workflowEdgeSchema, workflowNodeSchema } from "@orquester/config";
+import { isRecord } from "@orquester/config/json";
 
 export const WORKFLOW_CLIPBOARD_MIME = "application/x-orquester-workflow";
 export const WORKFLOW_CLIPBOARD_MARKER = "orquester.workflow-clipboard";
@@ -62,7 +63,7 @@ export function parseWorkflowClipboard(text: string | null | undefined): Workflo
   } catch {
     return null;
   }
-  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return null;
+  if (!isRecord(raw)) return null;
   const record = raw as Record<string, unknown>;
   if (record[WORKFLOW_CLIPBOARD_MARKER] !== 1 || !Array.isArray(record.nodes)) return null;
   const nodes: WorkflowNode[] = [];

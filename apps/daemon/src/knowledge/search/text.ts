@@ -3,6 +3,7 @@
  */
 
 import { oneLine } from "@orquester/api";
+import { isRecord } from "@orquester/config/json";
 import { headUnits } from "../store/validate.ts";
 
 export { oneLine };
@@ -75,7 +76,7 @@ export function conceptNameKey(type: string, name: string): string {
 
 /** The text of a myKG node's attribute, plain or `{value, confidence}`; null when it has none (myKG writes nulls for unknown attributes). */
 export function attributeText(raw: unknown): string | null {
-  const wrapped = raw !== null && typeof raw === "object" && !Array.isArray(raw) && "value" in raw;
+  const wrapped = isRecord(raw) && "value" in raw;
   return plainText(wrapped ? raw.value : raw);
 }
 

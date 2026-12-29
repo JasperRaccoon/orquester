@@ -24,7 +24,7 @@
  *   parsers below. The method names are MCP Apps' (`ui/…`) where one exists.
  */
 
-import { recordOrUndefined as asRecord } from "@orquester/config/json";
+import { isRecord, recordOrUndefined as asRecord } from "@orquester/config/json";
 import { headChars } from "./goal.ts";
 import { sessionToolNameOfData, sessionToolReferences } from "./session-tools.ts";
 
@@ -103,7 +103,7 @@ function readMeasuredHeights(value: unknown): Array<readonly [number, number]> |
 
 /** A validated, clamped reference, or undefined when `value` is not one. */
 export function readHtmlRenderReference(value: unknown): HtmlRenderReference | undefined {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
+  if (!isRecord(value)) return undefined;
   const { attachmentId, title, height, heights } = value as Record<string, unknown>;
   if (
     !isHtmlRenderAttachmentId(attachmentId) ||

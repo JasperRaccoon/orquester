@@ -21,6 +21,8 @@
  * No Node APIs: `@orquester/api` is shared with the browser client.
  */
 
+import { isRecord } from "@orquester/config/json";
+
 export interface HistoryCursor {
   threadId: string;
   /** `requestedAt` of the turn the page ends below (or inside, with `beforeSeq`). */
@@ -77,7 +79,7 @@ export function decodeHistoryCursor(encoded: string, threadId: string): HistoryC
   } catch {
     return null;
   }
-  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+  if (!isRecord(value)) {
     return null;
   }
   const { t, a, i, s } = value as Record<string, unknown>;

@@ -1,4 +1,5 @@
 import type { ModelSelection } from "@orquester/api/agent-chat";
+import { isRecord } from "@orquester/config/json";
 
 import { loadStringMap, saveStringMap } from "./stored-string-map";
 
@@ -26,7 +27,7 @@ export function savePreferredModels(map: Record<string, string>): void {
 const SELECTION_STORAGE_KEY = "orquester:preferred-model-selection-by-agent";
 
 function sanitizeSelection(value: unknown): ModelSelection | null {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
+  if (!isRecord(value)) return null;
   const record = value as Record<string, unknown>;
   if (typeof record.model !== "string" || record.model.length === 0) return null;
   const options: ModelSelection["options"] = [];
@@ -48,9 +49,9 @@ export function loadPreferredModelSelections(): Record<string, ModelSelection> {
     const raw = localStorage.getItem(SELECTION_STORAGE_KEY);
     if (!raw) return {};
     const parsed: unknown = JSON.parse(raw);
-    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return {};
+    if (!isRecord(parsed)) return {};
     const result: Record<string, ModelSelection> = {};
-    for (const [agent, value] of Object.entries(parsed as Record<string, unknown>)) {
+    for (const [agent, value] of Object.entries(parsed)) {
       const selection = sanitizeSelection(value);
       if (agent.length > 0 && selection) result[agent] = selection;
     }

@@ -24,6 +24,7 @@ import type {
 } from "@orquester/api/agent-chat";
 
 import { randomUUID } from "node:crypto";
+import { isRecord } from "@orquester/config/json";
 import { McpAppSessionUnavailableError, type AdapterContext, type AdapterMcpTool } from "../../adapter.ts";
 import { MCP_APP_CAPTURE_TIMEOUT_MS, type McpAppReference } from "@orquester/api/agent-chat";
 
@@ -148,7 +149,7 @@ interface GrokResumeCursor {
 
 /** A cursor that fails its shape check means "no resume", **never** an error. */
 function parseGrokResumeCursor(value: unknown): GrokResumeCursor | null {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+  if (!isRecord(value)) {
     return null;
   }
   const record = value as Record<string, unknown>;
