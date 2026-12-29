@@ -305,7 +305,7 @@ impl Harness {
 type Answer = Map<String, Value>;
 
 fn tool(name: &str) -> AnyOrquesterTool {
-    // create_session is the conversation family's (messages.rs); its external path is the pre-catalog tool's, ported.
+    // create_session is the conversation family's (messages.rs).
     if name == "create_session" {
         return create_session_tool();
     }
