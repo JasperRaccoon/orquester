@@ -298,7 +298,7 @@ export interface ThreadHead {
  * (a settle to `ready`, a stop) replaced the block wholesale, the head lost its
  * cursor, and the next host to start that session — after a deploy's
  * drain-restart — opened a FRESH provider session with no memory of the
- * conversation (2026-09-22, thread c8979f6a). The fold now carries the cursor
+ * conversation. The fold now carries the cursor
  * forward, but that is a belt: an event-sourced field can always be replaced by
  * the next event that names it. The binding cannot, because nothing replaces it
  * whole — every write is a field-wise
