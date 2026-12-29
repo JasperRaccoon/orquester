@@ -11,7 +11,7 @@ use orq_api_5::api_pkg::{
     KNOWLEDGE_GRAPH_MAX_NODES, KNOWLEDGE_SEARCH_DEFAULT_LIMIT, KNOWLEDGE_SEARCH_MAX_LIMIT, KNOWLEDGE_SEARCH_MAX_RESULTS, KNOWLEDGE_SIMILAR_MAX_EXAMPLES,
     KnowledgeCollection, KnowledgeConceptDetail, KnowledgeConceptHit, KnowledgeEntriesQuery, KnowledgeEntriesResponse, KnowledgeEntry,
     KnowledgeEntryDetail, KnowledgeEntryHit, KnowledgeEntryMatch, KnowledgeEntryMeta, KnowledgeEntrySummary, KnowledgeEntryTitle, KnowledgeErrorCode,
-    KnowledgeGraphQuery, KnowledgeGraphResponse, KnowledgeHitConcept, KnowledgeItem, KnowledgeItemResponse, KnowledgeMatchBand, KnowledgeMatchPassage,
+    KnowledgeGraphResponse, KnowledgeHitConcept, KnowledgeItem, KnowledgeItemResponse, KnowledgeMatchBand, KnowledgeMatchPassage,
     KnowledgeMatchSignal, KnowledgeSearchFilters, KnowledgeSearchHit, KnowledgeSearchRequest, KnowledgeSearchResponse, KnowledgeSearchSort,
     KnowledgeVisibility, knowledge_citation,
 };
@@ -20,7 +20,7 @@ use orq_knowledge_linking_1::knowledge::ports::{
     KnowledgeEntryChange, KnowledgeEntryChangeKind, KnowledgePairChecksPort, KnowledgeStorePort, KnowledgeVectorHit, KnowledgeVectorIndex,
     KnowledgeVectorThresholds,
 };
-use orq_knowledge_linking_1::knowledge::store::errors::{KnowledgeError, KnowledgeLogger};
+use orq_knowledge_linking_1::knowledge::store::errors::{KnowledgeError, KnowledgeLogger, invalid, not_found};
 use orq_knowledge_search_1::knowledge::search::bm25::{Bm25Field, Bm25Index};
 use orq_knowledge_search_1::knowledge::search::contradictions::{FindContradictionsOptions, find_contradictions, is_survey_entry};
 use orq_knowledge_search_1::knowledge::search::facets::compute_knowledge_facets;
@@ -139,10 +139,6 @@ const MATCH_CONCEPTS: usize = 3;
 const DAY_MS: f64 = 86_400_000.0;
 /// Entries read at once when they are all loaded.
 const LOAD_WORKERS: usize = 16;
-
-fn invalid(message: impl Into<String>) -> rt::Error {
-    KnowledgeError::new(KnowledgeErrorCode::Invalid, message).into()
-}
 
 /// One ranked entry of a search.
 #[derive(Clone, Debug)]
@@ -552,7 +548,7 @@ impl KnowledgeSearch {
         let visible_scope = if narrow.is_some() { knowledge_scope(visibility, known.iter().cloned(), None) } else { scope.clone() };
         for id in similar_to.iter().chain(&unlike) {
             if !self.store.get_meta(id).is_some_and(|meta| entry_in_scope(&meta, &visible_scope)) {
-                return Err(KnowledgeError::new(KnowledgeErrorCode::NotFound, format!("No visible entry \"{}\".", str16::slice(id, 0, 80))).into());
+                return Err(not_found(format!("No visible entry \"{}\".", str16::slice(id, 0, 80))));
             }
         }
         let fingerprint = search_fingerprint(query, narrow.as_deref(), &filter, &similar_to, &unlike, sort, diverse, visibility);
@@ -1088,20 +1084,9 @@ impl KnowledgeSearch {
             family,
         })
     }
-    /// `collections` is the contract's comma-separated list of ids (or `unfiled`). Fails with `KNOWLEDGE_NOT_FOUND` when nothing visible has the id of
-    /// `focus`.
-    pub fn graph_view(&self, query: &KnowledgeGraphQuery, visibility: &KnowledgeVisibility) -> Result<KnowledgeGraphResponse> {
-        let refs = query.collections.as_deref().unwrap_or_default().split(',').map(str16::trim).filter(|part| !part.is_empty());
-        let refs: Vec<String> = refs.map(str::to_owned).collect();
-        let narrow = if refs.is_empty() { None } else { Some(self.resolve_visible(&refs, visibility, true)?) };
-        let scope = self.scope(visibility, narrow.as_deref());
-        let options = KnowledgeGraphWalkOptions {
-            focus: query.focus.clone(),
-            depth: query.depth,
-            limit: Some(query.limit.unwrap_or(KNOWLEDGE_GRAPH_MAX_NODES as i64)),
-        };
-        let nothing = || KnowledgeError::new(KnowledgeErrorCode::NotFound, "Nothing visible has that id.").into();
-        self.graph.graph(&scope, options).ok_or_else(nothing)
+    /// The concept graph within `scope`; `KNOWLEDGE_NOT_FOUND` when nothing in it has the id of `focus`.
+    pub fn graph_view(&self, options: KnowledgeGraphWalkOptions, scope: &KnowledgeScope) -> Result<KnowledgeGraphResponse> {
+        self.graph.graph(scope, options).ok_or_else(|| not_found("Nothing visible has that id."))
     }
     /// Collection ids for refs (ids or exact names) the caller can see. A hidden collection is refused like an unknown one
     /// (`KNOWLEDGE_UNKNOWN_COLLECTION`), and the message lists only what the caller can see.

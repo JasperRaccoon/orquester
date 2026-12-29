@@ -19,7 +19,7 @@ use orq_api_5::api_pkg::{
     KnowledgeErrorCode, KnowledgeRebuildEstimate, KnowledgeStatus, KnowledgeWorkerNextResponse, KnowledgeWorkerSubmitResponse, SessionOwner, knowledge_routes,
 };
 use orq_api_agent_chat_13::api_pkg::agent_chat::CallerPrincipal;
-use orq_knowledge_linking_1::knowledge::store::errors::{KnowledgeError, KnowledgeLogger};
+use orq_knowledge_linking_1::knowledge::store::errors::{KnowledgeError, KnowledgeLogger, invalid};
 use orq_knowledge_linking_2::knowledge::linking::service::{KnowledgeLinkingService, KnowledgeLinkingSnapshot};
 use rt::abort::{AbortController, AbortSignal};
 use rt::json::Value;
@@ -131,10 +131,6 @@ pub fn build_knowledge_status(snapshot: KnowledgeLinkingSnapshot, counts: Knowle
 
 fn not_a_worker() -> Error {
     KnowledgeError::new(KnowledgeErrorCode::NotAWorker, "Only the Knowledge Graph indexer's worker chats of the run in flight may call this.").into()
-}
-
-fn invalid(message: &str) -> Error {
-    KnowledgeError::new(KnowledgeErrorCode::Invalid, message).into()
 }
 
 /// The calling chat: the agent principal's thread (server-stamped), never a body field.

@@ -14,7 +14,7 @@ use orq_api_5::api_pkg::{
 use orq_config_3::config_pkg::{KnowledgeConceptMergeRecord, is_knowledge_entry_id};
 use orq_knowledge_linking_1::knowledge::ports::KnowledgeGraphPort;
 use orq_knowledge_linking_1::knowledge::store::errors::KnowledgeLogger;
-use orq_knowledge_transfer_1::knowledge::search::text::tokenize;
+use orq_knowledge_transfer_1::knowledge::search::text::{attribute_text, tokenize};
 use rt::console::console;
 use rt::crypto::{self, Hash};
 use rt::events::Subscription;
@@ -229,25 +229,10 @@ fn confidence_of(value: Option<&Value>) -> f64 {
     if n.is_finite() { n.clamp(0.0, 1.0) } else { 0.0 }
 }
 
-fn attribute_text(value: &Value) -> Option<String> {
-    match value {
-        Value::Null | Value::Object(_) => None,
-        Value::String(text) => json::non_empty(Some(str16::trim(text))).map(str::to_owned),
-        Value::Number(_) | Value::Bool(_) => Some(json::string(value)),
-        Value::Array(values) => {
-            let parts: Vec<String> = values.iter().filter_map(attribute_text).collect();
-            (!parts.is_empty()).then(|| parts.join(", "))
-        }
-    }
-}
-
-/// The attribute's `{value, confidence}` with a text value, or `None` (myKG writes nulls for unknown attributes).
+/// The attribute's text with its confidence, or `None` when it has none.
 fn attribute_of(raw: &Value) -> Option<KnowledgeConceptAttribute> {
-    if let Some(value) = raw.as_object().and_then(|raw| raw.get("value")) {
-        let confidence = raw.get("confidence").filter(|confidence| !confidence.is_null());
-        return Some(KnowledgeConceptAttribute { value: attribute_text(value)?, confidence: confidence.map_or(0.5, |confidence| confidence_of(Some(confidence))) });
-    }
-    Some(KnowledgeConceptAttribute { value: attribute_text(raw)?, confidence: 0.5 })
+    let confidence = raw.get("confidence").filter(|confidence| !confidence.is_null());
+    Some(KnowledgeConceptAttribute { value: attribute_text(raw)?, confidence: confidence.map_or(0.5, |confidence| confidence_of(Some(confidence))) })
 }
 
 fn parse_concept(node: &Value) -> Option<GraphConcept> {

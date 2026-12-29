@@ -3,6 +3,7 @@
 //! Text helpers shared by BM25, chunking and snippets. Deterministic. Offsets and lengths are UTF-16 units.
 use super::vector_index::VectorEntryText;
 pub use rt::str16::one_line;
+use rt::json::{self, Value};
 use rt::{Regex, re, str16};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -20,6 +21,28 @@ static STOPWORDS: LazyLock<HashSet<&'static str>> = LazyLock::new(|| {
     .split(' ')
     .collect()
 });
+
+/// A concept's type and name without case, accents or punctuation: finds a concept again when its id changed.
+pub fn concept_name_key(r#type: &str, name: &str) -> String {
+    let plain = re!(r"\p{M}", "gu").replace(&str16::nfkd(name), "").to_lowercase();
+    format!("{type}\0{}", str16::trim(&re!(r"[^\p{L}\p{N}]+", "gu").replace(&plain, " ")))
+}
+
+/// The text of a myKG node's attribute, plain or `{value, confidence}`; `None` when it has none (myKG writes nulls for unknown attributes).
+pub fn attribute_text(raw: &Value) -> Option<String> {
+    fn plain_text(value: &Value) -> Option<String> {
+        match value {
+            Value::Null | Value::Object(_) => None,
+            Value::String(text) => json::non_empty(Some(str16::trim(text))).map(str::to_owned),
+            Value::Number(_) | Value::Bool(_) => Some(json::string(value)),
+            Value::Array(values) => {
+                let parts: Vec<String> = values.iter().filter_map(plain_text).collect();
+                (!parts.is_empty()).then(|| parts.join(", "))
+            }
+        }
+    }
+    plain_text(raw.as_object().and_then(|raw| raw.get("value")).unwrap_or(raw))
+}
 
 /// A chunk of an entry body, as character offsets into it.
 pub use orq_knowledge_linking_1::knowledge::ports::KnowledgeVectorSpan as TextSpan;
@@ -398,9 +421,7 @@ fn cut(text: String) -> String {
     if str16::len(&text) <= max {
         return text;
     }
-    // Never the first half of a surrogate pair at the end.
-    let half = str16::char_code_at(&text, max - 2).is_some_and(|unit| (0xd800..0xdc00).contains(&unit));
-    let slice = str16::slice(&text, 0, max as i64 - if half { 2 } else { 1 });
+    let slice = head_units(&text, max - 1);
     let kept = match str16::last_index_of(&slice, " ") {
         Some(space) if space as f64 > max as f64 * 0.6 => str16::slice(&slice, 0, space as i64),
         _ => slice.clone(),

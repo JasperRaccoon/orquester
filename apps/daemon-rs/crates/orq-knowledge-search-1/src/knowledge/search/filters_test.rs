@@ -1,6 +1,7 @@
 //! Port of apps/daemon/src/knowledge/search/filters.test.ts
 use super::*;
-use orq_api_5::api_pkg::encode_knowledge_filter_list;
+use orq_api_5::api_pkg::{KnowledgeErrorCode, encode_knowledge_filter_list};
+use orq_knowledge_linking_1::knowledge::store::errors::KnowledgeError;
 use serde_json::{Value, json};
 
 fn meta() -> KnowledgeEntryMeta {

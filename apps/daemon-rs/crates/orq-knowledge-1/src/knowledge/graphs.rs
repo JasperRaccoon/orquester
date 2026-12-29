@@ -38,7 +38,7 @@ use orq_config_3::config_pkg::{
     KnowledgeGraphRecordConfig, is_knowledge_graph_id, knowledge_graph_dir, knowledge_graph_plugin_dir, knowledge_graph_record_path, knowledge_graphs_dir,
     parse_knowledge_graph_record,
 };
-use orq_knowledge_linking_1::knowledge::store::errors::{KnowledgeError, KnowledgeLogger};
+use orq_knowledge_linking_1::knowledge::store::errors::{KnowledgeError, KnowledgeLogger, invalid};
 use orq_knowledge_transfer_1::knowledge::search::text::one_line;
 use orq_knowledge_linking_1::knowledge::store::fs::{read_text_or_null, write_file_atomic};
 use orq_knowledge_transfer_1::knowledge::store::ids::{new_knowledge_graph_id, new_knowledge_lineage_id};
@@ -148,10 +148,6 @@ async fn make_private_dir(dir: &str) -> Result<()> {
 
 async fn remove_tree(path: &str) -> Result<()> {
     rm(path, RmOptions::RECURSIVE_FORCE).await
-}
-
-fn invalid(message: impl Into<String>) -> Error {
-    KnowledgeError::new(KnowledgeErrorCode::Invalid, message).into()
 }
 
 fn too_many_graphs() -> Error {

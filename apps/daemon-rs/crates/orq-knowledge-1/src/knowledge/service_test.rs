@@ -26,7 +26,7 @@ use orq_workflows_agent_1::workflows::agent::testing::fake_clock::FakeClock;
 use rt::events::Emitter;
 use rt::fs::{stat, write_file};
 use rt::json::Value;
-use rt::testing::{TempDir, temp_dir};
+use rt::testing::{TempDir, temp_dir, write as put};
 
 const CHECKED_AT: &str = "2026-10-27T10:00:00.000Z";
 
@@ -343,11 +343,6 @@ async fn graph_on_disk(appdir: &str, name: &str) -> KnowledgeGraphEntry {
     registry.create(CreateKnowledgeGraphRequest { name: name.to_owned(), ..Default::default() }).await.unwrap()
 }
 
-async fn put(path: &str, text: &str) {
-    mkdir(&dirname(path), MkdirOptions::RECURSIVE).await.unwrap();
-    write_file(path, text).await.unwrap();
-}
-
 /// with the plugin off nothing opens: no store directory, no embedder, no linking; data routes 409, settings and status answer
 #[rt::test]
 async fn with_the_plugin_off_nothing_opens() {
@@ -544,7 +539,7 @@ async fn a_knowledge_base_that_cannot_open_is_named_and_retried() {
     let linking = recording_linking(None);
     let h = Harness::new(true, |over| over.linking = Some(linking.factory()));
     // `entries` is a file: the store cannot make its directory.
-    put(&knowledge_entries_dir(&h.appdir, None), "not a directory").await;
+    put(&knowledge_entries_dir(&h.appdir, None), "not a directory");
     h.start().await;
     let message = refusal(&h.post(knowledge_routes::SEARCH, json!({ "query": "x" })).await, 500, "KNOWLEDGE_ERROR");
     assert!(message.contains("could not be opened"), "{message}");
@@ -569,7 +564,7 @@ async fn a_graph_that_cannot_open_does_not_keep_the_user_from_the_others() {
     let h = Harness::new(true, |_| {});
     // Two graphs on disk; the default one's `entries` is a file, so its store cannot open.
     let legal = graph_on_disk(&h.appdir, "Legal").await;
-    put(&knowledge_entries_dir(&h.appdir, None), "not a directory").await;
+    put(&knowledge_entries_dir(&h.appdir, None), "not a directory");
     h.start().await;
 
     let named = |name: &str, broken: bool| (name.to_owned(), broken);
@@ -598,12 +593,12 @@ async fn a_graph_file_is_refused_when_its_documents_are_in_a_graph_that_could_no
     // "Legal" holds the document, and cannot open: its myKG input folder is a file.
     let legal = graph_on_disk(&h.appdir, "Legal").await;
     let entry_in = |dir: &str| join(&[&knowledge_entries_dir(&h.appdir, Some(dir)), &file(id)]);
-    put(&entry_in(&legal.dir), &entry_file).await;
+    put(&entry_in(&legal.dir), &entry_file);
     mkdir(&knowledge_mykg_dir(&h.appdir, Some(&legal.dir)), MkdirOptions::RECURSIVE).await.unwrap();
     write_file(&knowledge_mykg_input_dir(&h.appdir, Some(&legal.dir)), "not a directory").await.unwrap();
     // The same graph as a file, exported while it still opened.
     let source = join(&[&h.appdir, "exported-from"]);
-    put(&entry_in(&source), &entry_file).await;
+    put(&entry_in(&source), &entry_file);
     let path = join(&[&h.appdir, "legal.orquester-graph.zip"]);
     write_graph_file(WriteGraphFileOptions {
         path: path.clone(),

@@ -22,7 +22,7 @@ use orq_api_5::api_pkg::{
 };
 use orq_config_3::config_pkg::{ACCOUNT_POLICY_SCHEMA, AccountPolicy, PluginState, stored_knowledge_settings};
 use orq_knowledge_linking_1::knowledge::ports::KnowledgeSettingsPort;
-use orq_knowledge_linking_1::knowledge::store::errors::KnowledgeError;
+use orq_knowledge_linking_1::knowledge::store::errors::{KnowledgeError, invalid};
 use orq_root_4::agent_accounts::AgentAccountsService;
 use rt::events::{Emitter, Subscription};
 use rt::json::{self, Value};
@@ -252,10 +252,6 @@ impl KnowledgeSettingsPort for KnowledgeSettingsService {
     fn on_change(&self, listener: Rc<dyn Fn()>) -> Subscription {
         self.listeners.on(move |()| listener())
     }
-}
-
-fn invalid(message: impl Into<String>) -> Error {
-    KnowledgeError::new(KnowledgeErrorCode::Invalid, message).into()
 }
 
 fn unknown_account(message: impl Into<String>) -> Error {

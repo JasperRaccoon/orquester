@@ -111,6 +111,15 @@ where
 const PLAIN_LIMIT: i64 = 0xffff_ffff;
 const PLAIN_ENTRIES: u64 = 0xffff;
 
+/// Writes all of `data` at `position`: one write may take only a part of it (a nearly full disk) without an error.
+pub(super) async fn write_all_at(file: &FileHandle, data: &[u8], position: i64) -> Result<()> {
+    let mut done = 0;
+    while done < data.len() {
+        done += file.write(&data[done..], Some(position + done as i64)).await?;
+    }
+    Ok(())
+}
+
 fn finished() -> Error {
     Error::new("The zip is already finished.")
 }
@@ -195,7 +204,7 @@ impl ZipFileWriter {
         if end + self.central_bytes() + central.len() as i64 + END_RECORDS_MAX > self.max_bytes {
             return Err(ZipTooLargeError { max_bytes: self.max_bytes }.into());
         }
-        self.file.write(record, Some(offset)).await?;
+        write_all_at(&self.file, &record, offset).await?;
         self.offset.set(end);
         self.central.borrow_mut().extend_from_slice(&central);
         self.entries.set(self.entries.get() + 1);
@@ -276,7 +285,7 @@ impl ZipFileWriter {
         tail.u32(directory_offset as u32);
         tail.u16(0);
         let size = directory_offset + tail.len() as i64;
-        self.file.write(tail, Some(directory_offset)).await?;
+        write_all_at(&self.file, &tail, directory_offset).await?;
         self.offset.set(size);
         Ok(size)
     }

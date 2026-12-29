@@ -439,12 +439,6 @@ pub struct CheckedConceptPair {
     pub name_b: Option<String>,
 }
 
-/// A name compared without case, accents or punctuation (finding a checked concept by its name).
-fn name_key(r#type: &str, name: &str) -> String {
-    let plain = re!(r"\p{M}", "gu").replace(&str16::nfkd(name), "").to_lowercase();
-    format!("{type}\0{}", str16::trim(&re!(r"[^\p{L}\p{N}]+", "gu").replace(&plain, " ")))
-}
-
 /// One word of letters, digits, "_", "." or "-": the shape of a handle.
 fn has_handle_shape(text: &str) -> bool {
     re!(r"^[\p{L}\p{N}_.-]{3,}$", "u").test(text)
@@ -749,13 +743,13 @@ pub async fn plan_concept_merges(input: ConceptMergePlanInput) -> ConceptMergePl
     let mut by_name: HashMap<String, Vec<&PlanConcept>> = HashMap::new();
     if !input.checked.is_empty() || !input.rejected.is_empty() {
         for concept in &input.concepts {
-            by_name.entry(name_key(&concept.r#type, &concept.name)).or_default().push(concept);
+            by_name.entry(concept_name_key(&concept.r#type, &concept.name)).or_default().push(concept);
         }
     }
     let current = |id: &str, r#type: Option<&str>, name: Option<&str>| -> Vec<&PlanConcept> {
         match (by_id.get(id), r#type.zip(name)) {
             (Some(concept), _) => vec![*concept],
-            (None, Some((r#type, name))) => by_name.get(&name_key(r#type, name)).cloned().unwrap_or_default(),
+            (None, Some((r#type, name))) => by_name.get(&concept_name_key(r#type, name)).cloned().unwrap_or_default(),
             (None, None) => vec![],
         }
     };

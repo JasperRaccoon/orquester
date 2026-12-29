@@ -218,13 +218,13 @@ pub async fn compute_update_preview(options: ComputeUpdatePreviewOptions) -> Res
         nothing_to_update,
         file_changes: KnowledgeGraphUpdateFileChanges {
             added: list_of(added),
-            updated: changed.list_of(updated).await,
+            updated: changed.list_of(updated).await?,
             removed: list_of(removed),
             collections: KnowledgeGraphUpdateCollectionChanges { added: collections_added, renamed: collections_renamed, removed: collections_removed },
         },
         local_changes: KnowledgeGraphUpdateLocalChanges {
             own: list_of(own),
-            edited: changed.list_of(edited).await,
+            edited: changed.list_of(edited).await?,
             deleted: list_of(deleted),
             collections: collections_here,
         },
@@ -270,7 +270,7 @@ struct ChangedLists<'a> {
 }
 impl ChangedLists<'_> {
     /// The listed documents with what differs; the body diffed (from the copy's text to the file's) for these only.
-    async fn list_of(&self, mut docs: Vec<Changed<'_>>) -> KnowledgeGraphUpdateList<KnowledgeGraphUpdateChangedDoc> {
+    async fn list_of(&self, mut docs: Vec<Changed<'_>>) -> Result<KnowledgeGraphUpdateList<KnowledgeGraphUpdateChangedDoc>> {
         let count = docs.len() as i64;
         docs.sort_by(|a, b| by_title(&a.doc, &b.doc));
         docs.truncate(KNOWLEDGE_GRAPH_UPDATE_LIST_MAX);
@@ -280,12 +280,12 @@ impl ChangedLists<'_> {
             if !items.is_empty() {
                 promise::tick().await;
             }
-            items.push(self.item(changed).await);
+            items.push(self.item(changed).await?);
         }
-        KnowledgeGraphUpdateList { count, items }
+        Ok(KnowledgeGraphUpdateList { count, items })
     }
 
-    async fn item(&self, Changed { doc, changed_in, file, copy }: Changed<'_>) -> KnowledgeGraphUpdateChangedDoc {
+    async fn item(&self, Changed { doc, changed_in, file, copy }: Changed<'_>) -> Result<KnowledgeGraphUpdateChangedDoc> {
         use KnowledgeGraphUpdateField as Field;
         let (file, copy) = (&file.meta, &copy.meta);
         let sources = |collections: &[String], source_id_of: &SourceIds| source_ids(collections, |id| source_id_of.get(id).map(ToString::to_string));
@@ -302,19 +302,19 @@ impl ChangedLists<'_> {
         ];
         let body = if body_changed {
             let ComputeUpdatePreviewOptions { appdir, copy_dir, unpacked_dir, .. } = self.options;
-            let before = read_graph_entry_body(appdir, copy_dir, &doc.id).await;
-            let after = read_graph_entry_body(appdir, unpacked_dir, &doc.id).await;
+            let before = read_graph_entry_body(appdir, copy_dir, &doc.id).await?;
+            let after = read_graph_entry_body(appdir, unpacked_dir, &doc.id).await?;
             Some(paragraph_diff(&before, &after, Some(KNOWLEDGE_GRAPH_UPDATE_DIFF_MAX_CHARS)))
         } else {
             None
         };
-        KnowledgeGraphUpdateChangedDoc {
+        Ok(KnowledgeGraphUpdateChangedDoc {
             doc,
             changed_in,
             fields: fields.into_iter().filter(|(_, differs)| *differs).map(|(field, _)| field).collect(),
             title_here: (copy.title != file.title).then(|| copy.title.clone()),
             body,
-        }
+        })
     }
 }
 

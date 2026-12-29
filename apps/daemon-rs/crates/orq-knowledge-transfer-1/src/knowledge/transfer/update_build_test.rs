@@ -312,6 +312,28 @@ async fn keep_own_merges_undone_in_the_copy_stay_undone_and_the_files_merges_the
     assert_eq!(merges.unreadable.rejected, [json!("unreadable")]);
 }
 
+/// keep-own: a merge undone in the copy stays undone when the file's concepts have other ids
+#[rt::test]
+async fn keep_own_a_merge_undone_in_the_copy_stays_undone_when_the_files_concepts_have_other_ids() {
+    let f = fixture().await;
+    let undone = json!({
+        "id": "cm_undone2", "type": "Party", "concepts": ["party-globex", "party-globexltd"], "names": ["Globex", "Globex Ltd."], "rejectedAt": ""
+    });
+    put(join(&[&f.copy_dir, "concept-merges.json"]), json::stringify(&json!({ "version": 1, "merges": [], "rejected": [undone] }))).await;
+    let nodes = [("party-1", "Party", "GLOBEX"), ("party-2", "Party", "Globex Ltd"), ("party-3", "Party", "Globex Group"), ("brand-1", "Brand", "Globex Ltd")];
+    let nodes = nodes.map(|(id, r#type, name)| json::stringify(&json!({ "id": id, "type": r#type, "attributes": { "name": { "value": name, "confidence": 1 } } })));
+    put(join(&[&f.dir, "mykg", "mykg_sessions", SESSION, "output", "nodes.jsonl"]), nodes.join("\n")).await;
+    let merge = |id: &str, into: &str, merged: [&str; 2]| json!({ "id": id, "type": "Party", "into": into, "merged": merged, "similarity": 0.9, "createdAt": "" });
+    let merges = [merge("cm_again", "party-2", ["party-3", "party-1"]), merge("cm_fine", "party-1", ["party-3", "brand-1"])];
+    put(join(&[&f.dir, "concept-merges.json"]), json::stringify(&json!({ "version": 1, "merges": merges }))).await;
+
+    f.build(KnowledgeGraphUpdateMode::KeepOwn).await;
+
+    let file = parse_knowledge_concept_merges_file(&read_json(&f.dir, "concept-merges.json").await).unwrap();
+    assert_eq!(file.merges.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["cm_fine"]);
+    assert_eq!(json::to_value(&file.rejected), json!([undone]));
+}
+
 #[rt::test]
 async fn both_choices_write_a_baseline_of_exactly_the_files_entries_as_the_file_has_them_over_the_sources_collections() {
     for mode in [KnowledgeGraphUpdateMode::KeepOwn, KnowledgeGraphUpdateMode::Mirror] {

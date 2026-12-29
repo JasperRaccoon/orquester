@@ -2,12 +2,13 @@
 //!
 //! The limits of an entry's and a collection's fields. Every refusal is a `KnowledgeError`; `where_` names the item in its message. Lengths are
 //! in UTF-16 units.
-use super::errors::KnowledgeError;
+use super::errors::{KnowledgeError, invalid};
 use orq_api_5::api_pkg::{
     KNOWLEDGE_COLLECTION_DESCRIPTION_MAX, KNOWLEDGE_COLLECTION_NAME_MAX, KNOWLEDGE_ENTRY_MAX_BYTES, KNOWLEDGE_TITLE_MAX, KnowledgeErrorCode,
 };
 use rt::url::Url;
-use rt::{Error, Result, date, re, str16};
+use rt::{Result, date, re, str16};
+use std::borrow::Cow;
 
 pub const KNOWLEDGE_KIND_MAX: usize = 40;
 pub const KNOWLEDGE_AUTHOR_MAX: usize = 120;
@@ -15,10 +16,6 @@ pub const KNOWLEDGE_HANDLE_MAX: usize = 64;
 pub const KNOWLEDGE_URL_MAX: usize = 2_048;
 /// A derived title (no title given) is the body's first line, cut to this.
 const DERIVED_TITLE_MAX: usize = 80;
-
-fn invalid(message: String) -> Error {
-    KnowledgeError::new(KnowledgeErrorCode::Invalid, message).into()
-}
 
 /// `value.normalize("NFC").replace(/\s+/g, " ").trim()`.
 fn one_line(value: &str) -> String {
@@ -51,6 +48,12 @@ pub fn check_title(title: &str, where_: &str) -> Result<String> {
     Ok(clean)
 }
 
+/// The first `max` UTF-16 units of a longer text, one fewer when the cut would keep half a surrogate pair.
+pub fn head_units(text: &str, max: usize) -> Cow<'_, str> {
+    let half = max.checked_sub(1).and_then(|last| str16::char_code_at(text, last)).is_some_and(|unit| (0xd800..=0xdbff).contains(&unit));
+    str16::slice(text, 0, max as i64 - i64::from(half))
+}
+
 /// A title from the body's first meaningful line (Markdown markers dropped).
 pub fn derive_title(body: &str) -> String {
     for line in body.split('\n') {
@@ -60,7 +63,7 @@ pub fn derive_title(body: &str) -> String {
             continue;
         }
         if str16::len(&text) > DERIVED_TITLE_MAX {
-            return format!("{}…", str16::trim_end(&str16::slice(&text, 0, DERIVED_TITLE_MAX as i64 - 1)));
+            return format!("{}…", str16::trim_end(&head_units(&text, DERIVED_TITLE_MAX - 1)));
         }
         return text;
     }

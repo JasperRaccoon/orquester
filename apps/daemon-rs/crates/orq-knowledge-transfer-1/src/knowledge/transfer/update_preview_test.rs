@@ -1,7 +1,7 @@
 //! Port of apps/daemon/src/knowledge/transfer/update-preview.test.ts
 use super::{ComputeUpdatePreviewOptions, ComputedUpdatePreview, collection_id_for_copy, compute_update_preview};
 use crate::knowledge::store::entry_file::serialize_entry_file;
-use crate::knowledge::transfer::baseline::{BaselineOfOptions, baseline_of};
+use crate::knowledge::transfer::baseline::{BaselineOfOptions, baseline_of, read_graph_entry_body};
 use crate::knowledge::transfer::graph_file::{GraphFileCollectionName, UnpackedGraphCollection, UnpackedGraphCounts, UnpackedGraphFile, UnpackedGraphRecord};
 use crate::knowledge::transfer::update_plan::{KnowledgeGraphUpdatePlan, KnowledgeGraphUpdatePlanCounts};
 use orq_api_5::api_pkg::{
@@ -490,6 +490,19 @@ async fn a_document_of_the_copy_that_cannot_be_read_refuses_the_preview() {
     let scenario = Scenario { unreadable: Some(eid("own")), ..Scenario::default() };
     let refused = try_preview(root.path(), scenario).await.map(|_| ()).unwrap_err();
     assert_eq!(refused.code(), Some("EISDIR"));
+}
+
+/// a document's text that cannot be read is an error, not an empty text; one that is gone is empty
+#[rt::test]
+async fn a_documents_text_that_cannot_be_read_is_an_error() {
+    let dir = temp_dir("kg-update-preview-");
+    let root = dir.path();
+    let (malformed, unreadable) = (eid("malformed"), eid("unreadable"));
+    mkdir(&join(&[root, "entries", &format!("{unreadable}.md")]), MkdirOptions::RECURSIVE).await.unwrap();
+    write_file(&join(&[root, "entries", &format!("{malformed}.md")]), "no frontmatter").await.unwrap();
+    assert_eq!(read_graph_entry_body(root, root, &unreadable).await.unwrap_err().code(), Some("EISDIR"));
+    read_graph_entry_body(root, root, &malformed).await.unwrap_err();
+    assert_eq!(read_graph_entry_body(root, root, &eid("gone")).await.unwrap(), "");
 }
 
 #[rt::test]

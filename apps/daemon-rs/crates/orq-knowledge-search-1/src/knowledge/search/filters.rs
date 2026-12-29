@@ -4,9 +4,9 @@
 //! per entry inside the same predicate as visibility, so
 //! filtering happens while ranking, never after it.
 use indexmap::IndexSet;
-use orq_api_5::api_pkg::{KNOWLEDGE_FILTER_MAX_VALUES, KnowledgeEntryMeta, KnowledgeErrorCode, KnowledgeSearchFilters};
-use orq_knowledge_linking_1::knowledge::store::errors::KnowledgeError;
-use rt::{Error, Result, date, intl, json, re, sort, str16};
+use orq_api_5::api_pkg::{KNOWLEDGE_FILTER_MAX_VALUES, KnowledgeEntryMeta, KnowledgeSearchFilters};
+use orq_knowledge_linking_1::knowledge::store::errors::invalid;
+use rt::{Result, date, intl, json, re, sort, str16};
 use std::cmp::Ordering;
 
 /// A validated, normalized filter set; `None` fields are not filtered on.
@@ -29,10 +29,6 @@ pub fn normalize_author(value: &str) -> String {
 
 fn normalize_kind(value: &str) -> String {
     str16::one_line(value).to_lowercase()
-}
-
-fn invalid(message: String) -> Error {
-    KnowledgeError::new(KnowledgeErrorCode::Invalid, message).into()
 }
 
 fn list(values: Option<&[String]>, what: &str, normalize: fn(&str) -> String, check: Option<fn(&str) -> bool>) -> Result<Option<IndexSet<String>>> {

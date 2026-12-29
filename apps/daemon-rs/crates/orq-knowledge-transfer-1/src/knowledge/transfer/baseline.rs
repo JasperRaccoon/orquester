@@ -17,7 +17,7 @@ use orq_config_3::config_pkg::{
     parse_knowledge_graph_baseline, serialize_knowledge_graph_baseline,
 };
 use rt::date::Date;
-use rt::fs::{read_file_to_string, readdir};
+use rt::fs::readdir;
 use rt::path::join;
 use rt::{Result, crypto, json, promise, str16};
 use serde_json::json;
@@ -101,11 +101,10 @@ pub async fn read_graph_entry_metas(appdir: &str, graph_dir: &str) -> Result<Ind
     Ok(out)
 }
 
-/// One entry's body as its file has it; "" when the file no longer reads.
-pub async fn read_graph_entry_body(appdir: &str, graph_dir: &str, id: &str) -> String {
-    let path = join(&[&knowledge_entries_dir(appdir, Some(graph_dir)), &format!("{id}.md")]);
-    let read = read_file_to_string(&path).await.and_then(|text| parse_entry_file(&text, id));
-    read.map(|parsed| parsed.body).unwrap_or_default()
+/// One entry's body as its file has it; "" when the file is gone. One that does not read fails: "" would show its whole text as added or removed.
+pub async fn read_graph_entry_body(appdir: &str, graph_dir: &str, id: &str) -> Result<String> {
+    let text = read_text_or_null(&join(&[&knowledge_entries_dir(appdir, Some(graph_dir)), &format!("{id}.md")])).await?;
+    text.map_or_else(|| Ok(String::new()), |text| Ok(parse_entry_file(&text, id)?.body))
 }
 
 /// Options of [`baseline_of`].

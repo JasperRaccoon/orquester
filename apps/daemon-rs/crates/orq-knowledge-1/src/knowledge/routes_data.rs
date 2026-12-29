@@ -12,7 +12,7 @@ use orq_api_5::api_pkg::{
 };
 use orq_api_agent_chat_13::api_pkg::agent_chat::CallerPrincipal;
 use orq_knowledge_linking_1::knowledge::ports::{KnowledgeEntryChangeKind, KnowledgeEntryMirror, KnowledgeStorePort};
-use orq_knowledge_linking_1::knowledge::store::errors::{KnowledgeError, KnowledgeLogger, knowledge_framework_error, parse};
+use orq_knowledge_linking_1::knowledge::store::errors::{KnowledgeError, KnowledgeLogger, knowledge_framework_error, not_found, parse};
 use orq_knowledge_search_1::knowledge::search::concept_merges::KnowledgeConceptMerges;
 use orq_knowledge_search_1::knowledge::search::facets::compute_knowledge_facets;
 use orq_knowledge_search_1::knowledge::search::filters::{entry_matches_filter, parse_knowledge_filters};
@@ -255,10 +255,6 @@ fn parse_query<T: DeserializeOwned>(schema: &Schema, request: &Request) -> Resul
 /// `?sessionId=`.
 fn session_of(request: &Request) -> Result<Option<String>> {
     parse_query::<Value>(&SESSION_QUERY_SCHEMA, request).map(|(_, session_id)| session_id)
-}
-
-fn not_found(message: impl Into<String>) -> Error {
-    KnowledgeError::new(KnowledgeErrorCode::NotFound, message).into()
 }
 
 /// The calling chat: an in-chat agent's server-stamped principal, else the request's `sessionId`; `None`: the user.
@@ -594,7 +590,9 @@ fn register_data_routes(app: &Fastify, routes: &Routes) {
         routes.handle(|routes, request, _reply| async move {
             let (query, session) = parse_query::<KnowledgeGraphQuery>(&GRAPH_QUERY_SCHEMA, &request)?;
             let ctx = routes.context(&request, session.as_deref(), None).await?;
-            Ok(Payload::json(&ctx.search.graph_view(&query, &ctx.visibility)?))
+            let scope = ctx.narrowed(&refs_of(query.collections.as_deref()))?;
+            let options = KnowledgeGraphWalkOptions { focus: query.focus, depth: query.depth, limit: query.limit };
+            Ok(Payload::json(&ctx.search.graph_view(options, &scope)?))
         }),
     );
 

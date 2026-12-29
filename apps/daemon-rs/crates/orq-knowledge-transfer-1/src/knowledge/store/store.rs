@@ -19,7 +19,7 @@ use orq_config_3::config_pkg::{
     knowledge_entries_dir, knowledge_mykg_input_dir, parse_knowledge_collections_config, read_knowledge_link_context, serialize_knowledge_collections_file,
 };
 use orq_knowledge_linking_1::knowledge::ports::{KnowledgeEntryChange, KnowledgeEntryChangeKind, KnowledgeEntryMirror, KnowledgeStorePort};
-use orq_knowledge_linking_1::knowledge::store::errors::{KnowledgeError, KnowledgeLogger};
+use orq_knowledge_linking_1::knowledge::store::errors::{KnowledgeError, KnowledgeLogger, invalid, not_found};
 use orq_knowledge_linking_1::knowledge::store::validate::{
     check_author, check_body, check_collection_description, check_collection_name, check_handle, check_kind, check_posted_at, check_title, check_url, derive_title,
 };
@@ -127,14 +127,6 @@ fn entry_id_of(name: &str) -> Option<&str> {
 /// The labels of `lists` in order, each once.
 fn union<'a>(lists: impl IntoIterator<Item = &'a Vec<String>>) -> Vec<String> {
     lists.into_iter().flatten().collect::<IndexSet<_>>().into_iter().cloned().collect()
-}
-
-fn invalid(message: impl Into<String>) -> Error {
-    KnowledgeError::new(KnowledgeErrorCode::Invalid, message).into()
-}
-
-fn not_found(message: impl Into<String>) -> Error {
-    KnowledgeError::new(KnowledgeErrorCode::NotFound, message).into()
 }
 
 /// The knowledge base's durable record: `entries/<id>.md` (frontmatter + verbatim body), `collections.json`, and the
@@ -730,9 +722,15 @@ impl KnowledgeStore {
     /// One delete, already on the chain.
     async fn remove_entry(&self, id: &str) -> Result<()> {
         let stored = self.stored(id).ok_or_else(|| not_found("No such entry."))?;
-        remove_if_exists(&self.entry_path(id)).await?;
+        // The mirror first: when either file stays the entry is as it was, and the same delete can be sent again.
         remove_if_exists(&self.mirror_path(id)).await?;
         self.mirror_digest.borrow_mut().remove(id);
+        if let Err(error) = remove_if_exists(&self.entry_path(id)).await {
+            if let Ok(Some(body)) = self.read_body(id).await {
+                let _ = self.write_mirror(&stored.meta, &body).await;
+            }
+            return Err(error);
+        }
         self.unindex(id, &stored.meta.content_hash, stored.url_key.as_deref());
         self.entries.borrow_mut().shift_remove(id);
         self.meta_cache.take();

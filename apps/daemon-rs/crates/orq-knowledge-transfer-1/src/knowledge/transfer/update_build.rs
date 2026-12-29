@@ -5,20 +5,22 @@
 use super::baseline::{BaselineOfOptions, baseline_of, entry_file_names, write_graph_baseline};
 use super::update_plan::KnowledgeGraphUpdatePlan;
 use crate::knowledge::store::entry_file::{ParsedEntryFile, parse_entry_file, serialize_entry_file};
+use crate::knowledge::search::text::{attribute_text, concept_name_key};
+use orq_knowledge_linking_1::knowledge::linking::mykg_files::mykg_session_paths;
 use orq_knowledge_linking_1::knowledge::store::fs::{read_text_or_null, write_file_atomic};
-use indexmap::IndexSet;
+use indexmap::{IndexMap, IndexSet};
 use orq_api_5::api_pkg::{KNOWLEDGE_COLLECTION_NAME_MAX, KnowledgeGraphUpdateMode, KnowledgeLinkState};
 use orq_config_3::config_pkg::{
     KnowledgeCollectionRecordConfig, KnowledgeCollectionsFile, KnowledgeConceptMergesFile, KnowledgeLinkingStateRead, empty_knowledge_concept_merges_file,
     empty_knowledge_linking_state, is_knowledge_entry_id, knowledge_collections_path, knowledge_concept_merges_path, knowledge_entries_dir,
-    knowledge_state_path, parse_knowledge_collections_config, parse_knowledge_concept_merges_file, read_knowledge_linking_state,
+    knowledge_mykg_dir, knowledge_state_path, parse_knowledge_collections_config, parse_knowledge_concept_merges_file, read_knowledge_linking_state,
     serialize_knowledge_collections_file, serialize_knowledge_concept_merges_file, serialize_knowledge_linking_state,
 };
 use rt::date::Date;
 use rt::fs::{MkdirOptions, WriteFileOptions, mkdir, write_file_with};
 use rt::path::join;
 use rt::{Result, json, promise, str16};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 /// Entry files read or written at once.
@@ -109,7 +111,7 @@ pub async fn build_updated_graph(options: BuildUpdatedGraphOptions) -> Result<Bu
     }
 
     // e. What was undone here stays undone.
-    keep_undone_merges(&knowledge_concept_merges_path(&appdir, in_copy), &knowledge_concept_merges_path(&appdir, in_dir)).await?;
+    keep_undone_merges(&appdir, &copy_dir, &dir).await?;
 
     Ok(BuiltUpdatedGraph { linking: copied.len() as i64 })
 }
@@ -259,10 +261,30 @@ async fn read_merges(path: &str) -> Result<Option<KnowledgeConceptMergesFile>> {
     Ok(text.and_then(|text| parse_knowledge_concept_merges_file(&json::parse(&text).ok()?).ok()))
 }
 
+/// The key ([`concept_name_key`]) of every concept of the graph in `dir`, by id; none before its first link.
+async fn concept_keys(appdir: &str, dir: &str) -> Result<IndexMap<String, String>> {
+    let mut keys = IndexMap::new();
+    let Some(state) = read_text_or_null(&knowledge_state_path(appdir, Some(dir))).await? else { return Ok(keys) };
+    let (KnowledgeLinkingStateRead::Current { state } | KnowledgeLinkingStateRead::Newer { state, .. }) = read_knowledge_linking_state(&json::parse(&state)?)?;
+    let Some(session) = state.session else { return Ok(keys) };
+    let nodes = read_text_or_null(&mykg_session_paths(&knowledge_mykg_dir(appdir, Some(dir)), &session).nodes).await?;
+    for line in nodes.iter().flat_map(|nodes| nodes.split('\n')) {
+        let Ok(node) = json::parse(line) else { continue };
+        let (Some(id), Some(r#type)) = (node["id"].as_str(), node["type"].as_str()) else { continue };
+        if !keys.contains_key(id) {
+            let name = attribute_text(&node["attributes"]["name"]);
+            keys.insert(id.to_owned(), concept_name_key(r#type, name.as_deref().unwrap_or(id)));
+        }
+    }
+    Ok(keys)
+}
+
 /// The copy's undone merges kept undone: its rejections the file lacks are added, and the file's merges one of them forbids (two of the merge's
-/// concepts in one rejection, as `search/concept_merges.rs` reads them) are dropped, so they are not applied again.
-async fn keep_undone_merges(copy_path: &str, dir_path: &str) -> Result<()> {
-    let mut rejected = read_merges(copy_path).await?.map(|copy| copy.rejected).unwrap_or_default();
+/// concepts in one rejection, one whose id the file's graph lacks found by its name, as `search/concept_merges.rs` reads them) are dropped, so
+/// they are not applied again.
+async fn keep_undone_merges(appdir: &str, copy_dir: &str, dir: &str) -> Result<()> {
+    let dir_path = &knowledge_concept_merges_path(appdir, Some(dir));
+    let mut rejected = read_merges(&knowledge_concept_merges_path(appdir, Some(copy_dir))).await?.map(|copy| copy.rejected).unwrap_or_default();
     if rejected.is_empty() {
         return Ok(());
     }
@@ -271,9 +293,29 @@ async fn keep_undone_merges(copy_path: &str, dir_path: &str) -> Result<()> {
     // A file a newer build wrote is not this build's to rewrite (the daemon then applies no merges).
     let Some(mut file) = file else { return Ok(()) };
     let merges_before = file.merges.len();
+    let named = merges_before > 0 && rejected.iter().any(|rejection| rejection.names.iter().flatten().any(|name| !name.is_empty()));
+    let keys = if named { concept_keys(appdir, dir).await? } else { IndexMap::new() };
+    let mut ids_of_key: HashMap<&str, Vec<&str>> = HashMap::new();
+    for (id, key) in &keys {
+        ids_of_key.entry(key).or_default().push(id);
+    }
+    // Per undone concept, the ids it has in the file's graph (concepts that share its name all stand for it).
+    let mut undone: Vec<Vec<Vec<&str>>> = Vec::new();
+    for rejection in &rejected {
+        let names = rejection.names.iter().flatten().map(String::as_str).chain(std::iter::repeat(""));
+        let ids_of = |(id, name): (&'_ String, &str)| {
+            let known = name.is_empty() || keys.contains_key(id);
+            let found = if known { None } else { ids_of_key.get(concept_name_key(&rejection.r#type, name).as_str()) };
+            found.cloned()
+        };
+        undone.push(rejection.concepts.iter().zip(names).map(|(id, name)| ids_of((id, name)).unwrap_or_else(|| vec![id.as_str()])).collect());
+    }
     file.merges.retain(|merge| {
-        let concepts: HashSet<&String> = std::iter::once(&merge.into).chain(&merge.merged).collect();
-        !rejected.iter().any(|rejection| concepts.iter().filter(|concept| rejection.concepts.contains(**concept)).count() >= 2)
+        let concepts: HashSet<&str> = std::iter::once(&merge.into).chain(&merge.merged).map(String::as_str).collect();
+        !undone.iter().any(|rejection| {
+            let held: Vec<Vec<&str>> = rejection.iter().map(|ids| ids.iter().copied().filter(|id| concepts.contains(id)).collect()).collect();
+            held.iter().enumerate().any(|(i, ids)| held[i + 1..].iter().flatten().any(|other| ids.iter().any(|id| id != other)))
+        })
     });
     let known: HashSet<&String> = file.rejected.iter().map(|rejection| &rejection.id).collect();
     rejected.retain(|rejection| !known.contains(&rejection.id));

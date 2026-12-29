@@ -43,6 +43,14 @@ impl KnowledgeError {
         Self { code, message: message.into(), status }
     }
 }
+/// A `KNOWLEDGE_INVALID` refusal.
+pub fn invalid(message: impl Into<String>) -> Error {
+    KnowledgeError::new(KnowledgeErrorCode::Invalid, message).into()
+}
+/// A `KNOWLEDGE_NOT_FOUND` refusal.
+pub fn not_found(message: impl Into<String>) -> Error {
+    KnowledgeError::new(KnowledgeErrorCode::NotFound, message).into()
+}
 impl ErrorClass for KnowledgeError {
     fn name(&self) -> Cow<'static, str> {
         "KnowledgeError".into()
@@ -81,7 +89,7 @@ pub fn parse<T: DeserializeOwned>(schema: &Schema, value: Option<Value>, what: &
         let issue = error.first();
         let place = issue.filter(|issue| !issue.path.is_empty()).map_or_else(String::new, |issue| format!("{}: ", issue.path_join(".")));
         let message = issue.map_or("invalid", |issue| &issue.message);
-        KnowledgeError::new(KnowledgeErrorCode::Invalid, format!("Invalid {what} — {place}{message}."))
+        invalid(format!("Invalid {what} — {place}{message}."))
     })?;
     json::from_value(parsed)
 }

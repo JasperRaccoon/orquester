@@ -8,7 +8,7 @@ use orq_knowledge_search_3::knowledge::search::test_fakes::silent_logger;
 use rt::fs::{MkdirOptions, exists, mkdir, read_file_to_string, readdir, rename, rm, write_file};
 use rt::path::join;
 use rt::re;
-use rt::testing::temp_dir;
+use rt::testing::{temp_dir, write as put};
 use serde_json::{Value, json};
 use std::cell::Cell;
 
@@ -17,12 +17,6 @@ const IMPORTED_ENTRY: &str = "---\nid: ke_bbbbbbbbbbbb\n---\nbody\n";
 
 async fn open(appdir: &str) -> Rc<KnowledgeGraphRegistry> {
     KnowledgeGraphRegistry::open(KnowledgeGraphRegistryOptions { appdir: appdir.to_owned(), now: None, logger: Some(silent_logger()) }).await.unwrap()
-}
-
-/// `mkdir -p` of its directory, then the file.
-async fn put(path: &str, text: &str) {
-    mkdir(&rt::path::dirname(path), MkdirOptions::RECURSIVE).await.unwrap();
-    write_file(path, text).await.unwrap();
 }
 
 async fn read(path: &str) -> String {
@@ -76,10 +70,10 @@ async fn legacy_base(appdir: &str) -> (String, String) {
     let dir = knowledge_graph_plugin_dir(appdir);
     let entry = join(&[&dir, "entries", "ke_aaaaaaaaaaaa.md"]);
     let runtime = join(&[&knowledge_runtime_dir(appdir), "versions", "marker"]);
-    put(&entry, "---\nid: ke_aaaaaaaaaaaa\n---\nbody\n").await;
-    put(&join(&[&dir, "collections.json"]), r#"{"version":1,"collections":[]}"#).await;
-    put(&join(&[&dir, "state.json"]), "{}").await;
-    put(&runtime, "runtime").await;
+    put(&entry, "---\nid: ke_aaaaaaaaaaaa\n---\nbody\n");
+    put(&join(&[&dir, "collections.json"]), r#"{"version":1,"collections":[]}"#);
+    put(&join(&[&dir, "state.json"]), "{}");
+    put(&runtime, "runtime");
     (entry, runtime)
 }
 
@@ -150,7 +144,7 @@ async fn a_graph_whose_record_is_lost_or_unreadable_comes_back_private() {
     let first = open(appdir).await;
     let legal = first.create(CreateKnowledgeGraphRequest { global_chats: Some(true), ..named("Legal") }).await.unwrap();
     let entry = join(&[&legal.dir, "entries", "ke_bbbbbbbbbbbb.md"]);
-    put(&entry, "x").await;
+    put(&entry, "x");
 
     // Both records are damaged after graphs existed: Main was open, Legal was open.
     let plugin_dir = knowledge_graph_plugin_dir(appdir);
@@ -222,9 +216,9 @@ async fn deleting_a_graph_removes_that_graph_only() {
     let registry = open(appdir).await;
     let legal = registry.create(named("Legal")).await.unwrap();
     let legal_entry = join(&[&legal.dir, "entries", "ke_bbbbbbbbbbbb.md"]);
-    put(&legal_entry, "x").await;
+    put(&legal_entry, "x");
 
-    put(&join(&[&knowledge_graph_plugin_dir(appdir), "origin.json"]), "{}").await;
+    put(&join(&[&knowledge_graph_plugin_dir(appdir), "origin.json"]), "{}");
 
     // The root graph goes: its entries, collections, state and baseline, never runtime/ or graphs/.
     assert!(registry.remove(KNOWLEDGE_ROOT_GRAPH_ID).await.unwrap());
@@ -256,7 +250,7 @@ async fn a_deletion_the_daemon_did_not_finish_is_finished_at_the_next_start() {
     let appdir = home.path();
     let registry = open(appdir).await;
     let legal = registry.create(named("Legal")).await.unwrap();
-    put(&join(&[&legal.dir, "entries", "ke_bbbbbbbbbbbb.md"]), "x").await;
+    put(&join(&[&legal.dir, "entries", "ke_bbbbbbbbbbbb.md"]), "x");
     // Marked deleted, then the daemon stops before the files go.
     assert!(registry.remove(&legal.info.id).await.unwrap());
     assert!(exists(&legal.dir).await);
@@ -276,7 +270,7 @@ async fn what_a_removal_cut_short_leaves_is_never_read_as_a_graph() {
     let legal = registry.create(named("Legal")).await.unwrap();
     // The daemon stopped while removing the moved-aside directory: its record is gone, its entries are not.
     let aside = format!(".deleted-{}-1", legal.info.id);
-    put(&join(&[&graphs_dir, &aside, "entries", "ke_bbbbbbbbbbbb.md"]), "x").await;
+    put(&join(&[&graphs_dir, &aside, "entries", "ke_bbbbbbbbbbbb.md"]), "x");
     registry.remove(&legal.info.id).await.unwrap();
     registry.remove_files(&legal.info.id).await.unwrap();
     assert_eq!(names(&graphs_dir).await, [aside], "the graph's own directory is gone whole");
@@ -301,7 +295,7 @@ async fn at_most_so_many_graphs() {
 /// A graph file unpacked where an import leaves it: a `graphs/.transfer-…` directory with the graph's own files.
 async fn unpacked_import(appdir: &str, name: &str) -> String {
     let dir = knowledge_graph_transfer_path(appdir, name);
-    put(&join(&[&dir, "entries", "ke_bbbbbbbbbbbb.md"]), IMPORTED_ENTRY).await;
+    put(&join(&[&dir, "entries", "ke_bbbbbbbbbbbb.md"]), IMPORTED_ENTRY);
     dir
 }
 
@@ -439,7 +433,7 @@ async fn an_imported_graph_is_marked_a_copy() {
 /// A copy as an update builds it: a `graphs/.transfer-…` directory with the new files.
 async fn built_update(appdir: &str, name: &str, body: &str) -> String {
     let dir = knowledge_graph_transfer_path(appdir, name);
-    put(&join(&[&dir, "entries", "ke_cccccccccccc.md"]), body).await;
+    put(&join(&[&dir, "entries", "ke_cccccccccccc.md"]), body);
     dir
 }
 
@@ -525,7 +519,7 @@ async fn deleting_a_copy_removes_what_an_update_of_it_left_aside() {
     // The replaced directory could not be removed when the update was applied.
     let replaced = join(&[&graphs_dir, &format!(".replaced-{}-1000", copy.info.id)]);
     for file in ["graph.json", "entries/ke_bbbbbbbbbbbb.md"] {
-        put(&join(&[&replaced, file]), &read(&join(&[&copy.dir, file])).await).await;
+        put(&join(&[&replaced, file]), &read(&join(&[&copy.dir, file])).await);
     }
     registry.remove(&copy.info.id).await.unwrap();
     registry.remove_files(&copy.info.id).await.unwrap();

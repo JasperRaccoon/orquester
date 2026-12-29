@@ -428,12 +428,12 @@ async fn read_views_respect_visibility() {
     assert_eq!(f.search.item("tool-stripe", &seo).await.unwrap(), None);
     assert!(matches!(f.search.item(ALT, &ALL).await.unwrap().unwrap().item, KnowledgeItem::Entry { .. }));
 
-    let saas = KnowledgeGraphQuery { collections: Some(SAAS.into()), ..Default::default() };
-    let graph = f.search.graph_view(&saas, &ALL).unwrap();
+    let saas = [SAAS.to_owned()];
+    let graph = f.search.graph_view(Default::default(), &f.search.scope(&ALL, Some(&saas))).unwrap();
     assert_eq!(sorted(graph.nodes.iter().map(|node| &node.concept_ref.id)), ["tactic-comparison-tables", "tool-stripe"]);
-    assert_eq!(refusal(f.search.graph_view(&saas, &seo)).0, UnknownCollection);
-    let stripe = KnowledgeGraphQuery { focus: Some("tool-stripe".into()), ..Default::default() };
-    assert_eq!(refusal(f.search.graph_view(&stripe, &seo)).0, NotFound);
+    assert_eq!(refusal(f.search.resolve_visible(&saas, &seo, true)).0, UnknownCollection);
+    let stripe = KnowledgeGraphWalkOptions { focus: Some("tool-stripe".into()), ..Default::default() };
+    assert_eq!(refusal(f.search.graph_view(stripe, &f.search.scope(&seo, None))).0, NotFound);
     f.search.stop().await;
 }
 
@@ -619,7 +619,7 @@ async fn a_concept_merged_into_a_hidden_one_is_shown_as_itself() {
     assert_eq!(concept.concept.concept_ref.id, "tool-tables");
     assert_no_leak(format!("{concept:?}"));
     assert_eq!(f.search.concept_detail("tool-stripe", &seo).await, None);
-    assert_no_leak(format!("{:?}", f.search.graph_view(&Default::default(), &seo).unwrap()));
+    assert_no_leak(format!("{:?}", f.search.graph_view(Default::default(), &f.search.scope(&seo, None)).unwrap()));
     // The user sees the merge as it is.
     assert_eq!(f.concept("tool-tables", &ALL).await.concept.concept_ref.id, "tool-stripe");
     f.search.stop().await;

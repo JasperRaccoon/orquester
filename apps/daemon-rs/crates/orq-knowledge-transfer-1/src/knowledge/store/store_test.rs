@@ -396,6 +396,33 @@ async fn an_edit_whose_mirror_file_cannot_be_written_changes_nothing() {
     assert!(read(&mirror).await.contains("New text."));
 }
 
+/// a delete whose mirror file cannot be removed keeps the entry, and the same delete sent again is taken
+#[rt::test]
+async fn a_delete_whose_mirror_file_cannot_be_removed_keeps_the_entry() {
+    let env = setup();
+    let (store, changes) = env.open().await;
+    store.create_collection(named("SEO")).await.unwrap();
+    let results = store.save(save(vec![item(POST, &["SEO"]), item("Something else entirely.", &["SEO"])])).await.unwrap().results;
+    let (id, other) = (&results[0].entry_id, &results[1].entry_id);
+    let mirror = env.mirror_of(id);
+    let before = store.get_entry(id).await.unwrap();
+    changes.borrow_mut().clear();
+
+    // A directory stands in for any I/O error.
+    rm(&mirror, RmOptions::default()).await.unwrap();
+    mkdir(&mirror, MkdirOptions::default()).await.unwrap();
+    store.delete_entry(id).await.unwrap_err();
+    let merged = store.merge_entries(KnowledgeMergeRequest { keep: Some(other.clone()), ..merge(&[id, other]) }).await.unwrap();
+    assert_eq!(merged.not_deleted.iter().map(|kept| (&kept.id, kept.message.as_str())).collect::<Vec<_>>(), [(id, "It could not be deleted.")]);
+    assert_eq!(store.get_entry(id).await.unwrap(), before);
+    assert!(changes.borrow().is_empty());
+
+    rm(&mirror, RmOptions::RECURSIVE_FORCE).await.unwrap();
+    store.delete_entry(id).await.unwrap();
+    assert!(store.get_entry(id).await.unwrap().is_none());
+    assert_eq!(*changes.borrow(), [change(Deleted, &[id])]);
+}
+
 #[rt::test]
 async fn deleting_a_collection_relabels_its_entries_deleting_an_entry_removes_its_mirror() {
     let env = setup();

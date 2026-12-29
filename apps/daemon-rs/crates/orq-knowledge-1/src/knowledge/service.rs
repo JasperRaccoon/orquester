@@ -1833,15 +1833,19 @@ impl KnowledgeService {
         }
     }
     /// Every graph that already holds one of these entry ids: an open graph by its store; a graph that could not be opened by its entry files, so its documents are not
-    /// imported a second time beside it.
-    async fn graphs_holding(&self, ids: &[String]) -> Vec<KnowledgeGraphEntry> {
+    /// imported a second time beside it. Refused when those files cannot be listed either.
+    async fn graphs_holding(&self, ids: &[String]) -> Result<Vec<KnowledgeGraphEntry>> {
         let wanted: IndexSet<&str> = ids.iter().map(String::as_str).collect();
         let mut out = Vec::new();
         for entry in self.graphs() {
             let holds = match self.opening_of(&entry.info.id) {
                 Some(opening) => ids.iter().any(|id| opening.store.uses_id(id)),
                 None => {
-                    let names = readdir(&knowledge_entries_dir(&self.options.appdir, Some(&entry.dir))).await.unwrap_or_default();
+                    let names = entry_file_names(&knowledge_entries_dir(&self.options.appdir, Some(&entry.dir))).await.map_err(|error| {
+                        let name = &entry.info.name;
+                        self.logger.warn(&format!("knowledge: the documents of the graph \"{name}\" could not be listed ({})", error.message()));
+                        refused(KnowledgeErrorCode::Error, format!("The graph \"{name}\" could not be read, so whether it already holds these documents is unknown and nothing was imported. Repair or delete that graph, then import the file again."))
+                    })?;
                     names.iter().any(|name| name.strip_suffix(".md").is_some_and(|id| wanted.contains(id)))
                 }
             };
@@ -1849,7 +1853,7 @@ impl KnowledgeService {
                 out.push(entry);
             }
         }
-        out
+        Ok(out)
     }
     /// The preview of updating `copy` from the graph file: the file unpacked (its collections under the copy's ids), compared with the copy, and held until it is
     /// applied or cancelled, it expires, a newer preview of the copy replaces it, or the daemon stops. The copy is not changed.

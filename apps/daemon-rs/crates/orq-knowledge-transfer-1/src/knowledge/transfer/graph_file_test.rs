@@ -14,10 +14,10 @@ use orq_config_3::config_pkg::{
 };
 use orq_knowledge_linking_1::knowledge::store::errors::KnowledgeError;
 use rt::date::Date;
-use rt::fs::{self, MkdirOptions, RmOptions, mkdir, read_file_to_string, readdir, rm, stat, write_file};
+use rt::fs::{self, RmOptions, read_file_to_string, readdir, rm, stat, write_file};
 use rt::json::{self, Value};
-use rt::path::{dirname, join};
-use rt::testing::{TempDir, read_json, temp_dir};
+use rt::path::join;
+use rt::testing::{TempDir, read_json, temp_dir, write as put};
 use rt::{Regex, Result, re};
 use serde_json::json;
 use std::cell::RefCell;
@@ -42,10 +42,6 @@ fn entry_text(id: &str, saved_from: &str, link_state: &str) -> String {
     )
 }
 
-async fn put(path: &str, content: impl AsRef<[u8]>) {
-    mkdir(&dirname(path), MkdirOptions::RECURSIVE).await.unwrap();
-    write_file(path, content).await.unwrap();
-}
 async fn read(path: impl AsRef<str>) -> String {
     read_file_to_string(path.as_ref()).await.unwrap()
 }
@@ -89,36 +85,36 @@ async fn source_graph(change: impl FnOnce(&mut KnowledgeLinkingStateRecord)) -> 
     let appdir = root.join("source-appdir");
     let graph_dir = knowledge_graph_dir(&appdir, "kg_aaaaaaaaaa");
     let at = |parts: &str| join(&[&graph_dir, parts]);
-    put(&at("graph.json"), r#"{"version":1,"id":"kg_aaaaaaaaaa","name":"Legal","globalChats":true}"#).await;
+    put(&at("graph.json"), r#"{"version":1,"id":"kg_aaaaaaaaaa","name":"Legal","globalChats":true}"#);
     let agent = format!("savedFrom:\n  by: agent\n  sessionId: {CHAT}\n  account: acct-9");
-    put(&at(&format!("entries/{ENTRY_A}.md")), entry_text(ENTRY_A, &agent, "linked")).await;
-    put(&at(&format!("entries/{ENTRY_B}.md")), entry_text(ENTRY_B, BY_USER, "linked")).await;
+    put(&at(&format!("entries/{ENTRY_A}.md")), entry_text(ENTRY_A, &agent, "linked"));
+    put(&at(&format!("entries/{ENTRY_B}.md")), entry_text(ENTRY_B, BY_USER, "linked"));
     let collection = json!({ "id": COLLECTION, "name": "Contracts", "description": "", "color": "chart-1", "createdAt": NOW, "updatedAt": NOW });
-    put(&at("collections.json"), json::stringify(&json!({ "version": 1, "collections": [collection] }))).await;
+    put(&at("collections.json"), json::stringify(&json!({ "version": 1, "collections": [collection] })));
     for name in ["concept-merges.json", "pair-checks.json", "cluster-labels.json", "concept-summaries.json", "concept-families.json"] {
-        put(&at(name), json::stringify(&json!({ "version": 1, "name": name }))).await;
+        put(&at(name), json::stringify(&json!({ "version": 1, "name": name })));
     }
     let session = |file: &str| at(&format!("mykg/mykg_sessions/{SESSION}/{file}"));
     let manifest = json::stringify(&json!({ format!("{ENTRY_A}.md"): { "sha256": "x" } }));
     let input = at("mykg/input");
-    put(&session("output/nodes.jsonl"), "{\"id\":\"party-acme\"}\n").await;
-    put(&session("output/edges.jsonl"), "").await;
-    put(&session("intermediate/file_manifest.json"), &manifest).await;
-    put(&session("intermediate/agent_outbox/t1.answer.json"), r#"{"task_id":"t1","answer":"{}"}"#).await;
+    put(&session("output/nodes.jsonl"), "{\"id\":\"party-acme\"}\n");
+    put(&session("output/edges.jsonl"), "");
+    put(&session("intermediate/file_manifest.json"), &manifest);
+    put(&session("intermediate/agent_outbox/t1.answer.json"), r#"{"task_id":"t1","answer":"{}"}"#);
     let folders = json!({ "original_input_dir": input, "folders": [{ "path": input, "mirror_prefix": "" }] });
-    put(&session("intermediate/raw_input_folder.json"), json::stringify(&folders)).await;
-    put(&session("intermediate/working_directory.json"), json::stringify(&json!({ "working_directory": at("mykg") }))).await;
-    put(&session("run.log"), format!("Command: mykg extract-graph {input}\n")).await;
-    put(&session("orquester-committed-manifest.json"), &manifest).await;
+    put(&session("intermediate/raw_input_folder.json"), json::stringify(&folders));
+    put(&session("intermediate/working_directory.json"), json::stringify(&json!({ "working_directory": at("mykg") })));
+    put(&session("run.log"), format!("Command: mykg extract-graph {input}\n"));
+    put(&session("orquester-committed-manifest.json"), &manifest);
     // A session an interrupted rebuild left, and what never belongs to a copy.
-    put(&at("mykg/mykg_sessions/2026-11-30T00-00-00/intermediate/pipeline_state.json"), "{}").await;
-    put(&at(&format!("mykg/input/{ENTRY_A}.md")), "# Supplier agreement\n").await;
-    put(&at("mykg/mykg_config.yaml"), "profile: x\n").await;
-    put(&at("index/vectors.json"), "{}").await;
-    put(&at("pair-checks/agent_inbox/p1.task.json"), "{}").await;
+    put(&at("mykg/mykg_sessions/2026-11-30T00-00-00/intermediate/pipeline_state.json"), "{}");
+    put(&at(&format!("mykg/input/{ENTRY_A}.md")), "# Supplier agreement\n");
+    put(&at("mykg/mykg_config.yaml"), "profile: x\n");
+    put(&at("index/vectors.json"), "{}");
+    put(&at("pair-checks/agent_inbox/p1.task.json"), "{}");
     let mut state = full_state(&graph_dir);
     change(&mut state);
-    put(&knowledge_state_path(&appdir, Some(&graph_dir)), serialize_knowledge_linking_state(&state, None)).await;
+    put(&knowledge_state_path(&appdir, Some(&graph_dir)), serialize_knowledge_linking_state(&state, None));
     Source { root, appdir, graph_dir }
 }
 
@@ -301,7 +297,7 @@ async fn a_graph_with_a_linking_run_recorded_is_not_exported_one_never_finished_
     })
     .await;
     // As a rebuild that failed before any concept graph was finished left it.
-    put(&join(&[&unlinked.graph_dir, &format!("entries/{ENTRY_A}.md")]), entry_text(ENTRY_A, BY_USER, "failed")).await;
+    put(&join(&[&unlinked.graph_dir, &format!("entries/{ENTRY_A}.md")]), entry_text(ENTRY_A, BY_USER, "failed"));
     let file = exported(&unlinked).await;
     let files = unzip(&file).await;
     assert!(!files.keys().any(|name| name.starts_with("mykg/")), "an unfinished session is not a concept graph");

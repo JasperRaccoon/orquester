@@ -84,7 +84,7 @@ use orq_knowledge_linking_1::knowledge::linking::mykg_files::{
     COMMITTED_MANIFEST_FILE, GOOD_GRAPH_DIR, MYKG_MANIFEST_FILE, MYKG_SESSIONS_DIR, MykgSessionPaths, is_mykg_session_name, mykg_session_paths,
     read_failed_entry_ids,
 };
-use orq_knowledge_linking_1::knowledge::store::errors::{KnowledgeError, KnowledgeLogger};
+use orq_knowledge_linking_1::knowledge::store::errors::{KnowledgeError, KnowledgeLogger, invalid};
 use orq_root_5::ts_worker::start_ts_worker;
 use rt::date::Date;
 use rt::fs::{self, MkdirOptions, RmOptions, WriteFileOptions, mkdir, read_file, read_file_to_string, readdir, readdir_types, rm, write_file_with};
@@ -126,7 +126,7 @@ const SESSION_LOG_FILE: &str = "run.log";
 const ENTRY_READ_BATCH: usize = 64;
 
 fn refused(message: impl AsRef<str>) -> Error {
-    KnowledgeError::new(KnowledgeErrorCode::Invalid, format!("The graph file was refused: {}", message.as_ref())).into()
+    invalid(format!("The graph file was refused: {}", message.as_ref()))
 }
 
 const NOT_AN_EXPORT: &str = "it is not a graph exported from Orquester's Knowledge tab.";
@@ -341,14 +341,13 @@ async fn write_contents(zip: Rc<ZipFileWriter>, entries_dir: String, collections
 
 /// The state on disk; a missing one is the empty state, a newer Orquester's or an unreadable one refuses the export.
 async fn read_state(path: &str) -> Result<KnowledgeLinkingStateRecord> {
-    let invalid = |message: &str| Err(KnowledgeError::new(KnowledgeErrorCode::Invalid, message).into());
     let Some(text) = read_text_or_null(path).await? else { return Ok(empty_knowledge_linking_state()) };
     match json::parse(&text).and_then(|raw| read_knowledge_linking_state(&raw)) {
         Ok(KnowledgeLinkingStateRead::Current { state }) => Ok(state),
         Ok(KnowledgeLinkingStateRead::Newer { .. }) => {
-            invalid("This graph's linking state was written by a newer Orquester. Update Orquester to export it.")
+            Err(invalid("This graph's linking state was written by a newer Orquester. Update Orquester to export it."))
         }
-        Err(_) => invalid("This graph's linking state does not read, so it cannot be exported."),
+        Err(_) => Err(invalid("This graph's linking state does not read, so it cannot be exported.")),
     }
 }
 
