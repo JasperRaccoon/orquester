@@ -23,6 +23,7 @@ orq-api-agent-chat-13.workspace = true
 orq-session-profiles-1.workspace = true
 
 [dev-dependencies]
+orq-agent-host-ingestion-2.workspace = true
 
 [lints]
 workspace = true

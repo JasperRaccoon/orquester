@@ -16,18 +16,7 @@ import type { RuntimeEvent } from "@orquester/api/agent-chat";
 import { eventsOfType as only } from "../../ingestion/test-harness.ts";
 import { createLivenessRegistry } from "../../orchestration/liveness.ts";
 import { createTestClock } from "../../orchestration/testing/fakes.ts";
-import { driveCapture, type DrivenCapture } from "./testing/capture-driver.ts";
-
-type TaskRow = Extract<
-  RuntimeEvent,
-  { type: "task.started" | "task.progress" | "task.updated" | "task.completed" }
->;
-
-function taskRows(events: readonly RuntimeEvent[], taskId: string): TaskRow[] {
-  return events.filter(
-    (event): event is TaskRow => event.type.startsWith("task.") && (event.payload as { taskId?: string }).taskId === taskId
-  );
-}
+import { driveCapture, taskRows, type DrivenCapture } from "./testing/capture-driver.ts";
 
 function warnings(run: DrivenCapture): string[] {
   return only(run.events, "runtime.warning").map(

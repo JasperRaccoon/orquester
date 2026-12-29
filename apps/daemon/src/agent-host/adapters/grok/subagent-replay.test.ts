@@ -16,18 +16,7 @@ import type { RuntimeEvent } from "@orquester/api/agent-chat";
 
 import { eventsOfType as only } from "../../ingestion/test-harness.ts";
 import { agentFrames, readCapture } from "./fixtures.ts";
-import { driveCapture, type DrivenCapture } from "./testing/capture-driver.ts";
-
-type TaskRow = Extract<
-  RuntimeEvent,
-  { type: "task.started" | "task.progress" | "task.updated" | "task.completed" }
->;
-
-function taskRows(events: readonly RuntimeEvent[], taskId: string): TaskRow[] {
-  return events.filter(
-    (event): event is TaskRow => event.type.startsWith("task.") && (event.payload as { taskId?: string }).taskId === taskId
-  );
-}
+import { driveCapture, taskRows, type DrivenCapture } from "./testing/capture-driver.ts";
 
 /** `[type, status]` of a task's rows — `status` absent on progress/update rows that carry none. */
 function lifecycle(events: readonly RuntimeEvent[], taskId: string): Array<[string, string | undefined]> {

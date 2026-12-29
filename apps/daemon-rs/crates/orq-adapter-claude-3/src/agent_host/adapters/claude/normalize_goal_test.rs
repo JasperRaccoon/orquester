@@ -8,31 +8,12 @@ use super::super::{ClaudeTurnStart, NormalizerOptions};
 use super::*;
 use crate::agent_host::adapters::claude::fixtures::{counting_ids, fixed_clock};
 use orq_adapter_claude_2::agent_host::adapters::claude::goal::{parse_goal_status_row, transcript_goal_from_last_row};
-use orq_agent_host_boxes_1::agent_host::adapter::Clock;
+use orq_agent_host_ingestion_2::agent_host::ingestion::test_harness::FakeClock;
 use orq_api_agent_chat_13::api_pkg::agent_chat::GoalUpdatedPayload;
-use rt::date::Date;
 use std::cell::Cell;
 use std::rc::Rc;
 
 const NOW: &str = "2026-09-24T10:00:00.000Z";
-
-struct MovableClock(Cell<i64>);
-impl MovableClock {
-    fn advance(&self, ms: i64) {
-        self.0.set(self.0.get() + ms);
-    }
-}
-impl Clock for MovableClock {
-    fn now(&self) -> Date {
-        Date::from_ms(self.0.get())
-    }
-    fn now_iso(&self) -> String {
-        rt::date::iso(self.0.get())
-    }
-}
-fn movable_clock() -> Rc<MovableClock> {
-    Rc::new(MovableClock(Cell::new(rt::date::parse_ms(NOW).unwrap())))
-}
 
 fn make_with(customise: impl FnOnce(&mut NormalizerOptions)) -> ClaudeNormalizer {
     let mut options = NormalizerOptions::new("t", fixed_clock(Some(NOW)), counting_ids());
@@ -489,7 +470,7 @@ fn rows_about_another_condition_change_nothing() {
 /// "still unmet with background work live at turn end is `waiting-background`, and back when it is not"
 #[test]
 fn still_unmet_with_background_work_is_waiting_background() {
-    let clock = movable_clock();
+    let clock = FakeClock::new(Some(NOW));
     let normalizer = make_with(|options| {
         options.clock = clock.clone();
         options.known_goal = Some(ship());
@@ -576,7 +557,7 @@ fn the_folds_goal_with_no_goal_status_is_cleared() {
 /// "a session that ends flushes a throttled progress rather than dropping it"
 #[test]
 fn a_session_that_ends_flushes_a_throttled_progress() {
-    let clock = movable_clock();
+    let clock = FakeClock::new(Some(NOW));
     let normalizer = make_with(|options| {
         options.clock = clock.clone();
         options.known_goal = Some(ship());

@@ -13,7 +13,7 @@ import { describe, it } from "node:test";
 
 import type { AgentGoal } from "@orquester/api/agent-chat";
 
-import type { Clock } from "../../adapter.ts";
+import { FakeClock } from "../../ingestion/test-harness.ts";
 import {
   ClaudeGoalTracker,
   localCommandOutputText,
@@ -24,17 +24,6 @@ import {
   parseGoalStatusRow,
   transcriptGoalFromLastRow
 } from "./goal.ts";
-
-function movableClock(startIso = "2026-09-24T10:00:00.000Z"): Clock & { advance(ms: number): void } {
-  let ms = Date.parse(startIso);
-  return {
-    now: () => new Date(ms),
-    nowIso: () => new Date(ms).toISOString(),
-    advance: (delta: number) => {
-      ms += delta;
-    }
-  };
-}
 
 function goalStatusRow(attachment: Record<string, unknown>): Record<string, unknown> {
   return {
@@ -372,14 +361,14 @@ describe("claude goal — the tracker (preamble)", () => {
 
   it("drops a seeded goal's updatedAt: the fold's stamp is not provider state", () => {
     const tracker = new ClaudeGoalTracker({
-      clock: movableClock(),
+      clock: new FakeClock("2026-09-24T10:00:00.000Z"),
       knownGoal: { ...active(), updatedAt: "2026-09-24T00:00:00.000Z" } as AgentGoal
     });
     assert.deepEqual(tracker.apply("progress", active()), { kind: "unchanged" });
   });
 
   it("never throttles anything but progress, and a real change supersedes a deferred one", () => {
-    const clock = movableClock();
+    const clock = new FakeClock("2026-09-24T10:00:00.000Z");
     const tracker = new ClaudeGoalTracker({ clock, knownGoal: active() });
     assert.equal(tracker.apply("progress", active({ phase: "waiting-background" })).kind, "emit");
     clock.advance(1_000);
@@ -394,7 +383,7 @@ describe("claude goal — the tracker (preamble)", () => {
   });
 
   it("a progress back to the emitted state cancels the deferred one", () => {
-    const clock = movableClock();
+    const clock = new FakeClock("2026-09-24T10:00:00.000Z");
     const tracker = new ClaudeGoalTracker({ clock, knownGoal: active() });
     assert.equal(tracker.apply("progress", active({ rounds: 1 })).kind, "emit");
     assert.equal(tracker.apply("progress", active({ rounds: 2 })).kind, "deferred");

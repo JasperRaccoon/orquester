@@ -238,3 +238,15 @@ export function driveCapture(
     }
   }
 }
+
+type TaskRow = Extract<
+  RuntimeEvent,
+  { type: "task.started" | "task.progress" | "task.updated" | "task.completed" }
+>;
+
+/** One task's rows. */
+export function taskRows(events: readonly RuntimeEvent[], taskId: string): TaskRow[] {
+  return events.filter(
+    (event): event is TaskRow => event.type.startsWith("task.") && (event.payload as { taskId?: string }).taskId === taskId
+  );
+}

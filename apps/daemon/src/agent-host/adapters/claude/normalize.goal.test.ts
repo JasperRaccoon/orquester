@@ -14,7 +14,7 @@ import { describe, it } from "node:test";
 import type { AgentGoal, RuntimeEvent } from "@orquester/api/agent-chat";
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 
-import type { Clock } from "../../adapter.ts";
+import { FakeClock } from "../../ingestion/test-harness.ts";
 import { countingIds, fixedClock } from "./fixtures.ts";
 import {
   parseGoalStatusRow,
@@ -26,17 +26,6 @@ import { ClaudeNormalizer, type NormalizerOptions } from "./normalize.ts";
 type GoalEvent = Extract<RuntimeEvent, { type: "thread.goal.updated" }>;
 
 let frameSeq = 0;
-
-function movableClock(startIso = "2026-09-24T10:00:00.000Z"): Clock & { advance(ms: number): void } {
-  let ms = Date.parse(startIso);
-  return {
-    now: () => new Date(ms),
-    nowIso: () => new Date(ms).toISOString(),
-    advance: (delta: number) => {
-      ms += delta;
-    }
-  };
-}
 
 function make(options: Partial<NormalizerOptions> = {}): {
   normalizer: ClaudeNormalizer;
@@ -512,7 +501,7 @@ describe("claude normaliser — what the transcript said after a turn", () => {
   });
 
   it("still unmet with background work live at turn end is `waiting-background`, and back when it is not", () => {
-    const clock = movableClock();
+    const clock = new FakeClock("2026-09-24T10:00:00.000Z");
     const { normalizer } = make({ clock, knownGoal: SHIP });
     const [waiting] = goalEvents(
       normalizer.applyGoalTranscriptRows([], { turnId: "turn-1", backgroundLive: true, atTurnEnd: true })
@@ -628,7 +617,7 @@ describe("claude normaliser — the restore rule on resume", () => {
   });
 
   it("a session that ends flushes a throttled progress rather than dropping it", () => {
-    const clock = movableClock();
+    const clock = new FakeClock("2026-09-24T10:00:00.000Z");
     const { normalizer, feed } = make({ clock, knownGoal: SHIP });
     normalizer.beginTurn({ turnId: "turn-1" });
     assert.equal(goalEvents(feed(goalOutput("Goal active: ship the release (1 turn)"))).length, 1);
