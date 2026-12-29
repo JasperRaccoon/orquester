@@ -425,6 +425,26 @@ async fn a_watch_the_box_fails_to_restore_is_asked_for_again() {
     assert_eq!(*asked.borrow(), ["w1", "w2", "w1", "w2", "w1"]);
 }
 
+/// "a watch waiting to be asked for again is asked for once when the same mux is attached again"
+#[rt::test(paused)]
+async fn a_watch_waiting_to_be_asked_for_again_is_asked_for_once_when_the_same_mux_is_attached_again() {
+    let connection = LinkedBoxConnection::new("b1", info(), LinkedBoxConnectionOptions { replay: Some(true), ..Default::default() });
+    let (first, _) = failing(0);
+    connection.attach_link(&first, info(), None);
+    let watch = BoxFsWatchParams { watch_id: "w1".into(), path: "/d".into(), recursive: false, ignore: None };
+    connection.request(box_methods::FsWatch, watch, BoxRequestOptions::default()).await.unwrap();
+    connection.detach_link(Some(&first));
+
+    // A relay socket outlives the box's links: its mux is detached and attached again.
+    let (relay, asked) = failing(2);
+    connection.attach_link(&relay, info(), None);
+    rt::time::sleep(500).await;
+    connection.detach_link(Some(&relay));
+    connection.attach_link(&relay, info(), None);
+    rt::time::sleep(120_000).await;
+    assert_eq!(*asked.borrow(), ["w1", "w1", "w1"]);
+}
+
 /// "an `exit` that arrives together with `opened` still comes after spawn"
 #[rt::test]
 async fn an_exit_that_arrives_together_with_opened_still_comes_after_spawn() {
@@ -484,6 +504,23 @@ async fn an_upload_whose_source_fails_is_given_up() {
         assert_eq!(upload.await.unwrap_err().message(), "broken");
         assert_eq!(l.sent_close(ch), Some(close_with(ch, "SOURCE_FAILED", "broken")));
     }
+}
+
+/// "a forward refuses the host port a service on [::1] has"
+#[rt::test]
+async fn a_forward_refuses_the_host_port_a_service_on_v6_loopback_has() {
+    let l = linked(|_| {});
+    let service = create_server(ServerOptions::default(), |_| {});
+    if service.listen((0, "::1")).await.is_err() {
+        return; // no IPv6 loopback here
+    }
+    let host_port = service.port();
+    let ask = || l.connection.forward_to_host(3000, BoxForwardToHostOptions { host_port: Some(host_port) });
+    assert_eq!(ask().await.err().unwrap().code(), Some("EADDRINUSE"));
+    service.close().await.unwrap();
+    let forward = ask().await.unwrap();
+    assert_eq!(forward.host_port(), host_port);
+    forward.close().await.unwrap();
 }
 
 /// "a forwarded client that is gone before the channel opens closes the channel"

@@ -86,6 +86,17 @@ class ChannelReadable extends Readable {
   }
 }
 
+/** Rejects when a host service listens on `[::1]:port`: `localhost` reaches that one before a forward on 127.0.0.1. */
+async function refuseTakenOnV6(port: number): Promise<void> {
+  const probe = createServer();
+  const failed = await new Promise<NodeJS.ErrnoException | null>((resolve) => {
+    probe.once("error", resolve);
+    probe.listen(port, "::1", () => probe.close(() => resolve(null)));
+  });
+  // Any other failure: a host without IPv6.
+  if (failed?.code === "EADDRINUSE") throw failed;
+}
+
 /** A Writable that sends stream 0 of a channel (eof on end). */
 function channelWritable(channel: MuxChannel): Writable {
   return new Writable({
@@ -388,6 +399,8 @@ export class LinkedBoxConnection implements BoxConnection {
   private readonly watches = new Map<string, BoxMethodParams<BoxHostToBoxMethods, "fs.watch">>();
   /** Those of `watches` the box may not have, from a new link until it answered for them. */
   private readonly unrestored = new Set<string>();
+  /** Counts the links attached: a watch is restored for the latest one only, also when a relay socket's one mux is attached again. */
+  private attachments = 0;
   private readonly replay: boolean;
   private readonly onWatchLost: LinkedBoxConnectionOptions["onWatchLost"];
 
@@ -439,6 +452,7 @@ export class LinkedBoxConnection implements BoxConnection {
   /** A link is up. `replay` re-issues active watches on it. */
   attachLink(mux: BoxMux, info: LinkInfo, options: { replay?: boolean } = {}): void {
     this.mux = mux;
+    this.attachments += 1;
     this.info = info;
     for (const waiter of [...this.waiters]) {
       this.waiters.delete(waiter);
@@ -465,12 +479,13 @@ export class LinkedBoxConnection implements BoxConnection {
 
   /** Ask for the watch until the box has it, the link is gone or nobody wants it. */
   private async restoreWatch(mux: BoxMux, watchId: string): Promise<void> {
-    const wanted = (): boolean => this.currentMux() === mux && this.unrestored.has(watchId);
+    const attachment = this.attachments;
+    const wanted = (): boolean => this.connected && this.attachments === attachment && this.unrestored.has(watchId);
     for (let pause = WATCH_RETRY_MIN_MS; wanted(); pause = Math.min(pause * 2, WATCH_RETRY_MAX_MS)) {
       try {
         const params = this.watches.get(watchId);
         await mux.request("fs.watch", params, { timeoutMs: DEFAULT_REQUEST_TIMEOUT_MS });
-        if (this.currentMux() === mux) this.unrestored.delete(watchId);
+        if (wanted()) this.unrestored.delete(watchId);
         return;
       } catch (error) {
         if (!wanted()) return;
@@ -627,6 +642,7 @@ export class LinkedBoxConnection implements BoxConnection {
   }
 
   async forwardToHost(boxPort: number, options: { hostPort?: number } = {}): Promise<BoxHostForward> {
+    if (options.hostPort !== undefined) await refuseTakenOnV6(options.hostPort);
     const sockets = new Set<Socket>();
     // Half-open sockets: a client's FIN travels to the box as eof, and the
     // box's answer can still come back.

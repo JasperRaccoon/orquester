@@ -99,6 +99,17 @@ fn send_then(channel: Rc<MuxChannel>, chunk: Bytes, done: Callback) {
     .detach();
 }
 
+/// Fails when a host service listens on `[::1]:port`: `localhost` reaches that one before a forward on 127.0.0.1.
+async fn refuse_taken_on_v6(port: u16) -> Result<()> {
+    let probe = create_server(ServerOptions::default(), |_| {});
+    match probe.listen((port, "::1")).await {
+        Ok(()) => probe.close().await,
+        Err(error) if error.code() == Some("EADDRINUSE") => Err(error),
+        // A host without IPv6.
+        Err(_) => Ok(()),
+    }
+}
+
 /// A Writable that sends stream 0 of a channel (eof on end).
 fn channel_writable(channel: &Rc<MuxChannel>) -> Writable {
     let (sender, ending) = (channel.clone(), channel.clone());
@@ -531,6 +542,8 @@ pub struct LinkedBoxConnection {
     watches: RefCell<IndexMap<String, Value>>,
     /// Those of `watches` the box may not have, from a new link until it answered for them.
     unrestored: RefCell<IndexSet<String>>,
+    /// Counts the links attached: a watch is restored for the latest one only, also when a relay socket's one mux is attached again.
+    attachments: Cell<u64>,
     replay: bool,
     on_watch_lost: Option<OnWatchLost>,
 }
@@ -549,6 +562,7 @@ impl LinkedBoxConnection {
             any_event: Emitter::new(),
             watches: RefCell::default(),
             unrestored: RefCell::default(),
+            attachments: Cell::new(0),
             replay: options.replay.unwrap_or(false),
             on_watch_lost: options.on_watch_lost,
         })
@@ -595,22 +609,23 @@ impl LinkedBoxConnection {
         self.status.emit(&false);
     }
 
-    /// The watch's params while `mux` is the live link and the box may not have the watch.
-    fn wanted_watch(&self, mux: &Rc<BoxMux>, watch_id: &str) -> Option<Value> {
-        let live = self.current_mux().is_some_and(|current| Rc::ptr_eq(&current, mux));
+    /// The watch's params while the link of `attachment` is the live one and the box may not have the watch.
+    fn wanted_watch(&self, attachment: u64, watch_id: &str) -> Option<Value> {
+        let live = self.current_mux().is_some() && self.attachments.get() == attachment;
         let wanted = live && self.unrestored.borrow().contains(watch_id);
         self.watches.borrow().get(watch_id).filter(|_| wanted).cloned()
     }
     /// Ask for the watch until the box has it, the link is gone or nobody wants it. The first request is sent from this call.
     fn restore_watch(&self, mux: &Rc<BoxMux>, watch_id: String) {
         let ask = |mux: &Rc<BoxMux>, params| mux.request("fs.watch", params, MuxRequestOptions { timeout_ms: DEFAULT_REQUEST_TIMEOUT_MS, signal: None });
-        let Some(params) = self.wanted_watch(mux, &watch_id) else { return };
+        let attachment = self.attachments.get();
+        let Some(params) = self.wanted_watch(attachment, &watch_id) else { return };
         let (this, mux, mut asked) = (self.this.clone(), mux.clone(), ask(mux, params));
         rt::spawn(async move {
             let mut pause = WATCH_RETRY_MIN_MS;
             loop {
                 let answer = asked.await;
-                let Some(connection) = this.upgrade().filter(|this| this.wanted_watch(&mux, &watch_id).is_some()) else { return };
+                let Some(connection) = this.upgrade().filter(|this| this.wanted_watch(attachment, &watch_id).is_some()) else { return };
                 let Err(error) = answer else {
                     connection.unrestored.borrow_mut().shift_remove(&watch_id);
                     return;
@@ -623,7 +638,7 @@ impl LinkedBoxConnection {
                 drop(connection);
                 rt::time::sleep(pause).await;
                 pause = (pause * 2).min(WATCH_RETRY_MAX_MS);
-                let Some(params) = this.upgrade().and_then(|this| this.wanted_watch(&mux, &watch_id)) else { return };
+                let Some(params) = this.upgrade().and_then(|this| this.wanted_watch(attachment, &watch_id)) else { return };
                 asked = ask(&mux, params);
             }
         })
@@ -933,6 +948,9 @@ impl BoxConnection for LinkedBoxConnection {
         self.open_channel(BoxChannelSpec::Tcp { host: host.map(str::to_owned), port }).await
     }
     async fn forward_to_host(&self, box_port: u16, options: BoxForwardToHostOptions) -> Result<Rc<dyn BoxHostForward>> {
+        if let Some(host_port) = options.host_port {
+            refuse_taken_on_v6(host_port).await?;
+        }
         let Some(connection) = self.this.upgrade() else { return Err(disconnected_error().into()) };
         let sockets: Rc<RefCell<Vec<Socket>>> = Rc::default();
         // Half-open sockets: a client's FIN travels to the box as eof, and the box's answer can still come back.
