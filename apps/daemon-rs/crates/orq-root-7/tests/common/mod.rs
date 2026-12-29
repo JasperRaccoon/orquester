@@ -52,6 +52,8 @@ pub struct FakeSessions {
     /// What every launch answers; without one a launch fails.
     pub created: Option<SessionSummary>,
     pub live: IndexSet<String>,
+    /// The accounts of terminals without a tab; "acc-ended" is let go of by `release_ended_panes`.
+    pub unclaimed: RefCell<IndexSet<String>>,
     /// What `close_by_project_prefix` was given.
     pub closed: RefCell<Vec<String>>,
     pub on_scrollback: Option<Rc<dyn Fn() -> LocalBoxFuture<'static, String>>>,
@@ -112,6 +114,12 @@ impl ISessionManager for FakeSessions {
     }
     fn live_account_ids(&self) -> IndexSet<String> {
         self.live.clone()
+    }
+    fn unclaimed_account_ids(&self) -> IndexSet<String> {
+        self.unclaimed.borrow().clone()
+    }
+    async fn release_ended_panes(&self) {
+        self.unclaimed.borrow_mut().shift_remove("acc-ended");
     }
     fn persist_index_now(&self) {}
 }

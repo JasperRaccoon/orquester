@@ -28,9 +28,13 @@ impl AgentAccountHomes for Homes {
 }
 
 fn accounts_route(live: &[&str], homes: Rc<Homes>, claude_link: Option<Rc<dyn ClaudeSignIn>>) -> (Fastify, TempDir) {
+    accounts_route_with(live, &[], homes, claude_link)
+}
+fn accounts_route_with(live: &[&str], unclaimed: &[&str], homes: Rc<Homes>, claude_link: Option<Rc<dyn ClaudeSignIn>>) -> (Fastify, TempDir) {
     let appdir = temp_dir("orq-accounts-route-");
     let sessions = FakeSessions {
         live: live.iter().map(|id| (*id).to_owned()).collect(),
+        unclaimed: RefCell::new(unclaimed.iter().map(|id| (*id).to_owned()).collect()),
         rows: vec![
             session(json!({ "id": "s1", "title": "Fix the build", "accountId": "acc-busy" })),
             session(json!({ "id": "s2", "title": "Other", "accountId": "acc-other" })),
@@ -55,6 +59,22 @@ async fn an_account_a_live_session_runs_under_is_not_deleted_and_the_tab_is_name
     let ok = call(&app, "DELETE", "/api/agent-accounts/acc-idle").await;
     assert_eq!(ok.status_code, 200);
     assert_eq!(*homes.removed.borrow(), ["acc-idle"]);
+    app.close().await.unwrap();
+}
+
+/// an account a terminal without its tab may run under is not deleted until that terminal ends
+#[rt::test]
+async fn an_account_a_terminal_without_its_tab_may_run_under_is_not_deleted_until_it_ends() {
+    let homes = Rc::new(Homes::default());
+    let (app, _appdir) = accounts_route_with(&[], &["acc-held", "acc-ended"], homes.clone(), None);
+    let refused = call(&app, "DELETE", "/api/agent-accounts/acc-held").await;
+    assert_eq!(refused.status_code, 409);
+    assert!(refused.json().unwrap()["error"].as_str().unwrap().contains("lost its tab"));
+    assert_eq!(*homes.removed.borrow(), [""; 0]);
+
+    let ended = call(&app, "DELETE", "/api/agent-accounts/acc-ended").await;
+    assert_eq!(ended.status_code, 200);
+    assert_eq!(*homes.removed.borrow(), ["acc-ended"]);
     app.close().await.unwrap();
 }
 

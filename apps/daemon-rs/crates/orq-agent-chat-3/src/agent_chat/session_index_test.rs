@@ -61,6 +61,9 @@ impl SessionTmux for FakeTmux {
     async fn inherited_env_value(&self, _key: &str) -> Option<String> {
         None
     }
+    async fn session_env(&self, _id: &str) -> Option<rt::Env> {
+        None
+    }
     async fn kill_session(&self, id: &str) {
         self.killed.borrow_mut().push(id.into());
     }

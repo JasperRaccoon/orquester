@@ -59,6 +59,9 @@ pub fn account_still_in_use_error<'a>(using: impl IntoIterator<Item = &'a Sessio
     format!("This account is still in use by {used_by}. Close {which} first, then remove it.")
 }
 
+/// The refusal while a terminal that lost its tab record runs under the account, or may.
+pub const ACCOUNT_IN_UNCLAIMED_PANE_ERROR: &str = "A terminal that lost its tab when the server's session list could not be read is still running and may use this account. End that terminal's command first, then remove the account.";
+
 /// Working means what the sidebar's status light shows as working: the daemon's activity state, nothing else.
 fn is_busy(session: &SessionSummary) -> bool {
     session.activity.as_ref().is_some_and(|activity| activity.state == SessionActivityState::Working)

@@ -6,7 +6,7 @@ use crate::terminal_history::TerminalOutputRing;
 use async_trait::async_trait;
 use indexmap::{IndexMap, IndexSet};
 use orq_agent_host_orchestration_1::registry_pkg::resume_args_for;
-use orq_api_5::api_pkg::{AgentEventRequest, CreateSessionRequest, RegistryEntry, RegistryKind, SessionActivity, SessionStatus, SessionSummary};
+use orq_api_5::api_pkg::{AgentEventRequest, CreateSessionRequest, RegistryEntry, RegistryKind, SYSTEM_ACCOUNT_ID, SessionActivity, SessionStatus, SessionSummary};
 use orq_config_3::config_pkg::{SESSION_RECORD_SCHEMA, SessionRecord, SessionsConfig, create_default_sessions_config, parse_sessions_config};
 use orq_html_preview_1::plugins::session_env::{session_node_options, session_node_preload};
 use orq_root_1::shell_quote::shell_word;
@@ -45,6 +45,10 @@ pub trait SessionTmux {
     async fn new_session(&self, opts: NewSessionOptions) -> Result<()>;
     /// The argv (after `tmux`) of a streaming attach PTY.
     fn attach_args(&self, id: &str) -> Vec<String>;
+    /// A streaming attach PTY.
+    fn spawn_attach(&self, id: &str, options: IPtyForkOptions) -> Result<IPty> {
+        pty::spawn("tmux", &self.attach_args(id), options)
+    }
     /// Visible + scrollback text of a session's pane ("" if gone), with its escapes.
     async fn capture_pane(&self, id: &str) -> String;
     /// Whether the session lives.
@@ -61,6 +65,8 @@ pub trait SessionTmux {
     async fn scrub_global_secrets(&self);
     /// The value a new session inherits for `key`.
     async fn inherited_env_value(&self, key: &str) -> Option<String>;
+    /// The environment a session was created with, or `None` when it cannot be read.
+    async fn session_env(&self, id: &str) -> Option<Env>;
     /// End a session.
     async fn kill_session(&self, id: &str);
 }
@@ -96,6 +102,9 @@ impl SessionTmux for Tmux {
     async fn inherited_env_value(&self, key: &str) -> Option<String> {
         Tmux::inherited_env_value(self, key).await
     }
+    async fn session_env(&self, id: &str) -> Option<Env> {
+        Tmux::session_env(self, id).await
+    }
     async fn kill_session(&self, id: &str) {
         Tmux::kill_session(self, id).await;
     }
@@ -116,6 +125,8 @@ struct Session {
     closed: Emitter<()>,
     /// A size the attach PTY was resized to that tmux has not been seen to apply yet (tmux backend); told apart by identity.
     pending_size: RefCell<Option<Rc<TerminalSize>>>,
+    /// The attach PTY could not be spawned on boot: the next resize or input tries again (tmux backend).
+    attach_pending: Cell<bool>,
 }
 
 impl Session {
@@ -203,6 +214,7 @@ impl Sessions {
             exit: Emitter::new(),
             closed: Emitter::new(),
             pending_size: RefCell::new(None),
+            attach_pending: Cell::new(false),
         });
         self.0.borrow_mut().insert(id, session.clone());
         session
@@ -387,6 +399,11 @@ impl ErrorClass for SessionError {
     }
 }
 
+/// In an agent's environment: its session.
+const SESSION_ID_ENV: &str = "ORQUESTER_SESSION_ID";
+/// In an agent's tmux environment: the account it runs under, read back when its record is lost.
+const ACCOUNT_ID_ENV: &str = "ORQUESTER_ACCOUNT_ID";
+
 /// `CreateSessionRequest.initialCommand` as keystrokes, or `None` for nothing to type. The command is TYPED into the fresh PTY (newline
 /// appended) exactly like a client keystroke: the shell decides what to run with it; the daemon never executes it out-of-band and never quotes
 /// or rewrites it. The route bounds/validates the string (length + no control bytes).
@@ -482,11 +499,17 @@ pub trait ISessionManager {
     async fn reattach(&self) -> Result<()>;
     /// Account ids currently in use by a running session (for the idle-account refresher).
     fn live_account_ids(&self) -> IndexSet<String>;
-    /// Panes that survived a boot whose index could not be read: alive, in no list, their account unknown. Known once `reattach()` has
-    /// settled; none on a backend whose terminals end with it.
+    /// Panes that survived a boot whose index could not be read: alive, in no list. Known once `reattach()` has settled; none on a backend
+    /// whose terminals end with it.
     fn unclaimed_panes(&self) -> Vec<String> {
         Vec::new()
     }
+    /// The accounts the unclaimed panes run under: every account while one pane's is unknown.
+    fn unclaimed_account_ids(&self) -> IndexSet<String> {
+        IndexSet::new()
+    }
+    /// Let go of the accounts of unclaimed panes that have ended.
+    async fn release_ended_panes(&self) {}
     /// Ask for an immediate write of the reattach index. Exists because a second owner of the same file (the agent-chat tabs) contributes
     /// records through [`SessionManagerOptions::index_contributor`] and must be able to make a change durable without becoming a second
     /// writer.
@@ -543,6 +566,8 @@ pub struct SessionManagerOptions {
     pub on_agent_launch: Option<OnAgentLaunch>,
     /// Tabs sharing `sessions.json`. Their records are merged into every write and handed back on boot; the manager never interprets them.
     pub index_contributor: Option<Rc<dyn SessionIndexContributor>>,
+    /// Every managed account, for an unclaimed pane whose own account is unknown.
+    pub all_account_ids: Option<Rc<dyn Fn() -> Vec<String>>>,
 }
 
 /// Pick the session backend for this host: the tmux-backed manager only when a `tmux` binary is on PATH AND it is >= 3.2, else the direct
@@ -568,14 +593,23 @@ fn launchable(registry: &dyn SessionRegistry, req: &CreateSessionRequest) -> Res
 impl SessionManagerOptions {
     /// What the launch's account adds to it. Its `account_id` is the EFFECTIVE account the session runs under (explicit, or the agent's
     /// default), NOT the raw request value: recording this keeps `live_account_ids()` honest, so the idle-account refresher never rotates a
-    /// live account's single-use refresh token.
+    /// live account's single-use refresh token. An agent whose requested account did not resolve is refused, so it never runs under the
+    /// System login unasked.
     async fn extra_env(&self, entry: &RegistryEntry, req: &CreateSessionRequest) -> Result<SessionExtraEnv> {
-        let Some(resolve) = &self.resolve_extra_env else { return Ok(SessionExtraEnv::default()) };
-        match resolve(entry.clone(), SessionExtraEnvContext { account_id: req.account_id.clone() }).await {
-            Ok(resolved) => Ok(resolved.unwrap_or_default()),
-            Err(error) if error.is::<SessionError>() => Err(error),
-            Err(error) => Err(SessionError::new(error.message()).into()),
+        let resolved = match &self.resolve_extra_env {
+            Some(resolve) => resolve(entry.clone(), SessionExtraEnvContext { account_id: req.account_id.clone() }).await,
+            None => Ok(None),
+        };
+        let extra = match resolved {
+            Ok(resolved) => resolved.unwrap_or_default(),
+            Err(error) if error.is::<SessionError>() => return Err(error),
+            Err(error) => return Err(SessionError::new(error.message()).into()),
+        };
+        let requested = json::non_empty(req.account_id.as_deref()).filter(|id| entry.kind == RegistryKind::Agent && *id != SYSTEM_ACCOUNT_ID);
+        if requested.is_some() && extra.account_id.as_deref() != requested {
+            return Err(SessionError::new(format!("That account cannot run \"{}\".", entry.name)).into());
         }
+        Ok(extra)
     }
     /// What an agent's launch gets besides: the hook delivery env, and its managed hooks, installed before the process spawns (the agent reads
     /// its config at startup). Installing them is best-effort and never blocks a launch.
@@ -583,7 +617,7 @@ impl SessionManagerOptions {
         if entry.kind != RegistryKind::Agent {
             return;
         }
-        env.insert("ORQUESTER_SESSION_ID".to_owned(), id.to_owned());
+        env.insert(SESSION_ID_ENV.to_owned(), id.to_owned());
         if let Some(daemon_sock_path) = json::non_empty(self.daemon_sock_path.as_deref()) {
             env.insert("ORQUESTER_DAEMON_SOCK".to_owned(), daemon_sock_path.to_owned());
         }
@@ -744,6 +778,8 @@ pub struct SessionManager {
     index_blocked: Cell<Option<&'static str>>,
     /// Coalesces resize-driven index writes (≤ one per second) so the latest size persists.
     persist_timer: RefCell<Option<Timer>>,
+    /// The account of each unclaimed pane that may run under one; `None` while it is unknown.
+    unclaimed_accounts: RefCell<IndexMap<String, Option<String>>>,
 }
 impl SessionManager {
     /// No sessions until [`ISessionManager::reattach`] or a create.
@@ -760,6 +796,7 @@ impl SessionManager {
             index_preserved: RefCell::default(),
             index_blocked: Cell::new(None),
             persist_timer: RefCell::new(None),
+            unclaimed_accounts: RefCell::default(),
         })
     }
 
@@ -771,7 +808,7 @@ impl SessionManager {
         let place = Placement::of(&req);
         let id = rt::crypto::random_uuid();
         let order = self.sessions.next_order(&place.project_path);
-        let session = self.sessions.add(place.summary(&id, &entry, &req, account_id, order), None, &self.lifecycle);
+        let session = self.sessions.add(place.summary(&id, &entry, &req, account_id.clone(), order), None, &self.lifecycle);
 
         // 1) Spawn the command INSIDE tmux (detached), 2) attach a streaming PTY to it. tmux owns the process group, so a daemon restart leaves
         // it running. The pane inherits the tmux server's global environment plus the session's `-e` vars, and its PATH from the new-session
@@ -804,6 +841,9 @@ impl SessionManager {
             }
         }
 
+        if entry.kind == RegistryKind::Agent {
+            env.insert(ACCOUNT_ID_ENV.to_owned(), account_id.unwrap_or_else(|| SYSTEM_ACCOUNT_ID.to_owned()));
+        }
         self.options.prepare_agent(&entry, &id, &mut env, &extra_env).await;
 
         // A bare shell launched via `tmux new-session -- bash` runs non-interactively and exits immediately, so shell-kind entries launch as LOGIN
@@ -869,8 +909,9 @@ impl SessionManager {
                 ..Default::default()
             }
         };
-        let pty = pty::spawn("tmux", &self.tmux.attach_args(&id), options)?;
+        let pty = self.tmux.spawn_attach(&id, options)?;
         *session.pty.borrow_mut() = Some(pty.clone());
+        session.attach_pending.set(false);
 
         let (me, weak) = (self.me.clone(), Rc::downgrade(session));
         pty.on_data(move |data| {
@@ -903,6 +944,27 @@ impl SessionManager {
             .detach();
         });
         Ok(())
+    }
+    /// Attach a session whose attach PTY could not be spawned on boot.
+    fn retry_attach(&self, id: &str) {
+        if let Some(session) = self.sessions.find(id).filter(|session| session.attach_pending.get()) {
+            // Still no PTY to be had: the next resize or input tries again.
+            let _ = self.attach(&session);
+        }
+    }
+    /// Learn from the panes' own tmux environments which accounts the unclaimed ones run under.
+    async fn hold_unclaimed_accounts(&self, panes: &[String]) {
+        for id in panes {
+            let env = self.tmux.session_env(id).await;
+            // Only an agent has the session id, and only an agent runs under an account.
+            if env.as_ref().is_some_and(|env| !env.contains_key(SESSION_ID_ENV)) {
+                continue;
+            }
+            let account_id = env.and_then(|env| env.get(ACCOUNT_ID_ENV).cloned());
+            if account_id.as_deref() != Some(SYSTEM_ACCOUNT_ID) {
+                self.unclaimed_accounts.borrow_mut().insert(id.clone(), account_id);
+            }
+        }
     }
     /// `void tmux.killSession(id)`.
     fn kill_tmux_session(&self, id: &str) {
@@ -981,9 +1043,11 @@ impl ISessionManager for SessionManager {
         self.sessions.agent_event(id, req)
     }
     fn input(&self, id: &str, data: &str) {
+        self.retry_attach(id);
         self.sessions.input(id, data);
     }
     fn resize(&self, id: &str, cols: i64, rows: i64) {
+        self.retry_attach(id);
         // Resizing the attach PTY drives tmux (window-size latest); tmux then resizes the pane the command sees.
         let Some(session) = self.sessions.resize_pty(id, cols, rows) else { return };
         {
@@ -1057,6 +1121,7 @@ impl ISessionManager for SessionManager {
         for session in self.sessions.all() {
             session.kill_pty();
             session.pty.take();
+            session.attach_pending.set(false);
         }
     }
     /// Reconciles live `orq-*` sessions against the on-disk index:
@@ -1124,7 +1189,11 @@ impl ISessionManager for SessionManager {
                 ..Default::default()
             };
             let session = self.sessions.add(summary, None, &self.lifecycle);
-            self.attach(&session)?;
+            if let Err(error) = self.attach(&session) {
+                // Its command runs on: the tab and its record stay, and the other tabs are still attached.
+                session.attach_pending.set(true);
+                console::error(&format!("Could not attach to session {}; its tab is attached when it is next used {error:?}", record.id));
+            }
         }
 
         // Panes an earlier index that could not be read left unclaimed (below): still known while they live, so a later boot never reaps them
@@ -1146,6 +1215,7 @@ impl ISessionManager for SessionManager {
             unknown.collect()
         };
         with_unclaimed_panes(&mut self.index_preserved.borrow_mut(), &unclaimed);
+        self.hold_unclaimed_accounts(&unclaimed).await;
 
         self.persist_index().await;
         // What was reattachable is reattached; the caller still learns that the tab records did not load, so nothing takes a missing tab for a
@@ -1153,10 +1223,25 @@ impl ISessionManager for SessionManager {
         if loaded { Ok(()) } else { Err(SessionsIndexUnreadableError.into()) }
     }
     fn live_account_ids(&self) -> IndexSet<String> {
-        self.sessions.live_account_ids()
+        let mut ids = self.sessions.live_account_ids();
+        ids.extend(self.unclaimed_account_ids());
+        ids
     }
     fn unclaimed_panes(&self) -> Vec<String> {
         unclaimed_panes_of(&self.index_preserved.borrow())
+    }
+    fn unclaimed_account_ids(&self) -> IndexSet<String> {
+        let held: Vec<_> = self.unclaimed_accounts.borrow().values().cloned().collect();
+        let every = || self.options.all_account_ids.as_ref().map(|all| all()).unwrap_or_default();
+        held.into_iter().flat_map(|account_id| account_id.map_or_else(every, |id| vec![id])).collect()
+    }
+    async fn release_ended_panes(&self) {
+        let panes: Vec<_> = self.unclaimed_accounts.borrow().keys().cloned().collect();
+        for id in panes {
+            if !self.tmux.has_session(&id).await {
+                self.unclaimed_accounts.borrow_mut().shift_remove(&id);
+            }
+        }
     }
     fn persist_index_now(&self) {
         if let Some(me) = self.me.upgrade() {

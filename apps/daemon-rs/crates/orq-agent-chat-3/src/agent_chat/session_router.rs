@@ -81,13 +81,14 @@ impl ChatAwareSessionManager {
         *self.is_box_project.borrow_mut() = is_box_project;
     }
     /// The accounts a HOST-LOCAL session pins right now: the ones whose CLI on this machine refreshes them. Same rules as
-    /// [`ISessionManager::live_account_ids`] (a running PTY session, any chat tab), minus the sessions in box projects.
+    /// [`ISessionManager::live_account_ids`] (a running PTY session, an unclaimed pane, any chat tab), minus the sessions in
+    /// box projects.
     pub fn host_local_account_ids(&self) -> IndexSet<String> {
         let is_box_project = self.is_box_project.borrow().clone();
         let running = self.pty.list(None).into_iter().filter(|summary| summary.status == SessionStatus::Running);
         let sessions = running.chain(self.chat.list(None));
         let pinned = sessions.filter_map(|summary| summary.account_id.filter(|id| !id.is_empty() && !is_box_project(&summary.project_path)));
-        pinned.collect()
+        self.pty.unclaimed_account_ids().into_iter().chain(pinned).collect()
     }
 }
 #[async_trait(?Send)]
@@ -205,6 +206,12 @@ impl ISessionManager for ChatAwareSessionManager {
     }
     fn unclaimed_panes(&self) -> Vec<String> {
         self.pty.unclaimed_panes()
+    }
+    fn unclaimed_account_ids(&self) -> IndexSet<String> {
+        self.pty.unclaimed_account_ids()
+    }
+    async fn release_ended_panes(&self) {
+        self.pty.release_ended_panes().await;
     }
     fn persist_index_now(&self) {
         self.pty.persist_index_now();

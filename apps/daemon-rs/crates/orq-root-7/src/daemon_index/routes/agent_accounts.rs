@@ -9,7 +9,7 @@ use orq_root_4::agent_account_paths::AgentAccountError;
 use orq_root_4::agent_accounts::ImportAccountInput;
 use orq_root_4::claude_oauth_link::ClaudeLinkErrorCode;
 use orq_root_4::device_link::{DeviceLinkErrorCode, DeviceLinkService};
-use orq_root_5::agent_account_removal::{AccountReleaseDeps, account_still_in_use_error, release_account_for_removal};
+use orq_root_5::agent_account_removal::{ACCOUNT_IN_UNCLAIMED_PANE_ERROR, AccountReleaseDeps, account_still_in_use_error, release_account_for_removal};
 use rt::json::Value;
 use rt::path::join;
 use rt::{Error, Result, crypto, env, json, str16};
@@ -107,6 +107,11 @@ async fn remove(ctx: Rc<ServerContext>, request: Request, reply: Reply) -> Resul
     let id = request.param("id");
     let sessions = present(&ctx.services.sessions, "list")?;
     let accounts = accounts(&ctx, "list")?;
+    // Before any chat moves: a pane without a tab record cannot be asked to move, only waited for.
+    sessions.release_ended_panes().await;
+    if sessions.unclaimed_account_ids().contains(id) {
+        return refuse(&reply, 409, ACCOUNT_IN_UNCLAIMED_PANE_ERROR);
+    }
     // Idle chats on the account move to another one first; a working session or an open terminal tab refuses
     // the removal.
     if let Some(agent_chat) = ctx.services.agent_chat.clone() {

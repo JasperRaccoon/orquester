@@ -424,6 +424,14 @@ impl Tmux {
         line.strip_prefix(key)?.strip_prefix('=').map(str::to_owned)
     }
 
+    /// The environment session `orq-<id>` was created with (its `-e` vars), or `None` when it cannot be read.
+    pub async fn session_env(&self, id: &str) -> Option<Env> {
+        let result = self.control(&["show-environment", "-t", &tmux_name(id)]).await;
+        // `KEY=value`, or `-KEY` for a variable marked unset.
+        let pairs = result.stdout.split('\n').filter_map(|line| line.split_once('=')).filter(|(key, _)| !key.is_empty());
+        (result.code == 0).then(|| pairs.map(|(key, value)| (key.to_owned(), value.to_owned())).collect())
+    }
+
     /// Kill a session (used to reap orphans / forget on close).
     pub async fn kill_session(&self, id: &str) {
         self.control(&["kill-session", "-t", &tmux_name(id)]).await;

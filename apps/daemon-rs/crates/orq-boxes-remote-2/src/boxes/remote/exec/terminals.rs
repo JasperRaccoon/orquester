@@ -1235,6 +1235,12 @@ impl ISessionManager for BoxAwareSessionManager {
     fn unclaimed_panes(&self) -> Vec<String> {
         self.host.unclaimed_panes()
     }
+    fn unclaimed_account_ids(&self) -> IndexSet<String> {
+        self.host.unclaimed_account_ids()
+    }
+    async fn release_ended_panes(&self) {
+        self.host.release_ended_panes().await;
+    }
     fn persist_index_now(&self) {
         self.host.persist_index_now();
     }

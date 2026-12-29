@@ -562,11 +562,11 @@ pub async fn start_daemon(options: StartDaemonOptions) -> Result<RunningDaemon> 
             resolved.push_config_file.clone(),
             Some(logger.clone()),
             PushServiceOptions {
-                now: None,
                 on_notification: Some(Rc::new(move |event| {
                     broadcaster.publish(PUSH_CHANNEL, PUSH_NOTIFICATION_EVENT_TYPE, to_value(event));
                     Ok(())
                 })),
+                ..Default::default()
             },
         )
     };
@@ -757,6 +757,7 @@ pub async fn start_daemon(options: StartDaemonOptions) -> Result<RunningDaemon> 
 
     // A box project's terminals run in its box; the host manager stays the only writer of `sessions.json` (box terminals and chat tabs
     // contribute their records to it).
+    let every_account = agent_accounts.clone();
     let pty_sessions = boxes.wrap_sessions(
         |index_contributor| {
             create_session_manager(
@@ -780,6 +781,7 @@ pub async fn start_daemon(options: StartDaemonOptions) -> Result<RunningDaemon> 
                         })
                     })),
                     index_contributor: Some(index_contributor),
+                    all_account_ids: Some(Rc::new(move || every_account.list().accounts.into_iter().map(|account| account.id).collect())),
                 },
             )
         },
@@ -1099,7 +1101,11 @@ pub async fn start_daemon(options: StartDaemonOptions) -> Result<RunningDaemon> 
     // Box sessions never refresh, so they never stop the daemon refresher.
     {
         let sessions = sessions.clone();
-        agent_accounts.start_refresher(Rc::new(move || sessions.host_local_account_ids()));
+        agent_accounts.start_refresher(Rc::new(move || {
+            let released = sessions.clone();
+            spawn(async move { released.release_ended_panes().await }).detach();
+            sessions.host_local_account_ids()
+        }));
     }
     // First usage reading only now: managed accounts are loaded and reattached sessions are known (its token-freshness pass consults them).
     usage.start();
