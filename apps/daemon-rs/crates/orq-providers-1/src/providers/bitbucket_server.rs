@@ -45,7 +45,7 @@ const SCOPES: &str = "an HTTP access token with Repository write (and Project re
 /// follows a successful login.
 fn ssh_failure() -> &'static Regex {
     rt::re!(
-        r"denied|refused|unable|error|connect to host|could not resolve|timed out|timeout, server|verification failed|connection (?:closed|reset) by|kex_exchange_identification|invalid format|too many authentication failures",
+        r"denied|refused|unable|error|connect to host|could not resolve|timed out|timeout, server|verification failed|connection (?:closed|reset) by|kex_exchange_identification|ssh_dispatch_run_fatal|invalid format|too many authentication failures",
         "i"
     )
 }

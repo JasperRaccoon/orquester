@@ -53,7 +53,7 @@ const SCOPES = "an HTTP access token with Repository write (and Project read) pe
  * is not one of them: it follows a successful login.
  */
 const SSH_FAILURE =
-  /denied|refused|unable|error|connect to host|could not resolve|timed out|timeout, server|verification failed|connection (?:closed|reset) by|kex_exchange_identification|invalid format|too many authentication failures/i;
+  /denied|refused|unable|error|connect to host|could not resolve|timed out|timeout, server|verification failed|connection (?:closed|reset) by|kex_exchange_identification|ssh_dispatch_run_fatal|invalid format|too many authentication failures/i;
 
 /** Deep link to the instance's per-user SSH keys page (manual-upload fallback). */
 function manualKeysUrl(baseUrl: string): string {
@@ -266,8 +266,9 @@ async function dcAll(creds: ProviderCreds, path: string): Promise<any[]> {
 }
 
 /**
- * Unauthenticated instance probe answering the server version; also used at connect time for context-path
- * validation (a wrong context path 404s here before the token is ever sent).
+ * Unauthenticated instance probe answering the server version; also used at
+ * connect time for context-path validation (a wrong context path 404s here
+ * before the token is ever sent).
  */
 export async function probeServer(baseUrl: string, caCertPath?: string): Promise<string> {
   const dispatcher = await dispatcherFor(caCertPath);

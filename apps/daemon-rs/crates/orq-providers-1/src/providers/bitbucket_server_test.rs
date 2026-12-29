@@ -181,6 +181,7 @@ fn ssh_probe_reports_a_failed_connection() {
         "Host key verification failed.",
         "kex_exchange_identification: Connection closed by remote host",
         "Connection closed by 10.0.0.7 port 7999",
+        "ssh_dispatch_run_fatal: Connection to 10.0.0.7 port 7999: message authentication code incorrect",
     ] {
         let probed = (probe.parse)(text);
         assert_eq!((probed.ok, probed.login, probed.message.as_deref()), (false, None, Some(text)));

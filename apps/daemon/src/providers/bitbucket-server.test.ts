@@ -150,7 +150,8 @@ test("sshProbe reports an ssh that could not connect as failed", () => {
     "ssh: Could not resolve hostname bb.corp.com: Name or service not known",
     "Host key verification failed.",
     "kex_exchange_identification: Connection closed by remote host",
-    "Connection closed by 10.0.0.7 port 7999"
+    "Connection closed by 10.0.0.7 port 7999",
+    "ssh_dispatch_run_fatal: Connection to 10.0.0.7 port 7999: message authentication code incorrect"
   ]) {
     assert.deepEqual(probe.parse(text), { ok: false, message: text });
   }
