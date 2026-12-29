@@ -1,18 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { after, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { FakeClock } from "../../workflows/agent/testing/fake-clock.ts";
 import { flush } from "../../workflows/testing/fakes.ts";
+import { scratch } from "../../workflows/testing/scratch.ts";
 import { InboxBroker } from "./inbox.ts";
 import { FakeWorkerPort, writeMykgTask, type FakeAccountBehaviour } from "./testing.ts";
 import { WorkerPool, WorkerStartError, type WorkerPoolEvent } from "./workers.ts";
-
-const roots: string[] = [];
-after(async () => {
-  await Promise.all(roots.map((root) => rm(root, { recursive: true, force: true })));
-});
 
 interface Harness {
   clock: FakeClock;
@@ -32,8 +26,7 @@ async function harness(options: {
   budget?: { tasks: number; tokens: number };
   mode?: "auto" | "manual";
 }): Promise<Harness> {
-  const dir = await mkdtemp(join(tmpdir(), "orq-workers-"));
-  roots.push(dir);
+  const dir = await scratch("orq-workers-");
   const clock = new FakeClock("2026-10-23T10:00:00.000Z");
   const broker = new InboxBroker({ clock, watch: null, ...(options.budget ? { budget: options.budget } : {}) });
   await broker.attach(dir);

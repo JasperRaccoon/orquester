@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readdir, readFile, readlink, rm, symlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readdir, readFile, readlink, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { after, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import type { KnowledgeConceptRef } from "@orquester/api";
 import { FakeVectorIndex, around, axis } from "../search/fake-vector-index.ts";
+import { scratch } from "../../workflows/testing/scratch.ts";
 import type { KnowledgeLinkGraphView } from "./context.ts";
 import {
   GMAIL_PASSAGE,
@@ -38,17 +38,6 @@ import {
   writePairCheckTask,
   writeRoundTask
 } from "./pair-checks.ts";
-
-const roots: string[] = [];
-after(async () => {
-  await Promise.all(roots.map((root) => rm(root, { recursive: true, force: true })));
-});
-
-async function dir(): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), "orq-pair-checks-"));
-  roots.push(root);
-  return root;
-}
 
 const NOW = new Date("2026-10-27T12:00:00.000Z");
 
@@ -95,7 +84,7 @@ describe("pair-check answers", () => {
 
 describe("KnowledgePairChecks (the port)", () => {
   it("records, persists and reloads checks; all/get show only current ones; onChange fires on add and on an edit that makes one stale", async () => {
-    const root = await dir();
+    const root = await scratch("orq-pair-checks-");
     const path = join(root, "pair-checks.json");
     const hashes: Record<string, string> = { ke_a: "ha", ke_b: "hb", ke_c: "hc" };
     const make = () => new KnowledgePairChecks({ path, hashOf: (id) => hashes[id] ?? null, now: () => NOW });
@@ -132,7 +121,7 @@ describe("KnowledgePairChecks (the port)", () => {
   });
 
   it("keeps unknown fields and unreadable records on rewrite; never writes a newer file; moves an unparsable one aside", async () => {
-    const root = await dir();
+    const root = await scratch("orq-pair-checks-");
     const path = join(root, "pair-checks.json");
     const record = { a: "ke_a", b: "ke_b", hashA: "ha", hashB: "hb", verdict: "consistent", note: "n", checkedAt: "t", model: "m" };
     await writeFile(path, JSON.stringify({ version: 1, checks: [record, { broken: true }], extra: 1 }));
@@ -162,7 +151,7 @@ describe("KnowledgePairChecks (the port)", () => {
   });
 
   it("does not write over a file that is there but cannot be read", async () => {
-    const path = join(await dir(), "pair-checks.json");
+    const path = join(await scratch("orq-pair-checks-"), "pair-checks.json");
     // A link to itself: reading it fails (ELOOP) whoever runs the test, renaming a file over it does not.
     await symlink(path, path);
     const checks = new KnowledgePairChecks({ path, hashOf: () => null, now: () => NOW });
@@ -175,7 +164,7 @@ describe("KnowledgePairChecks (the port)", () => {
 
 describe("round task attempts", () => {
   it("an item without an acceptable answer in three rounds is given up on, persisted and read back; an answer forgets its failures", async () => {
-    const root = await dir();
+    const root = await scratch("orq-pair-checks-");
     const path = join(root, "pair-checks.json");
     const checks = new KnowledgePairChecks({ path, hashOf: () => null, now: () => NOW });
     await checks.load();
@@ -465,7 +454,7 @@ describe("re-asking checks judged on cut text", () => {
     }
     for (const verdict of ["consistent", "unrelated"] as const) assert.equal(pairCheckNeedsRecheck({ a: "ke_a", b: "ke_b", verdict, inputVersion: 2 }, short), false, verdict);
 
-    const root = await dir();
+    const root = await scratch("orq-pair-checks-");
     const path = join(root, "pair-checks.json");
     const hashOf = (id: string) => `h-${id}`;
     const v2 = (a: string, b: string, verdict: string) => ({ a, b, hashA: hashOf(a), hashB: hashOf(b), verdict, note: "n", checkedAt: "t", inputVersion: 2 });
@@ -484,7 +473,7 @@ describe("re-asking checks judged on cut text", () => {
   });
 
   it("the pair is a candidate again once: its new check is recorded on the current version; bounded by the round's limit, tiers first", async () => {
-    const root = await dir();
+    const root = await scratch("orq-pair-checks-");
     const path = join(root, "pair-checks.json");
     const hashOf = (id: string) => `h-${id}`;
     const v1 = (a: string, b: string, verdict: string) => ({ a, b, hashA: hashOf(a), hashB: hashOf(b), verdict, note: "n", checkedAt: "t" });
@@ -533,7 +522,7 @@ describe("re-asking checks judged on cut text", () => {
       contradicting: (id) => (id === "t-48h" ? ["t-72h"] : id === "t-72h" ? ["t-48h"] : [])
     };
     const hashOf = (id: string) => `h-${id}`;
-    const root = await dir();
+    const root = await scratch("orq-pair-checks-");
     const path = join(root, "pair-checks.json");
     // Every pair was checked on version 1 and found consistent; every body is long.
     const records = [];
@@ -554,7 +543,7 @@ describe("re-asking checks judged on cut text", () => {
 
 describe("the pair checks' inbox", () => {
   it("a task carries both trimmed entries and its pair; an answer left before a restart is recorded, every task file removed", async () => {
-    const root = await dir();
+    const root = await scratch("orq-pair-checks-");
     const pair = { a: "ke_a", b: "ke_b", hashA: "ha", hashB: "hb" };
     const long = "y".repeat(PAIR_CHECK_BODY_CHARS + 500);
     const input = pairCheckInput({ id: "ke_a", title: "Alt pages", body: "Wait 48 hours." }, { id: "ke_b", title: "Other", body: long });
@@ -594,7 +583,7 @@ describe("the pair checks' inbox", () => {
   });
 
   it("a round task source's task carries its payload; an answer left before a restart goes to its source only if it validates", async () => {
-    const root = await dir();
+    const root = await scratch("orq-pair-checks-");
     const good = await writeRoundTask(root, "cluster-name", { label: "cluster-name k1", system: "S", user: "U1", payload: { key: "k1" } }, NOW);
     const bad = await writeRoundTask(root, "cluster-name", { label: "cluster-name k2", system: "S", user: "U2", payload: { key: "k2" } }, NOW);
     const orphan = await writeRoundTask(root, "unknown-step", { label: "x", system: "S", user: "U3", payload: 1 }, NOW);
@@ -638,7 +627,7 @@ describe("input version 4: notes name each side", () => {
   });
 
   it("every stored contradicts verdict below version 5 is asked again once, whatever tier finds the pair, or none, ranked with the contradicts tier", async () => {
-    const root = await dir();
+    const root = await scratch("orq-pair-checks-");
     const path = join(root, "pair-checks.json");
     const hashOf = (id: string) => `h-${id}`;
     const record = (a: string, b: string, verdict: string, inputVersion: number) => ({ a, b, hashA: hashOf(a), hashB: hashOf(b), verdict, note: "A says x. B says y.", checkedAt: "t", inputVersion });

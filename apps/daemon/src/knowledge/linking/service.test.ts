@@ -2,11 +2,10 @@ import assert from "node:assert/strict";
 import type { ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { lstat, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { lstat, mkdir, readFile, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { PassThrough } from "node:stream";
-import { after, afterEach, describe, it } from "node:test";
+import { afterEach, describe, it } from "node:test";
 import type { KnowledgeConceptRef, KnowledgeEntry, KnowledgeEntryMeta, KnowledgeLinkState, KnowledgeSettings } from "@orquester/api";
 import { KNOWLEDGE_DEFAULT_SETTINGS } from "@orquester/api";
 import {
@@ -21,6 +20,7 @@ import {
 } from "@orquester/config";
 import { FakeClock } from "../../workflows/agent/testing/fake-clock.ts";
 import { flush } from "../../workflows/testing/fakes.ts";
+import { scratch } from "../../workflows/testing/scratch.ts";
 import type {
   KnowledgeEntryChange,
   KnowledgeGraphPort,
@@ -49,11 +49,6 @@ afterEach(async () => {
     await service.stop();
     await service.pairChecksIdle();
   }
-});
-
-const roots: string[] = [];
-after(async () => {
-  await Promise.all(roots.map((root) => rm(root, { recursive: true, force: true })));
 });
 
 // ---------------------------------------------------------------------------
@@ -248,8 +243,7 @@ async function harness(options: {
 } = {}): Promise<Harness> {
   let appdir = options.appdir;
   if (!appdir) {
-    appdir = await mkdtemp(join(tmpdir(), "orq-linking-"));
-    roots.push(appdir);
+    appdir = await scratch("orq-linking-");
   }
   const clock = options.clock ?? new FakeClock("2026-10-23T10:00:00.000Z");
   const store = options.store ?? new FakeStore(knowledgeMykgInputDir(appdir));
@@ -429,8 +423,7 @@ describe("KnowledgeLinkingService — one child per run", () => {
 
 describe("KnowledgeLinkingService — an interrupted schema-growth run", () => {
   it("grows the schema again only until an attempt grew it, then goes on as an update that redoes an unfinished back-fill", async () => {
-    const appdir = await mkdtemp(join(tmpdir(), "orq-linking-"));
-    roots.push(appdir);
+    const appdir = await scratch("orq-linking-");
     const session = "2026-10-23T09-00-00";
     const intermediate = mykgSessionPaths(knowledgeMykgDir(appdir), session).intermediate;
     await mkdir(intermediate, { recursive: true });
@@ -533,8 +526,7 @@ describe("KnowledgeLinkingService — a Pass 2 answer myKG would fail its batch 
 
 describe("KnowledgeLinkingService — concurrency raised while a run links", () => {
   it("relaunches the child as a resume of the same run when it needs more calls in flight, and leaves it be for fewer", async () => {
-    const appdir = await mkdtemp(join(tmpdir(), "orq-linking-"));
-    roots.push(appdir);
+    const appdir = await scratch("orq-linking-");
     const session = "2026-10-23T09-00-00";
     await mkdir(mykgSessionPaths(knowledgeMykgDir(appdir), session).intermediate, { recursive: true });
     const state = emptyKnowledgeLinkingState();
@@ -1473,7 +1465,7 @@ describe("KnowledgeLinkingService — phase 2: re-linking with neighbour context
 
   it("a context version that cannot be saved never re-links the entry again and again", async () => {
     const graph = fakeGraphView();
-    const appdir = await tempAppdir();
+    const appdir = await scratch("orq-linking-");
     const store = new FailingContextStore(knowledgeMykgInputDir(appdir));
     const h = await harness({ appdir, store, extra: { graphView: graph.view } });
     await h.service.start();
@@ -1553,12 +1545,6 @@ class FailingContextStore extends FakeStore {
   override async setLinkContext(): Promise<void> {
     throw new Error("disk full");
   }
-}
-
-async function tempAppdir(): Promise<string> {
-  const appdir = await mkdtemp(join(tmpdir(), "orq-linking-"));
-  roots.push(appdir);
-  return appdir;
 }
 
 describe("KnowledgeLinkingService — phase 2: link-gap scans", () => {

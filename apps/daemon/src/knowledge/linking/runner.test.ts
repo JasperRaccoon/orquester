@@ -1,25 +1,19 @@
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { after, describe, it, type TestContext } from "node:test";
+import { describe, it, type TestContext } from "node:test";
 import { promisify } from "node:util";
 import { FakeClock } from "../../workflows/agent/testing/fake-clock.ts";
+import { scratch } from "../../workflows/testing/scratch.ts";
 import { InboxBroker } from "./inbox.ts";
 import { writeMykgConfig } from "./mykg-config.ts";
 import { mykgSessionPaths } from "./mykg-files.ts";
 import { MYKG_SITE_DIR, mykgArgs, mykgEnv, MykgRun, procMykgProbe, stopStaleMykg, type MykgProcessProbe } from "./runner.ts";
 import { FAKE_RUNTIME as RUNTIME, defaultAnswer, fakeSpawn } from "./testing.ts";
 
-const roots: string[] = [];
-after(async () => {
-  await Promise.all(roots.map((root) => rm(root, { recursive: true, force: true })));
-});
-
 async function setup(entries: Record<string, string>): Promise<{ root: string; mykgDir: string; homeDir: string; inputDir: string }> {
-  const root = await mkdtemp(join(tmpdir(), "orq-runner-"));
-  roots.push(root);
+  const root = await scratch("orq-runner-");
   const mykgDir = join(root, "mykg");
   const inputDir = join(mykgDir, "input");
   const homeDir = join(root, "home");
@@ -246,8 +240,7 @@ describe("stopStaleMykg", () => {
 describe("Orquester's patch of myKG (mykg-site/sitecustomize.py)", () => {
   /** A stand-in `mykg` package at `version`: its own normalization refuses to run, its LLM call answers only once three are in flight. */
   async function fakeMykg(version: string): Promise<string> {
-    const site = await mkdtemp(join(tmpdir(), "orq-mykg-site-"));
-    roots.push(site);
+    const site = await scratch("orq-mykg-site-");
     await mkdir(join(site, "mykg"), { recursive: true });
     await mkdir(join(site, `mykg-${version}.dist-info`), { recursive: true });
     await writeFile(join(site, `mykg-${version}.dist-info`, "METADATA"), `Metadata-Version: 2.1\nName: mykg\nVersion: ${version}\n`);

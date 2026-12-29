@@ -1,18 +1,13 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
-import { after, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { promisify } from "node:util";
 import { parse } from "yaml";
+import { scratch } from "../../workflows/testing/scratch.ts";
 import { MAX_TASK_TOKENS } from "./inbox.ts";
 import { MYKG_PROFILE, buildMykgConfig, renderMykgConfig, writeMykgConfig } from "./mykg-config.ts";
-
-const roots: string[] = [];
-after(async () => {
-  await Promise.all(roots.map((root) => rm(root, { recursive: true, force: true })));
-});
 
 /**
  * Every key myKG 0.4.10's `config.py` reads with `_get` (no default: a missing one raises at import)
@@ -112,8 +107,7 @@ describe("mykg_config.yaml", () => {
   });
 
   it("is written atomically, private, in the myKG dir", async () => {
-    const root = await mkdtemp(join(tmpdir(), "orq-mykg-config-"));
-    roots.push(root);
+    const root = await scratch("orq-mykg-config-");
     const path = await writeMykgConfig(join(root, "mykg"), { concurrency: 4 });
     assert.equal(path, join(root, "mykg", "mykg_config.yaml"));
     assert.equal((await stat(path)).mode & 0o777, 0o600);

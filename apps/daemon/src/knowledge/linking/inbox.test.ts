@@ -1,18 +1,13 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readFile, readdir, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { after, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { FakeClock } from "../../workflows/agent/testing/fake-clock.ts";
 import { flush } from "../../workflows/testing/fakes.ts";
+import { scratch } from "../../workflows/testing/scratch.ts";
 import { KNOWLEDGE_WORKER_PART_MAX, knowledgeWorkerTextSize } from "@orquester/api";
 import { clearAnsweredTasks, clearUnansweredTasks, contextRoom, InboxBroker, nodeInboxFiles, parseWorkerAnswer, pass2AnswerProblem, type InboxBrokerOptions, type InboxFiles } from "./inbox.ts";
 import { mykgTaskId as taskId, writeMykgTask } from "./testing.ts";
-
-const roots: string[] = [];
-after(async () => {
-  await Promise.all(roots.map((root) => rm(root, { recursive: true, force: true })));
-});
 
 interface Harness {
   dir: string;
@@ -35,8 +30,7 @@ async function harness(
     maxGiveUpsPerTask?: number;
   } = {}
 ): Promise<Harness> {
-  const dir = await mkdtemp(join(tmpdir(), "orq-inbox-"));
-  roots.push(dir);
+  const dir = await scratch("orq-inbox-");
   const inbox = join(dir, "agent_inbox");
   const outbox = join(dir, "agent_outbox");
   const ops: string[] = [];
@@ -568,8 +562,7 @@ describe("InboxBroker — what a worker is shown (phase 2 neighbour context)", (
 
 describe("clearAnsweredTasks", () => {
   it("removes the matching answered tasks (.done first, then answer and task), and nothing else", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "orq-inbox-clear-"));
-    roots.push(dir);
+    const dir = await scratch("orq-inbox-clear-");
     const inbox = join(dir, "agent_inbox");
     const outbox = join(dir, "agent_outbox");
     await mkdir(inbox, { recursive: true });
@@ -592,8 +585,7 @@ describe("clearAnsweredTasks", () => {
 
 describe("clearUnansweredTasks", () => {
   it("removes the task files no answer was written for, and keeps every answer (the cache) and answered task", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "orq-inbox-clear-"));
-    roots.push(dir);
+    const dir = await scratch("orq-inbox-clear-");
     const inbox = join(dir, "agent_inbox");
     const outbox = join(dir, "agent_outbox");
     await mkdir(inbox, { recursive: true });
@@ -616,8 +608,7 @@ describe("clearUnansweredTasks", () => {
   });
 
   it("a session without an inbox yet clears nothing", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "orq-inbox-clear-"));
-    roots.push(dir);
+    const dir = await scratch("orq-inbox-clear-");
     assert.deepEqual(await clearUnansweredTasks(join(dir, "missing")), []);
   });
 });

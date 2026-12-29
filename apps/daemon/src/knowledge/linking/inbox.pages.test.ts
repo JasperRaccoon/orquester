@@ -7,10 +7,9 @@
  */
 
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { after, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import {
   KNOWLEDGE_WORKER_PART_MAX,
@@ -26,15 +25,11 @@ import type { DaemonMethod, DaemonRequestOptions, DaemonResponse } from "../../m
 import { executeToolCall } from "../../mcp/executor.ts";
 import { FakeDaemonApi } from "../../mcp/testing.ts";
 import { FakeClock } from "../../workflows/agent/testing/fake-clock.ts";
+import { scratch } from "../../workflows/testing/scratch.ts";
 import { around, axis, FakeVectorIndex } from "../search/fake-vector-index.ts";
 import { CONTEXT_CONCEPTS_MAX, CONTEXT_HEADING, linkContextProvider } from "./context.ts";
 import { InboxBroker } from "./inbox.ts";
 import { writeMykgTask } from "./testing.ts";
-
-const roots: string[] = [];
-after(async () => {
-  await Promise.all(roots.map((root) => rm(root, { recursive: true, force: true })));
-});
 
 /** The worker routes as `KnowledgeLinkingService.workerNext` / `workerSubmit` answer them, over one broker. */
 class BrokerDaemonApi extends FakeDaemonApi {
@@ -89,8 +84,7 @@ const NORMALIZE_SYSTEM = `You merge names that mean the same thing.\n${"Group on
 
 describe("worker tasks in parts, through the worker tools and the broker", () => {
   it("a 75 KB name-normalization task and a 50 KB Pass 2 task never make a result over the budget; the parts come from the held task without a lease; the context only goes where it fits and only those entries count as linked with it", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "orq-inbox-pages-"));
-    roots.push(dir);
+    const dir = await scratch("orq-inbox-pages-");
     const mirrors = join(dir, "mirrors");
     const inbox = join(dir, "agent_inbox");
     await mkdir(mirrors, { recursive: true });

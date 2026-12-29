@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { after, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import type { KnowledgeEntryMeta } from "@orquester/api";
 import { emptyKnowledgeRelinkState } from "@orquester/config";
 import { FakeVectorIndex, around, axis } from "../search/fake-vector-index.ts";
+import { scratch } from "../../workflows/testing/scratch.ts";
 import { COMMITTED_MANIFEST_FILE, MYKG_MANIFEST_FILE, mykgSessionPaths } from "./mykg-files.ts";
 import {
   LINK_CONTEXT_VERSION,
@@ -25,11 +25,6 @@ import {
 } from "./relink.ts";
 import { EntryDocumentLocator } from "./context.ts";
 import { mykgTaskId } from "./testing.ts";
-
-const roots: string[] = [];
-after(async () => {
-  await Promise.all(roots.map((root) => rm(root, { recursive: true, force: true })));
-});
 
 const ID = (n: number) => `ke_${String(n).padStart(12, "0")}`;
 
@@ -219,8 +214,7 @@ describe("link gaps", () => {
 
 describe("prepareRelinkBatch", () => {
   it("drops the batch's keys from both manifests and clears only its cached Pass 2 answers, so myKG asks again", async () => {
-    const root = await mkdtemp(join(tmpdir(), "orq-relink-"));
-    roots.push(root);
+    const root = await scratch("orq-relink-");
     const paths = mykgSessionPaths(root, "s1");
     const inbox = join(paths.intermediate, "agent_inbox");
     const outbox = join(paths.intermediate, "agent_outbox");
