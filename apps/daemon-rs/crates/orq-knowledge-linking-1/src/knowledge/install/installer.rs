@@ -603,7 +603,7 @@ async fn install_through(
 
     run_uv(KnowledgeInstallStep::Python, PYTHON_TIMEOUT_MS, args(&["python", "install", PYTHON_VERSION, "--no-bin"])).await?;
 
-    fs::mkdir(&built, MkdirOptions::new().mode(0o700)).await?;
+    step(KnowledgeInstallStep::Venv, 0, signal, async |_: AbortSignal| fs::mkdir(&built, MkdirOptions::new().mode(0o700)).await).await?;
     let venv_args = ["venv", "--relocatable", "--no-project", "--python", PYTHON_VERSION, "--python-preference", "only-managed", &venv];
     run_uv(KnowledgeInstallStep::Venv, VENV_TIMEOUT_MS, args(&venv_args)).await?;
 

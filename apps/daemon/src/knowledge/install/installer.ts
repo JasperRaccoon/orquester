@@ -491,7 +491,7 @@ export async function installKnowledgeRuntime(
 
     await runStep("python", PYTHON_TIMEOUT_MS, uvBin, ["python", "install", PYTHON_VERSION, "--no-bin"]);
 
-    await mkdir(built, { mode: 0o700 });
+    await step("venv", 0, signal, () => mkdir(built, { mode: 0o700 }));
     await runStep("venv", VENV_TIMEOUT_MS, uvBin, [
       "venv",
       "--relocatable",

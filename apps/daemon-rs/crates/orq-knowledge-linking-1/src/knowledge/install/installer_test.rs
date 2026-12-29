@@ -312,6 +312,17 @@ async fn each_failing_step_is_named() {
     };
     fail_uv("python", "no download for cpython-3.12");
     fails_at(h.install().await, KnowledgeInstallStep::Python, "uv python exited with code 2: error: no download");
+    let run = h.host.deps().run;
+    let blocked = run.clone();
+    h.host.deps.borrow_mut().run = Rc::new(move |command, args, options| {
+        // A file in the way of the build dir.
+        if args[0] == "python" {
+            fs::sync::write_file(&path::join(&[&options.cwd, "runtime"]), "x").unwrap();
+        }
+        blocked(command, args, options)
+    });
+    fails_at(h.install().await, KnowledgeInstallStep::Venv, "EEXIST");
+    h.host.deps.borrow_mut().run = run;
     fail_uv("pip", "hash mismatch for anthropic");
     fails_at(h.install().await, KnowledgeInstallStep::Packages, "hash mismatch");
     smoke(1, "", "ImportError: no module named mcp\n");

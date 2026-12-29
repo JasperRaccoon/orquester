@@ -295,6 +295,14 @@ test("each failing step is named and leaves versions/ as it was", async (t) => {
 
   h.host.failUv.set("python", "no download for cpython-3.12");
   await failsAt(h.install(), "python", /uv python exited with code 2: error: no download/);
+  const run = h.host.deps.run;
+  h.host.deps.run = async (command, args, options) => {
+    // A file in the way of the build dir.
+    if (args[0] === "python") await writeFile(join(options.cwd, "runtime"), "x");
+    return run(command, args, options);
+  };
+  await failsAt(h.install(), "venv", /EEXIST/);
+  h.host.deps.run = run;
   h.host.failUv.set("pip", "hash mismatch for anthropic");
   await failsAt(h.install(), "packages", /hash mismatch/);
   h.host.smoke = { exitCode: 1, stdout: "", stderr: "ImportError: no module named mcp\n", timedOut: false };
