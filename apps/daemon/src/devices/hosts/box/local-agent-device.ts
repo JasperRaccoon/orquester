@@ -50,17 +50,47 @@ export function localAgentDeviceEntry(appDir: string, toolchain?: Pick<DeviceToo
   return null;
 }
 
-const installs = new Map<string, Promise<string>>();
+interface SharedInstall {
+  done: Promise<string>;
+  /** Aborted once no caller waits any more. */
+  abort: AbortController;
+  waiting: number;
+}
 
-/** Install the pinned CLI when missing (one install per appdir at a time); resolves its entry script. */
+const installs = new Map<string, SharedInstall>();
+
+/**
+ * Install the pinned CLI when missing (one install per appdir at a time); resolves its entry script.
+ * An abort ends only its own caller's wait; the install stops when its last caller is gone.
+ */
 export function ensureLocalAgentDevice(input: { appDir: string; toolchain?: DeviceToolchain; signal: AbortSignal }): Promise<string> {
-  const ready = localAgentDeviceEntry(input.appDir, input.toolchain);
+  const { appDir, signal } = input;
+  const ready = localAgentDeviceEntry(appDir, input.toolchain);
   if (ready) return Promise.resolve(ready);
-  const running = installs.get(input.appDir);
-  if (running) return running;
-  const run = install(input).finally(() => installs.delete(input.appDir));
-  installs.set(input.appDir, run);
-  return run;
+  if (signal.aborted) return Promise.reject(signal.reason);
+  const shared = installs.get(appDir) ?? startInstall(input);
+  shared.waiting += 1;
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      reject(signal.reason);
+      shared.waiting -= 1;
+      if (shared.waiting > 0) return;
+      if (installs.get(appDir) === shared) installs.delete(appDir);
+      shared.abort.abort(signal.reason);
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    void shared.done.then(resolve, reject).finally(() => signal.removeEventListener("abort", onAbort));
+  });
+}
+
+function startInstall(input: { appDir: string; toolchain?: DeviceToolchain }): SharedInstall {
+  const abort = new AbortController();
+  const done = install({ ...input, signal: abort.signal }).finally(() => {
+    if (installs.get(input.appDir) === shared) installs.delete(input.appDir);
+  });
+  const shared: SharedInstall = { done, abort, waiting: 0 };
+  installs.set(input.appDir, shared);
+  return shared;
 }
 
 async function install(input: { appDir: string; toolchain?: DeviceToolchain; signal: AbortSignal }): Promise<string> {
@@ -70,6 +100,7 @@ async function install(input: { appDir: string; toolchain?: DeviceToolchain; sig
       const entry = localAgentDeviceEntry(input.appDir, input.toolchain);
       if (entry) return entry;
     } catch {
+      input.signal.throwIfAborted();
       // The toolchain cannot install (yet): install the same layout here.
     }
   }
