@@ -19,13 +19,7 @@ import { agentChatRoutes } from "@orquester/api/agent-chat";
 
 import { registerToolApprovalRoutes, requestPrincipal } from "../agent-chat/tool-approvals.ts";
 import type { AgentToolsRuntime } from "./approval-port.ts";
-import { AgentToolsError, type AgentToolsService, type AgentToolsThreadInfo } from "./service.ts";
-
-export interface AgentToolsRouteDeps {
-  tools: AgentToolsService;
-  /** The chat's agent, project and workflow-owned trait, or null when it is not an open chat. */
-  thread(id: string): AgentToolsThreadInfo | null;
-}
+import { AgentToolsError } from "./service.ts";
 
 function pattern(path: string): string {
   return decodeURIComponent(path);
@@ -42,14 +36,17 @@ function fail(reply: FastifyReply, error: unknown) {
 
 const NOT_A_PERSON = "Only a person revokes agent tool grants.";
 
-export function registerAgentToolsRoutes(app: FastifyInstance, deps: AgentToolsRouteDeps): void {
-  app.get(agentToolsRoutes.settings, async () => deps.tools.settingsView());
+/** Every route of the runtime: the approval cards' and agent tools'. */
+export function registerAgentToolsRuntimeRoutes(app: FastifyInstance, runtime: AgentToolsRuntime): void {
+  registerToolApprovalRoutes(app, { registry: runtime.approvals, isChatSession: (id) => runtime.isChatSession(id) });
+
+  app.get(agentToolsRoutes.settings, async () => runtime.tools.settingsView());
 
   app.delete<{ Querystring: { threadId?: string } }>(agentToolsRoutes.grants, async (request, reply) => {
     if (requestPrincipal(request).kind !== "user") return refuse(reply, 403, "PERMISSION_DENIED", NOT_A_PERSON);
     const threadId = typeof request.query.threadId === "string" && request.query.threadId !== "" ? request.query.threadId : undefined;
     try {
-      const response: RevokeAgentToolGrantsResponse = { revoked: deps.tools.revokeGrants(threadId) };
+      const response: RevokeAgentToolGrantsResponse = { revoked: runtime.tools.revokeGrants(threadId) };
       return response;
     } catch (error) {
       return fail(reply, error);
@@ -59,7 +56,7 @@ export function registerAgentToolsRoutes(app: FastifyInstance, deps: AgentToolsR
   app.delete<{ Params: { grantId: string } }>(pattern(agentToolsRoutes.grant(":grantId")), async (request, reply) => {
     if (requestPrincipal(request).kind !== "user") return refuse(reply, 403, "PERMISSION_DENIED", NOT_A_PERSON);
     try {
-      deps.tools.revokeGrant(request.params.grantId);
+      runtime.tools.revokeGrant(request.params.grantId);
       return reply.code(204).send();
     } catch (error) {
       return fail(reply, error);
@@ -67,14 +64,8 @@ export function registerAgentToolsRoutes(app: FastifyInstance, deps: AgentToolsR
   });
 
   app.get<{ Params: { id: string } }>(pattern(agentChatRoutes.agentTools(":id")), async (request, reply) => {
-    const info = deps.thread(request.params.id);
+    const info = runtime.threadInfo(request.params.id);
     if (!info) return refuse(reply, 404, "THREAD_NOT_FOUND", "No chat session with that id.");
-    return deps.tools.threadView(request.params.id, info);
+    return runtime.tools.threadView(request.params.id, info);
   });
-}
-
-/** Every route of the runtime: the approval cards' and agent tools'. */
-export function registerAgentToolsRuntimeRoutes(app: FastifyInstance, runtime: AgentToolsRuntime): void {
-  registerToolApprovalRoutes(app, { registry: runtime.approvals, isChatSession: (id) => runtime.isChatSession(id) });
-  registerAgentToolsRoutes(app, { tools: runtime.tools, thread: (id) => runtime.threadInfo(id) });
 }

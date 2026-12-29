@@ -18,7 +18,7 @@
 //!
 //! Changes are announced on the bus (`agent-tools` / `agentTools.changed`).
 use indexmap::IndexMap;
-use orq_api_5::api_pkg::{AgentAdapterId, AgentToolGrant, AgentToolsChangedPayload, AgentToolsErrorCode, AgentToolsResponse, GrantScope, ThreadAgentToolsResponse};
+use orq_api_5::api_pkg::{AgentAdapterId, AgentToolGrant, AgentToolsChangedPayload, AgentToolsResponse, GrantScope, ThreadAgentToolsResponse};
 use orq_config_3::config_pkg::agent_tools::{AgentToolGrantQuery, AgentToolGrantRecord, AgentToolsFile, create_default_agent_tools_file, find_grant as find_grant_in, parse_agent_tools_file, remove_thread_from_agent_tools, serialize_agent_tools_file};
 use orq_mcp_catalog_1::mcp::catalog::contract::WorkflowInGrant;
 use orq_root_1::agent_hooks::{WriteFileAtomicOptions, write_file_atomic};
@@ -32,18 +32,10 @@ use std::collections::HashSet;
 use std::rc::{Rc, Weak};
 
 rt::string_enum! {
-    /// The store's refusals: the wire's [`AgentToolsErrorCode`]s (a person-only write is the routes' own).
+    /// The store's refusals: the wire's `AgentToolsErrorCode`s (a person-only write is the routes' own).
     pub enum AgentToolsServiceErrorCode {
         GrantNotFound = "GRANT_NOT_FOUND",
         AgentToolsUnavailable = "AGENT_TOOLS_UNAVAILABLE",
-    }
-}
-impl From<AgentToolsServiceErrorCode> for AgentToolsErrorCode {
-    fn from(code: AgentToolsServiceErrorCode) -> Self {
-        match code {
-            AgentToolsServiceErrorCode::GrantNotFound => Self::GrantNotFound,
-            AgentToolsServiceErrorCode::AgentToolsUnavailable => Self::AgentToolsUnavailable,
-        }
     }
 }
 
