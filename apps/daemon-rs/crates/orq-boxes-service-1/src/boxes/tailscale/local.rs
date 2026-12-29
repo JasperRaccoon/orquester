@@ -673,7 +673,7 @@ impl LocalTailscale for CliTailscale {
                 return Ok(Changed { sudo: !(this.is_root)() });
             };
             let output = output_of(&error);
-            if rt::re!(r"password is required|a terminal is required|not in the sudoers|may not run sudo|sudo:", "i").test(&output) || is_permission_error(&output) {
+            if rt::re!(r"password is required|a terminal is required|not in the sudoers|may not run sudo|no tty present", "i").test(&output) || is_permission_error(&output) {
                 let message = format!("This server's user ({name}) can't run sudo without a password, so Orquester can't make it Tailscale's operator.");
                 return Err(ChangeRefusal { reason: ChangeRefusalReason::Permission, message, command });
             }

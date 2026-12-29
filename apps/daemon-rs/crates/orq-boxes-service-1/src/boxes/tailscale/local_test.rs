@@ -384,17 +384,18 @@ async fn set_operator_through_sudo_or_names_the_command() {
     assert_eq!(refusal.command, "sudo tailscale set --operator=orquester");
 }
 
-/// setOperator: another failure is reported with Tailscale's own line
+/// setOperator: another failure is reported with the command's own line
 #[rt::test]
 async fn set_operator_reports_another_failure() {
-    const STDERR: &str = "failed to connect to local tailscaled; it doesn't appear to be running";
-    let runner = FakeRunner::new(|line| {
-        let base = ExecException::new(format!("Command failed: {line}\n{STDERR}"));
-        Err(ExecException { exit_code: Some(1), stderr: STDERR.into(), ..base }.into())
-    });
-    let refusal = create_local_tailscale(deps_as_orquester(&runner)).set_operator().await.unwrap_err();
-    let command = "sudo tailscale set --operator=orquester".to_owned();
-    assert_eq!(refusal, ChangeRefusal { reason: ChangeRefusalReason::Failed, message: STDERR.into(), command });
+    for stderr in ["failed to connect to local tailscaled; it doesn't appear to be running", "sudo: tailscale: command not found"] {
+        let runner = FakeRunner::new(move |line| {
+            let base = ExecException::new(format!("Command failed: {line}\n{stderr}"));
+            Err(ExecException { exit_code: Some(1), stderr: stderr.into(), ..base }.into())
+        });
+        let refusal = create_local_tailscale(deps_as_orquester(&runner)).set_operator().await.unwrap_err();
+        let command = "sudo tailscale set --operator=orquester".to_owned();
+        assert_eq!(refusal, ChangeRefusal { reason: ChangeRefusalReason::Failed, message: stderr.into(), command });
+    }
 }
 
 /// unserve: removes one port's handler, through sudo -n when Tailscale refuses the user

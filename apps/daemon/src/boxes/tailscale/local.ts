@@ -501,7 +501,7 @@ export function createLocalTailscale(deps: LocalTailscaleDeps): LocalTailscale {
         return { ok: true, sudo: !isRoot() };
       } catch (error) {
         const output = outputOf(error);
-        if (/password is required|a terminal is required|not in the sudoers|may not run sudo|sudo:/i.test(output) || isPermissionError(output)) {
+        if (/password is required|a terminal is required|not in the sudoers|may not run sudo|no tty present/i.test(output) || isPermissionError(output)) {
           return { ok: false, reason: "permission", message: `This server's user (${name}) can't run sudo without a password, so Orquester can't make it Tailscale's operator.`, command };
         }
         return { ok: false, reason: "failed", message: failureLine(output, "tailscale set --operator failed"), command };

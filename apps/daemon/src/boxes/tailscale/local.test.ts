@@ -262,11 +262,12 @@ test("setOperator: sudo -n tailscale set --operator=<user>; without passwordless
   assert.equal(result.command, "sudo tailscale set --operator=orquester");
 });
 
-test("setOperator: another failure is reported with Tailscale's own line", async () => {
-  const stderr = "failed to connect to local tailscaled; it doesn't appear to be running";
-  const runner = new FakeRunner((line) => failed(stderr, { message: `Command failed: ${line}\n${stderr}` }));
-  const result = await createLocalTailscale({ daemonHttp: () => DAEMON, run: runner.run, user: () => "orquester", isRoot: () => false }).setOperator();
-  assert.deepEqual(result, { ok: false, reason: "failed", message: stderr, command: "sudo tailscale set --operator=orquester" });
+test("setOperator: another failure is reported with the command's own line", async () => {
+  for (const stderr of ["failed to connect to local tailscaled; it doesn't appear to be running", "sudo: tailscale: command not found"]) {
+    const runner = new FakeRunner((line) => failed(stderr, { message: `Command failed: ${line}\n${stderr}` }));
+    const result = await createLocalTailscale({ daemonHttp: () => DAEMON, run: runner.run, user: () => "orquester", isRoot: () => false }).setOperator();
+    assert.deepEqual(result, { ok: false, reason: "failed", message: stderr, command: "sudo tailscale set --operator=orquester" });
+  }
 });
 
 test("unserve: removes one port's handler, through sudo -n when Tailscale refuses the user", async () => {
