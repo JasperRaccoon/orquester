@@ -429,8 +429,8 @@ impl Core {
             if !compaction.stopped.get() {
                 return Ok(());
             }
-            // Codex, Grok and Antigravity answer once the compaction's turn has begun, so it may have opened after the Stop looked for a turn to
-            // interrupt.
+            // Grok and Antigravity answer once the compaction's turn has begun, so it may have opened after the Stop looked for a turn to interrupt.
+            // Codex may answer before its turn begins: its adapter keeps the Stop until then.
             compaction.stops.drain().await;
             let session = adapter.list_sessions().into_iter().find(|entry| entry.thread_id == runtime.id);
             if let Some(turn_id) = session.and_then(|session| session.active_turn_id) {

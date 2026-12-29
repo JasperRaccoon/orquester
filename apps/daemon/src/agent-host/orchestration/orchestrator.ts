@@ -3146,8 +3146,9 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
         });
       }
       if (!compaction.stopped) return;
-      // Codex, Grok and Antigravity answer once the compaction's turn has begun, so it may
-      // have opened after the Stop looked for a turn to interrupt.
+      // Grok and Antigravity answer once the compaction's turn has begun, so it may have
+      // opened after the Stop looked for a turn to interrupt. Codex may answer before its turn
+      // begins: its adapter keeps the Stop until then.
       await compaction.stops.drain();
       const session = adapter.listSessions().find((entry) => entry.threadId === runtime.id);
       if (session?.activeTurnId !== undefined) {
