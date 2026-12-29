@@ -1276,7 +1276,6 @@ fn past_reset(stamp: Option<&str>, now: i64) -> Option<String> {
     stamp.and_then(date::parse_ms).filter(|at| *at <= now).map(date::iso)
 }
 
-/// When the automatic resume goes out for a reset; an overload's `reset_at` is already the retry's time.
 /// The schedule that stands once an attempt over these ended: an attempt itself is not one.
 fn standing_schedule(auto_resume: ChatAutoResumeStatus, resume_at: Option<&str>, reset_at: Option<&str>) -> ChatUsageLimitSchedule {
     let auto_resume = match auto_resume {
@@ -1291,6 +1290,7 @@ fn schedule_before(state: &ChatUsageLimitState) -> ChatUsageLimitSchedule {
     standing_schedule(state.auto_resume, state.resume_at.as_deref(), state.reset_at.as_deref())
 }
 
+/// When the automatic resume goes out for a reset; an overload's `reset_at` is already the retry's time.
 fn resume_time_ms(reset_at: &str, kind: Option<UsageLimitKind>) -> Result<i64> {
     let reset = date::parse_ms(reset_at).ok_or_else(|| Error::range_error("Invalid time value"))?;
     Ok(reset + if kind == Some(UsageLimitKind::Overloaded) { 0 } else { USAGE_LIMIT_RESUME_MARGIN_MS })

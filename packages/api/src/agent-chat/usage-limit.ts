@@ -165,6 +165,11 @@ export interface ChatUsageLimitAction {
   startedAt: string;
   /** Started by the daemon (a scheduled resume, an automatic failover), not by the user. */
   automatic?: boolean;
+  /**
+   * The schedule the action replaced, which stands again when the action does not go out. Absent on
+   * a record written before it was kept.
+   */
+  replaced?: Pick<ChatUsageLimitState, "autoResume" | "resumeAt">;
 }
 
 /**

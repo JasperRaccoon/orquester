@@ -160,6 +160,16 @@ zod::schema! {
                     ("accountId", or_absent(z::string().max(200))),
                     ("startedAt", z::string().max(64)),
                     ("automatic", or_absent(z::boolean())),
+                    (
+                        "replaced",
+                        or_absent(
+                            z::object([
+                                ("autoResume", z::enum_(["armed", "resuming", "off", "unscheduled"])),
+                                ("resumeAt", iso_time_or_null()),
+                            ])
+                            .passthrough(),
+                        ),
+                    ),
                 ])
                 .passthrough(),
             ),
@@ -260,6 +270,17 @@ zod::schema! {
     ]);
 }
 
+/// `ChatUsageLimitRecord["action"]["replaced"]`: the schedule the action replaced.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatUsageLimitScheduleRecord {
+    pub auto_resume: ChatUsageLimitAutoResume,
+    pub resume_at: Option<String>,
+    /// Keys this build does not know, kept on a rewrite.
+    #[serde(flatten)]
+    pub extra: Map,
+}
+
 /// `ChatUsageLimitRecord["action"]`: the recovery step in flight.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -271,6 +292,8 @@ pub struct ChatUsageLimitActionRecord {
     pub started_at: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub automatic: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub replaced: Option<ChatUsageLimitScheduleRecord>,
     /// Keys this build does not know, kept on a rewrite.
     #[serde(flatten)]
     pub extra: Map,

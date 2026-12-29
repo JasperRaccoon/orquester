@@ -184,7 +184,10 @@ function publicUsageLimit(record: ChatUsageLimitRecord): ChatUsageLimitState {
             commandId: record.action.commandId,
             ...(record.action.accountId !== undefined ? { accountId: record.action.accountId } : {}),
             startedAt: record.action.startedAt,
-            ...(record.action.automatic !== undefined ? { automatic: record.action.automatic } : {})
+            ...(record.action.automatic !== undefined ? { automatic: record.action.automatic } : {}),
+            ...(record.action.replaced !== undefined
+              ? { replaced: { autoResume: record.action.replaced.autoResume, resumeAt: record.action.replaced.resumeAt } }
+              : {})
           }
         }
       : {})

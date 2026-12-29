@@ -173,6 +173,15 @@ rt::string_enum! {
     }
 }
 
+/// The schedule a [`ChatUsageLimitAction`] replaced.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatUsageLimitSchedule {
+    pub auto_resume: ChatAutoResumeStatus,
+    #[serde(default, deserialize_with = "lenient")]
+    pub resume_at: Option<String>,
+}
+
 /// The resume or account switch the daemon is carrying out, persisted before its side effects.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -189,6 +198,9 @@ pub struct ChatUsageLimitAction {
     /// Started by the daemon (a scheduled resume, an automatic failover), not by the user.
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub automatic: Option<bool>,
+    /// The schedule the action replaced, which stands again when the action does not go out. Absent on a record written before it was kept.
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
+    pub replaced: Option<ChatUsageLimitSchedule>,
 }
 
 /// A limited chat's recovery state (`SessionSummary.usageLimit`). Persisted on the tab record (`sessions.json`), so a daemon

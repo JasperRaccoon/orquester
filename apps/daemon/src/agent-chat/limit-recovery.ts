@@ -1037,13 +1037,13 @@ function pastReset(stamp: string | undefined, now: Date): string | null {
   return Number.isFinite(t) && t <= now.getTime() ? new Date(t).toISOString() : null;
 }
 
-/** When the automatic resume goes out for a reset; an overload's `resetAt` is already the retry's time. */
 /** The schedule that stands once an attempt over `state` ended: an attempt itself is not one. */
 function standingSchedule(state: Schedule & Pick<ChatUsageLimitState, "resetAt">): Schedule {
   if (state.autoResume === "resuming") return { autoResume: state.resetAt === null ? "unscheduled" : "off", resumeAt: null };
   return { autoResume: state.autoResume, resumeAt: state.autoResume === "armed" ? state.resumeAt : null };
 }
 
+/** When the automatic resume goes out for a reset; an overload's `resetAt` is already the retry's time. */
 function resumeTime(resetAt: string, kind?: ChatUsageLimitState["kind"]): string {
   return new Date(Date.parse(resetAt) + (kind === "overloaded" ? 0 : USAGE_LIMIT_RESUME_MARGIN_MS)).toISOString();
 }

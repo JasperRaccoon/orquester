@@ -3,7 +3,7 @@ import { test } from "node:test";
 
 import type { AgentAccount, UsageResponse } from "@orquester/api";
 import { USAGE_LIMIT_CONTINUE_MESSAGE, USAGE_LIMIT_RESUME_MARGIN_MS, type ThreadUsageLimitNotice } from "@orquester/api/agent-chat";
-import type { AccountCooldown } from "@orquester/config";
+import { parseSessionsConfig, type AccountCooldown } from "@orquester/config";
 
 import { busEvent } from "../mcp/testing.ts";
 import type { CooldownStore } from "../workflows/contracts.ts";
@@ -316,6 +316,49 @@ test("boot: an action cut short by a restart runs again under its own command id
   await next.recovery.idle();
   assert.equal(next.api.turns().length, 1);
   assert.equal(next.api.turns()[0]?.commandId, first.api.turns()[0]?.commandId);
+});
+
+test("boot: an automatic switch that no longer goes out leaves the resume as the setting has it", async () => {
+  for (const [autoResume, olderRecord, stands] of [
+    [false, false, "off"],
+    [false, true, "off"],
+    [true, true, "armed"]
+  ] as const) {
+    const prefs = { switchAccount: true, autoResume };
+    const first = harness({ prefs });
+    first.api.onAccount = (accountId) => first.chat.setAccount("s1", { accountId, home: "account" });
+    await report(first, notice());
+    const records = first.chat.records();
+    const action = records[0]?.chat?.usageLimit?.action;
+    assert.equal(action?.kind, "switch");
+    if (olderRecord) delete action.replaced;
+    const chat = new ChatSessionManager();
+    chat.adopt(records);
+    const next = harness({ chat, prefs, attach: false });
+    next.api.turnAnswer = { status: 409, body: { error: { code: "COMMAND_REJECTED", message: "no" } } };
+    next.recovery.attachApi(next.api);
+    await next.recovery.idle();
+    assert.equal(next.api.turns().length, 1);
+    assert.equal(next.chat.get("s1")?.usageLimit?.autoResume, stands);
+    assert.equal(next.clock.pending(), stands === "armed" ? 1 : 0);
+  }
+});
+
+test("boot: a user's action that no longer goes out leaves the resume scheduled as it was", async () => {
+  const first = harness();
+  await report(first, notice());
+  const scheduled = first.chat.get("s1")?.usageLimit?.resumeAt;
+  await first.recovery.resumeNow("s1", "c1");
+  const chat = new ChatSessionManager();
+  chat.adopt(parseSessionsConfig({ sessions: first.chat.records() }).sessions);
+  const next = harness({ chat, attach: false });
+  next.api.turnAnswer = { status: 409, body: { error: { code: "COMMAND_REJECTED", message: "no" } } };
+  next.recovery.attachApi(next.api);
+  await next.recovery.idle();
+  assert.equal(next.api.turns().length, 1);
+  const state = next.chat.get("s1")?.usageLimit;
+  assert.deepEqual([state?.autoResume, state?.resumeAt], ["armed", scheduled]);
+  assert.equal(next.clock.pending(), 1);
 });
 
 test("failover (opt-in): moves to the least-used other account and continues with the workflows' message", async () => {
