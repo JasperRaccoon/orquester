@@ -53,6 +53,8 @@ before(async () => {
     Object.defineProperty(globalThis, name, { value: values[name], configurable: true, writable: true });
   }
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  // The page's own build, read when the client loads.
+  (globalThis as { __ORQUESTER_BUILD__?: string }).__ORQUESTER_BUILD__ = "aaaaaaa";
   ({ act } = await import("react-dom/test-utils"));
   ({ createRoot } = await import("react-dom/client"));
   ({ ConnectionStatusToast } = await import("./ConnectionStatusToast"));
@@ -66,6 +68,7 @@ after(() => {
     else delete (globalThis as Record<string, unknown>)[name];
   }
   delete (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
+  delete (globalThis as { __ORQUESTER_BUILD__?: string }).__ORQUESTER_BUILD__;
 });
 
 let root: Root;
@@ -177,5 +180,17 @@ describe("ConnectionStatusToast", () => {
     assert.match(text(), /This app is older than nas/);
     act(() => useAppStore.setState({ activeConnectionId: "vps" }));
     assert.ok(!text().includes("This app is older than vps"));
+  });
+
+  it("a dismissed update notice shows again for the next update", async () => {
+    useAppStore.setState({ connectionStatus: "connected", reconnectAttempt: 0 });
+    noteServerInfo({ webBuild: "bbbbbbb" });
+    render({}, createElement(ConnectionStatusToast));
+    assert.match(text(), /Orquester was updated/);
+
+    await click(doc().querySelector<HTMLButtonElement>('button[aria-label="Dismiss"]')!);
+    assert.ok(!text().includes("Orquester was updated"));
+    act(() => noteServerInfo({ webBuild: "ccccccc" }));
+    assert.match(text(), /Orquester was updated/);
   });
 });
