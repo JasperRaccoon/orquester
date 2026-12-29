@@ -119,13 +119,15 @@ pub fn empty_memory() -> FailoverMemory {
     FailoverMemory { strikes: Some(IndexMap::new()), ..FailoverMemory::default() }
 }
 
-/// Keys the next selection must pass over: unusable ones, and tried ones still cooling down.
+/// Keys whose cooldown no early reset may end: the ones this block cooled down twice or more. A limit the usage windows do not show would
+/// otherwise bounce the block between its accounts.
 fn excluded_keys(memory: &FailoverMemory, now: Date) -> IndexSet<String> {
-    let mut out: IndexSet<String> = memory.unusable.iter().cloned().collect();
+    let mut out = IndexSet::new();
     let now_ms = now.get_time();
     for (key, until) in &memory.tried {
         let t = date::parse(until);
-        if !t.is_finite() || t > now_ms {
+        let strikes = memory.strikes.as_ref().and_then(|strikes| strikes.get(key).copied()).unwrap_or(1);
+        if !t.is_finite() || (t > now_ms && strikes > 1) {
             out.insert(key.clone());
         }
     }
@@ -192,7 +194,6 @@ pub async fn cool_down(
             family: family.as_str(),
             account_id: &candidate.account_id,
             now,
-            has_managed_accounts: None,
         }),
         _ => None,
     };
@@ -224,6 +225,7 @@ fn select_entry(deps: &FailoverDeps, chain: &[AgentChainEntry], memory: &RefCell
     let now = deps.clock.now();
     let (usage, accounts, cooldowns) = (deps.usage.snapshot(), deps.accounts.list(), deps.cooldowns.list());
     let exclude = excluded_keys(&memory.borrow(), now);
+    let unusable: IndexSet<String> = memory.borrow().unusable.iter().cloned().collect();
     select_account(SelectAccountInput {
         chain,
         usage: &usage,
@@ -231,6 +233,7 @@ fn select_entry(deps: &FailoverDeps, chain: &[AgentChainEntry], memory: &RefCell
         cooldowns: &cooldowns,
         now,
         exclude: Some(&exclude),
+        unusable: Some(&unusable),
         only_chain_index: Some(index),
     })
 }

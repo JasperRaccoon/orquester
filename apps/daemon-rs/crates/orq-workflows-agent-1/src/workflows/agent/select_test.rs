@@ -119,6 +119,7 @@ fn input(chain: &[AgentChainEntry]) -> SelectAccountInput<'_> {
         cooldowns: &NO_COOLDOWNS,
         now: Date::from_ms(NOW),
         exclude: None,
+        unusable: None,
         only_chain_index: None,
     }
 }
@@ -477,6 +478,11 @@ fn system_reads_the_system_row_or_the_head_row() {
     let solo =
         select_account(SelectAccountInput { usage: &usage, accounts: &none, ..input(&[entry("grok", "grok-build", policy)]) });
     assert_eq!(chosen_id(&solo), Some("system"));
+    // That reading, taken after a usage-limit cooldown, ends it too.
+    let cooldowns = cooling([("grok:system", cooldown_set(4 * DAY, AccountCooldownReason::UsageLimit, -2 * HOUR))]);
+    let chain = [entry("grok", "grok-build", AccountPolicy { include_system: true, ..default_policy() })];
+    let reset = select_account(SelectAccountInput { usage: &usage, accounts: &none, cooldowns: &cooldowns, ..input(&chain) });
+    assert_eq!(chosen_id(&reset), Some("system"));
 
     // With managed accounts the system row is `.system`; hidden (`None`): unknown, tried last.
     let managed =
@@ -521,7 +527,6 @@ fn burnt_window_reset_is_the_latest_among_burnt_windows() {
             family: "claude",
             account_id,
             now: Date::from_ms(NOW),
-            has_managed_accounts: None,
         })
     };
     assert_eq!(reset("a"), Some(at(3 * DAY)));

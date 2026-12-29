@@ -47,7 +47,7 @@ export function createCooldownStore(stateStore: WorkflowStateStore, clock: Pick<
 /**
  * Until when an account cools down:
  *   - auth failure: now + 1 h (the account is also unusable for the rest of the run — the engine's
- *     `exclude` set, not this);
+ *     `unusable` keys, not this);
  *   - usage limit: the provider's `resetsAt` when it is in the future and at most 8 days out; else
  *     the reset of the account's burnt window from the usage snapshot (`burntWindowResetAt`), under
  *     the same bounds; else now + 1 h — doubled for every earlier cooldown the same block gave the

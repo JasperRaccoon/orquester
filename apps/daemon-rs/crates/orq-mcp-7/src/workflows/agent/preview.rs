@@ -67,6 +67,7 @@ fn selection_only(deps: &AccountPreviewDeps, chain: &[AgentChainEntry]) -> Accou
         cooldowns: &deps.cooldowns.list(),
         now: deps.clock.now(),
         exclude: None,
+        unusable: None,
         only_chain_index: None,
     })
 }

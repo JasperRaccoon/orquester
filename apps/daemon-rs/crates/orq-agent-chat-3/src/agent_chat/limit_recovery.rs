@@ -493,7 +493,6 @@ impl ChatLimitRecovery {
                 family: family.as_str(),
                 account_id: account_key_of(tab),
                 now: at,
-                has_managed_accounts: None,
             })
         });
         let future_at = future_reset(notice.resets_at.as_deref(), now).or_else(|| future_reset(usage_reset_at.as_deref(), now));
@@ -819,6 +818,7 @@ impl ChatLimitRecovery {
             now: self.opts.clock.now(),
             // Its family's name is its registry id.
             exclude: Some(&IndexSet::from([cooldown_key(&tab.ref_id, account_key_of(tab))])),
+            unusable: None,
             only_chain_index: None,
         })
     }

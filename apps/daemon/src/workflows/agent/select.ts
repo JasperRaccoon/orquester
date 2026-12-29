@@ -17,7 +17,7 @@
 //   2. Candidates = the family's managed accounts (+ "system" when `includeSystem`, or when the
 //      allow-list names it). An allow-list (`accounts`) filters and, for `fixed`, orders them; it
 //      matches an account id, else a label.
-//   3. Dropped: needs re-auth, cooling down, already tried in this block (`exclude`),
+//   3. Dropped: needs re-auth, cooling down, already tried in this block (`exclude`, `unusable`),
 //      over a threshold. Usage is joined BY ACCOUNT ID (`agents[family].accounts[]`; "system" →
 //      `.system`, or the family's head row when it has no managed accounts), every window through
 //      `currentWindow` (an expired window is the quota refilled, never a reading). `percent ≥ 100`
@@ -54,29 +54,12 @@ export interface SelectAccountInput {
   /** Active cooldowns keyed by `cooldownSubject` (`CooldownStore.list()`); expired ones are ignored anyway. */
   cooldowns: Record<string, AccountCooldown>;
   now: Date;
-  /** `cooldownSubject` keys already tried in this block (`cooldownKey`). */
+  /** `cooldownSubject` keys (`cooldownKey`) not to choose: a reading under the limit does not end their cooldown. */
   exclude?: Set<string>;
+  /** Keys ruled out for the rest of the block: the end of their cooldown frees nothing. */
+  unusable?: Set<string>;
   /** Consider only this chain entry (the in-session account switch). */
   onlyChainIndex?: number;
-}
-
-type ResolvedPolicy = Required<Pick<AccountPolicy, "strategy" | "includeSystem" | "soonestResetWindow" | "leastUsedMetric" | "unknownUsage">> &
-  Pick<AccountPolicy, "accounts" | "maxSessionPct" | "maxWeeklyPct" | "scoped">;
-
-/** Fills the schema's defaults, for a chain entry that did not go through the zod parse (a preview body). */
-function resolvePolicy(policy: Partial<AccountPolicy> | undefined): ResolvedPolicy {
-  const p = policy ?? {};
-  return {
-    strategy: p.strategy ?? "least-used",
-    includeSystem: p.includeSystem ?? false,
-    soonestResetWindow: p.soonestResetWindow ?? "weekly",
-    leastUsedMetric: p.leastUsedMetric ?? "max",
-    unknownUsage: p.unknownUsage ?? "last",
-    ...(p.accounts ? { accounts: p.accounts } : {}),
-    ...(p.maxSessionPct !== undefined ? { maxSessionPct: p.maxSessionPct } : {}),
-    ...(p.maxWeeklyPct !== undefined ? { maxWeeklyPct: p.maxWeeklyPct } : {}),
-    ...(p.scoped ? { scoped: p.scoped } : {})
-  };
 }
 
 // ---------------------------------------------------------------------------
@@ -154,9 +137,8 @@ export function burntWindowResetAt(input: {
   family: string;
   accountId: string;
   now: Date;
-  hasManagedAccounts?: boolean;
 }): string | undefined {
-  const source = usageSourceFor(input.usage, input.family, input.accountId, input.hasManagedAccounts);
+  const source = usageSourceFor(input.usage, input.family, input.accountId);
   if (!source) return undefined;
   const nowMs = input.now.getTime();
   const windows = [source.session, source.weekly, ...(source.scopedWindows ?? [])]
@@ -179,7 +161,7 @@ const pct = (value: number): string => `${Math.round(value)}%`;
 const sameLabel = (a: string, b: string): boolean => a.trim().toLowerCase() === b.trim().toLowerCase();
 
 /** Every threshold a known reading breaks for this model (empty = within policy). */
-function thresholdBlockers(reading: UsageReading, policy: ResolvedPolicy, model: string): Blocker[] {
+function thresholdBlockers(reading: UsageReading, policy: AccountPolicy, model: string): Blocker[] {
   const blockers: Blocker[] = [];
   const check = (name: string, window: UsageWindow | null, max: number | undefined): void => {
     if (!window) return;
@@ -232,8 +214,8 @@ interface RankedCandidate {
 
 interface ChainEntryEvaluation {
   entry: AgentChainEntry;
-  /** Best first. */
-  ranked: RankedCandidate[];
+  /** The candidate to run on; absent when none is eligible. */
+  best?: RankedCandidate;
   skipped: AccountSkip[];
   /** The earliest instant (ms) a skipped candidate frees up, when any names one. */
   earliestFreeAt?: number;
@@ -249,10 +231,11 @@ interface Candidate {
 
 function rankChainEntry(input: SelectAccountInput, chainIndex: number): ChainEntryEvaluation {
   const entry = input.chain[chainIndex]!;
-  const policy = resolvePolicy(entry.accounts);
+  const policy = entry.accounts;
   const now = input.now;
   const nowMs = now.getTime();
   const accountFamily = accountFamilyOf(entry.agent);
+  const managed = input.accounts.accounts.filter((account) => account.agent === accountFamily);
   const keyOf = (accountId: string): string => {
     const subject = cooldownSubject(entry.agent, entry.model, accountId);
     return cooldownKey(subject.family, subject.account);
@@ -271,7 +254,7 @@ function rankChainEntry(input: SelectAccountInput, chainIndex: number): ChainEnt
   // change, a provider-wide reset) before the reset time the rejection named.
   const limitReset = (accountId: string, setAt: string): boolean => {
     if (accountFamily === null) return false;
-    const reading = readUsage(input.usage, accountFamily, accountId, { now, hasManagedAccounts: true });
+    const reading = readUsage(input.usage, accountFamily, accountId, { now, hasManagedAccounts: managed.length > 0 });
     const readAt = reading.asOf ? Date.parse(reading.asOf) : Number.NaN;
     const set = Date.parse(setAt);
     if (!reading.known || !Number.isFinite(readAt) || !Number.isFinite(set) || readAt <= set) return false;
@@ -280,15 +263,18 @@ function rankChainEntry(input: SelectAccountInput, chainIndex: number): ChainEnt
   // Cooldown, then "already tried": true when the candidate is out.
   const cooledOrTried = (candidate: Candidate): boolean => {
     const key = keyOf(candidate.accountId);
+    const excluded = input.exclude?.has(key) ?? false;
+    const unusable = input.unusable?.has(key) ?? false;
     const cooldown = input.cooldowns[key];
     const until = cooldown ? Date.parse(cooldown.until) : Number.NaN;
-    if (cooldown && Number.isFinite(until) && until > nowMs && !(cooldown.reason === "usage_limit" && limitReset(candidate.accountId, cooldown.setAt))) {
+    const cooling = cooldown && Number.isFinite(until) && until > nowMs;
+    if (cooling && !(cooldown.reason === "usage_limit" && !excluded && limitReset(candidate.accountId, cooldown.setAt))) {
       const cause = cooldown.reason === "auth" ? "sign-in failed" : "usage limit";
       skip(candidate, "cooldown", `${cause} — cooling down until ${new Date(until).toISOString()} (in ${formatDuration(until - nowMs)})`);
-      freesAt(until);
+      if (!unusable) freesAt(until);
       return true;
     }
-    if (input.exclude?.has(key)) {
+    if (excluded || unusable) {
       skip(candidate, "unavailable", "already tried in this block");
       return true;
     }
@@ -297,15 +283,13 @@ function rankChainEntry(input: SelectAccountInput, chainIndex: number): ChainEnt
 
   if (accountFamily === null) {
     const system: Candidate = { accountId: SYSTEM_ACCOUNT_ID, label: "System", order: 0 };
-    const ranked: RankedCandidate[] = [];
-    if (!cooledOrTried(system)) {
-      ranked.push({ accountId: SYSTEM_ACCOUNT_ID, label: "System", reason: `${entry.agent}: has no managed accounts — runs on the system login` });
-    }
-    return { entry, ranked, skipped, ...(earliestFreeAt !== undefined ? { earliestFreeAt } : {}) };
+    const best: RankedCandidate | undefined = cooledOrTried(system)
+      ? undefined
+      : { accountId: SYSTEM_ACCOUNT_ID, label: "System", reason: `${entry.agent}: has no managed accounts — runs on the system login` };
+    return { entry, ...(best ? { best } : {}), skipped, ...(earliestFreeAt !== undefined ? { earliestFreeAt } : {}) };
   }
 
   // Candidates, in allow-list order when there is one.
-  const managed = input.accounts.accounts.filter((account) => account.agent === accountFamily);
   const systemCandidate = (order: number): Candidate => ({ accountId: SYSTEM_ACCOUNT_ID, label: "System", order });
   let candidates: Candidate[];
   if (policy.accounts && policy.accounts.length > 0) {
@@ -390,7 +374,7 @@ function rankChainEntry(input: SelectAccountInput, chainIndex: number): ChainEnt
     const max = window === "session" ? policy.maxSessionPct : policy.maxWeeklyPct;
     return max !== undefined ? ` under ${pct(max)}` : "";
   };
-  const knownReason = (c: Eligible, position: number): string => {
+  const knownReason = (c: Eligible): string => {
     if (policy.strategy === "soonest-reset") {
       const which = policy.soonestResetWindow;
       const window = which === "session" ? c.reading.session : c.reading.weekly;
@@ -398,25 +382,21 @@ function rankChainEntry(input: SelectAccountInput, chainIndex: number): ChainEnt
       const when = Number.isFinite(t) ? `in ${formatDuration(t - nowMs)}` : "reset time unknown";
       return `${labelOf(c)}: soonest ${which} reset (${when})${under(which)}`;
     }
-    if (policy.strategy === "fixed") {
-      return `${labelOf(c)}: ${position === 0 ? "first" : `#${position + 1}`} eligible in the fixed order`;
-    }
+    if (policy.strategy === "fixed") return `${labelOf(c)}: first eligible in the fixed order`;
     const metric = policy.leastUsedMetric;
     const limits = [policy.maxSessionPct !== undefined ? `session ${pct(policy.maxSessionPct)}` : "", policy.maxWeeklyPct !== undefined ? `weekly ${pct(policy.maxWeeklyPct)}` : ""]
       .filter(Boolean)
       .join(", ");
     return `${labelOf(c)}: least used (${metric} ${pct(metricOf(c.reading))})${limits ? ` under ${limits}` : ""}`;
   };
-  const ranked: RankedCandidate[] = [
-    ...known.map((c, position) => ({ accountId: c.accountId, ...(c.label ? { label: c.label } : {}), reading: c.reading, reason: knownReason(c, position) })),
-    ...unknown.map((c) => ({
-      accountId: c.accountId,
-      ...(c.label ? { label: c.label } : {}),
-      reading: c.reading,
-      reason: `${labelOf(c)}: usage unknown (${c.reading.unknownWhy}) — tried after every account with known usage`
-    }))
-  ];
-  return { entry, ranked, skipped, ...(earliestFreeAt !== undefined ? { earliestFreeAt } : {}) };
+  const first = known[0] ?? unknown[0];
+  const best: RankedCandidate | undefined = first && {
+    accountId: first.accountId,
+    ...(first.label ? { label: first.label } : {}),
+    reading: first.reading,
+    reason: first.reading.known ? knownReason(first) : `${labelOf(first)}: usage unknown (${first.reading.unknownWhy}) — tried after every account with known usage`
+  };
+  return { entry, ...(best ? { best } : {}), skipped, ...(earliestFreeAt !== undefined ? { earliestFreeAt } : {}) };
 }
 
 // ---------------------------------------------------------------------------
@@ -432,17 +412,12 @@ export function selectAccount(input: SelectAccountInput): AccountSelectionDecisi
   }
   const skipped: AccountSkip[] = [];
   let earliest: number | undefined;
-  let newestAsOf: string | undefined;
   const fallenFrom: string[] = [];
   for (const index of indices) {
     const evaluation = rankChainEntry(input, index);
     skipped.push(...evaluation.skipped);
     if (evaluation.earliestFreeAt !== undefined) earliest = earliest === undefined ? evaluation.earliestFreeAt : Math.min(earliest, evaluation.earliestFreeAt);
-    for (const candidate of evaluation.ranked) {
-      const asOf = candidate.reading?.asOf;
-      if (asOf && (!newestAsOf || Date.parse(asOf) > Date.parse(newestAsOf))) newestAsOf = asOf;
-    }
-    const best = evaluation.ranked[0];
+    const best = evaluation.best;
     if (!best) {
       fallenFrom.push(evaluation.entry.agent);
       continue;
@@ -469,7 +444,6 @@ export function selectAccount(input: SelectAccountInput): AccountSelectionDecisi
   return {
     chosen: null,
     reason,
-    ...(newestAsOf ? { usageAsOf: newestAsOf } : {}),
     skipped,
     ...(earliest !== undefined ? { earliestResetAt: new Date(earliest).toISOString() } : {})
   };

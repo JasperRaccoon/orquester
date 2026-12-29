@@ -19,7 +19,7 @@
 //      resumes on that account — in the same session when it is the same chain entry.
 //
 // At most 12 hops (`WORKFLOW_LIMITS.maxAgentHops`, the initial one included); an account is tried
-// at most once unless its cooldown expired meanwhile. A hop never spends a `retry`.
+// at most once unless its cooldown expired, or its limit was reset early, meanwhile. A hop never spends a `retry`.
 
 import {
   SYSTEM_ACCOUNT_ID,
@@ -81,13 +81,16 @@ export function emptyMemory(): FailoverMemory {
   return { tried: {}, unusable: [], badChains: [], extraSkips: [], strikes: {} };
 }
 
-/** Keys the next selection must pass over: unusable ones, and tried ones still cooling down. */
+/**
+ * Keys whose cooldown no early reset may end: the ones this block cooled down twice or more. A limit
+ * the usage windows do not show would otherwise bounce the block between its accounts.
+ */
 function excludedKeys(memory: FailoverMemory, now: Date): Set<string> {
-  const out = new Set(memory.unusable);
+  const out = new Set<string>();
   const nowMs = now.getTime();
   for (const [key, until] of Object.entries(memory.tried)) {
     const t = Date.parse(until);
-    if (!Number.isFinite(t) || t > nowMs) out.add(key);
+    if (!Number.isFinite(t) || (t > nowMs && (memory.strikes?.[key] ?? 1) > 1)) out.add(key);
   }
   return out;
 }
@@ -156,7 +159,8 @@ function selectionInput(deps: FailoverDeps, chain: AgentChainEntry[], memory: Fa
     accounts: deps.accounts.list(),
     cooldowns: deps.cooldowns.list(),
     now,
-    exclude: excludedKeys(memory, now)
+    exclude: excludedKeys(memory, now),
+    unusable: new Set(memory.unusable)
   };
 }
 
