@@ -212,7 +212,7 @@ describe("createDaemonWorkerSessions", () => {
     assert.deepEqual(await sessions.usage("s1"), { in: 1200, out: 47 }, "the interrupted turn's usage counts");
   });
 
-  /** `base` with the chat mid-turn, showing `items`; a read answers 503 while `down` names it. */
+  /** The chat mid-turn, showing `items`; the read `down` names answers 503. */
   function parkedApi(items: unknown[], down: "list" | "thread" | null = null): DaemonApi {
     const { api } = fakeApi();
     const base = api.request.bind(api);

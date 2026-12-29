@@ -70,7 +70,7 @@ export interface WorkerSessionPort<C extends WorkerCandidate = WorkerCandidate> 
   start(input: { candidate: C; runId: string; memory: FailoverMemory }): Promise<{ sessionId: string }>;
   /** Until the chat's work ends (or `signal` aborts: `cancelled`). */
   watch(sessionId: string, signal: AbortSignal): Promise<WorkerOutcome>;
-  /** Cools the candidate's account down after a limit (shared with the workflows). */
+  /** Cools the account down after a limit (shared with the workflows). */
   coolDown(accountId: string, memory: FailoverMemory, outcome: Extract<WorkerOutcome, { kind: "limit" }>): Promise<void>;
   /**
    * Tokens the chat's turns used (provider-reported; 0 when unknown). Read it BEFORE `stop`: closing

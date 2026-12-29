@@ -26,15 +26,15 @@ falls back to myKG's own resolution, unchanged. The ids also unify what is one c
   concept of the more specific type ("Newry Global Media" as Organization and as Company);
 - names are compared without the accents of Latin letters, case or punctuation ("Isabel García" /
   "Isabel Garcia"; a "+" or "#" that ends a word counts: "C", "C++" and "C#"), and for people and
-  organizations without spaces either ("IsabelGarcia"); a group takes its most frequent name. Names under unrelated types ("500 EUR" as an amount and as a payment term) stay
-  apart.
+  organizations without spaces either ("IsabelGarcia"); a group takes its most frequent name. Names
+  under unrelated types ("500 EUR" as an amount and as a payment term) stay apart.
 
 The schema's parents come from the session's ``schema.json``, read when the assemble step starts
 (``mykg.steps.step_assemble``); without it the types are left as they are.
 
-**Ids of other scripts** (``mykg.ids``): ``stable_id`` keeps only ``a-z0-9`` of a name, so every
-Person named in Chinese or Russian got the one id ``person-``, within a document (Pass 2) and across
-them. An id that loses letters or signs that way ends with a hash of what it is made of.
+**Ids of other scripts** (``mykg.ids``): myKG's ``stable_id`` keeps only ``a-z0-9`` of a name, which
+gives every Person named in Chinese or Russian the one id ``person-``, within a document (Pass 2) and
+across them. An id that would lose letters or signs that way ends with a hash of what it is made of.
 
 Only myKG 0.4.10 is patched (the functions are copied from it); any other version, or any failure
 while patching, leaves myKG as it is.
