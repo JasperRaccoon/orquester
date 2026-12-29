@@ -222,6 +222,15 @@ describe("Agent Profiles — filling a profile", () => {
     assert.ok(document.querySelector('[data-session-profile-item="n1"]'), "the new item is listed");
   });
 
+  it("Import from Global: the picks survive a reconnect, which replaces the client", async () => {
+    await openDeveloper();
+    await importFrom("Import from Global");
+    await click(dialog()!.querySelector('[data-pick="mcp:jira"]'));
+    await render();
+    assert.ok(buttonNamed("Import 1", dialog()!));
+    assert.equal(calls("globalSource").length, 1);
+  });
+
   it("Import from Global: other picks withdraw the question, so it never answers for the old ones", async () => {
     await openDeveloper();
     await importFrom("Import from Global");

@@ -18,6 +18,7 @@ const file = (name: string): FsEntry => ({ name, path: `${ROOT}/${name}`, kind: 
 let root: Root;
 let entries: FsEntry[];
 let contents: Record<string, string>;
+let api: ApiClient;
 
 const dom = installDom({ pretendToBeVisual: true }, { ResizeObserver: class { observe() {} unobserve() {} disconnect() {} } });
 
@@ -37,7 +38,7 @@ beforeEach(async () => {
   contents = { "notes.txt": "saved\n", "table.csv": "a,b\n1,2\n", "new.txt": "", "other.txt": "", "board.excalidraw": "" };
   document.body.innerHTML = "<div id='root'></div>";
   root = createRoot(document.getElementById("root")!);
-  const api = {
+  api = {
     listFiles: async (path: string) => ({ path, parent: "/workspace", entries: entries.map((entry) => ({ ...entry })) }),
     readFile: async (path: string) => ({ path, content: contents[path.slice(ROOT.length + 1)], truncated: false }),
     renameFsEntry: async (path: string, name: string) => {
@@ -52,11 +53,14 @@ beforeEach(async () => {
     createFsEntry: async (path: string) => void entries.push(file(path.slice(ROOT.length + 1))),
     getFsCapabilities: async () => ({ folderZip: true })
   } as unknown as ApiClient;
-  await act(async () => root.render(createElement(OrquesterProvider, {
-    runtime: "web", api, useTitlebar: false,
+  await render(api);
+});
+
+const render = (client: ApiClient) =>
+  act(async () => root.render(createElement(OrquesterProvider, {
+    runtime: "web", api: client, useTitlebar: false,
     children: createElement(FileBrowser, { rootPath: ROOT, active: false })
   })));
-});
 
 afterEach(async () => {
   await act(async () => root.unmount());
@@ -98,6 +102,13 @@ it("creating a file opens it, but never over unsaved edits", async () => {
   await act(async () => editor()!.dispatch({ changes: { from: 0, insert: "unsaved " } }));
   await createFile("other.txt");
   assert.equal(editor()!.state.doc.toString(), "unsaved saved\n");
+});
+
+it("unsaved edits survive a reconnect, which replaces the client", async () => {
+  await open("notes.txt");
+  await act(async () => editor()!.dispatch({ changes: { from: 0, insert: "unsaved " } }));
+  await render({ ...api } as ApiClient);
+  assert.equal(editor()?.state.doc.toString(), "unsaved saved\n");
 });
 
 it("unsaved edits follow a renamed file, and a rename that opens another view waits for a save", async () => {

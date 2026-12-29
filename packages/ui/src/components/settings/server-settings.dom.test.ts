@@ -1,5 +1,5 @@
 /**
- * Settings → Server in a DOM: what a failed save says.
+ * Settings → Server in a DOM: what a failed save says, and what a reconnect keeps.
  */
 
 import assert from "node:assert/strict";
@@ -34,12 +34,13 @@ afterEach(async () => {
   document.body.replaceChildren();
 });
 
-it("a save that never reached the server says so", async () => {
+it("a save that never reached the server says so, and a reconnect keeps the edit", async () => {
   const config = {
     workspacesDir: "/w",
     transports: { http: { enabled: false, host: "127.0.0.1", port: 47831 } }
   } as DaemonConfig;
   const api = {
+    connection: { id: "local" },
     getDaemonConfig: async () => config,
     updateDaemonConfig: async () => {
       throw new Error("connect ECONNREFUSED /run/daemon.sock");
@@ -47,15 +48,19 @@ it("a save that never reached the server says so", async () => {
   };
   useAppStore.setState({ connections: [{ id: "local", name: "Local", kind: "local" }], activeConnectionId: "local" } as never);
   root = createRoot(document.body.appendChild(document.createElement("div")));
-  await act(async () =>
-    root!.render(
-      createElement(OrquesterProvider, { runtime: "desktop", api: api as never, useTitlebar: false, children: createElement(ServerSettings) })
-    )
-  );
+  const render = (client: typeof api) =>
+    act(async () =>
+      root!.render(
+        createElement(OrquesterProvider, { runtime: "desktop", api: client as never, useTitlebar: false, children: createElement(ServerSettings) })
+      )
+    );
+  await render(api);
   const dir = [...document.querySelectorAll("input")].find((input) => input.value === "/w");
   assert.ok(dir, "the workspaces directory is editable");
   await type(dir, "/w2");
   await click(buttonNamed("Save changes"));
   assert.match(document.querySelector('[role="alert"]')?.textContent ?? "", /Could not reach Orquester/);
   assert.ok(buttonNamed("Save changes"), "the edit is kept to save again");
+  await render({ ...api });
+  assert.ok([...document.querySelectorAll("input")].some((input) => input.value === "/w2"));
 });

@@ -69,9 +69,14 @@ export const UsagePricesDialog: React.FC<UsagePricesDialogProps> = ({ open, onCl
   const seenListId = `${listId}-seen`;
   const knownListId = `${listId}-known`;
 
+  /** The connection the open draft was read from. */
+  const loadedFrom = useRef<string | null>(null);
+
   // Each opening reads the daemon's prices afresh and drafts from them; a close drops the draft.
+  // The client is replaced on every reconnect: that keeps the draft.
   useEffect(() => {
     if (!open) {
+      loadedFrom.current = null;
       setPrices(null);
       setLoadError(null);
       setRows([]);
@@ -85,6 +90,8 @@ export const UsagePricesDialog: React.FC<UsagePricesDialogProps> = ({ open, onCl
       setLoadError("Not connected to a daemon.");
       return undefined;
     }
+    if (loadedFrom.current === api.connection.id) return undefined;
+    loadedFrom.current = null;
     const abort = new AbortController();
     setLoadError(null);
     api
@@ -103,6 +110,7 @@ export const UsagePricesDialog: React.FC<UsagePricesDialogProps> = ({ open, onCl
             focusNext.current = { key: added.key, field: "input" };
           }
         }
+        loadedFrom.current = api.connection.id;
         setPrices(answer);
         setRows(draft);
         setPristine(JSON.stringify(draft));

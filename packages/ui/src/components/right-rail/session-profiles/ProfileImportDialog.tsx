@@ -402,18 +402,25 @@ const GlobalBody: React.FC<{ kind: SessionProfileItemKind }> = ({ kind }) => {
   const [picks, setPicks] = useState<string[]>([]);
   const [instructions, setInstructions] = useState<InstructionsChoice>("none");
   const [scope, setScope] = useState<SessionProfileAgentScope>("all");
+  const loadedRef = useRef<string | null>(null);
   const flow = useImportFlow([agent, picks, instructions, scope]);
   useReportDirty(picks.length > 0 || instructions !== "none");
 
   useEffect(() => {
     if (profileId === null) return undefined;
+    // The client is replaced on every reconnect: a loaded list keeps what was picked in it.
+    const wanted = `${api.connection.id} ${profileId} ${agent} ${attempt}`;
+    if (loadedRef.current === wanted) return undefined;
+    loadedRef.current = null;
     const controller = new AbortController();
     setLoad({ status: "loading" });
     setPicks([]);
     setInstructions("none");
     api.getSessionProfileGlobalSource(profileId, agent, controller.signal).then(
       (raw) => {
+        if (controller.signal.aborted) return;
         const value = sanitizeGlobalSource(raw);
+        if (value) loadedRef.current = wanted;
         setLoad(value ? { status: "loaded", value } : { status: "error", message: "The daemon's answer could not be read." });
       },
       (error) => {
@@ -721,19 +728,26 @@ const CopyBody: React.FC<{ kind: SessionProfileItemKind }> = ({ kind }) => {
   const [load, setLoad] = useState<Load<SessionProfileDetail> | null>(null);
   const [picks, setPicks] = useState<string[]>([]);
   const [instructions, setInstructions] = useState<InstructionsChoice>("none");
+  const loadedRef = useRef<string | null>(null);
   const flow = useImportFlow([fromId, picks, instructions]);
   useReportDirty(picks.length > 0 || instructions !== "none");
   const current = profileId !== null ? sessionProfileDetailEntry(profileId).detail : null;
 
   useEffect(() => {
     if (fromId === null) return undefined;
+    // The client is replaced on every reconnect: a loaded list keeps what was picked in it.
+    const wanted = `${api.connection.id} ${fromId}`;
+    if (loadedRef.current === wanted) return undefined;
+    loadedRef.current = null;
     const controller = new AbortController();
     setLoad({ status: "loading" });
     setPicks([]);
     setInstructions("none");
     api.getSessionProfile(fromId, controller.signal).then(
       (raw) => {
+        if (controller.signal.aborted) return;
         const value = sanitizeSessionProfileDetail(raw);
+        if (value) loadedRef.current = wanted;
         setLoad(value ? { status: "loaded", value } : { status: "error", message: "The profile could not be read." });
       },
       (error) => {
@@ -838,17 +852,25 @@ const PluginBody: React.FC = () => {
   const [plugins, setPlugins] = useState<Load<MarketplacePluginEntry[]> | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const effectiveMode: PluginSourceMode = agent === "opencode" ? "global" : mode;
+  const loadedAgentRef = useRef<string | null>(null);
+  const loadedPluginsRef = useRef<string | null>(null);
   const flow = useImportFlow([agent, effectiveMode, marketplace, selected]);
   const current = profileId !== null ? sessionProfileDetailEntry(profileId).detail : null;
 
   useEffect(() => {
+    // The client is replaced on every reconnect: a loaded list keeps what was picked in it.
+    const wanted = `${api.connection.id} ${agent}`;
+    if (loadedAgentRef.current === wanted) return undefined;
+    loadedAgentRef.current = null;
     const controller = new AbortController();
     setSnapshot({ status: "loading" });
     setSelected(null);
     setMarketplace(null);
     api.getAgentProfile(agent, controller.signal).then(
       (raw) => {
+        if (controller.signal.aborted) return;
         const value = sanitizeAgentProfileSnapshot(raw);
+        if (value) loadedAgentRef.current = wanted;
         setSnapshot(value ? { status: "loaded", value } : { status: "error", message: "The daemon's answer could not be read." });
         const first = value?.items.find((item) => item.kind === "marketplace");
         if (first) setMarketplace(first.name);
@@ -861,6 +883,9 @@ const PluginBody: React.FC = () => {
   }, [api, agent]);
 
   useEffect(() => {
+    const wanted = `${api.connection.id} ${agent} ${marketplace}`;
+    if (effectiveMode === "marketplace" && loadedPluginsRef.current === wanted) return undefined;
+    loadedPluginsRef.current = null;
     if (marketplace === null || effectiveMode !== "marketplace") {
       setPlugins(null);
       return undefined;
@@ -870,6 +895,8 @@ const PluginBody: React.FC = () => {
     setSelected(null);
     api.listAgentProfileMarketplacePlugins(agent, marketplace, controller.signal).then(
       (raw) => {
+        if (controller.signal.aborted) return;
+        loadedPluginsRef.current = wanted;
         const list = Array.isArray((raw as { plugins?: unknown })?.plugins) ? (raw as { plugins: MarketplacePluginEntry[] }).plugins : [];
         setPlugins({ status: "loaded", value: list.filter((entry) => typeof entry?.name === "string") });
       },

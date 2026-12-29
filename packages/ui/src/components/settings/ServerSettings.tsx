@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Loader2, X } from "lucide-react";
 import { DEFAULT_HTTP_HOST, DEFAULT_HTTP_PORT, type DaemonConfig } from "@orquester/config";
 import { errorText } from "../../lib/error-text";
@@ -55,7 +55,13 @@ export const ServerSettings: React.FC = () => {
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<SaveResult | null>(null);
 
+  /** The connection the form was read from. */
+  const loadedFrom = useRef<string | null>(null);
+
   useEffect(() => {
+    // The client is replaced on every reconnect: that keeps what was typed.
+    if (loadedFrom.current === api.connection.id) return;
+    loadedFrom.current = null;
     let active = true;
     // A new connection starts from nothing: a failed read must not leave the
     // previous daemon's values in an editable form.
@@ -66,6 +72,7 @@ export const ServerSettings: React.FC = () => {
       .getDaemonConfig()
       .then((config: DaemonConfig) => {
         if (!active) return;
+        loadedFrom.current = api.connection.id;
         const loaded = draftFrom(config);
         setSaved(loaded);
         setDraft(loaded);

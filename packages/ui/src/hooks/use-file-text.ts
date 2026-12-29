@@ -57,6 +57,8 @@ export function useFileText(path: string): FileTextState {
 
   // Path whose content the buffer currently holds, for the rename carry-over.
   const loadedPathRef = useRef<string | null>(null);
+  const unsavedRef = useRef(false);
+  unsavedRef.current = content !== original;
 
   useEffect(() => {
     // A pure rename of the loaded file: keep the buffer (and its dirty state)
@@ -64,6 +66,11 @@ export function useFileText(path: string): FileTextState {
     if (renameCarry.get(path) === loadedPathRef.current && loadedPathRef.current !== null) {
       renameCarry.delete(path);
       loadedPathRef.current = path;
+      return;
+    }
+    // The client is replaced on every reconnect: unsaved edits are not read over.
+    if (unsavedRef.current && loadedPathRef.current === path) {
+      setState("idle");
       return;
     }
     let active = true;

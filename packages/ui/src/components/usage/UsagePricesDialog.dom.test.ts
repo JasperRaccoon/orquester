@@ -55,6 +55,7 @@ describe("UsagePricesDialog", () => {
     sent = [];
     closed = 0;
     const api = {
+      connection: { id: "c1" },
       getUsagePrices: async () => prices,
       updateUsagePrices: async (patch: UsagePricesPatch) => {
         sent.push(patch);
@@ -107,6 +108,14 @@ describe("UsagePricesDialog", () => {
     } finally {
       stop();
     }
+  });
+
+  it("an edit survives a reconnect, which replaces the client", async () => {
+    await open();
+    await type(field("Input price for gpt-6-astra"), "3");
+    await act(async () => useAppStore.setState((state) => ({ api: { ...state.api! } as ApiClient })));
+    await act(settle);
+    assert.equal(field("Input price for gpt-6-astra").value, "3");
   });
 
   it("asks before Escape or the X drop unsaved edits, and a backdrop click does not close them", async () => {
