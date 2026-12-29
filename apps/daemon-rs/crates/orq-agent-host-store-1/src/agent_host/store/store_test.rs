@@ -244,6 +244,21 @@ async fn a_second_read_answers_everyone_who_asks() {
     }
 }
 
+/// a second read asked for before the thread is loaded does not answer for a later one
+#[rt::test]
+async fn an_early_second_read_does_not_answer_a_later_one() {
+    let root = temp_root();
+    let meta = meta_path(&root, "t1");
+    sync::mkdir(&meta, MkdirOptions { recursive: true, ..Default::default() }).unwrap();
+    let store = open(&root);
+    store.load_head("t1", META_ONLY).await.unwrap();
+    assert!(store.reread_thread("t1").await.unwrap().contains("meta.json is unreadable"));
+
+    sync::rmdir(&meta).unwrap();
+    store.load_head("t1", LoadHeadOptions::default()).await.unwrap();
+    assert_eq!(store.reread_thread("t1").await, None);
+}
+
 /// a meta.json that does not match the schema marks the thread error
 #[rt::test]
 async fn schema_mismatch_marks_the_thread_error() {

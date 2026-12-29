@@ -1791,6 +1791,8 @@ impl AgentThreadStore for FileThreadStore {
         }
         let (files, thread_id, reread) = (self.0.clone(), thread_id.to_owned(), entry.clone());
         let read = enqueue_on(&entry.queue, async move {
+            // `rereading` is this read before it can end.
+            rt::promise::after_microtasks(1).await;
             // Deleted while this waited, or not loaded yet: the load reads the files itself.
             let current = files.threads.borrow().get(&thread_id).is_some_and(|current| Rc::ptr_eq(current, &reread));
             let loaded = files.loaded.borrow().contains(&thread_id);

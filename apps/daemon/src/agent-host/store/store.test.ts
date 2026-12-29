@@ -334,6 +334,19 @@ test("everyone who asks while a thread is read again gets that read's answer", a
   }
 });
 
+test("a second read asked for before the thread is loaded does not answer for a later one", async (t) => {
+  const rootDir = await tempRoot();
+  await fs.mkdir(metaPath(rootDir, "t1"), { recursive: true });
+  const store = createThreadStore({ rootDir, clock: fixedClock(), idGen: countingIds() });
+  t.after(() => store.close());
+  await store.loadHead("t1", { seedRuntime: false });
+  assert.match((await store.rereadThread("t1")) ?? "", /meta\.json is unreadable/);
+
+  await fs.rmdir(metaPath(rootDir, "t1"));
+  await store.loadHead("t1");
+  assert.equal(await store.rereadThread("t1"), null);
+});
+
 test("a meta.json that does not match the schema marks the thread error", async (t) => {
   const rootDir = await tempRoot();
   await fs.mkdir(threadDir(rootDir, "t1"), { recursive: true });
