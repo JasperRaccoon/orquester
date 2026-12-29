@@ -33,7 +33,7 @@ pub struct DownloadOptions {
 pub type DownloadFn = Rc<dyn Fn(PinnedDownload, String, DownloadOptions) -> LocalBoxFuture<'static, rt::Result<()>>>;
 
 /// The file's SHA-256 (hex), or `None` when it cannot be read.
-pub async fn sha256_file(path: &str) -> Option<String> {
+async fn sha256_file(path: &str) -> Option<String> {
     let mut hash = rt::crypto::sha256();
     let mut chunks = fs::create_read_stream(path, ReadStreamOptions::default()).iter();
     while let Some(chunk) = chunks.next().await {

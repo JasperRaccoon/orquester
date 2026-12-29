@@ -21,7 +21,7 @@ export interface PinnedDownload {
 
 export type DownloadFn = (file: PinnedDownload, dest: string, options: { signal: AbortSignal; onProgress?: (received: number, total: number | null) => void }) => Promise<void>;
 
-export async function sha256File(path: string): Promise<string | null> {
+async function sha256File(path: string): Promise<string | null> {
   try {
     const hash = createHash("sha256");
     await pipeline(createReadStream(path), hash);
