@@ -23,6 +23,7 @@ string_union! {
     /// `ThinkingConfig.display`.
     ThinkingDisplay { Summarized = "summarized", Omitted = "omitted" }
 }
+
 /// `ThinkingConfig`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
@@ -208,7 +209,7 @@ pub struct Options {
     pub mcp_servers: Option<IndexMap<String, McpServerConfig>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
-    /// The CLI: a program, or a script (`.js`, `.mjs`, `.ts`, `.tsx`, `.jsx`) for `executable`. The npm package's own when `None`.
+    /// The CLI: a program, or a script (`.js`, `.mjs`, `.ts`, `.tsx`, `.jsx`) for `node`. The npm package's own when `None`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub path_to_claude_code_executable: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
