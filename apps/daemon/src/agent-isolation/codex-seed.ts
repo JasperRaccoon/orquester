@@ -24,7 +24,7 @@ import { describeExit, spawnProviderChild } from "../agent-host/support/spawn.ts
 /**
  * The state DB codex-cli 0.159.0 creates in `CODEX_HOME` (the number is the
  * DB format generation; a Codex upgrade that changes it leaves the file
- * missing, and {@link codexStateDbPresent} tells the caller to re-seed).
+ * missing, and {@link codexStateDbPresent} tells the caller to prepare a new home).
  */
 export const CODEX_STATE_DB_FILE = "state_5.sqlite";
 

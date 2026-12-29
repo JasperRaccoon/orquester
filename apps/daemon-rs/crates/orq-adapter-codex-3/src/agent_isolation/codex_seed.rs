@@ -23,7 +23,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 /// The state DB codex-cli 0.159.0 creates in `CODEX_HOME` (the number is the DB format generation; a Codex upgrade that changes it
-/// leaves the file missing, and [`codex_state_db_present`] tells the caller to re-seed).
+/// leaves the file missing, and [`codex_state_db_present`] tells the caller to prepare a new home).
 pub const CODEX_STATE_DB_FILE: &str = "state_5.sqlite";
 
 const DEFAULT_SEED_TIMEOUT_MS: i64 = 30_000;
