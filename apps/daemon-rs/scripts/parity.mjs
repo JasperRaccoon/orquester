@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // scripts/parity.mjs <crate|--all> [--quiet]: what a crate lacks against its TypeScript modules: modules, exported
-// names (one its NOT_PORTED.md names is explained), tests by count, stubs. --all also holds plan/units.json against the TypeScript files there are. A name-level
-// check, not a behaviour one. Fewer Rust than TS tests is a gap unless the crate has a NOT_PORTED.md.
+// names (one its NOT_PORTED.md has in backticks is explained), tests by count, stubs. --all also holds plan/units.json against the
+// TypeScript files there are. A name-level check, not a behaviour one. Fewer Rust than TS tests is a gap unless the crate has a NOT_PORTED.md.
 import fs from "node:fs"; import path from "node:path"; import { fileURLToPath } from "node:url"; import { createRequire } from "node:module";
 const RS = path.join(path.dirname(fileURLToPath(import.meta.url)), ".."), REPO = path.join(RS, "../..");
 const ts = createRequire(path.join(REPO, "apps/daemon/package.json"))("typescript");
@@ -36,7 +36,7 @@ const exists = f => fs.existsSync(path.join(REPO, f));
 for (const u of units.filter(u => u.name !== "typescript-only").filter(u => want === "--all" || u.name === want)) {
   const dir = path.join(RS, "crates", u.name), files = walk(dir), all = files.map(f => fs.readFileSync(f, "utf8")).join("\n");
   const notes = path.join(dir, "NOT_PORTED.md"), notPorted = fs.existsSync(notes) ? fs.readFileSync(notes, "utf8") : "";
-  const words = new Set(`${all}\n${notPorted}`.match(/[A-Za-z_][A-Za-z0-9_]*/g) ?? []), lower = new Set([...words].map(w => w.toLowerCase())); const rep = [];
+  const words = new Set([...(all.match(/[A-Za-z_][A-Za-z0-9_]*/g) ?? []), ...[...notPorted.matchAll(/`([A-Za-z_][A-Za-z0-9_]*)`/g)].map(m => m[1])]), lower = new Set([...words].map(w => w.toLowerCase())); const rep = [];
   for (const f of u.files.filter(f => exists(f) && map.has(f))) {
     const r = map.get(f).r, p = path.join(dir, r);
     if (!fs.existsSync(p) && !fs.existsSync(p.replace(/\/mod\.rs$/, ".rs")) && !fs.existsSync(p.replace(/\.rs$/, "/mod.rs"))) rep.push(`module missing: ${r}  (${f})`);
