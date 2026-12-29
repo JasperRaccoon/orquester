@@ -1,6 +1,6 @@
 //! Port of packages/config/src/index.ts: `browsers.json`, `desktops.json`, `todos.json`, `recent-projects.json`,
 //! `saved-prompts.json` and `push.json`.
-use super::auth_sessions::{first_problem, read_records, without_keys};
+use orq_config_1::config_pkg::records::{read_record_store, read_records};
 use indexmap::IndexMap;
 use rt::json::{self, Value};
 use rt::{Error, num, string_enum};
@@ -38,8 +38,6 @@ zod::schema! {
         ("order", z::number()),
         ("createdAt", z::string()),
     ]);
-
-    static BROWSERS_OUTER_SCHEMA = z::object([("version", z::literal(1).default(1)), ("browsers", z::array(z::unknown()).default(json!([])))]);
 }
 
 /// One persisted browser tab. The Chromium PROCESS does not survive a daemon restart, only the tab record does; the first
@@ -70,9 +68,9 @@ pub struct BrowsersFile {
 
 /// Entry-wise tolerant, like [`parse_saved_prompts_config`]: only the OUTER shape is an error, and the daemon then moves the file aside.
 pub fn parse_browsers_file(raw: &Value) -> rt::Result<BrowsersFile> {
-    let (outer, extra) = version_1("browsers", raw, &BROWSERS_OUTER_SCHEMA, &["version", "browsers"])?;
     let mut ids = HashSet::new();
-    let (browsers, rejected) = read_records(outer.get("browsers"), &BROWSER_RECORD_SCHEMA, |tab: &BrowserRecord| ids.insert(tab.id.clone()));
+    let (browsers, rejected, extra) =
+        read_record_store(raw, "browsers", "browsers", &BROWSER_RECORD_SCHEMA, |record: &BrowserRecord| ids.insert(record.id.clone()))?;
     Ok(BrowsersFile { version: 1, browsers, rejected, extra })
 }
 
@@ -120,13 +118,8 @@ string_enum! {
 fn split_desktop_apps(record: Val) -> Map {
     let mut record = record.as_object().cloned().unwrap_or_default();
     let mut rejected = record.get("rejectedApps").and_then(Value::as_array).cloned().unwrap_or_default();
-    let mut apps = Vec::new();
-    for entry in record.get("apps").and_then(Value::as_array).into_iter().flatten() {
-        match DESKTOP_APP_RECORD_SCHEMA.safe_parse(entry) {
-            Ok(app) => apps.push(app),
-            Err(_) => rejected.push(entry.clone()),
-        }
-    }
+    let (apps, unread) = read_records::<Value>(record.get("apps"), &DESKTOP_APP_RECORD_SCHEMA, |_| true);
+    rejected.extend(unread);
     record.insert("apps".into(), apps.into());
     record.insert("rejectedApps".into(), rejected.into());
     record
@@ -312,40 +305,24 @@ pub fn create_default_desktops_file() -> DesktopsFile {
     DesktopsFile { version: 1, desktops: vec![], recent: IndexMap::new(), recent_rejected: Some(IndexMap::new()), rejected: vec![], extra: Map::new() }
 }
 
-zod::schema! {
-    static DESKTOPS_FILE_OUTER_SCHEMA = z::object([
-        ("version", z::literal(1).default(1)),
-        ("desktops", z::array(z::unknown()).default(json!([]))),
-        ("recent", z::record_of(z::unknown()).catch(json!({})).default(json!({}))),
-    ]);
-}
-
-/// The outer shape of a version-1 file, and every top-level key but `known` as found; an error naming the first problem otherwise.
-fn version_1(what: &str, raw: &Value, outer: &Schema, known: &[&str]) -> rt::Result<(Value, Map)> {
-    let read = outer.safe_parse(raw).map_err(|error| Error::new(format!("Not a version-1 {what} file ({})", first_problem(&error))))?;
-    Ok((read, raw.as_object().map(|record| without_keys(record, known)).unwrap_or_default()))
-}
-
 /// Entry-wise tolerant. The OUTER shape is still an error (a `version` other than 1 included): the daemon reads one as "not
 /// mine to rewrite" and quarantines the file instead of writing an empty list over it.
 pub fn parse_desktops_file(raw: &Value) -> rt::Result<DesktopsFile> {
-    let (outer, extra) = version_1("desktops", raw, &DESKTOPS_FILE_OUTER_SCHEMA, &["version", "desktops", "recent"])?;
     let mut ids = HashSet::new();
-    let (desktops, rejected) = read_records(outer.get("desktops"), &DESKTOP_RECORD_SCHEMA, |record: &DesktopRecord| ids.insert(record.id.clone()));
+    let (desktops, rejected, mut extra) =
+        read_record_store(raw, "desktops", "desktops", &DESKTOP_RECORD_SCHEMA, |record: &DesktopRecord| ids.insert(record.id.clone()))?;
+    let launch_lists = json::delete(&mut extra, "recent");
     // `recent` is a convenience list: one that is not an object at all is dropped, but unreadable entries in it are kept.
     let mut recent = IndexMap::new();
     let mut recent_rejected: IndexMap<String, Vec<Value>> = IndexMap::new();
-    for (project_path, list) in outer["recent"].as_object().into_iter().flatten() {
-        let Some(list) = list.as_array() else {
+    for (project_path, list) in launch_lists.as_ref().and_then(Value::as_object).into_iter().flatten() {
+        if !list.is_array() {
             recent_rejected.insert(project_path.clone(), vec![list.clone()]);
             continue;
-        };
-        let mut launches: Vec<RecentLaunchRecord> = Vec::new();
-        for item in list {
-            match RECENT_LAUNCH_SCHEMA.safe_parse_as(item) {
-                Ok(launch) => launches.push(launch),
-                Err(_) => recent_rejected.entry(project_path.clone()).or_default().push(item.clone()),
-            }
+        }
+        let (mut launches, rejected) = read_records::<RecentLaunchRecord>(Some(list), &RECENT_LAUNCH_SCHEMA, |_| true);
+        if !rejected.is_empty() {
+            recent_rejected.insert(project_path.clone(), rejected);
         }
         if !launches.is_empty() {
             launches.truncate(DESKTOP_MAX_RECENT_LAUNCHES);
@@ -400,8 +377,6 @@ zod::schema! {
         ("createdAt", z::string()),
         ("updatedAt", z::string()),
     ]);
-
-    static TODOS_OUTER_SCHEMA = z::object([("version", z::literal(1).default(1)), ("todos", z::array(z::unknown()).default(json!([])))]);
 }
 
 /// One to-do list.
@@ -431,9 +406,9 @@ pub struct TodosFile {
 
 /// Entry-wise tolerant, like [`parse_saved_prompts_config`]: only the OUTER shape is an error, and the daemon then moves the file aside.
 pub fn parse_todos_config(raw: &Value) -> rt::Result<TodosFile> {
-    let (outer, extra) = version_1("todos", raw, &TODOS_OUTER_SCHEMA, &["version", "todos"])?;
     let mut ids = HashSet::new();
-    let (todos, rejected) = read_records(outer.get("todos"), &TODO_RECORD_SCHEMA, |record: &TodoRecord| ids.insert(record.id.clone()));
+    let (todos, rejected, extra) =
+        read_record_store(raw, "todos", "todos", &TODO_RECORD_SCHEMA, |record: &TodoRecord| ids.insert(record.id.clone()))?;
     Ok(TodosFile { version: 1, todos, rejected, extra })
 }
 
@@ -606,18 +581,12 @@ pub struct SavedPromptsFile {
     pub extra: Map,
 }
 
-zod::schema! {
-    static SAVED_PROMPTS_OUTER_SCHEMA =
-        z::object([("version", z::literal(1).default(1)), ("prompts", z::array(z::unknown()).default(json!([])))]);
-}
-
 /// Entry-wise tolerant: a record that fails its schema is set aside in `rejected`. The OUTER shape is still an error, a
 /// `version` other than 1 included: the daemon then moves the file aside rather than writing an empty library over it.
 pub fn parse_saved_prompts_config(raw: &Value) -> rt::Result<SavedPromptsFile> {
-    let (outer, extra) = version_1("saved prompts", raw, &SAVED_PROMPTS_OUTER_SCHEMA, &["version", "prompts"])?;
     let mut ids = HashSet::new();
-    let (prompts, rejected) =
-        read_records(outer.get("prompts"), &SAVED_PROMPT_RECORD_SCHEMA, |record: &SavedPromptRecord| ids.insert(record.id.clone()));
+    let (prompts, rejected, extra) =
+        read_record_store(raw, "saved prompts", "prompts", &SAVED_PROMPT_RECORD_SCHEMA, |record: &SavedPromptRecord| ids.insert(record.id.clone()))?;
     Ok(SavedPromptsFile { version: 1, prompts, rejected, extra })
 }
 

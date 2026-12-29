@@ -16,9 +16,9 @@
 //!
 //! **Any change to an existing field's TYPE or MEANING must bump the file `version`.**
 use indexmap::IndexMap;
+use orq_config_1::config_pkg::records::{read_records, with_unread};
 use rt::json;
 use rt::{Error, Result};
-use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use zod::{Schema, Val, z};
@@ -605,24 +605,12 @@ pub fn empty_knowledge_pair_checks_file() -> KnowledgePairChecksFile {
     }
 }
 
-/// The records of a list that read, and the others as they were. Anything that is no list is empty.
-fn records<T: DeserializeOwned>(value: Option<&Value>, schema: &Schema) -> (Vec<T>, Vec<Value>) {
-    let (mut read, mut rejected) = (Vec::new(), Vec::new());
-    for item in value.and_then(Value::as_array).into_iter().flatten() {
-        match schema.safe_parse_as(item) {
-            Ok(record) => read.push(record),
-            Err(_) => rejected.push(item.clone()),
-        }
-    }
-    (read, rejected)
-}
-
 /// Reads a `pair-checks.json` value; anything that is not an object reads as an empty file.
 pub fn read_knowledge_pair_checks_file(value: &Value) -> KnowledgePairChecksFile {
     let Some(record) = value.as_object() else { return empty_knowledge_pair_checks_file() };
     let version = record.get("version").and_then(json::int).unwrap_or(KNOWLEDGE_PAIR_CHECKS_VERSION);
-    let (checks, rejected) = records(record.get("checks"), &KNOWLEDGE_PAIR_CHECK_RECORD_SCHEMA);
-    let (attempts, rejected_attempts) = records(record.get("attempts"), &KNOWLEDGE_ROUND_ATTEMPT_RECORD_SCHEMA);
+    let (checks, rejected) = read_records(record.get("checks"), &KNOWLEDGE_PAIR_CHECK_RECORD_SCHEMA, |_| true);
+    let (attempts, rejected_attempts) = read_records(record.get("attempts"), &KNOWLEDGE_ROUND_ATTEMPT_RECORD_SCHEMA, |_| true);
     // A non-array `attempts` stays as it was too.
     let extra = record.iter().filter(|(key, item)| *key != "version" && *key != "checks" && !(*key == "attempts" && item.is_array()));
     KnowledgePairChecksFile {
@@ -640,7 +628,7 @@ pub fn read_knowledge_pair_checks_file(value: &Value) -> KnowledgePairChecksFile
 pub fn serialize_knowledge_pair_checks_file(file: &KnowledgePairChecksFile) -> String {
     let mut out = Map::new();
     out.insert("version".into(), file.version.into());
-    out.insert("checks".into(), file.checks.iter().map(json::to_value).chain(file.rejected.iter().cloned()).collect());
+    out.insert("checks".into(), with_unread(&file.checks, &file.rejected));
     let attempts: Vec<Value> = file.attempts.iter().map(json::to_value).chain(file.rejected_attempts.iter().cloned()).collect();
     if !attempts.is_empty() {
         out.insert("attempts".into(), attempts.into());

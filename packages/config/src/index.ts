@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { isRecord } from "./json.ts";
+import { readRecords, readRecordStore } from "./records.ts";
 import { KNOWLEDGE_ROOT_GRAPH_ID } from "./knowledge-graphs.ts";
 import { readAccountPolicy, type AccountPolicy } from "./workflows.ts";
 
@@ -2156,12 +2157,7 @@ export type ScheduledPromptRecord = z.infer<typeof scheduledPromptRecordSchema>;
 
 /** A list read entry by entry: the ones that do not read are dropped, never the list. */
 function readableEntries<Entry extends z.ZodTypeAny>(entrySchema: Entry) {
-  return z.array(z.unknown()).transform((entries) =>
-    entries.flatMap((entry): z.output<Entry>[] => {
-      const parsed = entrySchema.safeParse(entry);
-      return parsed.success ? [parsed.data] : [];
-    })
-  );
+  return z.array(z.unknown()).transform((entries): z.output<Entry>[] => readRecords(entries, entrySchema).good);
 }
 
 /** A chat's scheduled prompts. */
@@ -2618,14 +2614,7 @@ export function parseMergeOutbox(value: unknown): MergeOutbox {
   if (value.entries !== undefined && !Array.isArray(value.entries)) {
     throw new Error("Not a merge outbox (entries is not a list)");
   }
-  const raw = (value.entries as unknown[] | undefined) ?? [];
-  const entries: MergeOutboxEntry[] = [];
-  const unreadable: unknown[] = [];
-  for (const entry of raw) {
-    const parsed = mergeOutboxEntrySchema.safeParse(entry);
-    if (parsed.success) entries.push(parsed.data);
-    else unreadable.push(entry);
-  }
+  const { good: entries, bad: unreadable } = readRecords(value.entries, mergeOutboxEntrySchema);
   const extra = Object.fromEntries(Object.entries(value).filter(([key]) => key !== "version" && key !== "entries"));
   return { entries, unreadable, extra };
 }
@@ -2829,25 +2818,10 @@ export function parseReplyOutbox(value: unknown): ReplyOutbox {
       throw new Error(`Not a reply outbox (${key} is not a list)`);
     }
   }
-  const read = <T>(list: unknown, schema: z.ZodType<T, z.ZodTypeDef, unknown>): { good: T[]; bad: unknown[] } => {
-    const good: T[] = [];
-    const bad: unknown[] = [];
-    const ids = new Set<string>();
-    for (const entry of (list as unknown[] | undefined) ?? []) {
-      const parsed = schema.safeParse(entry);
-      const id = parsed.success ? (parsed.data as { id: string }).id : undefined;
-      if (parsed.success && id !== undefined && !ids.has(id)) {
-        ids.add(id);
-        good.push(parsed.data);
-      } else {
-        bad.push(entry);
-      }
-    }
-    return { good, bad };
-  };
-  const subscriptions = read(value.subscriptions, replySubscriptionSchema);
-  const deliveries = read(value.deliveries, replyDeliverySchema);
-  const notices = value.attentionNotices === undefined ? null : read(value.attentionNotices, replyAttentionNoticeSchema);
+  const byId = ({ id }: { id: string }): string => id;
+  const subscriptions = readRecords(value.subscriptions, replySubscriptionSchema, byId);
+  const deliveries = readRecords(value.deliveries, replyDeliverySchema, byId);
+  const notices = value.attentionNotices === undefined ? null : readRecords(value.attentionNotices, replyAttentionNoticeSchema, byId);
   const extra = Object.fromEntries(
     Object.entries(value).filter(
       ([key]) => key !== "version" && key !== "subscriptions" && key !== "deliveries" && key !== "attentionNotices"
@@ -2968,13 +2942,7 @@ export function parseAgentReceiptsFile(value: unknown): AgentReceiptsFile {
   if (!outer.success) {
     return createDefaultAgentReceiptsFile();
   }
-  const receipts: AgentCommandReceipt[] = [];
-  for (const entry of outer.data.receipts) {
-    const parsed = agentCommandReceiptSchema.safeParse(entry);
-    if (parsed.success) {
-      receipts.push(parsed.data);
-    }
-  }
+  const receipts = readRecords(outer.data.receipts, agentCommandReceiptSchema).good;
   return { version: 1, receipts: receipts.slice(-AGENT_RECEIPTS_RING_SIZE) };
 }
 
@@ -3019,40 +2987,6 @@ export function parseAgentDomainEvent(value: unknown): AgentDomainEventEnvelope 
   return parsed.success ? parsed.data : null;
 }
 
-/**
- * A version-1 store whose list `key` is read record by record. A record that fails its schema or
- * repeats an earlier id goes to `rejected`, and every other top-level key to `extra`, both exactly
- * as found. The OUTER shape throws, a `version` other than 1 included.
- */
-function readRecordStore<Entry extends { id: string }>(
-  raw: unknown,
-  what: string,
-  key: string,
-  recordSchema: z.ZodType<Entry, z.ZodTypeDef, unknown>
-): { records: Entry[]; rejected: unknown[]; extra: Record<string, unknown> } {
-  const outer = z.object({ version: z.literal(1).default(1), [key]: z.array(z.unknown()).default([]) }).safeParse(raw);
-  if (!outer.success) {
-    const issue = outer.error.issues[0];
-    const where = issue && issue.path.length > 0 ? issue.path.join(".") : "the file";
-    throw new Error(`Not a version-1 ${what} file (${where}: ${issue?.message ?? "invalid"})`);
-  }
-  const records: Entry[] = [];
-  const rejected: unknown[] = [];
-  const ids = new Set<string>();
-  for (const entry of outer.data[key] as unknown[]) {
-    const parsed = recordSchema.safeParse(entry);
-    if (parsed.success && !ids.has(parsed.data.id)) {
-      ids.add(parsed.data.id);
-      records.push(parsed.data);
-    } else {
-      rejected.push(entry);
-    }
-  }
-  // `fromEntries`, not assignment: a key such as `__proto__` stays an own key.
-  const extra = Object.fromEntries(Object.entries(raw as Record<string, unknown>).filter(([name]) => name !== "version" && name !== key));
-  return { records, rejected, extra };
-}
-
 /** One persisted browser tab. The Chromium PROCESS does not survive a daemon
  *  restart (it is a daemon child, unlike tmux) — only the tab record does;
  *  first subscribe after boot relaunches and re-navigates. */
@@ -3080,7 +3014,7 @@ export interface BrowsersFile {
 
 /** Entry-wise tolerant, like `parseSavedPromptsConfig`: only the OUTER shape throws, and the daemon then moves the file aside. */
 export function parseBrowsersFile(raw: unknown): BrowsersFile {
-  const { records, ...kept } = readRecordStore(raw, "browsers", "browsers", browserRecordSchema);
+  const { records, ...kept } = readRecordStore(raw, "browsers", "browsers", browserRecordSchema, ({ id }) => id);
   return { version: 1, browsers: records, ...kept };
 }
 
@@ -3169,15 +3103,9 @@ export const desktopRecordSchema = z
   // shape) must not wipe the list — it is kept verbatim in `rejectedApps` and
   // written back by serializeDesktopsFile.
   .transform((record) => {
-    const apps: DesktopAppRecord[] = [];
+    const { good: apps, bad } = readRecords(record.apps, desktopAppRecordSchema);
     const previous = (record as { rejectedApps?: unknown }).rejectedApps;
-    const rejectedApps: unknown[] = Array.isArray(previous) ? [...previous] : [];
-    for (const entry of record.apps) {
-      const parsed = desktopAppRecordSchema.safeParse(entry);
-      if (parsed.success) apps.push(parsed.data);
-      else rejectedApps.push(entry);
-    }
-    return { ...record, apps, rejectedApps };
+    return { ...record, apps, rejectedApps: [...(Array.isArray(previous) ? (previous as unknown[]) : []), ...bad] };
   });
 
 export const recentLaunchSchema = z
@@ -3224,7 +3152,7 @@ export function createDefaultDesktopsFile(): DesktopsFile {
  * the file instead of writing an empty list over it.
  */
 export function parseDesktopsFile(raw: unknown): DesktopsFile {
-  const { records: desktops, rejected, extra: { recent: launchLists, ...extra } } = readRecordStore(raw, "desktops", "desktops", desktopRecordSchema);
+  const { records: desktops, rejected, extra: { recent: launchLists, ...extra } } = readRecordStore(raw, "desktops", "desktops", desktopRecordSchema, ({ id }) => id);
   // `recent` is a convenience list: a `recent` that is not an object at all is
   // dropped, but unreadable entries inside it are kept verbatim.
   const recent: Record<string, RecentLaunchRecord[]> = {};
@@ -3234,12 +3162,8 @@ export function parseDesktopsFile(raw: unknown): DesktopsFile {
       recentRejected[projectPath] = [list];
       continue;
     }
-    const launches: RecentLaunchRecord[] = [];
-    for (const item of list) {
-      const parsed = recentLaunchSchema.safeParse(item);
-      if (parsed.success) launches.push(parsed.data);
-      else (recentRejected[projectPath] ??= []).push(item);
-    }
+    const { good: launches, bad } = readRecords(list, recentLaunchSchema);
+    if (bad.length > 0) recentRejected[projectPath] = bad;
     if (launches.length > 0) recent[projectPath] = launches.slice(0, DESKTOP_MAX_RECENT_LAUNCHES);
   }
   return { version: 1, desktops, recent, recentRejected, rejected, extra };
@@ -3285,13 +3209,7 @@ export function parseSessionsConfig(value: unknown): SessionsConfig {
       pendingThreadDeletes: z.array(z.unknown()).default([])
     })
     .parse(value);
-  const sessions: SessionRecord[] = [];
-  for (const entry of outer.sessions) {
-    const parsed = sessionRecordSchema.safeParse(entry);
-    if (parsed.success) {
-      sessions.push(parsed.data);
-    }
-  }
+  const sessions = readRecords(outer.sessions, sessionRecordSchema).good;
   // Entry-wise tolerant too: a malformed id drops that one retry, never the
   // whole queue (and never the index).
   const pendingThreadDeletes = outer.pendingThreadDeletes.filter(
@@ -3329,7 +3247,7 @@ export interface TodosFile {
 
 /** Entry-wise tolerant, like `parseSavedPromptsConfig`: only the OUTER shape throws, and the daemon then moves the file aside. */
 export function parseTodosConfig(raw: unknown): TodosFile {
-  const { records, ...kept } = readRecordStore(raw, "todos", "todos", todoRecordSchema);
+  const { records, ...kept } = readRecordStore(raw, "todos", "todos", todoRecordSchema, ({ id }) => id);
   return { version: 1, todos: records, ...kept };
 }
 
@@ -3375,14 +3293,7 @@ export function parseRecentProjectsConfig(raw: unknown): RecentProjectsConfig {
   if (!outer.success) {
     return createDefaultRecentProjectsConfig();
   }
-  const projects: RecentProject[] = [];
-  for (const entry of outer.data.projects) {
-    const parsed = recentProjectSchema.safeParse(entry);
-    if (parsed.success) {
-      projects.push(parsed.data);
-    }
-  }
-  return { version: 1, projects };
+  return { version: 1, projects: readRecords(outer.data.projects, recentProjectSchema).good };
 }
 
 // saved-prompts.json — the right rail's prompt library (`SavedPrompt` in
@@ -3480,7 +3391,7 @@ export interface SavedPromptsFile {
  * writing an empty library over the user's prompts.
  */
 export function parseSavedPromptsConfig(raw: unknown): SavedPromptsFile {
-  const { records, ...kept } = readRecordStore(raw, "saved prompts", "prompts", savedPromptRecordSchema);
+  const { records, ...kept } = readRecordStore(raw, "saved prompts", "prompts", savedPromptRecordSchema, ({ id }) => id);
   return { version: 1, prompts: records, ...kept };
 }
 

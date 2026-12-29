@@ -9,6 +9,7 @@
 //! Any change to an existing field's TYPE or MEANING must bump the file `version`: an older build passes a new field
 //! through, but would serve and rewrite a changed one wrongly. Configs check SHAPE; editor limits are enforced on write by
 //! `validate_workflow` (`@orquester/api`), never on read.
+use super::records::read_record_store;
 use indexmap::IndexMap;
 use rt::json::{self, Map as JsonMap, Value};
 use rt::serde_ext::lenient;
@@ -734,9 +735,6 @@ zod::schema! {
     ]);
 
     pub static WORKFLOW_SECRET_ENTRY_SCHEMA = loose_object([("value", z::string()), ("updatedAt", iso_datetime())]);
-
-    static WORKFLOWS_OUTER_SCHEMA =
-        z::object([("version", z::literal(1).default(1)), ("workflows", z::array(z::unknown()).default(json!([])))]);
 
     static ETAG_SCHEMA = z::object([("etag", z::string()), ("body", z::unknown())]);
 
@@ -2007,24 +2005,9 @@ pub struct WorkflowsFile {
 /// A record that fails its schema is set aside in `rejected` and the rest load. A bad OUTER shape (a version other than 1
 /// included) is an error, which the daemon reads as "not mine to rewrite": the file is moved aside, never overwritten.
 pub fn parse_workflows_file(raw: &Value) -> rt::Result<WorkflowsFile> {
-    let mut outer = WORKFLOWS_OUTER_SCHEMA.safe_parse(raw).map_err(|error| {
-        let issue = error.first();
-        let place = issue.filter(|issue| !issue.path.is_empty()).map_or_else(|| "the file".into(), |issue| issue.path_join("."));
-        let message = issue.map_or("invalid", |issue| &issue.message);
-        Error::new(format!("Not a version-1 workflows file ({place}: {message})"))
-    })?;
-    let mut workflows = vec![];
-    let mut rejected = vec![];
     let mut ids = HashSet::new();
-    for entry in outer["workflows"].as_array_mut().map(std::mem::take).unwrap_or_default() {
-        match WORKFLOW_RECORD_SCHEMA.safe_parse_as::<WorkflowRecord>(&entry) {
-            Ok(workflow) if ids.insert(workflow.id.clone()) => workflows.push(workflow),
-            _ => rejected.push(entry),
-        }
-    }
-    let known = |key: &str| matches!(key, "version" | "workflows");
-    let entries = raw.as_object().into_iter().flatten();
-    let extra = entries.filter(|(key, _)| !known(key)).map(|(key, value)| (key.clone(), value.clone())).collect();
+    let (workflows, rejected, extra) =
+        read_record_store(raw, "workflows", "workflows", &WORKFLOW_RECORD_SCHEMA, |workflow: &WorkflowRecord| ids.insert(workflow.id.clone()))?;
     Ok(WorkflowsFile { version: 1, workflows, rejected, extra })
 }
 

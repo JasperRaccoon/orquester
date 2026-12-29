@@ -2,7 +2,7 @@
 //!
 //! Both are read entry by entry: a malformed entry, or one of a newer build, is kept aside as it was and written back
 //! unchanged, never dropped, and unknown fields of a good entry survive a rewrite.
-use super::auth_sessions::{read_records, with_unread, without_keys};
+use orq_config_1::config_pkg::records::{read_records, with_unread, without_keys};
 use super::sessions::{InteractionModeRecord, flag, or_absent};
 use rt::json::{self, Value};
 use rt::{Error, string_enum};

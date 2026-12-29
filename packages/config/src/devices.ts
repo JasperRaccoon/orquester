@@ -16,6 +16,7 @@
 
 import { z } from "zod";
 import { isRecord } from "./json.ts";
+import { readRecords, readRecordStore } from "./records.ts";
 
 // ---------------------------------------------------------------------------
 // Settings
@@ -536,31 +537,7 @@ export function createDefaultDeviceLeasesFile(): DeviceLeasesFile {
  * other than 1): the daemon then moves the file aside and keeps its leases read-only until restart.
  */
 export function parseDeviceLeasesFile(raw: unknown): DeviceLeasesFile {
-  const outer = z
-    .object({
-      version: z.literal(DEVICE_LEASES_VERSION).default(DEVICE_LEASES_VERSION),
-      leases: z.array(z.unknown()).default([])
-    })
-    .passthrough()
-    .safeParse(raw);
-  if (!outer.success) {
-    const issue = outer.error.issues[0];
-    const where = issue && issue.path.length > 0 ? issue.path.join(".") : "the file";
-    throw new Error(`Not a version-${DEVICE_LEASES_VERSION} device leases file (${where}: ${issue?.message ?? "invalid"})`);
-  }
-  const leases: StoredDeviceLease[] = [];
-  const rejected: unknown[] = [];
-  const ids = new Set<string>();
-  for (const entry of outer.data.leases) {
-    const parsed = storedDeviceLeaseSchema.safeParse(entry);
-    if (parsed.success && !ids.has(parsed.data.id)) {
-      ids.add(parsed.data.id);
-      leases.push(parsed.data);
-    } else {
-      rejected.push(entry);
-    }
-  }
-  const extra = Object.fromEntries(Object.entries(raw as Record<string, unknown>).filter(([key]) => key !== "version" && key !== "leases"));
+  const { records: leases, rejected, extra } = readRecordStore(raw, "device leases", "leases", storedDeviceLeaseSchema, ({ id }) => id);
   return { version: DEVICE_LEASES_VERSION, leases, rejected, extra };
 }
 
@@ -650,17 +627,6 @@ export function createDefaultDevicePoolStateFile(): DevicePoolStateFile {
   };
 }
 
-function entries<T>(value: unknown, schema: z.ZodType<T, z.ZodTypeDef, unknown>): { ok: T[]; rejected: unknown[] } {
-  const ok: T[] = [];
-  const rejected: unknown[] = [];
-  for (const entry of Array.isArray(value) ? value : []) {
-    const parsed = schema.safeParse(entry);
-    if (parsed.success) ok.push(parsed.data);
-    else rejected.push(entry);
-  }
-  return { ok, rejected };
-}
-
 const POOL_KEYS = ["version", "rentals", "learnedCapacity", "drainingHostIds", "cache"];
 
 /** Tolerant read of `device-pool.json`; the OUTER shape throws (not an object, another version), like the other device stores. */
@@ -669,8 +635,8 @@ export function parseDevicePoolStateFile(raw: unknown): DevicePoolStateFile {
   if (raw.version !== undefined && raw.version !== DEVICE_POOL_STATE_VERSION) {
     throw new Error(`Not a version-${DEVICE_POOL_STATE_VERSION} device pool file (version ${JSON.stringify(raw.version)})`);
   }
-  const rentals = entries(raw.rentals, devicePoolRentalSchema);
-  const learned = entries(raw.learnedCapacity, deviceLearnedCapacitySchema);
+  const rentals = readRecords(raw.rentals, devicePoolRentalSchema);
+  const learned = readRecords(raw.learnedCapacity, deviceLearnedCapacitySchema);
   const cacheRaw = isRecord(raw.cache) ? raw.cache : {};
   const cache: DevicePoolState["cache"] = { ...cacheRaw };
   const unreadableCache: Record<string, unknown> = {};
@@ -687,12 +653,12 @@ export function parseDevicePoolStateFile(raw: unknown): DevicePoolStateFile {
   return {
     version: DEVICE_POOL_STATE_VERSION,
     state: {
-      rentals: rentals.ok,
-      learnedCapacity: learned.ok,
+      rentals: rentals.good,
+      learnedCapacity: learned.good,
       drainingHostIds: [...new Set(draining)],
       cache
     },
-    rejected: { rentals: rentals.rejected, learnedCapacity: learned.rejected, ...(Object.keys(unreadableCache).length > 0 ? { cache: unreadableCache } : {}) },
+    rejected: { rentals: rentals.bad, learnedCapacity: learned.bad, ...(Object.keys(unreadableCache).length > 0 ? { cache: unreadableCache } : {}) },
     extra: Object.fromEntries(Object.entries(raw).filter(([key]) => !POOL_KEYS.includes(key)))
   };
 }

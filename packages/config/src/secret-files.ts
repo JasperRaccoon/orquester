@@ -18,6 +18,7 @@
 
 import { z } from "zod";
 import { isRecord } from "./json.ts";
+import { readRecordStore } from "./records.ts";
 import { nullProtoRecord } from "./workflows.ts";
 
 /** The index file's name inside `secretFilesDir`. */
@@ -222,29 +223,13 @@ export interface SecretVaultsFile {
 
 /** Entry-wise tolerant; the outer shape (a `version` other than 1 included) throws. */
 export function parseSecretVaultsConfig(raw: unknown): SecretVaultsFile {
-  const outer = z
-    .object({ version: z.literal(1).default(1), vaults: z.array(z.unknown()).default([]) })
-    .safeParse(raw);
-  if (!outer.success || !isRecord(raw)) {
-    const issue = outer.success ? undefined : outer.error.issues[0];
-    const where = issue && issue.path.length > 0 ? issue.path.join(".") : "the file";
-    throw new Error(`Not a version-1 secret vaults file (${where}: ${issue?.message ?? "invalid"})`);
-  }
-  const vaults: SecretVaultRecordConfig[] = [];
-  const rejected: unknown[] = [];
-  const keys = new Set<string>();
-  for (const entry of outer.data.vaults) {
-    const parsed = secretVaultRecordSchema.safeParse(entry);
-    const key = parsed.success ? secretVaultKey(parsed.data.workspace, parsed.data.repoKey) : "";
-    if (parsed.success && !keys.has(key)) {
-      keys.add(key);
-      vaults.push(parsed.data);
-    } else {
-      rejected.push(entry);
-    }
-  }
-  // `fromEntries`, not assignment: a key such as `__proto__` stays an own key.
-  const extra = Object.fromEntries(Object.entries(raw).filter(([key]) => key !== "version" && key !== "vaults"));
+  const { records: vaults, rejected, extra } = readRecordStore(
+    raw,
+    "secret vaults",
+    "vaults",
+    secretVaultRecordSchema,
+    (vault) => secretVaultKey(vault.workspace, vault.repoKey)
+  );
   return { version: 1, vaults, rejected, extra };
 }
 

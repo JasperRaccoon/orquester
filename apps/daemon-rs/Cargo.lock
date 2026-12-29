@@ -3233,6 +3233,7 @@ name = "orq-config-2"
 version = "0.0.0"
 dependencies = [
  "indexmap",
+ "orq-config-1",
  "rt",
  "serde",
  "serde_json",

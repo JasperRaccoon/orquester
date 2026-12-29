@@ -14,6 +14,7 @@
 // **Any change to an existing field's TYPE or MEANING must bump the file `version`.**
 
 import { z } from "zod";
+import { readRecordStore } from "./records.ts";
 
 /**
  * An icon file's name: a generated id plus an extension, never derived from the repo key. Strict
@@ -83,30 +84,7 @@ export interface RepoIdentitiesFile {
 
 /** Entry-wise tolerant; the outer shape (a `version` other than 1 included) throws. */
 export function parseRepoIdentitiesConfig(raw: unknown): RepoIdentitiesFile {
-  const outer = z
-    .object({ version: z.literal(1).default(1), identities: z.array(z.unknown()).default([]) })
-    .safeParse(raw);
-  if (!outer.success) {
-    const issue = outer.error.issues[0];
-    const where = issue && issue.path.length > 0 ? issue.path.join(".") : "the file";
-    throw new Error(`Not a version-1 repo identities file (${where}: ${issue?.message ?? "invalid"})`);
-  }
-  const identities: RepoIdentityRecord[] = [];
-  const rejected: unknown[] = [];
-  const keys = new Set<string>();
-  for (const entry of outer.data.identities) {
-    const parsed = repoIdentityRecordSchema.safeParse(entry);
-    if (parsed.success && !keys.has(parsed.data.repoKey)) {
-      keys.add(parsed.data.repoKey);
-      identities.push(parsed.data);
-    } else {
-      rejected.push(entry);
-    }
-  }
-  // `fromEntries`, not assignment: a key such as `__proto__` stays an own key.
-  const extra = Object.fromEntries(
-    Object.entries(raw as Record<string, unknown>).filter(([key]) => key !== "version" && key !== "identities")
-  );
+  const { records: identities, rejected, extra } = readRecordStore(raw, "repo identities", "identities", repoIdentityRecordSchema, ({ repoKey }) => repoKey);
   return { version: 1, identities, rejected, extra };
 }
 

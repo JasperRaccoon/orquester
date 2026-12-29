@@ -18,6 +18,7 @@
 // **Any change to an existing field's TYPE or MEANING must bump the file `version`.**
 
 import { z } from "zod";
+import { readRecordStore } from "./records.ts";
 
 /**
  * `ke_` + 12 lowercase characters (mirrors the contract and `parseKnowledgeCitationHref`). The
@@ -81,31 +82,14 @@ export interface KnowledgeCollectionsFile {
 
 /** Entry-wise tolerant; the outer shape (a `version` other than 1 included) throws. */
 export function parseKnowledgeCollectionsConfig(raw: unknown): KnowledgeCollectionsFile {
-  const outer = z
-    .object({ version: z.literal(1).default(1), collections: z.array(z.unknown()).default([]) })
-    .safeParse(raw);
-  if (!outer.success) {
-    const issue = outer.error.issues[0];
-    const where = issue && issue.path.length > 0 ? issue.path.join(".") : "the file";
-    throw new Error(`Not a version-1 knowledge collections file (${where}: ${issue?.message ?? "invalid"})`);
-  }
-  const collections: KnowledgeCollectionRecordConfig[] = [];
-  const rejected: unknown[] = [];
-  const ids = new Set<string>();
-  const names = new Set<string>();
-  for (const entry of outer.data.collections) {
-    const parsed = knowledgeCollectionRecordSchema.safeParse(entry);
-    const nameKey = parsed.success ? parsed.data.name.trim().toLowerCase() : "";
-    if (parsed.success && !ids.has(parsed.data.id) && !names.has(nameKey)) {
-      ids.add(parsed.data.id);
-      names.add(nameKey);
-      collections.push(parsed.data);
-    } else {
-      rejected.push(entry);
-    }
-  }
-  // `fromEntries`, not assignment: a key such as `__proto__` stays an own key.
-  const extra = Object.fromEntries(Object.entries(raw as Record<string, unknown>).filter(([key]) => key !== "version" && key !== "collections"));
+  const { records: collections, rejected, extra } = readRecordStore(
+    raw,
+    "knowledge collections",
+    "collections",
+    knowledgeCollectionRecordSchema,
+    ({ id }) => id,
+    ({ name }) => name.trim().toLowerCase()
+  );
   return { version: 1, collections, rejected, extra };
 }
 

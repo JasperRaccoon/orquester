@@ -19,6 +19,7 @@
 
 import { z } from "zod";
 import { isRecord } from "./json.ts";
+import { readRecords } from "./records.ts";
 
 export const KNOWLEDGE_CONCEPT_FAMILIES_VERSION = 1;
 
@@ -63,18 +64,7 @@ export function emptyKnowledgeConceptFamiliesFile(): KnowledgeConceptFamiliesFil
 export function readKnowledgeConceptFamiliesFile(value: unknown): KnowledgeConceptFamiliesFile {
   if (!isRecord(value)) return emptyKnowledgeConceptFamiliesFile();
   const version = Number.isInteger(value.version) ? (value.version as number) : KNOWLEDGE_CONCEPT_FAMILIES_VERSION;
-  const families: KnowledgeConceptFamilyRecord[] = [];
-  const unreadable: unknown[] = [];
-  const ids = new Set<string>();
-  for (const item of Array.isArray(value.families) ? value.families : []) {
-    const parsed = knowledgeConceptFamilyRecordSchema.safeParse(item);
-    if (parsed.success && !ids.has(parsed.data.familyId)) {
-      ids.add(parsed.data.familyId);
-      families.push(parsed.data);
-    } else {
-      unreadable.push(item);
-    }
-  }
+  const { good: families, bad: unreadable } = readRecords(value.families, knowledgeConceptFamilyRecordSchema, (record) => record.familyId);
   // `fromEntries`, not assignment: a key such as `__proto__` stays an own key.
   const extra = Object.fromEntries(Object.entries(value).filter(([key]) => key !== "version" && key !== "families"));
   return {

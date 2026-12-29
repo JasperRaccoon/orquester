@@ -7,7 +7,7 @@
 //! Records are read field by field, so one unreadable field neither opens a machine nor drops the rest of its record; what this build
 //! cannot read is kept verbatim, and unknown keys survive a rewrite. Enum-like fields are plain strings so a newer build's values are not
 //! dropped; `resolve_machine_policy` narrows them.
-use super::auth_sessions::{other_version, without_keys};
+use orq_config_1::config_pkg::records::{other_version, without_keys};
 use super::sessions::readable_entries;
 use indexmap::IndexMap;
 use rt::json::{self, Value};

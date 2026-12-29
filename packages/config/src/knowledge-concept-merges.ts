@@ -18,6 +18,7 @@
 // **Any change to an existing field's TYPE or MEANING must bump the file `version`.**
 
 import { z } from "zod";
+import { readRecords } from "./records.ts";
 
 export const KNOWLEDGE_CONCEPT_MERGES_VERSION = 1;
 
@@ -112,34 +113,23 @@ export function parseKnowledgeConceptMergesFile(raw: unknown): KnowledgeConceptM
     const where = issue && issue.path.length > 0 ? issue.path.join(".") : "the file";
     throw new Error(`Not a version-${KNOWLEDGE_CONCEPT_MERGES_VERSION} knowledge concept merges file (${where}: ${issue?.message ?? "invalid"})`);
   }
-  const file = emptyKnowledgeConceptMergesFile();
-  const ids = new Set<string>();
-  for (const item of outer.data.merges) {
-    const parsed = knowledgeConceptMergeRecordSchema.safeParse(item);
-    if (parsed.success && !ids.has(parsed.data.id)) {
-      ids.add(parsed.data.id);
-      file.merges.push(parsed.data);
-    } else {
-      file.unreadable.merges.push(item);
-    }
-  }
-  for (const item of outer.data.rejected) {
-    const parsed = knowledgeConceptMergeRejectionSchema.safeParse(item);
-    if (parsed.success) file.rejected.push(parsed.data);
-    else file.unreadable.rejected.push(item);
-  }
-  for (const item of outer.data.checks) {
-    const parsed = knowledgeConceptMergeCheckSchema.safeParse(item);
-    if (parsed.success) file.checks.push(parsed.data);
-    else file.unreadable.checks.push(item);
-  }
+  const merges = readRecords(outer.data.merges, knowledgeConceptMergeRecordSchema, ({ id }) => id);
+  const rejected = readRecords(outer.data.rejected, knowledgeConceptMergeRejectionSchema);
+  const checks = readRecords(outer.data.checks, knowledgeConceptMergeCheckSchema);
   // `fromEntries`, not assignment: a key such as `__proto__` stays an own key. A `checks` that is
   // not a list is kept as it was (an unknown key's value).
   const checksIsList = Array.isArray((raw as Record<string, unknown>).checks);
-  file.extra = Object.fromEntries(
+  const extra = Object.fromEntries(
     Object.entries(raw).filter(([key]) => key !== "version" && key !== "merges" && key !== "rejected" && !(key === "checks" && checksIsList))
   );
-  return file;
+  return {
+    version: 1,
+    merges: merges.good,
+    rejected: rejected.good,
+    checks: checks.good,
+    unreadable: { merges: merges.bad, rejected: rejected.bad, checks: checks.bad },
+    extra
+  };
 }
 
 /** The file as written: what this build read, then what it could not read and the unknown keys, verbatim. */

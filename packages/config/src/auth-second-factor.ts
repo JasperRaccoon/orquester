@@ -22,6 +22,7 @@
 
 import { z } from "zod";
 import { isRecord } from "./json.ts";
+import { readRecords } from "./records.ts";
 
 export const authTotpRecordSchema = z
   .object({
@@ -87,18 +88,7 @@ export function parseAuthSecondFactorFile(raw: unknown): AuthSecondFactorFile {
   if (raw.recoveryCodes !== undefined && !Array.isArray(raw.recoveryCodes)) {
     throw new Error("Not a second-factor file (recoveryCodes is not a list)");
   }
-  const recoveryCodes: AuthRecoveryCodeRecord[] = [];
-  const unreadableRecoveryCodes: unknown[] = [];
-  const digests = new Set<string>();
-  for (const entry of (raw.recoveryCodes as unknown[] | undefined) ?? []) {
-    const parsed = authRecoveryCodeRecordSchema.safeParse(entry);
-    if (parsed.success && !digests.has(parsed.data.digest)) {
-      digests.add(parsed.data.digest);
-      recoveryCodes.push(parsed.data);
-    } else {
-      unreadableRecoveryCodes.push(entry);
-    }
-  }
+  const { good: recoveryCodes, bad: unreadableRecoveryCodes } = readRecords(raw.recoveryCodes, authRecoveryCodeRecordSchema, ({ digest }) => digest);
   const failed = authFailedChallengeRecordSchema.safeParse(raw.lastFailedChallenge);
   const extra = Object.fromEntries(Object.entries(raw).filter(([key]) => !KNOWN_KEYS.has(key)));
   return {

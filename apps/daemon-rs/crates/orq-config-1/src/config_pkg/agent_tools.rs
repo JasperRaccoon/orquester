@@ -8,6 +8,7 @@
 //! read is kept (`unreadable_grants`) and never honoured. Anything that is not a version-1 file is an error, so the daemon
 //! moves it aside and starts with no grants (fail closed). Any change to an existing field's TYPE or MEANING must bump the
 //! file `version`.
+use super::records::{other_version, read_records, with_unread, without_keys};
 use rt::Error;
 use rt::json::{self, Map as JsonMap, Value};
 use serde::{Deserialize, Serialize};
@@ -123,25 +124,16 @@ pub fn create_default_agent_tools_file() -> AgentToolsFile {
 /// file, so the caller moves it aside.
 pub fn parse_agent_tools_file(raw: &Value) -> rt::Result<AgentToolsFile> {
     let Some(raw) = raw.as_object() else { return Err(Error::new("Not an agent-tools file (not an object)")) };
-    if let Some(version) = raw.get("version").filter(|version| version.as_f64() != Some(1.0)) {
-        return Err(Error::new(format!("Not a version-1 agent-tools file (version {})", json::stringify(version))));
+    if let Some(version) = other_version(raw, 1) {
+        return Err(Error::new(format!("Not a version-1 agent-tools file (version {version})")));
     }
-    let entries = match raw.get("grants") {
-        None => &[][..],
-        Some(Value::Array(entries)) => entries,
-        Some(_) => return Err(Error::new("Not an agent-tools file (grants is not a list)")),
-    };
-    let mut grants: Vec<AgentToolGrantRecord> = vec![];
-    let mut unreadable_grants = vec![];
+    if raw.get("grants").is_some_and(|grants| !grants.is_array()) {
+        return Err(Error::new("Not an agent-tools file (grants is not a list)"));
+    }
     let mut ids = HashSet::new();
-    for entry in entries {
-        match AGENT_TOOL_GRANT_RECORD_SCHEMA.safe_parse_as::<AgentToolGrantRecord>(entry) {
-            Ok(grant) if ids.insert(grant.id.clone()) => grants.push(grant),
-            _ => unreadable_grants.push(entry.clone()),
-        }
-    }
-    let extra: Map =
-        raw.iter().filter(|(key, _)| !matches!(key.as_str(), "version" | "grants")).map(|(k, v)| (k.clone(), v.clone())).collect();
+    let (grants, unreadable_grants) =
+        read_records(raw.get("grants"), &AGENT_TOOL_GRANT_RECORD_SCHEMA, |grant: &AgentToolGrantRecord| ids.insert(grant.id.clone()));
+    let extra = without_keys(raw, &["version", "grants"]);
     Ok(AgentToolsFile { version: 1, grants, unreadable_grants, extra: Some(extra).filter(|extra| !extra.is_empty()) })
 }
 
@@ -149,8 +141,7 @@ pub fn parse_agent_tools_file(raw: &Value) -> rt::Result<AgentToolsFile> {
 pub fn serialize_agent_tools_file(file: &AgentToolsFile) -> String {
     let mut out = file.extra.clone().unwrap_or_default();
     out.insert("version".into(), 1.into());
-    let grants = file.grants.iter().map(json::to_value).chain(file.unreadable_grants.iter().cloned());
-    out.insert("grants".into(), Value::Array(grants.collect()));
+    out.insert("grants".into(), with_unread(&file.grants, &file.unreadable_grants));
     json::stringify_pretty(&out, 2)
 }
 

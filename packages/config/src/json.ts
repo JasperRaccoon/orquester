@@ -5,3 +5,6 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
 
 /** `value` when it is a plain JSON object, else `null`. */
 export const asRecord = (value: unknown): Record<string, unknown> | null => (isRecord(value) ? value : null);
+
+/** `value` when it is a plain JSON object, else `undefined`. */
+export const recordOrUndefined = (value: unknown): Record<string, unknown> | undefined => (isRecord(value) ? value : undefined);

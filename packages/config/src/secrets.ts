@@ -13,6 +13,7 @@
 
 import { z } from "zod";
 import { isRecord } from "./json.ts";
+import { readRecords } from "./records.ts";
 import { nullProtoRecord } from "./workflows.ts";
 
 /** An environment variable name: what a command receives the value as. */
@@ -128,18 +129,7 @@ export function parseSecretsFile(raw: unknown): SecretsFile {
     }
     ids.add(parsed.data.id);
     scoped.add(scopeKey);
-    const allowed: StoredSecretAllowedCommand[] = [];
-    const allowedRejected: unknown[] = [];
-    const allowedIds = new Set<string>();
-    for (const item of parsed.data.allowed) {
-      const command = storedSecretAllowedCommandSchema.safeParse(item);
-      if (command.success && !allowedIds.has(command.data.id)) {
-        allowedIds.add(command.data.id);
-        allowed.push(command.data);
-      } else {
-        allowedRejected.push(item);
-      }
-    }
+    const { good: allowed, bad: allowedRejected } = readRecords(parsed.data.allowed, storedSecretAllowedCommandSchema, ({ id }) => id);
     file.secrets.push({ ...parsed.data, allowed, ...(allowedRejected.length > 0 ? { allowedRejected } : {}) });
   }
   for (const [key, value] of Object.entries(raw)) {

@@ -8,6 +8,7 @@
 //! - `box-secrets.json` (mode 0600): provider credentials (provider id → field id → value), Tailscale credentials,
 //!   `windowsPasswords` (box id → the administrator password the provider returned at creation). Never sent to clients,
 //!   never logged.
+use super::records::read_records;
 use rt::json::{Map as JsonMap, Value};
 use rt::{Regex, re};
 use serde::{Deserialize, Serialize};
@@ -482,14 +483,8 @@ pub fn parse_box_config_changes_store(value: Option<&Value>) -> ParsedBoxConfigC
         return ParsedBoxConfigChangesStore { envelope, ..Default::default() };
     };
     let changes = rt::json::delete(&mut envelope, "changes");
-    let mut store = ParsedBoxConfigChangesStore { envelope, ..Default::default() };
-    for entry in changes.as_ref().and_then(Value::as_array).into_iter().flatten() {
-        match STORED_BOX_CONFIG_CHANGE_SET_SCHEMA.safe_parse_as(entry) {
-            Ok(set) => store.sets.push(set),
-            Err(_) => store.unreadable.push(entry.clone()),
-        }
-    }
-    store
+    let (sets, unreadable) = read_records(changes.as_ref(), &STORED_BOX_CONFIG_CHANGE_SET_SCHEMA, |_| true);
+    ParsedBoxConfigChangesStore { envelope, sets, unreadable }
 }
 
 /// `h`: SHA-256 of the file's synced view (equal on both sides then); `s`/`m`: the box file's size and mtime then (a box

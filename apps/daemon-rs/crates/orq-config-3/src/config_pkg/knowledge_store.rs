@@ -7,7 +7,7 @@
 //! A field a newer build added survives this build's rewrite; a collection this build cannot read is kept VERBATIM in `rejected`; a bad
 //! outer shape is an error, so the daemon moves the file aside. Any change to an existing field's
 //! TYPE or MEANING must bump the file `version`.
-use super::auth_sessions::{first_problem, read_records, with_unread, without_keys};
+use orq_config_1::config_pkg::records::{read_record_store, with_unread};
 use rt::json::{self, Value};
 use rt::{Error, Regex, re, str16, string_enum};
 use serde::{Deserialize, Serialize};
@@ -91,11 +91,6 @@ zod::schema! {
     .passthrough();
 }
 
-zod::schema! {
-    static KNOWLEDGE_COLLECTIONS_OUTER_SCHEMA =
-        z::object([("version", z::literal(1).default(1)), ("collections", z::array(z::unknown()).default(json!([])))]);
-}
-
 /// One stored collection.
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -126,13 +121,10 @@ pub struct KnowledgeCollectionsFile {
 /// Entry-wise tolerant (a repeated id, or a name that differs only in case or outer blanks, is set aside); a bad outer shape (a `version`
 /// other than 1 included) is an error.
 pub fn parse_knowledge_collections_config(raw: &Value) -> rt::Result<KnowledgeCollectionsFile> {
-    let outer = KNOWLEDGE_COLLECTIONS_OUTER_SCHEMA
-        .safe_parse(raw)
-        .map_err(|error| Error::new(format!("Not a version-1 knowledge collections file ({})", first_problem(&error))))?;
     let mut ids = HashSet::new();
     let mut names = HashSet::new();
-    let (collections, rejected) =
-        read_records(outer.get("collections"), &KNOWLEDGE_COLLECTION_RECORD_SCHEMA, |collection: &KnowledgeCollectionRecordConfig| {
+    let (collections, rejected, extra) =
+        read_record_store(raw, "knowledge collections", "collections", &KNOWLEDGE_COLLECTION_RECORD_SCHEMA, |collection: &KnowledgeCollectionRecordConfig| {
             let name = str16::trim(&collection.name).to_lowercase();
             let fresh = !ids.contains(&collection.id) && !names.contains(&name);
             if fresh {
@@ -140,8 +132,7 @@ pub fn parse_knowledge_collections_config(raw: &Value) -> rt::Result<KnowledgeCo
                 names.insert(name);
             }
             fresh
-        });
-    let extra = raw.as_object().map(|record| without_keys(record, &["version", "collections"])).unwrap_or_default();
+        })?;
     Ok(KnowledgeCollectionsFile { version: 1, collections, rejected, extra })
 }
 

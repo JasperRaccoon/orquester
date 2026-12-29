@@ -7,7 +7,7 @@
 //! A field a newer build added survives this build's rewrite. A record this build cannot read is an error: the daemon moves the file
 //! aside and brings the graph back private (it fails closed) rather than writing over it. Any change to an existing field's TYPE or
 //! MEANING must bump the record `version`.
-use super::auth_sessions::first_problem;
+use orq_config_1::config_pkg::records::first_problem;
 use super::sessions::or_absent;
 use rt::json::{self, Value};
 use rt::{Error, Regex, re};

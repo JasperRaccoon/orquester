@@ -13,10 +13,10 @@
 //!
 //! In Rust the unknown keys of each passthrough object are its `extra` map (empty in a fresh value).
 use indexmap::{IndexMap, IndexSet};
+use orq_config_1::config_pkg::records::{other_version, read_record_store, read_records, with_unread, without_keys};
 use rt::json;
 use rt::num;
 use rt::{Error, Regex, Result, str16};
-use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::collections::HashSet;
@@ -486,16 +486,6 @@ pub fn create_default_devices_settings_file() -> DevicesSettingsFile {
     DevicesSettingsFile { version: DEVICES_SETTINGS_VERSION, settings: DEFAULT_DEVICES_SETTINGS.clone(), extra: Map::new(), dropped_vphone_hosts: None }
 }
 
-/// `record.version` when it is there and not `version`.
-fn other_version(record: &Map<String, Value>, version: i64) -> Option<&Value> {
-    record.get("version").filter(|found| json::num(found) != Some(version as f64))
-}
-
-/// Every entry of `record` but those under `keys`, in order.
-fn without_keys(record: &Map<String, Value>, keys: &[&str]) -> Map<String, Value> {
-    record.iter().filter(|(key, _)| !keys.contains(&key.as_str())).map(|(key, value)| (key.clone(), value.clone())).collect()
-}
-
 /// `{ ...extra, ...fields }`.
 fn with_extra(extra: &Map<String, Value>, fields: impl IntoIterator<Item = (&'static str, Value)>) -> Map<String, Value> {
     let mut out = extra.clone();
@@ -510,7 +500,7 @@ pub fn parse_devices_settings_file(raw: &Value) -> Result<DevicesSettingsFile> {
         return Err(Error::new("Not a devices settings file (the file is not a JSON object)"));
     };
     if let Some(version) = other_version(record, DEVICES_SETTINGS_VERSION) {
-        return Err(Error::new(format!("Not a version-{DEVICES_SETTINGS_VERSION} devices settings file (version {})", json::stringify(version))));
+        return Err(Error::new(format!("Not a version-{DEVICES_SETTINGS_VERSION} devices settings file (version {version})")));
     }
     let settings = record.get("settings");
     let (_, dropped) = split_vphone_hosts(settings.and_then(|settings| json::get(settings, &["research", "vphoneHosts"])));
@@ -805,47 +795,18 @@ pub fn create_default_device_leases_file() -> DeviceLeasesFile {
     DeviceLeasesFile { version: DEVICE_LEASES_VERSION, leases: Vec::new(), rejected: Vec::new(), extra: Map::new() }
 }
 
-zod::schema! {
-    static OUTER_LEASES_SCHEMA = z::object([
-        ("version", z::literal(DEVICE_LEASES_VERSION).default(DEVICE_LEASES_VERSION)),
-        ("leases", z::array(z::unknown()).default(json!([]))),
-    ])
-    .passthrough();
-}
-
 /// Entry-wise tolerant. The OUTER shape throws (not an object, `leases` not an array, a `version` other than 1): the daemon
 /// then moves the file aside and keeps its leases read-only until restart.
 pub fn parse_device_leases_file(raw: &Value) -> Result<DeviceLeasesFile> {
-    let outer = OUTER_LEASES_SCHEMA.safe_parse(raw).map_err(|error| {
-        let issue = error.first();
-        let place = issue.filter(|issue| !issue.path.is_empty()).map_or_else(|| "the file".to_string(), |issue| issue.path_join("."));
-        let message = issue.map_or("invalid", |issue| &issue.message);
-        Error::new(format!("Not a version-{DEVICE_LEASES_VERSION} device leases file ({place}: {message})"))
-    })?;
-    let mut leases: Vec<StoredDeviceLease> = Vec::new();
-    let mut rejected = Vec::new();
     let mut ids = HashSet::new();
-    for entry in json::get_array(&outer, &["leases"]).into_iter().flatten() {
-        match STORED_DEVICE_LEASE_SCHEMA.safe_parse_as::<StoredDeviceLease>(entry) {
-            Ok(lease) if !ids.contains(&lease.id) => {
-                ids.insert(lease.id.clone());
-                leases.push(lease);
-            }
-            _ => rejected.push(entry.clone()),
-        }
-    }
-    let extra = raw.as_object().map(|record| without_keys(record, &["version", "leases"])).unwrap_or_default();
+    let (leases, rejected, extra) =
+        read_record_store(raw, "device leases", "leases", &STORED_DEVICE_LEASE_SCHEMA, |lease: &StoredDeviceLease| ids.insert(lease.id.clone()))?;
     Ok(DeviceLeasesFile { version: DEVICE_LEASES_VERSION, leases, rejected, extra })
-}
-
-/// `[...read, ...rejected]`.
-fn list_with_rejected<T: Serialize>(read: &[T], rejected: &[Value]) -> Value {
-    read.iter().map(json::to_value).chain(rejected.iter().cloned()).collect()
 }
 
 /// The on-disk JSON: live records first, then the rejected ones as found.
 pub fn serialize_device_leases_file(file: &DeviceLeasesFile) -> Map<String, Value> {
-    with_extra(&file.extra, [("version", DEVICE_LEASES_VERSION.into()), ("leases", list_with_rejected(&file.leases, &file.rejected))])
+    with_extra(&file.extra, [("version", DEVICE_LEASES_VERSION.into()), ("leases", with_unread(&file.leases, &file.rejected))])
 }
 
 // ---------------------------------------------------------------------------
@@ -1004,18 +965,6 @@ pub fn create_default_device_pool_state_file() -> DevicePoolStateFile {
     DevicePoolStateFile { version: DEVICE_POOL_STATE_VERSION, state: DevicePoolState::default(), rejected: DevicePoolRejected::default(), extra: Map::new() }
 }
 
-/// The entries of a list that read, and the others as found. Anything that is no list is empty.
-fn entries<T: DeserializeOwned>(value: Option<&Value>, schema: &Schema) -> (Vec<T>, Vec<Value>) {
-    let (mut ok, mut rejected) = (Vec::new(), Vec::new());
-    for entry in value.and_then(Value::as_array).into_iter().flatten() {
-        match schema.safe_parse_as(entry) {
-            Ok(read) => ok.push(read),
-            Err(_) => rejected.push(entry.clone()),
-        }
-    }
-    (ok, rejected)
-}
-
 const POOL_KEYS: &[&str] = &["version", "rentals", "learnedCapacity", "drainingHostIds", "cache"];
 const DEVICE_POOL_CACHE_OSES: [&str; 2] = ["linux", "macos"];
 
@@ -1025,10 +974,10 @@ pub fn parse_device_pool_state_file(raw: &Value) -> Result<DevicePoolStateFile> 
         return Err(Error::new("Not a device pool file (the file is not a JSON object)"));
     };
     if let Some(version) = other_version(record, DEVICE_POOL_STATE_VERSION) {
-        return Err(Error::new(format!("Not a version-{DEVICE_POOL_STATE_VERSION} device pool file (version {})", json::stringify(version))));
+        return Err(Error::new(format!("Not a version-{DEVICE_POOL_STATE_VERSION} device pool file (version {version})")));
     }
-    let (rentals, rejected_rentals) = entries(record.get("rentals"), &DEVICE_POOL_RENTAL_SCHEMA);
-    let (learned_capacity, rejected_learned) = entries(record.get("learnedCapacity"), &DEVICE_LEARNED_CAPACITY_SCHEMA);
+    let (rentals, rejected_rentals) = read_records(record.get("rentals"), &DEVICE_POOL_RENTAL_SCHEMA, |_| true);
+    let (learned_capacity, rejected_learned) = read_records(record.get("learnedCapacity"), &DEVICE_LEARNED_CAPACITY_SCHEMA, |_| true);
     let mut cache = DevicePoolCaches::default();
     let mut unreadable_cache = Map::new();
     for (key, value) in json::record(record.get("cache")).into_iter().flatten() {
@@ -1070,8 +1019,8 @@ pub fn serialize_device_pool_state_file(file: &DevicePoolStateFile) -> Map<Strin
         &file.extra,
         [
             ("version", DEVICE_POOL_STATE_VERSION.into()),
-            ("rentals", list_with_rejected(&file.state.rentals, &file.rejected.rentals)),
-            ("learnedCapacity", list_with_rejected(&file.state.learned_capacity, &file.rejected.learned_capacity)),
+            ("rentals", with_unread(&file.state.rentals, &file.rejected.rentals)),
+            ("learnedCapacity", with_unread(&file.state.learned_capacity, &file.rejected.learned_capacity)),
             ("drainingHostIds", file.state.draining_host_ids.clone().into()),
             ("cache", cache.into()),
         ],

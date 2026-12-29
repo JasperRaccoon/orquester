@@ -15,6 +15,7 @@
  */
 
 import { z } from "zod";
+import { readRecords } from "./records.ts";
 
 export const BOXES_STORE_VERSION = 1;
 export const BOX_SECRETS_VERSION = 1;
@@ -78,11 +79,7 @@ export type StoredAccountLend = z.infer<typeof storedAccountLendSchema>;
  * one malformed lend must not lose its box, and a rewrite keeps an entry this build cannot read.
  */
 export function parseStoredAccountLends(raw: unknown): StoredAccountLend[] {
-  if (!Array.isArray(raw)) return [];
-  return raw.flatMap((entry) => {
-    const parsed = storedAccountLendSchema.safeParse(entry);
-    return parsed.success ? [parsed.data] : [];
-  });
+  return readRecords(raw, storedAccountLendSchema).good;
 }
 
 /**
@@ -251,13 +248,7 @@ export function parseBoxConfigChangesStore(value: unknown): ParsedBoxConfigChang
     return { envelope: { version: BOX_CONFIG_CHANGES_VERSION }, sets: [], unreadable: [] };
   }
   const { changes, ...envelope } = parsed.data;
-  const sets: StoredBoxConfigChangeSet[] = [];
-  const unreadable: unknown[] = [];
-  for (const entry of changes) {
-    const set = storedBoxConfigChangeSetSchema.safeParse(entry);
-    if (set.success) sets.push(set.data);
-    else unreadable.push(entry);
-  }
+  const { good: sets, bad: unreadable } = readRecords(changes, storedBoxConfigChangeSetSchema);
   return { envelope, sets, unreadable };
 }
 

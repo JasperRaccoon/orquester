@@ -5,7 +5,7 @@
 //!
 //! A field a newer build added survives this build's rewrite; a record this build cannot read is kept VERBATIM in `rejected`; a bad outer
 //! shape is an error, so the daemon moves the file aside. Any change to an existing field's TYPE or MEANING must bump the file `version`.
-use super::auth_sessions::{first_problem, read_records, without_keys};
+use orq_config_1::config_pkg::records::read_record_store;
 use rt::json::{self, Value};
 use rt::{Error, Regex, re, str16, string_enum};
 use serde::{Deserialize, Serialize};
@@ -62,11 +62,6 @@ zod::schema! {
         ("updatedAt", z::string().datetime_with(DatetimeOptions { offset: true, ..Default::default() })),
     ])
     .passthrough();
-}
-
-zod::schema! {
-    static REPO_IDENTITIES_OUTER_SCHEMA =
-        z::object([("version", z::literal(1).default(1)), ("identities", z::array(z::unknown()).default(json!([])))]);
 }
 
 /// Where an image icon came from (its `kind` is always `favicon`).
@@ -135,13 +130,11 @@ pub struct RepoIdentitiesFile {
 
 /// Entry-wise tolerant; a bad outer shape (a `version` other than 1 included) is an error.
 pub fn parse_repo_identities_config(raw: &Value) -> rt::Result<RepoIdentitiesFile> {
-    let outer = REPO_IDENTITIES_OUTER_SCHEMA
-        .safe_parse(raw)
-        .map_err(|error| Error::new(format!("Not a version-1 repo identities file ({})", first_problem(&error))))?;
     let mut keys = HashSet::new();
-    let (identities, rejected) =
-        read_records(outer.get("identities"), &REPO_IDENTITY_RECORD_SCHEMA, |identity: &RepoIdentityRecord| keys.insert(identity.repo_key.clone()));
-    let extra = raw.as_object().map(|record| without_keys(record, &["version", "identities"])).unwrap_or_default();
+    let (identities, rejected, extra) =
+        read_record_store(raw, "repo identities", "identities", &REPO_IDENTITY_RECORD_SCHEMA, |identity: &RepoIdentityRecord| {
+            keys.insert(identity.repo_key.clone())
+        })?;
     Ok(RepoIdentitiesFile { version: 1, identities, rejected, extra })
 }
 

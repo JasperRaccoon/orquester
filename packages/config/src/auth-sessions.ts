@@ -19,6 +19,7 @@
 
 import { z } from "zod";
 import { isRecord } from "./json.ts";
+import { readRecords } from "./records.ts";
 
 /** `device`: a password login (sliding idle expiry). `api`: a named token (no expiry). */
 export type AuthSessionKind = "device" | "api";
@@ -68,20 +69,12 @@ export function parseAuthSessionsFile(raw: unknown): AuthSessionsFile {
   if (raw.sessions !== undefined && !Array.isArray(raw.sessions)) {
     throw new Error("Not an auth-sessions file (sessions is not a list)");
   }
-  const sessions: AuthSessionRecord[] = [];
-  const unreadableSessions: unknown[] = [];
-  const ids = new Set<string>();
-  const digests = new Set<string>();
-  for (const entry of (raw.sessions as unknown[] | undefined) ?? []) {
-    const parsed = authSessionRecordSchema.safeParse(entry);
-    if (parsed.success && !ids.has(parsed.data.id) && !digests.has(parsed.data.tokenDigest)) {
-      ids.add(parsed.data.id);
-      digests.add(parsed.data.tokenDigest);
-      sessions.push(parsed.data);
-    } else {
-      unreadableSessions.push(entry);
-    }
-  }
+  const { good: sessions, bad: unreadableSessions } = readRecords(
+    raw.sessions,
+    authSessionRecordSchema,
+    ({ id }) => id,
+    ({ tokenDigest }) => tokenDigest
+  );
   const extra = Object.fromEntries(Object.entries(raw).filter(([key]) => !KNOWN_KEYS.has(key)));
   return {
     version: 1,

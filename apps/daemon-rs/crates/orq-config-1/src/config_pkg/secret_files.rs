@@ -7,6 +7,7 @@
 //! `@orquester/api` re-exports the repo-key and managed-path rules for the rest of the daemon. A vault this build cannot
 //! read is kept VERBATIM in `rejected`; a bad outer shape is an error, so the daemon moves the file aside. Any change to an
 //! existing field's TYPE or MEANING must bump the file `version`.
+use super::records::{read_record_store, with_unread};
 use indexmap::IndexMap;
 use rt::json::{self, Map as JsonMap, Value};
 use rt::{Error, Regex, re, str16};
@@ -205,11 +206,6 @@ zod::schema! {
     .passthrough();
 }
 
-zod::schema! {
-    static SECRET_VAULTS_OUTER_SCHEMA =
-        z::object([("version", z::literal(1).default(1)), ("vaults", z::array(z::unknown()).default(json!([])))]);
-}
-
 rt::string_enum! {
     /// Who wrote a file version.
     pub enum SecretVaultUpdatedByKind {
@@ -312,31 +308,17 @@ pub struct SecretVaultsFile {
 
 /// Entry-wise tolerant; a bad outer shape (a `version` other than 1 included) is an error.
 pub fn parse_secret_vaults_config(raw: &Value) -> rt::Result<SecretVaultsFile> {
-    let mut outer = SECRET_VAULTS_OUTER_SCHEMA.safe_parse(raw).map_err(|error| {
-        let issue = error.first();
-        let place = issue.filter(|issue| !issue.path.is_empty()).map_or_else(|| "the file".into(), |issue| issue.path_join("."));
-        let message = issue.map_or("invalid", |issue| &issue.message);
-        Error::new(format!("Not a version-1 secret vaults file ({place}: {message})"))
-    })?;
-    let mut vaults = vec![];
-    let mut rejected = vec![];
     let mut keys = HashSet::new();
-    for entry in outer["vaults"].as_array_mut().map(std::mem::take).unwrap_or_default() {
-        match SECRET_VAULT_RECORD_SCHEMA.safe_parse_as::<SecretVaultRecordConfig>(&entry) {
-            Ok(vault) if keys.insert(secret_vault_key(&vault.workspace, &vault.repo_key)) => vaults.push(vault),
-            _ => rejected.push(entry),
-        }
-    }
-    let known = |key: &str| matches!(key, "version" | "vaults");
-    let entries = raw.as_object().into_iter().flatten();
-    let extra = entries.filter(|(key, _)| !known(key)).map(|(key, value)| (key.clone(), value.clone())).collect();
+    let (vaults, rejected, extra) =
+        read_record_store(raw, "secret vaults", "vaults", &SECRET_VAULT_RECORD_SCHEMA, |vault: &SecretVaultRecordConfig| {
+            keys.insert(secret_vault_key(&vault.workspace, &vault.repo_key))
+        })?;
     Ok(SecretVaultsFile { version: 1, vaults, rejected, extra })
 }
 
 /// The file as written: the vaults, then the entries this build could not read and the unknown keys, verbatim.
 pub fn serialize_secret_vaults_file(file: &SecretVaultsFile) -> Map {
-    let vaults = file.vaults.iter().map(json::to_value).chain(file.rejected.iter().cloned());
-    let mut out = Map::from_iter([("version".to_string(), 1.into()), ("vaults".to_string(), Value::Array(vaults.collect()))]);
+    let mut out = Map::from_iter([("version".to_string(), 1.into()), ("vaults".to_string(), with_unread(&file.vaults, &file.rejected))]);
     out.extend(file.extra.clone());
     json::order_keys(&mut out);
     out

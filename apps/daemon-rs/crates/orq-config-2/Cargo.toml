@@ -9,6 +9,7 @@ serde.workspace = true
 serde_json.workspace = true
 indexmap.workspace = true
 zod.workspace = true
+orq-config-1.workspace = true
 
 [dev-dependencies]
 

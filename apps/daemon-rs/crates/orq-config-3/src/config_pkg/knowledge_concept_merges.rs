@@ -8,7 +8,7 @@
 //! A record this build cannot read is kept VERBATIM and written back unchanged; unknown top-level keys are kept. A bad outer shape
 //! (a `version` other than 1 included) is an error: the daemon then leaves the file alone and makes no merges. Any change to an
 //! existing field's TYPE or MEANING must bump the file `version`.
-use super::auth_sessions::{first_problem, read_records, with_unread, without_keys};
+use orq_config_1::config_pkg::records::{first_problem, read_records, with_unread, without_keys};
 use super::sessions::or_absent;
 use rt::Error;
 use rt::json::{self, Value};

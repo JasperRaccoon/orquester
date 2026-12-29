@@ -15,6 +15,7 @@
 
 import { z } from "zod";
 import { isRecord } from "./json.ts";
+import { readRecords } from "./records.ts";
 
 export const KNOWLEDGE_CLUSTER_LABELS_VERSION = 1;
 
@@ -49,18 +50,7 @@ export function emptyKnowledgeClusterLabelsFile(): KnowledgeClusterLabelsFile {
 export function readKnowledgeClusterLabelsFile(value: unknown): KnowledgeClusterLabelsFile {
   if (!isRecord(value)) return emptyKnowledgeClusterLabelsFile();
   const version = Number.isInteger(value.version) ? (value.version as number) : KNOWLEDGE_CLUSTER_LABELS_VERSION;
-  const labels: KnowledgeClusterLabelRecord[] = [];
-  const unreadable: unknown[] = [];
-  const keys = new Set<string>();
-  for (const item of Array.isArray(value.labels) ? value.labels : []) {
-    const parsed = knowledgeClusterLabelRecordSchema.safeParse(item);
-    if (parsed.success && !keys.has(parsed.data.key)) {
-      keys.add(parsed.data.key);
-      labels.push(parsed.data);
-    } else {
-      unreadable.push(item);
-    }
-  }
+  const { good: labels, bad: unreadable } = readRecords(value.labels, knowledgeClusterLabelRecordSchema, (record) => record.key);
   // `fromEntries`, not assignment: a key such as `__proto__` stays an own key.
   const extra = Object.fromEntries(Object.entries(value).filter(([key]) => key !== "version" && key !== "labels"));
   return {

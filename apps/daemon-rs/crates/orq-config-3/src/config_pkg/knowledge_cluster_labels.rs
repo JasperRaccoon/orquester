@@ -6,7 +6,7 @@
 //! A record this build cannot read is kept verbatim and written back; unknown top-level keys too. A file of a newer version is
 //! read for what this build knows and never written. Anything that is not an object reads as empty. Any change to an existing
 //! field's TYPE or MEANING must bump the file `version`.
-use super::auth_sessions::{read_records, with_unread, without_keys};
+use orq_config_1::config_pkg::records::{read_records, with_unread, without_keys};
 use rt::json::{self, Value};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;

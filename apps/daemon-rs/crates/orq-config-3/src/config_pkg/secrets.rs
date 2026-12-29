@@ -7,7 +7,7 @@
 //! second secret of one name in one scope) is kept VERBATIM in `rejected`; an allowed command it cannot read stays in its secret's
 //! `allowed_rejected`. A bad outer shape is an error, so the daemon moves the file aside. Any change to an existing field's TYPE or MEANING
 //! must bump the file `version`.
-use super::auth_sessions::{other_version, read_records, with_unread, without_keys};
+use orq_config_1::config_pkg::records::{other_version, read_records, with_unread, without_keys};
 use rt::json::{self, Value};
 use rt::{Error, Regex, re};
 use serde::{Deserialize, Serialize};

@@ -14,6 +14,7 @@
 
 import { z } from "zod";
 import { isRecord } from "./json.ts";
+import { readRecords, readRecordStore } from "./records.ts";
 
 // ---------------------------------------------------------------------------
 // Primitives
@@ -219,10 +220,7 @@ export function readAccountPolicy(value: unknown): AccountPolicy | undefined {
     if (key === "accounts" && Array.isArray(field)) {
       out.accounts = field.filter((item): item is string => typeof item === "string" && item.length > 0);
     } else if (key === "scoped" && Array.isArray(field)) {
-      out.scoped = field.flatMap((item) => {
-        const rule = scopedRule.safeParse(item);
-        return rule.success ? [rule.data] : [];
-      });
+      out.scoped = readRecords(field, scopedRule).good;
     } else if (Object.prototype.hasOwnProperty.call(fields, key)) {
       const parsed = fields[key]!.safeParse(field);
       if (parsed.success && parsed.data !== undefined) out[key] = parsed.data;
@@ -623,29 +621,7 @@ export interface WorkflowsFile {
  * rewrite": the file is moved aside, never overwritten.
  */
 export function parseWorkflowsFile(raw: unknown): WorkflowsFile {
-  const outer = z
-    .object({ version: z.literal(1).default(1), workflows: z.array(z.unknown()).default([]) })
-    .safeParse(raw);
-  if (!outer.success) {
-    const issue = outer.error.issues[0];
-    const where = issue && issue.path.length > 0 ? issue.path.join(".") : "the file";
-    throw new Error(`Not a version-1 workflows file (${where}: ${issue?.message ?? "invalid"})`);
-  }
-  const workflows: WorkflowRecord[] = [];
-  const rejected: unknown[] = [];
-  const ids = new Set<string>();
-  for (const entry of outer.data.workflows) {
-    const parsed = workflowRecordSchema.safeParse(entry);
-    if (parsed.success && !ids.has(parsed.data.id)) {
-      ids.add(parsed.data.id);
-      workflows.push(parsed.data);
-    } else {
-      rejected.push(entry);
-    }
-  }
-  const extra = Object.fromEntries(
-    Object.entries(raw as Record<string, unknown>).filter(([key]) => key !== "version" && key !== "workflows")
-  );
+  const { records: workflows, rejected, extra } = readRecordStore(raw, "workflows", "workflows", workflowRecordSchema, ({ id }) => id);
   return { version: 1, workflows, rejected, extra };
 }
 

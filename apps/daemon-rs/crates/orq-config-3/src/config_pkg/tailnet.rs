@@ -3,7 +3,7 @@
 //! `tailnet.json`: what Orquester itself set up with `tailscale serve` on the daemon host. The daemon removes or repairs only routes recorded
 //! here, so this is its proof of ownership. Ports, targets and ids only: nothing here is secret. A record this version cannot read is kept as
 //! it was on rewrite, and unknown keys survive.
-use super::auth_sessions::{other_version, without_keys};
+use orq_config_1::config_pkg::records::{other_version, without_keys};
 use indexmap::IndexMap;
 use rt::Error;
 use rt::json::{self, Value};

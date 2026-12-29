@@ -21,6 +21,7 @@
 
 import { z } from "zod";
 import { isRecord } from "./json.ts";
+import { readRecords } from "./records.ts";
 
 export const KNOWLEDGE_LINKING_STATE_VERSION = 1;
 /** Run summaries kept (newest first). */
@@ -41,10 +42,7 @@ function tolerantList<T extends z.ZodTypeAny>(item: T): z.ZodType<z.infer<T>[], 
   return z
     .array(z.unknown())
     .catch([])
-    .transform((values) => values.flatMap((value) => {
-      const parsed = item.safeParse(value);
-      return parsed.success ? [parsed.data as z.infer<T>] : [];
-    }));
+    .transform((values): z.infer<T>[] => readRecords(values, item).good);
 }
 
 export const knowledgeRunRecordSchema = z
@@ -383,20 +381,8 @@ export function emptyKnowledgePairChecksFile(): KnowledgePairChecksFile {
 export function readKnowledgePairChecksFile(value: unknown): KnowledgePairChecksFile {
   if (!isRecord(value)) return emptyKnowledgePairChecksFile();
   const version = Number.isInteger(value.version) ? (value.version as number) : KNOWLEDGE_PAIR_CHECKS_VERSION;
-  const checks: KnowledgePairCheckRecord[] = [];
-  const rejected: unknown[] = [];
-  for (const item of Array.isArray(value.checks) ? value.checks : []) {
-    const parsed = knowledgePairCheckRecordSchema.safeParse(item);
-    if (parsed.success) checks.push(parsed.data);
-    else rejected.push(item);
-  }
-  const attempts: KnowledgeRoundAttemptRecord[] = [];
-  const rejectedAttempts: unknown[] = [];
-  for (const item of Array.isArray(value.attempts) ? value.attempts : []) {
-    const parsed = knowledgeRoundAttemptRecordSchema.safeParse(item);
-    if (parsed.success) attempts.push(parsed.data);
-    else rejectedAttempts.push(item);
-  }
+  const { good: checks, bad: rejected } = readRecords(value.checks, knowledgePairCheckRecordSchema);
+  const { good: attempts, bad: rejectedAttempts } = readRecords(value.attempts, knowledgeRoundAttemptRecordSchema);
   // `fromEntries`, not assignment: a key such as `__proto__` stays an own key. A non-array
   // `attempts` stays as it was too.
   const extra = Object.fromEntries(

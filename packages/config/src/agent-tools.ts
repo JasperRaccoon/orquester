@@ -22,6 +22,7 @@
 
 import { z } from "zod";
 import { isRecord } from "./json.ts";
+import { readRecords } from "./records.ts";
 
 // ---------------------------------------------------------------------------
 // The grant table — shared with `@orquester/api` (`GRANT_TABLE` re-exports it)
@@ -119,18 +120,7 @@ export function parseAgentToolsFile(raw: unknown): AgentToolsFile {
     throw new Error(`Not a version-1 agent-tools file (version ${JSON.stringify(raw.version)})`);
   }
   if (raw.grants !== undefined && !Array.isArray(raw.grants)) throw new Error("Not an agent-tools file (grants is not a list)");
-  const grants: AgentToolGrantRecord[] = [];
-  const unreadableGrants: unknown[] = [];
-  const ids = new Set<string>();
-  for (const entry of (raw.grants as unknown[] | undefined) ?? []) {
-    const parsed = agentToolGrantRecordSchema.safeParse(entry);
-    if (parsed.success && !ids.has(parsed.data.id)) {
-      ids.add(parsed.data.id);
-      grants.push(parsed.data);
-    } else {
-      unreadableGrants.push(entry);
-    }
-  }
+  const { good: grants, bad: unreadableGrants } = readRecords(raw.grants, agentToolGrantRecordSchema, ({ id }) => id);
   // `fromEntries` keeps a key such as `__proto__` an own key.
   const extra = Object.fromEntries(Object.entries(raw).filter(([key]) => !KNOWN_KEYS.has(key)));
   return {

@@ -7,7 +7,7 @@
 //! treats the factor as on and unusable (fail closed). Unknown keys are kept and written back unchanged; a recovery-code record
 //! that does not read is kept verbatim and never accepted. Any change to an existing field's TYPE or MEANING must bump the file
 //! `version`.
-use super::auth_sessions::{read_records, with_unread, without_keys};
+use orq_config_1::config_pkg::records::{read_records, with_unread, without_keys};
 use rt::json::{self, Value};
 use rt::{Error, re};
 use serde::{Deserialize, Serialize};

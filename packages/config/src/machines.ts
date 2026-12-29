@@ -16,6 +16,7 @@
 
 import { z } from "zod";
 import { isRecord } from "./json.ts";
+import { readRecords } from "./records.ts";
 
 export const MACHINES_STORE_VERSION = 1;
 
@@ -135,10 +136,7 @@ export const storedMachineWolSchema = z
     nics: z
       .array(z.unknown())
       .default([])
-      .transform((entries) => entries.flatMap((entry) => {
-        const parsed = storedWolNicSchema.safeParse(entry);
-        return parsed.success ? [parsed.data] : [];
-      })),
+      .transform((entries) => readRecords(entries, storedWolNicSchema).good),
     /** ISO time of the report these came from. */
     updatedAt: z.string()
   })
