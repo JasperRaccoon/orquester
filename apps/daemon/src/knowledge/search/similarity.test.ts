@@ -296,9 +296,6 @@ test("similarForSaved: visible near-duplicates outside the save, closest first, 
  */
 function graphFixture() {
   const s = setup();
-  const q1 = new Array<number>(DIMS).fill(0);
-  q1[0] = 0.4;
-  q1[1] = Math.sqrt(1 - 0.16);
   s.put("r", ["kc_seo"], { title: "Random note" });
   s.put("q2", ["kc_seo"], { title: "Ads budget pacing" });
   s.put("q1", ["kc_seo"], { title: "Ads budget tips" });
@@ -310,7 +307,7 @@ function graphFixture() {
   s.index.set(ke("p1"), axis(DIMS, 0));
   s.index.set(ke("p2"), around(DIMS, 0, 3, 0.9));
   s.index.set(ke("p3"), around(DIMS, 0, 4, 0.8));
-  s.index.set(ke("q1"), q1);
+  s.index.set(ke("q1"), around(DIMS, 0, 1, 0.4));
   s.index.set(ke("q2"), around(DIMS, 1, 5, 0.9));
   s.index.set(ke("r"), axis(DIMS, 2));
   s.index.set(ke("hidden"), around(DIMS, 0, 6, 0.99));
@@ -992,13 +989,8 @@ test("clustersForSaved: the cluster of the saved entry's nearest drawn neighbour
 
 test("similar: an entry close in meaning alone, sharing no concept though both are linked, is listed only at the two entries' usual closeness", async () => {
   const s = setup();
-  const unit = (entries: [number, number][]) => {
-    const v = new Array<number>(DIMS).fill(0);
-    for (const [at, x] of entries) v[at] = x;
-    return v;
-  };
   // A hub: ten entries sit around it (0.97), so its usual closeness is high; it is 0.85 from A.
-  const hub = unit([[0, 0.85], [1, Math.sqrt(1 - 0.85 ** 2)]]);
+  const hub = around(DIMS, 0, 1, 0.85);
   const files = (...names: string[]) => names.map((name) => `${ke(name)}.md`);
   for (const name of ["a", "hub", "k", "n1", "n2", "s"]) s.put(name, ["kc_seo"]);
   s.index.set(ke("a"), axis(DIMS, 0));

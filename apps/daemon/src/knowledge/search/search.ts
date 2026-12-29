@@ -37,7 +37,7 @@ import { computeKnowledgeFacets } from "./facets.ts";
 import type { KnowledgeConceptFamilySummariesPort } from "./concept-family-summaries.ts";
 import type { KnowledgeConceptSummariesPort } from "./concept-summaries.ts";
 import { findContradictions, isSurveyEntry } from "./contradictions.ts";
-import { KnowledgeSimilarity } from "./similarity.ts";
+import { KnowledgeSimilarity, dot } from "./similarity.ts";
 import { KnowledgeInsights } from "./insights.ts";
 import { claimFigure, namesPhrase, statesClaimNumber } from "./mentions.ts";
 import { type AnswerShape, DURATION, type TextSpan, bestSnippet, passageScore, tokenize } from "./text.ts";
@@ -69,7 +69,7 @@ const CONCEPT_ENTRY_IDS_LIMIT = 2_000;
 /** Candidates each signal list keeps. */
 const CANDIDATES = 100;
 const RRF_K = 60;
-const WEIGHT = { keyword: 1, meaning: 1, similar: 1, expansion: 0.5, concept: 1 } as const;
+const WEIGHT = { keyword: 1, meaning: 1, similar: 1, expansion: 0.5 } as const;
 /** MMR's trade-off between relevance and novelty. */
 const MMR_LAMBDA = 0.7;
 /** Hits that bring up the other side of a checked disagreement ({@link KnowledgeSearch.withOtherSides}). */
@@ -316,13 +316,13 @@ export class KnowledgeSearch {
     await this.vectors.embedForSave(ids);
   }
 
-  /** Resolves once queued text indexing and embedding have finished (tests, shutdown). */
   /** Resolves once the entries are loaded and their vectors attached or embedded (linking waits on it). */
   async vectorsIdle(): Promise<void> {
     await this.whenReady();
     await this.vectors.idle();
   }
 
+  /** Resolves once queued text indexing and embedding have finished (tests, shutdown). */
   async idle(): Promise<void> {
     await this.whenReady();
     await this.textChain.catch(() => undefined);
@@ -457,9 +457,8 @@ export class KnowledgeSearch {
     const offset = cursor?.o ?? 0;
     const conceptItems: { id: string; score: number; entryIds: string[] }[] = [];
     if (!cursor) {
-      const conceptScale = WEIGHT.concept / (RRF_K + 1);
       const scored = conceptMatches
-        .map((hit, rank) => ({ id: hit.id, rank, score: Math.round((WEIGHT.concept / (RRF_K + rank + 1) / conceptScale) * hit.named * 1e4) / 1e4 }))
+        .map((hit, rank) => ({ id: hit.id, rank, score: Math.round((1 / (RRF_K + rank + 1) / (1 / (RRF_K + 1))) * hit.named * 1e4) / 1e4 }))
         .sort((a, b) => b.score - a.score || a.rank - b.rank);
       for (const { id, score } of scored) {
         if (conceptItems.length >= maxConcepts) break;
@@ -561,7 +560,7 @@ export class KnowledgeSearch {
         .search(target, accept, KNOWLEDGE_SEARCH_MAX_RESULTS)
         .map((hit) => {
           const vector = this.vectors.entryVector(hit.entryId);
-          const awaySimilarity = vector ? dotOf(vector, awayTarget) : floor;
+          const awaySimilarity = vector ? dot(vector, awayTarget) : floor;
           const near = spread(hit.score);
           return { hit, order: near - Math.max(0, spread(awaySimilarity) - near) };
         })
@@ -588,11 +587,6 @@ export class KnowledgeSearch {
    * is most about the query first (its query words, by their BM25 idf), then those that would
    * otherwise fall past the window, then the higher placed. A side brought up from past the window
    * brings no other. The same results always come in the same order, so pages stay stable.
-   *
-   * Before, a hit another hit brought up brought none of its own, and a hit already placed was
-   * skipped: on the live base "VPN or proxy for a US TikTok account" placed jason first, who brought
-   * up daniel (#2) and Alex (#3), so neither brought up Ema's NordVPN post (daniel's checked
-   * disagreement, #9) or Ema's "VPN matters less" (Alex's, #7).
    */
   private withOtherSides(ranked: readonly Ranked[], scope: KnowledgeScope, groups: readonly (readonly string[])[]): Ranked[] {
     const checks = this.linkingPorts.pairChecks;
@@ -1085,10 +1079,7 @@ function mmr<T extends { id: string; rank: number }>(ranked: readonly T[], vecto
       for (let i = 0; i < n; i += 1) {
         if (taken[i]) continue;
         const v = vectors[i];
-        let sim = 0;
-        if (lv && v) {
-          for (let d = 0; d < v.length; d += 1) sim += v[d]! * lv[d]!;
-        }
+        const sim = lv && v ? dot(v, lv) : 0;
         if (sim > maxSim[i]!) maxSim[i] = sim;
       }
     }
@@ -1180,12 +1171,6 @@ function queryWords(query: string): { word: string; tokens: string[] }[] {
 
 function firstWords(text: string, count: number): string {
   return (text.match(/\S+/g) ?? []).slice(0, count).join(" ");
-}
-
-function dotOf(a: Float32Array, b: Float32Array): number {
-  let sum = 0;
-  for (let d = 0; d < a.length; d += 1) sum += a[d]! * b[d]!;
-  return sum;
 }
 
 function meanOf(vectors: readonly Float32Array[]): Float32Array {

@@ -22,8 +22,23 @@ const BILLING = "ke_billingbill2";
 const ADSPOST = "ke_adsadsadsads";
 const UNFILED = "ke_unfiledunfil";
 
-async function setup(t: TestContext, options: { embedder?: FakeEmbedder | null; more?: (store: FakeStore) => void } = {}) {
+const testEmbedder = () => new FakeEmbedder({ thresholds: { minimum: 0.3, good: 0.4, strong: 0.6, duplicate: 0.92 } });
+
+/** A search over a store, not started yet; stopped, and its index directory removed, after the test. */
+async function searching(t: TestContext, store: FakeStore, embedder: FakeEmbedder | null) {
   const indexDir = await mkdtemp(join(tmpdir(), "kg-search-"));
+  const logger = silentLogger();
+  const graph = new KnowledgeGraph({ entries: store, logger });
+  const embedders = new FakeEmbedderSource(embedder);
+  const search = new KnowledgeSearch({ store, graph, embedders, indexDir, logger });
+  t.after(async () => {
+    await search.stop();
+    await rm(indexDir, { recursive: true, force: true });
+  });
+  return { search, graph, embedders, logger, indexDir };
+}
+
+async function setup(t: TestContext, options: { embedder?: FakeEmbedder | null; more?: (store: FakeStore) => void } = {}) {
   const store = new FakeStore();
   store.collection(SEO, "SEO");
   store.collection(SAAS, "SaaS");
@@ -40,7 +55,8 @@ async function setup(t: TestContext, options: { embedder?: FakeEmbedder | null; 
   store.put(ADSPOST, "Cap the daily budget while a campaign learns; raise spend after 50 conversions.", [ADS], { title: "Ads learning phase" }, true);
   store.put(UNFILED, "Remember to compare pricing tables of competitor tools.", [], { title: "Note to self" }, true);
   options.more?.(store);
-  const graph = new KnowledgeGraph({ entries: store, logger: silentLogger() });
+  const embedder = options.embedder === undefined ? testEmbedder() : options.embedder;
+  const { search, graph, embedders, logger, indexDir } = await searching(t, store, embedder);
   await loadGraph(
     graph,
     [
@@ -53,14 +69,6 @@ async function setup(t: TestContext, options: { embedder?: FakeEmbedder | null; 
       edge("e2", "tactic-comparison-tables", "tool-stripe", [`${BILLING}.md`])
     ]
   );
-  const embedder = options.embedder === undefined ? new FakeEmbedder({ thresholds: { minimum: 0.3, good: 0.4, strong: 0.6, duplicate: 0.92 } }) : options.embedder;
-  const embedders = new FakeEmbedderSource(embedder);
-  const logger = silentLogger();
-  const search = new KnowledgeSearch({ store, graph, embedders, indexDir, logger });
-  t.after(async () => {
-    await search.stop();
-    await rm(indexDir, { recursive: true, force: true });
-  });
   await search.start();
   return { store, graph, search, embedder, embedders, logger, indexDir };
 }
@@ -150,7 +158,6 @@ test("the collections filter narrows within visibility; unknown or hidden names 
 });
 
 test("semantic candidates are selected within the live collection scope, including multi-chunk entries", async (t) => {
-  const indexDir = await mkdtemp(join(tmpdir(), "kg-search-scoped-"));
   const store = new FakeStore();
   store.collection(SEO, "SEO");
   store.collection(SAAS, "SaaS");
@@ -163,17 +170,7 @@ test("semantic candidates are selected within the live collection scope, includi
   // enough prose for the token-budget chunker to emit several pure-semantic chunks.
   const body = `${"filler ".repeat(280)}${"LLM visibility: answer engines surface sites with fresh FAQs. ".repeat(60)}`;
   store.put(visible, body, [SEO], { title: "Fresh FAQs" }, true);
-  const search = new KnowledgeSearch({
-    store,
-    graph: new KnowledgeGraph({ entries: store, logger: silentLogger() }),
-    embedders: new FakeEmbedderSource(new FakeEmbedder()),
-    indexDir,
-    logger: silentLogger()
-  });
-  t.after(async () => {
-    await search.stop();
-    await rm(indexDir, { recursive: true, force: true });
-  });
+  const { search } = await searching(t, store, new FakeEmbedder());
   await search.start();
   await search.idle();
   assert.ok(!entryIds((await search.search({ query: "ranking chatgpt", limit: 25 }, ALL)).hits).includes(visible));
@@ -353,14 +350,7 @@ async function geometricSearch(
     assert.ok(entry, `unexpected passage: ${text}`);
     return Float32Array.from(entry.vector);
   });
-  const embedders = new FakeEmbedderSource(embedder);
-  const graph = new KnowledgeGraph({ entries: store, logger: silentLogger() });
-  const indexDir = await mkdtemp(join(tmpdir(), "kg-search-geometry-"));
-  const search = new KnowledgeSearch({ store, graph, embedders, indexDir, logger: silentLogger() });
-  t.after(async () => {
-    await search.stop();
-    await rm(indexDir, { recursive: true, force: true });
-  });
+  const { search, embedders } = await searching(t, store, embedder);
   await search.start();
   await search.idle();
   return { search, embedders };
@@ -848,13 +838,7 @@ test("diversity (MMR) spreads near-identical results apart, deterministically", 
   store.put("ke_dupaaaaaaaaa", "Ads budget campaign spend tips.", [ADS], { title: "Ads tips" }, true);
   store.put("ke_dupbbbbbbbbb", "Ads budget campaign spend tips.", [ADS], { title: "Ads tips" }, true);
   store.put("ke_otherccccccc", "Ads budget for an iOS app store launch, screenshots first.", [ADS], { title: "Launch ads" }, true);
-  const graph = new KnowledgeGraph({ entries: store, logger: silentLogger() });
-  const indexDir = await mkdtemp(join(tmpdir(), "kg-mmr-"));
-  const search = new KnowledgeSearch({ store, graph, embedders: new FakeEmbedderSource(new FakeEmbedder({ thresholds: { minimum: 0.3, good: 0.4, strong: 0.6, duplicate: 0.92 } })), indexDir, logger: silentLogger() });
-  t.after(async () => {
-    await search.stop();
-    await rm(indexDir, { recursive: true, force: true });
-  });
+  const { search } = await searching(t, store, testEmbedder());
   await search.start();
   await search.idle();
   const plain = entryIds((await search.search({ query: "ads budget", diverse: false }, ALL)).hits);
