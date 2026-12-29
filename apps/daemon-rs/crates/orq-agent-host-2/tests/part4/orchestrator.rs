@@ -1695,9 +1695,9 @@ async fn a_deleted_threads_refs_go_after_its_running_capture() {
     finish(&host, consumed).await;
 }
 
-/// "thread.deleted is a log's last word: a command that comes while the thread is deleted is refused"
+/// "thread.deleted is a log's last word: a row that comes while the thread is deleted is dropped"
 #[rt::test]
-async fn a_command_while_its_thread_is_deleted_is_refused() {
+async fn a_row_while_its_thread_is_deleted_is_dropped() {
     let host = test_host();
     let id = thread(&host).await;
     let seen: Rc<RefCell<Vec<Value>>> = Rc::default();
@@ -1705,7 +1705,7 @@ async fn a_command_while_its_thread_is_deleted_is_refused() {
     host.checkpoints.delete_thread_refs.set(Rc::new(move |_| {
         let (host, id, seen) = (deleting.clone(), late.clone(), into.clone());
         rt::spawn(async move {
-            refused(command(&host, &id, "mode", json!({ "runtimeMode": "full-access" })).await, "THREAD_NOT_FOUND");
+            adapter_resolution(&host, "late", Card::Approval, json!({}), &id).await;
             seen.borrow_mut().push(log(&host, &id).last().unwrap()["type"].clone());
             Ok(())
         })
