@@ -1373,9 +1373,9 @@ test("pending wake: the end defers the drain, the wake turn runs, its settle han
       ? healthy({ version: AGENT_HOST_PROTOCOL_VERSION + 1, active, background, pendingWakes })
       : healthy({ instance: "host-2" });
   await h.supervisor.init();
-  assert.equal(h.spawns.length, 0, "09:19:59 — the subagent still works");
+  assert.equal(h.spawns.length, 0, "the subagent still works");
 
-  // 09:20:10.905 — its end: the host holds it as a pending wake.
+  // Its end: the host holds it as a pending wake.
   background = [];
   pendingWakes = [{ threadId: T, since: new Date(h.now()).toISOString() }];
   h.supervisor.handleBackgroundWorkEnded(T);
@@ -1390,7 +1390,7 @@ test("pending wake: the end defers the drain, the wake turn runs, its settle han
     "Settings → Host status says what the restart waits on"
   );
 
-  // 09:20:12 — the wake turn starts: the host clears the wake, the turn holds.
+  // The wake turn starts: the host clears the wake, the turn holds.
   h.advance(1_500);
   pendingWakes = [];
   active = [T];

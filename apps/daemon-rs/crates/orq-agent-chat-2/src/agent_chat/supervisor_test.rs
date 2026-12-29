@@ -1547,9 +1547,9 @@ async fn pending_wake_the_end_defers_the_drain_the_wake_turn_runs_its_settle_han
     let work = Rc::new(Work { background: RefCell::new(ids(&[thread])), ..Work::default() });
     working_until_replaced(&h, &work);
     h.init().await;
-    assert_eq!(h.spawned(), 0, "09:19:59: the subagent still works");
+    assert_eq!(h.spawned(), 0, "the subagent still works");
 
-    // 09:20:10.905: its end. The host holds it as a pending wake.
+    // Its end. The host holds it as a pending wake.
     work.background.borrow_mut().clear();
     *work.pending_wakes.borrow_mut() = vec![json!({ "threadId": thread, "since": iso(h.now()) })];
     h.sup().handle_background_work_ended(Some(thread));
@@ -1564,7 +1564,7 @@ async fn pending_wake_the_end_defers_the_drain_the_wake_turn_runs_its_settle_han
         "Settings → Host status says what the restart waits on"
     );
 
-    // 09:20:12: the wake turn starts. The host clears the wake, the turn holds.
+    // The wake turn starts. The host clears the wake, the turn holds.
     h.advance(1_500);
     work.pending_wakes.borrow_mut().clear();
     *work.active.borrow_mut() = ids(&[thread]);
