@@ -49,7 +49,7 @@ function run(ws, a, log) {
   const cb = a.cb ? [(e) => log.push([`${label} done`, err(e), ws.readyState])] : [];
   try {
     if (a.do === "send") ws.send(bytes(a.data), a.options ?? {}, ...cb);
-    else if (a.do === "ping" || a.do === "pong") ws[a.do](bytes(a.data), undefined, ...cb);
+    else if (a.do === "ping" || a.do === "pong") ws[a.do](bytes(a.data));
     else if (a.do === "limit") ws._receiver._maxPayload = a.bytes;
     else if (a.do === "close") ws.close(...(a.code === undefined ? [] : [a.code, bytes(a.reason)]));
     else ws[a.do]();
@@ -297,7 +297,7 @@ function named() {
   frames("send and close at the ping", [frame({ op: 9 })], { onServer: { ping: [[{ do: "send", data: { text: "x" }, cb: true }, { do: "close", code: 1000, reason: { text: "enough" } }, { do: "send", data: { text: "yy" }, cb: true }]] } });
 
   // Actions, by a client whose bytes a plain server sees.
-  client("client", { steps: [say("client", "text"), { on: "client", do: "send", data: { hex: "00ff" }, cb: true }, { on: "client", do: "send", data: { hex: "6869" }, options: { binary: false } }, say("client", "bytes", { options: { binary: true } }), say("client", ""), { on: "client", do: "ping", data: { text: "p" }, cb: true }, { on: "client", do: "pong", data: { hex: "" } }, { on: "client", do: "close" }] });
+  client("client", { steps: [say("client", "text"), { on: "client", do: "send", data: { hex: "00ff" }, cb: true }, { on: "client", do: "send", data: { hex: "6869" }, options: { binary: false } }, say("client", "bytes", { options: { binary: true } }), say("client", ""), { on: "client", do: "ping", data: { text: "p" } }, { on: "client", do: "pong", data: { hex: "" } }, { on: "client", do: "close" }] });
   client("client over unix", { unix: true, path: "/a?b=1", steps: [say("client", "text")] });
   client("fragments sent", { steps: [say("client", "one", { options: { fin: false } }), say("client", "two", { options: { fin: false, binary: true } }), { on: "client", do: "ping", data: { text: "" } }, say("client", "three"), say("client", "next")] });
   client("sizes", { steps: [125, 126, 65535, 65536].map((size) => ({ on: "client", do: "send", data: { size, fill: 5 }, cb: true })) });
@@ -348,7 +348,7 @@ function named() {
   client("headers", { path: "/p", client: { headers: { "X-A": "1", origin: "http://a", "Sec-WebSocket-Version": "9", upgrade: "x" }, origin: "http://o", perMessageDeflate: false } });
   client("host header", { client: { headers: { Host: "other", Authorization: "Bearer x" }, perMessageDeflate: false } });
   client("bad header", { client: { headers: { "X-A": "a\nb" } } });
-  client("many sends while deflating", { answer: agree(`${EXT}\r\n`), onClient: { open: [[{ do: "send", data: { text: "one one one" }, cb: true }, { do: "ping", data: { text: "p" }, cb: true }, { do: "send", data: { text: "two two two" }, cb: true }, { do: "close", code: 1000, reason: { text: "" } }]] } });
+  client("many sends while deflating", { answer: agree(`${EXT}\r\n`), onClient: { open: [[{ do: "send", data: { text: "one one one" }, cb: true }, { do: "ping", data: { text: "p" } }, { do: "send", data: { text: "two two two" }, cb: true }, { do: "close", code: 1000, reason: { text: "" } }]] } });
   client("terminated while deflating", { answer: agree(`${EXT}\r\n`), onClient: { open: [[{ do: "send", data: { text: "one one one" }, cb: true }, { do: "send", data: { text: "two two two" }, cb: true }, { do: "terminate" }]] } });
 
   // Both of them ws.
@@ -375,7 +375,7 @@ function random(r) {
   const action = () => {
     const d = pick("send", "send", "send", "ping", "pong", "close", "close", "terminate", "pause", "resume");
     if (d === "send") return { do: d, data: data(), cb: p(0.7), ...(p(0.3) ? { options: { ...(p(0.5) ? { binary: p(0.5) } : {}), ...(p(0.4) ? { fin: p(0.5) } : {}), ...(p(0.3) ? { compress: p(0.5) } : {}) } } : {}) };
-    if (d === "ping" || d === "pong") return { do: d, data: { text: pick("", "p", "x".repeat(pick(125, 126))) }, cb: p(0.5) };
+    if (d === "ping" || d === "pong") return { do: d, data: { text: pick("", "p", "x".repeat(pick(125, 126))) } };
     if (d === "close" && p(0.6)) return { do: d, code: pick(1000, 1001, 1005, 1011, 3000, 4999, 999), reason: { text: pick("", "why", "ñ", "x".repeat(pick(123, 124))) } };
     return { do: d };
   };

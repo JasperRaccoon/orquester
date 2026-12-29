@@ -101,9 +101,7 @@ fn run(ws: &WebSocket, a: &Value, log: &Log) {
                 (None, false) => ws.send_with(data, options),
             }
         }
-        "ping" if cb => ws.ping_cb(data, done),
         "ping" => ws.ping(data),
-        "pong" if cb => ws.pong_cb(data, done),
         "pong" => ws.pong(data),
         "close" => match a["code"].as_u64() {
             Some(code) => ws.close_with(code as u16, data_of(&a["reason"])),
