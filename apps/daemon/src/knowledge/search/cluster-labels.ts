@@ -31,7 +31,7 @@ import {
 } from "@orquester/config";
 import type { KnowledgeRoundTask, KnowledgeRoundTaskOptions, KnowledgeRoundTaskSource } from "../ports.ts";
 import { type KnowledgeLogger, notifyListeners } from "../store/errors.ts";
-import { loadStoreFile, writeFileAtomic } from "../store/fs.ts";
+import { jsonOrUndefined, loadStoreFile, writeFileAtomic } from "../store/fs.ts";
 import { oneLine } from "./text.ts";
 
 export const CLUSTER_NAME_STEP = "cluster-name";
@@ -118,12 +118,7 @@ export function validateClusterLabelAnswer(value: unknown, forbidden: readonly s
 
 /** A validated label, or null (bad JSON included). */
 export function parseClusterLabelAnswer(text: string, forbidden: readonly string[] = []): string | null {
-  let value: unknown;
-  try {
-    value = JSON.parse(text);
-  } catch {
-    return null;
-  }
+  const value = jsonOrUndefined(text);
   return validateClusterLabelAnswer(value, forbidden) === null ? oneLine((value as { label: string }).label) : null;
 }
 

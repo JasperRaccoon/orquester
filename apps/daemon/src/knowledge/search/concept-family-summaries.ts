@@ -42,7 +42,7 @@ import {
 } from "@orquester/config";
 import type { KnowledgeRoundTask, KnowledgeRoundTaskOptions, KnowledgeRoundTaskSource } from "../ports.ts";
 import { type KnowledgeLogger, notifyListeners } from "../store/errors.ts";
-import { loadStoreFile, writeFileAtomic } from "../store/fs.ts";
+import { jsonOrUndefined, loadStoreFile, writeFileAtomic } from "../store/fs.ts";
 import type { ConceptAttribution } from "./concept-attribution.ts";
 import type { ConceptFamily } from "./concept-families.ts";
 import { conceptExcerpt } from "./concept-merge-checks.ts";
@@ -160,12 +160,7 @@ export function parseFamilySummaryAnswer(
   entryIds: readonly string[],
   names: readonly string[] = []
 ): { name: string; text: string; positions: { entryId: string; claim: string }[] } | null {
-  let value: unknown;
-  try {
-    value = JSON.parse(text);
-  } catch {
-    return null;
-  }
+  const value = jsonOrUndefined(text);
   if (validateFamilySummaryAnswer(value, entryIds, names) !== null) return null;
   const record = value as { name: string; text: string; positions: { entryId: string; claim: string }[] };
   return { name: oneLine(record.name).replace(/[.]+$/, ""), text: oneLine(record.text), positions: record.positions.map((p) => ({ entryId: p.entryId, claim: oneLine(p.claim) })) };

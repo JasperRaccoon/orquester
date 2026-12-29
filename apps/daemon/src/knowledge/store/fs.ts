@@ -30,6 +30,15 @@ export async function readTextOrNull(path: string): Promise<string | null> {
   }
 }
 
+/** `text` as JSON, or undefined when it does not parse: every answer validator refuses that. */
+export function jsonOrUndefined(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * The JSON file of a small record store as `read` takes it (`read(null)`: an empty one, when there is
  * no file). One that does not parse is moved aside and the store starts empty; one that is there but

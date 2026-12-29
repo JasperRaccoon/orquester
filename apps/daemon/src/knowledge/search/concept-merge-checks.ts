@@ -48,6 +48,7 @@ import {
   type ConceptMergeThresholds,
   type KnowledgeConceptMerges
 } from "./concept-merges.ts";
+import { jsonOrUndefined } from "../store/fs.ts";
 import { PAUSE_EVERY_ROWS, dot, nextTurn } from "./concept-vectors.ts";
 import type { GraphConcept } from "./graph.ts";
 import { oneLine } from "./text.ts";
@@ -421,12 +422,7 @@ export function validateConceptCheckAnswer(value: unknown): string | null {
 
 /** A validated answer, or null (bad JSON included). */
 export function parseConceptCheckAnswer(text: string): { same: boolean; keep: "a" | "b"; reason: string } | null {
-  let value: unknown;
-  try {
-    value = JSON.parse(text);
-  } catch {
-    return null;
-  }
+  const value = jsonOrUndefined(text);
   if (validateConceptCheckAnswer(value) !== null) return null;
   const record = value as { same: boolean; keep: "a" | "b"; reason: string };
   return { same: record.same, keep: record.keep, reason: record.reason.trim() };

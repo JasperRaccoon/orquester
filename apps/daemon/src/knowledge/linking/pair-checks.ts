@@ -72,7 +72,7 @@ import { relevantExcerpt, type Excerpt } from "../search/excerpts.ts";
 import { normalizeAuthor } from "../search/filters.ts";
 import { oneLine } from "../search/text.ts";
 import { notifyListeners } from "../store/errors.ts";
-import { readTextOrNull } from "../store/fs.ts";
+import { jsonOrUndefined, readTextOrNull } from "../store/fs.ts";
 import type { KnowledgeLinkGraphView } from "./context.ts";
 import { INBOX_DIR, OUTBOX_DIR, readEnvelope } from "./inbox.ts";
 
@@ -164,12 +164,7 @@ export function validatePairCheckAnswer(value: unknown): string | null {
 
 /** A validated answer, or null. */
 export function parsePairCheckAnswer(text: string): { verdict: PairCheckVerdict; note: string } | null {
-  let value: unknown;
-  try {
-    value = JSON.parse(text);
-  } catch {
-    return null;
-  }
+  const value = jsonOrUndefined(text);
   if (validatePairCheckAnswer(value) !== null) return null;
   const record = value as { verdict: PairCheckVerdict; note: string };
   // A disagreement's note keeps only what conflicts: its padding about mere differences of choice goes.
@@ -1127,13 +1122,7 @@ async function writeInboxTask(
 
 /** A source's answer text when it parses and the source accepts it for this payload, else null. */
 export function acceptedRoundAnswer(source: Pick<KnowledgeRoundTaskSource, "validate">, payload: unknown, answer: string): string | null {
-  let value: unknown;
-  try {
-    value = JSON.parse(answer);
-  } catch {
-    return null;
-  }
-  return source.validate(value, payload) === null ? answer : null;
+  return source.validate(jsonOrUndefined(answer), payload) === null ? answer : null;
 }
 
 function readPair(value: unknown): PairKey | null {
