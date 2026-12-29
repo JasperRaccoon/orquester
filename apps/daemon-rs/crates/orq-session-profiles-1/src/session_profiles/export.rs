@@ -25,13 +25,15 @@
 //! - a URL's userinfo (`https://user:pw@host` → `https://REDACTED@host`) and the value of every query parameter with a credential name
 //!   (`?api_key=…&team=eng` keeps `team`);
 //! - a credential-named flag's value: `--token=…`, `--token …` (the next argument / word);
-//! - a credential-named variable assignment, also in quotes or in a flag's value: `GITHUB_TOKEN=…`, `-e "GITHUB_TOKEN=…"`,
-//!   `--env=GITHUB_TOKEN=…`;
+//! - a credential-named variable assignment, also in quotes, in a flag's value or after one of `( ; , & | ?`: `GITHUB_TOKEN=…`,
+//!   `-e "GITHUB_TOKEN=…"`, `--env=GITHUB_TOKEN=…`, `A=1,GITHUB_TOKEN=…`;
+//! - a credential-named key of JSON text: `'{"token":"…"}'`;
+//! - the password of `-u user:…`, `--user user:…` and `--proxy-user user:…`;
 //! - `Bearer …` / `Basic …` / `Token …`, and a credential-named header `X-Api-Key: …`;
-//! - in `advanced`, the string value of every credential-named key.
+//! - in `advanced`, the string value of every credential-named key, and the entry after a credential-named flag in a list.
 //!
 //! In one argument, or one quoted word of a command line, such a value runs to the end, spaces included; in a script (after `-c`) it is one
-//! shell word.
+//! shell word, its quoted and bare parts together.
 //!
 //! A credential name contains token, secret, password/passwd/pwd, api-key/apikey, access-key, private-key, auth (not "author"), credential or
 //! signature, or is `key`/`sig` or ends in `-key`/`_key`/`.key`. The marker lists what was redacted (`redacted`), and an import says so in its
@@ -102,11 +104,12 @@ fn credential_name(name: &str) -> bool {
     .test(&re!(r"^-+").replace(name, ""))
 }
 
-/// `pattern` followed by a quoted or bare shell word.
-macro_rules! and_word {
-    ($pattern:literal) => {
-        concat!($pattern, r#"(?:"[^"]*"|'[^']*'|[^\s"']+)"#)
-    };
+/// Quoted text inside quoted text deeper than this is redacted whole.
+const MAX_QUOTE_DEPTH: usize = 8;
+
+/// `sh -c`, `bash -lc`: the next word is a script.
+fn is_script_flag(word: &str) -> bool {
+    re!(r"^-\w*c$").test(word)
 }
 
 fn redact_url(url: &str) -> String {
@@ -129,52 +132,108 @@ fn redact_word(word: &str) -> String {
     if m.str(1).starts_with('-') { format!("{}{}", m.text(), redact_word(m.after())) } else { word.to_owned() }
 }
 
+/// `user:password` (or the same quoted), its password replaced; anything else as it is.
+fn redact_user_password(word: &str) -> String {
+    re!(r#"^((["']?)[^:]*:)(?!\/\/)[\s\S]*[^"'][\s\S]*$"#).replace_with(word, |m| format!("{}{EXPORT_REDACTED}{}", m.str(1), m.str(2)))
+}
+
+/// `word` as the value of the flag before it; `None` when that flag says nothing about it.
+fn redact_flag_value(flag: &str, word: &str) -> Option<String> {
+    // `curl`'s flags, also behind other short ones (`-su`).
+    if re!(r"^(?:-\w*[uU]|--user|--proxy-user)$").test(flag) {
+        return Some(redact_user_password(word)).filter(|redacted| redacted != word);
+    }
+    let named = re!(r"^--?[\w.-]+$").test(flag) && credential_name(flag) && !word.starts_with('-');
+    named.then(|| EXPORT_REDACTED.to_owned())
+}
+
+/// One shell word: a credential name's value runs to its end; else its quoted parts by the text rules.
+fn redact_shell_word(word: &str, script: bool, depth: usize) -> String {
+    if let Some(user) = re!(r#"^(-[uU]|--(?:proxy-)?user=)(?=["']?[^\s:"']*:)"#).exec(word) {
+        return format!("{}{}", user.text(), redact_user_password(user.after()));
+    }
+    let quoted_part = re!(r#"(\\[\s\S])|"((?:\\[\s\S]|[^"\\])*)"|'([^']*)'"#, "g");
+    let bare = quoted_part.replace_with(word, |part| " ".repeat(part.text().len()));
+    // A name with a value, at the start of a bare word or after one of its separators.
+    for name in re!(r"(?<=^|[=(;,&|?])(-{0,2}[\w.-]+)=(?!REDACTED(?:[&;#]|$))(?=[\s\S])", "g").match_all(&bare) {
+        if credential_name(name.str(1)) {
+            return format!("{}{EXPORT_REDACTED}", &word[..name.end()]);
+        }
+    }
+    quoted_part.replace_with(word, |part| {
+        if part.get(1).is_some() {
+            return part.text().to_owned();
+        }
+        if depth >= MAX_QUOTE_DEPTH {
+            return EXPORT_REDACTED.to_owned();
+        }
+        let double = part.get(2).map(|body| re!(r#"\\""#, "g").replace(body, "\""));
+        let body = double.as_deref().unwrap_or_else(|| part.str(3));
+        let named = if script { body.to_owned() } else { redact_word(body) };
+        let redacted = if named == body { redact_nested(body, depth + 1) } else { named };
+        if double.is_some() { format!("\"{}\"", redacted.replace('"', "\\\"")) } else { format!("'{redacted}'") }
+    })
+}
+
 /// The text rules of the module header, over one argument or one shell command line.
 fn redact_text(text: &str) -> String {
-    let text = re!(r#"((?:^|\s)-\w*c\s+)?(["'])((?:(?!\2)[\s\S])*)\2"#, "g").replace_with(text, |m| {
-        let (quote, body) = (m.str(2), m.str(3));
-        match m.get(1) {
-            None => format!("{quote}{}{quote}", redact_word(body)),
-            Some(script) => format!("{script}{quote}{}{quote}", redact_text(body)),
-        }
+    redact_nested(text, 0)
+}
+
+/// [`redact_text`] of a text inside `depth` pairs of quotes.
+fn redact_nested(text: &str, depth: usize) -> String {
+    // `"name": "value"` or `"name": 123`, in either quotes.
+    let entry = re!(r#"(["'])([^"'\\]+)\1(\s*:\s*)(?:(["'])(?:\\[\s\S]|(?!\4)[^\\])*\4|-?\d[\d.eE+-]*)"#, "g");
+    let text = entry.replace_with(text, |m| {
+        let (quote, name, colon) = (m.str(1), m.str(2), m.str(3));
+        if credential_name(name) { format!("{quote}{name}{quote}{colon}{quote}{EXPORT_REDACTED}{quote}") } else { m.text().to_owned() }
     });
     let text = re!(r#"\b[a-z][a-z0-9+.-]*:\/\/[^\s"'<>]+"#, "gi").replace_with(&text, |m| redact_url(m.text()));
     let text = re!(r#"\b(Bearer|Basic|Token)[ \t]+(?!REDACTED\b)[^\s"']+"#, "g")
         .replace_with(&text, |m| format!("{} {EXPORT_REDACTED}", m.str(1)));
-    let text = re!(r#"(^|[\s"'])([\w-]+):[ \t]*(?!(?:Bearer|Basic|Token|REDACTED)\b)(?!\/)([^\s"']+)"#, "g").replace_with(&text, |m| {
+    let line = re!(r#"(^|[\s"'])([\w-]+):[ \t]*(?!(?:Bearer|Basic|Token|REDACTED)\b)(?!\/)([^\s"']+)"#, "g").replace_with(&text, |m| {
         if credential_name(m.str(2)) { format!("{}{}: {EXPORT_REDACTED}", m.str(1), m.str(2)) } else { m.text().to_owned() }
     });
-    let text = re!(and_word!(r"(^|\s)(--?[\w.-]+)="), "g").replace_with(&text, |m| {
-        if credential_name(m.str(2)) { format!("{}{}={EXPORT_REDACTED}", m.str(1), m.str(2)) } else { m.text().to_owned() }
-    });
-    let text = re!(and_word!(r"(^|\s)(--?[\w.-]+)([ \t]+)(?!-)"), "g").replace_with(&text, |m| {
-        if credential_name(m.str(2)) { format!("{}{}{}{EXPORT_REDACTED}", m.str(1), m.str(2), m.str(3)) } else { m.text().to_owned() }
-    });
-    re!(and_word!(r#"(^|[\s"'=])([A-Za-z_][A-Za-z0-9_]*)="#), "g").replace_with(&text, |m| {
-        if credential_name(m.str(2)) { format!("{}{}={EXPORT_REDACTED}", m.str(1), m.str(2)) } else { m.text().to_owned() }
-    })
+    let (mut out, mut at, mut previous) = (String::new(), 0, "");
+    // A shell word: a run of quoted and bare parts (a quote that is never closed is a bare character).
+    for found in re!(r#"(?:(?!\\\r?\n)(?:"(?:\\[\s\S]|[^"\\])*"|'[^']*'|\\[\s\S]|\S))+"#, "g").match_all(&line) {
+        let gap = &line[at..found.start()];
+        let word = &line[found.start()..found.end()];
+        // Two words of one command: only blanks and continued lines between them.
+        let flag = if re!(r"^(?:[ \t]|\\\r?\n)+$").test(gap) { previous } else { "" };
+        out.push_str(gap);
+        out.push_str(&redact_flag_value(flag, word).unwrap_or_else(|| redact_shell_word(word, is_script_flag(flag), depth)));
+        (at, previous) = (found.end(), word);
+    }
+    out.push_str(&line[at..]);
+    out
 }
 
-/// An argument list: each argument's text rules, and the argument after a credential-named flag.
+/// An argument: its text rules, and the rules of the credential-named flag before it.
+fn redact_arg(flag: Option<&str>, arg: &str) -> String {
+    let flag = flag.unwrap_or_default();
+    redact_flag_value(flag, arg).unwrap_or_else(|| if is_script_flag(flag) { redact_text(arg) } else { redact_text(&redact_word(arg)) })
+}
+
+/// An argument list: each by [`redact_arg`].
 fn redact_args(args: &[String]) -> Vec<String> {
-    let redacted = args.iter().enumerate().map(|(index, arg)| {
-        let previous = index.checked_sub(1).and_then(|index| args.get(index));
-        let flagged = previous.is_some_and(|previous| re!(r"^--?[\w.-]+$").test(previous) && credential_name(previous));
-        if flagged && !arg.starts_with('-') {
-            return EXPORT_REDACTED.to_owned();
-        }
-        let script = previous.is_some_and(|previous| re!(r"^-\w*c$").test(previous));
-        if script { redact_text(arg) } else { redact_text(&redact_word(arg)) }
-    });
-    redacted.collect()
+    let before = |index: usize| index.checked_sub(1).map(|index| args[index].as_str());
+    args.iter().enumerate().map(|(index, arg)| redact_arg(before(index), arg)).collect()
 }
 
-/// `advanced` settings: credential-named keys' strings, and the text rules on every string.
+/// `advanced` settings: credential-named keys' strings, the text rules on every string, and a list's strings by [`redact_arg`].
 fn redact_value(value: &Value, key: Option<&str>) -> Value {
     match value {
         Value::String(_) if key.is_some_and(credential_name) => EXPORT_REDACTED.into(),
         Value::String(text) => redact_text(&redact_word(text)).into(),
-        Value::Array(entries) => entries.iter().map(|entry| redact_value(entry, None)).collect(),
+        Value::Array(entries) => {
+            let before = |index: usize| index.checked_sub(1).and_then(|index| entries[index].as_str());
+            let redacted = entries.iter().enumerate().map(|(index, entry)| match entry {
+                Value::String(arg) => redact_arg(before(index), arg).into(),
+                entry => redact_value(entry, None),
+            });
+            redacted.collect()
+        }
         Value::Object(entries) => Value::Object(redact_object(entries)),
         Value::Null | Value::Bool(_) | Value::Number(_) => value.clone(),
     }

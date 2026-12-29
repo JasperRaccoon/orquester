@@ -23,12 +23,15 @@
  *   - a URL's userinfo (`https://user:pw@host` → `https://REDACTED@host`) and the value of every
  *     query parameter with a credential name (`?api_key=…&team=eng` keeps `team`);
  *   - a credential-named flag's value: `--token=…`, `--token …` (the next argument / word);
- *   - a credential-named variable assignment, also in quotes or in a flag's value:
- *     `GITHUB_TOKEN=…`, `-e "GITHUB_TOKEN=…"`, `--env=GITHUB_TOKEN=…`;
+ *   - a credential-named variable assignment, also in quotes, in a flag's value or after one of
+ *     `( ; , & | ?`: `GITHUB_TOKEN=…`, `-e "GITHUB_TOKEN=…"`, `--env=GITHUB_TOKEN=…`, `A=1,GITHUB_TOKEN=…`;
+ *   - a credential-named key of JSON text: `'{"token":"…"}'`;
+ *   - the password of `-u user:…`, `--user user:…` and `--proxy-user user:…`;
  *   - `Bearer …` / `Basic …` / `Token …`, and a credential-named header `X-Api-Key: …`;
- *   - in `advanced`, the string value of every credential-named key.
+ *   - in `advanced`, the string value of every credential-named key, and the entry after a
+ *     credential-named flag in a list.
  * In one argument, or one quoted word of a command line, such a value runs to the end, spaces
- * included; in a script (after `-c`) it is one shell word.
+ * included; in a script (after `-c`) it is one shell word, its quoted and bare parts together.
  * A credential name contains token, secret, password/passwd/pwd, api-key/apikey, access-key,
  * private-key, auth (not "author"), credential or signature, or is `key`/`sig` or ends in `-key`/
  * `_key`/`.key`. The marker lists what was redacted (`redacted`), and an import says so in its
@@ -114,8 +117,22 @@ function credentialName(name: string): boolean {
 }
 
 const URL_IN_TEXT = /\b[a-z][a-z0-9+.-]*:\/\/[^\s"'<>]+/gi;
-/** A quoted or bare shell word. */
-const WORD = String.raw`(?:"[^"]*"|'[^']*'|[^\s"']+)`;
+/** `"name": "value"` or `"name": 123`, in either quotes. */
+const JSON_ENTRY = /(["'])([^"'\\]+)\1(\s*:\s*)(?:(["'])(?:\\[\s\S]|(?!\4)[^\\])*\4|-?\d[\d.eE+-]*)/g;
+/** A shell word: a run of quoted and bare parts (a quote that is never closed is a bare character). */
+const SHELL_WORD = /(?:(?!\\\r?\n)(?:"(?:\\[\s\S]|[^"\\])*"|'[^']*'|\\[\s\S]|\S))+/g;
+/** What separates two words of one command: blanks and continued lines. */
+const WORD_GAP = /^(?:[ \t]|\\\r?\n)+$/;
+const QUOTED_PART = /(\\[\s\S])|"((?:\\[\s\S]|[^"\\])*)"|'([^']*)'/g;
+/** A name with a value, at the start of a bare word or after one of its separators. */
+const BARE_NAME = /(?<=^|[=(;,&|?])(-{0,2}[\w.-]+)=(?!REDACTED(?:[&;#]|$))(?=[\s\S])/g;
+/** `curl`'s `user:password` flags, also behind other short ones (`-su`). */
+const USER_FLAG = /^(?:-\w*[uU]|--user|--proxy-user)$/;
+const USER_IN_WORD = /^(-[uU]|--(?:proxy-)?user=)(?=["']?[^\s:"']*:)/;
+/** `sh -c`, `bash -lc`: the next word is a script. */
+const SCRIPT_FLAG = /^-\w*c$/;
+/** Quoted text inside quoted text deeper than this is redacted whole. */
+const MAX_QUOTE_DEPTH = 8;
 
 function redactUrl(url: string): string {
   return url
@@ -145,43 +162,76 @@ function redactWord(word: string): string {
   return name.startsWith("-") ? `${head}${redactWord(word.slice(head.length))}` : word;
 }
 
+/** `user:password` (or the same quoted), its password replaced; anything else as it is. */
+function redactUserPassword(word: string): string {
+  return word.replace(/^((["']?)[^:]*:)(?!\/\/)[\s\S]*[^"'][\s\S]*$/, (_whole, head: string, quote: string) => `${head}${EXPORT_REDACTED}${quote}`);
+}
+
+/** `word` as the value of the flag before it; null when that flag says nothing about it. */
+function redactFlagValue(flag: string, word: string): string | null {
+  if (USER_FLAG.test(flag)) {
+    const redacted = redactUserPassword(word);
+    return redacted === word ? null : redacted;
+  }
+  return /^--?[\w.-]+$/.test(flag) && credentialName(flag) && !word.startsWith("-") ? EXPORT_REDACTED : null;
+}
+
+/** One shell word: a credential name's value runs to its end; else its quoted parts by the text rules. */
+function redactShellWord(word: string, script: boolean, depth: number): string {
+  const user = USER_IN_WORD.exec(word)?.[0];
+  if (user !== undefined) return `${user}${redactUserPassword(word.slice(user.length))}`;
+  const bare = word.replace(QUOTED_PART, (part) => " ".repeat(part.length));
+  for (const match of bare.matchAll(BARE_NAME)) {
+    if (credentialName(match[1]!)) return `${word.slice(0, match.index + match[0].length)}${EXPORT_REDACTED}`;
+  }
+  return word.replace(QUOTED_PART, (part, escaped: string | undefined, double: string | undefined, single: string | undefined) => {
+    if (escaped !== undefined) return part;
+    if (depth >= MAX_QUOTE_DEPTH) return EXPORT_REDACTED;
+    const body = double !== undefined ? double.replace(/\\"/g, '"') : single!;
+    const named = script ? body : redactWord(body);
+    const redacted = named === body ? redactText(body, depth + 1) : named;
+    return double !== undefined ? `"${redacted.replace(/"/g, '\\"')}"` : `'${redacted}'`;
+  });
+}
+
 /** The text rules of the module header, over one argument or one shell command line. */
-function redactText(text: string): string {
-  return text
-    .replace(/((?:^|\s)-\w*c\s+)?(["'])((?:(?!\2)[\s\S])*)\2/g, (_whole, script: string | undefined, quote: string, body: string) =>
-      script === undefined ? `${quote}${redactWord(body)}${quote}` : `${script}${quote}${redactText(body)}${quote}`
+function redactText(text: string, depth = 0): string {
+  const line = text
+    .replace(JSON_ENTRY, (whole, quote: string, name: string, colon: string) =>
+      credentialName(name) ? `${quote}${name}${quote}${colon}${quote}${EXPORT_REDACTED}${quote}` : whole
     )
     .replace(URL_IN_TEXT, (url) => redactUrl(url))
     .replace(/\b(Bearer|Basic|Token)[ \t]+(?!REDACTED\b)[^\s"']+/g, `$1 ${EXPORT_REDACTED}`)
     .replace(/(^|[\s"'])([\w-]+):[ \t]*(?!(?:Bearer|Basic|Token|REDACTED)\b)(?!\/)([^\s"']+)/g, (whole, lead: string, name: string) =>
       credentialName(name) ? `${lead}${name}: ${EXPORT_REDACTED}` : whole
-    )
-    .replace(new RegExp(String.raw`(^|\s)(--?[\w.-]+)=${WORD}`, "g"), (whole, lead: string, flag: string) =>
-      credentialName(flag) ? `${lead}${flag}=${EXPORT_REDACTED}` : whole
-    )
-    .replace(new RegExp(String.raw`(^|\s)(--?[\w.-]+)([ \t]+)(?!-)${WORD}`, "g"), (whole, lead: string, flag: string, gap: string) =>
-      credentialName(flag) ? `${lead}${flag}${gap}${EXPORT_REDACTED}` : whole
-    )
-    .replace(new RegExp(String.raw`(^|[\s"'=])([A-Za-z_][A-Za-z0-9_]*)=${WORD}`, "g"), (whole, lead: string, name: string) =>
-      credentialName(name) ? `${lead}${name}=${EXPORT_REDACTED}` : whole
     );
+  let out = "";
+  let at = 0;
+  let previous = "";
+  for (const { 0: word, index } of line.matchAll(SHELL_WORD)) {
+    const gap = line.slice(at, index);
+    const flag = WORD_GAP.test(gap) ? previous : "";
+    out += gap + (redactFlagValue(flag, word) ?? redactShellWord(word, SCRIPT_FLAG.test(flag), depth));
+    at = index + word.length;
+    previous = word;
+  }
+  return out + line.slice(at);
 }
 
-/** An argument list: each argument's text rules, and the argument after a credential-named flag. */
-function redactArgs(args: readonly string[]): string[] {
+/** An argument list (and a list in `advanced`): each argument's text rules, and the argument after a credential-named flag. */
+function redactArgs(args: readonly unknown[]): unknown[] {
   return args.map((arg, index) => {
-    const previous = args[index - 1];
-    if (previous !== undefined && /^--?[\w.-]+$/.test(previous) && credentialName(previous) && !arg.startsWith("-")) {
-      return EXPORT_REDACTED;
-    }
-    return redactText(previous !== undefined && /^-\w*c$/.test(previous) ? arg : redactWord(arg));
+    if (typeof arg !== "string") return redactValue(arg, null);
+    const before = args[index - 1];
+    const flag = typeof before === "string" ? before : "";
+    return redactFlagValue(flag, arg) ?? redactText(SCRIPT_FLAG.test(flag) ? arg : redactWord(arg));
   });
 }
 
 /** `advanced` settings: credential-named keys' strings, and the text rules on every string. */
 function redactValue(value: unknown, key: string | null): unknown {
   if (typeof value === "string") return key !== null && credentialName(key) ? EXPORT_REDACTED : redactText(redactWord(value));
-  if (Array.isArray(value)) return value.map((entry) => redactValue(entry, null));
+  if (Array.isArray(value)) return redactArgs(value);
   if (value !== null && typeof value === "object") {
     return Object.fromEntries(Object.entries(value as Record<string, unknown>).map(([name, entry]) => [name, redactValue(entry, name)]));
   }
@@ -212,7 +262,7 @@ export function redactExportManifest(file: SessionProfileManifestFile): { manife
         mcp.command = next;
       }
       if (mcp.args !== undefined) {
-        const next = redactArgs(mcp.args);
+        const next = redactArgs(mcp.args) as string[];
         if (JSON.stringify(next) !== JSON.stringify(mcp.args)) labels.push("its arguments");
         mcp.args = next;
       }
