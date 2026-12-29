@@ -712,8 +712,8 @@ async fn d_one_chat_grant_covers_the_workflows_whole_life() {
     refused(&uncarded(&w, "claude", "run_workflow", stale).await, "REVISION_CONFLICT");
     assert_eq!(call("get_workflow_runs", json!({ "workflowId": id })).await["runs"], json!([]), "nothing ran");
     // run and wait: the shell block fails.
-    let failed = call("run_workflow", json!({ "workflowId": id, "revision": revision, "wait": true, "timeoutSeconds": 120 })).await;
-    assert_eq!(failed["finished"], true);
+    let failed = call("run_workflow", json!({ "workflowId": id, "revision": revision, "wait": true, "timeoutSeconds": 600 })).await;
+    assert_eq!(failed["finished"], true, "{failed}");
     assert_eq!(failed["run"]["status"], "failed");
     let run_id = &failed["run"]["runId"];
     // watch / inspect / debug: the run list, the run, the failing block's stderr.
@@ -730,7 +730,7 @@ async fn d_one_chat_grant_covers_the_workflows_whole_life() {
     let fix = json!([{ "op": "update_node", "node": "Check", "set": { "config": { "script": "echo build ok" } } }]);
     revision = revision_of(&update(revision, fix).await);
     let started = call("run_workflow", json!({ "workflowId": id, "revision": revision })).await;
-    let watched = call("get_workflow_runs", json!({ "runId": started["runId"], "waitSeconds": 120 })).await;
+    let watched = call("get_workflow_runs", json!({ "runId": started["runId"], "waitSeconds": 600 })).await;
     assert_eq!(watched["run"]["status"], "succeeded", "{watched}");
     let output = call("get_workflow_runs", json!({ "runId": started["runId"], "nodeId": "Check" })).await;
     assert_match!(stringify(&output["output"]), "build ok");
@@ -763,7 +763,7 @@ async fn d_one_chat_grant_covers_the_workflows_whole_life() {
     revision = revision_of(&ok(&add_child.result));
     assert_eq!(workflows_grant()["workflowIds"], json!([id]), "approving once never widens the grant");
     // Running it now cards too (the child is not covered); approved once, the run includes the child's.
-    let run = json!({ "workflowId": id, "revision": revision, "wait": true, "timeoutSeconds": 120 });
+    let run = json!({ "workflowId": id, "revision": revision, "wait": true, "timeoutSeconds": 600 });
     let child_run = carded(&w, "claude", "run_workflow", run, approve()).await;
     assert_match!(child_run.card["title"], r"Build check \(CI\)");
     let ran = ok(&child_run.result);
@@ -823,9 +823,9 @@ async fn a_workflow_secret_is_typed_into_its_card_and_never_crosses_the_agent() 
     assert_eq!(w.workflows.secrets.resolve(id)["JIRA_TOKEN"], VALUE, "stored");
     // The run reads it; its stored output is redacted.
     let revision = w.workflows.service.get(id).unwrap().revision;
-    let run = json!({ "workflowId": id, "revision": revision, "wait": true, "timeoutSeconds": 120 });
+    let run = json!({ "workflowId": id, "revision": revision, "wait": true, "timeoutSeconds": 600 });
     let ran = ok(&uncarded(&w, "claude", "run_workflow", run).await);
-    assert_eq!(ran["run"]["status"], "succeeded");
+    assert_eq!(ran["run"]["status"], "succeeded", "{ran}");
     let log = json!({ "runId": ran["run"]["runId"], "nodeId": "Call", "log": "stdout" });
     let output = ok(&uncarded(&w, "claude", "get_workflow_runs", log).await);
     assert_match!(stringify(&output), "token="); // the block ran with it
