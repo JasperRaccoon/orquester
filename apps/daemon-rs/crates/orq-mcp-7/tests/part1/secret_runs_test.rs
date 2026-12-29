@@ -44,6 +44,8 @@ struct Rig {
     project: String,
     api: Rc<FakeDaemonApi>,
     starts: Rc<RefCell<Vec<SecretRunStartRequest>>>,
+    reads: Rc<RefCell<Vec<(String, i64)>>>,
+    cancels: Rc<RefCell<Vec<String>>>,
     /// What the engine answers a start with, instead of a run that succeeded.
     next: Rc<RefCell<Option<DaemonOutcome<SecretRunSummary>>>>,
 }
@@ -54,6 +56,8 @@ impl Rig {
         let api = FakeDaemonApi::new();
         api.set_roots(&root.path);
         let starts: Rc<RefCell<Vec<SecretRunStartRequest>>> = Rc::default();
+        let reads: Rc<RefCell<Vec<(String, i64)>>> = Rc::default();
+        let cancels: Rc<RefCell<Vec<String>>> = Rc::default();
         let next: Rc<RefCell<Option<DaemonOutcome<SecretRunSummary>>>> = Rc::default();
         {
             let (starts, next) = (starts.clone(), next.clone());
@@ -63,8 +67,15 @@ impl Rig {
                 let answer = next.borrow().clone().unwrap_or_else(|| Ok(summary(SecretRunStatus::Succeeded)));
                 Box::pin(async move { Ok(answer) })
             }));
-            optional.secret_run_read = Some(Rc::new(|_, _, _| Box::pin(async { Ok(Ok(summary(SecretRunStatus::Succeeded))) })));
-            optional.secret_run_cancel = Some(Rc::new(|_, _| Box::pin(async { Ok(Ok(summary(SecretRunStatus::Cancelled))) })));
+            let (reads, cancels) = (reads.clone(), cancels.clone());
+            optional.secret_run_read = Some(Rc::new(move |run_id, wait_ms, _| {
+                reads.borrow_mut().push((run_id, wait_ms));
+                Box::pin(async { Ok(Ok(summary(SecretRunStatus::Succeeded))) })
+            }));
+            optional.secret_run_cancel = Some(Rc::new(move |run_id, _| {
+                cancels.borrow_mut().push(run_id);
+                Box::pin(async { Ok(Ok(summary(SecretRunStatus::Cancelled))) })
+            }));
         }
         let at = "2026-12-19T10:00:00.000Z";
         let secret = |name: &str, project_path: Option<&str>, allowed: Value| {
@@ -77,7 +88,7 @@ impl Rig {
         let secrets = json!({ "secrets": [secret("KS_PASS", Some(&project), bundle), secret("NPM_TOKEN", None, json!([]))] });
         api.serve("GET", "/api/secrets", 200, secrets)
             .serve("GET", "/api/machines/ts%3Apc", 200, json!({ "machine": { "id": "ts:pc", "name": "jasper-pc" } }));
-        Self { _root: root, project, api, starts, next }
+        Self { _root: root, project, api, starts, reads, cancels, next }
     }
     fn chat(&self) -> ThreadCaller {
         ThreadCaller { thread_id: "thread-1".into(), title: "Release".into(), agent_id: AgentAdapterId::Codex, ..chat_of(&self.project) }
@@ -186,4 +197,16 @@ async fn a_workflow_owned_chat_runs_allowed_commands_only() {
     let missing = r.exec("run_with_secrets", json!({ "secrets": ["MISSING"], "command": "true" }), Some(&port)).await;
     refused(&missing, "SECRET_NOT_FOUND");
     assert_eq!(card_count(&port), 0);
+}
+
+/// get_secret_run reads the named run, waiting as long as asked; cancel_secret_run stops it, neither with a card
+#[rt::test]
+async fn get_secret_run_reads_and_cancel_secret_run_stops_the_named_run() {
+    let (r, port) = (Rig::new(), FakeApprovalPort::new());
+    let read = ok(&r.exec("get_secret_run", json!({ "run_id": "srun_1", "wait_seconds": 5 }), Some(&port)).await);
+    assert_eq!((&read["status"], &read["output"]), (&json!("succeeded"), &json!("signed with «secret:KS_PASS»\n")));
+    assert_eq!(*r.reads.borrow(), [("srun_1".to_owned(), 5_000)]);
+    let cancelled = ok(&r.exec("cancel_secret_run", json!({ "run_id": "srun_1" }), Some(&port)).await);
+    assert_eq!(cancelled["status"], "cancelled");
+    assert_eq!((r.cancels.borrow().as_slice(), card_count(&port)), (["srun_1".to_owned()].as_slice(), 0));
 }
