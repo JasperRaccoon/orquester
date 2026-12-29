@@ -49,6 +49,7 @@ export const InstructionsEditor: React.FC = () => {
     // The client is replaced on every reconnect: a loaded text keeps what was typed in it.
     const wanted = `${api.connection.id} ${agent} ${attempt}`;
     if (loadedRef.current === wanted) return;
+    loadedRef.current = null;
     const controller = new AbortController();
     setLoad({ status: "loading" });
     api.getAgentProfileInstructions(agent, controller.signal).then(

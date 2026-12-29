@@ -10,8 +10,8 @@ type ItemLoad<T> = { status: "loading" } | ({ status: "error" } & ProfileErrorIn
 /**
  * Edit: read the item's editable detail first, then open its editor on it. `read` is memoized by
  * the caller; `source` names the item it reads. A new `read` of a loaded `source` (the client is
- * replaced on every reconnect) keeps the open form and what was typed in it. The editor's `reload` ("Changed on disk" → Reload) reads it
- * again and starts the form over.
+ * replaced on every reconnect) keeps the open form and what was typed in it. The editor's `reload`
+ * ("Changed on disk" → Reload) reads it again and starts the form over.
  */
 export function ItemLoader<T>({ read, source, subtitle, children }: {
   read: (signal: AbortSignal) => Promise<T>;
@@ -26,6 +26,7 @@ export function ItemLoader<T>({ read, source, subtitle, children }: {
   useEffect(() => {
     const wanted = `${source} ${attempt}`;
     if (loadedRef.current === wanted) return;
+    loadedRef.current = null;
     const controller = new AbortController();
     setLoad({ status: "loading" });
     read(controller.signal).then(

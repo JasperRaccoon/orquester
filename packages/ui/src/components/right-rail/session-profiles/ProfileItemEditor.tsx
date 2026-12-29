@@ -618,6 +618,7 @@ const InstructionsBody: React.FC = () => {
     // The client is replaced on every reconnect: a loaded text keeps what was typed in it.
     const wanted = `${api.connection.id} ${profileId} ${attempt}`;
     if (loadedRef.current === wanted) return;
+    loadedRef.current = null;
     const controller = new AbortController();
     setLoad({ status: "loading" });
     api.readSessionProfileInstructions(profileId, controller.signal).then(

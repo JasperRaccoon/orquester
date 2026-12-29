@@ -21,15 +21,19 @@ import { buttonNamed, click, installDom, matchMediaStub, settle, type } from "..
 
 let act: typeof import("react-dom/test-utils").act;
 let createRoot: typeof import("react-dom/client").createRoot;
+let EditorView: typeof import("@uiw/react-codemirror").EditorView;
 let SessionProfilesPanel: typeof import("./SessionProfilesPanel").SessionProfilesPanel;
 
-const dom = installDom({}, { matchMedia: matchMediaStub((query) => query === "(min-width: 768px)" || query === "(min-width: 640px)") });
+const dom = installDom({ pretendToBeVisual: true }, { matchMedia: matchMediaStub((query) => query === "(min-width: 768px)" || query === "(min-width: 640px)") });
 
 before(async () => {
   (dom.window.HTMLElement.prototype as unknown as { scrollTo: () => void }).scrollTo = () => undefined;
   (dom.window.HTMLElement.prototype as unknown as { scrollIntoView: () => void }).scrollIntoView = () => undefined;
+  // jsdom has no layout: CodeMirror measures its cursor with these.
+  Object.assign(dom.window.Range.prototype, { getClientRects: () => [], getBoundingClientRect: () => new dom.window.DOMRect() });
   ({ act } = await import("react-dom/test-utils"));
   ({ createRoot } = await import("react-dom/client"));
+  ({ EditorView } = await import("@uiw/react-codemirror"));
   ({ SessionProfilesPanel } = await import("./SessionProfilesPanel"));
 });
 
@@ -146,6 +150,7 @@ function fakeApi(server: Server): ApiClient {
       const item = items.find((candidate) => candidate.id === itemId)!;
       return item.kind === "mcp" ? { kind: "mcp", item, mcp: item.mcp } : { kind: item.kind, item, document: { frontmatter: {}, body: "x" } };
     },
+    readSessionProfileInstructions: async () => ({ text: "Be brief.", revision: server.revision }),
     getProfileWorkflowReferences: async (profileId: string) => {
       const workflows = (server.uses.length > 1 ? server.uses.shift() : server.uses[0]) ?? [];
       return { version: 1, profileId, workflows: workflows.map((use) => ({ ...use, enabled: true, revision: 1, project: { kind: "existing", projectPath: "/w/a/b" }, nodes: [] })) };
@@ -382,6 +387,15 @@ describe("Agent Profiles panel", () => {
     await click(buttonNamed("Add server"));
     assert.deepEqual(server.creates.map((create) => (create.body as { revision: string }).revision), ["2", "3", "7"]);
     assert.equal(document.querySelector('[role="dialog"]'), null, "saved and closed");
+  });
+
+  it("typed instructions survive a reconnect, which replaces the client", async () => {
+    await openDeveloper();
+    await click(document.querySelector("[data-profile-instructions]"));
+    const editor = () => EditorView.findFromDOM(document.querySelector<HTMLElement>("#session-profile-instructions .cm-editor")!)!;
+    await act(async () => editor().dispatch({ changes: { from: 0, insert: "Typed. " } }));
+    await render();
+    assert.equal(editor().state.doc.toString(), "Typed. Be brief.");
   });
 
   it("an edit survives a reconnect, which replaces the client", async () => {

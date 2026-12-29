@@ -20,6 +20,7 @@ import { buttonNamed, click, installDom, matchMediaStub, settle, type } from "..
 // (the editor's text fields need the `input` event).
 let act: typeof import("react-dom/test-utils").act;
 let createRoot: typeof import("react-dom/client").createRoot;
+let EditorView: typeof import("@uiw/react-codemirror").EditorView;
 let SettingsModal: typeof import("./SettingsModal").SettingsModal;
 
 // A desktop viewport: `useIsDesktop` reads `(min-width: 768px)`.
@@ -28,8 +29,11 @@ const dom = installDom({ pretendToBeVisual: true }, { matchMedia: matchMediaStub
 before(async () => {
   // JSDOM does no layout: the modal scrolls a new page to its top.
   (dom.window.HTMLElement.prototype as unknown as { scrollTo: () => void }).scrollTo = () => undefined;
+  // jsdom has no layout: CodeMirror measures its cursor with these.
+  Object.assign(dom.window.Range.prototype, { getClientRects: () => [], getBoundingClientRect: () => new dom.window.DOMRect() });
   ({ act } = await import("react-dom/test-utils"));
   ({ createRoot } = await import("react-dom/client"));
+  ({ EditorView } = await import("@uiw/react-codemirror"));
   ({ SettingsModal } = await import("./SettingsModal"));
 });
 
@@ -66,6 +70,7 @@ const fakeApi = {
   getAgentProfileOverview: async () => ({
     agents: (["claude", "codex", "grok", "opencode"] as const).map((agent) => ({ agent, installed: agent === "claude", counts: {} }))
   }),
+  getAgentProfileInstructions: async (agent: AgentProfileAgentId) => ({ agent, text: "Be brief.", info: snapshot(agent).instructions }),
   getAgentProfile: async (agent: AgentProfileAgentId) => snapshot(agent),
   getDaemonMcpServers: async () => ({ servers: [] }),
   agentChat: { providers: async () => ({ hostInstanceId: "h", providers: [] }) }
@@ -90,7 +95,7 @@ describe("Settings → Agent config", () => {
     useAppStore.setState(initial, true);
   });
 
-  const open = async (section: string) => {
+  const open = async (section: string, api = fakeApi) => {
     useAppStore.setState({
       connectionStatus: "connected",
       settingsOpen: true,
@@ -101,7 +106,7 @@ describe("Settings → Agent config", () => {
       root.render(
         createElement(OrquesterProvider, {
           runtime: "web",
-          api: fakeApi,
+          api,
           useTitlebar: false,
           children: createElement(SettingsModal)
         })
@@ -207,6 +212,16 @@ describe("Settings → Agent config", () => {
       kind: "mcp",
       mcp: { name: "jira", transport: "stdio", command: "jira-mcp", advanced: { startup_timeout_sec: null, tool_timeout_sec: 60 } }
     });
+  });
+
+  it("typed instructions survive a reconnect, which replaces the client", async () => {
+    await open("agent-config");
+    await act(async () => void openAgentProfileEditor({ mode: "instructions", agent: "claude" }));
+    await settle();
+    const editor = () => EditorView.findFromDOM(document.querySelector<HTMLElement>("[data-code-area] .cm-editor")!)!;
+    await act(async () => editor().dispatch({ changes: { from: 0, insert: "Typed. " } }));
+    await open("agent-config", { ...fakeApi } as ApiClient);
+    assert.equal(editor().state.doc.toString(), "Typed. Be brief.");
   });
 
   it("opens the editor over Settings; Escape closes the editor and leaves Settings open", async () => {
