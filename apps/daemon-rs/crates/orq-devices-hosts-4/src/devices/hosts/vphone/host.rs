@@ -471,7 +471,7 @@ impl VphoneDeviceHost {
             if now_ms() >= deadline {
                 return Err(Error::new(format!("vphoned did not answer in time ({})", error.message())));
             }
-            wait_ms(INTERVAL_MS, signal).await;
+            timeout(INTERVAL_MS, signal.wait()).await;
         }
     }
 
@@ -1022,17 +1022,6 @@ fn parse_screen(result: &Map<String, Value>) -> Option<DeviceScreen> {
         height /= scale;
     }
     Some(DeviceScreen { width: num::round(width.min(height)), height: num::round(width.max(height)), scale })
-}
-
-/// `ms`, or until `signal` aborts from now on.
-async fn wait_ms(ms: i64, signal: &AbortSignal) {
-    let aborted = Deferred::new();
-    let promise = aborted.promise();
-    let abort = signal.on_abort(move |_| {
-        aborted.resolve(());
-    });
-    timeout(ms, promise).await;
-    signal.off(abort);
 }
 
 /// A vphone host's id: `vphone:<boxId>` (the box's own `box:<boxId>` host runs its simulators).
