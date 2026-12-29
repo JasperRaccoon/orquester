@@ -32,7 +32,7 @@ import { writePreparedManifest } from "../../../session-profiles/manifest.ts";
 import { grokPreparer } from "../../../session-profiles/preparers/grok.ts";
 import type { ResolvedAgentProfile } from "../../../session-profiles/resolve.ts";
 import type { AgentHomes } from "../../../agent-profile/adapters/types.ts";
-import type { AdapterContext } from "../../adapter.ts";
+import { createFakeContext } from "../codex/testing.ts";
 import type { HostThreadProfile } from "../../host-protocol.ts";
 import { createGrokAdapter } from "./index.ts";
 import { prepareGrokProfileSpawn } from "./profile-launch.ts";
@@ -172,7 +172,6 @@ async function world(options: { seedHome?: boolean } = {}) {
     systemHomes,
     stagingDir: preparedDir,
     preparedDir,
-    previousPreparedDir: null,
     appdir: join(root, "appdir"),
     logger: { info: () => undefined, warn: () => undefined }
   });
@@ -264,17 +263,12 @@ describe("Grok profile isolation (live)", { skip }, () => {
     const { root, repo, preparedDir, profile, env, hookMark } = await world();
     let commandsSeen: (names: string[]) => void = () => undefined;
     const commandsReady = new Promise<string[]>((resolve) => (commandsSeen = resolve));
-    const controller = new AbortController();
-    let ids = 0;
     const log = (message: string, detail?: unknown): void => {
       if (process.env.ORQUESTER_GROK_LIVE_VERBOSE === "1") console.log("adapter:", message, detail ?? "");
     };
-    const context: AdapterContext = {
+    const { context, abort } = createFakeContext({
       logger: { debug: log, info: log, warn: log, error: log },
       clock: { now: () => new Date(), nowIso: () => new Date().toISOString() },
-      ids: { eventId: () => `e${(ids += 1)}`, messageId: (prefix) => `${prefix}-${(ids += 1)}`, uuid: () => `u${(ids += 1)}` },
-      resolveAttachmentPath: async () => await Promise.resolve(root),
-      attachmentsDir: () => root,
       logRawFrame: (_threadId, entry) => {
         const frame = (entry as { frame?: { method?: string; params?: { update?: { sessionUpdate?: string; availableCommands?: Array<{ name: string }> } } } }).frame;
         const update = frame?.params?.update;
@@ -285,9 +279,8 @@ describe("Grok profile isolation (live)", { skip }, () => {
       },
       buildEnv: () => ({ ...env, TMPDIR: root }),
       resolveBin: async () => await Promise.resolve(BIN),
-      tmpDir: () => root,
-      signal: controller.signal
-    };
+      tmpDir: () => root
+    });
     const adapter = await createGrokAdapter(context);
     const drain = (async () => {
       for await (const _event of adapter.events) {
@@ -321,7 +314,7 @@ describe("Grok profile isolation (live)", { skip }, () => {
       }
       assert.match(await readFile(hookMark, "utf8"), /fired/, "the profile's SessionStart hook ran");
     } finally {
-      controller.abort();
+      abort.abort();
       await adapter.stopAll();
       await drain;
     }
