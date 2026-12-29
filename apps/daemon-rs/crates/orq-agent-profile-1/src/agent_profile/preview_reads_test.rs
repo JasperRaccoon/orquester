@@ -113,6 +113,22 @@ async fn plugin_provides_of_declared_paths() {
     assert_eq!(provides.mcp_servers.iter().map(|server| server.name.as_str()).collect::<Vec<_>>(), ["a", "b"]);
 }
 
+/// pluginProvidesOf: what each of several manifests declares is listed, every definition of one server name too
+#[rt::test]
+async fn plugin_provides_of_several_manifests() {
+    let root = temp_dir("orq-preview-reads-");
+    let put = |path: &str, value: Value| root.write(path, rt::json::stringify(&value));
+    let groups = json!([{ "hooks": [{ "type": "command", "command": "./stop.sh" }] }]);
+    put(".claude-plugin/plugin.json", json!({ "name": "p", "hooks": { "Stop": groups }, "mcpServers": { "a": { "command": "one" } } }));
+    put(".codex-plugin/plugin.json", json!({ "name": "p", "hooks": { "Stop": groups }, "mcpServers": { "a": { "command": "two" } } }));
+    put(".grok-plugin/plugin.json", json!({ "name": "p", "hooks": [{ "Start": groups }] }));
+    let provides = plugin_provides_of(&read_preview_tree(root.path()).await.unwrap());
+    let hook = |event: &str| ProfilePluginHook { event: event.to_owned(), matcher: None, command: "./stop.sh".to_owned() };
+    assert_eq!(provides.hooks, [hook("Stop"), hook("Start")]);
+    let servers: Vec<_> = provides.mcp_servers.iter().map(|server| (server.name.as_str(), server.command.as_deref())).collect();
+    assert_eq!(servers, [("a", Some("one")), ("a", Some("two"))]);
+}
+
 struct Quiet;
 impl ProfileLogger for Quiet {
     fn info(&self, _message: &str) {}

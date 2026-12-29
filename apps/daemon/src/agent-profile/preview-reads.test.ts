@@ -212,6 +212,17 @@ test("pluginProvidesOf: hooks and MCP servers a manifest declares by path (one, 
   assert.deepEqual(provides.mcpServers.map((server) => server.name).sort(), ["a", "b"]);
 });
 
+test("pluginProvidesOf: what each of several manifests declares is listed, every definition of one server name too", async (t) => {
+  const root = await tempRoot(t);
+  const hooks = { Stop: [{ hooks: [{ type: "command", command: "./stop.sh" }] }] };
+  await write(join(root, ".claude-plugin", "plugin.json"), JSON.stringify({ name: "p", hooks, mcpServers: { a: { command: "one" } } }));
+  await write(join(root, ".codex-plugin", "plugin.json"), JSON.stringify({ name: "p", hooks, mcpServers: { a: { command: "two" } } }));
+  await write(join(root, ".grok-plugin", "plugin.json"), JSON.stringify({ name: "p", hooks: [{ Start: hooks.Stop }] }));
+  const provides = pluginProvidesOf(await readPreviewTree(root));
+  assert.deepEqual(provides.hooks, [{ event: "Stop", command: "./stop.sh" }, { event: "Start", command: "./stop.sh" }]);
+  assert.deepEqual(provides.mcpServers.map((server) => [server.name, server.command]), [["a", "one"], ["a", "two"]]);
+});
+
 test("ProfileImportStore.inspect shows picks as they will be imported: frontmatter mapped, a Codex command made a skill", async (t) => {
   const root = await tempRoot(t);
   const store = new ProfileImportStore({

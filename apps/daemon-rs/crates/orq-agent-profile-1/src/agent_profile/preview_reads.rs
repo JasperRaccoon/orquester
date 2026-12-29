@@ -223,32 +223,34 @@ fn mcp_servers_of(map: Option<&Value>) -> Vec<ProfilePluginMcpServer> {
         .collect()
 }
 
-/// What a manifest field declares: an inline object, or a path (or list of paths) to a JSON file in the plugin; and the default file.
-fn declared(tree: &ProfilePreviewTree, value: Option<&Value>, default_path: &str) -> Vec<Option<Value>> {
-    let mut docs = Vec::new();
-    let paths: Vec<&str> = match value {
-        Some(Value::String(path)) => vec![path],
-        Some(Value::Array(entries)) => entries.iter().filter_map(Value::as_str).collect(),
-        _ => Vec::new(),
-    };
-    if !paths.iter().any(|path| *path == default_path || normalise_plugin_path(path) == default_path) {
-        docs.push(parse_json(text_of(tree, default_path)));
+/// What a field of the manifests declares (an inline object, a path to a JSON file in the plugin, or a list of these), after the default file.
+fn declared(tree: &ProfilePreviewTree, manifests: &[Value], field: &str, default_path: &str) -> Vec<Value> {
+    let values = manifests.iter().filter_map(|manifest| manifest.get(field));
+    let values: Vec<&Value> = values.flat_map(|value| value.as_array().map_or(std::slice::from_ref(value), Vec::as_slice)).collect();
+    let mut paths = IndexSet::from([default_path.to_owned()]);
+    paths.extend(values.iter().filter_map(|value| value.as_str()).map(normalise_plugin_path));
+    let files = paths.iter().filter_map(|path| parse_json(text_of(tree, path)));
+    files.chain(values.into_iter().filter(|value| is_record(value)).cloned()).collect()
+}
+
+/// Adds to `all` what it does not hold yet.
+fn add_distinct<T: PartialEq>(all: &mut Vec<T>, own: Vec<T>) {
+    for item in own {
+        if !all.contains(&item) {
+            all.push(item);
+        }
     }
-    docs.extend(paths.iter().map(|path| parse_json(text_of(tree, &normalise_plugin_path(path)))));
-    if let Some(value) = value.filter(|value| is_record(value)) {
-        docs.push(Some(value.clone()));
-    }
-    docs
 }
 
 /// Where a plugin keeps its manifest: Claude, Codex, then Grok's two places.
 const PLUGIN_MANIFESTS: [&str; 4] = [".claude-plugin/plugin.json", ".codex-plugin/plugin.json", ".grok-plugin/plugin.json", "plugin.json"];
 
 /// What a plugin ships, from its files (Claude's layout, which Codex and Grok plugins share): `skills/<n>/SKILL.md`, `commands/**.md`,
-/// `agents/*.md`, `hooks/hooks.json`, `.mcp.json`, and the manifest's `hooks` / `mcpServers`: inline objects, or path strings (one or a
-/// list) naming files inside the plugin. Every file is listed in the tree anyway; this is the summary the card leads with.
+/// `agents/*.md`, `hooks/hooks.json`, `.mcp.json`, and the `hooks` / `mcpServers` of its manifests: inline objects, or path strings (one
+/// or a list) naming files inside the plugin. Each agent reads another manifest first, so all of them count, and every distinct definition
+/// under one server name is listed.
 pub fn plugin_provides_of(tree: &ProfilePreviewTree) -> ProfilePluginProvides {
-    let manifest = parse_json(PLUGIN_MANIFESTS.iter().find_map(|path| text_of(tree, path)));
+    let manifests: Vec<Value> = PLUGIN_MANIFESTS.iter().filter_map(|path| parse_json(text_of(tree, path))).filter(is_record).collect();
     let mut skills: IndexSet<&str> = IndexSet::new();
     let (mut commands, mut agents) = (Vec::new(), Vec::new());
     let stem = |path: &str, folder: &str| str16::slice(path, folder.len() as i64, -3).into_owned();
@@ -261,19 +263,18 @@ pub fn plugin_provides_of(tree: &ProfilePreviewTree) -> ProfilePluginProvides {
             agents.push(stem(&file.path, "agents/"));
         }
     }
-    let field = |name: &str| record(manifest.as_ref()).and_then(|manifest| manifest.get(name));
-    let hooks = declared(tree, field("hooks"), "hooks/hooks.json").iter().flat_map(|doc| hooks_of(doc.as_ref())).collect();
-    let mut servers: IndexMap<String, ProfilePluginMcpServer> = IndexMap::new();
-    for doc in declared(tree, field("mcpServers"), ".mcp.json") {
-        for server in mcp_servers_of(doc.as_ref()) {
-            servers.insert(server.name.clone(), server);
-        }
+    let (mut hooks, mut mcp_servers) = (Vec::new(), Vec::new());
+    for doc in declared(tree, &manifests, "hooks", "hooks/hooks.json") {
+        add_distinct(&mut hooks, hooks_of(Some(&doc)));
+    }
+    for doc in declared(tree, &manifests, "mcpServers", ".mcp.json") {
+        add_distinct(&mut mcp_servers, mcp_servers_of(Some(&doc)));
     }
     let mut skills: Vec<String> = skills.into_iter().map(str::to_owned).collect();
     sort::sort(&mut skills);
     sort::sort(&mut commands);
     sort::sort(&mut agents);
-    ProfilePluginProvides { skills, commands, agents, hooks, mcp_servers: servers.into_values().collect() }
+    ProfilePluginProvides { skills, commands, agents, hooks, mcp_servers }
 }
 
 /// A directory that is itself a plugin's root (it holds a manifest).
@@ -434,10 +435,6 @@ pub async fn installed_plugin_root(path: &str, version: Option<&str>) -> rt::Res
 
 /// Several versions and none reported: every one, each under `<version>/`. `versions`: names and directories.
 async fn read_versions(versions: &[(&str, &str)]) -> rt::Result<InstalledPluginRead> {
-    fn add<T: PartialEq>(all: &mut Vec<T>, own: Vec<T>) {
-        let new: Vec<T> = own.into_iter().filter(|item| !all.contains(item)).collect();
-        all.extend(new);
-    }
     let mut tree = ProfilePreviewTree { files: Vec::new(), complete: true };
     let mut provides = ProfilePluginProvides::default();
     for (child, dir) in versions {
@@ -445,12 +442,12 @@ async fn read_versions(versions: &[(&str, &str)]) -> rt::Result<InstalledPluginR
         let own = plugin_provides_of(&own_tree);
         tree.complete &= own_tree.complete;
         tree.files.extend(own_tree.files.into_iter().map(|file| ProfilePreviewFile { path: format!("{child}/{}", file.path), ..file }));
-        add(&mut provides.skills, own.skills);
-        add(&mut provides.commands, own.commands);
-        add(&mut provides.agents, own.agents);
+        add_distinct(&mut provides.skills, own.skills);
+        add_distinct(&mut provides.commands, own.commands);
+        add_distinct(&mut provides.agents, own.agents);
         provides.hooks.extend(own.hooks);
-        // Each distinct definition is kept: two versions may run different command lines under one name.
-        add(&mut provides.mcp_servers, own.mcp_servers);
+        // Two versions may run different command lines under one name.
+        add_distinct(&mut provides.mcp_servers, own.mcp_servers);
     }
     Ok(InstalledPluginRead { tree, provides: Some(provides), unreadable: None })
 }

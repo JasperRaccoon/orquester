@@ -213,17 +213,23 @@ function mcpServersOf(map: unknown): ProfilePluginMcpServer[] {
   });
 }
 
+/** `values` without the later repeats. */
+function distinct<T>(values: readonly T[]): T[] {
+  return [...new Map(values.map((value) => [JSON.stringify(value), value])).values()];
+}
+
 /** Where a plugin keeps its manifest: Claude, Codex, then Grok's two places. */
 const PLUGIN_MANIFESTS = [".claude-plugin/plugin.json", ".codex-plugin/plugin.json", ".grok-plugin/plugin.json", "plugin.json"];
 
 /**
  * What a plugin ships, from its files (Claude's layout, which Codex and Grok plugins share):
  * `skills/<n>/SKILL.md`, `commands/**.md`, `agents/*.md`, `hooks/hooks.json`, `.mcp.json`, and the
- * manifest's `hooks` / `mcpServers` — inline objects, or path strings (one or a list) naming files
- * inside the plugin. Every file is listed in the tree anyway; this is the summary the card leads with.
+ * `hooks` / `mcpServers` of its manifests — inline objects, or path strings (one or a list) naming
+ * files inside the plugin. Each agent reads another manifest first, so all of them count, and every
+ * distinct definition under one server name is listed.
  */
 export function pluginProvidesOf(tree: ProfilePreviewTree): ProfilePluginPreviewResponse["provides"] {
-  const manifest = parseJson(PLUGIN_MANIFESTS.map((path) => textOf(tree, path)).find((text) => text !== undefined));
+  const manifests = PLUGIN_MANIFESTS.map((path) => parseJson(textOf(tree, path))).filter(isRecord);
   const skills = new Set<string>();
   const commands: string[] = [];
   const agents: string[] = [];
@@ -233,22 +239,15 @@ export function pluginProvidesOf(tree: ProfilePreviewTree): ProfilePluginPreview
     else if (/^commands\/.+\.md$/i.test(file.path)) commands.push(file.path.slice("commands/".length, -3));
     else if (/^agents\/[^/]+\.md$/i.test(file.path)) agents.push(file.path.slice("agents/".length, -3));
   }
-  // A manifest field is an inline object, or a path (or list of paths) to a JSON file in the plugin.
-  const declared = (value: unknown, defaultPath: string): unknown[] => {
-    const docs: unknown[] = [];
-    const paths = typeof value === "string" ? [value] : Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string") : [];
-    if (!paths.includes(defaultPath) && !paths.some((path) => normalisePluginPath(path) === defaultPath)) docs.push(parseJson(textOf(tree, defaultPath)));
-    for (const path of paths) docs.push(parseJson(textOf(tree, normalisePluginPath(path))));
-    if (isRecord(value)) docs.push(value);
-    return docs;
+  // A manifest field is an inline object, a path to a JSON file in the plugin, or a list of these.
+  const declared = (field: string, defaultPath: string): unknown[] => {
+    const values = manifests.flatMap((manifest) => manifest[field]);
+    const paths = values.filter((value) => typeof value === "string").map(normalisePluginPath);
+    return [...[...new Set([defaultPath, ...paths])].map((path) => parseJson(textOf(tree, path))), ...values.filter(isRecord)];
   };
-  const hookDocs = declared(isRecord(manifest) ? manifest.hooks : undefined, "hooks/hooks.json");
-  const hooks = hookDocs.flatMap((doc) => hooksOf(doc));
-  const servers = new Map<string, ProfilePluginMcpServer>();
-  for (const doc of declared(isRecord(manifest) ? manifest.mcpServers : undefined, ".mcp.json")) {
-    for (const server of mcpServersOf(doc)) servers.set(server.name, server);
-  }
-  return { skills: [...skills].sort(), commands: commands.sort(), agents: agents.sort(), hooks, mcpServers: [...servers.values()] };
+  const hooks = distinct(declared("hooks", "hooks/hooks.json").flatMap(hooksOf));
+  const mcpServers = distinct(declared("mcpServers", ".mcp.json").flatMap(mcpServersOf));
+  return { skills: [...skills].sort(), commands: commands.sort(), agents: agents.sort(), hooks, mcpServers };
 }
 
 /** A directory that is itself a plugin's root (it holds a manifest). */
@@ -407,8 +406,8 @@ async function readVersions(
     provides.commands.push(...own.commands.filter((name) => !provides.commands.includes(name)));
     provides.agents.push(...own.agents.filter((name) => !provides.agents.includes(name)));
     provides.hooks.push(...own.hooks);
-    // Each distinct definition is kept: two versions may run different command lines under one name.
-    provides.mcpServers.push(...own.mcpServers.filter((server) => !provides.mcpServers.some((known) => JSON.stringify(known) === JSON.stringify(server))));
+    // Two versions may run different command lines under one name.
+    provides.mcpServers = distinct([...provides.mcpServers, ...own.mcpServers]);
   }
   return { tree: { files, complete }, provides };
 }
