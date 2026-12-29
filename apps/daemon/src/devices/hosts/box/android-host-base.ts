@@ -3,7 +3,7 @@
  * Silicon Mac, `win32-android-host.ts` for Windows): reattaching to what runs there, the hub and the
  * agent-device daemon with their forwards, emulator launches and stops, the capacity gate, the
  * machine's state file, and phase, progress and timers. A host adds its probe, its installs, its
- * golden snapshots and what a lease boots ({@link BoxAndroidHostBase.runPrepare}, `bootNow`).
+ * GPU modes and what a lease boots with ({@link BoxAndroidHostBase.prepareSteps}, `ensureGolden`, `launchLease`).
  */
 
 import { randomUUID } from "node:crypto";
@@ -31,26 +31,28 @@ import type { StoredBox, StoredDeviceLease } from "@orquester/config";
 import type { BoxConnection, BoxHostForward } from "../../../boxes/contracts.ts";
 import { DEVICE_TOOL_VERSIONS } from "../../../boxes/github/device-cache.ts";
 import { AgentDeviceDaemon } from "../../android/agent-device-daemon.ts";
-import { avdName } from "../../android/avd-config.ts";
+import { avdHardware, avdName } from "../../android/avd-config.ts";
 import { allocateEmulatorPorts, emulatorLogFailure, findQemuPid, type KvmMode, serialOf, signalLauncher, spawnEmulator, stopEmulator, verifyEmulator, waitForBootCompleted, type EmulatorLaunch } from "../../android/emulator.ts";
 import { appdirMarker, type AndroidLayout } from "../../android/env.ts";
 import { lastLine } from "../../android/exec.ts";
 import type { DeviceExecutor } from "../../android/executor.ts";
-import { LEASE_BOOT_SCRIPT } from "../../android/golden.ts";
+import { createGoldenSnapshot, type GoldenDeps, LEASE_BOOT_SCRIPT } from "../../android/golden.ts";
 import { HUB_LAUNCHER, HubSupervisor } from "../../android/hub.ts";
 import { delay, processMatches } from "../../android/procs.ts";
 import { FIX_ACTIONS } from "../../android/readiness.ts";
 import { emptyHostState, type EmulatorRecord, type HostStateFile, type HubRecord, parseHostState, planReattach, serializeHostState } from "../../android/state.ts";
 import type { DirectStreamGate } from "../../direct/machine-gate.ts";
-import { DeviceError, errorText } from "../../errors.ts";
+import { DeviceError, errorText, isDeviceError } from "../../errors.ts";
 import type { AgentDeviceCommand, DeviceBootRequest, DeviceBootResult, DeviceCommandResult, DeviceHost, DeviceHostProgress, DeviceHostState } from "../../host.ts";
-import { adbPath, packageRevision } from "../../toolchain/android-sdk.ts";
+import { adbPath, avdDir, packageRevision, profileHash, readAvdMarker } from "../../toolchain/android-sdk.ts";
 import type { DeviceToolchain } from "../../toolchain/index.ts";
+import { SCRCPY_SERVER, scrcpyJarPath } from "../../toolchain/npm-tools.ts";
 import { boxAgentDeviceConfigPath, removeAgentDeviceConfig } from "./agent-device-config.ts";
 import { listening } from "./android-executor.ts";
-import { boxAvdState } from "./android-remote.ts";
-import { localAgentDeviceEntry } from "./local-agent-device.ts";
+import { BOX_GOLDEN_MARKER, BOX_GOLDEN_SNAPSHOT, boxAvdState, type BoxGolden, type BoxGoldenMarker, profileAbi, screenOfConfig } from "./android-remote.ts";
+import { ensureLocalAgentDevice, localAgentDeviceEntry } from "./local-agent-device.ts";
 import { installedToolVersion } from "./remote.ts";
+import type { MachineDeviceLoad } from "./shared-load.ts";
 
 const COMMAND_MS = 2 * 60_000;
 const AGENT_CHECK_MS = 30_000;
@@ -61,6 +63,10 @@ const TEARDOWN_WAIT_MS = 2 * 60_000;
 interface BoxAndroidHostTiming {
   /** A lease's boot to `sys.boot_completed`. */
   bootMs: number;
+  /** A golden snapshot's cold boot (per GPU mode tried). */
+  goldenBootMs: number;
+  /** `adb start-server`. */
+  startServerMs: number;
   sampleMs: number;
   /** Between looks for the emulator process its launcher starts. */
   pidPollMs: number;
@@ -83,6 +89,9 @@ export interface BoxAndroidHostBaseDeps {
 }
 
 export type Phase = "pending" | "preparing" | "ready" | "needs-setup" | "failed" | "stopped";
+
+/** Reports a launch's step under way. */
+export type LaunchProgress = (step: string, label: string) => void;
 
 /** One at a time per key. */
 class KeyedQueue {
@@ -107,6 +116,10 @@ export abstract class BoxAndroidHostBase<Deps extends BoxAndroidHostBaseDeps> im
   /** Where the Android tooling runs: the machine. */
   protected abstract readonly x: DeviceExecutor;
   protected abstract readonly timing: BoxAndroidHostTiming;
+  /** What the status and progress texts call it. */
+  protected abstract readonly place: "host" | "machine";
+  /** The memory one emulator holds. */
+  protected abstract readonly emulatorBytes: number;
 
   private readonly events = new EventEmitter();
   protected phase: Phase = "pending";
@@ -155,12 +168,15 @@ export abstract class BoxAndroidHostBase<Deps extends BoxAndroidHostBaseDeps> im
   abstract refreshReadiness(signal?: AbortSignal): Promise<DeviceHostReadiness>;
   abstract capacity(): DeviceCapacity;
   abstract problems(): MachineProblem[];
-  abstract box(): DeviceHostBoxInfo | null;
   abstract pool(): DeviceHostPoolInfo | null;
   abstract destroy(): Promise<void>;
 
-  protected abstract runPrepare(signal: AbortSignal): Promise<void>;
-  protected abstract bootNow(request: DeviceBootRequest, signal: AbortSignal, onProgress?: (progress: DeviceHostProgress) => void): Promise<DeviceBootResult>;
+  /** The probe, the installs and the first profile's golden snapshot; the hub and agent-device follow ({@link runPrepare}). */
+  protected abstract prepareSteps(signal: AbortSignal): Promise<void>;
+  /** The profile's usable golden snapshot, made now when missing; null when it cannot be made now: the lease then boots cold. */
+  protected abstract ensureGolden(profile: DeviceProfile, signal: AbortSignal, onProgress: (progress: DeviceHostProgress) => void): Promise<BoxGolden | null>;
+  /** Launch a lease's emulator from `golden`, or cold. */
+  protected abstract launchLease(profile: DeviceProfile, golden: BoxGolden | null, leaseId: string, signal: AbortSignal, progress: LaunchProgress): Promise<EmulatorRecord>;
   protected abstract checks(): DeviceReadinessCheck[];
   protected abstract capacityTotal(): number;
   /** The Node the hub and the agent-device daemon run with there. */
@@ -182,6 +198,12 @@ export abstract class BoxAndroidHostBase<Deps extends BoxAndroidHostBaseDeps> im
     return `${total} emulators now`;
   }
 
+  /** The hub runs: start what goes with it. */
+  protected hubStarted(): void {}
+
+  /** Read the installed parts of readiness again. */
+  protected async refreshStatus(): Promise<void> {}
+
   // -------------------------------------------------------------------------
   // Status
   // -------------------------------------------------------------------------
@@ -193,6 +215,44 @@ export abstract class BoxAndroidHostBase<Deps extends BoxAndroidHostBaseDeps> im
 
   get boxId(): string {
     return this.deps.boxId;
+  }
+
+  /** What this host's emulators hold of the machine now (its active leases, booting ones too). */
+  deviceLoad(): MachineDeviceLoad {
+    const devices = Math.max(this.deps.activeLeases().length, this.leasedCount());
+    return { devices, bytes: devices * this.emulatorBytes };
+  }
+
+  /** The state while the machine is there and connected. */
+  protected phaseState(): DeviceHostState {
+    switch (this.phase) {
+      case "pending":
+        return { status: "starting", detail: `Connecting to the ${this.place}…` };
+      case "preparing":
+        return { status: "starting", detail: this.detail ?? `Preparing the ${this.place}…` };
+      case "ready": {
+        const total = this.capacity().total;
+        return { status: "ready", detail: `Up to ${total} Android device${total === 1 ? "" : "s"} at once.` };
+      }
+      case "needs-setup":
+        return { status: "needs-setup", detail: this.detail };
+      case "stopped":
+        return { status: "needs-setup", detail: "Idle: its device helpers start again when a device is opened." };
+      case "failed":
+        return { status: "failed", detail: this.detail };
+    }
+  }
+
+  box(): DeviceHostBoxInfo | null {
+    const record = this.deps.record();
+    if (!record) return null;
+    return {
+      boxId: record.id,
+      provider: record.provider,
+      hourlyUsd: record.provider === "byo" ? 0 : (record.hourlyUsd ?? null),
+      startedAt: record.readyAt ?? record.createdAt,
+      deadlineAt: record.deadlineAt ?? null
+    };
   }
 
   readiness(): DeviceHostReadiness {
@@ -267,6 +327,120 @@ export abstract class BoxAndroidHostBase<Deps extends BoxAndroidHostBaseDeps> im
     this.prepareAbort.abort(new DeviceError("CANCELLED", `${this.label} was stopped while it was being prepared.`));
     this.prepareAbort = new AbortController();
     await this.preparing?.catch(() => undefined);
+  }
+
+  private async runPrepare(signal: AbortSignal): Promise<void> {
+    this.setPhase("preparing", `Checking the ${this.place}…`);
+    try {
+      await this.prepareSteps(signal);
+
+      this.working = "hub";
+      this.step("hub", "Starting the device hub", "running", 82);
+      this.setDetail("Starting the device hub…");
+      await this.x.exec(adbPath(this.layout().sdk), ["start-server"], { env: this.env!, timeoutMs: this.timing.startServerMs });
+      await this.ensureHub();
+      this.hubStarted();
+      this.step("hub", "Starting the device hub", "done", 88);
+
+      this.working = "agent-device";
+      this.step("agent-device", "Starting agent-device", "running", 90);
+      this.setDetail("Starting agent-device…");
+      await this.ensureAgentDevice(signal);
+      this.step("agent-device", "Starting agent-device", "done", 94);
+
+      this.working = "tool:agent-device-local";
+      this.step("tool:agent-device-local", "agent-device on this machine", "running", 95);
+      this.localCli = await ensureLocalAgentDevice({ appDir: this.deps.appDir, ...(this.deps.toolchain ? { toolchain: this.deps.toolchain } : {}), signal }).catch((error: unknown) => {
+        throw new DeviceError(DEVICE_ERROR_CODES.PLATFORM_NOT_READY, `Installing agent-device on this machine failed: ${errorText(error)}`);
+      });
+      this.step("tool:agent-device-local", "agent-device on this machine", "done", 98);
+
+      this.working = null;
+      await this.refreshStatus();
+      await this.sample();
+      signal.throwIfAborted();
+      this.startTimers();
+      this.checkedAt = new Date().toISOString();
+      this.setPhase("ready", null);
+      this.emitProgress({ step: "ready", label: "Ready", state: "done", percent: 100 });
+    } catch (error) {
+      const failedCheck = this.working;
+      this.working = null;
+      this.checkedAt = new Date().toISOString();
+      if (signal.aborted) {
+        this.setPhase("needs-setup", `Preparing the ${this.place} was cancelled.`);
+        throw isDeviceError(signal.reason) ? signal.reason : error;
+      }
+      const message = isDeviceError(error) ? error.message : `Preparing ${this.label} failed: ${errorText(error)}`;
+      if (failedCheck) this.emitProgress({ step: failedCheck, label: failedCheck, state: "failed", detail: message });
+      this.deps.logger.warn(`[devices] preparing ${this.id} failed: ${message}`);
+      // What stopped at a check can be fixed (by a fix action or the owner) and tried again.
+      this.setPhase(failedCheck !== null ? "needs-setup" : "failed", message);
+      throw isDeviceError(error) ? error : new DeviceError(DEVICE_ERROR_CODES.PLATFORM_NOT_READY, message);
+    }
+  }
+
+  /** The golden snapshot of the first profile, so its first lease boots fast. */
+  protected async prepareGolden(first: DeviceProfile, signal: AbortSignal): Promise<BoxGolden | null> {
+    this.working = "golden";
+    const label = `Preparing ${first.label} for first use`;
+    this.step("golden", label, "running", 60);
+    const golden = await this.ensureGolden(first, signal, (progress) => this.emitProgress({ ...progress, step: "golden", percent: 60 }));
+    this.step("golden", label, "done", 80, golden ? `${golden.source === "cache" ? "From the cache" : "Made here"} (GPU ${golden.gpu})` : "Later");
+    return golden;
+  }
+
+  /** The hub's scrcpy-server jar, pinned (a restored cache may lack it; the hub would fetch it on first stream). */
+  protected async seedScrcpyServer(signal: AbortSignal): Promise<void> {
+    const jar = scrcpyJarPath(this.layout().tools);
+    if (await this.x.exists(jar)) return;
+    await this.x.download(SCRCPY_SERVER, jar, { signal }).catch((error) => this.deps.logger.warn(`[devices] seeding scrcpy-server on ${this.id} failed (the hub fetches it on first stream)`, errorText(error)));
+  }
+
+  /** One golden boot of `profile` with `gpu`; `checkRender` checks what a hardware mode draws. */
+  protected async makeGolden(profile: DeviceProfile, gpu: string, checkRender: GoldenDeps["checkRender"], signal: AbortSignal, onProgress: (progress: DeviceHostProgress) => void): Promise<void> {
+    const layout = this.layout();
+    const deviceDensity = (await readAvdMarker(layout.avd, profile.id, this.x))?.deviceDensity;
+    await createGoldenSnapshot(
+      profile,
+      {
+        exec: this.x.exec,
+        sdk: layout.sdk,
+        avdHome: layout.avd,
+        logs: layout.logs,
+        env: this.launchEnv(gpu),
+        kvm: this.kvmMode(),
+        reservePorts: () => this.reservePorts(),
+        track: async (record) => {
+          this.emulators.set(record.serial, { ...record, profile: profile.id, avd: avdName(profile.id), leaseId: null, golden: true, startedAt: new Date().toISOString() });
+          await this.persistState();
+        },
+        untrack: async (serial) => {
+          this.emulators.delete(serial);
+          await this.persistState();
+        },
+        helperApks: await this.helperApks(),
+        logger: this.deps.logger,
+        marker: this.marker(),
+        executor: this.x,
+        gpu,
+        snapshotName: BOX_GOLDEN_SNAPSHOT,
+        bootTimeoutMs: this.timing.goldenBootMs,
+        density: avdHardware(profile).density,
+        ...(deviceDensity ? { cutoutDensity: deviceDensity } : {}),
+        ...(checkRender ? { checkRender } : {})
+      },
+      signal,
+      onProgress
+    );
+  }
+
+  /** Records the golden snapshot just made with `gpu` beside its AVD. */
+  protected async writeGoldenMarker(profile: DeviceProfile, gpu: string, emulatorRevision: string | null): Promise<BoxGolden> {
+    const abi = profileAbi(profile);
+    const marker: BoxGoldenMarker = { snapshot: BOX_GOLDEN_SNAPSHOT, gpu, configHash: profileHash(profile), emulatorRevision, createdAt: new Date().toISOString(), ...(abi !== "x86_64" ? { abi } : {}) };
+    await this.x.writeText(posix.join(avdDir(this.layout().avd, profile.id), BOX_GOLDEN_MARKER), `${JSON.stringify(marker)}\n`);
+    return { snapshot: BOX_GOLDEN_SNAPSHOT, gpu, source: "built" };
   }
 
   protected async readToolVersions(): Promise<void> {
@@ -410,13 +584,53 @@ export abstract class BoxAndroidHostBase<Deps extends BoxAndroidHostBaseDeps> im
     return run;
   }
 
+  private async bootNow(request: DeviceBootRequest, signal: AbortSignal, onProgress?: (progress: DeviceHostProgress) => void): Promise<DeviceBootResult> {
+    const progress = (step: string, label: string) => onProgress?.({ step, label, state: "running" });
+    const profile = this.hostProfile(request.profile);
+    if (profile.platform !== "android") throw new DeviceError("INVALID_ARGUMENT", `${this.label} runs Android emulators: ${profile.label} is not one.`);
+    this.requireReady();
+    if (request.deviceId !== undefined) return this.attachExisting(request);
+    this.requireRoom();
+    let golden: BoxGolden | null;
+    try {
+      progress("prepare-device", `Preparing ${profile.label}`);
+      golden = await this.ensureGolden(profile, signal, (p) => onProgress?.({ ...p, step: "prepare-device" }));
+    } catch (error) {
+      if (signal.aborted) throw new DeviceError("CANCELLED", "The device was released before it finished starting.");
+      if (isDeviceError(error)) throw error;
+      this.deps.logger.warn(`[devices] preparing ${profile.id} on ${this.id} failed: ${errorText(error)}`);
+      throw new DeviceError("UNAVAILABLE", `Preparing ${profile.label} for first use failed. Try again; if it keeps failing, ask the owner to check Settings → Devices (the daemon log has the details).`);
+    }
+    signal.throwIfAborted();
+    progress("start-device", `Starting ${profile.label}`);
+    let record: EmulatorRecord;
+    try {
+      record = await this.launchLease(profile, golden, request.leaseId, signal, progress);
+    } catch (error) {
+      if (signal.aborted) throw new DeviceError("CANCELLED", "The device was released before it finished starting.");
+      if (isDeviceError(error)) throw error;
+      this.deps.logger.warn(`[devices] ${profile.id} on ${this.id} did not boot: ${errorText(error)}`);
+      throw new DeviceError("UNAVAILABLE", `${profile.label} did not start. Try opening it again; if it keeps failing, ask the owner to check Settings → Devices (the daemon log has the details).`);
+    }
+    // The device runs: a link lost here only leaves its screen unnamed.
+    const config = await this.x.readText(posix.join(avdDir(this.layout().avd, profile.id), "config.ini")).catch(() => null);
+    const screen = screenOfConfig(config ?? "");
+    return {
+      deviceId: record.serial,
+      name: profile.label,
+      osVersion: profile.os,
+      ...(screen ? { screen } : {}),
+      stream: { kind: "serve-emu", deviceParam: record.serial }
+    };
+  }
+
   /** One emulator launch to `sys.boot_completed`; on failure nothing of it keeps running. */
   protected async launch(
     profile: DeviceProfile,
     leaseId: string,
     launch: Pick<EmulatorLaunch, "gpu" | "snapshot" | "coldBoot">,
     signal: AbortSignal,
-    progress: (step: string, label: string) => void
+    progress: LaunchProgress
   ): Promise<EmulatorRecord> {
     const layout = this.layout();
     const env = this.env!;

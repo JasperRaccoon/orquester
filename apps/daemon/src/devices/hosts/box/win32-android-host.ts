@@ -33,7 +33,6 @@ import {
   DEVICE_ERROR_CODES,
   DEVICE_PLATFORM_LABELS,
   type DeviceCapacity,
-  type DeviceHostBoxInfo,
   type DeviceHostReadiness,
   type DeviceProfile,
   type DeviceReadinessCheck,
@@ -41,24 +40,20 @@ import {
 } from "@orquester/api";
 
 import { DEVICE_TOOL_VERSIONS } from "../../../boxes/github/device-cache.ts";
-import { avdHardware, avdName } from "../../android/avd-config.ts";
 import { type KvmMode, readEmulatorLog } from "../../android/emulator.ts";
 import { adbServerPort, androidLayoutAt } from "../../android/env.ts";
 import { lastLine } from "../../android/exec.ts";
 import type { DeviceExecutor } from "../../android/executor.ts";
-import { createGoldenSnapshot } from "../../android/golden.ts";
 import { FIX_ACTIONS } from "../../android/readiness.ts";
 import type { EmulatorRecord } from "../../android/state.ts";
 import { DeviceError, errorText, isDeviceError } from "../../errors.ts";
-import type { DeviceBootRequest, DeviceBootResult, DeviceHostProgress, DeviceHostState } from "../../host.ts";
-import { adbPath, avdDir, clearGolden, createAvd, profileHash, readAvdMarker } from "../../toolchain/android-sdk.ts";
-import { NATIVE_PREBUILDS, NPM_CI_ARGS, SCRCPY_SERVER, scrcpyJarPath } from "../../toolchain/npm-tools.ts";
-import { BoxAndroidHostBase, type BoxAndroidHostBaseDeps, markWorking } from "./android-host-base.ts";
-import { BOX_GOLDEN_MARKER, BOX_GOLDEN_SNAPSHOT, type BoxGolden, type BoxGoldenMarker, boxAvdState, boxGolden, screenOfConfig } from "./android-remote.ts";
-import { ensureLocalAgentDevice } from "./local-agent-device.ts";
+import type { DeviceHostProgress, DeviceHostState } from "../../host.ts";
+import { adbPath, avdDir, clearGolden, createAvd } from "../../toolchain/android-sdk.ts";
+import { NATIVE_PREBUILDS, NPM_CI_ARGS } from "../../toolchain/npm-tools.ts";
+import { BoxAndroidHostBase, type BoxAndroidHostBaseDeps, type LaunchProgress, markWorking } from "./android-host-base.ts";
+import { type BoxGolden, boxAvdState, boxGolden } from "./android-remote.ts";
 import { unreachableProblem } from "./problems.ts";
 import { outputTail, writeBoxToolLocks } from "./remote.ts";
-import type { MachineDeviceLoad } from "./shared-load.ts";
 import { runPowerShell, windowsBoxExecutor } from "./win32-executor.ts";
 import {
   buildWindowsAndroidEnv,
@@ -101,6 +96,7 @@ const TIMING = {
   installMs: 20 * 60_000,
   bootMs: 6 * 60_000,
   goldenBootMs: 6 * 60_000,
+  startServerMs: 60_000,
   sampleMs: 30_000,
   pidPollMs: 500,
   killServerMs: 20_000
@@ -114,6 +110,8 @@ export class BoxWindowsAndroidHost extends BoxAndroidHostBase<BoxAndroidHostBase
 
   protected readonly x: DeviceExecutor;
   protected readonly timing = TIMING;
+  protected readonly place = "machine";
+  protected readonly emulatorBytes = WINDOWS_EMULATOR_BYTES;
   private probe: WindowsAndroidProbe | null = null;
   /** What of the pinned toolchain is in place (artifact id → installed). */
   private installed = new Map<WindowsArtifact["id"], boolean>();
@@ -135,22 +133,7 @@ export class BoxWindowsAndroidHost extends BoxAndroidHostBase<BoxAndroidHostBase
     if (!record || record.state === "destroyed" || record.state === "destroying" || record.state === "destroy-failed") return { status: "stopping", detail: "The machine is being removed." };
     if (record.state === "pairing") return { status: "needs-setup", detail: "Pair this machine first (Settings → Machines)." };
     if (!this.deps.connection()?.connected) return { status: "unreachable", detail: "Your Windows machine is offline (its orq-agent is not connected)." };
-    switch (this.phase) {
-      case "pending":
-        return { status: "starting", detail: "Connecting to the machine…" };
-      case "preparing":
-        return { status: "starting", detail: this.detail ?? "Preparing the machine…" };
-      case "ready": {
-        const total = this.capacity().total;
-        return { status: "ready", detail: `Up to ${total} Android device${total === 1 ? "" : "s"} at once.` };
-      }
-      case "needs-setup":
-        return { status: "needs-setup", detail: this.detail };
-      case "stopped":
-        return { status: "needs-setup", detail: "Idle: its device helpers start again when a device is opened." };
-      case "failed":
-        return { status: "failed", detail: this.detail };
-    }
+    return this.phaseState();
   }
 
   async refreshReadiness(signal?: AbortSignal): Promise<DeviceHostReadiness> {
@@ -180,22 +163,10 @@ export class BoxWindowsAndroidHost extends BoxAndroidHostBase<BoxAndroidHostBase
     return windowsAndroidCapacity({ cpus: this.probe.cpus, freeMemBytes: this.memAvailable ?? this.probe.freeMemBytes, running, freeDiskBytes: this.probe.diskFreeBytes });
   }
 
-  /** What this host's emulators hold of the machine now (its machine has no other device host). */
-  deviceLoad(): MachineDeviceLoad {
-    const devices = Math.max(this.deps.activeLeases().length, this.leasedCount());
-    return { devices, bytes: devices * WINDOWS_EMULATOR_BYTES };
-  }
-
   problems(): MachineProblem[] {
     const machine = this.machineName();
     if (!this.deps.connection()?.connected && this.deps.record()?.state === "ready") return [unreachableProblem(machine, "linux")];
     return this.probe ? windowsProbeProblems(this.probe, { machine, desktopSession: this.desktopSession(), goldenGpu: this.goldenGpu }) : [];
-  }
-
-  box(): DeviceHostBoxInfo | null {
-    const record = this.deps.record();
-    if (!record) return null;
-    return { boxId: record.id, provider: record.provider, hourlyUsd: 0, startedAt: record.readyAt ?? record.createdAt, deadlineAt: null };
   }
 
   pool(): null {
@@ -206,88 +177,36 @@ export class BoxWindowsAndroidHost extends BoxAndroidHostBase<BoxAndroidHostBase
   // Preparing
   // -------------------------------------------------------------------------
 
-  protected async runPrepare(signal: AbortSignal): Promise<void> {
-    this.setPhase("preparing", "Checking the machine…");
-    try {
-      this.working = "whpx";
-      this.step("whpx", "Checking the machine", "running", 2);
-      let probe = await this.probeBox(signal);
-      this.requireBasics(probe);
-      const layout = this.layout();
-      this.step("whpx", "Checking the machine", "done", 5, `WHPX on, ${probe.cpus} CPUs, ${gib(probe.freeMemBytes)} free`);
-      for (const dir of [layout.devices, layout.tmp, layout.home, layout.androidUser, layout.logs, layout.uploads, layout.hubState, layout.downloads, layout.npmCache, layout.agentDeviceState, layout.agentDeviceHome, layout.agentDeviceClaims, layout.runtime]) await this.x.mkdir(dir);
-      await this.reattach();
+  protected async prepareSteps(signal: AbortSignal): Promise<void> {
+    this.working = "whpx";
+    this.step("whpx", "Checking the machine", "running", 2);
+    let probe = await this.probeBox(signal);
+    this.requireBasics(probe);
+    const layout = this.layout();
+    this.step("whpx", "Checking the machine", "done", 5, `WHPX on, ${probe.cpus} CPUs, ${gib(probe.freeMemBytes)} free`);
+    for (const dir of [layout.devices, layout.tmp, layout.home, layout.androidUser, layout.logs, layout.uploads, layout.hubState, layout.downloads, layout.npmCache, layout.agentDeviceState, layout.agentDeviceHome, layout.agentDeviceClaims, layout.runtime]) await this.x.mkdir(dir);
+    await this.reattach();
 
-      await this.refreshInstalled();
-      const missing = WINDOWS_ANDROID_ARTIFACTS.filter((artifact) => !this.installed.get(artifact.id));
-      if (missing.length > 0 && probe.diskFreeBytes !== null && probe.diskFreeBytes < WINDOWS_TOOLCHAIN_DISK_BYTES) {
-        this.working = "disk";
-        throw new DeviceError(DEVICE_ERROR_CODES.PLATFORM_NOT_READY, `${this.label} needs about ${gib(WINDOWS_TOOLCHAIN_DISK_BYTES)} free on its system drive for the Android tools (it has ${gib(probe.diskFreeBytes)}): free some space there, then try again.`);
-      }
-      for (const [index, artifact] of missing.entries()) await this.installArtifact(artifact, signal, 6 + Math.round((index / missing.length) * 40));
-      if (missing.some((artifact) => artifact.id === "emulator")) {
-        // The emulator's own WHPX check, now that it is there.
-        probe = await this.probeBox(signal);
-        this.requireBasics(probe);
-      }
-
-      if (!this.toolsCurrent()) await this.installTools(signal);
-      else this.step("tools", "Device tools", "skipped", 50, "Already installed");
-      if (!(await this.x.exists(scrcpyJarPath(layout.tools)))) {
-        await this.x.download(SCRCPY_SERVER, scrcpyJarPath(layout.tools), { signal }).catch((error) => this.deps.logger.warn(`[devices] seeding scrcpy-server on ${this.id} failed (the hub fetches it on first stream)`, errorText(error)));
-      }
-
-      await this.ensureAvds(signal);
-      const first = this.profiles()[0];
-      if (first) {
-        this.working = "golden";
-        this.step("golden", `Preparing ${first.label} for first use`, "running", 60);
-        const golden = await this.ensureGolden(first, signal, (progress) => this.emitProgress({ ...progress, step: "golden", percent: 60 }));
-        this.step("golden", `Preparing ${first.label} for first use`, "done", 80, golden ? `${golden.source === "cache" ? "From the cache" : "Made here"} (GPU ${golden.gpu})` : "Later");
-      }
-
-      this.working = "hub";
-      this.step("hub", "Starting the device hub", "running", 82);
-      this.setDetail("Starting the device hub…");
-      await this.x.exec(adbPath(layout.sdk), ["start-server"], { env: this.env!, timeoutMs: 60_000 });
-      await this.ensureHub();
-      this.step("hub", "Starting the device hub", "done", 88);
-
-      this.working = "agent-device";
-      this.step("agent-device", "Starting agent-device", "running", 90);
-      this.setDetail("Starting agent-device…");
-      await this.ensureAgentDevice(signal);
-      this.step("agent-device", "Starting agent-device", "done", 94);
-
-      this.working = "tool:agent-device-local";
-      this.step("tool:agent-device-local", "agent-device on this machine", "running", 95);
-      this.localCli = await ensureLocalAgentDevice({ appDir: this.deps.appDir, ...(this.deps.toolchain ? { toolchain: this.deps.toolchain } : {}), signal }).catch((error: unknown) => {
-        throw new DeviceError(DEVICE_ERROR_CODES.PLATFORM_NOT_READY, `Installing agent-device on this machine failed: ${errorText(error)}`);
-      });
-      this.step("tool:agent-device-local", "agent-device on this machine", "done", 98);
-
-      this.working = null;
-      await this.sample();
-      signal.throwIfAborted();
-      this.startTimers();
-      this.checkedAt = new Date().toISOString();
-      this.setPhase("ready", null);
-      this.emitProgress({ step: "ready", label: "Ready", state: "done", percent: 100 });
-    } catch (error) {
-      const failedCheck = this.working;
-      this.working = null;
-      this.checkedAt = new Date().toISOString();
-      if (signal.aborted) {
-        this.setPhase("needs-setup", "Preparing the machine was cancelled.");
-        throw isDeviceError(signal.reason) ? signal.reason : error;
-      }
-      const message = isDeviceError(error) ? error.message : `Preparing ${this.label} failed: ${errorText(error)}`;
-      if (failedCheck) this.emitProgress({ step: failedCheck, label: failedCheck, state: "failed", detail: message });
-      this.deps.logger.warn(`[devices] preparing ${this.id} failed: ${message}`);
-      // WHPX and the profile are the owner's to fix: needs setup; anything else may be retried.
-      this.setPhase(failedCheck !== null ? "needs-setup" : "failed", message);
-      throw isDeviceError(error) ? error : new DeviceError(DEVICE_ERROR_CODES.PLATFORM_NOT_READY, message);
+    await this.refreshInstalled();
+    const missing = WINDOWS_ANDROID_ARTIFACTS.filter((artifact) => !this.installed.get(artifact.id));
+    if (missing.length > 0 && probe.diskFreeBytes !== null && probe.diskFreeBytes < WINDOWS_TOOLCHAIN_DISK_BYTES) {
+      this.working = "disk";
+      throw new DeviceError(DEVICE_ERROR_CODES.PLATFORM_NOT_READY, `${this.label} needs about ${gib(WINDOWS_TOOLCHAIN_DISK_BYTES)} free on its system drive for the Android tools (it has ${gib(probe.diskFreeBytes)}): free some space there, then try again.`);
     }
+    for (const [index, artifact] of missing.entries()) await this.installArtifact(artifact, signal, 6 + Math.round((index / missing.length) * 40));
+    if (missing.some((artifact) => artifact.id === "emulator")) {
+      // The emulator's own WHPX check, now that it is there.
+      probe = await this.probeBox(signal);
+      this.requireBasics(probe);
+    }
+
+    if (!this.toolsCurrent()) await this.installTools(signal);
+    else this.step("tools", "Device tools", "skipped", 50, "Already installed");
+    await this.seedScrcpyServer(signal);
+
+    await this.ensureAvds(signal);
+    const first = this.profiles()[0];
+    if (first) await this.prepareGolden(first, signal);
   }
 
   /** What the owner must fix before anything is installed: a user profile for the device root, and WHPX. */
@@ -411,7 +330,7 @@ export class BoxWindowsAndroidHost extends BoxAndroidHostBase<BoxAndroidHostBase
   }
 
   /** The profile's usable golden snapshot, made here when missing; null when it cannot be made now (instances of an older AVD run). */
-  private ensureGolden(profile: DeviceProfile, signal: AbortSignal, onProgress: (progress: DeviceHostProgress) => void): Promise<BoxGolden | null> {
+  protected ensureGolden(profile: DeviceProfile, signal: AbortSignal, onProgress: (progress: DeviceHostProgress) => void): Promise<BoxGolden | null> {
     return this.queue.run(profile.id, async () => {
       const layout = this.layout();
       const usable = await this.avdUsable(profile);
@@ -427,44 +346,13 @@ export class BoxWindowsAndroidHost extends BoxAndroidHostBase<BoxAndroidHostBase
         return found;
       }
       if (this.instancesOf(profile.id) > 0) return null;
-      const deviceDensity = (await readAvdMarker(layout.avd, profile.id, this.x))?.deviceDensity;
       const gpu = this.probe ? windowsHostGpu(this.probe.gpus) : null;
       const worked = await tryGpuModes(
         await this.gpuPlan(),
         async (attempt) => {
           await clearGolden(layout.avd, profile.id, this.x);
-          await createGoldenSnapshot(
-            profile,
-            {
-              exec: this.x.exec,
-              sdk: layout.sdk,
-              avdHome: layout.avd,
-              logs: layout.logs,
-              env: this.env!,
-              kvm: this.kvmMode(),
-              reservePorts: () => this.reservePorts(),
-              track: async (record) => {
-                this.emulators.set(record.serial, { ...record, profile: profile.id, avd: avdName(profile.id), leaseId: null, golden: true, startedAt: new Date().toISOString() });
-                await this.persistState();
-              },
-              untrack: async (serial) => {
-                this.emulators.delete(serial);
-                await this.persistState();
-              },
-              helperApks: await this.helperApks(),
-              logger: this.deps.logger,
-              marker: this.marker(),
-              executor: this.x,
-              gpu: attempt.gpu,
-              snapshotName: BOX_GOLDEN_SNAPSHOT,
-              bootTimeoutMs: TIMING.goldenBootMs,
-              density: avdHardware(profile).density,
-              ...(deviceDensity ? { cutoutDensity: deviceDensity } : {}),
-              ...(attempt.hardware ? { checkRender: (serial: string, renderSignal: AbortSignal) => this.checkHardwareRender(serial, renderSignal, attempt.gpu) } : {})
-            },
-            signal,
-            onProgress
-          );
+          const checkRender = attempt.hardware ? (serial: string, renderSignal: AbortSignal) => this.checkHardwareRender(serial, renderSignal, attempt.gpu) : undefined;
+          await this.makeGolden(profile, attempt.gpu, checkRender, signal, onProgress);
         },
         async (attempt, failed) => {
           if (attempt.gpu === "swiftshader_indirect") return;
@@ -473,12 +361,11 @@ export class BoxWindowsAndroidHost extends BoxAndroidHostBase<BoxAndroidHostBase
         },
         signal
       );
-      const marker: BoxGoldenMarker = { snapshot: BOX_GOLDEN_SNAPSHOT, gpu: worked.gpu, configHash: profileHash(profile), emulatorRevision: revision, createdAt: new Date().toISOString() };
-      await this.x.writeText(posix.join(avdDir(layout.avd, profile.id), BOX_GOLDEN_MARKER), `${JSON.stringify(marker)}\n`);
+      const golden = await this.writeGoldenMarker(profile, worked.gpu, revision);
       if (profile.id === this.profiles()[0]?.id) this.goldenGpu = worked.gpu;
       this.deps.logger.info(`[devices] golden ${profile.id} on ${this.id}: made with -gpu ${worked.gpu} (${worked.session} session)`);
       this.emitChange();
-      return { snapshot: BOX_GOLDEN_SNAPSHOT, gpu: worked.gpu, source: "built" as const };
+      return golden;
     });
   }
 
@@ -506,50 +393,20 @@ export class BoxWindowsAndroidHost extends BoxAndroidHostBase<BoxAndroidHostBase
   // Devices
   // -------------------------------------------------------------------------
 
-  protected async bootNow(request: DeviceBootRequest, signal: AbortSignal, onProgress?: (progress: DeviceHostProgress) => void): Promise<DeviceBootResult> {
-    const progress = (step: string, label: string) => onProgress?.({ step, label, state: "running" });
-    const profile = request.profile;
-    if (profile.platform !== "android") throw new DeviceError("INVALID_ARGUMENT", `${this.label} runs Android emulators: ${profile.label} is not one.`);
-    this.requireReady();
-    if (request.deviceId !== undefined) return this.attachExisting(request);
-    this.requireRoom();
-    let golden: BoxGolden | null;
-    try {
-      progress("prepare-device", `Preparing ${profile.label}`);
-      golden = await this.ensureGolden(profile, signal, (p) => onProgress?.({ ...p, step: "prepare-device" }));
-    } catch (error) {
-      if (signal.aborted) throw new DeviceError("CANCELLED", "The device was released before it finished starting.");
-      if (isDeviceError(error)) throw error;
-      this.deps.logger.warn(`[devices] preparing ${profile.id} on ${this.id} failed: ${errorText(error)}`);
-      throw new DeviceError("UNAVAILABLE", `Preparing ${profile.label} for first use failed. Try again; if it keeps failing, ask the owner to check Settings → Devices (the daemon log has the details).`);
-    }
-    signal.throwIfAborted();
-    progress("start-device", `Starting ${profile.label}`);
+  protected async launchLease(profile: DeviceProfile, golden: BoxGolden | null, leaseId: string, signal: AbortSignal, progress: LaunchProgress): Promise<EmulatorRecord> {
     const plan = await this.gpuPlan();
     const launch = windowsLeaseLaunch(golden, plan, this.desktopSession());
-    let record: EmulatorRecord;
     try {
-      try {
-        record = await this.launch(profile, request.leaseId, launch, signal, progress);
-      } catch (error) {
-        const noDesktop = error instanceof NoDesktopSessionError;
-        if (signal.aborted || (!launch.snapshot && !noDesktop) || isDeviceError(error)) throw error;
-        // The snapshot did not load (another emulator build, a broken restore): boot it cold. Nobody signed in at the
-        // desktop: in a mode that does without it.
-        this.deps.logger.warn(`[devices] ${profile.id} on ${this.id} did not boot from ${launch.snapshot ?? "a cold start"} (${errorText(error)}); booting it cold`);
-        progress("start-device", `Starting ${profile.label} (cold boot)`);
-        record = await this.launch(profile, request.leaseId, noDesktop ? windowsLeaseLaunch(golden, plan, false) : { gpu: launch.gpu, coldBoot: true }, signal, progress);
-      }
+      return await this.launch(profile, leaseId, launch, signal, progress);
     } catch (error) {
-      if (signal.aborted) throw new DeviceError("CANCELLED", "The device was released before it finished starting.");
-      if (isDeviceError(error)) throw error;
-      this.deps.logger.warn(`[devices] ${profile.id} on ${this.id} did not boot: ${errorText(error)}`);
-      throw new DeviceError("UNAVAILABLE", `${profile.label} did not start. Try opening it again; if it keeps failing, ask the owner to check Settings → Devices (the daemon log has the details).`);
+      const noDesktop = error instanceof NoDesktopSessionError;
+      if (signal.aborted || (!launch.snapshot && !noDesktop) || isDeviceError(error)) throw error;
+      // The snapshot did not load (another emulator build, a broken restore): boot it cold. Nobody signed in at the
+      // desktop: in a mode that does without it.
+      this.deps.logger.warn(`[devices] ${profile.id} on ${this.id} did not boot from ${launch.snapshot ?? "a cold start"} (${errorText(error)}); booting it cold`);
+      progress("start-device", `Starting ${profile.label} (cold boot)`);
+      return await this.launch(profile, leaseId, noDesktop ? windowsLeaseLaunch(golden, plan, false) : { gpu: launch.gpu, coldBoot: true }, signal, progress);
     }
-    // The device runs: a link lost here only leaves its screen unnamed.
-    const config = await this.x.readText(posix.join(avdDir(this.layout().avd, profile.id), "config.ini")).catch(() => null);
-    const screen = screenOfConfig(config ?? "");
-    return { deviceId: record.serial, name: profile.label, osVersion: profile.os, ...(screen ? { screen } : {}), stream: { kind: "serve-emu", deviceParam: record.serial } };
   }
 
   async destroy(): Promise<void> {
