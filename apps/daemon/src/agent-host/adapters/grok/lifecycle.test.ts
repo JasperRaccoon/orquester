@@ -401,10 +401,7 @@ test("the happy path: session, turn, usage, and a settled turn", async () => {
     r.events.filter((event) => event.type === "session.started").length,
     1
   );
-  assert.equal(
-    (threadStarted as Extract<RuntimeEvent, { type: "thread.started" }>).payload.providerThreadId,
-    "01a0c19e-de22-78c0-a72a-7e230ccfbec0"
-  );
+  assert.equal(threadStarted.payload.providerThreadId, "01a0c19e-de22-78c0-a72a-7e230ccfbec0");
 
   const result = await turn(r, "hello");
   assert.ok(result.turnId.length > 0);
