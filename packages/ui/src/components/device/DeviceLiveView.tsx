@@ -25,6 +25,7 @@ import { cn } from "../../lib/cn";
 import { deliverToComposerDraft } from "../../lib/composer-inbox";
 import { deviceViewKey, effectiveDeviceViewMode, readDeviceViewPrefs, writeDeviceViewPrefs, type DeviceViewPrefs } from "../../lib/devices/device-view-prefs";
 import { useDeviceHosts } from "../../lib/devices/hooks";
+import { isComposingKey } from "../../lib/ime";
 import { logLocalDeviceAction } from "../../lib/devices/local-actions";
 import { runDeviceUserAction, setDeviceController } from "../../lib/devices/store";
 import { ControlPill } from "../desktop/ControlPill";
@@ -263,7 +264,7 @@ export function DeviceLiveView(props: DeviceLiveViewProps): React.ReactElement {
     []
   );
   const onKey = (event: React.KeyboardEvent, phase: "down" | "up") => {
-    if (event.nativeEvent.isComposing) return;
+    if (isComposingKey(event)) return;
     // Keys typed into the menus or buttons stay theirs.
     const target = event.target as HTMLElement;
     if (target !== rootRef.current && target !== hiddenInput.current) return;

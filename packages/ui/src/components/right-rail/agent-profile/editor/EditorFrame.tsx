@@ -26,6 +26,7 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 import { useTrackedLayer } from "../../../../hooks/use-open-layer";
+import { isComposingKey } from "../../../../lib/ime";
 import { KEYBOARD_SURFACE_PROPS } from "../../../../lib/keyboard-surfaces";
 import { pushBackClose } from "../../../../lib/back-close";
 import { useVisualViewportBox } from "../../../workflows/phone/use-visual-viewport";
@@ -69,7 +70,7 @@ const FrameBody: React.FC<EditorFrameProps> = ({
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
-      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
+      if (event.key !== "Escape" || event.defaultPrevented || isComposingKey(event)) return;
       if (tracked.current && !tracked.current.isTopmost()) return;
       event.preventDefault();
       if (latest.current.confirmingDiscard) latest.current.onKeepEditing();

@@ -8,6 +8,7 @@ import { Button } from "../../ui/button";
 import { COMPOSER_ICON_BUTTON } from "./chip";
 import { openTrackedLayer } from "../../../lib/open-layers";
 import { cn } from "../../../lib/cn";
+import { isComposingKey } from "../../../lib/ime";
 import { isChatTabListenerActive } from "../../../lib/agent-chat-active-tab";
 import { captureVoice, microphoneProblem } from "../../../lib/voice/capture";
 import { correctTranscript, DEFAULT_VOICE } from "../../../lib/voice/preferences";
@@ -206,7 +207,7 @@ export function useComposerVoice(input: {
     if (!visible) return;
     const layer = openTrackedLayer();
     const escape = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.isComposing || !layer.isTopmost() ||
+      if (event.key !== "Escape" || isComposingKey(event) || !layer.isTopmost() ||
         !isChatTabListenerActive(latest.current.active, latest.current.shell.current)) return;
       event.preventDefault();
       event.stopPropagation();
