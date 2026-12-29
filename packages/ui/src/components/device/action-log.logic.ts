@@ -6,6 +6,8 @@
 
 import type { DeviceActionEntry, DeviceActor } from "@orquester/api";
 
+import { clock } from "../../lib/desktops/handoff.logic";
+
 /** Something this panel did, logged locally (the daemon may not record panel input). */
 export interface LocalDeviceAction {
   id: string;
@@ -28,12 +30,6 @@ export interface ActionLogRow {
   failed: boolean;
   /** Why it failed, in one line. */
   error: string | null;
-}
-
-function clock(at: number): string {
-  const date = new Date(at);
-  const pad = (value: number) => String(value).padStart(2, "0");
-  return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
 }
 
 function oneLine(text: string): string {

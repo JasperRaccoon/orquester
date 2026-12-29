@@ -309,7 +309,8 @@ export interface DesktopActionLogRow {
   screenshotId: string | null;
 }
 
-function clock(at: number): string {
+/** "14:02:31", local time: an action log row's. */
+export function clock(at: number): string {
   const date = new Date(at);
   const pad = (value: number) => String(value).padStart(2, "0");
   return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
