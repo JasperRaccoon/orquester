@@ -68,6 +68,7 @@ import { adbPath, avdDir, clearGolden, createAvd, packageRevision, profileHash, 
 import type { DeviceToolchain } from "../../toolchain/index.ts";
 import { NATIVE_PREBUILDS, NPM_CI_ARGS, SCRCPY_SERVER, scrcpyJarPath } from "../../toolchain/npm-tools.ts";
 import { boxAgentDeviceConfigPath, removeAgentDeviceConfig } from "./agent-device-config.ts";
+import { markWorking } from "./android-host.ts";
 import { BOX_GOLDEN_MARKER, BOX_GOLDEN_SNAPSHOT, type BoxGolden, type BoxGoldenMarker, boxAvdState, boxGolden, screenOfConfig } from "./android-remote.ts";
 import { ensureLocalAgentDevice, localAgentDeviceEntry } from "./local-agent-device.ts";
 import { unreachableProblem } from "./problems.ts";
@@ -809,7 +810,9 @@ export class BoxWindowsAndroidHost implements DeviceHost {
       this.deps.logger.warn(`[devices] ${profile.id} on ${this.id} did not boot: ${errorText(error)}`);
       throw new DeviceError("UNAVAILABLE", `${profile.label} did not start. Try opening it again; if it keeps failing, ask the owner to check Settings → Devices (the daemon log has the details).`);
     }
-    const screen = screenOfConfig((await this.x.readText(posix.join(avdDir(this.layout().avd, profile.id), "config.ini"))) ?? "");
+    // The device runs: a link lost here only leaves its screen unnamed.
+    const config = await this.x.readText(posix.join(avdDir(this.layout().avd, profile.id), "config.ini")).catch(() => null);
+    const screen = screenOfConfig(config ?? "");
     return { deviceId: record.serial, name: profile.label, osVersion: profile.os, ...(screen ? { screen } : {}), stream: { kind: "serve-emu", deviceParam: record.serial } };
   }
 
@@ -866,8 +869,7 @@ export class BoxWindowsAndroidHost implements DeviceHost {
         alive: async () => (await verifyEmulator(this.x, qemu, marker, identity)) !== null,
         failed: async () => emulatorLogFailure(await readEmulatorLog(this.x, logPath)),
         signal,
-        timeoutMs: TIMING.bootMs,
-        pollMs: 1_000
+        timeoutMs: TIMING.bootMs
       });
       await this.x.exec(adbPath(layout.sdk), ["-s", serial, "shell", LEASE_BOOT_SCRIPT], { env, timeoutMs: 30_000 });
       return record;
@@ -1085,7 +1087,6 @@ export class BoxWindowsAndroidHost implements DeviceHost {
 
   private checks(): DeviceReadinessCheck[] {
     const probe = this.probe;
-    const working = (check: DeviceReadinessCheck): DeviceReadinessCheck => (this.working && check.id.startsWith(this.working) ? { ...check, state: "working" } : check);
     const checks: DeviceReadinessCheck[] = [];
     const whpx = probe ? whpxProblem(probe, this.machineName()) : null;
     checks.push(
@@ -1122,7 +1123,7 @@ export class BoxWindowsAndroidHost implements DeviceHost {
       { id: "hub", label: "Device hub", state: hubOk ? "ok" : "missing", detail: hubOk ? "Running" : (this.hub?.detail() ?? "Not running"), fixActionId: FIX_ACTIONS.sdk },
       { id: "agent-device", label: "agent-device daemon", state: agentOk ? "ok" : "missing", detail: agentOk ? "Running" : (this.agent?.error() ?? "Not running"), fixActionId: FIX_ACTIONS.sdk }
     );
-    return checks.map(working);
+    return markWorking(checks, this.working);
   }
 
   private startTimers(): void {

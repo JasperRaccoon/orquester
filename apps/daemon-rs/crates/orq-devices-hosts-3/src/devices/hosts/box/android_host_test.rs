@@ -1,6 +1,7 @@
 //! Port of apps/daemon/src/devices/hosts/box/android-host.test.ts.
 use super::*;
 use orq_api_5::api_pkg::{BoxSizeOffer, DEFAULT_DEVICES_SETTINGS, DeviceHostAccel};
+use orq_boxes_client_1::boxes::client::mux::disconnected_error;
 use orq_devices_1::devices::android::executor::local_executor;
 use orq_devices_1::devices::android::procs::{is_process_alive, wait_for_exit};
 use orq_devices_2::devices::toolchain::{AndroidSdkStatus, DeviceToolStatus};
@@ -9,6 +10,7 @@ use orq_devices_hosts_1::devices::hosts::r#box::android_testing::{
     FakeBoxFfmpeg, FakeBoxKvm, FakeCacheAvds, FakeLinuxBox, FakeLinuxBoxOptions, IsolatedDeviceBoxProvider, create_fake_linux_box,
 };
 use orq_devices_hosts_1::devices::hosts::r#box::rental::DeviceHostRentalSpec;
+use rt::abort::AbortController;
 use rt::console::silent;
 use rt::fetch::{RequestInit, fetch};
 use rt::fs::{self, sync};
@@ -350,10 +352,35 @@ async fn reattaches_after_a_restart() {
     assert!(wait_for_exit(keep_pid, 5_000, None, None).await.unwrap());
 }
 
-/// Not in the TS suite: a prepare of the host that booted it stops an emulator no lease holds; its record goes with the next prepare.
+/// a link lost while the state file is read keeps the running emulators recorded
 #[rt::test]
 #[cfg_attr(target_os = "macos", ignore = "this machine plays a Linux box")]
-async fn a_reaped_emulator_stays_listed_until_the_next_prepare() {
+async fn a_link_lost_during_the_state_read_keeps_the_record() {
+    let h = harness(FakeLinuxBoxOptions::default(), json!({})).await;
+    let first = h.make(DeviceHostKind::Box);
+    h.prepare(&first).await.unwrap();
+    h.boot(&first, "keep").await;
+    first.dispose().await.unwrap();
+    let read_file = h.r#box.connection.read_file.borrow().clone();
+    let lost = Cell::new(false);
+    h.r#box.connection.read_file.replace(Rc::new(move |path, options| {
+        if path.ends_with("/android-host.json") && !lost.replace(true) {
+            return Box::pin(async { Err(disconnected_error().into()) });
+        }
+        read_file(path, options)
+    }));
+    let second = h.make(DeviceHostKind::Box);
+    let error = h.prepare(&second).await.unwrap_err();
+    assert!(error.message().contains("not connected"), "{error:?}");
+    h.prepare(&second).await.unwrap();
+    assert_eq!(second.capacity().used, 1);
+    second.teardown().await.unwrap();
+}
+
+/// an emulator stopped on reattach because no lease holds it is no longer listed and frees its slot
+#[rt::test]
+#[cfg_attr(target_os = "macos", ignore = "this machine plays a Linux box")]
+async fn an_emulator_stopped_on_reattach_frees_its_slot() {
     let h = harness(FakeLinuxBoxOptions::default(), json!({})).await;
     let host = h.make(DeviceHostKind::Box);
     h.prepare(&host).await.unwrap();
@@ -361,10 +388,34 @@ async fn a_reaped_emulator_stays_listed_until_the_next_prepare() {
     let pid = h.pid_of(&booted.device_id).await;
     h.leases.borrow_mut().clear();
     h.prepare(&host).await.unwrap();
-    assert!(wait_for_exit(pid, 5_000, None, None).await.unwrap(), "the unheld emulator was stopped");
-    assert_eq!(host.capacity().used, 1);
-    h.prepare(&host).await.unwrap();
+    assert!(wait_for_exit(pid, 5_000, None, None).await.unwrap());
     assert_eq!(host.capacity().used, 0);
+    assert!(!host.list_devices(None).await.unwrap().iter().any(|device| device.booted));
+    host.teardown().await.unwrap();
+}
+
+/// the device tools' checks read working while they install
+#[rt::test]
+#[cfg_attr(target_os = "macos", ignore = "this machine plays a Linux box")]
+async fn the_tools_checks_read_working_while_they_install() {
+    let h = harness(FakeLinuxBoxOptions::default(), json!({})).await;
+    let host = h.make(DeviceHostKind::Box);
+    h.prepare(&host).await.unwrap();
+    let package = join(&[&h.r#box.root, "tools", "node_modules", "agent-device", "package.json"]);
+    fs::write_file(&package, r#"{"name":"agent-device","version":"0.0.0"}"#).await.unwrap();
+    let cancel = AbortController::new();
+    let working: Rc<RefCell<Vec<String>>> = Rc::default();
+    let (seen, watched, abort) = (working.clone(), host.clone(), cancel.clone());
+    let on_progress: ProgressFn = Rc::new(move |progress| {
+        if progress.step == "tools" && progress.state == DeviceHostProgressState::Running {
+            let checks = watched.readiness().checks.into_iter().filter(|check| check.state == DeviceReadinessState::Working);
+            seen.replace(checks.map(|check| check.id).collect());
+            abort.abort();
+        }
+    });
+    assert!(host.prepare(h.link(), &cancel.signal(), Some(on_progress)).await.is_err());
+    working.borrow_mut().sort();
+    assert_eq!(*working.borrow(), ["tool:agent-device", "tool:expo-device-hub"]);
     host.teardown().await.unwrap();
 }
 

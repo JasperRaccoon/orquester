@@ -5,11 +5,12 @@
 //!   like the local runner it answers `-1` when the program could not start (the box link down included).
 //! - `spawn_detached` starts a program with `setsid` in its own session (it outlives the exec, the box link and this daemon), output
 //!   appended to a 0600 log file in the box; its pid is its group.
-//! - `/proc` reads, signals and port checks are small `cat`/`kill` execs. Unlike `exec`, they fail when the box cannot be reached, so
-//!   an unreachable box never reads as "the process is gone".
+//! - `/proc` reads, signals and port checks are small `cat`/`kill` execs. Unlike `exec`, they and the file reads fail when the box
+//!   cannot be reached, so an unreachable box never reads as "the process is gone" or "there is no such file".
 //! - Downloads run `curl` in the box and check the pinned SHA-256 there (`sha256sum`).
 use async_trait::async_trait;
 use orq_api_5::api_pkg::{BoxFsMkdirParams, BoxFsRenameParams, BoxFsRmParams, BoxFsStatParams, BoxPathParams, box_methods};
+use orq_boxes_client_1::boxes::client::mux::BOX_DISCONNECTED;
 use orq_boxes_1::boxes::contracts::{
     BoxConnection, BoxConnectionExt, BoxExecOptions, BoxExit, BoxProcess, BoxProcessExt, BoxReadFileOptions, BoxRequestOptions, BoxWriteFileOptions,
 };
@@ -151,7 +152,12 @@ impl DeviceExecutor for BoxExecutor {
             }
             rt::Result::<String>::Ok(text)
         };
-        Ok(read.await.ok())
+        match read.await {
+            Ok(text) => Ok(Some(text)),
+            // The link may be back already: its loss is no answer about the file.
+            Err(error) if error.code() == Some(BOX_DISCONNECTED) || !(self.link)()?.connected() => Err(error),
+            Err(_) => Ok(None),
+        }
     }
     async fn write_text(&self, path: &str, text: &str, mode: Option<u32>) -> rt::Result<()> {
         (self.link)()?.write_file(path, text.into(), BoxWriteFileOptions { mode: mode.map(i64::from), mkdirs: Some(true) }).await

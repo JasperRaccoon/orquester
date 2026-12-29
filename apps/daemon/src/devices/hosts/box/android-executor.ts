@@ -7,14 +7,16 @@
  *   start (the box link down included).
  * - `spawnDetached` starts a program with `setsid` in its own session (it outlives the exec, the box
  *   link and this daemon), output appended to a 0600 log file in the box; its pid is its group.
- * - `/proc` reads, signals and port checks are small `cat`/`kill` execs. Unlike `exec`, they reject
- *   when the box cannot be reached, so an unreachable box never reads as "the process is gone".
+ * - `/proc` reads, signals and port checks are small `cat`/`kill` execs. Unlike `exec`, they and the
+ *   file reads reject when the box cannot be reached, so an unreachable box never reads as "the
+ *   process is gone" or "there is no such file".
  * - Downloads run `curl` in the box and check the pinned SHA-256 there (`sha256sum`).
  */
 
 import { posix } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 
+import { BOX_DISCONNECTED } from "../../../boxes/client/mux.ts";
 import type { BoxConnection } from "../../../boxes/contracts.ts";
 import type { DownloadFn } from "../../toolchain/download.ts";
 import { type ExecFn, type ExecOptions, type ExecResult, splitLines } from "../../android/exec.ts";
@@ -83,13 +85,6 @@ export function boxExecutor(link: () => BoxConnection): DeviceExecutor {
   const kill = async (target: string, signal: NodeJS.Signals): Promise<boolean> =>
     (await read("/bin/sh", ["-c", 'kill -s "$1" -- "$2" 2> /dev/null', "orq-kill", signal.replace(/^SIG/, ""), target])).exitCode === 0;
 
-  const download: DownloadFn = async (file, dest, options) => {
-    const result = await exec("/bin/sh", ["-c", DOWNLOAD_SCRIPT, "orq-download", file.url, dest, file.sha256], { signal: options.signal, timeoutMs: 30 * 60_000 });
-    options.signal.throwIfAborted();
-    if (result.exitCode !== 0) throw new Error(`Downloading ${file.url} in the box failed: ${result.stderr.trim().split("\n").at(-1) || `exit ${result.exitCode}`}`);
-    if (file.size) options.onProgress?.(file.size, file.size);
-  };
-
   return {
     get where() {
       return `box:${link().boxId}`;
@@ -97,11 +92,9 @@ export function boxExecutor(link: () => BoxConnection): DeviceExecutor {
     exec,
 
     async spawnDetached(command, args, options) {
-      const env: Record<string, string> = {};
-      for (const [key, value] of Object.entries(options.env)) if (value !== undefined) env[key] = value;
       const result = await runInBox(link, "/bin/sh", ["-c", DETACH_SCRIPT, "orq-detach", options.logPath, command, ...args], {
-        env,
-        ...(options.cwd ?? env.HOME ? { cwd: options.cwd ?? env.HOME } : {}),
+        env: options.env,
+        cwd: options.cwd ?? options.env.HOME,
         timeoutMs: PROC_READ_MS
       });
       const pid = Number(result.stdout.trim().split("\n").at(-1));
@@ -115,7 +108,9 @@ export function boxExecutor(link: () => BoxConnection): DeviceExecutor {
         let text = "";
         for await (const chunk of stream) text += typeof chunk === "string" ? chunk : (chunk as Buffer).toString("utf8");
         return text;
-      } catch {
+      } catch (error) {
+        // The link may be back already: its loss is no answer about the file.
+        if ((error as { code?: unknown }).code === BOX_DISCONNECTED || !link().connected) throw error;
         return null;
       }
     },
@@ -190,20 +185,33 @@ export function boxExecutor(link: () => BoxConnection): DeviceExecutor {
       return !(await listening()).has(port);
     },
 
-    async pickFreePort() {
-      const taken = await listening();
-      for (let tries = 0; tries < 200; tries++) {
-        const port = HUB_PORT_MIN + Math.floor(Math.random() * HUB_PORT_SPAN);
-        if (!taken.has(port)) return port;
-      }
-      throw new Error("no free port in the box");
-    },
+    pickFreePort: () => pickHubPort(listening, "no free port in the box"),
 
     async memAvailable() {
       return parseMemAvailable((await read("cat", ["/proc/meminfo"])).stdout);
     },
 
-    download
+    download: scriptDownload(exec, DOWNLOAD_SCRIPT, "in the box")
+  };
+}
+
+/** A hub port not in `listening()`; rejects with `none`. */
+export async function pickHubPort(listening: () => Promise<ReadonlySet<number>>, none: string): Promise<number> {
+  const taken = await listening();
+  for (let tries = 0; tries < 200; tries++) {
+    const port = HUB_PORT_MIN + Math.floor(Math.random() * HUB_PORT_SPAN);
+    if (!taken.has(port)) return port;
+  }
+  throw new Error(none);
+}
+
+/** A {@link DownloadFn} that runs `script` with the url, the destination and the SHA-256; `place` ("in the box") is for its error. */
+export function scriptDownload(exec: ExecFn, script: string, place: string): DownloadFn {
+  return async (file, dest, options) => {
+    const result = await exec("/bin/sh", ["-c", script, "orq-download", file.url, dest, file.sha256], { signal: options.signal, timeoutMs: 30 * 60_000 });
+    options.signal.throwIfAborted();
+    if (result.exitCode !== 0) throw new Error(`Downloading ${file.url} ${place} failed: ${result.stderr.trim().split("\n").at(-1) || `exit ${result.exitCode}`}`);
+    if (file.size) options.onProgress?.(file.size, file.size);
   };
 }
 

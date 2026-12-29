@@ -25,13 +25,9 @@ import type { BoxConnection } from "../../../boxes/contracts.ts";
 import type { ExecResult } from "../../android/exec.ts";
 import type { DeviceExecutor } from "../../android/executor.ts";
 import type { ProcStat, TcpRow } from "../../android/procs.ts";
-import type { DownloadFn } from "../../toolchain/download.ts";
-import { boxExecutor } from "./android-executor.ts";
+import { boxExecutor, pickHubPort, scriptDownload } from "./android-executor.ts";
 
 const PROC_READ_MS = 20_000;
-/** Ports the hub may take on the Mac (as in a Linux box). */
-const HUB_PORT_MIN = 20_000;
-const HUB_PORT_SPAN = 10_000;
 
 /**
  * Node starts `$2 $3…` in its own session (`detached: true`: setsid) with output appended to `$1`
@@ -199,13 +195,6 @@ export function boxDarwinExecutor(link: () => BoxConnection): DeviceExecutor {
   const tcpRows = async (): Promise<TcpRow[]> => parseNetstatTcp((await read("/usr/sbin/netstat", ["-an", "-p", "tcp"])).stdout);
   const listening = async (): Promise<Set<number>> => new Set((await tcpRows()).filter((row) => row.state === "0A").map((row) => row.localPort));
 
-  const download: DownloadFn = async (file, dest, options) => {
-    const result = await base.exec("/bin/sh", ["-c", DARWIN_DOWNLOAD_SCRIPT, "orq-download", file.url, dest, file.sha256], { signal: options.signal, timeoutMs: 30 * 60_000 });
-    options.signal.throwIfAborted();
-    if (result.exitCode !== 0) throw new Error(`Downloading ${file.url} on the Mac failed: ${result.stderr.trim().split("\n").at(-1) || `exit ${result.exitCode}`}`);
-    if (file.size) options.onProgress?.(file.size, file.size);
-  };
-
   return {
     get where() {
       return base.where;
@@ -213,10 +202,11 @@ export function boxDarwinExecutor(link: () => BoxConnection): DeviceExecutor {
     exec: base.exec,
 
     async spawnDetached(command, args, options) {
-      const env: Record<string, string> = {};
-      for (const [key, value] of Object.entries(options.env)) if (value !== undefined) env[key] = value;
-      const cwd = options.cwd ?? env.HOME;
-      const result = await base.exec("/bin/sh", ["-c", DARWIN_DETACH_SCRIPT, "orq-detach", options.logPath, command, ...args], { env, ...(cwd ? { cwd } : {}), timeoutMs: PROC_READ_MS });
+      const result = await base.exec("/bin/sh", ["-c", DARWIN_DETACH_SCRIPT, "orq-detach", options.logPath, command, ...args], {
+        env: options.env,
+        cwd: options.cwd ?? options.env.HOME,
+        timeoutMs: PROC_READ_MS
+      });
       const pid = Number(result.stdout.trim().split("\n").at(-1));
       if (result.exitCode !== 0 || !Number.isInteger(pid) || pid <= 1) throw new Error(`${posix.basename(command)} did not start on the Mac: ${result.stderr.trim() || `exit ${result.exitCode}`}`);
       return pid;
@@ -261,19 +251,12 @@ export function boxDarwinExecutor(link: () => BoxConnection): DeviceExecutor {
       return !(await listening()).has(port);
     },
 
-    async pickFreePort() {
-      const taken = await listening();
-      for (let tries = 0; tries < 200; tries++) {
-        const port = HUB_PORT_MIN + Math.floor(Math.random() * HUB_PORT_SPAN);
-        if (!taken.has(port)) return port;
-      }
-      throw new Error("no free port on the Mac");
-    },
+    pickFreePort: () => pickHubPort(listening, "no free port on the Mac"),
 
     async memAvailable() {
       return parseVmStat((await read("/usr/bin/vm_stat", [])).stdout);
     },
 
-    download
+    download: scriptDownload(base.exec, DARWIN_DOWNLOAD_SCRIPT, "on the Mac")
   };
 }

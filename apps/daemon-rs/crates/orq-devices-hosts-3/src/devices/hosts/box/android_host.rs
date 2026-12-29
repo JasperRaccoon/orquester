@@ -83,7 +83,7 @@ use orq_devices_hosts_2::devices::hosts::r#box::android_darwin::{
     mac_android_capacity_basis, mac_android_checks, mac_android_root, mac_base_env, mac_basics_detail, mac_profile, mac_unchecked_checks,
     parse_mac_android_probe,
 };
-use orq_devices_hosts_2::devices::hosts::r#box::host::DEADLINE_MARGIN_MS;
+use orq_devices_hosts_2::devices::hosts::r#box::host::{DEADLINE_MARGIN_MS, provisioning_detail};
 use orq_devices_hosts_2::devices::hosts::r#box::local_agent_device::{EnsureLocalAgentDeviceInput, ensure_local_agent_device, local_agent_device_entry};
 use orq_devices_hosts_2::devices::hosts::r#box::problems::{UnreachableOs, unreachable_problem};
 use orq_devices_hosts_2::devices::hosts::r#box::shared_load::{MachineDeviceLoad, NO_LOAD};
@@ -102,33 +102,19 @@ use std::future::Future;
 use std::ops::{Deref, DerefMut};
 use std::rc::{Rc, Weak};
 
-/// Production command and polling deadlines.
-#[derive(Clone, Copy)]
-struct BoxAndroidTiming {
-    command_ms: i64,
-    install_ms: i64,
-    /// The SDK and system image download and install.
-    sdk_ms: i64,
-    /// A lease's boot to `sys.boot_completed`.
-    boot_ms: i64,
-    /// A golden snapshot's cold boot (per GPU mode tried).
-    golden_boot_ms: i64,
-    sample_ms: i64,
-    agent_check_ms: i64,
-    /// A teardown's wait for boots in flight.
-    teardown_wait_ms: i64,
-}
-
-const TIMING: BoxAndroidTiming = BoxAndroidTiming {
-    command_ms: 2 * 60_000,
-    install_ms: 15 * 60_000,
-    sdk_ms: 45 * 60_000,
-    boot_ms: 5 * 60_000,
-    golden_boot_ms: 4 * 60_000,
-    sample_ms: 15_000,
-    agent_check_ms: 30_000,
-    teardown_wait_ms: 2 * 60_000,
-};
+// Command and polling deadlines.
+const COMMAND_MS: i64 = 2 * 60_000;
+const INSTALL_MS: i64 = 15 * 60_000;
+/// The SDK and system image download and install.
+const SDK_MS: i64 = 45 * 60_000;
+/// A lease's boot to `sys.boot_completed`.
+const BOOT_MS: i64 = 5 * 60_000;
+/// A golden snapshot's cold boot (per GPU mode tried).
+const GOLDEN_BOOT_MS: i64 = 4 * 60_000;
+const SAMPLE_MS: i64 = 15_000;
+const AGENT_CHECK_MS: i64 = 30_000;
+/// A teardown's wait for boots in flight.
+const TEARDOWN_WAIT_MS: i64 = 2 * 60_000;
 
 rt::string_enum! {
     /// [`BoxAndroidHostDeps::os`].
@@ -272,7 +258,7 @@ pub struct BoxAndroidHost {
     local_cli: RefCell<Option<String>>,
     /// The hub's and agent-device's installed versions; `None` until read.
     tool_versions: RefCell<Option<(Option<String>, Option<String>)>>,
-    /// By serial. TS shares one record object: whoever changes a record changes it here, and "still this record" compares the pid (`stop_record`).
+    /// By serial. Whoever changes a record changes it here: what callers hold are copies.
     emulators: RefCell<IndexMap<String, EmulatorRecord>>,
     /// Open proxied streams per device.
     viewers: RefCell<IndexMap<String, i64>>,
@@ -463,7 +449,7 @@ impl BoxAndroidHost {
         if !in_flight.is_empty() {
             let waited = Deferred::new();
             let expired = waited.clone();
-            let timer = set_timeout(TIMING.teardown_wait_ms, move || {
+            let timer = set_timeout(TEARDOWN_WAIT_MS, move || {
                 expired.resolve(());
             });
             let settled = rt::spawn(async move {
@@ -476,7 +462,7 @@ impl BoxAndroidHost {
         if let Some(layout) = layout.filter(|_| self.connected() && self.env.borrow().is_some()) {
             let records: Vec<EmulatorRecord> = self.emulators.borrow().values().cloned().collect();
             for record in &records {
-                if let Err(error) = self.stop_record(record, true).await {
+                if let Err(error) = self.stop_record(record).await {
                     self.warn(format!("stopping {} on {} failed {}", record.serial, self.id, error.message()));
                 }
             }
@@ -700,7 +686,7 @@ impl DeviceHost for BoxAndroidHost {
     async fn shutdown(&self, device_id: &str, _signal: Option<&AbortSignal>) -> rt::Result<()> {
         let record = self.emulators.borrow().get(device_id).cloned();
         match record {
-            Some(record) => self.stop_record(&record, true).await,
+            Some(record) => self.stop_record(&record).await,
             None => Ok(()),
         }
     }
@@ -711,7 +697,7 @@ impl DeviceHost for BoxAndroidHost {
         // Only the emulator booted for THIS lease: a lost lease's serial may name a golden boot now.
         let record = self.emulators.borrow().get(device_id).cloned();
         match record.filter(|record| !record.golden && record.lease_id.as_ref() == Some(&lease.id)) {
-            Some(record) => self.stop_record(&record, true).await,
+            Some(record) => self.stop_record(&record).await,
             None => Ok(()),
         }
     }
@@ -725,7 +711,7 @@ impl DeviceHost for BoxAndroidHost {
         let Some(layout) = layout.filter(|_| self.env.borrow().is_some()) else {
             return refuse(Code::PlatformNotReady, format!("{label} is not ready yet."));
         };
-        let limits = self.limits(options.signal.as_ref(), options.timeout_ms.unwrap_or(TIMING.command_ms));
+        let limits = self.limits(options.signal.as_ref(), options.timeout_ms.unwrap_or(COMMAND_MS));
         let result = (self.x.exec())(adb_path(&layout.sdk), args.to_vec(), limits).await?;
         if result.exit_code == -1 {
             return refuse(Code::Unavailable, format!("adb could not run on {label}: {}", last_line(&result)));
@@ -969,7 +955,7 @@ impl BoxAndroidHost {
             let provider = (self.deps.record)().map_or_else(|| "byo".to_owned(), |record| record.provider.clone());
             (box_android_root(&provider, &home), ANDROID_PROBE_SCRIPT)
         };
-        let limits = ExecOptions { signal: signal.cloned(), timeout_ms: Some(TIMING.command_ms), ..Default::default() };
+        let limits = ExecOptions { signal: signal.cloned(), timeout_ms: Some(COMMAND_MS), ..Default::default() };
         let result = self.exec("/bin/sh", &["-c", script, "probe", &root], limits).await?;
         if result.exit_code != 0 {
             return Err(Error::new(format!("the probe did not run: {}", or_exit(output_tail(&result.stderr, None), result.exit_code))));
@@ -1106,7 +1092,7 @@ impl BoxAndroidHost {
         self.set_detail("Installing ffmpeg…");
         let options = ExecOptions {
             signal: Some(signal.clone()),
-            timeout_ms: Some(TIMING.install_ms),
+            timeout_ms: Some(INSTALL_MS),
             on_line: Some(self.line_reporter("ffmpeg", "Installing ffmpeg")),
             ..Default::default()
         };
@@ -1126,7 +1112,7 @@ impl BoxAndroidHost {
         self.step("tools", label, DeviceHostProgressState::Running, 12, None);
         self.set_detail("Installing the device tools…");
         write_box_tool_locks(&*self.link()?, &layout.tools).await?;
-        let mut options = self.limits(Some(signal), TIMING.install_ms);
+        let mut options = self.limits(Some(signal), INSTALL_MS);
         options.env.get_or_insert_default().insert("TOOLS".to_owned(), layout.tools.clone());
         options.on_line = Some(self.line_reporter("tools", label));
         let result = self.exec("/bin/sh", &["-c", &INSTALL_TOOLS_SCRIPT], options).await?;
@@ -1193,7 +1179,7 @@ impl BoxAndroidHost {
             executor: Some(self.x.clone()),
             platform: self.mac().then_some(SdkHostPlatform::DarwinArm64),
         };
-        let signal = AbortSignal::any(&[signal.clone(), AbortSignal::timeout(TIMING.sdk_ms)]);
+        let signal = AbortSignal::any(&[signal.clone(), AbortSignal::timeout(SDK_MS)]);
         let paths = sdk_paths(&layout);
         install_cmdline_tools(&paths, &deps, &signal, report.clone()).await?;
         accept_licenses(&paths, &deps, &signal).await?;
@@ -1335,7 +1321,7 @@ impl BoxAndroidHost {
             executor: Some(self.x.clone()),
             gpu: Some(gpu.to_owned()),
             snapshot_name: Some(BOX_GOLDEN_SNAPSHOT.to_owned()),
-            boot_timeout_ms: Some(TIMING.golden_boot_ms),
+            boot_timeout_ms: Some(GOLDEN_BOOT_MS),
             density: Some(avd_hardware(profile).density as f64),
             cutout_density: device_density.filter(|density| *density != 0.0),
             check_render: hardware.then(|| -> CheckRenderFn {
@@ -1545,7 +1531,7 @@ impl BoxAndroidHost {
         self.persist_state().await;
         for emulator in &plan.reap {
             self.deps.logger.info(&format!("[devices] {}: stopping {} ({}): no lease holds it", self.id, emulator.serial, emulator.profile));
-            let _ = self.stop_record(emulator, false).await;
+            let _ = self.stop_record(emulator).await;
         }
         Ok(())
     }
@@ -1696,8 +1682,7 @@ impl BoxAndroidHost {
                     Box::pin(async move { Ok(emulator_log_failure(&x.read_text(&log).await?.unwrap_or_default())) })
                 })),
                 signal: signal.clone(),
-                timeout_ms: TIMING.boot_ms,
-                poll_ms: Some(1_000),
+                timeout_ms: BOOT_MS,
             })
             .await?;
             let limits = ExecOptions { env: Some(env.clone()), timeout_ms: Some(30_000), ..Default::default() };
@@ -1708,7 +1693,7 @@ impl BoxAndroidHost {
         if started.is_err() {
             reserved.release();
             if let Some(record) = recorded.take() {
-                let _ = self.stop_record(&record, true).await;
+                let _ = self.stop_record(&record).await;
             } else if let Some(pgid) = launched.get() {
                 let _ = signal_launcher(&*self.x, pgid, &marker, SIGKILL).await;
             }
@@ -1728,9 +1713,8 @@ impl BoxAndroidHost {
         Ok(booted)
     }
 
-    /// `held`: `record` is one of `emulators`. A record read from the state file is another object in TS, so one
-    /// held under its serial stays until the next prepare finds its process gone.
-    async fn stop_record(&self, record: &EmulatorRecord, held: bool) -> rt::Result<()> {
+    /// `record` may be the state file's copy of the one in `emulators`.
+    async fn stop_record(&self, record: &EmulatorRecord) -> rt::Result<()> {
         let layout = self.layout()?;
         let serial = &record.serial;
         let how = stop_emulator(StopEmulatorDeps {
@@ -1749,7 +1733,7 @@ impl BoxAndroidHost {
         if how == EmulatorStop::Sigkill {
             self.warn(format!("{serial} on {} needed SIGKILL to stop", self.id));
         }
-        if held && self.emulators.borrow().get(serial).is_some_and(|current| current.pid == record.pid) {
+        if self.emulators.borrow().get(serial).is_some_and(|current| current.pid == record.pid) {
             self.emulators.borrow_mut().shift_remove(serial);
         }
         let watched = self.viewers.borrow_mut().shift_remove(serial);
@@ -1991,12 +1975,12 @@ impl BoxAndroidHost {
             return;
         }
         let (sampling, checking) = (self.this.clone(), self.this.clone());
-        let sample = set_interval(TIMING.sample_ms, move || {
+        let sample = set_interval(SAMPLE_MS, move || {
             if let Some(host) = sampling.upgrade() {
                 rt::spawn(async move { host.sample().await }).detach();
             }
         });
-        let check = set_interval(TIMING.agent_check_ms, move || {
+        let check = set_interval(AGENT_CHECK_MS, move || {
             if let Some(host) = checking.upgrade() {
                 rt::spawn(async move { host.check_agent_device().await }).detach();
             }
@@ -2084,20 +2068,6 @@ impl BoxAndroidHost {
         for listener in listeners {
             listener(progress.clone());
         }
-    }
-}
-
-/// What a box being set up is doing now (its running setup step).
-fn provisioning_detail(record: &StoredBox) -> String {
-    let running = record.setup.iter().flatten().find(|step| step.state == "running");
-    match running.map(|step| step.id.as_str()) {
-        Some("create") => format!("Renting a Linux host ({})…", record.size_label.as_ref().unwrap_or(&record.size)),
-        Some("connect") => "Waiting for the host to start…".to_owned(),
-        Some("devices") => {
-            let message = running.and_then(|step| step.message.as_ref()?.as_deref()).filter(|message| !message.is_empty());
-            message.map_or_else(|| "Preparing the host…".to_owned(), |message| format!("Preparing: {message}"))
-        }
-        _ => "Setting up the host…".to_owned(),
     }
 }
 
@@ -2325,9 +2295,10 @@ pub(super) fn still_ours(
     })
 }
 
-/// What a finished lease boot answers: the screen is the AVD's config's.
+/// What a finished lease boot answers: the screen is the AVD's config's. The device runs: a link lost here only leaves its screen
+/// unnamed.
 pub(super) async fn booted_device(x: &dyn DeviceExecutor, avd_home: &str, profile: &DeviceProfile, record: EmulatorRecord) -> rt::Result<DeviceBootResult> {
-    let config = x.read_text(&posix::join(&[&avd_dir(avd_home, &profile.id), "config.ini"])).await?.unwrap_or_default();
+    let config = x.read_text(&posix::join(&[&avd_dir(avd_home, &profile.id), "config.ini"])).await.ok().flatten().unwrap_or_default();
     Ok(DeviceBootResult {
         stream: DeviceStreamInfo { kind: DeviceStreamKind::ServeEmu, device_param: record.serial.clone() },
         device_id: record.serial,
@@ -2405,10 +2376,20 @@ pub(super) fn helper_checks(local_cli: bool, hub: Option<&HubSupervisor>, agent:
     ]
 }
 
+/// Whether `step` works on the check `id`: some steps are not named like their checks.
+fn works_on(step: &str, id: &str) -> bool {
+    match step {
+        "tools" => id == "tool:expo-device-hub" || id == "tool:agent-device",
+        "android-sdk" => id == "android-sdk" || id == "system-image",
+        "avds" => id.starts_with("avd:"),
+        _ => id.starts_with(step),
+    }
+}
+
 /// The checks of what is being worked on now read `working`.
-pub(super) fn mark_working(mut checks: Vec<DeviceReadinessCheck>, working: Option<&str>) -> Vec<DeviceReadinessCheck> {
-    if let Some(working) = working {
-        for check in checks.iter_mut().filter(|check| check.id.starts_with(working)) {
+pub(super) fn mark_working(mut checks: Vec<DeviceReadinessCheck>, step: Option<&str>) -> Vec<DeviceReadinessCheck> {
+    if let Some(step) = step {
+        for check in checks.iter_mut().filter(|check| works_on(step, &check.id)) {
             check.state = DeviceReadinessState::Working;
         }
     }
