@@ -104,14 +104,6 @@ impl ExpressionPathKey {
             ExpressionPathKey::Index(_) => None,
         }
     }
-
-    /// The index when the segment is a number, else `None`.
-    pub fn as_index(&self) -> Option<u64> {
-        match self {
-            ExpressionPathKey::Key(_) => None,
-            ExpressionPathKey::Index(index) => Some(*index),
-        }
-    }
 }
 
 /// `String(key)`.
@@ -127,12 +119,6 @@ impl std::fmt::Display for ExpressionPathKey {
 impl From<&str> for ExpressionPathKey {
     fn from(key: &str) -> Self {
         ExpressionPathKey::Key(key.to_owned())
-    }
-}
-
-impl From<u64> for ExpressionPathKey {
-    fn from(index: u64) -> Self {
-        ExpressionPathKey::Index(index)
     }
 }
 
@@ -392,19 +378,9 @@ fn describe_token(token: Option<&Token>) -> String {
     }
 }
 
-/// How many arguments a filter takes: least and most.
-fn filter_arity(name: ExpressionFilterName) -> (usize, usize) {
-    match name {
-        ExpressionFilterName::Default | ExpressionFilterName::Lines => (1, 1),
-        ExpressionFilterName::Json
-        | ExpressionFilterName::Compact
-        | ExpressionFilterName::Trim
-        | ExpressionFilterName::First
-        | ExpressionFilterName::Last
-        | ExpressionFilterName::Length
-        | ExpressionFilterName::Upper
-        | ExpressionFilterName::Lower => (0, 0),
-    }
+/// How many arguments a filter takes.
+fn filter_arity(name: ExpressionFilterName) -> usize {
+    usize::from(matches!(name, ExpressionFilterName::Default | ExpressionFilterName::Lines))
 }
 
 fn check_key(key: &str) -> Syntax<()> {
@@ -542,13 +518,9 @@ fn parse_expression(src: &[u16], start: usize, from: usize, to: usize) -> Syntax
                 return Err(format!("Expected \")\", found {}", describe_token(close)));
             }
         }
-        let (min, max) = filter_arity(name);
-        if args.len() < min || args.len() > max {
-            if max == 0 {
-                return Err(format!("The filter \"{name}\" takes no arguments"));
-            }
-            let count = if min == max { min.to_string() } else { format!("{min}–{max}") };
-            return Err(format!("The filter \"{name}\" takes {count} argument{}", if max == 1 { "" } else { "s" }));
+        let arity = filter_arity(name);
+        if args.len() != arity {
+            return Err(format!("The filter \"{name}\" takes {}", if arity == 1 { "1 argument" } else { "no arguments" }));
         }
         if name == ExpressionFilterName::Lines && !matches!(args.first(), Some(ExpressionLiteral::Number(n)) if num::is_safe_integer(*n) && *n >= 0.0) {
             return Err("lines(n) takes a whole number, e.g. lines(20)".into());
@@ -558,11 +530,7 @@ fn parse_expression(src: &[u16], start: usize, from: usize, to: usize) -> Syntax
 
     let rest = tokens.peek();
     if rest.is_some() {
-        return Err(if is_punct(rest, '|') {
-            "Unexpected \"|\"".into()
-        } else {
-            format!("Unexpected {} — use \"|\" before a filter", describe_token(rest))
-        });
+        return Err(format!("Unexpected {} — use \"|\" before a filter", describe_token(rest)));
     }
     let end = to + 2;
     let source = str16::trim(&str16::from_units(&src[from..to])).to_owned();
@@ -924,19 +892,15 @@ fn evaluate<'a>(expr: &TemplateExpression, ctx: &'a ExpressionContext) -> Evalua
     Evaluated { value, missing, warnings }
 }
 
-/// `RenderOptions.escapeValue`.
-pub type EscapeValue<'a> = Box<dyn Fn(&str) -> String + 'a>;
 /// `RenderOptions.insertValue`: the evaluated value (`None` when missing) and the expression it came from.
 pub type InsertValue<'a> = Box<dyn Fn(Option<&Value>, &TemplateExpression) -> String + 'a>;
 
 /// Options of `render_template`. The hooks run synchronously, so they may borrow from the caller.
 #[derive(Default)]
 pub struct RenderOptions<'a> {
-    /// Applied to every inserted value (e.g. `escape_prompt_variables` before the `{variables}` pass).
-    pub escape_value: Option<EscapeValue<'a>>,
     /// Turns an evaluated expression's value into the text inserted, in place of the default
-    /// (`expression_value_to_text`, then `escape_value`): it knows which expression the value came from,
-    /// so it can treat some sources differently (an agent prompt frames untrusted data).
+    /// (`expression_value_to_text`): it knows which expression the value came from, so it can treat some
+    /// sources differently (an agent prompt frames untrusted data).
     pub insert_value: Option<InsertValue<'a>>,
     /// Stop once the text is this many UTF-16 units long: it is cut there, `truncated` is set, and no
     /// expression after the cut is evaluated (nor warns). Unlimited when absent.
@@ -978,15 +942,10 @@ pub fn render_template(src: &str, ctx: &ExpressionContext, opts: RenderOptions<'
                 let result = evaluate(expr, ctx);
                 warnings.extend(result.warnings);
                 let value = result.value.as_deref();
-                if let Some(insert_value) = &opts.insert_value {
-                    text.push_str(&insert_value(value, expr));
-                } else {
-                    let inserted = expression_value_to_text(value);
-                    match &opts.escape_value {
-                        Some(escape_value) => text.push_str(&escape_value(&inserted)),
-                        None => text.push_str(&inserted),
-                    }
-                }
+                text.push_str(&match &opts.insert_value {
+                    Some(insert_value) => insert_value(value, expr),
+                    None => expression_value_to_text(value),
+                });
             }
         }
         if let Some(max) = opts.max_length {

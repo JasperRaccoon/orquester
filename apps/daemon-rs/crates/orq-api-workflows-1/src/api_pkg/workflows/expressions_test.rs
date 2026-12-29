@@ -238,13 +238,6 @@ fn broken_expressions_stay_as_written() {
     assert_eq!(result.warnings.len(), 1);
 }
 
-/// escapeValue applies to inserted values only
-#[test]
-fn escape_value_applies_to_inserted_values() {
-    let opts = RenderOptions { escape_value: Some(Box::new(|text| text.replace('{', "{{").replace('}', "}}"))), ..Default::default() };
-    assert_eq!(render_template("{date} {{ input.v }}", &with_input(json!({"v": "{diff}"})), opts).text, "{date} {{diff}}");
-}
-
 // --- safety ---
 
 /// never reads inherited properties
