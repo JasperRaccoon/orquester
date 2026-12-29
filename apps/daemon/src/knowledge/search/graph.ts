@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { readFile, stat } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import {
   KNOWLEDGE_GRAPH_MAX_NODES,
@@ -11,6 +11,7 @@ import {
   type KnowledgeGraphResponse
 } from "@orquester/api";
 import { isKnowledgeEntryId } from "@orquester/config";
+import { isFile } from "../../path-probes.ts";
 import type { KnowledgeGraphPort, KnowledgeStorePort } from "../ports.ts";
 import { type KnowledgeLogger, notifyListeners } from "../store/errors.ts";
 import { Bm25Index } from "./bm25.ts";
@@ -256,13 +257,6 @@ async function readJsonl(path: string, logger: KnowledgeLogger, what: string, di
   }
   if (bad > 0) logger.warn(`knowledge: skipped ${bad} unreadable line(s) in ${what}`);
   return out;
-}
-
-async function exists(path: string): Promise<boolean> {
-  return stat(path).then(
-    (s) => s.isFile(),
-    () => false
-  );
 }
 
 /** myKG's records parsed: the valid concepts and the edges between them. */
@@ -852,13 +846,13 @@ export class KnowledgeGraph implements KnowledgeGraphPort {
   /** Reads `nodes.jsonl` / `edges.jsonl` from `outputDir` (or its `output/`). Throws when there is no nodes file. */
   async load(outputDir: string): Promise<{ nodes: number; edges: number }> {
     const seq = ++this.loadSeq;
-    const dir = (await exists(join(outputDir, "nodes.jsonl"))) ? outputDir : join(outputDir, "output");
+    const dir = (await isFile(join(outputDir, "nodes.jsonl"))) ? outputDir : join(outputDir, "output");
     const nodesPath = join(dir, "nodes.jsonl");
     const edgesPath = join(dir, "edges.jsonl");
     const digest = createHash("sha256");
     const nodes = await readJsonl(nodesPath, this.logger, "nodes.jsonl", digest);
     digest.update("\u0001");
-    const edges = (await exists(edgesPath)) ? await readJsonl(edgesPath, this.logger, "edges.jsonl", digest) : [];
+    const edges = (await isFile(edgesPath)) ? await readJsonl(edgesPath, this.logger, "edges.jsonl", digest) : [];
     const contentDigest = digest.digest("hex");
     const { base, skipped } = parseGraph(nodes, edges);
     if (skipped > 0) this.logger.warn(`knowledge: skipped ${skipped} graph record(s) (unreadable, repeated, or an edge to an unknown concept)`);

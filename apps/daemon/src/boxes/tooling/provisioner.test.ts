@@ -8,7 +8,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { access, constants, mkdir, readFile, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { access, constants, mkdir, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { PassThrough, Readable } from "node:stream";
 import { type TestContext, test } from "node:test";
@@ -16,6 +16,7 @@ import { type TestContext, test } from "node:test";
 import { type BoxPathMap, type TsCheckerEngine, TS_RUST_PLUGIN_ID, boxPathMapFor } from "@orquester/api";
 import { boxToolingArchivePath, boxToolingCacheDir } from "@orquester/config";
 
+import { exists } from "../../path-probes.ts";
 import { createTsRustToolingPlugin, type TsRustToolingState } from "../../plugins/ts-rust/box-tooling.ts";
 import { NPM_REGISTRY, TS_CHECKER_ENGINE_SPECS } from "../../plugins/ts-rust/installer.ts";
 import { type FixtureTarball, makeTsRustTarball, tempRoot } from "../../plugins/testing.ts";
@@ -206,13 +207,6 @@ async function harness(t: TestContext, options: { state?: TsRustToolingState; co
     await rm(root, { recursive: true, force: true });
   });
   return h;
-}
-
-async function exists(path: string): Promise<boolean> {
-  return stat(path).then(
-    () => true,
-    () => false
-  );
 }
 
 async function listDir(path: string): Promise<string[]> {

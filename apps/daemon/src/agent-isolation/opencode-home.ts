@@ -19,8 +19,9 @@
  * did not prove the override effective.
  */
 
-import { mkdir, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { isFile } from "../path-probes.ts";
 import { cliOutput } from "./cli-output.ts";
 
 /** The variable that moves the home OpenCode reads `.opencode` from (OpenCode 1.18.34). */
@@ -65,14 +66,6 @@ export async function opencodeHomeConfigItems(home: string): Promise<string[]> {
     }
   }
   return out.sort();
-}
-
-async function isFile(path: string): Promise<boolean> {
-  try {
-    return (await stat(path)).isFile();
-  } catch {
-    return false;
-  }
 }
 
 export type OpencodeTestHomeProbe = { effective: true } | { effective: false; reason: string };

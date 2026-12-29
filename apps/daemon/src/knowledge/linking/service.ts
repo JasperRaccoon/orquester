@@ -106,6 +106,7 @@ import {
   type KnowledgeWorkerRecord
 } from "@orquester/config";
 import { errorText } from "../../error-text.ts";
+import { exists } from "../../path-probes.ts";
 import type { Clock } from "../../workflows/contracts.ts";
 import type {
   KnowledgeEntryChange,
@@ -1833,13 +1834,4 @@ function weekTokens(state: KnowledgeLinkingStateRecord | null, now: Date): { in:
     week.out += day.out;
   }
   return week;
-}
-
-async function exists(path: string): Promise<boolean> {
-  try {
-    await stat(path);
-    return true;
-  } catch {
-    return false;
-  }
 }

@@ -18,11 +18,12 @@
  * the model's listing.
  */
 
-import { mkdir, stat, writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { isValidCommandName, isValidSkillName } from "@orquester/api";
 import { claudePluginSkillName } from "./claude-names.ts";
 import { copyTree } from "../agent-profile/infra/tree.ts";
+import { isFile } from "../path-probes.ts";
 
 /** Claude's plugin-name rule (no `@`, `:`, whitespace or separators), kept to a plain slug. */
 const PLUGIN_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
@@ -66,7 +67,7 @@ export async function generateClaudeLocalPlugin(input: ClaudeLocalPluginInput): 
   });
   for (const skill of input.skills) {
     const skillFile = join(skill.sourceDir, "SKILL.md");
-    if (!(await stat(skillFile).then((st) => st.isFile()).catch(() => false))) {
+    if (!(await isFile(skillFile))) {
       throw new Error(`The skill "${skill.name}" has no SKILL.md in ${skill.sourceDir}.`);
     }
   }

@@ -8,13 +8,14 @@
 
 import { randomUUID } from "node:crypto";
 import { createWriteStream } from "node:fs";
-import { mkdir, readdir, rename, rm, stat } from "node:fs/promises";
+import { mkdir, readdir, rename, rm } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 
 import { boxToolingArchivePath, boxToolingCacheDir } from "@orquester/config";
 
+import { isFile } from "../../path-probes.ts";
 import { sha512Base64, sha512Digests } from "../../plugins/ts-rust/installer.ts";
 import type { ToolTarget } from "../contracts.ts";
 import { type ToolArtifact, ToolingStepError } from "./types.ts";
@@ -131,11 +132,4 @@ function abortable<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
       }
     );
   });
-}
-
-async function isFile(path: string): Promise<boolean> {
-  return stat(path).then(
-    (info) => info.isFile(),
-    () => false
-  );
 }

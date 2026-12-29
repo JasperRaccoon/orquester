@@ -36,6 +36,7 @@ import {
   readClaudePluginManifest,
   readJsonObject
 } from "../../../agent-isolation/claude-names.ts";
+import { exists } from "../../../path-probes.ts";
 import { SKILL_MENTION_PATTERN } from "./skill-dispatch.ts";
 
 type ClaudeSkillScope = "user" | "project" | "plugin";
@@ -364,15 +365,6 @@ async function readSkillSettings(input: { configDir?: string; cwd?: string }): P
     }
   }
   return { overrides: merged, enabledPlugins };
-}
-
-async function exists(path: string): Promise<boolean> {
-  try {
-    await fs.stat(path);
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 async function realPathOrUndefined(path: string): Promise<string | undefined> {

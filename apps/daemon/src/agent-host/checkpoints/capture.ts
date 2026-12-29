@@ -17,6 +17,7 @@ import { randomUUID } from "node:crypto";
 import { copyFile, rm, stat, utimes } from "node:fs/promises";
 import path from "node:path";
 
+import { exists } from "../../path-probes.ts";
 import { GitError, GitExitError, type GitRunner, type GitRunnerFiles } from "./git.ts";
 
 const CHECKPOINT_CAPTURE_OPERATION = "checkpoints.capture";
@@ -538,7 +539,7 @@ async function findUnstageableNestedRepos(
     }
     // boxes: the nested checkout lives where the repository does.
     const gitDir = path.join(cwd, entry, ".git");
-    const hasGitDir = remoteFiles !== null ? await remoteFiles.exists(gitDir).catch(() => false) : await pathExists(gitDir);
+    const hasGitDir = remoteFiles !== null ? await remoteFiles.exists(gitDir).catch(() => false) : await exists(gitDir);
     if (!hasGitDir) {
       continue;
     }
@@ -554,13 +555,4 @@ async function findUnstageableNestedRepos(
     }
   }
   return exclusions;
-}
-
-async function pathExists(target: string): Promise<boolean> {
-  try {
-    await stat(target);
-    return true;
-  } catch {
-    return false;
-  }
 }

@@ -28,6 +28,7 @@ import { fileURLToPath } from "node:url";
 import { WORKFLOW_LIMITS } from "@orquester/api";
 import { asRecord } from "@orquester/config/json";
 
+import { exists } from "../../path-probes.ts";
 import type {
   Clock,
   SandboxExit,
@@ -96,15 +97,6 @@ async function readJson(path: string): Promise<unknown> {
     return JSON.parse(await readFile(path, "utf8")) as unknown;
   } catch {
     return undefined;
-  }
-}
-
-async function exists(path: string): Promise<boolean> {
-  try {
-    await stat(path);
-    return true;
-  } catch {
-    return false;
   }
 }
 

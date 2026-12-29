@@ -59,9 +59,10 @@
 import { createHash, randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { watch as fsWatch } from "node:fs";
-import { appendFile, mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { KNOWLEDGE_WORKER_PART_MAX, knowledgeWorkerTextSize, type KnowledgeWorkerNextResponse, type KnowledgeWorkerSubmitResponse, type KnowledgeWorkerTask } from "@orquester/api";
+import { exists } from "../../path-probes.ts";
 import type { Clock } from "../../workflows/contracts.ts";
 
 export const INBOX_DIR = "agent_inbox";
@@ -120,14 +121,7 @@ export const nodeInboxFiles: InboxFiles = {
   writeFile: (path, text) => writeFile(path, text, { mode: 0o600 }),
   appendFile: (path, text) => appendFile(path, text, { mode: 0o600 }),
   rename: (from, to) => rename(from, to),
-  exists: async (path) => {
-    try {
-      await stat(path);
-      return true;
-    } catch {
-      return false;
-    }
-  },
+  exists,
   mkdir: async (dir) => {
     await mkdir(dir, { recursive: true });
   }

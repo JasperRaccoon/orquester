@@ -31,7 +31,7 @@
  * the Global `config.toml` (`inputs`).
  */
 
-import { chmod, copyFile, lstat, mkdir, readFile, symlink } from "node:fs/promises";
+import { chmod, copyFile, mkdir, readFile, symlink } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { parse as parseToml, stringify as stringifyToml } from "@decimalturn/toml-patch";
 import { daemonConfigDir } from "@orquester/config";
@@ -42,6 +42,7 @@ import { copyEntry } from "../../agent-profile/infra/tree.ts";
 import { readJsonObject } from "../../agent-isolation/claude-names.ts";
 import { grokSkillIgnoreList, renderGrokProfileConfigToml } from "../../agent-isolation/grok.ts";
 import { grokRuntimeConfig } from "../../agent-isolation/runtime-settings.ts";
+import { lexists } from "../../path-probes.ts";
 import type { GrokPreparedSection } from "../manifest/grok.ts";
 import type { SessionProfilePrepareContext, SessionProfilePrepareInputsContext, SessionProfilePreparer } from "../preparer.ts";
 import type { ResolvedMcpServer } from "../resolve.ts";
@@ -106,15 +107,6 @@ async function grokPluginName(root: string, fallback: string): Promise<string> {
     if (manifest !== null && typeof manifest.name === "string" && PLUGIN_NAME.test(manifest.name)) return manifest.name;
   }
   return fallback;
-}
-
-async function exists(path: string): Promise<boolean> {
-  try {
-    await lstat(path);
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 async function prepareGrok(ctx: SessionProfilePrepareContext<"grok">): Promise<GrokPreparedSection> {
@@ -190,7 +182,7 @@ async function prepareGrok(ctx: SessionProfilePrepareContext<"grok">): Promise<G
   // History and folder trust are shared with Global (absolute links: they point outside the dir).
   for (const name of ["sessions", "trusted_folders.toml"]) {
     const target = join(globalHome, name);
-    if (await exists(target)) await symlink(target, join(staging, name));
+    if (await lexists(target)) await symlink(target, join(staging, name));
     else ctx.logger.info(`Grok profile ${resolved.profileId}: ${target} does not exist yet; ${name} is not shared.`);
   }
 

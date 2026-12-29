@@ -78,6 +78,7 @@ import { readSkillFiles } from "../agent-profile/infra/markdown-items.ts";
 import { copyEntry, copyTree, isMissing } from "../agent-profile/infra/tree.ts";
 import type { PortableMcpServer } from "../agent-profile/adapters/types.ts";
 import { errorText } from "../error-text.ts";
+import { isFile } from "../path-probes.ts";
 import { SessionProfileError, sessionProfileErrors as errors } from "./errors.ts";
 import { CHECKOUT_ENTRY, PLUGIN_TREE_CAPS, SKILL_TREE_CAPS, measureTree, normalizeProfileModes, type ZipEntry } from "./files.ts";
 import { PROFILE_DIR_MODE, PROFILE_FILE_MODE, profileLayout, type ProfileLayout } from "./layout.ts";
@@ -236,7 +237,6 @@ interface MutationState {
 }
 
 function hasControlChars(value: string): boolean {
-  // eslint-disable-next-line no-control-regex
   return /[\u0000-\u001f\u007f]/.test(value);
 }
 
@@ -261,14 +261,6 @@ function without<T extends Record<string, unknown>>(value: T | undefined, drop: 
 async function dirHasEntries(path: string): Promise<boolean> {
   try {
     return (await readdir(path)).length > 0;
-  } catch {
-    return false;
-  }
-}
-
-async function fileExists(path: string): Promise<boolean> {
-  try {
-    return (await stat(path)).isFile();
   } catch {
     return false;
   }
@@ -433,9 +425,9 @@ export class SessionProfileStore {
       const { id, kind } = entry.record;
       const present =
         kind === "skill"
-          ? await fileExists(layout.skillFile(id))
+          ? await isFile(layout.skillFile(id))
           : kind === "command"
-            ? await fileExists(layout.commandFile(id))
+            ? await isFile(layout.commandFile(id))
             : kind === "plugin"
               ? await dirHasEntries(layout.pluginCacheDir(id))
               : true;

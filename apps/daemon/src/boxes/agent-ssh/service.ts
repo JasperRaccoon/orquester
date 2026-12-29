@@ -70,6 +70,7 @@ import {
 
 import { errorText } from "../../error-text.ts";
 import type { MachineSshAccessEntry, MachineSshAccessPort } from "../../machines/ports.ts";
+import { isFile } from "../../path-probes.ts";
 import { shellWord } from "../../shell-quote.ts";
 import type { BoxConnection, BoxHub, BoxRegistry } from "../contracts.ts";
 import type { ProjectBoxForward, ProjectBoxForwards } from "../temporary/project-forwards.ts";
@@ -176,13 +177,6 @@ async function ensureBoxDir(connection: BoxConnection, path: string): Promise<vo
   const info = await connection.request("fs.stat", { path }, { timeoutMs: BOX_REQUEST_TIMEOUT_MS });
   if (info?.kind === "dir") return;
   await connection.request("fs.mkdir", { path, recursive: true, mode: 0o700 }, { timeoutMs: BOX_REQUEST_TIMEOUT_MS });
-}
-
-async function isFile(path: string): Promise<boolean> {
-  return stat(path).then(
-    (info) => info.isFile(),
-    () => false
-  );
 }
 
 /** Write `content` atomically with `mode`, creating the parent dir (0700) when missing. */

@@ -19,6 +19,7 @@ import {
 } from "@orquester/config";
 import { writeFileAtomic } from "../agent-hooks.ts";
 import { stableStringify } from "../agent-profile/infra/hash.ts";
+import { exists } from "../path-probes.ts";
 
 /**
  * The secret-files vault store: `<appdir>/daemon/secret-files/`
@@ -474,15 +475,6 @@ function copyUpdatedBy(updatedBy: SecretFileUpdatedBy): SecretVaultUpdatedByReco
     ...(updatedBy.threadId !== undefined ? { threadId: updatedBy.threadId } : {}),
     ...(updatedBy.projectName !== undefined ? { projectName: updatedBy.projectName } : {})
   };
-}
-
-async function exists(path: string): Promise<boolean> {
-  try {
-    await stat(path);
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 function errorCode(error: unknown): string {

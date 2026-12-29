@@ -9,6 +9,7 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import test from "node:test";
 
+import { exists } from "../../path-probes.ts";
 import { createThreadStore } from "./index.ts";
 import { created, tempRoot } from "./testing.ts";
 
@@ -21,12 +22,6 @@ async function stalePart(rootDir: string, threadId: string): Promise<string> {
   await fs.utimes(file, long, long);
   return file;
 }
-
-const exists = (file: string): Promise<boolean> =>
-  fs.stat(file).then(
-    () => true,
-    () => false
-  );
 
 test("the boot sweep and the scheduled one skip another host's thread, and a retiring host sweeps nothing", async (t) => {
   const rootDir = await tempRoot();

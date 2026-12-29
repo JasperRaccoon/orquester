@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert";
-import { access, mkdtemp, readFile, rm, writeFile, mkdir } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile, mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -19,6 +19,7 @@ import {
   type AgentHostCapabilities,
   type AgentHostHealthResponse
 } from "../agent-host/host-protocol.ts";
+import { exists } from "../path-probes.ts";
 import { writeHostRegistry } from "./host-registry.ts";
 import { AgentHostSupervisor, RETIRING_HOST_POLL_MS, type ProbeOutcome, type SupervisorTmux } from "./supervisor.ts";
 
@@ -117,13 +118,6 @@ function healthOf(host: FakeHost): AgentHostHealthResponse {
     retiring: host.retiring,
     ...(host.retiring ? { ownedThreadIds: host.owned } : {})
   };
-}
-
-async function exists(path: string): Promise<boolean> {
-  return access(path).then(
-    () => true,
-    () => false
-  );
 }
 
 async function makeHarness(t: TestContext, opts: { direct?: boolean } = {}): Promise<Harness> {

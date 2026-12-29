@@ -48,7 +48,7 @@
  * live on its record (`settings`; `pluginSettings` / `updatePluginSettings`).
  */
 import { EventEmitter } from "node:events";
-import { readFile, realpath, stat } from "node:fs/promises";
+import { readFile, realpath } from "node:fs/promises";
 import { resolve } from "node:path";
 import {
   type PluginBoxToolingStatus,
@@ -75,6 +75,7 @@ import {
 } from "@orquester/config";
 import type { Broadcaster } from "../broadcaster.ts";
 import { createKnowledgeGraphUpdater } from "../knowledge/install/updater.ts";
+import { isFile } from "../path-probes.ts";
 import { BUILT_IN_PLUGINS, pluginCatalogEntry } from "./catalog.ts";
 import { PluginsError } from "./errors.ts";
 import { setSessionNodePreload } from "./session-env.ts";
@@ -883,11 +884,4 @@ function installedFiles(target: PluginUpdateTarget, version: string): Promise<bo
 
 function installedInfo(version: PluginInstalledVersion | undefined): PluginInfo["current"] {
   return version ? { version: version.version, integrity: version.integrity, installedAt: version.installedAt } : null;
-}
-
-async function isFile(path: string): Promise<boolean> {
-  return stat(path).then(
-    (info) => info.isFile(),
-    () => false
-  );
 }

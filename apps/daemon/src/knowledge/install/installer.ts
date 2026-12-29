@@ -42,6 +42,7 @@ import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
 import { KNOWLEDGE_CONCURRENCY_DEFAULT } from "@orquester/api";
 import type { PluginInstalledVersion } from "@orquester/config";
+import { isFile } from "../../path-probes.ts";
 import type { KnowledgeRuntime } from "../ports.ts";
 import type { PluginRelease } from "../../plugins/updater.ts";
 import { MYKG_PROFILE, writeMykgConfig } from "../linking/mykg-config.ts";
@@ -926,11 +927,4 @@ export async function sha256Hex(file: string): Promise<string> {
   const hash = createHash("sha256");
   for await (const chunk of createReadStream(file)) hash.update(chunk as Buffer);
   return hash.digest("hex");
-}
-
-async function isFile(path: string): Promise<boolean> {
-  return stat(path).then(
-    (info) => info.isFile(),
-    () => false
-  );
 }

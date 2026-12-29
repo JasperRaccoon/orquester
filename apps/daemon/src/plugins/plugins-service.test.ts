@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, readFile, readdir, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { type TestContext, test } from "node:test";
 import {
@@ -10,6 +10,7 @@ import {
   type TsCheckerEngine
 } from "@orquester/api";
 import { pluginsConfigPath, tsRustPluginDir, tsRustPreloadPath, tsrsEngineDir } from "@orquester/config";
+import { exists } from "../path-probes.ts";
 import { PLUGIN_CHECK_INTERVAL_MS, PluginsError, PluginsService } from "./plugins-service.ts";
 import { type FakeRegistry, combinedRegistryDeps, fakeRegistry, publish, tempRoot } from "./testing.ts";
 import { type HostLibc, TS_CHECKER_ENGINE_SPECS } from "./ts-rust/installer.ts";
@@ -177,13 +178,6 @@ async function versions(h: Harness, engine: TsCheckerEngine = h.engine): Promise
   return readdir(join(h.engineDirs[engine], "versions")).then(
     (names) => names.sort(),
     () => []
-  );
-}
-
-async function exists(path: string): Promise<boolean> {
-  return stat(path).then(
-    () => true,
-    () => false
   );
 }
 

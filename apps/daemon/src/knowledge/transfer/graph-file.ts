@@ -56,7 +56,7 @@
  * names, or one without its nodes and edges.
  */
 
-import { mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import yauzl from "yauzl";
 import {
@@ -94,6 +94,7 @@ import {
 import { isRecord } from "@orquester/config/json";
 
 import { AgentProfileError } from "../../agent-profile/errors.ts";
+import { isFile } from "../../path-probes.ts";
 import type { UnpackJob, UnpackReply } from "./unpack-worker.ts";
 import {
   COMMITTED_MANIFEST_FILE,
@@ -151,13 +152,6 @@ export const GRAPH_FILE_LIMITS = { maxEntries: 2_000_000, maxBytes: 8 * 1024 * 1
 
 function refuse(message: string): never {
   throw new KnowledgeError("KNOWLEDGE_INVALID", `The graph file was refused: ${message}`);
-}
-
-async function isFile(path: string): Promise<boolean> {
-  return stat(path).then(
-    (found) => found.isFile(),
-    () => false
-  );
 }
 
 /**

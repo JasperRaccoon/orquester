@@ -5,7 +5,7 @@
  */
 
 import assert from "node:assert/strict";
-import { cp, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -13,6 +13,7 @@ import { test, type TestContext } from "node:test";
 import { KNOWLEDGE_GRAPHS_MAX } from "@orquester/api";
 import { KNOWLEDGE_ROOT_GRAPH_ID, knowledgeGraphPluginDir, knowledgeGraphRecordPath, knowledgeGraphTransferPath, knowledgeGraphsDir, knowledgeRuntimeDir } from "@orquester/config";
 
+import { exists } from "../path-probes.ts";
 import { KnowledgeGraphRegistry } from "./graphs.ts";
 import { silentLogger } from "./search/test-fakes.ts";
 
@@ -22,7 +23,6 @@ async function appdirOf(t: TestContext): Promise<string> {
   return appdir;
 }
 
-const exists = (path: string): Promise<boolean> => stat(path).then(() => true, () => false);
 const open = (appdir: string) => KnowledgeGraphRegistry.open({ appdir, logger: silentLogger() });
 
 /** The single knowledge base as a build from before graphs left it: entries, collections, the runtime. */

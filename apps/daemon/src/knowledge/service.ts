@@ -33,7 +33,7 @@
 
 import { createHash, randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { mkdir, readdir, rm, stat } from "node:fs/promises";
+import { mkdir, readdir, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { FastifyInstance } from "fastify";
 import {
@@ -79,6 +79,7 @@ import {
   readKnowledgeLinkingState
 } from "@orquester/config";
 
+import { exists } from "../path-probes.ts";
 import { profileKnowledgeSelection, profilesForCollection } from "../session-profiles/knowledge.ts";
 import type { SessionProfileStore } from "../session-profiles/store.ts";
 import type { ManifestKnowledge } from "../session-tools/manifest.ts";
@@ -288,13 +289,6 @@ async function assertCopyReadable(appdir: string, copy: KnowledgeGraphEntry, rea
 async function assertUnpackedWhole(appdir: string, held: HeldKnowledgeGraphUpdate): Promise<void> {
   const names = new Set(await readdir(knowledgeEntriesDir(appdir, held.dir)).catch(() => [] as string[]));
   if (!held.plan.fileEntryIds.every((id) => names.has(`${id}.md`))) throw new KnowledgeError("KNOWLEDGE_NOT_FOUND", UPDATE_GONE_MESSAGE);
-}
-
-async function exists(path: string): Promise<boolean> {
-  return stat(path).then(
-    () => true,
-    () => false
-  );
 }
 
 /** Whether a graph's state on disk records a linking run (one a linking module that is not running would resume). */

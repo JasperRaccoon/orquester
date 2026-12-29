@@ -30,6 +30,7 @@
 import { promises as fs } from "node:fs";
 import * as nodePath from "node:path";
 
+import { isFile } from "../../../path-probes.ts";
 import { parseGoalStatusRow, type ClaudeGoalStatusRow } from "./goal.ts";
 
 /** At most this many bytes per `read()`. */
@@ -51,14 +52,6 @@ const NEWLINE = 0x0a;
 /** The CLI's name for a project's transcript dir: every UTF-16 unit outside [A-Za-z0-9] is `-`. */
 function claudeProjectDirName(path: string): string {
   return path.replace(/[^a-zA-Z0-9]/g, "-");
-}
-
-async function isFile(path: string): Promise<boolean> {
-  try {
-    return (await fs.stat(path)).isFile();
-  } catch {
-    return false;
-  }
 }
 
 /**

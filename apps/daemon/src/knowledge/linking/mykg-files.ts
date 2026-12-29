@@ -11,9 +11,10 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { copyFile, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { isRecord } from "@orquester/config/json";
+import { exists } from "../../path-probes.ts";
 
 export const MYKG_SESSIONS_DIR = "mykg_sessions";
 
@@ -50,15 +51,6 @@ export const MYKG_MANIFEST_FILE = "file_manifest.json";
 export const COMMITTED_MANIFEST_FILE = "orquester-committed-manifest.json";
 /** The daemon's copy of `output/` as of the last run that succeeded (in the session root, beside myKG's dirs). */
 export const GOOD_GRAPH_DIR = "orquester-good-graph";
-
-async function exists(path: string): Promise<boolean> {
-  try {
-    await stat(path);
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 async function copyAtomic(from: string, to: string): Promise<void> {
   const tmp = `${to}.${randomUUID()}.tmp`;

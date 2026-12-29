@@ -11,6 +11,7 @@ import type { BoxConfigChangesResponse, BoxConfigChangeSet, BoxPathMap } from "@
 import { secretFilesDir, sessionProfilePreparedRootDir } from "@orquester/config";
 
 import { agentHookScript } from "../../agent-hooks.ts";
+import { lexists } from "../../path-probes.ts";
 import type { BoxSyncScope } from "../contracts.ts";
 import { execBoxHasher, type BoxHasher } from "./box-fs.ts";
 import { BoxConfigSyncService, BoxSyncError, type BoxConfigSyncOptions } from "./config-sync.ts";
@@ -25,10 +26,6 @@ async function put(path: string, content: string, mode?: number): Promise<void> 
   await mkdir(dirname(path), { recursive: true });
   await writeFile(path, content);
   if (mode !== undefined) await chmod(path, mode);
-}
-
-async function exists(path: string): Promise<boolean> {
-  return (await lstat(path).catch(() => null)) !== null;
 }
 
 async function allFiles(dir: string): Promise<string[]> {
@@ -164,7 +161,7 @@ test("initial sync mirrors dir links, materializes file links, blanks secrets an
   assert.equal(((await stat(join(boxHome, "plugins", "cache", "m", "p", "1.0", "hooks", "run.sh"))).mode & 0o111) !== 0, true);
 
   for (const absent of [".credentials.json", "projects", "todos", "statsig", "skills/review/notes.md", "commands/deploy.md", "skills/keys"]) {
-    assert.equal(await exists(join(boxHome, absent)), false, absent);
+    assert.equal(await lexists(join(boxHome, absent)), false, absent);
   }
   for (const file of await allFiles(join(f.base, "box1"))) {
     const content = await readFile(file, "utf8");
@@ -190,7 +187,7 @@ test("the managed hook script the synced configs run is in the box at its host p
   assert.equal(code, 0);
   await rm(script);
   await sync.ensureSynced("b1", f.scope, signal());
-  assert.equal(await exists(script), false, "not written again on the same connection");
+  assert.equal(await lexists(script), false, "not written again on the same connection");
   await sync.close();
 });
 
@@ -214,7 +211,7 @@ test("incremental sync pushes only what changed, deletes what the host removed, 
   const boxHome = f.box1.local(f.home);
   assert.equal(await readFile(join(boxHome, "CLAUDE.md"), "utf8"), "# Global rules\nBe brief.\n");
   assert.equal(await readFile(join(boxHome, "commands", "new.md"), "utf8"), "New.\n");
-  assert.equal(await exists(join(boxHome, "skills", "review")), false, "the emptied skill dir is pruned");
+  assert.equal(await lexists(join(boxHome, "skills", "review")), false, "the emptied skill dir is pruned");
   assert.deepEqual(
     f.box1.writes.slice(writes).sort(),
     [join(f.home, "CLAUDE.md"), join(f.system, "commands", "new.md")].sort()
@@ -263,7 +260,7 @@ test("a host dir that appears gets a second look: files written into it after th
   // A skill installed as mkdir, then its file: the pass runs in between.
   await mkdir(join(f.system, "skills", "fresh"));
   await sync.hostChanged("b1");
-  assert.equal(await exists(f.box1.local(target)), false, "the pass saw the dir empty");
+  assert.equal(await lexists(f.box1.local(target)), false, "the pass saw the dir empty");
   await put(join(f.system, "skills", "fresh", "SKILL.md"), "---\nname: fresh\n---\nNew.\n");
   await written;
   assert.equal(await readFile(f.box1.local(target), "utf8"), "---\nname: fresh\n---\nNew.\n");
@@ -304,7 +301,7 @@ test("a box change becomes one pending set for its turn; approve writes through 
   // Still pending: a new sync keeps the box's version live.
   await sync.ensureSynced("b1", f.scope, signal());
   assert.equal(await readFile(join(boxHome, "CLAUDE.md"), "utf8"), "# Global rules\nAdded in the box.\n");
-  assert.equal(await exists(join(f.box2.local(f.home), "skills", "fresh")), false, "a pending change reaches no other box");
+  assert.equal(await lexists(join(f.box2.local(f.home), "skills", "fresh")), false, "a pending change reaches no other box");
 
   const decided = await sync.decide(set.id, "approve");
   assert.equal(decided.state, "approved");
@@ -312,7 +309,7 @@ test("a box change becomes one pending set for its turn; approve writes through 
   assert.equal((await lstat(join(f.home, "skills"))).isSymbolicLink(), true, "the account home's link survives");
   assert.equal(await readFile(join(f.home, "CLAUDE.md"), "utf8"), "# Global rules\nAdded in the box.\n");
   assert.equal(await readFile(join(f.home, ".credentials.json"), "utf8"), "CREDENTIALS-CONTENT", "the box's credentials never reach the host");
-  assert.equal(await exists(join(f.system, "skills", "fresh", "api-token.txt")), false);
+  assert.equal(await lexists(join(f.system, "skills", "fresh", "api-token.txt")), false);
   await sync.idle();
   const box2Home = f.box2.local(f.home);
   assert.equal(await readFile(join(box2Home, "skills", "fresh", "SKILL.md"), "utf8"), "---\nname: fresh\n---\nNew skill.\n");
@@ -343,9 +340,9 @@ test("deny puts the host version back in the box and deletes what the box added"
   const decided = await sync.decide(set.id, "deny");
   assert.equal(decided.state, "denied");
   assert.equal(await readFile(join(boxHome, "settings.json"), "utf8"), boxSettings);
-  assert.equal(await exists(join(boxHome, "commands", "extra.md")), false);
-  assert.equal(await exists(join(boxHome, "skills", "box-new")), false, "a denied new skill leaves no empty dir");
-  assert.equal(await exists(join(boxHome, "skills", "review")), true, "dirs the host has stay");
+  assert.equal(await lexists(join(boxHome, "commands", "extra.md")), false);
+  assert.equal(await lexists(join(boxHome, "skills", "box-new")), false, "a denied new skill leaves no empty dir");
+  assert.equal(await lexists(join(boxHome, "skills", "review")), true, "dirs the host has stay");
   assert.equal(JSON.parse(await readFile(join(f.system, "settings.json"), "utf8")).hooks.Stop.length, 0, "the host is untouched");
   await sync.turnEnded("b1", "t1");
   assert.equal((await sync.listChanges()).filter((change) => change.state === "pending").length, 0);
@@ -466,7 +463,7 @@ test("prepared profile dirs are host → box only", async (t) => {
   const boxPrepared = f.box1.local(prepared);
   assert.equal(await readFile(join(boxPrepared, "plugin", "skills", "x", "SKILL.md"), "utf8"), "Profile skill.\n");
   assert.ok(!(await readFile(join(boxPrepared, "mcp-servers.json"), "utf8")).includes("pw-secret"));
-  assert.equal(await exists(join(boxPrepared, "manifest.json")), false);
+  assert.equal(await lexists(join(boxPrepared, "manifest.json")), false);
   await put(join(boxPrepared, "plugin", "skills", "x", "SKILL.md"), "Changed in the box.\n");
   await sync.turnEnded("b1", "t1");
   assert.equal(f.published.length, 0, "no approval for a prepared dir");
@@ -535,7 +532,7 @@ test("box-only credential files are invisible to sync: never sent, deleted, list
 
   assert.equal(await readFile(join(boxHome, ".credentials.json"), "utf8"), '{"claudeAiOauth":{"accessToken":"box-access-token"}}');
   assert.equal(await readFile(join(boxHome, "skills", "review", "token.json"), "utf8"), "box-token");
-  assert.equal(await exists(join(boxHome, "skills", "review", "SKILL.md")), false);
+  assert.equal(await lexists(join(boxHome, "skills", "review", "SKILL.md")), false);
   assert.equal(await readFile(join(f.home, ".credentials.json"), "utf8"), "CREDENTIALS-CONTENT");
   assert.equal(f.published.length, 0, "no change set mentions them");
   const touched = [...f.box1.writes, ...f.box1.reads, ...f.box1.execArgs.flat(), ...f.box1.calls.map((call) => (call.params as { path?: string } | null)?.path ?? "")];
@@ -585,7 +582,7 @@ test("a host dir or file that cannot be read is never taken for a deletion", asy
   // Readable again and really removed: now the box copy goes.
   await rm(join(f.system, "commands", "ship.md"));
   await sync.ensureSynced("b1", f.scope, signal());
-  assert.equal(await exists(join(boxHome, "commands", "ship.md")), false);
+  assert.equal(await lexists(join(boxHome, "commands", "ship.md")), false);
   await sync.close();
 });
 
@@ -705,7 +702,7 @@ test("a large box file is applied only with the exact bytes its card was made of
     sync.decide(card.id, "approve"),
     (error: unknown) => error instanceof BoxSyncError && error.code === "BOX_SYNC_FAILED" && error.message.includes("lies.bin") && !error.message.includes("small.md")
   );
-  assert.equal(await exists(join(f.system, "skills", "assets", "lies.bin")), false, "other bytes than the approved ones never reach the host");
+  assert.equal(await lexists(join(f.system, "skills", "assets", "lies.bin")), false, "other bytes than the approved ones never reach the host");
   assert.deepEqual((await readdir(join(f.system, "skills", "assets"))).sort(), ["honest.bin", "small.md"], "and no temp file is left");
   assert.equal((await sync.listChanges()).find((change) => change.id === card.id)?.state, "pending");
   // The box's file is the approved one again: the same card can be approved.
@@ -902,8 +899,8 @@ test("a link into a denied place is never mirrored nor synced; a link that stops
   await symlink(denied, join(a3.home, "skills"));
   const sync = f.make();
   await sync.ensureSynced("b1", a3.scope, signal());
-  assert.equal(await exists(f.box1.local(join(a3.home, "skills"))), false, "no link, no copy");
-  assert.equal(await exists(f.box1.local(denied)), false);
+  assert.equal(await lexists(f.box1.local(join(a3.home, "skills"))), false, "no link, no copy");
+  assert.equal(await lexists(f.box1.local(denied)), false);
   assert.ok(!f.box1.calls.some((call) => JSON.stringify(call.params).includes(secretFilesDir(f.appdir))), "the denied dir is never named to the box");
 
   // The fixture's account: `commands` stops being a link (the host made it a real dir).
@@ -984,7 +981,7 @@ test("only installed plugin versions sync: no old versions, temp clones or in-us
   await sync.ensureSynced("b1", f.scope, signal());
   assert.equal(await readFile(f.box1.local(join(cache, "m", "p", "1.0", "skills", "a", "SKILL.md")), "utf8"), "p 1.0\n");
   for (const absent of [join(cache, "m", "p", "0.9"), join(cache, "temp_git_1791328646189_oneqrz"), join(cache, "m", "p", "1.0", ".in_use")]) {
-    assert.equal(await exists(f.box1.local(absent)), false, absent);
+    assert.equal(await lexists(f.box1.local(absent)), false, absent);
   }
   await sync.close();
 });
@@ -1011,9 +1008,9 @@ test("the box CLI's housekeeping (in-use markers, marketplace refresh, an orphan
   // Nor fought: the next pass leaves the box CLI's marketplace as it made it.
   await sync.ensureSynced("b1", f.scope, signal());
   assert.equal(await readFile(box(join(plugins, "marketplaces", "m", ".gcs-sha")), "utf8"), "abc123\n");
-  assert.equal(await exists(box(join(plugins, "marketplaces", "m", ".github"))), false);
+  assert.equal(await lexists(box(join(plugins, "marketplaces", "m", ".github"))), false);
   assert.match(await readFile(box(join(plugins, "known_marketplaces.json")), "utf8"), /gcs/);
-  assert.equal(await exists(box(join(cache, "m", "p", "1.0", ".in_use", "1935"))), true);
+  assert.equal(await lexists(box(join(cache, "m", "p", "1.0", ".in_use", "1935"))), true);
   // A host change there is still pushed.
   await put(join(plugins, "marketplaces", "m", ".claude-plugin", "marketplace.json"), '{"name":"m","v":2}');
   await sync.ensureSynced("b1", f.scope, signal());
@@ -1033,7 +1030,7 @@ test("the box CLI's housekeeping (in-use markers, marketplace refresh, an orphan
   );
   await sync.decide(set.id, "approve");
   assert.equal(await readFile(join(cache, "m", "q", "2.0", ".claude-plugin", "plugin.json"), "utf8"), '{"name":"q"}');
-  assert.equal(await exists(join(cache, "m", "q", "2.0", ".in_use")), false, "no box marker reaches the host");
+  assert.equal(await lexists(join(cache, "m", "q", "2.0", ".in_use")), false, "no box marker reaches the host");
   await sync.close();
 });
 

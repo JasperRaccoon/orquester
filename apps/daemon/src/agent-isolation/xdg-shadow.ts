@@ -10,8 +10,9 @@
  */
 
 import { randomBytes } from "node:crypto";
-import { lstat, mkdir, readdir, readlink, realpath, rename, symlink, unlink } from "node:fs/promises";
+import { mkdir, readdir, readlink, realpath, rename, symlink, unlink } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { lexists } from "../path-probes.ts";
 
 export interface XdgShadowResult {
   /** Links created or retargeted by this call. */
@@ -70,7 +71,7 @@ export async function buildXdgConfigShadow(options: {
     const desired = join(realConfigHome, name);
     const target = await linkTarget(path);
     if (target === desired) continue;
-    if (target === null && (await exists(path))) {
+    if (target === null && (await lexists(path))) {
       result.shadowed.push(name);
       continue;
     }
@@ -93,15 +94,6 @@ async function linkTarget(path: string): Promise<string | null> {
     return await readlink(path);
   } catch {
     return null;
-  }
-}
-
-async function exists(path: string): Promise<boolean> {
-  try {
-    await lstat(path);
-    return true;
-  } catch {
-    return false;
   }
 }
 

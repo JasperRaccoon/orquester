@@ -48,6 +48,7 @@ import { commandToSkillDocument } from "../../agent-profile/convert.ts";
 import { copyTree, isValidSkillName, parseMarkdownDocument, serializeMarkdownDocument } from "../../agent-profile/infra/index.ts";
 import { CODEX_MANAGED_HOOK_EVENTS, agentHookScriptPath, codexManagedHookGroup, ensureAgentHookScript } from "../../agent-hooks.ts";
 import { CODEX_STATE_DB_FILE, codexRuntimeConfig, codexStateDbPresent, seedCodexHome } from "../../agent-isolation/index.ts";
+import { lexists } from "../../path-probes.ts";
 import type { CodexPreparedSection } from "../manifest/codex.ts";
 import type { SessionProfilePrepareContext, SessionProfilePreparer } from "../preparer.ts";
 import type { ResolvedHook, ResolvedMcpServer } from "../resolve.ts";
@@ -338,17 +339,10 @@ function profileHookGroup(hook: ResolvedHook): HookGroup {
  */
 async function sessionsTarget(ctx: CodexPrepareContext): Promise<string> {
   const own = join(ctx.accountHome as string, "sessions");
-  if (await exists(own)) return own;
+  if (await lexists(own)) return own;
   const shared = join(ctx.systemHomes.codexHome, "sessions");
-  if (await exists(shared)) return shared;
+  if (await lexists(shared)) return shared;
   throw new Error("The Codex history folder (sessions/) does not exist yet; start one Codex chat first.");
-}
-
-async function exists(path: string): Promise<boolean> {
-  return lstat(path).then(
-    () => true,
-    () => false
-  );
 }
 
 /** The seeding child's env: enough to run the CLI, nothing of the account (no keys, no login). */

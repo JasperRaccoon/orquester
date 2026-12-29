@@ -13,6 +13,7 @@ import {
 } from "@orquester/config";
 import { resolveAgentHomes } from "../agent-profile/homes.ts";
 import type { AgentHomes } from "../agent-profile/adapters/types.ts";
+import { exists } from "../path-probes.ts";
 import { SessionProfileError } from "./errors.ts";
 import { profileLayout } from "./layout.ts";
 import {
@@ -132,13 +133,6 @@ async function code(promise: Promise<unknown>): Promise<string> {
     return `${error.code}: ${error.message}`;
   }
   assert.fail("expected a rejection");
-}
-
-async function exists(path: string): Promise<boolean> {
-  return stat(path).then(
-    () => true,
-    () => false
-  );
 }
 
 /** The version dirs of a key, sorted. */
