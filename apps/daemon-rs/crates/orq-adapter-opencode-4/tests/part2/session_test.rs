@@ -2222,6 +2222,9 @@ async fn request_asked_during_the_gap_is_shown() {
     send(&session, "run it").await;
     harness.fake.sessions.borrow_mut().insert("ses_born".to_owned(), json!({ "id": "ses_born", "directory": "/repo", "parentID": session_id }));
     harness.fake.runs(&[&session_id, "ses_born"]);
+    // A status that says nothing is no idle one.
+    let statuses = json!({ (session_id.as_str()): { "type": "busy" }, "ses_born": null });
+    harness.fake.answer_once("GET /session/status", statuses, 200);
     harness.fake.questions_open.replace(vec![question_ask("que_born", "ses_born")]);
     let open = json!([permission_ask("per_orphan", "ses_idle"), permission_ask("per_gap", &session_id)]);
     let list = harness.fake.hold("GET /permission", move |_| answer(open, 200));
@@ -2960,6 +2963,19 @@ async fn stop_walks_a_cycle_once() {
     session.interrupt_turn(Some(&sent)).await.unwrap();
     assert_eq!(harness.fake.paths_after(0, "POST", "/abort"), [format!("/session/{session_id}/abort"), "/session/ses_child/abort".to_owned()]);
     assert!(session.is_idle_for_recycle());
+}
+
+/// a stored message whose parts are no list costs its parts, never the history
+#[rt::test(paused)]
+async fn a_message_whose_parts_are_no_list_costs_its_parts() {
+    let harness = Harness::new();
+    let session = harness.start().await;
+    let (mut prompt, mut reply) = (message("p1", "user"), message("a1", "assistant"));
+    (prompt["parts"], reply["parts"]) = (json!(5), json!([{ "type": "text", "text": "a1" }]));
+    harness.fake.messages.replace(vec![prompt, reply]);
+    let snapshot = session.read_thread().await.unwrap();
+    let turns: Vec<(&str, usize)> = snapshot.turns.iter().map(|turn| (turn.id.as_str(), turn.items.len())).collect();
+    assert_eq!(turns, [("p1", 1), ("a1", 2)]);
 }
 
 /// `readThread`: a prompt rides its first answer, and one nobody answered is a turn of its own.

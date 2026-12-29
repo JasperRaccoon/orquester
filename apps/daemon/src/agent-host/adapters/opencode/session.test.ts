@@ -3528,6 +3528,17 @@ test("a reconnect keeps what a live run says after it: a busy after the gap stil
   assert.deepEqual([completed.turnId, completed.payload.state], [FIRST.promptId, "completed"]);
 });
 
+test("a stored message whose parts are no list costs its parts, never the history", async () => {
+  const harness = makeHarness();
+  const session = await startSession(harness);
+  harness.fake.messages = [
+    { info: { id: "p1", role: "user" }, parts: 5 as never },
+    { info: { id: "a1", role: "assistant" }, parts: [{ type: "text", text: "a1" }] }
+  ];
+  const { turns } = await session.readThread();
+  assert.deepEqual(turns.map((turn) => [turn.id, turn.items.length]), [["p1", 1], ["a1", 2]]);
+});
+
 test("after a reconnect, a request list that cannot be read closes no card; one that was read closes what the server forgot", async (t) => {
   const harness = makeHarness();
   const session = await sessionWithParkedCards(harness);
@@ -3545,7 +3556,8 @@ test("after a reconnect, a request asked during the gap is shown, a new child's 
   const sessionId = session.sessionId;
   await session.sendTurn({ threadId: "thread-1", input: "run it", attachments: [], interactionMode: "default" });
   harness.fake.sessions.set("ses_born", { id: "ses_born", directory: "/repo", parentID: sessionId });
-  harness.fake.statusMap = { [sessionId]: { type: "busy" }, ses_born: { type: "busy" } };
+  // A status that says nothing is no idle one.
+  harness.fake.statusMap = { [sessionId]: { type: "busy" }, ses_born: null as never };
   harness.fake.questionsOpen = [questionAsk("que_born", "ses_born")];
   const listRead = createDeferred();
   harness.fake.overrides.set("GET /permission", async () => {

@@ -2661,8 +2661,8 @@ export class OpenCodeThreadSession {
  * absent from the map (fixtures README observation 7); `busy` and `retry` run.
  */
 function runsIn(statuses: SessionStatusMap, sessionId: string): boolean {
-  const status = statuses[sessionId];
-  return status !== undefined && status.type !== "idle";
+  const status: { type: string } | null | undefined = statuses[sessionId];
+  return status !== undefined && status?.type !== "idle";
 }
 
 /**
@@ -2706,7 +2706,7 @@ function toThreadSnapshot(
 
   for (const entry of messages) {
     if (entry?.info?.role === "user" && !answeredPrompts.has(entry.info.id)) {
-      turns.push({ id: entry.info.id, items: [entry.info, ...((entry.parts ?? []) as OpenCodePart[])] });
+      turns.push({ id: entry.info.id, items: [entry.info, ...partsOf(entry)] });
       continue;
     }
     if (entry?.info?.role !== "assistant") {
@@ -2720,14 +2720,18 @@ function toThreadSnapshot(
       // multi-message answer does not replay the user's text twice.
       if (prompt !== undefined && !claimedPrompts.has(parentId)) {
         claimedPrompts.add(parentId);
-        items.push(prompt.info, ...((prompt.parts ?? []) as OpenCodePart[]));
+        items.push(prompt.info, ...partsOf(prompt));
       }
     }
-    items.push(entry.info, ...((entry.parts ?? []) as OpenCodePart[]));
+    items.push(entry.info, ...partsOf(entry));
     turns.push({ id: entry.info.id, items });
   }
 
   return { threadId, turns };
+}
+
+function partsOf(entry: OpenCodeMessageWithParts): readonly unknown[] {
+  return Array.isArray(entry.parts) ? entry.parts : [];
 }
 
 /**
