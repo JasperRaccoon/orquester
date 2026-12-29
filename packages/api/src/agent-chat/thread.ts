@@ -19,11 +19,10 @@ import type {
   ProviderSessionStatus,
   RuntimeMode
 } from "./adapter-types.ts";
-import type { AgentGoal, AgentGoalChange, ThreadGoal } from "./goal.ts";
+import type { ThreadGoal } from "./goal.ts";
 import type { ThreadForkStrategy, ThreadLineage } from "./lineage.ts";
 import type {
   ApprovalOption,
-  CanonicalRequestType,
   ProviderRequestKind,
   RuntimeItemStatus,
   RuntimeTaskStatus,
@@ -422,8 +421,8 @@ export type ThreadActivityTone = "info" | "tool" | "approval" | "error";
  * the payload so the roster folds without decoding it.
  *
  * The presentation resolver reads `tone`, `activityKind`, `status`, `turnId`,
- * `agentId`, `parentToolUseId` plus the allow-listed payload fields
- * guarantees survive slimming — see {@link ThreadActivityPayloadFields}.
+ * `agentId`, `parentToolUseId` plus the top-level payload
+ * fields, which `slim.ts` leaves untouched.
  *
  * *T3: `orchestration.ts:641-650` (`OrchestrationThreadActivity`).*
  */
@@ -444,71 +443,6 @@ export interface ThreadActivityItem {
 }
 
 export type ThreadItem = ThreadMessageItem | ThreadActivityItem;
-
-/**
- * The payload fields the slimming allow-list guarantees survive onto the
- * wire, and therefore the only ones the presentation resolver may read.
- * Everything is optional — a row written by an older adapter still renders.
- */
-export interface ThreadActivityPayloadFields {
-  itemType?: string;
-  /** Stable across the in-progress and completed updates of ONE tool call. */
-  toolUseId?: string;
-  title?: string;
-  detail?: string;
-  command?: string;
-  changedFiles?: string[];
-  taskId?: string;
-  /** Canonical approval kind; the raw `requestType` is persisted beside it. */
-  requestKind?: ProviderRequestKind;
-  requestType?: CanonicalRequestType;
-  /** Set on the folded-out answered-question row. */
-  questionAnswer?: {
-    requestId: string;
-    answers: Record<string, unknown>;
-    questionTextById?: Record<string, string>;
-  };
-  /**
-   * Present on agent-spawn rows. Stores **only ids**: the label, live flag and
-   * member list resolve from the roster model at render time, because a
-   * persisted count goes stale the moment a member finishes.
-   */
-  agentSpawn?: {
-    workflowId: string | null;
-    agentTaskIds: string[];
-  };
-  /**
-   * A one-line provider summary on a task row — and, on a `context-compaction`
-   * row, the whole summary the provider wrote in place of what it dropped
-   * (revealed behind the marker's own toggle). Subject to the same
-   * wire cap as every other string, which is what `truncated` reports.
-   */
-  summary?: string;
-  /**
-   * On an agent's `task.started` row: the prompt that launch was given,
-   * verbatim (`TaskStartedPayload.prompt`), for the top of its drill-in.
-   * Subject to the wire cap like every other string —
-   * `truncated` then says `GET …/items/:itemId` holds the stored value.
-   */
-  prompt?: string;
-  /**
-   * The STORED prompt is itself cut, at `TASK_PROMPT_MAX_CHARS` (ingestion's
-   * bound at rest): no read of THIS row has the rest. The launching call's
-   * completed row may — Claude's, Grok's and OpenCode's keep the call's whole
-   * input there, Codex's keeps none; `TASK_PROMPT_MAX_CHARS` says where.
-   */
-  promptTruncated?: boolean;
-  /** True when the full payload was truncated and `GET …/items/:itemId` has more. */
-  truncated?: boolean;
-  /**
-   * The three fields of a `goal.updated` row — its whole
-   * `GoalUpdatedPayload`, on the snapshot, the live stream and history pages
-   * alike. Read them through `parseGoalUpdatedPayload`, never raw.
-   */
-  goal?: AgentGoal | null;
-  change?: AgentGoalChange;
-  previous?: AgentGoal;
-}
 
 // ---------------------------------------------------------------------------
 // Turns
@@ -822,7 +756,7 @@ export interface AgentPanelModel {
   liveCount: number;
 }
 
-/** At most this many rows are retained, evicting live last, newest-settled first. */
+/** At most this many rows are retained, evicting the oldest-settled first and live last. */
 export const ROSTER_LIMIT = 100;
 
 // ---------------------------------------------------------------------------
@@ -878,12 +812,14 @@ export interface ThreadSnapshotPayload {
 }
 
 /**
- * The history boundary stamped on a snapshot. `hasOlder` is the only field a
- * client branches on; `beforeCursor` is the opaque cursor of the FIRST older
- * page (the turns just below the retained window — or, on a bounded snapshot
- * (`ThreadReadWindow` `"recent"`), just below the turns it kept whole), and
- * the ordinals are for copy ("turn 12 of 87"). `indexed: false` means the host has no usable index
- * right now — nothing older can be offered, whatever the log holds.
+ * The history boundary stamped on a snapshot. Until a client has loaded an older
+ * page, it offers older turns only when `indexed` and `hasOlder` are both true
+ * (or its own window evicted rows). `beforeCursor` is the opaque cursor of the
+ * FIRST older page (the turns just below the retained window — or, on a bounded
+ * snapshot (`ThreadReadWindow` `"recent"`), just below the turns it kept whole).
+ * The ordinals say which turns are missing ("turn 12 of 87"). `indexed: false`
+ * means the host has no usable index right now — nothing older can be offered,
+ * whatever the log holds.
  */
 export interface ThreadHistoryBounds {
   indexed: boolean;

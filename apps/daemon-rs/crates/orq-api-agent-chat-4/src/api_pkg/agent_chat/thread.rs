@@ -20,11 +20,10 @@
 //! [`ProviderSessionBinding`] stays strict: its file is read through a schema.
 
 use super::lineage::{ThreadForkStrategy, ThreadLineage};
-use indexmap::IndexMap;
-use orq_api_agent_chat_1::api_pkg::agent_chat::goal::{AgentGoal, AgentGoalChange, ThreadGoal};
+use orq_api_agent_chat_1::api_pkg::agent_chat::goal::ThreadGoal;
 use orq_api_agent_chat_2::api_pkg::agent_chat::runtime_events::{
-    ApprovalOption, CanonicalRequestType, ProviderRequestKind, RuntimeItemStatus, RuntimeTaskStatus, RuntimeTurnState, TaskRunHandles,
-    TaskWorkflowPhase, TurnTokenUsage, UserInputQuestion,
+    ApprovalOption, ProviderRequestKind, RuntimeItemStatus, RuntimeTaskStatus, TaskRunHandles, TaskWorkflowPhase, TurnTokenUsage,
+    UserInputQuestion,
 };
 use orq_api_agent_chat_3::api_pkg::agent_chat::adapter_types::{
     AccountHomeKind, AgentAdapterId, AttachmentRef, ComposerContextRecord, InteractionMode, ModelSelection, ProviderSessionStatus, RuntimeMode,
@@ -32,7 +31,7 @@ use orq_api_agent_chat_3::api_pkg::agent_chat::adapter_types::{
 use rt::serde_ext::{lenient, lenient_vec};
 use serde::de::{DeserializeOwned, Deserializer};
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
+use serde_json::Value;
 use std::rc::Rc;
 
 /// `x?: T[]`: entries of the wrong shape are dropped, anything that is no array is absent.
@@ -124,7 +123,6 @@ pub struct ThreadSessionState {
     pub resume_cursor: Option<Value>,
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub last_error: Option<String>,
-    /// What the object it was read from has beside these fields.
     #[serde(skip)]
     pub origin: rt::Origin,
 }
@@ -200,7 +198,6 @@ pub struct ContinueAfterRestart {
     /// Host updates: the cut turn waited on an approval or a question, which the stop cancelled.
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "rt::serde_ext::is_false")]
     pub request_cancelled: bool,
-    /// What the object it was read from has beside these fields.
     #[serde(skip)]
     pub origin: rt::Origin,
 }
@@ -220,7 +217,6 @@ rt::string_enum! {
 pub struct ContinuationStoppedWork {
     pub name: String,
     pub kind: ContinuationStoppedWorkKind,
-    /// What the object it was read from has beside these fields.
     #[serde(skip)]
     pub origin: rt::Origin,
 }
@@ -238,7 +234,6 @@ pub struct AutoContinue {
     pub turn_id: String,
     /// When it was sent (ISO).
     pub at: String,
-    /// What the object it was read from has beside these fields.
     #[serde(skip)]
     pub origin: rt::Origin,
 }
@@ -256,7 +251,6 @@ pub struct CrashResumedTurn {
     pub turn_id: String,
     #[serde(default, deserialize_with = "lenient_int")]
     pub attempt: i64,
-    /// What the object it was read from has beside these fields.
     #[serde(skip)]
     pub origin: rt::Origin,
 }
@@ -288,7 +282,6 @@ pub struct PendingWakeTask {
     pub output_file: Option<String>,
     #[serde(default, deserialize_with = "lenient_int_opt", skip_serializing_if = "Option::is_none")]
     pub exit_code: Option<i64>,
-    /// What the object it was read from has beside these fields.
     #[serde(skip)]
     pub origin: rt::Origin,
 }
@@ -315,7 +308,6 @@ pub struct PendingWake {
     pub prepared: Option<bool>,
     #[serde(default, deserialize_with = "lenient_int_opt", skip_serializing_if = "Option::is_none")]
     pub attempt: Option<i64>,
-    /// What the object it was read from has beside these fields.
     #[serde(skip)]
     pub origin: rt::Origin,
 }
@@ -403,7 +395,6 @@ pub struct ThreadHead {
     /// fork: the `thread.forked` row says the same, but a long thread's fold window drops it. Last: so TS merges the head-only keys onto the head.
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub fork_strategy: Option<ThreadForkStrategy>,
-    /// What the object it was read from has beside these fields.
     #[serde(skip)]
     pub origin: rt::Origin,
 }
@@ -547,7 +538,6 @@ pub struct ThreadMessageItem {
     /// wrote, and on every message a host from before the field recorded.
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub sent_by: Option<ThreadMessageSentBy>,
-    /// What the object it was read from has beside these fields.
     #[serde(skip)]
     pub origin: rt::Origin,
 }
@@ -596,7 +586,7 @@ rt::string_enum! {
 /// payload so the roster folds without decoding it.
 ///
 /// The presentation resolver reads `tone`, `activity_kind`, `status`, `turn_id`, `agent_id`, `parent_tool_use_id` plus the
-/// allow-listed payload fields guarantees survive slimming: see [`ThreadActivityPayloadFields`].
+/// top-level payload fields, which `slim` leaves untouched.
 ///
 /// Its JSON starts with `kind: "activity"`, which reading ignores: decode a [`ThreadItem`] to tell the two kinds apart.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -625,7 +615,6 @@ pub struct ThreadActivityItem {
     pub created_at: String,
     #[serde(default, deserialize_with = "lenient")]
     pub updated_at: String,
-    /// What the object it was read from has beside these fields.
     #[serde(skip)]
     pub origin: rt::Origin,
 }
@@ -770,90 +759,10 @@ impl From<Rc<ThreadActivityItem>> for ThreadItem {
     }
 }
 
-/// [`ThreadActivityPayloadFields::question_answer`]: the folded-out answered-question row.
-#[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ThreadActivityQuestionAnswer {
-    #[serde(default, deserialize_with = "lenient")]
-    pub request_id: String,
-    #[serde(default, deserialize_with = "lenient")]
-    pub answers: Map<String, Value>,
-    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
-    pub question_text_by_id: Option<IndexMap<String, String>>,
-}
-
-/// [`ThreadActivityPayloadFields::agent_spawn`]. Stores **only ids**: the label, live flag and member list resolve from the
-/// roster model at render time, because a persisted count goes stale the moment a member finishes.
-#[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ThreadActivityAgentSpawn {
-    #[serde(default, deserialize_with = "lenient")]
-    pub workflow_id: Option<String>,
-    #[serde(default, deserialize_with = "lenient_vec")]
-    pub agent_task_ids: Vec<String>,
-}
-
-/// The payload fields the slimming allow-list guarantees survive onto the wire, and therefore the only ones the
-/// presentation resolver may read. Everything is optional: a row written by an older adapter still renders.
-#[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ThreadActivityPayloadFields {
-    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
-    pub item_type: Option<String>,
-    /// Stable across the in-progress and completed updates of ONE tool call.
-    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
-    pub tool_use_id: Option<String>,
-    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
-    pub title: Option<String>,
-    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
-    pub detail: Option<String>,
-    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
-    pub command: Option<String>,
-    #[serde(default, deserialize_with = "lenient_list", skip_serializing_if = "Option::is_none")]
-    pub changed_files: Option<Vec<String>>,
-    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
-    pub task_id: Option<String>,
-    /// Canonical approval kind; the raw `request_type` is persisted beside it.
-    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
-    pub request_kind: Option<ProviderRequestKind>,
-    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
-    pub request_type: Option<CanonicalRequestType>,
-    /// Set on the folded-out answered-question row.
-    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
-    pub question_answer: Option<ThreadActivityQuestionAnswer>,
-    /// Present on agent-spawn rows.
-    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
-    pub agent_spawn: Option<ThreadActivityAgentSpawn>,
-    /// A one-line provider summary on a task row, and, on a `context-compaction` row, the whole summary the provider wrote
-    /// in place of what it dropped. Subject to the same wire cap as every other string, which is what
-    /// `truncated` reports.
-    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
-    pub summary: Option<String>,
-    /// On an agent's `task.started` row: the prompt that launch was given, verbatim, for the top of its drill-in.
-    /// Subject to the wire cap: `truncated` then says `GET …/items/:itemId` holds the stored value.
-    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
-    pub prompt: Option<String>,
-    /// The STORED prompt is itself cut, at `TASK_PROMPT_MAX_CHARS` (ingestion's bound at rest): no read of THIS row has the
-    /// rest. The launching call's completed row may.
-    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
-    pub prompt_truncated: Option<bool>,
-    /// True when the full payload was truncated and `GET …/items/:itemId` has more.
-    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
-    pub truncated: Option<bool>,
-    /// The three fields of a `goal.updated` row, its whole `GoalUpdatedPayload`. Read them through
-    /// `parse_goal_updated_payload`, never raw.
-    #[serde(default, deserialize_with = "lenient_nullable", skip_serializing_if = "Option::is_none")]
-    pub goal: Option<Option<AgentGoal>>,
-    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
-    pub change: Option<AgentGoalChange>,
-    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
-    pub previous: Option<AgentGoal>,
-}
-
 // --- Turns ---
 
 rt::string_enum! {
-    /// The turn state machine: [`RuntimeTurnState`] plus `Pending`, the row between a `/turn` command and the provider's
+    /// The turn state machine: `RuntimeTurnState` plus `Pending`, the row between a `/turn` command and the provider's
     /// first `turn.started` (it has no turn id yet), and `Running`. A turn is settled **by the fold from session status**,
     /// not by `turn.completed`, which is what keeps a late checkpoint or diff from extending the recorded duration.
     /// A state this build does not know reads as `Running`: like it, not one of the settled.
@@ -874,17 +783,6 @@ impl TurnState {
     /// `SETTLED_TURN_STATES.has(state)`.
     pub const fn is_settled(self) -> bool {
         matches!(self, Self::Completed | Self::Failed | Self::Interrupted | Self::Cancelled)
-    }
-}
-
-impl From<RuntimeTurnState> for TurnState {
-    fn from(state: RuntimeTurnState) -> Self {
-        match state {
-            RuntimeTurnState::Completed => Self::Completed,
-            RuntimeTurnState::Failed => Self::Failed,
-            RuntimeTurnState::Interrupted => Self::Interrupted,
-            RuntimeTurnState::Cancelled => Self::Cancelled,
-        }
     }
 }
 
@@ -934,7 +832,6 @@ pub struct Turn {
     pub stop_reason: Option<Option<String>>,
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub error_message: Option<String>,
-    /// What the object it was read from has beside these fields.
     #[serde(skip)]
     pub origin: rt::Origin,
 }
@@ -977,7 +874,6 @@ pub struct CausedBy {
     pub exchange_id: String,
     #[serde(default, deserialize_with = "lenient_int")]
     pub hop: i64,
-    /// What the object it was read from has beside these fields.
     #[serde(skip)]
     pub origin: rt::Origin,
 }
@@ -995,7 +891,6 @@ pub struct LatestTurnSummary {
     pub started_at: Option<String>,
     #[serde(default, deserialize_with = "lenient")]
     pub completed_at: Option<String>,
-    /// What the object it was read from has beside these fields.
     #[serde(skip)]
     pub origin: rt::Origin,
 }
@@ -1013,7 +908,6 @@ pub struct CheckpointFile {
     pub additions: i64,
     #[serde(default, deserialize_with = "lenient_int")]
     pub deletions: i64,
-    /// What the object it was read from has beside these fields.
     #[serde(skip)]
     pub origin: rt::Origin,
 }
@@ -1051,7 +945,6 @@ pub struct Checkpoint {
     pub assistant_message_id: Option<String>,
     #[serde(default, deserialize_with = "lenient")]
     pub completed_at: String,
-    /// What the object it was read from has beside these fields.
     #[serde(skip)]
     pub origin: rt::Origin,
 }
@@ -1087,7 +980,6 @@ pub struct PendingApproval {
     /// Absent ⇒ the UI offers the default four.
     #[serde(default, deserialize_with = "lenient_list", skip_serializing_if = "Option::is_none")]
     pub options: Option<Vec<ApprovalOption>>,
-    /// What the object it was read from has beside these fields.
     #[serde(skip)]
     pub origin: rt::Origin,
 }
@@ -1125,7 +1017,6 @@ pub struct PendingUserInput {
     /// itself by.
     #[serde(default, deserialize_with = "lenient_nullable", skip_serializing_if = "Option::is_none")]
     pub turn_id: Option<Option<String>>,
-    /// What the object it was read from has beside these fields.
     #[serde(skip)]
     pub origin: rt::Origin,
 }
@@ -1139,7 +1030,6 @@ pub struct PendingRequests {
     pub approvals: Vec<PendingApproval>,
     #[serde(default, deserialize_with = "lenient_vec")]
     pub user_inputs: Vec<PendingUserInput>,
-    /// What the object it was read from has beside these fields.
     #[serde(skip)]
     pub origin: rt::Origin,
 }
@@ -1178,7 +1068,6 @@ pub struct SubagentUsage {
     pub tool_uses: Option<i64>,
     #[serde(default, deserialize_with = "lenient_int_opt", skip_serializing_if = "Option::is_none")]
     pub duration_ms: Option<i64>,
-    /// What the object it was read from has beside these fields.
     #[serde(skip)]
     pub origin: rt::Origin,
 }
@@ -1192,7 +1081,6 @@ pub struct SubagentActivityEntry {
     pub at: String,
     #[serde(default, deserialize_with = "lenient")]
     pub summary: String,
-    /// What the object it was read from has beside these fields.
     #[serde(skip)]
     pub origin: rt::Origin,
 }
@@ -1300,7 +1188,6 @@ pub struct RuntimeSubagent {
     /// Last although TS declares it earlier: the fold adds it to a finished row, so it is the last key of the JSON.
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub left_running: Option<bool>,
-    /// What the object it was read from has beside these fields.
     #[serde(skip)]
     pub origin: rt::Origin,
 }
@@ -1361,7 +1248,7 @@ pub struct AgentPanelModel {
     pub live_count: i64,
 }
 
-/// At most this many rows are retained, evicting live last, newest-settled first.
+/// At most this many rows are retained, evicting the oldest-settled first and live last.
 pub const ROSTER_LIMIT: usize = 100;
 
 // --- The read ---
@@ -1405,16 +1292,16 @@ pub struct ThreadSnapshotPayload {
     /// the client derives reads those rows. Absent = every row is here.
     #[serde(default, deserialize_with = "lenient_list", skip_serializing_if = "Option::is_none")]
     pub omitted_agent_ids: Option<Vec<String>>,
-    /// What the object it was read from has beside these fields.
     #[serde(skip)]
     pub origin: rt::Origin,
 }
 rt::as_read!(ThreadSnapshotPayload);
 
-/// The history boundary stamped on a snapshot. `has_older` is the only field a client branches on; `before_cursor` is the
-/// opaque cursor of the FIRST older page (the turns just below the retained window, or, on a bounded snapshot
-/// (`ThreadReadWindow` `"recent"`), just below the turns it kept whole), and the ordinals are for copy ("turn 12 of 87").
-/// `indexed: Some(false)` means the host has no usable index right now: nothing older can be offered, whatever the log holds.
+/// The history boundary stamped on a snapshot. Until a client has loaded an older page, it offers older turns only when
+/// `indexed` and `has_older` are both true (or its own window evicted rows). `before_cursor` is the opaque cursor of the FIRST
+/// older page (the turns just below the retained window, or, on a bounded snapshot (`ThreadReadWindow` `"recent"`), just below
+/// the turns it kept whole). The ordinals say which turns are missing ("turn 12 of 87"). `indexed: Some(false)` means the host
+/// has no usable index right now: nothing older can be offered, whatever the log holds.
 #[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", remote = "Self")]
 pub struct ThreadHistoryBounds {
@@ -1436,7 +1323,6 @@ pub struct ThreadHistoryBounds {
     /// window it describes after `before_cursor` is dropped. Absent from every other snapshot and from an older host.
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub window_cut: Option<String>,
-    /// What the object it was read from has beside these fields.
     #[serde(skip)]
     pub origin: rt::Origin,
 }

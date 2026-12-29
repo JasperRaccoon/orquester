@@ -358,7 +358,7 @@ export interface WorkLogEntry {
   /**
    * True when the slimming dropped something and `GET …/items/:itemId`
    * genuinely holds more, so the expanded row may offer "load full output".
-   * Mirrors `ThreadActivityPayloadFields.truncated`.
+   * Mirrors the slimmed payload's `truncated`.
    */
   truncated?: boolean;
   /**
