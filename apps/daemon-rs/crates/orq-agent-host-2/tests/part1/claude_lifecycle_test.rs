@@ -513,7 +513,15 @@ impl Harness {
         self.start_with(start()).await
     }
     async fn start_with(&self, input: StartSessionInput) -> Rc<ScriptedQuery> {
+        // A box start runs real processes, whose deadlines a paused clock would skip to at once.
+        let in_box = input.box_.is_some();
+        if in_box {
+            tokio::time::resume();
+        }
         self.adapter.start_session(input).await.unwrap();
+        if in_box {
+            tokio::time::pause();
+        }
         self.peers.borrow().last().unwrap().clone()
     }
     /// Moves the injected clock, then the timers, so a window expires without a real wait.
