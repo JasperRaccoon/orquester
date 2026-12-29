@@ -443,7 +443,8 @@ export const WorkflowCanvas = forwardRef<WorkflowCanvasHandle, WorkflowCanvasPro
       let live: Record<string, { width?: number; height?: number; x?: number; y?: number }> | null = null;
       for (const c of changes) {
         if (c.type === "dimensions" && c.dimensions && c.resizing !== undefined) {
-          // A note's resizer: shown live, committed by its onResizeEnd.
+          // A note's resizer: shown live, committed by its onResizeEnd, which comes before the closing change.
+          if (!c.resizing) continue;
           live ??= {};
           live[c.id] = { ...live[c.id], width: c.dimensions.width, height: c.dimensions.height };
         } else if (c.type === "dimensions" && c.dimensions) {
