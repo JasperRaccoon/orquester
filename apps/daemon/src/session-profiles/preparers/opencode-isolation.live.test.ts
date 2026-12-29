@@ -25,11 +25,11 @@ import { execFile } from "node:child_process";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { accessSync, constants } from "node:fs";
-import { mkdir, mkdtemp, readdir, readFile, readlink, rm, symlink, writeFile } from "node:fs/promises";
-import { delimiter, join, relative } from "node:path";
+import { mkdir, mkdtemp, readFile, readlink, rm, symlink, writeFile } from "node:fs/promises";
+import { delimiter, join } from "node:path";
 import { after, describe, it } from "node:test";
 
-import { write } from "../../fs-testing.ts";
+import { tree, write } from "../../fs-testing.ts";
 import { OPENCODE_STATUS_PLUGIN_FILE } from "../../agent-hooks.ts";
 import { resolveAgentHomes } from "../../agent-profile/homes.ts";
 import { opencodePreparedSectionSchema } from "../manifest/opencode.ts";
@@ -61,19 +61,6 @@ after(async () => {
 });
 
 const skill = (name: string): string => `---\nname: ${name}\ndescription: ${name} description\n---\nbody\n`;
-
-async function snapshot(dir: string): Promise<string[]> {
-  const out: string[] = [];
-  const walk = async (path: string): Promise<void> => {
-    for (const entry of await readdir(path, { withFileTypes: true })) {
-      const full = join(path, entry.name);
-      out.push(relative(dir, full));
-      if (entry.isDirectory()) await walk(full);
-    }
-  };
-  await walk(dir);
-  return out.sort();
-}
 
 async function world(root: string) {
   const home = join(root, "home");
@@ -279,7 +266,7 @@ describe("OpenCode profile isolation (real CLI)", { skip }, () => {
     const root = await mkdtemp(join(TMP, "orq-opencode-live-"));
     roots.push(root);
     const w = await world(root);
-    const realBefore = await snapshot(w.globalDir);
+    const realBefore = await tree(w.globalDir);
 
     const [profile, global] = await Promise.all([
       observe(w, "profile", w.serverPool.env!, w.serverPool.unsetEnv),
@@ -321,7 +308,7 @@ describe("OpenCode profile isolation (real CLI)", { skip }, () => {
     // The shadow keeps other tools' config; the real global dir was never written by the profile run.
     assert.equal(await readlink(join(w.preparedDir, "xdg", "gh")), join(w.xdg, "gh"));
     assert.equal(await readFile(join(w.preparedDir, "xdg", "gh", "hosts.yml"), "utf8"), "github.com: {}\n");
-    const realAfter = await snapshot(w.globalDir);
+    const realAfter = await tree(w.globalDir);
     // The Global run itself writes OpenCode's own dependency files there; nothing else appears.
     const added = realAfter.filter((path) => !realBefore.includes(path));
     assert.ok(

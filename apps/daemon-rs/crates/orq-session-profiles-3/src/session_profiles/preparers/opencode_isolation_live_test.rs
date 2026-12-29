@@ -19,6 +19,7 @@ use super::*;
 use crate::session_profiles::lifecycle::lifecycle_test::{Logs, homes_in};
 use crate::session_profiles::manifest::PreparedSectionFor;
 use orq_agent_host_support_1::agent_host::host_protocol::HostThreadProfile;
+use orq_agent_profile_infra_1::agent_profile::testing::tree;
 use rt::fs::RmOptions;
 use rt::http::{Server, create_server};
 use rt::process::{ExecFileOptions, exec_file};
@@ -40,23 +41,6 @@ const CLI_TIMEOUT_MS: i64 = 8 * 60_000;
 
 fn skill(name: &str) -> String {
     format!("---\nname: {name}\ndescription: {name} description\n---\nbody\n")
-}
-
-/// Every path below `dir`, sorted.
-async fn snapshot(dir: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut left = vec![dir.to_owned()];
-    while let Some(path) = left.pop() {
-        for entry in fs::readdir_types(&path).await.unwrap() {
-            let full = join(&[&path, &entry.name]);
-            out.push(rt::path::relative(dir, &full));
-            if entry.is_directory() {
-                left.push(full);
-            }
-        }
-    }
-    out.sort();
-    out
 }
 
 struct World {
@@ -311,7 +295,7 @@ async fn a_profile_server_loads_only_the_profiles_items_and_the_repos_own() {
     let bin = live_bin();
     let w = world(bin).await;
     let global_dir = w.root.join("home/.config/opencode");
-    let real_before = snapshot(&global_dir).await;
+    let real_before = tree(&global_dir).await;
 
     let (as_profile, as_global) = (w.profile(), Launch::default());
     let runs = [("profile", as_profile), ("global", as_global)].map(|(mode, launch)| {
@@ -366,7 +350,7 @@ async fn a_profile_server_loads_only_the_profiles_items_and_the_repos_own() {
     assert_eq!(fs::read_file_to_string(&join(&[&w.prepared_dir, "xdg/gh/hosts.yml"])).await.unwrap(), "github.com: {}\n");
     // The Global run itself writes OpenCode's own dependency files there; nothing else appears.
     let own_file = rt::re!(r"^(node_modules|package\.json|package-lock\.json|bun\.lock|\.gitignore)(\/|$)");
-    let added: Vec<_> = snapshot(&global_dir).await.into_iter().filter(|path| !real_before.contains(path) && !own_file.test(path)).collect();
+    let added: Vec<_> = tree(&global_dir).await.into_iter().filter(|path| !real_before.contains(path) && !own_file.test(path)).collect();
     assert!(added.is_empty(), "{}", added.join(", "));
 }
 
