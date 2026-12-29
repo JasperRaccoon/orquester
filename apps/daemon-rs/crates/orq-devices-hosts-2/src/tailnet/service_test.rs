@@ -169,7 +169,6 @@ fn harness(setup: impl FnOnce(&FakeTailscale), more: impl FnOnce(&mut TailnetSer
         host_port_for: None,
         publish: Rc::new(move |payload| events.published(payload)),
         address_users: None,
-        now: None,
         logger: None,
     };
     more(&mut deps);
@@ -269,7 +268,7 @@ async fn a_route_already_serving_the_daemon_is_adopted_turning_it_off_asks_first
     assert_eq!(stored["https"]["target"], DAEMON);
 
     let refusal = refusal_of(service.disable_https(DisableHttpsOptions::default()).await);
-    assert_eq!(refusal.code, TailnetErrorCodeOrDenied::TailnetConfirmRequired);
+    assert_eq!(refusal.code, TailnetErrorCode::TailnetConfirmRequired);
     assert_eq!(refusal.users, Some(vec!["Tailscale-mode boxes".to_owned()]));
     assert_eq!(*asked.borrow(), [vec![address]]);
     assert!(world.ts.route(10000).is_some(), "nothing removed without the confirm");

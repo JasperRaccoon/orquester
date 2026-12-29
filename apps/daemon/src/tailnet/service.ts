@@ -54,7 +54,7 @@ const ADMIN_DNS_URL = "https://login.tailscale.com/admin/dns";
 export class TailnetError extends Error {
   constructor(
     readonly status: number,
-    readonly code: TailnetErrorCode | "PERMISSION_DENIED",
+    readonly code: TailnetErrorCode,
     message: string,
     readonly problem?: MachineProblem,
     /** TAILNET_CONFIRM_REQUIRED: what reaches the daemon through the address. */
@@ -101,7 +101,6 @@ export interface TailnetServiceDeps {
    * off then needs an explicit confirm. Absent: nothing does.
    */
   addressUsers?(addresses: readonly string[]): readonly string[];
-  now?(): number;
   logger?: { warn(message: string): void };
 }
 
@@ -219,7 +218,6 @@ const sharersOf = (preview: StoredTailnetPreview): (string | null)[] => [preview
 export function createTailnetService(deps: TailnetServiceDeps): TailnetService {
   const { local } = deps;
   const probe = deps.probe ?? tcpProbe;
-  const now = deps.now ?? Date.now;
   const warn = (message: string): void => deps.logger?.warn(`[tailnet] ${message}`);
 
   let file: TailnetFile = createDefaultTailnetFile();
@@ -292,7 +290,7 @@ export function createTailnetService(deps: TailnetServiceDeps): TailnetService {
     file.https ? { enabled: file.https.enabled, port: file.https.port, target: file.https.target ? parseProxyTarget(file.https.target) : null } : null;
 
   const setHttpsRecord = async (enabled: boolean, port: number, target: string | null): Promise<void> => {
-    file.https = { ...(file.https ?? {}), enabled, port, target, updatedAt: new Date(now()).toISOString() };
+    file.https = { ...(file.https ?? {}), enabled, port, target, updatedAt: new Date().toISOString() };
     await save();
   };
 
@@ -377,7 +375,7 @@ export function createTailnetService(deps: TailnetServiceDeps): TailnetService {
       operatorOk: current.operatorOk === true,
       serveState,
       port,
-      checkedAt: new Date(now()).toISOString(),
+      checkedAt: new Date().toISOString(),
       ...(problem ? { problem } : {})
     };
   };
@@ -405,8 +403,8 @@ export function createTailnetService(deps: TailnetServiceDeps): TailnetService {
 
   // ---- the check ----
 
-  const checkPreviews = async (current: TailscaleSnapshot): Promise<boolean> => {
-    if (!current.serveKnown) return false;
+  const checkPreviews = async (current: TailscaleSnapshot): Promise<void> => {
+    if (!current.serveKnown) return;
     let changed = false;
     for (const preview of Object.values(file.previews)) {
       const target = parseProxyTarget(preview.target);
@@ -429,7 +427,6 @@ export function createTailnetService(deps: TailnetServiceDeps): TailnetService {
       }
     }
     if (changed) await save();
-    return changed;
   };
 
   const runCheck = async (): Promise<void> => {
@@ -651,7 +648,7 @@ export function createTailnetService(deps: TailnetServiceDeps): TailnetService {
         threadId: input.threadId,
         ...(hostPort !== input.port ? { projectPort: input.port } : {}),
         url: tailnetUrl(current.dnsName!, hostPort),
-        createdAt: new Date(now()).toISOString()
+        createdAt: new Date().toISOString()
       };
       file.previews[String(hostPort)] = preview;
       await save();

@@ -45,32 +45,11 @@ const PROBE_TIMEOUT_MS: i64 = 1_000;
 const MIN_PREVIEW_PORT: i64 = 1024;
 const ADMIN_DNS_URL: &str = "https://login.tailscale.com/admin/dns";
 
-rt::string_enum! {
-    /// [`TailnetError::code`]: a `TailnetErrorCode`, or `PERMISSION_DENIED`.
-    pub enum TailnetErrorCodeOrDenied {
-        TailnetProblem = "TAILNET_PROBLEM",
-        TailnetInvalidRequest = "TAILNET_INVALID_REQUEST",
-        TailnetPreviewNotFound = "TAILNET_PREVIEW_NOT_FOUND",
-        TailnetConfirmRequired = "TAILNET_CONFIRM_REQUIRED",
-        PermissionDenied = "PERMISSION_DENIED",
-    }
-}
-impl From<TailnetErrorCode> for TailnetErrorCodeOrDenied {
-    fn from(code: TailnetErrorCode) -> Self {
-        match code {
-            TailnetErrorCode::TailnetProblem => Self::TailnetProblem,
-            TailnetErrorCode::TailnetInvalidRequest => Self::TailnetInvalidRequest,
-            TailnetErrorCode::TailnetPreviewNotFound => Self::TailnetPreviewNotFound,
-            TailnetErrorCode::TailnetConfirmRequired => Self::TailnetConfirmRequired,
-        }
-    }
-}
-
 /// A refusal with its HTTP status.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TailnetError {
     pub status: u16,
-    pub code: TailnetErrorCodeOrDenied,
+    pub code: TailnetErrorCode,
     pub message: String,
     pub problem: Option<MachineProblem>,
     /// `TAILNET_CONFIRM_REQUIRED`: what reaches the daemon through the address.
@@ -78,8 +57,8 @@ pub struct TailnetError {
 }
 impl TailnetError {
     /// Without a problem or users.
-    pub fn new(status: u16, code: impl Into<TailnetErrorCodeOrDenied>, message: impl Into<String>) -> Self {
-        Self { status, code: code.into(), message: message.into(), problem: None, users: None }
+    pub fn new(status: u16, code: TailnetErrorCode, message: impl Into<String>) -> Self {
+        Self { status, code, message: message.into(), problem: None, users: None }
     }
     pub fn with_problem(self, problem: MachineProblem) -> Self {
         Self { problem: Some(problem), ..self }
@@ -158,8 +137,6 @@ pub struct TailnetServiceDeps {
     /// What reaches the daemon through one of these `https://…ts.net[:port]` addresses (boxes in Tailscale mode, paired machines), in plain
     /// words; empty when nothing does. Turning the address off then needs an explicit confirm. Absent: nothing does.
     pub address_users: Option<Rc<dyn Fn(&[String]) -> Vec<String>>>,
-    /// Epoch ms (default: the clock).
-    pub now: Option<Rc<dyn Fn() -> i64>>,
     /// Only `warn` is used.
     pub logger: Option<Rc<dyn Logger>>,
 }
@@ -342,7 +319,6 @@ struct Tailnet {
     this: Weak<Self>,
     deps: TailnetServiceDeps,
     probe: TcpProbe,
-    now: Rc<dyn Fn() -> i64>,
     file: RefCell<TailnetFile>,
     /// False when `tailnet.json` exists but cannot be read: it is never overwritten then.
     writable: Cell<bool>,
@@ -422,7 +398,7 @@ impl Tailnet {
     // Facts
 
     fn now_iso(&self) -> String {
-        date::iso((self.now)())
+        date::iso(now_ms())
     }
 
     fn live_target(&self) -> Option<ProxyTarget> {
@@ -1026,7 +1002,6 @@ pub fn create_tailnet_service(deps: TailnetServiceDeps) -> Rc<dyn TailnetService
     Rc::new_cyclic(|this| Tailnet {
         this: this.clone(),
         probe: deps.probe.clone().unwrap_or_else(|| Rc::new(|target| Box::pin(tcp_probe(target)))),
-        now: deps.now.clone().unwrap_or_else(|| Rc::new(now_ms)),
         deps,
         file: RefCell::new(create_default_tailnet_file()),
         writable: Cell::new(true),

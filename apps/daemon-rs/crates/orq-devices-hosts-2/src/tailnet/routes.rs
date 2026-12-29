@@ -2,7 +2,7 @@
 //! daemon's HTTPS address and the operator grant are the owner's (any other principal: 403); an agent principal lists, shares and stops
 //! only its own chat's previews, and its chat and project come from the principal, never the body. Classified failures answer 409
 //! `TAILNET_PROBLEM` with the problem and its fix.
-use super::service::{DisableHttpsOptions, SharePreviewInput, StopPreviewOptions, TailnetError, TailnetErrorCodeOrDenied, TailnetService};
+use super::service::{DisableHttpsOptions, SharePreviewInput, StopPreviewOptions, TailnetError, TailnetService};
 use fastify::{Fastify, Payload, Reply, Request};
 use orq_api_5::api_pkg::{
     TAILNET_CONFIRM_PARAM, TailnetHttpsStatus, TailnetPreviewShareResponse, TailnetPreviewSharesResponse, tailnet_routes,
@@ -20,12 +20,12 @@ pub struct TailnetRoutesDeps {
     pub service: Rc<dyn TailnetService>,
 }
 
-fn refuse(reply: &Reply, status: i64, code: TailnetErrorCodeOrDenied, message: &str) -> rt::Result<Payload> {
+fn refuse(reply: &Reply, status: i64, code: &str, message: &str) -> rt::Result<Payload> {
     reply.code(status).send_json(&json!({ "code": code, "message": message }))
 }
 
 fn not_external(reply: &Reply) -> rt::Result<Payload> {
-    refuse(reply, 403, TailnetErrorCodeOrDenied::PermissionDenied, "Previews are shared by agent chats and the owner.")
+    refuse(reply, 403, "PERMISSION_DENIED", "Previews are shared by agent chats and the owner.")
 }
 
 fn send_error(reply: &Reply, error: Error) -> rt::Result<Payload> {
@@ -55,7 +55,7 @@ fn owner<F: Future<Output = rt::Result<TailnetHttpsStatus>> + 'static>(
         Box::pin(async move {
             if principal_of(&request) != CallerPrincipal::User {
                 let message = "The tailnet address and Tailscale's operator are the owner's settings.";
-                return refuse(&reply, 403, TailnetErrorCodeOrDenied::PermissionDenied, message);
+                return refuse(&reply, 403, "PERMISSION_DENIED", message);
             }
             match run(service, request).await {
                 Ok(status) => reply.send_json(&status),
@@ -102,7 +102,7 @@ pub fn register_tailnet_routes(app: &Fastify, deps: TailnetRoutesDeps) {
             }
             let body = request.body_value().unwrap_or_default();
             let Some(port) = body.get("port").and_then(json::num) else {
-                return refuse(&reply, 400, TailnetErrorCodeOrDenied::TailnetInvalidRequest, "`port` must be a number.");
+                return refuse(&reply, 400, "TAILNET_INVALID_REQUEST", "`port` must be a number.");
             };
             // One that is no integer is out of range for the service, which answers so.
             let port = if num::is_integer(port) { port as i64 } else { 0 };
@@ -110,7 +110,7 @@ pub fn register_tailnet_routes(app: &Fastify, deps: TailnetRoutesDeps) {
                 None | Some(Value::Null) => None,
                 Some(Value::String(id)) if !id.is_empty() => Some(id.clone()),
                 Some(_) => {
-                    return refuse(&reply, 400, TailnetErrorCodeOrDenied::TailnetInvalidRequest, "`threadId` must be a chat id or null.");
+                    return refuse(&reply, 400, "TAILNET_INVALID_REQUEST", "`threadId` must be a chat id or null.");
                 }
             };
             let input = match principal {
@@ -137,7 +137,7 @@ pub fn register_tailnet_routes(app: &Fastify, deps: TailnetRoutesDeps) {
             };
             let port = num::number(request.param("port"));
             if !num::is_integer(port) {
-                return refuse(&reply, 400, TailnetErrorCodeOrDenied::TailnetInvalidRequest, "The port must be a number.");
+                return refuse(&reply, 400, "TAILNET_INVALID_REQUEST", "The port must be a number.");
             }
             match service.stop_preview(port as i64, StopPreviewOptions { thread_id }).await {
                 Ok(previews) => reply.send_json(&TailnetPreviewSharesResponse { previews }),
