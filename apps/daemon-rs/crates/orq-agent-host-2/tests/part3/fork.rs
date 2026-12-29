@@ -8,7 +8,7 @@ use orq_agent_host_1::agent_host::services::{AttachmentPutInput, PruneAttachment
 use orq_agent_host_boxes_1::agent_host::adapter::{ForkConversationInput, ForkConversationResult};
 use orq_agent_host_orchestration_1::agent_host::orchestration::fork::{
     ContinuationTranscriptInput, FORK_TRANSCRIPT_MAX_BYTES, ForkHandoffStore, ForkRefusal, ForkTranscriptInput, ResolvedForkCut, build_continuation_transcript,
-    build_fork_transcript, create_file_fork_handoff_store, parse_fork_continuation, resolve_fork_cut, strip_fork_handoff, with_fork_handoff,
+    build_fork_transcript, continuation_detail, create_file_fork_handoff_store, parse_fork_continuation, resolve_fork_cut, strip_fork_handoff, with_fork_handoff,
 };
 use orq_agent_host_orchestration_4::agent_host::orchestration::orchestrator::OrchestratorSecrets;
 use orq_agent_host_store_1::agent_host::store::{ThreadStoreOptions, create_thread_store};
@@ -963,6 +963,37 @@ async fn a_continuation_keeps_the_original_request_and_the_newest_past_the_budge
     assert!(transcript.contains("[… 1 message omitted (turn 1) …]"), "{transcript}");
 }
 
+/// "says which exchanges the window lost, and calls neither the rest the whole conversation nor its oldest prompt the original request"
+#[rt::test]
+async fn a_continuation_says_which_exchanges_the_window_lost() {
+    let (turns, items) = two_exchanges();
+    let continued = |turns: &[Turn], items: &[ThreadItem], budget_bytes: Option<i64>| {
+        let retained = started_turns(turns);
+        let built = build_continuation_transcript(ContinuationTranscriptInput { budget_bytes, ..login_bug(items, &retained, "Claude") }).unwrap();
+        let detail = continuation_detail(ThreadForkStrategy::Transcript, Some(&built.summary), "Codex");
+        (built.transcript, built.summary, detail)
+    };
+    let evicted = [vec![done("t-1", "u-1"), done("t0", "u0")], turns].concat();
+
+    let (all, summary, all_detail) = continued(&evicted, &items, None);
+    assert_eq!((summary.carried, summary.total, summary.lost_turns), (4, 4, Some(2)));
+    // Paged back from the newest exchange that is missing.
+    assert!(all.contains("\"beforeTurn\":3,"), "{all}");
+    // Less than fits: the oldest prompt still held is an anchor, not the original request.
+    let mut long = items.clone();
+    long[1] = message("a1", "assistant", Some("t1"), &"first answer ".repeat(40));
+    let (some, summary, some_detail) = continued(&evicted, &long, Some(3 * (48 + 15) + 64));
+    assert_eq!((summary.carried, summary.total), (3, 4));
+    for text in [all, all_detail, some, some_detail] {
+        assert!(text.contains("2 earlier exchanges are no longer available in full"), "{text}");
+        assert!(!text.contains("whole conversation") && !text.contains("original request"), "{text}");
+    }
+
+    // A turn whose prompt is gone but whose reply is still held.
+    let (_, _, half) = continued(&[done("t1", "gone"), done("t2", "u2")], &items, None);
+    assert!(half.contains("1 earlier exchange is no longer available in full"), "{half}");
+}
+
 /// "is null when the kept turns hold no message"
 #[rt::test]
 async fn there_is_no_continuation_when_the_kept_turns_hold_no_message() {
@@ -1215,7 +1246,7 @@ fn image_row_data(input: Value, attachment_id: &str) -> Value {
     let result = json!({ "type": "tool_result", "content": [{ "type": "text", "text": text }] });
     marked(json!({ "toolName": "mcp__orquester__show_image", "input": { "images": [input] }, "result": result }), "show_image")
 }
-/// An adapter whose own fork works, and replays nothing.
+/// An adapter whose own fork works; with `history`, the child's resume replays those items.
 fn natively_forking(id: AgentAdapterId, history: Option<Vec<Value>>) -> Rc<ScriptedAdapter> {
     forking(id, |input| json!({ "threadId": input.thread_id, "resume": "forked" }), history).0
 }

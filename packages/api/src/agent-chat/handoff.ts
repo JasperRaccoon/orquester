@@ -323,6 +323,8 @@ export interface HandoffSelection {
   clippedBytes: number;
   /** The original request (the first user message) is carried, whole or cut. */
   firstRequest: boolean;
+  /** Exchanges whose words are not all held any more, and so not among `total`. Absent: none. */
+  lostTurns?: number;
   /**
    * The transcript turn of the newest word left out — an omitted message, or the cut middle of a
    * carried one — so `read_transcript` can page back from just after it. Absent when nothing was
@@ -503,6 +505,8 @@ export interface ForkHandoffSummary {
   clipped?: true;
   /** Set when messages were left out but the original request is carried. */
   firstRequest?: true;
+  /** Exchanges the host no longer held in full, which `total` does not count. Absent: none. */
+  lostTurns?: number;
 }
 
 export function handoffSummaryOf(selection: HandoffSelection): ForkHandoffSummary {
@@ -511,8 +515,14 @@ export function handoffSummaryOf(selection: HandoffSelection): ForkHandoffSummar
     total: selection.total,
     bytes: selection.bytes,
     ...(selection.clippedBytes > 0 ? { clipped: true as const } : {}),
-    ...(selection.firstRequest && selection.omitted > 0 ? { firstRequest: true as const } : {})
+    ...(selection.firstRequest && selection.omitted > 0 ? { firstRequest: true as const } : {}),
+    ...(selection.lostTurns !== undefined ? { lostTurns: selection.lostTurns } : {})
   };
+}
+
+/** "2 earlier exchanges are no longer available in full": what a handoff says of evicted history. */
+export function lostTurnsText(count: number): string {
+  return `${count} earlier exchange${count === 1 ? " is" : "s are"} no longer available in full`;
 }
 
 /**
@@ -623,8 +633,15 @@ export function handoffBlocks(selection: HandoffSelection, render: (message: Car
   return blocks;
 }
 
-/** The handoff's coverage line: how much of the conversation it carries, and how. */
+/** The handoff's coverage line: how much of the conversation it carries, how, and what was no longer held. */
 function coverageLine(selection: HandoffSelection): string {
+  const lost = selection.lostTurns ?? 0;
+  return lost === 0
+    ? carriedLine(selection)
+    : `${carriedLine(selection)} ${lostTurnsText(lost)}, so the start of that conversation is missing here.`;
+}
+
+function carriedLine(selection: HandoffSelection): string {
   const size = formatHandoffBytes(selection.bytes);
   if (selection.total === 0) return "No message of that chat could be carried over.";
   if (selection.messages.length === 0) {
@@ -636,6 +653,9 @@ function coverageLine(selection: HandoffSelection): string {
       ? ""
       : `; ${cut === 1 ? "one message too long to carry whole is" : `${cut} messages too long to carry whole are`} cut in the middle, marked where`;
   if (selection.omitted === 0) {
+    if (selection.lostTurns !== undefined) {
+      return `This carries every message of that chat still held: ${selection.total} (${size})${cutNote}.`;
+    }
     return cut === 0
       ? `This carries the whole conversation so far: ${selection.total} message${selection.total === 1 ? "" : "s"} (${size}).`
       : `This carries all ${selection.total} message${selection.total === 1 ? "" : "s"} of the conversation so far (${size})${cutNote}.`;
@@ -669,7 +689,7 @@ export function renderHandoffTranscript(input: {
   // Page back from just after the newest word left out, so its whole turn is read.
   const beforeTurn = selection.lastOmittedTurn !== undefined ? Math.max(2, selection.lastOmittedTurn + 1) : undefined;
   const readCall = JSON.stringify({ sessionId: source.sessionId, ...(beforeTurn !== undefined ? { beforeTurn } : {}), turns: 20 });
-  const partial = selection.omitted > 0 || selection.clippedBytes > 0;
+  const partial = selection.omitted > 0 || selection.clippedBytes > 0 || selection.lostTurns !== undefined;
   const lines: string[] = [
     `This conversation continues "${title}", a chat that ran on ${sourceLabel} (Orquester session ${source.sessionId}). ` +
       `The user continued it here, in a new ${escapeForkHandoffTags(input.targetLabel)} session, from the point below: treat the transcript as what was said before their next message and carry on from there. ` +

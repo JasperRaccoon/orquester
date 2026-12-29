@@ -22,11 +22,14 @@ import {
   handoffBlocks,
   handoffMessagesOf,
   handoffSummaryOf,
+  lostTurnsText,
   renderHandoffTranscript,
   selectHandoffMessages,
   SETTLED_TURN_STATES,
   startedTurns,
   type ForkHandoffSummary,
+  type HandoffMessage,
+  type HandoffSelection,
   type StartedTurn,
   type ThreadForkPoint,
   type ThreadForkTarget,
@@ -169,6 +172,35 @@ function clipForkMessage(text: string, max: number): string {
 }
 
 /**
+ * {@link selectHandoffMessages} over the messages still held of the `retained` turns, naming the
+ * turns the fold's window lost words of (retention evicted them): said, never passed off as the
+ * whole story. A turn that never had words (a goal's continuation, a background wake-up) lost
+ * nothing. The oldest messages go first, so what is left of them never starts with the original
+ * request.
+ */
+function selectHeldMessages(
+  input: { items: readonly ThreadItem[]; retained: readonly StartedTurn[]; budgetBytes?: number },
+  messages: readonly HandoffMessage[]
+): HandoffSelection {
+  const held = new Set(input.items.map((item) => item.id));
+  const turnsWithText = new Set(messages.map((message) => message.turn));
+  const lost: number[] = [];
+  input.retained.forEach((turn, index) => {
+    const promptLost = turn.userMessageId !== undefined && !held.has(turn.userMessageId);
+    const replyLost = turn.assistantMessageId !== null && !turnsWithText.has(index + 1);
+    if (promptLost || replyLost) lost.push(index + 1);
+  });
+  const selection = selectHandoffMessages(messages, input.budgetBytes);
+  if (lost.length === 0) return selection;
+  return {
+    ...selection,
+    firstRequest: false,
+    lostTurns: lost.length,
+    lastOmittedTurn: selection.lastOmittedTurn ?? lost.at(-1)!
+  };
+}
+
+/**
  * The source's conversation through the kept turns, as plain text: every
  * user prompt and assistant reply of the main conversation (no reasoning, no
  * subagent's words, no tool rows — the provider re-reads files itself), each
@@ -190,25 +222,15 @@ export function buildForkTranscript(input: {
     text: clipForkMessage(message.text, FORK_TRANSCRIPT_MESSAGE_MAX_CHARS)
   }));
   if (messages.length === 0) return null;
-  // Kept exchanges the fold's window no longer holds a word of (retention
-  // evicted them): said, never passed off as the whole story. Only a turn that
-  // had words to lose counts — a prompt or a recorded reply; a turn the
-  // provider started itself with neither (a goal's continuation, a background
-  // wake-up) lost nothing.
-  const turnsWithText = new Set(messages.map((message) => message.turn));
-  const lostTurns = input.retained.filter(
-    (turn, index) =>
-      !turnsWithText.has(index + 1) && (turn.userMessageId !== undefined || turn.assistantMessageId !== null)
-  ).length;
-  const selection = selectHandoffMessages(messages, input.budgetBytes ?? FORK_TRANSCRIPT_MAX_BYTES);
+  const selection = selectHeldMessages({ ...input, budgetBytes: input.budgetBytes ?? FORK_TRANSCRIPT_MAX_BYTES }, messages);
   const { omitted } = selection;
   const cut = selection.messages.filter((message) => message.cutBytes !== undefined).length;
   const title = escapeHandoffTags(input.parentTitle.replace(/\s+/g, " ").trim()) || "the original conversation";
   const preamble =
     `This conversation is a fork of "${title}". The user branched it off at the point below, so ` +
     "treat the transcript as what was said before their next message and continue from there." +
-    (lostTurns > 0
-      ? ` ${lostTurns} earlier exchange${lostTurns === 1 ? " is" : "s are"} no longer available and ${lostTurns === 1 ? "is" : "are"} missing from it.`
+    (selection.lostTurns !== undefined
+      ? ` ${lostTurnsText(selection.lostTurns)}, so the start of the conversation is missing from it.`
       : "") +
     (omitted > 0
       ? ` ${omitted} message${omitted === 1 ? " was" : "s were"} left out for length${selection.firstRequest ? " (the original request and the newest ones are kept)" : ""}, marked where ${omitted === 1 ? "it was" : "they were"}.`
@@ -243,7 +265,7 @@ export function buildContinuationTranscript(input: {
 }): { transcript: string; summary: ForkHandoffSummary } | null {
   const messages = handoffMessagesOf(input.items, input.retained);
   if (messages.length === 0) return null;
-  const selection = selectHandoffMessages(messages, input.budgetBytes);
+  const selection = selectHeldMessages(input, messages);
   return {
     transcript: renderHandoffTranscript({
       selection,
@@ -278,6 +300,13 @@ export function continuationDetail(
   if (strategy !== "transcript" || handoff === undefined) {
     return `The conversation before this point could not be carried over: its messages are no longer held here, so ${targetLabel} starts fresh.`;
   }
+  const detail = carriedDetail(handoff, targetLabel);
+  return handoff.lostTurns === undefined
+    ? detail
+    : `${detail} ${lostTurnsText(handoff.lostTurns)}, so the start of the conversation is missing from it.`;
+}
+
+function carriedDetail(handoff: ForkHandoffSummary, targetLabel: string): string {
   const size = formatHandoffBytes(handoff.bytes);
   const when = `handed to ${targetLabel} with your first message`;
   if (handoff.carried === 0) {
@@ -285,6 +314,9 @@ export function continuationDetail(
   }
   const cut = handoff.clipped ? ", the longest cut in the middle to fit" : "";
   if (handoff.carried >= handoff.total) {
+    if (handoff.lostTurns !== undefined) {
+      return `Every message still held here (${handoff.total}, ${size})${cut === "" ? "" : `${cut},`} is ${when}; the full text stays readable in the original chat.`;
+    }
     return handoff.clipped
       ? `All ${handoff.total} message${handoff.total === 1 ? "" : "s"} (${size})${cut}, are ${when}; the full text stays readable in the original chat.`
       : `The whole conversation (${handoff.total} message${handoff.total === 1 ? "" : "s"}, ${size}) is ${when}.`;

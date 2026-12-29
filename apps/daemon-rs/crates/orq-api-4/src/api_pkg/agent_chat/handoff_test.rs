@@ -318,7 +318,7 @@ fn keeps_the_original_request_with_the_newest_messages_and_marks_the_run_between
     assert_eq!(selection.last_omitted_turn, Some(1));
     assert_eq!(
         handoff_summary_of(&selection),
-        ForkHandoffSummary { carried: 3, total: 4, bytes: 300, first_request: true, clipped: false }
+        ForkHandoffSummary { carried: 3, total: 4, bytes: 300, first_request: true, ..Default::default() }
     );
     assert!(selection.messages.iter().all(|kept| kept.text.len() == 100), "whole messages only");
 }
@@ -355,7 +355,7 @@ fn cuts_a_huge_newest_message_in_the_middle_keeping_its_head_and_tail() {
     assert_eq!(selection.last_omitted_turn, Some(3), "the cut middle is what read_transcript must page back to");
     assert_eq!(
         handoff_summary_of(&selection),
-        ForkHandoffSummary { carried: 2, total: 2, bytes: selection.bytes, clipped: true, first_request: false }
+        ForkHandoffSummary { carried: 2, total: 2, bytes: selection.bytes, clipped: true, ..Default::default() }
     );
     assert_within_budget(&selection, 800);
 }
@@ -424,6 +424,7 @@ fn an_empty_conversation_carries_nothing() {
         bytes: 0,
         clipped_bytes: 0,
         first_request: false,
+        lost_turns: None,
         last_omitted_turn: None,
     };
     assert_eq!(select_handoff_messages(&[], None), nothing);

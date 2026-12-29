@@ -313,6 +313,8 @@ pub struct HandoffSelection {
     pub clipped_bytes: i64,
     /// The original request (the first user message) is carried, whole or cut.
     pub first_request: bool,
+    /// Exchanges whose words are not all held any more, and so not among `total`. `None`: none.
+    pub lost_turns: Option<i64>,
     /// The transcript turn of the newest word left out (an omitted message, or the cut middle of a carried one), so `read_transcript`
     /// can page back from just after it. `None` when nothing was left out, or its turn is unknown.
     pub last_omitted_turn: Option<i64>,
@@ -481,6 +483,7 @@ pub fn select_handoff_messages(messages: &[HandoffMessage], budget_bytes: Option
         bytes,
         clipped_bytes,
         first_request,
+        lost_turns: None,
         last_omitted_turn,
     }
 }
@@ -504,6 +507,9 @@ pub struct ForkHandoffSummary {
     /// Set when messages were left out but the original request is carried. `true` or absent.
     #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "rt::serde_ext::is_false")]
     pub first_request: bool,
+    /// Exchanges the host no longer held in full, which `total` does not count. Absent: none.
+    #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
+    pub lost_turns: Option<i64>,
 }
 
 /// The summary of a selection.
@@ -514,7 +520,13 @@ pub fn handoff_summary_of(selection: &HandoffSelection) -> ForkHandoffSummary {
         bytes: selection.bytes,
         clipped: selection.clipped_bytes > 0,
         first_request: selection.first_request && selection.omitted > 0,
+        lost_turns: selection.lost_turns,
     }
+}
+
+/// "2 earlier exchanges are no longer available in full": what a handoff says of evicted history.
+pub fn lost_turns_text(count: i64) -> String {
+    format!("{count} earlier exchange{} no longer available in full", if count == 1 { " is" } else { "s are" })
 }
 
 /// "" for one, "s" for any other count.
@@ -526,7 +538,7 @@ const fn plural(count: i64) -> &'static str {
 /// stays readable." `more_older` (TS's absent is `false`): the client's window does not hold the oldest turns, so the total is a floor
 /// ("41+").
 pub fn describe_handoff_summary(summary: &ForkHandoffSummary, more_older: bool) -> String {
-    let ForkHandoffSummary { carried, total: held, bytes, clipped, first_request } = *summary;
+    let ForkHandoffSummary { carried, total: held, bytes, clipped, first_request, .. } = *summary;
     let total = format!("{held}{}", if more_older { "+" } else { "" });
     if held == 0 {
         return "Nothing to carry over yet: the new chat starts fresh.".to_owned();
@@ -626,8 +638,16 @@ pub fn handoff_blocks(selection: &HandoffSelection, mut render: impl FnMut(&Carr
     blocks
 }
 
-/// The handoff's coverage line: how much of the conversation it carries, and how.
+/// The handoff's coverage line: how much of the conversation it carries, how, and what was no longer held.
 fn coverage_line(selection: &HandoffSelection) -> String {
+    let line = carried_line(selection);
+    match selection.lost_turns {
+        Some(lost) => format!("{line} {}, so the start of that conversation is missing here.", lost_turns_text(lost)),
+        None => line,
+    }
+}
+
+fn carried_line(selection: &HandoffSelection) -> String {
     let (total, omitted, carried) = (selection.total, selection.omitted, selection.messages.len());
     let size = format_handoff_bytes(selection.bytes);
     if total == 0 {
@@ -644,6 +664,9 @@ fn coverage_line(selection: &HandoffSelection) -> String {
         _ => format!("; {cut} messages too long to carry whole are cut in the middle, marked where"),
     };
     if omitted == 0 {
+        if selection.lost_turns.is_some() {
+            return format!("This carries every message of that chat still held: {total} ({size}){cut_note}.");
+        }
         return if cut == 0 {
             format!("This carries the whole conversation so far: {total} message{s} ({size}).")
         } else {
@@ -689,7 +712,7 @@ pub fn render_handoff_transcript(input: &HandoffTranscriptInput<'_>) -> String {
         None => json!({ "sessionId": session_id, "turns": 20 }),
     };
     let read_call = rt::json::stringify(&read_call);
-    let partial = selection.omitted > 0 || selection.clipped_bytes > 0;
+    let partial = selection.omitted > 0 || selection.clipped_bytes > 0 || selection.lost_turns.is_some();
     let lines = [
         format!(
             "This conversation continues \"{title}\", a chat that ran on {source_label} (Orquester session {session_id}). \
