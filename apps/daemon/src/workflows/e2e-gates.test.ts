@@ -10,6 +10,7 @@ import type { CreateWorkflowRequest, DecideWorkflowGateResponse, GetWorkflowRunR
 import { agentChatCommandPath } from "@orquester/api/agent-chat";
 import { join } from "node:path";
 
+import { testCaller } from "../mcp/catalog/approval-double.ts";
 import type { ThreadCaller } from "../mcp/catalog/contract.ts";
 import type { DaemonApi } from "../mcp/daemon-api.ts";
 import { executeToolCall } from "../mcp/executor.ts";
@@ -58,12 +59,8 @@ after(async () => {
 const gateOpened = (runId: string) => (event: { type: string; payload: unknown }): boolean =>
   event.type === "workflowRun.updated" && ((event.payload as { gates?: { runId: string }[] }).gates ?? []).some((gate) => gate.runId === runId);
 
-function chat(threadId: string, over: Partial<ThreadCaller> = {}): ThreadCaller {
-  return {
-    kind: "thread", threadId, title: threadId, projectPath, workspace: "acme", cwd: projectPath, agentId: "claude", callId: `c-${threadId}`,
-    runtimeMode: "approval-required", planning: false, workflowOwned: false, exchange: null, ...over
-  };
-}
+const chat = (threadId: string, over: Partial<ThreadCaller> = {}): ThreadCaller =>
+  testCaller({ threadId, title: threadId, projectPath, workspace: "acme", cwd: projectPath, callId: `c-${threadId}`, runtimeMode: "approval-required", ...over });
 
 async function tool(caller: ThreadCaller | { kind: "external" }, name: string, args: Record<string, unknown>): Promise<{ isError: boolean; result: Record<string, unknown> }> {
   const answer = await executeToolCall({ approvals: null, now: () => Date.now() }, { name, arguments: args }, { caller, api: h.api, signal: new AbortController().signal });

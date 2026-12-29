@@ -57,7 +57,7 @@ import { createSessionState } from "../../agent-host/adapters/opencode/state.ts"
 import { readFixture } from "../../agent-host/adapters/opencode/testing/fixtures.ts";
 import { createIngestion } from "../../agent-host/ingestion/index.ts";
 import { FakeClock, RecordingLiveness, RecordingSink, counterIdGen } from "../../agent-host/ingestion/test-harness.ts";
-import type { ThreadCaller } from "../catalog/contract.ts";
+import { testCaller } from "../catalog/approval-double.ts";
 import { catalogFor } from "../catalog/index.ts";
 import { executeToolCall } from "../executor.ts";
 import { FakeDaemonApi } from "../testing.ts";
@@ -88,10 +88,7 @@ async function toolResults(): Promise<{ render: CallToolResult; preview: CallToo
       ok: true,
       value: { screenshot: { data: PNG, mimeType: "image/png", width: 728, height: 300 }, width: 728, contentHeight: 300, capturedHeight: 300, consoleMessages: [{ level: "log", text: "ready" }] }
     }));
-  const caller: ThreadCaller = {
-    kind: "thread", threadId: THREAD, title: "Charts", projectPath: "", workspace: "", cwd: "/w/ws/p", agentId: "claude", callId: "c",
-    runtimeMode: "approval-required", planning: false, workflowOwned: false, exchange: null
-  };
+  const caller = testCaller({ threadId: THREAD, title: "Charts", cwd: "/w/ws/p", runtimeMode: "approval-required" });
   const env = { caller, api, signal: new AbortController().signal };
   const deps = { approvals: null };
   const render = await executeToolCall(deps, { name: "html_render", arguments: RENDER_ARGS }, env);

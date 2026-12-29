@@ -13,7 +13,8 @@ import { z } from "zod";
 import { busEvent,FakeDaemonApi } from "../testing.ts";
 import { agentChatRoutes,UNTRUSTED_NOTICE } from "@orquester/api/agent-chat";
 import { chatSummary,head,message,snapshot,stamp,turn } from "../fixtures.ts";
-import type { CallContext,ThreadCaller } from "../catalog/contract.ts";
+import type { CallContext } from "../catalog/contract.ts";
+import { testCaller } from "../catalog/approval-double.ts";
 import { audienceSchema } from "../executor.ts";
 import { waitForSessionTool } from "./watch.ts";
 
@@ -103,10 +104,7 @@ test("wait_for_session from a chat with `after`: a failed turn's error is anothe
   const thread = snapshot({ head: head({ id: "peer" }), items: [message("user", "go")], turns: [turn({ state: "failed", errorMessage: "the provider refused" })] });
   const live = api([failed]).on("GET", agentChatRoutes.thread("peer"), { status: 200, body: { kind: "snapshot", thread } });
   live.fsRoot = root; live.workspacesDir = root;
-  const caller: ThreadCaller = {
-    kind: "thread", threadId: "me", title: "Me", projectPath: project, workspace: "acme", cwd: project, agentId: "claude", callId: "call-1",
-    runtimeMode: "full-access", planning: false, workflowOwned: false, exchange: null
-  };
+  const caller = testCaller({ projectPath: project, workspace: "acme", cwd: project, runtimeMode: "full-access" });
   const r = await tool.run({ sessionId: "peer", after: stamp(1), timeoutSeconds: 1 }, { ...ctx(live), caller });
   assert.equal(r.reply, undefined);
   assert.equal(r.error, "the provider refused");

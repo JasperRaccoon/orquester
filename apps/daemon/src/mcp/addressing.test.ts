@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { boxPathMapFor, hostToBoxPath } from "@orquester/api";
 import { resolveProject } from "./addressing.ts";
 import type { ThreadCaller } from "./catalog/contract.ts";
+import { testCaller } from "./catalog/approval-double.ts";
 
 async function sandbox() {
   const root = await mkdtemp(join(tmpdir(), "mcp-addr-"));
@@ -30,10 +31,7 @@ test("an absolute path inside the sandbox resolves and is normalised; names are 
 test("a Windows box chat's C:\\orq\\… or /c/orq/… project path resolves as its host path; ws/project and host paths as for everyone; a host chat's C:\\… is no project", async (t) => {
   const s = await sandbox(); t.after(() => rm(s.root, { recursive: true, force: true }));
   const project = { workspace: "acme", name: "api", path: join(s.api.workspacesDir, "acme", "api") };
-  const host: ThreadCaller = {
-    kind: "thread", threadId: "me", title: "Me", projectPath: project.path, workspace: "acme", cwd: project.path, agentId: "claude", callId: "c1",
-    runtimeMode: "auto", planning: false, workflowOwned: false, exchange: null
-  };
+  const host = testCaller({ projectPath: project.path, workspace: "acme", cwd: project.path, runtimeMode: "auto" });
   const windows: ThreadCaller = { ...host, boxPaths: boxPathMapFor("win32") };
   const boxed = hostToBoxPath(boxPathMapFor("win32"), project.path);
   const slashed = boxed.slice(2).replace(/\\/g, "/");

@@ -14,7 +14,7 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { createDefaultClientConfig, createDefaultDaemonConfig } from "@orquester/config";
 import { createServer } from "../../index.ts";
 import { TodoListManager } from "../../todos.ts";
-import { FakeApprovalPort } from "../catalog/approval-double.ts";
+import { FakeApprovalPort, testCaller } from "../catalog/approval-double.ts";
 import type { ThreadCaller } from "../catalog/contract.ts";
 import { InjectDaemonApi } from "../daemon-api.ts";
 import { executeToolCall } from "../executor.ts";
@@ -45,10 +45,8 @@ async function harness(t: TestContext) {
   const api = new InjectDaemonApi({ app, authorization: undefined, agentChat: null, broadcaster: { add() {}, remove() {} } as never, fsRoot: workspacesDir, workspacesDir });
   const port = new FakeApprovalPort({ outcome: "approved", approvalId: "" });
   const own = join(workspacesDir, "acme", "api");
-  const chat = (over: Partial<ThreadCaller> = {}): ThreadCaller => ({
-    kind: "thread", threadId: "me", title: "Plan", projectPath: own, workspace: "acme", cwd: own, agentId: "claude", callId: "c1",
-    runtimeMode: "approval-required", planning: false, workflowOwned: false, exchange: null, ...over
-  });
+  const chat = (over: Partial<ThreadCaller> = {}): ThreadCaller =>
+    testCaller({ title: "Plan", projectPath: own, workspace: "acme", cwd: own, runtimeMode: "approval-required", ...over });
   /** One call through the executor: external by default, or as `caller`. */
   const call = async (name: string, args: Record<string, unknown>, caller?: ThreadCaller): Promise<Outcome> => {
     const result: CallToolResult = await executeToolCall(

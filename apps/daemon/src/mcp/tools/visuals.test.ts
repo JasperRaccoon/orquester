@@ -23,6 +23,7 @@ import {
 } from "@orquester/api/agent-chat";
 
 import type { ThreadCaller, ToolCaller } from "../catalog/contract.ts";
+import { testCaller } from "../catalog/approval-double.ts";
 import { executeToolCall } from "../executor.ts";
 import { FakeDaemonApi } from "../testing.ts";
 
@@ -37,12 +38,8 @@ const REFERENCE: HtmlRenderReference = {
   ]
 };
 
-function chatCaller(over: Partial<ThreadCaller> = {}): ThreadCaller {
-  return {
-    kind: "thread", threadId: THREAD, title: "Charts", projectPath: "", workspace: "", cwd: "/w/ws/p", agentId: "claude", callId: "call-1",
-    runtimeMode: "approval-required", planning: false, workflowOwned: false, exchange: null, ...over
-  };
-}
+const chatCaller = (over: Partial<ThreadCaller> = {}): ThreadCaller =>
+  testCaller({ threadId: THREAD, title: "Charts", cwd: "/w/ws/p", runtimeMode: "approval-required", ...over });
 
 const call = (api: FakeDaemonApi, name: string, args: unknown, opts: { signal?: AbortSignal; caller?: ToolCaller } = {}): Promise<CallToolResult> =>
   executeToolCall(

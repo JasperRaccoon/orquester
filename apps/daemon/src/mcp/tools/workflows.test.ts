@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import type { ApprovalPreviewSection, Workflow, WorkflowRun } from "@orquester/api";
-import { FakeApprovalPort } from "../catalog/approval-double.ts";
+import { FakeApprovalPort, testCaller } from "../catalog/approval-double.ts";
 import type { ThreadCaller } from "../catalog/contract.ts";
 import { ToolError } from "../errors.ts";
 import { executeToolCall, type ExecutorDeps } from "../executor.ts";
@@ -75,10 +75,7 @@ const runRecord = (workflow: Workflow, status: WorkflowRun["status"] = "running"
 });
 
 function chat(api: Sandbox, over: Partial<ThreadCaller> = {}): ThreadCaller {
-  return {
-    kind: "thread", threadId: "me", title: "Automate", projectPath: api.own, workspace: "acme", cwd: api.own, agentId: "claude", callId: "c1",
-    runtimeMode: "full-access", planning: false, workflowOwned: false, exchange: null, ...over
-  };
+  return testCaller({ title: "Automate", projectPath: api.own, workspace: "acme", cwd: api.own, runtimeMode: "full-access", ...over });
 }
 
 /** The tool through the executor: an external caller (parity) unless `who` is a chat. */

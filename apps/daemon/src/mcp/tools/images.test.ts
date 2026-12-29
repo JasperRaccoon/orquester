@@ -15,6 +15,7 @@ import { boundSessionToolData, imageToolReferenceOfActivityPayload, sessionToolM
 
 import type { GptImageToolInput, GptImageToolResult } from "../../gpt-image/tool-port.ts";
 import type { ThreadCaller } from "../catalog/contract.ts";
+import { testCaller } from "../catalog/approval-double.ts";
 import type { DaemonOutcome } from "../daemon-api.ts";
 import { executeToolCall } from "../executor.ts";
 import { FakeDaemonApi } from "../testing.ts";
@@ -30,10 +31,7 @@ function png(width: number, height: number): Buffer {
   return bytes;
 }
 
-const caller: ThreadCaller = {
-  kind: "thread", threadId: THREAD, title: "Icons", projectPath: "", workspace: "", cwd: "/w/ws/p", agentId: "claude", callId: "call-1",
-  runtimeMode: "approval-required", planning: false, workflowOwned: false, exchange: null
-};
+const caller = testCaller({ threadId: THREAD, title: "Icons", cwd: "/w/ws/p", runtimeMode: "approval-required" });
 
 const call = (api: FakeDaemonApi, args: unknown, as: ThreadCaller = caller): Promise<CallToolResult> =>
   executeToolCall({ approvals: null }, { name: "generate_image", arguments: args }, { caller: as, api, signal: new AbortController().signal });

@@ -8,7 +8,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { AgentProfileAgentId, AgentProfileSnapshot, ApprovalPreviewSection, ProfileItem, ProfileItemKind } from "@orquester/api";
-import { FakeApprovalPort } from "../catalog/approval-double.ts";
+import { FakeApprovalPort, testCaller } from "../catalog/approval-double.ts";
 import type { ApprovalRequest, ThreadCaller } from "../catalog/contract.ts";
 import { ToolError } from "../errors.ts";
 import { executeToolCall } from "../executor.ts";
@@ -46,10 +46,8 @@ async function call(api: FakeDaemonApi, name: string, args: Record<string, unkno
 }
 const edit = (api: FakeDaemonApi, agent: string, ...changes: Record<string, unknown>[]) => call(api, "edit_agent_profile", { agent, changes });
 
-function thread(over: Partial<ThreadCaller> = {}): ThreadCaller {
-  return { kind: "thread", threadId: "t1", title: "Chat", projectPath: "", workspace: "", cwd: "/tmp", agentId: "claude", callId: "c1",
-    runtimeMode: "full-access", planning: false, workflowOwned: false, exchange: null, ...over };
-}
+const thread = (over: Partial<ThreadCaller> = {}): ThreadCaller =>
+  testCaller({ threadId: "t1", title: "Chat", cwd: "/tmp", runtimeMode: "full-access", ...over });
 /** A chat caller and an approval port double. */
 async function chat(api: FakeDaemonApi, port: FakeApprovalPort, args: Record<string, unknown>, over: Partial<ThreadCaller> = {}) {
   return unwrap(await executeToolCall(

@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Workflow, WorkflowGateState, WorkflowRun } from "@orquester/api";
 
-import { FakeApprovalPort } from "../catalog/approval-double.ts";
+import { FakeApprovalPort, testCaller } from "../catalog/approval-double.ts";
 import type { ThreadCaller } from "../catalog/contract.ts";
 import { executeToolCall } from "../executor.ts";
 import { busEvent, FakeDaemonApi, serveWorkflowReferences } from "../testing.ts";
@@ -66,10 +66,7 @@ function runRecord(workflow: Workflow, over: Partial<WorkflowRun> = {}): Workflo
 }
 
 function chat(projectPath: string, over: Partial<ThreadCaller> = {}): ThreadCaller {
-  return {
-    kind: "thread", threadId: "me", title: "Lead", projectPath, workspace: "acme", cwd: projectPath, agentId: "claude", callId: "c1",
-    runtimeMode: "full-access", planning: false, workflowOwned: false, exchange: null, ...over
-  };
+  return testCaller({ title: "Lead", projectPath, workspace: "acme", cwd: projectPath, runtimeMode: "full-access", ...over });
 }
 
 async function call(api: FakeDaemonApi, name: string, args: Record<string, unknown>, who: ThreadCaller | { kind: "external" } = { kind: "external" }, port: FakeApprovalPort | null = null): Promise<{ isError: boolean; result: Result }> {

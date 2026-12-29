@@ -10,8 +10,7 @@ import { agentProfileBackupsDir, agentProfileImportsDir } from "@orquester/confi
 import Fastify from "fastify";
 import { resolveAgentHomes } from "../../homes.ts";
 import { Broadcaster } from "../../../broadcaster.ts";
-import { FakeApprovalPort } from "../../../mcp/catalog/approval-double.ts";
-import type { ThreadCaller } from "../../../mcp/catalog/contract.ts";
+import { FakeApprovalPort, testCaller } from "../../../mcp/catalog/approval-double.ts";
 import { InjectDaemonApi } from "../../../mcp/daemon-api.ts";
 import { executeToolCall } from "../../../mcp/executor.ts";
 import { createProfileConverter } from "../../convert.ts";
@@ -997,8 +996,7 @@ describe("CodexProfileAdapter", () => {
       await app.ready();
       try {
         const api = new InjectDaemonApi({ app, authorization: undefined, agentChat: null, broadcaster: new Broadcaster(), fsRoot: f.root, workspacesDir: f.root });
-        const caller: ThreadCaller = { kind: "thread", threadId: "t1", title: "Chat", projectPath: "", workspace: "", cwd: f.root, agentId: "codex", callId: "c1",
-          runtimeMode: "full-access", planning: false, workflowOwned: false, exchange: null };
+        const caller = testCaller({ threadId: "t1", title: "Chat", cwd: f.root, agentId: "codex", runtimeMode: "full-access" });
         const enable = async () => {
           const port = new FakeApprovalPort({ outcome: "denied", approvalId: "" });
           await executeToolCall(

@@ -14,6 +14,7 @@ import type { SessionSummary } from "@orquester/api";
 
 import { canonicalProject, classifyPath, classifyTarget } from "../addressing.ts";
 import type { ScopeClaim, ThreadCaller } from "../catalog/contract.ts";
+import { testCaller } from "../catalog/approval-double.ts";
 import { chatSummary } from "../fixtures.ts";
 import { FakeDaemonApi } from "../testing.ts";
 import { gateFacts, isWorkflowOwned } from "./scope.ts";
@@ -33,10 +34,7 @@ async function tree(t: { after(fn: () => Promise<void>): void }) {
   return { root, ws, api };
 }
 
-const caller = (over: Partial<ThreadCaller> = {}): ThreadCaller => ({
-  kind: "thread", threadId: "me", title: "Me", projectPath: "", workspace: "", cwd: "", agentId: "claude", callId: "c",
-  runtimeMode: "auto", planning: false, workflowOwned: false, exchange: null, ...over
-});
+const caller = (over: Partial<ThreadCaller> = {}): ThreadCaller => testCaller({ cwd: "", runtimeMode: "auto", ...over });
 const claim = (over: Partial<ScopeClaim> = {}): ScopeClaim => ({ projects: [], sessions: [], reads: "none", writes: false, causesTurnIn: [], ...over });
 
 test("paths: inside a project (symlinks resolved) → that project; the root, a workspace, outside the sandbox → outside", async (t) => {

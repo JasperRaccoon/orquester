@@ -15,6 +15,7 @@ import { z } from "zod";
 import { agentChatRoutes, TOOL_APPROVAL_EVENT_TYPE, type AgentChatToolApprovalEventPayload } from "@orquester/api/agent-chat";
 
 import { defineTool, MUTATING, type AnyOrquesterTool, type CallContext, type ScopeClaim, type ThreadCaller } from "../mcp/catalog/contract.ts";
+import { testCaller } from "../mcp/catalog/approval-double.ts";
 import { executeToolCall, executorPorts } from "../mcp/executor.ts";
 import { head, snapshot } from "../mcp/fixtures.ts";
 import { FakeDaemonApi } from "../mcp/testing.ts";
@@ -109,10 +110,7 @@ async function rig(t: TestContext) {
     })
   ];
   const byName = new Map(tools.map((tool) => [tool.name, tool]));
-  const caller: ThreadCaller = {
-    kind: "thread", threadId: "me", title: "Implement auth", projectPath: OWN, workspace: "acme", cwd: OWN, agentId: "claude", callId: "c",
-    runtimeMode: "full-access", planning: false, workflowOwned: false, exchange: null
-  };
+  const caller = testCaller({ title: "Implement auth", projectPath: OWN, workspace: "acme", cwd: OWN, runtimeMode: "full-access" });
   // The deps carry no ports: the executor reads the ones `connectExecutor` set, as in production.
   // `refresh` stands for the caller as it is after the card (re-gate).
   let refresh: ((who: ThreadCaller) => ThreadCaller) | undefined;

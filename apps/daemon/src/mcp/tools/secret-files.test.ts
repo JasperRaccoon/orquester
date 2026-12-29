@@ -17,7 +17,7 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import type { CallerPrincipal } from "@orquester/api/agent-chat";
 import type { ProjectSummary, SecretFileCompare, SecretFileState, SecretVaultDetail } from "@orquester/api";
 
-import { FakeApprovalPort } from "../catalog/approval-double.ts";
+import { FakeApprovalPort, testCaller } from "../catalog/approval-double.ts";
 import type { ThreadCaller } from "../catalog/contract.ts";
 import type { DaemonMethod, DaemonRequestOptions, DaemonResponse } from "../daemon-api.ts";
 import { executeToolCall } from "../executor.ts";
@@ -120,10 +120,7 @@ async function rig(t: TestContext) {
     });
   const chat = (name: string | null, over: Partial<ThreadCaller> = {}): ThreadCaller => {
     const projectPath = name === null ? "" : join(root, name.split("/")[0]!, name.split("/")[1]!);
-    return {
-      kind: "thread", threadId: "thread-1", title: "Env fix", projectPath, workspace: name === null ? "" : name.split("/")[0]!, cwd: projectPath || root,
-      agentId: "claude", callId: "c1", runtimeMode: "full-access", planning: false, workflowOwned: false, exchange: null, ...over
-    };
+    return testCaller({ threadId: "thread-1", title: "Env fix", projectPath, workspace: name === null ? "" : name.split("/")[0]!, cwd: projectPath || root, runtimeMode: "full-access", ...over });
   };
   const exec = (name: string, args: Record<string, unknown>, opts: { who?: ThreadCaller; port?: FakeApprovalPort } = {}): Promise<CallToolResult> =>
     executeToolCall({ approvals: opts.port ?? null, now: () => 0 }, { name, arguments: args }, { caller: opts.who ?? { kind: "external" }, api, signal: new AbortController().signal });

@@ -59,6 +59,7 @@ import yauzl from "yauzl";
 import { createServer } from "../index.ts";
 import { catalogFor } from "../mcp/catalog/index.ts";
 import type { ThreadCaller } from "../mcp/catalog/contract.ts";
+import { testCaller } from "../mcp/catalog/approval-double.ts";
 import { InjectDaemonApi } from "../mcp/daemon-api.ts";
 import { executeToolCall } from "../mcp/executor.ts";
 import { chatSummary } from "../mcp/fixtures.ts";
@@ -165,10 +166,8 @@ async function harness(t: TestContext) {
   const api = new InjectDaemonApi({ app, authorization: undefined, agentChat: null, broadcaster: { add() {}, remove() {} } as never, fsRoot: workspacesDir, workspacesDir });
   // As in the daemon: started once the in-process API exists.
   await knowledge.start();
-  const chat = (threadId: string): ThreadCaller => ({
-    kind: "thread", threadId, title: "Landing page", projectPath: workspacesDir, workspace: "acme", cwd: workspacesDir, agentId: "claude", callId: "c1",
-    runtimeMode: "approval-required", planning: false, workflowOwned: false, exchange: null
-  });
+  const chat = (threadId: string): ThreadCaller =>
+    testCaller({ threadId, title: "Landing page", projectPath: workspacesDir, workspace: "acme", cwd: workspacesDir, runtimeMode: "approval-required" });
   const call = (threadId: string, name: string, args: Record<string, unknown>): Promise<CallToolResult> =>
     executeToolCall({ approvals: null }, { name, arguments: args }, { caller: chat(threadId), api, signal: new AbortController().signal });
   const text = async (threadId: string, name: string, args: Record<string, unknown>): Promise<string> => {

@@ -11,8 +11,7 @@ import { agentProfileBackupsDir, agentProfileImportsDir, agentProfileStashDir } 
 import { Broadcaster } from "../broadcaster.ts";
 import { InjectDaemonApi } from "../mcp/daemon-api.ts";
 import { registerMcp } from "../mcp/server.ts";
-import { FakeApprovalPort } from "../mcp/catalog/approval-double.ts";
-import type { ThreadCaller } from "../mcp/catalog/contract.ts";
+import { FakeApprovalPort, testCaller } from "../mcp/catalog/approval-double.ts";
 import { executeToolCall } from "../mcp/executor.ts";
 import { ClaudeProfileAdapter } from "./adapters/claude/index.ts";
 import { OpenCodeProfileAdapter } from "./adapters/opencode/index.ts";
@@ -148,10 +147,7 @@ test("chat: add a skill to Claude Code through edit_agent_profile with a card, t
   registerAgentProfileRoutes(app, { service, importsDir: agentProfileImportsDir(appdir) });
   await app.ready();
   const api = new InjectDaemonApi({ app, authorization: undefined, agentChat: null, broadcaster: new Broadcaster(), fsRoot: root, workspacesDir: root });
-  const caller: ThreadCaller = {
-    kind: "thread", threadId: "t1", title: "Release prep", projectPath: "", workspace: "", cwd: root, agentId: "claude", callId: "c1",
-    runtimeMode: "full-access", planning: false, workflowOwned: false, exchange: null
-  };
+  const caller = testCaller({ threadId: "t1", title: "Release prep", cwd: root, runtimeMode: "full-access" });
   const run = async (port: FakeApprovalPort, changes: unknown[]) => executeToolCall(
     { approvals: port },
     { name: "edit_agent_profile", arguments: { agent: "claude", reason: "The user asked for a release-notes skill.", changes } },
@@ -234,10 +230,7 @@ test("chat: one batch writing the same name twice — two picks, two creates —
   registerAgentProfileRoutes(app, { service, importsDir: agentProfileImportsDir(appdir) });
   await app.ready();
   const api = new InjectDaemonApi({ app, authorization: undefined, agentChat: null, broadcaster: new Broadcaster(), fsRoot: root, workspacesDir: root });
-  const caller: ThreadCaller = {
-    kind: "thread", threadId: "t1", title: "Batch", projectPath: "", workspace: "", cwd: root, agentId: "claude", callId: "c1",
-    runtimeMode: "full-access", planning: false, workflowOwned: false, exchange: null
-  };
+  const caller = testCaller({ threadId: "t1", title: "Batch", cwd: root, runtimeMode: "full-access" });
   const run = (port: FakeApprovalPort, changes: unknown[]) => executeToolCall(
     { approvals: port },
     { name: "edit_agent_profile", arguments: { agent: "claude", changes } },

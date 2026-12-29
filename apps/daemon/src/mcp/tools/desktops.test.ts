@@ -12,7 +12,7 @@ import { join } from "node:path";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import type { DesktopActionResponse, DesktopAppSummary, DesktopSummary } from "@orquester/api";
 import { slimActivityPayload } from "@orquester/api/agent-chat";
-import { FakeApprovalPort } from "../catalog/approval-double.ts";
+import { FakeApprovalPort, testCaller } from "../catalog/approval-double.ts";
 import type { ThreadCaller } from "../catalog/contract.ts";
 import { audienceSchema, executeToolCall } from "../executor.ts";
 import type { DaemonApi } from "../daemon-api.ts";
@@ -48,12 +48,8 @@ function fakeApi(): FakeDaemonApi {
   return api;
 }
 
-function chat(over: Partial<ThreadCaller> = {}): ThreadCaller {
-  return {
-    kind: "thread", threadId: "me", title: "Game", projectPath: GAME, workspace: "acme", cwd: GAME, agentId: "claude", callId: "c1",
-    runtimeMode: "full-access", planning: false, workflowOwned: false, exchange: null, ...over
-  };
-}
+const chat = (over: Partial<ThreadCaller> = {}): ThreadCaller =>
+  testCaller({ title: "Game", projectPath: GAME, workspace: "acme", cwd: GAME, runtimeMode: "full-access", ...over });
 
 type Outcome = { ok: true; value: Record<string, unknown> } | { ok: false; code: string; message: string };
 

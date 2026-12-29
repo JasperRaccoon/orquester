@@ -16,7 +16,7 @@ import { DEVICE_TOOL_REFERENCE_KEY, readDeviceToolReference } from "@orquester/a
 
 import { runDeviceTool, type DeviceCallOptions, type DeviceToolsPort } from "../../devices/tools-port.ts";
 import { FakeDeviceHost, FakeHostFactory, startTestDeviceService, type TestDeviceService } from "../../devices/testing.ts";
-import { FakeApprovalPort } from "../catalog/approval-double.ts";
+import { FakeApprovalPort, testCaller } from "../catalog/approval-double.ts";
 import type { ApprovalPort, ThreadCaller } from "../catalog/contract.ts";
 import { audienceSchema, executeToolCall } from "../executor.ts";
 import { FakeDaemonApi } from "../testing.ts";
@@ -46,12 +46,8 @@ function apiFor(port: DeviceToolsPort | null): FakeDaemonApi {
   return api;
 }
 
-function chat(over: Partial<ThreadCaller> = {}): ThreadCaller {
-  return {
-    kind: "thread", threadId: "me", title: "App", projectPath: PROJECT, workspace: "acme", cwd: PROJECT, agentId: "claude", callId: "c1",
-    runtimeMode: "full-access", planning: false, workflowOwned: false, exchange: null, ...over
-  };
-}
+const chat = (over: Partial<ThreadCaller> = {}): ThreadCaller =>
+  testCaller({ title: "App", projectPath: PROJECT, workspace: "acme", cwd: PROJECT, runtimeMode: "full-access", ...over });
 
 type Outcome = { ok: true; value: Record<string, unknown>; result: CallToolResult } | { ok: false; code: string; message: string };
 

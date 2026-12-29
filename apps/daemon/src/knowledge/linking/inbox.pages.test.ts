@@ -21,6 +21,7 @@ import {
   type KnowledgeEntryMeta
 } from "@orquester/api";
 import type { ThreadCaller } from "../../mcp/catalog/contract.ts";
+import { testCaller } from "../../mcp/catalog/approval-double.ts";
 import type { DaemonMethod, DaemonRequestOptions, DaemonResponse } from "../../mcp/daemon-api.ts";
 import { executeToolCall } from "../../mcp/executor.ts";
 import { FakeDaemonApi } from "../../mcp/testing.ts";
@@ -57,10 +58,8 @@ class BrokerDaemonApi extends FakeDaemonApi {
   }
 }
 
-const chat = (threadId: string): ThreadCaller => ({
-  kind: "thread", threadId, title: "Knowledge indexer", projectPath: "/w", workspace: "w", cwd: "/w", agentId: "claude", callId: "c1",
-  runtimeMode: "approval-required", planning: false, workflowOwned: false, exchange: null
-});
+const chat = (threadId: string): ThreadCaller =>
+  testCaller({ threadId, title: "Knowledge indexer", projectPath: "/w", workspace: "w", cwd: "/w", runtimeMode: "approval-required" });
 const textOf = (r: CallToolResult): string => r.content.map((part) => (part.type === "text" ? part.text : "")).join("");
 
 /** myKG's Pass 2 prompt: the document comes last (`context.ts` finds the entry by it). */

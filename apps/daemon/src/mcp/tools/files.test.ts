@@ -8,6 +8,7 @@ import { boxPathMapFor, hostToBoxPath } from "@orquester/api";
 import { FsSandboxError } from "@orquester/config/fs";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import type { AnyOrquesterTool, CallContext, ThreadCaller } from "../catalog/contract.ts";
+import { testCaller } from "../catalog/approval-double.ts";
 import { executeToolCall } from "../executor.ts";
 import { DEFAULT_READ_BYTES,FsTools,MAX_READ_BYTES } from "../fs-tools.ts";
 import { FakeDaemonApi } from "../testing.ts";
@@ -125,10 +126,8 @@ test("read_file never splits a character: nextOffset is where the page's text en
 
 // ---- Unified MCP: chat callers read inside project directories only ----
 
-const chatCaller = (sandbox: string, over: Partial<ThreadCaller> = {}): ThreadCaller => ({
-  kind: "thread", threadId: "me", title: "Me", projectPath: join(sandbox, "acme", "api"), workspace: "acme", cwd: join(sandbox, "acme", "api"), agentId: "claude", callId: "call-1",
-  runtimeMode: "auto", planning: false, workflowOwned: false, exchange: null, ...over
-});
+const chatCaller = (sandbox: string, over: Partial<ThreadCaller> = {}): ThreadCaller =>
+  testCaller({ projectPath: join(sandbox, "acme", "api"), workspace: "acme", cwd: join(sandbox, "acme", "api"), runtimeMode: "auto", ...over });
 
 /** One read_file call through the executor (the gate, then run), files-git on, no approval port. */
 async function chatRead(api: FsApi, caller: ThreadCaller, args: Record<string, unknown>): Promise<CallToolResult> {

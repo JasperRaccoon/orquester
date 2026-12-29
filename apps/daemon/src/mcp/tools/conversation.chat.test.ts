@@ -19,7 +19,7 @@ import { boxPathMapFor, hostToBoxPath, type SessionSummary } from "@orquester/ap
 import { agentChatRoutes, parseThreadMessage, THREAD_MESSAGE_CONTEXT_KIND, UNTRUSTED_NOTICE, type ThreadSnapshotPayload } from "@orquester/api/agent-chat";
 
 import { registerWait, waitsOn } from "../../agent-chat/waits.ts";
-import { FakeApprovalPort } from "../catalog/approval-double.ts";
+import { FakeApprovalPort, testCaller } from "../catalog/approval-double.ts";
 import type { ThreadCaller } from "../catalog/contract.ts";
 import { toolByName } from "../catalog/index.ts";
 import { chatToolByName } from "../../session-tools/legacy-aliases.ts";
@@ -92,10 +92,8 @@ function rig(options: RigOptions = {}) {
     .on("GET", "/api/accounts", { status: 200, body: [] });
   for (const s of sessions) api.on("GET", agentChatRoutes.thread(s.id), () => ({ status: 200, body: { kind: "snapshot", thread: threads[s.id] ?? thread(s.id) } }));
   const port = new FakeApprovalPort({ outcome: "approved", approvalId: "" });
-  const caller = (over: Partial<ThreadCaller> = {}): ThreadCaller => ({
-    kind: "thread", threadId: "me", title: "Implement auth", projectPath: OWN, workspace: "jaspersito", cwd: OWN, agentId: "claude",
-    callId: `call-${Math.random()}`, runtimeMode: "full-access", planning: false, workflowOwned: false, exchange: null, ...over
-  });
+  const caller = (over: Partial<ThreadCaller> = {}): ThreadCaller =>
+    testCaller({ title: "Implement auth", projectPath: OWN, workspace: "jaspersito", cwd: OWN, callId: `call-${Math.random()}`, runtimeMode: "full-access", ...over });
   const deps = { approvals: port, lookup: (n: string, audience: "external" | "chat") => toolByName(n, audience), newId: () => "ex-new", ...(options.now ? { now: options.now } : {}) };
   const call = (name: string, args: Record<string, unknown>, over: Partial<ThreadCaller> = {}, signal = new AbortController().signal) =>
     executeToolCall(deps, { name, arguments: args }, { caller: caller(over), api, signal });
@@ -319,7 +317,7 @@ test("an old host's thread_send {wait} (the real alias onto send_message): no su
     // The production alias lookup: thread_send {wait: true} → send_message {reply: "wait"} with ctx.legacyAlias "thread_send".
     const deps = { approvals: r.port, lookup: (name: string) => chatToolByName(name) };
     const cycle = await executeToolCall(deps, { name: "thread_send", arguments: { threadId: "peer", text: "hi", wait: true } }, {
-      caller: { kind: "thread", threadId: "me", title: "Implement auth", projectPath: OWN, workspace: "jaspersito", cwd: OWN, agentId: "claude", callId: "c1", runtimeMode: "full-access", planning: false, workflowOwned: false, exchange: null },
+      caller: testCaller({ title: "Implement auth", projectPath: OWN, workspace: "jaspersito", cwd: OWN, runtimeMode: "full-access" }),
       api: r.api, signal: new AbortController().signal
     });
     assert.equal(code(cycle), "WAIT_CYCLE");
@@ -969,7 +967,7 @@ test("create_session with a new account: nothing launches when denied, while pla
   const direct = boxRig();
   const ctx = (approval?: { outcome: "approved"; approvalId: string; pins: Record<string, string> }) => ({
     api: direct.api, signal: new AbortController().signal, now: Date.now,
-    caller: { kind: "thread", threadId: "me", title: "Implement auth", projectPath: OWN, workspace: "jaspersito", cwd: OWN, agentId: "claude", callId: "c", runtimeMode: "full-access", planning: false, workflowOwned: false, exchange: null },
+    caller: testCaller({ title: "Implement auth", projectPath: OWN, workspace: "jaspersito", cwd: OWN, runtimeMode: "full-access" }),
     turn: { interactionMode: "default", provenance: (_origin: string, text: string) => text },
     ...(approval ? { approval } : {})
   });
@@ -982,7 +980,7 @@ test("a legacy alias of create_session opens the same card", async () => {
   const result = await executeToolCall(
     { approvals: r.port, lookup: (name: string) => chatToolByName(name), newId: () => "ex-new" },
     { name: "thread_create", arguments: { prompt: "go", accountId: "acc-2" } },
-    { caller: { kind: "thread", threadId: "me", title: "t", projectPath: OWN, workspace: "jaspersito", cwd: OWN, agentId: "claude", callId: "c", runtimeMode: "full-access", planning: false, workflowOwned: false, exchange: null }, api: r.api, signal: new AbortController().signal }
+    { caller: testCaller({ title: "t", projectPath: OWN, workspace: "jaspersito", cwd: OWN, runtimeMode: "full-access" }), api: r.api, signal: new AbortController().signal }
   );
   assert.equal(result.isError, undefined, JSON.stringify(body(result)));
   assert.equal(r.port.cards[0]!.family, "accounts");

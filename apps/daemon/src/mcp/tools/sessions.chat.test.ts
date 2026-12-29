@@ -16,7 +16,7 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import type { SessionSummary } from "@orquester/api";
 import { agentChatRoutes, UNTRUSTED_NOTICE, type ThreadSnapshotPayload } from "@orquester/api/agent-chat";
 
-import { FakeApprovalPort } from "../catalog/approval-double.ts";
+import { FakeApprovalPort, testCaller } from "../catalog/approval-double.ts";
 import type { ThreadCaller } from "../catalog/contract.ts";
 import { toolByName } from "../catalog/index.ts";
 import { executeToolCall } from "../executor.ts";
@@ -85,7 +85,7 @@ function rig(threads: Record<string, ThreadSnapshotPayload> = {}, extra: Session
     executeToolCall(
       { approvals: port, lookup: (n, audience) => toolByName(n, audience) },
       { name, arguments: args },
-      { caller: { kind: "thread", threadId: "me", title: "Implement auth", projectPath: OWN, workspace: "acme", cwd: OWN, agentId: "claude", callId: "c", runtimeMode: "approval-required", planning: false, workflowOwned: false, exchange: null, ...over }, api, signal: new AbortController().signal }
+      { caller: testCaller({ title: "Implement auth", projectPath: OWN, workspace: "acme", cwd: OWN, runtimeMode: "approval-required", ...over }), api, signal: new AbortController().signal }
     );
   return { api, port, call };
 }

@@ -18,7 +18,7 @@ import { createDefaultClientConfig, createDefaultDaemonConfig } from "@orquester
 import { createServer } from "../../index.ts";
 import { SavedPromptsService } from "../../saved-prompts.ts";
 import { WorkflowReferenceIndex } from "../../workflows/reference-index.ts";
-import { FakeApprovalPort } from "../catalog/approval-double.ts";
+import { FakeApprovalPort, testCaller } from "../catalog/approval-double.ts";
 import type { ThreadCaller } from "../catalog/contract.ts";
 import { InjectDaemonApi } from "../daemon-api.ts";
 import { executeToolCall } from "../executor.ts";
@@ -76,10 +76,8 @@ async function harness(t: TestContext, options: { remotes?: Record<string, strin
   });
   const api = new InjectDaemonApi({ app, authorization: undefined, agentChat: null, broadcaster: { add() {}, remove() {} } as never, fsRoot: workspacesDir, workspacesDir });
   const own = join(workspacesDir, "acme", "api");
-  const chat = (over: Partial<ThreadCaller> = {}): ThreadCaller => ({
-    kind: "thread", threadId: "me", title: "Release prep", projectPath: own, workspace: "acme", cwd: own, agentId: "claude", callId: "c1",
-    runtimeMode: "full-access", planning: false, workflowOwned: false, exchange: null, ...over
-  });
+  const chat = (over: Partial<ThreadCaller> = {}): ThreadCaller =>
+    testCaller({ title: "Release prep", projectPath: own, workspace: "acme", cwd: own, runtimeMode: "full-access", ...over });
   const call = async (name: string, args: Record<string, unknown>, caller?: ThreadCaller, port = new FakeApprovalPort()): Promise<Outcome> => {
     const result: CallToolResult = await executeToolCall(
       { approvals: port },

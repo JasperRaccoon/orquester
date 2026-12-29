@@ -6,7 +6,7 @@
 
 import { createDefaultAgentToolsFile, findGrant, type AgentToolsFile } from "@orquester/config";
 
-import type { ApprovalOutcome, ApprovalPort, ApprovalRequest, Grant, GrantQuery } from "./contract.ts";
+import type { ApprovalOutcome, ApprovalPort, ApprovalRequest, Grant, GrantQuery, ThreadCaller } from "./contract.ts";
 
 export type CardAnswer = ApprovalOutcome | ((card: ApprovalRequest, signal: AbortSignal) => ApprovalOutcome | Promise<ApprovalOutcome>);
 
@@ -54,4 +54,12 @@ export class FakeApprovalPort implements ApprovalPort {
   async recordWorkflowInGrant(input: { threadId: string; callerProjectPath: string; workflowId: string; grantId: string }): Promise<void> {
     this.recorded.push(input);
   }
+}
+
+/** The chat `me` of the tool tests: Claude on the host in full access, in no project, its call neither planned, workflow-owned nor caused by an exchange. */
+export function testCaller(over: Partial<ThreadCaller> = {}): ThreadCaller {
+  return {
+    kind: "thread", threadId: "me", title: "Me", projectPath: "", workspace: "", cwd: "/", agentId: "claude", callId: "call-1",
+    runtimeMode: "full-access", planning: false, workflowOwned: false, exchange: null, ...over
+  };
 }

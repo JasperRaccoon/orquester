@@ -13,6 +13,7 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { secretValuesOf } from "../../agent-host/session-tools/index.ts";
 import type { SessionSecretRequestResult, SessionSecretRequests } from "../../session-tools/contract.ts";
 import type { ThreadCaller, ToolCaller } from "../catalog/contract.ts";
+import { testCaller } from "../catalog/approval-double.ts";
 import type { DaemonApi } from "../daemon-api.ts";
 import { executeToolCall } from "../executor.ts";
 import { secretsFamily } from "./secrets.ts";
@@ -32,12 +33,8 @@ function port(answer: SessionSecretRequestResult) {
   return { requests, asked };
 }
 
-function chatCaller(over: Partial<ThreadCaller> = {}): ThreadCaller {
-  return {
-    kind: "thread", threadId: "thread-7", title: "Deploy", projectPath: "", workspace: "", cwd: "/work/p", agentId: "codex", callId: "call-1",
-    runtimeMode: "approval-required", planning: false, workflowOwned: false, exchange: null, ...over
-  };
-}
+const chatCaller = (over: Partial<ThreadCaller> = {}): ThreadCaller =>
+  testCaller({ threadId: "thread-7", title: "Deploy", cwd: "/work/p", agentId: "codex", runtimeMode: "approval-required", ...over });
 
 const call = (
   args: unknown,

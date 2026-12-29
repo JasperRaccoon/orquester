@@ -4,7 +4,8 @@ import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
-import type { AnyOrquesterTool, CallContext, ThreadCaller } from "../catalog/contract.ts";
+import type { AnyOrquesterTool, CallContext } from "../catalog/contract.ts";
+import { testCaller } from "../catalog/approval-double.ts";
 import { FakeDaemonApi } from "../testing.ts";
 import { gitFamily } from "./git.ts";
 import { executeToolCall } from "../executor.ts";
@@ -18,7 +19,7 @@ async function rig(t: TestContext) {
   await mkdir(join(root, "acme", "api"), { recursive: true });
   const api = new FakeDaemonApi(); api.fsRoot = root; api.workspacesDir = root;
   const project = join(root, "acme", "api");
-  const chat: ThreadCaller = { kind: "thread", threadId: "me", title: "Me", projectPath: project, workspace: "acme", cwd: project, agentId: "claude", callId: "c", runtimeMode: "auto", planning: false, workflowOwned: false, exchange: null };
+  const chat = testCaller({ projectPath: project, workspace: "acme", cwd: project, runtimeMode: "auto" });
   const ctx = (caller: CallContext["caller"] = { kind: "external" }): CallContext => ({ api, signal: new AbortController().signal, now: () => 0, caller, turn: { interactionMode: "default", provenance: (_o, text) => text } });
   const parse = (args: Record<string, unknown>) => z.object(getGitState.input).strict().parse(args);
   const run = async (args: Record<string, unknown>, caller?: CallContext["caller"]) => (await getGitState.run(parse(args), ctx(caller))) as Record<string, any>;

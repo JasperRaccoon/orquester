@@ -26,6 +26,7 @@ import { applyWorkflowPatch, createWorkflowFromRequest, type CreateWorkflowReque
 
 import { connectExecutor, createAgentToolsRuntime } from "../../agent-tools/approval-port.ts";
 import type { ThreadCaller } from "../catalog/contract.ts";
+import { testCaller } from "../catalog/approval-double.ts";
 import { executeToolCall, executorPorts } from "../executor.ts";
 import { head, snapshot } from "../fixtures.ts";
 import { FakeDaemonApi, serveWorkflowReferences } from "../testing.ts";
@@ -144,10 +145,8 @@ async function rig(t: TestContext) {
     rmSync(appdir, { recursive: true, force: true });
   });
   const nextCard = (): Promise<string> => (opened.length > 0 ? Promise.resolve(opened.shift()!) : new Promise((resolve) => waiters.push(resolve)));
-  const caller = (over: Partial<ThreadCaller> = {}): ThreadCaller => ({
-    kind: "thread", threadId: "me", title: "Automate", projectPath: OWN, workspace: "acme", cwd: OWN, agentId: "claude", callId: "c",
-    runtimeMode: "full-access", planning: false, workflowOwned: false, exchange: null, ...over
-  });
+  const caller = (over: Partial<ThreadCaller> = {}): ThreadCaller =>
+    testCaller({ title: "Automate", projectPath: OWN, workspace: "acme", cwd: OWN, runtimeMode: "full-access", ...over });
   // The REAL catalog lookup; the ports are the ones `connectExecutor` set.
   const call = (name: string, args: Record<string, unknown>, who = caller()) =>
     executeToolCall({}, { name, arguments: args }, { caller: who, api, signal: new AbortController().signal });

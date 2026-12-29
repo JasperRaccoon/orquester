@@ -2,7 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { z } from "zod";
 import type { ThreadItem, Turn } from "@orquester/api/agent-chat";
-import type { AnyOrquesterTool, CallContext, ThreadCaller } from "../catalog/contract.ts";
+import type { AnyOrquesterTool, CallContext } from "../catalog/contract.ts";
+import { testCaller } from "../catalog/approval-double.ts";
 import { chatSummary, head, snapshot, turn } from "../fixtures.ts";
 import { FakeDaemonApi } from "../testing.ts";
 import { costView } from "../usage-view.ts";
@@ -11,7 +12,7 @@ import { usageFamily } from "./usage.ts";
 const getUsage: AnyOrquesterTool = usageFamily.find((t) => t.name === "get_usage")!;
 const NOW = Date.parse("2026-09-22T12:00:00.000Z");
 const external: CallContext["caller"] = { kind: "external" };
-const chat: ThreadCaller = { kind: "thread", threadId: "me", title: "Me", projectPath: "", workspace: "", cwd: "/", agentId: "claude", callId: "c", runtimeMode: "auto", planning: false, workflowOwned: false, exchange: null };
+const chat = testCaller({ runtimeMode: "auto" });
 /** The arguments as the executor hands them to `run`: parsed, defaults applied. */
 const run = async (api: FakeDaemonApi, args: Record<string, unknown>, caller: CallContext["caller"] = external) =>
   (await getUsage.run(z.object(getUsage.input).strict().parse(args), { api, signal: new AbortController().signal, now: () => NOW, caller, turn: { interactionMode: "default", provenance: (_o, t) => t } })) as Record<string, any>;

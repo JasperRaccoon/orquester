@@ -10,6 +10,7 @@ import test from "node:test";
 import { RUNTIME_MODES, type RuntimeMode } from "@orquester/api/agent-chat";
 
 import type { ScopeClaim, ThreadCaller, Tier } from "../catalog/contract.ts";
+import { testCaller } from "../catalog/approval-double.ts";
 import { gate, type GateDecision, type GateInput, type GateTarget, type TargetClass } from "./policy.ts";
 
 const OWN: GateTarget = { project: "/w/acme/api", workspace: "acme", class: "own" };
@@ -17,12 +18,8 @@ const SAME: GateTarget = { project: "/w/acme/web", workspace: "acme", class: "sa
 const OTHER: GateTarget = { project: "/w/beta/app", workspace: "beta", class: "other-workspace" };
 const TARGETS: Record<TargetClass | "global", GateTarget[]> = { own: [OWN], "same-workspace": [SAME], "other-workspace": [OTHER], global: [] };
 
-function caller(over: Partial<ThreadCaller> = {}): ThreadCaller {
-  return {
-    kind: "thread", threadId: "me", title: "Me", projectPath: "/w/acme/api", workspace: "acme", cwd: "/w/acme/api", agentId: "claude", callId: "c",
-    runtimeMode: "approval-required", planning: false, workflowOwned: false, exchange: null, ...over
-  };
-}
+const caller = (over: Partial<ThreadCaller> = {}): ThreadCaller =>
+  testCaller({ projectPath: "/w/acme/api", workspace: "acme", cwd: "/w/acme/api", runtimeMode: "approval-required", ...over });
 
 function scope(over: Partial<ScopeClaim> = {}): ScopeClaim {
   return { projects: [], sessions: [], reads: "none", writes: false, causesTurnIn: [], ...over };

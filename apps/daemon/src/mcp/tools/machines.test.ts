@@ -10,8 +10,7 @@ import test from "node:test";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { machineRoutes, type MachineSummary, type MachineVisibility } from "@orquester/api";
 
-import { FakeApprovalPort } from "../catalog/approval-double.ts";
-import type { ThreadCaller } from "../catalog/contract.ts";
+import { FakeApprovalPort, testCaller } from "../catalog/approval-double.ts";
 import type { DaemonApi } from "../daemon-api.ts";
 import { executeToolCall } from "../executor.ts";
 import { FakeDaemonApi } from "../testing.ts";
@@ -26,10 +25,7 @@ function summary(id: string, name: string, visibility: MachineVisibility, state:
   };
 }
 
-const chat: ThreadCaller = {
-  kind: "thread", threadId: "me", title: "Lab", projectPath: "/w/acme/lab", workspace: "acme", cwd: "/w/acme/lab", agentId: "claude", callId: "c1",
-  runtimeMode: "full-access", planning: false, workflowOwned: false, exchange: null
-};
+const chat = testCaller({ title: "Lab", projectPath: "/w/acme/lab", workspace: "acme", cwd: "/w/acme/lab", runtimeMode: "full-access" });
 
 /** The daemon as this chat sees it: `visibility` null = the studio is Hidden (404, like an unknown id). */
 function daemon(visibility: MachineVisibility | null): FakeDaemonApi {

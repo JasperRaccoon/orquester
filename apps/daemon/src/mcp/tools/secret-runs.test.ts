@@ -15,7 +15,7 @@ import { test, type TestContext } from "node:test";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import type { SecretRunSummary, SecretSummary } from "@orquester/api";
 
-import { FakeApprovalPort } from "../catalog/approval-double.ts";
+import { FakeApprovalPort, testCaller } from "../catalog/approval-double.ts";
 import type { ThreadCaller } from "../catalog/contract.ts";
 import type { DaemonOutcome, DaemonOperationOptions } from "../daemon-api.ts";
 import { executeToolCall } from "../executor.ts";
@@ -80,10 +80,8 @@ async function rig(t: TestContext) {
   api
     .on("GET", "/api/secrets", { status: 200, body: { secrets: [secret("KS_PASS", project, [{ command: "./gradlew bundleRelease *", machineId: "ts:pc" }]), secret("NPM_TOKEN", null, [])] } })
     .on("GET", "/api/machines/ts%3Apc", { status: 200, body: { machine: { id: "ts:pc", name: "jasper-pc" } } });
-  const chat = (over: Partial<ThreadCaller> = {}): ThreadCaller => ({
-    kind: "thread", threadId: "thread-1", title: "Release", projectPath: project, workspace: "acme", cwd: project,
-    agentId: "codex", callId: "c1", runtimeMode: "full-access", planning: false, workflowOwned: false, exchange: null, ...over
-  });
+  const chat = (over: Partial<ThreadCaller> = {}): ThreadCaller =>
+    testCaller({ threadId: "thread-1", title: "Release", projectPath: project, workspace: "acme", cwd: project, agentId: "codex", runtimeMode: "full-access", ...over });
   const exec = (name: string, args: Record<string, unknown>, opts: { who?: ThreadCaller; port?: FakeApprovalPort } = {}): Promise<CallToolResult> =>
     executeToolCall({ approvals: opts.port ?? null, now: () => 0 }, { name, arguments: args }, { caller: opts.who ?? chat(), api, signal: new AbortController().signal });
   return { api, exec, chat };

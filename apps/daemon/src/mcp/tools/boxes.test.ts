@@ -33,7 +33,7 @@ import type { CallerPrincipal } from "@orquester/api/agent-chat";
 import { ToolApprovalRegistry } from "../../agent-chat/tool-approvals.ts";
 import { boxSummary, ManualClock } from "../../boxes/temporary/testing.ts";
 import type { BoxExecRequest } from "../../boxes/temporary/contract.ts";
-import { FakeApprovalPort } from "../catalog/approval-double.ts";
+import { FakeApprovalPort, testCaller } from "../catalog/approval-double.ts";
 import type { ApprovalPort, ApprovalRequest, ThreadCaller } from "../catalog/contract.ts";
 import type { DaemonOperationOptions, DaemonOutcome } from "../daemon-api.ts";
 import { audienceSchema, executeToolCall } from "../executor.ts";
@@ -168,12 +168,8 @@ function fakeApi(): { api: FakeDaemonApi; ops: BoxCall[]; created: unknown[]; de
   return { api, ops, created, deleted, ready };
 }
 
-function chat(over: Partial<ThreadCaller> = {}): ThreadCaller {
-  return {
-    kind: "thread", threadId: "me", title: "Game", projectPath: PROJECT, workspace: "acme", cwd: join(PROJECT, "sub"), agentId: "claude", callId: "c1",
-    runtimeMode: "full-access", planning: false, workflowOwned: false, exchange: null, ...over
-  };
-}
+const chat = (over: Partial<ThreadCaller> = {}): ThreadCaller =>
+  testCaller({ title: "Game", projectPath: PROJECT, workspace: "acme", cwd: join(PROJECT, "sub"), runtimeMode: "full-access", ...over });
 
 type Outcome = { ok: true; value: Record<string, unknown> } | { ok: false; code: string; message: string };
 

@@ -10,16 +10,14 @@ import { test } from "node:test";
 
 import { z } from "zod";
 
-import { defineTool, MUTATING, READ_ONLY, type AnyOrquesterTool, type CallContext, type ThreadCaller } from "../mcp/catalog/contract.ts";
+import { defineTool, MUTATING, READ_ONLY, type AnyOrquesterTool, type CallContext } from "../mcp/catalog/contract.ts";
+import { testCaller } from "../mcp/catalog/approval-double.ts";
 import { executeToolCall } from "../mcp/executor.ts";
 import { FakeDaemonApi } from "../mcp/testing.ts";
 import { LEGACY_SESSION_TOOL_DEFINITIONS } from "../agent-host/session-tools/legacy-definitions.ts";
 import { chatToolByName } from "./legacy-aliases.ts";
 
-const caller: ThreadCaller = {
-  kind: "thread", threadId: "me", title: "Old host chat", projectPath: "", workspace: "", cwd: "/tmp", agentId: "claude", callId: "c1",
-  runtimeMode: "full-access", planning: false, workflowOwned: false, exchange: null
-};
+const caller = testCaller({ title: "Old host chat", cwd: "/tmp", runtimeMode: "full-access" });
 
 /** Stand-ins for the replacing catalog tools (input sketches); each records its call. */
 function targets() {

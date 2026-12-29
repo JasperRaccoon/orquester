@@ -37,16 +37,15 @@ import {
 } from "@orquester/api";
 
 import type { ThreadCaller } from "../catalog/contract.ts";
+import { testCaller } from "../catalog/approval-double.ts";
 import { executeToolCall } from "../executor.ts";
 import { FakeDaemonApi } from "../testing.ts";
 import { splitWorkerText } from "./knowledge.ts";
 import { KNOWLEDGE_QUERY_MAX } from "../../knowledge/search/search.ts";
 import { KNOWLEDGE_AUTHOR_MAX, KNOWLEDGE_HANDLE_MAX, KNOWLEDGE_KIND_MAX, KNOWLEDGE_URL_MAX } from "../../knowledge/store/validate.ts";
 
-const caller = (over: Partial<ThreadCaller> = {}): ThreadCaller => ({
-  kind: "thread", threadId: "chat-1", title: "Landing page", projectPath: "/w/acme/web", workspace: "acme", cwd: "/w/acme/web", agentId: "claude", callId: "call-1",
-  runtimeMode: "approval-required", planning: false, workflowOwned: false, exchange: null, ...over
-});
+const caller = (over: Partial<ThreadCaller> = {}): ThreadCaller =>
+  testCaller({ threadId: "chat-1", title: "Landing page", projectPath: "/w/acme/web", workspace: "acme", cwd: "/w/acme/web", runtimeMode: "approval-required", ...over });
 
 const run = (api: FakeDaemonApi, name: string, args: Record<string, unknown>, who: ThreadCaller = caller()): Promise<CallToolResult> =>
   executeToolCall({ approvals: null }, { name, arguments: args }, { caller: who, api, signal: new AbortController().signal });

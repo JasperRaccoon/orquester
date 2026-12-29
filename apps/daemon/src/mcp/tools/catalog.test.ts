@@ -7,7 +7,7 @@ import { FakeDaemonApi } from "../testing.ts";
 import { chatSummary,head,shellSummary,snapshot,stamp } from "../fixtures.ts";
 import { ok } from "../result.ts";
 import type { AnyOrquesterTool, CallContext, ThreadCaller } from "../catalog/contract.ts";
-import { FakeApprovalPort } from "../catalog/approval-double.ts";
+import { FakeApprovalPort, testCaller } from "../catalog/approval-double.ts";
 import { executeToolCall } from "../executor.ts";
 import { catalogFamily } from "./catalog.ts";
 
@@ -22,10 +22,8 @@ const ctx = (api: FakeDaemonApi, caller: CallContext["caller"] = { kind: "extern
   api, signal: new AbortController().signal, now: () => Date.parse("2026-09-22T12:00:00.000Z"), caller,
   turn: { interactionMode: "default", provenance: (_origin, text) => text }
 });
-const thread = (over: Partial<ThreadCaller> = {}): ThreadCaller => ({
-  kind: "thread", threadId: "c1", title: "Claude Code", projectPath: "/w/acme/api", workspace: "acme", cwd: "/w/acme/api", agentId: "claude", callId: "call-1",
-  runtimeMode: "auto", planning: false, workflowOwned: false, exchange: null, ...over
-});
+const thread = (over: Partial<ThreadCaller> = {}): ThreadCaller =>
+  testCaller({ threadId: "c1", title: "Claude Code", projectPath: "/w/acme/api", workspace: "acme", cwd: "/w/acme/api", runtimeMode: "auto", ...over });
 
 test("list_projects flattens workspaces, hides archived by default, marks recency and open sessions, recent first", async () => {
   const api = new FakeDaemonApi()

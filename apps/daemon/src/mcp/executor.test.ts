@@ -15,7 +15,7 @@ import { z } from "zod";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { agentChatRoutes, parseThreadMessage, type CallerPrincipal } from "@orquester/api/agent-chat";
 
-import { FakeApprovalPort } from "./catalog/approval-double.ts";
+import { FakeApprovalPort, testCaller } from "./catalog/approval-double.ts";
 import { defineTool, MUTATING, READ_ONLY, type AnyOrquesterTool, type CallContext, type ScopeClaim, type ThreadCaller } from "./catalog/contract.ts";
 import type { DaemonMethod, DaemonRequestOptions, DaemonResponse } from "./daemon-api.ts";
 import { executeToolCall, type ExecutorDeps } from "./executor.ts";
@@ -41,12 +41,8 @@ const OTHER = join(WS, "beta/app");
 for (const dir of [OWN, SAME, OTHER]) mkdirSync(dir, { recursive: true });
 test.after(() => rmSync(ROOT, { recursive: true, force: true }));
 
-function caller(over: Partial<ThreadCaller> = {}): ThreadCaller {
-  return {
-    kind: "thread", threadId: "me", title: "Implement auth", projectPath: OWN, workspace: "acme", cwd: OWN, agentId: "claude", callId: "call-1",
-    runtimeMode: "full-access", planning: false, workflowOwned: false, exchange: null, ...over
-  };
-}
+const caller = (over: Partial<ThreadCaller> = {}): ThreadCaller =>
+  testCaller({ title: "Implement auth", projectPath: OWN, workspace: "acme", cwd: OWN, runtimeMode: "full-access", ...over });
 
 const claim = (over: Partial<ScopeClaim> = {}): ScopeClaim => ({ projects: [], sessions: [], reads: "none", writes: false, causesTurnIn: [], ...over });
 

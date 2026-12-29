@@ -19,6 +19,7 @@ import { activity,chatSummary,head,message,shellSummary,snapshot,stamp,turn,WF,w
 import type { CallContext } from "../catalog/contract.ts";
 import { createSessionTool, sendMessageTool } from "./messages.ts";
 import { sessionsFamily } from "./sessions.ts";
+import { testCaller } from "../catalog/approval-double.ts";
 
 const resultBytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value), "utf8");
 
@@ -75,7 +76,7 @@ const external = (ctx: ToolContext): CallContext => ({ ...ctx, caller: { kind: "
 /** An old host's `thread_send {wait: true}`: a chat caller in Full access, the alias's old semantics. */
 const legacyWait = (ctx: ToolContext): CallContext => ({
   ...ctx,
-  caller: { kind: "thread", threadId: "me", title: "Old host chat", projectPath: "", workspace: "", cwd: "/tmp", agentId: "claude", callId: "call-1", runtimeMode: "full-access", planning: false, workflowOwned: false, exchange: null },
+  caller: testCaller({ title: "Old host chat", cwd: "/tmp", runtimeMode: "full-access" }),
   turn: turnOf,
   legacyAlias: "thread_send"
 });

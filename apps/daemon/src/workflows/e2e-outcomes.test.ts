@@ -12,7 +12,7 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import type { GetWorkflowRunResponse, RunWorkflowResponse, WorkflowRun, WorkflowWriteResponse } from "@orquester/api";
 import { workflowRunsDir } from "@orquester/config";
 
-import type { ThreadCaller } from "../mcp/catalog/contract.ts";
+import { testCaller } from "../mcp/catalog/approval-double.ts";
 import type { DaemonApi } from "../mcp/daemon-api.ts";
 import { executeToolCall } from "../mcp/executor.ts";
 import type { AgentBlockOutput } from "./agent/executor.ts";
@@ -28,10 +28,8 @@ const OUTCOMES = [
   { id: "changes_requested", label: "Changes requested" }
 ];
 
-const threadCaller = (threadId: string): ThreadCaller => ({
-  kind: "thread", threadId, title: "Review", projectPath: "", workspace: "", cwd: "/", agentId: "claude", callId: `call-${threadId}`,
-  runtimeMode: "full-access", planning: false, workflowOwned: true, exchange: null
-});
+const threadCaller = (threadId: string) =>
+  testCaller({ threadId, title: "Review", callId: `call-${threadId}`, runtimeMode: "full-access", workflowOwned: true });
 
 /** The agent's tool call, as a chat makes it: through the catalog executor with its thread caller. */
 function reportVia(api: () => DaemonApi, threadId: string, args: Record<string, unknown>): Promise<CallToolResult> {

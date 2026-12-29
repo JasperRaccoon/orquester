@@ -12,6 +12,7 @@ import { test } from "node:test";
 import { agentChatRoutes, boundSessionToolData, MAX_TURN_IMAGE_BYTES, sessionToolMarkedData, sniffChatImage } from "@orquester/api/agent-chat";
 
 import type { ThreadCaller } from "./catalog/contract.ts";
+import { testCaller } from "./catalog/approval-double.ts";
 import { resolveChatImages, type ChatImageInput } from "./chat-images.ts";
 import type { ToolError } from "./errors.ts";
 import { FakeDaemonApi } from "./testing.ts";
@@ -79,12 +80,8 @@ test("sniffChatImage tells the four types and their pixel sizes by content alone
   assert.equal(sniffChatImage(Buffer.from("%PDF-1.7")), null);
 });
 
-function chatCaller(over: Partial<ThreadCaller> = {}): ThreadCaller {
-  return {
-    kind: "thread", threadId: THREAD, title: "Chat", projectPath: "", workspace: "", cwd: "/", agentId: "claude", callId: "call-1",
-    runtimeMode: "approval-required", planning: false, workflowOwned: false, exchange: null, ...over
-  };
-}
+const chatCaller = (over: Partial<ThreadCaller> = {}): ThreadCaller =>
+  testCaller({ threadId: THREAD, title: "Chat", runtimeMode: "approval-required", ...over });
 
 /** An appdir-like layout: workspaces, the agent threads' attachments, a temp folder, and somewhere else. */
 async function layout() {
