@@ -27,7 +27,7 @@ import { applyWorkflowPatch, createWorkflowFromRequest, type CreateWorkflowReque
 import { connectedRuntime } from "../../agent-tools/testing.ts";
 import type { ThreadCaller } from "../catalog/contract.ts";
 import { testCaller } from "../catalog/approval-double.ts";
-import { executeToolCall, executorPorts } from "../executor.ts";
+import { executeToolCall } from "../executor.ts";
 import { head, snapshot } from "../fixtures.ts";
 import { FakeDaemonApi, serveWorkflowReferences } from "../testing.ts";
 import { callersKey, WorkflowReferenceIndex } from "../../workflows/reference-index.ts";

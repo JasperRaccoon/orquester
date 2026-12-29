@@ -3,8 +3,8 @@
 //! A reconnect's `read_tail(after)` reads `events.ndjson` from line `after + 1` when this process appended it (`replay_cursors.rs`). A missing offset
 //! permits a scan only on small logs. Bytes read are observed at the real filesystem boundary.
 use crate::common::*;
-use orq_agent_host_1::agent_host::services::{AppendInput, AppendResult, IdGen};
-use orq_agent_host_2::agent_host::orchestration::testing::{TestClock, create_test_clock, create_test_host_on};
+use orq_agent_host_1::agent_host::services::{AppendInput, AppendResult};
+use orq_agent_host_2::agent_host::orchestration::testing::{TestClock, create_test_clock, create_test_host_on, create_test_id_gen};
 use orq_agent_host_orchestration_4::agent_host::orchestration::orchestrator::ThreadReadOptions;
 use orq_agent_host_store_1::agent_host::store::{AgentThreadStore, ThreadStoreOptions, create_thread_store};
 use rt::testing::{FileReadGuard, on_file_read};
@@ -15,31 +15,11 @@ fn fixed_clock() -> Rc<TestClock> {
     create_test_clock(rt::date::parse_ms(START).unwrap())
 }
 
-#[derive(Default)]
-struct CountingIds(Cell<u32>);
-impl CountingIds {
-    fn next(&self) -> u32 {
-        self.0.set(self.0.get() + 1);
-        self.0.get()
-    }
-}
-impl IdGen for CountingIds {
-    fn event_id(&self) -> String {
-        format!("e{}", self.next())
-    }
-    fn message_id(&self, prefix: &str) -> String {
-        format!("{prefix}:{}", self.next())
-    }
-    fn uuid(&self) -> String {
-        format!("00000000-0000-4000-8000-{:012}", self.next())
-    }
-}
-
 fn open_store(root: &TempDir, clock: Rc<TestClock>) -> Rc<dyn AgentThreadStore> {
     create_thread_store(ThreadStoreOptions {
         root_dir: root.path().to_owned(),
         clock: Some(clock),
-        id_gen: Some(Rc::new(CountingIds::default())),
+        id_gen: Some(create_test_id_gen()),
         ..Default::default()
     })
 }

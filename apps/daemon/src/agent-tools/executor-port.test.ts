@@ -16,7 +16,7 @@ import { agentChatRoutes } from "@orquester/api/agent-chat";
 
 import { defineTool, MUTATING, type AnyOrquesterTool, type CallContext, type ScopeClaim, type ThreadCaller } from "../mcp/catalog/contract.ts";
 import { testCaller } from "../mcp/catalog/approval-double.ts";
-import { executeToolCall, executorPorts } from "../mcp/executor.ts";
+import { executeToolCall } from "../mcp/executor.ts";
 import { head, snapshot } from "../mcp/fixtures.ts";
 import { FakeDaemonApi } from "../mcp/testing.ts";
 import { connectedRuntime } from "./testing.ts";

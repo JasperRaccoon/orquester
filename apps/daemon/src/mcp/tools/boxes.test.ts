@@ -30,6 +30,7 @@ import {
 import type { CallerPrincipal } from "@orquester/api/agent-chat";
 
 import { ToolApprovalRegistry } from "../../agent-chat/tool-approvals.ts";
+import { OpenedCards } from "../../agent-tools/testing.ts";
 import { boxSummary, ManualClock } from "../../boxes/temporary/testing.ts";
 import type { BoxExecRequest } from "../../boxes/temporary/contract.ts";
 import { FakeApprovalPort, testCaller } from "../catalog/approval-double.ts";
@@ -366,14 +367,10 @@ test("create_box: a box that does not become ready is destroyed (provisioning-fa
 
 function registryHarness() {
   const clock = new ManualClock();
-  const opened: string[] = [];
-  const waiters: ((id: string) => void)[] = [];
+  const cards = new OpenedCards();
   const registry = new ToolApprovalRegistry({
     publish: (event) => {
-      if (!event.opened) return;
-      const waiter = waiters.shift();
-      if (waiter) waiter(event.opened.approvalId);
-      else opened.push(event.opened.approvalId);
+      if (event.opened) cards.push(event.opened.approvalId);
     },
     log: () => {},
     clock
@@ -387,8 +384,7 @@ function registryHarness() {
       ),
     recordWorkflowInGrant: async () => {}
   };
-  const nextCard = (): Promise<string> => (opened.length > 0 ? Promise.resolve(opened.shift()!) : new Promise((resolve) => waiters.push(resolve)));
-  return { registry, port, clock, nextCard };
+  return { registry, port, clock, nextCard: () => cards.next() };
 }
 
 test("the card in the registry: approve rents, deny refuses with the owner's words, expiry times out, abort cancels", async () => {
