@@ -270,6 +270,18 @@ test("setOperator: another failure is reported with the command's own line", asy
   }
 });
 
+test("setOperator: sudo's warning about this machine's name does not hide the command's error", async () => {
+  const warning = "sudo: unable to resolve host box-1: Name or service not known";
+  for (const [stderr, message] of [
+    [`${warning}\nfailed to connect to local tailscaled`, "failed to connect to local tailscaled"],
+    [warning, warning]
+  ] as const) {
+    const runner = new FakeRunner(() => failed(stderr));
+    const result = await createLocalTailscale({ daemonHttp: () => DAEMON, run: runner.run, user: () => "orquester", isRoot: () => false }).setOperator();
+    assert.equal(result.ok === false && result.message, message);
+  }
+});
+
 test("unserve: removes one port's handler, through sudo -n when Tailscale refuses the user", async () => {
   const runner = new FakeRunner((line) => (line.startsWith("tailscale serve") ? failed("Access denied: serve config denied") : ok("")));
   const result = await createLocalTailscale({ daemonHttp: () => DAEMON, run: runner.run }).unserve(5173);

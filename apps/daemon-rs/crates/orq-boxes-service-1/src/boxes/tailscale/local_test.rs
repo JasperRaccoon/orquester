@@ -398,6 +398,21 @@ async fn set_operator_reports_another_failure() {
     }
 }
 
+/// setOperator: sudo's warning about this machine's name does not hide the command's error
+#[rt::test]
+async fn set_operator_skips_sudos_host_warning() {
+    let warning = "sudo: unable to resolve host box-1: Name or service not known";
+    let real = "failed to connect to local tailscaled";
+    for (stderr, message) in [(format!("{warning}\n{real}"), real), (warning.to_owned(), warning)] {
+        let runner = FakeRunner::new(move |line| {
+            let base = ExecException::new(format!("Command failed: {line}\n{stderr}"));
+            Err(ExecException { exit_code: Some(1), stderr: stderr.clone(), ..base }.into())
+        });
+        let refusal = create_local_tailscale(deps_as_orquester(&runner)).set_operator().await.unwrap_err();
+        assert_eq!(refusal.message, message);
+    }
+}
+
 /// unserve: removes one port's handler, through sudo -n when Tailscale refuses the user
 #[rt::test]
 async fn unserve_through_sudo_when_refused() {

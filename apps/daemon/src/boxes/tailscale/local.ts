@@ -311,9 +311,10 @@ function outputOf(error: unknown): string {
   return [record.stderr, record.stdout, message, timedOut].filter((part): part is string => typeof part === "string" && part.trim().length > 0).join("\n");
 }
 
-/** The first line of Tailscale's answer, and the page it points at (e.g. "enable Serve on your tailnet"). */
+/** The first line of Tailscale's answer (sudo's warning about this machine's name aside), and the page it points at (e.g. "enable Serve on your tailnet"). */
 function failureLine(text: string, fallback: string): string {
-  let line = text.split("\n").map((part) => part.trim()).find((part) => part.length > 0) ?? fallback;
+  const lines = text.split("\n").map((part) => part.trim()).filter((part) => part.length > 0);
+  let line = lines.find((part) => !/^sudo: unable to resolve host\b/.test(part)) ?? lines[0] ?? fallback;
   if (/timed out|ETIMEDOUT/.test(text) && !/https:\/\//.test(text)) line = `${fallback}: Tailscale did not answer in time`;
   if (line.length > 300) line = `${line.slice(0, 297)}…`;
   const link = /https:\/\/login\.tailscale\.com\/\S+/.exec(text)?.[0];

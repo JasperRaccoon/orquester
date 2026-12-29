@@ -386,10 +386,11 @@ fn output_of(error: &Error) -> String {
     parts.into_iter().flatten().filter(|part| !str16::trim(part).is_empty()).collect::<Vec<_>>().join("\n")
 }
 
-/// The first line of Tailscale's answer, and the page it points at (e.g. "enable Serve on your tailnet").
+/// The first line of Tailscale's answer (sudo's warning about this machine's name aside), and the page it points at (e.g. "enable Serve on your tailnet").
 fn failure_line(text: &str, fallback: &str) -> String {
-    let mut lines = text.split('\n').map(str16::trim);
-    let mut line = lines.find(|line| !line.is_empty()).unwrap_or(fallback).to_owned();
+    let lines: Vec<&str> = text.split('\n').map(str16::trim).filter(|line| !line.is_empty()).collect();
+    let said = lines.iter().find(|line| !rt::re!(r"^sudo: unable to resolve host\b").test(line)).or(lines.first());
+    let mut line = said.map_or(fallback, |line| *line).to_owned();
     if rt::re!(r"timed out|ETIMEDOUT").test(text) && !text.contains("https://") {
         line = format!("{fallback}: Tailscale did not answer in time");
     }
