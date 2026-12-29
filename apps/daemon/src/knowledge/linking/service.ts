@@ -818,12 +818,12 @@ export class KnowledgeLinkingService implements KnowledgeLinkingPort {
   private async maybeStart(): Promise<void> {
     const state = this.state;
     if (!state || this.active || this.starting || this.launching || this.runsHeld > 0 || !this.canRun()) return;
+    if (state.pause?.reason === "error") state.pause = null;
     if (state.currentRun) {
       // A recorded run that did not get going (a failed resume): it goes first, under its id.
       await this.launch(state.currentRun, { resume: true });
       return;
     }
-    if (state.pause?.reason === "error") state.pause = null;
     const mode = this.nextMode();
     if (mode === null) {
       this.emitStatus();

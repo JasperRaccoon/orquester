@@ -1,7 +1,7 @@
 /**
  * Knowledge Graph linking — `state.json` on disk (`knowledgeStatePath(appdir)`, schema in
  * `@orquester/config` `knowledge-linking.ts`). Writes are atomic (temp + rename) and serialized; a
- * file that does not read is moved aside (`state.json.unreadable-<time>`) and the state starts
+ * file that does not parse is moved aside (`state.json.unreadable-<time>`) and the state starts
  * empty, so a hand edit never stops linking and is never silently overwritten.
  *
  * A file a newer Orquester wrote (a higher `version`, e.g. after a rollback) is kept in place:
@@ -11,7 +11,7 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, rename, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import {
   emptyKnowledgeLinkingState,
@@ -19,6 +19,7 @@ import {
   serializeKnowledgeLinkingState,
   type KnowledgeLinkingStateRecord
 } from "@orquester/config";
+import { readTextOrNull } from "../store/fs.ts";
 
 export interface NewerLinkingState {
   /** The file's version. */
@@ -37,14 +38,11 @@ export class LinkingStateFile {
     private readonly now: () => Date = () => new Date()
   ) {}
 
+  /** The state on disk, empty when there is no file. Throws when there is one and reading it fails: linking on an empty state would write over it. */
   async load(): Promise<KnowledgeLinkingStateRecord> {
     this.newer = null;
-    let text: string;
-    try {
-      text = await readFile(this.path, "utf8");
-    } catch {
-      return emptyKnowledgeLinkingState();
-    }
+    const text = await readTextOrNull(this.path);
+    if (text === null) return emptyKnowledgeLinkingState();
     try {
       const read = readKnowledgeLinkingState(JSON.parse(text));
       if (read.kind === "newer") this.newer = { version: read.version, writable: read.intact };
