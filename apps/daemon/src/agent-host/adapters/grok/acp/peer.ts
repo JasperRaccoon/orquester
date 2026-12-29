@@ -115,7 +115,7 @@ export class AcpPeer {
    *
    * The deadline is the rule — every step that waits on a child has one.
    * On expiry the pending entry is dropped and nothing is sent: ACP's own
-   * cancellation is the `session/cancel` NOTIFICATION, and the catalog's
+   * cancellation is the `session/cancel` NOTIFICATION, and the protocol's
    * `$/cancel_request` was never observed from this CLI in either direction,
    * so sending one would be speculation against a live agent. A late reply
    * then arrives for an id nobody is waiting on and becomes a warning rather

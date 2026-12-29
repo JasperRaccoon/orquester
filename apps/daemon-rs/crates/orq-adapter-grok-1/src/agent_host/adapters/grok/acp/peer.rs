@@ -33,7 +33,8 @@ rt::string_enum! {
     pub enum AcpFrameDirection { Send = "send", Recv = "recv" }
 }
 
-/// Serves one method the agent calls on us: the frame's `params` (`Null` when it has none). `Ok(None)` answers `{}`; an [`AcpRpcError`](super::errors::AcpRpcError) is answered with its own payload, any other error as `-32603`.
+/// Serves one method the agent calls on us: the frame's `params` (`Null` when it has none). `Ok(None)` answers `{}`; an
+/// [`AcpRpcError`](super::errors::AcpRpcError) is answered with its own payload, any other error as `-32603`.
 pub type AcpRequestHandler = Rc<dyn Fn(Value) -> LocalBoxFuture<'static, Result<Option<Value>>>>;
 /// Observes one notification: the frame's `params` (`Null` when it has none). A failure is a warning.
 pub type AcpNotificationHandler = Rc<dyn Fn(Value) -> Result<()>>;
@@ -112,7 +113,7 @@ impl AcpPeer {
     /// [`AcpTransportClosedError`].
     ///
     /// On expiry the pending entry is dropped and nothing is sent: ACP's own cancellation is the `session/cancel` NOTIFICATION, and
-    /// the catalog's `$/cancel_request` was never observed from this CLI in either direction. A late reply is then a warning.
+    /// the protocol's `$/cancel_request` was never observed from this CLI in either direction. A late reply is then a warning.
     pub fn request(self: &Rc<Self>, method: &str, params: Option<Value>, options: AcpRequestOptions) -> Promise<Result<Value>> {
         if let Some(reason) = self.closed() {
             return Promise::resolved(Err(reason));
