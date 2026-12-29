@@ -1,5 +1,6 @@
-use rt_core::{abort::{AbortController, AbortSignal}, blocking, events::Emitter, promise, runtime::run_test, spawn, time};
-use std::{cell::{Cell, RefCell}, rc::Rc};
+use rt_core::{abort::{AbortController, AbortSignal}, blocking, events::Emitter, promise, runtime::{panics, run_test}, spawn, time};
+use futures::FutureExt;
+use std::{cell::{Cell, RefCell}, panic::AssertUnwindSafe, rc::Rc};
 
 #[test]
 fn spawn_runs_to_its_first_await_before_returning_and_outlives_its_handle() {
@@ -170,4 +171,49 @@ fn an_error_subclass_is_its_parent_too() {
     let parent: rt_core::Error = Parent(1).into();
     assert!(parent.is::<Parent>() && !parent.is::<Child>());
     assert!(!rt_core::Error::new("plain").is::<Parent>());
+}
+
+#[test]
+fn a_panic_in_a_task_reaches_whoever_waits_for_it() {
+    run_test(true, async {
+        let mut told = panics();
+        let doomed = spawn(async {
+            promise::tick().await;
+            if true {
+                panic!("a task's panic");
+            }
+        });
+        let waiter = spawn({
+            let doomed = doomed.clone();
+            async move { doomed.await }
+        });
+        let waited = AssertUnwindSafe(waiter.clone()).catch_unwind().await;
+        assert!(waited.is_err() && doomed.is_settled() && waiter.is_settled());
+        // Other tests of this process may panic too.
+        while !told.recv().await.unwrap().contains("semantics.rs") {}
+    });
+}
+
+#[test]
+fn a_queue_moves_on_after_a_task_that_panicked() {
+    run_test(true, async {
+        let queue = RefCell::new(promise::Promise::resolved(()));
+        let later = promise::enqueue_on(&queue, async {
+            promise::tick().await;
+            if true {
+                panic!("a later poll");
+            }
+        });
+        assert_eq!(promise::enqueue_on(&queue, async { 1 }).await, 1);
+        assert!(AssertUnwindSafe(later).catch_unwind().await.is_err());
+        let at_once = std::panic::catch_unwind(AssertUnwindSafe(|| {
+            promise::enqueue_on(&queue, async {
+                if true {
+                    panic!("the first poll");
+                }
+            })
+        }));
+        assert!(at_once.is_err());
+        assert_eq!(promise::enqueue_on(&queue, async { 2 }).await, 2);
+    });
 }

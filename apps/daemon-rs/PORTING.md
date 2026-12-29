@@ -55,7 +55,7 @@ both daemons, with its tests, in the same change.
 - A TS `catch` that only guards against what a type rules out here has no counterpart, nor has its log line or fallback text: a listener
   or a stop that returns nothing, a thrown value that is no `Error` (`"Cannot read file."`), a field serde has already checked.
 - `catch {}` in TS swallows; do the same, no added logging. Never `unwrap()`/`expect()` on something that can fail at run time; a panic
-  would kill the daemon where TS only rejected one request. Index with `.get()`.
+  ends its task and unwinds whoever awaits it, where TS answers one request with an error. Index with `.get()`.
 
 ## Data
 - `interface`/`type` object → `struct` with the same name, `#[derive(Clone, Debug, Serialize, Deserialize)]`, `#[serde(rename_all = "camelCase")]`, same field ORDER (it is

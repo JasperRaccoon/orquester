@@ -400,6 +400,7 @@ fn always<T: Clone + 'static>(value: &T) -> impl Fn() -> T + Clone + 'static {
 
 /// Build every service, reattach what outlived the last daemon and start the transports.
 pub async fn start_daemon(options: StartDaemonOptions) -> Result<RunningDaemon> {
+    let mut panics = rt::runtime::panics();
     // Children that are Node read only the standard time from a zone file's path.
     if let Some(zone) = rt::env::get("TZ").and_then(|tz| rt::date::zone_of_file(&tz)) {
         rt::env::set("TZ", zone);
@@ -1988,6 +1989,16 @@ pub async fn start_daemon(options: StartDaemonOptions) -> Result<RunningDaemon> 
         services.clone(),
         CreateServerOptions::new(ServerMode::Local),
     );
+    // A panic ends only its own task: the log says which one.
+    rt::spawn({
+        let log = unix_server.log().clone();
+        async move {
+            while let Some(panic) = panics.recv().await {
+                log.error(&panic);
+            }
+        }
+    })
+    .detach();
     // Reply subscriptions: persisted before posting, delivered through the lineage delivery queue. The router starts and stops with that
     // queue (its `attach_api` below binds both); its routes are SOCKET-ONLY, on the unix app alone.
     let replies = ReplyRouter::new(ReplyRouterOptions {
