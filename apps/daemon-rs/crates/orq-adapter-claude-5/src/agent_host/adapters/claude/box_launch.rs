@@ -39,13 +39,16 @@ use orq_api_1::api_pkg::boxes::BoxOs;
 use orq_boxes_1::boxes::contracts::{BoxConnection, BoxConnectionExt, BoxReadFileOptions, BoxRequestOptions, BoxWriteFileOptions};
 use orq_boxes_github_1::boxes::broker::credentials::{OwnBoxFile, claude_box_credentials, is_own_box_login, read_own_box_file};
 use orq_boxes_remote_1::boxes::remote::fs::errors::{errno_of, fs_error, link_down_error};
-use orq_boxes_remote_1::boxes::remote::fs::project_fs::{BoxProjectFs, collect};
+use orq_boxes_remote_1::boxes::remote::fs::project_fs::{BoxProjectFs, collect_into};
+use rt::abort::{AbortController, AbortSignal};
+use rt::time::timeout;
 use rt::{Env, LocalBoxFuture, Result, fs, json};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-/// A link that drops in silence counts as connected until its keepalive notices: a tail asks again rather than wait for that.
+/// A link that drops in silence counts as connected until its keepalive notices: a tail asks again rather than wait for that. Below
+/// the deadline of the session's own tail reads, which ends a tail.
 const BOX_TAIL_ANSWER_TIMEOUT_MS: i64 = 3_000;
 
 /// The files a box's CLI writes in its box: a background shell's output, a workflow agent's transcript.
@@ -65,7 +68,15 @@ impl TailSource for BoxTailSource {
             if !connection.connected() {
                 return Ok(None);
             }
-            match read_box_chunk(&*connection, path, options).await {
+            let late = AbortController::new();
+            let (mut start, mut arrived) = (0, Vec::new());
+            let reading = read_box_chunk(&*connection, path, options, late.signal(), &mut start, &mut arrived);
+            let Some(read) = timeout(BOX_TAIL_ANSWER_TIMEOUT_MS, reading).await else {
+                late.abort();
+                // What a slow link brought is the file's all the same: the next read goes on after it.
+                return Ok((!arrived.is_empty()).then(|| TailChunk { start, bytes: arrived.into() }));
+            };
+            match read {
                 Err(error)
                     if !connection.connected()
                         || errno_of(&error) == Some("TIMEOUT")
@@ -73,13 +84,21 @@ impl TailSource for BoxTailSource {
                 {
                     Ok(None)
                 }
-                read => read.map(Some),
+                read => read.map(|()| Some(TailChunk { start, bytes: arrived.into() })),
             }
         })
     }
 }
 
-async fn read_box_chunk(connection: &dyn BoxConnection, path: String, options: TailReadOptions) -> Result<TailChunk> {
+/// Fills in what [`TailChunk`] holds: `start` once the file's size is known, `arrived` as its bytes come.
+async fn read_box_chunk(
+    connection: &dyn BoxConnection,
+    path: String,
+    options: TailReadOptions,
+    signal: AbortSignal,
+    start: &mut i64,
+    arrived: &mut Vec<u8>,
+) -> Result<()> {
     let params = BoxFsStatParams { path: path.clone(), follow_symlinks: Some(options.follow_link) };
     let within = BoxRequestOptions { timeout_ms: Some(BOX_TAIL_ANSWER_TIMEOUT_MS), ..Default::default() };
     let Some(found) = connection.request(box_methods::FsStat, params, within).await? else {
@@ -88,13 +107,13 @@ async fn read_box_chunk(connection: &dyn BoxConnection, path: String, options: T
     if found.kind != BoxFsKind::File {
         return Err(fs_error("EINVAL", &format!("not a file in the box, '{path}'")));
     }
-    let start = if found.size < options.offset { 0 } else { options.offset };
-    let length = (found.size - start).min(options.limit);
+    *start = if found.size < options.offset { 0 } else { options.offset };
+    let length = (found.size - *start).min(options.limit);
     if length <= 0 {
-        return Ok(TailChunk { start, ..Default::default() });
+        return Ok(());
     }
-    let range = BoxReadFileOptions { offset: Some(start), length: Some(length), ..Default::default() };
-    Ok(TailChunk { start, bytes: collect(connection.read_file(&path, range).await?, length).await? })
+    let range = BoxReadFileOptions { offset: Some(*start), length: Some(length), signal: Some(signal) };
+    collect_into(arrived, connection.read_file(&path, range).await?, length).await
 }
 
 /// Everything a box start hands `ClaudeSession`. Holds SECRETS (`env`, `profile_launch`): no `Debug`.

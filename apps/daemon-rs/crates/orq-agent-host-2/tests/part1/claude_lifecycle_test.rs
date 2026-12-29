@@ -26,17 +26,18 @@ use orq_agent_host_boxes_1::agent_host::adapter::{
 use orq_agent_host_boxes_1::agent_host::boxes::connections::BoxConnector;
 use orq_agent_host_boxes_1::agent_host::boxes::{AgentHostBoxes, AgentHostBoxesOptions, create_agent_host_boxes};
 use orq_agent_host_index_1::agent_host::boxes::testing::{
-    recording_sync, recording_tokens, redirected_box_connection, rooted_reads_box_connection,
+    recording_sync, recording_tokens, redirected_box_connection, rooted_reads_box_connection, write_executable, write_login_shell,
 };
 use orq_agent_host_session_tools_1::agent_host::support::spawn::{ChildExitReason, ProviderChild};
 use orq_agent_host_session_tools_2::agent_host::session_tools::SessionToolsHost;
 use orq_agent_host_store_1::agent_host::orchestration::resume::resume_cursor_for;
 use orq_agent_host_support_1::agent_host::host_protocol::{HostThreadBox, HostThreadProfile};
+use orq_api_5::api_pkg::{BoxOs, BoxPathMap};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     AccountHome, AccountHomeKind, AgentAdapterId, ApprovalDecision, AttachmentRef, HISTORICAL_RAW_SOURCE, InteractionMode, ModelSelection,
     ProviderSessionStatus, RuntimeMode,
 };
-use orq_boxes_1::boxes::contracts::{AgentTokenGrant, BoxConnection};
+use orq_boxes_1::boxes::contracts::{AgentTokenGrant, BoxConnection, BoxExecOptions, BoxReadFileOptions};
 use orq_boxes_client_1::boxes::testing::{BoxSysInfoOverrides, LocalBoxConnection, LocalBoxConnectionOptions, local_box_connection};
 use orq_config_3::config_pkg::IdleCompactionMode;
 use orq_mcp_7::session_profiles::preparers::claude_testing::{FIXTURE_SECRETS, FIXTURE_SETTINGS, make_claude_profile_fixture};
@@ -49,7 +50,7 @@ use rt::date;
 use rt::fs::{MkdirOptions, sync};
 use rt::json::with;
 use rt::promise::{after_microtasks, tick};
-use rt::stream::{Readable, Writable};
+use rt::stream::{PassThrough, Readable, Writable};
 use rt::testing::{TempDir, hold_file_calls, temp_dir};
 use rt::time::{monotonic_ms, timeout};
 use rt::{Deferred, Error, Promise, Result, json, path, re};
@@ -2317,12 +2318,19 @@ async fn a_compaction_that_never_settles_is_bounded() {
 /// "a stop while the compaction is still being sent ends it"
 #[rt::test(paused)]
 async fn a_stop_while_the_compaction_is_still_being_sent_ends_it() {
+    let project = temp_dir("orq-skill-");
     let h = harness().await;
-    h.start().await;
+    h.start_with(StartSessionInput { cwd: project.path().to_owned(), ..start() }).await;
+    h.settle_files().await;
+    // The send reads the project's skills before it opens a turn. This one is a FIFO: opening its writing end waits for that read, which then
+    // waits for the writer to close.
+    sync::mkdir(&project.join(".claude/skills/held"), MkdirOptions::RECURSIVE).unwrap();
+    let skill = project.join(".claude/skills/held/SKILL.md");
+    rt::process::exec_file_sync("mkfifo", &[&skill], Default::default()).unwrap();
     let compaction = h.adapter.compact(THREAD);
-    // Into the send, which then reads the skill directories: no turn is open yet.
-    rt::promise::after_microtasks(10).await;
+    let reading = rt::fs::open(&skill, "w").await.unwrap();
     h.adapter.interrupt_turn(THREAD, None).await.unwrap();
+    reading.close().await.unwrap();
     let refused = soon("the compaction's end", String::new, compaction).await.unwrap_err();
     assert!(refused.message().contains("no longer running"), "{refused}");
     h.close().await;
@@ -2610,21 +2618,50 @@ struct BoxChat {
     local: Rc<LocalBoxConnection>,
     /// The link is up and nothing answers.
     silent: Rc<Cell<bool>>,
+    /// A file read brings its first bytes and then nothing.
+    stalling: Rc<Cell<bool>>,
+    /// Such a read has begun.
+    stalled: Promise<()>,
 }
 /// Such a chat on the account home `config_dir`.
 fn box_chat(root: &str, config_dir: &str) -> BoxChat {
     let home = path::join(&[root, "box-user"]);
-    let executable = |file: &str, text: &str| {
-        let file = path::join(&[&home, file]);
-        sync::mkdir(&path::dirname(&file), MkdirOptions::RECURSIVE).unwrap();
-        sync::write_file(&file, text).unwrap();
-        sync::chmod(&file, 0o755).unwrap();
-        file
-    };
-    let shell = executable("sh", "#!/bin/sh\nprintf \"%s\" \"/usr/bin:/bin\"\n");
-    executable(".local/bin/claude", "#!/bin/sh\necho \"9.9.9 (stand-in)\"\n");
+    let shell = write_login_shell(&home);
+    write_executable(&path::join(&[&home, ".local/bin/claude"]), "#!/bin/sh\necho \"9.9.9 (stand-in)\"\n");
     let sys = BoxSysInfoOverrides { home: Some(home), shell: Some(shell), agent_path: Some("/opt/orq-agent".into()), ..Default::default() };
-    let local = local_box_connection(LocalBoxConnectionOptions { sys, ..Default::default() });
+    box_chat_on(local_box_connection(LocalBoxConnectionOptions { sys, ..Default::default() }), root, config_dir)
+}
+
+const WINDOWS_HOME: &str = r"C:\Users\dev";
+/// [`box_chat`] in a Windows box, which maps this machine's paths to below `C:\orq`.
+fn windows_box_chat(root: &str, config_dir: &str) -> BoxChat {
+    let sys = BoxSysInfoOverrides {
+        os: Some(BoxOs::Win32),
+        home: Some(WINDOWS_HOME.to_owned()),
+        agent_path: Some(r"C:\orq\orq-agent.exe".to_owned()),
+        ..Default::default()
+    };
+    let paths = Some(BoxPathMap::WindowsPrefix { prefix: r"C:\orq".to_owned() });
+    let local = local_box_connection(LocalBoxConnectionOptions { sys, paths, ..Default::default() });
+    let exec = local.exec.borrow().clone();
+    local.exec.replace(Rc::new(move |options| {
+        // PowerShell's PATH, `where.exe claude` and `claude --version`.
+        let said = match options.command.as_str() {
+            "powershell.exe" => r"C:\Windows".to_owned(),
+            "where.exe" => format!(r"{WINDOWS_HOME}\claude.exe"),
+            _ => "9.9.9 (stand-in)".to_owned(),
+        };
+        exec(BoxExecOptions { command: "/bin/echo".to_owned(), args: vec![said], ..Default::default() })
+    }));
+    let answer = local.request.borrow().clone();
+    // The directories of a Windows path are not made on this machine.
+    local.request.replace(Rc::new(move |method, params, options| {
+        if method == "agent.ensurePaths" { Box::pin(async { Ok(Value::Null) }) } else { answer(method, params, options) }
+    }));
+    box_chat_on(local, root, config_dir)
+}
+
+fn box_chat_on(local: Rc<LocalBoxConnection>, root: &str, config_dir: &str) -> BoxChat {
     let silent = Rc::new(Cell::new(false));
     let (quiet, answer) = (silent.clone(), local.request.borrow().clone());
     // A box that does not answer: the request ends with its own time limit, or later than a tail's read may take.
@@ -2634,6 +2671,28 @@ fn box_chat(root: &str, config_dir: &str) -> BoxChat {
         }
         let within = options.timeout_ms.is_some_and(|limit| limit < 5_000);
         Box::pin(async move { if within { Err(rt::Error::new(format!("{method} timed out")).with_code("TIMEOUT")) } else { std::future::pending().await } })
+    }));
+    let (stalling, begun) = (Rc::new(Cell::new(false)), Deferred::new());
+    let (stalls, stalled, read) = (stalling.clone(), begun.promise(), local.read_file.borrow().clone());
+    local.read_file.replace(Rc::new(move |path, options| {
+        if !stalls.get() {
+            return read(path, options);
+        }
+        let first = read(path, BoxReadFileOptions { length: Some(4), ..options.clone() });
+        let begun = begun.clone();
+        Box::pin(async move {
+            let stream = PassThrough::new();
+            if let Some(signal) = &options.signal {
+                let aborted = stream.clone();
+                signal.on_abort(move |_| aborted.destroy());
+            }
+            let mut chunks = first.await?.iter();
+            while let Some(chunk) = chunks.next().await {
+                stream.write(chunk?);
+            }
+            begun.resolve(());
+            Ok(stream.into())
+        })
     }));
     let connection = redirected_box_connection(rooted_reads_box_connection(local.clone(), root), &path::join(&[root, "writes"]));
     let host_box = HostThreadBox {
@@ -2659,6 +2718,8 @@ fn box_chat(root: &str, config_dir: &str) -> BoxChat {
         start: StartSessionInput { home: account_home(config_dir), box_: Some(host_box), ..start() },
         local,
         silent,
+        stalling,
+        stalled,
     }
 }
 
@@ -2896,6 +2957,8 @@ async fn a_box_chat_lists_no_project_skill_of_this_machine() {
     let h = make_harness(HarnessOptions { init_commands: json!([]), ..options }).await;
     h.start_with(StartSessionInput { cwd: dir.join("workspace/project"), ..start }).await;
     assert_eq!(h.adapter.session_catalog(THREAD).await.unwrap().unwrap().skills, []);
+    h.settle_files().await;
+    assert_eq!(h.adapter.refresh_snapshot(RefreshSnapshotInput::default()).await.unwrap().workspace_snapshots, None);
     h.close().await;
 }
 
@@ -2908,7 +2971,7 @@ async fn a_box_chats_output_file_is_the_boxs() {
     let in_box = path::join(&[&root, &output]);
     sync::mkdir(&path::dirname(&in_box), MkdirOptions::RECURSIVE).unwrap();
     append(&in_box, "of the box\n");
-    let BoxChat { options, start, local, silent } = box_chat(&root, &dir.join("account"));
+    let BoxChat { options, start, local, silent, .. } = box_chat(&root, &dir.join("account"));
     let (h, peer) = background_shell_of(&output, options, start).await;
 
     // A link that is down, or up without an answer, says nothing about the file: the tail goes on when it is back.
@@ -2930,6 +2993,48 @@ async fn a_box_chats_output_file_is_the_boxs() {
     peer.emit(shell_completed(&output));
     h.wait_for_after("task.completed", seen).await;
     assert_eq!(shell_deltas(&h.events.borrow()[seen..]), ["# pass 1\n"]);
+    h.close().await;
+}
+
+/// "a box link that goes silent in the middle of a read of the output file does not end its tail"
+#[rt::test(paused)]
+async fn a_box_link_that_goes_silent_in_the_middle_of_a_read_does_not_end_the_tail() {
+    let dir = temp_dir("orq-bgshell-");
+    let (root, output) = (dir.join("box"), dir.join("bvf4wz8g5.output"));
+    let in_box = path::join(&[&root, &output]);
+    sync::mkdir(&path::dirname(&in_box), MkdirOptions::RECURSIVE).unwrap();
+    append(&in_box, "ok 1\nok 2\n");
+    let BoxChat { options, start, stalling, stalled, .. } = box_chat(&root, &dir.join("account"));
+    let (h, _peer) = background_shell_of(&output, options, start).await;
+
+    let seen = h.seen();
+    stalling.set(true);
+    h.advance(POLL_MS).await;
+    stalled.await;
+    drain().await;
+    h.advance(3_000).await;
+    drain().await;
+    stalling.set(false);
+    h.advance(2_000).await;
+    let first = h.wait_for_after("content.delta", seen).await;
+    assert_eq!(first["payload"]["delta"], "ok 1", "what had arrived is kept");
+    let seen = h.events.borrow().iter().position(|event| *event == first).unwrap() + 1;
+    let rest = h.wait_for_after("content.delta", seen).await;
+    assert_eq!(rest["payload"]["delta"], "\nok 2\n");
+    h.close().await;
+}
+
+/// "a Windows box's output file is tailed at the path the CLI abbreviated"
+#[rt::test(paused)]
+async fn a_windows_boxs_output_file_is_tailed_at_the_path_the_cli_abbreviated() {
+    let dir = temp_dir("orq-bgshell-");
+    dir.write("box/Users/dev/tasks/bvf4wz8g5.output", "of the box\n");
+    let BoxChat { options, start, .. } = windows_box_chat(&dir.join("box"), &dir.join("account"));
+    let (h, _peer) = background_shell_of(r"~\tasks\bvf4wz8g5.output", options, start).await;
+    let seen = h.seen();
+    h.advance(POLL_MS).await;
+    let polled = h.wait_for_after("content.delta", seen).await;
+    assert_eq!(polled["payload"]["delta"], "of the box\n");
     h.close().await;
 }
 
@@ -3793,6 +3898,25 @@ async fn a_box_chats_transcripts_are_read_in_the_box() {
     let call = h.wait_for("item.started").await;
     assert_eq!(call["itemId"], "toolu_read");
     assert_eq!(call["agentId"], WF_MEMBER);
+    h.close().await;
+}
+
+/// "a Windows box's transcripts are read at the backslash paths its CLI names"
+#[rt::test(paused)]
+async fn a_windows_boxs_transcripts_are_read_at_the_backslash_paths_its_cli_names() {
+    let dir = temp_dir("orq-workflow-box-");
+    let (root, config_dir) = (dir.join("box"), dir.join("account"));
+    let BoxChat { options, start, .. } = windows_box_chat(&root, &config_dir);
+    let h = make_harness(options).await;
+    let peer = h.start_with(start).await;
+    h.turn("run the workflow").await;
+    launch_workflow(&peer, &format!(r"C:\orq{}", transcript_dir_of(&config_dir).replace('/', r"\")));
+    h.wait_for("task.started").await;
+    write_transcript(&path::join(&[&root, "orq"]), &config_dir);
+    peer.emit(workflow_snapshot("progress", json!({})));
+    h.wait_for("task.progress").await;
+    h.advance(POLL_MS).await;
+    assert_eq!(h.wait_for("item.started").await["itemId"], "toolu_read");
     h.close().await;
 }
 

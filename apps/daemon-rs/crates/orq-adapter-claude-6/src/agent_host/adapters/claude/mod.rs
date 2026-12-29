@@ -378,8 +378,9 @@ impl ClaudeAdapter {
 
         if self.cached.borrow().is_none() {
             // A first session should not wait on a full probe, but it must not run with an empty model catalogue either; the probe is cheap and
-            // cached.
-            let _ = self.refresh(RefreshSnapshotInput { cwd: Some(input.cwd.clone()), home: Some(input.home.clone()), background: None }).await;
+            // cached. boxes: what this machine has around a box project's path is not the chat's.
+            let cwd = input.box_.is_none().then(|| input.cwd.clone());
+            let _ = self.refresh(RefreshSnapshotInput { cwd, home: Some(input.home.clone()), background: None }).await;
         }
 
         let box_launch = box_.as_ref().map(|prepared| prepared.launch.clone());
@@ -428,12 +429,14 @@ impl ClaudeAdapter {
 
         match session.start().await {
             Ok(record) => {
-                let (cwd, home) = (input.cwd.clone(), input.home.clone());
+                let (cwd, home, boxed) = (input.cwd.clone(), input.home.clone(), input.box_.is_some());
                 let cursor = session.current_cursor().or(cursor);
                 self.starts.borrow_mut().insert(thread_id, StartRecord { input, cursor });
                 // The per-cwd skills overlay is refreshed off the session start, forked so it never delays the turn, under the thread's
                 // own home so the user-scope skills are that account's.
-                self.refresh_workspace(cwd, home);
+                if !boxed {
+                    self.refresh_workspace(cwd, home);
+                }
                 Ok(record)
             }
             Err(error) => {

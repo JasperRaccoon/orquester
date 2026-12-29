@@ -178,6 +178,11 @@ fn assert_read_length(length: i64) -> Result<()> {
 /// The stream's bytes; more than `length` (a box ignoring the range it was asked for) fails.
 pub async fn collect(stream: Readable, length: i64) -> Result<Bytes> {
     let mut bytes = Vec::new();
+    collect_into(&mut bytes, stream, length).await?;
+    Ok(bytes.into())
+}
+/// [`collect`] into `bytes` (empty), which holds what has arrived meanwhile, for a caller that gives up on the rest.
+pub async fn collect_into(bytes: &mut Vec<u8>, stream: Readable, length: i64) -> Result<()> {
     let mut chunks = stream.iter();
     while let Some(chunk) = chunks.next().await {
         bytes.extend_from_slice(&chunk?);
@@ -186,7 +191,7 @@ pub async fn collect(stream: Readable, length: i64) -> Result<Bytes> {
             return Err(Error::range_error(format!("Read more than the {length} bytes asked for")));
         }
     }
-    Ok(bytes.into())
+    Ok(())
 }
 
 /// The reads of [`ProjectFs`] on this machine.
