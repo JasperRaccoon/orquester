@@ -424,7 +424,7 @@ export function toolApprovalClickGuarded(input: { now: number; shownAt: number }
 /**
  * What the loaded full preview is valid for: the card's decision-bearing content as the summary
  * showed it (sections, `fullPreview`, title, scope, reason). The same `approvalId` re-opened with
- * other content (`upsertApproval` replaces in place) gets another key, so a full preview loaded
+ * other content (the store replaces it in place) gets another key, so a full preview loaded
  * for the old content no longer counts and the preview gate locks again.
  */
 export function toolApprovalCardKey(card: ParsedToolApprovalSummary): string {
