@@ -302,6 +302,10 @@ async fn an_unreadable_field_keeps_the_owners_policy_and_record() {
     let written = &h.file().await["machines"][JASPER];
     assert_eq!((&written["visibility"], &written["ssh"]), (&json!("hidden"), &ssh));
     assert_eq!(written["capabilities"], json!({ "devices": false, "commands": false, "chats": true }));
+    // Removed: nothing of the old policy comes back from the unreadable fields.
+    h.boxes.records.borrow_mut().shift_remove("byo-studio");
+    registry.reset_machine(JASPER).await.unwrap();
+    assert_eq!(h.file().await["machines"][JASPER], json!({ "ssh": ssh }));
     registry.stop().await;
 }
 

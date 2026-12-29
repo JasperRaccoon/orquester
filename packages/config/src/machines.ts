@@ -238,8 +238,9 @@ function writtenMachine({ unreadable = {}, ...record }: StoredMachine): Record<s
 }
 
 /**
- * Tolerant read, record by record and field by field. The OUTER shape throws (not an object, `machines` not an object, a
- * `version` other than 1), like the device stores: the daemon then moves the file aside.
+ * Tolerant read, record by record and field by field. The OUTER shape throws (not an object,
+ * `machines` not an object, a `version` other than 1), like the device stores: the daemon then
+ * moves the file aside.
  */
 export function parseMachinesFile(raw: unknown): MachinesFile {
   if (!isRecord(raw)) throw new Error("Not a machines file (the file is not a JSON object)");

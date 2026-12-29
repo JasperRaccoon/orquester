@@ -151,7 +151,12 @@ export function agentVisible(machine: Pick<MachineSummary, "self" | "visibility"
 
 /** A stored record with only what the owner chose kept (the record of an unpaired machine after removal). */
 function resetPolicy(record: StoredMachine): StoredMachine | null {
-  const { visibility: _visibility, capabilities: _capabilities, byoBoxId: _byo, updatedAt: _updated, ...rest } = record;
+  const withoutPolicy = ({ visibility: _visibility, capabilities: _capabilities, byoBoxId: _byo, updatedAt: _updated, ...rest }: Record<string, unknown>) => rest;
+  const rest = withoutPolicy(record);
+  // An unreadable policy goes too, or the next save would write it back.
+  const unreadable = withoutPolicy(record.unreadable ?? {});
+  if (Object.keys(unreadable).length > 0) rest.unreadable = unreadable;
+  else delete rest.unreadable;
   const kept = Object.keys(rest).length > 0 ? rest : null;
   return kept as StoredMachine | null;
 }

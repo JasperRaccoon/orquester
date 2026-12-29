@@ -913,6 +913,8 @@ fn linked_box(record: &StoredMachine) -> Option<&str> {
 fn forget(records: &mut IndexMap<String, StoredMachine>, id: &str) {
     let Some(record) = records.get_mut(id) else { return };
     *record = StoredMachine { visibility: None, capabilities: None, byo_box_id: None, updated_at: None, ..std::mem::take(record) };
+    // An unreadable policy goes too, or the next save would write it back.
+    record.unreadable.retain(|field, _| !matches!(field.as_str(), "visibility" | "capabilities" | "byoBoxId" | "updatedAt"));
     record.note_keys();
     if !id.starts_with(TAILNET_MACHINE_ID_PREFIX) || *record == StoredMachine::default() {
         records.shift_remove(id);

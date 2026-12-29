@@ -336,8 +336,8 @@ fn written_machine(machine: &StoredMachine) -> Value {
     out
 }
 
-/// Tolerant read, record by record and field by field. The OUTER shape is an error (not an object, `machines` not an object, a `version` other than 1): the daemon
-/// then moves the file aside.
+/// Tolerant read, record by record and field by field. The OUTER shape is an error (not an object, `machines` not an object, a `version`
+/// other than 1): the daemon then moves the file aside.
 pub fn parse_machines_file(raw: &Value) -> rt::Result<MachinesFile> {
     let Some(record) = raw.as_object() else {
         return Err(Error::new("Not a machines file (the file is not a JSON object)"));

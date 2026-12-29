@@ -209,6 +209,10 @@ test("a paired machine whose record has an unreadable field keeps the owner's po
   const file = JSON.parse(await readFile(machinesStorePath(h.dir), "utf8"));
   assert.deepEqual([file.machines[JASPER].visibility, file.machines[JASPER].ssh], ["hidden", record.ssh]);
   assert.deepEqual(file.machines[JASPER].capabilities, { devices: false, commands: false, chats: true });
+  // Removed: nothing of the old policy comes back from the unreadable fields.
+  h.boxes.records.delete("byo-studio");
+  await registry.resetMachine(JASPER);
+  assert.deepEqual(JSON.parse(await readFile(machinesStorePath(h.dir), "utf8")).machines[JASPER], { ssh: record.ssh });
 });
 
 test("policy effects: the device switch reaches the box, Hidden refuses the box but never a rental and takes it back from its chat, Free use with SSH gets the machine alias", async (t) => {
