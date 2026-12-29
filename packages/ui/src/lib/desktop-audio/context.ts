@@ -3,12 +3,13 @@
 // page load unlocks every desktop tab. `isDesktopAudioUnlocked()` is true while the context runs;
 // if the OS interrupts or suspends it, it is resumed when possible and the flag follows its state.
 import playerWorkletUrl from "./player.worklet.ts?worker&url";
+import { listenerSet } from "../listeners.ts";
 
 let context: AudioContext | null = null;
 let workletModule: Promise<void> | null = null;
 let workletLoaded = false;
 let unlocked = false;
-const listeners = new Set<() => void>();
+const listeners = listenerSet();
 
 /** Web Audio with AudioWorklet (absent e.g. under Lockdown Mode). */
 export function desktopAudioSupported(): boolean {
@@ -19,10 +20,7 @@ export function isDesktopAudioUnlocked(): boolean {
   return unlocked;
 }
 
-export function subscribeDesktopAudioUnlock(listener: () => void): () => void {
-  listeners.add(listener);
-  return () => listeners.delete(listener);
-}
+export const subscribeDesktopAudioUnlock = listeners.subscribe;
 
 /** The shared context, once a gesture has created it. */
 export function desktopAudioContext(): AudioContext | null {
@@ -102,5 +100,5 @@ function syncUnlocked(): void {
   const next = context?.state === "running" && workletLoaded;
   if (next === unlocked) return;
   unlocked = next;
-  for (const listener of listeners) listener();
+  listeners.emit();
 }

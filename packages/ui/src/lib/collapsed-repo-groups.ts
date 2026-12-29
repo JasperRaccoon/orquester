@@ -10,6 +10,7 @@
 import React from "react";
 
 import { repoKeyProblem } from "@orquester/api";
+import { listenerSet } from "./listeners";
 
 const STORAGE_KEY = "orquester:collapsed-repo-groups";
 
@@ -53,18 +54,11 @@ function save(keys: ReadonlySet<string>): void {
 }
 
 let current: ReadonlySet<string> | null = null;
-const listeners = new Set<() => void>();
+const listeners = listenerSet();
 
 function collapsedRepoGroups(): ReadonlySet<string> {
   if (current === null) current = load();
   return current;
-}
-
-function subscribe(listener: () => void): () => void {
-  listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
-  };
 }
 
 export function setRepoGroupCollapsed(repoKey: string, collapsed: boolean): void {
@@ -75,9 +69,9 @@ export function setRepoGroupCollapsed(repoKey: string, collapsed: boolean): void
   else next.delete(repoKey);
   current = next;
   save(next);
-  for (const listener of [...listeners]) listener();
+  listeners.emit();
 }
 
 export function useCollapsedRepoGroups(): ReadonlySet<string> {
-  return React.useSyncExternalStore(subscribe, collapsedRepoGroups, collapsedRepoGroups);
+  return React.useSyncExternalStore(listeners.subscribe, collapsedRepoGroups, collapsedRepoGroups);
 }

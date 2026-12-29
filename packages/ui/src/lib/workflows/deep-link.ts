@@ -11,6 +11,8 @@
  * Everything off the wire (a URL, a message) is parsed here, strictly.
  */
 
+import { listenerSet } from "../listeners";
+
 export const WORKFLOW_RUN_MESSAGE = "orquester:open-workflow-run";
 
 export interface WorkflowDeepLink {
@@ -70,12 +72,12 @@ export function parseWorkflowRunMessage(data: unknown): WorkflowDeepLink | null 
 // ---------------------------------------------------------------------------
 
 let pending: WorkflowDeepLink | null = null;
-const listeners = new Set<() => void>();
+const listeners = listenerSet();
 
 /** Ask the app to open a workflow (a run of it) as soon as it can. */
 export function requestWorkflowDeepLink(link: WorkflowDeepLink): void {
   pending = linkOf(link.workflowId, link.runId, link.gateId ?? null);
-  for (const listener of [...listeners]) listener();
+  listeners.emit();
 }
 
 export function pendingWorkflowDeepLink(): WorkflowDeepLink | null {
@@ -86,16 +88,11 @@ export function pendingWorkflowDeepLink(): WorkflowDeepLink | null {
 export function takeWorkflowDeepLink(): WorkflowDeepLink | null {
   const link = pending;
   pending = null;
-  if (link) for (const listener of [...listeners]) listener();
+  if (link) listeners.emit();
   return link;
 }
 
-export function subscribeWorkflowDeepLink(listener: () => void): () => void {
-  listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
-  };
-}
+export const subscribeWorkflowDeepLink = listeners.subscribe;
 
 export type DeepLinkDecision =
   | { kind: "wait" }

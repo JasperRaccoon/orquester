@@ -40,6 +40,7 @@ import {
 
 import type { EmbedLoaders, EmbedPendingRequest } from "./types";
 import { isRecord } from "../../../../packages/ui/src/lib/json-record";
+import { listenerSet } from "../../../../packages/ui/src/lib/listeners";
 
 /** What the element renders: replaced whole on every change, kept otherwise. */
 export interface EmbedThreadView {
@@ -128,16 +129,13 @@ export class EmbedThread {
   private commands = new Map<string, string>();
   private failure: EmbedThreadView["failure"] = null;
   private view: EmbedThreadView;
-  private readonly listeners = new Set<() => void>();
+  private readonly listeners = listenerSet();
 
   constructor(private readonly readLoaders: () => EmbedLoaders) {
     this.view = this.makeView(null);
   }
 
-  readonly subscribe = (listener: () => void): (() => void) => {
-    this.listeners.add(listener);
-    return () => this.listeners.delete(listener);
-  };
+  readonly subscribe = this.listeners.subscribe;
 
   readonly getView = (): EmbedThreadView => this.view;
 
@@ -292,7 +290,7 @@ export class EmbedThread {
     this.reducer = reducer;
     this.projection = project(reducer, this.projection);
     this.view = this.makeView(this.view);
-    for (const listener of [...this.listeners]) listener();
+    this.listeners.emit();
   }
 
   private makeView(previous: EmbedThreadView | null): EmbedThreadView {

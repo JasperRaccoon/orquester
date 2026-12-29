@@ -15,10 +15,11 @@ import { ActivityPulse } from "../../ui/activity-pulse";
 import { Button } from "../../ui/button";
 import { IconButton } from "../../ui/icon-button";
 import { serverViewOpen, useAppStore } from "../../../store/app";
+import { listenerSet } from "../../../lib/listeners";
 
 // Stints dismissed or followed in this page (desktop ids are a daemon's: stale keys never match).
 const dismissed = new Set<string>();
-const listeners = new Set<() => void>();
+const listeners = listenerSet();
 let version = 0;
 
 function dismiss(keys: readonly string[]): void {
@@ -26,12 +27,7 @@ function dismiss(keys: readonly string[]): void {
   if (fresh.length === 0) return;
   for (const key of fresh) dismissed.add(key);
   version += 1;
-  for (const listener of listeners) listener();
-}
-
-function subscribeDismissed(listener: () => void): () => void {
-  listeners.add(listener);
-  return () => listeners.delete(listener);
+  listeners.emit();
 }
 
 export function DesktopFollowChip({ sessionId }: { sessionId: string }): React.ReactElement | null {
@@ -42,7 +38,7 @@ export function DesktopFollowChip({ sessionId }: { sessionId: string }): React.R
   const readRings = () => desktopActionsStore.getState().rings;
   const rings = React.useSyncExternalStore(desktopActionsStore.subscribe, readRings, readRings);
   const readVersion = () => version;
-  React.useSyncExternalStore(subscribeDismissed, readVersion, readVersion);
+  React.useSyncExternalStore(listeners.subscribe, readVersion, readVersion);
 
   const tabShown = React.useCallback(
     (desktop: FollowChipDesktop) => !serverView && currentPath === desktop.projectPath && activeTabs[desktop.projectPath] === desktop.id,

@@ -12,6 +12,7 @@ import {
   type ViewTransform
 } from "./desktop-viewport.logic";
 import type { DesktopInputSink, DesktopPointerButton, DesktopStreamClient } from "./stream/types";
+import { listenerSet } from "../../lib/listeners";
 
 /**
  * The touch input layer of the desktop view.
@@ -78,18 +79,13 @@ export function useDesktopTouch(options: DesktopTouchOptions): DesktopTouchStore
 
   const store = useMemo(() => {
     let snapshot = EMPTY;
-    const listeners = new Set<() => void>();
+    const listeners = listenerSet();
     return {
-      subscribe(listener: () => void) {
-        listeners.add(listener);
-        return () => {
-          listeners.delete(listener);
-        };
-      },
+      subscribe: listeners.subscribe,
       getSnapshot: () => snapshot,
       set(next: DesktopTouchSnapshot) {
         snapshot = next;
-        for (const listener of [...listeners]) listener();
+        listeners.emit();
       }
     };
   }, []);

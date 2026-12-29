@@ -13,6 +13,8 @@
  * {@link beginQueuedSend} is the same kind of marker for QUEUED sends.
  */
 
+import { listenerSet } from "../../../lib/listeners";
+
 /**
  * One token per send, per thread: a thread counts while any of its tokens is
  * open, and each settle closes its own token only, once.
@@ -45,12 +47,8 @@ function perThreadTokens(onChange: (sessionId: string) => void) {
   };
 }
 
-type Listener = () => void;
-
-const listeners = new Set<Listener>();
-const composerSends = perThreadTokens(() => {
-  for (const listener of [...listeners]) listener();
-});
+const listeners = listenerSet();
+const composerSends = perThreadTokens(() => listeners.emit());
 
 /**
  * Open one send from `sessionId`. Returns its settle: idempotent, and it
@@ -67,23 +65,14 @@ export function isComposerSending(sessionId: string): boolean {
 }
 
 /** Hear about every change. Returns the unsubscribe. */
-export function subscribeComposerSends(listener: Listener): () => void {
-  listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
-  };
-}
+export const subscribeComposerSends = listeners.subscribe;
 
 // ---------------------------------------------------------------------------
 // The queue's send in flight
 // ---------------------------------------------------------------------------
 
-type QueuedListener = (sessionId: string) => void;
-
-const queuedListeners = new Set<QueuedListener>();
-const queuedSends = perThreadTokens((sessionId) => {
-  for (const listener of [...queuedListeners]) listener(sessionId);
-});
+const queuedListeners = listenerSet<[sessionId: string]>();
+const queuedSends = perThreadTokens(queuedListeners.emit);
 
 /**
  * Open one QUEUED send of `sessionId` — a queued message on its way out, from
@@ -129,9 +118,4 @@ export function queuedSendStops(sessionId: string): number {
 }
 
 /** Hear which thread's queued send opened or settled. Returns the unsubscribe. */
-export function subscribeQueuedSends(listener: QueuedListener): () => void {
-  queuedListeners.add(listener);
-  return () => {
-    queuedListeners.delete(listener);
-  };
-}
+export const subscribeQueuedSends = queuedListeners.subscribe;

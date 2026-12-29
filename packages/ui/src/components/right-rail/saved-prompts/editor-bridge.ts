@@ -6,6 +6,7 @@
  */
 
 import type { SavedPrompt } from "@orquester/api";
+import { listenerSet } from "../../../lib/listeners";
 
 export type SavedPromptEditorRequest =
   | {
@@ -28,10 +29,8 @@ export type SavedPromptEditorRequest =
       prompt: SavedPrompt;
     };
 
-type Listener = (request: SavedPromptEditorRequest) => void;
-
 /** Editor hosts. */
-const listeners = new Set<Listener>();
+const listeners = listenerSet<[request: SavedPromptEditorRequest]>();
 
 /**
  * Ask the mounted editor to open. `false` when no editor host is mounted, so
@@ -39,31 +38,19 @@ const listeners = new Set<Listener>();
  */
 export function openSavedPromptEditor(request: SavedPromptEditorRequest): boolean {
   if (listeners.size === 0) return false;
-  for (const listener of [...listeners]) listener(request);
+  listeners.emit(request);
   return true;
 }
 
 /** The editor host subscribes; returns the unsubscribe function. */
-export function subscribeSavedPromptEditor(listener: Listener): () => void {
-  listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
-  };
-}
+export const subscribeSavedPromptEditor = listeners.subscribe;
 
-type SavedListener = (prompt: SavedPrompt) => void;
-
-const savedListeners = new Set<SavedListener>();
+const savedListeners = listenerSet<[prompt: SavedPrompt]>();
 
 /** The editor saved `prompt` (created or edited) — the Saved prompts panel reveals it. */
 export function notifySavedPromptSaved(prompt: SavedPrompt): void {
-  for (const listener of savedListeners) listener(prompt);
+  savedListeners.emit(prompt);
 }
 
 /** The panel subscribes; returns the unsubscribe function. */
-export function subscribeSavedPromptSaved(listener: SavedListener): () => void {
-  savedListeners.add(listener);
-  return () => {
-    savedListeners.delete(listener);
-  };
-}
+export const subscribeSavedPromptSaved = savedListeners.subscribe;

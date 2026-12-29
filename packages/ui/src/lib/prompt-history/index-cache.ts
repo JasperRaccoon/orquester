@@ -37,6 +37,7 @@ import {
 } from "@orquester/api/agent-chat";
 
 import { ApiError } from "../api-client";
+import { listenerSet } from "../listeners";
 
 /** Prompts per page. */
 export const PROMPT_PAGE_LIMIT = 100;
@@ -253,17 +254,12 @@ export class PromptIndexCache {
   private readonly texts = new Map<string, PromptTextState>();
   /** Per session: bumped by every first-page (re)load, so a stale answer lands nowhere. */
   private readonly generations = new Map<string, number>();
-  private readonly listeners = new Set<() => void>();
+  private readonly listeners = listenerSet();
 
   constructor(private readonly fetchers: PromptIndexFetchers) {}
 
   /** `useSyncExternalStore`'s subscribe: stable, returns the unsubscribe. */
-  readonly subscribe = (listener: () => void): (() => void) => {
-    this.listeners.add(listener);
-    return () => {
-      this.listeners.delete(listener);
-    };
-  };
+  readonly subscribe = this.listeners.subscribe;
 
   /** The session's pages; undefined until {@link ensure} first asks. */
   get(sessionId: string): PromptIndexState | undefined {
@@ -406,16 +402,12 @@ export class PromptIndexCache {
 
   private set(sessionId: string, state: PromptIndexState): void {
     this.states.set(sessionId, state);
-    this.notify();
+    this.listeners.emit();
   }
 
   private setText(key: string, state: PromptTextState): void {
     this.texts.set(key, state);
-    this.notify();
-  }
-
-  private notify(): void {
-    for (const listener of [...this.listeners]) listener();
+    this.listeners.emit();
   }
 }
 

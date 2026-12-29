@@ -10,21 +10,13 @@ import { useSyncExternalStore } from "react";
 
 import { setMobileSection } from "../../components/right-rail/mobile-section";
 import { setRightRailOpen } from "../../components/right-rail/right-rail-state";
+import { listenerSet } from "../listeners";
 
 /** The selected lease id by chat (session) id. */
 let selected: Readonly<Record<string, string>> = {};
-const listeners = new Set<() => void>();
+const listeners = listenerSet();
 
-function emit(): void {
-  for (const listener of listeners) listener();
-}
-
-export function subscribeSelectedDeviceLeases(listener: () => void): () => void {
-  listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
-  };
-}
+export const subscribeSelectedDeviceLeases = listeners.subscribe;
 
 /** The lease the panel shows for `threadId`, when one was picked (it may have ended since). */
 export function selectedDeviceLease(threadId: string | null | undefined): string | undefined {
@@ -34,7 +26,7 @@ export function selectedDeviceLease(threadId: string | null | undefined): string
 export function selectDeviceLease(threadId: string, leaseId: string): void {
   if (selected[threadId] === leaseId) return;
   selected = { ...selected, [threadId]: leaseId };
-  emit();
+  listeners.emit();
 }
 
 export function useSelectedDeviceLease(threadId: string | null | undefined): string | undefined {
@@ -45,7 +37,7 @@ export function useSelectedDeviceLease(threadId: string | null | undefined): str
 /** Forget every selection (a connection switch; tests). */
 export function resetDevicePanelFocus(): void {
   selected = {};
-  emit();
+  listeners.emit();
 }
 
 function phoneViewport(): boolean {

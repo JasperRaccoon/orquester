@@ -13,6 +13,7 @@ import {
 
 import type { DesktopAudioStats } from "./jitter-buffer.ts";
 import { backoffDelayMs, scheduleRetry, type PendingRetry } from "../connection/backoff.ts";
+import { listenerSet } from "../listeners.ts";
 
 export type DesktopAudioDecoderKind = "webcodecs" | "wasm" | "none";
 
@@ -142,7 +143,7 @@ interface Connection {
 export class DesktopAudioController {
   private inputs: DesktopAudioInputs = { url: null, active: false, unlocked: false, muted: false, volume: 1 };
   private snapshot: DesktopAudioSnapshot = { decoder: "checking", serverState: null, stats: null, error: null };
-  private readonly listeners = new Set<() => void>();
+  private readonly listeners = listenerSet();
   private connection: Connection | null = null;
   private output: DesktopAudioOutput | null = null;
   private reconnectTimer: PendingRetry | null = null;
@@ -160,10 +161,7 @@ export class DesktopAudioController {
     );
   }
 
-  subscribe = (listener: () => void): (() => void) => {
-    this.listeners.add(listener);
-    return () => this.listeners.delete(listener);
-  };
+  subscribe = this.listeners.subscribe;
 
   getSnapshot = (): DesktopAudioSnapshot => this.snapshot;
 
@@ -367,7 +365,7 @@ export class DesktopAudioController {
     }
     if (!changed) return;
     this.snapshot = { ...this.snapshot, ...next };
-    for (const listener of this.listeners) listener();
+    this.listeners.emit();
   }
 }
 

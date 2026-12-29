@@ -22,9 +22,11 @@
  * outlines — so a single id stays correct there too.
  */
 
+import { listenerSet } from "./listeners";
+
 let activeSessionId: string | null = null;
 
-const listeners = new Set<(sessionId: string | null) => void>();
+const listeners = listenerSet<[sessionId: string | null]>();
 
 /**
  * Publish the visible chat tab. Called by the shell; pass `null` when the
@@ -36,9 +38,7 @@ export function setActiveChatTab(sessionId: string | null): void {
     return;
   }
   activeSessionId = sessionId;
-  for (const listener of listeners) {
-    listener(sessionId);
-  }
+  listeners.emit(sessionId);
 }
 
 /**
@@ -58,14 +58,7 @@ export function activeChatTab(): string | null {
 }
 
 /** Subscribe to changes. Returns an unsubscribe function. */
-export function subscribeActiveChatTab(
-  listener: (sessionId: string | null) => void
-): () => void {
-  listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
-  };
-}
+export const subscribeActiveChatTab = listeners.subscribe;
 
 /**
  * Whether a chat tab's popover closes when the visible chat tab becomes

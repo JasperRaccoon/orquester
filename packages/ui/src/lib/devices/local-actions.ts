@@ -7,16 +7,13 @@
 import { useSyncExternalStore } from "react";
 
 import type { LocalDeviceAction } from "../../components/device/action-log.logic";
+import { listenerSet } from "../listeners";
 
 const LIMIT = 100;
 let byLease: Readonly<Record<string, readonly LocalDeviceAction[]>> = {};
-const listeners = new Set<() => void>();
+const listeners = listenerSet();
 let counter = 0;
 const EMPTY: readonly LocalDeviceAction[] = [];
-
-function emit(): void {
-  for (const listener of listeners) listener();
-}
 
 /** Log one panel action, at the current time. */
 export function logLocalDeviceAction(leaseId: string, summary: string, options: { ok?: boolean; error?: string } = {}): void {
@@ -30,7 +27,7 @@ export function logLocalDeviceAction(leaseId: string, summary: string, options: 
     ...(options.error ? { error: options.error } : {})
   };
   byLease = { ...byLease, [leaseId]: [...(byLease[leaseId] ?? EMPTY), entry].slice(-LIMIT) };
-  emit();
+  listeners.emit();
 }
 
 export function localDeviceActions(leaseId: string): readonly LocalDeviceAction[] {
@@ -39,17 +36,10 @@ export function localDeviceActions(leaseId: string): readonly LocalDeviceAction[
 
 export function resetLocalDeviceActions(): void {
   byLease = {};
-  emit();
-}
-
-function subscribe(listener: () => void): () => void {
-  listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
-  };
+  listeners.emit();
 }
 
 export function useLocalDeviceActions(leaseId: string | null | undefined): readonly LocalDeviceAction[] {
   const snapshot = () => (leaseId ? localDeviceActions(leaseId) : EMPTY);
-  return useSyncExternalStore(subscribe, snapshot, snapshot);
+  return useSyncExternalStore(listeners.subscribe, snapshot, snapshot);
 }

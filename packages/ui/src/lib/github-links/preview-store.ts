@@ -3,6 +3,7 @@ import {
   type GitHubLinkPreview,
   type GitHubPreviewTarget
 } from "@orquester/api";
+import { listenerSet } from "../listeners";
 
 /**
  * The client half of GitHub link previews: one in-memory store per API client
@@ -45,7 +46,7 @@ interface Entry {
   state: LinkPreviewState;
   fetchedAt: number;
   inflight: boolean;
-  listeners: Set<() => void>;
+  listeners: ReturnType<typeof listenerSet<[]>>;
 }
 
 interface Job {
@@ -103,11 +104,7 @@ export class LinkPreviewStore {
   }
 
   subscribe(key: string, listener: () => void): () => void {
-    const entry = this.entry(key);
-    entry.listeners.add(listener);
-    return () => {
-      entry.listeners.delete(listener);
-    };
+    return this.entry(key).listeners.subscribe(listener);
   }
 
   /** Ask for the item unless it is fresh, already on its way, or failed and not yet due a retry. */
@@ -128,7 +125,7 @@ export class LinkPreviewStore {
   private entry(key: string): Entry {
     let entry = this.entries.get(key);
     if (!entry) {
-      entry = { state: IDLE, fetchedAt: 0, inflight: false, listeners: new Set() };
+      entry = { state: IDLE, fetchedAt: 0, inflight: false, listeners: listenerSet() };
       this.entries.set(key, entry);
       this.evict(key);
     }
@@ -146,7 +143,7 @@ export class LinkPreviewStore {
 
   private set(entry: Entry, state: LinkPreviewState): void {
     entry.state = state;
-    for (const listener of [...entry.listeners]) listener();
+    entry.listeners.emit();
   }
 
   private pump(): void {

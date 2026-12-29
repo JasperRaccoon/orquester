@@ -1,4 +1,5 @@
 import type { ConnectionFailure } from "./failure";
+import { listenerSet } from "../listeners";
 
 /**
  * What the client has learned about its connection to the active daemon: the
@@ -55,17 +56,14 @@ const EMPTY: ConnectionLogState = {
 };
 
 let state: ConnectionLogState = EMPTY;
-const listeners = new Set<() => void>();
+const listeners = listenerSet();
 
 function update(next: ConnectionLogState): void {
   state = next;
-  for (const listener of [...listeners]) listener();
+  listeners.emit();
 }
 
-export function subscribeConnectionLog(listener: () => void): () => void {
-  listeners.add(listener);
-  return () => listeners.delete(listener);
-}
+export const subscribeConnectionLog = listeners.subscribe;
 
 export function getConnectionLog(): ConnectionLogState {
   return state;

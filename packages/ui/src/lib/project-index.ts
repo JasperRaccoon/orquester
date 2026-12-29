@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
 import type { ApiClient } from "./api-client";
 import type { ProjectSummary, WorkspaceSummary } from "@orquester/api";
+import { listenerSet } from "./listeners";
 
 /**
  * A positively verified answer to "which project paths may this client show and
@@ -24,9 +25,7 @@ export interface ProjectIndex {
   incomplete: boolean;
 }
 
-type Listener = () => void;
-
-const listeners = new Set<Listener>();
+const listeners = listenerSet();
 let cache: ProjectIndex | null = null;
 let inFlight: Promise<ProjectIndex> | null = null;
 /**
@@ -34,19 +33,6 @@ let inFlight: Promise<ProjectIndex> | null = null;
  * user archived something cannot publish its pre-mutation answer afterwards.
  */
 let generation = 0;
-
-function notify(): void {
-  for (const listener of listeners) {
-    listener();
-  }
-}
-
-function subscribeProjectIndex(listener: Listener): () => void {
-  listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
-  };
-}
 
 /** The last published index, or null when none has resolved since the last invalidation. */
 export function cachedProjectIndex(): ProjectIndex | null {
@@ -63,7 +49,7 @@ export function invalidateProjectIndex(): void {
   inFlight = null;
   if (cache !== null) {
     cache = null;
-    notify();
+    listeners.emit();
   }
 }
 
@@ -98,7 +84,7 @@ export async function refreshProjectIndex(
     return index;
   }
   cache = index;
-  notify();
+  listeners.emit();
   return index;
 }
 
@@ -123,5 +109,5 @@ export function ensureProjectIndex(
 
 /** Subscribe to the published index (null until one resolves). Does not fetch. */
 export function useProjectIndex(): ProjectIndex | null {
-  return useSyncExternalStore(subscribeProjectIndex, cachedProjectIndex, cachedProjectIndex);
+  return useSyncExternalStore(listeners.subscribe, cachedProjectIndex, cachedProjectIndex);
 }

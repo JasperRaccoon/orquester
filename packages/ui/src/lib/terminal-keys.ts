@@ -12,6 +12,7 @@
  */
 import React from "react";
 import { LATCH_OFF, consumeLatch, tapLatch, type ModifierLatch } from "./modifier-latch";
+import { listenerSet } from "./listeners";
 
 const ESC = "\x1b";
 
@@ -186,19 +187,12 @@ export interface ModifierLatches {
 const INITIAL: ModifierLatches = { sessionId: null, ctrl: LATCH_OFF, alt: LATCH_OFF };
 
 let latches: ModifierLatches = INITIAL;
-const listeners = new Set<() => void>();
+const listeners = listenerSet();
 
 function setLatches(next: ModifierLatches): void {
   if (next === latches) return;
   latches = next;
-  for (const listener of [...listeners]) listener();
-}
-
-function subscribe(listener: () => void): () => void {
-  listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
-  };
+  listeners.emit();
 }
 
 export function getModifierLatches(): ModifierLatches {
@@ -248,5 +242,5 @@ export function applyLatchedModifiers(sessionId: string, data: string): string |
 }
 
 export function useModifierLatches(): ModifierLatches {
-  return React.useSyncExternalStore(subscribe, getModifierLatches, getModifierLatches);
+  return React.useSyncExternalStore(listeners.subscribe, getModifierLatches, getModifierLatches);
 }

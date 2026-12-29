@@ -29,6 +29,7 @@ import React from "react";
 
 import { asRecord } from "../../lib/json-record";
 import type { DockPanelId } from "./types";
+import { listenerSet } from "../../lib/listeners";
 
 const RIGHT_RAIL_STORAGE_KEY = "orquester:right-rail";
 const RIGHT_RAIL_STATE_VERSION = 1;
@@ -189,7 +190,7 @@ function saveRightRailState(state: RightRailState): void {
 
 /** Loaded on first read, so importing this module never touches storage. */
 let current: RightRailState | null = null;
-const listeners = new Set<() => void>();
+const listeners = listenerSet();
 
 /** The current state — a stable object until something changes (the `useSyncExternalStore` snapshot). */
 export function rightRailState(): RightRailState {
@@ -199,12 +200,7 @@ export function rightRailState(): RightRailState {
   return current;
 }
 
-export function subscribeRightRail(listener: () => void): () => void {
-  listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
-  };
-}
+export const subscribeRightRail = listeners.subscribe;
 
 /** The right rail's state, re-rendering on every change. */
 export function useRightRailState(): RightRailState {
@@ -227,9 +223,7 @@ function update(patch: Partial<RightRailState>, persist: boolean): void {
     saveRightRailState(changed ? next : previous);
   }
   if (changed) {
-    for (const listener of [...listeners]) {
-      listener();
-    }
+    listeners.emit();
   }
 }
 

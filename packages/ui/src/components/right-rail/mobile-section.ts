@@ -11,9 +11,10 @@
 import React from "react";
 
 import type { RightRailPanelId } from "./types";
+import { listenerSet } from "../../lib/listeners";
 
 let section: RightRailPanelId | null = null;
-const listeners = new Set<() => void>();
+const listeners = listenerSet();
 
 export function mobileSection(): RightRailPanelId | null {
   return section;
@@ -23,15 +24,10 @@ export function mobileSection(): RightRailPanelId | null {
 export function setMobileSection(next: RightRailPanelId | null): void {
   if (next === section) return;
   section = next;
-  for (const listener of listeners) listener();
+  listeners.emit();
 }
 
-export function subscribeMobileSection(listener: () => void): () => void {
-  listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
-  };
-}
+export const subscribeMobileSection = listeners.subscribe;
 
 export function useMobileSection(): RightRailPanelId | null {
   return React.useSyncExternalStore(subscribeMobileSection, mobileSection, mobileSection);

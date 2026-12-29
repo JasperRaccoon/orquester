@@ -62,6 +62,7 @@ import {
 import type { BinaryBody } from "../transporter";
 import { knowledgeGraphApi, type KnowledgeGraphApi, type KnowledgeGraphClient } from "./graph-api";
 import { parseKnowledgeChangedEvent, parseKnowledgeStatus, type ImportKnowledgeGraphResult } from "./validate";
+import { listenerSet } from "../listeners";
 
 /** The routes this store calls — `ApiClient` satisfies it; tests pass a fake. */
 export interface KnowledgeApi {
@@ -143,7 +144,7 @@ const seq = { status: 0, collections: 0, graphs: 0 };
 let collectionsInFlight: Promise<void> | null = null;
 let collectionsAgain = false;
 
-const resetListeners = new Set<() => void>();
+const resetListeners = listenerSet();
 
 /**
  * Run `listener` on every {@link resetKnowledge} (connection switch, plugin
@@ -151,12 +152,7 @@ const resetListeners = new Set<() => void>();
  * state alone cannot say so: a reset before any entry changed leaves the
  * revision counters where they were.
  */
-export function onKnowledgeReset(listener: () => void): () => void {
-  resetListeners.add(listener);
-  return () => {
-    resetListeners.delete(listener);
-  };
-}
+export const onKnowledgeReset = resetListeners.subscribe;
 
 /** Forget everything (connection switch, plugin off). */
 export function resetKnowledge(): void {
@@ -170,7 +166,7 @@ export function resetKnowledge(): void {
   collectionsInFlight = null;
   collectionsAgain = false;
   knowledgeStore.setState(INITIAL, true);
-  for (const listener of [...resetListeners]) listener();
+  resetListeners.emit();
 }
 
 const isFacade = (api: KnowledgeApi): api is KnowledgeApi & KnowledgeGraphApi => "knowledgeGraphId" in api;

@@ -24,6 +24,7 @@ import {
   resetConfirmText,
   secretFilesErrorText
 } from "./drift.logic";
+import { listenerSet } from "../../lib/listeners";
 
 // Loads with its first opening.
 const SecretFilesDialog = lazyDialog(lazyNamed(() => import("./SecretFilesDialog"), "SecretFilesDialog"));
@@ -32,7 +33,7 @@ const DISMISS_STORAGE_KEY = "orquester:secret-files-bar-dismissed";
 
 /** This tab session's dismissals; memory first, mirrored into sessionStorage when it is there. */
 let dismissals: BarDismissal[] | null = null;
-const dismissListeners = new Set<() => void>();
+const dismissListeners = listenerSet();
 
 function loadDismissals(): BarDismissal[] {
   if (dismissals === null) {
@@ -53,7 +54,7 @@ function dismiss(dismissal: BarDismissal): void {
   } catch {
     /* quota / availability: the dismissal stays in memory only */
   }
-  for (const listener of dismissListeners) listener();
+  dismissListeners.emit();
 }
 
 /**
@@ -63,13 +64,7 @@ function dismiss(dismissal: BarDismissal): void {
  */
 function useDismissed(current: BarDismissal | null): boolean {
   const [, rerender] = useState(0);
-  useEffect(() => {
-    const listener = () => rerender((n) => n + 1);
-    dismissListeners.add(listener);
-    return () => {
-      dismissListeners.delete(listener);
-    };
-  }, []);
+  useEffect(() => dismissListeners.subscribe(() => rerender((n) => n + 1)), []);
   const match = current === null ? undefined : findBarDismissal(loadDismissals(), current);
   const restamp = current !== null && match !== undefined && match.boot !== current.boot ? current : null;
   useEffect(() => {

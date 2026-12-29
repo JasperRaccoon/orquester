@@ -14,6 +14,7 @@ import {
 } from "@orquester/api";
 
 import { formatKnowledgeDate, knowledgeErrorText } from "./knowledge.logic";
+import { listenerSet } from "../../lib/listeners";
 
 // ---------------------------------------------------------------------------
 // Similar entries
@@ -292,7 +293,7 @@ function openCodeFence(text: string): string | null {
 
 let plainText = false;
 const keptPairs = new Set<string>();
-const listeners = new Set<() => void>();
+const listeners = listenerSet();
 
 const pairKey = (a: string, b: string) => (a < b ? `${a}|${b}` : `${b}|${a}`);
 
@@ -301,15 +302,10 @@ let version = 0;
 
 function emit(): void {
   version += 1;
-  for (const listener of [...listeners]) listener();
+  listeners.emit();
 }
 
-export function subscribePanelSession(listener: () => void): () => void {
-  listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
-  };
-}
+export const subscribePanelSession = listeners.subscribe;
 
 /** Whether entry bodies show as plain text instead of Markdown (every panel, this session). */
 export function isPlainTextBody(): boolean {

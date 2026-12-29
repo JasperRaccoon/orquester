@@ -10,6 +10,8 @@
  * process-wide interval feeds every bar instead of each one owning a timer.
  */
 
+import { listenerSet } from "./listeners";
+
 /** How a window's reset time renders: countdown, wall clock, or both. */
 export type UsageResetFormat = "relative" | "absolute" | "both";
 
@@ -48,7 +50,7 @@ function saveUsageResetFormat(format: UsageResetFormat): void {
 
 /* ── Reset-format store (useSyncExternalStore backing) ──────────────────── */
 
-const formatListeners = new Set<() => void>();
+const formatListeners = listenerSet();
 let formatSnapshot: UsageResetFormat | null = null;
 
 /** The current format; reads localStorage once, then serves the cached value. */
@@ -66,24 +68,17 @@ export function setUsageResetFormat(format: UsageResetFormat): void {
   }
   formatSnapshot = format;
   saveUsageResetFormat(format);
-  for (const listener of formatListeners) {
-    listener();
-  }
+  formatListeners.emit();
 }
 
-export function subscribeUsageResetFormat(listener: () => void): () => void {
-  formatListeners.add(listener);
-  return () => {
-    formatListeners.delete(listener);
-  };
-}
+export const subscribeUsageResetFormat = formatListeners.subscribe;
 
 /* ── Shared minute ticker ───────────────────────────────────────────────── */
 
 /** How often relative reset times are re-rendered. */
 const USAGE_TICK_MS = 60_000;
 
-const tickListeners = new Set<() => void>();
+const tickListeners = listenerSet();
 let tickNow = Date.now();
 let tickTimer: ReturnType<typeof setInterval> | null = null;
 
@@ -106,14 +101,12 @@ export function subscribeUsageTick(listener: () => void): () => void {
     tickNow = Date.now();
     tickTimer = setInterval(() => {
       tickNow = Date.now();
-      for (const l of tickListeners) {
-        l();
-      }
+      tickListeners.emit();
     }, USAGE_TICK_MS);
   }
-  tickListeners.add(listener);
+  const unsubscribe = tickListeners.subscribe(listener);
   return () => {
-    tickListeners.delete(listener);
+    unsubscribe();
     if (tickListeners.size === 0 && tickTimer !== null) {
       clearInterval(tickTimer);
       tickTimer = null;

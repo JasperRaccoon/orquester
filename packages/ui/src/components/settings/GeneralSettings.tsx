@@ -13,6 +13,7 @@ import { errorText } from "../../lib/error-text";
 import { relativeTime } from "../../lib/relative-time";
 import { lastRunFailure, nextUpdatePhase, type FollowedRequest } from "../../lib/self-update.logic";
 import { Badge, InfoRow, Notice, SettingRow, SettingsPage, SettingsSection, ToggleRow, type Tone } from "./primitives";
+import { listenerSet } from "../../lib/listeners";
 
 // Force the web client to pull the freshly deployed bundle. Pull-to-refresh is
 // disabled app-wide (it was reloading the SPA on terminal scroll), so an
@@ -213,18 +214,11 @@ const UPDATE_POLL_TIMEOUT_MS = 10_000;
 const UPDATE_GIVE_UP_MS = 60 * 60 * 1000;
 
 let followedUpdate: FollowedUpdate | null = null;
-const followedUpdateListeners = new Set<() => void>();
+const followedUpdateListeners = listenerSet();
 
 const setFollowedUpdate = (next: FollowedUpdate | null): void => {
   followedUpdate = next;
-  for (const listener of [...followedUpdateListeners]) listener();
-};
-
-const subscribeFollowedUpdate = (listener: () => void): (() => void) => {
-  followedUpdateListeners.add(listener);
-  return () => {
-    followedUpdateListeners.delete(listener);
-  };
+  followedUpdateListeners.emit();
 };
 
 const getFollowedUpdate = (): FollowedUpdate | null => followedUpdate;
@@ -290,7 +284,7 @@ const commitsBehind = (status: SelfUpdateStatusResponse): string =>
 const UpdatesRow: React.FC<{ connectionId: string }> = ({ connectionId }) => {
   const api = useAppStore((s) => s.api);
   const connected = useAppStore((s) => s.connectionStatus === "connected");
-  const followed = useSyncExternalStore(subscribeFollowedUpdate, getFollowedUpdate, getFollowedUpdate);
+  const followed = useSyncExternalStore(followedUpdateListeners.subscribe, getFollowedUpdate, getFollowedUpdate);
   const mine = followed?.connectionId === connectionId ? followed : null;
   const [status, setStatus] = useState<SelfUpdateStatusResponse | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);

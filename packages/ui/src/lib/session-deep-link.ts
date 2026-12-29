@@ -14,6 +14,7 @@
 import type { ApiClient } from "./api-client";
 import { refreshProjectIndex } from "./project-index";
 import type { ProjectSummary } from "@orquester/api";
+import { listenerSet } from "./listeners";
 
 export const SESSION_OPEN_MESSAGE = "orquester:open-session";
 
@@ -60,12 +61,12 @@ export function parseSessionOpenMessage(data: unknown): SessionDeepLink | null {
 // ---------------------------------------------------------------------------
 
 let pending: SessionDeepLink | null = null;
-const listeners = new Set<() => void>();
+const listeners = listenerSet();
 
 /** Ask the app to open a session's tab as soon as it can. */
 export function requestSessionDeepLink(link: SessionDeepLink): void {
   pending = { sessionId: link.sessionId };
-  for (const listener of [...listeners]) listener();
+  listeners.emit();
 }
 
 export function pendingSessionDeepLink(): SessionDeepLink | null {
@@ -76,16 +77,11 @@ export function pendingSessionDeepLink(): SessionDeepLink | null {
 export function takeSessionDeepLink(): SessionDeepLink | null {
   const link = pending;
   pending = null;
-  if (link) for (const listener of [...listeners]) listener();
+  if (link) listeners.emit();
   return link;
 }
 
-export function subscribeSessionDeepLink(listener: () => void): () => void {
-  listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
-  };
-}
+export const subscribeSessionDeepLink = listeners.subscribe;
 
 // ---------------------------------------------------------------------------
 // Where it leads
