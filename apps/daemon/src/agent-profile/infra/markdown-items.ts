@@ -25,6 +25,12 @@ const SKILL_FILES_MAX = 500;
 /** Directories `readSkillFiles` never descends into. */
 const SKILL_FILES_SKIP_DIRS = new Set(["node_modules", ".git"]);
 
+/** The lines of a text; the empty rest after a trailing newline is none. */
+export function lineCount(text: string): number {
+  if (text.length === 0) return 0;
+  return text.split("\n").length - (text.endsWith("\n") ? 1 : 0);
+}
+
 export interface ScannedSkill {
   /** The directory name — the skill's name as the agent loads it. */
   name: string;

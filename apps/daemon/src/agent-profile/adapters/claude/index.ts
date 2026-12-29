@@ -67,6 +67,7 @@ import {
   copyTree,
   itemId,
   keepBothTakenSets,
+  lineCount,
   parseMarkdownDocument,
   pathKind,
   readSkillFiles,
@@ -1364,7 +1365,7 @@ export class ClaudeProfileAdapter implements ProfileAdapter {
       path,
       exists: true,
       bytes: Buffer.byteLength(text, "utf8"),
-      lines: countLines(text),
+      lines: lineCount(text),
       revision: contentHash(text),
       warnings: []
     };
@@ -1528,12 +1529,6 @@ function keepBothMcpName(servers: Record<string, unknown>, name: string, alsoTak
 
 /** No names taken beyond the agent's own (the also-taken default of the naming helpers). */
 const NO_NAMES: ReadonlySet<string> = new Set();
-
-function countLines(text: string): number {
-  if (text.length === 0) return 0;
-  const newlines = text.split("\n").length - 1;
-  return text.endsWith("\n") ? newlines : newlines + 1;
-}
 
 function requireDocument(document: unknown): MarkdownDocumentDraft {
   if (

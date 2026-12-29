@@ -23,6 +23,12 @@ const SKILL_FILES_MAX: usize = 500;
 /// Directories `read_skill_files` never descends into.
 const SKILL_FILES_SKIP_DIRS: &[&str] = &["node_modules", ".git"];
 
+/// The lines of a text; the empty rest after a trailing newline is none.
+pub fn line_count(text: &str) -> i64 {
+    let newlines = text.matches('\n').count() as i64;
+    if text.is_empty() || text.ends_with('\n') { newlines } else { newlines + 1 }
+}
+
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct ScannedSkill {
     /// The directory name: the skill's name as the agent loads it.

@@ -37,7 +37,7 @@ use orq_agent_profile_infra_2::agent_profile::infra::{
     CopyTreeOptions, Frontmatter, FrontmatterYaml, FrontmatterYamlOptions, MarkdownItemDraft, MarkdownWriteOptions, ProfileBackups, ProfileStash,
     ProfileWriteOptions, SKILL_FILE, SecretDigester, StashEntry, StashOriginal, assert_command_name, assert_mcp_server_name, assert_skill_name,
     content_hash, copy_tree, frontmatter_from_json, frontmatter_to_json, is_valid_command_name, is_valid_mcp_server_name, is_valid_skill_name,
-    item_id, keep_both_taken_sets, merge_frontmatter, parse_markdown_document, path_kind, read_skill_files, read_text_if_exists,
+    item_id, keep_both_taken_sets, line_count, merge_frontmatter, parse_markdown_document, path_kind, read_skill_files, read_text_if_exists,
     remove_profile_path, serialize_markdown_document, write_command, write_profile_file, write_profile_file_verified, write_skill,
 };
 use orq_api_5::api_pkg::{
@@ -193,11 +193,6 @@ fn mutation_with(item_id: String, mut notes: Vec<String>) -> AdapterMutationResu
 /// `{ itemIds: [id], notes: [] }`: nothing OpenCode loads changed.
 fn quiet(id: &str) -> AdapterMutationResult {
     AdapterMutationResult { item_ids: vec![id.to_owned()], notes: Vec::new() }
-}
-
-fn line_count(text: &str) -> i64 {
-    let breaks = text.matches('\n').count() as i64;
-    if text.is_empty() || text.ends_with('\n') { breaks } else { breaks + 1 }
 }
 
 fn spec_of(raw: &Value) -> Option<&str> {

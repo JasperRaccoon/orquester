@@ -53,6 +53,7 @@ import {
   isValidMcpServerName,
   isValidSkillName,
   itemId,
+  lineCount,
   mergeFrontmatter,
   type MarkdownDocument,
   parseMarkdownDocument,
@@ -174,12 +175,6 @@ function warning(code: string, message: string, action?: ProfileItemWarning["act
 
 function mutation(itemIds: string[], extra: string[] = []): AdapterMutationResult {
   return { itemIds, notes: [...extra, OPENCODE_RECYCLE_NOTE] };
-}
-
-function lineCount(text: string): number {
-  if (text.length === 0) return 0;
-  const lines = text.split("\n").length;
-  return text.endsWith("\n") ? lines - 1 : lines;
 }
 
 function specOf(raw: unknown): string | null {

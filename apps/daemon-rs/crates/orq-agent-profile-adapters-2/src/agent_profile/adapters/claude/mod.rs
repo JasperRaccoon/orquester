@@ -38,7 +38,7 @@ use orq_agent_profile_infra_2::agent_profile::infra::{
     AgentCliRun, CopyTreeOptions, FrontmatterYamlOptions, MarkdownDocument, MarkdownItemDraft, MarkdownWriteOptions, ProfileBackups,
     ProfileStash, ProfileWriteOptions, RedactCliOutputOptions, RunAgentCliFn, ScanCommandsOptions, ScannedCommand, ScannedSkill, SecretDigester,
     StashEntry, assert_command_name, assert_mcp_server_name, assert_safe_segment, assert_skill_name, content_hash, copy_tree, frontmatter_to_json,
-    item_id, keep_both_taken_sets, parse_markdown_document, path_kind, read_skill_files, read_text_if_exists, remove_profile_path,
+    item_id, keep_both_taken_sets, line_count, parse_markdown_document, path_kind, read_skill_files, read_text_if_exists, remove_profile_path,
     run_agent_cli_or_throw, scan_commands, scan_skills, serialize_markdown_document, unique_name, unique_name_async, write_command,
     write_profile_file, write_profile_file_verified, write_skill,
 };
@@ -1341,7 +1341,7 @@ impl ProfileAdapter for ClaudeProfileAdapter {
             path,
             exists: true,
             bytes: text.len() as i64,
-            lines: count_lines(&text),
+            lines: line_count(&text),
             mtime,
             revision: content_hash(&text),
             // TS sets `mtime` last.
@@ -1491,11 +1491,6 @@ fn unreadable_catalog(install_location: &str, error: &rt::Error) -> rt::Error {
 fn keep_both_mcp_name(servers: &Map<String, Value>, name: &str, also_taken: &IndexSet<String>) -> String {
     let taken = |candidate: &str| servers.contains_key(candidate) || also_taken.contains(candidate);
     if taken(name) { unique_name(name, taken) } else { name.to_owned() }
-}
-
-fn count_lines(text: &str) -> i64 {
-    let newlines = text.matches('\n').count() as i64;
-    if text.is_empty() || text.ends_with('\n') { newlines } else { newlines + 1 }
 }
 
 /// Plugin and marketplace names as argv tokens: never an option, never a path.

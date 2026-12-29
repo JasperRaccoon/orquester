@@ -55,8 +55,8 @@ use orq_agent_profile_infra_2::agent_profile::infra::{
     ProfileBackups, ProfileStash, ProfileWriteOptions, RedactCliOutputOptions, RunAgentCliFn, ScanCommandsOptions, ScannedCommand, ScannedSkill,
     SecretDigester, StashOriginal, assert_command_name, assert_mcp_server_name, assert_safe_segment, assert_skill_name, content_hash, copy_tree,
     frontmatter_from_json, frontmatter_to_json, hashable_toml, is_valid_mcp_server_name, is_valid_skill_name, item_id, keep_both_taken_sets,
-    parse_markdown_document, path_kind, read_skill_files, read_text_if_exists, remove_profile_path, resolve_write_target, run_agent_cli_or_throw,
-    scan_commands, scan_skills, write_command, write_profile_file, write_profile_file_verified, write_skill,
+    line_count, parse_markdown_document, path_kind, read_skill_files, read_text_if_exists, remove_profile_path, resolve_write_target,
+    run_agent_cli_or_throw, scan_commands, scan_skills, write_command, write_profile_file, write_profile_file_verified, write_skill,
 };
 use orq_api_5::api_pkg::{
     AgentProfileAgentId, AgentProfileErrorCode, HookDraft, HookView, MCP_ADVANCED_FIELDS, MCP_TRANSPORTS, MarkdownDocumentDraft,
@@ -1519,12 +1519,11 @@ impl GrokProfileAdapter {
             None => None,
         };
         let text = current.unwrap_or_default();
-        let newlines = text.matches('\n').count() as i64;
         ProfileInstructionsInfo {
             path,
             exists: current.is_some(),
             bytes: text.len() as i64,
-            lines: if text.is_empty() || text.ends_with('\n') { newlines } else { newlines + 1 },
+            lines: line_count(text),
             mtime,
             revision: current.map(content_hash).unwrap_or_default(),
             warnings,

@@ -72,7 +72,7 @@ use orq_agent_profile_infra_1::agent_profile::errors::profile_errors;
 use orq_agent_profile_infra_2::agent_profile::infra::{
     CopyTreeOptions, FrontmatterYamlOptions, MarkdownDocument, MarkdownItemDraft, MarkdownWriteOptions, ProfileBackups, ProfileWriteOptions,
     RedactCliOutputOptions, SKILL_FILE, ScanCommandsOptions, SecretDigester, assert_mcp_server_name, assert_skill_name, content_hash, copy_tree,
-    frontmatter_to_json, item_id, keep_both_taken_sets, parse_markdown_document, path_kind, read_skill_files, read_text_if_exists,
+    frontmatter_to_json, item_id, keep_both_taken_sets, line_count, parse_markdown_document, path_kind, read_skill_files, read_text_if_exists,
     redact_cli_output, remove_profile_path, resolve_write_target, scan_commands, scan_skills, unique_name, unique_name_async, write_profile_file,
     write_profile_file_verified, write_skill,
 };
@@ -255,13 +255,6 @@ async fn readable_text(path: &str) -> Option<String> {
 
 async fn is_there(path: &str) -> bool {
     path_kind(path).await.ok().flatten().is_some()
-}
-
-fn line_count(text: &str) -> i64 {
-    if text.is_empty() {
-        return 0;
-    }
-    text.split('\n').count() as i64 - i64::from(text.ends_with('\n'))
 }
 
 /// `superpowers@openai-curated` → `("superpowers", "openai-curated")`.

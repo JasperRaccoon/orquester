@@ -76,6 +76,7 @@ import {
   copyTree,
   itemId,
   keepBothTakenSets,
+  lineCount,
   parseMarkdownDocument,
   pathKind,
   readSkillFiles,
@@ -216,11 +217,6 @@ async function realOrSelf(path: string): Promise<string> {
   } catch {
     return path;
   }
-}
-
-function lineCount(text: string): number {
-  if (text.length === 0) return 0;
-  return text.split("\n").length - (text.endsWith("\n") ? 1 : 0);
 }
 
 /** `superpowers@openai-curated` → `{name: "superpowers", marketplace: "openai-curated"}`. */
