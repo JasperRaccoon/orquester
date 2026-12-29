@@ -8,6 +8,7 @@ import type { SessionSummary } from "@orquester/api";
 import { createDefaultClientConfig, createDefaultDaemonConfig } from "@orquester/config";
 import { createServer } from "../index.js";
 import type { CreateAgentChatRequest } from "./service.ts";
+import { chatTab } from "./testing.ts";
 
 // workflows: `owner` on `POST /api/sessions`. Route-level, with the inject-only harness
 // of project-create-routes.test.ts — nothing listens and no host exists: `agentChat.createSession`
@@ -39,20 +40,13 @@ async function harness(): Promise<{
       protectedPids: () => [],
       createSession: async (req: CreateAgentChatRequest, order: number): Promise<SessionSummary> => {
         created.push(req);
-        return {
-          id: "c1",
-          kind: "agent-chat",
+        return chatTab("c1", {
           refId: req.refId,
-          title: "Claude",
           projectPath: req.projectPath ?? "",
           cwd: req.cwd ?? "",
-          cols: 0,
-          rows: 0,
-          status: "running",
           order,
-          createdAt: "2026-09-28T00:00:00.000Z",
           ...(req.owner ? { owner: req.owner } : {})
-        };
+        });
       }
     }
   } as unknown as CreateServerArgs[4];
