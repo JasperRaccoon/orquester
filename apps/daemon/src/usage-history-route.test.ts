@@ -48,7 +48,7 @@ test("history answers from the ledger after merging the chat logs; a price edit 
     createDefaultClientConfig(`${root}/daemon.sock`),
     createWriteStream("/dev/null"),
     { usageTokens, chatThreadUsage, usageHistory, usagePricing } as unknown as CreateServerArgs[4],
-    { authRequired: false, mode: "local" }
+    { mode: "local" }
   );
   t.after(() => app.close());
   const history = () => app.inject({ method: "GET", url: "/api/usage/history?range=7d&tz=Europe/Berlin" });

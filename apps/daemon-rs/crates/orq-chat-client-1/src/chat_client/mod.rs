@@ -28,7 +28,7 @@ pub use orq_mcp_4::mcp::reads::{SendCommandName, SendCommandOptions};
 /// [`create_internal_daemon_api`]'s options.
 #[derive(Clone)]
 pub struct InternalDaemonApiOptions {
-    /// Bind to the ALWAYS-ON unix-socket app (`auth_required: false`, mode `local`). Never the HTTP app: it is hot-reloadable (a daemon
+    /// Bind to the ALWAYS-ON unix-socket app (mode `local`). Never the HTTP app: it is hot-reloadable (a daemon
     /// config change rebuilds it), so a reference to it goes stale, and it requires a bearer this client does not carry.
     pub app: Fastify,
     pub broadcaster: Rc<Broadcaster>,

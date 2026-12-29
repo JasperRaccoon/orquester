@@ -89,7 +89,6 @@ impl ResolvedPaths {
 /// [`create_server`]'s options.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CreateServerOptions {
-    pub auth_required: bool,
     pub mode: ServerMode,
     /// The live web build's directory (none: this transport serves no web app).
     pub serve_web: Option<String>,
@@ -99,8 +98,8 @@ pub struct CreateServerOptions {
 
 impl CreateServerOptions {
     /// Those of a transport that serves no web app.
-    pub const fn new(auth_required: bool, mode: ServerMode) -> Self {
-        Self { auth_required, mode, serve_web: None, web_fallback: None }
+    pub const fn new(mode: ServerMode) -> Self {
+        Self { mode, serve_web: None, web_fallback: None }
     }
 }
 
@@ -197,7 +196,7 @@ pub fn create_server(
     // preClose hook would run once per child.
     let _ = app.register_websocket();
 
-    let auth = Rc::new(AuthGate::new(options.auth_required, &services));
+    let auth = Rc::new(AuthGate::new(options.mode, &services));
     let ctx = Rc::new(ServerContext { app: app.clone(), config, resolved, client_config, services, options, auth });
     auth_gate::register(&ctx);
     routes::config::register(&ctx);

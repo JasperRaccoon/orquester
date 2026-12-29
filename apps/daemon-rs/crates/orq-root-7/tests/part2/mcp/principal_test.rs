@@ -5,7 +5,7 @@
 //! in-process client minting per request, the external `/mcp` transport's `external {credentialId}`, and the remote stripping of socket-trusted
 //! fields.
 use crate::assert_matches_re;
-use crate::support::{EmptyRegistry, InertSessions, NoAgentAccounts, USERNAME, body, chat_route_deps, server, unasked};
+use crate::support::{EmptyRegistry, FakeSessions, NoAgentAccounts, USERNAME, body, chat_route_deps, server, unasked};
 use async_trait::async_trait;
 use fastify::{Fastify, FastifyOptions, Inject, InjectResponse};
 use orq_agent_chat_1::agent_chat::html_render_publish::PublishHtmlRenderInput;
@@ -154,7 +154,7 @@ type Principals = Rc<RefCell<Vec<(String, CallerPrincipal)>>>;
 
 fn daemon_app(auth: &TestAuthSessions, mode: ServerMode, services: Services) -> (Fastify, Principals) {
     let services = Services { auth_sessions: Some(auth.auth_sessions.clone()), ..services };
-    let app = server("/nonexistent-orquester-principal-test", services, CreateServerOptions::new(mode == ServerMode::Remote, mode));
+    let app = server("/nonexistent-orquester-principal-test", services, CreateServerOptions::new(mode));
     let principals = Principals::default();
     let noted = principals.clone();
     app.pre_handler(move |request, _reply| {
@@ -175,7 +175,7 @@ async fn both_apps_resolve_principals_and_refuse_a_bad_token() {
     let auth = test_auth_sessions().await;
     let get = || Inject::get("/api/sessions");
     for mode in [ServerMode::Local, ServerMode::Remote] {
-        let services = Services { sessions: Some(InertSessions::listing(vec![chat_summary()])), ..Default::default() };
+        let services = Services { sessions: Some(FakeSessions::listing(vec![chat_summary()])), ..Default::default() };
         let (app, principals) = daemon_app(&auth, mode, services);
         let send = async |request: Inject| app.inject(request).await.unwrap();
         let minted = mint_principal_token(&agent());
@@ -202,7 +202,7 @@ async fn both_apps_resolve_principals_and_refuse_a_bad_token() {
 async fn the_external_mcp_acts_as_external_on_every_daemon_call() {
     let auth = test_auth_sessions().await;
     let services = Services {
-        sessions: Some(InertSessions::listing(vec![chat_summary()])),
+        sessions: Some(FakeSessions::listing(vec![chat_summary()])),
         registry: Some(Rc::new(EmptyRegistry)),
         agent_accounts: Some(Rc::new(NoAgentAccounts)),
         ..Default::default()
@@ -291,7 +291,7 @@ async fn the_remote_app_strips_trusted_turn_merge_back_and_interrupt_fields() {
     for mode in [ServerMode::Remote, ServerMode::Local] {
         let chat = Rc::new(Chat::default());
         let services = Services {
-            sessions: Some(InertSessions::listing(vec![s1()])),
+            sessions: Some(FakeSessions::listing(vec![s1()])),
             agent_chat: Some(chat.clone()),
             lineage: Some(chat.clone()),
             ..Default::default()

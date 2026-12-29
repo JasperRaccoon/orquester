@@ -95,7 +95,6 @@ async function harness(
   } as unknown as CreateServerArgs[1];
   const build = (mode: "local" | "remote") =>
     createServer(config, resolved, createDefaultClientConfig(join(root, "daemon.sock")), logStream as CreateServerArgs[3], services, {
-      authRequired: mode === "remote",
       mode
     });
   const remote = build("remote");

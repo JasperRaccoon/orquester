@@ -1976,7 +1976,7 @@ pub async fn start_daemon(options: StartDaemonOptions) -> Result<RunningDaemon> 
         client_config.clone(),
         write_log.clone(),
         services.clone(),
-        CreateServerOptions::new(false, ServerMode::Local),
+        CreateServerOptions::new(ServerMode::Local),
     );
     // Reply subscriptions: persisted before posting, delivered through the lineage delivery queue. The router starts and stops with that
     // queue (its `attach_api` below binds both); its routes are SOCKET-ONLY, on the unix app alone.

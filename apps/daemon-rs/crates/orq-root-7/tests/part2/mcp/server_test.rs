@@ -1,5 +1,5 @@
 //! Port of apps/daemon/src/mcp/server.test.ts
-use crate::support::{EmptyRegistry, InertSessions, LOCAL, NoAgentAccounts, REMOTE, body, call, server, session, ticks};
+use crate::support::{EmptyRegistry, FakeSessions, LOCAL, NoAgentAccounts, REMOTE, body, call, server, session, ticks};
 use async_trait::async_trait;
 use fastify::{Fastify, FastifyOptions, Inject, Reply};
 use orq_api_5::api_pkg::{AgentUsage, SessionSummary, UsageResponse, UsageWindow};
@@ -457,7 +457,7 @@ async fn the_daemon_mounts_mcp_behind_the_bearer_hook_and_every_daemon_call_carr
     let usage = Rc::new(Usage::default());
     let services = Services {
         auth_sessions: Some(auth.auth_sessions.clone()),
-        sessions: Some(InertSessions::listing(vec![chat_summary()])),
+        sessions: Some(FakeSessions::listing(vec![chat_summary()])),
         registry: Some(Rc::new(EmptyRegistry)),
         agent_accounts: Some(Rc::new(NoAgentAccounts)),
         usage: Some(usage.clone()),

@@ -126,8 +126,8 @@ test("the remote transport requires the bearer; the local one does not", async (
       { githubLinks, authSessions, repoIdentities: { list: () => [] } } as unknown as Args[4],
       options
     );
-  const local = build({ authRequired: false, mode: "local" });
-  const remote = build({ authRequired: true, mode: "remote" });
+  const local = build({ mode: "local" });
+  const remote = build({ mode: "remote" });
   t.after(async () => {
     await local.close();
     await remote.close();

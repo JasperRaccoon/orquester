@@ -123,7 +123,7 @@ function daemonApp(mode: "local" | "remote", services: Record<string, unknown>):
   config.transports.http.passwordHash = PASSWORD_HASH;
   const root = "/nonexistent-orquester-principal-test";
   const resolved = { daemonDir: root, workspacesDir: root, workspacesMetaFile: `${root}/workspaces.json`, fsRoot: root } as unknown as CreateServerArgs[1];
-  const app = createServer(config, resolved, createDefaultClientConfig(`${root}/daemon.sock`), { write() {} }, { authSessions: AUTH_SESSIONS, ...services } as unknown as CreateServerArgs[4], { authRequired: mode === "remote", mode });
+  const app = createServer(config, resolved, createDefaultClientConfig(`${root}/daemon.sock`), { write() {} }, { authSessions: AUTH_SESSIONS, ...services } as unknown as CreateServerArgs[4], { mode });
   const principals: { url: string; principal: CallerPrincipal }[] = [];
   app.addHook("preHandler", async (request) => {
     principals.push({ url: request.url, principal: request.principal });

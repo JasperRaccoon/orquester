@@ -45,7 +45,7 @@ async function accountsRoute(live: Set<string>, removed: string[], extra: Record
       },
       ...extra
     } as unknown as Args[4],
-    { authRequired: false, mode: "local" }
+    { mode: "local" }
   );
   return { app, cleanup: () => rm(appdir, { recursive: true, force: true }) };
 }

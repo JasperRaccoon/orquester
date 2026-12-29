@@ -87,7 +87,7 @@ async fn shutting_the_app_down_leaves_no_web_socket_server_listener_warning() {
         Rc::new(create_default_client_config("/tmp/daemon.sock").unwrap()),
         Rc::new(|_| {}),
         Rc::new(services),
-        CreateServerOptions::new(true, ServerMode::Remote),
+        CreateServerOptions::new(ServerMode::Remote),
     );
     let warnings = warnings_of_closing(&app).await;
     assert!(!warnings.iter().any(|name| name == TOO_MANY), "{warnings:?}");

@@ -2,12 +2,11 @@
 //! daemon.
 use async_trait::async_trait;
 use fastify::{Fastify, Inject, InjectResponse};
-use indexmap::IndexSet;
 use mcp_sdk::types::CallToolResult;
 use orq_agent_chat_2::agent_chat::host_client::{AgentHostClient, AgentHostClientOptions};
 use orq_agent_chat_3::agent_chat::proxy_routes::AgentChatRouteDeps;
 use orq_agent_chat_3::agent_chat::visual_urls::create_visual_url_signer;
-use orq_api_5::api_pkg::{AgentAccountsResponse, AgentEventRequest, CreateSessionRequest, RegistryResponse, SessionActivity, SessionSummary};
+use orq_api_5::api_pkg::{AgentAccountsResponse, RegistryResponse};
 use orq_api_agent_chat_13::api_pkg::agent_chat::RuntimeMode;
 use orq_config_3::config_pkg::{AgentAdapterId, DaemonConfig, create_default_client_config};
 use orq_desktops_1::desktops::manager::{
@@ -20,13 +19,11 @@ use orq_mcp_7::mcp::executor::{CallEnv, ExecutorDeps, ToolCall, execute_tool_cal
 use orq_mcp_catalog_1::mcp::catalog::approval_double::FakeApprovalPort;
 use orq_mcp_catalog_1::mcp::catalog::contract::{ApprovalPort, ThreadCaller, ToolCaller};
 use orq_root_3::broadcaster::Broadcaster;
-use orq_root_6::sessions::{ISessionManager, RenameSessionOptions, SessionLifecycle};
 use orq_root_7::daemon_index::{
     AgentAccountHomes, BrowserTabs, CreateServerOptions, GitAccounts, RegistryRoutes, ResolvedPaths, Services, create_server,
 };
 use orq_session_profiles_1::session_profiles::store::{SessionProfileReader, StoredSessionProfile, StoredSessionProfileList};
 use rt::abort::AbortSignal;
-use rt::events::Subscription;
 use rt::fs::{MkdirOptions, sync};
 use rt::json::{Value, to_value};
 use rt::testing::{TempDir, temp_dir};
@@ -36,7 +33,7 @@ use std::rc::Rc;
 
 #[path = "../common/mod.rs"]
 mod common;
-pub use common::{LOCAL, PASSWORD_HASH, REMOTE, USERNAME, config, session};
+pub use common::{FakeSessions, LOCAL, PASSWORD_HASH, REMOTE, USERNAME, call, config, session};
 
 /// `assert.match(text, pattern)`.
 #[macro_export]
@@ -86,11 +83,6 @@ pub fn resolved_split(root: &str) -> ResolvedPaths {
     }
 }
 
-/// `app.inject({ method, url })`.
-pub async fn call(app: &Fastify, method: &str, url: &str) -> InjectResponse {
-    app.inject(Inject::new(method, url)).await.unwrap()
-}
-
 /// `app.inject({ method, url, payload })`.
 pub async fn send(app: &Fastify, method: &str, url: &str, payload: Value) -> InjectResponse {
     app.inject(Inject::new(method, url).json(&payload)).await.unwrap()
@@ -100,69 +92,6 @@ pub async fn send(app: &Fastify, method: &str, url: &str, payload: Value) -> Inj
 #[track_caller]
 pub fn body(response: &InjectResponse) -> Value {
     response.json().unwrap()
-}
-
-/// Terminal sessions without a PTY: the tabs a test lists, and the one summary every launch answers.
-pub struct InertSessions {
-    lifecycle: SessionLifecycle,
-    created: Option<SessionSummary>,
-    rows: Vec<SessionSummary>,
-}
-impl InertSessions {
-    /// Every launch answers `summary`.
-    pub fn creating(summary: SessionSummary) -> Rc<Self> {
-        Rc::new(Self { lifecycle: SessionLifecycle::default(), created: Some(summary), rows: Vec::new() })
-    }
-    /// The tabs there are.
-    pub fn listing(rows: Vec<SessionSummary>) -> Rc<Self> {
-        Rc::new(Self { lifecycle: SessionLifecycle::default(), created: None, rows })
-    }
-}
-
-#[async_trait(?Send)]
-impl ISessionManager for InertSessions {
-    fn lifecycle(&self) -> &SessionLifecycle {
-        &self.lifecycle
-    }
-    async fn create(&self, _req: CreateSessionRequest) -> Result<SessionSummary> {
-        self.created.clone().ok_or_else(|| Error::new("no session is made here"))
-    }
-    fn list(&self, _project_path: Option<&str>) -> Vec<SessionSummary> {
-        self.rows.clone()
-    }
-    fn get(&self, id: &str) -> Option<SessionSummary> {
-        self.rows.iter().find(|row| row.id == id).cloned()
-    }
-    async fn scrollback(&self, _id: &str) -> String {
-        String::new()
-    }
-    fn activity(&self, _id: &str) -> Option<SessionActivity> {
-        None
-    }
-    fn agent_event(&self, _id: &str, _req: &AgentEventRequest) -> bool {
-        false
-    }
-    fn input(&self, _id: &str, _data: &str) {}
-    fn resize(&self, _id: &str, _cols: i64, _rows: i64) {}
-    fn rename(&self, _id: &str, _title: &str, _opts: RenameSessionOptions) -> Option<SessionSummary> {
-        None
-    }
-    fn reorder(&self, _project_path: &str, _ids: &[String]) {}
-    fn close(&self, _id: &str) -> bool {
-        false
-    }
-    fn close_by_project_prefix(&self, _prefix: &str) {}
-    fn subscribe(&self, _id: &str, _on_output: Rc<dyn Fn(&str)>, _on_exit: Rc<dyn Fn(i64)>) -> Subscription {
-        Subscription::new(|| ())
-    }
-    fn shutdown(&self) {}
-    async fn reattach(&self) -> Result<()> {
-        Ok(())
-    }
-    fn live_account_ids(&self) -> IndexSet<String> {
-        IndexSet::new()
-    }
-    fn persist_index_now(&self) {}
 }
 
 /// No agent account, for the Knowledge Graph's settings.
@@ -274,7 +203,7 @@ pub fn delete_cascades(root: &str) -> Services {
     let status = Rc::new(|| Box::pin(async { unasked() }) as rt::LocalBoxFuture<'static, _>);
     let desktops = DesktopManager::new(DesktopManagerOptions::new(root, format!("{root}/desktops.json"), Rc::new(NoTmux), status));
     Services {
-        sessions: Some(InertSessions::listing(Vec::new())),
+        sessions: Some(Rc::new(FakeSessions::default())),
         browsers: Some(Rc::new(NoBrowsers)),
         desktops: Some(desktops),
         accounts: Some(Rc::new(NoGitAccounts)),

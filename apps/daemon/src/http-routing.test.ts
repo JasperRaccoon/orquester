@@ -50,7 +50,7 @@ function remoteApp(services: Record<string, unknown>, mode: "local" | "remote" =
     createDefaultClientConfig(`${root}/daemon.sock`),
     createWriteStream("/dev/null"),
     { authSessions: AUTH_SESSIONS, ...services } as unknown as CreateServerArgs[4],
-    { authRequired: mode === "remote", mode, serveWeb, webFallback }
+    { mode, serveWeb, webFallback }
   );
 }
 

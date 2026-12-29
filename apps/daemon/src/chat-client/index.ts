@@ -26,9 +26,9 @@ export { resolveChatActivity } from "../agent-chat/activity-ladder.ts";
 
 interface InternalDaemonApiOptions {
   /**
-   * Bind to the ALWAYS-ON unix-socket app (`createServer(..., {authRequired: false, mode:
-   * "local"})`). Never the HTTP app: it is hot-reloadable (a daemon config change rebuilds it), so
-   * a reference to it goes stale, and it requires a bearer this client does not carry.
+   * Bind to the ALWAYS-ON unix-socket app (`createServer(..., {mode: "local"})`).
+   * Never the HTTP app: it is hot-reloadable (a daemon config change rebuilds it), so a reference
+   * to it goes stale, and it requires a bearer this client does not carry.
    */
   app: FastifyInstance;
   broadcaster: Broadcaster;
@@ -59,7 +59,7 @@ interface InternalDaemonApiOptions {
 
 /**
  * The daemon's own client of itself: an `InjectDaemonApi` that sends NO authorization header.
- * It must be bound to the always-on unix-socket app (`authRequired: false`) — the HTTP app is
+ * It must be bound to the always-on unix-socket app (mode `local`) — the HTTP app is
  * hot-reloadable and goes stale, and would answer every call 401 without a bearer anyway. The unix
  * app is built after the services, so the engine receives this late (`workflows.attachApi(api)`).
  */

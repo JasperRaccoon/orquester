@@ -1,5 +1,5 @@
 //! What the git and git-account routes make of odd input: cases of `src/index.ts` that its own tests leave out.
-use crate::support::{InertSessions, LOCAL, body, call, send, server, session};
+use crate::support::{FakeSessions, LOCAL, body, call, send, server, session};
 use async_trait::async_trait;
 use orq_api_5::api_pkg::{AccountSummary, CreateAccountRequest};
 use orq_root_3::git::{GitService, GitServiceOptions};
@@ -85,7 +85,7 @@ async fn a_field_of_the_wrong_type_is_answered_with_the_error_of_reading_it() {
         })),
         ..Default::default()
     });
-    let sessions = InertSessions::listing(vec![session(json!({ "id": "s1" }))]);
+    let sessions = FakeSessions::listing(vec![session(json!({ "id": "s1" }))]);
     let accounts = Some(Rc::new(Accounts::default()) as Rc<dyn GitAccounts>);
     let app = server(&root, Services { git: Some(git), sessions: Some(sessions), accounts, ..Services::default() }, LOCAL);
     let cases = [

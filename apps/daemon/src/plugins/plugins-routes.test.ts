@@ -113,7 +113,7 @@ async function harness(t: TestContext, options: { mode?: "local" | "remote"; see
       todos: { deleteByWorkspace: async () => {} },
       savedPrompts: { deleteForWorkspace: async () => {} }
     } as unknown as CreateServerArgs[4],
-    { authRequired: mode === "remote", mode }
+    { mode }
   );
   t.after(async () => {
     await app.close();

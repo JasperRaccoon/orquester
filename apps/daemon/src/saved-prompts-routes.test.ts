@@ -98,7 +98,7 @@ async function harness(options: { unreadableLibrary?: boolean; workflows?: unkno
     createDefaultClientConfig(join(root, "daemon.sock")),
     createWriteStream("/dev/null"),
     services,
-    { authRequired: false, mode: "local" }
+    { mode: "local" }
   );
   return {
     root,

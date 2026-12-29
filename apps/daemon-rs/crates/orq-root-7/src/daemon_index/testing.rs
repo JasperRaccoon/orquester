@@ -33,5 +33,5 @@ pub(super) fn test_server(root: &str, services: Services, options: CreateServerO
 
 /// The remote app, bearer-gated.
 pub(super) fn remote() -> CreateServerOptions {
-    CreateServerOptions::new(true, ServerMode::Remote)
+    CreateServerOptions::new(ServerMode::Remote)
 }

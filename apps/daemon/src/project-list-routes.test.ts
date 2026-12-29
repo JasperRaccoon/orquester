@@ -33,7 +33,7 @@ async function harness(t: test.TestContext): Promise<{
     createDefaultClientConfig(join(root, "daemon.sock")),
     createWriteStream("/dev/null"),
     {} as unknown as CreateServerArgs[4],
-    { authRequired: false, mode: "local" }
+    { mode: "local" }
   );
   t.after(async () => {
     await app.close();

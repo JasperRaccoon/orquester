@@ -766,8 +766,8 @@ impl AgentChatRoutes for Uploads {}
 
 /// The daemon's own upload route over partial services. `thread-1` is the one chat tab it knows.
 fn chat_upload_route(appdir: &str, agent_chat: Rc<dyn AgentChatRoutes>) -> Fastify {
-    let sessions = FakeSessions { rows: vec![session(json!({ "id": "thread-1", "kind": "agent-chat" }))], ..FakeSessions::default() };
-    let services = Services { sessions: Some(Rc::new(sessions)), agent_chat: Some(agent_chat), ..Services::default() };
+    let sessions = FakeSessions::listing(vec![session(json!({ "id": "thread-1", "kind": "agent-chat" }))]);
+    let services = Services { sessions: Some(sessions), agent_chat: Some(agent_chat), ..Services::default() };
     server(resolved(&join(&[appdir, "daemon"]), &join(&[appdir, "ws"])), services, LOCAL)
 }
 const CHAT_UPLOAD: &str = "/api/sessions/thread-1/upload?name=notes.txt";

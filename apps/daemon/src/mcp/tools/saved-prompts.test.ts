@@ -68,7 +68,7 @@ async function harness(t: TestContext, options: { remotes?: Record<string, strin
     createDefaultClientConfig(join(root, "daemon.sock")),
     { write() {} },
     { savedPrompts: library, workflows: workflowsList } as unknown as CreateServerArgs[4],
-    { authRequired: false, mode: "local" }
+    { mode: "local" }
   );
   t.after(async () => {
     await app.close();

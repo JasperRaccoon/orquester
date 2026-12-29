@@ -40,7 +40,7 @@ test("the status route answers for the stored mode, to authenticated clients onl
     createDefaultClientConfig(`${root}/daemon.sock`),
     createWriteStream("/dev/null"),
     { subagentCacheTtl, authSessions: AUTH_SESSIONS } as unknown as CreateServerArgs[4],
-    { authRequired: true, mode: "remote" }
+    { mode: "remote" }
   );
   const get = (headers?: Record<string, string>) =>
     app.inject({ method: "GET", url: "/api/usage/subagent-cache-ttl", headers });

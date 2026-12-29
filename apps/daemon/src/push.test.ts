@@ -254,7 +254,7 @@ test("a push subscription needs keys that are text and a public endpoint", async
     createDefaultClientConfig(join(dir, "daemon.sock")),
     createWriteStream("/dev/null"),
     { push } as unknown as Args[4],
-    { authRequired: false, mode: "local" }
+    { mode: "local" }
   );
   t.after(() => app.close());
   const subscribe = (payload: object) => app.inject({ method: "POST", url: "/api/push/subscriptions", payload });

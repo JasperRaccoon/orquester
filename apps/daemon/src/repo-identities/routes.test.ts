@@ -326,8 +326,8 @@ test("the daemon serves the routes on both transports; the remote one requires t
       { repoIdentities: service, authSessions } as unknown as Args[4],
       options
     );
-  const local = build({ authRequired: false, mode: "local" });
-  const remote = build({ authRequired: true, mode: "remote" });
+  const local = build({ mode: "local" });
+  const remote = build({ mode: "remote" });
   t.after(async () => {
     await local.close();
     await remote.close();

@@ -33,7 +33,7 @@ function server(root: string, authSessions: Awaited<ReturnType<typeof testAuthSe
     createDefaultClientConfig(`${root}/daemon.sock`),
     createWriteStream("/dev/null"),
     { buildInfo: { version: "1.2.3", commit: "0123456789abcdef0123456789abcdef01234567" }, authSessions } as unknown as CreateServerArgs[4],
-    { authRequired: true, mode: "remote", serveWeb }
+    { mode: "remote", serveWeb }
   );
 }
 

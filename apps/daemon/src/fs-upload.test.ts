@@ -30,7 +30,7 @@ async function harness() {
     createDefaultClientConfig(join(root, "daemon.sock")),
     createWriteStream("/dev/null"),
     {} as unknown as CreateServerArgs[4],
-    { authRequired: false, mode: "local" }
+    { mode: "local" }
   );
   const upload = (relativePath: string, body: string, onConflict = "error") =>
     app.inject({

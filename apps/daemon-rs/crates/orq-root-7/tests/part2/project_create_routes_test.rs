@@ -3,7 +3,7 @@
 //! The two guards that keep a scaffold flow from landing on top of someone's work: the non-empty-dir 409 on project create, and the bounds on
 //! the typed `initialCommand`; and the visibility of a new repository. Inject only: nothing listens.
 use crate::assert_matches_re;
-use crate::support::{InertSessions, LOCAL, body, config, resolved_split, send, server_with, session};
+use crate::support::{FakeSessions, LOCAL, body, config, resolved_split, send, server_with, session};
 use async_trait::async_trait;
 use fastify::{Fastify, InjectResponse};
 use orq_api_5::api_pkg::{RepoSummary, RepoVisibility};
@@ -30,7 +30,7 @@ impl Harness {
     fn with(services: Services) -> Self {
         let root = temp_dir("orquester-project-create-");
         sync::mkdir(&root.join("workspaces"), MkdirOptions::RECURSIVE).unwrap();
-        let sessions = InertSessions::creating(session(json!({ "id": "created" })));
+        let sessions = Rc::new(FakeSessions { created: Some(session(json!({ "id": "created" }))), ..FakeSessions::default() });
         let app = server_with(config(), resolved_split(&root), Services { sessions: Some(sessions), ..services }, LOCAL);
         Self { root, app }
     }

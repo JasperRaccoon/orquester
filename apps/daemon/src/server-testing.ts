@@ -30,6 +30,6 @@ export function testServer(root: string, services: Record<string, unknown>, mode
     createDefaultClientConfig(join(root, "daemon.sock")),
     { write() {} },
     services as unknown as CreateServerArgs[4],
-    { authRequired: mode === "remote", mode }
+    { mode }
   );
 }

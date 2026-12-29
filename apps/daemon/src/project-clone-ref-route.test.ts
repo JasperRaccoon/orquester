@@ -51,7 +51,7 @@ async function harness() {
     createDefaultClientConfig(join(root, "daemon.sock")),
     createWriteStream("/dev/null"),
     services,
-    { authRequired: false, mode: "local" }
+    { mode: "local" }
   );
   return {
     workspacesDir,

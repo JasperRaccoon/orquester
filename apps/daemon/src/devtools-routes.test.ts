@@ -71,7 +71,7 @@ async function makeHarness(mode: "local" | "remote"): Promise<Harness> {
     createDefaultClientConfig("/tmp/daemon.sock"),
     createWriteStream("/dev/null"),
     services,
-    { authRequired: mode === "remote", mode }
+    { mode }
   );
 
   harness.inject = app.inject.bind(app);

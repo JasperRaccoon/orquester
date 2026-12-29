@@ -33,7 +33,6 @@ test("shutting the app down leaves no WebSocketServer listener warning", async (
   const resolved = { daemonDir: "/tmp", workspacesDir: "/tmp", workspacesMetaFile: "/tmp/workspaces.json", fsRoot: "/tmp" } as unknown as CreateServerArgs[1];
   const log = new Writable({ write: (_chunk, _encoding, done) => done() });
   const app = createServer(createDefaultDaemonConfig({ env: {} }), resolved, createDefaultClientConfig("/tmp/daemon.sock"), log, services, {
-    authRequired: true,
     mode: "remote"
   });
   t.after(() => app.close());
@@ -58,7 +57,7 @@ test("a malformed frame on the browser socket is ignored", async (t) => {
   const app = createServer(
     createDefaultDaemonConfig({ env: {} }), resolved, createDefaultClientConfig("/tmp/daemon.sock"),
     new Writable({ write: (_chunk, _encoding, done) => done() }), { authSessions, browsers } as unknown as CreateServerArgs[4],
-    { authRequired: true, mode: "remote" }
+    { mode: "remote" }
   );
   t.after(() => app.close());
   await app.ready();

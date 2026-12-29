@@ -90,7 +90,7 @@ async function harness(t: test.TestContext, options: { windows?: boolean; env?: 
     createDefaultClientConfig(join(root, "daemon.sock")),
     createWriteStream("/dev/null"),
     services,
-    { authRequired: false, mode: "local" }
+    { mode: "local" }
   );
   t.after(async () => {
     await app.close();

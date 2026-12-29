@@ -265,7 +265,7 @@ import {
 import { UsageStateFile } from "./usage-state";
 import { currentScopedWindows, currentWindow } from "./usage-parse";
 import { listArchiveEntries } from "./archive";
-import { ParquetRequestError, readParquetWindow } from "./parquet";
+import { readParquetWindow } from "./parquet";
 import { contentDisposition, sendFileDownload, sendFolderZip } from "./download";
 import { resolveZipTool } from "./zip";
 import { FsSearchError, listProjectFiles, searchProjectFiles } from "./search";
@@ -1950,7 +1950,6 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
     await rm(paths.socketPath, { force: true });
   }
   const unixServer = createServer(config, resolved, clientConfig, logStream, services, {
-    authRequired: false,
     mode: "local"
   });
   // Reply subscriptions: persisted before posting, delivered
@@ -2065,7 +2064,6 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
       return;
     }
     const app = createServer(config, resolved, clientConfig, logStream, services, {
-      authRequired: true,
       mode: "remote",
       serveWeb,
       webFallback
@@ -2261,6 +2259,7 @@ export function buildAgentLaunchEnv(
   return merged;
 }
 
+/** What the routes work with. `startDaemon` sets the optional fields too, some once the apps exist; route tests build a partial one. */
 interface Services {
   /** The version and commit this daemon runs, read once at boot (build-info.ts). */
   buildInfo: BuildInfo;
@@ -2282,19 +2281,19 @@ interface Services {
   savedPrompts: SavedPromptsService;
   /** Daemon-owned repo identities (a label and icon per git repo), shared by every client. */
   repoIdentities: RepoIdentitiesService;
-  /** GitHub link previews for the chat's link pills. Optional: route tests build a partial `services`. */
+  /** GitHub link previews for the chat's link pills. */
   githubLinks?: GitHubLinkPreviewService;
   /** Built-in plugins (Settings → Plugins): plugins.json, the TypeScript engine (tsrs or tsc-rs) install, the session preload. */
   plugins: PluginsService;
-  /** The "Secret files" plugin's vaults and sync engine: ONE instance both transports share. Optional: route tests build a partial `services`. */
+  /** The "Secret files" plugin's vaults and sync engine: ONE instance both transports share. */
   secretFiles?: SecretFilesService;
-  /** Secrets management's named secrets and runs: ONE instance both transports share. Optional: route tests build a partial `services`. */
+  /** Secrets management's named secrets and runs: ONE instance both transports share. */
   secrets?: DaemonSecrets;
-  /** Self-update: the update check and the host updater's trigger. Optional: route tests build a partial `services`. */
+  /** Self-update: the update check and the host updater's trigger. */
   selfUpdate?: SelfUpdateService;
-  /** The Knowledge Graph plugin: ONE instance both transports share. Optional: route tests build a partial `services`. */
+  /** The Knowledge Graph plugin: ONE instance both transports share. */
   knowledge?: KnowledgeService;
-  // boxes: the Ephemeral AI VMs box service. Optional: route tests build a partial `services`.
+  // boxes: the Ephemeral AI VMs box service.
   boxes?: BoxService;
   /** Each agent CLI's own global config: Settings → Agent config. */
   agentProfile: AgentProfileService;
@@ -2320,23 +2319,23 @@ interface Services {
    * (see its construction in `startDaemon`); null until that app exists. The engine's ChatClient.
    */
   internalApi: InjectDaemonApi | null;
-  /** Pending `request_secret` cards, memory only (optional: route-level tests build a partial `services`). */
+  /** Pending `request_secret` cards, memory only. */
   secretRequests?: SecretRequestRegistry;
-  /** Approval cards and their grants. Optional: route tests build a partial `services`. */
+  /** Approval cards and their grants. */
   agentToolsRuntime?: AgentToolsRuntime;
-  /** The chat transport's manifests and manifest pushes. Optional: route tests build a partial `services`. */
+  /** The chat transport's manifests and manifest pushes. */
   sessionToolsRefresher?: SessionToolsRefresher;
-  // boxes: temporary boxes for agent chats (routes and the box tools' operations). Optional: route tests build a partial `services`.
+  // boxes: temporary boxes for agent chats (routes and the box tools' operations).
   temporaryBoxTools?: TemporaryBoxTools;
-  /** Agent SSH: the opt-in `Include` line follows `agents.sshConfigInclude`. Optional: route tests build a partial `services`. */
+  /** Agent SSH: the opt-in `Include` line follows `agents.sshConfigInclude`. */
   agentSsh?: Pick<DaemonBoxes["agentSsh"], "setIncludeEnabled">;
   usage: UsageService;
   usageTokens: UsageTokensScanner;
-  /** Per-day usage from Orquester's own chat logs, for agents without a transcript scanner (Grok, OpenCode). Optional: route tests build a partial `services`. */
+  /** Per-day usage from Orquester's own chat logs, for agents without a transcript scanner (Grok, OpenCode). */
   chatThreadUsage?: ChatThreadUsageScanner;
-  /** The user's model prices (`usage-pricing.json`). Optional: route tests build a partial `services`. */
+  /** The user's model prices (`usage-pricing.json`). */
   usagePricing?: UsagePricingStore;
-  /** The hourly usage ledger behind the Usage view. Optional: route tests build a partial `services`. */
+  /** The hourly usage ledger behind the Usage view. */
   usageHistory?: UsageHistory;
   /** The Claude subagent cache lifetime as it applies now (auto mode's decision). */
   subagentCacheTtl: SubagentCacheTtlController;
@@ -2355,48 +2354,45 @@ interface Services {
    * the proxy routes.
    */
   agentChat: AgentChatService;
-  /**
-   * Thread lineage: parents, children and the merge-back queue. Optional:
-   * route-level tests build a partial `services`.
-   */
+  /** Thread lineage: parents, children and the merge-back queue. */
   lineage?: LineageService;
-  /** Usage-limit recovery of interactive chats. Optional: route-level tests build a partial `services`. */
+  /** Usage-limit recovery of interactive chats. */
   limitRecovery?: ChatLimitRecovery;
-  /** Scheduled prompts of interactive chats. Optional: route-level tests build a partial `services`. */
+  /** Scheduled prompts of interactive chats. */
   scheduledPrompts?: ChatScheduledPrompts;
-  /** Idle Claude compaction. Optional: route-level tests build a partial `services`. */
+  /** Idle Claude compaction. */
   idleCompaction?: ChatIdleCompaction;
   /**
    * The delegate stop cascade (`agent-chat/delegates.ts`): the command routes report every
-   * accepted interrupt and stop to it. Optional: route-level tests build a partial `services`.
+   * accepted interrupt and stop to it.
    */
   delegateStops?: DelegateStopCascade;
   /** Restart the HTTP transport (set in main once the lifecycle exists). */
   reloadHttp?: () => Promise<void>;
   /**
-   * The remote transport's login sessions and API tokens (`auth/sessions.ts`). Optional: route
-   * tests build a partial `services` (each app then gets an empty in-memory store).
+   * The remote transport's login sessions and API tokens (`auth/sessions.ts`). Absent: each app
+   * gets an empty in-memory store.
    */
   authSessions?: AuthSessionStore;
   /**
-   * The login second factor (`auth/second-factor.ts`), shared by both transports. Optional: route
-   * tests build a partial `services` (each app then gets an in-memory store with the factor off).
+   * The login second factor (`auth/second-factor.ts`), shared by both transports. Absent: each app
+   * gets an in-memory store with the factor off.
    */
   secondFactor?: SecondFactorStore;
-  // boxes: which paths live in a box project (boxes/service). Absent: every path is a host path
-  // (route tests). Read per request.
+  // boxes: which paths live in a box project (boxes/service). Absent: every path is a host path.
+  // Read per request.
   boxRegistry?: BoxRegistry;
-  // boxes: the rest of the box wiring (hub, sync, tooling, forwards, broker routes). Optional: route tests build a partial `services`.
+  // boxes: the rest of the box wiring (hub, sync, tooling, forwards, broker routes).
   boxWiring?: DaemonBoxes;
-  /** Device simulators: the device service (while the plugin is on) and its routes. Optional: route tests build a partial `services`. */
+  /** Device simulators: the device service (while the plugin is on) and its routes. */
   devices?: DaemonDevices;
-  /** Machines: the registry of tailnet and paired machines (`machineRoutes`). Optional: route tests build a partial `services`. */
+  /** Machines: the registry of tailnet and paired machines (`machineRoutes`). */
   machines?: DaemonMachines;
-  /** GPT Image: the plugin's service (settings routes). Optional: route tests build a partial `services`. */
+  /** GPT Image: the plugin's service (settings routes). */
   gptImage?: GptImageService;
-  /** Tailnet: the daemon's tailnet HTTPS address, operator grant and previews (`tailnetRoutes`). Optional: route tests build a partial `services`. */
+  /** Tailnet: the daemon's tailnet HTTPS address, operator grant and previews (`tailnetRoutes`). */
   tailnet?: TailnetService;
-  /** Host storage: the scan service and the action guard (Storage routes). Optional: route tests build a partial `services`. */
+  /** Host storage: the scan service and the action guard (Storage routes). */
   storage?: { scans: StorageScanService; guard: StorageGuard };
 }
 
@@ -2406,10 +2402,12 @@ export function createServer(
   clientConfig: ClientConfig,
   logStream: { write(line: string): void },
   services: Services,
-  options: { authRequired: boolean; mode: "local" | "remote"; serveWeb?: string; webFallback?: string }
+  options: { mode: "local" | "remote"; serveWeb?: string; webFallback?: string }
 ): FastifyInstance {
   const { registry, sessions, accounts, git, todos, recentProjects, usage, usageTokens, subagentCacheTtl, push, agentAccounts } = services;
 
+  // The unix socket is trusted local control; the remote transport authenticates.
+  const authRequired = options.mode === "remote";
   const app = Fastify({
     // Remote requests arrive via Caddy on loopback (reverse_proxy 127.0.0.1:47831),
     // so trust ONLY the loopback hop. proxy-addr then resolves request.ip to the
@@ -2474,7 +2472,7 @@ export function createServer(
    * (the socket is then closed if that session is revoked).
    */
   const authorizeSocket = (token: string | undefined, socket: { close(code?: number, reason?: string): void; once(event: "close", listener: () => void): unknown }): boolean => {
-    if (!options.authRequired) return true;
+    if (!authRequired) return true;
     const session = authSessions.verify(token);
     if (!session) return false;
     socket.once("close", trackStream(session.id, () => socket.close(1008, "unauthorized")));
@@ -2548,7 +2546,7 @@ export function createServer(
       path !== authRoutes.secondFactorLogin;
     // A path that does not even decode is refused unless authenticated.
     const needsAuth = decodedPath === undefined || gated(rawPath) || gated(decodedPath) || gated(routePath);
-    if (!options.authRequired || !needsAuth) {
+    if (!authRequired || !needsAuth) {
       return;
     }
 
@@ -3206,9 +3204,7 @@ export function createServer(
 
         return reply.code(400).send({ code: "INVALID_REQUEST", message: "Unknown project source." });
       } catch (error) {
-        const status = error instanceof AccountError ? error.status : 500;
-        const message = error instanceof Error ? error.message : "Could not create the project.";
-        return reply.code(status).send({ code: "ACCOUNT_ERROR", message });
+        return accountError(reply, error, "Could not create the project.");
       }
     }
   );
@@ -3236,11 +3232,9 @@ export function createServer(
         return sendBoxError(reply, error);
       }
 
-      // Cascade against `target` (the non-realpath join), not `safe`: sessions
-      // store projectPath as the raw client-sent join path (sessions.ts:122/552
-      // ← listProjects index.ts), so closeByProjectPrefix must match that form,
-      // not the realpath, or symlinked workspace roots (e.g. /tmp → /private/tmp)
-      // never match and the dir is removed while sessions keep running.
+      // Match `target`, not the realpath `safe`: sessions store the raw client-sent
+      // join, so under a symlinked root the realpath matches none and the dir would
+      // go while they run.
       sessions.closeByProjectPrefix(target);
       // Cascade-close this project's browser tabs (kills its Chromium too).
       await services.browsers.closeForProject(target, safe);
@@ -3421,9 +3415,7 @@ export function createServer(
     try {
       return await accounts.add((request.body ?? {}) as CreateAccountRequest);
     } catch (error) {
-      const status = error instanceof AccountError ? error.status : 500;
-      const message = error instanceof Error ? error.message : "Could not connect the account.";
-      return reply.code(status).send({ code: "ACCOUNT_ERROR", message });
+      return accountError(reply, error, "Could not connect the account.");
     }
   });
 
@@ -3437,9 +3429,7 @@ export function createServer(
         await accounts.remove(request.params.id, bound);
         return reply.code(204).send();
       } catch (error) {
-        const status = error instanceof AccountError ? error.status : 500;
-        const message = error instanceof Error ? error.message : "Could not remove the account.";
-        return reply.code(status).send({ code: "ACCOUNT_ERROR", message });
+        return accountError(reply, error, "Could not remove the account.");
       }
     }
   );
@@ -3450,9 +3440,7 @@ export function createServer(
       try {
         return await accounts.test(request.params.id);
       } catch (error) {
-        const status = error instanceof AccountError ? error.status : 500;
-        const message = error instanceof Error ? error.message : "Could not test the account.";
-        return reply.code(status).send({ code: "ACCOUNT_ERROR", message });
+        return accountError(reply, error, "Could not test the account.");
       }
     }
   );
@@ -3471,9 +3459,7 @@ export function createServer(
         );
         return reply.code(204).send();
       } catch (error) {
-        const status = error instanceof AccountError ? error.status : 500;
-        const message = error instanceof Error ? error.message : "Could not save the token.";
-        return reply.code(status).send({ code: "ACCOUNT_ERROR", message });
+        return accountError(reply, error, "Could not save the token.");
       }
     }
   );
@@ -3486,9 +3472,7 @@ export function createServer(
       try {
         return await accounts.confirmKey(request.params.id);
       } catch (error) {
-        const status = error instanceof AccountError ? error.status : 500;
-        const message = error instanceof Error ? error.message : "Key confirmation failed.";
-        return reply.code(status).send({ code: "ACCOUNT_ERROR", message });
+        return accountError(reply, error, "Key confirmation failed.");
       }
     }
   );
@@ -3501,9 +3485,7 @@ export function createServer(
       try {
         return await accounts.listRepos(request.params.id);
       } catch (error) {
-        const status = error instanceof AccountError ? error.status : 500;
-        const message = error instanceof Error ? error.message : "Could not list repositories.";
-        return reply.code(status).send({ code: "ACCOUNT_ERROR", message });
+        return accountError(reply, error, "Could not list repositories.");
       }
     }
   );
@@ -3516,9 +3498,7 @@ export function createServer(
       try {
         return await accounts.listOwners(request.params.id);
       } catch (error) {
-        const status = error instanceof AccountError ? error.status : 500;
-        const message = error instanceof Error ? error.message : "Could not list owners.";
-        return reply.code(status).send({ code: "ACCOUNT_ERROR", message });
+        return accountError(reply, error, "Could not list owners.");
       }
     }
   );
@@ -3529,12 +3509,7 @@ export function createServer(
     boxes: () => services.boxRegistry,
     fsRoot: () => resolved.fsRoot,
     rawMaxBytes: RAW_MAX_BYTES,
-    closeUnder: async (safe, raw) => {
-      sessions.closeByProjectPrefix(safe);
-      sessions.closeByProjectPrefix(raw);
-      await services.browsers.closeForProject(safe, raw);
-      await services.desktops.closeForProject(safe);
-    }
+    closeUnder: closeTreeUsers
   });
 
   // File browser: list a directory.
@@ -3549,13 +3524,7 @@ export function createServer(
         const safe = await assertInsideFsRoot(resolved.fsRoot, path);
         return await listFiles(safe);
       } catch (error) {
-        if (error instanceof FsSandboxError) {
-          return reply.code(403).send({ code: "FS_FORBIDDEN", message: error.message });
-        }
-        return reply.code(400).send({
-          code: "FS_ERROR",
-          message: error instanceof Error ? error.message : "Cannot read directory."
-        });
+        return fsError(reply, error, "Cannot read directory.");
       }
     }
   );
@@ -3579,16 +3548,10 @@ export function createServer(
         });
       } catch (error) {
         if (abort.signal.aborted) return;
-        if (error instanceof FsSandboxError) {
-          return reply.code(403).send({ code: "FS_FORBIDDEN", message: error.message });
-        }
         if (error instanceof FsSearchError) {
           return reply.code(error.status).send({ code: error.code, message: error.message });
         }
-        return reply.code(400).send({
-          code: "FS_ERROR",
-          message: error instanceof Error ? error.message : "Cannot list project files."
-        });
+        return fsError(reply, error, "Cannot list project files.");
       } finally {
         reply.raw.off("close", onClose);
       }
@@ -3636,18 +3599,12 @@ export function createServer(
         });
       } catch (error) {
         if (abort.signal.aborted) return;
-        if (error instanceof FsSandboxError) {
-          return reply.code(403).send({ code: "FS_FORBIDDEN", message: error.message });
-        }
         if (error instanceof FsSearchError) {
           return reply
             .code(error.status)
             .send({ code: error.code, message: error.message, ...(error.field ? { field: error.field } : {}) });
         }
-        return reply.code(400).send({
-          code: "FS_ERROR",
-          message: error instanceof Error ? error.message : "Cannot search files."
-        });
+        return fsError(reply, error, "Cannot search files.");
       } finally {
         reply.raw.off("close", onClose);
       }
@@ -3670,13 +3627,7 @@ export function createServer(
         const size = Math.max(info.size, head.length);
         return { path: safe, content: head.toString("utf8"), size, truncated: size > cap };
       } catch (error) {
-        if (error instanceof FsSandboxError) {
-          return reply.code(403).send({ code: "FS_FORBIDDEN", message: error.message });
-        }
-        return reply.code(400).send({
-          code: "FS_ERROR",
-          message: error instanceof Error ? error.message : "Cannot read file."
-        });
+        return fsError(reply, error, "Cannot read file.");
       }
     }
   );
@@ -3707,14 +3658,7 @@ export function createServer(
       const buffer = await readFile(safe);
       void reply.header("X-Content-Type-Options", "nosniff").type("application/octet-stream").send(buffer);
     } catch (error) {
-      if (error instanceof FsSandboxError) {
-        void reply.code(403).send({ code: "FS_FORBIDDEN", message: error.message });
-        return;
-      }
-      void reply.code(400).send({
-        code: "FS_ERROR",
-        message: error instanceof Error ? error.message : "Cannot read file."
-      });
+      return fsError(reply, error, "Cannot read file.");
     }
   });
 
@@ -3729,14 +3673,7 @@ export function createServer(
       const safe = await assertInsideFsRoot(resolved.fsRoot, path);
       void reply.send(await listArchiveEntries(safe));
     } catch (error) {
-      if (error instanceof FsSandboxError) {
-        void reply.code(403).send({ code: "FS_FORBIDDEN", message: error.message });
-        return;
-      }
-      void reply.code(400).send({
-        code: "FS_ERROR",
-        message: error instanceof Error ? error.message : "Cannot read archive."
-      });
+      return fsError(reply, error, "Cannot read archive.");
     }
   });
 
@@ -3768,18 +3705,7 @@ export function createServer(
         })
       );
     } catch (error) {
-      if (error instanceof FsSandboxError) {
-        void reply.code(403).send({ code: "FS_FORBIDDEN", message: error.message });
-        return;
-      }
-      if (error instanceof ParquetRequestError) {
-        void reply.code(400).send({ code: "FS_ERROR", message: error.message });
-        return;
-      }
-      void reply.code(400).send({
-        code: "FS_ERROR",
-        message: error instanceof Error ? error.message : "Cannot read parquet file."
-      });
+      return fsError(reply, error, "Cannot read parquet file.");
     }
   });
 
@@ -3804,15 +3730,7 @@ export function createServer(
     try {
       safe = await assertInsideFsRoot(resolved.fsRoot, path);
     } catch (error) {
-      if (error instanceof FsSandboxError) {
-        void reply.code(403).send({ code: "FS_FORBIDDEN", message: error.message });
-        return;
-      }
-      void reply.code(400).send({
-        code: "FS_ERROR",
-        message: error instanceof Error ? error.message : "Cannot resolve path."
-      });
-      return;
+      return fsError(reply, error, "Cannot resolve path.");
     }
 
     let info;
@@ -3855,13 +3773,7 @@ export function createServer(
       await writeFile(safe, body.content, "utf8");
       return { ok: true };
     } catch (error) {
-      if (error instanceof FsSandboxError) {
-        return reply.code(403).send({ code: "FS_FORBIDDEN", message: error.message });
-      }
-      return reply.code(400).send({
-        code: "FS_ERROR",
-        message: error instanceof Error ? error.message : "Cannot write file."
-      });
+      return fsError(reply, error, "Cannot write file.");
     }
   });
 
@@ -3882,13 +3794,7 @@ export function createServer(
       }
       return { ok: true };
     } catch (error) {
-      if (error instanceof FsSandboxError) {
-        return reply.code(403).send({ code: "FS_FORBIDDEN", message: error.message });
-      }
-      return reply.code(400).send({
-        code: "FS_ERROR",
-        message: error instanceof Error ? error.message : "Cannot create entry."
-      });
+      return fsError(reply, error, "Cannot create entry.");
     }
   });
 
@@ -3939,13 +3845,7 @@ export function createServer(
       await notifyWorkspacesChanged(parent);
       return { ok: true };
     } catch (error) {
-      if (error instanceof FsSandboxError) {
-        return reply.code(403).send({ code: "FS_FORBIDDEN", message: error.message });
-      }
-      return reply.code(400).send({
-        code: "FS_ERROR",
-        message: error instanceof Error ? error.message : "Cannot rename entry."
-      });
+      return fsError(reply, error, "Cannot rename entry.");
     }
   });
 
@@ -4103,13 +4003,7 @@ export function createServer(
         await notifyWorkspacesChanged(parent);
         return { ok: true };
       } catch (error) {
-        if (error instanceof FsSandboxError) {
-          return reply.code(403).send({ code: "FS_FORBIDDEN", message: error.message });
-        }
-        return reply.code(400).send({
-          code: "FS_ERROR",
-          message: error instanceof Error ? error.message : "Cannot delete entry."
-        });
+        return fsError(reply, error, "Cannot delete entry.");
       }
     }
   );
@@ -4121,21 +4015,22 @@ export function createServer(
   // shared `gitError` helper. Allowed on both transports (no secret returned),
   // exactly like /api/accounts.
 
+  const inRepo = async <T>(reply: FastifyReply, path: string | undefined, run: (cwd: string) => Promise<T>): Promise<T | void> => {
+    if (!path) {
+      return reply.code(400).send({ code: "INVALID_REQUEST", message: "path required." });
+    }
+    try {
+      return await run(await assertInsideFsRoot(resolved.fsRoot, path));
+    } catch (error) {
+      return gitError(reply, error);
+    }
+  };
+
   // Status of the project's repo (isRepo:false — never an error — for non-repos).
   app.get<{ Querystring: { path?: string } }>(
     "/api/git/status",
-    async (request, reply): Promise<GitStatusResponse | void> => {
-      const path = request.query.path;
-      if (!path) {
-        return reply.code(400).send({ code: "INVALID_REQUEST", message: "path required." });
-      }
-      try {
-        const safe = await assertInsideFsRoot(resolved.fsRoot, path);
-        return await git.status(safe);
-      } catch (error) {
-        return gitError(reply, error);
-      }
-    }
+    (request, reply): Promise<GitStatusResponse | void> =>
+      inRepo(reply, request.query.path, (cwd) => git.status(cwd))
   );
 
   // The project's uncommitted changes as ONE patch, cut to `maxBytes` (a saved
@@ -4145,15 +4040,7 @@ export function createServer(
     "/api/git/working-diff",
     async (request, reply): Promise<GitWorkingDiffResponse | void> => {
       const { path, maxBytes } = request.query;
-      if (!path) {
-        return reply.code(400).send({ code: "INVALID_REQUEST", message: "path required." });
-      }
-      try {
-        const safe = await assertInsideFsRoot(resolved.fsRoot, path);
-        return await git.workingDiff(safe, workingDiffMaxBytes(typeof maxBytes === "string" ? maxBytes : undefined));
-      } catch (error) {
-        return gitError(reply, error);
-      }
+      return inRepo(reply, path, (cwd) => git.workingDiff(cwd, workingDiffMaxBytes(typeof maxBytes === "string" ? maxBytes : undefined)));
     }
   );
 
@@ -4166,16 +4053,13 @@ export function createServer(
       if (!path || !file) {
         return reply.code(400).send({ code: "INVALID_REQUEST", message: "path and file required." });
       }
-      try {
-        const safe = await assertInsideFsRoot(resolved.fsRoot, path);
-        return await git.diff(safe, file, {
+      return inRepo(reply, path, (cwd) =>
+        git.diff(cwd, file, {
           staged: staged === "true",
           commit,
           ...(relativeTo === "project" ? { relativeTo } : {})
-        });
-      } catch (error) {
-        return gitError(reply, error);
-      }
+        })
+      );
     }
   );
 
@@ -4183,18 +4067,13 @@ export function createServer(
   app.get<{ Querystring: { path?: string; skip?: string; limit?: string } }>(
     "/api/git/log",
     async (request, reply): Promise<GitLogEntry[] | void> => {
-      const path = request.query.path;
-      if (!path) {
-        return reply.code(400).send({ code: "INVALID_REQUEST", message: "path required." });
-      }
-      try {
-        const safe = await assertInsideFsRoot(resolved.fsRoot, path);
-        const skip = request.query.skip ? Number.parseInt(request.query.skip, 10) : undefined;
-        const limit = request.query.limit ? Number.parseInt(request.query.limit, 10) : undefined;
-        return await git.log(safe, { skip, limit });
-      } catch (error) {
-        return gitError(reply, error);
-      }
+      const { path, skip, limit } = request.query;
+      return inRepo(reply, path, (cwd) =>
+        git.log(cwd, {
+          skip: skip ? Number.parseInt(skip, 10) : undefined,
+          limit: limit ? Number.parseInt(limit, 10) : undefined
+        })
+      );
     }
   );
 
@@ -4206,30 +4085,15 @@ export function createServer(
       if (!path || !sha) {
         return reply.code(400).send({ code: "INVALID_REQUEST", message: "path and sha required." });
       }
-      try {
-        const safe = await assertInsideFsRoot(resolved.fsRoot, path);
-        return await git.commitDetail(safe, sha);
-      } catch (error) {
-        return gitError(reply, error);
-      }
+      return inRepo(reply, path, (cwd) => git.commitDetail(cwd, sha));
     }
   );
 
   // Local + remote-tracking branches.
   app.get<{ Querystring: { path?: string } }>(
     "/api/git/branches",
-    async (request, reply): Promise<GitBranchesResponse | void> => {
-      const path = request.query.path;
-      if (!path) {
-        return reply.code(400).send({ code: "INVALID_REQUEST", message: "path required." });
-      }
-      try {
-        const safe = await assertInsideFsRoot(resolved.fsRoot, path);
-        return await git.branches(safe);
-      } catch (error) {
-        return gitError(reply, error);
-      }
-    }
+    (request, reply): Promise<GitBranchesResponse | void> =>
+      inRepo(reply, request.query.path, (cwd) => git.branches(cwd))
   );
 
   // Stage files (or everything when `files` is empty).
@@ -4237,15 +4101,7 @@ export function createServer(
     "/api/git/stage",
     async (request, reply): Promise<GitOpResult | void> => {
       const { path, files } = request.body ?? {};
-      if (!path) {
-        return reply.code(400).send({ code: "INVALID_REQUEST", message: "path required." });
-      }
-      try {
-        const safe = await assertInsideFsRoot(resolved.fsRoot, path);
-        return await git.stage(safe, files ?? []);
-      } catch (error) {
-        return gitError(reply, error);
-      }
+      return inRepo(reply, path, (cwd) => git.stage(cwd, files ?? []));
     }
   );
 
@@ -4254,15 +4110,7 @@ export function createServer(
     "/api/git/unstage",
     async (request, reply): Promise<GitOpResult | void> => {
       const { path, files } = request.body ?? {};
-      if (!path) {
-        return reply.code(400).send({ code: "INVALID_REQUEST", message: "path required." });
-      }
-      try {
-        const safe = await assertInsideFsRoot(resolved.fsRoot, path);
-        return await git.unstage(safe, files ?? []);
-      } catch (error) {
-        return gitError(reply, error);
-      }
+      return inRepo(reply, path, (cwd) => git.unstage(cwd, files ?? []));
     }
   );
 
@@ -4271,15 +4119,7 @@ export function createServer(
     "/api/git/commit",
     async (request, reply): Promise<GitOpResult | void> => {
       const { path, summary, description } = request.body ?? {};
-      if (!path) {
-        return reply.code(400).send({ code: "INVALID_REQUEST", message: "path required." });
-      }
-      try {
-        const safe = await assertInsideFsRoot(resolved.fsRoot, path);
-        return await git.commit(safe, summary ?? "", description);
-      } catch (error) {
-        return gitError(reply, error);
-      }
+      return inRepo(reply, path, (cwd) => git.commit(cwd, summary ?? "", description));
     }
   );
 
@@ -4288,67 +4128,29 @@ export function createServer(
     "/api/git/discard",
     async (request, reply): Promise<GitOpResult | void> => {
       const { path, files } = request.body ?? {};
-      if (!path) {
-        return reply.code(400).send({ code: "INVALID_REQUEST", message: "path required." });
-      }
-      try {
-        const safe = await assertInsideFsRoot(resolved.fsRoot, path);
-        return await git.discard(safe, files ?? []);
-      } catch (error) {
-        return gitError(reply, error);
-      }
+      return inRepo(reply, path, (cwd) => git.discard(cwd, files ?? []));
     }
   );
 
   // Fetch all remotes (prune stale tracking refs).
   app.post<{ Body: { path?: string } }>(
     "/api/git/fetch",
-    async (request, reply): Promise<GitOpResult | void> => {
-      const path = request.body?.path;
-      if (!path) {
-        return reply.code(400).send({ code: "INVALID_REQUEST", message: "path required." });
-      }
-      try {
-        const safe = await assertInsideFsRoot(resolved.fsRoot, path);
-        return await git.fetch(safe);
-      } catch (error) {
-        return gitError(reply, error);
-      }
-    }
+    (request, reply): Promise<GitOpResult | void> =>
+      inRepo(reply, request.body?.path, (cwd) => git.fetch(cwd))
   );
 
   // Pull (fast-forward/merge, no editor).
   app.post<{ Body: { path?: string } }>(
     "/api/git/pull",
-    async (request, reply): Promise<GitOpResult | void> => {
-      const path = request.body?.path;
-      if (!path) {
-        return reply.code(400).send({ code: "INVALID_REQUEST", message: "path required." });
-      }
-      try {
-        const safe = await assertInsideFsRoot(resolved.fsRoot, path);
-        return await git.pull(safe);
-      } catch (error) {
-        return gitError(reply, error);
-      }
-    }
+    (request, reply): Promise<GitOpResult | void> =>
+      inRepo(reply, request.body?.path, (cwd) => git.pull(cwd))
   );
 
   // Push the current branch.
   app.post<{ Body: { path?: string } }>(
     "/api/git/push",
-    async (request, reply): Promise<GitOpResult | void> => {
-      const path = request.body?.path;
-      if (!path) {
-        return reply.code(400).send({ code: "INVALID_REQUEST", message: "path required." });
-      }
-      try {
-        const safe = await assertInsideFsRoot(resolved.fsRoot, path);
-        return await git.push(safe);
-      } catch (error) {
-        return gitError(reply, error);
-      }
-    }
+    (request, reply): Promise<GitOpResult | void> =>
+      inRepo(reply, request.body?.path, (cwd) => git.push(cwd))
   );
 
   // Switch branches.
@@ -4356,15 +4158,7 @@ export function createServer(
     "/api/git/checkout",
     async (request, reply): Promise<GitOpResult | void> => {
       const { path, branch } = request.body ?? {};
-      if (!path) {
-        return reply.code(400).send({ code: "INVALID_REQUEST", message: "path required." });
-      }
-      try {
-        const safe = await assertInsideFsRoot(resolved.fsRoot, path);
-        return await git.checkout(safe, branch ?? "");
-      } catch (error) {
-        return gitError(reply, error);
-      }
+      return inRepo(reply, path, (cwd) => git.checkout(cwd, branch ?? ""));
     }
   );
 
@@ -4373,18 +4167,8 @@ export function createServer(
   // revision through these routes.
   app.get<{ Querystring: { path?: string } }>(
     "/api/git/stashes",
-    async (request, reply): Promise<GitStashEntry[] | void> => {
-      const path = request.query.path;
-      if (!path) {
-        return reply.code(400).send({ code: "INVALID_REQUEST", message: "path required." });
-      }
-      try {
-        const safe = await assertInsideFsRoot(resolved.fsRoot, path);
-        return await git.stashList(safe);
-      } catch (error) {
-        return gitError(reply, error);
-      }
-    }
+    (request, reply): Promise<GitStashEntry[] | void> =>
+      inRepo(reply, request.query.path, (cwd) => git.stashList(cwd))
   );
 
   // Stash the working tree (optionally including untracked files).
@@ -4392,15 +4176,7 @@ export function createServer(
     "/api/git/stash",
     async (request, reply): Promise<GitOpResult | void> => {
       const { path, message, includeUntracked } = request.body ?? {};
-      if (!path) {
-        return reply.code(400).send({ code: "INVALID_REQUEST", message: "path required." });
-      }
-      try {
-        const safe = await assertInsideFsRoot(resolved.fsRoot, path);
-        return await git.stashCreate(safe, { message, includeUntracked });
-      } catch (error) {
-        return gitError(reply, error);
-      }
+      return inRepo(reply, path, (cwd) => git.stashCreate(cwd, { message, includeUntracked }));
     }
   );
 
@@ -4423,12 +4199,7 @@ export function createServer(
             .code(400)
             .send({ code: "INVALID_REQUEST", message: "path, index and sha required." });
         }
-        try {
-          const safe = await assertInsideFsRoot(resolved.fsRoot, path);
-          return await run(safe, index, sha);
-        } catch (error) {
-          return gitError(reply, error);
-        }
+        return inRepo(reply, path, (cwd) => run(cwd, index, sha));
       }
     );
   }
@@ -4561,18 +4332,9 @@ export function createServer(
       templates: TEMPLATES.map((t) => {
         const missing = t.requires.filter((bin) => !isBinOnPath(bin, path));
         return {
-          id: t.id,
-          name: t.name,
-          category: t.category,
-          icon: t.icon,
+          ...t,
           requires: [...t.requires],
-          variants: t.variants.map((v) => ({
-            id: v.id,
-            name: v.name,
-            icon: v.icon,
-            command: v.command,
-            options: v.options.map((o) => ({ ...o }))
-          })),
+          variants: t.variants.map((v) => ({ ...v, options: [...v.options] })),
           available: missing.length === 0,
           missing
         };
@@ -6143,6 +5905,21 @@ async function listProjects(
       };
     })
   );
+}
+
+/** Answer an error of a git account: an `AccountError`'s status, anything else 500, both as ACCOUNT_ERROR. */
+function accountError(reply: FastifyReply, error: unknown, fallback: string): void {
+  const status = error instanceof AccountError ? error.status : 500;
+  void reply.code(status).send({ code: "ACCOUNT_ERROR", message: error instanceof Error ? error.message : fallback });
+}
+
+/** Answer an error of a file route: a sandbox escape is 403 FS_FORBIDDEN, anything else 400 FS_ERROR. */
+function fsError(reply: FastifyReply, error: unknown, fallback: string): void {
+  if (error instanceof FsSandboxError) {
+    void reply.code(403).send({ code: "FS_FORBIDDEN", message: error.message });
+    return;
+  }
+  void reply.code(400).send({ code: "FS_ERROR", message: error instanceof Error ? error.message : fallback });
 }
 
 /**

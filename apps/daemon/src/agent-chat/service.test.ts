@@ -1181,7 +1181,7 @@ function chatUploadRoute(appdir: string, agentChat: unknown): FastifyInstance {
       sessions: { get: (id: string) => (id === "thread-1" ? { id, kind: "agent-chat" } : undefined) },
       agentChat
     } as unknown as Args[4],
-    { authRequired: false, mode: "local" }
+    { mode: "local" }
   );
 }
 

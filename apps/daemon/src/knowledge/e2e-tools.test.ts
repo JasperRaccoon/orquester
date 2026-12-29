@@ -155,7 +155,7 @@ async function harness(t: TestContext) {
     createDefaultClientConfig(join(root, "daemon.sock")),
     createWriteStream("/dev/null"),
     { knowledge } as unknown as CreateServerArgs[4],
-    { authRequired: false, mode: "local" }
+    { mode: "local" }
   );
   t.after(async () => {
     await app.close();

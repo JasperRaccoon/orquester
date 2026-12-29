@@ -62,7 +62,7 @@ function server(rt: AgentToolsRuntime, mode: "local" | "remote") {
       agentToolsRuntime: rt,
       agentChat: { authorizeHostRequest: () => false, sessionToolThread: () => null, routeDeps: () => undefined, protectedPids: () => [] }
     } as unknown as CreateServerArgs[4],
-    { authRequired: mode === "remote", mode }
+    { mode }
   );
 }
 
