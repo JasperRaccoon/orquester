@@ -111,13 +111,16 @@ const RESOLVED_NOTE =
 /** A note that opens with the verdict "compatible" or "consistent" ("Compatible only because …", "Consistent: …"). */
 const RESOLVED_VERDICT = /^\s*(compatible|consistent)(\s+(only|after all|overall)\b|\s*[:;,.—–-])/i;
 /** A negation within the two words before a phrase turns it around ("Not resolved", "isn't really resolved"). */
-const NEGATED = /(?:^|\s)(?:not|never|no|\S+n['’]t)(?:\s+\S+)?\s*$/i;
+const NEGATED = /(?:^|\s)(?:not|never|no|cannot|\S+n['’]t)(?:\s+\S+)?\s*$/i;
+/** Words before "resolved" that ask for it ("needs to be resolved", "must still be fully resolved"); "seems to be resolved" reports it. */
+const STILL_OPEN = /(?:^|\s)(?:(?:needs?|needed|has|have|yet|still|remains?|left|waiting) to|(?:must|should)(?:\s+still)?)\s+be(?:\s+\S+)?\s*$/i;
 
 /**
  * Whether a `contradicts` context says the conflict is only apparent or resolved ("Apparent only;
  * …", "both true", "not a real conflict", "resolved by …", a note opening with the verdict
  * "Compatible only because …"); a phrase never counts when a negation comes within two
- * words before it ("Not resolved: sources disagree", "isn't really resolved").
+ * words before it ("Not resolved: sources disagree", "isn't really resolved"), nor does a "resolved"
+ * that is only asked for ("needs to be resolved").
  */
 export function isResolvedNote(note: string): boolean {
   if (RESOLVED_VERDICT.test(note)) return true;
@@ -125,7 +128,9 @@ export function isResolvedNote(note: string): boolean {
     const raw = note.slice(0, match.index);
     if (/\bun-?$/i.test(raw)) continue; // "un-resolved"
     const before = raw.replace(/[^\p{L}\p{N}'’\s]+/gu, " ").trimEnd();
-    if (!NEGATED.test(before)) return true;
+    if (NEGATED.test(before)) continue;
+    if (match[0].toLowerCase() === "resolved" && STILL_OPEN.test(before)) continue;
+    return true;
   }
   return false;
 }
@@ -175,8 +180,8 @@ export function noteUsesSideLetters(note: string): boolean {
   return letters.size === 2;
 }
 
-/** A word as {@link noteInvolves} compares it: {@link tokenize}'s, without "-ing" and "-ed" ("hosted" → "host"). */
-const involvementWord = (token: string): string => (token.length > 5 && token.endsWith("ing") ? token.slice(0, -3) : token.length > 4 && token.endsWith("ed") ? token.slice(0, -2) : token);
+/** A note's word as it is compared with another's: {@link tokenize}'s, without "-ing" and "-ed" ("hosted" → "host"). */
+export const involvementWord = (token: string): string => (token.length > 5 && token.endsWith("ing") ? token.slice(0, -3) : token.length > 4 && token.endsWith("ed") ? token.slice(0, -2) : token);
 const involvementWords = (text: string): string[] => tokenize(text).filter((token) => token.length >= 2 && !/^\d+$/.test(token)).map(involvementWord);
 
 /**

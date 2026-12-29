@@ -107,7 +107,7 @@ pub fn is_filler_note(note: &str) -> bool {
 
 /// Whether a `contradicts` context says the conflict is only apparent or resolved ("Apparent only; …", "both true", "not a real conflict",
 /// "resolved by …", a note opening with the verdict "Compatible only because …"); a phrase never counts when a negation comes within two words
-/// before it ("Not resolved: sources disagree", "isn't really resolved").
+/// before it ("Not resolved: sources disagree", "isn't really resolved"), nor does a "resolved" that is only asked for ("needs to be resolved").
 pub fn is_resolved_note(note: &str) -> bool {
     // A note that opens with the verdict "compatible" or "consistent" ("Compatible only because …", "Consistent: …").
     if re!(r"^\s*(compatible|consistent)(\s+(only|after all|overall)\b|\s*[:;,.—–-])", "i").test(note) {
@@ -126,9 +126,19 @@ pub fn is_resolved_note(note: &str) -> bool {
         }
         let before = re!(r"[^\p{L}\p{N}'’\s]+", "gu").replace(raw, " ");
         // A negation within the two words before a phrase turns it around ("Not resolved", "isn't really resolved").
-        if !re!(r"(?:^|\s)(?:not|never|no|\S+n['’]t)(?:\s+\S+)?\s*$", "i").test(str16::trim_end(&before)) {
-            return true;
+        let before = str16::trim_end(&before);
+        if re!(r"(?:^|\s)(?:not|never|no|cannot|\S+n['’]t)(?:\s+\S+)?\s*$", "i").test(before) {
+            continue;
         }
+        // Words before "resolved" that ask for it ("needs to be resolved", "must still be fully resolved"); "seems to be resolved" reports it.
+        let still_open = re!(
+            r"(?:^|\s)(?:(?:needs?|needed|has|have|yet|still|remains?|left|waiting) to|(?:must|should)(?:\s+still)?)\s+be(?:\s+\S+)?\s*$",
+            "i"
+        );
+        if found.text().eq_ignore_ascii_case("resolved") && still_open.test(before) {
+            continue;
+        }
+        return true;
     }
     false
 }
@@ -189,17 +199,15 @@ pub fn note_uses_side_letters(note: &str) -> bool {
     letters.len() == 2
 }
 
-/// The words [`note_involves`] compares: [`tokenize`]'s, numbers aside, without "-ing" and "-ed" ("hosted" → "host").
+/// A note's word as it is compared with another's: [`tokenize`]'s, without "-ing" and "-ed" ("hosted" → "host").
+pub fn involvement_word(token: &str) -> &str {
+    let length = str16::len(token);
+    let ing = token.strip_suffix("ing").filter(|_| length > 5);
+    ing.or_else(|| token.strip_suffix("ed").filter(|_| length > 4)).unwrap_or(token)
+}
 fn involvement_words(text: &str) -> IndexSet<String> {
     let words = tokenize(text).into_iter().filter(|token| str16::len(token) >= 2 && !token.bytes().all(|byte| byte.is_ascii_digit()));
-    words
-        .map(|token| {
-            let length = str16::len(&token);
-            let ing = token.strip_suffix("ing").filter(|_| length > 5);
-            let base = ing.or_else(|| token.strip_suffix("ed").filter(|_| length > 4));
-            base.map_or_else(|| token.clone(), str::to_owned)
-        })
-        .collect()
+    words.map(|token| involvement_word(&token).to_owned()).collect()
 }
 
 /// Whether a checker's note speaks of a concept: at least half of the concept name's words (its `tokenize` tokens, numbers aside) are in the
