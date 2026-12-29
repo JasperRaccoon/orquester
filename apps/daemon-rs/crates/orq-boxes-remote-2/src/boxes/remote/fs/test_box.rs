@@ -244,8 +244,6 @@ pub struct FakeBoxRegistryOptions {
     pub connection: Option<Rc<dyn BoxConnection>>,
     /// Default: the connection's, else `box-1`.
     pub box_id: Option<String>,
-    /// Default `ready`.
-    pub state: Option<String>,
 }
 
 /// The registry of [`fake_box_registry`].
@@ -258,7 +256,7 @@ pub struct FakeBoxRegistry {
 
 /// A `BoxRegistry` with one project box at `project_path`, backed by `connection`.
 pub fn fake_box_registry(options: FakeBoxRegistryOptions) -> Rc<FakeBoxRegistry> {
-    let FakeBoxRegistryOptions { project_path, connection, box_id, state } = options;
+    let FakeBoxRegistryOptions { project_path, connection, box_id } = options;
     let box_id = box_id.or_else(|| connection.as_ref().map(|connection| connection.box_id().to_owned())).unwrap_or_else(|| "box-1".to_owned());
     let project = StoredBoxProject { workspace: "acme".into(), name: posix::basename(&project_path), path: project_path.clone(), ..Default::default() };
     let record = StoredBox {
@@ -269,7 +267,7 @@ pub fn fake_box_registry(options: FakeBoxRegistryOptions) -> Rc<FakeBoxRegistry>
         size: "cx22".into(),
         name: format!("orq-{box_id}"),
         created_at: "1970-01-01T00:00:00.000Z".into(),
-        state: state.unwrap_or_else(|| "ready".to_owned()),
+        state: "ready".into(),
         project: Some(Some(project)),
         id: box_id,
         ..Default::default()

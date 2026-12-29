@@ -155,22 +155,20 @@ export async function listProjectFiles(
   return { root: rootPath, files, truncated: candidates.truncated || candidates.paths.length > maxFiles };
 }
 
-export async function searchProjectFiles(
-  fsRoot: string,
-  root: string,
-  options: {
-    query: string;
-    caseSensitive?: boolean;
-    wholeWord?: boolean;
-    regex?: boolean;
-    include?: string;
-    exclude?: string;
-    maxResults?: number | string;
-    /** Search gitignored files too. `.git` and `node_modules` stay excluded. */
-    includeIgnored?: boolean;
-    signal?: AbortSignal;
-  }
-): Promise<FsSearchResponse> {
+export interface SearchProjectFilesOptions {
+  query: string;
+  caseSensitive?: boolean;
+  wholeWord?: boolean;
+  regex?: boolean;
+  include?: string;
+  exclude?: string;
+  maxResults?: number | string;
+  /** Search gitignored files too. `.git` and `node_modules` stay excluded. */
+  includeIgnored?: boolean;
+  signal?: AbortSignal;
+}
+
+export async function searchProjectFiles(fsRoot: string, root: string, options: SearchProjectFilesOptions): Promise<FsSearchResponse> {
   if (!options.query) throw new FsSearchError(400, "INVALID_REQUEST", "q required.", "query");
   if (options.query.length > SEARCH_QUERY_LIMIT) {
     throw new FsSearchError(400, "INVALID_REQUEST", `q must be ${SEARCH_QUERY_LIMIT} characters or fewer.`, "query");

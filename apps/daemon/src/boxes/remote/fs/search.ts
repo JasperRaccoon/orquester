@@ -45,6 +45,7 @@ import {
   type CandidatePaths,
   type NodeFileEntry,
   type NodeSearchSource,
+  type SearchProjectFilesOptions,
   type SearchSpawn
 } from "../../../search.ts";
 import { boxSearchSpawn, boxTools } from "./exec.ts";
@@ -237,20 +238,8 @@ export async function listBoxProjectFiles(
 // Content search
 // ---------------------------------------------------------------------------
 
-export interface BoxSearchOptions {
-  query: string;
-  caseSensitive?: boolean;
-  wholeWord?: boolean;
-  regex?: boolean;
-  include?: string;
-  exclude?: string;
-  maxResults?: number | string;
-  includeIgnored?: boolean;
-  signal?: AbortSignal;
-}
-
 /** `searchProjectFiles` for a box project; `root` is the contained host path of the searched directory. */
-export async function searchBoxProjectFiles(fs: BoxProjectFs, root: string, options: BoxSearchOptions): Promise<FsSearchResponse> {
+export async function searchBoxProjectFiles(fs: BoxProjectFs, root: string, options: SearchProjectFilesOptions): Promise<FsSearchResponse> {
   if (!options.query) throw new FsSearchError(400, "INVALID_REQUEST", "q required.", "query");
   if (options.query.length > SEARCH_QUERY_LIMIT) {
     throw new FsSearchError(400, "INVALID_REQUEST", `q must be ${SEARCH_QUERY_LIMIT} characters or fewer.`, "query");
@@ -360,7 +349,6 @@ function boxNodeSource(
 ): NodeSearchSource {
   return {
     async entries(checkAbort) {
-      // eslint-disable-next-line no-control-regex
       const asciiOnly = /^[\x00-\x7f]*$/.test(prefilter.query);
       if (prefilter.git && (prefilter.caseSensitive || asciiOnly)) {
         const args = ["grep", "-l", "-z", "-I", "--untracked", "--no-color", "-F"];
