@@ -239,6 +239,19 @@ describe("session profile routes", () => {
     }
   });
 
+  it("a JSON body over the route limit is 413 naming that limit", async () => {
+    const { app } = await harness();
+    const text = "x".repeat(1024 * 1024);
+    for (const [url, payload, limit] of [
+      [sessionProfileRoutes.profile("p"), { revision: "1", description: text }, 1],
+      [sessionProfileRoutes.instructions("p"), { revision: "1", text: text.repeat(4) }, 4]
+    ] as const) {
+      const res = await app.inject({ method: "PUT", url, payload });
+      assert.equal(res.statusCode, 413, url);
+      assert.deepEqual(res.json(), { error: { code: "INVALID_REQUEST", message: `The request body is larger than ${limit} MiB.` } });
+    }
+  });
+
   it("keeps an MCP server's Run in box switch (boxes)", async () => {
     const { app } = await harness();
     const profile = (await app.inject({ method: "POST", url: sessionProfileRoutes.list, payload: { name: "Box" } })).json() as SessionProfileDetail;

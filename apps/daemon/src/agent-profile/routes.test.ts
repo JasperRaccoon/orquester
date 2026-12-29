@@ -330,7 +330,9 @@ test("a JSON body over the route limit is 413 in the module's error shape", asyn
     url: R.instructions("claude"),
     payload: { text: "x".repeat(4 * 1024 * 1024 + 10), revision: "" }
   });
-  expectError(response, 413, "INVALID_REQUEST");
+  assert.match(expectError(response, 413, "INVALID_REQUEST"), /larger than 4 MiB/);
+  const small = await h.app.inject({ method: "POST", url: R.importGit("claude"), payload: { url: "x".repeat(1024 * 1024) } });
+  assert.match(expectError(small, 413, "INVALID_REQUEST"), /larger than 1 MiB/);
 });
 
 // ---------------------------------------------------------------------------

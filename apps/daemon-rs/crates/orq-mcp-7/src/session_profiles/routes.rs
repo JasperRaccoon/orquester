@@ -15,13 +15,14 @@ use fastify::{Fastify, Payload, Reply, Request, RouteOptions};
 use indexmap::{IndexMap, IndexSet};
 use orq_agent_profile_infra_1::agent_profile::errors::AgentProfileError;
 use orq_agent_profile_infra_1::agent_profile::request_fields::{
-    NAME_MAX, Record, StringRule, check_string, object_body, optional_string, owned_string, record, string_field,
+    BODY_LIMIT, LIST_MAX, NAME_MAX, Record, StringRule, TEXT_MAX, URL_MAX, body_too_large_text, check_string, join, object_body,
+    optional_string, owned_string, parse_document_draft, parse_hook_draft, parse_secret_entries, record, string_field, upload_name,
 };
 use orq_api_5::api_pkg::{
-    AddSessionProfilePluginRequest, CopySessionProfileItemsRequest, CreateSessionProfileRequest, DeleteSessionProfileResponse, HookDraft, ImportSessionProfileFromGlobalRequest,
-    MAX_UPLOAD_BYTES, MarkdownDocumentDraft, McpServerDraft, McpTransport, SESSION_PROFILE_AGENTS, SESSION_PROFILE_ITEM_KINDS,
+    AddSessionProfilePluginRequest, CopySessionProfileItemsRequest, CreateSessionProfileRequest, DeleteSessionProfileResponse, ImportSessionProfileFromGlobalRequest,
+    MAX_UPLOAD_BYTES, McpServerDraft, McpTransport, SESSION_PROFILE_AGENTS, SESSION_PROFILE_ITEM_KINDS,
     SESSION_PROFILE_KNOWLEDGE_COLLECTION_ID_PATTERN, SESSION_PROFILE_KNOWLEDGE_COLLECTIONS_MAX, SESSION_PROFILE_KNOWLEDGE_GRAPHS_MAX,
-    SecretEntryDraft, SessionProfileAgentId, SessionProfileAgentScope, SessionProfileErrorCode, SessionProfileImportConflictPolicy,
+    SessionProfileAgentId, SessionProfileAgentScope, SessionProfileErrorCode, SessionProfileImportConflictPolicy,
     SessionProfileInstructionsMode, SessionProfileItemDraft, SessionProfileItemKind, SessionProfilePluginConflictPolicy, SessionProfilePluginDraft,
     SessionProfilePluginSourceRequest, SessionProfileSettingsDraft, TakeSessionProfileImportRequest, UpdateSessionProfileRequest,
     session_profile_routes, session_profile_scope_problem,
@@ -52,12 +53,7 @@ pub struct SessionProfileRouteDeps {
     pub workflow_references: Option<Rc<dyn Fn() -> Option<Rc<WorkflowReferenceIndex>>>>,
 }
 
-/// A JSON body carrying a skill, a command or the instructions: room for large markdown.
-const BODY_LIMIT: i64 = 4 * 1024 * 1024;
-const TEXT_MAX: usize = BODY_LIMIT as usize;
 const ID_MAX: usize = 128;
-const URL_MAX: usize = 4096;
-const LIST_MAX: usize = 500;
 
 /// A fastify route pattern, derived from the shared builders so they cannot drift.
 fn pattern(path: impl AsRef<str>) -> String {
@@ -417,14 +413,6 @@ fn assert_octet_stream(request: &Request) -> rt::Result<()> {
     Ok(())
 }
 
-fn upload_name(value: Option<&Value>) -> rt::Result<String> {
-    let name = owned_string(value, "name query parameter", StringRule::max(NAME_MAX))?;
-    if name.contains(['\\', '/']) || name == "." || name == ".." {
-        return Err(invalid("name must be a file name, not a path."));
-    }
-    Ok(name)
-}
-
 // --- Responses ---
 
 fn run<T: Serialize>(request: &Request, reply: &Reply, result: rt::Result<T>, status: i64) -> rt::Result<Payload> {
@@ -443,7 +431,7 @@ fn send_error(request: &Request, reply: &Reply, error: &rt::Error) -> rt::Result
     let framework_code = error.code();
     let status_code = error.prop("statusCode").and_then(Value::as_f64);
     if framework_code == Some("FST_ERR_CTP_BODY_TOO_LARGE") || status_code == Some(413.0) {
-        return answer(413, "INVALID_REQUEST", &format!("The request body is larger than {} MiB.", BODY_LIMIT / 1024 / 1024));
+        return answer(413, "INVALID_REQUEST", &body_too_large_text(request.route_options().body_limit));
     }
     if framework_code == Some("FST_ERR_CTP_INVALID_MEDIA_TYPE") || status_code == Some(415.0) {
         return answer(415, "INVALID_REQUEST", "Send the request body as application/json.");
@@ -461,10 +449,6 @@ fn send_error(request: &Request, reply: &Reply, error: &rt::Error) -> rt::Result
 
 fn invalid(message: impl Into<String>) -> rt::Error {
     session_profile_errors::invalid(message).into()
-}
-
-fn join<T: ToString>(names: &[T]) -> String {
-    names.iter().map(T::to_string).collect::<Vec<_>>().join(", ")
 }
 
 fn param<'r>(request: &'r Request, name: &str, field: &str) -> rt::Result<&'r str> {
@@ -696,14 +680,14 @@ fn parse_draft(raw: Option<&Value>, field: &str) -> rt::Result<SessionProfileIte
     let raw = record(raw, field)?;
     let agents = raw.get("agents").map(|agents| parse_scope(agents, &format!("{field}.agents"))).transpose()?;
     let enabled = raw.get("enabled").map(|enabled| flag(enabled, &format!("{field}.enabled"))).transpose()?;
-    let document = || parse_document(raw.get("document"), &format!("{field}.document"));
+    let document = || parse_document_draft(raw.get("document"), &format!("{field}.document"));
     match raw.get("kind").and_then(Value::as_str).and_then(Kind::from_name) {
         Some(Kind::Skill) => Ok(SessionProfileItemDraft::Skill { agents, enabled, document: document()? }),
         Some(Kind::Command) => Ok(SessionProfileItemDraft::Command { agents, enabled, document: document()? }),
         Some(Kind::Mcp) => Ok(SessionProfileItemDraft::Mcp { agents, enabled, mcp: parse_mcp(raw.get("mcp"), &format!("{field}.mcp"))? }),
         Some(Kind::Hook) => {
             let name = optional_string(raw.get("name"), &format!("{field}.name"), StringRule::max(NAME_MAX).or_empty())?;
-            Ok(SessionProfileItemDraft::Hook { agents, enabled, name, hook: parse_hook(raw.get("hook"), &format!("{field}.hook"))? })
+            Ok(SessionProfileItemDraft::Hook { agents, enabled, name, hook: parse_hook_draft(raw.get("hook"), &format!("{field}.hook"))? })
         }
         Some(Kind::Plugin) => {
             Ok(SessionProfileItemDraft::Plugin { agents, enabled, plugin: parse_plugin(raw.get("plugin"), &format!("{field}.plugin"))? })
@@ -714,19 +698,6 @@ fn parse_draft(raw: Option<&Value>, field: &str) -> rt::Result<SessionProfileIte
 
 fn flag(value: &Value, field: &str) -> rt::Result<bool> {
     value.as_bool().ok_or_else(|| invalid(format!("{field} must be true or false.")))
-}
-
-fn parse_document(raw: Option<&Value>, field: &str) -> rt::Result<MarkdownDocumentDraft> {
-    let raw = record(raw, field)?;
-    let frontmatter = match raw.get("frontmatter") {
-        None => Record::new(),
-        frontmatter => record(frontmatter, &format!("{field}.frontmatter"))?.clone(),
-    };
-    Ok(MarkdownDocumentDraft {
-        name: owned_string(raw.get("name"), &format!("{field}.name"), StringRule::default())?,
-        frontmatter,
-        body: owned_string(raw.get("body"), &format!("{field}.body"), StringRule::max(TEXT_MAX).or_empty().multiline())?,
-    })
 }
 
 fn parse_mcp(raw: Option<&Value>, field: &str) -> rt::Result<McpServerDraft> {
@@ -751,47 +722,6 @@ fn parse_mcp(raw: Option<&Value>, field: &str) -> rt::Result<McpServerDraft> {
         // boxes: "Run in box" (absent: unchanged on update, off on create).
         run_in_box: raw.get("runInBox").map(|run_in_box| flag(run_in_box, &format!("{field}.runInBox"))).transpose()?,
     })
-}
-
-/// `{key, value}` (set or replace) or `{key, keep: true}`; an absent key is removed. Messages name the key, NEVER the value.
-fn parse_secret_entries(raw: &Value, field: &str) -> rt::Result<Vec<SecretEntryDraft>> {
-    let list = raw.as_array().ok_or_else(|| invalid(format!("{field} must be an array of {{key, value}} or {{key, keep: true}}.")))?;
-    if list.len() > LIST_MAX {
-        return Err(invalid(format!("{field} has more than {LIST_MAX} entries.")));
-    }
-    let parse = |(index, entry): (usize, &Value)| {
-        let at = format!("{field}[{index}]");
-        let entry = entry.as_object().ok_or_else(|| invalid(format!("{at} must be {{key, value}} or {{key, keep: true}}.")))?;
-        let key = owned_string(entry.get("key"), &format!("{at}.key"), StringRule::default())?;
-        let keep = entry.get("keep");
-        if let Some(value) = entry.get("value") {
-            if keep.is_some() {
-                return Err(invalid(format!("{at} must carry either value or keep, not both.")));
-            }
-            let value = value.as_str().ok_or_else(|| invalid(format!("{at}.value must be a string.")))?;
-            if str16::len(value) > URL_MAX * 4 {
-                return Err(invalid(format!("{at}.value is too long.")));
-            }
-            return Ok(SecretEntryDraft::Value { key, value: value.to_owned() });
-        }
-        if keep != Some(&Value::Bool(true)) {
-            return Err(invalid(format!("{at} must carry a value or keep: true.")));
-        }
-        Ok(SecretEntryDraft::Keep { key, keep: true })
-    };
-    list.iter().enumerate().map(parse).collect()
-}
-
-fn parse_hook(raw: Option<&Value>, field: &str) -> rt::Result<HookDraft> {
-    let raw = record(raw, field)?;
-    let event = owned_string(raw.get("event"), &format!("{field}.event"), StringRule::default())?;
-    let command = owned_string(raw.get("command"), &format!("{field}.command"), StringRule::max(TEXT_MAX).multiline())?;
-    let matcher = optional_string(raw.get("matcher"), &format!("{field}.matcher"), StringRule::max(URL_MAX).or_empty())?;
-    let seconds = |value: &Value| {
-        let seconds = value.as_f64().filter(|seconds| seconds.is_finite() && *seconds > 0.0);
-        seconds.ok_or_else(|| invalid(format!("{field}.timeoutSec must be a positive number of seconds.")))
-    };
-    Ok(HookDraft { event, matcher, command, timeout_sec: raw.get("timeoutSec").map(seconds).transpose()? })
 }
 
 fn parse_plugin(raw: Option<&Value>, field: &str) -> rt::Result<SessionProfilePluginDraft> {

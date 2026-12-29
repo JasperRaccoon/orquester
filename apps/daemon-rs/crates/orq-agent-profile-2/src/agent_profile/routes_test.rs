@@ -285,7 +285,11 @@ async fn a_body_over_the_limit_is_413() {
     let h = Harness::new(None).await;
     let body = json!({ "text": "x".repeat(4 * 1024 * 1024 + 10), "revision": "" });
     let response = h.send(Inject::put(routes::instructions(Claude)).payload(body)).await;
-    expect_error(&response, 413, AgentProfileErrorCode::InvalidRequest);
+    let message = expect_error(&response, 413, AgentProfileErrorCode::InvalidRequest);
+    assert!(message.contains("larger than 4 MiB"), "{message}");
+    let small = h.send(Inject::post(routes::import_git(Claude)).payload(json!({"url": "x".repeat(1024 * 1024)}))).await;
+    let message = expect_error(&small, 413, AgentProfileErrorCode::InvalidRequest);
+    assert!(message.contains("larger than 1 MiB"), "{message}");
     h.close().await;
 }
 
