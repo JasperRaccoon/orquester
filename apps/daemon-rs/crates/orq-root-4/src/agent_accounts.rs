@@ -208,6 +208,7 @@ impl AgentAccountsService {
             .get("defaults")
             .and_then(|defaults| parse_agent_accounts(&json!({ "defaults": defaults })).ok())
             .unwrap_or_else(create_default_agent_accounts);
+        index.extra = file.iter().filter(|(key, _)| !matches!(key.as_str(), "accounts" | "defaults")).map(|(key, value)| (key.clone(), value.clone())).collect();
         let mut unusable = Vec::new();
         for record in accounts {
             match parse_agent_accounts(&json!({ "accounts": [record] })) {
@@ -350,6 +351,7 @@ impl AgentAccountsService {
             needs_reauth: false,
             created_at: now_iso.clone(),
             imported_at: now_iso,
+            extra: Map::new(),
         };
         self.index.borrow_mut().accounts.push(record.clone());
         if agent == ManagedAgent::Claude {
@@ -445,7 +447,7 @@ impl AgentAccountsService {
                 self.warn(&format!("orphan account home {agent}/{id} kept: {conflict} differs from the shared copy"));
                 return Ok(false);
             }
-            if !self.merge_into(&own, &shared).await {
+            if !self.merge_into(&own, &shared, id).await {
                 self.warn(&format!("orphan account home {agent}/{id} kept: not all of its history could be moved"));
                 return Ok(false);
             }
@@ -572,7 +574,7 @@ impl AgentAccountsService {
                 self.ensure_symlink(&shared("plugins"), &mine("plugins")).await;
                 self.ensure_symlink(&shared("skills"), &mine("skills")).await;
                 // Conversation history: every account sees the same resume list.
-                self.ensure_shared_dir_symlink(&shared("sessions"), &mine("sessions")).await;
+                self.ensure_shared_dir_symlink(&shared("sessions"), &mine("sessions"), account_id).await;
                 // The global instruction file, slash commands and rules are the owner's and account-agnostic: one
                 // copy, edited once, loaded by every account. (`agents/` is deliberately not shared: out of scope.)
                 self.ensure_shared_user_file_symlink(&shared("AGENTS.md"), &mine("AGENTS.md"), account_id).await;
@@ -591,7 +593,7 @@ impl AgentAccountsService {
                 self.ensure_shared_file_symlink(&shared("settings.json"), &mine("settings.json")).await;
                 // Conversation history lives in projects/: share it so every account sees (and appends to) the same "resume session"
                 // list.
-                self.ensure_shared_dir_symlink(&shared("projects"), &mine("projects")).await;
+                self.ensure_shared_dir_symlink(&shared("projects"), &mine("projects"), account_id).await;
                 // The global instructions and slash commands.
                 self.ensure_shared_user_file_symlink(&shared("CLAUDE.md"), &mine("CLAUDE.md"), account_id).await;
                 self.ensure_shared_config_dir_symlink(&shared("commands"), &mine("commands"), account_id, None).await;
@@ -603,7 +605,7 @@ impl AgentAccountsService {
                 // share them live. Both are written by the daemon's hook installer, which follows the symlink.
                 self.ensure_shared_file_symlink(&shared("config.toml"), &mine("config.toml")).await;
                 self.ensure_shared_file_symlink(&shared("hooks.json"), &mine("hooks.json")).await;
-                self.ensure_shared_dir_symlink(&shared("sessions"), &mine("sessions")).await;
+                self.ensure_shared_dir_symlink(&shared("sessions"), &mine("sessions"), account_id).await;
                 for marker in [".personality_migration", ".sandbox_migration"] {
                     copy_if_missing(&shared(marker), &mine(marker)).await;
                 }
@@ -779,8 +781,8 @@ impl AgentAccountsService {
     }
 
     /// Share a conversation-history DIR (Claude projects/, Codex sessions/). If the home already has its own, best-effort merge its
-    /// contents into the shared store (moving only entries the store lacks), then replace it with the symlink.
-    async fn ensure_shared_dir_symlink(&self, target: &str, link_path: &str) {
+    /// contents into the shared store ([`Self::merge_into`]), then replace it with the symlink.
+    async fn ensure_shared_dir_symlink(&self, target: &str, link_path: &str, account_id: &str) {
         if fs::lstat(target).await.is_err() {
             return; // no shared store yet
         }
@@ -791,7 +793,10 @@ impl AgentAccountsService {
                 }
                 let _ = fs::rm(link_path, RmOptions::FORCE).await;
             } else if st.is_directory() {
-                self.merge_into(link_path, target).await;
+                if same_path(link_path, target).await {
+                    return; // the "shared" store IS this account's
+                }
+                self.merge_into(link_path, target, account_id).await;
                 if !is_empty_dir(link_path).await {
                     return; // un-mergeable leftovers: leave as-is
                 }
@@ -852,11 +857,10 @@ impl AgentAccountsService {
     }
 
     /// Recursively move everything from `src` into `dst`: move whole entries the store lacks, and for a directory that exists on both
-    /// sides recurse so differently-named session files inside a shared project dir all land in the store. A same-named file (same
-    /// session id ⇒ a duplicate) stays as the store has it: inside a colliding directory the src copy goes with the subtree, at the
-    /// top level it stays and the caller does not make the link. A directory with an entry that could not be moved is kept. Answers
-    /// whether every move succeeded.
-    fn merge_into<'a>(&'a self, src: &'a str, dst: &'a str) -> LocalBoxFuture<'a, bool> {
+    /// sides recurse so differently-named session files inside a shared project dir all land in the store. Any other same-named entry stays
+    /// as the store has it: an identical one is dropped from `src`, and one that differs is kept beside the store's as
+    /// `<name>.account-<id8>.bak`. A directory with an entry that could not be moved is kept. Answers whether every move succeeded.
+    fn merge_into<'a>(&'a self, src: &'a str, dst: &'a str, account_id: &'a str) -> LocalBoxFuture<'a, bool> {
         Box::pin(async move {
             let Ok(entries) = fs::readdir_types(src).await else { return false };
             let _ = fs::mkdir(dst, MkdirOptions::RECURSIVE).await;
@@ -873,14 +877,26 @@ impl AgentAccountsService {
                         }
                     }
                     Ok(stats) if e.is_directory() && stats.is_directory() => {
-                        if self.merge_into(&s, &d).await {
-                            let _ = fs::rm(&s, RmOptions::RECURSIVE_FORCE).await; // drop the now-duplicate-only subtree
+                        if self.merge_into(&s, &d, account_id).await {
+                            let _ = fs::rm(&s, RmOptions::RECURSIVE_FORCE).await; // drop the emptied subtree
                         } else {
                             moved = false;
                         }
                     }
-                    // A file/type collision (duplicate): keep the store's, drop nothing here.
-                    Ok(_) => {}
+                    Ok(_) if same_tree(&s, &d).await => {
+                        let _ = fs::rm(&s, RmOptions::FORCE).await;
+                    }
+                    Ok(_) => {
+                        let name = format!("{}.account-{}.bak", e.name, account_prefix(account_id));
+                        let backup = join(&[dst, &free_name(dst, &name, true).await]);
+                        match move_entry(&s, &backup).await {
+                            Ok(()) => self.warn(&format!("{s} differed from the shared {d}; the account's copy was kept as {backup}")),
+                            Err(error) => {
+                                self.warn(&format!("moving {s} to {backup} failed: {error}"));
+                                moved = false;
+                            }
+                        }
+                    }
                 }
             }
             moved

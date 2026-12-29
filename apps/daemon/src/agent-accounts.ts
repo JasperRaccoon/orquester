@@ -180,7 +180,7 @@ export class AgentAccountsService {
   /** Takes every record this version can use; throws when the value is no accounts index. */
   private acceptIndex(value: unknown): void {
     if (typeof value !== "object" || value === null || Array.isArray(value)) throw new Error("not a JSON object");
-    const { accounts = [], defaults } = value as { accounts?: unknown; defaults?: unknown };
+    const { accounts = [], defaults, ...rest } = value as { accounts?: unknown; defaults?: unknown; [key: string]: unknown };
     if (!Array.isArray(accounts)) throw new Error("accounts is not a list");
     const usable: AgentAccountRecord[] = [];
     for (const record of accounts as unknown[]) {
@@ -191,9 +191,9 @@ export class AgentAccountsService {
       }
     }
     try {
-      this.index = parseAgentAccounts({ accounts: usable, defaults });
+      this.index = parseAgentAccounts({ ...rest, accounts: usable, defaults });
     } catch {
-      this.index = { ...createDefaultAgentAccounts(), accounts: usable };
+      this.index = { ...rest, ...createDefaultAgentAccounts(), accounts: usable };
     }
     if (this.unusableRecords.length > 0) {
       this.opts.logger?.warn?.(
@@ -209,9 +209,10 @@ export class AgentAccountsService {
   }
 
   list(): AgentAccountsResponse {
+    const { claude, codex, grok } = this.index.defaults;
     return {
       accounts: this.index.accounts.map((record) => this.accountToApi(record)),
-      defaults: { ...this.index.defaults }
+      defaults: { claude, codex, grok }
     };
   }
 
@@ -392,7 +393,7 @@ export class AgentAccountsService {
               );
               return;
             }
-            if (!(await this.mergeInto(own, shared))) {
+            if (!(await this.mergeInto(own, shared, id))) {
               this.opts.logger?.warn?.(`orphan account home ${agent}/${id} kept: not all of its history could be moved`);
               return;
             }
@@ -518,7 +519,7 @@ export class AgentAccountsService {
       await this.ensureSymlink(join(this.systemGrokHome(), "plugins"), join(home, "plugins"));
       await this.ensureSymlink(join(this.systemGrokHome(), "skills"), join(home, "skills"));
       // Conversation history — every account sees the same resume list.
-      await this.ensureSharedDirSymlink(join(this.systemGrokHome(), "sessions"), join(home, "sessions"));
+      await this.ensureSharedDirSymlink(join(this.systemGrokHome(), "sessions"), join(home, "sessions"), accountId);
       // The global instruction file, slash commands and rules
       // are the owner's and account-agnostic — one copy, edited once, loaded by
       // every account. (`agents/` is deliberately not shared: out of scope.)
@@ -538,7 +539,7 @@ export class AgentAccountsService {
       await this.ensureSharedFileSymlink(join(this.systemClaudeDir(), "settings.json"), join(home, "settings.json"));
       // Conversation history lives in projects/ — share it so every account sees
       // (and appends to) the same "resume session" list.
-      await this.ensureSharedDirSymlink(join(this.systemClaudeDir(), "projects"), join(home, "projects"));
+      await this.ensureSharedDirSymlink(join(this.systemClaudeDir(), "projects"), join(home, "projects"), accountId);
       // The global instructions and slash commands.
       await this.ensureSharedUserFileSymlink(join(this.systemClaudeDir(), "CLAUDE.md"), join(home, "CLAUDE.md"), accountId);
       await this.ensureSharedConfigDirSymlink(join(this.systemClaudeDir(), "commands"), join(home, "commands"), accountId);
@@ -548,7 +549,7 @@ export class AgentAccountsService {
       // by the daemon's hook installer, which follows the symlink.
       await this.ensureSharedFileSymlink(join(this.systemCodexHome(), "config.toml"), join(home, "config.toml"));
       await this.ensureSharedFileSymlink(join(this.systemCodexHome(), "hooks.json"), join(home, "hooks.json"));
-      await this.ensureSharedDirSymlink(join(this.systemCodexHome(), "sessions"), join(home, "sessions"));
+      await this.ensureSharedDirSymlink(join(this.systemCodexHome(), "sessions"), join(home, "sessions"), accountId);
       for (const marker of [".personality_migration", ".sandbox_migration"]) {
         await this.copyIfMissing(join(this.systemCodexHome(), marker), join(home, marker));
       }
@@ -727,8 +728,8 @@ export class AgentAccountsService {
 
   /** Share a conversation-history DIR (Claude projects/, Codex sessions/). If the
    *  home already has its own, best-effort merge its contents into the shared store
-   *  (moving only entries the store lacks), then replace it with the symlink. */
-  private async ensureSharedDirSymlink(target: string, linkPath: string): Promise<void> {
+   *  ({@link mergeInto}), then replace it with the symlink. */
+  private async ensureSharedDirSymlink(target: string, linkPath: string, accountId: string): Promise<void> {
     if (!(await lstat(target).catch(() => null))) return; // no shared store yet
     const st = await lstat(linkPath).catch(() => null);
     if (st) {
@@ -736,7 +737,8 @@ export class AgentAccountsService {
         if ((await readlink(linkPath).catch(() => null)) === target) return; // already shared
         await rm(linkPath, { force: true }).catch(() => undefined);
       } else if (st.isDirectory()) {
-        await this.mergeInto(linkPath, target);
+        if (await samePath(linkPath, target)) return; // the "shared" store IS this account's
+        await this.mergeInto(linkPath, target, accountId);
         if ((await readdir(linkPath).catch(() => ["x"])).length > 0) return; // un-mergeable leftovers — leave as-is
         await rm(linkPath, { recursive: true, force: true }).catch(() => undefined);
       } else {
@@ -795,11 +797,11 @@ export class AgentAccountsService {
   /** Recursively move everything from `src` into `dst`: move whole entries the
    *  store lacks, and for a directory that exists on both sides recurse so
    *  differently-named session files inside a shared project dir all land in the
-   *  store. A same-named file (same session id ⇒ a duplicate) stays as the store has
-   *  it: inside a colliding directory the src copy goes with the subtree, at the top
-   *  level it stays and the caller does not make the link. A directory with an entry
-   *  that could not be moved is kept. Answers whether every move succeeded. */
-  private async mergeInto(src: string, dst: string): Promise<boolean> {
+   *  store. Any other same-named entry stays as the store has it: an identical one is
+   *  dropped from `src`, and one that differs is kept beside the store's as
+   *  `<name>.account-<id8>.bak`. A directory with an entry that could not be moved is
+   *  kept. Answers whether every move succeeded. */
+  private async mergeInto(src: string, dst: string, accountId: string): Promise<boolean> {
     let entries;
     try {
       entries = await readdir(src, { withFileTypes: true });
@@ -820,13 +822,23 @@ export class AgentAccountsService {
           moved = false;
         }
       } else if (e.isDirectory() && dStat.isDirectory()) {
-        if (await this.mergeInto(s, d)) {
-          await rm(s, { recursive: true, force: true }).catch(() => undefined); // drop the now-duplicate-only subtree
+        if (await this.mergeInto(s, d, accountId)) {
+          await rm(s, { recursive: true, force: true }).catch(() => undefined); // drop the emptied subtree
         } else {
           moved = false;
         }
+      } else if (await sameTree(s, d)) {
+        await rm(s, { force: true }).catch(() => undefined);
+      } else {
+        const backup = join(dst, await freeName(dst, `${e.name}.account-${accountPrefix(accountId)}.bak`, true));
+        try {
+          await moveEntry(s, backup);
+          this.opts.logger?.warn?.(`${s} differed from the shared ${d}; the account's copy was kept as ${backup}`);
+        } catch (error) {
+          this.opts.logger?.warn?.(`moving ${s} to ${backup} failed: ${String(error)}`);
+          moved = false;
+        }
       }
-      // else: file/type collision (duplicate) → keep the store's, drop nothing here
     }
     return moved;
   }

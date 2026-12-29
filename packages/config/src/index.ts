@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { isRecord } from "./json.ts";
-import { readRecords, readRecordStore } from "./records.ts";
+import { readRecords, readRecordStore, withCanonicalRepoKeys } from "./records.ts";
 import { KNOWLEDGE_ROOT_GRAPH_ID } from "./knowledge-graphs.ts";
 import { readAccountPolicy, type AccountPolicy } from "./workflows.ts";
 
@@ -1576,7 +1576,8 @@ export function parseSubagentCacheTtlState(value: unknown): SubagentCacheTtlStat
   return parsed.success ? parsed.data : null;
 }
 
-// agent-accounts.json (managed per-agent accounts; daemon-side)
+// agent-accounts.json (managed per-agent accounts; daemon-side). Unknown keys are kept at every
+// level (`passthrough`), so a newer build's survive a rewrite.
 
 export const agentAccountSchema = z.object({
   id: z.string(),
@@ -1587,7 +1588,7 @@ export const agentAccountSchema = z.object({
   needsReauth: z.boolean().default(false),
   createdAt: z.string(),
   importedAt: z.string()
-});
+}).passthrough();
 export const agentAccountsSchema = z.object({
   accounts: z.array(agentAccountSchema).default([]),
   defaults: z
@@ -1596,8 +1597,9 @@ export const agentAccountsSchema = z.object({
       codex: z.string().nullable().default(null),
       grok: z.string().nullable().default(null)
     })
+    .passthrough()
     .default({ claude: null, codex: null, grok: null })
-});
+}).passthrough();
 export type AgentAccountRecord = z.infer<typeof agentAccountSchema>;
 export type AgentAccountsIndex = z.infer<typeof agentAccountsSchema>;
 
@@ -2595,11 +2597,17 @@ export const mergeOutboxEntrySchema = z
   .passthrough();
 export type MergeOutboxEntry = z.infer<typeof mergeOutboxEntrySchema>;
 
+const mergeOutboxDeliverySchema = z.object({ mergeId: z.string().min(1).max(200), seq: z.number().int() });
+/** A merge the parent took lately, and the parent's seq then. */
+export type MergeOutboxDelivery = z.infer<typeof mergeOutboxDeliverySchema>;
+
 export interface MergeOutbox {
   entries: MergeOutboxEntry[];
+  /** Merges delivered lately, oldest first; one that does not read is dropped. */
+  delivered?: MergeOutboxDelivery[];
   /** Entries this build cannot read, kept verbatim for the next rewrite. */
   unreadable: unknown[];
-  /** Every top-level key but `version` and `entries`, exactly as found (a newer build's). */
+  /** Every top-level key but `version`, `entries` and `delivered`, exactly as found (a newer build's). */
   extra?: Record<string, unknown>;
 }
 
@@ -2620,14 +2628,20 @@ export function parseMergeOutbox(value: unknown): MergeOutbox {
     throw new Error("Not a merge outbox (entries is not a list)");
   }
   const { good: entries, bad: unreadable } = readRecords(value.entries, mergeOutboxEntrySchema);
-  const extra = Object.fromEntries(Object.entries(value).filter(([key]) => key !== "version" && key !== "entries"));
-  return { entries, unreadable, extra };
+  const delivered = readRecords(value.delivered, mergeOutboxDeliverySchema).good;
+  const extra = Object.fromEntries(Object.entries(value).filter(([key]) => key !== "version" && key !== "entries" && key !== "delivered"));
+  return { entries, delivered, unreadable, extra };
 }
 
-/** The outbox as written: unknown top-level keys, then readable entries, then the unreadable ones as they came. */
+/** The outbox as written: unknown top-level keys, the readable entries, the unreadable ones as they came, then the late deliveries if any. */
 export function serializeMergeOutbox(outbox: MergeOutbox): string {
   return JSON.stringify(
-    { ...(outbox.extra ?? {}), version: 1, entries: [...outbox.entries, ...outbox.unreadable] },
+    {
+      ...(outbox.extra ?? {}),
+      version: 1,
+      entries: [...outbox.entries, ...outbox.unreadable],
+      ...(outbox.delivered?.length ? { delivered: outbox.delivered } : {})
+    },
     null,
     2
   );
@@ -3003,7 +3017,7 @@ export const browserRecordSchema = z.object({
   viewportMode: z.enum(["desktop", "mobile"]).default("desktop"),
   order: z.number(),
   createdAt: z.string()
-});
+}).passthrough();
 
 export type BrowserRecord = z.infer<typeof browserRecordSchema>;
 
@@ -3237,7 +3251,7 @@ export const todoRecordSchema = z.object({
   body: z.string().default(""),
   createdAt: z.string(),
   updatedAt: z.string()
-});
+}).passthrough();
 export type TodoRecord = z.infer<typeof todoRecordSchema>;
 
 /** A read `todos.json`: the lists, plus what this build cannot use, kept verbatim so every rewrite puts it back. */
@@ -3389,7 +3403,13 @@ export interface SavedPromptsFile {
  * writing an empty library over the user's prompts.
  */
 export function parseSavedPromptsConfig(raw: unknown): SavedPromptsFile {
-  const { records, ...kept } = readRecordStore(raw, "saved prompts", "prompts", savedPromptRecordSchema, ({ id }) => id);
+  const { records, ...kept } = readRecordStore(
+    withCanonicalRepoKeys(raw, "prompts", "id"),
+    "saved prompts",
+    "prompts",
+    savedPromptRecordSchema,
+    ({ id }) => id
+  );
   return { version: 1, prompts: records, ...kept };
 }
 

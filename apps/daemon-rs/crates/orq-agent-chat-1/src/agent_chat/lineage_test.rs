@@ -589,6 +589,27 @@ async fn the_hosts_deadline_refusal_is_retried_under_a_new_command_id_once_its_d
     s.cleanup().await;
 }
 
+/// a merge delivered on a retry is not posted again when its id is repeated after a restart
+#[rt::test]
+async fn a_merge_delivered_on_a_retry_is_not_posted_again_after_a_restart() {
+    let first = idle().await;
+    first.world.refuse_with_deadline(true);
+    assert_eq!(first.merge(json!({ "commandId": "m1" })).await.unwrap().delivery, MergeBackDelivery::Queued);
+    first.world.set_turn_status(200);
+    first.advance(1_000);
+    first.touched().await;
+    assert_eq!(first.world.command_ids(), ["m1", "m1:1"]);
+    first.service.stop().await.unwrap();
+
+    let second = LineageService::new(first.opts.clone());
+    second.load().await;
+    second.attach_api(first.world.clone());
+    let repeated = second.merge_back("child", &json!({ "commandId": "m1" })).await.unwrap();
+    assert_eq!(json::to_value(&repeated), json!({ "parentSessionId": "parent", "delivery": "sent", "mergeId": "m1", "seq": 9 }));
+    assert_eq!(first.world.turn_count(), 2);
+    second.stop().await.unwrap();
+}
+
 /// three deadline refusals a delay apart fail it; Retry then delivers under a fresh id
 #[rt::test]
 async fn three_deadline_refusals_a_delay_apart_fail_it_and_retry_delivers_under_a_fresh_id() {

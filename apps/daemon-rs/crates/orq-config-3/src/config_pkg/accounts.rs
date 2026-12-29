@@ -6,7 +6,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use zod::{Val, z};
 
-// agent-accounts.json (managed per-agent accounts; daemon-side)
+// agent-accounts.json (managed per-agent accounts; daemon-side). Unknown keys are kept at every level (`passthrough`), so a newer
+// build's survive a rewrite.
+
+type Map = json::Map<String, Value>;
 
 string_enum! {
     /// The agents with managed accounts.
@@ -27,7 +30,8 @@ zod::schema! {
         ("needsReauth", z::boolean().default(false)),
         ("createdAt", z::string()),
         ("importedAt", z::string()),
-    ]);
+    ])
+    .passthrough();
 
     pub static AGENT_ACCOUNTS_SCHEMA = z::object([
         ("accounts", z::array(AGENT_ACCOUNT_SCHEMA.clone()).default(json!([]))),
@@ -38,9 +42,11 @@ zod::schema! {
                 ("codex", z::string().nullable().default(Value::Null)),
                 ("grok", z::string().nullable().default(Value::Null)),
             ])
+            .passthrough()
             .default(json!({ "claude": null, "codex": null, "grok": null })),
         ),
-    ]);
+    ])
+    .passthrough();
 }
 
 /// One managed agent account.
@@ -55,6 +61,9 @@ pub struct AgentAccountRecord {
     pub needs_reauth: bool,
     pub created_at: String,
     pub imported_at: String,
+    /// Keys this build does not know, kept on a rewrite.
+    #[serde(flatten)]
+    pub extra: Map,
 }
 
 /// `AgentAccountsIndex["defaults"]`: the default account id per agent; `None`: the system login.
@@ -64,6 +73,9 @@ pub struct AgentAccountDefaults {
     pub claude: Option<String>,
     pub codex: Option<String>,
     pub grok: Option<String>,
+    /// The defaults of agents this build does not know, kept on a rewrite.
+    #[serde(flatten)]
+    pub extra: Map,
 }
 impl AgentAccountDefaults {
     /// `defaults[agent]`.
@@ -90,6 +102,9 @@ impl AgentAccountDefaults {
 pub struct AgentAccountsIndex {
     pub accounts: Vec<AgentAccountRecord>,
     pub defaults: AgentAccountDefaults,
+    /// Keys this build does not know, kept on a rewrite.
+    #[serde(flatten)]
+    pub extra: Map,
 }
 
 /// `agent-accounts.json`, validated; a `ZodError` otherwise.

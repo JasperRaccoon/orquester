@@ -55,12 +55,14 @@ async fn an_unreadable_list_is_kept_and_hides_no_other() {
     let mut newer = stored("newer");
     newer["scope"] = "organization".into();
     newer["colour"] = "red".into();
-    dir.write("todos.json", json!({ "version": 1, "todos": [stored("a"), newer, stored("b")], "theme": "kept" }).to_string());
+    let mut a = stored("a");
+    a["colour"] = "blue".into(); // it reads, with a field this build does not know
+    dir.write("todos.json", json!({ "version": 1, "todos": [a, newer, stored("b")], "theme": "kept" }).to_string());
     let todos = load(&dir.join("todos.json")).await;
     let ids: Vec<String> = todos.list("project", "/w/acme/api").into_iter().map(|todo| todo.id).collect();
     assert_eq!(ids, ["a", "b"]);
     todos.delete("b").await.unwrap();
-    assert_eq!(read_json(&dir.join("todos.json")), json!({ "version": 1, "todos": [stored("a"), newer], "theme": "kept" }));
+    assert_eq!(read_json(&dir.join("todos.json")), json!({ "version": 1, "todos": [a, newer], "theme": "kept" }));
 }
 
 /// "an index that does not parse is moved aside before the first change is written"

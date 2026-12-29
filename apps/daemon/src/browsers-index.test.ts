@@ -26,11 +26,12 @@ const record = (id: string, over: Record<string, unknown> = {}) => ({
 test("a tab this build cannot read does not hide the others, and every rewrite puts it back", async (t) => {
   const { dir, indexFile } = await tempIndex(t);
   const newer = record("newer", { viewportMode: "tablet", zoom: 2 });
-  await writeFile(indexFile, JSON.stringify({ version: 1, browsers: [record("a"), newer, record("b")], theme: "kept" }));
+  const a = record("a", { zoom: 3 }); // it reads, with a field this build does not know
+  await writeFile(indexFile, JSON.stringify({ version: 1, browsers: [a, newer, record("b")], theme: "kept" }));
   const manager = await started(dir, indexFile);
   assert.deepEqual(manager.list().map((tab) => tab.id), ["a", "b"]);
   await manager.close("b");
-  assert.deepEqual(JSON.parse(await readFile(indexFile, "utf8")), { version: 1, browsers: [record("a"), newer], theme: "kept" });
+  assert.deepEqual(JSON.parse(await readFile(indexFile, "utf8")), { version: 1, browsers: [a, newer], theme: "kept" });
 });
 
 test("a tab index that does not parse is moved aside before the first tab is written", async (t) => {

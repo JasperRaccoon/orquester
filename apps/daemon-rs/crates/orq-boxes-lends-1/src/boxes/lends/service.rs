@@ -1429,6 +1429,7 @@ impl AccountLends {
                 needs_reauth: needing_login.contains(lend.account_id.as_str()),
                 created_at: lend.created_at.clone(),
                 imported_at: lend.created_at.clone(),
+                extra: Default::default(),
             });
         }
         let mut content = json::to_value(&index);

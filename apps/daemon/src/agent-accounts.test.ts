@@ -187,6 +187,23 @@ test("an account record this version cannot use neither hides the others nor is 
   assert.equal(saved.accounts.length, 2);
 });
 
+test("what a newer version stored in a usable record, the defaults or the index survives a save, and no answer shows it", async () => {
+  const { base, svc } = await makeService();
+  await svc.importAccount({ content: JSON.stringify({ claudeAiOauth: { accessToken: "t" } }), label: "Work" });
+  const index = join(base, "agent-accounts.json");
+  const file = JSON.parse(await readFile(index, "utf8"));
+  Object.assign(file, { theme: "x-top" });
+  Object.assign(file.accounts[0], { region: "x-region" });
+  Object.assign(file.defaults, { newer: "x-default" });
+  await writeFile(index, JSON.stringify(file));
+
+  const { svc: next } = await makeService({ base });
+  const answer = await next.setDefaults({ claude: null });
+  assert.doesNotMatch(JSON.stringify(answer), /x-/);
+  file.defaults.claude = null;
+  assert.deepEqual(JSON.parse(await readFile(index, "utf8")), file);
+});
+
 test("an accounts index that cannot be read refuses changes instead of being replaced", async () => {
   const { base } = await makeService();
   await mkdir(join(base, "agent-accounts.json")); // reading it fails with EISDIR, whoever runs the test
@@ -460,6 +477,38 @@ test("shared history recursively merges a COLLIDING project dir, then symlinks",
   assert.equal(await readFile(join(base, ".claude", "projects", "P", "s2.jsonl"), "utf8"), "acct"); // account's merged in
   assert.equal(await readFile(join(home, "projects", "P", "s1.jsonl"), "utf8"), "sys");
   assert.equal(await readFile(join(base, ".claude", "projects", "Q", "s3.jsonl"), "utf8"), "other project");
+});
+
+test("a transcript that differs from the shared copy of the same name is kept beside it, and an identical one is dropped", async () => {
+  const warnings: string[] = [];
+  const { base, svc } = await makeService({ warnings });
+  const shared = join(base, ".claude", "projects", "P");
+  await mkdir(shared, { recursive: true });
+  await writeFile(join(shared, "s.jsonl"), "shared");
+  await writeFile(join(shared, "same.jsonl"), "same");
+  const acct = await svc.importAccount({ content: JSON.stringify({ claudeAiOauth: { accessToken: "t" } }), label: "L" });
+  const home = svc.homePath("claude", acct.id);
+  await mkdir(join(home, "projects", "P"), { recursive: true });
+  await writeFile(join(home, "projects", "P", "s.jsonl"), "the account's");
+  await writeFile(join(home, "projects", "P", "same.jsonl"), "same");
+  await svc.resolveLaunchEnv("claude", acct.id);
+  const kept = `s.jsonl.account-${acct.id.slice(0, 8)}.bak`;
+  assert.deepEqual((await readdir(shared)).sort(), ["s.jsonl", kept, "same.jsonl"]);
+  assert.equal(await readFile(join(shared, "s.jsonl"), "utf8"), "shared");
+  assert.equal(await readFile(join(shared, kept), "utf8"), "the account's");
+  assert.equal((await lstat(join(home, "projects"))).isSymbolicLink(), true);
+  assert.ok(warnings.some((line) => line.includes(kept)), JSON.stringify(warnings));
+});
+
+test("an account home the daemon user's own ~/.claude names keeps its transcripts", async () => {
+  const { base, svc } = await makeService();
+  const acct = await svc.importAccount({ content: JSON.stringify({ claudeAiOauth: { accessToken: "t" } }), label: "L" });
+  const home = svc.homePath("claude", acct.id);
+  await mkdir(join(home, "projects", "P"), { recursive: true });
+  await writeFile(join(home, "projects", "P", "s.jsonl"), "only copy");
+  await symlink(home, join(base, ".claude"));
+  await svc.resolveLaunchEnv("claude", acct.id);
+  assert.equal(await readFile(join(home, "projects", "P", "s.jsonl"), "utf8"), "only copy");
 });
 
 const GROK_BLOB = JSON.stringify({

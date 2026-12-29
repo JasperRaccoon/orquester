@@ -447,6 +447,28 @@ describe("merge back", () => {
     await cleanup();
   });
 
+  it("a merge delivered on a retry is not posted again when its id is repeated after a restart", async () => {
+    const first = await setup();
+    first.world.refuseWithDeadline();
+    assert.equal((await first.service.mergeBack("child", { commandId: "m1" })).delivery, "queued");
+    first.world.setTurnStatus(200);
+    first.advance(1_000);
+    first.world.touch("parent");
+    await first.service.whenIdle();
+    assert.deepEqual(first.world.turns.map((turn) => turn.body.commandId), ["m1", "m1:1"]);
+    await first.service.stop();
+
+    const second = first.make();
+    await second.load();
+    second.attachApi(first.world.api);
+    assert.deepEqual(await second.mergeBack("child", { commandId: "m1" }), {
+      parentSessionId: "parent", delivery: "sent", mergeId: "m1", seq: 9
+    });
+    assert.equal(first.world.turns.length, 2);
+    await second.stop();
+    await first.cleanup();
+  });
+
   it("three deadline refusals a delay apart fail it; Retry then delivers under a fresh id", async () => {
     const { world, service, published, advance, cleanup } = await setup({ parentBusy: true });
     await service.mergeBack("child", { commandId: "m1" });

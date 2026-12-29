@@ -36,12 +36,14 @@ async fn an_unreadable_tab_is_kept_and_hides_no_other() {
     let mut newer = record("newer");
     newer["viewportMode"] = "tablet".into();
     newer["zoom"] = 2.into();
-    dir.write("browsers.json", json!({ "version": 1, "browsers": [record("a"), newer, record("b")], "theme": "kept" }).to_string());
+    let mut a = record("a");
+    a["zoom"] = 3.into(); // it reads, with a field this build does not know
+    dir.write("browsers.json", json!({ "version": 1, "browsers": [a, newer, record("b")], "theme": "kept" }).to_string());
     let manager = started(&dir).await;
     let ids: Vec<String> = manager.list(None).into_iter().map(|tab| tab.id).collect();
     assert_eq!(ids, ["a", "b"]);
     manager.close("b").await.unwrap();
-    assert_eq!(index_of(&dir).await, json!({ "version": 1, "browsers": [record("a"), newer], "theme": "kept" }));
+    assert_eq!(index_of(&dir).await, json!({ "version": 1, "browsers": [a, newer], "theme": "kept" }));
 }
 
 /// a tab index that does not parse is moved aside before the first tab is written

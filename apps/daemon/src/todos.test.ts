@@ -43,12 +43,13 @@ test("a list this build cannot read does not hide the others, and every rewrite 
   t.after(() => rm(dir, { recursive: true, force: true }));
   const indexPath = join(dir, "todos.json");
   const newer = record("newer", { scope: "organization", colour: "red" });
-  await writeFile(indexPath, JSON.stringify({ version: 1, todos: [record("a"), newer, record("b")], theme: "kept" }));
+  const a = record("a", { colour: "blue" }); // it reads, with a field this build does not know
+  await writeFile(indexPath, JSON.stringify({ version: 1, todos: [a, newer, record("b")], theme: "kept" }));
   const todos = new TodoListManager(indexPath, { warn() {} });
   await todos.load();
   assert.deepEqual(todos.list("project", "/w/acme/api").map((todo) => todo.id), ["a", "b"]);
   await todos.delete("b");
-  assert.deepEqual(JSON.parse(await readFile(indexPath, "utf8")), { version: 1, todos: [record("a"), newer], theme: "kept" });
+  assert.deepEqual(JSON.parse(await readFile(indexPath, "utf8")), { version: 1, todos: [a, newer], theme: "kept" });
 });
 
 test("a list whose project or name is no text is refused and not created", async (t) => {
@@ -97,6 +98,7 @@ test("an index that cannot be read refuses every change until the next start", a
   await todos.load();
   for (const change of [
     () => todos.create("project", "/w/acme/api", "new"),
+    () => todos.create("project", "/w/acme/api", 5 as unknown as string),
     () => todos.update("a", { name: "x" }),
     () => todos.delete("a")
   ]) {

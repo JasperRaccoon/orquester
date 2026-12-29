@@ -125,7 +125,8 @@ impl TodoListManager {
         }
     }
 
-    fn require_writable(&self) -> Result<()> {
+    /// 503 [`TodoError`] when the lists are read-only in this run.
+    pub fn require_writable(&self) -> Result<()> {
         if self.blocked.get() {
             return Err(TodoError::new(503, "The to-do lists file could not be read, so nothing can be changed until the daemon restarts.").into());
         }
@@ -200,6 +201,7 @@ impl TodoListManager {
             body: String::new(),
             created_at: now.clone(),
             updated_at: now,
+            extra: Map::new(),
         };
         let id = record.id.clone();
         let record = Rc::new(RefCell::new(record));

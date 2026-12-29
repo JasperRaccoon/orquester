@@ -33,7 +33,7 @@ use orq_api_agent_chat_13::api_pkg::agent_chat::{
     merge_back_context, parse_caused_by, parse_merge_back_message, parse_thread_message,
 };
 use orq_config_3::config_pkg::{
-    CausedByRecord, InteractionModeRecord, MergeOutbox, MergeOutboxEntry, MergeOutboxEntryKind, MergeOutboxEntryState, parse_merge_outbox,
+    CausedByRecord, InteractionModeRecord, MergeOutbox, MergeOutboxDelivery, MergeOutboxEntry, MergeOutboxEntryKind, MergeOutboxEntryState, parse_merge_outbox,
     serialize_merge_outbox,
 };
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonApi, DaemonMethod, DaemonRequestOptions};
@@ -284,7 +284,7 @@ pub struct LineageService {
     api: RefCell<Option<Rc<dyn DaemonApi>>>,
     /// The outbox's readable entries, oldest first.
     entries: RefCell<Vec<SharedEntry>>,
-    /// The rest of the outbox (its `entries` stay empty here), written back as found.
+    /// The rest of the outbox (its `entries` and `delivered` stay empty here), written back as found.
     outbox_rest: RefCell<MergeOutbox>,
     /// Why the outbox may not be written this run (it could not be read), or `None`.
     read_only: RefCell<Option<String>>,
@@ -306,7 +306,8 @@ pub struct LineageService {
     listener: RefCell<Option<Rc<dyn DeliveryListener>>>,
     /// When a merge refused by a deadline may be tried again (epoch ms): never back to back.
     retry_at: RefCell<IndexMap<String, i64>>,
-    /// Merges delivered lately and the parent's seq then, for an action that arrives after.
+    /// Merges delivered lately and the parent's seq then, for an action or a repeated merge that arrives after; kept in the outbox, so a
+    /// restart does not forget them.
     delivered: RefCell<IndexMap<String, i64>>,
 }
 
@@ -349,6 +350,7 @@ impl LineageService {
     pub async fn load(&self) {
         self.entries.take();
         self.outbox_rest.take();
+        self.delivered.take();
         self.read_only.take();
         let file = &self.opts.outbox_file;
         let text = match fs::read_file_to_string(file).await {
@@ -364,6 +366,8 @@ impl LineageService {
             Ok(mut outbox) => {
                 let entries = std::mem::take(&mut outbox.entries);
                 self.entries.replace(entries.into_iter().map(share).collect());
+                let delivered = std::mem::take(&mut outbox.delivered);
+                self.delivered.replace(delivered.into_iter().map(|merge| (merge.merge_id, merge.seq)).collect());
                 self.outbox_rest.replace(outbox);
             }
             Err(error) => {
@@ -1254,7 +1258,8 @@ impl LineageService {
         }
         self.entries.borrow().iter().for_each(|entry| entry.borrow().note_keys());
         let entries = self.entries.borrow().iter().map(copy).collect();
-        let snapshot = serialize_merge_outbox(&MergeOutbox { entries, ..self.outbox_rest.borrow().clone() });
+        let delivered = self.delivered.borrow().iter().map(|(merge_id, seq)| MergeOutboxDelivery { merge_id: merge_id.clone(), seq: *seq }).collect();
+        let snapshot = serialize_merge_outbox(&MergeOutbox { entries, delivered, ..self.outbox_rest.borrow().clone() });
         let before = self.writes.borrow().clone();
         self.pending_writes.set(self.pending_writes.get() + 1);
         let this = self.clone();
@@ -1341,7 +1346,7 @@ enum Delivery {
 /// failed for the user to deliver or discard.
 pub const MAX_DRAIN_ATTEMPTS: i64 = 3;
 
-/// How many delivered merges are remembered for a late deliver/discard on them.
+/// How many delivered merges are remembered for a late deliver/discard on them, or the same merge sent again.
 const DELIVERED_MEMORY: usize = 256;
 
 /// The longest merge id a caller may choose (UTF-16 units): room is left for an attempt suffix.

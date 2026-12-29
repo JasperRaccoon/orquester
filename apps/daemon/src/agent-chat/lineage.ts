@@ -226,6 +226,7 @@ export class LineageService {
     }
     try {
       this.outbox = parseMergeOutbox(JSON.parse(text) as unknown);
+      for (const { mergeId, seq } of this.outbox.delivered ?? []) this.delivered.set(mergeId, seq);
     } catch (error) {
       const aside = `${this.opts.outboxFile}.corrupt-${(this.opts.now?.() ?? new Date()).toISOString().replace(/[:.]/g, "-")}`;
       try {
@@ -805,7 +806,10 @@ export class LineageService {
     entry.error = message.slice(0, 2_000);
     this.retryAt.set(entry.mergeId, this.nowMs() + (this.opts.retryDelayMs ?? this.opts.recheckMs ?? DEFAULT_RECHECK_MS));
   }
-  /** Merges delivered lately and the parent's seq then, for an action that arrives after. */
+  /**
+   * Merges delivered lately and the parent's seq then, for an action or a repeated merge that
+   * arrives after; kept in the outbox, so a restart does not forget them.
+   */
   private readonly delivered = new Map<string, number>();
 
   private drainAll(): void {
@@ -930,7 +934,8 @@ export class LineageService {
   private persist(touched: readonly string[]): Promise<boolean> {
     this.publish(touched);
     if (this.readOnly !== null) return Promise.resolve(false);
-    const snapshot = serializeMergeOutbox(this.outbox);
+    const delivered = [...this.delivered].map(([mergeId, seq]) => ({ mergeId, seq }));
+    const snapshot = serializeMergeOutbox({ ...this.outbox, delivered });
     const attempt = this.writes.then(() =>
       atomicWriteFile(this.opts.outboxFile, snapshot).then(
         () => true,
@@ -962,7 +967,7 @@ type Delivery =
  */
 export const MAX_DRAIN_ATTEMPTS = 3;
 
-/** How many delivered merges are remembered for a late deliver/discard on them. */
+/** How many delivered merges are remembered for a late deliver/discard on them, or the same merge sent again. */
 const DELIVERED_MEMORY = 256;
 
 /** The longest merge id a caller may choose: room is left for an attempt suffix. */

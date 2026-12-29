@@ -126,6 +126,10 @@ test("the merge outbox keeps unreadable entries and unknown fields for the next 
   const withExtra = parseMergeOutbox({ version: 1, entries: [], note: "newer" });
   assert.deepEqual(withExtra.extra, { note: "newer" });
   assert.deepEqual(JSON.parse(serializeMergeOutbox(withExtra)), { note: "newer", version: 1, entries: [] });
+  // The late deliveries round-trip; one that does not read is dropped.
+  const late = parseMergeOutbox({ version: 1, entries: [], delivered: [{ mergeId: "m0", seq: 4 }, { mergeId: "m1" }, 3] });
+  assert.deepEqual(JSON.parse(serializeMergeOutbox(late)), { version: 1, entries: [], delivered: [{ mergeId: "m0", seq: 4 }] });
+  assert.deepEqual(parseMergeOutbox({ entries: [], delivered: "no" }).delivered, []);
 });
 
 test("a lineage's delegation depth persists, and a bad one is dropped on its own", () => {

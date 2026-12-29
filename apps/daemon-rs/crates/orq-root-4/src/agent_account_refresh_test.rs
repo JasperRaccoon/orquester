@@ -20,6 +20,7 @@ fn rec(id: &str, agent: AgentAccountAgent) -> AgentAccountRecord {
         needs_reauth: false,
         created_at: "t".into(),
         imported_at: "t".into(),
+        extra: Default::default(),
     }
 }
 fn set(ids: &[&str]) -> IndexSet<String> {

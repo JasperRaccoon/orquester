@@ -118,6 +118,10 @@ fn the_merge_outbox_keeps_unreadable_entries_and_unknown_fields() {
     let with_extra = parse_merge_outbox(&json!({ "version": 1, "entries": [], "note": "newer" })).unwrap();
     same(&with_extra.extra, json!({ "note": "newer" }));
     same(&json::parse(&serialize_merge_outbox(&with_extra)).unwrap(), json!({ "note": "newer", "version": 1, "entries": [] }));
+    // The late deliveries round-trip; one that does not read is dropped.
+    let late = parse_merge_outbox(&json!({ "version": 1, "entries": [], "delivered": [{ "mergeId": "m0", "seq": 4 }, { "mergeId": "m1" }, 3] })).unwrap();
+    same(&json::parse(&serialize_merge_outbox(&late)).unwrap(), json!({ "version": 1, "entries": [], "delivered": [{ "mergeId": "m0", "seq": 4 }] }));
+    assert_eq!(parse_merge_outbox(&json!({ "entries": [], "delivered": "no" })).unwrap().delivered, []);
 }
 
 /// a lineage's delegation depth persists, and a bad one is dropped on its own

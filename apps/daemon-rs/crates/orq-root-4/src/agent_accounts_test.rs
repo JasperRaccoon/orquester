@@ -290,6 +290,25 @@ async fn an_unusable_record_is_kept() {
     assert_eq!((saved.len(), saved.contains(&newer)), (2, true));
 }
 
+/// what a newer version stored in a usable record, the defaults or the index survives a save, and no answer shows it
+#[rt::test]
+async fn unknown_fields_survive_a_save() {
+    let (base, svc) = make_service().await;
+    import(&svc, &claude_blob("t"), "Work").await;
+    let index = base.join("agent-accounts.json");
+    let mut file = read_json(&index);
+    file["theme"] = "x-top".into();
+    file["accounts"][0]["region"] = "x-region".into();
+    file["defaults"]["newer"] = "x-default".into();
+    write(&index, file.to_string());
+
+    let next = restarted(&base).await;
+    let answer = next.set_defaults(SetAgentAccountDefaultsRequest { claude: Some(None), ..Default::default() }).await.unwrap();
+    assert!(!json::to_value(&answer).to_string().contains("x-"));
+    file["defaults"]["claude"] = Value::Null;
+    assert_eq!(read_json(&index), file);
+}
+
 /// an accounts index that cannot be read refuses changes instead of being replaced
 #[rt::test]
 async fn an_unreadable_index_is_not_replaced() {
@@ -572,6 +591,42 @@ async fn a_colliding_project_dir_is_merged() {
     assert_eq!(text(&base.join(".claude/projects/P/s2.jsonl")), "acct", "the account's merged in");
     assert_eq!(text(&join(&[&home, "projects/P/s1.jsonl"])), "sys");
     assert_eq!(text(&base.join(".claude/projects/Q/s3.jsonl")), "other project");
+}
+
+/// a transcript that differs from the shared copy of the same name is kept beside it, and an identical one is dropped
+#[rt::test]
+async fn a_differing_transcript_is_kept_beside_the_shared_one() {
+    let base = temp_dir("orq-histd-");
+    let warnings = Rc::new(Warnings::default());
+    let svc = service_logging(&base, || 1, Some(warnings.clone()));
+    svc.init().await.unwrap();
+    base.write(".claude/projects/P/s.jsonl", "shared");
+    base.write(".claude/projects/P/same.jsonl", "same");
+    let acct = import(&svc, &claude_blob("t"), "L").await;
+    let home = svc.home_path("claude", &acct.id);
+    write(&join(&[&home, "projects/P/s.jsonl"]), "the account's");
+    write(&join(&[&home, "projects/P/same.jsonl"]), "same");
+    svc.resolve_launch_env("claude", Some(&acct.id)).await.unwrap();
+    let kept = format!("s.jsonl.account-{}.bak", &acct.id[..8]);
+    let shared = base.join(".claude/projects/P");
+    assert_eq!(sorted(sync::readdir(&shared).unwrap()), ["s.jsonl", kept.as_str(), "same.jsonl"]);
+    assert_eq!(text(&join(&[&shared, "s.jsonl"])), "shared");
+    assert_eq!(text(&join(&[&shared, &kept])), "the account's");
+    assert!(is_link(&join(&[&home, "projects"])));
+    assert!(warnings.0.borrow().iter().any(|line| line.contains(&kept)), "{:?}", warnings.0.borrow());
+}
+
+/// an account home the daemon user's own ~/.claude names keeps its transcripts
+#[rt::test]
+async fn the_daemon_users_own_home_keeps_its_transcripts() {
+    let (base, svc) = make_service().await;
+    let acct = import(&svc, &claude_blob("t"), "L").await;
+    let home = svc.home_path("claude", &acct.id);
+    let transcript = join(&[&home, "projects/P/s.jsonl"]);
+    write(&transcript, "only copy");
+    sync::symlink(&home, &base.join(".claude")).unwrap();
+    svc.resolve_launch_env("claude", Some(&acct.id)).await.unwrap();
+    assert_eq!(text(&transcript), "only copy");
 }
 
 const GROK_KEY: &str = "https://auth.x.ai::b1a00492-073a-47ea-816f-4c329264a828";

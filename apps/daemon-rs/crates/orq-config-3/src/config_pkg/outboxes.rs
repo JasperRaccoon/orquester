@@ -141,13 +141,27 @@ rt::keys_as_set!(MergeOutboxEntry: [
     "interactionMode", "attachments", "held", "error",
 ]);
 
+zod::schema! {
+    static MERGE_OUTBOX_DELIVERY_SCHEMA = z::object([("mergeId", z::string().min(1).max(200)), ("seq", z::number().int())]);
+}
+/// A merge the parent took lately, and the parent's seq then.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MergeOutboxDelivery {
+    pub merge_id: String,
+    #[serde(with = "rt::serde_ext::int")]
+    pub seq: i64,
+}
+
 /// A read merge outbox. Not serialised as is: `serialize_merge_outbox`.
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct MergeOutbox {
     pub entries: Vec<MergeOutboxEntry>,
+    /// Merges delivered lately, oldest first; one that does not read is dropped.
+    pub delivered: Vec<MergeOutboxDelivery>,
     /// Entries this build cannot read, kept verbatim for the next rewrite.
     pub unreadable: Vec<Value>,
-    /// Every top-level key but `version` and `entries`, exactly as found (a newer build's).
+    /// Every top-level key but `version`, `entries` and `delivered`, exactly as found (a newer build's).
     pub extra: Option<Map>,
 }
 
@@ -162,14 +176,18 @@ pub fn parse_merge_outbox(value: &Value) -> rt::Result<MergeOutbox> {
         return Err(Error::new("Not a merge outbox (entries is not a list)"));
     }
     let (entries, unreadable) = read_records(record.get("entries"), &MERGE_OUTBOX_ENTRY_SCHEMA, |_: &MergeOutboxEntry| true);
-    Ok(MergeOutbox { entries, unreadable, extra: Some(without_keys(record, &["version", "entries"])) })
+    let (delivered, _) = read_records(record.get("delivered"), &MERGE_OUTBOX_DELIVERY_SCHEMA, |_: &MergeOutboxDelivery| true);
+    Ok(MergeOutbox { entries, delivered, unreadable, extra: Some(without_keys(record, &["version", "entries", "delivered"])) })
 }
 
-/// The outbox as written: unknown top-level keys, then readable entries, then the unreadable ones as they came.
+/// The outbox as written: unknown top-level keys, the readable entries, the unreadable ones as they came, then the late deliveries if any.
 pub fn serialize_merge_outbox(outbox: &MergeOutbox) -> String {
     let mut document = outbox.extra.clone().unwrap_or_default();
     document.insert("version".into(), 1.into());
     document.insert("entries".into(), with_unread(&outbox.entries, &outbox.unreadable));
+    if !outbox.delivered.is_empty() {
+        document.insert("delivered".into(), json::to_value(&outbox.delivered));
+    }
     json::stringify_pretty(&document, 2)
 }
 

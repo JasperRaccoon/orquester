@@ -1,6 +1,6 @@
 //! Port of packages/config/src/index.ts: `browsers.json`, `desktops.json`, `todos.json`, `recent-projects.json`,
 //! `saved-prompts.json` and `push.json`.
-use orq_config_1::config_pkg::records::{iso_datetime, read_record_store, read_records};
+use orq_config_1::config_pkg::records::{iso_datetime, read_record_store, read_records, with_canonical_repo_keys};
 use indexmap::IndexMap;
 use rt::json::{self, Value};
 use rt::{Error, num, string_enum};
@@ -32,7 +32,8 @@ zod::schema! {
         ("viewportMode", z::enum_(["desktop", "mobile"]).default("desktop")),
         ("order", z::number()),
         ("createdAt", z::string()),
-    ]);
+    ])
+    .passthrough();
 }
 
 /// One persisted browser tab. The Chromium PROCESS does not survive a daemon restart, only the tab record does; the first
@@ -47,6 +48,9 @@ pub struct BrowserRecord {
     pub viewport_mode: BrowserViewportMode,
     pub order: f64,
     pub created_at: String,
+    /// Keys this build does not know, kept on a rewrite.
+    #[serde(flatten)]
+    pub extra: Map,
 }
 
 /// A read `browsers.json`: the tabs, plus what this build cannot use, kept verbatim so every rewrite puts it back.
@@ -371,7 +375,8 @@ zod::schema! {
         ("body", z::string().default("")),
         ("createdAt", z::string()),
         ("updatedAt", z::string()),
-    ]);
+    ])
+    .passthrough();
 }
 
 /// One to-do list.
@@ -385,6 +390,9 @@ pub struct TodoRecord {
     pub body: String,
     pub created_at: String,
     pub updated_at: String,
+    /// Keys this build does not know, kept on a rewrite.
+    #[serde(flatten)]
+    pub extra: Map,
 }
 
 /// A read `todos.json`: the lists, plus what this build cannot use, kept verbatim so every rewrite puts it back.
@@ -575,9 +583,10 @@ pub struct SavedPromptsFile {
 /// Entry-wise tolerant: a record that fails its schema is set aside in `rejected`. The OUTER shape is still an error, a
 /// `version` other than 1 included: the daemon then moves the file aside rather than writing an empty library over it.
 pub fn parse_saved_prompts_config(raw: &Value) -> rt::Result<SavedPromptsFile> {
+    let raw = with_canonical_repo_keys(raw, "prompts", &["id"]);
     let mut ids = HashSet::new();
     let (prompts, rejected, extra) =
-        read_record_store(raw, "saved prompts", "prompts", &SAVED_PROMPT_RECORD_SCHEMA, |record: &SavedPromptRecord| ids.insert(record.id.clone()))?;
+        read_record_store(&raw, "saved prompts", "prompts", &SAVED_PROMPT_RECORD_SCHEMA, |record: &SavedPromptRecord| ids.insert(record.id.clone()))?;
     Ok(SavedPromptsFile { version: 1, prompts, rejected, extra })
 }
 
