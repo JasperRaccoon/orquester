@@ -11,10 +11,9 @@
  * daemon's code and message only.
  */
 
-import { request as httpRequest } from "node:http";
-
 import type { AgentTokenGrant, BoxSyncScope, BoxTranscriptRequest } from "../../boxes/contracts.ts";
-import { agentHostAuthValue, daemonRoutesForHost, type BoxSyncRequest, type BoxTokenRequest } from "../host-protocol.ts";
+import { postToDaemon } from "../daemon-request.ts";
+import { daemonRoutesForHost, type BoxSyncRequest, type BoxTokenRequest } from "../host-protocol.ts";
 
 /** The token broker, as a box launch sees it. */
 export interface BoxTokenSource {
@@ -64,96 +63,49 @@ interface DaemonCallOptions {
   token: string;
 }
 
-/** POST `body` to `path`; resolves the 200 answer's JSON, rejects with {@link BoxDaemonCallError}. */
-function postJson(
+/** POST `payload` to `path`; resolves the 200 answer's JSON, rejects with {@link BoxDaemonCallError}. */
+async function postJson(
   options: DaemonCallOptions,
   path: string,
-  body: unknown,
+  payload: unknown,
   timeoutMs: number,
   signal: AbortSignal | undefined,
   what: string
 ): Promise<unknown> {
-  return new Promise<unknown>((resolve, reject) => {
-    const payload = JSON.stringify(body);
-    let settled = false;
-    const settle = (fn: () => void): void => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      signal?.removeEventListener("abort", onAbort);
-      fn();
-    };
-    const req = httpRequest(
-      {
-        socketPath: options.socketPath(),
-        agent: false,
-        path,
-        method: "POST",
-        headers: {
-          host: "daemon.localhost",
-          authorization: agentHostAuthValue(options.token),
-          "content-type": "application/json",
-          "content-length": String(Buffer.byteLength(payload))
-        }
-      },
-      (res) => {
-        const chunks: Buffer[] = [];
-        let received = 0;
-        res.on("data", (chunk: Buffer) => {
-          received += chunk.length;
-          if (received > MAX_RESPONSE_BYTES) {
-            res.destroy();
-            settle(() => reject(new BoxDaemonCallError("UNAVAILABLE", `Orquester's answer to ${what} was too large.`, null)));
-            return;
-          }
-          chunks.push(chunk);
-        });
-        res.on("error", () =>
-          settle(() => reject(new BoxDaemonCallError("UNAVAILABLE", `Orquester's answer to ${what} was cut off.`, null)))
-        );
-        res.on("end", () => {
-          let parsed: unknown = null;
-          try {
-            const text = Buffer.concat(chunks).toString("utf8");
-            parsed = text.length === 0 ? null : JSON.parse(text);
-          } catch {
-            parsed = null;
-          }
-          const status = res.statusCode ?? 502;
-          if (status >= 200 && status < 300) {
-            settle(() => resolve(parsed));
-            return;
-          }
-          const code = isRecord(parsed) && typeof parsed.code === "string" ? parsed.code : status === 404 ? "NOT_SUPPORTED" : "UNAVAILABLE";
-          const message =
-            isRecord(parsed) && typeof parsed.message === "string"
-              ? parsed.message
-              : status === 404
-                ? `This Orquester build cannot ${what} for a box.`
-                : `Orquester answered ${status} to ${what}.`;
-          settle(() => reject(new BoxDaemonCallError(code, message, status)));
-        });
-      }
-    );
-    // Heard from the start: a request destroyed before it has a socket still fails with "socket hang up".
-    req.on("error", (error) =>
-      settle(() => reject(new BoxDaemonCallError("UNAVAILABLE", `Orquester could not be reached to ${what}: ${error.message}`, null)))
-    );
-    const timer = setTimeout(() => {
-      req.destroy();
-      settle(() => reject(new BoxDaemonCallError("TIMEOUT", `Orquester did not ${what} in time.`, null)));
-    }, timeoutMs);
-    const onAbort = (): void => {
-      req.destroy();
-      settle(() => reject(new BoxDaemonCallError("ABORTED", `Stopped waiting for Orquester to ${what}.`, null)));
-    };
-    if (signal?.aborted) {
-      onAbort();
-      return;
-    }
-    signal?.addEventListener("abort", onAbort, { once: true });
-    req.end(payload);
+  const answer = await postToDaemon({
+    socketPath: options.socketPath(),
+    token: options.token,
+    path,
+    payload,
+    maxBytes: MAX_RESPONSE_BYTES,
+    timeoutMs,
+    ...(signal ? { signal } : {})
   });
+  switch (answer.kind) {
+    case "too-large":
+      throw new BoxDaemonCallError("UNAVAILABLE", `Orquester's answer to ${what} was too large.`, null);
+    case "cut-off":
+      throw new BoxDaemonCallError("UNAVAILABLE", `Orquester's answer to ${what} was cut off.`, null);
+    case "timeout":
+      throw new BoxDaemonCallError("TIMEOUT", `Orquester did not ${what} in time.`, null);
+    case "aborted":
+      throw new BoxDaemonCallError("ABORTED", `Stopped waiting for Orquester to ${what}.`, null);
+    case "unreachable":
+      throw new BoxDaemonCallError("UNAVAILABLE", `Orquester could not be reached to ${what}: ${answer.message}`, null);
+  }
+  const { status, body } = answer;
+  if (status >= 200 && status < 300) return body;
+  const refusal = isRecord(body) ? body : {};
+  const missing = status === 404;
+  throw new BoxDaemonCallError(
+    typeof refusal.code === "string" ? refusal.code : missing ? "NOT_SUPPORTED" : "UNAVAILABLE",
+    typeof refusal.message === "string"
+      ? refusal.message
+      : missing
+        ? `This Orquester build cannot ${what} for a box.`
+        : `Orquester answered ${status} to ${what}.`,
+    status
+  );
 }
 
 /** An `AgentTokenGrant` off the wire, field-wise; null when it is not one. */

@@ -4,6 +4,7 @@
 use super::*;
 use rt::net::{Server, ServerOptions, Socket, create_server};
 use rt::testing::{TempDir, temp_dir};
+use std::cell::RefCell;
 
 /// A stand-in daemon that does `answer` once the whole request arrived, and what it was sent.
 async fn daemon(dir: &TempDir, answer: impl Fn(&Socket) + 'static) -> (Server, Rc<RefCell<String>>) {

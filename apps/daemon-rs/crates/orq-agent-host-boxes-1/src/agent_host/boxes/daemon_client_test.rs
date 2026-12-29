@@ -1,10 +1,12 @@
 //! Port of apps/daemon/src/agent-host/boxes/daemon-client.test.ts
 use super::*;
+use orq_agent_host_support_1::agent_host::host_protocol::agent_host_auth_value;
 use orq_boxes_1::boxes::contracts::{BoxAgentId, BoxSyncAgent};
 use rt::http::{Server, ServerResponse, create_server};
 use rt::path;
 use rt::testing::{TempDir, temp_dir};
 use serde_json::json;
+use std::cell::RefCell;
 
 #[derive(Clone)]
 struct Seen {

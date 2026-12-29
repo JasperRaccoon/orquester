@@ -566,6 +566,7 @@ apps/daemon/src/desktops/x11/protocol.ts	orq-desktops-x11-1	src/desktops/x11/pro
 apps/daemon/src/desktops/x11/xauth.ts	orq-desktops-x11-1	src/desktops/x11/xauth.rs
 apps/daemon/src/desktops/x11/xres.ts	orq-desktops-x11-1	src/desktops/x11/xres.rs
 apps/daemon/src/desktops/x11/xtest.ts	orq-desktops-x11-1	src/desktops/x11/xtest.rs
+apps/daemon/src/agent-host/daemon-request.ts	orq-agent-host-support-1	src/agent_host/daemon_request.rs
 apps/daemon/src/agent-host/host-protocol.ts	orq-agent-host-support-1	src/agent_host/host_protocol.rs
 apps/daemon/src/agent-host/store/files.ts	orq-agent-host-support-1	src/agent_host/store/files.rs
 apps/daemon/src/agent-host/store/raw-log.ts	orq-agent-host-support-1	src/agent_host/store/raw_log.rs
@@ -1116,7 +1117,6 @@ apps/daemon/src/agent-host/orchestration/retire.ts	orq-agent-host-store-1	src/ag
 apps/daemon/src/agent-host/orchestration/version-gate.ts	orq-agent-host-store-1	src/agent_host/orchestration/version_gate.rs
 apps/daemon/src/agent-host/store/attachments.ts	orq-agent-host-store-1	src/agent_host/store/attachments.rs
 apps/daemon/src/agent-host/store/binding.ts	orq-agent-host-store-1	src/agent_host/store/binding.rs
-apps/daemon/src/agent-host/store/head.ts	orq-agent-host-store-1	src/agent_host/store/head.rs
 apps/daemon/src/agent-host/store/index.ts	orq-agent-host-store-1	src/agent_host/store/mod.rs
 apps/daemon/src/agent-host/store/replay-cursors.ts	orq-agent-host-store-1	src/agent_host/store/replay_cursors.rs
 apps/daemon/src/agent-host/store/testing.ts	orq-agent-host-store-1	src/agent_host/store/store_testing.rs

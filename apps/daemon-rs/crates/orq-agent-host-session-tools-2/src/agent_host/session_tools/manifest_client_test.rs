@@ -4,9 +4,11 @@
 //! the route (its generic route-miss 404) → the legacy definitions; a thread it has no tab for → none; anything else → unavailable (the
 //! fallback list).
 use super::*;
-use rt::http::{Server, ServerResponse, create_server};
+use rt::buffer;
+use rt::http::{HttpHeaders, Server, ServerResponse, create_server};
 use rt::testing::{TempDir, temp_dir};
 use serde_json::json;
+use std::cell::RefCell;
 
 /// `(url, authorization, body)` of a request.
 type Asked = (String, Option<String>, String);

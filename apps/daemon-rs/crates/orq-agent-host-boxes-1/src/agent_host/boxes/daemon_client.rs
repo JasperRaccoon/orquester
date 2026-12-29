@@ -10,16 +10,14 @@
 //! Every call is bounded. A token's value is never logged: errors carry the daemon's code and message only.
 use async_trait::async_trait;
 use indexmap::IndexMap;
-use orq_agent_host_support_1::agent_host::host_protocol::{BoxSyncRequest, BoxTokenRequest, agent_host_auth_value, daemon_routes_for_host};
+use orq_agent_host_support_1::agent_host::daemon_request::{DaemonAnswer, DaemonRequest, post_to_daemon};
+use orq_agent_host_support_1::agent_host::host_protocol::{BoxSyncRequest, BoxTokenRequest, daemon_routes_for_host};
 use orq_boxes_1::boxes::contracts::{AgentTokenGrant, BoxSyncScope, BoxTranscriptRequest};
 use rt::abort::AbortSignal;
-use rt::http::{self, AgentChoice, HttpHeaders, IncomingMessage, RequestOptions};
-use rt::time::{Timer, set_timeout};
-use rt::{Deferred, ErrorClass, Promise, Result, buffer, json};
+use rt::{ErrorClass, Result, json};
 use serde::Serialize;
 use serde_json::{Map, Value};
 use std::borrow::Cow;
-use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 /// The token broker, as a box launch sees it.
@@ -97,124 +95,45 @@ impl From<DaemonCallOptions> for DaemonBoxSyncClientOptions {
     }
 }
 
-type Settle = Rc<dyn Fn(Result<Value>)>;
-
-/// Reads an answer's body (at most [`MAX_RESPONSE_BYTES`]) and settles the call with it. The first settle counts.
-fn read_answer(response: &IncomingMessage, what: &str, settle: &Settle) {
-    let body: Rc<RefCell<Vec<u8>>> = Rc::default();
-    let received = Cell::new(0);
-    let unavailable = |message: String| BoxDaemonCallError::new("UNAVAILABLE", message, None);
-    response.on_data({
-        let (body, settle, response) = (body.clone(), settle.clone(), response.downgrade());
-        let too_large = unavailable(format!("Orquester's answer to {what} was too large."));
-        move |chunk| {
-            received.set(received.get() + chunk.len());
-            if received.get() > MAX_RESPONSE_BYTES {
-                if let Some(response) = response.upgrade() {
-                    response.destroy();
-                }
-                settle(Err(too_large.clone().into()));
-                return;
-            }
-            body.borrow_mut().extend_from_slice(chunk);
-        }
-    });
-    response.on_error({
-        let (settle, cut_off) = (settle.clone(), unavailable(format!("Orquester's answer to {what} was cut off.")));
-        move |_| settle(Err(cut_off.clone().into()))
-    });
-    let (settle, what, status) = (settle.clone(), what.to_owned(), i64::from(response.status_code()));
-    response.on_end(move || {
-        let parsed = json::parse(&buffer::into_utf8(body.take())).unwrap_or(Value::Null);
-        if (200..300).contains(&status) {
-            settle(Ok(parsed));
-            return;
-        }
-        let code = json::get_str(&parsed, &["code"]).unwrap_or(if status == 404 { "NOT_SUPPORTED" } else { "UNAVAILABLE" });
-        let message = match json::get_str(&parsed, &["message"]) {
-            Some(message) => message.to_owned(),
-            None if status == 404 => format!("This Orquester build cannot {what} for a box."),
-            None => format!("Orquester answered {status} to {what}."),
-        };
-        settle(Err(BoxDaemonCallError::new(code, message, Some(status)).into()));
-    });
-}
-
-/// `POST` `body` to `path`, now. Settles with the 2xx answer's JSON (null when it does not read), or fails with a [`BoxDaemonCallError`].
-fn post_json(
+/// `POST` `payload` to `path`. The 2xx answer's JSON (null when it does not read), or a [`BoxDaemonCallError`].
+async fn post_json(
     options: &DaemonCallOptions,
     path: &str,
-    body: &impl Serialize,
+    payload: &impl Serialize,
     timeout_ms: i64,
     signal: Option<&AbortSignal>,
     what: &str,
-) -> Promise<Result<Value>> {
-    let payload = json::stringify(body);
-    let request = http::request(RequestOptions {
-        socket_path: Some((options.socket_path)()),
-        agent: AgentChoice::New,
-        path: Some(path.to_owned()),
-        method: Some("POST".to_owned()),
-        headers: HttpHeaders::from([
-            ("host", "daemon.localhost".to_owned()),
-            ("authorization", agent_host_auth_value(&options.token)),
-            ("content-type", "application/json".to_owned()),
-            ("content-length", payload.len().to_string()),
-        ])
-        .into(),
-        ..Default::default()
+) -> Result<Value> {
+    let answer = post_to_daemon(DaemonRequest {
+        socket_path: (options.socket_path)(),
+        token: &options.token,
+        path,
+        payload,
+        max_bytes: MAX_RESPONSE_BYTES,
+        timeout_ms: Some(timeout_ms),
+        signal,
     });
-    let request = match request {
-        Ok(request) => request,
-        Err(error) => return Promise::resolved(Err(error)),
-    };
-    let answer = Deferred::new();
-    let timer: Rc<RefCell<Option<Timer>>> = Rc::default();
-    let listener: Rc<Cell<Option<u64>>> = Rc::default();
-    let settle: Settle = Rc::new({
-        let (answer, timer, listener, signal) = (answer.clone(), timer.clone(), listener.clone(), signal.cloned());
-        move |result| {
-            if !answer.resolve(result) {
-                return;
-            }
-            if let Some(timer) = timer.take() {
-                timer.clear();
-            }
-            if let (Some(signal), Some(id)) = (&signal, listener.take()) {
-                signal.off(id);
-            }
-        }
-    });
-    // Heard from the start: a request destroyed before it has a socket still fails with "socket hang up".
-    request.on_error({
-        let (settle, what) = (settle.clone(), what.to_owned());
-        move |error| {
-            let message = format!("Orquester could not be reached to {what}: {}", error.message());
-            settle(Err(BoxDaemonCallError::new("UNAVAILABLE", message, None).into()));
-        }
-    });
-    request.on_response({
-        let (settle, what) = (settle.clone(), what.to_owned());
-        move |response| read_answer(response, &what, &settle)
-    });
-    let give_up = |code: &str, message: String| {
-        let (request, settle, error) = (request.clone(), settle.clone(), BoxDaemonCallError::new(code, message, None));
-        move || {
-            request.destroy();
-            settle(Err(error.clone().into()));
+    let failed = |code: &str, message: String| Err(BoxDaemonCallError::new(code, message, None).into());
+    let (status, body) = match answer.await {
+        DaemonAnswer::Answer { status, body } => (status, body),
+        DaemonAnswer::TooLarge => return failed("UNAVAILABLE", format!("Orquester's answer to {what} was too large.")),
+        DaemonAnswer::CutOff => return failed("UNAVAILABLE", format!("Orquester's answer to {what} was cut off.")),
+        DaemonAnswer::Timeout => return failed("TIMEOUT", format!("Orquester did not {what} in time.")),
+        DaemonAnswer::Aborted => return failed("ABORTED", format!("Stopped waiting for Orquester to {what}.")),
+        DaemonAnswer::Unreachable { message } => {
+            return failed("UNAVAILABLE", format!("Orquester could not be reached to {what}: {message}"));
         }
     };
-    timer.replace(Some(set_timeout(timeout_ms, give_up("TIMEOUT", format!("Orquester did not {what} in time.")))));
-    if let Some(signal) = signal {
-        let on_abort = give_up("ABORTED", format!("Stopped waiting for Orquester to {what}."));
-        if signal.aborted() {
-            on_abort();
-            return answer.promise();
-        }
-        listener.set(Some(signal.on_abort(move |_| on_abort())));
+    if (200..300).contains(&status) {
+        return Ok(body);
     }
-    request.end_with(payload);
-    answer.promise()
+    let code = json::get_str(&body, &["code"]).unwrap_or(if status == 404 { "NOT_SUPPORTED" } else { "UNAVAILABLE" });
+    let message = match json::get_str(&body, &["message"]) {
+        Some(message) => message.to_owned(),
+        None if status == 404 => format!("This Orquester build cannot {what} for a box."),
+        None => format!("Orquester answered {status} to {what}."),
+    };
+    Err(BoxDaemonCallError::new(code, message, Some(status.into())).into())
 }
 
 /// An `AgentTokenGrant` off the wire, field-wise; `None` when it is not one.

@@ -11,8 +11,6 @@
  * tool answers late, and its own bound is the tool's business.
  */
 
-import { request as httpRequest } from "node:http";
-
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 
 import {
@@ -21,12 +19,12 @@ import {
   errorResult
 } from "../../session-tools/results.ts";
 import {
-  agentHostAuthValue,
   daemonRoutesForHost,
   type SessionToolCallRequest,
   type SessionToolsManifest,
   type SessionToolsManifestRequest
 } from "../host-protocol.ts";
+import { postToDaemon } from "../daemon-request.ts";
 
 /** The most of a daemon answer read back: room for an image result. */
 const MAX_RESPONSE_BYTES = 32 * 1024 * 1024;
@@ -52,88 +50,33 @@ function isCallToolResult(value: unknown): value is CallToolResult {
 }
 
 /** The `{code, message}` a daemon refusal carries, as text the agent can read. */
-function refusal(status: number, body: string): CallToolResult {
-  let code = status === 404 ? "THREAD_NOT_FOUND" : status === 401 ? "UNAUTHORIZED" : "UNAVAILABLE";
-  let message = `The daemon refused the call (HTTP ${status}).`;
-  try {
-    const parsed = JSON.parse(body) as { code?: unknown; message?: unknown };
-    if (typeof parsed.code === "string") code = parsed.code;
-    if (typeof parsed.message === "string") message = parsed.message;
-  } catch {
-    // A route-miss from a daemon that predates the route, or a crash: the defaults say enough.
-  }
-  return status === 503 ? daemonUnavailableResult() : errorResult(code, message);
+function refusal(status: number, body: unknown): CallToolResult {
+  if (status === 503) return daemonUnavailableResult();
+  // A route-miss from a daemon that predates the route, or a crash, carries neither: the defaults say enough.
+  const { code, message } = (body ?? {}) as { code?: unknown; message?: unknown };
+  return errorResult(
+    typeof code === "string" ? code : status === 404 ? "THREAD_NOT_FOUND" : status === 401 ? "UNAUTHORIZED" : "UNAVAILABLE",
+    typeof message === "string" ? message : `The daemon refused the call (HTTP ${status}).`
+  );
 }
 
 export function createDaemonForwarder(options: DaemonForwarderOptions): ForwardSessionToolCall {
-  return (call, signal) =>
-    new Promise<CallToolResult>((resolve) => {
-      if (signal.aborted) {
-        resolve(cancelledResult());
-        return;
-      }
-      const payload = JSON.stringify(call);
-      let settled = false;
-      const settle = (result: CallToolResult): void => {
-        if (settled) return;
-        settled = true;
-        signal.removeEventListener("abort", onAbort);
-        resolve(result);
-      };
-      const req = httpRequest(
-        {
-          socketPath: options.socketPath(),
-          // No keep-alive pool: a socket pooled from a daemon that has since
-          // restarted would fail the next call as "restarting" for nothing.
-          agent: false,
-          path: daemonRoutesForHost.sessionToolCall,
-          method: "POST",
-          headers: {
-            host: "daemon.localhost",
-            authorization: agentHostAuthValue(options.token),
-            "content-type": "application/json",
-            "content-length": String(Buffer.byteLength(payload))
-          }
-        },
-        (res) => {
-          const chunks: Buffer[] = [];
-          let received = 0;
-          res.on("data", (chunk: Buffer) => {
-            received += chunk.length;
-            if (received > MAX_RESPONSE_BYTES) {
-              res.destroy();
-              settle(errorResult("RESULT_TOO_LARGE", "The tool's result was too large to return."));
-              return;
-            }
-            chunks.push(chunk);
-          });
-          res.on("error", () => settle(daemonUnavailableResult()));
-          res.on("end", () => {
-            const body = Buffer.concat(chunks).toString("utf8");
-            const status = res.statusCode ?? 502;
-            if (status !== 200) {
-              settle(refusal(status, body));
-              return;
-            }
-            try {
-              const parsed: unknown = JSON.parse(body);
-              settle(isCallToolResult(parsed) ? parsed : errorResult("INTERNAL", "The daemon answered with no result."));
-            } catch {
-              settle(errorResult("INTERNAL", "The daemon answered with no result."));
-            }
-          });
-        }
-      );
-      const onAbort = (): void => {
-        req.destroy();
-        settle(cancelledResult());
-      };
-      signal.addEventListener("abort", onAbort, { once: true });
-      // ECONNREFUSED / ENOENT (no daemon), ECONNRESET / socket hang up (it
-      // died mid-call): all the same to the agent.
-      req.on("error", () => settle(signal.aborted ? cancelledResult() : daemonUnavailableResult()));
-      req.end(payload);
+  return async (call, signal) => {
+    if (signal.aborted) return cancelledResult();
+    const answer = await postToDaemon({
+      socketPath: options.socketPath(),
+      token: options.token,
+      path: daemonRoutesForHost.sessionToolCall,
+      payload: call,
+      maxBytes: MAX_RESPONSE_BYTES,
+      signal
     });
+    if (answer.kind === "aborted") return cancelledResult();
+    if (answer.kind === "too-large") return errorResult("RESULT_TOO_LARGE", "The tool's result was too large to return.");
+    if (answer.kind !== "answer") return daemonUnavailableResult();
+    if (answer.status !== 200) return refusal(answer.status, answer.body);
+    return isCallToolResult(answer.body) ? answer.body : errorResult("INTERNAL", "The daemon answered with no result.");
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -170,67 +113,24 @@ function parseManifest(value: unknown): SessionToolsManifest | null {
 
 /** `POST daemonRoutesForHost.sessionToolsManifest` with the host's bearer. Never throws. */
 export function createDaemonManifestClient(options: DaemonForwarderOptions & { timeoutMs?: number }): FetchSessionToolsManifest {
-  return (threadId) =>
-    new Promise<ManifestAnswer>((resolve) => {
-      const payload = JSON.stringify({ threadId, purpose: "launch" } satisfies SessionToolsManifestRequest);
-      const socketPath = options.socketPath();
-      let settled = false;
-      const settle = (answer: ManifestAnswer): void => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        resolve(answer);
-      };
-      const req = httpRequest(
-        {
-          socketPath,
-          agent: false,
-          path: daemonRoutesForHost.sessionToolsManifest,
-          method: "POST",
-          headers: {
-            host: "daemon.localhost",
-            authorization: agentHostAuthValue(options.token),
-            "content-type": "application/json",
-            "content-length": String(Buffer.byteLength(payload))
-          }
-        },
-        (res) => {
-          const chunks: Buffer[] = [];
-          let received = 0;
-          res.on("data", (chunk: Buffer) => {
-            received += chunk.length;
-            if (received > MAX_RESPONSE_BYTES) {
-              res.destroy();
-              settle({ kind: "unavailable" });
-              return;
-            }
-            chunks.push(chunk);
-          });
-          res.on("error", () => settle({ kind: "unavailable" }));
-          res.on("end", () => {
-            let body: unknown = null;
-            try {
-              body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
-            } catch {
-              body = null;
-            }
-            if (res.statusCode === 404) {
-              // Our own refusal names the code; anything else is a daemon without the route.
-              const code = body !== null && typeof body === "object" ? (body as { code?: unknown }).code : undefined;
-              settle(code === "THREAD_NOT_FOUND" ? { kind: "no-thread" } : { kind: "legacy" });
-              return;
-            }
-            const manifest = res.statusCode === 200 ? parseManifest(body) : null;
-            settle(manifest ? { kind: "manifest", manifest, ...(options.socketPath() !== socketPath ? { current: false } : {}) } : { kind: "unavailable" });
-          });
-        }
-      );
-      const timer = setTimeout(() => {
-        req.destroy();
-        settle({ kind: "unavailable" });
-      }, options.timeoutMs ?? MANIFEST_TIMEOUT_MS);
-      timer.unref();
-      req.on("error", () => settle({ kind: "unavailable" }));
-      req.end(payload);
+  return async (threadId) => {
+    const socketPath = options.socketPath();
+    const answer = await postToDaemon({
+      socketPath,
+      token: options.token,
+      path: daemonRoutesForHost.sessionToolsManifest,
+      payload: { threadId, purpose: "launch" } satisfies SessionToolsManifestRequest,
+      maxBytes: MAX_RESPONSE_BYTES,
+      timeoutMs: options.timeoutMs ?? MANIFEST_TIMEOUT_MS
     });
+    if (answer.kind !== "answer") return { kind: "unavailable" };
+    if (answer.status === 404) {
+      // Our own refusal names the code; anything else is a daemon without the route.
+      const code = (answer.body as { code?: unknown } | null)?.code;
+      return code === "THREAD_NOT_FOUND" ? { kind: "no-thread" } : { kind: "legacy" };
+    }
+    const manifest = answer.status === 200 ? parseManifest(answer.body) : null;
+    if (manifest === null) return { kind: "unavailable" };
+    return { kind: "manifest", manifest, ...(options.socketPath() !== socketPath ? { current: false } : {}) };
+  };
 }
