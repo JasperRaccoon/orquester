@@ -264,7 +264,7 @@ fn windows(changes: Value) -> Vec<ProviderUsageWindow> {
     });
     let Value::Object(changes) = changes else { panic!("not fields: {changes}") };
     snapshot.as_object_mut().unwrap().extend(changes);
-    usage_windows_from_rate_limits(&json::from_value(snapshot).unwrap()).unwrap()
+    usage_windows_from_rate_limits(&json::from_value(snapshot).unwrap())
 }
 
 fn secondary() -> Value {
@@ -292,6 +292,14 @@ fn converts_the_epoch_second_reset_into_an_iso_stamp_and_omits_an_absent_one() {
     let windows = json::to_value(&windows(json!({ "secondary": secondary() })));
     assert_eq!(windows[0]["resetsAt"], "2026-09-24T03:23:41.000Z");
     assert!(windows[1].get("resetsAt").is_none());
+}
+
+/// keeps a window whose reset no date can hold, without the reset
+#[test]
+fn keeps_a_window_whose_reset_no_date_can_hold_without_the_reset() {
+    let windows = json::to_value(&windows(json!({ "primary": { "usedPercent": 30, "windowDurationMins": 10_080, "resetsAt": 1_790_220_221_000_000_i64 } })));
+    assert_eq!(windows[0]["usedPercent"], 30);
+    assert!(windows[0].get("resetsAt").is_none());
 }
 
 /// falls back to `codex` when limitId is null

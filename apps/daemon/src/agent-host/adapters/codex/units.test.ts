@@ -335,6 +335,15 @@ describe("rate limits", () => {
     assert.equal(windows[1]!.resetsAt, undefined);
   });
 
+  it("keeps a window whose reset no date can hold, without the reset", () => {
+    const windows = usageWindowsFromRateLimits({
+      ...snapshot(10_080),
+      primary: { usedPercent: 30, windowDurationMins: 10_080, resetsAt: 1_790_220_221_000_000 }
+    });
+    assert.equal(windows[0]!.usedPercent, 30);
+    assert.equal("resetsAt" in windows[0]!, false);
+  });
+
   it("falls back to `codex` when limitId is null", () => {
     const windows = usageWindowsFromRateLimits({ ...snapshot(10_080), limitId: null });
     assert.equal(windows[0]!.id, "codex:primary");

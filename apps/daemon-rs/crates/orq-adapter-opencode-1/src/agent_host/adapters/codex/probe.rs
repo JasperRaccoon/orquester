@@ -108,9 +108,7 @@ pub async fn probe_codex(input: CodexProbeInput) -> Result<ProviderSnapshot> {
     let models = rt::spawn(read_models(peer.clone(), on_warning.clone()));
     let skills = rt::spawn(read_skills(peer.clone(), cwd.clone(), on_warning.clone()));
     let usage_limits = rt::spawn(read_usage(peer, now_iso.clone(), on_warning));
-    // The only one that can fail goes first, so that a failure answers at once, as `Promise.all` does.
-    let usage_limits = usage_limits.await?;
-    let (models, skills) = (models.await, skills.await);
+    let (models, skills, usage_limits) = (models.await, skills.await, usage_limits.await);
 
     let below_minimum = !meets_minimum_version(version.as_deref(), MINIMUM_CODEX_VERSION);
     let message = below_minimum.then(|| {
@@ -318,19 +316,19 @@ fn map_skill_scope(scope: &CodexProtocol::v2::SkillScope) -> SkillScope {
 
 /// Usage is an **enrichment**: a failure here degrades to "no usage this probe" (`ProbeFailed` keeps the last good bars) rather
 /// than costing the account and model list.
-async fn read_usage(peer: Rc<CodexPeer>, now_iso: String, on_warning: OnWarning) -> Result<ProviderUsageLimits> {
+async fn read_usage(peer: Rc<CodexPeer>, now_iso: String, on_warning: OnWarning) -> ProviderUsageLimits {
     let params = CodexProtocol::v2::GetAccountRateLimitsParams { exclude_reset_credit_details: Some(true), ..Default::default() };
     let label = "account/rateLimits/read";
     let response = read_optional::<client_request::AccountRateLimitsRead>(&peer, params, AGENT_HOST_DEADLINES.probe_ms, label, &on_warning).await;
     let without = |reason| Some(ProviderUsageUnavailable { reason, message: None, origin: rt::Origin::new() });
     let Some(response) = response else {
         let unavailable = without(ProviderUsageUnavailableReason::ProbeFailed);
-        return Ok(ProviderUsageLimits { checked_at: now_iso, windows: vec![], unavailable, origin: rt::Origin::new() });
+        return ProviderUsageLimits { checked_at: now_iso, windows: vec![], unavailable, origin: rt::Origin::new() };
     };
-    let windows = usage_windows_from_rate_limits(&response.rate_limits)?;
+    let windows = usage_windows_from_rate_limits(&response.rate_limits);
     // An API-key account has no subscription window: `Unsupported` CLEARS the bars rather than keeping stale ones.
     let unavailable = if windows.is_empty() { without(ProviderUsageUnavailableReason::Unsupported) } else { None };
-    Ok(ProviderUsageLimits { checked_at: now_iso, windows, unavailable, origin: rt::Origin::new() })
+    ProviderUsageLimits { checked_at: now_iso, windows, unavailable, origin: rt::Origin::new() }
 }
 
 async fn read_optional<M: ClientRequestOf>(

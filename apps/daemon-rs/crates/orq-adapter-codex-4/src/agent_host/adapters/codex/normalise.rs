@@ -617,7 +617,7 @@ impl CodexNormaliser {
             Method::AccountRateLimitsUpdated => {
                 let snapshot = rate_limit_snapshot(member(params, "rateLimits", "limitId")?);
                 self.remember_rate_limit_windows(&snapshot);
-                let windows = usage_windows_from_rate_limits(&snapshot)?;
+                let windows = usage_windows_from_rate_limits(&snapshot);
                 plain(Body::AccountRateLimitsUpdated(AccountRateLimitsUpdatedPayload { limits: ProviderUsageLimitsUpdate { windows } }))
             }
             Method::AccountLoginCompleted => plain(Body::AuthStatus(AuthStatusPayload {

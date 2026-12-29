@@ -215,14 +215,14 @@ function toWindow(
     return undefined;
   }
   const durationMins = window.windowDurationMins;
+  // A stamp no date can hold is left out: the window itself still counts.
+  const resetsAt = window.resetsAt === null ? undefined : new Date(window.resetsAt * 1000);
   return {
     id,
     kind: windowKind(durationMins),
     label: windowLabel(durationMins, limitName),
     usedPercent: clampPercent(window.usedPercent),
-    ...(window.resetsAt !== null
-      ? { resetsAt: new Date(window.resetsAt * 1000).toISOString() }
-      : {}),
+    ...(resetsAt !== undefined && !Number.isNaN(resetsAt.getTime()) ? { resetsAt: resetsAt.toISOString() } : {}),
     ...(durationMins !== null ? { windowDurationMins: durationMins } : {})
   };
 }

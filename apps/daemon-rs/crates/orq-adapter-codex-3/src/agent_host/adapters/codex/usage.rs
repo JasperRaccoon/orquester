@@ -13,7 +13,6 @@ use super::generated::protocol::v2::{self, RateLimitSnapshot, RateLimitWindow, T
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     ProviderUsageWindow, ProviderUsageWindowKind, ThreadTokenUsage, TurnTokenUsage, TurnTokenUsageStatus,
 };
-use rt::Result;
 use rt::date::Date;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -145,32 +144,31 @@ fn minus(a: i64, b: i64) -> i64 {
 /// A rate-limit snapshot as usage windows. `limitId` is the stable per-window id the sparse merge needs; a snapshot without
 /// one falls back to `"codex"` so a later update still lands on the same row. `windowDurationMins: 10080` is the weekly window
 /// (fixtures README observation 18).
-///
-/// Fails with `RangeError: Invalid time value` on a `resetsAt` no date can hold.
-pub fn usage_windows_from_rate_limits(snapshot: &RateLimitSnapshot) -> Result<Vec<ProviderUsageWindow>> {
+pub fn usage_windows_from_rate_limits(snapshot: &RateLimitSnapshot) -> Vec<ProviderUsageWindow> {
     let limit_id = snapshot.limit_id.as_deref().unwrap_or("codex");
     let limit_name = snapshot.limit_name.as_deref();
     let mut windows = Vec::new();
     if let Some(primary) = &snapshot.primary {
-        windows.push(to_window(format!("{limit_id}:primary"), primary, limit_name)?);
+        windows.push(to_window(format!("{limit_id}:primary"), primary, limit_name));
     }
     if let Some(secondary) = &snapshot.secondary {
-        windows.push(to_window(format!("{limit_id}:secondary"), secondary, limit_name)?);
+        windows.push(to_window(format!("{limit_id}:secondary"), secondary, limit_name));
     }
-    Ok(windows)
+    windows
 }
 
-fn to_window(id: String, window: &RateLimitWindow, limit_name: Option<&str>) -> Result<ProviderUsageWindow> {
+fn to_window(id: String, window: &RateLimitWindow, limit_name: Option<&str>) -> ProviderUsageWindow {
     let duration_mins = window.window_duration_mins;
-    Ok(ProviderUsageWindow {
+    ProviderUsageWindow {
         id,
         kind: window_kind(duration_mins),
         label: window_label(duration_mins, limit_name),
         used_percent: clamp_percent(window.used_percent),
-        resets_at: window.resets_at.map(|resets_at| Date::new(resets_at as f64 * 1000.0).to_iso_string()).transpose()?,
+        // A stamp no date can hold is left out: the window itself still counts.
+        resets_at: window.resets_at.and_then(|resets_at| Date::new(resets_at as f64 * 1000.0).to_iso_string().ok()),
         window_duration_mins: duration_mins,
         origin: rt::Origin::new(),
-    })
+    }
 }
 
 fn window_kind(duration_mins: Option<i64>) -> ProviderUsageWindowKind {
