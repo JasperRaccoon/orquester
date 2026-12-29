@@ -524,14 +524,15 @@ function routes(deps: BoxFsRoutingDeps): Record<string, BoxRoute> {
           const sourceStat = await fs.stat(source, { followSymlinks: false });
           if (!sourceStat) throw fsError("ENOENT", `no such file or directory, lstat '${source}'`);
           const existing = await fs.stat(target, { followSymlinks: false });
-          // Same entry (a case-only rename on a case-insensitive box): its identity while the folder
-          // doesn't list the new name too (another hard link), or on a box that reports none
-          // (Windows), the same name but for case.
+          // Same entry (a case-only rename on a case-insensitive box): its identity, or on a box that
+          // reports none (Windows), the same name but for case; and the folder doesn't list the new
+          // name too (another hard link, or another file in a case-sensitive folder).
           const sameEntry =
             existing !== null &&
             (existing.identity !== null && sourceStat.identity !== null
-              ? existing.identity === sourceStat.identity && !(await fs.readdir(parent)).some((entry) => entry.name === newName)
-              : fs.connection.sys.os !== "linux" && newName.toLowerCase() === posix.basename(source).toLowerCase());
+              ? existing.identity === sourceStat.identity
+              : fs.connection.sys.os !== "linux" && newName.toLowerCase() === posix.basename(source).toLowerCase()) &&
+            !(await fs.readdir(parent)).some((entry) => entry.name === newName);
           if (existing && !sameEntry) {
             await reply.code(409).send({ code: "FS_EXISTS", message: `A file or folder named "${newName}" already exists.` });
             return;

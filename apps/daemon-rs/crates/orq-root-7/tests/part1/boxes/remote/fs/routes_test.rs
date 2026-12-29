@@ -455,6 +455,22 @@ async fn a_rename_onto_another_hard_link_of_the_same_file_is_refused() {
     h.app.close().await.unwrap();
 }
 
+/// a rename that only changes the case goes through, in the box and on the host
+#[rt::test]
+async fn a_rename_that_only_changes_the_case_goes_through() {
+    let h = harness(Options::default()).await;
+    let host = join(&[&h.workspaces_dir, "acme", "host"]);
+    fs::mkdir(&host, MkdirOptions::RECURSIVE).await.unwrap();
+    for (dir, path) in [(&h.box_project, &h.project_path), (&host, &host)] {
+        fs::write_file(&join(&[dir, "a.bin"]), "same").await.unwrap();
+        // A disk that folds case finds the file itself under the new name.
+        let res = send(&h.app, "POST", "/api/fs/rename", &json!({ "path": join(&[path, "a.bin"]), "newName": "A.bin" })).await;
+        assert_eq!(res.status_code, 200, "{}", res.body());
+        assert_eq!(fs::readdir(dir).await.unwrap(), ["A.bin"]);
+    }
+    h.app.close().await.unwrap();
+}
+
 /// deleting a symlink removes the link, never what it points to
 #[rt::test]
 async fn deleting_a_symlink_removes_the_link_never_what_it_points_to() {
@@ -664,6 +680,21 @@ async fn get_fs_archive_lists_the_files_in_a_compressed_tar() {
     h.app.close().await.unwrap();
 }
 
+/// GET /api/fs/archive lists non-ASCII names in a box without a UTF-8 locale
+#[rt::test]
+async fn get_fs_archive_lists_non_ascii_names_without_a_utf8_locale() {
+    if !on_path("bsdtar") || !on_path("tar") || !on_path("gzip") {
+        return;
+    }
+    rt::env::set("LC_ALL", "C");
+    let (h, _path) = harness_with_tools(&["bsdtar", "gzip"]).await;
+    h.put("é.txt", "abc").await;
+    run("tar", &["--format=pax", "-czf", "pack.tgz", "é.txt"], &h.box_project);
+    let body = json_of(&h.get("/api/fs/archive", &h.host("pack.tgz"), "").await);
+    assert_eq!(body["entries"], json!([{ "name": "é.txt", "size": 3, "dir": false }]), "{}", body["reason"]);
+    h.app.close().await.unwrap();
+}
+
 /// GET /api/fs/parquet reads a window through ranged box reads
 #[rt::test]
 async fn get_fs_parquet_reads_a_window_through_ranged_box_reads() {
@@ -831,6 +862,26 @@ async fn a_box_that_is_not_connected_answers_409_and_a_destroyed_one_410() {
 }
 
 // --- Windows mapping, end to end ---
+
+/// a Windows box that reports no inode: a rename onto another file whose name differs only in case is refused
+#[rt::test]
+async fn a_windows_box_refuses_a_rename_onto_another_file_differing_only_in_case() {
+    let h = harness(Options { windows: true, ..Options::default() }).await;
+    let main = h.put("Src/Main.cs", "one").await;
+    h.put("Src/main.cs", "two").await;
+    if fs::readdir(&h.local("Src")).await.unwrap().len() < 2 {
+        return println!("the disk folds case");
+    }
+    let set_os = |os: BoxOs| Rc::make_mut(&mut h.connection.sys.borrow_mut()).os = os;
+    let os = h.connection.sys.borrow().os;
+    set_os(BoxOs::Win32);
+    let res = send(&h.app, "POST", "/api/fs/rename", &json!({ "path": main, "newName": "main.cs" })).await;
+    set_os(os);
+    assert_eq!(res.status_code, 409, "{}", res.body());
+    assert_eq!(code_of(&res), "FS_EXISTS");
+    assert_eq!(h.read_box("Src/main.cs").await, b"two");
+    h.app.close().await.unwrap();
+}
 
 /// a Windows box: every path in and out is a host path
 #[rt::test]

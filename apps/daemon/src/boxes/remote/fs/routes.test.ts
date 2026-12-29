@@ -389,6 +389,22 @@ test("a rename onto another hard link of the same file is refused, in the box an
   }
 });
 
+test("a rename that only changes the case goes through, in the box and on the host", async (t) => {
+  const h = await harness(t);
+  const host = join(h.workspacesDir, "acme", "host");
+  await mkdir(host, { recursive: true });
+  for (const [dir, path] of [
+    [h.local(), h.projectPath],
+    [host, host]
+  ] as const) {
+    await writeFile(join(dir, "a.bin"), "same");
+    // A disk that folds case finds the file itself under the new name.
+    const res = await h.inject({ method: "POST", url: "/api/fs/rename", payload: { path: join(path, "a.bin"), newName: "A.bin" } });
+    assert.equal(res.statusCode, 200, res.body);
+    assert.deepEqual(await readdir(dir), ["A.bin"]);
+  }
+});
+
 test("deleting a symlink removes the link, never what it points to", async (t) => {
   const h = await harness(t);
   await h.put("releases/v2/a.txt", "kept");
@@ -571,6 +587,20 @@ test("GET /api/fs/archive lists the files in a compressed tar, not the tar 7-Zip
   assert.deepEqual(body.entries, [{ name: "pack/", size: 0, dir: true }, { name: "pack/a file.txt", size: 3, dir: false }], body.reason);
 });
 
+test("GET /api/fs/archive lists non-ASCII names in a box without a UTF-8 locale", { skip: !onPath("bsdtar") || !onPath("tar") || !onPath("gzip") }, async (t) => {
+  const locale = process.env.LC_ALL;
+  t.after(() => {
+    if (locale === undefined) delete process.env.LC_ALL;
+    else process.env.LC_ALL = locale;
+  });
+  process.env.LC_ALL = "C";
+  const h = await harness(t, { env: { PATH: await pathWith(t, ["bsdtar", "gzip"]) } });
+  await h.put("é.txt", "abc");
+  execFileSync("tar", ["--format=pax", "-czf", "pack.tgz", "é.txt"], { cwd: h.local() });
+  const body = (await h.inject({ method: "GET", url: `/api/fs/archive?path=${q(join(h.projectPath, "pack.tgz"))}` })).json() as FsArchiveResponse;
+  assert.deepEqual(body.entries, [{ name: "é.txt", size: 3, dir: false }], body.reason);
+});
+
 test("GET /api/fs/parquet reads a window through ranged box reads", async (t) => {
   const h = await harness(t);
   const path = await h.put("data/table.parquet", Buffer.from(PARQUET_FIXTURE, "base64"));
@@ -733,6 +763,23 @@ test("a box that is not connected answers 409 BOX_NOT_READY; a destroyed one 410
 });
 
 // --- Windows mapping, end to end ---------------------------------------------------------
+
+test("a Windows box that reports no inode: a rename onto another file whose name differs only in case is refused", async (t) => {
+  const h = await harness(t, { windows: true });
+  await h.put("Src/Main.cs", "one");
+  await h.put("Src/main.cs", "two");
+  if ((await readdir(h.local("Src"))).length < 2) return t.skip("the disk folds case");
+  const os = h.connection.sys.os;
+  h.connection.sys.os = "win32";
+  try {
+    const res = await h.inject({ method: "POST", url: "/api/fs/rename", payload: { path: join(h.projectPath, "Src", "Main.cs"), newName: "main.cs" } });
+    assert.equal(res.statusCode, 409, res.body);
+    assert.equal(res.json().code, "FS_EXISTS");
+  } finally {
+    h.connection.sys.os = os;
+  }
+  assert.equal((await h.get("Src/main.cs")).toString(), "two");
+});
 
 test("a Windows box: every path in and out is a host path", async (t) => {
   const h = await harness(t, { windows: true });

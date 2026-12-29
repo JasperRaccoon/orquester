@@ -5,7 +5,7 @@ use async_trait::async_trait;
 use fastify::{Inject, InjectResponse};
 use orq_root_2::zip::resolve_zip_tool;
 use rt::fs::MkdirOptions;
-use rt::fs::sync::{chmod, exists, link, mkdir, read_file, read_file_to_string, realpath, symlink, write_file};
+use rt::fs::sync::{chmod, exists, link, mkdir, read_file, read_file_to_string, readdir, realpath, symlink, write_file};
 use rt::testing::{TempDir, temp_dir};
 
 type Calls = Rc<RefCell<Vec<String>>>;
@@ -284,6 +284,17 @@ async fn rename_takes_a_plain_name_and_never_overwrites() {
     assert_eq!(ok.json().unwrap(), json!({ "ok": true, "path": target }));
     assert_eq!(read_file_to_string(&join(&[&target, "a.txt"])).unwrap(), "alpha");
     assert_eq!(h.calls(), [format!("notify {}", h.p("data/foo")), format!("applyRename {source} {target}")]);
+}
+
+/// a rename that only changes the case goes through
+#[rt::test]
+async fn a_rename_that_only_changes_the_case_goes_through() {
+    let h = harness();
+    // A disk that folds case finds the file itself under the new name.
+    let res = h.ren(&h.p("data/foo/b.bin"), "B.bin").await;
+    assert_eq!(res.json().unwrap(), json!({ "ok": true, "path": h.p("data/foo/B.bin") }));
+    let names = readdir(&h.p("data/foo")).unwrap();
+    assert!(names.iter().any(|name| name == "B.bin") && !names.iter().any(|name| name == "b.bin"), "{names:?}");
 }
 
 /// download streams a file, zips a folder, and refuses secrets

@@ -578,13 +578,13 @@ async fn rename_to(cx: &RouteContext, new_name: &str) -> Result<Payload> {
         return Err(fs_error("ENOENT", &format!("no such file or directory, lstat '{source}'")));
     };
     if let Some(existing) = cx.lstat(&target).await? {
-        // Same entry (a case-only rename on a case-insensitive box): its identity while the folder doesn't list the new name too (another
-        // hard link), or on a box that reports none (Windows), the same name but for case.
-        let same_entry = match (&existing.identity, &source_stat.identity) {
-            (Some(existing), Some(source)) => existing == source && !cx.fs.readdir(&parent).await?.iter().any(|entry| entry.name == new_name),
+        // Same entry (a case-only rename on a case-insensitive box): its identity, or on a box that reports none (Windows), the same name
+        // but for case; and the folder doesn't list the new name too (another hard link, or another file in a case-sensitive folder).
+        let same_name = match (&existing.identity, &source_stat.identity) {
+            (Some(existing), Some(source)) => existing == source,
             _ => cx.fs.connection.sys().os != BoxOs::Linux && new_name.to_lowercase() == posix::basename(&source).to_lowercase(),
         };
-        if !same_entry {
+        if !same_name || cx.fs.readdir(&parent).await?.iter().any(|entry| entry.name == new_name) {
             return cx.refuse(409, "FS_EXISTS", &format!("A file or folder named \"{new_name}\" already exists."));
         }
     }
