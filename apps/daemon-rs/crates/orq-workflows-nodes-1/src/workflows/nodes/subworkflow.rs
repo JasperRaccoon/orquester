@@ -11,7 +11,7 @@ use orq_api_5::api_pkg::{
 use orq_config_3::config_pkg::SubWorkflowConfig;
 use orq_root_3::workflows::nodes::process::describe_duration;
 use orq_workflows_1::workflows::contracts::{ChildRunWait, NodeExecutionContext, NodeExecutor, NodeResult, NodeRunPatch, RunChildRequest, WaitingOn};
-use orq_workflows_2::workflows::run_context::{ChildRunUnknownError, EngineStoppedError, WorkflowEngineError, filtered_secret_texts};
+use orq_workflows_2::workflows::run_context::{ChildRunUnknownError, EngineStoppedError, WorkflowEngineError};
 use rt::abort::{AbortController, AbortSignal};
 use rt::json::{self, Map, Value};
 use rt::{Error, Result, date, num, str16};
@@ -67,7 +67,6 @@ async fn run(ctx: &NodeExecutionContext, signal: AbortSignal, timed_out: &Cell<b
             // One child per attempt: asking again (a resumed attempt) returns the same run.
             attempt: Some(ctx.attempt),
             untrusted: untrusted.then_some(true),
-            secret_texts: template.map(|template| filtered_secret_texts(template, &ctx.secrets)).unwrap_or_default(),
         };
         let started = match (ctx.services.run_child)(request).await {
             Ok(started) => started,

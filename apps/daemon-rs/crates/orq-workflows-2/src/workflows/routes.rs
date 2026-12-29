@@ -15,7 +15,7 @@ use super::errors::{WorkflowError, engine_unavailable, invalid_request, node_not
 use super::expression_preview::{ExpressionPreviewInput, ExpressionPreviewRun, preview_expressions};
 use super::gates::state::GateRefusal;
 use super::loops::state::storage_attempt;
-use super::run_context::{WorkflowEngineError, add_parent_secrets, is_finished_block_status};
+use super::run_context::{WorkflowEngineError, add_parent_secrets, is_finished_block_status, own_redact_secrets};
 use super::run_store::{FileRunStore, persisted_run_to_wire};
 use super::secrets::WorkflowSecretsService;
 use super::service::WorkflowService;
@@ -124,19 +124,27 @@ impl WorkflowRouteDeps {
         summary.ok_or_else(|| run_not_found(run_id).into())
     }
 
-    /// What a run's log is redacted with: its workflow's secrets, and those of the runs above it (a parent can render one into a child's input).
-    fn log_secrets_of(&self, run: WorkflowRunSummary) -> IndexMap<String, String> {
-        let mut union = self.secrets.resolve(&run.workflow_id);
+    /// What the run redacts of its own.
+    async fn redacted_by(&self, run: &WorkflowRunSummary) -> Result<IndexMap<String, String>> {
+        let secrets = self.secrets.resolve(&run.workflow_id);
+        let stored = self.run_store.load(&run.id).await?;
+        Ok(stored.map(|stored| own_redact_secrets(&stored.definition, &secrets)).unwrap_or(secrets))
+    }
+
+    /// What a run's log is redacted with: what the run redacts of its own, and what the runs above it do (a parent can render a secret into a
+    /// child's input).
+    async fn log_secrets_of(&self, run: WorkflowRunSummary) -> Result<IndexMap<String, String>> {
+        let mut union = self.redacted_by(&run).await?;
         let mut seen = HashSet::new();
         let mut cursor = run.parent_run_id;
         while let Some(id) = cursor.filter(|id| seen.insert(id.clone())) {
             let above = self.run_store.summary_of(&id);
             if let Some(above) = &above {
-                add_parent_secrets(&mut union, &self.secrets.resolve(&above.workflow_id));
+                add_parent_secrets(&mut union, &self.redacted_by(above).await?);
             }
             cursor = above.and_then(|above| above.parent_run_id);
         }
-        union
+        Ok(union)
     }
 
     /// The project a `?projectPath=` names, its path resolved.
@@ -832,7 +840,7 @@ async fn node_log(deps: Deps, request: Request, reply: Reply) -> Result<Payload>
         let (deps, run_id, node_id) = (deps.clone(), run_id.to_owned(), node_id.to_owned());
         Rc::new(move || (deps.engine)().is_some_and(|engine| engine.is_node_log_live(&run_id, &node_id)))
     };
-    let redactor = create_redactor(&deps.log_secrets_of(summary));
+    let redactor = create_redactor(&deps.log_secrets_of(summary).await?);
 
     if !follow {
         let window = match &path {

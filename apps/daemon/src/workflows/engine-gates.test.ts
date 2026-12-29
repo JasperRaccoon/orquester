@@ -295,6 +295,56 @@ describe("gate: the person decides", () => {
     assert.equal((await runStore.load(runId!))!.blocks.No!.status, "succeeded");
   });
 
+  test("a decision that was saved stands when the run's next save fails", async () => {
+    const flow = gateFlow();
+    const e = env([{ ...flow, nodes: [...flow.nodes, node("Busy", "code")], edges: [...flow.edges, edge("T", "Busy")] }]);
+    const busy = controlledExecutor("code");
+    const h = e.boot({ executors: { code: busy } });
+    const { runId } = await h.engine.run("w1", { input: { v: "1" } });
+    await flush();
+    const { gateId } = await onlyGate(h, runId!);
+    const { runStore } = e.shared;
+    const save = runStore.save.bind(runStore);
+    let written!: () => void;
+    const held = new Promise<void>((resolve) => (written = resolve));
+    let saves = 0;
+    runStore.save = async (run) => {
+      saves += 1;
+      if (saves === 2) throw new Error("ENOSPC: no space left on device");
+      if (saves === 1) await held;
+      return save(run);
+    };
+    const deciding = h.engine.decideGate!(runId!, gateId, { choice: "reject" }, USER);
+    await flush();
+    // Another block's progress, while the decision is being written: the next save's.
+    busy.calls[0]!.ctx.update({ activity: "working" });
+    written();
+    assert.equal((await deciding).alreadyDecided, false);
+    assert.equal((await onlyGate(h, runId!)).decision!.choice, "reject");
+  });
+
+  test("a secret a filter changed is redacted in the run that renders it, after a restart too", async () => {
+    const env2 = env([workflow(
+      "w1",
+      [T(), node("S", "shell", { env: [{ name: "K", value: "{{ secrets.KEY | lower }}" }] }), node("G", "gate", { question: "Use {{ secrets.KEY | upper }}?" }), node("Yes", "code"), node("No", "code")],
+      [edge("T", "S"), edge("S", "G"), edge("G", "Yes", "choice:approve"), edge("G", "No", "choice:reject")]
+    )]);
+    await env2.shared.secrets.set("KEY", "S3cret-Key");
+    const shell = scripted("shell", { S: (ctx) => ({ status: "succeeded", output: { stdout: ctx.render(ctx.node.config.env[0]!.value).text } }) });
+    const first = env2.boot({ executors: { shell } });
+    const { runId } = await first.engine.run("w1", {});
+    await flush();
+    const { gateId, question } = await onlyGate(first, runId!);
+    assert.equal(question, "Use «secret:KEY | upper»?");
+    assert.deepEqual((await env2.shared.runStore.load(runId!))!.blocks.S!.output, { stdout: "«secret:KEY | lower»" });
+    await first.engine.stop();
+    const second = env2.boot();
+    await second.engine.resume();
+    await second.engine.decideGate!(runId!, gateId, { choice: "reject", comment: "S3CRET-KEY is old" }, USER);
+    await second.engine.waitForRun(runId!);
+    assert.equal((await onlyGate(second, runId!)).decision!.comment, "«secret:KEY | upper» is old");
+  });
+
   test("a deadline whose choice cannot be saved fails the block", async () => {
     const e = env([gateFlow({ timeout: { minutes: 30, then: { kind: "choice", choice: "approve" } } })]);
     const h = e.boot();

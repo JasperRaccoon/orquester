@@ -218,6 +218,23 @@ test("wait-for-reset: waits until the earliest reset, then resumes in the same s
   assert.ok(waiting, "the wait is persisted");
 });
 
+test("a user who moves the chat during a wait for a reset is not moved away again", async () => {
+  const sc = new Scenario({ accounts: CLAUDE.slice(0, 2), behaviour: () => [] });
+  const limits: ProviderStep[] = [3, 2].map((hours) => ({ kind: "limit", resetsAt: limitAt(sc, hours * HOUR) }));
+  sc.host.behaviour = () => {
+    const limit = limits.shift();
+    return limit ? [limit] : ok("on the user's account");
+  };
+  sc.clock.setTimeout(() => {
+    const { id } = sc.host.sessionsOwnedBy("n1")[0]!;
+    void sc.host.request("POST", `/api/sessions/${id}/account`, { body: { commandId: "user-account", accountId: "a1" } });
+  }, HOUR);
+  const wf = testWorkflow([agentNode("n1", { whenAllBurnt: { kind: "wait-for-reset", maxWaitHours: 5 } })]);
+  const out = outputOf((await sc.run(wf, "n1")).result);
+  assert.equal(out.text, "on the user's account");
+  assert.deepEqual(out.hops.map((h) => [h.accountId, h.via]), [["a1", "initial"], ["a2", "switched"], ["a1", "switched"]]);
+});
+
 test("wait-for-reset refuses a reset beyond maxWaitHours measured from the first wait", async () => {
   const sc = new Scenario({ accounts: [account("claude", "a1")], behaviour: () => [] });
   const startedAt = sc.clock.now().getTime();

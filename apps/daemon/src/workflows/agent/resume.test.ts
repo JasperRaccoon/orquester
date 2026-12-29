@@ -199,17 +199,18 @@ test("a secret changed by a filter is never persisted either, and is sent as the
 });
 
 test("a handoff prompt carrying the secret keeps it out of the state and sends the real value", async () => {
-  const sc = new Scenario({ accounts: [CLAUDE[0]!, ...CODEX], behaviour: byAccount({ a1: [{ kind: "limit" }], c1: [{ kind: "say", text: "codex done" }] }) });
+  const sc = new Scenario({ accounts: [CLAUDE[0]!, ...CODEX], behaviour: byAccount({ a1: [{ kind: "say", text: `I used ${SECRET.toUpperCase()}` }, { kind: "limit" }], c1: [{ kind: "say", text: "codex done" }] }) });
   const chain: AgentChainEntry[] = [
     { agent: "claude", model: "opus", accounts: { ...FIXED } },
     { agent: "codex", model: "gpt-5", accounts: { ...FIXED } }
   ];
-  const wf = testWorkflow([agentNode("n1", { chain, prompt: { kind: "text", text: "Use {{ secrets.API_TOKEN }}." } })]);
+  const wf = testWorkflow([agentNode("n1", { chain, prompt: { kind: "text", text: "Use {{ secrets.API_TOKEN }}. {{ secrets.API_TOKEN | upper }}" } })]);
   const run = await sc.runWithRestart(wf, "n1", { phase: "creating", occurrence: 2 }, { extra: { secrets: { API_TOKEN: SECRET } } });
   assert.equal(outputOf(run.result).text, "codex done");
-  for (const persisted of [...run.first.persisted, ...run.second!.persisted]) assert.ok(!JSON.stringify(persisted ?? null).includes(SECRET));
+  for (const persisted of [...run.first.persisted, ...run.second!.persisted]) assert.ok(!JSON.stringify(persisted ?? null).toLowerCase().includes(SECRET));
   const handoff = sc.host.turnLog.find((t) => t.refId === "codex")!.input;
-  assert.ok(handoff.startsWith(`Use ${SECRET}.`), handoff);
+  assert.ok(handoff.startsWith(`Use ${SECRET}. ${SECRET.toUpperCase()}\n`), handoff);
+  assert.ok(handoff.includes(`I used ${SECRET.toUpperCase()}`), handoff);
 });
 
 test("a marker for a secret that no longer exists is sent as nothing", () => {

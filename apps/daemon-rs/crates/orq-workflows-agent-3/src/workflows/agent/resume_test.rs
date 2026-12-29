@@ -303,7 +303,7 @@ fn assert_never_persisted(run: &RestartedRun) {
     for fc in [&run.first, run.second.as_ref().unwrap()] {
         for persisted in fc.persisted.borrow().iter() {
             let persisted = json::stringify(&json::to_value(persisted));
-            assert!(!persisted.contains(SECRET), "persisted state holds the secret: {persisted}");
+            assert!(!persisted.to_lowercase().contains(SECRET), "persisted state holds the secret: {persisted}");
         }
     }
 }
@@ -352,16 +352,19 @@ async fn a_filtered_secret_is_never_persisted() {
 /// a handoff prompt carrying the secret keeps it out of the state and sends the real value
 #[rt::test]
 async fn a_handoff_prompt_carrying_the_secret() {
-    let behaviour = by([("a1", vec![ProviderStep::limit()]), ("c1", vec![ProviderStep::say("codex done")])]);
+    let used = format!("I used {}", SECRET.to_uppercase());
+    let behaviour = by([("a1", vec![ProviderStep::say(used.clone()), ProviderStep::limit()]), ("c1", vec![ProviderStep::say("codex done")])]);
     let sc = scenario(alpha_and_codex(), behaviour);
-    let wf = one(json!({ "chain": chain(), "prompt": { "kind": "text", "text": "Use {{ secrets.API_TOKEN }}." } }));
+    let text = "Use {{ secrets.API_TOKEN }}. {{ secrets.API_TOKEN | upper }}";
+    let wf = one(json!({ "chain": chain(), "prompt": { "kind": "text", "text": text } }));
     let extra = RunOptions { secrets: secrets(&[("API_TOKEN", SECRET)]), ..Default::default() };
     let crash_at = CrashAt::Phase { phase: "creating".into(), occurrence: 2 };
     let run = sc.run_with_restart(&wf, "n1", crash_at, RestartOptions { extra, pick_resume: None }).await.unwrap();
     assert_eq!(output_of(&run.result).text, "codex done");
     assert_never_persisted(&run);
     let handoff = sc.host.turn_log.borrow().iter().find(|t| t.ref_id == "codex").unwrap().input.clone();
-    assert!(handoff.starts_with(&format!("Use {SECRET}.")), "{handoff}");
+    assert!(handoff.starts_with(&format!("Use {SECRET}. {}\n", SECRET.to_uppercase())), "{handoff}");
+    assert!(handoff.contains(&used), "{handoff}");
 }
 
 /// a marker for a secret that no longer exists is sent as nothing

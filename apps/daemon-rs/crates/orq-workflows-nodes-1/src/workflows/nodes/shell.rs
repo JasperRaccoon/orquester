@@ -44,7 +44,7 @@ async fn read_tail(path: String, max_bytes: i64, secrets: Rc<IndexMap<String, St
 
 /// The block's output and its warnings.
 async fn collect(ctx: &NodeExecutionContext, attempt_dir: &str, exit_code: Option<i64>) -> Result<(Value, Vec<String>)> {
-    let tail = |log: &str| read_tail(path::join(&[attempt_dir, log]), TAIL_BYTES as i64, ctx.secrets.clone());
+    let tail = |log: &str| read_tail(path::join(&[attempt_dir, log]), TAIL_BYTES as i64, ctx.redact_secrets.clone());
     let mut tails = rt::promise::all([tail("stdout.log"), tail("stderr.log")]).await?.into_iter();
     let mut next = || tails.next().unwrap_or(Tail { text: String::new(), cut: false });
     let (mut stdout, mut stderr) = (next(), next());

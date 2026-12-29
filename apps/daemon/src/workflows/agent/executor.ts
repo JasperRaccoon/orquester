@@ -761,6 +761,11 @@ class AgentBlockRun {
 
   private async failingOver(): Promise<NodeResult | null> {
     const current = this.st.current!;
+    const chosen = await this.userAccount(current);
+    if (chosen !== null) {
+      this.st.next = undefined;
+      return this.continueOn(this.candidateOn(current, chosen), "switched");
+    }
     if (hopCapReached(this.st.hops)) {
       return this.fail("limit_exceeded", `Gave up after ${WORKFLOW_LIMITS.maxAgentHops} account hops: ${describeHops(this.st.hops)}.`, { hops: this.hopsCopy() });
     }
@@ -822,9 +827,23 @@ class AgentBlockRun {
       this.st.next = undefined;
       return this.enter("failing-over");
     }
-    this.st.current = next;
     this.st.next = undefined;
-    this.pushHop(next, this.st.sessionId!, this.st.afterReset ? "resumed" : "switched");
+    return this.continueOn(next, this.st.afterReset ? "resumed" : "switched");
+  }
+
+  /** The account a user moved the chat to since the block last looked, unless the block is leaving the chat; null when none did. */
+  private async userAccount(current: AgentCandidate): Promise<string | null> {
+    if (this.st.sessionId === undefined || this.st.switchRefused || !isAccountful(current)) return null;
+    const obs = await this.readSession(this.st.sessionId);
+    if (!obs) return null;
+    const accountId = obs.snapshot.head.accountId || "system";
+    return accountId === current.accountId ? null : accountId;
+  }
+
+  /** The same chat goes on, on the account it was moved to. */
+  private async continueOn(moved: AgentCandidate, via: AgentHop["via"]): Promise<NodeResult | null> {
+    this.st.current = moved;
+    this.pushHop(moved, this.st.sessionId!, via);
     this.st.switchRetries = 0;
     this.st.afterReset = false;
     this.ctx.update({ hops: this.hopsCopy() });
@@ -1055,7 +1074,7 @@ class AgentBlockRun {
 
   /** A text as the state may keep it: every secret value as its marker. */
   private protect(text: string): string {
-    return protectSecrets(text, this.ctx.secrets);
+    return protectSecrets(text, this.ctx.secrets, this.ctx.workflow);
   }
 
   private async persist(): Promise<void> {

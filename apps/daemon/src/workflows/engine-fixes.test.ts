@@ -451,13 +451,15 @@ describe("engine fixes: registration and block ids", () => {
 describe("engine fixes: a cut text keeps no secret prefix", () => {
   test("an invalid URL quoting a long secret is redacted before it is cut", async () => {
     const secret = `S${"s".repeat(300)}`;
-    const h = createHarness({ workflows: [workflow("w1", [T(), node("H", "http", { url: "https://exa mple/{{ secrets.LONG }}" })], [edge("T", "H")])] });
-    await h.secrets.set("LONG", secret);
-    const { runId } = await h.engine.run("w1", {});
-    await h.engine.waitForRun(runId!);
-    const error = (await h.engine.getRun(runId!))!.blocks.H!.error!;
-    assert.equal(error.kind, "validation");
-    assert.ok(!error.message.includes("ssssssssss"), error.message);
-    assert.match(error.message, /«secret:LONG»/);
+    for (const [expression, shown] of [["secrets.LONG", "«secret:LONG»"], ["secrets.LONG | upper", "«secret:LONG | upper»"]] as const) {
+      const h = createHarness({ workflows: [workflow("w1", [T(), node("H", "http", { url: `https://exa mple/{{ ${expression} }}` })], [edge("T", "H")])] });
+      await h.secrets.set("LONG", secret);
+      const { runId } = await h.engine.run("w1", {});
+      await h.engine.waitForRun(runId!);
+      const error = (await h.engine.getRun(runId!))!.blocks.H!.error!;
+      assert.equal(error.kind, "validation");
+      assert.ok(!/ssssssssss/i.test(error.message), error.message);
+      assert.ok(error.message.includes(shown), error.message);
+    }
   });
 });

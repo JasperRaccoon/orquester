@@ -4,7 +4,7 @@
 
 import { createPromptTrust, templateReferences } from "@orquester/api";
 import type { NodeExecutionContext, NodeExecutor, NodeResult } from "../contracts.ts";
-import { ChildRunUnknownError, EngineStoppedError, filteredSecretTexts, WorkflowEngineError } from "../run-context.ts";
+import { ChildRunUnknownError, EngineStoppedError, WorkflowEngineError } from "../run-context.ts";
 import { describeDuration } from "./process.ts";
 
 export function createSubWorkflowExecutor(): NodeExecutor<"workflow"> {
@@ -47,8 +47,7 @@ export function createSubWorkflowExecutor(): NodeExecutor<"workflow"> {
               signal: controller.signal,
               // One child per attempt: asking again (a resumed attempt) returns the same run.
               attempt: ctx.attempt,
-              ...(untrusted ? { untrusted: true } : {}),
-              ...(templated ? { secretTexts: filteredSecretTexts(config.input!, ctx.secrets) } : {})
+              ...(untrusted ? { untrusted: true } : {})
             });
           } catch (error) {
             // The engine is stopping: no child started, and none may — the block resumes (and starts

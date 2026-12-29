@@ -392,6 +392,8 @@ export interface NodeExecutionContext<T extends WorkflowNodeType = WorkflowNodeT
   };
   /** Resolved secret values (name -> value); never persist these. */
   secrets: Record<string, string>;
+  /** What the run redacts, by name: its secrets, the texts its templates' filters make of them, and those of the runs above it. */
+  redactSecrets: Record<string, string>;
   /** Present when resuming after a restart. */
   resumeFrom?: WaitingOn;
   /** Set from a block's second pass on: the loop that ran it again. */
@@ -610,9 +612,8 @@ export interface EngineServices {
   /**
    * Start the child run of one attempt of a Run workflow block — idempotent per (parent run, block,
    * `attempt`): the child's id is derived from them, and asking again returns the run that exists.
-   * `secretTexts`: texts in `input` the child redacts besides its and its ancestors' secrets, by name.
    */
-  runChild(input: { workflowId: string; input: unknown; parentRunId: string; parentNodeId: string; depth: number; signal: AbortSignal; attempt?: number; untrusted?: boolean; secretTexts?: Record<string, string> }): Promise<{ runId: string; wait: Promise<WorkflowRunSummary & { finalOutput?: unknown }> }>;
+  runChild(input: { workflowId: string; input: unknown; parentRunId: string; parentNodeId: string; depth: number; signal: AbortSignal; attempt?: number; untrusted?: boolean }): Promise<{ runId: string; wait: Promise<WorkflowRunSummary & { finalOutput?: unknown }> }>;
   /** Re-attach to a child run after a restart. */
   awaitRun(runId: string, signal: AbortSignal): Promise<WorkflowRunSummary & { finalOutput?: unknown }>;
   /** The run's gates (the engine's; absent in hand-built test contexts). */

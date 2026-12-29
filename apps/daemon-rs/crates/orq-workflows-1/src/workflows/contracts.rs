@@ -1101,6 +1101,8 @@ pub struct NodeExecutionContext {
     pub project: ProjectContext,
     /// Resolved secret values (name -> value); never persist these.
     pub secrets: Rc<IndexMap<String, String>>,
+    /// What the run redacts, by name: its secrets, the texts its templates' filters make of them, and those of the runs above it.
+    pub redact_secrets: Rc<IndexMap<String, String>>,
     /// Present when resuming after a restart.
     pub resume_from: Option<WaitingOn>,
     /// Set from a block's second pass on: the loop that ran it again.
@@ -1422,8 +1424,6 @@ pub struct RunChildRequest {
     pub attempt: Option<i64>,
     /// The input carries data someone else wrote: the child frames it in its prompts.
     pub untrusted: Option<bool>,
-    /// Texts in `input` the child redacts besides its and its ancestors' secrets, by name.
-    pub secret_texts: IndexMap<String, String>,
 }
 
 /// A child run, started or found.

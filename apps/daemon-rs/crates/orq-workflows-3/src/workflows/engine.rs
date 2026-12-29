@@ -60,8 +60,9 @@ use orq_workflows_2::workflows::loops::state::{
     loop_namespace, node_loop_context, pending_interruptions, settle_interrupted_pass, storage_attempt,
 };
 use orq_workflows_2::workflows::run_context::{
-    ChildRunUnknownError, DEFAULT_ENGINE_LIMITS, EngineStoppedError, WaitNotSavedError, WorkflowEngineError, add_parent_secrets, block_timeout_ms, filtered_secret_texts, is_finished_block_status, json_text,
-    max_tries_of, output_preview, public_block, public_run, retry_delay_ms, sleep_until, to_run_summary,
+    ChildRunUnknownError, DEFAULT_ENGINE_LIMITS, EngineStoppedError, WaitNotSavedError, WorkflowEngineError, add_parent_secrets,
+    block_timeout_ms, is_finished_block_status, json_text, max_tries_of, output_preview, own_redact_secrets, public_block, public_run,
+    retry_delay_ms, sleep_until, to_run_summary,
 };
 // Gates, parked runs: their logic lives in gates/*; the hooks here are marked "gates:".
 use orq_workflows_gates_1::workflows::gates::host::{
@@ -188,7 +189,7 @@ struct ActiveRun {
     outputs: RefCell<IndexMap<String, Value>>,
     /// The secrets this run's expressions read (its own workflow's).
     secrets: Rc<IndexMap<String, String>>,
-    /// What it redacts: its own secrets plus every ancestor run's (a parent may hand one down).
+    /// What it redacts: its own secrets and the texts its templates make of them, plus every ancestor run's (a parent may hand one down).
     redact_secrets: RefCell<Rc<IndexMap<String, String>>>,
     redactor: RefCell<Rc<dyn SecretRedactor>>,
     /// Aborted when the run ends early (failure, cancel, stop, timeout): every block's signal follows.
@@ -220,9 +221,9 @@ struct ActiveRun {
     last_publish_at: Cell<Option<i64>>,
     publish_timer: RefCell<Option<ClockTimer>>,
     publish_queued: Cell<bool>,
-    /// Settles with `None`, or the message of the write that failed.
-    saving: RefCell<Option<Promise<Option<String>>>>,
-    save_requested: Cell<bool>,
+    saving: Cell<bool>,
+    /// What the `save` calls the next write answers got.
+    save_waiters: RefCell<Vec<Deferred<Option<String>>>>,
     /// The workflow was deleted: its run directory is going away, never write it again.
     no_persist: Cell<bool>,
     children: RefCell<IndexSet<String>>,
@@ -270,8 +271,6 @@ struct RunSpec {
     parent_attempt: Option<i64>,
     /// gates: who started the run (a child run carries its top-level run's).
     started_by: Option<WorkflowRunStartedBy>,
-    /// A child run: texts of its payload to redact besides the secrets, by name.
-    secret_texts: IndexMap<String, String>,
 }
 impl RunSpec {
     /// Not a test, not forced, top level; nothing optional.
@@ -292,7 +291,6 @@ impl RunSpec {
             run_id: None,
             parent_attempt: None,
             started_by: None,
-            secret_texts: IndexMap::new(),
         }
     }
     /// A trigger's fire.
@@ -332,14 +330,6 @@ fn base_run(workflow: &Rc<Workflow>, run_id: &str, spec: &RunSpec, now: &str, re
         started_by: spec.started_by.clone(),
         ..PersistedRun::new(summary, workflow.clone(), Some(redact_payload(redactor, &spec.payload)))
     }
-}
-
-/// The filtered secret texts the block of `parent` that started `child` passed it: the run record holds none.
-fn secret_texts_from(parent: &ActiveRun, child: &PersistedRun) -> IndexMap<String, String> {
-    let Some(WorkflowTriggerPayload::Subworkflow(payload)) = &child.trigger_payload else { return IndexMap::new() };
-    let starter = parent.def.nodes.iter().find(|node| node.id == payload.parent_node_id);
-    let input = starter.and_then(|node| node.config_of::<SubWorkflowConfig>()?.input.as_deref());
-    input.map(|input| filtered_secret_texts(input, &parent.secrets)).unwrap_or_default()
 }
 
 /// `redactor.value(payload)`. Its `kind` tag is this build's own word, never a secret's to blank.
@@ -598,6 +588,35 @@ async fn turn() {
     rt::promise::after_microtasks(1).await
 }
 
+/// Writes `a`'s record until no `save` call waits for it.
+async fn write_run(run_store: Rc<dyn RunStore>, logger: Rc<dyn WorkflowLogger>, a: Rc<ActiveRun>) {
+    // The first write also answers the calls made with this one.
+    turn().await;
+    loop {
+        let waiters = a.save_waiters.take();
+        if waiters.is_empty() {
+            break;
+        }
+        let mut failed = None;
+        if !a.no_persist.get() {
+            let snapshot = a.run.borrow().clone();
+            failed = run_store.save(&snapshot).await.err().map(|error| error.message().to_owned());
+            if let Some(error) = &failed {
+                logger.error("workflow run save failed", json!({ "runId": snapshot.id, "error": error }));
+            }
+        }
+        // A failed write leaves its callers to the next one, which holds their changes too.
+        if failed.is_some() && !a.save_waiters.borrow().is_empty() {
+            a.save_waiters.borrow_mut().splice(..0, waiters);
+        } else {
+            for waiter in waiters {
+                waiter.resolve(failed.clone());
+            }
+        }
+    }
+    a.saving.set(false);
+}
+
 impl ActiveRun {
     fn new(run: PersistedRun, secrets: IndexMap<String, String>, redact_secrets: IndexMap<String, String>) -> Self {
         let def = run.definition.clone();
@@ -633,8 +652,8 @@ impl ActiveRun {
             last_publish_at: Cell::new(None),
             publish_timer: RefCell::default(),
             publish_queued: Cell::new(false),
-            saving: RefCell::default(),
-            save_requested: Cell::new(false),
+            saving: Cell::new(false),
+            save_waiters: RefCell::default(),
             no_persist: Cell::new(false),
             children: RefCell::default(),
             grace_armed: Cell::new(false),
@@ -1333,38 +1352,20 @@ impl WorkflowRuntimeEngine {
 
     // Persistence (coalesced: one save in flight, the next one carries every change made meanwhile)
 
-    /// Saves from this call on, awaited or not; settles with `None` once a state at least as new as the current one is written, else with why it was
-    /// not (logged).
+    /// Saves from this call on, awaited or not; settles with `None` once a write holds the current state, whatever the later ones do; else with why
+    /// none did (logged).
     /// `force`: also once stopped.
     fn save(&self, a: &Rc<ActiveRun>, force: bool) -> Promise<Option<String>> {
         if (self.stopped.get() && !force) || a.no_persist.get() {
             return Promise::resolved(None);
         }
-        a.save_requested.set(true);
         a.run.borrow().note_keys();
-        let going_on = a.saving.borrow().clone();
-        if let Some(saving) = going_on {
-            return saving;
+        let written = Deferred::new();
+        a.save_waiters.borrow_mut().push(written.clone());
+        if !a.saving.replace(true) {
+            rt::spawn(write_run(self.opts.run_store.clone(), self.opts.logger.clone(), a.clone())).detach();
         }
-        let (run_store, logger, run) = (self.opts.run_store.clone(), self.opts.logger.clone(), a.clone());
-        let saving = rt::spawn(async move {
-            let mut failed = None;
-            while run.save_requested.get() && !run.no_persist.get() {
-                run.save_requested.set(false);
-                let snapshot = run.run.borrow().clone();
-                let saved = run_store.save(&snapshot).await;
-                // Never within this call: `saving` below must be set before it is cleared.
-                turn().await;
-                failed = saved.err().map(|error| error.message().to_owned());
-                if let Some(error) = &failed {
-                    logger.error("workflow run save failed", json!({ "runId": snapshot.id, "error": error }));
-                }
-            }
-            run.saving.replace(None);
-            failed
-        });
-        a.saving.replace(Some(saving.clone()));
-        saving
+        written.promise()
     }
 
     /// `event`: an object, without the keys TS leaves undefined.
@@ -1643,6 +1644,7 @@ impl WorkflowRuntimeEngine {
             signal: signal.clone(),
             project,
             secrets: a.secrets.clone(),
+            redact_secrets: a.redact_secrets.borrow().clone(),
             resume_from,
             r#loop,
             timeout_ms: block_timeout_ms(node),
@@ -3175,9 +3177,7 @@ impl WorkflowRuntimeEngine {
             return Err(ChildRunUnknownError::new(format!("A run with id \"{run_id}\" is already being started.")).into());
         }
         let secrets = self.opts.secrets.resolve(&workflow.id);
-        let mut own = spec.secret_texts.clone();
-        own.extend(secrets.clone());
-        let redact_secrets = self.chain_secrets(&own, spec.parent_run_id.as_deref());
+        let redact_secrets = self.chain_secrets(&own_redact_secrets(&workflow, &secrets), spec.parent_run_id.as_deref());
         let redactor = create_redactor(&redact_secrets);
         let mut seeds = self.build_seeds(&workflow, &spec, &run_id, &*redactor).await?;
 
@@ -3380,7 +3380,7 @@ impl WorkflowRuntimeEngine {
             let check = validate(&input.input)?;
             if !check.errors.is_empty() {
                 // A refusal quotes (escaped, cut) what it was given: that is the redacted input, unless it fits.
-                let redactor = create_redactor(&self.chain_secrets(&input.secret_texts, Some(&input.parent_run_id)));
+                let redactor = create_redactor(&self.chain_secrets(&IndexMap::new(), Some(&input.parent_run_id)));
                 let mut errors = validate(&redactor.value(input.input.clone()))?.errors;
                 if errors.is_empty() {
                     errors = check.errors;
@@ -3406,7 +3406,6 @@ impl WorkflowRuntimeEngine {
             started_by,
             parent_attempt: input.attempt.filter(|_| bound_id.is_some()),
             run_id: bound_id,
-            secret_texts: input.secret_texts.clone(),
             // The child carries only its own subtree of the frozen map.
             sub_workflows: frozen.as_ref().map(|frozen| subtree_of(id, frozen)),
             ..RunSpec::new(
@@ -3545,7 +3544,8 @@ impl WorkflowRuntimeEngine {
             return None;
         }
         let secrets = self.opts.secrets.resolve(&run.workflow_id);
-        let a = Rc::new(ActiveRun::new(run, secrets.clone(), secrets));
+        let redact_secrets = own_redact_secrets(&run.definition, &secrets);
+        let a = Rc::new(ActiveRun::new(run, secrets, redact_secrets));
         // Blocks a newer definition shape may lack: make sure every executable node has a state.
         let mut states = Vec::new();
         {
@@ -3601,12 +3601,10 @@ impl WorkflowRuntimeEngine {
         by_depth.sort_by_key(|a| a.run.borrow().depth);
         for a in by_depth {
             let Some(parent_run_id) = a.parent_run_id() else { continue };
-            let mut own = IndexMap::new();
             if let Some(parent) = self.active_run(&parent_run_id) {
                 parent.children.borrow_mut().insert(a.id());
-                own = secret_texts_from(&parent, &a.run.borrow());
             }
-            own.extend((*a.secrets).clone());
+            let own = a.redact_secrets.borrow().clone();
             let secrets = Rc::new(self.chain_secrets(&own, Some(&parent_run_id)));
             a.redactor.replace(create_redactor(&secrets));
             a.redact_secrets.replace(secrets);

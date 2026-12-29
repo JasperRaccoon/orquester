@@ -4,8 +4,8 @@
 //! sleep.
 use indexmap::IndexMap;
 use orq_api_5::api_pkg::{
-    ExpressionContext, ExpressionPathKey, ExpressionRoot, TemplateSegment, WORKFLOW_LIMITS, WorkflowBlockRun, WorkflowBlockStatus,
-    WorkflowErrorCode, WorkflowInputError, WorkflowNode, WorkflowProblem, WorkflowRun, WorkflowRunSummary, evaluate_expression, parse_template,
+    ExpressionContext, ExpressionPathKey, ExpressionRoot, TemplateSegment, WORKFLOW_LIMITS, Workflow, WorkflowBlockRun, WorkflowBlockStatus,
+    WorkflowErrorCode, WorkflowInputError, WorkflowNode, WorkflowProblem, WorkflowRun, WorkflowRunSummary, evaluate_expression, node_template_fields, parse_template,
 };
 use orq_config_3::config_pkg::WorkflowNodeConfig;
 use orq_workflows_1::workflows::contracts::{Clock, ClockTimer, PersistedBlockState, PersistedRun};
@@ -285,7 +285,7 @@ pub fn add_parent_secrets(union: &mut IndexMap<String, String>, above: &IndexMap
 
 /// The texts `template`'s filters make of a secret (`{{ secrets.X | upper }}`), each filter's own, by `X | upper`: a redactor of the raw
 /// values finds none of them. A text that `default` gives in place of an empty one is not a secret's.
-pub fn filtered_secret_texts(template: &str, secrets: &IndexMap<String, String>) -> IndexMap<String, String> {
+fn filtered_secret_texts(template: &str, secrets: &IndexMap<String, String>) -> IndexMap<String, String> {
     let mut texts = IndexMap::new();
     let context = ExpressionContext { secrets: secrets.clone(), ..Default::default() };
     for mut expr in parse_template(template).segments.into_iter().filter_map(|segment| match segment {
@@ -310,6 +310,14 @@ pub fn filtered_secret_texts(template: &str, secrets: &IndexMap<String, String>)
         }
     }
     texts
+}
+
+/// What a run of `workflow` redacts of its own: its secrets, and the texts its blocks' templates make of them.
+pub fn own_redact_secrets(workflow: &Workflow, secrets: &IndexMap<String, String>) -> IndexMap<String, String> {
+    let fields = workflow.nodes.iter().flat_map(node_template_fields);
+    let mut own: IndexMap<_, _> = fields.flat_map(|field| filtered_secret_texts(&field.value, secrets)).collect();
+    own.extend(secrets.clone());
+    own
 }
 
 // Views

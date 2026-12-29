@@ -4,7 +4,9 @@
 import {
   WORKFLOW_LIMITS,
   evaluateExpression,
+  nodeTemplateFields,
   parseTemplate,
+  type Workflow,
   type WorkflowBlockRun,
   type WorkflowErrorCode,
   type WorkflowInputError,
@@ -239,7 +241,7 @@ export function addParentSecrets(union: Record<string, string>, above: Readonly<
  * `X | upper`: a redactor of the raw values finds none of them. A text that `default` gives in place
  * of an empty one is not a secret's.
  */
-export function filteredSecretTexts(template: string, secrets: Readonly<Record<string, string>>): Record<string, string> {
+function filteredSecretTexts(template: string, secrets: Readonly<Record<string, string>>): Record<string, string> {
   const texts: Record<string, string> = Object.create(null) as Record<string, string>;
   const context = { nodes: {}, input: undefined, trigger: undefined, run: undefined, project: undefined, secrets };
   for (const expr of parseTemplate(template).segments) {
@@ -254,6 +256,15 @@ export function filteredSecretTexts(template: string, secrets: Readonly<Record<s
     }
   }
   return texts;
+}
+
+/** What a run of `workflow` redacts of its own: its secrets, and the texts its blocks' templates make of them. */
+export function ownRedactSecrets(workflow: Pick<Workflow, "nodes">, secrets: Readonly<Record<string, string>>): Record<string, string> {
+  const own = Object.create(null) as Record<string, string>;
+  for (const node of workflow.nodes) {
+    for (const field of nodeTemplateFields(node)) Object.assign(own, filteredSecretTexts(field.value, secrets));
+  }
+  return Object.assign(own, secrets);
 }
 
 // ---------------------------------------------------------------------------

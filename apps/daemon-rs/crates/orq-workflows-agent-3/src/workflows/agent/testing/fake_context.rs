@@ -461,6 +461,7 @@ pub fn create_fake_context(opts: FakeContextOptions) -> FakeContext {
         attempt: 1,
         signal: controller.signal(),
         project,
+        redact_secrets: Rc::new(run.secrets.clone()),
         secrets: Rc::new(run.secrets),
         resume_from: run.resume_from,
         r#loop: None,

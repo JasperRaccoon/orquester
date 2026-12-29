@@ -8,7 +8,7 @@ use orq_api_5::api_pkg::{
     AgentAccount, AgentAccountAgent, AgentUsage, UsageAccount, UsageAggregate, UsageAggregateStrategy, UsageResponse, UsageWindow,
 };
 use orq_api_agent_chat_13::api_pkg::agent_chat::{AgentAdapterId, TurnState};
-use orq_contracts_1::mcp::daemon_api_contract::DaemonMethod;
+use orq_contracts_1::mcp::daemon_api_contract::{DaemonMethod, DaemonRequestOptions};
 use orq_workflows_agent_1::workflows::agent::failover::empty_memory as new_memory;
 use orq_workflows_agent_1::workflows::agent::testing::fake_chat_host::{
     AccountSteps, BackgroundStep, DEFAULT_FAKE_AGENTS, FakeAgent, FakeBehaviour, FakeChatHost, FakeChatHostOptions, FakeModel, LimitStep,
@@ -308,6 +308,27 @@ async fn wait_for_reset() {
     assert!(fc.updates.borrow().iter().any(|u| u.waiting_until == shown), "the block shows what it waits for");
     let waits = |p: &Option<WaitingOn>| p.as_ref().and_then(WaitingOn::as_agent).is_some_and(|wait| wait.phase == "waiting-reset");
     assert!(fc.persisted.borrow().iter().any(waits), "the wait is persisted");
+}
+
+/// a user who moves the chat during a wait for a reset is not moved away again
+#[rt::test]
+async fn a_user_who_moves_the_chat_during_a_wait() {
+    let sc = scenario(claude()[..2].to_vec(), silent());
+    let limits = RefCell::new([2, 3].map(|hours| ProviderStep::limit_until(limit_at(&sc, hours * HOUR))).to_vec());
+    sc.host.set_behaviour(move |_| limits.borrow_mut().pop().map_or_else(|| ok("on the user's account"), |limit| vec![limit]));
+    let host = sc.host.clone();
+    let moves = move || {
+        rt::spawn(async move {
+            let id = host.sessions_owned_by("n1")[0].borrow().id.clone();
+            let body = Some(json!({ "commandId": "user-account", "accountId": "a1" }));
+            let opts = DaemonRequestOptions { body, ..Default::default() };
+            host.request(DaemonMethod::Post, &format!("/api/sessions/{id}/account"), opts).await.unwrap();
+        });
+    };
+    sc.clock.set_timeout(Box::new(moves), HOUR);
+    let out = output(&sc, json!({ "whenAllBurnt": { "kind": "wait-for-reset", "maxWaitHours": 5 } })).await;
+    assert_eq!(out.text, "on the user's account");
+    assert_eq!(hops(&out), [("claude", "a1", "initial"), ("claude", "a2", "switched"), ("claude", "a1", "switched")]);
 }
 
 /// wait-for-reset refuses a reset beyond maxWaitHours measured from the first wait

@@ -201,6 +201,7 @@ export function createFakeContext(opts: FakeContextOptions): FakeContext {
       workflow: { id: opts.workflow.id, name: opts.workflow.name }
     }),
     secrets: opts.secrets ?? {},
+    redactSecrets: opts.secrets ?? {},
     ...(opts.resumeFrom ? { resumeFrom: structuredClone(opts.resumeFrom) } : {}),
     async setWaitingOn(waitingOn) {
       const copy = waitingOn === undefined ? undefined : structuredClone(waitingOn);

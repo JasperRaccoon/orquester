@@ -479,11 +479,13 @@ async fn a_stored_run_naming_a_block_proto_is_interrupted() {
 #[rt::test]
 async fn an_invalid_url_quoting_a_long_secret_is_redacted_before_it_is_cut() {
     let secret = format!("S{}", "s".repeat(300));
-    let h = harness(vec![just(node("H", Http, json!({ "url": "https://exa mple/{{ secrets.LONG }}" })))], execs![]);
-    h.secrets.set("LONG", &secret, None).await.unwrap();
-    let run = h.run_to_end("w1", json!({})).await.run;
-    let error = &run["blocks"]["H"]["error"];
-    assert_eq!(error["kind"], "validation");
-    assert!(!has(&error["message"], "ssssssssss"), "{error}");
-    assert!(has(&error["message"], "«secret:LONG»"), "{error}");
+    for name in ["LONG", "LONG | upper"] {
+        let h = harness(vec![just(node("H", Http, json!({ "url": format!("https://exa mple/{{{{ secrets.{name} }}}}") })))], execs![]);
+        h.secrets.set("LONG", &secret, None).await.unwrap();
+        let run = h.run_to_end("w1", json!({})).await.run;
+        let error = &run["blocks"]["H"]["error"];
+        assert_eq!(error["kind"], "validation");
+        assert!(!text(&error["message"]).to_lowercase().contains("ssssssssss"), "{error}");
+        assert!(has(&error["message"], &format!("«secret:{name}»")), "{error}");
+    }
 }

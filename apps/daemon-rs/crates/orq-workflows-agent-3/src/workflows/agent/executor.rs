@@ -1022,6 +1022,10 @@ impl AgentBlockRun {
 
     async fn failing_over(&mut self) -> Result<Step> {
         let current = self.current()?;
+        if let Some(chosen) = self.user_account(&current).await? {
+            self.st.next = None;
+            return self.continue_on(self.candidate_on(current, chosen), AgentHopVia::Switched).await;
+        }
         if hop_cap_reached(&self.st.hops) {
             let message = format!("Gave up after {} account hops: {}.", WORKFLOW_LIMITS.max_agent_hops, describe_hops(&self.st.hops));
             let detail = json!({ "hops": self.st.hops });
@@ -1081,10 +1085,22 @@ impl AgentBlockRun {
             self.rule_out(&next, format!("the account switch was refused: {}", refused.message));
             return self.enter(AgentPhase::FailingOver).await;
         }
-        self.st.current = Some(next.clone());
         self.st.next = None;
-        let via = if self.st.after_reset { AgentHopVia::Resumed } else { AgentHopVia::Switched };
-        self.push_hop(&next, &self.session_id(), via)?;
+        self.continue_on(next, if self.st.after_reset { AgentHopVia::Resumed } else { AgentHopVia::Switched }).await
+    }
+
+    /// The account a user moved the chat to since the block last looked, unless the block is leaving the chat; `None` when none did.
+    async fn user_account(&self, current: &AgentCandidate) -> Result<Option<String>> {
+        let Some(session_id) = self.st.session_id.as_deref().filter(|_| !self.st.switch_refused && is_accountful(current)) else { return Ok(None) };
+        let Some((_, snapshot)) = self.read_session(session_id).await? else { return Ok(None) };
+        let account_id = json::non_empty(Some(snapshot.head.account_id.as_str())).unwrap_or(SYSTEM_ACCOUNT_ID);
+        Ok((account_id != current.account_id).then(|| account_id.to_owned()))
+    }
+
+    /// The same chat goes on, on the account it was moved to.
+    async fn continue_on(&mut self, moved: AgentCandidate, via: AgentHopVia) -> Result<Step> {
+        self.push_hop(&moved, &self.session_id(), via)?;
+        self.st.current = Some(moved);
         self.st.switch_retries = 0;
         self.st.after_reset = false;
         self.ctx.update(NodeRunPatch { hops: Some(self.st.hops.clone()), ..Default::default() });
@@ -1384,7 +1400,7 @@ impl AgentBlockRun {
 
     /// A text as the state may keep it: every secret value as its marker.
     fn protect(&self, text: &str) -> String {
-        protect_secrets(text, &self.ctx.secrets)
+        protect_secrets(text, &self.ctx.secrets, &self.ctx.workflow)
     }
 
     async fn persist(&self) -> Result<()> {

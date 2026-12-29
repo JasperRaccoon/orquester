@@ -72,7 +72,7 @@ function buildRequest(ctx: NodeExecutionContext<"http">): BuiltRequest {
     url = new URL(rawUrl);
   } catch {
     // Redacted BEFORE the cut: a cut secret no longer matches the engine's whole-value redactor.
-    return fail("validation", `"${headChars(createRedactor(ctx.secrets).text(rawUrl), 200)}" is not a valid URL.`);
+    return fail("validation", `"${headChars(createRedactor(ctx.redactSecrets).text(rawUrl), 200)}" is not a valid URL.`);
   }
   if (url.protocol !== "http:" && url.protocol !== "https:") return fail("validation", "Only http:// and https:// URLs are supported.");
   for (const entry of config.query) {

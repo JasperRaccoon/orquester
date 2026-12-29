@@ -46,8 +46,8 @@ export function createShellExecutor(): NodeExecutor<"shell"> {
     exitCode: number | null
   ): Promise<{ output: { stdout: string; stderr: string; exitCode: number | null }; warnings: string[] }> => {
     let [stdout, stderr] = await Promise.all([
-      readTail(join(attemptDir, "stdout.log"), tailBytes, ctx.secrets),
-      readTail(join(attemptDir, "stderr.log"), tailBytes, ctx.secrets)
+      readTail(join(attemptDir, "stdout.log"), tailBytes, ctx.redactSecrets),
+      readTail(join(attemptDir, "stderr.log"), tailBytes, ctx.redactSecrets)
     ]);
     const warnings: string[] = [];
     // JSON escaping can grow a text past the cap (control characters): cut further until it fits.

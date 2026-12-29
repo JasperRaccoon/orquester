@@ -13,20 +13,22 @@ use orq_api_5::api_pkg::{
     WorkflowRunSummary,
 };
 use orq_api_agent_chat_13::api_pkg::agent_chat::{AgentChatCommandName, CallerPrincipal, agent_chat_command_path, agent_chat_routes};
-use orq_config_3::config_pkg::WorkflowLoopSessionMode;
+use orq_config_3::config_pkg::{ShellBlockConfig, WorkflowLoopSessionMode};
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonMethod, DaemonResponse};
 use orq_mcp_3::mcp::fixtures::{chat_summary, snapshot};
 use orq_mcp_3::mcp::testing::FakeDaemonApi;
-use orq_workflows_1::workflows::contracts::{NodeExecutor, NodeExecutorRegistry, PersistedRun, RunStore, WaitingOn, WorkflowEngine, WorkflowNotifier};
+use orq_workflows_1::workflows::contracts::{
+    NodeExecutor, NodeExecutorRegistry, NodeResult, NodeRunPatch, PersistedRun, RunStore, WaitingOn, WorkflowEngine, WorkflowNotifier,
+};
 use orq_workflows_2::workflows::gates::state::GateRefusal;
 use orq_workflows_gates_1::workflows::gates::host::{OpenPersonGateSpec, PersonGateResult};
 use orq_workflows_nodes_1::workflows::nodes::gate::{GateExecutorOptions, create_gate_executor};
-use rt::{Error, Result};
+use rt::{Deferred, Error, Result};
 use rt::abort::AbortSignal;
 use rt::json::Value;
 use rt::regex::Regex;
 use serde_json::json;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashSet, VecDeque};
 use std::rc::Rc;
 
@@ -408,6 +410,70 @@ async fn a_decision_that_cannot_be_saved_is_refused() {
     assert!(!h.decide(&run_id, &gate, json!({ "choice": "reject" })).await.unwrap().already_decided);
     assert_eq!(h.ended(&run_id).await["status"], "succeeded");
     assert_eq!(h.stored(&run_id).await["blocks"]["No"]["status"], "succeeded");
+}
+
+/// a decision that was saved stands when the run's next save fails
+#[rt::test]
+async fn a_saved_decision_stands_when_the_next_save_fails() {
+    let mut flow = (*gate_flow(json!({}))).clone();
+    flow.nodes.push(code_node("Busy"));
+    flow.edges.push(edge("T", "Busy"));
+    let e = env(vec![Rc::new(flow)]);
+    let busy = controlled_executor(Code);
+    let h = e.boot(execs![busy.clone()]);
+    let run_id = h.begin("w1", input("1")).await;
+    flush().await;
+    let gate = id_of(&only_gate(&h, &run_id).await);
+    let (written, saves) = (Deferred::<()>::new(), Rc::new(Cell::new(0)));
+    let held = written.promise();
+    h.run_store.on_save.set(move |_| {
+        saves.set(saves.get() + 1);
+        let (save, held) = (saves.get(), held.clone());
+        async move {
+            if save == 1 {
+                held.await;
+            }
+            if save == 2 { Err(Error::new("ENOSPC: no space left on device")) } else { Ok(None) }
+        }
+    });
+    let deciding = h.deciding(&run_id, &gate, json!({ "choice": "reject" }), USER);
+    flush().await;
+    // Another block's progress, while the decision is being written: the next save's.
+    let ctx = busy.calls.borrow()[0].ctx.clone();
+    ctx.update(NodeRunPatch { activity: Some("working".into()), ..Default::default() });
+    written.resolve(());
+    assert!(!deciding.await.unwrap().already_decided);
+    assert_eq!(only_gate(&h, &run_id).await["decision"]["choice"], "reject");
+}
+
+/// a secret a filter changed is redacted in the run that renders it, after a restart too
+#[rt::test]
+async fn a_filtered_secret_is_redacted_in_the_run_that_renders_it() {
+    let nodes = vec![
+        t(),
+        node("S", Shell, json!({ "env": [{ "name": "K", "value": "{{ secrets.KEY | lower }}" }] })),
+        node("G", Gate, json!({ "question": "Use {{ secrets.KEY | upper }}?" })),
+        code_node("Yes"),
+        code_node("No"),
+    ];
+    let edges = vec![edge("T", "S"), edge("S", "G"), edge_on("G", "Yes", "choice:approve"), edge_on("G", "No", "choice:reject")];
+    let e = env(vec![workflow("w1", nodes, edges, json!({}))]);
+    let first = e.boot(execs![scripted(Shell, [("S", answers(|ctx| {
+        let value = &ctx.config::<ShellBlockConfig>().unwrap().env[0].value;
+        NodeResult::succeeded(json!({ "stdout": ctx.render(value).text }))
+    }))])]);
+    first.secrets.set("KEY", "S3cret-Key", None).await.unwrap();
+    let run_id = first.begin("w1", json!({})).await;
+    flush().await;
+    let gate = only_gate(&first, &run_id).await;
+    assert_eq!(gate["question"], "Use «secret:KEY | upper»?");
+    assert_eq!(first.stored(&run_id).await["blocks"]["S"]["output"], json!({ "stdout": "«secret:KEY | lower»" }));
+    first.engine.stop().await.unwrap();
+    let second = e.boot(execs![]);
+    second.engine.resume().await.unwrap();
+    second.decide(&run_id, &id_of(&gate), json!({ "choice": "reject", "comment": "S3CRET-KEY is old" })).await.unwrap();
+    second.ended(&run_id).await;
+    assert_eq!(only_gate(&second, &run_id).await["decision"]["comment"], "«secret:KEY | upper» is old");
 }
 
 /// a deadline whose choice cannot be saved fails the block

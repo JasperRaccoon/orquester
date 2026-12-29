@@ -92,7 +92,7 @@ import { zodToJsonSchema } from "zod-to-json-schema";
 import { excerpt } from "../error-text.ts";
 import type { PersistedBlockState, ProjectOps, WorkflowEngine } from "./contracts.ts";
 import { previewExpressions, type ExpressionPreviewRun } from "./expression-preview.ts";
-import { addParentSecrets, isFinishedBlockStatus, WorkflowEngineError } from "./run-context.ts";
+import { addParentSecrets, isFinishedBlockStatus, ownRedactSecrets, WorkflowEngineError } from "./run-context.ts";
 import { GateRefusal } from "./gates/state.ts";
 import {
   engineUnavailable,
@@ -388,14 +388,16 @@ export function registerWorkflowRoutes(app: FastifyInstance, deps: WorkflowRoute
     return run;
   };
 
-  /** What a run's log is redacted with: its workflow's secrets, and those of the runs above it (a parent can render one into a child's input). */
-  const logSecretsOf = (run: Pick<WorkflowRunSummary, "workflowId" | "parentRunId">): Record<string, string> => {
-    const union = secrets.resolve(run.workflowId);
+  /** What a run's log is redacted with: what the run redacts of its own, and what the runs above it do (a parent can render a secret into a child's input). */
+  const logSecretsOf = async (runId: string, run: Pick<WorkflowRunSummary, "workflowId" | "parentRunId">): Promise<Record<string, string>> => {
+    const redactedBy = async (id: string, workflowId: string): Promise<Record<string, string>> =>
+      ownRedactSecrets((await runStore.load(id))?.definition ?? { nodes: [] }, secrets.resolve(workflowId));
+    const union = await redactedBy(runId, run.workflowId);
     const seen = new Set<string>();
     for (let id = run.parentRunId; id !== undefined && !seen.has(id); ) {
       seen.add(id);
       const above = runStore.summaryOf(id);
-      if (above) addParentSecrets(union, secrets.resolve(above.workflowId));
+      if (above) addParentSecrets(union, await redactedBy(id, above.workflowId));
       id = above?.parentRunId;
     }
     return union;
@@ -783,7 +785,7 @@ export function registerWorkflowRoutes(app: FastifyInstance, deps: WorkflowRoute
           path = block.attempt >= 1 ? join(runStore.attemptPath(runId, nodeId, storageAttempt(block)), `${stream}.log`) : null;
         }
         const isLive = (): boolean => deps.engine()?.isNodeLogLive(runId, nodeId) ?? false;
-        const redactor = createRedactor(logSecretsOf(summary));
+        const redactor = createRedactor(await logSecretsOf(runId, summary));
 
         if (!follow) {
           const window =

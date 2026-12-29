@@ -524,22 +524,27 @@ async fn log_windows_are_redacted_and_report_their_position() {
 #[rt::test]
 async fn a_sub_workflows_log_is_redacted_with_the_secrets_of_the_runs_above_it_too() {
     let h = harness().await;
-    let (parent, child) = (h.create_workflow(json!({})).await, h.create_workflow(json!({ "name": "Child" })).await);
+    let passes = json!({ "workflowId": "child", "input": "{{ secrets.KEY | upper }}" });
+    let filtering = json!({ "nodes": [
+        { "id": "t", "type": "trigger.manual", "name": "Start" }, { "id": "c", "type": "workflow", "name": "Run", "config": passes }
+    ] });
+    let (parent, child) = (h.create_workflow(filtering).await, h.create_workflow(json!({ "name": "Child" })).await);
     h.secrets.set("KEY", "hunter22", Some(&parent.id)).await.unwrap();
     h.secrets.set("KEY", "swordfish", Some(&child.id)).await.unwrap();
     h.record(persisted_run(&parent, "run-1", json!({}))).await;
     let blocks = json!({ "c": { "nodeId": "c", "name": "Run", "type": "code", "status": "succeeded", "attempt": 1 } });
     h.record(persisted_run(&child, "run-2", json!({ "parentRunId": "run-1", "depth": 1, "blocks": blocks }))).await;
     let attempt = h.run_store.attempt_dir("run-2", "c", 1).await.unwrap();
-    fs::write_file(&rt::path::join(&[&attempt, "stdout.log"]), "given hunter22, own swordfish\n").await.unwrap();
+    fs::write_file(&rt::path::join(&[&attempt, "stdout.log"]), "given hunter22 as HUNTER22, own swordfish\n").await.unwrap();
     // A run the index does not list is read from its folder.
     let unlisted = h.run_store.attempt_dir("run-3", "c", 1).await.unwrap();
     let run_file = |attempt: &str, id: &str| rt::path::join(&[attempt.split(id).next().unwrap(), id, "run.json"]);
     let run = fs::read_file_to_string(&run_file(&attempt, "run-2")).await.unwrap().replace("run-2", "run-3");
     fs::write_file(&run_file(&unlisted, "run-3"), run).await.unwrap();
-    fs::write_file(&rt::path::join(&[&unlisted, "stdout.log"]), "given hunter22, own swordfish\n").await.unwrap();
+    fs::write_file(&rt::path::join(&[&unlisted, "stdout.log"]), "given hunter22 as HUNTER22, own swordfish\n").await.unwrap();
     for id in ["run-2", "run-3"] {
-        assert_eq!(h.get(workflow_routes::node_log(id, "c")).await.body(), "given «secret:KEY (parent)», own «secret:KEY»\n", "{id}");
+        let shown = "given «secret:KEY (parent)» as «secret:KEY | upper», own «secret:KEY»\n";
+        assert_eq!(h.get(workflow_routes::node_log(id, "c")).await.body(), shown, "{id}");
     }
     h.close().await;
 }

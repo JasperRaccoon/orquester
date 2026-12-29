@@ -99,11 +99,11 @@ import {
   addParentSecrets,
   blockTimeoutMs,
   DEFAULT_ENGINE_LIMITS,
-  filteredSecretTexts,
   isFinishedBlockStatus,
   jsonText,
   maxTriesOf,
   outputPreview,
+  ownRedactSecrets,
   publicBlock,
   publicRun,
   retryDelayMs,
@@ -193,7 +193,7 @@ interface ActiveRun {
   outputs: Map<string, unknown>;
   /** The secrets this run's expressions read (its own workflow's). */
   secrets: Record<string, string>;
-  /** What it redacts: its own secrets plus every ancestor run's (a parent may hand one down). */
+  /** What it redacts: its own secrets and the texts its templates make of them, plus every ancestor run's (a parent may hand one down). */
   redactSecrets: Record<string, string>;
   redactor: SecretRedactor;
   /** Aborted when the run ends early (failure, cancel, stop, timeout): every block's signal follows. */
@@ -222,9 +222,9 @@ interface ActiveRun {
   lastPublishAt: number;
   publishTimer: { cancel(): void } | null;
   publishQueued: boolean;
-  /** Resolves with null, or the message of the write that failed. */
-  saving: Promise<string | null> | null;
-  saveRequested: boolean;
+  saving: boolean;
+  /** The `save` calls the next write answers. */
+  saveWaiters: ((failed: string | null) => void)[];
   /** The workflow was deleted: its run directory is going away, never write it again. */
   noPersist: boolean;
   children: Set<string>;
@@ -257,8 +257,6 @@ interface RunSpec {
   parentAttempt?: number;
   /** gates: who started the run (a child run carries its top-level run's). */
   startedBy?: WorkflowRunStartedBy;
-  /** A child run: texts of its payload to redact besides the secrets, by name. */
-  secretTexts?: Record<string, string>;
 }
 
 interface PreparedOutput {
@@ -424,29 +422,35 @@ export function createWorkflowEngine(opts: WorkflowEngineOptions): WorkflowRunti
   // Persistence (coalesced: one save in flight, the next one carries every change made meanwhile)
   // -------------------------------------------------------------------------
 
-  /** Resolves with null once a state at least as new as this one is written, else with why it was not (logged). */
+  /** Resolves with null once a write holds this state, whatever the later ones do; else with why none did (logged). */
   const save = (a: ActiveRun, force = false): Promise<string | null> => {
     if ((stopped && !force) || a.noPersist) return Promise.resolve(null);
-    a.saveRequested = true;
-    if (a.saving === null) {
-      a.saving = (async () => {
-        let failed: string | null = null;
-        while (a.saveRequested && !a.noPersist) {
-          a.saveRequested = false;
-          const snapshot = structuredClone(a.run);
-          try {
-            await runStore.save(snapshot);
-            failed = null;
-          } catch (error) {
-            failed = errorMessage(error);
-            logger.error("workflow run save failed", { runId: a.run.id, error: failed });
-          }
+    const written = new Promise<string | null>((resolve) => a.saveWaiters.push(resolve));
+    if (!a.saving) void writeRun(a);
+    return written;
+  };
+
+  const writeRun = async (a: ActiveRun): Promise<void> => {
+    a.saving = true;
+    // The first write also answers the calls made with this one.
+    await Promise.resolve();
+    while (a.saveWaiters.length > 0) {
+      const waiters = a.saveWaiters;
+      a.saveWaiters = [];
+      let failed: string | null = null;
+      if (!a.noPersist) {
+        try {
+          await runStore.save(structuredClone(a.run));
+        } catch (error) {
+          failed = errorMessage(error);
+          logger.error("workflow run save failed", { runId: a.run.id, error: failed });
         }
-        a.saving = null;
-        return failed;
-      })();
+      }
+      // A failed write leaves its callers to the next one, which holds their changes too.
+      if (failed !== null && a.saveWaiters.length > 0) a.saveWaiters.unshift(...waiters);
+      else for (const settle of waiters) settle(failed);
     }
-    return a.saving;
+    a.saving = false;
   };
 
   const appendEvent = (a: ActiveRun, event: Record<string, unknown>): void => {
@@ -898,6 +902,7 @@ export function createWorkflowEngine(opts: WorkflowEngineOptions): WorkflowRunti
       },
       expressionContext: () => baseContext(a, node.id, attempt, branch),
       secrets: a.secrets,
+      redactSecrets: a.redactSecrets,
       setWaitingOn: async (waitingOn) => {
         // Stopped (or finalized): nothing more reaches disk, so the executor must not go on to a
         // side effect nobody recorded — the next engine resumes from what run.json last held.
@@ -2015,7 +2020,7 @@ export function createWorkflowEngine(opts: WorkflowEngineOptions): WorkflowRunti
     }
   };
 
-  const newActive = (run: PersistedRun, secrets: Record<string, string>, redactSecrets: Record<string, string> = secrets): ActiveRun => {
+  const newActive = (run: PersistedRun, secrets: Record<string, string>, redactSecrets: Record<string, string>): ActiveRun => {
     const def = run.definition;
     const order = topologicalOrder(def) ?? executableNodes(def).map((node) => node.id);
     return {
@@ -2045,8 +2050,8 @@ export function createWorkflowEngine(opts: WorkflowEngineOptions): WorkflowRunti
       lastPublishAt: Number.NEGATIVE_INFINITY,
       publishTimer: null,
       publishQueued: false,
-      saving: null,
-      saveRequested: false,
+      saving: false,
+      saveWaiters: [],
       noPersist: false,
       children: new Set(),
       graceArmed: false,
@@ -2056,7 +2061,7 @@ export function createWorkflowEngine(opts: WorkflowEngineOptions): WorkflowRunti
   };
 
   /**
-   * The secrets a run redacts: its own, plus every run's above it — a parent can render
+   * What a run redacts: its own (`ownRedactSecrets`), plus every run's above it — a parent can render
    * `{{secrets.X}}` into a child's input, and the child must redact that value too.
    */
   const chainSecrets = (own: Record<string, string>, parentRunId: string | undefined): Record<string, string> => {
@@ -2069,13 +2074,6 @@ export function createWorkflowEngine(opts: WorkflowEngineOptions): WorkflowRunti
       cursor = cursor.run.parentRunId !== undefined ? active.get(cursor.run.parentRunId) : undefined;
     }
     return union;
-  };
-
-  /** The filtered secret texts the block of `parent` that started `child` passed it: the run record holds none. */
-  const secretTextsFrom = (parent: ActiveRun | undefined, child: PersistedRun): Record<string, string> => {
-    const payload = child.triggerPayload;
-    const starter = payload?.kind === "subworkflow" ? parent?.def.nodes.find((node) => node.id === payload.parentNodeId) : undefined;
-    return parent && starter?.type === "workflow" ? filteredSecretTexts(starter.config.input ?? "", parent.secrets) : {};
   };
 
   const baseRun = (workflow: Workflow, runId: string, spec: RunSpec, now: string, redactor: SecretRedactor): PersistedRun => {
@@ -2311,7 +2309,7 @@ export function createWorkflowEngine(opts: WorkflowEngineOptions): WorkflowRunti
       throw new ChildRunUnknownError(`A run with id "${runId}" is already being started.`);
     }
     const secrets = opts.secrets.resolve(workflow.id);
-    const redactSecrets = chainSecrets({ ...spec.secretTexts, ...secrets }, spec.parentRunId);
+    const redactSecrets = chainSecrets(ownRedactSecrets(workflow, secrets), spec.parentRunId);
     const redactor = createRedactor(redactSecrets);
     const seeds =
       (spec.retryOf !== undefined || spec.fromNodeId !== undefined) && !spec.freshRetry
@@ -2505,7 +2503,7 @@ export function createWorkflowEngine(opts: WorkflowEngineOptions): WorkflowRunti
       const check = validateWorkflowInput(declared, input.input, { requireAll });
       if (check.errors.length > 0) {
         // A refusal quotes (escaped, cut) what it was given: that is the redacted input, unless it fits.
-        const redactor = createRedactor(chainSecrets(input.secretTexts ?? {}, input.parentRunId));
+        const redactor = createRedactor(chainSecrets({}, input.parentRunId));
         const { errors } = validateWorkflowInput(declared, redactor.value(input.input), { requireAll });
         throw invalidInput(`The input does not fit the inputs of the sub-workflow "${workflow.name}"`, errors.length > 0 ? errors : redactor.value(check.errors));
       }
@@ -2527,7 +2525,6 @@ export function createWorkflowEngine(opts: WorkflowEngineOptions): WorkflowRunti
       // gates: a child asks its top-level run's launcher.
       ...(parent?.run.startedBy !== undefined ? { startedBy: parent.run.startedBy } : {}),
       ...(boundId !== undefined ? { runId: boundId, parentAttempt: input.attempt } : {}),
-      ...(input.secretTexts !== undefined ? { secretTexts: input.secretTexts } : {}),
       // The child carries only its own subtree of the frozen map.
       ...(frozen !== undefined ? { subWorkflows: subtreeOf(input.workflowId, frozen) } : {})
     });
@@ -2642,7 +2639,8 @@ export function createWorkflowEngine(opts: WorkflowEngineOptions): WorkflowRunti
         const ids = [...run.definition.nodes.map((node) => node?.id), ...Object.keys(run.blocks)];
         if (ids.some((id) => typeof id !== "string" || !WORKFLOW_GRAPH_ID_PATTERN.test(id))) throw new Error("malformed block id");
         run.blocks = Object.assign(Object.create(null) as PersistedRun["blocks"], run.blocks);
-        a = newActive(run, opts.secrets.resolve(run.workflowId));
+        const secrets = opts.secrets.resolve(run.workflowId);
+        a = newActive(run, secrets, ownRedactSecrets(run.definition, secrets));
       } catch (error) {
         logger.warn("workflow run cannot be resumed", { runId: run.id, error: errorMessage(error) });
         run.status = "interrupted";
@@ -2691,7 +2689,7 @@ export function createWorkflowEngine(opts: WorkflowEngineOptions): WorkflowRunti
       if (a.run.parentRunId === undefined) continue;
       const parent = active.get(a.run.parentRunId);
       parent?.children.add(a.run.id);
-      a.redactSecrets = chainSecrets({ ...secretTextsFrom(parent, a.run), ...a.secrets }, a.run.parentRunId);
+      a.redactSecrets = chainSecrets(a.redactSecrets, a.run.parentRunId);
       a.redactor = createRedactor(a.redactSecrets);
     }
     // (After the links: interrupting a block fails its run, which cancels the run's children.)
