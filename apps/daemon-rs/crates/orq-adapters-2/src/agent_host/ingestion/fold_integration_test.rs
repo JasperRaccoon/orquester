@@ -5,7 +5,7 @@
 use claude_sdk::SDKMessage;
 use orq_adapter_claude_3::agent_host::adapters::claude::fixtures::{counting_ids, fixed_clock};
 use orq_adapter_claude_3::agent_host::adapters::claude::normalize::{ClaudeNormalizer, ClaudeTurnStart, NormalizerOptions};
-use orq_agent_host_ingestion_2::agent_host::ingestion::test_harness::{RuntimeEventOverrides, fold_appended, ingested, runtime_event_json};
+use orq_agent_host_ingestion_2::agent_host::ingestion::test_harness::{RuntimeEventOverrides, codex_phase, fold_appended, ingested, runtime_event_json};
 use orq_agent_host_store_1::agent_host::orchestration::leftover_work::{LeftoverWorkInput, leftover_work_closings};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     DomainEvent, RuntimeEvent, RuntimeItemStatus, RuntimeSubagent, RuntimeSubagentAgentKind, RuntimeSubagentStatus, ThreadActivityItem,
@@ -137,11 +137,8 @@ async fn goal_progress_rows_collapse_into_one() {
 /// "a later delta that omits the fields never strips them"
 #[rt::test(paused)]
 async fn a_later_delta_never_strips_the_fields() {
-    // An `agentMessage` phase exactly as Codex's live normaliser reports it: in `detail` AND in `data.phase` (`adapters/codex/items.rs`).
-    let phase = json!({ "phase": "commentary", "delivery": null, "questions": null });
-    let started = json!({ "itemType": "assistant_message", "detail": "commentary", "data": phase });
     let state = folded([
-        event("item.started", started, in_item("item-1")),
+        event("item.started", codex_phase("commentary"), in_item("item-1")),
         event("content.delta", json!({ "streamKind": "assistant_text", "delta": "one\n\n" }), in_item("item-1")),
     ])
     .await;

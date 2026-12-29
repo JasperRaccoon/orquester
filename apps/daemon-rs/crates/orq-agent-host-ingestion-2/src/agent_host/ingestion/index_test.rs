@@ -3,8 +3,8 @@
 //! The stateful half: message identity and the streaming merge, the 250 ms / 8 KB batcher and every mandatory flush point, the
 //! 50 ms coalescing window, and the rules that need memory across events. Every timing assertion uses the paused clock; nothing here sleeps.
 use super::test_harness::{
-    FakeClock, RecordedEvent, RecordingLiveness, RecordingSink, RuntimeEventOverrides, counter_id_gen, fold_appended, reset_runtime_event_counter,
-    runtime_event_json, settle,
+    FakeClock, RecordedEvent, RecordingLiveness, RecordingSink, RuntimeEventOverrides, codex_phase, counter_id_gen, fold_appended,
+    reset_runtime_event_counter, runtime_event_json, settle,
 };
 use super::*;
 use orq_agent_host_orchestration_2::agent_host::orchestration::liveness::create_liveness_registry;
@@ -104,11 +104,6 @@ fn completed() -> Value {
 }
 fn approval() -> Value {
     json!({ "requestType": "command_execution_approval", "dismissible": false })
-}
-
-/// An `agentMessage` phase exactly as Codex's live normaliser reports it: in `detail` AND in `data.phase`.
-fn codex_phase(phase: &str) -> Value {
-    json!({ "itemType": "assistant_message", "detail": phase, "data": { "phase": phase, "delivery": null, "questions": null } })
 }
 
 /// A logger and what it was told.

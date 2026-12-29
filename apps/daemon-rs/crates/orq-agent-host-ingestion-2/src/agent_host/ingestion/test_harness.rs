@@ -191,6 +191,12 @@ pub fn runtime_event_json(r#type: &str, payload: serde_json::Value, overrides: R
     runtime_event(body.unwrap_or_else(|error| panic!("{type}: {error}")), overrides)
 }
 
+/// An `item.*` payload of an `agentMessage` whose phase is as Codex's live normaliser reports it: in `detail` AND in `data.phase`.
+pub fn codex_phase(phase: &str) -> serde_json::Value {
+    let data = serde_json::json!({ "phase": phase, "delivery": null, "questions": null });
+    serde_json::json!({ "itemType": "assistant_message", "detail": phase, "data": data })
+}
+
 /// What a fresh ingestion appends for `events`, once drained.
 pub async fn ingested(events: impl IntoIterator<Item = Rc<RuntimeEvent>>) -> Vec<AppendableDomainEvent> {
     let sink = RecordingSink::new();

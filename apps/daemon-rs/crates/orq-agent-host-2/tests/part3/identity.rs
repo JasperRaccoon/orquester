@@ -163,7 +163,7 @@ async fn refuses_while_a_turn_is_running() {
 #[rt::test]
 async fn refuses_while_a_request_is_parked() {
     let host = idle_thread_with_a_cursor().await;
-    open_approval(&host, THREAD, "a1").await;
+    open_approval(&host, "a1", THREAD).await;
     host.settle().await.unwrap();
     assert_eq!(refused(set_identity(&host, THREAD, switch_to_acc2()).await), "COMMAND_REJECTED");
     host.stop().await.unwrap();

@@ -75,7 +75,7 @@ async fn refuses_without_a_receipt_and_the_same_id_compacts_once_idle() {
     assert_eq!(refused(compact(&host, "older-turn").await), "TURN_NOT_IDLE");
     assert_eq!(refused(compact(&host, "").await), "INVALID_COMMAND");
 
-    open_approval(&host, THREAD, "r1").await;
+    open_approval(&host, "r1", THREAD).await;
     host.settle().await.unwrap();
     let with_approval = log(&host, THREAD).len();
     assert_eq!(with_approval, before + 1);

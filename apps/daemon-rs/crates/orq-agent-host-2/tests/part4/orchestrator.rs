@@ -30,13 +30,6 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::rc::Rc;
 
-/// An approval request, as ingestion writes it.
-async fn open_approval(host: &TestHost, request_id: &str, thread_id: &str) {
-    let more = json!({ "payload": { "requestId": request_id, "requestKind": "command" } });
-    let row = activity(host, &format!("approval:{request_id}"), "approval", "approval.requested", "Run a command?", more);
-    append_activity(host, thread_id, &format!("ingest-{request_id}"), row).await;
-}
-
 /// A question, as ingestion writes it. A dismissible one is a message-mode one.
 async fn open_question(host: &TestHost, request_id: &str, dismissible: bool, turn_id: Option<&str>, thread_id: &str) {
     let mut payload = json!({

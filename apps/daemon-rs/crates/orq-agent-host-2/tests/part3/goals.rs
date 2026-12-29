@@ -564,7 +564,7 @@ async fn running_goal_with_a_card(goal_command: Option<ScriptedGoalCommand>) -> 
     host.create_thread(on("codex")).await.unwrap();
     say(&host, THREAD, "go").await;
     push_goal(&host, THREAD, goal_set("active", "set")).await;
-    open_approval(&host, THREAD, "req-1").await;
+    open_approval(&host, "req-1", THREAD).await;
     host
 }
 const AROUND_A_STOP: [ScriptedCallKind; 3] = [ScriptedCallKind::GoalCommand, ScriptedCallKind::RespondToApproval, ScriptedCallKind::InterruptTurn];
@@ -877,7 +877,7 @@ async fn a_late_stop_pauses_and_interrupts_a_provider_started_turn() {
     let host = continuing_after_user_turn("active", "set").await;
     // Codex started its next goal turn by itself: no user message behind it.
     running_turn(&host, "codex-goal-2").await;
-    open_approval(&host, THREAD, "req-1").await;
+    open_approval(&host, "req-1", THREAD).await;
     interrupt(&host, "turn-1").await;
     assert_eq!(stop_order(&host), ["goalCommand:pause", "respondToApproval", "interruptTurn:codex-goal-2"]);
     host.stop().await.unwrap();
@@ -888,7 +888,7 @@ async fn a_late_stop_pauses_and_interrupts_a_provider_started_turn() {
 async fn a_late_stop_only_pauses_under_a_turn_the_user_started() {
     let host = continuing_after_user_turn("active", "set").await;
     say(&host, THREAD, "and this").await;
-    open_approval(&host, THREAD, "req-1").await;
+    open_approval(&host, "req-1", THREAD).await;
     interrupt(&host, "turn-1").await;
     assert_eq!(stop_order(&host), ["goalCommand:pause"], "the user's new turn runs on");
     host.stop().await.unwrap();

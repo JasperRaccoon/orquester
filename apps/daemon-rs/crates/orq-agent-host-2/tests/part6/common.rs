@@ -3,6 +3,7 @@ pub use indexmap::IndexMap;
 pub use orq_agent_host_2::agent_host::orchestration::testing::scripted_adapter::default_scripted_capabilities;
 pub use orq_agent_host_2::agent_host::orchestration::testing::{
     ScriptedAdapter, ScriptedAdapterOptions, ScriptedCallKind, TestHost, TestHostOptions, TestThreadInput, create_scripted_adapter, create_test_host,
+    open_approval,
 };
 pub use orq_agent_host_boxes_1::agent_host::adapter::AgentAdapter;
 pub use orq_agent_host_orchestration_1::agent_host::orchestration::errors::AgentChatCommandError;

@@ -3,7 +3,7 @@ pub use indexmap::IndexMap;
 pub use orq_agent_host_2::agent_host::orchestration::testing::scripted_adapter::default_scripted_capabilities;
 pub use orq_agent_host_2::agent_host::orchestration::testing::{
     ScriptedAdapter, ScriptedAdapterOptions, ScriptedCallKind, ScriptedFailure, TestHost, TestHostOptions, TestThreadInput, create_scripted_adapter,
-    create_test_host, create_test_host_on,
+    create_test_host, create_test_host_on, open_approval,
 };
 pub use orq_agent_host_boxes_1::agent_host::adapter::{AgentAdapter, GoalCommandOptions, GoalCommandResult, HostGoalCommand, StopSessionOptions};
 pub use orq_agent_host_ingestion_1::agent_host::ingestion::activities::{RuntimeEventToActivitiesOptions, runtime_event_to_activities};
@@ -93,18 +93,6 @@ pub fn activity_row<S: ?Sized>(host: &TestHost<S>, fields: Value) -> Value {
         row[key] = value.clone();
     }
     row
-}
-/// An approval card, parked the way ingestion parks one.
-pub async fn open_approval<S: ?Sized>(host: &TestHost<S>, thread_id: &str, request_id: &str) {
-    activity(
-        host,
-        thread_id,
-        json!({
-            "id": format!("approval:{request_id}"), "tone": "approval", "activityKind": "approval.requested", "summary": "Run a command?",
-            "payload": { "requestId": request_id, "requestKind": "command" },
-        }),
-    )
-    .await;
 }
 
 /// The thread's log.

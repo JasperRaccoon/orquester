@@ -338,6 +338,21 @@ fn build_test_host<S: ?Sized>(store: Rc<S>, orchestrated: Rc<dyn HostThreadStore
     TestHost { orchestrator, adapter, adapters, store, ingestion, checkpoints, snapshots, logger, launch_configs, clock, published: Rc::default() }
 }
 
+/// An approval request, parked the way ingestion parks one.
+pub async fn open_approval<S: ?Sized>(host: &TestHost<S>, request_id: &str, thread_id: &str) {
+    let at = host.clock.now_iso();
+    let event = serde_json::from_value(json!({
+        "seq": 0, "eventId": format!("ingest-{request_id}"), "threadId": thread_id, "occurredAt": at, "commandId": null,
+        "causationEventId": null, "metadata": {}, "type": "thread.activity-appended",
+        "payload": { "activity": {
+            "kind": "activity", "id": format!("approval:{request_id}"), "tone": "approval", "activityKind": "approval.requested",
+            "summary": "Run a command?", "payload": { "requestId": request_id, "requestKind": "command" }, "turnId": null,
+            "createdAt": at, "updatedAt": at,
+        } },
+    }));
+    host.orchestrator.ingestion_sink(thread_id, vec![event.unwrap()]).await.unwrap();
+}
+
 #[cfg(test)]
 #[path = "harness_test.rs"]
 mod harness_test;

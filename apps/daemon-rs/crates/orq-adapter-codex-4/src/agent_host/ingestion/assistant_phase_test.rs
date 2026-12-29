@@ -15,7 +15,7 @@ use crate::agent_host::adapters::codex::normalise::RuntimeEventDraft;
 use crate::agent_host::adapters::codex::test_support::{agent_message_item, fixture_names, normaliser, notifications, notify};
 use indexmap::IndexMap;
 use orq_agent_host_1::agent_host::services::AppendableDomainEvent;
-use orq_agent_host_ingestion_2::agent_host::ingestion::test_harness::{fold_appended, ingested};
+use orq_agent_host_ingestion_2::agent_host::ingestion::test_harness::{codex_phase, fold_appended, ingested};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     HISTORICAL_RAW_SOURCE, ProviderThreadTurnSnapshot, RuntimeEvent, ThreadItem, ThreadMessageItem, ThreadMessageRole, ThreadSnapshot,
 };
@@ -207,11 +207,6 @@ async fn every_capture_bubble_is_one_message() {
 
 // An abandoned assistant message is closed before the next one starts
 
-/// An `item.*` payload of an `agentMessage` whose phase is as Codex's live normaliser reports it: in `detail` AND in `data.phase`.
-fn codex_live(phase: &str) -> Value {
-    json!({ "itemType": "assistant_message", "detail": phase, "data": { "phase": phase, "delivery": null, "questions": null } })
-}
-
 fn delta(text: &str) -> Value {
     json!({ "streamKind": "assistant_text", "delta": text })
 }
@@ -288,12 +283,12 @@ async fn an_abandoned_commentary_and_its_answer_are_two() {
 async fn a_restarted_item_keeps_its_message() {
     let item = json!({ "turnId": "turn-1", "itemId": "msg-a" });
     let domain = ingest_all(vec![
-        live("item.started", codex_live("commentary"), &item),
+        live("item.started", codex_phase("commentary"), &item),
         live("content.delta", delta("Hello, "), &item),
         // The same item announced again (the same base key), so nothing was abandoned.
-        live("item.started", codex_live("commentary"), &item),
+        live("item.started", codex_phase("commentary"), &item),
         live("content.delta", delta("world."), &item),
-        live("item.completed", codex_live("commentary"), &item),
+        live("item.completed", codex_phase("commentary"), &item),
         live("turn.completed", json!({ "state": "completed" }), &json!({ "turnId": "turn-1" })),
     ])
     .await;
@@ -400,7 +395,7 @@ async fn data_text_stands_in_for_missing_deltas() {
 async fn data_text_is_never_printed_twice() {
     let item = json!({ "turnId": "turn-1", "itemId": "a1" });
     let events = vec![
-        live("item.started", codex_live("commentary"), &item),
+        live("item.started", codex_phase("commentary"), &item),
         live("content.delta", delta("I'll read the config first."), &item),
         live("item.completed", completion_with_text(), &item),
     ];

@@ -542,12 +542,7 @@ async fn serves_the_6_4_summary_fields_the_daemon_cannot_derive_from_the_log() {
 async fn names_every_open_request_so_the_daemon_can_publish_agent_chat_pending() {
     let h = harness(Default::default()).await;
     let thread_id = h.create_thread().await;
-    // Ingestion's rows, as the adapter would produce them.
-    let row = json!({
-        "id": "approval:req-7", "tone": "approval", "activityKind": "approval.requested", "summary": "Run a command?",
-        "payload": { "requestId": "req-7", "requestKind": "file-change" },
-    });
-    h.sink(&thread_id, vec![activity_event("req", &thread_id, &h.host.clock.now_iso(), row)]).await;
+    open_approval(&h.host, "req-7", &thread_id).await;
     h.settle().await;
 
     let body = h.get(&agent_host_extra_routes::summary(&thread_id)).await.body;
