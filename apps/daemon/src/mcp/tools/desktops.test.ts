@@ -9,14 +9,14 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import type { DesktopActionResponse, DesktopAppSummary, DesktopSummary } from "@orquester/api";
 import { slimActivityPayload } from "@orquester/api/agent-chat";
 import { FakeApprovalPort, testCaller } from "../catalog/approval-double.ts";
 import type { ThreadCaller } from "../catalog/contract.ts";
-import { audienceSchema, executeToolCall } from "../executor.ts";
+import { audienceSchema } from "../executor.ts";
 import type { DaemonApi } from "../daemon-api.ts";
 import { FakeDaemonApi } from "../testing.ts";
+import { callTool, type ToolOutcome } from "../testing/call-tool.ts";
 import { desktopPreview, isLoaderEnvKey } from "./desktop-preview.ts";
 import { desktopsFamily } from "./desktops.ts";
 
@@ -51,16 +51,8 @@ function fakeApi(): FakeDaemonApi {
 const chat = (over: Partial<ThreadCaller> = {}): ThreadCaller =>
   testCaller({ title: "Game", projectPath: GAME, workspace: "acme", cwd: GAME, runtimeMode: "full-access", ...over });
 
-type Outcome = { ok: true; value: Record<string, unknown> } | { ok: false; code: string; message: string };
-
-async function call(api: FakeDaemonApi, name: string, args: Record<string, unknown>, caller?: ThreadCaller, port = new FakeApprovalPort()): Promise<Outcome> {
-  const result: CallToolResult = await executeToolCall(
-    { approvals: port },
-    { name, arguments: args },
-    { caller: caller ?? { kind: "external" }, api, signal: new AbortController().signal }
-  );
-  const content = result.structuredContent as Record<string, unknown>;
-  return result.isError ? { ok: false, code: content.code as string, message: content.message as string } : { ok: true, value: content };
+function call(api: FakeDaemonApi, name: string, args: Record<string, unknown>, caller?: ThreadCaller, port = new FakeApprovalPort()): Promise<ToolOutcome> {
+  return callTool(api, name, args, { caller: caller ?? { kind: "external" }, port });
 }
 
 async function value(api: FakeDaemonApi, name: string, args: Record<string, unknown>, caller?: ThreadCaller, port?: FakeApprovalPort) {
@@ -322,12 +314,8 @@ test("desktop_action goes through DaemonApi.desktopAction with the call's signal
   };
   const api = Object.assign(fakeApi(), { desktopAction });
   const call = new AbortController();
-  const result = await executeToolCall(
-    { approvals: new FakeApprovalPort() },
-    { name: "desktop_action", arguments: { desktopId: "dt-1", action: "type", text: "hi" } },
-    { caller: { kind: "external" }, api, signal: call.signal }
-  );
-  assert.ok(!result.isError, JSON.stringify(result.structuredContent));
+  const outcome = await callTool(api, "desktop_action", { desktopId: "dt-1", action: "type", text: "hi" }, { caller: { kind: "external" }, port: new FakeApprovalPort(), signal: call.signal });
+  assert.ok(outcome.ok, JSON.stringify(outcome));
   assert.deepEqual(seen.map(({ desktopId, action }) => [desktopId, action]), [["dt-1", "type"]]);
   assert.ok(!api.calls.some((entry) => entry.method === "POST"), "not posted to the route");
   call.abort();
@@ -348,14 +336,10 @@ test("desktop_action tiers: screenshot, wait and clipboard_get are reads (they r
 test("desktop_action screenshot: an image block first, its facts in snake_case, and a desktopRef kept through slimming", async () => {
   const shot = { screenshotId: "s9", mimeType: "image/png" as const, width: 640, height: 400, scale: 2, origin: { x: 0, y: 0 }, base64: Buffer.from("png").toString("base64") };
   const api = fakeApi().on("POST", "/api/desktops/dt-1/actions", { status: 200, body: actionResponse({ action: "screenshot", summary: "Took a screenshot", screenshot: shot }) });
-  const result = await executeToolCall(
-    { approvals: new FakeApprovalPort() },
-    { name: "desktop_action", arguments: { desktopId: "dt-1", action: "screenshot" } },
-    { caller: chat(), api, signal: new AbortController().signal }
-  );
-  assert.ok(!result.isError, JSON.stringify(result.structuredContent));
+  const outcome = await call(api, "desktop_action", { desktopId: "dt-1", action: "screenshot" }, chat());
+  assert.ok(outcome.ok, JSON.stringify(outcome));
+  const { result, value: content } = outcome;
   assert.deepEqual(result.content[0], { type: "image", data: shot.base64, mimeType: "image/png" });
-  const content = result.structuredContent as Record<string, unknown>;
   assert.deepEqual(content.screenshot, { screenshot_id: "s9", width: 640, height: 400, scale: 2, origin: { x: 0, y: 0 }, mime_type: "image/png" });
   assert.deepEqual(content.cursor, { x: 412, y: 300 });
   const ref = { desktopId: "dt-1", projectPath: GAME, screenshotId: "s9", action: "screenshot", summary: "Took a screenshot" };

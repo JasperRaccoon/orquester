@@ -13,7 +13,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import {
   accountLendRoutes,
   boxPathMapFor,
@@ -34,11 +33,12 @@ import { ToolApprovalRegistry } from "../../agent-chat/tool-approvals.ts";
 import { boxSummary, ManualClock } from "../../boxes/temporary/testing.ts";
 import type { BoxExecRequest } from "../../boxes/temporary/contract.ts";
 import { FakeApprovalPort, testCaller } from "../catalog/approval-double.ts";
-import type { ApprovalPort, ApprovalRequest, ThreadCaller } from "../catalog/contract.ts";
+import type { ApprovalPort, ApprovalRequest, ThreadCaller, ToolCaller } from "../catalog/contract.ts";
 import type { DaemonOperationOptions, DaemonOutcome } from "../daemon-api.ts";
-import { audienceSchema, executeToolCall } from "../executor.ts";
+import { audienceSchema } from "../executor.ts";
 import { gate } from "../gate/policy.ts";
 import { FakeDaemonApi } from "../testing.ts";
+import { callTool, type ToolOutcome } from "../testing/call-tool.ts";
 import { boxesFamily } from "./boxes.ts";
 
 const ROOT = realpathSync(mkdtempSync(join(tmpdir(), "mcp-boxes-")));
@@ -171,16 +171,8 @@ function fakeApi(): { api: FakeDaemonApi; ops: BoxCall[]; created: unknown[]; de
 const chat = (over: Partial<ThreadCaller> = {}): ThreadCaller =>
   testCaller({ title: "Game", projectPath: PROJECT, workspace: "acme", cwd: join(PROJECT, "sub"), runtimeMode: "full-access", ...over });
 
-type Outcome = { ok: true; value: Record<string, unknown> } | { ok: false; code: string; message: string };
-
-async function call(api: FakeDaemonApi, name: string, args: Record<string, unknown>, opts: { caller?: ThreadCaller | { kind: "external" }; port?: ApprovalPort; signal?: AbortSignal } = {}): Promise<Outcome> {
-  const result: CallToolResult = await executeToolCall(
-    { approvals: opts.port ?? new FakeApprovalPort() },
-    { name, arguments: args },
-    { caller: opts.caller ?? chat(), api, signal: opts.signal ?? new AbortController().signal }
-  );
-  const content = result.structuredContent as Record<string, unknown>;
-  return result.isError ? { ok: false, code: content.code as string, message: content.message as string } : { ok: true, value: content };
+function call(api: FakeDaemonApi, name: string, args: Record<string, unknown>, opts: { caller?: ToolCaller; port?: ApprovalPort; signal?: AbortSignal } = {}): Promise<ToolOutcome> {
+  return callTool(api, name, args, { ...opts, caller: opts.caller ?? chat(), port: opts.port ?? new FakeApprovalPort() });
 }
 
 const createArgs = { kind: "linux", purpose: "build the engine on Linux" };

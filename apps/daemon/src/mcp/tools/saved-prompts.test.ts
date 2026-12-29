@@ -12,7 +12,6 @@ import { realpathSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import type { SavedPrompt } from "@orquester/api";
 import { createDefaultClientConfig, createDefaultDaemonConfig } from "@orquester/config";
 import { createServer } from "../../index.ts";
@@ -21,11 +20,10 @@ import { WorkflowReferenceIndex } from "../../workflows/reference-index.ts";
 import { FakeApprovalPort, testCaller } from "../catalog/approval-double.ts";
 import type { ThreadCaller } from "../catalog/contract.ts";
 import { InjectDaemonApi } from "../daemon-api.ts";
-import { executeToolCall } from "../executor.ts";
 import { MAX_RESULT_BYTES, resultBytes } from "../result.ts";
+import { callTool, type ToolOutcome } from "../testing/call-tool.ts";
 
 type CreateServerArgs = Parameters<typeof createServer>;
-type Outcome = { ok: true; value: Record<string, unknown> } | { ok: false; code: string; message: string };
 type Row = SavedPrompt & { scope: string; bodyChars: number };
 
 
@@ -78,15 +76,8 @@ async function harness(t: TestContext, options: { remotes?: Record<string, strin
   const own = join(workspacesDir, "acme", "api");
   const chat = (over: Partial<ThreadCaller> = {}): ThreadCaller =>
     testCaller({ title: "Release prep", projectPath: own, workspace: "acme", cwd: own, runtimeMode: "full-access", ...over });
-  const call = async (name: string, args: Record<string, unknown>, caller?: ThreadCaller, port = new FakeApprovalPort()): Promise<Outcome> => {
-    const result: CallToolResult = await executeToolCall(
-      { approvals: port },
-      { name, arguments: args },
-      { caller: caller ?? { kind: "external" }, api, signal: new AbortController().signal }
-    );
-    const content = result.structuredContent as Record<string, unknown>;
-    return result.isError ? { ok: false, code: content.code as string, message: content.message as string } : { ok: true, value: content };
-  };
+  const call = (name: string, args: Record<string, unknown>, caller?: ThreadCaller, port = new FakeApprovalPort()): Promise<ToolOutcome> =>
+    callTool(api, name, args, { caller: caller ?? { kind: "external" }, port });
   const value = async (name: string, args: Record<string, unknown>, caller?: ThreadCaller, port?: FakeApprovalPort) => {
     const outcome = await call(name, args, caller, port);
     assert.ok(outcome.ok, outcome.ok ? "" : `${outcome.code}: ${outcome.message}`);

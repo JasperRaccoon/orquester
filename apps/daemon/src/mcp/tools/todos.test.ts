@@ -10,17 +10,15 @@ import { realpathSync } from "node:fs";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { createDefaultClientConfig, createDefaultDaemonConfig } from "@orquester/config";
 import { createServer } from "../../index.ts";
 import { TodoListManager } from "../../todos.ts";
 import { FakeApprovalPort, testCaller } from "../catalog/approval-double.ts";
 import type { ThreadCaller } from "../catalog/contract.ts";
 import { InjectDaemonApi } from "../daemon-api.ts";
-import { executeToolCall } from "../executor.ts";
+import { callTool, type ToolOutcome } from "../testing/call-tool.ts";
 
 type CreateServerArgs = Parameters<typeof createServer>;
-type Outcome = { ok: true; value: Record<string, unknown> } | { ok: false; code: string; message: string };
 type Listed = { id: string; name: string; body: string; bodyTruncated?: true };
 
 /** Workspaces `acme` (projects `api`, `web`) and `beta` (project `app`); the daemon's todo routes over a real store. */
@@ -48,15 +46,8 @@ async function harness(t: TestContext) {
   const chat = (over: Partial<ThreadCaller> = {}): ThreadCaller =>
     testCaller({ title: "Plan", projectPath: own, workspace: "acme", cwd: own, runtimeMode: "approval-required", ...over });
   /** One call through the executor: external by default, or as `caller`. */
-  const call = async (name: string, args: Record<string, unknown>, caller?: ThreadCaller): Promise<Outcome> => {
-    const result: CallToolResult = await executeToolCall(
-      { approvals: port },
-      { name, arguments: args },
-      { caller: caller ?? { kind: "external" }, api, signal: new AbortController().signal }
-    );
-    const content = result.structuredContent as Record<string, unknown>;
-    return result.isError ? { ok: false, code: content.code as string, message: content.message as string } : { ok: true, value: content };
-  };
+  const call = (name: string, args: Record<string, unknown>, caller?: ThreadCaller): Promise<ToolOutcome> =>
+    callTool(api, name, args, { caller: caller ?? { kind: "external" }, port });
   const value = async (name: string, args: Record<string, unknown>, caller?: ThreadCaller): Promise<Record<string, unknown>> => {
     const outcome = await call(name, args, caller);
     assert.ok(outcome.ok, `${name}: ${outcome.ok ? "" : `${outcome.code} ${outcome.message}`}`);

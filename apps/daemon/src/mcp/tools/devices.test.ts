@@ -11,15 +11,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { DEVICE_TOOL_REFERENCE_KEY, readDeviceToolReference } from "@orquester/api";
 
 import { runDeviceTool, type DeviceCallOptions, type DeviceToolsPort } from "../../devices/tools-port.ts";
 import { FakeDeviceHost, FakeHostFactory, startTestDeviceService, type TestDeviceService } from "../../devices/testing.ts";
 import { FakeApprovalPort, testCaller } from "../catalog/approval-double.ts";
-import type { ApprovalPort, ThreadCaller } from "../catalog/contract.ts";
-import { audienceSchema, executeToolCall } from "../executor.ts";
+import type { ApprovalPort, ThreadCaller, ToolCaller } from "../catalog/contract.ts";
+import { audienceSchema } from "../executor.ts";
 import { FakeDaemonApi } from "../testing.ts";
+import { callTool, type ToolOutcome } from "../testing/call-tool.ts";
 import { devicesFamily } from "./devices.ts";
 
 const ROOT = realpathSync(mkdtempSync(join(tmpdir(), "mcp-devices-")));
@@ -49,16 +49,8 @@ function apiFor(port: DeviceToolsPort | null): FakeDaemonApi {
 const chat = (over: Partial<ThreadCaller> = {}): ThreadCaller =>
   testCaller({ title: "App", projectPath: PROJECT, workspace: "acme", cwd: PROJECT, runtimeMode: "full-access", ...over });
 
-type Outcome = { ok: true; value: Record<string, unknown>; result: CallToolResult } | { ok: false; code: string; message: string };
-
-async function call(api: FakeDaemonApi, name: string, args: Record<string, unknown>, opts: { caller?: ThreadCaller | { kind: "external" }; port?: ApprovalPort } = {}): Promise<Outcome> {
-  const result = await executeToolCall(
-    { approvals: opts.port ?? new FakeApprovalPort() },
-    { name, arguments: args },
-    { caller: opts.caller ?? chat(), api, signal: new AbortController().signal }
-  );
-  const content = result.structuredContent as Record<string, unknown>;
-  return result.isError ? { ok: false, code: content.code as string, message: content.message as string } : { ok: true, value: content, result };
+function call(api: FakeDaemonApi, name: string, args: Record<string, unknown>, opts: { caller?: ToolCaller; port?: ApprovalPort } = {}): Promise<ToolOutcome> {
+  return callTool(api, name, args, { caller: opts.caller ?? chat(), port: opts.port ?? new FakeApprovalPort() });
 }
 
 async function androidService(): Promise<TestDeviceService> {
