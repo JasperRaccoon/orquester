@@ -184,6 +184,9 @@ test("10 compact: auto_compact_completed becomes thread.state.changed", () => {
   assert.equal(compacted.length, 1);
   assert.equal(compacted[0].payload.beforeTokens, 22_462);
   assert.equal(compacted[0].payload.afterTokens, 22_462);
+  // The meter reads only its own rows, and no chunk follows `/compact`.
+  const readings = only(events.slice(events.indexOf(compacted[0])), "thread.token-usage.updated");
+  assert.deepEqual(readings.map((event) => event.payload.usage.usedTokens), [22_462]);
 });
 
 test("11 background task: the roster and the tool-call join produce one task.started", () => {

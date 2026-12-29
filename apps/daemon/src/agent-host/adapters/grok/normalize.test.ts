@@ -302,7 +302,7 @@ function backgrounded(toolCallId: string, taskId: string): unknown {
 }
 
 /** `subagent_spawned`, the captured shape (fixture 15): the child's session id IS its subagent id. */
-function spawned(subagentId: string, description: string, extra: Record<string, unknown> = {}): unknown {
+function spawned(subagentId: string, description: string): unknown {
   return {
     sessionId: SESSION,
     update: {
@@ -313,8 +313,7 @@ function spawned(subagentId: string, description: string, extra: Record<string, 
       subagent_type: "general-purpose",
       description,
       effective_context_source: "new",
-      model: "grok-4.7",
-      ...extra
+      model: "grok-4.7"
     }
   };
 }
@@ -458,6 +457,23 @@ test("a resume the CLI refuses leaves the running agent running", () => {
   );
 });
 
+test("a resume of a running agent renames it only once the CLI took it", () => {
+  const request = { prompt: "Continue.", description: "fix the flaky test", subagent_type: "explore", resume_from: SUB_B };
+  const refused = normalizer();
+  backgroundLaunched(refused);
+  const started = startedBy(refused, "call-s2", request);
+  assert.deepEqual([started.payload.title, started.payload.description, started.payload.role], ["run tests", "run tests", undefined]);
+  endedBy(refused, spawnEnd("call-s2", "failed", "The source subagent is still running."));
+  const [stopped] = taskRows(refused.stopBackgroundTasks());
+  assert.deepEqual([stopped?.payload.title, stopped?.payload.role], ["run tests", undefined], "it never received the request");
+
+  const taken = normalizer();
+  backgroundLaunched(taken);
+  startedBy(taken, "call-s2", request);
+  const [end] = endedBy(taken, spawnEnd("call-s2", "completed", "fixed", completion()));
+  assert.deepEqual([end?.payload.title, end?.payload.role], ["fix the flaky test", "explore"]);
+});
+
 test("a resume that opens no run carries no prompt: the agent was never given it", () => {
   const grok = normalizer();
   const [launched] = only(
@@ -508,8 +524,7 @@ test("the CLI's own output names the subagent; a summary quoting other ids never
   );
   assert.equal(startedBy(grok, "call-s2", { prompt: "More.", resume_from: SUB_A }).payload.taskId, "call-s1");
   // The shell stays a shell: its snapshot still ends IT.
-  const channel = "_x.ai/session_notification";
-  const ended = grok.handleXaiNotification(channel, snapshot(SUB_B, "bash", "completed"));
+  const ended = grok.handleXaiNotification(SNAPSHOTS, snapshot(SUB_B, "bash", "completed"));
   assert.deepEqual(
     taskRows(ended).map((event) => [event.type, event.payload.taskId, event.payload.taskType]),
     [["task.completed", SUB_B, "shell"]]
@@ -875,11 +890,9 @@ test("an ended shell's id quoted in a subagent's answer is never taken for the a
 test("a resume clears `listed`: a snapshot without the resumed agent does not end it mid-resume", () => {
   const grok = normalizer();
   backgroundLaunched(grok);
-  const channel = "_x.ai/session_notification";
-  grok.handleXaiNotification(channel, snapshot(SUB_B, "subagent", "running"));
+  grok.handleXaiNotification(SNAPSHOTS, snapshot(SUB_B, "subagent", "running"));
   startedBy(grok, "call-s2", { prompt: "Continue.", resume_from: SUB_B });
-  const empty = { sessionId: SESSION, update: { sessionUpdate: "background_tasks", tasks: [] } };
-  const without = grok.handleXaiNotification(channel, empty);
+  const without = grok.handleXaiNotification(SNAPSHOTS, EMPTY_SNAPSHOT);
   assert.deepEqual(agentRows(without), [], "the resumed run is not the listed one");
   const end = endedBy(grok, spawnEnd("call-s2", "completed", "resumed and done", completion()));
   assert.deepEqual(
@@ -913,7 +926,7 @@ test("only grok_build's spawn_subagent launches a subagent; `background` is its 
 
 // ---------------------------------------------------------------------------
 // One bubble per prompt: a steer's reply, and a CLI prompt's held frames that
-// join our open turn (AGENTS.md, "Grok: shells are live work", point (5))
+// join our open turn
 // ---------------------------------------------------------------------------
 
 /** One `agent_message_chunk`, naming the prompt that produced it when `promptId` is given. */
@@ -1011,8 +1024,8 @@ function childXai(childId: string, update: Record<string, unknown>): unknown {
 }
 
 /** A foreground launch whose `subagent_spawned` has named its child session SUB_A. */
-function withChild(turn: TurnCursor = { current: "turn-1" }): GrokNormalizer {
-  const grok = normalizer(turn);
+function withChild(): GrokNormalizer {
+  const grok = normalizer();
   startedBy(grok, "call-s1", FIND_CALLERS);
   grok.handleXaiNotification("_x.ai/session_notification", spawned(SUB_A, "find callers"));
   return grok;
@@ -1037,10 +1050,6 @@ test("a child's catalog, title, mode, model and context size never become the pa
   grok.handleSessionUpdate(
     frame({ sessionUpdate: "available_commands_update", availableCommands: [{ name: "compact", description: "c" }] })
   );
-  grok.handleXaiNotification("_x.ai/session_notification", {
-    sessionId: SESSION,
-    update: { sessionUpdate: "model_changed", model_id: "grok-4.7" }
-  });
   const events = [
     ...grok.handleSessionUpdate(
       childFrame(SUB_A, {
@@ -1061,7 +1070,6 @@ test("a child's catalog, title, mode, model and context size never become the pa
   assert.deepEqual(grok.slashCommands.map((command) => command.name), ["compact"]);
   assert.deepEqual(only(events, "thread.metadata.updated"), [], "the child's title is not the thread's");
   assert.equal(grok.isPlanModeActive, false);
-  assert.equal(grok.modelId, "grok-4.7");
   assert.equal(grok.contextSize, undefined, "the child's context size is not the thread's");
   assert.deepEqual(only(events, "thread.token-usage.updated"), []);
 });
@@ -1085,6 +1093,23 @@ test("a child's hooks, permission_denied and self-resolved interactions are not 
   assert.deepEqual(events, [], "a hook row names no owner: a child's would land in the parent timeline");
   assert.equal(grok.sawPermissionDenied, false);
   assert.equal(grok.approvalsWereSelfResolved, false);
+});
+
+test("only a call the CLI asks about under support_permission says, resolved unasked, that approvals are off", () => {
+  const selfResolved = (file: string): boolean => {
+    const grok = normalizer();
+    for (const { method, params } of agentFrames(readCapture(file))) {
+      if (method === "session/update") {
+        grok.handleSessionUpdate(params as SessionNotification);
+      } else if (method === "_x.ai/session_notification") {
+        grok.handleXaiNotification(method, params);
+      }
+    }
+    return grok.approvalsWereSelfResolved;
+  };
+  assert.equal(selfResolved("03b-bash-output-accumulation.ndjson"), false, "a shell command never asks");
+  assert.equal(selfResolved("31-question-cancelled.ndjson"), false, "a question resolves two interactions, asking for none");
+  assert.equal(selfResolved("09b-permission-mode-auto.ndjson"), true, "a write asks wherever the setting reaches the CLI");
 });
 
 test("a child's words open its agent's own segment; its turn end closes it and leaves the parent's open", () => {
@@ -1221,6 +1246,26 @@ test("a listing's cancelled status ends the task once — Stop then writes no se
   const ended = agentRows(grok.handleXaiNotification(SNAPSHOTS, listing([{ ...DEV, status: "cancelled" }])));
   assert.deepEqual(statuses(ended), [["task.completed", SHELL, "stopped"]]);
   assert.deepEqual(grok.stopBackgroundTasks(), []);
+});
+
+test("a task first listed already finished is never started", () => {
+  for (const status of ["completed", "failed", "cancelled"]) {
+    const grok = normalizer();
+    assert.deepEqual(grok.handleXaiNotification(SNAPSHOTS, listing([{ ...DEV, status }])), [], status);
+    assert.deepEqual(grok.backgroundTaskRun(SHELL), { kind: "ended" }, status);
+  }
+});
+
+test("an odd field of a listed task costs that field, never the listing", () => {
+  const grok = normalizer();
+  const odd = { task_id: SHELL, command: "sleep 9", status: 1, kind: 2, description: 3, output_file: 4 };
+  const [row, ...rest] = agentRows(grok.handleXaiNotification(SNAPSHOTS, listing([null as never, odd])));
+  assert.deepEqual(rest, []);
+  assert.equal(row?.type, "task.started");
+  assert.deepEqual(
+    [row?.payload.taskId, row?.payload.taskType, row?.payload.title, row?.payload.outputFile],
+    [SHELL, "shell", "sleep 9", undefined]
+  );
 });
 
 test("a revived shell's changes ride a status-less row; an unchanged listing still says nothing", () => {
@@ -1491,6 +1536,8 @@ test("a session tool reached through use_tool is never an app, even with a ui://
 
 test("a background shell's pid is kept, so the host can tell a quiet shell from a gone one", () => {
   const grok = normalizer();
+  // The order of every capture: the start frame, which names no pid, then the call's answer.
+  grok.handleXaiNotification("_x.ai/task_backgrounded", backgrounded("call-pid", SHELL));
   grok.handleSessionUpdate(
     frame({
       sessionUpdate: "tool_call_update",

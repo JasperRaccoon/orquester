@@ -118,12 +118,9 @@ export interface GrokTurnOutcome {
   usage?: XaiUsage;
   contextTokens?: number;
   /**
-   * Grok's own reason for a `cancelled` stop. **This is the discriminator the
-   * fixtures README asks for and does not name**: `04-permission-reject`
-   * carries `cancellationCategory: "PermissionRejected"` while
-   * `05-cancel-with-pending-permission` carries `"MidTurnAbort"`, so a
-   * declined tool is distinguishable from a user Stop without inferring it
-   * from the `permission_denied` hook or from "no cancel was sent".
+   * Grok's own reason for a `cancelled` stop: `"PermissionRejected"` (fixture
+   * 04) or `"MidTurnAbort"` (fixture 05), so a declined tool is
+   * distinguishable from a user Stop.
    */
   cancellationCategory?: string;
 }
@@ -193,7 +190,6 @@ export class GrokNormalizer {
 
   /** Slash commands, refreshed from `available_commands_update` (69, not 7). */
   private commands: ReadonlyArray<{ name: string; description?: string; input?: { hint: string } }> = [];
-  private currentModelId: string | undefined;
   private currentModeId: string | undefined;
   private contextTokens: number | undefined;
   /**
@@ -210,7 +206,7 @@ export class GrokNormalizer {
   autoCompactPercent: number | undefined;
   private lastTurnUsage: XaiUsage | undefined;
   private lastResponseUsage: XaiUsage | undefined;
-  /** Set when a `pending_interaction` was resolved with no request of ours. */
+  /** Interactions the CLI resolved for a call `support_permission` makes it ask about. */
   private selfResolvedInteractions = 0;
   /**
    * `session/request_permission`s the CLI sent us, carded or answered without
@@ -291,10 +287,6 @@ export class GrokNormalizer {
     return this.commands;
   }
 
-  get modelId(): string | undefined {
-    return this.currentModelId;
-  }
-
   get modeId(): string | undefined {
     return this.currentModeId;
   }
@@ -362,20 +354,14 @@ export class GrokNormalizer {
   }
 
   /**
-   * A prompt is dispatched — a new turn, a CLI prompt's own turn, or a steer:
+   * A prompt is dispatched (a new turn, a CLI prompt's own turn, or a steer):
    * open the assistant stream, and make sure the next prompt's text cannot
-   * land in the bubble a previous prompt left open.
-   *
-   * That is what a STEER needs: it reuses the running turn, and ACP's
-   * `agent_message_chunk` names no message. Left open, the steered reply
-   * streamed into the cancelled prompt's bubble, which keeps its first
-   * position, so the answer sat ABOVE the user's steer. A segment opened by a
-   * chunk that named its prompt stays open here: the next prompt's first chunk
-   * closes it (`contentDelta`, `segments.ts`), so a chunk the cancelled prompt
-   * flushes after the cancel still joins its own bubble. One with no prompt id
-   * to compare is closed now, as T3 closes the active segment on every
-   * dispatch (`AcpSessionRuntime.ts:1033-1034`). Returns the text-less
-   * `item.completed` for the session to emit — empty when nothing was closed.
+   * land in the bubble a previous prompt left open: a steered reply would
+   * stream into the cancelled prompt's bubble, ABOVE the user's steer. A
+   * segment opened by a chunk that named its prompt stays open here: the next
+   * prompt's first chunk closes it, so a chunk the cancelled prompt flushes
+   * after the cancel still joins its own bubble. One with no prompt id to
+   * compare is closed now: the text-less `item.completed` returned.
    */
   beginTurn(): RuntimeEvent[] {
     const closed =
@@ -426,9 +412,8 @@ export class GrokNormalizer {
    * timeline rather than restore it. They are collected instead, and a thread
    * whose log is empty — a resume of a conversation the host never saw — is
    * rebuilt from them by `projectHistory` (`history.ts`), once, stamped as
-   * history. A replayed `turn_completed` is still read for its usage
-   * block, and a replayed `goal_updated` for the goal it leaves (see
-   * {@link handleXaiNotification}); nothing else is.
+   * history. Only a replayed `goal_updated` is still read, for the goal it
+   * leaves (see {@link handleXaiNotification}).
    */
   handleSessionUpdate(params: SessionNotification): RuntimeEvent[] {
     const route = this.childRouteOf(params.sessionId);
@@ -510,17 +495,9 @@ export class GrokNormalizer {
         this.state.planModeActive = this.currentModeId === "plan";
         return [];
       }
-      case "config_option_update": {
-        // `SessionConfigOption`'s generated type drops the `id`/`category`
-        // fields the wire carries (they live on an `allOf` branch the
-        // generator flattens away), so this reads them defensively.
-        for (const option of (update.configOptions ?? []) as ReadonlyArray<Record<string, unknown>>) {
-          if (option["id"] === "model" && typeof option["currentValue"] === "string") {
-            this.currentModelId = option["currentValue"];
-          }
-        }
+      case "config_option_update":
+        // The session reads its model from the handshake and `models/update`.
         return [];
-      }
       case "session_info_update": {
         const title = update.title?.trim();
         return title === undefined || title.length === 0
@@ -552,8 +529,7 @@ export class GrokNormalizer {
    * envelope, where ingestion reads a row's author, and on an item's payload)
    * and riding the turn live when each started. Never the parent's state: a
    * child's `_meta.totalTokens` is its own context, not the thread's (the
-   * meter would jump to the child's size and back — AGENTS.md, "The context
-   * meter is per adapter and never a subagent's"), and its catalog, mode,
+   * meter would jump to the child's size and back), and its catalog, mode,
    * title and model are its session's, not the thread's.
    */
   private childSessionUpdate(child: () => ChildSession, params: SessionNotification): RuntimeEvent[] {
@@ -652,12 +628,11 @@ export class GrokNormalizer {
       // Replay is history the HOST already holds for a thread it has seen;
       // for one it has not, `projectHistory` rebuilds it from here.
       this.history.observeXaiUpdate(update as Record<string, unknown>);
-      this.absorbReplayUsage(update);
       if (update.sessionUpdate === "goal_updated") {
         // A replayed goal is the past. It is remembered as
         // the provider's state and compared ONCE, by `reconcileGoal`, when
         // the load has completed — never emitted as it arrives.
-        this.goals.replayed(update);
+        this.goals.replayed(update as Record<string, unknown>);
       }
       return [];
     }
@@ -675,25 +650,12 @@ export class GrokNormalizer {
     return payload === null ? [] : [this.event("thread.goal.updated", payload)];
   }
 
-  private absorbReplayUsage(update: XaiSessionUpdate): void {
-    if (update.sessionUpdate === "turn_completed") {
-      this.lastTurnUsage = parseXaiUsage((update as { usage?: unknown }).usage) ?? this.lastTurnUsage;
-    }
-  }
-
   private handleXaiUpdate(method: string, update: XaiSessionUpdate, params: unknown): RuntimeEvent[] {
     const raw: RuntimeEventRaw = { source: XAI_RAW_SOURCE, method, payload: params };
     switch (update.sessionUpdate) {
-      case "model_changed": {
-        const modelId = (update as { model_id?: unknown }).model_id;
-        if (typeof modelId === "string" && modelId.trim().length > 0) {
-          this.currentModelId = modelId.trim();
-        }
-        // `reasoning_effort` here reported `"high"` even when the process was
-        // launched with `--reasoning-effort low`, so it is NOT a confirmation
-        // of what was requested and is deliberately not stored.
+      case "model_changed":
+        // Its `reasoning_effort` says `"high"` whatever the launch asked for: no confirmation of anything.
         return [];
-      }
       case "turn_completed": {
         this.lastTurnUsage = parseXaiUsage((update as { usage?: unknown }).usage) ?? this.lastTurnUsage;
         return [];
@@ -711,10 +673,15 @@ export class GrokNormalizer {
       case "pending_interaction":
         return [];
       case "interaction_resolved": {
-        // With `support_permission` off the agent opens and resolves its own
-        // interaction 6 ms apart and never asks us (observation 5). Counted so
-        // the adapter can warn once per session rather than per tool call.
-        this.selfResolvedInteractions += 1;
+        // With `support_permission` off the agent resolves its own interaction
+        // and never asks us (observation 5) — as it always does for a tool it
+        // does not gate (observations 7, 33). Only a call the captures show it
+        // asking about counts, so the adapter can warn once per session.
+        const callId = textArgument(update as unknown as Record<string, unknown>, "tool_call_id");
+        const call = callId === undefined ? undefined : this.state.tools.get(callId);
+        if (call !== undefined && (call.itemType === "file_change" || call.spawnsSubagent || call.usesTool)) {
+          this.selfResolvedInteractions += 1;
+        }
         return [];
       }
       case "hook_run_started": {
@@ -767,10 +734,7 @@ export class GrokNormalizer {
       case "auto_compact_completed": {
         const before = (update as { tokens_before?: number }).tokens_before;
         const after = (update as { tokens_after?: number }).tokens_after;
-        if (typeof after === "number" && after > 0) {
-          this.contextTokens = after;
-        }
-        return [
+        const events = [
           this.event(
             "thread.state.changed",
             {
@@ -782,6 +746,15 @@ export class GrokNormalizer {
             raw
           )
         ];
+        if (typeof after === "number" && after > 0) {
+          // `/compact` streams no chunk and answers a context size of 0, so
+          // this is the only reading of what it left.
+          this.contextTokens = after;
+          events.push(
+            this.event("thread.token-usage.updated", { usage: this.tokenUsagePayload(after) }, undefined, raw)
+          );
+        }
+        return events;
       }
       case "last_turn_summary":
       case "session_summary_generated":
@@ -809,7 +782,7 @@ export class GrokNormalizer {
         // The whole goal, on every change and whenever its
         // counters move. Whatever method carried it — a frame that is not a
         // replay is live — it becomes at most one goal row, never a warning.
-        const payload = this.goals.live(update);
+        const payload = this.goals.live(update as unknown as Record<string, unknown>);
         return payload === null ? [] : [this.event("thread.goal.updated", payload, undefined, raw)];
       }
       case "retry_state":
@@ -821,9 +794,6 @@ export class GrokNormalizer {
         return [];
       default: {
         const name = (update as { sessionUpdate: string }).sessionUpdate;
-        if (KNOWN_XAI_UPDATES.has(name)) {
-          return [];
-        }
         return [
           this.event(
             "runtime.warning",
@@ -937,27 +907,24 @@ export class GrokNormalizer {
   /**
    * Close every live background task and every live subagent. Called before
    * `session.exited`, on the session's stop and on a session-scoped Stop,
-   * because a running state must never outlive its process — and
-   * because a background run's own end shows only when the CLI reports it.
-   * The session closes the open calls FIRST ({@link failOpenTools}): calls
-   * before tasks, as every adapter's teardown orders them.
+   * because a running state must never outlive its process, and because a
+   * background run's own end shows only when the CLI reports it. The session
+   * closes the open calls FIRST ({@link failOpenTools}): calls before tasks,
+   * as every adapter's teardown orders them.
    *
-   * `leftRunning` is said on a shell's or a monitor's row when its PROCESS
-   * outlives this end — a deploy, a restart or a crash ends the session
-   * without the user, and only the user's end sweeps the work
-   * (`GrokSession.stop`): a subagent and a loop live in the CLI and end with
-   * it. `ended` is said on a live loop's row at such an end — "Ended when the
-   * agent host stopped", say — which a bare "Stopped" read as the user's
-   * doing; the user's end and a Stop say nothing. The session's goal is no
-   * row of its own: the thread's goal stays as the provider last reported
-   * it, and the next session's `reconcileGoal` compares.
+   * These are the adapter's own ends, not the CLI's: a session-scoped Stop's
+   * `session/cancel` cancels a background subagent while a background shell
+   * runs on, and on past the CLI's own exit (fixture 21), so a later report
+   * that a task still runs counts it live again (`shellReport`,
+   * `background-tasks.ts`). The session's goal is no row of its own: the
+   * thread's goal stays as the provider last reported it, and the next
+   * session's {@link reconcileGoal} compares.
    *
-   * These are the adapter's own ends, not the CLI's: fixture 21 shows a
-   * session-scoped Stop's `session/cancel` cancelling a background subagent
-   * (`subagent_finished {status: "cancelled"}`, which then adds no row) while
-   * a background shell runs on — and on past the CLI's own exit — so a later
-   * report that a task still runs counts it live again: see `shellReport`
-   * (`background-tasks.ts`).
+   * @param notes.leftRunning On a shell's or a monitor's row, when its PROCESS
+   * outlives this end: a deploy, a restart or a crash ends the session without
+   * the user, and only the user's end sweeps the work (`GrokSession.stop`).
+   * @param notes.ended On a live loop's row at such an end: why it ended. The
+   * user's end and a Stop say nothing.
    */
   stopBackgroundTasks(notes: { leftRunning?: string; ended?: string } = {}): RuntimeEvent[] {
     const { leftRunning, ended } = notes;
@@ -1030,21 +997,15 @@ export class GrokNormalizer {
   }
 
   /**
-   * The calls a `session/cancel` cut: every open PARENT call — the prompt's
-   * own foreground work: a question's call, a `write` its permission held, a
-   * foreground spawn — failed with the reason and remembered as the adapter's
-   * end. After the cancel the CLI answers none of them (fixtures 05, 23 and
-   * 31: no terminal frame, ever — every other call in every capture gets
-   * one), so left open each read in progress for good: in the MCP transcript,
-   * in one of retention's open-work slots, and to the next host's first
-   * load, which closed it "when the agent host restarted". A background
-   * launch is no open call: its call answers at once and the WORK runs on. A
-   * subagent's own calls are not the prompt's either: a cut foreground
-   * child's close with its run when `subagent_finished` comes
-   * ({@link closeSubagent}), a background child's outlive the turn. A cut
-   * spawn no `subagent_spawned` joined — supervised, its own card was
-   * pending — never had a child: its agent ends here, `stopped`
-   * ({@link cutUnspawnedLaunch}).
+   * The calls a `session/cancel` cut: every open PARENT call, failed with the
+   * reason and remembered as the adapter's end. After the cancel the CLI
+   * answers none of them (fixtures 05, 23 and 31), so left open each read in
+   * progress for good. A background launch is no open call: its call answers
+   * at once and the WORK runs on. A subagent's own calls are not the prompt's
+   * either: a cut foreground child's close with its run when
+   * `subagent_finished` comes, a background child's outlive the turn. A cut
+   * spawn no `subagent_spawned` joined never had a child: its agent ends here,
+   * `stopped`.
    */
   cutTurnCalls(reason: string): RuntimeEvent[] {
     // A spawn a child's `subagent_spawned` may explain has a child: decided
@@ -1263,10 +1224,9 @@ function ridingTurn(event: RuntimeEvent, turnId: string | null | undefined): Run
  * would label a declined approval as an interrupt.
  *
  * `cancellationCategory` on `_x.ai/session/prompt_complete` disambiguates them
- * exactly — `"PermissionRejected"` vs `"MidTurnAbort"` — which the fixtures
- * README does not record; it suggests the `permission_denied` hook event or
- * "no cancel was sent" instead. Both fallbacks are still honoured through
- * `errorMessage` when the category is absent.
+ * exactly: `"PermissionRejected"` vs `"MidTurnAbort"` (observation 32). When
+ * the category is absent, the session sets it from the `permission_denied`
+ * hook.
  */
 function turnStateFromOutcome(
   outcome: GrokTurnOutcome,

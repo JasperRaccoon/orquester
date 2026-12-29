@@ -163,11 +163,16 @@ async fn plan_mode_the_plan_file_write_becomes_one_proposal() {
 /// 10 compact: auto_compact_completed becomes thread.state.changed
 #[rt::test]
 async fn compact_becomes_a_state_change() {
-    let mut compacted = of(&replay("10-compact-and-context.ndjson", None), "thread.state.changed");
+    let events = replay("10-compact-and-context.ndjson", None);
+    let mut compacted = of(&events, "thread.state.changed");
     compacted.retain(|event| event["payload"]["state"] == "compacted");
     assert_eq!(compacted.len(), 1);
     assert_eq!(compacted[0]["payload"]["beforeTokens"], 22_462);
     assert_eq!(compacted[0]["payload"]["afterTokens"], 22_462);
+    // The meter reads only its own rows, and no chunk follows `/compact`.
+    let boundary = events.iter().position(|event| *event == compacted[0]).unwrap();
+    let readings: Value = of(&events[boundary..], "thread.token-usage.updated").iter().map(|row| row["payload"]["usage"]["usedTokens"].clone()).collect();
+    assert_eq!(readings, json!([22_462]));
 }
 
 /// 11 background task: the roster and the tool-call join produce one task.started

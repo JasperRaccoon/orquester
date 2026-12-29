@@ -8,7 +8,7 @@
  * object for all of them, so a subagent's end can close its calls and its
  * shells, and a tool call's answer can end a subagent. What none of these
  * functions touch stays on the class: the replayed history and the
- * session-level readings — the catalog, the mode and model, the context
+ * session-level readings — the catalog, the mode, the context
  * meter, the turn's usage, the hooks, the request counters and the
  * permission-denied flag.
  */
