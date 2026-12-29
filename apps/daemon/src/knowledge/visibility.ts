@@ -1,8 +1,5 @@
 /**
- * Knowledge Graph
- * plugin — what a
- * calling chat can
- * see.
+ * Knowledge Graph plugin — what a calling chat can see.
  *
  * Who the caller is ({@link KnowledgeChatAccess}):
  * - no session (the user in the Knowledge tab) → `user`: every graph, all of it;
