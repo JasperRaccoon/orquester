@@ -926,12 +926,14 @@ fn moved(from_box: Option<StoredMachine>, at_peer: Option<StoredMachine>, box_id
     };
     let peer_wins = owner_set(at_peer.as_ref()) >= owner_set(from_box.as_ref()) && at_peer.as_ref().is_some_and(|record| record.visibility.is_some());
     let (winner, loser) = if peer_wins { (at_peer, from_box) } else { (from_box, at_peer) };
-    // `{ ...loser, ...winner, byoBoxId }`.
+    // `{ ...loser, ...winner, byoBoxId }`; the unreadable fields are not among the serialised keys.
+    let unreadable = [&winner, &loser].into_iter().flatten().map(|record| &record.unreadable).find(|fields| !fields.is_empty()).cloned();
     let keys = |record: Option<StoredMachine>| record.and_then(|record| serde_json::to_value(record).ok()).and_then(|record| record.as_object().cloned());
     let mut record = keys(loser).unwrap_or_default();
     record.extend(keys(winner).unwrap_or_default());
     record.insert("byoBoxId".into(), box_id.into());
-    serde_json::from_value(record.into()).expect("two records' keys make a record")
+    let record: StoredMachine = serde_json::from_value(record.into()).expect("two records' keys make a record");
+    StoredMachine { unreadable: unreadable.unwrap_or_default(), ..record }
 }
 /// `capabilities` as stored; a newer version's keys in `stored` stay.
 fn stored_capabilities(stored: Option<StoredMachineCapabilities>, capabilities: MachineCapabilities) -> StoredMachineCapabilities {

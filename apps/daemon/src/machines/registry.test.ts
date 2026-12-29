@@ -192,6 +192,25 @@ test("a policy change keeps the capability keys a newer version stored", async (
   assert.deepEqual([file.machines[MAC].visibility, file.machines[MAC].capabilities], ["ask", capabilities]);
 });
 
+test("a paired machine whose record has an unreadable field keeps the owner's policy and record", async (t) => {
+  const h = await harness(t);
+  h.boxes.add("byo-studio", { machineName: "Studio" });
+  const record = { visibility: "hidden", capabilities: { devices: "yes" }, ssh: { user: "jasper", port: "22" }, byoBoxId: "byo-studio" };
+  await mkdir(dirname(machinesStorePath(h.dir)), { recursive: true });
+  await writeFile(machinesStorePath(h.dir), JSON.stringify({ version: 1, machines: { "box:byo-studio": record } }));
+  const { registry } = await h.open();
+  assert.equal(registry.get("box:byo-studio")?.visibility, "hidden");
+  assert.equal(registry.allowsBox("byo-studio", "commands"), false);
+  // The box connects: its record moves to the peer's id.
+  h.boxes.links.set("byo-studio", { connected: true, hostname: "jasper", os: "linux", elevated: false });
+  h.boxes.emit();
+  await Promise.resolve();
+  await registry.updatePolicy(JASPER, { capabilities: { chats: true } });
+  const file = JSON.parse(await readFile(machinesStorePath(h.dir), "utf8"));
+  assert.deepEqual([file.machines[JASPER].visibility, file.machines[JASPER].ssh], ["hidden", record.ssh]);
+  assert.deepEqual(file.machines[JASPER].capabilities, { devices: false, commands: false, chats: true });
+});
+
 test("policy effects: the device switch reaches the box, Hidden refuses the box but never a rental and takes it back from its chat, Free use with SSH gets the machine alias", async (t) => {
   const h = await harness(t);
   h.boxes.add("byo-jasper", { machineName: "jasper", purpose: "temporary", threadId: "chat-1" }, { hostname: "jasper", os: "linux" });

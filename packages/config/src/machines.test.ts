@@ -49,7 +49,7 @@ test("machines.json: unreadable records and unknown keys survive a rewrite", () 
         wol: { nics: [{ mac: "aa:bb:cc:dd:ee:01", ipv4: "192.168.2.21", prefixLength: 24, broadcast: "192.168.2.255", wolEnabled: true }, { mac: 5 }], updatedAt: "2026-11-22T00:00:00.000Z" },
         note: "kept"
       },
-      "ts:nBad": { ssh: { port: "twenty-two" } }
+      "ts:nBad": "not a record"
     }
   };
   const file = parseMachinesFile(raw);
@@ -62,4 +62,24 @@ test("machines.json: unreadable records and unknown keys survive a rewrite", () 
   assert.deepEqual(written.machines["ts:nAbc"]?.capabilities, { devices: true, gpu: "x" });
   assert.throws(() => parseMachinesFile({ version: 2, machines: {} }));
   assert.throws(() => parseMachinesFile({ machines: [] }));
+});
+
+test("machines.json: an unreadable field reads as unset and never opens the machine, and is written back until it is set again", () => {
+  const machines = {
+    "box:b1": { visibility: "hidden", capabilities: { devices: "yes", commands: true }, ssh: { user: "jasper", port: "22" }, byoBoxId: 5, wol: { nics: [] } },
+    "box:b2": { visibility: null, byoBoxId: "b2", unreadable: 1 }
+  };
+  const file = parseMachinesFile({ machines });
+  const b1 = file.machines["box:b1"]!;
+  assert.deepEqual(resolveMachinePolicy(b1, {}), { visibility: "hidden", capabilities: { devices: false, commands: true, chats: false } });
+  assert.deepEqual([b1.ssh, b1.byoBoxId, b1.wol], [{ user: "jasper" }, "b1", undefined]);
+  assert.equal(resolveMachinePolicy(file.machines["box:b2"], {}).visibility, "hidden");
+  assert.deepEqual(serializeMachinesFile(file).machines, {
+    "box:b1": { ...machines["box:b1"], byoBoxId: "b1" },
+    "box:b2": machines["box:b2"]
+  });
+  b1.capabilities = { ...b1.capabilities, devices: false };
+  file.machines["box:b2"]!.visibility = "ask";
+  const written = serializeMachinesFile(file).machines as Record<string, Record<string, unknown>>;
+  assert.deepEqual([written["box:b1"]!.capabilities, written["box:b2"]!.visibility], [{ devices: false, commands: true }, "ask"]);
 });

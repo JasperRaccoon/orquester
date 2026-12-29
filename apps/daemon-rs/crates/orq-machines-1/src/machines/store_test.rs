@@ -24,7 +24,7 @@ async fn what_this_build_cannot_read_survives_a_rewrite() {
     );
     let store = store(&dir);
     store.load().await;
-    assert_eq!(store.all().keys().collect::<Vec<_>>(), ["ts:a"]);
+    assert_eq!(store.all().keys().collect::<Vec<_>>(), ["ts:odd", "ts:a"]);
     hide(&store, "ts:a").await.unwrap();
     hide(&store, "ts:b").await.unwrap();
     let file = json::parse(&fs::read_file_to_string(&dir.join("machines.json")).await.unwrap()).unwrap();

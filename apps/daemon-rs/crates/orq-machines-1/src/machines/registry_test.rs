@@ -285,6 +285,26 @@ async fn a_policy_change_keeps_the_capability_keys_a_newer_version_stored() {
     registry.stop().await;
 }
 
+/// a paired machine whose record has an unreadable field keeps the owner's policy and record
+#[rt::test]
+async fn an_unreadable_field_keeps_the_owners_policy_and_record() {
+    let h = Harness::new();
+    h.boxes.add("byo-studio", named("Studio"), None);
+    let ssh = json!({ "user": "jasper", "port": "22" });
+    let record = json!({ "visibility": "hidden", "capabilities": { "devices": "yes" }, "ssh": ssh, "byoBoxId": "byo-studio" });
+    h.dir.write("daemon/machines.json", json!({ "version": 1, "machines": { "box:byo-studio": record } }).to_string());
+    let Opened { registry, .. } = h.open().await;
+    assert_eq!(get(&registry, "box:byo-studio").unwrap().visibility, MachineVisibility::Hidden);
+    assert!(!registry.allows_box("byo-studio", MachineCapability::Commands));
+    // The box connects: its record moves to the peer's id.
+    h.boxes.set_link("byo-studio", link(true, "jasper", MachineOs::Linux)).await;
+    registry.update_policy(JASPER, change(None, Some(PartialMachineCapabilities { chats: Some(true), ..NOTHING }))).await.unwrap();
+    let written = &h.file().await["machines"][JASPER];
+    assert_eq!((&written["visibility"], &written["ssh"]), (&json!("hidden"), &ssh));
+    assert_eq!(written["capabilities"], json!({ "devices": false, "commands": false, "chats": true }));
+    registry.stop().await;
+}
+
 /// policy effects: the device switch reaches the box, Hidden refuses the box but never a rental and takes it back from its chat, Free use with SSH
 /// gets the machine alias
 #[rt::test]
