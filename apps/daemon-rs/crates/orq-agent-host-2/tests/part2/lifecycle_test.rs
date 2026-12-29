@@ -3,7 +3,7 @@
 //! Lifecycle tests: the REAL adapter driven against a scripted mock peer launched through the REAL spawn path.
 //!
 //! Spawn failure, a bad binary, a version below the gate, a handshake timeout, an exit mid-turn, interrupt ordering with a pending approval,
-//! settle-as-cancel, lazy recovery after death, steering, resume, rollback and compaction all go through `create_grok_adapter`, `support/spawn.rs` and
+//! settle-as-cancel, steering, resume, rollback and compaction's refusal all go through `create_grok_adapter`, `support/spawn.rs` and
 //! the ACP peer: no stubs below the adapter's own seam.
 //!
 //! Nothing here sleeps: every wait is on an emitted event.
@@ -257,8 +257,8 @@ fn ends(events: &[Value]) -> Value {
     let ends = events.iter().filter(|event| is("item.completed")(event) || is("task.completed")(event));
     ends.map(|event| json!([event["type"], event.get("itemId").unwrap_or(&event["payload"]["taskId"])])).collect()
 }
-/// Every adapter's teardown closes calls before tasks (AGENTS.md, "A running state never outlives its process"): a background shell's call closes before
-/// its task.
+/// Every adapter's teardown closes calls before tasks (`apps/daemon/src/agent-host/README.md`, "A running state never outlives its process"): a background
+/// shell's call closes before its task.
 fn open_work_ends() -> Value {
     json!([["item.completed", "call-open-1"], ["task.completed", "task-bg-1"]])
 }
@@ -433,6 +433,12 @@ async fn the_sessions_own_catalog() {
     let snapshot_names = names(&snapshot["slashCommands"]);
     assert!(live(&snapshot_names), "{snapshot_names:?}");
     assert!(!refused(&snapshot_names), "{snapshot_names:?}");
+    // A project's overlay wins over the machine list in the composer: it names the same commands.
+    let in_project = RefreshSnapshotInput { cwd: Some(r.cwd.clone()), ..Default::default() };
+    let in_project = json::to_value(&r.adapter.refresh_snapshot(in_project).await.unwrap());
+    let overlays = in_project["workspaceSnapshots"].as_array().unwrap();
+    assert_eq!(overlays.len(), 1);
+    assert_eq!((&overlays[0]["cwd"], &overlays[0]["slashCommands"]), (&json!(r.cwd), &snapshot["slashCommands"]));
     let catalog = json::to_value(&r.adapter.session_catalog("t1").await.unwrap().expect("a catalog"));
     let catalog_names = names(&catalog["slashCommands"]);
     assert!(live(&catalog_names), "{catalog_names:?}");
@@ -510,7 +516,9 @@ async fn auto_accept_edits_answers_an_edit_itself() {
     r.start_as(RuntimeMode::AutoAcceptEdits).await;
     r.send("write").detach();
     assert_eq!(r.outcome().await["payload"]["state"], "completed");
-    assert!(!has(&r.events.all(), "request.opened"), "`--permission-mode acceptEdits` still asks; the adapter is what honours the mode");
+    let events = r.drained().await;
+    assert!(!has(&events, "request.opened"), "`--permission-mode acceptEdits` still asks; the adapter is what honours the mode");
+    assert_eq!(advisories(&events), 0, "a request answered without a card is still the CLI asking");
     r.dispose().await;
 }
 
@@ -686,21 +694,18 @@ async fn the_input_guard_bounds_the_typed_text() {
     r.dispose().await;
 }
 
-/// readThread returns the turns the adapter actually observed
+/// readThread returns the turns session/load replayed, never one this process ran
 #[rt::test]
-async fn read_thread_returns_the_turns_observed() {
+async fn read_thread_returns_the_replayed_turns() {
     let r = rig("happy").await;
-    r.start().await;
-    let first = r.turn("one").await;
+    let cursor = resume_cursor_for(AgentAdapterId::Grok, "t1", MOCK_SESSION);
+    r.open(StartSessionInput { resume_cursor: Some(cursor), ..r.input() }).await.unwrap();
+    r.turn("one").await;
     r.turn_end().await;
     let snapshot = r.adapter.read_thread("t1").await.unwrap();
     assert_eq!(snapshot.thread_id, "t1");
-    assert_eq!(snapshot.turns.len(), 1);
-    assert_eq!(snapshot.turns[0].id, first);
-    let item = json::to_value(&snapshot.turns[0].items[0]);
-    assert_eq!(item["stopReason"], "end_turn");
-    // The provider's OWN prompt id, resolved from `_x.ai/queue/changed`.
-    assert_eq!(item["providerPromptId"], "prompt-1");
+    let items: Vec<_> = snapshot.turns.iter().map(|turn| json::to_value(&turn.items)).collect();
+    assert_eq!(items, [json!([{ "kind": "user_message", "text": "earlier" }])]);
     r.dispose().await;
 }
 
@@ -755,10 +760,8 @@ async fn a_steer_closes_the_call_its_cancel_cut() {
 /// a steer closes the cancelled prompt's bubble: the steered reply is a new assistant item
 #[rt::test]
 async fn a_steer_closes_the_cancelled_prompts_bubble() {
-    // ACP's `agent_message_chunk` names no message, so the normaliser's segment is the only thing that tells two prompts' text apart. A steer re-opened
-    // the stream without closing that segment, so the steered reply streamed into the bubble the cancelled prompt was writing: one "oneDONE" message,
-    // which keeps its first position and so rendered ABOVE the user's steer. T3 closes the active segment on every prompt dispatch
-    // (`AcpSessionRuntime.ts:1033-1034`).
+    // ACP's `agent_message_chunk` names no message, so the normaliser's segment alone separates two prompts' text: unclosed, the steered reply joins the
+    // cancelled prompt's bubble ("oneDONE"), above the user's steer.
     let r = rig("steer").await;
     r.start().await;
     let first = r.turn("count to twenty").await;
@@ -1177,28 +1180,6 @@ async fn full_access_a_self_resolving_cli_raises_no_advisory() {
 #[rt::test]
 async fn supervised_a_self_resolving_cli_is_told_once() {
     assert_eq!(self_resolve_advisories(RuntimeMode::ApprovalRequired).await, 1);
-}
-
-/// `${runtimeMode}: a ${scenario} answered without a card raises no support_permission advisory`
-///
-/// a request answered without a card is still the CLI asking; the interaction it opens and resolves around that answer (fixtures 09a, 33) is not
-/// the `support_permission` symptom.
-#[rt::test]
-async fn a_request_answered_without_a_card_raises_no_advisory() {
-    for (scenario, runtime_mode) in [
-        ("session-tool-permission", RuntimeMode::ApprovalRequired),
-        ("session-tool-permission", RuntimeMode::AutoAcceptEdits),
-        ("permission", RuntimeMode::AutoAcceptEdits),
-    ] {
-        let r = rig_with(RigOptions { scenario, session_tools: Some(session_tools()), ..Default::default() }).await;
-        r.start_as(runtime_mode).await;
-        r.turn("go").await;
-        r.outcome().await;
-        let events = r.drained().await;
-        assert!(!has(&events, "request.opened"), "{scenario} {runtime_mode:?}: answered without a card");
-        assert_eq!(advisories(&events), 0, "{scenario} {runtime_mode:?}");
-        r.dispose().await;
-    }
 }
 
 /// sendTurn refuses /always-approve with INVALID_COMMAND / 400
@@ -1648,6 +1629,16 @@ async fn goals_a_load_restores_the_goal_once() {
     r.dispose().await;
 }
 
+/// a loaded session writes no meter reading of its own: the thread's last one stands
+#[rt::test]
+async fn a_loaded_session_writes_no_meter_reading() {
+    let r = rig("goal").await;
+    let cursor = json!({ "schemaVersion": 1, "sessionId": MOCK_SESSION });
+    r.open(StartSessionInput { resume_cursor: Some(cursor), ..r.input() }).await.unwrap();
+    assert_eq!(of(&r.drained().await, "thread.token-usage.updated"), Vec::<Value>::new());
+    r.dispose().await;
+}
+
 /// goals: a fresh session (session/new) clears the unfinished goal the thread still shows
 #[rt::test]
 async fn goals_a_fresh_session_clears_the_unfinished_goal() {
@@ -1665,9 +1656,8 @@ async fn goals_a_fresh_session_clears_the_unfinished_goal() {
 
 // A card nobody answered is settled ONCE
 //
-// Every teardown path resolved the parked card's deferred AND emitted its resolution, and the handler awaiting that deferred then emitted another: two
-// closing rows for one card, the second of an exit landing after `session.exited`. One emitter per card now, at the moment it is settled; a card nobody
-// answered is marked `withdrawn`, which ingestion writes as the host's own "Request cancelled" / "Question cancelled".
+// One emitter per card, at the moment it is settled, before `session.exited`. A card nobody answered is marked `withdrawn`, which ingestion writes as the
+// host's own "Request cancelled" / "Question cancelled".
 
 /// stopSession with a parked approval settles it once, as nobody's answer
 #[rt::test]
@@ -1854,6 +1844,7 @@ async fn session_tools_the_server_rides_session_new() {
     assert_eq!(r.outcome().await["payload"]["state"], "completed", "the agent got its allow without a card");
     let events = r.drained().await;
     assert!(!has(&events, "request.opened"), "no approval card");
+    assert_eq!(advisories(&events), 0, "a request answered without a card is still the CLI asking");
     let mut tool_rows = of(&events, "item.completed");
     tool_rows.retain(|event| event["itemId"] == "call-1");
     assert_eq!(tool_rows.first().expect("the tool's row")["payload"]["itemType"], "mcp_tool_call");
