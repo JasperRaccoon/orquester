@@ -1916,6 +1916,21 @@ describe("orchestrator — error state and session stop", () => {
     await host.stop();
   });
 
+  it("thread.deleted is a log's last word: a command that comes while the thread is deleted is refused", async () => {
+    const host = createTestHost();
+    const threadId = await host.createThread();
+    const seen: string[] = [];
+    host.checkpoints.deleteThreadRefs = async () => {
+      await assert.rejects(host.orchestrator.command(threadId, "mode", { commandId: cmd(), runtimeMode: "full-access" }), {
+        code: "THREAD_NOT_FOUND"
+      });
+      seen.push(typesOf(host, threadId).at(-1)!);
+    };
+    await host.orchestrator.deleteThread(threadId);
+    assert.deepEqual(seen, ["thread.deleted"]);
+    await host.stop();
+  });
+
   it("session/stop cancels a pending question with the host's cancel, never an empty answer", async () => {
     const host = createTestHost();
     const threadId = await host.createThread();

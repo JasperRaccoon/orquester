@@ -1564,7 +1564,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
 
   const saveHeadNow = async (runtime: ThreadRuntime): Promise<void> => {
     const head = headOf(runtime);
-    if (!head) return;
+    if (!head || runtime.deleted) return;
     runtime.eventsSinceHeadSave = 0;
     try {
       await store.saveHead(head);
@@ -1576,12 +1576,19 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
   /**
    * The one write path. Events, their projection and (when given) the receipt
    * land in one step, and nothing is published until they have.
+   *
+   * `thread.deleted` is a log's last word: what was still queued behind it is
+   * dropped (a command is refused), or it would make the removed directory again.
    */
   const commit = async (
     runtime: ThreadRuntime,
     events: AppendableDomainEvent[],
     receipt?: { commandId: string; status: "accepted" | "rejected"; error?: AgentChatCommandError }
   ): Promise<{ seq: number; events: DomainEvent[] }> => {
+    if (runtime.deleted && events.length > 0) {
+      if (receipt) throw threadNotFound(runtime.id);
+      return { seq: runtime.state.seq, events: [] };
+    }
     const result = await store.append({
       threadId: runtime.id,
       events,
@@ -1933,7 +1940,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     patch: ProviderSessionBindingPatch
   ): Promise<void> => {
     const adapter = runtime.state.head?.adapter ?? runtime.binding?.adapter;
-    if (adapter === undefined) return;
+    if (adapter === undefined || runtime.deleted) return;
     try {
       runtime.binding = await store.upsertSessionBinding({
         threadId: runtime.id,
@@ -8284,9 +8291,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
         if (!keepMark) {
           runtime.resumeGoalAfterRestart = undefined;
           runtime.goalHeldForHandover = undefined;
-          if (!runtime.deleted) {
-            await saveHeadNow(runtime);
-          }
+          await saveHeadNow(runtime);
         }
       }
     });
@@ -9066,7 +9071,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
   /** A pause that did not land: the mark set before it asked goes again. */
   const unmarkUnheldGoal = async (runtime: ThreadRuntime): Promise<void> => {
     runtime.goalHeldForHandover = undefined;
-    if (!runtime.deleted) await saveHeadNow(runtime);
+    await saveHeadNow(runtime);
   };
 
   /**

@@ -24,11 +24,5 @@ export const NOTES = [
     what: "Knowledge events: one status event less", kind: "timing", file: daemon("knowledge/service.ts"), fn: "the coalescing of graph-status events",
     why: "Coalescing: the ends are the same, one intermediate `knowledge.graph-status` or `knowledge.status` is not sent.",
     scenario: /^knowledge$/, step: /^events$/
-  },
-  {
-    what: "A deleted chat's folder is still there 20 seconds later", kind: "timing", file: daemon("agent-host/store/index.ts"), fn: "deleteThread",
-    why: "TypeScript has this race too: a run of ts against ts failed the same way on a loaded machine. When a rewound session is closed at once, an event still queued behind `thread.deleted` is written after the `rm` and makes the folder again. Neither side checks `deleted` before that write; the port keeps it as it is.",
-    scenario: /^mcp$/, step: /./,
-    example: { scenario: "mcp", step: "control_session {\"action\":\"close\"}", path: "", why: "timed out", left: "the thread's folder is gone", right: "it is there" }
   }
 ];

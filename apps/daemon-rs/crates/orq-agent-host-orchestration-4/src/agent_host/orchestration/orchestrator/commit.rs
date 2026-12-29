@@ -124,7 +124,7 @@ impl Core {
 
     /// Rewrite `meta.json`. A failure is logged.
     pub(crate) async fn save_head_now(self: &Rc<Self>, runtime: &Rc<ThreadRuntime>) {
-        let Some(head) = self.head_of(runtime) else { return };
+        let Some(head) = self.head_of(runtime).filter(|_| !runtime.deleted.get()) else { return };
         runtime.events_since_head_save.set(0);
         if let Err(error) = self.store.save_head(&head).await {
             self.logger.warn(&format!("agent-host: failed to persist meta.json for {}", runtime.id), Some((&error).into()));
@@ -133,12 +133,21 @@ impl Core {
 
     /// The one write path. Events, their projection and (when given) the receipt land in one step, and nothing is published until they have. Runs on the
     /// thread's command queue: every caller is on it already, or is the only writer.
+    ///
+    /// `thread.deleted` is a log's last word: what was still queued behind it is dropped (a command is refused), or it would make the removed
+    /// directory again.
     pub(crate) async fn commit(
         self: &Rc<Self>,
         runtime: &Rc<ThreadRuntime>,
         events: Vec<AppendableDomainEvent>,
         receipt: Option<CommitReceipt>,
     ) -> Result<AppendResult> {
+        if runtime.deleted.get() && !events.is_empty() {
+            return match receipt {
+                Some(_) => Err(thread_not_found(&runtime.id).into()),
+                None => Ok(AppendResult { seq: runtime.state.borrow().seq, ..Default::default() }),
+            };
+        }
         let receipt = receipt.map(|receipt| AppendReceipt {
             command_id: receipt.command_id,
             thread_id: runtime.id.clone(),
@@ -349,7 +358,7 @@ impl Core {
     pub(crate) fn upsert_binding(self: &Rc<Self>, runtime: &Rc<ThreadRuntime>, patch: ProviderSessionBindingPatch) -> Promise<()> {
         let adapter = runtime.state.borrow().head.as_ref().map(|head| head.adapter);
         let adapter = adapter.or_else(|| runtime.binding.borrow().as_ref().map(|binding| binding.adapter));
-        let Some(adapter) = adapter else { return Promise::resolved(()) };
+        let Some(adapter) = adapter.filter(|_| !runtime.deleted.get()) else { return Promise::resolved(()) };
         let written = self.store.upsert_session_binding(UpsertSessionBindingInput { thread_id: runtime.id.clone(), adapter, patch });
         let (core, runtime) = (self.clone(), runtime.clone());
         rt::spawn(async move {

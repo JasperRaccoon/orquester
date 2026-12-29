@@ -1695,6 +1695,26 @@ async fn a_deleted_threads_refs_go_after_its_running_capture() {
     finish(&host, consumed).await;
 }
 
+/// "thread.deleted is a log's last word: a command that comes while the thread is deleted is refused"
+#[rt::test]
+async fn a_command_while_its_thread_is_deleted_is_refused() {
+    let host = test_host();
+    let id = thread(&host).await;
+    let seen: Rc<RefCell<Vec<Value>>> = Rc::default();
+    let (deleting, late, into) = (host.clone(), id.clone(), seen.clone());
+    host.checkpoints.delete_thread_refs.set(Rc::new(move |_| {
+        let (host, id, seen) = (deleting.clone(), late.clone(), into.clone());
+        rt::spawn(async move {
+            refused(command(&host, &id, "mode", json!({ "runtimeMode": "full-access" })).await, "THREAD_NOT_FOUND");
+            seen.borrow_mut().push(log(&host, &id).last().unwrap()["type"].clone());
+            Ok(())
+        })
+    }));
+    host.orchestrator.delete_thread(&id).await.unwrap();
+    assert_eq!(*seen.borrow(), ["thread.deleted"]);
+    stop(&host).await;
+}
+
 /// "session/stop cancels a pending question with the host's cancel, never an empty answer"
 #[rt::test]
 async fn session_stop_cancels_a_pending_question() {

@@ -103,9 +103,7 @@ impl Core {
             if !keep_mark {
                 thread.resume_goal_after_restart.set(false);
                 thread.goal_held_for_handover.set(false);
-                if !thread.deleted.get() {
-                    core.save_head_now(&thread).await;
-                }
+                core.save_head_now(&thread).await;
             }
             Ok(())
         });
@@ -431,9 +429,7 @@ impl Core {
     /// A pause that did not land: the mark set before it asked goes again.
     pub(crate) async fn unmark_unheld_goal(self: &Rc<Self>, runtime: &Rc<ThreadRuntime>) {
         runtime.goal_held_for_handover.set(false);
-        if !runtime.deleted.get() {
-            self.save_head_now(runtime).await;
-        }
+        self.save_head_now(runtime).await;
     }
 
     /// A pause the hold stopped waiting for (its deadline expired) that lands after all is adopted as a hold, on the thread's effect queue, unless the
@@ -530,9 +526,7 @@ impl Core {
             return;
         }
         runtime.goal_held_for_handover.set(false);
-        if !runtime.deleted.get() {
-            self.save_head_now(runtime).await;
-        }
+        self.save_head_now(runtime).await;
     }
 
     /// The held thread's session, started again from its cursor when it is gone, then its goal ([`Self::resume_held_goal`]). Nothing is started for a goal that
