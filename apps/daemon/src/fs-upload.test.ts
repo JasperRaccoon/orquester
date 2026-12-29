@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, readlink, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import test from "node:test";
@@ -50,6 +50,28 @@ test("onConflict error never replaces what is there: of racing uploads to one na
   assert.equal((await h.upload("art/link.png", "x")).json().conflictKind, "file");
   await assert.rejects(readFile(join(h.project, "nowhere.png")));
   assert.deepEqual((await readdir(join(h.project, "art"))).sort(), ["cat.png", "link.png"], "no temp file left behind");
+});
+
+test('"Keep both" on a link takes a new name beside the link; the link and its target stay as they were', async (t) => {
+  const h = await harness();
+  t.after(() => h.close());
+  const [art, other] = [join(h.project, "art"), join(h.project, "other")];
+  await mkdir(art);
+  await mkdir(other);
+  await writeFile(join(other, "cat.png"), "target");
+  await symlink(join(other, "cat.png"), join(art, "cat.png"));
+  await symlink(join(other, "gone.png"), join(art, "dangling.png"));
+
+  for (const name of ["cat.png", "dangling.png"]) {
+    const kept = (await h.upload(`art/${name}`, name, "rename")).json() as FsUploadResponse;
+    assert.equal(kept.path, join(art, kept.name));
+    assert.equal(await readFile(kept.path, "utf8"), name);
+  }
+  assert.equal((await readdir(art)).length, 4);
+  assert.equal(await readlink(join(art, "cat.png")), join(other, "cat.png"));
+  assert.equal(await readlink(join(art, "dangling.png")), join(other, "gone.png"));
+  assert.deepEqual(await readdir(other), ["cat.png"]);
+  assert.equal(await readFile(join(other, "cat.png"), "utf8"), "target");
 });
 
 test("a file where the path needs a folder is conflictKind parent; one at the name itself is file", async (t) => {

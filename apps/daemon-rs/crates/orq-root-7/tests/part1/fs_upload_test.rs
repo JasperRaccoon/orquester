@@ -59,6 +59,32 @@ async fn on_conflict_error_never_replaces_what_is_there() {
     h.app.close().await.unwrap();
 }
 
+/// "Keep both" on a link takes a new name beside the link; the link and its target stay as they were
+#[rt::test]
+async fn keep_both_on_a_link_takes_a_new_name_beside_the_link() {
+    let h = harness().await;
+    let (art, other) = (format!("{}/art", h.project), format!("{}/other", h.project));
+    fs::mkdir(&art, fs::MkdirOptions::RECURSIVE).await.unwrap();
+    fs::mkdir(&other, fs::MkdirOptions::RECURSIVE).await.unwrap();
+    fs::write_file(&format!("{other}/cat.png"), "target").await.unwrap();
+    let links = [("cat.png", format!("{other}/cat.png")), ("dangling.png", format!("{other}/gone.png"))];
+    for (name, target) in &links {
+        fs::symlink(target, &format!("{art}/{name}")).await.unwrap();
+    }
+
+    for (name, target) in &links {
+        let kept = h.upload(&format!("art/{name}"), name, "rename").await.json().unwrap();
+        let path = kept["path"].as_str().unwrap();
+        assert_eq!(path, format!("{art}/{}", kept["name"].as_str().unwrap()));
+        assert_eq!(fs::read_file_to_string(path).await.unwrap(), *name);
+        assert_eq!(fs::readlink(&format!("{art}/{name}")).await.unwrap(), *target);
+    }
+    assert_eq!(fs::readdir(&art).await.unwrap().len(), 4);
+    assert_eq!(fs::readdir(&other).await.unwrap(), ["cat.png"]);
+    assert_eq!(fs::read_file_to_string(&format!("{other}/cat.png")).await.unwrap(), "target");
+    h.app.close().await.unwrap();
+}
+
 /// a file where the path needs a folder is conflictKind parent; one at the name itself is file
 #[rt::test]
 async fn a_file_where_the_path_needs_a_folder_is_conflict_kind_parent() {
