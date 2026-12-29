@@ -179,11 +179,7 @@ fn session_detail_merges_the_snapshot() {
     let of = |role, text: &str, turn: &str| -> ThreadItem { ThreadMessageItem { turn_id: Some(turn.into()), ..message(role, text) }.into() };
     let sub: ThreadItem = ThreadMessageItem { turn_id: Some("t2".into()), agent_id: Some("task-9".into()), ..message(ASSISTANT, "sub text") }.into();
     let question = json!({ "id": "Which db?", "header": "DB", "question": "Which db?", "options": [{ "label": "Postgres", "description": "pg" }] });
-    let with = |extra: Value| {
-        let mut question = question.clone();
-        rt::json::spread(question.as_object_mut().unwrap(), &extra);
-        question
-    };
+    let with = |extra: Value| rt::json::with(&question, extra);
     let snap = ThreadSnapshotPayload {
         head: thread_head,
         turns: vec![

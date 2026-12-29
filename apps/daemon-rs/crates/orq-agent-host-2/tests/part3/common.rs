@@ -2,8 +2,8 @@
 pub use indexmap::IndexMap;
 pub use orq_agent_host_2::agent_host::orchestration::testing::scripted_adapter::default_scripted_capabilities;
 pub use orq_agent_host_2::agent_host::orchestration::testing::{
-    ScriptedAdapter, ScriptedAdapterOptions, ScriptedCallKind, ScriptedFailure, TestHost, TestHostOptions, TestThreadInput, create_scripted_adapter,
-    create_test_host, create_test_host_on, open_approval, push_activity,
+    ScriptedAdapter, ScriptedAdapterOptions, ScriptedCallKind, ScriptedFailure, TestHost, TestHostOptions, TestThreadInput, complete_turn,
+    create_scripted_adapter, create_test_host, create_test_host_on, open_approval, push_activity, session_set,
 };
 pub use orq_agent_host_boxes_1::agent_host::adapter::{AgentAdapter, GoalCommandOptions, GoalCommandResult, HostGoalCommand, StopSessionOptions};
 pub use orq_agent_host_ingestion_1::agent_host::ingestion::activities::{RuntimeEventToActivitiesOptions, runtime_event_to_activities};
@@ -69,23 +69,10 @@ pub fn domain_event<S: ?Sized>(host: &TestHost<S>, thread_id: &str, r#type: &str
 pub async fn sink<S: ?Sized>(host: &TestHost<S>, thread_id: &str, r#type: &str, payload: Value) {
     host.orchestrator.ingestion_sink(thread_id, vec![domain_event(host, thread_id, r#type, payload)]).await.unwrap();
 }
-/// `thread.session-set`: a session leaving `running` settles its turn.
-pub async fn session_set<S: ?Sized>(host: &TestHost<S>, thread_id: &str, session: Value) {
-    sink(host, thread_id, "thread.session-set", json!({ "session": session })).await;
-}
-/// The provider finished its turn; the child stays live. Then a drain.
-pub async fn complete_turn<S: ?Sized>(host: &TestHost<S>, thread_id: &str) {
-    session_set(host, thread_id, json!({ "status": "ready", "activeTurnId": null })).await;
-    host.settle().await.unwrap();
-}
 /// `fields` over an info row of no turn made now.
 pub fn activity_row<S: ?Sized>(host: &TestHost<S>, fields: Value) -> Value {
     let now = host.clock.now_iso();
-    let mut row = json!({ "kind": "activity", "tone": "info", "payload": null, "turnId": null, "createdAt": now, "updatedAt": now });
-    for (key, value) in fields.as_object().unwrap() {
-        row[key] = value.clone();
-    }
-    row
+    rt::json::with(json!({ "kind": "activity", "tone": "info", "payload": null, "turnId": null, "createdAt": now, "updatedAt": now }), fields)
 }
 
 /// Every activity the log holds.

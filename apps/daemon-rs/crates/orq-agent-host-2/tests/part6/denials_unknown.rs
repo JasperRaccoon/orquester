@@ -79,8 +79,7 @@ async fn a_cold_host_with_no_manifest_refuses_the_session_retryable_row_then_sta
     command(&host, &thread_id, "turn", json!({ "commandId": "cmd-denials-2", "input": "again" })).await.unwrap();
     host.settle().await.unwrap();
     assert_eq!(*launched_with.borrow(), [["orquester_remote"]]);
-    let sent = adapter.calls.borrow().iter().filter(|call| call.kind == ScriptedCallKind::SendTurn).count();
-    assert_eq!(sent, 1, "the retry's turn was sent");
+    assert_eq!(count_calls(&adapter, ScriptedCallKind::SendTurn), 1, "the retry's turn was sent");
     host.stop().await.unwrap();
     session_tools.stop().await;
 }

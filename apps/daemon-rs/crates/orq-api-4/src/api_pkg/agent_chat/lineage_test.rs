@@ -30,9 +30,7 @@ fn lineage_json() -> Value {
 
 /// `{ ...LINEAGE, ...extra }`.
 fn with(extra: Value) -> Value {
-    let mut value = lineage_json();
-    rt::json::spread(value.as_object_mut().unwrap(), &extra);
-    value
+    rt::json::with(lineage_json(), extra)
 }
 
 /// What `parse_thread_lineage` reads, as JSON; `null` for no lineage.

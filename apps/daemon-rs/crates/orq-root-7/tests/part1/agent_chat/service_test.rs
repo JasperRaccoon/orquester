@@ -27,7 +27,7 @@ use orq_root_5::upload_stream::UploadTooLargeError;
 use orq_root_7::daemon_index::{AgentChatRoutes, Services};
 use rt::abort::AbortController;
 use rt::http::{IncomingMessage, RequestOptions};
-use rt::json::{Value, from_value, parse};
+use rt::json::{Value, from_value, parse, with};
 use rt::path::join;
 use rt::stream::Readable;
 use rt::testing::temp_dir;
@@ -80,11 +80,6 @@ fn codex() -> Value {
         "chat": { "adapter": "codex" }
     })
 }
-/// `entry` with `fields` over it.
-fn over(mut entry: Value, fields: Value) -> Value {
-    entry.as_object_mut().unwrap().extend(fields.as_object().unwrap().clone());
-    entry
-}
 /// A host refusal's body.
 fn refusal(code: &str, message: &str) -> Value {
     json!({ "error": { "code": code, "message": message } })
@@ -119,7 +114,7 @@ async fn the_launch_env_is_the_registry_entrys_env_under_the_resolve_extra_env_c
 #[rt::test]
 async fn antigravity_only_uses_the_host_cli_login_and_excludes_google_credentials_from_persisted_launches() {
     let env = json!({ "GEMINI_HOME": "/alternate", "GEMINI_API_KEY": "ambient", "LANG": "es" });
-    let entry = over(opencode(), json!({ "id": "agy", "name": "Antigravity", "chat": { "adapter": "antigravity" }, "env": env }));
+    let entry = with(opencode(), json!({ "id": "agy", "name": "Antigravity", "chat": { "adapter": "antigravity" }, "env": env }));
     let f = Fixture::new(entry, Some(launch(&[("GOOGLE_APPLICATION_CREDENTIALS", "/alternate/key.json")], &[], None))).await.adopt().await;
     rejects(f.chat("agy", json!({ "accountId": "another" }), 0).await, "CLI login");
     f.chat("agy", json!({}), 0).await.unwrap();
@@ -208,7 +203,7 @@ async fn a_grok_thread_no_longer_touches_any_home_config_file() {
     let text = "[compat.claude]\nhooks = false\n";
     let shared = grok_home.write("shared.toml", text);
     fs::symlink(&shared, &grok_home.join("config.toml")).await.unwrap();
-    let entry = over(opencode(), json!({ "id": "grok", "name": "Grok", "env": {}, "chat": { "adapter": "grok" } }));
+    let entry = with(opencode(), json!({ "id": "grok", "name": "Grok", "env": {}, "chat": { "adapter": "grok" } }));
     let f = Fixture::new(entry, Some(launch(&[("GROK_HOME", grok_home.path())], &[], Some("acc-1")))).await.adopt().await;
     let project_path = f.path("ws/proj");
     f.chat("grok", json!({ "projectPath": project_path, "cwd": project_path }), 0).await.unwrap();
@@ -527,7 +522,7 @@ async fn a_switch_on_an_unknown_tab_is_thread_not_found_and_a_blank_command_id_i
 
 /// The Claude entry as the registry announces it, with `fields` over it.
 fn claude_now(fields: Value) -> RegistryEntry {
-    from_value(over(claude(), fields)).unwrap()
+    from_value(with(claude(), fields)).unwrap()
 }
 
 /// an install/update asks the host to re-probe the provider that entry maps to
@@ -1104,7 +1099,7 @@ async fn continuation(capabilities: Value) -> (Fixture, SessionSummary, Rc<RefCe
     let reads = git_reads.clone();
     let options = Options {
         health: Some(json!({ "capabilities": capabilities })),
-        extra_entries: vec![codex(), over(codex(), json!({ "id": "off", "name": "Off", "enabled": false }))],
+        extra_entries: vec![codex(), with(codex(), json!({ "id": "off", "name": "Off", "enabled": false }))],
         git_status_short: Some(Rc::new(move |path| {
             reads.borrow_mut().push(path);
             Box::pin(async { Ok(" M src/app.ts".into()) })
@@ -1340,7 +1335,7 @@ async fn agent_created_is_stamped_as_given_and_only_agent_made_links_deepen_the_
     assert!(lineage_of(&f, &agents_chat).agent_created);
     // A record from before the recorded depth is counted by the same rule.
     let gone = |relation: &str| json!({ "parentThreadId": "gone", "relation": relation, "createdAt": "" });
-    for (record, depth) in [(gone("opened"), 0), (over(gone("opened"), json!({ "agentCreated": true })), 1), (gone("delegate"), 1)] {
+    for (record, depth) in [(gone("opened"), 0), (with(gone("opened"), json!({ "agentCreated": true })), 1), (gone("delegate"), 1)] {
         assert_eq!(f.service().delegation_depth_of(Some(&lineage(record))), depth);
     }
     f.cleanup().await;

@@ -2,8 +2,8 @@
 pub use indexmap::IndexMap;
 pub use orq_agent_host_2::agent_host::orchestration::testing::scripted_adapter::default_scripted_capabilities;
 pub use orq_agent_host_2::agent_host::orchestration::testing::{
-    ScriptedAdapter, ScriptedAdapterOptions, ScriptedCallKind, TestHost, TestHostOptions, TestThreadInput, create_scripted_adapter, create_test_host,
-    domain_event, history_events, open_approval, push_activity,
+    ScriptedAdapter, ScriptedAdapterOptions, ScriptedCallKind, TestHost, TestHostOptions, TestThreadInput, count_calls, create_scripted_adapter,
+    create_test_host, domain_event, history_events, open_approval, push_activity,
 };
 pub use orq_agent_host_boxes_1::agent_host::adapter::AgentAdapter;
 pub use orq_agent_host_orchestration_1::agent_host::orchestration::errors::AgentChatCommandError;
@@ -22,11 +22,8 @@ pub fn command<S: ?Sized>(host: &TestHost<S>, thread_id: &str, name: &str, body:
 }
 /// A `thread.activity-appended` of one row: `fields` over a tool row of no turn, made at `at`.
 pub fn activity_event(event_id: &str, thread_id: &str, at: &str, fields: Value) -> DomainEvent {
-    let mut row = json!({ "kind": "activity", "tone": "tool", "payload": {}, "turnId": null, "createdAt": at, "updatedAt": at });
-    for (key, value) in fields.as_object().unwrap() {
-        row[key] = value.clone();
-    }
-    domain_event(event_id, thread_id, at, "thread.activity-appended", json!({ "activity": row }))
+    let row = json!({ "kind": "activity", "tone": "tool", "payload": {}, "turnId": null, "createdAt": at, "updatedAt": at });
+    domain_event(event_id, thread_id, at, "thread.activity-appended", json!({ "activity": rt::json::with(row, fields) }))
 }
 /// A runtime event from its JSON.
 pub fn runtime_event(value: Value) -> RuntimeEvent {
