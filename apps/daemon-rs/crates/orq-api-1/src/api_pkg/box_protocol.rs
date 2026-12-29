@@ -404,7 +404,7 @@ pub struct BoxHello {
     #[serde(default, deserialize_with = "rt::serde_ext::lenient_vec")]
     pub procs: Vec<BoxDetachedProcInfo>,
     /// Optional features this build supports; entries that are no string are dropped. Absent: none.
-    #[serde(default, deserialize_with = "capabilities", skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient_list", skip_serializing_if = "Option::is_none")]
     pub capabilities: Option<Vec<BoxAgentCapability>>,
     /// With `ssh-server`: the built-in server's persistent host public key (`ssh-ed25519 AAAA…`); the daemon pins it
     /// for the box's `orq-<name>` alias.
@@ -413,12 +413,6 @@ pub struct BoxHello {
     /// NICs for Wake-on-LAN at connect (`BoxNic[]`), as sent: read them with [`parse_box_nics`]. Absent: not reported.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub nics: Option<Value>,
-}
-fn capabilities<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Vec<BoxAgentCapability>>, D::Error> {
-    Ok(match Value::deserialize(d)? {
-        list @ Value::Array(_) => Some(rt::serde_ext::lenient_vec(list).unwrap_or_default()),
-        _ => None,
-    })
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

@@ -28,34 +28,11 @@ use orq_api_agent_chat_2::api_pkg::agent_chat::runtime_events::{
 use orq_api_agent_chat_3::api_pkg::agent_chat::adapter_types::{
     AccountHomeKind, AgentAdapterId, AttachmentRef, ComposerContextRecord, InteractionMode, ModelSelection, ProviderSessionStatus, RuntimeMode,
 };
-use rt::serde_ext::{lenient, lenient_vec};
-use serde::de::{DeserializeOwned, Deserializer};
+use rt::serde_ext::{lenient, lenient_int, lenient_int_opt, lenient_list, lenient_nullable, lenient_vec};
+use serde::de::Deserializer;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::rc::Rc;
-
-/// `x?: T[]`: entries of the wrong shape are dropped, anything that is no array is absent.
-fn lenient_list<'de, D: Deserializer<'de>, T: DeserializeOwned>(d: D) -> Result<Option<Vec<T>>, D::Error> {
-    Ok(match Value::deserialize(d)? {
-        Value::Array(list) => Some(list.into_iter().filter_map(|entry| serde_json::from_value(entry).ok()).collect()),
-        _ => None,
-    })
-}
-
-/// `x?: T | null`: absent is `None`, null `Some(None)`; a value of the wrong shape is absent.
-fn lenient_nullable<'de, D: Deserializer<'de>, T: DeserializeOwned>(d: D) -> Result<Option<Option<T>>, D::Error> {
-    Ok(serde_json::from_value(Value::deserialize(d)?).ok())
-}
-
-/// [`lenient`] for a count: also reads `1.0`; any other shape is `None`.
-pub(super) fn lenient_int_opt<'de, D: Deserializer<'de>>(d: D) -> Result<Option<i64>, D::Error> {
-    Ok(rt::json::int(&Value::deserialize(d)?))
-}
-
-/// [`lenient_int_opt`] for a required count: any other shape is 0.
-pub(super) fn lenient_int<'de, D: Deserializer<'de>>(d: D) -> Result<i64, D::Error> {
-    Ok(lenient_int_opt(d)?.unwrap_or_default())
-}
 
 /// A required field of an enum without a default of its own: the fallback, for a missing one, and the reader that takes it
 /// for a spelling this build does not know.

@@ -1841,9 +1841,9 @@ pub fn read_device_tool_reference(value: &Value) -> Option<DeviceToolReference> 
         device: device.to_owned(),
         lease_id: text("leaseId").filter(|id| ref_part.test(id)).map(Into::into),
         screenshot_id: text("screenshotId").filter(|id| rt::re!(r"^[A-Za-z0-9_-]{1,64}$").test(id)).map(Into::into),
-        name: one_line(text("name"), DEVICE_REF_NAME_MAX),
+        name: relayed_line(text("name"), DEVICE_REF_NAME_MAX),
         action: text("action").and_then(DeviceActionKind::from_name),
-        summary: one_line(text("summary"), DEVICE_REF_SUMMARY_MAX),
+        summary: relayed_line(text("summary"), DEVICE_REF_SUMMARY_MAX),
     })
 }
 
@@ -1851,7 +1851,7 @@ const DEVICE_REF_NAME_MAX: usize = 120;
 const DEVICE_REF_SUMMARY_MAX: usize = 200;
 
 /// A short one-line text a provider relayed, or `None` (control characters or line breaks: refused).
-fn one_line(value: Option<&str>, max: usize) -> Option<String> {
+fn relayed_line(value: Option<&str>, max: usize) -> Option<String> {
     let value = value?;
     if rt::re!(r"[\u0000-\u001f\u007f\u2028\u2029]").test(value) {
         return None;

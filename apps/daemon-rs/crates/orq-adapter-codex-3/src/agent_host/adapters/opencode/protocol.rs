@@ -9,7 +9,7 @@
 //! where a caller looks further), and a field of the wrong shape reads as absent, so reading one never fails on it. The guards
 //! ([`as_raw_event`], [`as_handled_event`]) are what let an unknown frame reach the fallback (surface + `runtime.warning`). A
 //! row that carries a frame, or a part, carries the raw `Value` it came as.
-use rt::serde_ext::{lenient, lenient_vec};
+use rt::serde_ext::{lenient, lenient_list, lenient_vec};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Map, Value};
 use std::collections::HashSet;
@@ -434,7 +434,7 @@ pub struct OpenCodePermissionRequest {
     pub metadata: Option<Map<String, Value>>,
     /// The pattern list an `always` reply would persist: directory-wide, across every session on this server (fixtures README
     /// observation 9/10). It is what the "Allow for workspace" warning names.
-    #[serde(default, deserialize_with = "strings_opt", skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient_list", skip_serializing_if = "Option::is_none")]
     pub always: Option<Vec<String>>,
     /// Links the ask to the exact tool part, so the card needs no text match.
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
@@ -684,12 +684,6 @@ pub fn as_handled_event(raw: &OpenCodeRawEvent) -> Option<OpenCodeHandledEvent> 
         },
         _ => return None,
     })
-}
-
-/// [`strings`] of an array, `None` for anything else.
-fn strings_opt<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Vec<String>>, D::Error> {
-    let value = Value::deserialize(d)?;
-    Ok(value.is_array().then(|| strings(&value)))
 }
 
 /// The strings of an array.

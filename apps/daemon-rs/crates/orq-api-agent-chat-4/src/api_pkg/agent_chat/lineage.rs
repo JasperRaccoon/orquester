@@ -9,9 +9,9 @@
 //!
 //! The request bodies here are for the callers that write them: the services check a received one as raw JSON, field by field.
 
-use super::thread::{CausedBy, lenient_int, lenient_int_opt};
+use super::thread::CausedBy;
 use orq_api_agent_chat_3::api_pkg::agent_chat::adapter_types::{InteractionMode, ModelSelection};
-use rt::serde_ext::lenient;
+use rt::serde_ext::{lenient, lenient_int, lenient_int_opt};
 use rt::{json, str16};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

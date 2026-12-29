@@ -29,34 +29,12 @@ use orq_api_agent_chat_4::api_pkg::agent_chat::thread::{
 };
 use orq_api_agent_chat_5::api_pkg::agent_chat::domain_events::DomainEvent;
 use rt::json;
-use rt::serde_ext::{lenient, lenient_vec};
-use serde::de::DeserializeOwned;
+use rt::serde_ext::{lenient, lenient_int, lenient_int_opt, lenient_list, lenient_nullable, lenient_vec};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Map, Value};
 use std::rc::Rc;
 
 // --- Reading what TS only casts ---
-
-/// A tolerated count: anything but a whole number is `None`.
-pub(super) fn lenient_int_opt<'de, D: Deserializer<'de>>(d: D) -> Result<Option<i64>, D::Error> {
-    Ok(json::int(&Value::deserialize(d)?))
-}
-
-/// A tolerated count: anything but a whole number is 0.
-pub(super) fn lenient_int<'de, D: Deserializer<'de>>(d: D) -> Result<i64, D::Error> {
-    Ok(lenient_int_opt(d)?.unwrap_or_default())
-}
-
-/// A tolerated `x?: T | null`: `null` is `Some(None)`, a wrong shape is absent.
-pub(super) fn lenient_nullable<'de, D: Deserializer<'de>, T: DeserializeOwned>(d: D) -> Result<Option<Option<T>>, D::Error> {
-    Ok(json::from_value(Value::deserialize(d)?).ok())
-}
-
-/// A tolerated `x?: T[]`: entries of the wrong shape are dropped, anything that is no array is absent.
-pub(super) fn lenient_list<'de, D: Deserializer<'de>, T: DeserializeOwned>(d: D) -> Result<Option<Vec<T>>, D::Error> {
-    let value = Value::deserialize(d)?;
-    if value.is_array() { lenient_vec(value).map(Some).map_err(serde::de::Error::custom) } else { Ok(None) }
-}
 
 /// A code this build does not know reads as `COMMAND_REJECTED`: a refusal, and none of the codes a reader acts on.
 fn lenient_error_code<'de, D: Deserializer<'de>>(d: D) -> Result<AgentChatErrorCode, D::Error> {

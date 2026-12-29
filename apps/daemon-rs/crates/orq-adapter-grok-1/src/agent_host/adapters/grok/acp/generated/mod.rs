@@ -1,4 +1,5 @@
 //! The generated ACP types and the readers they share. See the README beside the TypeScript.
+use rt::serde_ext::lenient_list as optional_vec;
 use serde::{Deserialize, Deserializer, de::DeserializeOwned};
 use serde_json::Value;
 
@@ -15,12 +16,6 @@ fn nullable<'de, D: Deserializer<'de>, T: DeserializeOwned>(d: D) -> Result<Opti
     }
     let empty = (value == Value::Bool(true)).then(|| Value::Object(Default::default()));
     Ok(serde_json::from_value(value).ok().or_else(|| serde_json::from_value(empty?).ok()).map(Some))
-}
-
-/// `x?: ReadonlyArray<T>`, tolerated: an entry of the wrong shape is dropped and the others stay, what is no array is `None`.
-fn optional_vec<'de, D: Deserializer<'de>, T: DeserializeOwned>(d: D) -> Result<Option<Vec<T>>, D::Error> {
-    let value = Value::deserialize(d)?;
-    Ok(if value.is_array() { rt::serde_ext::lenient_vec(value).ok() } else { None })
 }
 
 #[cfg(test)]

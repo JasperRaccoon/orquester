@@ -12,8 +12,8 @@
 //! Every surface reads them off `SessionSummary.scheduledPrompts` (a light view without the full text or attachments); the
 //! full prompt comes back only from a cancel, so "Edit" can put it into the composer.
 
-use super::adapter_types::{InteractionMode, lenient_int, lenient_list};
-use rt::serde_ext::{lenient, lenient_vec};
+use super::adapter_types::InteractionMode;
+use rt::serde_ext::{lenient, lenient_int, lenient_list, lenient_vec};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 

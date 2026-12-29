@@ -17,26 +17,11 @@
 //! An optional `unknown` field is `Option<Value>`: `None` is absent, `Some(Value::Null)` an explicit null.
 
 use orq_api_agent_chat_1::api_pkg::agent_chat::goal::GoalUpdatedPayload;
-use rt::serde_ext::{lenient, lenient_vec};
+use rt::serde_ext::{lenient, lenient_int, lenient_int_opt, lenient_vec};
 use serde::ser::SerializeMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Map, Value};
 use std::ops::Deref;
-
-/// `value` as the TS `number` of a count, or `None` for anything that is no whole number.
-fn whole(value: &Value) -> Option<i64> {
-    rt::serde_ext::int::deserialize(value).ok()
-}
-
-/// [`lenient`] for a count: also reads `1.0`; any other shape is `None`.
-fn lenient_int_opt<'de, D: Deserializer<'de>>(d: D) -> Result<Option<i64>, D::Error> {
-    Ok(whole(&Value::deserialize(d)?))
-}
-
-/// [`lenient_int_opt`] for a required count: any other shape is 0.
-fn lenient_int<'de, D: Deserializer<'de>>(d: D) -> Result<i64, D::Error> {
-    Ok(lenient_int_opt(d)?.unwrap_or_default())
-}
 
 // --- Envelope ---
 
@@ -676,7 +661,7 @@ impl TurnTokenUsage {
     /// Without its origin, which [`rt::as_read!`] adds.
     fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let read = Map::deserialize(deserializer)?;
-        let count = |key: &str| whole(read.get(key)?);
+        let count = |key: &str| rt::json::int(read.get(key)?);
         let text = |key: &str| read.get(key)?.as_str();
         Ok(TurnTokenUsage {
             base: TurnTokenUsageBase {

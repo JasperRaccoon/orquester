@@ -1,6 +1,7 @@
 //! The wire shapes serde alone would not give (no TS counterpart: `thread.ts` has no tests).
 use super::*;
 use crate::api_pkg::agent_chat::lineage::ForkSessionRequest;
+use serde::de::DeserializeOwned;
 use serde_json::json;
 
 fn round_trip<T: DeserializeOwned + Serialize>(text: &str) -> T {

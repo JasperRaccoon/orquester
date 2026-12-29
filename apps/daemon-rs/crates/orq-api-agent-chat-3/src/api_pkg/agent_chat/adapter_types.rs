@@ -11,29 +11,11 @@
 //! [`AccountHome`], [`ThreadSnapshot`]).
 
 use orq_api_agent_chat_2::api_pkg::agent_chat::runtime_events::ProviderUsageLimits;
-use rt::serde_ext::{lenient, lenient_vec};
-use serde::de::{DeserializeOwned, Deserializer};
+use rt::serde_ext::{lenient, lenient_int, lenient_int_opt, lenient_list, lenient_vec};
+use serde::de::Deserializer;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::borrow::Cow;
-
-/// [`lenient`] for a count: also reads `1.0`; any other shape is `None`.
-fn lenient_int_opt<'de, D: Deserializer<'de>>(d: D) -> Result<Option<i64>, D::Error> {
-    Ok(rt::serde_ext::int::deserialize(Value::deserialize(d)?).ok())
-}
-
-/// [`lenient_int_opt`] for a required count: any other shape is 0.
-pub(super) fn lenient_int<'de, D: Deserializer<'de>>(d: D) -> Result<i64, D::Error> {
-    Ok(lenient_int_opt(d)?.unwrap_or_default())
-}
-
-/// `x?: T[]`: entries of the wrong shape are dropped, anything that is no array is absent.
-pub(super) fn lenient_list<'de, D: Deserializer<'de>, T: DeserializeOwned>(d: D) -> Result<Option<Vec<T>>, D::Error> {
-    match Value::deserialize(d)? {
-        list @ Value::Array(_) => Ok(lenient_vec(list).ok()),
-        _ => Ok(None),
-    }
-}
 
 /// The one value a discriminant field can have, so a struct keeps `type` where TS declares it among its keys and an
 /// untagged union of such structs still decodes by `type`. Filled by `Default`.

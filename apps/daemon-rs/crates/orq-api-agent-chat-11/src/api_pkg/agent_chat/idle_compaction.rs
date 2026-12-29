@@ -55,13 +55,13 @@ pub struct IdleCompactionCandidate {
     #[serde(default, deserialize_with = "lenient")]
     pub turn_id: String,
     /// The context the cache holds.
-    #[serde(default, deserialize_with = "super::wire::lenient_int")]
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient_int")]
     pub used_tokens: i64,
     /// ISO: the request that wrote the cache, plus its lifetime.
     #[serde(default, deserialize_with = "lenient")]
     pub prompt_cache_expires_at: String,
     /// The lifetime that request wrote (1h or 5m), when known.
-    #[serde(default, deserialize_with = "super::wire::lenient_int_opt", skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient_int_opt", skip_serializing_if = "Option::is_none")]
     pub prompt_cache_ttl_ms: Option<i64>,
 }
 
@@ -141,7 +141,7 @@ pub fn idle_compaction_candidate_of(items: &[ThreadItem], turns: &[Turn]) -> Opt
 pub struct PromptCacheExpiry {
     #[serde(default, deserialize_with = "lenient")]
     pub expires_at: String,
-    #[serde(default, deserialize_with = "super::wire::lenient_int_opt", skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient_int_opt", skip_serializing_if = "Option::is_none")]
     pub ttl_ms: Option<i64>,
 }
 
@@ -217,7 +217,7 @@ pub struct IdleCompactionTab {
     /// `None` for TS's `null` and for absent: the rule reads both the same.
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub lineage: Option<IdleCompactionTabLineage>,
-    #[serde(default, deserialize_with = "super::wire::lenient_list", skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient_list", skip_serializing_if = "Option::is_none")]
     pub pending_merges: Option<Vec<IdleCompactionTabMerge>>,
     /// Set when a workflow run drives the chat: its engine sends the next message, not the user.
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]

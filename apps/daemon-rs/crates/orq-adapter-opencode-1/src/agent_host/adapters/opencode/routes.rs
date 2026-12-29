@@ -17,7 +17,7 @@
 use super::ruleset::OpenCodePermissionRuleset;
 use indexmap::IndexMap;
 use orq_adapter_codex_3::agent_host::adapters::opencode::protocol::OpenCodeMessageRole;
-use rt::serde_ext::{lenient, lenient_vec};
+use rt::serde_ext::{lenient, lenient_list, lenient_map_opt, lenient_vec};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
@@ -241,7 +241,7 @@ pub struct OpenCodeCommandRow {
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
     /// Present on every row in 1.18.5, but one optional field from throwing.
-    #[serde(default, deserialize_with = "lenient_strings", skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient_list", skip_serializing_if = "Option::is_none")]
     pub hints: Option<Vec<String>>,
 }
 
@@ -337,7 +337,7 @@ pub struct ProviderListResponse {
     #[serde(default, deserialize_with = "lenient_vec")]
     pub connected: Vec<String>,
     /// By the provider's id. An entry that names no model costs itself, not the others.
-    #[serde(default, deserialize_with = "string_values", skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient_map_opt", skip_serializing_if = "Option::is_none")]
     pub default: Option<IndexMap<String, String>>,
 }
 
@@ -347,18 +347,6 @@ fn lenient_map<'de, D: Deserializer<'de>, T: serde::de::DeserializeOwned>(d: D) 
         Value::Object(map) => Some(map.into_iter().map(|(key, value)| (key, serde_json::from_value(value).ok())).collect()),
         _ => None,
     })
-}
-
-/// The strings of an object's values; anything that is no object is `None`.
-fn string_values<'de, D: Deserializer<'de>>(d: D) -> Result<Option<IndexMap<String, String>>, D::Error> {
-    let values = lenient_map(d)?;
-    Ok(values.map(|values| values.into_iter().filter_map(|(key, value)| Some((key, value?))).collect()))
-}
-
-/// The strings of an array; anything that is no array is `None`.
-fn lenient_strings<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Vec<String>>, D::Error> {
-    let value = Value::deserialize(d)?;
-    Ok(value.as_array().map(|list| list.iter().filter_map(Value::as_str).map(str::to_owned).collect()))
 }
 
 #[cfg(test)]

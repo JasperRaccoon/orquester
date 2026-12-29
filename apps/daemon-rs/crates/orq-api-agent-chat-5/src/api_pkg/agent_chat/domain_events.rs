@@ -32,27 +32,14 @@ use orq_api_agent_chat_4::api_pkg::agent_chat::thread::{
     CausedBy, CheckpointFile, CheckpointStatus, ThreadActivityItem, ThreadMessageKind, ThreadMessageRole, ThreadMessageSentBy, ThreadReasoningKind,
     ThreadSessionState, TurnState,
 };
-use rt::serde_ext::{lenient, lenient_vec};
-use serde::de::{DeserializeOwned, Deserializer};
+use rt::serde_ext::{lenient, lenient_int, lenient_list, lenient_vec};
+use serde::de::Deserializer;
 use serde::ser::{SerializeStruct, Serializer};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::ops::{Deref, DerefMut};
 use std::rc::Rc;
 use std::sync::LazyLock;
-
-/// `x?: T[]`: entries of the wrong shape are dropped, anything that is no array is absent.
-fn lenient_list<'de, D: Deserializer<'de>, T: DeserializeOwned>(d: D) -> Result<Option<Vec<T>>, D::Error> {
-    Ok(match Value::deserialize(d)? {
-        Value::Array(list) => Some(list.into_iter().filter_map(|entry| serde_json::from_value(entry).ok()).collect()),
-        _ => None,
-    })
-}
-
-/// [`lenient`] for a count: also reads `1.0`; any other shape is 0.
-fn lenient_int<'de, D: Deserializer<'de>>(d: D) -> Result<i64, D::Error> {
-    Ok(rt::json::int(&Value::deserialize(d)?).unwrap_or_default())
-}
 
 /// A required field of an enum without a default of its own: the value of a missing one, and the reader that takes it for a
 /// spelling this build does not know.

@@ -1,4 +1,5 @@
 //! Serde helpers for fields whose TypeScript type has no direct serde equivalent.
+use indexmap::IndexMap;
 use serde::de::{DeserializeOwned, Deserializer};
 use serde::{Deserialize, Serialize, Serializer};
 use serde_json::Value;
@@ -70,6 +71,28 @@ pub fn lenient_vec<'de, D: Deserializer<'de>, T: DeserializeOwned>(d: D) -> Resu
         Value::Array(list) => list.into_iter().filter_map(|v| serde_json::from_value(v).ok()).collect(),
         _ => Vec::new(),
     })
+}
+/// [`lenient_vec`] for `x?: T[]`: anything that is no array is absent.
+pub fn lenient_list<'de, D: Deserializer<'de>, T: DeserializeOwned>(d: D) -> Result<Option<Vec<T>>, D::Error> {
+    let value = Value::deserialize(d)?;
+    Ok(if value.is_array() { lenient_vec(value).ok() } else { None })
+}
+/// [`lenient_list`] for an optional map: entries of the wrong shape are dropped, anything that is no object is absent.
+pub fn lenient_map_opt<'de, D: Deserializer<'de>, T: DeserializeOwned>(d: D) -> Result<Option<IndexMap<String, T>>, D::Error> {
+    let Value::Object(entries) = Value::deserialize(d)? else { return Ok(None) };
+    Ok(Some(entries.into_iter().filter_map(|(key, value)| Some((key, serde_json::from_value(value).ok()?))).collect()))
+}
+/// [`lenient`] for `x?: T | null`: `null` is `Some(None)`, a value of the wrong shape is absent.
+pub fn lenient_nullable<'de, D: Deserializer<'de>, T: DeserializeOwned>(d: D) -> Result<Option<Option<T>>, D::Error> {
+    Ok(serde_json::from_value(Value::deserialize(d)?).ok())
+}
+/// [`lenient`] for a count: also reads `1.0`; any other shape is `None`.
+pub fn lenient_int_opt<'de, D: Deserializer<'de>>(d: D) -> Result<Option<i64>, D::Error> {
+    Ok(crate::json::int(&Value::deserialize(d)?))
+}
+/// [`lenient_int_opt`] for a required count: any other shape is 0.
+pub fn lenient_int<'de, D: Deserializer<'de>>(d: D) -> Result<i64, D::Error> {
+    Ok(lenient_int_opt(d)?.unwrap_or_default())
 }
 /// `T | null` whose key must be there: serde alone reads a missing key as `None`. `#[serde(deserialize_with = "rt::serde_ext::required_nullable")]`.
 pub fn required_nullable<'de, D: Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<Option<T>, D::Error> {

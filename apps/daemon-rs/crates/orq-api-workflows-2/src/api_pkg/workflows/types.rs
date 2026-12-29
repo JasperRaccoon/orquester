@@ -21,7 +21,7 @@ use std::sync::LazyLock;
 use indexmap::IndexMap;
 use rt::json::{Map as JsonMap, Value};
 use rt::{Regex, re, string_enum};
-use rt::serde_ext::{AsRead, lenient, lenient_vec};
+use rt::serde_ext::{AsRead, lenient, lenient_map_opt, lenient_vec};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
 
@@ -38,11 +38,6 @@ use super::guide::WorkflowGuideSection;
 
 type Map = JsonMap<String, Value>;
 
-/// `lenient` for a map: entries of the wrong shape are dropped, anything that is no object is absent.
-fn lenient_map_opt<'de, D: Deserializer<'de>, T: DeserializeOwned>(from: D) -> Result<Option<IndexMap<String, T>>, D::Error> {
-    let Value::Object(entries) = Value::deserialize(from)? else { return Ok(None) };
-    Ok(Some(entries.into_iter().filter_map(|(key, value)| Some((key, serde_json::from_value(value).ok()?))).collect()))
-}
 /// [`lenient_map_opt`] for a required map.
 fn lenient_map<'de, D: Deserializer<'de>, T: DeserializeOwned>(from: D) -> Result<IndexMap<String, T>, D::Error> {
     Ok(lenient_map_opt(from)?.unwrap_or_default())

@@ -26,7 +26,7 @@ use orq_contracts_1::mcp::daemon_api_contract::DaemonApi;
 use rt::abort::AbortSignal;
 use rt::date::Date;
 use rt::events::Subscription;
-use rt::serde_ext::{AsRead, lenient, lenient_vec};
+use rt::serde_ext::{AsRead, lenient, lenient_map_opt, lenient_vec};
 use rt::{ErrorClass, LocalBoxFuture, Promise, Result, json};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -38,17 +38,9 @@ use std::rc::Rc;
 
 type Map = serde_json::Map<String, Value>;
 
-/// The entries of `map` that read as a `T`; the others are dropped.
-fn readable<T: DeserializeOwned>(map: Map) -> IndexMap<String, T> {
-    map.into_iter().filter_map(|(key, value)| Some((key, serde_json::from_value(value).ok()?))).collect()
-}
-/// `lenient` for a map, entry by entry; anything that is no object is an error.
+/// [`lenient_map_opt`] for a required map: anything that is no object is an error.
 fn lenient_map<'de, D: Deserializer<'de>, T: DeserializeOwned>(from: D) -> std::result::Result<IndexMap<String, T>, D::Error> {
-    Map::deserialize(from).map(readable)
-}
-/// [`lenient_map`] for an optional map: anything that is no object is absent.
-fn lenient_map_opt<'de, D: Deserializer<'de>, T: DeserializeOwned>(from: D) -> std::result::Result<Option<IndexMap<String, T>>, D::Error> {
-    Ok(lenient::<D, Option<Map>>(from)?.map(readable))
+    Ok(Map::deserialize(from)?.into_iter().filter_map(|(key, value)| Some((key, serde_json::from_value(value).ok()?))).collect())
 }
 
 /// TS `interface A extends B`: `A` derefs to its flattened `B` field.

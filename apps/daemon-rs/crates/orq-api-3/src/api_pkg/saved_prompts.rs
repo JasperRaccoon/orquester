@@ -14,7 +14,7 @@
 use indexmap::IndexMap;
 use orq_config_3::config_pkg::{SavedPromptCreatedByRecord, SavedPromptRecord};
 use rt::{Regex, string_enum};
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 // Limits (enforced by the daemon; the editor mirrors them)
@@ -34,15 +34,6 @@ pub const SAVED_PROMPT_TAGS_MAX: usize = 6;
 pub const SAVED_PROMPTS_MAX: usize = 1_000;
 
 // The record and the routes
-
-/// `null` stays `null`; a value of another kind reads as absent.
-fn repo_key_if_readable<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Option<String>>, D::Error> {
-    Ok(match Value::deserialize(d)? {
-        Value::Null => Some(None),
-        Value::String(key) => Some(Some(key)),
-        _ => None,
-    })
-}
 
 /// One prompt. The agent tools only cast the daemon's answers, so a missing or odd field reads as its default instead of refusing
 /// the prompt, except where a default would open a gate: a `projectPath` of another kind is no global prompt, and unreadable
@@ -66,7 +57,7 @@ pub struct SavedPrompt {
     /// `null` = global; else the original project directory.
     pub project_path: Option<String>,
     /// Canonical Git origin identity; shared across checkouts. Absent/null for a folder-only scope.
-    #[serde(default, deserialize_with = "repo_key_if_readable", skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient_nullable", skip_serializing_if = "Option::is_none")]
     pub repo_key: Option<Option<String>>,
     /// A favourite: listed in the Pinned section, first.
     #[serde(default, deserialize_with = "rt::serde_ext::lenient")]
