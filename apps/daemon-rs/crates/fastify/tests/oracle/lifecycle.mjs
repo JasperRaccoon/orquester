@@ -31,7 +31,7 @@ const logger = (say, only) => ({ level: "trace", stream: { write: (line) => {
 } } });
 /** Every hook of an app, saying where it is. */
 const hooked = (app, name, say) => {
-  for (const hook of ["onReady", "onListen", "preClose"]) app.addHook(hook, async () => { say(`${name} ${hook}`); });
+  for (const hook of ["onReady", "preClose"]) app.addHook(hook, async () => { say(`${name} ${hook}`); });
   app.addHook("onClose", async (instance) => { say(`${name} onClose ${instance === app}`); });
 };
 /** A client from its opening to its end: what it was told, in order. */
@@ -48,23 +48,18 @@ const talk = (port, path, sends = [], options = {}) => new Promise((resolve) => 
 const scenes = {
   async "plugins load in turn"(say) {
     const app = Fastify();
-    app.addHook("onRegister", (scope, options) => { say(`registering ${options.prefix ?? "-"} ${scope.prefix || "/"}`); });
     app.addHook("onRoute", (route) => { say(`route ${route.method} ${route.url} ${route.routePath} ${route.prefix || "-"}`); });
     app.register(async (one) => {
       say("one starts");
       one.register(async (deep) => { say(`deep ${deep.prefix}`); deep.get("/x", async () => "x"); }, { prefix: "/deep" });
-      one.after((e) => { say(`after deep ${told(e)}`); });
       await turn();
       say("one ends");
     }, { prefix: "/one" });
     app.register(fp(async (same) => { say(`shared ${same === app}`); }, { name: "shared" }));
-    app.after(() => { say("after shared"); });
     app.register(async (two) => { say(`two ${two.prefix || "/"}`); two.get("/", async () => "two"); });
     say("declared");
     say(await outcome(app.ready()));
     say(await outcome(app.ready()));
-    say(String(app.hasRoute({ method: "GET", url: "/one/deep/x" })));
-    say(String(app.hasRoute({ method: "POST", url: "/one/deep/x" })));
   },
   async "an awaited plugin loads now"(say) {
     const app = Fastify();
@@ -85,14 +80,6 @@ const scenes = {
     say(await outcome(app.inject("/")));
     say(await outcome(app.listen({ port: 0, host: "127.0.0.1" })));
     say(await outcome(app.close()));
-  },
-  async "a plugin that fails, forgiven"(say) {
-    const app = Fastify();
-    app.register(async () => { throw new Error("no database"); });
-    app.after((e) => { say(`after ${told(e)}`); });
-    app.register(async () => { say("goes on"); });
-    say(await outcome(app.ready()));
-    say(String((await app.inject("/")).statusCode));
   },
   async "an awaited plugin that fails"(say) {
     const app = Fastify();
@@ -153,10 +140,8 @@ const scenes = {
     say(thrown(() => app.addHook("onClose", async () => {})));
     say(thrown(() => app.setErrorHandler(() => {})));
     say(thrown(() => app.setNotFoundHandler(() => {})));
-    say(thrown(() => app.setReplySerializer(() => "")));
     say(thrown(() => app.decorateRequest("late", null)));
     say(thrown(() => app.addContentTypeParser("text/late", handler)));
-    say(thrown(() => app.removeContentTypeParser("text/late")));
     say(thrown(() => app.removeAllContentTypeParsers()));
     say(thrown(() => app.register(async () => {})));
   },
@@ -174,14 +159,6 @@ const scenes = {
     const first = app.close();
     say(String(await outcome(first)));
     say(String(await outcome(app.close())));
-  },
-  async "a listen hook that fails"(say) {
-    const app = Fastify({ logger: logger(say, /^(?!Server listening)/) });
-    app.addHook("onListen", async () => { say("one"); throw new Error("listened badly"); });
-    app.addHook("onListen", async () => { say("two"); });
-    await local(app);
-    await turn();
-    await app.close();
   },
   async "close hooks that fail"(say) {
     const app = Fastify();
@@ -205,7 +182,7 @@ const scenes = {
   async "listening twice"(say) {
     const app = Fastify();
     const address = await local(app);
-    say(String(address === `http://127.0.0.1:${app.server.address().port}` && app.listeningOrigin === address));
+    say(String(address === `http://127.0.0.1:${app.server.address().port}`));
     say(await outcome(local(app)));
     const other = Fastify();
     const e = await other.listen({ port: app.server.address().port, host: "127.0.0.1" }).catch((error) => error);
@@ -222,7 +199,6 @@ const scenes = {
     const app = Fastify({ logger: logger((line) => { say(line.replace(dir, "")); }, /listening/) });
     app.get("/who", async (request) => ({ ip: request.ip ?? null, host: request.hostname ?? null }));
     say((await app.listen({ path })).replace(dir, ""));
-    say(app.listeningOrigin.replace(dir, ""));
     const socket = net.connect(path);
     const chunks = [];
     socket.on("data", (c) => chunks.push(c));
@@ -287,11 +263,9 @@ const scenes = {
     const ask = async (options) => { say((await app.inject(options)).body); };
     await ask("/x");
     await ask({ url: "/x?a=1", query: { b: "2 3", c: "ñ&" } });
-    await ask({ url: "/x", cookies: { a: "1", b: "a b;" }, headers: { cookie: "z=0" } });
-    await ask({ url: "/x", cookies: { a: "1" } });
     await ask({ url: "http://example.com:8080/x?q=1" });
     await ask({ url: "http://example.com/x" });
-    await ask({ url: "/x", authority: "me.example", remoteAddress: "10.1.2.3" });
+    await ask({ url: "/x", remoteAddress: "10.1.2.3" });
     await ask({ url: "/x", headers: { host: "mine", "User-Agent": "test", "X-Number": 3 } });
     await ask({ method: "POST", url: "/x", payload: { a: "ñ" } });
     await ask({ method: "POST", url: "/x", payload: "plain", headers: { "content-type": "text/x" } });
@@ -302,8 +276,11 @@ const scenes = {
   async "a client that leaves"(say) {
     const app = Fastify();
     const [started, over] = [deferred(), deferred()];
-    app.addHook("onRequestAbort", async (request) => { say(`aborted ${request.url}`); over.resolve(); });
-    app.addHook("onRequest", async (request) => { say(`request ${request.url}`); started.resolve(); });
+    app.addHook("onRequest", async (request) => {
+      say(`request ${request.url}`);
+      request.raw.once("close", () => { say(`closed, aborted ${request.raw.aborted}`); over.resolve(); });
+      started.resolve();
+    });
     app.addHook("onResponse", async () => { say("response"); });
     app.post("/up", async () => "never");
     await local(app);
@@ -313,14 +290,6 @@ const scenes = {
     await turn();
     socket.destroy();
     await over.promise;
-    await app.close();
-  },
-  async "a connection that stays silent"(say) {
-    const app = Fastify({ connectionTimeout: 40 });
-    app.addHook("onTimeout", async (request) => { say(`timeout ${request.url}`); });
-    app.get("/never", () => {});
-    await local(app);
-    say(await exchange(app.server.address().port, get("/never")));
     await app.close();
   },
   async "a reply taken over"(say) {

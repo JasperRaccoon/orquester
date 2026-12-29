@@ -144,13 +144,12 @@ impl Fastify {
         let (path, prefix) = (std::mem::take(&mut route.url), self.prefix().to_string());
         let mut add = |path: &str, again: bool| self.add_path(&mut route, &given, &prefix, path, again, by_fastify);
         if path == "/" && !prefix.is_empty() && given.method.iter().any(|m| !m.eq_ignore_ascii_case("HEAD")) {
-            let o = &self.shared().options;
             return match given.options.prefix_trailing_slash {
                 PrefixTrailingSlash::Slash => add("/", false),
                 PrefixTrailingSlash::NoSlash => add("", false),
                 PrefixTrailingSlash::Both => {
                     add("", false)?;
-                    if o.ignore_trailing_slash || o.ignore_duplicate_slashes && prefix.ends_with('/') { Ok(()) } else { add("/", true) }
+                    add("/", true)
                 }
             };
         }

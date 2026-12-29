@@ -25,7 +25,6 @@ impl RegisterOptions {
 }
 
 type PluginFn = Box<dyn FnOnce(Fastify) -> LocalBoxFuture<'static, Result<()>>>;
-type AfterFn = Box<dyn FnOnce(Option<Error>) -> LocalBoxFuture<'static, Result<()>>>;
 pub(crate) enum Kind {
     /// In a scope of its own.
     Scope(PluginFn, RegisterOptions),
@@ -33,7 +32,6 @@ pub(crate) enum Kind {
     Shared(PluginFn, RegisterOptions),
     /// The app's own work, whether or not something failed.
     Step(Box<dyn FnOnce()>),
-    After(AfterFn),
 }
 pub(crate) struct Item {
     kind: RefCell<Option<Kind>>,
@@ -117,7 +115,7 @@ impl Boot {
     pub fn on_pre_ready(&self, f: impl FnOnce() + 'static) {
         self.pre_ready.borrow_mut().push(Box::new(f));
     }
-    /// `register` and `after`: queued in the plugin whose function runs now, whatever scope it was called on. Too late
+    /// Queued in the plugin whose function runs now, whatever scope it was called on. Too late
     /// once the app loaded.
     pub fn add(&self, app: &Fastify, kind: Kind) -> Registration {
         let owner = self.current.borrow().last().cloned();
@@ -173,10 +171,6 @@ impl Boot {
             Kind::Step(f) => {
                 f();
                 return Ok(());
-            }
-            Kind::After(f) => {
-                let error = self.error.take();
-                return f(error).await;
             }
             Kind::Scope(..) | Kind::Shared(..) if failed => return Ok(()),
             Kind::Scope(f, options) => {

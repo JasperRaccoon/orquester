@@ -8973,7 +8973,6 @@
     "got": "HTTP/1.1 200 OK\r\ncontent-type: text/plain; charset=utf-8\r\nx-root: 1\r\ncontent-length: 5\r\nDate: now\r\nConnection: close\r\n\r\nplain",
     "said": [
      "root onRequest GET /plain",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler GET /plain",
      "root onSend string",
@@ -8989,7 +8988,6 @@
     "got": "HTTP/1.1 200 OK\r\ncontent-type: text/plain; charset=utf-8\r\nx-root: 1\r\ncontent-length: 7\r\nDate: now\r\nConnection: close\r\n\r\nswapped",
     "said": [
      "root onRequest GET /plain?swap=1",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler GET /plain?swap=1",
      "root onSend string",
@@ -9005,7 +9003,6 @@
     "got": "HTTP/1.1 200 OK\r\ncontent-type: text/plain; charset=utf-8\r\nx-root: 1\r\ncontent-length: 0\r\nDate: now\r\nConnection: close\r\n\r\n",
     "said": [
      "root onRequest GET /plain?drop=1",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler GET /plain?drop=1",
      "root onSend string",
@@ -9021,7 +9018,6 @@
     "got": "HTTP/1.1 500 Internal Server Error\r\nx-root: 1\r\ncontent-type: application/json; charset=utf-8\r\ncontent-length: 75\r\nDate: now\r\nConnection: close\r\n\r\n{\"statusCode\":500,\"error\":\"Internal Server Error\",\"message\":\"onSend broke\"}",
     "said": [
      "root onRequest GET /plain?breaks=1",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler GET /plain?breaks=1",
      "root onSend string",
@@ -9043,7 +9039,6 @@
      "root onRequest GET /own",
      "own onRequest 1 GET /own",
      "own onRequest 2 GET /own",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler GET /own",
      "own preHandler",
@@ -9063,12 +9058,10 @@
      "root onRequest GET /own?fail=1",
      "own onRequest 1 GET /own?fail=1",
      "own onRequest 2 GET /own?fail=1",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler GET /own?fail=1",
      "own preHandler",
      "root onError own failure",
-     "root preSerialization",
      "root onSend string",
      "root onResponse 400",
      "own onResponse"
@@ -9083,10 +9076,8 @@
     "got": "HTTP/1.1 404 Not Found\r\ncontent-type: application/json; charset=utf-8\r\nx-root: 1\r\ncontent-length: 76\r\nDate: now\r\nConnection: close\r\n\r\n{\"message\":\"Route GET:/none not found\",\"error\":\"Not Found\",\"statusCode\":404}",
     "said": [
      "root onRequest GET /none",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler GET /none",
-     "root preSerialization",
      "root onSend string",
      "root onResponse 404"
     ],
@@ -9102,7 +9093,6 @@
     "said": [
      "root onRequest GET /a",
      "a onRequest GET /a",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler GET /a",
      "root onSend string",
@@ -9119,7 +9109,6 @@
     "said": [
      "root onRequest GET /a/",
      "a onRequest GET /a/",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler GET /a/",
      "root onSend string",
@@ -9132,14 +9121,12 @@
    },
    {
     "send": "GET /a/x HTTP/1.1\r\nHost: test.local:80\r\nConnection: close\r\n\r\n",
-    "got": "HTTP/1.1 200 OK\r\ncontent-type: application/json; charset=utf-8\r\nx-root: 1\r\ncontent-length: 17\r\nDate: now\r\nConnection: close\r\n\r\n{\"wrapped\":[\"x\"]}",
+    "got": "HTTP/1.1 200 OK\r\ncontent-type: application/json; charset=utf-8\r\nx-root: 1\r\ncontent-length: 5\r\nDate: now\r\nConnection: close\r\n\r\n[\"x\"]",
     "said": [
      "root onRequest GET /a/x",
      "a onRequest GET /a/x",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler GET /a/x",
-     "root preSerialization",
      "root onSend string",
      "root onResponse 200"
     ],
@@ -9154,10 +9141,8 @@
     "said": [
      "root onRequest GET /a/x?early=1",
      "a onRequest GET /a/x?early=1",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler GET /a/x?early=1",
-     "root preSerialization",
      "root onSend string",
      "root onResponse 202"
     ],
@@ -9172,12 +9157,10 @@
     "said": [
      "root onRequest GET /a/x?fail=1",
      "a onRequest GET /a/x?fail=1",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler GET /a/x?fail=1",
      "root onError in the hook",
      "a errorHandler in the hook",
-     "root preSerialization",
      "root onSend string",
      "root onResponse 403"
     ],
@@ -9192,12 +9175,10 @@
     "said": [
      "root onRequest GET /a/boom",
      "a onRequest GET /a/boom",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler GET /a/boom",
      "root onError boom",
      "a errorHandler boom",
-     "root preSerialization",
      "root onSend string",
      "root onResponse 500"
     ],
@@ -9212,12 +9193,10 @@
     "said": [
      "root onRequest GET /a/none",
      "a onRequest GET /a/none",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler GET /a/none",
      "a 404 preHandler",
      "a 404",
-     "root preSerialization",
      "root onSend string",
      "root onResponse 404"
     ],
@@ -9232,12 +9211,10 @@
     "said": [
      "root onRequest GET /a/none/deep?x=1",
      "a onRequest GET /a/none/deep?x=1",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler GET /a/none/deep?x=1",
      "a 404 preHandler",
      "a 404",
-     "root preSerialization",
      "root onSend string",
      "root onResponse 404"
     ],
@@ -9252,13 +9229,11 @@
     "said": [
      "root onRequest GET /a/missing",
      "a onRequest GET /a/missing",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler GET /a/missing",
      "root preHandler GET /a/missing",
      "a 404 preHandler",
      "a 404",
-     "root preSerialization",
      "root onSend string",
      "root onResponse 404"
     ],
@@ -9273,12 +9248,10 @@
     "said": [
      "root onRequest GET /a/b",
      "a onRequest GET /a/b",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler GET /a/b",
      "a 404 preHandler",
      "a 404",
-     "root preSerialization",
      "root onSend string",
      "root onResponse 404"
     ],
@@ -9294,10 +9267,8 @@
      "root onRequest GET /a/b/y",
      "a onRequest GET /a/b/y",
      "b onRequest GET /a/b/y",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler GET /a/b/y",
-     "root preSerialization",
      "root onSend string",
      "root onResponse 200"
     ],
@@ -9313,13 +9284,11 @@
      "root onRequest GET /a/b/up",
      "a onRequest GET /a/b/up",
      "b onRequest GET /a/b/up",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler GET /a/b/up",
      "root onError up",
      "b errorHandler up",
      "a errorHandler to the parent",
-     "root preSerialization",
      "root onSend string",
      "root onResponse 500"
     ],
@@ -9335,13 +9304,11 @@
      "root onRequest GET /a/b/send",
      "a onRequest GET /a/b/send",
      "b onRequest GET /a/b/send",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler GET /a/b/send",
      "root onError send",
      "b errorHandler send",
      "a errorHandler sent up",
-     "root preSerialization",
      "root onSend string",
      "root onResponse 500"
     ],
@@ -9357,12 +9324,10 @@
      "root onRequest GET /a/b/here",
      "a onRequest GET /a/b/here",
      "b onRequest GET /a/b/here",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler GET /a/b/here",
      "root onError here",
      "b errorHandler here",
-     "root preSerialization",
      "root onSend string",
      "root onResponse 410"
     ],
@@ -9377,12 +9342,10 @@
     "said": [
      "root onRequest GET /a/b/none",
      "a onRequest GET /a/b/none",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler GET /a/b/none",
      "a 404 preHandler",
      "a 404",
-     "root preSerialization",
      "root onSend string",
      "root onResponse 404"
     ],
@@ -9396,10 +9359,8 @@
     "got": "HTTP/1.1 404 Not Found\r\ncontent-type: application/json; charset=utf-8\r\nx-root: 1\r\ncontent-length: 74\r\nDate: now\r\nConnection: close\r\n\r\n{\"message\":\"Route GET:/ab not found\",\"error\":\"Not Found\",\"statusCode\":404}",
     "said": [
      "root onRequest GET /ab",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler GET /ab",
-     "root preSerialization",
      "root onSend string",
      "root onResponse 404"
     ],
@@ -9414,10 +9375,8 @@
     "got": "HTTP/1.1 404 Not Found\r\ncontent-type: application/json; charset=utf-8\r\nx-root: 1\r\ncontent-length: 73\r\nDate: now\r\nConnection: close\r\n\r\n{\"message\":\"Route GET:/c not found\",\"error\":\"Not Found\",\"statusCode\":404}",
     "said": [
      "root onRequest GET /c",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler GET /c",
-     "root preSerialization",
      "root onSend string",
      "root onResponse 404"
     ],
@@ -9472,7 +9431,6 @@
     "got": "HTTP/1.1 200 OK\r\ncontent-type: text/plain; charset=utf-8\r\nx-root: 1\r\ncontent-length: 5\r\nDate: now\r\nConnection: close\r\n\r\n",
     "said": [
      "root onRequest HEAD /plain",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler HEAD /plain",
      "root onSend string",
@@ -9485,14 +9443,12 @@
    },
    {
     "send": "HEAD /a/x HTTP/1.1\r\nHost: test.local:80\r\nConnection: close\r\n\r\n",
-    "got": "HTTP/1.1 200 OK\r\ncontent-type: application/json; charset=utf-8\r\nx-root: 1\r\ncontent-length: 17\r\nDate: now\r\nConnection: close\r\n\r\n",
+    "got": "HTTP/1.1 200 OK\r\ncontent-type: application/json; charset=utf-8\r\nx-root: 1\r\ncontent-length: 5\r\nDate: now\r\nConnection: close\r\n\r\n",
     "said": [
      "root onRequest HEAD /a/x",
      "a onRequest HEAD /a/x",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler HEAD /a/x",
-     "root preSerialization",
      "root onSend string",
      "root onResponse 200"
     ],
@@ -9507,12 +9463,10 @@
     "said": [
      "root onRequest HEAD /a/none",
      "a onRequest HEAD /a/none",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler HEAD /a/none",
      "a 404 preHandler",
      "a 404",
-     "root preSerialization",
      "root onSend string",
      "root onResponse 404"
     ],
@@ -9526,10 +9480,8 @@
     "got": "HTTP/1.1 404 Not Found\r\ncontent-type: application/json; charset=utf-8\r\nx-root: 1\r\ncontent-length: 77\r\nDate: now\r\nConnection: close\r\n\r\n",
     "said": [
      "root onRequest HEAD /none",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler HEAD /none",
-     "root preSerialization",
      "root onSend string",
      "root onResponse 404"
     ],
@@ -9544,10 +9496,8 @@
     "got": "HTTP/1.1 200 OK\r\ncontent-type: application/json; charset=utf-8\r\nx-root: 1\r\ncontent-length: 9\r\nDate: now\r\nConnection: close\r\n\r\n{\"a\":\"b\"}",
     "said": [
      "root onRequest POST /plain",
-     "root preParsing",
      "root preValidation object",
      "root preHandler POST /plain",
-     "root preSerialization",
      "root onSend string",
      "root onResponse 200"
     ],
@@ -9557,36 +9507,18 @@
     ]
    },
    {
-    "send": "POST /plain HTTP/1.1\r\nHost: test.local\r\nContent-Type: application/json\r\nX-Upper: 1\r\nContent-Length: 9\r\nConnection: close\r\n\r\n{\"a\":\"b\"}",
-    "got": "HTTP/1.1 200 OK\r\ncontent-type: application/json; charset=utf-8\r\nx-root: 1\r\ncontent-length: 9\r\nDate: now\r\nConnection: close\r\n\r\n{\"A\":\"B\"}",
-    "said": [
-     "root onRequest POST /plain",
-     "root preParsing",
-     "root preValidation object",
-     "root preHandler POST /plain",
-     "root preSerialization",
-     "root onSend string",
-     "root onResponse 200"
-    ],
-    "log": [
-     "{\"level\":30,\"reqId\":\"req-w\",\"req\":{\"method\":\"POST\",\"url\":\"/plain\",\"hostname\":\"test.local\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
-     "{\"level\":30,\"reqId\":\"req-w\",\"res\":{\"statusCode\":200},\"responseTime\":0,\"msg\":\"request completed\"}"
-    ]
-   },
-   {
     "send": "POST /plain HTTP/1.1\r\nHost: test.local\r\nContent-Type: application/json\r\nContent-Length: 1\r\nConnection: close\r\n\r\n{",
     "got": "HTTP/1.1 400 Bad Request\r\ncontent-type: application/json; charset=utf-8\r\ncontent-length: 122\r\nx-root: 1\r\nDate: now\r\nConnection: close\r\n\r\n{\"statusCode\":400,\"error\":\"Bad Request\",\"message\":\"Expected property name or '}' in JSON at position 1 (line 1 column 2)\"}",
     "said": [
      "root onRequest POST /plain",
-     "root preParsing",
      "root onError Expected property name or '}' in JSON at position 1 (line 1 column 2)",
      "root onSend string",
      "root onResponse 400"
     ],
     "log": [
-     "{\"level\":30,\"reqId\":\"req-x\",\"req\":{\"method\":\"POST\",\"url\":\"/plain\",\"hostname\":\"test.local\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
-     "{\"level\":30,\"reqId\":\"req-x\",\"res\":{\"statusCode\":400},\"err\":{\"type\":\"SyntaxError\",\"message\":\"Expected property name or '}' in JSON at position 1 (line 1 column 2)\",\"stack\":\"SyntaxError: Expected property name or '}' in JSON at position 1 (line 1 column 2)\",\"statusCode\":400},\"msg\":\"Expected property name or '}' in JSON at position 1 (line 1 column 2)\"}",
-     "{\"level\":30,\"reqId\":\"req-x\",\"res\":{\"statusCode\":400},\"responseTime\":0,\"msg\":\"request completed\"}"
+     "{\"level\":30,\"reqId\":\"req-w\",\"req\":{\"method\":\"POST\",\"url\":\"/plain\",\"hostname\":\"test.local\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
+     "{\"level\":30,\"reqId\":\"req-w\",\"res\":{\"statusCode\":400},\"err\":{\"type\":\"SyntaxError\",\"message\":\"Expected property name or '}' in JSON at position 1 (line 1 column 2)\",\"stack\":\"SyntaxError: Expected property name or '}' in JSON at position 1 (line 1 column 2)\",\"statusCode\":400},\"msg\":\"Expected property name or '}' in JSON at position 1 (line 1 column 2)\"}",
+     "{\"level\":30,\"reqId\":\"req-w\",\"res\":{\"statusCode\":400},\"responseTime\":0,\"msg\":\"request completed\"}"
     ]
    },
    {
@@ -9595,16 +9527,14 @@
     "said": [
      "root onRequest POST /a/body",
      "a onRequest POST /a/body",
-     "root preParsing",
      "root preValidation object",
      "root preHandler POST /a/body",
-     "root preSerialization",
      "root onSend string",
      "root onResponse 200"
     ],
     "log": [
-     "{\"level\":30,\"reqId\":\"req-y\",\"req\":{\"method\":\"POST\",\"url\":\"/a/body\",\"hostname\":\"test.local\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
-     "{\"level\":30,\"reqId\":\"req-y\",\"res\":{\"statusCode\":200},\"responseTime\":0,\"msg\":\"request completed\"}"
+     "{\"level\":30,\"reqId\":\"req-x\",\"req\":{\"method\":\"POST\",\"url\":\"/a/body\",\"hostname\":\"test.local\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
+     "{\"level\":30,\"reqId\":\"req-x\",\"res\":{\"statusCode\":200},\"responseTime\":0,\"msg\":\"request completed\"}"
     ]
    },
    {
@@ -9612,15 +9542,14 @@
     "got": "HTTP/1.1 415 Unsupported Media Type\r\ncontent-type: application/json; charset=utf-8\r\ncontent-length: 143\r\nx-root: 1\r\nDate: now\r\nConnection: close\r\n\r\n{\"statusCode\":415,\"code\":\"FST_ERR_CTP_INVALID_MEDIA_TYPE\",\"error\":\"Unsupported Media Type\",\"message\":\"Unsupported Media Type: application/x-a\"}",
     "said": [
      "root onRequest POST /typed",
-     "root preParsing",
      "root onError Unsupported Media Type: application/x-a",
      "root onSend string",
      "root onResponse 415"
     ],
     "log": [
-     "{\"level\":30,\"reqId\":\"req-z\",\"req\":{\"method\":\"POST\",\"url\":\"/typed\",\"hostname\":\"test.local\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
-     "{\"level\":30,\"reqId\":\"req-z\",\"res\":{\"statusCode\":415},\"err\":{\"type\":\"FastifyError\",\"message\":\"Unsupported Media Type: application/x-a\",\"stack\":\"FastifyError: Unsupported Media Type: application/x-a\",\"code\":\"FST_ERR_CTP_INVALID_MEDIA_TYPE\",\"name\":\"FastifyError\",\"statusCode\":415},\"msg\":\"Unsupported Media Type: application/x-a\"}",
-     "{\"level\":30,\"reqId\":\"req-z\",\"res\":{\"statusCode\":415},\"responseTime\":0,\"msg\":\"request completed\"}"
+     "{\"level\":30,\"reqId\":\"req-y\",\"req\":{\"method\":\"POST\",\"url\":\"/typed\",\"hostname\":\"test.local\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
+     "{\"level\":30,\"reqId\":\"req-y\",\"res\":{\"statusCode\":415},\"err\":{\"type\":\"FastifyError\",\"message\":\"Unsupported Media Type: application/x-a\",\"stack\":\"FastifyError: Unsupported Media Type: application/x-a\",\"code\":\"FST_ERR_CTP_INVALID_MEDIA_TYPE\",\"name\":\"FastifyError\",\"statusCode\":415},\"msg\":\"Unsupported Media Type: application/x-a\"}",
+     "{\"level\":30,\"reqId\":\"req-y\",\"res\":{\"statusCode\":415},\"responseTime\":0,\"msg\":\"request completed\"}"
     ]
    },
    {
@@ -9629,16 +9558,14 @@
     "said": [
      "root onRequest POST /a/body",
      "a onRequest POST /a/body",
-     "root preParsing",
      "root onError Unsupported Media Type: application/x-b",
      "a errorHandler Unsupported Media Type: application/x-b",
-     "root preSerialization",
      "root onSend string",
      "root onResponse 415"
     ],
     "log": [
-     "{\"level\":30,\"reqId\":\"req-10\",\"req\":{\"method\":\"POST\",\"url\":\"/a/body\",\"hostname\":\"test.local\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
-     "{\"level\":30,\"reqId\":\"req-10\",\"res\":{\"statusCode\":415},\"responseTime\":0,\"msg\":\"request completed\"}"
+     "{\"level\":30,\"reqId\":\"req-z\",\"req\":{\"method\":\"POST\",\"url\":\"/a/body\",\"hostname\":\"test.local\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
+     "{\"level\":30,\"reqId\":\"req-z\",\"res\":{\"statusCode\":415},\"responseTime\":0,\"msg\":\"request completed\"}"
     ]
    },
    {
@@ -9647,18 +9574,16 @@
     "said": [
      "root onRequest POST /a/none",
      "a onRequest POST /a/none",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler POST /a/none",
      "a 404 preHandler",
      "a 404",
-     "root preSerialization",
      "root onSend string",
      "root onResponse 404"
     ],
     "log": [
-     "{\"level\":30,\"reqId\":\"req-11\",\"req\":{\"method\":\"POST\",\"url\":\"/a/none\",\"hostname\":\"test.local\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
-     "{\"level\":30,\"reqId\":\"req-11\",\"res\":{\"statusCode\":404},\"responseTime\":0,\"msg\":\"request completed\"}"
+     "{\"level\":30,\"reqId\":\"req-10\",\"req\":{\"method\":\"POST\",\"url\":\"/a/none\",\"hostname\":\"test.local\",\"remoteAddress\":\"127.0.0.1\",\"remotePort\":0},\"msg\":\"incoming request\"}",
+     "{\"level\":30,\"reqId\":\"req-10\",\"res\":{\"statusCode\":404},\"responseTime\":0,\"msg\":\"request completed\"}"
     ]
    }
   ],
@@ -9698,7 +9623,6 @@
     "body": "plain",
     "said": [
      "root onRequest GET /plain",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler GET /plain",
      "root onSend string",
@@ -9740,7 +9664,6 @@
     "body": "swapped",
     "said": [
      "root onRequest GET /plain?swap=1",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler GET /plain?swap=1",
      "root onSend string",
@@ -9782,7 +9705,6 @@
     "body": "",
     "said": [
      "root onRequest GET /plain?drop=1",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler GET /plain?drop=1",
      "root onSend string",
@@ -9824,7 +9746,6 @@
     "body": "{\"statusCode\":500,\"error\":\"Internal Server Error\",\"message\":\"onSend broke\"}",
     "said": [
      "root onRequest GET /plain?breaks=1",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler GET /plain?breaks=1",
      "root onSend string",
@@ -9875,7 +9796,6 @@
      "root onRequest GET /own",
      "own onRequest 1 GET /own",
      "own onRequest 2 GET /own",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler GET /own",
      "own preHandler",
@@ -9925,12 +9845,10 @@
      "root onRequest GET /own?fail=1",
      "own onRequest 1 GET /own?fail=1",
      "own onRequest 2 GET /own?fail=1",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler GET /own?fail=1",
      "own preHandler",
      "root onError own failure",
-     "root preSerialization",
      "root onSend string",
      "root onResponse 400",
      "own onResponse"
@@ -9971,10 +9889,8 @@
     "body": "{\"message\":\"Route GET:/none not found\",\"error\":\"Not Found\",\"statusCode\":404}",
     "said": [
      "root onRequest GET /none",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler GET /none",
-     "root preSerialization",
      "root onSend string",
      "root onResponse 404"
     ]
@@ -10015,7 +9931,6 @@
     "said": [
      "root onRequest GET /a",
      "a onRequest GET /a",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler GET /a",
      "root onSend string",
@@ -10058,7 +9973,6 @@
     "said": [
      "root onRequest GET /a/",
      "a onRequest GET /a/",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler GET /a/",
      "root onSend string",
@@ -10086,7 +10000,7 @@
      ],
      [
       "content-length",
-      "17"
+      "5"
      ],
      [
       "date",
@@ -10097,14 +10011,12 @@
       "keep-alive"
      ]
     ],
-    "body": "{\"wrapped\":[\"x\"]}",
+    "body": "[\"x\"]",
     "said": [
      "root onRequest GET /a/x",
      "a onRequest GET /a/x",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler GET /a/x",
-     "root preSerialization",
      "root onSend string",
      "root onResponse 200"
     ]
@@ -10145,10 +10057,8 @@
     "said": [
      "root onRequest GET /a/x?early=1",
      "a onRequest GET /a/x?early=1",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler GET /a/x?early=1",
-     "root preSerialization",
      "root onSend string",
      "root onResponse 202"
     ]
@@ -10189,12 +10099,10 @@
     "said": [
      "root onRequest GET /a/x?fail=1",
      "a onRequest GET /a/x?fail=1",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler GET /a/x?fail=1",
      "root onError in the hook",
      "a errorHandler in the hook",
-     "root preSerialization",
      "root onSend string",
      "root onResponse 403"
     ]
@@ -10235,12 +10143,10 @@
     "said": [
      "root onRequest GET /a/boom",
      "a onRequest GET /a/boom",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler GET /a/boom",
      "root onError boom",
      "a errorHandler boom",
-     "root preSerialization",
      "root onSend string",
      "root onResponse 500"
     ]
@@ -10281,12 +10187,10 @@
     "said": [
      "root onRequest GET /a/none",
      "a onRequest GET /a/none",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler GET /a/none",
      "a 404 preHandler",
      "a 404",
-     "root preSerialization",
      "root onSend string",
      "root onResponse 404"
     ]
@@ -10327,12 +10231,10 @@
     "said": [
      "root onRequest GET /a/none/deep?x=1",
      "a onRequest GET /a/none/deep?x=1",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler GET /a/none/deep?x=1",
      "a 404 preHandler",
      "a 404",
-     "root preSerialization",
      "root onSend string",
      "root onResponse 404"
     ]
@@ -10373,13 +10275,11 @@
     "said": [
      "root onRequest GET /a/missing",
      "a onRequest GET /a/missing",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler GET /a/missing",
      "root preHandler GET /a/missing",
      "a 404 preHandler",
      "a 404",
-     "root preSerialization",
      "root onSend string",
      "root onResponse 404"
     ]
@@ -10420,12 +10320,10 @@
     "said": [
      "root onRequest GET /a/b",
      "a onRequest GET /a/b",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler GET /a/b",
      "a 404 preHandler",
      "a 404",
-     "root preSerialization",
      "root onSend string",
      "root onResponse 404"
     ]
@@ -10467,10 +10365,8 @@
      "root onRequest GET /a/b/y",
      "a onRequest GET /a/b/y",
      "b onRequest GET /a/b/y",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler GET /a/b/y",
-     "root preSerialization",
      "root onSend string",
      "root onResponse 200"
     ]
@@ -10512,13 +10408,11 @@
      "root onRequest GET /a/b/up",
      "a onRequest GET /a/b/up",
      "b onRequest GET /a/b/up",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler GET /a/b/up",
      "root onError up",
      "b errorHandler up",
      "a errorHandler to the parent",
-     "root preSerialization",
      "root onSend string",
      "root onResponse 500"
     ]
@@ -10560,13 +10454,11 @@
      "root onRequest GET /a/b/send",
      "a onRequest GET /a/b/send",
      "b onRequest GET /a/b/send",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler GET /a/b/send",
      "root onError send",
      "b errorHandler send",
      "a errorHandler sent up",
-     "root preSerialization",
      "root onSend string",
      "root onResponse 500"
     ]
@@ -10608,12 +10500,10 @@
      "root onRequest GET /a/b/here",
      "a onRequest GET /a/b/here",
      "b onRequest GET /a/b/here",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler GET /a/b/here",
      "root onError here",
      "b errorHandler here",
-     "root preSerialization",
      "root onSend string",
      "root onResponse 410"
     ]
@@ -10654,12 +10544,10 @@
     "said": [
      "root onRequest GET /a/b/none",
      "a onRequest GET /a/b/none",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler GET /a/b/none",
      "a 404 preHandler",
      "a 404",
-     "root preSerialization",
      "root onSend string",
      "root onResponse 404"
     ]
@@ -10699,10 +10587,8 @@
     "body": "{\"message\":\"Route GET:/ab not found\",\"error\":\"Not Found\",\"statusCode\":404}",
     "said": [
      "root onRequest GET /ab",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler GET /ab",
-     "root preSerialization",
      "root onSend string",
      "root onResponse 404"
     ]
@@ -10742,10 +10628,8 @@
     "body": "{\"message\":\"Route GET:/c not found\",\"error\":\"Not Found\",\"statusCode\":404}",
     "said": [
      "root onRequest GET /c",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler GET /c",
-     "root preSerialization",
      "root onSend string",
      "root onResponse 404"
     ]
@@ -10927,7 +10811,6 @@
     "body": "",
     "said": [
      "root onRequest HEAD /plain",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler HEAD /plain",
      "root onSend string",
@@ -10955,7 +10838,7 @@
      ],
      [
       "content-length",
-      "17"
+      "5"
      ],
      [
       "date",
@@ -10970,10 +10853,8 @@
     "said": [
      "root onRequest HEAD /a/x",
      "a onRequest HEAD /a/x",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler HEAD /a/x",
-     "root preSerialization",
      "root onSend string",
      "root onResponse 200"
     ]
@@ -11014,12 +10895,10 @@
     "said": [
      "root onRequest HEAD /a/none",
      "a onRequest HEAD /a/none",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler HEAD /a/none",
      "a 404 preHandler",
      "a 404",
-     "root preSerialization",
      "root onSend string",
      "root onResponse 404"
     ]
@@ -11059,10 +10938,8 @@
     "body": "{\"message\":\"Route HEAD:/none not found\",\"error\":\"Not Found\",\"statusCode\":404}",
     "said": [
      "root onRequest HEAD /none",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler HEAD /none",
-     "root preSerialization",
      "root onSend string",
      "root onResponse 404"
     ]
@@ -11104,56 +10981,8 @@
     "body": "{\"a\":\"b\"}",
     "said": [
      "root onRequest POST /plain",
-     "root preParsing",
      "root preValidation object",
      "root preHandler POST /plain",
-     "root preSerialization",
-     "root onSend string",
-     "root onResponse 200"
-    ]
-   },
-   {
-    "options": {
-     "method": "POST",
-     "url": "/plain",
-     "headers": {
-      "Host": "test.local",
-      "Content-Type": "application/json",
-      "X-Upper": "1"
-     },
-     "payload": "{\"a\":\"b\"}"
-    },
-    "status": 200,
-    "message": "OK",
-    "headers": [
-     [
-      "content-type",
-      "application/json; charset=utf-8"
-     ],
-     [
-      "x-root",
-      "1"
-     ],
-     [
-      "content-length",
-      "9"
-     ],
-     [
-      "date",
-      "now"
-     ],
-     [
-      "connection",
-      "keep-alive"
-     ]
-    ],
-    "body": "{\"A\":\"B\"}",
-    "said": [
-     "root onRequest POST /plain",
-     "root preParsing",
-     "root preValidation object",
-     "root preHandler POST /plain",
-     "root preSerialization",
      "root onSend string",
      "root onResponse 200"
     ]
@@ -11195,7 +11024,6 @@
     "body": "{\"statusCode\":400,\"error\":\"Bad Request\",\"message\":\"Expected property name or '}' in JSON at position 1 (line 1 column 2)\"}",
     "said": [
      "root onRequest POST /plain",
-     "root preParsing",
      "root onError Expected property name or '}' in JSON at position 1 (line 1 column 2)",
      "root onSend string",
      "root onResponse 400"
@@ -11239,10 +11067,8 @@
     "said": [
      "root onRequest POST /a/body",
      "a onRequest POST /a/body",
-     "root preParsing",
      "root preValidation object",
      "root preHandler POST /a/body",
-     "root preSerialization",
      "root onSend string",
      "root onResponse 200"
     ]
@@ -11284,7 +11110,6 @@
     "body": "{\"statusCode\":415,\"code\":\"FST_ERR_CTP_INVALID_MEDIA_TYPE\",\"error\":\"Unsupported Media Type\",\"message\":\"Unsupported Media Type: application/x-a\"}",
     "said": [
      "root onRequest POST /typed",
-     "root preParsing",
      "root onError Unsupported Media Type: application/x-a",
      "root onSend string",
      "root onResponse 415"
@@ -11328,10 +11153,8 @@
     "said": [
      "root onRequest POST /a/body",
      "a onRequest POST /a/body",
-     "root preParsing",
      "root onError Unsupported Media Type: application/x-b",
      "a errorHandler Unsupported Media Type: application/x-b",
-     "root preSerialization",
      "root onSend string",
      "root onResponse 415"
     ]
@@ -11374,12 +11197,10 @@
     "said": [
      "root onRequest POST /a/none",
      "a onRequest POST /a/none",
-     "root preParsing",
      "root preValidation undefined",
      "root preHandler POST /a/none",
      "a 404 preHandler",
      "a 404",
-     "root preSerialization",
      "root onSend string",
      "root onResponse 404"
     ]

@@ -1,6 +1,5 @@
 //! Handlers and hooks: their boxed types, and how a chain of them runs.
 use crate::{Payload, Reply, Request, Route};
-use rt::stream::Readable;
 use rt::{Error, LocalBoxFuture, Result};
 use std::future::Future;
 use std::rc::Rc;
@@ -17,13 +16,9 @@ pub type WsHandler = Rc<dyn Fn(WebSocket, Request) -> LocalBoxFuture<'static, Re
 pub type ErrorHandlerFn = Rc<dyn Fn(Error, Request, Reply) -> LocalBoxFuture<'static, Result<Payload>>>;
 /// `(request, reply, payload)`: `None` keeps the payload.
 pub type PayloadHook = Rc<dyn Fn(Request, Reply, Payload) -> LocalBoxFuture<'static, Result<Option<Payload>>>>;
-/// `(request, reply, stream)`: the stream the body is read from instead.
-pub type PreParsingHook = Rc<dyn Fn(Request, Reply, Readable) -> LocalBoxFuture<'static, Result<Option<Readable>>>>;
 /// `(request, reply, error)`.
 pub type ErrorHook = Rc<dyn Fn(Request, Reply, Error) -> LocalBoxFuture<'static, Result<()>>>;
-/// `(request)`.
-pub type AbortHook = Rc<dyn Fn(Request) -> LocalBoxFuture<'static, Result<()>>>;
-/// An `onReady`, `onListen`, `preClose` or `onClose` hook.
+/// An `onReady`, `preClose` or `onClose` hook.
 pub type AppHook = Rc<dyn Fn(crate::Fastify) -> LocalBoxFuture<'static, Result<()>>>;
 /// `onRoute`: may change the route before it is added.
 pub type RouteHook = Rc<dyn Fn(&mut Route) -> Result<()>>;
@@ -74,35 +69,24 @@ pub(crate) struct ErrorHandler {
 #[derive(Clone, Default)]
 pub struct LifecycleHooks {
     pub on_request: Vec<Hook>,
-    pub pre_parsing: Vec<PreParsingHook>,
     pub pre_validation: Vec<Hook>,
     pub pre_handler: Vec<Hook>,
-    /// Before an object is serialised.
-    pub pre_serialization: Vec<PayloadHook>,
     pub on_error: Vec<ErrorHook>,
     /// Before anything is sent; may change the payload.
     pub on_send: Vec<PayloadHook>,
     /// After everything was sent.
     pub on_response: Vec<Hook>,
-    /// When the client left before its answer.
-    pub on_request_abort: Vec<AbortHook>,
-    /// When the connection's timeout fired.
-    pub on_timeout: Vec<Hook>,
 }
 impl LifecycleHooks {
     /// `this[kHooks][hook].concat(route[hook])`.
     pub(crate) fn concat(&self, more: &LifecycleHooks) -> Self {
         let mut all = self.clone();
         all.on_request.extend(more.on_request.iter().cloned());
-        all.pre_parsing.extend(more.pre_parsing.iter().cloned());
         all.pre_validation.extend(more.pre_validation.iter().cloned());
         all.pre_handler.extend(more.pre_handler.iter().cloned());
-        all.pre_serialization.extend(more.pre_serialization.iter().cloned());
         all.on_error.extend(more.on_error.iter().cloned());
         all.on_send.extend(more.on_send.iter().cloned());
         all.on_response.extend(more.on_response.iter().cloned());
-        all.on_request_abort.extend(more.on_request_abort.iter().cloned());
-        all.on_timeout.extend(more.on_timeout.iter().cloned());
         all
     }
 }

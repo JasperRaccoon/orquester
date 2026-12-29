@@ -46,7 +46,7 @@ const requests = {
   scopes: [
     ...["/plain", "/plain?swap=1", "/plain?drop=1", "/plain?breaks=1", "/own", "/own?fail=1", "/none", "/a", "/a/", "/a/x", "/a/x?early=1", "/a/x?fail=1", "/a/boom", "/a/none", "/a/none/deep?x=1", "/a/missing", "/a/b", "/a/b/y", "/a/b/up", "/a/b/send", "/a/b/here", "/a/b/none", "/ab", "/c", "/c/", "/c/late", "/a/%zz", "/%zz"].map((p) => get(p)),
     ...["/plain", "/a/x", "/a/none", "/none"].map((p) => get(p).replace("GET", "HEAD")),
-    send("POST", "/plain", json, '{"a":"b"}'), send("POST", "/plain", json, '{"a":"b"}', "X-Upper: 1\r\n"), send("POST", "/plain", json, "{"), send("POST", "/a/body", "application/x-a", "in a"), send("POST", "/typed", "application/x-a", "outside"), send("POST", "/a/body", "application/x-b", "none"), send("POST", "/a/none", "application/x-b", "none")
+    send("POST", "/plain", json, '{"a":"b"}'), send("POST", "/plain", json, "{"), send("POST", "/a/body", "application/x-a", "in a"), send("POST", "/typed", "application/x-a", "outside"), send("POST", "/a/body", "application/x-b", "none"), send("POST", "/a/none", "application/x-b", "none")
   ]
 };
 

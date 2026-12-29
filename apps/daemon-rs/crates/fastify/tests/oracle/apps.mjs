@@ -1,7 +1,7 @@
 // The apps `src/golden_test.rs` declares again in Rust. `say(text)` records what ran, in its order.
 import { createRequire } from "node:module";
 import { dirname } from "node:path";
-import { Readable, Transform } from "node:stream";
+import { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
 export const here = dirname(fileURLToPath(import.meta.url));
 export const daemon = createRequire(`${here}/../../../../../daemon/package.json`);
@@ -120,15 +120,8 @@ export const apps = {
     const app = Fastify(options);
     const note = (name) => async (request) => { say(`${name} ${request.method} ${request.url}`); };
     app.addHook("onRequest", note("root onRequest"));
-    app.addHook("preParsing", async (request, _reply, payload) => {
-      say("root preParsing");
-      if (!request.headers["x-upper"]) return payload;
-      const upper = new Transform({ transform(c, _e, done) { done(null, c.toString().toUpperCase()); } });
-      return payload.pipe(upper);
-    });
     app.addHook("preValidation", async (request) => { say(`root preValidation ${typeof request.body}`); });
     app.addHook("preHandler", note("root preHandler"));
-    app.addHook("preSerialization", async (_r, _reply, payload) => { say("root preSerialization"); return Array.isArray(payload) ? { wrapped: payload } : payload; });
     app.addHook("onSend", async (_r, reply, payload) => {
       say(`root onSend ${payload === undefined ? "undefined" : payload === null ? "null" : typeof payload}`);
       reply.header("x-root", "1");

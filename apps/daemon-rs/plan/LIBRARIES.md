@@ -109,7 +109,7 @@ rt-process is committed (b64c2fbc) and re-exported by `rt` as `rt::{process, net
 - One package quirk on invalid TOML: with a table below a date, `TomlDocument` in JS fails on its second read. Here it keeps working.
 
 ## jsonc
-`crates/jsonc` is a complete port of jsonc-parser 3.3.1, committed as 0044e75f. Everything below is exported from the crate root; the modules are private.
+`crates/jsonc` is a port of jsonc-parser 3.3.1, complete but for `getInsertionIndex`. Everything below is exported from the crate root; the modules are private.
 
 **Exports**
 - Parser: `parse`, `parse_tree`, `visit`, `strip_comments`, `get_location`, `get_node_value`, `get_node_path`, `find_node_at_location`, `find_node_at_offset`, plus `ParseOptions`, `ParseError`, `Node`, `NodeType`, `Segment`, `JSONPath`, `Location`, `JSONVisitor`, `PathSupplier`, `MAX_DEPTH`
@@ -165,10 +165,10 @@ Both crates are finished and committed under `crates/`: croner-js (d682f9f6) and
 
 **Exports**
 - **croner-js:** `Cron`, `CronPattern`, `CronDate`, `CronOptions`, `CronMode`, `PatternOptions`, `ResolvedOptions`, `DateInput`, `Tz`.
-- **dagre:** `layout`, `Graph`, `GraphLabel`, `NodeLabel`, `EdgeLabel`, `Shared`, `Ranker`, `Point`, `graphlib::{Graph, Edge, alg, json, PriorityQueue}`, `util`, `js`, `VERSION`.
-- **node-tz:** `Zone` (`find`, `utc`, `system`, `offset_seconds`, `to_local_ms`, `from_local_ms`, `fields`), `names`, `tzdata_version` (2026e), taken from Node's own ICU.
+- **dagre:** `layout`, `Graph`, `GraphLabel`, `NodeLabel`, `EdgeLabel`, `Shared`, `Ranker`, `Point`, `graphlib::{Graph, Edge, alg, json}`, `util`, `js`, `VERSION`.
+- **node-tz:** `Zone` (`find`, `utc`, `system`, `offset_seconds`, `to_local_ms`, `from_local_ms`, `fields`), `names`, taken from Node's own ICU (tzdata 2026e).
 
-**Tests:** croner-js 9 passed, dagre 5 passed, node-tz 4 passed, 0 failed. In dagre, 468 generated graphs match the JS exactly: positions, points, ranks, orders and error text. 120 of them are shaped like the workflow layout. A further 250 graph programs and 200 algorithm graphs match too.
+**Tests:** croner-js 9 passed, dagre 5 passed, node-tz 4 passed, 0 failed. In dagre, 468 generated graphs match the JS exactly: positions, points, ranks, orders and error text. 120 of them are shaped like the workflow layout. A further 250 graph programs and 200 traversed graphs match too.
 
 **What users must know**
 - **croner-js dates:** they are epoch ms (`i64`), and `None` or `DateInput::Now` means now. Where JS returns an Invalid Date, you get `Err(RangeError "Invalid time value")`.
@@ -180,7 +180,7 @@ Both crates are finished and committed under `crates/`: croner-js (d682f9f6) and
 **Not matched in dagre (none arise from the workflow layout)**
 - `minlen` values that are not a multiple of 0.5, because JS then keys layers by fractions.
 - Node ids named like `Object.prototype` members (such as "toString"), which corrupt the JS maps.
-- `acyclicer: "greedy"` with weight 0 can loop forever, as it does in JS. Fractional weights that would hang its queue return an error instead.
+- Layout options, `acyclicer: "greedy"` and clusters with a direction of their own are not ported.
 
 ## sqlite
 `crates/sqlite` and `crates/pty` are done and committed (0403c5c2). All tests pass: sqlite 11, pty 12 (doctests included). 278 sqlite steps, 4 sqlite procedures and 33 terminal cases are replayed against results recorded from the real packages. The pty suite also ran 100 times without a failure.
@@ -315,7 +315,7 @@ crates/fastify is committed as 5d53a18f, together with additive changes to `rt-h
 - `inject` starts when awaited, or on the next tick. `.detach()` lets it run alone.
 - `request.set/get` replaces decorated properties. The static `set_headers` callback receives the `Reply`.
 - `listen` without a host binds every `localhost` address, as fastify does.
-**Not covered, because the daemon does not use them:** schema validation, constraints/versioning, reply trailers, http2/https, `frameworkErrors`, `printRoutes`, find-my-way's unsafe-regex check, `injectWS`, `reply.download`, static `list`, and inject's `cookies` parsing, `simulate` and FormData.
+**Not covered, because the daemon does not use them:** schema validation, constraints/versioning, reply trailers, http2/https, `frameworkErrors`, `printRoutes`, find-my-way's unsafe-regex check, `injectWS`, `reply.download`, static `list`, the hooks `onRegister`, `onListen`, `onTimeout`, `onRequestAbort`, `preParsing` and `preSerialization`, `after`, `setReplySerializer`, and inject's `cookies`, `authority`, `simulate` and FormData.
 **Known difference:** the log line for a method no router knows (e.g. `QUERY`) omits Node's raw request and router dump. Its response is identical.
 
 ## mcp-sdk

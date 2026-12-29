@@ -3,8 +3,8 @@ use crate::*;
 use bytes::Bytes;
 use rt::buffer::{from_latin1, to_latin1};
 use rt::net::{ConnectOptions, connect};
-use rt::stream::{Readable, Transform, TransformOptions};
-use rt::{Error, json, spawn};
+use rt::stream::Readable;
+use rt::{Error, json};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::cell::RefCell;
@@ -203,28 +203,11 @@ fn scopes(options: FastifyOptions, say: Say) -> Fastify {
     };
     app.on_request(note("root onRequest"));
     let s = say.clone();
-    app.pre_parsing(move |request, _, payload| {
-        s("root preParsing".into());
-        async move {
-            if request.header("x-upper").is_none() {
-                return Ok(Some(payload));
-            }
-            let upper = Transform::new(TransformOptions::new().transform(|_, c, done| done.push(rt::stream::text(&c).to_uppercase())));
-            payload.pipe(&*upper);
-            Ok(Some(upper.as_readable().clone()))
-        }
-    });
-    let s = say.clone();
     app.pre_validation(move |request, _| {
         s(format!("root preValidation {}", if request.body().is_undefined() { "undefined" } else if request.body().text().is_some() { "string" } else { "object" }));
         async { Ok(()) }
     });
     app.pre_handler(note("root preHandler"));
-    let s = say.clone();
-    app.pre_serialization(move |_, _, payload| {
-        s("root preSerialization".into());
-        async move { Ok(payload.to_value().filter(Value::is_array).map(|v| json!({ "wrapped": v }))) }
-    });
     let s = say.clone();
     app.on_send(move |_, reply, payload| {
         let kind = match payload {
@@ -498,5 +481,4 @@ async fn log_lines() {
     let host = json::quote(&rt::os::hostname());
     let want = format!(r#"^\{{"level":40,"time":\d+,"pid":{},"hostname":{host},"module":"m","n":1,"msg":"text \\"quoted\\"\\n"\}}\n$"#, rt::process::pid());
     assert!(rt::Regex::new(&want, "").unwrap().test(&line), "{line}");
-    spawn(async {}).detach();
 }

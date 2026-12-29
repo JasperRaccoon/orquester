@@ -88,42 +88,11 @@ fn start(app: &Fastify, raw: &IncomingMessage, res: &ServerResponse, upgrade: Op
     }
     let request = Request::new(id, params, raw.clone(), query, log.clone(), context.clone(), upgrade);
     let reply = Reply::new(res.clone(), request.clone(), log.clone());
-    if !shared.options.disable_request_logging {
-        log.info_with(Fields::new().set("req", LogValue::Request(request.clone())), "incoming request");
-    }
-    let hooks = context.hooks();
-    if log.exists() || !hooks.on_response.is_empty() {
+    log.info_with(Fields::new().set("req", LogValue::Request(request.clone())), "incoming request");
+    if log.exists() || !context.hooks().on_response.is_empty() {
         reply.listen_for_end();
     }
-    let (rq, rp) = (request.clone(), reply.clone());
-    spawn(async move { run(&rq, &rp).await }).detach();
-    if !hooks.on_request_abort.is_empty() {
-        let (request, hooks) = (request.clone(), hooks.clone());
-        raw.once_close(move || {
-            if request.raw().aborted() {
-                let (request, hooks) = (request.clone(), hooks.clone());
-                spawn(async move {
-                    for hook in &hooks.on_request_abort {
-                        if let Err(e) = hook(request.clone()).await {
-                            return request.log().error_with(&e, "onRequestAborted hook failed");
-                        }
-                    }
-                })
-                .detach();
-            }
-        });
-    }
-    if let (false, Some(socket)) = (hooks.on_timeout.is_empty(), raw.socket()) {
-        let answered = reply.clone();
-        let sub = socket.on_timeout(move || {
-            let (request, reply, hooks) = (request.clone(), reply.clone(), hooks.clone());
-            spawn(async move {
-                let _ = run_hooks(&hooks.on_timeout, &request, &reply).await;
-            })
-            .detach();
-        });
-        answered.raw().once_close(move || sub.off());
-    }
+    spawn(async move { run(&request, &reply).await }).detach();
 }
 
 async fn run(request: &Request, reply: &Reply) {
@@ -132,18 +101,6 @@ async fn run(request: &Request, reply: &Reply) {
         Flow::Continue => {}
         Flow::Stop => return,
         Flow::Failed(e) => return fail_unless_sent(reply, e),
-    }
-    for hook in &hooks.pre_parsing {
-        let result = hook(request.clone(), reply.clone(), request.payload_stream()).await;
-        if reply.is_sending() {
-            reply.settled().await;
-        }
-        match result {
-            Err(e) => return fail_unless_sent(reply, e),
-            Ok(_) if reply.sent() => return,
-            Ok(Some(stream)) => *request.0.payload.borrow_mut() = Some(stream),
-            Ok(None) => {}
-        }
     }
     if !read_body(request, reply).await {
         return;
@@ -299,10 +256,8 @@ async fn collect(stream: &Readable, text: bool, limit: i64) -> Read {
 }
 
 /// `basic404`: the not-found handler of an app that set none.
-pub(crate) fn basic_404(app_logs: bool, request: &Request, reply: &Reply) -> Result<Payload> {
+pub(crate) fn basic_404(request: &Request, reply: &Reply) -> Result<Payload> {
     let message = format!("Route {}:{} not found", request.method(), request.url());
-    if app_logs {
-        request.log().info(&message);
-    }
+    request.log().info(&message);
     reply.code(404).send(serde_json::json!({ "message": message, "error": "Not Found", "statusCode": 404 }))
 }

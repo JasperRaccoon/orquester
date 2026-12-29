@@ -298,7 +298,7 @@ impl Reply {
         if let Some(serialize) = own {
             return match &payload {
                 Payload::Text(t) => self.on_send_hook(Payload::Text(serialize(&Value::from(t.as_str()))?)),
-                _ => self.pre_serialization_hook(payload),
+                _ => self.serialize_and_send(payload),
             };
         }
         match content_type.as_deref() {
@@ -310,7 +310,7 @@ impl Reply {
             }
             Some(_) => {}
         }
-        if let Payload::Text(_) = payload { self.on_send_hook(payload) } else { self.pre_serialization_hook(payload) }
+        if let Payload::Text(_) = payload { self.on_send_hook(payload) } else { self.serialize_and_send(payload) }
     }
     /// Runs the rest of a `send` that hooks may delay: its error is returned when none did.
     fn later(fut: impl Future<Output = Result<()>> + 'static) -> Result<()> {
@@ -323,19 +323,6 @@ impl Reply {
             }
         }
     }
-    fn pre_serialization_hook(&self, payload: Payload) -> Result<()> {
-        let hooks = self.0.request.context().hooks();
-        if hooks.pre_serialization.is_empty() {
-            return self.serialize_and_send(payload);
-        }
-        let this = self.clone();
-        Self::later(async move {
-            match run_payload_hooks(&hooks.pre_serialization, &this.0.request, &this, payload).await {
-                Ok(p) => this.serialize_and_send(p),
-                Err(e) => this.on_error_hook(e, false),
-            }
-        })
-    }
     fn serialize_and_send(&self, payload: Payload) -> Result<()> {
         match self.serialize(payload) {
             Ok(p) => self.on_send_hook(p),
@@ -345,16 +332,13 @@ impl Reply {
     /// `reply.serialize(payload)`.
     fn serialize(&self, payload: Payload) -> Result<Payload> {
         let own = self.0.serializer.borrow().clone();
-        let app = self.server().reply_serializer();
-        Ok(Payload::Text(match (own, app, payload) {
-            (Some(f), _, p) => f(&p.to_value().unwrap_or_default())?,
-            (None, Some(f), p) => f(&p.to_value().unwrap_or_default(), self.status_code())?,
-            (None, None, Payload::Serialized(t)) => t,
-            (None, None, Payload::Json(v)) => json::stringify(&v),
-            (None, None, Payload::Null) => "null".into(),
-            (None, None, Payload::Text(t)) => json::quote(&t),
-            // A hook made something else of it.
-            (None, None, p) => return Ok(p),
+        Ok(Payload::Text(match (own, payload) {
+            (Some(f), p) => f(&p.to_value().unwrap_or_default())?,
+            (None, Payload::Serialized(t)) => t,
+            (None, Payload::Json(v)) => json::stringify(&v),
+            (None, Payload::Null) => "null".into(),
+            (None, Payload::Text(t)) => json::quote(&t),
+            (None, p) => return Ok(p),
         }))
     }
     fn on_send_hook(&self, payload: Payload) -> Result<()> {
@@ -421,9 +405,7 @@ impl Reply {
     fn log_stream_error(&self, error: &Error) {
         let log = &self.0.log;
         if error.code() == Some("ERR_STREAM_PREMATURE_CLOSE") {
-            if !self.server().request_logging_disabled() {
-                log.info_with(Fields::new().set("res", LogValue::Reply(self.clone())), "stream closed prematurely");
-            }
+            log.info_with(Fields::new().set("res", LogValue::Reply(self.clone())), "stream closed prematurely");
         } else {
             log.warn_with(error, "response terminated with an error with headers already sent");
         }
@@ -544,13 +526,11 @@ impl Reply {
         let status = self.status_code();
         let headers = i.headers.borrow().clone();
         if let Err(e) = i.raw.write_head(status, headers) {
-            if !self.server().request_logging_disabled() {
-                let fields = Fields::new()
-                    .set("req", LogValue::Request(i.request.clone()))
-                    .set("res", LogValue::Reply(self.clone()))
-                    .set("err", &e);
-                i.log.warn_with(fields, e.message());
-            }
+            let fields = Fields::new()
+                .set("req", LogValue::Request(i.request.clone()))
+                .set("res", LogValue::Reply(self.clone()))
+                .set("err", &e);
+            i.log.warn_with(fields, e.message());
             i.raw.write_head(status, ())?;
         }
         i.raw.end_with(body);
@@ -581,9 +561,6 @@ impl Reply {
                     error = Some(e);
                     break;
                 }
-            }
-            if this.server().request_logging_disabled() {
-                return;
             }
             let time = LogValue::Json(json::number(this.elapsed_time()));
             let fields = Fields::new().set("res", LogValue::Reply(this.clone()));
@@ -624,14 +601,12 @@ pub(crate) fn default_error_handler(error: &Error, request: &Request, reply: &Re
         let own = number_prop(error, "statusCode").filter(|s| *s != 0.0).or_else(|| number_prop(error, "status"));
         reply.code(own.filter(|s| *s >= 400.0).map_or(500, |s| s as i64));
     }
-    if !reply.server().request_logging_disabled() {
-        let fields = Fields::new();
-        let res = LogValue::Reply(reply.clone());
-        if reply.status_code() < 500 {
-            i.log.info_with(fields.set("res", res).set("err", error), error.message());
-        } else {
-            i.log.error_with(fields.set("req", LogValue::Request(request.clone())).set("res", res).set("err", error), error.message());
-        }
+    let fields = Fields::new();
+    let res = LogValue::Reply(reply.clone());
+    if reply.status_code() < 500 {
+        i.log.info_with(fields.set("res", res).set("err", error), error.message());
+    } else {
+        i.log.error_with(fields.set("req", LogValue::Request(request.clone())).set("res", res).set("err", error), error.message());
     }
     reply.send(error.clone())
 }

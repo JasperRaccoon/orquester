@@ -15,7 +15,6 @@ use rt::http::{IncomingMessage, Server, ServerOptions, ServerResponse, status_te
 use rt::net::{Address, ListenOptions};
 use rt::stream::Readable;
 use rt::{Deferred, Error, Promise, Result, spawn, time};
-use serde_json::Value;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use ws::{WebSocket, WebSocketServer};
@@ -31,20 +30,10 @@ pub struct FastifyOptions {
     pub body_limit: i64,
     /// UTF-16 units of one path parameter: 100 by default. A longer one does not match.
     pub max_param_length: usize,
-    /// False makes paths match in any case.
-    pub case_sensitive: bool,
-    pub ignore_trailing_slash: bool,
-    pub ignore_duplicate_slashes: bool,
-    /// `;` ends the path as `?` does: true by default, as in fastify 4.
-    pub use_semicolon_delimiter: bool,
-    /// No "incoming request" and "request completed" lines.
-    pub disable_request_logging: bool,
     /// The header a request's id is taken from: `request-id` by default, never when `None`.
     pub request_id_header: Option<String>,
     /// How long an idle connection waits for another request: 72000 ms by default.
     pub keep_alive_timeout: i64,
-    /// How long a connection may be silent: 0, for ever, by default.
-    pub connection_timeout: i64,
     /// How long a whole request may take to arrive: 0, for ever, by default.
     pub request_timeout: i64,
     /// How long a plugin, an `onReady` or a `preClose` hook may take: 10000 ms by default, 0 for ever.
@@ -59,14 +48,8 @@ impl Default for FastifyOptions {
             trust_proxy: TrustProxy::None,
             body_limit: 1_048_576,
             max_param_length: 100,
-            case_sensitive: true,
-            ignore_trailing_slash: false,
-            ignore_duplicate_slashes: false,
-            use_semicolon_delimiter: true,
-            disable_request_logging: false,
             request_id_header: Some("request-id".into()),
             keep_alive_timeout: 72_000,
-            connection_timeout: 0,
             request_timeout: 0,
             plugin_timeout: 10_000,
             http: ServerOptions::default(),
@@ -93,10 +76,6 @@ impl ParserOptions {
     }
 }
 
-/// `setReplySerializer`'s: `(payload, statusCode)`.
-pub type ReplySerializer = Rc<dyn Fn(&Value, i64) -> Result<String>>;
-/// `onRegister`: `(scope, options)`, before the plugin of a new scope runs.
-pub type RegisterHook = Rc<dyn Fn(&Fastify, &RegisterOptions)>;
 /// A not-found handler's context; a later handler for the same prefix takes its place.
 pub(crate) type Slot = Rc<RefCell<Rc<Context>>>;
 
@@ -115,7 +94,6 @@ pub(crate) struct App {
     started: Cell<bool>,
     listening: Cell<bool>,
     server: Server,
-    secondary: RefCell<Vec<Server>>,
     trust: Option<TrustFn>,
     last_id: Cell<u32>,
     ready: RefCell<Option<Promise<Result<()>>>>,
@@ -138,9 +116,7 @@ impl App {
 struct Hooks {
     life: LifecycleHooks,
     on_route: Vec<RouteHook>,
-    on_register: Vec<RegisterHook>,
     on_ready: Vec<AppHook>,
-    on_listen: Vec<AppHook>,
     pre_close: Vec<AppHook>,
 }
 pub(crate) struct Scope {
@@ -152,7 +128,6 @@ pub(crate) struct Scope {
     hooks: RefCell<Hooks>,
     /// Its own; its parent's otherwise.
     error_handler: RefCell<Option<Rc<ErrorHandler>>>,
-    reply_serializer: RefCell<Option<ReplySerializer>>,
     parsers: SharedParsers,
     decorations: RefCell<Vec<String>>,
     /// A scope with a prefix may have a not-found handler of its own.
@@ -212,17 +187,17 @@ macro_rules! hooks {
     )*};
 }
 /// What a hook that may change a value returns: the new one, or `None` or `()` to keep it.
-pub trait Changed<T> {
+pub trait Changed {
     #[doc(hidden)]
-    fn changed(self) -> Option<T>;
+    fn changed(self) -> Option<Payload>;
 }
-impl<T> Changed<T> for () {
-    fn changed(self) -> Option<T> {
+impl Changed for () {
+    fn changed(self) -> Option<Payload> {
         None
     }
 }
-impl<T, U: Into<T>> Changed<T> for Option<U> {
-    fn changed(self) -> Option<T> {
+impl<T: Into<Payload>> Changed for Option<T> {
+    fn changed(self) -> Option<Payload> {
         self.map(Into::into)
     }
 }
@@ -230,13 +205,8 @@ impl<T, U: Into<T>> Changed<T> for Option<U> {
 impl Fastify {
     /// `Fastify(options)`.
     pub fn new(options: FastifyOptions) -> Self {
-        let main = RouterOptions {
-            ignore_trailing_slash: options.ignore_trailing_slash,
-            ignore_duplicate_slashes: options.ignore_duplicate_slashes,
-            max_param_length: options.max_param_length,
-            case_sensitive: options.case_sensitive,
-            use_semicolon_delimiter: options.use_semicolon_delimiter,
-        };
+        // `;` ends the path as `?` does, by fastify 4's default.
+        let main = RouterOptions { max_param_length: options.max_param_length, use_semicolon_delimiter: true, ..Default::default() };
         let log = options.logger.clone().map_or_else(Logger::none, Logger::new);
         let (trust, wrong) = match options.trust_proxy.compile() {
             Ok(t) => (t, None),
@@ -254,7 +224,6 @@ impl Fastify {
             started: Cell::new(false),
             listening: Cell::new(false),
             server: make_server(&options),
-            secondary: RefCell::default(),
             trust,
             last_id: Cell::new(0),
             ready: RefCell::default(),
@@ -270,7 +239,6 @@ impl Fastify {
             log_level: None,
             hooks: RefCell::default(),
             error_handler: RefCell::new(Some(Rc::new(ErrorHandler { func, parent: None }))),
-            reply_serializer: RefCell::default(),
             parsers: Rc::new(RefCell::new(Parsers::new(app.options.body_limit))),
             decorations: RefCell::default(),
             own_not_found: true,
@@ -283,8 +251,7 @@ impl Fastify {
         if let Some(e) = wrong {
             this.failed(e);
         }
-        let logs = !shared.options.disable_request_logging;
-        let basic: Handler = Rc::new(move |request, reply| Box::pin(async move { lifecycle::basic_404(logs, &request, &reply) }));
+        let basic: Handler = Rc::new(|request, reply| Box::pin(async move { lifecycle::basic_404(&request, &reply) }));
         let done = this.declare_not_found(RouteOptions::default(), basic);
         this.recorded(done);
         this.serve(&shared.server);
@@ -300,7 +267,7 @@ impl Fastify {
             p => format!("{}/{p}", old.prefix),
         };
         let own_not_found = options.prefix.as_ref().is_some_and(|p| !p.is_empty());
-        let hooks = Hooks { on_ready: vec![], on_listen: vec![], pre_close: vec![], ..old.hooks.borrow().clone() };
+        let hooks = Hooks { on_ready: vec![], pre_close: vec![], ..old.hooks.borrow().clone() };
         let made = Self(Rc::new(Scope {
             app: old.app.clone(),
             parent: Some(self.clone()),
@@ -309,7 +276,6 @@ impl Fastify {
             log_level: options.log_level.or(old.log_level),
             hooks: RefCell::new(hooks),
             error_handler: RefCell::default(),
-            reply_serializer: RefCell::default(),
             parsers: Rc::new(RefCell::new(old.parsers.borrow().clone())),
             decorations: RefCell::default(),
             own_not_found,
@@ -317,16 +283,10 @@ impl Fastify {
             not_found: RefCell::default(),
         }));
         old.children.borrow_mut().push(made.clone());
-        let hooks = made.0.hooks.borrow().on_register.clone();
-        hooks.iter().for_each(|h| h(&made, options));
         Ok(made)
     }
     pub(crate) fn shared(&self) -> &App {
         &self.0.app
-    }
-    /// `a === b`: the same scope.
-    pub fn is_same(&self, other: &Fastify) -> bool {
-        Rc::ptr_eq(&self.0, &other.0)
     }
     /// Its own value, or the nearest one of the scopes around it.
     fn inherited<T>(&self, own: impl Fn(&Scope) -> Option<T>) -> Option<T> {
@@ -344,15 +304,6 @@ impl Fastify {
     /// `app.prefix`: the scope's, with those around it.
     pub fn prefix(&self) -> &str {
         &self.0.prefix
-    }
-    /// `app.addresses()`: where it listens; `localhost` may be two.
-    pub fn addresses(&self) -> Vec<Address> {
-        let others = self.shared().secondary.borrow().clone();
-        others.iter().chain([self.server()]).filter_map(Server::address).collect()
-    }
-    /// `app.listeningOrigin`: `http://127.0.0.1:3000`, or the socket's path.
-    pub fn listening_origin(&self) -> Option<String> {
-        self.addresses().last().map(origin)
     }
     /// `app.websocketServer`, once the websocket plugin loaded.
     pub fn websocket_server(&self) -> Option<WebSocketServer> {
@@ -375,12 +326,6 @@ impl Fastify {
     }
     pub(crate) fn root_body_limit(&self) -> i64 {
         self.shared().options.body_limit
-    }
-    pub(crate) fn request_logging_disabled(&self) -> bool {
-        self.shared().options.disable_request_logging
-    }
-    pub(crate) fn reply_serializer(&self) -> Option<ReplySerializer> {
-        self.inherited(|s| s.reply_serializer.borrow().clone())
     }
     /// `this[kErrorHandler]`.
     pub(crate) fn error_handler_chain(&self) -> Rc<ErrorHandler> {
@@ -442,31 +387,16 @@ impl Fastify {
         F: Future<Output = Result<R>> + 'static,
         R: Into<Payload> + 'static,
     {
-        self.all_with(path, RouteOptions::default(), f)
-    }
-    /// The same, with options.
-    pub fn all_with<F, R>(&self, path: &str, options: RouteOptions, f: impl Fn(Request, Reply) -> F + 'static) -> &Self
-    where
-        F: Future<Output = Result<R>> + 'static,
-        R: Into<Payload> + 'static,
-    {
         let method = METHODS.map(String::from).into();
-        self.route(Route { method, url: path.into(), handler: Some(handler(f)), options, ..Default::default() })
+        self.route(Route { method, url: path.into(), handler: Some(handler(f)), ..Default::default() })
     }
     /// `app.get(path, { websocket: true }, (socket, request) => …)`, in a scope registered after the websocket plugin.
     pub fn get_ws<F>(&self, path: &str, f: impl Fn(WebSocket, Request) -> F + 'static) -> &Self
     where
         F: Future<Output = Result<()>> + 'static,
     {
-        self.get_ws_with(path, RouteOptions::default(), f)
-    }
-    /// The same, with more options.
-    pub fn get_ws_with<F>(&self, path: &str, options: RouteOptions, f: impl Fn(WebSocket, Request) -> F + 'static) -> &Self
-    where
-        F: Future<Output = Result<()>> + 'static,
-    {
         let ws_handler = Some(ws_handler(f));
-        self.route(Route { method: vec!["GET".into()], url: path.into(), websocket: true, ws_handler, options, ..Default::default() })
+        self.route(Route { method: vec!["GET".into()], url: path.into(), websocket: true, ws_handler, ..Default::default() })
     }
     /// `app.route(options)`.
     pub fn route(&self, route: Route) -> &Self {
@@ -475,10 +405,6 @@ impl Fastify {
     /// `app.route(options)`, answering here what is wrong with it.
     pub fn try_route(&self, route: Route) -> Result<()> {
         self.add_route(route, false)
-    }
-    /// `app.hasRoute({ method, url })`: whether `url` is a declared pattern (prefix included).
-    pub fn has_route(&self, method: &str, url: &str) -> bool {
-        self.shared().router.borrow().find_route(&method.to_uppercase(), url).is_some()
     }
 
     /// Adds a hook here and to the scopes that exist by then.
@@ -506,35 +432,12 @@ impl Fastify {
         pre_handler;
         /// `addHook("onResponse", f)`: the answer is out.
         on_response;
-        /// `addHook("onTimeout", f)`: the connection was silent for `connection_timeout`.
-        on_timeout;
-    }
-    /// `addHook("preParsing", f)`: may put another stream in the body's place.
-    pub fn pre_parsing<F, R>(&self, f: impl Fn(Request, Reply, Readable) -> F + 'static) -> &Self
-    where
-        F: Future<Output = Result<R>> + 'static,
-        R: Changed<Readable> + 'static,
-    {
-        let hook: PreParsingHook = Rc::new(move |request, reply, stream| {
-            let fut = f(request, reply, stream);
-            Box::pin(async move { fut.await.map(Changed::changed) })
-        });
-        self.add_hook(move |h| h.life.pre_parsing.push(hook.clone()))
-    }
-    /// `addHook("preSerialization", f)`: an object about to become JSON; `Ok(Some(payload))` replaces it.
-    pub fn pre_serialization<F, R>(&self, f: impl Fn(Request, Reply, Payload) -> F + 'static) -> &Self
-    where
-        F: Future<Output = Result<R>> + 'static,
-        R: Changed<Payload> + 'static,
-    {
-        let hook = changing(f);
-        self.add_hook(move |h| h.life.pre_serialization.push(hook.clone()))
     }
     /// `addHook("onSend", f)`: the payload as it goes out; `Ok(Some(payload))` replaces it, `Ok(())` keeps it.
     pub fn on_send<F, R>(&self, f: impl Fn(Request, Reply, Payload) -> F + 'static) -> &Self
     where
         F: Future<Output = Result<R>> + 'static,
-        R: Changed<Payload> + 'static,
+        R: Changed + 'static,
     {
         let hook = changing(f);
         self.add_hook(move |h| h.life.on_send.push(hook.clone()))
@@ -547,14 +450,6 @@ impl Fastify {
         let hook: ErrorHook = Rc::new(move |request, reply, error| Box::pin(f(request, reply, error)));
         self.add_hook(move |h| h.life.on_error.push(hook.clone()))
     }
-    /// `addHook("onRequestAbort", f)`: the client left before its whole request was read.
-    pub fn on_request_abort<F>(&self, f: impl Fn(Request) -> F + 'static) -> &Self
-    where
-        F: Future<Output = Result<()>> + 'static,
-    {
-        let hook: AbortHook = Rc::new(move |request| Box::pin(f(request)));
-        self.add_hook(move |h| h.life.on_request_abort.push(hook.clone()))
-    }
     /// `addHook("preClose", f)`: `close` was called and connections are still open. Runs once per scope that exists.
     pub fn pre_close<F>(&self, f: impl Fn(Fastify) -> F + 'static) -> &Self
     where
@@ -562,11 +457,6 @@ impl Fastify {
     {
         let hook = app_hook(f);
         self.add_hook(move |h| h.pre_close.push(hook.clone()))
-    }
-    /// `addHook("onRegister", f)`: a new scope, before its plugin runs.
-    pub fn on_register(&self, f: impl Fn(&Fastify, &RegisterOptions) + 'static) -> &Self {
-        let hook: RegisterHook = Rc::new(f);
-        self.add_hook(move |h| h.on_register.push(hook.clone()))
     }
     /// `addHook("onRoute", f)`: every route declared after this, here and in the scopes made after this.
     pub fn on_route(&self, f: impl Fn(&mut Route) -> Result<()> + 'static) -> &Self {
@@ -578,13 +468,6 @@ impl Fastify {
         F: Future<Output = Result<()>> + 'static,
     {
         self.add_own_hook(|h| h.on_ready.push(app_hook(f)))
-    }
-    /// `addHook("onListen", f)`: `listen` succeeded; what it fails with is only logged.
-    pub fn on_listen<F>(&self, f: impl Fn(Fastify) -> F + 'static) -> &Self
-    where
-        F: Future<Output = Result<()>> + 'static,
-    {
-        self.add_own_hook(|h| h.on_listen.push(app_hook(f)))
     }
     /// `addHook("onClose", f)`: the server closed; the last one added runs first.
     pub fn on_close<F>(&self, f: impl Fn(Fastify) -> F + 'static) -> &Self
@@ -712,13 +595,6 @@ impl Fastify {
         let limit = options.body_limit.unwrap_or(self.shared().options.body_limit);
         self.edit_parsers("addContentTypeParser", |p| p.add(pattern.into(), options.parse_as, limit, run))
     }
-    /// `app.removeContentTypeParser(type)`.
-    pub fn remove_content_type_parser(&self, pattern: impl Into<Pattern>) -> &Self {
-        self.edit_parsers("removeContentTypeParser", |p| {
-            p.remove(&pattern.into());
-            Ok(())
-        })
-    }
     /// `app.removeAllContentTypeParsers()`: JSON and text too.
     pub fn remove_all_content_type_parsers(&self) -> &Self {
         self.edit_parsers("removeAllContentTypeParsers", |p| {
@@ -732,18 +608,6 @@ impl Fastify {
         } else {
             edit(&mut self.0.parsers.borrow_mut())
         };
-        self.recorded(done)
-    }
-    /// `app.hasContentTypeParser(type)`.
-    pub fn has_content_type_parser(&self, pattern: impl Into<Pattern>) -> bool {
-        self.0.parsers.borrow().has(&pattern.into())
-    }
-    /// `app.setReplySerializer(f)`: instead of `JSON.stringify`, for this scope.
-    pub fn set_reply_serializer(&self, f: impl Fn(&Value, i64) -> Result<String> + 'static) -> &Self {
-        let done = self.throw_if_started("Cannot call \"setReplySerializer\"!");
-        if done.is_ok() {
-            *self.0.reply_serializer.borrow_mut() = Some(Rc::new(f));
-        }
         self.recorded(done)
     }
     /// `app.decorateRequest(name, null)`: `request.set(name, …)` works without; a second one with the name fails.
@@ -776,11 +640,6 @@ impl Fastify {
     pub fn register_plugin<F: Future<Output = Result<()>> + 'static>(&self, name: &str, f: impl FnOnce(Fastify) -> F + 'static) -> Registration {
         let options = RegisterOptions { name: Some(name.into()), ..Default::default() };
         self.shared().boot.add(self, Kind::Shared(plugin(f), options))
-    }
-    /// `app.after(f)`: once what was registered before it loaded, with the error of that, if any: taken, it no longer
-    /// fails the start unless `f` answers it.
-    pub fn after<F: Future<Output = Result<()>> + 'static>(&self, f: impl FnOnce(Option<Error>) -> F + 'static) -> Registration {
-        self.shared().boot.add(self, Kind::After(Box::new(move |e| Box::pin(f(e)))))
     }
 
     /// `app.ready()`: loads every plugin and runs the `onReady` hooks; once.
@@ -903,9 +762,7 @@ impl Fastify {
             if options.path.is_none() && options.host.as_deref() == Some("localhost") {
                 this.listen_secondary(&options).await;
             }
-            let app = this.clone();
-            rt::next_tick(move || spawn(async move { app.root().run_listen_hooks().await }).detach());
-            // The hooks that do not wait have run by the time the caller goes on.
+            // What is ready has run by the time the caller goes on.
             rt::promise::tick().await;
             Ok(address)
         })
@@ -929,26 +786,11 @@ impl Fastify {
                 continue;
             }
             self.log_address(&server);
-            self.shared().secondary.borrow_mut().push(server.clone());
             main.on_close(move || {
                 server.close().detach();
                 server.close_idle_connections();
             });
         }
-    }
-    fn run_listen_hooks(&self) -> rt::LocalBoxFuture<'_, ()> {
-        Box::pin(async move {
-            let hooks = self.0.hooks.borrow().on_listen.clone();
-            for hook in hooks {
-                if let Err(e) = hook(self.clone()).await {
-                    self.log().error_with(&e, None);
-                }
-            }
-            let children = self.0.children.borrow().clone();
-            for c in children {
-                spawn(async move { c.run_listen_hooks().await }).detach();
-            }
-        })
     }
     /// Answers a server's requests, upgrades and protocol errors.
     fn serve(&self, server: &Server) {
@@ -972,7 +814,7 @@ fn app_hook<F: Future<Output = Result<()>> + 'static>(f: impl Fn(Fastify) -> F +
 fn changing<F, R>(f: impl Fn(Request, Reply, Payload) -> F + 'static) -> PayloadHook
 where
     F: Future<Output = Result<R>> + 'static,
-    R: Changed<Payload> + 'static,
+    R: Changed + 'static,
 {
     Rc::new(move |request, reply, payload| {
         let fut = f(request, reply, payload);
@@ -984,7 +826,6 @@ fn make_server(options: &FastifyOptions) -> Server {
     let server = Server::new(options.http.clone());
     server.set_keep_alive_timeout(options.keep_alive_timeout);
     server.set_request_timeout(options.request_timeout);
-    server.set_timeout(options.connection_timeout);
     server
 }
 /// `http://host:port`, or a socket's bare path.

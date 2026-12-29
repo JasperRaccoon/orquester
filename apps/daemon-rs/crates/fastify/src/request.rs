@@ -116,8 +116,6 @@ pub(crate) struct Inner {
     raw: IncomingMessage,
     log: Logger,
     body: RefCell<Rc<Body>>,
-    /// `kRequestPayloadStream`: what a `preParsing` hook put in the body's place.
-    pub payload: RefCell<Option<Readable>>,
     store: RefCell<HashMap<String, Rc<dyn Any>>>,
     pub upgrade: Option<Upgrade>,
     /// `request.ws`, set by the websocket plugin.
@@ -142,7 +140,6 @@ impl Request {
             raw,
             log,
             body: RefCell::default(),
-            payload: RefCell::default(),
             store: RefCell::default(),
             upgrade,
             ws: Cell::new(false),
@@ -286,8 +283,8 @@ impl Request {
         let old = self.0.store.borrow_mut().remove(name);
         drop(old);
     }
-    /// What the body is read from: the request, or what a `preParsing` hook put in its place.
+    /// What the body is read from.
     pub(crate) fn payload_stream(&self) -> Readable {
-        self.0.payload.borrow().clone().unwrap_or_else(|| self.0.raw.as_readable().clone())
+        self.0.raw.as_readable().clone()
     }
 }
