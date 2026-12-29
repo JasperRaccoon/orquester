@@ -8,7 +8,8 @@
 //! The rule is injected: `KnowledgeGraph::set_same_question` takes any [`SameQuestion`] (concept families, when there are some:
 //! [`same_question_with_families`]); without one the graph answers with [`same_question_by_vectors`], this module's fallback: same type, concept
 //! vectors at [`SAME_QUESTION_MIN_SIMILARITY`] and a telling name word in common ([`question_words`]). Callers only ever ask about two concepts of
-//! one type. `KnowledgeGraph::set_concept_families` plugs concept families in and reads them live. The ids asked about are the graph's own (`canonical_concept_id`: a merged concept under the one kept).
+//! one type. `KnowledgeGraph::set_concept_families` plugs concept families in and reads them live. The ids asked about are the graph's own
+//! (`canonical_concept_id`: a merged concept under the one kept).
 use super::concept_merges::{compound_parts, concept_name_tokens};
 use indexmap::{IndexMap, IndexSet};
 use orq_api_5::api_pkg::KnowledgeConceptRef;
