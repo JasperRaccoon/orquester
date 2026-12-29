@@ -179,7 +179,7 @@ impl Harness {
 
 /// A registry of `engine` whose latest release is `version`.
 async fn registry_of(root: &Root, engine: &'static TsCheckerEngineSpec, version: &str) -> FakeRegistry {
-    let registry = fake_registry(None, Some(engine), None);
+    let registry = fake_registry(Some(engine), None);
     release(&registry, root, version).await;
     registry
 }
@@ -272,7 +272,7 @@ async fn an_unknown_plugin_and_a_rollback_with_no_previous_version_are_refused()
     h.close().await;
 }
 
-/// turning tsc-rs on answers its state, installs it, turns on the session preload, and broadcasts every step
+/// turning the typecheck plugin on answers its state, installs it, turns on the session preload, and broadcasts every step
 #[rt::test]
 async fn turning_ts_rust_on_installs_it_turns_on_the_preload_and_broadcasts_every_step() {
     let h = Harness::new().await;
@@ -429,7 +429,7 @@ async fn put_refuses_an_unknown_engine_an_empty_body_and_an_engine_for_a_bundled
 #[rt::test]
 async fn put_refuses_an_engine_with_no_build_on_the_daemons_platform() {
     let root = Root::new("orq-plugins-routes-unsupported-", &[]);
-    let options = PluginsServiceOptions { libc: None, ..options(&root, fake_registry(None, None, None).deps(), "win32") };
+    let options = PluginsServiceOptions { libc: None, ..options(&root, fake_registry(None, None).deps(), "win32") };
     let plugins = PluginsService::new(options).unwrap();
     let app = Fastify::new(FastifyOptions::default());
     register_plugin_routes(&app, PluginRoutesDeps { plugins: plugins.clone() });

@@ -53,10 +53,10 @@ async function harness(t: TestContext, options: { mode?: "local" | "remote"; see
     await writeFile(pluginsConfigPath(baseDir), options.seed, "utf8");
   }
   const sessionPreload: Array<string | null> = [];
-  const registry = fakeRegistry(undefined, TSRS_ENGINE);
+  const registry = fakeRegistry(TSRS_ENGINE);
   await publish(registry, root, "0.7.0");
   registry.latest = "0.7.0";
-  const tscRsRegistry = fakeRegistry(undefined, TSC_RS_ENGINE);
+  const tscRsRegistry = fakeRegistry(TSC_RS_ENGINE);
   await publish(tscRsRegistry, root, "0.6.0");
   tscRsRegistry.latest = "0.6.0";
 
@@ -213,7 +213,7 @@ test("refusals: unknown plugin 404, no previous version 409", async (t) => {
   assert.equal(h.registry.calls.latest, 0);
 });
 
-test("turning tsc-rs on answers its state, installs it, turns on the session preload, and broadcasts every step", async (t) => {
+test("turning the typecheck plugin on answers its state, installs it, turns on the session preload, and broadcasts every step", async (t) => {
   const h = await harness(t);
   const res = await h.inject({ method: "PUT", url: pluginRoutes.plugin(ID), payload: { enabled: true } });
   assert.equal(res.statusCode, 200);

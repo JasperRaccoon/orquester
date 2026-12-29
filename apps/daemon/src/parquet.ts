@@ -217,20 +217,10 @@ function compareValues(a: unknown, b: unknown): number {
   return sa < sb ? -1 : sa > sb ? 1 : 0;
 }
 
-/** Fetch scattered row indices by decompressing whole row groups.
- *
- *  A sort permutation scatters indices across a row group, so the naive
- *  "one read per contiguous run" approach issues ~limit separate reads that
- *  each re-decompress the *entire* row group — catastrophic on the common
- *  single-row-group file (a windowed sorted fetch took ~40s and never cached).
- *  Instead we bucket the window's indices by row group and decompress each
- *  touched group at most once, extract only the ~limit rows we actually need
- *  out of it, then drop the group before moving to the next — so peak memory is
- *  O(one row group + limit rows), never O(all touched groups) even when a
- *  scattered window touches every group of a multi-GB file. The last group
- *  decompressed is retained across calls (single-slot cache keyed by
- *  path/mtime/group), so scrolling/paging a contiguous sorted window — which
- *  lands mostly in one group — reuses it and is near-free. */
+/** Fetch scattered rows, decompressing each touched row group at most once: a
+ *  read per contiguous run would decompress the whole group ~limit times,
+ *  worst on a single-row-group file. Peak memory is one row group + limit
+ *  rows; the last group stays cached for the next window. */
 async function readRowsByIndex(
   absPath: string,
   mtimeMs: number,
