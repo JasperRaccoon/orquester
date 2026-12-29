@@ -4,11 +4,12 @@
 //! remove downloads, `last_error`, its own job lane beside ts-rust's, the hourly check, and `KnowledgeRuntimePort` following it all. A fake uv/PyPI/model
 //! host stands in for the network and the children.
 use crate::plugins::plugins_service::{PLUGIN_CHECK_INTERVAL_MS, PluginsError, PluginsErrorCode, PluginsService, PluginsServiceOptions};
+use crate::plugins::plugins_service::plugins_service_test::{rm, version};
 use indexmap::IndexMap;
 use orq_agent_host_checkpoints_1::plugins::testing::{FakeRegistry, combined_registry_deps, fake_registry};
 use orq_agent_host_checkpoints_1::plugins::ts_rust::installer::{HostLibc, TS_CHECKER_ENGINE_SPECS};
 use orq_api_5::api_pkg::{
-    PluginId, PluginInfo, PluginInstalledVersionInfo, PluginJobState, PluginPlatformSupport, PluginsResponse, SetPluginEnabledRequest, TsCheckerEngine,
+    PluginId, PluginInfo, PluginJobState, PluginPlatformSupport, PluginsResponse, SetPluginEnabledRequest, TsCheckerEngine,
 };
 use orq_config_3::config_pkg::{knowledge_runtime_dir, plugins_config_path};
 use orq_knowledge_linking_1::knowledge::install::installer::{CommandResult, knowledge_version_dir};
@@ -19,7 +20,7 @@ use orq_knowledge_linking_1::knowledge::install::testing::{
 };
 use orq_knowledge_linking_1::knowledge::install::updater::{KnowledgeGraphUpdaterOptions, create_knowledge_graph_updater};
 use orq_knowledge_linking_1::knowledge::ports::{KnowledgeRuntime, KnowledgeRuntimePort, KnowledgeVectorThresholds};
-use rt::fs::{self, MkdirOptions, RmOptions};
+use rt::fs::{self, MkdirOptions};
 use rt::testing::{TempDir, read_json, temp_dir};
 use rt::{Env, Result, json, path};
 use serde_json::{Value, json};
@@ -217,12 +218,6 @@ impl Harness {
     }
 }
 
-async fn rm(path: &str) {
-    fs::rm(path, RmOptions { recursive: true, ..Default::default() }).await.unwrap();
-}
-fn version(installed: &Option<PluginInstalledVersionInfo>) -> Option<&str> {
-    installed.as_ref().map(|installed| installed.version.as_str())
-}
 fn error_step(info: &PluginInfo) -> Option<&str> {
     info.last_error.as_ref().map(|error| error.step.as_str())
 }
