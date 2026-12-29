@@ -343,7 +343,7 @@ impl KnowledgeConceptFamilySummaries {
     pub fn on_change(&self, listener: Rc<dyn Fn()>) -> Subscription {
         self.change.on(move |()| listener())
     }
-    /// Families due for a name now, most first (tests, the live evaluation).
+    /// Families due for a name now, most first (tests).
     pub fn due(&self) -> Vec<FamilySummaryDue> {
         let shown = |due: Due| FamilySummaryDue { family_id: due.family.id.clone(), concepts: due.family.concepts.clone(), entries: due.sources };
         self.due_families().into_iter().map(shown).collect()

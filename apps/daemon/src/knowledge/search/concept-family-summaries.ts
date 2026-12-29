@@ -329,7 +329,7 @@ export class KnowledgeConceptFamilySummaries implements KnowledgeConceptFamilySu
     return { id: family.id, name: record.name, concepts: refs, ...(summary ? { summary } : {}) };
   }
 
-  /** Families due for a name now, most first (tests, the live evaluation). */
+  /** Families due for a name now, most first (tests). */
   due(): { familyId: string; concepts: string[]; entries: number }[] {
     return this.dueFamilies().map((due) => ({ familyId: due.family.id, concepts: due.family.concepts, entries: due.sources }));
   }
