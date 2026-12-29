@@ -26,7 +26,7 @@ import { isFinishedBlockStatus } from "../run-context.ts";
 
 export type LoopEdge = WorkflowEdge & { loop: WorkflowEdgeLoop };
 
-/** Feedback longer than this is cut (a gate comment has no limit of its own). */
+/** Feedback longer than this is cut (a pinned gate's comment has no limit of its own). */
 const MAX_FEEDBACK_CHARS = 8_000;
 
 const INTERRUPTED_MESSAGE = "A loop ran this block again before it finished.";

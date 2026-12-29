@@ -223,7 +223,7 @@ impl RegexMatcher {
             Box::pin(async move { Ok(answer.await) })
         })
     }
-    /// Terminates the worker (tests, daemon stop); a later search starts a new one.
+    /// Terminates the worker (tests); a later search starts a new one. At daemon stop the worker ends with its stdin.
     pub async fn close(&self) {
         let current = self.worker.take();
         if let Some(current) = current {

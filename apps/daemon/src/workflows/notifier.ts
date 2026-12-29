@@ -18,8 +18,7 @@ export interface WorkflowPushPayload {
 
 /**
  * A gate waiting for the person: the push deep-links to the run with the gate
- * selected. `workflowId`/`runId` are the gate's own run (a sub-workflow's child run for a gate inside
- * one); `rootRunId` names the top-level run then.
+ * selected. `workflowId`/`runId` are the gate's own run (a sub-workflow's child run for a gate inside one).
  */
 export interface WorkflowGatePushPayload extends WorkflowPushPayload {
   gateId: string;

@@ -32,7 +32,7 @@ fn two_passes(text: &str) -> String {
 }
 
 fn decider(prompt: Value, chain: Value) -> ReviewerDecider {
-    ReviewerDecider { prompt: json::from_value(prompt).unwrap(), chain: json::from_value(chain).unwrap(), profile_id: None, max_minutes: 60 }
+    ReviewerDecider { prompt: json::from_value(prompt).unwrap(), chain: json::from_value(chain).unwrap(), profile_id: None }
 }
 fn text_of(prompt: &AgentPrompt) -> &str {
     match prompt {

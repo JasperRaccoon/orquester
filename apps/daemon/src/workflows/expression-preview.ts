@@ -138,11 +138,6 @@ function nodeReferences(templates: readonly string[]): { all: boolean; names: Se
   return { all, names, roots, branch };
 }
 
-/** The run's record of a block (its `pass` / `loopFeedback`), when a run is read. */
-function previewBlockOf(run: WorkflowRun | undefined, nodeId: string): WorkflowBlockRun | undefined {
-  return run?.blocks[nodeId];
-}
-
 /** engine.ts `handleOf`: the handle a finished block left by. */
 function handleOf(state: Pick<BlockState, "handle" | "status">): string | undefined {
   return state.handle ?? (state.status === "succeeded" ? "success" : state.status === "failed" ? "error" : undefined);
@@ -281,7 +276,7 @@ export async function previewExpressions(input: ExpressionPreviewInput): Promise
     ) as ReturnType<NodeExecutionContext["expressionContext"]>["project"],
     workflow: redactValues({ id: workflow.id, name: workflow.name }, redactor) as ReturnType<NodeExecutionContext["expressionContext"]>["workflow"],
     // engine.ts loopNamespace: the block's pass in the run read, and the feedback that pass got.
-    loop: loopNamespace(node ? previewBlockOf(run, node.id) : undefined)
+    loop: loopNamespace(node ? run?.blocks[node.id] : undefined)
   };
   if (redacted.loop?.feedback !== undefined) redacted.loop.feedback = redactor.text(redacted.loop.feedback);
   const context: ExpressionContext = { ...redacted, secrets: placeholders };

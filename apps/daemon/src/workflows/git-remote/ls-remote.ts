@@ -1,6 +1,8 @@
 // `git ls-remote --symref` output, parsed (branches and tags are polled with
 // ls-remote — any provider, no REST quota).
 
+import { isFullSha } from "./clone-ref.ts";
+
 /** A remote's branches and tags as `git ls-remote` reports them. */
 export interface LsRemoteResult {
   /** Branch name (without `refs/heads/`) → the commit it points at. */
@@ -14,8 +16,6 @@ export interface LsRemoteResult {
   /** The branch the remote's HEAD names (`ref: refs/heads/<b>\tHEAD`), when it was asked for. */
   defaultBranch?: string;
 }
-
-const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i;
 
 /**
  * Parse `git ls-remote [--symref]` stdout. Lines are `<sha>\t<ref>` plus, with `--symref`,
@@ -48,7 +48,7 @@ export function parseLsRemote(stdout: string): LsRemoteResult {
       }
       continue;
     }
-    if (!SHA.test(left)) {
+    if (!isFullSha(left)) {
       continue;
     }
     const sha = left.toLowerCase();

@@ -51,8 +51,8 @@ function minutesLeft(deadlineAt: Date, now: Date): number {
   return Math.max(1, Math.min(WORKFLOW_LIMITS.agentMaxMinutes.max, left));
 }
 
-/** The synthetic agent node (exported for tests). */
-export function reviewerNode(input: Pick<ReviewerRunInput, "ctx" | "decider" | "gate" | "mode" | "deadlineAt">, now: Date): Extract<WorkflowNode, { type: "agent" }> {
+/** The synthetic agent node. */
+function reviewerNode(input: Pick<ReviewerRunInput, "ctx" | "decider" | "gate" | "mode" | "deadlineAt">, now: Date): Extract<WorkflowNode, { type: "agent" }> {
   const { ctx, decider, gate, mode } = input;
   const maxMinutes = minutesLeft(input.deadlineAt, now);
   const config: AgentBlockConfig = agentConfigSchema.parse({

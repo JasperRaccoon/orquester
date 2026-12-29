@@ -32,13 +32,12 @@ pub struct ReviewerDecider {
     pub prompt: AgentPrompt,
     pub chain: Vec<AgentChainEntry>,
     pub profile_id: Option<String>,
-    pub max_minutes: i64,
 }
 impl ReviewerDecider {
     /// The decider, when it is an agent (TS: `decider.kind === "agent"`).
     pub fn of(decider: &WorkflowGateDecider) -> Option<Self> {
-        let WorkflowGateDecider::Agent { prompt, chain, profile_id, max_minutes, .. } = decider else { return None };
-        Some(Self { prompt: prompt.clone(), chain: chain.clone(), profile_id: profile_id.clone(), max_minutes: *max_minutes })
+        let WorkflowGateDecider::Agent { prompt, chain, profile_id, .. } = decider else { return None };
+        Some(Self { prompt: prompt.clone(), chain: chain.clone(), profile_id: profile_id.clone() })
     }
 }
 

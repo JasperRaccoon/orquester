@@ -19,7 +19,7 @@ use rt::json::Value;
 use rt::str16;
 use std::ops::Deref;
 
-/// Feedback longer than this (UTF-16 units) is cut (a gate comment has no limit of its own).
+/// Feedback longer than this (UTF-16 units) is cut (a pinned gate's comment has no limit of its own).
 const MAX_FEEDBACK_CHARS: usize = 8_000;
 
 const INTERRUPTED_MESSAGE: &str = "A loop ran this block again before it finished.";

@@ -3,7 +3,7 @@ import { describe, test } from "node:test";
 
 import type { Workflow } from "@orquester/api";
 
-import type { NodeExecutionContext, NodeExecutorRegistry, NodeResult } from "./contracts.ts";
+import type { NodeExecutionContext, NodeExecutorRegistry, NodeResult, PersistedRun } from "./contracts.ts";
 import { createHttpExecutor } from "./nodes/http.ts";
 import {
   controlledExecutor,
@@ -40,6 +40,40 @@ function restartable(workflows: Workflow[]) {
       return createHarness({ ...shared, executors });
     }
   };
+}
+
+/** The run on disk the parent's block started. */
+function childOf(store: InMemoryRunStore, runId: string, nodeId: string): PersistedRun {
+  return [...store.runs.values()].find((run) => run.parentRunId === runId && run.triggerPayload?.kind === "subworkflow" && run.triggerPayload.parentNodeId === nodeId)!;
+}
+
+/** Rewinds the block to "running, with nothing recorded of what it did". */
+async function cutOff(store: InMemoryRunStore, runId: string, nodeId: string): Promise<void> {
+  const saved = (await store.load(runId))!;
+  const block = saved.blocks[nodeId]!;
+  block.status = "running";
+  delete block.output;
+  delete block.handle;
+  delete block.endedAt;
+  delete block.waitingOn;
+  await store.save(saved);
+}
+
+/** Rewinds an ended run to "running". */
+async function reopen(store: InMemoryRunStore, runId: string): Promise<void> {
+  const saved = (await store.load(runId))!;
+  saved.status = "running";
+  delete saved.endedAt;
+  await store.save(saved);
+}
+
+/** Re-keys the child as an older build recorded it: a minted id, no `parentAttempt`. */
+function makeLegacy(store: InMemoryRunStore, runId: string, nodeId: string): void {
+  const child = childOf(store, runId, nodeId);
+  store.runs.delete(child.id);
+  delete child.parentAttempt;
+  child.id = "legacy-child";
+  store.runs.set(child.id, child);
 }
 
 // A run store whose writes can be held, so the stop is still in progress when the block persists.
@@ -408,16 +442,8 @@ describe("engine: resume after a restart", () => {
     await first.engine.waitForRun(runId!);
     await first.engine.stop();
     // Rewind the parent to "S launched its child but died before recording it".
-    const saved = (await env.shared.runStore.load(runId!))!;
-    saved.status = "running";
-    delete saved.endedAt;
-    const s = saved.blocks.S!;
-    s.status = "running";
-    delete s.output;
-    delete s.handle;
-    delete s.endedAt;
-    delete s.waitingOn;
-    await env.shared.runStore.save(saved);
+    await cutOff(env.shared.runStore, runId!, "S");
+    await reopen(env.shared.runStore, runId!);
     const code = scripted("code");
     const second = env.boot({ code });
     await second.engine.resume();
@@ -469,23 +495,9 @@ describe("engine: resume after a restart", () => {
     const { runId } = await first.engine.run("p", {});
     await first.engine.waitForRun(runId!);
     await first.engine.stop();
-    // Re-key the child as an older build recorded it: a minted id, no parentAttempt.
-    const child = [...env.shared.runStore.runs.values()].find((run) => run.parentRunId === runId && run.triggerPayload?.kind === "subworkflow" && run.triggerPayload.parentNodeId === "S")!;
-    const bound = child.id;
-    env.shared.runStore.runs.delete(bound);
-    delete child.parentAttempt;
-    child.id = "legacy-child";
-    env.shared.runStore.runs.set(child.id, child);
-    const saved = (await env.shared.runStore.load(runId!))!;
-    const s = saved.blocks.S!;
-    s.status = "running";
-    delete s.output;
-    delete s.handle;
-    delete s.endedAt;
-    delete s.waitingOn;
-    saved.status = "running";
-    delete saved.endedAt;
-    await env.shared.runStore.save(saved);
+    makeLegacy(env.shared.runStore, runId!, "S");
+    await cutOff(env.shared.runStore, runId!, "S");
+    await reopen(env.shared.runStore, runId!);
     const code = scripted("code");
     const second = env.boot({ code });
     await second.engine.resume();
@@ -495,14 +507,7 @@ describe("engine: resume after a restart", () => {
   });
 
   test("whether the attempt started a child cannot be read: the block is interrupted, never re-run — even with retries left", async () => {
-    class FailingLookupStore extends InMemoryRunStore {
-      failing = false;
-      override async exists(runId: string): Promise<boolean> {
-        if (this.failing) throw new Error("EIO");
-        return super.exists(runId);
-      }
-    }
-    const runStore = new FailingLookupStore();
+    const runStore = new InMemoryRunStore();
     const env = restartable([
       workflow("p", [T(), node("S", "workflow", { workflowId: "c" }, { retry: { maxTries: 3, delaySeconds: 0 } })], [edge("T", "S")]),
       workflow("c", [T(), node("X", "code")], [edge("T", "X")])
@@ -512,17 +517,11 @@ describe("engine: resume after a restart", () => {
     const { runId } = await first.engine.run("p", {});
     await first.engine.waitForRun(runId!);
     await first.engine.stop();
-    const saved = (await runStore.load(runId!))!;
-    const s = saved.blocks.S!;
-    s.status = "running";
-    delete s.output;
-    delete s.handle;
-    delete s.endedAt;
-    delete s.waitingOn;
-    saved.status = "running";
-    delete saved.endedAt;
-    await runStore.save(saved);
-    runStore.failing = true;
+    await cutOff(runStore, runId!, "S");
+    await reopen(runStore, runId!);
+    runStore.exists = async () => {
+      throw new Error("EIO");
+    };
     const code = scripted("code");
     const second = createHarness({ ...shared, executors: { code } });
     await second.engine.resume();
@@ -536,14 +535,7 @@ describe("engine: resume after a restart", () => {
   });
 
   test("a failed child lookup fails the run only after its children are linked: a sibling block's live child is cancelled with it", async () => {
-    class FailingLookupStore extends InMemoryRunStore {
-      failFor: string | null = null;
-      override async exists(runId: string): Promise<boolean> {
-        if (runId === this.failFor) throw new Error("EIO");
-        return super.exists(runId);
-      }
-    }
-    const runStore = new FailingLookupStore();
+    const runStore = new InMemoryRunStore();
     const env = restartable([
       workflow("p", [T(), node("S1", "workflow", { workflowId: "c1" }), node("S2", "workflow", { workflowId: "c2" })], [edge("T", "S1"), edge("T", "S2")]),
       workflow("c1", [T(), node("X", "code")], [edge("T", "X")]),
@@ -554,19 +546,17 @@ describe("engine: resume after a restart", () => {
     const { runId } = await first.engine.run("p", {});
     await flush();
     await flush();
-    const c2Run = [...runStore.runs.values()].find((run) => run.parentRunId === runId && run.triggerPayload?.kind === "subworkflow" && run.triggerPayload.parentNodeId === "S2")!.id;
+    const c2Run = childOf(runStore, runId!, "S2").id;
     assert.equal((await runStore.load(c2Run))!.status, "running", "S2's child waits on its timer");
     await first.engine.stop();
     // S1 cut off as "running, child unrecorded"; its lookup will fail.
-    const saved = (await runStore.load(runId!))!;
-    const s1 = saved.blocks.S1!;
-    s1.status = "running";
-    delete s1.output;
-    delete s1.handle;
-    delete s1.endedAt;
-    delete s1.waitingOn;
-    await runStore.save(saved);
-    runStore.failFor = [...runStore.runs.values()].find((run) => run.parentRunId === runId && run.triggerPayload?.kind === "subworkflow" && run.triggerPayload.parentNodeId === "S1")!.id;
+    await cutOff(runStore, runId!, "S1");
+    const unreadable = childOf(runStore, runId!, "S1").id;
+    const { exists } = runStore;
+    runStore.exists = async (id) => {
+      if (id === unreadable) throw new Error("EIO");
+      return exists.call(runStore, id);
+    };
     const second = createHarness({ ...shared, executors: { code: scripted("code") } });
     await second.engine.resume();
     assert.equal((await second.engine.waitForRun(runId!)).status, "failed");
@@ -576,12 +566,10 @@ describe("engine: resume after a restart", () => {
   });
 
   test("runChild cannot tell whether the attempt's child exists: the block fails interrupted, never retried, no child started", async () => {
-    class FailingLookupStore extends InMemoryRunStore {
-      override async exists(): Promise<boolean> {
-        throw new Error("EIO");
-      }
-    }
-    const runStore = new FailingLookupStore();
+    const runStore = new InMemoryRunStore();
+    runStore.exists = async () => {
+      throw new Error("EIO");
+    };
     const env = restartable([
       workflow("p", [T(), node("S", "workflow", { workflowId: "c" }, { retry: { maxTries: 3, delaySeconds: 0 } })], [edge("T", "S")]),
       workflow("c", [T(), node("X", "code")], [edge("T", "X")])
@@ -614,22 +602,9 @@ describe("engine: resume after a restart", () => {
     const { runId } = await first.engine.run("p", {});
     await first.engine.waitForRun(runId!);
     await first.engine.stop();
-    const child = [...runStore.runs.values()].find((run) => run.parentRunId === runId && run.triggerPayload?.kind === "subworkflow" && run.triggerPayload.parentNodeId === "S")!;
-    const bound = child.id;
-    runStore.runs.delete(bound);
-    delete child.parentAttempt;
-    child.id = "legacy-child";
-    runStore.runs.set(child.id, child);
-    const saved = (await runStore.load(runId!))!;
-    const s = saved.blocks.S!;
-    s.status = "running";
-    delete s.output;
-    delete s.handle;
-    delete s.endedAt;
-    delete s.waitingOn;
-    saved.status = "running";
-    delete saved.endedAt;
-    await runStore.save(saved);
+    makeLegacy(runStore, runId!, "S");
+    await cutOff(runStore, runId!, "S");
+    await reopen(runStore, runId!);
     runStore.unreadable = "legacy-child";
     const code = scripted("code");
     const second = createHarness({ ...shared, executors: { code } });
