@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { createWriteStream, existsSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { link, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
@@ -18,18 +18,15 @@ import type {
   FsUploadResponse
 } from "@orquester/api";
 import { hostToBoxPath } from "@orquester/api";
-import { createDefaultClientConfig, createDefaultDaemonConfig } from "@orquester/config";
 import yauzl from "yauzl";
 
-import { createServer } from "../../../index.ts";
 import { onPath } from "../../../archive.ts";
+import { testServer } from "../../../server-testing.ts";
 import { boxDiskConnection, fakeBoxRegistry, type BoxDiskConnection } from "./test-box.ts";
 
 // Every /api/fs route for a path inside a box project, through createServer (inject only,
 // nothing listens). The project's host stub stays EMPTY: every file lives on the "box disk"
 // (boxDiskConnection), so an answer can only have come through the box link.
-
-type CreateServerArgs = Parameters<typeof createServer>;
 
 const PARQUET_FIXTURE =
   "UEFSMRUAFdQBFdQBLBUyFQAVBhUGHAAAAAIAAAAyAQAAAAABAAAAAgAAAAMAAAAEAAAABQAAAAYAAAAHAAAACAAAAAkAAAAKAAAACwAAAAwAAAANAAAADgAAAA8AAAAQAAAAEQAAABIAAAATAAAAFAAAABUAAAAWAAAAFwAAABgAAAAVABWABBWABCwVMhUAFQYVBhwAAAACAAAAMgEGAAAAcm93LTAwBgAAAHJvdy0wMQYAAAByb3ctMDIGAAAAcm93LTAzBgAAAHJvdy0wNAYAAAByb3ctMDUGAAAAcm93LTA2BgAAAHJvdy0wNwYAAAByb3ctMDgGAAAAcm93LTA5BgAAAHJvdy0xMAYAAAByb3ctMTEGAAAAcm93LTEyBgAAAHJvdy0xMwYAAAByb3ctMTQGAAAAcm93LTE1BgAAAHJvdy0xNgYAAAByb3ctMTcGAAAAcm93LTE4BgAAAHJvdy0xOQYAAAByb3ctMjAGAAAAcm93LTIxBgAAAHJvdy0yMgYAAAByb3ctMjMGAAAAcm93LTI0FQAV1AEV1AEsFTIVABUGFQYcAAAAAgAAADIBGQAAABoAAAAbAAAAHAAAAB0AAAAeAAAAHwAAACAAAAAhAAAAIgAAACMAAAAkAAAAJQAAACYAAAAnAAAAKAAAACkAAAAqAAAAKwAAACwAAAAtAAAALgAAAC8AAAAwAAAAMQAAABUAFYAEFYAELBUyFQAVBhUGHAAAAAIAAAAyAQYAAAByb3ctMjUGAAAAcm93LTI2BgAAAHJvdy0yNwYAAAByb3ctMjgGAAAAcm93LTI5BgAAAHJvdy0zMAYAAAByb3ctMzEGAAAAcm93LTMyBgAAAHJvdy0zMwYAAAByb3ctMzQGAAAAcm93LTM1BgAAAHJvdy0zNgYAAAByb3ctMzcGAAAAcm93LTM4BgAAAHJvdy0zOQYAAAByb3ctNDAGAAAAcm93LTQxBgAAAHJvdy00MgYAAAByb3ctNDMGAAAAcm93LTQ0BgAAAHJvdy00NQYAAAByb3ctNDYGAAAAcm93LTQ3BgAAAHJvdy00OAYAAAByb3ctNDkVBBk8NQAYBnNjaGVtYRUEABUCJQIYAmlkABUMJQIYBG5hbWUlAEwcAAAAFmQZLBksJgAcFQIZJQYAGRgCaWQVABYyFv4BFv4BJghJHBUAFQAVAgA8KQYZJgAyAAAAJgAcFQwZJQYAGRgEbmFtZRUAFjIWqgQWqgQmhgJJHBUAFQAVAgA8FqwCGQYZJgAyAAAAFqgGFjImCBaoBgAZLCYAHBUCGSUGABkYAmlkFQAWMhb+ARb+ASawBkkcFQAVABUCADwpBhkmADIAAAAmABwVDBklBgAZGARuYW1lFQAWMhaqBBaqBCauCEkcFQAVABUCADwWrAIZBhkmADIAAAAWqAYWMiawBhaoBgAoIHBhcnF1ZXQtY3BwLWFycm93IHZlcnNpb24gMjUuMC4wGSwcAAAcAAAANgEAAFBBUjE=";
@@ -45,7 +42,7 @@ interface Harness {
   connection: BoxDiskConnection;
   registry: ReturnType<typeof fakeBoxRegistry>;
   closed: string[];
-  inject: ReturnType<typeof createServer>["inject"];
+  inject: ReturnType<typeof testServer>["inject"];
   /** Write a file in the box project (relative path). */
   put(rel: string, content: string | Buffer): Promise<string>;
   /** Read a file from the box project (relative path). */
@@ -72,26 +69,12 @@ async function harness(t: test.TestContext, options: { windows?: boolean; env?: 
   await mkdir(boxProject, { recursive: true });
   const registry = fakeBoxRegistry({ projectPath, connection });
   const closed: string[] = [];
-  const services = {
+  const app = testServer(workspacesDir, {
     boxRegistry: registry,
     sessions: { closeByProjectPrefix: (path: string) => closed.push(path) },
     browsers: { closeForProject: async () => undefined },
     desktops: { closeForProject: async () => undefined }
-  } as unknown as CreateServerArgs[4];
-  const resolved = {
-    daemonDir: join(root, "daemon"),
-    workspacesDir,
-    workspacesMetaFile: join(root, "daemon", "workspaces.json"),
-    fsRoot: workspacesDir
-  } as unknown as CreateServerArgs[1];
-  const app = createServer(
-    createDefaultDaemonConfig({ env: {} }),
-    resolved,
-    createDefaultClientConfig(join(root, "daemon.sock")),
-    createWriteStream("/dev/null"),
-    services,
-    { mode: "local" }
-  );
+  }, "local");
   t.after(async () => {
     await app.close();
     await rm(root, { recursive: true, force: true });

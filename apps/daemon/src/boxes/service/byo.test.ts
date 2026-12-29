@@ -12,7 +12,7 @@ import { byoAdapter } from "../providers/byo.ts";
 import { localBoxConnection } from "../testing.ts";
 import { BoxError } from "./errors.ts";
 import { PairingThrottle } from "./byo.ts";
-import { isolatedBoxConnection, testBoxService, testClock } from "./testing.ts";
+import { isolatedBoxConnection, testBoxService, testClock, until } from "./testing.ts";
 
 async function tempDir(t: test.TestContext): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), "orq-byo-"));
@@ -35,19 +35,6 @@ async function setup(t: test.TestContext) {
 }
 
 const codeOf = (command: string): string => /\/api\/boxes\/pair\/([A-Za-z0-9_-]+) \| sh$/.exec(command)![1]!;
-
-/** Resolves once the record satisfies `predicate` (checked on every change). */
-function until(service: Awaited<ReturnType<typeof setup>>["service"], boxId: string, predicate: () => boolean): Promise<void> {
-  return new Promise((resolve) => {
-    if (predicate()) return resolve();
-    const off = service.registry.onChange((id) => {
-      if (id === boxId && predicate()) {
-        off();
-        resolve();
-      }
-    });
-  });
-}
 
 test("Add your machine: a pairing record and a one-time command; only the code's hash is stored", async (t) => {
   const { service, base } = await setup(t);
@@ -189,7 +176,7 @@ test("first connect pairs the machine; it is offline while away and ready when b
   const pairing = await service.byo.add({ kind: "linux", name: "Box" });
   const id = pairing.box.id;
   hub.connect(id, localBoxConnection({ boxId: id, sys: { kvm: true } }));
-  await until(service, id, () => service.registry.get(id)?.state === "ready");
+  await until(service, () => service.registry.get(id)?.state === "ready");
   const ready = service.registry.summary(id)!;
   assert.equal(ready.purpose, "machine");
   assert.equal(ready.os, "linux");
@@ -197,13 +184,13 @@ test("first connect pairs the machine; it is offline while away and ready when b
   assert.ok(ready.readyAt);
 
   hub.disconnect(id);
-  await until(service, id, () => service.registry.get(id)?.state === "offline");
+  await until(service, () => service.registry.get(id)?.state === "offline");
   await service.reconcileNow();
   assert.equal(service.registry.get(id)?.state, "offline", "the reconciler leaves an away machine alone");
   assert.deepEqual(hub.revoked, []);
 
   hub.connect(id, localBoxConnection({ boxId: id }));
-  await until(service, id, () => service.registry.get(id)?.state === "ready");
+  await until(service, () => service.registry.get(id)?.state === "ready");
   await assert.rejects(service.destroyBox(id, "deleted"), (error: unknown) => error instanceof BoxError && error.status === 409 && error.code === "BOX_INVALID_REQUEST", "an idle machine is removed, not destroyed");
 });
 
@@ -222,7 +209,7 @@ test("a project on the owner's own machine: setup's Node.js install leaves syste
     return exec({ ...options, command: "exit 0" });
   };
   hub.connect(id, connection);
-  await until(service, id, () => service.registry.get(id)?.state === "ready");
+  await until(service, () => service.registry.get(id)?.state === "ready");
   const workspaceDir = join(base, "workspaces", "acme");
   await mkdir(workspaceDir, { recursive: true });
   await service.projects.create({
@@ -242,7 +229,7 @@ test("a chat borrows an idle machine (provider byo) and destroying it gives it b
   const id = pairing.box.id;
   const connection = localBoxConnection({ boxId: id });
   hub.connect(id, connection);
-  await until(service, id, () => service.registry.get(id)?.state === "ready");
+  await until(service, () => service.registry.get(id)?.state === "ready");
 
   const lent = await service.createTemporaryBox({ threadId: "chat-1", kind: "linux", provider: "byo", lifetimeMinutes: 30, purposeNote: "run the tests" });
   assert.equal(lent.id, id, "the machine itself, not a new box");
@@ -269,7 +256,7 @@ test("a machine used for device simulators is never lent to a chat or a project"
   const pairing = await service.byo.add({ kind: "linux", name: "Box" });
   const id = pairing.box.id;
   hub.connect(id, localBoxConnection({ boxId: id }));
-  await until(service, id, () => service.registry.get(id)?.state === "ready");
+  await until(service, () => service.registry.get(id)?.state === "ready");
   await service.byo.update(id, { deviceHost: true });
   await assert.rejects(
     service.createTemporaryBox({ threadId: "chat-1", kind: "linux", provider: "byo", lifetimeMinutes: 10, purposeNote: "x" }),
@@ -285,7 +272,7 @@ test("a chat's lease past its time limit is released by the reconciler", async (
   const pairing = await service.byo.add({ kind: "linux", name: "Box" });
   const id = pairing.box.id;
   hub.connect(id, localBoxConnection({ boxId: id }));
-  await until(service, id, () => service.registry.get(id)?.state === "ready");
+  await until(service, () => service.registry.get(id)?.state === "ready");
   await service.createTemporaryBox({ threadId: "chat-1", kind: "linux", provider: "byo", lifetimeMinutes: 10, purposeNote: "x" });
   advance(11 * 60_000);
   await service.reconcileNow();
@@ -320,7 +307,7 @@ test("Remove machine: a connected one uninstalls its service first; its credenti
     return exec({ command: "sh", args: ["-c", "echo 'orq-leftover: /etc/systemd/system/tailscaled.service.d/orquester-oom.conf'; exit 3"] });
   };
   hub.connect(id, connection);
-  await until(service, id, () => service.registry.get(id)?.state === "ready");
+  await until(service, () => service.registry.get(id)?.state === "ready");
 
   assert.deepEqual(await service.byo.remove(id), { uninstalled: true, leftovers: ["/etc/systemd/system/tailscaled.service.d/orquester-oom.conf"] });
   assert.deepEqual(execs.map((options) => [options.command, options.args?.[1]]), [["sh", byoUnpairCleanupScript()]]);

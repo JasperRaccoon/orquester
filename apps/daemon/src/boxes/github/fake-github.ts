@@ -6,6 +6,7 @@
  * a cancel that does not land).
  */
 
+import type { TestContext } from "node:test";
 import { parse } from "yaml";
 
 export interface FakeRun {
@@ -255,4 +256,18 @@ export class FakeGithub {
     }
     return this.json(404, { message: "Not Found" });
   }
+}
+
+/** Run a promise whose waits use mocked setTimeout: flush I/O, then advance the clock, until it settles. */
+export async function drive<T>(t: TestContext, promise: Promise<T>): Promise<T> {
+  let settled = false;
+  promise.then(
+    () => (settled = true),
+    () => (settled = true)
+  );
+  while (!settled) {
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    if (!settled) t.mock.timers.tick(1000);
+  }
+  return promise;
 }

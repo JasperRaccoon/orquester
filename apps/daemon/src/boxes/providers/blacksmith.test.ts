@@ -4,7 +4,7 @@ import { parse as parseYaml } from "yaml";
 
 import { buildBootstrap } from "../bootstrap/bootstrap.ts";
 import type { ProviderCreateRequest } from "../contracts.ts";
-import { FakeGithub } from "../github/fake-github.ts";
+import { drive, FakeGithub } from "../github/fake-github.ts";
 import {
   BLACKSMITH_DEVICE_CACHE_WORKFLOW_PATH,
   BLACKSMITH_WORKFLOW_PATH,
@@ -15,20 +15,6 @@ import { BLACKSMITH_ADAPTER, deviceCacheWarmStatus, dispatchDeviceCacheWarm } fr
 const TOKEN = "ghp_TESTTOKEN0123456789";
 const signal = new AbortController().signal;
 const credentials = { githubToken: TOKEN, org: "Org", repo: "Org/orquester-macos-boxes" };
-
-/** Run a promise whose waits use mocked setTimeout: flush I/O, then advance the clock, until it settles. */
-async function drive<T>(t: test.TestContext, promise: Promise<T>): Promise<T> {
-  let settled = false;
-  promise.then(
-    () => (settled = true),
-    () => (settled = true)
-  );
-  while (!settled) {
-    await new Promise<void>((resolve) => setImmediate(resolve));
-    if (!settled) t.mock.timers.tick(2000);
-  }
-  return promise;
-}
 
 function setUp(t: test.TestContext): FakeGithub {
   const github = new FakeGithub({ token: TOKEN, org: "Org" });

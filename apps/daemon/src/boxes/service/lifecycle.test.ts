@@ -13,7 +13,7 @@ import { localBoxConnection } from "../testing.ts";
 import { BoxError } from "./errors.ts";
 import { DESTROY_RETRY_MS } from "./reconciler.ts";
 import type { BoxHostingAccounts } from "./settings.ts";
-import { connectProvider, FakeAdapter, isolatedBoxConnection, testBoxService, testClock } from "./testing.ts";
+import { connectProvider, FakeAdapter, isolatedBoxConnection, testBoxService, testClock, until } from "./testing.ts";
 
 async function tempDir(t: test.TestContext, prefix: string): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), prefix));
@@ -650,15 +650,7 @@ test("disconnect → unreachable after the window → ready on reconnect", async
   hub.connect(box.id, connection);
   await service.settled();
   // The connection change is recorded asynchronously; wait for its store write.
-  await new Promise<void>((resolve) => {
-    if (service.registry.get(box.id)!.state === "ready") return resolve();
-    const off = service.registry.onChange((id) => {
-      if (id === box.id && service.registry.get(box.id)!.state === "ready") {
-        off();
-        resolve();
-      }
-    });
-  });
+  await until(service, () => service.registry.get(box.id)!.state === "ready");
   assert.equal(service.registry.get(box.id)!.stateReason, null);
 });
 
@@ -803,14 +795,7 @@ test("with the plugin off, live boxes stay managed: the reconciler still enforce
   const box = await service.createTemporaryBox({ threadId: "t", kind: "linux", lifetimeMinutes: 30, purposeNote: "x" });
   setEnabled(false);
   now += 31 * 60_000;
-  const destroyed = new Promise<void>((resolve) => {
-    const off = service.registry.onChange((id) => {
-      if (id === box.id && service.registry.get(id)?.state === "destroyed") {
-        off();
-        resolve();
-      }
-    });
-  });
+  const destroyed = until(service, () => service.registry.get(box.id)?.state === "destroyed");
   // Turning the plugin off drops every box's link: the reconciler takes a look.
   hub.disconnect(box.id);
   await destroyed;

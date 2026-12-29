@@ -312,6 +312,18 @@ export function testBoxService(options: TestServiceOptions): TestService {
   };
 }
 
+/** Resolves once `done` holds, checked at the call and on every record change. */
+export function until(service: BoxService, done: () => boolean): Promise<void> {
+  return new Promise((resolve) => {
+    if (done()) return resolve();
+    const off = service.registry.onChange(() => {
+      if (!done()) return;
+      off();
+      resolve();
+    });
+  });
+}
+
 /** Store a provider's credentials straight through the service (validated by the fake adapter). */
 export async function connectProvider(service: BoxService, adapter: FakeAdapter): Promise<void> {
   await service.settings.setCredentials(adapter.id, { credentials: { apiKey: adapter.validKey } });

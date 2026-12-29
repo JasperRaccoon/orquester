@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { parse } from "yaml";
 
+import { installFetch } from "../providers/fixtures/vm-replay.ts";
 import {
   cancelRun,
   dispatchBoxRun,
@@ -14,7 +15,7 @@ import {
   listRecentRuns,
   waitWorkflowReady
 } from "./control-repo.ts";
-import { FakeGithub } from "./fake-github.ts";
+import { drive, FakeGithub } from "./fake-github.ts";
 import {
   BLACKSMITH_DEVICE_CACHE_WORKFLOW_FILE,
   BLACKSMITH_DEVICE_CACHE_WORKFLOW_PATH,
@@ -26,27 +27,9 @@ import {
 const TOKEN = "ghp_TESTTOKEN0123456789";
 const signal = new AbortController().signal;
 
-const fetchMocks = new WeakMap<test.TestContext, test.Mock<typeof fetch>>();
-
 function call(t: test.TestContext, github: FakeGithub) {
-  const mocked = fetchMocks.get(t);
-  if (mocked) mocked.mock.mockImplementation(github.fetch);
-  else fetchMocks.set(t, t.mock.method(globalThis, "fetch", github.fetch));
+  installFetch(t, github.fetch);
   return { token: TOKEN, signal };
-}
-
-/** Run a promise whose waits use mocked setTimeout: flush I/O, then advance the clock, until it settles. */
-async function drive<T>(t: test.TestContext, promise: Promise<T>): Promise<T> {
-  let settled = false;
-  promise.then(
-    () => (settled = true),
-    () => (settled = true)
-  );
-  while (!settled) {
-    await new Promise<void>((resolve) => setImmediate(resolve));
-    if (!settled) t.mock.timers.tick(1000);
-  }
-  return promise;
 }
 
 const inputs = {
