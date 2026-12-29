@@ -12,6 +12,7 @@ import type { Root } from "react-dom/client";
 import { SECRET_FILES_CHANGED, type SecretFileCandidatesResponse, type SecretVaultDetail } from "@orquester/api";
 
 import type { ApiClient } from "../../lib/api-client";
+import { type Deferred, deferred } from "../../lib/deferred.test-helpers";
 import { buttonNamed, click, installDom, type } from "../../testing/dom";
 
 let act: typeof import("react-dom/test-utils").act;
@@ -96,25 +97,17 @@ const VAULT: SecretVaultDetail = {
   ]
 };
 
-interface Pending {
+interface Pending extends Deferred<unknown> {
   name: string;
   args: unknown[];
-  resolve: (value: unknown) => void;
-  reject: (error: unknown) => void;
-  promise: Promise<unknown>;
 }
 
 function fakeApi() {
   const calls: Pending[] = [];
   const call = (name: string) => (...args: unknown[]) => {
-    let resolve!: Pending["resolve"];
-    let reject!: Pending["reject"];
-    const promise = new Promise<unknown>((res, rej) => {
-      resolve = res;
-      reject = rej;
-    });
-    calls.push({ name, args, resolve, reject, promise });
-    return promise;
+    const answer = deferred<unknown>();
+    calls.push({ name, args, ...answer });
+    return answer.promise;
   };
   const api = {
     connection: { id: "c1" },
