@@ -482,6 +482,29 @@ describe("codex session — approvals", () => {
     );
   });
 
+  it("a request that lacks its questions is refused, and one with odd fields still gets its card", async () => {
+    const r = rig({
+      turns: [
+        { kind: "server-request", method: "item/tool/requestUserInput", params: {} },
+        {
+          kind: "server-request",
+          method: "item/commandExecution/requestApproval",
+          params: { command: 5, reason: " why ", availableDecisions: [3, "accept"] }
+        }
+      ]
+    });
+    await r.session.start();
+    await r.session.sendTurn({ input: "x", attachments: [], interactionMode: "default" });
+    await r.events.waitForType("turn.completed");
+    const refusal = r.received().find((frame) => frame.error !== undefined);
+    assert.deepEqual(refusal?.error, { code: -32602, message: "no answerable questions in the request" });
+    await r.session.sendTurn({ input: "x", attachments: [], interactionMode: "default" });
+    const card = await r.events.waitForType("request.opened");
+    const { detail, reason, options, args } = card.payload as { detail?: string; reason?: string; options: { decision: string }[]; args: unknown };
+    assert.deepEqual([detail, reason, options.map((option) => option.decision)], [undefined, "why", ["accept"]]);
+    assert.deepEqual(JSON.parse(JSON.stringify(args)), { command: 5, reason: " why " });
+  });
+
   it("asks the reply-less async questions as a dismissible message-mode card", async () => {
     // The second question path: the answer is an ordinary turn, not a
     // JSON-RPC reply, so there is no pending request.

@@ -142,6 +142,8 @@ export type MockTurnScript =
     }
   | { kind: "mcp-form"; serverName: string; message: string }
   | { kind: "async-questions"; title: string; options: string[] }
+  /** Send this request as it is, and end the turn on the answer. */
+  | { kind: "server-request"; method: string; params: unknown }
   /**
    * Spawn a collab child that keeps running after the parent turn settles —
    * "background work outlives the turn". The child is a separate thread
@@ -610,6 +612,10 @@ async function runTurn(turnId, script) {
         message: script.message,
         requestedSchema: { type: "object", properties: { branch: { type: "string" } } }
       });
+      break;
+    }
+    case "server-request": {
+      await askServerRequest(script.method, script.params);
       break;
     }
     case "async-questions": {

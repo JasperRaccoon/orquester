@@ -22,10 +22,12 @@ import type {
   TurnTokenUsage
 } from "@orquester/api/agent-chat";
 import { HISTORICAL_RAW_SOURCE, IMAGE_GENERATION_ITEM_TYPE, isToolLifecycleItemType } from "@orquester/api/agent-chat";
+import { isRecord } from "@orquester/config/json";
 
 import { stripAttachmentPathLines } from "../attachment-lines.ts";
 import { stripForkHandoff } from "../../orchestration/fork.ts";
 import type { CodexProtocol } from "./_generated/index.ts";
+import { readableItem } from "./frames.ts";
 import { classifyItem, type CodexThreadItem } from "./items.ts";
 import type { RuntimeEventDraft } from "./normalise.ts";
 
@@ -100,13 +102,10 @@ function projectItem(
   turnId: string,
   raw: RuntimeEventRaw
 ): RuntimeEventDraft | null {
-  if (typeof value !== "object" || value === null) {
+  if (!isRecord(value) || typeof value.type !== "string" || typeof value.id !== "string") {
     return null;
   }
-  const item = value as CodexThreadItem;
-  if (typeof item.type !== "string" || typeof item.id !== "string") {
-    return null;
-  }
+  const item = readableItem(value) as CodexThreadItem;
 
   const base = {
     turnId,
@@ -124,7 +123,7 @@ function projectItem(
   // as a snapshot standing in for deltas that never arrived, which is
   // precisely the history case.
   if (item.type === "userMessage") {
-    const text = userMessageText(item.content);
+    const text = userMessageText(item.content ?? []);
     return text === null
       ? null
       : { type: "item.completed", payload: { itemType: "user_message", detail: text }, ...base };
@@ -141,7 +140,7 @@ function projectItem(
             detail: text,
             // The phase rides `data`, not `detail`, because on a history row
             // `detail` is the text. Ingestion keeps the phase on replay.
-            data: { phase: item.phase }
+            data: { phase: value.phase }
           },
           ...base
         };

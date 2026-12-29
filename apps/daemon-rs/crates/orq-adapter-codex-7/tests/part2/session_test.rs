@@ -653,6 +653,28 @@ async fn refuses_a_partially_renderable_question_set_rather_than_answering_half_
     r.stop().await;
 }
 
+/// a request that lacks its questions is refused, and one with odd fields still gets its card
+#[rt::test]
+async fn a_request_that_lacks_its_questions_is_refused_and_one_with_odd_fields_gets_its_card() {
+    let odd = json!({ "command": 5, "reason": " why ", "availableDecisions": [3, "accept"] });
+    let request = |method: &str, params: Value| MockTurnScript::ServerRequest { method: method.to_owned(), params };
+    let r = rig(MockConfig::turns([
+        request("item/tool/requestUserInput", json!({})),
+        request("item/commandExecution/requestApproval", odd),
+    ]));
+    r.start().await;
+    r.send("x").await;
+    r.wait_type(T::TurnCompleted).await;
+    let refusal = r.received().into_iter().find_map(|frame| frame.error);
+    assert_eq!(refusal, Some(json!({ "code": -32602, "message": "no answerable questions in the request" })));
+    r.send("x").await;
+    let card = payload(&*r.wait_type(T::RequestOpened).await);
+    assert_eq!((card.get("detail"), &card["reason"]), (None, &json!("why")));
+    assert_eq!(list_of(&card["options"], "decision"), ["accept"]);
+    assert_eq!(card["args"], json!({ "command": 5, "reason": " why " }));
+    r.stop().await;
+}
+
 /// asks the reply-less async questions as a dismissible message-mode card
 #[rt::test]
 async fn asks_the_reply_less_async_questions_as_a_dismissible_message_mode_card() {

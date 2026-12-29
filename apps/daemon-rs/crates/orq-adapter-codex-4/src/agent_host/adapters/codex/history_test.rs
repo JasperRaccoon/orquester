@@ -240,6 +240,18 @@ fn tolerates_a_malformed_item() {
     assert!(item_types(vec![json!(null), json!("nonsense"), json!(42), json!({}), json!({ "type": "userMessage" })]).is_empty());
 }
 
+/// "an item that lacks a field costs its own row at most, never the history"
+#[test]
+fn an_item_that_lacks_a_field_costs_its_own_row() {
+    let items = vec![
+        json!({ "type": "userMessage", "id": "u1" }),
+        json!({ "type": "agentMessage", "id": "a1", "text": null }),
+        json!({ "type": "commandExecution", "id": "c1", "command": "ls", "status": "completed" }),
+        json!({ "type": "userMessage", "id": "u2", "content": [null, { "type": "text" }, { "type": "text", "text": "hello" }] }),
+    ];
+    assert_eq!(item_types(items), ["command_execution", "user_message"]);
+}
+
 /// "an empty snapshot projects nothing at all"
 #[test]
 fn an_empty_snapshot_projects_nothing() {

@@ -69,6 +69,8 @@ import type {
 } from "@orquester/api/agent-chat";
 import { SESSION_TOOLS_SERVER_NAME, isSessionToolsServerName } from "@orquester/api/agent-chat";
 
+import { isRecord } from "@orquester/config/json";
+
 import { errorText, tomlErrorText } from "../../../error-text.ts";
 import type {
   AdapterContext,
@@ -126,6 +128,7 @@ import {
   codexGoalCarry,
   codexGoalStatusSummary
 } from "./goal.ts";
+import { readableRequest } from "./frames.ts";
 import {
   interactionModeToCollaborationMode,
   normaliseSkillMentions,
@@ -2372,11 +2375,16 @@ export class CodexSession {
       method: request.method,
       payload: request.params
     } as const;
+    const readable: unknown = readableRequest(request.params);
+    const sent = (request.params ?? {}) as Record<string, unknown>;
 
     switch (request.method) {
       case "item/commandExecution/requestApproval": {
-        const params = request.params as CodexProtocol.v2.CommandExecutionRequestApprovalParams;
-        const unknown = unknownAvailableDecisions(params.availableDecisions);
+        const params = readable as CodexProtocol.v2.CommandExecutionRequestApprovalParams;
+        const available = Array.isArray(params.availableDecisions)
+          ? params.availableDecisions.filter((entry) => typeof entry === "string" || isRecord(entry))
+          : null;
+        const unknown = unknownAvailableDecisions(available);
         if (unknown.length > 0) {
           this.emit({
             type: "runtime.warning",
@@ -2395,14 +2403,14 @@ export class CodexSession {
             ? { reason: params.reason.trim() }
             : {}),
           options:
-            approvalOptionsFromAvailableDecisions(params.availableDecisions) ??
+            approvalOptionsFromAvailableDecisions(available) ??
             [...DEFAULT_APPROVAL_OPTIONS],
           args: {
-            command: params.command,
-            cwd: params.cwd,
-            commandActions: params.commandActions,
-            reason: params.reason,
-            kind: params.kind
+            command: sent.command,
+            cwd: sent.cwd,
+            commandActions: sent.commandActions,
+            reason: sent.reason,
+            kind: sent.kind
           },
           raw
         });
@@ -2415,11 +2423,11 @@ export class CodexSession {
         // Much thinner than the command shape and carries NO diff: the diff is
         // on the `item/started` `fileChange` item that precedes it, so a card
         // must be rendered by joining on `itemId` (fixtures README obs. 2).
-        const params = request.params as CodexProtocol.v2.FileChangeRequestApprovalParams;
+        const params = readable as CodexProtocol.v2.FileChangeRequestApprovalParams;
         // THE JOIN: without it the card renders its own type name and
         // the user approves a write they cannot see. A collab child's item is
         // remembered in the child's own bookkeeping, under its namespaced id.
-        const rowItemId = this.rowItemId(params.threadId, params.itemId);
+        const rowItemId = this.rowItemId(params.threadId, params.itemId ?? "");
         const remembered = this.requestsOf(params.threadId, false)?.fileChanges;
         const changes = remembered?.get(rowItemId) ?? [];
         remembered?.delete(rowItemId);
@@ -2436,9 +2444,7 @@ export class CodexSession {
           args: {
             changes,
             grantRoot: params.grantRoot,
-            ...(params.reason !== null && params.reason !== undefined
-              ? { reason: params.reason }
-              : {})
+            ...(sent.reason !== null && sent.reason !== undefined ? { reason: sent.reason } : {})
           },
           raw
         });
@@ -2448,7 +2454,7 @@ export class CodexSession {
       }
 
       case "mcpServer/elicitation/request": {
-        const params = request.params as CodexProtocol.v2.McpServerElicitationRequestParams;
+        const params = readable as CodexProtocol.v2.McpServerElicitationRequestParams;
         if (params.mode !== "form" && params.mode !== "openai/form" && params.mode !== "openaiForm") {
           // `openai/userVerification` and `url` modes are real MCP forms, not
           // approvals, and nothing in this UI can render them. Declining is
@@ -2487,11 +2493,11 @@ export class CodexSession {
         const decision = await this.parkApproval({
           method: request.method,
           threadId: params.threadId,
-          ...(params.turnId !== null ? { turnId: params.turnId } : {}),
+          ...(params.turnId !== null && params.turnId !== undefined ? { turnId: params.turnId } : {}),
           providerRequestId: String(request.id),
           // `message` is the provider's own wording and is the card's title.
           detail: params.message,
-          appName: params.serverName,
+          ...(typeof params.serverName === "string" ? { appName: params.serverName } : {}),
           // `_meta.persist` is the provider telling us which scopes it would
           // accept, so the card never offers one the server would ignore
           // (fixtures README obs. 12).
@@ -2508,35 +2514,36 @@ export class CodexSession {
       }
 
       case "item/permissions/requestApproval": {
-        const params = request.params as CodexProtocol.v2.PermissionsRequestApprovalParams;
+        const params = readable as CodexProtocol.v2.PermissionsRequestApprovalParams;
         const decision = await this.parkApproval({
           method: request.method,
           threadId: params.threadId,
           turnId: params.turnId,
           itemId: params.itemId,
           providerRequestId: String(request.id),
-          ...(params.reason !== null ? { detail: params.reason } : {}),
+          ...(typeof params.reason === "string" ? { detail: params.reason } : {}),
           options: [...DEFAULT_APPROVAL_OPTIONS],
-          args: { permissions: params.permissions, cwd: params.cwd },
+          args: { permissions: sent.permissions, cwd: sent.cwd },
           raw
         });
-        return toPermissionsResponse(decision, params.permissions);
+        return toPermissionsResponse(decision, params.permissions ?? {});
       }
 
       case "item/tool/requestUserInput": {
-        const params = request.params as CodexProtocol.v2.ToolRequestUserInputParams;
-        const questions = toUserInputQuestions(params.questions);
+        const params = readable as CodexProtocol.v2.ToolRequestUserInputParams;
+        const asked = Array.isArray(sent.questions) ? sent.questions.length : 0;
+        const questions = toUserInputQuestions(params.questions ?? []);
         // A **per-question** validation failure maps to
         // `invalidParams`. Answering a partially filtered request would tell
         // the model the dropped question simply did not exist, and it would
         // then proceed on an answer it never got. Refusing the whole request is
         // documented-safe: the server reads it as "the model was refused"
         // (fixtures README obs. 14), never as a protocol violation.
-        if (questions.length !== params.questions.length) {
+        if (questions.length === 0 || questions.length !== asked) {
           throw CodexRequestRefusal.invalidParams(
             questions.length === 0
               ? "no answerable questions in the request"
-              : `${params.questions.length - questions.length} of ${params.questions.length} questions could not be rendered`
+              : `${asked - questions.length} of ${asked} questions could not be rendered`
           );
         }
         const requestId = this.nextRequestId();
@@ -2611,7 +2618,7 @@ export class CodexSession {
       case "account/chatgptAuthTokens/refresh": {
         const box = this.options.box;
         if (box === undefined) throw CodexRequestRefusal.methodNotFound(request.method);
-        const params = request.params as CodexProtocol.v2.ChatgptAuthTokensRefreshParams;
+        const params = readable as CodexProtocol.v2.ChatgptAuthTokensRefreshParams;
         const tokens = await this.boxTokens(box, params.previousAccountId ?? null, this.boxAccessToken);
         return tokens satisfies CodexProtocol.v2.ChatgptAuthTokensRefreshResponse;
       }

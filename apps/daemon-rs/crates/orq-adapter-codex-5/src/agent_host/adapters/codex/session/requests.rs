@@ -224,12 +224,14 @@ impl CodexSession {
 
     /// `item/tool/requestUserInput`: a question card, and its answer in Codex's shape.
     async fn ask_user(&self, params: &Value, provider_request_id: String, raw: RuntimeEventRaw) -> Result<Value> {
-        let asked: Vec<ToolRequestUserInputQuestion> = json::from_value(params.get("questions").cloned().unwrap_or_default())?;
-        let questions = to_user_input_questions(&asked);
+        let asked = json::get_array(params, &["questions"]).map_or(&[][..], Vec::as_slice);
+        let read: Vec<ToolRequestUserInputQuestion> =
+            asked.iter().filter(|question| question.is_object()).filter_map(|question| json::from_ref(question).ok()).collect();
+        let questions = to_user_input_questions(&read);
         // A **per-question** validation failure maps to `invalidParams`. Answering a partially filtered request would tell the model the dropped
         // question simply did not exist, and it would then proceed on an answer it never got. Refusing the whole request is
         // documented-safe: the server reads it as "the model was refused" (fixtures README obs. 14), never as a protocol violation.
-        if questions.len() != asked.len() {
+        if questions.is_empty() || questions.len() != asked.len() {
             return Err(CodexRequestRefusal::invalid_params(if questions.is_empty() {
                 "no answerable questions in the request".to_owned()
             } else {

@@ -331,6 +331,8 @@ pub enum MockTurnScript {
     Elicitation(MockElicitationTurn),
     McpForm(MockMcpFormTurn),
     AsyncQuestions(MockAsyncQuestionsTurn),
+    /// Send this request as it is, and end the turn on the answer.
+    ServerRequest { method: String, params: Value },
     /// Spawn a collab child that keeps running after the parent turn settles: "background work outlives the turn". The child is a separate
     /// thread on the SAME connection, which is what the routing tests need.
     SpawnChild(MockSpawnChildTurn),

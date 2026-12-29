@@ -27,6 +27,7 @@ const ITEM: FrameShape = {
   name: "string",
   namespace: "string?",
   text: "text",
+  content: [{ type: "string", text: "text" }],
   questions: [{ title: "text", options: ["string"] }],
   command: "string",
   aggregatedOutput: "string?",
@@ -92,7 +93,40 @@ const FRAME_SHAPES: Readonly<Record<string, FrameShape>> = {
   "model/rerouted": { turnId: "string", fromModel: "text", toModel: "text", reason: "text" }
 };
 
+/** One item as `thread/turns/list` carries it. */
+export function readableItem(item: object): unknown {
+  return shapedFrame(item, ITEM);
+}
+
 /** A notification's params as the normaliser may read them; `{}` when the frame carried none. */
 export function readableParams(method: string, params: unknown): unknown {
   return shapedFrame(params, FRAME_SHAPES[method] ?? {});
+}
+
+/** What a request's card is made of; each field has one meaning in every request that has it. */
+const REQUEST: FrameShape = {
+  threadId: "string",
+  turnId: "string",
+  itemId: "string",
+  command: "string",
+  reason: "string",
+  message: "string",
+  permissions: {},
+  previousAccountId: "string",
+  isBlocking: "boolean",
+  questions: [
+    {
+      id: "text",
+      header: "text",
+      question: "text",
+      options: [{ label: "text", description: "text" }],
+      isOther: "boolean",
+      isSecret: "boolean"
+    }
+  ]
+};
+
+/** A server request's params as the session may read them. */
+export function readableRequest(params: unknown): Record<string, unknown> {
+  return shapedFrame(params, REQUEST);
 }

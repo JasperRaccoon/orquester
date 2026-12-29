@@ -311,6 +311,16 @@ describe("codex history projection — item selection", () => {
     assert.deepEqual(itemTypes([null, "nonsense", 42, {}, { type: "userMessage" }]), []);
   });
 
+  it("an item that lacks a field costs its own row at most, never the history", () => {
+    const items = [
+      { type: "userMessage", id: "u1" },
+      { type: "agentMessage", id: "a1", text: null },
+      { type: "commandExecution", id: "c1", command: "ls", status: "completed" },
+      { type: "userMessage", id: "u2", content: [null, { type: "text" }, { type: "text", text: "hello" }] }
+    ];
+    assert.deepEqual(itemTypes(items), ["command_execution", "user_message"]);
+  });
+
   it("an empty snapshot projects nothing at all", () => {
     assert.deepEqual(projectCodexHistory({ threadId: "t", turns: [] }), []);
   });

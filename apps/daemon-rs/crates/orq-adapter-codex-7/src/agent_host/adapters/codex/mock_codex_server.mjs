@@ -176,6 +176,10 @@ async function runTurn(turnId, script) {
       });
       break;
     }
+    case "server-request": {
+      await askServerRequest(script.method, script.params);
+      break;
+    }
     case "async-questions": {
       send({ method: "item/completed", params: { item: { type: "agentMessage", id: itemId, text: "Which branch?", phase: "final_answer", memoryCitation: null, delivery: "async", questions: [{ title: script.title, options: script.options }] }, threadId, turnId, completedAtMs: 1 } });
       break;
