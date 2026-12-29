@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { tmpdir } from "node:os";
-import { readFile, readdir } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm, symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { withDeadline } from "./agent-host/support/deadline.ts";
@@ -55,7 +55,7 @@ function unmarkedEnv(): NodeJS.ProcessEnv {
 /**
  * Run `script` under a `sh` that exits at once, orphaning what it started in
  * the background — which must announce its pids as ONE line on stdout. Resolves
- * once that line arrived AND the shell exited (so the orphans are init's, no
+ * once that line arrived AND the shell exited (so the orphans are adopted, no
  * longer this process's); `gone` settles when every process still holding the
  * announcing pipe — the orphan and whatever inherited its stdout — has exited.
  * Nothing polls: both are events of the pipe and the shell.
@@ -309,12 +309,13 @@ test("parseNetDev sums physical interfaces and skips loopback, bridges and tunne
     "  ens4: 10 1 0 0 0 0 0 0 20 1 0 0 0 0 0 0",
     "  br0: 110 1 0 0 0 0 0 0 220 1 0 0 0 0 0 0",
     "docker0: 50 1 0 0 0 0 0 0 50 1 0 0 0 0 0 0",
+    "vnet0: 60 1 0 0 0 0 0 0 60 1 0 0 0 0 0 0",
     "veth1a2b: 50 1 0 0 0 0 0 0 50 1 0 0 0 0 0 0",
     "tailscale0: 70 1 0 0 0 0 0 0 70 1 0 0 0 0 0 0"
   ].join("\n");
   assert.deepEqual(parseNetDev(dev), { rxBytes: 110, txBytes: 220 });
   assert.equal(parseNetDev(dev.split("\n").slice(0, 3).join("\n")), null, "loopback alone is no measurement");
-  for (const name of ["br-12ab", "virbr-lab", "vmbr0", "lxdbr0", "podman0", "bond0", "eth0.100", "wg0"]) {
+  for (const name of ["br-12ab", "virbr-lab", "vmbr0", "lxdbr0", "podman0", "bond0", "eth0.100", "wg0", "vmnet8", "vboxnet0", "lxcbr0", "incusbr0", "kube-ipvs0"]) {
     assert.equal(isVirtualInterface(name), true, name);
   }
   assert.equal(isVirtualInterface("enp3s0"), false);
@@ -602,7 +603,7 @@ test("kill() sends SIGKILL when asked, ending a process SIGTERM cannot, and refu
   }
 });
 
-test("a process carrying the agent host's launch marker is managed even as an orphan: listed, labelled, killable", async () => {
+test("a process carrying the agent host's launch marker is managed even as an orphan: listed, labelled, killable", async (t) => {
   if (!SYSTEM_STATUS_SUPPORTED) {
     return;
   }
@@ -616,6 +617,12 @@ test("a process carrying the agent host's launch marker is managed even as an or
   );
   const [orphan, ...children] = pids as [number, ...number[]];
   try {
+    const adopter = /^PPid:\s+(\d+)/m.exec(await readFile(`/proc/${orphan}/status`, "utf8"))?.[1];
+    const adopterName = (await readFile(`/proc/${adopter}/comm`, "utf8")).trim();
+    if (adopter !== "1" && adopterName !== "systemd") {
+      t.skip(`this host's orphans are adopted by a subreaper the scan does not know (${adopterName})`);
+      return;
+    }
     assert.equal(children.length, 2, "the orphan started its two sleeps");
     const status = service({ listSessionIds: () => new Set(["chat-1"]) });
     const listed = (await status.processes()).processes;
@@ -642,6 +649,39 @@ test("a process carrying the agent host's launch marker is managed even as an or
         // Already gone.
       }
     }
+  }
+});
+
+test("a marked orphan the user's own service manager adopted is managed", async (t) => {
+  if (!SYSTEM_STATUS_SUPPORTED) {
+    return;
+  }
+  // A shell that goes by the name and arguments of `systemd --user`, with a
+  // marked child of its own, looks to the scan like the manager and an orphan.
+  const dir = await mkdtemp(join(tmpdir(), "orq-user-manager-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await symlink("/bin/sh", join(dir, "systemd"));
+  const { pids, gone } = await orphaned(
+    `setsid "$MANAGER" -c '${AGENT_LAUNCH_ENV_VAR}=${randomUUID()} ORQUESTER_SESSION_ID=chat-1 sleep 30 & echo "$$ $!"; wait' --user &`,
+    { ...unmarkedEnv(), MANAGER: join(dir, "systemd") }
+  );
+  const [manager, marked] = pids as [number, number];
+  try {
+    const status = service({ listSessionIds: () => new Set(["chat-1"]) });
+    const listed = (await status.processes("host")).processes;
+    const orphan = listed.find((row) => row.pid === marked);
+    assert.equal(orphan?.managed, true);
+    assert.equal(orphan?.sessionId, "chat-1");
+    assert.equal(listed.find((row) => row.pid === manager)?.managed, false, "the manager itself is not Orquester's");
+  } finally {
+    for (const pid of pids) {
+      try {
+        process.kill(pid, "SIGKILL");
+      } catch {
+        // Already gone.
+      }
+    }
+    await allGone(gone, "the test's own processes exiting");
   }
 });
 

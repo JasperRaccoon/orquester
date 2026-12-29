@@ -335,10 +335,10 @@ pub fn parse_proc_io(content: &str) -> Option<ProcIo> {
     Some(ProcIo { read_bytes: finite(read_bytes?)?, write_bytes: finite(write_bytes?)? })
 }
 
-/// Interfaces whose traffic is not the host's own wire traffic: loopback, and devices stacked on a physical interface (veth pairs, bridges,
-/// bonds, VLANs, overlays and tunnels) whose bytes ALSO cross it (counting both would double them).
+/// Interfaces whose traffic is not the host's own wire traffic: loopback, and devices stacked on a physical interface (veth pairs, taps of
+/// virtual machines, bridges, bonds, VLANs, overlays and tunnels) whose bytes ALSO cross it (counting both would double them).
 pub fn is_virtual_interface(name: &str) -> bool {
-    re!(r"^(lo|veth|docker|podman|br|virbr|[a-z]+br\d|bond|team|vlan|cni|flannel|cali|vxlan|tailscale|tun|tap|wg|zt)|\.\d+$").test(name)
+    re!(r"^(lo|veth|docker|podman|br|virbr|[a-z]+br\d|bond|team|vlan|cni|flannel|cali|kube|lxc|lxd|incusbr|vxlan|tailscale|tun|tap|vnet|vmnet|vboxnet|wg|zt)|\.\d+$").test(name)
 }
 
 /// Summed rx/tx bytes of /proc/net/dev over every non-virtual interface.
@@ -1220,17 +1220,22 @@ async fn read_boot_time() -> Option<i64> {
     parse_boot_time(&read_text_file("/proc/stat").await?)
 }
 
-/// The orphans a provider CLI left behind, as extra roots: every process of ours OUTSIDE the tree whose parent is init, or gone, and whose
-/// environment carries the agent host's launch marker ([`launch_marker_of`]), labelled with its chat when the daemon knows it. What an
-/// orphan started comes with it as its descendant ([`collect_tree`]), never as a root of its own; and a marked process whose parent still
-/// runs outside every root is that parent's. A gap by construction: an orphan a SUBREAPER adopted (`systemd --user` around the desktop app,
-/// a container's non-pid-1 init) has a live parent that is not init, and is not rooted either.
+/// A `systemd --user`: the subreaper that adopts, in init's place, the orphans of a user's login session or service.
+fn is_user_manager(proc: &ProcSnapshot) -> bool {
+    proc.name == "systemd" && proc.cmdline.split(' ').any(|arg| arg == "--user")
+}
+
+/// The orphans a provider CLI left behind, as extra roots: every process of ours OUTSIDE the tree whose parent is init, the user's own
+/// service manager ([`is_user_manager`]) or gone, and whose environment carries the agent host's launch marker ([`launch_marker_of`]),
+/// labelled with its chat when the daemon knows it. What an orphan started comes with it as its descendant ([`collect_tree`]), never as a root of
+/// its own; and a marked process whose parent still runs outside every root is that parent's. A gap by construction: an orphan another
+/// subreaper adopted (a container's non-pid-1 init) has a live parent that looks like any other, and is not rooted either.
 ///
 /// Such orphans outlive a session, a deploy or a host crash by design (see `leftover_processes`); their environment still names them. Only
 /// processes of this daemon's own uid are read, and only those no root already reaches.
 async fn launched_orphans(procs: &IndexMap<i64, ProcSnapshot>, tree: &SessionTree, known: &IndexSet<String>) -> SessionTree {
     let uid = process::getuid();
-    let orphaned = |proc: &&ProcSnapshot| proc.ppid == 1 || !procs.contains_key(&proc.ppid);
+    let orphaned = |proc: &&ProcSnapshot| proc.ppid == 1 || procs.get(&proc.ppid).is_none_or(is_user_manager);
     let candidates = procs.values().filter(|proc| !tree.contains_key(&proc.pid) && proc.pid > 1 && proc.uid == Some(uid)).filter(orphaned);
     let markers = map_limited(candidates.map(|proc| proc.pid).collect(), PROC_READ_CONCURRENCY, |pid| async move {
         // latin1: an environment is bytes; the marker is ASCII and must not hide behind a value elsewhere that is not UTF-8.

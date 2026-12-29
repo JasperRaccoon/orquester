@@ -365,12 +365,12 @@ export function parseProcIo(content: string): ProcIo | null {
 
 /**
  * Interfaces whose traffic is not the host's own wire traffic: loopback, and
- * devices stacked on a physical interface (veth pairs, bridges, bonds, VLANs,
- * overlays and tunnels) whose bytes ALSO cross it — counting both would double
- * them.
+ * devices stacked on a physical interface (veth pairs, taps of virtual
+ * machines, bridges, bonds, VLANs, overlays and tunnels) whose bytes ALSO cross
+ * it — counting both would double them.
  */
 export function isVirtualInterface(name: string): boolean {
-  return /^(lo|veth|docker|podman|br|virbr|[a-z]+br\d|bond|team|vlan|cni|flannel|cali|vxlan|tailscale|tun|tap|wg|zt)|\.\d+$/.test(name);
+  return /^(lo|veth|docker|podman|br|virbr|[a-z]+br\d|bond|team|vlan|cni|flannel|cali|kube|lxc|lxd|incusbr|vxlan|tailscale|tun|tap|vnet|vmnet|vboxnet|wg|zt)|\.\d+$/.test(name);
 }
 
 /** Summed rx/tx bytes of /proc/net/dev over every non-virtual interface. */
@@ -1397,16 +1397,22 @@ export class SystemStatusService {
   }
 }
 
+/** A `systemd --user`: the subreaper that adopts, in init's place, the orphans of a user's login session or service. */
+function isUserManager(proc: ProcSnapshot): boolean {
+  return proc.name === "systemd" && proc.cmdline.split(" ").includes("--user");
+}
+
 /**
  * The orphans a provider CLI left behind, as extra roots: every process of ours
- * OUTSIDE the tree whose parent is init — or gone — and whose environment
- * carries the agent host's launch marker ({@link launchMarkerOf}), labelled
- * with its chat when the daemon knows it. What an orphan started comes with it
- * as its descendant ({@link collectTree}), never as a root of its own; and a
- * marked process whose parent still runs outside every root is that parent's —
- * no marker makes it ours. A gap by construction: an orphan a SUBREAPER adopted
- * (`systemd --user` around the desktop app, a container's non-pid-1 init) has a
- * live parent that is not init, and is not rooted either. Such orphans
+ * OUTSIDE the tree whose parent is init, the user's own service manager
+ * ({@link isUserManager}) or gone, and whose environment carries the agent
+ * host's launch marker ({@link launchMarkerOf}), labelled with its chat when the
+ * daemon knows it. What an orphan started comes with it as its descendant
+ * ({@link collectTree}), never as a root of its own; and a marked process whose
+ * parent still runs outside every root is that parent's —
+ * no marker makes it ours. A gap by construction: an orphan another subreaper
+ * adopted (a container's non-pid-1 init) has a live parent that looks like any
+ * other, and is not rooted either. Such orphans
  * outlive a session, a deploy or a host crash by design
  * (`agent-host/support/leftover-processes.ts`), and their environment is all
  * that still names them. Only processes of this daemon's own uid are read
@@ -1419,13 +1425,15 @@ async function launchedOrphans(
   known: Set<string>
 ): Promise<Map<number, string | undefined>> {
   const uid = process.getuid?.();
-  const candidates = [...procs.values()].filter(
-    (proc) =>
+  const candidates = [...procs.values()].filter((proc) => {
+    const parent = procs.get(proc.ppid);
+    return (
       !tree.has(proc.pid) &&
       proc.pid > 1 &&
-      (proc.ppid === 1 || !procs.has(proc.ppid)) &&
+      (proc.ppid === 1 || !parent || isUserManager(parent)) &&
       (uid === undefined || proc.uid === uid)
-  );
+    );
+  });
   const markers = await mapBounded(candidates, PROC_READ_CONCURRENCY, async (proc) => {
     // latin1: an environment is bytes; the marker is ASCII and must not hide
     // behind a value elsewhere that is not UTF-8.

@@ -76,7 +76,7 @@ async fn announced(child: &ChildProcess) -> Vec<i64> {
 }
 
 /// Run `script` under a `sh` that exits at once, orphaning what it started in the background, which must announce its pids as ONE line on
-/// stdout. Answers once that line arrived AND the shell exited (so the orphans are init's, no longer this process's), with a promise of
+/// stdout. Answers once that line arrived AND the shell exited (so the orphans are adopted, no longer this process's), with a promise of
 /// every process still holding the announcing pipe having exited: the orphan and whatever inherited its stdout.
 async fn orphaned(script: &str, env: Env) -> (Vec<i64>, Promise<Result<()>>) {
     let options = SpawnOptions { env: Some(env), stdio: [Stdio::Ignore, Stdio::Pipe, Stdio::Ignore].into(), ..Default::default() };
@@ -318,12 +318,13 @@ fn parse_net_dev_sums_physical_interfaces_only() {
         "  ens4: 10 1 0 0 0 0 0 0 20 1 0 0 0 0 0 0",
         "  br0: 110 1 0 0 0 0 0 0 220 1 0 0 0 0 0 0",
         "docker0: 50 1 0 0 0 0 0 0 50 1 0 0 0 0 0 0",
+        "vnet0: 60 1 0 0 0 0 0 0 60 1 0 0 0 0 0 0",
         "veth1a2b: 50 1 0 0 0 0 0 0 50 1 0 0 0 0 0 0",
         "tailscale0: 70 1 0 0 0 0 0 0 70 1 0 0 0 0 0 0",
     ];
     assert_eq!(parse_net_dev(&dev.join("\n")), Some(NetCounters { rx_bytes: 110, tx_bytes: 220 }));
     assert_eq!(parse_net_dev(&dev[..3].join("\n")), None, "loopback alone is no measurement");
-    for name in ["br-12ab", "virbr-lab", "vmbr0", "lxdbr0", "podman0", "bond0", "eth0.100", "wg0"] {
+    for name in ["br-12ab", "virbr-lab", "vmbr0", "lxdbr0", "podman0", "bond0", "eth0.100", "wg0", "vmnet8", "vboxnet0", "lxcbr0", "incusbr0", "kube-ipvs0"] {
         assert!(is_virtual_interface(name), "{name}");
     }
     assert!(!is_virtual_interface("enp3s0"));
@@ -620,6 +621,12 @@ async fn a_marked_orphan_is_managed_listed_labelled_and_killable() {
     let _doomed = Doomed(pids.clone());
     let [orphan, children @ ..] = &pids[..] else { panic!("no orphan") };
     assert_eq!(children.len(), 2, "the orphan started its two sleeps");
+    let ppid = parse_proc_status(&read_text_file(&format!("/proc/{orphan}/status")).await.unwrap()).unwrap().ppid;
+    let adopter = read_text_file(&format!("/proc/{ppid}/comm")).await.unwrap();
+    if ppid != 1 && adopter.trim() != "systemd" {
+        eprintln!("skipped: this host's orphans are adopted by a subreaper the scan does not know ({})", adopter.trim());
+        return;
+    }
     let status = service_knowing("chat-1");
     let listed = status.processes(SystemProcessesScope::Tree).await.processes;
     let root = row(&listed, *orphan).expect("the marked orphan is listed");
@@ -635,6 +642,32 @@ async fn a_marked_orphan_is_managed_listed_labelled_and_killable() {
     // guaranteed.
     assert!(killed_by(&result) >= 2, "the orphan's subtree is signalled");
     all_gone(gone, "the orphan and its two sleeps exiting after the kill").await;
+}
+
+/// "a marked orphan the user's own service manager adopted is managed"
+#[rt::test]
+#[cfg_attr(target_os = "macos", ignore = "reads /proc")]
+async fn a_marked_orphan_the_users_service_manager_adopted_is_managed() {
+    // A shell that goes by the name and arguments of `systemd --user`, with a marked child of its own, looks to the scan like the manager and
+    // an orphan.
+    let dir = temp_dir("orq-user-manager-");
+    std::os::unix::fs::symlink("/bin/sh", dir.join("systemd")).unwrap();
+    let mut env = unmarked_env();
+    env.insert("MANAGER".into(), dir.join("systemd"));
+    let script = format!(
+        r#"setsid "$MANAGER" -c '{AGENT_LAUNCH_ENV_VAR}={} ORQUESTER_SESSION_ID=chat-1 sleep 30 & echo "$$ $!"; wait' --user &"#,
+        rt::crypto::random_uuid()
+    );
+    let (pids, gone) = orphaned(&script, env).await;
+    let doomed = Doomed(pids.clone());
+    let listed = service_knowing("chat-1").processes(SystemProcessesScope::Host).await.processes;
+    let [manager, marked] = pids[..] else { panic!("two pids: {pids:?}") };
+    let orphan = row(&listed, marked).expect("the marked orphan");
+    assert_eq!(orphan.managed, Some(true));
+    assert_eq!(orphan.session_id.as_deref(), Some("chat-1"));
+    assert_eq!(row(&listed, manager).expect("the manager").managed, Some(false), "the manager itself is not Orquester's");
+    drop(doomed);
+    all_gone(gone, "the test's own processes exiting").await;
 }
 
 /// "a marked process whose parent still runs outside every root is no orphan: listed unmanaged, stoppable as our user's"
