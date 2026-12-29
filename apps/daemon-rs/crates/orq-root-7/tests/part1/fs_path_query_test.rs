@@ -112,6 +112,25 @@ async fn a_malformed_p_is_a_400_and_p_cannot_escape_the_sandbox() {
     h.app.close().await.unwrap();
 }
 
+/// /api/fs/read answers the first megabyte of a file larger than memory can hold
+#[rt::test]
+async fn read_answers_the_first_megabyte_of_a_file_larger_than_memory_can_hold() {
+    let h = harness().await;
+    let file = format!("{}/huge.log", h.workspaces_dir);
+    let size = 3 * 1024_i64.pow(3);
+    fs::write_file(&file, "start").await.unwrap();
+    fs::truncate(&file, size).await.unwrap(); // sparse
+
+    let read = call(&h.app, "GET", &format!("/api/fs/read?p={}", b64url(&file))).await;
+    assert_eq!(read.status_code, 200);
+    let body = read.json().unwrap();
+    assert_eq!((&body["path"], &body["size"], &body["truncated"]), (&file.into(), &size.into(), &true.into()));
+    let content = body["content"].as_str().unwrap();
+    assert_eq!(content.len(), 1024 * 1024);
+    assert!(content.starts_with("start"));
+    h.app.close().await.unwrap();
+}
+
 /// /api/fs/download: a folder zip the tool could not finish is a failed transfer, not a complete 200
 #[rt::test]
 async fn a_folder_zip_the_tool_could_not_finish_is_a_failed_transfer() {

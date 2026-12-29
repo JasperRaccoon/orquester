@@ -158,17 +158,14 @@ async fn search(ctx: Rc<ServerContext>, request: Request, reply: Reply) -> Resul
 
 /// A file's text content (capped at 1 MB).
 async fn read(ctx: Rc<ServerContext>, request: Request, reply: Reply) -> Result<Payload> {
-    const CAP: usize = 1024 * 1024;
+    const CAP: i64 = 1024 * 1024;
     let Some(path) = fs_path_from_query(&request.query()) else { return path_required(&reply) };
     let content = async {
         let safe = checked(&ctx, &path).await?;
-        let buffer = fs::read_file(&safe).await?;
-        Ok::<_, Error>(FsReadResponse {
-            path: safe,
-            content: String::from_utf8_lossy(&buffer[..buffer.len().min(CAP)]).into_owned(),
-            size: buffer.len() as i64,
-            truncated: buffer.len() > CAP,
-        })
+        let info = fs::stat(&safe).await?;
+        let head = create_read_stream(&safe, ReadStreamOptions { end: Some(CAP - 1), ..Default::default() }).collect_bytes().await?;
+        let size = info.size.max(head.len() as i64);
+        Ok::<_, Error>(FsReadResponse { path: safe, content: String::from_utf8_lossy(&head).into_owned(), size, truncated: size > CAP })
     };
     match content.await {
         Ok(content) => answer(&content),

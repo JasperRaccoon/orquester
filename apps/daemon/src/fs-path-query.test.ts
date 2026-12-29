@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createWriteStream } from "node:fs";
-import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rm, truncate, writeFile } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -130,6 +130,22 @@ test("/api/fs GET routes: a malformed `p` is a 400, and `p` cannot escape the sa
   const read = await h.inject({ method: "GET", url: `/api/fs/read?p=${b64url(join(dir, "a.txt"))}` });
   assert.equal(read.statusCode, 200);
   assert.equal(read.json().content, "hello");
+});
+
+test("/api/fs/read answers the first megabyte of a file larger than memory can hold", async (t) => {
+  const h = await harness();
+  t.after(() => h.close());
+  const file = join(h.workspacesDir, "huge.log");
+  const size = 3 * 1024 ** 3;
+  await writeFile(file, "start");
+  await truncate(file, size); // sparse
+
+  const read = await h.inject({ method: "GET", url: `/api/fs/read?p=${b64url(file)}` });
+  assert.equal(read.statusCode, 200);
+  const { content, ...rest } = read.json();
+  assert.deepEqual(rest, { path: file, size, truncated: true });
+  assert.equal(content.length, 1024 * 1024);
+  assert.ok(content.startsWith("start"));
 });
 
 test("/api/fs/download: a folder zip the tool could not finish is a failed transfer, not a complete 200", { skip: process.getuid?.() === 0 || !resolveZipTool() }, async (t) => {

@@ -361,6 +361,7 @@ import { chmod, link, lstat, mkdir, open, readFile, readdir, realpath, rename, r
 import { homedir, platform as osPlatform } from "node:os";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { buffer as readStream } from "node:stream/consumers";
 import { fsPathFromQuery } from "./fs-path-query.js";
 import { randomUUID } from "node:crypto";
 import { request as httpRequest, type IncomingMessage } from "node:http";
@@ -2684,11 +2685,15 @@ export function createServer(
     const outcome = await queueDaemonConfigWrite(
       async (): Promise<{ merged: DaemonConfig } | { code: string; message: string }> => {
         // A new plaintext password (when provided) is hashed; otherwise keep the
-        // existing hash. We never persist plaintext.
-        const passwordHash =
-          httpPatch.password && httpPatch.password !== "********"
-            ? hashPassword(httpPatch.password)
-            : config.transports.http.passwordHash;
+        // existing hash. We never persist plaintext, so the config schema never
+        // sees it: its length is checked here.
+        let passwordHash = config.transports.http.passwordHash;
+        if (httpPatch.password && httpPatch.password !== "********") {
+          if (typeof httpPatch.password !== "string" || httpPatch.password.length < 8) {
+            return { code: "INVALID_CONFIG", message: "The password needs at least 8 characters." };
+          }
+          passwordHash = hashPassword(httpPatch.password);
+        }
 
         let merged: DaemonConfig;
         try {
@@ -3331,20 +3336,28 @@ export function createServer(
   // they're shared across every client connected to it. Editable on any transport.
   app.get("/api/config/app", async (): Promise<AppConfig> => readAppConfigFile(resolved.appConfigFile));
 
-  app.put("/api/config/app", async (request, reply): Promise<AppConfig | void> => {
-    const current = await readAppConfigFile(resolved.appConfigFile);
-    // The file as written, unknown fields included; a missing or unreadable one is the defaults.
-    let raw: unknown = current;
-    try {
-      raw = JSON.parse(await readFile(resolved.appConfigFile, "utf8")) as unknown;
-    } catch {
-      raw = current;
-    }
-    try {
-      // Field-wise per group, keeping what this build or the client does not know
-      // (`applyAppConfigUpdate`): an older client's `{agents}` lacks newer fields.
-      const { config: merged, stored } = applyAppConfigUpdate(raw, request.body);
-      await writeJsonFile(resolved.appConfigFile, stored);
+  app.put("/api/config/app", (request, reply): Promise<AppConfig | void> =>
+    // Read, merge and write in one queue: of two saves at once, the second merges onto the first.
+    queueAppConfigWrite(async () => {
+      const current = await readAppConfigFile(resolved.appConfigFile);
+      // The file as written, unknown fields included; a missing or unreadable one is the defaults.
+      let raw: unknown = current;
+      try {
+        raw = JSON.parse(await readFile(resolved.appConfigFile, "utf8")) as unknown;
+      } catch {
+        raw = current;
+      }
+      let update: ReturnType<typeof applyAppConfigUpdate>;
+      try {
+        // Field-wise per group, keeping what this build or the client does not know
+        // (`applyAppConfigUpdate`): an older client's `{agents}` lacks newer fields.
+        update = applyAppConfigUpdate(raw, request.body);
+      } catch {
+        return reply.code(400).send({ code: "INVALID_CONFIG", message: "Invalid app config." });
+      }
+      // A write the disk refuses is a 500 with its reason, not the client's mistake.
+      await writeJsonFile(resolved.appConfigFile, update.stored);
+      const merged = update.config;
       // A usage-limit setting moved: armed chats follow at once (off disarms, on re-arms).
       if (
         merged.agents.autoResumeLimitedChats !== current.agents.autoResumeLimitedChats ||
@@ -3376,10 +3389,8 @@ export function createServer(
         void services.agentSsh?.setIncludeEnabled(merged.agents.sshConfigInclude);
       }
       return merged;
-    } catch {
-      return reply.code(400).send({ code: "INVALID_CONFIG", message: "Invalid app config." });
-    }
-  });
+    })
+  );
 
   app.get(
     "/api/config/remotes",
@@ -3388,16 +3399,16 @@ export function createServer(
   );
 
   app.put("/api/config/remotes", async (request, reply): Promise<RemoteConnectionConfig[] | void> => {
+    let parsed: RemotesConfig;
     try {
-      const parsed = parseRemotesConfig({
-        version: 1,
-        remotes: Array.isArray(request.body) ? request.body : []
-      });
-      await writeJsonFile(resolved.remotesFile, parsed);
-      return parsed.remotes;
+      // A body that is no list is refused: read as an empty one it would erase every saved server.
+      if (!Array.isArray(request.body)) throw new Error("not a list");
+      parsed = parseRemotesConfig({ version: 1, remotes: request.body });
     } catch {
       return reply.code(400).send({ code: "INVALID_CONFIG", message: "Invalid remotes config." });
     }
+    await writeJsonFile(resolved.remotesFile, parsed);
+    return parsed.remotes;
   });
 
   // Connected git accounts. Unlike PUT /api/config/daemon (unix-socket-only),
@@ -3653,14 +3664,11 @@ export function createServer(
       }
       try {
         const safe = await assertInsideFsRoot(resolved.fsRoot, path);
-        const buffer = await readFile(safe);
         const cap = 1024 * 1024;
-        return {
-          path: safe,
-          content: buffer.subarray(0, cap).toString("utf8"),
-          size: buffer.length,
-          truncated: buffer.length > cap
-        };
+        const info = await stat(safe);
+        const head = await readStream(createReadStream(safe, { end: cap - 1 }));
+        const size = Math.max(info.size, head.length);
+        return { path: safe, content: head.toString("utf8"), size, truncated: size > cap };
       } catch (error) {
         if (error instanceof FsSandboxError) {
           return reply.code(403).send({ code: "FS_FORBIDDEN", message: error.message });
@@ -6295,6 +6303,18 @@ async function writeWorkspacesMeta(file: string, value: WorkspacesConfig): Promi
   await writeJsonFile(file, value);
 }
 
+/** A queue of writes: each task starts once the one before it ended, whatever it answered. */
+function writeQueue(): <T>(task: () => Promise<T>) => Promise<T> {
+  let tail: Promise<unknown> = Promise.resolve();
+  return (task) => {
+    const run = tail.then(task);
+    // Keep the chain alive after a failed write (a rejected queue head would
+    // reject every later write).
+    tail = run.catch(() => undefined);
+    return run;
+  };
+}
+
 /**
  * Serializes every write of daemon.json. Both writers (the full
  * `PUT /api/config/daemon` and the remote-allowed protect-archived toggle,
@@ -6303,15 +6323,10 @@ async function writeWorkspacesMeta(file: string, value: WorkspacesConfig): Promi
  * in-memory config keeps the new value — divergence that only surfaces at the
  * next restart. Module-level on purpose: both transports run in one process.
  */
-let daemonConfigQueue: Promise<unknown> = Promise.resolve();
+const queueDaemonConfigWrite = writeQueue();
 
-function queueDaemonConfigWrite<T>(task: () => Promise<T>): Promise<T> {
-  const run = daemonConfigQueue.then(task);
-  // Keep the chain alive after a failed write (a rejected queue head would
-  // reject every later write).
-  daemonConfigQueue = run.catch(() => undefined);
-  return run;
-}
+/** Serializes every save of app.json: each merges its fields onto the file, so of two at once the later would drop the other's. */
+const queueAppConfigWrite = writeQueue();
 
 /**
  * Serializes every read-modify-write of workspaces.json. Without it two
@@ -6320,7 +6335,7 @@ function queueDaemonConfigWrite<T>(task: () => Promise<T>): Promise<T> {
  * first one's change. Module-level on purpose: both transports (unix socket +
  * HTTP) run in one process and must share the queue.
  */
-let workspacesMetaQueue: Promise<unknown> = Promise.resolve();
+const queueWorkspacesMetaWrite = writeQueue();
 
 /**
  * Run `mutate` against a freshly read workspaces.json and persist the result,
@@ -6335,7 +6350,7 @@ async function mutateWorkspacesMeta<T>(
   file: string,
   mutate: (meta: WorkspacesConfig) => T | Promise<T>
 ): Promise<T> {
-  const run = workspacesMetaQueue.then(async () => {
+  return queueWorkspacesMetaWrite(async () => {
     const meta = await readWorkspacesMetaStrict(file);
     const before = JSON.stringify(meta);
     const result = await mutate(meta);
@@ -6344,10 +6359,6 @@ async function mutateWorkspacesMeta<T>(
     }
     return result;
   });
-  // Keep the chain alive after a failed mutation (a rejected queue head would
-  // reject every later mutation).
-  workspacesMetaQueue = run.catch(() => undefined);
-  return run;
 }
 
 /**

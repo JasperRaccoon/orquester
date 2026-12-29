@@ -54,7 +54,9 @@ pub fn resolved_under(root: &str) -> ResolvedPaths {
         base_dir: root.to_owned(),
         daemon_dir: root.to_owned(),
         workspaces_meta_file: format!("{root}/workspaces.json"),
+        config_path: format!("{root}/daemon.json"),
         app_config_file: format!("{root}/app.json"),
+        remotes_file: format!("{root}/remotes.json"),
         workspaces_dir: RefCell::new(root.to_owned()),
         fs_root: RefCell::new(root.to_owned()),
         ..ResolvedPaths::default()

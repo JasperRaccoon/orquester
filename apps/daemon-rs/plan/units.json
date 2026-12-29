@@ -3477,6 +3477,7 @@
    "apps/daemon/src/auth/routes.test.ts",
    "apps/daemon/src/boxes/remote/fs/routes.test.ts",
    "apps/daemon/src/boxes/service/routes.test.ts",
+   "apps/daemon/src/config-routes.test.ts",
    "apps/daemon/src/desktops/http-routes.automation.test.ts",
    "apps/daemon/src/desktops/http-routes.test.ts",
    "apps/daemon/src/devtools-routes.test.ts",

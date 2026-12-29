@@ -15,7 +15,15 @@ export function testServer(root: string, services: Record<string, unknown>, mode
   config.transports.http.username = "admin";
   // Only a session token authenticates; the hash just turns remote auth on.
   config.transports.http.passwordHash = "$2a$12$0123456789012345678901uFAKEfakeFAKEfakeFAKEfa";
-  const resolved = { daemonDir: root, workspacesDir: root, workspacesMetaFile: join(root, "workspaces.json"), fsRoot: root };
+  const resolved = {
+    daemonDir: root,
+    configPath: join(root, "daemon.json"),
+    appConfigFile: join(root, "app.json"),
+    remotesFile: join(root, "remotes.json"),
+    workspacesDir: root,
+    workspacesMetaFile: join(root, "workspaces.json"),
+    fsRoot: root
+  };
   return createServer(
     config,
     resolved as unknown as CreateServerArgs[1],
