@@ -61,7 +61,7 @@ use orq_devices_hosts_1::devices::hosts::r#box::remote::{
     IOS_VM_STREAM_FLAGS, PROBE_SCRIPT, RemoteLayout, RemoteProbe, RemoteResult, agent_device_env, archive_listing_problem, exec_remote, hub_command,
     installed_tool_version, output_tail, parse_agent_device_start, parse_hub_state, parse_probe, remote_env, remote_layout, write_box_tool_locks,
 };
-use rt::abort::{AbortSignal, node_abort_error};
+use rt::abort::{AbortController, AbortSignal, node_abort_error};
 use rt::console::Logger;
 use rt::crypto::random_uuid;
 use rt::events::{Emitter, Subscription};
@@ -207,6 +207,8 @@ pub struct BoxDeviceHost {
     local_cli: RefCell<Option<String>>,
     checked_at: RefCell<Option<String>>,
     preparing: RefCell<Option<Promise<rt::Result<()>>>>,
+    /// Aborts the prepare in progress ([`Self::stop_preparing`]).
+    prepare_abort: RefCell<AbortController>,
     progress_listeners: RefCell<Vec<ProgressFn>>,
     warming: RefCell<Option<Promise<()>>>,
     warmed: Cell<bool>,
@@ -252,6 +254,7 @@ impl BoxDeviceHost {
             local_cli: RefCell::default(),
             checked_at: RefCell::default(),
             preparing: RefCell::default(),
+            prepare_abort: RefCell::default(),
             progress_listeners: RefCell::default(),
             warming: RefCell::default(),
             warmed: Cell::new(false),
@@ -326,6 +329,9 @@ impl BoxDeviceHost {
     /// Install and start what is missing (joins a run in progress). It runs whether or not the answer is awaited. Fails with a
     /// `DeviceError` for the owner; the host is then `needs-setup` (a fix action can retry) or `failed`.
     pub fn prepare(&self, link: Rc<dyn BoxConnection>, signal: &AbortSignal, on_progress: Option<ProgressFn>) -> Promise<rt::Result<()>> {
+        if self.disposed.get() {
+            return Promise::resolved(Err(unavailable(format!("{} is no longer a device host.", self.deps.label))));
+        }
         if let Some(listener) = on_progress {
             let mut listeners = self.progress_listeners.borrow_mut();
             if !listeners.iter().any(|known| Rc::ptr_eq(known, &listener)) {
@@ -335,7 +341,7 @@ impl BoxDeviceHost {
         if let Some(preparing) = &*self.preparing.borrow() {
             return preparing.clone();
         }
-        let (this, signal) = (self.rc(), signal.clone());
+        let (this, signal) = (self.rc(), AbortSignal::any(&[signal.clone(), self.prepare_abort.borrow().signal()]));
         let preparing = rt::spawn(async move {
             let prepared = this.run_prepare(&link, &signal).await;
             *this.preparing.borrow_mut() = None;
@@ -348,6 +354,17 @@ impl BoxDeviceHost {
         preparing
     }
 
+    /// End the prepare in progress (it fails with `CANCELLED`) and wait for it: what it started is then known, and can be stopped.
+    async fn stop_preparing(&self) {
+        let message = format!("{} was stopped while it was being prepared.", self.deps.label);
+        let abort = self.prepare_abort.take();
+        abort.abort_with(DeviceError::new(DeviceErrorCodeOrGeneric::Cancelled, message).into());
+        let preparing = self.preparing.borrow().clone();
+        if let Some(preparing) = preparing {
+            let _ = preparing.await;
+        }
+    }
+
     // Lifecycle (the factory calls these)
 
     /// The box's link came back or dropped, or its record changed.
@@ -358,6 +375,7 @@ impl BoxDeviceHost {
     /// Stop the hub and the agent-device daemon in the box (an idle own machine: never destroyed, its helpers stop). The next
     /// `ensure_ready` starts them again.
     pub async fn stop_helpers(&self) -> rt::Result<()> {
+        self.stop_preparing().await;
         let link = (self.deps.connection)();
         let probe = self.probe.borrow().clone();
         self.with_pool(|pool| pool.stop());
@@ -660,6 +678,7 @@ impl DeviceHost for BoxDeviceHost {
     /// Stop watching: the hub and simulators keep running in the box (a restart reattaches).
     async fn dispose(&self) -> rt::Result<()> {
         self.disposed.set(true);
+        self.stop_preparing().await;
         self.with_pool(|pool| pool.stop());
         if let Some(gate) = &self.deps.direct_gate {
             gate.dispose().await;
@@ -679,9 +698,9 @@ impl BoxDeviceHost {
         let Err(error) = self.prepare_steps(link, signal).await else { return Ok(()) };
         let failed_check = self.working.take();
         *self.checked_at.borrow_mut() = Some(rt::date::iso(now_ms()));
-        if signal.aborted() {
+        if let Some(reason) = signal.reason() {
             self.set_phase(Phase::NeedsSetup, Some("Preparing the host was cancelled."));
-            return Err(error);
+            return Err(if is_device_error(&reason) { reason } else { error });
         }
         let known = is_device_error(&error);
         let message = if known { error.message().to_owned() } else { format!("Preparing {} failed: {}", self.deps.label, error.message()) };
@@ -778,6 +797,7 @@ impl BoxDeviceHost {
         if let Err(error) = self.remove_leftovers(&**link, signal).await {
             self.warn(format!("cleaning {}'s leftover simulators failed", self.id), error.message());
         }
+        signal.throw_if_aborted()?;
         *self.checked_at.borrow_mut() = Some(rt::date::iso(now_ms()));
         self.set_phase(Phase::Ready, None);
         self.step("ready", "Ready", Done, 100, None);
@@ -1779,7 +1799,7 @@ impl BoxDeviceHost {
         }
     }
 
-    /// A new detail line while preparing (the host summary shows it; no change event for each line).
+    /// A new detail line while preparing (the host summary shows it).
     fn set_detail(&self, detail: &str) {
         *self.detail.borrow_mut() = Some(detail.to_owned());
         self.emit_change();
@@ -1799,7 +1819,7 @@ impl BoxDeviceHost {
 }
 
 /// What a box being set up is doing now (its running setup step).
-fn provisioning_detail(record: &StoredBox) -> String {
+pub fn provisioning_detail(record: &StoredBox) -> String {
     let running = record.setup.iter().flatten().find(|step| step.state == "running");
     match running.map(|step| step.id.as_str()) {
         Some("create") => {

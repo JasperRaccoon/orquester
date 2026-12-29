@@ -80,9 +80,6 @@ impl DeviceToolchain for LocalTools {
     async fn android_status(&self, _: &[String]) -> rt::Result<AndroidSdkStatus> {
         Err(Error::new("not in this test"))
     }
-    async fn ensure_android(&self, _: &[String], _: &AbortSignal, _: Option<ProgressFn>) -> rt::Result<()> {
-        Err(Error::new("not in this test"))
-    }
 }
 
 #[derive(Debug, PartialEq)]

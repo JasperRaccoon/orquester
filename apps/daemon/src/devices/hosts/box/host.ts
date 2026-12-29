@@ -123,37 +123,23 @@ import {
   type SimTarget
 } from "./simctl.ts";
 
-/** Production command and polling deadlines. */
-interface BoxHostTiming {
+/** Command and polling deadlines. */
+const TIMING = {
   /** The hub writing its state file after start. */
-  hubStartMs: number;
-  /** Between looks at the hub's state file while it starts. */
-  hubPollMs: number;
-  installMs: number;
-  agentStartMs: number;
-  commandMs: number;
-  bootStatusMs: number;
-  /** After `bootstatus`, at most this long for a real frame (then the boot goes on regardless). */
-  frameWaitMs: number;
-  framePollMs: number;
-  /** serve-sim's first capture start (~6 s) and later ones. */
-  streamStartMs: number;
-  warmMs: number;
-  /** `simslim on`: a slim first boot (~35 s on a 6 vCPU Mac; simslim's own deadline is 15 min). */
-  slimMs: number;
-}
-
-const DEFAULT_BOX_HOST_TIMING: BoxHostTiming = {
   hubStartMs: 60_000,
+  /** Between looks at the hub's state file while it starts. */
   hubPollMs: 500,
   installMs: 15 * 60_000,
   agentStartMs: 4 * 60_000,
   commandMs: 2 * 60_000,
   bootStatusMs: 5 * 60_000,
+  /** After `bootstatus`, at most this long for a real frame (then the boot goes on regardless). */
   frameWaitMs: 45_000,
   framePollMs: 1_500,
+  /** serve-sim's first capture start (~6 s) and later ones. */
   streamStartMs: 3 * 60_000,
   warmMs: 15 * 60_000,
+  /** `simslim on`: a slim first boot (~35 s on a 6 vCPU Mac; simslim's own deadline is 15 min). */
   slimMs: 10 * 60_000
 };
 
@@ -211,7 +197,6 @@ export class BoxDeviceHost implements DeviceHost {
   readonly platforms: readonly DevicePlatform[];
 
   private readonly events = new EventEmitter();
-  private readonly timing = { ...DEFAULT_BOX_HOST_TIMING };
   private phase: Phase = "pending";
   private detail: string | null = null;
   /** The readiness check being worked on while preparing. */
@@ -228,6 +213,8 @@ export class BoxDeviceHost implements DeviceHost {
   private localCli: string | null = null;
   private checkedAt: string | null = null;
   private preparing: Promise<void> | null = null;
+  /** Aborts the prepare in progress ({@link stopPreparing}). */
+  private prepareAbort = new AbortController();
   private readonly progressListeners = new Set<(progress: DeviceHostProgress) => void>();
   private warming: Promise<void> | null = null;
   private warmed = false;
@@ -385,7 +372,7 @@ export class BoxDeviceHost implements DeviceHost {
   draining(): boolean {
     const deadline = this.deps.record()?.deadlineAt;
     const at = deadline ? Date.parse(deadline) : NaN;
-    return Number.isFinite(at) && at - this.now() < DEADLINE_MARGIN_MS;
+    return Number.isFinite(at) && at - Date.now() < DEADLINE_MARGIN_MS;
   }
 
   hubOrigin(): string | null {
@@ -437,14 +424,22 @@ export class BoxDeviceHost implements DeviceHost {
    * the owner; the host is then `needs-setup` (a fix action can retry) or `failed`.
    */
   prepare(link: BoxConnection, signal: AbortSignal, onProgress?: (progress: DeviceHostProgress) => void): Promise<void> {
+    if (this.disposed) return Promise.reject(new DeviceError("UNAVAILABLE", `${this.label} is no longer a device host.`));
     if (onProgress) this.progressListeners.add(onProgress);
     const run =
       this.preparing ??
-      (this.preparing = this.runPrepare(link, signal).finally(() => {
+      (this.preparing = this.runPrepare(link, AbortSignal.any([signal, this.prepareAbort.signal])).finally(() => {
         this.preparing = null;
         this.progressListeners.clear();
       }));
     return onProgress ? run.finally(() => this.progressListeners.delete(onProgress)) : run;
+  }
+
+  /** End the prepare in progress (it rejects with `CANCELLED`) and wait for it: what it started is then known, and can be stopped. */
+  private async stopPreparing(): Promise<void> {
+    this.prepareAbort.abort(new DeviceError("CANCELLED", `${this.label} was stopped while it was being prepared.`));
+    this.prepareAbort = new AbortController();
+    await this.preparing?.catch(() => undefined);
   }
 
   private async runPrepare(link: BoxConnection, signal: AbortSignal): Promise<void> {
@@ -468,7 +463,7 @@ export class BoxDeviceHost implements DeviceHost {
         const result = await execRemote(
           link,
           { command: "/bin/sh", args: ["-c", INSTALL_TOOLS_SCRIPT], env },
-          { signal, timeoutMs: this.timing.installMs, onLine: (line) => this.emitProgress({ step: "tool:expo-device-hub", label: "Installing the device tools", state: "running", logLine: line }) }
+          { signal, timeoutMs: TIMING.installMs, onLine: (line) => this.emitProgress({ step: "tool:expo-device-hub", label: "Installing the device tools", state: "running", logLine: line }) }
         );
         await this.readToolVersions(link);
         if (result.exitCode !== 0 || !this.toolsCurrent()) {
@@ -507,7 +502,8 @@ export class BoxDeviceHost implements DeviceHost {
 
       this.working = null;
       await this.removeLeftovers(link, signal).catch((error) => this.deps.logger.warn(`[devices] cleaning ${this.id}'s leftover simulators failed`, errorText(error)));
-      this.checkedAt = new Date(this.now()).toISOString();
+      signal.throwIfAborted();
+      this.checkedAt = new Date().toISOString();
       this.setPhase("ready", null);
       this.emitProgress({ step: "ready", label: "Ready", state: "done", percent: 100 });
       this.startWarm(link);
@@ -517,10 +513,10 @@ export class BoxDeviceHost implements DeviceHost {
     } catch (error) {
       const failedCheck = this.working;
       this.working = null;
-      this.checkedAt = new Date(this.now()).toISOString();
+      this.checkedAt = new Date().toISOString();
       if (signal.aborted) {
         this.setPhase("needs-setup", "Preparing the host was cancelled.");
-        throw error;
+        throw isDeviceError(signal.reason) ? signal.reason : error;
       }
       const message = isDeviceError(error) ? error.message : `Preparing ${this.label} failed: ${errorText(error)}`;
       if (failedCheck) this.emitProgress({ step: failedCheck, label: failedCheck, state: "failed", detail: message });
@@ -544,7 +540,7 @@ export class BoxDeviceHost implements DeviceHost {
   }
 
   private async probeBox(link: BoxConnection, signal?: AbortSignal): Promise<RemoteProbe> {
-    const result = await execRemote(link, { command: "/bin/sh", args: ["-c", PROBE_SCRIPT] }, { ...(signal ? { signal } : {}), timeoutMs: this.timing.commandMs });
+    const result = await execRemote(link, { command: "/bin/sh", args: ["-c", PROBE_SCRIPT] }, { ...(signal ? { signal } : {}), timeoutMs: TIMING.commandMs });
     const probe = parseProbe(result.stdout);
     const before = this.probe === null ? null : JSON.stringify(this.problems());
     this.probe = probe;
@@ -607,7 +603,7 @@ export class BoxDeviceHost implements DeviceHost {
     proc.once("error", (error) => {
       exited = error.message;
     });
-    const deadline = this.now() + this.timing.hubStartMs;
+    const deadline = Date.now() + TIMING.hubStartMs;
     for (;;) {
       signal.throwIfAborted();
       if (exited !== null) throw new DeviceError(DEVICE_ERROR_CODES.PLATFORM_NOT_READY, `The device hub on ${this.label} exited at start (${exited}): ${outputTail(stderr) || "no output"}`);
@@ -620,12 +616,12 @@ export class BoxDeviceHost implements DeviceHost {
         }
         await forward.close().catch(() => undefined);
       }
-      if (this.now() > deadline) {
+      if (Date.now() > deadline) {
         await this.stopHubProcess(link).catch(() => undefined);
-        throw new DeviceError(DEVICE_ERROR_CODES.PLATFORM_NOT_READY, `The device hub on ${this.label} did not start within ${Math.round(this.timing.hubStartMs / 1000)} s: ${outputTail(stderr) || "no output"}`);
+        throw new DeviceError(DEVICE_ERROR_CODES.PLATFORM_NOT_READY, `The device hub on ${this.label} did not start within ${Math.round(TIMING.hubStartMs / 1000)} s: ${outputTail(stderr) || "no output"}`);
       }
       // The hub signals readiness only through its state file: look again shortly.
-      await timers.setTimeout(this.timing.hubPollMs, undefined, { signal });
+      await timers.setTimeout(TIMING.hubPollMs, undefined, { signal });
     }
   }
 
@@ -650,8 +646,8 @@ export class BoxDeviceHost implements DeviceHost {
   private async stopHubProcess(link: BoxConnection): Promise<void> {
     await link.request("proc.signal", { procId: HUB_PROC_ID, signal: "SIGTERM" }).catch(() => undefined);
     // serve-sim's shutdown takes a few seconds; then the process record is released.
-    const deadline = this.now() + 15_000;
-    while (this.now() < deadline) {
+    const deadline = Date.now() + 15_000;
+    while (Date.now() < deadline) {
       const proc = (await link.request("proc.list", {}).catch(() => [])).find((entry) => entry.procId === HUB_PROC_ID);
       if (!proc?.running) break;
       await timers.setTimeout(250);
@@ -666,7 +662,7 @@ export class BoxDeviceHost implements DeviceHost {
       const result = await execRemote(
         link,
         { command: probe.nodePath!, args: ["-e", AGENT_DEVICE_START_SCRIPT], env: { ...agentDeviceEnv(layout, remoteEnv(probe)), ORQ_AD_ENTRY: layout.agentDeviceEntry }, cwd: layout.root },
-        { signal, timeoutMs: this.timing.agentStartMs }
+        { signal, timeoutMs: TIMING.agentStartMs }
       );
       const started = result.exitCode === 0 ? parseAgentDeviceStart(result.stdout) : null;
       if (!started) throw new DeviceError(DEVICE_ERROR_CODES.PLATFORM_NOT_READY, `agent-device did not start on ${this.label}: ${outputTail(result.stderr) || `exit ${result.exitCode}`}`);
@@ -739,14 +735,14 @@ export class BoxDeviceHost implements DeviceHost {
   }
 
   private async buildRunner(link: BoxConnection, probe: RemoteProbe, layout: RemoteLayout): Promise<void> {
-    const signal = AbortSignal.timeout(this.timing.warmMs);
+    const signal = AbortSignal.timeout(TIMING.warmMs);
     const catalog = parseSimCatalog((await this.simctl(link, ["list", "-j", "devicetypes", "runtimes"], signal)).stdout);
     const target = newestIphoneTarget(catalog);
     if (!target) throw new Error("no iOS runtime with an iPhone simulator");
     const udid = (await this.simctl(link, ["create", WARM_SIM_NAME, target.deviceTypeId, target.runtimeId], signal)).stdout.trim();
     try {
       await this.simctl(link, ["boot", udid], signal);
-      await this.simctl(link, ["bootstatus", udid, "-b"], signal, this.timing.bootStatusMs);
+      await this.simctl(link, ["bootstatus", udid, "-b"], signal, TIMING.bootStatusMs);
       const env = agentDeviceEnv(layout, remoteEnv(probe));
       const agentDevice = async (args: string[]) => {
         const result = await execRemote(link, { command: probe.nodePath!, args: [layout.agentDeviceEntry, ...args], env, cwd: layout.root }, { signal });
@@ -756,7 +752,7 @@ export class BoxDeviceHost implements DeviceHost {
       await agentDevice(["snapshot", "-i", "--session", "orq-warm"]);
       await agentDevice(["close", "--session", "orq-warm"]).catch(() => undefined);
     } finally {
-      await this.deleteSimulator(link, udid, AbortSignal.timeout(this.timing.commandMs)).catch(() => undefined);
+      await this.deleteSimulator(link, udid, AbortSignal.timeout(TIMING.commandMs)).catch(() => undefined);
     }
   }
 
@@ -774,7 +770,7 @@ export class BoxDeviceHost implements DeviceHost {
       const result = await execRemote(
         link,
         { command: "/bin/sh", args: ["-c", SIMSLIM_INSTALL_SCRIPT, "simslim-install"], env: { ...remoteEnv(probe), TOOLS: layout.tools } },
-        { signal, timeoutMs: this.timing.commandMs }
+        { signal, timeoutMs: TIMING.commandMs }
       );
       const install = result.exitCode === 0 ? parseSimslimInstall(result.stdout) : null;
       if (install?.kind === "unsupported") {
@@ -798,12 +794,12 @@ export class BoxDeviceHost implements DeviceHost {
   }
 
   private async readHostBytes(link: BoxConnection, signal: AbortSignal): Promise<number | null> {
-    const result = await execRemote(link, { command: "/usr/sbin/sysctl", args: ["-n", "hw.memsize"] }, { signal, timeoutMs: this.timing.commandMs }).catch(() => null);
+    const result = await execRemote(link, { command: "/usr/sbin/sysctl", args: ["-n", "hw.memsize"] }, { signal, timeoutMs: TIMING.commandMs }).catch(() => null);
     const bytes = Number(result?.stdout.trim());
     return result?.exitCode === 0 && Number.isFinite(bytes) && bytes > 0 ? bytes : null;
   }
 
-  private async runSimslim(link: BoxConnection, args: string[], signal?: AbortSignal, timeoutMs = this.timing.commandMs): Promise<RemoteResult> {
+  private async runSimslim(link: BoxConnection, args: string[], signal?: AbortSignal, timeoutMs = TIMING.commandMs): Promise<RemoteResult> {
     if (!this.slim) throw new DeviceError("UNAVAILABLE", `simslim is not installed on ${this.label}.`);
     const env = { ...(this.probe ? remoteEnv(this.probe) : {}), ...SIMSLIM_ENV };
     return execRemote(link, { command: this.slim.bin, args, env }, { ...(signal ? { signal } : {}), timeoutMs });
@@ -833,12 +829,12 @@ export class BoxDeviceHost implements DeviceHost {
     const id = randomUUID().slice(0, 8);
     const udid = await this.createSimulator(link, `${POOL_PREP_SIM_PREFIX}${id}`, target.deviceTypeId, target.runtimeId, signal);
     try {
-      const slimmed = await this.runSimslim(link, simslimOnArgs({ udid, profilePath: this.slim.profilePath, preserveBootState: true }), signal, this.timing.slimMs);
+      const slimmed = await this.runSimslim(link, simslimOnArgs({ udid, profilePath: this.slim.profilePath, preserveBootState: true }), signal, TIMING.slimMs);
       if (slimmed.exitCode !== 0) throw new Error(`simslim on failed: ${outputTail(slimmed.stderr || slimmed.stdout) || `exit ${slimmed.exitCode}`}`);
       await this.simctl(link, ["rename", udid, poolSimulatorName(profileId, id)], signal);
       return { udid, profileId, runtimeId: target.runtimeId };
     } catch (error) {
-      await this.deleteSimulator(link, udid, AbortSignal.timeout(this.timing.commandMs)).catch(() => undefined);
+      await this.deleteSimulator(link, udid, AbortSignal.timeout(TIMING.commandMs)).catch(() => undefined);
       throw error;
     }
   }
@@ -850,7 +846,7 @@ export class BoxDeviceHost implements DeviceHost {
       const verified = parseSimslimVerify((await this.runSimslim(link, simslimVerifyArgs({ udid, profilePath: this.slim.profilePath }))).stdout);
       if (verified?.ok !== false) return;
       this.deps.logger.warn(`[devices] ${udid} on ${this.id} is not slim (${verified.missing.length} missing, ${verified.extra.length} extra); slimming it live`);
-      await this.runSimslim(link, simslimOnArgs({ udid, profilePath: this.slim.profilePath, noReboot: true }), undefined, this.timing.slimMs);
+      await this.runSimslim(link, simslimOnArgs({ udid, profilePath: this.slim.profilePath, noReboot: true }), undefined, TIMING.slimMs);
     } catch (error) {
       this.deps.logger.warn(`[devices] verifying ${udid}'s slim state on ${this.id} failed`, errorText(error));
     }
@@ -935,7 +931,7 @@ export class BoxDeviceHost implements DeviceHost {
       await this.bootAndAttach(link, udid, signal, progress, false, pooled ? "pooled" : slim ? "slim" : "stock");
     } catch (error) {
       this.leaseProfiles.delete(request.leaseId);
-      await this.deleteSimulator(link, udid, AbortSignal.timeout(this.timing.commandMs)).catch(() => undefined);
+      await this.deleteSimulator(link, udid, AbortSignal.timeout(TIMING.commandMs)).catch(() => undefined);
       throw error;
     }
     this.emitChange();
@@ -954,7 +950,7 @@ export class BoxDeviceHost implements DeviceHost {
   private async takePooled(link: BoxConnection, profileId: string, runtimeId: string, name: string, signal: AbortSignal): Promise<string | null> {
     const sim = this.simPool?.take(profileId, runtimeId);
     if (!sim) return null;
-    const renamed = await this.simctl(link, ["rename", sim.udid, name], signal, this.timing.commandMs, true);
+    const renamed = await this.simctl(link, ["rename", sim.udid, name], signal, TIMING.commandMs, true);
     if (renamed.exitCode === 0) return sim.udid;
     this.deps.logger.warn(`[devices] renaming pool simulator ${sim.udid} on ${this.id} failed`, outputTail(renamed.stderr));
     await this.deleteSimulator(link, sim.udid, signal).catch(() => undefined);
@@ -984,10 +980,10 @@ export class BoxDeviceHost implements DeviceHost {
     await this.oneBootAtATime(signal, () => progress("boot-queue", "Waiting for another device on this host to finish booting"), async () => {
       if (!booted && mode === "slim" && this.slim) {
         progress("boot", "Booting iOS (slim)");
-        const slimmed = await this.runSimslim(link, simslimOnArgs({ udid, profilePath: this.slim.profilePath }), signal, this.timing.slimMs);
+        const slimmed = await this.runSimslim(link, simslimOnArgs({ udid, profilePath: this.slim.profilePath }), signal, TIMING.slimMs);
         if (slimmed.exitCode !== 0) {
           this.deps.logger.warn(`[devices] slimming ${udid} on ${this.id} failed; booting it stock`, outputTail(slimmed.stderr || slimmed.stdout));
-          const boot = await this.simctl(link, ["boot", udid], signal, this.timing.commandMs, true);
+          const boot = await this.simctl(link, ["boot", udid], signal, TIMING.commandMs, true);
           if (boot.exitCode !== 0 && !/current state: Booted/i.test(boot.stderr)) {
             throw new DeviceError("UNAVAILABLE", `simctl boot failed on ${this.label}: ${outputTail(boot.stderr || boot.stdout) || `exit ${boot.exitCode}`}`);
           }
@@ -996,12 +992,12 @@ export class BoxDeviceHost implements DeviceHost {
         progress("boot", "Booting iOS");
         await this.simctl(link, ["boot", udid], signal);
       }
-      await this.simctl(link, ["bootstatus", udid, "-b"], signal, this.timing.bootStatusMs);
+      await this.simctl(link, ["bootstatus", udid, "-b"], signal, TIMING.bootStatusMs);
       progress("first-frame", "Waiting for the home screen");
       await this.waitForFrame(link, udid, signal);
     });
     progress("connect-video", "Connecting the video");
-    await this.hubPost("/vendor/serve-sim/grid/api/start", { udid }, signal, this.timing.streamStartMs);
+    await this.hubPost("/vendor/serve-sim/grid/api/start", { udid }, signal, TIMING.streamStartMs);
   }
 
   /**
@@ -1024,32 +1020,32 @@ export class BoxDeviceHost implements DeviceHost {
     }
   }
 
-  /** Until a screenshot is a rendered screen, not the boot logo (bounded: the boot goes on after {@link BoxHostTiming.frameWaitMs}). */
+  /** Until a screenshot is a rendered screen, not the boot logo (bounded: the boot goes on after `TIMING.frameWaitMs`). */
   private async waitForFrame(link: BoxConnection, udid: string, signal: AbortSignal): Promise<void> {
-    const started = this.now();
+    const started = Date.now();
     const file = posix.join(this.layout(link).root, `frame-${udid}.png`);
     for (;;) {
-      const result = await execRemote(link, { command: "/bin/sh", args: ["-c", FRAME_SIZE_SCRIPT, "frame", udid, file] }, { signal, timeoutMs: this.timing.commandMs });
+      const result = await execRemote(link, { command: "/bin/sh", args: ["-c", FRAME_SIZE_SCRIPT, "frame", udid, file] }, { signal, timeoutMs: TIMING.commandMs });
       const bytes = Number(result.stdout.trim()) || 0;
       if (isRealFrame(bytes)) return;
-      if (this.now() - started >= this.timing.frameWaitMs) {
-        this.deps.logger.warn(`[devices] ${udid} on ${this.id} showed no rendered frame within ${Math.round(this.timing.frameWaitMs / 1000)} s (last ${bytes} bytes); going on`);
+      if (Date.now() - started >= TIMING.frameWaitMs) {
+        this.deps.logger.warn(`[devices] ${udid} on ${this.id} showed no rendered frame within ${Math.round(TIMING.frameWaitMs / 1000)} s (last ${bytes} bytes); going on`);
         return;
       }
       // simctl has no "first frame" signal: look again shortly.
-      await timers.setTimeout(this.timing.framePollMs, undefined, { signal });
+      await timers.setTimeout(TIMING.framePollMs, undefined, { signal });
     }
   }
 
   async shutdown(deviceId: string, signal?: AbortSignal): Promise<void> {
     const link = this.requireLink();
-    await this.stopDevice(link, deviceId, signal ?? AbortSignal.timeout(this.timing.commandMs));
+    await this.stopDevice(link, deviceId, signal ?? AbortSignal.timeout(TIMING.commandMs));
   }
 
   /** Stop the hub's capture of the device (before `simctl shutdown`), then shut it down. */
   private async stopDevice(link: BoxConnection, udid: string, signal: AbortSignal): Promise<void> {
-    if (this.hub) await this.hubPost("/vendor/serve-sim/grid/api/shutdown", { udid }, signal, this.timing.commandMs).catch(() => undefined);
-    const result = await this.simctl(link, ["shutdown", udid], signal, this.timing.commandMs, true);
+    if (this.hub) await this.hubPost("/vendor/serve-sim/grid/api/shutdown", { udid }, signal, TIMING.commandMs).catch(() => undefined);
+    const result = await this.simctl(link, ["shutdown", udid], signal, TIMING.commandMs, true);
     if (result.exitCode !== 0 && !/current state: Shutdown|Unable to shutdown device in current state: Shutdown/i.test(result.stderr)) {
       throw new DeviceError("UNAVAILABLE", `Shutting down ${udid} failed: ${outputTail(result.stderr)}`);
     }
@@ -1062,7 +1058,7 @@ export class BoxDeviceHost implements DeviceHost {
     const link = this.deps.connection();
     // Unreachable: the next prepare deletes the lease's simulator as a leftover.
     if (!link?.connected) return;
-    const signal = AbortSignal.timeout(this.timing.commandMs * 2);
+    const signal = AbortSignal.timeout(TIMING.commandMs * 2);
     const device = (await this.simDevices(link, signal)).find((entry) => entry.udid === udid);
     if (!device) return;
     const owned = device.name === leaseSimulatorName(lease.id);
@@ -1075,7 +1071,7 @@ export class BoxDeviceHost implements DeviceHost {
   async run(command: "simctl" | "adb", args: readonly string[], options: { signal?: AbortSignal; timeoutMs?: number } = {}): Promise<DeviceCommandResult> {
     if (command !== "simctl") throw new DeviceError("INVALID_ARGUMENT", `${this.label} runs iOS simulators: there is no adb there.`);
     const link = this.requireLink();
-    return this.simctl(link, [...args], options.signal, options.timeoutMs ?? this.timing.commandMs, true);
+    return this.simctl(link, [...args], options.signal, options.timeoutMs ?? TIMING.commandMs, true);
   }
 
   /**
@@ -1093,7 +1089,7 @@ export class BoxDeviceHost implements DeviceHost {
     signal?.throwIfAborted();
     const kind = /\.(zip|ipa)$/i.test(safe) ? "zip" : /\.(tar|tar\.gz|tgz)$/i.test(safe) ? "tar" : null;
     if (!kind) return { path: file };
-    const options = { ...(signal ? { signal } : {}), timeoutMs: this.timing.commandMs * 2 };
+    const options = { ...(signal ? { signal } : {}), timeoutMs: TIMING.commandMs * 2 };
     const names = await execRemote(link, { command: "bsdtar", args: ["-tf", file] }, options);
     const verbose = names.exitCode === 0 ? await execRemote(link, { command: "bsdtar", args: ["-tvf", file] }, options) : names;
     if (names.exitCode !== 0 || verbose.exitCode !== 0) throw new DeviceError("INVALID_ARGUMENT", `${safe} could not be read: ${outputTail(verbose.stderr)}`);
@@ -1106,7 +1102,7 @@ export class BoxDeviceHost implements DeviceHost {
     const unpack = kind === "zip" ? { command: "ditto", args: ["-x", "-k", file, target] } : { command: "tar", args: ["-xf", file, "-C", target] };
     const unpacked = await execRemote(link, unpack, options);
     if (unpacked.exitCode !== 0) throw new DeviceError("INVALID_ARGUMENT", `${safe} could not be unpacked: ${outputTail(unpacked.stderr)}`);
-    const found = await execRemote(link, { command: "find", args: [target, "-maxdepth", "3", "-type", "d", "-name", "*.app", "-print"] }, { ...(signal ? { signal } : {}), timeoutMs: this.timing.commandMs });
+    const found = await execRemote(link, { command: "find", args: [target, "-maxdepth", "3", "-type", "d", "-name", "*.app", "-print"] }, { ...(signal ? { signal } : {}), timeoutMs: TIMING.commandMs });
     const app = found.stdout.split("\n").map((line) => line.trim()).filter(Boolean).sort((a, b) => a.length - b.length)[0];
     return { path: app ?? target };
   }
@@ -1130,6 +1126,7 @@ export class BoxDeviceHost implements DeviceHost {
    * helpers stop). The next `ensureReady` starts them again.
    */
   async stopHelpers(): Promise<void> {
+    await this.stopPreparing();
     const link = this.deps.connection();
     const probe = this.probe;
     this.simPool?.stop();
@@ -1143,7 +1140,7 @@ export class BoxDeviceHost implements DeviceHost {
         await execRemote(
           link,
           { command: probe.nodePath, args: [layout.agentDeviceEntry, "daemon", "stop", "--state-dir", layout.agentState], env: agentDeviceEnv(layout, remoteEnv(probe)) },
-          { timeoutMs: this.timing.commandMs }
+          { timeoutMs: TIMING.commandMs }
         ).catch(() => undefined);
       }
     }
@@ -1159,6 +1156,7 @@ export class BoxDeviceHost implements DeviceHost {
   /** Stop watching: the hub and simulators keep running in the box (a restart reattaches). */
   async dispose(): Promise<void> {
     this.disposed = true;
+    await this.stopPreparing();
     this.simPool?.stop();
     await this.deps.directGate?.dispose();
     await this.closeHub();
@@ -1236,7 +1234,7 @@ export class BoxDeviceHost implements DeviceHost {
     return link;
   }
 
-  private async simctl(link: BoxConnection, args: string[], signal?: AbortSignal, timeoutMs = this.timing.commandMs, allowFailure = false): Promise<RemoteResult> {
+  private async simctl(link: BoxConnection, args: string[], signal?: AbortSignal, timeoutMs = TIMING.commandMs, allowFailure = false): Promise<RemoteResult> {
     const result = await execRemote(link, { command: "xcrun", args: ["simctl", ...args], ...(this.probe ? { env: remoteEnv(this.probe) } : {}) }, { ...(signal ? { signal } : {}), timeoutMs });
     if (!allowFailure && result.exitCode !== 0) {
       throw new DeviceError("UNAVAILABLE", `simctl ${args[0]} failed on ${this.label}: ${outputTail(result.stderr || result.stdout) || `exit ${result.exitCode}`}`);
@@ -1249,11 +1247,11 @@ export class BoxDeviceHost implements DeviceHost {
   }
 
   private async deleteSimulator(link: BoxConnection, udid: string, signal: AbortSignal): Promise<void> {
-    await this.simctl(link, ["shutdown", udid], signal, this.timing.commandMs, true);
-    await this.simctl(link, ["delete", udid], signal, this.timing.commandMs, true);
+    await this.simctl(link, ["shutdown", udid], signal, TIMING.commandMs, true);
+    await this.simctl(link, ["delete", udid], signal, TIMING.commandMs, true);
   }
 
-  private async hubPost(path: string, body: Record<string, string>, signal: AbortSignal, timeoutMs: number): Promise<unknown> {
+  private async hubPost(path: string, body: Record<string, string>, signal: AbortSignal, timeoutMs: number): Promise<void> {
     const origin = this.hubOrigin();
     const token = this.hub?.token;
     if (!origin || !token) throw new DeviceError("UNAVAILABLE", `The device hub on ${this.label} is not running.`);
@@ -1276,7 +1274,6 @@ export class BoxDeviceHost implements DeviceHost {
       const error = parsed && typeof parsed === "object" ? (parsed as { error?: unknown }).error : null;
       throw new DeviceError("UNAVAILABLE", `The device hub refused ${posix.basename(path)} (HTTP ${response.status}${typeof error === "string" ? `: ${error.slice(0, 300)}` : ""}).`);
     }
-    return parsed;
   }
 
   private async healthy(hostPort: number, route: string): Promise<boolean> {
@@ -1319,7 +1316,7 @@ export class BoxDeviceHost implements DeviceHost {
     if (changed) this.emitChange();
   }
 
-  /** A new detail line while preparing (the host summary shows it; no change event for each line). */
+  /** A new detail line while preparing (the host summary shows it). */
   private setDetail(detail: string): void {
     this.detail = detail;
     this.emitChange();
@@ -1336,14 +1333,10 @@ export class BoxDeviceHost implements DeviceHost {
   private emitChange(): void {
     if (!this.disposed) this.events.emit("change");
   }
-
-  private now(): number {
-    return Date.now();
-  }
 }
 
 /** What a box being set up is doing now (its running setup step). */
-function provisioningDetail(record: StoredBox): string {
+export function provisioningDetail(record: StoredBox): string {
   const running = (record.setup ?? []).find((step) => step.state === "running");
   switch (running?.id) {
     case "create":

@@ -26,9 +26,6 @@ impl DeviceToolchain for LocalCli {
     async fn android_status(&self, _: &[String]) -> rt::Result<AndroidSdkStatus> {
         Err(Error::new("not in this test"))
     }
-    async fn ensure_android(&self, _: &[String], _: &AbortSignal, _: Option<ProgressFn>) -> rt::Result<()> {
-        Err(Error::new("not in this test"))
-    }
 }
 
 fn box_record(overrides: &Value) -> Rc<StoredBox> {
@@ -456,6 +453,34 @@ async fn streams_h264_on_a_physical_mac_and_fails_clearly_without_node_22() {
     let refused = old.ensure_ready(&signal(), Rc::new(|_| ()), None).await.unwrap_err();
     assert!(refused.message().contains("Node.js 22 or newer (it has v20.1.0)"), "{refused:?}");
     assert_eq!(old.state().status, DeviceHostStatus::Failed);
+}
+
+/// stopped while it prepares, ends the prepare and leaves no helper, forward or config behind
+#[rt::test(paused)]
+async fn stopped_while_it_prepares_ends_the_prepare_and_leaves_no_helper_forward_or_config_behind() {
+    let setup = Setup::new(FakeMacBoxOptions::default());
+    let host = setup.own();
+    let stopped: Rc<RefCell<Option<Promise<()>>>> = Rc::default();
+    let (stopping, mac_host) = (stopped.clone(), host.clone());
+    let on_progress: ProgressFn = Rc::new(move |entry| {
+        if entry.step == "hub" && stopping.borrow().is_none() {
+            let host = mac_host.clone();
+            let stop = rt::spawn(async move {
+                host.stop_helpers().await.unwrap();
+                host.dispose().await.unwrap();
+            });
+            *stopping.borrow_mut() = Some(stop);
+        }
+    });
+    let error = host.ensure_ready(&signal(), on_progress, None).await.unwrap_err();
+    assert_eq!(code_of(&error), DeviceErrorCodeOrGeneric::Cancelled);
+    let stopped = stopped.take().unwrap();
+    stopped.await;
+    assert!(setup.mac.hub.borrow().is_none());
+    assert_eq!((setup.mac.agent_running.get(), setup.mac.forwards()), (false, vec![]));
+    assert!(!sync::exists(&setup.app_dir.join("daemon/devices/hosts/box-mac1/agent-device.json")));
+    let error = host.ensure_ready(&signal(), Rc::new(|_| ()), None).await.unwrap_err();
+    assert!(error.message().contains("no longer a device host"), "{error}");
 }
 
 /// drains near its box's time limit

@@ -327,6 +327,19 @@ describe("BoxDeviceHost", () => {
     assert.equal(old.state().status, "failed");
   });
 
+  it("stopped while it prepares, ends the prepare and leaves no helper, forward or config behind", async () => {
+    const host = makeHost({ kind: "byo", label: "Studio (your Mac)", record: () => boxRecord({ provider: "byo", purpose: "machine" }) });
+    let stopped: Promise<void> | null = null;
+    const preparing = host.ensureReady(new AbortController().signal, (entry) => {
+      if (entry.step === "hub") stopped ??= host.stopHelpers().then(() => host.dispose());
+    });
+    await assert.rejects(preparing, (error) => isDeviceError(error) && error.code === "CANCELLED");
+    await stopped;
+    assert.deepEqual([box.hub, box.agentRunning, box.forwards], [null, false, []]);
+    await assert.rejects(stat(join(appDir, "daemon", "devices", "hosts", "box-mac1", "agent-device.json")));
+    await assert.rejects(host.ensureReady(new AbortController().signal, () => undefined), /no longer a device host/);
+  });
+
   it("drains near its box's time limit", () => {
     const host = makeHost({ record: () => boxRecord({ deadlineAt: "2026-10-27T11:10:00.000Z" }) });
     assert.deepEqual(host.pool(), { draining: true, drainReason: "deadline", warm: false, idleSince: null });
