@@ -2,14 +2,15 @@
 /**
  * iOS input: `…/vendor/serve-sim/helper/ws?device=<udid>`, binary messages of
  * a 1-byte tag and a JSON payload. Up: `0x03` touch, `0x04` button, `0x06`
- * HID key, `0x07` orientation, `0x10` iPhone Duo hinge command. Down: `0x83`
+ * HID key, `0x07` orientation, `0x10` iPhone Duo hinge command; and text frames
+ * `{"type":"text","text"}` where the screen config says `acceptsText`. Down: `0x83`
  * input admitted (nothing is sent before it), `0x82` screen config, `0x90` the
  * answer to a hinge command. Reconnects with jittered backoff.
  */
 
 import { backoffDelayMs, RECONNECT_BACKOFF, scheduleRetry, type PendingRetry } from "../../../lib/connection/backoff.ts";
 import { createDuoControl, type DuoCommand, type DuoControlState } from "./duoControl.ts";
-import { HID_USAGE_LEFT_SHIFT, textToHidStrokes } from "./keymap.ts";
+import { chunkText, HID_USAGE_LEFT_SHIFT, textToHidStrokes } from "./keymap.ts";
 import { clampUnit } from "./pointer.ts";
 import {
   DeviceStreamError,
@@ -60,6 +61,7 @@ function parseScreenConfig(payload: unknown): DeviceScreenConfig | null {
     height,
     orientation: orientation as DeviceOrientation,
     ...(typeof record.inputUnavailable === "boolean" ? { inputUnavailable: record.inputUnavailable } : {}),
+    ...(typeof record.acceptsText === "boolean" ? { acceptsText: record.acceptsText } : {}),
     ...(typeof record.screenId === "number" ? { screenId: record.screenId } : {}),
     ...(typeof record.supportsHingeAngle === "boolean" ? { supportsHingeAngle: record.supportsHingeAngle } : {}),
     ...(typeof record.supportsPhysicalOrientation === "boolean" ? { supportsPhysicalOrientation: record.supportsPhysicalOrientation } : {}),
@@ -188,20 +190,27 @@ export class ServeSimInputSocket {
     return this.send(IOS_MSG_KEY, key === undefined ? { type, usage } : { type, usage, key });
   }
 
-  /** Type `text` as US-layout keystrokes. Only printable ASCII, tab and newline can be typed. */
+  /** Type `text`, as US-layout keystrokes unless the device takes text frames. Only printable ASCII, tab and newline can be typed. */
   sendText(text: string): SentText {
     if (!this.ready) return { sent: 0, problem: null };
-    const { strokes, unsupported } = textToHidStrokes(text);
+    const { strokes, typeable, unsupported } = textToHidStrokes(text);
+    const problem = unsupported === 0 ? null : `${unsupported} character${unsupported === 1 ? "" : "s"} can't be typed into the simulator.`;
+    if (this.screen?.acceptsText) {
+      const { chunks, truncated } = chunkText(typeable);
+      let sent = 0;
+      for (const chunk of chunks) {
+        if (!this.sendFrame(JSON.stringify({ type: "text", text: chunk }))) return { sent, problem: null };
+        sent += chunk.length;
+      }
+      return { sent, problem: truncated ? "The text was too long; the rest was not typed." : problem };
+    }
     for (const { usage, shift } of strokes) {
       if (shift) this.sendKey("down", HID_USAGE_LEFT_SHIFT);
       this.sendKey("down", usage);
       this.sendKey("up", usage);
       if (shift) this.sendKey("up", HID_USAGE_LEFT_SHIFT);
     }
-    return {
-      sent: strokes.length,
-      problem: unsupported === 0 ? null : `${unsupported} character${unsupported === 1 ? "" : "s"} can't be typed into the simulator.`
-    };
+    return { sent: strokes.length, problem };
   }
 
   sendOrientation(orientation: DeviceOrientation): boolean {
@@ -220,10 +229,14 @@ export class ServeSimInputSocket {
   }
 
   private send(tag: number, payload: unknown): boolean {
+    return this.sendFrame(taggedJson(tag, payload));
+  }
+
+  private sendFrame(data: string | Uint8Array<ArrayBuffer>): boolean {
     const socket = this.socket;
     if (!this.ready || !socket || socket.readyState !== WebSocket.OPEN) return false;
     try {
-      socket.send(taggedJson(tag, payload));
+      socket.send(data);
       return true;
     } catch {
       return false;

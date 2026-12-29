@@ -116,17 +116,20 @@ function hidStrokeForChar(char: string): HidStroke | null {
   return null;
 }
 
-/** Keystrokes for `text`; `\r` is dropped (CRLF types one Enter), other unmappable characters are counted. */
-export function textToHidStrokes(text: string): { strokes: HidStroke[]; unsupported: number } {
+/** Keystrokes for `text` and the characters they type; `\r` is dropped (CRLF types one Enter), other unmappable characters are counted. */
+export function textToHidStrokes(text: string): { strokes: HidStroke[]; typeable: string; unsupported: number } {
   const strokes: HidStroke[] = [];
+  let typeable = "";
   let unsupported = 0;
   for (const char of text) {
     if (char === "\r") continue;
     const stroke = hidStrokeForChar(char);
-    if (stroke) strokes.push(stroke);
-    else unsupported++;
+    if (stroke) {
+      strokes.push(stroke);
+      typeable += char;
+    } else unsupported++;
   }
-  return { strokes, unsupported };
+  return { strokes, typeable, unsupported };
 }
 
 // ---------------------------------------------------------------------------
@@ -223,13 +226,13 @@ export function mapKeyboardEvent(
 }
 
 // ---------------------------------------------------------------------------
-// Text chunking (serve-emu)
+// Text chunking (serve-emu, and the bridge of a research iPhone)
 // ---------------------------------------------------------------------------
 
 /** serve-emu `input.js` MAX_TEXT_BYTES truncates longer text packets. */
-const ANDROID_MAX_TEXT_BYTES = 300;
-/** Well under serve-emu's per-client input queue depth (128); the rest is dropped. */
-const ANDROID_MAX_TEXT_CHUNKS = 64;
+const MAX_TEXT_BYTES = 300;
+/** Well under the per-client input queue depth of serve-emu (128) and of the research iPhone's bridge (256); the rest is dropped. */
+const MAX_TEXT_CHUNKS = 64;
 
 function utf8ByteLength(codePoint: number): number {
   if (codePoint <= 0x7f) return 1;
@@ -250,9 +253,9 @@ export function chunkText(
   let chunkBytes = 0;
   for (const character of text) {
     const characterBytes = utf8ByteLength(character.codePointAt(0)!);
-    if (chunkBytes + characterBytes > ANDROID_MAX_TEXT_BYTES) {
+    if (chunkBytes + characterBytes > MAX_TEXT_BYTES) {
       chunks.push(chunk);
-      if (chunks.length >= ANDROID_MAX_TEXT_CHUNKS) return { chunks, truncated: true };
+      if (chunks.length >= MAX_TEXT_CHUNKS) return { chunks, truncated: true };
       chunk = "";
       chunkBytes = 0;
     }
@@ -260,7 +263,7 @@ export function chunkText(
     chunkBytes += characterBytes;
   }
   if (chunk.length > 0) {
-    if (chunks.length >= ANDROID_MAX_TEXT_CHUNKS) return { chunks, truncated: true };
+    if (chunks.length >= MAX_TEXT_CHUNKS) return { chunks, truncated: true };
     chunks.push(chunk);
   }
   return { chunks, truncated: false };

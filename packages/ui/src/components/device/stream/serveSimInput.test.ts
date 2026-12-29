@@ -115,6 +115,15 @@ describe("ServeSimInputSocket", () => {
     assert.deepEqual(t.input.sendText("café"), { sent: 3, problem: "1 character can't be typed into the simulator." });
   });
 
+  it("sends text as text frames to a device that takes them", () => {
+    const t = setup();
+    t.socket().serverOpen();
+    t.socket().receive(admitted());
+    t.socket().receive(screen({ width: 402, height: 874, orientation: "portrait", acceptsText: true }));
+    assert.deepEqual(t.input.sendText(`${"a".repeat(300)}B\r\né`), { sent: 302, problem: "1 character can't be typed into the simulator." });
+    assert.deepEqual(t.socket().sent, [JSON.stringify({ type: "text", text: "a".repeat(300) }), JSON.stringify({ type: "text", text: "B\n" })]);
+  });
+
   it("reports an iPhone Duo's hinge, and sends its commands one at a time behind the simulator's answers", () => {
     const t = setup();
     t.socket().serverOpen();

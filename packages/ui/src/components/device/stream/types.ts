@@ -32,6 +32,8 @@ export interface DeviceScreenConfig {
   readonly orientation: DeviceOrientation;
   /** serve-sim: another client holds the simulator's input. */
   readonly inputUnavailable?: boolean;
+  /** A research iPhone's bridge: text can be sent as text frames instead of keystrokes. */
+  readonly acceptsText?: boolean;
   /** iPhone Duo: the display the device shows now, 1 (cover) or 3 (inner). */
   readonly screenId?: number;
   /** iPhone Duo: the simulator reports its hinge and takes hinge commands. Absent until serve-sim knows. */
