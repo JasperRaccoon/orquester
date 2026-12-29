@@ -318,10 +318,15 @@ function listEdit(
   return { op: "set", path, value: next };
 }
 
-/** The edit that puts `to` in the off list at `path` for `from`; `null` when `from` is not in it. */
-function renameInList(doc: TomlTable, path: readonly string[], from: string, to: string): TomlEdit | null {
+/** The edit that puts `to` in the off list at `path` for `from`, or beside it (`keepFrom`); `null` when `from` is not in it. */
+function renameInList(doc: TomlTable, path: readonly string[], from: string, to: string, keepFrom = false): TomlEdit | null {
   if (!stringsIn(getTomlPath(doc, path)).includes(from)) return null;
-  return listEdit(doc, path, { add: [to], remove: (entry) => entry === from }, true);
+  return listEdit(doc, path, { add: [to], ...(keepFrom ? {} : { remove: (entry) => entry === from }) }, true);
+}
+
+/** Whether another skill or command than item `id` has this name: they share their entry in `[skills] disabled`. */
+function isNameShared(model: Model, name: string, id: string): boolean {
+  return model.entries.some(({ item, ref }) => (ref.type === "skill" || ref.type === "command") && ref.name === name && item.id !== id);
 }
 
 function transportOf(def: Record<string, unknown>): McpTransport {
@@ -1910,7 +1915,9 @@ export class GrokProfileAdapter implements ProfileAdapter {
     // Read again: a list from before the inspect would undo what was turned on or off meanwhile.
     const fresh = { config: await this.readConfig() };
     if (wasOff) this.requireConfig(fresh);
-    await this.writeConfig(fresh, [renameInList(fresh.config.doc, ["skills", "disabled"], ref.name, document.name)]);
+    await this.writeConfig(fresh, [
+      renameInList(fresh.config.doc, ["skills", "disabled"], ref.name, document.name, isNameShared(model, ref.name, itemId("command", ref.name)))
+    ]);
     return { itemIds: [itemId("command", document.name)], notes: [] };
   }
 
@@ -2046,6 +2053,8 @@ export class GrokProfileAdapter implements ProfileAdapter {
         if (ref.scope !== "user") throw profileErrors.notDeletable(item.name);
         await removeProfilePath(ref.type === "skill" ? ref.dir : ref.file, { backups: this.backups, agent: AGENT });
         this.invalidate();
+        // Its entry in the off list also keeps the others of its name off.
+        if (isNameShared(model, ref.name, id)) break;
         // As for a rename: the off list as it is on disk, not as it was before the inspect.
         const fresh = { config: await this.readConfig() };
         await this.writeConfig(fresh, [listEdit(fresh.config.doc, ["skills", "disabled"], { remove: (entry) => entry === ref.name }, true)]);

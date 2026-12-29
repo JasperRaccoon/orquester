@@ -365,6 +365,14 @@ test("MCP servers: create, read masked, edit with kept secrets, rename, delete â
     headers: { Authorization: `Bearer ${JIRA_SECRET}`, "X-Team": "core" },
     tool_timeout_sec: 60
   });
+  // `null` clears an advanced field; the one left out stays.
+  const http = async (advanced: Record<string, unknown>): Promise<unknown> => {
+    const { revision } = await item(fx, "mcp:jira");
+    await fx.adapter.update("mcp:jira", revision, { kind: "mcp", mcp: { name: "jira", transport: "http", url: "https://jira.example/mcp/v2", advanced } });
+    return (parseToml(await config(fx)).mcp_servers as Record<string, unknown>).jira;
+  };
+  await http({ startup_timeout_sec: 30 });
+  assert.deepEqual(await http({ startup_timeout_sec: null }), { url: "https://jira.example/mcp/v2", tool_timeout_sec: 60 });
   await rejects(
     fx.adapter.update("mcp:jira", jira.revision, { kind: "mcp", mcp: { name: "jira", transport: "http", url: "https://x" } }),
     "PROFILE_CONFLICT"
@@ -544,6 +552,23 @@ test("deleting or renaming an off skill or command keeps what was turned off whi
   fx.editDuringInspect = turnOff("on-cmd");
   await fx.adapter.update("command:on-cmd", onCommand.revision, { kind: "command", document: { name: "off-cmd", frontmatter: {}, body: "Do it\n" } });
   assert.deepEqual(await off(), ["shared-skill", "by-hand-2", "by-hand", "my-command", "off-cmd"]);
+});
+
+test("deleting or renaming an off skill or command keeps the others of its name off", async (t) => {
+  const fx = await setup(t);
+  await write(join(fx.homes.agentsSkillsDir, "own-skill", "SKILL.md"), "---\nname: own-skill\ndescription: Shared\n---\ns\n");
+  await write(join(fx.homes.claudeDir, "commands", "my-cmd.md"), "---\ndescription: Claude's\n---\nc\n");
+  for (const id of ["skill:own-skill", "command:my-cmd"]) {
+    await fx.adapter.setEnabled(id, (await item(fx, id)).revision, false);
+  }
+  await fx.adapter.remove("skill:own-skill", (await item(fx, "skill:own-skill")).revision);
+  await fx.adapter.update("command:my-cmd", (await item(fx, "command:my-cmd")).revision, {
+    kind: "command",
+    document: { name: "my-command", frontmatter: {}, body: "Do it\n" }
+  });
+  for (const id of ["skill:agents/own-skill", "command:claude/my-cmd", "command:my-command"]) {
+    assert.equal((await item(fx, id)).enabled, false, id);
+  }
 });
 
 test("hooks: create into profile.json, off by stash and back, edit, delete; Orquester's and config.toml's are refused", async (t) => {
