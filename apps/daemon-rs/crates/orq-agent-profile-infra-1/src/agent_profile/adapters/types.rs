@@ -15,8 +15,8 @@ use async_trait::async_trait;
 use indexmap::IndexMap;
 use orq_api_5::api_pkg::{
     AgentProfileAgentId, MarketplacePluginEntry, McpTransport, ProfileConflictPolicy, ProfileCopyableKind, ProfileFileError,
-    ProfileInstructionsInfo, ProfileInstructionsResponse, ProfileItem, ProfileItemDetail, ProfileItemDraft, ProfileItemSource, ProfileItemSourceType, ProfileItemWarning,
-    ProfileItemWarningAction,
+    ProfileInstructionsInfo, ProfileInstructionsResponse, ProfileItem, ProfileItemDetail, ProfileItemDraft, ProfileItemSource,
+    ProfileItemSourceType, ProfileItemWarning, ProfileItemWarningAction,
 };
 use rt::LocalBoxFuture;
 use rt::date::Date;
