@@ -507,10 +507,11 @@ function grokHookDocument(scriptPath: string): string {
 }
 
 /**
- * Mirrors codex-rs command_hook_hash: sha256 over canonical JSON
- * (object keys sorted, arrays in order) of { event_name, hooks: [handler], matcher? }. Codex drops matchers on
- * user_prompt_submit/stop before hashing (codex-rs matcher_pattern_for_event),
- * so including one there would yield a hash Codex never writes.
+ * Mirrors codex-rs command_hook_hash: sha256 over canonical JSON (object keys
+ * sorted, arrays in order) of { event_name, hooks: [handler], matcher? }.
+ * Codex drops matchers on user_prompt_submit/stop before hashing (codex-rs
+ * matcher_pattern_for_event), so including one there would yield a hash Codex
+ * never writes.
  */
 export function codexTrustHash(eventLabel: string, command: string, matcher?: string): string {
   const handler = { type: "command", command, timeout: 10, async: false };
