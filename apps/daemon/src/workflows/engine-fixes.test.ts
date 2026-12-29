@@ -111,6 +111,42 @@ describe("engine fixes: nothing runs unrecorded after stop()", () => {
   });
 });
 
+describe("engine fixes: a run.json that cannot be written", () => {
+  test("a block whose wait cannot be saved fails without starting its work", async () => {
+    const h = createHarness({ workflows: [workflow("w1", [T(), node("A", "code")], [edge("T", "A")])] });
+    const save = h.runStore.save.bind(h.runStore);
+    h.runStore.save = async (run) => {
+      if (run.blocks.A?.status === "running") throw new Error("ENOSPC: no space left on device");
+      return save(run);
+    };
+    const { runId } = await h.engine.run("w1", {});
+    const result = await h.engine.waitForRun(runId!);
+    assert.equal(result.status, "failed");
+    assert.equal(h.sandbox.processes.length, 0, "nothing was spawned");
+    const error = (await h.engine.getRun(runId!))!.blocks.A!.error;
+    assert.deepEqual(error, { kind: "internal", message: "The block's progress could not be saved: ENOSPC: no space left on device" });
+  });
+});
+
+describe("engine fixes: a resumed run that ends before its walk", () => {
+  test("a run whose project is gone after a restart stops the process it left running", async () => {
+    const env = restartable([workflow("w1", [T(), node("A", "code")], [edge("T", "A")])]);
+    const first = env.boot();
+    const { runId } = await first.engine.run("w1", {});
+    await flush();
+    const { pid } = env.shared.sandbox.last().handle;
+    await first.engine.stop();
+    env.shared.projects.existing.clear();
+
+    const second = env.boot();
+    await second.engine.resume();
+    const result = await second.engine.waitForRun(runId!);
+    assert.equal(result.errorKind, "project_missing");
+    assert.deepEqual(env.shared.sandbox.killed, [pid]);
+    assert.equal((await env.shared.runStore.load(runId!))!.blocks.A!.status, "cancelled");
+  });
+});
+
 describe("engine fixes: redaction and outcomes", () => {
   test("a parent's secret rendered into a sub-workflow's input is redacted in the child run", async () => {
     const parent = workflow("p", [T(), node("S", "workflow", { workflowId: "c", input: "{{ secrets.PARENT_TOKEN }}" })], [edge("T", "S")]);
@@ -314,6 +350,27 @@ describe("engine fixes: registration and block ids", () => {
     assert.deepEqual(seenDuringCreate, []);
     assert.deepEqual(h.engine.activeRunIds(), []);
     h.runStore.create = create;
+  });
+
+  test("a workflow deleted while its run is being recorded starts nothing, here or after a restart", async () => {
+    const code = scripted("code");
+    const env = restartable([workflow("w1", [T(), node("A", "code")], [edge("T", "A")])]);
+    const h = env.boot({ code });
+    const gate = deferred();
+    const create = h.runStore.create.bind(h.runStore);
+    h.runStore.create = async (run) => {
+      await gate.promise;
+      return create(run);
+    };
+    const started = h.engine.run("w1", {});
+    await flush();
+    h.store.remove("w1");
+    gate.resolve();
+    await assert.rejects(started, { statusCode: 404, code: "WORKFLOW_NOT_FOUND" });
+    await flush();
+    assert.deepEqual(code.seen, []);
+    assert.deepEqual(h.engine.activeRunIds(), []);
+    assert.deepEqual(await h.runStore.listUnfinished(), [], "no restart resumes it");
   });
 
   test("a stored run naming a block `__proto__` is interrupted, never walked", async () => {

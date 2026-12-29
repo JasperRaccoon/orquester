@@ -176,8 +176,6 @@ fn build_request(ctx: &NodeExecutionContext) -> Result<std::result::Result<Built
 /// The `try` block of `execute`.
 async fn request(ctx: &NodeExecutionContext, built: BuiltRequest, controller: &AbortController) -> Result<NodeResult> {
     let config = ctx.config::<HttpBlockConfig>()?;
-    let started_at = ctx.services.clock.now().to_iso_string()?;
-    ctx.set_waiting_on(Some(WaitingOn::Http(HttpWait { method: config.method.to_string(), started_at, extra: Map::new() }))).await?;
     let response = rt::fetch(built.url, RequestInit { signal: Some(controller.signal()), ..built.init }).await?;
     let mut headers = Map::new();
     for (name, value) in response.headers().iter() {
@@ -268,16 +266,22 @@ impl NodeExecutor for HttpExecutor {
             };
             ctx.services.clock.set_timeout(Box::new(expire), ctx.timeout_ms as i64)
         });
-        let result = match request(&ctx, built, &controller).await {
-            Ok(result) => result,
-            Err(error) => network_failure(&ctx, &error, timed_out.get()),
+        let started_at = ctx.services.clock.now().to_iso_string()?;
+        let wait = WaitingOn::Http(HttpWait { method: method.to_string(), started_at, extra: Map::new() });
+        let result = match ctx.set_waiting_on(Some(wait)).await {
+            // Nothing was sent: the engine reports it.
+            Err(error) => Err(error),
+            Ok(()) => Ok(match request(&ctx, built, &controller).await {
+                Ok(result) => result,
+                Err(error) => network_failure(&ctx, &error, timed_out.get()),
+            }),
         };
         if let Some(timer) = timer {
             timer.cancel();
         }
         ctx.signal.off(on_abort);
         ctx.set_waiting_on(None).await?;
-        Ok(result)
+        result
     }
 }
 

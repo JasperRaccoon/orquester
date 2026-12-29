@@ -36,7 +36,7 @@ use orq_api_5::api_pkg::{
     WorkflowRunUpdatedPayload, WorkflowStepReport, WorkflowSummary, WorkflowTriggerKind, WorkflowTriggerPayload, WorkflowsEventType,
     check_step_report, compute_readiness, downstream_of, executable_nodes, is_loop_edge, is_run_active, is_trigger_type, pass_through_handle,
     pinned_handle, render_template, render_template_value, report_required, step_report_decl, topological_order, upstream_of, validate_workflow,
-    validate_workflow_input, workflow_input_errors_text, workflow_run_inputs,
+    validate_workflow_input, workflow_input_errors_text, workflow_run_inputs, is_gate_waiting,
 };
 use orq_api_agent_chat_13::api_pkg::agent_chat::CallerPrincipal;
 use orq_config_3::config_pkg::workflows::{
@@ -45,13 +45,13 @@ use orq_config_3::config_pkg::workflows::{
 use orq_mcp_7::workflows::agent::preview::AccountPreview;
 use orq_root_3::workflows::sandbox::redact::{SecretRedactor, create_redactor};
 use orq_workflows_1::workflows::contracts::{
-    AccountsReader, ChatClient, ChildRunWait, Clock, ClockTimer, CooldownStore, CreateTempProject, EnabledTrigger, EngineServices, FireRequest,
+    AccountsReader, AgentWait, ChatClient, ChildRunWait, Clock, ClockTimer, CooldownStore, CreateTempProject, EnabledTrigger, EngineServices, FireRequest,
     GateServices, GateWait, GateWaitDecider, GateWaitLoopLimit, ListRunsOptions, LiveInput, LogStream, MintId, NodeExecutionContext,
     NodeExecutionHost, NodeExecutorRegistry, NodeOutput, NodeResult, NodeRunPatch, PersistedBlockState, PersistedRun, ProjectContext, ProjectOps,
     PromptRenderer, QueuedFor, Redactor, RunCaller, RunChildRequest, RunStore, SandboxRunner, SecretResolver, StartedChildRun, TempProjectSource,
     TimerPurpose, TimerWait, TriggerHost, UnreadableConfig, UsageReader, WaitingOn, WorkflowEngine, WorkflowLogger, WorkflowNotifier, WorkflowStore, redact_as,
 };
-use orq_workflows_2::workflows::gates::state::{PERSON_LABEL, clip_chars, is_loop_limit_wait, is_waiting, person_deadline};
+use orq_workflows_2::workflows::gates::state::{PERSON_LABEL, clip_chars, is_loop_limit_wait, person_deadline};
 use orq_workflows_2::workflows::loops::limit::{
     LOOP_LIMIT_ALLOW, LOOP_LIMIT_CHOICES, LoopLimitEnd, LoopLimitFacts, LoopLimitInput, loop_limit_details, loop_limit_error, loop_limit_question,
 };
@@ -60,11 +60,10 @@ use orq_workflows_2::workflows::loops::state::{
     loop_namespace, node_loop_context, pending_interruptions, settle_interrupted_pass, storage_attempt,
 };
 use orq_workflows_2::workflows::run_context::{
-    ChildRunUnknownError, DEFAULT_ENGINE_LIMITS, EngineStoppedError, WorkflowEngineError, block_timeout_ms, is_finished_block_status, json_text,
+    ChildRunUnknownError, DEFAULT_ENGINE_LIMITS, EngineStoppedError, WaitNotSavedError, WorkflowEngineError, block_timeout_ms, is_finished_block_status, json_text,
     max_tries_of, output_preview, public_block, public_run, retry_delay_ms, sleep_until, to_run_summary,
 };
 // Gates, parked runs: their logic lives in gates/*; the hooks here are marked "gates:".
-use orq_workflows_gates_1::workflows::gates::engine_hooks::overlap_skip_detail;
 use orq_workflows_gates_1::workflows::gates::host::{
     GateHost, GateHostDeps, GateRunAccess, OpenPersonGateSpec, PersonGateResult, create_gate_host,
 };
@@ -74,7 +73,7 @@ use rt::crypto::sha256_hex;
 use rt::date::{self, Date};
 use rt::events::Subscription;
 use rt::json::{self, Map, Value};
-use rt::{Deferred, Error, Promise, Result, num, path, sort, str16};
+use rt::{Deferred, Error, LocalBoxFuture, Promise, Result, num, path, sort, str16};
 use serde_json::json;
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
@@ -221,7 +220,8 @@ struct ActiveRun {
     last_publish_at: Cell<Option<i64>>,
     publish_timer: RefCell<Option<ClockTimer>>,
     publish_queued: Cell<bool>,
-    saving: RefCell<Option<Promise<()>>>,
+    /// Settles with `None`, or the message of the write that failed.
+    saving: RefCell<Option<Promise<Option<String>>>>,
     save_requested: Cell<bool>,
     /// The workflow was deleted: its run directory is going away, never write it again.
     no_persist: Cell<bool>,
@@ -984,6 +984,23 @@ impl WorkflowLogger for NodeLog {
     }
 }
 
+/// The work behind a wait, as a restart must find it on disk before it starts; `None` for a wait that starts none, or whose work is found without
+/// it (a child run has the id bound to its attempt).
+fn waited_work(waiting_on: &WaitingOn) -> Option<String> {
+    let agent_work = |wait: &AgentWait| json!([wait.session_id, wait.command_id, wait.phase == "creating"]);
+    let work = match waiting_on {
+        WaitingOn::Agent(wait) => json!(["agent", agent_work(wait)]),
+        WaitingOn::Process(wait) => json!(["process", wait.attempt_dir]),
+        WaitingOn::Http(wait) => json!(["http", wait.started_at]),
+        WaitingOn::Gate(wait) => {
+            let launcher = wait.launcher.as_ref().map(|launcher| &launcher.command_id);
+            json!(["gate", wait.gate_id, launcher, wait.agent.as_ref().map(agent_work)])
+        }
+        WaitingOn::Timer(_) | WaitingOn::ChildRun(_) | WaitingOn::Other(_) => return None,
+    };
+    Some(work.to_string())
+}
+
 /// What one attempt asks of the engine.
 struct NodeHost {
     engine: Rc<WorkflowRuntimeEngine>,
@@ -995,6 +1012,8 @@ struct NodeHost {
     stored: i64,
     branch: Option<String>,
     signal: AbortSignal,
+    /// The work a restart would find on disk ([`waited_work`]).
+    recorded: RefCell<Option<String>>,
 }
 impl NodeHost {
     fn context(&self) -> ExpressionContext {
@@ -1023,7 +1042,7 @@ impl NodeExecutionHost for NodeHost {
     }
 
     async fn set_waiting_on(&self, waiting_on: Option<WaitingOn>) -> Result<()> {
-        let Self { engine, a, owned, signal, .. } = self;
+        let Self { engine, a, owned, signal, recorded, .. } = self;
         let node = &owned.node;
         // Stopped (or finalized): nothing more reaches disk, so the executor must not go on to a side effect nobody recorded: the next engine
         // resumes from what run.json last held.
@@ -1031,6 +1050,7 @@ impl NodeExecutionHost for NodeHost {
             return Err(EngineStoppedError.into());
         }
         let waits = waiting_on.as_ref().is_some_and(is_wait_state);
+        let work = waiting_on.as_ref().and_then(waited_work);
         let until = if let Some(WaitingOn::Timer(wait)) = &waiting_on { Some(wait.until.clone()) } else { None };
         owned.with(a, |block| {
             block.waiting_on = waiting_on;
@@ -1062,10 +1082,20 @@ impl NodeExecutionHost for NodeHost {
         }
         engine.mark_dirty(a, Some(&node.id));
         engine.parking.refresh(a);
-        engine.save(a, false).await;
+        let failed = engine.save(a, false).await;
         // The engine stopped while this state was being written: it may not have landed.
         if !engine.alive(a) {
             return Err(EngineStoppedError.into());
+        }
+        match failed {
+            None => {
+                recorded.replace(work);
+            }
+            // Not on disk: work a restart could not find is not started. (Aborted: only stopping is left.)
+            Some(detail) if work.is_some() && work != *recorded.borrow() && !signal.aborted() => {
+                return Err(WaitNotSavedError { detail }.into());
+            }
+            Some(_) => {}
         }
         Ok(())
     }
@@ -1155,7 +1185,6 @@ pub struct WorkflowRuntimeEngine {
     reserving: RefCell<IndexMap<String, Rc<ActiveRun>>>,
     stopped: Cell<bool>,
     stopping: Cell<bool>,
-    summarizing: Cell<bool>,
     pump_queued: Cell<bool>,
     gate_host: Rc<GateHost>,
     parking: Rc<Parking<ActiveRun>>,
@@ -1172,7 +1201,6 @@ pub fn create_workflow_engine(opts: WorkflowEngineOptions) -> Rc<WorkflowRuntime
             engine: me.clone(),
             clock: opts.clock.clone(),
             mint_id: opts.mint_id.clone(),
-            logger: opts.logger.clone(),
             notifier: opts.notifier.clone(),
         });
         let gate_host = create_gate_host(link.clone());
@@ -1207,7 +1235,6 @@ pub fn create_workflow_engine(opts: WorkflowEngineOptions) -> Rc<WorkflowRuntime
             reserving: RefCell::default(),
             stopped: Cell::new(false),
             stopping: Cell::new(false),
-            summarizing: Cell::new(false),
             pump_queued: Cell::new(false),
             gate_host,
             parking: create_parking(link),
@@ -1295,11 +1322,12 @@ impl WorkflowRuntimeEngine {
 
     // Persistence (coalesced: one save in flight, the next one carries every change made meanwhile)
 
-    /// Saves from this call on, awaited or not; settles once a state at least as new as the current one is written (or its failure logged).
+    /// Saves from this call on, awaited or not; settles with `None` once a state at least as new as the current one is written, else with why it was
+    /// not (logged).
     /// `force`: also once stopped.
-    fn save(&self, a: &Rc<ActiveRun>, force: bool) -> Promise<()> {
+    fn save(&self, a: &Rc<ActiveRun>, force: bool) -> Promise<Option<String>> {
         if (self.stopped.get() && !force) || a.no_persist.get() {
-            return Promise::resolved(());
+            return Promise::resolved(None);
         }
         a.save_requested.set(true);
         a.run.borrow().note_keys();
@@ -1309,17 +1337,20 @@ impl WorkflowRuntimeEngine {
         }
         let (run_store, logger, run) = (self.opts.run_store.clone(), self.opts.logger.clone(), a.clone());
         let saving = rt::spawn(async move {
+            let mut failed = None;
             while run.save_requested.get() && !run.no_persist.get() {
                 run.save_requested.set(false);
                 let snapshot = run.run.borrow().clone();
                 let saved = run_store.save(&snapshot).await;
                 // Never within this call: `saving` below must be set before it is cleared.
                 turn().await;
-                if let Err(error) = saved {
-                    logger.error("workflow run save failed", json!({ "runId": snapshot.id, "error": error.message() }));
+                failed = saved.err().map(|error| error.message().to_owned());
+                if let Some(error) = &failed {
+                    logger.error("workflow run save failed", json!({ "runId": snapshot.id, "error": error }));
                 }
             }
             run.saving.replace(None);
+            failed
         });
         a.saving.replace(Some(saving.clone()));
         saving
@@ -1585,6 +1616,7 @@ impl WorkflowRuntimeEngine {
             stored,
             branch,
             signal: signal.clone(),
+            recorded: RefCell::new(resume_from.as_ref().and_then(waited_work)),
         };
         let (started_at, r#loop) = {
             let started_at = owned.with(a, |block| block.started_at.clone());
@@ -1612,6 +1644,12 @@ impl WorkflowRuntimeEngine {
         let result = executor.execute(Rc::new(ctx)).await;
         // A block that ends at once (a Stop, say) ends after the ones started with it have reached their executors.
         turn().await;
+        if result.as_ref().is_err_and(|error| error.is::<WaitNotSavedError>()) {
+            // An earlier step of this block may still be at work (an agent turn to interrupt).
+            if let Some(waiting_on) = owned.with(a, |block| block.waiting_on.clone()) {
+                self.stop_wait(a, owned, waiting_on).await?;
+            }
+        }
         match result {
             Ok(result) => Some(result),
             // The engine stopped while the block persisted its wait state: no result. The block keeps what run.json last held and resumes
@@ -1623,6 +1661,39 @@ impl WorkflowRuntimeEngine {
                 None => internal_error(error.message()),
             })),
         }
+    }
+
+    /// Stops the work a recorded wait names (an agent turn, a process, a child run): its executor resumes the wait under an aborted signal, which
+    /// stops it the way a cancel does. `None` when the engine stopped meanwhile.
+    fn stop_wait<'a>(
+        self: &'a Rc<Self>,
+        a: &'a Rc<ActiveRun>,
+        owned: &'a Rc<OwnedBlock>,
+        waiting_on: WaitingOn,
+    ) -> LocalBoxFuture<'a, Option<NodeResult>> {
+        Box::pin(async move {
+            let stop = AbortController::new();
+            stop.abort();
+            let held = a.project.borrow().clone();
+            let project =
+                held.unwrap_or_else(|| ProjectContext { path: a.run.borrow().project_path.clone().unwrap_or_default(), ..Default::default() });
+            let attempt = owned.with(a, |block| block.attempt);
+            self.run_executor(a, owned, attempt, &stop.signal(), Some(waiting_on), project).await
+        })
+    }
+
+    /// `result`, of a block that ended before its executor ran: what a resumed wait left at work is stopped first.
+    async fn ended_early(
+        self: &Rc<Self>,
+        a: &Rc<ActiveRun>,
+        owned: &Rc<OwnedBlock>,
+        resume_from: Option<WaitingOn>,
+        result: NodeResult,
+    ) -> Option<NodeResult> {
+        if let Some(waiting_on) = resume_from {
+            self.stop_wait(a, owned, waiting_on).await?;
+        }
+        self.alive(a).then_some(result)
     }
 
     /// The attempts of one block; `None` when the engine stopped or the run was finalized meanwhile.
@@ -1652,6 +1723,9 @@ impl WorkflowRuntimeEngine {
                 return Some(NodeResult::Cancelled);
             }
             resume_from = None;
+        }
+        if resume_from.is_some() && signal.aborted() {
+            return self.ended_early(a, owned, resume_from, NodeResult::Cancelled).await;
         }
 
         if resume_from.is_none() {
@@ -1683,7 +1757,8 @@ impl WorkflowRuntimeEngine {
             }
             let Some(resolved) = resolved else {
                 let message = format!("The project \"{wanted}\" does not exist.");
-                return Some(NodeResult::failed(WorkflowBlockError::new(WorkflowBlockErrorKind::ProjectMissing, message)));
+                let missing = NodeResult::failed(WorkflowBlockError::new(WorkflowBlockErrorKind::ProjectMissing, message));
+                return self.ended_early(a, owned, resume_from, missing).await;
             };
             project = resolved;
         }
@@ -1716,7 +1791,7 @@ impl WorkflowRuntimeEngine {
                         a.slots.borrow_mut().insert(node.id.clone(), release);
                     }
                     Err(_) if !self.alive(a) => return None,
-                    Err(_) => return Some(NodeResult::Cancelled),
+                    Err(_) => return self.ended_early(a, owned, resume_from, NodeResult::Cancelled).await,
                 }
             }
             // The engine is stopping: an attempt not marked running yet never starts. The block stays pending/queued (or keeps its WaitingOn)
@@ -1748,7 +1823,7 @@ impl WorkflowRuntimeEngine {
             self.mark_dirty(a, Some(&node.id));
             self.save(a, false).detach();
             if signal.aborted() {
-                return Some(NodeResult::Cancelled);
+                return self.ended_early(a, owned, resume_from, NodeResult::Cancelled).await;
             }
 
             let result = self.run_executor(a, owned, attempt, signal, resume_from.take(), project.clone()).await?;
@@ -2346,7 +2421,7 @@ impl WorkflowRuntimeEngine {
         }
     }
 
-    /// Mark the triggers that did not fire as skipped and force the entry blocks (idempotent).
+    /// Mark the triggers that did not fire as skipped (idempotent).
     fn apply_initial_forcing(self: &Rc<Self>, a: &Rc<ActiveRun>) {
         let now = self.now_iso();
         for id in &a.order {
@@ -2437,11 +2512,15 @@ impl WorkflowRuntimeEngine {
         a.run.borrow_mut().temp_project =
             Some(WorkflowRunTempProject { path: path.clone(), deleted: false, pending: Some(true), ..Default::default() });
         self.mark_dirty(a, None);
-        self.save(a, false).await;
+        let unrecorded = self.save(a, false).await;
         if !self.alive(a) {
             return;
         }
-        let created = match self.create_temp_project(a, &path, workspace, &name, source).await {
+        let created = match unrecorded {
+            Some(detail) => Err(Error::new(format!("the run could not be saved: {detail}"))),
+            None => self.create_temp_project(a, &path, workspace, &name, source).await,
+        };
+        let created = match created {
             Ok(created) => created,
             Err(error) => {
                 if !self.alive(a) {
@@ -2534,13 +2613,9 @@ impl WorkflowRuntimeEngine {
             }
             let archived = Rc::new(OwnedBlock::new(node.clone()));
             archived.supersede(archived_state(&node, pass.pass, waiting_on.clone()));
-            let stop = AbortController::new();
-            stop.abort();
             let (engine, a) = (self.clone(), a.clone());
             rt::spawn(async move {
-                let project = a.project.borrow().clone().unwrap_or_default();
-                let attempt = archived.with(&a, |block| block.attempt);
-                engine.run_executor(&a, &archived, attempt, &stop.signal(), Some(waiting_on), project).await;
+                engine.stop_wait(&a, &archived, waiting_on).await;
                 turn().await;
                 a.in_flight.borrow_mut().shift_remove(&node_id);
                 engine.release_slot(&a, &node_id);
@@ -2569,7 +2644,7 @@ impl WorkflowRuntimeEngine {
                 named.extend(block.waiting_on.iter().chain(passes).filter_map(WaitingOn::as_gate).map(|wait| wait.gate_id.as_str()));
             }
             let orphan = |gate: &&WorkflowGateState| {
-                gate.source == WorkflowGateSource::Gate && is_waiting(gate) && !named.contains(gate.gate_id.as_str())
+                gate.source == WorkflowGateSource::Gate && is_gate_waiting(gate) && !named.contains(gate.gate_id.as_str())
             };
             gates.values().filter(orphan).map(|gate| gate.gate_id.clone()).collect()
         };
@@ -2610,6 +2685,21 @@ impl WorkflowRuntimeEngine {
         }
     }
 
+    /// A resumed run that ended before its walk (its project is gone, it was cancelled): what its blocks wait on is stopped (`attempt_loop`, the
+    /// run's signal being aborted), then it finalizes.
+    fn stop_resumed(self: &Rc<Self>, a: &Rc<ActiveRun>) {
+        self.resume_interruptions(a);
+        for id in &a.order {
+            let state = a.run.borrow().blocks.get(id).map(|block| (block.status, block.waiting_on.clone()));
+            let Some((status, waiting_on)) = state else { continue };
+            // A loop-limit gate has nothing at work: it is cancelled with the run's other gates.
+            if is_finished_block_status(status) || waiting_on.is_none() || is_loop_limit_wait(waiting_on.as_ref()).is_some() {
+                continue;
+            }
+            self.start_block(a, id, waiting_on);
+        }
+    }
+
     async fn start_walk(self: Rc<Self>, a: Rc<ActiveRun>, resuming: bool) {
         a.phase.set(RunPhase::Preparing);
         self.prepare_project(&a).await;
@@ -2622,6 +2712,9 @@ impl WorkflowRuntimeEngine {
         if a.ending.borrow().is_some() || a.project.borrow().is_none() {
             if a.ending.borrow().is_none() {
                 self.fail_run(&a, Ending::failed("The project could not be prepared."));
+            }
+            if resuming {
+                self.stop_resumed(&a);
             }
             self.step(&a);
             return;
@@ -3088,6 +3181,9 @@ impl WorkflowRuntimeEngine {
         let redactor = create_redactor(&redact_secrets);
         let mut seeds = self.build_seeds(&workflow, &spec, &run_id, &*redactor).await?;
 
+        // The seeds were read across awaits: a workflow deleted meanwhile starts nothing.
+        self.workflow(&workflow.id)?;
+
         // From here to the insertion in `active` (the record's creation aside, while the run is `reserving`) nothing waits: the overlap decision
         // and the registration are atomic.
         let mut queued_for = None;
@@ -3098,7 +3194,7 @@ impl WorkflowRuntimeEngine {
                 // gates: a run held back by one that waits on a gate says so (never a silent skip).
                 let mine = self.active_runs().into_iter().filter(|o| !o.finished.get() && o.run.borrow().workflow_id == workflow.id);
                 let waiting = mine.map(|o| self.gate_host.waiting_gate_of(&o.id())).find_map(|gate| gate);
-                skip_detail = overlap_skip_detail(waiting.as_ref());
+                skip_detail = waiting.map(|gate| format!("previous run is waiting on gate “{}”", gate.question));
             }
             if decision == OverlapDecision::Skip {
                 let detail =
@@ -3143,6 +3239,20 @@ impl WorkflowRuntimeEngine {
         if let Err(error) = created {
             let message = format!("Could not record the run: {}", error.message());
             return Err(refusal(503, WorkflowErrorCode::WorkflowsUnavailable, message));
+        }
+        if a.no_persist.get() {
+            // Its workflow was deleted while the record was being created: it never starts, here or after a restart (a record the deletion
+            // already took is not written again).
+            let mut record = record;
+            record.status = WorkflowRunStatus::Cancelled;
+            record.ended_at = Some(self.now_iso());
+            record.duration_ms = Some(0);
+            record.error = Some("Cancelled.".into());
+            record.queued_for = None;
+            if let Err(error) = self.opts.run_store.save(&record).await {
+                self.logger().error("workflow run save failed", json!({ "runId": run_id, "error": error.message() }));
+            }
+            return Err(workflow_gone(&workflow.id));
         }
         self.active.borrow_mut().insert(run_id.clone(), a.clone());
         self.emit(WorkflowsEventType::WorkflowRunStarted, json!({ "run": json::to_value(&to_run_summary(&record)) }));
@@ -3229,7 +3339,8 @@ impl WorkflowRuntimeEngine {
                     ChildRunUnknownError::new(message)
                 })?;
             if held {
-                // Still being recorded by a launch in flight: wait for it (await_run needs it active).
+                // Still being recorded by a launch in flight: await_run needs it active, so this attempt is refused (interrupted, never
+                // retried).
                 if self.active_run(bound_id).is_none() && self.reserving.borrow().contains_key(bound_id) {
                     return Err(ChildRunUnknownError::new("This attempt's sub-workflow is still being started.").into());
                 }
@@ -3329,6 +3440,10 @@ impl WorkflowRuntimeEngine {
 
     /// A definition is gone: its runs are cancelled, and never written again.
     fn workflow_deleted(self: &Rc<Self>, workflow_id: &str) {
+        // A run whose record is being created: `launch` sees the mark and never starts it.
+        for a in self.reserving.borrow().values().filter(|a| a.run.borrow().workflow_id == workflow_id) {
+            a.no_persist.set(true);
+        }
         for a in self.active_runs() {
             if a.run.borrow().workflow_id != workflow_id {
                 continue;
@@ -3515,11 +3630,10 @@ impl WorkflowRuntimeEngine {
     }
 
     fn workflow(&self, workflow_id: &str) -> Result<Rc<Workflow>> {
-        let not_found = || refusal(404, WorkflowErrorCode::WorkflowNotFound, format!("No workflow with id \"{workflow_id}\"."));
-        self.opts.store.get(workflow_id).ok_or_else(not_found)
+        self.opts.store.get(workflow_id).ok_or_else(|| workflow_gone(workflow_id))
     }
 
-    /// The run `run_id` as it is now, held or on disk.
+    /// The block `node_id` of run `run_id` as it is now, held or on disk.
     async fn read_block(&self, run_id: &str, node_id: &str) -> Result<Option<PersistedBlockState>> {
         if let Some(a) = self.active_run(run_id) {
             return Ok(a.run.borrow().blocks.get(node_id).cloned());
@@ -3743,7 +3857,10 @@ impl WorkflowEngine for WorkflowRuntimeEngine {
         event.insert("replaced".into(), json!(replaced));
         self.append_event(&a, Value::Object(event));
         // Persisted before the tool answers: the executor reads it from the run after a restart.
-        self.save(&a, false).await;
+        if let Some(detail) = self.save(&a, false).await {
+            let message = format!("The report could not be saved ({detail}); call report_step_result again.");
+            return Err(refusal(503, WorkflowErrorCode::WorkflowsUnavailable, message));
+        }
         let run = a.run.borrow();
         Ok(ReportWorkflowStepResponse {
             recorded: true,
@@ -3770,15 +3887,8 @@ impl WorkflowEngine for WorkflowRuntimeEngine {
         })
     }
 
-    /// Fails when the options' `summarize` calls back here.
     fn summarize(&self, workflow: &Rc<Workflow>) -> Result<WorkflowSummary> {
-        if self.summarizing.replace(true) {
-            // `opts.summarize` must build the row itself (build_workflow_summary), never call back here.
-            return Err(Error::new("WorkflowEngineOptions.summarize called engine.summarize: pass a builder, not a delegate."));
-        }
-        let summary = (self.opts.summarize)(workflow);
-        self.summarizing.set(false);
-        summary
+        (self.opts.summarize)(workflow)
     }
 
     async fn resume(&self) -> Result<()> {
@@ -3801,7 +3911,7 @@ impl WorkflowEngine for WorkflowRuntimeEngine {
             subscription.off();
         }
         // The last state of every run reaches disk; then nothing more is written.
-        let saves: Vec<Promise<()>> = self.active_runs().iter().map(|a| self.save(a, true)).collect();
+        let saves: Vec<Promise<Option<String>>> = self.active_runs().iter().map(|a| self.save(a, true)).collect();
         for saved in saves {
             saved.await;
         }
@@ -3813,6 +3923,10 @@ impl WorkflowEngine for WorkflowRuntimeEngine {
         }
         Ok(())
     }
+}
+
+fn workflow_gone(workflow_id: &str) -> Error {
+    refusal(404, WorkflowErrorCode::WorkflowNotFound, format!("No workflow with id \"{workflow_id}\"."))
 }
 
 /// The type of the block `node_id`; a note is none.
@@ -3874,7 +3988,6 @@ struct EngineLink {
     engine: Weak<WorkflowRuntimeEngine>,
     clock: Rc<dyn Clock>,
     mint_id: MintId,
-    logger: Rc<dyn WorkflowLogger>,
     notifier: Option<Rc<dyn WorkflowNotifier>>,
 }
 
@@ -3902,7 +4015,10 @@ impl GateRunAccess for RunAccess {
         self.a.redactor()
     }
     fn save(&self) -> Promise<()> {
-        self.engine.save(&self.a, false)
+        let saved = self.engine.save(&self.a, false);
+        rt::spawn(async move {
+            saved.await;
+        })
     }
     fn touched(&self, gate_id: Option<&str>, persist: bool) {
         if let Some(gate_id) = gate_id {
@@ -3932,9 +4048,6 @@ impl GateHostDeps for EngineLink {
     fn mint_id(&self) -> String {
         (self.mint_id)()
     }
-    fn logger(&self) -> Rc<dyn WorkflowLogger> {
-        self.logger.clone()
-    }
     fn access(&self, run_id: &str) -> Option<Rc<dyn GateRunAccess>> {
         let engine = self.engine.upgrade()?;
         let a = engine.active_run(run_id)?;
@@ -3963,9 +4076,6 @@ impl GateHostDeps for EngineLink {
 impl ParkingDeps<ActiveRun> for EngineLink {
     fn clock(&self) -> Rc<dyn Clock> {
         self.clock.clone()
-    }
-    fn logger(&self) -> Rc<dyn WorkflowLogger> {
-        self.logger.clone()
     }
     fn max_concurrent_runs(&self) -> i64 {
         DEFAULT_ENGINE_LIMITS.max_concurrent_runs as i64

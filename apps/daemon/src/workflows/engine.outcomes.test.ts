@@ -98,6 +98,23 @@ describe("engine: report_step_result", () => {
     await rejects(h.engine.reportStepResult("s-2", { outcome: "approved", summary: "late" }), "NOT_A_WORKFLOW_STEP");
   });
 
+  test("a report that cannot be saved is refused, and recorded once it can", async () => {
+    const agents = controlledExecutor("agent");
+    const h = createHarness({ workflows: [reviewGraph()], executors: { agent: agents, code: scripted("code") } });
+    const { runId } = await h.engine.run("w1", {});
+    await waitFor(() => agents.calls.length === 1);
+    await holdSession(agents.calls[0]!.ctx, "s-1");
+    const report = { outcome: "approved", summary: "x", outputs: { pr_url: "u" } };
+    const save = h.runStore.save.bind(h.runStore);
+    h.runStore.save = async () => {
+      throw new Error("ENOSPC: no space left on device");
+    };
+    await rejects(h.engine.reportStepResult("s-1", report), "WORKFLOWS_UNAVAILABLE", "The report could not be saved (ENOSPC: no space left on device); call report_step_result again.");
+    h.runStore.save = save;
+    assert.equal((await h.engine.reportStepResult("s-1", report)).recorded, true);
+    assert.equal((await h.runStore.load(runId!))!.blocks.Review!.report!.outcome, "approved");
+  });
+
   test("matches the pass's recorded sessions, not the session owner: a continue block reports through the chat it reuses", async () => {
     const agents = controlledExecutor("agent");
     const wf = workflow(

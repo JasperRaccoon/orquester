@@ -7,6 +7,7 @@
 import { singleExpression, WORKFLOW_LIMITS } from "@orquester/api";
 
 import type { NodeExecutionContext, NodeExecutor, NodeResult } from "../contracts.ts";
+import { WaitNotSavedError } from "../run-context.ts";
 import { createRedactor } from "../sandbox/redact.ts";
 import { describeDuration } from "./process.ts";
 
@@ -180,6 +181,8 @@ export function createHttpExecutor(): NodeExecutor<"http"> {
         }
         return warnings.length > 0 ? { status: "succeeded", output, warnings } : { status: "succeeded", output };
       } catch (error) {
+        // Nothing was sent: the engine reports it.
+        if (error instanceof WaitNotSavedError) throw error;
         if (error instanceof BodyTooLargeError) {
           return {
             status: "failed",

@@ -11,7 +11,7 @@ use orq_api_5::api_pkg::WorkflowNodeType::*;
 use orq_api_5::api_pkg::{ReportWorkflowStepResponse, StepReportArgs, Workflow, WorkflowBlockErrorKind as Kind, WorkflowNode};
 use orq_workflows_1::workflows::contracts::{NodeExecutionContext, WorkflowEngine};
 use orq_workflows_2::workflows::run_context::WorkflowEngineError;
-use rt::Result;
+use rt::{Error, Result};
 use rt::json::Value;
 use serde_json::json;
 use std::cell::{Cell, OnceCell, RefCell};
@@ -129,6 +129,24 @@ async fn records_on_the_running_pass() {
     assert!(has(&run["deadEdges"], "Review-outcome:changes_requested-Fix"));
     // A settled block takes no more reports.
     assert_eq!(refused(&h, "s-2", json!({ "outcome": "approved", "summary": "late" })).await.0, "NOT_A_WORKFLOW_STEP");
+}
+
+/// a report that cannot be saved is refused, and recorded once it can
+#[rt::test]
+async fn a_report_that_cannot_be_saved_is_refused() {
+    let agents = controlled_executor(Agent);
+    let graph = review_graph(json!({ "outcomes": outcomes() }), json!({}), json!({}));
+    let h = harness(vec![graph], execs![agents, scripted(Code, [])]);
+    let run_id = h.begin("w1", json!({})).await;
+    wait_for(|| agents.count() == 1).await;
+    hold_session(&agents.call(0).ctx, "s-1", &["s-1"]).await;
+    let args = json!({ "outcome": "approved", "summary": "x" });
+    h.run_store.on_save.set(|_| async { Err(Error::new("ENOSPC: no space left on device")) });
+    let message = "The report could not be saved (ENOSPC: no space left on device); call report_step_result again.";
+    assert_eq!(refused(&h, "s-1", args.clone()).await, ("WORKFLOWS_UNAVAILABLE".to_owned(), message.to_owned()));
+    h.run_store.on_save.clear();
+    assert!(report(&h, "s-1", args).await.unwrap().recorded);
+    assert_eq!(h.stored(&run_id).await["blocks"]["Review"]["report"]["outcome"], "approved");
 }
 
 /// matches the pass's recorded sessions, not the session owner: a continue block reports through the chat it reuses

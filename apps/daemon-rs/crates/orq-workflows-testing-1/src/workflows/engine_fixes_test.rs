@@ -9,7 +9,7 @@ use orq_api_5::api_pkg::WorkflowNodeType::*;
 use orq_api_5::api_pkg::{Workflow, WorkflowEdge, WorkflowNode, WorkflowNodeType, WorkflowRunErrorKind, WorkflowTriggerKind};
 use orq_root_3::workflows::nodes::http::create_http_executor;
 use orq_workflows_1::workflows::contracts::{
-    NodeResult, PersistedRun, RunStore, SandboxExit, SandboxResult, SecretStore, TempProjectSource, WorkflowEngine,
+    NodeResult, PersistedRun, RunStore, SandboxExit, SandboxResult, TempProjectSource, WorkflowEngine,
 };
 use rt::Error;
 use rt::fetch::{Response, fetch_fn, override_fetch};
@@ -32,14 +32,7 @@ async fn an_http_post_reached_after_stop_is_not_sent() {
     let env = Env::new(vec![just(node("H", Http, json!({ "method": "POST", "url": "https://api.test/x" })))], "run");
     let gate = Hold::default();
     gate.hold();
-    let waits = gate.clone();
-    env.projects.as_ref().unwrap().on_current_branch.set(move |_| {
-        let waits = waits.clone();
-        async move {
-            waits.passed().await;
-            Ok(None)
-        }
-    });
+    gate.hold_calls(&env.projects.as_ref().unwrap().on_current_branch, None);
     let calls: Rc<RefCell<Vec<String>>> = Rc::default();
     let sent = calls.clone();
     let _fetch = override_fetch(fetch_fn(move |url, _| {
@@ -67,14 +60,7 @@ async fn a_runner_spawned_while_the_engine_stopped_is_adopted() {
     let sandbox = env.sandbox.clone().unwrap();
     let gate = Hold::default();
     gate.hold();
-    let waits = gate.clone();
-    sandbox.on_spawn.set(move |_| {
-        let waits = waits.clone();
-        async move {
-            waits.passed().await;
-            Ok(None)
-        }
-    });
+    gate.hold_calls(&sandbox.on_spawn, None);
     let first = env.boot(execs![]);
     let run_id = first.begin("w1", json!({})).await;
     flush().await;
@@ -93,6 +79,45 @@ async fn a_runner_spawned_while_the_engine_stopped_is_adopted() {
     sandbox.finish(sandbox.last().handle.pid, exit_with(SandboxResult::Ok { value: 7.into() }));
     assert_eq!(second.ended(&run_id).await["status"], "succeeded");
     assert_eq!(second.stored(&run_id).await["blocks"]["A"]["output"], 7);
+}
+
+// engine fixes: a run.json that cannot be written
+
+/// a block whose wait cannot be saved fails without starting its work
+#[rt::test]
+async fn a_block_whose_wait_cannot_be_saved_fails_without_starting_its_work() {
+    let h = harness(vec![just(code_node("A"))], execs![]);
+    h.run_store.on_save.set(|run| async move {
+        match js(&run)["blocks"]["A"]["status"].as_str() {
+            Some("running") => Err(Error::new("ENOSPC: no space left on device")),
+            _ => Ok(None),
+        }
+    });
+    let ended = h.run_to_end("w1", json!({})).await;
+    assert_eq!(ended.result["status"], "failed");
+    assert!(h.sandbox.processes.borrow().is_empty(), "nothing was spawned");
+    let message = "The block's progress could not be saved: ENOSPC: no space left on device";
+    assert_eq!(ended.run["blocks"]["A"]["error"], json!({ "kind": "internal", "message": message }));
+}
+
+// engine fixes: a resumed run that ends before its walk
+
+/// a run whose project is gone after a restart stops the process it left running
+#[rt::test]
+async fn a_run_whose_project_is_gone_stops_the_process_it_left_running() {
+    let env = Env::new(vec![just(code_node("A"))], "run");
+    let first = env.boot(execs![]);
+    let run_id = first.begin("w1", json!({})).await;
+    flush().await;
+    let pid = first.sandbox.last().handle.pid;
+    first.engine.stop().await.unwrap();
+    first.projects.existing.borrow_mut().clear();
+
+    let second = env.boot(execs![]);
+    second.engine.resume().await.unwrap();
+    assert_eq!(second.ended(&run_id).await["errorKind"], "project_missing");
+    assert_eq!(*second.sandbox.killed.borrow(), [pid]);
+    assert_eq!(second.stored(&run_id).await["blocks"]["A"]["status"], "cancelled");
 }
 
 // engine fixes: redaction and outcomes
@@ -170,14 +195,7 @@ async fn a_restart_during_the_creation_of_the_project() {
     let projects = env.projects.clone().unwrap();
     let gate = Hold::default();
     gate.hold();
-    let waits = gate.clone();
-    projects.on_create_temp.set(move |_| {
-        let waits = waits.clone();
-        async move {
-            waits.passed().await;
-            Ok(None)
-        }
-    });
+    gate.hold_calls(&projects.on_create_temp, None);
     let first = env.boot(execs![scripted(Code, [])]);
     let run_id = first.begin("w1", json!({})).await;
     flush().await;
@@ -248,14 +266,7 @@ async fn stopping_during_the_finalizes_delete() {
     let h = harness(vec![empty_temp_workflow()], execs![scripted(Code, [])]);
     let gate = Hold::default();
     gate.hold();
-    let waits = gate.clone();
-    h.projects.on_delete_project.set(move |_| {
-        let waits = waits.clone();
-        async move {
-            waits.passed().await;
-            Ok(Some(()))
-        }
-    });
+    gate.hold_calls(&h.projects.on_delete_project, Some(()));
     let run_id = h.begin("w1", json!({})).await;
     for _ in 0..5 {
         flush().await;
@@ -335,6 +346,26 @@ async fn a_run_is_not_active_until_its_record_exists() {
     assert_eq!(*seen_during_create.borrow(), Some(vec![]));
     assert!(h.engine.active_run_ids().is_empty());
     h.run_store.on_create.clear();
+}
+
+/// a workflow deleted while its run is being recorded starts nothing, here or after a restart
+#[rt::test]
+async fn a_workflow_deleted_while_its_run_is_being_recorded_starts_nothing() {
+    let code = scripted(Code, []);
+    let h = harness(vec![just(code_node("A"))], execs![code]);
+    let gate = Hold::default();
+    gate.hold();
+    gate.hold_calls(&h.run_store.on_create, None);
+    let runs = h.clone();
+    let started = rt::spawn(async move { runs.refused("w1", json!({})).await });
+    flush().await;
+    h.store.remove("w1");
+    gate.release();
+    assert_eq!(started.await, (404, "WORKFLOW_NOT_FOUND".to_owned()));
+    flush().await;
+    assert!(code.seen().is_empty());
+    assert!(h.engine.active_run_ids().is_empty());
+    assert!(h.run_store.list_unfinished().await.unwrap().is_empty(), "no restart resumes it");
 }
 
 /// a stored run naming a block `__proto__` is interrupted, never walked
