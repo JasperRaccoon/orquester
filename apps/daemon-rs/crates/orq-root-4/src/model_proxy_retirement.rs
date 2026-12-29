@@ -1,8 +1,9 @@
 //! Port of apps/daemon/src/model-proxy-retirement.ts
 use crate::agent_account_identity::{decode_jwt_payload, grok_auth_entry};
 use orq_config_3::config_pkg::AgentAccountAgent;
+use orq_root_1::agent_hooks::{WriteFileAtomicOptions, write_file_atomic};
 use rt::date::{self, Date};
-use rt::fs::{self, MkdirOptions, RmOptions, WriteFileOptions};
+use rt::fs::{self, RmOptions};
 use rt::path::{dirname, join};
 use rt::{LocalBoxFuture, Result, json, re};
 use serde_json::{Map, Value, json};
@@ -174,7 +175,7 @@ async fn hand_back(auth_file: &str, cred_path: &str, provider: SeededProvider) -
             }
         }
     }
-    write_atomic0600(cred_path, &json::stringify(&next)).await
+    write_file_atomic(cred_path, &json::stringify(&next), 0o600, false, WriteFileAtomicOptions { durable: true }).await
 }
 
 fn is(map: &Map<String, Value>, key: &str, value: &str) -> bool {
@@ -183,14 +184,6 @@ fn is(map: &Map<String, Value>, key: &str, value: &str) -> bool {
 
 fn later_than(proxy_expiry: f64, managed_expiry: Option<f64>) -> bool {
     managed_expiry.is_none_or(|managed| !managed.is_finite() || proxy_expiry > managed)
-}
-
-async fn write_atomic0600(path: &str, content: &str) -> Result<()> {
-    fs::mkdir(&dirname(path), MkdirOptions::RECURSIVE).await?;
-    let tmp = format!("{path}.{}.{}.tmp", std::process::id(), date::now());
-    fs::write_file_with(&tmp, content, WriteFileOptions::new().mode(0o600)).await?;
-    fs::chmod(&tmp, 0o600).await?;
-    fs::rename(&tmp, path).await
 }
 
 /// Remove a wrapper bin only when the proxy generated it. Absent or unreadable: not ours to touch.

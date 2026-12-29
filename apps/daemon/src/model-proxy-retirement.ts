@@ -1,7 +1,8 @@
-import { chmod, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { isRecord } from "@orquester/config/json";
 import { decodeJwtPayload, grokAuthEntry } from "./agent-account-identity.ts";
+import { writeFileAtomic } from "./agent-hooks.ts";
 import { exists } from "./path-probes.ts";
 
 /**
@@ -158,19 +159,11 @@ async function handBack(authFile: string, credPath: string, provider: SeededProv
       ...(typeof proxy.last_refresh === "string" && proxy.last_refresh ? { last_refresh: proxy.last_refresh } : {})
     };
   }
-  await writeAtomic0600(credPath, JSON.stringify(next));
+  await writeFileAtomic(credPath, JSON.stringify(next), 0o600, false, { durable: true });
 }
 
 function laterThan(proxyExpiry: number, managedExpiry: unknown): boolean {
   return typeof managedExpiry !== "number" || !Number.isFinite(managedExpiry) || proxyExpiry > managedExpiry;
-}
-
-async function writeAtomic0600(path: string, content: string): Promise<void> {
-  await mkdir(dirname(path), { recursive: true });
-  const tmp = `${path}.${process.pid}.${Date.now()}.tmp`;
-  await writeFile(tmp, content, { mode: 0o600 });
-  await chmod(tmp, 0o600);
-  await rename(tmp, path);
 }
 
 /** Remove a wrapper bin only when the proxy generated it. */
