@@ -15,6 +15,8 @@
  * Nothing here logs or returns a token or an account id.
  */
 
+import { retryAfterMs } from "../providers/types.ts";
+
 export const GPT_IMAGE_MODEL = "gpt-image-2";
 export const CHATGPT_IMAGES_URL = "https://chatgpt.com/backend-api/codex/images";
 /** Codex's own `originator` (it sends the same value to this endpoint). */
@@ -49,7 +51,6 @@ export interface UpstreamImage {
   revisedPrompt?: string;
   /** What the endpoint says it made: `transparent` / `opaque`. */
   background?: string;
-  outputFormat?: string;
 }
 
 export type UpstreamFailure =
@@ -114,8 +115,7 @@ export function parseImageResponse(json: unknown): UpstreamImage | null {
   return {
     bytes,
     ...(revised && revised.trim() ? { revisedPrompt: revised.trim() } : {}),
-    ...(typeof record.background === "string" ? { background: record.background } : {}),
-    ...(typeof record.output_format === "string" ? { outputFormat: record.output_format } : {})
+    ...(typeof record.background === "string" ? { background: record.background } : {})
   };
 }
 
@@ -126,16 +126,6 @@ function headerNumber(headers: HeaderReader, name: string): number | null {
   if (raw === null || raw.trim() === "") return null;
   const value = Number(raw);
   return Number.isFinite(value) ? value : null;
-}
-
-/** `Retry-After` in ms (seconds or an HTTP date), or null. */
-export function retryAfterMs(headers: HeaderReader, now: number): number | null {
-  const raw = headers.get("retry-after");
-  if (raw === null || raw.trim() === "") return null;
-  const seconds = Number(raw);
-  if (Number.isFinite(seconds)) return Math.max(0, seconds * 1000);
-  const at = Date.parse(raw);
-  return Number.isFinite(at) ? Math.max(0, at - now) : null;
 }
 
 /**
@@ -185,7 +175,7 @@ export function classifyFailure(status: number, headers: HeaderReader, bodyText:
     }
     if (status === 400) return { kind: "invalid", message: clip(message) || "ChatGPT refused the request as invalid." };
   }
-  if (status === 429 || status >= 500) return { kind: "transient", status, retryAfterMs: retryAfterMs(headers, now) };
+  if (status === 429 || status >= 500) return { kind: "transient", status, retryAfterMs: retryAfterMs(headers.get("retry-after"), now) ?? null };
   return { kind: "unexpected", status };
 }
 
@@ -195,10 +185,6 @@ export interface UpstreamDeps {
   sleep(ms: number, signal: AbortSignal): Promise<void>;
   now(): number;
   logger?: Pick<Console, "warn">;
-}
-
-function abortReason(signal: AbortSignal): unknown {
-  return signal.reason ?? new DOMException("The operation was aborted.", "AbortError");
 }
 
 /**
@@ -232,7 +218,7 @@ export async function postImageRequest(deps: UpstreamDeps, credentials: Upstream
   const payload = JSON.stringify(body);
   let last: UpstreamFailure = { kind: "transient", status: null, retryAfterMs: null };
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
-    if (signal.aborted) throw abortReason(signal);
+    signal.throwIfAborted();
     let failure: UpstreamFailure;
     try {
       const res = await deps.fetch(url, { method: "POST", headers: requestHeaders(credentials), body: payload, signal });
@@ -241,7 +227,7 @@ export async function postImageRequest(deps: UpstreamDeps, credentials: Upstream
         try {
           body = await readBody(res, MAX_RESPONSE_BYTES);
         } catch {
-          if (signal.aborted) throw abortReason(signal);
+          signal.throwIfAborted();
           // The image was made (and counted against the plan) but did not arrive whole: never asked for again here.
           deps.logger?.warn?.(`gpt-image: the image endpoint's answer broke off (HTTP ${res.status}); not retried`);
           throw new UpstreamError({ kind: "transient", status: null, retryAfterMs: null });
@@ -263,7 +249,7 @@ export async function postImageRequest(deps: UpstreamDeps, credentials: Upstream
       failure = classifyFailure(res.status, res.headers, head.bytes.toString("utf8"), deps.now());
     } catch (error) {
       if (error instanceof UpstreamError) throw error;
-      if (signal.aborted) throw abortReason(signal);
+      signal.throwIfAborted();
       // A network failure (DNS, reset, TLS): retried like a 5xx.
       failure = { kind: "transient", status: null, retryAfterMs: null };
     }

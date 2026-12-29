@@ -1,13 +1,12 @@
 /**
  * What the `generate_image` tool reaches through `DaemonApi`:
  * the GPT Image service's one agent operation. Types and
- * one adapter: the tool module (`mcp/tools/images.ts`)
- * imports this file's types alone.
+ * one adapter.
  */
 
 import type { CallerPrincipal, ChatImageMimeType } from "@orquester/api/agent-chat";
 
-import { isGptImageError } from "./errors.ts";
+import { GptImageError } from "./errors.ts";
 
 /** One call's options: who acts (`withPrincipal` forces the caller's) and its abort. */
 export interface GptImageCallOptions {
@@ -66,7 +65,7 @@ export async function runGptImageTool(port: GptImageToolPort | null, input: GptI
   try {
     return { ok: true, value: await port.generate(input, opts.signal ?? new AbortController().signal) };
   } catch (error) {
-    if (isGptImageError(error)) return { ok: false, code: error.code, message: error.message };
+    if (error instanceof GptImageError) return { ok: false, code: error.code, message: error.message };
     console.error("[gpt-image] generate_image failed", error);
     return { ok: false, code: "INTERNAL", message: "The image could not be generated." };
   }

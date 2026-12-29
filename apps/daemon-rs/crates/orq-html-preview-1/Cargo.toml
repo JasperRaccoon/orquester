@@ -28,6 +28,7 @@ orq-config-3.workspace = true
 orq-contracts-1.workspace = true
 orq-knowledge-linking-1.workspace = true
 orq-mcp-5.workspace = true
+orq-providers-1.workspace = true
 orq-root-2.workspace = true
 orq-root-3.workspace = true
 orq-root-4.workspace = true

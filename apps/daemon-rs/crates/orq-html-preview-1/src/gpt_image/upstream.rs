@@ -14,12 +14,13 @@
 //! Nothing here logs or returns a token or an account id.
 use super::tool_port::GptImageToolImage;
 use indexmap::IndexMap;
+use orq_providers_1::providers::types::retry_after_ms;
 use rt::abort::AbortSignal;
 use rt::console::Logger;
 use rt::fetch::{FetchFn, Headers, RequestInit, Response};
 use rt::http::HttpHeaders;
 use rt::stream::Bytes;
-use rt::{Error, ErrorClass, LocalBoxFuture, Result, base64, date, json, num, re, str16};
+use rt::{ErrorClass, LocalBoxFuture, Result, base64, json, num, re, str16};
 use serde_json::{Map, Value, json};
 use std::borrow::Cow;
 use std::rc::Rc;
@@ -64,7 +65,6 @@ pub struct UpstreamImage {
     pub revised_prompt: Option<String>,
     /// What the endpoint says it made: `transparent` / `opaque`.
     pub background: Option<String>,
-    pub output_format: Option<String>,
 }
 
 /// What a failed request means.
@@ -191,7 +191,6 @@ pub fn parse_image_response(json: &Value) -> Option<UpstreamImage> {
         bytes: bytes.into(),
         revised_prompt: revised.map(|prompt| str16::trim(&prompt).to_owned()).filter(|prompt| !prompt.is_empty()),
         background: text(record, "background"),
-        output_format: text(record, "output_format"),
     })
 }
 
@@ -202,17 +201,6 @@ fn header_text<'h>(headers: &'h Headers, name: &str) -> Option<&'h str> {
 
 fn header_number(headers: &Headers, name: &str) -> Option<f64> {
     Some(num::number(header_text(headers, name)?)).filter(|value| value.is_finite())
-}
-
-/// `Retry-After` in ms (seconds or an HTTP date), or `None`. `now` is unix ms. A part of a millisecond counts as one, so a wait just past the longest one
-/// allowed is still past it.
-pub fn retry_after_ms(headers: &Headers, now: i64) -> Option<i64> {
-    let raw = header_text(headers, "retry-after")?;
-    let seconds = num::number(raw);
-    if seconds.is_finite() {
-        return Some((seconds * 1000.0).max(0.0).ceil() as i64);
-    }
-    date::parse_ms(raw).map(|at| (at - now).max(0))
 }
 
 /// When an exhausted limit resets, in unix ms: the body's `resets_at` (seconds) or `resets_in_seconds`, else the latest
@@ -273,7 +261,9 @@ pub fn classify_failure(status: i64, headers: &Headers, body_text: &str, now: i6
         }
     }
     if status == 429 || status >= 500 {
-        return UpstreamFailure::Transient { status: Some(status), retry_after_ms: retry_after_ms(headers, now) };
+        // A part of a millisecond counts as one, so a wait just past the longest one allowed is still past it.
+        let wait = retry_after_ms(headers.get("retry-after"), Some(now)).map(|ms| ms.ceil() as i64);
+        return UpstreamFailure::Transient { status: Some(status), retry_after_ms: wait };
     }
     UpstreamFailure::Unexpected { status }
 }
@@ -290,10 +280,6 @@ pub struct UpstreamDeps {
     pub now: Rc<dyn Fn() -> i64>,
     /// Only `warn` is used; nothing is logged without it.
     pub logger: Option<Rc<dyn Logger>>,
-}
-
-fn abort_reason(signal: &AbortSignal) -> Error {
-    signal.reason().unwrap_or_else(|| Error::named("AbortError", "The operation was aborted."))
 }
 
 /// An answer's body, or its first bytes when it was `over` the limit.
@@ -334,9 +320,7 @@ async fn attempt(deps: &UpstreamDeps, url: &str, init: RequestInit, signal: &Abo
         return Ok(Err(classify_failure(status, res.headers(), &String::from_utf8_lossy(&head.bytes), (deps.now)())));
     }
     let Ok(body) = read_body(&res, MAX_RESPONSE_BYTES).await else {
-        if signal.aborted() {
-            return Err(abort_reason(signal));
-        }
+        signal.throw_if_aborted()?;
         // The image was made (and counted against the plan) but did not arrive whole: never asked for again here.
         warn(&format!("gpt-image: the image endpoint's answer broke off (HTTP {status}); not retried"));
         return Err(UpstreamError::new(UpstreamFailure::Transient { status: None, retry_after_ms: None }).into());
@@ -359,9 +343,7 @@ pub async fn post_image_request(deps: &UpstreamDeps, credentials: &UpstreamCrede
     let payload: Bytes = json::stringify(&body).into();
     let mut last = UpstreamFailure::Transient { status: None, retry_after_ms: None };
     for number in 1..=MAX_ATTEMPTS {
-        if signal.aborted() {
-            return Err(abort_reason(signal));
-        }
+        signal.throw_if_aborted()?;
         let init = RequestInit {
             method: Some("POST".to_owned()),
             headers: request_headers(credentials).into_iter().collect::<HttpHeaders>().into(),
@@ -373,9 +355,11 @@ pub async fn post_image_request(deps: &UpstreamDeps, credentials: &UpstreamCrede
             Ok(Ok(image)) => return Ok(image),
             Ok(Err(failure)) => failure,
             Err(error) if error.is::<UpstreamError>() => return Err(error),
-            Err(_) if signal.aborted() => return Err(abort_reason(signal)),
-            // A network failure (DNS, reset, TLS): retried like a 5xx.
-            Err(_) => UpstreamFailure::Transient { status: None, retry_after_ms: None },
+            Err(_) => {
+                signal.throw_if_aborted()?;
+                // A network failure (DNS, reset, TLS): retried like a 5xx.
+                UpstreamFailure::Transient { status: None, retry_after_ms: None }
+            }
         };
         let UpstreamFailure::Transient { status, retry_after_ms } = last else { break };
         if number == MAX_ATTEMPTS {
