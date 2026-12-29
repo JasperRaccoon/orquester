@@ -27,7 +27,6 @@ pub mod testing;
 pub mod transcripts;
 pub mod watches;
 
-pub use box_fs::{BoxHasher, exec_box_hasher};
 pub use config_sync::{BoxConfigSyncOptions, BoxConfigSyncService, BoxSyncError, BoxSyncLogger, wire_change_set};
 pub use routes::{BoxConfigChangeRoutesDeps, box_config_changes_publisher, register_box_config_change_routes};
 pub use transcripts::{BoxTranscriptSyncOptions, BoxTranscriptSyncService, HostRunner, TranscriptRequest, claude_project_dir_name};
