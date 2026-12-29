@@ -140,7 +140,7 @@ impl<'a> Patcher<'a> {
     fn check_name(&self, index: usize, name: Option<&Value>, except_id: Option<&str>) -> rt::Result<String> {
         let Some(valid) = name.and_then(Value::as_str).filter(|name| WORKFLOW_NODE_NAME_PATTERN.test(name)) else {
             let name = text_of(name);
-            let name = str16::slice(&name, 0, 60);
+            let name = &name[..str16::byte_index(&name, 60)];
             return fail(index, format!("\"{name}\" is not a valid block name: a letter, then letters, digits or _ (at most 40)"));
         };
         if self.workflow.nodes.iter().any(|node| node.name == valid && Some(node.id.as_str()) != except_id) {

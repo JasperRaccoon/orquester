@@ -42,6 +42,7 @@ import {
   WORKFLOW_LIMITS,
   WORKFLOWS_CHANNEL,
   WorkflowPatchError,
+  headChars,
   type CreateWorkflowRequest,
   type PatchWorkflowRequest,
   type ReplaceWorkflowRequest,
@@ -294,7 +295,7 @@ export class WorkflowService implements WorkflowStore {
     const candidate: Workflow = {
       ...copy,
       id: randomUUID(),
-      name: `${source.name.slice(0, WORKFLOW_LIMITS.maxNameLength - suffix.length).trimEnd()}${suffix}`,
+      name: `${headChars(source.name, WORKFLOW_LIMITS.maxNameLength - suffix.length).trimEnd()}${suffix}`,
       enabled: false,
       revision: 0,
       createdAt: stamp,

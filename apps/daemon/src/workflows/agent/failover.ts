@@ -22,6 +22,7 @@
 // at most once unless its cooldown expired, or its limit was reset early, meanwhile. A hop never spends a `retry`.
 
 import {
+  headChars,
   SYSTEM_ACCOUNT_ID,
   WORKFLOW_LIMITS,
   type AccountSelectionDecision,
@@ -141,7 +142,7 @@ export async function coolDown(
     now,
     reason: failure.reason,
     strikes,
-    ...(failure.message ? { detail: failure.message.slice(0, 500) } : {})
+    ...(failure.message ? { detail: headChars(failure.message, 500) } : {})
   });
   memory.tried[key] = cooldown.until;
   memory.strikes = { ...(memory.strikes ?? {}), [key]: strikes + 1 };

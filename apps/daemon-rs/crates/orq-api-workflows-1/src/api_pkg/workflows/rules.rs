@@ -216,7 +216,9 @@ fn redact_for_clip(text: &str, secrets: &IndexMap<String, String>) -> String {
 }
 
 fn clipped(text: &str, ctx: &ExpressionContext) -> String {
-    str16::slice(&redact_for_clip(text, &ctx.secrets), 0, 60).into_owned()
+    let mut text = redact_for_clip(text, &ctx.secrets);
+    text.truncate(str16::byte_index(&text, 60));
+    text
 }
 
 struct RuleOperands {

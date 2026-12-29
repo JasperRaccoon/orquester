@@ -12,6 +12,7 @@
 import type { WorkflowEdge, WorkflowInputDecl, WorkflowNode, WorkflowNodeOf } from "@orquester/config";
 import { isRecord } from "@orquester/config/json";
 
+import { headChars } from "../agent-chat/goal.ts";
 import type { TemplateReference } from "./expressions.ts";
 import { WORKFLOW_LIMITS, type WorkflowInputError, type WorkflowProblem } from "./types.ts";
 
@@ -92,7 +93,7 @@ export function describeTypedValue(raw: unknown): string {
   if (Array.isArray(raw)) return "a list";
   if (typeof raw === "object") return "an object";
   if (typeof raw === "string") {
-    const shown = raw.length > 40 ? `${raw.slice(0, 40)}…` : raw;
+    const shown = raw.length > 40 ? `${headChars(raw, 40)}…` : raw;
     return JSON.stringify(shown);
   }
   return String(raw);
@@ -199,7 +200,7 @@ export function validateWorkflowInput(
   const known = new Set(names);
   const unknown = Object.keys(raw).filter((key) => !known.has(key));
   for (const key of unknown.slice(0, MAX_UNKNOWN_NAMED)) {
-    const shown = key.length > 40 ? `${key.slice(0, 40)}…` : key;
+    const shown = key.length > 40 ? `${headChars(key, 40)}…` : key;
     const near = names.find((name) => name.toLowerCase() === key.toLowerCase());
     errors.push({
       input: key,
@@ -282,7 +283,7 @@ export function inputDeclarationProblems(node: WorkflowNodeOf<"trigger.manual">)
       const listed = new Set<string>();
       values.forEach((value, valueIndex) => {
         if (value.trim().length === 0) error("input_values", `${name}: value ${valueIndex + 1} is empty`, at(index, `values.${valueIndex}`));
-        else if (listed.has(value)) error("input_values", `${name}: "${value.slice(0, 60)}" is listed twice`, at(index, `values.${valueIndex}`));
+        else if (listed.has(value)) error("input_values", `${name}: "${headChars(value, 60)}" is listed twice`, at(index, `values.${valueIndex}`));
         listed.add(value);
       });
     } else if (decl.values !== undefined) {

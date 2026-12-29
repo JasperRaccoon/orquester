@@ -64,7 +64,7 @@ pub struct WorkflowNotifierDeps {
 }
 
 /// In UTF-16 units.
-const MAX_BODY: i64 = 240;
+const MAX_BODY: usize = 240;
 const DEBOUNCE_MS: i64 = 60_000;
 
 /// "" for an unknown duration.
@@ -83,7 +83,7 @@ fn format_duration(ms: Option<i64>) -> String {
 }
 
 fn clip_body(body: String) -> String {
-    if str16::len(&body) as i64 > MAX_BODY { format!("{}…", str16::slice(&body, 0, MAX_BODY - 1)) } else { body }
+    if str16::len(&body) > MAX_BODY { format!("{}…", &body[..str16::byte_index(&body, MAX_BODY - 1)]) } else { body }
 }
 
 /// Starts a push nobody waits for; its failure is logged as `failed`.

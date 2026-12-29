@@ -59,7 +59,7 @@ pub const SECRET_RUN_BLOCKED_ENV: &[&str] = &[
 /// Why `name` cannot be a run's plain environment variable, or `None` when it can.
 pub fn secret_run_env_name_problem(name: &str) -> Option<String> {
     if !rt::re!(r"^[A-Za-z_][A-Za-z0-9_]{0,127}$").test(name) {
-        return Some(format!("{} is not an environment variable name.", str16::slice(name, 0, 60)));
+        return Some(format!("{} is not an environment variable name.", &name[..str16::byte_index(name, 60)]));
     }
     let upper = name.to_uppercase();
     if SECRET_RUN_BLOCKED_ENV.contains(&upper.as_str())

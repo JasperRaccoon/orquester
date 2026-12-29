@@ -11,6 +11,7 @@
 // `passAttemptBase + attempt` (`storageAttempt`), so pass 2 never re-binds pass 1's child run.
 
 import {
+  headChars,
   isLoopEdge,
   loopEdgeFrom,
   loopResetSet,
@@ -58,7 +59,7 @@ export function loopLimit(run: Pick<PersistedRun, "loopLimits">, edge: LoopEdge)
 function clipFeedback(text: string): string | undefined {
   const trimmed = text.trim();
   if (trimmed.length === 0) return undefined;
-  return trimmed.length > MAX_FEEDBACK_CHARS ? `${trimmed.slice(0, MAX_FEEDBACK_CHARS)}…` : trimmed;
+  return trimmed.length > MAX_FEEDBACK_CHARS ? `${headChars(trimmed, MAX_FEEDBACK_CHARS)}…` : trimmed;
 }
 
 /**

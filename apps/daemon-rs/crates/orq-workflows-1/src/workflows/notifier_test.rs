@@ -133,6 +133,14 @@ async fn a_waiting_gate_pushes_its_deep_link() {
     );
 }
 
+/// a long push body is never cut inside an emoji
+#[rt::test]
+async fn a_long_push_body_is_never_cut_inside_an_emoji() {
+    let (push, _, _, notifier) = setup(Push::default());
+    notifier.gate_waiting(&gate(json!({ "question": "x".repeat(238) + "😀x" })), &wf("Deploy", true, false));
+    assert_eq!(push.gates.borrow()[0].body, format!("{}…", "x".repeat(238)));
+}
+
 #[rt::test]
 async fn a_failed_push_is_logged() {
     let (_, _, logger, notifier) = setup(Push { fails: true, ..Push::default() });

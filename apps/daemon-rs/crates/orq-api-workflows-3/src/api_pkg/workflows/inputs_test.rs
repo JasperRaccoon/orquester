@@ -238,7 +238,13 @@ fn quotes_long_values_short() {
     assert!(rt::str16::len(&result.errors[0].message) < 100);
 }
 
-/// How an error quotes a value, in full: TS only checks that the message is short. The cut counts UTF-16 units and may split a pair.
+/// a quoted value is never cut inside an emoji
+#[test]
+fn a_quoted_value_is_never_cut_inside_an_emoji() {
+    assert_eq!(describe_typed_value(&json!("x".repeat(39) + "😀")), format!("\"{}…\"", "x".repeat(39)));
+}
+
+/// How an error quotes a value, in full: TS only checks that the message is short. The cut counts UTF-16 units.
 #[test]
 fn values_as_an_error_quotes_them() {
     let x = |count: usize| "x".repeat(count);
@@ -252,7 +258,6 @@ fn values_as_an_error_quotes_them() {
         (json!(x(41)), format!("\"{}…\"", x(40))),
         (json!(x(38) + "😀"), format!("\"{}😀\"", x(38))),
         (json!(x(38) + "😀x"), format!("\"{}😀…\"", x(38))),
-        (json!(x(39) + "😀"), format!("\"{}\\ud83d…\"", x(39))),
     ] {
         assert_eq!(describe_typed_value(&raw), shown);
     }

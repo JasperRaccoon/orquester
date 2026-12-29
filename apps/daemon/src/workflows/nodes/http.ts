@@ -4,7 +4,7 @@
 // with `http_status` and the response still attached (the failure edge can read it). After a
 // restart a GET/HEAD is re-issued; any other method fails `interrupted` (retryable by policy).
 
-import { singleExpression, WORKFLOW_LIMITS } from "@orquester/api";
+import { headChars, singleExpression, WORKFLOW_LIMITS } from "@orquester/api";
 
 import type { NodeExecutionContext, NodeExecutor, NodeResult } from "../contracts.ts";
 import { WaitNotSavedError } from "../run-context.ts";
@@ -72,7 +72,7 @@ function buildRequest(ctx: NodeExecutionContext<"http">): BuiltRequest {
     url = new URL(rawUrl);
   } catch {
     // Redacted BEFORE the cut: a cut secret no longer matches the engine's whole-value redactor.
-    return fail("validation", `"${createRedactor(ctx.secrets).text(rawUrl).slice(0, 200)}" is not a valid URL.`);
+    return fail("validation", `"${headChars(createRedactor(ctx.secrets).text(rawUrl), 200)}" is not a valid URL.`);
   }
   if (url.protocol !== "http:" && url.protocol !== "https:") return fail("validation", "Only http:// and https:// URLs are supported.");
   for (const entry of config.query) {

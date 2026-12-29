@@ -195,7 +195,7 @@ fn trimmed(text: Option<&str>) -> Option<&str> {
 }
 
 fn clip_line(line: &str) -> String {
-    if str16::len(line) > 160 { format!("{}…", str16::slice(line, 0, 157)) } else { line.to_owned() }
+    if str16::len(line) > 160 { format!("{}…", &line[..str16::byte_index(line, 157)]) } else { line.to_owned() }
 }
 
 #[cfg(test)]

@@ -20,6 +20,7 @@ import {
   SECRET_NAME_PATTERN,
   SECRETS_MAX
 } from "@orquester/config";
+import { headChars } from "./agent-chat/goal.ts";
 
 export { SECRET_ALLOWED_COMMANDS_MAX, SECRET_COMMAND_MAX_CHARS, SECRET_MAX_VALUE_BYTES, SECRET_NAME_PATTERN, SECRETS_MAX };
 
@@ -91,7 +92,7 @@ export const SECRET_RUN_BLOCKED_ENV: readonly string[] = [
 
 /** Why `name` cannot be a run's plain environment variable, or null when it can. */
 export function secretRunEnvNameProblem(name: string): string | null {
-  if (!/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(name)) return `${name.slice(0, 60)} is not an environment variable name.`;
+  if (!/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(name)) return `${headChars(name, 60)} is not an environment variable name.`;
   const upper = name.toUpperCase();
   if (SECRET_RUN_BLOCKED_ENV.includes(upper) || upper.startsWith("DYLD_") || upper.startsWith("LD_") || upper.startsWith("BASH_FUNC_")) {
     return `${name} can change which code runs, so a run may not set it.`;

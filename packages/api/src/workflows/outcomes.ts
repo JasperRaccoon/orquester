@@ -4,6 +4,7 @@
 // engine and the tool), the validator and the editor.
 
 import { isRecord } from "@orquester/config/json";
+import { headChars } from "../agent-chat/goal.ts";
 import { agentOutcomeIds, choiceHandle, gateChoiceIds, outcomeHandle, outputHandles } from "./graph.ts";
 import { coerceTypedValue } from "./inputs.ts";
 import { WORKFLOW_LIMITS, type WorkflowNode, type WorkflowOutcomeDecl, type WorkflowOutputDecl } from "./types.ts";
@@ -83,7 +84,7 @@ export function checkStepReport(decl: StepReportDecl, args: StepReportArgs): Ste
     if (args.outcome === undefined || args.outcome === null || args.outcome === "") {
       problems.push(`outcome is required: one of ${oneOf(outcomes)}.`);
     } else if (typeof args.outcome !== "string" || !outcomes.includes(args.outcome)) {
-      problems.push(`outcome ${JSON.stringify(args.outcome).slice(0, 60)} is not one of this step's outcomes: use ${oneOf(outcomes)}.`);
+      problems.push(`outcome ${headChars(JSON.stringify(args.outcome), 60)} is not one of this step's outcomes: use ${oneOf(outcomes)}.`);
     } else outcome = args.outcome;
   } else if (args.outcome !== undefined && args.outcome !== null && args.outcome !== "") {
     problems.push("This step declares no outcomes: leave outcome out.");
@@ -110,7 +111,7 @@ export function checkStepReport(decl: StepReportDecl, args: StepReportArgs): Ste
     if (unknown.length > 0) {
       problems.push(
         names.size > 0
-          ? `Unknown output${unknown.length === 1 ? "" : "s"} ${oneOf(unknown.map((key) => key.slice(0, 40)))}: this step's outputs are ${oneOf([...names])}.`
+          ? `Unknown output${unknown.length === 1 ? "" : "s"} ${oneOf(unknown.map((key) => headChars(key, 40)))}: this step's outputs are ${oneOf([...names])}.`
           : "This step declares no outputs: leave outputs out."
       );
     }

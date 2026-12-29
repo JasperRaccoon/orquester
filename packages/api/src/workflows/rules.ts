@@ -11,6 +11,7 @@
 // only the first 100 KB of the left side is searched.
 
 import type { WorkflowNodeConfig, WorkflowRule } from "@orquester/config";
+import { headChars } from "../agent-chat/goal.ts";
 import {
   evaluateExpression,
   renderTemplate,
@@ -180,7 +181,7 @@ function redactForClip(text: string, secrets: Readonly<Record<string, string>> |
 }
 
 function clipped(text: string, ctx: ExpressionContext, max = 60): string {
-  return redactForClip(text, ctx.secrets).slice(0, max);
+  return headChars(redactForClip(text, ctx.secrets), max);
 }
 
 interface RuleOperands {

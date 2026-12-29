@@ -73,6 +73,7 @@
  * results; logs carry method names, channel kinds and sizes only.
  */
 
+import { headChars } from "./agent-chat/goal.ts";
 import type { BoxArch, BoxLibc, BoxOs } from "./boxes.ts";
 
 /** Bumped on any incompatible change. Both sides refuse a different major. */
@@ -286,7 +287,7 @@ export function parseBoxNics(value: unknown): BoxNic[] | null {
     const addressed = ipv4 !== null && prefix !== null;
     const broadcast = addressed && typeof raw.broadcast === "string" && BOX_NIC_IPV4_PATTERN.test(raw.broadcast) ? raw.broadcast : null;
     nics.push({
-      name: typeof raw.name === "string" ? raw.name.slice(0, 64) : "",
+      name: typeof raw.name === "string" ? headChars(raw.name, 64) : "",
       mac,
       ipv4: addressed ? ipv4 : null,
       prefixLength: addressed ? prefix : null,

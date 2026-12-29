@@ -5,6 +5,7 @@ import type { WorkflowInputDecl, WorkflowNodeOf } from "@orquester/config";
 
 import {
   coerceTypedValue,
+  describeTypedValue,
   declaredInputs,
   inputDeclarationProblems,
   manualTriggerFor,
@@ -19,6 +20,10 @@ const COUNT: WorkflowInputDecl = { name: "count", type: "number", default: 3 };
 const DRY: WorkflowInputDecl = { name: "dry", type: "boolean" };
 const NOTE: WorkflowInputDecl = { name: "note", type: "string", multiline: true };
 const DECLS = [ENV, COUNT, DRY, NOTE];
+
+it("a quoted value is never cut inside an emoji", () => {
+  assert.equal(describeTypedValue(`${"x".repeat(39)}😀`), `"${"x".repeat(39)}…"`);
+});
 
 describe("coerceTypedValue", () => {
   it("numbers: numbers and plain decimal numerals only", () => {

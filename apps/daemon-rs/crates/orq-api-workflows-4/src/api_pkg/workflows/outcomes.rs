@@ -146,11 +146,11 @@ pub fn check_step_report(decl: &StepReportDecl<'_>, args: &StepReportArgs) -> rt
             None => problems.push(format!("outcome is required: one of {}.", one_of(&outcomes))),
             Some(given) => match given.as_str().filter(|given| outcomes.contains(given)) {
                 Some(given) => outcome = Some(given.to_owned()),
-                None => problems.push(format!(
-                    "outcome {} is not one of this step's outcomes: use {}.",
-                    str16::slice(&json::stringify(given), 0, 60),
-                    one_of(&outcomes)
-                )),
+                None => {
+                    let shown = json::stringify(given);
+                    let shown = &shown[..str16::byte_index(&shown, 60)];
+                    problems.push(format!("outcome {shown} is not one of this step's outcomes: use {}.", one_of(&outcomes)));
+                }
             },
         }
     } else if given.is_some() {
@@ -183,7 +183,7 @@ pub fn check_step_report(decl: &StepReportDecl<'_>, args: &StepReportArgs) -> rt
                 format!(
                     "Unknown output{} {}: this step's outputs are {}.",
                     if unknown.len() == 1 { "" } else { "s" },
-                    one_of(unknown.iter().map(|key| str16::slice(key, 0, 40))),
+                    one_of(unknown.iter().map(|key| &key[..str16::byte_index(key, 40)])),
                     one_of(&names)
                 )
             });

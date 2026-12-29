@@ -331,7 +331,7 @@ pub fn validate_workflow(input: &Value, opts: &ValidateWorkflowOptions) -> Valid
             if !WORKFLOW_NODE_NAME_PATTERN.test(name) {
                 let message = format!(
                     "\"{}\" is not a valid block name: a letter, then letters, digits or _ (at most 40)",
-                    str16::slice(name, 0, 60)
+                    &name[..str16::byte_index(name, 60)]
                 );
                 problems.push(error("invalid_node_name", message).node(raw_id).field("name"));
             }
@@ -457,7 +457,7 @@ pub fn validate_workflow(input: &Value, opts: &ValidateWorkflowOptions) -> Valid
                         format!(
                             "{}: {{{{ {source} }}}} reads the input \"{}\", which the manual trigger does not declare (it declares {}) — declare it, or the value is always empty",
                             node.name,
-                            str16::slice(&undeclared.name, 0, 60),
+                            &undeclared.name[..str16::byte_index(&undeclared.name, 60)],
                             undeclared.declared.join(", ")
                         ),
                     )));
@@ -742,7 +742,8 @@ fn check_chain(
         let Some(agent) = known.get(entry.agent.as_str()) else {
             let valid: Vec<&str> = catalog.agents.iter().take(20).map(|agent| agent.id.as_str()).collect();
             let valid = if valid.is_empty() { String::new() } else { format!(" (known: {})", valid.join(", ")) };
-            let message = format!("{}: \"{}\" is not a chat agent on this host{valid}", node.name, str16::slice(&entry.agent, 0, 60));
+            let shown = &entry.agent[..str16::byte_index(&entry.agent, 60)];
+            let message = format!("{}: \"{shown}\" is not a chat agent on this host{valid}", node.name);
             problems.push(place(error("unknown_agent", message), agent_field));
             continue;
         };
@@ -754,7 +755,7 @@ fn check_chain(
         if models.contains(&entry.model) {
             continue;
         }
-        let model = str16::slice(&entry.model, 0, 80);
+        let model = &entry.model[..str16::byte_index(&entry.model, 80)];
         if models.is_empty() {
             let message = format!("{}: {}'s models are not known yet — \"{model}\" could not be checked", node.name, entry.agent);
             problems.push(place(warning("unknown_model", message), model_field));
@@ -981,7 +982,7 @@ fn check_gate(problems: &mut Vec<WorkflowProblem>, opts: &ValidateWorkflowOption
             let ids = choice_ids.iter().copied().collect::<Vec<_>>().join(", ");
             let message = format!(
                 "{name}: the timeout takes \"{}\", which is not one of its choices ({})",
-                str16::slice(choice, 0, 60),
+                &choice[..str16::byte_index(choice, 60)],
                 json::non_empty(Some(&ids)).unwrap_or("none")
             );
             problems.push(place(error("gate_timeout_choice", message), "config.timeout.then.choice"));
@@ -999,8 +1000,8 @@ fn check_gate(problems: &mut Vec<WorkflowProblem>, opts: &ValidateWorkflowOption
     if let Some(first) = config.choices.first()
         && node.disabled == Some(true)
     {
-        let message =
-            format!("{name} is disabled: it asks nobody and takes its first choice ({})", str16::slice(&first.label, 0, 60));
+        let label = &first.label[..str16::byte_index(&first.label, 60)];
+        let message = format!("{name} is disabled: it asks nobody and takes its first choice ({label})");
         problems.push(warning("gate_disabled", message).node(node.id.as_str()));
     }
 }

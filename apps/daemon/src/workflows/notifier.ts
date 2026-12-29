@@ -3,7 +3,7 @@
 // every minute pushes once a window. The toast and the Attention Center entry are client-side,
 // driven by `workflowRun.finished`.
 
-import type { Workflow, WorkflowGateState, WorkflowRunSummary } from "@orquester/api";
+import { headChars, type Workflow, type WorkflowGateState, type WorkflowRunSummary } from "@orquester/api";
 
 import type { Clock, WorkflowLogger, WorkflowNotifier } from "./contracts.ts";
 
@@ -70,7 +70,7 @@ export function createWorkflowNotifier(deps: WorkflowNotifierDeps): WorkflowNoti
       const body = failure ? (run.error ?? "The run failed.") : duration ? `Finished in ${duration}.` : "Finished.";
       const payload: WorkflowPushPayload = {
         title: `${failure ? "Workflow failed" : "Workflow finished"}: ${workflow.name}`,
-        body: body.length > MAX_BODY ? `${body.slice(0, MAX_BODY - 1)}…` : body,
+        body: body.length > MAX_BODY ? `${headChars(body, MAX_BODY - 1)}…` : body,
         tag: `workflow-${workflow.id}`,
         workflowId: workflow.id,
         runId: run.id
@@ -89,7 +89,7 @@ export function createWorkflowNotifier(deps: WorkflowNotifierDeps): WorkflowNoti
       const body = gate.escalated ? `${gate.question} — ${gate.decider.label} handed it to you.` : gate.question;
       const payload: WorkflowGatePushPayload = {
         title: `Needs you: ${workflow.name}`,
-        body: body.length > MAX_BODY ? `${body.slice(0, MAX_BODY - 1)}…` : body,
+        body: body.length > MAX_BODY ? `${headChars(body, MAX_BODY - 1)}…` : body,
         tag: `workflow-gate-${gate.runId}-${gate.gateId}`,
         workflowId: gate.workflowId,
         runId: gate.runId,

@@ -366,9 +366,9 @@ impl WorkflowService {
         }
         copy.pinned = copy.pinned.map(|pinned| pinned.into_iter().map(|(node_id, value)| (renamed(&node_id), value)).collect());
         let suffix = " (copy)";
-        let kept = str16::slice(&source.name, 0, (WORKFLOW_LIMITS.max_name_length - suffix.len()) as i64);
+        let kept = &source.name[..str16::byte_index(&source.name, WORKFLOW_LIMITS.max_name_length - suffix.len())];
         copy.id = crypto::random_uuid();
-        copy.name = format!("{}{suffix}", str16::trim_end(&kept));
+        copy.name = format!("{}{suffix}", str16::trim_end(kept));
         copy.enabled = false;
         copy.revision = 0;
         copy.created_at = date::now_iso();

@@ -199,14 +199,14 @@ pub async fn cool_down(
     };
     let key = candidate_key(candidate);
     let strikes = memory.borrow().strikes.as_ref().and_then(|strikes| strikes.get(&key).copied()).unwrap_or(0);
-    let detail = failure.message.as_deref().map(|message| str16::slice(message, 0, 500));
+    let detail = failure.message.as_deref().map(|message| &message[..str16::byte_index(message, 500)]);
     let cooldown = build_cooldown(CooldownInput {
         resets_at: failure.resets_at.as_deref(),
         usage_reset_at: usage_reset_at.as_deref(),
         now,
         reason: failure.reason,
         strikes: Some(strikes),
-        detail: detail.as_deref(),
+        detail,
     });
     {
         let mut memory = memory.borrow_mut();

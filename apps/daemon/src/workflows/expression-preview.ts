@@ -25,6 +25,7 @@ import {
   isTriggerType,
   outputHandles,
   parseTemplate,
+  headChars,
   renderTemplate,
   renderTemplateValue,
   type ExpressionContext,
@@ -329,7 +330,7 @@ export async function previewExpressions(input: ExpressionPreviewInput): Promise
       const shape = shapeOf(entry.output);
       if (shape) view.output = shape;
     }
-    if (isRecord(entry.error) && typeof entry.error.message === "string") view.error = `${String(entry.error.kind)}: ${entry.error.message.slice(0, 300)}`;
+    if (isRecord(entry.error) && typeof entry.error.message === "string") view.error = `${String(entry.error.kind)}: ${headChars(entry.error.message, 300)}`;
     outlineNodes[state.name] = view;
   }
   const inputShape = shapeOf(redacted.input);

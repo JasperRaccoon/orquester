@@ -17,6 +17,7 @@ import {
 } from "@orquester/config";
 import { isRecord } from "@orquester/config/json";
 
+import { headChars } from "../agent-chat/goal.ts";
 import { defaultNodeConfig, defaultNodeName } from "./block-types.ts";
 import { rewriteNodeReferences } from "./expressions.ts";
 import { mapNodeTemplateFields } from "./fields.ts";
@@ -83,7 +84,7 @@ class Patcher {
 
   checkName(index: number, name: unknown, exceptId?: string): string {
     if (typeof name !== "string" || !WORKFLOW_NODE_NAME_PATTERN.test(name)) {
-      this.fail(index, `"${String(name).slice(0, 60)}" is not a valid block name: a letter, then letters, digits or _ (at most 40)`);
+      this.fail(index, `"${headChars(String(name), 60)}" is not a valid block name: a letter, then letters, digits or _ (at most 40)`);
     }
     if (this.workflow.nodes.some((node) => node.name === name && node.id !== exceptId)) {
       this.fail(index, `A block named "${name}" already exists`);

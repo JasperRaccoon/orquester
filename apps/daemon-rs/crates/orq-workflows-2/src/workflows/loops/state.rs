@@ -71,7 +71,7 @@ fn clip_feedback(text: &str) -> Option<String> {
         return None;
     }
     if str16::len(trimmed) > MAX_FEEDBACK_CHARS {
-        return Some(format!("{}…", str16::slice(trimmed, 0, MAX_FEEDBACK_CHARS as i64)));
+        return Some(format!("{}…", &trimmed[..str16::byte_index(trimmed, MAX_FEEDBACK_CHARS)]));
     }
     Some(trimmed.to_owned())
 }

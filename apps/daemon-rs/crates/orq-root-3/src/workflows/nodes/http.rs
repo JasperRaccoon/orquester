@@ -91,7 +91,7 @@ fn build_request(ctx: &NodeExecutionContext) -> Result<std::result::Result<Built
     let Ok(mut url) = Url::parse(raw_url) else {
         // Redacted BEFORE the cut: a cut secret no longer matches the engine's whole-value redactor.
         let shown = create_redactor(&ctx.secrets).text(raw_url);
-        return fail(Validation, format!("\"{}\" is not a valid URL.", str16::slice(&shown, 0, 200)));
+        return fail(Validation, format!("\"{}\" is not a valid URL.", &shown[..str16::byte_index(&shown, 200)]));
     };
     if url.protocol() != "http:" && url.protocol() != "https:" {
         return fail(Validation, "Only http:// and https:// URLs are supported.".to_owned());

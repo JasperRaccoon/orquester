@@ -363,8 +363,9 @@ pub fn parse_box_nics(value: &Value) -> Option<Vec<BoxNic>> {
         let prefix = raw.get("prefixLength").and_then(rt::json::int).filter(|prefix| (0..=32).contains(prefix));
         let (ipv4, prefix_length) = ipv4.zip(prefix).unzip();
         let broadcast = text("broadcast").filter(|broadcast| ipv4.is_some() && is_ipv4(broadcast));
+        let name = text("name").unwrap_or_default();
         nics.push(BoxNic {
-            name: rt::str16::slice(text("name").unwrap_or_default(), 0, 64).into_owned(),
+            name: name[..rt::str16::byte_index(name, 64)].to_owned(),
             mac,
             ipv4: ipv4.map(str::to_owned),
             prefix_length,

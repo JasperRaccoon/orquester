@@ -12,6 +12,7 @@
 import type { SessionSummary } from "@orquester/api";
 import {
   failureReasonOfActivity,
+  headChars,
   SETTLED_TURN_STATES,
   type ActivityFailureReason,
   type LatestTurnSummary,
@@ -171,5 +172,5 @@ export function activityLine(snap: ThreadSnapshotPayload): string | undefined {
 }
 
 function clipLine(line: string): string {
-  return line.length > 160 ? `${line.slice(0, 157)}…` : line;
+  return line.length > 160 ? `${headChars(line, 157)}…` : line;
 }

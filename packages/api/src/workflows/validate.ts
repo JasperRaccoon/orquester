@@ -16,7 +16,7 @@ import {
 } from "@orquester/config";
 import { isRecord } from "@orquester/config/json";
 
-import { oneLine } from "../agent-chat/goal.ts";
+import { headChars, oneLine } from "../agent-chat/goal.ts";
 import { utf8ByteLength } from "../agent-chat/handoff.ts";
 import { UNSET_SUBWORKFLOW_ID } from "./block-types.ts";
 import { parseTemplate, templateReferences, hasTemplate, type TemplateReference } from "./expressions.ts";
@@ -260,7 +260,7 @@ export function validateWorkflow(input: unknown, opts: ValidateWorkflowOptions =
         push({
           severity: "error",
           code: "invalid_node_name",
-          message: `"${rawName.slice(0, 60)}" is not a valid block name: a letter, then letters, digits or _ (at most 40)`,
+          message: `"${headChars(rawName, 60)}" is not a valid block name: a letter, then letters, digits or _ (at most 40)`,
           nodeId: rawId,
           field: "name"
         });
@@ -507,7 +507,7 @@ export function validateWorkflow(input: unknown, opts: ValidateWorkflowOptions =
         push({
           severity: "error",
           code: "unknown_agent",
-          message: `${node.name}: "${entry.agent.slice(0, 60)}" is not a chat agent on this host${valid.length ? ` (known: ${valid.slice(0, 20).join(", ")})` : ""}`,
+          message: `${node.name}: "${headChars(entry.agent, 60)}" is not a chat agent on this host${valid.length ? ` (known: ${valid.slice(0, 20).join(", ")})` : ""}`,
           nodeId: node.id,
           field: `${where}.agent`
         });
@@ -528,7 +528,7 @@ export function validateWorkflow(input: unknown, opts: ValidateWorkflowOptions =
         push({
           severity: "warning",
           code: "unknown_model",
-          message: `${node.name}: ${entry.agent}'s models are not known yet — "${entry.model.slice(0, 80)}" could not be checked`,
+          message: `${node.name}: ${entry.agent}'s models are not known yet — "${headChars(entry.model, 80)}" could not be checked`,
           nodeId: node.id,
           field: `${where}.model`
         });
@@ -537,7 +537,7 @@ export function validateWorkflow(input: unknown, opts: ValidateWorkflowOptions =
       push({
         severity: "error",
         code: "unknown_model",
-        message: `${node.name}: ${entry.agent} has no model "${entry.model.slice(0, 80)}" (it has ${models.slice(0, 20).join(", ")}${models.length > 20 ? ", …" : ""})`,
+        message: `${node.name}: ${entry.agent} has no model "${headChars(entry.model, 80)}" (it has ${models.slice(0, 20).join(", ")}${models.length > 20 ? ", …" : ""})`,
         nodeId: node.id,
         field: `${where}.model`
       });
@@ -603,7 +603,7 @@ export function validateWorkflow(input: unknown, opts: ValidateWorkflowOptions =
           push({
             severity: "warning",
             code: "undeclared_input",
-            message: `${node.name}: {{ ${ref.source} }} reads the input "${undeclared.name.slice(0, 60)}", which the manual trigger does not declare (it declares ${undeclared.declared.join(", ")}) — declare it, or the value is always empty`,
+            message: `${node.name}: {{ ${ref.source} }} reads the input "${headChars(undeclared.name, 60)}", which the manual trigger does not declare (it declares ${undeclared.declared.join(", ")}) — declare it, or the value is always empty`,
             nodeId: node.id,
             field: field.field
           });
@@ -951,7 +951,7 @@ export function validateWorkflow(input: unknown, opts: ValidateWorkflowOptions =
             push({
               severity: "error",
               code: "gate_timeout_choice",
-              message: `${node.name}: the timeout takes "${then.choice.slice(0, 60)}", which is not one of its choices (${[...choiceIds].join(", ") || "none"})`,
+              message: `${node.name}: the timeout takes "${headChars(then.choice, 60)}", which is not one of its choices (${[...choiceIds].join(", ") || "none"})`,
               nodeId: node.id,
               field: "config.timeout.then.choice"
             });
@@ -970,7 +970,7 @@ export function validateWorkflow(input: unknown, opts: ValidateWorkflowOptions =
           push({
             severity: "warning",
             code: "gate_disabled",
-            message: `${node.name} is disabled: it asks nobody and takes its first choice (${config.choices[0]!.label.slice(0, 60)})`,
+            message: `${node.name} is disabled: it asks nobody and takes its first choice (${headChars(config.choices[0]!.label, 60)})`,
             nodeId: node.id
           });
         }

@@ -120,21 +120,14 @@ pub fn describe_typed_value(raw: &Value) -> String {
     match raw {
         Value::Array(_) => "a list".into(),
         Value::Object(_) => "an object".into(),
-        Value::String(text) => match str16::char_code_at(text, 39) {
-            // The cut splits a pair: `JSON.stringify` writes the half left over as an escape, which no `str` can hold.
-            Some(half @ 0xD800..=0xDBFF) => {
-                let quoted = json::quote(&str16::slice(text, 0, 39));
-                format!("{}\\u{half:04x}…\"", quoted.strip_suffix('"').unwrap_or(&quoted))
-            }
-            _ => json::quote(&shortened(text)),
-        },
+        Value::String(text) => json::quote(&shortened(text)),
         Value::Null | Value::Bool(_) | Value::Number(_) => json::string(raw),
     }
 }
 
 /// At most 40 UTF-16 units, then "…".
 fn shortened(text: &str) -> String {
-    if str16::len(text) > 40 { format!("{}…", str16::slice(text, 0, 40)) } else { text.to_owned() }
+    if str16::len(text) > 40 { format!("{}…", &text[..str16::byte_index(text, 40)]) } else { text.to_owned() }
 }
 
 /// The declared inputs when there are any; `None` for none (any JSON input, as before inputs existed).
@@ -323,7 +316,7 @@ pub fn input_declaration_problems(node: WorkflowNodeOf<'_, TriggerManualConfig>)
                 if str16::trim(value).is_empty() {
                     problem(ERROR, "input_values", format!("{name}: value {} is empty", value_index + 1), field);
                 } else if listed.contains(value.as_str()) {
-                    problem(ERROR, "input_values", format!("{name}: \"{}\" is listed twice", str16::slice(value, 0, 60)), field);
+                    problem(ERROR, "input_values", format!("{name}: \"{}\" is listed twice", &value[..str16::byte_index(value, 60)]), field);
                 }
                 listed.insert(value);
             }

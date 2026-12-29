@@ -19,7 +19,7 @@
 // Keys of another shape (older builds) stay in the ring and simply never match; the committed `seen`
 // map is what prevents a re-fire after a crash.
 
-import type { GitTriggerPayload } from "@orquester/api";
+import { headChars, type GitTriggerPayload } from "@orquester/api";
 import type { GitPullRequestAction, GitTriggerEvent } from "@orquester/config";
 import type { LsRemoteResult } from "../git-remote/index.ts";
 import type { PullRequestInfo, ReleaseInfo } from "../../providers/types.ts";
@@ -243,7 +243,7 @@ export function detectReleases(
 
 function oneLine(text: string, max: number): string {
   const flat = text.replace(/\s+/g, " ").trim();
-  return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
+  return flat.length > max ? `${headChars(flat, max - 1)}…` : flat;
 }
 
 /**

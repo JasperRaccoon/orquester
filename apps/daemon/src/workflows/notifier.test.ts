@@ -28,3 +28,11 @@ test("a gate waiting for the person pushes with its deep link; an escalation say
     { title: "Needs you: Deploy", body: "Ship 1.2? — Reviewer agent (claude) handed it to you.", tag: "workflow-gate-r-1-g-2", workflowId: "w1", runId: "r-1", gateId: "g-2" }
   ]);
 });
+
+test("a long push body is never cut inside an emoji", async () => {
+  const pushed: WorkflowGatePushPayload[] = [];
+  const notifier = createWorkflowNotifier({ push: { notifyWorkflowRun: async () => undefined, notifyWorkflowGate: async (payload) => void pushed.push(payload) }, clock: new ManualClock() });
+  notifier.gateWaiting!(gate({ question: `${"x".repeat(238)}😀x` }), workflow("w1", [node("T", "trigger.manual")], []));
+  await flush();
+  assert.equal(pushed[0]?.body, `${"x".repeat(238)}…`);
+});
