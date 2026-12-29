@@ -240,7 +240,7 @@ export function dot(a: Float32Array, b: Float32Array): number {
 export const round = (value: number): number => Math.round(value * 1e4) / 1e4;
 
 /** The best `size` similarities offered, and their mean (an entry's usual closeness: the `r` of CSLS). */
-class TopSimilarities {
+export class TopSimilarities {
   private readonly best: number[] = [];
   constructor(private readonly size: number) {}
 

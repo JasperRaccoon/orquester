@@ -234,7 +234,6 @@ pub async fn queue_link_gaps(relink: RelinkAccess<'_>, options: QueueLinkGapsOpt
         minimum: options.minimum,
         limit: LINK_GAPS_MAX,
         exclude: Some(&recorded),
-        neighbours: None,
         related: None,
     })
     .await;

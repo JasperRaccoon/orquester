@@ -24,7 +24,7 @@ impl Setup {
     async fn gaps(&self, ids: &[&str], minimum: f64, limit: usize, exclude: Option<&dyn Fn(&str, &str) -> bool>) -> Vec<KnowledgeLinkGapPair> {
         let concepts_of = |id: &str| self.concepts.get(id).cloned().unwrap_or_default();
         let (ids, index) = (strings(ids), &self.index);
-        find_link_gaps(FindLinkGapsOptions { ids: &ids, index, concepts_of: &concepts_of, minimum, limit, exclude, neighbours: None, related: None }).await
+        find_link_gaps(FindLinkGapsOptions { ids: &ids, index, concepts_of: &concepts_of, minimum, limit, exclude, related: None }).await
     }
 }
 

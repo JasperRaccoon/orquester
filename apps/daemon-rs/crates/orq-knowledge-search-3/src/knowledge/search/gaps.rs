@@ -3,17 +3,16 @@
 //! Link gaps: pairs of linked entries that are very close in meaning but share no concept, so linking missed what ties
 //! them. The re-linker queues both entries; insights lists the pairs. Pure over the ports; yields to the event loop on large sets.
 //!
-//! Two artefacts are left out (126 real entries: 63 pairs at `strong` before, 15 after):
+//! Two artefacts are left out:
 //!
 //! - Concepts are compared by name ([`link_gap_concept_key`]): myKG can extract one thing under two types ("App Store" as a Channel and as a
-//!   Platform), and two entries linked to it that way are linked (18 of the 63).
+//!   Platform), and two entries linked to it that way are linked.
 //! - Hubs: a long guide or a survey is close to nearly everything (its mean vector sits in the middle of the base), so a pair counts only when it is
 //!   about as close as each entry's own nearest neighbours are to it: 2·cos − r(a) − r(b) ≥ −[`HUB_MARGIN`], r = the mean similarity to an entry's
-//!   [`HUB_NEIGHBOURS`] nearest (CSLS, the usual hubness correction). This drops 30 of the remaining 45 (a 20k-character marketing guide, the
-//!   contradiction map and the App Store checklists against short posts), and keeps pairs like an iPhone-permissions post and the iOS fingerprinting
-//!   note.
+//!   [`HUB_NEIGHBOURS`] nearest (CSLS, the usual hubness correction).
 use indexmap::{IndexMap, IndexSet};
 use orq_knowledge_linking_1::knowledge::ports::KnowledgeVectorIndex;
+use orq_knowledge_search_2::knowledge::search::similarity::TopSimilarities;
 use rt::{re, sort, str16};
 use std::cmp::Ordering;
 use std::rc::Rc;
@@ -39,14 +38,14 @@ pub struct FindLinkGapsOptions<'a> {
     pub limit: usize,
     /// Pairs left out before the limit applies (`a` < `b`): e.g. the ones a caller already handled.
     pub exclude: Option<&'a dyn Fn(&str, &str) -> bool>,
-    /// Each entry's nearest neighbours considered (5 when `None`).
-    pub neighbours: Option<usize>,
     /// Whether two entries are about the same thing beyond their closeness (`a` < `b`; e.g. claims of theirs close in meaning): a pair it refuses is
     /// no gap. `None`: every pair is.
     pub related: Option<&'a dyn Fn(&str, &str) -> bool>,
 }
 
 const YIELD_EVERY_MS: f64 = 40.0;
+/// Each entry's nearest neighbours considered.
+const NEIGHBOURS: usize = 5;
 /// Nearest entries whose mean similarity is an entry's usual closeness (`r` of the hubness correction).
 const HUB_NEIGHBOURS: usize = 10;
 /// How far below its two entries' usual closeness a pair may be and still be a gap.
@@ -81,7 +80,6 @@ async fn pause(since: &mut f64) {
 
 /// The link gaps among `ids`, closest first (see the module header).
 pub async fn find_link_gaps(options: FindLinkGapsOptions<'_>) -> Vec<KnowledgeLinkGapPair> {
-    let neighbours = options.neighbours.unwrap_or(5);
     let mut rows: Vec<Row<'_>> = Vec::new();
     for id in options.ids {
         let vector = options.index.entry_vector(id);
@@ -99,8 +97,7 @@ pub async fn find_link_gaps(options: FindLinkGapsOptions<'_>) -> Vec<KnowledgeLi
     let mut usual: Vec<f64> = Vec::with_capacity(rows.len());
     for (i, row) in rows.iter().enumerate() {
         let mut best: Vec<(usize, f64)> = Vec::new();
-        // The HUB_NEIGHBOURS best similarities, best first.
-        let mut top: Vec<f64> = Vec::with_capacity(HUB_NEIGHBOURS);
+        let mut top = TopSimilarities::new(HUB_NEIGHBOURS);
         for (j, other) in rows.iter().enumerate() {
             if j == i {
                 continue;
@@ -109,21 +106,15 @@ pub async fn find_link_gaps(options: FindLinkGapsOptions<'_>) -> Vec<KnowledgeLi
             for (x, y) in row.vector.iter().zip(other.vector.iter()) {
                 dot += f64::from(*x) * f64::from(*y);
             }
-            if top.len() < HUB_NEIGHBOURS || top.last().is_some_and(|least| dot > *least) {
-                if top.len() == HUB_NEIGHBOURS {
-                    top.pop();
-                }
-                let at = top.iter().rposition(|known| *known >= dot).map_or(0, |at| at + 1);
-                top.insert(at, dot);
-            }
+            top.offer(dot);
             if dot >= options.minimum {
                 best.push((j, dot));
             }
         }
         sort::sort_by(&mut best, |x, y| closest(x.1, y.1).then_with(|| x.0.cmp(&y.0)));
-        best.truncate(neighbours);
+        best.truncate(NEIGHBOURS);
         near.push(best);
-        usual.push(if top.is_empty() { 0.0 } else { top.iter().fold(0.0, |sum, value| sum + value) / top.len() as f64 });
+        usual.push(top.mean());
         pause(&mut since).await;
     }
     for (i, row) in rows.iter().enumerate() {
