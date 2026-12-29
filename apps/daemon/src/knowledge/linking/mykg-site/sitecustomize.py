@@ -24,13 +24,17 @@ falls back to myKG's own resolution, unchanged. The ids also unify what is one c
   singular ("ServiceAgreement" -> "ServicesAgreement", "ConfidentialityObligation" -> "Obligation");
 - a name found under a type and under a more specific type of it (the schema's parents) is one
   concept of the more specific type ("Newry Global Media" as Organization and as Company);
-- names are compared without accents, case or punctuation ("Isabel García" / "Isabel Garcia"),
-  and for people and organizations without spaces either ("IsabelGarcia"); a group takes its most
-  frequent name. Names under unrelated types ("500 EUR" as an amount and as a payment term) stay
+- names are compared without the accents of Latin letters, case or punctuation ("Isabel García" /
+  "Isabel Garcia"; a "+" or "#" that ends a word counts: "C", "C++" and "C#"), and for people and
+  organizations without spaces either ("IsabelGarcia"); a group takes its most frequent name. Names under unrelated types ("500 EUR" as an amount and as a payment term) stay
   apart.
 
 The schema's parents come from the session's ``schema.json``, read when the assemble step starts
 (``mykg.steps.step_assemble``); without it the types are left as they are.
+
+**Ids of other scripts** (``mykg.ids``): ``stable_id`` keeps only ``a-z0-9`` of a name, so every
+Person named in Chinese or Russian got the one id ``person-``, within a document (Pass 2) and across
+them. An id that loses letters or signs that way ends with a hash of what it is made of.
 
 Only myKG 0.4.10 is patched (the functions are copied from it); any other version, or any failure
 while patching, leaves myKG as it is.
@@ -130,15 +134,45 @@ def _type_words(name):
 
 
 def _plain(text):
+    """The text without the accents of its Latin letters; in other scripts a mark makes another letter."""
     import unicodedata
 
-    return "".join(ch for ch in unicodedata.normalize("NFKD", text) if not unicodedata.combining(ch))
+    out = []
+    latin = False
+    for ch in unicodedata.normalize("NFKD", text):
+        if not unicodedata.combining(ch):
+            latin = ch.isascii()
+        elif latin:
+            continue
+        out.append(ch)
+    return unicodedata.normalize("NFC", "".join(out))
 
 
 def _folded(text):
+    """What names are compared by: letters, digits and marks of any script; a name of signs only is kept."""
+    import re
+    import unicodedata
+
+    plain = _plain(text).lower()
+    words = re.sub(r"(?<![\w+#])[+#]+|[+#]+(?=\w)", " ", plain)
+    words = "".join(ch if ch in "+#" or unicodedata.category(ch)[0] in "LMN" else " " for ch in words)
+    return " ".join(words.split()) or " ".join(plain.split())
+
+
+def _distinct_ids(module):
+    import hashlib
     import re
 
-    return " ".join(re.sub(r"[^a-z0-9]+", " ", _plain(text).lower()).split())
+    mykg_id = module.stable_id
+
+    def stable_id(node_type, name):
+        own = mykg_id(node_type, name)
+        key = f"{node_type.lower()}\n{_folded(name)}"
+        if re.fullmatch(r"[ -~]*\n[a-z0-9 ]*", key):
+            return own
+        return f"{own.rstrip('-')}-{hashlib.sha256(key.encode('utf-8', 'replace')).hexdigest()[:12]}"
+
+    return stable_id
 
 
 def _unify(entries, parents):
@@ -269,6 +303,10 @@ def _per_document_ids(module):
     return assign_stable_ids
 
 
+def _patch_ids(module):
+    module.stable_id = _distinct_ids(module)
+
+
 def _patch_normalizer(module):
     module.run_name_normalization = _parallel(module)
 
@@ -278,6 +316,7 @@ def _patch_assembler(module):
 
 
 _PATCHES = {
+    "mykg.ids": _patch_ids,
     "mykg.name_normalizer": _patch_normalizer,
     "mykg.assembler": _patch_assembler,
     "mykg.steps.step_assemble": _patch_step_assemble,

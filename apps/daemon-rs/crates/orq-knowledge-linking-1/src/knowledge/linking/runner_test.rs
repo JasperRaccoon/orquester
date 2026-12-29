@@ -348,7 +348,7 @@ async fn stale_signals_only_this_knowledge_bases_mykg() {
     }
     let ours = FakeProcess::new(&clock, |p| p.cmdline = "/venv/bin/python /venv/bin/mykg extract-graph /in --session s --update");
     assert_eq!(clock.drive(stopping(stale(None, Some("/in")), ours.options())).await, StaleMykgOutcome::Stopped);
-    // TS also passes 1.5, which an i64 pid cannot be; a pid that is no child's is refused the same way.
+    // TS also passes 1.5, which an i64 pid cannot be.
     let running = FakeProcess::new(&clock, |p| p.cmdline = "/venv/bin/mykg extract-graph /in");
     let init = StaleMykgChild { pid: Some(1), ..stale(None, Some("/in")) };
     assert_eq!(stopping(init, running.options()).await, StaleMykgOutcome::None);
@@ -515,6 +515,50 @@ print(json.dumps({k: [[n['id'], n['type']] for n in v['nodes']] for k, v in out.
             "b.md": [["company-newry-global-media", "Company"], ["person-isabel-garcia", "Person"], ["person-isabel-garcia", "Person"]],
         })
     );
+}
+
+/// keeps concepts apart that differ only in letters outside a-z or in the sign a name ends with
+#[rt::test]
+async fn patch_keeps_concepts_of_other_scripts_apart() {
+    if !has_python().await {
+        return;
+    }
+    let site = fake_mykg("0.4.10");
+    // myKG 0.4.10's ids: a name's letters outside a-z are dropped.
+    site.write(
+        "mykg/ids.py",
+        r#"import re
+def stable_id(node_type, name):
+    cleaned = re.sub(r'[^a-z0-9\s]', '', re.sub(r'\s+', ' ', name.strip().lower()))
+    return re.sub(r'[^a-z0-9]', '', node_type.lower()) + '-' + re.sub(r'\s+', '-', cleaned.strip())
+"#,
+    );
+    site.write(
+        "mykg/assembler.py",
+        r#"import logging
+from mykg.ids import stable_id as _ids_stable_id
+log = logging.getLogger('assembler')
+def _coerce_attr(val): return val if isinstance(val, dict) else {'value': val}
+def _stable_id(node_type, name_value): return _ids_stable_id(node_type, name_value)
+def assign_stable_ids(raw): raise RuntimeError('myKG assigned the ids itself')
+"#,
+    );
+    let doc = |nodes: &[(&str, &str)]| {
+        let node = |(i, (r#type, name)): (usize, &(&str, &str))| json!({ "id": format!("n-{i}"), "type": r#type, "attributes": { "name": { "value": name } } });
+        json!({ "nodes": nodes.iter().enumerate().map(node).collect::<Vec<_>>(), "edges": [] })
+    };
+    let raw = json!({
+        "a.md": doc(&[("Person", "王伟"), ("Person", "Иван Петров"), ("Tool", "C"), ("Tool", "Isabel García")]),
+        "b.md": doc(&[("Person", "李娜"), ("Person", "王伟"), ("Tool", "C++"), ("Tool", "C#"), ("Tool", "ガス"), ("Tool", "カス")]),
+    });
+    let script = r#"import json, sys, mykg.assembler as a; out = a.assign_stable_ids(json.loads(sys.argv[1])); print(json.dumps([[n["id"], n["attributes"]["name"]["value"]] for v in out.values() for n in v["nodes"]]))"#;
+    let nodes = output_of(python(&site, script, &[json::stringify(&raw)]).await);
+    let column = |at: usize| -> Vec<&str> { nodes.as_array().unwrap().iter().map(|node| node[at].as_str().unwrap()).collect() };
+    let (ids, names) = (column(0), column(1));
+    assert_eq!(names, ["王伟", "Иван Петров", "C", "Isabel García", "李娜", "王伟", "C++", "C#", "ガス", "カス"], "no name is another's");
+    assert_eq!(ids.iter().collect::<std::collections::BTreeSet<_>>().len(), 9);
+    assert_eq!(ids[0], ids[5], "one concept in two documents keeps one id");
+    assert_eq!([ids[2], ids[3]], ["tool-c", "tool-isabel-garcia"], "a Latin name keeps myKG's id");
 }
 
 /// asks name normalization's batches at once on myKG 0.4.10, with its labels, and merges them as its loop did; another version is left alone
