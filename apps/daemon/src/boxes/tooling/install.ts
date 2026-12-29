@@ -185,11 +185,16 @@ export async function installArtifactInBox(
     });
 
     await step("smoke-test", signal, async () => {
-      const timeoutMs = artifact.smokeTest.timeoutMs ?? TOOLING_SMOKE_TEST_TIMEOUT_MS;
       const name = `${artifact.tool} ${artifact.smokeTest.args.join(" ")}`.trim();
-      const result = await runInBox(connection, { command: binary, args: artifact.smokeTest.args, cwd: installDir, timeoutMs, signal });
+      const result = await runInBox(connection, {
+        command: binary,
+        args: artifact.smokeTest.args,
+        cwd: installDir,
+        timeoutMs: TOOLING_SMOKE_TEST_TIMEOUT_MS,
+        signal
+      });
       if (result.spawnError) throw new Error(`${name} failed to start (${result.spawnError})`);
-      if (result.timedOut) throw new Error(`${name} did not finish within ${Math.round(timeoutMs / 1000)}s`);
+      if (result.timedOut) throw new Error(`${name} did not finish within ${TOOLING_SMOKE_TEST_TIMEOUT_MS / 1000}s`);
       if (result.exitCode !== 0) {
         throw new Error(`${name} exited with ${result.exitCode === null ? "a signal" : `code ${result.exitCode}`}`);
       }

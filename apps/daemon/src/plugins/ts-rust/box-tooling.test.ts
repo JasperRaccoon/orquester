@@ -33,7 +33,6 @@ function dataDirOf(os: BoxOs): string {
 function contextFor(platform: string) {
   const target = targetOf(platform);
   return toolingTargetContext({
-    boxId: `box-${platform}`,
     sys: { ...target, dataDir: dataDirOf(target.os) },
     paths: boxPathMapFor(target.os),
     pluginId: "ts-rust",
@@ -107,7 +106,6 @@ test("every orq-agent platform resolves its engine, platform package and archive
         version,
         url: `${NPM_REGISTRY}/${expected.pkg}/-/${expected.pkg.split("/")[1]}-${version}.tgz`,
         integrity: INTEGRITY,
-        archive: "tar.gz",
         stripPrefix: expected.stripPrefix,
         entry: expected.entry,
         smokeTest: { args: ["--version"], expectLinePrefix: "Version " }
@@ -163,7 +161,6 @@ test("off, unsupported and refusals: state says off; no build means unsupported;
   assert.deepEqual(plan, { kind: "off", files: [{ path: "/var/lib/orq-agent/tooling/ts-rust/state.json", content: '{"enabled":false}\n' }] });
 
   const riscv = toolingTargetContext({
-    boxId: "r",
     sys: { os: "linux", arch: "riscv64" as BoxArch, libc: "glibc", dataDir: "/d" },
     paths: { kind: "identity" },
     pluginId: "ts-rust",

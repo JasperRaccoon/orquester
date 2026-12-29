@@ -12,21 +12,14 @@ use rt::{ErrorClass, Result};
 use std::borrow::Cow;
 use std::rc::Rc;
 
-rt::string_enum! {
-    /// Archive layout. npm tarballs are gzip-compressed tar.
-    pub enum ToolArchive { TarGz = "tar.gz" }
-}
-
 /// Run in the box before the release is moved into place; must exit 0 and print a line starting with `expect_line_prefix`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ToolSmokeTest {
     pub args: Vec<String>,
     pub expect_line_prefix: String,
-    /// Default `TOOLING_SMOKE_TEST_TIMEOUT_MS`.
-    pub timeout_ms: Option<i64>,
 }
 
-/// One release archive of one tool, for one target.
+/// One release archive (gzip-compressed tar, as npm publishes) of one tool, for one target.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ToolArtifact {
     /// Tool id: part of the host cache key and the box install dir (`tooling/<tool>/versions/<version>`).
@@ -36,7 +29,6 @@ pub struct ToolArtifact {
     pub url: String,
     /// SRI string with at least one sha512 digest (npm's `dist.integrity`); anything else is refused.
     pub integrity: String,
-    pub archive: ToolArchive,
     /// The directory inside the archive that becomes the version dir (`package/lib`), `/`-separated.
     pub strip_prefix: String,
     /// The entry binary, relative to the version dir (`tsc.exe`).
@@ -50,7 +42,6 @@ pub struct ToolingFile {
     /// Box path, in the box's syntax.
     pub path: String,
     pub content: String,
-    pub mode: Option<i64>,
 }
 
 /// TS `typeof posix`: a box's path rules.
@@ -87,7 +78,6 @@ impl ToolingPathRules {
 /// Box paths a plugin renders its files and contribution with (all in the box's path syntax).
 #[derive(Clone)]
 pub struct ToolingTargetContext {
-    pub box_id: String,
     pub target: ToolTarget,
     /// The box's path rules.
     pub path: ToolingPathRules,

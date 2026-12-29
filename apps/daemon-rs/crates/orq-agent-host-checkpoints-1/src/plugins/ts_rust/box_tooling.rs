@@ -19,7 +19,7 @@ use async_trait::async_trait;
 use orq_api_5::api_pkg::{BoxLibc, TS_CHECKER_ENGINES, TS_RUST_PLUGIN_ID, TsCheckerEngine};
 use orq_boxes_1::boxes::contracts::{SessionToolingContribution, ToolTarget};
 use orq_boxes_sync_1::boxes::tooling::types::{
-    ToolArchive, ToolArtifact, ToolSmokeTest, ToolingFile, ToolingPlan, ToolingPlugin, ToolingStep, ToolingStepError, ToolingTargetContext,
+    ToolArtifact, ToolSmokeTest, ToolingFile, ToolingPlan, ToolingPlugin, ToolingStep, ToolingStepError, ToolingTargetContext,
 };
 use rt::abort::AbortSignal;
 use rt::events::Subscription;
@@ -122,7 +122,7 @@ impl ToolingPlugin for TsRustToolingPlugin {
             return Ok(ToolingPlan::Unsupported { message: format!("Neither tsrs nor tsc-rs has a build for {}/{}{libc}.", target.os, target.arch) });
         };
         let state_path = context.path.join(&[&context.plugin_dir, TS_RUST_BOX_STATE]);
-        let state_file = |content| ToolingFile { path: state_path.clone(), content: format!("{}\n", json::stringify(&content)), mode: None };
+        let state_file = |content| ToolingFile { path: state_path.clone(), content: format!("{}\n", json::stringify(&content)) };
         if !state.enabled {
             return Ok(ToolingPlan::Off { files: vec![state_file(json!({ "enabled": false }))] });
         }
@@ -142,7 +142,7 @@ impl ToolingPlugin for TsRustToolingPlugin {
             summary: format!("{engine} {}", release.version),
             // The preload first: the state file is what turns it on.
             files: vec![
-                ToolingFile { path: preload_path.clone(), content: preload, mode: None },
+                ToolingFile { path: preload_path.clone(), content: preload },
                 state_file(json!({ "enabled": true, "engine": engine, "version": release.version })),
             ],
             artifacts: vec![ToolArtifact {
@@ -150,10 +150,9 @@ impl ToolingPlugin for TsRustToolingPlugin {
                 version: release.version,
                 url: release.tarball,
                 integrity: release.integrity,
-                archive: ToolArchive::TarGz,
                 strip_prefix: spec.package_dir.to_owned(),
                 entry: spec.binary_name(target.os.as_str()).to_owned(),
-                smoke_test: ToolSmokeTest { args: vec!["--version".to_owned()], expect_line_prefix: "Version ".to_owned(), timeout_ms: None },
+                smoke_test: ToolSmokeTest { args: vec!["--version".to_owned()], expect_line_prefix: "Version ".to_owned() },
             }],
             contribution: SessionToolingContribution { node_require: vec![preload_path], ..Default::default() },
         })

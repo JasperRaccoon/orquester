@@ -99,7 +99,6 @@ impl From<&BoxSysInfo> for ToolingTargetSys {
 /// The argument of [`tooling_target_context`].
 #[derive(Clone, Debug)]
 pub struct ToolingTargetInput {
-    pub box_id: String,
     pub sys: ToolingTargetSys,
     pub paths: BoxPathMap,
     pub plugin_id: String,
@@ -129,7 +128,6 @@ pub fn tooling_target_context(input: ToolingTargetInput) -> Result<ToolingTarget
     let plugin_dir = box_tooling_plugin_dir(tooling_os, &data_dir, &input.plugin_id);
     let versions_data_dir = data_dir.clone();
     Ok(ToolingTargetContext {
-        box_id: input.box_id,
         target: ToolTarget { os, arch, libc },
         path: rules,
         plugin_dir,
@@ -304,7 +302,6 @@ impl BoxToolingProvisionerHandle {
         let configured = path::resolve(&[&(self.deps.workspaces_dir)()]);
         let real = fs::realpath(&configured).await.unwrap_or_else(|_| configured.clone());
         tooling_target_context(ToolingTargetInput {
-            box_id: connection.box_id().to_owned(),
             sys: ToolingTargetSys::from(&*connection.sys()),
             paths: connection.paths(),
             plugin_id: plugin.id().to_owned(),
@@ -372,7 +369,7 @@ impl BoxToolingProvisionerHandle {
         };
         step.set(ToolingStep::Files);
         for file in files {
-            let options = BoxWriteFileOptions { mode: Some(file.mode.unwrap_or(0o644)), mkdirs: Some(true) };
+            let options = BoxWriteFileOptions { mode: Some(0o644), mkdirs: Some(true) };
             connection.write_file(&file.path, file.content.into(), options).await?;
         }
         let Some((artifacts, contribution, summary)) = install else {

@@ -131,7 +131,6 @@ export function createTsRustToolingPlugin(options: TsRustToolingPluginOptions): 
             version: release.version,
             url: release.tarball,
             integrity: release.integrity,
-            archive: "tar.gz",
             stripPrefix: spec.packageDir,
             entry: spec.binaryName(target.os),
             smokeTest: { args: ["--version"], expectLinePrefix: "Version " }

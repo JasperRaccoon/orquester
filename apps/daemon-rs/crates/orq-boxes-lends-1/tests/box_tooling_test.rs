@@ -11,7 +11,7 @@ use orq_api_5::api_pkg::{BoxArch, BoxLibc, BoxOs, TsCheckerEngine, box_path_map_
 use orq_boxes_1::boxes::contracts::SessionToolingContribution;
 use orq_boxes_lends_1::boxes::tooling::provisioner::{ToolingTargetInput, ToolingTargetSys, tooling_target_context};
 use orq_boxes_sync_1::boxes::tooling::types::{
-    ToolArchive, ToolArtifact, ToolSmokeTest, ToolingFile, ToolingPlan, ToolingPlugin, ToolingStep, ToolingStepError, ToolingTargetContext,
+    ToolArtifact, ToolSmokeTest, ToolingFile, ToolingPlan, ToolingPlugin, ToolingStep, ToolingStepError, ToolingTargetContext,
 };
 use rt::abort::AbortSignal;
 use rt::events::{Emitter, Subscription};
@@ -44,7 +44,6 @@ fn data_dir_of(os: BoxOs) -> &'static str {
 fn context_for(platform: &str) -> ToolingTargetContext {
     let (os, arch, libc) = target_of(platform);
     let input = ToolingTargetInput {
-        box_id: format!("box-{platform}"),
         sys: ToolingTargetSys { os, arch, libc, data_dir: data_dir_of(os).into() },
         paths: box_path_map_for(os),
         plugin_id: "ts-rust".into(),
@@ -153,10 +152,9 @@ async fn every_platform_resolves_its_engine_package_and_layout() {
             version: version.into(),
             url: format!("{NPM_REGISTRY}/{package}/-/{base}-{version}.tgz"),
             integrity: integrity(),
-            archive: ToolArchive::TarGz,
             strip_prefix: strip_prefix.into(),
             entry: entry.into(),
-            smoke_test: ToolSmokeTest { args: vec!["--version".into()], expect_line_prefix: "Version ".into(), timeout_ms: None },
+            smoke_test: ToolSmokeTest { args: vec!["--version".into()], expect_line_prefix: "Version ".into() },
         };
         assert_eq!(plan.artifacts, [artifact]);
         assert_eq!(plan.summary, format!("{engine} {version}"));
@@ -216,7 +214,7 @@ async fn a_windows_boxs_preload_and_contribution_carry_only_windows_paths() {
 #[rt::test]
 async fn off_and_refusals() {
     let off = plugin(source(Some(TsRustToolingState { enabled: false, ..on() })), registry(integrity()).1);
-    let state = ToolingFile { path: "/var/lib/orq-agent/tooling/ts-rust/state.json".into(), content: "{\"enabled\":false}\n".into(), mode: None };
+    let state = ToolingFile { path: "/var/lib/orq-agent/tooling/ts-rust/state.json".into(), content: "{\"enabled\":false}\n".into() };
     assert_eq!(plan(&off, &context_for("linux-x64")).await.unwrap(), ToolingPlan::Off { files: vec![state] });
 
     let md5 = plugin(source(Some(on())), registry("md5-AAAA".into()).1);

@@ -100,7 +100,6 @@ export interface BoxToolingProvisionerHandle extends BoxToolingProvisioner {
  * (`hostToBoxPath`: unchanged on POSIX boxes, under `C:\orq\` on Windows).
  */
 export function toolingTargetContext(input: {
-  boxId: string;
   sys: Pick<BoxSysInfo, "os" | "arch" | "libc" | "dataDir">;
   paths: BoxPathMap;
   pluginId: string;
@@ -116,7 +115,6 @@ export function toolingTargetContext(input: {
     if (!workspacesRoots.includes(boxRoot)) workspacesRoots.push(boxRoot);
   }
   return {
-    boxId: input.boxId,
     target: { os, arch, libc },
     path: rules,
     pluginDir: boxToolingPluginDir(os, dataDir, input.pluginId),
@@ -197,7 +195,6 @@ export function createBoxToolingProvisioner(deps: BoxToolingProvisionerDeps): Bo
     const configured = resolve(deps.workspacesDir());
     const real = await realpath(configured).catch(() => configured);
     return toolingTargetContext({
-      boxId: connection.boxId,
       sys: connection.sys,
       paths: connection.paths,
       pluginId: plugin.id,
@@ -235,7 +232,7 @@ export function createBoxToolingProvisioner(deps: BoxToolingProvisionerDeps): Bo
       }
       step = "files";
       for (const file of plan.files) {
-        await connection.writeFile(file.path, file.content, { mode: file.mode ?? 0o644, mkdirs: true });
+        await connection.writeFile(file.path, file.content, { mode: 0o644, mkdirs: true });
       }
       if (plan.kind === "off") {
         contribute(entry, plugin.id, null);
