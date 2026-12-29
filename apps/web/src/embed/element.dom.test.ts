@@ -5,8 +5,8 @@
  */
 
 import assert from "node:assert/strict";
-import { after, afterEach, before, beforeEach, describe, it, mock } from "node:test";
-import { JSDOM } from "jsdom";
+import { afterEach, before, beforeEach, describe, it, mock } from "node:test";
+import { act } from "react";
 
 import type {
   PendingUserInput,
@@ -18,6 +18,7 @@ import type {
 } from "@orquester/api/agent-chat";
 
 import { activity, head, message, snapshot } from "../../../../packages/ui/src/lib/agent-chat/test-helpers";
+import { installDom, layoutStubs, matchMediaStub, typeInto } from "../../../../packages/ui/src/testing/dom";
 
 import { EMBED_PRELOAD_ERROR_EVENT } from "./contract";
 import type { EmbedCommandDetail, EmbedLoaders, EmbedPendingDetail, EmbedResyncDetail } from "./types";
@@ -30,89 +31,21 @@ type EmbedElement = HTMLElement & {
   readonly sessionId: string | null;
 };
 
-let act: typeof import("react").act;
 let define: typeof import("./index").define;
-
-let dom: JSDOM;
-const globals = [
-  "window",
-  "document",
-  "HTMLElement",
-  "HTMLInputElement",
-  "HTMLTextAreaElement",
-  "Element",
-  "Node",
-  "ShadowRoot",
-  "customElements",
-  "CustomEvent",
-  "navigator",
-  "KeyboardEvent",
-  "MouseEvent",
-  "FocusEvent",
-  "Event",
-  "getComputedStyle",
-  "localStorage",
-  "sessionStorage",
-  "requestAnimationFrame",
-  "cancelAnimationFrame",
-  "ResizeObserver",
-  "IntersectionObserver",
-  "MutationObserver",
-  "CSS"
-] as const;
-const saved = new Map<string, PropertyDescriptor | undefined>();
 
 /** A phone-sized viewport: no `min-width` query matches. Read when an element mounts. */
 let narrow = false;
 
-class InertObserver {
-  observe(): void {}
-  unobserve(): void {}
-  disconnect(): void {}
-}
+const dom = installDom(
+  { pretendToBeVisual: true },
+  // Every query matches — a wide viewport — unless a test narrows it.
+  { ...layoutStubs(), matchMedia: matchMediaStub((query) => !(narrow && query.includes("min-width"))) }
+);
+Object.assign(HTMLElement.prototype, { scrollTo: () => {}, scrollIntoView: () => {} });
 
 before(async () => {
-  dom = new JSDOM("<!doctype html><body></body>", { url: "http://localhost/", pretendToBeVisual: true });
-  const window = dom.window as unknown as Record<string, unknown>;
-  window.matchMedia = (query: string) => ({
-    // Every query matches — a wide viewport — unless a test narrows it.
-    matches: !(narrow && query.includes("min-width")),
-    media: query,
-    addEventListener: () => {},
-    removeEventListener: () => {},
-    addListener: () => {},
-    removeListener: () => {}
-  });
-  window.ResizeObserver = InertObserver;
-  window.IntersectionObserver = InertObserver;
-  window.CSS = { escape: (value: string) => value.replace(/["\\]/g, "\\$&") };
-  (dom.window.HTMLElement.prototype as unknown as { scrollTo: () => void }).scrollTo = () => {};
-  (dom.window.HTMLElement.prototype as unknown as { scrollIntoView: () => void }).scrollIntoView = () => {};
-  for (const name of globals) {
-    saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
-    const value = window[name];
-    Object.defineProperty(globalThis, name, {
-      value:
-        typeof value === "function" && (name === "getComputedStyle" || name.endsWith("AnimationFrame"))
-          ? (value as (...args: unknown[]) => unknown).bind(dom.window)
-          : value,
-      configurable: true,
-      writable: true
-    });
-  }
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-  ({ act } = await import("react"));
   ({ define } = await import("./index"));
   define();
-});
-
-after(() => {
-  for (const name of globals) {
-    const descriptor = saved.get(name);
-    if (descriptor) Object.defineProperty(globalThis, name, descriptor);
-    else delete (globalThis as Record<string, unknown>)[name];
-  }
-  delete (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
 });
 
 // ---------------------------------------------------------------------------
@@ -241,14 +174,6 @@ async function settle<T>(promise: Promise<T>): Promise<T> {
     value = await promise;
   });
   return value;
-}
-
-function type(input: HTMLTextAreaElement, value: string): void {
-  const setter = Object.getOwnPropertyDescriptor(dom.window.HTMLTextAreaElement.prototype, "value")!.set!;
-  act(() => {
-    setter.call(input, value);
-    input.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
-  });
 }
 
 function click(target: Element): void {
@@ -399,7 +324,7 @@ describe("orquester-agent-chat — questions", () => {
     const textarea = shadow().querySelector<HTMLTextAreaElement>('textarea[aria-label="Custom answer"]');
     assert.ok(textarea, "the question card is up");
     const command = next<EmbedCommandDetail>("orquester-command");
-    type(textarea, "Gamma");
+    typeInto(textarea, "Gamma");
     act(() => {
       textarea.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
     });
