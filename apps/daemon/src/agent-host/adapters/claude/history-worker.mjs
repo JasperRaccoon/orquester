@@ -17,8 +17,8 @@
  * `--import tsx` cost seconds per start — enough, on a loaded host, to blow
  * the read's deadline and leave a resumed chat without its history.
  *
- * The SDK import here is static. The rule is
- * about the surviving host process; this is a separate, short-lived child.
+ * The SDK import here is static, though this file is not bound by the host's rule against lazy
+ * `import()`: that is about the process that survives a deploy, and this is a short-lived child.
  */
 
 import { open, rename, rm } from "node:fs/promises";

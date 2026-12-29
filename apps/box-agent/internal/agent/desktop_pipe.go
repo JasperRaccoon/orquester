@@ -16,14 +16,14 @@ package agent
 // helper opens with hello (JSON deskHelloMsg) and the service answers welcome (deskWelcomeMsg);
 // then every frame belongs to one process id the service picked in its start frame:
 //
-//	S start   service → helper deskStartMsg (JSON)
-//	O started helper → service deskStartedMsg (JSON): the pid, or why it could not start
+//	S start   service → helper  deskStartMsg (JSON)
+//	O started helper → service  deskStartedMsg (JSON): the pid, or why it could not start
 //	D data    both              [stream u8][bytes]: 0 stdin (service → helper), 1 stdout, 2 stderr
 //	E eof     both              [stream u8]
-//	C credit both              [stream u8][bytes u32 BE]: the receiver consumed this much
-//	G signal service → helper the signal name (SIGKILL kills the process tree)
-//	R resize service → helper  [cols u16 BE][rows u16 BE]
-//	X exit    helper → service deskExitMsg (JSON), after the output streams' eof
+//	C credit  both              [stream u8][bytes u32 BE]: the receiver consumed this much
+//	G signal  service → helper  the signal name (SIGKILL kills the process tree)
+//	R resize  service → helper  [cols u16 BE][rows u16 BE]
+//	X exit    helper → service  deskExitMsg (JSON), after the output streams' eof
 //
 // Every stream has a deskWindowBytes window: a sender never has more than that unacknowledged, so
 // each side's reader only ever appends to a bounded buffer and never blocks. One process whose

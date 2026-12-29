@@ -31,10 +31,10 @@
 #   DOMAIN        the target's public domain (optional): adds ORQUESTER_PUBLIC_URL=https://$DOMAIN
 #                 to /etc/orquester/daemon.env when it has none
 #   HEALTH_WAIT   seconds the health check retries for after a restart (default 600)
-#   CRASH_RESTARTS crash-restarts of the daemon that end the health check early (default 2)
+#   CRASH_RESTARTS  crash-restarts of the daemon that end the health check early (default 2)
 #   AUTO_REVERT   1 (default) rolls a release that fails its health check back; 0 leaves it
-#   RELEASE_MIN_FREE_MB free space (MB) the releases volume must have before a build (default 4096)
-#   WARM_TIMEOUT seconds the warm-up may take before it is stopped (passed on to warm-release.sh;
+#   RELEASE_MIN_FREE_MB  free space (MB) the releases volume must have before a build (default 4096)
+#   WARM_TIMEOUT  seconds the warm-up may take before it is stopped (passed on to warm-release.sh;
 #                 unset: its default)
 #   ENV_FILE, CADDY_FILE, REPO_DIR, RELEASES_DIR, PREVIOUS_LINK, NODE_BIN, HEALTH_URL, PROC_ROOT
 #                 for local testing only (defaults /etc/orquester/daemon.env, /etc/caddy/Caddyfile, /opt/orquester,
