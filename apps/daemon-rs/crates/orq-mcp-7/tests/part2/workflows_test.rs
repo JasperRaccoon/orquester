@@ -760,6 +760,24 @@ async fn runs_of_a_workflow_are_paged() {
     s.refuses("get_workflow_runs", with(run_id(), json!({ "waitSeconds": 601 })), bad).await;
 }
 
+/// get_workflow_runs {workflowId} leaves out the last runs of a list too big for one result, and says how many
+#[rt::test]
+async fn a_run_list_past_the_cap_says_how_many_it_left_out() {
+    let s = sandbox();
+    let runs: Vec<Value> = (0..50)
+        .map(|n| with(run_record(&s.definition(), "failed"), json!({ "id": format!("run-{n}"), "error": "語".repeat(500) })))
+        .collect();
+    s.api.serve("GET", "/api/workflows/wf-1/runs", 200, json!({ "runs": runs, "before": null }));
+    let page = ok(&s.exec("get_workflow_runs", json!({ "workflowId": "wf-1", "limit": 50 })).await);
+    assert!(bytes(&page) as i64 <= MAX_RESULT_BYTES, "the result stays within its budget");
+    assert_eq!(page["truncated"], true);
+    let kept = page["runs"].as_array().unwrap().len();
+    assert!(kept > 0);
+    assert_eq!(page["omitted"], 50 - kept);
+    assert_eq!(page["runs"][kept - 1]["runId"], format!("run-{}", kept - 1), "the newest are kept");
+    assert_matches_re!(text_of(&page, "note"), "smaller limit");
+}
+
 /// get_workflow_runs {runId, waitSeconds} waits on the bus for an active run to end (watch), and returns at once for an ended one
 #[rt::test(paused)]
 async fn runs_watch_until_the_run_ends() {

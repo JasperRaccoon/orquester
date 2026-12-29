@@ -27,7 +27,7 @@ use orq_api_5::api_pkg::{
     SecretEntryView, ToolsetId,
 };
 use orq_mcp_1::mcp::errors::{ToolError, invalid};
-use orq_mcp_1::mcp::result::{MAX_ECHO_CHARS, MAX_RESULT_BYTES, clip_text, fit_json_bytes, result_bytes};
+use orq_mcp_1::mcp::result::{MAX_ECHO_CHARS, MAX_RESULT_BYTES, clip_text, fit_json_bytes, fit_rows, result_bytes};
 use orq_mcp_catalog_1::mcp::catalog::contract::{
     AnyOrquesterTool, Audience, CallContext, DESTRUCTIVE, OrquesterTool, READ_ONLY, ScopeClaim, ScopeContext, ScopeReads, Tier, ToolAnnotations, ToolSpec,
     define_tool,
@@ -155,32 +155,6 @@ fn mcp_view(mcp: &McpServerView) -> Map<String, Value> {
     view
 }
 
-/// Keep the longest prefix of `rows` under the budget; names what it left out.
-fn fit_rows(mut result: Map<String, Value>, key: &str, rows: Vec<Value>, note: &str, budget: i64) -> Map<String, Value> {
-    set(&mut result, key, &rows);
-    if result_bytes(&result) <= budget {
-        return result;
-    }
-    let mut place = |n: usize| {
-        set(&mut result, key, &rows[..n]);
-        set(&mut result, "truncated", true);
-        set(&mut result, "omitted", rows.len() - n);
-        set(&mut result, "note", note);
-        result_bytes(&result)
-    };
-    let (mut lo, mut hi) = (0, rows.len());
-    while lo < hi {
-        let mid = (lo + hi).div_ceil(2);
-        if place(mid) <= budget {
-            lo = mid;
-        } else {
-            hi = mid - 1;
-        }
-    }
-    place(lo);
-    result
-}
-
 /// The daemon's notes on a write, each cut to its cap.
 fn notes_view(notes: &[String]) -> Vec<String> {
     notes.iter().map(|note| clip_text(note, MAX_NOTE_TEXT)).collect()
@@ -198,7 +172,7 @@ fn mutation_result(res: &ProfileMutationResponse, head: Map<String, Value>, budg
     if !absent_ids.is_empty() {
         set(&mut result, "absentIds", absent_ids);
     }
-    fit_rows(result, "items", items, "Changed items past the size cap were left out of `items`: itemIds names them all; get_agent_profile shows them.", budget)
+    fit_rows(result, "items", &items, Some("Changed items past the size cap were left out of `items`: itemIds names them all; get_agent_profile shows them."), budget)
 }
 
 /// What an author needs to know about one agent: kinds, MCP transports and extras, hook events, frontmatter fields.
@@ -308,7 +282,7 @@ async fn profile_items(client: &ProfileClient<'_>, agent: Agent, kind: Option<Pr
     set(&mut result, "authoring", authoring_view(agent));
     set(&mut result, "matched", matching.len());
     set(&mut result, "truncated", false);
-    Ok(fit_rows(result, "items", matching, "Items past the result size cap were left out: narrow the list with kind or query.", PROFILE_RESULT_BUDGET))
+    Ok(fit_rows(result, "items", &matching, Some("Items past the result size cap were left out: narrow the list with kind or query."), PROFILE_RESULT_BUDGET))
 }
 
 async fn profile_item(client: &ProfileClient<'_>, agent: Agent, id: &str) -> Result<Map<String, Value>> {
@@ -394,7 +368,7 @@ async fn profile_instructions(client: &ProfileClient<'_>, agent: Agent, offset: 
 
 async fn marketplace_plugins(client: &ProfileClient<'_>, agent: Agent, marketplace: &str) -> Result<Map<String, Value>> {
     let body = client.marketplace_plugins(agent, marketplace).await?;
-    let plugins = body
+    let plugins: Vec<_> = body
         .plugins
         .iter()
         .map(|plugin| {
@@ -411,7 +385,7 @@ async fn marketplace_plugins(client: &ProfileClient<'_>, agent: Agent, marketpla
     let mut result = Map::new();
     set(&mut result, "agent", agent);
     set(&mut result, "marketplace", marketplace);
-    Ok(fit_rows(result, "plugins", plugins, "Plugins past the result size cap were left out.", PROFILE_RESULT_BUDGET))
+    Ok(fit_rows(result, "plugins", &plugins, Some("Plugins past the result size cap were left out."), PROFILE_RESULT_BUDGET))
 }
 
 #[derive(Deserialize)]
@@ -949,7 +923,7 @@ async fn apply_change(agent: Agent, change: &ProfileChange, index: usize, ctx: &
                     "Import with edit_agent_profile {agent, changes: [{action: \"import_pick\", importId, picks: [refs]}]} within 15 minutes; one with exists: true needs onConflict replace or keep-both."
                 },
             );
-            Ok(fit_rows(head, "candidates", candidates, "Candidates past the result size cap were left out.", budget))
+            Ok(fit_rows(head, "candidates", &candidates, Some("Candidates past the result size cap were left out."), budget))
         }
         ProfileAction::ImportPick => {
             let import = ProfileImportPicks { import_id: change.import_id.clone().unwrap_or_default(), picks: change.picks.clone().unwrap_or_default() };

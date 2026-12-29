@@ -58,6 +58,35 @@ pub fn fitting_rows<T: Serialize>(rows: &[T], budget: i64) -> usize {
     rows.len()
 }
 
+/// `result` with `result[key]` = the longest prefix of `rows` that keeps it under the budget (TS default: `MAX_RESULT_BYTES - 4_000`); says how
+/// many it left out (`truncated`, `omitted`, and `note` when there is one).
+pub fn fit_rows<T: Serialize>(mut result: Map<String, Value>, key: &str, rows: &[T], note: Option<&str>, budget: i64) -> Map<String, Value> {
+    json::set(&mut result, key, rows);
+    if result_bytes(&result) <= budget {
+        return result;
+    }
+    let mut place = |n: usize| {
+        json::set(&mut result, key, &rows[..n]);
+        json::set(&mut result, "truncated", true);
+        json::set(&mut result, "omitted", rows.len() - n);
+        if let Some(note) = note {
+            json::set(&mut result, "note", note);
+        }
+        result_bytes(&result)
+    };
+    let (mut lo, mut hi) = (0, rows.len());
+    while lo < hi {
+        let mid = (lo + hi).div_ceil(2);
+        if place(mid) <= budget {
+            lo = mid;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    place(lo);
+    result
+}
+
 /// The longest prefix of `text` (never splitting a character) whose JSON size fits `budget` bytes.
 pub fn fit_json_bytes(text: &str, budget: i64) -> CappedText<'_> {
     if json_bytes(text) <= budget {

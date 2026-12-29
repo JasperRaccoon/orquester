@@ -462,6 +462,20 @@ test("get_workflow_runs {workflowId} pages a workflow's runs; runId-only fields 
   await rejects(call(api, "get_workflow_runs", { runId: "run-1", waitSeconds: 601 }), "INVALID_ARGUMENT");
 });
 
+test("get_workflow_runs {workflowId} leaves out the last runs of a list too big for one result, and says how many", async (t) => {
+  const api = await sandbox(t);
+  const runs = Array.from({ length: 50 }, (_, n) => ({ ...runRecord(definition(api), "failed"), id: `run-${n}`, error: "語".repeat(500) }));
+  api.on("GET", "/api/workflows/wf-1/runs", { status: 200, body: { runs, before: null } });
+  const result = await exec(api, "get_workflow_runs", { workflowId: "wf-1", limit: 50 });
+  const page = result.structuredContent as { runs: { runId: string }[]; truncated?: boolean; omitted?: number; note?: string };
+  assert.ok(Buffer.byteLength(JSON.stringify(page)) <= MAX_RESULT_BYTES, "the result stays within its budget");
+  assert.equal(page.truncated, true);
+  assert.ok(page.runs.length > 0);
+  assert.equal(page.omitted, runs.length - page.runs.length);
+  assert.equal(page.runs.at(-1)!.runId, `run-${page.runs.length - 1}`, "the newest are kept");
+  assert.match(page.note!, /smaller limit/);
+});
+
 test("get_workflow_runs {runId, waitSeconds} waits on the bus for an active run to end (watch), and returns at once for an ended one", async (t) => {
   const api = await sandbox(t);
   t.mock.timers.enable({ apis: ["setTimeout"] });
