@@ -273,7 +273,15 @@ async fn a_reacquire_inside_the_idle_window_cancels_the_close() {
 /// an idle close in flight is waited for, by the key's next start and by stopAll
 #[rt::test]
 async fn an_idle_close_in_flight_is_waited_for() {
-    let w = World::new(&[("MOCK_MODE", "ok")]);
+    let old: Rc<RefCell<Option<Rc<OpenCodeServerHandle>>>> = Rc::default();
+    let beside_old = Rc::new(Cell::new(false));
+    let w = World::with(&[("MOCK_MODE", "ok")], |options| {
+        let (resolve_bin, old, beside_old) = (options.resolve_bin.clone(), old.clone(), beside_old.clone());
+        options.resolve_bin = Rc::new(move || {
+            beside_old.set(old.borrow().as_ref().is_some_and(|old| !old.has_exited()));
+            resolve_bin()
+        });
+    });
     let close_idle = async |handle: &OpenCodeServerHandle| {
         tokio::time::pause();
         handle.release();
@@ -282,9 +290,10 @@ async fn an_idle_close_in_flight_is_waited_for() {
         assert!(w.pool.list().is_empty(), "its stop has begun");
     };
     let first = w.acquire().await;
+    old.replace(Some(first.clone()));
     close_idle(&first).await;
     let second = w.acquire().await;
-    assert!(first.has_exited(), "the fresh server started only once the old one was gone");
+    assert!(!beside_old.get(), "the fresh server's start began only once the old one was gone");
     close_idle(&second).await;
     w.pool.stop_all().await.unwrap();
     assert!(second.has_exited(), "the host may exit only once the server is gone");

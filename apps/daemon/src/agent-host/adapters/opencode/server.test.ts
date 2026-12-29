@@ -33,11 +33,15 @@ const silentLogger: AdapterLogger = {
 function makePool(
   peer: Peer,
   extraEnv: Record<string, string>,
-  controller: AbortController
+  controller: AbortController,
+  onStart?: () => void
 ): OpenCodeServerPool {
   return new OpenCodeServerPool({
     logger: silentLogger,
-    resolveBin: async () => peer.bin,
+    resolveBin: async () => {
+      onStart?.();
+      return peer.bin;
+    },
     buildEnv: () => ({
       PATH: process.env.PATH ?? "",
       HOME: peer.dir,
@@ -263,7 +267,11 @@ test("a re-acquire inside the idle window cancels the close", async (t) => {
 test("an idle close in flight is waited for, by the key's next start and by stopAll", async (t) => {
   const peer = makePeer();
   const controller = new AbortController();
-  const pool = makePool(peer, { MOCK_MODE: "ok" }, controller);
+  let old: OpenCodeServerHandle | undefined;
+  let besideOld = false;
+  const pool = makePool(peer, { MOCK_MODE: "ok" }, controller, () => {
+    besideOld = old?.hasExited() === false;
+  });
   const closeIdle = (handle: OpenCodeServerHandle): void => {
     t.mock.timers.enable({ apis: ["setTimeout"] });
     handle.release();
@@ -272,10 +280,10 @@ test("an idle close in flight is waited for, by the key's next start and by stop
     assert.equal(handle.hasExited(), false, "its stop has only begun");
   };
   try {
-    const first = await pool.acquire(peer.dir);
-    closeIdle(first);
+    old = await pool.acquire(peer.dir);
+    closeIdle(old);
     const second = await pool.acquire(peer.dir);
-    assert.equal(first.hasExited(), true, "the fresh server started only once the old one was gone");
+    assert.equal(besideOld, false, "the fresh server's start began only once the old one was gone");
     closeIdle(second);
     await pool.stopAll();
     assert.equal(second.hasExited(), true, "the host may exit only once the server is gone");
