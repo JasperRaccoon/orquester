@@ -7,30 +7,13 @@
 import assert from "node:assert/strict";
 import { beforeEach, describe, it } from "node:test";
 
-import { DESKTOP_CHANNEL, type DesktopAppSummary, type DesktopSummary } from "@orquester/api";
+import { DESKTOP_CHANNEL, type DesktopAppSummary } from "@orquester/api";
 
 import { ApiError, type ApiClient } from "../lib/api-client.ts";
+import { desktop } from "../lib/desktops/fixtures.test-helpers.ts";
 import { useAppStore } from "./app.ts";
 
 const P = "/w/acme/app";
-
-function desktop(overrides: Partial<DesktopSummary> & { id: string }): DesktopSummary {
-  return {
-    projectPath: P,
-    title: `Desktop ${overrides.id}`,
-    order: 0,
-    createdAt: "2026-09-30T10:00:00.000Z",
-    display: 10,
-    size: { width: 1280, height: 800 },
-    renderThreads: 4,
-    status: "running",
-    audio: "available",
-    apps: [],
-    windows: [],
-    activeWindowId: null,
-    ...overrides
-  };
-}
 
 function app(id: string, status: DesktopAppSummary["status"]): DesktopAppSummary {
   return {
