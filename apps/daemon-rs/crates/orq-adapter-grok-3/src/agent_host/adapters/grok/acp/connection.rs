@@ -20,7 +20,7 @@ use orq_agent_host_support_2::agent_host::support::deadline::AGENT_HOST_DEADLINE
 use rt::time::set_timeout;
 use rt::{Env, Result, json};
 use serde_json::{Value, json};
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::rc::Rc;
 
 /// Grok declares **no client capabilities**: the agent then never calls `fs/*` or `terminal/*` back, which is why those five client methods
@@ -109,7 +109,6 @@ pub struct AcpConnection {
     on_stderr_line: RefCell<Option<Rc<dyn Fn(&ClassifiedStderrLine)>>>,
     /// Taken when the exit is reported.
     on_exit: RefCell<Option<Box<dyn FnOnce(&ChildExitReason, &str)>>>,
-    exit_seen: Cell<bool>,
 }
 
 impl AcpConnection {
@@ -147,7 +146,6 @@ impl AcpConnection {
             handshake_timeout_ms: options.handshake_timeout_ms,
             on_stderr_line: RefCell::new(options.on_stderr_line),
             on_exit: RefCell::new(options.on_exit),
-            exit_seen: Cell::new(false),
         });
         connection.attach();
         Ok(connection)
@@ -168,11 +166,10 @@ impl AcpConnection {
         self.stderr.excerpt()
     }
 
-    /// `initialize`, then **unconditionally** `authenticate`: the agent's own `authMethods` are not consulted for *whether* to call it, because
-    /// `13-errors-and-rpcs.ndjson` shows `authenticate` accepting an unadvertised id with `{}`, so it can never be used to probe support.
-    /// Which id is sent DOES come from the handshake: `_meta.defaultAuthMethodId` is the field that actually tracks the login state
-    /// (`"cached_token"` with a bound account home, `null` without one). An interactive sign-in is never selected by itself: no usable id
-    /// means no `authenticate`.
+    /// `initialize`, then `authenticate` with the caller's id or the one [`resolve_auth_method_id`] picks; with neither, or with
+    /// `skip_authenticate`, none is sent. `authenticate` cannot probe support: `13-errors-and-rpcs.ndjson` shows it accepting an unadvertised
+    /// id with `{}`. `_meta.defaultAuthMethodId` tracks the login state (`"cached_token"` with a bound account home, `null` without one). An
+    /// interactive sign-in is never selected by itself.
     pub async fn handshake(&self, input: AcpHandshakeInput) -> Result<InitializeResponse> {
         let timeout_ms = self.handshake_timeout_ms.unwrap_or(AGENT_HOST_DEADLINES.handshake_ms);
         let params = json!({
@@ -243,9 +240,6 @@ impl AcpConnection {
                 rt::promise::after_microtasks(1).await;
             }
             let reason = exited.await;
-            if this.exit_seen.replace(true) {
-                return;
-            }
             this.report_stderr(this.stderr.flush());
             this.on_stderr_line.take();
             // ORDER IS THE CONTRACT: every parked request is failed first, so an `on_exit` handler settling the turn cannot race a caller

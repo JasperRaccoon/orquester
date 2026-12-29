@@ -74,7 +74,6 @@ export class AcpConnection {
   private readonly child: ProviderChild;
   private readonly stderr: StderrCapture;
   private readonly options: AcpConnectionOptions;
-  private exitSeen = false;
 
   private constructor(options: AcpConnectionOptions, child: ProviderChild, peer: AcpPeer, stderr: StderrCapture) {
     this.options = options;
@@ -130,19 +129,16 @@ export class AcpConnection {
   }
 
   /**
-   * `initialize`, then **unconditionally** `authenticate` — the agent's own
-   * `authMethods` are not consulted for *whether* to call it, because
-   * `13-errors-and-rpcs.ndjson` shows `authenticate` accepting an unadvertised
-   * id with `{}`, so it can never be used to probe support. Which id is sent
-   * DOES come from the handshake: `_meta.defaultAuthMethodId` is the field
-   * that actually tracks the login state (`"cached_token"` with a bound
-   * account home, `null` without one), so it beats T3's hard-coded
-   * `xai.api_key`/`cached_token` choice, which names a method this CLI never
-   * advertises.
+   * `initialize`, then `authenticate` with the caller's id or the one
+   * {@link resolveAuthMethodId} picks; with neither, or with
+   * `skipAuthenticate`, none is sent. `authenticate` cannot probe support:
+   * `13-errors-and-rpcs.ndjson` shows it accepting an unadvertised id with `{}`.
+   * `_meta.defaultAuthMethodId` tracks the login state (`"cached_token"` with a
+   * bound account home, `null` without one).
    *
    * *T3: `AcpSessionRuntime.ts:726-735` (initialize), `:740-748`
    * (unconditional authenticate); `GrokAcpSupport.ts:14-18, 65-69`
-   * (`resolveGrokAuthMethodId` — differs, see above).*
+   * (`resolveGrokAuthMethodId`, which hard-codes `xai.api_key`/`cached_token`).*
    */
   async handshake(
     input: {
@@ -213,10 +209,6 @@ export class AcpConnection {
     });
 
     void this.child.exited.then((reason) => {
-      if (this.exitSeen) {
-        return;
-      }
-      this.exitSeen = true;
       for (const line of this.stderr.flush()) {
         if (line.class !== "drop") {
           this.options.onStderrLine?.(line);
