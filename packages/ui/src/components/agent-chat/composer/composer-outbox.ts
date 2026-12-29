@@ -65,6 +65,7 @@ import {
 import type { QueuedComposerMessage } from "../../../lib/agent-chat/contracts";
 import { isRecord } from "../../../lib/json-record";
 import { randomId } from "../../../lib/random-id";
+import { timeOf } from "../../../lib/relative-time";
 
 /** The tab's `sessionStorage` key. */
 export const COMPOSER_OUTBOX_KEY = "orquester:agent-chat-outbox";
@@ -195,11 +196,7 @@ export function outboxQueueFresh(input: {
   queuedAt: string;
   now: number;
 }): boolean {
-  const queuedAt = Date.parse(input.queuedAt);
-  const seen = Math.max(
-    input.shownAt ?? Number.NEGATIVE_INFINITY,
-    Number.isFinite(queuedAt) ? queuedAt : Number.NEGATIVE_INFINITY
-  );
+  const seen = Math.max(input.shownAt ?? Number.NEGATIVE_INFINITY, timeOf(input.queuedAt));
   if (!Number.isFinite(seen)) return false;
   const absence = input.now - seen;
   return absence >= 0 && absence <= OUTBOX_QUEUE_ABSENCE_MAX_MS;
