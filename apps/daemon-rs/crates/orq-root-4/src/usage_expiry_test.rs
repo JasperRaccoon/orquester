@@ -5,7 +5,7 @@ use orq_api_5::api_pkg::UsageWindow;
 use rt::fetch::{FetchOverrideGuard, Response, fetch_fn, override_fetch};
 use rt::json::Value;
 use rt::testing::{TempDir, temp_dir};
-use rt::{date, env};
+use rt::date;
 use serde_json::json;
 use std::cell::Cell;
 use std::rc::Rc;
@@ -27,7 +27,6 @@ struct Fixture {
     _homes: (TempDir, TempDir),
 }
 fn fixture(body: Value) -> Fixture {
-    env::delete("CLAUDE_CONFIG_DIR");
     let (claude_home, userhome) = (temp_dir("orq-usage-expiry-"), temp_dir("orq-usage-expiry-home-"));
     let creds = json!({ "claudeAiOauth": { "accessToken": "tok", "expiresAt": start() + 90 * 60_000, "subscriptionType": "max" } });
     claude_home.write(".credentials.json", creds.to_string());
