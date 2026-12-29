@@ -249,17 +249,14 @@ test("a summaries file that is there but cannot be read is not written over", as
 });
 
 test("visibility: a summary is served only to a caller who can see every entry it was written from, with the positions it can see; never a leak", async (t) => {
-  const { store, graph, make } = await fixture(t);
+  const { dir, store, graph, make } = await fixture(t);
   const summaries = make();
   await summaries.load();
   const [warmup] = await summaries.tasks();
   await summaries.record(warmup!.payload, warmupAnswer(warmup!));
-  const indexDir = join(await mkdtemp(join(tmpdir(), "kg-summaries-index-")), "index");
+  const indexDir = join(dir, "index");
   const search = new KnowledgeSearch({ store, graph, embedders: new FakeEmbedderSource(null), indexDir, logger: silentLogger() });
-  t.after(async () => {
-    await search.stop();
-    await rm(indexDir, { recursive: true, force: true });
-  });
+  t.after(() => search.stop());
   await search.start();
   search.connectConceptSummaries(summaries);
 
@@ -307,7 +304,7 @@ function warmupOrder(task: KnowledgeRoundTask): string[] {
 }
 
 test("attribution: an author's own entry the graph links only through the author is read, served as a position, and its basis must be visible", async (t) => {
-  const { store, graph, path, make } = await fixture(t);
+  const { dir, store, graph, path, make } = await fixture(t);
   // "Views" has one entry (Alex's); a note links dan as recommending it, and dan's thread is not behind it.
   const summaries = make({ attributed: () => new Map([["metric-alone", [{ entryId: dan, personId: "person-dan", basis: [synth] }]]]) });
   await summaries.load();
@@ -325,12 +322,9 @@ test("attribution: an author's own entry the graph links only through the author
   const file = JSON.parse(await readFile(path, "utf8")) as { summaries: { conceptId: string; attributed?: string[] }[] };
   assert.deepEqual(file.summaries.find((s) => s.conceptId === "metric-alone")?.attributed, [dan]);
 
-  const indexDir = join(await mkdtemp(join(tmpdir(), "kg-summaries-index-")), "index");
+  const indexDir = join(dir, "index");
   const search = new KnowledgeSearch({ store, graph, embedders: new FakeEmbedderSource(null), indexDir, logger: silentLogger() });
-  t.after(async () => {
-    await search.stop();
-    await rm(indexDir, { recursive: true, force: true });
-  });
+  t.after(() => search.stop());
   await search.start();
   search.connectConceptSummaries(summaries);
   const all = await search.conceptDetail("metric-alone", { kind: "all" });
