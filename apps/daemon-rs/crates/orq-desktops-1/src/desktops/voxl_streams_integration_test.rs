@@ -6,15 +6,16 @@
 //! voxl: ORQUESTER_VOXL_BIN, else the host's.
 use super::super::audio::{DesktopAudioSink, DesktopAudioSpawn, DesktopAudioSubscribe};
 use super::super::host_env::desktop_session_name;
-use super::super::host_status::{DesktopHostProbe, resolve_tool};
+use super::super::host_status::DesktopHostProbe;
+use super::super::integration_testing::{desktop_skip_reason, live_members, until_desktop};
 use super::super::manager::{CreateDesktopInput, DesktopManager, DesktopManagerOptions, RequestedDesktopSize};
 use super::super::voxl::{VoxlProbe, VoxlProbeOptions};
 use super::super::ws_routes::{DesktopWsDeps, register_desktop_ws_routes};
 use super::*;
 use fastify::Fastify;
-use orq_api_5::api_pkg::{DesktopStatus, DesktopSummary, DesktopVideoBackend, DesktopVoxlStreamState, UpdateDesktopRequest, desktop_routes};
+use orq_api_5::api_pkg::{DesktopStatus, DesktopVideoBackend, DesktopVoxlStreamState, UpdateDesktopRequest, desktop_routes};
 use orq_config_3::config_pkg::{desktop_runtime_dir, desktops_index_path, desktops_runtime_dir};
-use orq_root_5::tmux::{Tmux, tmux_available, tmux_version_ok};
+use orq_root_5::tmux::Tmux;
 use rt::console::Logger;
 use rt::events::Subscription;
 use rt::fs::{MkdirOptions, sync};
@@ -22,7 +23,7 @@ use rt::process::{ExecFileOptions, exec_file, kill};
 use rt::testing::temp_dir;
 use rt::{Deferred, path};
 use serde_json::Value;
-use std::collections::BTreeSet;
+use std::collections::HashSet;
 use ws::{ClientOptions, WebSocket};
 
 const TOKEN: &str = "it-token";
@@ -47,39 +48,9 @@ fn voxl_probe(base_dir: &str) -> Rc<VoxlProbe> {
     VoxlProbe::new(VoxlProbeOptions { base_dir: base_dir.to_owned(), ..Default::default() })
 }
 
-async fn until(manager: &Rc<DesktopManager>, id: &str, matches: impl Fn(&DesktopSummary) -> bool + 'static) {
-    if manager.get(id).is_some_and(|summary| matches(&summary)) {
-        return;
-    }
-    let (done, wanted) = (Deferred::new(), id.to_owned());
-    let settle = done.clone();
-    let listener = manager.events.updated.on(move |summary| {
-        if summary.id == wanted && matches(summary) {
-            settle.resolve(());
-        }
-    });
-    let reached = rt::time::timeout(20_000, done.promise()).await;
-    listener.off();
-    reached.expect("timed out waiting for the desktop");
-}
-
-/// Live (non-zombie) processes of the process groups in `pgids`.
-fn live_members(pgids: &BTreeSet<i64>) -> Vec<String> {
-    let mut found = Vec::new();
-    for entry in sync::readdir("/proc").unwrap().into_iter().filter(|entry| entry.bytes().all(|byte| byte.is_ascii_digit())) {
-        let Ok(stat) = sync::read_file_to_string(&format!("/proc/{entry}/stat")) else { continue };
-        let Some(close) = stat.rfind(')') else { continue };
-        let fields: Vec<&str> = stat[close + 2..].split(' ').collect();
-        if pgids.contains(&fields[2].parse().unwrap()) && fields[0] != "Z" {
-            found.push(format!("{entry} {}", &stat[..=close]));
-        }
-    }
-    found
-}
-
 /// Kills what is left of the desktop's process groups when the test ends, also when it fails.
 struct Groups {
-    pgids: BTreeSet<i64>,
+    pgids: HashSet<i64>,
     tmux_socket: String,
 }
 impl Drop for Groups {
@@ -127,12 +98,8 @@ async fn hello_and_keyframe(client: &WebSocket) -> (Value, usize) {
 /// "a voxl desktop: a viewer through the relay gets hello and a key frame; RFB stops voxl; stop leaves nothing"
 #[rt::test]
 async fn a_voxl_desktop_a_viewer_gets_hello_and_a_key_frame() {
-    let missing: Vec<_> = ["Xvnc", "openbox", "dbus-daemon", "tmux"].into_iter().filter(|tool| resolve_tool(tool, None).is_none()).collect();
-    if !missing.is_empty() {
-        return eprintln!("skipped: missing {}", missing.join(", "));
-    }
-    if !tmux_available() || !tmux_version_ok() {
-        return eprintln!("skipped: tmux ≥ 3.2 unavailable");
+    if let Some(reason) = desktop_skip_reason(&[]) {
+        return eprintln!("skipped: {reason}");
     }
     let voxl = voxl_probe("/nonexistent").status().await;
     if !voxl.available {
@@ -145,7 +112,7 @@ async fn a_voxl_desktop_a_viewer_gets_hello_and_a_key_frame() {
     sync::mkdir(&desktops_runtime_dir(&appdir), MkdirOptions::RECURSIVE.mode(0o700)).unwrap();
     let project = path::join(&[&appdir, "proj"]);
     sync::mkdir(&project, MkdirOptions::RECURSIVE).unwrap();
-    let mut groups = Groups { pgids: BTreeSet::new(), tmux_socket: tmux_socket.clone() };
+    let mut groups = Groups { pgids: HashSet::new(), tmux_socket: tmux_socket.clone() };
     let probe = DesktopHostProbe::new(Default::default());
     let voxl = voxl_probe(&appdir);
     let host_status = Rc::new(move || -> LocalBoxFuture<'static, _> {
@@ -188,7 +155,7 @@ async fn a_voxl_desktop_a_viewer_gets_hello_and_a_key_frame() {
     let id = created.id.clone();
     assert_eq!(created.status, DesktopStatus::Running, "{:?}", created.error);
     assert_eq!(created.video, Some(DesktopVideoBackend::Voxl), "the host's voxl makes voxl the default");
-    until(&manager, &id, |summary| summary.voxl.as_ref().is_some_and(|voxl| voxl.state == DesktopVoxlStreamState::Ready)).await;
+    until_desktop(&manager, &id, |summary| summary.voxl.as_ref().is_some_and(|voxl| voxl.state == DesktopVoxlStreamState::Ready)).await;
     let tmux = Tmux::new(&*tmux_socket);
     let session = desktop_session_name(&id);
     let windows = tmux.list_service_windows(&session).await.unwrap();

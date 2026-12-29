@@ -554,6 +554,7 @@ apps/daemon/src/agent-profile/request-fields.ts	orq-agent-profile-infra-1	src/ag
 apps/daemon/src/agent-profile/testing.ts	orq-agent-profile-infra-1	src/agent_profile/testing.rs
 apps/daemon/src/agent-hooks.ts	orq-root-1	src/agent_hooks.rs
 apps/daemon/src/daemon-config.ts	orq-root-1	src/daemon_config.rs
+apps/daemon/src/shell-quote.ts	orq-root-1	src/shell_quote.rs
 apps/daemon/src/subagent-cache-ttl.ts	orq-root-1	src/subagent_cache_ttl.rs
 apps/daemon/src/tolerant-json-store.ts	orq-root-1	src/tolerant_json_store.rs
 apps/daemon/src/usage-pricing-store.ts	orq-root-1	src/usage_pricing_store.rs
@@ -659,6 +660,7 @@ apps/daemon/src/agent-chat/host-client.ts	orq-agent-chat-2	src/agent_chat/host_c
 apps/daemon/src/agent-chat/host-directory.ts	orq-agent-chat-2	src/agent_chat/host_directory.rs
 apps/daemon/src/agent-chat/host-registry.ts	orq-agent-chat-2	src/agent_chat/host_registry.rs
 apps/daemon/src/agent-chat/profile-launch-route.ts	orq-agent-chat-2	src/agent_chat/profile_launch_route.rs
+apps/daemon/src/agent-chat/route-support.ts	orq-agent-chat-2	src/agent_chat/route_support.rs
 apps/daemon/src/agent-chat/secret-requests.ts	orq-agent-chat-2	src/agent_chat/secret_requests.rs
 apps/daemon/src/agent-chat/supervisor.ts	orq-agent-chat-2	src/agent_chat/supervisor.rs
 apps/daemon/src/agent-chat/tool-approvals.testing.ts	orq-agent-chat-2	src/agent_chat/tool_approvals_testing.rs
@@ -1275,6 +1277,8 @@ apps/daemon/src/desktops/desktop-host.ts	orq-desktops-1	src/desktops/desktop_hos
 apps/daemon/src/desktops/host-env.ts	orq-desktops-1	src/desktops/host_env.rs
 apps/daemon/src/desktops/host-status.ts	orq-desktops-1	src/desktops/host_status.rs
 apps/daemon/src/desktops/http-routes.ts	orq-desktops-1	src/desktops/http_routes.rs
+apps/daemon/src/desktops/integration-testing.ts	orq-desktops-1	src/desktops/integration_testing.rs
+apps/daemon/src/desktops/manager-testing.ts	orq-desktops-1	src/desktops/manager_test.rs
 apps/daemon/src/desktops/manager.ts	orq-desktops-1	src/desktops/manager.rs
 apps/daemon/src/desktops/ogg-opus.ts	orq-desktops-1	src/desktops/ogg_opus.rs
 apps/daemon/src/desktops/reconcile.ts	orq-desktops-1	src/desktops/reconcile.rs

@@ -4,10 +4,10 @@
 //! Every wait is an event (manager events, the manager's own watches) with a timeout. Each step makes the desktop it needs, instead of
 //! carrying on with the one of the step before.
 use super::*;
-use crate::desktops::host_status::{DesktopHostProbe, DesktopHostProbeOptions, resolve_tool};
+use crate::desktops::host_status::{DesktopHostProbe, DesktopHostProbeOptions};
+use crate::desktops::integration_testing::{desktop_skip_reason, live_members, next_event, until_desktop};
 use orq_config_3::config_pkg::{desktops_index_path, desktops_runtime_dir};
 use orq_html_preview_1::plugins::session_env::set_session_node_preload;
-use orq_root_5::tmux::{tmux_available, tmux_version_ok};
 use rt::Deferred;
 use rt::fs::{self, MkdirOptions, sync};
 use rt::process::{SpawnSyncOptions, exec_file_sync, kill};
@@ -17,16 +17,6 @@ use std::collections::HashSet;
 
 const SECRET: &str = "s3cr3t-launch-value";
 const EXIT_COMMAND: &str = "sh -c 'exit 3'";
-const UPDATE_TIMEOUT_MS: i64 = 15_000;
-
-/// Why this host cannot run these, or `None`.
-fn skip_reason() -> Option<String> {
-    let missing: Vec<&str> = ["Xvnc", "openbox", "dbus-daemon", "tmux", "xterm"].into_iter().filter(|tool| resolve_tool(tool, None).is_none()).collect();
-    if !missing.is_empty() {
-        return Some(format!("missing {}", missing.join(", ")));
-    }
-    (!tmux_available() || !tmux_version_ok()).then(|| "tmux ≥ 3.2 unavailable".into())
-}
 
 /// The real tmux, every call's arguments recorded.
 struct RecordingTmux {
@@ -65,20 +55,6 @@ impl Logger for ErrorsOnly {
     }
 }
 
-/// Resolves with the first event matching `predicate`; panics after `timeout_ms`.
-async fn next_event<E: Clone + 'static>(events: &Emitter<E>, predicate: impl Fn(&E) -> bool + 'static, timeout_ms: i64) -> E {
-    let found = Deferred::new();
-    let promise = found.promise();
-    let listener = events.on(move |event| {
-        if predicate(event) {
-            found.resolve(event.clone());
-        }
-    });
-    let event = timeout(timeout_ms, promise).await.expect("timed out waiting for the event");
-    listener.off();
-    event
-}
-
 /// An appdir with its own tmux server; dropping it takes down whatever is left.
 struct Host {
     _temp: TempDir,
@@ -103,7 +79,7 @@ impl Drop for Host {
 impl Host {
     /// `None`, saying why, where the tools are missing.
     async fn new() -> Option<Self> {
-        if let Some(reason) = skip_reason() {
+        if let Some(reason) = desktop_skip_reason(&["xterm"]) {
             eprintln!("skipped: {reason}");
             return None;
         }
@@ -156,11 +132,7 @@ impl Host {
     }
     /// Wait until the desktop's summary satisfies `predicate` (checked now, then on every update).
     async fn until(&self, id: &str, predicate: impl Fn(&DesktopSummary) -> bool + 'static) -> DesktopSummary {
-        if let Some(current) = self.manager.get(id).filter(|current| predicate(current)) {
-            return current;
-        }
-        let id = id.to_owned();
-        next_event(&self.manager.events.updated, move |summary| summary.id == id && predicate(summary), UPDATE_TIMEOUT_MS).await
+        until_desktop(&self.manager, id, predicate).await
     }
     async fn until_app(&self, id: &str, app_id: &str, status: DesktopAppStatus) -> DesktopSummary {
         let app_id = app_id.to_owned();
@@ -176,7 +148,7 @@ impl Host {
             None => {
                 let (wanted, find) = (id.to_owned(), window_of.clone());
                 let opened = move |payload: &DesktopWindowsPayload| payload.desktop_id == wanted && find(&payload.windows).is_some();
-                window_of(&next_event(&self.manager.events.windows, opened, 10_000).await.windows).unwrap()
+                window_of(&next_event(&self.manager.events.windows, opened, 10_000).await.expect("the window's event").windows).unwrap()
             }
         };
         self.manager.window_action(id, &window.id, DesktopWindowAction::Close).await.unwrap();
@@ -201,23 +173,6 @@ fn make_manager(appdir: &str, tmux_socket: &str, calls: &Rc<RefCell<Vec<String>>
     })
 }
 
-/// Live (non-zombie) processes whose process group is in `pgids`, from /proc.
-fn live_members(pgids: &HashSet<i64>) -> Vec<String> {
-    let mut found = Vec::new();
-    for entry in sync::readdir("/proc").unwrap() {
-        if !entry.bytes().all(|byte| byte.is_ascii_digit()) {
-            continue;
-        }
-        let Ok(stat) = sync::read_file_to_string(&format!("/proc/{entry}/stat")) else { continue };
-        let close = stat.rfind(')').unwrap();
-        let mut fields = stat[close + 2..].split(' ');
-        let (state, pgrp) = (fields.next().unwrap(), fields.nth(1).unwrap());
-        if pgids.contains(&pgrp.parse().unwrap()) && state != "Z" {
-            found.push(format!("{entry} {} {state}", &stat[..=close]));
-        }
-    }
-    found
-}
 fn all_exited(summary: &DesktopSummary) -> bool {
     summary.apps.iter().all(|app| app.status == DesktopAppStatus::Exited)
 }

@@ -11,9 +11,10 @@ use orq_boxes_client_1::boxes::testing::{BoxSysInfoOverrides, LocalBoxConnection
 use orq_boxes_remote_1::boxes::remote::exec::testing::{FakeBoxes, box_record, fake_boxes};
 use orq_config_3::config_pkg::{desktops_index_path, desktops_runtime_dir};
 use orq_desktops_1::desktops::audio::{DesktopAudioHub, DesktopAudioHubOptions, DesktopAudioSink, DesktopAudioSource};
-use orq_desktops_1::desktops::host_status::{DesktopHostProbe, DesktopHostProbeOptions, resolve_tool};
+use orq_desktops_1::desktops::host_status::{DesktopHostProbe, DesktopHostProbeOptions};
+use orq_desktops_1::desktops::integration_testing::{desktop_skip_reason, live_members, until_desktop};
 use orq_desktops_1::desktops::manager::{CreateDesktopInput, DesktopManager, DesktopManagerOptions, HostStatusFn, LaunchAppInput, RequestedDesktopSize};
-use orq_root_5::tmux::{Tmux, tmux_available, tmux_version_ok};
+use orq_root_5::tmux::Tmux;
 use rt::console::Logger;
 use rt::fs::{self, MkdirOptions, RmOptions, WatchOptions, sync};
 use rt::process::{SIGKILL, SIGTERM, SpawnSyncOptions, kill, spawn_sync};
@@ -26,15 +27,6 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 const BOX_ID: &str = "vm-desktop-it";
 const WAIT_MS: i64 = 20_000;
-
-/// Why this host cannot run these, or `None`.
-fn skip_reason() -> Option<String> {
-    let missing: Vec<&str> = ["Xvnc", "openbox", "dbus-daemon", "tmux", "xterm"].into_iter().filter(|tool| resolve_tool(tool, None).is_none()).collect();
-    if !missing.is_empty() {
-        return Some(format!("missing {}", missing.join(", ")));
-    }
-    (!tmux_available() || !tmux_version_ok()).then(|| "tmux ≥ 3.2 unavailable".into())
-}
 
 /// The stack is this machine's: the installer reports it as found (the real one is tested in remote/gui).
 struct FoundInstaller(DesktopHostStatus);
@@ -112,7 +104,7 @@ impl Vm {
     /// `None`, saying why, where the tools are missing.
     async fn new() -> Option<Self> {
         static SERVERS: AtomicU32 = AtomicU32::new(0);
-        if let Some(reason) = skip_reason() {
+        if let Some(reason) = desktop_skip_reason(&["xterm"]) {
             eprintln!("skipped: {reason}");
             return None;
         }
@@ -213,20 +205,7 @@ impl Vm {
     }
     /// The desktop's summary once `predicate` holds: checked now, then on every update.
     async fn until(&self, id: &str, predicate: impl Fn(&DesktopSummary) -> bool + 'static) -> DesktopSummary {
-        let manager = self.manager();
-        if let Some(current) = manager.get(id).filter(|current| predicate(current)) {
-            return current;
-        }
-        let found = Deferred::new();
-        let (promise, wanted) = (found.promise(), id.to_owned());
-        let listener = manager.events.updated.on(move |summary| {
-            if summary.id == wanted && predicate(summary) {
-                found.resolve(summary.clone());
-            }
-        });
-        let summary = timeout(WAIT_MS, promise).await.unwrap_or_else(|| panic!("timed out waiting for an update, last: {:?}", manager.get(id)));
-        listener.off();
-        summary
+        until_desktop(&self.manager(), id, predicate).await
     }
     async fn until_app(&self, id: &str, app_id: &str, status: DesktopAppStatus) -> DesktopSummary {
         let app_id = app_id.to_owned();
@@ -313,24 +292,6 @@ async fn until_in_dir(dir: &str, done: impl Fn() -> bool + 'static, label: &str)
     }
     timeout(WAIT_MS, found.promise()).await.unwrap_or_else(|| panic!("timed out waiting for {label}"));
     watcher.close();
-}
-
-/// Live (non-zombie) processes whose process group is in `pgids`, from /proc.
-fn live_members(pgids: &HashSet<i64>) -> Vec<String> {
-    let mut found = Vec::new();
-    for entry in sync::readdir("/proc").unwrap() {
-        if !entry.bytes().all(|byte| byte.is_ascii_digit()) {
-            continue;
-        }
-        let Ok(stat) = sync::read_file_to_string(&format!("/proc/{entry}/stat")) else { continue };
-        let close = stat.rfind(')').unwrap();
-        let mut fields = stat[close + 2..].split(' ');
-        let (state, pgrp) = (fields.next().unwrap(), fields.nth(1).unwrap());
-        if pgids.contains(&pgrp.parse().unwrap()) && state != "Z" {
-            found.push(format!("{entry} {} {state}", &stat[..=close]));
-        }
-    }
-    found
 }
 
 /// Read from `stream` until `bytes` bytes arrived.

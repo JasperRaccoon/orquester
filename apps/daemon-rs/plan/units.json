@@ -2677,6 +2677,7 @@
    "apps/daemon/src/desktops/host-status.ts",
    "apps/daemon/src/desktops/http-routes.ts",
    "apps/daemon/src/desktops/integration-testing.ts",
+   "apps/daemon/src/desktops/manager-testing.ts",
    "apps/daemon/src/desktops/manager.ts",
    "apps/daemon/src/desktops/ogg-opus.ts",
    "apps/daemon/src/desktops/reconcile.ts",
