@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import fs, { appendFile, mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import fs, { appendFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { get as httpGet } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -355,6 +355,31 @@ test("log windows are redacted and report their position", async () => {
   assert.equal(empty.body, "");
   assert.equal((await h.app.inject({ url: `${workflowRoutes.nodeLog("run-1", "c")}?stream=both` })).statusCode, 400);
   assert.equal((await h.app.inject({ url: workflowRoutes.nodeLog("nope", "c") })).statusCode, 404);
+});
+
+test("a sub-workflow's log is redacted with the secrets of the runs above it too", async () => {
+  const h = await harness();
+  const [parent, child] = [await createWorkflow(h), await createWorkflow(h, { name: "Child" })];
+  await h.secrets.set("KEY", "hunter22", parent.id);
+  await h.secrets.set("KEY", "swordfish", child.id);
+  await h.runStore.create(persistedRun(parent, "run-1"));
+  await h.runStore.create(
+    persistedRun(child, "run-2", {
+      parentRunId: "run-1",
+      depth: 1,
+      blocks: { c: { nodeId: "c", name: "Run", type: "code", status: "succeeded", attempt: 1 } }
+    })
+  );
+  await writeFile(join(await h.runStore.attemptDir("run-2", "c", 1), "stdout.log"), "given hunter22, own swordfish\n");
+  // A run the index does not list is read from its folder.
+  const [listed, unlisted] = [await h.runStore.attemptDir("run-2", "c", 1), await h.runStore.attemptDir("run-3", "c", 1)];
+  const runFile = (attempt: string, id: string) => join(attempt.slice(0, attempt.indexOf(id)), id, "run.json");
+  await writeFile(runFile(unlisted, "run-3"), (await readFile(runFile(listed, "run-2"), "utf8")).replaceAll("run-2", "run-3"));
+  await writeFile(join(unlisted, "stdout.log"), "given hunter22, own swordfish\n");
+  for (const id of ["run-2", "run-3"]) {
+    const log = await h.app.inject({ url: workflowRoutes.nodeLog(id, "c") });
+    assert.equal(log.body, "given «secret:KEY (parent)», own «secret:KEY»\n", id);
+  }
 });
 
 test("log follow streams as the file grows and redacts a secret split across writes", async (t) => {

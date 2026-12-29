@@ -15,14 +15,14 @@ use super::errors::{WorkflowError, engine_unavailable, invalid_request, node_not
 use super::expression_preview::{ExpressionPreviewInput, ExpressionPreviewRun, preview_expressions};
 use super::gates::state::GateRefusal;
 use super::loops::state::storage_attempt;
-use super::run_context::{WorkflowEngineError, is_finished_block_status};
+use super::run_context::{WorkflowEngineError, add_parent_secrets, is_finished_block_status};
 use super::run_store::{FileRunStore, persisted_run_to_wire};
 use super::secrets::WorkflowSecretsService;
 use super::service::WorkflowService;
 use super::summary::{WorkflowSummaryDeps, build_workflow_summary};
 use futures::StreamExt;
 use fastify::{Fastify, Payload, Reply, Request, RouteOptions};
-use indexmap::IndexSet;
+use indexmap::{IndexMap, IndexSet};
 use orq_api_5::api_pkg::{
     AccountPreviewResponse, DecideWorkflowGateRequest, GetWorkflowNodeOutputResponse, GetWorkflowResponse, GetWorkflowRunResponse,
     ListWorkflowGatesQuery, ListWorkflowGatesResponse, ListWorkflowSecretsResponse, ListWorkflowsResponse, ProfileReferencesResponse,
@@ -30,7 +30,7 @@ use orq_api_5::api_pkg::{
     WORKFLOW_BLOCK_CATALOG, WORKFLOW_BLOCK_GUIDES, WORKFLOW_EXPRESSION_GUIDE, WORKFLOW_NODE_CATEGORY, Workflow, WorkflowBlockStatus,
     WorkflowBlockTypeInfo, WorkflowBlockTypesResponse, WorkflowErrorBody, WorkflowErrorCode, WorkflowErrorDetail, WorkflowExpressionPreviewRunSource,
     WorkflowGateState, WorkflowNode, WorkflowNodeType, WorkflowReference, WorkflowReferenceUse, WorkflowReferencesResponse, WorkflowRunStartedBy, WorkflowRunStatus,
-    WorkflowRunTempProject, WorkflowSummary, is_gate_waiting, is_run_active, next_runs, output_handles, parse_expression_preview_request,
+    WorkflowRunSummary, WorkflowRunTempProject, WorkflowSummary, is_gate_waiting, is_run_active, next_runs, output_handles, parse_expression_preview_request,
     validate_cron, validate_workflow, workflow_routes,
 };
 use orq_api_agent_chat_13::api_pkg::agent_chat::principal::CallerPrincipal;
@@ -51,6 +51,7 @@ use rt::num::{self, MAX_SAFE_INTEGER};
 use rt::path::{join, resolve};
 use rt::{Deferred, Error, LocalBoxFuture, Result, str16};
 use std::cell::RefCell;
+use std::collections::HashSet;
 use std::rc::Rc;
 use zod::{JsonSchemaOptions, RefStrategy, Schema, zod_to_json_schema};
 
@@ -111,16 +112,31 @@ impl WorkflowRouteDeps {
         (self.engine)().ok_or_else(|| engine_unavailable().into())
     }
 
-    /// The workflow id of a run the store or the engine knows: what redaction and ownership read.
-    async fn require_run_workflow_id(&self, run_id: &str) -> Result<String> {
+    /// The summary of a run the store or the engine knows: what redaction and ownership read.
+    async fn require_run_summary(&self, run_id: &str) -> Result<WorkflowRunSummary> {
         if let Some(known) = self.run_store.summary_of(run_id) {
-            return Ok(known.workflow_id);
+            return Ok(known);
         }
-        let workflow_id = match (self.engine)() {
-            Some(engine) => engine.get_run(run_id).await?.map(|run| run.summary.workflow_id),
-            None => self.run_store.load(run_id).await?.map(|run| run.summary.workflow_id),
+        let summary = match (self.engine)() {
+            Some(engine) => engine.get_run(run_id).await?.map(|run| run.summary),
+            None => self.run_store.load(run_id).await?.map(|run| run.summary),
         };
-        workflow_id.ok_or_else(|| run_not_found(run_id).into())
+        summary.ok_or_else(|| run_not_found(run_id).into())
+    }
+
+    /// What a run's log is redacted with: its workflow's secrets, and those of the runs above it (a parent can render one into a child's input).
+    fn log_secrets_of(&self, run: WorkflowRunSummary) -> IndexMap<String, String> {
+        let mut union = self.secrets.resolve(&run.workflow_id);
+        let mut seen = HashSet::new();
+        let mut cursor = run.parent_run_id;
+        while let Some(id) = cursor.filter(|id| seen.insert(id.clone())) {
+            let above = self.run_store.summary_of(&id);
+            if let Some(above) = &above {
+                add_parent_secrets(&mut union, &self.secrets.resolve(&above.workflow_id));
+            }
+            cursor = above.and_then(|above| above.parent_run_id);
+        }
+        union
     }
 
     /// The project a `?projectPath=` names, its path resolved.
@@ -774,7 +790,7 @@ async fn node_output(deps: Deps, request: Request, _reply: Reply) -> Result<Payl
     let (run_id, node_id) = (request.param("runId"), request.param("nodeId"));
     let answer = |output: Option<Value>| Ok(Payload::json(&GetWorkflowNodeOutputResponse { output: output.unwrap_or_default() }));
     if let Some(engine) = (deps.engine)() {
-        deps.require_run_workflow_id(run_id).await?;
+        deps.require_run_summary(run_id).await?;
         let found = engine.node_output(run_id, node_id).await?;
         if !found.found {
             return Err(node_not_found(node_id).into());
@@ -798,7 +814,7 @@ async fn node_log(deps: Deps, request: Request, reply: Reply) -> Result<Payload>
     let offset = int_query(&request, "offset", 0, 0, MAX_SAFE_INTEGER)?;
     let max_bytes = int_query(&request, "maxBytes", LOG_WINDOW_DEFAULT, 1, LOG_WINDOW_MAX)?;
     let follow = flag_query(&request, "follow");
-    let workflow_id = deps.require_run_workflow_id(run_id).await?;
+    let summary = deps.require_run_summary(run_id).await?;
 
     let path = match (deps.engine)() {
         Some(engine) => engine.node_log_path(run_id, node_id, stream).await?,
@@ -816,7 +832,7 @@ async fn node_log(deps: Deps, request: Request, reply: Reply) -> Result<Payload>
         let (deps, run_id, node_id) = (deps.clone(), run_id.to_owned(), node_id.to_owned());
         Rc::new(move || (deps.engine)().is_some_and(|engine| engine.is_node_log_live(&run_id, &node_id)))
     };
-    let redactor = create_redactor(&deps.secrets.resolve(&workflow_id));
+    let redactor = create_redactor(&deps.log_secrets_of(summary));
 
     if !follow {
         let window = match &path {
@@ -884,7 +900,7 @@ async fn node_log(deps: Deps, request: Request, reply: Reply) -> Result<Payload>
 async fn cancel_run(deps: Deps, request: Request, _reply: Reply) -> Result<Payload> {
     let engine = deps.require_engine()?;
     let run_id = request.param("runId");
-    deps.require_run_workflow_id(run_id).await?;
+    deps.require_run_summary(run_id).await?;
     if !engine.cancel(run_id).await? {
         return Err(WorkflowError::new(409, WorkflowErrorCode::RunNotActive, "The run is not running.").into());
     }
@@ -894,7 +910,7 @@ async fn cancel_run(deps: Deps, request: Request, _reply: Reply) -> Result<Paylo
 async fn delete_temp_project(deps: Deps, request: Request, _reply: Reply) -> Result<Payload> {
     let engine = deps.require_engine()?;
     let run_id = request.param("runId");
-    deps.require_run_workflow_id(run_id).await?;
+    deps.require_run_summary(run_id).await?;
     Ok(serde_json::json!({ "deleted": engine.delete_temp_project(run_id).await? }).into())
 }
 

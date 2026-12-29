@@ -60,7 +60,7 @@ use orq_workflows_2::workflows::loops::state::{
     loop_namespace, node_loop_context, pending_interruptions, settle_interrupted_pass, storage_attempt,
 };
 use orq_workflows_2::workflows::run_context::{
-    ChildRunUnknownError, DEFAULT_ENGINE_LIMITS, EngineStoppedError, WaitNotSavedError, WorkflowEngineError, block_timeout_ms, is_finished_block_status, json_text,
+    ChildRunUnknownError, DEFAULT_ENGINE_LIMITS, EngineStoppedError, WaitNotSavedError, WorkflowEngineError, add_parent_secrets, block_timeout_ms, is_finished_block_status, json_text,
     max_tries_of, output_preview, public_block, public_run, retry_delay_ms, sleep_until, to_run_summary,
 };
 // Gates, parked runs: their logic lives in gates/*; the hooks here are marked "gates:".
@@ -2955,26 +2955,13 @@ impl WorkflowRuntimeEngine {
     }
 
     /// The secrets a run redacts: its own, plus every run's above it. A parent can render `{{secrets.X}}` into a child's input, and the child
-    /// must redact that value too. A name two workflows share with different values keeps both (the ancestor's under a suffixed name).
+    /// must redact that value too.
     fn chain_secrets(&self, own: &IndexMap<String, String>, parent_run_id: Option<&str>) -> IndexMap<String, String> {
         let mut union = own.clone();
         let mut seen = HashSet::new();
         let mut cursor = parent_run_id.and_then(|id| self.active_run(id));
         while let Some(above) = cursor.filter(|above| seen.insert(above.id())) {
-            let secrets = above.redact_secrets.borrow().clone();
-            for (name, value) in secrets.iter() {
-                let differs = |union: &IndexMap<String, String>, key: &str| union.get(key).is_some_and(|held| held != value);
-                let mut key = name.clone();
-                if differs(&union, name) {
-                    key = format!("{name} (parent)");
-                    let mut n = 2;
-                    while differs(&union, &key) {
-                        key = format!("{name} (parent {n})");
-                        n += 1;
-                    }
-                }
-                union.entry(key).or_insert_with(|| value.clone());
-            }
+            add_parent_secrets(&mut union, &above.redact_secrets.borrow());
             cursor = above.parent_run_id().and_then(|id| self.active_run(&id));
         }
         union

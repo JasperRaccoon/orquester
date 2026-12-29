@@ -223,6 +223,18 @@ export function outputPreview(value: unknown, maxBytes: number): string {
 // ---------------------------------------------------------------------------
 
 /**
+ * Adds the secrets of a run above to those `union` redacts. A name both hold with different values
+ * keeps both (the ancestor's under a suffixed name).
+ */
+export function addParentSecrets(union: Record<string, string>, above: Readonly<Record<string, string>>): void {
+  for (const [name, value] of Object.entries(above)) {
+    let key = name;
+    for (let n = 1; Object.hasOwn(union, key) && union[key] !== value; n += 1) key = n === 1 ? `${name} (parent)` : `${name} (parent ${n})`;
+    union[key] = value;
+  }
+}
+
+/**
  * The texts `template`'s filters make of a secret (`{{ secrets.X | upper }}`), each filter's own, by
  * `X | upper`: a redactor of the raw values finds none of them. A text that `default` gives in place
  * of an empty one is not a secret's.

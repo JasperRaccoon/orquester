@@ -96,6 +96,7 @@ import type {
   WorkflowStore
 } from "./contracts.ts";
 import {
+  addParentSecrets,
   blockTimeoutMs,
   DEFAULT_ENGINE_LIMITS,
   isFinishedBlockStatus,
@@ -2055,8 +2056,7 @@ export function createWorkflowEngine(opts: WorkflowEngineOptions): WorkflowRunti
 
   /**
    * The secrets a run redacts: its own, plus every run's above it — a parent can render
-   * `{{secrets.X}}` into a child's input, and the child must redact that value too. A name two
-   * workflows share with different values keeps both (the ancestor's under a suffixed name).
+   * `{{secrets.X}}` into a child's input, and the child must redact that value too.
    */
   const chainSecrets = (own: Record<string, string>, parentRunId: string | undefined): Record<string, string> => {
     const union: Record<string, string> = Object.assign(Object.create(null) as Record<string, string>, own);
@@ -2064,14 +2064,7 @@ export function createWorkflowEngine(opts: WorkflowEngineOptions): WorkflowRunti
     let cursor = parentRunId !== undefined ? active.get(parentRunId) : undefined;
     while (cursor && !seen.has(cursor.run.id)) {
       seen.add(cursor.run.id);
-      for (const [name, value] of Object.entries(cursor.redactSecrets)) {
-        if (!Object.hasOwn(union, name)) union[name] = value;
-        else if (union[name] !== value) {
-          let key = `${name} (parent)`;
-          for (let n = 2; Object.hasOwn(union, key) && union[key] !== value; n += 1) key = `${name} (parent ${n})`;
-          union[key] = value;
-        }
-      }
+      addParentSecrets(union, cursor.redactSecrets);
       cursor = cursor.run.parentRunId !== undefined ? active.get(cursor.run.parentRunId) : undefined;
     }
     return union;

@@ -269,6 +269,20 @@ pub fn output_preview(value: &Value, max_bytes: usize) -> String {
 
 // Secrets
 
+/// Adds the secrets of a run above to those `union` redacts. A name both hold with different values keeps both (the ancestor's under a
+/// suffixed name).
+pub fn add_parent_secrets(union: &mut IndexMap<String, String>, above: &IndexMap<String, String>) {
+    for (name, value) in above {
+        let mut key = name.clone();
+        let mut n = 1;
+        while union.get(&key).is_some_and(|held| held != value) {
+            key = if n == 1 { format!("{name} (parent)") } else { format!("{name} (parent {n})") };
+            n += 1;
+        }
+        union.insert(key, value.clone());
+    }
+}
+
 /// The texts `template`'s filters make of a secret (`{{ secrets.X | upper }}`), each filter's own, by `X | upper`: a redactor of the raw
 /// values finds none of them. A text that `default` gives in place of an empty one is not a secret's.
 pub fn filtered_secret_texts(template: &str, secrets: &IndexMap<String, String>) -> IndexMap<String, String> {
