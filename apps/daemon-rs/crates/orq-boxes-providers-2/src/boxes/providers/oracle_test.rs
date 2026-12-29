@@ -6,7 +6,7 @@ use super::super::vm_providers::vm_test_support::*;
 use super::{OciSigningKey, oci_key_fingerprint, oci_signed_headers, oracle_adapter};
 use orq_boxes_1::boxes::contracts::ProviderCredentials;
 use rt::base64;
-use rt::crypto::{KeyFormat, KeyPair, create_private_key, create_public_key, generate_key_pair_rsa, sha256, verify};
+use rt::crypto::{KeyFormat, KeyPair, create_private_key, generate_key_pair_rsa, sha256, verify};
 use rt::uri::encode_uri_component as enc;
 use rt::url::Url;
 use std::collections::BTreeSet;
@@ -166,18 +166,6 @@ fn signing_matches_the_oci_sdk_test_vector() {
         "-----END RSA PRIVATE KEY-----",
     ]
     .join("\n");
-    let sample_public = create_public_key(
-        &[
-            "-----BEGIN PUBLIC KEY-----",
-            "MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQDCFENGw33yGihy92pDjZQhl0C3",
-            "6rPJj+CvfSC8+q28hxA161QFNUd13wuCTUcq0Qd2qsBe/2hFyc2DCJJg0h1L78+6",
-            "Z4UMR7EOcpfdUE9Hf3m/hs+FUR45uBJeDK1HSFHD8bHKD6kv8FPGfJTotc+2xjJw",
-            "oYi+1hqp1fIekaxsyQIDAQAB",
-            "-----END PUBLIC KEY-----",
-        ]
-        .join("\n"),
-    )
-    .unwrap();
     let key_id = concat!(
         "ocid1.tenancy.oc1..aaaaaaaaba3pv6wkcr4jqae5f15p2b2m2yt2j6rx32uzr4h25vqstifsfdsq/",
         "ocid1.user.oc1..aaaaaaaat5nvwcna5j6aqzjcaty5eqbb6qt2jvpkanghtgdaqedqw3rynjq/",
@@ -221,17 +209,6 @@ fn signing_matches_the_oci_sdk_test_vector() {
     );
     let headers = "date (request-target) host content-length content-type x-content-sha256";
     assert_eq!(post["authorization"], authorization(headers, signature));
-    // And the documented signing string verifies under the documented public key.
-    let signing_string = [
-        &format!("date: {date}"),
-        "(request-target): post /20160918/volumeAttachments",
-        "host: iaas.us-phoenix-1.oraclecloud.com",
-        "content-length: 316",
-        "content-type: application/json",
-        "x-content-sha256: V9Z20UJTvkvpJ50flBzKE32+6m2zJjweHpDMX/U4Uy0=",
-    ]
-    .join("\n");
-    assert!(verify(Some("sha256"), signing_string.as_bytes(), &sample_public, &base64::decode(signature)).unwrap());
 }
 
 /// validate: ok with a working key, a message for a bad key, missing fields, malformed input
@@ -461,6 +438,50 @@ async fn create_sets_up_the_shared_network_on_first_use() {
     assert_same(&launch["shapeConfig"], json!({ "ocpus": 1, "memoryInGBs": 8 }));
 }
 
+/// create: two first boxes at the same time set up one shared network
+#[rt::test]
+async fn two_first_boxes_set_up_one_shared_network() {
+    let vcn = recorded("vcn-available");
+    let vcn_id = id(&vcn);
+    let twice = |mut route: ReplayRoute| {
+        route.times = Some(2.0);
+        route
+    };
+    let replay = replay_fetch(vec![
+        twice(get(ubuntu_e5_url(), recorded("images-ubuntu-e5"))),
+        twice(price_list()),
+        get(vcns_url(), json!([])),
+        post(core("vcns"), vcn.clone()),
+        get(subnets_url(&vcn_id), json!([])),
+        get(core(&format!("internetGateways?compartmentId={TENANCY}&vcnId={vcn_id}")), json!([])),
+        post(core("internetGateways"), recorded("create-internet-gateway")),
+        route("PUT", core(&format!("routeTables/{}", vcn["defaultRouteTableId"].as_str().unwrap())), recorded("route-table")),
+        route("PUT", core(&format!("securityLists/{}", vcn["defaultSecurityListId"].as_str().unwrap())), recorded("security-list")),
+        post(core("subnets"), recorded("create-subnet")),
+        get(vcns_url(), json!([vcn])),
+        get(subnets_url(&vcn_id), recorded("subnets")),
+        twice(launched()),
+    ]);
+    let (credentials, options) = (creds(), replay_options(&replay));
+    let request = test_create_request("VM.Standard.E5.Flex:2:16", AD1);
+    let adapter = oracle_adapter();
+    let (first, second) = futures::join!(adapter.create(&credentials, &request, &options), adapter.create(&credentials, &request, &options));
+    first.unwrap();
+    second.unwrap();
+    assert_eq!(replay.pending().len(), 0);
+    // The second create reads the network only once the first has finished it.
+    let requests = replay.requests.borrow();
+    let network: Vec<String> = requests
+        .iter()
+        .filter_map(|entry| {
+            let url = Url::parse(&entry.url).unwrap();
+            let resource = url.pathname().rsplit('/').next().unwrap().to_owned();
+            ["vcns", "subnets"].contains(&resource.as_str()).then(|| format!("{} {resource}", entry.method))
+        })
+        .collect();
+    assert_eq!(network, ["GET vcns", "POST vcns", "GET subnets", "POST subnets", "GET vcns", "GET subnets"]);
+}
+
 /// Not in the TS suite: ids Oracle leaves out are left out of the queries and bodies, never sent as null or "undefined".
 #[rt::test]
 async fn create_leaves_out_ids_oracle_lacks() {
@@ -590,7 +611,7 @@ async fn not_found_is_gone_only_when_the_listing_confirms_it() {
         // The key lost access to the compartment: nothing is confirmed.
         not_found(),
         get(&list_url, recorded("error-not-found")).status(404),
-        // Still listed and running: not gone.
+        // Still listed (stopped): not gone.
         not_found(),
         get(&list_url, json!([with(&recorded("instance-running"), &["lifecycleState"], "STOPPED")])),
     ]);

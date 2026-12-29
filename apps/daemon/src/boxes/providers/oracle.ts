@@ -265,11 +265,6 @@ function ocid(credentials: ProviderCredentials, id: string, label: string, types
   return value;
 }
 
-function regionName(value: string, label: string): string {
-  if (!REGION_PATTERN.test(value)) throw new ProviderInputError(PROVIDER, `${label} must be a region identifier like eu-frankfurt-1`);
-  return value;
-}
-
 function context(credentials: ProviderCredentials): OciContext {
   const tenancyId = ocid(credentials, "tenancyOcid", "Tenancy OCID", ["tenancy"]);
   const userId = ocid(credentials, "userOcid", "User OCID", ["user"]);
@@ -277,7 +272,8 @@ function context(credentials: ProviderCredentials): OciContext {
   if (!FINGERPRINT_PATTERN.test(fingerprint)) {
     throw new ProviderInputError(PROVIDER, "Fingerprint must look like 12:34:56:…, 16 hex pairs");
   }
-  const region = regionName(requireCredential(PROVIDER, credentials, "region", "Region").toLowerCase(), "Region");
+  const region = requireCredential(PROVIDER, credentials, "region", "Region").toLowerCase();
+  if (!REGION_PATTERN.test(region)) throw new ProviderInputError(PROVIDER, "Region must be a region identifier like eu-frankfurt-1");
   const compartmentId = optionalCredential(credentials, "compartmentOcid")
     ? ocid(credentials, "compartmentOcid", "Compartment OCID", ["compartment", "tenancy"])
     : tenancyId;
@@ -492,12 +488,40 @@ function live<T extends OciResource>(resources: T[]): T[] {
     .sort((a, b) => (a.timeCreated ?? "").localeCompare(b.timeCreated ?? ""));
 }
 
+/** `promise`, or a rejection with the signal's reason as soon as it aborts (the shared work goes on). */
+function untilAborted<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    if (signal.aborted) return reject(signal.reason);
+    const onAbort = (): void => reject(signal.reason);
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(resolve, reject).finally(() => signal.removeEventListener("abort", onAbort));
+  });
+}
+
+/** Running {@link setUpSubnet} calls by region and compartment; each settles without failing. */
+const networkSetups = new Map<string, Promise<void>>();
+
+/**
+ * {@link setUpSubnet}, one call at a time per compartment: boxes created together would each find
+ * no network and create their own, which Oracle refuses (one gateway per VCN, no overlapping subnets).
+ */
+async function ensureSubnet(ctx: OciContext, options: ProviderCallOptions): Promise<string> {
+  const key = `${ctx.region}/${ctx.compartmentId}`;
+  for (let running = networkSetups.get(key); running; running = networkSetups.get(key)) {
+    await untilAborted(running, options.signal);
+  }
+  const setup = setUpSubnet(ctx, options);
+  const release = (): void => void networkSetups.delete(key);
+  networkSetups.set(key, setup.then(release, release));
+  return setup;
+}
+
 /**
  * The public subnet boxes launch into: the shared `orquester-boxes` VCN's
  * subnet, created with its gateway, route and security list when missing.
  * A partly set up network (a failed earlier attempt) is completed.
  */
-async function ensureSubnet(ctx: OciContext, options: ProviderCallOptions): Promise<string> {
+async function setUpSubnet(ctx: OciContext, options: ProviderCallOptions): Promise<string> {
   const core = coreUrl(ctx.region);
   const compartmentId = ctx.compartmentId;
   const vcns = live(

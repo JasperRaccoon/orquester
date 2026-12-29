@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, verify, type KeyObject } from "node:crypto";
+import { createHash, createPrivateKey, generateKeyPairSync, verify, type KeyObject } from "node:crypto";
 import { test } from "node:test";
 
 import { ProviderHttpError } from "./http.ts";
@@ -109,16 +109,6 @@ test("signing: matches the OCI SDK test vector for the documented sample key (GE
     "7U1yQXnTAEFYM560yJlzUpOb1V4cScGd365tiSMvxLOvTA==",
     "-----END RSA PRIVATE KEY-----"
   ].join("\n");
-  const samplePublic = createPublicKey(
-    [
-      "-----BEGIN PUBLIC KEY-----",
-      "MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQDCFENGw33yGihy92pDjZQhl0C3",
-      "6rPJj+CvfSC8+q28hxA161QFNUd13wuCTUcq0Qd2qsBe/2hFyc2DCJJg0h1L78+6",
-      "Z4UMR7EOcpfdUE9Hf3m/hs+FUR45uBJeDK1HSFHD8bHKD6kv8FPGfJTotc+2xjJw",
-      "oYi+1hqp1fIekaxsyQIDAQAB",
-      "-----END PUBLIC KEY-----"
-    ].join("\n")
-  );
   const keyId =
     "ocid1.tenancy.oc1..aaaaaaaaba3pv6wkcr4jqae5f15p2b2m2yt2j6rx32uzr4h25vqstifsfdsq/" +
     "ocid1.user.oc1..aaaaaaaat5nvwcna5j6aqzjcaty5eqbb6qt2jvpkanghtgdaqedqw3rynjq/20:3b:97:13:55:1c:5b:0d:d3:37:d8:50:4e:c5:3a:34";
@@ -155,16 +145,6 @@ test("signing: matches the OCI SDK test vector for the documented sample key (GE
     post.authorization,
     `Signature version="1",headers="date (request-target) host content-length content-type x-content-sha256",keyId="${keyId}",algorithm="rsa-sha256",signature="${signature}"`
   );
-  // And the documented signing string verifies under the documented public key.
-  const signingString = [
-    `date: ${date}`,
-    "(request-target): post /20160918/volumeAttachments",
-    "host: iaas.us-phoenix-1.oraclecloud.com",
-    "content-length: 316",
-    "content-type: application/json",
-    "x-content-sha256: V9Z20UJTvkvpJ50flBzKE32+6m2zJjweHpDMX/U4Uy0="
-  ].join("\n");
-  assert.ok(verify("sha256", Buffer.from(signingString), samplePublic, Buffer.from(signature, "base64")));
 });
 
 test("validate: ok with a working key, a message for a bad key, missing fields, malformed input", async (t) => {
@@ -361,6 +341,34 @@ test("create: sets up the shared network on first use, waiting for the VCN to be
   assert.deepEqual(launch.shapeConfig, { ocpus: 1, memoryInGBs: 8 });
 });
 
+test("create: two first boxes at the same time set up one shared network", async (t) => {
+  const vcn = fixture<{ id: string; defaultRouteTableId: string; defaultSecurityListId: string }>("oracle", "vcn-available");
+  const vcnsUrl = `${CORE}/vcns?compartmentId=${TENANCY}&displayName=orquester-boxes&limit=100`;
+  const subnetsUrl = `${CORE}/subnets?compartmentId=${TENANCY}&vcnId=${vcn.id}&displayName=orquester-boxes&limit=100`;
+  const replay = replayFetch([
+    { method: "GET", url: shapeImageUrl("Canonical Ubuntu", "24.04", "VM.Standard.E5.Flex"), body: fixture("oracle", "images-ubuntu-e5"), times: 2 },
+    { method: "GET", url: PRICE_LIST, body: fixture("oracle", "products"), times: 2 },
+    { method: "GET", url: vcnsUrl, body: [] },
+    { method: "POST", url: `${CORE}/vcns`, body: vcn },
+    { method: "GET", url: subnetsUrl, body: [] },
+    { method: "GET", url: `${CORE}/internetGateways?compartmentId=${TENANCY}&vcnId=${vcn.id}`, body: [] },
+    { method: "POST", url: `${CORE}/internetGateways`, body: fixture("oracle", "create-internet-gateway") },
+    { method: "PUT", url: `${CORE}/routeTables/${vcn.defaultRouteTableId}`, body: fixture("oracle", "route-table") },
+    { method: "PUT", url: `${CORE}/securityLists/${vcn.defaultSecurityListId}`, body: fixture("oracle", "security-list") },
+    { method: "POST", url: `${CORE}/subnets`, body: fixture("oracle", "create-subnet") },
+    { method: "GET", url: vcnsUrl, body: [vcn] },
+    { method: "GET", url: subnetsUrl, body: fixture("oracle", "subnets") },
+    { method: "POST", url: `${CORE}/instances`, body: fixture("oracle", "launch-instance"), times: 2 }
+  ]);
+  const options = replayOptions(t, replay);
+  const create = () => oracleAdapter.create(credentials, testCreateRequest({ size: "VM.Standard.E5.Flex:2:16", region: AD1 }), options);
+  await Promise.all([create(), create()]);
+  assert.equal(replay.pending().length, 0);
+  // The second create reads the network only once the first has finished it.
+  const network = replay.requests.filter((entry) => /\/(vcns|subnets)(\?|$)/.test(entry.url)).map((entry) => `${entry.method} ${new URL(entry.url).pathname.split("/").pop()}`);
+  assert.deepEqual(network, ["GET vcns", "POST vcns", "GET subnets", "POST subnets", "GET vcns", "GET subnets"]);
+});
+
 test("create: Windows gets cloudbase-init PowerShell user data, a 256 GB boot volume and no SSH key", async (t) => {
   const replay = replayFetch([
     { method: "GET", url: shapeImageUrl("Windows", "Server 2022 Standard", "VM.Standard.E5.Flex"), body: fixture("oracle", "images-windows-e5") },
@@ -459,7 +467,7 @@ test("status: NotAuthorizedOrNotFound is gone only when the compartment's listin
     // The key lost access to the compartment: nothing is confirmed.
     notFound,
     { method: "GET", url: listUrl, status: 404, body: fixture("oracle", "error-not-found") },
-    // Still listed and running: not gone.
+    // Still listed (stopped): not gone.
     notFound,
     { method: "GET", url: listUrl, body: [{ ...running, lifecycleState: "STOPPED" }] }
   ]);

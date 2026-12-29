@@ -31,6 +31,8 @@
 //!   `opc` password, readable through GetWindowsInstanceInitialCredentials
 //!   only once the instance runs, so create returns none.
 use async_trait::async_trait;
+use futures::future::{Either, select};
+use futures::lock::Mutex;
 use futures::try_join;
 use indexmap::{IndexMap, IndexSet};
 use orq_api_5::api_pkg::{BoxImageOffer, BoxKind, BoxPriceSource, BoxProviderCredentialField, BoxProviderId, BoxRegionOffer, BoxSizeOffer};
@@ -38,13 +40,14 @@ use orq_boxes_1::boxes::contracts::{
     BoxProviderAdapter, OkOrMessage, ProviderCallOptions, ProviderCreateRequest, ProviderCreateResult, ProviderCredentials, ProviderInstanceRef,
     ProviderInstanceState, ProviderInstanceStatus, ProviderManagedInstance, ProviderOffers,
 };
-use orq_boxes_providers_1::boxes::providers::gpu_common::object;
-use orq_boxes_providers_1::boxes::providers::http::{ProviderHttpError, ProviderMethod, ProviderRequest, ProviderResponse, provider_request};
+use orq_boxes_providers_1::boxes::providers::gpu_common::{iso_time, object, shown};
+use orq_boxes_providers_1::boxes::providers::http::{
+    ProviderHttpError, ProviderMethod, ProviderRequest, ProviderResponse, abortable_delay, is_not_found, provider_request,
+};
 use orq_boxes_providers_1::boxes::providers::price_tables::{ORACLE_PART_PRICES_USD, monthly_to_hourly, round_usd};
 use orq_boxes_providers_1::boxes::providers::vm_common::{
-    BOX_TAG_KEY, ProviderInputError, abortable_delay, assert_kind, base64, finite, instance_ref, is_managed_name, is_not_found, is_windows_kind,
-    iso_or_null, items, managed_box_id, optional_credential, read, ref_string, require_credential, shown, sort_sizes, spread, user_data_for,
-    validate_with,
+    BOX_TAG_KEY, ProviderInputError, assert_kind, base64, finite, is_managed_name, is_windows_kind, items, managed_box_id, optional_credential, read,
+    ref_string, require_credential, sort_sizes, spread, user_data_for, validate_with,
 };
 use rt::crypto::{KeyFormat, KeyObject, create_private_key, public_key_of};
 use rt::intl::locale_compare;
@@ -53,8 +56,10 @@ use rt::uri::encode_uri_component;
 use rt::url::Url;
 use rt::{Error, Result, str16};
 use serde_json::{Value, json};
+use std::cell::RefCell;
 use std::cmp::Ordering;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::pin::pin;
 use std::rc::Rc;
 use std::sync::LazyLock;
 
@@ -525,9 +530,26 @@ fn first_live(resources: Value) -> Result<Option<Value>> {
     Ok(live.first().map(|resource| (*resource).clone()))
 }
 
+thread_local! {
+    /// Whose turn it is in [`set_up_subnet`], by region and compartment.
+    static NETWORK_SETUPS: RefCell<HashMap<String, Rc<Mutex<()>>>> = RefCell::default();
+}
+
+/// [`set_up_subnet`], one call at a time per compartment: boxes created together would each find no network and create their own,
+/// which Oracle refuses (one gateway per VCN, no overlapping subnets).
+async fn ensure_subnet(ctx: &OciContext, options: &ProviderCallOptions) -> Result<Option<Value>> {
+    let key = format!("{}/{}", ctx.region, ctx.compartment_id);
+    let setups = NETWORK_SETUPS.with_borrow_mut(|setups| Rc::clone(setups.entry(key).or_default()));
+    let _turn = match select(pin!(options.signal.wait()), setups.lock()).await {
+        Either::Left((reason, _)) => return Err(reason),
+        Either::Right((turn, _)) => turn,
+    };
+    set_up_subnet(ctx, options).await
+}
+
 /// The public subnet boxes launch into: the shared `orquester-boxes` VCN's subnet, created with its gateway, route and security list
 /// when missing. A partly set up network (a failed earlier attempt) is completed.
-async fn ensure_subnet(ctx: &OciContext, options: &ProviderCallOptions) -> Result<Option<Value>> {
+async fn set_up_subnet(ctx: &OciContext, options: &ProviderCallOptions) -> Result<Option<Value>> {
     let core = core_url(&ctx.region);
     let compartment_id = ctx.compartment_id.as_str();
     let vcns = query(&[("compartmentId", compartment_id), ("displayName", NETWORK_NAME), ("limit", PAGE_SIZE)]);
@@ -655,7 +677,7 @@ fn ref_context(mut ctx: OciContext, ref_: &ProviderInstanceRef) -> OciContext {
 }
 
 fn ref_of(instance: &Value, region: &str) -> Result<ProviderInstanceRef> {
-    Ok(instance_ref([
+    Ok(object([
         ("instanceId", read(instance, &["id"])?.cloned()),
         ("region", Some(get_str(instance, &["region"]).filter(|region| is_region(region)).unwrap_or(region).into())),
         ("compartmentId", instance.get("compartmentId").cloned()),
@@ -1022,7 +1044,7 @@ impl BoxProviderAdapter for OracleAdapter {
                 ref_: ref_of(instance, &ctx.region)?,
                 box_id: managed_box_id(tag.as_deref(), &name),
                 name,
-                created_at: iso_or_null(instance.get("timeCreated"))?,
+                created_at: iso_time(instance.get("timeCreated"))?,
                 state: map_state(instance.get("lifecycleState")),
             });
         }
