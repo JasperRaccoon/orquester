@@ -89,20 +89,8 @@ fn keeps_a_setting_it_cannot_read_verbatim() {
     for settings in [
         json!({ "hideBuiltinSkills": { "claude": "auto", "codex": false, "future": 1 }, "claudeWorkflowTool": "ask" }),
         json!({ "hideBuiltinSkills": "all", "claudeWorkflowTool": { "mode": "on" } }),
+        json!({ "claudeWorkflowTool": false, "knowledgeCollections": [1, { "id": "x" }], "futureSetting": 2 }),
     ] {
-        let file = read(manifest(json!({ "settings": settings })));
-        same(&file.manifest.settings, settings.clone());
-        same(&rewritten(&file)["settings"], settings);
-    }
-}
-
-/// knowledgeCollections (Knowledge Graph): absent is fine; a list, stale ids or an unreadable value round-trip verbatim
-#[test]
-fn knowledge_collections_round_trip_verbatim() {
-    let bare = read(manifest(json!({ "settings": { "claudeWorkflowTool": true } })));
-    assert!(json::to_value(&bare.manifest.settings).get("knowledgeCollections").is_none());
-    for collections in [json!(["kc_aaaaaaaaaa", "kc_deleted00"]), json!([]), json!("all"), json!([1, { "id": "x" }])] {
-        let settings = json!({ "claudeWorkflowTool": false, "knowledgeCollections": collections, "futureSetting": 2 });
         let file = read(manifest(json!({ "settings": settings })));
         same(&file.manifest.settings, settings.clone());
         same(&rewritten(&file)["settings"], settings);

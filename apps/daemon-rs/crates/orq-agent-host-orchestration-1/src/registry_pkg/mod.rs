@@ -146,7 +146,6 @@ pub static REGISTRY: Registry = Registry {
             env: Some(&[("GROK_DISABLE_AUTOUPDATER", "1")]),
             version_flag: Some("--version"),
             install_cmd: Some("npm install -g @xai-official/grok"),
-            install_cmd_win32: Some("npm install -g @xai-official/grok"),
             update_cmd: Some("npm update -g @xai-official/grok"),
             resume_args: Some(&["--resume", "{id}"]),
             chat: Some(RegistryChat { adapter: AgentAdapterId::Grok }),

@@ -1609,8 +1609,6 @@ pub trait WorkflowConfigOf: Sized {
     const TYPE: WorkflowNodeType;
     /// The config, when the block is of this type.
     fn of(config: &WorkflowNodeConfig) -> Option<&Self>;
-    /// The config, when the block is of this type.
-    fn of_mut(config: &mut WorkflowNodeConfig) -> Option<&mut Self>;
 }
 macro_rules! node_configs {
     ($($variant:ident($config:ty)),* $(,)?) => {
@@ -1618,9 +1616,6 @@ macro_rules! node_configs {
             impl WorkflowConfigOf for $config {
                 const TYPE: WorkflowNodeType = WorkflowNodeType::$variant;
                 fn of(config: &WorkflowNodeConfig) -> Option<&Self> {
-                    if let WorkflowNodeConfig::$variant(config) = config { Some(config) } else { None }
-                }
-                fn of_mut(config: &mut WorkflowNodeConfig) -> Option<&mut Self> {
                     if let WorkflowNodeConfig::$variant(config) = config { Some(config) } else { None }
                 }
             }
@@ -2172,20 +2167,20 @@ pub struct WorkflowSecretsFile {
     /// workflowId -> name -> entry; a workflow's own secret shadows a global one.
     pub workflows: IndexMap<String, IndexMap<String, WorkflowSecretEntry>>,
     /// Unknown top-level keys, written back VERBATIM on every save (a rollback never loses a newer build's secrets).
-    pub extra: Option<Map>,
+    pub extra: Map,
     /// Per scope, the entries whose name or shape this build does not accept, written back VERBATIM; a scope that is not
     /// an object whole.
-    pub rejected: Option<WorkflowSecretsRejected>,
+    pub rejected: WorkflowSecretsRejected,
 }
 
-/// An empty version-1 file, `extra` and `rejected` set.
+/// An empty version-1 file.
 pub fn create_default_workflow_secrets_file() -> WorkflowSecretsFile {
     WorkflowSecretsFile {
         version: 1,
         global: null_proto_record(),
         workflows: null_proto_record(),
-        extra: Some(Map::new()),
-        rejected: Some(WorkflowSecretsRejected::default()),
+        extra: Map::new(),
+        rejected: WorkflowSecretsRejected::default(),
     }
 }
 
@@ -2237,7 +2232,7 @@ pub fn parse_workflow_secrets_file(raw: &Value) -> rt::Result<WorkflowSecretsFil
     }
     let known = |key: &str| matches!(key, "version" | "global" | "workflows");
     let extra = top.iter().filter(|(key, _)| !known(key)).map(|(key, value)| (key.clone(), value.clone())).collect();
-    Ok(WorkflowSecretsFile { version: 1, global, workflows, extra: Some(extra), rejected: Some(rejected) })
+    Ok(WorkflowSecretsFile { version: 1, global, workflows, extra, rejected })
 }
 
 /// The file as written: the accepted entries over what this build could not read, verbatim.
@@ -2247,7 +2242,7 @@ pub fn serialize_workflow_secrets_file(file: &WorkflowSecretsFile) -> Map {
         json::order_keys(&mut aside);
         Value::Object(aside)
     };
-    let rejected = file.rejected.clone().unwrap_or_default();
+    let rejected = file.rejected.clone();
     let global = over(rejected.global, &file.global);
     let mut workflows = rejected.workflows;
     for (id, scope) in &file.workflows {
@@ -2255,7 +2250,7 @@ pub fn serialize_workflow_secrets_file(file: &WorkflowSecretsFile) -> Map {
         workflows.insert(id.clone(), over(aside, scope));
     }
     json::order_keys(&mut workflows);
-    let mut out = file.extra.clone().unwrap_or_default();
+    let mut out = file.extra.clone();
     out.extend([("version".to_string(), 1.into()), ("global".to_string(), global), ("workflows".to_string(), workflows.into())]);
     json::order_keys(&mut out);
     out

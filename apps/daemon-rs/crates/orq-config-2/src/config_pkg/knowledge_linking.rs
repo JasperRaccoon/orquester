@@ -51,12 +51,6 @@ rt::string_enum! {
     /// `(typeof KNOWLEDGE_PAIR_CHECK_VERDICTS)[number]`.
     pub enum KnowledgePairCheckVerdict { Contradicts = "contradicts", Consistent = "consistent", Unrelated = "unrelated" }
 }
-impl KnowledgePairCheckVerdict {
-    /// The verdict spelled exactly `text`.
-    pub fn parse(text: &str) -> Option<Self> {
-        Self::from_name(text)
-    }
-}
 
 fn count() -> Schema {
     z::number().int().nonnegative().catch(0)

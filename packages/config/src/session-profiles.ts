@@ -34,7 +34,6 @@ export const sessionProfileIdSchema = z
 
 /** `"all"` or a non-empty list of agent ids. Unknown ids are kept (a newer build's agent) and ignored on use. */
 export const sessionProfileScopeRecordSchema = z.union([z.literal("all"), z.array(z.string().min(1)).min(1)]);
-export type SessionProfileScopeRecord = z.infer<typeof sessionProfileScopeRecordSchema>;
 
 const itemBase = {
   id: sessionProfileIdSchema,

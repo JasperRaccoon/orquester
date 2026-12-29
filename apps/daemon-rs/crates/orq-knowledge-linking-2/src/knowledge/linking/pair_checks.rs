@@ -135,7 +135,7 @@ pub fn validate_pair_check_answer(value: &Value) -> Option<String> {
         let shown = extra[..extra.len().min(3)].join(", ");
         return Some(format!(r#"The answer has keys it must not have ({shown}): only "verdict" and "note"."#));
     }
-    if record.get("verdict").and_then(Value::as_str).and_then(PairCheckVerdict::parse).is_none() {
+    if record.get("verdict").and_then(Value::as_str).and_then(PairCheckVerdict::from_name).is_none() {
         return Some(r#""verdict" must be one of "contradicts", "consistent", "unrelated"."#.to_owned());
     }
     let Some(note) = record.get("note").and_then(Value::as_str).filter(|note| !str16::trim(note).is_empty()) else {
@@ -163,7 +163,7 @@ pub fn parse_pair_check_answer(text: &str) -> Option<PairCheckAnswer> {
     if validate_pair_check_answer(&value).is_some() {
         return None;
     }
-    let verdict = PairCheckVerdict::parse(value.get("verdict")?.as_str()?)?;
+    let verdict = PairCheckVerdict::from_name(value.get("verdict")?.as_str()?)?;
     let note = value.get("note")?.as_str()?;
     // A disagreement's note keeps only what conflicts: its padding about mere differences of choice goes.
     let note = if verdict == PairCheckVerdict::Contradicts { strip_non_conflict_sentences(note) } else { str16::trim(note).to_owned() };

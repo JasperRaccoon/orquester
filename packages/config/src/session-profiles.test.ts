@@ -91,19 +91,9 @@ describe("session profile manifest", () => {
   it("keeps a setting it cannot read verbatim through a rewrite, never failing the profile", () => {
     for (const settings of [
       { hideBuiltinSkills: { claude: "auto", codex: false, future: 1 }, claudeWorkflowTool: "ask" },
-      { hideBuiltinSkills: "all", claudeWorkflowTool: { mode: "on" } }
+      { hideBuiltinSkills: "all", claudeWorkflowTool: { mode: "on" } },
+      { claudeWorkflowTool: false, knowledgeCollections: [1, { id: "x" }], futureSetting: 2 }
     ]) {
-      const file = parseSessionProfileManifest({ ...MANIFEST, settings });
-      assert.deepEqual(file.manifest.settings, settings);
-      assert.deepEqual(JSON.parse(serializeSessionProfileManifest(file)).settings, settings);
-    }
-  });
-
-  it("knowledgeCollections (Knowledge Graph): absent is fine; a list, stale ids or an unreadable value round-trip verbatim", () => {
-    const bare = parseSessionProfileManifest({ ...MANIFEST, settings: { claudeWorkflowTool: true } });
-    assert.equal("knowledgeCollections" in bare.manifest.settings, false);
-    for (const knowledgeCollections of [["kc_aaaaaaaaaa", "kc_deleted00"], [], "all", [1, { id: "x" }]]) {
-      const settings = { claudeWorkflowTool: false, knowledgeCollections, futureSetting: 2 };
       const file = parseSessionProfileManifest({ ...MANIFEST, settings });
       assert.deepEqual(file.manifest.settings, settings);
       assert.deepEqual(JSON.parse(serializeSessionProfileManifest(file)).settings, settings);

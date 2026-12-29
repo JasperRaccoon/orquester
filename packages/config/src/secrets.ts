@@ -14,8 +14,6 @@
 import { z } from "zod";
 import { nullProtoRecord } from "./workflows.ts";
 
-export const SECRETS_STORE_VERSION = 1;
-
 /** An environment variable name: what a command receives the value as. */
 export const SECRET_NAME_PATTERN = /^[A-Z_][A-Z0-9_]{0,127}$/;
 /** UTF-8 bytes of one value. */

@@ -760,8 +760,8 @@ export interface WorkflowSecretsFile {
    * newer build's secrets): unknown top-level keys, and per scope the entries whose name or shape
    * it does not accept (`workflows` keyed by workflow id; a scope that is not an object whole).
    */
-  extra?: Record<string, unknown>;
-  rejected?: { global: Record<string, unknown>; workflows: Record<string, unknown> };
+  extra: Record<string, unknown>;
+  rejected: { global: Record<string, unknown>; workflows: Record<string, unknown> };
 }
 
 export function createDefaultWorkflowSecretsFile(): WorkflowSecretsFile {
@@ -793,7 +793,7 @@ export function parseWorkflowSecretsFile(raw: unknown): WorkflowSecretsFile {
   if (raw.global !== undefined && !isPlainRecord(raw.global)) throw new Error("Not a version-1 workflow secrets file");
   if (raw.workflows !== undefined && !isPlainRecord(raw.workflows)) throw new Error("Not a version-1 workflow secrets file");
   const file = createDefaultWorkflowSecretsFile();
-  const rejected = file.rejected!;
+  const rejected = file.rejected;
   /** Accepted entries into `into`; the rest into `aside` (verbatim). */
   const named = (value: Record<string, unknown>, into: Record<string, WorkflowSecretEntry>, aside: Record<string, unknown>): void => {
     for (const [name, entry] of Object.entries(value)) {
@@ -815,14 +815,14 @@ export function parseWorkflowSecretsFile(raw: unknown): WorkflowSecretsFile {
     if (Object.keys(aside).length > 0) rejected.workflows[id] = aside;
   }
   for (const [key, value] of Object.entries(raw)) {
-    if (key !== "version" && key !== "global" && key !== "workflows") file.extra![key] = value;
+    if (key !== "version" && key !== "global" && key !== "workflows") file.extra[key] = value;
   }
   return file;
 }
 
 /** The file as written: the accepted entries over what this build could not read, verbatim. */
 export function serializeWorkflowSecretsFile(file: WorkflowSecretsFile): Record<string, unknown> {
-  const rejected = file.rejected ?? { global: {}, workflows: {} };
+  const { rejected } = file;
   const global: Record<string, unknown> = Object.assign(nullProtoRecord<unknown>(), rejected.global, file.global);
   const workflows: Record<string, unknown> = nullProtoRecord<unknown>();
   for (const [id, value] of Object.entries(rejected.workflows)) workflows[id] = value;
@@ -830,5 +830,5 @@ export function serializeWorkflowSecretsFile(file: WorkflowSecretsFile): Record<
     const aside = rejected.workflows[id];
     workflows[id] = Object.assign(nullProtoRecord<unknown>(), isPlainRecord(aside) ? aside : {}, scope);
   }
-  return Object.assign(nullProtoRecord<unknown>(), file.extra ?? {}, { version: 1, global, workflows });
+  return Object.assign(nullProtoRecord<unknown>(), file.extra, { version: 1, global, workflows });
 }

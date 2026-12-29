@@ -121,7 +121,6 @@ export const REGISTRY = {
       env: { GROK_DISABLE_AUTOUPDATER: "1" },
       versionFlag: "--version",
       installCmd: "npm install -g @xai-official/grok",
-      installCmdWin32: "npm install -g @xai-official/grok",
       updateCmd: "npm update -g @xai-official/grok",
       resumeArgs: ["--resume", "{id}"] as const,
       chat: { adapter: "grok" as const }
