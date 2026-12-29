@@ -375,10 +375,13 @@ impl Pipeline {
         if error.is_none() && !last {
             return;
         }
-        for destroy in std::mem::take(&mut *self.destroys.borrow_mut()) {
+        // A stream's own `destroy` may end the pipeline again, by its signal.
+        let destroys = self.destroys.take();
+        for destroy in destroys {
             destroy(error.clone());
         }
-        if let Some((signal, id)) = self.abort.borrow_mut().take() {
+        let abort = self.abort.take();
+        if let Some((signal, id)) = abort {
             signal.off(id);
         }
         if last {

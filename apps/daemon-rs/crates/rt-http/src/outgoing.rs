@@ -761,7 +761,8 @@ impl OutgoingMessage {
         })
     }
     fn flush_end_callbacks(&self, error: Option<&Error>) {
-        for cb in std::mem::take(&mut *self.o.end_callbacks.borrow_mut()) {
+        let callbacks = self.o.end_callbacks.take();
+        for cb in callbacks {
             cb.call(error.cloned());
         }
     }

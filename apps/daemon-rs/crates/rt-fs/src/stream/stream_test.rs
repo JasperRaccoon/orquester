@@ -550,6 +550,24 @@ fn tokio_io_is_read_and_written_and_pushes_back() {
     });
 }
 
+/// A stream that aborts the pipeline's signal as it is destroyed ends the pipeline a second time, within the first.
+#[test]
+fn a_pipeline_ended_again_by_its_own_stream_keeps_its_error() {
+    run_test(false, async {
+        let controller = Rc::new(AbortController::new());
+        let abort = controller.clone();
+        let source = Readable::new(ReadableOptions::new().read(|_, _| {}).destroy(move |_, error, done| {
+            abort.abort();
+            done.call(error);
+        }));
+        let sink = PassThrough::new();
+        let piped = pipeline_with(&[&source, &sink], PipelineOptions { signal: Some(controller.signal()) });
+        sink.destroy_with(Error::new("boom"));
+        assert_eq!(piped.await.unwrap_err().message(), "boom");
+        assert!(source.destroyed());
+    });
+}
+
 #[test]
 fn a_generator_stops_with_its_stream() {
     let dropped = Rc::new(Cell::new(false));

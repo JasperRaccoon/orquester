@@ -35,7 +35,8 @@ both daemons, with its tests, in the same change.
 - One OS thread runs everything, as in Node: tokio `current_thread` + `LocalSet`. State is `Rc`, `Cell`, `RefCell`. Futures are `!Send`.
   What is atomic in TS (no `await` in between) must stay atomic in Rust: never add an `.await` where TS has none.
 - NEVER hold a `RefCell` borrow across an `.await` or while calling a callback, listener, trait-object or anything
-  that can re-enter. Copy out, drop the borrow, then call. (clippy `await_holding_refcell_ref` is denied.)
+  that can re-enter. Copy out, drop the borrow, then call. (clippy `await_holding_refcell_ref` is denied.) A borrow taken in the head of a
+  `for`, `match`, `if let` or `while let` lives through its body, also when the head only takes the value out: `let` it first.
 - An async TS call that is not awaited immediately STARTS RUNNING NOW. Rust futures are lazy: use
   `rt::spawn(fut)` (runs synchronously up to its first pending await, then in the background; returns a clonable
   `rt::Promise<T>`). `void foo()` → `rt::spawn(foo()).detach()`. `Promise.all/allSettled/race` → `rt::promise::{all, all_settled, race}`.

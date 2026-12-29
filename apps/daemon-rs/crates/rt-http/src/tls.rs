@@ -242,7 +242,8 @@ impl Inner {
     fn close(&self, error: Option<Error>, done: Callback) {
         self.listeners.take().iter().for_each(Subscription::off);
         self.raw.duplex().destroy();
-        for (_, cb) in std::mem::take(&mut *self.waiting.borrow_mut()) {
+        let waiting = self.waiting.take();
+        for (_, cb) in waiting {
             cb.err(Error::node("Error", "ERR_SOCKET_CLOSED_BEFORE_CONNECTION", "Socket closed before the connection was established"));
         }
         if let Some(cb) = self.finishing.take() {
@@ -280,7 +281,8 @@ impl Inner {
             if !self.secure.get() && self.conn.borrow().as_ref().is_some_and(|c| !c.is_handshaking()) {
                 self.secure.set(true);
                 self.on_secure.emit(&());
-                for (chunk, cb) in std::mem::take(&mut *self.waiting.borrow_mut()) {
+                let waiting = self.waiting.take();
+                for (chunk, cb) in waiting {
                     self.write(chunk, cb);
                 }
                 if let Some(cb) = self.finishing.take() {

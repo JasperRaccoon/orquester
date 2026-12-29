@@ -285,7 +285,9 @@ impl Socket {
         } else if !self.duplex.is_paused() {
             self.duplex.read_n(0);
         }
-        for w in std::mem::take(&mut *inner.waiting.borrow_mut()) {
+        // A write that fails now destroys the socket, which takes what waits too.
+        let waiting = inner.waiting.take();
+        for w in waiting {
             match w {
                 Waiting::Write(chunk, cb) => inner.write(chunk, cb),
                 Waiting::Final(cb) => inner.finish(cb),
@@ -608,7 +610,8 @@ impl Inner {
         if let Some(g) = gone {
             g.resolve(());
         }
-        for w in std::mem::take(&mut *self.waiting.borrow_mut()) {
+        let waiting = self.waiting.take();
+        for w in waiting {
             match w {
                 Waiting::Write(_, cb) if waited => cb.err(coded("Error", "ERR_SOCKET_CLOSED_BEFORE_CONNECTION", "Socket closed before the connection was established")),
                 Waiting::Write(_, cb) | Waiting::Final(cb) => cb.ok(),
