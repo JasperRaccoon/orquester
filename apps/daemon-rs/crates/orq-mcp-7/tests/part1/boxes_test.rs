@@ -417,6 +417,18 @@ async fn create_box_checks_the_choice() {
     assert!(over_max.contains("at most 240 with Vultr"), "{over_max}");
 }
 
+/// create_box: a time limit past a day keeps its minutes on the card
+#[rt::test]
+async fn create_box_card_keeps_the_minutes_past_a_day() {
+    let w = World::new();
+    let port = FakeApprovalPort::new();
+    w.call_with(w.chat(), &port, "create_box", create_args(json!({ "lifetime_minutes": 1499 }))).await.unwrap();
+    let shown = card(&port, 0);
+    assert_eq!(row(&shown, "Time limit"), "1 d 59 min");
+    assert_matches_re!(row(&shown, "Worst case"), r"if it runs the whole 1 d 59 min$");
+    assert_eq!(w.created()[0]["lifetimeMinutes"], 1499);
+}
+
 /// create_box: a region whose label names its country already shows it once on the card
 #[rt::test]
 async fn create_box_names_the_regions_country_once() {

@@ -142,7 +142,7 @@ pub fn money(usd: f64) -> String {
     format!("${}", num::to_fixed(usd, if usd < 1.0 { 3 } else { 2 }))
 }
 
-/// Minutes as the card says them: "45 min", "2 h", "1 h 30 min", "3 d 4 h".
+/// Minutes as the card says them: "45 min", "2 h", "1 h 30 min", "1 d 59 min".
 fn duration_label(minutes: i64) -> String {
     let (days, hours, mins) = (minutes / 1440, minutes % 1440 / 60, minutes % 60);
     let mut parts = Vec::new();
@@ -152,7 +152,7 @@ fn duration_label(minutes: i64) -> String {
     if hours != 0 {
         parts.push(format!("{hours} h"));
     }
-    if mins != 0 && days == 0 {
+    if mins != 0 {
         parts.push(format!("{mins} min"));
     }
     if parts.is_empty() { "0 min".to_owned() } else { parts.join(" ") }

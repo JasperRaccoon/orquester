@@ -160,12 +160,12 @@ export function money(usd: number): string {
   return `$${usd < 1 ? usd.toFixed(3) : usd.toFixed(2)}`;
 }
 
-/** Minutes as the card says them: "45 min", "2 h", "1 h 30 min", "3 d 4 h". */
+/** Minutes as the card says them: "45 min", "2 h", "1 h 30 min", "1 d 59 min". */
 function durationLabel(minutes: number): string {
   const days = Math.floor(minutes / 1440);
   const hours = Math.floor((minutes % 1440) / 60);
   const mins = minutes % 60;
-  const parts = [days ? `${days} d` : "", hours ? `${hours} h` : "", mins && days === 0 ? `${mins} min` : ""].filter((part) => part !== "");
+  const parts = [days ? `${days} d` : "", hours ? `${hours} h` : "", mins ? `${mins} min` : ""].filter((part) => part !== "");
   return parts.length > 0 ? parts.join(" ") : "0 min";
 }
 
@@ -216,16 +216,16 @@ function sshView(box: BoxSummary): Record<string, unknown> {
   return box.sshAlias && box.sshCommand ? { ssh_alias: box.sshAlias, ssh_command: box.sshCommand } : {};
 }
 
-async function getJson<T>(api: DaemonApi, path: string, notFound: { code: string; message: string }): Promise<T> {
+async function getJson<T>(api: DaemonApi, path: string): Promise<T> {
   const res = await api.request("GET", path);
   // A 404 that is not the plugin's own refusal (a `BOX_*` code): its routes are not there.
   const code = (res.body as { code?: unknown } | null)?.code;
-  if (res.status === 404 && !(typeof code === "string" && code.startsWith("BOX"))) throw new ToolError(notFound.code, notFound.message);
+  if (res.status === 404 && !(typeof code === "string" && code.startsWith("BOX"))) {
+    throw new ToolError("BOXES_DISABLED", `The Ephemeral AI VMs plugin is not enabled. Ask the owner to turn it on and connect a provider in ${SETUP_HINT}.`);
+  }
   if (res.status >= 400) throw daemonError(res);
   return res.body as T;
 }
-
-const PLUGIN_OFF = { code: "BOXES_DISABLED", message: `The Ephemeral AI VMs plugin is not enabled. Ask the owner to turn it on and connect a provider in ${SETUP_HINT}.` };
 
 // ---------------------------------------------------------------------------
 // create_box: the plan the card shows and the run rents
@@ -252,8 +252,8 @@ export async function planBox(
   args: { kind: BoxKind; provider?: string; size?: string; region?: string; lifetime_minutes?: number }
 ): Promise<BoxPlan> {
   const [kinds, providers] = await Promise.all([
-    getJson<BoxKindsResponse>(api, boxRoutes.kinds, PLUGIN_OFF),
-    getJson<BoxProvidersResponse>(api, boxRoutes.providers, PLUGIN_OFF)
+    getJson<BoxKindsResponse>(api, boxRoutes.kinds),
+    getJson<BoxProvidersResponse>(api, boxRoutes.providers)
   ]);
   const label = BOX_KIND_LABELS[args.kind];
   const availability = kinds.kinds.find((entry) => entry.kind === args.kind);
@@ -285,7 +285,7 @@ export async function planBox(
   }
   const provider = providers.providers.find((entry) => entry.id === providerId);
   if (!provider) throw new ToolError("BOX_PROVIDER_NOT_CONFIGURED", `The provider ${providerId} is not set up (${SETUP_HINT}).`);
-  const offers = await getJson<BoxOffersResponse>(api, boxRoutes.offers(providerId, args.kind), PLUGIN_OFF);
+  const offers = await getJson<BoxOffersResponse>(api, boxRoutes.offers(providerId, args.kind));
 
   let size: BoxSizeOffer | undefined;
   if (args.size !== undefined) {
@@ -462,7 +462,6 @@ const createBox = defineTool({
     return boxCard(plan, args.purpose, caller.workflowOwned || caller.exchange !== null);
   },
   annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
-  resultKind: "json",
   async run(args, ctx) {
     threadCaller(ctx.caller, "create_box");
     let pins = ctx.approval?.pins;
@@ -529,7 +528,6 @@ const listBoxes = defineTool({
   tier: "read",
   scope: async (_args, ctx) => ownBoxScope(ctx, "metadata", false),
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
-  resultKind: "json",
   async run(_args, { api, caller }) {
     threadCaller(caller, "list_boxes");
     const [boxes, lends] = await Promise.all([api.request("GET", temporaryBoxRoutes.list), api.request("GET", accountLendRoutes.all)]);
@@ -567,7 +565,6 @@ const boxExec = defineTool({
   tier: "act",
   scope: async (_args, ctx) => ownBoxScope(ctx, "content", true),
   annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
-  resultKind: "json",
   async run(args, { api, caller, signal }) {
     threadCaller(caller, "box_exec");
     if (!api.boxExec) unwired();
@@ -615,7 +612,6 @@ const boxExecOutput = defineTool({
   tier: "read",
   scope: async (_args, ctx) => ownBoxScope(ctx, "content", false),
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
-  resultKind: "json",
   async run(args, { api, caller, signal }) {
     threadCaller(caller, "box_exec_output");
     if (!api.boxJobOutput) unwired();
@@ -649,7 +645,6 @@ const boxUpload = defineTool({
   tier: "act",
   scope: async (args, ctx) => transferScope(args, ctx, "content", true),
   annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
-  resultKind: "json",
   async run(args, { api, caller, signal }) {
     const thread = threadCaller(caller, "box_upload");
     if (!api.boxUpload) unwired();
@@ -669,7 +664,6 @@ const boxDownload = defineTool({
   tier: "act",
   scope: async (args, ctx) => transferScope(args, ctx, "content", true),
   annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
-  resultKind: "json",
   async run(args, { api, caller, signal }) {
     const thread = threadCaller(caller, "box_download");
     if (!api.boxDownload) unwired();
@@ -689,7 +683,6 @@ const boxForwardPort = defineTool({
   tier: "act",
   scope: async (_args, ctx) => ownBoxScope(ctx, "none", true),
   annotations: { ...MUTATING, idempotentHint: true, openWorldHint: false },
-  resultKind: "json",
   async run(args, { api, caller, signal }) {
     threadCaller(caller, "box_forward_port");
     if (!api.boxForwardPort) unwired();
@@ -721,7 +714,6 @@ const destroyBox = defineTool({
   planSafe: true,
   scope: async (_args, ctx) => ownBoxScope(ctx, "none", true),
   annotations: { ...DESTRUCTIVE, openWorldHint: true },
-  resultKind: "json",
   async run(args, { api, caller }) {
     threadCaller(caller, "destroy_box");
     const res = await api.request("DELETE", temporaryBoxRoutes.box(args.box_id), { query: { reason: "agent" } });
@@ -863,7 +855,6 @@ const boxLendAccounts = defineTool({
     return lendCard(boxId, res.body as LendAccountsPreviewResponse, args.purpose, caller, ctx.now());
   },
   annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
-  resultKind: "json",
   async run(args, { api, approval, caller }) {
     threadCaller(caller, "box_lend_accounts");
     // Fail closed: logins are lent only as a card showed them.
@@ -905,7 +896,6 @@ const boxReturnAccounts = defineTool({
   planSafe: true,
   scope: async (_args, ctx) => ownBoxScope(ctx, "none", true),
   annotations: { ...MUTATING, idempotentHint: true, openWorldHint: false },
-  resultKind: "json",
   async run(args, { api, caller }) {
     const thread = threadCaller(caller, "box_return_accounts");
     const res = await api.request("GET", accountLendRoutes.all);

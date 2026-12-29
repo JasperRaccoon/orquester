@@ -28,7 +28,7 @@ import {
   type BoxSummary,
   type LendAccountsPreviewResponse
 } from "@orquester/api";
-import type { AgentChatToolApprovalEventPayload, CallerPrincipal } from "@orquester/api/agent-chat";
+import type { CallerPrincipal } from "@orquester/api/agent-chat";
 
 import { ToolApprovalRegistry } from "../../agent-chat/tool-approvals.ts";
 import { boxSummary, ManualClock } from "../../boxes/temporary/testing.ts";
@@ -298,6 +298,19 @@ test("create_box: a chosen provider, size, region and time limit are checked aga
   assert.ok(!overMax.ok && overMax.code === "INVALID_ARGUMENT" && overMax.message.includes("at most 240 with Vultr"));
 });
 
+test("create_box: a time limit past a day keeps its minutes on the card", async () => {
+  const { api, created } = fakeApi();
+  const port = new FakeApprovalPort();
+  const done = await call(api, "create_box", { ...createArgs, lifetime_minutes: 1499 }, { port });
+  assert.ok(done.ok, done.ok ? "" : done.message);
+  const fields = port.cards[0]!.sections.find((section) => section.kind === "fields");
+  assert.ok(fields && fields.kind === "fields");
+  const rows = Object.fromEntries(fields.rows.map((row) => [row.label, row.value]));
+  assert.equal(rows["Time limit"], "1 d 59 min");
+  assert.match(rows["Worst case"]!, /if it runs the whole 1 d 59 min$/);
+  assert.equal((created[0] as { lifetimeMinutes: number }).lifetimeMinutes, 1499);
+});
+
 test("create_box: a region whose label names its country already shows it once on the card", async () => {
   const { api } = fakeApi();
   const port = new FakeApprovalPort();
@@ -367,10 +380,8 @@ function registryHarness() {
   const clock = new ManualClock();
   const opened: string[] = [];
   const waiters: ((id: string) => void)[] = [];
-  const events: AgentChatToolApprovalEventPayload[] = [];
   const registry = new ToolApprovalRegistry({
     publish: (event) => {
-      events.push(event);
       if (!event.opened) return;
       const waiter = waiters.shift();
       if (waiter) waiter(event.opened.approvalId);
@@ -389,7 +400,7 @@ function registryHarness() {
     recordWorkflowInGrant: async () => {}
   };
   const nextCard = (): Promise<string> => (opened.length > 0 ? Promise.resolve(opened.shift()!) : new Promise((resolve) => waiters.push(resolve)));
-  return { registry, port, clock, nextCard, events };
+  return { registry, port, clock, nextCard };
 }
 
 test("the card in the registry: approve rents, deny refuses with the owner's words, expiry times out, abort cancels", async () => {
