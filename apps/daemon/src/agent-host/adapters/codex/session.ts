@@ -973,6 +973,15 @@ export class CodexSession {
     for (const draft of this.normaliser.closeOpenItems("failed")) {
       this.emit(draft);
     }
+    this.closeLiveTasks();
+    // Then forget the agent bookkeeping so `hasSubagents` and `childTurns` do
+    // not outlive the work, and the children's request bookkeeping with it.
+    this.normaliser.forgetAgents();
+    this.childRequests.clear();
+  }
+
+  /** Every live task closed `stopped`, and the registry emptied. */
+  private closeLiveTasks(): void {
     for (const task of this.liveTasks.values()) {
       this.emit({
         type: "task.completed",
@@ -986,10 +995,6 @@ export class CodexSession {
       });
     }
     this.liveTasks.clear();
-    // Then forget the agent bookkeeping so `hasSubagents` and `childTurns` do
-    // not outlive the work, and the children's request bookkeeping with it.
-    this.normaliser.forgetAgents();
-    this.childRequests.clear();
   }
 
   /**
@@ -1047,7 +1052,7 @@ export class CodexSession {
     // longer than the window leaves `remaining` at its 50 ms floor and the
     // watchdog kills the turn the user just approved.
     this.noteActivity();
-    this.disarmIfIdle();
+    this.armLivenessWatchdog();
     pending.settle(decision);
   }
 
@@ -1059,7 +1064,7 @@ export class CodexSession {
     this.pendingUserInputs.delete(requestId);
     // Same pause rule as `respondToApproval`.
     this.noteActivity();
-    this.disarmIfIdle();
+    this.armLivenessWatchdog();
     pending.settle(answers);
   }
 
@@ -2444,7 +2449,7 @@ export class CodexSession {
           detail: params.message,
           appName: params.serverName,
           // `_meta.persist` is the provider telling us which scopes it would
-          // accept, so the card never offers one the server would refuse
+          // accept, so the card never offers one the server would ignore
           // (fixtures README obs. 12).
           options: elicitation.options,
           args: { meta: params._meta, serverName: params.serverName },
@@ -2453,7 +2458,8 @@ export class CodexSession {
         return {
           action: toElicitationAction(decision),
           content: null,
-          _meta: null
+          // Codex remembers the tool for the session only when the answer names that scope.
+          _meta: decision === "acceptForSession" ? { persist: "session" } : null
         } satisfies CodexProtocol.v2.McpServerElicitationRequestResponse;
       }
 
@@ -2547,7 +2553,7 @@ export class CodexSession {
             },
             raw
           });
-          this.disarmIfIdle();
+          this.armLivenessWatchdog();
         });
         return {
           answers: toCodexAnswers(questions, answers)
@@ -2658,7 +2664,7 @@ export class CodexSession {
         raw: input.raw
       });
       // A turn waiting on a human is not a stalled turn.
-      this.disarmIfIdle();
+      this.armLivenessWatchdog();
     });
   }
 
@@ -2671,9 +2677,7 @@ export class CodexSession {
    * before interrupt": each card's one `request.resolved` /
    * `user-input.resolved`, marked `withdrawn` (nobody answered it: "Request
    * cancelled" / "Question cancelled", as Claude's, Grok's and OpenCode's
-   * teardowns write), and the server's request answered as a cancel. It used
-   * to go through `settle`, and read "Approval resolved {cancel}" / "User
-   * input submitted" — saying someone answered.
+   * teardowns write), and the server's request answered as a cancel.
    */
   private settlePendingRequests(): void {
     const approvals = [...this.pendingApprovals.values()];
@@ -2716,22 +2720,11 @@ export class CodexSession {
    * Left parked, a card paused the watchdog for every later turn, held one of
    * the 32 in-flight slots, kept an approval blocking the composer, and a
    * later Stop answered a request nothing waited on. A child's end is settled
-   * before the rows it writes (its call closures, its task row); this
-   * thread's own turn end after the turn's end is written, so the host's own
-   * dismissal of a stranded question on it is that question's one row
-   * — the host writes no second for a closure it wrote itself
-   * (`repeatsHostClosure`).
-   *
-   * Why nothing is written back (fixtures README observation 20 — read, not
-   * captured): the installed app-server's binary carries "client request
-   * resolved because the turn state was changed", which reads as the server
-   * resolving a thread's pending requests itself when that thread's turn ends
-   * — though "client request" could also name a client→server request — and
-   * fixture 06 shows a `serverRequest/resolved` 1 ms after an interrupted
-   * turn's end. In that reading an answer lands on a request the server no
-   * longer holds; in the other, the server holds it for a turn or thread that
-   * is over and nothing consumes the answer. Dropping it is safe in both;
-   * answering is wrong in the first.
+   * before the rows it writes; this thread's own turn end after the turn's end
+   * is written, so the host's own dismissal of a stranded question on it is
+   * that question's one row (`repeatsHostClosure`). Nothing is written back,
+   * which is safe whether or not the server still holds the request: fixtures
+   * README observation 20.
    *
    * A card the user answered first is no longer parked, so nothing is settled
    * twice. A message-mode question is never parked here — Codex's async
@@ -2756,15 +2749,14 @@ export class CodexSession {
       // The watchdog was paused while the cards were open; resume it
       // from now, not from when they opened.
       this.noteActivity();
-      this.disarmIfIdle();
+      this.armLivenessWatchdog();
     }
   }
 
   /**
    * Fail every parked request outright — used when the transport is gone.
    * Each card writes its own one row (`fail`): `withdrawn`, on the stamps it
-   * was opened with. This used to emit "Approval resolved {cancel}" / "User
-   * input submitted" itself, on no turn at all.
+   * was opened with.
    */
   private failPendingRequests(reason: string): void {
     const error = new Error(reason);
@@ -2801,7 +2793,7 @@ export class CodexSession {
     this.frames.close();
 
     const outcome = exitOutcome(reason, this.hostInitiatedClose);
-    const excerpt = this.stderr.excerpt();
+    const excerpt = this.stderr.excerpt().trim();
 
     // 0. Fail every request still parked on the dead transport — each card's
     //    one `withdrawn` row, on its own stamps — and make every later call
@@ -2851,29 +2843,20 @@ export class CodexSession {
     this.normaliser.forgetAgents();
 
     // 3. Close every live task; the roster folds `stopped` to `interrupted`.
-    for (const task of this.liveTasks.values()) {
-      this.emit({
-        type: "task.completed",
-        payload: {
-          taskId: task.taskId,
-          status: "stopped",
-          ...(task.agentId !== undefined ? { agentId: task.agentId } : {}),
-          ...(task.agentPath !== undefined ? { agentPath: task.agentPath } : {})
-        },
-        ...(task.agentId !== undefined ? { agentId: task.agentId } : {})
-      });
-    }
-    this.liveTasks.clear();
+    this.closeLiveTasks();
 
-    // 4. Only now the exit itself.
-    this.setStatus(outcome.status);
+    // 4. Only now the exit itself: an error's reason ends with the (redacted)
+    //    stderr tail, which is what explains it.
+    let exitReason = outcome.reason;
     if (outcome.status === "error") {
-      this.lastError = excerpt.length > 0 ? `${outcome.reason}\n${excerpt}` : outcome.reason;
+      exitReason = [outcome.reason, excerpt].filter(Boolean).join("\n");
+      this.lastError = exitReason;
     }
+    this.setStatus(outcome.status);
     this.emit({
       type: "session.exited",
       payload: {
-        ...(outcome.reason !== undefined ? { reason: outcome.reason } : {}),
+        ...(exitReason !== undefined ? { reason: exitReason } : {}),
         // Recovery is `thread/resume` against the persisted rollout file — the
         // conversation survives the process (fixtures README observation 16).
         recoverable: this.providerThreadId !== null,
@@ -2973,14 +2956,6 @@ export class CodexSession {
     if (this.activeTurnId !== null && this.livenessTimer === null) {
       this.armLivenessWatchdog();
     }
-  }
-
-  private disarmIfIdle(): void {
-    if (this.hasLivenessPause()) {
-      this.disarmLivenessWatchdog();
-      return;
-    }
-    this.armLivenessWatchdog();
   }
 
   /**
@@ -3156,42 +3131,20 @@ export class CodexSession {
   }
 
   /**
-   * The turn an APPROVAL's rows ride: its own for this thread's requests; for
-   * a collab child's, the PARENT turn live as it arrives, or none between
-   * parent turns — as the child's call rides the parent turn it started in
-   * (`normalise.ts` `childCallEnvelope`). Stamped with the child's own turn,
-   * a turn this thread never had, `read_transcript` placed the card in no turn
-   * and any rewind dropped it (`reduceReverted` keeps a row only on a kept turn
-   * or on none). Safe on the parent's turn because nothing settles an approval
-   * by the turn it is stamped with: the fold derives pending approvals without
-   * one (`pending.ts`), only a Stop, the exit or a host's first load closes
-   * them on the host, and the adapter ends a card with the turn that RAISED
-   * it — the child's own, for a child's card — or its thread's close, or the
-   * server's resolution, always with this same stamp
-   * ({@link withdrawRequests}). The card stays the parent's (no owner); the
-   * provider's turn stays in its refs. A QUESTION is different —
-   * {@link questionTurnId}.
+   * The turn an APPROVAL's rows ride: its own; for a collab child's, the PARENT
+   * turn live as it arrives, or none — this thread never had the child's turn,
+   * and a rewind drops rows on such a turn. Safe because nothing settles an
+   * approval by its stamped turn, unlike a question ({@link questionTurnId}).
    */
   private requestTurnId(threadId: string | undefined, providerTurnId: string | undefined): string | undefined {
     return this.isChildThread(threadId) ? (this.activeTurnId ?? undefined) : providerTurnId;
   }
 
   /**
-   * The turn a QUESTION's rows ride: its own for this thread's questions;
-   * NONE for a collab child's. Unlike an approval, a question is settled by
-   * its turn: when a turn ends, the host dismisses every native-callback
-   * question on it (`settleStrandedQuestions` in the orchestrator — the
-   * provider's request died with the turn, and the card must not block
-   * the composer), in the log only, never answering the adapter. A
-   * child's request does not die with the PARENT's turn: a parent whose
-   * `wait` returned settles its turn while the child's card is still
-   * open, and on the parent's turn that sweep took the card away while
-   * the child stayed blocked on `item/tool/requestUserInput` until a
-   * Stop. The child's own turn is no answer either — a turn this thread
-   * never had, which every rewind drops. Turnless, the card is answered
-   * or cancelled like any other, and a Stop, the exit, a host's first
-   * load or the end of the child's own wait ({@link withdrawRequests})
-   * settles it; the provider's turn stays in its refs.
+   * The turn a QUESTION's rows ride: its own; NONE for a collab child's. The
+   * host dismisses every question on a turn when that turn ends
+   * (`settleStrandedQuestions`), and a child's request outlives the PARENT's
+   * turn. {@link withdrawRequests}, a Stop or the exit settles a turnless card.
    */
   private questionTurnId(threadId: string | undefined, providerTurnId: string): string | undefined {
     return this.isChildThread(threadId) ? undefined : providerTurnId;
@@ -3246,7 +3199,7 @@ export class CodexSession {
     let cursor: string | null = null;
     // Paged: a host with many servers answers in pages; bounded all the same.
     for (let page = 0; page < MCP_STATUS_MAX_PAGES; page += 1) {
-      const response: CodexProtocol.v2.ListMcpServerStatusResponse = await this.bounded(
+      const response: CodexProtocol.v2.ListMcpServerStatusResponse = await this.appRequest(
         () =>
           peer.request("mcpServerStatus/list", {
             threadId,
@@ -3275,7 +3228,7 @@ export class CodexSession {
   }): Promise<McpAppCallToolResult> {
     const peer = this.requirePeer();
     const threadId = this.requireProviderThreadId();
-    const response = await this.bounded(
+    const response = await this.appRequest(
       () =>
         peer.request("mcpServer/tool/call", {
           threadId,
@@ -3292,12 +3245,21 @@ export class CodexSession {
   async mcpReadResource(input: { server: string; uri: string }): Promise<{ contents: unknown[] }> {
     const peer = this.requirePeer();
     const threadId = this.requireProviderThreadId();
-    const response = await this.bounded(
+    const response = await this.appRequest(
       () => peer.request("mcpServer/resource/read", { threadId, server: input.server, uri: input.uri }),
       MCP_APP_REQUEST_MS,
       "mcpServer/resource/read"
     );
     return { contents: response.contents };
+  }
+
+  /**
+   * One request of an app under a deadline of its own. An expiry fails the
+   * request WITHOUT killing the child: a slow MCP server is not a wedged turn,
+   * and killing the child would end the turn it is running.
+   */
+  private appRequest<T>(work: () => Promise<T>, timeoutMs: number, label: string): Promise<T> {
+    return withDeadline(work, { label: `codex ${label}`, timeoutMs, signal: this.options.context.signal });
   }
 
   /** The apps' context for `turn/start`, as untrusted entries; undefined when none. */
@@ -3410,47 +3372,21 @@ const TURNS_PAGE_SIZE = 50;
 const MAX_TURN_PAGES = 20;
 
 // ---------------------------------------------------------------------------
-// Question filtering
-// ---------------------------------------------------------------------------
-
-/**
- * The RPC path's filter.
- *
- * It cannot key on `prompt`, nor require an option whose label *and*
- * description are both non-empty. On 0.154.0:
- *
- * - the prompt field is **`question`** — a filter keyed on `prompt` drops every
- *   question;
- * - `options` is `Array<{label, description}> | null`, with **no `value`**, so
- *   `value` is always undefined for Codex and the answer must be the
- *   *label*;
- * - `isOther` maps onto `allowCustomAnswer`, and an `isOther` question with no
- *   options is a legitimate free-text-only question, so **"at least one
- *   option" is not required when `isOther` is set**;
- * - `multiSelect` does not exist on the wire, and `answers` is an array anyway,
- *   so T3's hard-coded `false` is still right.
- *
- * (fixtures README observation 11.)
- */
-// ---------------------------------------------------------------------------
 // File-change approvals
 // ---------------------------------------------------------------------------
 
-/** How many added/removed lines a unified diff hunk declares. */
-function countDiffLines(diff: string): { added: number; removed: number } {
-  let added = 0;
-  let removed = 0;
-  for (const line of diff.split("\n")) {
-    if (line.startsWith("+++") || line.startsWith("---")) {
-      continue;
-    }
-    if (line.startsWith("+")) {
-      added += 1;
-    } else if (line.startsWith("-")) {
-      removed += 1;
-    }
-  }
-  return { added, removed };
+/**
+ * How many lines a change adds and removes: `diff` is the file's whole content
+ * for a new or deleted file, else a unified diff.
+ */
+function countChangedLines({ kind, diff }: CodexProtocol.v2.FileUpdateChange): { added: number; removed: number } {
+  const lines = diff.split("\n");
+  const content = lines.at(-1) === "" ? lines.length - 1 : lines.length;
+  if (kind.type === "add") return { added: content, removed: 0 };
+  if (kind.type === "delete") return { added: 0, removed: content };
+  const starting = (sign: string): number =>
+    lines.filter((line) => line.startsWith(sign) && !line.startsWith(sign.repeat(3))).length;
+  return { added: starting("+"), removed: starting("-") };
 }
 
 /**
@@ -3470,7 +3406,7 @@ function fileChangeDetail(
     return reason ?? "Apply a file change (the provider sent no file list).";
   }
   const parts = changes.map((change) => {
-    const { added, removed } = countDiffLines(change.diff);
+    const { added, removed } = countChangedLines(change);
     const counts = added > 0 || removed > 0 ? ` +${added} −${removed}` : "";
     return `${change.path}${counts}`;
   });
@@ -3494,7 +3430,7 @@ interface ElicitationShape {
    * server none of the fields it asked for.
    */
   isApproval: boolean;
-  /** The option set, narrowed by `_meta.persist` when the server states it. */
+  /** The option set; the session scope only when `_meta.persist` names it. */
   options: ApprovalOption[];
 }
 
@@ -3506,30 +3442,16 @@ function describeElicitation(
   const hasApprovalKind = typeof approvalKind === "string" && approvalKind.length > 0;
   const schemaIsEmpty = requestedSchemaIsEmpty(params);
 
-  const persist = meta === null ? undefined : meta.persist;
-  const scopes = Array.isArray(persist)
-    ? persist.filter((entry): entry is string => typeof entry === "string")
-    : null;
-
-  // Absent `persist` means the server did not say; offer the default four.
-  // Present means it enumerated what it accepts, so drop what it did not.
-  const options =
-    scopes === null
-      ? [...DEFAULT_APPROVAL_OPTIONS]
-      : DEFAULT_APPROVAL_OPTIONS.filter((option) => {
-          if (option.decision === "acceptForSession") {
-            return scopes.includes("session");
-          }
-          if (option.decision === "acceptAlways") {
-            return scopes.includes("always");
-          }
-          // Cancel, Decline and a one-shot Approve are always available.
-          return true;
-        });
+  // One scope, or a list of them. Codex remembers nothing beyond the call for a
+  // scope it did not name; Cancel, Decline and a one-shot Approve always work.
+  const persist = [meta?.persist].flat();
+  const options = DEFAULT_APPROVAL_OPTIONS.filter(
+    (option) => option.decision !== "acceptForSession" || persist.includes("session")
+  );
 
   return {
     isApproval: hasApprovalKind || schemaIsEmpty,
-    options: options.length > 0 ? options : [...DEFAULT_APPROVAL_OPTIONS]
+    options
   };
 }
 
@@ -3557,6 +3479,16 @@ function requestedSchemaIsEmpty(
   return Object.keys(properties).length === 0;
 }
 
+// ---------------------------------------------------------------------------
+// Question filtering
+// ---------------------------------------------------------------------------
+
+/**
+ * Codex's questions as the card's. The prompt field is `question`; options
+ * have no `value`, so the answer is the label; `isOther` with no options is a
+ * valid free-text question; the wire has no `multiSelect` (fixtures README
+ * observation 11).
+ */
 function toUserInputQuestions(
   questions: readonly CodexProtocol.v2.ToolRequestUserInputQuestion[]
 ): UserInputQuestion[] {

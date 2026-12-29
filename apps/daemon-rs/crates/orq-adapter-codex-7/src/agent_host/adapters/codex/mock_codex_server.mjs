@@ -160,7 +160,7 @@ async function runTurn(turnId, script) {
     case "elicitation": {
       await askServerRequest("mcpServer/elicitation/request", {
         threadId, turnId: script.turnless ? null : turnId, serverName: script.serverName, mode: "form",
-        _meta: { codex_approval_kind: "mcp_tool_call", persist: ["session", "always"] },
+        _meta: { codex_approval_kind: "mcp_tool_call", ...(script.persist === null ? {} : { persist: script.persist ?? ["session", "always"] }) },
         message: script.message, requestedSchema: { type: "object", properties: {} }
       });
       break;

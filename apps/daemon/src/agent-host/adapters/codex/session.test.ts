@@ -397,6 +397,16 @@ describe("codex session — approvals", () => {
     await r.events.waitForType("turn.completed");
   });
 
+  it("the file-change card counts a new file's own lines, whatever they start with", async () => {
+    const r = rig({
+      turns: [{ kind: "file-change-approval", path: "README.md", diff: "- one\n- two\nthree\n" }]
+    });
+    await r.session.start();
+    await r.session.sendTurn({ input: "write", attachments: [], interactionMode: "default" });
+    const opened = await r.events.waitForType("request.opened");
+    assert.equal((opened.payload as { detail?: string }).detail, "README.md +3 −0");
+  });
+
   it("a file-change approval falls back to the default four options", async () => {
     const r = rig({
       turns: [{ kind: "file-change-approval", path: "/tmp/a.txt", diff: "banana\n" }]
@@ -469,6 +479,34 @@ describe("codex session — approvals", () => {
     await r.events.waitForType("turn.completed");
     const answered = r.received().filter((frame) => frame.result !== undefined).at(-1);
     assert.deepEqual(answered!.result, { action: "decline", content: null, _meta: null });
+  });
+
+  it("'Always allow this session' on an MCP tool names the scope in its answer", async () => {
+    const r = rig({ turns: [{ kind: "elicitation", serverName: "serena", message: "Allow it?" }] });
+    await r.session.start();
+    await r.session.sendTurn({ input: "edit", attachments: [], interactionMode: "default" });
+    const opened = await r.events.waitForType("request.opened");
+    r.session.respondToApproval(opened.requestId!, "acceptForSession");
+    await r.events.waitForType("turn.completed");
+    const answered = r.received().filter((frame) => frame.result !== undefined).at(-1);
+    assert.deepEqual(answered!.result, { action: "accept", content: null, _meta: { persist: "session" } });
+  });
+
+  it("an MCP tool approval offers the session only when Codex would remember it", async () => {
+    for (const [persist, offered] of [["session", true], [["always"], false], [undefined, false]] as const) {
+      const r = rig({
+        turns: [{ kind: "elicitation", serverName: "serena", message: "Allow it?", persist: persist ?? null }]
+      });
+      await r.session.start();
+      await r.session.sendTurn({ input: "edit", attachments: [], interactionMode: "default" });
+      const opened = await r.events.waitForType("request.opened");
+      const { options } = opened.payload as { options: { decision: string }[] };
+      assert.deepEqual(
+        options.map((option) => option.decision),
+        ["cancel", "decline", ...(offered ? ["acceptForSession"] : []), "accept"]
+      );
+      await r.stop();
+    }
   });
 
   it("declines a GENUINE MCP form rather than accepting it with no fields", async () => {
@@ -1638,6 +1676,35 @@ describe("codex session — a dead child never leaves a running state", () => {
     await r.events.waitForType("session.exited");
     const settled = r.events.events.filter((event) => event.type === "turn.completed").at(-1)!;
     assert.match(String((settled.payload as { errorMessage?: string }).errorMessage), /code 1/);
+  });
+
+  it("a crash's exit says what the child wrote to stderr", async () => {
+    const r = rig({ stderr: "ERROR codex: the state store is corrupt\n", turns: [{ kind: "exit-mid-turn", exitCode: 1 }] });
+    await r.session.start();
+    await r.events.waitFor(
+      (event) => event.type === "runtime.warning" && event.payload.message.includes("state store"),
+      "the stderr row"
+    );
+    await r.session.sendTurn({ input: "x", attachments: [], interactionMode: "default" });
+    const exited = await r.events.waitForType("session.exited");
+    assert.match(String((exited.payload as { reason?: string }).reason), /code 1\n.*the state store is corrupt$/);
+  });
+
+  it("a slow MCP App request fails alone, without the turn that is running", async (t) => {
+    const r = rig({ turns: [{ kind: "silent" }], mcpApps: { contents: "hang" } });
+    await r.session.start();
+    await r.session.sendTurn({ input: "x", attachments: [], interactionMode: "default" });
+    t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
+    const outcome = assert.rejects(
+      r.session.mcpReadResource({ server: "apps", uri: "ui://apps/data.json" }),
+      /mcpServer\/resource\/read timed out after 120000ms/
+    );
+    await r.waitForSent("mcpServer/resource/read");
+    t.mock.timers.tick(120_000);
+    await outcome;
+    await wireBarrier(r);
+    assert.equal(r.session.isLive, true);
+    assert.equal(r.events.types().includes("turn.completed"), false, "the turn runs on");
   });
 
   it("a zero exit settles the turn interrupted and reports a graceful exit", async () => {

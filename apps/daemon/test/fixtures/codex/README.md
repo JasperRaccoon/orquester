@@ -501,7 +501,10 @@ Notes for the adapter:
 
 - `_meta.codex_approval_kind: "mcp_tool_call"` is what tells you this elicitation is an approval
   rather than a real MCP form; `_meta.persist: ["session","always"]` is the provider telling you
-  which scopes it would accept — the raw material for the option set.
+  which scopes it would accept — the raw material for the option set. One scope comes as a plain
+  string, none as no key. An accept lasts beyond the call only when its own `_meta` names the
+  scope, `{"persist":"session"}` or `{"persist":"always"}` (read in codex-rs 0.159.0's
+  `core/src/mcp_tool_call.rs`, not captured).
 - `message` is the provider's own wording and should be the card's title.
 - **Only write-capable tools raise it.** The first attempt at this capture used
   `get_symbols_overview`, whose item carries `"readOnlyHint":true`, and it ran with no elicitation

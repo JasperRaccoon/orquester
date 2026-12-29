@@ -81,14 +81,6 @@ impl CodexSession {
         }
     }
 
-    pub(super) fn disarm_if_idle(&self) {
-        if self.has_liveness_pause() {
-            self.disarm_liveness_watchdog();
-        } else {
-            self.arm_liveness_watchdog();
-        }
-    }
-
     /// The deadline does not start until the protocol has produced observable progress, which is exactly what this stamp records.
     pub(super) fn note_activity(&self) {
         self.last_activity_at.set(now_ms());

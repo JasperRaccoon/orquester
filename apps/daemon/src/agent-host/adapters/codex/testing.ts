@@ -100,6 +100,8 @@ export type MockTurnScript =
       message: string;
       /** Sent with `turnId: null`, as an MCP server may ask outside any turn. */
       turnless?: boolean;
+      /** `_meta.persist`: one scope or a list, `null` for no key; `["session", "always"]` when unset. */
+      persist?: string | readonly string[] | null;
     }
   | { kind: "mcp-form"; serverName: string; message: string }
   | { kind: "async-questions"; title: string; options: string[] }
@@ -557,7 +559,7 @@ async function runTurn(turnId, script) {
     case "elicitation": {
       await askServerRequest("mcpServer/elicitation/request", {
         threadId, turnId: script.turnless ? null : turnId, serverName: script.serverName, mode: "form",
-        _meta: { codex_approval_kind: "mcp_tool_call", persist: ["session", "always"] },
+        _meta: { codex_approval_kind: "mcp_tool_call", ...(script.persist === null ? {} : { persist: script.persist ?? ["session", "always"] }) },
         message: script.message, requestedSchema: { type: "object", properties: {} }
       });
       break;

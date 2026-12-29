@@ -253,7 +253,7 @@ impl CodexSession {
 
         let outcome = exit_outcome(reason, self.host_initiated_close.get());
         let failed = outcome.status == RuntimeSessionState::Error;
-        let excerpt = self.stderr.excerpt();
+        let excerpt = str16::trim(&self.stderr.excerpt()).to_owned();
 
         // 0. Fail every request still parked on the dead transport (each card's one `withdrawn` row, on its own stamps) and make every later call
         //    fail fast. FIRST, as Claude's, Grok's and OpenCode's teardowns withdraw theirs before the turn settles: a question on the dying turn is
@@ -297,15 +297,17 @@ impl CodexSession {
         // 3. Close every live task; the roster folds `stopped` to `interrupted`.
         self.close_live_tasks();
 
-        // 4. Only now the exit itself.
-        self.set_status(if failed { ProviderSessionStatus::Error } else { ProviderSessionStatus::Stopped });
+        // 4. Only now the exit itself: an error's reason ends with the (redacted) stderr tail, which is what explains it.
+        let mut exit_reason = outcome.reason;
         if failed {
-            let reason = outcome.reason.clone().unwrap_or_default();
-            self.last_error.replace(Some(if excerpt.is_empty() { reason } else { format!("{reason}\n{excerpt}") }));
+            let parts = [exit_reason.unwrap_or_default(), excerpt];
+            exit_reason = Some(parts.into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join("\n"));
+            self.last_error.replace(exit_reason.clone());
         }
+        self.set_status(if failed { ProviderSessionStatus::Error } else { ProviderSessionStatus::Stopped });
         // Recovery is `thread/resume` against the persisted rollout file: the conversation survives the process (fixtures README observation 16).
         let recoverable = self.provider_thread_id.borrow().is_some();
-        self.emit_body(RuntimeEventBody::SessionExited(SessionExitedPayload { reason: outcome.reason, recoverable, exit_kind: outcome.exit_kind }));
+        self.emit_body(RuntimeEventBody::SessionExited(SessionExitedPayload { reason: exit_reason, recoverable, exit_kind: outcome.exit_kind }));
         (self.options.on_closed)(self);
     }
 

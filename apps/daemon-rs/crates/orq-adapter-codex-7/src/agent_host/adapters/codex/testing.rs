@@ -233,6 +233,9 @@ pub struct MockElicitationTurn {
     /// Sent with `turnId: null`, as an MCP server may ask outside any turn.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub turnless: Option<bool>,
+    /// `_meta.persist`: one scope or a list, `null` for no key; `["session", "always"]` when `None`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub persist: Option<Value>,
 }
 
 /// [`MockTurnScript::McpForm`].

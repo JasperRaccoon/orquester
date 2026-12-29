@@ -13,12 +13,12 @@ use orq_adapter_codex_6::agent_host::adapters::codex::create_codex_adapter;
 use orq_adapter_codex_6::agent_host::adapters::codex::event_queue::AsyncEventQueue;
 use orq_adapter_codex_7::agent_host::adapters::codex::testing::{
     EventCollector, FakeLog, MockChildApprovalTurn, MockChildAskStep, MockChildItem, MockCodexServer, MockCommandApprovalTurn, MockConfig,
-    MockElicitationTurn, MockExitMidTurn, MockFileChangeApprovalTurn, MockGoal, MockHistoryMode, MockMcpFormTurn, MockParentAskEnd,
+    MockElicitationTurn, MockExitMidTurn, MockFileChangeApprovalTurn, MockGoal, MockHistoryMode, MockMcpAppContents, MockMcpApps, MockMcpFormTurn, MockParentAskEnd,
     MockParentAskStep, MockParentSettles, MockReceived, MockRpcError, MockSpawnChildTurn, MockTurnScript, MockUserInputOption, MockUserInputTurn,
     MockAsyncQuestionsTurn, RawFrame, create_fake_context, write_mock_codex_server,
 };
 use orq_agent_host_boxes_1::agent_host::adapter::{
-    GoalCommandOptions, GoalCommandResult, HostGoalCommand, RefreshSnapshotInput, RollbackTarget, SendTurnInput, SendTurnResult, StartSessionInput,
+    GoalCommandOptions, GoalCommandResult, HostGoalCommand, McpAppReadResourceInput, RefreshSnapshotInput, RollbackTarget, SendTurnInput, SendTurnResult, StartSessionInput,
 };
 use orq_agent_host_boxes_1::agent_host::boxes::BoxSpawnInput;
 use orq_agent_host_orchestration_1::agent_host::boxes::mcp_plan::{McpBridgePlan, McpServerSpec};
@@ -585,6 +585,16 @@ async fn the_file_change_card_carries_the_path_and_the_diff_joined_on_item_id() 
     r.stop().await;
 }
 
+/// the file-change card counts a new file's own lines, whatever they start with
+#[rt::test]
+async fn the_file_change_card_counts_a_new_files_own_lines_whatever_they_start_with() {
+    let r = rig(MockConfig::turns([MockTurnScript::FileChangeApproval(file_change("README.md", "- one\n- two\nthree\n"))]));
+    r.start().await;
+    r.send("write").await;
+    assert_eq!(payload(&*r.wait_type(T::RequestOpened).await)["detail"], "README.md +3 −0");
+    r.stop().await;
+}
+
 /// a file-change approval falls back to the default four options
 #[rt::test]
 async fn a_file_change_approval_falls_back_to_the_default_four_options() {
@@ -624,7 +634,7 @@ async fn an_item_declined_with_no_request_behind_it_is_a_cli_policy_deny() {
 /// an MCP elicitation answers {action, content, _meta}, not {decision}
 #[rt::test]
 async fn an_mcp_elicitation_answers_action_content_and_meta() {
-    let ask = MockElicitationTurn { server_name: "serena".to_owned(), message: "Allow \"replace_in_files\"?".to_owned(), turnless: None };
+    let ask = MockElicitationTurn { server_name: "serena".to_owned(), message: "Allow \"replace_in_files\"?".to_owned(), ..Default::default() };
     let r = rig(MockConfig::turns([MockTurnScript::Elicitation(ask)]));
     r.start().await;
     r.send("edit").await;
@@ -637,6 +647,36 @@ async fn an_mcp_elicitation_answers_action_content_and_meta() {
     r.wait_type(T::TurnCompleted).await;
     assert_eq!(r.last_result(), Some(json!({ "action": "decline", "content": null, "_meta": null })));
     r.stop().await;
+}
+
+/// 'Always allow this session' on an MCP tool names the scope in its answer
+#[rt::test]
+async fn always_allow_this_session_on_an_mcp_tool_names_the_scope_in_its_answer() {
+    let ask = MockElicitationTurn { server_name: "serena".to_owned(), message: "Allow it?".to_owned(), ..Default::default() };
+    let r = rig(MockConfig::turns([MockTurnScript::Elicitation(ask)]));
+    r.start().await;
+    r.send("edit").await;
+    let opened = r.wait_type(T::RequestOpened).await;
+    r.approve(&opened, ApprovalDecision::AcceptForSession);
+    r.wait_type(T::TurnCompleted).await;
+    assert_eq!(r.last_result(), Some(json!({ "action": "accept", "content": null, "_meta": { "persist": "session" } })));
+    r.stop().await;
+}
+
+/// an MCP tool approval offers the session only when Codex would remember it
+#[rt::test]
+async fn an_mcp_tool_approval_offers_the_session_only_when_codex_would_remember_it() {
+    for (persist, offered) in [(json!("session"), true), (json!(["always"]), false), (Value::Null, false)] {
+        let ask =
+            MockElicitationTurn { server_name: "serena".to_owned(), message: "Allow it?".to_owned(), persist: Some(persist), ..Default::default() };
+        let r = rig(MockConfig::turns([MockTurnScript::Elicitation(ask)]));
+        r.start().await;
+        r.send("edit").await;
+        let card = payload(&*r.wait_type(T::RequestOpened).await);
+        let expected: &[&str] = if offered { &["cancel", "decline", "acceptForSession", "accept"] } else { &["cancel", "decline", "accept"] };
+        assert_eq!(list_of(&card["options"], "decision"), expected);
+        r.stop().await;
+    }
 }
 
 /// declines a GENUINE MCP form rather than accepting it with no fields
@@ -1404,7 +1444,7 @@ async fn the_parent_s_own_thread_closing_with_a_card_open_cancels_it_once_never_
 #[rt::test]
 async fn a_card_no_turn_raised_outlives_a_turn_s_end_and_its_thread_s_close_ends_it() {
     // An MCP server may ask outside any turn (`turnId: null`): a turn's end says nothing about whether anything still waits on it.
-    let ask = MockElicitationTurn { server_name: "serena".to_owned(), message: "Allow it?".to_owned(), turnless: Some(true) };
+    let ask = MockElicitationTurn { server_name: "serena".to_owned(), message: "Allow it?".to_owned(), turnless: Some(true), ..Default::default() };
     let r = rig(MockConfig::turns([MockTurnScript::Elicitation(ask)]));
     r.start().await;
     let turn = r.send("go").await;
@@ -1501,6 +1541,38 @@ async fn a_crash_is_reported_as_itself_not_as_an_earlier_turn_s_error() {
     r.wait_type(T::SessionExited).await;
     let settled = r.of_type(T::TurnCompleted);
     assert_matches_re!(payload(settled.last().unwrap())["errorMessage"].as_str().unwrap(), "code 1");
+    r.stop().await;
+}
+
+/// a crash's exit says what the child wrote to stderr
+#[rt::test]
+async fn a_crash_s_exit_says_what_the_child_wrote_to_stderr() {
+    let turns = MockConfig::turns([MockTurnScript::ExitMidTurn(MockExitMidTurn { exit_code: 1 })]);
+    let r = rig(MockConfig { stderr: Some("ERROR codex: the state store is corrupt\n".to_owned()), ..turns });
+    r.start().await;
+    let is_row = |event: &RuntimeEvent| payload(event)["message"].as_str().is_some_and(|message| message.contains("state store"));
+    r.events.wait_for(is_row, "the stderr row").await.unwrap();
+    r.send("x").await;
+    let exited = payload(&*r.wait_type(T::SessionExited).await);
+    assert_matches_re!(exited["reason"].as_str().unwrap(), "code 1\n.*the state store is corrupt$");
+    r.stop().await;
+}
+
+/// a slow MCP App request fails alone, without the turn that is running
+#[rt::test]
+async fn a_slow_mcp_app_request_fails_alone_without_the_turn_that_is_running() {
+    let mcp_apps = MockMcpApps { contents: Some(MockMcpAppContents::Hang), tools: None };
+    let r = rig(MockConfig { mcp_apps: Some(mcp_apps), ..silent() });
+    r.start().await;
+    r.send("x").await;
+    mock_timers();
+    let read = r.session.mcp_read_resource(McpAppReadResourceInput { server: "apps".to_owned(), uri: "ui://apps/data.json".to_owned() });
+    r.wait_for_sent("mcpServer/resource/read").await;
+    tick(120_000).await;
+    assert_matches_re!(read.await.unwrap_err().message(), "mcpServer/resource/read timed out after 120000ms");
+    r.barrier().await;
+    assert!(r.session.is_live());
+    assert!(!r.has(T::TurnCompleted), "the turn runs on");
     r.stop().await;
 }
 

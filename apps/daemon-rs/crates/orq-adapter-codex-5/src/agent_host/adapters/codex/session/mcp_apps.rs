@@ -3,8 +3,9 @@
 //! credentials.
 use super::CodexSession;
 use super::state::object;
+use orq_adapter_codex_3::agent_host::adapters::codex::protocol::CodexPeer;
 use orq_agent_host_boxes_1::agent_host::adapter::{AdapterMcpTool, McpAppCallToolInput, McpAppReadResourceInput, McpAppResourceContents};
-use orq_agent_host_support_2::agent_host::support::deadline::AGENT_HOST_DEADLINES;
+use orq_agent_host_support_2::agent_host::support::deadline::{AGENT_HOST_DEADLINES, DeadlineOptions, with_deadline};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{McpAppCallToolResult, normalize_mcp_app_tool_result};
 use rt::{Promise, Result, json};
 use serde_json::{Value, json};
@@ -34,10 +35,10 @@ impl CodexSession {
     pub fn mcp_call_tool(self: &Rc<Self>, input: McpAppCallToolInput) -> Promise<Result<McpAppCallToolResult>> {
         let session = self.clone();
         rt::spawn(async move {
-            session.require_peer()?;
+            let peer = session.require_peer()?;
             let thread_id = session.require_provider_thread_id()?;
             let params = json!({ "threadId": thread_id, "server": input.server, "tool": input.tool, "arguments": input.arguments });
-            Ok(normalize_mcp_app_tool_result(&session.request("mcpServer/tool/call", params, MCP_APP_REQUEST_MS).await?))
+            Ok(normalize_mcp_app_tool_result(&session.app_request(&peer, "mcpServer/tool/call", params, MCP_APP_REQUEST_MS).await?))
         })
     }
 
@@ -45,10 +46,10 @@ impl CodexSession {
     pub fn mcp_read_resource(self: &Rc<Self>, input: McpAppReadResourceInput) -> Promise<Result<McpAppResourceContents>> {
         let session = self.clone();
         rt::spawn(async move {
-            session.require_peer()?;
+            let peer = session.require_peer()?;
             let thread_id = session.require_provider_thread_id()?;
             let params = json!({ "threadId": thread_id, "server": input.server, "uri": input.uri });
-            let response = session.request("mcpServer/resource/read", params, MCP_APP_REQUEST_MS).await?;
+            let response = session.app_request(&peer, "mcpServer/resource/read", params, MCP_APP_REQUEST_MS).await?;
             Ok(McpAppResourceContents { contents: json::get_array(&response, &["contents"]).cloned().unwrap_or_default() })
         })
     }
@@ -64,7 +65,7 @@ impl CodexSession {
                 ("detail", Some("toolsAndAuthOnly".into())),
                 ("cursor", cursor.map(Value::from)),
             ]);
-            let response = self.request_on(&peer, "mcpServerStatus/list", params, AGENT_HOST_DEADLINES.probe_ms).await?;
+            let response = self.app_request(&peer, "mcpServerStatus/list", params, AGENT_HOST_DEADLINES.probe_ms).await?;
             let mut entries = json::get_array(&response, &["data"]).into_iter().flatten();
             if let Some(entry) = entries.find(|entry| json::get_str(entry, &["name"]) == Some(server)) {
                 let tools = json::get_object(entry, &["tools"]).into_iter().flat_map(|tools| tools.values());
@@ -76,6 +77,13 @@ impl CodexSession {
             }
         }
         Ok(Vec::new())
+    }
+
+    /// One request of an app under a deadline of its own. An expiry fails the request WITHOUT killing the child: a slow MCP server is not a wedged
+    /// turn, and killing the child would end the turn it is running.
+    fn app_request(&self, peer: &CodexPeer, method: &str, params: Value, timeout_ms: i64) -> Promise<Result<Value>> {
+        let options = DeadlineOptions::new(format!("codex {method}"), timeout_ms).signal(self.options.context.signal.clone());
+        with_deadline(peer.request_raw(method, Some(params)), options)
     }
 }
 
