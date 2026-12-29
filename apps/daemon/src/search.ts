@@ -595,7 +595,6 @@ export async function runRipgrep(
   let includesInNode = false;
   if (!opts.includeIgnored && opts.globs && opts.globs.include.length > 0) {
     const listing = await listWithRipgrep(root, false, opts.signal, spawnIn).catch(() => null);
-    if (opts.signal.aborted) throw opts.makeAbortError();
     if (listing && !listing.truncated) visible = new Set(listing.paths);
     else includesInNode = true;
   }
