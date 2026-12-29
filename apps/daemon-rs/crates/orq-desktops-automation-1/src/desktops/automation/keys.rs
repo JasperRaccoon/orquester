@@ -15,11 +15,8 @@ pub enum ComboKey {
 
 /// X keysym values (TS `Keysym`).
 pub mod keysym {
-    pub const BACK_SPACE: u32 = 0xff08;
     pub const TAB: u32 = 0xff09;
     pub const RETURN: u32 = 0xff0d;
-    pub const ESCAPE: u32 = 0xff1b;
-    pub const DELETE: u32 = 0xffff;
     pub const SHIFT_L: u32 = 0xffe1;
     pub const SHIFT_R: u32 = 0xffe2;
     pub const CONTROL_L: u32 = 0xffe3;
@@ -32,18 +29,11 @@ pub mod keysym {
     pub const SUPER_R: u32 = 0xffec;
 }
 
-/// The friendly names (matched case-insensitively).
-const NAMED_KEYS: &[(&str, u32)] = &[
-    ("enter", 0xff0d), ("return", 0xff0d), ("esc", 0xff1b), ("escape", 0xff1b), ("tab", 0xff09), ("space", 0x20), ("backspace", 0xff08),
-    ("delete", 0xffff), ("del", 0xffff), ("insert", 0xff63), ("home", 0xff50), ("end", 0xff57), ("pageup", 0xff55), ("page_up", 0xff55),
-    ("pagedown", 0xff56), ("page_down", 0xff56), ("up", 0xff52), ("down", 0xff54), ("left", 0xff51), ("right", 0xff53), ("menu", 0xff67),
-    ("print", 0xff61), ("capslock", 0xffe5), ("f1", 0xffbe), ("f2", 0xffbf), ("f3", 0xffc0), ("f4", 0xffc1), ("f5", 0xffc2), ("f6", 0xffc3),
-    ("f7", 0xffc4), ("f8", 0xffc5), ("f9", 0xffc6), ("f10", 0xffc7), ("f11", 0xffc8), ("f12", 0xffc9), ("f13", 0xffca), ("f14", 0xffcb),
-    ("f15", 0xffcc), ("f16", 0xffcd), ("f17", 0xffce), ("f18", 0xffcf), ("f19", 0xffd0), ("f20", 0xffd1), ("f21", 0xffd2), ("f22", 0xffd3),
-    ("f23", 0xffd4), ("f24", 0xffd5),
-];
+/// Friendly names the keysym table lacks (matched case-insensitively).
+const NAMED_KEYS: &[(&str, u32)] =
+    &[("enter", 0xff0d), ("esc", 0xff1b), ("del", 0xffff), ("pageup", 0xff55), ("pagedown", 0xff56), ("capslock", 0xffe5)];
 
-/// X keysym names (exact first, then case-insensitive; no two differ only by case): function, keypad, modifier, media and ASCII
+/// X keysym names (matched case-insensitively; no two differ only by case): function, keypad, modifier, media and ASCII
 /// punctuation keys.
 const KEYSYM_NAMES: &[(&str, u32)] = &[
     ("BackSpace", 0xff08), ("Tab", 0xff09), ("Linefeed", 0xff0a), ("Clear", 0xff0b), ("Return", 0xff0d), ("Pause", 0xff13), ("Scroll_Lock", 0xff14),
@@ -121,7 +111,7 @@ fn parse_key_name(name: &str) -> rt::Result<ComboKey> {
         }
         return Ok(ComboKey::Keysym { keysym: keysym_for_code_point(code_point) });
     }
-    let keysym = named(KEYSYM_NAMES, &|known| known == name).or_else(|| named(KEYSYM_NAMES, &|known| known.to_ascii_lowercase() == lower));
+    let keysym = named(KEYSYM_NAMES, &|known| known.to_ascii_lowercase() == lower);
     keysym.map(|keysym| ComboKey::Keysym { keysym }).ok_or_else(|| invalid(format!("Unknown key \"{name}\"")))
 }
 

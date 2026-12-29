@@ -105,6 +105,9 @@ test("an action is checked before anything runs: a misplaced field, a bad value 
     { action: "key", keys: "Return", repeat: 21 },
     // What only the engine knew: no such key, a C1 control character.
     { action: "key", keys: "ctrl+bogus" },
+    // Names every JavaScript object has are no keys either.
+    { action: "key", keys: "constructor" },
+    { action: "key", keys: "toString" },
     { action: "type", text: "next\u0085line" },
     { action: "click", actor: { kind: "chat", threadId: "t1", label: "" } }
   ] as const) {
