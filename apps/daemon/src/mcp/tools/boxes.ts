@@ -80,7 +80,7 @@ import type { BoxExecResult, BoxJobOutput, BoxOutputTail } from "../../boxes/tem
 import { callerHostPath } from "../addressing.ts";
 import { chatCaller, defineTool, DESTRUCTIVE, MUTATING, ownChatClaim, type AnyOrquesterTool, type ApprovalPreview, type CallContext, type ScopeClaim, type ScopeContext, type ThreadCaller } from "../catalog/contract.ts";
 import type { DaemonApi, DaemonChatBox } from "../daemon-api.ts";
-import { daemonError, ToolError, unwrap } from "../errors.ts";
+import { expectOk, ToolError, unwrap } from "../errors.ts";
 import { clipText, MAX_ECHO_CHARS } from "../result.ts";
 
 // ---------------------------------------------------------------------------
@@ -207,8 +207,7 @@ async function getJson<T>(api: DaemonApi, path: string): Promise<T> {
   if (res.status === 404 && !(typeof code === "string" && code.startsWith("BOX"))) {
     throw new ToolError("BOXES_DISABLED", `The Ephemeral AI VMs plugin is not enabled. Ask the owner to turn it on and connect a provider in ${SETUP_HINT}.`);
   }
-  if (res.status >= 400) throw daemonError(res);
-  return res.body as T;
+  return expectOk<T>(res);
 }
 
 // ---------------------------------------------------------------------------
@@ -470,8 +469,7 @@ const createBox = defineTool({
       purposeNote: args.purpose
     };
     const res = await api.request("POST", temporaryBoxRoutes.list, { body });
-    if (res.status >= 400) throw daemonError(res);
-    const created = (res.body as BoxResponse).box;
+    const created = expectOk<BoxResponse>(res).box;
     if (signal.aborted) {
       await abandon(api, created.id, "agent");
       throw new ToolError("CANCELLED", "The call was cancelled; the box was destroyed.");
@@ -517,9 +515,8 @@ const listBoxes = defineTool({
     const [boxes, lends] = await Promise.all([api.request("GET", temporaryBoxRoutes.list), api.request("GET", accountLendRoutes.all)]);
     // No box can be rented, but a chat running in a box may still have lends to see.
     const noRental = (boxes.body as { code?: unknown } | null)?.code === "BOXES_DISABLED";
-    if (boxes.status >= 400 && !noRental) throw daemonError(boxes);
-    if (lends.status >= 400) throw daemonError(lends);
-    let listed = noRental ? [] : (boxes.body as TemporaryBoxesResponse).boxes;
+    let listed = noRental ? [] : expectOk<TemporaryBoxesResponse>(boxes).boxes;
+    const lent = expectOk<AccountLendsResponse>(lends);
     if (listed.some((box) => box.provider === BYO_PROVIDER_ID)) {
       // Machines: an owner's machine shows only while the daemon lists
       // it to this chat (never a Hidden one); a failed read shows none of them.
@@ -527,7 +524,7 @@ const listBoxes = defineTool({
       const visible = new Set(machines.status < 400 ? (machines.body as MachinesResponse).machines.map((machine) => machine.boxId) : []);
       listed = listed.filter((box) => box.provider !== BYO_PROVIDER_ID || visible.has(box.id));
     }
-    return { boxes: listed.map(boxView), lent_accounts: (lends.body as AccountLendsResponse).lends.map(lentView) };
+    return { boxes: listed.map(boxView), lent_accounts: lent.lends.map(lentView) };
   }
 });
 
@@ -701,8 +698,7 @@ const destroyBox = defineTool({
   async run(args, { api, caller }) {
     chatCaller(caller, "destroy_box");
     const res = await api.request("DELETE", temporaryBoxRoutes.box(args.box_id), { query: { reason: "agent" } });
-    if (res.status >= 400) throw daemonError(res);
-    return boxView((res.body as BoxResponse).box);
+    return boxView(expectOk<BoxResponse>(res).box);
   }
 });
 
@@ -736,9 +732,8 @@ function lentView(lend: AccountLendsResponse["lends"][number]): Record<string, u
 async function defaultLendBox(api: DaemonApi, caller: ThreadCaller): Promise<string> {
   if (caller.projectBoxId !== undefined) return caller.projectBoxId;
   const res = await api.request("GET", temporaryBoxRoutes.list);
-  if (res.status >= 400) throw daemonError(res);
   // The route keeps a chat's destroyed boxes on the list.
-  const live = (res.body as TemporaryBoxesResponse).boxes.filter((box) => box.state !== "destroying" && box.state !== "destroy-failed" && box.state !== "destroyed");
+  const live = expectOk<TemporaryBoxesResponse>(res).boxes.filter((box) => box.state !== "destroying" && box.state !== "destroy-failed" && box.state !== "destroyed");
   if (live.length === 1) return live[0]!.id;
   if (live.length === 0) throw new ToolError("LEND_NO_BOX", "This chat has no VM: rent one with create_box first.");
   throw new ToolError("LEND_NO_BOX", `This chat has several VMs: pass box_id (${live.map((box) => box.id).join(", ")}).`);
@@ -835,8 +830,7 @@ const boxLendAccounts = defineTool({
       ...(args.minutes !== undefined ? { minutes: args.minutes } : {})
     };
     const res = await ctx.api.request("POST", accountLendRoutes.preview(boxId), { body });
-    if (res.status >= 400) throw daemonError(res);
-    return lendCard(boxId, res.body as LendAccountsPreviewResponse, args.purpose, caller, ctx.now());
+    return lendCard(boxId, expectOk<LendAccountsPreviewResponse>(res), args.purpose, caller, ctx.now());
   },
   annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
   async run(args, { api, approval, caller }) {
@@ -846,8 +840,7 @@ const boxLendAccounts = defineTool({
     if (!pinned) throw new ToolError("PERMISSION_DENIED", "box_lend_accounts needs the owner's approval on its card.");
     const body: LendAccountsRequest = { accounts: pinned.accounts, minutes: pinned.minutes, purposeNote: args.purpose };
     const res = await api.request("POST", accountLendRoutes.box(pinned.boxId), { body });
-    if (res.status >= 400) throw daemonError(res);
-    const lent = res.body as LendAccountsResponse;
+    const lent = expectOk<LendAccountsResponse>(res);
     return {
       box_id: lent.boxId,
       appdir: lent.appdir,
@@ -883,9 +876,8 @@ const boxReturnAccounts = defineTool({
   async run(args, { api, caller }) {
     const thread = chatCaller(caller, "box_return_accounts");
     const res = await api.request("GET", accountLendRoutes.all);
-    if (res.status >= 400) throw daemonError(res);
     // This chat's own lends: another chat's on the same VM stay.
-    const mine = (res.body as AccountLendsResponse).lends;
+    const mine = expectOk<AccountLendsResponse>(res).lends;
     const boxIds = [...new Set(mine.map((lend) => lend.boxId))];
     const boxId = args.box_id ?? (thread.projectBoxId !== undefined && boxIds.includes(thread.projectBoxId) ? thread.projectBoxId : boxIds.length === 1 ? boxIds[0] : undefined);
     if (boxId === undefined && boxIds.length > 1) throw new ToolError("LEND_NO_BOX", `This chat borrowed on several VMs: pass box_id (${boxIds.join(", ")}).`);
@@ -893,8 +885,7 @@ const boxReturnAccounts = defineTool({
     const named = [...(args.claude ?? []).map((name) => ({ agent: "claude", name })), ...(args.codex ?? []).map((name) => ({ agent: "codex", name }))];
     const targets = named.length === 0 ? onBox : onBox.filter((lend) => named.some(({ agent, name }) => lend.agent === agent && namesLend(lend, name)));
     for (const lend of targets) {
-      const ended = await api.request("DELETE", accountLendRoutes.lend(lend.boxId, lend.id));
-      if (ended.status >= 400) throw daemonError(ended);
+      expectOk(await api.request("DELETE", accountLendRoutes.lend(lend.boxId, lend.id)));
     }
     const notLent = named.filter(({ agent, name }) => !onBox.some((lend) => lend.agent === agent && namesLend(lend, name))).map(({ name }) => name);
     return {

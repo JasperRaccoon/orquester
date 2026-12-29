@@ -49,7 +49,7 @@ import { isRecord } from "@orquester/config/json";
 import { canonicalProject, projectNamesFor } from "../addressing.ts";
 import type { ScopeClaim, ToolCaller } from "../catalog/contract.ts";
 import type { DaemonApi, DaemonResponse } from "../daemon-api.ts";
-import { daemonError, ToolError } from "../errors.ts";
+import { daemonError, expectOk, ToolError } from "../errors.ts";
 import { clipText } from "../result.ts";
 
 // ---------------------------------------------------------------------------
@@ -510,8 +510,7 @@ export async function resolveSavedPrompts(api: DaemonApi, ids: readonly string[]
       found.set(id, null);
       continue;
     }
-    if (res.status >= 400) throw daemonError(res);
-    const prompt = res.body as SavedPrompt | null;
+    const prompt = expectOk<SavedPrompt | null>(res);
     found.set(id, prompt && typeof prompt.body === "string"
       ? { id, title: String(prompt.title ?? ""), body: prompt.body, sha256: sha256(prompt.body) }
       : null);

@@ -90,7 +90,7 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 
 import { chatCaller, closedWorld, defineTool, DESTRUCTIVE, MUTATING, READ_ONLY, type AnyOrquesterTool, type CallContext, type ScopeClaim } from "../catalog/contract.ts";
 import type { DaemonApi, DaemonMethod } from "../daemon-api.ts";
-import { daemonError, ToolError } from "../errors.ts";
+import { expectOk, ToolError } from "../errors.ts";
 import { capText, clipText } from "../result.ts";
 
 // ---------------------------------------------------------------------------
@@ -180,9 +180,7 @@ const knowledgeScope = (reads: ScopeClaim["reads"], writes: boolean): ScopeClaim
 const text = (body: string): CallToolResult => ({ content: [{ type: "text", text: body }] });
 
 async function call<T>(api: DaemonApi, method: DaemonMethod, path: string, opts: { body?: unknown; query?: Record<string, string> } = {}): Promise<T> {
-  const res = await api.request(method, path, opts);
-  if (res.status >= 400) throw daemonError(res);
-  return res.body as T;
+  return expectOk<T>(await api.request(method, path, opts));
 }
 
 /** `?graph=` of a knowledge route: the graph a tool call names; none: the daemon resolves the chat's own. */
@@ -1347,8 +1345,7 @@ const knowledgeInsights = defineTool({
     if (missingRoute(res.status, res.body)) {
       throw new ToolError("NOT_FOUND", "This Orquester server has no insights yet (it predates them): use knowledge_search and knowledge_get.");
     }
-    if (res.status >= 400) throw daemonError(res);
-    return text(renderInsights(res.body as KnowledgeInsightsResponse, refs));
+    return text(renderInsights(expectOk<KnowledgeInsightsResponse>(res), refs));
   }
 });
 

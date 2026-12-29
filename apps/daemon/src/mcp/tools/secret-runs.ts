@@ -38,7 +38,7 @@ import {
 
 import { chatCaller, defineTool, MUTATING, ownChatClaim, READ_ONLY, type AnyOrquesterTool, type ApprovalPreview, type ScopeClaim, type ScopeContext, type ThreadCaller } from "../catalog/contract.ts";
 import type { DaemonApi } from "../daemon-api.ts";
-import { daemonError, ToolError, unwrap } from "../errors.ts";
+import { expectOk, ToolError, unwrap } from "../errors.ts";
 
 const HOST_NAME = "Orquester host";
 /** How long run_with_secrets waits for the run to end by default, in seconds. */
@@ -55,9 +55,7 @@ function storedProject(api: DaemonApi, caller: ThreadCaller): string | null {
 }
 
 async function listFor(api: DaemonApi): Promise<SecretsListResponse> {
-  const res = await api.request("GET", secretsRoutes.list);
-  if (res.status >= 400) throw daemonError(res);
-  return res.body as SecretsListResponse;
+  return expectOk<SecretsListResponse>(await api.request("GET", secretsRoutes.list));
 }
 
 /**
@@ -171,8 +169,7 @@ async function checkRun(args: RunArgs, ctx: ScopeContext): Promise<RunCheck> {
   let machineName = HOST_NAME;
   if (machineId !== null) {
     const res = await ctx.api.request("GET", machineRoutes.machine(machineId));
-    if (res.status >= 400) throw daemonError(res);
-    machineName = (res.body as MachineResponse).machine.name;
+    machineName = expectOk<MachineResponse>(res).machine.name;
   }
   // The engine's own rule (`SecretsService.allows`): it checks again when it starts the run.
   const shape = { command: args.command, machineId, cwd: args.cwd ?? null, envNames: Object.keys(args.env ?? {}), projectPath: project };

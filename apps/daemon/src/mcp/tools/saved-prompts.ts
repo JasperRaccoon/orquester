@@ -50,9 +50,9 @@ import {
 } from "@orquester/api";
 import { canonicalProject, classifyTarget, ownProjectName, projectNamesFor, resolveProject, type CanonicalProject } from "../addressing.ts";
 import type { DaemonApi } from "../daemon-api.ts";
-import { daemonError, ToolError } from "../errors.ts";
+import { expectOk, ToolError } from "../errors.ts";
 import { listSessions } from "../reads.ts";
-import { clipText, fitJsonBytes, MAX_ECHO_CHARS, MAX_RESULT_BYTES, resultBytes } from "../result.ts";
+import { clipText, fitJsonBytes, MAX_RESULT_BYTES, quoted, resultBytes } from "../result.ts";
 import {
   closedWorld,
   defineTool,
@@ -105,8 +105,7 @@ async function listing(api: DaemonApi, place: Place, opts: { readOnly: boolean; 
     ...(opts.withUses === false ? { usedByWorkflows: "omit" as const } : {})
   };
   const res = await api.request("GET", ROUTE, Object.keys(query).length > 0 ? { query: query as Record<string, string> } : undefined);
-  if (res.status >= 400) throw daemonError(res);
-  const body = res.body as Partial<SavedPromptListResponse> | null;
+  const body = expectOk<Partial<SavedPromptListResponse> | null>(res);
   return { prompts: Array.isArray(body?.prompts) ? body.prompts : [], ...(typeof body?.projectRepoKey === "string" && body.projectRepoKey ? { projectRepoKey: body.projectRepoKey } : {}) };
 }
 
@@ -117,7 +116,7 @@ async function findPrompt(api: DaemonApi, place: Place, id: string): Promise<Sav
     const where = place.projectPath ? `the global prompts or ${place.label}'s` : "the global prompts";
     throw new ToolError(
       "SAVED_PROMPT_NOT_FOUND",
-      `No saved prompt with id ${JSON.stringify(clipText(id, MAX_ECHO_CHARS))} among ${where}; list_saved_prompts shows the ids — pass the prompt's project.`
+      `No saved prompt with id ${quoted(id)} among ${where}; list_saved_prompts shows the ids — pass the prompt's project.`
     );
   }
   return prompt;
@@ -580,9 +579,7 @@ const updateSavedPrompts = defineTool({
         ...(args.pinned !== undefined ? { pinned: args.pinned } : {})
       };
       const res = await ctx.api.request("POST", ROUTE, { body });
-      if (res.status >= 400) throw daemonError(res);
-      const made = res.body as SavedPrompt;
-      return written(made, place, ctx);
+      return written(expectOk<SavedPrompt>(res), place, ctx);
     }
     const id = prompt!.id;
     // The uses this call was judged on (its card's, or the Act the recheck confirmed), re-checked by
@@ -597,7 +594,7 @@ const updateSavedPrompts = defineTool({
     if (args.action === "delete") {
       const res = await ctx.api.request("DELETE", `${ROUTE}/${encodeURIComponent(id)}`, expected ? { query: { expectWorkflowUses: expected.join(",") } } : undefined);
       usesStale(res);
-      if (res.status >= 400) throw daemonError(res);
+      expectOk(res);
       return { deleted: true, id };
     }
     const patch: UpdateSavedPromptRequest = {
@@ -610,9 +607,8 @@ const updateSavedPrompts = defineTool({
     };
     const res = await ctx.api.request("PUT", `${ROUTE}/${encodeURIComponent(id)}`, { body: patch });
     usesStale(res);
-    if (res.status >= 400) throw daemonError(res);
     const updated: SavedPrompt = {
-      ...(res.body as SavedPrompt),
+      ...expectOk<SavedPrompt>(res),
       ...(prompt!.usedByWorkflows ? { usedByWorkflows: prompt!.usedByWorkflows } : {}),
       ...(target.usesUnknown ? { usesUnknown: true as const } : {})
     };

@@ -14,7 +14,7 @@ import {
 } from "@orquester/api/agent-chat";
 import { recordOrUndefined as asRecord } from "@orquester/config/json";
 import type { DaemonApi } from "../daemon-api.ts";
-import { daemonError, ToolError } from "../errors.ts";
+import { expectOk, ToolError } from "../errors.ts";
 import { requireChatSession } from "../reads.ts";
 import { clipText, MAX_ECHO_CHARS, MAX_RESULT_BYTES, resultBytes } from "../result.ts";
 import { defineTool, READ_ONLY, type AnyOrquesterTool } from "../catalog/contract.ts";
@@ -63,9 +63,9 @@ async function streamedOutput(api: DaemonApi, sessionId: string, itemId: string,
     query: { offset: String(Math.min(window.offset, THREAD_ITEM_OUTPUT_MAX_BYTES + 1)), maxBytes: String(window.maxBytes) }
   });
   if (res.status === 404) return null;
-  if (res.status >= 400) throw daemonError(res);
-  if (isThreadItemOutputWindow(res.body)) return { window: res.body };
-  const body = asRecord(res.body);
+  const answer = expectOk(res);
+  if (isThreadItemOutputWindow(answer)) return { window: answer };
+  const body = asRecord(answer);
   if (typeof body?.output !== "string" || typeof body.complete !== "boolean" || typeof body.truncated !== "boolean") {
     throw new ToolError("INTERNAL", "Expected a tool call's streamed output.");
   }
@@ -179,8 +179,7 @@ async function toolOutput(api: DaemonApi, args: { sessionId: string; itemId: str
   if (res.status === 404) {
     throw new ToolError("NOT_FOUND", `No item "${clipText(args.itemId, MAX_ECHO_CHARS)}" in this session: it is gone, or it never existed. Item ids come from read_transcript — a tool row's outputItemId.`);
   }
-  if (res.status >= 400) throw daemonError(res);
-  const item = (res.body as Partial<ThreadItemResponse> | null)?.item;
+  const item = expectOk<Partial<ThreadItemResponse> | null>(res)?.item;
   if (!isThreadItem(item)) throw new ToolError("INTERNAL", "Expected a thread item.");
   const output = await itemOutput(api, args.sessionId, item, args);
   if ("window" in output) return windowPage(args, output, budget);

@@ -73,8 +73,7 @@ async function projectSummary(api: DaemonApi, target: Target): Promise<ProjectSu
 async function readVault(api: DaemonApi, workspace: string, repoKey: string): Promise<SecretVaultDetail | null> {
   const res = await api.request("GET", secretFilesRoutes.vault, { query: { workspace, repoKey } });
   if (res.status === 404 && (res.body as { code?: unknown } | null)?.code === "VAULT_NOT_FOUND") return null;
-  if (res.status >= 400) throw daemonError(res);
-  return (res.body as SecretVaultResponse).vault;
+  return expectOk<SecretVaultResponse>(res).vault;
 }
 
 /** Whether the Secret files plugin is on; null when the plugin list could not be read. */
