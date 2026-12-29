@@ -9,6 +9,7 @@ use rt_core::promise::all_settled;
 use rt_core::runtime::run_test;
 use rt_core::time::{set_timeout, sleep};
 use rt_core::{Deferred, Error, Result, spawn};
+use rt_process::dns::{LookupAddress, LookupFunction};
 use rt_process::net;
 use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
@@ -150,6 +151,23 @@ fn keep_alive_reuses_connections() {
         global_agent().destroy();
         server.close().await.unwrap();
         log.say("closed");
+    });
+}
+
+/// The agent's `lookup` alone says where a host is: a pinned address is never resolved again.
+#[test]
+fn an_agent_with_a_lookup_connects_where_it_says() {
+    run_test(false, async {
+        let server = create_server(|_, res| res.end_with("here"));
+        listen(&server).await;
+        let lookup: LookupFunction = Rc::new(|host, _| {
+            assert_eq!(host, "pinned.invalid");
+            Box::pin(async { Ok(vec![LookupAddress { address: "127.0.0.1".into(), family: 4 }]) })
+        });
+        let agent = Agent::new(AgentOptions { lookup: Some(lookup), ..Default::default() });
+        let options = RequestOptions { host: Some("pinned.invalid".into()), agent: (&agent).into(), ..at(&server) };
+        assert!(ask(options, None).await.contains("\"text\":\"here\""));
+        server.close().await.unwrap();
     });
 }
 
