@@ -16,12 +16,12 @@
 //
 // The summary (`summarize`) is built here and never delegates to `engine.summarize` — the routes'
 // `summarizeWorkflow` delegates TO the engine, which calls this builder; a builder that called back
-// would recurse (the engine refuses the loop and throws).
+// would recurse without end.
 //
 // Trigger state changes without a definition change (a scheduler reconcile computing `nextRunAt`
 // after the edit's own `workflow.upserted` went out, a poll starting or stopping to fail): a small
 // watcher republishes `workflow.upserted` when a workflow's (nextRunAt, lastError) moved — after
-// every definition change once the scheduler settled, and every `triggerStateIntervalMs`. Never on
+// every definition change once the scheduler settled, and every `TRIGGER_STATE_CHECK_MS`. Never on
 // `lastPollAt` alone, which moves every minute per trigger.
 
 import {
@@ -107,8 +107,6 @@ export interface WorkflowDaemon {
   events: Pick<Broadcaster, "publish">;
   /** The rail row: the ONE builder (never `summarizeWorkflow`, which delegates back to the engine). */
   summarize(workflow: Workflow): WorkflowSummary;
-  /** Live trigger state of one trigger node (schedule: nextRunAt; git: lastPollAt / lastError). */
-  triggerState(workflowId: string, nodeId: string): TriggerState | undefined;
   /** After `agentChat.init()`, with the daemon's own client: resume, run, then arm the triggers. */
   start(api: DaemonApi): Promise<void>;
   /**
@@ -132,6 +130,7 @@ export function createWorkflowDaemon(deps: WorkflowDaemonDeps): WorkflowDaemon {
   let attachedApi: DaemonApi | null = null;
   const validationCatalog = createValidationCatalog({ api: () => attachedApi, logger });
 
+  /** Live trigger state of one trigger node (schedule: nextRunAt; git: lastPollAt / lastError). */
   const triggerState = (workflowId: string, nodeId: string): TriggerState | undefined => {
     const schedule = scheduler?.triggerState(workflowId, nodeId) ?? null;
     const git = poller?.triggerState(workflowId, nodeId) ?? null;
@@ -257,7 +256,6 @@ export function createWorkflowDaemon(deps: WorkflowDaemonDeps): WorkflowDaemon {
     scheduler: theScheduler,
     poller: thePoller,
     summarize,
-    triggerState,
     validationCatalog,
     async start(api: DaemonApi): Promise<void> {
       if (started || stopped) return;
@@ -280,14 +278,15 @@ export function createWorkflowDaemon(deps: WorkflowDaemonDeps): WorkflowDaemon {
       // The agent catalogue moves with the registry (an install, an update) and the provider
       // snapshots (a probe): read it again at once, then re-judge the rows — the rail's problem
       // chips follow without waiting out the refresh window.
-      const offCatalog = api.subscribe?.((event) => {
-        if (event.channel !== "registry" || (event.type !== "agent.providers.changed" && event.type !== "registry.changed")) return;
-        validationCatalog.expire();
-        void validationCatalog.ready().then(() => {
-          if (!stopped) checkTriggerState();
-        });
-      });
-      if (offCatalog) unsubscribeDefinitions.push(offCatalog);
+      unsubscribeDefinitions.push(
+        api.subscribe((event) => {
+          if (event.channel !== "registry" || (event.type !== "agent.providers.changed" && event.type !== "registry.changed")) return;
+          validationCatalog.expire();
+          void validationCatalog.ready().then(() => {
+            if (!stopped) checkTriggerState();
+          });
+        })
+      );
       checkTriggerState();
       watcherStopped = false;
       armWatcher();

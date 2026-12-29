@@ -29,7 +29,6 @@ import type {
   WorkflowRun,
   WorkflowStepReport,
   WorkflowRunSummary,
-  WorkflowSecretName,
   WorkflowSummary,
   WorkflowTriggerPayload
 } from "@orquester/api";
@@ -71,14 +70,10 @@ export interface WorkflowStore {
 // Secrets (secrets.ts)
 // ---------------------------------------------------------------------------
 
+/** What the engine reads of the secrets. */
 export interface SecretStore {
-  /** Names only — values never leave the daemon. */
-  list(workflowId?: string): WorkflowSecretName[];
   /** name -> value, a workflow's own secrets shadowing global ones. Engine-internal only. */
   resolve(workflowId: string): Record<string, string>;
-  set(name: string, value: string, workflowId?: string): Promise<void>;
-  delete(name: string, workflowId?: string): Promise<boolean>;
-  deleteForWorkflow(workflowId: string): Promise<void>;
 }
 
 /** Replaces every secret value (≥ 4 chars) with `«secret:NAME»`, deep through JSON values. */
@@ -608,7 +603,6 @@ export interface EngineServices {
   projects: ProjectOps;
   prompts: PromptRenderer;
   store: WorkflowStore;
-  /** Starts a child run (sub-workflow block) and resolves when it ends. */
   /**
    * Start the child run of one attempt of a Run workflow block — idempotent per (parent run, block,
    * `attempt`): the child's id is derived from them, and asking again returns the run that exists.
