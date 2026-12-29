@@ -429,14 +429,13 @@ fn f08_plan_agent_turn_emits_no_proposal() {
 /// 09: session.compacted becomes thread.state.changed {compacted}
 #[test]
 fn f09_session_compacted_becomes_a_thread_state() {
-    let run = replay("09-summarize-idle-and-while-busy.ndjson");
-    let mut compacted = of_type(&run.events, "thread.state.changed");
+    let events = replay("09-summarize-idle-and-while-busy.ndjson").events;
+    let mut compacted = of_type(&events, "thread.state.changed");
     compacted.retain(|event| event["payload"]["state"] == "compacted");
     assert!(!compacted.is_empty());
     // The event carries only `{sessionID}`: no before/after token counts exist.
     assert!(lacks(&compacted[0], "beforeTokens"));
     assert!(lacks(&compacted[0], "afterTokens"));
-    assert!(run.signals.contains(&NormalizerSignal::Compacted));
 }
 
 /// 11: command.executed becomes a completed activity row
@@ -1052,6 +1051,31 @@ fn deleted_child_ends_stopped() {
     assert_eq!(task_rows(&deleted), ["task.completed:stopped"]);
     assert!(!has_live_child_agents(&run.state));
     assert_eq!(run.feed(&[busy_of("ses_child")]), []);
+}
+
+/// the child of a thread that has launched 600 before it still ends with its idle
+#[test]
+fn child_after_600_others_ends_with_its_idle() {
+    let mut run = live_session("ses_parent");
+    let launch = |child_id: &str| {
+        child_launch(ChildLaunchInput {
+            session_id: "ses_parent",
+            child_id,
+            call_id: &format!("call_{child_id}"),
+            description: "list files",
+            prompt: None,
+            background: true,
+        })
+    };
+    let idle_of = |session_id: &str| frame(json!({ "type": "session.idle", "properties": { "sessionID": session_id } }));
+    for index in 0..600 {
+        let child_id = format!("ses_{index}");
+        run.feed(&frames![launch(&child_id), idle_of(&child_id)]);
+    }
+    run.feed(&frames![launch("ses_last"), busy_of("ses_last")]);
+    assert!(has_live_child_agents(&run.state));
+    assert_eq!(task_rows(&run.feed(&[idle_of("ses_last")])), ["task.completed:completed"]);
+    assert!(!has_live_child_agents(&run.state));
 }
 
 /// no result after a run the host stopped

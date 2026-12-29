@@ -513,7 +513,7 @@ test("08: an `agent: \"plan\"` turn emits no proposal event of any kind", () => 
 });
 
 test("09: session.compacted becomes thread.state.changed {compacted}", () => {
-  const { events, signals } = replay("09-summarize-idle-and-while-busy.ndjson");
+  const { events } = replay("09-summarize-idle-and-while-busy.ndjson");
   const compacted = eventsOfType(events, "thread.state.changed").filter(
     (event) => event.payload.state === "compacted"
   );
@@ -521,7 +521,6 @@ test("09: session.compacted becomes thread.state.changed {compacted}", () => {
   // The event carries only `{sessionID}` — no before/after token counts exist.
   assert.equal(compacted[0]?.payload.beforeTokens, undefined);
   assert.equal(compacted[0]?.payload.afterTokens, undefined);
-  assert.ok(signals.some((signal) => signal.kind === "compacted"));
 });
 
 test("11: command.executed becomes a completed activity row", () => {
@@ -1217,6 +1216,20 @@ test("a child whose session is deleted while it works ends stopped, and its late
   assert.deepEqual(taskRows(deleted), ["task.completed:stopped"]);
   assert.equal(hasLiveChildAgents(run.state), false);
   assert.deepEqual(feed(run, [busyOf("ses_child")]).flat(), []);
+});
+
+test("the child of a thread that has launched 600 before it still ends with its idle", () => {
+  const run = liveSession("ses_parent");
+  const launch = (childId: string) =>
+    childLaunch({ sessionId: "ses_parent", childId, callId: `call_${childId}`, description: "list files", background: true });
+  const idleOf = (sessionID: string): OpenCodeRawEvent => ({ type: "session.idle", properties: { sessionID } });
+  for (let index = 0; index < 600; index += 1) {
+    feed(run, [...launch(`ses_${index}`), idleOf(`ses_${index}`)]);
+  }
+  feed(run, [...launch("ses_last"), busyOf("ses_last")]);
+  assert.equal(hasLiveChildAgents(run.state), true);
+  assert.deepEqual(taskRows(feed(run, [idleOf("ses_last")]).flat()), ["task.completed:completed"]);
+  assert.equal(hasLiveChildAgents(run.state), false);
 });
 
 test("no result after a run the host stopped", () => {

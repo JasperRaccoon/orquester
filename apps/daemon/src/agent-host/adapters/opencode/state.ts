@@ -218,54 +218,12 @@ export function finalOutputRemainder(mark: string, final: string): string {
   return `${at === -1 ? "" : final.slice(at + anchor.length)}${pointer}`;
 }
 
-/** How much of the mark's end the overlap search looks for first. */
-const OVERLAP_ANCHOR_CHARS = 256;
-/** How many places it tries before the linear pass answers instead. */
-const OVERLAP_ANCHOR_TRIES = 16;
-
 /**
- * The length of the longest suffix of `left` that is a prefix of `right`.
- *
- * Every such suffix at least {@link OVERLAP_ANCHOR_CHARS} long ends with
- * `left`'s last that-many characters, so a native `lastIndexOf` finds where it
- * can end — the rightmost place first, the longest — and one native comparison
- * confirms it: tens of microseconds on a 30 000-character window, where a
- * loop over its characters costs a millisecond. A shorter one is looked for
- * directly. An output that repeats itself can offer many places to try; past
- * {@link OVERLAP_ANCHOR_TRIES} the linear pass ({@link borderOverlap}) answers,
- * so no window costs more than that.
+ * The length of the longest suffix of `left` that is a prefix of `right`, by
+ * Knuth-Morris-Pratt: linear in the window whatever the output, where trying
+ * each overlap in turn is quadratic on one that repeats itself.
  */
 function suffixPrefixOverlap(left: string, right: string): number {
-  const size = Math.min(left.length, right.length);
-  if (size === 0) {
-    return 0;
-  }
-  const anchorLength = Math.min(OVERLAP_ANCHOR_CHARS, size);
-  const anchor = left.slice(left.length - anchorLength);
-  let at = right.lastIndexOf(anchor, size - anchorLength);
-  for (let tries = 0; at !== -1; tries += 1) {
-    if (tries === OVERLAP_ANCHOR_TRIES) {
-      return borderOverlap(left, right);
-    }
-    if (left.endsWith(right.slice(0, at + anchorLength))) {
-      return at + anchorLength;
-    }
-    at = at === 0 ? -1 : right.lastIndexOf(anchor, at - 1);
-  }
-  for (let length = anchorLength - 1; length > 0; length -= 1) {
-    if (left.endsWith(right.slice(0, length))) {
-      return length;
-    }
-  }
-  return 0;
-}
-
-/**
- * {@link suffixPrefixOverlap} by Knuth-Morris-Pratt: linear in the window
- * whatever the output, where trying each overlap in turn is quadratic on one
- * that repeats itself.
- */
-function borderOverlap(left: string, right: string): number {
   const size = Math.min(left.length, right.length);
   if (size === 0) {
     return 0;
@@ -440,8 +398,6 @@ export interface OpenCodePromptAdmission {
   turnId: string;
   /** The client-minted user message id; `prompt_async` answers 204 with no id. */
   messageId: string;
-  /** A `session.command` turn is bounded by the user-message receipt, not a submit cap. */
-  requiresMessageReceipt: boolean;
   messageObserved: boolean;
   busyObserved: boolean;
   accepted: boolean;
@@ -450,7 +406,6 @@ export interface OpenCodePromptAdmission {
   idleDuringAdmission?: { turnId: string; raw: unknown };
   priorIdle?: { turnId: string; raw: unknown };
   priorAwaitingBusy: boolean;
-  recoveryRaw?: unknown;
   recovering: boolean;
 }
 
@@ -461,7 +416,6 @@ export interface OpenCodeIdleReconciliation {
   raw: unknown;
   warned: boolean;
   dirty: boolean;
-  running: boolean;
   cancelled: boolean;
 }
 
@@ -572,16 +526,6 @@ export interface OpenCodeChildAgent {
    */
   launchId?: string;
   revivals?: number;
-  /**
-   * The launch the run's start row named, as the adapter wrote it — the
-   * provider's call, a relaunch's id, or `opencode-child:<session id>` for a
-   * child no part had named yet. Every start this adapter writes names one
-   * (`emitTaskStarted` always sets it), so the seed `settleChildSurvival`
-   * would write for a run whose start named none is defensive and unreachable
-   * today: these records never outlive the host, and an older log's runs are
-   * the host's first load's (`legacyLaunchStarts`).
-   */
-  startLaunchId?: string;
   /**
    * The child's calls still open — a `pending` or `running` frame and no
    * terminal one yet — keyed by call id, each as its newest row was written.
@@ -720,8 +664,6 @@ export interface OpenCodeSessionState {
    * context full — and opens the woken turn.
    */
   hostCompacting: boolean;
-  activeAgent?: string;
-  activeVariant?: string;
   /**
    * An interrupt is under way: a Stop from its first settle to its end, a
    * failed admission's abort. What reaches the thread meanwhile may come from
@@ -806,8 +748,6 @@ export interface OpenCodeSessionState {
    * elsewhere meanwhile leaves the set with no row: it never had a card.
    */
   heldRequestIds: Set<string>;
-  /** Child-session request ids awaiting an ancestry probe. */
-  requestRelationRetries: Set<string>;
 
   /**
    * Last `session.error` text for the active turn. A single bad model produces
@@ -858,7 +798,6 @@ export function createSessionState(input: {
     emittedTerminalRequestIds: new Set(),
     autoRepliedRequestIds: new Set(),
     heldRequestIds: new Set(),
-    requestRelationRetries: new Set(),
     stopped: false
   };
 }
@@ -945,18 +884,8 @@ export function claimPrompt(state: OpenCodeSessionState, promptId: string): void
  * or from a later ancestry lookup after a reconnect.
  */
 export function addRelatedSession(state: OpenCodeSessionState, sessionId: string): void {
-  if (state.relatedSessionIds.size < 512) {
-    state.relatedSessionIds.add(sessionId);
-  }
+  state.relatedSessionIds.add(sessionId);
   if (state.activeTurnId !== undefined && state.turnTokenUsage !== undefined) {
     state.turnTokenUsage.hasSubagents = true;
   }
-}
-
-/** A message id whose role is known; `undefined` while it is still unseen. */
-export function messageRoleForPart(
-  state: OpenCodeSessionState,
-  part: { messageID: string }
-): OpenCodeMessageRole | undefined {
-  return state.messageRoleById.get(part.messageID);
 }

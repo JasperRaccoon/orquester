@@ -196,8 +196,8 @@ fn window_overlap(mark: &str, body: &str) -> usize {
 }
 
 /// The length in bytes of the longest suffix of `left` that is a prefix of `right` and that `accept` takes, 0 for none, by
-/// Knuth-Morris-Pratt: linear in the window whatever the output. TS first tries `lastIndexOf` on the mark's end, which answers the
-/// same and is only faster in V8. An overlap starts and ends on a character of both, so the byte offset cuts none.
+/// Knuth-Morris-Pratt: linear in the window whatever the output. An overlap starts and ends on a character of both, so the byte
+/// offset cuts none.
 fn suffix_prefix_overlap(left: &str, right: &str, accept: impl Fn(usize) -> bool) -> usize {
     let (left, right) = (left.as_bytes(), right.as_bytes());
     let size = left.len().min(right.len());
@@ -359,8 +359,6 @@ pub struct OpenCodePromptAdmission {
     pub turn_id: String,
     /// The client-minted user message id; `prompt_async` answers 204 with no id.
     pub message_id: String,
-    /// A `session.command` turn is bounded by the user-message receipt, not a submit cap.
-    pub requires_message_receipt: bool,
     pub message_observed: bool,
     pub busy_observed: bool,
     pub accepted: bool,
@@ -369,7 +367,6 @@ pub struct OpenCodePromptAdmission {
     pub idle_during_admission: Option<OpenCodeAdmissionIdle>,
     pub prior_idle: Option<OpenCodeAdmissionIdle>,
     pub prior_awaiting_busy: bool,
-    pub recovery_raw: Option<Value>,
     pub recovering: bool,
 }
 
@@ -381,7 +378,6 @@ pub struct OpenCodeIdleReconciliation {
     pub raw: Value,
     pub warned: bool,
     pub dirty: bool,
-    pub running: bool,
     pub cancelled: bool,
 }
 
@@ -458,10 +454,6 @@ pub struct OpenCodeChildAgent {
     /// `opencode-child:<session id>`, on that start alone.)
     pub launch_id: Option<String>,
     pub revivals: Option<i64>,
-    /// The launch the run's start row named, as the adapter wrote it: the provider's call, a relaunch's id, or
-    /// `opencode-child:<session id>` for a child no part had named yet. Every start this adapter writes names one, so the seed
-    /// `settleChildSurvival` would write for a run whose start named none is defensive.
-    pub start_launch_id: Option<String>,
     /// The child's calls still open (a `pending` or `running` frame and no terminal one yet) keyed by call id, each as its newest row
     /// was written. Only a rewind reads it (`closeChildWorkLeftBehind` in `normalize.rs`): once the thread is on the fork, the
     /// child's frames are a foreign session's and are dropped, so the ones that would close these never land. The newest
@@ -563,8 +555,6 @@ pub struct OpenCodeSessionState {
     /// only once the compaction's run has ended. Its summary is no reply, and opens no turn (`claimReply`). A summary written while it
     /// is down and no turn runs is a run's own compaction, and opens the woken turn.
     pub host_compacting: bool,
-    pub active_agent: Option<String>,
-    pub active_variant: Option<String>,
     /// An interrupt is under way: a Stop from its first settle to its end, a failed admission's abort. What reaches the thread
     /// meanwhile may come from a run the abort is about to end, so a request is held until it is over (`holdsRequests` in
     /// `normalize.rs`). Set by `session.rs`'s `asInterrupt`.
@@ -616,8 +606,6 @@ pub struct OpenCodeSessionState {
     /// answered, only once the server has said whether their asker still waits (`holdsRequests` in `normalize.rs`, `judgeHeldRequest`
     /// in `session.rs`). A request answered elsewhere meanwhile leaves the set with no row: it never had a card.
     pub held_request_ids: IndexSet<String>,
-    /// Child-session request ids awaiting an ancestry probe.
-    pub request_relation_retries: IndexSet<String>,
 
     /// Last `session.error` text for the active turn. A single bad model produces **three** frames, two with a full bun stack trace
     /// (fixtures README observation 13): consecutive duplicates are collapsed.
@@ -654,8 +642,6 @@ pub fn create_session_state(input: CreateSessionStateInput) -> OpenCodeSessionSt
         claimed_prompt_ids: IndexSet::new(),
         parent_busy: false,
         host_compacting: false,
-        active_agent: None,
-        active_variant: None,
         interrupting: false,
         interrupted_turn_id: None,
         failed_stop_turn_id: None,
@@ -677,7 +663,6 @@ pub fn create_session_state(input: CreateSessionStateInput) -> OpenCodeSessionSt
         emitted_terminal_request_ids: IndexSet::new(),
         auto_replied_request_ids: IndexSet::new(),
         held_request_ids: IndexSet::new(),
-        request_relation_retries: IndexSet::new(),
         last_session_error_message: None,
         last_emitted_title: None,
         stopped: false,
@@ -746,17 +731,10 @@ pub fn claim_prompt(state: &mut OpenCodeSessionState, prompt_id: &str) {
 /// Record a child session of this thread. A child seen during a live turn means that turn used subagents, whether the relation came
 /// from `session.created` or from a later ancestry lookup after a reconnect.
 pub fn add_related_session(state: &mut OpenCodeSessionState, session_id: &str) {
-    if state.related_session_ids.len() < 512 {
-        state.related_session_ids.insert(session_id.to_owned());
-    }
+    state.related_session_ids.insert(session_id.to_owned());
     if let (Some(_), Some(usage)) = (&state.active_turn_id, &mut state.turn_token_usage) {
         usage.has_subagents = true;
     }
-}
-
-/// The role of the message a part belongs to; `None` while it is still unseen.
-pub fn message_role_for_part(state: &OpenCodeSessionState, message_id: &str) -> Option<OpenCodeMessageRole> {
-    state.message_role_by_id.get(message_id).copied()
 }
 
 #[cfg(test)]
