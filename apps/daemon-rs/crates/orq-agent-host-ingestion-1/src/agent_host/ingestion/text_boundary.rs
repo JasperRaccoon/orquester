@@ -7,6 +7,7 @@
 //! the harder bound.
 
 use rt::{re, str16};
+use std::borrow::Cow;
 
 /// What [`split_buffered_text`] answers: `ready` + `rest` is the whole text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -78,10 +79,17 @@ pub fn has_renderable_text(value: Option<&str>) -> bool {
     value.is_some_and(|value| !str16::trim(value).is_empty())
 }
 
+/// The first `units` UTF-16 units of a longer text, one fewer when the cut would keep the high half of a surrogate pair, which is no
+/// character.
+pub fn head_of_text(value: &str, units: usize) -> Cow<'_, str> {
+    let splits_pair = str16::char_code_at(value, units - 1).is_some_and(|last| (0xd800..=0xdbff).contains(&last));
+    str16::slice(value, 0, if splits_pair { units - 1 } else { units } as i64)
+}
+
 /// T3's activity-detail cap, applied to every free-text field that reaches a row. `limit` counts UTF-16 units; `None` is 180.
 pub fn truncate_detail(value: &str, limit: Option<usize>) -> String {
     let limit = limit.unwrap_or(180);
-    if str16::len(value) > limit { format!("{}...", str16::slice(value, 0, limit as i64 - 3)) } else { value.to_owned() }
+    if str16::len(value) > limit { format!("{}...", head_of_text(value, limit - 3)) } else { value.to_owned() }
 }
 
 #[cfg(test)]

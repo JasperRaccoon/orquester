@@ -527,6 +527,17 @@ describe("tool progress, denials and diagnostics (catch-all)", () => {
     assert.equal(row.summary, "Bash");
   });
 
+  it("a row's label and detail are never cut through a surrogate pair", () => {
+    // One pair straddles the label's cut (117 units), the other the detail's (177).
+    const head = "w".repeat(116);
+    const middle = "m".repeat(58);
+    const [row] = runtimeEventToActivities(
+      runtimeEvent("runtime.warning", { message: `${head}😀${middle}😀 after` })
+    );
+    assert.equal(row!.summary, `${head}...`);
+    assert.equal(payloadOf(row!).message, `${head}😀${middle}...`);
+  });
+
   it("runtime.error keeps its class; runtime.warning uses the message as the label", () => {
     const [error] = runtimeEventToActivities(
       runtimeEvent("runtime.error", { message: "boom", class: "provider_error" })

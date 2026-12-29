@@ -21,7 +21,7 @@
 use crate::agent_host::ingestion::message_ids::{
     goal_progress_activity_id, task_progress_activity_id, task_usage_activity_id, tool_progress_activity_id,
 };
-use crate::agent_host::ingestion::text_boundary::truncate_detail;
+use crate::agent_host::ingestion::text_boundary::{head_of_text, truncate_detail};
 use indexmap::IndexSet;
 use orq_agent_host_orchestration_2::agent_host::orchestration::events::{
     CancelledRequestInput, CancelledRequestKind, cancelled_request_activity,
@@ -135,8 +135,8 @@ fn linkage_of<T: Serialize>(payload: &T) -> Map<String, Value> {
 }
 
 /// An agent's launch prompt as its `task.started` row keeps it: the provider's text as it came, whole up to
-/// [`TASK_PROMPT_MAX_CHARS`], and past it the head (one unit shorter when the cut would keep the high half of a surrogate pair, which is no
-/// character) marked `promptTruncated`. A blank prompt is no prompt: the drill-in shows nothing rather than an empty block.
+/// [`TASK_PROMPT_MAX_CHARS`], and past it the head ([`head_of_text`]) marked `promptTruncated`. A blank prompt is no prompt: the drill-in
+/// shows nothing rather than an empty block.
 fn task_prompt_fields(prompt: Option<&str>) -> Map<String, Value> {
     let Some(prompt) = prompt.filter(|prompt| !str16::trim(prompt).is_empty()) else {
         return Map::new();
@@ -144,8 +144,7 @@ fn task_prompt_fields(prompt: Option<&str>) -> Map<String, Value> {
     if str16::len(prompt) <= TASK_PROMPT_MAX_CHARS {
         return Fields::default().set("prompt", prompt).0;
     }
-    let splits_pair = str16::char_code_at(prompt, TASK_PROMPT_MAX_CHARS - 1).is_some_and(|last| (0xd800..=0xdbff).contains(&last));
-    let head = str16::slice(prompt, 0, if splits_pair { TASK_PROMPT_MAX_CHARS - 1 } else { TASK_PROMPT_MAX_CHARS } as i64);
+    let head = head_of_text(prompt, TASK_PROMPT_MAX_CHARS);
     Fields::default().set("prompt", head.as_ref()).set("promptTruncated", &true).0
 }
 

@@ -60,7 +60,7 @@ import {
   taskUsageActivityId,
   toolProgressActivityId
 } from "./message-ids.ts";
-import { truncateDetail } from "./text-boundary.ts";
+import { headOfText, truncateDetail } from "./text-boundary.ts";
 
 /**
  * Rewrite a provider's native request type to the canonical approval kind.
@@ -161,8 +161,7 @@ export function taskLinkageActivityFields(
 /**
  * An agent's launch prompt as its `task.started` row keeps it: the
  * provider's text as it came, whole up to {@link TASK_PROMPT_MAX_CHARS}, and
- * past it the head — one unit shorter when the cut would keep the high half of
- * a surrogate pair, which is no character — marked `promptTruncated`. A blank
+ * past it the head ({@link headOfText}) marked `promptTruncated`. A blank
  * prompt is no prompt: the drill-in shows nothing rather than an empty block.
  */
 function taskPromptFields(prompt: string | undefined): Record<string, unknown> {
@@ -172,9 +171,7 @@ function taskPromptFields(prompt: string | undefined): Record<string, unknown> {
   if (prompt.length <= TASK_PROMPT_MAX_CHARS) {
     return { prompt };
   }
-  const last = prompt.charCodeAt(TASK_PROMPT_MAX_CHARS - 1);
-  const splitsPair = last >= 0xd800 && last <= 0xdbff;
-  const head = prompt.slice(0, splitsPair ? TASK_PROMPT_MAX_CHARS - 1 : TASK_PROMPT_MAX_CHARS);
+  const head = headOfText(prompt, TASK_PROMPT_MAX_CHARS);
   // Own the bytes: an agent's start row is never evicted from the fold, and a
   // slice can retain the whole source string in V8 for as long as it lives.
   return { prompt: Array.from(head).join(""), promptTruncated: true };

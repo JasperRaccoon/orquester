@@ -456,6 +456,16 @@ fn only_agent_owned_tool_heartbeats_persist() {
     assert_eq!(row.summary, "Bash");
 }
 
+/// "a row's label and detail are never cut through a surrogate pair"
+#[test]
+fn a_rows_label_and_detail_are_never_cut_through_a_surrogate_pair() {
+    // One pair straddles the label's cut (117 units), the other the detail's (177).
+    let (head, middle) = ("w".repeat(116), "m".repeat(58));
+    let row = row("runtime.warning", json!({ "message": format!("{head}😀{middle}😀 after") }));
+    assert_eq!(row.summary, format!("{head}..."));
+    assert_eq!(text(&row, "message"), Some(format!("{head}😀{middle}...").as_str()));
+}
+
 /// "runtime.error keeps its class; runtime.warning uses the message as the label"
 #[test]
 fn runtime_error_keeps_its_class_and_runtime_warning_uses_the_message_as_the_label() {
