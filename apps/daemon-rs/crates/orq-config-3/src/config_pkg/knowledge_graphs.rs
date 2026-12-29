@@ -1,8 +1,8 @@
 //! Port of packages/config/src/knowledge-graphs.ts
 //!
 //! The Knowledge Graph plugin's graphs: several independent knowledge bases side by side. Each graph's directory holds its own
-//! record, `graph.json` (`knowledge_graph_record_path`), so there is no central list to lose. The id format is MIRRORED from
-//! `packages/api/src/knowledge.ts`; keep them in step.
+//! record, `graph.json` (`knowledge_graph_record_path`), so there is no central list to lose. `orq-api-4`'s `knowledge.rs`
+//! re-exports the id format and the root graph's id.
 //!
 //! A field a newer build added survives this build's rewrite. A record this build cannot read is an error: the daemon moves the file
 //! aside and brings the graph back private (it fails closed) rather than writing over it. Any change to an existing field's TYPE or
