@@ -891,8 +891,10 @@ impl BoxHostForward for HostForward {
         for socket in sockets {
             socket.destroy();
         }
-        for server in &self.servers {
-            let _ = server.close().await;
+        // Both stop listening at once: a client let in later would keep its server open.
+        let closing: Vec<_> = self.servers.iter().map(Server::close).collect();
+        for closed in closing {
+            let _ = closed.await;
         }
         Ok(())
     }
