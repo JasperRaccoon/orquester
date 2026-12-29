@@ -23,9 +23,9 @@
 
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest, type InjectOptions } from "fastify";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
@@ -73,6 +73,7 @@ import { daemonRoutesForHost } from "../../agent-host/host-protocol.ts";
 import { registerLineageRoutes, registerReplySubscriptionRoutes } from "../../agent-chat/lineage-routes.ts";
 import { LineageService } from "../../agent-chat/lineage.ts";
 import { ReplyRouter } from "../../agent-chat/replies.ts";
+import { pattern } from "../../agent-chat/route-support.ts";
 import { createdChildLineage } from "../../agent-chat/service.ts";
 import { DaemonMcpDetector, listProjectDirs, registerDaemonMcpServersRoutes } from "../../agent-profile/daemon-mcp.ts";
 import { ClaudeProfileAdapter } from "../../agent-profile/adapters/claude/index.ts";
@@ -360,18 +361,18 @@ export class FakeHost {
       return reply.code(204).send();
     });
     app.get(agentChatRoutes.providers, async () => deps.providers());
-    app.get<{ Params: { id: string }; Querystring: { after?: string } }>(decodeURIComponent(agentChatRoutes.thread(":id")), async (request, reply) => {
+    app.get<{ Params: { id: string }; Querystring: { after?: string } }>(pattern(agentChatRoutes.thread(":id")), async (request, reply) => {
       const t = this.threads.get(request.params.id);
       if (!t) return notFound(reply);
       if (request.query.after !== undefined) return { kind: "events", seq: t.seq, events: t.events.filter((event) => event.seq > Number(request.query.after)) };
       return { kind: "snapshot", thread: this.snapshot(request.params.id) };
     });
     // The head, as the daemon derives it from a snapshot (`threadHeadOf`, its fallback for a host without `/head`).
-    app.get<{ Params: { id: string }; Querystring: Record<string, string> }>(decodeURIComponent(agentChatRoutes.threadHead(":id")), async (request, reply) => {
+    app.get<{ Params: { id: string }; Querystring: Record<string, string> }>(pattern(agentChatRoutes.threadHead(":id")), async (request, reply) => {
       if (!this.threads.get(request.params.id)) return notFound(reply);
       return threadHeadOf(this.snapshot(request.params.id), threadHeadQueryOf(request.query));
     });
-    app.post<{ Params: { id: string } }>(decodeURIComponent(agentChatRoutes.turn(":id")), async (request, reply) => {
+    app.post<{ Params: { id: string } }>(pattern(agentChatRoutes.turn(":id")), async (request, reply) => {
       const id = request.params.id;
       const t = this.threads.get(id);
       if (!t) return notFound(reply);
@@ -387,7 +388,7 @@ export class FakeHost {
       this.touch(id);
       return answer.body;
     });
-    app.post<{ Params: { id: string } }>(decodeURIComponent(agentChatRoutes.interrupt(":id")), async (request, reply) => {
+    app.post<{ Params: { id: string } }>(pattern(agentChatRoutes.interrupt(":id")), async (request, reply) => {
       const t = this.threads.get(request.params.id);
       if (!t) return notFound(reply);
       const running = this.active(t);
@@ -832,12 +833,6 @@ export async function scenarioWorld(seed: WorkspaceSeed): Promise<ScenarioWorld>
       await rm(root, { recursive: true, force: true });
     }
   };
-}
-
-/** A file under the world's home, its directories made. */
-export async function writeHomeFile(path: string, text: string): Promise<void> {
-  await mkdir(dirname(path), { recursive: true });
-  await writeFile(path, text);
 }
 
 /** A tool result's structured content. */

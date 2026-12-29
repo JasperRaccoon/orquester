@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
+import { write } from "../fs-testing.ts";
 import {
   claudeCommandNamesIn,
   claudeInstalledPluginIds,
@@ -24,11 +25,6 @@ async function root(): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), "orq-claude-names-"));
   roots.push(dir);
   return dir;
-}
-
-async function write(path: string, text: string): Promise<void> {
-  await mkdir(join(path, ".."), { recursive: true });
-  await writeFile(path, text);
 }
 
 const skill = (name?: string): string => `---\n${name !== undefined ? `name: ${name}\n` : ""}description: d\n---\nbody\n`;

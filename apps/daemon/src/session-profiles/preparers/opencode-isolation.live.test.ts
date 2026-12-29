@@ -29,6 +29,7 @@ import { mkdir, mkdtemp, readdir, readFile, readlink, rm, symlink, writeFile } f
 import { delimiter, join, relative } from "node:path";
 import { after, describe, it } from "node:test";
 
+import { write } from "../../fs-testing.ts";
 import { OPENCODE_STATUS_PLUGIN_FILE } from "../../agent-hooks.ts";
 import { resolveAgentHomes } from "../../agent-profile/homes.ts";
 import { opencodePreparedSectionSchema } from "../manifest/opencode.ts";
@@ -58,11 +59,6 @@ const roots: string[] = [];
 after(async () => {
   await Promise.all(roots.map((root) => rm(root, { recursive: true, force: true, maxRetries: 10 })));
 });
-
-async function write(path: string, text: string): Promise<void> {
-  await mkdir(join(path, ".."), { recursive: true });
-  await writeFile(path, text);
-}
 
 const skill = (name: string): string => `---\nname: ${name}\ndescription: ${name} description\n---\nbody\n`;
 

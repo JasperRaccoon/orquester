@@ -11,10 +11,11 @@ import { createHash } from "node:crypto";
 import { cp, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { inflateRawSync } from "node:zlib";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { after, describe, it } from "node:test";
 import type { AgentProfileSnapshot, ProfileItem, SessionProfileDetail } from "@orquester/api";
 import { agentProfileBackupsDir, agentProfileStashDir } from "@orquester/config";
+import { write } from "../fs-testing.ts";
 import { resolveAgentHomes } from "../agent-profile/homes.ts";
 import { ClaudeProfileAdapter } from "../agent-profile/adapters/claude/index.ts";
 import type { PluginSourceLocation, PortableItem } from "../agent-profile/adapters/types.ts";
@@ -36,11 +37,6 @@ after(async () => {
 
 const SECRET = "ghp-THE-GLOBAL-SECRET-VALUE";
 const HEADER_SECRET = "Bearer HEADER-SECRET-VALUE";
-
-async function write(path: string, text: string): Promise<void> {
-  await mkdir(dirname(path), { recursive: true });
-  await writeFile(path, text);
-}
 
 async function writeJson(path: string, value: unknown): Promise<void> {
   await write(path, `${JSON.stringify(value, null, 2)}\n`);

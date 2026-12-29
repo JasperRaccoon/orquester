@@ -7,8 +7,9 @@
  * `resolveForAgent` would answer for it, plus a prepare context.
  */
 
-import { mkdir, symlink, writeFile } from "node:fs/promises";
+import { mkdir, symlink } from "node:fs/promises";
 import { join } from "node:path";
+import { write } from "../../fs-testing.ts";
 import { resolveAgentHomes } from "../../agent-profile/homes.ts";
 import type { SessionProfilePrepareContext } from "../preparer.ts";
 import type { ResolvedAgentProfile } from "../resolve.ts";
@@ -54,11 +55,6 @@ export interface GrokProfileFixture {
   pluginCacheDir: string;
   context(input: { stagingDir: string; preparedDir: string }): SessionProfilePrepareContext<"grok">;
   warnings: string[];
-}
-
-async function write(path: string, text: string): Promise<void> {
-  await mkdir(join(path, ".."), { recursive: true });
-  await writeFile(path, text);
 }
 
 export async function makeGrokProfileFixture(

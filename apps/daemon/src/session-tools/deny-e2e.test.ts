@@ -7,14 +7,15 @@
  */
 
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 
 import Fastify from "fastify";
 import type { AgentAdapterId } from "@orquester/api/agent-chat";
 
+import { write } from "../fs-testing.ts";
 import { resolveAgentHomes } from "../agent-profile/homes.ts";
 import type { AgentHomes } from "../agent-profile/adapters/types.ts";
 import { DaemonMcpDetector, listProjectDirs, registerDaemonMcpServersRoutes } from "../agent-profile/daemon-mcp.ts";
@@ -24,11 +25,6 @@ import { SessionToolsRefresher } from "./session-tools-refresh.ts";
 
 const BEARER = "dXNlcjokMmEkMTIkZTJlLWhhc2g="; // base64("user:$2a$12$e2e-hash"): the daemon's own bearer in this test
 const PORT = 47899;
-
-async function write(path: string, text: string): Promise<void> {
-  await mkdir(dirname(path), { recursive: true });
-  await writeFile(path, text);
-}
 
 /** The real detector behind its real route, read through the daemon's in-process API shape. */
 async function detectorApi(

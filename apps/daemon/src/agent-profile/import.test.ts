@@ -6,6 +6,7 @@ import { dirname, join } from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";
 import { crc32, deflateRawSync } from "node:zlib";
+import { write as put } from "../fs-testing.ts";
 import { AgentProfileError } from "./errors.ts";
 import { ProfileImportStore, type ProfileImportStoreOptions } from "./import.ts";
 import { type GitCloneFn, gitClone } from "./import/git-clone.ts";
@@ -53,11 +54,6 @@ async function scratch(
   });
   t.after(() => store.stop());
   return { root, dir, clock, clones, store };
-}
-
-async function put(path: string, text: string): Promise<void> {
-  await mkdir(dirname(path), { recursive: true });
-  await writeFile(path, text);
 }
 
 const skillText = (frontmatter: Record<string, unknown>, body = "Use it.\n"): string => serializeMarkdownDocument(frontmatter, body);

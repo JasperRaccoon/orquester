@@ -6,12 +6,13 @@
  */
 
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import Fastify from "fastify";
 import type { DaemonPointingServer } from "@orquester/api";
+import { write } from "../fs-testing.ts";
 import { DaemonMcpDetector, listProjectDirs, pointingReason, registerDaemonMcpServersRoutes, urlReachesDaemon, type DaemonMcpIdentity } from "./daemon-mcp.ts";
 import { resolveAgentHomes } from "./homes.ts";
 
@@ -26,11 +27,6 @@ function identity(over: Partial<DaemonMcpIdentity> = {}): DaemonMcpIdentity {
     env: (name) => ({ ORQ_TOKEN: BEARER, OTHER: "nothing" } as Record<string, string>)[name],
     ...over
   };
-}
-
-async function write(path: string, text: string): Promise<void> {
-  await mkdir(join(path, ".."), { recursive: true });
-  await writeFile(path, text);
 }
 
 async function fixture() {

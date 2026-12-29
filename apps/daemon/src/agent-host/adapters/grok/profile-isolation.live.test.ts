@@ -23,11 +23,12 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { accessSync, constants } from "node:fs";
-import { mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink } from "node:fs/promises";
 import { homedir } from "node:os";
 import { delimiter, join } from "node:path";
 import { after, describe, it } from "node:test";
 
+import { write } from "../../../fs-testing.ts";
 import { writePreparedManifest } from "../../../session-profiles/manifest.ts";
 import { grokPreparer } from "../../../session-profiles/preparers/grok.ts";
 import type { ResolvedAgentProfile } from "../../../session-profiles/resolve.ts";
@@ -62,11 +63,6 @@ const roots: string[] = [];
 after(async () => {
   await Promise.all(roots.map((root) => rm(root, { recursive: true, force: true, maxRetries: 10 })));
 });
-
-async function write(path: string, text: string): Promise<void> {
-  await mkdir(join(path, ".."), { recursive: true });
-  await writeFile(path, text);
-}
 
 const md = (name: string): string => `---\nname: ${name}\ndescription: ${name} description\n---\n${name} body\n`;
 

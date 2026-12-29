@@ -5,6 +5,7 @@ import { join } from "node:path";
 import test from "node:test";
 import type { ProfileItem, ProfileItemDetail, SecretEntryDraft } from "@orquester/api";
 import { agentProfileBackupsDir, agentProfileStashDir } from "@orquester/config";
+import { write as writeText } from "../../../fs-testing.ts";
 import { resolveAgentHomes } from "../../homes.ts";
 import { AgentProfileError } from "../../errors.ts";
 import { ProfileBackups, ProfileStash, parseMarkdownDocument } from "../../infra/index.ts";
@@ -29,14 +30,8 @@ interface Fixture {
 }
 
 async function writeJson(path: string, value: unknown, mode?: number): Promise<void> {
-  await mkdir(join(path, ".."), { recursive: true });
-  await writeFile(path, `${JSON.stringify(value, null, 2)}\n`);
+  await writeText(path, `${JSON.stringify(value, null, 2)}\n`);
   if (mode !== undefined) await chmod(path, mode);
-}
-
-async function writeText(path: string, text: string): Promise<void> {
-  await mkdir(join(path, ".."), { recursive: true });
-  await writeFile(path, text);
 }
 
 /**

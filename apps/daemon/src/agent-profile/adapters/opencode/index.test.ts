@@ -5,6 +5,7 @@ import { join } from "node:path";
 import test from "node:test";
 import type { AgentProfileErrorCode, ProfileItem } from "@orquester/api";
 import { agentProfileBackupsDir, agentProfileImportsDir, agentProfileStashDir } from "@orquester/config";
+import { write as put } from "../../../fs-testing.ts";
 import { AgentProfileError } from "../../errors.ts";
 import { ProfileBackups, ProfileStash, pathKind } from "../../infra/index.ts";
 import { resolveAgentHomes } from "../../homes.ts";
@@ -75,11 +76,6 @@ interface Env {
   read(path: string): Promise<string>;
   item(id: string): Promise<ProfileItem>;
   items(): Promise<ProfileItem[]>;
-}
-
-async function put(path: string, text: string): Promise<void> {
-  await mkdir(join(path, ".."), { recursive: true });
-  await writeFile(path, text);
 }
 
 async function setup(t: test.TestContext, options: { config?: string | null } = {}): Promise<Env> {

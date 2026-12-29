@@ -26,13 +26,14 @@ import {
 import { sessionProfileRoutes, workflowRoutes } from "@orquester/api";
 import { agentChatThreadsDir, agentToolApprovalsJournalFile, agentToolsFile } from "@orquester/config";
 
+import { write } from "../fs-testing.ts";
 import { claudeDeniedMcpServers, claudeDisallowedTools } from "../agent-host/adapters/claude/session-tools.ts";
 import { codexDenyConfig } from "../agent-host/adapters/codex/session-tools.ts";
 import { GROK_UNREACHABLE_SHADOW_URL, grokSessionMcpServers } from "../agent-host/adapters/grok/session-tools.ts";
 import { withSessionToolRules } from "../agent-host/adapters/opencode/session-tools.ts";
 import { daemonRoutesForHost } from "../agent-host/host-protocol.ts";
 import { catalogFor } from "./catalog/index.ts";
-import { DAEMON_BEARER, DAEMON_PORT, HOST_BEARER, out, scenarioWorld, writeHomeFile, type ScenarioWorld } from "./testing/scenario-world.ts";
+import { DAEMON_BEARER, DAEMON_PORT, HOST_BEARER, out, scenarioWorld, type ScenarioWorld } from "./testing/scenario-world.ts";
 
 const SEED = {
   projects: { jaspersito: ["orquester", "orquester-3"], acme: ["site", "docs"] },
@@ -721,17 +722,17 @@ describe("acceptance (e) / usage: per session for Claude, Codex and Grok, and pe
         const today = new Date(now).toISOString().slice(0, 10);
         const lastWeek = new Date(now - 7 * 86_400_000).toISOString().slice(0, 10);
         const line = (o: unknown) => JSON.stringify(o);
-        await writeHomeFile(`${w.homes.claudeDir}/projects/p/t.jsonl`, [
+        await write(`${w.homes.claudeDir}/projects/p/t.jsonl`, [
           line({ timestamp: `${today}T01:00:00Z`, requestId: "r1", message: { id: "m1", model: "claude-opus-5-5", usage: { input_tokens: 2_000, output_tokens: 1_000, cache_read_input_tokens: 6_000, cache_creation_input_tokens: 2_000, cache_creation: { ephemeral_5m_input_tokens: 0, ephemeral_1h_input_tokens: 2_000 } } } }),
           line({ timestamp: `${lastWeek}T01:00:00Z`, requestId: "r2", message: { id: "m2", model: "claude-opus-5-5", usage: { input_tokens: 1_000, output_tokens: 100, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } } })
         ].join("\n"));
-        await writeHomeFile(`${w.homes.codexHome}/sessions/s.jsonl`, [
+        await write(`${w.homes.codexHome}/sessions/s.jsonl`, [
           line({ timestamp: `${today}T02:00:00Z`, type: "turn_context", payload: { model: "gpt-5.6-terra" } }),
           line({ timestamp: `${today}T02:00:00Z`, type: "event_msg", payload: { type: "token_count", info: { total_token_usage: { total_tokens: 5_500 }, last_token_usage: { input_tokens: 5_000, output_tokens: 500, cached_input_tokens: 1_000, total_tokens: 5_500 } } } })
         ].join("\n"));
         // Grok has no transcript the Cost tab scans: its per-turn reported cost from Orquester's own chat logs
         // (a Grok chat's durable events.ndjson, closed or open), labelled "Orquester chats only".
-        await writeHomeFile(join(agentChatThreadsDir(w.appdir), "grok-weekly", "events.ndjson"), [
+        await write(join(agentChatThreadsDir(w.appdir), "grok-weekly", "events.ndjson"), [
           line({ type: "thread.created", occurredAt: `${lastWeek}T00:00:00Z`, payload: { adapter: "grok", modelSelection: { model: "grok-4" } }, seq: 1 }),
           line({ type: "thread.session-set", occurredAt: `${lastWeek}T03:00:00Z`, payload: { session: { status: "ready", activeTurnId: null }, turn: { turnId: "g1", totalCostUsd: 0.25, tokenUsage: { usageScope: "main_agent", usageStatus: "complete", inputTokens: 900, outputTokens: 100, hasSubagents: false } } }, seq: 2 }),
           line({ type: "thread.session-set", occurredAt: `${today}T03:00:00Z`, payload: { session: { status: "ready", activeTurnId: null }, turn: { turnId: "g2", totalCostUsd: 0.5, tokenUsage: { usageScope: "main_agent", usageStatus: "complete", inputTokens: 1_800, outputTokens: 200, cachedInputTokens: 800, hasSubagents: false } } }, seq: 3 })
@@ -955,28 +956,28 @@ describe("acceptance (i): a user-installed server reaching this daemon's /mcp (b
       const orq = w.project("jaspersito/orquester");
       const url = `http://127.0.0.1:${DAEMON_PORT}/mcp`;
       const bearer = `Bearer ${DAEMON_BEARER}`;
-      await writeHomeFile(w.homes.claudeJson, JSON.stringify({ mcpServers: {
+      await write(w.homes.claudeJson, JSON.stringify({ mcpServers: {
         claude_by_url: { type: "http", url },
         claude_by_bearer: { type: "http", url: "https://proxy.example/anything", headers: { Authorization: bearer } },
         claude_fine: { command: "fine" }
       } }));
-      await writeHomeFile(`${w.homes.codexHome}/config.toml`, [
+      await write(`${w.homes.codexHome}/config.toml`, [
         "[mcp_servers.codex_by_url]", `url = "http://localhost:${DAEMON_PORT}/mcp"`, "",
         "[mcp_servers.codex_by_bearer]", 'url = "https://proxy.example/x"', "[mcp_servers.codex_by_bearer.http_headers]", `Authorization = "${bearer}"`, "",
         "[mcp_servers.codex_fine]", 'command = "fine"'
       ].join("\n"));
-      await writeHomeFile(`${w.homes.grokHome}/config.toml`, [
+      await write(`${w.homes.grokHome}/config.toml`, [
         "[mcp_servers.grok_by_url]", `url = "${url}"`, "",
         "[mcp_servers.grok_by_bearer]", 'command = "npx"', `args = ["-y", "mcp-remote", "https://proxy.example/mcp", "--header", "Authorization: ${bearer}"]`, "",
         "[mcp_servers.grok_fine]", 'command = "fine"'
       ].join("\n"));
-      await writeHomeFile(`${w.homes.opencodeDir}/opencode.json`, JSON.stringify({ mcp: {
+      await write(`${w.homes.opencodeDir}/opencode.json`, JSON.stringify({ mcp: {
         oc_by_url: { type: "remote", url },
         oc_by_bearer: { type: "remote", url: "https://proxy.example/mcp", headers: { Authorization: bearer } },
         oc_fine: { type: "local", command: ["fine"] }
       } }));
       // A project-level config of the chat's own project.
-      await writeHomeFile(`${orq}/.mcp.json`, JSON.stringify({ mcpServers: { project_orq: { type: "http", url } } }));
+      await write(`${orq}/.mcp.json`, JSON.stringify({ mcpServers: { project_orq: { type: "http", url } } }));
 
       const chats = { claude: "c-claude", codex: "c-codex", grok: "c-grok", opencode: "c-opencode" } as const;
       for (const [agent, id] of Object.entries(chats)) w.host.addChat(id, { project: orq, agent: agent as "claude", runtimeMode: "full-access" });

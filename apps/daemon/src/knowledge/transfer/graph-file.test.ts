@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import yauzl from "yauzl";
 import {
@@ -15,6 +15,7 @@ import {
 } from "@orquester/config";
 
 import { parseKnowledgeCollectionsConfig } from "@orquester/config";
+import { write as put } from "../../fs-testing.ts";
 import { exists } from "../../path-probes.ts";
 import { parseEntryFile } from "../store/entry-file.ts";
 import { KnowledgeError } from "../store/errors.ts";
@@ -48,11 +49,6 @@ function entryText(id: string, savedFrom: string, linkState = "linked"): string 
     "---",
     "The supplier shall deliver the service.\n"
   ].join("\n");
-}
-
-async function put(path: string, content: string): Promise<void> {
-  await mkdir(dirname(path), { recursive: true });
-  await writeFile(path, content);
 }
 
 /** A linked graph as its server keeps it: a finished concept graph, and everything of that server around it. */

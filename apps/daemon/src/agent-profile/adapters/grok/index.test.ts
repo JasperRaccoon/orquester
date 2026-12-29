@@ -5,6 +5,7 @@ import { join } from "node:path";
 import test from "node:test";
 import type { ProfileItem, ProfileItemDraft, SecretEntryDraft } from "@orquester/api";
 import { agentProfileBackupsDir, agentProfileStashDir } from "@orquester/config";
+import { write } from "../../../fs-testing.ts";
 import { resolveAgentHomes } from "../../homes.ts";
 import { AgentProfileError } from "../../errors.ts";
 import { ProfileBackups, ProfileStash, runAgentCliOrThrow } from "../../infra/index.ts";
@@ -113,11 +114,6 @@ if (cmd === "inspect --json") {
   process.exit(2);
 }
 `;
-
-async function write(path: string, text: string): Promise<void> {
-  await mkdir(join(path, ".."), { recursive: true });
-  await writeFile(path, text);
-}
 
 function inspectReport(fx: { homes: AgentHomes; demoPluginPath: string }): unknown {
   const { grokHome, claudeJson, claudeDir } = fx.homes;

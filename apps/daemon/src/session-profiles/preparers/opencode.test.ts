@@ -5,6 +5,7 @@ import { join, relative } from "node:path";
 import { after, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { write } from "../../fs-testing.ts";
 import { AgentHooks, OPENCODE_STATUS_PLUGIN_FILE, openCodeStatusPluginSource } from "../../agent-hooks.ts";
 import type { AgentHomes } from "../../agent-profile/adapters/types.ts";
 import { resolveAgentHomes } from "../../agent-profile/homes.ts";
@@ -41,11 +42,6 @@ const roots: string[] = [];
 after(async () => {
   await Promise.all(roots.map((root) => rm(root, { recursive: true, force: true })));
 });
-
-async function write(path: string, text: string): Promise<void> {
-  await mkdir(join(path, ".."), { recursive: true });
-  await writeFile(path, text);
-}
 
 async function tree(dir: string): Promise<string[]> {
   const out: string[] = [];

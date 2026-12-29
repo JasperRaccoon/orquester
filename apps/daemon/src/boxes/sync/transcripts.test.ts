@@ -1,20 +1,16 @@
 import assert from "node:assert/strict";
 import { chmod, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { Readable } from "node:stream";
 import { test } from "node:test";
 
 import type { BoxFsDirEntry, BoxFsStat, BoxPathMap } from "@orquester/api";
 
+import { write as put } from "../../fs-testing.ts";
 import { lexists } from "../../path-probes.ts";
 import { fakeBoxHub, mappedBoxConnection, type MappedBoxConnection } from "./testing.ts";
 import { BoxTranscriptSyncService, claudeProjectDirName, type HostRunner } from "./transcripts.ts";
-
-async function put(path: string, content: string): Promise<void> {
-  await mkdir(dirname(path), { recursive: true });
-  await writeFile(path, content);
-}
 
 /** Records every box read (path, offset, length). */
 function recordReads(box: MappedBoxConnection): { path: string; offset?: number; length?: number }[] {

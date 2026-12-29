@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { chmod, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, realpath, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { write as put } from "../../fs-testing.ts";
 import { ProfileBackups } from "./backups.ts";
 import { readSkillFiles, scanCommands, scanSkills, writeSkill } from "./markdown-items.ts";
 
@@ -14,11 +15,6 @@ async function scratch(t: test.TestContext): Promise<{ root: string; backups: Pr
     root,
     backups: new ProfileBackups({ dir: join(root, "backups"), now: () => new Date(Date.UTC(2026, 8, 28, 0, 0, n++)) })
   };
-}
-
-async function put(path: string, text: string): Promise<void> {
-  await mkdir(join(path, ".."), { recursive: true });
-  await writeFile(path, text);
 }
 
 test("scanSkills lists skill dirs, follows and marks symlinks, tolerates broken ones", async (t) => {

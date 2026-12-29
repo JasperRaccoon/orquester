@@ -6,12 +6,13 @@
  */
 
 import assert from "node:assert/strict";
-import { chmod, mkdir, mkdtemp, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, realpath, rm, stat, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { createHash } from "node:crypto";
 import Fastify from "fastify";
+import { write } from "../fs-testing.ts";
 import { claudePluginFetch, claudePluginSource } from "./adapters/claude/plugins.ts";
 import type { PortableItem } from "./adapters/types.ts";
 import { codexMarketplaceRoot, codexPluginLocation } from "./adapters/codex/index.ts";
@@ -20,11 +21,6 @@ import { AgentProfileService } from "./service.ts";
 import { FakeProfileAdapter, fakeItem } from "./testing.ts";
 import { pluginProvidesOf, readGitCommit, readInstalledPlugin, readPreviewTree } from "./preview-reads.ts";
 import { registerAgentProfileRoutes, type AgentProfileRouteDeps } from "./routes.ts";
-
-async function write(path: string, text: string | Buffer): Promise<void> {
-  await mkdir(join(path, ".."), { recursive: true });
-  await writeFile(path, text);
-}
 
 async function tempRoot(t: test.TestContext): Promise<string> {
   const root = await realpath(await mkdtemp(join(tmpdir(), "orq-preview-reads-")));

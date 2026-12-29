@@ -11,6 +11,7 @@ import { test } from "node:test";
 
 import { parseAgentAccounts, parseStoredAccountLends } from "@orquester/config";
 
+import { write as plant } from "../../fs-testing.ts";
 import { storedBox } from "../broker/testing.ts";
 import { hasActiveLend } from "./service.ts";
 import { chat, claudeLogin, codexLogin, BOX, HOUR, ID_TOKEN_MARKER, lendWorld, MIN, NOW, REFRESH_MARKER, sessionRow, type LendWorld } from "./testing.ts";
@@ -670,11 +671,6 @@ test("a boot whose session index failed to load ends no lend and removes no logi
 const REAL_INDEX = `${JSON.stringify({ accounts: [{ id: CLAUDE, agent: "claude", label: "real", createdAt: "x", importedAt: "x" }] })}\n`;
 const realClaude = JSON.stringify({ claudeAiOauth: { accessToken: "real", refreshToken: REFRESH_MARKER } });
 const realCodex = JSON.stringify({ tokens: { access_token: "real", refresh_token: REFRESH_MARKER } });
-
-async function plant(path: string, content: string): Promise<void> {
-  await mkdir(join(path, ".."), { recursive: true });
-  await writeFile(path, content);
-}
 
 test("a real index or login refuses the preview and the lend, and is left byte for byte", async (t) => {
   const refused = (error: Error & { code: string }, path: string): boolean => error.code === "LEND_APPDIR_IN_USE" && error.message.includes(path);

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
-import { copyFile, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { Readable } from "node:stream";
@@ -10,6 +10,7 @@ import test from "node:test";
 import { ANDROID_SYSTEM_IMAGE, DEFAULT_DEVICES_SETTINGS, deviceProfile, type DevicesSettings } from "@orquester/api";
 import type { StoredDeviceLease } from "@orquester/config";
 
+import { write as touch } from "../../fs-testing.ts";
 import type { ExecFn } from "../android/exec.ts";
 import { LOCAL_EXECUTOR } from "../android/executor.ts";
 import { isProcessAlive, waitForExit } from "../android/procs.ts";
@@ -19,11 +20,6 @@ import { testLease } from "../testing.ts";
 import { LocalAndroidHost } from "./local-android.ts";
 
 const quiet = { info: () => undefined, warn: () => undefined, error: () => undefined };
-
-async function touch(path: string, text = ""): Promise<void> {
-  await mkdir(dirname(path), { recursive: true });
-  await writeFile(path, text);
-}
 
 interface Harness {
   appDir: string;

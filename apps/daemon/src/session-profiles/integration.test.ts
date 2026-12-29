@@ -17,7 +17,7 @@
 import assert from "node:assert/strict";
 import { chmod, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { after, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import Fastify, { type FastifyInstance } from "fastify";
@@ -26,6 +26,7 @@ import type { RegistryEntry, SessionProfileAgentId, SessionSummary } from "@orqu
 import type { DomainEvent } from "@orquester/api/agent-chat";
 import { agentHostSocketPath, agentHostTokenPath, parseSessionsConfig } from "@orquester/config";
 
+import { write } from "../fs-testing.ts";
 import { resolveAgentHomes } from "../agent-profile/homes.ts";
 import type { StartSessionInput } from "../agent-host/adapter.ts";
 import { buildClaudeQueryOptions } from "../agent-host/adapters/claude/launch.ts";
@@ -73,11 +74,6 @@ const roots: string[] = [];
 after(async () => {
   await Promise.all(roots.map((root) => rm(root, { recursive: true, force: true })));
 });
-
-async function write(path: string, text: string): Promise<void> {
-  await mkdir(dirname(path), { recursive: true });
-  await writeFile(path, text);
-}
 
 const skillMd = (name: string): string => `---\nname: ${name}\ndescription: ${name} skill\n---\nUse ${name}.\n`;
 

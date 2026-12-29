@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
+import { write } from "../fs-testing.ts";
 import { opencodeHomeConfigItems, probeOpencodeTestHome } from "./opencode-home.ts";
 
 const FAKE = fileURLToPath(new URL("./testing/fake-opencode-debug-config.mjs", import.meta.url));
@@ -17,11 +18,6 @@ async function tempRoot(): Promise<string> {
   const root = await mkdtemp(join(tmpdir(), "orq-opencode-home-"));
   roots.push(root);
   return root;
-}
-
-async function write(path: string, text: string): Promise<void> {
-  await mkdir(join(path, ".."), { recursive: true });
-  await writeFile(path, text);
 }
 
 describe("opencodeHomeConfigItems", () => {
