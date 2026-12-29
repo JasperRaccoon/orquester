@@ -7,7 +7,7 @@
 //! Both functions return what dagre throws; with the graphs built here it throws nothing.
 use std::collections::{HashMap, HashSet};
 
-use dagre::{EdgeLabel, Graph, GraphLabel, GraphOptions, LayoutOptions, NodeLabel};
+use dagre::{EdgeLabel, Graph, GraphLabel, GraphOptions, NodeLabel};
 use indexmap::{IndexMap, IndexSet};
 use orq_api_workflows_2::api_pkg::workflows::types::{WorkflowNode, WorkflowNodeType};
 use orq_api_workflows_3::api_pkg::workflows::graph::{EdgeLike, GraphLike, GraphView, NodeLike, is_loop_edge, output_handles};
@@ -42,7 +42,7 @@ impl From<LayoutPoint> for WorkflowPosition {
     }
 }
 
-/// A block with a place on the canvas, as the layout and the outline read it.
+/// A block with a place on the canvas, as the layout reads it.
 pub trait LayoutNode: NodeLike {
     /// `node.position`: the top-left corner.
     fn position(&self) -> LayoutPoint;
@@ -140,7 +140,7 @@ fn dagre_layout<N: NodeLike, E: EdgeLike>(nodes: &[&N], edges: &[&E]) -> rt::Res
             graph.set_edge(edge.source(), edge.target(), EdgeLabel { weight: Some(weight), ..Default::default() });
         }
     }
-    dagre::layout(&mut graph, &LayoutOptions::default())?;
+    dagre::layout(&mut graph)?;
     let mut out = Points::new();
     let mut min_x = f64::INFINITY;
     let mut min_y = f64::INFINITY;
@@ -165,6 +165,10 @@ struct Area {
     y: f64,
     width: f64,
     height: f64,
+}
+
+fn card_area(point: LayoutPoint, node: &(impl NodeLike + ?Sized)) -> Area {
+    Area { x: point.x, y: point.y, width: LAYOUT_NODE_WIDTH, height: layout_node_height(node) }
 }
 
 fn boxes_overlap(a: &Area, b: &Area) -> bool {
@@ -227,13 +231,7 @@ where
         let main_edges: Vec<&G::Edge> =
             edges.iter().copied().filter(|edge| !failure.contains(edge.source()) && !failure.contains(edge.target())).collect();
         raw = dagre_layout(&main, &main_edges)?;
-        let area = |point: LayoutPoint, node: &G::Node| Area {
-            x: point.x,
-            y: point.y,
-            width: LAYOUT_NODE_WIDTH,
-            height: layout_node_height(node),
-        };
-        let mut placed: Vec<Area> = main.iter().map(|&node| area(at(&raw, node.id()), node)).collect();
+        let mut placed: Vec<Area> = main.iter().map(|&node| card_area(at(&raw, node.id()), node)).collect();
 
         // The failure side's connected parts, each laid out on its own.
         let mut parts: Vec<Vec<&str>> = Vec::new();
@@ -298,13 +296,11 @@ where
                 let point = at(&local, node.id());
                 let point = LayoutPoint { x: left + point.x, y: top + point.y };
                 raw.insert(node.id().to_owned(), point);
-                placed.push(area(point, node));
+                placed.push(card_area(point, node));
             }
         }
     }
 
-    let min_x = min_of(raw.values().map(|point| point.x));
-    let min_y = min_of(raw.values().map(|point| point.y));
     // A subgraph keeps its corner; a whole layout starts at the origin.
     let mut origin_x = 0.0;
     let mut origin_y = 0.0;
@@ -314,12 +310,8 @@ where
     }
     Ok(raw
         .into_iter()
-        .map(|(id, point)| (id, LayoutPoint { x: snap(point.x - min_x + origin_x), y: snap(point.y - min_y + origin_y) }))
+        .map(|(id, point)| (id, LayoutPoint { x: snap(point.x + origin_x), y: snap(point.y + origin_y) }))
         .collect())
-}
-
-fn overlaps(a: LayoutPoint, b: LayoutPoint) -> bool {
-    (a.x - b.x).abs() < LAYOUT_NODE_WIDTH + LAYOUT_NODE_SEP / 2.0 && (a.y - b.y).abs() < LAYOUT_NODE_HEIGHT + LAYOUT_NODE_SEP / 2.0
 }
 
 /// Positions for newly added nodes (`ids`), leaving every other node where it is. When nothing else has been placed the new nodes
@@ -335,10 +327,10 @@ where
     let new_ids: HashSet<&str> = ids.iter().map(AsRef::as_ref).collect();
     // A new block goes beside its forward neighbours, never beside a block a loop edge points back to.
     let edges: Vec<&G::Edge> = workflow.edges().iter().filter(|edge| !is_loop_edge(*edge)).collect();
-    let mut placed: IndexMap<&str, LayoutPoint> = IndexMap::new();
+    let mut placed: IndexMap<&str, Area> = IndexMap::new();
     for node in workflow.nodes() {
         if !new_ids.contains(node.id()) {
-            placed.insert(node.id(), node.position());
+            placed.insert(node.id(), card_area(node.position(), node));
         }
     }
     let fresh: Vec<&G::Node> = workflow.nodes().iter().filter(|node| new_ids.contains(node.id())).collect();
@@ -348,13 +340,14 @@ where
     if placed.is_empty() {
         let mut out = auto_layout(&GraphView::new(&fresh, &edges), &AutoLayoutOptions::default())?;
         // Notes are never laid out: stacked under the graph.
-        let mut bottom = num::max(-LAYOUT_NODE_HEIGHT - LAYOUT_NODE_SEP, max_of(out.values().map(|point| point.y)));
+        let laid = fresh.iter().filter_map(|node| Some(out.get(node.id())?.y + layout_node_height(*node) + LAYOUT_NODE_SEP));
+        let mut y = num::max(0.0, max_of(laid));
         for node in &fresh {
             if out.contains_key(node.id()) {
                 continue;
             }
-            bottom = snap(bottom + LAYOUT_NODE_HEIGHT + LAYOUT_NODE_SEP);
-            out.insert(node.id().to_owned(), LayoutPoint { x: 0.0, y: bottom });
+            out.insert(node.id().to_owned(), LayoutPoint { x: 0.0, y: snap(y) });
+            y = snap(y) + LAYOUT_NODE_HEIGHT + LAYOUT_NODE_SEP;
         }
         return Ok(out);
     }
@@ -367,26 +360,26 @@ where
         let output = edges.iter().filter(|edge| edge.source() == node.id()).find_map(|edge| placed.get(edge.target()).copied());
         let candidate = if let Some((input, from)) = input {
             // Beside what that block already feeds (the column the user made), else one column right.
-            let siblings: Vec<LayoutPoint> = edges
+            let siblings: Vec<Area> = edges
                 .iter()
                 .filter(|edge| edge.source() == input.source() && edge.target() != node.id())
                 .filter_map(|edge| placed.get(edge.target()).copied())
-                .filter(|point| point.x > from.x)
+                .filter(|area| area.x > from.x)
                 .collect();
-            let x = if siblings.is_empty() { from.x + step_x } else { min_of(siblings.iter().map(|point| point.x)) };
+            let x = if siblings.is_empty() { from.x + step_x } else { min_of(siblings.iter().map(|area| area.x)) };
             LayoutPoint { x, y: from.y }
         } else if let Some(to) = output {
             LayoutPoint { x: to.x - step_x, y: to.y }
         } else {
-            LayoutPoint { x: min_of(placed.values().map(|point| point.x)), y: max_of(placed.values().map(|point| point.y)) + step_y }
+            LayoutPoint { x: min_of(placed.values().map(|area| area.x)), y: max_of(placed.values().map(|area| area.y)) + step_y }
         };
         let mut candidate = LayoutPoint { x: snap(candidate.x), y: snap(candidate.y) };
         let mut guard = 0;
-        while guard < 10_000 && placed.values().any(|&point| overlaps(point, candidate)) {
+        while guard < 10_000 && placed.values().any(|area| boxes_overlap(area, &card_area(candidate, node))) {
             candidate.y = snap(candidate.y + step_y);
             guard += 1;
         }
-        placed.insert(node.id(), candidate);
+        placed.insert(node.id(), card_area(candidate, node));
         out.insert(node.id().to_owned(), candidate);
     }
     Ok(out)

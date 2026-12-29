@@ -111,6 +111,13 @@ interface Box {
   height: number;
 }
 
+const cardBox = (point: LayoutPoint, node: LayoutNode): Box => ({
+  x: point.x,
+  y: point.y,
+  width: LAYOUT_NODE_WIDTH,
+  height: layoutNodeHeight(node)
+});
+
 const boxesOverlap = (a: Box, b: Box): boolean =>
   a.x < b.x + b.width + LAYOUT_NODE_SEP / 2 &&
   b.x < a.x + a.width + LAYOUT_NODE_SEP / 2 &&
@@ -143,7 +150,7 @@ export function autoLayout(workflow: LayoutGraph, opts: { onlyNodeIds?: Iterable
       main,
       edges.filter((edge) => !failure.has(edge.source) && !failure.has(edge.target))
     );
-    const placed: Box[] = main.map((node) => ({ ...raw[node.id]!, width: LAYOUT_NODE_WIDTH, height: layoutNodeHeight(node) }));
+    const placed: Box[] = main.map((node) => cardBox(raw[node.id]!, node));
 
     // The failure side's connected parts, each laid out on its own.
     const parts: string[][] = [];
@@ -192,17 +199,11 @@ export function autoLayout(workflow: LayoutGraph, opts: { onlyNodeIds?: Iterable
       for (const node of partNodes) {
         const point = local[node.id]!;
         raw[node.id] = { x: left + point.x, y: top + point.y };
-        placed.push({ ...raw[node.id]!, width: LAYOUT_NODE_WIDTH, height: layoutNodeHeight(node) });
+        placed.push(cardBox(raw[node.id]!, node));
       }
     }
   }
 
-  let minX = Number.POSITIVE_INFINITY;
-  let minY = Number.POSITIVE_INFINITY;
-  for (const point of Object.values(raw)) {
-    minX = Math.min(minX, point.x);
-    minY = Math.min(minY, point.y);
-  }
   // A subgraph keeps its corner; a whole layout starts at the origin.
   let originX = 0;
   let originY = 0;
@@ -212,16 +213,9 @@ export function autoLayout(workflow: LayoutGraph, opts: { onlyNodeIds?: Iterable
   }
   const out: Record<string, LayoutPoint> = {};
   for (const [id, point] of Object.entries(raw)) {
-    out[id] = { x: snap(point.x - minX + originX), y: snap(point.y - minY + originY) };
+    out[id] = { x: snap(point.x + originX), y: snap(point.y + originY) };
   }
   return out;
-}
-
-function overlaps(a: LayoutPoint, b: LayoutPoint): boolean {
-  return (
-    Math.abs(a.x - b.x) < LAYOUT_NODE_WIDTH + LAYOUT_NODE_SEP / 2 &&
-    Math.abs(a.y - b.y) < LAYOUT_NODE_HEIGHT + LAYOUT_NODE_SEP / 2
-  );
 }
 
 /**
@@ -234,18 +228,18 @@ export function placeNewNodes(workflow: LayoutGraph, ids: Iterable<string>): Rec
   const newIds = new Set(ids);
   // A new block goes beside its forward neighbours, never beside a block a loop edge points back to.
   workflow = { nodes: workflow.nodes, edges: workflow.edges.filter((edge) => !isLoopEdge(edge)) };
-  const placed = new Map<string, LayoutPoint>();
-  for (const node of workflow.nodes) if (!newIds.has(node.id)) placed.set(node.id, { ...node.position });
+  const placed = new Map<string, Box>();
+  for (const node of workflow.nodes) if (!newIds.has(node.id)) placed.set(node.id, cardBox(node.position, node));
   const fresh = workflow.nodes.filter((node) => newIds.has(node.id));
   if (fresh.length === 0) return {};
   if (placed.size === 0) {
     const out = autoLayout({ nodes: fresh, edges: workflow.edges });
     // Notes are never laid out: stacked under the graph.
-    let bottom = Math.max(-LAYOUT_NODE_HEIGHT - LAYOUT_NODE_SEP, ...Object.values(out).map((point) => point.y));
+    let y = Math.max(0, ...fresh.flatMap((node) => (out[node.id] ? [out[node.id]!.y + layoutNodeHeight(node) + LAYOUT_NODE_SEP] : [])));
     for (const node of fresh) {
       if (out[node.id]) continue;
-      bottom = snap(bottom + LAYOUT_NODE_HEIGHT + LAYOUT_NODE_SEP);
-      out[node.id] = { x: 0, y: bottom };
+      out[node.id] = { x: 0, y: snap(y) };
+      y = snap(y) + LAYOUT_NODE_HEIGHT + LAYOUT_NODE_SEP;
     }
     return out;
   }
@@ -276,10 +270,10 @@ export function placeNewNodes(workflow: LayoutGraph, ids: Iterable<string>): Rec
       };
     }
     candidate = { x: snap(candidate.x), y: snap(candidate.y) };
-    for (let guard = 0; guard < 10_000 && [...placed.values()].some((box) => overlaps(box, candidate)); guard += 1) {
+    for (let guard = 0; guard < 10_000 && [...placed.values()].some((box) => boxesOverlap(box, cardBox(candidate, node))); guard += 1) {
       candidate = { x: candidate.x, y: snap(candidate.y + stepY) };
     }
-    placed.set(node.id, candidate);
+    placed.set(node.id, cardBox(candidate, node));
     out[node.id] = candidate;
   }
   return out;

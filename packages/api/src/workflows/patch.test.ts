@@ -86,6 +86,24 @@ describe("applyWorkflowPatch", () => {
     assert.equal(patchError([{ op: "add_node", node: { type: "agent", config: { chain: [] } } }]).opIndex, 0);
   });
 
+  it("add_node without a position goes clear of a tall switch card, and a note clear of the graph", () => {
+    const rules = [{ left: "{{ input }}", op: "equals", right: "x" }];
+    const config = { cases: ["a", "b", "c", "d"].map((label) => ({ label, rules })), fallback: true };
+    const tall = testWorkflow([testNode("sw", "switch", config, { name: "Route", position: { x: 0, y: 0 } })], []);
+    const next = patch([{ op: "add_node", node: { type: "code", name: "Lonely" } }], tall);
+    assert.deepEqual(findWorkflowNode(next, "Lonely")!.position, { x: 0, y: 288 });
+
+    const fresh = patch(
+      [
+        { op: "add_node", node: { type: "switch", name: "Route", config } },
+        { op: "add_node", node: { type: "note", name: "Memo" } }
+      ],
+      testWorkflow([], [])
+    );
+    assert.deepEqual(findWorkflowNode(fresh, "Route")!.position, { x: 0, y: 0 });
+    assert.deepEqual(findWorkflowNode(fresh, "Memo")!.position, { x: 0, y: 240 });
+  });
+
   it("update_node merges config one level deep; null clears", () => {
     const result = patch([
       { op: "update_node", node: "Post", set: { config: { method: "POST", body: { kind: "json", value: "{}" } }, notes: "hi", timeoutMinutes: 5 } }

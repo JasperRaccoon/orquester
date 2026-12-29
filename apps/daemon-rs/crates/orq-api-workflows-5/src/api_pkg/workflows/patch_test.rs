@@ -149,6 +149,29 @@ fn add_node_keeps_caller_identity_and_rejects_invalid_data() {
     }
 }
 
+/// add_node without a position goes clear of a tall switch card, and a note clear of the graph
+#[test]
+fn add_node_without_a_position_goes_clear_of_a_tall_card() {
+    let rules = json!([{ "left": "{{ input }}", "op": "equals", "right": "x" }]);
+    let cases = ["a", "b", "c", "d"].map(|label| json!({ "label": label, "rules": rules }));
+    let config = json!({ "cases": cases, "fallback": true });
+    let at = |workflow: &Workflow, name: &str| (node(workflow, name).position.x, node(workflow, name).position.y);
+    let route = test_node("sw", T::Switch, config.clone(), json!({ "name": "Route", "position": { "x": 0, "y": 0 } }));
+    let tall = test_workflow(&[route], &[], Value::Null);
+    let next = patch_of(json!([{ "op": "add_node", "node": { "type": "code", "name": "Lonely" } }]), &tall);
+    assert_eq!(at(&next, "Lonely"), (0.0, 288.0));
+
+    let fresh = patch_of(
+        json!([
+            { "op": "add_node", "node": { "type": "switch", "name": "Route", "config": config } },
+            { "op": "add_node", "node": { "type": "note", "name": "Memo" } },
+        ]),
+        &test_workflow(&[], &[], Value::Null),
+    );
+    assert_eq!(at(&fresh, "Route"), (0.0, 0.0));
+    assert_eq!(at(&fresh, "Memo"), (0.0, 240.0));
+}
+
 /// update_node merges config one level deep; null clears
 #[test]
 fn update_node_merges_config_one_level_deep() {
