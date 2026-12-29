@@ -9,7 +9,7 @@ use orq_api_5::api_pkg::{
     AccountSummary, BoxChannelKind, BoxForwardSpec, BoxKind, BoxPriceSource, BoxProviderCredentialField, BoxProviderId, BoxRegionOffer, BoxSizeOffer, GitProviderId,
 };
 use orq_boxes_1::boxes::contracts::{
-    BoxBootstrap, BoxChannelHandler, BoxConnection, BoxExecOptions, BoxForwardOutcome, BoxHub, BoxProviderAdapter, BoxRawRequestHandler, BoxSetForwardsOptions, BoxWaitConnectedOptions,
+    BoxBootstrap, BoxChannelHandler, BoxConnection, BoxExecOptions, BoxForwardOutcome, BoxHub, BoxProviderAdapter, BoxRawRequestHandler, BoxRegistry, BoxSetForwardsOptions, BoxWaitConnectedOptions,
     BuildBootstrap, OkOrMessage, ProviderCallOptions, ProviderCreateRequest, ProviderCreateResult, ProviderCredentials, ProviderInstanceRef,
     ProviderInstanceState, ProviderInstanceStatus, ProviderManagedInstance, ProviderOffers, TailscaleKeys, TailscaleMintAuthKeyOptions, TailscaleRemoveNodeOptions,
 };
@@ -57,16 +57,8 @@ impl FakeInstance {
 pub struct FakeAdapterOptions {
     /// Default `hetzner`.
     pub id: Option<BoxProviderId>,
-    /// Default "Fake Cloud".
-    pub label: Option<String>,
-    /// Default `linux` only.
-    pub kinds: Option<Vec<BoxKind>>,
-    /// Default a big and a small one.
-    pub sizes: Option<Vec<BoxSizeOffer>>,
     /// Default none.
     pub max_lifetime_minutes: Option<i64>,
-    /// Default `apiKey`.
-    pub credential_fields: Option<Vec<BoxProviderCredentialField>>,
 }
 
 /// A provider whose instances live in `instances`. Set the `fail_*` fields to make calls fail.
@@ -110,11 +102,10 @@ impl FakeAdapter {
         };
         Rc::new(Self {
             id: options.id.unwrap_or(BoxProviderId::Hetzner),
-            label: options.label.unwrap_or_else(|| "Fake Cloud".into()),
-            kinds: options.kinds.unwrap_or_else(|| vec![BoxKind::Linux]),
-            credential_fields: options.credential_fields.unwrap_or_else(|| {
-                rt::json::from_value(serde_json::json!([{ "id": "apiKey", "label": "API key", "secret": true }])).expect("a credential field")
-            }),
+            label: "Fake Cloud".into(),
+            kinds: vec![BoxKind::Linux],
+            credential_fields: rt::json::from_value(serde_json::json!([{ "id": "apiKey", "label": "API key", "secret": true }]))
+                .expect("a credential field"),
             max_lifetime_minutes: options.max_lifetime_minutes,
             instances: RefCell::default(),
             creates: RefCell::default(),
@@ -128,9 +119,7 @@ impl FakeAdapter {
             on_create: RefCell::default(),
             offers_calls: Cell::new(0),
             next: Cell::new(1),
-            sizes: options.sizes.unwrap_or_else(|| {
-                vec![size("big", "Big 8 vCPU", 8.0, 16.0, 160.0, 0.2, &[]), size("small", "Small 2 vCPU", 2.0, 4.0, 40.0, 0.05, &["fsn1"])]
-            }),
+            sizes: vec![size("big", "Big 8 vCPU", 8.0, 16.0, 160.0, 0.2, &[]), size("small", "Small 2 vCPU", 2.0, 4.0, 40.0, 0.05, &["fsn1"])],
         })
     }
 }
@@ -376,17 +365,13 @@ pub fn isolated_box_connection(box_id: &str, home: &str) -> Rc<LocalBoxConnectio
 pub struct TestServiceOptions {
     pub base_dir: String,
     pub adapters: Vec<Rc<dyn BoxProviderAdapter>>,
-    /// Default a new one.
-    pub hub: Option<Rc<FakeHub>>,
-    /// Default true.
-    pub enabled: Option<bool>,
     /// Changes the deps the service is made with.
     pub overrides: Option<Box<dyn FnOnce(&mut BoxServiceDeps)>>,
 }
 impl TestServiceOptions {
     /// No adapter, every optional one left to its default.
     pub fn new(base_dir: impl Into<String>) -> Self {
-        Self { base_dir: base_dir.into(), adapters: vec![], hub: None, enabled: None, overrides: None }
+        Self { base_dir: base_dir.into(), adapters: vec![], overrides: None }
     }
 }
 
@@ -424,7 +409,8 @@ impl TailscaleKeys for FakeTailscale {
     }
 }
 
-struct FakeAccounts;
+/// One GitHub account, `acct`.
+pub struct FakeAccounts;
 #[async_trait(?Send)]
 impl BoxHostingAccounts for FakeAccounts {
     async fn list(&self) -> Result<Vec<AccountSummary>> {
@@ -473,11 +459,11 @@ impl BoxGitAccess for FakeGit {
 
 /// A service over the fakes, not started.
 pub fn test_box_service(options: TestServiceOptions) -> TestService {
-    let TestServiceOptions { base_dir, adapters, hub, enabled, overrides } = options;
-    let hub = hub.unwrap_or_default();
+    let TestServiceOptions { base_dir, adapters, overrides } = options;
+    let hub: Rc<FakeHub> = Rc::default();
     let published: Rc<RefCell<Vec<PublishedEvent>>> = Rc::default();
     let switch: Emitter<bool> = Emitter::default();
-    let enabled = Rc::new(Cell::new(enabled.unwrap_or(true)));
+    let enabled = Rc::new(Cell::new(true));
     let (is_enabled, changes, events) = (enabled.clone(), switch.clone(), published.clone());
     let mut deps = BoxServiceDeps {
         base_dir,
@@ -513,6 +499,21 @@ pub fn test_box_service(options: TestServiceOptions) -> TestService {
         switch.emit(&next);
     });
     TestService { service: create_box_service(deps), hub, published, set_enabled }
+}
+
+/// Resolves once `done` holds, checked now and on every record change.
+pub async fn until(service: &Rc<BoxService>, done: impl Fn() -> bool + 'static) {
+    let reached = Deferred::new();
+    let resolved = reached.clone();
+    let check = move || {
+        if done() {
+            resolved.resolve(());
+        }
+    };
+    check();
+    let changes = service.registry.on_change(Rc::new(move |_| check()));
+    reached.promise().await;
+    changes.off();
 }
 
 /// Store a provider's credentials straight through the service (validated by the fake adapter).
