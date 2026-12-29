@@ -16,6 +16,8 @@
  * When only `vphone-launchpad-cli` is installed, every command runs as `vphone-launchpad-cli exec …`.
  */
 
+import { StringDecoder } from "node:string_decoder";
+
 import { isVphoneSource } from "@orquester/config";
 
 import { DeviceError } from "../../errors.ts";
@@ -60,13 +62,18 @@ export function runInBox(link: VphoneBoxLink, command: string, args: readonly st
     const out: Buffer[] = [];
     const err: Buffer[] = [];
     let size = 0;
-    const lines = options.onLine ? lineSplitter(options.onLine) : null;
-    const collect = (into: Buffer[]) => (chunk: Buffer) => {
-      if (size < OUTPUT_LIMIT) {
-        into.push(chunk);
-        size += chunk.length;
-      }
-      lines?.push(chunk);
+    const { onLine } = options;
+    const splitters: ReturnType<typeof lineSplitter>[] = [];
+    const collect = (into: Buffer[]) => {
+      const lines = onLine ? lineSplitter(onLine) : null;
+      if (lines) splitters.push(lines);
+      return (chunk: Buffer) => {
+        if (size < OUTPUT_LIMIT) {
+          into.push(chunk);
+          size += chunk.length;
+        }
+        lines?.push(chunk);
+      };
     };
     child.stdout.on("data", collect(out));
     child.stderr.on("data", collect(err));
@@ -76,7 +83,7 @@ export function runInBox(link: VphoneBoxLink, command: string, args: readonly st
       settled = true;
       clearTimeout(timer);
       options.signal?.removeEventListener("abort", onAbort);
-      lines?.flush();
+      for (const lines of splitters) lines.flush();
       if (error) reject(error);
       else resolve({ exitCode, stdout: Buffer.concat(out).toString("utf8"), stderr: Buffer.concat(err).toString("utf8") });
     };
@@ -94,12 +101,13 @@ export function runInBox(link: VphoneBoxLink, command: string, args: readonly st
   });
 }
 
-/** Feed byte chunks, get whole lines (without `\r`). */
+/** Feed one stream's byte chunks, get whole lines (without `\r`). */
 export function lineSplitter(onLine: (line: string) => void): { push(chunk: Buffer): void; flush(): void } {
+  const decoder = new StringDecoder("utf8");
   let pending = "";
   return {
     push(chunk) {
-      pending += chunk.toString("utf8");
+      pending += decoder.write(chunk);
       let at: number;
       while ((at = pending.search(/\r?\n|\r/)) !== -1) {
         const line = pending.slice(0, at);
@@ -112,6 +120,7 @@ export function lineSplitter(onLine: (line: string) => void): { push(chunk: Buff
       }
     },
     flush() {
+      pending += decoder.end();
       if (pending.trim()) onLine(pending);
       pending = "";
     }

@@ -22,6 +22,7 @@ use rt::abort::AbortSignal;
 use rt::json::Value;
 use rt::process::SIGTERM;
 use rt::stream::Readable;
+use rt::string_decoder::StringDecoder;
 use rt::time::{Timer, set_timeout};
 use rt::{Deferred, Error, Promise, str16};
 use std::cell::{Cell, RefCell};
@@ -66,13 +67,13 @@ pub fn run_in_box(link: &VphoneBoxLink, command: &str, args: &[String], options:
         out: RefCell::default(),
         err: RefCell::default(),
         size: Cell::new(0),
-        lines: options.on_line.map(line_splitter),
+        lines: options.on_line.map(|on_line| [line_splitter(on_line.clone()), line_splitter(on_line)]),
         timer: RefCell::default(),
         abort: RefCell::default(),
         done: Deferred::new(),
     });
-    run.collect(&child.stdout(), |run| &run.out);
-    run.collect(&child.stderr(), |run| &run.err);
+    run.collect(&child.stdout(), |run| &run.out, 0);
+    run.collect(&child.stderr(), |run| &run.err, 1);
     let (this, killed) = (run.clone(), child.clone());
     let late = format!("{command} {} did not finish in time", args[..args.len().min(3)].join(" "));
     let timer = set_timeout(options.timeout_ms.unwrap_or(120_000), move || {
@@ -101,13 +102,14 @@ struct BoxRun {
     err: RefCell<Vec<u8>>,
     /// Bytes kept of both.
     size: Cell<usize>,
-    lines: Option<LineSplitter>,
+    /// Of stdout and of stderr.
+    lines: Option<[LineSplitter; 2]>,
     timer: RefCell<Option<Timer>>,
     abort: RefCell<Option<(AbortSignal, u64)>>,
     done: Deferred<rt::Result<DeviceCommandResult>>,
 }
 impl BoxRun {
-    fn collect(self: &Rc<Self>, stream: &Readable, into: fn(&Self) -> &RefCell<Vec<u8>>) {
+    fn collect(self: &Rc<Self>, stream: &Readable, into: fn(&Self) -> &RefCell<Vec<u8>>, index: usize) {
         let run = self.clone();
         stream.on_data(move |chunk| {
             if run.size.get() < OUTPUT_LIMIT {
@@ -115,7 +117,7 @@ impl BoxRun {
                 run.size.set(run.size.get() + chunk.len());
             }
             if let Some(lines) = &run.lines {
-                lines.push(chunk);
+                lines[index].push(chunk);
             }
         });
     }
@@ -132,21 +134,22 @@ impl BoxRun {
         // Settled first: a line's listener may end the run again.
         let text = |bytes: &RefCell<Vec<u8>>| rt::buffer::to_utf8(&bytes.borrow());
         self.done.resolve(end.map(|exit_code| DeviceCommandResult { exit_code, stdout: text(&self.out), stderr: text(&self.err) }));
-        if let Some(lines) = &self.lines {
+        for lines in self.lines.iter().flatten() {
             lines.flush();
         }
     }
 }
 
-/// Splits byte chunks into lines ([`line_splitter`]).
+/// Splits one stream's byte chunks into lines ([`line_splitter`]).
 pub struct LineSplitter {
     on_line: Rc<dyn Fn(&str)>,
+    decoder: RefCell<StringDecoder>,
     pending: RefCell<String>,
 }
 impl LineSplitter {
     /// More output: every whole non-blank line in it is handed on.
     pub fn push(&self, chunk: &[u8]) {
-        self.pending.borrow_mut().push_str(&rt::buffer::to_utf8(chunk));
+        self.pending.borrow_mut().push_str(&self.decoder.borrow_mut().write(chunk));
         loop {
             let line = {
                 let mut pending = self.pending.borrow_mut();
@@ -167,16 +170,16 @@ impl LineSplitter {
     }
     /// The output ended: hand the rest on.
     pub fn flush(&self) {
-        let pending = self.pending.take();
+        let pending = self.pending.take() + &self.decoder.borrow_mut().end();
         if !str16::trim(&pending).is_empty() {
             (self.on_line)(&pending);
         }
     }
 }
 
-/// Feed byte chunks, get whole lines (without `\r`).
+/// Feed one stream's byte chunks, get whole lines (without `\r`).
 pub fn line_splitter(on_line: Rc<dyn Fn(&str)>) -> LineSplitter {
-    LineSplitter { on_line, pending: RefCell::default() }
+    LineSplitter { on_line, decoder: RefCell::default(), pending: RefCell::default() }
 }
 
 /// A machine in `vm list --json`.
@@ -407,3 +410,7 @@ pub fn machine_name_for_lease(lease_id: &str) -> String {
 
 /// The base machine `vm clone` uses when no template exists.
 pub const VPHONE_BASE_MACHINE: &str = "orq-base";
+
+#[cfg(test)]
+#[path = "cli_test.rs"]
+mod cli_test;
