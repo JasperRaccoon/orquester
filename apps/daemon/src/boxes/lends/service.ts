@@ -54,6 +54,7 @@ import { isRecord } from "@orquester/config/json";
 
 import { BoxTokenTracker } from "../../agent-host/boxes/token-policy.ts";
 import { ACCOUNT_ID_PATTERN } from "../../agent-account-paths.ts";
+import { KeyedQueue } from "../../keyed-queue.ts";
 import { AgentTokenError, GONE_STATES } from "../broker/broker.ts";
 import { BOX_FILE_MARKER, boxLoginFile, credentialPath, grantFromCredentials, isOwnBoxLogin, NOT_OURS, readOwnBoxFile, type CredentialFiles } from "../broker/credentials.ts";
 import type { AgentTokenBroker, BoxConnection, BoxHub, BoxRegistry } from "../contracts.ts";
@@ -213,9 +214,10 @@ export class AccountLends {
   private readonly now: () => number;
   private readonly tracker: BoxTokenTracker;
   private readonly runtimes = new Map<string, LendRuntime>();
-  private readonly queues = new Map<string, Promise<unknown>>();
+  /** One piece of file work at a time per box. */
+  private readonly queue = new KeyedQueue();
   /** One `lend` at a time per box: a second one finds the first's lends installed, or gone. */
-  private readonly lending = new Map<string, Promise<unknown>>();
+  private readonly lending = new KeyedQueue();
   /** Boxes with an ended lend whose login a live chat still reads. */
   private readonly keptForChats = new Set<string>();
   private readonly hostWatches = new Map<string, { listeners: Set<() => void>; stop: () => void }>();
@@ -275,10 +277,10 @@ export class AccountLends {
   /** Every background end, cleanup and keeper pass has finished (a drain, for tests and shutdown). */
   async settled(): Promise<void> {
     for (;;) {
-      const pending = [...this.background, ...this.queues.values(), ...[...this.runtimes.values()].map((runtime) => runtime.keeper.idle())];
+      const pending = [...this.background, ...this.queue.pending(), ...[...this.runtimes.values()].map((runtime) => runtime.keeper.idle())];
       await Promise.allSettled(pending);
       // A pass may have queued another while these settled.
-      const after = [...this.background, ...this.queues.values(), ...[...this.runtimes.values()].map((runtime) => runtime.keeper.idle())];
+      const after = [...this.background, ...this.queue.pending(), ...[...this.runtimes.values()].map((runtime) => runtime.keeper.idle())];
       if (after.every((work) => pending.includes(work))) return;
     }
   }
@@ -348,7 +350,7 @@ export class AccountLends {
    * with the first's unfinished install.
    */
   lend(principal: CallerPrincipal, boxId: string, body: unknown): Promise<LendAccountsResponse> {
-    const run = this.chain(this.lending, boxId, () => this.lendNow(principal, boxId, body).finally(() => this.releaseDeadlines(boxId)));
+    const run = this.lending.run(boxId, () => this.lendNow(principal, boxId, body).finally(() => this.releaseDeadlines(boxId)));
     this.track(run);
     return run;
   }
@@ -990,20 +992,7 @@ export class AccountLends {
   /** Run `job` after the box's earlier file work; a failure is the caller's, not the queue's. */
   private serial<T>(boxId: string, job: () => Promise<T>): Promise<T> {
     // Nothing reaches a box once the service stopped.
-    return this.chain(this.queues, boxId, () => (this.stopped ? Promise.reject(stopping()) : job()));
-  }
-
-  private chain<T>(queues: Map<string, Promise<unknown>>, key: string, job: () => Promise<T>): Promise<T> {
-    const run = (queues.get(key) ?? Promise.resolve()).then(job);
-    const tail = run.then(
-      () => undefined,
-      () => undefined
-    );
-    queues.set(key, tail);
-    void tail.then(() => {
-      if (queues.get(key) === tail) queues.delete(key);
-    });
-    return run;
+    return this.queue.run(boxId, () => (this.stopped ? Promise.reject(stopping()) : job()));
   }
 
   /** The chat is known to be gone: with no session list, nothing is known. */

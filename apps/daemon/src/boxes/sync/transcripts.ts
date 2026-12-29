@@ -77,6 +77,7 @@ import { pipeline } from "node:stream/promises";
 
 import { hostToBoxPath, type BoxFsStat } from "@orquester/api";
 
+import { KeyedQueue } from "../../keyed-queue.ts";
 import type { BoxConnection, BoxHub, BoxTranscriptRequest as TranscriptRequest, BoxTranscriptSync } from "../contracts.ts";
 import { boxPathOf, boxStat, execBoxHasher, runBoxProcess, walkBox, writeBoxFile, type BoxHasher, type BoxHashItem } from "./box-fs.ts";
 import { hostTargetBelow, orAbsent, sha256File, writeHostStreamAtomic } from "./host-fs.ts";
@@ -197,8 +198,8 @@ export class BoxTranscriptSyncService implements BoxTranscriptSync {
   private readonly denyRoots: readonly string[];
   /** `<boxId>|<box file>` → both copies when the file was last mirrored or pushed. */
   private readonly mirrored = new Map<string, Mirrored>();
-  /** Per box: the tail of its operation queue. */
-  private readonly queues = new Map<string, Promise<void>>();
+  /** One operation at a time per box. */
+  private readonly queue = new KeyedQueue();
 
   constructor(private readonly options: BoxTranscriptSyncOptions) {
     this.hasher = options.hasher ?? execBoxHasher;
@@ -208,7 +209,7 @@ export class BoxTranscriptSyncService implements BoxTranscriptSync {
 
   async pullAfterTurn(boxId: string, request: TranscriptRequest, signal: AbortSignal): Promise<void> {
     checkSessionRef(request);
-    await this.queued(boxId, async () => {
+    await this.queue.run(boxId, async () => {
       const connection = this.connection(boxId);
       if (request.agent === "opencode") {
         await this.opencodePull(connection, request, signal);
@@ -235,7 +236,7 @@ export class BoxTranscriptSyncService implements BoxTranscriptSync {
 
   async pushForResume(boxId: string, request: TranscriptRequest, signal: AbortSignal): Promise<void> {
     checkSessionRef(request);
-    await this.queued(boxId, async () => {
+    await this.queue.run(boxId, async () => {
       const connection = this.connection(boxId);
       await this.shareBoxHistory(connection, request, signal);
       if (request.sessionRef === null) return; // a new session has nothing to resume
@@ -325,20 +326,6 @@ export class BoxTranscriptSyncService implements BoxTranscriptSync {
     const connection = this.options.hub.get(boxId);
     if (!connection?.connected) throw Object.assign(new Error("The box is not connected."), { code: "BOX_NOT_READY" });
     return connection;
-  }
-
-  /** Run `operation` after every earlier operation on the box (failed ones included). */
-  private queued<T>(boxId: string, operation: () => Promise<T>): Promise<T> {
-    const result = (this.queues.get(boxId) ?? Promise.resolve()).then(operation);
-    const tail = result.then(
-      () => undefined,
-      () => undefined
-    );
-    this.queues.set(boxId, tail);
-    void tail.then(() => {
-      if (this.queues.get(boxId) === tail) this.queues.delete(boxId);
-    });
-    return result;
   }
 
   /** The cwd as the box may spell it: its mapped path, and its realpath in the box when different. */

@@ -50,6 +50,7 @@ import {
   renderGrokProfileConfigToml,
   type GrokPluginNamesResult
 } from "../../../agent-isolation/grok.ts";
+import { KeyedQueue } from "../../../keyed-queue.ts";
 import type { GrokPreparedSection } from "../../../session-profiles/manifest/grok.ts";
 import type { HostThreadProfile } from "../../host-protocol.ts";
 import { replaceFile } from "../../store/files.ts";
@@ -99,7 +100,7 @@ export async function prepareGrokProfileSpawn(input: GrokProfileSpawnInput): Pro
       "This chat's Agent Profile could not be loaded, so the agent was not started: the Grok sign-in cannot live in the profile's home."
     );
   }
-  await renderSerialized(home, () => renderConfig(home, section, input));
+  await renders.run(home, () => renderConfig(home, section, input));
   return {
     env: { ...GROK_PROFILE_ENV, GROK_HOME: home },
     agentArgs: [
@@ -127,21 +128,7 @@ function isInside(dir: string, path: string): boolean {
 }
 
 /** One render at a time per home in this host; a failed render does not block the next. */
-const renders = new Map<string, Promise<void>>();
-
-async function renderSerialized(home: string, work: () => Promise<void>): Promise<void> {
-  const previous = renders.get(home) ?? Promise.resolve();
-  const next = previous.then(work, work);
-  const settled = next.then(
-    () => undefined,
-    () => undefined
-  );
-  renders.set(home, settled);
-  void settled.then(() => {
-    if (renders.get(home) === settled) renders.delete(home);
-  });
-  await next;
-}
+const renders = new KeyedQueue();
 
 async function renderConfig(home: string, section: GrokPreparedSection, input: GrokProfileSpawnInput): Promise<void> {
   const fail = (reason: string, cause?: unknown): never => {

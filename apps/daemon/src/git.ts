@@ -19,6 +19,7 @@ import { homedir } from "node:os";
 import { join, sep } from "node:path";
 import { promisify } from "node:util";
 
+import { KeyedQueue } from "./keyed-queue";
 import { stripUrlCredentials } from "./workflows/git-remote/remote-url";
 
 const run = promisify(execFile);
@@ -96,12 +97,12 @@ export class GitService {
   /** Pinned HOME — the one `~` the daemon (and its terminals) use. */
   private readonly home = process.env.HOME ?? homedir();
   /**
-   * Tail promise for each repository's mutation queue. Git protects individual
+   * One mutation at a time per repository (canonical cwd). Git protects individual
    * files with lockfiles, but concurrent fetches can both read the same old ref
    * and then race its compare-and-swap update. Keeping this in the shared daemon
    * service serializes mutations across transports, browser tabs, and clients.
    */
-  private readonly mutationTails = new Map<string, Promise<void>>();
+  private readonly mutations = new KeyedQueue();
 
   /** {@link pathToTop} of the watched projects, whose polls would otherwise each ask git for it. */
   private readonly pathsToTop = new Map<string, string>();
@@ -171,25 +172,6 @@ export class GitService {
         return { stdout: e.stdout ?? "", stderr: e.stderr ?? "", code: e.code ?? 1 };
       }
       throw new GitError(500, errText(error));
-    }
-  }
-
-  /** Queue one mutation behind earlier mutations for the same canonical cwd. */
-  private async mutate<T>(cwd: string, operation: () => Promise<T>): Promise<T> {
-    const previous = this.mutationTails.get(cwd) ?? Promise.resolve();
-    const result = previous.catch(() => undefined).then(operation);
-    const tail = result.then(
-      () => undefined,
-      () => undefined
-    );
-    this.mutationTails.set(cwd, tail);
-
-    try {
-      return await result;
-    } finally {
-      if (this.mutationTails.get(cwd) === tail) {
-        this.mutationTails.delete(cwd);
-      }
     }
   }
 
@@ -705,7 +687,7 @@ export class GitService {
 
   /** Stage files, named as `status` lists them (or everything when `files` is empty). */
   async stage(cwd: string, files: string[]): Promise<GitOpResult> {
-    return this.mutate(cwd, async () => {
+    return this.mutations.run(cwd, async () => {
       const args = files.length > 0 ? ["add", "--", ...pathspecs(files)] : ["add", "-A"];
       const { stdout, stderr } = await this.exec(cwd, args);
       return { ok: true, output: combine(stdout, stderr) };
@@ -714,7 +696,7 @@ export class GitService {
 
   /** Unstage files, named as `status` lists them (or the whole index when `files` is empty). */
   async unstage(cwd: string, files: string[]): Promise<GitOpResult> {
-    return this.mutate(cwd, async () => {
+    return this.mutations.run(cwd, async () => {
       const args =
         files.length > 0 ? ["restore", "--staged", "--", ...pathspecs(files)] : ["reset", "-q", "HEAD", "--"];
       const { stdout, stderr } = await this.exec(cwd, args);
@@ -732,7 +714,7 @@ export class GitService {
     if (!trimmed) {
       throw new GitError(400, "A commit summary is required.");
     }
-    return this.mutate(cwd, async () => {
+    return this.mutations.run(cwd, async () => {
       const args = ["commit", "-m", trimmed];
       if (description && description.trim()) {
         args.push("-m", description);
@@ -770,7 +752,7 @@ export class GitService {
     if (files.length === 0) {
       throw new GitError(400, "No files to discard.");
     }
-    return this.mutate(cwd, async () => {
+    return this.mutations.run(cwd, async () => {
       const { stdout } = await this.exec(cwd, ["status", "--porcelain=v1", "-z"]);
       // A requested path matches an entry by equality or as its parent directory
       // (the UI sends file paths, but a pathspec may name a folder).
@@ -834,7 +816,7 @@ export class GitService {
     cwd: string,
     opts: { message?: string; includeUntracked?: boolean }
   ): Promise<GitOpResult> {
-    return this.mutate(cwd, async () => {
+    return this.mutations.run(cwd, async () => {
       const args = ["stash", "push"];
       if (opts.includeUntracked) args.push("--include-untracked");
       const message = opts.message?.trim();
@@ -868,7 +850,7 @@ export class GitService {
     if (!sha?.trim()) {
       throw new GitError(400, "A stash sha is required.");
     }
-    return this.mutate(cwd, async () => {
+    return this.mutations.run(cwd, async () => {
       const ref = `stash@{${index}}`;
       const resolved = await this.exec(cwd, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`], {
         allowFail: true
@@ -898,7 +880,7 @@ export class GitService {
 
   /** Fetch all remotes, pruning stale tracking refs. */
   async fetch(cwd: string): Promise<GitOpResult> {
-    return this.mutate(cwd, async () => {
+    return this.mutations.run(cwd, async () => {
       const { stdout, stderr } = await this.fetchAll(cwd);
       return { ok: true, output: combine(stdout, stderr) };
     });
@@ -914,7 +896,7 @@ export class GitService {
    * error banner) and remains in the working tree to resolve and commit.
    */
   async pull(cwd: string): Promise<GitOpResult> {
-    return this.mutate(cwd, async () => {
+    return this.mutations.run(cwd, async () => {
       const fetched = await this.fetchAll(cwd);
       const merged = await this.exec(cwd, ["merge", "--no-edit", "@{upstream}"]);
       return {
@@ -929,7 +911,7 @@ export class GitService {
    * helpful message; we surface that stderr rather than auto-setting upstream.
    */
   async push(cwd: string): Promise<GitOpResult> {
-    return this.mutate(cwd, async () => {
+    return this.mutations.run(cwd, async () => {
       const { stdout, stderr } = await this.exec(cwd, ["push"], { remote: true, timeout: 60_000 });
       return { ok: true, output: combine(stdout, stderr) };
     });
@@ -940,7 +922,7 @@ export class GitService {
     if (!branch?.trim()) {
       throw new GitError(400, "A branch name is required.");
     }
-    return this.mutate(cwd, async () => {
+    return this.mutations.run(cwd, async () => {
       const { stdout, stderr } = await this.exec(cwd, ["checkout", branch]);
       return { ok: true, output: combine(stdout, stderr) };
     });

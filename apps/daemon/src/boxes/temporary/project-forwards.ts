@@ -33,6 +33,7 @@ import type { Duplex } from "node:stream";
 import type { BoxChannelSpec, BoxForwardSpec } from "@orquester/api";
 import type { StoredBox } from "@orquester/config";
 
+import { KeyedQueue } from "../../keyed-queue.ts";
 import { BOX_DISCONNECTED } from "../client/mux.ts";
 import type { BoxHub, BoxRegistry } from "../contracts.ts";
 import { BoxFsUnavailableError } from "../remote/fs/errors.ts";
@@ -92,7 +93,8 @@ export class ProjectBoxForwards {
   /** Project box → its port → forward. */
   private readonly byBox = new Map<string, Map<number, Entry>>();
   private readonly targets = new Map<string, Entry>();
-  private readonly queues = new Map<string, Promise<void>>();
+  /** One change at a time per project box. */
+  private readonly queue = new KeyedQueue();
   private readonly unsubscribe: (() => void)[];
 
   constructor(private readonly deps: ProjectBoxForwardsDeps) {
@@ -111,13 +113,13 @@ export class ProjectBoxForwards {
         const stale = (): Entry[] => [...(this.byBox.get(boxId)?.values() ?? [])].filter((entry) => entry.projectPath !== null && entry.projectPath !== projectOf(record));
         if (stale().length === 0) return;
         for (const entry of stale()) this.drop(entry);
-        void this.serial(boxId, async () => {
+        void this.queue.run(boxId, async () => {
           for (const entry of stale()) this.drop(entry);
           await this.publish(boxId);
         }).catch(() => undefined);
       }),
       deps.hub.onConnectionChange((boxId, connected) => {
-        if (connected && this.byBox.has(boxId)) void this.serial(boxId, () => this.recheck(boxId));
+        if (connected && this.byBox.has(boxId)) void this.queue.run(boxId, () => this.recheck(boxId));
       })
     ];
   }
@@ -136,7 +138,7 @@ export class ProjectBoxForwards {
   open(projectBoxId: string, preferredPort: number, upstream: () => Promise<Duplex>, options: { bind?: "project" | "box"; exactPort?: boolean } = {}): Promise<ProjectBoxForward> {
     const boxBound = options.bind === "box";
     const exact = options.exactPort === true;
-    return this.serial(projectBoxId, async () => {
+    return this.queue.run(projectBoxId, async () => {
       const connection = this.deps.hub.get(projectBoxId);
       if (!connection?.connected) throw notConnected();
       const taken = new Set<number>();
@@ -204,9 +206,9 @@ export class ProjectBoxForwards {
     return {
       projectBoxId: entry.projectBoxId,
       boxPort: entry.boxPort,
-      alive: () => this.serial(entry.projectBoxId, async () => this.targets.get(entry.target) === entry),
+      alive: () => this.queue.run(entry.projectBoxId, async () => this.targets.get(entry.target) === entry),
       close: () =>
-        this.serial(entry.projectBoxId, async () => {
+        this.queue.run(entry.projectBoxId, async () => {
           if (this.targets.get(entry.target) !== entry) return;
           this.drop(entry);
           await this.publish(entry.projectBoxId);
@@ -258,19 +260,6 @@ export class ProjectBoxForwards {
   private forget(projectBoxId: string): void {
     for (const entry of this.byBox.get(projectBoxId)?.values() ?? []) this.targets.delete(entry.target);
     this.byBox.delete(projectBoxId);
-  }
-
-  private serial<T>(projectBoxId: string, run: () => Promise<T>): Promise<T> {
-    const result = (this.queues.get(projectBoxId) ?? Promise.resolve()).then(run);
-    const tail = result.then(
-      () => undefined,
-      () => undefined
-    );
-    this.queues.set(projectBoxId, tail);
-    void tail.then(() => {
-      if (this.queues.get(projectBoxId) === tail) this.queues.delete(projectBoxId);
-    });
-    return result;
   }
 }
 

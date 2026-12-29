@@ -26,6 +26,7 @@
 
 import { rm } from "node:fs/promises";
 
+import { KeyedQueue } from "../../keyed-queue.ts";
 import { readFileOrNull, replaceFile } from "../store/files.ts";
 import {
   stopLeftoverProcesses,
@@ -125,24 +126,7 @@ async function writeIntoExistingDir(path: string, contents: string): Promise<voi
 }
 
 /** One writer per file at a time: a record and a sweep of one thread never interleave. */
-const chains = new Map<string, Promise<unknown>>();
-
-async function serialised<T>(path: string, work: () => Promise<T>): Promise<T> {
-  const previous = chains.get(path) ?? Promise.resolve();
-  const next = previous.then(work, work);
-  const settled = next.then(
-    () => undefined,
-    () => undefined
-  );
-  chains.set(path, settled);
-  try {
-    return await next;
-  } finally {
-    if (chains.get(path) === settled) {
-      chains.delete(path);
-    }
-  }
-}
+const writes = new KeyedQueue();
 
 /**
  * Remember a launch's task sessions: merged with what the launch recorded
@@ -151,7 +135,7 @@ async function serialised<T>(path: string, work: () => Promise<T>): Promise<T> {
  * directory that still exists ({@link writeIntoExistingDir}).
  */
 export async function recordLeftoverWork(path: string, launch: LeftoverLaunch): Promise<void> {
-  await serialised(path, async () => {
+  await writes.run(path, async () => {
     const launches = await readLeftoverWork(path);
     const previous = launches.find((entry) => entry.launchId === launch.launchId);
     const sessions = new Map<number, RecordedSession>();
@@ -182,7 +166,7 @@ export async function sweepLeftoverWork(
   path: string,
   options: Omit<StopLeftoversOptions, "launchId" | "sessions"> = {}
 ): Promise<LeftoverSweepResult> {
-  return await serialised(path, async () => {
+  return await writes.run(path, async () => {
     // Every launch at once: each sweep may wait out a SIGTERM grace and then a
     // SIGKILL's, and one after another eight launches kept a closing tab
     // waiting eight times as long. Their processes are disjoint — each sweep

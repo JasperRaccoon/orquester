@@ -30,6 +30,7 @@ import { DEVICE_METRO_PORT, type DevicePortForward } from "@orquester/api";
 import type { StoredDeviceLease } from "@orquester/config";
 
 import type { DaemonBoxes } from "../boxes/wiring.ts";
+import { KeyedQueue } from "../keyed-queue.ts";
 import { DeviceError, errorText } from "./errors.ts";
 import type { DeviceCommandResult } from "./host.ts";
 
@@ -111,7 +112,7 @@ export class DeviceForwards {
   /** What listens now, by lease and device port (null: a forward that needs no listener). */
   private readonly active = new Map<string, Map<number, DeviceListener | null>>();
   /** One change at a time per lease. */
-  private readonly queues = new Map<string, Promise<unknown>>();
+  private readonly queue = new KeyedQueue();
 
   constructor(private readonly deps: DeviceForwardsDeps) {}
 
@@ -126,7 +127,7 @@ export class DeviceForwards {
 
   /** Make one forward (replacing one on the same device port); resolves the lease's forwards. Rejects with a {@link DeviceError} for the owner or agent. */
   add(target: DeviceForwardTarget, request: { devicePort: number; targetPort?: number; auto?: boolean }): Promise<DevicePortForward[]> {
-    return this.serial(target.lease.id, async () => {
+    return this.queue.run(target.lease.id, async () => {
       const forward: DevicePortForward = { devicePort: request.devicePort, targetPort: request.targetPort ?? request.devicePort, auto: request.auto === true };
       if (!validPort(forward.devicePort, MIN_DEVICE_PORT)) throw new DeviceError("INVALID_ARGUMENT", `The device port must be a whole number from ${MIN_DEVICE_PORT} to ${MAX_PORT}.`);
       if (!validPort(forward.targetPort, 1)) throw new DeviceError("INVALID_ARGUMENT", `The project port must be a whole number from 1 to ${MAX_PORT}.`);
@@ -151,7 +152,7 @@ export class DeviceForwards {
 
   /** Remove one forward (none on that port: the list as it is). */
   remove(target: DeviceForwardTarget, devicePort: number): Promise<DevicePortForward[]> {
-    return this.serial(target.lease.id, async () => {
+    return this.queue.run(target.lease.id, async () => {
       const current = this.wanted.get(target.lease.id) ?? [];
       if (!current.some((entry) => entry.devicePort === devicePort)) return this.list(target.lease.id);
       await this.closeOne(target, devicePort, { unreverse: true });
@@ -163,7 +164,7 @@ export class DeviceForwards {
   /** The host is ready: make again every wanted forward that does not listen now (a restart, a box that came back and refused it). */
   ensure(target: DeviceForwardTarget): Promise<void> {
     if ((this.wanted.get(target.lease.id) ?? []).length === 0) return Promise.resolve();
-    return this.serial(target.lease.id, async () => {
+    return this.queue.run(target.lease.id, async () => {
       const active = this.activeOf(target.lease.id);
       for (const forward of this.wanted.get(target.lease.id) ?? []) {
         const current = active.get(forward.devicePort);
@@ -207,8 +208,8 @@ export class DeviceForwards {
    */
   close(leaseId: string, target: DeviceForwardTarget | null): Promise<void> {
     // A change still queued may be making the lease's first forward.
-    if (!this.wanted.has(leaseId) && !this.active.has(leaseId) && !this.queues.has(leaseId)) return Promise.resolve();
-    return this.serial(leaseId, async () => {
+    if (!this.wanted.has(leaseId) && !this.active.has(leaseId) && !this.queue.has(leaseId)) return Promise.resolve();
+    return this.queue.run(leaseId, async () => {
       for (const devicePort of [...(this.active.get(leaseId)?.keys() ?? [])]) {
         if (target) await this.closeOne(target, devicePort, { unreverse: true });
         else {
@@ -295,16 +296,6 @@ export class DeviceForwards {
     if (forwards.length === 0) this.wanted.delete(leaseId);
     else this.wanted.set(leaseId, forwards);
     this.deps.changed(leaseId, this.list(leaseId));
-  }
-
-  private serial<T>(leaseId: string, run: () => Promise<T>): Promise<T> {
-    const result = (this.queues.get(leaseId) ?? Promise.resolve()).then(run, run);
-    const tail = result.catch(() => undefined);
-    this.queues.set(leaseId, tail);
-    void tail.then(() => {
-      if (this.queues.get(leaseId) === tail) this.queues.delete(leaseId);
-    });
-    return result;
   }
 }
 
