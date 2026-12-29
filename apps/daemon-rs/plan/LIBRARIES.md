@@ -7,7 +7,7 @@ Written by the crate authors. Read the section of a crate before you use it.
 
 **Exports (also as `rt::…`):** `json`, `num`, `str16`, `regex` (`Regex`, `re!`), `date`, `intl`, `uri`, `url`, `base64`, `buffer`, `crypto`, `serde_ext`, `sort`. `StringDecoder` is in `rt::string_decoder`.
 
-**Tests:** `scripts/x test -p rt-js` gives 21 passed, 0 failed (10 golden suites against Node 24, 11 API tests). The regex suite runs every regex literal in the daemon. `rt` checks clean.
+**Tests:** `scripts/x test -p rt-js`: golden suites against Node 24, and API tests. The regex suite runs every regex literal in the daemon.
 
 **What users must know**
 - Lone surrogates become U+FFFD. `Match::get/str/text` and `split` borrow, so half an emoji at the edge is dropped; `Match::whole(i)` keeps it as U+FFFD.
@@ -33,7 +33,7 @@ Written by the crate authors. Read the section of a crate before you use it.
 - `stream`: Readable, Writable, Duplex, Transform, PassThrough, pipeline, finished, tokio IO bridges. `readline`: `create_interface(&Readable)`, `on_line`, `once_line`, `lines().next().await`.
 - `testing`: `fixture`, `fixture_bytes`, `fixture_path`, `temp_dir(prefix)` (removed on drop).
 
-**Tests:** `scripts/x test -p rt-fs`: 21 passed, 0 failed, in 25 consecutive runs; clippy clean. Goldens are random programs recorded on Node 24.22.1. Larger sets with other seeds also passed for fs (about 8,700), file streams (20,000), watch (6,000) and readline (20,000).
+**Tests:** `scripts/x test -p rt-fs`. Goldens are random programs recorded on Node 24.22.1. Larger sets with other seeds also passed for fs (about 8,700), file streams (20,000), watch (6,000) and readline (20,000).
 
 **What users must know**
 - Errors carry Node's code, message, `errno`, `syscall` and `path`; test with `e.code() == Some("ENOENT")`.
@@ -63,7 +63,7 @@ rt-process is committed (b64c2fbc) and re-exported by `rt` as `rt::{process, net
 - `console`: `log`, `info`, `warn`, `error`; the injected-logger trait `Logger` (every `Pick<Console, …>`), `console()` and `silent()` to pass as one. Append an error argument as ` {error:?}`: it prints as `util.inspect` does (own properties, cause and members on lines of their own), from what the error or its `ErrorClass` (`props`, `own_keys`, `class_name`) says it owns. There are no stack frames: a line ending in `at <anonymous>` stands for them where text follows. An object argument (`logger.warn("x failed", { id, code })`): append `inspect_fields(&[("id", id.into()), ("code", Logged::or_undefined(code))])`, console's own `util.inspect` layout.
 - `dgram`: `create_socket`. `dns`: `lookup*`, `Resolver` (resolve4/6, set_servers, cancel). `errors`: Node's error texts.
 
-**Tests:** 23 passed, 0 failed (process 8, net 7, dns 5, dgram 2, umask 1), mostly against golden output of Node 24.22.1. Oracles are in `crates/rt-process/tests/oracle`. Clippy is clean.
+**Tests:** `scripts/x test -p rt-process`: process, net, dns, dgram and umask, mostly against golden output of Node 24.22.1. Oracles are in `crates/rt-process/tests/oracle`.
 
 **Must know**
 - `server.listen()` and dgram `bind()` return a promise. A failure rejects it and is NOT also emitted as `error`. Paths and IPs bind synchronously, so a `umask` set around `listen` works.
@@ -92,7 +92,7 @@ rt-process is committed (b64c2fbc) and re-exported by `rt` as `rt::{process, net
 - **Options:** `ParseOptions`, `IntegersAsBigInt`, `TomlFormat`, `PartialTomlFormat`, `FormatArg`, `NewLine`, `MultilineContainerMode`.
 - **Tree and errors:** `Node`, `NodeType`, `Location`, `Position`, `ParseError`.
 
-**Tests:** `scripts/x test -p toml-patch` gives 15 passed, 0 failed, 1 ignored (the runner for extra vector files). The roughly 4,600 checked-in vectors cover the package's own suite, its fuzzers, a generated corpus and the daemon's Grok/Codex edits. Clippy is clean.
+**Tests:** `scripts/x test -p toml-patch`; the ignored test runs extra vector files. The roughly 4,600 checked-in vectors cover the package's own suite, its fuzzers, a generated corpus and the daemon's Grok/Codex edits.
 
 **Must know**
 - `{integersAsBigInt: false}` is `ParseOptions { integers_as_big_int: IntegersAsBigInt::Never, ..Default::default() }`.
@@ -116,7 +116,7 @@ rt-process is committed (b64c2fbc) and re-exported by `rt` as `rt::{process, net
 - Edits: `modify`, `ModificationOptions`, `FormattingOptions`, `apply_edits`, `Edit`, `EditResult`
 - Codes: `ParseErrorCode`, `print_parse_error_code`
 
-**Tests:** `test result: ok. 4 passed; 0 failed`. The checked-in golden file covers 230 documents through every function. About 42,000 more generated documents, run locally, also matched the original.
+**Tests:** `scripts/x test -p jsonc`. The checked-in golden file covers 230 documents through every function. About 42,000 more generated documents, run locally, also matched the original.
 
 **What users must know**
 - Offsets and lengths are UTF-16 units in `i64`. Slice with `rt::str16`, never `&text[a..b]`.
@@ -167,7 +167,7 @@ Both crates are finished and committed under `crates/`: croner-js (d682f9f6) and
 - **dagre:** `layout`, `Graph`, `GraphLabel`, `NodeLabel`, `EdgeLabel`, `Shared`, `Ranker`, `Point`, `graphlib::{Graph, Edge, alg, json}`, `util`, `js`, `VERSION`.
 - **node-tz:** `Zone` (`find`, `utc`, `system`, `offset_seconds`, `to_local_ms`, `from_local_ms`, `fields`), `names`, taken from Node's own ICU (tzdata 2026e).
 
-**Tests:** croner-js 4 passed, dagre 4 passed, node-tz 4 passed, 0 failed. In dagre, 463 generated graphs match the JS exactly: positions, points, ranks, orders and error text. 120 of them are shaped like the workflow layout. A further 250 graph programs and 200 traversed graphs match too.
+**Tests:** `scripts/x test -p croner-js -p dagre -p node-tz`. In dagre, 463 generated graphs match the JS exactly: positions, points, ranks, orders and error text. 120 of them are shaped like the workflow layout. A further 250 graph programs and 200 traversed graphs match too.
 
 **What users must know**
 - **croner-js dates:** they are epoch ms (`i64`), and `None` or `DateInput::Now` means now. Where JS returns an Invalid Date, you get `Err(RangeError "Invalid time value")`.
@@ -213,8 +213,8 @@ Not covered:
 - `zip_js`: `open`, `from_buffer` → `ZipFile` {read_entry, each_entry, open_read_stream, …}; `Options`, `Entry`, file-name and extra-field helpers.
 - `parquet_js`: `async_buffer_from_file`, `cached_async_buffer`, `AsyncBuffer` (also on `Bytes`), `parquet_metadata(_async)`, `parquet_schema`, `parquet_read_objects(ReadOptions)`, `compressors`, `Value`/`Object` (`json_stringify(replacer)`, `to_js_string`).
 
-**Tests** (all pass; vectors recorded from the originals)
-- rt-zlib 7 passed; zip-js 4 passed (3,300+ cases); parquet-js 6 passed: about 2,000 reads, 8,434 codec runs, 14,820 one-byte corruptions.
+**Tests** (vectors recorded from the originals)
+- `scripts/x test -p rt-zlib -p zip-js -p parquet-js`. zip-js: 3,300+ cases; parquet-js: about 2,000 reads, 8,434 codec runs, 14,820 one-byte corruptions.
 - Two failures count as equal in the corruption test, whatever their text. It also tolerates up to 32 other differences, and the codec test up to 2 (invalid zstd codes: garbage in JS, an error here).
 
 **Must know**
@@ -262,7 +262,7 @@ Crate `crates/zod`, commit 631199f7 (it also adds `rt::json::order_keys` in rt-j
 - Root: `Schema` (all methods and parsing), `schema!` / `StaticSchema`, `Val`, `UNDEFINED`, `NEVER`, `ZodError`, `ZodIssue`, `ZodIssueCode`, `IssueData`, `PathSegment`, `ZodParams`, `ParseParams`, `RefinementCtx`, `zod_to_json_schema` and its options.
 - `mcp`: the MCP SDK's conversion (`object_from_shape`, `normalize_object_schema`, `to_json_schema_compat`, `tool_input_schema`).
 
-**Tests:** `scripts/x test -p zod`: 15 passed, 0 failed (12 API, 2 replays, 1 doctest). The replay covers 446 repo schemas (370 distinct, 4941 inputs) plus 220 random ones, sync and async, with 4 JSON Schema variants each. Four larger runs of 1500 random schemas gave about 171,600 comparisons, 0 wrong. `rt-js` passes (21 tests).
+**Tests:** `scripts/x test -p zod`: API tests, a doctest and two replays, of the repo's schemas and of 220 random ones, sync and async, with 4 JSON Schema variants each. Four larger runs of 1500 random schemas gave about 171,600 comparisons, 0 wrong.
 
 **For users of the crate**
 - Declare a TS `const` schema with `zod::schema! { pub static X = …; }`, not a function: its identity decides `$ref` in JSON Schema.
@@ -286,7 +286,7 @@ Crate `crates/zod`, commit 631199f7 (it also adds `rt::json::order_keys` in rt-j
 - `rt::fetch` is both the function and the module: `Request`, `Response`, `Headers`, `ReadableStream`, overrides for tests.
 - `ws`: `WebSocket`, `WebSocketServer`, `ClientOptions`, `ServerOptions`, `SendOptions`, `ReadyState`, `PerMessageDeflate`, `DeflateOptions`, `WindowBits`, `VerifyClient`/`VerifyDone`/`VerifyInfo`, `HandleProtocols`, `WeakWebSocket`.
 
-**Tests**: rt-http 21 passed, ws 7 passed, 0 failed; rt-process and rt-zlib also pass. Golden data comes from Node 24, undici and ws 8.21. In random ws programs about 0.2–0.3% differ after 3 tries; those I read were compression-thread or read/close timing.
+**Tests**: `scripts/x test -p rt-http -p ws`. Golden data comes from Node 24, undici and ws 8.21. In random ws programs about 0.2–0.3% differ after 3 tries; those I read were compression-thread or read/close timing.
 
 **Must know**
 - `node:http` is ported literally over `rt::stream::Duplex`, not hyper: header case and order, event order and "socket hang up" depend on it, and it runs over any duplex.
@@ -325,7 +325,7 @@ crates/fastify is committed as 5d53a18f, together with additive changes to `rt-h
 - `client`: `Client`; `client::streamable_http`, `client::sse`; `in_memory`
 - `shared::{protocol, transport, stdio, tool_name_validation}`, `eventsource_parser`, `zod4`
 
-**Tests:** mcp-sdk 15 passed, 0 failed, plus 1 doctest (8 runs in a row); zod 15 and rt-core 11 passed. They compare message transcripts, raw HTTP answers and client requests with recordings from the real SDK. Live runs go both ways over loopback; `tools/list` is byte-identical.
+**Tests:** `scripts/x test -p mcp-sdk` compares message transcripts, raw HTTP answers and client requests with recordings from the real SDK. Live runs go both ways over loopback; `tools/list` is byte-identical.
 
 **What users must know:**
 - `connect` keeps the server or client alive until its transport is dropped. Hold a `Weak` in handlers that need the server, and always close the transport.
@@ -377,7 +377,7 @@ crates/fastify is committed as 5d53a18f, together with additive changes to `rt-h
 - Types: `Frame`, `Target`, `BrowserContext`, `WebWorker`, `HTTPRequest`/`HTTPResponse`, `ConsoleMessage`, `JSHandle`, `JsValue`, `PageError`, `Connection`; the option structs; `NodeWebSocketTransport`, `PipeTransport`; `TimeoutError`, `ProtocolError`, `TargetCloseError`, `ConnectionClosedError`, `ThrownValue`.
 - `cdp::testing`: `FakeBrowser`, `FakePage`, `FakeCDPSession`, `FakeTransport`, `fake_frame`.
 
-**Tests:** 20 passed, 0 failed (`scripts/x test -p cdp`).
+**Tests:** `scripts/x test -p cdp`.
 - 6 sessions of real puppeteer against real Chrome, replayed with identical commands, order, events, results and error text.
 - `defaultArgs` and 19 launch cases checked against puppeteer's own output.
 - 3 tests drive the installed Chrome headless with a temporary profile. They skip if `PATH` has no Chromium.
@@ -404,7 +404,7 @@ All three pieces are done and committed under `crates` (commits e269e632, fde03a
 - `rt::bcrypt`: `gen_salt_sync, hash_sync, compare, compare_sync, Salt, mock_gen_salt_sync`.
 - `web-push-js`: `generate_vapid_keys, set_vapid_details, clear_vapid_details, encrypt, get_vapid_headers, generate_request_details, send_notification, mock_send_notification, WebPushError, SendResult, PushSubscription, PushKeys, Payload, RequestOptions, RequestDetails, VapidDetails, VapidKeys, EncryptionResult, Urgency`.
 
-**Tests:** all pass, judged against the npm originals: lockfile 7 passed (260 golden programs), bcrypt 4, web-push-js 5 (43 scenarios over real loopback connections, plus golden requests and encryption). Without `openssl` the send test skips itself.
+**Tests:** `scripts/x test -p lockfile -p rt-js -p web-push-js`, judged against the npm originals: lockfile (260 golden programs), bcrypt, web-push-js (43 scenarios over real loopback connections, plus golden requests and encryption). Without `openssl` the send test skips itself.
 
 **For users of the crates**
 - `sendNotification` failures: read `e.downcast_ref::<WebPushError>()` or `e.prop("statusCode")`. Connection errors pass through with their own `code()`.
