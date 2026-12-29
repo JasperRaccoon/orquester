@@ -1837,10 +1837,7 @@ export class ClaudeNormalizer {
     }
 
     const toolName = block.name;
-    const toolInput =
-      block.input !== null && typeof block.input === "object"
-        ? (block.input as Record<string, unknown>)
-        : {};
+    const toolInput = recordOrUndefined(block.input) ?? {};
     const itemType = classifyToolItemType(toolName, toolInput);
     // With no turn open, a call processed here is the tail of a message whose
     // turn ended while it still streamed (a message that begins with no turn
@@ -3592,6 +3589,9 @@ export class ClaudeNormalizer {
     message: Extract<SDKMessage, { type: "system"; subtype: "background_tasks_changed" }>
   ): RuntimeEvent[] {
     const present = new Set<string>();
+    if (!Array.isArray(message.tasks)) {
+      throw new TypeError("message.tasks is not iterable");
+    }
     for (const listed of message.tasks) {
       const task = shaped(listed, LISTED_TASK) as typeof listed;
       present.add(task.task_id);
@@ -3765,10 +3765,7 @@ export class ClaudeNormalizer {
       const block = entry as Record<string, unknown>;
       if (block.type === "tool_use" && typeof block.id === "string" && typeof block.name === "string") {
         const toolName = block.name;
-        const toolInput =
-          block.input !== null && typeof block.input === "object"
-            ? (block.input as Record<string, unknown>)
-            : {};
+        const toolInput = recordOrUndefined(block.input) ?? {};
         const itemType = classifyToolItemType(toolName, toolInput);
         const tool: ToolInFlight = {
           itemId: block.id,

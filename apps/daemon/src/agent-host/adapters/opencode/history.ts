@@ -127,7 +127,7 @@ export function projectOpenCodeHistory(
       threadId: snapshot.threadId,
       createdAt: input.createdAt ?? startedAt,
       turnId: turn.id,
-      ...(input.itemId !== undefined ? { itemId: input.itemId } : {}),
+      ...(typeof input.itemId === "string" ? { itemId: input.itemId } : {}),
       providerRefs: { providerTurnId: turn.id },
       raw: { source: HISTORICAL_RAW_SOURCE, payload: input.payload }
     });
