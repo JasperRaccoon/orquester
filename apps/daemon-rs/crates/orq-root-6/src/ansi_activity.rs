@@ -175,7 +175,8 @@ pub type OnActivityChange = Rc<dyn Fn(&ActivityTracker, SessionActivity, Activit
 
 /// Per-session activity state machine: the daemon-side single source of truth behind `SessionSummary.activity` and "session.activity"
 /// events. Structural hook events (agent lifecycle) outrank byte-stream heuristics: output flow never overrides "waiting", and a bell never
-/// downgrades a structural attention. `on_change` fires only on real transitions (state or attention changed), never on every output chunk.
+/// downgrades a structural attention. `on_change` fires on real transitions (state or attention changed) and on every bell that is not input
+/// echo, never on every output chunk.
 ///
 /// Two heuristics keep the byte stream honest. Output within [`INPUT_ECHO_GRACE_MS`] of local input is the echo of what the user just typed
 /// and cannot WAKE an idle session (nor, within the tighter bell window, ring it). And once a session has retitled itself twice inside

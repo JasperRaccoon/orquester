@@ -279,7 +279,7 @@ async fn a_one_off_retitle_does_not_make_it_title_driven() {
 
     // ...and so does a streak whose last title change has aged out of the window.
     tracker.note_output("\x1b]0;a\x07", Some(300));
-    tracker.note_output("\x1b]0;b\x07", Some(400)); // streak 2: title-driven
+    tracker.note_output("\x1b]0;b\x07", Some(400)); // title-driven since t=300
     tracker.apply_hook_event(HookEventClass::Done, Some(500));
     tracker.note_output("plain bytes", Some(4_000)); // 3600ms later: streak expired
     assert_eq!(tracker.snapshot().state, Working);

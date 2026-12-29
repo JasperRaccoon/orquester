@@ -300,7 +300,7 @@ test("ActivityTracker: a one-off retitle does not make a session title-driven", 
 
   // ...and so does a streak whose last title change has aged out of the window.
   tracker.noteOutput("\x1b]0;a\x07", 300);
-  tracker.noteOutput("\x1b]0;b\x07", 400); // streak 2 → title-driven at t≈400
+  tracker.noteOutput("\x1b]0;b\x07", 400); // title-driven since t=300
   tracker.applyHookEvent("done", 500);
   tracker.noteOutput("plain bytes", 4_000); // 3600ms later: streak expired
   assert.equal(tracker.snapshot().state, "working");
