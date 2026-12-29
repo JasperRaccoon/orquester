@@ -13,7 +13,7 @@ import { deflateRaw } from "node:zlib";
 import { parentPort } from "node:worker_threads";
 
 import { zipEntryRecords } from "../../zip-records.ts";
-import { END_RECORDS_MAX, type ZipPackReply, type ZipPackRequest } from "./zip-writer.ts";
+import { END_RECORDS_MAX, writeAllAt, type ZipPackReply, type ZipPackRequest } from "./zip-writer.ts";
 
 const port = parentPort;
 if (!port) throw new Error("zip-pack-worker.ts runs only as a worker thread");
@@ -62,8 +62,7 @@ async function pack(request: ZipPackRequest): Promise<Extract<ZipPackReply, { ok
         centralBytes += central.length;
       }
       if (written > 0) {
-        const batch = Buffer.concat(records);
-        await file.write(batch, 0, batch.length, offset);
+        await writeAllAt(file, Buffer.concat(records), offset);
         offset += written;
       }
     }

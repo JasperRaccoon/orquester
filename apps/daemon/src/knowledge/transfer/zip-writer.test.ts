@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -118,4 +119,28 @@ test("many files at once refuse the one that would pass the ceiling", async (t) 
     (error) => error instanceof ZipTooLargeError && error.maxBytes === 1200
   );
   await zip.abort();
+});
+
+test("a zip the disk has no room for fails wherever it is cut short: a file, many files at once, or the end records", async (t) => {
+  // A process whose files may not grow past a few KiB: the write that crosses the limit is cut short without an error.
+  const script = `import { randomBytes } from "node:crypto";
+    import { ZipFileWriter } from ${JSON.stringify(new URL("./zip-writer.ts", import.meta.url).href)};
+    const create = (name) => ZipFileWriter.create(process.argv[1] + "/" + name, { maxBytes: 1_000_000 });
+    const failure = (write) => write.then(() => "written", (error) => error.message.split(":")[0]);
+    const noise = randomBytes(10_000);
+    const [one, many, end] = [await create("one.zip"), await create("many.zip"), await create("end.zip")];
+    const answers = [await failure(one.add("a", noise)), await failure(many.addMany([{ name: "a", data: noise }]))];
+    // Long names, so the end records alone cross the limit.
+    for (let i = 10; i < 24; i += 1) await end.add(String(i).repeat(100), Buffer.alloc(0));
+    console.log([...answers, await failure(end.finish())].join(" "));`;
+  const dir = await scratch(t);
+  const answer = await new Promise<string>((resolve, reject) => {
+    execFile(
+      "sh",
+      ["-c", 'trap "" XFSZ; ulimit -f 12; exec "$0" --import tsx --input-type=module -e "$1" "$2"', process.execPath, script, dir],
+      { env: { ...process.env, TSX_DISABLE_CACHE: "1" } },
+      (error, stdout) => (error ? reject(error) : resolve(stdout.trim()))
+    );
+  });
+  assert.equal(answer, "EFBIG EFBIG EFBIG");
 });

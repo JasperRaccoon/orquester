@@ -72,6 +72,11 @@ async function packInWorker(request: ZipPackRequest): Promise<Extract<ZipPackRep
   throw reply.tooLarge ? new ZipTooLargeError(request.maxBytes) : new Error(reply.error);
 }
 
+/** Writes all of `data` at `position`: one write may take only a part of it (a nearly full disk) without an error. */
+export async function writeAllAt(file: FileHandle, data: Buffer, position: number): Promise<void> {
+  for (let done = 0; done < data.length; ) done += (await file.write(data, done, data.length - done, position + done)).bytesWritten;
+}
+
 /** The 4 GiB the format's plain (non-zip64) sizes and offsets hold; `maxBytes` is capped below it. */
 const PLAIN_LIMIT = 0xffff_ffff;
 const PLAIN_ENTRIES = 0xffff;
@@ -114,7 +119,7 @@ export class ZipFileWriter {
     // The end records are counted too: the finished file never passes the limit.
     const tail = this.centralBytes + central.length + END_RECORDS_MAX;
     if (this.offset + record.length + tail > this.maxBytes) throw new ZipTooLargeError(this.maxBytes);
-    await this.file.write(record, 0, record.length, this.offset);
+    await writeAllAt(this.file, record, this.offset);
     this.offset += record.length;
     this.centrals.push(central);
     this.centralBytes += central.length;
@@ -187,7 +192,7 @@ export class ZipFileWriter {
       end.writeUInt16LE(0, 20);
       parts.push(end);
       const tail = Buffer.concat(parts);
-      await this.file.write(tail, 0, tail.length, this.offset);
+      await writeAllAt(this.file, tail, this.offset);
       this.offset += tail.length;
       return this.offset;
     } finally {
