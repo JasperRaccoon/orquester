@@ -85,7 +85,7 @@ use orq_knowledge_search_3::knowledge::search::search::{KnowledgeLinkingConnecti
 use orq_knowledge_transfer_1::knowledge::search::embedder::{KnowledgeEmbedderSource, runtime_embedder_source};
 use orq_knowledge_linking_1::knowledge::store::fs::read_text_or_null;
 use orq_knowledge_transfer_1::knowledge::store::store::{KnowledgeStore, KnowledgeStoreOptions};
-use orq_knowledge_transfer_1::knowledge::transfer::baseline::{BaselineOfOptions, baseline_of, read_graph_baseline, write_graph_baseline};
+use orq_knowledge_transfer_1::knowledge::transfer::baseline::{BaselineOfOptions, baseline_of, entry_file_names, read_graph_baseline, write_graph_baseline};
 use orq_knowledge_transfer_1::knowledge::transfer::graph_file::{
     GraphFileCollectionName, UnpackGraphFileOptions, UnpackedGraphFile, WriteGraphFileGraph, WriteGraphFileOptions, peek_graph_file, unpack_graph_file,
     write_graph_file,
@@ -1806,7 +1806,7 @@ impl KnowledgeService {
     /// 3. any other graph holding the file's entries refuses it (`KNOWLEDGE_GRAPH_EXISTS`): the root graph, one made here, a copy of another lineage; and so does
     /// 4. a file two graphs could be the copy of.
     async fn copy_for(&self, lineage: Option<&str>, source_lineage: Option<&str>, entry_ids: &[String]) -> Result<Option<KnowledgeGraphEntry>> {
-        let holders = self.graphs_holding(entry_ids).await;
+        let holders = self.graphs_holding(entry_ids).await?;
         let mut copies = self.graphs();
         copies.retain(|entry| lineage.is_some() && entry.source_lineage_id.as_deref() == lineage);
         // By documents alone (a copy from before lineage ids): only an original's file, never a copy's (a partner's copy sent back to its source, or a sibling copy).

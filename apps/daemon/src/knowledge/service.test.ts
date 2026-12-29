@@ -9,7 +9,7 @@
 
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -342,6 +342,25 @@ test("a graph file is refused when its documents are in a graph that could not b
   assert.equal((await h.inject("DELETE", knowledgeRoutes.graphItem(legal.info.id))).status, 204);
   const done = await h.knowledge.importGraph(file);
   assert.deepEqual({ name: done.graph.name, error: done.graph.error, imported: done.imported }, { name: "Legal", error: null, imported: { entries: 1, collections: 0, concepts: 0 } });
+});
+
+test("a graph file is refused when a graph that could not be opened cannot be read either", async (t) => {
+  const h = await harness(t, { enabled: true });
+  const legal = await (await KnowledgeGraphRegistry.open({ appdir: h.appdir, logger: silentLogger() })).create({ name: "Legal" });
+  // A link to itself: opening the graph and listing its documents both fail.
+  const entries = knowledgeEntriesDir(h.appdir, legal.dir);
+  await rm(entries, { recursive: true, force: true });
+  await symlink(entries, entries);
+  const source = join(h.appdir, "exported-from");
+  await mkdir(knowledgeEntriesDir(h.appdir, source), { recursive: true });
+  const file = join(h.appdir, "notes.orquester-graph.zip");
+  await writeGraphFile({ path: file, appdir: h.appdir, graphDir: source, graph: { name: "Notes", description: "", subject: "", prompts: "neutral" }, concepts: 0, mykgVersion: null, exclusive: (task) => task(), maxBytes: 1024 * 1024, now: new Date("2026-12-03T10:00:00.000Z") });
+  await h.knowledge.start();
+  await h.knowledge.settled();
+
+  await assert.rejects(h.knowledge.importGraph(file), (error) => error instanceof KnowledgeError && error.code === "KNOWLEDGE_ERROR" && /The graph "Legal" could not be read/.test(error.message));
+  const { graphs } = (await h.inject("GET", knowledgeRoutes.graphs)).body as unknown as KnowledgeGraphsResponse;
+  assert.deepEqual(graphs.map((graph) => graph.name), ["Main", "Legal"], "nothing was imported beside it");
 });
 
 test("search reads linking's pair checks and queued gaps: a checked contradiction reaches insights and the entry's similar list", async (t) => {

@@ -110,7 +110,7 @@ import { KnowledgeSettingsService, type KnowledgeSettingsAccounts, type Knowledg
 import { KnowledgeError } from "./store/errors.ts";
 import { readTextOrNull } from "./store/fs.ts";
 import { KnowledgeStore } from "./store/store.ts";
-import { baselineOf, readGraphBaseline, writeGraphBaseline } from "./transfer/baseline.ts";
+import { baselineOf, entryFileNames, readGraphBaseline, writeGraphBaseline } from "./transfer/baseline.ts";
 import { peekGraphFile, unpackGraphFile, writeGraphFile } from "./transfer/graph-file.ts";
 import { buildUpdatedGraph } from "./transfer/update-build.ts";
 import type { HeldKnowledgeGraphUpdate } from "./transfer/update-plan.ts";
@@ -1324,6 +1324,7 @@ export class KnowledgeService {
   /**
    * Every graph that already holds one of these entry ids: an open graph by its store; a graph that
    * could not be opened by its entry files, so its documents are not imported a second time beside it.
+   * Refused when those files cannot be listed either.
    */
   private async graphsHolding(ids: readonly string[]): Promise<KnowledgeGraphEntry[]> {
     const wanted = new Set(ids);
@@ -1334,8 +1335,14 @@ export class KnowledgeService {
         if (ids.some((id) => opening.store.usesId(id))) out.push(entry);
         continue;
       }
-      const names = await readdir(knowledgeEntriesDir(this.options.appdir, entry.dir)).catch(() => [] as string[]);
-      if (names.some((name) => name.endsWith(".md") && wanted.has(name.slice(0, -3)))) out.push(entry);
+      const names = await entryFileNames(knowledgeEntriesDir(this.options.appdir, entry.dir)).catch((error: unknown) => {
+        this.logger.warn(`knowledge: the documents of the graph "${entry.info.name}" could not be listed`, error);
+        throw new KnowledgeError(
+          "KNOWLEDGE_ERROR",
+          `The graph "${entry.info.name}" could not be read, so whether it already holds these documents is unknown and nothing was imported. Repair or delete that graph, then import the file again.`
+        );
+      });
+      if (names.some((name) => wanted.has(name.slice(0, -3)))) out.push(entry);
     }
     return out;
   }
