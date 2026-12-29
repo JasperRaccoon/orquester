@@ -20,7 +20,7 @@
 
 import { SecretDigester } from "../../infra/secret-digest.ts";
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, realpath, stat } from "node:fs/promises";
+import { mkdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type {
@@ -35,7 +35,6 @@ import type {
   ProfileItemSource,
   ProfileItemWarning
 } from "@orquester/api";
-import { AGENT_PROFILE_KINDS } from "@orquester/api";
 import { agentProfileImportsDir } from "@orquester/config";
 import { profileErrors } from "../../errors.ts";
 import {
@@ -54,10 +53,12 @@ import {
   itemId,
   mergeFrontmatter,
   type MarkdownDocument,
+  parseMarkdownDocument,
   pathKind,
   readSkillFiles,
   readTextIfExists,
   removeProfilePath,
+  serializeMarkdownDocument,
   writeCommand,
   writeProfileFile,
   keepBothTakenSets,
@@ -114,6 +115,12 @@ const OPENCODE_RECYCLE_NOTE = "OpenCode servers restart when idle to pick this u
 /** Orquester's own status plugin (`agent-hooks.ts` rewrites it): listed, never touched. */
 const ORQUESTER_PLUGIN_REL = "plugin/orquester-status.js";
 
+/** Warns that other folders hold a skill of the same name. */
+const SKILL_DUPLICATE = "opencode-skill-duplicate";
+
+/** Ends the item id of a turned-off copy whose live twin has the plain id; no name ends like this. */
+const STASHED_TWIN_SUFFIX = "//off";
+
 const SKILL_DESCRIPTION_MAX = 1024;
 
 const USER: ProfileItemSource = { type: "user", label: "User" };
@@ -125,12 +132,12 @@ type SkillOrigin = "own" | "claude" | "agents";
 
 type Entry =
   | { kind: "mcp"; item: ProfileItem; name: string; effective: JsonObject; targetEntry: JsonObject | null }
-  | { kind: "skill"; item: ProfileItem; skill: FoundSkill; origin: SkillOrigin; root: string }
+  | { kind: "skill"; item: ProfileItem; skill: FoundSkill }
   | { kind: "command"; origin: "file"; item: ProfileItem; command: FoundCommand; root: string }
   | { kind: "command"; origin: "config"; item: ProfileItem; name: string; entry: JsonObject; targetEntry: JsonObject | null }
   | { kind: "command" | "plugin"; origin: "stash"; item: ProfileItem; stash: StashEntry }
   | { kind: "plugin"; origin: "config"; item: ProfileItem; spec: string; raw: unknown; index: number }
-  | { kind: "plugin"; origin: "file"; item: ProfileItem; file: string; rel: string };
+  | { kind: "plugin"; origin: "file"; item: ProfileItem; file: string };
 
 interface Model {
   config: ConfigState;
@@ -196,6 +203,19 @@ function keepBothName(base: string, taken: (name: string) => boolean, valid: (na
   throw profileErrors.exists(base);
 }
 
+/** The action string that stands for every skill (`permission.skill`, or the legacy `tools.skill`), if any. */
+function blanketSkillRule(config: ConfigState): string | undefined {
+  const rule = permissionConfig(config.merged).skill;
+  return typeof rule === "string" ? rule : undefined;
+}
+
+/** Whether a command file's frontmatter `name` is `name`: that file owns it in OpenCode. `except` is not looked at. */
+function namedByFrontmatter(model: Model, name: string, except?: Entry): boolean {
+  return [...model.entries.values()].some(
+    (entry) => entry !== except && entry.kind === "command" && entry.origin === "file" && entry.command.invokedAs === name
+  );
+}
+
 export class OpenCodeProfileAdapter implements ProfileAdapter {
   /** Keyed digests of MCP secret values for revisions (never the values themselves). */
   private readonly secrets = new SecretDigester();
@@ -216,6 +236,11 @@ export class OpenCodeProfileAdapter implements ProfileAdapter {
 
   private get instructionsPath(): string {
     return join(this.dir, "AGENTS.md");
+  }
+
+  /** The frontmatter given is the whole one, written for OpenCode's YAML 1.1 reader. */
+  private get markdownOptions() {
+    return { backups: this.backups, agent: AGENT, mergeExisting: false, yaml: "1.1" } as const;
   }
 
   watchPaths(): string[] {
@@ -365,14 +390,14 @@ export class OpenCodeProfileAdapter implements ProfileAdapter {
           others.set(id, [...(others.get(id) ?? []), skill.dir]);
           continue;
         }
-        add(this.skillEntry(config, skill, origin, root));
+        add(this.skillEntry(config, skill, origin));
       }
     }
     for (const [id, dirs] of others) {
       const entry = entries.get(id)!;
       entry.item.warnings.push(
         warning(
-          "opencode-skill-duplicate",
+          SKILL_DUPLICATE,
           dirs.length === 1
             ? `Another skill named "${entry.item.name}" is at ${dirs[0]}; OpenCode loads only one of them.`
             : `${dirs.length} other skills are named "${entry.item.name}" (${dirs.join(", ")}); OpenCode loads only one of them.`
@@ -381,7 +406,7 @@ export class OpenCodeProfileAdapter implements ProfileAdapter {
     }
   }
 
-  private skillEntry(config: ConfigState, skill: FoundSkill, origin: SkillOrigin, root: string): Entry {
+  private skillEntry(config: ConfigState, skill: FoundSkill, origin: SkillOrigin): Entry {
     const warnings: ProfileItemWarning[] = [];
     if (skill.error !== undefined) {
       warnings.push(warning("opencode-skill-unreadable", `OpenCode skips it: ${skill.error}`, "open-file"));
@@ -420,8 +445,6 @@ export class OpenCodeProfileAdapter implements ProfileAdapter {
     return {
       kind: "skill",
       skill,
-      origin,
-      root,
       item: {
         id: itemId("skill", skill.name),
         kind: "skill",
@@ -558,12 +581,14 @@ export class OpenCodeProfileAdapter implements ProfileAdapter {
   ): void {
     for (const entry of stashed) {
       if (entry.kind !== kind) continue;
-      const live = entries.get(entry.id);
+      // Beside a live twin it is listed under an id of its own, so it can be deleted.
+      let id = entry.id;
+      const live = entries.get(id);
       if (live !== undefined) {
         live.item.warnings.push(
           warning("opencode-stashed-copy", "A turned-off copy is also kept aside; delete that copy before turning this one off.")
         );
-        continue;
+        id = `${id}${STASHED_TWIN_SUFFIX}`;
       }
       const description = typeof entry.meta?.description === "string" ? entry.meta.description : undefined;
       add({
@@ -571,7 +596,7 @@ export class OpenCodeProfileAdapter implements ProfileAdapter {
         origin: "stash",
         stash: entry,
         item: {
-          id: entry.id,
+          id,
           kind,
           name: entry.name,
           ...(description !== undefined ? { description } : {}),
@@ -659,7 +684,6 @@ export class OpenCodeProfileAdapter implements ProfileAdapter {
           kind: "plugin",
           origin: "file",
           file: found.file,
-          rel,
           item: {
             id,
             kind: "plugin",
@@ -777,9 +801,6 @@ export class OpenCodeProfileAdapter implements ProfileAdapter {
   }
 
   async create(draft: ProfileItemDraft, options: { onConflict: ProfileConflictPolicy }): Promise<AdapterMutationResult> {
-    if (!isJsonObject(draft) || !(AGENT_PROFILE_KINDS.opencode as readonly string[]).includes(draft.kind)) {
-      throw profileErrors.kindNotSupported(LABEL, String((draft as { kind?: unknown })?.kind));
-    }
     const policy = options.onConflict ?? "fail";
     switch (draft.kind) {
       case "mcp":
@@ -796,13 +817,10 @@ export class OpenCodeProfileAdapter implements ProfileAdapter {
   }
 
   private async createMcp(
-    draft: McpServerDraft | undefined,
+    draft: McpServerDraft,
     portable: JsonObject | null,
     policy: ProfileConflictPolicy
   ): Promise<AdapterMutationResult> {
-    if (!isJsonObject(draft) || typeof draft.name !== "string") {
-      throw profileErrors.invalidItem("An MCP server needs a name.");
-    }
     assertMcpServerName(draft.name);
     const model = await this.load();
     this.requireConfig(model.config);
@@ -847,7 +865,7 @@ export class OpenCodeProfileAdapter implements ProfileAdapter {
         // `keep-both` claims a name without touching anything (only `replace` removes).
         written = await this.claimSkillName(model, name, "keep-both", taken.skill);
       } else {
-        written = (await this.claimCommandName(model, name, "keep-both", taken.command)).name;
+        written = await this.claimCommandName(model, name, "keep-both", taken.command);
       }
       taken[kind].add(written);
       out.push(written);
@@ -903,20 +921,13 @@ export class OpenCodeProfileAdapter implements ProfileAdapter {
     return skillAllowed(config.merged, name) ? [] : [`"${name}" is turned off by a permission rule; turn it on here to use it.`];
   }
 
-  private async createSkill(document: MarkdownDocumentDraft | undefined, policy: ProfileConflictPolicy): Promise<AdapterMutationResult> {
-    if (!isJsonObject(document) || typeof document.name !== "string") {
-      throw profileErrors.invalidItem("A skill needs a name.");
-    }
+  private async createSkill(document: MarkdownDocumentDraft, policy: ProfileConflictPolicy): Promise<AdapterMutationResult> {
     assertSkillName(document.name);
-    const frontmatter = mergeFrontmatter({}, isJsonObject(document.frontmatter) ? document.frontmatter : {});
+    const frontmatter = mergeFrontmatter({}, document.frontmatter);
     this.checkSkillDescription(frontmatter);
     const model = await this.load();
     const name = await this.claimSkillName(model, document.name, policy);
-    await writeSkill(
-      this.skillsRoot(),
-      { name, frontmatter, body: typeof document.body === "string" ? document.body : "" },
-      { backups: this.backups, agent: AGENT, mergeExisting: false, yaml: "1.1" }
-    );
+    await writeSkill(this.skillsRoot(), { name, frontmatter, body: document.body }, this.markdownOptions);
     return mutation([itemId("skill", name)], this.skillNotes(model.config, name));
   }
 
@@ -929,22 +940,16 @@ export class OpenCodeProfileAdapter implements ProfileAdapter {
     name: string,
     policy: ProfileConflictPolicy,
     alsoTaken: ReadonlySet<string> = NO_NAMES
-  ): Promise<{ name: string; replace: boolean }> {
+  ): Promise<string> {
     assertCommandName(name);
-    // A file whose frontmatter `name` is this one already owns it in OpenCode.
-    const renamedTo = new Set(
-      [...model.entries.values()].flatMap((entry) =>
-        entry.kind === "command" && entry.origin === "file" && entry.command.invokedAs !== undefined ? [entry.command.invokedAs] : []
-      )
-    );
-    const taken = (candidate: string): boolean => model.entries.has(itemId("command", candidate)) || renamedTo.has(candidate) || alsoTaken.has(candidate);
-    if (!taken(name)) return { name, replace: false };
+    const taken = (candidate: string): boolean => model.entries.has(itemId("command", candidate)) || namedByFrontmatter(model, candidate) || alsoTaken.has(candidate);
+    if (!taken(name)) return name;
     if (policy === "fail") throw profileErrors.exists(name);
-    if (policy === "keep-both") return { name: keepBothName(name, taken, isValidCommandName), replace: false };
+    if (policy === "keep-both") return keepBothName(name, taken, isValidCommandName);
     const existing = model.entries.get(itemId("command", name));
     if (
       existing === undefined ||
-      renamedTo.has(name) ||
+      namedByFrontmatter(model, name) ||
       existing.kind !== "command" ||
       existing.origin !== "file" ||
       existing.root !== this.commandsRoot() ||
@@ -952,24 +957,39 @@ export class OpenCodeProfileAdapter implements ProfileAdapter {
     ) {
       throw profileErrors.invalidItem(`"${name}" cannot be replaced from here: turn it on or delete it first.`);
     }
-    return { name, replace: true };
+    return name;
   }
 
-  private async createCommand(document: MarkdownDocumentDraft | undefined, policy: ProfileConflictPolicy): Promise<AdapterMutationResult> {
-    if (!isJsonObject(document) || typeof document.name !== "string") {
-      throw profileErrors.invalidItem("A command needs a name.");
+  /** Refuses a rename onto a command that exists, or onto the frontmatter `name` of another file. */
+  private refuseTakenCommand(model: Model, name: string, renaming: Entry): void {
+    if (model.entries.has(itemId("command", name)) || namedByFrontmatter(model, name, renaming)) {
+      throw profileErrors.exists(name);
     }
+  }
+
+  private async createCommand(document: MarkdownDocumentDraft, policy: ProfileConflictPolicy): Promise<AdapterMutationResult> {
     assertCommandName(document.name);
     const frontmatter = mergeFrontmatter({}, checkCommandDraftFrontmatter(document.frontmatter));
     checkCommandFrontmatter(frontmatter);
     const model = await this.load();
-    const { name } = await this.claimCommandName(model, document.name, policy);
-    await writeCommand(
-      this.commandsRoot(),
-      { name, frontmatter, body: typeof document.body === "string" ? document.body : "" },
-      { backups: this.backups, agent: AGENT, mergeExisting: false, yaml: "1.1" }
-    );
+    const name = await this.claimCommandName(model, document.name, policy);
+    await writeCommand(this.commandsRoot(), { name, frontmatter, body: document.body }, this.markdownOptions);
     return mutation([itemId("command", name)]);
+  }
+
+  /** The target's own `plugin` list; refused when OpenCode uses another file's, or it is something else. */
+  private targetPluginList(model: Model): unknown[] {
+    if (!model.pluginListInTarget) {
+      throw profileErrors.invalidItem(
+        `The plugin list OpenCode uses is in another config file than ${model.config.targetName}; add the plugin there.`
+      );
+    }
+    const list = model.config.targetValue?.plugin;
+    if (list === undefined) return [];
+    if (!Array.isArray(list)) {
+      throw profileErrors.unreadable(model.config.targetPath, '"plugin" is not a list');
+    }
+    return list;
   }
 
   private async installPlugin(draft: PluginInstallDraft | undefined, policy: ProfileConflictPolicy): Promise<AdapterMutationResult> {
@@ -985,16 +1005,7 @@ export class OpenCodeProfileAdapter implements ProfileAdapter {
     }
     const model = await this.load();
     this.requireConfig(model.config);
-    if (!model.pluginListInTarget) {
-      throw profileErrors.invalidItem(
-        `The plugin list OpenCode uses is in another config file than ${model.config.targetName}; add the plugin there.`
-      );
-    }
-    const target = model.config.targetValue ?? {};
-    if (target.plugin !== undefined && !Array.isArray(target.plugin)) {
-      throw profileErrors.unreadable(model.config.targetPath, '"plugin" is not a list');
-    }
-    const list = Array.isArray(target.plugin) ? [...target.plugin] : [];
+    const list = [...this.targetPluginList(model)];
     const key = pluginPackageKey(spec);
     const clash = list.findIndex((raw) => {
       const other = specOf(raw);
@@ -1007,9 +1018,7 @@ export class OpenCodeProfileAdapter implements ProfileAdapter {
       text = setJsonc(text, ["plugin", clash], undefined);
       list.splice(clash, 1);
     }
-    text = Array.isArray(target.plugin)
-      ? insertJsoncArrayItem(text, ["plugin"], list.length, spec)
-      : setJsonc(text, ["plugin"], [spec]);
+    text = insertJsoncArrayItem(text, ["plugin"], list.length, spec);
     await this.writeConfig(model.config, text);
     const notes = isPathSpec(spec) ? [] : ["OpenCode installs npm plugins when its server starts."];
     return mutation([itemId("plugin", spec)], notes);
@@ -1042,12 +1051,8 @@ export class OpenCodeProfileAdapter implements ProfileAdapter {
   private async updateMcp(
     model: Model,
     entry: Extract<Entry, { kind: "mcp" }>,
-    draft: McpServerDraft | undefined
+    draft: McpServerDraft
   ): Promise<AdapterMutationResult> {
-    if (!isJsonObject(draft) || typeof draft.name !== "string") {
-      throw profileErrors.invalidItem("An MCP server needs a name.");
-    }
-    this.requireConfig(model.config);
     const next = mcpEntryFromDraft(draft, entry.targetEntry);
     let text = model.config.targetText;
     if (draft.name !== entry.name) {
@@ -1065,24 +1070,14 @@ export class OpenCodeProfileAdapter implements ProfileAdapter {
   private async updateSkill(
     model: Model,
     entry: Extract<Entry, { kind: "skill" }>,
-    document: MarkdownDocumentDraft | undefined
+    document: MarkdownDocumentDraft
   ): Promise<AdapterMutationResult> {
-    if (!isJsonObject(document) || typeof document.name !== "string") {
-      throw profileErrors.invalidItem("A skill needs a name.");
-    }
-    const draftFrontmatter = isJsonObject(document.frontmatter) ? document.frontmatter : {};
-    const merged = mergeFrontmatter(entry.skill.frontmatter, draftFrontmatter);
+    const merged = mergeFrontmatter(entry.skill.frontmatter, document.frontmatter);
     this.checkSkillDescription(merged);
-    const body = typeof document.body === "string" ? document.body : entry.skill.body;
     const root = dirname(entry.skill.dir);
     if (document.name === entry.skill.name) {
       // `merged` is the file's frontmatter as OpenCode reads it (its colon fallback included).
-      await writeSkill(root, { name: entry.skill.name, frontmatter: merged, body }, {
-        backups: this.backups,
-        agent: AGENT,
-        mergeExisting: false,
-        yaml: "1.1"
-      });
+      await writeSkill(root, { name: entry.skill.name, frontmatter: merged, body: document.body }, this.markdownOptions);
       return mutation([entry.item.id]);
     }
     assertSkillName(document.name);
@@ -1090,72 +1085,87 @@ export class OpenCodeProfileAdapter implements ProfileAdapter {
     if (model.entries.has(itemId("skill", document.name)) || (await pathKind(newDir)) !== null) {
       throw profileErrors.exists(document.name);
     }
+    const text = this.renamedSkillRules(model, entry, document.name);
     const copied = await copyTree(entry.skill.dir, newDir, { refuseSymlinks: false });
-    await writeSkill(root, { name: document.name, frontmatter: { ...merged, name: document.name }, body }, {
-      backups: this.backups,
-      agent: AGENT,
-      mergeExisting: false,
-      yaml: "1.1"
-    });
+    await writeSkill(root, { name: document.name, frontmatter: { ...merged, name: document.name }, body: document.body }, this.markdownOptions);
     await removeProfilePath(entry.skill.dir, { backups: this.backups, agent: AGENT });
+    if (text !== model.config.targetText) {
+      await this.writeConfig(model.config, text);
+    }
     const notes = copied.skipped.length > 0 ? [`Left out while renaming (symlinks): ${copied.skipped.join(", ")}.`] : [];
     return mutation([itemId("skill", document.name)], [...notes, ...this.skillNotes(model.config, document.name)]);
+  }
+
+  /**
+   * The target's text after `entry` is renamed to `name`: its own permission rule moves along, and a
+   * skill that is off stays off. Unchanged while a config file does not parse.
+   */
+  private renamedSkillRules(model: Model, entry: Extract<Entry, { kind: "skill" }>, name: string): string {
+    const { config } = model;
+    if (config.broken) return config.targetText;
+    const rule = this.ownSkillRule(config, entry);
+    let text = config.targetText;
+    if (!entry.item.enabled) {
+      if (entry.skill.named && skillAllowed(config.merged, name)) text = this.denySkill(config, text, name);
+    } else if (typeof rule === "string" && rule !== "deny") {
+      text = this.skillPermissionEdit(text, name, rule, blanketSkillRule(config));
+    }
+    return rule === undefined ? text : this.skillPermissionEdit(text, entry.skill.name, undefined);
+  }
+
+  /** The target's `permission.skill.<name>`; `undefined` too when another skill of that name still needs it. */
+  private ownSkillRule(config: ConfigState, entry: Extract<Entry, { kind: "skill" }>): unknown {
+    const permission = config.targetValue?.permission;
+    const rules = isJsonObject(permission) && isJsonObject(permission.skill) ? permission.skill : {};
+    const shared = entry.item.warnings.some((w) => w.code === SKILL_DUPLICATE);
+    return !shared && Object.hasOwn(rules, entry.skill.name) ? rules[entry.skill.name] : undefined;
+  }
+
+  /** `text` with the skill `name` turned off; refused when a later rule lets it through anyway. */
+  private denySkill(config: ConfigState, text: string, name: string): string {
+    const next = this.skillPermissionEdit(text, name, "deny", blanketSkillRule(config));
+    if (skillAllowed(mergedWithTarget(config, next), name)) {
+      throw profileErrors.invalidItem(
+        `A later permission rule in the config lets "${name}" through anyway; OpenCode applies the last matching rule. Move the skill rules after it by hand.`
+      );
+    }
+    return next;
   }
 
   private async updateCommandFile(
     model: Model,
     entry: Extract<Entry, { kind: "command"; origin: "file" }>,
-    document: MarkdownDocumentDraft | undefined
+    document: MarkdownDocumentDraft
   ): Promise<AdapterMutationResult> {
-    if (!isJsonObject(document) || typeof document.name !== "string") {
-      throw profileErrors.invalidItem("A command needs a name.");
-    }
     const draftFrontmatter = checkCommandDraftFrontmatter(document.frontmatter);
     const merged = mergeFrontmatter(entry.command.frontmatter, draftFrontmatter);
     checkCommandFrontmatter(merged);
-    const body = typeof document.body === "string" ? document.body : entry.command.body;
-    if (document.name === entry.command.name) {
-      await writeCommand(entry.root, { name: entry.command.name, frontmatter: merged, body }, {
-        backups: this.backups,
-        agent: AGENT,
-        mergeExisting: false,
-        yaml: "1.1"
-      });
-      return mutation([entry.item.id]);
+    const renamed = document.name !== entry.command.name;
+    if (renamed) {
+      assertCommandName(document.name);
+      this.refuseTakenCommand(model, document.name, entry);
     }
-    assertCommandName(document.name);
-    if (model.entries.has(itemId("command", document.name))) {
-      throw profileErrors.exists(document.name);
+    await writeCommand(entry.root, { name: document.name, frontmatter: merged, body: document.body }, this.markdownOptions);
+    if (renamed) {
+      await removeProfilePath(entry.command.file, { backups: this.backups, agent: AGENT });
     }
-    await writeCommand(entry.root, { name: document.name, frontmatter: merged, body }, {
-      backups: this.backups,
-      agent: AGENT,
-      mergeExisting: false,
-      yaml: "1.1"
-    });
-    await removeProfilePath(entry.command.file, { backups: this.backups, agent: AGENT });
     return mutation([itemId("command", document.name)]);
   }
 
   private async updateCommandConfig(
     model: Model,
     entry: Extract<Entry, { kind: "command"; origin: "config" }>,
-    document: MarkdownDocumentDraft | undefined
+    document: MarkdownDocumentDraft
   ): Promise<AdapterMutationResult> {
-    if (!isJsonObject(document) || typeof document.name !== "string") {
-      throw profileErrors.invalidItem("A command needs a name.");
-    }
-    this.requireConfig(model.config);
     const draftFrontmatter = checkCommandDraftFrontmatter(document.frontmatter);
     const { template: _template, ...current } = entry.targetEntry ?? entry.entry;
     const merged = mergeFrontmatter(current, draftFrontmatter);
     checkCommandFrontmatter(merged);
-    const body = typeof document.body === "string" ? document.body : typeof _template === "string" ? _template : "";
-    const next: JsonObject = { template: body, ...merged };
+    const next: JsonObject = { template: document.body, ...merged };
     let text = model.config.targetText;
     if (document.name !== entry.name) {
       assertCommandName(document.name);
-      if (model.entries.has(itemId("command", document.name))) throw profileErrors.exists(document.name);
+      this.refuseTakenCommand(model, document.name, entry);
       text = setJsonc(text, ["command", entry.name], undefined);
       text = setJsonc(text, ["command", document.name], next);
     } else {
@@ -1189,7 +1199,6 @@ export class OpenCodeProfileAdapter implements ProfileAdapter {
   }
 
   private async toggleMcp(model: Model, entry: Extract<Entry, { kind: "mcp" }>, enabled: boolean): Promise<AdapterMutationResult> {
-    this.requireConfig(model.config);
     const path = ["mcp", entry.name];
     let text = model.config.targetText;
     const target = entry.targetEntry;
@@ -1230,12 +1239,12 @@ export class OpenCodeProfileAdapter implements ProfileAdapter {
    * the object form OpenCode decodes it to (`{"*": action}`), which means the
    * same.
    */
-  private skillPermissionEdit(text: string, name: string, action: "deny" | "allow" | undefined, inherited?: string): string {
+  private skillPermissionEdit(text: string, name: string, action: string | undefined, inherited?: string): string {
     const parsed = parseJsoncObject(text);
     if (!parsed.ok) throw profileErrors.invalidItem(parsed.error);
     // A new `permission.skill` object REPLACES (not merges with) an action string the
     // same key gets from another file or the legacy `tools.skill`: carry that one as `"*"`.
-    const fresh = (rule: "deny" | "allow"): JsonObject =>
+    const fresh = (rule: string): JsonObject =>
       inherited !== undefined ? { "*": inherited, [name]: rule } : { [name]: rule };
     const permission = parsed.value.permission;
     if (permission === undefined) {
@@ -1277,23 +1286,15 @@ export class OpenCodeProfileAdapter implements ProfileAdapter {
   }
 
   private async toggleSkill(model: Model, entry: Extract<Entry, { kind: "skill" }>, enabled: boolean): Promise<AdapterMutationResult> {
-    this.requireConfig(model.config);
     const name = entry.skill.name;
     const allowedIn = (text: string): boolean => skillAllowed(mergedWithTarget(model.config, text), name);
-    const blanket = permissionConfig(model.config.merged).skill;
-    const inherited = typeof blanket === "string" ? blanket : undefined;
     let text: string;
     if (!enabled) {
-      text = this.skillPermissionEdit(model.config.targetText, name, "deny", inherited);
-      if (allowedIn(text)) {
-        throw profileErrors.invalidItem(
-          `A later permission rule in the config lets "${name}" through anyway; OpenCode applies the last matching rule. Move the skill rules after it by hand.`
-        );
-      }
+      text = this.denySkill(model.config, model.config.targetText, name);
     } else {
       text = this.skillPermissionEdit(model.config.targetText, name, undefined);
       if (!allowedIn(text)) {
-        text = this.skillPermissionEdit(text, name, "allow", inherited);
+        text = this.skillPermissionEdit(text, name, "allow", blanketSkillRule(model.config));
       }
       if (!allowedIn(text)) {
         throw profileErrors.invalidItem(
@@ -1331,7 +1332,6 @@ export class OpenCodeProfileAdapter implements ProfileAdapter {
       await this.stash.stashPath(AGENT, "plugin", item.id, item.name, entry.file, meta);
       return mutation([item.id]);
     }
-    this.requireConfig(model.config);
     let data: CommandFragment | PluginFragment;
     let text: string;
     if (entry.kind === "command" && entry.origin === "config") {
@@ -1375,8 +1375,8 @@ export class OpenCodeProfileAdapter implements ProfileAdapter {
   private async restoreStashed(model: Model, entry: Extract<Entry, { origin: "stash" }>): Promise<AdapterMutationResult> {
     const { stash, item } = entry;
     if (stash.original.type === "path") {
-      await this.stash.restorePath(AGENT, entry.kind, item.id);
-      return mutation([item.id]);
+      await this.stash.restorePath(AGENT, entry.kind, stash.id);
+      return mutation([stash.id]);
     }
     this.requireConfig(model.config);
     const data = stash.original.data;
@@ -1384,8 +1384,8 @@ export class OpenCodeProfileAdapter implements ProfileAdapter {
       throw profileErrors.invalidItem(`The turned-off copy of "${item.name}" cannot be read.`);
     }
     let text = model.config.targetText;
-    const target = model.config.targetValue ?? {};
     if (entry.kind === "command") {
+      const target = model.config.targetValue ?? {};
       const fragment = data as unknown as CommandFragment;
       if (!isJsonObject(fragment.entry) || typeof fragment.name !== "string") {
         throw profileErrors.invalidItem(`The turned-off copy of "${item.name}" cannot be read.`);
@@ -1401,15 +1401,7 @@ export class OpenCodeProfileAdapter implements ProfileAdapter {
       const fragment = data as unknown as PluginFragment;
       const spec = specOf(fragment.entry);
       if (spec === null) throw profileErrors.invalidItem(`The turned-off copy of "${item.name}" cannot be read.`);
-      if (!model.pluginListInTarget) {
-        throw profileErrors.invalidItem(
-          `The plugin list OpenCode uses is in another config file than ${model.config.targetName}; add the plugin there.`
-        );
-      }
-      if (target.plugin !== undefined && !Array.isArray(target.plugin)) {
-        throw profileErrors.unreadable(model.config.targetPath, '"plugin" is not a list');
-      }
-      const list = Array.isArray(target.plugin) ? target.plugin : [];
+      const list = this.targetPluginList(model);
       const key = pluginPackageKey(spec);
       if (list.some((raw) => specOf(raw) !== null && pluginPackageKey(specOf(raw)!) === key)) {
         throw profileErrors.stashConflict(`"${key}" in the plugin list of ${model.config.targetPath}`);
@@ -1425,13 +1417,11 @@ export class OpenCodeProfileAdapter implements ProfileAdapter {
           : previous >= 0
             ? previous + 1
             : Math.min(Math.max(0, typeof fragment.index === "number" ? fragment.index : list.length), list.length);
-      text = Array.isArray(target.plugin)
-        ? insertJsoncArrayItem(text, ["plugin"], index, fragment.entry, typeof fragment.text === "string" ? fragment.text : undefined)
-        : setJsonc(text, ["plugin"], [fragment.entry]);
+      text = insertJsoncArrayItem(text, ["plugin"], index, fragment.entry, typeof fragment.text === "string" ? fragment.text : undefined);
     }
     await this.writeConfig(model.config, text);
-    await this.stash.remove(AGENT, entry.kind, item.id);
-    return mutation([item.id]);
+    await this.stash.remove(AGENT, entry.kind, stash.id);
+    return mutation([stash.id]);
   }
 
   async remove(id: string, revision: string): Promise<AdapterMutationResult> {
@@ -1443,19 +1433,12 @@ export class OpenCodeProfileAdapter implements ProfileAdapter {
     const write = { backups: this.backups, agent: AGENT };
     switch (entry.kind) {
       case "mcp":
-        this.requireConfig(model.config);
         await this.writeConfig(model.config, setJsonc(model.config.targetText, ["mcp", entry.name], undefined));
         return mutation([id]);
       case "skill": {
         await removeProfilePath(entry.skill.dir, write);
         // A stale `deny` would silently turn off a later skill of the same name.
-        const skillRules = model.config.targetValue?.permission;
-        if (
-          !model.config.broken &&
-          isJsonObject(skillRules) &&
-          isJsonObject(skillRules.skill) &&
-          Object.hasOwn(skillRules.skill, entry.skill.name)
-        ) {
+        if (!model.config.broken && this.ownSkillRule(model.config, entry) !== undefined) {
           await this.writeConfig(model.config, this.skillPermissionEdit(model.config.targetText, entry.skill.name, undefined));
         }
         return mutation([id]);
@@ -1463,7 +1446,7 @@ export class OpenCodeProfileAdapter implements ProfileAdapter {
       case "command":
       case "plugin":
         if (entry.origin === "stash") {
-          await this.stash.remove(AGENT, entry.kind, id);
+          await this.stash.remove(AGENT, entry.kind, entry.stash.id);
           return { itemIds: [id], notes: [] };
         }
         if (entry.kind === "command" && entry.origin === "file") {
@@ -1474,7 +1457,6 @@ export class OpenCodeProfileAdapter implements ProfileAdapter {
           await removeProfilePath(entry.file, write);
           return mutation([id]);
         }
-        this.requireConfig(model.config);
         if (entry.kind === "command" && entry.origin === "config") {
           await this.writeConfig(model.config, setJsonc(model.config.targetText, ["command", entry.name], undefined));
           return mutation([id]);
@@ -1521,6 +1503,14 @@ export class OpenCodeProfileAdapter implements ProfileAdapter {
         // The copy itself is the temp entry: the caller deletes `dir` and nothing is left behind.
         const dir = join(parent, `export-opencode-${randomUUID()}`);
         await copyTree(entry.skill.dir, dir, { refuseSymlinks: false });
+        try {
+          parseMarkdownDocument(entry.skill.text);
+        } catch {
+          // It loads only through OpenCode's own retry: the copy gets frontmatter every agent can read.
+          const file = join(dir, SKILL_FILE);
+          await rm(file, { force: true });
+          await writeFile(file, serializeMarkdownDocument(entry.skill.frontmatter, entry.skill.body));
+        }
         return { kind: "skill", name: entry.skill.name, dir };
       }
       case "command": {
@@ -1564,12 +1554,7 @@ export class OpenCodeProfileAdapter implements ProfileAdapter {
     const model = await this.load();
     const name = await this.claimSkillName(model, requested, policy);
     const copied = await copyTree(source, join(this.skillsRoot(), name), { refuseSymlinks: false });
-    await writeSkill(this.skillsRoot(), { name, frontmatter: doc.frontmatter, body: doc.body }, {
-      backups: this.backups,
-      agent: AGENT,
-      mergeExisting: false,
-      yaml: "1.1"
-    });
+    await writeSkill(this.skillsRoot(), { name, frontmatter: doc.frontmatter, body: doc.body }, this.markdownOptions);
     const notes = copied.skipped.length > 0 ? [`Left out (symlinks and special files): ${copied.skipped.join(", ")}.`] : [];
     return mutation([itemId("skill", name)], [...notes, ...this.skillNotes(model.config, name)]);
   }

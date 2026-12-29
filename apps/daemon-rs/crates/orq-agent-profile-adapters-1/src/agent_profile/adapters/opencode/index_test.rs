@@ -10,7 +10,7 @@ use orq_agent_profile_infra_2::agent_profile::infra::{
 };
 use orq_api_5::api_pkg::AgentProfileErrorCode::{
     self as Code, ConfigUnreadable, InvalidItem, InvalidName, InvalidRequest, ItemExists, ItemLocked, ItemNotFound, NotDeletable, NotEditable,
-    NotToggleable, ProfileConflict,
+    NotToggleable, ProfileConflict, StashConflict,
 };
 use orq_api_5::api_pkg::ProfileConflictPolicy::{Fail, KeepBoth, Replace};
 use orq_api_5::api_pkg::{
@@ -566,6 +566,34 @@ async fn own_skills_create_edit_rename_delete() {
     assert_eq!(kind_at(&env.at("skills/code-review")).await, None);
 }
 
+/// renaming a skill keeps it off and moves its permission rule
+#[rt::test]
+async fn renaming_a_skill_keeps_it_off_and_moves_its_permission_rule() {
+    let env = setup_with(Some(r#"{ "permission": { "skill": { "review": "deny", "ask-first": "ask", "draft": "deny" } } }"#)).await;
+    let rename = async |from: &str, to: &str| {
+        let item = env.item(&format!("skill:{from}")).await;
+        env.update(&item, json!({ "kind": "skill", "document": { "name": to, "frontmatter": {}, "body": "" } })).await.unwrap();
+    };
+    for name in ["review", "ask-first", "draft"] {
+        put(&env.at(&format!("skills/{name}/SKILL.md")), &format!("---\nname: {name}\ndescription: d\n---\n")).await;
+    }
+    // Another skill of the same name still needs the rule.
+    put(&env.in_home(".claude/skills/draft/SKILL.md"), "---\nname: draft\ndescription: d\n---\n").await;
+    rename("review", "code-review").await;
+    rename("ask-first", "ask-later").await;
+    rename("draft", "final").await;
+    assert_eq!(
+        env.config_value().await["permission"],
+        json!({ "skill": { "draft": "deny", "code-review": "deny", "ask-later": "ask", "final": "deny" } })
+    );
+    assert!(!env.item("skill:code-review").await.enabled);
+
+    // Off through a wildcard that does not cover the new name.
+    put(&env.config, r#"{ "permission": { "skill": { "code-*": "deny" } } }"#).await;
+    rename("code-review", "review").await;
+    assert!(!env.item("skill:review").await.enabled);
+}
+
 /// skill switches write permission.skill (absent permission)
 #[rt::test]
 async fn skill_switches_write_permission_skill_absent_permission() {
@@ -721,7 +749,16 @@ async fn command_files_create_nested_edit_stash_off_and_restore_byte_for_byte_de
     let again = env.item(id).await;
     assert_eq!(again.stashed, None, "the live file wins the listing");
     assert!(has_code(&again, "opencode-stashed-copy"));
+    // The copy is listed beside it, so it can be read and deleted without losing the live file.
+    let copy = env.item("command:git/pr//off").await;
+    assert_eq!((copy.name.as_str(), copy.enabled, copy.stashed), ("git/pr", false, Some(true)));
+    rejects_with(env.set(&copy, true).await, StashConflict);
+    env.remove(&copy).await.unwrap();
+    assert_eq!(read(&file).await, "someone else\n");
+    assert_eq!(codes(&env.item(id).await), Vec::<&str>::new());
     fs::rm(&file, RmOptions::default()).await.unwrap();
+    put(&file, &original).await;
+    env.toggle(id, false).await;
     let stashed = env.item(id).await;
     put(&file, "raced in\n").await;
     rejects_with(env.set(&stashed, true).await, ProfileConflict);
@@ -965,6 +1002,18 @@ async fn a_key_value_more_line_loads_through_opencodes_own_fallback_so_it_is_nei
     assert_eq!(read(&env.at("commands/colcmd.md")).await, "---\ndescription: \"Review: the current diff\"\n---\nAgain\n");
 }
 
+/// a skill that loads only through OpenCode's own fallback is exported with frontmatter every agent reads
+#[rt::test]
+async fn a_skill_that_loads_only_through_opencodes_own_fallback_is_exported_with_frontmatter_every_agent_reads() {
+    let env = setup().await;
+    put(&env.at("skills/colon/SKILL.md"), "---\nname: colon\ndescription: Use when: the user asks\n---\nbody\n").await;
+    let PortableItem::Skill { dir, .. } = env.adapter.export_item("skill:colon").await.unwrap() else { panic!("not a skill") };
+    assert_eq!(
+        read(&path::join(&[&dir, "SKILL.md"])).await,
+        "---\nname: colon\ndescription: \"Use when: the user asks\"\n---\nbody\n"
+    );
+}
+
 /// a skill switch carries a blanket deny from tools or another file instead of dropping it
 #[rt::test]
 async fn a_skill_switch_carries_a_blanket_deny_from_tools_or_another_file_instead_of_dropping_it() {
@@ -1039,6 +1088,21 @@ async fn a_commands_frontmatter_name_is_the_one_opencode_uses_warned_and_a_creat
     let other = || command(json!({ "name": "other", "frontmatter": {}, "body": "Y" }));
     rejects_with(env.create(other()).await, ItemExists);
     rejects_with(env.create_with(other(), Replace).await, InvalidItem);
+}
+
+/// a command is not renamed onto the frontmatter name of another file
+#[rt::test]
+async fn a_command_is_not_renamed_onto_the_frontmatter_name_of_another_file() {
+    let env = setup_with(Some(r#"{ "command": { "configured": { "template": "x" } } }"#)).await;
+    put(&env.at("commands/named.md"), "---\nname: other\n---\nX\n").await;
+    put(&env.at("commands/foo.md"), "Y\n").await;
+    let rename = async |id: &str| {
+        let item = env.item(id).await;
+        env.update(&item, command(json!({ "name": "other", "frontmatter": {}, "body": "Z\n" }))).await
+    };
+    rejects_with(rename("command:foo").await, ItemExists);
+    rejects_with(rename("command:configured").await, ItemExists);
+    assert_eq!(rename("command:named").await.unwrap(), ["command:other"], "the file itself may take that name");
 }
 
 /// plugins and config commands turned off and on keep their order and their own text

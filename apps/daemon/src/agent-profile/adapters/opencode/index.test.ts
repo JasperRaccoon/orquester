@@ -508,6 +508,31 @@ test("own skills: create, edit, rename, delete", async (t) => {
   assert.equal(await pathKind(join(env.dir, "skills", "code-review")), null);
 });
 
+test("renaming a skill keeps it off and moves its permission rule", async (t) => {
+  const env = await setup(t, { config: '{ "permission": { "skill": { "review": "deny", "ask-first": "ask", "draft": "deny" } } }' });
+  const rename = async (from: string, to: string): Promise<void> => {
+    const item = await env.item(`skill:${from}`);
+    await env.adapter.update(item.id, item.revision, { kind: "skill", document: { name: to, frontmatter: {}, body: "" } });
+  };
+  for (const name of ["review", "ask-first", "draft"]) {
+    await put(join(env.dir, "skills", name, "SKILL.md"), `---\nname: ${name}\ndescription: d\n---\n`);
+  }
+  // Another skill of the same name still needs the rule.
+  await put(join(env.home, ".claude", "skills", "draft", "SKILL.md"), "---\nname: draft\ndescription: d\n---\n");
+  await rename("review", "code-review");
+  await rename("ask-first", "ask-later");
+  await rename("draft", "final");
+  assert.deepEqual(jsonc(await env.read(env.config)).permission, {
+    skill: { draft: "deny", "code-review": "deny", "ask-later": "ask", final: "deny" }
+  });
+  assert.equal((await env.item("skill:code-review")).enabled, false);
+
+  // Off through a wildcard that does not cover the new name.
+  await put(env.config, '{ "permission": { "skill": { "code-*": "deny" } } }');
+  await rename("code-review", "review");
+  assert.equal((await env.item("skill:review")).enabled, false);
+});
+
 test("skill switches write permission.skill (absent permission)", async (t) => {
   const env = await setup(t);
   const handoff = await env.item("skill:handoff");
@@ -660,7 +685,18 @@ test("command files: create nested, edit, stash off and restore byte for byte, d
   const again = (await env.items()).find((item) => item.id === "command:git/pr")!;
   assert.equal(again.stashed, undefined, "the live file wins the listing");
   assert.ok(again.warnings.some((w) => w.code === "opencode-stashed-copy"));
+  // The copy is listed beside it, so it can be read and deleted without losing the live file.
+  const copy = await env.item("command:git/pr//off");
+  assert.deepEqual([copy.name, copy.enabled, copy.stashed], ["git/pr", false, true]);
+  await rejectsWith(env.adapter.setEnabled(copy.id, copy.revision, true), "STASH_CONFLICT");
+  await env.adapter.remove(copy.id, copy.revision);
+  assert.equal(await env.read(file), "someone else\n");
+  const alone = await env.item("command:git/pr");
+  assert.deepEqual(alone.warnings, []);
   await rm(file);
+  await put(file, original);
+  const back = await env.item("command:git/pr");
+  await env.adapter.setEnabled(back.id, back.revision, false);
   const stashed = await env.item("command:git/pr");
   await put(file, "raced in\n");
   await rejectsWith(env.adapter.setEnabled(stashed.id, stashed.revision, true), "PROFILE_CONFLICT");
@@ -916,6 +952,16 @@ test("a `key: value: more` line loads through OpenCode's own fallback, so it is 
   assert.equal(await env.read(join(env.dir, "commands", "colcmd.md")), '---\ndescription: "Review: the current diff"\n---\nAgain\n');
 });
 
+test("a skill that loads only through OpenCode's own fallback is exported with frontmatter every agent reads", async (t) => {
+  const env = await setup(t);
+  await put(join(env.dir, "skills", "colon", "SKILL.md"), "---\nname: colon\ndescription: Use when: the user asks\n---\nbody\n");
+  const exported = await env.adapter.exportItem("skill:colon");
+  assert.equal(
+    exported.kind === "skill" ? await env.read(join(exported.dir, "SKILL.md")) : null,
+    '---\nname: colon\ndescription: "Use when: the user asks"\n---\nbody\n'
+  );
+});
+
 test("a skill switch carries a blanket deny from tools or another file instead of dropping it", async (t) => {
   for (const layout of [
     { target: '{\n  "tools": { "skill": false }\n}\n', other: null },
@@ -990,6 +1036,20 @@ test("a command's frontmatter name is the one OpenCode uses: warned, and a creat
     env.adapter.create({ kind: "command", document: { name: "other", frontmatter: {}, body: "Y" } }, { onConflict: "replace" }),
     "INVALID_ITEM"
   );
+});
+
+test("a command is not renamed onto the frontmatter name of another file", async (t) => {
+  const env = await setup(t, { config: '{ "command": { "configured": { "template": "x" } } }' });
+  await put(join(env.dir, "commands", "named.md"), "---\nname: other\n---\nX\n");
+  await put(join(env.dir, "commands", "foo.md"), "Y\n");
+  const rename = async (id: string): Promise<string[]> => {
+    const item = await env.item(id);
+    const draft = { kind: "command", document: { name: "other", frontmatter: {}, body: "Z\n" } } as const;
+    return (await env.adapter.update(item.id, item.revision, draft)).itemIds;
+  };
+  await rejectsWith(rename("command:foo"), "ITEM_EXISTS");
+  await rejectsWith(rename("command:configured"), "ITEM_EXISTS");
+  assert.deepEqual(await rename("command:named"), ["command:other"], "the file itself may take that name");
 });
 
 test("plugins and config commands turned off and on keep their order and their own text", async (t) => {
