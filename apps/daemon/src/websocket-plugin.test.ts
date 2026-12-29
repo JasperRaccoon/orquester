@@ -50,19 +50,24 @@ test("shutting the app down leaves no WebSocketServer listener warning", async (
   assert.deepEqual(warnings.filter((name) => name === "MaxListenersExceededWarning"), []);
 });
 
-test("a frame that is no object on the browser socket is ignored", async (t) => {
+test("a malformed frame on the browser socket is ignored", async (t) => {
   const { authSessions, token } = await testAuthSessions();
+  const touches: unknown[] = [];
+  const browsers = { dispatchTouch: (_id: string, kind: string, points: unknown) => void touches.push([kind, points]) };
   const resolved = { daemonDir: "/tmp", workspacesDir: "/tmp", workspacesMetaFile: "/tmp/workspaces.json", fsRoot: "/tmp" } as unknown as CreateServerArgs[1];
   const app = createServer(
     createDefaultDaemonConfig({ env: {} }), resolved, createDefaultClientConfig("/tmp/daemon.sock"),
-    new Writable({ write: (_chunk, _encoding, done) => done() }), { authSessions } as unknown as CreateServerArgs[4],
+    new Writable({ write: (_chunk, _encoding, done) => done() }), { authSessions, browsers } as unknown as CreateServerArgs[4],
     { authRequired: true, mode: "remote" }
   );
   t.after(() => app.close());
   await app.ready();
   const socket = await app.injectWS(`/ws-browser?token=${token}`);
   const answer = new Promise<string>((resolve) => socket.once("message", (data: Buffer) => resolve(data.toString())));
-  for (const frame of ["not json", "null", "1", '{"t":"ping"}']) socket.send(frame);
+  const touch = (fields: object) => JSON.stringify({ t: "touch", id: "tab", ...fields });
+  const malformed = ["not json", "null", "1", touch({ kind: "start" }), touch({ kind: "move", points: [null] })];
+  for (const frame of [...malformed, touch({ kind: "start", points: [{ x: 1, y: 2 }] }), touch({ kind: "end" }), '{"t":"ping"}']) socket.send(frame);
   assert.deepEqual(JSON.parse(await answer), { t: "pong" });
+  assert.deepEqual(touches, [["start", [{ x: 1, y: 2 }]], ["end", []]]);
   socket.terminate();
 });

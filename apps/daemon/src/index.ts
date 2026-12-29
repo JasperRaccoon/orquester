@@ -5635,7 +5635,11 @@ export function createServer(
         } else if (msg.t === "key") {
           services.browsers.dispatchKey(id, msg.kind, msg.key, msg.code, msg.text, msg.modifiers, msg.keyCode);
         } else if (msg.t === "touch") {
-          services.browsers.dispatchTouch(id, msg.kind, msg.points);
+          // The points of an end or a cancel are not sent; any other touch without readable ones does nothing.
+          const lifted = msg.kind === "end" || msg.kind === "cancel";
+          const points: unknown = lifted ? [] : msg.points;
+          if (!Array.isArray(points) || !points.every((point) => typeof point?.x === "number" && typeof point.y === "number")) return;
+          services.browsers.dispatchTouch(id, msg.kind, points);
         } else if (msg.t === "insertText" && typeof msg.text === "string") {
           services.browsers.insertText(id, msg.text);
         } else if (msg.t === "nav") {
