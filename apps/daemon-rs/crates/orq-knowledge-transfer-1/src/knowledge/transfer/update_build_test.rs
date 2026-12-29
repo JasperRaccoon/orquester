@@ -316,22 +316,49 @@ async fn keep_own_merges_undone_in_the_copy_stay_undone_and_the_files_merges_the
 #[rt::test]
 async fn keep_own_a_merge_undone_in_the_copy_stays_undone_when_the_files_concepts_have_other_ids() {
     let f = fixture().await;
+    let state = KnowledgeLinkingStateRecord { session: Some(SESSION.into()), ..empty_knowledge_linking_state() };
+    put(join(&[&f.copy_dir, "state.json"]), serialize_knowledge_linking_state(&state, None)).await;
     let undone = json!({
         "id": "cm_undone2", "type": "Party", "concepts": ["party-globex", "party-globexltd"], "names": ["Globex", "Globex Ltd."], "rejectedAt": ""
     });
-    put(join(&[&f.copy_dir, "concept-merges.json"]), json::stringify(&json!({ "version": 1, "merges": [], "rejected": [undone] }))).await;
-    let nodes = [("party-1", "Party", "GLOBEX"), ("party-2", "Party", "Globex Ltd"), ("party-3", "Party", "Globex Group"), ("brand-1", "Brand", "Globex Ltd")];
-    let nodes = nodes.map(|(id, r#type, name)| json::stringify(&json!({ "id": id, "type": r#type, "attributes": { "name": { "value": name, "confidence": 1 } } })));
-    put(join(&[&f.dir, "mykg", "mykg_sessions", SESSION, "output", "nodes.jsonl"]), nodes.join("\n")).await;
-    let merge = |id: &str, into: &str, merged: [&str; 2]| json!({ "id": id, "type": "Party", "into": into, "merged": merged, "similarity": 0.9, "createdAt": "" });
-    let merges = [merge("cm_again", "party-2", ["party-3", "party-1"]), merge("cm_fine", "party-1", ["party-3", "brand-1"])];
+    // Undone by a build that stored no names: one is in the copy's graph, the other only in a check.
+    let mut unnamed = json!({ "id": "cm_undone3", "type": "Party", "concepts": ["party-initech", "party-initechinc"], "rejectedAt": "" });
+    let check = json!({
+        "a": "party-initechinc", "b": "party-other", "type": "Party", "nameA": "Initech Inc.", "nameB": "Other", "same": false, "keep": null,
+        "reason": "", "similarity": 0.9, "checkedAt": ""
+    });
+    let merges = json!({ "version": 1, "merges": [], "rejected": [undone, unnamed], "checks": [check] });
+    put(join(&[&f.copy_dir, "concept-merges.json"]), json::stringify(&merges)).await;
+    let in_copy = [("party-initech", "Party", "Initech")];
+    let in_file = [
+        ("party-1", "Party", "GLOBEX"),
+        ("party-2", "Party", "Globex Ltd"),
+        ("party-3", "Party", "Globex Group"),
+        ("brand-1", "Brand", "Globex Ltd"),
+        ("party-4", "Party", "Initech"),
+        ("party-5", "Party", "Initech Inc"),
+    ];
+    for (graph_dir, nodes) in [(&f.copy_dir, &in_copy[..]), (&f.dir, &in_file[..])] {
+        let node = |(id, r#type, name): &(&str, &str, &str)| {
+            json::stringify(&json!({ "id": id, "type": r#type, "attributes": { "name": { "value": name, "confidence": 1 } } }))
+        };
+        let nodes: Vec<String> = nodes.iter().map(node).collect();
+        put(join(&[graph_dir, "mykg", "mykg_sessions", SESSION, "output", "nodes.jsonl"]), nodes.join("\n")).await;
+    }
+    let merge = |id: &str, into: &str, merged: &[&str]| json!({ "id": id, "type": "Party", "into": into, "merged": merged, "similarity": 0.9, "createdAt": "" });
+    let merges = [
+        merge("cm_again", "party-2", &["party-3", "party-1"]),
+        merge("cm_again_unnamed", "party-4", &["party-5"]),
+        merge("cm_fine", "party-1", &["party-3", "brand-1"]),
+    ];
     put(join(&[&f.dir, "concept-merges.json"]), json::stringify(&json!({ "version": 1, "merges": merges }))).await;
 
     f.build(KnowledgeGraphUpdateMode::KeepOwn).await;
 
     let file = parse_knowledge_concept_merges_file(&read_json(&f.dir, "concept-merges.json").await).unwrap();
     assert_eq!(file.merges.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["cm_fine"]);
-    assert_eq!(json::to_value(&file.rejected), json!([undone]));
+    unnamed["names"] = json!(["Initech", "Initech Inc."]);
+    assert_eq!(json::to_value(&file.rejected), json!([undone, unnamed]));
 }
 
 #[rt::test]

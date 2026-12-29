@@ -261,24 +261,44 @@ test("keep-own: merges undone in the copy stay undone, and the file's merges the
 
 test("keep-own: a merge undone in the copy stays undone when the file's concepts have other ids", async (t) => {
   const { appdir, copyDir, dir, plan } = await fixture(t);
+  await put(join(copyDir, "state.json"), serializeKnowledgeLinkingState({ ...emptyKnowledgeLinkingState(), session: SESSION }));
   const undone = { id: "cm_undone2", type: "Party", concepts: ["party-globex", "party-globexltd"], names: ["Globex", "Globex Ltd."], rejectedAt: "" };
-  await put(join(copyDir, "concept-merges.json"), JSON.stringify({ version: 1, merges: [], rejected: [undone] }));
-  const node = (id: string, type: string, name: string): string => JSON.stringify({ id, type, attributes: { name: { value: name, confidence: 1 } } });
-  await put(
-    join(dir, "mykg", "mykg_sessions", SESSION, "output", "nodes.jsonl"),
-    [node("party-1", "Party", "GLOBEX"), node("party-2", "Party", "Globex Ltd"), node("party-3", "Party", "Globex Group"), node("brand-1", "Brand", "Globex Ltd")].join("\n")
-  );
+  // Undone by a build that stored no names: one is in the copy's graph, the other only in a check.
+  const unnamed = { id: "cm_undone3", type: "Party", concepts: ["party-initech", "party-initechinc"], rejectedAt: "" };
+  const check = { a: "party-initechinc", b: "party-other", type: "Party", nameA: "Initech Inc.", nameB: "Other", same: false, keep: null, reason: "", similarity: 0.9, checkedAt: "" };
+  await put(join(copyDir, "concept-merges.json"), JSON.stringify({ version: 1, merges: [], rejected: [undone, unnamed], checks: [check] }));
+  const putNodes = (graphDir: string, nodes: [id: string, type: string, name: string][]): Promise<void> =>
+    put(
+      join(graphDir, "mykg", "mykg_sessions", SESSION, "output", "nodes.jsonl"),
+      nodes.map(([id, type, name]) => JSON.stringify({ id, type, attributes: { name: { value: name, confidence: 1 } } })).join("\n")
+    );
+  await putNodes(copyDir, [["party-initech", "Party", "Initech"]]);
+  await putNodes(dir, [
+    ["party-1", "Party", "GLOBEX"],
+    ["party-2", "Party", "Globex Ltd"],
+    ["party-3", "Party", "Globex Group"],
+    ["brand-1", "Brand", "Globex Ltd"],
+    ["party-4", "Party", "Initech"],
+    ["party-5", "Party", "Initech Inc"]
+  ]);
   const merge = (id: string, type: string, into: string, merged: string[]): object => ({ id, type, into, merged, similarity: 0.9, createdAt: "" });
   await put(
     join(dir, "concept-merges.json"),
-    JSON.stringify({ version: 1, merges: [merge("cm_again", "Party", "party-2", ["party-3", "party-1"]), merge("cm_fine", "Party", "party-1", ["party-3", "brand-1"])] })
+    JSON.stringify({
+      version: 1,
+      merges: [
+        merge("cm_again", "Party", "party-2", ["party-3", "party-1"]),
+        merge("cm_again_unnamed", "Party", "party-4", ["party-5"]),
+        merge("cm_fine", "Party", "party-1", ["party-3", "brand-1"])
+      ]
+    })
   );
 
   await buildUpdatedGraph({ appdir, copyDir, dir, plan, mode: "keep-own", now: NOW });
 
   const { merges, rejected } = parseKnowledgeConceptMergesFile(await readJson(join(dir, "concept-merges.json")));
   assert.deepEqual(merges.map((m) => m.id), ["cm_fine"]);
-  assert.deepEqual(rejected, [undone]);
+  assert.deepEqual(rejected, [undone, { ...unnamed, names: ["Initech", "Initech Inc."] }]);
 });
 
 test("both choices write a baseline of exactly the file's entries as the file has them, over the source's collections", async (t) => {
