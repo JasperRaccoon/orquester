@@ -209,6 +209,7 @@ pub fn created_in(project_path: &str, title: &str) -> Draft {
         lineage: None,
         profile_id: None,
         profile_revision: None,
+        box_id: None,
         origin: rt::Origin::new(),
     })
 }
@@ -286,8 +287,6 @@ pub struct ActivityInput {
     /// `None`: `{}`.
     pub payload: Option<Value>,
     pub turn_id: Option<String>,
-    /// `None`: `stamp_at(0)`.
-    pub created_at: Option<String>,
     /// The owning subagent, stamped on the row itself.
     pub agent_id: Option<String>,
 }
@@ -298,7 +297,6 @@ pub fn activity(id: &str, activity_kind: &str, input: ActivityInput) -> Draft {
         summary,
         payload,
         turn_id,
-        created_at,
         agent_id,
     } = input;
     let mut row = ThreadActivityItem::new(
@@ -306,7 +304,7 @@ pub fn activity(id: &str, activity_kind: &str, input: ActivityInput) -> Draft {
         ThreadActivityTone::Info,
         activity_kind,
         payload.unwrap_or_else(|| Value::Object(Map::new())),
-        created_at.unwrap_or_else(|| stamp_at(0)),
+        stamp_at(0),
     );
     if let Some(summary) = summary {
         row.summary = summary;
@@ -400,8 +398,6 @@ pub fn deleted() -> Draft {
 pub struct LiveTurnInput {
     pub n: i64,
     pub prompt: String,
-    /// The answer's two chunks.
-    pub answer: Option<[String; 2]>,
     /// Between the answer and its final line.
     pub extra: Vec<Draft>,
     /// `Some(false)`: no turn-end checkpoint.
@@ -414,19 +410,17 @@ pub fn live_turn(input: LiveTurnInput) -> Vec<Draft> {
     let LiveTurnInput {
         n,
         prompt,
-        answer,
         extra,
         checkpoint: captured,
     } = input;
     let (turn_id, user_id, answer_id) = (format!("t{n}"), format!("u{n}"), format!("a{n}"));
     let turn = Some(turn_id.as_str());
-    let [head, tail] = answer.unwrap_or_else(|| ["Answer ".to_owned(), format!("number {n}.")]);
     let mut drafts = vec![
         user_message(&user_id, &prompt, None),
         turn_start(&user_id, None),
         session(ThreadSessionStatus::Running, turn, None),
-        delta(&answer_id, &head, turn, ThreadMessageRole::Assistant),
-        delta(&answer_id, &tail, turn, ThreadMessageRole::Assistant),
+        delta(&answer_id, "Answer ", turn, ThreadMessageRole::Assistant),
+        delta(&answer_id, &format!("number {n}."), turn, ThreadMessageRole::Assistant),
     ];
     drafts.extend(extra);
     drafts.push(done(&answer_id, turn, "", ThreadMessageRole::Assistant));
@@ -462,7 +456,6 @@ pub type CoverageMethod = dyn Fn(&str, i64) -> Promise<IndexCoverage>;
 /// `target` with the methods a test replaced; every other call reaches `target`.
 pub struct OverriddenThreadIndex {
     pub target: Rc<dyn ThreadIndex>,
-    pub available: Replaced<dyn Fn() -> bool>,
     pub observe: Replaced<dyn Fn(ObserveInput)>,
     /// `(thread_id, log_seq)`.
     pub coverage: Replaced<CoverageMethod>,
@@ -472,7 +465,6 @@ impl OverriddenThreadIndex {
     pub fn new(target: Rc<dyn ThreadIndex>) -> Rc<Self> {
         Rc::new(Self {
             target,
-            available: RefCell::default(),
             observe: RefCell::default(),
             coverage: RefCell::default(),
         })
@@ -480,11 +472,7 @@ impl OverriddenThreadIndex {
 }
 impl ThreadIndex for OverriddenThreadIndex {
     fn available(&self) -> bool {
-        let set = self.available.borrow().clone();
-        match set {
-            Some(set) => set(),
-            None => self.target.available(),
-        }
+        self.target.available()
     }
     fn read_failures(&self) -> u64 {
         self.target.read_failures()

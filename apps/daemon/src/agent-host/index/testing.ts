@@ -258,7 +258,6 @@ export function activity(
     summary?: string;
     payload?: Record<string, unknown>;
     turnId?: string | null;
-    createdAt?: string;
     /** The owning subagent, stamped on the row itself. */
     agentId?: string;
   } = {}
@@ -272,8 +271,8 @@ export function activity(
     payload: input.payload ?? {},
     turnId: input.turnId ?? null,
     ...(input.agentId !== undefined ? { agentId: input.agentId } : {}),
-    createdAt: input.createdAt ?? stampAt(0),
-    updatedAt: input.createdAt ?? stampAt(0)
+    createdAt: stampAt(0),
+    updatedAt: stampAt(0)
   };
   return { type: "thread.activity-appended", payload: { activity: row } };
 }
@@ -345,18 +344,16 @@ export function deleted(): Draft {
 export function liveTurn(input: {
   n: number;
   prompt: string;
-  answer?: [string, string];
   extra?: Draft[];
   checkpoint?: boolean;
 }): Draft[] {
   const turnId = `t${input.n}`;
-  const answer = input.answer ?? [`Answer `, `number ${input.n}.`];
   return [
     userMessage(`u${input.n}`, input.prompt),
     turnStart(`u${input.n}`),
     session("running", turnId),
-    delta(`a${input.n}`, answer[0], turnId),
-    delta(`a${input.n}`, answer[1], turnId),
+    delta(`a${input.n}`, "Answer ", turnId),
+    delta(`a${input.n}`, `number ${input.n}.`, turnId),
     ...(input.extra ?? []),
     done(`a${input.n}`, turnId),
     session("ready", null, turnId),
