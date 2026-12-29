@@ -124,7 +124,7 @@ async fn run_git_state(args: GitArgs, ctx: CallContext) -> Result<Map<String, Va
     let label = format!("{}/{}", project.workspace.as_deref().unwrap_or("null"), project.name.as_deref().unwrap_or("null"));
     match args.view {
         GitView::Status => {
-            let mut status: Map<String, Value> = git_read(&ctx, &project, "/api/git/status", &[]).await?;
+            let mut status: Map<String, Value> = git_read(&ctx, &project, "/api/git/status", &[("relativeTo", "project".to_owned())]).await?;
             let files = take_rows(&mut status, "files")?;
             let mut result = object(json!({ "project": label }));
             result.extend(status);
@@ -169,7 +169,7 @@ async fn run_git_state(args: GitArgs, ctx: CallContext) -> Result<Map<String, Va
                 let frame = object(json!({ "project": label, "file": file.relative, "staged": args.staged, "binary": res.binary }));
                 return Ok(with_diff(frame, &res.diff, false));
             }
-            let query = [("maxBytes", MAX_RESULT_BYTES.to_string())];
+            let query = [("relativeTo", "project".to_owned()), ("maxBytes", MAX_RESULT_BYTES.to_string())];
             let res: GitWorkingDiffResponse = git_read(&ctx, &project, "/api/git/working-diff", &query).await?;
             let mut frame = object(json!({ "project": label, "isRepo": res.is_repo }));
             let untracked: Vec<Value> = res.untracked.into_iter().map(Value::from).collect();
@@ -184,7 +184,7 @@ fn get_git_state() -> AnyOrquesterTool {
     let spec = ToolSpec {
         name: "get_git_state".into(),
         title: "Get git state".into(),
-        description: "A project's git state. status: branch, upstream, ahead/behind, changed files. branches. log: newest commits. diff: uncommitted changes vs HEAD plus untracked files, or one file's (`path`, `staged`). Cut to fit (truncated flags).".into(),
+        description: "A project's git state. status: branch, upstream, ahead/behind, changed files (paths from the project, as `path` takes them; ../ is outside it). branches. log: newest commits. diff: uncommitted changes vs HEAD plus untracked files, or one file's (`path`, `staged`). Cut to fit (truncated flags).".into(),
         input: z::shape([
             ("project", z::string().min(1).optional().describe("Path or workspace/project.")),
             ("view", z::enum_(GitView::ALL.iter().map(|view| view.as_str()))),

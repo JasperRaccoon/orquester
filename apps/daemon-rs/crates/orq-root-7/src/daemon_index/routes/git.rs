@@ -16,14 +16,24 @@ use std::rc::Rc;
 /// The `/api/git` routes.
 pub(in crate::daemon_index) fn register(ctx: &Rc<ServerContext>) {
     let app = &ctx.app;
-    // The repo's status (isRepo:false, never an error, for a directory that is no repo).
+    // The repo's status (isRepo:false, never an error, for a directory that is no repo). Paths are relative to the repo's top directory;
+    // with `relativeTo=project`, to `path`.
     app.get("/api/git/status", on(ctx, |ctx, request, reply| async move {
-        read(&ctx, &request, &reply, |git, cwd| async move { git.status(&cwd).await }).await
+        let in_project = in_project(&request);
+        read(&ctx, &request, &reply, |git, cwd| async move {
+            if in_project { git.status_in_project(&cwd).await } else { git.status(&cwd).await }
+        })
+        .await
     }));
-    // The uncommitted changes as ONE patch, cut to `maxBytes` (a saved prompt's `{diff}`), plus the untracked files.
+    // The uncommitted changes as ONE patch, cut to `maxBytes` (a saved prompt's `{diff}`), plus the untracked files (`relativeTo`
+    // as for status).
     app.get("/api/git/working-diff", on(ctx, |ctx, request, reply| async move {
         let max_bytes = working_diff_max_bytes(request.query().get("maxBytes"));
-        read(&ctx, &request, &reply, |git, cwd| async move { git.working_diff(&cwd, max_bytes).await }).await
+        let in_project = in_project(&request);
+        read(&ctx, &request, &reply, |git, cwd| async move {
+            if in_project { git.working_diff_in_project(&cwd, max_bytes).await } else { git.working_diff(&cwd, max_bytes).await }
+        })
+        .await
     }));
     app.get("/api/git/diff", on(ctx, diff));
     app.get("/api/git/log", on(ctx, log));
@@ -150,6 +160,11 @@ fn discarded(body: &Value) -> Result<Vec<String>> {
     }
 }
 
+/// `?relativeTo=project`: the paths are relative to the project dir, not to the repo's top directory.
+fn in_project(request: &Request) -> bool {
+    query(request).get("relativeTo").and_then(Value::as_str) == Some("project")
+}
+
 /// Unified diff for one file (working tree, index, or a commit). `file` is relative to the repo's top directory; with `relativeTo=project`,
 /// to `path`.
 async fn diff(ctx: Rc<ServerContext>, request: Request, reply: Reply) -> Result<Payload> {
@@ -158,8 +173,7 @@ async fn diff(ctx: Rc<ServerContext>, request: Request, reply: Reply) -> Result<
         return refuse(&reply, 400, "INVALID_REQUEST", "path and file required.");
     };
     let staged = query.get("staged").and_then(Value::as_str) == Some("true");
-    let in_project = query.get("relativeTo").and_then(Value::as_str) == Some("project");
-    let options = GitDiffOptions { staged, commit: query.get("commit").map(json::string), in_project };
+    let options = GitDiffOptions { staged, commit: query.get("commit").map(json::string), in_project: in_project(&request) };
     read(&ctx, &request, &reply, |git, cwd| async move { git.diff(&cwd, &file, options).await }).await
 }
 

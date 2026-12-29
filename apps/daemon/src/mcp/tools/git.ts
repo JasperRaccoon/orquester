@@ -52,7 +52,7 @@ function assertArgs(args: { view: (typeof VIEWS)[number]; path?: string; staged:
 const getGitState = defineTool({
   name: "get_git_state",
   title: "Get git state",
-  description: "A project's git state. status: branch, upstream, ahead/behind, changed files. branches. log: newest commits. diff: uncommitted changes vs HEAD plus untracked files, or one file's (`path`, `staged`). Cut to fit (truncated flags).",
+  description: "A project's git state. status: branch, upstream, ahead/behind, changed files (paths from the project, as `path` takes them; ../ is outside it). branches. log: newest commits. diff: uncommitted changes vs HEAD plus untracked files, or one file's (`path`, `staged`). Cut to fit (truncated flags).",
   input: {
     project: z.string().min(1).optional().describe("Path or workspace/project."),
     view: z.enum(VIEWS),
@@ -78,7 +78,7 @@ const getGitState = defineTool({
     const label = `${project.workspace}/${project.name}`;
     switch (args.view) {
       case "status": {
-        const status = expectOk<GitStatusResponse>(await api.request("GET", "/api/git/status", { query: where }));
+        const status = expectOk<GitStatusResponse>(await api.request("GET", "/api/git/status", { query: { ...where, relativeTo: "project" } }));
         const { files, ...rest } = status;
         const frame = { project: label, ...rest };
         return { ...frame, ...capped(files, MAX_GIT_FILES, "files", MAX_RESULT_BYTES - resultBytes(frame)) };
@@ -105,7 +105,7 @@ const getGitState = defineTool({
           const res = expectOk<GitDiffResponse>(await api.request("GET", "/api/git/diff", { query: { ...where, file: file.relative, relativeTo: "project", staged: String(args.staged) } }));
           return withDiff({ project: label, file: file.relative, staged: args.staged, binary: res.binary }, res.diff, false);
         }
-        const res = expectOk<GitWorkingDiffResponse>(await api.request("GET", "/api/git/working-diff", { query: { ...where, maxBytes: String(MAX_RESULT_BYTES) } }));
+        const res = expectOk<GitWorkingDiffResponse>(await api.request("GET", "/api/git/working-diff", { query: { ...where, relativeTo: "project", maxBytes: String(MAX_RESULT_BYTES) } }));
         // The untracked files take at most half of the result: the rest is the diff's.
         const frame = { project: label, isRepo: res.isRepo, ...capped(res.untracked, MAX_GIT_UNTRACKED, "untracked", MAX_RESULT_BYTES / 2) };
         return withDiff(frame, res.diff, res.truncated);

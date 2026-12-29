@@ -30,7 +30,7 @@ async function rig(t: TestContext) {
 test("get_git_state status: the project's status with its file list capped (filesTruncated, omittedFiles)", async (t) => {
   const { api, project, run } = await rig(t);
   const files = Array.from({ length: 325 }, (_, i) => ({ path: `src/f${i}.ts`, status: "modified", staged: false, unstaged: true }));
-  api.on("GET", "/api/git/status", ({ query }) => ({ status: 200, body: { isRepo: true, branch: "main", detached: false, upstream: "origin/main", ahead: 1, behind: 0, lastFetched: null, files: query?.path === project ? files : [] } }));
+  api.on("GET", "/api/git/status", ({ query }) => ({ status: 200, body: { isRepo: true, branch: "main", detached: false, upstream: "origin/main", ahead: 1, behind: 0, lastFetched: null, files: query?.path === project && query.relativeTo === "project" ? files : [] } }));
   const r = await run({ project: "acme/api", view: "status" });
   assert.equal(r.project, "acme/api"); assert.equal(r.branch, "main"); assert.equal(r.ahead, 1);
   assert.ok(r.files.length > 0 && r.files.length < files.length); assert.equal(r.filesTruncated, true); assert.equal(r.omittedFiles, files.length - r.files.length);

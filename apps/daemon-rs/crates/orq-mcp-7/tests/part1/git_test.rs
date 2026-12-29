@@ -51,7 +51,8 @@ async fn status_caps_its_file_list() {
         (0..325).map(|i| json!({ "path": format!("src/f{i}.ts"), "status": "modified", "staged": false, "unstaged": true })).collect();
     let (project, all) = (r.project.clone(), files.clone());
     r.api.serve_fn("GET", "/api/git/status", move |call| {
-        let files = if query(call, "path").as_ref() == Some(&project) { all.clone() } else { vec![] };
+        let in_project = query(call, "relativeTo").as_deref() == Some("project");
+        let files = if in_project && query(call, "path").as_ref() == Some(&project) { all.clone() } else { vec![] };
         let status = json!({
             "isRepo": true, "branch": "main", "detached": false, "upstream": "origin/main", "ahead": 1, "behind": 0, "lastFetched": null, "files": files,
         });

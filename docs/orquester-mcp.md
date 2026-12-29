@@ -1394,7 +1394,8 @@ that one whole character (up to 4 bytes), so paging always advances. Binary file
 
 `get_git_state` is read only (no tool writes git): `diff` is the uncommitted changes against
 `HEAD` plus untracked files, or one file's (`path`, `staged`), cut to fit (`truncated`); the lists
-are capped and say so.
+are capped and say so. File paths are relative to the project, `../` for a file outside it; only the
+patch itself names files from the repo's top directory.
 
 ### Secret files
 

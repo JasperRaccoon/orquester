@@ -273,6 +273,11 @@ async fn a_project_below_the_top_directory() {
     let mut listed: Vec<String> = git.status(site).await.unwrap().files.into_iter().map(|file| file.path).collect();
     listed.sort();
     assert_eq!(listed, ["kept.txt", "site/[ab].txt", "site/a.txt", "site/kept.txt", "site/new.txt"]);
+    let mut listed: Vec<String> = git.status_in_project(site).await.unwrap().files.into_iter().map(|file| file.path).collect();
+    listed.sort();
+    assert_eq!(listed, ["../kept.txt", "[ab].txt", "a.txt", "kept.txt", "new.txt"]);
+    assert_eq!(git.working_diff(site, 1_000).await.unwrap().untracked, ["site/new.txt"]);
+    assert_eq!(git.working_diff_in_project(site, 1_000).await.unwrap().untracked, ["new.txt"]);
 
     for (file, in_project, line) in [
         ("kept.txt", false, "diff --git a/kept.txt b/kept.txt"),

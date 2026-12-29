@@ -260,6 +260,11 @@ test("a project below the repo's top directory: stage, unstage, diff and discard
   const listed = (await git.status(site)).files.map((file) => file.path).sort();
   assert.deepEqual(listed, ["kept.txt", "site/[ab].txt", "site/a.txt", "site/kept.txt", "site/new.txt"]);
 
+  const inProject = (await git.statusInProject(site)).files.map((file) => file.path).sort();
+  assert.deepEqual(inProject, ["../kept.txt", "[ab].txt", "a.txt", "kept.txt", "new.txt"]);
+  assert.deepEqual((await git.workingDiff(site, 1_000)).untracked, ["site/new.txt"]);
+  assert.deepEqual((await git.workingDiffInProject(site, 1_000)).untracked, ["new.txt"]);
+
   assert.match((await git.diff(site, "kept.txt", {})).diff, /^diff --git a\/kept\.txt /);
   assert.match((await git.diff(site, "site/kept.txt", {})).diff, /^diff --git a\/site\/kept\.txt /);
   assert.match((await git.diff(site, "kept.txt", { relativeTo: "project" })).diff, /^diff --git a\/site\/kept\.txt /);

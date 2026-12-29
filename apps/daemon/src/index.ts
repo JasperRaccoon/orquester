@@ -243,7 +243,7 @@ import type { ValidationCatalog } from "./workflows/agent/validation-catalog.ts"
 import { consoleWorkflowLogger, createWorkflowDaemon } from "./workflows/daemon-wiring.ts";
 import { createInternalDaemonApi } from "./chat-client/index.ts";
 import { AgentAccountsService } from "./agent-accounts.ts";
-import { accountStillInUseError, releaseAccountForRemoval } from "./agent-account-removal.ts";
+import { ACCOUNT_IN_UNCLAIMED_PANE_ERROR, accountStillInUseError, releaseAccountForRemoval } from "./agent-account-removal.ts";
 import { AgentAccountError, CREDENTIAL_FILENAME } from "./agent-account-paths.ts";
 import { PushService, isValidPushEndpoint } from "./push";
 import { GitError, GitService, GitWatcher, passesGitEventFilter, workingDiffMaxBytes } from "./git";
@@ -843,7 +843,8 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
         daemonSockPath: paths.socketPath,
         onAgentLaunch: (entry, launchEnv) => agentHooks.ensureForEntry(entry.id, launchEnv),
         // Chat tabs share `sessions.json`; the PTY manager stays its only writer.
-        indexContributor
+        indexContributor,
+        allAccountIds: () => agentAccounts.list().accounts.map((account) => account.id)
       }),
     agentChat.indexContributor()
   );
@@ -1262,7 +1263,10 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
       .catch((error) => console.error("Orphan account home sweep failed", error));
   }
   // boxes: box sessions never refresh, so they never stop the daemon refresher.
-  agentAccounts.startRefresher(() => sessions.hostLocalAccountIds());
+  agentAccounts.startRefresher(() => {
+    void sessions.releaseEndedPanes();
+    return sessions.hostLocalAccountIds();
+  });
   // First usage reading only now: managed accounts are loaded and reattached
   // sessions are known (its token-freshness pass consults liveAccountIds()).
   usage.start();
@@ -3220,8 +3224,9 @@ export function createServer(
 
       const target = join(resolved.workspacesDir, workspace, project);
       const safe = await resolveWithinWorkspaces(target, resolved.workspacesDir);
-      if (!safe) {
-        // Either gone or outside the workspaces root — 404 (don't leak which).
+      if (!safe || (await isSymlink(join(resolved.workspacesDir, workspace))) || (await isSymlink(target))) {
+        // Gone, outside the workspaces root, or a link the lists hide (removing its realpath would
+        // erase another project) — 404 (don't leak which).
         return reply.code(404).send();
       }
 
@@ -3276,7 +3281,8 @@ export function createServer(
 
       const target = join(resolved.workspacesDir, workspace);
       const safe = await resolveWithinWorkspaces(target, resolved.workspacesDir);
-      if (!safe) {
+      // A link is refused as for a project: the lists hide it, and its realpath is another workspace.
+      if (!safe || (await isSymlink(target))) {
         return reply.code(404).send();
       }
 
@@ -4030,20 +4036,22 @@ export function createServer(
   };
 
   // Status of the project's repo (isRepo:false — never an error — for non-repos).
-  app.get<{ Querystring: { path?: string } }>(
+  // Paths are relative to the repo's top directory; with relativeTo=project, to `path`.
+  app.get<{ Querystring: { path?: string; relativeTo?: string } }>(
     "/api/git/status",
     (request, reply): Promise<GitStatusResponse | void> =>
-      inRepo(reply, request.query.path, (cwd) => git.status(cwd))
+      inRepo(reply, request.query.path, (cwd) => (request.query.relativeTo === "project" ? git.statusInProject(cwd) : git.status(cwd)))
   );
 
   // The project's uncommitted changes as ONE patch, cut to `maxBytes` (a saved
-  // prompt's `{diff}`), plus its untracked files. isRepo:false — never an
-  // error — for non-repos, like status.
-  app.get<{ Querystring: { path?: string; maxBytes?: string } }>(
+  // prompt's `{diff}`), plus its untracked files (relativeTo as for status).
+  // isRepo:false — never an error — for non-repos, like status.
+  app.get<{ Querystring: { path?: string; maxBytes?: string; relativeTo?: string } }>(
     "/api/git/working-diff",
     async (request, reply): Promise<GitWorkingDiffResponse | void> => {
-      const { path, maxBytes } = request.query;
-      return inRepo(reply, path, (cwd) => git.workingDiff(cwd, workingDiffMaxBytes(typeof maxBytes === "string" ? maxBytes : undefined)));
+      const { path, maxBytes, relativeTo } = request.query;
+      const cap = workingDiffMaxBytes(typeof maxBytes === "string" ? maxBytes : undefined);
+      return inRepo(reply, path, (cwd) => (relativeTo === "project" ? git.workingDiffInProject(cwd, cap) : git.workingDiff(cwd, cap)));
     }
   );
 
@@ -4446,6 +4454,11 @@ export function createServer(
 
   app.delete("/api/agent-accounts/:id", async (request, reply) => {
     const { id } = request.params as { id: string };
+    // Before any chat moves: a pane without a tab record cannot be asked to move, only waited for.
+    await sessions.releaseEndedPanes();
+    if (sessions.unclaimedAccountIds().has(id)) {
+      return reply.code(409).send({ error: ACCOUNT_IN_UNCLAIMED_PANE_ERROR });
+    }
     // Idle chats on the account move to another one first; a working session or an open terminal tab refuses the removal.
     if (services.agentChat) {
       const agentChat = services.agentChat;
@@ -5847,6 +5860,11 @@ async function resolveWithinWorkspaces(target: string, root: string): Promise<st
     return realTarget;
   }
   return null;
+}
+
+/** Whether `path` itself is a symlink; false when there is nothing there. */
+async function isSymlink(path: string): Promise<boolean> {
+  return lstat(path).then((entry) => entry.isSymbolicLink(), () => false);
 }
 
 async function listDirectories(path: string): Promise<string[]> {

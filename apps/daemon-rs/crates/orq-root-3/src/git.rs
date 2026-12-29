@@ -303,6 +303,12 @@ impl GitService {
         Ok(if read.code == 0 { str16::trim(&read.stdout).to_owned() } else { String::new() })
     }
 
+    /// The way down from the repo's top directory to `cwd` ("site/"), "" when `cwd` is that directory.
+    async fn path_from_top(&self, cwd: &str) -> Result<String> {
+        let prefix = self.exec(cwd, strings(&["rev-parse", "--show-prefix"]), ExecOptions::default()).await?.stdout;
+        Ok(prefix.strip_suffix('\n').unwrap_or(&prefix).to_owned())
+    }
+
     /// True when the file `spec` names is untracked ("??") according to a path-scoped status read.
     async fn is_untracked(&self, cwd: &str, spec: &str) -> Result<bool> {
         let status = self.exec(cwd, strings(&["status", "--porcelain=v1", "-z", "--", spec]), ALLOW_FAIL).await?;
@@ -442,6 +448,19 @@ impl GitService {
         Ok(status)
     }
 
+    /// [`Self::status`] with its paths relative to `cwd`, "../" for a file outside it.
+    pub async fn status_in_project(&self, cwd: &str) -> Result<GitStatusResponse> {
+        let mut status = self.status(cwd).await?;
+        if !status.files.is_empty() {
+            let prefix = self.path_from_top(cwd).await?;
+            for file in &mut status.files {
+                file.path = below_top(&prefix, &file.path);
+                file.old_path = file.old_path.as_deref().map(|path| below_top(&prefix, path));
+            }
+        }
+        Ok(status)
+    }
+
     /// Unified diff for a single file. `commit` → that commit's diff; `staged` → the index diff; otherwise the working-tree diff, except
     /// for an untracked file, which git has nothing to diff against and would render as "no changes". Those get a SYNTHESIZED new-file
     /// patch built from the file's own bytes, so the viewer shows every line as an addition exactly like a staged add. (`git diff
@@ -521,6 +540,18 @@ impl GitService {
         untracked.pop();
         let untracked = untracked.into_iter().filter(|path| !path.is_empty()).take(WORKING_DIFF_UNTRACKED_MAX).map(str::to_owned).collect();
         Ok(GitWorkingDiffResponse { is_repo: true, diff, truncated, untracked })
+    }
+
+    /// [`Self::working_diff`] with its `untracked` paths relative to `cwd`; the patch names files from the repo's top directory.
+    pub async fn working_diff_in_project(&self, cwd: &str, max_bytes: i64) -> Result<GitWorkingDiffResponse> {
+        let mut diff = self.working_diff(cwd, max_bytes).await?;
+        if !diff.untracked.is_empty() {
+            let prefix = self.path_from_top(cwd).await?;
+            for path in &mut diff.untracked {
+                *path = below_top(&prefix, path);
+            }
+        }
+        Ok(diff)
     }
 
     /// Commit log (newest first); empty for a repo with no commits.
@@ -1019,6 +1050,18 @@ fn cut_at_line_boundary(mut text: String, max_bytes: usize, cut: bool) -> (Strin
     (text, true)
 }
 
+/// `path`, relative to the repo's top directory, as named from the directory `prefix` ("site/") below it.
+fn below_top(prefix: &str, path: &str) -> String {
+    let (mut shared, mut up) = (prefix, String::new());
+    while !path.starts_with(shared) {
+        let parent = shared.trim_end_matches('/');
+        shared = &shared[..parent.rfind('/').map_or(0, |slash| slash + 1)];
+        up.push_str("../");
+    }
+    up.push_str(&path[shared.len()..]);
+    if up.is_empty() { "./".to_owned() } else { up }
+}
+
 /// Map a git status letter (porcelain XY or name-status) to a [`GitFileStatus`].
 fn map_status_letter(letter: Option<char>) -> GitFileStatus {
     match letter {
@@ -1221,7 +1264,7 @@ async fn untracked_diff(cwd: &str, base: &str, file: &str, fs: &dyn UntrackedFs)
         // git stores a symlink as a one-line blob holding the target, with no
         // trailing newline: mirror that exactly, including the "\ No newline" note.
         let header = format!("diff --git a/{file} b/{file}\nnew file mode 120000\nindex 0000000..0000000\n--- /dev/null\n+++ b/{file}\n");
-        return GitDiffResponse { diff: format!("{header}@@ -0,0 +1 @@\n+{target}\n\\ No newline at end of file\n"), binary: false };
+        return GitDiffResponse { diff: format!("{header}fn map_status_letter( -0,0 +1 fn map_status_letter(\n+{target}\n\\ No newline at end of file\n"), binary: false };
     }
     if !info.is_file {
         return GitDiffResponse::default();
@@ -1247,7 +1290,7 @@ async fn untracked_diff(cwd: &str, base: &str, file: &str, fs: &dyn UntrackedFs)
         String::new()
     } else {
         let lines: Vec<String> = body.split('\n').map(|line| format!("+{line}")).collect();
-        format!("@@ -0,0 +1,{} @@\n{}\n", lines.len(), lines.join("\n"))
+        format!("fn map_status_letter( -0,0 +1,{} fn map_status_letter(\n{}\n", lines.len(), lines.join("\n"))
     };
     GitDiffResponse {
         diff: format!("diff --git a/{file} b/{file}\nnew file mode 100644\nindex 0000000..0000000\n--- /dev/null\n+++ b/{file}\n{hunk}"),

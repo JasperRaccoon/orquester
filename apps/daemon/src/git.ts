@@ -309,6 +309,19 @@ export class GitService {
     return { isRepo: true, branch, detached, upstream, ahead, behind, lastFetched, files };
   }
 
+  /** {@link status} with its paths relative to `cwd`, "../" for a file outside it. */
+  async statusInProject(cwd: string): Promise<GitStatusResponse> {
+    const status = await this.status(cwd);
+    if (status.files.length === 0) return status;
+    const prefix = await this.pathFromTop(cwd);
+    const files = status.files.map((file) => ({
+      ...file,
+      path: belowTop(prefix, file.path),
+      ...(file.oldPath ? { oldPath: belowTop(prefix, file.oldPath) } : {})
+    }));
+    return { ...status, files };
+  }
+
   /**
    * Build a GitFileChange from a porcelain-v2 "XY" pair: X = index (staged)
    * status, Y = worktree (unstaged) status; "." = unchanged on that side. The
@@ -408,6 +421,12 @@ export class GitService {
     return code === 0 ? stdout.trim() : "";
   }
 
+  /** The way down from the repo's top directory to `cwd` ("site/"), "" when `cwd` is that directory. */
+  private async pathFromTop(cwd: string): Promise<string> {
+    const { stdout } = await this.exec(cwd, ["rev-parse", "--show-prefix"]);
+    return stdout.replace(/\n$/, "");
+  }
+
   /** True when the file `spec` names is untracked ("??") according to a path-scoped status read. */
   private async isUntracked(cwd: string, spec: string): Promise<boolean> {
     const { stdout, code } = await this.exec(
@@ -472,6 +491,14 @@ export class GitService {
       .filter((path) => path.length > 0)
       .slice(0, WORKING_DIFF_UNTRACKED_MAX);
     return { isRepo: true, diff: text, truncated, untracked };
+  }
+
+  /** {@link workingDiff} with its `untracked` paths relative to `cwd`; the patch names files from the repo's top directory. */
+  async workingDiffInProject(cwd: string, maxBytes: number): Promise<GitWorkingDiffResponse> {
+    const diff = await this.workingDiff(cwd, maxBytes);
+    if (diff.untracked.length === 0) return diff;
+    const prefix = await this.pathFromTop(cwd);
+    return { ...diff, untracked: diff.untracked.map((path) => belowTop(prefix, path)) };
   }
 
   /**
@@ -1025,6 +1052,17 @@ function gitSafetyArgs(args: readonly string[], onHost: boolean): string[] {
   const hooked = HOOKED_COMMANDS.has(command) && !(command === "stash" && first === "list");
   if (onHost && !hooked) out.push("-c", "core.hooksPath=/dev/null");
   return out;
+}
+
+/** `path`, relative to the repo's top directory, as named from the directory `prefix` ("site/") below it. */
+function belowTop(prefix: string, path: string): string {
+  let shared = prefix;
+  let up = "";
+  while (!path.startsWith(shared)) {
+    shared = shared.slice(0, shared.lastIndexOf("/", shared.length - 2) + 1);
+    up += "../";
+  }
+  return up + path.slice(shared.length) || "./";
 }
 
 /** `workingDiff`'s `untracked` is capped here: a prompt wants a list, not an un-ignored build dir's inventory. */
