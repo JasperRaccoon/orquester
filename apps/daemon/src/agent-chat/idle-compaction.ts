@@ -40,6 +40,7 @@ import {
 } from "@orquester/api/agent-chat";
 import { resolveIdleCompaction, type AgentPrefs } from "@orquester/config";
 
+import { KeyedQueue } from "../keyed-queue.ts";
 import type { DaemonApi } from "../mcp/daemon-api.ts";
 import type { Clock } from "../workflows/contracts.ts";
 import { limitCommandId } from "./limit-recovery.ts";
@@ -97,7 +98,7 @@ export class ChatIdleCompaction {
   /** Idle compactions this process posted and the host took: never posted twice. */
   private readonly sent = new Set<string>();
   /** One lane per chat: every decision about a chat runs in it, one after another. */
-  private readonly lanes = new Map<string, Promise<unknown>>();
+  private readonly lanes = new KeyedQueue();
   private started = false;
   private stopped = false;
   private readonly onClosed = ({ id }: { id: string }): void => this.forget(id);
@@ -125,7 +126,7 @@ export class ChatIdleCompaction {
 
   /** Resolves once every decision queued so far has run (tests, shutdown). */
   async idle(): Promise<void> {
-    while (this.lanes.size > 0) await Promise.allSettled([...this.lanes.values()]);
+    await this.lanes.idle();
   }
 
   /** The tab closed: nothing more is sent to it. */
@@ -162,20 +163,9 @@ export class ChatIdleCompaction {
   }
 
   private decide(id: string): void {
-    void this.lane(id, () => this.evaluate(id)).catch((error: unknown) =>
+    void this.lanes.run(id, () => this.evaluate(id)).catch((error: unknown) =>
       this.opts.logger?.error?.("[idle-compaction] a chat could not be scheduled", { sessionId: id, error: String(error) })
     );
-  }
-
-  private lane<T>(id: string, task: () => Promise<T>): Promise<T> {
-    const previous = this.lanes.get(id) ?? Promise.resolve();
-    const run = previous.catch(() => undefined).then(task);
-    const tail = run.catch(() => undefined);
-    this.lanes.set(id, tail);
-    void tail.then(() => {
-      if (this.lanes.get(id) === tail) this.lanes.delete(id);
-    });
-    return run;
   }
 
   private cancel(id: string): void {

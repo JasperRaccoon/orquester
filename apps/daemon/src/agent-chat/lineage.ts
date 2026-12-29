@@ -69,6 +69,7 @@ import { agentChatRoutes, mergeBackContext } from "@orquester/api/agent-chat";
 import { parseMergeOutbox, serializeMergeOutbox, type MergeOutbox, type MergeOutboxEntry } from "@orquester/config";
 
 import { atomicWriteFile } from "../agent-host/store/files.ts";
+import { KeyedQueue } from "../keyed-queue.ts";
 import type { DaemonApi } from "../mcp/daemon-api.ts";
 import { assistantTextForTurn } from "@orquester/api/agent-chat";
 
@@ -182,7 +183,7 @@ export class LineageService {
    * queued one drained, a "deliver now" — runs in it, one after another, so
    * the oldest eligible entry goes first. A merge waiting for idle cannot block a steer.
    */
-  private readonly lanes = new Map<string, Promise<unknown>>();
+  private readonly lanes = new KeyedQueue();
   /** Parents with a drain already waiting in their lane: one is enough. */
   private readonly drainWaiting = new Set<string>();
   private writes: Promise<void> = Promise.resolve();
@@ -410,7 +411,7 @@ export class LineageService {
       ...(mode === "plan" ? { interactionMode: "plan" as const } : {}),
       ...(causedBy !== undefined ? { causedBy } : {})
     };
-    const response = await this.lane(parent.id, async (): Promise<MergeBackResponse> => {
+    const response = await this.lanes.run(parent.id, async (): Promise<MergeBackResponse> => {
       // A repeat that raced the first into the lane is the same merge.
       if (this.outbox.entries.some((other) => other.mergeId === mergeId)) {
         return { parentSessionId: parent.id, delivery: "queued", mergeId };
@@ -471,7 +472,7 @@ export class LineageService {
     const entry = find();
     if (!entry) throw new LineageError("No pending merge with that id for this session.", "THREAD_NOT_FOUND");
     if (action === "discard") {
-      return this.lane(entry.parentSessionId, async (): Promise<MergeBackActionResponse> => {
+      return this.lanes.run(entry.parentSessionId, async (): Promise<MergeBackActionResponse> => {
         // Looked up again in the lane: a drain may have delivered it meanwhile, and the
         // answer is what happened to it, never "discarded" for a message the parent has.
         const current = find();
@@ -488,7 +489,7 @@ export class LineageService {
     if (!this.opts.sessions.get(entry.parentSessionId)) {
       throw new LineageError("The session this merge is for was closed. Discard it instead.", "COMMAND_REJECTED");
     }
-    return this.lane(entry.parentSessionId, async (): Promise<MergeBackActionResponse> => {
+    return this.lanes.run(entry.parentSessionId, async (): Promise<MergeBackActionResponse> => {
       const current = find();
       if (!current) return this.settledOutcome(mergeId);
       const head = await this.readThreadHead(api, current.parentSessionId);
@@ -551,23 +552,12 @@ export class LineageService {
    * (`ReplyRouter.whenIdle`; wait for both while either has work).
    */
   async whenIdle(): Promise<void> {
-    while (this.hasWorkInFlight()) await Promise.all([...this.lanes.values(), this.writes]);
+    while (this.hasWorkInFlight()) await Promise.all([this.lanes.idle(), this.writes]);
   }
 
   /** True while a step is in flight (see {@link whenIdle}). */
   hasWorkInFlight(): boolean {
-    return this.lanes.size > 0 || this.pendingWrites > 0;
-  }
-
-  private lane<T>(parentId: string, task: () => Promise<T>): Promise<T> {
-    const before = this.lanes.get(parentId) ?? Promise.resolve();
-    const run = before.then(task, task);
-    const tail = run.catch(() => undefined);
-    this.lanes.set(parentId, tail);
-    void tail.then(() => {
-      if (this.lanes.get(parentId) === tail) this.lanes.delete(parentId);
-    });
-    return run;
+    return this.lanes.pending().length > 0 || this.pendingWrites > 0;
   }
 
   private async readThread(api: DaemonApi, sessionId: string): Promise<ThreadSnapshotPayload> {
@@ -674,7 +664,7 @@ export class LineageService {
       throw new LineageError("Orquester could not save the message to deliver later; try again in a moment.", "HOST_UNAVAILABLE");
     }
     const receiver = entry.parentSessionId;
-    const result = await this.lane(receiver, async (): Promise<{ delivery: "sent"; seq: number } | { delivery: "queued" }> => {
+    const result = await this.lanes.run(receiver, async (): Promise<{ delivery: "sent"; seq: number } | { delivery: "queued" }> => {
       if (this.outbox.entries.some((other) => other.mergeId === entry.mergeId)) return { delivery: "queued" };
       // Delivered already (a repeat after it landed): never posted again under its base id.
       const landed = this.delivered.get(entry.mergeId);
@@ -724,7 +714,7 @@ export class LineageService {
   async retract(mergeId: string): Promise<boolean> {
     const entry = this.outbox.entries.find((other) => other.mergeId === mergeId);
     if (!entry) return false;
-    return this.lane(entry.parentSessionId, async () => {
+    return this.lanes.run(entry.parentSessionId, async () => {
       const index = this.outbox.entries.findIndex((other) => other.mergeId === mergeId);
       if (index === -1) return false;
       const [taken] = this.outbox.entries.splice(index, 1);
@@ -773,7 +763,7 @@ export class LineageService {
   async hold(mergeId: string, reason: string): Promise<void> {
     const entry = this.outbox.entries.find((other) => other.mergeId === mergeId);
     if (!entry) return;
-    await this.lane(entry.parentSessionId, async () => {
+    await this.lanes.run(entry.parentSessionId, async () => {
       const current = this.outbox.entries.find((other) => other.mergeId === mergeId);
       if (!current || current.state === "failed") return;
       current.state = "failed";
@@ -788,7 +778,7 @@ export class LineageService {
   async drop(mergeId: string): Promise<void> {
     const entry = this.outbox.entries.find((other) => other.mergeId === mergeId);
     if (!entry) return;
-    await this.lane(entry.parentSessionId, async () => {
+    await this.lanes.run(entry.parentSessionId, async () => {
       if (!this.outbox.entries.some((other) => other.mergeId === mergeId)) return;
       this.outbox.entries = this.outbox.entries.filter((other) => other.mergeId !== mergeId);
       this.retryAt.delete(mergeId);
@@ -828,7 +818,7 @@ export class LineageService {
   private drain(parentId: string): Promise<void> {
     if (this.drainWaiting.has(parentId)) return Promise.resolve();
     this.drainWaiting.add(parentId);
-    return this.lane(parentId, async () => {
+    return this.lanes.run(parentId, async () => {
       this.drainWaiting.delete(parentId);
       await this.drainOnce(parentId);
     });

@@ -48,4 +48,15 @@ impl KeyedQueue {
     pub fn pending(&self) -> Vec<Promise<()>> {
         self.tails.borrow().values().cloned().collect()
     }
+
+    /// Resolves once no key has a task left, the tasks added meanwhile included.
+    pub async fn idle(&self) {
+        while !self.tails.borrow().is_empty() {
+            for tail in self.pending() {
+                tail.await;
+            }
+            // A key whose last task ended leaves the list before the next look.
+            after_microtasks(1).await;
+        }
+    }
 }

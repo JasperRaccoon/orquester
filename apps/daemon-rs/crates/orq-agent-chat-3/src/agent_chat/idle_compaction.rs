@@ -21,7 +21,6 @@
 //! the same candidate from its log, and a window that closed while nobody was watching is skipped: its cache is gone, so compacting would pay
 //! the read it was meant to save. T3 Code keeps these timers in memory only and loses them on a restart.
 use super::chat_sessions::ChatSessionManager;
-use super::lanes::Lanes;
 use super::limit_recovery::limit_command_id;
 use indexmap::{IndexMap, IndexSet};
 use orq_api_5::api_pkg::{SYSTEM_ACCOUNT_ID, SessionOwner, SessionSummary};
@@ -31,6 +30,7 @@ use orq_api_agent_chat_13::api_pkg::agent_chat::{
 };
 use orq_config_3::config_pkg::{AgentPrefs, IdleCompactionMode, resolve_idle_compaction};
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonApi, DaemonMethod, DaemonRequestOptions};
+use orq_root_1::keyed_queue::KeyedQueue;
 use orq_root_6::sessions::SessionLifecycle;
 use orq_workflows_1::workflows::contracts::{Clock, ClockTimer};
 use rt::console::{Logged, Logger, inspect_fields};
@@ -120,7 +120,7 @@ pub struct ChatIdleCompaction {
     /// Idle compactions this process posted and the host took: never posted twice.
     sent: RefCell<IndexSet<String>>,
     /// One lane per chat: every decision about a chat runs in it, one after another.
-    lanes: Lanes,
+    lanes: KeyedQueue,
     started: Cell<bool>,
     stopped: Cell<bool>,
     on_closed: RefCell<Option<Subscription>>,
@@ -135,7 +135,7 @@ impl ChatIdleCompaction {
             timers: RefCell::default(),
             next_timer: Cell::default(),
             sent: RefCell::default(),
-            lanes: Lanes::default(),
+            lanes: KeyedQueue::default(),
             started: Cell::default(),
             stopped: Cell::default(),
             on_closed: RefCell::default(),

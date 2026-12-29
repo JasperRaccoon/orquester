@@ -32,19 +32,19 @@
 //! from the persisted state, and a reset that passed while the daemon was down resumes at once. Workflow-owned chats are left to the workflow
 //! engine's own failover.
 use super::chat_sessions::ChatSessionManager;
-use super::lanes::Lanes;
 use indexmap::{IndexMap, IndexSet};
 use orq_agent_chat_1::agent_chat::lineage::accepts_message;
 use orq_api_5::api_pkg::{AccountSelectionDecision, AgentAccount, AgentAccountsResponse, AgentFailureReason, SYSTEM_ACCOUNT_ID, SessionSummary};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     AgentAdapterId, AgentChatCommandName, AgentChatErrorCode, AgentGoalStatus, ChatAutoResumeStatus, ChatLimitFailover, ChatUsageLimitAction,
-    ChatUsageLimitActionKind, ChatUsageLimitState, OVERLOAD_RETRY_BASE_MS, OVERLOAD_RETRY_MAX_MS, TURN_NOT_IDLE, ThreadHeadQuery, ThreadHeadResponse,
+    ChatUsageLimitActionKind, ChatUsageLimitSchedule, ChatUsageLimitState, OVERLOAD_RETRY_BASE_MS, OVERLOAD_RETRY_MAX_MS, TURN_NOT_IDLE, ThreadHeadQuery, ThreadHeadResponse,
     ThreadSessionStatus, ThreadUsageLimitNotice, TurnState, USAGE_LIMIT_CONTINUE_MESSAGE, USAGE_LIMIT_RESUME_MARGIN_MS, UsageLimitActionResponse,
     UsageLimitKind, agent_chat_command_path,
 };
 use orq_config_3::config_pkg::{AccountCooldownReason, AccountPolicy, AgentChainEntry};
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonApi, DaemonChatBox, DaemonChatBoxTarget, DaemonMethod, DaemonRequestOptions};
 use orq_mcp_4::mcp::reads::{SendCommandName, SendCommandOptions, read_thread_head, send_command};
+use orq_root_1::keyed_queue::KeyedQueue;
 use orq_root_6::sessions::SessionLifecycle;
 use orq_workflows_1::workflows::contracts::{AccountsReader, Clock, ClockTimer, CooldownStore, UsageReader};
 use orq_workflows_agent_1::workflows::agent::cooldowns::{CooldownInput, build_cooldown};
@@ -279,7 +279,7 @@ pub struct ChatLimitRecovery {
     timers: RefCell<IndexMap<String, (u64, ClockTimer)>>,
     next_timer: Cell<u64>,
     /// One lane per chat: every decision about a chat runs in it, one after another.
-    lanes: Lanes,
+    lanes: KeyedQueue,
     /// Chats whose persisted action must be re-run once the daemon's API is bound.
     owed: RefCell<IndexSet<String>>,
     overload_streaks: RefCell<IndexMap<String, OverloadStreak>>,
@@ -294,7 +294,7 @@ impl ChatLimitRecovery {
             api: RefCell::default(),
             timers: RefCell::default(),
             next_timer: Cell::default(),
-            lanes: Lanes::default(),
+            lanes: KeyedQueue::default(),
             owed: RefCell::default(),
             overload_streaks: RefCell::default(),
             started: Cell::default(),
@@ -413,12 +413,7 @@ impl ChatLimitRecovery {
         let automatic = action.automatic == Some(true);
         // Back to the state before the action, which then runs again under its own command ids (the host's receipts answer a post that already
         // landed with its first receipt).
-        before.auto_resume = match before.reset_at {
-            None => ChatAutoResumeStatus::Unscheduled,
-            Some(_) if automatic => ChatAutoResumeStatus::Armed,
-            Some(_) => ChatAutoResumeStatus::Off,
-        };
-        before.resume_at = before.reset_at.as_deref().filter(|_| automatic).and_then(|reset_at| resume_time(reset_at, before.kind).ok());
+        ChatUsageLimitSchedule { auto_resume: before.auto_resume, resume_at: before.resume_at } = self.replaced_schedule(&before, &action).await;
         self.opts.chat.set_usage_limit(id, Some(before));
         let done = match (action.kind, action.account_id) {
             (ChatUsageLimitActionKind::Switch, Some(account_id)) => {
@@ -429,6 +424,22 @@ impl ChatLimitRecovery {
         if let Err(error) = done {
             // A user's own action, cut short by a restart: nobody waits for its answer any more.
             self.warn("[limit-recovery] an action resumed after a restart failed", id, "error", error.message());
+        }
+    }
+
+    /// The schedule `action` replaced. Without one on the record (an older one's), or when the reset was only named since, the setting decides
+    /// for an automatic action, and a user's own arms nothing.
+    async fn replaced_schedule(&self, state: &ChatUsageLimitState, action: &ChatUsageLimitAction) -> ChatUsageLimitSchedule {
+        if let Some(replaced) = action.replaced.as_ref().filter(|replaced| replaced.auto_resume != ChatAutoResumeStatus::Unscheduled) {
+            return standing_schedule(replaced.auto_resume, replaced.resume_at.as_deref(), state.reset_at.as_deref());
+        }
+        let Some(reset_at) = &state.reset_at else {
+            return ChatUsageLimitSchedule { auto_resume: ChatAutoResumeStatus::Unscheduled, resume_at: None };
+        };
+        let armed = action.automatic == Some(true) && (self.opts.prefs)().await.is_ok_and(|prefs| prefs.auto_resume);
+        ChatUsageLimitSchedule {
+            auto_resume: if armed { ChatAutoResumeStatus::Armed } else { ChatAutoResumeStatus::Off },
+            resume_at: resume_time(reset_at, state.kind).ok().filter(|_| armed),
         }
     }
 
@@ -843,6 +854,7 @@ impl ChatLimitRecovery {
                 account_id: None,
                 started_at: date::iso(self.now_ms()),
                 automatic: Some(automatic),
+                replaced: Some(schedule_before(&before)),
             }),
             ..before.clone()
         };
@@ -903,6 +915,7 @@ impl ChatLimitRecovery {
                 account_id: Some(target.clone()),
                 started_at: date::iso(self.now_ms()),
                 automatic: Some(automatic),
+                replaced: Some(schedule_before(&before)),
             }),
             ..before.clone()
         };
@@ -978,16 +991,8 @@ impl ChatLimitRecovery {
             return Ok(());
         }
         if let Some(current) = self.opts.chat.usage_limit_of(id) {
-            let restored = ChatUsageLimitState {
-                auto_resume: match before.auto_resume {
-                    ChatAutoResumeStatus::Resuming if before.reset_at.is_none() => ChatAutoResumeStatus::Unscheduled,
-                    ChatAutoResumeStatus::Resuming => ChatAutoResumeStatus::Off,
-                    stood => stood,
-                },
-                resume_at: before.resume_at.clone().filter(|_| before.auto_resume == ChatAutoResumeStatus::Armed),
-                action: None,
-                ..current
-            };
+            let ChatUsageLimitSchedule { auto_resume, resume_at } = schedule_before(before);
+            let restored = ChatUsageLimitState { auto_resume, resume_at, action: None, ..current };
             self.opts.chat.set_usage_limit(id, Some(restored));
         }
         let state = self.opts.chat.usage_limit_of(id);
@@ -1272,6 +1277,20 @@ fn past_reset(stamp: Option<&str>, now: i64) -> Option<String> {
 }
 
 /// When the automatic resume goes out for a reset; an overload's `reset_at` is already the retry's time.
+/// The schedule that stands once an attempt over these ended: an attempt itself is not one.
+fn standing_schedule(auto_resume: ChatAutoResumeStatus, resume_at: Option<&str>, reset_at: Option<&str>) -> ChatUsageLimitSchedule {
+    let auto_resume = match auto_resume {
+        ChatAutoResumeStatus::Resuming if reset_at.is_none() => ChatAutoResumeStatus::Unscheduled,
+        ChatAutoResumeStatus::Resuming => ChatAutoResumeStatus::Off,
+        stood => stood,
+    };
+    let resume_at = resume_at.filter(|_| auto_resume == ChatAutoResumeStatus::Armed).map(str::to_owned);
+    ChatUsageLimitSchedule { auto_resume, resume_at }
+}
+fn schedule_before(state: &ChatUsageLimitState) -> ChatUsageLimitSchedule {
+    standing_schedule(state.auto_resume, state.resume_at.as_deref(), state.reset_at.as_deref())
+}
+
 fn resume_time_ms(reset_at: &str, kind: Option<UsageLimitKind>) -> Result<i64> {
     let reset = date::parse_ms(reset_at).ok_or_else(|| Error::range_error("Invalid time value"))?;
     Ok(reset + if kind == Some(UsageLimitKind::Overloaded) { 0 } else { USAGE_LIMIT_RESUME_MARGIN_MS })

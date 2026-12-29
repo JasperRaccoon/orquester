@@ -29,11 +29,12 @@ use orq_api_agent_chat_13::api_pkg::agent_chat::{
 };
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonApi, DaemonMethod, DaemonRequestOptions};
 use orq_mcp_1::mcp::errors::expect_ok;
+use orq_root_1::keyed_queue::KeyedQueue;
 use orq_root_6::sessions::SessionLifecycle;
 use orq_workflows_1::workflows::contracts::{Clock, ClockTimer};
 use rt::console::{Logger, inspect_fields};
 use rt::events::Subscription;
-use rt::promise::{Deferred, Promise};
+use rt::promise::Promise;
 use rt::{ErrorClass, Result, date, json, str16};
 use serde_json::{Map, Value};
 use std::borrow::Cow;
@@ -156,7 +157,7 @@ pub struct ChatScheduledPrompts {
     timers: RefCell<IndexMap<String, (u64, ClockTimer)>>,
     next_timer: Cell<u64>,
     /// One lane per chat, by its tail.
-    lanes: RefCell<IndexMap<String, Promise<()>>>,
+    lanes: KeyedQueue,
     /// Per chat, whether its last summary read busy: a prompt waits for the busy → idle edge.
     busy: RefCell<IndexMap<String, bool>>,
     started: Cell<bool>,
@@ -172,7 +173,7 @@ impl ChatScheduledPrompts {
             api: RefCell::default(),
             timers: RefCell::default(),
             next_timer: Cell::default(),
-            lanes: RefCell::default(),
+            lanes: KeyedQueue::default(),
             busy: RefCell::default(),
             started: Cell::default(),
             stopped: Cell::default(),
@@ -259,45 +260,7 @@ impl ChatScheduledPrompts {
 
     /// Resolves once every decision queued so far has run (tests, shutdown).
     pub async fn idle(&self) {
-        loop {
-            let lanes: Vec<Promise<()>> = self.lanes.borrow().values().cloned().collect();
-            if lanes.is_empty() {
-                return;
-            }
-            for lane in lanes {
-                lane.await;
-            }
-            // The lane that just ended leaves the list before the next look.
-            rt::promise::after_microtasks(1).await;
-        }
-    }
-
-    /// Run `task` in the chat's lane, once every step before it there has settled; never before the caller goes on. It runs to its end,
-    /// awaited or not.
-    fn lane<T: Clone + 'static>(self: &Rc<Self>, id: &str, task: impl Future<Output = T> + 'static) -> Promise<T> {
-        let tail = Deferred::new();
-        let before = self.lanes.borrow_mut().insert(id.to_owned(), tail.promise());
-        let (this, id) = (self.clone(), id.to_owned());
-        rt::spawn(async move {
-            if let Some(before) = before {
-                before.await;
-            }
-            rt::promise::after_microtasks(1).await;
-            let result = task.await;
-            rt::spawn(async move {
-                // The caller hears the result first, then the lane is free.
-                rt::promise::after_microtasks(1).await;
-                {
-                    let mut lanes = this.lanes.borrow_mut();
-                    if lanes.get(&id).is_some_and(|last| last.ptr_eq(&tail.promise())) {
-                        lanes.shift_remove(&id);
-                    }
-                }
-                tail.resolve(());
-            })
-            .detach();
-            result
-        })
+        self.lanes.idle().await;
     }
 
     fn forget_chat(&self, session_id: &str) {
@@ -368,7 +331,7 @@ impl ChatScheduledPrompts {
             return;
         }
         let (this, id) = (self.clone(), session_id.to_owned());
-        self.lane(session_id, async move { this.send_due(&id).await }).detach();
+        self.lanes.run(session_id, async move { this.send_due(&id).await }).detach();
     }
 
     // Sending
@@ -524,7 +487,7 @@ impl ChatScheduledPrompts {
     /// Schedule a prompt; `body` is the raw request body. A repeat of the same id answers the list as it is (a retried request).
     pub fn create(self: &Rc<Self>, session_id: &str, body: &Value) -> Promise<Result<ScheduledPromptsResponse>> {
         let (this, id, body) = (self.clone(), session_id.to_owned(), body.clone());
-        self.lane(session_id, async move { this.create_now(&id, &body) })
+        self.lanes.run(session_id, async move { this.create_now(&id, &body) })
     }
 
     fn create_now(self: &Rc<Self>, session_id: &str, body: &Value) -> Result<ScheduledPromptsResponse> {
@@ -554,7 +517,7 @@ impl ChatScheduledPrompts {
     /// Cancel a prompt that has not gone out; answers it whole, so the composer can take it back.
     pub fn cancel(self: &Rc<Self>, session_id: &str, prompt_id: &str) -> Promise<Result<ScheduledPromptCancelResponse>> {
         let (this, id, prompt_id) = (self.clone(), session_id.to_owned(), prompt_id.to_owned());
-        self.lane(session_id, async move {
+        self.lanes.run(session_id, async move {
             let cancelled = this.require_prompt(&id, &prompt_id)?;
             // In the lane, a prompt is never mid-post here: `sending` is only a restart's leftover.
             this.remove(&id, &prompt_id);
@@ -567,7 +530,7 @@ impl ChatScheduledPrompts {
     /// Send a prompt now, whatever its time: also the retry of a failed one. A busy chat gets it once idle.
     pub fn send_now(self: &Rc<Self>, session_id: &str, prompt_id: &str) -> Promise<Result<ScheduledPromptsResponse>> {
         let (this, id, prompt_id) = (self.clone(), session_id.to_owned(), prompt_id.to_owned());
-        self.lane(session_id, async move {
+        self.lanes.run(session_id, async move {
             if this.api.borrow().is_none() {
                 return Err(ScheduledPromptError::new("The daemon is still starting. Try again in a moment.", AgentChatErrorCode::HostUnavailable).into());
             }

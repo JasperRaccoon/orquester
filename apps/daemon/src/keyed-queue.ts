@@ -25,4 +25,9 @@ export class KeyedQueue {
   pending(): Promise<void>[] {
     return [...this.tails.values()];
   }
+
+  /** Resolves once no key has a task left, the tasks added meanwhile included. */
+  async idle(): Promise<void> {
+    while (this.tails.size > 0) await Promise.all(this.pending());
+  }
 }

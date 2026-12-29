@@ -37,11 +37,12 @@ use orq_config_3::config_pkg::{
     serialize_merge_outbox,
 };
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonApi, DaemonMethod, DaemonRequestOptions};
+use orq_root_1::keyed_queue::KeyedQueue;
 use rt::console::{Logger, inspect_fields};
 use rt::date::Date;
 use rt::events::Subscription;
 use rt::time::Timer;
-use rt::{Deferred, ErrorClass, LocalBoxFuture, Promise, crypto, fs, intl, json, str16};
+use rt::{ErrorClass, LocalBoxFuture, Promise, crypto, fs, intl, json, str16};
 use serde_json::{Map, Value};
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
@@ -291,7 +292,7 @@ pub struct LineageService {
     recheck: RefCell<Option<Timer>>,
     /// One lane per parent: every delivery to a parent (a merge sent at once, a queued one drained, a "deliver now") runs in it, one
     /// after another, so the oldest eligible entry goes first. A merge waiting for idle cannot block a steer.
-    lanes: RefCell<IndexMap<String, Promise<()>>>,
+    lanes: KeyedQueue,
     /// Parents with a drain already waiting in their lane: one is enough.
     drain_waiting: RefCell<IndexSet<String>>,
     /// The tail of the ordered outbox writes.
@@ -320,7 +321,7 @@ impl LineageService {
             read_only: RefCell::default(),
             unsubscribe: RefCell::default(),
             recheck: RefCell::default(),
-            lanes: RefCell::default(),
+            lanes: KeyedQueue::default(),
             drain_waiting: RefCell::default(),
             writes: RefCell::new(Promise::resolved(())),
             pending_writes: Cell::new(0),
@@ -599,7 +600,8 @@ impl LineageService {
         });
         let (this, parent_id, touched) = (self.clone(), parent.id.clone(), [parent.id.clone(), child_id.to_owned()]);
         let response = self
-            .lane::<rt::Result<MergeBackResponse>>(&parent.id, async move {
+            .lanes
+            .run::<rt::Result<MergeBackResponse>>(&parent.id, async move {
                 let answer = |delivery, seq| MergeBackResponse { parent_session_id: parent_id.clone(), delivery, merge_id: merge_id.clone(), seq };
                 // A repeat that raced the first into the lane is the same merge.
                 if this.has(&merge_id) {
@@ -665,8 +667,7 @@ impl LineageService {
         let parent_id = entry.borrow().parent_session_id.clone();
         let (this, session_id, merge_id) = (self.clone(), session_id.to_owned(), merge_id.to_owned());
         if action == Some("discard") {
-            return self
-                .lane(&parent_id, async move {
+            return self.lanes.run(&parent_id, async move {
                     // Looked up again in the lane: a drain may have delivered it meanwhile, and the answer is what happened to it, never
                     // "discarded" for a message the parent has.
                     let Some(current) = this.find_for(&merge_id, &session_id) else { return this.settled_outcome(&merge_id) };
@@ -687,7 +688,7 @@ impl LineageService {
         if self.opts.sessions.get(&parent_id).is_none() {
             return Err(LineageError::new("The session this merge is for was closed. Discard it instead.", LineageErrorCode::CommandRejected).into());
         }
-        self.lane(&parent_id, async move {
+        self.lanes.run(&parent_id, async move {
             let Some(current) = this.find_for(&merge_id, &session_id) else { return this.settled_outcome(&merge_id) };
             let CopiedIds { parent_id, touched, subscribed } = CopiedIds::of(&current);
             let head = this.read_thread_head(&*api, &parent_id).await?;
@@ -727,7 +728,7 @@ impl LineageService {
     /// post it is told of is the router's (its own `when_idle`; wait for both while either has work).
     pub async fn when_idle(&self) {
         while self.has_work_in_flight() {
-            let mut waiting: Vec<Promise<()>> = self.lanes.borrow().values().cloned().collect();
+            let mut waiting: Vec<Promise<()>> = self.lanes.pending();
             waiting.push(self.writes.borrow().clone());
             for step in waiting {
                 step.await;
@@ -739,7 +740,7 @@ impl LineageService {
 
     /// True while a step is in flight (see [`Self::when_idle`]).
     pub fn has_work_in_flight(&self) -> bool {
-        !self.lanes.borrow().is_empty() || self.pending_writes.get() > 0
+        !self.lanes.pending().is_empty() || self.pending_writes.get() > 0
     }
 
     /// The reply router's way in: queue `entry` (a `message` for a target or a `reply` for a requester), persisted before
@@ -756,7 +757,8 @@ impl LineageService {
         let receiver = entry.parent_session_id.clone();
         let (this, receiver_id) = (self.clone(), receiver.clone());
         let result = self
-            .lane::<rt::Result<EnqueueOutcome>>(&receiver, async move {
+            .lanes
+            .run::<rt::Result<EnqueueOutcome>>(&receiver, async move {
                 if this.has(&entry.merge_id) {
                     return Ok(EnqueueOutcome::Queued);
                 }
@@ -825,7 +827,7 @@ impl LineageService {
         let Some(entry) = self.find(merge_id) else { return false };
         let CopiedIds { parent_id, touched, .. } = CopiedIds::of(&entry);
         let (this, merge_id) = (self.clone(), merge_id.to_owned());
-        self.lane(&parent_id, async move {
+        self.lanes.run(&parent_id, async move {
             let index = this.entries.borrow().iter().position(|other| other.borrow().merge_id == merge_id);
             let Some(index) = index else { return false };
             let taken = this.entries.borrow_mut().remove(index);
@@ -857,7 +859,7 @@ impl LineageService {
         let Some(entry) = self.find(merge_id) else { return };
         let parent_id = entry.borrow().parent_session_id.clone();
         let (this, merge_id, reason) = (self.clone(), merge_id.to_owned(), reason.to_owned());
-        self.lane(&parent_id, async move {
+        self.lanes.run(&parent_id, async move {
             let Some(current) = this.find(&merge_id).filter(|entry| entry.borrow().state != MergeOutboxEntryState::Failed) else { return };
             this.hold_entry(&current, &reason).await;
         })
@@ -870,7 +872,7 @@ impl LineageService {
         let Some(entry) = self.find(merge_id) else { return };
         let CopiedIds { parent_id, touched, .. } = CopiedIds::of(&entry);
         let (this, merge_id) = (self.clone(), merge_id.to_owned());
-        self.lane(&parent_id, async move {
+        self.lanes.run(&parent_id, async move {
             if !this.has(&merge_id) {
                 return;
             }
@@ -963,33 +965,6 @@ impl LineageService {
         if delivered.len() > DELIVERED_MEMORY {
             delivered.shift_remove_index(0);
         }
-    }
-
-    /// Runs `task` in `parent_id`'s lane, once every step before it there has settled; never before the caller goes on. It runs to
-    /// its end, awaited or not.
-    fn lane<T: Clone + 'static>(self: &Rc<Self>, parent_id: &str, task: impl Future<Output = T> + 'static) -> Promise<T> {
-        let before = self.lanes.borrow().get(parent_id).cloned();
-        let tail = Deferred::new();
-        self.lanes.borrow_mut().insert(parent_id.to_owned(), tail.promise());
-        let (this, parent_id) = (self.clone(), parent_id.to_owned());
-        rt::spawn(async move {
-            match before.filter(|before| !before.is_settled()) {
-                Some(before) => before.await,
-                None => rt::promise::after_microtasks(1).await,
-            }
-            let result = task.await;
-            rt::spawn(async move {
-                // The caller hears the result first, then the lane is free.
-                rt::promise::after_microtasks(1).await;
-                tail.resolve(());
-                let mut lanes = this.lanes.borrow_mut();
-                if lanes.get(&parent_id).is_some_and(|last| last.ptr_eq(&tail.promise())) {
-                    lanes.shift_remove(&parent_id);
-                }
-            })
-            .detach();
-            result
-        })
     }
 
     async fn read_thread(&self, api: &dyn DaemonApi, session_id: &str) -> rt::Result<Value> {
@@ -1150,7 +1125,7 @@ impl LineageService {
             this.drain_waiting.borrow_mut().shift_remove(&id);
             this.drain_once(&id).await;
         });
-        self.lane(parent_id, step).detach();
+        self.lanes.run(parent_id, step).detach();
     }
 
     async fn drain_once(self: &Rc<Self>, parent_id: &str) {

@@ -19,6 +19,7 @@ orq-api-agent-chat-13.workspace = true
 orq-config-3.workspace = true
 orq-contracts-1.workspace = true
 orq-mcp-4.workspace = true
+orq-root-1.workspace = true
 orq-root-6.workspace = true
 orq-workflows-1.workspace = true
 orq-workflows-agent-1.workspace = true
@@ -31,7 +32,6 @@ orq-agent-host-ingestion-1.workspace = true
 orq-boxes-1.workspace = true
 orq-boxes-github-1.workspace = true
 orq-html-preview-1.workspace = true
-orq-root-1.workspace = true
 orq-root-4.workspace = true
 orq-root-5.workspace = true
 

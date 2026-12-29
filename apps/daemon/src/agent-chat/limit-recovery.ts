@@ -56,6 +56,7 @@ import {
   USAGE_LIMIT_RESUME_MARGIN_MS,
   type AgentChatErrorCode,
   type ChatLimitFailover,
+  type ChatUsageLimitAction,
   type ChatUsageLimitState,
   type ThreadHeadResponse,
   type ThreadUsageLimitNotice,
@@ -63,6 +64,7 @@ import {
 } from "@orquester/api/agent-chat";
 import type { AgentChainEntry } from "@orquester/config";
 
+import { KeyedQueue } from "../keyed-queue.ts";
 import type { DaemonApi } from "../mcp/daemon-api.ts";
 import { readThreadHead, sendCommand } from "../mcp/reads.ts";
 import type { AccountsReader, Clock, CooldownStore, UsageReader } from "../workflows/contracts.ts";
@@ -139,6 +141,8 @@ export interface LimitRecoveryOptions {
 
 const BOX_ACCOUNT_REFUSAL = "This chat has a VM that does not use that account yet, so it did not move there by itself. Switch to it yourself, or wait for the reset.";
 
+type Schedule = NonNullable<ChatUsageLimitAction["replaced"]>;
+
 /** What one attempt to post a turn came to. */
 type PostOutcome = { kind: "sent"; seq: number } | { kind: "busy" } | { kind: "unavailable" } | { kind: "refused"; message: string };
 
@@ -178,7 +182,7 @@ export class ChatLimitRecovery {
   private api: DaemonApi | null = null;
   private readonly timers = new Map<string, { cancel(): void }>();
   /** One lane per chat: every decision about a chat runs in it, one after another. */
-  private readonly lanes = new Map<string, Promise<unknown>>();
+  private readonly lanes = new KeyedQueue();
   /** Chats whose persisted action must be re-run once the daemon's API is bound. */
   private readonly owed = new Set<string>();
   /** Per chat, the automatic overload retries sent in a row and when the last went out (pacing only). */
@@ -241,7 +245,7 @@ export class ChatLimitRecovery {
 
   /** Resolves once every decision queued so far has run (tests, shutdown). */
   async idle(): Promise<void> {
-    while (this.lanes.size > 0) await Promise.allSettled([...this.lanes.values()]);
+    await this.lanes.idle();
   }
 
   private forget(id: string): void {
@@ -257,7 +261,7 @@ export class ChatLimitRecovery {
   private payOwed(): void {
     for (const id of [...this.owed]) {
       this.owed.delete(id);
-      void this.lane(id, async () => {
+      void this.lanes.run(id, async () => {
         const state = this.opts.chat.usageLimitOf(id);
         const tab = this.opts.chat.get(id);
         if (!state?.action || state.autoResume !== "resuming" || !tab) return;
@@ -265,11 +269,7 @@ export class ChatLimitRecovery {
         const automatic = action.automatic === true;
         // Back to the state before the action, which then runs again under its own command ids
         // (the host's receipts answer a post that already landed with its first receipt).
-        const before: ChatUsageLimitState = {
-          ...state,
-          autoResume: state.resetAt === null ? "unscheduled" : automatic ? "armed" : "off",
-          resumeAt: state.resetAt !== null && automatic ? resumeTime(state.resetAt, state.kind) : null
-        };
+        const before: ChatUsageLimitState = { ...state, ...(await this.replacedSchedule(state, action)) };
         delete before.action;
         this.opts.chat.setUsageLimit(id, before);
         try {
@@ -289,15 +289,19 @@ export class ChatLimitRecovery {
     }
   }
 
-  private lane<T>(id: string, task: () => Promise<T>): Promise<T> {
-    const previous = this.lanes.get(id) ?? Promise.resolve();
-    const run = previous.catch(() => undefined).then(task);
-    const tail = run.catch(() => undefined);
-    this.lanes.set(id, tail);
-    void tail.then(() => {
-      if (this.lanes.get(id) === tail) this.lanes.delete(id);
-    });
-    return run;
+  /**
+   * The schedule `action` replaced. Without one on the record (an older one's), or when the reset
+   * was only named since, the setting decides for an automatic action, and a user's own arms nothing.
+   */
+  private async replacedSchedule(state: ChatUsageLimitState, action: ChatUsageLimitAction): Promise<Schedule> {
+    if (action.replaced && action.replaced.autoResume !== "unscheduled") {
+      return standingSchedule({ ...action.replaced, resetAt: state.resetAt });
+    }
+    if (state.resetAt === null) return { autoResume: "unscheduled", resumeAt: null };
+    const prefs = action.automatic === true ? await this.opts.prefs().catch(() => null) : null;
+    return prefs?.autoResume === true
+      ? { autoResume: "armed", resumeAt: resumeTime(state.resetAt, state.kind) }
+      : { autoResume: "off", resumeAt: null };
   }
 
   // -------------------------------------------------------------------------
@@ -307,7 +311,7 @@ export class ChatLimitRecovery {
   /** The summary poll's report of a chat's current usage limit (`null`: none). Never throws. */
   onNotice(id: string, notice: ThreadUsageLimitNotice | null): void {
     if (this.stopped) return;
-    void this.lane(id, () => this.applyNotice(id, notice)).catch((error: unknown) =>
+    void this.lanes.run(id, () => this.applyNotice(id, notice)).catch((error: unknown) =>
       this.opts.logger?.error?.("[limit-recovery] a usage limit could not be handled", { sessionId: id, error: String(error) })
     );
   }
@@ -500,7 +504,7 @@ export class ChatLimitRecovery {
     if (this.stopped) return;
     const timer = this.opts.clock.setTimeout(() => {
       if (this.timers.get(id) === timer) this.timers.delete(id);
-      void this.lane(id, task).catch((error: unknown) => this.opts.logger?.error?.(failure, { sessionId: id, error: String(error) }));
+      void this.lanes.run(id, task).catch((error: unknown) => this.opts.logger?.error?.(failure, { sessionId: id, error: String(error) }));
     }, delay);
     this.timers.set(id, timer);
   }
@@ -655,7 +659,7 @@ export class ChatLimitRecovery {
 
   /** Arm (`armed: true`) or cancel the automatic resume — the banner's toggle. */
   setAutoResume(id: string, armed: boolean): Promise<UsageLimitActionResponse> {
-    return this.lane(id, async () => {
+    return this.lanes.run(id, async () => {
       const state = this.requireLimited(id);
       if (state.autoResume === "resuming") {
         throw new UsageLimitError("The chat is already resuming.", "COMMAND_REJECTED");
@@ -685,7 +689,7 @@ export class ChatLimitRecovery {
   /** "Resume now": send the continue message at once, whatever the reset. */
   resumeNow(id: string, commandId: string): Promise<UsageLimitActionResponse> {
     const command = validCommandId(commandId);
-    return this.lane(id, async () => {
+    return this.lanes.run(id, async () => {
       this.requireLimited(id);
       this.requireNoBusySwitch(id);
       this.requireApi();
@@ -697,7 +701,7 @@ export class ChatLimitRecovery {
   /** "Switch account & continue": the given account, else the best other one of the family. */
   switchAndContinue(id: string, input: { commandId: string; accountId?: string }): Promise<UsageLimitActionResponse> {
     const command = validCommandId(input.commandId);
-    return this.lane(id, async () => {
+    return this.lanes.run(id, async () => {
       const state = this.requireLimited(id);
       this.requireNoBusySwitch(id);
       this.requireApi();
@@ -722,7 +726,7 @@ export class ChatLimitRecovery {
 
   /** Clear the "switched account" notice. */
   dismissFailover(id: string): Promise<UsageLimitActionResponse> {
-    return this.lane(id, async () => {
+    return this.lanes.run(id, async () => {
       if (!this.opts.chat.get(id)) throw new UsageLimitError("No chat session with that id.", "THREAD_NOT_FOUND");
       this.opts.chat.setLimitFailover(id, null);
       return this.view(id);
@@ -737,7 +741,7 @@ export class ChatLimitRecovery {
   prefsChanged(prefs: LimitRecoveryPrefs): void {
     const now = this.opts.clock.now().getTime();
     for (const tab of this.opts.chat.list()) {
-      void this.lane(tab.id, async () => {
+      void this.lanes.run(tab.id, async () => {
         const state = this.opts.chat.usageLimitOf(tab.id);
         if (!state) return;
         if (!prefs.autoResume && state.autoResume === "armed") {
@@ -772,7 +776,13 @@ export class ChatLimitRecovery {
       ...before,
       autoResume: "resuming",
       resumeAt: null,
-      action: { kind: "resume", commandId: input.commandId, startedAt: this.opts.clock.now().toISOString(), automatic: input.automatic }
+      action: {
+        kind: "resume",
+        commandId: input.commandId,
+        startedAt: this.opts.clock.now().toISOString(),
+        automatic: input.automatic,
+        replaced: standingSchedule(before)
+      }
     };
     this.opts.chat.setUsageLimit(id, state);
     const overloaded = before.kind === "overloaded";
@@ -817,7 +827,14 @@ export class ChatLimitRecovery {
       ...before,
       autoResume: "resuming",
       resumeAt: null,
-      action: { kind: "switch", commandId: input.commandId, accountId: target, startedAt: this.opts.clock.now().toISOString(), automatic: input.automatic }
+      action: {
+        kind: "switch",
+        commandId: input.commandId,
+        accountId: target,
+        startedAt: this.opts.clock.now().toISOString(),
+        automatic: input.automatic,
+        replaced: standingSchedule(before)
+      }
     };
     this.opts.chat.setUsageLimit(id, state);
     const settled = await this.stopParkedTurn(api, id, state, input.commandId);
@@ -886,11 +903,7 @@ export class ChatLimitRecovery {
     if (outcome.kind === "sent") return;
     const current = this.opts.chat.usageLimitOf(id);
     if (current) {
-      const restored: ChatUsageLimitState = {
-        ...current,
-        autoResume: before.autoResume === "resuming" ? (before.resetAt === null ? "unscheduled" : "off") : before.autoResume,
-        resumeAt: before.autoResume === "armed" ? before.resumeAt : null
-      };
+      const restored: ChatUsageLimitState = { ...current, ...standingSchedule(before) };
       delete restored.action;
       this.opts.chat.setUsageLimit(id, restored);
     }
@@ -1025,6 +1038,12 @@ function pastReset(stamp: string | undefined, now: Date): string | null {
 }
 
 /** When the automatic resume goes out for a reset; an overload's `resetAt` is already the retry's time. */
+/** The schedule that stands once an attempt over `state` ended: an attempt itself is not one. */
+function standingSchedule(state: Schedule & Pick<ChatUsageLimitState, "resetAt">): Schedule {
+  if (state.autoResume === "resuming") return { autoResume: state.resetAt === null ? "unscheduled" : "off", resumeAt: null };
+  return { autoResume: state.autoResume, resumeAt: state.autoResume === "armed" ? state.resumeAt : null };
+}
+
 function resumeTime(resetAt: string, kind?: ChatUsageLimitState["kind"]): string {
   return new Date(Date.parse(resetAt) + (kind === "overloaded" ? 0 : USAGE_LIMIT_RESUME_MARGIN_MS)).toISOString();
 }
