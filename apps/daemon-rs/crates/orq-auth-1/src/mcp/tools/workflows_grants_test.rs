@@ -7,11 +7,12 @@
 //! - a workflow the chat did not create (or explicitly grant) cards every time — approving once never widens the grant — until the user grants it
 //!   explicitly on its card;
 //! - the grant never covers a change whose project union leaves the caller's project, nor a caller below Full access.
-use crate::agent_tools::approval_port::{AgentToolsRuntime, AgentToolsRuntimeDeps, AgentToolsTab, connect_executor, create_agent_tools_runtime};
+use crate::agent_tools::approval_port::AgentToolsRuntime;
+use crate::agent_tools::testing::{OpenedCards, connected_runtime};
 use indexmap::IndexMap;
 use mcp_sdk::types::CallToolResult;
 use orq_api_5::api_pkg::{PatchEnvironment, Workflow, apply_workflow_patch, create_workflow_from_request};
-use orq_api_agent_chat_13::api_pkg::agent_chat::{RuntimeMode, TOOL_APPROVAL_EVENT_TYPE, agent_chat_routes};
+use orq_api_agent_chat_13::api_pkg::agent_chat::{RuntimeMode, agent_chat_routes};
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonMethod, DaemonResponse};
 use orq_mcp_3::mcp::fixtures::{head, snapshot};
 use orq_mcp_3::mcp::testing::{FakeDaemonApi, ServeWorkflowReferencesOptions, serve_workflow_references};
@@ -27,7 +28,6 @@ use rt::testing::{TempDir, temp_dir};
 use rt::{Promise, json, re};
 use serde_json::{Map, Value, json};
 use std::cell::{Cell, RefCell};
-use std::collections::VecDeque;
 use std::rc::{Rc, Weak};
 
 fn answer(status: i64, body: Value) -> DaemonResponse {
@@ -182,9 +182,7 @@ struct Rig {
     backend: Rc<Backend>,
     runtime: Rc<AgentToolsRuntime>,
     disconnect: Box<dyn Fn()>,
-    /// Each opened card's id nobody waited for, in order.
-    opened: Rc<RefCell<VecDeque<String>>>,
-    waiters: Rc<RefCell<VecDeque<Deferred<String>>>>,
+    opened: Rc<OpenedCards>,
 }
 
 /// A call's result and the card it opened, as the wire has it.
@@ -210,32 +208,8 @@ async fn rig() -> Rig {
     api.fs_root.replace(real_root);
     api.workspaces_dir.replace(ws);
     let backend = Backend::new(&api, &own);
-    let opened: Rc<RefCell<VecDeque<String>>> = Rc::default();
-    let waiters: Rc<RefCell<VecDeque<Deferred<String>>>> = Rc::default();
-    let (publishing, waiting, project, serving) = (opened.clone(), waiters.clone(), own.clone(), api.clone());
-    let runtime = create_agent_tools_runtime(AgentToolsRuntimeDeps {
-        base_dir: appdir.path().into(),
-        publish: Rc::new(move |_, event_type, payload| {
-            let Some(id) = payload.pointer("/opened/approvalId").and_then(Value::as_str).filter(|_| event_type == TOOL_APPROVAL_EVENT_TYPE) else {
-                return;
-            };
-            let waiter = waiting.borrow_mut().pop_front();
-            match waiter {
-                Some(waiter) => drop(waiter.resolve(id.to_owned())),
-                None => publishing.borrow_mut().push_back(id.to_owned()),
-            }
-        }),
-        on_approvals_changed: Rc::new(|_| {}),
-        tab: Rc::new(move |id| (id == "me").then(|| AgentToolsTab { project_path: project.clone(), ..Default::default() })),
-        agent_of: Rc::new(|id| (id == "me").then(|| "claude".to_owned())),
-        api: Rc::new(move || Some(serving.clone())),
-        project_exists: None,
-        logger: Some(rt::console::silent()),
-        timeout_ms: None,
-    });
-    runtime.load().await;
-    let disconnect = connect_executor(&runtime, &executor_ports());
-    Rig { _root: root, _appdir: appdir, own, other, api, backend, runtime, disconnect, opened, waiters }
+    let (runtime, opened, disconnect) = connected_runtime(&api, appdir.path(), &own).await;
+    Rig { _root: root, _appdir: appdir, own, other, api, backend, runtime, disconnect, opened }
 }
 
 impl Drop for Rig {
@@ -245,14 +219,6 @@ impl Drop for Rig {
 }
 
 impl Rig {
-    fn next_card(&self) -> Promise<String> {
-        if let Some(id) = self.opened.borrow_mut().pop_front() {
-            return Promise::resolved(id);
-        }
-        let waiter = Deferred::new();
-        self.waiters.borrow_mut().push_back(waiter.clone());
-        waiter.promise()
-    }
     fn caller(&self) -> ThreadCaller {
         ThreadCaller {
             title: "Automate".into(),
@@ -275,7 +241,7 @@ impl Rig {
     }
     async fn carded_as(&self, name: &str, args: Value, decision: Value, who: ThreadCaller) -> Carded {
         let pending = self.call(name, args, who);
-        let id = self.next_card().await;
+        let id = self.opened.next().await;
         let card = self.runtime.approvals.list("me").into_iter().find(|card| card.approval_id == id).unwrap();
         self.runtime.approvals.answer("me", &id, &decision).await.expect("the answer is taken");
         Carded { result: pending.await, card: json::to_value(&card) }
@@ -290,10 +256,10 @@ impl Rig {
             drop(runtime.approvals.answer("me", &id, &json!({ "decision": "deny" })).await);
         })
         .detach();
-        self.waiters.borrow_mut().push_back(watcher);
+        self.opened.waiters.borrow_mut().push_back(watcher);
         let result = self.call(name, args, self.caller()).await;
         // The watcher was the only waiter; it is still there when no card took it.
-        self.waiters.borrow_mut().clear();
+        self.opened.waiters.borrow_mut().clear();
         assert!(!carded.get(), "{name} opened a card");
         result
     }
@@ -372,7 +338,7 @@ async fn one_chat_grant_covers_the_whole_life() {
     let reference = deleted.as_object_mut().unwrap().shift_remove("toolApproval").unwrap();
     assert_eq!(deleted, json!({ "deleted": true, "workflowId": id }));
     assert_eq!((text(&reference, "outcome"), text(&reference, "grantScope")), ("granted", "chat"));
-    assert_eq!(r.opened.borrow().len(), 0, "no further card was opened");
+    assert_eq!(r.opened.ids.borrow().len(), 0, "no further card was opened");
     assert_eq!(r.runtime.approvals.list("me").len(), 0);
     assert_eq!(r.backend.runs.get(), 2);
 }
@@ -390,7 +356,7 @@ async fn a_second_create_joins_through_its_card() {
     r.backend.serve(&second_id);
     assert_eq!(r.granted()[0], [first.clone(), second_id.clone()]);
     ok(&r.uncarded("run_workflow", json!({ "workflowId": second_id, "revision": 0 })).await);
-    assert_eq!(r.opened.borrow().len(), 0);
+    assert_eq!(r.opened.ids.borrow().len(), 0);
 
     // A workflow the user made: every run cards, and approving once joins nothing.
     let theirs = r.backend.seed("Theirs");
@@ -405,7 +371,7 @@ async fn a_second_create_joins_through_its_card() {
     ok(&r.carded("run_workflow", run.clone(), approve_in_chat()).await.result);
     assert!(r.granted()[0].contains(&theirs.id));
     ok(&r.uncarded("run_workflow", run).await);
-    assert_eq!(r.opened.borrow().len(), 0);
+    assert_eq!(r.opened.ids.borrow().len(), 0);
 }
 
 /// the grant never covers a change whose union leaves the caller's project, a caller below Full access, or a workflow secret

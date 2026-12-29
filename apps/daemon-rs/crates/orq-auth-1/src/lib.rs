@@ -24,6 +24,8 @@ pub mod agent_tools {
     /// The production wiring of approvals, end to end through the catalog's executor.
     #[cfg(test)]
     mod executor_port_test;
+    #[cfg(test)]
+    pub(crate) mod testing;
 }
 /// `src/auth/`: the remote transport's sessions, throttles and second factor, and the auth routes.
 pub mod auth {

@@ -21,10 +21,10 @@ import { test, type TestContext } from "node:test";
 
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import type { Workflow, WorkflowPatchOp } from "@orquester/api";
-import { agentChatRoutes, TOOL_APPROVAL_EVENT_TYPE, type AgentChatToolApprovalEventPayload } from "@orquester/api/agent-chat";
+import { agentChatRoutes } from "@orquester/api/agent-chat";
 import { applyWorkflowPatch, createWorkflowFromRequest, type CreateWorkflowRequest } from "@orquester/api";
 
-import { connectExecutor, createAgentToolsRuntime } from "../../agent-tools/approval-port.ts";
+import { connectedRuntime } from "../../agent-tools/testing.ts";
 import type { ThreadCaller } from "../catalog/contract.ts";
 import { testCaller } from "../catalog/approval-double.ts";
 import { executeToolCall, executorPorts } from "../executor.ts";
@@ -112,9 +112,6 @@ function workflowBackend(api: FakeDaemonApi) {
 }
 
 async function rig(t: TestContext) {
-  const appdir = mkdtempSync(join(tmpdir(), "umcp-wf-grants-appdir-"));
-  const opened: string[] = [];
-  const waiters: ((id: string) => void)[] = [];
   const api = new FakeDaemonApi().on("GET", agentChatRoutes.thread("me"), {
     status: 200,
     body: { kind: "snapshot", thread: snapshot({ head: head({ id: "me", runtimeMode: "full-access" }) }) }
@@ -122,29 +119,7 @@ async function rig(t: TestContext) {
   api.fsRoot = ROOT;
   api.workspacesDir = WS;
   const backend = workflowBackend(api);
-  const runtime = createAgentToolsRuntime({
-    baseDir: appdir,
-    publish: (_channel, type, payload) => {
-      const event = payload as AgentChatToolApprovalEventPayload;
-      if (type !== TOOL_APPROVAL_EVENT_TYPE || !event.opened) return;
-      const waiter = waiters.shift();
-      if (waiter) waiter(event.opened.approvalId);
-      else opened.push(event.opened.approvalId);
-    },
-    onApprovalsChanged: () => {},
-    tab: (id) => (id === "me" ? { projectPath: OWN } : undefined),
-    agentOf: (id) => (id === "me" ? "claude" : null),
-    api: () => api,
-    logger: { log: () => {}, warn: () => {}, error: () => {} }
-  });
-  await runtime.load();
-  const disconnect = connectExecutor(runtime, executorPorts);
-  t.after(async () => {
-    disconnect();
-    await runtime.shutdown();
-    rmSync(appdir, { recursive: true, force: true });
-  });
-  const nextCard = (): Promise<string> => (opened.length > 0 ? Promise.resolve(opened.shift()!) : new Promise((resolve) => waiters.push(resolve)));
+  const { runtime, opened } = await connectedRuntime(t, api, OWN);
   const caller = (over: Partial<ThreadCaller> = {}): ThreadCaller =>
     testCaller({ title: "Automate", projectPath: OWN, workspace: "acme", cwd: OWN, runtimeMode: "full-access", ...over });
   // The REAL catalog lookup; the ports are the ones `connectExecutor` set.
@@ -153,7 +128,7 @@ async function rig(t: TestContext) {
   /** Call, answer the card it opens with `answer`, and return the result and the card. */
   const carded = async (name: string, args: Record<string, unknown>, answer: { decision: "approve" | "deny"; grant?: "chat" }, who = caller()) => {
     const pending = call(name, args, who);
-    const id = await nextCard();
+    const id = await opened.next();
     const card = runtime.approvals.list("me").find((c) => c.approvalId === id)!;
     const answered = await runtime.approvals.answer("me", id, answer);
     assert.ok(answered.ok, JSON.stringify(answered));
@@ -166,10 +141,10 @@ async function rig(t: TestContext) {
       carded = true;
       void runtime.approvals.answer("me", id, { decision: "deny" });
     };
-    waiters.push(watcher);
+    opened.waiters.push(watcher);
     const result = await call(name, args, who);
-    const index = waiters.indexOf(watcher);
-    if (index >= 0) waiters.splice(index, 1);
+    const index = opened.waiters.indexOf(watcher);
+    if (index >= 0) opened.waiters.splice(index, 1);
     assert.ok(!carded, `${name} opened a card`);
     return result;
   };
@@ -214,7 +189,7 @@ test("create → run → fix → run → delete under ONE chat grant: the approv
     [(deleteRef as { outcome?: string }).outcome, (deleteRef as { grantScope?: string }).grantScope],
     ["granted", "chat"]
   );
-  assert.equal(r.opened.length, 0, "no further card was opened");
+  assert.equal(r.opened.ids.length, 0, "no further card was opened");
   assert.equal(r.runtime.approvals.list("me").length, 0);
   assert.equal(r.backend.runs(), 2);
 });
@@ -230,7 +205,7 @@ test("a second create joins the chat's grant only through the card that says so;
   r.backend.serve(secondId);
   assert.deepEqual(r.workflowGrant()[0]!.workflowIds, [first.workflowId, secondId]);
   ok(await r.uncarded("run_workflow", { workflowId: secondId, revision: 0 }));
-  assert.equal(r.opened.length, 0);
+  assert.equal(r.opened.ids.length, 0);
 
   // A workflow the user made: every run cards, and approving once joins nothing.
   const theirs = r.backend.seed("Theirs");
@@ -244,7 +219,7 @@ test("a second create joins the chat's grant only through the card that says so;
   ok((await r.carded("run_workflow", { workflowId: theirs.id, revision: theirs.revision }, { decision: "approve", grant: "chat" })).result);
   assert.ok(r.workflowGrant()[0]!.workflowIds!.includes(theirs.id));
   ok(await r.uncarded("run_workflow", { workflowId: theirs.id, revision: theirs.revision }));
-  assert.equal(r.opened.length, 0);
+  assert.equal(r.opened.ids.length, 0);
 });
 
 test("the grant never covers a change whose union leaves the caller's project, a caller below Full access, or a workflow secret", async (t) => {

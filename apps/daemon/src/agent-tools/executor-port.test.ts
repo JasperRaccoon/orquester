@@ -12,14 +12,14 @@ import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 
 import { z } from "zod";
-import { agentChatRoutes, TOOL_APPROVAL_EVENT_TYPE, type AgentChatToolApprovalEventPayload } from "@orquester/api/agent-chat";
+import { agentChatRoutes } from "@orquester/api/agent-chat";
 
 import { defineTool, MUTATING, type AnyOrquesterTool, type CallContext, type ScopeClaim, type ThreadCaller } from "../mcp/catalog/contract.ts";
 import { testCaller } from "../mcp/catalog/approval-double.ts";
 import { executeToolCall, executorPorts } from "../mcp/executor.ts";
 import { head, snapshot } from "../mcp/fixtures.ts";
 import { FakeDaemonApi } from "../mcp/testing.ts";
-import { connectExecutor, createAgentToolsRuntime } from "./approval-port.ts";
+import { connectedRuntime } from "./testing.ts";
 
 const ROOT = realpathSync(mkdtempSync(join(tmpdir(), "umcp-exec-port-")));
 const WS = join(ROOT, "w");
@@ -30,40 +30,13 @@ test.after(() => rmSync(ROOT, { recursive: true, force: true }));
 const claim = (over: Partial<ScopeClaim> = {}): ScopeClaim => ({ projects: [OWN], sessions: [], reads: "none", writes: true, causesTurnIn: [], ...over });
 
 async function rig(t: TestContext) {
-  const appdir = mkdtempSync(join(tmpdir(), "umcp-exec-port-appdir-"));
-  // Each opened card's id, in order; a waiter for the next one.
-  const opened: string[] = [];
-  const waiters: ((id: string) => void)[] = [];
   const api = new FakeDaemonApi().on("GET", agentChatRoutes.thread("me"), {
     status: 200,
     body: { kind: "snapshot", thread: snapshot({ head: head({ id: "me", runtimeMode: "full-access" }) }) }
   });
   api.fsRoot = ROOT;
   api.workspacesDir = WS;
-  const runtime = createAgentToolsRuntime({
-    baseDir: appdir,
-    publish: (_channel, type, payload) => {
-      const event = payload as AgentChatToolApprovalEventPayload;
-      if (type !== TOOL_APPROVAL_EVENT_TYPE || !event.opened) return;
-      const waiter = waiters.shift();
-      if (waiter) waiter(event.opened.approvalId);
-      else opened.push(event.opened.approvalId);
-    },
-    onApprovalsChanged: () => {},
-    tab: (id) => (id === "me" ? { projectPath: OWN } : undefined),
-    agentOf: (id) => (id === "me" ? "claude" : null),
-    api: () => api,
-    logger: { log: () => {}, warn: () => {}, error: () => {} }
-  });
-  await runtime.load();
-  // What `index.ts` does: the executor's module ports now point at this runtime.
-  const disconnect = connectExecutor(runtime, executorPorts);
-  t.after(async () => {
-    disconnect();
-    await runtime.shutdown();
-    rmSync(appdir, { recursive: true, force: true });
-  });
-  const nextCard = (): Promise<string> => (opened.length > 0 ? Promise.resolve(opened.shift()!) : new Promise((resolve) => waiters.push(resolve)));
+  const { runtime, opened, disconnect } = await connectedRuntime(t, api, OWN);
   const runs: CallContext[] = [];
   let nextWorkflow = 0;
   const tools: AnyOrquesterTool[] = [
@@ -123,7 +96,7 @@ async function rig(t: TestContext) {
   const setRefresh = (fn: ((who: ThreadCaller) => ThreadCaller) | undefined) => {
     refresh = fn;
   };
-  return { runtime, disconnect, call, nextCard, runs, opened, setRefresh };
+  return { runtime, disconnect, call, runs, opened, setRefresh };
 }
 
 const errorCode = (result: { structuredContent?: unknown }) => (result.structuredContent as { code?: string } | undefined)?.code;
@@ -139,7 +112,7 @@ const payload = (result: { structuredContent?: unknown }) => {
 test("an Admin call opens a card through the real port; approved, it runs with the card's approval", async (t) => {
   const r = await rig(t);
   const pending = r.call("control_desktop");
-  const id = await r.nextCard();
+  const id = await r.opened.next();
   const card = r.runtime.approvals.list("me")[0]!;
   assert.deepEqual([card.kind, card.family, card.tool, card.grantOptions], ["admin", "desktops", "control_desktop", ["chat", "project"]]);
   assert.equal(card.scope.projects?.[0]?.path, OWN);
@@ -157,7 +130,7 @@ test("an Admin call opens a card through the real port; approved, it runs with t
 test("denied, the call is refused with the user's words and never runs", async (t) => {
   const r = await rig(t);
   const pending = r.call("control_desktop");
-  const id = await r.nextCard();
+  const id = await r.opened.next();
   assert.ok((await r.runtime.approvals.answer("me", id, { decision: "deny", reason: "not now" })).ok);
   const result = await pending;
   assert.equal(errorCode(result), "APPROVAL_DENIED");
@@ -169,7 +142,7 @@ test("denied, the call is refused with the user's words and never runs", async (
 test("approved with a chat grant: the next call is covered by the grant without a card, until it is revoked", async (t) => {
   const r = await rig(t);
   const first = r.call("control_desktop");
-  const id = await r.nextCard();
+  const id = await r.opened.next();
   const answer = await r.runtime.approvals.answer("me", id, { decision: "approve", grant: "chat" });
   assert.ok(answer.ok);
   const grantId = answer.ok ? answer.response.grantId : undefined;
@@ -183,12 +156,12 @@ test("approved with a chat grant: the next call is covered by the grant without 
   assert.equal(second.isError, undefined, errorMessage(second));
   assert.deepEqual(r.runs[1]!.approval, { outcome: "granted", grantId });
   assert.deepEqual(reference(second), { kind: "admin", family: "desktops", title: "Claude wants to open a desktop", outcome: "granted", grantId, grantScope: "chat" });
-  assert.equal(r.opened.length, 0, "no card opened for the granted call");
+  assert.equal(r.opened.ids.length, 0, "no card opened for the granted call");
   assert.equal(r.runtime.approvals.list("me").length, 0);
 
   r.runtime.tools.revokeGrant(grantId);
   const third = r.call("control_desktop");
-  const thirdId = await r.nextCard();
+  const thirdId = await r.opened.next();
   assert.ok((await r.runtime.approvals.answer("me", thirdId, { decision: "deny" })).ok);
   assert.equal(errorCode(await third), "APPROVAL_DENIED");
 });
@@ -198,7 +171,7 @@ test("a grant chosen on a card is recorded only once the call passed the post-ca
   // The chat starts planning while the card waits: Admin is refused on the re-gate.
   r.setRefresh((who) => ({ ...who, planning: true }));
   const refused = r.call("run_workflow", { workflowId: "wf-parent" });
-  const id = await r.nextCard();
+  const id = await r.opened.next();
   const answer = await r.runtime.approvals.answer("me", id, { decision: "approve", grant: "chat" });
   assert.ok(answer.ok);
   const result = await refused;
@@ -212,7 +185,7 @@ test("a grant chosen on a card is recorded only once the call passed the post-ca
   // The same card passing its re-gate: the grant is recorded with the workflow and its child.
   r.setRefresh(undefined);
   const passing = r.call("run_workflow", { workflowId: "wf-parent" });
-  const answered = await r.runtime.approvals.answer("me", await r.nextCard(), { decision: "approve", grant: "chat" });
+  const answered = await r.runtime.approvals.answer("me", await r.opened.next(), { decision: "approve", grant: "chat" });
   assert.ok(answered.ok);
   const ok = await passing;
   assert.equal(ok.isError, undefined, errorMessage(ok));
@@ -226,13 +199,13 @@ test("a grant chosen on a card is recorded only once the call passed the post-ca
 test("workflows: a create approved with a chat grant joins its new id to that grant (only the outcome's grantId); approve-once joins nothing", async (t) => {
   const r = await rig(t);
   const once = r.call("create_workflow");
-  assert.ok((await r.runtime.approvals.answer("me", await r.nextCard(), { decision: "approve" })).ok);
+  assert.ok((await r.runtime.approvals.answer("me", await r.opened.next(), { decision: "approve" })).ok);
   assert.deepEqual(payload(await once), { workflowId: "wf_1" });
   assert.equal(reference(await once)?.outcome, "approved");
   assert.equal(r.runtime.tools.settingsView().grants.length, 0, "approving once creates and widens nothing");
 
   const granted = r.call("create_workflow");
-  const answer = await r.runtime.approvals.answer("me", await r.nextCard(), { decision: "approve", grant: "chat" });
+  const answer = await r.runtime.approvals.answer("me", await r.opened.next(), { decision: "approve", grant: "chat" });
   assert.ok(answer.ok);
   assert.deepEqual(payload(await granted), { workflowId: "wf_2" });
   assert.equal(reference(await granted)?.grantId, answer.ok ? answer.response.grantId : undefined);
@@ -243,7 +216,7 @@ test("workflows: a create approved with a chat grant joins its new id to that gr
   assert.equal((await r.call("run_workflow", { workflowId: "wf_2" })).isError, undefined);
   assert.equal(r.runs.at(-1)!.approval?.outcome, "granted");
   const asks = r.call("run_workflow", { workflowId: "wf_1" });
-  assert.ok((await r.runtime.approvals.answer("me", await r.nextCard(), { decision: "deny" })).ok);
+  assert.ok((await r.runtime.approvals.answer("me", await r.opened.next(), { decision: "deny" })).ok);
   assert.equal(errorCode(await asks), "APPROVAL_DENIED");
 });
 
@@ -251,7 +224,7 @@ test("shutdown: disconnected first — no card, no grant (non-Admin tools still 
   const r = await rig(t);
   // A chat grant exists, and a Read tool works before the disconnect.
   const first = r.call("control_desktop");
-  const answer = await r.runtime.approvals.answer("me", await r.nextCard(), { decision: "approve", grant: "chat" });
+  const answer = await r.runtime.approvals.answer("me", await r.opened.next(), { decision: "approve", grant: "chat" });
   assert.ok(answer.ok);
   assert.equal((await first).isError, undefined);
   assert.equal((await r.call("read_more")).isError, undefined);
@@ -260,7 +233,7 @@ test("shutdown: disconnected first — no card, no grant (non-Admin tools still 
   // What `index.ts` does at stop, in order: disconnect, then stop the runtime.
   r.disconnect();
   assert.equal(errorCode(await r.call("control_desktop")), "PERMISSION_DENIED", "the grant is not honoured once disconnected");
-  assert.equal(r.opened.length, 0, "no card opened");
+  assert.equal(r.opened.ids.length, 0, "no card opened");
   assert.equal(r.runs.length, runsBefore);
   assert.equal((await r.call("read_more")).isError, undefined, "a call that needs no card still runs");
 
@@ -271,7 +244,7 @@ test("shutdown: disconnected first — no card, no grant (non-Admin tools still 
     new AbortController().signal
   );
   assert.deepEqual([late.outcome, late.outcome === "cancelled" ? late.reason : undefined], ["cancelled", "restarting"]);
-  assert.equal(r.opened.length, 0);
+  assert.equal(r.opened.ids.length, 0);
 });
 
 test("a disconnect clears only the ports that are still its own", async (t) => {
@@ -280,7 +253,7 @@ test("a disconnect clears only the ports that are still its own", async (t) => {
   // `other` connected last: `r`'s disconnect leaves its port alone.
   r.disconnect();
   const pending = other.call("control_desktop");
-  const id = await other.nextCard();
+  const id = await other.opened.next();
   assert.ok((await other.runtime.approvals.answer("me", id, { decision: "approve" })).ok);
   assert.deepEqual(payload(await pending), { opened: true });
   assert.equal(other.runs.length, 1, "the new runtime still serves calls");

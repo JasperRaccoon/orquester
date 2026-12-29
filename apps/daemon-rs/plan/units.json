@@ -870,6 +870,7 @@
   "files": [
    "apps/daemon/src/agent-hooks.ts",
    "apps/daemon/src/daemon-config.ts",
+   "apps/daemon/src/keyed-queue.ts",
    "apps/daemon/src/shell-quote.ts",
    "apps/daemon/src/subagent-cache-ttl.ts",
    "apps/daemon/src/tolerant-json-store.ts",
@@ -3435,6 +3436,7 @@
    "apps/daemon/src/agent-host/adapters/codex/seam-testing.ts",
    "apps/daemon/src/agent-host/adapters/codex/session-testing.ts",
    "apps/daemon/src/agent-host/adapters/codex/testing.ts",
+   "apps/daemon/src/mcp/testing/call-tool.ts",
    "apps/daemon/src/mcp/testing/scenario-world.ts",
    "apps/daemon/src/workflows/testing/daemon-harness.ts"
   ],
@@ -3555,6 +3557,7 @@
    "apps/daemon/src/usage-sources.bench.ts",
    "apps/daemon/src/usage-tokens.bench.ts",
    "apps/daemon/src/ws-data.ts",
+   "apps/daemon/src/ws-testing.ts",
    "packages/api/src/agent-chat/message-liveness.test.ts",
    "packages/api/src/agent-chat/message-liveness.ts",
    "packages/api/src/workflows/outline.test.ts",

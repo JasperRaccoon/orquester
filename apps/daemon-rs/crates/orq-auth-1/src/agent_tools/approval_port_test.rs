@@ -1,4 +1,5 @@
 //! Port of apps/daemon/src/agent-tools/approval-port.test.ts
+use super::super::testing::OpenedCards;
 use super::*;
 use indexmap::IndexMap;
 use orq_agent_chat_2::agent_chat::tool_approvals::{ToolApprovalAnswerFailure, ToolApprovalAnswerResult, ToolApprovalClock};
@@ -11,37 +12,11 @@ use orq_mcp_catalog_1::mcp::catalog::contract::{ApprovedOutcome, PendingProject,
 use rt::Promise;
 use rt::abort::AbortController;
 use rt::fs::MkdirOptions;
-use rt::promise::Deferred;
 use rt::testing::{TempDir, temp_dir};
 use serde_json::json;
 use std::cell::Cell;
-use std::collections::VecDeque;
 
 const PROJECT: &str = "/w/ws/p";
-
-/// The cards opened and not yet taken, and whoever waits for the next one (event-driven, no polling).
-#[derive(Default)]
-struct Opened {
-    ids: RefCell<VecDeque<String>>,
-    waiters: RefCell<VecDeque<Deferred<String>>>,
-}
-impl Opened {
-    fn push(&self, id: String) {
-        let waiter = self.waiters.borrow_mut().pop_front();
-        match waiter {
-            Some(waiter) => drop(waiter.resolve(id)),
-            None => self.ids.borrow_mut().push_back(id),
-        }
-    }
-    fn next(&self) -> Promise<String> {
-        if let Some(id) = self.ids.borrow_mut().pop_front() {
-            return Promise::resolved(id);
-        }
-        let waiter = Deferred::new();
-        self.waiters.borrow_mut().push_back(waiter.clone());
-        waiter.promise()
-    }
-}
 
 struct Harness {
     _dir: TempDir,
@@ -52,7 +27,7 @@ struct Harness {
     events: Rc<RefCell<Vec<AgentChatToolApprovalEventPayload>>>,
     traits: Rc<RefCell<IndexMap<String, CallerTraits>>>,
     owned: Rc<RefCell<HashSet<String>>>,
-    opened: Rc<Opened>,
+    opened: Rc<OpenedCards>,
 }
 
 async fn harness() -> Harness {
@@ -63,7 +38,7 @@ async fn harness_with(read_only: bool) -> Harness {
     let dir = temp_dir("orq-approval-port-");
     let clock = FakeApprovalClock::new();
     let events: Rc<RefCell<Vec<AgentChatToolApprovalEventPayload>>> = Rc::default();
-    let opened: Rc<Opened> = Rc::default();
+    let opened: Rc<OpenedCards> = Rc::default();
     let n = Cell::new(0);
     let (publishing, opening) = (events.clone(), opened.clone());
     let registry = ToolApprovalRegistry::new(ToolApprovalRegistryOptions {
@@ -584,7 +559,7 @@ async fn thread_info_is_canonical() {
 async fn a_chat_closed_while_its_mode_is_read() {
     let dir = temp_dir("orq-closed-commit-");
     let (open, close_on_read) = (Rc::new(Cell::new(true)), Rc::new(Cell::new(false)));
-    let opened: Rc<Opened> = Rc::default();
+    let opened: Rc<OpenedCards> = Rc::default();
     let closing: Rc<RefCell<Option<Rc<AgentToolsRuntime>>>> = Rc::default();
     let api = {
         let (open, close_on_read, closing) = (open.clone(), close_on_read.clone(), closing.clone());

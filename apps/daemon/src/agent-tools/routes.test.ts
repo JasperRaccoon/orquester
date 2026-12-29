@@ -5,24 +5,19 @@
  */
 
 import { strict as assert } from "node:assert";
-import { createWriteStream } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 
 import Fastify from "fastify";
-import { createDefaultClientConfig, createDefaultDaemonConfig } from "@orquester/config";
 import type { CallerPrincipal } from "@orquester/api/agent-chat";
 
-import { createServer } from "../index.ts";
+import { testServer } from "../server-testing.ts";
 import { createAgentToolsRuntime, type AgentToolsRuntime } from "./approval-port.ts";
 import { registerAgentToolsRuntimeRoutes } from "./routes.ts";
 import { testAuthSessions } from "../auth/testing.ts";
 
-type CreateServerArgs = Parameters<typeof createServer>;
-const USERNAME = "admin";
-const PASSWORD_HASH = "$2a$12$0123456789012345678901uFAKEfakeFAKEfakeFAKEfa";
 const { authSessions: AUTH_SESSIONS, bearer: BEARER } = await testAuthSessions();
 
 async function runtime(t: TestContext) {
@@ -47,23 +42,8 @@ async function runtime(t: TestContext) {
 }
 
 function server(rt: AgentToolsRuntime, mode: "local" | "remote") {
-  const config = createDefaultDaemonConfig({ env: {} });
-  config.transports.http.username = USERNAME;
-  config.transports.http.passwordHash = PASSWORD_HASH;
-  const root = "/nonexistent-orquester-agent-tools-test";
-  const resolved = { daemonDir: root, baseDir: root, workspacesDir: root, workspacesMetaFile: `${root}/workspaces.json`, fsRoot: root } as unknown as CreateServerArgs[1];
-  return createServer(
-    config,
-    resolved,
-    createDefaultClientConfig(`${root}/daemon.sock`),
-    createWriteStream("/dev/null"),
-    {
-      authSessions: AUTH_SESSIONS,
-      agentToolsRuntime: rt,
-      agentChat: { authorizeHostRequest: () => false, sessionToolThread: () => null, routeDeps: () => undefined, protectedPids: () => [] }
-    } as unknown as CreateServerArgs[4],
-    { mode }
-  );
+  const agentChat = { authorizeHostRequest: () => false, sessionToolThread: () => null, routeDeps: () => undefined, protectedPids: () => [] };
+  return testServer("/nonexistent-orquester-agent-tools-test", { authSessions: AUTH_SESSIONS, agentToolsRuntime: rt, agentChat }, mode);
 }
 
 const ROUTES = [

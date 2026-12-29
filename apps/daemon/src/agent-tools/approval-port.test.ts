@@ -20,6 +20,7 @@ import {
   type CallerTraits
 } from "./approval-port.ts";
 import { AgentToolsService } from "./service.ts";
+import { OpenedCards } from "./testing.ts";
 
 const PROJECT = "/w/ws/p";
 
@@ -28,25 +29,19 @@ async function harness(t: TestContext, readOnly = false) {
   const clock = new FakeApprovalClock();
   const events: AgentChatToolApprovalEventPayload[] = [];
   const logs: string[] = [];
-  // Cards opened and not yet taken by `opened()`; waiters for the next one (event-driven, no polling).
-  const openedIds: string[] = [];
-  const openWaiters: ((id: string) => void)[] = [];
+  const cards = new OpenedCards();
   let n = 0;
   const registry = new ToolApprovalRegistry({
     publish: (e) => {
       events.push(e);
-      if (!e.opened) return;
-      const waiter = openWaiters.shift();
-      if (waiter) waiter(e.opened.approvalId);
-      else openedIds.push(e.opened.approvalId);
+      if (e.opened) cards.push(e.opened.approvalId);
     },
     log: (l) => logs.push(l),
     clock,
     newId: () => `a${++n}`
   });
   /** The next card the registry opens (the port reads the caller's traits first). */
-  const opened = (): Promise<string> =>
-    openedIds.length > 0 ? Promise.resolve(openedIds.shift()!) : new Promise<string>((resolve) => openWaiters.push(resolve));
+  const opened = () => cards.next();
   let g = 0;
   const file = join(dir, "agent-tools.json");
   if (readOnly) await mkdir(file);
