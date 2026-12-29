@@ -454,9 +454,16 @@ export const ionosAdapter: BoxProviderAdapter = {
     const managed = datacenters.filter(
       (dc) => isManagedName(dc.properties.name) || boxIdFromDescription(dc.properties.description) !== null
     );
-    return Promise.all(
-      managed.map(async (dc): Promise<ProviderManagedInstance> => {
-        const servers = await listAll<IonosServer>(credentials, `/datacenters/${encodeURIComponent(dc.id)}/servers?depth=1`, options);
+    const instances = await Promise.all(
+      managed.map(async (dc): Promise<ProviderManagedInstance | null> => {
+        let servers: IonosServer[];
+        try {
+          servers = await listAll<IonosServer>(credentials, `/datacenters/${encodeURIComponent(dc.id)}/servers?depth=1`, options);
+        } catch (error) {
+          // A deleted data center can go between the two reads.
+          if (isNotFound(error)) return null;
+          throw error;
+        }
         const server = servers[0];
         return {
           // A data center whose server never got created still has to be destroyed; destroy needs only its id.
@@ -470,5 +477,6 @@ export const ionosAdapter: BoxProviderAdapter = {
         };
       })
     );
+    return instances.filter((instance) => instance !== null);
   }
 };
