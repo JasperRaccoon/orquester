@@ -278,7 +278,7 @@ async fn block_types_filters_the_requested_type() {
     let one = s.call("list_workflow_block_types", json!({ "type": "agent" })).await;
     assert_eq!(pluck(&one["types"], "type"), ["agent"]);
     assert_eq!(one.get("authoringGuide"), None);
-    assert_eq!(one["types"][0].get("guide"), None, "an older daemon sends no guide: none is invented");
+    assert_eq!(one["types"][0].get("guide"), None, "a type without a guide gets none");
 }
 
 /// list_workflow_block_types returns a type's guide sections only when that type is asked for
@@ -1704,13 +1704,15 @@ fn changes_secret_use_counts_what_can_retarget_a_secret() {
     let fed = with_http(json!({ "url": "{{ nodes.a.output }}", "headers": [{ "name": "X", "value": "{{ secrets.P }}" }] }));
     assert!(changes(&fed, "a"), "h's URL comes from a: changing a retargets it");
     assert!(changes(&fed, "t"), "transitively upstream");
+    let named = with_http(json!({ "url": "{{ nodes.secrets.output }}", "headers": [{ "name": "X", "value": "{{ secrets.P }}" }] }));
+    assert!(changes(&named, "a"), "a block named secrets is another block's data");
     let spaced = with_http(json!({ "url": "https://x/{{\nsecrets.P }}" }));
     assert!(!changes(&spaced, "a"), "a newline in the template does not make the secret another block's data");
     assert!(!changes(&with_http(json!({ "url": "https://x/" })), "h"), "no secret anywhere");
     for (id, r#type, config, needs_approval) in [
         ("c", "code", json!({ "source": "export default async ({ secrets }) => secrets" }), true),
         ("c-renamed", "code", json!({ "source": "export default async ({ input, secrets: s }) => s.TOKEN" }), true),
-        ("c-default", "code", json!({ "source": "export default async ({ secrets, s = secrets }) => s.TOKEN" }), true),
+        ("c-default", "code", json!({ "source": "export default async ({ secrets, s = [0, secrets, 1] }) => s[1].TOKEN" }), true),
         ("h-newline", "http", json!({ "url": "{{\nsecrets.TOKEN }}" }), true),
         ("h-tab", "http", json!({ "headers": [{ "name": "X", "value": "{{\tsecrets.TOKEN }}" }] }), true),
         ("p", "agent", json!({ "prompt": "never print secrets" }), false),

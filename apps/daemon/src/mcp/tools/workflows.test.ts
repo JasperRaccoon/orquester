@@ -121,7 +121,7 @@ test("list_workflow_block_types filters the requested block type", async (t) => 
   const one = await call(api, "list_workflow_block_types", { type: "agent" });
   assert.deepEqual((one.types as { type: string }[]).map((row) => row.type), ["agent"]);
   assert.equal(one.authoringGuide, undefined);
-  assert.ok(!("guide" in (one.types as Result[])[0]!), "an older daemon sends no guide: none is invented");
+  assert.ok(!("guide" in (one.types as Result[])[0]!), "a type without a guide gets none");
 });
 
 test("list_workflow_block_types returns a type's guide sections only when that type is asked for", async (t) => {
@@ -1169,6 +1169,8 @@ test("changesSecretUse: added, changed, newly reachable and (for interpolating b
   const fed = { ...after, nodes: [...after.nodes.slice(0, 2), node("h", "http", { url: "{{ nodes.a.output }}", headers: [{ name: "X", value: "{{ secrets.P }}" }] })] };
   assert.equal(changesSecretUse(fed, new Set(["a"])), true, "h's URL comes from a: changing a retargets it");
   assert.equal(changesSecretUse(fed, new Set(["t"])), true, "transitively upstream");
+  const named = { ...after, nodes: [...after.nodes.slice(0, 2), node("h", "http", { url: "{{ nodes.secrets.output }}", headers: [{ name: "X", value: "{{ secrets.P }}" }] })] };
+  assert.equal(changesSecretUse(named, new Set(["a"])), true, "a block named secrets is another block's data");
   const spaced = { ...after, nodes: [...after.nodes.slice(0, 2), node("h", "http", { url: "https://x/{{\nsecrets.P }}" })] };
   assert.equal(changesSecretUse(spaced, new Set(["a"])), false, "a newline in the template does not make the secret another block's data");
   const plain = { ...after, nodes: [after.nodes[0]!, after.nodes[1]!, node("h", "http", { url: "https://x/" })] };
@@ -1176,7 +1178,7 @@ test("changesSecretUse: added, changed, newly reachable and (for interpolating b
   for (const [id, type, config, needsApproval] of [
     ["c", "code", { source: "export default async ({ secrets }) => secrets" }, true],
     ["c-renamed", "code", { source: "export default async ({ input, secrets: s }) => s.TOKEN" }, true],
-    ["c-default", "code", { source: "export default async ({ secrets, s = secrets }) => s.TOKEN" }, true],
+    ["c-default", "code", { source: "export default async ({ secrets, s = [0, secrets, 1] }) => s[1].TOKEN" }, true],
     ["h-newline", "http", { url: "{{\nsecrets.TOKEN }}" }, true],
     ["h-tab", "http", { headers: [{ name: "X", value: "{{\tsecrets.TOKEN }}" }] }, true],
     ["p", "agent", { prompt: "never print secrets" }, false],
