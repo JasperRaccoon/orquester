@@ -1,6 +1,7 @@
 //! Port of apps/daemon/src/desktops/x11/protocol.test.ts
 use super::*;
 use crate::desktops::x11::damage::*;
+use crate::desktops::x11::testing::reply_fixture;
 use crate::desktops::x11::xres::*;
 use crate::desktops::x11::xtest::*;
 
@@ -20,17 +21,6 @@ fn set32(buf: &mut [u8], offset: usize, value: u32) {
     buf[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
 }
 
-/// A 32-byte-header reply: bytes 8…31 from `fields`, then `extra` (length in 4-byte units at 4).
-fn reply_fixture(sequence: u16, byte1: u8, fields: &[u8], extra: &[u8]) -> Bytes {
-    let mut buf = vec![0; 32 + extra.len()];
-    buf[0] = 1;
-    buf[1] = byte1;
-    put16(&mut buf, 2, sequence);
-    set32(&mut buf, 4, extra.len() as u32 / 4);
-    buf[8..8 + fields.len()].copy_from_slice(fields);
-    buf[32..].copy_from_slice(extra);
-    buf.into()
-}
 fn rect(x: i64, y: i64, width: i64, height: i64) -> DesktopRect {
     DesktopRect { x, y, width, height }
 }

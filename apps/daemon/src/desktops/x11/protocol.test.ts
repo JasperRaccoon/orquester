@@ -53,6 +53,7 @@ import {
   setupResponseLength,
   WindowClass
 } from "./protocol.ts";
+import { replyFixture } from "./testing.ts";
 import { encodeXTestFakeInput, encodeXTestGetVersion, FakeEventType } from "./xtest.ts";
 import {
   decodeXResQueryClientIdsReply,
@@ -64,18 +65,6 @@ import {
 } from "./xres.ts";
 
 const hex = (text: string): Buffer => Buffer.from(text.replace(/\s+/g, ""), "hex");
-
-/** A 32-byte-header reply: bytes 8…31 from `fields`, then `extra` (length in 4-byte units at 4). */
-function replyFixture(sequence: number, byte1: number, fields: Buffer, extra: Buffer = Buffer.alloc(0)): Buffer {
-  const buf = Buffer.alloc(32 + extra.length);
-  buf.writeUInt8(1, 0);
-  buf.writeUInt8(byte1, 1);
-  buf.writeUInt16LE(sequence & 0xffff, 2);
-  buf.writeUInt32LE(extra.length / 4, 4);
-  fields.copy(buf, 8);
-  extra.copy(buf, 32);
-  return buf;
-}
 
 describe("x11 request encoding", () => {
   test("setup request carries the byte order, version 11.0 and padded auth", () => {

@@ -1,5 +1,6 @@
 //! Port of apps/daemon/src/desktops/x11/connection.test.ts
 use super::super::protocol::{encode_select_input, longs, opcode, u32_at};
+use super::super::testing::reply_fixture;
 use super::*;
 use rt::stream::DuplexOptions;
 
@@ -78,20 +79,11 @@ fn setup_success() -> Bytes {
     [head, body].concat().into()
 }
 
-fn reply_with(sequence: u16, fields: &[u32], byte1: u8, extra: &[u8]) -> Bytes {
-    let mut buf = vec![1, byte1];
-    buf.extend(sequence.to_le_bytes());
-    buf.extend(longs(&[extra.len() as u32 / 4]));
-    buf.extend(longs(fields));
-    buf.resize(32, 0);
-    buf.extend_from_slice(extra);
-    buf.into()
-}
 fn reply(sequence: u16) -> Bytes {
-    reply_with(sequence, &[], 0, &[])
+    reply_fixture(sequence, 0, &[], &[])
 }
 fn atom_reply(sequence: u16, atom: u32) -> Bytes {
-    reply_with(sequence, &[atom], 0, &[])
+    reply_fixture(sequence, 0, &longs(&[atom]), &[])
 }
 fn xerror(sequence: u16, code: u8, bad_value: u32, major: u8) -> Bytes {
     let mut buf = vec![0, code];
@@ -223,7 +215,7 @@ async fn get_property_reads_a_long_value_in_chunks() {
     let value: Vec<u8> = (0..CHUNK + 12).map(|i| i as u8).collect();
     let property = conn.get_property(0x1e5, 0x150, Some(0), None);
     server.until_requests(1).await;
-    let chunk = |sequence, part: &[u8], after| reply_with(sequence, &[0x150, after, part.len() as u32], 8, part);
+    let chunk = |sequence, part: &[u8], after| reply_fixture(sequence, 8, &longs(&[0x150, after, part.len() as u32]), part);
     server.push(chunk(1, &value[..CHUNK], 12));
     server.until_requests(2).await;
     assert_eq!(u32_at(&server.request(1), 16), 16_384, "the second read starts at the next long");
@@ -251,7 +243,7 @@ async fn a_multi_mib_reply_in_small_reads_is_dispatched_whole() {
     for (i, page) in pixels.chunks_mut(4096).enumerate() {
         page[0] = i as u8;
     }
-    let image = reply_with(1, &[0x21], 24, &pixels);
+    let image = reply_fixture(1, 24, &longs(&[0x21]), &pixels);
     let pending = conn.get_image(0x1e5, &DesktopRect { x: 0, y: 0, width: 1024, height: 768 });
     server.until_requests(1).await;
     assert_eq!(server.request(0)[0], opcode::GET_IMAGE);
