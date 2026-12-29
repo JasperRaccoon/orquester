@@ -616,17 +616,33 @@ async fn a_differing_transcript_is_kept_beside_the_shared_one() {
     assert!(warnings.0.borrow().iter().any(|line| line.contains(&kept)), "{:?}", warnings.0.borrow());
 }
 
-/// an account home the daemon user's own ~/.claude names keeps its transcripts
+/// an account home the daemon user's own ~/.claude names keeps its transcripts and settings
 #[rt::test]
-async fn the_daemon_users_own_home_keeps_its_transcripts() {
+async fn the_daemon_users_own_home_keeps_its_files() {
     let (base, svc) = make_service().await;
     let acct = import(&svc, &claude_blob("t"), "L").await;
     let home = svc.home_path("claude", &acct.id);
     let transcript = join(&[&home, "projects/P/s.jsonl"]);
+    let settings = join(&[&home, "settings.json"]);
     write(&transcript, "only copy");
+    write(&settings, "{}");
     sync::symlink(&home, &base.join(".claude")).unwrap();
     svc.resolve_launch_env("claude", Some(&acct.id)).await.unwrap();
     assert_eq!(text(&transcript), "only copy");
+    assert_eq!(text(&settings), "{}");
+}
+
+/// a project dir the shared store links to in the account home stays where the link finds it
+#[rt::test]
+async fn a_project_dir_the_shared_store_links_to_stays() {
+    let (base, svc) = make_service().await;
+    let acct = import(&svc, &claude_blob("t"), "L").await;
+    let own = join(&[&svc.home_path("claude", &acct.id), "projects/P"]);
+    write(&join(&[&own, "s.jsonl"]), "only copy");
+    sync::mkdir(&base.join(".claude/projects"), MkdirOptions::RECURSIVE).unwrap();
+    sync::symlink(&own, &base.join(".claude/projects/P")).unwrap();
+    svc.resolve_launch_env("claude", Some(&acct.id)).await.unwrap();
+    assert_eq!(text(&base.join(".claude/projects/P/s.jsonl")), "only copy");
 }
 
 const GROK_KEY: &str = "https://auth.x.ai::b1a00492-073a-47ea-816f-4c329264a828";

@@ -563,6 +563,9 @@ impl AgentAccountsService {
             ManagedAgent::Grok => {
                 let system = self.system_grok_home();
                 let shared = |name: &str| join(&[&system, name]);
+                if same_path(home, &system).await {
+                    return Ok(()); // the "shared" home IS this account's
+                }
                 // config.toml carries the critical `[compat.claude] hooks = false` (grok reads Claude-compat surfaces via $HOME, and
                 // double-reporting hooks would corrupt session status) plus the enabled-plugins list; trusted_folders keeps the
                 // workspace pre-trusted. Both are user/daemon-written and identity-free: share them, like codex's config.toml.
@@ -585,6 +588,9 @@ impl AgentAccountsService {
                 let system = self.system_claude_dir();
                 let shared = |name: &str| join(&[&system, name]);
                 self.seed_claude_config(home).await?;
+                if same_path(home, &system).await {
+                    return Ok(()); // the "shared" home IS this account's
+                }
                 self.ensure_symlink(&shared("skills"), &mine("skills")).await;
                 self.ensure_symlink(&shared("plugins"), &mine("plugins")).await;
                 // settings.json (user hooks + permissions + the daemon's managed hook) is account-agnostic (the managed hook command
@@ -601,6 +607,9 @@ impl AgentAccountsService {
             ManagedAgent::Codex => {
                 let system = self.system_codex_home();
                 let shared = |name: &str| join(&[&system, name]);
+                if same_path(home, &system).await {
+                    return Ok(()); // the "shared" home IS this account's
+                }
                 // config.toml (MCPs, model defaults, project trust) and hooks.json hold no identity (auth.json carries that), so
                 // share them live. Both are written by the daemon's hook installer, which follows the symlink.
                 self.ensure_shared_file_symlink(&shared("config.toml"), &mine("config.toml")).await;
@@ -859,7 +868,8 @@ impl AgentAccountsService {
     /// Recursively move everything from `src` into `dst`: move whole entries the store lacks, and for a directory that exists on both
     /// sides recurse so differently-named session files inside a shared project dir all land in the store. Any other same-named entry stays
     /// as the store has it: an identical one is dropped from `src`, and one that differs is kept beside the store's as
-    /// `<name>.account-<id8>.bak`. A directory with an entry that could not be moved is kept. Answers whether every move succeeded.
+    /// `<name>.account-<id8>.bak`. An entry the store links to stays. A directory with an entry that was not moved is kept. Answers
+    /// whether everything was moved.
     fn merge_into<'a>(&'a self, src: &'a str, dst: &'a str, account_id: &'a str) -> LocalBoxFuture<'a, bool> {
         Box::pin(async move {
             let Ok(entries) = fs::readdir_types(src).await else { return false };
@@ -886,6 +896,8 @@ impl AgentAccountsService {
                     Ok(_) if same_tree(&s, &d).await => {
                         let _ = fs::rm(&s, RmOptions::FORCE).await;
                     }
+                    // The store's entry is a link to this one: moving it would break the link.
+                    Ok(stats) if stats.is_symbolic_link() && same_path(&s, &d).await => moved = false,
                     Ok(_) => {
                         let name = format!("{}.account-{}.bak", e.name, account_prefix(account_id));
                         let backup = join(&[dst, &free_name(dst, &name, true).await]);

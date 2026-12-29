@@ -503,6 +503,7 @@ export class AgentAccountsService {
 
   private async syncAccountHome(agent: ManagedAgent, accountId: string, home: string): Promise<void> {
     if (agent === "grok") {
+      if (await samePath(home, this.systemGrokHome())) return; // the "shared" home IS this account's
       // config.toml carries the critical `[compat.claude] hooks = false` (grok
       // reads Claude-compat surfaces via $HOME, and double-reporting hooks would
       // corrupt session status) plus the enabled-plugins list; trusted_folders
@@ -530,6 +531,7 @@ export class AgentAccountsService {
     }
     if (agent === "claude") {
       await this.seedClaudeConfig(home);
+      if (await samePath(home, this.systemClaudeDir())) return; // the "shared" home IS this account's
       await this.ensureSymlink(join(this.systemClaudeDir(), "skills"), join(home, "skills"));
       await this.ensureSymlink(join(this.systemClaudeDir(), "plugins"), join(home, "plugins"));
       // settings.json (user hooks + permissions + the daemon's managed hook) is
@@ -544,6 +546,7 @@ export class AgentAccountsService {
       await this.ensureSharedUserFileSymlink(join(this.systemClaudeDir(), "CLAUDE.md"), join(home, "CLAUDE.md"), accountId);
       await this.ensureSharedConfigDirSymlink(join(this.systemClaudeDir(), "commands"), join(home, "commands"), accountId);
     } else {
+      if (await samePath(home, this.systemCodexHome())) return; // the "shared" home IS this account's
       // config.toml (MCPs, model defaults, project trust) and hooks.json hold no
       // identity — auth.json carries that — so share them live. Both are written
       // by the daemon's hook installer, which follows the symlink.
@@ -799,8 +802,8 @@ export class AgentAccountsService {
    *  differently-named session files inside a shared project dir all land in the
    *  store. Any other same-named entry stays as the store has it: an identical one is
    *  dropped from `src`, and one that differs is kept beside the store's as
-   *  `<name>.account-<id8>.bak`. A directory with an entry that could not be moved is
-   *  kept. Answers whether every move succeeded. */
+   *  `<name>.account-<id8>.bak`. An entry the store links to stays. A directory with an
+   *  entry that was not moved is kept. Answers whether everything was moved. */
   private async mergeInto(src: string, dst: string, accountId: string): Promise<boolean> {
     let entries;
     try {
@@ -829,6 +832,8 @@ export class AgentAccountsService {
         }
       } else if (await sameTree(s, d)) {
         await rm(s, { force: true }).catch(() => undefined);
+      } else if (dStat.isSymbolicLink() && (await samePath(s, d))) {
+        moved = false; // the store's entry is a link to this one: moving it would break the link
       } else {
         const backup = join(dst, await freeName(dst, `${e.name}.account-${accountPrefix(accountId)}.bak`, true));
         try {

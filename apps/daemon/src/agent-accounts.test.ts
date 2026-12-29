@@ -500,15 +500,30 @@ test("a transcript that differs from the shared copy of the same name is kept be
   assert.ok(warnings.some((line) => line.includes(kept)), JSON.stringify(warnings));
 });
 
-test("an account home the daemon user's own ~/.claude names keeps its transcripts", async () => {
+test("an account home the daemon user's own ~/.claude names keeps its transcripts and settings", async () => {
   const { base, svc } = await makeService();
   const acct = await svc.importAccount({ content: JSON.stringify({ claudeAiOauth: { accessToken: "t" } }), label: "L" });
   const home = svc.homePath("claude", acct.id);
   await mkdir(join(home, "projects", "P"), { recursive: true });
   await writeFile(join(home, "projects", "P", "s.jsonl"), "only copy");
+  await writeFile(join(home, "settings.json"), "{}");
   await symlink(home, join(base, ".claude"));
   await svc.resolveLaunchEnv("claude", acct.id);
   assert.equal(await readFile(join(home, "projects", "P", "s.jsonl"), "utf8"), "only copy");
+  assert.equal(await readFile(join(home, "settings.json"), "utf8"), "{}");
+});
+
+test("a project dir the shared store links to in the account home stays where the link finds it", async () => {
+  const { base, svc } = await makeService();
+  const acct = await svc.importAccount({ content: JSON.stringify({ claudeAiOauth: { accessToken: "t" } }), label: "L" });
+  const own = join(svc.homePath("claude", acct.id), "projects", "P");
+  await mkdir(own, { recursive: true });
+  await writeFile(join(own, "s.jsonl"), "only copy");
+  const shared = join(base, ".claude", "projects");
+  await mkdir(shared, { recursive: true });
+  await symlink(own, join(shared, "P"));
+  await svc.resolveLaunchEnv("claude", acct.id);
+  assert.equal(await readFile(join(shared, "P", "s.jsonl"), "utf8"), "only copy");
 });
 
 const GROK_BLOB = JSON.stringify({
