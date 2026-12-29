@@ -38,7 +38,7 @@ export interface ProbeContext {
 }
 
 /** What the facts mean for the owner; `facts` empty means the run never got as far as the probes. */
-export function probeResult(facts: ReadonlyMap<string, string>, context: ProbeContext, probedAt: string): MachineProbeResult {
+export function probeResult(facts: ReadonlyMap<string, string>, context: ProbeContext): MachineProbeResult {
   const { machineId, machineName, user } = context;
   const problems: MachineProblem[] = [];
   const add = (code: MachineProblem["code"], message: string, fix: string) => problems.push({ code, machineId, message, fix });
@@ -146,7 +146,7 @@ export function probeResult(facts: ReadonlyMap<string, string>, context: ProbeCo
       fix: `Run the fixes below on ${machineName}, or allow passwordless sudo for ${user} and pair again.`
     });
   }
-  return { sudo, problems, probedAt };
+  return { sudo, problems };
 }
 
 /** Secrets that must never leave in a message, even from our own script's output. */

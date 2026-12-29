@@ -83,7 +83,6 @@ function fakeSsh(machine: FakeMachine, key: { blob: string }) {
 const TARGET: MachineTarget = {
   machineId: "ts:nJasper",
   name: "jasper",
-  hostname: "jasper",
   dnsName: null,
   tailnetIps: [ADDRESS],
   os: "linux",
@@ -143,7 +142,6 @@ async function setup(t: test.TestContext, machine: Partial<FakeMachine>, options
     localUser: "orquester",
     run: ssh.run,
     tempDir: temp,
-    now: () => Date.parse("2026-11-22T12:00:00.000Z"),
     logger: { warn: () => undefined }
   });
   return { pairing, ssh, key, added, removed, events, temp, home: join(dir, "home") };
@@ -264,7 +262,6 @@ test("with no alias given, the ~/.ssh/config Host that reaches the machine's tai
 const MINI_PC: MachineTarget = {
   machineId: "ts:nMiniPc",
   name: "minipc",
-  hostname: "minipc-desktop-11fqvre",
   dnsName: null,
   tailnetIps: [ADDRESS],
   os: "windows",

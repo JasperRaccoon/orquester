@@ -56,9 +56,6 @@ import { parseKnownHosts, preferredHostKey } from "./host-keys.ts";
 import { bootstrapErrorLine, parseProbeLines, probeResult } from "./probe.ts";
 import { spawnSshRunner, type SshProcessRunner, type SshRunResult } from "./runner.ts";
 
-export { classifySshFailure } from "./classify.ts";
-export type { SshProcessRunner, SshRunResult } from "./runner.ts";
-
 export interface MachinePairingDeps {
   byo: Pick<ByoMachines, "addForSsh" | "remove">;
   /** The configured route bring-your-own machines dial (`BoxSettings.route("byo")`); throws a `BoxError` when there is none. */
@@ -81,7 +78,6 @@ export interface MachinePairingDeps {
   run?: SshProcessRunner;
   /** Where the throwaway known_hosts files go; default `os.tmpdir()`. */
   tempDir?: string;
-  now?: () => number;
   logger: Pick<Console, "warn">;
 }
 
@@ -95,33 +91,28 @@ const USER_PATTERN = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}\$?$/;
 const ALIAS_PATTERN = /^[A-Za-z0-9_][A-Za-z0-9_.@%+-]{0,127}$/;
 const HOST_PATTERN = /^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$/;
 
+/** `-o` before each option. */
+function sshOptions(...list: string[]): string[] {
+  return list.flatMap((option) => ["-o", option]);
+}
+
 /** Options of every run: never interactive, no reuse of a shared connection, no forwardings, no writes to ~/.ssh. */
 const COMMON_OPTIONS = [
   "-T",
-  "-o",
-  "BatchMode=yes",
-  "-o",
-  `ConnectTimeout=${CONNECT_TIMEOUT_SECONDS}`,
-  "-o",
-  "ServerAliveInterval=15",
-  "-o",
-  "ServerAliveCountMax=4",
-  "-o",
-  "ControlMaster=no",
-  "-o",
-  "ControlPath=none",
-  "-o",
-  "UpdateHostKeys=no",
-  "-o",
-  "ClearAllForwardings=yes",
-  "-o",
-  "ForwardAgent=no",
-  "-o",
-  "ForwardX11=no",
-  "-o",
-  "PermitLocalCommand=no",
-  "-o",
-  "LogLevel=ERROR"
+  ...sshOptions(
+    "BatchMode=yes",
+    `ConnectTimeout=${CONNECT_TIMEOUT_SECONDS}`,
+    "ServerAliveInterval=15",
+    "ServerAliveCountMax=4",
+    "ControlMaster=no",
+    "ControlPath=none",
+    "UpdateHostKeys=no",
+    "ClearAllForwardings=yes",
+    "ForwardAgent=no",
+    "ForwardX11=no",
+    "PermitLocalCommand=no",
+    "LogLevel=ERROR"
+  )
 ];
 
 /** ssh option values are split on whitespace unless quoted. */
@@ -130,7 +121,6 @@ function optionPath(path: string): string {
 }
 
 interface Plan {
-  machineId: string;
   name: string;
   destination: string;
   /** `-p`, `-l`, `-i`, as overridden. */
@@ -145,9 +135,7 @@ export function createMachinePairing(deps: MachinePairingDeps): MachinePairingPo
   const ssh = deps.sshBinary ?? "ssh";
   const home = deps.home ?? homedir();
   const localUser = deps.localUser ?? userInfo().username;
-  const now = deps.now ?? Date.now;
   const probes = new Map<string, MachineProbeResult>();
-  const inFlight = new Set<string>();
 
   const failed = (problem: MachineProblem): PairMachineOverSshResponse => ({ status: "failed", problem });
   const problemOf = (target: MachineTarget, code: MachineProblem["code"], message: string, fix?: string): MachineProblem => ({
@@ -228,7 +216,7 @@ export function createMachinePairing(deps: MachinePairingDeps): MachinePairingPo
       !resolved.proxied &&
       resolved.hostname !== null &&
       ((target.dnsName !== null && resolved.hostname === target.dnsName.toLowerCase().replace(/\.$/, "")) || target.tailnetIps.includes(resolved.hostname));
-    return { machineId: target.machineId, name, destination: address, overrides, tailnetDirect, context };
+    return { name, destination: address, overrides, tailnetDirect, context };
   }
 
   /** The first literal `Host` in `~/.ssh/config` that `ssh -G` resolves to the machine's tailnet name or IP. */
@@ -251,32 +239,20 @@ export function createMachinePairing(deps: MachinePairingDeps): MachinePairingPo
 
   /** `ssh` with every authentication method off: it records the offered host key into `file`, then fails to log in. */
   async function fetchHostKey(p: Plan, file: string): Promise<{ keys: ReturnType<typeof parseKnownHosts>; result: SshRunResult }> {
-    const options = [
-      "-o",
+    const options = sshOptions(
       "StrictHostKeyChecking=accept-new",
-      "-o",
       `UserKnownHostsFile=${optionPath(file)}`,
-      "-o",
       "GlobalKnownHostsFile=/dev/null",
-      "-o",
       "HashKnownHosts=no",
-      "-o",
       "CheckHostIP=no",
-      "-o",
       "IdentityAgent=none",
-      "-o",
       "PubkeyAuthentication=no",
-      "-o",
       "PasswordAuthentication=no",
-      "-o",
       "KbdInteractiveAuthentication=no",
-      "-o",
       "GSSAPIAuthentication=no",
-      "-o",
       "HostbasedAuthentication=no",
-      "-o",
       "PreferredAuthentications=publickey"
-    ];
+    );
     const result = await run(ssh, sshArgs(p, options, "true"), { timeoutMs: PREFLIGHT_TIMEOUT_MS });
     const text = await readFile(file, "utf8").catch(() => "");
     return { keys: parseKnownHosts(text), result };
@@ -290,7 +266,7 @@ export function createMachinePairing(deps: MachinePairingDeps): MachinePairingPo
     // Win32-OpenSSH runs commands with cmd.exe (or PowerShell): no uname there.
     const osCommand = target.os === "windows" ? "echo %OS%" : "uname -s";
     try {
-      const strict = ["-o", "StrictHostKeyChecking=yes"];
+      const strict = sshOptions("StrictHostKeyChecking=yes");
       let hostKeys = strict;
       let preflight = await run(ssh, sshArgs(p, hostKeys, osCommand), { timeoutMs: PREFLIGHT_TIMEOUT_MS });
       let problem = preflight.code === 0 ? null : classifySshFailure(preflight, p.context);
@@ -317,7 +293,7 @@ export function createMachinePairing(deps: MachinePairingDeps): MachinePairingPo
         }
         const pinnedFile = join(dir, "pinned");
         await writeFile(pinnedFile, `${pinned.map((candidate) => candidate.line).join("\n")}\n`, { mode: 0o600 });
-        hostKeys = [...strict, "-o", `UserKnownHostsFile=${optionPath(pinnedFile)}`, "-o", "GlobalKnownHostsFile=/dev/null", "-o", "CheckHostIP=no"];
+        hostKeys = [...strict, ...sshOptions(`UserKnownHostsFile=${optionPath(pinnedFile)}`, "GlobalKnownHostsFile=/dev/null", "CheckHostIP=no")];
         preflight = await run(ssh, sshArgs(p, hostKeys, osCommand), { timeoutMs: PREFLIGHT_TIMEOUT_MS });
         problem = preflight.code === 0 ? null : classifySshFailure(preflight, p.context);
       }
@@ -355,7 +331,7 @@ export function createMachinePairing(deps: MachinePairingDeps): MachinePairingPo
         const result = await run(ssh, sshArgs(p, hostKeys, kind === "windows" ? WINDOWS_PAIRING_COMMAND : "sh -s"), { input: script, timeoutMs: BOOTSTRAP_TIMEOUT_MS });
         const facts = parseProbeLines(`${result.stderr}\n${result.stdout}`);
         if (facts.size > 0) {
-          probes.set(target.machineId, probeResult(facts, { machineId: target.machineId, machineName: target.name, user: p.context.user ?? localUser }, new Date(now()).toISOString()));
+          probes.set(target.machineId, probeResult(facts, { machineId: target.machineId, machineName: target.name, user: p.context.user ?? localUser }));
         }
         if (result.code === 0 && !result.timedOut) return { status: "pairing", machine: deps.summarize(target.machineId) };
         await deps.byo.remove(boxId).catch((error: unknown) => deps.logger.warn(`Machine ${target.machineId}: could not remove the failed pairing's record`, userMessage(error)));
@@ -404,17 +380,7 @@ export function createMachinePairing(deps: MachinePairingDeps): MachinePairingPo
   }
 
   return {
-    async pairOverSsh(target, request) {
-      if (inFlight.has(target.machineId)) {
-        return failed(problemOf(target, "pair-bootstrap-failed", `A pairing of ${target.name} is already running.`, "Wait for it to finish."));
-      }
-      inFlight.add(target.machineId);
-      try {
-        return await pair(target, request ?? {});
-      } finally {
-        inFlight.delete(target.machineId);
-      }
-    },
+    pairOverSsh: pair,
     lastProbe(machineId) {
       return probes.get(machineId) ?? null;
     }

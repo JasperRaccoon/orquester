@@ -17,7 +17,6 @@ use std::rc::Rc;
 pub struct MachineTarget {
     pub machine_id: String,
     pub name: String,
-    pub hostname: Option<String>,
     /// MagicDNS name without the trailing dot, when the machine is a tailnet peer.
     pub dns_name: Option<String>,
     pub tailnet_ips: Vec<String>,
@@ -33,8 +32,6 @@ pub struct MachineTarget {
 pub struct MachineProbeResult {
     pub sudo: MachineSudoInfo,
     pub problems: Vec<MachineProblem>,
-    /// ISO time of the probe.
-    pub probed_at: String,
 }
 
 /// Pair over SSH and the probe that runs with it; implemented by `machines/pairing`.

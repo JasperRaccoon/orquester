@@ -35,7 +35,7 @@ pub struct ProbeContext {
 }
 
 /// What the facts mean for the owner; `facts` empty means the run never got as far as the probes.
-pub fn probe_result(facts: &IndexMap<String, String>, context: &ProbeContext, probed_at: &str) -> MachineProbeResult {
+pub fn probe_result(facts: &IndexMap<String, String>, context: &ProbeContext) -> MachineProbeResult {
     let ProbeContext { machine_id, machine_name, user } = context;
     let fact = |name: &str| facts.get(name).map(String::as_str);
     let mut problems: Vec<MachineProblem> = vec![];
@@ -204,7 +204,7 @@ pub fn probe_result(facts: &IndexMap<String, String>, context: &ProbeContext, pr
         );
         problems.insert(0, first);
     }
-    MachineProbeResult { sudo, problems, probed_at: probed_at.to_owned() }
+    MachineProbeResult { sudo, problems }
 }
 
 /// The bootstrap's own last error (`orq-bootstrap: error: …`, fixed text written by the script) for a `pair-bootstrap-failed` message; `None` when it

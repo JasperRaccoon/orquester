@@ -137,7 +137,6 @@ fn target() -> MachineTarget {
     MachineTarget {
         machine_id: "ts:nJasper".into(),
         name: "jasper".into(),
-        hostname: Some("jasper".into()),
         dns_name: None,
         tailnet_ips: vec![ADDRESS.into()],
         os: MachineOs::Linux,
@@ -152,7 +151,6 @@ fn mini_pc() -> MachineTarget {
     MachineTarget {
         machine_id: "ts:nMiniPc".into(),
         name: "minipc".into(),
-        hostname: Some("minipc-desktop-11fqvre".into()),
         os: MachineOs::Windows,
         ssh: logged_in_as("user"),
         ..target()
@@ -258,7 +256,6 @@ fn setup(machine: FakeMachine, serving: bool) -> Setup {
         ssh_binary: None,
         run: Some(Rc::new(move |file, args, options| Box::pin(fake_ssh(machine.clone(), ran.clone(), file, args, options)))),
         temp_dir: Some(temp),
-        now: Some(Rc::new(|| date::parse_ms("2026-11-22T12:00:00.000Z").unwrap())),
         logger: silent(),
     });
     Setup { pairing, calls, byo, events, dir }

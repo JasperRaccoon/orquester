@@ -21,7 +21,6 @@ import type {
 export interface MachineTarget {
   machineId: string;
   name: string;
-  hostname: string | null;
   /** MagicDNS name without the trailing dot, when the machine is a tailnet peer. */
   dnsName: string | null;
   tailnetIps: readonly string[];
@@ -36,8 +35,6 @@ export interface MachineTarget {
 export interface MachineProbeResult {
   sudo: MachineSudoInfo;
   problems: readonly MachineProblem[];
-  /** ISO time of the probe. */
-  probedAt: string;
 }
 
 /** Pair over SSH and the probe that runs with it; implemented by `machines/pairing`. */
