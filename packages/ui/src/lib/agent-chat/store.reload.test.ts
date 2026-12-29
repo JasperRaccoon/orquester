@@ -41,7 +41,7 @@ let releaseThreadStore: typeof import("./store")["releaseThreadStore"];
 let retainThreadStore: typeof import("./store")["retainThreadStore"];
 import type { AgentChatTransport } from "./transport";
 let AgentChatCommandError: typeof import("./transport")["AgentChatCommandError"];
-import { head, inertTransport, snapshot, stamp } from "./test-helpers";
+import { head, inertTransport, mapStorage, queuedDraft, snapshot, stamp } from "./test-helpers";
 
 const DRAFTS_KEY = "orquester:agent-chat-drafts";
 const COMPOSER_OUTBOX_KEY = "orquester:agent-chat-outbox";
@@ -51,19 +51,6 @@ const NOW = Date.parse(stamp(1));
 
 let session = new Map<string, string>();
 let local = new Map<string, string>();
-
-function storage(backing: () => Map<string, string>) {
-  return {
-    getItem: (key: string) => backing().get(key) ?? null,
-    setItem: (key: string, value: string) => void backing().set(key, value),
-    removeItem: (key: string) => void backing().delete(key),
-    clear: () => backing().clear(),
-    key: (index: number) => [...backing().keys()][index] ?? null,
-    get length() {
-      return backing().size;
-    }
-  };
-}
 
 const flush = (): Promise<void> => new Promise((resolve) => queueMicrotask(resolve));
 
@@ -227,22 +214,13 @@ const stored = (): string | null => session.get(COMPOSER_OUTBOX_KEY) ?? null;
 const persistedDraft = (sessionId: string): { text: string; attachments: AttachmentRef[] } | undefined =>
   JSON.parse(local.get(DRAFTS_KEY) ?? "{}")[sessionId];
 
-const queuedInput = (text: string) => ({
-  text,
-  attachments: [],
-  context: [],
-  interactionMode: "default" as const,
-  queuedAfterToolActivityId: null,
-  holdUntilUserAction: false
-});
-
 describe("a reload never loses or duplicates a message", () => {
   beforeEach(async () => {
     mock.timers.enable({ apis: ["Date", "setTimeout"], now: NOW });
     session = new Map();
     local = new Map();
-    (globalThis as unknown as { sessionStorage: unknown }).sessionStorage = storage(() => session);
-    (globalThis as unknown as { localStorage: unknown }).localStorage = storage(() => local);
+    (globalThis as unknown as { sessionStorage: unknown }).sessionStorage = mapStorage(() => session);
+    (globalThis as unknown as { localStorage: unknown }).localStorage = mapStorage(() => local);
     await reload();
   });
 
@@ -436,7 +414,7 @@ describe("a reload never loses or duplicates a message", () => {
     const page = previousPage("A", before);
     await flush();
     before.push(running("A"));
-    for (const text of ["one", "two", "three"]) page.getState().actions.queueMessage(queuedInput(text));
+    for (const text of ["one", "two", "three"]) page.getState().actions.queueMessage(queuedDraft(text));
     const queuedWith = page.getState().slice.queue.map((message) => message.commandId);
     assert.equal(new Set(queuedWith).size, 3, "each queued message has its own commandId");
     assert.equal(before.attempts.length, 0, "a running turn: nothing was due");
@@ -499,8 +477,8 @@ describe("a reload never loses or duplicates a message", () => {
     const page = previousPage("A", before);
     await flush();
     before.push(running("A"));
-    page.getState().actions.queueMessage(queuedInput("one"));
-    page.getState().actions.queueMessage(queuedInput("two"));
+    page.getState().actions.queueMessage(queuedDraft("one"));
+    page.getState().actions.queueMessage(queuedDraft("two"));
     const [one, two] = page.getState().slice.queue.map((message) => message.commandId);
     before.push(ready("A"));
     await settle();
@@ -527,7 +505,7 @@ describe("a reload never loses or duplicates a message", () => {
     const page = previousPage("A", before);
     await flush();
     before.push(running("A"));
-    page.getState().actions.queueMessage(queuedInput("one"));
+    page.getState().actions.queueMessage(queuedDraft("one"));
     page.getState().actions.drainQueueToComposer();
     assert.equal(page.getState().draft.text, "one");
 
@@ -566,8 +544,8 @@ describe("a reload never loses or duplicates a message", () => {
     const page = previousPage("A", before);
     await flush();
     before.push(running("A"));
-    page.getState().actions.queueMessage(queuedInput("one"));
-    page.getState().actions.queueMessage(queuedInput("two"));
+    page.getState().actions.queueMessage(queuedDraft("one"));
+    page.getState().actions.queueMessage(queuedDraft("two"));
     return page.getState().slice.queue.map((message) => message.commandId);
   }
 
@@ -723,8 +701,8 @@ describe("a reload never loses or duplicates a message", () => {
     const first = open("A", host);
     await flush();
     host.push(running("A"));
-    first.getState().actions.queueMessage(queuedInput("first queued"));
-    first.getState().actions.queueMessage(queuedInput("second queued"));
+    first.getState().actions.queueMessage(queuedDraft("first queued"));
+    first.getState().actions.queueMessage(queuedDraft("second queued"));
     host.push(ready("A"));
     await settle();
     assert.deepEqual(host.posted().map(([input]) => input), ["first queued"]);
@@ -759,8 +737,8 @@ describe("a reload never loses or duplicates a message", () => {
     const page = previousPage("A", before);
     await flush();
     before.push(running("A"));
-    page.getState().actions.queueMessage(queuedInput("one"));
-    page.getState().actions.queueMessage(queuedInput("two"));
+    page.getState().actions.queueMessage(queuedDraft("one"));
+    page.getState().actions.queueMessage(queuedDraft("two"));
     before.push(ready("A"));
     await settle();
     before.attempts[0]!.fail(new AgentChatCommandError(409, "COMMAND_REJECTED", "no"));
@@ -847,7 +825,7 @@ describe("a reload never loses or duplicates a message", () => {
   /** A tab storage that refuses every write while `full`. */
   function fillableSessionStorage(): { full(value: boolean): void } {
     let full = false;
-    const base = storage(() => session);
+    const base = mapStorage(() => session);
     (globalThis as unknown as { sessionStorage: unknown }).sessionStorage = {
       ...base,
       getItem: base.getItem,
@@ -1011,9 +989,9 @@ describe("a reload never loses or duplicates a message", () => {
     const first = open("A", host);
     await flush();
     host.push(running("A"));
-    first.getState().actions.queueMessage(queuedInput("one"));
+    first.getState().actions.queueMessage(queuedDraft("one"));
     storageFill.full(true);
-    first.getState().actions.queueMessage(queuedInput("two"));
+    first.getState().actions.queueMessage(queuedDraft("two"));
     destroy(first);
 
     const next = open("A", host);
@@ -1027,12 +1005,12 @@ describe("a reload never loses or duplicates a message", () => {
     const first = open("A", host);
     await flush();
     host.push(running("A"));
-    first.getState().actions.queueMessage(queuedInput("first"));
+    first.getState().actions.queueMessage(queuedDraft("first"));
     host.push(ready("A"));
     await settle();
     assert.deepEqual(host.posted().map(([input]) => input), ["first"]);
     storageFill.full(true);
-    first.getState().actions.queueMessage(queuedInput("second"));
+    first.getState().actions.queueMessage(queuedDraft("second"));
     destroy(first);
     storageFill.full(false);
     host.attempts[0]!.fail(new AgentChatCommandError(409, "COMMAND_REJECTED", "no"));

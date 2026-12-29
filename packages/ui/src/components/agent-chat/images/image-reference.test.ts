@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, it } from "node:test";
 import type { AttachmentRef } from "@orquester/api/agent-chat";
 
 import { readPersistedDrafts } from "../../../lib/agent-chat/composer.logic";
+import { mapStorage } from "../../../lib/agent-chat/test-helpers";
 import type { ApiClient } from "../../../lib/api-client";
 import { registerComposerHandle, type ComposerHandle } from "../composer/composer-bridge";
 import { attachImageAsReference } from "./image-reference";
@@ -22,11 +23,7 @@ const REF: AttachmentRef = {
 describe("Use as reference", () => {
   beforeEach(() => {
     const items = new Map<string, string>();
-    (globalThis as unknown as { localStorage: unknown }).localStorage = {
-      getItem: (key: string) => items.get(key) ?? null,
-      setItem: (key: string, value: string) => void items.set(key, value),
-      removeItem: (key: string) => void items.delete(key)
-    };
+    (globalThis as unknown as { localStorage: unknown }).localStorage = mapStorage(() => items);
   });
   afterEach(() => {
     delete (globalThis as unknown as { localStorage?: unknown }).localStorage;

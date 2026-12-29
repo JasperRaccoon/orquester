@@ -26,18 +26,14 @@ import { threadCacheScopeFor } from "./persistent-cache";
 import { fakeIndexedDb } from "./testing/indexed-db";
 import type { AgentChatThreadState, ThreadStore } from "./store";
 import type { AgentChatStreamOptions, AgentChatTransport } from "./transport";
-import { activity, ev, resetBuilders } from "./test-helpers";
+import { activity, ev, mapStorage, resetBuilders } from "./test-helpers";
 
 type Page = ReturnType<typeof isolatedPage>;
 type Destroyable = ThreadStore & { destroy?: () => void };
 
 /** The tab's `localStorage`, which survives a reload: where clears are recorded. */
 const local = new Map<string, string>();
-(globalThis as { localStorage?: unknown }).localStorage = {
-  getItem: (key: string) => local.get(key) ?? null,
-  setItem: (key: string, value: string) => void local.set(key, value),
-  removeItem: (key: string) => void local.delete(key)
-};
+(globalThis as { localStorage?: unknown }).localStorage = mapStorage(() => local);
 
 const pages: Page[] = [];
 function newPage(storage?: ReturnType<typeof fakeIndexedDb> | null): Page {

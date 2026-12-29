@@ -20,7 +20,7 @@ import type { AgentChatThreadState } from "./store";
 let createThreadStore: typeof import("./store")["createThreadStore"];
 import type { AgentChatTransport } from "./transport";
 let AgentChatCommandError: typeof import("./transport")["AgentChatCommandError"];
-import { activity, head, inertTransport, resetBuilders, snapshot, stamp } from "./test-helpers";
+import { activity, head, inertTransport, queuedDraft, resetBuilders, snapshot, stamp } from "./test-helpers";
 
 interface Posted {
   name: string;
@@ -93,15 +93,6 @@ async function store(): Promise<{
 
 const running = () => head({ session: { status: "running", activeTurnId: "t1" } });
 
-const draft = (text: string) => ({
-  text,
-  attachments: [],
-  context: [],
-  interactionMode: "default" as const,
-  queuedAfterToolActivityId: null,
-  holdUntilUserAction: false
-});
-
 beforeEach(() => {
   resetBuilders();
 
@@ -116,8 +107,8 @@ describe("the client queue actually flushes", () => {
       thread: snapshot({ items: [first], seq: 1, head: running() })
     });
 
-    api.getState().actions.queueMessage(draft("one"));
-    api.getState().actions.queueMessage(draft("two"));
+    api.getState().actions.queueMessage(queuedDraft("one"));
+    api.getState().actions.queueMessage(queuedDraft("two"));
     await flush();
     assert.equal(fake.posted.length, 0, "anchored on the boundary that was current when queued");
     assert.equal(state().slice.queue.length, 2);

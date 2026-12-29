@@ -9,7 +9,8 @@ import { afterEach, beforeEach, describe, it } from "node:test";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 
-import { deriveAgentPanelModel, type RuntimeSubagent } from "@orquester/api/agent-chat";
+import { deriveAgentPanelModel } from "@orquester/api/agent-chat";
+import { subagent } from "../../../lib/agent-chat/test-helpers";
 import { installDom } from "../../../testing/dom";
 import { AgentRoster } from "./AgentRoster";
 
@@ -27,44 +28,10 @@ afterEach(async () => {
   await act(async () => root.unmount());
 });
 
-const task = (id: string, overrides: Partial<RuntimeSubagent> = {}): RuntimeSubagent => ({
-  id,
-  kind: "subagent",
-  agentKind: "agent",
-  title: id,
-  role: null,
-  model: null,
-  effort: null,
-  status: "running",
-  activationCount: 1,
-  usage: null,
-  progress: null,
-  lastToolName: null,
-  result: null,
-  error: null,
-  outputFile: null,
-  exitCode: null,
-  isBackgrounded: null,
-  parentAgentId: null,
-  agentIndex: null,
-  phaseIndex: null,
-  phaseTitle: null,
-  attempt: null,
-  workflowName: null,
-  phases: [],
-  runHandles: null,
-  recentActivity: [],
-  firstSeenAt: "2026-01-01T00:00:00.000Z",
-  startedAt: null,
-  completedAt: null,
-  updatedAt: "2026-01-01T00:00:00.000Z",
-  ...overrides
-});
-
 const agents = [
-  task("reviewer"),
-  task("nested", { parentAgentId: "reviewer" }),
-  task("tests", { agentKind: "background" })
+  subagent("reviewer"),
+  subagent("nested", { parentAgentId: "reviewer" }),
+  subagent("tests", { agentKind: "background" })
 ];
 
 const button = (name: string): HTMLButtonElement => {

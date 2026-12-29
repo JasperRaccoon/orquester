@@ -11,6 +11,7 @@ parsePersistedQuotes,
 readPersistedDrafts,
 writePersistedDrafts
 } from "./composer.logic";
+import { mapStorage } from "./test-helpers";
 
 describe("persisted quotes", () => {
   it("keeps the well-formed quotes of a partly-malformed list, narrowed to their own fields", () => {
@@ -60,11 +61,7 @@ describe("persisted quotes", () => {
     const saved = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
     Object.defineProperty(globalThis, "localStorage", {
       configurable: true,
-      value: {
-        getItem: (key: string) => store.get(key) ?? null,
-        setItem: (key: string, value: string) => void store.set(key, value),
-        removeItem: (key: string) => void store.delete(key)
-      }
+      value: mapStorage(() => store)
     });
     try {
       writePersistedDrafts({

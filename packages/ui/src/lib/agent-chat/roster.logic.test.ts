@@ -14,45 +14,13 @@ pendingTaskStops,
 resolveSpawnRowAgents,
 taskStopControl
 } from "./roster.logic";
-import { activity,CLAUDE_WORKFLOW_ID as WF,claudeWorkflow } from "./test-helpers";
+import { activity,CLAUDE_WORKFLOW_ID as WF,claudeWorkflow,subagent } from "./test-helpers";
 
 const agent = (
   id: string,
   status: RuntimeSubagentStatus,
   overrides: Partial<RuntimeSubagent> = {}
-): RuntimeSubagent => ({
-  id,
-  kind: "subagent",
-  agentKind: "agent",
-  title: id,
-  role: null,
-  model: null,
-  effort: null,
-  status,
-  activationCount: 1,
-  usage: null,
-  progress: null,
-  lastToolName: null,
-  result: null,
-  error: null,
-  outputFile: null,
-  exitCode: null,
-  isBackgrounded: null,
-  parentAgentId: null,
-  agentIndex: null,
-  phaseIndex: null,
-  phaseTitle: null,
-  attempt: null,
-  workflowName: null,
-  phases: [],
-  runHandles: null,
-  recentActivity: [],
-  firstSeenAt: "2026-01-01T00:00:00.000Z",
-  startedAt: null,
-  completedAt: null,
-  updatedAt: "2026-01-01T00:00:00.000Z",
-  ...overrides
-});
+): RuntimeSubagent => subagent(id, { status, ...overrides });
 
 describe("agentActivityText", () => {
   it("prefers progress while live and reverses that order once settled", () => {

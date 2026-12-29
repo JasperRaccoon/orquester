@@ -29,7 +29,7 @@ async function loadPersistedThread(scope: string, id: string) {
   finally { link?.close(); }
 }
 import { applyFrame, createReducerState, patchSlice } from "./reducer.logic";
-import { head, message, resetBuilders, snapshot, stamp } from "./test-helpers";
+import { head, mapStorage, message, resetBuilders, snapshot, stamp } from "./test-helpers";
 
 // ---------------------------------------------------------------------------
 // Fixtures
@@ -93,11 +93,7 @@ function transportFor(endpoint: string): object {
 let backend: ReturnType<typeof fakeIndexedDb>;
 /** The page's `localStorage`: where clears are recorded. */
 const local = new Map<string, string>();
-(globalThis as { localStorage?: unknown }).localStorage = {
-  getItem: (key: string) => local.get(key) ?? null,
-  setItem: (key: string, value: string) => void local.set(key, value),
-  removeItem: (key: string) => void local.delete(key)
-};
+(globalThis as { localStorage?: unknown }).localStorage = mapStorage(() => local);
 
 function useStorage(factory: IDBFactory | undefined): void {
   page?.dispose();

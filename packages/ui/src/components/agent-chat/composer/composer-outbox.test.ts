@@ -11,6 +11,7 @@ import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
 
 import type { QueuedComposerMessage } from "../../../lib/agent-chat/contracts";
+import { mapStorage } from "../../../lib/agent-chat/test-helpers";
 import type { OutboxQueuedMessage } from "./composer-outbox";
 let adoptOutboxLeftovers: typeof import("./composer-outbox")["adoptOutboxLeftovers"];
 let holdOutboxQueuedAtFront: typeof import("./composer-outbox")["holdOutboxQueuedAtFront"];
@@ -35,16 +36,7 @@ function readStoredOutbox(raw: string | null) {
 
 function installSessionStorage(): void {
   backing = new Map();
-  (globalThis as unknown as { sessionStorage: unknown }).sessionStorage = {
-    getItem: (key: string) => backing.get(key) ?? null,
-    setItem: (key: string, value: string) => void backing.set(key, value),
-    removeItem: (key: string) => void backing.delete(key),
-    clear: () => backing.clear(),
-    key: (index: number) => [...backing.keys()][index] ?? null,
-    get length() {
-      return backing.size;
-    }
-  };
+  (globalThis as unknown as { sessionStorage: unknown }).sessionStorage = mapStorage(() => backing);
 }
 
 const queued = (id: string, text: string, commandId = `c-${id}`): OutboxQueuedMessage => ({

@@ -18,7 +18,7 @@ import {
 import { OrquesterProvider, type OrquesterProviderProps } from "../../../context/orquester-context";
 import { ensureThreadStore, releaseThreadStore } from "../../../lib/agent-chat/store";
 import type { AgentChatTransport } from "../../../lib/agent-chat/transport";
-import { head, inertTransport, snapshot } from "../../../lib/agent-chat/test-helpers";
+import { head, inertTransport, snapshot, subagent } from "../../../lib/agent-chat/test-helpers";
 import type { AgentDrillInProps } from "../contracts";
 import { AgentDrillIn } from "./AgentDrillIn";
 
@@ -75,41 +75,8 @@ function render(props: AgentDrillInProps): string {
 
 const NOOP = (): void => {};
 
-function rosterRow(id: string, overrides: Partial<RuntimeSubagent> = {}): RuntimeSubagent {
-  return {
-    id,
-    kind: "subagent",
-    agentKind: "agent",
-    title: id,
-    role: null,
-    model: null,
-    effort: null,
-    status: "running",
-    activationCount: 1,
-    usage: null,
-    progress: null,
-    lastToolName: null,
-    result: null,
-    error: null,
-    outputFile: null,
-    exitCode: null,
-    isBackgrounded: null,
-    parentAgentId: null,
-    agentIndex: null,
-    phaseIndex: null,
-    phaseTitle: null,
-    attempt: null,
-    workflowName: null,
-    phases: [],
-    runHandles: null,
-    recentActivity: [],
-    firstSeenAt: "2026-09-21T10:00:00.000Z",
-    startedAt: "2026-09-21T10:00:00.000Z",
-    completedAt: null,
-    updatedAt: "2026-09-21T10:00:00.000Z",
-    ...overrides
-  };
-}
+const rosterRow = (id: string, overrides: Partial<RuntimeSubagent>): RuntimeSubagent =>
+  subagent(id, { startedAt: "2026-09-21T10:00:00.000Z", ...overrides });
 
 let itemSeq = 0;
 

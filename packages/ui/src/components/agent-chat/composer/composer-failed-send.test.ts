@@ -14,6 +14,7 @@ import { afterEach, beforeEach, describe, it } from "node:test";
 
 import type { AttachmentRef, ComposerContextRecord } from "@orquester/api/agent-chat";
 
+import { mapStorage } from "../../../lib/agent-chat/test-helpers";
 import { registerComposerHandle } from "./composer-bridge";
 import { restoreFailedSendDraft } from "./composer-failed-send";
 import type { StagedAttachment } from "./ComposerAttachments";
@@ -76,8 +77,8 @@ const A_RESTORED = {
 };
 
 describe("a send that did not go out comes back to the thread it was sent from", () => {
-  let backing: Record<string, string> = {};
-  const persisted = (): Record<string, unknown> => JSON.parse(backing[DRAFTS_KEY] ?? "{}");
+  let backing = new Map<string, string>();
+  const persisted = (): Record<string, unknown> => JSON.parse(backing.get(DRAFTS_KEY) ?? "{}");
 
   /** The composer's own live restore, recorded. */
   let live: FailedSendRestore<StagedAttachment>[] = [];
@@ -87,17 +88,9 @@ describe("a send that did not go out comes back to the thread it was sent from",
   };
 
   beforeEach(() => {
-    backing = { [DRAFTS_KEY]: JSON.stringify({ A: A_BEFORE, B: B_BEFORE }) };
+    backing = new Map([[DRAFTS_KEY, JSON.stringify({ A: A_BEFORE, B: B_BEFORE })]]);
     live = [];
-    (globalThis as unknown as { localStorage: unknown }).localStorage = {
-      getItem: (key: string) => backing[key] ?? null,
-      setItem: (key: string, value: string) => {
-        backing[key] = value;
-      },
-      removeItem: (key: string) => {
-        delete backing[key];
-      }
-    };
+    (globalThis as unknown as { localStorage: unknown }).localStorage = mapStorage(() => backing);
   });
 
   afterEach(() => {
@@ -155,12 +148,12 @@ describe("a send that did not go out comes back to the thread it was sent from",
   });
 
   it("still showing its thread: into the live draft, as always, and nothing is written behind it", () => {
-    const stored = backing[DRAFTS_KEY];
+    const stored = backing.get(DRAFTS_KEY);
     const target = restoreFailedSendDraft({ sentFrom: "A", liveThread: "A", restore: FAILED, restoreLive });
 
     assert.equal(target, "live");
     assert.deepEqual(live, [FAILED]);
-    assert.equal(backing[DRAFTS_KEY], stored);
+    assert.equal(backing.get(DRAFTS_KEY), stored);
   });
 
   it("its tab open again in another composer: into that composer's live draft, never behind its back", () => {
@@ -179,13 +172,13 @@ describe("a send that did not go out comes back to the thread it was sent from",
       }
     });
     try {
-      const stored = backing[DRAFTS_KEY];
+      const stored = backing.get(DRAFTS_KEY);
       const target = restoreFailedSendDraft({ sentFrom: "A", liveThread: null, restore: FAILED, restoreLive });
 
       assert.equal(target, "composer");
       assert.deepEqual(handed, [FAILED]);
       assert.deepEqual(live, []);
-      assert.equal(backing[DRAFTS_KEY], stored);
+      assert.equal(backing.get(DRAFTS_KEY), stored);
     } finally {
       unregister();
     }
@@ -214,11 +207,9 @@ describe("a send that did not go out comes back to the thread it was sent from",
   });
 
   it("a quoted send comes back with its quotes as quotes, ahead of any quoted meanwhile", () => {
-    backing = {
-      [DRAFTS_KEY]: JSON.stringify({
-        A: { text: "typed meanwhile", attachments: [], context: [], quotes: [{ id: "q-later", text: "quoted meanwhile" }] }
-      })
-    };
+    backing = new Map([[DRAFTS_KEY, JSON.stringify({
+      A: { text: "typed meanwhile", attachments: [], context: [], quotes: [{ id: "q-later", text: "quoted meanwhile" }] }
+    })]]);
     const quoted: FailedSendRestore<StagedAttachment> = {
       outcome: { kind: "failed", text: "is this right?", notice: "Could not send the message." },
       sent: [],
@@ -239,7 +230,7 @@ describe("a send that did not go out comes back to the thread it was sent from",
   });
 
   it("a send that gives nothing back writes no draft: a refusal, a failed Implement", () => {
-    const stored = backing[DRAFTS_KEY];
+    const stored = backing.get(DRAFTS_KEY);
     const refused: FailedSendRestore<StagedAttachment> = {
       outcome: { kind: "refused", notice: "The full plan could not be loaded." },
       sent: []
@@ -251,6 +242,6 @@ describe("a send that did not go out comes back to the thread it was sent from",
     restoreFailedSendDraft({ sentFrom: "A", liveThread: "B", restore: refused, restoreLive });
     restoreFailedSendDraft({ sentFrom: "A", liveThread: null, restore: implement, restoreLive });
 
-    assert.equal(backing[DRAFTS_KEY], stored);
+    assert.equal(backing.get(DRAFTS_KEY), stored);
   });
 });
