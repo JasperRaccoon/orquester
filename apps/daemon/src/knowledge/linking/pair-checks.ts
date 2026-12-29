@@ -66,6 +66,7 @@ import {
 } from "@orquester/config";
 import type { KnowledgeConceptRef, KnowledgeEntry } from "@orquester/api";
 import type { KnowledgePairCheck, KnowledgePairChecksPort, KnowledgeRoundTask, KnowledgeRoundTaskSource } from "../ports.ts";
+import { PART_NUMBER_WORDS } from "../search/concept-merges.ts";
 import { dot } from "../search/concept-vectors.ts";
 import { isSurveyEntry, noteUsesSideLetters, sideNames, stripNonConflictSentences } from "../search/contradictions.ts";
 import { relevantExcerpt, type Excerpt } from "../search/excerpts.ts";
@@ -533,9 +534,7 @@ export const PAIR_CHECK_NUMBERS_MIN_SIMILARITY = 0.9;
 /** Claim types that say what to do: one with no number may leave unsaid a number another gives ({@link numbersOnlyDiffer}). */
 const ADVICE_TYPES: ReadonlySet<string> = new Set(["Tactic", "Rule", "Guideline"]);
 /** Words for small numbers, read as the numbers they are ("One new device for each account" → 1). */
-const NUMBER_WORDS: ReadonlyMap<string, string> = new Map([
-  ["one", "1"], ["single", "1"], ["once", "1"], ["two", "2"], ["twice", "2"], ["three", "3"], ["four", "4"], ["five", "5"], ["six", "6"], ["seven", "7"], ["eight", "8"], ["nine", "9"], ["ten", "10"]
-]);
+const NUMBER_WORDS: ReadonlyMap<string, string> = new Map([["single", "1"], ...PART_NUMBER_WORDS]);
 /** Words that only say what a number counts: left out of the words a claim is about. */
 const UNIT_WORDS: ReadonlySet<string> = new Set([
   "second", "sec", "minute", "min", "hour", "hr", "day", "daily", "week", "weekly", "month", "monthly", "year", "time", "max", "maximum", "minimum", "least", "most", "each", "every", "first", "only"

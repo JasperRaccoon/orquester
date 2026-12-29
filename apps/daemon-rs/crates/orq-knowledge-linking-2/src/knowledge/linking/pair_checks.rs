@@ -46,6 +46,7 @@ use orq_knowledge_linking_1::knowledge::linking::context::KnowledgeLinkGraphView
 use orq_knowledge_linking_1::knowledge::linking::inbox::{INBOX_DIR, KnowledgeLinkingLogger, OUTBOX_DIR, read_envelope};
 use orq_knowledge_linking_1::knowledge::ports::{KnowledgePairCheck, KnowledgePairChecksPort, KnowledgeRoundTask, KnowledgeRoundTaskSource};
 use orq_knowledge_linking_1::knowledge::store::fs::write_file_atomic;
+use orq_knowledge_search_1::knowledge::search::concept_merges::part_number_word;
 use orq_knowledge_search_1::knowledge::search::concept_vectors::dot;
 use orq_knowledge_search_1::knowledge::search::contradictions::{ContradictionSide, is_survey_entry, note_uses_side_letters, side_names, strip_non_conflict_sentences};
 use orq_knowledge_search_1::knowledge::search::filters::normalize_author;
@@ -629,23 +630,6 @@ static UNIT_WORDS: Words = words![
     "every" "first" "only"
 ];
 
-/// Words for small numbers, read as the numbers they are ("One new device for each account" → 1).
-fn number_word(word: &str) -> Option<&'static str> {
-    Some(match word {
-        "one" | "single" | "once" => "1",
-        "two" | "twice" => "2",
-        "three" => "3",
-        "four" => "4",
-        "five" => "5",
-        "six" => "6",
-        "seven" => "7",
-        "eight" => "8",
-        "nine" => "9",
-        "ten" => "10",
-        _ => return None,
-    })
-}
-
 /// [`claim_numbers`]' answer.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ClaimNumbers {
@@ -661,7 +645,8 @@ pub fn claim_numbers(name: &str) -> ClaimNumbers {
         if word.starts_with(|c: char| c.is_ascii_digit()) {
             continue;
         }
-        if let Some(number) = number_word(&word) {
+        // "single" counts here only: in a part of a compound claim it stays a word.
+        if let Some(number) = if word == "single" { Some("1") } else { part_number_word(&word) } {
             numbers.insert(number.to_owned());
             continue;
         }

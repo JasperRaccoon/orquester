@@ -314,7 +314,7 @@ pub const COMPOUND_PART_TYPES: &[&str] = &["Tactic", "Rule", "Guideline", "Resul
 /// A compound claim is backed when two or more of its parts are, holding at least this share of its words.
 const COMPOUND_BACKED_SHARE: f64 = 0.5;
 /// Small numbers as words, read as numbers in a part ("twice a day" → 2).
-fn part_number_word(token: &str) -> Option<&'static str> {
+pub fn part_number_word(token: &str) -> Option<&'static str> {
     Some(match token {
         "one" | "once" => "1",
         "two" | "twice" => "2",

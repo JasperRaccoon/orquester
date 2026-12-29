@@ -265,7 +265,7 @@ export const COMPOUND_PART_TYPES: ReadonlySet<string> = new Set(["Tactic", "Rule
 /** A compound claim is backed when two or more of its parts are, holding at least this share of its words. */
 const COMPOUND_BACKED_SHARE = 0.5;
 /** Small numbers as words, read as numbers in a part ("twice a day" → 2). */
-const PART_NUMBER_WORDS: ReadonlyMap<string, string> = new Map(Object.entries({ one: "1", once: "1", two: "2", twice: "2", three: "3", four: "4", five: "5", six: "6", seven: "7", eight: "8", nine: "9", ten: "10" }));
+export const PART_NUMBER_WORDS: ReadonlyMap<string, string> = new Map(Object.entries({ one: "1", once: "1", two: "2", twice: "2", three: "3", four: "4", five: "5", six: "6", seven: "7", eight: "8", nine: "9", ten: "10" }));
 
 /**
  * A claim name's parts, when it lists several steps ("Buy a used iPhone 12 (~$50), factory reset it
