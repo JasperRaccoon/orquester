@@ -492,6 +492,37 @@ describe("the redactor", () => {
     assert.ok(!JSON.stringify(redactor.redactFrame("a", { text: JSON.stringify(result) })).includes("1234"));
   });
 
+  it("a value that occurs in an event's own ids and time stays there", () => {
+    const redactor = new SessionSecretRedactor();
+    redactor.remember("thread-7", ["2026", "call", "thread"]);
+    const row = {
+      eventId: "evt-2026",
+      threadId: "thread-7",
+      createdAt: "2026-10-14T10:00:00.000Z",
+      type: "item.completed",
+      itemId: "call-1",
+      raw: { source: "acp.jsonrpc", payload: { pin: "2026" } },
+      payload: { itemType: "web_search", agentId: "call-0", data: { vendorTool: "use_tool", pin: "2026" } }
+    };
+    assert.deepEqual(redactor.redactEvent(row as unknown as RuntimeEvent), {
+      ...row,
+      raw: { ...row.raw, payload: { pin: SECRET_REDACTED_TEXT } },
+      payload: { ...row.payload, data: { vendorTool: "use_tool", pin: SECRET_REDACTED_TEXT } }
+    });
+  });
+
+  it("a value that spells a protocol literal does not cost the event", () => {
+    const redactor = new SessionSecretRedactor();
+    redactor.remember("a", ["completed", "tool"]);
+    const masked = redactor.redactEvent(event("a", "mcp_tool_call", { result: "it completed" }));
+    assert.equal(masked.type, "item.completed");
+    assert.deepEqual(masked.payload, {
+      itemType: "mcp_tool_call",
+      status: "completed",
+      data: { result: `it ${SECRET_REDACTED_TEXT}` }
+    });
+  });
+
   it("fails closed: an MCP row or a raw frame too deep to check is not kept", () => {
     const redactor = new SessionSecretRedactor();
     redactor.remember("a", [VALUE]);

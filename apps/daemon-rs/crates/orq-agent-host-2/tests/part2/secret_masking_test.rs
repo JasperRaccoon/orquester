@@ -131,6 +131,21 @@ async fn a_value_split_across_two_tool_output_chunks() {
     assert!(h.never_written(VALUE));
 }
 
+/// a value that begins with another held value is masked whole across chunks
+#[rt::test(paused)]
+async fn a_value_that_begins_with_another_held_value_is_masked_whole() {
+    let h = harness();
+    h.redactor.remember("t1", &[format!("{VALUE}-long-tail")]);
+    for delta in [format!("TOKEN={VALUE}"), format!("-long-tail\nOTHER={VALUE}")] {
+        h.delta("call-prefix", "command_output", delta).await;
+        h.flush_window().await;
+    }
+    // The last chunk ends in the shorter value: held as the longer one's beginning, released masked.
+    h.call("call-prefix", "item.completed", "completed", json!({})).await;
+    h.drain().await;
+    assert_eq!(h.output_text("call-prefix"), format!("TOKEN={SECRET_REDACTED_TEXT}\nOTHER={SECRET_REDACTED_TEXT}"));
+}
+
 /// a tool's held tail is released when its call ends
 #[rt::test(paused)]
 async fn a_tools_held_tail_is_released_when_its_call_ends() {

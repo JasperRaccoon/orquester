@@ -122,6 +122,21 @@ describe("streamed text is masked after it is joined", () => {
     assert.ok(!JSON.stringify(sink.batches).includes(VALUE));
   });
 
+  it("a value that begins with another held value is masked whole across chunks", async () => {
+    const { ingestion, sink, redactor, advance } = harness();
+    redactor.remember("t1", [`${VALUE}-long-tail`]);
+    const call = { turnId: "turn-1", itemId: "call-prefix" };
+    for (const delta of [`TOKEN=${VALUE}`, `-long-tail\nOTHER=${VALUE}`]) {
+      await ingestion.ingest(runtimeEvent("content.delta", { streamKind: "command_output", delta }, call));
+      advance(250);
+      await settle();
+    }
+    // The last chunk ends in the shorter value: held as the longer one's beginning, released masked.
+    await ingestion.ingest(runtimeEvent("item.completed", { itemType: "command_execution", status: "completed", data: {} }, call));
+    await ingestion.drain();
+    assert.equal(outputText(sink, call.itemId), `TOKEN=${SECRET_REDACTED_TEXT}\nOTHER=${SECRET_REDACTED_TEXT}`);
+  });
+
   it("a tool's held tail is released when its call ends", async () => {
     const { ingestion, sink, advance } = harness();
     const call = { turnId: "turn-1", itemId: "call-3" };
