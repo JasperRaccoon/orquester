@@ -35,8 +35,6 @@ test("ToolError surfaces code and message; sandbox errors never echo the path; u
   const unknown = new Error("ENOENT /home/alice/.ssh/id_rsa");
   const c = toSafeToolError(unknown);
   assert.ok(!c.content[0].text.includes("/home/alice")); assert.equal(c.structuredContent.code, "INTERNAL");
-  // The detail stays server-side: logged, never returned.
-
 });
 
 test("TodoError maps its status to a code and keeps its (safe) message", () => {

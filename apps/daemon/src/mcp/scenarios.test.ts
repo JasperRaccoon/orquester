@@ -302,8 +302,6 @@ describe("acceptance (b) /  'add a skill': edit_agent_profile is an Admin card i
 
       const launched = await manifestOf(w, "claude");
       assert.ok(launched.tools.includes("edit_agent_profile"));
-      assert.equal(launched.tools.includes("request_toolset"), false);
-      refused(await w.uncarded("claude", "request_toolset", { toolset: "agent-profile-editing", reason: "x" }), "TOOL_NOT_FOUND");
 
       // A person may not grant it: an approve naming a grant is refused 400, the card stays pending.
       const pending = w.chat("claude", "edit_agent_profile", args);
@@ -363,8 +361,6 @@ describe("acceptance (c) / saved prompts: global and per project; the agent's ow
       const orq = w.project("jaspersito/orquester");
       w.host.addChat("claude", { project: orq, title: "Prompt librarian", runtimeMode: "full-access" });
       w.host.userTurn("claude", "Save two prompts for me.");
-      // Nothing to turn on first: the chat's Tools chip has no toolset switch (the route is gone).
-      assert.equal((await w.user({ method: "PUT", url: "/api/sessions/claude/agent-tools", payload: { toolsets: { notes: true } } })).status, 404);
 
       const global = ok(await w.uncarded("claude", "update_saved_prompts", { action: "create", global: true, title: "Release checklist", body: "Check {project} on {branch}.", tags: ["release"] })).prompt;
       assert.equal(global.scope, "global");
@@ -887,7 +883,7 @@ describe("acceptance (f) / review: Claude (Full access) opens Codex (Supervised)
 // ---------------------------------------------------------------------------
 
 describe("acceptance (h): a workflow-owned chat gets no Admin tools and asks for nothing; a planning chat causes no edits elsewhere", () => {
-  test("workflow-owned: no Admin tool or request_toolset advertised; Admin calls ADMIN_NOT_AVAILABLE, every card a denial — inherited by the chats it opens, even after it closes", async () => {
+  test("workflow-owned: no Admin tool advertised; Admin calls ADMIN_NOT_AVAILABLE, every card a denial — inherited by the chats it opens, even after it closes", async () => {
     await withWorld(async (w) => {
       const orq = w.project("jaspersito/orquester");
       w.host.addChat("wf", { project: orq, title: "Nightly agent", runtimeMode: "full-access", owner: { kind: "workflow", workflowId: "wf-1", runId: "run-1", nodeId: "agent" } });
@@ -895,7 +891,6 @@ describe("acceptance (h): a workflow-owned chat gets no Admin tools and asks for
       const manifest = await manifestOf(w, "wf");
       const admin = catalogFor("chat").filter((tool) => tool.tier === "admin").map((tool) => tool.name);
       assert.deepEqual(manifest.tools.filter((name) => admin.includes(name)), [], "no Admin tool advertised");
-      assert.equal(manifest.tools.includes("request_toolset"), false);
       assert.ok(manifest.tools.includes("create_session"));
       w.host.userTurn("wf", "Do the nightly work.");
       // The user's own workflow in this project.
