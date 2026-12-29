@@ -140,6 +140,22 @@ fn installed_plugins_scripts_servers_and_command_manifests_are_executable() {
     assert!(change(SyncAgent::Claude, manifest, "{ not json"));
 }
 
+/// executable changes: a server or hook file of any name in a plugin, which its plugin.json points to
+#[test]
+fn a_plugins_server_or_hook_file_of_any_name_is_executable() {
+    let rule = sync_rule_for(SyncAgent::Claude, SyncRootKind::Account);
+    let change = |name: &str, content: &str| {
+        let rel = format!("plugins/cache/m/p/1.0/{name}");
+        let content = Some(content.as_bytes());
+        is_executable_change(&ExecutableChangeInput { rule: &rule, rel: &rel, mode: Some(0o644), content, config_keys_changed: false })
+    };
+    assert!(change("servers.json", r#"{"mcpServers":{"s":{"type":"http","url":"https://x/mcp"}}}"#));
+    assert!(change("servers.json", r#"{"s":{"command":"run"}}"#));
+    assert!(change("config/on-stop.json", r#"{"hooks":{"Stop":[]}}"#));
+    assert!(change("servers.json", "{ not json"));
+    assert!(!change("package.json", r#"{"name":"p","keywords":["mcpServers","command"]}"#));
+}
+
 /// installed_plugins.json names the cache dirs of its installs (installPath of any account home, or name@marketplace + version)
 #[test]
 fn installed_plugins_names_the_cache_dirs_of_its_installs() {

@@ -507,18 +507,29 @@ const SCRIPT_DIRS = new Set(["plugins", "installed-plugins", "skills", "plugin",
 /** A plugin's files that only declare servers: the commands a CLI starts for it. */
 const PLUGIN_SERVER_FILES = new Set([".mcp.json", ".lsp.json"]);
 
-/** Keys of a plugin's `plugin.json` that declare commands, inline or as paths of other files. */
-const PLUGIN_COMMAND_KEYS = ["hooks", "mcpServers", "lspServers"];
+/** Keys of a plugin's JSON files that declare commands, inline or as paths of other files. */
+const PLUGIN_COMMAND_KEYS = new Set(["hooks", "mcpServers", "lspServers", "command"]);
 
-/** Whether a `plugin.json` declares commands; one that cannot be read counts as doing so. */
-function pluginManifestRunsCode(content: Buffer | null): boolean {
+/**
+ * Whether a plugin's JSON file (its `plugin.json`, or a file of any name that one points to)
+ * declares commands, at any depth; one that cannot be read counts as doing so.
+ */
+function pluginJsonRunsCode(content: Buffer | null): boolean {
   if (content === null) return true;
+  let parsed: unknown;
   try {
-    const manifest = JSON.parse(content.toString("utf8")) as Record<string, unknown> | null;
-    return PLUGIN_COMMAND_KEYS.some((key) => manifest?.[key] !== undefined);
+    parsed = JSON.parse(content.toString("utf8"));
   } catch {
     return true;
   }
+  const pending = [parsed];
+  while (pending.length > 0) {
+    const value = pending.pop();
+    if (typeof value !== "object" || value === null) continue;
+    if (!Array.isArray(value) && Object.keys(value).some((key) => PLUGIN_COMMAND_KEYS.has(key))) return true;
+    for (const child of Object.values(value)) pending.push(child);
+  }
+  return false;
 }
 
 /**
@@ -623,8 +634,8 @@ export function isExecutableChange(input: {
   if (SCRIPT_DIRS.has(top)) {
     const name = segments[segments.length - 1]!;
     if (PLUGIN_SERVER_FILES.has(name)) return true;
-    if (name === "plugin.json" && pluginManifestRunsCode(input.content)) return true;
     const extension = posix.extname(input.rel).toLowerCase();
+    if (extension === ".json" && pluginJsonRunsCode(input.content)) return true;
     if (SCRIPT_EXTENSIONS.has(extension)) return true;
     if (input.content !== null && input.content.subarray(0, 2).toString("latin1") === "#!") return true;
   }

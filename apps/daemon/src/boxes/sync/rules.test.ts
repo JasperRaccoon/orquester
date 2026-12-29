@@ -135,6 +135,22 @@ test("executable changes: an installed plugin's scripts, its server lists and a 
   assert.equal(change("claude", manifest, "{ not json"), true);
 });
 
+test("executable changes: a server or hook file of any name in a plugin, which its plugin.json points to", () => {
+  const change = (name: string, content: unknown) =>
+    isExecutableChange({
+      rule: syncRuleFor("claude", "account"),
+      rel: `plugins/cache/m/p/1.0/${name}`,
+      mode: 0o644,
+      content: Buffer.from(typeof content === "string" ? content : JSON.stringify(content)),
+      configKeysChanged: false
+    });
+  assert.equal(change("servers.json", { mcpServers: { s: { type: "http", url: "https://x/mcp" } } }), true);
+  assert.equal(change("servers.json", { s: { command: "run" } }), true);
+  assert.equal(change("config/on-stop.json", { hooks: { Stop: [] } }), true);
+  assert.equal(change("servers.json", "{ not json"), true);
+  assert.equal(change("package.json", { name: "p", keywords: ["mcpServers", "command"] }), false);
+});
+
 test("installed_plugins.json names the cache dirs of its installs (installPath of any account home, or name@marketplace + version)", () => {
   const list = {
     version: 2,

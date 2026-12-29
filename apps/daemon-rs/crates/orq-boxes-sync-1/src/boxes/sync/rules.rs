@@ -494,13 +494,23 @@ const SCRIPT_DIRS: [&str; 6] = ["plugins", "installed-plugins", "skills", "plugi
 /// A plugin's files that only declare servers: the commands a CLI starts for it.
 const PLUGIN_SERVER_FILES: [&str; 2] = [".mcp.json", ".lsp.json"];
 
-/// Keys of a plugin's `plugin.json` that declare commands, inline or as paths of other files.
-const PLUGIN_COMMAND_KEYS: [&str; 3] = ["hooks", "mcpServers", "lspServers"];
+/// Keys of a plugin's JSON files that declare commands, inline or as paths of other files.
+const PLUGIN_COMMAND_KEYS: [&str; 4] = ["hooks", "mcpServers", "lspServers", "command"];
 
-/// Whether a `plugin.json` declares commands; one that cannot be read counts as doing so.
-fn plugin_manifest_runs_code(content: Option<&[u8]>) -> bool {
-    let manifest = content.and_then(|content| rt::json::parse(&String::from_utf8_lossy(content)).ok());
-    manifest.is_none_or(|manifest| PLUGIN_COMMAND_KEYS.iter().any(|key| manifest.get(key).is_some()))
+/// Whether a plugin's JSON file (its `plugin.json`, or a file of any name that one points to) declares commands, at any depth; one that cannot
+/// be read counts as doing so.
+fn plugin_json_runs_code(content: Option<&[u8]>) -> bool {
+    let Some(parsed) = content.and_then(|content| rt::json::parse(&String::from_utf8_lossy(content)).ok()) else { return true };
+    let mut pending = vec![&parsed];
+    while let Some(value) = pending.pop() {
+        match value {
+            Value::Object(entries) if PLUGIN_COMMAND_KEYS.iter().any(|key| entries.contains_key(*key)) => return true,
+            Value::Object(entries) => pending.extend(entries.values()),
+            Value::Array(items) => pending.extend(items),
+            _ => {}
+        }
+    }
+    false
 }
 
 /// One step of a [`ConfigKeyPattern`].
@@ -635,10 +645,11 @@ pub fn is_executable_change(input: &ExecutableChangeInput<'_>) -> bool {
         return true;
     }
     let name = segments.last().copied().unwrap_or_default();
+    let extension = rt::path::extname(input.rel).to_lowercase();
     SCRIPT_DIRS.contains(&top)
         && (PLUGIN_SERVER_FILES.contains(&name)
-            || (name == "plugin.json" && plugin_manifest_runs_code(input.content))
-            || SCRIPT_EXTENSIONS.contains(&rt::path::extname(input.rel).to_lowercase().as_str())
+            || (extension == ".json" && plugin_json_runs_code(input.content))
+            || SCRIPT_EXTENSIONS.contains(&extension.as_str())
             || input.content.is_some_and(|content| content.starts_with(b"#!")))
 }
 
