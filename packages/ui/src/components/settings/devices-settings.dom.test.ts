@@ -22,9 +22,10 @@ import {
   type MachineSummary,
   type PluginInfo
 } from "@orquester/api";
+import { offers, provider } from "../../lib/boxes/fixtures.test-helpers";
 import { fixtureHost } from "../devices-fleet/fixtures.test-helpers";
 import { applyMachinesEvent, resetMachines, type MachinesApi } from "../../lib/machines/store";
-import { buttonNamed, click, installDom, typeInto } from "../../testing/dom";
+import { buttonNamed, click, installDom, settle, typeInto } from "../../testing/dom";
 
 // Loaded once the DOM globals exist: React DOM reads them when it loads.
 let act: typeof import("react-dom/test-utils").act;
@@ -101,12 +102,12 @@ describe("DevicesSettings", () => {
     resetMachines();
   });
 
-  const show = async (hosts: DeviceHostSummary[] = [localHost], current: DevicesSettingsValue = settings(), machines: Partial<MachinesApi> = {}) => {
+  const show = async (hosts: DeviceHostSummary[] = [localHost], current: DevicesSettingsValue = settings(), extra: Partial<MachinesApi> & Record<string, unknown> = {}) => {
     const state: DevicesStateResponse = { enabled: true, hosts, leases: [], profiles: [], settings: current, setupJobs: [] };
     const api = {
       connection: { id: "test" },
       listMachines: async () => ({ machines: [], problems: [] }),
-      ...machines,
+      ...extra,
       devicesState: async () => state,
       updateDevicesSettings: async (patch: unknown) => {
         calls.push(["settings", patch]);
@@ -243,6 +244,31 @@ describe("DevicesSettings", () => {
     await type(size, "");
     assert.equal(size.value, stored);
     assert.deepEqual(calls, []);
+  });
+
+  it("keeps the Mac host sizes when an offers read left behind ends after them", async () => {
+    const on = (id: string) => {
+      const value = settings();
+      value.ios.provider = id;
+      return value;
+    };
+    await show([localHost], on("blacksmith"), {
+      getBoxOffers: async (id: string) => {
+        if (id !== "blacksmith") await new Promise(() => undefined);
+        return offers({ provider: "blacksmith", kind: "macos", sizes: [{ ...offers().sizes[0]!, id: settings().ios.size, hourlyUsd: 4.8 }] });
+      }
+    });
+    await act(async () => {
+      boxesStore.setState({ providers: [provider({ id: "blacksmith", status: "connected" }), provider({ id: "vultr", status: "connected" })] });
+      useAppStore.setState({ plugins: [devicesPlugin, { ...devicesPlugin, id: EPHEMERAL_VMS_PLUGIN_ID }] });
+    });
+    await settle();
+    assert.match(doc().body.textContent ?? "", /\$4\.80/);
+    await act(async () => devicesStore.setState({ settings: on("vultr") }));
+    // Answered from the cache, before the abandoned read rejects.
+    await act(async () => devicesStore.setState({ settings: on("blacksmith") }));
+    await settle();
+    assert.match(doc().body.textContent ?? "", /\$4\.80/);
   });
 
   const ownMac: DeviceHostSummary = {

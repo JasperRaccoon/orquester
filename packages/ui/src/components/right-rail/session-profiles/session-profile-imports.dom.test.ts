@@ -17,6 +17,7 @@ import type { SessionProfileDetail, SessionProfileItem, SessionProfileSummary } 
 import { OrquesterProvider } from "../../../context/orquester-context";
 import { profileItem } from "../../../lib/agent-profile/fixtures.test-helpers";
 import type { ApiClient } from "../../../lib/api-client";
+import { deferred } from "../../../lib/deferred.test-helpers";
 import { resetSessionProfiles } from "../../../lib/session-profiles/store";
 import { useAppStore } from "../../../store/app";
 import { buttonNamed, click, installDom, matchMediaStub, settle, type } from "../../../testing/dom";
@@ -68,6 +69,8 @@ interface Server {
   calls: { method: string; args: unknown[] }[];
   conflictNext: boolean;
   gets: number;
+  /** Holds a Git scan's answer back until it settles. */
+  scanGate?: Promise<void>;
 }
 
 function fakeApi(server: Server): ApiClient {
@@ -108,6 +111,7 @@ function fakeApi(server: Server): ApiClient {
     },
     scanSessionProfileGitImport: async (...args: unknown[]) => {
       record("scanGit", args);
+      await server.scanGate;
       return { importId: "imp1", candidates: [{ ref: "commands/ship.md", kind: "command", name: "ship", exists: false }], notes: [] };
     },
     takeSessionProfileImport: async (...args: unknown[]) => {
@@ -266,6 +270,21 @@ describe("Agent Profiles — filling a profile", () => {
     assert.match(dialog()!.textContent ?? "", /ship/);
     await click(buttonNamed("Import 1", dialog()!));
     assert.deepEqual(calls("take")[0]!.args, ["p1", "imp1", { revision: "1", picks: ["commands/ship.md"], agents: "all", onConflict: "fail" }]);
+  });
+
+  it("Git: the URL cannot be changed while its scan runs", async () => {
+    const gate = deferred<void>();
+    server.scanGate = gate.promise;
+    await openDeveloper();
+    await importFrom("From a Git repository");
+    const url = () => dialog()!.querySelector<HTMLInputElement>('input[type="url"]')!;
+    await type(url(), "https://github.com/acme/repo");
+    assert.equal(url().readOnly, false);
+    await click(buttonNamed("Scan", dialog()!));
+    assert.equal(url().readOnly, true);
+    gate.resolve();
+    await settle();
+    assert.match(dialog()!.textContent ?? "", /ship/);
   });
 
   it("Copy from profile: picks another profile's items", async () => {

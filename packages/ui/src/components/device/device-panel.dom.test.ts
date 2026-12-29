@@ -9,8 +9,9 @@ import { afterEach, before, beforeEach, describe, it, mock } from "node:test";
 import { createElement } from "react";
 import type { Root } from "react-dom/client";
 import { DEFAULT_DEVICES_SETTINGS, DEVICE_PROFILES, type DeviceActionEntry, type DeviceHostSummary, type DeviceLeaseSummary, type DevicesSettings } from "@orquester/api";
+import { offers } from "../../lib/boxes/fixtures.test-helpers";
 import { fixtureHost, fixtureLease } from "../devices-fleet/fixtures.test-helpers";
-import { buttonNamed, installDom } from "../../testing/dom";
+import { buttonNamed, installDom, settle } from "../../testing/dom";
 
 let act: typeof import("react-dom/test-utils").act;
 let createRoot: typeof import("react-dom/client").createRoot;
@@ -20,6 +21,7 @@ let DeviceToolbar: typeof import("./DeviceToolbar").DeviceToolbar;
 let DeviceAgentOverlay: typeof import("./DeviceAgentOverlay").DeviceAgentOverlay;
 let devicesStore: typeof import("../../lib/devices/store").devicesStore;
 let resetDevices: typeof import("../../lib/devices/store").resetDevices;
+let resetBoxes: typeof import("../../lib/boxes/store").resetBoxes;
 let useAppStore: typeof import("../../store/app").useAppStore;
 
 const dom = installDom({ pretendToBeVisual: true });
@@ -32,6 +34,7 @@ before(async () => {
   ({ DeviceToolbar } = await import("./DeviceToolbar"));
   ({ DeviceAgentOverlay } = await import("./DeviceAgentOverlay"));
   ({ devicesStore, resetDevices } = await import("../../lib/devices/store"));
+  ({ resetBoxes } = await import("../../lib/boxes/store"));
   ({ useAppStore } = await import("../../store/app"));
 });
 
@@ -83,6 +86,13 @@ describe("DevicePanel", () => {
     });
   }
 
+  async function setSettings(patch: (s: DevicesSettings) => void) {
+    const next = settings();
+    patch(next);
+    await act(async () => devicesStore.setState({ settings: next }));
+    await settle();
+  }
+
   beforeEach(() => {
     initial = { ...useAppStore.getState() };
     calls = [];
@@ -95,6 +105,7 @@ describe("DevicePanel", () => {
     await act(async () => root.unmount());
     host.remove();
     resetDevices();
+    resetBoxes();
     useAppStore.setState(initial, true);
   });
 
@@ -154,6 +165,25 @@ describe("DevicePanel", () => {
     await render([lease({ id: "l4", hostId: "vphone:gone", platform: "ios", profile: "iphone-17-pro", state: "lost", stream: undefined })], [localHost], (s) => (s.ios.enabled = true));
     await act(async () => [...host.querySelectorAll("button")].find((item) => item.textContent?.startsWith("Open a new"))!.click());
     assert.ok(calls.includes("open ios iphone-17-pro on vphone:gone"), calls.join(", "));
+  });
+
+  it("keeps the Mac host's price when an offers read left behind ends after it", async () => {
+    const on = (provider: string) => (s: DevicesSettings) => {
+      s.ios.enabled = true;
+      s.ios.provider = provider;
+    };
+    const boxes = {
+      getBoxOffers: async (provider: string) => {
+        if (provider !== "blacksmith") await new Promise(() => undefined);
+        return offers({ provider: "blacksmith", kind: "macos", sizes: [{ ...offers().sizes[0]!, id: settings().ios.size, hourlyUsd: 4.8 }] });
+      }
+    };
+    await render([], [localHost], on("blacksmith"), boxes);
+    assert.match(text(), /\$4\.80\/h/);
+    await setSettings(on("vultr"));
+    // Answered from the cache, before the abandoned read rejects.
+    await setSettings(on("blacksmith"));
+    assert.match(text(), /\$4\.80\/h/);
   });
 
   it("Cancel releases a starting device before control is available", async () => {
