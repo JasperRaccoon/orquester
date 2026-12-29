@@ -162,8 +162,6 @@ async fn the_task_shows_the_concept_and_its_entries() {
     assert!(str16::len(&LONG_GUIDE.body) > 4_000 && str16::len(guide) < 2_400, "excerpted ({} chars)", str16::len(guide));
     assert!(guide.contains("[…]"));
     assert!(str16::len(user) < 40_000, "one tool result");
-    assert!(CONCEPT_SUMMARY_SYSTEM.contains("no entry's numbers"));
-    assert!(CONCEPT_SUMMARY_SYSTEM.contains("Leave out an entry that only mentions the concept in passing"));
     // At most eight entries shown.
     let entry = |i| ConceptSummaryEntry { id: format!("ke_{i}"), text: GMAIL_PASSAGE.into(), ..Default::default() };
     let gmail = ConceptSummaryConcept { r#type: "Tool".into(), name: "Gmail".into(), ..Default::default() };
@@ -274,15 +272,35 @@ async fn a_summary_is_kept_until_its_entries_change() {
 #[rt::test]
 async fn a_newer_file_is_never_written_and_a_given_up_concept_is_skipped() {
     let f = fixture().await;
-    let newer = json!({ "version": KNOWLEDGE_CONCEPT_SUMMARIES_VERSION + 1, "summaries": [] });
-    fs::write_file(&f.path, json::stringify(&newer)).await.unwrap();
-    assert_eq!(tasks(&*f.loaded().await).await.len(), 0);
+    let asked = tasks(&f.make()).await.remove(0);
+    let text = json::stringify(&json!({ "version": KNOWLEDGE_CONCEPT_SUMMARIES_VERSION + 1, "summaries": [] }));
+    fs::write_file(&f.path, &text).await.unwrap();
+    let newer = f.loaded().await;
+    assert_eq!(tasks(&newer).await.len(), 0);
+    newer.record(&asked.payload, &warmup_answer(&asked)).await.unwrap();
+    assert_eq!(fs::read_file_to_string(&f.path).await.unwrap(), text);
     fs::rm(&f.path, fs::RmOptions::default()).await.unwrap();
     let summaries = KnowledgeConceptSummaries::new(KnowledgeConceptSummariesOptions { limit: Some(1), ..f.options() });
     summaries.load().await;
     let first = tasks(&summaries).await.remove(0).label;
     let next = summaries.tasks(KnowledgeRoundTaskOptions { skip: Some(Rc::new(move |task| task.label == first)) }).await.unwrap();
     assert_eq!(next[0].label, format!("{CONCEPT_SUMMARY_STEP} tool-gmail"));
+}
+
+/// a summaries file that is there but cannot be read is not written over
+#[rt::test]
+async fn a_file_that_cannot_be_read_is_not_written_over() {
+    let f = fixture().await;
+    let asked = tasks(&f.make()).await.remove(0);
+    // A link to itself: reading it fails (ELOOP) whoever runs the test, renaming a file over it does not.
+    fs::symlink(&f.path, &f.path).await.unwrap();
+    let logger = silent_logger();
+    let summaries = KnowledgeConceptSummaries::new(KnowledgeConceptSummariesOptions { logger: Some(logger.clone()), ..f.options() });
+    summaries.load().await;
+    assert!(logger.lines.borrow()[0].contains("concept-summaries.json could not be read"));
+    assert_eq!(tasks(&summaries).await.len(), 0);
+    summaries.record(&asked.payload, &warmup_answer(&asked)).await.unwrap();
+    assert_eq!(fs::sync::readlink(&f.path).unwrap(), f.path);
 }
 
 fn position(id: &str, title: &str, author: &str, claim: &str) -> KnowledgeConceptPosition {

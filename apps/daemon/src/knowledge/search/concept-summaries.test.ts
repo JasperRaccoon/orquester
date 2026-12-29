@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, readlink, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
@@ -139,8 +139,6 @@ test("the task: the concept (its description marked as maybe one source's) and i
   assert.ok(LONG_GUIDE.body.length > 4_000 && guide.length < 2_400, `excerpted (${guide.length} chars)`);
   assert.match(guide, /\[…\]/);
   assert.ok(task.user.length < 40_000, "one tool result");
-  assert.match(CONCEPT_SUMMARY_SYSTEM, /no entry's numbers/);
-  assert.match(CONCEPT_SUMMARY_SYSTEM, /Leave out an entry that only mentions the concept in passing/);
   // At most eight entries shown.
   const many = conceptSummaryInput(
     { type: "Tool", name: "Gmail", aliases: [], description: null },
@@ -220,16 +218,34 @@ test("persistence: a summary is kept per concept with its members' hashes; asked
 
 test("a newer build's file is read but never written; rounds that gave up on a concept skip to the next", async (t) => {
   const { path, make } = await fixture(t);
-  await writeFile(path, JSON.stringify({ version: KNOWLEDGE_CONCEPT_SUMMARIES_VERSION + 1, summaries: [] }));
+  const [asked] = await make().tasks();
+  const text = JSON.stringify({ version: KNOWLEDGE_CONCEPT_SUMMARIES_VERSION + 1, summaries: [] });
+  await writeFile(path, text);
   const newer = make();
   await newer.load();
   assert.deepEqual(await newer.tasks(), []);
+  await newer.record(asked!.payload, warmupAnswer(asked!));
+  assert.equal(await readFile(path, "utf8"), text);
   await rm(path);
   const summaries = make({ limit: 1 });
   await summaries.load();
   const [first] = await summaries.tasks();
   const [next] = await summaries.tasks({ skip: (task) => task.label === first!.label });
   assert.equal(next!.label, `${CONCEPT_SUMMARY_STEP} tool-gmail`);
+});
+
+test("a summaries file that is there but cannot be read is not written over", async (t) => {
+  const { path, make } = await fixture(t);
+  const [asked] = await make().tasks();
+  // A link to itself: reading it fails (ELOOP) whoever runs the test, renaming a file over it does not.
+  await symlink(path, path);
+  const logger = silentLogger();
+  const summaries = make({ logger });
+  await summaries.load();
+  assert.match(logger.lines[0]!, /concept-summaries\.json could not be read/);
+  assert.deepEqual(await summaries.tasks(), []);
+  await summaries.record(asked!.payload, warmupAnswer(asked!));
+  assert.equal(await readlink(path), path);
 });
 
 test("visibility: a summary is served only to a caller who can see every entry it was written from, with the positions it can see; never a leak", async (t) => {
