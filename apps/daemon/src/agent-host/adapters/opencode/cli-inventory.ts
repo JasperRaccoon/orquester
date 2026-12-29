@@ -24,6 +24,7 @@
  * buffer for some commands.
  */
 
+import { errorText } from "../../../error-text.ts";
 import type { AdapterLogger } from "../../adapter.ts";
 import { withDeadline } from "../../support/deadline.ts";
 import { describeExit, spawnProviderChild, type ProviderChild } from "../../support/spawn.ts";
@@ -71,7 +72,7 @@ async function runOpenCodeCli(input: RunOpenCodeCliInput): Promise<CliCommandRes
   try {
     child = input.spawn(input.args);
   } catch (error) {
-    return { stdout: "", code: -1, failure: describe(error) };
+    return { stdout: "", code: -1, failure: errorText(error) };
   }
 
   let stdout = "";
@@ -106,12 +107,8 @@ async function runOpenCodeCli(input: RunOpenCodeCliInput): Promise<CliCommandRes
     return { stdout, code: reason.code };
   } catch (error) {
     await child.kill().catch(() => undefined);
-    return { stdout, code: -1, failure: describe(error) };
+    return { stdout, code: -1, failure: errorText(error) };
   }
-}
-
-function describe(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 // ---------------------------------------------------------------------------

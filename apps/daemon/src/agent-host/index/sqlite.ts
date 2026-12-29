@@ -24,6 +24,7 @@ import { dirname } from "node:path";
 
 import type BetterSqlite3 from "better-sqlite3";
 
+import { errorText } from "../../error-text.ts";
 import type { AdapterLogger } from "../adapter.ts";
 import {
   INDEX_SCHEMA_VERSION,
@@ -84,7 +85,7 @@ function resolveDefaultDriver(): DriverResolution {
       error: null
     };
   } catch (error) {
-    return { driver: null, error: describeError(error) };
+    return { driver: null, error: errorText(error) };
   }
 }
 
@@ -124,7 +125,7 @@ export function openIndexFile(input: {
   } catch (error) {
     logger.warn("agent-host: thread index directory is unusable; running without an index", {
       filePath,
-      error: describeError(error)
+      error: errorText(error)
     });
     return null;
   }
@@ -136,7 +137,7 @@ export function openIndexFile(input: {
     // but it does mean every thread is re-indexed from its log.
     logger.warn("agent-host: thread index is unusable; deleting and rebuilding it", {
       filePath,
-      error: describeError(error)
+      error: errorText(error)
     });
   }
 
@@ -146,7 +147,7 @@ export function openIndexFile(input: {
   } catch (error) {
     logger.warn("agent-host: thread index could not be recreated; running without an index", {
       filePath,
-      error: describeError(error)
+      error: errorText(error)
     });
     return null;
   }
@@ -241,8 +242,4 @@ function chmodPrivate(path: string): void {
   } catch {
     // Best effort off POSIX; the file was created 0600 anyway.
   }
-}
-
-export function describeError(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }

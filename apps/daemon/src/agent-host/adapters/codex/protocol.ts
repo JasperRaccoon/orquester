@@ -28,6 +28,7 @@
 
 import type { Writable } from "node:stream";
 
+import { errorText } from "../../../error-text.ts";
 import { NdjsonLineReader, parseNdjsonLine } from "../../support/ndjson.ts";
 import {
   SERVER_REQUEST_METHODS,
@@ -438,7 +439,7 @@ export class CodexPeer {
           this.respondError(id, error.code, error.message);
           return;
         }
-        this.respondError(id, -32603, describeError(error));
+        this.respondError(id, -32603, errorText(error));
       } finally {
         this.inFlightServerRequests.delete(id);
         this.releaseSettledWaiters();
@@ -454,7 +455,7 @@ export class CodexPeer {
       );
     } catch (error) {
       // A consumer that throws must not take the read loop down with it.
-      this.options.handlers.onUnknownFrame(record, `notification handler threw: ${describeError(error)}`);
+      this.options.handlers.onUnknownFrame(record, `notification handler threw: ${errorText(error)}`);
     }
   }
 
@@ -518,11 +519,4 @@ function toRpcErrorShape(value: unknown): CodexRpcErrorShape {
     message: typeof record.message === "string" ? record.message : JSON.stringify(value),
     data: record.data
   };
-}
-
-export function describeError(error: unknown): string {
-  if (error instanceof Error) {
-    return error.message;
-  }
-  return String(error);
 }

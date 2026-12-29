@@ -69,6 +69,7 @@ import type {
 } from "@orquester/api/agent-chat";
 import { SESSION_TOOLS_SERVER_NAME, isSessionToolsServerName } from "@orquester/api/agent-chat";
 
+import { errorText } from "../../../error-text.ts";
 import type {
   AdapterContext,
   AdapterMcpTool,
@@ -144,7 +145,6 @@ import {
   CodexRequestRefusal,
   CodexRequestWithdrawn,
   CodexRpcError,
-  describeError,
   isNoActiveTurnError,
   type CodexServerRequest
 } from "./protocol.ts";
@@ -517,7 +517,7 @@ export class CodexSession {
     this.frames = new McpAppFrameHold((error) => {
       options.context.logger.error("codex: a held frame failed", {
         threadId: options.threadId,
-        error: describeError(error)
+        error: errorText(error)
       });
     });
     this.modelSelection = options.modelSelection;
@@ -618,7 +618,7 @@ export class CodexSession {
       .catch((error: unknown) => {
         this.options.context.logger.error("codex: exit handling failed", {
           threadId: this.threadId,
-          error: describeError(error)
+          error: errorText(error)
         });
       });
 
@@ -644,7 +644,7 @@ export class CodexSession {
           this.emit({
             type: "runtime.warning",
             payload: {
-              message: `codex: unparseable line (${describeError(error)})`,
+              message: `codex: unparseable line (${errorText(error)})`,
               detail: line.slice(0, 500)
             }
           });
@@ -1324,7 +1324,7 @@ export class CodexSession {
     } catch (error) {
       this.options.context.logger.warn("codex: could not pause the goal before interrupting", {
         threadId: this.threadId,
-        error: describeError(goalCommandError(error))
+        error: errorText(goalCommandError(error))
       });
     }
   }
@@ -1468,7 +1468,7 @@ export class CodexSession {
       this.options.context.logger.warn("codex: could not apply the model picked with /goal", {
         threadId: this.threadId,
         model: selection.model,
-        error: describeError(goalCommandError(error))
+        error: errorText(goalCommandError(error))
       });
     }
   }
@@ -1595,7 +1595,7 @@ export class CodexSession {
         goalBudget("codex goal carry", CODEX_GOAL_COMMAND_MS)
       );
     } catch (error) {
-      const detail = describeError(goalCommandError(error));
+      const detail = errorText(goalCommandError(error));
       this.options.context.logger.warn("codex: could not carry the goal to this account", {
         threadId: this.threadId,
         error: detail
@@ -1667,7 +1667,7 @@ export class CodexSession {
       } catch (error) {
         this.options.context.logger.warn("codex: could not read the thread's MCP servers; Orquester's keeps the name `orquester`", {
           threadId: this.threadId,
-          error: describeError(error)
+          error: errorText(error)
         });
       }
       if (this.options.sessionTools !== undefined) {
@@ -1740,7 +1740,7 @@ export class CodexSession {
     } catch (error) {
       this.options.context.logger.warn("codex: could not read the thread's MCP servers; they run in the box as configured there", {
         threadId: this.threadId,
-        error: describeError(error)
+        error: errorText(error)
       });
       return;
     }
@@ -1787,7 +1787,7 @@ export class CodexSession {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
         this.options.context.logger.warn("codex: could not read this account's config.toml for the box's MCP servers", {
           threadId: this.threadId,
-          error: describeError(error)
+          error: errorText(error)
         });
       }
       return {};
@@ -1798,7 +1798,7 @@ export class CodexSession {
     } catch (error) {
       this.options.context.logger.warn("codex: this account's config.toml does not parse; the box's MCP server definitions are used", {
         threadId: this.threadId,
-        error: describeError(error)
+        error: errorText(error)
       });
       return {};
     }
@@ -1830,7 +1830,7 @@ export class CodexSession {
       );
     } catch (error) {
       throw new Error(
-        `This chat's Agent Profile could not be applied: Codex did not list its skills (${describeError(error)}), so the agent was not started.`
+        `This chat's Agent Profile could not be applied: Codex did not list its skills (${errorText(error)}), so the agent was not started.`
       );
     }
     const disabled = codexProfileSkillDisables(listed.data, profile);
@@ -1932,7 +1932,7 @@ export class CodexSession {
             message:
               "Could not resume this Codex conversation — a NEW, empty one was started instead. The old conversation may still be open in another tab.",
             class: "provider_error",
-            detail: describeError(error)
+            detail: errorText(error)
           }
         };
       }
@@ -1945,7 +1945,7 @@ export class CodexSession {
     ).catch((error: unknown) => {
       // Codex names the server whose settings it refused (`… in \`mcp_servers.<name>\``): say what
       // Orquester sent it for, and what to look at.
-      const detail = describeError(error);
+      const detail = errorText(error);
       if (/mcp_servers\./.test(detail)) {
         throw new Error(
           `Codex refused the MCP settings Orquester sent for this chat (${detail.trim()}). Orquester switches off, in its chats, MCP servers that point at Orquester; check that server's definition in your Codex config (or the project's .codex/config.toml), then send your message again.`

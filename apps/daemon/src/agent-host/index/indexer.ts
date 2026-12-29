@@ -85,11 +85,12 @@ import {
   startedTurns
 } from "@orquester/api/agent-chat";
 
+import { errorText } from "../../error-text.ts";
 import type { AdapterLogger, Clock } from "../adapter.ts";
 import type { EventPosition } from "../services.ts";
 import type { IndexedThreadMeta } from "./index.ts";
 import type { IndexedMarkerKind } from "./schema.ts";
-import { describeError, type SqliteDatabase } from "./sqlite.ts";
+import type { SqliteDatabase } from "./sqlite.ts";
 import { referencedTurnId } from "./turn-reference.ts";
 
 /** The longest text one FTS row indexes; a longer body is indexed by its head. */
@@ -782,7 +783,7 @@ export function createThreadIndexer(input: {
       logger.debug("agent-host: thread index could not fold a turn event", {
         threadId: memory.threadId,
         seq: event.seq,
-        error: describeError(error)
+        error: errorText(error)
       });
       return memory.turns;
     }

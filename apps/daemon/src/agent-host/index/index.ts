@@ -28,6 +28,7 @@ import type {
   ThreadSearchHit
 } from "@orquester/api/agent-chat";
 
+import { errorText } from "../../error-text.ts";
 import type { AdapterLogger } from "../adapter.ts";
 import { systemClock, type Clock } from "../orchestration/runtime-seams.ts";
 import type { EventPosition, EventsFromResult } from "../services.ts";
@@ -36,7 +37,6 @@ import { createThreadIndexQueries, type ThreadIndexQueries } from "./queries.ts"
 import {
   defaultSqliteDriver,
   defaultSqliteDriverError,
-  describeError,
   openIndexFile,
   removeIndexFiles,
   type SqliteDatabase
@@ -372,20 +372,20 @@ export function createThreadIndex(options: ThreadIndexOptions): ThreadIndex {
       if (attempt === 0) {
         logger.warn("agent-host: thread index does not fit this build; deleting and rebuilding it", {
           filePath: options.filePath,
-          error: describeError(error)
+          error: errorText(error)
         });
         try {
           removeIndexFiles(options.filePath);
         } catch (removeError) {
           logger.warn("agent-host: thread index could not be deleted; running without it", {
-            error: describeError(removeError)
+            error: errorText(removeError)
           });
           return createUnavailableThreadIndex();
         }
         continue;
       }
       logger.warn("agent-host: thread index could not prepare its statements; running without it", {
-        error: describeError(error)
+        error: errorText(error)
       });
       return createUnavailableThreadIndex();
     }
@@ -455,7 +455,7 @@ function createOpenThreadIndex(input: {
 
   const enqueue = (lane: Lane, task: () => void | Promise<void>): Promise<void> => {
     const run = lane.tail.then(task).catch((error: unknown) => {
-      logger.warn("agent-host: thread index task failed", { error: describeError(error) });
+      logger.warn("agent-host: thread index task failed", { error: errorText(error) });
     });
     lane.tail = run;
     return run;
@@ -477,7 +477,7 @@ function createOpenThreadIndex(input: {
         failing.add(meta.threadId);
         logger.warn("agent-host: thread index write failed", {
           threadId: meta.threadId,
-          error: describeError(error)
+          error: errorText(error)
         });
       }
     }
@@ -660,7 +660,7 @@ function createOpenThreadIndex(input: {
       try {
         cursor = indexer.cursor(threadId);
       } catch (error) {
-        logger.warn("agent-host: thread index read failed", { error: describeError(error) });
+        logger.warn("agent-host: thread index read failed", { error: errorText(error) });
         return "failed";
       }
       if ((cursor?.lastSeq ?? 0) >= logSeq) {
@@ -696,7 +696,7 @@ function createOpenThreadIndex(input: {
       } catch (error) {
         logger.warn("agent-host: thread index could not delete a thread", {
           threadId,
-          error: describeError(error)
+          error: errorText(error)
         });
       }
     },
@@ -814,7 +814,7 @@ function createOpenThreadIndex(input: {
       return query();
     } catch (error) {
       readFailures += 1;
-      logger.warn("agent-host: thread index read failed", { error: describeError(error) });
+      logger.warn("agent-host: thread index read failed", { error: errorText(error) });
       return fallback;
     }
   }

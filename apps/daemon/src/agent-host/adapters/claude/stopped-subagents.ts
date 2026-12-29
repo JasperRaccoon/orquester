@@ -22,6 +22,7 @@ import { randomUUID } from "node:crypto";
 import { promises as fs } from "node:fs";
 import * as nodePath from "node:path";
 
+import { errorText } from "../../../error-text.ts";
 import { locateClaudeTranscript } from "./goal-transcript.ts";
 
 const STOPPED_BY_USER_KEY = "stoppedByUser";
@@ -54,7 +55,7 @@ export async function clearSubagentStopMarkers(input: {
     names = await fs.readdir(dir);
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
-    if (code !== "ENOENT" && code !== "ENOTDIR") result.problems.push({ path: dir, reason: reasonOf(error) });
+    if (code !== "ENOENT" && code !== "ENOTDIR") result.problems.push({ path: dir, reason: errorText(error) });
     return result;
   }
   for (const name of names.filter((entry) => META_FILE_RE.test(entry)).sort()) {
@@ -62,7 +63,7 @@ export async function clearSubagentStopMarkers(input: {
     try {
       if (await clearOne(path)) result.cleared.push(name);
     } catch (error) {
-      result.problems.push({ path, reason: reasonOf(error) });
+      result.problems.push({ path, reason: errorText(error) });
     }
   }
   return result;
@@ -79,7 +80,7 @@ async function clearOne(path: string): Promise<boolean> {
   try {
     doc = JSON.parse(text);
   } catch (error) {
-    throw new Error(`not valid JSON (${reasonOf(error)})`);
+    throw new Error(`not valid JSON (${errorText(error)})`);
   }
   if (doc === null || typeof doc !== "object" || Array.isArray(doc)) throw new Error("not a JSON object");
   if (!Object.hasOwn(doc, STOPPED_BY_USER_KEY)) return false;
@@ -102,8 +103,4 @@ async function clearOne(path: string): Promise<boolean> {
     throw error;
   }
   return true;
-}
-
-function reasonOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
