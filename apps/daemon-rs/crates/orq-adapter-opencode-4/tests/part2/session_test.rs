@@ -359,6 +359,21 @@ async fn command_waits_for_its_receipt() {
     pending.await.unwrap();
 }
 
+/// stopping the session while a native command waits for its message ends the turn once, with no error
+#[rt::test(paused)]
+async fn stop_during_a_commands_submit_ends_the_turn_once() {
+    let harness = Harness::new();
+    harness.fake.commands.replace(vec![json!({ "name": "fixture" })]);
+    let session = harness.start().await;
+    harness.fake.once(format!("POST /session/{}/command", session.session_id()), std::future::pending);
+    let sending = session.send_turn(turn("/fixture hello"));
+    harness.wait_for_request("POST", "/command").await;
+    stop(&session, "tab closed").await;
+    sending.await.unwrap_err();
+    assert_eq!(rows(&harness.of_type("turn.completed"), &["payload.state"]), ["interrupted"]);
+    assert!(harness.of_type("runtime.error").is_empty());
+}
+
 /// a name that is NOT in `command.list` falls through to an ordinary prompt
 #[rt::test(paused)]
 async fn unlisted_command_is_a_prompt() {
@@ -515,14 +530,13 @@ async fn rollback_forks_and_repoints() {
     // Rewinding one turn removes m3/m4, so the fork must keep exactly m1+m2.
     harness.fake.fork_messages.replace(vec![message("f1", "user"), message("f2", "assistant")]);
     let before = session.session_id();
-    let snapshot = session.rollback_thread(cut("m4", &["m2"])).await.unwrap();
+    session.rollback_thread(cut("m4", &["m2"])).await.unwrap();
     assert_ne!(session.session_id(), before, "the fork becomes the thread's session");
     assert_eq!(session.resume_cursor().session_id, session.session_id());
     assert_eq!(harness.fake.body_of("POST", &format!("/session/{before}/fork"))["messageID"], "m3");
     let ruled = harness.fake.requests.borrow().iter().any(|request| request.method == "PATCH" && request.path.contains("ses_fork"));
     assert!(ruled, "the fork gets the ruleset");
     assert!(!harness.of_type("thread.started").is_empty());
-    assert_eq!(snapshot.turns.len(), 1);
 }
 
 /// rollback refuses when the fork did not preserve the boundary
@@ -573,11 +587,12 @@ async fn rollback_forks_at_the_named_turn() {
     // (the session went on elsewhere) would put a count-based cut at msg_p3.
     three_exchanges(&harness);
     let before = session.session_id();
-    let snapshot = session.rollback_thread(cut("msg_a2", &["msg_a1"])).await.unwrap();
+    session.rollback_thread(cut("msg_a2", &["msg_a1"])).await.unwrap();
     let fork = harness.fake.body_of("POST", &format!("/session/{before}/fork"));
     assert_eq!(fork["messageID"], "msg_p2", "the fork lands on the prompt that opens the named turn");
     assert_ne!(session.session_id(), before, "the fork becomes the thread's session");
-    assert_eq!(snapshot.turns.len(), 1, "exactly the first exchange survives");
+    let kept = rows(&harness.fake.messages_of(&session.session_id()), &["info.role"]);
+    assert_eq!(kept, ["user", "assistant"], "exactly the first exchange survives");
 }
 
 /// a live turn is named by the prompt that opened it, so a rewind finds it again
@@ -2561,9 +2576,7 @@ async fn answers_prefer_ids_then_headers_then_text() {
 
 // --- the ancestry probe is capped, and released ---
 //
-// The server is per **project**, so this thread's `GET /event` also carries every co-tenant thread's frames. T3 could retry an unresolved `*.asked`
-// ancestry walk forever because its server was per *thread* and a foreign frame could not arrive; here it can, and an uncapped chain meant one live poll per
-// foreign ask for the rest of the session's life, with a map key that was never released.
+// The server is per project: this thread's `GET /event` also carries other threads' frames, so an ancestry probe must be capped and its map key released.
 
 /// Every timer the session may still hold falls due.
 async fn all_timers() {
@@ -2739,7 +2752,6 @@ fn session_tools_launch() -> (OpenCodeSessionToolsLaunch, Rc<Cell<bool>>) {
         url: "http://127.0.0.1:4711/mcp".to_owned(),
         authorization: "Bearer cred-thread-1-0123456789".to_owned(),
         instructions: "## Orquester\n\nTest toolkit.".to_owned(),
-        deny: None,
         names: None,
         revoke: Rc::new(move || flag.set(true)),
         bridge: None,

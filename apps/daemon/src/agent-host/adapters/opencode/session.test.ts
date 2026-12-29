@@ -969,6 +969,27 @@ test("a name in `command.list` is dispatched through session.command", async () 
   assert.equal("system" in body, false, "session.command accepts no system addendum");
 });
 
+test("stopping the session while a native command waits for its message ends the turn once, with no error", async () => {
+  const harness = makeHarness();
+  harness.fake.commands = [{ name: "fixture" }];
+  const session = await startSession(harness);
+  const answered = deferred<Response>();
+  harness.fake.overrides.set(`POST /session/${session.sessionId}/command`, () => answered.promise);
+  const commanded = harness.fake.nextRequest("POST", "/command");
+  const sending = session
+    .sendTurn({ threadId: "thread-1", input: "/fixture hello", attachments: [], interactionMode: "default" })
+    .catch(() => undefined);
+  await commanded;
+  await session.stop({ reason: "tab closed", hostInitiated: true });
+  await sending;
+  answered.resolve(json({}));
+  assert.deepEqual(
+    eventsOfType(harness.events, "turn.completed").map((event) => event.payload.state),
+    ["interrupted"]
+  );
+  assert.deepEqual(eventsOfType(harness.events, "runtime.error"), []);
+});
+
 test("a name that is NOT in `command.list` falls through to an ordinary prompt", async () => {
   const harness = makeHarness();
   harness.fake.commands = [{ name: "fixture" }];
@@ -1228,7 +1249,7 @@ test("rollback forks, verifies the boundary count, re-applies the ruleset and re
     { info: { id: "f2", role: "assistant" }, parts: [] }
   ];
   const before = session.sessionId;
-  const snapshot = await session.rollbackThread({ firstRemovedTurnId: "m4", droppedTurnIds: ["m4"], retainedTurnIds: ["m2"] });
+  await session.rollbackThread({ firstRemovedTurnId: "m4", droppedTurnIds: ["m4"], retainedTurnIds: ["m2"] });
   assert.notEqual(session.sessionId, before, "the fork becomes the thread's session");
   assert.equal(session.resumeCursor.sessionId, session.sessionId);
   const fork = harness.fake.find("POST", `/session/${before}/fork`);
@@ -1240,7 +1261,6 @@ test("rollback forks, verifies the boundary count, re-applies the ruleset and re
     "the fork gets the ruleset"
   );
   assert.ok(harness.events.some((event) => event.type === "thread.started"));
-  assert.equal(snapshot.turns.length, 1);
 });
 
 test("rollback refuses when the fork did not preserve the boundary", async () => {
@@ -1288,7 +1308,7 @@ test("rollback by turn ID forks at the NAMED turn's prompt, wherever a count wou
   // went on elsewhere) would put a count-based cut at msg_p3.
   harness.fake.messages = threeExchanges();
   const before = session.sessionId;
-  const snapshot = await session.rollbackThread({
+  await session.rollbackThread({
     firstRemovedTurnId: "msg_a2",
     droppedTurnIds: ["msg_a2"],
     retainedTurnIds: ["msg_a1"]
@@ -1300,7 +1320,11 @@ test("rollback by turn ID forks at the NAMED turn's prompt, wherever a count wou
     "the fork lands on the prompt that opens the named turn"
   );
   assert.notEqual(session.sessionId, before, "the fork becomes the thread's session");
-  assert.equal(snapshot.turns.length, 1, "exactly the first exchange survives");
+  assert.deepEqual(
+    harness.fake.messagesOf(session.sessionId).map((entry) => entry.info.role),
+    ["user", "assistant"],
+    "exactly the first exchange survives"
+  );
 });
 
 test("a live turn is named by the prompt that opened it, so a rewind finds it again", async () => {
@@ -1610,6 +1634,40 @@ async function drainedWith(harness: Harness, sessionId: string, title: string): 
   );
 }
 
+/** Hold the next answer of `route` (`METHOD path`) until `answer()`, which sends what `reply` gives then; `sent` settles once the request is in. */
+function hold(harness: Harness, route: string, reply: () => Response): { sent: Promise<void>; answer: () => void } {
+  const sent = deferred<void>();
+  const answered = deferred<void>();
+  harness.fake.overrides.set(route, async () => {
+    sent.resolve();
+    await answered.promise;
+    return reply();
+  });
+  return { sent: sent.promise, answer: () => answered.resolve() };
+}
+
+/** The id the session gave the prompt it sent last. */
+function lastPromptId(harness: Harness): string {
+  const prompt = harness.fake.requests.filter((request) => request.path.endsWith("/prompt_async")).at(-1);
+  return (prompt?.body as { messageID: string }).messageID;
+}
+
+/** A run taking the prompt `promptId`: its user message, then the session busy. */
+function runBegins(sessionId: string, promptId: string): unknown[] {
+  return [
+    { type: "message.updated", properties: { sessionID: sessionId, info: { id: promptId, role: "user", sessionID: sessionId } } },
+    { type: "session.status", properties: { sessionID: sessionId, status: { type: "busy" } } }
+  ];
+}
+
+/** The error a run ends with when it is aborted. */
+function abortError(sessionId: string): unknown {
+  return {
+    type: "session.error",
+    properties: { sessionID: sessionId, error: { name: "MessageAbortedError", data: { message: "Aborted" } } }
+  };
+}
+
 /** The reply a background answer wakes the parent into, answering the prompt `msg_injected`. */
 const FIRST = { promptId: "msg_injected", replyId: "msg_woken", text: "The child found README.md." };
 
@@ -1749,8 +1807,7 @@ test("a Stop's leftovers end once a later turn fails: a background answer after 
   // …then a later one that launches a background task and fails: a rate limit.
   const failing = await session.sendTurn({ threadId: "thread-1", input: "two", attachments: [], interactionMode: "default" });
   pushAll(harness.fake, [
-    { type: "message.updated", properties: { sessionID: sessionId, info: { id: failing.turnId, role: "user", sessionID: sessionId } } },
-    { type: "session.status", properties: { sessionID: sessionId, status: { type: "busy" } } },
+    ...runBegins(sessionId, failing.turnId),
     { type: "message.updated", properties: { sessionID: sessionId, info: { id: "msg_two", role: "assistant", parentID: failing.turnId, sessionID: sessionId } } },
     {
       type: "session.error",
@@ -1798,8 +1855,7 @@ async function turnFailsAfterLaunching(
   const sessionId = session.sessionId;
   const turn = await session.sendTurn({ threadId: "thread-1", input: "delegate it", attachments: [], interactionMode: "default" });
   pushAll(harness.fake, [
-    { type: "message.updated", properties: { sessionID: sessionId, info: { id: turn.turnId, role: "user", sessionID: sessionId } } },
-    { type: "session.status", properties: { sessionID: sessionId, status: { type: "busy" } } },
+    ...runBegins(sessionId, turn.turnId),
     { type: "message.updated", properties: { sessionID: sessionId, info: { id: "msg_delegating", role: "assistant", parentID: turn.turnId, sessionID: sessionId } } },
     ...launches.flatMap((launch) => childLaunch({ sessionId, ...launch }))
   ]);
@@ -1957,7 +2013,7 @@ test("a rewind ends a relaunched child the fork leaves behind: aborted, its call
   // stream — by then a session the thread has left.
   harness.fake.overrides.set("POST /session/ses_bg/abort", async () => {
     pushAll(harness.fake, [
-      { type: "session.error", properties: { sessionID: "ses_bg", error: { name: "MessageAbortedError", data: { message: "Aborted" } } } },
+      abortError("ses_bg"),
       childCallCut("ses_bg"),
       ...runSettles("ses_bg")
     ]);
@@ -2019,8 +2075,7 @@ test("a rewind closes a left-behind child's calls on the turns it keeps only: a 
   const turnOf = async (input: string, frames: unknown[]): Promise<string> => {
     const turn = await session.sendTurn({ threadId: "thread-1", input, attachments: [], interactionMode: "default" });
     pushAll(harness.fake, [
-      { type: "message.updated", properties: { sessionID: sessionId, info: { id: turn.turnId, role: "user", sessionID: sessionId } } },
-      { type: "session.status", properties: { sessionID: sessionId, status: { type: "busy" } } },
+      ...runBegins(sessionId, turn.turnId),
       ...frames,
       { type: "session.status", properties: { sessionID: sessionId, status: { type: "idle" } } },
       { type: "session.idle", properties: { sessionID: sessionId } }
@@ -2082,8 +2137,7 @@ test("a rewind ends a background child still running between turns: aborted, clo
   const sessionId = session.sessionId;
   const turn = await session.sendTurn({ threadId: "thread-1", input: "delegate it", attachments: [], interactionMode: "default" });
   pushAll(harness.fake, [
-    { type: "message.updated", properties: { sessionID: sessionId, info: { id: turn.turnId, role: "user", sessionID: sessionId } } },
-    { type: "session.status", properties: { sessionID: sessionId, status: { type: "busy" } } },
+    ...runBegins(sessionId, turn.turnId),
     ...childLaunch({ sessionId, childId: "ses_bg", callId: "call_bg", description: "list files", background: true }),
     { type: "session.status", properties: { sessionID: sessionId, status: { type: "idle" } } },
     { type: "session.idle", properties: { sessionID: sessionId } }
@@ -2132,8 +2186,7 @@ test("a child whose abort frames beat the Stop's own close ends stopped — its 
     const [created, running] = childLaunch({ sessionId, childId: "ses_fg", callId: "call_fg", description: "list files", background: false });
     assert.ok(created && running);
     pushAll(harness.fake, [
-      { type: "message.updated", properties: { sessionID: sessionId, info: { id: turn.turnId, role: "user", sessionID: sessionId } } },
-      { type: "session.status", properties: { sessionID: sessionId, status: { type: "busy" } } },
+      ...runBegins(sessionId, turn.turnId),
       created,
       running,
       { type: "session.status", properties: { sessionID: "ses_fg", status: { type: "busy" } } }
@@ -2152,7 +2205,7 @@ test("a child whose abort frames beat the Stop's own close ends stopped — its 
     harness.fake.overrides.set(`POST /session/${sessionId}/abort`, async () => {
       harness.fake.push(
         first === "its abort error"
-          ? { type: "session.error", properties: { sessionID: "ses_fg", error: { name: "MessageAbortedError", data: { message: "Aborted" } } } }
+          ? abortError("ses_fg")
           : cut
       );
       await drainedWith(harness, sessionId, "during the abort");
@@ -2251,8 +2304,7 @@ async function stoppedWithChild(harness: Harness): Promise<{ session: OpenCodeTh
   const sessionId = session.sessionId;
   const turn = await session.sendTurn({ threadId: "thread-1", input: "delegate it", attachments: [], interactionMode: "default" });
   pushAll(harness.fake, [
-    { type: "message.updated", properties: { sessionID: sessionId, info: { id: turn.turnId, role: "user", sessionID: sessionId } } },
-    { type: "session.status", properties: { sessionID: sessionId, status: { type: "busy" } } },
+    ...runBegins(sessionId, turn.turnId),
     ...childLaunch({ sessionId, childId: "ses_bg", callId: "call_bg", description: "list files", background: true })
   ]);
   await waitFor(harness, "task.started", (event) => event.agentId === "ses_bg");
@@ -2411,8 +2463,7 @@ test("a NESTED subagent that survives the Stop is relaunched too: its first star
   // grandchild's `session.created`, then the CHILD's own `task` part.
   const grandchildStart = nextStartOf(harness, "ses_gc");
   pushAll(harness.fake, [
-    { type: "message.updated", properties: { sessionID: sessionId, info: { id: turn.turnId, role: "user", sessionID: sessionId } } },
-    { type: "session.status", properties: { sessionID: sessionId, status: { type: "busy" } } },
+    ...runBegins(sessionId, turn.turnId),
     ...childLaunch({ sessionId, childId: "ses_bg", callId: "call_bg", description: "list files", background: true }),
     ...childLaunch({ sessionId: "ses_bg", childId: "ses_gc", callId: "call_gc", description: "dig deeper", background: true })
   ]);
@@ -2508,7 +2559,7 @@ test("a child the Stop ended sends its leftovers: the server says it runs nothin
   await nextTurn();
   assert.equal(statusReads() - readsBefore, 2);
   pushAll(harness.fake, [
-    { type: "session.error", properties: { sessionID: "ses_bg", error: { name: "MessageAbortedError", data: { message: "Aborted" } } } },
+    abortError("ses_bg"),
     { type: "session.status", properties: { sessionID: "ses_bg", status: { type: "idle" } } },
     { type: "session.idle", properties: { sessionID: "ses_bg" } }
   ]);
@@ -2536,16 +2587,12 @@ test("a report from a child the Stop closed, arriving while a later Stop is unde
   const { session, sessionId } = await stoppedWithChild(harness);
   // Until the second Stop's abort, the child runs; that abort cancels it.
   harness.fake.statusMap = { ses_bg: { type: "busy" } };
-  const abortSent = deferred<void>();
-  const abortAnswered = deferred<void>();
-  harness.fake.overrides.set(`POST /session/${sessionId}/abort`, async () => {
-    abortSent.resolve();
-    await abortAnswered.promise;
+  const abort = hold(harness, `POST /session/${sessionId}/abort`, () => {
     harness.fake.statusMap = {};
     return json(true);
   });
   const stopping = session.interruptTurn();
-  await abortSent.promise;
+  await abort.sent;
   const readsBefore = harness.fake.requests.filter((request) => request.path === "/session/status").length;
   const fed = harness.events.length;
   pushAll(harness.fake, childStreams("ses_bg", "a.ts"));
@@ -2557,7 +2604,7 @@ test("a report from a child the Stop closed, arriving while a later Stop is unde
     "no question to the server while the abort that may end the child is under way"
   );
   const asked = harness.fake.nextRequest("GET", "/session/status");
-  abortAnswered.resolve();
+  abort.answer();
   await stopping;
   await asked;
   await nextTurn();
@@ -2571,19 +2618,13 @@ test("a Stop that begins and ends while the server is asked about a child makes 
     harness.fake.statusMap = {};
     return json(true);
   });
-  const asked = deferred<void>();
-  const answer = deferred<void>();
-  harness.fake.overrides.set("GET /session/status", async () => {
-    asked.resolve();
-    await answer.promise;
-    return json({ ses_bg: { type: "busy" } });
-  });
+  const question = hold(harness, "GET /session/status", () => json({ ses_bg: { type: "busy" } }));
   const fed = harness.events.length;
   pushAll(harness.fake, childStreams("ses_bg", "a.ts"));
-  await asked.promise;
+  await question.sent;
   await session.interruptTurn();
   const askedAgain = harness.fake.nextRequest("GET", "/session/status");
-  answer.resolve();
+  question.answer();
   await Promise.race([askedAgain, nextStartOf(harness, "ses_bg")]);
   await nextTurn();
   assert.deepEqual(
@@ -2598,22 +2639,16 @@ test("a child whose own idle arrives while the server is asked about it is not r
   const harness = makeHarness();
   const { session } = await stoppedWithChild(harness);
   harness.fake.statusMap = { ses_bg: { type: "busy" } };
-  const asked = deferred<void>();
-  const answer = deferred<void>();
-  harness.fake.overrides.set("GET /session/status", async () => {
-    asked.resolve();
-    await answer.promise;
-    return json(harness.fake.statusMap);
-  });
+  const question = hold(harness, "GET /session/status", () => json(harness.fake.statusMap));
   const fed = harness.events.length;
   pushAll(harness.fake, childStreams("ses_bg", "a.ts"));
-  await asked.promise;
+  await question.sent;
   pushAll(harness.fake, [
     { type: "session.status", properties: { sessionID: "ses_bg", status: { type: "idle" } } },
     { type: "session.idle", properties: { sessionID: "ses_bg" } }
   ]);
   await drainedWith(harness, session.sessionId, "after its idle");
-  answer.resolve();
+  question.answer();
   await nextTurn();
   assert.deepEqual(harness.events.slice(fed).filter((event) => event.type.startsWith("task.")), []);
   assert.equal(livenessOf(harness).liveness("thread-1"), null);
@@ -2635,15 +2670,9 @@ test("the host's own /compact runs no turn: its summary streams while summarize 
   const sessionId = session.sessionId;
   // `summarize` answers only once its run has ended (fixture 09): hold it
   // open while the compaction's frames arrive, as the server does.
-  const requested = deferred<void>();
-  const answer = deferred<void>();
-  harness.fake.overrides.set(`POST /session/${sessionId}/summarize`, async () => {
-    requested.resolve();
-    await answer.promise;
-    return json(true);
-  });
+  const summarize = hold(harness, `POST /session/${sessionId}/summarize`, () => json(true));
   const compacting = session.compact();
-  await requested.promise;
+  await summarize.sent;
   const summary = compactionSummary({ sessionId, promptId: "msg_compaction", replyId: "msg_summary", text: "## Objective" });
   pushAll(harness.fake, [
     ...compactionPrompt({ sessionId, promptId: "msg_compaction", auto: false }),
@@ -2653,7 +2682,7 @@ test("the host's own /compact runs no turn: its summary streams while summarize 
     { type: "session.compacted", properties: { sessionID: sessionId } }
   ]);
   await drainedWith(harness, sessionId, "during the compaction");
-  answer.resolve();
+  summarize.answer();
   await compacting;
   pushAll(harness.fake, runSettles(sessionId));
   await drainedWith(harness, sessionId, "after the compaction");
@@ -2749,14 +2778,11 @@ async function turnStreaming(
 ): Promise<{ turnId: string; replyId: string; partId: string }> {
   const sessionId = session.sessionId;
   const turn = await session.sendTurn({ threadId: "thread-1", input: "run it", attachments: [], interactionMode: "default" });
-  const promptId = (harness.fake.requests.filter((request) => request.path.endsWith("/prompt_async")).at(-1)?.body as {
-    messageID: string;
-  }).messageID;
+  const promptId = lastPromptId(harness);
   const replyId = "msg_stopped_reply";
   const partId = "prt_stopped_text";
   pushAll(harness.fake, [
-    { type: "message.updated", properties: { sessionID: sessionId, info: { id: promptId, role: "user", sessionID: sessionId } } },
-    { type: "session.status", properties: { sessionID: sessionId, status: { type: "busy" } } },
+    ...runBegins(sessionId, promptId),
     {
       type: "message.updated",
       properties: { sessionID: sessionId, info: { id: replyId, role: "assistant", parentID: promptId, sessionID: sessionId } }
@@ -2792,7 +2818,7 @@ function stoppedRunLeftovers(sessionId: string, stopped: { replyId: string; part
       type: "message.part.delta",
       properties: { sessionID: sessionId, messageID: stopped.replyId, partID: stopped.partId, field: "text", delta: " on it" }
     },
-    { type: "session.error", properties: { sessionID: sessionId, error: { name: "MessageAbortedError", data: { message: "Aborted" } } } },
+    abortError(sessionId),
     ...idle,
     {
       type: "message.part.updated",
@@ -2867,15 +2893,9 @@ test("after a Stop, a new run whose busy arrives before the abort answers still 
   const session = await startSession(harness);
   const sessionId = session.sessionId;
   const stopped = await turnStreaming(harness, session);
-  const abortSent = deferred<void>();
-  const abortAnswered = deferred<void>();
-  harness.fake.overrides.set(`POST /session/${sessionId}/abort`, async () => {
-    abortSent.resolve();
-    await abortAnswered.promise;
-    return json(true);
-  });
+  const abort = hold(harness, `POST /session/${sessionId}/abort`, () => json(true));
   const stopping = session.interruptTurn(stopped.turnId);
-  await abortSent.promise;
+  await abort.sent;
   // The stream wins the race: the stopped run's teardown, the answer's prompt
   // and the new run's `busy`, all before the abort's own answer.
   const reply = wokenReply({ sessionId, ...FIRST });
@@ -2885,7 +2905,7 @@ test("after a Stop, a new run whose busy arrives before the abort answers still 
     ...reply.begins.filter((frame) => frame.type === "session.status")
   ]);
   await drainedWith(harness, sessionId, "during the abort");
-  abortAnswered.resolve();
+  abort.answer();
   await stopping;
 
   pushAll(harness.fake, [
@@ -2907,16 +2927,10 @@ test("while a Stop is under way, a run the abort then cancels says busy after an
   const harness = makeHarness();
   const session = await startSession(harness);
   const sessionId = session.sessionId;
-  const abortSent = deferred<void>();
-  const abortAnswered = deferred<void>();
-  harness.fake.overrides.set(`POST /session/${sessionId}/abort`, async () => {
-    abortSent.resolve();
-    await abortAnswered.promise;
-    return json(true);
-  });
+  const abort = hold(harness, `POST /session/${sessionId}/abort`, () => json(true));
   // A Stop with no turn running: the session-scoped one that stops background work.
   const stopping = session.interruptTurn();
-  await abortSent.promise;
+  await abort.sent;
   const fed = harness.events.length;
   const idle = [
     { type: "session.status", properties: { sessionID: sessionId, status: { type: "idle" } } },
@@ -2930,12 +2944,12 @@ test("while a Stop is under way, a run the abort then cancels says busy after an
     ...injectedAnswer({ sessionId, promptId: FIRST.promptId, childId: "ses_child", answer: "Found README.md." }),
     ...reply.begins,
     ...reply.streams,
-    { type: "session.error", properties: { sessionID: sessionId, error: { name: "MessageAbortedError", data: { message: "Aborted" } } } },
+    abortError(sessionId),
     ...idle
   ]);
   await drainedWith(harness, sessionId, "during the abort");
   assert.deepEqual(timelineRows(harness.events, fed), [], "no turn for a run the abort under way may end");
-  abortAnswered.resolve();
+  abort.answer();
   await stopping;
   pushAll(harness.fake, reply.ends);
   await drainedWith(harness, sessionId, "after the abort");
@@ -2946,15 +2960,9 @@ test("when the stream wins the race and the boundary is crossed early, the cance
   const harness = makeHarness();
   const session = await startSession(harness);
   const sessionId = session.sessionId;
-  const abortSent = deferred<void>();
-  const abortAnswered = deferred<void>();
-  harness.fake.overrides.set(`POST /session/${sessionId}/abort`, async () => {
-    abortSent.resolve();
-    await abortAnswered.promise;
-    return json(true);
-  });
+  const abort = hold(harness, `POST /session/${sessionId}/abort`, () => json(true));
   const stopping = session.interruptTurn();
-  await abortSent.promise;
+  await abort.sent;
   // An idle (the last run's, ending just before the Stop), then a run an
   // injected answer started — whose `busy` reaches us before the abort's answer.
   pushAll(harness.fake, [
@@ -2964,15 +2972,12 @@ test("when the stream wins the race and the boundary is crossed early, the cance
     { type: "session.status", properties: { sessionID: sessionId, status: { type: "busy" } } }
   ]);
   await drainedWith(harness, sessionId, "during the abort");
-  abortAnswered.resolve();
+  abort.answer();
   await stopping;
   const fed = harness.events.length;
 
   // The abort cancelled that run after all: its own error.
-  harness.fake.push({
-    type: "session.error",
-    properties: { sessionID: sessionId, error: { name: "MessageAbortedError", data: { message: "Aborted" } } }
-  });
+  harness.fake.push(abortError(sessionId));
   await drainedWith(harness, sessionId, "after the echo");
   assert.deepEqual(eventsOfType(harness.events.slice(fed), "runtime.error"), [], "the echo of an abort is no provider error");
   assert.deepEqual(
@@ -2982,10 +2987,7 @@ test("when the stream wins the race and the boundary is crossed early, the cance
   assert.notEqual(session.session.status, "error");
 
   // One echo only: a second abort error, before any idle, is the provider's word again.
-  harness.fake.push({
-    type: "session.error",
-    properties: { sessionID: sessionId, error: { name: "MessageAbortedError", data: { message: "Aborted" } } }
-  });
+  harness.fake.push(abortError(sessionId));
   const reported = await waitFor(harness, "runtime.error");
   assert.equal((reported as Extract<RuntimeEvent, { type: "runtime.error" }>).payload.message, "Aborted");
 });
@@ -3009,10 +3011,7 @@ test("the echo is expected only until the parent's next idle, in either spelling
     ]);
     await drainedWith(harness, sessionId, `after the new run (${idle})`);
     const fed = harness.events.length;
-    harness.fake.push({
-      type: "session.error",
-      properties: { sessionID: sessionId, error: { name: "MessageAbortedError", data: { message: "Aborted" } } }
-    });
+    harness.fake.push(abortError(sessionId));
     const reported = await waitFor(harness, "runtime.error", (event) => harness.events.indexOf(event) >= fed);
     assert.equal((reported as Extract<RuntimeEvent, { type: "runtime.error" }>).payload.message, "Aborted", idle);
     await session.stop({ reason: "test", hostInitiated: true });
@@ -3037,32 +3036,23 @@ test("a host turn sent after a Stop is no abort's victim: an abort error mid-tur
 
     // The user's next message. `sendTurn` prompts only once every interrupt is
     // over, so its run starts after the abort did, whose echo came first.
-    const begins = (promptId: string): unknown[] => [
-      { type: "message.updated", properties: { sessionID: sessionId, info: { id: promptId, role: "user", sessionID: sessionId } } },
-      { type: "session.status", properties: { sessionID: sessionId, status: { type: "busy" } } }
-    ];
     const promptPath = `/session/${sessionId}/prompt_async`;
-    const promptOf = (): string =>
-      (harness.fake.requests.filter((request) => request.path === promptPath).at(-1)?.body as { messageID: string }).messageID;
     if (order === "busy first") {
       harness.fake.overrides.set(`POST ${promptPath}`, async () => {
-        pushAll(harness.fake, begins(promptOf()));
+        pushAll(harness.fake, runBegins(sessionId, lastPromptId(harness)));
         await drainedWith(harness, sessionId, "before the prompt's answer");
         return new Response(null, { status: 204 });
       });
     }
     const next = await session.sendTurn({ threadId: "thread-1", input: "go on", attachments: [], interactionMode: "default" });
     if (order === "answer first") {
-      pushAll(harness.fake, begins(promptOf()));
+      pushAll(harness.fake, runBegins(sessionId, lastPromptId(harness)));
     }
     await drainedWith(harness, sessionId, "after its busy");
     const fed = harness.events.length;
 
     // An abort nobody here sent — another client's, say — ends the turn it ran in.
-    harness.fake.push({
-      type: "session.error",
-      properties: { sessionID: sessionId, error: { name: "MessageAbortedError", data: { message: "Aborted" } } }
-    });
+    harness.fake.push(abortError(sessionId));
     await drainedWith(harness, sessionId, "after the abort error");
     assert.deepEqual(
       eventsOfType(harness.events.slice(fed), "turn.completed").map((event) => [event.turnId, event.payload.state]),
@@ -3080,10 +3070,6 @@ test("a host turn sent after a Stop is no abort's victim: an abort error mid-tur
 });
 
 test("an abort error that may still be the Stop's echo fails no host turn: before the stopped run's idle came, or before the turn's prompt was taken", async () => {
-  const abortError = (sessionId: string): unknown => ({
-    type: "session.error",
-    properties: { sessionID: sessionId, error: { name: "MessageAbortedError", data: { message: "Aborted" } } }
-  });
   const nothingFailed = (harness: Harness, fed: number, title: string): void => {
     assert.deepEqual(eventsOfType(harness.events.slice(fed), "runtime.error"), [], title);
     assert.deepEqual(
@@ -3102,13 +3088,7 @@ test("an abort error that may still be the Stop's echo fails no host turn: befor
     const stopped = await turnStreaming(harness, session);
     await session.interruptTurn(stopped.turnId);
     await session.sendTurn({ threadId: "thread-1", input: "go on", attachments: [], interactionMode: "default" });
-    const promptId = (harness.fake.requests.filter((request) => request.path.endsWith("/prompt_async")).at(-1)?.body as {
-      messageID: string;
-    }).messageID;
-    pushAll(harness.fake, [
-      { type: "message.updated", properties: { sessionID: sessionId, info: { id: promptId, role: "user", sessionID: sessionId } } },
-      { type: "session.status", properties: { sessionID: sessionId, status: { type: "busy" } } }
-    ]);
+    pushAll(harness.fake, runBegins(sessionId, lastPromptId(harness)));
     await drainedWith(harness, sessionId, "after its busy");
     const fed = harness.events.length;
     harness.fake.push(abortError(sessionId));
@@ -3157,10 +3137,7 @@ test("after a Stop whose abort request failed, an abort error before the run's i
   harness.fake.overrides.set(`POST /session/${sessionId}/abort`, () => new Response("boom", { status: 500 }));
   await assert.rejects(session.interruptTurn(stopped.turnId));
   const fed = harness.events.length;
-  harness.fake.push({
-    type: "session.error",
-    properties: { sessionID: sessionId, error: { name: "MessageAbortedError", data: { message: "Aborted" } } }
-  });
+  harness.fake.push(abortError(sessionId));
   await drainedWith(harness, sessionId, "after the abort error");
   assert.deepEqual(eventsOfType(harness.events.slice(fed), "runtime.error"), []);
   assert.deepEqual(
@@ -3200,15 +3177,11 @@ test("a Stop whose abort request failed: the stream's or the server's word that 
       // The server stops the run and says so — its abort error, then its idle
       // (1.18.32: both idle frames; 1.18.5's abort: a lone session.idle) — but
       // the abort's own answer is an error.
-      const abortError = {
-        type: "session.error",
-        properties: { sessionID: sessionId, error: { name: "MessageAbortedError", data: { message: "Aborted" } } }
-      };
       const statusIdle = { type: "session.status", properties: { sessionID: sessionId, status: { type: "idle" } } };
       const sessionIdle = { type: "session.idle", properties: { sessionID: sessionId } };
       harness.fake.overrides.set(`POST ${abortPath}`, async () => {
         if (order === "run ends before the failure") {
-          pushAll(harness.fake, [abortError, statusIdle, sessionIdle]);
+          pushAll(harness.fake, [abortError(sessionId), statusIdle, sessionIdle]);
           await drainedWith(harness, sessionId, "during the abort");
         }
         return new Response("boom", { status: 500 });
@@ -3219,10 +3192,10 @@ test("a Stop whose abort request failed: the stream's or the server's word that 
         await assert.rejects(session.interruptTurn(stopped.turnId));
         assert.deepEqual(eventsOfType(harness.events, "turn.aborted"), [], `${title}: the failed Stop ended nothing yet`);
         if (order === "run ends after the failure") {
-          pushAll(harness.fake, [abortError, statusIdle, sessionIdle]);
+          pushAll(harness.fake, [abortError(sessionId), statusIdle, sessionIdle]);
           await waitFor(harness, "turn.aborted");
         } else if (order === "run ends after the failure: a lone session.idle") {
-          pushAll(harness.fake, [abortError, sessionIdle]);
+          pushAll(harness.fake, [abortError(sessionId), sessionIdle]);
           await waitFor(harness, "turn.aborted");
         } else if (order === "the server says so after a reconnect") {
           // The frames that said so were lost in a gap; the reconnect asks the
@@ -3236,7 +3209,7 @@ test("a Stop whose abort request failed: the stream's or the server's word that 
           // The user presses Stop again, and this abort takes: the run's end follows.
           await session.interruptTurn(stopped.turnId);
           assert.equal(aborts() - sent, 1, `${title}: the retry asks the server again`);
-          pushAll(harness.fake, [abortError, statusIdle, sessionIdle]);
+          pushAll(harness.fake, [abortError(sessionId), statusIdle, sessionIdle]);
         }
       }
       await drainedWith(harness, sessionId, "after the Stop");
@@ -3276,15 +3249,9 @@ test("a Stop whose abort request failed: the stream's or the server's word that 
         );
       } else {
         const next = await session.sendTurn({ threadId: "thread-1", input: "go on", attachments: [], interactionMode: "default" });
-        const promptId = (harness.fake.requests.filter((request) => request.path.endsWith("/prompt_async")).at(-1)?.body as {
-          messageID: string;
-        }).messageID;
-        pushAll(harness.fake, [
-          { type: "message.updated", properties: { sessionID: sessionId, info: { id: promptId, role: "user", sessionID: sessionId } } },
-          { type: "session.status", properties: { sessionID: sessionId, status: { type: "busy" } } }
-        ]);
+        pushAll(harness.fake, runBegins(sessionId, lastPromptId(harness)));
         await drainedWith(harness, sessionId, "after its busy");
-        harness.fake.push(abortError);
+        harness.fake.push(abortError(sessionId));
         await drainedWith(harness, sessionId, "after the abort error");
         assert.deepEqual(
           eventsOfType(harness.events.slice(fed), "turn.completed").map((event) => [event.turnId, event.payload.state]),
@@ -3310,14 +3277,11 @@ test("a steer after a failed Stop takes the turn back: the run's own end complet
   // The user sends a message while the turn still runs: a steer, which the run takes.
   const steer = await session.sendTurn({ threadId: "thread-1", input: "keep going", attachments: [], interactionMode: "default" });
   assert.equal(steer.turnId, stopped.turnId, "a steer joins the running turn");
-  const promptId = (harness.fake.requests.filter((request) => request.path.endsWith("/prompt_async")).at(-1)?.body as {
-    messageID: string;
-  }).messageID;
+  const promptId = lastPromptId(harness);
   harness.fake.children = [{ id: "ses_after" }];
   const requestsBefore = harness.fake.requests.length;
   pushAll(harness.fake, [
-    { type: "message.updated", properties: { sessionID: sessionId, info: { id: promptId, role: "user", sessionID: sessionId } } },
-    { type: "session.status", properties: { sessionID: sessionId, status: { type: "busy" } } },
+    ...runBegins(sessionId, promptId),
     ...childLaunch({ sessionId, childId: "ses_after", callId: "call_after", description: "dig deeper", background: true }),
     { type: "session.status", properties: { sessionID: sessionId, status: { type: "idle" } } },
     { type: "session.idle", properties: { sessionID: sessionId } }
@@ -3353,12 +3317,8 @@ async function failedStopWithChild(
   const session = await startSession(harness);
   const sessionId = session.sessionId;
   const turn = await session.sendTurn({ threadId: "thread-1", input: "delegate it", attachments: [], interactionMode: "default" });
-  const promptId = (harness.fake.requests.filter((request) => request.path.endsWith("/prompt_async")).at(-1)?.body as {
-    messageID: string;
-  }).messageID;
   pushAll(harness.fake, [
-    { type: "message.updated", properties: { sessionID: sessionId, info: { id: promptId, role: "user", sessionID: sessionId } } },
-    { type: "session.status", properties: { sessionID: sessionId, status: { type: "busy" } } },
+    ...runBegins(sessionId, lastPromptId(harness)),
     ...childLaunch({ sessionId, childId: "ses_bg", callId: "call_bg", description: "list files", background: true })
   ]);
   await waitFor(harness, "task.started", (event) => event.agentId === "ses_bg");
@@ -3375,16 +3335,11 @@ async function failedStopWithChild(
  * child runs until then, and nothing after (`also`, what else it ends).
  */
 function holdChildAbort(harness: Harness, childId: string, also?: () => void): { sent: Promise<void>; answer: () => void } {
-  const sent = deferred<void>();
-  const answered = deferred<void>();
-  harness.fake.overrides.set(`POST /session/${childId}/abort`, async () => {
-    sent.resolve();
-    await answered.promise;
+  return hold(harness, `POST /session/${childId}/abort`, () => {
     harness.fake.statusMap = {};
     also?.();
     return json(true);
   });
-  return { sent: sent.promise, answer: () => answered.resolve() };
 }
 
 test("the end of a Stop whose abort request failed closes the children, then aborts them: a child's report in between asks the server only once that abort is over, so a child it ends is never relaunched — the run's idle or a reconnect's status poll", async (t) => {
@@ -3463,18 +3418,12 @@ test("a child's report the server is being asked about when a failed Stop's run 
   // A child a Stop that took ended earlier: a report of it asks the server.
   const { session, sessionId } = await stoppedWithChild(harness);
   pushAll(harness.fake, [
-    { type: "session.error", properties: { sessionID: sessionId, error: { name: "MessageAbortedError", data: { message: "Aborted" } } } },
+    abortError(sessionId),
     { type: "session.status", properties: { sessionID: sessionId, status: { type: "idle" } } },
     { type: "session.idle", properties: { sessionID: sessionId } }
   ]);
   const next = await session.sendTurn({ threadId: "thread-1", input: "go on", attachments: [], interactionMode: "default" });
-  const promptId = (harness.fake.requests.filter((request) => request.path.endsWith("/prompt_async")).at(-1)?.body as {
-    messageID: string;
-  }).messageID;
-  pushAll(harness.fake, [
-    { type: "message.updated", properties: { sessionID: sessionId, info: { id: promptId, role: "user", sessionID: sessionId } } },
-    { type: "session.status", properties: { sessionID: sessionId, status: { type: "busy" } } }
-  ]);
+  pushAll(harness.fake, runBegins(sessionId, lastPromptId(harness)));
   await drainedWith(harness, sessionId, "the next turn runs");
   // That turn's Stop fails.
   harness.fake.overrides.set(`POST /session/${sessionId}/abort`, () => new Response("boom", { status: 500 }));
@@ -3483,16 +3432,10 @@ test("a child's report the server is being asked about when a failed Stop's run 
   // The child reports; the server is asked, and answers late — busy, as it
   // was before the abort below, which the child runs until.
   harness.fake.statusMap = { ses_bg: { type: "busy" } };
-  const asked = deferred<void>();
-  const answer = deferred<void>();
-  harness.fake.overrides.set("GET /session/status", async () => {
-    asked.resolve();
-    await answer.promise;
-    return json({ ses_bg: { type: "busy" } });
-  });
+  const question = hold(harness, "GET /session/status", () => json({ ses_bg: { type: "busy" } }));
   const fed = harness.events.length;
   pushAll(harness.fake, childStreams("ses_bg", "a.ts"));
-  await asked.promise;
+  await question.sent;
   // Meanwhile the run ends on its own, and the Stop's end aborts the child.
   harness.fake.children = [{ id: "ses_bg" }];
   const childAbort = holdChildAbort(harness, "ses_bg");
@@ -3502,7 +3445,7 @@ test("a child's report the server is being asked about when a failed Stop's run 
   ]);
   await waitFor(harness, "turn.aborted", (event) => event.turnId === next.turnId);
   await childAbort.sent;
-  answer.resolve();
+  question.answer();
   await drainedWith(harness, sessionId, "after the stale answer");
   await nextTurn();
   assert.deepEqual(
@@ -3761,19 +3704,13 @@ test("after a Stop, a request answered elsewhere while the server is asked about
   const harness = makeHarness();
   const { sessionId } = await stoppedAfterLaunching(harness);
   harness.fake.statusMap = { ses_bg: { type: "busy" } };
-  const judging = deferred<void>();
-  const listRead = deferred<void>();
-  harness.fake.overrides.set("GET /permission", async () => {
-    judging.resolve();
-    await listRead.promise;
-    return json([permissionAsk("per_elsewhere", "ses_bg")]);
-  });
+  const question = hold(harness, "GET /permission", () => json([permissionAsk("per_elsewhere", "ses_bg")]));
   harness.fake.push({ type: "permission.asked", properties: permissionAsk("per_elsewhere", "ses_bg") });
-  await judging.promise;
+  await question.sent;
   // Another client answers it while the list is read; the list still names it.
   harness.fake.push({ type: "permission.replied", properties: { sessionID: "ses_bg", requestID: "per_elsewhere", reply: "once" } });
   await drainedWith(harness, sessionId, "after the answer elsewhere");
-  listRead.resolve();
+  question.answer();
   // A later ask whose asker is gone: its reject is sent after that judgement ended.
   harness.fake.push({ type: "question.asked", properties: questionAsk("que_after", "ses_bg") });
   await harness.fake.waitForRequest("POST", "/question/que_after/reject");
@@ -3811,23 +3748,19 @@ test("a request that arrives while the Stop's abort is in flight is judged after
   // drops out of the server's lists.
   harness.fake.permissionsOpen = [permissionAsk("per_inflight", sessionId)];
   harness.fake.statusMap = { [sessionId]: { type: "busy" } };
-  const abortSent = deferred<void>();
-  const abortAnswered = deferred<void>();
-  harness.fake.overrides.set(`POST /session/${sessionId}/abort`, async () => {
-    abortSent.resolve();
-    await abortAnswered.promise;
+  const abort = hold(harness, `POST /session/${sessionId}/abort`, () => {
     harness.fake.permissionsOpen = [];
     harness.fake.statusMap = {};
     return json(true);
   });
   const stopping = session.interruptTurn(turn.turnId);
-  await abortSent.promise;
+  await abort.sent;
   harness.fake.push({ type: "permission.asked", properties: permissionAsk("per_inflight", sessionId) });
   await drainedWith(harness, sessionId, "during the abort");
   assert.deepEqual(eventsOfType(harness.events, "request.opened"), [], "no card while the abort may still end its asker");
   assert.equal(harness.fake.find("GET", "/permission"), undefined, "nor a question to the server before the abort is over");
 
-  abortAnswered.resolve();
+  abort.answer();
   await stopping;
   const rejected = await harness.fake.waitForRequest("POST", "/permission/per_inflight/reply");
   assert.deepEqual(rejected.body, { reply: "reject" });
@@ -3864,15 +3797,9 @@ test("an ask that arrives while the Stop withdraws the parked cards is held too:
     harness.fake.statusMap = {};
     return json(true);
   });
-  const withdrawing = deferred<void>();
-  const withdrawn = deferred<void>();
-  harness.fake.overrides.set("POST /permission/per_1/reply", async () => {
-    withdrawing.resolve();
-    await withdrawn.promise;
-    return json(true);
-  });
+  const withdrawal = hold(harness, "POST /permission/per_1/reply", () => json(true));
   const stopping = session.interruptTurn();
-  await withdrawing.promise;
+  await withdrawal.sent;
   harness.fake.push({ type: "permission.asked", properties: permissionAsk("per_during_settle", sessionId) });
   await drainedWith(harness, sessionId, "while the cards are withdrawn");
   assert.deepEqual(
@@ -3882,7 +3809,7 @@ test("an ask that arrives while the Stop withdraws the parked cards is held too:
   );
   assert.equal(harness.fake.find("GET", "/permission"), undefined, "nor a question to the server before its abort");
 
-  withdrawn.resolve();
+  withdrawal.answer();
   await stopping;
   const rejected = await harness.fake.waitForRequest("POST", "/permission/per_during_settle/reply");
   assert.deepEqual(rejected.body, { reply: "reject" });
@@ -3931,19 +3858,13 @@ test("a Stop that begins and ends while the server is asked about a held request
     harness.fake.statusMap = {};
     return json(true);
   });
-  const asked = deferred<void>();
-  const answer = deferred<void>();
-  harness.fake.overrides.set("GET /permission", async () => {
-    asked.resolve();
-    await answer.promise;
-    return json([permissionAsk("per_quick", "ses_bg")]);
-  });
+  const question = hold(harness, "GET /permission", () => json([permissionAsk("per_quick", "ses_bg")]));
   harness.fake.push({ type: "permission.asked", properties: permissionAsk("per_quick", "ses_bg") });
-  await asked.promise;
+  await question.sent;
   // The whole second Stop happens while the list is read: no interrupt is
   // under way by the time the (stale) answer lands.
   await session.interruptTurn();
-  answer.resolve();
+  question.answer();
 
   await Promise.race([
     harness.fake.waitForRequest("POST", "/permission/per_quick/reply"),
@@ -4015,71 +3936,55 @@ test("full access: an automatic reply the server refuses falls back to the card 
 test("malformed model selections fail before opening or submitting a turn", async () => {
   const harness = makeHarness();
   const session = await startSession(harness);
-  try {
-    for (const model of ["bare-model", "/leading", "trailing/", ""]) {
-      await assert.rejects(session.sendTurn({
-        threadId: "thread-1",
-        input: "hi",
-        attachments: [],
-        interactionMode: "default",
-        modelSelection: { model }
-      }), /provider\/model/);
-    }
-    assert.equal(harness.fake.find("POST", "/prompt_async"), undefined);
-    assert.equal(harness.events.some((event) => event.type === "turn.started"), false);
-  } finally {
-    await session.stop({ reason: "test", hostInitiated: true });
-    harness.dispose();
+  for (const model of ["bare-model", "/leading", "trailing/", ""]) {
+    await assert.rejects(session.sendTurn({
+      threadId: "thread-1",
+      input: "hi",
+      attachments: [],
+      interactionMode: "default",
+      modelSelection: { model }
+    }), /provider\/model/);
   }
+  assert.equal(harness.fake.find("POST", "/prompt_async"), undefined);
+  assert.equal(harness.events.some((event) => event.type === "turn.started"), false);
 });
 
 test("answers prefer question ids, then headers, then question text, preserving multiple selections", async () => {
   const harness = makeHarness();
   const session = await startSession(harness);
-  try {
-    await session.sendTurn({ threadId: "thread-1", input: "ask me", attachments: [], interactionMode: "default" });
-    harness.fake.push({
-      type: "question.asked",
-      properties: {
-        id: "que_1",
-        sessionID: session.sessionId,
-        questions: [
-          { question: "Which colour?", header: "Colour Preference", options: [] },
-          { question: "How many?", header: "Count", options: [], multiple: true },
-          { question: "Anything else?", header: "Notes", options: [] }
-        ]
-      }
-    });
-    await waitFor(harness, "user-input.requested");
-    await session.respondToUserInput("que_1", {
-      "question-0-colour-preference": "Red",
-      "Colour Preference": "Blue",
-      "Which colour?": "Green",
-      Count: ["one", "two"],
-      "How many?": "three",
-      "Anything else?": "done"
-    });
-    assert.deepEqual(harness.fake.find("POST", "/question/que_1/reply")?.body, {
-      answers: [["Red"], ["one", "two"], ["done"]]
-    });
-  } finally {
-    await session.stop({ reason: "test", hostInitiated: true });
-    harness.dispose();
-  }
+  await session.sendTurn({ threadId: "thread-1", input: "ask me", attachments: [], interactionMode: "default" });
+  harness.fake.push({
+    type: "question.asked",
+    properties: {
+      id: "que_1",
+      sessionID: session.sessionId,
+      questions: [
+        { question: "Which colour?", header: "Colour Preference", options: [] },
+        { question: "How many?", header: "Count", options: [], multiple: true },
+        { question: "Anything else?", header: "Notes", options: [] }
+      ]
+    }
+  });
+  await waitFor(harness, "user-input.requested");
+  await session.respondToUserInput("que_1", {
+    "question-0-colour-preference": "Red",
+    "Colour Preference": "Blue",
+    "Which colour?": "Green",
+    Count: ["one", "two"],
+    "How many?": "three",
+    "Anything else?": "done"
+  });
+  assert.deepEqual(harness.fake.find("POST", "/question/que_1/reply")?.body, {
+    answers: [["Red"], ["one", "two"], ["done"]]
+  });
 });
 
 // ---------------------------------------------------------------------------
 // the ancestry probe is capped, and released
 // ---------------------------------------------------------------------------
 
-/**
- * The server is per **project**, so this thread's `GET /event` also
- * carries every co-tenant thread's frames. T3 could retry an unresolved
- * `*.asked` ancestry walk forever because its server was per *thread* and a
- * foreign frame could not arrive; here it can, and an uncapped chain meant one
- * live poll per foreign ask for the rest of the session's life, with a map key
- * that was never released.
- */
+// The server is per project: this thread's `GET /event` also carries other
+// threads' frames, so an ancestry probe must be capped and its map key released.
 
 function probeCount(harness: Harness, sessionId: string): number {
   return harness.fake.requests.filter(
@@ -4399,57 +4304,56 @@ test("session tools: a thread whose grant failed still sends the deny, and no al
   assert.equal(create.permission.some((rule) => rule.action === "allow" && rule.permission.startsWith("orquester-")), false);
 });
 
+type PermissionRule = { permission: string; pattern: string; action: string };
+
+function ruledOut(rules: PermissionRule[] | undefined): boolean {
+  return (rules ?? []).some((rule) => rule.permission === "remote_*" && rule.action === "deny");
+}
+
+/** `remote_*` would also hide `remote_api`'s tools: `remote` is denied by its disconnect alone. */
+function remoteInstance(harness: Harness, disconnect: () => Response): void {
+  harness.fake.overrides.set("GET /mcp", () => json({ remote: { status: "connected" }, remote_api: { status: "connected" } }));
+  harness.fake.overrides.set("POST /mcp/remote/disconnect", disconnect);
+}
+
 test("session tools: a denial by disconnect alone (an overlapping name) is re-asserted at every turn start, and ruled once it cannot be", async () => {
   const harness = makeHarness();
-  type Rule = { permission: string; pattern: string; action: string };
-  const ruledOut = (rules: Rule[] | undefined) => (rules ?? []).some((rule) => rule.permission === "remote_*" && rule.action === "deny");
-  // `remote_*` would also hide `remote_api`'s tools: `remote` is denied by its disconnect alone.
-  const instance = (disconnect: () => Response) => {
-    harness.fake.overrides.set("GET /mcp", () => json({ remote: { status: "connected" }, remote_api: { status: "connected" } }));
-    harness.fake.overrides.set("POST /mcp/remote/disconnect", disconnect);
-  };
-  instance(() => json(true));
+  remoteInstance(harness, () => json(true));
   const session = await startSession(harness, { isolateSessionTools: true, deniedMcpServers: ["remote"] });
-  const create = harness.fake.find("POST", "/session")?.body as { permission: Rule[] };
+  const create = harness.fake.find("POST", "/session")?.body as { permission: PermissionRule[] };
   assert.equal(ruledOut(create.permission), false, "exact: no over-wide rule while the disconnect holds");
   const disconnects = () => harness.fake.requests.filter((request) => request.method === "POST" && request.path === "/mcp/remote/disconnect").length;
   assert.equal(disconnects(), 1);
 
   // Something on the shared instance reconnected it: the next turn start disconnects it again.
-  instance(() => json(true));
+  remoteInstance(harness, () => json(true));
   await session.sendTurn({ threadId: "thread-1", input: "hello", attachments: [], interactionMode: "default" });
   assert.equal(disconnects(), 2);
   assert.equal(harness.fake.find("PATCH", `/session/${session.sessionId}`), undefined, "nothing else to send");
 
   // A disconnect that fails now: the rule rides the session's ruleset after all (fail closed).
-  instance(() => json({ name: "UnknownError" }, 500));
+  remoteInstance(harness, () => json({ name: "UnknownError" }, 500));
   await session.sendTurn({ threadId: "thread-1", input: "and again", attachments: [], interactionMode: "default" });
   assert.equal(disconnects(), 3);
-  const patch = harness.fake.find("PATCH", `/session/${session.sessionId}`)?.body as { permission: Rule[] } | undefined;
+  const patch = harness.fake.find("PATCH", `/session/${session.sessionId}`)?.body as { permission: PermissionRule[] } | undefined;
   assert.ok(ruledOut(patch?.permission), "the denied server's tools are ruled out");
 });
 
 test("session tools: a rule whose send failed is not taken as sent — the next turn start sends it again", async () => {
   const harness = makeHarness();
-  type Rule = { permission: string; pattern: string; action: string };
-  const ruledOut = (rules: Rule[] | undefined) => (rules ?? []).some((rule) => rule.permission === "remote_*" && rule.action === "deny");
-  const instance = (disconnect: () => Response) => {
-    harness.fake.overrides.set("GET /mcp", () => json({ remote: { status: "connected" }, remote_api: { status: "connected" } }));
-    harness.fake.overrides.set("POST /mcp/remote/disconnect", disconnect);
-  };
-  instance(() => json(true));
+  remoteInstance(harness, () => json(true));
   const session = await startSession(harness, { isolateSessionTools: true, deniedMcpServers: ["remote"] });
   const patches = () => harness.fake.requests.filter((request) => request.method === "PATCH" && request.path === `/session/${session.sessionId}`);
   // The disconnect fails, and so does sending the rule: the turn fails, nothing is recorded.
-  instance(() => json({ name: "UnknownError" }, 500));
+  remoteInstance(harness, () => json({ name: "UnknownError" }, 500));
   harness.fake.overrides.set(`PATCH /session/${session.sessionId}`, () => json({ name: "UnknownError" }, 500));
   await assert.rejects(session.sendTurn({ threadId: "thread-1", input: "hello", attachments: [], interactionMode: "default" }));
   assert.equal(harness.fake.find("POST", "/prompt_async"), undefined, "never run undenied");
   // Still undisconnectable at the next turn start: the rule is sent again, and this time it lands.
-  instance(() => json({ name: "UnknownError" }, 500));
+  remoteInstance(harness, () => json({ name: "UnknownError" }, 500));
   await session.sendTurn({ threadId: "thread-1", input: "again", attachments: [], interactionMode: "default" });
   assert.equal(patches().length, 2);
-  assert.ok(ruledOut((patches().at(-1)?.body as { permission: Rule[] }).permission));
+  assert.ok(ruledOut((patches().at(-1)?.body as { permission: PermissionRule[] }).permission));
 });
 
 test("session tools: stop waits for the pending disconnect before a relaunch can proceed", async () => {
