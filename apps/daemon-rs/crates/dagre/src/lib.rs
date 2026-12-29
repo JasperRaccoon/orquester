@@ -3,8 +3,8 @@
 //!
 //! - Results can depend on the ids dagre makes up for its dummies ("_d12"), whose counter is per thread here, per
 //!   process in JS.
-//! - As in JS, `acyclicer: "greedy"` with weights of 0 can run forever. Fractional weights that would do so in its
-//!   queue are an error instead.
+//! - Only what the workflow layout needs is here: no layout options, no `acyclicer: "greedy"`, no cluster with a
+//!   direction of its own, and of graphlib's algorithms the two traversals.
 //! - Not matched: a `minlen` that is no multiple of 0.5 (the JS then keys its layers by fractions), and node ids that
 //!   are names of `Object.prototype` ("toString").
 //!
@@ -25,7 +25,6 @@ mod acyclic;
 mod add_border_segments;
 mod coordinate_system;
 pub mod graphlib;
-mod greedy_fas;
 pub mod js;
 mod layout;
 mod nesting_graph;

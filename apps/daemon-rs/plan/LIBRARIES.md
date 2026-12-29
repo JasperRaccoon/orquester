@@ -168,7 +168,7 @@ Both crates are finished and committed under `crates/`: croner-js (d682f9f6) and
 - **dagre:** `layout`, `Graph`, `GraphLabel`, `NodeLabel`, `EdgeLabel`, `Shared`, `Ranker`, `Point`, `graphlib::{Graph, Edge, alg, json}`, `util`, `js`, `VERSION`.
 - **node-tz:** `Zone` (`find`, `utc`, `system`, `offset_seconds`, `to_local_ms`, `from_local_ms`, `fields`), `names`, taken from Node's own ICU (tzdata 2026e).
 
-**Tests:** croner-js 9 passed, dagre 5 passed, node-tz 4 passed, 0 failed. In dagre, 468 generated graphs match the JS exactly: positions, points, ranks, orders and error text. 120 of them are shaped like the workflow layout. A further 250 graph programs and 200 traversed graphs match too.
+**Tests:** croner-js 4 passed, dagre 4 passed, node-tz 4 passed, 0 failed. In dagre, 463 generated graphs match the JS exactly: positions, points, ranks, orders and error text. 120 of them are shaped like the workflow layout. A further 250 graph programs and 200 traversed graphs match too.
 
 **What users must know**
 - **croner-js dates:** they are epoch ms (`i64`), and `None` or `DateInput::Now` means now. Where JS returns an Invalid Date, you get `Err(RangeError "Invalid time value")`.
@@ -323,8 +323,8 @@ crates/fastify is committed as 5d53a18f, together with additive changes to `rt-h
 
 **Modules (as in the npm package):**
 - `types`: schemas, typed requests and results, `McpError`, `ErrorCode`
-- `server`: `Server`; `server::mcp`: `McpServer`, `register_tool`, `RegisteredTool`
-- `server::streamable_http` (over `rt::http`) and `server::web_standard_streamable_http`: sessions, JSON or SSE answers, event store, DNS-rebinding checks
+- `server`: `Server`; `server::mcp`: `McpServer`, `register_tool`
+- `server::streamable_http` (over `rt::http`) and `server::web_standard_streamable_http`: sessions, JSON or SSE answers, DNS-rebinding checks
 - `client`: `Client`; `client::streamable_http`, `client::sse`; `in_memory`
 - `shared::{protocol, transport, stdio, tool_name_validation}`, `eventsource_parser`, `zod4`
 

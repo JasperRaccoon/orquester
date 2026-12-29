@@ -78,8 +78,6 @@ pub struct GraphLabel {
     pub ranksep: Option<f64>,
     pub marginx: Option<f64>,
     pub marginy: Option<f64>,
-    /// "greedy", or absent for a depth-first search.
-    pub acyclicer: Option<String>,
     pub ranker: Option<Ranker>,
     /// "top", "center" (default) or "bottom".
     pub rankalign: Option<String>,
@@ -103,8 +101,6 @@ pub struct NodeLabel {
     pub y: Option<f64>,
     pub rank: Option<f64>,
     pub order: Option<f64>,
-    /// Its own direction, for a cluster (a node with children).
-    pub rankdir: Option<String>,
     #[doc(hidden)]
     pub dummy: Option<Dummy>,
     #[doc(hidden)]

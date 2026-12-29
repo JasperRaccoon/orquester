@@ -1,205 +1,24 @@
 //! Port of dagre/lib/layout.ts.
-use crate::graphlib::{Edge, GraphOptions};
+use crate::graphlib::GraphOptions;
 use crate::js::{JsMap, Name, max, min, num, truthy};
 use crate::types::{Dummy, EdgeLabel, Graph, GraphLabel, NodeLabel, OldNode, OldNodes, Point, PreviousLayout, Shared, edge, label, node};
 use crate::util::{add_dummy_node, as_non_compound_graph, build_layer_matrix, intersect_rect, normalize_ranks, remove_empty_ranks};
 use crate::{acyclic, add_border_segments, coordinate_system, nesting_graph, normalize, order, parent_dummy_chains, position, rank};
 use rt_core::{Error, Result};
-use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
-
-/// The child of `cluster` that is `node` or an ancestor of it.
-fn top_level_child_of(graph: &Graph, node: &Name, cluster: &Name) -> Option<Name> {
-    let mut current = node.clone();
-    loop {
-        let parent = graph.parent(&current)?;
-        if parent == *cluster {
-            return Some(current);
-        }
-        current = parent;
-    }
-}
-
-#[derive(Clone, Copy)]
-struct Bounds {
-    min_x: f64,
-    min_y: f64,
-    max_x: f64,
-    max_y: f64,
-}
-
-struct IsolatedCluster {
-    id: Name,
-    removed_nodes: Vec<(Name, Shared<NodeLabel>, Option<Name>)>,
-    removed_edges: Vec<(Edge, Option<Shared<EdgeLabel>>)>,
-}
 
 /// `dagre.layout(graph)`: sets `x`, `y`, `rank` and `order` of the nodes, `points` (and `x`, `y`) of the edges and
 /// `width` and `height` of the graph. Laying out the same graph again keeps to the order it had. After an error the
 /// graph may be left changed in part.
 ///
-/// The clusters with a direction of their own are laid out first, each as a graph of its own, then the graph around them.
+/// dagre lays out a cluster with a `rankdir` of its own apart first; this port has no such clusters.
 pub fn layout(graph: &mut Graph) -> Result<()> {
-    let cluster_nodes: Vec<Name> = graph.nodes().into_iter().filter(|v| !graph.children(v).is_empty()).collect();
-    let mut clusters: HashMap<Name, (Graph, Bounds)> = HashMap::new();
-    for v in &cluster_nodes {
-        let Some(rankdir) = own_direction(graph, v) else { continue };
-        let mut subgraph = cluster_graph(graph, v, rankdir)?;
-        layout(&mut subgraph)?;
-        let mut layout_graph = build_layout_graph(&subgraph)?;
-        run_layout(&mut layout_graph, None)?;
-        update_input_graph(&subgraph, &layout_graph)?;
-        let bounds = bounds_of(&subgraph, v);
-        clusters.insert(v.clone(), (subgraph, bounds));
-    }
-
-    // Step 1: the outermost clusters with all their descendants. One directly inside another comes with that one.
-    let direct_children: HashSet<Name> = cluster_nodes.iter().filter(|v| clusters.contains_key(*v)).flat_map(|v| graph.children(v)).collect();
-    let mut isolated: Vec<(Name, Vec<Name>)> = Vec::new();
-    for v in cluster_nodes.iter().filter(|v| clusters.contains_key(*v) && !direct_children.contains(*v)) {
-        let mut descendants = graph.children(v);
-        let mut i = 0;
-        while let Some(current) = descendants.get(i) {
-            let children = graph.children(current);
-            descendants.extend(children);
-            i += 1;
-        }
-        isolated.push((v.clone(), descendants));
-    }
-    let isolated_children: indexmap::IndexSet<Name> = isolated.iter().flat_map(|(_, children)| children.iter().cloned()).collect();
-    let top_level_node = |id: &Name| isolated.iter().find(|(_, children)| children.contains(id)).map_or_else(|| id.clone(), |(cluster, _)| cluster.clone());
-
-    // Step 2: their edges, before any node goes.
-    let saved_edges: Vec<(Edge, Option<Shared<EdgeLabel>>)> = graph
-        .edges()
-        .into_iter()
-        .filter(|e| isolated_children.contains(&e.v) || isolated_children.contains(&e.w))
-        .map(|e| {
-            let label = graph.edge_obj(&e);
-            (e, label)
-        })
-        .collect();
-
-    // Step 3: take the descendants out.
-    let saved_parents: HashMap<Name, Option<Name>> = isolated_children.iter().map(|id| (id.clone(), graph.parent(id))).collect();
-    let mut isolated_clusters: Vec<IsolatedCluster> = Vec::new();
-    for (v, children) in &isolated {
-        let cluster_label = graph.node(v);
-        let mut removed_nodes = Vec::new();
-        for child in children {
-            // Gone with another cluster already?
-            let Some(label) = graph.node(child) else { continue };
-            removed_nodes.push((child.clone(), label, saved_parents.get(child).cloned().flatten()));
-            graph.remove_node(child);
-        }
-        let removed_edges = saved_edges.iter().filter(|(e, _)| children.contains(&e.v) || children.contains(&e.w)).cloned().collect();
-        let (Some(cluster_label), Some((_, bounds))) = (cluster_label, clusters.get(v)) else { continue };
-        let mut cluster_label = cluster_label.get_mut();
-        cluster_label.width = Some(bounds.max_x - bounds.min_x);
-        cluster_label.height = Some(bounds.max_y - bounds.min_y);
-        isolated_clusters.push(IsolatedCluster { id: v.clone(), removed_nodes, removed_edges });
-    }
-
-    // Step 4: edges between the clusters in place of the ones between their nodes.
-    let mut proxy_edges: indexmap::IndexSet<(Name, Name)> = Default::default();
-    for (e, label) in &saved_edges {
-        let ends = (top_level_node(&e.v), top_level_node(&e.w));
-        if ends.0 != ends.1 && graph.has_node(&ends.0) && graph.has_node(&ends.1) && !proxy_edges.contains(&ends) {
-            let label = label.as_ref().map(|label| label.get().clone()).unwrap_or_default();
-            graph.set_edge(&ends.0, &ends.1, EdgeLabel { width: Some(0.0), height: Some(0.0), ..label });
-            proxy_edges.insert(ends);
-        }
-    }
-
-    // Step 5: the layout itself.
     let mut layout_graph = build_layout_graph(graph)?;
     let previous = graph.memo.borrow().clone().and_then(|memo| memo.downcast::<PreviousLayout>().ok());
     let nodes = run_layout(&mut layout_graph, previous.as_deref())?;
     let updated = update_input_graph(graph, &layout_graph);
     *graph.memo.borrow_mut() = Some(Rc::new(PreviousLayout { graph: layout_graph, nodes }));
-    updated?;
-
-    // Step 6: put everything back; the insides of a cluster move with it.
-    for (v, w) in &proxy_edges {
-        graph.remove_edge(v, w);
-    }
-    for cluster in isolated_clusters {
-        let cluster_label = node(graph, &cluster.id);
-        for (id, label, parent) in cluster.removed_nodes {
-            graph.set_node(&id, label);
-            if let Some(parent) = parent {
-                graph.set_parent(&id, Some(&parent))?;
-            }
-        }
-        for (e, label) in cluster.removed_edges {
-            graph.put_edge(&e.v, &e.w, e.name.as_deref(), Some(label))?;
-        }
-        if let Some((subgraph, bounds)) = clusters.remove(&cluster.id) {
-            move_inside(graph, &cluster.id, &cluster_label, &subgraph, bounds);
-        }
-    }
-    for v in &cluster_nodes {
-        let Some(cluster_label) = graph.node(v) else { continue };
-        if let Some((subgraph, bounds)) = clusters.remove(v) {
-            move_inside(graph, v, &cluster_label, &subgraph, bounds);
-        }
-    }
-    Ok(())
-}
-
-fn own_direction(graph: &Graph, v: &str) -> Option<String> {
-    graph.node(v)?.get().rankdir.clone().filter(|rankdir| !rankdir.is_empty())
-}
-
-/// The direct children of a cluster; an edge from or to something deeper counts as its child's.
-fn cluster_graph(graph: &Graph, v: &Name, rankdir: String) -> Result<Graph> {
-    let mut subgraph = Graph::new(GraphOptions { multigraph: true, compound: true, ..Default::default() });
-    subgraph.set_graph(GraphLabel { rankdir: Some(rankdir), ..Default::default() });
-    for child in graph.children(v) {
-        let label = node(graph, &child).get().clone();
-        subgraph.set_node(&child, label);
-    }
-    let mut proxied: HashSet<(Name, Name)> = HashSet::new();
-    for e in graph.edges() {
-        let (Some(source), Some(target)) = (top_level_child_of(graph, &e.v, v), top_level_child_of(graph, &e.w, v)) else { continue };
-        if source != target && !source.is_empty() && !target.is_empty() && proxied.insert((source.clone(), target.clone())) {
-            let label = edge(graph, &e).get().clone();
-            subgraph.set_edge(&source, &target, label);
-        }
-    }
-    Ok(subgraph)
-}
-
-/// The box around all nodes but `cluster`; at 0 when there is none.
-fn bounds_of(graph: &Graph, cluster: &Name) -> Bounds {
-    let mut bounds = Bounds { min_x: f64::INFINITY, min_y: f64::INFINITY, max_x: f64::NEG_INFINITY, max_y: f64::NEG_INFINITY };
-    for v in graph.nodes().iter().filter(|v| *v != cluster) {
-        let label = node(graph, v);
-        let label = label.get();
-        if let (Some(x), Some(y), Some(width), Some(height)) = (label.x, label.y, label.width, label.height) {
-            bounds.min_x = min(bounds.min_x, x - width / 2.0);
-            bounds.max_x = max(bounds.max_x, x + width / 2.0);
-            bounds.min_y = min(bounds.min_y, y - height / 2.0);
-            bounds.max_y = max(bounds.max_y, y + height / 2.0);
-        }
-    }
-    if [bounds.min_x, bounds.min_y, bounds.max_x, bounds.max_y].iter().all(|n| n.is_finite()) {
-        bounds
-    } else {
-        Bounds { min_x: 0.0, min_y: 0.0, max_x: 0.0, max_y: 0.0 }
-    }
-}
-
-fn move_inside(graph: &Graph, id: &Name, cluster: &Shared<NodeLabel>, subgraph: &Graph, bounds: Bounds) {
-    let (cluster_x, cluster_y) = (cluster.get().x.unwrap_or(0.0), cluster.get().y.unwrap_or(0.0));
-    let (center_x, center_y) = ((bounds.min_x + bounds.max_x) / 2.0, (bounds.min_y + bounds.max_y) / 2.0);
-    for v in subgraph.nodes().iter().filter(|v| *v != id) {
-        let (Some(inside), Some(label)) = (subgraph.node(v), graph.node(v)) else { continue };
-        let (Some(x), Some(y)) = (inside.get().x, inside.get().y) else { continue };
-        let mut label = label.get_mut();
-        label.x = Some(cluster_x + (x - center_x));
-        label.y = Some(cluster_y + (y - center_y));
-    }
+    updated
 }
 
 /// Lays out a layout graph. Returns its nodes with the dummies, for the next layout.
@@ -292,7 +111,6 @@ fn build_layout_graph(input: &Graph) -> Result<Graph> {
         marginy: options.marginy,
         rankdir: options.rankdir.clone().or_else(|| Some("TB".into())),
         rankalign: options.rankalign.clone().or_else(|| Some("center".into())),
-        acyclicer: options.acyclicer.clone(),
         ranker: options.ranker.clone(),
         align: options.align.clone(),
         ..Default::default()

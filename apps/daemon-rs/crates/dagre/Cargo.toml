@@ -8,10 +8,10 @@ rt-core.workspace = true
 rt-js.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-ryu-js.workspace = true
 indexmap.workspace = true
 
 [dev-dependencies]
+ryu-js.workspace = true
 
 [lints]
 workspace = true

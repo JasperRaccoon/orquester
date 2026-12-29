@@ -20,14 +20,6 @@ pub struct Edge {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<Name>,
 }
-impl Edge {
-    pub fn new(v: &str, w: &str) -> Edge {
-        Edge { v: v.into(), w: w.into(), name: None }
-    }
-    pub fn named(v: &str, w: &str, name: &str) -> Edge {
-        Edge { v: v.into(), w: w.into(), name: Some(name.into()) }
-    }
-}
 
 /// `new Graph(options)`. `Default` is a directed simple graph.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -43,9 +35,6 @@ impl Default for GraphOptions {
     }
 }
 
-type NodeLabelFn<N> = Rc<dyn Fn(&str) -> Option<N>>;
-type EdgeLabelFn<E> = Rc<dyn Fn(&str, &str, Option<&str>) -> Option<E>>;
-
 /// A graph with labels `G` (its own), `N` (nodes) and `E` (edges). A label may be missing (`undefined`). Labels come
 /// back cloned: use `Rc` types (`dagre::Shared`) where the JS shares one object.
 pub struct Graph<G, N, E> {
@@ -60,8 +49,6 @@ pub struct Graph<G, N, E> {
     edge_labels: IndexMap<Name, Option<E>>,
     parents: JsMap<Name>,
     children: JsMap<JsMap<()>>,
-    default_node_label: Option<NodeLabelFn<N>>,
-    default_edge_label: Option<EdgeLabelFn<E>>,
     /// What a library keeps in a WeakMap under this graph (dagre: the previous layout).
     pub(crate) memo: RefCell<Option<Rc<dyn Any>>>,
 }
@@ -95,8 +82,6 @@ impl<G, N, E> Graph<G, N, E> {
             edge_labels: IndexMap::new(),
             parents: JsMap::new(),
             children,
-            default_node_label: None,
-            default_edge_label: None,
             memo: RefCell::new(None),
         }
     }
@@ -118,16 +103,6 @@ impl<G, N, E> Graph<G, N, E> {
         self.label = Some(label.into());
         self
     }
-    /// `setDefaultNodeLabel(fn)`: the label of nodes created without one.
-    pub fn set_default_node_label(&mut self, f: impl Fn(&str) -> N + 'static) -> &mut Self {
-        self.default_node_label = Some(Rc::new(move |v| Some(f(v))));
-        self
-    }
-    /// `setDefaultEdgeLabel(fn)`: the label of edges created without one; the arguments are v, w and the name.
-    pub fn set_default_edge_label(&mut self, f: impl Fn(&str, &str, Option<&str>) -> E + 'static) -> &mut Self {
-        self.default_edge_label = Some(Rc::new(move |v, w, name| Some(f(v, w, name))));
-        self
-    }
 
     /// `nodeCount()`.
     pub fn node_count(&self) -> usize {
@@ -141,15 +116,11 @@ impl<G, N, E> Graph<G, N, E> {
     pub fn sources(&self) -> Vec<Name> {
         self.nodes.keys().filter(|v| self.incoming.get(v).is_none_or(IndexMap::is_empty)).cloned().collect()
     }
-    /// `sinks()`: nodes without out-edges.
-    pub fn sinks(&self) -> Vec<Name> {
-        self.nodes.keys().filter(|v| self.outgoing.get(v).is_none_or(IndexMap::is_empty)).cloned().collect()
-    }
     /// `setNode(name, label)`: creates the node or replaces its label.
     pub fn set_node(&mut self, name: &str, label: impl Into<N>) -> &mut Self {
         self.put_node(name, Some(Some(label.into())))
     }
-    /// `setNode(name)`: creates the node with the default label; an existing node is left alone.
+    /// `setNode(name)`: creates the node without a label; an existing node is left alone.
     pub fn ensure_node(&mut self, name: &str) -> &mut Self {
         self.put_node(name, None)
     }
@@ -161,9 +132,8 @@ impl<G, N, E> Graph<G, N, E> {
             }
             return self;
         }
-        let label = label.unwrap_or_else(|| self.default_node_label.as_ref().and_then(|f| f(name)));
         let name: Name = name.into();
-        self.nodes.insert(name.clone(), label);
+        self.nodes.insert(name.clone(), label.flatten());
         if self.options.compound {
             self.parents.insert(name.clone(), GRAPH_NODE.into());
             self.children.insert(name.clone(), JsMap::new());
@@ -262,16 +232,7 @@ impl<G, N, E> Graph<G, N, E> {
         union.extend(self.successors(v).unwrap_or_default());
         Some(union.into_iter().collect())
     }
-    /// `isLeaf(v)`.
-    pub fn is_leaf(&self, v: &str) -> bool {
-        let neighbors = if self.options.directed { self.successors(v) } else { self.neighbors(v) };
-        neighbors.is_none_or(|n| n.is_empty())
-    }
 
-    /// `edgeCount()`.
-    pub fn edge_count(&self) -> usize {
-        self.edge_objs.len()
-    }
     /// `edges()`, in insertion order.
     pub fn edges(&self) -> Vec<Edge> {
         self.edge_objs.values().cloned().collect()
@@ -281,7 +242,7 @@ impl<G, N, E> Graph<G, N, E> {
         self.insert_edge(v, w, None, Some(Some(label.into())));
         self
     }
-    /// `setEdge(v, w)`: creates the edge with the default label; an existing edge is left alone.
+    /// `setEdge(v, w)`: creates the edge without a label; an existing edge is left alone.
     pub fn ensure_edge(&mut self, v: &str, w: &str) -> &mut Self {
         self.insert_edge(v, w, None, None);
         self
@@ -290,7 +251,7 @@ impl<G, N, E> Graph<G, N, E> {
     pub fn set_edge_obj(&mut self, edge: &Edge, label: impl Into<E>) -> Result<&mut Self> {
         self.put_edge(&edge.v, &edge.w, edge.name.as_deref(), Some(Some(label.into())))
     }
-    /// `setEdge(edge)`: with the default label; an existing edge is left alone.
+    /// `setEdge(edge)`: without a label; an existing edge is left alone.
     pub fn ensure_edge_obj(&mut self, edge: &Edge) -> Result<&mut Self> {
         self.put_edge(&edge.v, &edge.w, edge.name.as_deref(), None)
     }
@@ -311,8 +272,7 @@ impl<G, N, E> Graph<G, N, E> {
         }
         self.ensure_node(v);
         self.ensure_node(w);
-        let label = label.unwrap_or_else(|| self.default_edge_label.as_ref().and_then(|f| f(v, w, name)));
-        self.edge_labels.insert(id.clone(), label);
+        self.edge_labels.insert(id.clone(), label.flatten());
         // An undirected edge is stored smaller id first.
         let (v, w) = if !self.options.directed && greater(v, w) { (w, v) } else { (v, w) };
         let edge = Edge { v: v.into(), w: w.into(), name: name.filter(|name| !name.is_empty()).map(Name::from) };
@@ -325,33 +285,6 @@ impl<G, N, E> Graph<G, N, E> {
         if let Some(edges) = self.outgoing.get_mut(v) {
             edges.insert(id, edge);
         }
-    }
-    /// `setPath(nodes)`: an edge between each two neighbours.
-    pub fn set_path(&mut self, nodes: &[&str]) -> &mut Self {
-        for pair in nodes.windows(2) {
-            self.insert_edge(pair[0], pair[1], None, None);
-        }
-        self
-    }
-    /// `setPath(nodes, label)`.
-    pub fn set_path_with(&mut self, nodes: &[&str], label: E) -> &mut Self
-    where
-        E: Clone,
-    {
-        for pair in nodes.windows(2) {
-            self.insert_edge(pair[0], pair[1], None, Some(Some(label.clone())));
-        }
-        self
-    }
-    /// `setNodes(names, label)`.
-    pub fn set_nodes(&mut self, names: &[&str], label: Option<N>) -> &mut Self
-    where
-        N: Clone,
-    {
-        for name in names {
-            self.put_node(name, label.clone().map(Some));
-        }
-        self
     }
     /// `hasEdge(v, w)`.
     pub fn has_edge(&self, v: &str, w: &str) -> bool {
@@ -397,10 +330,6 @@ impl<G, N, E> Graph<G, N, E> {
         edges.extend(self.outgoing.get(v)?.iter().map(|(id, edge)| (id.clone(), edge.clone())));
         Some(edges.into_values().collect())
     }
-    /// The second argument of `inEdges`, `outEdges` and `nodeEdges`: only the edges between `v` and `w`.
-    pub fn edges_between(edges: Option<Vec<Edge>>, v: &str, w: &str) -> Option<Vec<Edge>> {
-        edges.map(|edges| edges.into_iter().filter(|e| (*e.v == *v && *e.w == *w) || (*e.v == *w && *e.w == *v)).collect())
-    }
 }
 
 impl<G: Clone, N: Clone, E: Clone> Graph<G, N, E> {
@@ -419,31 +348,6 @@ impl<G: Clone, N: Clone, E: Clone> Graph<G, N, E> {
     /// `edge(edge)`.
     pub fn edge_obj(&self, edge: &Edge) -> Option<E> {
         self.edge_labels.get(&edge_id(self.options.directed, &edge.v, &edge.w, edge.name.as_deref())).cloned().flatten()
-    }
-    /// `filterNodes(fn)`: a graph of the nodes kept, their edges, and their nearest kept ancestors.
-    pub fn filter_nodes(&self, filter: impl Fn(&str) -> bool) -> Result<Self> {
-        let mut copy = Self::new(self.options);
-        copy.label = self.label.clone();
-        for (v, label) in self.nodes.iter() {
-            if filter(v) {
-                copy.put_node(v, Some(label.clone()));
-            }
-        }
-        for edge in self.edge_objs.values() {
-            if copy.has_node(&edge.v) && copy.has_node(&edge.w) {
-                copy.put_edge(&edge.v, &edge.w, edge.name.as_deref(), Some(self.edge_obj(edge)))?;
-            }
-        }
-        if self.options.compound {
-            for v in copy.nodes() {
-                let mut parent = self.parent(&v);
-                while let Some(p) = parent.as_ref().filter(|p| !copy.has_node(p)) {
-                    parent = self.parent(p);
-                }
-                copy.set_parent(&v, parent.as_deref())?;
-            }
-        }
-        Ok(copy)
     }
 }
 

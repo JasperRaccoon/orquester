@@ -38,7 +38,6 @@ fn graph_label(label: &Value) -> GraphLabel {
         rankdir: text(&label["rankdir"]),
         align: text(&label["align"]),
         rankalign: text(&label["rankalign"]),
-        acyclicer: text(&label["acyclicer"]),
         nodesep: number(&label["nodesep"]),
         edgesep: number(&label["edgesep"]),
         ranksep: number(&label["ranksep"]),
@@ -59,7 +58,7 @@ fn apply(graph: &mut Graph, step: &Value) {
         if label.is_null() {
             graph.ensure_node(v);
         } else {
-            let label = NodeLabel { width: number(&label["width"]), height: number(&label["height"]), rank: number(&label["rank"]), rankdir: text(&label["rankdir"]), ..Default::default() };
+            let label = NodeLabel { width: number(&label["width"]), height: number(&label["height"]), rank: number(&label["rank"]), ..Default::default() };
             graph.set_node(v, label);
         }
     }
@@ -113,7 +112,7 @@ fn snapshot(graph: &Graph) -> Value {
 #[test]
 fn every_generated_graph_is_laid_out_as_by_dagre() {
     let cases: Vec<Value> = serde_json::from_str(include_str!("golden/layout.json")).unwrap();
-    assert!(cases.len() > 500);
+    assert!(cases.len() > 400);
     let mut wrong = Vec::new();
     for case in &cases {
         let flag = |name: &str| case["options"][name].as_bool().unwrap_or(false);

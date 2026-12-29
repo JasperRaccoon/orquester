@@ -119,7 +119,6 @@ for (let i = 0; i < 160; i++) {
   if (chance(0.3)) graph.align = pick(["UL", "UR", "DL", "DR", "ul", "none"]);
   if (chance(0.4)) graph.rankalign = pick(["top", "bottom", "center"]);
   if (chance(0.5)) graph.ranker = pick(["network-simplex", "tight-tree", "longest-path", "other"]);
-  if (chance(0.3)) graph.acyclicer = pick(["greedy", "dfs"]);
   if (chance(0.4)) graph.nodesep = pick([0, 5, 33.3, 120]);
   if (chance(0.4)) graph.edgesep = pick([0, 7, 41.5]);
   if (chance(0.4)) graph.ranksep = pick([0, 1, 25, 99.9]);
@@ -127,7 +126,7 @@ for (let i = 0; i < 160; i++) {
   if (chance(0.4)) graph.marginy = pick([8, 0.1]);
   const edge = () => {
     const label = {};
-    if (chance(0.3)) label.weight = pick([graph.acyclicer === "greedy" ? 1 : 0, 1, 2, 5, 30]); // dagre itself never ends on greedy and 0
+    if (chance(0.3)) label.weight = pick([0, 1, 2, 5, 30]);
     if (chance(0.2)) label.minlen = pick([1, 2, 3, i % 20 ? 4 : 0.5]);
     if (chance(0.3)) Object.assign(label, { width: int(1, 90), height: int(1, 40) });
     if (chance(0.3)) label.labelpos = pick(["l", "c", "r", "L", "x"]);
@@ -141,24 +140,19 @@ for (let i = 0; i < 160; i++) {
   run(`options ${i}`, { multigraph: true, compound: chance(0.5) }, graph, [made]);
 }
 
-// 3. Clusters: nested, some with a direction of their own, edges across and to the clusters.
+// 3. Clusters: nested, edges across the clusters.
 for (let i = 0; i < 110; i++) {
   const graph = chance(0.7) ? { rankdir: pick(["TB", "LR", "RL", "BT"]) } : {};
   if (chance(0.3)) graph.ranker = pick(["tight-tree", "longest-path"]);
-  const own = i % 2 === 1;
   const id = pick([ids.plain, ids.numeric, ids.mixed]);
   const made = randomGraph({ n: int(3, 16), density: pick([0.7, 1.2, 1.8]), id, dag: chance(0.5), edge: () => (chance(0.3) ? { width: 30, height: 12, weight: int(1, 4) } : {}) });
   const clusters = Array.from({ length: int(1, 4) }, (_, k) => (chance(0.2) ? String(200 - k) : `c${k}`));
   const clusterNodes = clusters.map((c, k) => {
-    const label = { ...(own && chance(0.75) ? { rankdir: pick(["TB", "LR", "RL", "BT"]) } : {}), ...(chance(0.3) ? size() : {}) };
-    return [c, label, k > 0 && chance(0.5) ? clusters[int(0, k - 1)] : null];
+    return [c, chance(0.3) ? size() : {}, k > 0 && chance(0.5) ? clusters[int(0, k - 1)] : null];
   });
   for (const node of made.nodes) if (chance(0.7)) node.push(pick(clusters));
   const nodes = chance(0.5) ? [...clusterNodes, ...made.nodes] : [...made.nodes, ...clusterNodes];
-  const edges = made.edges;
-  // An edge to a cluster fails in dagre unless the cluster is taken out of the way; both are worth a look.
-  if (own && chance(0.3)) edges.push([made.nodes[0][0], pick(clusters), null, {}]);
-  run(`clusters ${i}`, { multigraph: chance(0.5), compound: true }, graph, [{ nodes, edges }]);
+  run(`clusters ${i}`, { multigraph: chance(0.5), compound: true }, graph, [{ nodes, edges: made.edges }]);
 }
 
 // 4. The same graph again: the order follows the one before.
@@ -190,16 +184,6 @@ run("self loop", simple, LR, [{ nodes: [box("a"), box("b")], edges: [["a", "a", 
 run("self loops", full, {}, [{ nodes: [box("a")], edges: [["a", "a", null, { width: 20, height: 9 }], ["a", "a", "2", {}], ["a", "a", "3", { labelpos: "l", width: 5, height: 5 }]] }]);
 run("self loop on a cluster", full, {}, [{ nodes: [["c", {}], box("a", 10, 10, "c")], edges: [["c", "c", null, {}]] }]);
 run("edge to a cluster", full, {}, [{ nodes: [["c", {}], box("a", 10, 10, "c"), box("b")], edges: [["b", "c", null, {}]] }]);
-run("edge to its own cluster", full, {}, [{ nodes: [["c", { rankdir: "LR" }], box("a", 10, 10, "c"), box("b", 10, 10, "c")], edges: [["a", "b", null, {}]] }]);
-run("empty cluster direction", full, {}, [{ nodes: [["c", { rankdir: "" }], box("a", 10, 10, "c")] }]);
-run("three deep", full, { rankdir: "LR" }, [{
-  nodes: [["o", { rankdir: "TB" }], ["m", { rankdir: "LR" }, "o"], ["i", { rankdir: "RL" }, "m"], box("a", 10, 10, "i"), box("b", 20, 20, "i"), box("c", 30, 30, "m"), box("d", 40, 40, "o"), box("e")],
-  edges: [["a", "b", null, {}], ["b", "c", null, {}], ["c", "d", null, {}], ["d", "e", null, {}], ["e", "a", null, {}]],
-}]);
-run("a cluster under a plain cluster", full, {}, [{
-  nodes: [["o", { rankdir: "TB" }], ["m", {}, "o"], ["i", { rankdir: "LR" }, "m"], box("a", 10, 10, "i"), box("b", 20, 20, "i"), box("d")],
-  edges: [["a", "b", null, {}], ["d", "a", null, {}]],
-}]);
 run("minlen 0", simple, {}, [{ nodes: [box("a"), box("b")], edges: [["a", "b", null, { minlen: 0 }]] }]);
 run("no size", simple, { nodesep: 0, ranksep: 0 }, [{ nodes: [["a", {}], ["b", {}], ["c", {}]], edges: [["a", "b", null, {}], ["a", "c", null, {}]] }]);
 run("rank none", simple, { ranker: "none" }, [{ nodes: [["a", { width: 10, height: 10, rank: 0 }], ["b", { width: 10, height: 10, rank: 2 }], ["c", { width: 10, height: 10, rank: 5 }]], edges: [["a", "b", null, {}], ["b", "c", null, {}], ["a", "c", null, {}]] }]);
@@ -208,7 +192,6 @@ run("rank none, one long step", simple, { ranker: "none" }, [{ nodes: [["a", { r
 run("rank none in a cluster", full, { ranker: "none" }, [{ nodes: [["c", {}], ["a", { rank: 0 }, "c"]] }]);
 run("ranker function", simple, { ranker: "fn:rankerByIndex" }, [{ nodes: [box("a"), box("b"), box("c")], edges: [["a", "b", null, {}], ["b", "c", null, {}], ["a", "c", null, {}]] }]);
 run("NaN width", simple, {}, [{ nodes: [["a", { width: NaN, height: 5 }], box("b")], edges: [["a", "b", null, {}]] }]);
-run("greedy with ties", { multigraph: true }, { acyclicer: "greedy" }, [{ nodes: ["a", "b", "c", "d"].map((v) => box(v)), edges: [["a", "b", null, {}], ["b", "c", null, {}], ["c", "a", null, {}], ["c", "a", "2", {}], ["c", "d", null, { weight: 3 }], ["d", "b", null, {}], ["d", "d", null, {}]] }]);
 run("two edges there and back", { multigraph: true }, {}, [{ nodes: ["a", "b", "c"].map((v) => box(v)), edges: [["a", "b", null, { minlen: 2 }], ["b", "a", null, { minlen: 2 }], ["a", "b", "x", { minlen: 2 }], ["b", "a", "y", {}], ["b", "c", null, {}]] }, {}, {}]);
 run("a chain", simple, LR, [{ nodes: Array.from({ length: 80 }, (_, i) => box(`n${i}`)), edges: Array.from({ length: 79 }, (_, i) => [`n${i}`, `n${i + 1}`, null, {}]).concat([["n0", "n79", null, {}]]) }]);
 run("a fan", simple, LR, [{ nodes: Array.from({ length: 90 }, (_, i) => box(`n${i}`, 240, 96 + (i % 5) * 7)), edges: Array.from({ length: 88 }, (_, i) => ["n0", `n${i + 1}`, null, {}]).concat(Array.from({ length: 88 }, (_, i) => [`n${i + 1}`, "n89", null, { weight: 1 + (i % 3) }])) }]);

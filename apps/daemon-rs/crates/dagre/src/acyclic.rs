@@ -1,17 +1,14 @@
 //! Port of dagre/lib/acyclic.ts.
 use crate::graphlib::Edge;
-use crate::greedy_fas::greedy_fas;
 use crate::js::{Name, num};
-use crate::types::{Graph, edge, label};
+use crate::types::{Graph, edge};
 use crate::util::unique_id;
 use rt_core::Result;
 use std::collections::HashSet;
 
 /// Reverses the edges of a feedback arc set, which makes the graph acyclic.
 pub fn run(graph: &mut Graph, old: Option<&Graph>) -> Result<()> {
-    let greedy = label(graph).get().acyclicer.as_deref() == Some("greedy");
-    let fas = if greedy { greedy_fas(graph, |e| num(edge(graph, e).get().weight))? } else { dfs_fas(graph, old) };
-    for e in fas {
+    for e in dfs_fas(graph, old) {
         let label = edge(graph, &e);
         graph.remove_edge_obj(&e);
         {
