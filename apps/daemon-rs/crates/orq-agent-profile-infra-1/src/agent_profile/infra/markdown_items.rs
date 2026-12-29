@@ -69,13 +69,17 @@ async fn entries(dir: &str) -> rt::Result<Vec<Dirent>> {
     }
 }
 
-/// `stat` through a symlink; `None` when the link is broken.
-async fn follow(path: &str) -> rt::Result<Option<Stats>> {
+/// `stat` through a symlink: `None` when the link is broken, the reason as text when the target cannot be looked at.
+async fn follow(path: &str) -> Result<Option<Stats>, String> {
     match fs::stat(path).await {
         Ok(st) => Ok(Some(st)),
         Err(error) if is_missing(&error) || error.code() == Some("ELOOP") => Ok(None),
-        Err(error) => Err(error),
+        Err(error) => Err(format!("{path}: {}", error.message())),
     }
+}
+
+async fn broken_symlink(path: &str) -> String {
+    format!("Broken symlink to {}", fs::readlink(path).await.unwrap_or_else(|_| "?".to_owned()))
 }
 
 #[derive(Default)]
@@ -96,8 +100,8 @@ async fn read_document(file: &str) -> ReadDocument {
     }
 }
 
-/// The skills directly under `root`: every child directory holding a `SKILL.md`, symlinked ones followed (and marked). A broken symlink is
-/// listed with an `error` so it can still be seen and deleted; a directory without `SKILL.md` is not a skill and is left out. Hidden entries
+/// The skills directly under `root`: every child directory holding a `SKILL.md`, symlinked ones followed (and marked). A broken symlink or a
+/// directory the daemon may not enter is listed with an `error` so it can still be seen (and the link deleted); a directory without `SKILL.md` is not a skill and is left out. Hidden entries
 /// (`.system`, …) are skipped. A missing root answers an empty list.
 pub async fn scan_skills(root: &str) -> rt::Result<Vec<ScannedSkill>> {
     let mut skills = Vec::new();
@@ -111,20 +115,27 @@ pub async fn scan_skills(root: &str) -> rt::Result<Vec<ScannedSkill>> {
         let is_directory = dirent.is_directory();
         let base = ScannedSkill { name: dirent.name, dir, skill_file, is_symlink, ..Default::default() };
         if is_symlink {
-            let Some(target) = follow(&base.dir).await? else {
-                let link = fs::readlink(&base.dir).await.unwrap_or_else(|_| "?".to_owned());
-                skills.push(ScannedSkill { error: Some(format!("Broken symlink to {link}")), ..base });
-                continue;
+            let error = match follow(&base.dir).await {
+                Ok(Some(target)) if target.is_directory() => None,
+                Ok(Some(_)) => continue,
+                Ok(None) => Some(broken_symlink(&base.dir).await),
+                Err(error) => Some(error),
             };
-            if !target.is_directory() {
+            if error.is_some() {
+                skills.push(ScannedSkill { error, ..base });
                 continue;
             }
         } else if !is_directory {
             continue;
         }
-        let Some(skill_stat) = follow(&base.skill_file).await? else { continue };
-        if !skill_stat.is_file() {
-            skills.push(ScannedSkill { error: Some(format!("{} is not a file", base.skill_file)), ..base });
+        let error = match follow(&base.skill_file).await {
+            Ok(Some(skill_stat)) if skill_stat.is_file() => None,
+            Ok(Some(_)) => Some(format!("{} is not a file", base.skill_file)),
+            Ok(None) => continue,
+            Err(error) => Some(error),
+        };
+        if error.is_some() {
+            skills.push(ScannedSkill { error, ..base });
             continue;
         }
         let ReadDocument { frontmatter, description, error } = read_document(&base.skill_file).await;
@@ -152,9 +163,10 @@ fn visit_commands<'a>(
             }
             let path = path::join(&[dir, &dirent.name]);
             let is_symlink = dirent.is_symbolic_link();
-            let target = if is_symlink { follow(&path).await? } else { None };
-            let is_dir = if is_symlink { target.is_some_and(|st| st.is_directory()) } else { dirent.is_directory() };
-            let is_file = if is_symlink { target.is_some_and(|st| st.is_file()) } else { dirent.is_file() };
+            let followed = if is_symlink { follow(&path).await } else { Ok(None) };
+            let target = followed.as_ref().ok().and_then(Option::as_ref);
+            let is_dir = if is_symlink { target.is_some_and(Stats::is_directory) } else { dirent.is_directory() };
+            let is_file = if is_symlink { target.is_some_and(Stats::is_file) } else { dirent.is_file() };
             if is_dir {
                 if options.nested && depth == 0 {
                     visit_commands(&path, &format!("{}/", dirent.name), depth + 1, options, commands).await?;
@@ -164,8 +176,11 @@ fn visit_commands<'a>(
             let Some(stem) = dirent.name.strip_suffix(".md").filter(|stem| !stem.is_empty()) else { continue };
             let name = format!("{prefix}{stem}");
             if is_symlink && target.is_none() {
-                let link = fs::readlink(&path).await.unwrap_or_else(|_| "?".to_owned());
-                commands.push(ScannedCommand { name, file: path, is_symlink, error: Some(format!("Broken symlink to {link}")), ..Default::default() });
+                let error = match followed {
+                    Err(error) => error,
+                    Ok(_) => broken_symlink(&path).await,
+                };
+                commands.push(ScannedCommand { name, file: path, is_symlink, error: Some(error), ..Default::default() });
                 continue;
             }
             if !is_file {
@@ -221,11 +236,6 @@ pub struct MarkdownItemDraft {
     pub name: String,
     pub frontmatter: Frontmatter,
     pub body: String,
-}
-impl From<&MarkdownDocumentDraft> for MarkdownItemDraft {
-    fn from(draft: &MarkdownDocumentDraft) -> Self {
-        Self { name: draft.name.clone(), frontmatter: frontmatter_from_json(&draft.frontmatter), body: draft.body.clone() }
-    }
 }
 impl From<MarkdownDocumentDraft> for MarkdownItemDraft {
     fn from(draft: MarkdownDocumentDraft) -> Self {

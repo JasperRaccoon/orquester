@@ -72,15 +72,15 @@ async function entries(dir: string): Promise<Dirent[]> {
   }
 }
 
-/** `stat` through a symlink; `null` when the link is broken. */
-async function follow(path: string): Promise<Stats | null> {
+/** `stat` through a symlink: `null` when the link is broken, the reason as text when the target cannot be looked at. */
+async function follow(path: string): Promise<Stats | string | null> {
   try {
     return await stat(path);
   } catch (error) {
     if (isMissing(error) || (error as NodeJS.ErrnoException).code === "ELOOP") {
       return null;
     }
-    throw error;
+    return `${path}: ${message(error)}`;
   }
 }
 
@@ -97,8 +97,9 @@ async function readDocument(
 
 /**
  * The skills directly under `root`: every child directory holding a
- * `SKILL.md`, symlinked ones followed (and marked). A broken symlink is listed
- * with an `error` so it can still be seen and deleted; a directory without
+ * `SKILL.md`, symlinked ones followed (and marked). A broken symlink or a
+ * directory the daemon may not enter is listed with an `error` so it can still
+ * be seen (and the link deleted); a directory without
  * `SKILL.md` is not a skill and is left out. Hidden entries (`.system`, …) are
  * skipped. A missing root answers `[]`.
  */
@@ -119,6 +120,10 @@ export async function scanSkills(root: string): Promise<ScannedSkill[]> {
         skills.push({ ...base, frontmatter: {}, error: `Broken symlink to ${link}` });
         continue;
       }
+      if (typeof target === "string") {
+        skills.push({ ...base, frontmatter: {}, error: target });
+        continue;
+      }
       if (!target.isDirectory()) {
         continue;
       }
@@ -127,6 +132,10 @@ export async function scanSkills(root: string): Promise<ScannedSkill[]> {
     }
     const skillStat = await follow(skillFile);
     if (skillStat === null) {
+      continue;
+    }
+    if (typeof skillStat === "string") {
+      skills.push({ ...base, frontmatter: {}, error: skillStat });
       continue;
     }
     if (!skillStat.isFile()) {
@@ -153,7 +162,8 @@ export async function scanCommands(root: string, options: { nested: boolean }): 
       }
       const path = join(dir, dirent.name);
       const isSymlink = dirent.isSymbolicLink();
-      const target = isSymlink ? await follow(path) : null;
+      const followed = isSymlink ? await follow(path) : null;
+      const target = typeof followed === "string" ? null : followed;
       const isDir = isSymlink ? target?.isDirectory() === true : dirent.isDirectory();
       const isFile = isSymlink ? target?.isFile() === true : dirent.isFile();
       if (isDir) {
@@ -167,8 +177,8 @@ export async function scanCommands(root: string, options: { nested: boolean }): 
       }
       const name = `${prefix}${dirent.name.slice(0, -".md".length)}`;
       if (isSymlink && target === null) {
-        const link = await readlink(path).catch(() => "?");
-        commands.push({ name, file: path, frontmatter: {}, isSymlink, error: `Broken symlink to ${link}` });
+        const error = typeof followed === "string" ? followed : `Broken symlink to ${await readlink(path).catch(() => "?")}`;
+        commands.push({ name, file: path, frontmatter: {}, isSymlink, error });
         continue;
       }
       if (!isFile) {

@@ -24,6 +24,10 @@ async fn scan_skills_lists_skill_dirs_follows_and_marks_symlinks_tolerates_broke
     fs::symlink(&root.join("shared/brainstorming"), &root.join("skills/brainstorming")).await.unwrap();
     fs::symlink(&root.join("shared/gone"), &root.join("skills/dangling")).await.unwrap();
     fs::mkdir(&root.join("skills/dir-skill-file/SKILL.md"), MkdirOptions::RECURSIVE).await.unwrap();
+    // A name no file system takes: stat fails with neither a missing target nor a loop.
+    fs::symlink(&"x".repeat(300), &root.join("skills/unreachable")).await.unwrap();
+    fs::mkdir(&root.join("skills/unreachable-file"), MkdirOptions::RECURSIVE).await.unwrap();
+    fs::symlink(&"x".repeat(300), &root.join("skills/unreachable-file/SKILL.md")).await.unwrap();
 
     let found = scan_skills(&skills).await.unwrap();
     assert_eq!(
@@ -34,6 +38,8 @@ async fn scan_skills_lists_skill_dirs_follows_and_marks_symlinks_tolerates_broke
             ("dangling", true, None, true),
             ("dir-skill-file", false, None, true),
             ("review", false, Some("Review it"), false),
+            ("unreachable", true, None, true),
+            ("unreachable-file", false, None, true),
         ]
     );
     let review = &found[4];
@@ -63,6 +69,7 @@ async fn scan_commands_lists_md_files_one_folder_level_when_nested() {
     root.write("elsewhere/linked.md", "---\ndescription: Linked\n---\n");
     fs::symlink(&root.join("elsewhere/linked.md"), &root.join("commands/linked.md")).await.unwrap();
     fs::symlink(&root.join("elsewhere/missing.md"), &root.join("commands/dangling.md")).await.unwrap();
+    fs::symlink(&"x".repeat(300), &root.join("commands/unreachable.md")).await.unwrap();
 
     let flat = scan_commands(&commands, ScanCommandsOptions { nested: false }).await.unwrap();
     assert_eq!(
@@ -73,11 +80,12 @@ async fn scan_commands_lists_md_files_one_folder_level_when_nested() {
             ("linked", Some("Linked"), true, false),
             ("plain", None, false, false),
             ("review", Some("Review"), false, false),
+            ("unreachable", None, true, true),
         ]
     );
     let nested = scan_commands(&commands, ScanCommandsOptions { nested: true }).await.unwrap();
     let names: Vec<_> = nested.iter().map(|c| c.name.as_str()).collect();
-    assert_eq!(names, ["broken", "dangling", "git/pr", "linked", "plain", "review"]);
+    assert_eq!(names, ["broken", "dangling", "git/pr", "linked", "plain", "review", "unreachable"]);
     assert_eq!(nested[2].file, root.join("commands/git/pr.md"));
     assert_eq!(scan_commands(&root.join("missing"), ScanCommandsOptions { nested: true }).await.unwrap(), []);
 }
