@@ -24,8 +24,8 @@ pub(crate) struct Launch {
 
 /// The CLI the npm package comes with, from its package for this platform.
 fn bundled() -> Result<String> {
-    let platform = rt::process::platform();
-    let here = format!("{platform}-{}", rt::process::arch());
+    let platform = process::platform();
+    let here = format!("{platform}-{}", process::arch());
     let mut names = vec![format!("{PACKAGE}-{here}")];
     if platform == "linux" {
         names.push(format!("{PACKAGE}-{here}-musl"));
