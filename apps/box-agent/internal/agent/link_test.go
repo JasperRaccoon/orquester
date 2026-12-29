@@ -93,6 +93,30 @@ func TestStopWhileTheWelcomeIsHandledClosesTheLink(t *testing.T) {
 	waitFor(t, "the link to close", ended)
 }
 
+func TestARejectAfterTheWelcomeKeepsTheBackoff(t *testing.T) {
+	a := daemonServer(t, func(_ *Agent, w http.ResponseWriter, r *http.Request) {
+		conn, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.CloseNow()
+		if _, _, err := conn.Read(r.Context()); err != nil {
+			return
+		}
+		for _, frame := range []string{
+			`{"t":"welcome","boxId":"box-test","config":{"heartbeatMs":60000,"forwards":[]}}`,
+			`{"t":"reject","code":"AGENT_OUTDATED","message":"could not update"}`,
+		} {
+			_ = conn.Write(r.Context(), websocket.MessageText, []byte(frame))
+		}
+		_, _, _ = conn.Read(r.Context())
+	})
+	welcomed, err := a.connectOnce(t.Context())
+	if welcomed || err == nil || !strings.Contains(err.Error(), "AGENT_OUTDATED") {
+		t.Fatalf("connectOnce = %v, %v; want the daemon's refusal", welcomed, err)
+	}
+}
+
 func TestOneUpdateDownloadRunsAtATime(t *testing.T) {
 	var hits atomic.Int32
 	started, release := make(chan struct{}), make(chan struct{})

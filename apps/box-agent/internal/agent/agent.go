@@ -531,7 +531,8 @@ var oidcEnv = struct{ url, token string }{
 }
 
 // connectOnce dials, authenticates and serves one link. `welcomed` reports
-// whether the handshake succeeded (resets the backoff).
+// whether the daemon took the connection (resets the backoff): one it rejects
+// after its welcome, over a failed update, is as good as refused.
 func (a *Agent) connectOnce(ctx context.Context) (bool, error) {
 	target, err := connectURL(a.cfg.DaemonURL)
 	if err != nil {
@@ -616,6 +617,9 @@ func (a *Agent) connectOnce(ctx context.Context) (bool, error) {
 		link.serve()
 		a.clearLink(link)
 		a.log.Printf("link to the daemon dropped")
+		if link.rejected != "" {
+			return false, fmt.Errorf("rejected: %s", link.rejected)
+		}
 		return true, nil
 	default:
 		_ = conn.Close(websocket.StatusProtocolError, "expected welcome")

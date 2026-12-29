@@ -35,6 +35,8 @@ type Link struct {
 	forwards map[int]*forwardListener
 	watches  map[string]*watch
 
+	rejected string // the code of a reject after welcome (written by serve's loop)
+
 	lastRecv atomic.Int64
 	pingID   atomic.Int64
 
@@ -265,6 +267,7 @@ func (l *Link) handleControl(msg any) {
 	case *wire.Reject:
 		// A reject after welcome: the daemon gave up on this connection
 		// (e.g. AGENT_OUTDATED after a failed update request).
+		l.rejected = m.Code
 		l.agent.handleReject(m)
 		l.cancel()
 	case *wire.Event, *wire.Exit, *wire.Hello, *wire.Welcome:
