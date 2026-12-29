@@ -10,15 +10,13 @@ import { realpathSync } from "node:fs";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createDefaultClientConfig, createDefaultDaemonConfig } from "@orquester/config";
-import { createServer } from "../../index.ts";
+import { testServer } from "../../server-testing.ts";
 import { TodoListManager } from "../../todos.ts";
 import { FakeApprovalPort, testCaller } from "../catalog/approval-double.ts";
 import type { ThreadCaller } from "../catalog/contract.ts";
 import { InjectDaemonApi } from "../daemon-api.ts";
 import { callTool, type ToolOutcome } from "../testing/call-tool.ts";
 
-type CreateServerArgs = Parameters<typeof createServer>;
 type Listed = { id: string; name: string; body: string; bodyTruncated?: true };
 
 /** Workspaces `acme` (projects `api`, `web`) and `beta` (project `app`); the daemon's todo routes over a real store. */
@@ -27,15 +25,7 @@ async function harness(t: TestContext) {
   const workspacesDir = join(root, "workspaces");
   for (const dir of ["acme/api/src", "acme/web", "beta/app"]) await mkdir(join(workspacesDir, dir), { recursive: true });
   const manager = new TodoListManager(join(root, "todos.json"), { warn() {} });
-  const resolved = { daemonDir: join(root, "daemon"), workspacesDir, workspacesMetaFile: join(root, "workspaces.json"), fsRoot: workspacesDir };
-  const app = createServer(
-    createDefaultDaemonConfig({ env: {} }),
-    resolved as unknown as CreateServerArgs[1],
-    createDefaultClientConfig(join(root, "daemon.sock")),
-    { write() {} },
-    { todos: manager } as unknown as CreateServerArgs[4],
-    { mode: "local" }
-  );
+  const app = testServer(workspacesDir, { todos: manager }, "local");
   t.after(async () => {
     await app.close();
     await rm(root, { recursive: true, force: true });

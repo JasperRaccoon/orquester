@@ -1,11 +1,9 @@
 import assert from "node:assert/strict";
-import { createWriteStream } from "node:fs";
 import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { createDefaultClientConfig, createDefaultDaemonConfig } from "@orquester/config";
-import { createServer } from "./index.js";
+import { testServer } from "./server-testing.ts";
 
 // Route-level coverage for the two guards that keep a scaffold flow from
 // landing on top of someone's work: the non-empty-dir 409 on project create,
@@ -13,46 +11,25 @@ import { createServer } from "./index.js";
 // repository. Built with the same
 // inject-only harness as devtools-routes.test.ts — nothing listens.
 
-type CreateServerArgs = Parameters<typeof createServer>;
-
 async function harness(accounts?: object): Promise<{
-  root: string;
   workspacesDir: string;
-  inject: ReturnType<typeof createServer>["inject"];
+  inject: ReturnType<typeof testServer>["inject"];
   close: () => Promise<void>;
 }> {
-  const root = await mkdtemp(join(tmpdir(), "orquester-project-create-"));
-  const workspacesDir = join(root, "workspaces");
-  await mkdir(workspacesDir, { recursive: true });
-
-  const resolved = {
-    daemonDir: join(root, "daemon"),
-    workspacesDir,
-    workspacesMetaFile: join(root, "daemon", "workspaces.json"),
-    fsRoot: workspacesDir
-  } as unknown as CreateServerArgs[1];
-
+  const workspacesDir = await mkdtemp(join(tmpdir(), "orquester-project-create-"));
   // An inert session factory lets valid input pass the HTTP validation seam.
   const services = {
     sessions: { create: async () => ({ id: "created", projectPath: "" }) },
     accounts
-  } as unknown as CreateServerArgs[4];
+  };
 
-  const app = createServer(
-    createDefaultDaemonConfig({ env: {} }),
-    resolved,
-    createDefaultClientConfig(join(root, "daemon.sock")),
-    createWriteStream("/dev/null"),
-    services,
-    { mode: "local" }
-  );
+  const app = testServer(workspacesDir, services, "local");
   return {
-    root,
     workspacesDir,
     inject: app.inject.bind(app),
     close: async () => {
       await app.close();
-      await rm(root, { recursive: true, force: true });
+      await rm(workspacesDir, { recursive: true, force: true });
     }
   };
 }
@@ -123,8 +100,7 @@ test("a new repository is public only when the request says so", async (t) => {
     }
   });
   t.after(() => h.close());
-  await mkdir(join(h.root, "daemon"), { recursive: true });
-  await writeFile(join(h.root, "daemon", "workspaces.json"), JSON.stringify({ workspaces: [{ name: "acme", createdAt: "", gitAccountId: "acc-1" }] }), "utf8");
+  await writeFile(join(h.workspacesDir, "workspaces.json"), JSON.stringify({ workspaces: [{ name: "acme", createdAt: "", gitAccountId: "acc-1" }] }), "utf8");
 
   for (const visibility of ["public", "private", "internal", undefined]) {
     const res = await h.inject({

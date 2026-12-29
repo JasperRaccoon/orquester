@@ -13,8 +13,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { SavedPrompt } from "@orquester/api";
-import { createDefaultClientConfig, createDefaultDaemonConfig } from "@orquester/config";
-import { createServer } from "../../index.ts";
+import { testServer } from "../../server-testing.ts";
 import { SavedPromptsService } from "../../saved-prompts.ts";
 import { WorkflowReferenceIndex } from "../../workflows/reference-index.ts";
 import { FakeApprovalPort, testCaller } from "../catalog/approval-double.ts";
@@ -23,9 +22,7 @@ import { InjectDaemonApi } from "../daemon-api.ts";
 import { MAX_RESULT_BYTES, resultBytes } from "../result.ts";
 import { callTool, type ToolOutcome } from "../testing/call-tool.ts";
 
-type CreateServerArgs = Parameters<typeof createServer>;
 type Row = SavedPrompt & { scope: string; bodyChars: number };
-
 
 /**
  * Workspaces `acme` (`api`, `api-2`, `web`) and `beta` (`app`); a real library behind the daemon's
@@ -59,15 +56,7 @@ async function harness(t: TestContext, options: { remotes?: Record<string, strin
   /** Records the workflow store keeps but cannot read. */
   const unreadable: unknown[] = [];
   const hooks = { workflows: (_read: number) => workflows };
-  const resolved = { daemonDir: join(root, "daemon"), workspacesDir, workspacesMetaFile: join(root, "workspaces.json"), fsRoot: workspacesDir };
-  const app = createServer(
-    createDefaultDaemonConfig({ env: {} }),
-    resolved as unknown as CreateServerArgs[1],
-    createDefaultClientConfig(join(root, "daemon.sock")),
-    { write() {} },
-    { savedPrompts: library, workflows: workflowsList } as unknown as CreateServerArgs[4],
-    { mode: "local" }
-  );
+  const app = testServer(workspacesDir, { savedPrompts: library, workflows: workflowsList }, "local");
   t.after(async () => {
     await app.close();
     await rm(root, { recursive: true, force: true });

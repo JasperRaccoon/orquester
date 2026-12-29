@@ -1,13 +1,11 @@
 import assert from "node:assert/strict";
-import { createWriteStream } from "node:fs";
 import { chmod, mkdir, mkdtemp, rm, truncate, writeFile } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { createDefaultClientConfig, createDefaultDaemonConfig } from "@orquester/config";
 import { fsPathFromQuery } from "./fs-path-query.js";
-import { createServer } from "./index.js";
+import { testServer } from "./server-testing.ts";
 import { resolveZipTool } from "./zip";
 
 // The `/api/fs/*` GET routes accept the target path either as plain `?path=`
@@ -39,32 +37,14 @@ test("fsPathFromQuery: a malformed `p` is unusable (never partially decoded)", (
   assert.equal(fsPathFromQuery({ p: Buffer.from([0xff, 0xfe, 0x2f]).toString("base64url") }), undefined);
 });
 
-type CreateServerArgs = Parameters<typeof createServer>;
-
 async function harness(): Promise<{
   workspacesDir: string;
-  inject: ReturnType<typeof createServer>["inject"];
+  inject: ReturnType<typeof testServer>["inject"];
   listen: () => Promise<number>;
   close: () => Promise<void>;
 }> {
-  const root = await mkdtemp(join(tmpdir(), "orquester-fs-path-query-"));
-  const workspacesDir = join(root, "workspaces");
-  await mkdir(workspacesDir, { recursive: true });
-  const resolved = {
-    daemonDir: join(root, "daemon"),
-    workspacesDir,
-    workspacesMetaFile: join(root, "daemon", "workspaces.json"),
-    fsRoot: workspacesDir
-  } as unknown as CreateServerArgs[1];
-  const services = {} as unknown as CreateServerArgs[4];
-  const app = createServer(
-    createDefaultDaemonConfig({ env: {} }),
-    resolved,
-    createDefaultClientConfig(join(root, "daemon.sock")),
-    createWriteStream("/dev/null"),
-    services,
-    { mode: "local" }
-  );
+  const workspacesDir = await mkdtemp(join(tmpdir(), "orquester-fs-path-query-"));
+  const app = testServer(workspacesDir, {}, "local");
   return {
     workspacesDir,
     inject: app.inject.bind(app),
@@ -74,7 +54,7 @@ async function harness(): Promise<{
     },
     close: async () => {
       await app.close();
-      await rm(root, { recursive: true, force: true });
+      await rm(workspacesDir, { recursive: true, force: true });
     }
   };
 }

@@ -1,43 +1,24 @@
 import assert from "node:assert/strict";
-import { createWriteStream } from "node:fs";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import type { ProjectSummary } from "@orquester/api";
-import { createDefaultClientConfig, createDefaultDaemonConfig } from "@orquester/config";
-import { createServer } from "./index.js";
+import { testServer } from "./server-testing.ts";
 
 // GET /api/workspaces/:workspace/projects fills repoKey/repoName/cloneUrl off each checkout's
 // origin, and no credential in that origin reaches the response. Same inject-only harness as
 // project-create-routes.test.ts: nothing listens.
 
-type CreateServerArgs = Parameters<typeof createServer>;
-
 async function harness(t: test.TestContext): Promise<{
   workspacesDir: string;
-  inject: ReturnType<typeof createServer>["inject"];
+  inject: ReturnType<typeof testServer>["inject"];
 }> {
-  const root = await mkdtemp(join(tmpdir(), "orquester-project-list-"));
-  const workspacesDir = join(root, "workspaces");
-  await mkdir(workspacesDir, { recursive: true });
-  const resolved = {
-    daemonDir: join(root, "daemon"),
-    workspacesDir,
-    workspacesMetaFile: join(root, "daemon", "workspaces.json"),
-    fsRoot: workspacesDir
-  } as unknown as CreateServerArgs[1];
-  const app = createServer(
-    createDefaultDaemonConfig({ env: {} }),
-    resolved,
-    createDefaultClientConfig(join(root, "daemon.sock")),
-    createWriteStream("/dev/null"),
-    {} as unknown as CreateServerArgs[4],
-    { mode: "local" }
-  );
+  const workspacesDir = await mkdtemp(join(tmpdir(), "orquester-project-list-"));
+  const app = testServer(workspacesDir, {}, "local");
   t.after(async () => {
     await app.close();
-    await rm(root, { recursive: true, force: true });
+    await rm(workspacesDir, { recursive: true, force: true });
   });
   return { workspacesDir, inject: app.inject.bind(app) };
 }

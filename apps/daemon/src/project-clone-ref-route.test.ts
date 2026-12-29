@@ -3,23 +3,16 @@
 // Inject-only harness (project-create-routes.test.ts's): nothing listens, nothing clones.
 
 import assert from "node:assert/strict";
-import { createWriteStream } from "node:fs";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { createDefaultClientConfig, createDefaultDaemonConfig } from "@orquester/config";
-import { createServer } from "./index.js";
-
-type CreateServerArgs = Parameters<typeof createServer>;
+import { testServer } from "./server-testing.ts";
 
 async function harness() {
-  const root = await mkdtemp(join(tmpdir(), "orquester-clone-ref-"));
-  const workspacesDir = join(root, "workspaces");
-  await mkdir(workspacesDir, { recursive: true });
-  await mkdir(join(root, "daemon"), { recursive: true });
+  const workspacesDir = await mkdtemp(join(tmpdir(), "orquester-clone-ref-"));
   await writeFile(
-    join(root, "daemon", "workspaces.json"),
+    join(workspacesDir, "workspaces.json"),
     JSON.stringify({
       version: 1,
       workspaces: [
@@ -28,12 +21,6 @@ async function harness() {
     }),
     "utf8"
   );
-  const resolved = {
-    daemonDir: join(root, "daemon"),
-    workspacesDir,
-    workspacesMetaFile: join(root, "daemon", "workspaces.json"),
-    fsRoot: workspacesDir
-  } as unknown as CreateServerArgs[1];
 
   const refs: unknown[] = [];
   const services = {
@@ -43,23 +30,16 @@ async function harness() {
         return { name: (args[2] as string | undefined) ?? "repo" };
       }
     }
-  } as unknown as CreateServerArgs[4];
+  };
 
-  const app = createServer(
-    createDefaultDaemonConfig({ env: {} }),
-    resolved,
-    createDefaultClientConfig(join(root, "daemon.sock")),
-    createWriteStream("/dev/null"),
-    services,
-    { mode: "local" }
-  );
+  const app = testServer(workspacesDir, services, "local");
   return {
     workspacesDir,
     refs,
     inject: app.inject.bind(app),
     close: async () => {
       await app.close();
-      await rm(root, { recursive: true, force: true });
+      await rm(workspacesDir, { recursive: true, force: true });
     }
   };
 }

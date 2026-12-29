@@ -1,38 +1,20 @@
 import assert from "node:assert/strict";
-import { createWriteStream } from "node:fs";
 import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import test from "node:test";
 import type { FsUploadResponse, SessionUploadResponse } from "@orquester/api";
-import { createDefaultClientConfig, createDefaultDaemonConfig } from "@orquester/config";
-import { createServer } from "./index.js";
+import { testServer } from "./server-testing.ts";
 
 // `POST /api/fs/upload` (the file browser's uploads and the chat's "Save to project…"): what an upload that
 // does not land answers, and that "error" never replaces what is already there. Then the name a terminal upload
 // (`POST /api/sessions/:id/upload`) is stored under.
 
-type CreateServerArgs = Parameters<typeof createServer>;
-
-async function harness(services: object = {}) {
+async function harness(services: Record<string, unknown> = {}) {
   const root = await mkdtemp(join(tmpdir(), "orquester-fs-upload-"));
-  const workspacesDir = join(root, "workspaces");
-  const project = join(workspacesDir, "ws", "proj");
+  const project = join(root, "ws", "proj");
   await mkdir(project, { recursive: true });
-  const resolved = {
-    daemonDir: join(root, "daemon"),
-    workspacesDir,
-    workspacesMetaFile: join(root, "daemon", "workspaces.json"),
-    fsRoot: workspacesDir
-  } as unknown as CreateServerArgs[1];
-  const app = createServer(
-    createDefaultDaemonConfig({ env: {} }),
-    resolved,
-    createDefaultClientConfig(join(root, "daemon.sock")),
-    createWriteStream("/dev/null"),
-    services as CreateServerArgs[4],
-    { mode: "local" }
-  );
+  const app = testServer(root, services, "local");
   const upload = (relativePath: string, body: string, onConflict = "error") =>
     app.inject({
       method: "POST",

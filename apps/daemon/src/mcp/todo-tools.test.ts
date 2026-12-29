@@ -8,8 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { createDefaultClientConfig, createDefaultDaemonConfig } from "@orquester/config";
-import { createServer } from "../index.ts";
+import { testServer } from "../server-testing.ts";
 import { TodoListManager } from "../todos.ts";
 import { InjectDaemonApi, type DaemonApi } from "./daemon-api.ts";
 import { createTodoList, deleteTodoList, toggleTodoItem, updateTodoList, type TodoSelector } from "./todo-tools.ts";
@@ -17,22 +16,12 @@ import { ToolError } from "./errors.ts";
 import { toSafeToolError } from "./result.ts";
 import { FakeDaemonApi } from "./testing.ts";
 
-type CreateServerArgs = Parameters<typeof createServer>;
-
 /** A sandbox `<root>/w/p`, the daemon's todo routes over a real store, and the in-process client. */
 async function makeTools(t: TestContext) {
   const root = await mkdtemp(join(tmpdir(), "todo-tools-"));
   await mkdir(join(root, "w", "p"), { recursive: true });
   const todos = new TodoListManager(join(root, "todos.json"), { warn() {} });
-  const resolved = { daemonDir: join(root, "daemon"), workspacesDir: root, workspacesMetaFile: join(root, "workspaces.json"), fsRoot: root };
-  const app = createServer(
-    createDefaultDaemonConfig({ env: {} }),
-    resolved as unknown as CreateServerArgs[1],
-    createDefaultClientConfig(join(root, "daemon.sock")),
-    { write() {} },
-    { todos } as unknown as CreateServerArgs[4],
-    { mode: "local" }
-  );
+  const app = testServer(root, { todos }, "local");
   t.after(async () => {
     await app.close();
     await rm(root, { recursive: true, force: true });
