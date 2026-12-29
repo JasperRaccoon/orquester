@@ -1,6 +1,7 @@
 //! Port of apps/daemon/src/devices/store.test.ts
 use super::*;
 use orq_config_3::config_pkg::DEFAULT_DEVICES_SETTINGS;
+use rt::fs;
 use rt::testing::temp_dir;
 use serde_json::json;
 
@@ -80,6 +81,20 @@ async fn settings_corrupt_file_is_moved_aside_and_updates_are_refused() {
     assert!(fs::readdir(dir.path()).await.unwrap().iter().any(|name| name.starts_with("devices.json.corrupt-")));
     let error = store.update(&patch(json!({ "android": { "enabled": true } }))).await.unwrap_err();
     assert!(error.message().contains("cannot be saved"), "{error}");
+}
+
+/// "settings: an update whose write fails is refused and taken back"
+#[rt::test]
+async fn settings_update_whose_write_fails_is_refused_and_taken_back() {
+    let dir = temp_dir("orq-devices-store-");
+    let file = dir.join("devices.json");
+    let store = DeviceSettingsStore::new(options(&file));
+    store.load().await;
+    // A directory in the file's place: no write can replace it.
+    std::fs::create_dir(&file).unwrap();
+    let error = store.update(&patch(json!({ "android": { "enabled": true } }))).await.unwrap_err();
+    assert!(error.message().contains("cannot be saved: devices.json could not be written"), "{error}");
+    assert!(!store.settings().android.enabled);
 }
 
 /// "leases: written from the snapshot when the write runs; unreadable entries and keys survive"

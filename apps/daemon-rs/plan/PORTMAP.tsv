@@ -556,6 +556,7 @@ apps/daemon/src/agent-profile/testing.ts	orq-agent-profile-infra-1	src/agent_pro
 apps/daemon/src/agent-hooks.ts	orq-root-1	src/agent_hooks.rs
 apps/daemon/src/daemon-config.ts	orq-root-1	src/daemon_config.rs
 apps/daemon/src/subagent-cache-ttl.ts	orq-root-1	src/subagent_cache_ttl.rs
+apps/daemon/src/tolerant-json-store.ts	orq-root-1	src/tolerant_json_store.rs
 apps/daemon/src/usage-pricing-store.ts	orq-root-1	src/usage_pricing_store.rs
 apps/daemon/src/usage-pricing.ts	orq-root-1	src/usage_pricing.rs
 apps/daemon/src/desktops/automation/pixels.ts	orq-desktops-x11-1	src/desktops/automation/pixels.rs

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -79,6 +79,18 @@ test("settings: a corrupt file is moved aside and the store refuses updates unti
     assert.match(store.readOnlyReason ?? "", /corrupt/);
     assert.ok((await readdir(dir)).some((name) => name.startsWith("devices.json.corrupt-")));
     await assert.rejects(store.update({ android: { enabled: true } }), /cannot be saved/);
+  });
+});
+
+test("settings: an update whose write fails is refused and taken back", async () => {
+  await withDir(async (dir) => {
+    const file = join(dir, "devices.json");
+    const store = new DeviceSettingsStore({ file, logger: quiet });
+    await store.load();
+    // A directory in the file's place: no write can replace it.
+    await mkdir(file);
+    await assert.rejects(store.update({ android: { enabled: true } }), /cannot be saved: devices\.json could not be written/);
+    assert.equal(store.settings().android.enabled, false);
   });
 });
 
