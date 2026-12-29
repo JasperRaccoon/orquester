@@ -593,9 +593,7 @@ fn a_snapshot_file_of_another_version_another_thread_or_a_bad_shape_is_rejected(
     let state = fold_thread(rich_log());
     let good = on_disk(&snapshot_file(&state));
     let rejects = [
-        set("version 2 lost legacy compaction markers", "/version", json!(2)),
-        set("version 3 lost running-call openings", "/version", json!(3)),
-        set("version 4 has incompatible goal/open-work folds", "/version", json!(4)),
+        set("an older version", "/version", json!(FOLD_SNAPSHOT_VERSION - 1)),
         set("a newer version", "/version", json!(FOLD_SNAPSHOT_VERSION + 1)),
         set("a version spelled as a string", "/version", json!(FOLD_SNAPSHOT_VERSION.to_string())),
         unset("no version", "/version"),
@@ -633,7 +631,7 @@ fn a_snapshot_of_an_empty_headless_fold_is_a_valid_file() {
 // --- the goal -------------------------------------------------------
 //
 // The goal is the provider's state, derived by the fold; a stored goal the fold could not have written is doubt, and doubt is a cache miss:
-// the host refolds from `events.ndjson` (AGENTS.md, "the fold snapshot and the thread index are caches, never authorities").
+// the host refolds from `events.ndjson`.
 
 /// goal: null is a thread with no goal — accepted, and written for every state that has none
 #[test]

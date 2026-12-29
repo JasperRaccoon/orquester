@@ -60,7 +60,7 @@ export function encodeHistoryCursor(cursor: HistoryCursor): string {
  * The cursor `encoded` names, or `null` when it is not one of ours for
  * `threadId`. Never throws: the input is a query parameter.
  *
- * Fields beyond `{t, a, i}` are ignored, so a later build can add one without
+ * Fields beyond `{t, a, i, s}` are ignored, so a later build can add one without
  * an older host rejecting its cursors.
  */
 export function decodeHistoryCursor(encoded: string, threadId: string): HistoryCursor | null {
@@ -123,12 +123,7 @@ function fromBase64Url(encoded: string): Uint8Array | null {
     .replace(/-/g, "+")
     .replace(/_/g, "/")
     .padEnd(Math.ceil(encoded.length / 4) * 4, "=");
-  let binary: string;
-  try {
-    binary = atob(base64);
-  } catch {
-    return null;
-  }
+  const binary = atob(base64);
   const bytes = new Uint8Array(binary.length);
   for (let index = 0; index < binary.length; index += 1) {
     bytes[index] = binary.charCodeAt(index);

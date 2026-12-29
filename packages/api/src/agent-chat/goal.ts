@@ -22,16 +22,7 @@
 // The shape
 // ---------------------------------------------------------------------------
 
-export type AgentGoalStatus =
-  | "active"
-  | "paused"
-  | "blocked"
-  | "budget-limited"
-  | "usage-limited"
-  | "complete"
-  | "failed";
-
-/** Every {@link AgentGoalStatus} — what the parsers accept. */
+/** Every goal status — what the parsers accept. */
 export const AGENT_GOAL_STATUSES = [
   "active",
   "paused",
@@ -40,7 +31,9 @@ export const AGENT_GOAL_STATUSES = [
   "usage-limited",
   "complete",
   "failed"
-] as const satisfies readonly AgentGoalStatus[];
+] as const;
+
+export type AgentGoalStatus = (typeof AGENT_GOAL_STATUSES)[number];
 
 /** One provider-native goal, normalised. Everything but objective/status is optional. */
 export interface AgentGoal {
@@ -66,21 +59,7 @@ export interface AgentGoal {
   setAt?: string;
 }
 
-export type AgentGoalChange =
-  | "set"
-  | "replaced"
-  | "restored"
-  | "progress"
-  | "checked"
-  | "paused"
-  | "resumed"
-  | "blocked"
-  | "limited"
-  | "achieved"
-  | "failed"
-  | "cleared";
-
-/** Every {@link AgentGoalChange} — what the parsers accept. */
+/** Every goal change — what the parsers accept. */
 export const AGENT_GOAL_CHANGES = [
   "set",
   "replaced",
@@ -94,7 +73,9 @@ export const AGENT_GOAL_CHANGES = [
   "achieved",
   "failed",
   "cleared"
-] as const satisfies readonly AgentGoalChange[];
+] as const;
+
+export type AgentGoalChange = (typeof AGENT_GOAL_CHANGES)[number];
 
 /** The folded goal: the last `goal.updated` row wins. */
 export interface ThreadGoal extends AgentGoal {

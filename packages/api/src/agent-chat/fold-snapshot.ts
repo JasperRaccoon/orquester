@@ -88,13 +88,6 @@ import type {
  * `seq`; a bumped version makes the next load discard it and fold from byte 0,
  * once.
  */
-// 7: `thread.created`'s `lineage` reaches the head. 8: `thread.created`'s and
-// `thread.meta-updated`'s `profileId` reach the head (Agent Profiles). 9: a
-// question option's `preview` and `previewFormat` reach the pending question.
-// 10: an approval's `reason` reaches the pending approval. 11:
-// `answeredApprovals` / `answeredQuestions` — a pending request someone already
-// answered. 12: an approval's `requestingAgentId` reaches the pending approval.
-// 13: `thread.created`'s `boxId` reaches the head.
 export const FOLD_SNAPSHOT_VERSION = 13;
 
 /**

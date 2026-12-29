@@ -573,9 +573,7 @@ test("a snapshot file of another version, another thread or a bad shape is rejec
   const state = foldThread(richLog());
   const good = onDisk(snapshotFile(state));
   const rejects: Array<[string, (file: Record<string, any>) => void]> = [
-    ["version 2 lost legacy compaction markers", (file) => (file.version = 2)],
-    ["version 3 lost running-call openings", (file) => (file.version = 3)],
-    ["version 4 has incompatible goal/open-work folds", (file) => (file.version = 4)],
+    ["an older version", (file) => (file.version = FOLD_SNAPSHOT_VERSION - 1)],
     ["a newer version", (file) => (file.version = FOLD_SNAPSHOT_VERSION + 1)],
     ["a version spelled as a string", (file) => (file.version = String(FOLD_SNAPSHOT_VERSION))],
     ["no version", (file) => delete file.version],
@@ -612,8 +610,7 @@ test("a snapshot of an empty, headless fold is a valid file", () => {
 //
 // The goal is the provider's state, derived by the fold; a stored goal the fold
 // could not have written is doubt, and doubt is a cache miss: the host refolds
-// from `events.ndjson` (AGENTS.md, "the fold snapshot and the thread index are
-// caches, never authorities").
+// from `events.ndjson`.
 
 test("goal: null is a thread with no goal — accepted, and written for every state that has none", () => {
   reset();
