@@ -94,7 +94,6 @@ const generateImage = defineTool({
     causesTurnIn: []
   }),
   annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
-  resultKind: "image",
   async run(args, ctx) {
     const caller = threadCaller(ctx.caller);
     const api: DaemonApi = ctx.api;

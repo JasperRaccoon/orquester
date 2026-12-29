@@ -225,7 +225,7 @@ listed once in `../mcp/catalog/index.ts`) with `defineTool`:
    audience), `audiences`, `toolset`, `tier` (fixed, or per call from the arguments and the scope),
    `adminFamily` and `approval()` when it can be Admin, `planSafe`, `scope()` (the projects,
    sessions, paths it reads or changes and the turns it causes — the gate judges this), annotations,
-   `resultKind`, `secretResultKeys`, and `run(args, ctx)`.
+   `secretResultKeys`, and `run(args, ctx)`.
 2. **The toolset** in `@orquester/api` `TOOLSETS` (the registry test holds the two equal) and the
    counts and byte budgets of `mcp/catalog/registry.test.ts`.
 3. **A presentation label** in `packages/ui/src/lib/agent-chat/presentation.logic.ts`

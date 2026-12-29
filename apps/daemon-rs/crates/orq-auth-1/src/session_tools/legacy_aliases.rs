@@ -214,7 +214,6 @@ fn alias_tool(name: &str, alias: LegacyChatToolAlias, target: AnyOrquesterTool) 
             })
         }),
         annotations: target.annotations,
-        result_kind: target.result_kind,
         secret_result_keys: target.secret_result_keys.clone(),
         always_load: false,
         run: Rc::new(move |args, ctx| match mapping.mapped(&args) {

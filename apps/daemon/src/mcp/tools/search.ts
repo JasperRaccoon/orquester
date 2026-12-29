@@ -150,7 +150,6 @@ const searchSessions = defineTool({
   },
   approval: (args, ctx) => projectCard(ctx, args.project ?? "", "search the chats of", [{ label: "Query", value: args.query }]),
   annotations: READ_ONLY,
-  resultKind: "json",
   async run(args, { api, caller }) {
     const query = args.query.trim();
     if (!query) throw new ToolError("INVALID_ARGUMENT", "The query is empty: pass the words to search for.");

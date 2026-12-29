@@ -28,7 +28,6 @@ const tool = (name: string, toolset: ToolsetId, tier: Tier | ((args: Record<stri
       : {}),
     scope: async () => ({ projects: [], sessions: [], reads: "none", writes: false, causesTurnIn: [] }),
     annotations: READ_ONLY,
-    resultKind: "json",
     run: async () => ({})
   }) as AnyOrquesterTool;
 

@@ -31,7 +31,6 @@ const reportStepResult = defineTool({
   // No project, session or turn: nothing for the gate to card (never an approval card).
   scope: async () => ({ projects: [], sessions: [], reads: "none", writes: true, causesTurnIn: [] }),
   annotations: { ...MUTATING, idempotentHint: true, openWorldHint: false },
-  resultKind: "text",
   async run(args, { api, caller }) {
     if (caller.kind !== "thread") throw new ToolError("TOOL_NOT_FOUND", "report_step_result is a chat tool.");
     const body = {

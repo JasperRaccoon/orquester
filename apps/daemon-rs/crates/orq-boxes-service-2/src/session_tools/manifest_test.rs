@@ -5,7 +5,7 @@
 use super::*;
 use orq_api_5::api_pkg::{AdminFamily, AgentProfileAgentId, DaemonPointingReason};
 use orq_mcp_catalog_1::mcp::catalog::contract::{
-    ApprovalPreview, Audience, OrquesterTool, PerCall, READ_ONLY, ScopeClaim, ToolArgs, ToolResultKind, ToolRunResult, ToolSpec, define_tool,
+    ApprovalPreview, Audience, OrquesterTool, PerCall, READ_ONLY, ScopeClaim, ToolArgs, ToolRunResult, ToolSpec, define_tool,
 };
 use orq_mcp_catalog_2::mcp::catalog::catalog_for;
 use rt::re;
@@ -23,7 +23,6 @@ fn tool(name: &'static str, toolset: ToolsetId, tier: PerCall<ToolArgs, Tier>) -
         toolset,
         tier,
         annotations: READ_ONLY,
-        result_kind: ToolResultKind::Json,
     };
     let tool = OrquesterTool::<ToolArgs>::new(spec, |_, _| async { Ok(ScopeClaim::default()) }, |_, _| async { Ok(ToolRunResult::from(Map::new())) });
     if !needs_approval {

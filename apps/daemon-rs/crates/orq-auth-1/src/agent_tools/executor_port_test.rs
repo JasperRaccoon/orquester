@@ -12,8 +12,8 @@ use orq_mcp_3::mcp::fixtures::{head, snapshot};
 use orq_mcp_3::mcp::testing::FakeDaemonApi;
 use orq_mcp_7::mcp::executor::{CallEnv, ExecutorDeps, ToolCall, execute_tool_call, executor_ports};
 use orq_mcp_catalog_1::mcp::catalog::contract::{
-    AdminFamily, AnyOrquesterTool, ApprovalCancelReason, ApprovalOutcome, ApprovalPort, ApprovalPreview, ApprovalRequest, Audience, CallApproval, CallApprovalOutcome,
-    MUTATING, OrquesterTool, ScopeClaim, ScopeReads, ThreadCaller, Tier, ToolArgs, ToolCaller, ToolResultKind, ToolSpec, ToolsetId, define_tool,
+    AdminFamily, AnyOrquesterTool, ApprovalCancelReason, ApprovalOutcome, ApprovalPort, ApprovalPreview, ApprovalRequest, Audience, CallApproval,
+    CallApprovalOutcome, MUTATING, OrquesterTool, ScopeClaim, ScopeReads, ThreadCaller, Tier, ToolArgs, ToolCaller, ToolSpec, ToolsetId, define_tool,
 };
 use rt::abort::AbortSignal;
 use rt::fs::{self, MkdirOptions};
@@ -56,7 +56,6 @@ fn spec<A>(name: &str, title: &str, input: ZodRawShape, toolset: ToolsetId, tier
         toolset,
         tier: tier.into(),
         annotations: MUTATING,
-        result_kind: ToolResultKind::Json,
     }
 }
 

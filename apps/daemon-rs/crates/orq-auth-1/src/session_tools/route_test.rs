@@ -21,7 +21,7 @@ use orq_contracts_1::mcp::daemon_api_contract::{DaemonMethod, DaemonResponse};
 use orq_mcp_3::mcp::fixtures::{chat_summary, head, message, snapshot, turn};
 use orq_mcp_3::mcp::testing::FakeDaemonApi;
 use orq_mcp_catalog_1::mcp::catalog::contract::{
-    CallerExchange, OrquesterTool, READ_ONLY, ScopeClaim, ScopeReads, Tier, ToolArgs, ToolResultKind, ToolSpec, ToolsetId, define_tool,
+    CallerExchange, OrquesterTool, READ_ONLY, ScopeClaim, ScopeReads, Tier, ToolArgs, ToolSpec, ToolsetId, define_tool,
 };
 use orq_mcp_catalog_2::mcp::catalog::tool_by_name;
 use orq_session_tools_1::session_tools::results::{DAEMON_UNAVAILABLE_MESSAGE, json_result};
@@ -424,7 +424,6 @@ async fn the_caller_is_built_from_the_threads_records() {
         toolset,
         tier: Tier::Read.into(),
         annotations: READ_ONLY,
-        result_kind: ToolResultKind::Json,
     };
     let no_claim = || ScopeClaim { reads: ScopeReads::None, ..ScopeClaim::default() };
     let seen: Rc<RefCell<Option<ThreadCaller>>> = Rc::default();

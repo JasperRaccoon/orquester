@@ -211,7 +211,6 @@ const secretFilesStatus = defineTool({
     return { projects: [target.path], sessions: [], reads: "metadata", writes: false, causesTurnIn: [] };
   },
   annotations: READ_ONLY,
-  resultKind: "json",
   async run(args, ctx) {
     const { api } = ctx;
     const target = await statusTarget(args.project, ctx);
@@ -443,7 +442,6 @@ const pushSecretFiles = defineTool({
     return pushPreview(plan, await planCompares(ctx.api, plan), ctx.caller);
   },
   annotations: DESTRUCTIVE,
-  resultKind: "json",
   async run(args, ctx) {
     const { api } = ctx;
     const plan = await pushPlan(args.files, ctx);

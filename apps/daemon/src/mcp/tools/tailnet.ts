@@ -42,7 +42,6 @@ const sharePreview = defineTool({
   tier: "act",
   scope: (_args, ctx) => ownChat(ctx.caller, "share_preview"),
   annotations: { ...MUTATING_IDEMPOTENT, openWorldHint: true },
-  resultKind: "json",
   async run(args, { api }) {
     const res = await api.request("POST", tailnetRoutes.previews, { body: { port: args.port } });
     if (res.status >= 400) throw refusal(res);
@@ -61,7 +60,6 @@ const unsharePreview = defineTool({
   tier: "act",
   scope: (_args, ctx) => ownChat(ctx.caller, "unshare_preview"),
   annotations: MUTATING,
-  resultKind: "json",
   async run(args, { api }) {
     const res = await api.request("DELETE", tailnetRoutes.preview(args.port));
     if (res.status >= 400) throw refusal(res);

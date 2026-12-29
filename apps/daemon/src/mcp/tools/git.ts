@@ -77,7 +77,6 @@ const getGitState = defineTool({
     return { projects: [project.path], sessions: [], reads: "content", writes: false, causesTurnIn: [], ...(file ? { paths: [file.absolute] } : {}) };
   },
   annotations: READ_ONLY,
-  resultKind: "json",
   async run(args, ctx) {
     const { api } = ctx;
     const project = await gitProject(args.project, ctx);

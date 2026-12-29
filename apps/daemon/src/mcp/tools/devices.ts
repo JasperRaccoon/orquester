@@ -213,7 +213,6 @@ const listDevices = defineTool({
   tier: "read",
   scope: async (_args, ctx) => ownScope(ctx, "metadata", false),
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
-  resultKind: "json",
   async run(_args, { api, caller }) {
     threadCaller(caller, "list_devices");
     return listView(unwrap(await method(api, "devicesList")()));
@@ -307,7 +306,6 @@ const openDevice = defineTool({
     };
   },
   annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
-  resultKind: "json",
   async run(args, ctx) {
     threadCaller(ctx.caller, "open_device");
     const opened = unwrap(
@@ -415,7 +413,6 @@ const deviceAction = defineTool({
   planSafe: false,
   scope: async (args, ctx) => ownScope(ctx, "content", !isReadOnlyDeviceAction(args.action)),
   annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
-  resultKind: "image",
   async run(args, ctx): Promise<Record<string, unknown> | CallToolResult> {
     threadCaller(ctx.caller, "device_action");
     const result = unwrap(await method(ctx.api, "deviceAction")(args.device, actionInput(args), { signal: ctx.signal }));
@@ -459,7 +456,6 @@ const deviceForwardPort = defineTool({
   tier: (args) => (args.action === "list" ? "read" : "act"),
   scope: async (args, ctx) => ownScope(ctx, "metadata", args.action !== "list"),
   annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
-  resultKind: "json",
   async run(args, { api, caller }) {
     threadCaller(caller, "device_forward_port");
     if (args.action !== "list" && args.device_port === undefined) throw new ToolError("INVALID_ARGUMENT", `${args.action} needs device_port.`);
@@ -503,7 +499,6 @@ const deviceInstall = defineTool({
     return ctx.caller.kind === "thread" ? { ...claim, paths: [hostPath(ctx.caller, args.path)] } : claim;
   },
   annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
-  resultKind: "json",
   async run(args, { api, caller, signal }) {
     const thread = threadCaller(caller, "device_install");
     const installed = unwrap(
@@ -528,7 +523,6 @@ const closeDevice = defineTool({
   planSafe: true,
   scope: async (_args, ctx) => ownScope(ctx, "none", true),
   annotations: { ...DESTRUCTIVE, openWorldHint: false },
-  resultKind: "json",
   async run(args, { api, caller }) {
     threadCaller(caller, "close_device");
     const { lease } = unwrap(

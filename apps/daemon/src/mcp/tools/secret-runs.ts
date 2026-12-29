@@ -119,7 +119,6 @@ const listSecrets = defineTool({
   tier: "read",
   scope: async (_args, ctx) => metadataScope(ctx, false),
   annotations: READ_ONLY,
-  resultKind: "json",
   async run(_args, { api, caller }) {
     threadOf(caller, "list_secrets");
     const list = await listFor(api);
@@ -272,7 +271,6 @@ const runWithSecrets = defineTool({
     return runCard(args, check, caller);
   },
   annotations: { ...MUTATING, openWorldHint: true },
-  resultKind: "json",
   async run(args, { api, caller, approval, signal }) {
     threadOf(caller, "run_with_secrets");
     if (!api.secretRunStart || !api.secretRunRead) throw new ToolError("SECRETS_UNAVAILABLE", "Commands with secrets are not available here.");
@@ -312,7 +310,6 @@ const getSecretRun = defineTool({
   tier: "read",
   scope: async (_args, ctx) => metadataScope(ctx, false),
   annotations: READ_ONLY,
-  resultKind: "json",
   async run(args, { api, caller, signal }) {
     threadOf(caller, "get_secret_run");
     if (!api.secretRunRead) throw new ToolError("SECRETS_UNAVAILABLE", "Commands with secrets are not available here.");
@@ -333,7 +330,6 @@ const cancelSecretRun = defineTool({
   planSafe: false,
   scope: async (_args, ctx) => metadataScope(ctx, true),
   annotations: { ...MUTATING, destructiveHint: true },
-  resultKind: "json",
   async run(args, { api, caller }) {
     threadOf(caller, "cancel_secret_run");
     if (!api.secretRunCancel) throw new ToolError("SECRETS_UNAVAILABLE", "Commands with secrets are not available here.");

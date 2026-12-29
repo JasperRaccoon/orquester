@@ -57,7 +57,6 @@ const listMachines = defineTool({
   tier: "read",
   scope: async (_args, ctx) => ({ projects: [], sessions: ctx.caller.kind === "thread" ? [ctx.caller.threadId] : [], self: "allow", reads: "metadata", writes: false, causesTurnIn: [] }),
   annotations: READ_ONLY,
-  resultKind: "json",
   async run(_args, { api, caller }) {
     if (caller.kind !== "thread") throw new ToolError("TOOL_NOT_FOUND", "list_machines is a chat tool.");
     const machines = expectOk<MachinesResponse>(await api.request("GET", machineRoutes.list)).machines.map(machineView);
@@ -126,7 +125,6 @@ const wakeMachine = defineTool({
     return wakeCard(machine, ctx.caller.workflowOwned || ctx.caller.exchange !== null);
   },
   annotations: { ...MUTATING, openWorldHint: true },
-  resultKind: "json",
   async run(args, { api, caller, approval }) {
     if (caller.kind !== "thread") throw new ToolError("TOOL_NOT_FOUND", "wake_machine is a chat tool.");
     const machine = await visibleMachine(api, args.machine_id);

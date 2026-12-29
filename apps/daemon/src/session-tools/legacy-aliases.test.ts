@@ -28,7 +28,7 @@ function targets() {
     defineTool({
       name, title: name, description: name, input, audiences: ["external", "chat"], toolset, tier,
       scope: async () => ({ projects: [], sessions: [], reads: "none", writes: false, causesTurnIn: [] }),
-      annotations: tier === "read" ? READ_ONLY : MUTATING, resultKind: "json",
+      annotations: tier === "read" ? READ_ONLY : MUTATING,
       run: async (args: Record<string, unknown>, ctx: CallContext) => {
         runs.push({ tool: name, args, legacyAlias: ctx.legacyAlias });
         return { ran: name };
@@ -116,7 +116,7 @@ test("a name the catalog still serves is its own tool; an alias without its targ
   const rig = targets();
   const own = defineTool({
     name: "thread_send", title: "legacy", description: "d", input: {}, audiences: ["chat"], toolset: "core", tier: "act",
-    scope: async () => ({ projects: [], sessions: [], reads: "none", writes: false, causesTurnIn: [] }), annotations: MUTATING, resultKind: "json", run: async () => ({})
+    scope: async () => ({ projects: [], sessions: [], reads: "none", writes: false, causesTurnIn: [] }), annotations: MUTATING, run: async () => ({})
   }) as AnyOrquesterTool;
   assert.equal(chatToolByName("thread_send", (n) => (n === "thread_send" ? own : rig.lookup(n))), own);
   assert.equal(chatToolByName("thread_send", (n) => (n === "send_message" ? undefined : rig.lookup(n))), undefined);

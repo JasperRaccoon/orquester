@@ -25,7 +25,7 @@ use orq_contracts_1::mcp::daemon_api_contract::{DaemonApi, DaemonMachineCallOpti
 use orq_mcp_1::mcp::errors::expect_ok;
 use orq_mcp_catalog_1::mcp::catalog::contract::{
     AnyOrquesterTool, ApprovalPreview, Audience, CallContext, MUTATING, OrquesterTool, PerCall, READ_ONLY, ScopeClaim, ScopeContext, ScopeReads, Tier,
-    ToolAnnotations, ToolArgs, ToolResultKind, ToolSpec, define_tool,
+    ToolAnnotations, ToolArgs, ToolSpec, define_tool,
 };
 use orq_mcp_tools_1::mcp::tools::boxes::UNATTENDED_WARNING;
 use rt::Result;
@@ -77,7 +77,6 @@ fn list_machines() -> AnyOrquesterTool {
         toolset: ToolsetId::Machines,
         tier: Tier::Read.into(),
         annotations: READ_ONLY,
-        result_kind: ToolResultKind::Json,
     };
     let scope = async |_args: ToolArgs, ctx: ScopeContext| Ok(own_chat_claim(&ctx, ScopeReads::Metadata, false));
     define_tool(OrquesterTool::new(spec, scope, run_list))
@@ -173,7 +172,6 @@ fn wake_machine() -> AnyOrquesterTool {
         toolset: ToolsetId::Machines,
         tier: Tier::Act.into(),
         annotations: ToolAnnotations { open_world_hint: Some(true), ..MUTATING },
-        result_kind: ToolResultKind::Json,
     };
     let scope = async |args: WakeArgs, ctx: ScopeContext| {
         let claim = own_chat_claim(&ctx, ScopeReads::Metadata, true);

@@ -124,7 +124,6 @@ const listTodos = defineTool({
   tier: "read",
   scope: async (args, ctx) => claimFor(await selectorOf(args, ctx), ctx, "read"),
   annotations: READ_ONLY,
-  resultKind: "json",
   async run(args, ctx) {
     return fitTodos(await listTodoLists(ctx.api, await selectorOf(args, ctx)));
   }
@@ -186,7 +185,6 @@ const updateTodos = defineTool({
   },
   // The most dangerous action is delete; a toggle without `checked` flips, so a retry is not a no-op.
   annotations: closedWorld({ readOnlyHint: false, destructiveHint: true, idempotentHint: false }),
-  resultKind: "json",
   async run(args, ctx) {
     checkAction(args);
     const sel = await selectorOf(args, ctx);

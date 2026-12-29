@@ -176,7 +176,6 @@ function aliasTool(name: string, alias: LegacyChatToolAlias, target: AnyOrqueste
     scope: (args: Args, ctx: ScopeContext) => target.scope(mapped(args), ctx),
     ...(approval ? { approval: (args: Args, ctx: ScopeContext) => approval(mapped(args), ctx) } : {}),
     annotations: target.annotations,
-    resultKind: target.resultKind,
     ...(target.secretResultKeys ? { secretResultKeys: target.secretResultKeys } : {}),
     run: (args: Args, ctx: CallContext) =>
       target.run(mapped(args), alias.legacySemantics?.(args) === true ? { ...ctx, legacyAlias: name } : ctx)

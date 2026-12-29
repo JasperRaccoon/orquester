@@ -12,7 +12,7 @@ use orq_contracts_1::mcp::daemon_api_contract::{DaemonMethod, DaemonRequestOptio
 use orq_mcp_1::mcp::errors::{ToolError, daemon_error};
 use orq_mcp_catalog_1::mcp::catalog::contract::{
     AnyOrquesterTool, Audience, CallContext, MUTATING, MUTATING_IDEMPOTENT, OrquesterTool, ScopeClaim, ScopeContext, ScopeReads, Tier, ToolAnnotations,
-    ToolResultKind, ToolSpec, define_tool,
+    ToolSpec, define_tool,
 };
 use rt::json::{self, Map, Value};
 use serde::Deserialize;
@@ -67,7 +67,6 @@ fn share_preview() -> AnyOrquesterTool {
         toolset: ToolsetId::Tailnet,
         tier: Tier::Act.into(),
         annotations: ToolAnnotations { open_world_hint: Some(true), ..MUTATING_IDEMPOTENT },
-        result_kind: ToolResultKind::Json,
     };
     let scope = async |_args: PortArgs, ctx: ScopeContext| own_chat(&ctx, "share_preview");
     let note = "If the page answers \"host not allowed\" (Vite), add '.ts.net' to server.allowedHosts and restart the dev server.";
@@ -94,7 +93,6 @@ fn unshare_preview() -> AnyOrquesterTool {
         toolset: ToolsetId::Tailnet,
         tier: Tier::Act.into(),
         annotations: MUTATING,
-        result_kind: ToolResultKind::Json,
     };
     let scope = async |_args: PortArgs, ctx: ScopeContext| own_chat(&ctx, "unshare_preview");
     define_tool(OrquesterTool::new(spec, scope, run_unshare))

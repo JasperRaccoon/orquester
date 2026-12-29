@@ -2,9 +2,7 @@
 //! toolkit of its own, for the orderings a port can lose.
 use super::definitions::serialize_chat_tools;
 use super::*;
-use orq_mcp_catalog_1::mcp::catalog::contract::{
-    AnyOrquesterTool, Audience, OrquesterTool, ScopeClaim, Tier, ToolAnnotations, ToolArgs, ToolResultKind, ToolSpec, ToolsetId,
-};
+use orq_mcp_catalog_1::mcp::catalog::contract::{AnyOrquesterTool, Audience, OrquesterTool, ScopeClaim, Tier, ToolAnnotations, ToolArgs, ToolSpec, ToolsetId};
 use rt::fetch::{RequestInit, fetch};
 use rt::http::HttpHeaders;
 use zod::z;
@@ -19,7 +17,6 @@ fn tool(name: &str, input: zod::ZodRawShape) -> OrquesterTool {
         toolset: ToolsetId::Core,
         tier: Tier::Read.into(),
         annotations: ToolAnnotations::default(),
-        result_kind: ToolResultKind::Json,
     };
     OrquesterTool::new(spec, |_: ToolArgs, _| async { Ok(ScopeClaim::default()) }, |_, _| async { Ok(Map::new()) })
 }

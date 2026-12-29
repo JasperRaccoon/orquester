@@ -594,10 +594,6 @@ impl From<ToolAnnotations> for SdkToolAnnotations {
     }
 }
 
-rt::string_enum! {
-    pub enum ToolResultKind { Json = "json", Text = "text", Image = "image" }
-}
-
 /// A call's arguments as the audience's schema parsed them: unknown keys refused, defaults applied.
 pub type ToolArgs = Map<String, Value>;
 
@@ -712,7 +708,6 @@ pub struct ToolSpec<A = ToolArgs> {
     /// `Tier::Read.into()`, or [`PerCall::by`].
     pub tier: PerCall<A, Tier>,
     pub annotations: ToolAnnotations,
-    pub result_kind: ToolResultKind,
 }
 
 /// A tool whose functions take the arguments as `A`.
@@ -753,7 +748,6 @@ pub struct OrquesterTool<A = ToolArgs> {
     /// The card's content; required when the tier can be `admin`, and with `spend_family`.
     pub approval: Option<ApprovalFn<A>>,
     pub annotations: ToolAnnotations,
-    pub result_kind: ToolResultKind,
     /// Result keys whose string values are secrets handed to the agent (masked by the host afterwards). Empty: none.
     pub secret_result_keys: Vec<String>,
     /// Chat: never deferred behind a harness's tool search (Claude Code's `_meta` `anthropic/alwaysLoad`): the full entry is in
@@ -775,7 +769,7 @@ impl<A: 'static> OrquesterTool<A> {
         RF: Future<Output = Result<O>> + 'static,
         O: Into<ToolRunResult>,
     {
-        let ToolSpec { name, title, description, input, audiences, toolset, tier, annotations, result_kind } = spec;
+        let ToolSpec { name, title, description, input, audiences, toolset, tier, annotations } = spec;
         Self {
             name,
             title,
@@ -794,7 +788,6 @@ impl<A: 'static> OrquesterTool<A> {
             scope: Rc::new(move |args, ctx| Box::pin(scope(args, ctx))),
             approval: None,
             annotations,
-            result_kind,
             secret_result_keys: vec![],
             always_load: false,
             run: Rc::new(move |args, ctx| {
@@ -902,7 +895,6 @@ pub fn define_tool<A: DeserializeOwned + 'static>(tool: OrquesterTool<A>) -> Any
         scope: erase(scope),
         approval: approval.map(erase),
         annotations: tool.annotations,
-        result_kind: tool.result_kind,
         secret_result_keys: tool.secret_result_keys,
         always_load: tool.always_load,
         run: erase(run),

@@ -293,7 +293,7 @@ test("the caller is built from the thread's tab and snapshot: title, mode, plann
   const whoami = defineTool({
     name: "whoami", title: "Who am I", description: "d", input: {}, audiences: ["chat"], toolset: "core", tier: "read",
     scope: async () => ({ projects: [], sessions: [], reads: "none", writes: false, causesTurnIn: [] }),
-    annotations: READ_ONLY, resultKind: "json",
+    annotations: READ_ONLY,
     run: async (_args, ctx) => {
       const { delivered: _delivered, ...caller } = ctx.caller as typeof ctx.caller & { delivered?: unknown };
       return { caller };
@@ -302,7 +302,7 @@ test("the caller is built from the thread's tab and snapshot: title, mode, plann
   const notes = defineTool({
     name: "notes_only", title: "Notes", description: "d", input: { x: z.string().optional() }, audiences: ["chat"], toolset: "notes", tier: "read",
     scope: async () => ({ projects: [], sessions: [], reads: "none", writes: false, causesTurnIn: [] }),
-    annotations: READ_ONLY, resultKind: "json", run: async () => ({ ran: true })
+    annotations: READ_ONLY, run: async () => ({ ran: true })
   });
   const api = new FakeDaemonApi()
     .on("GET", "/api/sessions", {

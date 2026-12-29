@@ -335,8 +335,6 @@ export interface ToolAnnotations {
   openWorldHint?: boolean;
 }
 
-export type ToolResultKind = "json" | "text" | "image";
-
 export interface OrquesterTool<Shape extends z.ZodRawShape = z.ZodRawShape> {
   /** `^[a-z][a-z0-9_]{0,47}$`; external names win. */
   name: string;
@@ -380,7 +378,6 @@ export interface OrquesterTool<Shape extends z.ZodRawShape = z.ZodRawShape> {
   /** The card's content; required when the tier can be `admin`, and with `spendFamily`. */
   approval?(args: z.infer<z.ZodObject<Shape>>, ctx: ScopeContext): Promise<ApprovalPreview>;
   annotations: ToolAnnotations;
-  resultKind: ToolResultKind;
   /** Result keys whose string values are secrets handed to the agent (masked by the host afterwards). */
   secretResultKeys?: readonly string[];
   /**

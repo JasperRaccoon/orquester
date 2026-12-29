@@ -55,7 +55,6 @@ const readFile = defineTool({
     return { projects: [], sessions: [], reads: "content", writes: false, causesTurnIn: [], paths: [targetPath(args.path, caller)] };
   },
   annotations: READ_ONLY,
-  resultKind: "json",
   async run(args, { api, caller }) {
     const files = fileApi(api);
     const path = targetPath(args.path, caller);

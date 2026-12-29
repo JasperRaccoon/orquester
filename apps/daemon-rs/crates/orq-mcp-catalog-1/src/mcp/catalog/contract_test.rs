@@ -62,7 +62,6 @@ fn tool() -> AnyOrquesterTool {
         toolset: ToolsetId::Desktops,
         tier: PerCall::by(|args: &Args, _| if args.dry_run { Tier::Read } else { Tier::Admin }),
         annotations: DESTRUCTIVE,
-        result_kind: ToolResultKind::Text,
     };
     define_tool(
         OrquesterTool::new(
@@ -97,7 +96,7 @@ async fn a_defined_tool_keeps_every_declaration() {
     assert_eq!(tool.input.keys().collect::<Vec<_>>(), ["path", "dryRun"]);
     assert_eq!((tool.chat_only_input.as_slice(), tool.external_only_input.as_slice()), (&["path".to_owned()][..], &["dryRun".to_owned()][..]));
     assert_eq!((tool.audiences.as_slice(), tool.toolset), (&[Audience::External, Audience::Chat][..], ToolsetId::Desktops));
-    assert_eq!((tool.annotations, tool.result_kind), (DESTRUCTIVE, ToolResultKind::Text));
+    assert_eq!(tool.annotations, DESTRUCTIVE);
     assert_eq!(tool.secret_result_keys, ["value"]);
     assert!(tool.plan_safe && tool.always_load);
     // A per-call tier has no fixed value: it is advertised as its widest.

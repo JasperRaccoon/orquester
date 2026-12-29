@@ -20,8 +20,7 @@ use orq_contracts_1::mcp::daemon_api_contract::{GptImageCallOptions, GptImageToo
 use orq_mcp_1::mcp::errors::ToolError;
 use orq_mcp_5::mcp::chat_images::{ChatImageInput, resolve_chat_images, store_chat_image};
 use orq_mcp_catalog_1::mcp::catalog::contract::{
-    AnyOrquesterTool, Audience, CallContext, OrquesterTool, ScopeContext, ScopeReads, Tier, ToolAnnotations, ToolResultKind, ToolRunResult, ToolSpec,
-    define_tool,
+    AnyOrquesterTool, Audience, CallContext, OrquesterTool, ScopeContext, ScopeReads, Tier, ToolAnnotations, ToolRunResult, ToolSpec, define_tool,
 };
 use orq_session_tools_1::session_tools::results::{SessionToolImage, image_result};
 use rt::json;
@@ -158,7 +157,6 @@ fn generate_image() -> AnyOrquesterTool {
             idempotent_hint: Some(false),
             open_world_hint: Some(true),
         },
-        result_kind: ToolResultKind::Image,
     };
     // It shows an image in the caller's own chat and may add a file to its own project. The reference images it reads are not claimed as
     // paths: an image anywhere the chat-images module allows is used without an approval card (owner's call, 2026-11-10). `save_as` is

@@ -9,8 +9,7 @@ use orq_contracts_1::mcp::daemon_api_contract::DaemonResponse;
 use orq_mcp_3::mcp::fixtures::chat_summary;
 use orq_mcp_3::mcp::testing::FakeDaemonApi;
 use orq_mcp_catalog_1::mcp::catalog::contract::{
-    AdminFamily, ApprovalPreview, Audience, OrquesterTool, READ_ONLY, ScopeClaim, ScopeReads, Tier, ToolArgs, ToolResultKind, ToolSpec, ToolsetId,
-    define_tool,
+    AdminFamily, ApprovalPreview, Audience, OrquesterTool, READ_ONLY, ScopeClaim, ScopeReads, Tier, ToolArgs, ToolSpec, ToolsetId, define_tool,
 };
 use rt::promise::{Deferred, after_microtasks};
 use zod::z;
@@ -25,7 +24,6 @@ fn tool_of(name: &str, toolset: ToolsetId, tier: Tier) -> AnyOrquesterTool {
         toolset,
         tier: tier.into(),
         annotations: READ_ONLY,
-        result_kind: ToolResultKind::Json,
     };
     let tool = OrquesterTool::new(
         spec,

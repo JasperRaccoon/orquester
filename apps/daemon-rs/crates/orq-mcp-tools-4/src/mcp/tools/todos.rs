@@ -14,8 +14,8 @@ use orq_mcp_1::mcp::todo_tools::{
 };
 use orq_mcp_2::mcp::addressing::resolve_project;
 use orq_mcp_catalog_1::mcp::catalog::contract::{
-    AnyOrquesterTool, Audience, CallContext, OrquesterTool, READ_ONLY, ScopeClaim, ScopeContext, ScopeReads, Tier, ToolAnnotations, ToolResultKind,
-    ToolSpec, closed_world, define_tool,
+    AnyOrquesterTool, Audience, CallContext, OrquesterTool, READ_ONLY, ScopeClaim, ScopeContext, ScopeReads, Tier, ToolAnnotations, ToolSpec, closed_world,
+    define_tool,
 };
 use rt::Result;
 use rt::json::{self, Map, Value};
@@ -168,7 +168,6 @@ fn list_todos() -> AnyOrquesterTool {
         toolset: ToolsetId::Notes,
         tier: Tier::Read.into(),
         annotations: READ_ONLY,
-        result_kind: ToolResultKind::Json,
     };
     let scope = async |args: ScopeArgs, ctx: ScopeContext| claim_for(&selector_of(&args, &ctx).await?, &ctx, Tier::Read).await;
     define_tool(OrquesterTool::new(spec, scope, run_list).with_chat_note(CHAT_DEFAULT_NOTE))
@@ -279,7 +278,6 @@ fn update_todos() -> AnyOrquesterTool {
             idempotent_hint: Some(false),
             ..Default::default()
         }),
-        result_kind: ToolResultKind::Json,
     };
     let scope = async |mut args: UpdateArgs, ctx: ScopeContext| {
         let scope = ScopeArgs { workspace: args.scope.workspace.take(), project: args.scope.project.take() };

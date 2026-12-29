@@ -31,7 +31,7 @@ const tool = (name: string, toolset: ToolsetId, tier: "read" | "admin" = "read")
     name, title: name, description: name, input: { x: z.string().optional() }, audiences: ["chat"], toolset, tier,
     ...(tier === "admin" ? { adminFamily: "workflows" as const, approval: async () => ({ title: name, scopeLabel: name, sections: [] }) } : {}),
     scope: async () => ({ projects: [], sessions: [], reads: "none", writes: false, causesTurnIn: [] }),
-    annotations: READ_ONLY, resultKind: "json", run: async () => ({})
+    annotations: READ_ONLY, run: async () => ({})
   }) as AnyOrquesterTool;
 
 const CATALOG = [tool("list_sessions", "core"), tool("list_workflows", "reads"), tool("update_todos", "notes"), tool("create_workflow", "workflow-authoring", "admin")];

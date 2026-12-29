@@ -70,7 +70,7 @@ async function rig(t: TestContext) {
       name: "control_desktop", title: "Open a desktop", description: "d", input: {},
       audiences: ["chat"], toolset: "core", tier: "admin", adminFamily: "desktops", scope: async () => claim(),
       approval: async () => ({ title: "Claude wants to open a desktop", scopeLabel: "Project acme/api", sections: [{ kind: "text", text: "xterm" }] }),
-      annotations: MUTATING, resultKind: "json",
+      annotations: MUTATING,
       run: async (_args, ctx) => {
         runs.push(ctx);
         return { opened: true };
@@ -80,7 +80,7 @@ async function rig(t: TestContext) {
       name: "create_workflow", title: "Create a workflow", description: "d", input: {},
       audiences: ["chat"], toolset: "core", tier: "admin", adminFamily: "workflows", scope: async () => claim(),
       approval: async () => ({ title: "Create a workflow", scopeLabel: "acme/api", sections: [{ kind: "text", text: "nightly" }] }),
-      annotations: MUTATING, resultKind: "json",
+      annotations: MUTATING,
       run: async (_args, ctx) => {
         runs.push(ctx);
         return { workflowId: `wf_${(nextWorkflow += 1)}` };
@@ -96,7 +96,7 @@ async function rig(t: TestContext) {
         workflowId: String(args.workflowId),
         ...(args.workflowId === "wf-parent" ? { childWorkflowIds: ["wf-child"] } : {})
       }),
-      annotations: MUTATING, resultKind: "json",
+      annotations: MUTATING,
       run: async (_args, ctx) => {
         runs.push(ctx);
         return { ran: true };
@@ -105,7 +105,7 @@ async function rig(t: TestContext) {
     defineTool({
       name: "read_more", title: "Read more", description: "d", input: {},
       audiences: ["chat"], toolset: "reads", tier: "read", scope: async () => claim({ projects: [], writes: false }),
-      annotations: MUTATING, resultKind: "json", run: async () => ({ read: true })
+      annotations: MUTATING, run: async () => ({ read: true })
     })
   ];
   const byName = new Map(tools.map((tool) => [tool.name, tool]));

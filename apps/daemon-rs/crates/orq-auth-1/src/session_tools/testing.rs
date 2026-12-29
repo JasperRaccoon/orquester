@@ -10,8 +10,8 @@ use orq_config_3::config_pkg::AgentAdapterId;
 use orq_contracts_1::mcp::daemon_api_contract::DaemonApi;
 use orq_mcp_7::mcp::executor::{CallEnv, ExecutorDeps, ToolCall, execute_tool_call};
 use orq_mcp_catalog_1::mcp::catalog::contract::{
-    AnyOrquesterTool, Audience, CallContext, MUTATING, NowFn, OrquesterTool, READ_ONLY, RunFn, ScopeClaim, ScopeReads, ThreadCaller, Tier,
-    ToolAnnotations, ToolArgs, ToolCaller, ToolResultKind, ToolRunResult, ToolSpec, ToolsetId, define_tool,
+    AnyOrquesterTool, Audience, CallContext, MUTATING, NowFn, OrquesterTool, READ_ONLY, RunFn, ScopeClaim, ScopeReads, ThreadCaller, Tier, ToolAnnotations,
+    ToolArgs, ToolCaller, ToolRunResult, ToolSpec, ToolsetId, define_tool,
 };
 use orq_mcp_1::mcp::errors::ToolError;
 use orq_session_tools_1::session_tools::contract::SessionSecretRequests;
@@ -55,8 +55,6 @@ pub struct TestChatTool<A = ToolArgs> {
     pub input: ZodRawShape,
     /// Default: `READ_ONLY`.
     pub annotations: Option<ToolAnnotations>,
-    /// Default: `Json`.
-    pub result_kind: Option<ToolResultKind>,
     pub secret_result_keys: Vec<String>,
     pub run: RunFn<A>,
 }
@@ -74,7 +72,6 @@ impl<A: 'static> TestChatTool<A> {
             description: None,
             input,
             annotations: None,
-            result_kind: None,
             secret_result_keys: vec![],
             run: Rc::new(move |args, ctx| {
                 let answer = run(args, ctx);
@@ -99,7 +96,6 @@ pub fn test_chat_tool<A: DeserializeOwned + 'static>(def: TestChatTool<A>) -> An
             toolset: ToolsetId::Core,
             tier: tier.into(),
             annotations,
-            result_kind: def.result_kind.unwrap_or(ToolResultKind::Json),
         },
         |_: A, _| async { Ok(no_claim()) },
         move |args, ctx| run(args, ctx),
@@ -156,7 +152,6 @@ fn pixel() -> AnyOrquesterTool {
     });
     def.title = Some("Pixel".into());
     def.description = Some("Returns a 1×1 PNG and its size.".into());
-    def.result_kind = Some(ToolResultKind::Image);
     test_chat_tool(def)
 }
 
@@ -167,7 +162,6 @@ fn fail() -> AnyOrquesterTool {
     def.title = Some("Fail".into());
     def.description = Some("Always fails with a coded error.".into());
     def.annotations = Some(MUTATING);
-    def.result_kind = Some(ToolResultKind::Text);
     test_chat_tool(def)
 }
 

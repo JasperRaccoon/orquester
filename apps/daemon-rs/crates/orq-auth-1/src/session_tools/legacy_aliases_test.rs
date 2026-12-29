@@ -8,8 +8,8 @@ use orq_config_3::config_pkg::AgentAdapterId;
 use orq_mcp_3::mcp::testing::FakeDaemonApi;
 use orq_mcp_7::mcp::executor::{CallEnv, ExecutorDeps, ToolCall, execute_tool_call};
 use orq_mcp_catalog_1::mcp::catalog::contract::{
-    AnyOrquesterTool, Audience, MUTATING, OrquesterTool, READ_ONLY, ScopeClaim, ScopeReads, ThreadCaller, Tier, ToolArgs, ToolCaller, ToolResultKind,
-    ToolSpec, ToolsetId, define_tool,
+    AnyOrquesterTool, Audience, MUTATING, OrquesterTool, READ_ONLY, ScopeClaim, ScopeReads, ThreadCaller, Tier, ToolArgs, ToolCaller, ToolSpec, ToolsetId,
+    define_tool,
 };
 use rt::abort::AbortSignal;
 use serde_json::{Value, json};
@@ -69,7 +69,6 @@ fn targets() -> Targets {
             toolset: ToolsetId::Core,
             tier: tier.into(),
             annotations: if tier == Tier::Read { READ_ONLY } else { MUTATING },
-            result_kind: ToolResultKind::Json,
         };
         define_tool(OrquesterTool::new(
             spec,
@@ -211,7 +210,6 @@ async fn the_catalogs_own_tool_comes_first() {
             toolset: ToolsetId::Core,
             tier: Tier::Act.into(),
             annotations: MUTATING,
-            result_kind: ToolResultKind::Json,
         },
         |_: ToolArgs, _| async { Ok(no_claim()) },
         |_: ToolArgs, _| async { Ok(ToolArgs::new()) },
