@@ -14,7 +14,6 @@ use orq_api_agent_chat_13::api_pkg::agent_chat::{
     AgentAdapterId, ModelSelection, ProviderSession, RuntimeMode, ThreadSessionStatus,
 };
 use rt::{json, str16};
-use std::ops::{Deref, DerefMut};
 
 /// What the thread now wants, as the head (and its `launch.json`) records it.
 #[derive(Clone, Debug, PartialEq)]
@@ -43,17 +42,7 @@ pub struct BoundSessionShape {
     pub prepared_dir: Option<String>,
 }
 
-impl Deref for BoundSessionShape {
-    type Target = DesiredSessionShape;
-    fn deref(&self) -> &DesiredSessionShape {
-        &self.shape
-    }
-}
-impl DerefMut for BoundSessionShape {
-    fn deref_mut(&mut self) -> &mut DesiredSessionShape {
-        &mut self.shape
-    }
-}
+rt::extends!(BoundSessionShape.shape: DesiredSessionShape);
 
 /// A launch profile as one comparable string: `""` without one (Global), else its id, revision and prepared directory, so switching to another
 /// revision of the same profile restarts too.

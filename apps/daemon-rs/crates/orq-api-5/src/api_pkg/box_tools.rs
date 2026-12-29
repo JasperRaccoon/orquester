@@ -177,4 +177,4 @@ pub struct AccountLend {
     pub lent: BoxLentAccount,
     pub box_id: String,
 }
-extends!(AccountLend.lent: BoxLentAccount);
+rt::extends!(AccountLend.lent: BoxLentAccount);

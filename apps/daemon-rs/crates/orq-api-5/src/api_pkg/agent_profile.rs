@@ -1108,7 +1108,7 @@ pub struct ProfileItemFilesResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub unreadable: Option<String>,
 }
-extends!(ProfileItemFilesResponse.tree: ProfilePreviewTree);
+rt::extends!(ProfileItemFilesResponse.tree: ProfilePreviewTree);
 
 /// `GET agentProfilePreviewRoutes.importDetail(agent, importId)`: what a scan found, in full.
 #[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -1296,7 +1296,7 @@ pub struct ProfileImportDetailCandidate {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub written_name: Option<String>,
 }
-extends!(ProfileImportDetailCandidate.tree: ProfilePreviewTree);
+rt::extends!(ProfileImportDetailCandidate.tree: ProfilePreviewTree);
 
 /// [`ProfilePluginPreviewResponse::source`].
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

@@ -1098,7 +1098,7 @@ pub struct ScopedUsageWindow {
     pub window: UsageWindow,
     pub label: String,
 }
-extends!(ScopedUsageWindow.window: UsageWindow);
+rt::extends!(ScopedUsageWindow.window: UsageWindow);
 
 /// Per sub-account quota for agents that pool multiple logins.
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
@@ -2270,7 +2270,7 @@ pub struct SessionSummary {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pending_merges: Option<Vec<PendingMergeBack>>,
 }
-extends!(SessionSummary.chat: AgentChatSessionSummaryFields);
+rt::extends!(SessionSummary.chat: AgentChatSessionSummaryFields);
 
 // Thread lineage
 
@@ -2315,7 +2315,7 @@ pub struct LineageChild {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub latest_turn_state: Option<TurnState>,
 }
-extends!(LineageChild.session: LineageSessionRef);
+rt::extends!(LineageChild.session: LineageSessionRef);
 
 /// `GET /api/sessions/:id/lineage`.
 #[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]

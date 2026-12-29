@@ -852,17 +852,7 @@ pub struct CreateHostThreadRequest {
     #[serde(deserialize_with = "nullable_or_default", skip_serializing_if = "Option::is_none")]
     pub profile: Option<Option<HostThreadProfile>>,
 }
-impl std::ops::Deref for CreateHostThreadRequest {
-    type Target = HostThreadCreateFields;
-    fn deref(&self) -> &HostThreadCreateFields {
-        &self.fields
-    }
-}
-impl std::ops::DerefMut for CreateHostThreadRequest {
-    fn deref_mut(&mut self) -> &mut HostThreadCreateFields {
-        &mut self.fields
-    }
-}
+rt::extends!(CreateHostThreadRequest.fields: HostThreadCreateFields);
 
 /// boxes: where a box thread's CLI runs, resolved daemon-side from the project's box record. Never carries
 /// a secret.
@@ -941,17 +931,7 @@ pub struct ForkHostThreadRequest {
     #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
     pub continuation: Option<ForkContinuation>,
 }
-impl std::ops::Deref for ForkHostThreadRequest {
-    type Target = HostThreadCreateFields;
-    fn deref(&self) -> &HostThreadCreateFields {
-        &self.fields
-    }
-}
-impl std::ops::DerefMut for ForkHostThreadRequest {
-    fn deref_mut(&mut self) -> &mut HostThreadCreateFields {
-        &mut self.fields
-    }
-}
+rt::extends!(ForkHostThreadRequest.fields: HostThreadCreateFields);
 
 /// [`ForkHostThreadRequest::continuation`].
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

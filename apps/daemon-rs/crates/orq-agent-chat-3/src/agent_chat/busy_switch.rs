@@ -45,7 +45,6 @@ use rt::{Error, ErrorClass, LocalBoxFuture, Result, date, str16};
 use serde_json::{Value, json};
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
-use std::ops::{Deref, DerefMut};
 use std::rc::Rc;
 
 /// How long the stopped work may take to settle before the switch gives up (limit recovery's bound).
@@ -173,17 +172,7 @@ impl From<ChatBusySwitchState> for SwitchState {
         Self { state, nonce: None }
     }
 }
-impl Deref for SwitchState {
-    type Target = ChatBusySwitchState;
-    fn deref(&self) -> &ChatBusySwitchState {
-        &self.state
-    }
-}
-impl DerefMut for SwitchState {
-    fn deref_mut(&mut self) -> &mut ChatBusySwitchState {
-        &mut self.state
-    }
-}
+rt::extends!(SwitchState.state: ChatBusySwitchState);
 
 /// The side effect a derived command id names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

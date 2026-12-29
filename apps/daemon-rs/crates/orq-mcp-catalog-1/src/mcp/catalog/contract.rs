@@ -26,7 +26,6 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::future::Future;
-use std::ops::{Deref, DerefMut};
 use std::rc::Rc;
 use zod::ZodRawShape;
 
@@ -570,18 +569,7 @@ impl CallContext {
     }
 }
 
-impl Deref for CallContext {
-    type Target = ScopeContext;
-    fn deref(&self) -> &ScopeContext {
-        &self.base
-    }
-}
-
-impl DerefMut for CallContext {
-    fn deref_mut(&mut self) -> &mut ScopeContext {
-        &mut self.base
-    }
-}
+rt::extends!(CallContext.base: ScopeContext);
 
 // --- The tool ---
 

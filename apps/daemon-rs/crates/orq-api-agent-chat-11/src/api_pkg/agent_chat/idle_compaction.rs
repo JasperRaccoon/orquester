@@ -24,7 +24,6 @@ use orq_api_agent_chat_4::api_pkg::agent_chat::thread::{
 use rt::{date, json, str16};
 use rt::serde_ext::lenient;
 use serde::{Deserialize, Serialize};
-use std::ops::{Deref, DerefMut};
 
 /// Context below which a chat is never compacted while idle: Claude Code's own `idleCompaction` default. Below it a cold
 /// re-read is cheap, so compacting mostly loses context for little saving. *T3: `COMPACTION_SUGGESTION_MIN_TOKENS`.*
@@ -224,18 +223,7 @@ pub struct IdleCompactionTab {
     pub workflow_owned: Option<bool>,
 }
 
-impl Deref for IdleCompactionTab {
-    type Target = AgentChatSessionSummaryFields;
-    fn deref(&self) -> &AgentChatSessionSummaryFields {
-        &self.fields
-    }
-}
-
-impl DerefMut for IdleCompactionTab {
-    fn deref_mut(&mut self) -> &mut AgentChatSessionSummaryFields {
-        &mut self.fields
-    }
-}
+rt::extends!(IdleCompactionTab.fields: AgentChatSessionSummaryFields);
 
 /// The window an idle compaction goes out in, for the turn it belongs to.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -14,7 +14,6 @@
 //! - The write bodies ([`WorkflowPatchOp`], [`WorkflowPatchNodeInput`], [`CreateWorkflowRequest`], [`ReplaceWorkflowRequest`],
 //!   [`PatchWorkflowRequest`], …) are what a CLIENT sends. The daemon answers a bad one with a message naming the odd field,
 //!   so its handlers read the body as a `Value`, never through these types.
-use std::ops::{Deref, DerefMut};
 use std::rc::Rc;
 use std::sync::LazyLock;
 
@@ -1439,17 +1438,7 @@ pub struct WorkflowRun {
     pub as_read: Option<Rc<AsRead>>,
 }
 cast_as_read!(WorkflowRun);
-impl Deref for WorkflowRun {
-    type Target = WorkflowRunSummary;
-    fn deref(&self) -> &WorkflowRunSummary {
-        &self.summary
-    }
-}
-impl DerefMut for WorkflowRun {
-    fn deref_mut(&mut self) -> &mut WorkflowRunSummary {
-        &mut self.summary
-    }
-}
+rt::extends!(WorkflowRun.summary: WorkflowRunSummary);
 
 /// Queued or running.
 pub fn is_run_active(status: WorkflowRunStatus) -> bool {

@@ -24,7 +24,6 @@ use orq_devices_hosts_1::devices::hosts::r#box::android_remote::{
 use orq_devices_hosts_1::devices::hosts::r#box::remote::{probe_values, version_major};
 use rt::path::posix;
 use rt::{Env, num};
-use std::ops::{Deref, DerefMut};
 use std::sync::LazyLock;
 
 /// A Mac's Android device root: beside the iOS host's `~/.orquester/devices`, never inside its files.
@@ -106,17 +105,7 @@ pub struct MacAndroidProbe {
     pub mem_total_bytes: Option<i64>,
     pub ffmpeg_path: Option<String>,
 }
-impl Deref for MacAndroidProbe {
-    type Target = AndroidBoxProbe;
-    fn deref(&self) -> &AndroidBoxProbe {
-        &self.base
-    }
-}
-impl DerefMut for MacAndroidProbe {
-    fn deref_mut(&mut self) -> &mut AndroidBoxProbe {
-        &mut self.base
-    }
-}
+rt::extends!(MacAndroidProbe.base: AndroidBoxProbe);
 
 /// Reads [`MAC_ANDROID_PROBE_SCRIPT`]'s output.
 pub fn parse_mac_android_probe(stdout: &str) -> MacAndroidProbe {

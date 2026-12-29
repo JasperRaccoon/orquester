@@ -37,7 +37,7 @@ use serde::de::Deserializer;
 use serde::ser::{SerializeStruct, Serializer};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use std::ops::{Deref, DerefMut};
+use std::ops::Deref;
 use std::rc::Rc;
 use std::sync::LazyLock;
 
@@ -634,18 +634,7 @@ impl DomainEvent {
     }
 }
 
-impl Deref for DomainEvent {
-    type Target = DomainEventBase;
-    fn deref(&self) -> &DomainEventBase {
-        &self.base
-    }
-}
-
-impl DerefMut for DomainEvent {
-    fn deref_mut(&mut self) -> &mut DomainEventBase {
-        &mut self.base
-    }
-}
+rt::extends!(DomainEvent.base: DomainEventBase);
 
 impl DomainEvent {
     /// Without its origin, which [`rt::as_read!`] adds.

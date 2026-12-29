@@ -33,7 +33,6 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
 use std::borrow::Cow;
 use std::cell::RefCell;
-use std::ops::{Deref, DerefMut};
 use std::rc::Rc;
 
 type Map = serde_json::Map<String, Value>;
@@ -43,22 +42,6 @@ fn lenient_map<'de, D: Deserializer<'de>, T: DeserializeOwned>(from: D) -> std::
     Ok(Map::deserialize(from)?.into_iter().filter_map(|(key, value)| Some((key, serde_json::from_value(value).ok()?))).collect())
 }
 
-/// TS `interface A extends B`: `A` derefs to its flattened `B` field.
-macro_rules! extends {
-    ($name:ident.$field:ident: $base:ident) => {
-        impl Deref for $name {
-            type Target = $base;
-            fn deref(&self) -> &$base {
-                &self.$field
-            }
-        }
-        impl DerefMut for $name {
-            fn deref_mut(&mut self) -> &mut $base {
-                &mut self.$field
-            }
-        }
-    };
-}
 
 // Clock / ids (injectable for tests: no sleeps anywhere)
 
@@ -392,7 +375,7 @@ pub struct PersistedBlockState {
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub loop_edge_id: Option<String>,
 }
-extends!(PersistedBlockState.block: WorkflowBlockRun);
+rt::extends!(PersistedBlockState.block: WorkflowBlockRun);
 impl From<WorkflowBlockRun> for PersistedBlockState {
     /// `block` with none of the store's own fields (its `passes` are kept, as persisted ones).
     fn from(mut block: WorkflowBlockRun) -> Self {
@@ -532,7 +515,7 @@ pub struct PersistedBlockPass {
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub interrupted_from: Option<WaitingOn>,
 }
-extends!(PersistedBlockPass.pass: WorkflowBlockPass);
+rt::extends!(PersistedBlockPass.pass: WorkflowBlockPass);
 impl From<WorkflowBlockPass> for PersistedBlockPass {
     fn from(pass: WorkflowBlockPass) -> Self {
         Self { pass, output_file: None, interrupted_from: None }
@@ -676,7 +659,7 @@ const RUN_KEYS: [&str; 45] = [
     "loopLimits", "current", "parked", "parkedSince", "gates", "pendingGates", "pendingPersonGates", "gateNotices", "finalOutputNodeId",
     "finalOutput", "endedAt", "durationMs", "skipReason", "skipDetail", "error", "errorKind", "seededOutputs",
 ];
-extends!(PersistedRun.summary: WorkflowRunSummary);
+rt::extends!(PersistedRun.summary: WorkflowRunSummary);
 fn shared_definition<'de, D: Deserializer<'de>>(from: D) -> std::result::Result<Rc<Workflow>, D::Error> {
     lenient_definition(from).map(Rc::new)
 }
@@ -851,7 +834,7 @@ pub struct FinishedRun {
     pub summary: WorkflowRunSummary,
     pub final_output: Option<Value>,
 }
-extends!(FinishedRun.summary: WorkflowRunSummary);
+rt::extends!(FinishedRun.summary: WorkflowRunSummary);
 
 /// [`WorkflowEngine::node_output`]'s answer.
 #[derive(Clone, Debug, Default, PartialEq)]

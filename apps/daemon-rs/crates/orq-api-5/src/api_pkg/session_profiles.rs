@@ -533,7 +533,7 @@ pub struct SessionProfileDetail {
     /// Stored items that could not be read; they stay on disk and are never loaded.
     pub item_errors: Vec<SessionProfileItemError>,
 }
-extends!(SessionProfileDetail.summary: SessionProfileSummary);
+rt::extends!(SessionProfileDetail.summary: SessionProfileSummary);
 
 /// A profile directory that could not be read at all; it is never loaded and never rewritten.
 #[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]

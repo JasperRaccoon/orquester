@@ -19,7 +19,6 @@ use orq_api_agent_chat_13::api_pkg::agent_chat::{
 use rt::date::Date;
 use rt::json::{self, Map, Value};
 use rt::{Error, KeyOrder, Result, num, str16};
-use std::ops::{Deref, DerefMut};
 use std::sync::LazyLock;
 
 const SESSION_MINS: i64 = 5 * 60;
@@ -73,17 +72,7 @@ pub struct ClaudeTokenUsageSnapshot {
     pub base: ThreadTokenUsage,
     pub last_used_tokens: Option<i64>,
 }
-impl Deref for ClaudeTokenUsageSnapshot {
-    type Target = ThreadTokenUsage;
-    fn deref(&self) -> &ThreadTokenUsage {
-        &self.base
-    }
-}
-impl DerefMut for ClaudeTokenUsageSnapshot {
-    fn deref_mut(&mut self) -> &mut ThreadTokenUsage {
-        &mut self.base
-    }
-}
+rt::extends!(ClaudeTokenUsageSnapshot.base: ThreadTokenUsage);
 
 /// What [`make_token_usage_snapshot`] reads.
 #[derive(Default)]

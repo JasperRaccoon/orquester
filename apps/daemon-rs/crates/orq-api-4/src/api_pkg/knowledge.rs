@@ -18,7 +18,6 @@ use indexmap::IndexMap;
 use orq_config_1::config_pkg::workflows::{AccountPolicy, AccountPolicyStrategy};
 use rt::str16;
 use serde::{Deserialize, Serialize};
-use std::ops::{Deref, DerefMut};
 use std::sync::LazyLock;
 
 /// `Default` of a string union: what a missing field reads as.
@@ -27,22 +26,6 @@ macro_rules! default_is {
         $(impl Default for $name {
             fn default() -> Self {
                 $name::$variant
-            }
-        })+
-    };
-}
-/// TS `interface A extends B`: `A` derefs to its flattened `B` field.
-macro_rules! extends {
-    ($($name:ident.$field:ident: $base:ident),+ $(,)?) => {
-        $(impl Deref for $name {
-            type Target = $base;
-            fn deref(&self) -> &$base {
-                &self.$field
-            }
-        }
-        impl DerefMut for $name {
-            fn deref_mut(&mut self) -> &mut $base {
-                &mut self.$field
             }
         })+
     };
@@ -2426,7 +2409,7 @@ pub fn encode_knowledge_filter_list<S: AsRef<str>>(values: &[S]) -> Option<Strin
     Some(if as_json { rt::json::stringify(&values) } else { values.join(",") })
 }
 
-extends! {
+rt::extends! {
     KnowledgeGraphView.info: KnowledgeGraphInfo,
     KnowledgeGraphUpdateChangedDoc.doc: KnowledgeGraphUpdateDoc,
     KnowledgeCollectionView.collection: KnowledgeCollection,
