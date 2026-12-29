@@ -5,8 +5,8 @@
 use super::*;
 use fastify::{Inject, InjectResponse};
 use orq_api_5::api_pkg::{
-    KNOWLEDGE_CHANGED_EVENT, KNOWLEDGE_CHANNEL, KnowledgeEntriesResponse, KnowledgeGraphResponse, KnowledgeSearchHit, KnowledgeSearchResponse, UpdateKnowledgeEntryRequest,
-    encode_knowledge_filter_list,
+    KNOWLEDGE_CHANGED_EVENT, KNOWLEDGE_CHANNEL, KnowledgeEntriesResponse, KnowledgeGraphResponse, KnowledgeSearchHit, KnowledgeSearchResponse,
+    UpdateKnowledgeEntryRequest, encode_knowledge_filter_list,
 };
 use orq_api_agent_chat_13::api_pkg::agent_chat::principal::AgentPrincipal;
 use orq_config_3::config_pkg::knowledge_index_dir;

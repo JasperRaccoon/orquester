@@ -17,7 +17,7 @@ import { FakeEmbedderSource, silentLogger } from "./search/test-fakes.ts";
 import { KnowledgeStore } from "./store/store.ts";
 
 /** The id of the harness's one graph. */
-export const GRAPH_ID = "kg_test";
+const GRAPH_ID = "kg_test";
 
 /**
  * The data routes over a real store, index and graph in a temp appdir. `embedder: null` is a runtime
