@@ -132,7 +132,8 @@ function dropStaleContextWindowActivities(
 
 /**
  * Identity used to retain only the newest lifecycle row for each call.
- * Prefer the stable tool-call id, and else the itemType/label/detail triple. Rows with no identity are left untouched.
+ * Prefer the stable tool-call id, and else the itemType/label/detail triple.
+ * Rows with no identity are left untouched.
  *
  * The label normalisation mirrors the clients' `normalizeCompactToolLabel`: a
  * completion's title may gain a trailing "complete"/"completed" the in-flight

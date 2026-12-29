@@ -30,6 +30,18 @@ fn reads_a_nested_data_tool_use_id_too() {
     assert_eq!(ids(&rows), ["complete"]);
 }
 
+/// stable nested tool-call identity: reads a toolCallId where there is no toolUseId
+#[test]
+fn reads_a_tool_call_id_where_there_is_no_tool_use_id() {
+    let rows = project_snapshot_activities(&[
+        activity("u1", "tool.updated", json!({ "toolCallId": "c1" })),
+        activity("u2", "tool.updated", json!({ "data": { "toolCallId": "c2" } })),
+        activity("d1", "tool.completed", json!({ "toolCallId": "c1" })),
+        activity("d2", "tool.completed", json!({ "data": { "toolCallId": "c2" } })),
+    ]);
+    assert_eq!(ids(&rows), ["d1", "d2"]);
+}
+
 /// snapshot tool updates: drops an update a LATER completion in the same turn supersedes
 #[test]
 fn drops_an_update_a_later_completion_supersedes() {
