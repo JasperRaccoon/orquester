@@ -303,7 +303,6 @@ pub fn box_git_runner(fs: &BoxProjectFs) -> GitRunner {
                 signal: signal.clone(),
                 timeout_ms: Some(30_000),
                 max_stdout_bytes: Some(32 * 1024 * 1024),
-                stdin: None,
             };
             let run = run_box_command(&fs, options).await?;
             if let Some(signal) = signal.filter(AbortSignal::aborted) {
