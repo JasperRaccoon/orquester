@@ -13,10 +13,6 @@ pub mod fix_actions {
     pub fn avd(profile: &str) -> String {
         format!("create-avd:{profile}")
     }
-    /// `create-snapshot:<profile>`.
-    pub fn snapshot(profile: &str) -> String {
-        format!("create-snapshot:{profile}")
-    }
     /// `install-tool:<name>`.
     pub fn tool(name: &str) -> String {
         format!("install-tool:{name}")
@@ -31,17 +27,6 @@ pub enum KvmProbe {
     Sg,
     Denied { detail: String },
     Missing,
-}
-impl KvmProbe {
-    /// Its `access`.
-    pub const fn access(&self) -> &'static str {
-        match self {
-            KvmProbe::Direct => "direct",
-            KvmProbe::Sg => "sg",
-            KvmProbe::Denied { .. } => "denied",
-            KvmProbe::Missing => "missing",
-        }
-    }
 }
 
 rt::string_enum! {

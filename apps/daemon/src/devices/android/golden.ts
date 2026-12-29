@@ -18,7 +18,7 @@ import { type ExecFn, lastLine } from "./exec.ts";
 import { type DeviceExecutor, LOCAL_EXECUTOR } from "./executor.ts";
 import { delay, isProcessAlive } from "./procs.ts";
 
-/** Guest settings baked into every golden snapshot (and re-applied after each lease boot). */
+/** Guest settings baked into every golden snapshot ({@link LEASE_BOOT_SCRIPT} re-applies only the animations). */
 export const GUEST_SETTINGS_SCRIPT = [
   "settings put global window_animation_scale 0",
   "settings put global transition_animation_scale 0",

@@ -34,7 +34,7 @@ macro_rules! close_system_dialogs_script {
     };
 }
 
-/// Guest settings baked into every golden snapshot (and re-applied after each lease boot).
+/// Guest settings baked into every golden snapshot ([`LEASE_BOOT_SCRIPT`] re-applies only the animations).
 pub const GUEST_SETTINGS_SCRIPT: &str = concat!(
     animations_off_script!(),
     "; settings put system screen_off_timeout 2147483647; settings put global hide_error_dialogs 1; svc power stayon true; input keyevent KEYCODE_WAKEUP"
@@ -377,7 +377,6 @@ pub async fn create_golden_snapshot(profile: &DeviceProfile, deps: &GoldenDeps, 
             })),
             signal: signal.clone(),
             timeout_ms: deps.boot_timeout_ms.unwrap_or(GOLDEN_BOOT_TIMEOUT_MS),
-            poll_ms: None,
         })
         .await?;
         deps.logger.info(&format!("[devices] golden {id}: booted in {} s", seconds_since(started)));

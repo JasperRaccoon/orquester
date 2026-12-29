@@ -1007,7 +1007,6 @@ impl LocalAndroidHost {
                 failed: None,
                 signal: signal.clone(),
                 timeout_ms: BOOT_TIMEOUT_MS,
-                poll_ms: None,
             })
             .await?;
             self.run_adb(&["-s", &serial, "shell", LEASE_BOOT_SCRIPT], 30_000).await?;

@@ -93,12 +93,6 @@ pub fn serial_of(console_port: i64) -> String {
     format!("emulator-{console_port}")
 }
 
-/// The console port a serial names; `None` for a real device's serial.
-pub fn console_port_of(serial: &str) -> Option<i64> {
-    let found = rt::re!(r"^emulator-(\d+)$").exec(serial)?;
-    Some(num::number(found.str(1)) as i64)
-}
-
 /// Console ports in the order they are tried: above adb's scan range first.
 pub fn console_port_candidates() -> Vec<i64> {
     (ADB_SCANNED_MAX + 2..=CONSOLE_PORT_MAX).step_by(2).chain((CONSOLE_PORT_MIN..=ADB_SCANNED_MAX).step_by(2)).collect()
@@ -226,8 +220,6 @@ pub struct BootWaitDeps {
     pub failed: Option<Rc<dyn Fn() -> LocalBoxFuture<'static, rt::Result<Option<String>>>>>,
     pub signal: AbortSignal,
     pub timeout_ms: i64,
-    /// 1000 when `None`.
-    pub poll_ms: Option<i64>,
 }
 
 /// Why an emulator whose QEMU keeps running will never boot, from its log; `None` when nothing says so. A renderer that does not
@@ -275,7 +267,7 @@ pub async fn wait_for_boot_completed(deps: BootWaitDeps) -> rt::Result<()> {
         if now_ms() > deadline {
             return Err(Error::new(format!("did not finish booting within {} s", num::round_i64(deps.timeout_ms as f64 / 1000.0))));
         }
-        delay(deps.poll_ms.unwrap_or(1_000), Some(&deps.signal)).await?;
+        delay(1_000, Some(&deps.signal)).await?;
     }
 }
 

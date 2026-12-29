@@ -72,11 +72,6 @@ export function serialOf(consolePort: number): string {
   return `emulator-${consolePort}`;
 }
 
-export function consolePortOf(serial: string): number | null {
-  const match = /^emulator-(\d+)$/.exec(serial);
-  return match ? Number(match[1]) : null;
-}
-
 /** Console ports in the order they are tried: above adb's scan range first. */
 export function consolePortCandidates(): number[] {
   const ports: number[] = [];
@@ -154,7 +149,6 @@ export interface BootWaitDeps {
   failed?: () => Promise<string | null>;
   signal: AbortSignal;
   timeoutMs: number;
-  pollMs?: number;
 }
 
 /**
@@ -189,7 +183,7 @@ export async function waitForBootCompleted(deps: BootWaitDeps): Promise<void> {
     const result = await deps.exec(deps.adb, ["-s", deps.serial, "shell", "getprop", "sys.boot_completed"], { env: deps.env, timeoutMs: 5_000, signal: deps.signal });
     if (result.exitCode === 0 && result.stdout.trim() === "1") return;
     if (Date.now() > deadline) throw new Error(`did not finish booting within ${Math.round(deps.timeoutMs / 1000)} s`);
-    await delay(deps.pollMs ?? 1_000, deps.signal);
+    await delay(1_000, deps.signal);
   }
 }
 

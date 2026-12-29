@@ -4,7 +4,6 @@ import test from "node:test";
 import {
   allocateEmulatorPorts,
   consolePortCandidates,
-  consolePortOf,
   emulatorArgs,
   emulatorLogFailure,
   grpcPortFor,
@@ -39,8 +38,6 @@ test("ports: even console ports in 5554–5682, above adb's scan range first; gR
   assert.equal(grpcPortFor(5554), 8554);
   assert.equal(grpcPortFor(5682), 8618);
   assert.equal(serialOf(5586), "emulator-5586");
-  assert.equal(consolePortOf("emulator-5586"), 5586);
-  assert.equal(consolePortOf("R58M"), null);
 });
 
 test("ports: skips taken ports and ports busy on the machine (console, adb +1, gRPC)", async () => {

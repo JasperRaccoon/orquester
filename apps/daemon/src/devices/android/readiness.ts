@@ -11,7 +11,6 @@ export const FIX_ACTIONS = {
   sdk: "install-android-sdk",
   systemImage: "install-system-image",
   avd: (profile: string) => `create-avd:${profile}`,
-  snapshot: (profile: string) => `create-snapshot:${profile}`,
   tool: (name: string) => `install-tool:${name}`
 } as const;
 

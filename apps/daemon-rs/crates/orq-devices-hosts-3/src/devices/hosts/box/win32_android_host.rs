@@ -1393,7 +1393,6 @@ impl BoxWindowsAndroidHost {
                 })),
                 signal: signal.clone(),
                 timeout_ms: BOOT_MS,
-                poll_ms: Some(1_000),
             })
             .await?;
             let limits = ExecOptions { env: Some(env.clone()), timeout_ms: Some(30_000), ..Default::default() };
