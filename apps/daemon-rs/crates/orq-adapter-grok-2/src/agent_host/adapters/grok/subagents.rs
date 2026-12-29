@@ -90,8 +90,6 @@ pub struct SubagentLaunch {
     pub subagent_type: Option<String>,
     /// The call's `capability_mode`, repeated the same way.
     pub capability_mode: Option<String>,
-    /// `background: true`: the call answers with the subagent's id at once.
-    pub background: bool,
     /// The call started or reopened the run, so its failure is the run's.
     pub opens_run: bool,
     /// Ids the launch's own input named: never taken for its subagent's.
@@ -258,9 +256,9 @@ fn launch_of(state: &GrokNormalizerState, tool_call_id: &str) -> Option<Rc<Subag
 /// - Any other answer means the run goes on without its call: a `background: true` launch answers at once with the subagent's id
 ///   (fixture 16), and the CLI moves a foreground run past its await budget to the background (fixture 22). A foreground call its turn
 ///   cut is NOT one of these: the CLI cancels the child with the turn (fixture 23).
-/// - `resume_from` re-launches a completed subagent. The relaunch contract (AGENTS.md, "Agent rows must survive resumes and retention",
-///   rule 1): the SAME task starts again under the NEW call, before any row of the run, so the roster reopens it; the task is found by
-///   the subagent id the source launch reported; an id no launch reported (a host restart since) names a task of its own.
+/// - `resume_from` re-launches a completed subagent. The relaunch contract: the SAME task starts again under the NEW call, before any row
+///   of the run, so the roster reopens it (`roster.rs`, `task.started`); the task is found by the subagent id the source launch reported;
+///   an id no launch reported (a host restart since) names a task of its own.
 pub fn subagent_from_tool_call(
     state: &GrokNormalizerState,
     tool_call_id: &str,
@@ -277,7 +275,7 @@ pub fn subagent_from_tool_call(
     if is_terminal_tool_status(status) && !launch.settled.get() {
         launch.settled.set(true);
         let failed = status == Some(&ToolCallStatus::Failed);
-        events.extend(settle_subagent_launch(state, &launch, failed, update, raw));
+        events.extend(settle_subagent_launch(state, tool_call_id, &launch, failed, update, raw));
         // An answer naming a child, or a spawn the user declined, leaves a held child fewer calls it can be.
         decide_held_spawns(state);
     }
@@ -308,17 +306,14 @@ fn launch_subagent(
     let existing = subagent_track(state, &task_id);
     let opens_run = !existing.as_ref().is_some_and(|track| track.borrow().live);
     let active_turn_id = (state.deps.active_turn_id)();
-    let title = description
-        .map(str::to_owned)
-        .or_else(|| existing.as_ref().map(|track| track.borrow().title.clone()))
-        .unwrap_or_else(|| role.unwrap_or("Subagent").to_owned());
     let track = existing.unwrap_or_else(|| {
+        let title = description.or(role).unwrap_or("Subagent").to_owned();
         Rc::new(RefCell::new(SubagentTrack {
             task_id: task_id.clone(),
             tool_use_id: tool_call_id.to_owned(),
             owner: tool_call_id.to_owned(),
             title: title.clone(),
-            description: title.clone(),
+            description: title,
             role: None,
             live: false,
             backgrounded: false,
@@ -332,13 +327,6 @@ fn launch_subagent(
     {
         let mut track = track.borrow_mut();
         track.tool_use_id = tool_call_id.to_owned();
-        track.title = title;
-        if let Some(description) = description {
-            track.description = description.to_owned();
-        }
-        if let Some(role) = role {
-            track.role = Some(role.to_owned());
-        }
         // Any launch naming the agent, a resume of a live one included, starts what a snapshot must list anew: a listing of the run before
         // it, dropped from the next snapshot, is no end of this one. Its start names a new call, which reopens the roster's row: the run
         // is no longer one the roster holds ended.
@@ -350,6 +338,7 @@ fn launch_subagent(
             track.backgrounded = background;
             track.turn_id.clone_from(&active_turn_id);
             track.ended_by = None;
+            name_by_launch(&mut track, description, role);
         }
     }
     remember_subagent(state, &task_id, &track);
@@ -360,7 +349,6 @@ fn launch_subagent(
         prompt: raw_prompt.filter(|prompt| !prompt.is_empty()).map(str::to_owned),
         subagent_type: role.map(str::to_owned),
         capability_mode: text_argument(input, "capability_mode").map(str::to_owned),
-        background,
         opens_run,
         input_ids: input.map(|input| uuids_in_text(&rt::json::stringify(input))).unwrap_or_default().into_iter().collect(),
         detached: Cell::new(false),
@@ -381,6 +369,19 @@ fn launch_subagent(
     launch
 }
 
+/// The agent described as a launch (its `description` and `subagent_type`) describes it. A `resume_from` of an agent still live describes
+/// it only once the CLI took the resume (its spawn, or an answer that is no failure), because the agent of a refused one never received
+/// the request.
+fn name_by_launch(track: &mut SubagentTrack, description: Option<&str>, subagent_type: Option<&str>) {
+    if let Some(description) = description {
+        track.title = description.to_owned();
+        track.description = description.to_owned();
+    }
+    if let Some(role) = subagent_type {
+        track.role = Some(role.to_owned());
+    }
+}
+
 /// The agent as the newest the normaliser remembers.
 fn remember_subagent(state: &GrokNormalizerState, task_id: &str, track: &SharedSubagentTrack) {
     let mut subagents = state.subagents.borrow_mut();
@@ -397,7 +398,8 @@ fn remember_subagent(state: &GrokNormalizerState, task_id: &str, track: &SharedS
 /// existed. A resume answered with the completion tag proves the earlier run over, whatever this adapter had seen of it.
 fn settle_subagent_launch(
     state: &GrokNormalizerState,
-    launch: &Rc<SubagentLaunch>,
+    tool_call_id: &str,
+    launch: &SubagentLaunch,
     failed: bool,
     update: &ToolCallUpdate,
     raw: &RuntimeEventRaw,
@@ -416,7 +418,10 @@ fn settle_subagent_launch(
         let status = if launch.joined.get() { RuntimeTaskCompletedStatus::Failed } else { RuntimeTaskCompletedStatus::Stopped };
         return close_subagent(state, &track, status, TaskEndSource::Cli, tool_content_text(update.content.as_ref()), Some(raw), None);
     }
-    learn_subagent_ids(state, launch, update);
+    if !launch.opens_run {
+        name_by_launch(&mut track.borrow_mut(), launch.description.as_deref(), launch.subagent_type.as_deref());
+    }
+    learn_subagent_ids(state, tool_call_id, launch, update);
     let output = as_record(update.raw_output.as_ref());
     if let Some(output) = output.filter(|output| output.get("type").and_then(Value::as_str) == Some(SUBAGENT_COMPLETED_OUTPUT)) {
         // Normally a no-op: `subagent_finished` arrives a millisecond before this answer and has ended the run already (fixtures 15, 17).
@@ -533,8 +538,15 @@ pub fn subagent_spawned(state: &GrokNormalizerState, update: &Map<String, Value>
         events.extend(start_unlaunched_subagent(state, subagent_id, update, raw));
         subagent_id.to_owned()
     });
-    if let Some(track) = subagent_track(state, &task_id).filter(|track| resumed && !track.borrow().live) {
-        events.extend(relaunch_resumed_subagent(state, &track, subagent_id, raw));
+    if let Some(track) = subagent_track(state, &task_id).filter(|_| resumed) {
+        if !is_live(state, &task_id) {
+            events.extend(relaunch_resumed_subagent(state, &track, subagent_id, raw));
+        } else {
+            let mut track = track.borrow_mut();
+            if let Some(launch) = launch_of(state, &track.tool_use_id) {
+                name_by_launch(&mut track, launch.description.as_deref(), launch.subagent_type.as_deref());
+            }
+        }
     }
     bind_child(state, &task_id, subagent_id, child_session_id, update);
     events
@@ -859,7 +871,7 @@ pub fn subagent_finished(state: &GrokNormalizerState, update: &Map<String, Value
 /// its child's id was remembered by that join. A join decided by the oldest candidate can be wrong, so an id its answer names may be the
 /// OTHER launch's child, and taken here it made one agent of both children (the other launch's agent never started, its child's end was
 /// dropped).
-fn learn_subagent_ids(state: &GrokNormalizerState, launch: &Rc<SubagentLaunch>, update: &ToolCallUpdate) {
+fn learn_subagent_ids(state: &GrokNormalizerState, tool_call_id: &str, launch: &SubagentLaunch, update: &ToolCallUpdate) {
     if launch.joined.get() {
         return;
     }
@@ -876,17 +888,11 @@ fn learn_subagent_ids(state: &GrokNormalizerState, launch: &Rc<SubagentLaunch>, 
         ids = uuids_in(update.content.as_ref());
         ids.retain(usable);
     }
-    // The call id the launch is keyed by.
-    let launches = state.subagent_launches.borrow();
-    let tool_call_id = launches.iter().find(|(_, candidate)| Rc::ptr_eq(candidate, launch)).map(|(id, _)| id.clone());
-    drop(launches);
     for id in ids.iter().take(IDS_PER_LAUNCH) {
         remember_subagent_id(state, id, &launch.task_id);
         launch.reported.set(true);
         // The child it names, held because its call was not decided, is this call's: joined to it, it writes nothing.
-        if let Some(tool_call_id) = &tool_call_id {
-            join_held_spawn(state, id, HeldSpawnCall::Call(tool_call_id));
-        }
+        join_held_spawn(state, id, HeldSpawnCall::Call(tool_call_id));
     }
 }
 

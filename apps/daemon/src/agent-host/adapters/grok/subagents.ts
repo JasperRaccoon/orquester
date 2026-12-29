@@ -110,8 +110,6 @@ export interface SubagentLaunch {
   /** The call's `subagent_type` and `capability_mode`, which its `subagent_spawned` repeats. */
   readonly subagentType?: string;
   readonly capabilityMode?: string;
-  /** `background: true` — the call answers with the subagent's id at once. */
-  readonly background: boolean;
   /** The call started or reopened the run, so its failure is the run's. */
   readonly opensRun: boolean;
   /** Ids the launch's own input named: never taken for its subagent's. */
@@ -332,11 +330,10 @@ function uuidsIn(value: unknown): string[] {
  *   or the process's exit ({@link GrokNormalizer.stopBackgroundTasks}); its
  *   liveness lapses an hour after the latest row naming it
  *   ({@link GROK_AGENT_LIVENESS_TTL_MS}).
- * - `resume_from` re-launches a completed subagent. The relaunch contract
- *   (AGENTS.md, "Agent rows must survive resumes and retention", rule 1):
+ * - `resume_from` re-launches a completed subagent. The relaunch contract:
  *   the SAME task starts again under the NEW call, before any row of the
- *   run, so the roster reopens it; the task is found by the subagent id the
- *   source launch reported ({@link learnSubagentIds}) — the resume spawns a
+ *   run, so the roster reopens it (`roster.ts`, `task.started`); the task is
+ *   found by the subagent id the source launch reported ({@link learnSubagentIds}) — the resume spawns a
  *   NEW subagent id, joined to the same task by `resumed_from` (fixture
  *   17); an id no launch reported (a host restart since) names a task of its
  *   own.
@@ -356,7 +353,7 @@ export function subagentFromToolCall(
   }
   if (isTerminalToolStatus(status) && !launch.settled) {
     launch.settled = true;
-    events.push(...settleSubagentLaunch(state, launch, status === "failed", update, raw));
+    events.push(...settleSubagentLaunch(state, toolCallId, launch, status === "failed", update, raw));
     // An answer naming a child, or a spawn the user declined, leaves a held
     // child fewer calls it can be.
     decideHeldSpawns(state);
@@ -393,7 +390,7 @@ function launchSubagent(
     typeof rawPrompt === "string" && rawPrompt.trim().length > 0 ? rawPrompt : undefined;
   const existing = state.subagents.get(taskId);
   const opensRun = existing?.live !== true;
-  const title = description ?? existing?.title ?? role ?? "Subagent";
+  const title = description ?? role ?? "Subagent";
   const track: SubagentTrack = existing ?? {
     taskId,
     toolUseId: toolCallId,
@@ -406,11 +403,6 @@ function launchSubagent(
     revived: false
   };
   track.toolUseId = toolCallId;
-  track.title = title;
-  track.description = description ?? track.description;
-  if (role !== undefined) {
-    track.role = role;
-  }
   // Any launch naming the agent — a resume of a live one included — starts
   // what a snapshot must list anew: a listing of the run before it, dropped
   // from the next snapshot, is no end of this one. Its start names a new
@@ -424,6 +416,7 @@ function launchSubagent(
     track.backgrounded = background;
     track.turnId = state.deps.activeTurnId();
     track.endedBy = undefined;
+    nameByLaunch(track, { description, subagentType: role });
   }
   state.subagents.delete(taskId);
   state.subagents.set(taskId, track);
@@ -436,7 +429,6 @@ function launchSubagent(
     ...(typeof rawPrompt === "string" && rawPrompt.length > 0 ? { prompt: rawPrompt } : {}),
     ...(role === undefined ? {} : { subagentType: role }),
     ...(capabilityMode === undefined ? {} : { capabilityMode }),
-    background,
     opensRun,
     inputIds: new Set(uuidsIn(input)),
     detached: false,
@@ -467,6 +459,18 @@ function launchSubagent(
 }
 
 /**
+ * The agent described as a launch describes it. A `resume_from` of an agent
+ * still live describes it only once the CLI took the resume — its spawn, or
+ * an answer that is no failure — because the agent of a refused one never
+ * received the request.
+ */
+function nameByLaunch(track: SubagentTrack, launch: Pick<SubagentLaunch, "description" | "subagentType">): void {
+  track.title = launch.description ?? track.title;
+  track.description = launch.description ?? track.description;
+  track.role = launch.subagentType ?? track.role;
+}
+
+/**
  * The launch's call reached its end. Only the completion tag ends a run
  * through its call; any other answer sends it on in the background. A failed
  * call fails the run it opened — unless the run had already gone on without
@@ -482,6 +486,7 @@ function launchSubagent(
  */
 function settleSubagentLaunch(
   state: GrokNormalizerState,
+  toolCallId: string,
   launch: SubagentLaunch,
   failed: boolean,
   update: Extract<SessionUpdate, { sessionUpdate: "tool_call" | "tool_call_update" }>,
@@ -508,7 +513,10 @@ function settleSubagentLaunch(
       raw
     );
   }
-  learnSubagentIds(state, launch, update);
+  if (!launch.opensRun) {
+    nameByLaunch(track, launch);
+  }
+  learnSubagentIds(state, toolCallId, launch, update);
   const output = asRecord(update.rawOutput);
   if (output?.["type"] === SUBAGENT_COMPLETED_OUTPUT) {
     // Normally a no-op: `subagent_finished` arrives a millisecond before
@@ -648,8 +656,13 @@ export function subagentSpawned(
     events.push(...startUnlaunchedSubagent(state, subagentId, record, raw));
   }
   const track = state.subagents.get(taskId);
-  if (resumed && track !== undefined && !track.live) {
-    events.push(...relaunchResumedSubagent(state, track, subagentId, raw));
+  if (resumed && track !== undefined) {
+    const launch = state.subagentLaunches.get(track.toolUseId);
+    if (!track.live) {
+      events.push(...relaunchResumedSubagent(state, track, subagentId, raw));
+    } else if (launch !== undefined) {
+      nameByLaunch(track, launch);
+    }
   }
   bindChild(state, taskId, subagentId, childSessionId, record);
   return events;
@@ -1055,6 +1068,7 @@ export function subagentFinished(
  */
 function learnSubagentIds(
   state: GrokNormalizerState,
+  toolCallId: string,
   launch: SubagentLaunch,
   update: Extract<SessionUpdate, { sessionUpdate: "tool_call" | "tool_call_update" }>
 ): void {
@@ -1069,26 +1083,13 @@ function learnSubagentIds(
     !state.subagentIds.has(id);
   const structured = uuidsIn(update.rawOutput).filter(usable);
   const ids = structured.length > 0 ? structured : uuidsIn(update.content).filter(usable);
-  const toolCallId = launchCallId(state, launch);
   for (const id of ids.slice(0, IDS_PER_LAUNCH)) {
     rememberSubagentId(state, id, launch.taskId);
     launch.reported = true;
     // The child it names, held because its call was not decided, is this
     // call's: joined to it, it writes nothing.
-    if (toolCallId !== undefined && heldSpawnNamed(state, id) !== undefined) {
-      joinHeldSpawn(state, id, toolCallId);
-    }
+    joinHeldSpawn(state, id, toolCallId);
   }
-}
-
-/** The call id a launch is keyed by. */
-function launchCallId(state: GrokNormalizerState, launch: SubagentLaunch): string | undefined {
-  for (const [toolCallId, candidate] of state.subagentLaunches) {
-    if (candidate === launch) {
-      return toolCallId;
-    }
-  }
-  return undefined;
 }
 
 function rememberSubagentId(state: GrokNormalizerState, id: string, taskId: string): void {
