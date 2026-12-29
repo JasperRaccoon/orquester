@@ -7,7 +7,7 @@
 //! with" and "what did it report?"; the loop work (a follow-up turn into the previous pass's session) applies the same protocol again by
 //! calling [`with_step_protocol`] on its own message.
 //!
-//! TS's `Pick<AgentBlockConfig, "outcomes" | "outputs">` is a [`StepReportDecl`]: `block_reports(&config.into())`.
+//! TS's `Pick<AgentBlockConfig, "outcomes" | "outputs">` is a [`StepReportDecl`]: `with_step_protocol(text, &config.into())`.
 use orq_api_5::api_pkg::{
     StepReportDecl, WORKFLOW_LIMITS, WorkflowStepReport, outcome_handle, output_required, output_type_text, report_required,
 };
@@ -15,11 +15,6 @@ use orq_workflows_2::workflows::gates::state::clip_chars;
 use rt::str16;
 use serde::Serialize;
 use serde_json::{Map, Value};
-
-/// The block declares outcomes or outputs, so its agent must call `report_step_result`.
-pub fn block_reports(config: &StepReportDecl<'_>) -> bool {
-    report_required(config)
-}
 
 /// One line of help text, flattened (an author's description may span lines).
 fn one_line(text: Option<&str>) -> String {
@@ -63,7 +58,7 @@ pub fn step_protocol_block(config: &StepReportDecl<'_>) -> String {
 
 /// A message plus the protocol block, when the block reports (else the message unchanged).
 pub fn with_step_protocol(text: &str, config: &StepReportDecl<'_>) -> String {
-    if block_reports(config) { format!("{text}\n\n{}", step_protocol_block(config)) } else { text.to_owned() }
+    if report_required(config) { format!("{text}\n\n{}", step_protocol_block(config)) } else { text.to_owned() }
 }
 
 /// The one reminder turn: sent in the same session when a turn settled with no report.

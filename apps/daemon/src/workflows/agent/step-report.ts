@@ -19,11 +19,6 @@ import {
 
 import { clipChars } from "../gates/state.ts";
 
-/** The block declares outcomes or outputs, so its agent must call `report_step_result`. */
-export function blockReports(config: Pick<AgentBlockConfig, "outcomes" | "outputs">): boolean {
-  return reportRequired(config);
-}
-
 /** One line of help text, flattened (an author's description may span lines). */
 function oneLine(text: string | undefined): string {
   return (text ?? "").replace(/\s+/g, " ").trim();
@@ -62,7 +57,7 @@ export function stepProtocolBlock(config: Pick<AgentBlockConfig, "outcomes" | "o
 
 /** A message plus the protocol block, when the block reports (else the message unchanged). */
 export function withStepProtocol(text: string, config: Pick<AgentBlockConfig, "outcomes" | "outputs">): string {
-  return blockReports(config) ? `${text}\n\n${stepProtocolBlock(config)}` : text;
+  return reportRequired(config) ? `${text}\n\n${stepProtocolBlock(config)}` : text;
 }
 
 /** The one reminder turn: sent in the same session when a turn settled with no report. */
