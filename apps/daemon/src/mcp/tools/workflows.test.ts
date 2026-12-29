@@ -1,6 +1,6 @@
 /**
  * The workflows family, run through THE executor as both audiences: the
- * pre-catalog external tests ported (parity), then the chat side — the project
+ * external tools' behaviour (parity), then the chat side — the project
  * union, complete previews and PREVIEW_TOO_LARGE, the revision and prompt pins
  * (PREVIEW_STALE), the chat secret flow, reads' scope, and watch/debug. The
  * chat-grant loop over the real approval port is in `workflows-grants.test.ts`.
@@ -37,8 +37,8 @@ async function sandbox(t: { after: (fn: () => Promise<void>) => void }): Promise
   api.same = join(root, "acme", "web");
   api.other = join(root, "beta", "app");
   api.on("POST", "/api/workflows/validate", { status: 200, body: { problems: [] } })
-    .on("GET", "/api/workspaces", { status: 200, body: [{ name: "acme", path: join(root, "acme"), projectCount: 2, gitAccountId: "acc1" }, { name: "beta", path: join(root, "beta"), projectCount: 1, gitAccount: { label: "beta-bot", login: "betabot", provider: "github" } }] })
-    .on("GET", "/api/accounts", { status: 200, body: [{ id: "acc1", label: "acme-bot", login: "acmebot" }] })
+    .on("GET", "/api/workspaces", { status: 200, body: [{ name: "acme", path: join(root, "acme"), projectCount: 2, gitAccountId: "acc1" }, { name: "beta", path: join(root, "beta"), projectCount: 1, gitAccountId: "acc2" }] })
+    .on("GET", "/api/accounts", { status: 200, body: [{ id: "acc1", label: "acme-bot", login: "acmebot" }, { id: "acc2", label: "beta-bot", login: "betabot" }] })
     .on("GET", "/api/workflows", { status: 200, body: { workflows: [] } });
   // The reference index: no other workflow (none runs another as a sub-workflow) unless a test serves one.
   serveWorkflowReferences(api, () => []);
@@ -109,7 +109,7 @@ const failure = (status: number, code: string, message: string, extra = {}) => (
 const sectionText = (sections: readonly ApprovalPreviewSection[]): string => JSON.stringify(sections);
 
 // ---------------------------------------------------------------------------
-// Ported: the external tools' behaviour (parity)
+// The external tools' behaviour (parity)
 // ---------------------------------------------------------------------------
 
 test("list_workflow_block_types filters the requested block type", async (t) => {
@@ -204,7 +204,7 @@ test("create_workflow identifies refused edges and exposes daemon validation pro
   assert.deepEqual((invalid.detail as { problems: { code: string }[] }).problems.map((problem) => problem.code), ["shell_template"]);
 });
 
-test("create_workflow {dryRun: true} validates the definition the create would save and saves nothing (was validate_workflow)", async (t) => {
+test("create_workflow {dryRun: true} validates the definition the create would save and saves nothing", async (t) => {
   const api = await sandbox(t);
   api.on("POST", "/api/workflows/validate", { status: 200, body: { problems: [
     { severity: "warning", code: "unreachable", message: "Unreachable block" },
@@ -254,14 +254,11 @@ test("workflow reads and writes identify truncated long text while keeping short
   }
 });
 
-test("update_workflow preserves conflict hints and recovers a legacy failing-op index", async (t) => {
+test("update_workflow preserves conflict hints and names the op a refused patch failed on", async (t) => {
   const api = await sandbox(t);
   serveDefinition(api);
   api.on("POST", "/api/workflows/wf-1/patch", failure(409, "REVISION_CONFLICT", "Stale"));
   await rejects(call(api, "update_workflow", { workflowId: "wf-1", revision: 6, ops: [{ op: "set_enabled", enabled: false }] }), "REVISION_CONFLICT", /get_workflow/);
-  api.on("POST", "/api/workflows/wf-1/patch", failure(400, "INVALID_WORKFLOW", "Unknown node Ghost"));
-  const failed = await rejects(call(api, "update_workflow", { workflowId: "wf-1", revision: 7, ops: [{ op: "set_name", name: "Renamed" }, { op: "connect", source: "Work", target: "Ghost" }] }), "INVALID_WORKFLOW");
-  assert.deepEqual(failed.detail, { opIndex: 1, op: "connect" });
   api.on("POST", "/api/workflows/wf-1/patch", failure(400, "INVALID_REQUEST", "bad op", { opIndex: 0 }));
   const indexed = await rejects(call(api, "update_workflow", { workflowId: "wf-1", revision: 7, ops: [{ op: "remove_node", node: "Work" }] }), "INVALID_REQUEST");
   assert.deepEqual(indexed.detail, { opIndex: 0, op: "remove_node" });
@@ -399,11 +396,11 @@ test("run_workflow wait rereads a silently finished run and releases its subscri
   await tick();
   controller.abort();
   const answer = await aborted;
-  assert.ok(answer.isError ? (answer.structuredContent as { code: string }).code === "CANCELLED" : (answer.structuredContent as Result).finished === false);
+  assert.equal((answer.structuredContent as Result).finished, false);
   assert.equal(api.listenerCount(), 0);
 });
 
-test("get_workflow_runs {runId} fits outputs and {runId, nodeId} pages whole Unicode output without losing bytes (was get_workflow_run)", async (t) => {
+test("get_workflow_runs {runId} fits outputs and {runId, nodeId} pages whole Unicode output without losing bytes", async (t) => {
   const api = await sandbox(t);
   const run = runRecord(definition(api), "succeeded");
   const huge = { text: '😀語é"\n'.repeat(15_000) };
@@ -434,6 +431,7 @@ test("get_workflow_runs {runId} fits outputs and {runId, nodeId} pages whole Uni
   assert.deepEqual(JSON.parse(text), huge);
   assert.deepEqual((await call(api, "get_workflow_runs", { runId: "run-1", nodeId: "Finish" })).output, { done: true });
   await rejects(call(api, "get_workflow_runs", { runId: "run-1", nodeId: "Ghost" }), "NODE_NOT_FOUND", /Work/);
+  await rejects(call(api, "get_workflow_runs", { runId: "run-1", nodeId: "constructor" }), "NODE_NOT_FOUND", /Work/);
   api.on("GET", "/api/workflow-runs/run-9", failure(404, "RUN_NOT_FOUND", "Missing"));
   await rejects(call(api, "get_workflow_runs", { runId: "run-9" }), "RUN_NOT_FOUND", /get_workflow_runs \{workflowId\}/);
 });
@@ -454,7 +452,7 @@ test("get_workflow_runs {runId}: a block's report shows its outcome and summary,
   assert.equal(blocks[0]!.outputTruncated, true, "the outputs ride the fitted output");
 });
 
-test("get_workflow_runs {workflowId} pages a workflow's runs (was list_workflow_runs); runId-only fields need a runId", async (t) => {
+test("get_workflow_runs {workflowId} pages a workflow's runs; runId-only fields need a runId", async (t) => {
   const api = await sandbox(t);
   api.on("GET", "/api/workflows/wf-1/runs", { status: 200, body: { runs: [runRecord(definition(api), "succeeded")], before: "cursor-2" } });
   const page = await call(api, "get_workflow_runs", { workflowId: "wf-1", limit: 5, before: "cursor-1" });
@@ -505,6 +503,27 @@ test("get_workflow_runs {runId, nodeId, log} reads a block's stdout/stderr: tail
   assert.equal(err.text, "boom «secret:JIRA_AUTH»");
   assert.equal(err.offsetsApproximate, true);
   assert.equal((err.block as { error: { kind: string } }).error.kind, "exit_code");
+});
+
+test("get_workflow_runs {runId, nodeId, log}: a masked log whose escapes outgrow the window keeps its end, and pages without a gap", async (t) => {
+  const api = await sandbox(t);
+  const raw = Array.from({ length: 5_000 }, (_, i) => `row ${i} ${i % 500 === 250 ? "hunter2" : "working"}\n`).join("");
+  const masked = (text: string) => text.replaceAll("hunter2", "«secret:JIRA_AUTH»");
+  const run = runRecord(definition(api), "failed");
+  run.blocks = { a: { nodeId: "a", name: "Work", type: "shell", status: "failed", attempt: 1, logs: { stdoutBytes: 0, stderrBytes: raw.length } } };
+  api.on("GET", "/api/workflow-runs/run-1", { status: 200, body: { run } });
+  api.on("GET", "/api/workflow-runs/run-1/nodes/a/log", ({ query }) => ({ status: 200, body: masked(raw.slice(Number(query!.offset), Number(query!.offset) + Number(query!.maxBytes))) }));
+  const read = (over = {}) => call(api, "get_workflow_runs", { runId: "run-1", nodeId: "Work", log: "stderr", ...over });
+  const tail = await read();
+  assert.ok((tail.text as string).endsWith("row 4999 working\n"), "the tail ends where the log ends");
+  assert.equal(tail.nextOffset, undefined);
+  let pages = "";
+  for (let offset: unknown = 0; offset !== undefined; ) {
+    const page = await read({ outputOffset: offset });
+    pages += page.text as string;
+    offset = page.nextOffset;
+  }
+  assert.equal(pages, masked(raw));
 });
 
 test("delete_workflow needs confirm: true", async (t) => {
@@ -695,7 +714,13 @@ test("a create card is complete: triggers, code and shell in full, the whole HTT
       { type: "shell", name: "Build", config: { script: "make all\n./deploy.sh", env: [{ name: "TOKEN", value: "{{ secrets.DEPLOY_TOKEN }}" }] } },
       { type: "http", name: "Notify", config: { method: "POST", url: "https://hooks.example.com/x", headers: [{ name: "Authorization", value: "Bearer {{ secrets.HOOK }}" }], body: { kind: "json", value: "{\"ok\":true}" } } },
       { type: "agent", name: "Fix", config: { prompt: { kind: "text", text: "Fix every failing test.\nThen commit." }, chain: [{ agent: "claude", model: "opus", accounts: { strategy: "fixed", accounts: ["acct-1"] } }] } },
-      { type: "agent", name: "Review", config: { prompt: { kind: "saved", promptId: "p1", append: "Be brief." }, chain: [{ agent: "codex", model: "gpt-5" }] } }
+      { type: "agent", name: "Review", config: {
+        prompt: { kind: "saved", promptId: "p1", append: "Be brief." }, chain: [{ agent: "codex", model: "gpt-5" }], profileId: "prof-x", autonomyNote: false,
+        outcomes: [{ id: "approved", label: "Approved" }, { id: "rejected", description: "It needs work" }],
+        outputs: [{ name: "severity", type: "enum", values: ["low", "high"], required: false }, { name: "count", type: "number", description: "Findings" }],
+        whenOnlyWatchLoopsRemain: "wait", whenAllBurnt: { kind: "wait-for-reset", maxWaitHours: 5 }
+      } },
+      { type: "agent", name: "Again", config: { prompt: { kind: "text", text: "Go on." }, chain: [{ agent: "codex", model: "gpt-5" }], session: { kind: "continue", fromNode: "Review" }, profileId: "prof-x" } }
     ],
     edges: [{ source: "Nightly", target: "Prepare" }, { source: "Prepare", target: "Build" }]
   }, { who: chat(api), port });
@@ -717,6 +742,18 @@ test("a create card is complete: triggers, code and shell in full, the whole HTT
   assert.equal((find(/^Prompt · Fix/) as { text: string }).text, "Fix every failing test.\nThen commit.");
   assert.match(JSON.stringify(find(/^Agent · Fix/)), /claude · opus · fixed, accounts acct-1/);
   assert.match(JSON.stringify(find(/^Agent · Fix/)), /"Permission mode","value":"Full access, unattended","state":"flagged"/);
+  const rows = (title: RegExp) => (find(title) as { rows: { label: string; value: string }[] }).rows;
+  assert.equal(rows(/^Agent · Fix/).find((row) => row.label === "Agent Profile")?.value, "Global");
+  assert.deepEqual(rows(/^Agent · Review/).slice(3), [
+    { label: "Agent Profile", value: "prof-x" },
+    { label: "Runs up to", value: "240 min" },
+    { label: "Outcomes", value: "approved (Approved); rejected: It needs work" },
+    { label: "Outputs", value: "severity (low | high, optional); count (number): Findings" },
+    { label: "Tell the agent no one will reply", value: "no" },
+    { label: "If it leaves a process running", value: "waits until it ends" },
+    { label: "If every account is out of quota", value: "waits up to 5 h for quota" }
+  ]);
+  assert.ok(!rows(/^Agent · Again/).some((row) => row.label === "Agent Profile"), "a continued chat keeps its own profile");
   const saved = find(/^Saved prompt "Review checklist" · Review/) as { text: string; sha256: string };
   assert.equal(saved.text, body, "a saved prompt's whole current body");
   assert.equal((find(/^Appended to the prompt · Review/) as { text: string }).text, "Be brief.");
@@ -1132,10 +1169,16 @@ test("changesSecretUse: added, changed, newly reachable and (for interpolating b
   const fed = { ...after, nodes: [...after.nodes.slice(0, 2), node("h", "http", { url: "{{ nodes.a.output }}", headers: [{ name: "X", value: "{{ secrets.P }}" }] })] };
   assert.equal(changesSecretUse(fed, new Set(["a"])), true, "h's URL comes from a: changing a retargets it");
   assert.equal(changesSecretUse(fed, new Set(["t"])), true, "transitively upstream");
+  const spaced = { ...after, nodes: [...after.nodes.slice(0, 2), node("h", "http", { url: "https://x/{{\nsecrets.P }}" })] };
+  assert.equal(changesSecretUse(spaced, new Set(["a"])), false, "a newline in the template does not make the secret another block's data");
   const plain = { ...after, nodes: [after.nodes[0]!, after.nodes[1]!, node("h", "http", { url: "https://x/" })] };
   assert.equal(changesSecretUse(plain, new Set(["h"])), false, "no secret anywhere");
   for (const [id, type, config, needsApproval] of [
     ["c", "code", { source: "export default async ({ secrets }) => secrets" }, true],
+    ["c-renamed", "code", { source: "export default async ({ input, secrets: s }) => s.TOKEN" }, true],
+    ["c-default", "code", { source: "export default async ({ secrets, s = secrets }) => s.TOKEN" }, true],
+    ["h-newline", "http", { url: "{{\nsecrets.TOKEN }}" }, true],
+    ["h-tab", "http", { headers: [{ name: "X", value: "{{\tsecrets.TOKEN }}" }] }, true],
     ["p", "agent", { prompt: "never print secrets" }, false],
     ["d", "code", { source: "export default async function ({ input, nodes, secrets, log }) {\n  return { ok: true };\n}\n" }, false],
     ["e", "code", { source: "export default async function ({ secrets }) { await fetch(secrets.URL); }" }, true]
@@ -1320,7 +1363,7 @@ test("run_workflow in a chat: an input the declared inputs refuse never opens a 
 // Pure helpers
 // ---------------------------------------------------------------------------
 
-test("workflowsReferencingPrompt (for the saved prompts): every workflow whose agent blocks use the saved prompt, with those blocks", async (t) => {
+test("workflowsReferencingPrompt: every workflow whose agent blocks use the saved prompt", async (t) => {
   const api = await sandbox(t);
   const agent = (id: string, promptId: string) => ({ id, name: `Ask${id}`, type: "agent", position: { x: 0, y: 0 }, config: { prompt: { kind: "saved", promptId }, chain: [{ agent: "claude", model: "opus" }] } });
   const uses = definition(api, { id: "wf-a", name: "Uses", nodes: [agent("1", "p1"), agent("2", "p2"), agent("3", "p1")] as Workflow["nodes"] });
@@ -1328,7 +1371,7 @@ test("workflowsReferencingPrompt (for the saved prompts): every workflow whose a
   const unreadable: unknown[] = [];
   serveWorkflowReferences(api, () => [uses, other], () => unreadable);
   const found = await workflowsReferencingPrompt(api, "p1");
-  assert.deepEqual(found!.map((use) => [use.workflowId, use.name, use.nodes.map((n) => n.name)]), [["wf-a", "Uses", ["Ask1", "Ask3"]]]);
+  assert.deepEqual(found!.map((use) => [use.workflowId, use.name]), [["wf-a", "Uses"]]);
   assert.deepEqual(await workflowsReferencingPrompt(api, "p9"), []);
   // One index read, never every definition.
   assert.ok(!api.calls.some((c) => c.path === "/api/workflows" || c.path.startsWith("/api/workflows/")));

@@ -138,12 +138,12 @@ fn an_agent_block_shows_its_chain_and_its_saved_prompt_in_full() {
         "session": { "kind": "new", "title": "Nightly" }, "prompt": { "kind": "saved", "promptId": "p1", "append": "More" }, "maxMinutes": 30
     });
     let node = &nodes(vec![node("A", "agent", config)])[0];
-    let prompt = ReferencedPrompt { id: "p1".into(), title: "Review".into(), body: "Check".into(), project_path: None, sha256: "h".into() };
+    let prompt = ReferencedPrompt { id: "p1".into(), title: "Review".into(), body: "Check".into(), sha256: "h".into() };
     let sections = block_sections(node, &IndexMap::from([("p1".to_owned(), Some(prompt))]), "/w");
     let shown = section(&sections, "Agent · A");
     let values: Vec<&str> = shown["rows"].as_array().unwrap().iter().map(|row| row["value"].as_str().unwrap()).collect();
     assert_eq!(values, [
-        "claude · opus (effort=high) · least-used, any account", "codex · gpt · fixed, accounts a1, a2", "Full access, unattended", "a new chat \"Nightly\"", "30 min"
+        "claude · opus (effort=high) · least-used, any account", "codex · gpt · fixed, accounts a1, a2", "Full access, unattended", "a new chat \"Nightly\"", "Global", "30 min"
     ]);
     assert_eq!(section(&sections, "Saved prompt \"Review\" · A")["text"], "Check");
     assert_eq!(section(&sections, "Appended to the prompt · A")["text"], "More");

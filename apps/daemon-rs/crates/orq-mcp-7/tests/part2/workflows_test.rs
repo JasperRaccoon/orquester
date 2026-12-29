@@ -69,11 +69,12 @@ fn sandbox() -> Rc<Sandbox> {
     api.set_roots(&root.path);
     let workspaces = json!([
         { "name": "acme", "path": root.join("acme"), "projectCount": 2, "gitAccountId": "acc1" },
-        { "name": "beta", "path": root.join("beta"), "projectCount": 1, "gitAccount": { "label": "beta-bot", "login": "betabot", "provider": "github" } },
+        { "name": "beta", "path": root.join("beta"), "projectCount": 1, "gitAccountId": "acc2" },
     ]);
+    let accounts = json!([{ "id": "acc1", "label": "acme-bot", "login": "acmebot" }, { "id": "acc2", "label": "beta-bot", "login": "betabot" }]);
     api.serve("POST", "/api/workflows/validate", 200, json!({ "problems": [] }))
         .serve("GET", "/api/workspaces", 200, workspaces)
-        .serve("GET", "/api/accounts", 200, json!([{ "id": "acc1", "label": "acme-bot", "login": "acmebot" }]))
+        .serve("GET", "/api/accounts", 200, accounts)
         .serve("GET", "/api/workflows", 200, json!({ "workflows": [] }));
     // The reference index: no other workflow (none runs another as a sub-workflow) unless a test serves one.
     serve_workflow_references(&api, Vec::new, ServeWorkflowReferencesOptions::default());
@@ -314,13 +315,22 @@ async fn block_types_omits_the_largest_schemas() {
 /// create_workflow maps named edges and project, requests layout, and defaults disabled in the host timezone
 #[rt::test]
 async fn create_maps_its_arguments() {
+    // `TZ` belongs to the whole process, so the host's zone is set in one that runs this test alone.
+    const ZONE: &str = "Europe/Berlin";
+    if std::env::var("TZ").as_deref() != Ok(ZONE) {
+        let args = ["workflows_test::create_maps_its_arguments", "--exact"];
+        let run = std::process::Command::new(std::env::current_exe().unwrap()).args(args).env("TZ", ZONE).output().unwrap();
+        let stdout = String::from_utf8_lossy(&run.stdout);
+        assert!(run.status.success() && stdout.contains("1 passed"), "{stdout}\n{}", String::from_utf8_lossy(&run.stderr));
+        return;
+    }
     let s = sandbox();
     s.serve_demo();
     let result = s.call("create_workflow", draft()).await;
     let sent = json!({
         "name": "Demo", "project": { "kind": "existing", "projectPath": s.own },
         "nodes": [{ "type": "trigger.manual", "name": "Start" }, { "type": "code", "name": "Work" }],
-        "edges": [{ "source": "Start", "target": "Work" }], "settings": { "timezone": rt::intl::local_time_zone() }, "enabled": false, "autoLayout": true,
+        "edges": [{ "source": "Start", "target": "Work" }], "settings": { "timezone": ZONE }, "enabled": false, "autoLayout": true,
     });
     assert_eq!(s.last()["body"], sent);
     assert_eq!(result["created"], true);
@@ -394,7 +404,7 @@ async fn create_identifies_refused_edges_and_problems() {
     assert_eq!(pluck(&detail["problems"], "code"), ["shell_template"]);
 }
 
-/// create_workflow {dryRun: true} validates the definition the create would save and saves nothing (was validate_workflow)
+/// create_workflow {dryRun: true} validates the definition the create would save and saves nothing
 #[rt::test]
 async fn create_dry_run_saves_nothing() {
     let s = sandbox();
@@ -454,19 +464,14 @@ async fn long_text_is_truncated_and_named() {
     }
 }
 
-/// update_workflow preserves conflict hints and recovers a legacy failing-op index
+/// update_workflow preserves conflict hints and names the op a refused patch failed on
 #[rt::test]
-async fn update_recovers_the_failing_op() {
+async fn update_names_the_failing_op() {
     let s = sandbox();
     s.serve_demo();
     s.api.serve("POST", PATCH_WF, 409, failure("REVISION_CONFLICT", "Stale"));
     let stale = with(ops(json!([{ "op": "set_enabled", "enabled": false }])), json!({ "revision": 6 }));
     assert_matches_re!(s.refuses("update_workflow", stale, "REVISION_CONFLICT").await, r"get_workflow");
-    s.api.serve("POST", PATCH_WF, 400, failure("INVALID_WORKFLOW", "Unknown node Ghost"));
-    let batch = ops(json!([{ "op": "set_name", "name": "Renamed" }, { "op": "connect", "source": "Work", "target": "Ghost" }]));
-    let failed = s.exec("update_workflow", batch).await;
-    refused(&failed, "INVALID_WORKFLOW");
-    assert_eq!(body(&failed)["detail"], json!({ "opIndex": 1, "op": "connect" }));
     s.api.serve("POST", PATCH_WF, 400, json!({ "error": { "code": "INVALID_REQUEST", "message": "bad op", "opIndex": 0 } }));
     let indexed = s.exec("update_workflow", ops(json!([{ "op": "remove_node", "node": "Work" }]))).await;
     refused(&indexed, "INVALID_REQUEST");
@@ -679,11 +684,12 @@ async fn run_wait_rereads_and_releases_on_abort() {
     settle().await;
     controller.abort();
     let answer = aborted.await;
-    assert!(if is_error(&answer) { code(&answer) == "CANCELLED" } else { body(&answer)["finished"] == false });
+    assert!(!is_error(&answer));
+    assert_eq!(body(&answer)["finished"], false);
     assert_eq!(s.api.listener_count(), 0);
 }
 
-/// get_workflow_runs {runId} fits outputs and {runId, nodeId} pages whole Unicode output without losing bytes (was get_workflow_run)
+/// get_workflow_runs {runId} fits outputs and {runId, nodeId} pages whole Unicode output without losing bytes
 #[rt::test]
 async fn runs_fit_and_page_outputs() {
     let s = sandbox();
@@ -718,6 +724,7 @@ async fn runs_fit_and_page_outputs() {
     assert_eq!(json::parse(&text).unwrap(), huge);
     assert_eq!(s.call("get_workflow_runs", of_node(json!({ "nodeId": "Finish" }))).await["output"], json!({ "done": true }));
     assert_matches_re!(s.refuses("get_workflow_runs", of_node(json!({ "nodeId": "Ghost" })), "NODE_NOT_FOUND").await, r"Work");
+    assert_matches_re!(s.refuses("get_workflow_runs", of_node(json!({ "nodeId": "constructor" })), "NODE_NOT_FOUND").await, r"Work");
     s.api.serve("GET", "/api/workflow-runs/run-9", 404, failure("RUN_NOT_FOUND", "Missing"));
     let missing = s.refuses("get_workflow_runs", json!({ "runId": "run-9" }), "RUN_NOT_FOUND").await;
     assert_matches_re!(missing, r"get_workflow_runs \{workflowId\}");
@@ -741,7 +748,7 @@ async fn a_report_never_repeats_its_outputs() {
     assert_eq!(result["blocks"][0]["outputTruncated"], true, "the outputs ride the fitted output");
 }
 
-/// get_workflow_runs {workflowId} pages a workflow's runs (was list_workflow_runs); runId-only fields need a runId
+/// get_workflow_runs {workflowId} pages a workflow's runs; runId-only fields need a runId
 #[rt::test]
 async fn runs_of_a_workflow_are_paged() {
     let s = sandbox();
@@ -813,6 +820,35 @@ async fn runs_read_a_blocks_log() {
     assert_eq!(err["text"], "boom «secret:JIRA_AUTH»");
     assert_eq!(err["offsetsApproximate"], true);
     assert_eq!(err["block"]["error"]["kind"], "exit_code");
+}
+
+/// get_workflow_runs {runId, nodeId, log}: a masked log whose escapes outgrow the window keeps its end, and pages without a gap
+#[rt::test]
+async fn a_masked_log_keeps_its_end_and_pages_without_a_gap() {
+    let s = sandbox();
+    let raw: String = (0..5_000).map(|i| if i % 500 == 250 { format!("row {i} hunter2\n") } else { format!("row {i} working\n") }).collect();
+    let block = json!({
+        "nodeId": "a", "name": "Work", "type": "shell", "status": "failed", "attempt": 1, "logs": { "stdoutBytes": 0, "stderrBytes": raw.len() },
+    });
+    s.serve_run(with(run_record(&s.definition(), "failed"), json!({ "blocks": { "a": block } })));
+    let masked = |text: &str| text.replace("hunter2", "«secret:JIRA_AUTH»");
+    let log = raw.clone();
+    s.api.serve_fn("GET", "/api/workflow-runs/run-1/nodes/a/log", move |call| {
+        let number = |key: &str| query(call, key).unwrap().parse::<usize>().unwrap();
+        let start = number("offset");
+        reply(200, masked(&log[start..log.len().min(start + number("maxBytes"))]))
+    });
+    let read = |over: Value| s.call("get_workflow_runs", with(with(run_id(), json!({ "nodeId": "Work", "log": "stderr" })), over));
+    let tail = read(json!({})).await;
+    assert!(tail["text"].as_str().unwrap().ends_with("row 4999 working\n"), "the tail ends where the log ends");
+    assert_eq!(tail.get("nextOffset"), None);
+    let (mut pages, mut offset) = (String::new(), json!(0));
+    while !offset.is_null() {
+        let page = read(json!({ "outputOffset": offset })).await;
+        pages.push_str(page["text"].as_str().unwrap());
+        offset = page.get("nextOffset").cloned().unwrap_or_default();
+    }
+    assert_eq!(pages, masked(&raw));
 }
 
 /// delete_workflow needs confirm: true
@@ -1076,7 +1112,23 @@ async fn a_create_card_is_complete() {
         },
         {
             "type": "agent", "name": "Review",
-            "config": { "prompt": { "kind": "saved", "promptId": "p1", "append": "Be brief." }, "chain": [{ "agent": "codex", "model": "gpt-5" }] }
+            "config": {
+                "prompt": { "kind": "saved", "promptId": "p1", "append": "Be brief." }, "chain": [{ "agent": "codex", "model": "gpt-5" }],
+                "profileId": "prof-x", "autonomyNote": false,
+                "outcomes": [{ "id": "approved", "label": "Approved" }, { "id": "rejected", "description": "It needs work" }],
+                "outputs": [
+                    { "name": "severity", "type": "enum", "values": ["low", "high"], "required": false },
+                    { "name": "count", "type": "number", "description": "Findings" }
+                ],
+                "whenOnlyWatchLoopsRemain": "wait", "whenAllBurnt": { "kind": "wait-for-reset", "maxWaitHours": 5 }
+            }
+        },
+        {
+            "type": "agent", "name": "Again",
+            "config": {
+                "prompt": { "kind": "text", "text": "Go on." }, "chain": [{ "agent": "codex", "model": "gpt-5" }],
+                "session": { "kind": "continue", "fromNode": "Review" }, "profileId": "prof-x"
+            }
         },
     ]);
     let args = json!({
@@ -1107,6 +1159,22 @@ async fn a_create_card_is_complete() {
     let agent = json::stringify(titled(&card, "Agent · Fix"));
     assert_matches_re!(agent, r"claude · opus · fixed, accounts acct-1");
     assert_matches_re!(agent, r#""Permission mode","value":"Full access, unattended","state":"flagged""#);
+    let profile = |title: &str| {
+        let rows = titled(&card, title)["rows"].as_array().unwrap();
+        rows.iter().find(|row| row["label"] == "Agent Profile").map(|row| row["value"].clone())
+    };
+    assert_eq!(profile("Agent · Fix"), Some(json!("Global")));
+    let settings = [
+        json!({ "label": "Agent Profile", "value": "prof-x" }),
+        json!({ "label": "Runs up to", "value": "240 min" }),
+        json!({ "label": "Outcomes", "value": "approved (Approved); rejected: It needs work" }),
+        json!({ "label": "Outputs", "value": "severity (low | high, optional); count (number): Findings" }),
+        json!({ "label": "Tell the agent no one will reply", "value": "no" }),
+        json!({ "label": "If it leaves a process running", "value": "waits until it ends" }),
+        json!({ "label": "If every account is out of quota", "value": "waits up to 5 h for quota" }),
+    ];
+    assert_eq!(titled(&card, "Agent · Review")["rows"].as_array().unwrap()[3..], settings);
+    assert_eq!(profile("Agent · Again"), None, "a continued chat keeps its own profile");
     assert_eq!(titled(&card, "Saved prompt \"Review checklist\" · Review")["text"], prompt, "a saved prompt's whole current body");
     assert_eq!(titled(&card, "Appended to the prompt · Review")["text"], "Be brief.");
     let projects = json::stringify(titled(&card, "Runs in these projects"));
@@ -1636,9 +1704,15 @@ fn changes_secret_use_counts_what_can_retarget_a_secret() {
     let fed = with_http(json!({ "url": "{{ nodes.a.output }}", "headers": [{ "name": "X", "value": "{{ secrets.P }}" }] }));
     assert!(changes(&fed, "a"), "h's URL comes from a: changing a retargets it");
     assert!(changes(&fed, "t"), "transitively upstream");
+    let spaced = with_http(json!({ "url": "https://x/{{\nsecrets.P }}" }));
+    assert!(!changes(&spaced, "a"), "a newline in the template does not make the secret another block's data");
     assert!(!changes(&with_http(json!({ "url": "https://x/" })), "h"), "no secret anywhere");
     for (id, r#type, config, needs_approval) in [
         ("c", "code", json!({ "source": "export default async ({ secrets }) => secrets" }), true),
+        ("c-renamed", "code", json!({ "source": "export default async ({ input, secrets: s }) => s.TOKEN" }), true),
+        ("c-default", "code", json!({ "source": "export default async ({ secrets, s = secrets }) => s.TOKEN" }), true),
+        ("h-newline", "http", json!({ "url": "{{\nsecrets.TOKEN }}" }), true),
+        ("h-tab", "http", json!({ "headers": [{ "name": "X", "value": "{{\tsecrets.TOKEN }}" }] }), true),
         ("p", "agent", json!({ "prompt": "never print secrets" }), false),
         ("d", "code", json!({ "source": "export default async function ({ input, nodes, secrets, log }) {\n  return { ok: true };\n}\n" }), false),
         ("e", "code", json!({ "source": "export default async function ({ secrets }) { await fetch(secrets.URL); }" }), true),
@@ -1864,7 +1938,7 @@ async fn a_refused_input_never_cards() {
 // Pure helpers
 // ---------------------------------------------------------------------------
 
-/// workflowsReferencingPrompt (for the saved prompts): every workflow whose agent blocks use the saved prompt, with those blocks
+/// workflowsReferencingPrompt: every workflow whose agent blocks use the saved prompt
 #[rt::test]
 async fn workflows_referencing_a_prompt() {
     let s = sandbox();
@@ -1883,7 +1957,6 @@ async fn workflows_referencing_a_prompt() {
     let found = workflows_referencing_prompt(&*s.api, "p1").await.unwrap().unwrap();
     assert_eq!(found.len(), 1);
     assert_eq!((found[0].workflow_id.as_str(), found[0].name.as_str()), ("wf-a", "Uses"));
-    assert_eq!(found[0].nodes.iter().map(|node| node.name.as_str()).collect::<Vec<_>>(), ["Ask1", "Ask3"]);
     assert_eq!(workflows_referencing_prompt(&*s.api, "p9").await.unwrap(), Some(vec![]));
     // One index read, never every definition.
     let definition_read = |call: &Value| call["path"] == "/api/workflows" || text_of(call, "path").starts_with("/api/workflows/");

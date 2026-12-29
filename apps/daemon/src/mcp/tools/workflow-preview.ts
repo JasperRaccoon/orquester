@@ -45,6 +45,7 @@ import {
   type WorkspaceSummary
 } from "@orquester/api";
 
+import { agentAdapterLabel } from "@orquester/api/agent-chat";
 import { canonicalProject, projectNamesFor } from "../addressing.ts";
 import type { ScopeClaim, ToolCaller } from "../catalog/contract.ts";
 import type { DaemonApi, DaemonResponse } from "../daemon-api.ts";
@@ -213,11 +214,9 @@ export async function validateDefinition(api: DaemonApi, workflow: unknown): Pro
 // Labels
 // ---------------------------------------------------------------------------
 
-const AGENT_LABELS: Readonly<Record<string, string>> = { claude: "Claude", codex: "Codex", grok: "Grok", opencode: "OpenCode" };
-
 /** "Claude" for a chat caller's agent; "An agent" otherwise. */
 export function agentLabel(caller: ToolCaller): string {
-  return caller.kind === "thread" ? (AGENT_LABELS[caller.agentId] ?? caller.agentId) : "An agent";
+  return caller.kind === "thread" ? agentAdapterLabel(caller.agentId) : "An agent";
 }
 
 /** "ws/project" for an existing project, words for a temp one. */
@@ -400,10 +399,15 @@ export function callerParts(callers: readonly WorkflowCaller[] | null, verb: "ch
 /** A `{{ … secrets … }}` template (any field); in a Code block, `secrets` in its source beyond the argument list. */
 const SECRET_TEMPLATE = /\{\{[^}]*\bsecrets\b/;
 const SECRET_IDENTIFIER = /\bsecrets\b/;
-/** A module's destructured argument list (`function ({ input, secrets, … })`, `({ … }) =>`): naming `secrets` there reads nothing. */
+/** A module's destructured argument list: `function ({ input, secrets, … })`, `({ … }) =>`. */
 const ARGUMENT_LISTS = /function\s*\w*\s*\(\s*\{[^}]*\}\s*\)|\(\s*\{[^}]*\}\s*\)\s*=>/g;
+/** `secrets` taken under its own name there, which reads nothing by itself; a rename (`secrets: s`) or a default (`s = secrets`) gives it another name. */
+const SECRETS_ARGUMENT = /([{,]\s*)secrets(?=\s*[,}=])/g;
 /** Any template other than a secret's: the block interpolates data another block can shape. */
 const ANY_TEMPLATE = /\{\{/g;
+
+/** A block's config as text to search for templates: its JSON with every escape (a newline, a tab, a quote) as a space, so none joins the word after it. */
+const templateText = (config: unknown): string => JSON.stringify(config ?? {}).replace(/\\./g, " ");
 
 /**
  * Whether a block can read a workflow secret: a `{{ secrets.NAME }}` template in any config field
@@ -416,15 +420,15 @@ function blockUsesSecrets(node: Pick<WorkflowNode, "type" | "config">): boolean 
   if (node.type === "code") {
     const config: unknown = node.config;
     const source = isRecord(config) && typeof config.source === "string" ? config.source : JSON.stringify(config ?? {});
-    return SECRET_IDENTIFIER.test(source.replace(ARGUMENT_LISTS, ""));
+    return SECRET_IDENTIFIER.test(source.replace(ARGUMENT_LISTS, (list) => list.replace(SECRETS_ARGUMENT, "$1")));
   }
-  return SECRET_TEMPLATE.test(JSON.stringify(node.config ?? {}));
+  return SECRET_TEMPLATE.test(templateText(node.config));
 }
 
 /** Whether a secret-reading block also takes data another block shapes (code reads `nodes`/`input`; a non-secret template). */
 function interpolatesOtherData(node: Pick<WorkflowNode, "type" | "config">): boolean {
   if (node.type === "code") return true;
-  const text = JSON.stringify(node.config ?? {});
+  const text = templateText(node.config);
   const templates = text.match(ANY_TEMPLATE)?.length ?? 0;
   const secretTemplates = text.match(/\{\{[^}]*\bsecrets\b/g)?.length ?? 0;
   return templates > secretTemplates;
@@ -494,8 +498,6 @@ export interface ReferencedPrompt {
   id: string;
   title: string;
   body: string;
-  /** `null` = global. */
-  projectPath: string | null;
   sha256: string;
 }
 
@@ -520,22 +522,18 @@ export async function resolveSavedPrompts(api: DaemonApi, ids: readonly string[]
     if (res.status >= 400) throw daemonError(res);
     const prompt = res.body as SavedPrompt | null;
     found.set(id, prompt && typeof prompt.body === "string"
-      ? { id, title: String(prompt.title ?? ""), body: prompt.body, projectPath: prompt.projectPath ?? null, sha256: sha256(prompt.body) }
+      ? { id, title: String(prompt.title ?? ""), body: prompt.body, sha256: sha256(prompt.body) }
       : null);
   }
   return found;
 }
 
-/** A workflow that references a saved prompt, and the blocks that do. */
+/** A workflow that references a saved prompt. */
 export interface PromptWorkflowUse {
   workflowId: string;
   name: string;
-  revision: number;
-  project: WorkflowProject;
   /** The workspace of its own project, when known. */
   workspace?: string;
-  /** The agent blocks whose prompt is `{kind: "saved", promptId}`. */
-  nodes: { id: string; name: string }[];
 }
 
 /**
@@ -558,10 +556,7 @@ export async function workflowsReferencingPrompt(api: DaemonApi, promptId: strin
     uses.push({
       workflowId: entry.workflowId,
       name: typeof entry.name === "string" ? entry.name : entry.workflowId,
-      revision: typeof entry.revision === "number" ? entry.revision : 0,
-      project: entry.project as WorkflowProject,
-      ...(typeof entry.workspace === "string" ? { workspace: entry.workspace } : {}),
-      nodes: Array.isArray(entry.nodes) ? entry.nodes.filter(isRecord).map((node) => ({ id: String(node.id), name: String(node.name) })) : []
+      ...(typeof entry.workspace === "string" ? { workspace: entry.workspace } : {})
     });
   }
   return uses;
@@ -668,7 +663,7 @@ export async function gitIdentities(api: DaemonApi): Promise<Map<string, string>
     if (workspaces.status >= 400 || !Array.isArray(workspaces.body)) return labels;
     const byId = new Map<string, AccountSummary>(accounts.status < 400 && Array.isArray(accounts.body) ? (accounts.body as AccountSummary[]).map((account) => [account.id, account]) : []);
     for (const workspace of workspaces.body as WorkspaceSummary[]) {
-      const account = workspace.gitAccount ?? (workspace.gitAccountId ? byId.get(workspace.gitAccountId) : undefined);
+      const account = workspace.gitAccountId ? byId.get(workspace.gitAccountId) : undefined;
       if (account?.label) labels.set(workspace.name, `${account.label}${account.login ? ` (${account.login})` : ""}`);
     }
   } catch {
@@ -742,9 +737,29 @@ function nodeExtras(node: WorkflowNode, workspacesDir: string): { label: string;
 const keyValues = (list: unknown): { name: string; value: string }[] =>
   Array.isArray(list) ? list.filter(isRecord).map((entry) => ({ name: String(entry.name ?? ""), value: String(entry.value ?? "") })) : [];
 
+/** An agent block's other settings where they differ from the defaults, and all it must report. */
+function agentSettings(config: Record<string, unknown>): { label: string; value: string }[] {
+  const rows: { label: string; value: string }[] = [];
+  const described = (text: string, entry: Record<string, unknown>) => `${text}${entry.description ? `: ${String(entry.description)}` : ""}`;
+  const outcomes = Array.isArray(config.outcomes) ? config.outcomes.filter(isRecord) : [];
+  if (outcomes.length > 0) rows.push({ label: "Outcomes", value: outcomes.map((o) => described(`${String(o.id)}${o.label ? ` (${String(o.label)})` : ""}`, o)).join("; ") });
+  const outputs = Array.isArray(config.outputs) ? config.outputs.filter(isRecord) : [];
+  if (outputs.length > 0) {
+    rows.push({
+      label: "Outputs",
+      value: outputs.map((o) => described(`${String(o.name)} (${Array.isArray(o.values) ? o.values.map(String).join(" | ") : String(o.type)}${o.required === false ? ", optional" : ""})`, o)).join("; ")
+    });
+  }
+  if (config.autonomyNote === false) rows.push({ label: "Tell the agent no one will reply", value: "no" });
+  if (config.whenOnlyWatchLoopsRemain === "wait") rows.push({ label: "If it leaves a process running", value: "waits until it ends" });
+  const burnt = isRecord(config.whenAllBurnt) ? config.whenAllBurnt : {};
+  if (burnt.kind === "wait-for-reset") rows.push({ label: "If every account is out of quota", value: `waits up to ${String(burnt.maxWaitHours)} h for quota` });
+  return rows;
+}
+
 /**
  * One block, complete: code and shell sources in full, an HTTP request whole (secret refs by
- * name — a definition never holds a value), an agent's chain, session, accounts and its prompt in
+ * name — a definition never holds a value), an agent's chain, session, accounts, profile, settings and its prompt in
  * full (a saved prompt's current body, labelled with its title), anything else as its config JSON.
  */
 export function blockSections(node: WorkflowNode, prompts: ReadonlyMap<string, ReferencedPrompt | null>, workspacesDir: string): ApprovalPreviewSection[] {
@@ -791,7 +806,10 @@ export function blockSections(node: WorkflowNode, prompts: ReadonlyMap<string, R
         // Workflow agent sessions run unattended in Full access (`workflows/agent/create.ts`).
         { label: "Permission mode", value: "Full access, unattended", state: "flagged" as const },
         { label: "Session", value: session.kind === "continue" ? `continues the session of block ${String(session.fromNode)}` : `a new chat${session.title ? ` "${String(session.title)}"` : ""}` },
+        // A continued chat keeps the profile it was opened with.
+        ...(session.kind === "continue" ? [] : [{ label: "Agent Profile", value: String(config.profileId ?? "Global") }]),
         { label: "Runs up to", value: `${String(config.maxMinutes ?? 240)} min` },
+        ...agentSettings(config),
         ...extras
       ];
       sections.push({ kind: "fields", title: nodeTitle(node, "Agent"), rows });

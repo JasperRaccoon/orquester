@@ -23,7 +23,7 @@ use orq_api_5::api_pkg::{
     ApprovalPreviewChange, ApprovalPreviewChangeKind, ApprovalPreviewFieldRow, ApprovalPreviewSection, ApprovalPreviewWarningLevel,
     GetWorkflowResponse, GitRepoRef, GraphLike, NodeConfigView, NodeLike, TriggerSummaryOptions, WORKFLOW_LIMITS, Workflow, WorkflowEdge,
     WorkflowInputDecl, WorkflowInputError, WorkflowInputType, WorkflowLoopSessionMode, WorkflowMembers, WorkflowNode, WorkflowNodeConfig,
-    WorkflowNodeType, WorkflowProblem, WorkflowProblemSeverity, WorkflowProject, WorkflowReferenceNode, downstream_of, is_trigger_type, members_of,
+    WorkflowNodeType, WorkflowProblem, WorkflowProblemSeverity, WorkflowProject, downstream_of, is_trigger_type, members_of,
     reachable_from_triggers, trigger_summary_text, upstream_of, workflow_routes,
 };
 use orq_config_3::config_pkg::{NO_LOOP_LIMIT, TriggerGitConfig, WorkflowProjectSource};
@@ -41,11 +41,6 @@ use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
 // Route helpers
-
-/// A plain JSON object: `value.as_object()` is the narrowing.
-pub fn is_record(value: &Value) -> bool {
-    value.is_object()
-}
 
 /// What follows an error's message, by code.
 fn error_hint(code: &str) -> &'static str {
@@ -363,10 +358,11 @@ fn push_new(list: &mut Vec<String>, value: &str) {
     }
 }
 
-/// `members_of` a sub-workflow as the daemon answers it: a block this build cannot read costs only itself, never the call.
-fn stored_members(project: Option<&WorkflowProject>, nodes: Option<&Value>) -> WorkflowMembers {
+/// `members_of` blocks no schema has read, as the daemon or a caller sends them: one this build cannot read costs only itself, never the
+/// call.
+pub fn stored_members<'v>(project: Option<&WorkflowProject>, nodes: impl IntoIterator<Item = &'v Value>) -> WorkflowMembers {
     let mut members = members_of(project, &[]);
-    for node in records(nodes) {
+    for node in nodes {
         members.projects.extend(json::non_empty(json::get_str(node, &["projectOverride"])).map(str::to_owned));
         if json::get_str(node, &["type"]) == Some("workflow") {
             members.child_ids.extend(json::non_empty(json::get_str(node, &["config", "workflowId"])).map(str::to_owned));
@@ -423,7 +419,7 @@ pub async fn workflow_union(
             }
             let child = res.body.get("workflow").unwrap_or(&Value::Null);
             let project: Option<WorkflowProject> = child.get("project").and_then(|project| json::from_ref(project).ok());
-            let members = stored_members(project.as_ref(), child.get("nodes"));
+            let members = stored_members(project.as_ref(), records(child.get("nodes")));
             union.children.push(WorkflowUnionChild {
                 workflow_id: child_id,
                 name: Some(text_of(child, "name")),
@@ -597,11 +593,21 @@ fn block_uses_secrets(node: &impl NodeLike) -> bool {
     let config = config_or_empty(node);
     if node.node_type() == WorkflowNodeType::Code {
         let source = json::get_str(&config, &["source"]).map_or_else(|| json::stringify(&config), str::to_owned);
-        // A module's destructured argument list (`function ({ input, secrets, … })`, `({ … }) =>`): naming `secrets` there reads nothing.
-        let body = re!(r"function\s*\w*\s*\(\s*\{[^}]*\}\s*\)|\(\s*\{[^}]*\}\s*\)\s*=>", "g").replace(&source, "");
+        // A module's destructured argument list: `function ({ input, secrets, … })`, `({ … }) =>`.
+        let lists = re!(r"function\s*\w*\s*\(\s*\{[^}]*\}\s*\)|\(\s*\{[^}]*\}\s*\)\s*=>", "g");
+        // `secrets` taken under its own name there, which reads nothing by itself; a rename (`secrets: s`) or a default (`s = secrets`)
+        // gives it another name.
+        let argument = re!(r"([{,]\s*)secrets(?=\s*[,}=])", "g");
+        let body = lists.replace_with(&source, |list| argument.replace(list.text(), "$1"));
         return re!(r"\bsecrets\b").test(&body);
     }
-    secret_template().test(&json::stringify(&config))
+    secret_template().test(&template_text(&config))
+}
+
+/// A block's config as text to search for templates: its JSON with every escape (a newline, a tab, a quote) as a space, so none joins
+/// the word after it.
+fn template_text(config: &Value) -> String {
+    re!(r"\\.", "g").replace(&json::stringify(config), " ")
 }
 
 /// A `{{ … secrets … }}` template (any field).
@@ -614,7 +620,7 @@ fn interpolates_other_data(node: &impl NodeLike) -> bool {
     if node.node_type() == WorkflowNodeType::Code {
         return true;
     }
-    let text = json::stringify(&config_or_empty(node));
+    let text = template_text(&config_or_empty(node));
     // Any template other than a secret's: the block interpolates data another block can shape.
     text.matches("{{").count() > secret_template().match_all(&text).count()
 }
@@ -686,8 +692,6 @@ pub struct ReferencedPrompt {
     pub id: String,
     pub title: String,
     pub body: String,
-    /// `None` = global.
-    pub project_path: Option<String>,
     pub sha256: String,
 }
 
@@ -729,7 +733,6 @@ pub async fn resolve_saved_prompts(api: &dyn DaemonApi, ids: &[String]) -> Resul
             id: id.clone(),
             title: text_or(&res.body, "title", ""),
             body: body.to_owned(),
-            project_path: json::get_str(&res.body, &["projectPath"]).map(str::to_owned),
             sha256: crypto::sha256_hex(body),
         });
         found.insert(id.clone(), prompt);
@@ -737,20 +740,15 @@ pub async fn resolve_saved_prompts(api: &dyn DaemonApi, ids: &[String]) -> Resul
     Ok(found)
 }
 
-/// A workflow that references a saved prompt, and the blocks that do.
+/// A workflow that references a saved prompt.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PromptWorkflowUse {
     pub workflow_id: String,
     pub name: String,
-    pub revision: i64,
-    /// `None` when the index's entry holds none this build can read (TS casts it).
-    pub project: Option<WorkflowProject>,
     /// The workspace of its own project, when known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace: Option<String>,
-    /// The agent blocks whose prompt is `{kind: "saved", promptId}`.
-    pub nodes: Vec<WorkflowReferenceNode>,
 }
 
 /// For `update_saved_prompts`: every workflow whose agent blocks reference `prompt_id`. A non-empty
@@ -764,17 +762,13 @@ pub async fn workflows_referencing_prompt(api: &dyn DaemonApi, prompt_id: &str) 
         return Ok(None);
     }
     let Some(workflows) = json::get_array(&res.body, &["workflows"]) else { return Ok(None) };
-    let node = |node: &Value| WorkflowReferenceNode { id: text_of(node, "id"), name: text_of(node, "name") };
     let mut uses = vec![];
     for entry in workflows {
         let Some(id) = json::get_str(entry, &["workflowId"]) else { return Ok(None) };
         uses.push(PromptWorkflowUse {
             workflow_id: id.to_owned(),
             name: json::get_str(entry, &["name"]).unwrap_or(id).to_owned(),
-            revision: json::get_int(entry, &["revision"]).unwrap_or(0),
-            project: entry.get("project").and_then(|project| json::from_ref(project).ok()),
             workspace: json::get_str(entry, &["workspace"]).map(str::to_owned),
-            nodes: json::get_array(entry, &["nodes"]).into_iter().flatten().filter(|node| node.is_object()).map(node).collect(),
         });
     }
     Ok(Some(uses))
@@ -934,8 +928,7 @@ pub async fn git_identities(api: &dyn DaemonApi) -> IndexMap<String, String> {
         by_id.extend(accounts.iter().filter_map(|account| Some((json::get_str(account, &["id"])?, account))));
     }
     for workspace in workspaces {
-        let bound = || by_id.get(json::non_empty(json::get_str(workspace, &["gitAccountId"]))?).copied();
-        let account = workspace.get("gitAccount").filter(|account| !account.is_null()).or_else(bound);
+        let account = json::non_empty(json::get_str(workspace, &["gitAccountId"])).and_then(|id| by_id.get(id).copied());
         let text = |key| account.and_then(|account| json::non_empty(json::get_str(account, &[key])));
         if let (Some(name), Some(label)) = (json::get_str(workspace, &["name"]), text("label")) {
             let login = text("login").map(|login| format!(" ({login})")).unwrap_or_default();
@@ -1072,6 +1065,47 @@ fn chain_row(index: usize, entry: &Value) -> ApprovalPreviewFieldRow {
     row(label, format!("{} · {}{options} · {strategy}, {pool}", text_of(entry, "agent"), text_of(entry, "model")))
 }
 
+/// An agent block's other settings where they differ from the defaults, and all it must report.
+fn agent_settings(config: &Value) -> Vec<ApprovalPreviewFieldRow> {
+    let truthy = |entry: &Value, key: &str| entry.get(key).filter(|value| json::truthy(value)).map(json::string);
+    let described = |text: String, entry: &Value| match truthy(entry, "description") {
+        Some(description) => format!("{text}: {description}"),
+        None => text,
+    };
+    let outcome = |entry: &Value| {
+        let label = truthy(entry, "label").map(|label| format!(" ({label})")).unwrap_or_default();
+        described(format!("{}{label}", text_of(entry, "id")), entry)
+    };
+    let output = |entry: &Value| {
+        let kind = match entry.get("values").and_then(Value::as_array) {
+            Some(values) => values.iter().map(json::string).collect::<Vec<_>>().join(" | "),
+            None => text_of(entry, "type"),
+        };
+        let optional = if entry.get("required") == Some(&Value::Bool(false)) { ", optional" } else { "" };
+        described(format!("{} ({kind}{optional})", text_of(entry, "name")), entry)
+    };
+    let mut rows = vec![];
+    let outcomes: Vec<String> = records(config.get("outcomes")).map(outcome).collect();
+    if !outcomes.is_empty() {
+        rows.push(row("Outcomes", outcomes.join("; ")));
+    }
+    let outputs: Vec<String> = records(config.get("outputs")).map(output).collect();
+    if !outputs.is_empty() {
+        rows.push(row("Outputs", outputs.join("; ")));
+    }
+    if config.get("autonomyNote") == Some(&Value::Bool(false)) {
+        rows.push(row("Tell the agent no one will reply", "no"));
+    }
+    if json::get_str(config, &["whenOnlyWatchLoopsRemain"]) == Some("wait") {
+        rows.push(row("If it leaves a process running", "waits until it ends"));
+    }
+    let burnt = config.get("whenAllBurnt").unwrap_or(&Value::Null);
+    if json::get_str(burnt, &["kind"]) == Some("wait-for-reset") {
+        rows.push(row("If every account is out of quota", format!("waits up to {} h for quota", text_of(burnt, "maxWaitHours"))));
+    }
+    rows
+}
+
 fn agent_sections(node: &WorkflowNode, config: &Value, extras: Vec<ApprovalPreviewFieldRow>, prompts: &ReferencedPrompts) -> Vec<ApprovalPreviewSection> {
     let mut rows: Vec<ApprovalPreviewFieldRow> = records(config.get("chain")).enumerate().map(|(index, entry)| chain_row(index, entry)).collect();
     // Workflow agent sessions run unattended in Full access (`workflows/agent/create.rs`).
@@ -1084,7 +1118,12 @@ fn agent_sections(node: &WorkflowNode, config: &Value, extras: Vec<ApprovalPrevi
         format!("a new chat{}", title.unwrap_or_default())
     };
     rows.push(row("Session", session_text));
+    // A continued chat keeps the profile it was opened with.
+    if json::get_str(session, &["kind"]) != Some("continue") {
+        rows.push(row("Agent Profile", text_or(config, "profileId", "Global")));
+    }
     rows.push(row("Runs up to", format!("{} min", text_or(config, "maxMinutes", "240"))));
+    rows.extend(agent_settings(config));
     rows.extend(extras);
     let mut sections = vec![fields(node_title(node, "Agent"), rows)];
     let name = &node.name;
@@ -1111,8 +1150,8 @@ fn agent_sections(node: &WorkflowNode, config: &Value, extras: Vec<ApprovalPrevi
 }
 
 /// One block, complete: code and shell sources in full, an HTTP request whole (secret refs by name; a definition never holds a
-/// value), an agent's chain, session, accounts and its prompt in full (a saved prompt's current body, labelled with its title),
-/// anything else as its config JSON.
+/// value), an agent's chain, session, accounts, profile, settings and its prompt in full (a saved prompt's current body, labelled with its
+/// title), anything else as its config JSON.
 pub fn block_sections(node: &WorkflowNode, prompts: &ReferencedPrompts, workspaces_dir: &str) -> Vec<ApprovalPreviewSection> {
     let config = node.config.config_value();
     let extras = node_extras(node, workspaces_dir);
