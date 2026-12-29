@@ -4,18 +4,18 @@ use futures::StreamExt;
 use rt::testing::{TempDir, temp_dir};
 use std::cell::{Cell, RefCell};
 
-fn redactor(secrets: &[(&str, &str)]) -> LogRedactor {
-    create_redactor(&secrets.iter().map(|(name, value)| ((*name).to_owned(), (*value).to_owned())).collect()).into()
+fn redactor(secrets: &[(&str, &str)]) -> Rc<dyn SecretRedactor> {
+    create_redactor(&secrets.iter().map(|(name, value)| ((*name).to_owned(), (*value).to_owned())).collect())
 }
 fn log_file(content: impl AsRef<[u8]>) -> (TempDir, String) {
     let dir = temp_dir("orq-log-reader-test-");
     let path = dir.write("log.log", content);
     (dir, path)
 }
-async fn window(path: &str, offset: i64, max_bytes: i64, redactor: Option<&LogRedactor>, hold_tail: bool) -> LogWindow {
+async fn window(path: &str, offset: i64, max_bytes: i64, redactor: Option<&Rc<dyn SecretRedactor>>, hold_tail: bool) -> LogWindow {
     read_log_window(path, offset, Some(max_bytes), redactor, ReadLogWindowOptions { hold_tail }).await.unwrap()
 }
-async fn read_all_windows(path: &str, size: i64, redactor: Option<&LogRedactor>) -> Vec<String> {
+async fn read_all_windows(path: &str, size: i64, redactor: Option<&Rc<dyn SecretRedactor>>) -> Vec<String> {
     let (mut windows, mut offset) = (Vec::new(), 0);
     for _ in 0..10_000 {
         let window = window(path, offset, size, redactor, false).await;

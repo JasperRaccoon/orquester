@@ -11,7 +11,6 @@
 
 import { open } from "node:fs/promises";
 
-import type { Redactor } from "../contracts.ts";
 import { secretPlaceholder, type SecretMatch, type SecretRedactor } from "./redact.ts";
 
 export interface LogWindow {
@@ -77,14 +76,6 @@ function boundaryForward(buf: Buffer, at: number, limit: number): number {
   return pos;
 }
 
-function hasByteMatches(redactor: Redactor | undefined): redactor is SecretRedactor {
-  return (
-    redactor !== undefined &&
-    typeof (redactor as Partial<SecretRedactor>).byteMatches === "function" &&
-    typeof (redactor as Partial<SecretRedactor>).maxSecretBytes === "number"
-  );
-}
-
 /**
  * Read `[offset, offset + maxBytes)` of a log file (cut to character boundaries, and moved past a
  * secret that straddles either end), redacted. A missing file reads as empty.
@@ -93,7 +84,7 @@ export async function readLogWindow(
   path: string,
   offset: number,
   maxBytes: number = DEFAULT_WINDOW_BYTES,
-  redactor?: Redactor,
+  redactor?: SecretRedactor,
   options: ReadLogWindowOptions = {}
 ): Promise<LogWindow> {
   const start = Math.max(0, Math.floor(offset));
@@ -112,7 +103,7 @@ export async function readLogWindow(
     if (start >= size) {
       return { text: "", nextOffset: Math.min(start, size), eof: true, size };
     }
-    const byteAware = hasByteMatches(redactor) && redactor.maxSecretBytes > 0;
+    const byteAware = redactor !== undefined && redactor.maxSecretBytes > 0;
     const margin = byteAware ? redactor.maxSecretBytes - 1 : 0;
     // 3 extra bytes on each side are enough to find a character boundary.
     const lookback = Math.min(start, margin + 3);
@@ -188,9 +179,6 @@ export async function readLogWindow(
       at = match.end;
     }
     text += data.toString("utf8", at, winEnd);
-    if (!byteAware && redactor !== undefined) {
-      text = redactor.text(text);
-    }
     const nextOffset = readStart + winEnd;
     return { text, nextOffset, eof: nextOffset >= size, size };
   } finally {
@@ -203,7 +191,7 @@ export interface FollowLogOptions {
   /** Whether the log may still grow; the follow ends once it is false and everything was read. */
   isLive(): boolean;
   signal?: AbortSignal;
-  redactor?: Redactor;
+  redactor?: SecretRedactor;
 }
 
 function pause(ms: number, signal?: AbortSignal): Promise<void> {

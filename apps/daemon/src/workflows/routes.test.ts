@@ -68,6 +68,7 @@ async function harness(options: { engine?: WorkflowEngine | null; projects?: Wor
     runStore,
     engine: () => engine,
     savedPromptIds: () => ["prompt-1"],
+    projectPathFilter: (projectPath) => ({ path: projectPath, workspace: projectPath.split("/")[2]! }),
     ...(options.projects ? { projects: options.projects } : {})
   };
   registerWorkflowRoutes(app, deps);
@@ -264,7 +265,7 @@ test("the list filters by project: the existing project, plus temp workflows of 
   assert.deepEqual(filtered.json().workflows.find((w: { id: string }) => w.id === temp.id).notify, { onFailure: true, onSuccess: false });
 });
 
-test("block types and the schedule preview", async () => {
+test("the schedule preview", async () => {
   const h = await harness();
   const preview = await h.app.inject({ url: `${workflowRoutes.schedulePreview}?cron=${encodeURIComponent("*/15 * * * *")}&tz=UTC&count=3` });
   assert.equal(preview.json().valid, true);
@@ -437,8 +438,6 @@ test("log follow streams as the file grows and redacts a secret split across wri
   assert.ok(!chunks.some((chunk) => chunk.includes("hun") && !chunk.includes("«secret")), "no half of the secret leaked");
 });
 
-// ---- Review fixes -------------------------------------------------------------------------------
-
 test("an engine refusal keeps its status, code and problems (never a generic 500)", async () => {
   const h = await harness();
   const workflow = await createWorkflow(h);
@@ -490,6 +489,20 @@ test("write routes take a body past 1 MiB, and one past their limit answers LIMI
   const refused = await h.app.inject({ method: "POST", url: workflowRoutes.create, payload: { name: "W", description: huge } });
   assert.equal(refused.statusCode, 413);
   assert.equal(refused.json().error.code, "LIMIT_EXCEEDED");
+});
+
+test("a write route refuses a body that is not JSON as the request's fault, never a 500", async () => {
+  const h = await harness();
+  const send = (payload: string, type = "application/json") =>
+    h.app.inject({ method: "POST", url: workflowRoutes.create, headers: { "content-type": type }, payload });
+  for (const payload of ["{bad", ""]) {
+    const refused = await send(payload);
+    assert.equal(refused.statusCode, 400);
+    assert.deepEqual(refused.json(), { error: { code: "INVALID_REQUEST", message: "The request body is not valid JSON." } });
+  }
+  const untyped = await send("<a/>", "application/xml");
+  assert.equal(untyped.statusCode, 415);
+  assert.equal(untyped.json().error.code, "INVALID_REQUEST");
 });
 
 test("account-preview refuses a chain entry it cannot read (400, never 500)", async () => {

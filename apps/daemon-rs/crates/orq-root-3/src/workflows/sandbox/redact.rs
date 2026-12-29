@@ -28,10 +28,8 @@ pub struct SecretMatch {
 pub trait SecretRedactor: Redactor {
     /// The longest redacted value, in UTF-8 bytes (0 with nothing to redact).
     fn max_secret_bytes(&self) -> usize;
-    /// Every occurrence in `text`, left to right, non-overlapping, the longest value at a position. Positions in UTF-16 units.
-    fn matches(&self, text: &str) -> Vec<SecretMatch>;
-    /// The same over raw bytes (UTF-8), positions in bytes: for log files, whose bytes need not be valid UTF-8 and whose offsets
-    /// must never drift through a decode/encode round trip.
+    /// Every occurrence in `bytes` (UTF-8), left to right, non-overlapping, the longest value at a position. Positions in bytes: a log
+    /// file's bytes need not be valid UTF-8, and its offsets must never drift through a decode/encode round trip.
     fn byte_matches(&self, bytes: &[u8]) -> Vec<SecretMatch>;
 }
 
@@ -88,12 +86,6 @@ impl Redactor for ValueRedactor {
 impl SecretRedactor for ValueRedactor {
     fn max_secret_bytes(&self) -> usize {
         self.max_secret_bytes
-    }
-    fn matches(&self, text: &str) -> Vec<SecretMatch> {
-        self.byte_matches(text.as_bytes())
-            .into_iter()
-            .map(|found| SecretMatch { start: str16::unit_index(text, found.start), end: str16::unit_index(text, found.end), name: found.name })
-            .collect()
     }
     fn byte_matches(&self, bytes: &[u8]) -> Vec<SecretMatch> {
         if self.values.is_empty() || bytes.len() < MIN_REDACTED_SECRET_LENGTH {

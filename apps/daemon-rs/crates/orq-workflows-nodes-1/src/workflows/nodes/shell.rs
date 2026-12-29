@@ -8,7 +8,7 @@ use indexmap::IndexMap;
 use orq_api_5::api_pkg::{WORKFLOW_LIMITS, WorkflowBlockError, WorkflowBlockErrorKind, WorkflowNodeType};
 use orq_config_3::config_pkg::ShellBlockConfig;
 use orq_root_3::workflows::nodes::process::{ProcessOutcome, Spawnable, describe_duration, run_sandbox_attempt};
-use orq_root_3::workflows::sandbox::log_reader::{LogRedactor, ReadLogWindowOptions, read_log_window};
+use orq_root_3::workflows::sandbox::log_reader::{ReadLogWindowOptions, read_log_window};
 use orq_root_3::workflows::sandbox::redact::create_redactor;
 use orq_workflows_1::workflows::contracts::{NodeExecutionContext, NodeExecutor, NodeResult, SandboxKind, WaitingOn};
 use orq_workflows_2::workflows::run_context::tail_utf8;
@@ -40,7 +40,7 @@ async fn read_tail(path: String, max_bytes: i64, secrets: Rc<IndexMap<String, St
     if size == 0 {
         return Ok(Tail { text: String::new(), cut: false });
     }
-    let redactor = LogRedactor::from(create_redactor(&secrets));
+    let redactor = create_redactor(&secrets);
     let from = (size - max_bytes).max(0);
     let window = read_log_window(&path, from, Some(max_bytes), Some(&redactor), ReadLogWindowOptions::default()).await?;
     Ok(Tail { text: window.text, cut: from > 0 })
@@ -60,7 +60,8 @@ async fn collect(ctx: &NodeExecutionContext, attempt_dir: &str, exit_code: Optio
             break;
         }
         for stream in [&mut stdout, &mut stderr] {
-            *stream = Tail { text: tail_utf8(&stream.text, budget / 2), cut: true };
+            let text = tail_utf8(&stream.text, budget / 2);
+            *stream = Tail { cut: stream.cut || text.len() < stream.text.len(), text };
         }
         budget /= 2;
     }

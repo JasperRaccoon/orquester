@@ -69,12 +69,13 @@ use orq_root_2::usage_chat_threads::{ChatThreadUsageScanner, ChatThreadUsageScan
 use orq_root_2::usage_tokens::{UsageTokensScanner, UsageTokensScannerOptions};
 use orq_root_3::broadcaster::{Broadcaster, sink};
 use orq_root_3::git::GitService;
+use orq_root_3::recent_projects::describe_project_path;
 use orq_root_3::saved_prompts::{SavedPromptRoutesDeps, SavedPromptsService, SavedPromptsServiceOptions, register_saved_prompt_routes};
 use orq_session_profiles_1::session_profiles::store::{SessionProfileStore, SessionProfileStoreOptions};
 use orq_session_profiles_3::session_profiles::launch::SessionProfileNames;
 use orq_session_profiles_3::session_profiles::service::{SessionProfileService, SessionProfileServiceOptions};
 use orq_workflows_1::workflows::contracts::SavedPromptBody;
-use orq_workflows_2::workflows::routes::{WorkflowRouteDeps, register_workflow_routes};
+use orq_workflows_2::workflows::routes::{ProjectPathTarget, WorkflowRouteDeps, register_workflow_routes};
 use orq_workflows_2::workflows::run_store::{FileRunStore, RunStoreOptions};
 use orq_workflows_2::workflows::secrets::{WorkflowSecretsService, WorkflowSecretsServiceOptions};
 use orq_workflows_2::workflows::service::{WorkflowEventsInput, WorkflowService, WorkflowServiceOptions, publish_workflow_events};
@@ -1191,7 +1192,13 @@ impl Shared {
                     let saved_prompts = self.saved_prompts.clone();
                     Rc::new(move || saved_prompts.all_ids())
                 },
-                project_path_filter: None,
+                project_path_filter: {
+                    let root = self.workspaces.workspaces_dir.clone();
+                    Rc::new(move |path| {
+                        let described = describe_project_path(&root, path)?;
+                        Some(ProjectPathTarget { path: join(&[&root, &described.workspace, &described.name]), workspace: described.workspace })
+                    })
+                },
                 projects: None,
                 agent_catalog_ready: Some({
                     let catalog_ref = self.catalog_ref.clone();

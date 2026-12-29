@@ -228,11 +228,11 @@ fn register_workflows(ctx: &Rc<ServerContext>) {
             engine: Rc::new(move || engine.workflow_engine.borrow().clone()),
             saved_prompt_ids: Rc::new(move || prompts.saved_prompts.as_ref().map(|prompts| prompts.all_ids()).unwrap_or_default()),
             // `?projectPath=` names `<workspaces_dir>/<ws>/<project>`.
-            project_path_filter: Some(Rc::new(move |project_path| {
+            project_path_filter: Rc::new(move |project_path| {
                 let root = workspaces_dir();
                 let described = describe_project_path(&root, project_path)?;
                 Some(ProjectPathTarget { path: join(&[&root, &described.workspace, &described.name]), workspace: described.workspace })
-            })),
+            }),
             projects: services.workflow_projects.clone(),
             agent_catalog_ready: services.workflow_catalog_ready.clone(),
         },

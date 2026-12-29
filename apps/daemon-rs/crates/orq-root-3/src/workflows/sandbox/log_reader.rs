@@ -11,32 +11,12 @@
 //! read.
 use super::redact::{SecretMatch, SecretRedactor, secret_placeholder};
 use futures::stream::LocalBoxStream;
-use orq_workflows_1::workflows::contracts::Redactor;
 use futures::StreamExt;
 use futures::future::{Either, select};
 use rt::abort::AbortSignal;
 use rt::fs::FileHandle;
 use rt::{Result, buffer};
 use std::rc::Rc;
-
-/// What a log is redacted with. TS takes any `Redactor` and looks for `byteMatches` on it; here the caller says which it has.
-#[derive(Clone)]
-pub enum LogRedactor {
-    /// Byte-aware: no secret is split across windows.
-    Secret(Rc<dyn SecretRedactor>),
-    /// Applied to each window's text on its own.
-    Text(Rc<dyn Redactor>),
-}
-impl From<Rc<dyn SecretRedactor>> for LogRedactor {
-    fn from(redactor: Rc<dyn SecretRedactor>) -> Self {
-        Self::Secret(redactor)
-    }
-}
-impl From<Rc<dyn Redactor>> for LogRedactor {
-    fn from(redactor: Rc<dyn Redactor>) -> Self {
-        Self::Text(redactor)
-    }
-}
 
 /// One window of a log.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -124,7 +104,7 @@ pub async fn read_log_window(
     path: &str,
     offset: i64,
     max_bytes: Option<i64>,
-    redactor: Option<&LogRedactor>,
+    redactor: Option<&Rc<dyn SecretRedactor>>,
     options: ReadLogWindowOptions,
 ) -> Result<LogWindow> {
     let start = offset.max(0);
@@ -145,17 +125,14 @@ async fn read_window(
     handle: &FileHandle,
     start: i64,
     wanted: i64,
-    redactor: Option<&LogRedactor>,
+    redactor: Option<&Rc<dyn SecretRedactor>>,
     options: ReadLogWindowOptions,
 ) -> Result<LogWindow> {
     let size = handle.stat().await?.size;
     if start >= size {
         return Ok(LogWindow { text: String::new(), next_offset: start.min(size), eof: true, size });
     }
-    let byte_aware = match redactor {
-        Some(LogRedactor::Secret(redactor)) if redactor.max_secret_bytes() > 0 => Some(redactor),
-        _ => None,
-    };
+    let byte_aware = redactor.filter(|redactor| redactor.max_secret_bytes() > 0);
     let margin = byte_aware.map_or(0, |redactor| redactor.max_secret_bytes() - 1);
     // 3 extra bytes on each side are enough to find a character boundary.
     let lookback = start.min(margin as i64 + 3);
@@ -227,13 +204,6 @@ async fn read_window(
         at = matched.end;
     }
     text += &buffer::to_utf8_range(&data, at, win_end);
-    if byte_aware.is_none() {
-        match redactor {
-            Some(LogRedactor::Secret(redactor)) => text = redactor.text(&text),
-            Some(LogRedactor::Text(redactor)) => text = redactor.text(&text),
-            None => {}
-        }
-    }
     let next_offset = read_start + win_end as i64;
     Ok(LogWindow { text, next_offset, eof: next_offset >= size, size })
 }
@@ -246,7 +216,7 @@ pub struct FollowLogOptions {
     /// Whether the log may still grow; the follow ends once it is false and everything was read.
     pub is_live: Rc<dyn Fn() -> bool>,
     pub signal: Option<AbortSignal>,
-    pub redactor: Option<LogRedactor>,
+    pub redactor: Option<Rc<dyn SecretRedactor>>,
 }
 
 async fn pause(ms: i64, signal: Option<&AbortSignal>) {

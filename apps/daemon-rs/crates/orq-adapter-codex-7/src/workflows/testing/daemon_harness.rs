@@ -15,10 +15,11 @@ use orq_mcp_6::mcp::principal::register_principal_hook;
 use orq_providers_1::providers::types::{ConditionalListOptions, ConditionalPage, PullRequestInfo, ReleaseInfo};
 use orq_root_3::broadcaster::{Broadcaster, sink};
 use orq_root_3::git::GitService;
+use orq_root_3::recent_projects::describe_project_path;
 use orq_root_3::workflows::git_remote::{LsRemoteResult, LsRemoteTag};
 use orq_root_6::accounts::LsRemoteOptions;
 use orq_workflows_1::workflows::contracts::{AccountsReader, UsageReader, WorkflowEngine};
-use orq_workflows_2::workflows::routes::{WorkflowRouteDeps, register_workflow_routes};
+use orq_workflows_2::workflows::routes::{ProjectPathTarget, WorkflowRouteDeps, register_workflow_routes};
 use orq_workflows_2::workflows::run_store::{FileRunStore, RunStoreOptions};
 use orq_workflows_2::workflows::secrets::{WorkflowSecretsService, WorkflowSecretsServiceOptions};
 use orq_workflows_2::workflows::service::{WorkflowEventsInput, WorkflowService, WorkflowServiceOptions, publish_workflow_events};
@@ -296,7 +297,13 @@ pub async fn boot(root: &str, opts: BootOptions) -> Result<Rc<Booted>> {
                 Rc::new(move || engine.borrow().clone())
             },
             saved_prompt_ids: Rc::new(Vec::new),
-            project_path_filter: None,
+            project_path_filter: {
+                let root = workspaces_dir.clone();
+                Rc::new(move |path| {
+                    let described = describe_project_path(&root, path)?;
+                    Some(ProjectPathTarget { path: join(&[&root, &described.workspace, &described.name]), workspace: described.workspace })
+                })
+            },
             projects: None,
             agent_catalog_ready: Some({
                 let catalog_ref = catalog_ref.clone();

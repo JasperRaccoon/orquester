@@ -15,7 +15,7 @@ use orq_config_3::config_pkg::AgentChainEntry;
 use orq_workflows_1::workflows::contracts::{
     CreateTempProject, FinishedRun, ListRunsOptions, LogStream, NodeOutput, PersistedRun, ProjectContext, ProjectOps, RunCaller, WorkflowEngine,
 };
-use orq_workflows_2::workflows::routes::{WorkflowRouteDeps, register_workflow_routes};
+use orq_workflows_2::workflows::routes::{ProjectPathTarget, WorkflowRouteDeps, register_workflow_routes};
 use orq_workflows_2::workflows::run_context::WorkflowEngineError;
 use orq_workflows_2::workflows::run_store::{FileRunStore, RunStoreOptions};
 use orq_workflows_2::workflows::secrets::{WorkflowSecretsService, WorkflowSecretsServiceOptions};
@@ -74,7 +74,7 @@ async fn harness_with(options: HarnessOptions) -> Harness {
         run_store: run_store.clone(),
         engine: Rc::new(move || current.borrow().clone()),
         saved_prompt_ids: Rc::new(|| vec!["prompt-1".into()]),
-        project_path_filter: None,
+        project_path_filter: Rc::new(|path| Some(ProjectPathTarget { path: path.into(), workspace: path.split('/').nth(2)?.into() })),
         projects: options.projects,
         agent_catalog_ready: None,
     };
@@ -405,7 +405,7 @@ async fn the_list_filters_by_project() {
     h.close().await;
 }
 
-/// block types and the schedule preview
+/// the schedule preview
 #[rt::test]
 async fn the_schedule_preview() {
     let h = harness().await;
@@ -574,8 +574,6 @@ async fn log_follow_redacts_a_secret_split_across_writes() {
     h.close().await;
 }
 
-// ---- Review fixes -------------------------------------------------------------------------------
-
 /// an engine refusal keeps its status, code and problems (never a generic 500)
 #[rt::test]
 async fn an_engine_refusal_keeps_its_status_code_and_problems() {
@@ -628,6 +626,22 @@ async fn write_routes_take_a_body_past_1_mib() {
     let accepted = h.post(workflow_routes::VALIDATE, json!({ "workflow": { "name": "W", "description": "x".repeat(1_500_000) } })).await;
     assert_eq!(accepted.status_code, 200, "1.5 MiB reaches the handler");
     refused(&h.post(workflow_routes::CREATE, json!({ "name": "W", "description": "x".repeat(3_200_000) })).await, 413, "LIMIT_EXCEEDED");
+    h.close().await;
+}
+
+/// a write route refuses a body that is not JSON as the request's fault, never a 500
+#[rt::test]
+async fn a_write_route_refuses_a_body_that_is_not_json() {
+    let h = harness().await;
+    let send = async |payload: &str, r#type: &str| {
+        h.inject(Inject::post(workflow_routes::CREATE).header("content-type", r#type).payload(payload.to_owned())).await
+    };
+    for payload in ["{bad", ""] {
+        let answer = send(payload, "application/json").await;
+        assert_eq!(answer.status_code, 400);
+        assert_eq!(body_of(&answer), json!({ "error": { "code": "INVALID_REQUEST", "message": "The request body is not valid JSON." } }));
+    }
+    refused(&send("<a/>", "application/xml").await, 415, "INVALID_REQUEST");
     h.close().await;
 }
 

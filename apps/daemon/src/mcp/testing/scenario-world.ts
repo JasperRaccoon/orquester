@@ -95,6 +95,7 @@ import { ChatThreadUsageScanner } from "../../usage-chat-threads.ts";
 import { UsageTokensScanner } from "../../usage-tokens.ts";
 import { createWorkflowDaemon, type WorkflowDaemon } from "../../workflows/daemon-wiring.ts";
 import { registerWorkflowRoutes } from "../../workflows/routes.ts";
+import { describeProjectPath } from "../../recent-projects.ts";
 import { FileRunStore } from "../../workflows/run-store.ts";
 import { WorkflowSecretsService } from "../../workflows/secrets.ts";
 import { publishWorkflowEvents, WorkflowService } from "../../workflows/service.ts";
@@ -708,6 +709,10 @@ export async function scenarioWorld(seed: WorkspaceSeed): Promise<ScenarioWorld>
     registerSavedPromptRoutes(app, { service: savedPrompts, workflowReferences: () => service.references, workspacesDir: () => workspacesDir });
     registerWorkflowRoutes(app, {
       service, secrets, runStore, engine: () => daemon.runtime.engine, savedPromptIds: () => savedPrompts.allIds(),
+      projectPathFilter: (projectPath) => {
+        const described = describeProjectPath(workspacesDir, projectPath);
+        return described ? { path: join(workspacesDir, described.workspace, described.name), workspace: described.workspace } : null;
+      },
       agentCatalogReady: async () => catalogRef?.ready()
     });
     registerAgentProfileRoutes(app, { service: agentProfile, importsDir: agentProfileImportsDir(appdir) });

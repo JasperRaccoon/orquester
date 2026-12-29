@@ -14,9 +14,10 @@
 // writes each redacted chunk as the file grows until the block's log is no longer live or the
 // client hangs up; without it one window is answered, its position in `X-Log-*` headers.
 
-import { basename, dirname, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import {
+  isGateWaiting,
   isRunActive,
   outputHandles,
   validateCron,
@@ -85,10 +86,10 @@ import {
 import { USER_PRINCIPAL, type CallerPrincipal } from "@orquester/api/agent-chat";
 import type { ZodTypeAny } from "zod";
 import { zodToJsonSchema } from "zod-to-json-schema";
-import type { ProjectOps, WorkflowEngine } from "./contracts.ts";
+import type { PersistedBlockState, ProjectOps, WorkflowEngine } from "./contracts.ts";
 import { previewExpressions, type ExpressionPreviewRun } from "./expression-preview.ts";
 import { isFinishedBlockStatus, WorkflowEngineError } from "./run-context.ts";
-import { GateRefusal, isWaiting } from "./gates/state.ts";
+import { GateRefusal } from "./gates/state.ts";
 import {
   engineUnavailable,
   excerpt,
@@ -117,10 +118,10 @@ export interface WorkflowRouteDeps {
   savedPromptIds: () => string[];
   /**
    * Resolves `GET /api/workflows?projectPath=` to the project it names — its path as stored and its
-   * workspace NAME — or null when it is not a `<workspaces>/<ws>/<project>` path. Defaults to the
-   * path's parent directory name as the workspace.
+   * workspace NAME — or null when it is not a `<workspaces>/<ws>/<project>` path. Also names the
+   * workspace of a referencing workflow's project.
    */
-  projectPathFilter?: (projectPath: string) => { path: string; workspace: string } | null;
+  projectPathFilter: (projectPath: string) => { path: string; workspace: string } | null;
   /**
    * Deletes a kept temporary project when the engine cannot (not attached yet, or its delete
    * failed) — the delete cascade must not drop the only record naming a directory it left behind.
@@ -293,15 +294,28 @@ function sendError(reply: FastifyReply, error: unknown): FastifyReply {
       }
     });
   }
-  // A body over the route's limit (Fastify refuses it before the handler runs).
-  const fastifyCode = (error as { code?: unknown } | null)?.code;
-  if (fastifyCode === "FST_ERR_CTP_BODY_TOO_LARGE" || (error as { statusCode?: unknown } | null)?.statusCode === 413) {
+  reply.log.error({ err: error }, "workflow route failed");
+  return reply.code(500).send({ error: { code: "INTERNAL", message: "The workflow request failed; see the daemon log." } });
+}
+
+/**
+ * A body Fastify refuses before the handler runs (over the route's limit, of a media type with no
+ * parser, or not JSON). Fastify's own message can quote the body, so it is never passed on.
+ */
+function sendBodyError(reply: FastifyReply, error: unknown): FastifyReply {
+  const status = (error as { statusCode?: unknown } | null)?.statusCode;
+  if (status === 413) {
     return reply.code(413).send({
       error: { code: "LIMIT_EXCEEDED", message: `The request body is larger than ${WORKFLOW_WRITE_BODY_LIMIT / 1024 / 1024} MiB.` }
     });
   }
-  reply.log.error({ err: error }, "workflow route failed");
-  return reply.code(500).send({ error: { code: "INTERNAL", message: "The workflow request failed; see the daemon log." } });
+  if (status === 415) {
+    return reply.code(415).send({ error: { code: "INVALID_REQUEST", message: "Send the request body as application/json." } });
+  }
+  if (typeof status === "number" && status >= 400 && status < 500) {
+    return reply.code(400).send({ error: { code: "INVALID_REQUEST", message: "The request body is not valid JSON." } });
+  }
+  return sendError(reply, error);
 }
 
 /** Who starts a run, from the request's principal: a chat, else the person. */
@@ -324,14 +338,10 @@ function optionalString(value: unknown): string | undefined {
   return typeof value === "string" && value.length > 0 ? value : undefined;
 }
 
-/**
- * The list's `?projectPath=` fallback when no `projectPathFilter` is wired (the parent directory as
- * the workspace, for matching temp workflows). Never used to NAME a workflow's workspace in an answer
- * (the reference routes leave it unknown instead).
- */
-function defaultProjectFilter(projectPath: string): { path: string; workspace: string } {
-  const path = resolve(projectPath);
-  return { path, workspace: basename(dirname(path)) };
+/** A block's whole output: its file, else the inline preview (also when the file is gone or unreadable). */
+async function storedOutput(runStore: FileRunStore, block: PersistedBlockState | undefined): Promise<unknown> {
+  if (block?.outputFile === undefined) return block?.output;
+  return runStore.readOutputFile(block.outputFile).catch(() => block.output);
 }
 
 type WorkflowRequest = FastifyRequest<{
@@ -357,10 +367,10 @@ export function registerWorkflowRoutes(app: FastifyInstance, deps: WorkflowRoute
       }
     };
 
-  /** Write routes: room for a 2 MiB definition, and a too-big body answered in the workflow shape. */
+  /** Write routes: room for a 2 MiB definition, and a refused body answered in the workflow shape. */
   const writeRoute = {
     bodyLimit: WORKFLOW_WRITE_BODY_LIMIT,
-    errorHandler: (error: unknown, _request: FastifyRequest, reply: FastifyReply) => sendError(reply, error)
+    errorHandler: (error: unknown, _request: FastifyRequest, reply: FastifyReply) => sendBodyError(reply, error)
   };
 
   const requireEngine = (): WorkflowEngine => {
@@ -387,7 +397,7 @@ export function registerWorkflowRoutes(app: FastifyInstance, deps: WorkflowRoute
       let workflows = service.list();
       const projectPath = optionalString(request.query.projectPath);
       if (projectPath !== undefined) {
-        const target = (deps.projectPathFilter ?? defaultProjectFilter)(projectPath);
+        const target = deps.projectPathFilter(projectPath);
         if (target === null) throw invalidRequest("projectPath must be a project directory, <workspaces>/<workspace>/<project>.");
         const targetPath = resolve(target.path);
         workflows = workflows.filter((workflow) =>
@@ -530,13 +540,13 @@ export function registerWorkflowRoutes(app: FastifyInstance, deps: WorkflowRoute
   // ---- The reference index (read-only) --------------------------------------------------------
 
   /**
-   * The workspace of a workflow's own project, when KNOWN: a temp project's, or what the wired
-   * `projectPathFilter` says. Without one, none — never the path's parent guessed as one (a reader
-   * that hides other workspaces' names treats an unknown workspace as another's).
+   * The workspace of a workflow's own project, when KNOWN: a temp project's, or what
+   * `projectPathFilter` says (a reader that hides other workspaces' names treats an unknown
+   * workspace as another's).
    */
   const workspaceOf = (project: WorkflowProject): string | undefined => {
     if (project.kind === "temp") return project.workspace;
-    return deps.projectPathFilter?.(project.projectPath)?.workspace;
+    return deps.projectPathFilter(project.projectPath)?.workspace;
   };
   const named = <T extends Omit<WorkflowReference, "workspace">>(entry: T): T & { workspace?: string } => {
     const workspace = workspaceOf(entry.project);
@@ -601,17 +611,7 @@ export function registerWorkflowRoutes(app: FastifyInstance, deps: WorkflowRoute
     if (!persisted) return null;
     return {
       run: persistedRunToWire(persisted),
-      output: async (nodeId) => {
-        const block = persisted.blocks[nodeId];
-        if (block?.outputFile !== undefined) {
-          try {
-            return await runStore.readOutputFile(block.outputFile);
-          } catch {
-            // The file is gone or unreadable: the inline preview is all there is.
-          }
-        }
-        return block?.output;
-      }
+      output: async (nodeId) => storedOutput(runStore, persisted.blocks[nodeId])
     };
   };
 
@@ -743,14 +743,7 @@ export function registerWorkflowRoutes(app: FastifyInstance, deps: WorkflowRoute
       if (!run) throw runNotFound(runId);
       const block = run.blocks[nodeId];
       if (!block) throw nodeNotFound(nodeId);
-      if (block.outputFile !== undefined) {
-        try {
-          return { output: await runStore.readOutputFile(block.outputFile) };
-        } catch {
-          // The file is gone or unreadable: the inline preview is all there is.
-        }
-      }
-      return { output: block.output ?? null };
+      return { output: (await storedOutput(runStore, block)) ?? null };
     })
   );
 
@@ -893,7 +886,7 @@ export function registerWorkflowRoutes(app: FastifyInstance, deps: WorkflowRoute
       const includeDecided = request.query.includeDecided === "1" || request.query.includeDecided === "true";
       let projectPath: string | undefined;
       if (raw !== undefined) {
-        const target = (deps.projectPathFilter ?? defaultProjectFilter)(raw);
+        const target = deps.projectPathFilter(raw);
         if (target === null) throw invalidRequest("projectPath must be a project directory, <workspaces>/<workspace>/<project>.");
         projectPath = resolve(target.path);
       }
@@ -903,7 +896,7 @@ export function registerWorkflowRoutes(app: FastifyInstance, deps: WorkflowRoute
       // No engine yet (boot): the waiting gates the unfinished runs on disk recorded.
       const gates = (await runStore.listUnfinished())
         .filter((run) => projectPath === undefined || (run.projectPath !== undefined && resolve(run.projectPath) === projectPath))
-        .flatMap((run) => Object.values(run.gates ?? {}).filter((gate) => includeDecided || isWaiting(gate)).map((gate) => ({ ...gate, workflowName: run.workflowName, ...(run.projectPath !== undefined ? { projectPath: run.projectPath } : {}) })))
+        .flatMap((run) => Object.values(run.gates ?? {}).filter((gate) => includeDecided || isGateWaiting(gate)).map((gate) => ({ ...gate, workflowName: run.workflowName, ...(run.projectPath !== undefined ? { projectPath: run.projectPath } : {}) })))
         .sort((x, y) => (x.openedAt < y.openedAt ? -1 : x.openedAt > y.openedAt ? 1 : 0));
       return { gates };
     })

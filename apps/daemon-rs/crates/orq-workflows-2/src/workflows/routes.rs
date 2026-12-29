@@ -13,7 +13,7 @@
 //! or the client hangs up; without it one window is answered, its position in `X-Log-*` headers.
 use super::errors::{WorkflowError, engine_unavailable, excerpt, invalid_request, node_not_found, run_not_found, workflow_not_found};
 use super::expression_preview::{ExpressionPreviewInput, ExpressionPreviewRun, preview_expressions};
-use super::gates::state::{GateRefusal, is_waiting};
+use super::gates::state::GateRefusal;
 use super::loops::state::storage_attempt;
 use super::run_context::{WorkflowEngineError, is_finished_block_status};
 use super::run_store::{FileRunStore, persisted_run_to_wire};
@@ -32,6 +32,7 @@ use orq_api_5::api_pkg::{
     WorkflowNode, WorkflowNodeType, WorkflowReference, WorkflowReferenceUse, WorkflowReferencesResponse, WorkflowRunStartedBy, WorkflowRunStatus,
     WorkflowRunTempProject, WorkflowSummary, is_run_active, next_runs, output_handles, parse_expression_preview_request, validate_cron,
     validate_workflow, workflow_routes,
+    is_gate_waiting,
 };
 use orq_api_agent_chat_13::api_pkg::agent_chat::principal::CallerPrincipal;
 use orq_config_3::config_pkg::{
@@ -40,15 +41,15 @@ use orq_config_3::config_pkg::{
     TRIGGER_GIT_CONFIG_SCHEMA, TRIGGER_MANUAL_CONFIG_SCHEMA, TRIGGER_SCHEDULE_CONFIG_SCHEMA, WAIT_CONFIG_SCHEMA, WORKFLOW_NODE_TYPES,
     WORKFLOW_SECRET_NAME_PATTERN, WorkflowProject,
 };
-use orq_root_3::workflows::sandbox::log_reader::{FollowLogOptions, LogRedactor, LogWindow, ReadLogWindowOptions, follow_log, read_log_window};
+use orq_root_3::workflows::sandbox::log_reader::{FollowLogOptions, LogWindow, ReadLogWindowOptions, follow_log, read_log_window};
 use orq_root_3::workflows::sandbox::redact::create_redactor;
-use orq_workflows_1::workflows::contracts::{ListRunsOptions, LogStream, ProjectOps, RunCaller, WorkflowEngine};
+use orq_workflows_1::workflows::contracts::{ListRunsOptions, LogStream, PersistedBlockState, ProjectOps, RunCaller, WorkflowEngine};
 use rt::abort::AbortController;
 use rt::date::Date;
 use rt::http::HeaderValue;
 use rt::json::{self, Map, Value};
 use rt::num::{self, MAX_SAFE_INTEGER};
-use rt::path::{basename, dirname, join, resolve};
+use rt::path::{join, resolve};
 use rt::{Deferred, Error, LocalBoxFuture, Result, str16};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -89,9 +90,8 @@ pub struct WorkflowRouteDeps {
     /// Saved prompt ids, for `POST /api/workflows/validate`.
     pub saved_prompt_ids: Rc<dyn Fn() -> Vec<String>>,
     /// Resolves `GET /api/workflows?projectPath=` to the project it names, or `None` when it is not a `<workspaces>/<ws>/<project>` path.
-    /// Without it: the path's parent directory name is the workspace (for that filter only, never to NAME a workflow's workspace in an
-    /// answer).
-    pub project_path_filter: Option<Rc<dyn Fn(&str) -> Option<ProjectPathTarget>>>,
+    /// Also names the workspace of a referencing workflow's project.
+    pub project_path_filter: Rc<dyn Fn(&str) -> Option<ProjectPathTarget>>,
     /// Deletes a kept temporary project when the engine cannot (not attached yet, or its delete failed): the delete cascade must not drop
     /// the only record naming a directory it left behind. Only `delete_project` is used.
     pub projects: Option<Rc<dyn ProjectOps>>,
@@ -126,11 +126,7 @@ impl WorkflowRouteDeps {
 
     /// The project a `?projectPath=` names, its path resolved.
     fn project_target(&self, project_path: &str) -> Result<ProjectPathTarget> {
-        let target = match &self.project_path_filter {
-            Some(filter) => filter(project_path),
-            None => Some(default_project_filter(project_path)),
-        };
-        let Some(target) = target else {
+        let Some(target) = (self.project_path_filter)(project_path) else {
             return Err(invalid_request("projectPath must be a project directory, <workspaces>/<workspace>/<project>.").into());
         };
         Ok(ProjectPathTarget { path: resolve(&[&target.path]), workspace: target.workspace })
@@ -145,16 +141,13 @@ impl WorkflowRouteDeps {
         Ok(build_workflow_summary(workflow, &WorkflowSummaryDeps { validation, ..WorkflowSummaryDeps::new(self.run_store.clone()) }))
     }
 
-    /// The reference index's row, with its workspace when it is KNOWN: a temp project's, or what the wired `project_path_filter` says.
-    /// Without one, none: never the path's parent guessed as one (a reader that hides other workspaces' names treats an unknown workspace
-    /// as another's).
+    /// The reference index's row, with its workspace when it is KNOWN: a temp project's, or what `project_path_filter` says (a
+    /// reader that hides other workspaces' names treats an unknown workspace as another's).
     fn named(&self, entry: WorkflowReference) -> WorkflowReference {
         let workspace = match &entry.project {
             WorkflowProject::Temp { workspace, .. } => Some(workspace.clone()),
             WorkflowProject::Other(_) => None,
-            WorkflowProject::Existing { project_path, .. } => {
-                self.project_path_filter.as_ref().and_then(|filter| filter(project_path)).map(|target| target.workspace)
-            }
+            WorkflowProject::Existing { project_path, .. } => (self.project_path_filter)(project_path).map(|target| target.workspace),
         };
         WorkflowReference { workspace: workspace.filter(|workspace| !workspace.is_empty()), ..entry }
     }
@@ -313,15 +306,20 @@ fn send_error(reply: &Reply, error: &Error) -> Result<Payload> {
         };
         return reply.code(status).send_json(&WorkflowErrorBody { error: body });
     }
-    // A body over the route's limit (Fastify refuses it before the handler runs).
-    if error.code() == Some("FST_ERR_CTP_BODY_TOO_LARGE") || error.prop("statusCode").and_then(json::num) == Some(413.0) {
-        return reply.code(413).send(serde_json::json!({ "error": {
-            "code": "LIMIT_EXCEEDED",
-            "message": format!("The request body is larger than {} MiB.", WORKFLOW_WRITE_BODY_LIMIT / 1024 / 1024),
-        } }));
-    }
     reply.log().error_with(error, "workflow route failed");
     reply.code(500).send(serde_json::json!({ "error": { "code": "INTERNAL", "message": "The workflow request failed; see the daemon log." } }))
+}
+
+/// A body Fastify refuses before the handler runs (over the route's limit, of a media type with no parser, or not JSON). Fastify's own message
+/// can quote the body, so it is never passed on.
+fn send_body_error(reply: &Reply, error: &Error) -> Result<Payload> {
+    let (status, code, message) = match error.prop("statusCode").and_then(json::num) {
+        Some(413.0) => (413, "LIMIT_EXCEEDED", format!("The request body is larger than {} MiB.", WORKFLOW_WRITE_BODY_LIMIT / 1024 / 1024)),
+        Some(415.0) => (415, "INVALID_REQUEST", "Send the request body as application/json.".to_owned()),
+        Some(status) if (400.0..500.0).contains(&status) => (400, "INVALID_REQUEST", "The request body is not valid JSON.".to_owned()),
+        _ => return send_error(reply, error),
+    };
+    reply.code(status).send(serde_json::json!({ "error": { "code": code, "message": message } }))
 }
 
 /// Who starts a run, from the request's principal: a chat, else the person.
@@ -372,12 +370,14 @@ fn object_body(request: &Request) -> Result<Map<String, Value>> {
     }
 }
 
-/// The list's `?projectPath=` fallback when no `project_path_filter` is wired (the parent directory as the workspace, for matching temp
-/// workflows). Never used to NAME a workflow's workspace in an answer (the reference routes leave it unknown instead).
-fn default_project_filter(project_path: &str) -> ProjectPathTarget {
-    let path = resolve(&[project_path]);
-    let workspace = basename(&dirname(&path));
-    ProjectPathTarget { path, workspace }
+/// A block's whole output: its file, else the inline preview (also when the file is gone or unreadable).
+async fn stored_output(run_store: &FileRunStore, block: &PersistedBlockState) -> Option<Value> {
+    if let Some(file) = &block.output_file
+        && let Ok(output) = run_store.read_output_file(file).await
+    {
+        return Some(output);
+    }
+    block.output.clone()
 }
 
 type Deps = Rc<WorkflowRouteDeps>;
@@ -399,9 +399,9 @@ where
     }
 }
 
-/// Write routes: room for a 2 MiB definition, and a too-big body answered in the workflow shape.
+/// Write routes: room for a 2 MiB definition, and a refused body answered in the workflow shape.
 fn write_route() -> RouteOptions {
-    RouteOptions::body_limit(WORKFLOW_WRITE_BODY_LIMIT).error_handler(|error, _request, reply| async move { send_error(&reply, &error) })
+    RouteOptions::body_limit(WORKFLOW_WRITE_BODY_LIMIT).error_handler(|error, _request, reply| async move { send_body_error(&reply, &error) })
 }
 
 /// Registers every workflow route. Who calls is `request.get::<CallerPrincipal>("principal")`, stamped server-side (the user when absent).
@@ -622,13 +622,7 @@ async fn load_preview_run(deps: &WorkflowRouteDeps, run_id: &str) -> Result<Opti
         let (persisted, run_store, node_id) = (persisted.clone(), run_store.clone(), node_id.to_owned());
         Box::pin(async move {
             let Some(block) = persisted.blocks.get(&node_id) else { return Ok(None) };
-            // The file is gone or unreadable: the inline preview is all there is.
-            if let Some(file) = &block.output_file
-                && let Ok(output) = run_store.read_output_file(file).await
-            {
-                return Ok(Some(output));
-            }
-            Ok(block.output.clone())
+            Ok(stored_output(&run_store, block).await)
         })
     };
     Ok(Some(ExpressionPreviewRun { run, how, note: None, output: Rc::new(output) }))
@@ -790,13 +784,7 @@ async fn node_output(deps: Deps, request: Request, _reply: Reply) -> Result<Payl
     }
     let Some(run) = deps.run_store.load(run_id).await? else { return Err(run_not_found(run_id).into()) };
     let Some(block) = run.blocks.get(node_id) else { return Err(node_not_found(node_id).into()) };
-    // The file is gone or unreadable: the inline preview is all there is.
-    if let Some(file) = &block.output_file
-        && let Ok(output) = deps.run_store.read_output_file(file).await
-    {
-        return answer(Some(output));
-    }
-    answer(block.output.clone())
+    answer(stored_output(&deps.run_store, block).await)
 }
 
 async fn node_log(deps: Deps, request: Request, reply: Reply) -> Result<Payload> {
@@ -829,7 +817,7 @@ async fn node_log(deps: Deps, request: Request, reply: Reply) -> Result<Payload>
         let (deps, run_id, node_id) = (deps.clone(), run_id.to_owned(), node_id.to_owned());
         Rc::new(move || (deps.engine)().is_some_and(|engine| engine.is_node_log_live(&run_id, &node_id)))
     };
-    let redactor = LogRedactor::from(create_redactor(&deps.secrets.resolve(&workflow_id)));
+    let redactor = create_redactor(&deps.secrets.resolve(&workflow_id));
 
     if !follow {
         let window = match &path {
@@ -950,7 +938,7 @@ async fn list_gates(deps: Deps, request: Request, _reply: Reply) -> Result<Paylo
         if !in_project {
             continue;
         }
-        for gate in run.gates.iter().flat_map(|gates| gates.values()).filter(|gate| include_decided || is_waiting(gate)) {
+        for gate in run.gates.iter().flat_map(|gates| gates.values()).filter(|gate| include_decided || is_gate_waiting(gate)) {
             gates.push(WorkflowGateState {
                 workflow_name: Some(run.workflow_name.clone()),
                 project_path: run.project_path.clone().or_else(|| gate.project_path.clone()),
