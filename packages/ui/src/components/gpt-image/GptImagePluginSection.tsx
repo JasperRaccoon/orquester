@@ -7,7 +7,7 @@
  */
 
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
-import { Check, ImagePlus, Loader2, RefreshCw, Users } from "lucide-react";
+import { Check, ImagePlus, Loader2, Users } from "lucide-react";
 import type { GptImageSettingsResponse } from "@orquester/api";
 
 import { cn } from "../../lib/cn";
@@ -17,7 +17,7 @@ import { accountUsageRows, type UsageBar } from "../../lib/workflows/inspector-u
 import { useAppStore } from "../../store/app";
 import { barClass, resetCell } from "../topbar/usage-format";
 import { Button, Input, Segmented, SkeletonRows } from "../ui";
-import { Badge, EmptyState, InfoRow, Notice, SettingRow, SettingsCard, SettingsSection } from "../settings/primitives";
+import { Badge, EmptyState, InfoRow, LoadErrorNotice, Notice, SettingRow, SettingsCard, SettingsSection } from "../settings/primitives";
 import {
   GPT_IMAGE_AUTO_ACCOUNT,
   gptImageAccountOptions,
@@ -107,17 +107,9 @@ export const GptImagePluginSection: React.FC<{ enabled: boolean }> = ({ enabled 
       <SettingsSection title="Images">
         {loadError ? (
           <div className="px-4 py-3">
-            <Notice
-              tone="danger"
-              title="Could not read the GPT Image settings"
-              action={
-                <Button size="sm" variant="secondary" onClick={load}>
-                  <RefreshCw size={13} /> Retry
-                </Button>
-              }
-            >
+            <LoadErrorNotice title="Could not read the GPT Image settings" onRetry={load}>
               {loadError}
-            </Notice>
+            </LoadErrorNotice>
           </div>
         ) : (
           <SkeletonRows rows={3} icon={false} label="Loading the image settings" className="px-2 py-2" />

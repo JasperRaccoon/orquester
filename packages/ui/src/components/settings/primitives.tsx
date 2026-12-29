@@ -9,12 +9,14 @@ import {
   Info,
   Laptop,
   Loader2,
+  RefreshCw,
   Server,
   XCircle
 } from "lucide-react";
 import type { MachineProblem } from "@orquester/api";
 import { cn } from "../../lib/cn";
 import { Badge as UiBadge, type BadgeTone } from "../ui/badge";
+import { Button } from "../ui/button";
 import { Skeleton } from "../ui/skeleton";
 import { Switch } from "../ui/switch";
 
@@ -680,6 +682,21 @@ export const Notice: React.FC<{
     {/* Phones: the action drops under the text instead of squeezing it. */}
     {action && <div className="shrink-0 self-center max-sm:basis-full max-sm:pl-6">{action}</div>}
   </div>
+);
+
+/** What could not be read, the error as its body, and a Retry button. */
+export const LoadErrorNotice: React.FC<{ title: string; onRetry: () => void; children: React.ReactNode }> = ({ title, onRetry, children }) => (
+  <Notice
+    tone="danger"
+    title={title}
+    action={
+      <Button size="sm" variant="secondary" onClick={onRetry}>
+        <RefreshCw size={13} /> Retry
+      </Button>
+    }
+  >
+    {children}
+  </Notice>
 );
 
 /** `text` with its `backticked` parts as code (fixes name commands that way). */

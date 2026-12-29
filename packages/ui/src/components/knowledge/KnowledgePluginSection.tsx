@@ -16,7 +16,7 @@
  */
 
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { AlertTriangle, Check, Copy, Hammer, Loader2, RefreshCw, ScrollText, Waypoints } from "lucide-react";
+import { AlertTriangle, Check, Copy, Hammer, Loader2, ScrollText, Waypoints } from "lucide-react";
 import {
   KNOWLEDGE_CONCURRENCY_MIN,
   type KnowledgeGraphView,
@@ -36,7 +36,7 @@ import type { KnowledgeSettingsAnswer } from "../../lib/knowledge/validate";
 import { relativeTime } from "../../lib/relative-time";
 import { useAppStore } from "../../store/app";
 import { Button, ConfirmDialog, Input, Switch } from "../ui";
-import { InfoRow, Notice, RowsSkeleton, SelectField, SettingRow, SettingsCard, SettingsSection } from "../settings/primitives";
+import { InfoRow, LoadErrorNotice, Notice, RowsSkeleton, SelectField, SettingRow, SettingsCard, SettingsSection } from "../settings/primitives";
 import { conceptMergesText, knowledgeCountsText, knowledgeErrorText, linkingView } from "./knowledge.logic";
 import {
   KNOWLEDGE_DEFAULT_MODEL,
@@ -96,17 +96,9 @@ const KnowledgeActivity: React.FC = () => {
       {status === null ? (
         statusError ? (
           <div className="px-4 py-3">
-            <Notice
-              tone="danger"
-              title="Could not read the knowledge status"
-              action={
-                <Button size="sm" variant="secondary" onClick={() => api && void loadKnowledgeStatus(api).catch(() => undefined)}>
-                  <RefreshCw size={13} /> Retry
-                </Button>
-              }
-            >
+            <LoadErrorNotice title="Could not read the knowledge status" onRetry={() => api && void loadKnowledgeStatus(api).catch(() => undefined)}>
               {knowledgeErrorText(statusError)}
-            </Notice>
+            </LoadErrorNotice>
           </div>
         ) : (
           <RowsSkeleton />
@@ -434,17 +426,9 @@ const KnowledgeIndexingSettings: React.FC = () => {
       <SettingsSection title="Indexing">
         {loadError ? (
           <div className="px-4 py-3">
-            <Notice
-              tone="danger"
-              title="Could not read the indexing settings"
-              action={
-                <Button size="sm" variant="secondary" onClick={load}>
-                  <RefreshCw size={13} /> Retry
-                </Button>
-              }
-            >
+            <LoadErrorNotice title="Could not read the indexing settings" onRetry={load}>
               {loadError}
-            </Notice>
+            </LoadErrorNotice>
           </div>
         ) : (
           <RowsSkeleton />

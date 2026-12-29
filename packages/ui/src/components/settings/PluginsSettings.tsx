@@ -50,6 +50,7 @@ import {
   EmptyState,
   InfoRow,
   LinkRow,
+  LoadErrorNotice,
   Notice,
   RadioGroup,
   RowsSkeleton,
@@ -219,17 +220,9 @@ export const PluginsSettings: React.FC = () => {
   return (
     <SettingsPage title="Plugins" description="Optional features, turned on for the whole server.">
       {loadError && (
-        <Notice
-          tone="danger"
-          title="Could not load plugins"
-          action={
-            <Button size="sm" variant="outline" onClick={load}>
-              <RefreshCw size={13} /> Retry
-            </Button>
-          }
-        >
+        <LoadErrorNotice title="Could not load plugins" onRetry={load}>
           {loadError}
-        </Notice>
+        </LoadErrorNotice>
       )}
 
       {plugins === null ? (

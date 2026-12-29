@@ -1,12 +1,11 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { Bot, FolderCog, KeyRound, Receipt, RefreshCw } from "lucide-react";
+import { Bot, FolderCog, KeyRound, Receipt } from "lucide-react";
 
 import { useAppStore } from "../../../store/app";
 import { boxesErrorText } from "../../../lib/boxes/errors";
 import { loadBlacksmithSetup, loadBoxConnection, loadBoxes, loadBoxesList, useActiveBoxes, useBoxes } from "../../../lib/boxes/store";
 import { useNow } from "../../../lib/boxes/hooks";
-import { Button } from "../../ui";
-import { Notice, SettingsSection } from "../../settings/primitives";
+import { LoadErrorNotice, Notice, SettingsSection } from "../../settings/primitives";
 import { BoxesList } from "./BoxesList";
 import { listedBoxes } from "./boxes-list.logic";
 import { ByoMachinesCard } from "./ByoMachinesCard";
@@ -63,17 +62,9 @@ export const BoxesPluginSection: React.FC<{ enabled: boolean }> = ({ enabled }) 
       {enabled ? (
         <>
           {loadError && (
-            <Notice
-              tone="danger"
-              title="Could not load everything"
-              action={
-                <Button size="sm" variant="secondary" onClick={load}>
-                  <RefreshCw size={13} /> Retry
-                </Button>
-              }
-            >
+            <LoadErrorNotice title="Could not load everything" onRetry={load}>
               {loadError}
-            </Notice>
+            </LoadErrorNotice>
           )}
           {hasBoxes && <BoxesList />}
           <ProvidersCard />
