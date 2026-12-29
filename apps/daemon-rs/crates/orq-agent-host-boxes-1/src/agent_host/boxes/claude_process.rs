@@ -41,13 +41,11 @@ pub struct BoxClaudeSpawnOptions {
     /// Removed from `orq-agent`'s own environment (`box_env.rs`'s `unset`).
     pub env_unset: Vec<String>,
     pub on_notice: Option<Rc<dyn Fn(&str)>>,
-    /// Overrides the reattach deadline (tests).
-    pub reattach_timeout_ms: Option<i64>,
 }
 impl BoxClaudeSpawnOptions {
     /// `{ connection, procId }`: everything else absent.
     pub fn new(connection: Rc<dyn BoxConnection>, proc_id: Rc<dyn Fn() -> String>) -> Self {
-        Self { connection, proc_id, stderr: None, env_unset: Vec::new(), on_notice: None, reattach_timeout_ms: None }
+        Self { connection, proc_id, stderr: None, env_unset: Vec::new(), on_notice: None }
     }
 }
 
@@ -142,7 +140,6 @@ pub fn box_claude_spawner(options: BoxClaudeSpawnOptions) -> SpawnClaudeCodeProc
             env,
             detach: Some(BoxDetachSpec { proc_id: (options.proc_id)(), buffer_bytes: None }),
             on_notice: options.on_notice.clone(),
-            reattach_timeout_ms: options.reattach_timeout_ms,
             ..SpawnBoxChildOptions::new(options.connection.clone(), command, args, cwd)
         });
         let exited = child.exited.clone();

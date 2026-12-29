@@ -94,11 +94,4 @@ export class BoxConnectionPool {
     }
     return entry;
   }
-
-  /** Already-opened connections, for the host's teardown. */
-  opened(): Promise<BoxConnection[]> {
-    return Promise.all([...this.entries.values()].map((entry) => entry.catch(() => null))).then((list) =>
-      list.filter((connection): connection is BoxConnection => connection !== null)
-    );
-  }
 }

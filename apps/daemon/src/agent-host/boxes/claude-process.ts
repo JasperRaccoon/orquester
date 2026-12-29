@@ -43,8 +43,6 @@ export interface BoxClaudeSpawnOptions {
   /** Removed from `orq-agent`'s own environment (`box-env.ts`'s `unset`). */
   envUnset?: readonly string[];
   onNotice?: (message: string) => void;
-  /** Overrides the reattach deadline (tests). */
-  reattachTimeoutMs?: number;
 }
 
 /** A `SpawnedProcess` over a box process. */
@@ -122,8 +120,7 @@ export function boxClaudeSpawner(options: BoxClaudeSpawnOptions): (spawn: SpawnO
       ...(options.envUnset !== undefined ? { envUnset: options.envUnset.filter((name) => env[name] === undefined) } : {}),
       cwd: spawn.cwd ?? options.connection.sys.home,
       detach: { procId: options.procId() },
-      ...(options.onNotice !== undefined ? { onNotice: options.onNotice } : {}),
-      ...(options.reattachTimeoutMs !== undefined ? { reattachTimeoutMs: options.reattachTimeoutMs } : {})
+      ...(options.onNotice !== undefined ? { onNotice: options.onNotice } : {})
     });
     const process = new BoxClaudeProcess(child, options.stderr);
     const onAbort = (): void => {

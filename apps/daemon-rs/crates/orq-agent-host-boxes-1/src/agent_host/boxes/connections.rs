@@ -124,11 +124,6 @@ impl BoxConnectionPool {
         .detach();
         entry
     }
-    /// Already-opened connections, for the host's teardown.
-    pub async fn opened(&self) -> Vec<Rc<dyn BoxConnection>> {
-        let entries: Vec<_> = self.entries.borrow().values().cloned().collect();
-        rt::promise::all_settled(entries).await.into_iter().filter_map(Result::ok).collect()
-    }
 }
 
 #[cfg(test)]
