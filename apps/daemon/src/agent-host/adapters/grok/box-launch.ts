@@ -31,6 +31,7 @@ import { parse as parseToml } from "@decimalturn/toml-patch";
 import type { AdapterContext, StartSessionInput } from "../../adapter.ts";
 import { requireBoxes, type BoxLaunch } from "../../boxes/index.ts";
 import { runInBox, type BoxCommandResult } from "../../boxes/box-tools.ts";
+import { isRecord } from "../../boxes/launch-info.ts";
 import { claudeMcpSpec, expandMcpSpec, tomlMcpSpec, type McpServerSpec } from "../../boxes/mcp-plan.ts";
 import { redactStderr, stripAnsi } from "../../support/stderr.ts";
 import { parsePluginNames, type GrokPluginNamesResult, type grokDiscoveredPluginNames } from "../../../agent-isolation/grok.ts";
@@ -44,10 +45,6 @@ export interface GrokBoxLaunch {
   envUnset: readonly string[];
   /** The bridged (and "Run in box") servers and our own server's bridge, for `session/new` / `session/load`. */
   mcp: GrokBoxMcpServers;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 /** A Grok cursor's session id (`{schemaVersion, sessionId}`), for the transcript push. */

@@ -42,7 +42,7 @@ import type { AdapterContext, StartSessionInput } from "../../adapter.ts";
 import { requireBoxes, type BoxLaunch } from "../../boxes/index.ts";
 import { claudeMcpSpec, expandEnvReferences, expandMcpSpec, type McpBridgePlan, type McpServerSpec } from "../../boxes/mcp-plan.ts";
 import { BoxLaunchError } from "../../boxes/errors.ts";
-import { joinBoxPath } from "../../boxes/launch-info.ts";
+import { isRecord, joinBoxPath } from "../../boxes/launch-info.ts";
 import type { TailSource } from "../../support/tail-file.ts";
 import { claudeBoxCredentials, isOwnBoxLogin, NOT_OURS, readOwnBoxFile } from "../../../boxes/broker/credentials.ts";
 import { claudeConfigDir, claudeJsonPath } from "./config-dir.ts";
@@ -92,10 +92,6 @@ export interface ClaudeBoxSession {
   mcpServers: Record<string, Doc>;
   /** The profile's launch with its servers rewritten for the box; absent for a Global chat. */
   profileLaunch?: ClaudeProfileLaunch;
-}
-
-function isRecord(value: unknown): value is Doc {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 /**

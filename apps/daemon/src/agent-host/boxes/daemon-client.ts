@@ -14,6 +14,7 @@
 import type { AgentTokenGrant, BoxSyncScope, BoxTranscriptRequest } from "../../boxes/contracts.ts";
 import { postToDaemon } from "../daemon-request.ts";
 import { daemonRoutesForHost, type BoxSyncRequest, type BoxTokenRequest } from "../host-protocol.ts";
+import { isRecord } from "./launch-info.ts";
 
 /** The token broker, as a box launch sees it. */
 export interface BoxTokenSource {
@@ -53,10 +54,6 @@ export const BOX_TURN_SYNC_TIMEOUT_MS = 2 * 60_000;
 export const BOX_TURN_START_TIMEOUT_MS = 15_000;
 
 const MAX_RESPONSE_BYTES = 1024 * 1024;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 interface DaemonCallOptions {
   socketPath: () => string;

@@ -19,6 +19,7 @@
 
 import type { BoxSysInfo } from "@orquester/api";
 
+import { isRecord } from "./launch-info.ts";
 import { newMcpBridgeServerId, type McpBridgeTarget } from "./mcp-bridge-registry.ts";
 
 /** One MCP server, whatever CLI config it was read from. */
@@ -46,10 +47,6 @@ export interface McpBridgePlan {
   bridged: McpBridgedServer[];
   inBox: McpServerSpec[];
   direct: McpServerSpec[];
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function stringRecord(value: unknown): Record<string, string> {
