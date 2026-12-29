@@ -62,6 +62,7 @@ use orq_devices_hosts_1::devices::hosts::r#box::remote::{
     IOS_VM_STREAM_FLAGS, PROBE_SCRIPT, RemoteLayout, RemoteProbe, RemoteResult, agent_device_env, archive_listing_problem, exec_remote, hub_command,
     installed_tool_version, output_tail, parse_agent_device_start, parse_hub_state, parse_probe, remote_env, remote_layout, write_box_tool_locks,
 };
+use orq_root_1::abortable::abortable;
 use rt::abort::{AbortController, AbortSignal, node_abort_error};
 use rt::console::Logger;
 use rt::crypto::random_uuid;
@@ -1472,20 +1473,11 @@ impl BoxDeviceHost {
             on_queued();
         }
         self.boots_running.set(self.boots_running.get() + 1);
-        // A signal aborted before this does not end the wait: the first command does.
-        let turn: Deferred<rt::Result<()>> = Deferred::new();
-        let cancelled = turn.clone();
-        let abort = signal.on_abort(move |reason| {
-            cancelled.resolve(Err(reason.clone()));
-        });
-        let came = turn.clone();
-        rt::spawn(async move {
+        let came = rt::spawn(async move {
             previous.await;
-            came.resolve(Ok(()));
-        })
-        .detach();
-        let turn = turn.promise().await;
-        signal.off(abort);
+            Ok(())
+        });
+        let turn = abortable(came, signal, |reason| reason).await;
         let done = match turn {
             Ok(()) => run.await,
             Err(reason) => Err(reason),

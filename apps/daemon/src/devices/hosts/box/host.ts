@@ -48,6 +48,7 @@ import {
 } from "@orquester/api";
 import type { StoredBox, StoredDeviceLease } from "@orquester/config";
 
+import { abortable } from "../../../abortable.ts";
 import type { BoxConnection, BoxHostForward } from "../../../boxes/contracts.ts";
 import { DEVICE_TOOL_VERSIONS, SIMSLIM_INSTALL_SCRIPT, SIMSLIM_RELEASE } from "../../../boxes/github/device-cache.ts";
 import type { DirectStreamGate } from "../../direct/machine-gate.ts";
@@ -978,7 +979,7 @@ export class BoxDeviceHost implements DeviceHost {
     try {
       if (this.bootsRunning > 0) onQueued();
       this.bootsRunning += 1;
-      await Promise.race([previous, new Promise<never>((_, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }))]);
+      await abortable(previous, signal, () => signal.reason);
       await run();
     } finally {
       this.bootsRunning -= 1;

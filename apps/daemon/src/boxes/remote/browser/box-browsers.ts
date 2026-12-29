@@ -51,6 +51,7 @@ import { WebSocket } from "ws";
 import type { BoxDetachedProcInfo } from "@orquester/api";
 import type { StoredBox } from "@orquester/config";
 
+import { abortable } from "../../../abortable.ts";
 import { BrowserError, isRetryableSandboxFailure, type BrowserChrome, type RemoteChromeLauncher } from "../../../browsers.ts";
 import { errorText } from "../../../error-text.ts";
 import { KeyedQueue } from "../../../keyed-queue.ts";
@@ -254,25 +255,8 @@ function cancelled(): BrowserError {
  * then unused, and handed to `dispose` (a socket or forward nobody will close otherwise).
  */
 function unlessAborted<T>(promise: Promise<T>, signal: AbortSignal, dispose?: (value: T) => void): Promise<T> {
-  if (signal.aborted) {
-    if (dispose) promise.then(dispose, () => undefined);
-    return Promise.reject(cancelled());
-  }
-  return new Promise<T>((resolve, reject) => {
-    const onAbort = (): void => reject(cancelled());
-    signal.addEventListener("abort", onAbort, { once: true });
-    promise.then(
-      (value) => {
-        signal.removeEventListener("abort", onAbort);
-        if (signal.aborted) dispose?.(value);
-        resolve(value);
-      },
-      (error: unknown) => {
-        signal.removeEventListener("abort", onAbort);
-        reject(error);
-      }
-    );
-  });
+  void promise.then((value) => (signal.aborted ? dispose?.(value) : undefined), () => undefined);
+  return abortable(promise, signal, cancelled);
 }
 
 /** A start that failed; `ended` says whether its process is known to be gone (or never ran). */
