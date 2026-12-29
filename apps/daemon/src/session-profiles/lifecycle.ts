@@ -89,6 +89,7 @@ import {
 import { replaceFile } from "../agent-host/store/files.ts";
 import type { AgentHomes } from "../agent-profile/adapters/types.ts";
 import type { Broadcaster } from "../broadcaster.ts";
+import { errorText } from "../error-text.ts";
 import { SessionProfileError, sessionProfileErrors } from "./errors.ts";
 import { PREPARED_MANIFEST_FILE, parsePreparedManifest, writePreparedManifest, type PreparedManifest } from "./manifest.ts";
 import {
@@ -375,7 +376,7 @@ export class SessionProfileLifecycle {
       try {
         this.keyState(profileId, agent, preparer.perAccount ? (this.options.defaultAccountId?.(agent) ?? null) : null, preparer.perAccount);
       } catch (error) {
-        this.logger.warn(`Agent Profiles: cannot prepare profile ${profileId} for ${agent}: ${describe(error)}`);
+        this.logger.warn(`Agent Profiles: cannot prepare profile ${profileId} for ${agent}: ${errorText(error)}`);
       }
     }
     for (const state of this.keys.values()) {
@@ -435,7 +436,7 @@ export class SessionProfileLifecycle {
       keyDirs = await listKeyDirs(sessionProfilePreparedProfileDir(this.appdir, profileId));
       for (const keyDir of keyDirs) await rm(join(keyDir, SESSION_PROFILE_PREPARED_CURRENT_FILE), { force: true });
     } catch (error) {
-      this.logger.warn(`Agent Profiles: removing the prepared dirs of deleted profile ${profileId} failed: ${describe(error)}`);
+      this.logger.warn(`Agent Profiles: removing the prepared dirs of deleted profile ${profileId} failed: ${errorText(error)}`);
       return;
     }
     if (collect) await this.collect(keyDirs);
@@ -459,7 +460,7 @@ export class SessionProfileLifecycle {
         if (state.queued === job) state.queued = null;
         return this.runJob(state, job.retryFailed);
       })
-      .catch((error: unknown): Outcome => ({ ok: false, error: sessionProfileErrors.notReady(`Preparing the profile failed: ${describe(error)}`) }))
+      .catch((error: unknown): Outcome => ({ ok: false, error: sessionProfileErrors.notReady(`Preparing the profile failed: ${errorText(error)}`) }))
       .finally(() => {
         state.pending -= 1;
       });
@@ -599,7 +600,7 @@ export class SessionProfileLifecycle {
 
   /** Records a failed attempt (reason redacted) and answers it. */
   private fail(state: KeyState, fingerprint: string | null, error: unknown, resolved: ResolvedAgentProfile | null): Outcome {
-    const reason = redact(describe(error), resolved);
+    const reason = redact(errorText(error), resolved);
     const failure = sessionProfileErrors.notReady(reason);
     if (fingerprint !== null) state.failure = { fingerprint, error: failure };
     this.setState(state, "failed", reason);
@@ -635,7 +636,7 @@ export class SessionProfileLifecycle {
     try {
       await this.collectPass(keyDirs);
     } catch (error) {
-      this.logger.warn(`Agent Profiles: collecting unused prepared dirs failed: ${describe(error)}`);
+      this.logger.warn(`Agent Profiles: collecting unused prepared dirs failed: ${errorText(error)}`);
     }
   }
 
@@ -652,7 +653,7 @@ export class SessionProfileLifecycle {
     try {
       snapshot = await read();
     } catch (error) {
-      this.logger.warn(`Agent Profiles: cannot tell which prepared dirs are in use, keeping them all: ${describe(error)}`);
+      this.logger.warn(`Agent Profiles: cannot tell which prepared dirs are in use, keeping them all: ${errorText(error)}`);
       return;
     }
     const dirs = keyDirs ?? (await listKeyDirs(sessionProfilePreparedRootDir(this.appdir), 2));
@@ -663,7 +664,7 @@ export class SessionProfileLifecycle {
           try {
             snapshot = await read();
           } catch (error) {
-            this.logger.warn(`Agent Profiles: cannot tell which prepared dirs are in use, keeping ${keyDir}: ${describe(error)}`);
+            this.logger.warn(`Agent Profiles: cannot tell which prepared dirs are in use, keeping ${keyDir}: ${errorText(error)}`);
             return;
           }
         }
@@ -711,7 +712,7 @@ export class SessionProfileLifecycle {
       await rm(path, { recursive: true, force: true });
       this.logger.info(`Agent Profiles: removed unused prepared dir ${path}.`);
     } catch (error) {
-      this.logger.warn(`Agent Profiles: removing the unused prepared dir ${path} failed: ${describe(error)}`);
+      this.logger.warn(`Agent Profiles: removing the unused prepared dir ${path} failed: ${errorText(error)}`);
     }
   }
 
@@ -917,7 +918,7 @@ async function unusableReason(preparer: SessionProfilePreparer, dir: string): Pr
   try {
     return await preparer.unusableReason(dir);
   } catch (error) {
-    return describe(error);
+    return errorText(error);
   }
 }
 
@@ -990,10 +991,6 @@ function redact(message: string, resolved: ResolvedAgentProfile | null): string 
   }
   text = text.trim() || "Preparation failed.";
   return text.length > MAX_REASON_LENGTH ? `${text.slice(0, MAX_REASON_LENGTH - 1)}…` : text;
-}
-
-function describe(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 function isMissing(error: unknown): boolean {

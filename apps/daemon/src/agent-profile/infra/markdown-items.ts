@@ -11,6 +11,7 @@ import type { Dirent, Stats } from "node:fs";
 import { readFile, readdir, readlink, stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { MarkdownDocumentDraft } from "@orquester/api";
+import { errorText } from "../../error-text.ts";
 import { profileErrors } from "../errors.ts";
 import type { ProfileBackups } from "./backups.ts";
 import { type FrontmatterYamlOptions, mergeFrontmatter, parseMarkdownDocument, serializeMarkdownDocument } from "./frontmatter.ts";
@@ -56,10 +57,6 @@ function describe(frontmatter: Record<string, unknown>): string | undefined {
   return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
 }
 
-function message(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
 /** The directory's entries, sorted; `[]` when it is missing or not a directory. */
 async function entries(dir: string): Promise<Dirent[]> {
   try {
@@ -80,7 +77,7 @@ async function follow(path: string): Promise<Stats | string | null> {
     if (isMissing(error) || (error as NodeJS.ErrnoException).code === "ELOOP") {
       return null;
     }
-    return `${path}: ${message(error)}`;
+    return `${path}: ${errorText(error)}`;
   }
 }
 
@@ -91,7 +88,7 @@ async function readDocument(
     const { frontmatter } = parseMarkdownDocument(await readFile(file, "utf8"));
     return { frontmatter, description: describe(frontmatter) };
   } catch (error) {
-    return { frontmatter: {}, error: `${file}: ${message(error)}` };
+    return { frontmatter: {}, error: `${file}: ${errorText(error)}` };
   }
 }
 
@@ -172,7 +169,7 @@ export async function scanCommands(root: string, options: { nested: boolean }): 
             await visit(path, `${dirent.name}/`, depth + 1);
           } catch (error) {
             // `git/`, so that it never takes the place of a command `git`.
-            commands.push({ name: `${dirent.name}/`, file: path, frontmatter: {}, isSymlink, error: `${path}: ${message(error)}` });
+            commands.push({ name: `${dirent.name}/`, file: path, frontmatter: {}, isSymlink, error: `${path}: ${errorText(error)}` });
           }
         }
         continue;
@@ -252,7 +249,7 @@ async function frontmatterFor(
   try {
     existing = parseMarkdownDocument(text, yaml).frontmatter;
   } catch (error) {
-    throw profileErrors.unreadable(path, message(error));
+    throw profileErrors.unreadable(path, errorText(error));
   }
   return mergeFrontmatter(existing, draft.frontmatter);
 }
@@ -263,7 +260,7 @@ function render(frontmatter: Record<string, unknown>, body: string, yaml: Frontm
   try {
     parseMarkdownDocument(text, yaml);
   } catch (error) {
-    throw profileErrors.invalidItem(`The frontmatter cannot be written: ${message(error)}`);
+    throw profileErrors.invalidItem(`The frontmatter cannot be written: ${errorText(error)}`);
   }
   return text;
 }

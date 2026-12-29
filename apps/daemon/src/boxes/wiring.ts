@@ -30,6 +30,7 @@ import { agentAccountsDir, boxDevForwardsPath, boxMcpSettingsPath, boxPendingTer
 import type { FastifyInstance } from "fastify";
 
 import type { AccountsService } from "../accounts.ts";
+import { errorText } from "../error-text.ts";
 import type { MachineSshAccessPort } from "../machines/ports.ts";
 import type { AgentAccountsService } from "../agent-accounts.ts";
 import { registerBoxHostRoutes } from "../agent-chat/box-host-routes.ts";
@@ -177,10 +178,6 @@ export interface DaemonBoxes {
 /** A box that is (or is being set up to be) in use: not on its way out. */
 function isLiveState(state: StoredBox["state"]): boolean {
   return state === "provisioning" || state === "ready" || state === "unreachable";
-}
-
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 /** The Tailscale API credentials of the stored settings (an API token wins over an OAuth client). */

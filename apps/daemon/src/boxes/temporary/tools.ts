@@ -52,6 +52,7 @@ import {
 import type { CallerPrincipal } from "@orquester/api/agent-chat";
 import { assertInsideFsRoot, FsSandboxError } from "@orquester/config/fs";
 
+import { errorText } from "../../error-text.ts";
 import type { BoxConnection, BoxHub, BoxProcess, BoxRegistry } from "../contracts.ts";
 import { BoxFsUnavailableError } from "../remote/fs/errors.ts";
 import { locateProjectFs, type BoxProjectFs, type ProjectFsLocation } from "../remote/fs/project-fs.ts";
@@ -788,7 +789,7 @@ export class TemporaryBoxTools {
       return refuse(400, "INVALID_ARGUMENT", "local_path must be a file or a directory.");
     } catch (error) {
       if (options.signal?.aborted) return refuse(499, "CANCELLED", "The upload was cancelled; the box may hold part of it.");
-      return refuse(502, "BOX_TRANSFER_FAILED", `The upload failed: ${clip(transferMessage(error), 300)}`);
+      return refuse(502, "BOX_TRANSFER_FAILED", `The upload failed: ${clip(errorText(error), 300)}`);
     }
   }
 
@@ -818,7 +819,7 @@ export class TemporaryBoxTools {
     try {
       remoteStat = await connection.request("fs.stat", { path: remote }, { ...(options.signal ? { signal: options.signal } : {}) });
     } catch (error) {
-      return refuse(502, "BOX_TRANSFER_FAILED", `The box could not read remote_path: ${clip(transferMessage(error), 300)}`);
+      return refuse(502, "BOX_TRANSFER_FAILED", `The box could not read remote_path: ${clip(errorText(error), 300)}`);
     }
     if (remoteStat === null) return refuse(404, "NOT_FOUND", `Nothing at remote_path ${clip(remote, 200)} in the box.`);
     if (remoteStat.kind !== "file" && remoteStat.kind !== "dir") return refuse(400, "INVALID_ARGUMENT", "remote_path must be a file or a directory.");
@@ -902,7 +903,7 @@ export class TemporaryBoxTools {
     } catch (error) {
       if (options.signal?.aborted) return refuse(499, "CANCELLED", "The download was cancelled; nothing was written.");
       if (counter.over()) return refuse(413, "TOO_LARGE", `The download is over ${BOX_DOWNLOAD_MAX_BYTES / 1024 ** 3} GiB; pack or split it in the box first.`);
-      return refuse(502, "BOX_TRANSFER_FAILED", `The download failed: ${clip(transferMessage(error), 300)}`);
+      return refuse(502, "BOX_TRANSFER_FAILED", `The download failed: ${clip(errorText(error), 300)}`);
     } finally {
       if (staging !== null) await rm(staging, { recursive: true, force: true }).catch(() => undefined);
     }
@@ -947,7 +948,7 @@ export class TemporaryBoxTools {
       return done({ bytes: Buffer.concat(chunks) });
     } catch (error) {
       if (options.signal?.aborted) return refuse(499, "CANCELLED", "The call was cancelled.");
-      return refuse(502, "BOX_TRANSFER_FAILED", `The box could not read the file: ${clip(transferMessage(error), 300)}`);
+      return refuse(502, "BOX_TRANSFER_FAILED", `The box could not read the file: ${clip(errorText(error), 300)}`);
     }
   }
 
@@ -1037,7 +1038,7 @@ export class TemporaryBoxTools {
       if (error instanceof ProjectBoxForwardError && error.code === "PROJECT_BOX_NOT_CONNECTED") {
         return refuse(409, "BOX_NOT_READY", "This chat's project runs in a box of its own, which is not connected right now (reconnecting…): the port could not be forwarded into it. Try again shortly.");
       }
-      return refuse(502, "BOX_FORWARD_FAILED", `The port could not be opened in this chat's project box: ${clip(transferMessage(error), 300)}`);
+      return refuse(502, "BOX_FORWARD_FAILED", `The port could not be opened in this chat's project box: ${clip(errorText(error), 300)}`);
     }
   }
 
@@ -1066,7 +1067,7 @@ export class TemporaryBoxTools {
       const still = this.stillForwardable(principal, boxId);
       return still.ok ? done({ hostPort: open.hostPort, boxPort: open.boxPort }) : still;
     } catch (error) {
-      return refuse(502, "BOX_FORWARD_FAILED", `The port could not be forwarded: ${clip(transferMessage(error), 300)}`);
+      return refuse(502, "BOX_FORWARD_FAILED", `The port could not be forwarded: ${clip(errorText(error), 300)}`);
     }
   }
 
@@ -1218,7 +1219,7 @@ export class TemporaryBoxTools {
     } catch (error) {
       if (error instanceof BoxFsUnavailableError) return projectBoxRefusal(error);
       if (!fs.connection.connected) return projectBoxRefusal(fs.notConnected());
-      return refuse(502, "BOX_TRANSFER_FAILED", `The upload failed: ${clip(transferMessage(error), 300)}`);
+      return refuse(502, "BOX_TRANSFER_FAILED", `The upload failed: ${clip(errorText(error), 300)}`);
     }
   }
 
@@ -1267,7 +1268,7 @@ export class TemporaryBoxTools {
       try {
         remoteStat = await connection.request("fs.stat", { path: remote }, { ...(signal ? { signal } : {}) });
       } catch (error) {
-        return refuse(502, "BOX_TRANSFER_FAILED", `The box could not read remote_path: ${clip(transferMessage(error), 300)}`);
+        return refuse(502, "BOX_TRANSFER_FAILED", `The box could not read remote_path: ${clip(errorText(error), 300)}`);
       }
       if (remoteStat === null) return refuse(404, "NOT_FOUND", `Nothing at remote_path ${clip(remote, 200)} in the box.`);
       if (remoteStat.kind !== "file" && remoteStat.kind !== "dir") return refuse(400, "INVALID_ARGUMENT", "remote_path must be a file or a directory.");
@@ -1308,7 +1309,7 @@ export class TemporaryBoxTools {
       if (counter.over()) return refuse(413, "TOO_LARGE", `The download is over ${BOX_DOWNLOAD_MAX_BYTES / 1024 ** 3} GiB; pack or split it in the box first.`);
       if (error instanceof BoxFsUnavailableError) return projectBoxRefusal(error);
       if (!fs.connection.connected) return projectBoxRefusal(fs.notConnected());
-      return refuse(502, "BOX_TRANSFER_FAILED", `The download failed: ${clip(transferMessage(error), 300)}`);
+      return refuse(502, "BOX_TRANSFER_FAILED", `The download failed: ${clip(errorText(error), 300)}`);
     }
   }
 
@@ -1396,7 +1397,7 @@ export class TemporaryBoxTools {
     try {
       process = connection.exec({ command: argv.command, args: argv.args, cwd });
     } catch (error) {
-      return refuse(502, "BOX_EXEC_FAILED", `The command could not be started: ${clip(transferMessage(error), 300)}`);
+      return refuse(502, "BOX_EXEC_FAILED", `The command could not be started: ${clip(errorText(error), 300)}`);
     }
     // A process error after the answer must never be an unhandled 'error' event.
     process.on("error", ignore);
@@ -1462,7 +1463,7 @@ export class TemporaryBoxTools {
     try {
       process = connection.exec({ command: argv.command, args: argv.args, cwd, detach: { procId: jobId } });
     } catch (error) {
-      return refuse(502, "BOX_EXEC_FAILED", `The job could not be started: ${clip(transferMessage(error), 300)}`);
+      return refuse(502, "BOX_EXEC_FAILED", `The job could not be started: ${clip(errorText(error), 300)}`);
     }
     const startedAt = new Date(this.clock.now()).toISOString();
     const job: Job = {
@@ -1548,7 +1549,7 @@ export class TemporaryBoxTools {
           this.follow(job, connection, connection.attach(job.jobId, job.received));
         } catch (error) {
           job.running = false;
-          job.lost = `The box reconnected, but the job could not be followed again: ${clip(transferMessage(error), 300)}`;
+          job.lost = `The box reconnected, but the job could not be followed again: ${clip(errorText(error), 300)}`;
           wake(job);
         }
       });
@@ -1589,7 +1590,7 @@ export class TemporaryBoxTools {
     try {
       info = (await connection.request("proc.list", {})).find((proc) => proc.procId === jobId);
     } catch (error) {
-      return refuse(502, "BOX_EXEC_FAILED", `The box could not list its jobs: ${clip(transferMessage(error), 300)}`);
+      return refuse(502, "BOX_EXEC_FAILED", `The box could not list its jobs: ${clip(errorText(error), 300)}`);
     }
     if (!info) return unknown;
     const from = Math.max(info.bufferStart, info.outputBytes - JOB_OUTPUT_TAIL_BYTES);
@@ -1612,7 +1613,7 @@ export class TemporaryBoxTools {
     try {
       process = connection.attach(jobId, from);
     } catch (error) {
-      return refuse(502, "BOX_EXEC_FAILED", `The job could not be followed again: ${clip(transferMessage(error), 300)}`);
+      return refuse(502, "BOX_EXEC_FAILED", `The job could not be followed again: ${clip(errorText(error), 300)}`);
     }
     // Output before `from` is no longer in the box's buffer or was beyond the kept tail.
     job.tail.total = from;
@@ -1868,9 +1869,4 @@ function projectBoxRefusal(error: BoxFsUnavailableError): { ok: false; code: str
 /** The URL of a loopback port (the host's or a box's, depending on where it is opened). */
 function loopbackUrl(port: number): string {
   return `http://127.0.0.1:${port}/`;
-}
-
-/** A transfer error's message (the box's or a stream's), without anything that is not text. */
-function transferMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }

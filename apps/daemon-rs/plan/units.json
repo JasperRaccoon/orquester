@@ -3528,6 +3528,7 @@
    "apps/daemon/src/devices/hosts/box/android-integration.it.ts",
    "apps/daemon/src/devices/hosts/box/simslim.it.ts",
    "apps/daemon/src/devices/hosts/box/stream-integration.it.ts",
+   "apps/daemon/src/error-text.ts",
    "apps/daemon/src/evals/tool-use/accounts.ts",
    "apps/daemon/src/evals/tool-use/case.ts",
    "apps/daemon/src/evals/tool-use/grade.test.ts",

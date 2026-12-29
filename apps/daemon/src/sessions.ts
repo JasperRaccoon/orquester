@@ -7,6 +7,7 @@ import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promise
 import { basename, dirname, join, sep } from "node:path";
 import { spawn, type IPty } from "node-pty";
 import { resumeArgsFor } from "@orquester/registry";
+import { errorText } from "./error-text.ts";
 import type { RegistryService } from "./registry";
 import {
   Tmux,
@@ -73,10 +74,6 @@ function nextSessionEvent(emitter: EventEmitter, signal?: AbortSignal): { promis
 }
 
 export class SessionError extends Error {}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
 
 /**
  * `CreateSessionRequest.initialCommand` as keystrokes, or undefined for nothing
@@ -370,7 +367,7 @@ abstract class SessionStore {
       const resolved = await this.options.resolveExtraEnv?.(entry, { accountId: req.accountId });
       return { env: resolved?.env ?? {}, unset: resolved?.unset ?? [], accountId: resolved?.accountId };
     } catch (error) {
-      throw error instanceof SessionError ? error : new SessionError(errorMessage(error));
+      throw error instanceof SessionError ? error : new SessionError(errorText(error));
     }
   }
 
@@ -610,7 +607,7 @@ export class SessionManager extends SessionStore implements ISessionManager {
     } catch (error) {
       this.sessions.delete(id);
       await wrapped?.cleanup();
-      throw new SessionError(errorMessage(error));
+      throw new SessionError(errorText(error));
     }
     const cleanupTimer = setTimeout(() => {
       void wrapped.cleanup();
@@ -626,7 +623,7 @@ export class SessionManager extends SessionStore implements ISessionManager {
     } catch (error) {
       this.sessions.delete(id);
       void this.tmux.killSession(id);
-      throw new SessionError(errorMessage(error));
+      throw new SessionError(errorText(error));
     }
 
     // Type the launch command as soon as the attach PTY exists. Ordering is

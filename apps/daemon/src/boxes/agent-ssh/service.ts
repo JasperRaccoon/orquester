@@ -68,6 +68,7 @@ import {
   type StoredBox
 } from "@orquester/config";
 
+import { errorText } from "../../error-text.ts";
 import type { MachineSshAccessEntry, MachineSshAccessPort } from "../../machines/ports.ts";
 import type { BoxConnection, BoxHub, BoxRegistry } from "../contracts.ts";
 import type { ProjectBoxForward, ProjectBoxForwards } from "../temporary/project-forwards.ts";
@@ -169,10 +170,6 @@ interface Placement {
 }
 
 const keyOf = (boxId: string, threadId: string | null) => `${boxId}/${threadId ?? "*"}`;
-
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
 
 /** One POSIX shell word, for the commands shown to agents. */
 function shellWord(value: string): string {

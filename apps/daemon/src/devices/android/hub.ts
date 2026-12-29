@@ -22,6 +22,7 @@
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { errorText } from "../../error-text.ts";
 import { type DeviceExecutor, LOCAL_EXECUTOR } from "./executor.ts";
 import { delay, descendantsOf, establishedOnPort, isProcessAlive, processMatches, waitForExit } from "./procs.ts";
 import type { HubRecord } from "./state.ts";
@@ -34,8 +35,6 @@ const HUB_BACKOFF_MAX_MS = 60_000;
 export const RECYCLE_IDLE_MS = 60_000;
 /** After the proxy reports the last viewer gone: a short grace for a reconnect (a reload, a tab switch). */
 export const RECYCLE_AFTER_LAST_VIEWER_MS = 15_000;
-
-const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 export type HubStatus = "stopped" | "starting" | "running" | "failed";
 

@@ -105,6 +105,7 @@ import {
   type KnowledgeRunRecord,
   type KnowledgeWorkerRecord
 } from "@orquester/config";
+import { errorText } from "../../error-text.ts";
 import type { Clock } from "../../workflows/contracts.ts";
 import type {
   KnowledgeEntryChange,
@@ -1763,8 +1764,6 @@ export class KnowledgeLinkingService implements KnowledgeLinkingPort {
     this.events.emit("status");
   }
 }
-
-const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 function runningSummary(record: KnowledgeCurrentRunRecord): KnowledgeRunSummary {
   return {

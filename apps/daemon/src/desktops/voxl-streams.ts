@@ -1,5 +1,6 @@
 import type { Duplex } from "node:stream";
 import type { DesktopVoxlStream } from "@orquester/api";
+import { errorText } from "../error-text.ts";
 import { type DesktopHost, type DesktopWatch, waitFor } from "./desktop-host.ts";
 import type { DesktopLayout } from "./host-env.ts";
 import {
@@ -226,7 +227,7 @@ export class DesktopVoxlStreams {
       proc = started;
     } catch (error) {
       this.leave(entry, epoch);
-      throw error instanceof VoxlUnavailableError ? error : new VoxlUnavailableError(errorMessage(error));
+      throw error instanceof VoxlUnavailableError ? error : new VoxlUnavailableError(errorText(error));
     }
     if (!this.current(entry, epoch)) {
       throw new VoxlUnavailableError("This desktop no longer streams with voxl.");
@@ -259,7 +260,7 @@ export class DesktopVoxlStreams {
       if (status.available && status.path) entry.binary = status.path;
       else reason = status.reason ?? "voxl is not available.";
     } catch (error) {
-      reason = `voxl could not be checked: ${errorMessage(error)}`;
+      reason = `voxl could not be checked: ${errorText(error)}`;
     }
     if (!this.current(entry, epoch)) return;
     if (options.adopt) await this.adoptOrClean(entry).catch((error) => this.options.logger.warn(`Desktop ${desktop.id}: voxl reattach failed`, error));
@@ -318,7 +319,7 @@ export class DesktopVoxlStreams {
       if (entry.viewers === 0) this.leave(entry, epoch);
       return proc;
     } catch (error) {
-      const reason = error instanceof VoxlUnavailableError ? error.message : `voxl could not start: ${errorMessage(error)}`;
+      const reason = error instanceof VoxlUnavailableError ? error.message : `voxl could not start: ${errorText(error)}`;
       if (this.current(entry, epoch)) {
         this.options.logger.warn(`Desktop ${desktop.id}: ${reason}`);
         this.failed(entry, epoch, reason);
@@ -503,8 +504,4 @@ export class DesktopVoxlStreams {
 function parseCode(text: string | null): number | null {
   const trimmed = text?.trim() ?? "";
   return /^-?\d+$/.test(trimmed) ? Number(trimmed) : null;
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }

@@ -65,6 +65,7 @@ import {
   type ProfileMutationResponse
 } from "@orquester/api";
 import type { Broadcaster } from "../broadcaster.ts";
+import { errorText } from "../error-text.ts";
 import type {
   AdapterMutationResult,
   AdapterSnapshot,
@@ -232,7 +233,7 @@ export class AgentProfileService {
         try {
           await adapter?.close?.();
         } catch (error) {
-          this.logger.warn(`agent profile: closing the ${adapter?.agent} adapter failed: ${describe(error)}`);
+          this.logger.warn(`agent profile: closing the ${adapter?.agent} adapter failed: ${errorText(error)}`);
         }
       })
     );
@@ -269,7 +270,7 @@ export class AgentProfileService {
           }
           return withVersion({ agent, installed: snapshot.installed, counts }, snapshot.version);
         } catch (error) {
-          this.logger.warn(`agent profile: reading ${AGENT_PROFILE_AGENT_LABELS[agent]} for the overview failed: ${describe(error)}`);
+          this.logger.warn(`agent profile: reading ${AGENT_PROFILE_AGENT_LABELS[agent]} for the overview failed: ${errorText(error)}`);
           const info = this.agentInfo(agent);
           return withVersion({ agent, installed: info.installed, counts: {} }, info.version);
         }
@@ -318,7 +319,7 @@ export class AgentProfileService {
       const tree = await readPreviewTree(item.path);
       return { itemId: id, revision: item.revision, ...tree };
     } catch (error) {
-      throw profileErrors.unreadable(item.path, describe(error));
+      throw profileErrors.unreadable(item.path, errorText(error));
     }
   }
 
@@ -442,7 +443,7 @@ export class AgentProfileService {
     try {
       tree = await readPreviewTree(location.source.dir);
     } catch (error) {
-      throw profileErrors.unreadable(location.source.dir, describe(error));
+      throw profileErrors.unreadable(location.source.dir, errorText(error));
     }
     return { ...head, source: { type: "local", ...tree }, provides: pluginProvidesOf(tree) };
   }
@@ -544,7 +545,7 @@ export class AgentProfileService {
       });
     } finally {
       await taken.release().catch((error) =>
-        this.logger.warn(`agent profile: releasing import ${importId} failed: ${describe(error)}`)
+        this.logger.warn(`agent profile: releasing import ${importId} failed: ${errorText(error)}`)
       );
     }
   }
@@ -741,7 +742,7 @@ export class AgentProfileService {
         this.notifyAfterWrite(agent);
       }
     } catch (error) {
-      this.logger.warn(`agent profile: re-reading ${AGENT_PROFILE_AGENT_LABELS[agent]} after a failed change failed: ${describe(error)}`);
+      this.logger.warn(`agent profile: re-reading ${AGENT_PROFILE_AGENT_LABELS[agent]} after a failed change failed: ${errorText(error)}`);
     }
   }
 
@@ -749,7 +750,7 @@ export class AgentProfileService {
     const hook = this.options.afterWrite;
     if (!hook) return;
     const report = (error: unknown) =>
-      this.logger.warn(`agent profile: the after-write hook for ${AGENT_PROFILE_AGENT_LABELS[agent]} failed: ${describe(error)}`);
+      this.logger.warn(`agent profile: the after-write hook for ${AGENT_PROFILE_AGENT_LABELS[agent]} failed: ${errorText(error)}`);
     try {
       void Promise.resolve(hook(agent)).catch(report);
     } catch (error) {
@@ -818,7 +819,7 @@ export class AgentProfileService {
     }
     for (const dir of dirs) {
       await rm(dir, { recursive: true, force: true }).catch((error) =>
-        this.logger.warn(`agent profile: removing the copy's temp dir ${dir} failed: ${describe(error)}`)
+        this.logger.warn(`agent profile: removing the copy's temp dir ${dir} failed: ${errorText(error)}`)
       );
     }
   }
@@ -861,7 +862,7 @@ export class AgentProfileService {
         closeAll(previous);
       })
       .catch((error) => {
-        this.logger.warn(`agent profile: watching ${AGENT_PROFILE_AGENT_LABELS[agent]}'s files failed: ${describe(error)}`);
+        this.logger.warn(`agent profile: watching ${AGENT_PROFILE_AGENT_LABELS[agent]}'s files failed: ${errorText(error)}`);
         this.disarm(agent);
       })
       .finally(() => {
@@ -931,7 +932,7 @@ export class AgentProfileService {
   private onWatchError(agent: AgentProfileAgentId, error: Error): void {
     if (this.stopped) return;
     this.logger.warn(
-      `agent profile: a watcher on ${AGENT_PROFILE_AGENT_LABELS[agent]}'s files failed (${describe(error)}); it is re-armed on the next read.`
+      `agent profile: a watcher on ${AGENT_PROFILE_AGENT_LABELS[agent]}'s files failed (${errorText(error)}); it is re-armed on the next read.`
     );
     this.disarm(agent);
   }
@@ -944,7 +945,7 @@ export class AgentProfileService {
     try {
       await this.readSnapshot(agent, "watch");
     } catch (error) {
-      this.logger.warn(`agent profile: re-reading ${AGENT_PROFILE_AGENT_LABELS[agent]} after a change failed: ${describe(error)}`);
+      this.logger.warn(`agent profile: re-reading ${AGENT_PROFILE_AGENT_LABELS[agent]} after a change failed: ${errorText(error)}`);
     }
     this.lifecycle.emit("filesChanged", { agent });
   }
@@ -1084,11 +1085,6 @@ function closeAll(handles: ProfileWatchHandle[]): void {
 /** A user-supplied string quoted in a message, bounded. */
 function excerpt(value: string, max = 80): string {
   return value.length > max ? `${value.slice(0, max)}…` : value;
-}
-
-/** An error for a log line. Adapter errors never carry secret values (the adapter contract). */
-function describe(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 /**

@@ -52,6 +52,7 @@ import type { BoxDetachedProcInfo } from "@orquester/api";
 import type { StoredBox } from "@orquester/config";
 
 import { BrowserError, isRetryableSandboxFailure, type BrowserChrome, type RemoteChromeLauncher } from "../../../browsers.ts";
+import { errorText } from "../../../error-text.ts";
 import type { BoxConnection, BoxHostForward, BoxHub, BoxProcess, BoxRegistry } from "../../contracts.ts";
 
 /** What the GUI installer (`remote/gui`) hands back for a box. */
@@ -181,10 +182,6 @@ export function connectBoundedTransport(url: string, maxPayload: number): Promis
     // Before open: the connect fails. After: a close follows (an oversized message is a 1009).
     ws.on("error", (error) => reject(error));
   });
-}
-
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 function isGuiUnavailable(error: unknown): error is Error & { hint?: string | null } {

@@ -13,6 +13,7 @@ import {
 } from "@orquester/api";
 import { storageScansDir } from "@orquester/config";
 
+import { errorText } from "../error-text.ts";
 import { formatBytes, storageErrors } from "./errors.ts";
 import { parseGduExport, type ParsedScan } from "./export-parser.ts";
 import { GduProbe, killLeftoverScan, runGduExport, ScanCancelledError, type GduScanner } from "./gdu.ts";
@@ -64,10 +65,6 @@ interface RunningScan {
   done: Promise<void>;
   /** Deletes/renames applied while this scan ran, replayed onto its result. */
   replay: Array<(scan: SavedScan) => boolean>;
-}
-
-function message(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 /** The real scanner: gdu exports to a temp file in the scans dir, which is parsed and always removed. */
@@ -209,7 +206,7 @@ export class StorageScanService implements StorageTreeMutations {
     if (!publish) return;
     this.publishes = this.publishes
       .then(async () => publish(STORAGE_EVENTS_CHANNEL, STORAGE_CHANGED_EVENT, await this.status()))
-      .catch((error: unknown) => this.options.logger?.warn(`[storage] status publish failed: ${message(error)}`));
+      .catch((error: unknown) => this.options.logger?.warn(`[storage] status publish failed: ${errorText(error)}`));
   }
 
   /** Start a manual scan of `volume`; resolves once it is running, with the status. */
@@ -283,7 +280,7 @@ export class StorageScanService implements StorageTreeMutations {
     };
     this.running = running;
     running.done = this.runQueue(running, queue, scanner)
-      .catch((error: unknown) => this.options.logger?.warn(`[storage] scan run failed: ${message(error)}`))
+      .catch((error: unknown) => this.options.logger?.warn(`[storage] scan run failed: ${errorText(error)}`))
       .finally(() => {
         if (this.running === running) this.running = null;
         this.publish();
@@ -308,8 +305,8 @@ export class StorageScanService implements StorageTreeMutations {
         if (this.lastError?.volume === volume.id) this.lastError = null;
       } catch (error) {
         if (error instanceof ScanCancelledError || running.controller.signal.aborted) return;
-        this.lastError = { volume: volume.id, message: message(error), at: new Date().toISOString() };
-        this.options.logger?.warn(`[storage] scan of ${volume.id} failed: ${message(error)}`);
+        this.lastError = { volume: volume.id, message: errorText(error), at: new Date().toISOString() };
+        this.options.logger?.warn(`[storage] scan of ${volume.id} failed: ${errorText(error)}`);
       }
     }
   }
@@ -385,7 +382,7 @@ export class StorageScanService implements StorageTreeMutations {
       this.timer = null;
       this.schedule();
       void this.runNightly().catch((error: unknown) =>
-        this.options.logger?.warn(`[storage] nightly scan could not start: ${message(error)}`)
+        this.options.logger?.warn(`[storage] nightly scan could not start: ${errorText(error)}`)
       );
     }, this.nextAt - now);
     this.timer.unref?.();
@@ -461,7 +458,7 @@ export class StorageScanService implements StorageTreeMutations {
       const touched = [...this.scans.values()].filter((scan) => apply(scan));
       for (const scan of touched) {
         await writeSavedScan(this.dir, scan).catch((error: unknown) =>
-          this.options.logger?.warn(`[storage] could not save the edited scan of ${scan.volume}: ${message(error)}`)
+          this.options.logger?.warn(`[storage] could not save the edited scan of ${scan.volume}: ${errorText(error)}`)
         );
       }
       return touched.length > 0;

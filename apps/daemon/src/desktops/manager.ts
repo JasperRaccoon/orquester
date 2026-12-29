@@ -37,6 +37,7 @@ import {
   desktopRecordVideo,
   desktopRuntimeDir
 } from "@orquester/config";
+import { errorText } from "../error-text.ts";
 import type { DesktopAudioHub, DesktopAudioSpawn } from "./audio.ts";
 import {
   type DesktopScreenshotEncoder,
@@ -615,7 +616,7 @@ export class DesktopManager extends EventEmitter<DesktopManagerEvents> {
       } catch (error) {
         const hint = error instanceof DesktopError && error.hint ? `\n${error.hint}` : "";
         rt.status = "error";
-        rt.error = `${errorMessage(error)}${hint}`;
+        rt.error = `${errorText(error)}${hint}`;
         this.emitUpdated(rt);
         throw error;
       }
@@ -739,7 +740,7 @@ export class DesktopManager extends EventEmitter<DesktopManagerEvents> {
         app.exitedAt = this.now().toISOString();
         void this.store.persist();
         this.emitUpdated(rt);
-        throw new DesktopError(500, "DESKTOP_LAUNCH_FAILED", `Could not launch the app: ${errorMessage(error)}`);
+        throw new DesktopError(500, "DESKTOP_LAUNCH_FAILED", `Could not launch the app: ${errorText(error)}`);
       }
       // The pgid file may already be there (the watcher then saw it before the app was recorded as ours).
       this.syncApps(rt);
@@ -1117,7 +1118,7 @@ export class DesktopManager extends EventEmitter<DesktopManagerEvents> {
         args: hostScriptArgs(layout, rt.record.size, rt.record.audio === true, scripts.host)
       });
     } catch (error) {
-      await this.failStart(rt, `Could not start the desktop host: ${errorMessage(error)}`);
+      await this.failStart(rt, `Could not start the desktop host: ${errorText(error)}`);
       return;
     }
 
@@ -1834,10 +1835,6 @@ function needsInstall(host: DesktopHostStatus): boolean {
 
 function clampThreads(threads: number, parallelism: number): number {
   return Math.min(Math.max(1, Math.round(threads)), Math.max(1, parallelism));
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 /** An app group's leader carries the desktop's X authority path (app-run.sh exports the app's env file). */

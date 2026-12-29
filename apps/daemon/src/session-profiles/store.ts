@@ -77,6 +77,7 @@ import { readTextIfExists, writeProfileFile, writeProfileFileVerified } from "..
 import { readSkillFiles } from "../agent-profile/infra/markdown-items.ts";
 import { copyEntry, copyTree, isMissing } from "../agent-profile/infra/tree.ts";
 import type { PortableMcpServer } from "../agent-profile/adapters/types.ts";
+import { errorText } from "../error-text.ts";
 import { SessionProfileError, sessionProfileErrors as errors } from "./errors.ts";
 import { CHECKOUT_ENTRY, PLUGIN_TREE_CAPS, SKILL_TREE_CAPS, measureTree, normalizeProfileModes, type ZipEntry } from "./files.ts";
 import { PROFILE_DIR_MODE, PROFILE_FILE_MODE, profileLayout, type ProfileLayout } from "./layout.ts";
@@ -234,10 +235,6 @@ interface MutationState {
   afterCommit: (() => Promise<void>)[];
 }
 
-function message(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
 function hasControlChars(value: string): boolean {
   // eslint-disable-next-line no-control-regex
   return /[\u0000-\u001f\u007f]/.test(value);
@@ -334,7 +331,7 @@ export class SessionProfileStore {
       try {
         profiles.push(await this.read(name));
       } catch (error) {
-        listErrors.push({ profileId: name, message: message(error) });
+        listErrors.push({ profileId: name, message: errorText(error) });
       }
     }
     return { profiles, errors: listErrors };
@@ -1018,7 +1015,7 @@ export class SessionProfileStore {
     try {
       text = await readTextIfExists(layout.manifest);
     } catch (error) {
-      throw errors.unreadable(profileId, message(error));
+      throw errors.unreadable(profileId, errorText(error));
     }
     if (text === null) {
       try {
@@ -1032,7 +1029,7 @@ export class SessionProfileStore {
     try {
       file = parseSessionProfileManifest(JSON.parse(text));
     } catch (error) {
-      throw errors.unreadable(profileId, message(error));
+      throw errors.unreadable(profileId, errorText(error));
     }
     if (file.manifest.id !== profileId) throw errors.unreadable(profileId, "its manifest names another profile id.");
     return file;
@@ -1105,7 +1102,7 @@ export class SessionProfileStore {
       const { frontmatter, body } = parseMarkdownDocument(text);
       return { frontmatter, body };
     } catch (error) {
-      throw errors.invalidItem(`The item's file does not parse: ${message(error)}`);
+      throw errors.invalidItem(`The item's file does not parse: ${errorText(error)}`);
     }
   }
 
@@ -1244,7 +1241,7 @@ export class SessionProfileStore {
         try {
           parseMarkdownDocument(text);
         } catch (error) {
-          throw errors.invalidItem(`The frontmatter cannot be written: ${message(error)}`);
+          throw errors.invalidItem(`The frontmatter cannot be written: ${errorText(error)}`);
         }
         await mkdir(draft.kind === "skill" ? layout.skillDir(id) : layout.commandsDir, { recursive: true, mode: PROFILE_DIR_MODE });
         if (!existing) state.rollback.push(() => rm(draft.kind === "skill" ? layout.skillDir(id) : path, { recursive: true, force: true }));

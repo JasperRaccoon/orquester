@@ -30,6 +30,7 @@ import type { MachineProblem } from "@orquester/api";
 
 import type { BoxConnection, BoxHostForward } from "../../boxes/contracts.ts";
 import { parseProxyTarget, tailnetUrl, type ProxyTarget } from "../../boxes/tailscale/local.ts";
+import { errorText } from "../../error-text.ts";
 import type { DeviceDirectStream } from "../host.ts";
 import { execRemote } from "../hosts/box/remote.ts";
 import { controlToken, signStreamTicket, type GateEvents } from "./gate.mjs";
@@ -165,8 +166,6 @@ export function parseGateEvents(value: unknown): GateEvents | null {
     lan: strings(body.lan).filter((ip) => /^\d{1,3}(\.\d{1,3}){3}$/.test(ip))
   };
 }
-
-const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 export class DirectStreamGate {
   private readonly events = new EventEmitter();

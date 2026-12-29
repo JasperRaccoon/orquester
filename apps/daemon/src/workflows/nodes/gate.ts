@@ -13,6 +13,7 @@
 import { choiceHandle, isGateWaiting, WORKFLOW_LIMITS, type GateBlockConfig, type WorkflowGateState } from "@orquester/api";
 
 import { listSessions } from "../../chat-client/index.ts";
+import { errorText } from "../../error-text.ts";
 import type { NodeExecutionContext, NodeExecutor, NodeResult } from "../contracts.ts";
 import { runReviewer, GateSettledError, type ReviewerDecider } from "../gates/decider-agent.ts";
 import { deliverToLauncher, type LauncherDelivery } from "../gates/launcher.ts";
@@ -52,10 +53,6 @@ type RoundOutcome = { kind: "change"; byDecider: boolean } | { kind: "deadline" 
 
 function reviewerLabel(decider: ReviewerDecider): string {
   return `Reviewer agent (${decider.chain[0]?.agent ?? "agent"})`;
-}
-
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 function minutesText(ms: number): string {
