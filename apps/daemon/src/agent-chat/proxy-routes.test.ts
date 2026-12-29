@@ -915,7 +915,6 @@ const promptsPage = {
   indexed: true
 } satisfies ThreadPromptsResponse;
 
-
 test("a prompts read forwards before/limit verbatim, and only those, and passes the page through", async () => {
   const h = await makeHarness({ t1: tab("t1") });
   answers(h.host, 200, promptsPage);
