@@ -21,6 +21,7 @@ import { mkdir, readdir, readFile, realpath, rename, rm, writeFile } from "node:
 import { basename, join, sep } from "node:path";
 import type { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
+import timers from "node:timers/promises";
 
 import {
   deviceKey,
@@ -445,7 +446,7 @@ export class VphoneDeviceHost implements DeviceHost {
         last = errorText(error);
       }
       if (Date.now() >= deadline) throw new Error(`vphoned did not answer in time (${last})`);
-      await waitMs(interval, signal);
+      await timers.setTimeout(interval, undefined, { signal }).catch(() => undefined);
     }
   }
 
@@ -804,18 +805,6 @@ function parseScreen(result: Record<string, unknown>): { width: number; height: 
     height /= scale;
   }
   return { width: Math.round(Math.min(width, height)), height: Math.round(Math.max(width, height)), scale };
-}
-
-function waitMs(ms: number, signal: AbortSignal): Promise<void> {
-  return new Promise((resolve) => {
-    const timer = setTimeout(done, ms);
-    function done() {
-      clearTimeout(timer);
-      signal.removeEventListener("abort", done);
-      resolve();
-    }
-    signal.addEventListener("abort", done, { once: true });
-  });
 }
 
 function errorText(error: unknown): string {
