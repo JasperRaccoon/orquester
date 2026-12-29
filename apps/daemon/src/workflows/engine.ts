@@ -103,6 +103,7 @@ import {
   jsonText,
   maxTriesOf,
   outputPreview,
+  filteredSecretExpressions,
   ownRedactSecrets,
   publicBlock,
   publicRun,
@@ -903,6 +904,10 @@ export function createWorkflowEngine(opts: WorkflowEngineOptions): WorkflowRunti
       expressionContext: () => baseContext(a, node.id, attempt, branch),
       secrets: a.secrets,
       redactSecrets: a.redactSecrets,
+      ownRedactSecrets: (template) => {
+        if (template !== undefined) redactTemplate(a, template);
+        return ownRedactSecrets(a.def, a.secrets, a.run.secretExpressions);
+      },
       setWaitingOn: async (waitingOn) => {
         // Stopped (or finalized): nothing more reaches disk, so the executor must not go on to a
         // side effect nobody recorded — the next engine resumes from what run.json last held.
@@ -2076,6 +2081,19 @@ export function createWorkflowEngine(opts: WorkflowEngineOptions): WorkflowRunti
     return union;
   };
 
+  /** Redacts what the filters of `template` make of the run's secrets too. The run's next save, before the text is sent, records it. */
+  const redactTemplate = (a: ActiveRun, template: string): void => {
+    const known = a.run.secretExpressions ?? [];
+    const added = [...new Set(filteredSecretExpressions(template))].filter((expression) => !known.includes(expression));
+    if (added.length === 0) return;
+    a.run.secretExpressions = [...known, ...added];
+    const union = ownRedactSecrets(a.def, a.secrets, a.run.secretExpressions);
+    addParentSecrets(union, a.redactSecrets);
+    a.redactSecrets = union;
+    a.redactor = createRedactor(union);
+    markDirty(a);
+  };
+
   const baseRun = (workflow: Workflow, runId: string, spec: RunSpec, now: string, redactor: SecretRedactor): PersistedRun => {
     const run: PersistedRun = {
       version: 1,
@@ -2639,7 +2657,7 @@ export function createWorkflowEngine(opts: WorkflowEngineOptions): WorkflowRunti
         if (ids.some((id) => typeof id !== "string" || !WORKFLOW_GRAPH_ID_PATTERN.test(id))) throw new Error("malformed block id");
         run.blocks = Object.assign(Object.create(null) as PersistedRun["blocks"], run.blocks);
         const secrets = opts.secrets.resolve(run.workflowId);
-        a = newActive(run, secrets, ownRedactSecrets(run.definition, secrets));
+        a = newActive(run, secrets, ownRedactSecrets(run.definition, secrets, run.secretExpressions));
       } catch (error) {
         logger.warn("workflow run cannot be resumed", { runId: run.id, error: errorMessage(error) });
         run.status = "interrupted";

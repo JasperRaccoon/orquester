@@ -5,7 +5,7 @@
 // send (its template, its prompt, the pending input, the command body) in its `WaitingOn` BEFORE the
 // POST, so a restart re-sends the same text — and `WaitingOn` lands in `run.json` unredacted. So the
 // block never keeps a secret's value in that state: every occurrence of a secret value, or of a text
-// the workflow's own filters make of one (the engine redactor's own matching — ≥ 4 characters, longest
+// the run's own templates make of one (the engine redactor's own matching — ≥ 4 characters, longest
 // value first, one pass), is replaced by a marker naming the secret (or, for a filtered one, the
 // expression: `secrets.X | json`), `<NAME>` (Unicode private-use code points, which no prompt, git
 // status or `{variable}` produces), and the value is put back only in the body actually POSTed.
@@ -15,9 +15,8 @@
 // Unlike `«secret:NAME»`, the marker is reversible without ambiguity: a prompt can quote the
 // redactor's placeholder text, but not a private-use pair.
 
-import { evaluateExpression, expressionValueToText, singleExpression, type TemplateExpression, type Workflow } from "@orquester/api";
+import { evaluateExpression, expressionValueToText, singleExpression, type TemplateExpression } from "@orquester/api";
 
-import { ownRedactSecrets } from "../run-context.ts";
 import { createRedactor } from "../sandbox/redact.ts";
 
 const OPEN = "";
@@ -33,10 +32,10 @@ export function secretExpressionMarker(expr: TemplateExpression): string {
   return secretMarker(expr.filters.length === 0 ? String(expr.path[0]) : expr.source);
 }
 
-/** Every secret value, and every text `workflow`'s filters make of one, replaced by its marker; already-protected state stays protected. */
-export function protectSecrets(text: string, secrets: Readonly<Record<string, string>>, workflow: Pick<Workflow, "nodes">): string {
+/** Every text of `redacted` (`NodeExecutionContext.ownRedactSecrets`) replaced by its marker; already-protected state stays protected. */
+export function protectSecrets(text: string, secrets: Readonly<Record<string, string>>, redacted: Readonly<Record<string, string>>): string {
   if (!text) return text;
-  const redactor = createRedactor(ownRedactSecrets(workflow, secrets));
+  const redactor = createRedactor(redacted);
   // The executor protects each persisted stage. A marker's name may itself be another secret's
   // value: preserve existing markers rather than nesting a new marker inside one.
   return text.split(MARKER).map((part, index) => {

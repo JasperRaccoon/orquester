@@ -61,8 +61,8 @@ use orq_workflows_2::workflows::loops::state::{
 };
 use orq_workflows_2::workflows::run_context::{
     ChildRunUnknownError, DEFAULT_ENGINE_LIMITS, EngineStoppedError, WaitNotSavedError, WorkflowEngineError, add_parent_secrets,
-    block_timeout_ms, is_finished_block_status, json_text, max_tries_of, output_preview, own_redact_secrets, public_block, public_run,
-    retry_delay_ms, sleep_until, to_run_summary,
+    block_timeout_ms, filtered_secret_expressions, is_finished_block_status, json_text, max_tries_of, output_preview, own_redact_secrets,
+    public_block, public_run, retry_delay_ms, sleep_until, to_run_summary,
 };
 // Gates, parked runs: their logic lives in gates/*; the hooks here are marked "gates:".
 use orq_workflows_gates_1::workflows::gates::host::{
@@ -618,6 +618,29 @@ async fn write_run(run_store: Rc<dyn RunStore>, logger: Rc<dyn WorkflowLogger>, 
 }
 
 impl ActiveRun {
+    /// See [`NodeExecutionHost::own_redact_secrets`].
+    fn own_redact_secrets(&self) -> IndexMap<String, String> {
+        own_redact_secrets(&self.def, &self.secrets, self.run.borrow().secret_expressions.as_deref())
+    }
+    /// Redacts what the filters of `template` make of the run's secrets too; false when it adds none. The run's next save, before the text
+    /// is sent, records it.
+    fn redact_template(&self, template: &str) -> bool {
+        {
+            let mut run = self.run.borrow_mut();
+            let known = run.secret_expressions.clone().unwrap_or_default();
+            let all: IndexSet<String> = known.iter().cloned().chain(filtered_secret_expressions(template)).collect();
+            if all.len() == known.len() {
+                return false;
+            }
+            run.secret_expressions = Some(all.into_iter().collect());
+        }
+        let mut union = self.own_redact_secrets();
+        add_parent_secrets(&mut union, &self.redact_secrets.borrow());
+        self.redactor.replace(create_redactor(&union));
+        self.redact_secrets.replace(Rc::new(union));
+        true
+    }
+
     fn new(run: PersistedRun, secrets: IndexMap<String, String>, redact_secrets: IndexMap<String, String>) -> Self {
         let def = run.definition.clone();
         let nodes: IndexMap<String, Rc<WorkflowNode>> =
@@ -1069,6 +1092,13 @@ impl NodeExecutionHost for NodeHost {
 
     fn expression_context(&self) -> ExpressionContext {
         self.context()
+    }
+
+    fn own_redact_secrets(&self, template: Option<&str>) -> IndexMap<String, String> {
+        if template.is_some_and(|template| self.a.redact_template(template)) {
+            self.engine.mark_dirty(&self.a, None);
+        }
+        self.a.own_redact_secrets()
     }
 
     async fn set_waiting_on(&self, waiting_on: Option<WaitingOn>) -> Result<()> {
@@ -3177,7 +3207,7 @@ impl WorkflowRuntimeEngine {
             return Err(ChildRunUnknownError::new(format!("A run with id \"{run_id}\" is already being started.")).into());
         }
         let secrets = self.opts.secrets.resolve(&workflow.id);
-        let redact_secrets = self.chain_secrets(&own_redact_secrets(&workflow, &secrets), spec.parent_run_id.as_deref());
+        let redact_secrets = self.chain_secrets(&own_redact_secrets(&workflow, &secrets, None), spec.parent_run_id.as_deref());
         let redactor = create_redactor(&redact_secrets);
         let mut seeds = self.build_seeds(&workflow, &spec, &run_id, &*redactor).await?;
 
@@ -3544,7 +3574,7 @@ impl WorkflowRuntimeEngine {
             return None;
         }
         let secrets = self.opts.secrets.resolve(&run.workflow_id);
-        let redact_secrets = own_redact_secrets(&run.definition, &secrets);
+        let redact_secrets = own_redact_secrets(&run.definition, &secrets, run.secret_expressions.as_deref());
         let a = Rc::new(ActiveRun::new(run, secrets, redact_secrets));
         // Blocks a newer definition shape may lack: make sure every executable node has a state.
         let mut states = Vec::new();

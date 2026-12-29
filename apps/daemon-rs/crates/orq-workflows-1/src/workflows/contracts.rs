@@ -26,7 +26,7 @@ use orq_contracts_1::mcp::daemon_api_contract::DaemonApi;
 use rt::abort::AbortSignal;
 use rt::date::Date;
 use rt::events::Subscription;
-use rt::serde_ext::{AsRead, lenient, lenient_map_opt, lenient_vec};
+use rt::serde_ext::{AsRead, lenient, lenient_list, lenient_map_opt, lenient_vec};
 use rt::{ErrorClass, LocalBoxFuture, Promise, Result, json};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -631,6 +631,10 @@ pub struct PersistedRun {
     /// same phase twice. Engine bookkeeping, never on the wire.
     #[serde(default, deserialize_with = "lenient_map_opt", skip_serializing_if = "Option::is_none")]
     pub gate_notices: Option<IndexMap<String, String>>,
+    /// The expressions that filter a secret in the saved prompts this run rendered (`secrets.X | upper`): no definition holds them, and
+    /// the run, its children and its logs redact what they make.
+    #[serde(default, deserialize_with = "lenient_list", skip_serializing_if = "Option::is_none")]
+    pub secret_expressions: Option<Vec<String>>,
     /// The record this run was read from, when these fields do not say all of it (another version's): written back with it.
     #[serde(skip)]
     pub as_read: Option<Rc<AsRead>>,
@@ -651,12 +655,12 @@ impl PartialEq for RunKeys {
 
 /// A run's keys in the order the engine sets them, for the ones set in one go.
 #[rustfmt::skip]
-const RUN_KEYS: [&str; 45] = [
+const RUN_KEYS: [&str; 46] = [
     "version", "id", "workflowId", "workflowName", "status", "trigger", "test", "queuedAt", "definition", "triggerPayload",
     "blocks", "takenEdges", "deadEdges", "depth", "parentRunId", "retryOf", "fromNodeId", "testNodeOnly", "usePinned", "startedBy",
     "queuedFor", "subWorkflows", "parentAttempt", "startedAt", "tempProject", "projectPath", "loopCounters", "parkedMs",
     "loopLimits", "current", "parked", "parkedSince", "gates", "pendingGates", "pendingPersonGates", "gateNotices", "finalOutputNodeId",
-    "finalOutput", "endedAt", "durationMs", "skipReason", "skipDetail", "error", "errorKind", "seededOutputs",
+    "finalOutput", "endedAt", "durationMs", "skipReason", "skipDetail", "error", "errorKind", "seededOutputs", "secretExpressions",
 ];
 rt::extends!(PersistedRun.summary: WorkflowRunSummary);
 fn shared_definition<'de, D: Deserializer<'de>>(from: D) -> std::result::Result<Rc<Workflow>, D::Error> {
@@ -687,6 +691,7 @@ impl PersistedRun {
             "parked" => self.parked.is_some(),
             "parkedSince" => self.parked_since.is_some(),
             "gateNotices" => self.gate_notices.is_some(),
+            "secretExpressions" => self.secret_expressions.is_some(),
             "finalOutputNodeId" => self.final_output_node_id.is_some(),
             "finalOutput" => self.final_output.is_some(),
             "endedAt" => self.ended_at.is_some(),
@@ -760,6 +765,7 @@ impl PersistedRun {
             sub_workflows: None,
             parent_attempt: None,
             gate_notices: None,
+            secret_expressions: None,
             as_read: None,
             keys: RunKeys::default(),
         }
@@ -1008,6 +1014,9 @@ pub trait NodeExecutionHost {
     fn expression_context(&self) -> ExpressionContext;
     /// Persist what the block waits on BEFORE the side effect. `None` clears.
     async fn set_waiting_on(&self, waiting_on: Option<WaitingOn>) -> Result<()>;
+    /// What the run redacts of its own, by name: its secrets, and the texts its templates' filters make of them. `template`: one the
+    /// definition does not hold (a saved prompt's body), redacted from here on.
+    fn own_redact_secrets(&self, template: Option<&str>) -> IndexMap<String, String>;
     /// Live fields for the run view (throttled broadcast; persisted).
     fn update(&self, patch: NodeRunPatch);
     /// `<runsDir>/<runId>/nodes/<nodeId>/<attempt>/`
@@ -1139,6 +1148,10 @@ impl NodeExecutionContext {
     /// See [`NodeExecutionHost::set_waiting_on`].
     pub async fn set_waiting_on(&self, waiting_on: Option<WaitingOn>) -> Result<()> {
         self.host.set_waiting_on(waiting_on).await
+    }
+    /// See [`NodeExecutionHost::own_redact_secrets`].
+    pub fn own_redact_secrets(&self, template: Option<&str>) -> IndexMap<String, String> {
+        self.host.own_redact_secrets(template)
     }
     /// See [`NodeExecutionHost::update`].
     pub fn update(&self, patch: NodeRunPatch) {

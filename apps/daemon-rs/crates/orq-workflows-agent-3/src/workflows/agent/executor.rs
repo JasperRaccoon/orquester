@@ -1248,6 +1248,7 @@ impl AgentBlockRun {
             Ok(source) => source,
             Err(message) => return Some(message),
         };
+        self.ctx.own_redact_secrets(Some(&source));
         let rendered = render_expressions(&source, &self.ctx, &secret_expression_marker);
         // A later loop pass: the loop's header, feedback and (a new chat) the previous pass, around it.
         let mode = self.st.loop_mode.unwrap_or(LoopTurnMode::New);
@@ -1400,7 +1401,7 @@ impl AgentBlockRun {
 
     /// A text as the state may keep it: every secret value as its marker.
     fn protect(&self, text: &str) -> String {
-        protect_secrets(text, &self.ctx.secrets, &self.ctx.workflow)
+        protect_secrets(text, &self.ctx.secrets, &self.ctx.own_redact_secrets(None))
     }
 
     async fn persist(&self) -> Result<()> {

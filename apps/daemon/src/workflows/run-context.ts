@@ -258,13 +258,37 @@ function filteredSecretTexts(template: string, secrets: Readonly<Record<string, 
   return texts;
 }
 
-/** What a run of `workflow` redacts of its own: its secrets, and the texts its blocks' templates make of them. */
-export function ownRedactSecrets(workflow: Pick<Workflow, "nodes">, secrets: Readonly<Record<string, string>>): Record<string, string> {
+/** The expressions of `template` that filter a secret (`secrets.X | upper`), as written. */
+export function filteredSecretExpressions(template: string): string[] {
+  return parseTemplate(template).segments.flatMap((expr) =>
+    expr.kind === "expr" && expr.root === "secrets" && expr.filters.length > 0 ? [expr.source] : []
+  );
+}
+
+/**
+ * What a run of `workflow` redacts of its own: its secrets, and the texts its blocks' templates and
+ * `expressions` (`PersistedRun.secretExpressions`) make of them. Reads a damaged definition as far as it can.
+ */
+export function ownRedactSecrets(
+  workflow: Pick<Workflow, "nodes"> | undefined,
+  secrets: Readonly<Record<string, string>>,
+  expressions?: readonly string[]
+): Record<string, string> {
   const own = Object.create(null) as Record<string, string>;
-  for (const node of workflow.nodes) {
-    for (const field of nodeTemplateFields(node)) Object.assign(own, filteredSecretTexts(field.value, secrets));
+  for (const node of Array.isArray(workflow?.nodes) ? workflow.nodes : []) {
+    for (const field of readableTemplateFields(node)) Object.assign(own, filteredSecretTexts(field.value, secrets));
   }
+  for (const expression of Array.isArray(expressions) ? expressions : []) Object.assign(own, filteredSecretTexts(`{{ ${expression} }}`, secrets));
   return Object.assign(own, secrets);
+}
+
+/** A stored block's template fields; none for one whose config cannot be read. */
+function readableTemplateFields(node: WorkflowNode): ReturnType<typeof nodeTemplateFields> {
+  try {
+    return nodeTemplateFields(node);
+  } catch {
+    return [];
+  }
 }
 
 // ---------------------------------------------------------------------------

@@ -4,8 +4,8 @@
 //!
 //! An agent block's prompt may carry `{{ secrets.X }}`, and the block persists what it is about to send (its template, its prompt, the pending
 //! input, the command body) in its `WaitingOn` BEFORE the POST, so a restart re-sends the same text, and `WaitingOn` lands in `run.json`
-//! unredacted. So the block never keeps a secret's value in that state: every occurrence of a secret value, or of a text the workflow's own
-//! filters make of one (the engine redactor's own matching: ≥ 4 characters, longest value first, one pass), is replaced by a marker naming the
+//! unredacted. So the block never keeps a secret's value in that state: every occurrence of a secret value, or of a text the run's own
+//! templates make of one (the engine redactor's own matching: ≥ 4 characters, longest value first, one pass), is replaced by a marker naming the
 //! secret (or, for a filtered one, the expression: `secrets.X | json`), `\u{E000}<NAME>\u{E001}` (Unicode private-use code points, which no
 //! prompt, git status or `{variable}` produces), and the value is put back only in the body actually POSTed. A resumed `creating` / `sending`
 //! therefore re-sends the real values, read from the run's secrets at that moment. A marker naming a secret that no longer exists is sent as
@@ -15,10 +15,9 @@
 //! pair.
 use indexmap::IndexMap;
 use orq_api_5::api_pkg::{
-    ExpressionContext, ExpressionRoot, TemplateExpression, Workflow, evaluate_expression, expression_value_to_text, single_expression,
+    ExpressionContext, ExpressionRoot, TemplateExpression, evaluate_expression, expression_value_to_text, single_expression,
 };
 use orq_root_3::workflows::sandbox::redact::create_redactor;
-use orq_workflows_2::workflows::run_context::own_redact_secrets;
 use rt::regex::Regex;
 
 const OPEN: char = '\u{E000}';
@@ -40,12 +39,12 @@ pub fn secret_expression_marker(expr: &TemplateExpression) -> String {
     }
 }
 
-/// Every secret value, and every text `workflow`'s filters make of one, replaced by its marker; already-protected state stays protected.
-pub fn protect_secrets(text: &str, secrets: &IndexMap<String, String>, workflow: &Workflow) -> String {
+/// Every text of `redacted` (`NodeExecutionContext::own_redact_secrets`) replaced by its marker; already-protected state stays protected.
+pub fn protect_secrets(text: &str, secrets: &IndexMap<String, String>, redacted: &IndexMap<String, String>) -> String {
     if text.is_empty() {
         return String::new();
     }
-    let redactor = create_redactor(&own_redact_secrets(workflow, secrets));
+    let redactor = create_redactor(redacted);
     let mut out = String::with_capacity(text.len());
     let protect = |out: &mut String, part: &str| {
         let mut at = 0;

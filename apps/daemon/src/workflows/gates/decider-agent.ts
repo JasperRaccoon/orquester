@@ -93,6 +93,7 @@ export async function runReviewer(input: ReviewerRunInput): Promise<NodeResult> 
     expressionContext,
     secrets: ctx.secrets,
     redactSecrets: ctx.redactSecrets,
+    ownRedactSecrets: (template) => ctx.ownRedactSecrets(template),
     setWaitingOn: async (waitingOn) => {
       if (input.settled()) throw new GateSettledError();
       if (waitingOn === undefined) return input.persist(undefined);

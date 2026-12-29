@@ -242,6 +242,11 @@ export interface PersistedRun extends Omit<WorkflowRun, "blocks"> {
    * a restart never pushes the same phase twice. Engine bookkeeping, never on the wire.
    */
   gateNotices?: Record<string, string>;
+  /**
+   * The expressions that filter a secret in the saved prompts this run rendered (`secrets.X | upper`):
+   * no definition holds them, and the run, its children and its logs redact what they make.
+   */
+  secretExpressions?: string[];
 }
 
 export interface RunStore {
@@ -394,6 +399,11 @@ export interface NodeExecutionContext<T extends WorkflowNodeType = WorkflowNodeT
   secrets: Record<string, string>;
   /** What the run redacts, by name: its secrets, the texts its templates' filters make of them, and those of the runs above it. */
   redactSecrets: Record<string, string>;
+  /**
+   * What the run redacts of its own, by name: its secrets, and the texts its templates' filters make of
+   * them. `template`: one the definition does not hold (a saved prompt's body), redacted from here on.
+   */
+  ownRedactSecrets(template?: string): Record<string, string>;
   /** Present when resuming after a restart. */
   resumeFrom?: WaitingOn;
   /** Set from a block's second pass on: the loop that ran it again. */

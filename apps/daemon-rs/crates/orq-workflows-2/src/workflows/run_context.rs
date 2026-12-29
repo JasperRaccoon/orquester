@@ -313,10 +313,21 @@ fn filtered_secret_texts(template: &str, secrets: &IndexMap<String, String>) -> 
     texts
 }
 
-/// What a run of `workflow` redacts of its own: its secrets, and the texts its blocks' templates make of them.
-pub fn own_redact_secrets(workflow: &Workflow, secrets: &IndexMap<String, String>) -> IndexMap<String, String> {
-    let fields = workflow.nodes.iter().flat_map(node_template_fields);
-    let mut own: IndexMap<_, _> = fields.flat_map(|field| filtered_secret_texts(&field.value, secrets)).collect();
+/// The expressions of `template` that filter a secret (`secrets.X | upper`), as written.
+pub fn filtered_secret_expressions(template: &str) -> Vec<String> {
+    let expressions = parse_template(template).segments.into_iter().filter_map(|segment| match segment {
+        TemplateSegment::Expr(expr) if expr.root == ExpressionRoot::Secrets && !expr.filters.is_empty() => Some(expr.source),
+        _ => None,
+    });
+    expressions.collect()
+}
+
+/// What a run of `workflow` redacts of its own: its secrets, and the texts its blocks' templates and `expressions`
+/// ([`PersistedRun::secret_expressions`]) make of them. Reads a damaged definition as far as it can.
+pub fn own_redact_secrets(workflow: &Workflow, secrets: &IndexMap<String, String>, expressions: Option<&[String]>) -> IndexMap<String, String> {
+    let fields = workflow.nodes.iter().flat_map(node_template_fields).map(|field| field.value);
+    let saved = expressions.unwrap_or_default().iter().map(|expression| format!("{{{{ {expression} }}}}"));
+    let mut own: IndexMap<_, _> = fields.chain(saved).flat_map(|template| filtered_secret_texts(&template, secrets)).collect();
     own.extend(secrets.clone());
     own
 }

@@ -8,6 +8,7 @@
 //! pass the reviewer gets the gate's `ctx.loop`, so the loop's session option applies.
 use super::prompts::{reviewer_prompt, reviewer_reminder};
 use async_trait::async_trait;
+use indexmap::IndexMap;
 use orq_api_5::api_pkg::{
     AgentChainEntry, AgentPrompt, ExpressionContext, ExpressionNodeState, RenderResult, RenderValueResult, WORKFLOW_LIMITS, WorkflowGateState,
     WorkflowNode,
@@ -158,6 +159,9 @@ impl NodeExecutionHost for ReviewerHost {
             Some(other) => return Err(Error::new(format!("The reviewer agent recorded a \"{}\" wait.", other.kind()))),
         };
         (self.0.persist)(wait).await
+    }
+    fn own_redact_secrets(&self, template: Option<&str>) -> IndexMap<String, String> {
+        self.0.ctx.own_redact_secrets(template)
     }
     fn update(&self, patch: NodeRunPatch) {
         if (self.0.settled)() {

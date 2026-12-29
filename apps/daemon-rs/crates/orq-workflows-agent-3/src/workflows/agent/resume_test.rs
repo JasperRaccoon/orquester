@@ -3,7 +3,9 @@
 //! Resumability: a daemon restart at EVERY phase of the agent block — the executor persisted its `WaitingOn` and died before (or right
 //! after) the side effect — resumes correctly with a new executor, and a re-posted command is deduplicated by the host's receipts (same commandId).
 use super::*;
-use crate::workflows::agent::testing::fake_context::{CrashAt, FakeContext, SimulatedCrash, account, agent_node, test_workflow};
+use crate::workflows::agent::testing::fake_context::{
+    CrashAt, FakeContext, FakePromptsOptions, SimulatedCrash, account, agent_node, fake_prompts, test_workflow,
+};
 use crate::workflows::agent::testing::scenario::{PickResume, RestartOptions, RestartedRun, RunOptions, Scenario, ScenarioOptions, error_of, output_of};
 use indexmap::IndexMap;
 use orq_api_5::api_pkg::{AgentAccount, AgentAccountAgent, Workflow};
@@ -11,6 +13,7 @@ use orq_api_agent_chat_13::api_pkg::agent_chat::{
     AgentChatGoalSummary, AgentGoalStatus, ChatBusySwitchGoal, ChatBusySwitchState, ChatBusySwitchStep,
 };
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonMethod, DaemonRequestOptions};
+use orq_workflows_1::workflows::contracts::SavedPromptBody;
 use orq_workflows_agent_1::workflows::agent::testing::fake_chat_host::{AccountSteps, FakeBehaviour, FakeChatHost, FakeCommand, ProviderStep, by_account};
 use std::cell::Cell;
 
@@ -365,6 +368,25 @@ async fn a_handoff_prompt_carrying_the_secret() {
     let handoff = sc.host.turn_log.borrow().iter().find(|t| t.ref_id == "codex").unwrap().input.clone();
     assert!(handoff.starts_with(&format!("Use {SECRET}. {}\n", SECRET.to_uppercase())), "{handoff}");
     assert!(handoff.contains(&used), "{handoff}");
+}
+
+/// a secret filtered inside a saved prompt's body is kept out of a handoff's state too
+#[rt::test]
+async fn a_secret_filtered_inside_a_saved_prompts_body() {
+    let said = format!("I used {}", SECRET.to_uppercase());
+    let behaviour = by([("a1", vec![ProviderStep::say(said.clone()), ProviderStep::limit()]), ("c1", vec![ProviderStep::say("codex done")])]);
+    let body = SavedPromptBody { title: "Deploy".into(), body: "Use {{ secrets.API_TOKEN | upper }}.".into() };
+    let prompts = fake_prompts(FakePromptsOptions { saved: IndexMap::from([("p1".to_owned(), body)]), ..Default::default() });
+    let options =
+        ScenarioOptions { accounts: Some(alpha_and_codex()), behaviour: Some(behaviour), prompts: Some(prompts), ..Default::default() };
+    let sc = Scenario::new(options);
+    let wf = one(json!({ "chain": chain(), "prompt": { "kind": "saved", "promptId": "p1" } }));
+    let run = sc.run(&wf, "n1", RunOptions { secrets: secrets(&[("API_TOKEN", SECRET)]), ..Default::default() }).await.unwrap();
+    assert_eq!(output_of(&run.result).text, "codex done");
+    for persisted in run.fc.persisted.borrow().iter() {
+        assert!(!json::stringify(&json::to_value(persisted)).to_lowercase().contains(SECRET));
+    }
+    assert!(sc.host.turn_log.borrow().iter().find(|t| t.ref_id == "codex").unwrap().input.contains(&said));
 }
 
 /// a marker for a secret that no longer exists is sent as nothing

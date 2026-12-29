@@ -8,7 +8,7 @@ import type { AgentChainEntry } from "@orquester/api";
 import type { WaitingOn } from "../contracts.ts";
 import type { AgentPhase } from "./executor.ts";
 import { byAccount, type FakeBehaviour } from "./testing/fake-chat-host.ts";
-import { account, agentNode, SimulatedCrash, testWorkflow } from "./testing/fake-context.ts";
+import { account, agentNode, fakePrompts, SimulatedCrash, testWorkflow } from "./testing/fake-context.ts";
 import { errorOf, outputOf, Scenario } from "./testing/scenario.ts";
 import { revealSecrets } from "./secret-text.ts";
 
@@ -211,6 +211,23 @@ test("a handoff prompt carrying the secret keeps it out of the state and sends t
   const handoff = sc.host.turnLog.find((t) => t.refId === "codex")!.input;
   assert.ok(handoff.startsWith(`Use ${SECRET}. ${SECRET.toUpperCase()}\n`), handoff);
   assert.ok(handoff.includes(`I used ${SECRET.toUpperCase()}`), handoff);
+});
+
+test("a secret filtered inside a saved prompt's body is kept out of a handoff's state too", async () => {
+  const said = `I used ${SECRET.toUpperCase()}`;
+  const sc = new Scenario({
+    accounts: [CLAUDE[0]!, ...CODEX],
+    behaviour: byAccount({ a1: [{ kind: "say", text: said }, { kind: "limit" }], c1: [{ kind: "say", text: "codex done" }] }),
+    prompts: fakePrompts({ saved: { p1: { title: "Deploy", body: "Use {{ secrets.API_TOKEN | upper }}." } } })
+  });
+  const chain: AgentChainEntry[] = [
+    { agent: "claude", model: "opus", accounts: { ...FIXED } },
+    { agent: "codex", model: "gpt-5", accounts: { ...FIXED } }
+  ];
+  const { result, fc } = await sc.run(testWorkflow([agentNode("n1", { chain, prompt: { kind: "saved", promptId: "p1" } })]), "n1", { secrets: { API_TOKEN: SECRET } });
+  assert.equal(outputOf(result).text, "codex done");
+  for (const persisted of fc.persisted) assert.ok(!JSON.stringify(persisted ?? null).toLowerCase().includes(SECRET));
+  assert.ok(sc.host.turnLog.find((t) => t.refId === "codex")!.input.includes(said));
 });
 
 test("a marker for a secret that no longer exists is sent as nothing", () => {

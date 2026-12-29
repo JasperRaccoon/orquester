@@ -178,6 +178,38 @@ describe("engine: resume after a restart", () => {
     assert.equal((await blockOf(second, runId!, "S")).output, "given «secret:KEY | upper»");
   });
 
+  test("a secret a saved prompt filters stays redacted after a restart, in the run and in a child it starts", async () => {
+    const env = restartable([
+      workflow(
+        "p",
+        [T(), node("A", "code"), node("W", "wait", { kind: "duration", minutes: 1 }), node("S", "workflow", { workflowId: "c" })],
+        [edge("T", "A"), edge("A", "W"), edge("W", "S")]
+      ),
+      workflow("c", [T(), node("X", "code")], [edge("T", "X")])
+    ]);
+    await env.shared.secrets.set("KEY", "s3cret-key", "p");
+    const said: NodeResult = { status: "succeeded", output: "used S3CRET-KEY" };
+    const code = scripted("code", {
+      A: (ctx) => {
+        ctx.ownRedactSecrets("Use {{ secrets.KEY | upper }}");
+        return said;
+      },
+      X: () => said
+    });
+    const first = env.boot({ code });
+    const { runId } = await first.engine.run("p", {});
+    await flush();
+    assert.equal((await blockOf(first, runId!, "A")).output, "used «secret:KEY | upper»");
+    await first.engine.stop();
+
+    const second = env.boot({ code });
+    await second.engine.resume();
+    await env.shared.clock.advance(60_000);
+    await second.engine.waitForRun(runId!);
+    assert.equal(childOf(env.shared.runStore, runId!, "S").blocks.X!.output, "used «secret:KEY | upper»");
+    assert.equal((await blockOf(second, runId!, "S")).output, "used «secret:KEY | upper»");
+  });
+
   test("a child run is re-subscribed by its parent", async () => {
     const env = restartable([
       workflow("p", [T(), node("S", "workflow", { workflowId: "c" }), node("After", "code")], [edge("T", "S"), edge("S", "After")]),

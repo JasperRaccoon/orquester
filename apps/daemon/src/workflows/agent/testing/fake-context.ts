@@ -24,6 +24,7 @@ import type {
   WaitingOn,
   WorkflowLogger
 } from "../../contracts.ts";
+import { filteredSecretExpressions, ownRedactSecrets } from "../../run-context.ts";
 import { cooldownKey } from "../families.ts";
 import type { FakeChatHost } from "./fake-chat-host.ts";
 import type { FakeClock } from "./fake-clock.ts";
@@ -158,6 +159,7 @@ export function createFakeContext(opts: FakeContextOptions): FakeContext {
   const updates: Partial<WorkflowBlockRun>[] = [];
   const controller = new AbortController();
   const phaseCounts = new Map<string, number>();
+  const expressions: string[] = [];
   const project = { path: "/w/ws/app", name: "app", workspace: "ws", temp: false };
   const nodes: Record<string, { output: unknown; status: string }> = {};
   for (const [name, output] of Object.entries(opts.upstream ?? {})) nodes[name] = { output, status: "succeeded" };
@@ -202,6 +204,10 @@ export function createFakeContext(opts: FakeContextOptions): FakeContext {
     }),
     secrets: opts.secrets ?? {},
     redactSecrets: opts.secrets ?? {},
+    ownRedactSecrets: (template = "") => {
+      expressions.push(...filteredSecretExpressions(template));
+      return ownRedactSecrets(opts.workflow, opts.secrets ?? {}, expressions);
+    },
     ...(opts.resumeFrom ? { resumeFrom: structuredClone(opts.resumeFrom) } : {}),
     async setWaitingOn(waitingOn) {
       const copy = waitingOn === undefined ? undefined : structuredClone(waitingOn);

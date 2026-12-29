@@ -17,6 +17,7 @@ use orq_workflows_1::workflows::contracts::{
     ProjectContext, ProjectOps, PromptRenderInput, PromptRendered, PromptRenderer, SandboxExit, SandboxHandle, SandboxRunner,
     SandboxSpawnRequest, SandboxWaitOptions, SavedPromptBody, UsageReader, WaitingOn, WorkflowLogger, WorkflowStore,
 };
+use orq_workflows_2::workflows::run_context::{filtered_secret_expressions, own_redact_secrets};
 use orq_workflows_agent_1::workflows::agent::families::cooldown_key;
 use orq_workflows_agent_1::workflows::agent::testing::{fake_chat_host::FakeChatHost, fake_clock::FakeClock};
 use rt::abort::AbortController;
@@ -298,6 +299,9 @@ struct FakeHost {
     phase_count: Cell<usize>,
     context: ExpressionContext,
     report: Option<ReportHolder>,
+    workflow: Rc<Workflow>,
+    secrets: Rc<IndexMap<String, String>>,
+    expressions: RefCell<Vec<String>>,
 }
 #[async_trait(?Send)]
 impl NodeExecutionHost for FakeHost {
@@ -316,6 +320,10 @@ impl NodeExecutionHost for FakeHost {
         let reached = persisted.as_agent().is_some_and(|wait| wait.phase == *phase);
         self.phase_count.set(self.phase_count.get() + usize::from(reached));
         if reached && self.phase_count.get() == *occurrence { Err(SimulatedCrash { waiting_on }.into()) } else { Ok(()) }
+    }
+    fn own_redact_secrets(&self, template: Option<&str>) -> IndexMap<String, String> {
+        self.expressions.borrow_mut().extend(filtered_secret_expressions(template.unwrap_or_default()));
+        own_redact_secrets(&self.workflow, &self.secrets, Some(&self.expressions.borrow()))
     }
     fn update(&self, patch: NodeRunPatch) {
         self.updates.borrow_mut().push(patch);
@@ -446,6 +454,7 @@ pub fn create_fake_context(opts: FakeContextOptions) -> FakeContext {
         gates: None,
         logger: silent_logger(),
     };
+    let secrets = Rc::new(run.secrets);
     let fake = FakeHost {
         persisted: persisted.clone(),
         updates: updates.clone(),
@@ -453,6 +462,9 @@ pub fn create_fake_context(opts: FakeContextOptions) -> FakeContext {
         phase_count: Cell::new(0),
         context,
         report: run.report,
+        workflow: workflow.clone(),
+        secrets: secrets.clone(),
+        expressions: RefCell::default(),
     };
     let ctx = NodeExecutionContext {
         run_id,
@@ -461,8 +473,8 @@ pub fn create_fake_context(opts: FakeContextOptions) -> FakeContext {
         attempt: 1,
         signal: controller.signal(),
         project,
-        redact_secrets: Rc::new(run.secrets.clone()),
-        secrets: Rc::new(run.secrets),
+        redact_secrets: secrets.clone(),
+        secrets,
         resume_from: run.resume_from,
         r#loop: None,
         timeout_ms: 240.0 * 60_000.0,

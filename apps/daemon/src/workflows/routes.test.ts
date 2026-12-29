@@ -365,7 +365,7 @@ test("a sub-workflow's log is redacted with the secrets of the runs above it too
   const [parent, child] = [await createWorkflow(h, filtering), await createWorkflow(h, { name: "Child" })];
   await h.secrets.set("KEY", "hunter22", parent.id);
   await h.secrets.set("KEY", "swordfish", child.id);
-  await h.runStore.create(persistedRun(parent, "run-1"));
+  await h.runStore.create(persistedRun(parent, "run-1", { secretExpressions: ["secrets.KEY | json"] }));
   await h.runStore.create(
     persistedRun(child, "run-2", {
       parentRunId: "run-1",
@@ -373,16 +373,51 @@ test("a sub-workflow's log is redacted with the secrets of the runs above it too
       blocks: { c: { nodeId: "c", name: "Run", type: "code", status: "succeeded", attempt: 1 } }
     })
   );
-  await writeFile(join(await h.runStore.attemptDir("run-2", "c", 1), "stdout.log"), "given hunter22 as HUNTER22, own swordfish\n");
+  await writeFile(join(await h.runStore.attemptDir("run-2", "c", 1), "stdout.log"), 'given hunter22 as HUNTER22 and "hunter22", own swordfish\n');
   // A run the index does not list is read from its folder.
   const [listed, unlisted] = [await h.runStore.attemptDir("run-2", "c", 1), await h.runStore.attemptDir("run-3", "c", 1)];
   const runFile = (attempt: string, id: string) => join(attempt.slice(0, attempt.indexOf(id)), id, "run.json");
   await writeFile(runFile(unlisted, "run-3"), (await readFile(runFile(listed, "run-2"), "utf8")).replaceAll("run-2", "run-3"));
-  await writeFile(join(unlisted, "stdout.log"), "given hunter22 as HUNTER22, own swordfish\n");
+  await writeFile(join(unlisted, "stdout.log"), 'given hunter22 as HUNTER22 and "hunter22", own swordfish\n');
   for (const id of ["run-2", "run-3"]) {
     const log = await h.app.inject({ url: workflowRoutes.nodeLog(id, "c") });
-    assert.equal(log.body, "given «secret:KEY (parent)» as «secret:KEY | upper», own «secret:KEY»\n", id);
+    assert.equal(log.body, "given «secret:KEY (parent)» as «secret:KEY | upper» and «secret:KEY | json», own «secret:KEY»\n", id);
   }
+});
+
+test("the log of a run whose stored definition is damaged is still redacted with its raw secrets", async () => {
+  const h = await harness();
+  const workflow = await createWorkflow(h);
+  await h.secrets.set("KEY", "hunter22", workflow.id);
+  const definitions = { "run-1": {}, "run-2": { ...workflow, nodes: [{ id: "s", type: "switch", name: "Route" }] } };
+  for (const [id, definition] of Object.entries(definitions)) {
+    const blocks = { c: { nodeId: "c", name: "Run", type: "code", status: "succeeded", attempt: 1 } } as const;
+    await h.runStore.create(persistedRun(workflow, id, { definition: definition as Workflow, blocks }));
+    await writeFile(join(await h.runStore.attemptDir(id, "c", 1), "stdout.log"), "token hunter22\n");
+    assert.equal((await h.app.inject({ url: workflowRoutes.nodeLog(id, "c") })).body, "token «secret:KEY»\n", id);
+  }
+});
+
+test("a sub-workflow's log is refused once a run above it, or that run's workflow, is gone", async () => {
+  const h = await harness();
+  const [parent, child] = [await createWorkflow(h), await createWorkflow(h, { name: "Child" })];
+  await h.secrets.set("KEY", "hunter22", parent.id);
+  await h.runStore.create(persistedRun(parent, "run-1"));
+  const blocks = { c: { nodeId: "c", name: "Run", type: "code", status: "succeeded", attempt: 1 } } as const;
+  await h.runStore.create(persistedRun(child, "run-2", { parentRunId: "run-1", depth: 1, blocks }));
+  await writeFile(join(await h.runStore.attemptDir("run-2", "c", 1), "stdout.log"), "given hunter22\n");
+  const refused = async (missing: string) => {
+    const log = await h.app.inject({ url: workflowRoutes.nodeLog("run-2", "c") });
+    assert.equal(log.statusCode, 404);
+    const message = `The log of run run-2 cannot be shown: ${missing} is no longer on record, so its secrets cannot be redacted.`;
+    assert.deepEqual(log.json(), { error: { code: "RUN_NOT_FOUND", message } });
+  };
+  assert.equal((await h.app.inject({ url: workflowRoutes.nodeLog("run-2", "c") })).body, "given «secret:KEY»\n");
+  await h.service.delete(parent.id);
+  await h.secrets.deleteForWorkflow(parent.id);
+  await refused("the workflow of run run-1");
+  await h.runStore.deleteForWorkflow(parent.id);
+  await refused("run run-1, which started it,");
 });
 
 test("log follow streams as the file grows and redacts a secret split across writes", async (t) => {

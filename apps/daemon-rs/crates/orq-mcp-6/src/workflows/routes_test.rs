@@ -531,21 +531,67 @@ async fn a_sub_workflows_log_is_redacted_with_the_secrets_of_the_runs_above_it_t
     let (parent, child) = (h.create_workflow(filtering).await, h.create_workflow(json!({ "name": "Child" })).await);
     h.secrets.set("KEY", "hunter22", Some(&parent.id)).await.unwrap();
     h.secrets.set("KEY", "swordfish", Some(&child.id)).await.unwrap();
-    h.record(persisted_run(&parent, "run-1", json!({}))).await;
+    h.record(persisted_run(&parent, "run-1", json!({ "secretExpressions": ["secrets.KEY | json"] }))).await;
     let blocks = json!({ "c": { "nodeId": "c", "name": "Run", "type": "code", "status": "succeeded", "attempt": 1 } });
     h.record(persisted_run(&child, "run-2", json!({ "parentRunId": "run-1", "depth": 1, "blocks": blocks }))).await;
     let attempt = h.run_store.attempt_dir("run-2", "c", 1).await.unwrap();
-    fs::write_file(&rt::path::join(&[&attempt, "stdout.log"]), "given hunter22 as HUNTER22, own swordfish\n").await.unwrap();
+    fs::write_file(&rt::path::join(&[&attempt, "stdout.log"]), "given hunter22 as HUNTER22 and \"hunter22\", own swordfish\n").await.unwrap();
     // A run the index does not list is read from its folder.
     let unlisted = h.run_store.attempt_dir("run-3", "c", 1).await.unwrap();
     let run_file = |attempt: &str, id: &str| rt::path::join(&[attempt.split(id).next().unwrap(), id, "run.json"]);
     let run = fs::read_file_to_string(&run_file(&attempt, "run-2")).await.unwrap().replace("run-2", "run-3");
     fs::write_file(&run_file(&unlisted, "run-3"), run).await.unwrap();
-    fs::write_file(&rt::path::join(&[&unlisted, "stdout.log"]), "given hunter22 as HUNTER22, own swordfish\n").await.unwrap();
+    fs::write_file(&rt::path::join(&[&unlisted, "stdout.log"]), "given hunter22 as HUNTER22 and \"hunter22\", own swordfish\n").await.unwrap();
     for id in ["run-2", "run-3"] {
-        let shown = "given «secret:KEY (parent)» as «secret:KEY | upper», own «secret:KEY»\n";
+        let shown = "given «secret:KEY (parent)» as «secret:KEY | upper» and «secret:KEY | json», own «secret:KEY»\n";
         assert_eq!(h.get(workflow_routes::node_log(id, "c")).await.body(), shown, "{id}");
     }
+    h.close().await;
+}
+
+/// the log of a run whose stored definition is damaged is still redacted with its raw secrets
+#[rt::test]
+async fn the_log_of_a_run_whose_stored_definition_is_damaged() {
+    let h = harness().await;
+    let workflow = h.create_workflow(json!({})).await;
+    h.secrets.set("KEY", "hunter22", Some(&workflow.id)).await.unwrap();
+    let mut unread = json::to_value(&workflow);
+    unread["nodes"] = json!([{ "id": "s", "type": "switch", "name": "Route" }]);
+    for (id, definition) in [("run-1", json!({})), ("run-2", unread)] {
+        let blocks = json!({ "c": { "nodeId": "c", "name": "Run", "type": "code", "status": "succeeded", "attempt": 1 } });
+        h.record(persisted_run(&workflow, id, json!({ "definition": definition, "blocks": blocks }))).await;
+        let attempt = h.run_store.attempt_dir(id, "c", 1).await.unwrap();
+        fs::write_file(&rt::path::join(&[&attempt, "stdout.log"]), "token hunter22\n").await.unwrap();
+        assert_eq!(h.get(workflow_routes::node_log(id, "c")).await.body(), "token «secret:KEY»\n", "{id}");
+    }
+    h.close().await;
+}
+
+/// a sub-workflow's log is refused once a run above it, or that run's workflow, is gone
+#[rt::test]
+async fn a_sub_workflows_log_is_refused_once_a_run_above_it_is_gone() {
+    let h = harness().await;
+    let (parent, child) = (h.create_workflow(json!({})).await, h.create_workflow(json!({ "name": "Child" })).await);
+    h.secrets.set("KEY", "hunter22", Some(&parent.id)).await.unwrap();
+    h.record(persisted_run(&parent, "run-1", json!({}))).await;
+    let blocks = json!({ "c": { "nodeId": "c", "name": "Run", "type": "code", "status": "succeeded", "attempt": 1 } });
+    h.record(persisted_run(&child, "run-2", json!({ "parentRunId": "run-1", "depth": 1, "blocks": blocks }))).await;
+    let attempt = h.run_store.attempt_dir("run-2", "c", 1).await.unwrap();
+    fs::write_file(&rt::path::join(&[&attempt, "stdout.log"]), "given hunter22\n").await.unwrap();
+    let log = async || h.get(workflow_routes::node_log("run-2", "c")).await;
+    let refused = async |missing: &str| {
+        let log = log().await;
+        assert_eq!(log.status_code, 404);
+        let message =
+            format!("The log of run run-2 cannot be shown: {missing} is no longer on record, so its secrets cannot be redacted.");
+        assert_eq!(json::parse(log.body()).unwrap(), json!({ "error": { "code": "RUN_NOT_FOUND", "message": message } }));
+    };
+    assert_eq!(log().await.body(), "given «secret:KEY»\n");
+    h.service.delete(&parent.id, None, None).await.unwrap();
+    h.secrets.delete_for_workflow(&parent.id).await.unwrap();
+    refused("the workflow of run run-1").await;
+    h.run_store.delete_for_workflow(&parent.id, None).await.unwrap();
+    refused("run run-1, which started it,").await;
     h.close().await;
 }
 

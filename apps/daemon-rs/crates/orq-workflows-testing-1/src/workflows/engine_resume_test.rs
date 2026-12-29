@@ -184,6 +184,36 @@ async fn a_filtered_secret_stays_redacted_in_a_child_that_was_running_over_the_r
     assert_eq!(block_of(&second, &run_id, "S").await["output"], "given «secret:KEY | upper»");
 }
 
+/// a secret a saved prompt filters stays redacted after a restart, in the run and in a child it starts
+#[rt::test]
+async fn a_secret_a_saved_prompt_filters_stays_redacted_after_a_restart() {
+    let wait = node("W", Wait, json!({ "kind": "duration", "minutes": 1 }));
+    let sub = node("S", WorkflowNodeType::Workflow, json!({ "workflowId": "c" }));
+    let edges = vec![edge("T", "A"), edge("A", "W"), edge("W", "S")];
+    let env = Env::new(vec![workflow("p", vec![t(), code_node("A"), wait, sub], edges, None), leaf("c")], "run");
+    let said = |_: &Rc<_>| ok("used S3CRET-KEY");
+    let renders = answers(move |ctx| {
+        ctx.own_redact_secrets(Some("Use {{ secrets.KEY | upper }}"));
+        said(ctx)
+    });
+    let code = scripted(Code, [("A", renders), ("X", answers(said))]);
+    let first = env.boot(execs![code]);
+    first.secrets.set("KEY", "s3cret-key", Some("p")).await.unwrap();
+    let run_id = first.begin("p", json!({})).await;
+    flush().await;
+    let redacted = "used «secret:KEY | upper»";
+    assert_eq!(block_of(&first, &run_id, "A").await["output"], redacted);
+    first.engine.stop().await.unwrap();
+
+    let second = env.boot(execs![code]);
+    second.engine.resume().await.unwrap();
+    second.clock.advance(60_000).await;
+    second.ended(&run_id).await;
+    let child = child_of(&second.run_store, &run_id, "S");
+    assert_eq!(block_of(&second, &child, "X").await["output"], redacted);
+    assert_eq!(block_of(&second, &run_id, "S").await["output"], redacted);
+}
+
 /// a child run is re-subscribed by its parent
 #[rt::test]
 async fn a_child_run_is_re_subscribed_by_its_parent() {

@@ -963,6 +963,7 @@ class AgentBlockRun {
     if (this.st.template !== undefined) return null;
     const source = promptSource(this.config, this.deps.prompts);
     if (!source.ok) return source.message;
+    this.ctx.ownRedactSecrets(source.template);
     const rendered = renderExpressions(source.template, this.ctx, secretExpressionMarker);
     // A later loop pass: the loop's header, feedback and (a new chat) the previous pass, around it.
     this.st.template = this.protect(loopTemplate(this.ctx.loop, this.st.loopMode ?? "new", rendered.text, randomFrameId()));
@@ -1074,7 +1075,7 @@ class AgentBlockRun {
 
   /** A text as the state may keep it: every secret value as its marker. */
   private protect(text: string): string {
-    return protectSecrets(text, this.ctx.secrets, this.ctx.workflow);
+    return protectSecrets(text, this.ctx.secrets, this.ctx.ownRedactSecrets());
   }
 
   private async persist(): Promise<void> {
