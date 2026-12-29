@@ -3,9 +3,9 @@ import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
-import { accessSync, constants, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, watch, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, watch, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { delimiter, join } from "node:path";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test, type TestContext } from "node:test";
 import type { DesktopAudioStateMessage } from "@orquester/api";
@@ -16,6 +16,8 @@ import {
   type DesktopAudioHubOptions,
   type DesktopAudioSink
 } from "./audio.ts";
+import { resolveTool } from "./host-status.ts";
+import { exited } from "./integration-testing.ts";
 
 const FIXTURE_PATH = fileURLToPath(new URL("./__fixtures__/tone-440hz-200ms.opus.ogg", import.meta.url));
 
@@ -264,29 +266,13 @@ test("stopDesktop and shutdown kill encoders now; shutdown refuses new subscribe
 // Integration: a throwaway PulseAudio with the desktop's null sink, real ffmpeg.
 // ---------------------------------------------------------------------------
 
-function onPath(name: string): string | null {
-  for (const dir of (process.env.PATH ?? "").split(delimiter)) {
-    if (!dir) continue;
-    const candidate = join(dir, name);
-    try {
-      accessSync(candidate, constants.X_OK);
-      return candidate;
-    } catch {
-      /* next */
-    }
-  }
-  return null;
-}
+// The PATH the test spawns with, not the sessions' one.
+const onPath = (name: string): string | null => resolveTool(name, process.env.PATH ?? "");
 
 function ffmpegHasPulseAndOpus(ffmpeg: string): boolean {
   const devices = spawnSync(ffmpeg, ["-hide_banner", "-devices"], { encoding: "utf8" }).stdout ?? "";
   const encoders = spawnSync(ffmpeg, ["-hide_banner", "-encoders"], { encoding: "utf8" }).stdout ?? "";
   return /\bpulse\b/.test(devices) && /\blibopus\b/.test(encoders);
-}
-
-function exited(child: ChildProcess): Promise<void> {
-  if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve();
-  return new Promise((resolve) => child.once("exit", () => resolve()));
 }
 
 /** Start PulseAudio in `dir` and resolve with its socket once it exists (fs.watch, no polling). */

@@ -1,7 +1,7 @@
 //! Port of apps/daemon/src/desktops/audio.test.ts
-use super::super::host_status::{parse_ffmpeg_opus_encoder, parse_ffmpeg_pulse_input};
+use super::super::host_status::{parse_ffmpeg_opus_encoder, parse_ffmpeg_pulse_input, resolve_tool};
 use super::*;
-use rt::fs::{MkdirOptions, constants, sync};
+use rt::fs::{MkdirOptions, sync};
 use rt::process::{SIGTERM, SpawnSyncOptions, spawn_sync};
 use rt::stream::PassThrough;
 use rt::testing::temp_dir;
@@ -295,9 +295,7 @@ fn path_var() -> String {
     rt::env::get("PATH").unwrap_or_else(|| "/usr/bin:/bin".to_owned())
 }
 fn on_path(name: &str) -> Option<String> {
-    let path = rt::env::get("PATH").unwrap_or_default();
-    let mut candidates = path.split(':').filter(|dir| !dir.is_empty()).map(|dir| path::join(&[dir, name]));
-    candidates.find(|candidate| sync::access(candidate, constants::X_OK).is_ok())
+    resolve_tool(name, Some(&rt::env::get("PATH").unwrap_or_default()))
 }
 
 fn ffmpeg_has_pulse_and_opus(ffmpeg: &str) -> bool {

@@ -5,15 +5,15 @@
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { accessSync, constants } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { delimiter, join } from "node:path";
+import { join } from "node:path";
 import type { Readable } from "node:stream";
 import { after, before, describe, test } from "node:test";
 
 import type { DesktopSize } from "@orquester/api";
 
+import { onPath } from "../archive.ts";
 import { exited, killGroup } from "./integration-testing.ts";
 import { DesktopWindowTracker, parseWindowId, type DesktopWindowSnapshot } from "./windows.ts";
 import { X11Connection, X11SetupError, x11SocketPath } from "./x11/connection.ts";
@@ -30,18 +30,6 @@ function windowRequest(opcode: number, window: number): Buffer {
   const body = Buffer.from([opcode, 0, 2, 0, 0, 0, 0, 0]);
   body.writeUInt32LE(window, 4);
   return body;
-}
-
-function onPath(name: string): boolean {
-  for (const dir of (process.env.PATH ?? "").split(delimiter)) {
-    try {
-      accessSync(join(dir, name), constants.X_OK);
-      return true;
-    } catch {
-      // keep looking
-    }
-  }
-  return false;
 }
 
 const missing = ["Xvnc", "openbox", "xterm"].filter((name) => !onPath(name));
