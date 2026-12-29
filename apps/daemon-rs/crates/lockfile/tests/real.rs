@@ -103,21 +103,6 @@ async fn failures_read_as_in_node() {
     assert_eq!(got, want);
 }
 
-#[rt::test]
-async fn the_sync_api() {
-    let dir = temp_dir("lockfile-");
-    let file = dir.write("a", "");
-    let release = lock_sync(&file, LockOptions::default()).unwrap();
-    assert!(check_sync(&file, CheckOptions::default()).unwrap());
-    assert_eq!(lock_sync(&file, LockOptions::default()).unwrap_err().code(), Some("ELOCKED"));
-    assert_eq!(lock_sync(&file, quickly()).unwrap_err().message(), "Cannot use retries with the sync api");
-    release.release_sync().unwrap();
-    assert!(!check_sync(&file, CheckOptions::default()).unwrap());
-    lock_sync(&file, LockOptions { retries: Some(0.into()), ..Default::default() }).unwrap();
-    unlock_sync(&file, UnlockOptions::default()).unwrap();
-    assert_eq!(unlock_sync(&file, UnlockOptions::default()).unwrap_err().code(), Some("ENOTACQUIRED"));
-}
-
 /// The scenario of claude-json.test.ts: another process took the lock over while its holder was busy.
 #[rt::test]
 async fn a_tick_reports_a_lost_lock_before_it_returns() {

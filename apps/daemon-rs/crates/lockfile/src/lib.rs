@@ -10,6 +10,6 @@ mod retry;
 pub mod testing;
 
 pub use fs::{Callback, LockFs, NodeFs};
-pub use lockfile::{Release, check, check_sync, lock, lock_sync, unlock, unlock_sync};
+pub use lockfile::{Release, check, lock, unlock};
 pub use options::{CheckOptions, LockOptions, OnCompromised, UnlockOptions};
 pub use retry::{Retries, RetryOptions, timeouts};
