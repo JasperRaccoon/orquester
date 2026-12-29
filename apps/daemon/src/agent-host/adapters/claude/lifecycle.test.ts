@@ -2860,8 +2860,10 @@ describe("claude adapter — box chats", () => {
       const harness = await makeHarness(chat.options);
       await harness.adapter.startSession({ ...chat.start, cwd });
       assert.deepEqual((await harness.adapter.sessionCatalog!(START.threadId))?.skills, []);
-      await waitForFileIO();
-      assert.equal((await harness.adapter.refreshSnapshot()).workspaceSnapshots, undefined);
+      // A scan the start had begun ends before this later one of a project of this machine.
+      const onHost = nodePath.join(dir, "workspace", "on-host");
+      const { workspaceSnapshots } = await harness.adapter.refreshSnapshot({ cwd: onHost });
+      assert.deepEqual(workspaceSnapshots?.map((entry) => entry.cwd), [onHost]);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
