@@ -60,6 +60,7 @@ fn each_config_shape_reads_into_one_spec() {
         open_code_mcp_spec("gh", &json!({ "type": "local", "command": ["gh-mcp", "--stdio"], "environment": { "T": "x" } })),
         Some(stdio("gh-mcp", &["--stdio"], &[("T", "x")]))
     );
+    assert_eq!(open_code_mcp_spec("off", &json!({ "type": "local", "command": ["x"], "disabled": true })), None);
 }
 
 /// the plan: stdio, loopback and secret-header servers are bridged; internet ones go direct; Run in box stays

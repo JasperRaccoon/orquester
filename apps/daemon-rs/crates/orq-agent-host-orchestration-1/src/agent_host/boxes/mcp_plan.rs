@@ -225,9 +225,13 @@ pub fn expand_mcp_spec(spec: McpServerSpec, env: &Env) -> McpServerSpec {
     }
 }
 
-/// An OpenCode `mcp.<name>` entry (`type: "local" | "remote"`).
+/// An OpenCode `mcp.<name>` entry (`type: "local" | "remote"`), switched off by `enabled: false` or, without `enabled`, `disabled: true`.
 pub fn open_code_mcp_spec(name: &str, entry: &Value) -> Option<McpServerSpec> {
-    let entry = entry.as_object().filter(|entry| entry.get("enabled") != Some(&Value::Bool(false)))?;
+    let entry = entry.as_object()?;
+    let flag = |key: &str| entry.get(key).and_then(Value::as_bool);
+    if !flag("enabled").unwrap_or(flag("disabled") != Some(true)) {
+        return None;
+    }
     let string = |key: &str| entry.get(key).and_then(Value::as_str);
     let kind = string("type");
     if kind == Some("remote") {

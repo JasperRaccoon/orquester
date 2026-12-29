@@ -210,9 +210,9 @@ export function expandMcpSpec(spec: McpServerSpec, env: Readonly<Record<string, 
   };
 }
 
-/** An OpenCode `mcp.<name>` entry (`type: "local" | "remote"`). */
+/** An OpenCode `mcp.<name>` entry (`type: "local" | "remote"`), switched off by `enabled: false` or, without `enabled`, `disabled: true`. */
 export function openCodeMcpSpec(name: string, entry: unknown): McpServerSpec | null {
-  if (!isRecord(entry) || entry.enabled === false) return null;
+  if (!isRecord(entry) || entry.enabled === false || (entry.disabled === true && entry.enabled !== true)) return null;
   if (entry.type === "remote") {
     if (typeof entry.url !== "string") return null;
     return { name, transport: "http", url: entry.url, headers: stringRecord(entry.headers) };
