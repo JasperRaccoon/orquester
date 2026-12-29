@@ -19,7 +19,7 @@ use orq_knowledge_linking_1::knowledge::linking::testing::{FAKE_RUNTIME, FakeWor
 use orq_knowledge_linking_1::knowledge::ports::{KnowledgeEntryChangeKind, KnowledgePairCheckVerdict};
 use orq_knowledge_search_1::knowledge::search::fake_vector_index::FakeVectorIndex;
 use orq_knowledge_search_1::knowledge::search::graph::ConceptMergeOverlay;
-use orq_knowledge_search_3::knowledge::search::test_fakes::{FakeStore, edge, load_graph, node, silent_logger};
+use orq_knowledge_search_3::knowledge::search::test_fakes::{FakeStore, edge, graph_over, load_graph, node, silent_logger};
 use orq_knowledge_linking_2::knowledge::linking::service::KnowledgeLinkingOptions;
 use orq_session_profiles_1::session_profiles::store::{StoredSessionProfile, StoredSessionProfileList};
 use orq_workflows_agent_1::workflows::agent::testing::fake_clock::FakeClock;
@@ -817,7 +817,7 @@ async fn a_profile_ticking_a_collection_refreshes_the_collection_views() {
     let listeners: Rc<RefCell<Vec<Listener>>> = Rc::default();
     let settings = SessionProfileSettingsRecord { knowledge_collections: Some(json!([])), ..Default::default() };
     let manifest = SessionProfileManifestRecord { id: "p1".to_owned(), name: "SEO expert".to_owned(), settings, ..Default::default() };
-    let profile = StoredSessionProfile { dir: String::new(), manifest, items: Vec::new(), has_instructions: false, cached_plugins: IndexSet::new() };
+    let profile = StoredSessionProfile { dir: String::new(), manifest, items: Vec::new(), has_instructions: false, cached_plugins: IndexSet::new(), missing_secrets: IndexMap::new() };
     let profiles = Rc::new(Profiles(RefCell::new(vec![profile])));
     let h = Harness::new(true, |over| {
         let listeners = listeners.clone();
@@ -863,10 +863,6 @@ impl KnowledgeLinkSearch for LinkSearch {
         self.0.borrow().clone()
     }
     async fn vectors_idle(&self) {}
-}
-
-fn graph_over(store: &Rc<FakeStore>) -> Rc<KnowledgeGraph> {
-    KnowledgeGraph::new(KnowledgeGraphOptions { entries: store.lookup(), logger: Some(silent_logger()) })
 }
 
 fn concept(id: &str, name: &str, entry_id: &str) -> Value {
