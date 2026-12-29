@@ -70,10 +70,8 @@ export const KNOWLEDGE_GRAPHS_MAX = 20;
 export const KNOWLEDGE_GRAPH_NAME_MAX = 60;
 export const KNOWLEDGE_GRAPH_DESCRIPTION_MAX = 200;
 export const KNOWLEDGE_GRAPH_SUBJECT_MAX = 600;
-/** `kg_` + 10 lowercase characters (mirrored in `@orquester/config` `knowledge-graphs.ts`). */
-export const KNOWLEDGE_GRAPH_ID_PATTERN = /^kg_[a-z0-9]{10}$/;
-/** The root graph's fixed id: the knowledge base from before graphs existed (mirrored in `@orquester/config`). */
-export const KNOWLEDGE_ROOT_GRAPH_ID = "kg_root000000";
+/** `kg_` + 10 lowercase characters, and the root graph's fixed id: the knowledge base from before graphs existed. */
+export { KNOWLEDGE_GRAPH_ID_PATTERN, KNOWLEDGE_ROOT_GRAPH_ID } from "@orquester/config";
 
 export type KnowledgeGraphPrompts = "original" | "neutral";
 
@@ -104,7 +102,7 @@ export interface KnowledgeGraphInfo {
    * prompts ({@link prompts}), the root graph included.
    */
   subject: string;
-  /** The root graph ({@link KNOWLEDGE_ROOT_GRAPH_ID}). */
+  /** The root graph (`KNOWLEDGE_ROOT_GRAPH_ID`). */
   root: boolean;
   /**
    * The indexing prompts the graph is linked with: `original`, the prompts written for the first

@@ -107,7 +107,7 @@ pub const KNOWLEDGE_GRAPHS_MAX: usize = 20;
 pub const KNOWLEDGE_GRAPH_NAME_MAX: usize = 60;
 pub const KNOWLEDGE_GRAPH_DESCRIPTION_MAX: usize = 200;
 pub const KNOWLEDGE_GRAPH_SUBJECT_MAX: usize = 600;
-/// TS mirrors these two between the api and config packages; here they are one.
+/// `kg_` + 10 lowercase characters, and the root graph's fixed id: the knowledge base from before graphs existed.
 pub use orq_config_3::config_pkg::knowledge_graphs::{KNOWLEDGE_GRAPH_ID_PATTERN, KNOWLEDGE_ROOT_GRAPH_ID};
 
 rt::string_enum! {
@@ -414,15 +414,6 @@ pub struct KnowledgeGraphUpdateOutcome {
 pub struct KnowledgeGraphUpdateOutcomes {
     pub keep_own: KnowledgeGraphUpdateOutcome,
     pub mirror: KnowledgeGraphUpdateOutcome,
-}
-impl KnowledgeGraphUpdateOutcomes {
-    /// `outcomes[mode]`.
-    pub const fn get(&self, mode: KnowledgeGraphUpdateMode) -> &KnowledgeGraphUpdateOutcome {
-        match mode {
-            KnowledgeGraphUpdateMode::KeepOwn => &self.keep_own,
-            KnowledgeGraphUpdateMode::Mirror => &self.mirror,
-        }
-    }
 }
 
 /// What the file says of itself (the name the user picked is the client's).
@@ -796,22 +787,6 @@ impl KnowledgeMergeCandidate for KnowledgeEntryMeta {
     }
     fn saved_at(&self) -> &str {
         &self.saved_at
-    }
-}
-impl KnowledgeMergeCandidate for KnowledgeEntrySummary {
-    fn id(&self) -> &str {
-        &self.meta.id
-    }
-    fn saved_at(&self) -> &str {
-        &self.meta.saved_at
-    }
-}
-impl<T: KnowledgeMergeCandidate + ?Sized> KnowledgeMergeCandidate for &T {
-    fn id(&self) -> &str {
-        (**self).id()
-    }
-    fn saved_at(&self) -> &str {
-        (**self).saved_at()
     }
 }
 impl<T: KnowledgeMergeCandidate + ?Sized> KnowledgeMergeCandidate for std::rc::Rc<T> {
