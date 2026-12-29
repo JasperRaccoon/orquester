@@ -58,6 +58,8 @@ fn a_field_of_another_type_is_read_as_a_missing_one() {
     fold("message.updated", json!({ "info": { "id": "msg_1", "role": "assistant", "parentID": "msg_0" } }));
 
     assert!(fold("message.part.updated", part(json!({ "type": "text", "text": 5 }))).is_empty());
+    let said = fold("message.part.updated", part(json!({ "type": "text", "text": "Hi", "time": [7] })));
+    assert_eq!(said.iter().map(|event| &event["createdAt"]).collect::<Vec<_>>(), ["2026-09-21T00:00:00.000Z"]);
     let used = fold("message.part.updated", part(json!({ "type": "step-finish", "tokens": { "input": "x", "output": 5 } })));
     assert_eq!(used.iter().map(|event| &event["type"]).collect::<Vec<_>>(), ["thread.token-usage.updated"]);
     let odd = json!({ "status": "completed", "title": 5, "output": { "a": 1 }, "input": 0 });
@@ -68,8 +70,9 @@ fn a_field_of_another_type_is_read_as_a_missing_one() {
 
     let plan = fold("todo.updated", json!({ "todos": ["x", { "content": 5, "status": "completed" }] }));
     assert_eq!(plan[0]["payload"]["plan"], json!([{ "step": "Task", "status": "completed" }]));
-    let asked = json!({ "id": "per_1", "permission": "bash", "patterns": [null, "ls"], "always": 5, "metadata": "x", "tool": "bash" });
-    assert_eq!(fold("permission.asked", asked)[0]["payload"]["detail"], "ls");
+    let asked = json!({ "id": "per_1", "permission": "bash", "patterns": [null, "ls"], "always": 5, "metadata": "x", "tool": { "messageID": "m", "later": 1 } });
+    let ask = &fold("permission.asked", asked)[0]["payload"];
+    assert_eq!((&ask["detail"], &ask["args"]["tool"]), (&json!("ls"), &json!({ "messageID": "m", "callID": "", "later": 1 })));
     let questions = json!([null, { "question": "Which?", "options": [{ "label": "A" }, 3] }]);
     let asked = fold("question.asked", json!({ "id": "que_1", "questions": questions }));
     let asked = asked[0]["payload"]["questions"].as_array().unwrap();

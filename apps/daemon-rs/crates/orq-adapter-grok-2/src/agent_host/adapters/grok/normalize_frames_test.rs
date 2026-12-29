@@ -88,6 +88,8 @@ fn an_odd_field_costs_itself_and_never_the_frame() {
     let odd = json!({ "sessionUpdate": "tool_call", "toolCallId": "c2", "status": { "odd": true }, "rawInput": { "command": "echo hi" } });
     assert_eq!(acp(&n, "session-1", odd).last().unwrap()["payload"]["status"], "inProgress");
     assert_eq!(acp(&n, "session-1", json!({ "sessionUpdate": "session_info_update", "title": ["x"] })), [] as [Value; 0]);
+    let numbered = json!({ "sessionUpdate": "agent_message_chunk", "content": { "type": 0, "text": "Hi" } });
+    assert_eq!(acp(&n, "session-1", numbered), [] as [Value; 0]);
     let commands = json!([3, { "name": "loop", "input": { "hint": 4 } }]);
     acp(&n, "session-1", json!({ "sessionUpdate": "available_commands_update", "availableCommands": commands }));
     assert_eq!(json::to_value(&n.slash_commands()), json!([{ "name": "loop" }]));

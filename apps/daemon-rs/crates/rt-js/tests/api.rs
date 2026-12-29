@@ -35,6 +35,31 @@ enum Kind {
     WithSize { size: f64 },
 }
 
+/// A list where TS reads an object has none of its fields; serde alone would take them from it in order.
+#[test]
+fn a_list_in_the_place_of_an_object_is_the_wrong_shape() {
+    #[derive(Debug, Default, PartialEq, Deserialize)]
+    struct Span {
+        #[serde(default)]
+        start: i64,
+    }
+    #[derive(Debug, Default, PartialEq, Deserialize)]
+    struct Read {
+        #[serde(default, deserialize_with = "serde_ext::lenient")]
+        one: Option<Span>,
+        #[serde(default, deserialize_with = "serde_ext::lenient")]
+        boxed: Option<Box<Span>>,
+        #[serde(default, deserialize_with = "serde_ext::lenient_vec")]
+        list: Vec<Span>,
+        #[serde(default, deserialize_with = "serde_ext::lenient_nullable")]
+        nullable: Option<Option<Span>>,
+    }
+    let read: Read = parse_as(r#"{"one":[7],"boxed":[7],"list":[[7],{"start":2}],"nullable":[7]}"#).unwrap();
+    assert_eq!(read, Read { list: vec![Span { start: 2 }], ..Default::default() });
+    let read: Read = parse_as(r#"{"one":{"start":1},"boxed":{"start":3},"nullable":null}"#).unwrap();
+    assert_eq!(read, Read { one: Some(Span { start: 1 }), boxed: Some(Box::new(Span { start: 3 })), list: vec![], nullable: Some(None) });
+}
+
 #[test]
 fn typed_records_read_and_write_as_the_ts_ones() {
     let text = r#"{"id":"a","createdAt":1e3,"parent":null,"title":7,"tags":["x",1,"y"],"owner":null,"kind":{"type":"with-size","size":2},"zeta":1,"alpha":[1.5]}"#;

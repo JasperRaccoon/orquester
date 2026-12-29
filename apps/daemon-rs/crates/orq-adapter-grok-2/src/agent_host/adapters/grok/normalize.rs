@@ -29,7 +29,7 @@ use super::subagents::{
 };
 use super::tool_calls::{ToolCallFrame, ToolTrack, fail_tool, tool_call};
 use indexmap::IndexMap;
-use orq_adapter_grok_1::agent_host::adapters::grok::acp::generated::schema::{ContentBlock, SessionUpdate};
+use orq_adapter_grok_1::agent_host::adapters::grok::acp::generated::schema::{ContentBlock, PlanEntryStatus, SessionUpdate};
 use orq_adapter_grok_1::agent_host::adapters::grok::acp::generated::xai::{XaiAskUserQuestionParams, XaiBackgroundTask, XaiUsage};
 use orq_adapter_grok_1::agent_host::adapters::grok::goal::{GrokGoalTracker, GrokGoalTrackerOptions, GrokSessionOpened};
 use orq_adapter_grok_1::agent_host::adapters::grok::usage::{parse_response_completed_usage, parse_xai_usage, turn_token_usage};
@@ -424,16 +424,14 @@ impl GrokNormalizer {
             }
             SessionUpdate::ToolCall(update) => tool_call(&self.state, &update, params, ToolCallFrame::ToolCall, None),
             SessionUpdate::ToolCallUpdate(update) => tool_call(&self.state, &update, params, ToolCallFrame::ToolCallUpdate, None),
-            SessionUpdate::Plan(_) => {
-                // Read off the frame: the typed list takes a list in an entry's place for its fields in order.
-                let entries = json::get_array(body, &["entries"]).into_iter().flatten().filter(|entry| entry.is_object());
-                let plan = entries.enumerate().map(|(index, entry)| {
-                    let content = str16::trim(json::get_str(entry, &["content"]).unwrap_or_default());
+            SessionUpdate::Plan(update) => {
+                let plan = update.entries.iter().enumerate().map(|(index, entry)| {
+                    let content = str16::trim(&entry.content);
                     RuntimePlanStep {
                         step: if content.is_empty() { format!("Step {}", index + 1) } else { content.to_owned() },
-                        status: match json::get_str(entry, &["status"]) {
-                            Some("completed") => RuntimePlanStepStatus::Completed,
-                            Some("in_progress") => RuntimePlanStepStatus::InProgress,
+                        status: match entry.status {
+                            PlanEntryStatus::Completed => RuntimePlanStepStatus::Completed,
+                            PlanEntryStatus::InProgress => RuntimePlanStepStatus::InProgress,
                             _ => RuntimePlanStepStatus::Pending,
                         },
                     }
@@ -1008,7 +1006,14 @@ impl GrokNormalizer {
 fn session_update_of(body: &Value) -> SessionUpdate {
     // Serde takes a number in the tag for a variant's position.
     let named = body.get("sessionUpdate").is_some_and(Value::is_string);
-    named.then(|| json::from_ref(body).ok()).flatten().unwrap_or_else(|| SessionUpdate::Unrecognized(body.clone()))
+    let read = named.then(|| json::from_ref(body).ok()).flatten();
+    let mut update = read.unwrap_or_else(|| SessionUpdate::Unrecognized(body.clone()));
+    if let SessionUpdate::UserMessageChunk(chunk) | SessionUpdate::AgentMessageChunk(chunk) | SessionUpdate::AgentThoughtChunk(chunk) = &mut update
+        && json::get_str(body, &["content", "type"]).is_none()
+    {
+        chunk.content = ContentBlock::default();
+    }
+    update
 }
 
 /// A hook frame's `event_name`, `"hook"` without one.

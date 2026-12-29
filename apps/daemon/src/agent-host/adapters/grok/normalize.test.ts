@@ -1545,6 +1545,7 @@ test("an odd field costs itself and never the frame", () => {
   assert.equal((call?.raw?.payload as { update: { title: unknown } }).update.title, 7, "the raw frame is the one that came");
 
   assert.deepEqual(grok.handleSessionUpdate(frame({ sessionUpdate: "session_info_update", title: ["x"] })), []);
+  assert.deepEqual(grok.handleSessionUpdate(frame({ sessionUpdate: "agent_message_chunk", content: { type: 0, text: "Hi" } })), []);
   grok.handleSessionUpdate(
     frame({ sessionUpdate: "available_commands_update", availableCommands: [3, { name: "loop", input: { hint: 4 } }] })
   );

@@ -2450,6 +2450,7 @@ test("a field of another type is read as a missing one, and no frame fails the s
   fold("message.updated", { info: { id: "msg_1", role: "assistant", parentID: "msg_0" } });
 
   assert.deepEqual(part({ type: "text", text: 5 }), []);
+  assert.deepEqual(part({ type: "text", text: "Hi", time: [7] }).map((event) => event.createdAt), [ctx.nowIso()]);
   assert.deepEqual(part({ type: "step-finish", tokens: { input: "x", output: 5 } }).map((event) => event.type), ["thread.token-usage.updated"]);
   const odd = { status: "completed", title: 5, output: { a: 1 }, input: 0 };
   const [row] = eventsOfType(part({ type: "tool", tool: "bash", callID: "call_1", state: odd }), "item.completed");
@@ -2459,10 +2460,11 @@ test("a field of another type is read as a missing one, and no frame fails the s
   const [plan] = eventsOfType(fold("todo.updated", { todos: ["x", { content: 5, status: "completed" }] }), "turn.plan.updated");
   assert.deepEqual(plan?.payload.plan, [{ step: "Task", status: "completed" }]);
   const [ask] = eventsOfType(
-    fold("permission.asked", { id: "per_1", permission: "bash", patterns: [null, "ls"], always: 5, metadata: "x", tool: "bash" }),
+    fold("permission.asked", { id: "per_1", permission: "bash", patterns: [null, "ls"], always: 5, metadata: "x", tool: { messageID: "m", later: 1 } }),
     "request.opened"
   );
   assert.equal(ask?.payload.detail, "ls");
+  assert.deepEqual((ask?.payload.args as { tool: unknown }).tool, { messageID: "m", callID: "", later: 1 });
   const [question] = eventsOfType(
     fold("question.asked", { id: "que_1", questions: [null, { question: "Which?", options: [{ label: "A" }, 3] }] }),
     "user-input.requested"
