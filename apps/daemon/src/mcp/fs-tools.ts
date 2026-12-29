@@ -40,12 +40,6 @@ export type ReadFileWindowResult = {
   consumed: number;
 };
 
-function codeOf(error: unknown): unknown {
-  return typeof error === "object" && error !== null && "code" in error
-    ? (error as { code?: unknown }).code
-    : undefined;
-}
-
 function normalizeOffset(offset: number | undefined): number {
   if (typeof offset !== "number" || !Number.isFinite(offset)) {
     return 0;
@@ -85,7 +79,7 @@ export class FsTools {
         await dir.close().catch(() => undefined);
       }
     } catch (error) {
-      const code = codeOf(error);
+      const code = errnoOf(error);
       if (code === "ENOENT") {
         throw new ToolError("INVALID_ARGUMENT", "Directory not found.");
       }
@@ -118,7 +112,7 @@ export class FsTools {
     try {
       fileStat = await stat(safe);
     } catch (error) {
-      const code = codeOf(error);
+      const code = errnoOf(error);
       if (code === "ENOENT" || code === "ENOTDIR") {
         throw new ToolError("INVALID_ARGUMENT", "File not found.");
       }

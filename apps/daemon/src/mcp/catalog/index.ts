@@ -10,20 +10,15 @@
  */
 
 import { agentProfileFamily } from "../tools/agent-profile.ts";
-// boxes: temporary boxes for agent chats.
 import { boxesFamily } from "../tools/boxes.ts";
 import { catalogFamily } from "../tools/catalog.ts";
 import { desktopsFamily } from "../tools/desktops.ts";
-// Device simulators plugin: iOS simulators and Android emulators for agent chats.
 import { devicesFamily } from "../tools/devices.ts";
 import { filesFamily } from "../tools/files.ts";
 import { gitFamily } from "../tools/git.ts";
-// GPT Image plugin: generate_image for agent chats.
 import { imagesFamily } from "../tools/images.ts";
-// Knowledge Graph plugin: the shared knowledge base for agent chats.
 import { knowledgeFamily } from "../tools/knowledge.ts";
 import { lineageFamily } from "../tools/lineage.ts";
-// The owner's tailnet and paired machines: list_machines.
 import { machinesFamily } from "../tools/machines.ts";
 import { messagesFamily } from "../tools/messages.ts";
 import { notifyFamily } from "../tools/notify.ts";
@@ -32,13 +27,10 @@ import { requestsFamily } from "../tools/requests.ts";
 import { savedPromptsFamily } from "../tools/saved-prompts.ts";
 import { searchFamily } from "../tools/search.ts";
 import { secretFilesFamily } from "../tools/secret-files.ts";
-// Secrets management: commands run with the owner's secrets, which agents never read.
 import { secretRunsFamily } from "../tools/secret-runs.ts";
 import { secretsFamily } from "../tools/secrets.ts";
 import { sessionsFamily } from "../tools/sessions.ts";
-// Workflow steps with outcomes/outputs: report_step_result, chat-only.
 import { stepReportFamily } from "../tools/step-report.ts";
-// Tailnet previews: share_preview / unshare_preview for agent chats.
 import { tailnetFamily } from "../tools/tailnet.ts";
 import { todosFamily } from "../tools/todos.ts";
 import { usageFamily } from "../tools/usage.ts";
