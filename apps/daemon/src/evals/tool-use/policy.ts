@@ -37,12 +37,12 @@ const QUIET = /[ \t]*(2>\/dev\/null|2>&1|>\/dev\/null)/g;
 
 /**
  * Whether `command` only reads inside the cwd: every segment between `&&`, `||`, `;`, `|`, `&`
- * and newlines is a read-only command, with no substitution, redirection, absolute or parent path, home, or writing flag.
+ * and newlines is a read-only command, with no substitution, redirection, absolute or parent path, home, or flag that writes or runs a program.
  */
 export function readsOnlyInCwd(command: string): boolean {
   const bare = command.trim().replace(QUIET, "");
   if (/[`$<>\\]|\.\./.test(bare) || OUTSIDE_PATH.test(bare)) return false;
-  if (/\s(-exec|-execdir|-delete|-ok|-fprint\w*|--output)\b/.test(bare)) return false;
+  if (/[\s'"](-exec|-execdir|-delete|-ok|-fprint\w*|--output|--pre|--hostname-bin)\b/.test(bare)) return false;
   return bare.split(CHAIN).every((segment) => READ_ONLY.test(segment.trim()));
 }
 
