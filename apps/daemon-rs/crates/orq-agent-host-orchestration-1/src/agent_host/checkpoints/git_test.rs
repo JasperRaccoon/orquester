@@ -45,8 +45,10 @@ if (mode === "env") {
 /// A directory whose `git` is [`FAKE`].
 async fn fake_git() -> TempDir {
     let dir = temp_dir("orq-fakegit-");
-    let script = dir.write("git", format!("#!{}\n{FAKE}", rt::process::node_path()));
-    fs::chmod(&script, 0o700).await.unwrap();
+    let source = dir.write("git.source", format!("#!{}\n{FAKE}", rt::process::node_path()));
+    // Another process writes what is run: a child of a parallel test may hold a file this one wrote open, and an open one is "text file busy".
+    let installed = std::process::Command::new("install").args(["-m", "700", &source, &dir.join("git")]).status().unwrap();
+    assert!(installed.success());
     dir
 }
 

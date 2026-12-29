@@ -31,7 +31,8 @@ async fn close_kills_the_whole_group_and_runs_the_hook_once() {
     // Its output ends when nothing of the group holds it any more.
     output.await.unwrap();
     let state = std::fs::read_to_string(format!("/proc/{grandchild}/stat")).unwrap_or_default();
-    assert!(state.is_empty() || state.contains(") Z "), "{state}");
+    // Its output ends a moment before it is a zombie: the signal it ends with, the last field, is there by then.
+    assert!(state.is_empty() || state.contains(") Z ") || state.trim_end().ends_with(" 9"), "{state}");
     p.close().await.unwrap();
     assert_eq!(ran.get(), 1);
     assert_eq!([SIGTERM, SIGHUP].map(signal_listener_count), [0, 0]);
