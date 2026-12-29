@@ -7,7 +7,7 @@ import {
   buildKnowledgeStatus,
   KNOWLEDGE_WORKER_ANSWER_MAX,
   registerKnowledgeLinkingRoutes,
-  type KnowledgeLinkingRouteService,
+  type KnowledgeLinkingRoutePort,
   type KnowledgeStatusCounts
 } from "./routes-linking.ts";
 import { KnowledgeError } from "./store/errors.ts";
@@ -23,8 +23,7 @@ const SNAPSHOT: KnowledgeLinkingSnapshot = {
 
 function setup(options: { counts?: Partial<KnowledgeStatusCounts>; owners?: Record<string, SessionOwner>; rebuildError?: Error } = {}) {
   const calls: { method: string; args: unknown[] }[] = [];
-  const linking: KnowledgeLinkingRouteService = {
-    snapshot: () => SNAPSHOT,
+  const linking: KnowledgeLinkingRoutePort = {
     rebuild: async () => {
       calls.push({ method: "rebuild", args: [] });
       if (options.rebuildError) throw options.rebuildError;
@@ -49,7 +48,12 @@ function setup(options: { counts?: Partial<KnowledgeStatusCounts>; owners?: Reco
     const thread = request.headers["x-test-agent"];
     (request as { principal?: unknown }).principal = typeof thread === "string" ? { kind: "agent", threadId: thread, projectPath: "" } : { kind: "user" };
   });
-  registerKnowledgeLinkingRoutes(app, { linking, counts: () => counts, sessionOwner: (id) => options.owners?.[id] });
+  registerKnowledgeLinkingRoutes(app, {
+    linking,
+    counts: () => counts,
+    status: () => buildKnowledgeStatus(SNAPSHOT, counts),
+    sessionOwner: (id) => options.owners?.[id]
+  });
   return { app, calls };
 }
 
