@@ -226,8 +226,6 @@ interface Opening {
   contradictionsKey: string | null;
   /** Automatic concept merges over the graph. */
   conceptMerges: KnowledgeConceptMerges;
-  /** LLM topic names of similarity clusters (`search/cluster-labels.ts`). */
-  clusterLabels: KnowledgeClusterLabels;
   unsubscribe: (() => void)[];
 }
 
@@ -263,7 +261,6 @@ function alreadyHere(holder: KnowledgeGraphEntry): KnowledgeError {
   return new KnowledgeError("KNOWLEDGE_GRAPH_EXISTS", `This graph is already on this server: its documents are in the graph "${holder.info.name}". A graph file is imported once.`);
 }
 
-/** Whether a graph's state on disk records a linking run (one a linking module that is not running would resume). */
 /**
  * Refused when the copy holds documents or collection records this build cannot read: an update
  * would replace the copy's directory, and what it cannot read it could neither keep nor show.
@@ -300,6 +297,7 @@ async function exists(path: string): Promise<boolean> {
   );
 }
 
+/** Whether a graph's state on disk records a linking run (one a linking module that is not running would resume). */
 async function runRecorded(statePath: string): Promise<boolean> {
   const text = await readTextOrNull(statePath).catch(() => null);
   if (text === null) return false;
@@ -616,11 +614,6 @@ export class KnowledgeService {
     return this.registry?.list() ?? [];
   }
 
-  /** The graph a request that names none is answered from; null until the plugin was first on. */
-  defaultGraphId(): string | null {
-    return this.registry?.defaultId() ?? null;
-  }
-
   /** One graph's modules (the default graph's when none is named); null while it is not open. */
   private opening(graphId?: string): Opening | null {
     const id = graphId ?? this.registry?.defaultId();
@@ -664,7 +657,7 @@ export class KnowledgeService {
     if (this.registry === null) await this.openIfEnabled();
     if (this.registry) return this.registry;
     if (!this.settings.enabled() || this.stopped) {
-      throw new KnowledgeError("KNOWLEDGE_DISABLED", "The Knowledge Graph plugin is off. Turn it on in Settings → Plugins.");
+      throw new KnowledgeError("KNOWLEDGE_DISABLED", DISABLED_MESSAGE);
     }
     if (!this.started) throw new KnowledgeError("KNOWLEDGE_BUSY", "The Knowledge Graph plugin is still starting. Try again in a moment.");
     throw new KnowledgeError("KNOWLEDGE_ERROR", `The knowledge base could not be opened (${this.openError?.message ?? "unknown error"}). See the daemon log.`);
@@ -675,23 +668,15 @@ export class KnowledgeService {
    * the plugin is on. Throws the refusal the routes answer.
    */
   private async ready(graphId?: string): Promise<Opening> {
-    if (this.registry === null) await this.openIfEnabled();
-    const registry = this.registry;
-    if (registry) {
-      const id = graphId ?? registry.defaultId();
-      if (!registry.get(id)) throw new KnowledgeError("KNOWLEDGE_NOT_FOUND", "No such graph.");
-      // A graph that could not be opened is tried again by the next request for it.
-      if (!this.openings.has(id)) await this.enqueue(() => this.openGraph(id));
-      const opening = this.openings.get(id);
-      if (opening) return opening;
-      if (!registry.get(id)) throw new KnowledgeError("KNOWLEDGE_NOT_FOUND", "No such graph.");
-      throw new KnowledgeError("KNOWLEDGE_ERROR", `The knowledge base could not be opened (${this.openingErrors.get(id)?.message ?? "unknown error"}). See the daemon log.`);
-    }
-    if (!this.settings.enabled() || this.stopped) {
-      throw new KnowledgeError("KNOWLEDGE_DISABLED", "The Knowledge Graph plugin is off. Turn it on in Settings → Plugins.");
-    }
-    if (!this.started) throw new KnowledgeError("KNOWLEDGE_BUSY", "The Knowledge Graph plugin is still starting. Try again in a moment.");
-    throw new KnowledgeError("KNOWLEDGE_ERROR", `The knowledge base could not be opened (${this.openError?.message ?? "unknown error"}). See the daemon log.`);
+    const registry = await this.readyGraphs();
+    const id = graphId ?? registry.defaultId();
+    if (!registry.get(id)) throw new KnowledgeError("KNOWLEDGE_NOT_FOUND", "No such graph.");
+    // A graph that could not be opened is tried again by the next request for it.
+    if (!this.openings.has(id)) await this.enqueue(() => this.openGraph(id));
+    const opening = this.openings.get(id);
+    if (opening) return opening;
+    if (!registry.get(id)) throw new KnowledgeError("KNOWLEDGE_NOT_FOUND", "No such graph.");
+    throw new KnowledgeError("KNOWLEDGE_ERROR", `The knowledge base could not be opened (${this.openingErrors.get(id)?.message ?? "unknown error"}). See the daemon log.`);
   }
 
   private enqueue(task: () => Promise<void>): Promise<void> {
@@ -857,7 +842,7 @@ export class KnowledgeService {
     search.connectConceptFamilies(familySummaries);
     const linking = this.buildLinking(entry, store, graph, search, conceptMerges, [conceptChecks, clusterLabels, conceptSummaries, familySummaries]);
     await conceptMerges.start();
-    const opening: Opening = { graphId, dir, store, graph, search, linking, graphRevision: 0, contradictionsKey: null, conceptMerges, clusterLabels, unsubscribe: [] };
+    const opening: Opening = { graphId, dir, store, graph, search, linking, graphRevision: 0, contradictionsKey: null, conceptMerges, unsubscribe: [] };
     opening.unsubscribe.push(() => search.similarity.connectClusterLabels(null));
     opening.unsubscribe.push(() => search.connectConceptSummaries(null));
     opening.unsubscribe.push(() => search.connectConceptFamilies(null));
@@ -917,6 +902,8 @@ export class KnowledgeService {
       this.logger.error("knowledge: starting linking failed", error);
       opening.linking = new NoLinking(this.settings, `Linking could not start: ${error instanceof Error ? error.message : String(error)}`);
       connectSearch();
+      // Stopped, not just replaced: it may already follow the settings and the runtime, and would start a run nobody owns.
+      await linking.stop().catch((error) => this.logger.warn("knowledge: stopping linking failed", error));
     }
     this.linkingMoved(opening);
     // Pair checks a round records (or an edit drops) may change which entries contradict: views
@@ -1402,7 +1389,7 @@ export class KnowledgeService {
       const timer = setTimeout(() => void this.dropPreview(previewId), KNOWLEDGE_GRAPH_UPDATE_PREVIEW_TTL_MS);
       timer.unref();
       this.previews.set(previewId, {
-        held: { previewId, graphId: copy.info.id, dir, plan, baseline, expiresAt },
+        held: { previewId, graphId: copy.info.id, dir, plan, expiresAt },
         record: { description: unpacked.graph.description, subject: unpacked.graph.subject, prompts: unpacked.graph.prompts },
         store: opening.store,
         fingerprint,
@@ -1797,7 +1784,6 @@ export class KnowledgeService {
   /** `mode`: the app's transport; the worker routes are the unix-socket app's only. */
   registerRoutes(app: FastifyInstance, mode: "local" | "remote" = "local"): void {
     const logger = this.logger;
-    const service = this;
     registerKnowledgeSettingsRoutes(app, { settings: this.settings, logger });
     registerKnowledgeGraphRoutes(app, {
       settings: { enabled: () => this.settings.enabled() },
@@ -1813,26 +1799,10 @@ export class KnowledgeService {
       logger
     });
     registerKnowledgeDataRoutes(app, {
-      // The default graph's, for a caller of the routes that resolves no graph; `resolve` answers every request here.
-      get store() {
-        return service.opening()!.store;
-      },
-      get search() {
-        return service.opening()!.search;
-      },
       settings: { enabled: () => this.settings.enabled() },
-      ready: async () => {
-        await this.ready();
-      },
       resolve: (request) => this.resolve(request),
-      visibility: this.visibility,
-      linking: { status: () => this.linkingStatus() },
-      publisher: this.options.publisher,
       profilesForCollection: () => this.profilesForCollection(),
-      logger,
-      get conceptMerges() {
-        return service.opening()?.conceptMerges ?? null;
-      }
+      logger
     });
     // Linking's routes read the module of the moment (none before the graph opened), of the graph the request names.
     const noLinking = (): KnowledgeLinkingRouteService => new NoLinking(this.settings, "The knowledge base is not open.");
@@ -1851,7 +1821,6 @@ export class KnowledgeService {
     const workerOf = (sessionId: string): KnowledgeLinkingRouteService => workerLinking(this.options.session(sessionId)?.owner) ?? noLinking();
     registerKnowledgeLinkingRoutes(app, {
       linking: {
-        snapshot: (graph) => this.snapshot(graphIdOf(graph)),
         rebuild: async (graph) => (await this.ready(graphIdOf(graph))).linking.rebuild(),
         rebuildEstimate: (graph) => (this.opening(graphIdOf(graph))?.linking ?? noLinking()).rebuildEstimate(),
         isActiveWorker: (owner) => workerLinking(owner) !== null,

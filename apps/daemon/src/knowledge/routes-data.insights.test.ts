@@ -1,107 +1,26 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import test, { type TestContext } from "node:test";
-import Fastify, { type InjectOptions, type LightMyRequestResponse } from "fastify";
+import test from "node:test";
 import {
   knowledgeRoutes,
   type KnowledgeEntryDetail,
   type KnowledgeInsightsResponse,
   type KnowledgeSaveResponse,
-  type KnowledgeSimilarityGraphResponse,
-  type KnowledgeVisibility
+  type KnowledgeSimilarityGraphResponse
 } from "@orquester/api";
-import { knowledgeIndexDir } from "@orquester/config";
 import type { KnowledgePairCheck, KnowledgePairChecksPort } from "./ports.ts";
-import { registerKnowledgeDataRoutes } from "./routes-data.ts";
-import type { KnowledgeEmbedder } from "./search/embedder.ts";
-import { around, axis } from "./search/fake-vector-index.ts";
-import { KnowledgeGraph } from "./search/graph.ts";
-import { KnowledgeSearch } from "./search/search.ts";
-import { FakeEmbedderSource, edge, loadGraph, node, silentLogger } from "./search/test-fakes.ts";
-import { KnowledgeStore } from "./store/store.ts";
+import { fixtureEmbedder, ok, refused, routesHarness, type RoutesHarness } from "./routes-data.testing.ts";
+import { edge, loadGraph, node } from "./search/test-fakes.ts";
 
 // The insight routes: GET /insights (scoped like the similarity graph), `novelty` on entry
 // details and `cluster` on save results, over the real store, index and graph with controlled
 // embeddings (minimum 0.3, good 0.5, strong 0.7, duplicate 0.9).
-
-const DIMS = 16;
-/** Title → vector of every entry the tests save. */
-const VECTORS: Record<string, number[]> = {
-  "Alternatives pages": axis(DIMS, 0),
-  "Annual billing": around(DIMS, 0, 1, 0.95),
-  "Comparison pages": around(DIMS, 0, 2, 0.92),
-  Unrelated: axis(DIMS, 3),
-  "New alternatives": around(DIMS, 0, 4, 0.99)
-};
-
-async function harness(t: TestContext, options: { index?: boolean } = {}) {
-  const appdir = await mkdtemp(join(tmpdir(), "kg-routes-insights-"));
-  const logger = silentLogger();
-  const store = await KnowledgeStore.open({ appdir, logger });
-  const graph = new KnowledgeGraph({ entries: store, logger });
-  const embedder: KnowledgeEmbedder | null =
-    options.index === false
-      ? null
-      : {
-          modelId: "insights-route-fixture",
-          dimensions: DIMS,
-          thresholds: { minimum: 0.3, good: 0.5, strong: 0.7, duplicate: 0.9 },
-          async embed(texts) {
-            const titles = Object.keys(VECTORS).sort((a, b) => b.length - a.length);
-            return texts.map((text) => {
-              const title = titles.find((candidate) => text.startsWith(candidate));
-              assert.ok(title, `Unexpected fixture passage: ${text}`);
-              return new Float32Array(VECTORS[title]!);
-            });
-          }
-        };
-  const search = new KnowledgeSearch({ store, graph, embedders: new FakeEmbedderSource(embedder), indexDir: knowledgeIndexDir(appdir), logger });
-  await search.start();
-  const state = { enabled: true, visibilities: new Map<string, KnowledgeVisibility>() };
-  const app = Fastify();
-  app.addHook("onRequest", async (request) => {
-    const agent = request.headers["x-test-agent"];
-    if (typeof agent === "string") (request as unknown as { principal: unknown }).principal = { kind: "agent", threadId: agent, projectPath: "" };
-  });
-  registerKnowledgeDataRoutes(app, {
-    store,
-    search,
-    settings: { enabled: () => state.enabled },
-    visibility: { forSession: async (id) => (id && state.visibilities.get(id)) || { kind: "all" } },
-    linking: { status: () => ({ state: "idle" }) },
-    publisher: { publish: () => undefined },
-    profilesForCollection: async () => new Map(),
-    logger
-  });
-  t.after(async () => {
-    await app.close();
-    await search.stop();
-    await store.idle();
-    await rm(appdir, { recursive: true, force: true });
-  });
-  return { store, graph, search, state, inject: (request: InjectOptions) => app.inject(request) };
-}
-
-function ok<T>(response: LightMyRequestResponse, status = 200): T {
-  assert.equal(response.statusCode, status, response.body);
-  return response.json() as T;
-}
-
-function refused(response: LightMyRequestResponse, status: number, code: string): void {
-  assert.equal(response.statusCode, status, response.body);
-  assert.equal((response.json() as { code: string }).code, code);
-}
-
-type Harness = Awaited<ReturnType<typeof harness>>;
 
 /**
  * Alternatives (SEO), Annual billing (SaaS, hidden from "seo-chat"), Comparison (SEO + SaaS),
  * Unrelated (SEO); each with a claim of its own, Annual billing's contradicting Comparison's.
  * Alternatives' claim is about pricing, which both other entries of its cluster discuss.
  */
-async function seed(h: Harness) {
+async function seed(h: RoutesHarness) {
   const save = ok<KnowledgeSaveResponse>(
     await h.inject({
       method: "POST",
@@ -139,7 +58,7 @@ async function seed(h: Harness) {
 const pair = (item: { a: { id: string }; b: { id: string } }) => [item.a.id, item.b.id].sort();
 
 test("GET /insights: every list with totals before the limit, scoped to the caller and narrowed by collections", async (t) => {
-  const h = await harness(t);
+  const h = await routesHarness(t, fixtureEmbedder);
   const { saas, alt, billing, comparison } = await seed(h);
   const all = ok<KnowledgeInsightsResponse>(await h.inject({ method: "GET", url: knowledgeRoutes.insights }));
   // Billing and Comparison share Pricing; Alternatives shares nothing with either (two gaps). The
@@ -173,7 +92,7 @@ test("GET /insights: every list with totals before the limit, scoped to the call
 });
 
 test("GET /insights refusals: bad limits are KNOWLEDGE_INVALID; unknown or hidden collections; the plugin gate", async (t) => {
-  const h = await harness(t);
+  const h = await routesHarness(t, fixtureEmbedder);
   const { saas } = await seed(h);
   for (const bad of ["limit=0", "limit=51", "limit=abc", "limit=1.5"]) {
     refused(await h.inject({ method: "GET", url: `${knowledgeRoutes.insights}?${bad}` }), 400, "KNOWLEDGE_INVALID");
@@ -187,7 +106,7 @@ test("GET /insights refusals: bad limits are KNOWLEDGE_INVALID; unknown or hidde
 });
 
 test("GET /insights: linking's pair checks and re-link queue, connected through the search; a pair-check change recomputes", async (t) => {
-  const h = await harness(t);
+  const h = await routesHarness(t, fixtureEmbedder);
   const { alt, comparison } = await seed(h);
   const checks: KnowledgePairCheck[] = [];
   const listeners = new Set<() => void>();
@@ -228,7 +147,7 @@ test("GET /insights: linking's pair checks and re-link queue, connected through 
 });
 
 test("entry details carry novelty; a save names the cluster it joins from a graph already drawn, else one is drawn in the background", async (t) => {
-  const h = await harness(t);
+  const h = await routesHarness(t, fixtureEmbedder);
   const { save, alt, unrelated } = await seed(h);
   assert.ok(save.results.every((result) => result.cluster === null), "no graph drawn yet: the save does not wait for one");
   // The save started drawing one: the next reads have it.
@@ -247,7 +166,7 @@ test("entry details carry novelty; a save names the cluster it joins from a grap
 });
 
 test("without an embedding model: no novelty, save cluster null, insights from the concept graph only", async (t) => {
-  const h = await harness(t, { index: false });
+  const h = await routesHarness(t, null);
   const { alt, billing, comparison } = await seed(h);
   const detail = ok<KnowledgeEntryDetail>(await h.inject({ method: "GET", url: knowledgeRoutes.entry(alt) }));
   assert.equal(detail.novelty, undefined);

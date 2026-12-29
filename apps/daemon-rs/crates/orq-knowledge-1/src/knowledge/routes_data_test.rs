@@ -5,7 +5,7 @@
 use super::*;
 use fastify::{Inject, InjectResponse};
 use orq_api_5::api_pkg::{
-    KNOWLEDGE_CHANNEL, KnowledgeEntriesResponse, KnowledgeGraphResponse, KnowledgeSearchHit, KnowledgeSearchResponse, UpdateKnowledgeEntryRequest,
+    KNOWLEDGE_CHANGED_EVENT, KNOWLEDGE_CHANNEL, KnowledgeEntriesResponse, KnowledgeGraphResponse, KnowledgeSearchHit, KnowledgeSearchResponse, UpdateKnowledgeEntryRequest,
     encode_knowledge_filter_list,
 };
 use orq_api_agent_chat_13::api_pkg::agent_chat::principal::AgentPrincipal;
@@ -23,6 +23,9 @@ use rt::uri::encode_uri_component;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 
+/// The id of the harness's one graph.
+const GRAPH_ID: &str = "kg_test";
+
 /// What the routes read of the service, as a test sets it.
 #[derive(Default)]
 pub(super) struct State {
@@ -34,22 +37,14 @@ pub(super) struct State {
     pub(super) events: RefCell<Vec<(String, String, Value)>>,
     linking_saw: RefCell<Vec<KnowledgeEntryChange>>,
 }
-#[async_trait(?Send)]
-impl KnowledgeVisibilityPort for State {
-    async fn for_session(&self, session_id: Option<&str>) -> Result<KnowledgeVisibility> {
-        Ok(session_id.and_then(|id| self.visibilities.borrow().get(id).cloned()).unwrap_or(KnowledgeVisibility::All))
-    }
-}
-impl EventPublisher for State {
-    fn publish(&self, channel: &str, r#type: &str, payload: Value) {
-        self.events.borrow_mut().push((channel.to_owned(), r#type.to_owned(), payload));
-    }
-}
 impl State {
     /// The chat sees one collection.
     pub(super) fn sees_only(&self, session_id: &str, collection_id: &str) {
         let visibility = KnowledgeVisibility::Collections { ids: vec![collection_id.to_owned()] };
         self.visibilities.borrow_mut().insert(session_id.to_owned(), visibility);
+    }
+    fn publish(&self, event: &KnowledgeChangedEvent) {
+        self.events.borrow_mut().push((KNOWLEDGE_CHANNEL.to_owned(), KNOWLEDGE_CHANGED_EVENT.to_owned(), json::to_value(event)));
     }
     fn last_payload(&self) -> Value {
         self.events.borrow().last().unwrap().2.clone()
@@ -100,19 +95,25 @@ impl Harness {
             }
             async { Ok(()) }
         });
-        let (enabled, linking, profiles) = (state.clone(), state.clone(), state.clone());
+        let (enabled, linking, publishing, profiles) = (state.clone(), state.clone(), state.clone(), state.clone());
+        let context = KnowledgeRequestContext {
+            store: store.clone(),
+            search: search.clone(),
+            concept_merges: merges,
+            linking_status: Rc::new(move || linking.linking.borrow().clone()),
+            visibility: KnowledgeVisibility::All,
+            graph_id: GRAPH_ID.to_owned(),
+            changed: Rc::new(move |event| publishing.publish(&event)),
+        };
+        let resolving = state.clone();
         register_knowledge_data_routes(
             &app,
             KnowledgeDataRoutesDeps {
                 enabled: Rc::new(move || !enabled.disabled.get()),
-                graphs: KnowledgeDataGraphs::One(KnowledgeDataGraph {
-                    store: store.clone(),
-                    search: search.clone(),
-                    ready: None,
-                    visibility: state.clone(),
-                    linking_status: Rc::new(move || linking.linking.borrow().clone()),
-                    publisher: state.clone(),
-                    concept_merges: merges.map(|merges| merges as Rc<dyn KnowledgeConceptMergesRoutePort>),
+                resolve: Rc::new(move |request| {
+                    let seen = request.session_id.and_then(|id| resolving.visibilities.borrow().get(&id).cloned());
+                    let context = KnowledgeRequestContext { visibility: seen.unwrap_or(KnowledgeVisibility::All), ..context.clone() };
+                    Box::pin(async move { Ok(context) })
                 }),
                 profiles_for_collection: Rc::new(move || {
                     let profiles = profiles.profiles.borrow().clone();

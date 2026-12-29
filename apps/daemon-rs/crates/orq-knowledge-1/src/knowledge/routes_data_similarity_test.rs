@@ -4,6 +4,7 @@
 //! Controlled embeddings exercise the real index and the routes' save/index synchronization.
 use super::routes_data_test::{Harness, as_agent, ok, refused, sorted};
 use super::*;
+use async_trait::async_trait;
 use fastify::{Inject, InjectResponse};
 use orq_api_5::api_pkg::{KnowledgeFacetCount, KnowledgeSaveResult, KnowledgeSimilarEntry, KnowledgeSimilarityGraphResponse};
 use orq_knowledge_linking_1::knowledge::ports::KnowledgeVectorThresholds;

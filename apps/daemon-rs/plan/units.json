@@ -3531,6 +3531,7 @@
    "apps/daemon/src/evals/tool-use/shell-sim.ts",
    "apps/daemon/src/evals/tool-use/stub.ts",
    "apps/daemon/src/git.bench.ts",
+   "apps/daemon/src/knowledge/routes-data.testing.ts",
    "apps/daemon/src/knowledge/search/search.bench.ts",
    "apps/daemon/src/server-testing.ts",
    "apps/daemon/src/usage-sources.bench.ts",

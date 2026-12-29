@@ -1,9 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import test, { type TestContext } from "node:test";
-import Fastify, { type InjectOptions, type LightMyRequestResponse } from "fastify";
+import test from "node:test";
 import {
   KNOWLEDGE_FILTER_MAX_VALUES,
   knowledgeRoutes,
@@ -11,96 +7,16 @@ import {
   type KnowledgeFacetsResponse,
   type KnowledgeItemResponse,
   type KnowledgeSaveResponse,
-  type KnowledgeSimilarityGraphResponse,
-  type KnowledgeVisibility
+  type KnowledgeSimilarityGraphResponse
 } from "@orquester/api";
-import { knowledgeIndexDir } from "@orquester/config";
-import { registerKnowledgeDataRoutes } from "./routes-data.ts";
-import type { KnowledgeEmbedder } from "./search/embedder.ts";
-import { around, axis } from "./search/fake-vector-index.ts";
-import { KnowledgeGraph } from "./search/graph.ts";
-import { KnowledgeSearch } from "./search/search.ts";
-import { FakeEmbedderSource, silentLogger } from "./search/test-fakes.ts";
-import { KnowledgeStore } from "./store/store.ts";
+import { fixtureEmbedder, ok, refused, routesHarness, type RoutesHarness } from "./routes-data.testing.ts";
 
 // The retrieval routes: POST /facets, GET /similarity-graph, `similar` and
 // `possibleDuplicates` on entry details, and `similar` on save results. Controlled embeddings
 // exercise the real index and the routes' save/index synchronization.
 
-const DIMS = 16;
-/** Title → vector of every entry the tests save. */
-const VECTORS: Record<string, number[]> = {
-  "Alternatives pages": axis(DIMS, 0),
-  "Annual billing": around(DIMS, 0, 1, 0.95),
-  "Comparison pages": around(DIMS, 0, 2, 0.92),
-  Unrelated: axis(DIMS, 3),
-  "New alternatives": around(DIMS, 0, 4, 0.99),
-  "New alternatives twin": around(DIMS, 0, 5, 0.995)
-};
-
-async function harness(t: TestContext, options: { index?: boolean } = {}) {
-  const appdir = await mkdtemp(join(tmpdir(), "kg-routes-similarity-"));
-  const logger = silentLogger();
-  const store = await KnowledgeStore.open({ appdir, logger });
-  const graph = new KnowledgeGraph({ entries: store, logger });
-  // `index: false` is a runtime without a model: the real vector index then has nothing to embed with.
-  const embedder: KnowledgeEmbedder | null = options.index === false ? null : {
-    modelId: "retrieval-route-fixture",
-    dimensions: DIMS,
-    thresholds: { minimum: 0.3, good: 0.5, strong: 0.7, duplicate: 0.9 },
-    async embed(texts) {
-      const titles = Object.keys(VECTORS).sort((a, b) => b.length - a.length);
-      return texts.map((text) => {
-        const title = titles.find((candidate) => text.startsWith(candidate));
-        assert.ok(title, `Unexpected fixture passage: ${text}`);
-        return new Float32Array(VECTORS[title]!);
-      });
-    }
-  };
-  const search = new KnowledgeSearch({ store, graph, embedders: new FakeEmbedderSource(embedder), indexDir: knowledgeIndexDir(appdir), logger });
-  await search.start();
-  const state = { enabled: true, visibilities: new Map<string, KnowledgeVisibility>() };
-  const app = Fastify();
-  app.addHook("onRequest", async (request) => {
-    const agent = request.headers["x-test-agent"];
-    if (typeof agent === "string") (request as unknown as { principal: unknown }).principal = { kind: "agent", threadId: agent, projectPath: "" };
-  });
-  registerKnowledgeDataRoutes(app, {
-    store,
-    search,
-    settings: { enabled: () => state.enabled },
-    visibility: { forSession: async (id) => (id && state.visibilities.get(id)) || { kind: "all" } },
-    linking: { status: () => ({ state: "idle" }) },
-    publisher: { publish: () => undefined },
-    profilesForCollection: async () => new Map(),
-    logger
-  });
-  t.after(async () => {
-    await app.close();
-    await search.stop();
-    await store.idle();
-    await rm(appdir, { recursive: true, force: true });
-  });
-  return { store, search, state, inject: (request: InjectOptions) => app.inject(request) };
-}
-
-function ok<T>(response: LightMyRequestResponse, status = 200): T {
-  assert.equal(response.statusCode, status, response.body);
-  return response.json() as T;
-}
-
-function refused(response: LightMyRequestResponse, status: number, code: string): string {
-  assert.equal(response.statusCode, status, response.body);
-  const body = response.json() as { code: string; message: string };
-  assert.equal(body.code, code);
-  assert.ok(typeof body.message === "string" && body.message.length > 0);
-  return body.message;
-}
-
-type Harness = Awaited<ReturnType<typeof harness>>;
-
 /** Alternatives (SEO), Annual billing (SaaS, hidden from "seo-chat"), Comparison (SEO + SaaS), Unrelated (SEO). */
-async function seed(h: Harness) {
+async function seed(h: RoutesHarness) {
   const save = ok<KnowledgeSaveResponse>(
     await h.inject({
       method: "POST",
@@ -126,7 +42,7 @@ async function seed(h: Harness) {
 }
 
 test("POST /facets counts what the caller sees, narrowed by collections and filters", async (t) => {
-  const h = await harness(t, { index: false });
+  const h = await routesHarness(t, null);
   const { seo, saas } = await seed(h);
   const all = ok<KnowledgeFacetsResponse>(await h.inject({ method: "POST", url: knowledgeRoutes.facets, payload: {} }));
   assert.equal(all.total, 4);
@@ -159,7 +75,7 @@ test("POST /facets counts what the caller sees, narrowed by collections and filt
 });
 
 test("POST /facets refusals: bad shapes and filters are KNOWLEDGE_INVALID; hidden collections are unknown; the plugin gate", async (t) => {
-  const h = await harness(t, { index: false });
+  const h = await routesHarness(t, null);
   await seed(h);
   const post = (payload: unknown, headers?: Record<string, string>) => h.inject({ method: "POST", url: knowledgeRoutes.facets, payload: payload as object, headers });
   refused(await post({ filters: { kinds: "thread" } }), 400, "KNOWLEDGE_INVALID");
@@ -176,7 +92,7 @@ test("POST /facets refusals: bad shapes and filters are KNOWLEDGE_INVALID; hidde
 });
 
 test("entry details carry similar entries and possible duplicates (near-copies only), scoped to the caller", async (t) => {
-  const h = await harness(t);
+  const h = await routesHarness(t, fixtureEmbedder);
   const { alt, billing, comparison, unrelated } = await seed(h);
   const detail = ok<KnowledgeEntryDetail>(await h.inject({ method: "GET", url: knowledgeRoutes.entry(alt) }));
   assert.deepEqual(detail.similar!.map((s) => s.entry.id), [billing, comparison]);
@@ -210,7 +126,7 @@ test("entry details carry similar entries and possible duplicates (near-copies o
 });
 
 test("save: each saved entry lists visible near-duplicates outside the same save; duplicates of the request carry none", async (t) => {
-  const h = await harness(t);
+  const h = await routesHarness(t, fixtureEmbedder);
   const { alt, comparison } = await seed(h);
   const batch = {
     entries: [
@@ -231,7 +147,7 @@ test("save: each saved entry lists visible near-duplicates outside the same save
 });
 
 test("without an embedding model: no meaning or duplicates (concepts and author still apply); save similar is []", async (t) => {
-  const h = await harness(t, { index: false });
+  const h = await routesHarness(t, null);
   const { alt, comparison } = await seed(h);
   const detail = ok<KnowledgeEntryDetail>(await h.inject({ method: "GET", url: knowledgeRoutes.entry(alt) }));
   assert.deepEqual(detail.similar!.map((similar) => ({ id: similar.entry.id, similarity: similar.similarity, reasons: similar.reasons })), [
@@ -247,7 +163,7 @@ test("without an embedding model: no meaning or duplicates (concepts and author 
 });
 
 test("GET /similarity-graph: visible nodes only, narrowing, and query validation", async (t) => {
-  const h = await harness(t);
+  const h = await routesHarness(t, fixtureEmbedder);
   const { seo, saas, alt, billing, comparison, unrelated } = await seed(h);
   const all = ok<KnowledgeSimilarityGraphResponse>(await h.inject({ method: "GET", url: `${knowledgeRoutes.similarityGraph}?k=2` }));
   assert.deepEqual(new Set(all.nodes.map((n) => n.id)), new Set([alt, billing, comparison, unrelated]));

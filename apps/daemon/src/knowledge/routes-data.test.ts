@@ -1,9 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import test, { type TestContext } from "node:test";
-import Fastify, { type InjectOptions, type LightMyRequestResponse } from "fastify";
+import type { InjectOptions } from "fastify";
 import {
   KNOWLEDGE_CHANGED_EVENT,
   KNOWLEDGE_CHANNEL,
@@ -15,90 +12,28 @@ import {
   type KnowledgeEntryDetail,
   type KnowledgeGraphResponse,
   type KnowledgeItemResponse,
-  type KnowledgeLinkingState,
   type KnowledgeMergeResponse,
   type KnowledgeSaveResponse,
-  type KnowledgeSearchResponse,
-  type KnowledgeVisibility
+  type KnowledgeSearchResponse
 } from "@orquester/api";
-import { knowledgeIndexDir } from "@orquester/config";
 import type { KnowledgeEntryChange } from "./ports.ts";
-import { registerKnowledgeDataRoutes } from "./routes-data.ts";
-import { KnowledgeGraph } from "./search/graph.ts";
-import { KnowledgeSearch } from "./search/search.ts";
-import { FakeEmbedder, FakeEmbedderSource, edge, loadGraph, node, silentLogger } from "./search/test-fakes.ts";
-import { KnowledgeStore } from "./store/store.ts";
+import { ok, refused, routesHarness } from "./routes-data.testing.ts";
+import { FakeEmbedder, edge, loadGraph, node } from "./search/test-fakes.ts";
 
 // Route-level coverage: shapes, `{ code, message }` refusals, the plugin gate, visibility per
 // session (and from an agent principal), events, and the save → linking handshake. Inject only.
 
 async function harness(t: TestContext) {
-  const appdir = await mkdtemp(join(tmpdir(), "kg-routes-"));
-  const logger = silentLogger();
-  const store = await KnowledgeStore.open({ appdir, logger });
-  const graph = new KnowledgeGraph({ entries: store, logger });
-  const embedder = new FakeEmbedder();
-  const search = new KnowledgeSearch({ store, graph, embedders: new FakeEmbedderSource(embedder), indexDir: knowledgeIndexDir(appdir), logger });
-  await search.start();
-  const state = {
-    enabled: true,
-    visibilities: new Map<string, KnowledgeVisibility>(),
-    linking: { state: "idle" } as KnowledgeLinkingState,
-    profiles: new Map<string, { id: string; name: string }[]>()
-  };
-  const events: { channel: string; type: string; payload: unknown }[] = [];
+  const h = await routesHarness(t, new FakeEmbedder());
   const linkingSaw: KnowledgeEntryChange[] = [];
   // What the service does: forward store changes to linking, which then reports itself queued.
-  store.onChange((change) => {
+  h.store.onChange((change) => {
     linkingSaw.push(change);
     if (change.kind === "added" || change.kind === "edited" || change.kind === "deleted") {
-      state.linking = { state: "queued", pendingEntries: 1, startsAt: "2026-10-23T10:00:20.000Z" };
+      h.state.linking = { state: "queued", pendingEntries: 1, startsAt: "2026-10-23T10:00:20.000Z" };
     }
   });
-  const app = Fastify();
-  app.addHook("onRequest", async (request) => {
-    const agent = request.headers["x-test-agent"];
-    if (typeof agent === "string") (request as unknown as { principal: unknown }).principal = { kind: "agent", threadId: agent, projectPath: "" };
-  });
-  registerKnowledgeDataRoutes(app, {
-    store,
-    search,
-    settings: { enabled: () => state.enabled },
-    visibility: { forSession: async (id) => (id && state.visibilities.get(id)) || { kind: "all" } },
-    linking: { status: () => state.linking },
-    publisher: { publish: (channel, type, payload) => events.push({ channel, type, payload }) },
-    profilesForCollection: async () => state.profiles,
-    logger
-  });
-  t.after(async () => {
-    await app.close();
-    await search.stop();
-    await store.idle();
-    await rm(appdir, { recursive: true, force: true });
-  });
-  return {
-    store,
-    graph,
-    search,
-    state,
-    events,
-    linkingSaw,
-    app,
-    inject: (request: InjectOptions) => app.inject(request)
-  };
-}
-
-function ok<T>(response: LightMyRequestResponse, status = 200): T {
-  assert.equal(response.statusCode, status, response.body);
-  return response.json() as T;
-}
-
-function refused(response: LightMyRequestResponse, status: number, code: string): string {
-  assert.equal(response.statusCode, status, response.body);
-  const body = response.json() as { code: string; message: string };
-  assert.equal(body.code, code);
-  assert.ok(typeof body.message === "string" && body.message.length > 0);
-  return body.message;
+  return { ...h, linkingSaw };
 }
 
 async function seed(h: Awaited<ReturnType<typeof harness>>) {

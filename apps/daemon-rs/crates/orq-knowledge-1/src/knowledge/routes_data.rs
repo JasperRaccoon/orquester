@@ -1,19 +1,18 @@
 //! Port of apps/daemon/src/knowledge/routes-data.ts
-use async_trait::async_trait;
 use fastify::{Fastify, Payload, Reply, Request, RouteOptions};
 use indexmap::IndexMap;
 use orq_api_5::api_pkg::{
-    CreateKnowledgeCollectionRequest, KNOWLEDGE_CHANGED_EVENT, KNOWLEDGE_CHANNEL, KNOWLEDGE_COLORS, KNOWLEDGE_FILTER_MAX_VALUES, KNOWLEDGE_GRAPH_MAX_NODES,
+    CreateKnowledgeCollectionRequest, KNOWLEDGE_COLORS, KNOWLEDGE_FILTER_MAX_VALUES, KNOWLEDGE_GRAPH_MAX_NODES,
     KNOWLEDGE_MERGE_MAX_ENTRIES, KNOWLEDGE_SEARCH_MAX_LIMIT, KNOWLEDGE_SIMILAR_MAX_EXAMPLES, KNOWLEDGE_SIMILARITY_GRAPH_MAX_K,
     KNOWLEDGE_SIMILARITY_GRAPH_MAX_NODES, KnowledgeChangedEvent, KnowledgeCollection, KnowledgeCollectionView, KnowledgeCollectionsResponse,
-    KnowledgeConceptMerge, KnowledgeConceptMergesResponse, KnowledgeEntriesQuery, KnowledgeEntryDetail, KnowledgeErrorCode, KnowledgeFacetsRequest,
+    KnowledgeConceptMergesResponse, KnowledgeEntriesQuery, KnowledgeEntryDetail, KnowledgeErrorCode, KnowledgeFacetsRequest,
     KnowledgeFacetsResponse, KnowledgeGraphQuery, KnowledgeLinkingState, KnowledgeMergeRequest, KnowledgeMergeResponse, KnowledgeProfileRef,
     KnowledgeSaveLinking, KnowledgeSaveRequest, KnowledgeSaveResponse, KnowledgeSaveStatus, KnowledgeSearchRequest, KnowledgeSearchSort,
     KnowledgeSimilarityGraphQuery, KnowledgeVisibility, UpdateKnowledgeCollectionRequest, UpdateKnowledgeEntryRequest, knowledge_routes,
 };
 use orq_api_agent_chat_13::api_pkg::agent_chat::CallerPrincipal;
-use orq_knowledge_linking_1::knowledge::ports::{KnowledgeEntryChangeKind, KnowledgeEntryMirror, KnowledgeStorePort, KnowledgeVisibilityPort};
-use orq_knowledge_linking_1::knowledge::store::errors::{KnowledgeError, KnowledgeLogger, knowledge_framework_error};
+use orq_knowledge_linking_1::knowledge::ports::{KnowledgeEntryChangeKind, KnowledgeEntryMirror, KnowledgeStorePort};
+use orq_knowledge_linking_1::knowledge::store::errors::{KnowledgeError, KnowledgeLogger, knowledge_framework_error, parse};
 use orq_knowledge_search_1::knowledge::search::concept_merges::KnowledgeConceptMerges;
 use orq_knowledge_search_1::knowledge::search::facets::compute_knowledge_facets;
 use orq_knowledge_search_1::knowledge::search::filters::{entry_matches_filter, parse_knowledge_filters};
@@ -22,7 +21,6 @@ use orq_knowledge_search_2::knowledge::search::similarity::KnowledgeSimilarityGr
 use orq_knowledge_search_3::knowledge::search::insights::{KNOWLEDGE_INSIGHTS_MAX_LIMIT, KnowledgeInsightsListOptions};
 use orq_knowledge_search_3::knowledge::search::search::{KnowledgeEntryDetailOptions, KnowledgeSearch};
 use orq_knowledge_transfer_1::knowledge::store::store::KnowledgeStore;
-use orq_root_3::broadcaster::EventPublisher;
 use rt::console::console;
 use rt::json::{self, Value};
 use rt::{Error, LocalBoxFuture, Result, num, re, str16};
@@ -39,39 +37,13 @@ pub type KnowledgeProfilesByCollection = IndexMap<String, Vec<KnowledgeProfileRe
 pub struct KnowledgeDataRoutesDeps {
     /// TS `settings.enabled`: every route answers 409 `KNOWLEDGE_DISABLED` while it is false.
     pub enabled: Rc<dyn Fn() -> bool>,
-    /// Which graph a request is answered from.
-    pub graphs: KnowledgeDataGraphs,
+    /// Which graph a request is for, and what its caller sees of it: the service resolves `?graph=`, the graph that holds the entry a path names, or the
+    /// caller's default graph, and answers that graph's modules. Awaited after the plugin gate; an error is the refusal answered (no such graph, the caller
+    /// must name one).
+    pub resolve: Rc<dyn Fn(KnowledgeGraphRequest) -> LocalBoxFuture<'static, Result<KnowledgeRequestContext>>>,
     pub profiles_for_collection: Rc<dyn Fn() -> LocalBoxFuture<'static, Result<KnowledgeProfilesByCollection>>>,
     /// `console` when `None`.
     pub logger: Option<Rc<dyn KnowledgeLogger>>,
-}
-
-/// TS's optional `resolve` against the fields it replaces.
-#[derive(Clone)]
-pub enum KnowledgeDataGraphs {
-    /// One knowledge base (TS: no `resolve`).
-    One(KnowledgeDataGraph),
-    /// Which graph a request is for, and what its caller sees of it: the service resolves `?graph=`, the graph that
-    /// holds the entry a path names, or the caller's default graph, and answers that graph's modules. Awaited after the plugin gate; an error is the refusal
-    /// answered (no such graph, the caller must name one).
-    Resolve(Rc<dyn Fn(KnowledgeGraphRequest) -> LocalBoxFuture<'static, Result<KnowledgeRequestContext>>>),
-}
-
-/// The one knowledge base of [`KnowledgeDataGraphs::One`].
-#[derive(Clone)]
-pub struct KnowledgeDataGraph {
-    pub store: Rc<KnowledgeStore>,
-    pub search: Rc<KnowledgeSearch>,
-    /// Awaited after the plugin gate, before the handler: resolves once `store` and `search` are open, or fails with a `KnowledgeError` (the refusal answered).
-    /// `None`: they are always open.
-    pub ready: Option<Rc<dyn Fn() -> LocalBoxFuture<'static, Result<()>>>>,
-    pub visibility: Rc<dyn KnowledgeVisibilityPort>,
-    /// TS `linking.status`: read after a save's store change was emitted (the service forwards changes to linking).
-    pub linking_status: Rc<dyn Fn() -> KnowledgeLinkingState>,
-    /// The `/events` broadcaster.
-    pub publisher: Rc<dyn EventPublisher>,
-    /// Automatic concept merges (`search/concept_merges.rs`); `None`: none to list or undo.
-    pub concept_merges: Option<Rc<dyn KnowledgeConceptMergesRoutePort>>,
 }
 
 /// What a data route asks the service to resolve.
@@ -90,31 +62,15 @@ pub struct KnowledgeGraphRequest {
 pub struct KnowledgeRequestContext {
     pub store: Rc<KnowledgeStore>,
     pub search: Rc<KnowledgeSearch>,
-    pub concept_merges: Option<Rc<dyn KnowledgeConceptMergesRoutePort>>,
-    /// TS `linking.status`.
+    /// Automatic concept merges (`search/concept_merges.rs`); `None`: none to list or undo.
+    pub concept_merges: Option<Rc<KnowledgeConceptMerges>>,
+    /// TS `linking.status`: read after a save's store change was emitted (the service forwards changes to linking).
     pub linking_status: Rc<dyn Fn() -> KnowledgeLinkingState>,
     pub visibility: KnowledgeVisibility,
-    /// The graph's id (an item's answer names it); `None`: the one knowledge base.
-    pub graph_id: Option<String>,
+    /// The graph's id (an item's answer names it).
+    pub graph_id: String,
     /// Publish `knowledge.changed` for this graph.
     pub changed: Rc<dyn Fn(KnowledgeChangedEvent)>,
-}
-
-/// What the concept merge routes need ([`KnowledgeConceptMerges`] satisfies it).
-#[async_trait(?Send)]
-pub trait KnowledgeConceptMergesRoutePort {
-    fn list(&self, scope: &KnowledgeScope) -> Vec<KnowledgeConceptMerge>;
-    /// False when the scope sees no such merge.
-    async fn undo(&self, id: &str, scope: &KnowledgeScope) -> Result<bool>;
-}
-#[async_trait(?Send)]
-impl KnowledgeConceptMergesRoutePort for KnowledgeConceptMerges {
-    fn list(&self, scope: &KnowledgeScope) -> Vec<KnowledgeConceptMerge> {
-        KnowledgeConceptMerges::list(self, scope)
-    }
-    async fn undo(&self, id: &str, scope: &KnowledgeScope) -> Result<bool> {
-        KnowledgeConceptMerges::undo(self, id, scope).await
-    }
 }
 
 /// A save can carry `KNOWLEDGE_SAVE_MAX_ENTRIES` bodies of `KNOWLEDGE_ENTRY_MAX_BYTES`, JSON-escaped.
@@ -289,18 +245,6 @@ zod::schema! {
     static GRAPH_QUERY_PARAM = z::string().min(1).max(200);
 }
 
-/// `value ?? {}` as `schema` reads it.
-fn parse<T: DeserializeOwned>(schema: &Schema, value: Option<Value>, what: &str) -> Result<T> {
-    let value = value.filter(|value| !value.is_null()).unwrap_or_else(|| json!({}));
-    let parsed = schema.safe_parse(&value).map_err(|error| {
-        let issue = error.first();
-        let place = issue.filter(|issue| !issue.path.is_empty()).map_or_else(String::new, |issue| format!("{}: ", issue.path_join(".")));
-        let message = issue.map_or("invalid", |issue| &issue.message);
-        KnowledgeError::new(KnowledgeErrorCode::Invalid, format!("Invalid {what} — {place}{message}."))
-    })?;
-    json::from_value(parsed)
-}
-
 /// A query as `schema` reads it, beside its `sessionId`.
 fn parse_query<T: DeserializeOwned>(schema: &Schema, request: &Request) -> Result<(T, Option<String>)> {
     let query: Value = parse(schema, Some(request.query().to_value()), "query")?;
@@ -413,31 +357,11 @@ impl Routes {
             })
         }
     }
-    /// The graph the request is for and what its caller sees of it: `?graph=`, else the graph of `entry_ids`, else the caller's default graph. Without a resolver, the
-    /// one knowledge base.
+    /// The graph the request is for and what its caller sees of it: `?graph=`, else the graph of `entry_ids`, else the caller's default graph.
     async fn context(&self, request: &Request, requested: Option<&str>, entry_ids: Option<Vec<String>>) -> Result<KnowledgeRequestContext> {
-        let session_id = caller_of(request, requested);
-        let one = match &self.deps.graphs {
-            KnowledgeDataGraphs::Resolve(resolve) => {
-                let raw = request.query().to_value().get("graph").cloned();
-                let graph = raw.map(|raw| parse(&GRAPH_QUERY_PARAM, Some(raw), "graph")).transpose()?;
-                return resolve(KnowledgeGraphRequest { session_id, graph, entry_ids }).await;
-            }
-            KnowledgeDataGraphs::One(one) => one,
-        };
-        if let Some(ready) = &one.ready {
-            ready().await?;
-        }
-        let publisher = one.publisher.clone();
-        Ok(KnowledgeRequestContext {
-            store: one.store.clone(),
-            search: one.search.clone(),
-            concept_merges: one.concept_merges.clone(),
-            linking_status: one.linking_status.clone(),
-            visibility: one.visibility.for_session(session_id.as_deref()).await?,
-            graph_id: None,
-            changed: Rc::new(move |event| publisher.publish(KNOWLEDGE_CHANNEL, KNOWLEDGE_CHANGED_EVENT, json::to_value(&event))),
-        })
+        let raw = request.query().to_value().get("graph").cloned();
+        let graph = raw.map(|raw| parse(&GRAPH_QUERY_PARAM, Some(raw), "graph")).transpose()?;
+        (self.deps.resolve)(KnowledgeGraphRequest { session_id: caller_of(request, requested), graph, entry_ids }).await
     }
     async fn profiles(&self) -> KnowledgeProfilesByCollection {
         (self.deps.profiles_for_collection)().await.unwrap_or_else(|error| {
@@ -660,7 +584,7 @@ fn register_data_routes(app: &Fastify, routes: &Routes) {
             // An entry id names its graph; a concept id is read in the graph asked for (or the caller's default).
             let ctx = routes.context(&request, session.as_deref(), Some(vec![id.to_owned()])).await?;
             let mut item = ctx.search.item(id, &ctx.visibility).await?.ok_or_else(|| not_found("Nothing visible has that id."))?;
-            item.graph_id = ctx.graph_id.or(item.graph_id);
+            item.graph_id = Some(ctx.graph_id);
             Ok(Payload::json(&item))
         }),
     );
@@ -701,10 +625,8 @@ fn register_data_routes(app: &Fastify, routes: &Routes) {
         routes.handle(|routes, request, _reply| async move {
             let body: KnowledgeFacetsRequest = parse(&FACETS_SCHEMA, request.body_value(), "facets request")?;
             let ctx = routes.context(&request, body.session_id.as_deref(), None).await?;
-            let refs = body.collections.unwrap_or_default();
-            let narrow = if refs.is_empty() { None } else { Some(ctx.search.resolve_visible(&refs, &ctx.visibility, true)?) };
+            let scope = ctx.narrowed(&body.collections.unwrap_or_default())?;
             let filter = parse_knowledge_filters(body.filters.as_ref())?;
-            let scope = ctx.search.scope(&ctx.visibility, narrow.as_deref());
             let kept: Vec<_> =
                 ctx.store.list_meta().iter().filter(|meta| entry_in_scope(meta, &scope) && entry_matches_filter(meta, &filter)).cloned().collect();
             let facets = compute_knowledge_facets(&kept, &scope, &ctx.store.list_collections());

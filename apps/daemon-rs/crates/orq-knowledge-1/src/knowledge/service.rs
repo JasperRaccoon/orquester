@@ -22,7 +22,7 @@
 //! and another update (or any reopening) replaces the store. Linking marking entries linked or failed moves neither.
 use super::graphs::{KNOWLEDGE_ROOT_GRAPH_NAME, KnowledgeGraphEntry, KnowledgeGraphRegistry, KnowledgeGraphRegistryOptions, KnowledgeGraphReplacePatch};
 use super::routes_data::{
-    KnowledgeDataGraphs, KnowledgeDataRoutesDeps, KnowledgeGraphRequest, KnowledgeProfilesByCollection, KnowledgeRequestContext, register_knowledge_data_routes,
+    KnowledgeDataRoutesDeps, KnowledgeGraphRequest, KnowledgeProfilesByCollection, KnowledgeRequestContext, register_knowledge_data_routes,
 };
 use super::routes_linking::{
     KnowledgeLinkingRoutePort, KnowledgeLinkingRouteService, KnowledgeLinkingRoutesDeps, KnowledgeStatusCounts, build_knowledge_status,
@@ -64,7 +64,7 @@ use orq_knowledge_linking_1::knowledge::routes_graphs::{
 use orq_knowledge_linking_1::knowledge::store::errors::{KnowledgeError, KnowledgeLogger};
 use orq_knowledge_linking_2::knowledge::linking::prompts::graph_system_prompt;
 use orq_knowledge_linking_2::knowledge::linking::service::{
-    KnowledgeLinkingEvents, KnowledgeLinkingService, KnowledgeLinkingSharedTurn, KnowledgeLinkingSnapshot, KnowledgeRebuildRequested,
+    KnowledgeLinkingEvents, KnowledgeLinkingService, KnowledgeLinkingSharedTurn, KnowledgeLinkingSnapshot,
 };
 use orq_knowledge_linking_2::knowledge::linking::turn::KnowledgeLinkingTurn;
 use orq_knowledge_search_1::knowledge::search::concept_attribution::{ConceptAttribution, ConceptAttributionInput, concept_attributions};
@@ -82,7 +82,7 @@ use orq_knowledge_search_2::knowledge::search::similarity::{KnowledgeSimilarityG
 use orq_knowledge_search_3::knowledge::search::concept_family_summaries::{KnowledgeConceptFamilySummaries, KnowledgeConceptFamilySummariesOptions};
 use orq_knowledge_search_3::knowledge::search::concept_summaries::{KnowledgeConceptSummaries, KnowledgeConceptSummariesOptions};
 use orq_knowledge_search_3::knowledge::search::search::{KnowledgeLinkingConnection, KnowledgeSearch, KnowledgeSearchOptions, KnowledgeSearchStore};
-use orq_knowledge_transfer_1::knowledge::search::embedder::{KnowledgeEmbedderSource, RuntimeEmbedderOptions, runtime_embedder_source};
+use orq_knowledge_transfer_1::knowledge::search::embedder::{KnowledgeEmbedderSource, runtime_embedder_source};
 use orq_knowledge_transfer_1::knowledge::store::fs::read_text_or_null;
 use orq_knowledge_transfer_1::knowledge::store::store::{KnowledgeStore, KnowledgeStoreOptions};
 use orq_knowledge_transfer_1::knowledge::transfer::baseline::{BaselineOfOptions, baseline_of, read_graph_baseline, write_graph_baseline};
@@ -542,7 +542,7 @@ impl KnowledgeLinkingRouteService for NoLinking {
     fn snapshot(&self) -> KnowledgeLinkingSnapshot {
         KnowledgeLinkingSnapshot { linking: self.status(), ..KnowledgeLinkingSnapshot::default() }
     }
-    async fn rebuild(&self) -> Result<KnowledgeRebuildRequested> {
+    async fn rebuild(&self) -> Result<()> {
         // The runtime is there (the route checked): linking itself failed, an unexpected error.
         Err(refused(KnowledgeErrorCode::Error, &self.message))
     }
@@ -773,7 +773,6 @@ impl KnowledgeService {
         let settings = KnowledgeSettingsService::new(KnowledgeSettingsServiceOptions {
             plugins: options.plugins.clone(),
             accounts: options.accounts.clone(),
-            logger: Some(logger.clone()),
         });
         let tracker = match &options.runtime {
             Some(_) => None,
@@ -1095,7 +1094,7 @@ impl KnowledgeService {
         let runtime = self.embedder_runtime.clone();
         let embedders = match &self.options.embedders {
             Some(embedders) => embedders(runtime),
-            None => runtime_embedder_source(runtime, RuntimeEmbedderOptions::default()),
+            None => runtime_embedder_source(runtime, None),
         };
         self.embedders.replace(Some(embedders));
         for entry in registry.list() {
@@ -1180,9 +1179,7 @@ impl KnowledgeService {
             canonical: Rc::new(move |id| canonical.canonical_concept_id(id)),
             revision: Some(Rc::new(move || revision.revision())),
             vectors: Rc::new(move || vectors.current()),
-            params: None,
             pause: None,
-            logger: logger.clone(),
         });
         graph.set_concept_families(Some(concept_families.clone()));
         // LLM quality work answered in linking's idle rounds: concept pairs the name guards refused, and topic names for the similarity clusters (read by the similarity
@@ -1235,7 +1232,6 @@ impl KnowledgeService {
                 canonical: &|id| of_graph.canonical_concept_id(id),
                 entries: &KnowledgeEntryMirror::list_meta(&*of_store),
                 concepts_of_entry: &|id| of_graph.concept_ids_of_entry(id),
-                vocabulary: None,
             })
         });
         // Neutral, attributed summaries of concepts with several entries (read by concept details).
@@ -1367,6 +1363,10 @@ impl KnowledgeService {
             self.logger.error(&format!("knowledge: starting linking failed {error:?}"));
             opening.linking.replace(NoLinking::new(&self.settings, format!("Linking could not start: {}", error.message())));
             opening.connect_search();
+            // Stopped, not just replaced: it may already follow the settings and the runtime, and would start a run nobody owns.
+            if let Err(error) = linking.stop().await {
+                self.logger.warn(&format!("knowledge: stopping linking failed {error:?}"));
+            }
         }
         self.linking_moved(&opening);
         // Pair checks a round records (or an edit drops) may change which entries contradict: views refetch insights, edges and panels then. Read after start: the checks
@@ -1526,7 +1526,7 @@ impl KnowledgeService {
             concept_merges: Some(opening.concept_merges.clone()),
             linking_status,
             visibility: mine.visibility,
-            graph_id: Some(opening.graph_id.clone()),
+            graph_id: opening.graph_id.clone(),
             changed: {
                 let service = self.clone();
                 Rc::new(move |event| {
@@ -2369,10 +2369,10 @@ impl KnowledgeService {
             app,
             KnowledgeDataRoutesDeps {
                 enabled: Rc::new(move || settings.enabled()),
-                graphs: KnowledgeDataGraphs::Resolve(Rc::new(move |request| {
+                resolve: Rc::new(move |request| {
                     let service = resolving.clone();
                     Box::pin(async move { service.resolve(request).await })
-                })),
+                }),
                 profiles_for_collection: Rc::new(move || {
                     let service = reading.clone();
                     Box::pin(async move { service.profiles_for_collection().await })
@@ -2386,7 +2386,7 @@ impl KnowledgeService {
             app,
             KnowledgeLinkingRoutesDeps {
                 linking: Rc::new(LinkingRoutes(self.clone())),
-                status: Some(Rc::new(move |graph| Ok(status.status(status.graph_id_of(graph)?.as_deref())))),
+                status: Rc::new(move |graph| Ok(status.status(status.graph_id_of(graph)?.as_deref()))),
                 counts: Rc::new(move |graph| Ok(counts.counts(counts.graph_id_of(graph)?.as_deref()))),
                 session_owner: Rc::new(move |session_id| session(session_id)?.owner),
                 worker_routes: mode == KnowledgeRoutesMode::Local,
@@ -2496,12 +2496,9 @@ impl KnowledgeGraphRoutesDeps for GraphRoutes {
 struct LinkingRoutes(Rc<KnowledgeService>);
 #[async_trait(?Send)]
 impl KnowledgeLinkingRoutePort for LinkingRoutes {
-    fn snapshot(&self, graph: Option<&str>) -> Result<KnowledgeLinkingSnapshot> {
-        Ok(self.0.snapshot(self.0.graph_id_of(graph)?.as_deref()))
-    }
     async fn rebuild(&self, graph: Option<&str>) -> Result<()> {
         let opening = self.0.ready(self.0.graph_id_of(graph)?.as_deref()).await?;
-        KnowledgeLinkingRouteService::rebuild(&*opening.linking()).await.map(drop)
+        KnowledgeLinkingRouteService::rebuild(&*opening.linking()).await
     }
     async fn rebuild_estimate(&self, graph: Option<&str>) -> Result<KnowledgeRebuildEstimate> {
         let linking = self.0.linking(self.0.graph_id_of(graph)?.as_deref()).unwrap_or_else(|| self.0.not_open());

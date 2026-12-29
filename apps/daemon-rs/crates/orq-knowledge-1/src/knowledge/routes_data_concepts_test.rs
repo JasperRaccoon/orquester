@@ -4,6 +4,7 @@
 //! and publishes `knowledge.changed {graph: true}`; concept details carry `mergedFrom` and `similarConcepts`.
 use super::routes_data_test::{Harness, files, ok, refused, sorted};
 use super::*;
+use orq_api_5::api_pkg::KnowledgeConceptMerge;
 use orq_config_3::config_pkg::{knowledge_concept_merges_path, knowledge_index_dir};
 use orq_knowledge_search_1::knowledge::search::concept_merges::{ConceptMergeThresholds, KnowledgeConceptMergesOptions};
 use orq_knowledge_search_3::knowledge::search::test_fakes::{FakeEmbedder, FakeEmbedderOptions, load_graph, node, silent_logger};
