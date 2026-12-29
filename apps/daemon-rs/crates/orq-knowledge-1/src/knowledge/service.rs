@@ -1405,7 +1405,7 @@ impl KnowledgeService {
         // A graph with the original prompts (the root graph, and an imported graph built with them) keeps them; every other graph is indexed with subject-neutral
         // prompts and its own subject, read per task (an edit applies to the next one).
         let system_prompt_for: Option<InboxSystemPromptFor> = (entry.info.prompts != Some(KnowledgeGraphPrompts::Original)).then(|| {
-            Rc::new(move |system: &str| graph_system_prompt(system, &info().map(|info| info.subject).unwrap_or_default(), None)) as InboxSystemPromptFor
+            Rc::new(move |system: &str| graph_system_prompt(system, &info().map(|info| info.subject).unwrap_or_default())) as InboxSystemPromptFor
         });
         let built = factory(KnowledgeLinkingFactoryPorts {
             graph_id: entry.info.id.clone(),

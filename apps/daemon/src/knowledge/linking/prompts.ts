@@ -56,16 +56,16 @@ function textFiles(root: string): string[] {
  * Every neutral prompt with the overlaid prompt it stands in for, of every myKG line shipped. A
  * neutral prompt with no overlaid one beside it is left out (it could never be recognised).
  */
-export function loadNeutralPromptPairs(overlayRoot: string = MYKG_PROMPTS_ROOT, neutralRoot: string = MYKG_NEUTRAL_PROMPTS_ROOT): NeutralPromptPair[] {
+export function loadNeutralPromptPairs(): NeutralPromptPair[] {
   const pairs: NeutralPromptPair[] = [];
-  for (const file of textFiles(neutralRoot)) {
+  for (const file of textFiles(MYKG_NEUTRAL_PROMPTS_ROOT)) {
     let overlay: string;
     try {
-      overlay = readFileSync(join(overlayRoot, ...file.split("/")), "utf8");
+      overlay = readFileSync(join(MYKG_PROMPTS_ROOT, ...file.split("/")), "utf8");
     } catch {
       continue;
     }
-    pairs.push({ file, overlay: overlay.trimEnd(), neutral: readFileSync(join(neutralRoot, ...file.split("/")), "utf8").trimEnd() });
+    pairs.push({ file, overlay: overlay.trimEnd(), neutral: readFileSync(join(MYKG_NEUTRAL_PROMPTS_ROOT, ...file.split("/")), "utf8").trimEnd() });
   }
   // The longest overlaid text first: one prompt that starts like another is matched as itself.
   return pairs.sort((a, b) => b.overlay.length - a.overlay.length);
@@ -96,9 +96,8 @@ export function fillSubject(neutral: string, subject: string): string {
  * myKG wrote: the neutral version of the overlaid prompt it starts with, the subject filled in, and
  * whatever myKG appended after it; `system` itself when it starts with no overlaid prompt.
  */
-export function graphSystemPrompt(system: string, subject: string, pairs?: readonly NeutralPromptPair[]): string {
-  const known = pairs ?? (shipped ??= loadNeutralPromptPairs());
-  for (const pair of known) {
+export function graphSystemPrompt(system: string, subject: string): string {
+  for (const pair of (shipped ??= loadNeutralPromptPairs())) {
     if (pair.overlay.length > 0 && system.startsWith(pair.overlay)) return `${fillSubject(pair.neutral, subject)}${system.slice(pair.overlay.length)}`;
   }
   return system;

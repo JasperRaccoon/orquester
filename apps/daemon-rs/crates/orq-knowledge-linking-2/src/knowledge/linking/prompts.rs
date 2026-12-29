@@ -53,15 +53,12 @@ fn text_files(root: &str) -> Result<Vec<String>> {
 }
 
 /// Every neutral prompt with the overlaid prompt it stands in for, of every myKG line shipped, the longest overlaid text first. A neutral prompt with
-/// no overlaid one beside it is left out (it could never be recognised). Read synchronously. Defaults: `MYKG_PROMPTS_ROOT`,
-/// [`MYKG_NEUTRAL_PROMPTS_ROOT`].
-pub fn load_neutral_prompt_pairs(overlay_root: Option<&str>, neutral_root: Option<&str>) -> Result<Vec<NeutralPromptPair>> {
-    let overlay_root = overlay_root.unwrap_or_else(|| MYKG_PROMPTS_ROOT.as_str());
-    let neutral_root = neutral_root.unwrap_or_else(|| MYKG_NEUTRAL_PROMPTS_ROOT.as_str());
+/// no overlaid one beside it is left out (it could never be recognised). Read synchronously.
+pub fn load_neutral_prompt_pairs() -> Result<Vec<NeutralPromptPair>> {
     let mut pairs = Vec::new();
-    for file in text_files(neutral_root)? {
-        let Ok(overlay) = fs::sync::read_file_to_string(&path::join(&[overlay_root, &file])) else { continue };
-        let neutral = fs::sync::read_file_to_string(&path::join(&[neutral_root, &file]))?;
+    for file in text_files(&MYKG_NEUTRAL_PROMPTS_ROOT)? {
+        let Ok(overlay) = fs::sync::read_file_to_string(&path::join(&[&MYKG_PROMPTS_ROOT, &file])) else { continue };
+        let neutral = fs::sync::read_file_to_string(&path::join(&[&MYKG_NEUTRAL_PROMPTS_ROOT, &file]))?;
         pairs.push(NeutralPromptPair { file, overlay: str16::trim_end(&overlay).to_owned(), neutral: str16::trim_end(&neutral).to_owned() });
     }
     // The longest overlaid text first: one prompt that starts like another is matched as itself.
@@ -90,15 +87,14 @@ pub fn fill_subject(neutral: &str, subject: &str) -> String {
 }
 
 /// The system prompt a worker chat is shown for a task of a graph with this subject, given the one myKG wrote: the neutral version of the overlaid
-/// prompt it starts with, the subject filled in, and whatever myKG appended after it; `system` itself when it starts with no overlaid prompt. `pairs`:
-/// the shipped ones when `None`, read once (an `Err` when they cannot be).
-pub fn graph_system_prompt(system: &str, subject: &str, pairs: Option<&[NeutralPromptPair]>) -> Result<String> {
+/// prompt it starts with, the subject filled in, and whatever myKG appended after it; `system` itself when it starts with no overlaid prompt. The
+/// prompts are read once (an `Err` when they cannot be).
+pub fn graph_system_prompt(system: &str, subject: &str) -> Result<String> {
     static SHIPPED: OnceLock<Vec<NeutralPromptPair>> = OnceLock::new();
-    let known = match (pairs, SHIPPED.get()) {
-        (Some(pairs), _) => pairs,
-        (None, Some(shipped)) => shipped,
-        (None, None) => {
-            let shipped = load_neutral_prompt_pairs(None, None)?;
+    let known = match SHIPPED.get() {
+        Some(shipped) => shipped,
+        None => {
+            let shipped = load_neutral_prompt_pairs()?;
             SHIPPED.get_or_init(|| shipped)
         }
     };
