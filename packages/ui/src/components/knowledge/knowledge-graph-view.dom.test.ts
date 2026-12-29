@@ -297,6 +297,22 @@ describe("the Graph view", () => {
     assert.doesNotMatch(text(), /not found/);
   });
 
+  it("does not take the old client's similarity answer for a new client's support", async () => {
+    await show();
+    await click(layerRadio("Similarity")!);
+    // The new client's daemon lacks the route; its answer to the layer's own read is still on its way.
+    await show({
+      api: {
+        getKnowledgeSimilarityGraph: async (query: KnowledgeSimilarityGraphQuery = {}) => {
+          if (query.k !== 1) await new Promise(() => undefined);
+          throw missingRoute();
+        }
+      }
+    });
+    await click(layerRadio("Concepts")!);
+    assert.equal(layerRadio("Similarity") === null, true);
+  });
+
   describe("the search dropdown", () => {
     const hit = (id: string, title: string, match?: unknown) => ({ kind: "entry" as const, score: 1, entry: summary({ id, title, snippet: `About ${title}` }), ...(match ? { match } : {}) });
     const answer = {

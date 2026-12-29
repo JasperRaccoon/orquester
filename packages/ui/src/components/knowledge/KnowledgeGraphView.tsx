@@ -269,19 +269,22 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
   const filterKey = [...filter].sort().join(",");
   const readSimilarity = useMemo(() => {
     const read = api?.getKnowledgeSimilarityGraph;
-    return api && read ? (signal: AbortSignal) => read.call(api, similarityQueryOf(filter), signal) : null;
+    if (!api || !read) return null;
+    return async (signal: AbortSignal) => {
+      const answer = await read.call(api, similarityQueryOf(filter), signal);
+      // Recorded here, where the answer is known to be this client's.
+      if (!signal.aborted) recordSupport(true);
+      return answer;
+    };
     // `filterKey` stands for `filter`.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [api, filterKey]);
+  }, [api, filterKey, recordSupport]);
   const similarityLoad = useLayerLoad<KnowledgeSimilarityGraphResponse>(layer === "similarity", readSimilarity, similarityTick, (error) => {
     if (!isMissingRoute(error)) return false;
     recordSupport(false);
     return true;
   });
   const similarity = similarityLoad.answer;
-  useEffect(() => {
-    if (similarityLoad.status === "ready") recordSupport(true);
-  }, [similarityLoad.status, recordSupport]);
 
   // --- The search (the shared query's words) ---
   const setText = (text: string) => onQueryChange({ ...query, text });
