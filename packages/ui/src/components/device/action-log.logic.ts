@@ -4,7 +4,7 @@
  * back, oldest first, with times, actors and failures; plus the windowing the drawer virtualizes with.
  */
 
-import type { DeviceActionEntry, DeviceActor } from "@orquester/api";
+import { oneLine, type DeviceActionEntry, type DeviceActor } from "@orquester/api";
 
 import { clock } from "../../lib/desktops/handoff.logic";
 
@@ -30,10 +30,6 @@ export interface ActionLogRow {
   failed: boolean;
   /** Why it failed, in one line. */
   error: string | null;
-}
-
-function oneLine(text: string): string {
-  return text.replace(/\s+/g, " ").trim();
 }
 
 /** The log as the drawer lists it: merged, de-duplicated by id, ordered by time (stable). */

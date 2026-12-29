@@ -6,6 +6,7 @@
 
 import { Cron } from "croner";
 
+import { oneLine } from "../agent-chat/goal.ts";
 import type { SchedulePreset } from "./types.ts";
 
 const pad2 = (value: number): string => String(value).padStart(2, "0");
@@ -69,10 +70,6 @@ export function presetToCron(preset: SchedulePreset): string | null {
 
 const DAY_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
 
-function normaliseCron(cron: string): string {
-  return cron.trim().split(/\s+/).join(" ");
-}
-
 /**
  * Short text for a schedule: "Every 15 min", "Every 2 h at :30", "Daily at 16:00", "Mon, Fri at
  * 16:00", "Monthly on day 1 at 09:00" — or "Cron 0 16 * * 1,5" when the preset is `cron` or no longer
@@ -80,7 +77,7 @@ function normaliseCron(cron: string): string {
  */
 export function describeSchedule(preset: SchedulePreset, cron: string): string {
   const derived = presetToCron(preset);
-  if (derived === null || normaliseCron(derived) !== normaliseCron(cron)) return `Cron ${normaliseCron(cron)}`;
+  if (derived === null || oneLine(derived) !== oneLine(cron)) return `Cron ${oneLine(cron)}`;
   switch (preset.kind) {
     case "minutes":
       return preset.every === 1 ? "Every minute" : `Every ${preset.every} min`;
@@ -102,7 +99,7 @@ export function describeSchedule(preset: SchedulePreset, cron: string): string {
     case "monthly":
       return `Monthly on day ${preset.day} at ${preset.time}`;
     default:
-      return `Cron ${normaliseCron(cron)}`;
+      return `Cron ${oneLine(cron)}`;
   }
 }
 
@@ -118,7 +115,7 @@ export function isValidTimeZone(timeZone: string): boolean {
 }
 
 function makeCron(cron: string, timezone: string): Cron {
-  return new Cron(normaliseCron(cron), { timezone, mode: "5-or-6-parts", paused: true });
+  return new Cron(oneLine(cron), { timezone, mode: "5-or-6-parts", paused: true });
 }
 
 /**
@@ -129,7 +126,7 @@ function makeCron(cron: string, timezone: string): Cron {
 export function validateCron(cron: string, timezone: string): string | null {
   if (typeof cron !== "string" || cron.trim().length === 0) return "The schedule has no cron expression";
   if (!isValidTimeZone(timezone)) return `Unknown time zone "${String(timezone)}"`;
-  const fields = normaliseCron(cron).split(" ");
+  const fields = oneLine(cron).split(" ");
   if (!cron.trim().startsWith("@")) {
     if (fields.length !== 5 && fields.length !== 6) {
       return `A cron has 5 fields (minute hour day month weekday), or 6 with seconds first — this one has ${fields.length}`;
@@ -165,7 +162,7 @@ const MAX_CRON_STEPS = 1_000;
  * repeats must fire again. A daily-style cron (`30 1 * * *`) keeps firing once — croner's choice.
  */
 function isSubDailyCron(cron: string): boolean {
-  const normalised = normaliseCron(cron);
+  const normalised = oneLine(cron);
   if (normalised.startsWith("@")) return /^@hourly$/i.test(normalised);
   const fields = normalised.split(" ");
   const hour = fields.length === 6 ? fields[2] : fields[1];

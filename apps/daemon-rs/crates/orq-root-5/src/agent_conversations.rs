@@ -507,7 +507,7 @@ fn is_str(value: Option<&Value>, text: &str) -> bool {
 
 /// Collapse whitespace to single spaces and clip to MAX_TITLE chars.
 fn summarize(text: &str) -> String {
-    let collapsed = text.split(str16::is_whitespace).filter(|word| !word.is_empty()).collect::<Vec<_>>().join(" ");
+    let collapsed = str16::one_line(text);
     match collapsed.char_indices().nth(MAX_TITLE) {
         Some((end, _)) => format!("{}…", str16::trim_end(&collapsed[..end])),
         None => collapsed,

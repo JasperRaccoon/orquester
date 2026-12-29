@@ -16,6 +16,7 @@ import {
 } from "@orquester/config";
 import { isRecord } from "@orquester/config/json";
 
+import { oneLine } from "../agent-chat/goal.ts";
 import { utf8ByteLength } from "../agent-chat/handoff.ts";
 import { UNSET_SUBWORKFLOW_ID } from "./block-types.ts";
 import { parseTemplate, templateReferences, hasTemplate, type TemplateReference } from "./expressions.ts";
@@ -752,7 +753,7 @@ export function validateWorkflow(input: unknown, opts: ValidateWorkflowOptions =
           });
         }
         const derived = presetToCron(node.config.preset);
-        if (derived !== null && derived !== node.config.cron.trim().split(/\s+/).join(" ")) {
+        if (derived !== null && derived !== oneLine(node.config.cron)) {
           push({
             severity: "warning",
             code: "schedule_preset_mismatch",

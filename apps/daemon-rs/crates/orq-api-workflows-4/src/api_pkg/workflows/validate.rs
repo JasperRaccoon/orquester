@@ -823,7 +823,7 @@ fn check_config(problems: &mut Vec<WorkflowProblem>, opts: &ValidateWorkflowOpti
                 let problem = if opts.strict_schedule_intervals == Some(true) { error } else { warning };
                 problems.push(place(problem("schedule_uneven_interval", format!("{name}: {uneven}")), "config.preset"));
             }
-            let cron = config.cron.split(str16::is_whitespace).filter(|field| !field.is_empty()).collect::<Vec<_>>().join(" ");
+            let cron = str16::one_line(&config.cron);
             if preset_to_cron(&config.preset).is_some_and(|derived| derived != cron) {
                 let message = format!("{name}: the cron ({}) no longer matches the chosen preset; the cron is used", config.cron);
                 problems.push(place(warning("schedule_preset_mismatch", message), "config.cron"));

@@ -13,7 +13,8 @@ import { readdir, readFile, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { createInterface } from "node:readline";
-import type { AgentConversationHome, AgentConversationSummary } from "@orquester/api";
+import { oneLine, type AgentConversationHome, type AgentConversationSummary } from "@orquester/api";
+import { recordOrUndefined as asRecord } from "@orquester/config/json";
 
 /** Max chars of any title/preview we hand back. */
 const MAX_TITLE = 80;
@@ -606,12 +607,6 @@ function parseJson(line: string): Record<string, unknown> | undefined {
   }
 }
 
-function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : undefined;
-}
-
 function asString(value: unknown): string | undefined {
   return typeof value === "string" && value.length > 0 ? value : undefined;
 }
@@ -626,7 +621,7 @@ function compareDesc(a: string, b: string): number {
 
 /** Collapse whitespace to single spaces and clip to MAX_TITLE chars. */
 function summarize(text: string): string {
-  const collapsed = text.split(/\s+/).filter(Boolean).join(" ");
+  const collapsed = oneLine(text);
   if ([...collapsed].length <= MAX_TITLE) {
     return collapsed;
   }
