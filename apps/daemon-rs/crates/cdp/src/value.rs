@@ -1,6 +1,6 @@
 //! Values that come out of a page: `JSHandle`, and what `evaluate` gives.
-use crate::isolated_world::{IsolatedWorld, evaluate_in};
-use crate::{Async, fail};
+use crate::isolated_world::IsolatedWorld;
+use crate::Async;
 use rt::Error;
 use serde_json::{Value, json};
 use std::cell::Cell;
@@ -110,32 +110,9 @@ impl JSHandle {
     pub(crate) fn new(world: Option<Rc<IsolatedWorld>>, object: Value) -> Self {
         Self(Rc::new(Handle { world, object, disposed: Cell::new(false) }))
     }
-    /// The protocol's `Runtime.RemoteObject`.
-    pub fn remote_object(&self) -> &Value {
-        &self.0.object
-    }
     /// `handle.id`: `None` for a primitive.
     pub fn id(&self) -> Option<&str> {
         text(&self.0.object, "objectId")
-    }
-    /// `handle.disposed`.
-    pub fn disposed(&self) -> bool {
-        self.0.disposed.get()
-    }
-    /// `handle.jsonValue()`.
-    pub fn json_value(&self) -> Async<JsValue> {
-        let Some(id) = self.id() else { return rt::Promise::resolved(primitive(&self.0.object)) };
-        if self.disposed() {
-            return fail(Error::new("JSHandle is disposed!"));
-        }
-        let Some(world) = self.0.world.clone() else { return fail(Error::new("Could not serialize referenced object")) };
-        let params = json!([{ "objectId": id }]);
-        rt::spawn(async move {
-            match evaluate_in(world, "object => {\n            return object;\n        }".into(), params).await? {
-                JsValue::Undefined => Err(Error::new("Could not serialize referenced object")),
-                value => Ok(value),
-            }
-        })
     }
     /// `handle.dispose()`: the page may forget the value. It never fails.
     pub fn dispose(&self) -> Async<()> {
@@ -163,16 +140,6 @@ impl JSHandle {
         JsValue::Json(Value::String(shown))
     }
 }
-/// `String(handle)`: `JSHandle:5`, `JSHandle@object`.
-impl fmt::Display for JSHandle {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self.id() {
-            None => write!(f, "JSHandle:{}", primitive(&self.0.object).unwrap_or_default()),
-            Some(_) => write!(f, "JSHandle@{}", text(&self.0.object, "subtype").unwrap_or(text_or_empty(&self.0.object, "type"))),
-        }
-    }
-}
-
 /// `releaseObject`: sent and forgotten.
 pub(crate) fn release_object(client: &Rc<crate::connection::CdpCDPSession>, object: &Value) {
     if let Some(id) = text(object, "objectId") {

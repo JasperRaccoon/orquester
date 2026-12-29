@@ -82,7 +82,7 @@ async fn a_tab_as_the_daemon_drives_it() {
 async fn a_page_answered_by_interception_over_a_pipe() {
     let dir = temp_dir("cdp-chromium-");
     let Some(options) = options(&dir, true) else { return };
-    let browser = launch(LaunchOptions { download_behavior: Some(DownloadBehavior { policy: DownloadPolicy::Deny, download_path: None }), ..options }).await.unwrap();
+    let browser = launch(LaunchOptions { deny_downloads: true, ..options }).await.unwrap();
     assert_eq!(browser.ws_endpoint(), "");
     let page = browser.new_page().await.unwrap();
     page.set_viewport(Some(Viewport { width: 300, height: 200, ..Default::default() })).await.unwrap();
@@ -106,7 +106,6 @@ async fn a_page_answered_by_interception_over_a_pipe() {
     assert_eq!((said.message_type(), said.location().url.as_deref()), ("warn", Some("http://page.test/")));
     assert!(said.text().starts_with("é 600"), "{}", said.text());
     assert!(threw.await.to_string().starts_with("TypeError: later"));
-    assert_eq!(response.text().await.unwrap().len(), response.buffer().await.unwrap().len());
     let clip = Some(ScreenshotClip { width: 300.0, height: 3000.0, ..Default::default() });
     let data = page.screenshot_base64(ScreenshotOptions { image_type: Some(ImageFormat::Png), clip, capture_beyond_viewport: Some(true), ..Default::default() }).await.unwrap();
     assert_eq!(rt::base64::decode(data)[16..24], [0, 0, 1, 44, 0, 0, 11, 184]);

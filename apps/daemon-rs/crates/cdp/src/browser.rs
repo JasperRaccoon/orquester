@@ -71,10 +71,6 @@ pub trait Browser {
     fn version(&self) -> Async<String> {
         fail(Error::new("Not supported"))
     }
-    /// `browser.userAgent()`.
-    fn user_agent(&self) -> Async<String> {
-        fail(Error::new("Not supported"))
-    }
 }
 impl dyn Browser {
     /// `browser.waitForTarget(predicate, { timeout })`: one there is or that comes, within `timeout` ms (0: any time;
@@ -112,30 +108,11 @@ fn wait_for_target(events: &BrowserEvents, now: Vec<Rc<Target>>, predicate: impl
     })
 }
 
-/// `DownloadPolicy`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DownloadPolicy {
-    Deny,
-    Allow,
-    AllowAndName,
-    Default,
-}
-/// `DownloadBehavior`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct DownloadBehavior {
-    pub policy: DownloadPolicy,
-    /// Where downloads go; needed for `Allow` and `AllowAndName`.
-    pub download_path: Option<String>,
-}
-
 type CloseCallback = Box<dyn Fn() -> Async<()>>;
 /// What a `CdpBrowser` is made with.
 pub(crate) struct BrowserSettings {
     pub default_viewport: Option<Viewport>,
-    pub accept_insecure_certs: bool,
-    pub download_behavior: Option<DownloadBehavior>,
-    pub network_enabled: bool,
-    pub issues_enabled: bool,
+    pub deny_downloads: bool,
     pub target_filter: Option<TargetFilterCallback>,
     pub process: Option<ChildProcess>,
 }
@@ -176,20 +153,10 @@ impl CdpBrowser {
             let context = BrowserContext::new(&browser, Some(id.clone()));
             browser.contexts.borrow_mut().insert(id, context);
         }
-        if browser.settings.accept_insecure_certs {
-            connection.send("Security.setIgnoreCertificateErrors", json!({ "ignore": true })).await?;
-        }
         let b = browser.clone();
         connection.events().disconnected.on(move |_| b.on_disconnected());
-        if let Some(d) = &browser.settings.download_behavior {
-            let policy = match d.policy {
-                DownloadPolicy::Deny => "deny",
-                DownloadPolicy::Allow => "allow",
-                DownloadPolicy::AllowAndName => "allowAndName",
-                DownloadPolicy::Default => "default",
-            };
-            let params = defined(json!({ "behavior": policy, "downloadPath": d.download_path }));
-            connection.send("Browser.setDownloadBehavior", params).await?;
+        if browser.settings.deny_downloads {
+            connection.send("Browser.setDownloadBehavior", json!({ "behavior": "deny" })).await?;
         }
         browser.listen(&manager);
         manager.initialize().await?;
@@ -244,12 +211,6 @@ impl CdpBrowser {
     pub(crate) fn connection(&self) -> &Rc<Connection> {
         &self.connection
     }
-    pub(crate) fn network_enabled(&self) -> bool {
-        self.settings.network_enabled
-    }
-    pub(crate) fn issues_enabled(&self) -> bool {
-        self.settings.issues_enabled
-    }
     fn default_context(&self) -> Rc<BrowserContext> {
         self.default_context.borrow_mut().get_or_insert_with(|| BrowserContext::new(&this(&self.this), None)).clone()
     }
@@ -271,10 +232,6 @@ impl CdpBrowser {
         ensure(initialized, || format!("Failed to create target for page (id = {id})"))?;
         let page = target.page().await?;
         page.ok_or_else(|| Error::new(format!("Failed to create a page for context (id = {})", context_id.as_deref().unwrap_or("undefined"))))
-    }
-    fn get_version(&self, field: &'static str) -> Async<String> {
-        let version = self.connection.send("Browser.getVersion", Value::Null);
-        rt::spawn(async move { Ok(text_or_empty(&version.await?, field).to_owned()) })
     }
 }
 impl Browser for CdpBrowser {
@@ -314,10 +271,8 @@ impl Browser for CdpBrowser {
         std::iter::once(self.default_context()).chain(self.contexts.borrow().values().cloned()).collect()
     }
     fn version(&self) -> Async<String> {
-        self.get_version("product")
-    }
-    fn user_agent(&self) -> Async<String> {
-        self.get_version("userAgent")
+        let version = self.connection.send("Browser.getVersion", Value::Null);
+        rt::spawn(async move { Ok(text_or_empty(&version.await?, "product").to_owned()) })
     }
 }
 

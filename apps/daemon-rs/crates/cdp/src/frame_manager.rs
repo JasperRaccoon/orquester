@@ -109,11 +109,11 @@ pub(crate) struct FrameManager {
     pub(crate) lifecycle_event: Emitter<()>,
 }
 impl FrameManager {
-    pub(crate) fn new(client: &Rc<CdpCDPSession>, page: Weak<CdpPage>, timeout_settings: Rc<TimeoutSettings>, network_enabled: bool) -> Rc<Self> {
+    pub(crate) fn new(client: &Rc<CdpCDPSession>, page: Weak<CdpPage>, timeout_settings: Rc<TimeoutSettings>) -> Rc<Self> {
         let manager = Rc::new_cyclic(|this: &Weak<Self>| Self {
             this: this.clone(),
             page,
-            network: NetworkManager::new(this.clone(), network_enabled),
+            network: NetworkManager::new(this.clone()),
             timeout_settings,
             isolated_worlds: RefCell::default(),
             client: RefCell::new(client.clone()),
@@ -259,9 +259,7 @@ impl FrameManager {
             let scripts: Vec<_> = self.scripts.borrow().values().cloned().collect();
             steps.extend(scripts.into_iter().map(|s| rt::spawn(s.add_to(frame.clone()))));
         }
-        if self.page().is_some_and(|p| p.cdp_browser().issues_enabled()) {
-            steps.push(done(client.call("Audits.enable", Value::Null)));
-        }
+        steps.push(done(client.call("Audits.enable", Value::Null)));
         match rt::promise::all(steps).await {
             Ok(_) => Ok(()),
             Err(e) => {

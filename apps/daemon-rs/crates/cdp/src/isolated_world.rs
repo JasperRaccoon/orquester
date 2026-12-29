@@ -118,13 +118,13 @@ impl IsolatedWorld {
             context.run("Runtime.evaluate", params).await
         })
     }
-    /// `realm.evaluate(fn, ...args)`: the source of a function, and arguments as the protocol's `CallArgument`s.
-    pub(crate) fn call(&self, function: &str, arguments: Value) -> Async<JsValue> {
+    /// `realm.evaluate(fn)`: the source of a function without parameters.
+    pub(crate) fn call(&self, function: &str) -> Async<JsValue> {
         let (world, function) = (this(&self.this), with_source_url(function));
         rt::spawn(async move {
             let context = world.execution_context().await?;
             let params = json!({
-                "functionDeclaration": function, "executionContextId": context.id, "arguments": arguments,
+                "functionDeclaration": function, "executionContextId": context.id, "arguments": [],
                 "returnByValue": true, "awaitPromise": true, "userGesture": true,
             });
             context.run("Runtime.callFunctionOn", params).await
@@ -137,9 +137,6 @@ impl IsolatedWorld {
         self.on_disposed.remove_all();
         self.on_context.remove_all();
     }
-}
-pub(crate) async fn evaluate_in(world: Rc<IsolatedWorld>, function: String, arguments: Value) -> Result<JsValue> {
-    world.call(&function, arguments).await
 }
 /// Names a script, for stack traces, unless it names itself.
 fn with_source_url(script: &str) -> String {

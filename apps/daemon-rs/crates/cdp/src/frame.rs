@@ -1,11 +1,11 @@
 //! `cdp/Frame.ts`.
-use crate::connection::{CDPSession, CdpCDPSession};
+use crate::connection::CdpCDPSession;
 use crate::frame_manager::FrameManager;
 use crate::http_response::HTTPResponse;
 use crate::isolated_world::{Environment, IsolatedWorld};
 use crate::lifecycle_watcher::{LifecycleWatcher, PuppeteerLifeCycleEvent};
 use crate::util::{TimeoutSettings, this};
-use crate::value::{JsValue, defined, text, text_or_empty};
+use crate::value::{JsValue, text, text_or_empty};
 use crate::{Async, fail};
 use rt::abort::AbortSignal;
 use rt::events::Emitter;
@@ -22,11 +22,8 @@ pub struct GoToOptions {
     pub timeout: Option<i64>,
     /// All of these have to have happened; empty is `load`.
     pub wait_until: Vec<PuppeteerLifeCycleEvent>,
-    pub referer: Option<String>,
-    /// As the web writes it: `no-referrer`, `strict-origin-when-cross-origin`…
-    pub referrer_policy: Option<String>,
 }
-/// `WaitForOptions`: of `reload`, `goBack`, `goForward`, `waitForNavigation` and `setContent`.
+/// `WaitForOptions`: of `reload`, `goBack`, `goForward` and `waitForNavigation`.
 #[derive(Clone, Default)]
 pub struct WaitForOptions {
     /// Milliseconds; 0 is never, `None` 30 000 (or `set_default_navigation_timeout`).
@@ -107,10 +104,6 @@ impl Frame {
     pub fn child_frames(&self) -> Vec<Rc<Frame>> {
         self.manager().map(|m| m.tree.child_frames(&self.id())).unwrap_or_default()
     }
-    /// `frame.client`.
-    pub fn client(&self) -> Option<Rc<dyn CDPSession>> {
-        self.cdp_client().map(|c| c as Rc<dyn CDPSession>)
-    }
     /// `frame.evaluate(expression)`: its value, awaited when it is a promise.
     pub fn evaluate(&self, expression: &str) -> Async<JsValue> {
         self.attached().map_or_else(fail, |_| self.main_world.evaluate(expression))
@@ -120,32 +113,8 @@ impl Frame {
         if let Err(e) = self.attached() {
             return fail(e);
         }
-        let title = self.utility_world.call("() => {\n            return document.title;\n        }", json!([]));
+        let title = self.utility_world.call("() => {\n            return document.title;\n        }");
         rt::spawn(async move { Ok(title.await?.to_string()) })
-    }
-    /// `frame.content()`: the document as HTML.
-    pub fn content(&self) -> Async<String> {
-        if let Err(e) = self.attached() {
-            return fail(e);
-        }
-        let content = self.main_world.call(CONTENT, json!([]));
-        rt::spawn(async move { Ok(content.await?.to_string()) })
-    }
-    /// `frame.setContent(html, options)`.
-    pub fn set_content(&self, html: &str, options: WaitForOptions) -> Async<()> {
-        if let Err(e) = self.attached() {
-            return fail(e);
-        }
-        let written = self.main_world.call(SET_CONTENT, json!([{ "value": html }]));
-        let frame = this(&self.this);
-        rt::spawn(async move {
-            written.await?;
-            let watcher = LifecycleWatcher::new(&frame, &options.wait_until, frame.navigation_timeout(options.timeout), None)?;
-            match first(watcher.termination(), watcher.lifecycle()).await {
-                Either::Left(e) => Err(e),
-                Either::Right(()) => Ok(()),
-            }
-        })
     }
     /// `frame.goto(url, options)`: the response to the navigation, `None` for another place in the same document or
     /// `about:blank`. An HTTP error status is no failure.
@@ -159,9 +128,7 @@ impl Frame {
             Ok(s) => s,
             Err(e) => return fail(e),
         };
-        let policy = options.referrer_policy.filter(|p| !p.is_empty()).map(|p| referrer_policy_to_protocol(&p));
-        let params = defined(json!({ "url": url, "referrer": options.referer, "frameId": self.id(), "referrerPolicy": policy }));
-        let sent = client.call("Page.navigate", params);
+        let sent = client.call("Page.navigate", json!({ "url": url, "frameId": self.id() }));
         let url = url.to_owned();
         rt::spawn(async move {
             let answer = match first(sent, watcher.termination()).await {
@@ -276,28 +243,3 @@ pub(crate) enum Either<A, B> {
     Left(A),
     Right(B),
 }
-
-/// `no-referrer` is `noReferrer`.
-fn referrer_policy_to_protocol(policy: &str) -> String {
-    rt::re!("-.", "g").replace_with(policy, |m| rt::str16::slice_from(m.text(), 1).to_uppercase())
-}
-
-const CONTENT: &str = r#"() => {
-            let content = '';
-            for (const node of document.childNodes) {
-                switch (node) {
-                    case document.documentElement:
-                        content += document.documentElement.outerHTML;
-                        break;
-                    default:
-                        content += new XMLSerializer().serializeToString(node);
-                        break;
-                }
-            }
-            return content;
-        }"#;
-const SET_CONTENT: &str = r#"html => {
-            document.open();
-            document.write(html);
-            document.close();
-        }"#;

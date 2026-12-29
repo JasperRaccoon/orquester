@@ -10,7 +10,7 @@ use crate::http_response::HTTPResponse;
 use crate::value::{flag, text, text_or_empty};
 use indexmap::IndexMap;
 use rt::events::Emitter;
-use rt::{Error, Result};
+use rt::Result;
 use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
@@ -38,7 +38,6 @@ struct Known {
 pub(crate) struct NetworkManager {
     this: Weak<Self>,
     frames: Weak<FrameManager>,
-    enabled: bool,
     known: RefCell<HashMap<String, Known>>,
     interception: Cell<Option<bool>>,
     clients: RefCell<IndexMap<String, (Rc<CdpCDPSession>, Subscriptions)>>,
@@ -50,11 +49,10 @@ pub(crate) struct NetworkManager {
 }
 type Client = Rc<CdpCDPSession>;
 impl NetworkManager {
-    pub(crate) fn new(frames: Weak<FrameManager>, enabled: bool) -> Rc<Self> {
+    pub(crate) fn new(frames: Weak<FrameManager>) -> Rc<Self> {
         Rc::new_cyclic(|this| Self {
             this: this.clone(),
             frames,
-            enabled,
             known: RefCell::default(),
             interception: Cell::new(None),
             clients: RefCell::default(),
@@ -66,7 +64,7 @@ impl NetworkManager {
         })
     }
     pub(crate) async fn add_client(&self, client: &Client) -> Result<()> {
-        if !self.enabled || self.clients.borrow().contains_key(&client.id()) {
+        if self.clients.borrow().contains_key(&client.id()) {
             return Ok(());
         }
         type Handler = fn(&NetworkManager, &Client, &Value);
@@ -239,7 +237,6 @@ impl NetworkManager {
         let response = HTTPResponse::new(request, payload, extra_info);
         request.set_response(&response);
         request.chain().borrow_mut().push(request.clone());
-        response.resolve_body(Err(Error::new("Response body is unavailable for redirect responses")));
         self.known(request.id(), |k| k.request = None);
         self.response.emit(&response);
         self.request_finished.emit(request);
@@ -316,9 +313,6 @@ impl NetworkManager {
         let _known = self.known.borrow_mut().remove(id);
         // The document of a frame in another process starts on its parent's session and ends on its own.
         request.set_client(client);
-        if let Some(r) = request.response() {
-            r.resolve_body(Ok(()));
-        }
         Some(request)
     }
 }

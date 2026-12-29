@@ -19,7 +19,7 @@
 use crate::slot_gate::{SlotGate, WaitingCap};
 use super::public_proxy::{PublicProxy, PublicProxyOptions, start_public_proxy};
 use cdp::{
-    Async, Browser, ConnectOptions, ConnectionTransport, ConsoleMessage, ContinueRequestOverrides, DownloadBehavior, DownloadPolicy, GoToOptions, HTTPRequest,
+    Async, Browser, ConnectOptions, ConnectionTransport, ConsoleMessage, ContinueRequestOverrides, GoToOptions, HTTPRequest,
     Headless, ImageFormat, LaunchOptions, OnClose, OnMessage, Page, PageError, PuppeteerLifeCycleEvent, ResponseForRequest, ScreenshotClip, ScreenshotOptions,
     TransportCallbacks, Viewport,
 };
@@ -704,7 +704,7 @@ impl HtmlPreviewBrowser {
             let options = ConnectOptions {
                 transport: Some(chromium.transport.clone()),
                 default_viewport: None,
-                download_behavior: Some(DownloadBehavior { policy: DownloadPolicy::Deny, download_path: None }),
+                deny_downloads: true,
                 ..Default::default()
             };
             let browser = until_stopped(signal, rt::spawn(cdp::connect(options))).await?;

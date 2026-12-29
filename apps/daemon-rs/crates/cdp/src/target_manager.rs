@@ -143,7 +143,7 @@ impl TargetManager {
         if info.kind == "browser" && info.attached && self.target(&info.target_id).is_none() {
             let id = info.target_id.clone();
             if let Some(target) = (self.factory)(info, None) {
-                target.initialize();
+                target.check_if_initialized();
                 self.by_target_id.borrow_mut().insert(id, target);
             }
         }
@@ -200,7 +200,7 @@ impl TargetManager {
                 return Ok(());
             }
             let Some(target) = (self.factory)(info, None) else { return Ok(()) };
-            target.initialize();
+            target.check_if_initialized();
             self.by_target_id.borrow_mut().insert(id, target.clone());
             self.available.emit(&target);
             return Ok(());
@@ -226,7 +226,7 @@ impl TargetManager {
         if is_known {
             session.set_target(&target);
         } else {
-            target.initialize();
+            target.check_if_initialized();
             self.by_target_id.borrow_mut().insert(id, target.clone());
         }
         self.by_session_id.borrow_mut().insert(session.id(), target.clone());

@@ -147,8 +147,6 @@ await record("tabs", async ({ transport, note, attempt }) => {
   await attempt("proxy", page.goto("http://nowhere.test/", { timeout: 30_000 }));
   await attempt("file", page.goto("file:///no/such/file"));
   await attempt("blank", page.goto("about:blank").then(answer));
-  await attempt("set content", page.setContent(html("<p>set</p>", "Set")));
-  await attempt("content", page.content());
   await attempt("raw error", cdp.send("Page.navigate", {}));
   await attempt("raw unknown", cdp.send("No.such"));
   await attempt("raw", cdp.send("Runtime.evaluate", { expression: "1+1" }));
@@ -156,7 +154,6 @@ await record("tabs", async ({ transport, note, attempt }) => {
   await attempt("detached", cdp.send("Runtime.enable"));
   await attempt("detach twice", cdp.detach());
   note("steps", { detached: cdp.detached });
-  await page.bringToFront();
   await page.close();
   await attempt("closed goto", page.goto("about:blank"));
   await attempt("closed evaluate", page.evaluate("1"));
@@ -196,11 +193,11 @@ await record("preview", async ({ transport, note, attempt }) => {
   page.on("response", (response) => note("responses", [response.url(), response.status(), response.statusText(), response.headers(), response.fromCache(), response.frame()?.url() ?? null]));
   page.on("requestfinished", (request) => note("finished", request.url()));
   page.on("requestfailed", (request) => note("failed", [request.url(), request.failure()?.errorText]));
-  page.on("console", (message) => note("console", [message.type(), message.text(), message.args().length, message.location(), message.stackTrace().length]));
+  page.on("console", (message) => note("console", [message.type(), message.text(), message.args().length, message.location()]));
   page.on("pageerror", (error) => note("pageerrors", error instanceof Error ? [error.name, error.message, String(error), error.stack] : ["thrown", show(error), String(error)]));
   await attempt("goto", page.goto(`${HOME}#frag=1`, { timeout: 0 }).then(answer));
   note("steps", { url: page.url(), frames: page.frames().map((f) => [f.url(), f.name(), f.parentFrame() !== null]) });
-  await attempt("body", page.goto(`${HOME}json`).then(async (r) => [r.status(), r.statusText(), await r.text(), (await r.buffer()).length, r.request().redirectChain().length, r.request().response() === r]));
+  await attempt("body", page.goto(`${HOME}json`).then((r) => [r.status(), r.statusText(), r.request().redirectChain().length, r.request().response() === r]));
   await attempt("no content", page.goto(`${HOME}empty`));
   await attempt("missing", page.goto(`${HOME}missing`).then(answer));
   await attempt("refused", page.goto(`${HOME}refused`));
@@ -227,14 +224,11 @@ await record("preview", async ({ transport, note, attempt }) => {
   await attempt("clip fractions", page.screenshot({ clip: { x: 0.4, y: 1.6, width: 10.5, height: 20.2, scale: 0.5 }, encoding: "base64" }).then(size));
   await attempt("clip in viewport", page.screenshot({ clip: { x: 300, y: 0, width: 50, height: 700 }, captureBeyondViewport: false, encoding: "base64" }).then(size));
   await attempt("jpeg", page.screenshot({ type: "jpeg", quality: 40, clip: { x: 0, y: 0, width: 20, height: 20 }, captureBeyondViewport: true, encoding: "base64" }).then((d) => d.slice(0, 4)));
-  await attempt("full page", page.screenshot({ fullPage: true, encoding: "base64" }).then(size));
-  await attempt("full page in viewport", page.screenshot({ fullPage: true, captureBeyondViewport: false, omitBackground: true, encoding: "base64" }).then(size));
   await attempt("quality too high", page.screenshot({ type: "jpeg", quality: 101 }));
   await attempt("quality of png", page.screenshot({ quality: 10 }));
   await attempt("quality of png named", page.screenshot({ type: "png", quality: 0 }));
   await attempt("no width", page.screenshot({ clip: { x: 0, y: 0, width: 0, height: 1 } }));
   await attempt("no height", page.screenshot({ clip: { x: 0, y: 0, width: 1, height: -1 } }));
-  await attempt("clip and full page", page.screenshot({ fullPage: true, clip: { x: 0, y: 0, width: 1, height: 1 } }));
   await attempt("mobile", page.setViewport({ width: 200, height: 300, deviceScaleFactor: 2, isMobile: true, hasTouch: true, isLandscape: true }));
   await attempt("ratio", page.evaluate("devicePixelRatio + ' ' + innerHeight"));
   await attempt("no viewport", page.setViewport(null));
@@ -250,7 +244,7 @@ await record("preview", async ({ transport, note, attempt }) => {
   note("steps", { connected: browser.connected });
 });
 
-// --- Workers, dialogs, popups, frames that go away, and a page that crashes ----------------------------------------
+// --- Workers, popups, frames that go away, and a page that crashes ----------------------------------------
 await record("extras", async ({ transport, note, attempt }) => {
   const browser = await puppeteer.connect({ transport });
   const page = await browser.newPage();
@@ -271,24 +265,10 @@ await record("extras", async ({ transport, note, attempt }) => {
   await gone;
   note("steps", { workers: page.workers().length });
 
-  const handle = async (dialog) => {
-    note("dialogs", [dialog.type(), dialog.message(), dialog.defaultValue()]);
-    if (dialog.type() === "prompt") await dialog.accept("typed");
-    else if (dialog.message() === "no") await dialog.dismiss();
-    else await dialog.accept();
-    await attempt("dialog again", dialog.accept());
-    await attempt("dialog dismissed again", dialog.dismiss());
-  };
-  page.on("dialog", handle);
-  await attempt("alert", page.evaluate("alert('hey')"));
-  await attempt("confirm", page.evaluate("confirm('yes')"));
-  await attempt("confirm no", page.evaluate("confirm('no')"));
-  await attempt("prompt", page.evaluate("prompt('name?', 'x')"));
-
-  const popup = new Promise((resolve) => page.once("popup", resolve));
+  const popup = new Promise((resolve) => browser.on("targetcreated", (target) => target.type() === "page" && resolve(target)));
   await page.evaluate("window.open('about:blank#popup'); 0");
-  const opened = await popup;
-  note("steps", { popup: opened.url(), pages: (await browser.pages()).length, targets: browser.targets().map((t) => t.type()), opener: opened.target().opener() === page.target() });
+  const opened = await (await popup).page();
+  note("steps", { popup: opened.url(), pages: (await browser.pages()).length, targets: browser.targets().map((t) => t.type()) });
   await opened.close();
 
   const attached = new Promise((resolve) => page.once("frameattached", resolve));
@@ -396,12 +376,11 @@ await record("server", async ({ transport, note, attempt }) => {
   page.on("requestfinished", (request) => seen(`finished ${request.url()}`, request.response()?.status() ?? null));
   page.on("requestfailed", (request) => seen(`failed ${request.url()}`, request.failure().errorText));
   await attempt("home", page.goto(`${base}/`).then(answer));
-  await attempt("redirected", page.goto(`${base}/from`).then(async (r) => [r.url(), r.request().redirectChain().map((x) => [x.url(), x.response().status()]), (await r.text()).length]));
-  await attempt("redirect body", page.goto(`${base}/from`).then((r) => r.request().redirectChain()[0].response().buffer()));
+  await attempt("redirected", page.goto(`${base}/from`).then((r) => [r.url(), r.request().redirectChain().map((x) => [x.url(), x.response().status()])]));
   await attempt("reload", page.reload({ waitUntil: ["load", "networkidle2"] }).then(answer));
-  await attempt("slow", page.goto(`${base}/slow`, { waitUntil: "networkidle0" }).then(async (r) => r.text()));
+  await attempt("slow", page.goto(`${base}/slow`, { waitUntil: "networkidle0" }).then(answer));
   await attempt("cut", page.goto(`${base}/cut`).then(answer));
-  await attempt("missing", page.goto(`${base}/missing`).then(async (r) => [r.status(), r.ok(), await r.text()]));
+  await attempt("missing", page.goto(`${base}/missing`).then(answer));
   await page.close();
   await browser.disconnect();
   server.closeAllConnections();

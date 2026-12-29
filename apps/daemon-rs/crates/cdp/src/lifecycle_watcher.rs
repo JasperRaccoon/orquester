@@ -36,7 +36,6 @@ pub(crate) struct LifecycleWatcher {
     termination: Deferred<Error>,
     same_document: Deferred<()>,
     new_document: Deferred<()>,
-    lifecycle: Deferred<()>,
     has_same_document_navigation: Cell<bool>,
     swapped: Cell<bool>,
 }
@@ -68,7 +67,6 @@ impl LifecycleWatcher {
             termination,
             same_document: Deferred::new(),
             new_document: Deferred::new(),
-            lifecycle: Deferred::new(),
             has_same_document_navigation: Cell::new(false),
             swapped: Cell::new(false),
         });
@@ -126,7 +124,6 @@ impl LifecycleWatcher {
         if !has_all(&self.frame, &self.expected) {
             return;
         }
-        self.lifecycle.resolve(());
         if self.has_same_document_navigation.get() {
             self.same_document.resolve(());
         }
@@ -143,9 +140,6 @@ impl LifecycleWatcher {
     }
     pub(crate) fn new_document(&self) -> Promise<()> {
         self.new_document.promise()
-    }
-    pub(crate) fn lifecycle(&self) -> Promise<()> {
-        self.lifecycle.promise()
     }
     pub(crate) async fn navigation_response(&self) -> Option<HTTPResponse> {
         let received = self.response_received.borrow().clone();

@@ -1,6 +1,6 @@
 //! `page.screenshot`, from `api/Page.ts` and `cdp/Page.ts`.
 use crate::errors::ensure;
-use crate::page::{CdpPage, Page, Viewport};
+use crate::page::{CdpPage, Page};
 use crate::value::{defined, text_or_empty};
 use rt::json::number;
 use rt::num::{max, min, round};
@@ -42,13 +42,7 @@ pub struct ScreenshotOptions {
     /// 0 to 100; not for PNG.
     pub quality: Option<f64>,
     pub clip: Option<ScreenshotClip>,
-    pub full_page: bool,
-    /// Transparent where the page has no background; not for JPEG.
-    pub omit_background: bool,
-    pub optimize_for_speed: bool,
-    /// True by default.
-    pub from_surface: Option<bool>,
-    /// True by default with a `clip` or `full_page`, false without either.
+    /// True by default with a `clip`, false without one.
     pub capture_beyond_viewport: Option<bool>,
     /// Where `screenshot` writes the image too.
     pub path: Option<String>,
@@ -72,61 +66,32 @@ pub(crate) async fn take(page: Rc<CdpPage>, options: ScreenshotOptions) -> Resul
     if let Some(c) = &options.clip {
         ensure(!(c.width <= 0.0), || "'width' in 'clip' must be positive.".into())?;
         ensure(!(c.height <= 0.0), || "'height' in 'clip' must be positive.".into())?;
-        ensure(!options.full_page, || "'clip' and 'fullPage' are mutually exclusive".into())?;
     }
-    let mut capture_beyond_viewport = options.capture_beyond_viewport.unwrap_or(true);
-    let mut restore = None;
-    if options.clip.is_none() {
-        if !options.full_page {
-            capture_beyond_viewport = false;
-        } else if !capture_beyond_viewport {
-            // The viewport becomes as large as the page.
-            let size = utility(&page, SCROLL_DIMENSIONS)?.await?.to_json();
-            let of = |key| size.get(key).and_then(Value::as_i64).unwrap_or_default();
-            let viewport = page.viewport();
-            page.set_viewport(Some(Viewport { width: of("width"), height: of("height"), ..viewport.clone().unwrap_or_default() })).await?;
-            restore = Some(viewport);
-        }
-    }
+    let capture_beyond_viewport = options.clip.is_some() && options.capture_beyond_viewport.unwrap_or(true);
     let kind = given.unwrap_or(ImageFormat::Png);
-    let data = capture(&page, &options, kind, capture_beyond_viewport).await;
-    if let Some(viewport) = restore {
-        _ = page.set_viewport(viewport).await;
-    }
-    data
+    capture(&page, &options, kind, capture_beyond_viewport).await
 }
 async fn capture(page: &Rc<CdpPage>, options: &ScreenshotOptions, kind: ImageFormat, capture_beyond_viewport: bool) -> Result<String> {
-    let transparent = options.omit_background && kind != ImageFormat::Jpeg;
-    if transparent {
-        page.emulation().set_transparent_background(true).await?;
+    let mut clip = options.clip.map(|c| {
+        let (x, y) = (round(c.x), round(c.y));
+        ScreenshotClip { x, y, width: round(c.width + c.x - x), height: round(c.height + c.y - y), scale: c.scale }
+    });
+    if let Some(c) = clip.as_mut().filter(|_| !capture_beyond_viewport) {
+        let viewport = utility(page, VISUAL_VIEWPORT)?.await?.to_json();
+        *c = intersection(c, |key| viewport.get(key).and_then(Value::as_f64).unwrap_or_default());
     }
-    let data = async {
-        let mut clip = options.clip.map(|c| {
-            let (x, y) = (round(c.x), round(c.y));
-            ScreenshotClip { x, y, width: round(c.width + c.x - x), height: round(c.height + c.y - y), scale: c.scale }
-        });
-        if let Some(c) = clip.as_mut().filter(|_| !capture_beyond_viewport) {
-            let viewport = utility(page, VISUAL_VIEWPORT)?.await?.to_json();
-            *c = intersection(c, |key| viewport.get(key).and_then(Value::as_f64).unwrap_or_default());
-        }
-        let clip = clip.map(|c| {
-            json!({ "x": number(c.x), "y": number(c.y), "width": number(c.width), "height": number(c.height), "scale": number(c.scale.unwrap_or(1.0)) })
-        });
-        let params = defined(json!({
-            "format": kind.name(), "optimizeForSpeed": options.optimize_for_speed, "fromSurface": options.from_surface.unwrap_or(true),
-            "quality": options.quality.map(|q| number(round(q))), "clip": clip, "captureBeyondViewport": capture_beyond_viewport,
-        }));
-        let answer = page.primary_client().call("Page.captureScreenshot", params).await?;
-        Ok(text_or_empty(&answer, "data").to_owned())
-    }
-    .await;
-    if transparent {
-        _ = page.emulation().set_transparent_background(false).await;
-    }
-    data
+    let clip = clip.map(|c| {
+        json!({ "x": number(c.x), "y": number(c.y), "width": number(c.width), "height": number(c.height), "scale": number(c.scale.unwrap_or(1.0)) })
+    });
+    let params = defined(json!({
+        "format": kind.name(), "optimizeForSpeed": false, "fromSurface": true,
+        "quality": options.quality.map(|q| number(round(q))), "clip": clip, "captureBeyondViewport": capture_beyond_viewport,
+    }));
+    let answer = page.primary_client().call("Page.captureScreenshot", params).await?;
+    Ok(text_or_empty(&answer, "data").to_owned())
 }
 fn utility(page: &Rc<CdpPage>, function: &str) -> Result<crate::Async<crate::JsValue>> {
-    Ok(page.frame_manager().main_frame()?.utility_world.call(function, json!([])))
+    Ok(page.frame_manager().main_frame()?.utility_world.call(function))
 }
 fn intersection(clip: &ScreenshotClip, viewport: impl Fn(&str) -> f64) -> ScreenshotClip {
     let (x, y) = (max(clip.x, viewport("x")), max(clip.y, viewport("y")));
@@ -143,10 +108,3 @@ const VISUAL_VIEWPORT: &str = r#"() => {
                     const { height, pageLeft: x, pageTop: y, width, } = window.visualViewport;
                     return { x, y, height, width };
                 }"#;
-const SCROLL_DIMENSIONS: &str = r#"() => {
-                                const element = document.documentElement;
-                                return {
-                                    width: element.scrollWidth,
-                                    height: element.scrollHeight,
-                                };
-                            }"#;

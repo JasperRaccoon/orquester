@@ -19,8 +19,6 @@ fn options(given: Option<&Value>) -> LaunchOptions {
             "args" => o.args = list(v),
             "devtools" => o.devtools = v == true,
             "debuggingPort" => o.debugging_port = v.as_u64().unwrap() as u16,
-            "ignoreDefaultArgs" if v == true => o.ignore_default_args = IgnoreDefaultArgs::All,
-            "ignoreDefaultArgs" => o.ignore_default_args = IgnoreDefaultArgs::These(list(v)),
             "pipe" => o.pipe = v == true,
             "timeout" => o.timeout = v.as_i64().unwrap(),
             "protocolTimeout" => o.protocol_timeout = v.as_i64(),

@@ -2,7 +2,6 @@
 use crate::browser::{Browser, CdpBrowser};
 use crate::connection::{CDPSession, CdpCDPSession};
 use crate::console_message::{ConsoleMessage, handles};
-use crate::dialog::Dialog;
 use crate::emulation::EmulationManager;
 use crate::errors::is_target_closed;
 use crate::events::Subscriptions;
@@ -92,8 +91,6 @@ pub struct PageEvents {
     pub close: Emitter<()>,
     /// `console`: also of its workers.
     pub console: Emitter<ConsoleMessage>,
-    /// `dialog`: the page waits until a listener accepts or dismisses it.
-    pub dialog: Emitter<Dialog>,
     pub domcontentloaded: Emitter<()>,
     /// `error`: the page crashed.
     pub error: Emitter<Error>,
@@ -104,8 +101,6 @@ pub struct PageEvents {
     pub load: Emitter<()>,
     /// `pageerror`: also of its workers.
     pub pageerror: Emitter<PageError>,
-    /// `popup`: a page this one opened.
-    pub popup: Emitter<Option<Rc<dyn Page>>>,
     pub request: RequestEvent,
     pub requestservedfromcache: Emitter<HTTPRequest>,
     pub requestfailed: Emitter<HTTPRequest>,
@@ -122,10 +117,8 @@ impl PageEvents {
         [&self.requestservedfromcache, &self.requestfailed, &self.requestfinished].iter().for_each(|e| e.remove_all());
         [&self.workercreated, &self.workerdestroyed].iter().for_each(|e| e.remove_all());
         self.console.remove_all();
-        self.dialog.remove_all();
         self.error.remove_all();
         self.pageerror.remove_all();
-        self.popup.remove_all();
         self.request.remove_all();
         self.response.remove_all();
     }
@@ -202,18 +195,6 @@ pub trait Page {
     /// `page.removeScriptToEvaluateOnNewDocument(identifier)`.
     fn remove_script_to_evaluate_on_new_document(&self, _identifier: &str) -> Async<()> {
         unsupported("removeScriptToEvaluateOnNewDocument")
-    }
-    /// `page.content()`: the document as HTML.
-    fn content(&self) -> Async<String> {
-        unsupported("content")
-    }
-    /// `page.setContent(html, options)`.
-    fn set_content(&self, _html: &str, _options: WaitForOptions) -> Async<()> {
-        unsupported("setContent")
-    }
-    /// `page.bringToFront()`.
-    fn bring_to_front(&self) -> Async<()> {
-        unsupported("bringToFront")
     }
     /// `page.frames()`: all of them, in no order to rely on.
     fn frames(&self) -> Vec<Rc<Frame>> {
@@ -316,7 +297,7 @@ impl CdpPage {
             subscriptions: Subscriptions::default(),
             browser,
         });
-        let frames = FrameManager::new(&client, page.this.clone(), page.timeout_settings.clone(), page.browser.network_enabled());
+        let frames = FrameManager::new(&client, page.this.clone(), page.timeout_settings.clone());
         _ = page.frames.set(frames.clone());
         let network = &frames.network;
         page.forward(&network.request, |p, r| _ = p.events.request.0.emit(r));
@@ -378,10 +359,9 @@ impl CdpPage {
     }
     fn listen(&self, client: &Rc<CdpCDPSession>) {
         type Handler = fn(&CdpPage, &Value);
-        let handlers: [(&str, Handler); 6] = [
+        let handlers: [(&str, Handler); 5] = [
             ("Page.domContentEventFired", |p, _| _ = p.events.domcontentloaded.emit(&())),
             ("Page.loadEventFired", |p, _| _ = p.events.load.emit(&())),
-            ("Page.javascriptDialogOpening", |p, e| _ = p.events.dialog.emit(&Dialog::new(&p.primary_client(), e))),
             ("Runtime.exceptionThrown", Self::on_exception),
             ("Inspector.targetCrashed", |p, _| _ = p.events.error.emit(&Error::new("Page crashed!"))),
             ("Log.entryAdded", Self::on_log_entry),
@@ -461,9 +441,6 @@ impl CdpPage {
     }
     pub(crate) fn primary_target(&self) -> Rc<Target> {
         self.target.borrow().clone()
-    }
-    pub(crate) fn emulation(&self) -> &Rc<EmulationManager> {
-        &self.emulation
     }
     pub(crate) fn on_frame_detached(&self, frame: &Rc<Frame>) {
         self.events.framedetached.emit(frame);
@@ -593,16 +570,6 @@ impl Page for CdpPage {
     fn remove_script_to_evaluate_on_new_document(&self, identifier: &str) -> Async<()> {
         let (frames, identifier) = (self.frame_manager().clone(), identifier.to_owned());
         rt::spawn(async move { frames.remove_script_to_evaluate_on_new_document(&identifier).await })
-    }
-    fn content(&self) -> Async<String> {
-        self.with_main_frame(|f| f.content())
-    }
-    fn set_content(&self, html: &str, options: WaitForOptions) -> Async<()> {
-        self.with_main_frame(|f| f.set_content(html, options))
-    }
-    fn bring_to_front(&self) -> Async<()> {
-        let sent = self.primary_client().call("Page.bringToFront", Value::Null);
-        rt::spawn(async move { sent.await.map(drop) })
     }
     fn frames(&self) -> Vec<Rc<Frame>> {
         self.frame_manager().tree.frames()
