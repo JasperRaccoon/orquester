@@ -923,6 +923,21 @@ async fn a_failed_status_poll_is_retried() {
     setup.stop().await;
 }
 
+/// an instance deleted at the provider: the box is destroyed, and the adapter's destroy cleans up what was made with it
+#[rt::test]
+async fn an_instance_deleted_at_the_provider_is_cleaned_up_after() {
+    let setup = Setup::new(|_| {}).await;
+    setup.auto_connect(local);
+    let made = setup.temporary("t", 30).await.unwrap();
+    let id = setup.adapter.instances.borrow().keys().next().unwrap().clone();
+    setup.adapter.instances.borrow_mut().clear();
+    setup.service().reconcile_now().await.unwrap();
+    setup.service().settled().await;
+    assert_eq!(text(&setup.record(&made.id).destroyed_reason), "provider-gone");
+    assert_eq!(*setup.adapter.destroyed.borrow(), [id]);
+    setup.stop().await;
+}
+
 /// with the plugin off, live boxes stay managed: the reconciler still enforces their time limit
 #[rt::test]
 async fn with_the_plugin_off_time_limits_still_hold() {

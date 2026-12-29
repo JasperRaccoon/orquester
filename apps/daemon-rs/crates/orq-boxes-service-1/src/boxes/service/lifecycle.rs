@@ -762,7 +762,7 @@ impl BoxLifecycle {
         Ok(())
     }
 
-    /// The provider no longer has the instance: the box is `destroyed` without a destroy call.
+    /// The provider no longer has the instance: the box is `destroyed` at once, and what was made with the instance is cleaned up after that.
     pub async fn mark_gone(&self, box_id: &str, reason: BoxDestroyedReason, message: Option<&str>) -> Result<()> {
         if self.busy(box_id) {
             return Ok(());
@@ -774,7 +774,26 @@ impl BoxLifecycle {
         self.revoke(box_id).await;
         self.finish_destroyed(box_id, reason, &text).await?;
         self.deps.setup_log.append(box_id, &format!("Destroyed: {text}")).detach();
+        if let (Some(this), Some(adapter), Some(ref_)) = (self.this.upgrade(), adapter, record.provider_ref.clone()) {
+            let box_id = box_id.to_owned();
+            self.track(rt::spawn(async move { this.remove_leftovers(&box_id, &*adapter, &ref_).await }));
+        }
         Ok(())
+    }
+
+    /// An instance deleted outside Orquester leaves what `create` made beside it (an SSH key, a setup script); the adapter's destroy removes
+    /// that too.
+    async fn remove_leftovers(&self, box_id: &str, adapter: &dyn BoxProviderAdapter, ref_: &ProviderInstanceRef) {
+        let removed: Result<()> = async {
+            if let Some(credentials) = self.deps.connectivity.credentials(adapter.id()).await? {
+                adapter.destroy(&credentials, ref_, &ProviderCallOptions { signal: AbortSignal::timeout(DESTROY_CONFIRM_MS) }).await?;
+            }
+            Ok(())
+        }
+        .await;
+        if let Err(error) = removed {
+            self.deps.logger.warn(&format!("Could not clean up at {} after box {box_id} {}", adapter.label(), error_line(&error)));
+        }
     }
 
     // Provisioning
