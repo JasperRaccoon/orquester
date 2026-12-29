@@ -5,11 +5,7 @@
 use claude_sdk::SDKMessage;
 use orq_adapter_claude_3::agent_host::adapters::claude::fixtures::{counting_ids, fixed_clock};
 use orq_adapter_claude_3::agent_host::adapters::claude::normalize::{ClaudeNormalizer, ClaudeTurnStart, NormalizerOptions};
-use orq_agent_host_1::agent_host::services::{AppendableDomainEvent, IngestionDrainOptions};
-use orq_agent_host_ingestion_2::agent_host::ingestion::test_harness::{
-    FakeClock, RecordingLiveness, RecordingSink, RuntimeEventOverrides, counter_id_gen, fold_appended, runtime_event_json,
-};
-use orq_agent_host_ingestion_2::agent_host::ingestion::{IngestionOptions, create_ingestion};
+use orq_agent_host_ingestion_2::agent_host::ingestion::test_harness::{RuntimeEventOverrides, fold_appended, ingested, runtime_event_json};
 use orq_agent_host_store_1::agent_host::orchestration::leftover_work::{LeftoverWorkInput, leftover_work_closings};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     DomainEvent, RuntimeEvent, RuntimeItemStatus, RuntimeSubagent, RuntimeSubagentAgentKind, RuntimeSubagentStatus, ThreadActivityItem,
@@ -37,21 +33,6 @@ fn in_turn() -> RuntimeEventOverrides {
 /// `{ turnId: "turn-1", itemId }`.
 fn in_item(item_id: &str) -> RuntimeEventOverrides {
     RuntimeEventOverrides { item_id: Some(item_id.to_owned()), ..in_turn() }
-}
-
-/// The events ingestion appends for these, once drained.
-async fn ingested(events: impl IntoIterator<Item = Rc<RuntimeEvent>>) -> Vec<AppendableDomainEvent> {
-    let sink = RecordingSink::new();
-    let ingestion = create_ingestion(IngestionOptions {
-        clock: Some(FakeClock::new(None)),
-        id_gen: Some(counter_id_gen(None)),
-        ..IngestionOptions::new(sink.sink(), Rc::new(RecordingLiveness))
-    });
-    for event in events {
-        ingestion.ingest(event).await.expect("ingest");
-    }
-    ingestion.drain(IngestionDrainOptions::default()).await.expect("drain");
-    sink.events()
 }
 
 async fn folded(events: impl IntoIterator<Item = Rc<RuntimeEvent>>) -> ThreadFoldState {
