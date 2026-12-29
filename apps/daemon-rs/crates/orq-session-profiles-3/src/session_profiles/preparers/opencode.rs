@@ -26,24 +26,9 @@
 //! `$HOME/.opencode`. The variable is undocumented, so preparation probes the CLI binary (`probe_opencode_test_home`, once per binary) and
 //! records `testHome.verified`. Unproven, a user `~/.opencode` holding config refuses preparation AND every launch (it may appear later).
 //!
-//! WRITABLE CONFIG DIR. OpenCode writes `.gitignore`, `package.json`, `bun.lock` and `node_modules/` into every config dir it loads, here
-//! `opencode/` and the shadow's own `xdg/opencode/`. Both are real, Orquester-owned directories inside the version dir: the PATH CONTRACT lets
-//! the CLI running in a version write there, the lifecycle never hashes a version's content, and they go with the version when the GC collects
-//! it. Nothing of the profile is ever written into them by OpenCode.
-//!
-//! SHADOW TIMING. The shadow is built at preparation (so a version is complete on its own: the host may launch the persisted `launch.json` when
-//! the daemon cannot be asked) AND refreshed by [`opencode_launch_contribution`] at every launch, because the real `~/.config` gains and loses
-//! entries without any profile change. The refresh only adds, retargets or removes the shadow's own symlinks (atomic per link), the one
-//! launch-time write into a published version; it never touches `opencode/`, a real entry a tool created in the shadow, or the real `~/.config`.
-//!
-//! LAUNCH. `serverPool { key: "profile:<profileId>:<version dir>", env: {XDG_CONFIG_HOME, OPENCODE_CONFIG_DIR, OPENCODE_DISABLE_EXTERNAL_SKILLS=1,
-//! OPENCODE_DISABLE_CLAUDE_CODE_SKILLS=1, OPENCODE_TEST_HOME}, unsetEnv: [OPENCODE_CONFIG] }`: a new version is a new key, so an edited profile
-//! starts a new server at the thread's next start and the old one closes once idle. `XDG_DATA_HOME` (auth and the session DB, shared with
-//! Global) and Orquester's `OPENCODE_CONFIG_CONTENT` (loaded LAST by OpenCode, so it still wins) are left as they are; nothing goes into the
-//! thread's own `launchEnv`, which OpenCode's shared servers do not read.
-//!
-//! Project instructions load as in Global (verified on 1.18.34): the repo's `AGENTS.md`, else its `CLAUDE.md`. OpenCode 1.18.34 reads no project
-//! `.mcp.json` in Global or here.
+//! Writable config dirs, shadow timing and the launch env: apps/daemon/src/session-profiles/README.md "OpenCode". The shadow refresh of
+//! [`opencode_launch_contribution`] is the one launch-time write into a published version. OpenCode 1.18.34 loads the repo's `AGENTS.md`, else
+//! its `CLAUDE.md`, and reads no project `.mcp.json`.
 use super::{DIR_MODE, write_new};
 use crate::session_profiles::launch::{ProfileLaunchContext, ProfileLaunchContribution};
 use crate::session_profiles::manifest::PreparedSections;
@@ -65,7 +50,9 @@ use orq_api_5::api_pkg::{McpTransport, SessionProfileAgentId};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{OPENCODE_SESSION_TOOLS_SERVER_PATTERN, SESSION_TOOLS_SERVER_NAME};
 use orq_root_1::agent_hooks::{OPENCODE_STATUS_PLUGIN_FILE, open_code_status_plugin_source};
 use orq_root_3::session_profiles::resolve::ResolvedMcpServer;
-use orq_session_profiles_1::session_profiles::manifest::opencode::{OpenCodePreparedPlugin, OpenCodePreparedSection, OpenCodePreparedTestHome};
+use orq_session_profiles_1::session_profiles::manifest::opencode::{
+    OpenCodePreparedPlugin, OpenCodePreparedSection, OpenCodePreparedTestHome, opencode_profile_pool_key,
+};
 use rt::fs::{self, MkdirOptions};
 use rt::json::{self, Map, Value};
 use rt::path::{dirname, extname, is_absolute, join, resolve};
@@ -74,9 +61,6 @@ use serde_json::json;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
-
-/// The pool key of a prepared version (lives with the manifest section: the agent host reads it too).
-pub use orq_session_profiles_1::session_profiles::manifest::opencode::opencode_profile_pool_key;
 
 /// Bump the leading number when the prepared output changes for the same inputs. The suffix follows the status plugin's source, so a new plugin
 /// re-prepares every OpenCode profile.

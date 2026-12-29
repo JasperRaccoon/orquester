@@ -30,7 +30,7 @@ import { delimiter, join, relative } from "node:path";
 import { after, describe, it } from "node:test";
 
 import { OPENCODE_STATUS_PLUGIN_FILE } from "../../agent-hooks.ts";
-import type { AgentHomes } from "../../agent-profile/adapters/types.ts";
+import { resolveAgentHomes } from "../../agent-profile/homes.ts";
 import { opencodePreparedSectionSchema } from "../manifest/opencode.ts";
 import type { ResolvedAgentProfile } from "../resolve.ts";
 import { opencodeLaunchContribution, opencodePreparer } from "./opencode.ts";
@@ -149,15 +149,7 @@ async function world(root: string) {
     plugins: [{ id: "pl1", name: "profile-plugin.js", cacheDir: join(profileDir, "plugins", "pl1") }],
     skipped: []
   };
-  const systemHomes: AgentHomes = {
-    home,
-    claudeDir: join(home, ".claude"),
-    claudeJson: join(home, ".claude.json"),
-    codexHome: join(home, ".codex"),
-    grokHome: join(home, ".grok"),
-    opencodeDir: globalDir,
-    agentsSkillsDir: join(home, ".agents", "skills")
-  };
+  const systemHomes = resolveAgentHomes({}, home);
   const preparedDir = join(root, "appdir", "prepared", "live", "opencode", "shared", "v-live-1");
   await mkdir(preparedDir, { recursive: true, mode: 0o700 });
   const section = await opencodePreparer.prepare({

@@ -7,18 +7,14 @@ import { fileURLToPath } from "node:url";
 
 import { AgentHooks, OPENCODE_STATUS_PLUGIN_FILE, openCodeStatusPluginSource } from "../../agent-hooks.ts";
 import type { AgentHomes } from "../../agent-profile/adapters/types.ts";
+import { resolveAgentHomes } from "../../agent-profile/homes.ts";
 import { OPENCODE_GLOBAL_POOL_KEY, OpenCodeServerPool, type OpenCodeServerHandle } from "../../agent-host/adapters/opencode/server.ts";
 import { makePeer } from "../../agent-host/adapters/opencode/testing/peer.ts";
 import { createProfileLaunchResolver, type ProfileLaunchContext } from "../launch.ts";
 import { writePreparedManifest } from "../manifest.ts";
-import { opencodePreparedSectionSchema } from "../manifest/opencode.ts";
+import { opencodePreparedSectionSchema, opencodeProfilePoolKey } from "../manifest/opencode.ts";
 import type { ResolvedAgentProfile } from "../resolve.ts";
-import {
-  opencodeLaunchContribution,
-  opencodePreparer,
-  opencodeProfilePoolKey,
-  withSkillsDenied
-} from "./opencode.ts";
+import { opencodeLaunchContribution, opencodePreparer, withSkillsDenied } from "./opencode.ts";
 
 const FAKE_OPENCODE = fileURLToPath(new URL("../../agent-isolation/testing/fake-opencode-debug-config.mjs", import.meta.url));
 
@@ -149,15 +145,7 @@ async function fixture(settings: Partial<ResolvedAgentProfile["settings"]> = {},
     ],
     skipped: []
   };
-  const systemHomes: AgentHomes = {
-    home,
-    claudeDir: join(home, ".claude"),
-    claudeJson: join(home, ".claude.json"),
-    codexHome: join(home, ".codex"),
-    grokHome: join(home, ".grok"),
-    opencodeDir: globalDir,
-    agentsSkillsDir: join(home, ".agents", "skills")
-  };
+  const systemHomes = resolveAgentHomes({}, home);
   // Prepared in place: the staging dir IS the version dir here, so the launch side can read it.
   const preparedDir = join(root, "prepared", "p1", "opencode", "shared", "v-abc-1");
   await mkdir(preparedDir, { recursive: true, mode: 0o700 });
@@ -365,8 +353,8 @@ describe("OpenCode launch contribution", () => {
   it("names the version's keyed server with the profile env", async () => {
     const f = await fixture();
     const contribution = await opencodeLaunchContribution(contributionContext(f));
-    assert.equal(contribution.env, undefined, "nothing goes into the thread's own launch env");
-    assert.equal(contribution.homePath, undefined);
+    // Nothing goes into the thread's own launch env. PATH, HOME, TMPDIR, OPENCODE_SERVER_PASSWORD,
+    // OPENCODE_CONFIG_CONTENT and XDG_DATA_HOME are left to the host / Global.
     assert.deepEqual(contribution, {
       serverPool: {
         key: "profile:p1:v-abc-1",
@@ -382,10 +370,6 @@ describe("OpenCode launch contribution", () => {
     });
     assert.equal(opencodeProfilePoolKey("p1", f.preparedDir), "profile:p1:v-abc-1");
     assert.notEqual(contribution.serverPool?.key, OPENCODE_GLOBAL_POOL_KEY);
-    const env = contribution.serverPool?.env ?? {};
-    for (const reserved of ["PATH", "HOME", "TMPDIR", "OPENCODE_SERVER_PASSWORD", "OPENCODE_CONFIG_CONTENT", "XDG_DATA_HOME"]) {
-      assert.ok(!(reserved in env), `${reserved} is left to the host / Global`);
-    }
   });
 
   it("refuses at every launch while ~/.opencode holds config and the override is not verified", async () => {
