@@ -1441,10 +1441,20 @@ impl CodexProfileAdapter {
             return Err(profile_errors::exists(&name).into());
         }
         let copied = copy_tree(dir, &dest, CopyTreeOptions { refuse_symlinks: false }).await?;
-        write_skill(&self.skills_root(), document, &options).await?;
+        let write = async {
+            write_skill(&self.skills_root(), document, &options).await?;
+            if !item.enabled {
+                // The off switch is keyed by path: carry it over.
+                self.write_skill_switch(Some(join(&[&dest, SKILL_FILE])), None, false).await?;
+            }
+            Result::Ok(())
+        };
+        if let Err(error) = write.await {
+            // The old skill and its switch are untouched: only the copy goes.
+            fs::rm(&dest, fs::RmOptions::RECURSIVE_FORCE).await?;
+            return Err(error);
+        }
         if !item.enabled {
-            // The off switch is keyed by path: carry it over, and drop the old entry.
-            self.write_skill_switch(Some(join(&[&dest, SKILL_FILE])), None, false).await?;
             self.clear_skill_switch(loaded, skill).await;
         }
         remove_profile_path(dir, &self.write_options()).await?;

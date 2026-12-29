@@ -45,7 +45,7 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { readFile, readdir, stat } from "node:fs/promises";
+import { readFile, readdir, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, sep } from "node:path";
 import {
@@ -1910,14 +1910,20 @@ export class GrokProfileAdapter implements ProfileAdapter {
       { name: document.name, frontmatter: { ...current.frontmatter, ...document.frontmatter }, body: document.body },
       { backups: this.backups, agent: AGENT, mergeExisting: false }
     );
-    await removeProfilePath(ref.file, { backups: this.backups, agent: AGENT });
     this.invalidate();
-    // Read again: a list from before the inspect would undo what was turned on or off meanwhile.
-    const fresh = { config: await this.readConfig() };
-    if (wasOff) this.requireConfig(fresh);
-    await this.writeConfig(fresh, [
-      renameInList(fresh.config.doc, ["skills", "disabled"], ref.name, document.name, isNameShared(model, ref.name, itemId("command", ref.name)))
-    ]);
+    try {
+      // Read again: a list from before the inspect would undo what was turned on or off meanwhile.
+      const fresh = { config: await this.readConfig() };
+      if (wasOff) this.requireConfig(fresh);
+      await this.writeConfig(fresh, [
+        renameInList(fresh.config.doc, ["skills", "disabled"], ref.name, document.name, isNameShared(model, ref.name, itemId("command", ref.name)))
+      ]);
+    } catch (error) {
+      // The old command and its entry in the off list are untouched: only the new file goes.
+      await rm(join(this.commandsDir, `${document.name}.md`), { force: true });
+      throw error;
+    }
+    await removeProfilePath(ref.file, { backups: this.backups, agent: AGENT });
     return { itemIds: [itemId("command", document.name)], notes: [] };
   }
 

@@ -45,7 +45,7 @@
 import { errorText } from "../../../error-text.ts";
 import { SecretDigester } from "../../infra/secret-digest.ts";
 import { randomUUID } from "node:crypto";
-import { realpath, stat } from "node:fs/promises";
+import { realpath, rm, stat } from "node:fs/promises";
 import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 import {
   AGENT_PROFILE_AGENT_LABELS,
@@ -1447,12 +1447,16 @@ export class CodexProfileAdapter implements ProfileAdapter {
       throw profileErrors.exists(document.name);
     }
     const copied = await copyTree(ref.dir, dest, { refuseSymlinks: false });
-    await writeSkill(this.skillsRoot, document, options);
-    if (!item.enabled) {
-      // The off switch is keyed by path: carry it over, and drop the old entry.
-      await this.rpc("skills/config/write", { path: join(dest, SKILL_FILE), enabled: false });
-      await this.clearSkillSwitch(loaded, ref);
+    try {
+      await writeSkill(this.skillsRoot, document, options);
+      // The off switch is keyed by path: carry it over.
+      if (!item.enabled) await this.rpc("skills/config/write", { path: join(dest, SKILL_FILE), enabled: false });
+    } catch (error) {
+      // The old skill and its switch are untouched: only the copy goes.
+      await rm(dest, { recursive: true, force: true });
+      throw error;
     }
+    if (!item.enabled) await this.clearSkillSwitch(loaded, ref);
     await removeProfilePath(ref.dir, options);
     const notes = copied.skipped.length > 0 ? [`Left out while renaming (symlinks): ${copied.skipped.join(", ")}.`] : [];
     return { itemIds: [itemId("skill", document.name)], notes };

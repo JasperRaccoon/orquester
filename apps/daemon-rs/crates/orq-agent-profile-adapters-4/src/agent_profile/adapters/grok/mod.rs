@@ -1876,15 +1876,22 @@ impl GrokProfileAdapter {
         let name = document.name;
         let draft = MarkdownItemDraft { name: name.clone(), frontmatter, body: document.body };
         write_command(&self.commands_dir(), draft, &self.markdown_options(false)).await?;
-        remove_profile_path(&command.file, &self.write_options()).await?;
         self.invalidate();
-        // Read again: a list from before the inspect would undo what was turned on or off meanwhile.
-        let fresh = self.read_config().await;
-        if was_off {
-            fresh.require_readable()?;
+        let move_entry = async {
+            // Read again: a list from before the inspect would undo what was turned on or off meanwhile.
+            let fresh = self.read_config().await;
+            if was_off {
+                fresh.require_readable()?;
+            }
+            let keep_from = model.is_name_shared(&command.name, &item_id(ProfileItemKind::Command, &command.name));
+            self.write_config(&fresh, [rename_in_list(&fresh.doc, &path, &command.name, &name, keep_from)?]).await
+        };
+        if let Err(error) = move_entry.await {
+            // The old command and its entry in the off list are untouched: only the new file goes.
+            fs::rm(&self.command_file(&name), fs::RmOptions::FORCE).await?;
+            return Err(error);
         }
-        let keep_from = model.is_name_shared(&command.name, &item_id(ProfileItemKind::Command, &command.name));
-        self.write_config(&fresh, [rename_in_list(&fresh.doc, &path, &command.name, &name, keep_from)?]).await?;
+        remove_profile_path(&command.file, &self.write_options()).await?;
         Ok(mutated(ProfileItemKind::Command, &name, Vec::new()))
     }
 

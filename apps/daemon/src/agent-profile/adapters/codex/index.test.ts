@@ -620,6 +620,38 @@ describe("CodexProfileAdapter", () => {
       ]);
     });
 
+    it("renaming an off skill whose switch cannot be written leaves only the old one", async () => {
+      await f.adapter.close();
+      let text: string | undefined;
+      const broken = await makeFixture({
+        wrap: (client) => ({
+          call: async (method, params, options) => {
+            if (method === "skills/config/write" && text !== undefined) {
+              await writeFile(join(broken.codexHome, "config.toml"), "[broken");
+            }
+            return client.call(method, params, options);
+          },
+          close: () => client.close()
+        })
+      });
+      try {
+        const on = await broken.item("skill:handoff");
+        await broken.adapter.setEnabled(on.id, on.revision, false);
+        const off = await broken.item("skill:handoff");
+        text = await broken.configText();
+        await assert.rejects(
+          broken.adapter.update(off.id, off.revision, { kind: "skill", document: { name: "hand-off", frontmatter: {}, body: "Renamed.\n" } }),
+          assertProfileError("AGENT_CLI_FAILED", 502)
+        );
+        await assert.rejects(lstat(join(broken.codexHome, "skills", "hand-off")), { code: "ENOENT" });
+        await writeFile(join(broken.codexHome, "config.toml"), text);
+        assert.equal((await broken.item("skill:handoff")).enabled, false);
+      } finally {
+        await broken.adapter.close();
+        await rm(broken.root, { recursive: true, force: true });
+      }
+    });
+
     it("says which symlinks a renamed skill lost", async () => {
       await mkdir(join(f.codexHome, "skills", "handoff", "scripts"));
       await symlink("/bin/true", join(f.codexHome, "skills", "handoff", "scripts", "tool"));

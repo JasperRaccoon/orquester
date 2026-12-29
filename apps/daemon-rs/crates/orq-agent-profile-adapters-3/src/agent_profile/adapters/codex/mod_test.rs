@@ -721,6 +721,26 @@ async fn renames_a_skill_keeping_its_off_switch() {
     f.close().await;
 }
 
+/// renaming an off skill whose switch cannot be written leaves only the old one
+#[rt::test(paused)]
+async fn renaming_an_off_skill_whose_switch_cannot_be_written_leaves_only_the_old_one() {
+    let f = fixture();
+    f.set_enabled("skill:handoff", false).await;
+    let off = f.item("skill:handoff").await;
+    let (file, text) = (f.config_file(), read(&f.config_file()));
+    f.on_call.replace(Some(Rc::new(move |method| {
+        if method == CodexConfigMethod::SkillsConfigWrite {
+            sync::write_file(&file, "[broken").unwrap();
+        }
+    })));
+    let renamed = skill_draft(json!({ "name": "hand-off", "frontmatter": {}, "body": "Renamed.\n" }));
+    assert_fails(f.adapter.update(&off.id, &off.revision, renamed).await, Code::AgentCliFailed, 502);
+    assert!(is_missing(&path::dirname(&f.skill_file("hand-off"))));
+    sync::write_file(&f.config_file(), text).unwrap();
+    assert!(!f.item("skill:handoff").await.enabled);
+    f.close().await;
+}
+
 /// says which symlinks a renamed skill lost
 #[rt::test(paused)]
 async fn says_which_symlinks_a_renamed_skill_lost() {

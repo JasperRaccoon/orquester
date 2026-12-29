@@ -663,6 +663,25 @@ async fn deleting_or_renaming_an_off_item_keeps_what_was_turned_off_during_inspe
     assert_eq!(fx.doc().await["skills"]["disabled"], json!(["shared-skill", "by-hand-2", "by-hand", "my-command", "off-cmd"]));
 }
 
+/// renaming an off command whose config write fails leaves the old one off under its own name
+#[rt::test]
+async fn renaming_an_off_command_whose_config_write_fails_leaves_the_old_one_off() {
+    let fx = setup().await;
+    fx.turn("command:my-cmd", false).await;
+    // No room for a temp file's name beside it: every write of the config is refused.
+    let real = join(&[&fx.homes.home, &format!("{}.toml", "c".repeat(240))]);
+    let text = fx.config().await;
+    write(&real, &text);
+    fs::rm(&fx.grok("config.toml"), RmOptions::default()).await.unwrap();
+    fs::symlink(&real, &fx.grok("config.toml")).await.unwrap();
+    let renamed = json!({ "kind": "command", "document": { "name": "my-command", "frontmatter": {}, "body": "Do it\n" } });
+    let refused = fx.try_update(&fx.item("command:my-cmd").await, renamed).await.unwrap_err();
+    assert_eq!(refused.code(), Some("ENAMETOOLONG"));
+    assert!(!fx.item("command:my-cmd").await.enabled);
+    assert_eq!(fs::readdir(&fx.grok("commands")).await.unwrap(), ["my-cmd.md"]);
+    assert_eq!(fx.config().await, text);
+}
+
 /// deleting or renaming an off skill or command keeps the others of its name off
 #[rt::test]
 async fn deleting_or_renaming_an_off_item_keeps_the_others_of_its_name_off() {

@@ -554,6 +554,27 @@ test("deleting or renaming an off skill or command keeps what was turned off whi
   assert.deepEqual(await off(), ["shared-skill", "by-hand-2", "by-hand", "my-command", "off-cmd"]);
 });
 
+test("renaming an off command whose config write fails leaves the old one off under its own name", async (t) => {
+  const fx = await setup(t);
+  await fx.adapter.setEnabled("command:my-cmd", (await item(fx, "command:my-cmd")).revision, false);
+  // No room for a temp file's name beside it: every write of the config is refused.
+  const real = join(fx.root, `${"c".repeat(240)}.toml`);
+  const text = await config(fx);
+  await writeFile(real, text);
+  await rm(join(fx.homes.grokHome, "config.toml"));
+  await symlink(real, join(fx.homes.grokHome, "config.toml"));
+  await assert.rejects(
+    fx.adapter.update("command:my-cmd", (await item(fx, "command:my-cmd")).revision, {
+      kind: "command",
+      document: { name: "my-command", frontmatter: {}, body: "Do it\n" }
+    }),
+    { code: "ENAMETOOLONG" }
+  );
+  assert.equal((await item(fx, "command:my-cmd")).enabled, false);
+  assert.deepEqual(await readdir(join(fx.homes.grokHome, "commands")), ["my-cmd.md"]);
+  assert.equal(await config(fx), text);
+});
+
 test("deleting or renaming an off skill or command keeps the others of its name off", async (t) => {
   const fx = await setup(t);
   await write(join(fx.homes.agentsSkillsDir, "own-skill", "SKILL.md"), "---\nname: own-skill\ndescription: Shared\n---\ns\n");
