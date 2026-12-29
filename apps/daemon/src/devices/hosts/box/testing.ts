@@ -5,14 +5,18 @@
  * call is logged in order. For tests only.
  */
 
+import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { PassThrough, Readable, Writable } from "node:stream";
 
 import type { BoxDetachedProcInfo, BoxSysInfo } from "@orquester/api";
+import type { StoredBox, StoredDeviceLease } from "@orquester/config";
 
 import type { BoxConnection, BoxExecOptions, BoxHostForward, BoxProcess } from "../../../boxes/contracts.ts";
 import { localSysInfo } from "../../../boxes/testing.ts";
 import { DEVICE_TOOL_VERSIONS, SIMSLIM_INSTALL_SCRIPT, SIMSLIM_RELEASE } from "../../../boxes/github/device-cache.ts";
+import type { DeviceToolchain } from "../../toolchain/index.ts";
+import { BoxDeviceHost, type BoxDeviceHostDeps } from "./host.ts";
 import { AGENT_DEVICE_START_SCRIPT, HUB_PROC_ID, INSTALL_TOOLS_SCRIPT, PROBE_SCRIPT } from "./remote.ts";
 import { FRAME_SIZE_SCRIPT } from "./simctl.ts";
 
@@ -501,4 +505,71 @@ export class FakeMacBox {
     }
     throw new TypeError("fetch failed: ECONNREFUSED");
   };
+}
+
+export function boxRecord(overrides: Partial<StoredBox> = {}): StoredBox {
+  return {
+    id: "mac1",
+    purpose: "device-host",
+    kind: "macos",
+    provider: "blacksmith",
+    region: "blacksmith",
+    size: "6vcpu",
+    sizeLabel: "6 vCPU M4 · 24 GB",
+    name: "orq-mac1",
+    hourlyUsd: 4.8,
+    createdAt: "2026-10-27T10:00:00.000Z",
+    readyAt: "2026-10-27T10:02:00.000Z",
+    deadlineAt: "2026-10-27T14:00:00.000Z",
+    state: "ready",
+    ...overrides
+  } as StoredBox;
+}
+
+/** A ready iPhone 17 Pro lease on the Mac `boxRecord` describes. */
+export function lease(id: string, deviceId: string | null): StoredDeviceLease {
+  return {
+    id,
+    threadId: "t1",
+    hostId: "box:mac1",
+    deviceId,
+    platform: "ios",
+    profile: "iphone-17-pro",
+    name: "iPhone 17 Pro",
+    osVersion: "iOS 27.0",
+    state: "ready",
+    controller: "agent",
+    openedBy: "agent",
+    createdAt: "2026-10-27T10:05:00.000Z",
+    lastUsedAt: "2026-10-27T10:05:00.000Z"
+  };
+}
+
+export async function until(check: () => boolean, what: string): Promise<void> {
+  for (let tries = 0; tries < 500; tries += 1) {
+    if (check()) return;
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  assert.fail(`timed out waiting for ${what}`);
+}
+
+/** A `BoxDeviceHost` of `box`; the agent-device CLI "installed" on this machine is `localCli`. */
+export function boxDeviceHost(
+  setup: { box: FakeMacBox; appDir: string; localCli: string } & Pick<BoxDeviceHostDeps, "settings" | "activeLeases">,
+  overrides: Partial<BoxDeviceHostDeps> = {}
+): BoxDeviceHost {
+  const { box, localCli, ...deps } = setup;
+  const connection = box.connection();
+  return new BoxDeviceHost({
+    boxId: "mac1",
+    kind: "box",
+    label: "Mac host (Blacksmith, 6 vCPU M4)",
+    toolchain: { toolBin: () => localCli } as unknown as DeviceToolchain,
+    record: () => boxRecord(),
+    connection: () => connection,
+    logger: { info: () => undefined, warn: () => undefined, error: () => undefined },
+    fetch: box.fetch,
+    ...deps,
+    ...overrides
+  });
 }
