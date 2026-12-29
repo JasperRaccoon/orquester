@@ -28,10 +28,10 @@ use orq_adapter_codex_3::agent_isolation::grok::{
 };
 use orq_adapters_1::agent_host::adapters::profile_manifest::{ProfileLaunchError, load_profile_manifest};
 use orq_agent_host_support_1::agent_host::host_protocol::HostThreadProfile;
+use orq_agent_host_support_1::agent_host::store::files::replace_file;
 use orq_session_profiles_1::session_profiles::manifest::grok::GrokPreparedSection;
-use rt::fs::RmOptions;
 use rt::path::{is_absolute, join, relative};
-use rt::{Env, Error, LocalBoxFuture, Promise, Result, crypto, fs, os};
+use rt::{Env, Error, LocalBoxFuture, Promise, Result, fs, os};
 use std::cell::RefCell;
 use std::future::Future;
 use std::rc::Rc;
@@ -173,21 +173,7 @@ async fn render_config(home: String, section: GrokPreparedSection, input: GrokPr
     let plugins_disabled = names.into_iter().filter(|name| !own.contains(name.as_str())).collect();
 
     let text = render_grok_profile_config_toml(&GrokProfileConfigInput { carried_over, mcp_servers, skills_ignore, plugins_disabled })?;
-    let target = join(&[&home, "config.toml"]);
-    let temp = join(&[&home, &format!(".config.toml.{}.tmp", crypto::random_uuid())]);
-    if let Err(error) = replace_file(&temp, &target, &text).await {
-        let _ = fs::rm(&temp, RmOptions::FORCE).await;
-        return Err(not_loaded("its Grok config could not be written.", Some(error)));
-    }
-    Ok(())
-}
-
-/// Writes `text` to `temp` (0600, a new file) and renames it to `target`.
-async fn replace_file(temp: &str, target: &str, text: &str) -> Result<()> {
-    let handle = fs::open_with_mode(temp, "wx", 0o600).await?;
-    let written = handle.write_file(text).await;
-    handle.close().await?;
-    written?;
-    fs::chmod(temp, 0o600).await?;
-    fs::rename(temp, target).await
+    replace_file(&join(&[&home, "config.toml"]), &text, None)
+        .await
+        .map_err(|error| not_loaded("its Grok config could not be written.", Some(error)))
 }

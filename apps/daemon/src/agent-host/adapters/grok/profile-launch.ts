@@ -36,8 +36,7 @@
  * Static imports only (AGENTS.md: no dynamic `import()` under `agent-host`).
  */
 
-import { randomUUID } from "node:crypto";
-import { chmod, open, readFile, rename, rm } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative } from "node:path";
 
@@ -53,6 +52,7 @@ import {
 } from "../../../agent-isolation/grok.ts";
 import type { GrokPreparedSection } from "../../../session-profiles/manifest/grok.ts";
 import type { HostThreadProfile } from "../../host-protocol.ts";
+import { replaceFile } from "../../store/files.ts";
 import { ProfileLaunchError, loadProfileManifest } from "../profile-manifest.ts";
 
 type Doc = Record<string, unknown>;
@@ -186,19 +186,9 @@ async function renderConfig(home: string, section: GrokPreparedSection, input: G
     skillsIgnore,
     pluginsDisabled
   });
-  const target = join(home, "config.toml");
-  const temp = join(home, `.config.toml.${randomUUID()}.tmp`);
   try {
-    const handle = await open(temp, "wx", 0o600);
-    try {
-      await handle.writeFile(text);
-    } finally {
-      await handle.close();
-    }
-    await chmod(temp, 0o600);
-    await rename(temp, target);
+    await replaceFile(join(home, "config.toml"), text);
   } catch (error) {
-    await rm(temp, { force: true }).catch(() => undefined);
     fail("its Grok config could not be written.", error);
   }
 }
