@@ -18,10 +18,8 @@
 //   same), or `lost` when it cannot be followed. On the host a run is its own process group, and the
 //   whole group is stopped when the run ends, however it ends — nothing it started keeps the
 //   secrets. On a machine it is detached there: it survives a dropped link and is followed again from
-//   the last byte seen; a stop sent while the link is down is sent again when it is back, and every
-//   connect stops runs of an earlier daemon life (`srun_*` processes nobody follows).
-// - **What this module does NOT decide.** Whether a command may run: the caller asks
-//   `SecretsService.allows` (an agent's own run) or comes from an approved card (`approved`).
+//   the last byte seen. Every connect stops the `srun_*` processes there that nobody follows: the
+//   ones a stop could not reach, and the ones of an earlier daemon life.
 
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -94,8 +92,6 @@ export type SecretRunMachineLookup =
 export interface SecretRunMachinesPort {
   /** The machine as `threadId`'s agent may use it for commands (visible, Commands on, paired and connected). */
   forRun(machineId: string, threadId: string | null): SecretRunMachineLookup;
-  /** A machine's name for display (any machine the owner has), or undefined. */
-  name(machineId: string): string | undefined;
 }
 
 /** The box links, for stopping machine processes no run follows any more. */
@@ -112,11 +108,7 @@ export interface SecretRunsDeps {
   links?: SecretRunLinks;
   /** The environment a host run starts from (default: the daemon's, minus Orquester's own variables). */
   hostEnv?: () => NodeJS.ProcessEnv;
-  /** The host shell (default `bash --noprofile --norc` when it exists, else `sh`). */
-  hostShell?: () => Promise<{ command: string; args: (command: string) => string[] }>;
   clock?: SecretRunsClock;
-  newId?: () => string;
-  logger?: { warn(message: string): void };
 }
 
 /** A start, as an agent's tool asks it. */
@@ -320,7 +312,7 @@ function defaultHostEnv(): NodeJS.ProcessEnv {
   return env;
 }
 
-async function defaultHostShell(): Promise<{ command: string; args: (command: string) => string[] }> {
+async function hostShell(): Promise<{ command: string; args: (command: string) => string[] }> {
   for (const bash of ["/bin/bash", "/usr/bin/bash", "/usr/local/bin/bash", "/opt/homebrew/bin/bash"]) {
     try {
       // No profile or rc file: what runs is the command, not whatever a dotfile says (agents can write those).
@@ -372,8 +364,6 @@ export class SecretRuns {
   private readonly starting = new Map<string, number>();
   /** Host process groups that may still hold secrets: stopped for good at Orquester's stop. */
   private readonly hostGroups = new Set<number>();
-  /** Per box: machine processes to stop (SIGKILL, then release) when its link is back. */
-  private readonly pendingKills = new Map<string, Set<string>>();
   /** Machine runs being started (their process exists before the run is listed): the sweep leaves them alone. */
   private readonly startingRuns = new Set<string>();
   /** Chats that closed: a start that finishes after its chat closed is stopped at once. */
@@ -420,7 +410,7 @@ export class SecretRuns {
     }
     let run: Run;
     try {
-      const runId = this.deps.newId?.() ?? `${RUN_ID_PREFIX}${randomBytes(12).toString("base64url")}`;
+      const runId = `${RUN_ID_PREFIX}${randomBytes(12).toString("base64url")}`;
       const startedMs = this.clock.now();
       const env = { ...checked.env, ...resolved.values };
       if (checked.machineId !== null) this.startingRuns.add(runId);
@@ -567,7 +557,6 @@ export class SecretRuns {
       run.chunks = [tail];
       run.held = tail.length;
     }
-    this.wake(run);
   }
 
   /** The run ended (exit) or is ended (cancel, time limit, lost). Idempotent: the first end wins. */
@@ -645,7 +634,7 @@ export class SecretRuns {
       if (!(await stat(real)).isDirectory()) throw new SecretsError(400, "INVALID_REQUEST", "cwd is not a directory.");
       cwd = real;
     }
-    const shell = await (this.deps.hostShell ?? defaultHostShell)();
+    const shell = await hostShell();
     const run = this.newRun(runId, input, checked, HOST_TARGET_NAME, cwd, startedMs);
     let child: ChildProcess;
     try {
@@ -734,19 +723,9 @@ export class SecretRuns {
 
   // ---- A machine --------------------------------------------------------------
 
-  /** Send `signal` to a machine process; one that cannot be reached now is stopped when its link is back. */
+  /** Send `signal` to a machine process; one that cannot be reached now is stopped by the next connect's sweep. */
   private signalMachine(connection: BoxConnection, procId: string, signal: NodeJS.Signals): void {
-    if (!connection.connected) {
-      this.killLater(connection.boxId, procId);
-      return;
-    }
-    connection.request("proc.signal", { procId, signal }).catch(() => this.killLater(connection.boxId, procId));
-  }
-
-  private killLater(boxId: string, procId: string): void {
-    const pending = this.pendingKills.get(boxId) ?? new Set<string>();
-    pending.add(procId);
-    this.pendingKills.set(boxId, pending);
+    if (connection.connected) connection.request("proc.signal", { procId, signal }).catch(() => undefined);
   }
 
   /**
@@ -761,13 +740,8 @@ export class SecretRuns {
       return;
     }
     proc.on("error", () => undefined);
+    // When the link drops first, the next connect's sweep stops and releases it.
     proc.once("exit", release);
-    // The link dropped first: the next connect's sweep stops and releases it.
-    const onDetached = (): void => {
-      proc.off("detached", onDetached);
-      this.killLater(connection.boxId, procId);
-    };
-    proc.on("detached", onDetached);
   }
 
   /**
@@ -776,13 +750,10 @@ export class SecretRuns {
    */
   private async sweep(connection: BoxConnection): Promise<void> {
     if (this.stopped) return;
-    const pending = this.pendingKills.get(connection.boxId);
-    this.pendingKills.delete(connection.boxId);
     let listed: { procId: string; running: boolean; outputBytes: number }[];
     try {
       listed = await connection.request("proc.list", {});
     } catch {
-      for (const procId of pending ?? []) this.killLater(connection.boxId, procId);
       return;
     }
     for (const proc of listed) {
@@ -796,10 +767,10 @@ export class SecretRuns {
         // Followed from its end (no output wanted): its exit says when the buffer can go.
         handle = connection.attach(proc.procId, proc.outputBytes);
       } catch {
-        this.killLater(connection.boxId, proc.procId);
+        // It is stopped all the same.
       }
       if (handle) this.releaseWhenExited(connection, proc.procId, handle);
-      await connection.request("proc.signal", { procId: proc.procId, signal: "SIGKILL" }).catch(() => this.killLater(connection.boxId, proc.procId));
+      await connection.request("proc.signal", { procId: proc.procId, signal: "SIGKILL" }).catch(() => undefined);
     }
   }
 

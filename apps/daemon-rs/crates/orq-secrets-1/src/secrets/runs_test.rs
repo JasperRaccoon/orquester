@@ -38,7 +38,6 @@ async fn loaded_service(file: String, workspaces_dir: String) -> Rc<SecretsServi
         machine_name: None,
         publish: None,
         logger: Some(silent()),
-        now: None,
     });
     service.load().await;
     service
@@ -308,9 +307,6 @@ impl SecretRunMachinesPort for FakePort {
             return Err(SecretsError::new(404, SecretsErrorCode::MachineNotFound, "No such machine."));
         }
         Ok(SecretRunMachine { name: "jasper-pc".into(), connection: self.0.clone() })
-    }
-    fn name(&self, _machine_id: &str) -> Option<String> {
-        Some("jasper-pc".into())
     }
 }
 

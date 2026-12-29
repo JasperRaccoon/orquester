@@ -133,8 +133,7 @@ function fakeMachine() {
   };
   const port: SecretRunMachinesPort = {
     forRun: (machineId) =>
-      machineId === "ts:pc" ? { ok: true, name: "jasper-pc", connection: connection as unknown as BoxConnection } : { ok: false, status: 404, code: "MACHINE_NOT_FOUND", message: "No such machine." },
-    name: () => "jasper-pc"
+      machineId === "ts:pc" ? { ok: true, name: "jasper-pc", connection: connection as unknown as BoxConnection } : { ok: false, status: 404, code: "MACHINE_NOT_FOUND", message: "No such machine." }
   };
   return { port, execs, attaches, reconnect: () => [...status].forEach((listener) => listener(true)) };
 }
@@ -204,7 +203,6 @@ test("a stop sent while the machine's link is down reaches the process when the 
   const released: string[] = [];
   const connect = new Set<(connection: BoxConnection) => void>();
   const link = {
-    boxId: "box-1",
     connected: true,
     sys: { os: "linux" },
     exec: () => {
@@ -230,7 +228,7 @@ test("a stop sent while the machine's link is down reaches the process when the 
   };
   const attached = new Map<string, FakeProcess>();
   const listed: { procId: string; running: boolean; outputBytes: number }[] = [];
-  const port: SecretRunMachinesPort = { forRun: () => ({ ok: true, name: "jasper-pc", connection: link as unknown as BoxConnection }), name: () => "jasper-pc" };
+  const port: SecretRunMachinesPort = { forRun: () => ({ ok: true, name: "jasper-pc", connection: link as unknown as BoxConnection }) };
   const root = await mkdtemp(join(tmpdir(), "orquester-secret-runs-"));
   const service = new SecretsService({
     file: join(root, "secrets.json"),
