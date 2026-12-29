@@ -18,17 +18,9 @@ import { countingIds, fixedClock } from "../adapters/claude/fixtures.ts";
 import { ClaudeNormalizer } from "../adapters/claude/normalize.ts";
 import { transcriptEntries } from "../../mcp/transcript.ts";
 import { leftoverWorkClosings } from "../orchestration/leftover-work.ts";
-import { foldAppended, ingested, runtimeEvent } from "./test-harness.ts";
+import { codexPhase, foldAppended, ingested, runtimeEvent } from "./test-harness.ts";
 
 const THREAD_ID = "t1";
-
-/**
- * An `agentMessage` phase exactly as Codex's live normaliser reports it: in
- * `detail` AND in `data.phase` (`adapters/codex/items.ts`).
- */
-function codexPhase(phase: string): { detail: string; data: unknown } {
-  return { detail: phase, data: { phase, delivery: null, questions: null } };
-}
 
 function messages(state: ThreadFoldState): ThreadMessageItem[] {
   return state.items.filter((item): item is ThreadMessageItem => item.kind === "message");

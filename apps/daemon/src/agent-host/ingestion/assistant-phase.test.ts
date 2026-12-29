@@ -29,6 +29,7 @@ import { agentMessageItem } from "../adapters/codex/testing.ts";
 import { CodexUsageTracker } from "../adapters/codex/usage.ts";
 import type { AppendableDomainEvent } from "../services.ts";
 import {
+  codexPhase,
   foldAppended,
   historical,
   ingested,
@@ -290,11 +291,6 @@ describe("(c) Codex live items carry the phase in detail AND data.phase: unchang
 // An abandoned assistant message is closed before the next one starts
 // ---------------------------------------------------------------------------
 
-/** An `agentMessage` phase exactly as Codex's live normaliser reports it: in `detail` AND in `data.phase`. */
-function codexLive(phase: "commentary" | "final_answer"): { detail: string; data: unknown } {
-  return { detail: phase, data: { phase, delivery: null, questions: null } };
-}
-
 /** Every `thread.message-sent` of one message, in log order: its deltas and its close. */
 function messageRows(
   events: readonly AppendableDomainEvent[],
@@ -353,13 +349,13 @@ describe("a live assistant item.started closes the abandoned message of its turn
   it("(c) a restarted SAME item keeps its one message", async () => {
     const item = { turnId: "turn-1", itemId: "msg-a" };
     const domain = await ingested([
-      live("item.started", { itemType: "assistant_message", ...codexLive("commentary") }, item),
+      live("item.started", { itemType: "assistant_message", ...codexPhase("commentary") }, item),
       live("content.delta", { streamKind: "assistant_text", delta: "Hello, " }, item),
       // The same item announced again — the same base key, so nothing was
       // abandoned.
-      live("item.started", { itemType: "assistant_message", ...codexLive("commentary") }, item),
+      live("item.started", { itemType: "assistant_message", ...codexPhase("commentary") }, item),
       live("content.delta", { streamKind: "assistant_text", delta: "world." }, item),
-      live("item.completed", { itemType: "assistant_message", ...codexLive("commentary") }, item),
+      live("item.completed", { itemType: "assistant_message", ...codexPhase("commentary") }, item),
       live("turn.completed", { state: "completed" }, { turnId: "turn-1" })
     ]);
     const messages = foldMessages(domain);
@@ -480,7 +476,7 @@ describe("a phase-marker detail is dropped from the completion, never data.text"
     const item = { turnId: "turn-1", itemId: "a1" };
     const messages = foldMessages(
       await ingested([
-        live("item.started", { itemType: "assistant_message", ...codexLive("commentary") }, item),
+        live("item.started", { itemType: "assistant_message", ...codexPhase("commentary") }, item),
         live("content.delta", { streamKind: "assistant_text", delta: "I'll read the config first." }, item),
         live(
           "item.completed",

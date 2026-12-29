@@ -19,7 +19,6 @@ import type {
 import type { GoalCommandResult } from "../adapter.ts";
 import { createThreadIndex } from "../index/index.ts";
 import { AGENT_HOST_DEADLINES, DeadlineExceededError } from "../support/deadline.ts";
-import { runtimeEventToActivities } from "../ingestion/activities.ts";
 import { isAgentChatCommandError } from "./errors.ts";
 import { createThreadOwnership } from "./ownership.ts";
 import {
@@ -29,6 +28,7 @@ import {
   createTestHost,
   HOST_GOALS,
   pushGoal,
+  translateTurns,
   type FakeThreadStore,
   type ScriptedAdapter,
   type TestHost,
@@ -48,31 +48,6 @@ function claude(): ScriptedAdapter & { live: Set<string> } {
   adapter.live = new Set();
   adapter.backgroundTaskLive = (_threadId, taskId) => adapter.live.has(taskId);
   return adapter;
-}
-
-/** The ingestion the real host runs, for the shapes these tests emit. */
-function translate(host: TestHost): void {
-  host.ingestion.translate = ((event: RuntimeEvent) => {
-    const envelope = {
-      eventId: `ingest-${event.eventId}`,
-      threadId: event.threadId,
-      occurredAt: event.createdAt,
-      commandId: null,
-      causationEventId: null,
-      metadata: {}
-    };
-    if (event.type === "turn.started") {
-      return [{ ...envelope, type: "thread.session-set", payload: { session: { status: "running", activeTurnId: event.turnId ?? null } } }];
-    }
-    if (event.type === "turn.completed") {
-      return [{ ...envelope, type: "thread.session-set", payload: { session: { status: "ready", activeTurnId: null } } }];
-    }
-    return runtimeEventToActivities(event).map((activity) => ({
-      ...envelope,
-      type: "thread.activity-appended",
-      payload: { activity }
-    }));
-  }) as never;
 }
 
 function emitter(host: TestHost, adapter: ScriptedAdapter) {
@@ -114,7 +89,7 @@ async function scene(): Promise<Scene> {
     adapters: { claude: adapter },
     onThreadReleased: (threadId) => released.push(threadId)
   });
-  translate(host);
+  translateTurns(host);
   const consumed = host.orchestrator.consume(adapter);
   const emit = emitter(host, adapter);
   const stops: Scene["stops"] = [];

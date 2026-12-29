@@ -154,6 +154,14 @@ export function historical<TType extends RuntimeEvent["type"]>(
   } as RuntimeEvent;
 }
 
+/**
+ * An `agentMessage` phase exactly as Codex's live normaliser reports it: in
+ * `detail` AND in `data.phase` (`adapters/codex/items.ts`).
+ */
+export function codexPhase(phase: string): { detail: string; data: unknown } {
+  return { detail: phase, data: { phase, delivery: null, questions: null } };
+}
+
 /** What a fresh ingestion appends for `events`, once drained. */
 export async function ingested(events: readonly RuntimeEvent[]): Promise<AppendableDomainEvent[]> {
   const sink = new RecordingSink();

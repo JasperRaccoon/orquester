@@ -11,7 +11,6 @@ import { describe, it } from "node:test";
 
 import type { AdapterCapabilities, RuntimeEvent } from "@orquester/api/agent-chat";
 
-import { runtimeEventToActivities } from "../ingestion/activities.ts";
 import {
   AUTO_CONTINUE_LOOP_MESSAGE,
   CONTINUATION_SEND_FAILED_MESSAGE,
@@ -25,6 +24,7 @@ import {
   createScriptedAdapter,
   createTestHost,
   headOf,
+  translateTurns,
   type FakeThreadStore,
   type ScriptedAdapter,
   type TestHost
@@ -53,37 +53,6 @@ function claude(firstTurn = 1, capabilities: Partial<AdapterCapabilities> = {}, 
   return adapter;
 }
 
-/** The ingestion the real host runs, for the shapes these tests emit. */
-function translate(host: TestHost): void {
-  host.ingestion.translate = ((event: RuntimeEvent) => {
-    const envelope = {
-      eventId: `ingest-${event.eventId}`,
-      threadId: event.threadId,
-      occurredAt: event.createdAt,
-      commandId: null,
-      causationEventId: null,
-      metadata: {}
-    };
-    if (event.type === "turn.started") {
-      return [{ ...envelope, type: "thread.session-set", payload: { session: { status: "running", activeTurnId: event.turnId ?? null } } }];
-    }
-    if (event.type === "turn.completed") {
-      const state = (event.payload as { state?: string }).state;
-      return [
-        {
-          ...envelope,
-          type: "thread.session-set",
-          payload: { session: { status: state === "interrupted" ? "stopped" : "ready", activeTurnId: null }, turn: { turnId: event.turnId } }
-        }
-      ];
-    }
-    if (event.type === "session.exited") {
-      return [{ ...envelope, type: "thread.session-set", payload: { session: { status: "stopped", activeTurnId: null } } }];
-    }
-    return runtimeEventToActivities(event).map((activity) => ({ ...envelope, type: "thread.activity-appended", payload: { activity } }));
-  }) as never;
-}
-
 interface Scene {
   host: TestHost;
   adapter: Claude;
@@ -102,7 +71,7 @@ async function serve(adapter: Claude, opts: { store?: FakeThreadStore; optIn?: b
     ...(opts.store !== undefined ? { store: opts.store } : {}),
     continuationEnabled: () => opts.optIn ?? true
   });
-  translate(host);
+  translateTurns(host);
   if (opts.create !== false) await host.createThread({ threadId: THREAD, refId: adapter.id });
   const consumed = host.orchestrator.consume(adapter);
   const emit = (type: string, payload: Record<string, unknown>, extra: Record<string, unknown> = {}): void =>

@@ -12,6 +12,7 @@ import type { AppendableDomainEvent } from "../services.ts";
 import { createLivenessRegistry } from "../orchestration/liveness.ts";
 import { createIngestion, type IngestionOptions } from "./index.ts";
 import {
+  codexPhase,
   FakeClock,
   RecordingLiveness,
   RecordingSink,
@@ -69,14 +70,6 @@ function activityOfKind(
   kind: string
 ): Extract<AppendableDomainEvent, { type: "thread.activity-appended" }>[] {
   return sink.activities().filter((event) => event.payload.activity.activityKind === kind);
-}
-
-/**
- * An `agentMessage` phase exactly as Codex's live normaliser reports it: in
- * `detail` AND in `data.phase` (`adapters/codex/items.ts`).
- */
-function codexPhase(phase: string): { detail: string; data: unknown } {
-  return { detail: phase, data: { phase, delivery: null, questions: null } };
 }
 
 afterEach(() => mock.timers.reset());

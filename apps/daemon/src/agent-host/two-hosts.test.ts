@@ -30,6 +30,7 @@ import {
 } from "@orquester/config";
 
 import { AGENT_HOST_ENV, agentHostRoutes, type AgentHostHealthResponse } from "./host-protocol.ts";
+import { callHost } from "./server/testing.ts";
 
 const FIXTURE = join(import.meta.dirname, "two-hosts.fixture.ts");
 
@@ -91,33 +92,6 @@ async function startHost(appdir: string, generation: number, foreignThreadIds?: 
   await line((entry) => entry.ready === true);
   const token = (await readFile(tokenPath, "utf8")).trim();
 
-  const call: HostProcess["call"] = (method, path, body) =>
-    new Promise((resolve, reject) => {
-      const payload = body === undefined ? undefined : JSON.stringify(body);
-      const req = request(
-        {
-          socketPath,
-          method,
-          path,
-          headers: {
-            authorization: `Bearer ${token}`,
-            ...(payload !== undefined ? { "content-type": "application/json", "content-length": Buffer.byteLength(payload) } : {})
-          }
-        },
-        (response) => {
-          const chunks: Buffer[] = [];
-          response.on("data", (chunk: Buffer) => chunks.push(chunk));
-          response.on("end", () => {
-            const text = Buffer.concat(chunks).toString("utf8");
-            resolve({ status: response.statusCode ?? 0, body: text.length > 0 ? (JSON.parse(text) as unknown) : null });
-          });
-        }
-      );
-      req.on("error", reject);
-      if (payload !== undefined) req.write(payload);
-      req.end();
-    });
-
   const stream: HostProcess["stream"] = (path) =>
     new Promise((resolve, reject) => {
       const req = request({ socketPath, method: "GET", path, headers: { authorization: `Bearer ${token}` } }, (response) => {
@@ -135,7 +109,7 @@ async function startHost(appdir: string, generation: number, foreignThreadIds?: 
     line,
     lines,
     emit: (event) => child.stdin.write(`${JSON.stringify({ emit: event })}\n`),
-    call,
+    call: (method, path, body) => callHost({ socketPath, token }, method, path, body),
     stream
   };
 }

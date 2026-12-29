@@ -11,7 +11,6 @@ import { describe, it } from "node:test";
 
 import type { AdapterCapabilities, DomainEvent, PendingWake, RuntimeEvent } from "@orquester/api/agent-chat";
 
-import { runtimeEventToActivities } from "../ingestion/activities.ts";
 import { CONTINUATION_PROMPT } from "../host-protocol.ts";
 import { isContinuationPrompt } from "./continuation-prompt.ts";
 import { isHostRestartPrompt, WAKE_NOTE_SUMMARY, wakeNoteDetail, wakePrompt, withWakeTask } from "./pending-wake.ts";
@@ -19,6 +18,7 @@ import {
   activities,
   createScriptedAdapter,
   createTestHost,
+  translateTurns,
   type FakeThreadStore,
   type ScriptedAdapter,
   type TestHost,
@@ -51,34 +51,6 @@ function claude(options: { firstTurn?: number; capabilities?: Partial<AdapterCap
   return adapter;
 }
 
-/** The ingestion the real host runs, for the shapes these tests emit. */
-function translate(host: TestHost): void {
-  host.ingestion.translate = ((event: RuntimeEvent) => {
-    const envelope = {
-      eventId: `ingest-${event.eventId}`,
-      threadId: event.threadId,
-      occurredAt: event.createdAt,
-      commandId: null,
-      causationEventId: null,
-      metadata: {}
-    };
-    if (event.type === "turn.started") {
-      return [{ ...envelope, type: "thread.session-set", payload: { session: { status: "running", activeTurnId: event.turnId ?? null } } }];
-    }
-    if (event.type === "turn.completed") {
-      return [{ ...envelope, type: "thread.session-set", payload: { session: { status: "ready", activeTurnId: null } } }];
-    }
-    if (event.type === "session.state.changed") {
-      return [{ ...envelope, type: "thread.session-set", payload: { session: { status: "running", activeTurnId: null } } }];
-    }
-    return runtimeEventToActivities(event).map((activity) => ({
-      ...envelope,
-      type: "thread.activity-appended",
-      payload: { activity }
-    }));
-  }) as never;
-}
-
 let eventSeq = 0;
 function emitter(host: TestHost, adapter: ScriptedAdapter) {
   return (type: string, payload: Record<string, unknown>, extra: Record<string, unknown> = {}): void =>
@@ -107,7 +79,7 @@ interface Scene {
 async function sceneBeforeTheEnd(options: Omit<TestHostOptions, "adapters"> & { firstTurn?: number } = {}): Promise<Scene> {
   const adapter = claude(options.firstTurn !== undefined ? { firstTurn: options.firstTurn } : {});
   const host = createTestHost({ ...options, adapters: { claude: adapter } });
-  translate(host);
+  translateTurns(host);
   const at = async (iso: string): Promise<void> => {
     host.clock.set(Date.parse(iso));
     await host.settle();
@@ -209,7 +181,7 @@ describe("a pending wake holds the drain until the provider's wake turn starts (
   it("a provider that never wakes for an end (Codex) holds nothing", async () => {
     const adapter = createScriptedAdapter({ id: "codex" });
     const host = createTestHost({ adapters: { codex: adapter } });
-    translate(host);
+    translateTurns(host);
     await host.createThread({ threadId: THREAD, refId: "codex" });
     const consumed = host.orchestrator.consume(adapter);
     const emit = emitter(host, adapter);
@@ -239,7 +211,7 @@ describe("a pending wake holds the drain until the provider's wake turn starts (
 function nextHost(scene: Scene, options: Omit<TestHostOptions, "adapters" | "store"> & { firstTurn: number }): { host: TestHost; adapter: ReturnType<typeof claude> } {
   const adapter = claude({ firstTurn: options.firstTurn });
   const host = createTestHost({ ...options, store: scene.host.store, launchConfigs: scene.host.launchConfigs, adapters: { claude: adapter } });
-  translate(host);
+  translateTurns(host);
   host.clock.set(scene.host.clock.now().getTime() + 30_000);
   return { host, adapter };
 }

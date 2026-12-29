@@ -51,6 +51,7 @@ import {
 } from "./extra-routes.ts";
 import { DeadlineExceededError } from "../support/deadline.ts";
 import { createAgentHostServer, type AgentHostServer } from "./http-server.ts";
+import { callHost } from "./testing.ts";
 import { createThreadOwnership } from "../orchestration/ownership.ts";
 
 const TOKEN = "test-token";
@@ -119,36 +120,7 @@ async function harness(
   await server.listen();
 
   const call: Harness["call"] = (method, path, body, token = TOKEN) =>
-    new Promise((resolve, reject) => {
-      const payload = body === undefined ? undefined : JSON.stringify(body);
-      const req = request(
-        {
-          socketPath,
-          method,
-          path,
-          headers: {
-            authorization: `Bearer ${token}`,
-            ...(payload !== undefined
-              ? { "content-type": "application/json", "content-length": Buffer.byteLength(payload) }
-              : {})
-          }
-        },
-        (response) => {
-          const chunks: Buffer[] = [];
-          response.on("data", (chunk: Buffer) => chunks.push(chunk));
-          response.on("end", () => {
-            const text = Buffer.concat(chunks).toString("utf8");
-            resolve({
-              status: response.statusCode ?? 0,
-              body: text.length > 0 ? (JSON.parse(text) as unknown) : null
-            });
-          });
-        }
-      );
-      req.on("error", reject);
-      if (payload !== undefined) req.write(payload);
-      req.end();
-    });
+    callHost({ socketPath, token }, method, path, body);
 
   const stream: Harness["stream"] = (path) =>
     new Promise((resolve, reject) => {

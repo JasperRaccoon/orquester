@@ -6,7 +6,6 @@
  */
 
 import assert from "node:assert/strict";
-import { request } from "node:http";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -20,6 +19,7 @@ import { SessionSecretRedactor } from "../session-tools/secret-redaction.ts";
 import { createTestHost, type TestHost } from "../orchestration/testing/index.ts";
 import { agentHostExtraRoutes } from "./extra-routes.ts";
 import { createAgentHostServer } from "./http-server.ts";
+import { callHost } from "./testing.ts";
 
 const TOKEN = "test-token";
 const reference: McpAppReference = {
@@ -84,30 +84,7 @@ async function setup(options: { secrets?: OrchestratorOptions["secrets"]; answer
   });
   await server.listen();
   const call = (path: string, body: unknown) =>
-    new Promise<{ status: number; body: any }>((resolve, reject) => {
-      const payload = JSON.stringify(body);
-      const req = request(
-        {
-          socketPath,
-          method: "POST",
-          path,
-          headers: {
-            authorization: `Bearer ${TOKEN}`,
-            "content-type": "application/json",
-            "content-length": Buffer.byteLength(payload)
-          }
-        },
-        (response) => {
-          const chunks: Buffer[] = [];
-          response.on("data", (chunk: Buffer) => chunks.push(chunk));
-          response.on("end", () =>
-            resolve({ status: response.statusCode ?? 0, body: JSON.parse(Buffer.concat(chunks).toString("utf8") || "null") })
-          );
-        }
-      );
-      req.on("error", reject);
-      req.end(payload);
-    });
+    callHost({ socketPath, token: TOKEN }, "POST", path, body) as Promise<{ status: number; body: any }>;
   return {
     host,
     calls,

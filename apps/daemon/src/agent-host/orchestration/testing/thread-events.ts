@@ -68,6 +68,40 @@ const pushActivities = (host: TestHost, threadId: string, activities: ThreadActi
 export const sessionSet = (host: TestHost, session: ThreadSessionState, threadId = "thread-1"): Promise<void> =>
   sink(host, threadId, [{ type: "thread.session-set", payload: { session } }]);
 
+/**
+ * Appends what the real ingestion does for the events an adapter emits: a turn's start and end and the session's own
+ * state as `thread.session-set`, the rest as activity rows.
+ */
+export function translateTurns(host: TestHost): void {
+  host.ingestion.translate = (event) => {
+    const append = (body: Pick<AppendableDomainEvent, "type" | "payload">) =>
+      ({
+        eventId: `ingest-${event.eventId}`,
+        threadId: event.threadId,
+        occurredAt: event.createdAt,
+        commandId: null,
+        causationEventId: null,
+        metadata: {},
+        ...body
+      }) as AppendableDomainEvent;
+    const session = (status: ThreadSessionState["status"], activeTurnId: string | null = null, rest = {}) => [
+      append({ type: "thread.session-set", payload: { session: { status, activeTurnId }, ...rest } })
+    ];
+    switch (event.type) {
+      case "turn.started":
+        return session("running", event.turnId ?? null);
+      case "turn.completed":
+        return session(event.payload.state === "interrupted" ? "stopped" : "ready", null, { turn: { turnId: event.turnId } });
+      case "session.state.changed":
+        return session("running");
+      case "session.exited":
+        return session("stopped");
+      default:
+        return runtimeEventToActivities(event).map((activity) => append({ type: "thread.activity-appended", payload: { activity } }));
+    }
+  };
+}
+
 /** The provider finished its turn: a session leaving `running` settles every unsettled turn; the child stays live. */
 export async function completeTurn(host: TestHost, threadId = "thread-1"): Promise<void> {
   await sessionSet(host, { status: "ready", activeTurnId: null }, threadId);
