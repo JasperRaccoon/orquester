@@ -322,6 +322,12 @@ async fn an_update_asked_while_the_copy_is_being_linked_is_refused_and_its_previ
     refusal(h.apply(&copy, &preview.preview_id, KeepOwn).await, KnowledgeErrorCode::Busy);
     let listed = h.knowledge.list_graphs(None).await.unwrap().graphs;
     assert_eq!(listed.iter().find(|graph| graph.info.id == copy).unwrap().entries, 1, "the copy is as it was");
+    // A state that cannot be read may record one too.
+    rm(&state_path, RmOptions::default()).await.unwrap();
+    mkdir(&state_path, MkdirOptions::default()).await.unwrap();
+    let message = refusal(h.apply(&copy, &preview.preview_id, KeepOwn).await, KnowledgeErrorCode::Busy);
+    assert!(message.contains("could not be read (EISDIR)"), "{message}");
+    rm(&state_path, RmOptions::RECURSIVE_FORCE).await.unwrap();
     // Linking finished: the same preview is applied.
     write_file(&state_path, idle).await.unwrap();
     let done = h.apply(&copy, &preview.preview_id, KeepOwn).await.unwrap();

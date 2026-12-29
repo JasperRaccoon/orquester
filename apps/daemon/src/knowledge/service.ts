@@ -291,9 +291,11 @@ async function assertUnpackedWhole(appdir: string, held: HeldKnowledgeGraphUpdat
   if (!held.plan.fileEntryIds.every((id) => names.has(`${id}.md`))) throw new KnowledgeError("KNOWLEDGE_NOT_FOUND", UPDATE_GONE_MESSAGE);
 }
 
-/** Whether a graph's state on disk records a linking run (one a linking module that is not running would resume). */
+/** Whether a graph's state on disk records a linking run (one a linking module that is not running would resume). Refused when the file cannot be read: it may record one. */
 async function runRecorded(statePath: string): Promise<boolean> {
-  const text = await readTextOrNull(statePath).catch(() => null);
+  const text = await readTextOrNull(statePath).catch((error: NodeJS.ErrnoException) => {
+    throw new KnowledgeError("KNOWLEDGE_BUSY", `Whether this graph is being linked could not be read (${error.code ?? "unknown error"}), so it was not updated. Try again.`);
+  });
   if (text === null) return false;
   try {
     return readKnowledgeLinkingState(JSON.parse(text)).state.currentRun !== null;
@@ -1407,8 +1409,8 @@ export class KnowledgeService {
   /**
    * Apply a held preview to its copy. Refused when the preview is
    * gone, expired or of another graph (404), when the copy changed since it was made (409
-   * `KNOWLEDGE_INVALID`), or while the copy has a linking run recorded (409 `KNOWLEDGE_BUSY`); no run
-   * starts on the copy from the check to the swap. The new directory is built beside the copy, then
+   * `KNOWLEDGE_INVALID`), or while the copy has a linking run recorded or its state cannot be read (409
+   * `KNOWLEDGE_BUSY`); no run starts on the copy from the check to the swap. The new directory is built beside the copy, then
    * swapped in on the opening queue: the copy's modules close, the registry swaps the directories,
    * the modules reopen. A failure before the swap leaves the copy as it was, and open. The preview is
    * dropped either way.

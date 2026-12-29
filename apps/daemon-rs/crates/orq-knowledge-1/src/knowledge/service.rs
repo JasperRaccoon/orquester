@@ -476,9 +476,14 @@ async fn assert_unpacked_whole(appdir: &str, held: &HeldKnowledgeGraphUpdate) ->
 }
 
 /// Whether a graph's state on disk records a linking run (one a linking module that is not running would resume).
-async fn run_recorded(state_path: &str) -> bool {
-    let Ok(Some(text)) = read_text_or_null(state_path).await else { return false };
-    json::parse(&text).and_then(|raw| read_knowledge_linking_state(&raw)).is_ok_and(|read| read.state().current_run.is_some())
+/// Refused when the file cannot be read: it may record one.
+async fn run_recorded(state_path: &str) -> Result<bool> {
+    let text = read_text_or_null(state_path).await.map_err(|error| {
+        let code = error.code().unwrap_or("unknown error");
+        refused(KnowledgeErrorCode::Busy, format!("Whether this graph is being linked could not be read ({code}), so it was not updated. Try again."))
+    })?;
+    let Some(text) = text else { return Ok(false) };
+    Ok(json::parse(&text).and_then(|raw| read_knowledge_linking_state(&raw)).is_ok_and(|read| read.state().current_run.is_some()))
 }
 
 /// Makes the directory a scratch file or directory goes in.
@@ -1928,7 +1933,7 @@ impl KnowledgeService {
         offer
     }
     /// Apply a held preview to its copy. Refused when the preview is gone, expired or of another graph (404), when the copy changed
-    /// since it was made (409 `KNOWLEDGE_INVALID`), or while the copy has a linking run recorded (409 `KNOWLEDGE_BUSY`); no run starts on the copy from the check to the
+    /// since it was made (409 `KNOWLEDGE_INVALID`), or while the copy has a linking run recorded or its state cannot be read (409 `KNOWLEDGE_BUSY`); no run starts on the copy from the check to the
     /// swap. The new directory is built beside the copy, then swapped in on the opening queue: the copy's modules close, the registry swaps the directories, the modules
     /// reopen. A failure before the swap leaves the copy as it was, and open. The preview is dropped either way.
     pub async fn apply_graph_update(
@@ -1942,7 +1947,7 @@ impl KnowledgeService {
             let registry = service.ready_graphs().await?;
             // Asked first, before the preview is taken: a copy being linked keeps its preview, and the update can be asked again once linking has finished.
             if let Some(copy) = registry.get(&graph_id)
-                && run_recorded(&knowledge_state_path(&service.options.appdir, Some(&copy.dir))).await
+                && run_recorded(&knowledge_state_path(&service.options.appdir, Some(&copy.dir))).await?
             {
                 return Err(being_linked());
             }
@@ -2011,7 +2016,7 @@ impl KnowledgeService {
         let task = async move {
             let appdir = service.options.appdir.clone();
             let held = &preview.held;
-            if run_recorded(&knowledge_state_path(&appdir, Some(&copy.dir))).await {
+            if run_recorded(&knowledge_state_path(&appdir, Some(&copy.dir))).await? {
                 return Err(being_linked());
             }
             // The unpacked file is still whole: never build a copy from what is not there.
