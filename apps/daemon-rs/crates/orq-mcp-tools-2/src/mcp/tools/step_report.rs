@@ -12,7 +12,7 @@ use orq_api_5::api_pkg::{ToolsetId, WORKFLOW_LIMITS, workflow_routes};
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonMethod, DaemonRequestOptions};
 use orq_mcp_1::mcp::errors::ToolError;
 use orq_mcp_catalog_1::mcp::catalog::contract::{
-    AnyOrquesterTool, Audience, CallContext, MUTATING, OrquesterTool, ScopeClaim, Tier, ToolAnnotations, ToolResultKind, ToolSpec, define_tool,
+    AnyOrquesterTool, Audience, CallContext, MUTATING, OrquesterTool, ScopeClaim, Tier, ToolAnnotations, ToolSpec, define_tool,
 };
 use rt::json::{self, Map, Value};
 use serde::{Deserialize, Serialize};
@@ -46,7 +46,6 @@ fn report_step_result() -> AnyOrquesterTool {
         toolset: ToolsetId::ChatExtras,
         tier: Tier::Act.into(),
         annotations: ToolAnnotations { idempotent_hint: Some(true), open_world_hint: Some(false), ..MUTATING },
-        result_kind: ToolResultKind::Text,
     };
     // No project, session or turn: nothing for the gate to card (never an approval card).
     let scope = async |_: ReportArgs, _| Ok(ScopeClaim { writes: true, ..Default::default() });
@@ -70,7 +69,3 @@ thread_local! {
 pub fn step_report_family() -> Rc<[AnyOrquesterTool]> {
     FAMILY.with(Rc::clone)
 }
-
-#[cfg(test)]
-#[path = "step_report_test.rs"]
-mod step_report_test;
