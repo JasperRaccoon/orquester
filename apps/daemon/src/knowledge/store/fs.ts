@@ -1,7 +1,10 @@
 import { randomBytes } from "node:crypto";
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
+import { readTextOrNull } from "../../agent-hooks.ts";
 import type { KnowledgeLogger } from "./errors.ts";
+
+export { readTextOrNull };
 
 /** Temp files are hidden and end in `.tmp`, so neither the store nor myKG (`*.md`) ever reads one. */
 export const TMP_SUFFIX = ".tmp";
@@ -16,16 +19,6 @@ export async function writeFileAtomic(path: string, content: string | Uint8Array
     await rename(tmp, path);
   } catch (error) {
     await rm(tmp, { force: true }).catch(() => undefined);
-    throw error;
-  }
-}
-
-/** The file's text, or null when it does not exist. */
-export async function readTextOrNull(path: string): Promise<string | null> {
-  try {
-    return await readFile(path, "utf8");
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
     throw error;
   }
 }

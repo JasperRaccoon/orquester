@@ -1,7 +1,8 @@
 //! Port of apps/daemon/src/knowledge/store/fs.ts
 use super::errors::KnowledgeLogger;
+pub use orq_root_1::agent_hooks::read_text_or_null;
 use rt::date::Date;
-use rt::fs::{MkdirOptions, RmOptions, WriteFileOptions, mkdir, read_file_to_string, rename, rm, write_file_with};
+use rt::fs::{MkdirOptions, RmOptions, WriteFileOptions, mkdir, rename, rm, write_file_with};
 use rt::json::{self, Value};
 use rt::path::{basename, dirname, join};
 use rt::{Result, crypto, num};
@@ -28,15 +29,6 @@ pub async fn write_file_atomic_mode(path: &str, content: impl AsRef<[u8]>, mode:
         return Err(error);
     }
     Ok(())
-}
-
-/// The file's text, or `None` when it does not exist.
-pub async fn read_text_or_null(path: &str) -> Result<Option<String>> {
-    match read_file_to_string(path).await {
-        Ok(text) => Ok(Some(text)),
-        Err(error) if error.code() == Some("ENOENT") => Ok(None),
-        Err(error) => Err(error),
-    }
 }
 
 /// The JSON file of a small record store as `read` takes it (`read(&Value::Null)`: an empty one, when there is no file). One that does not parse is moved
