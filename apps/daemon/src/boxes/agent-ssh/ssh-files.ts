@@ -109,15 +109,13 @@ const isIncludeLine = (line: string) => line.replace(/\r$/, "").trim() === SSH_C
  */
 export function withIncludeLine(content: string): string {
   const lines = content.split("\n");
-  if (lines.length > 0 && isIncludeLine(lines[0]!) && !lines.slice(1).some(isIncludeLine)) return content;
+  if (isIncludeLine(lines[0]!) && !lines.slice(1).some(isIncludeLine)) return content;
   const newline = content.includes("\r\n") ? "\r\n" : "\n";
-  const rest = lines.filter((line) => !isIncludeLine(line)).join("\n");
-  return rest === "" ? `${SSH_CONFIG_INCLUDE_LINE}${newline}` : `${SSH_CONFIG_INCLUDE_LINE}${newline}${rest}`;
+  return `${SSH_CONFIG_INCLUDE_LINE}${newline}${withoutIncludeLine(content)}`;
 }
 
 /** `~/.ssh/config` without {@link SSH_CONFIG_INCLUDE_LINE}; every other byte stays. */
 export function withoutIncludeLine(content: string): string {
-  if (!content.split("\n").some(isIncludeLine)) return content;
   return content
     .split("\n")
     .filter((line) => !isIncludeLine(line))
