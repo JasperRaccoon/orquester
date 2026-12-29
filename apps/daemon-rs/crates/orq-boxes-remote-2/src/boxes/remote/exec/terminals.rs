@@ -59,6 +59,8 @@ const CLOSE_GRACE_MS: i64 = 5_000;
 const MAX_RECOVERIES: u32 = 3;
 /// How often a `has-session` that was cut off is asked while the link is up.
 const MAX_TMUX_ASKS: u32 = 3;
+/// How long after a failed re-join over a link that stays up the next one is tried.
+const REJOIN_RETRY_MS: i64 = 30_000;
 
 /// One terminal. Identity (`Rc::ptr_eq`) is what TS's `===` compares.
 struct BoxTerminal {
@@ -611,12 +613,14 @@ impl BoxTerminalManager {
             match rejoined.await {
                 Ok(true) => return,
                 Ok(false) => {}
-                // Its shell may be alive in its tmux session: the tab stays running and the next connect tries again.
+                // Its shell may be alive in its tmux session: the tab stays running and is joined again.
                 Err(error) => {
                     let fields = [("sessionId", session.id.as_str()), ("boxId", &session.box_id), ("error", error.message())];
                     self.warn("box terminal could not re-join its tmux session", fields);
                     if is_link_lost(&error) {
                         self.reattach_soon(session);
+                    } else {
+                        self.reattach_later(session);
                     }
                     return;
                 }
@@ -655,6 +659,16 @@ impl BoxTerminalManager {
         let (this, session) = (self.clone(), session.clone());
         rt::spawn(async move { this.reattach(&session).await }).detach();
     }
+    fn reattach_later(self: &Rc<Self>, session: &Rc<BoxTerminal>) {
+        let (this, session) = (Rc::downgrade(self), Rc::downgrade(session));
+        set_timeout(REJOIN_RETRY_MS, move || {
+            if let (Some(this), Some(session)) = (this.upgrade(), session.upgrade())
+                && this.is_open(&session)
+            {
+                this.reattach_soon(&session);
+            }
+        });
+    }
     /// Re-establish a running terminal's stream after a reconnect or a restart (see the module doc).
     async fn reattach(self: &Rc<Self>, session: &Rc<BoxTerminal>) {
         if session.proc.borrow().is_some() || !session.running() {
@@ -672,9 +686,12 @@ impl BoxTerminalManager {
             // Over since `wire`: another reattach may run by now.
             Ok(true) => return,
             Ok(false) => {}
-            // Stays running; the next connect tries again.
+            // Stays running; the next connect tries again, or the retry when the link stayed up.
             Err(error) => {
                 self.warn("box terminal reattach failed", [("sessionId", &session.id), ("boxId", &session.box_id), ("error", error.message())]);
+                if !is_link_lost(&error) {
+                    self.reattach_later(session);
+                }
             }
         }
         session.reattaching.set(false);

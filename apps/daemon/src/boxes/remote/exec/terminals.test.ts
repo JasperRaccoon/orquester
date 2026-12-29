@@ -513,3 +513,30 @@ test("a tab closed while its tmux session is being re-joined starts no new shell
     r.box.dispose();
   }
 });
+
+test("a terminal that could not be re-joined while the link stayed up is tried again", async (t) => {
+  const r = rig({ tmux: true, tmuxAlive: true });
+  try {
+    const { id } = await r.sessions.create({ kind: "shell", refId: "bash", projectPath: PROJECT });
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const { exec } = r.connection;
+    const refused = new Promise<void>((resolve) => {
+      r.connection.exec = (spec) => {
+        if (spec.detach === undefined) return exec(spec);
+        r.connection.exec = exec;
+        resolve();
+        throw new Error("the box is out of memory");
+      };
+    });
+    // Detached with prefix-d.
+    r.connection.proc(id)!.exit(0);
+    await refused;
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(r.sessions.get(id)?.status, "running");
+    const rejoin = r.connection.nextExec((spec) => spec.detach !== undefined);
+    t.mock.timers.tick(30_000);
+    assert.deepEqual((await rejoin).detach, { procId: id });
+  } finally {
+    r.box.dispose();
+  }
+});

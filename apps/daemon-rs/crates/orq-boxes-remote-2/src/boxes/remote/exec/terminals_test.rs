@@ -594,3 +594,24 @@ async fn a_tab_closed_while_its_tmux_session_is_being_rejoined_starts_no_new_she
     assert_eq!(started, [id.clone(), next]);
     assert!(r.tmux_calls.borrow().iter().any(|args| args[2] == "kill-session" && args.contains(&format!("orq-{id}"))));
 }
+
+/// "a terminal that could not be re-joined while the link stayed up is tried again"
+#[rt::test(paused)]
+async fn a_terminal_that_could_not_be_rejoined_while_the_link_stayed_up_is_tried_again() {
+    let r = rig(RigOptions { tmux: true, tmux_alive: true, ..Default::default() });
+    let id = r.sessions.create(shell(Some(PROJECT))).await.unwrap().id;
+    let (exec, refused) = (r.connection.exec.borrow().clone(), Cell::new(false));
+    r.connection.exec.replace(Rc::new(move |spec| {
+        if spec.detach.is_some() && !refused.replace(true) {
+            return Err(Error::new("the box is out of memory"));
+        }
+        exec(spec)
+    }));
+    let rejoin = r.connection.next_exec(|spec| spec.detach.is_some());
+    let failed_at = now_ms();
+    // Detached with prefix-d.
+    r.connection.proc(&id).unwrap().exit(Some(0), None);
+    assert_eq!(rejoin.await.detach, Some(BoxDetachSpec { proc_id: id.clone(), buffer_bytes: None }));
+    assert_eq!(now_ms() - failed_at, 30_000);
+    assert_eq!(r.sessions.get(&id).unwrap().status, SessionStatus::Running);
+}

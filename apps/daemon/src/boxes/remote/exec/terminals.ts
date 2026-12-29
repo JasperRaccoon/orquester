@@ -58,6 +58,8 @@ const CLOSE_GRACE_MS = 5_000;
 const MAX_RECOVERIES = 3;
 /** How often a `has-session` that was cut off is asked while the link is up. */
 const MAX_TMUX_ASKS = 3;
+/** How long after a failed re-join over a link that stays up the next one is tried. */
+const REJOIN_RETRY_MS = 30_000;
 
 interface BoxTerminal {
   summary: SessionSummary & { boxId: string };
@@ -426,9 +428,10 @@ export class BoxTerminalManager {
           return;
         }
       } catch (error) {
-        // Its shell may be alive in its tmux session: the tab stays running and the next connect tries again.
+        // Its shell may be alive in its tmux session: the tab stays running and is joined again.
         this.deps.logger?.warn("box terminal could not re-join its tmux session", { sessionId: id, boxId, error: error instanceof Error ? error.message : String(error) });
         if (isLinkLost(error)) await this.reattach(session);
+        else this.reattachLater(session);
         return;
       }
     }
@@ -522,14 +525,21 @@ export class BoxTerminalManager {
       // Its shell ended while nobody watched (or the box restarted without tmux).
       this.markExited(session, null);
     } catch (error) {
-      // Stays running; the next connect tries again.
+      // Stays running; the next connect tries again, or the retry when the link stayed up.
       this.deps.logger?.warn("box terminal reattach failed", { sessionId: id, boxId, error: error instanceof Error ? error.message : String(error) });
+      if (!isLinkLost(error)) this.reattachLater(session);
     } finally {
       if (!wired) {
         session.reattaching = false;
         if (session.reattachAgain) void this.reattach(session);
       }
     }
+  }
+
+  private reattachLater(session: BoxTerminal): void {
+    setTimeout(() => {
+      if (this.isOpen(session)) void this.reattach(session);
+    }, REJOIN_RETRY_MS).unref();
   }
 
   private async onBoxConnected(boxId: string): Promise<void> {
