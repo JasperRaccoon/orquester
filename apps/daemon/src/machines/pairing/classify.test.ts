@@ -65,3 +65,14 @@ test("a timeout is an unreachable machine; a remote command's own exit status is
   assert.equal(classifySshFailure({ code: 1, stdout: "", stderr: "Permission denied (publickey) tskey-auth-x", timedOut: false }, CONTEXT), null);
   assert.equal(classifySshFailure({ code: null, stdout: "", stderr: "", timedOut: false, spawnError: "ENOENT" }, CONTEXT)?.code, "ssh-unreachable");
 });
+
+test("the commands to paste quote a user name ending in $, which a shell would expand with the @ after it", () => {
+  const context = { ...CONTEXT, user: "svc$" };
+  const auth = classifySshFailure(failure("svc$@100.92.198.117: Permission denied (publickey).\r\n"), context)!;
+  assert.match(auth.message, /and svc\$@100\.92\.198\.117 refused/);
+  assert.ok(auth.fix!.includes("id_ed25519.pub 'svc$@100.92.198.117'`"), auth.fix);
+  for (const stderr of ["stdio forwarding failed\r\n", "something else\r\n"]) {
+    const { fix } = classifySshFailure(failure(stderr), context)!;
+    assert.ok(fix!.includes("`ssh 'svc$@100.92.198.117' true`"), fix);
+  }
+});

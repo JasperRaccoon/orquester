@@ -95,3 +95,17 @@ fn a_timeout_is_unreachable_and_a_remote_exit_is_not_classified() {
     assert_eq!(code_of(SshRunResult { code: Some(1), stderr: "Permission denied (publickey) tskey-auth-x".into(), ..Default::default() }), None);
     assert_eq!(code_of(SshRunResult { spawn_error: Some("ENOENT".into()), ..Default::default() }), Some(SshUnreachable));
 }
+
+/// the commands to paste quote a user name ending in $, which a shell would expand with the @ after it
+#[test]
+fn commands_to_paste_quote_a_user_name_ending_in_a_dollar() {
+    let context = SshFailureContext { user: Some("svc$".into()), ..context() };
+    let auth = classify_ssh_failure(&failure("svc$@100.92.198.117: Permission denied (publickey).\r\n"), &context).unwrap();
+    assert!(auth.message.contains("and svc$@100.92.198.117 refused"), "{}", auth.message);
+    let fix = auth.fix.unwrap();
+    assert!(fix.contains("id_ed25519.pub 'svc$@100.92.198.117'`"), "{fix}");
+    for stderr in ["stdio forwarding failed\r\n", "something else\r\n"] {
+        let fix = classify_ssh_failure(&failure(stderr), &context).unwrap().fix.unwrap();
+        assert!(fix.contains("`ssh 'svc$@100.92.198.117' true`"), "{fix}");
+    }
+}
