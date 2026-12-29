@@ -153,7 +153,7 @@ The commit also carried other agents' pending lines in `Cargo.lock` and `plan/ex
 - For the `JS_YAML_BOOL` tag, use `CustomTags::Map` with `Tag { …, ..Tag::new("tag:…") }`; `tests/golden.rs` has it ready to copy.
 
 **Not covered**
-- Not ported because the daemon never uses them: reviver/replacer functions, `intAsBigInt`, `keepSourceTokens`, `version: null`, a `uniqueKeys` function, `visit.REMOVE`, `visitAsync`, and the CST/Lexer/Parser classes.
+- Not ported because the daemon never uses them: reviver/replacer functions, `intAsBigInt`, `keepSourceTokens`, `version: null`, a `uniqueKeys` function, `parseAllDocuments`, editing a document, `visit.REMOVE`, `visitAsync`, the CST/Lexer/Parser classes, and every option without a member in `Options`.
 - Lone surrogates become U+FFFD, because Rust strings cannot hold them.
 - Self-containing documents (`&a [*a]`) parse, but `to_js` fails with "Converting circular structure to JSON". A merge source that uses its own unfinished parent as a key gives different key text.
 - The `!!merge` value is the string `<<`, not a Symbol, so an aliased `<<` key differs.
@@ -214,7 +214,7 @@ Not covered:
 - `parquet_js`: `async_buffer_from_file`, `cached_async_buffer`, `AsyncBuffer` (also on `Bytes`), `parquet_metadata(_async)`, `parquet_schema`, `parquet_read_objects(ReadOptions)`, `compressors`, `Value`/`Object` (`json_stringify(replacer)`, `to_js_string`).
 
 **Tests** (all pass; vectors recorded from the originals)
-- rt-zlib 7 passed; zip-js 4 passed (3,500+ cases); parquet-js 6 passed: about 2,000 reads, 8,434 codec runs, 14,820 one-byte corruptions.
+- rt-zlib 7 passed; zip-js 4 passed (3,300+ cases); parquet-js 6 passed: about 2,000 reads, 8,434 codec runs, 14,820 one-byte corruptions.
 - Two failures count as equal in the corruption test, whatever their text. It also tolerates up to 32 other differences, and the codec test up to 2 (invalid zstd codes: garbage in JS, an error here).
 
 **Must know**
@@ -262,7 +262,7 @@ Crate `crates/zod`, commit 631199f7 (it also adds `rt::json::order_keys` in rt-j
 - Root: `Schema` (all methods and parsing), `schema!` / `StaticSchema`, `Val`, `UNDEFINED`, `NEVER`, `ZodError`, `ZodIssue`, `ZodIssueCode`, `IssueData`, `PathSegment`, `ZodParams`, `ParseParams`, `RefinementCtx`, `zod_to_json_schema` and its options.
 - `mcp`: the MCP SDK's conversion (`object_from_shape`, `normalize_object_schema`, `to_json_schema_compat`, `tool_input_schema`).
 
-**Tests:** `scripts/x test -p zod`: 14 passed, 0 failed (11 API, 2 replays, 1 doctest). The replay covers 446 repo schemas (370 distinct, 4941 inputs) plus 220 random ones, sync and async, with 4 JSON Schema variants each. Four larger runs of 1500 random schemas gave about 171,600 comparisons, 0 wrong. `rt-js` passes (21 tests).
+**Tests:** `scripts/x test -p zod`: 15 passed, 0 failed (12 API, 2 replays, 1 doctest). The replay covers 446 repo schemas (370 distinct, 4941 inputs) plus 220 random ones, sync and async, with 4 JSON Schema variants each. Four larger runs of 1500 random schemas gave about 171,600 comparisons, 0 wrong. `rt-js` passes (21 tests).
 
 **For users of the crate**
 - Declare a TS `const` schema with `zod::schema! { pub static X = …; }`, not a function: its identity decides `$ref` in JSON Schema.

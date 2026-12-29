@@ -15,7 +15,7 @@ pub type ZodRawShape = IndexMap<String, Schema>;
 
 /// `z.ZodType` / `z.ZodTypeAny`: any schema. Immutable; a clone is the same schema (a reference count).
 ///
-/// A method that this kind of schema does not have in zod (`.email()` on a number) panics where it is called, when the
+/// A method that this kind of schema does not have in zod (`.url()` on a number) panics where it is called, when the
 /// schema is built, as TS would throw a `TypeError` at module load.
 #[derive(Clone)]
 pub struct Schema(pub(crate) Rc<Def>);
