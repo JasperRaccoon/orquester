@@ -14,8 +14,9 @@
  * - an **HTTP** server (on host loopback, or one whose headers are secrets) is
  *   reached from here: each newline-delimited JSON-RPC message from the box is
  *   sent through an MCP client transport carrying the headers (and the token its
- *   `bearerTokenFile` holds at that request), and every message it receives goes back down the channel. Orquester's own session
- *   tools ride this too, so their bearer never enters the box.
+ *   `bearerTokenFile` holds at that request), and every message it receives goes
+ *   back down the channel. Orquester's own session tools ride this too, so their
+ *   bearer never enters the box.
  *
  * Nothing here logs a message body, an env value or a header: a server's own
  * stderr is counted, not forwarded.
