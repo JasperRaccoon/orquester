@@ -5,12 +5,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { AgentChainEntry, WorkflowStepReport } from "@orquester/api";
-import type { NodeResult, WaitingOn } from "../contracts.ts";
-import type { AgentBlockOutput } from "./executor.ts";
+import type { WaitingOn } from "../contracts.ts";
 import { reminderMessage, stepProtocolBlock, withStepProtocol } from "./step-report.ts";
 import { byAccount, type ProviderStep } from "./testing/fake-chat-host.ts";
 import { account, agentNode, testWorkflow } from "./testing/fake-context.ts";
-import { Scenario } from "./testing/scenario.ts";
+import { errorOf, outputOf, Scenario } from "./testing/scenario.ts";
 
 const CLAUDE = [account("claude", "a1", "alpha")];
 const OUTCOMES = [
@@ -21,11 +20,6 @@ const OUTPUTS = [
   { name: "pr_url", type: "string" as const, description: "The pull request." },
   { name: "env", type: "enum" as const, values: ["stg", "prd"], required: false }
 ];
-
-function outputOf(result: NodeResult): AgentBlockOutput {
-  assert.equal(result.status, "succeeded", JSON.stringify(result));
-  return (result as { output: AgentBlockOutput }).output;
-}
 
 function report(sessionId: string, fields: Partial<WorkflowStepReport> = {}): WorkflowStepReport {
   return { outcome: "changes_requested", summary: "Two nits.", outputs: { pr_url: "https://x/1" }, sessionId, reportedAt: "2026-11-10T10:00:00.000Z", ...fields };
@@ -107,8 +101,7 @@ test("no report after the reminder either: the block fails no_report (retryable)
   const sc = new Scenario({ accounts: CLAUDE, behaviour: () => [{ kind: "say", text: "I am done." }] });
   const wf = testWorkflow([agentNode("n1", { outcomes: OUTCOMES }, "Review")]);
   const { result, fc } = await sc.run(wf, "n1", { report: {} });
-  assert.equal(result.status, "failed");
-  const error = (result as { error: { kind: string; message: string } }).error;
+  const error = errorOf(result);
   assert.equal(error.kind, "no_report");
   assert.match(error.message, /without calling report_step_result/);
   assert.equal(sc.host.turnLog.length, 2);
@@ -209,8 +202,7 @@ for (const crash of RESTARTS) {
 
   test(`restart at ${crash.phase}#${crash.occurrence ?? 1}${crash.lostAck ? ` (lost ${crash.lostAck} ack)` : ""}: still no report fails no_report after the one reminder`, async () => {
     const { sc, run } = await restartCase(crash, false);
-    assert.equal(run.result.status, "failed");
-    assert.equal((run.result as { error: { kind: string } }).error.kind, "no_report");
+    assert.equal(errorOf(run.result).kind, "no_report");
     assert.equal(sc.host.turnLog.length, 2);
   });
 }

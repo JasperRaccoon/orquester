@@ -1,7 +1,7 @@
 //! Port of apps/daemon/src/workflows/agent/executor.test.ts
 use super::*;
 use crate::workflows::agent::testing::fake_context::{FakePromptsOptions, account, agent_node, fake_prompts, test_workflow};
-use crate::workflows::agent::testing::scenario::{RunOptions, Scenario, ScenarioOptions, ScenarioRun};
+use crate::workflows::agent::testing::scenario::{RunOptions, Scenario, ScenarioOptions, ScenarioRun, error_of, output_of};
 use orq_api_5::api_pkg::{AgentAccount, AgentAccountAgent, AgentAccountAgent::Claude, AgentAccountsResponse, BackgroundLiveness};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{ThreadMessageKind, TurnState, UserInputResponseMode};
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonMethod, DaemonRefusal};
@@ -25,18 +25,6 @@ fn text_prompt(text: &str) -> Value {
 /// Runs a workflow of the one block `n1`.
 async fn run_one(sc: &Scenario, config: Value, extra: RunOptions) -> ScenarioRun {
     sc.run(&test_workflow(vec![agent_node("n1", config, None)], Value::Null), "n1", extra).await.unwrap()
-}
-fn output_of(result: &NodeResult) -> AgentBlockOutput {
-    match result {
-        NodeResult::Succeeded { output: Some(output), .. } => json::from_ref(output).unwrap(),
-        other => panic!("{other:?}"),
-    }
-}
-fn error_of(result: &NodeResult) -> &WorkflowBlockError {
-    match result {
-        NodeResult::Failed { error, .. } => error,
-        other => panic!("{other:?}"),
-    }
 }
 /// The bodies of the session creates, in order.
 fn creates(host: &FakeChatHost) -> Vec<Value> {

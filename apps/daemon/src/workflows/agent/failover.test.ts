@@ -4,7 +4,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { AgentChainEntry, AgentHop, UsageResponse } from "@orquester/api";
-import type { NodeResult } from "../contracts.ts";
 import type { AgentBlockOutput } from "./executor.ts";
 import { candidateKey, coolDown, emptyMemory, type FailoverDeps } from "./failover.ts";
 import { FakeClock } from "./testing/fake-clock.ts";
@@ -12,7 +11,7 @@ import { MemoryCooldowns, staticAccounts, staticUsage } from "./testing/fake-con
 import { DEFAULT_FAKE_AGENTS, FakeChatHost, type FakeAgent } from "./testing/fake-chat-host.ts";
 import { byAccount, type ProviderStep } from "./testing/fake-chat-host.ts";
 import { account, agentNode, testWorkflow } from "./testing/fake-context.ts";
-import { Scenario } from "./testing/scenario.ts";
+import { errorOf, outputOf, Scenario } from "./testing/scenario.ts";
 
 const CLAUDE = [account("claude", "a1", "alpha"), account("claude", "a2", "beta"), account("claude", "a3", "gamma")];
 const CODEX = [account("codex", "c1", "cx-one"), account("codex", "c2", "cx-two")];
@@ -21,16 +20,6 @@ const HOUR = 60 * 60_000;
 
 function chain(...entries: [string, string, string[]?][]): AgentChainEntry[] {
   return entries.map(([agent, model, accounts]) => ({ agent, model, accounts: { ...FIXED, ...(accounts ? { accounts } : {}) } }));
-}
-
-function outputOf(result: NodeResult): AgentBlockOutput {
-  assert.equal(result.status, "succeeded", JSON.stringify(result));
-  return (result as { output: AgentBlockOutput }).output;
-}
-
-function errorOf(result: NodeResult): { kind: string; message: string; detail?: unknown } {
-  assert.equal(result.status, "failed", JSON.stringify(result));
-  return (result as { error: { kind: string; message: string; detail?: unknown } }).error;
 }
 
 const ok = (text = "finished"): ProviderStep[] => [{ kind: "say", text }];

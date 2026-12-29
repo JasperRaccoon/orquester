@@ -5,22 +5,17 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { AgentChainEntry } from "@orquester/api";
-import type { NodeResult, WaitingOn } from "../contracts.ts";
-import { type AgentBlockOutput, type AgentPhase } from "./executor.ts";
+import type { WaitingOn } from "../contracts.ts";
+import type { AgentPhase } from "./executor.ts";
 import { byAccount, type FakeBehaviour } from "./testing/fake-chat-host.ts";
 import { account, agentNode, SimulatedCrash, testWorkflow } from "./testing/fake-context.ts";
-import { Scenario } from "./testing/scenario.ts";
+import { errorOf, outputOf, Scenario } from "./testing/scenario.ts";
 import { revealSecrets } from "./secret-text.ts";
 
 const FIXED = { strategy: "fixed", includeSystem: false, soonestResetWindow: "weekly", leastUsedMetric: "max", unknownUsage: "last" } as const;
 const CLAUDE = [account("claude", "a1", "alpha"), account("claude", "a2", "beta")];
 const CODEX = [account("codex", "c1", "cx-one")];
 const HOUR = 60 * 60_000;
-
-function outputOf(result: NodeResult): AgentBlockOutput {
-  assert.equal(result.status, "succeeded", JSON.stringify(result));
-  return (result as { output: AgentBlockOutput }).output;
-}
 
 type Kind = "plain" | "question" | "switch" | "handoff" | "reset";
 
@@ -128,8 +123,7 @@ test("a persisted state this version cannot read ends the block interrupted", as
     resumeFrom: { kind: "agent", sessionId: "", commandId: "", command: "turn", baseline: null, deadlineAt: new Date().toISOString(), phase: "weird", state: { v: 99 } }
   });
   const result = await sc.clock.drive(sc.executor().execute(fc.ctx));
-  assert.equal(result.status, "failed");
-  assert.equal((result as { error: { kind: string } }).error.kind, "interrupted");
+  assert.equal(errorOf(result).kind, "interrupted");
 });
 
 test("the deadline is wall-clock: a resumed block does not get its maxMinutes again", async () => {
@@ -141,7 +135,7 @@ test("the deadline is wall-clock: a resumed block does not get its maxMinutes ag
   await sc.clock.advance(10 * 60_000);
   const resumed = sc.context(wf, "n1", { resumeFrom: first.persisted.at(-1)! });
   const result = await sc.clock.drive(sc.executor().execute(resumed.ctx));
-  assert.equal((result as { error: { kind: string } }).error.kind, "timeout");
+  assert.equal(errorOf(result).kind, "timeout");
   assert.equal(sc.clock.now().getTime() - start, 30 * 60_000);
 });
 

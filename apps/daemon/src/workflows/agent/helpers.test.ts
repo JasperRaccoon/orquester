@@ -5,10 +5,9 @@ import test from "node:test";
 import type { ThreadActivityItem, ThreadItem, ThreadMessageItem, ThreadSnapshotPayload, Turn } from "@orquester/api/agent-chat";
 import { activityLine, failureAfterBaseline, isNewTurn, itemsAfterBaseline, takeBaseline, type AgentBaseline } from "./classify.ts";
 import { renderSessionTitle } from "./create.ts";
-import type { AgentBlockOutput } from "./executor.ts";
 import { account, agentNode, testWorkflow } from "./testing/fake-context.ts";
 import { byAccount } from "./testing/fake-chat-host.ts";
-import { Scenario } from "./testing/scenario.ts";
+import { outputOf, Scenario } from "./testing/scenario.ts";
 
 const T = (s: number): string => new Date(Date.UTC(2026, 8, 28, 12, 0, s)).toISOString();
 
@@ -59,8 +58,7 @@ test("the baseline takes the thread's latest turn over a lagging summary", () =>
 test("the output text is capped at 2 MiB", async () => {
   const sc = new Scenario({ accounts: [account("claude", "a1")], behaviour: () => [{ kind: "say", text: "x" + "é".repeat(1_200_000) }] });
   const { result } = await sc.run(testWorkflow([agentNode("n1")]), "n1");
-  assert.equal(result.status, "succeeded");
-  const out = (result as { output: AgentBlockOutput }).output;
+  const out = outputOf(result);
   assert.equal(out.textTruncated, true);
   assert.equal(Buffer.byteLength(out.text), 2 * 1024 * 1024 - 1);
   assert.doesNotMatch(out.text, /�/);
@@ -73,10 +71,9 @@ test("the handoff reads the parent's words since the block began in the session"
     agentNode("first", { chain: [{ agent: "claude", model: "opus", accounts: policy }, { agent: "codex", model: "gpt-5", accounts: policy }] }, "Writer"),
     agentNode("next", { session: { kind: "continue", fromNode: "Writer" } })
   ]);
-  const first = (await sc.run(wf, "first")).result;
-  assert.equal(first.status, "succeeded");
+  const first = outputOf((await sc.run(wf, "first")).result);
   sc.host.behaviour = byAccount({ a1: [{ kind: "say", text: "current work" }, { kind: "say", text: "subagent text", agentId: "sub" }, { kind: "limit" }], c1: [{ kind: "say", text: "finished" }] });
-  const next = (await sc.run(wf, "next", { upstream: { Writer: (first as { output: AgentBlockOutput }).output } })).result;
+  const next = (await sc.run(wf, "next", { upstream: { Writer: first } })).result;
   assert.equal(next.status, "succeeded");
   const handoff = sc.host.turnLog.find((turn) => turn.refId === "codex")!.input;
   assert.ok(handoff.includes("current work"));

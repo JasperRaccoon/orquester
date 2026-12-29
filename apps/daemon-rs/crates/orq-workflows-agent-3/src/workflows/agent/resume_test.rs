@@ -4,7 +4,7 @@
 //! after) the side effect — resumes correctly with a new executor, and a re-posted command is deduplicated by the host's receipts (same commandId).
 use super::*;
 use crate::workflows::agent::testing::fake_context::{CrashAt, FakeContext, SimulatedCrash, account, agent_node, test_workflow};
-use crate::workflows::agent::testing::scenario::{PickResume, RestartOptions, RestartedRun, RunOptions, Scenario, ScenarioOptions};
+use crate::workflows::agent::testing::scenario::{PickResume, RestartOptions, RestartedRun, RunOptions, Scenario, ScenarioOptions, error_of, output_of};
 use indexmap::IndexMap;
 use orq_api_5::api_pkg::{AgentAccount, AgentAccountAgent, Workflow};
 use orq_workflows_agent_1::workflows::agent::testing::fake_chat_host::{AccountSteps, FakeBehaviour, FakeCommand, ProviderStep, by_account};
@@ -39,18 +39,6 @@ fn by<const N: usize>(map: [(&str, Vec<ProviderStep>); N]) -> FakeBehaviour {
 }
 fn one(config: Value) -> Rc<Workflow> {
     test_workflow(vec![agent_node("n1", config, None)], Value::Null)
-}
-fn output_of(result: &NodeResult) -> AgentBlockOutput {
-    match result {
-        NodeResult::Succeeded { output: Some(output), .. } => json::from_ref(output).unwrap(),
-        other => panic!("{other:?}"),
-    }
-}
-fn error_kind(result: &NodeResult) -> WorkflowBlockErrorKind {
-    match result {
-        NodeResult::Failed { error, .. } => error.kind.clone(),
-        other => panic!("{other:?}"),
-    }
 }
 async fn execute(sc: &Scenario, fc: &FakeContext) -> Result<NodeResult> {
     let (executor, ctx) = (sc.executor(), fc.ctx.clone());
@@ -182,7 +170,7 @@ async fn an_unreadable_persisted_state() {
         "phase": "weird", "state": { "v": 99 },
     }));
     let fc = sc.context(&wf, "n1", RunOptions { resume_from: Some(resume_from.unwrap()), ..Default::default() });
-    assert_eq!(error_kind(&execute(&sc, &fc).await.unwrap()), WorkflowBlockErrorKind::Interrupted);
+    assert_eq!(error_of(&execute(&sc, &fc).await.unwrap()).kind, WorkflowBlockErrorKind::Interrupted);
 }
 
 /// a persisted state another build wrote odd fields into still resumes: TS only casts it, so each costs only itself
@@ -248,7 +236,7 @@ async fn the_deadline_is_wall_clock() {
     sc.clock.advance(10 * 60_000).await;
     let resume_from = first.persisted.borrow().last().unwrap().clone();
     let resumed = sc.context(&wf, "n1", RunOptions { resume_from, ..Default::default() });
-    assert_eq!(error_kind(&execute(&sc, &resumed).await.unwrap()), WorkflowBlockErrorKind::Timeout);
+    assert_eq!(error_of(&execute(&sc, &resumed).await.unwrap()).kind, WorkflowBlockErrorKind::Timeout);
     assert_eq!(sc.clock.now().get_time() - start, 30.0 * 60_000.0);
 }
 

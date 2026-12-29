@@ -3,7 +3,7 @@
 //! The failover matrix: a usage limit or an auth failure never fails the block while an eligible candidate remains in its chain.
 use super::*;
 use crate::workflows::agent::testing::fake_context::{MemoryCooldowns, account, agent_node, static_accounts, static_usage, test_workflow};
-use crate::workflows::agent::testing::scenario::{RunOptions, Scenario, ScenarioOptions, ScenarioRun};
+use crate::workflows::agent::testing::scenario::{RunOptions, Scenario, ScenarioOptions, ScenarioRun, error_of, output_of};
 use orq_api_5::api_pkg::{
     AgentAccount, AgentAccountAgent, AgentUsage, UsageAccount, UsageAggregate, UsageAggregateStrategy, UsageResponse, UsageWindow,
 };
@@ -62,18 +62,6 @@ async fn run_one(sc: &Scenario, config: Value, extra: RunOptions) -> ScenarioRun
 }
 async fn output(sc: &Scenario, config: Value) -> AgentBlockOutput {
     output_of(&run_one(sc, config, RunOptions::default()).await.result)
-}
-fn output_of(result: &NodeResult) -> AgentBlockOutput {
-    match result {
-        NodeResult::Succeeded { output: Some(output), .. } => json::from_ref(output).unwrap(),
-        other => panic!("{other:?}"),
-    }
-}
-fn error_of(result: &NodeResult) -> &WorkflowBlockError {
-    match result {
-        NodeResult::Failed { error, .. } => error,
-        other => panic!("{other:?}"),
-    }
 }
 fn detail_hops(error: &WorkflowBlockError) -> Vec<AgentHop> {
     json::from_ref(&error.detail.as_ref().unwrap()["hops"]).unwrap()

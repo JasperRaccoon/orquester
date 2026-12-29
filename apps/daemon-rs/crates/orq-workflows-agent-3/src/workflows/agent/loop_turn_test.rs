@@ -2,7 +2,7 @@
 use super::*;
 use crate::workflows::agent::executor::AgentBlockOutput;
 use crate::workflows::agent::testing::fake_context::{CrashAt, FakeContext, account, agent_node, test_workflow};
-use crate::workflows::agent::testing::scenario::{RunOptions, Scenario, ScenarioOptions};
+use crate::workflows::agent::testing::scenario::{RunOptions, Scenario, ScenarioOptions, output_of};
 use orq_api_5::api_pkg::{AgentAccountAgent, Workflow, WorkflowBlockPass};
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonMethod, DaemonRequestOptions};
 use orq_workflows_1::workflows::contracts::NodeResult;
@@ -22,12 +22,6 @@ fn scenario(behaviour: Option<fn(&FakeTurnInfo) -> Vec<ProviderStep>>) -> Scenar
         behaviour: behaviour.map(|f| Rc::new(f) as _),
         ..Default::default()
     })
-}
-fn output_of(result: &NodeResult) -> AgentBlockOutput {
-    match result {
-        NodeResult::Succeeded { output: Some(output), .. } => json::from_ref(output).unwrap(),
-        other => panic!("{other:?}"),
-    }
 }
 fn answered(text: &str, session_id: &str) -> AgentBlockOutput {
     AgentBlockOutput { text: text.into(), session_id: session_id.into(), ..Default::default() }

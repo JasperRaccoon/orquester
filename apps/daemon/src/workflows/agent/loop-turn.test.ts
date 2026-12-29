@@ -5,16 +5,11 @@ import type { NodeLoopContext } from "../contracts.ts";
 import type { AgentBlockOutput } from "./executor.ts";
 import { loopTemplate, newChatNote, previousSessionId } from "./loop-turn.ts";
 import { account, agentNode, testWorkflow } from "./testing/fake-context.ts";
-import { Scenario } from "./testing/scenario.ts";
+import { outputOf, Scenario } from "./testing/scenario.ts";
 
 const CLAUDE = [account("claude", "a1", "alpha")];
 const AUTONOMY = "You are running unattended inside an automated workflow. No human will answer. Never ask questions or wait for confirmation; make reasonable decisions and complete the task fully.";
 const FRAME = /<(workflow-data-[0-9a-f]{12})>/;
-
-function outputOf(result: { status: string }): AgentBlockOutput {
-  assert.equal(result.status, "succeeded", JSON.stringify(result));
-  return (result as unknown as { output: AgentBlockOutput }).output;
-}
 
 function loopOf(first: AgentBlockOutput, patch: Partial<NodeLoopContext> = {}): NodeLoopContext {
   return {

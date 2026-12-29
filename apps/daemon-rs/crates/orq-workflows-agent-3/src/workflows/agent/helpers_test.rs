@@ -3,7 +3,7 @@
 //! Baseline, text-boundary and wait-budget contracts used by the agent block.
 use super::*;
 use crate::workflows::agent::testing::fake_context::{account, agent_node, test_workflow};
-use crate::workflows::agent::testing::scenario::{RunOptions, Scenario, ScenarioOptions};
+use crate::workflows::agent::testing::scenario::{RunOptions, Scenario, ScenarioOptions, output_of};
 use indexmap::IndexMap;
 use orq_api_5::api_pkg::{AgentAccountAgent, ExpressionContext, ExpressionNodeState};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{LatestTurnSummary, TurnState};
@@ -88,13 +88,6 @@ fn the_baseline_takes_the_threads_latest_turn() {
     let caught_up = latest("t5", TurnState::Completed, t(0), Some(t(5)));
     assert!(!is_new_turn(Some(&caught_up), &base.turn), "the lagging summary catching up is no new turn");
     assert!(is_new_turn(Some(&latest("t6", TurnState::Running, t(6), None)), &base.turn));
-}
-
-fn output_of(result: &NodeResult) -> AgentBlockOutput {
-    match result {
-        NodeResult::Succeeded { output: Some(output), .. } => json::from_ref(output).unwrap(),
-        other => panic!("{other:?}"),
-    }
 }
 
 /// the output text is capped at 2 MiB

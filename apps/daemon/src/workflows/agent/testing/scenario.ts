@@ -2,9 +2,10 @@
 // (and restart) the executor the way the engine does. Nothing sleeps: `clock.drive` jumps from one
 // timer to the next whenever everything else is waiting.
 
+import assert from "node:assert/strict";
 import type { AgentAccount, UsageResponse } from "@orquester/api";
 import type { AccountsReader, NodeResult, PromptRenderer, WaitingOn } from "../../contracts.ts";
-import { createAgentExecutor } from "../executor.ts";
+import { createAgentExecutor, type AgentBlockOutput } from "../executor.ts";
 import { FakeChatHost, type FakeAgent, type FakeBehaviour } from "./fake-chat-host.ts";
 import { FakeClock } from "./fake-clock.ts";
 import { createFakeContext, fakePrompts, MemoryCooldowns, SimulatedCrash, staticAccounts, staticUsage, type FakeContext, type FakeContextOptions } from "./fake-context.ts";
@@ -21,6 +22,18 @@ export interface ScenarioOptions {
 }
 
 export type RunOptions = Omit<FakeContextOptions, "host" | "clock" | "workflow" | "nodeId">;
+
+/** What a block that succeeded answered. */
+export function outputOf(result: NodeResult): AgentBlockOutput {
+  assert.equal(result.status, "succeeded", JSON.stringify(result));
+  return (result as { output: AgentBlockOutput }).output;
+}
+
+/** What a block that failed answered. */
+export function errorOf(result: NodeResult): { kind: string; message: string; detail?: unknown } {
+  assert.equal(result.status, "failed", JSON.stringify(result));
+  return (result as { error: { kind: string; message: string; detail?: unknown } }).error;
+}
 
 export class Scenario {
   readonly clock: FakeClock;

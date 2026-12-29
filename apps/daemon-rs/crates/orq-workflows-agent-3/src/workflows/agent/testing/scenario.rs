@@ -6,12 +6,12 @@ use super::fake_context::{
     CrashAt, FakeContext, FakeContextOptions, MemoryCooldowns, SimulatedCrash, StaticUsage, create_fake_context, fake_prompts,
     static_accounts, static_usage,
 };
-use crate::workflows::agent::executor::{AgentExecutorDeps, create_agent_executor};
-use orq_api_5::api_pkg::{AgentAccount, UsageResponse, Workflow};
+use crate::workflows::agent::executor::{AgentBlockOutput, AgentExecutorDeps, create_agent_executor};
+use orq_api_5::api_pkg::{AgentAccount, UsageResponse, Workflow, WorkflowBlockError};
 use orq_workflows_1::workflows::contracts::{AccountsReader, MintId, NodeExecutor, NodeResult, PromptRenderer, WaitingOn};
 use orq_workflows_agent_1::workflows::agent::testing::fake_chat_host::{FakeAgent, FakeBehaviour, FakeChatHost, FakeChatHostOptions};
 use orq_workflows_agent_1::workflows::agent::testing::fake_clock::FakeClock;
-use rt::Result;
+use rt::{Result, json};
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -54,6 +54,22 @@ pub struct RestartedRun {
     pub crashed: bool,
     pub first: FakeContext,
     pub second: Option<FakeContext>,
+}
+
+/// What a block that succeeded answered.
+pub fn output_of(result: &NodeResult) -> AgentBlockOutput {
+    match result {
+        NodeResult::Succeeded { output: Some(output), .. } => json::from_ref(output).unwrap(),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// What a block that failed answered.
+pub fn error_of(result: &NodeResult) -> &WorkflowBlockError {
+    match result {
+        NodeResult::Failed { error, .. } => error,
+        other => panic!("{other:?}"),
+    }
 }
 
 /// The fakes one test shares between its runs.
