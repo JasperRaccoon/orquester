@@ -3,7 +3,7 @@
 //! The failover matrix: a usage limit or an auth failure never fails the block while an eligible candidate remains in its chain.
 use super::*;
 use crate::workflows::agent::testing::fake_context::{MemoryCooldowns, account, agent_node, static_accounts, static_usage, test_workflow};
-use crate::workflows::agent::testing::scenario::{RunOptions, Scenario, ScenarioOptions, ScenarioRun, error_of, output_of};
+use crate::workflows::agent::testing::scenario::{RunOptions, Scenario, ScenarioOptions, ScenarioRun, error_of, output_of, run_one};
 use orq_api_5::api_pkg::{
     AgentAccount, AgentAccountAgent, AgentUsage, UsageAccount, UsageAggregate, UsageAggregateStrategy, UsageResponse, UsageWindow,
 };
@@ -55,10 +55,6 @@ fn limits_then(sc: &Scenario, limits: usize, text: &'static str, limit: impl Fn(
         if counted.get() <= limits { vec![limit()] } else { ok(text) }
     });
     calls
-}
-/// Runs a workflow of the one block `n1`.
-async fn run_one(sc: &Scenario, config: Value, extra: RunOptions) -> ScenarioRun {
-    sc.run(&test_workflow(vec![agent_node("n1", config, None)], Value::Null), "n1", extra).await.unwrap()
 }
 async fn output(sc: &Scenario, config: Value) -> AgentBlockOutput {
     output_of(&run_one(sc, config, RunOptions::default()).await.result)

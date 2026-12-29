@@ -3,15 +3,15 @@
 //! One agent-block test scenario: a fake clock, a fake chat host, the shared readers and a way to run (and restart) the executor the way the
 //! engine does. Nothing sleeps: `clock.drive` jumps from one timer to the next whenever everything else is waiting.
 use super::fake_context::{
-    CrashAt, FakeContext, FakeContextOptions, MemoryCooldowns, SimulatedCrash, StaticUsage, create_fake_context, fake_prompts,
-    static_accounts, static_usage,
+    CrashAt, FakeContext, FakeContextOptions, MemoryCooldowns, SimulatedCrash, StaticUsage, agent_node, create_fake_context, fake_prompts,
+    static_accounts, static_usage, test_workflow,
 };
 use crate::workflows::agent::executor::{AgentBlockOutput, AgentExecutorDeps, create_agent_executor};
 use orq_api_5::api_pkg::{AgentAccount, UsageResponse, Workflow, WorkflowBlockError};
 use orq_workflows_1::workflows::contracts::{AccountsReader, MintId, NodeExecutor, NodeResult, PromptRenderer, WaitingOn};
 use orq_workflows_agent_1::workflows::agent::testing::fake_chat_host::{FakeAgent, FakeBehaviour, FakeChatHost, FakeChatHostOptions};
 use orq_workflows_agent_1::workflows::agent::testing::fake_clock::FakeClock;
-use rt::{Result, json};
+use rt::{Result, json, json::Value};
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -70,6 +70,11 @@ pub fn error_of(result: &NodeResult) -> &WorkflowBlockError {
         NodeResult::Failed { error, .. } => error,
         other => panic!("{other:?}"),
     }
+}
+
+/// Runs a workflow of the one block `n1`.
+pub async fn run_one(sc: &Scenario, config: Value, extra: RunOptions) -> ScenarioRun {
+    sc.run(&test_workflow(vec![agent_node("n1", config, None)], Value::Null), "n1", extra).await.unwrap()
 }
 
 /// The fakes one test shares between its runs.
