@@ -975,6 +975,23 @@ describe("KnowledgeLinkingService — runs against a fake myKG and fake worker c
     assert.equal(h.store.linkStates.get(ID(1)), "linked");
   });
 
+  it("a recorded run resumed before its error retry leaves no pause behind when the plugin is turned off and on", async () => {
+    const { children, spawn } = fakeChildren();
+    const h = await harness({ spawn, workerMode: "manual" });
+    const state = emptyKnowledgeLinkingState();
+    state.currentRun = { id: "kr_retry", mode: "full", startedAt: "2026-10-23T09:30:00.000Z", session: null, entryIds: [ID(1)], entryHashes: {}, tasks: 0, tokensIn: 0, tokensOut: 0, pid: null, pidStartTime: null };
+    state.pause = { reason: "error", message: "The linking run could not be resumed: disk full", resumesAt: "2026-10-23T10:20:00.000Z" };
+    await mkdir(dirname(knowledgeStatePath(h.appdir)), { recursive: true });
+    await writeFile(knowledgeStatePath(h.appdir), serializeKnowledgeLinkingState(state));
+    await h.service.start();
+    await h.until(() => children.length === 1);
+    h.settings.set(false);
+    await h.until(() => lastRun(h)?.outcome === "cancelled");
+    await h.service.idle();
+    h.settings.set(true);
+    assert.equal(h.service.status().state, "queued");
+  });
+
   it("rebuild extracts into a fresh session and switches to it only on success", async () => {
     const h = await harness();
     await h.service.start();

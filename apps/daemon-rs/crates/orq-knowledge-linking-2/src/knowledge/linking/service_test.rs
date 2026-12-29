@@ -1395,6 +1395,32 @@ async fn turning_the_plugin_off_cancels_the_run() {
     stop_all().await;
 }
 
+/// a recorded run resumed before its error retry leaves no pause behind when the plugin is turned off and on
+#[rt::test]
+async fn a_run_resumed_before_its_error_retry_leaves_no_pause() {
+    let appdir = temp_appdir();
+    let mut state = empty_knowledge_linking_state();
+    state.current_run = Some(recorded_run("kr_retry", KnowledgeRunRecordMode::Full));
+    state.pause = Some(KnowledgePauseRecord {
+        reason: KnowledgePauseRecordReason::Error,
+        message: "The linking run could not be resumed: disk full".into(),
+        resumes_at: Some("2026-10-23T10:20:00.000Z".into()),
+        extra: Map::new(),
+    });
+    write_state(&appdir, &state).await;
+    let children = Children::default();
+    let h = harness(Setup { appdir: Some(appdir), spawn: Some(children.spawn()), manual: true, ..Default::default() });
+    h.service.start().await.unwrap();
+    children.started(&h, 1).await;
+    h.settings.set(false);
+    h.ended(KnowledgeRunOutcome::Cancelled).await;
+    h.service.idle().await;
+    h.settings.set(true);
+    let status = h.service.status();
+    assert!(matches!(status, KnowledgeLinkingState::Queued { .. }), "{status:?}");
+    stop_all().await;
+}
+
 /// rebuild extracts into a fresh session and switches to it only on success
 #[rt::test]
 async fn a_rebuild_switches_to_its_fresh_session_on_success() {
@@ -1623,9 +1649,8 @@ async fn the_pair_check_chats_a_crashed_daemon_left_are_closed() {
     stop_all().await;
 }
 
-// A state.json a newer Orquester wrote
+// A state.json that cannot be read
 
-const NEWER_SESSION: &str = "2026-10-20T08-00-00";
 /// fails the start and is not written over
 #[rt::test]
 async fn a_state_that_cannot_be_read_fails_the_start() {
@@ -1640,6 +1665,10 @@ async fn a_state_that_cannot_be_read_fails_the_start() {
     assert!(fs::lstat(&file).await.unwrap().is_symbolic_link());
     stop_all().await;
 }
+
+// A state.json a newer Orquester wrote
+
+const NEWER_SESSION: &str = "2026-10-20T08-00-00";
 
 /// Writes a version 2 state with `pending` as its pending entries; its text.
 async fn newer_state(h: &Harness, pending: Value) -> String {

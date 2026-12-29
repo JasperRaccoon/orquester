@@ -22,7 +22,7 @@
 //!   succeed (interrupted, failed, cancelled) first puts back the last good run's `file_manifest.json` (`mykg_files.rs` `guard_mykg_manifest`), else myKG would
 //!   never see that run's edits and deletes again.
 //!
-//! Schema growth policy (thresholds are the builder's call). myKG's `detect-schema-drift` only reports schema entries the graph no longer uses (a prune
+//! Schema growth policy. myKG's `detect-schema-drift` only reports schema entries the graph no longer uses (a prune
 //! signal), not new topics, so growth is driven by volume: a run uses `--append-with-grow-schema` once the entries changed since the schema was last induced or grown
 //! reach `max(GROW_MIN_ENTRIES, GROW_RATIO × entries at that time)`: at least 20, and at least half as many as the schema was built from.
 //!
@@ -30,8 +30,7 @@
 //! (the pool waits, the myKG child keeps waiting on its inbox; its task timeout is 48 h), `error` (a failed run, retried later; also, with no retry, a `state.json` a
 //! newer Orquester wrote: nothing is linked or written over (`state.rs`) while the graph it built is still loaded).
 //!
-//! Phase 2 (section L), all through `graph_view` (search and the concept
-//! graph, injected; `None`: none of it):
+//! Phase 2, all through `graph_view` (search and the concept graph, injected; `None`: none of it):
 //! - Neighbour context: a run's broker shows Pass 2 tasks with the concepts of the entry's nearest neighbours (`context.rs`); the entries whose task was shown a block
 //!   (`context_entry_ids`, persisted with the run) record `LINK_CONTEXT_VERSION` when the run links them (`KnowledgeStorePort::set_link_context`).
 //! - Automatic re-linking (`relink.rs`): with no save waiting, a run takes up to 25 entries with a vector linked with an older context version, queued by a link gap, or
@@ -939,11 +938,11 @@ impl KnowledgeLinkingService {
         if self.state.borrow().is_none() || busy || !self.can_run() {
             return Ok(());
         }
-        self.with_state(|state| state.pause.take_if(|pause| pause.reason == KnowledgePauseRecordReason::Error));
         if self.current_run().is_some() {
             // A recorded run that did not get going (a failed resume): it goes first, under its id.
             return self.launch(true).await;
         }
+        self.with_state(|state| state.pause.take_if(|pause| pause.reason == KnowledgePauseRecordReason::Error));
         let Some(mode) = self.next_mode() else {
             self.emit_status();
             return Ok(());
@@ -1077,6 +1076,8 @@ impl KnowledgeLinkingService {
         if self.launching.get() {
             return Ok(());
         }
+        // Tried again now, whoever asked for it: the wait for the error retry is over.
+        self.with_state(|state| state.pause.take_if(|pause| pause.reason == KnowledgePauseRecordReason::Error));
         // Another graph links now: the recorded run starts when the turn is free (`turn_free`).
         if !self.take_turn(KnowledgeLinkingTurnKind::Run) {
             self.emit_status();

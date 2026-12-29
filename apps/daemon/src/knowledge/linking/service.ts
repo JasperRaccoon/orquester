@@ -31,7 +31,7 @@
  *   run's `file_manifest.json` (`mykg-files.ts` `guardMykgManifest`), else myKG would never see
  *   that run's edits and deletes again.
  *
- * Schema growth policy (thresholds are the builder's call). myKG's `detect-schema-drift`
+ * Schema growth policy. myKG's `detect-schema-drift`
  * only reports schema entries the graph no longer uses (a prune signal), not new topics, so growth
  * is driven by volume: a run uses `--append-with-grow-schema` once the entries changed since the
  * schema was last induced or grown reach `max(GROW_MIN_ENTRIES, GROW_RATIO × entries at that
@@ -43,8 +43,7 @@
  * also, with no retry, a `state.json` a newer Orquester wrote: nothing is linked or written over —
  * `state.ts` — while the graph it built is still loaded).
  *
- * Phase 2 (section L), all through `graphView` (search
- * and the concept graph, injected; absent: none of it):
+ * Phase 2, all through `graphView` (search and the concept graph, injected; absent: none of it):
  * - Neighbour context: a run's broker shows Pass 2 tasks with the concepts of the entry's nearest
  *   neighbours (`context.ts`); the entries whose task was shown a block (`contextEntryIds`, persisted
  *   with the run) record `LINK_CONTEXT_VERSION` when the run links them
@@ -818,12 +817,12 @@ export class KnowledgeLinkingService implements KnowledgeLinkingPort {
   private async maybeStart(): Promise<void> {
     const state = this.state;
     if (!state || this.active || this.starting || this.launching || this.runsHeld > 0 || !this.canRun()) return;
-    if (state.pause?.reason === "error") state.pause = null;
     if (state.currentRun) {
       // A recorded run that did not get going (a failed resume): it goes first, under its id.
       await this.launch(state.currentRun, { resume: true });
       return;
     }
+    if (state.pause?.reason === "error") state.pause = null;
     const mode = this.nextMode();
     if (mode === null) {
       this.emitStatus();
@@ -920,6 +919,9 @@ export class KnowledgeLinkingService implements KnowledgeLinkingPort {
 
   private async launch(record: KnowledgeCurrentRunRecord, options: { resume: boolean }): Promise<void> {
     if (this.launching) return;
+    const state = this.requireState();
+    // Tried again now, whoever asked for it: the wait for the error retry is over.
+    if (state.pause?.reason === "error") state.pause = null;
     // Another graph links now: the recorded run starts when the turn is free (`turnFree`).
     if (!this.takeTurn("run")) {
       this.emitStatus();
