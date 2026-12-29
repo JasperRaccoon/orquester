@@ -42,13 +42,13 @@ import type {
   ProviderOffers
 } from "../contracts.ts";
 import { isoTime } from "./gpu-common.ts";
-import { ProviderHttpError, providerDelete, providerRequest } from "./http.ts";
+import { abortableDelay, ProviderHttpError, providerDelete, providerRequest } from "./http.ts";
 import { eurToUsd, roundUsd, SCALEWAY_BLOCK_EUR_PER_GB_HOUR, SCALEWAY_IPV4_EUR_PER_HOUR } from "./price-tables.ts";
 import {
-  abortableDelay,
   assertKind,
   baseSizeId,
   BOX_TAG_KEY,
+  boxTags,
   boxIdFromTags,
   isGpuKind,
   isManagedName,
@@ -565,7 +565,7 @@ export const scalewayAdapter: BoxProviderAdapter = {
         return null;
       });
     const imageId = await resolveImage(credentials, zone, commercialType, label, options);
-    const tags = [BOX_TAG_KEY, ...Object.entries(request.tags).map(([key, value]) => `${key}=${value}`)];
+    const tags = boxTags(request.tags);
 
     const { data } = await providerRequest<{ server: ScalewayServer }>(
       PROVIDER,

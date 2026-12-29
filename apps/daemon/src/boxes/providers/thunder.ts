@@ -17,13 +17,12 @@ import type {
   BoxProviderAdapter,
   ProviderCallOptions,
   ProviderCredentials,
-  ProviderInstanceRef,
   ProviderInstanceState,
   ProviderInstanceStatus,
   ProviderManagedInstance,
   ProviderOffers
 } from "../contracts.ts";
-import { isoTime, providerRequestWorded, requireCredential, str, validateWith } from "./gpu-common.ts";
+import { bearer, isoTime, providerRequestWorded, refField, str, validateWith } from "./gpu-common.ts";
 import { boxIdFromInstanceName } from "./http.ts";
 
 const PROVIDER = "Thunder Compute";
@@ -39,10 +38,6 @@ interface ThunderInstance {
   createdAt?: string;
   gpuType?: string;
   numGpus?: string | number;
-}
-
-function headers(credentials: ProviderCredentials): Record<string, string> {
-  return { Authorization: `Bearer ${requireCredential(credentials, "apiKey", PROVIDER)}` };
 }
 
 function instanceState(status: string | undefined): ProviderInstanceState {
@@ -68,16 +63,10 @@ function instanceState(status: string | undefined): ProviderInstanceState {
 async function listInstances(credentials: ProviderCredentials, options: ProviderCallOptions): Promise<Array<[string, ThunderInstance]>> {
   const { data } = await providerRequestWorded<Record<string, ThunderInstance> | null>(
     PROVIDER,
-    { url: `${API}/v1/instances/list`, headers: headers(credentials) },
+    { url: `${API}/v1/instances/list`, headers: bearer(credentials, PROVIDER) },
     options
   );
   return Object.entries(data && typeof data === "object" ? data : {}).filter(([, instance]) => instance && typeof instance === "object");
-}
-
-function instanceUuid(ref: ProviderInstanceRef): string {
-  const uuid = ref.uuid;
-  if (typeof uuid !== "string" || uuid.length === 0) throw new Error(`${PROVIDER}: the box record has no instance uuid`);
-  return uuid;
 }
 
 export const thunderAdapter: BoxProviderAdapter = {
@@ -104,20 +93,20 @@ export const thunderAdapter: BoxProviderAdapter = {
   },
 
   async status(credentials, ref, options): Promise<ProviderInstanceStatus> {
-    const uuid = instanceUuid(ref);
+    const uuid = refField(PROVIDER, str(ref.uuid), "instance uuid");
     const found = (await listInstances(credentials, options)).find(([, instance]) => instance.uuid === uuid)?.[1];
     if (!found) return { state: "gone", detail: "No longer exists in Thunder Compute", publicIp: null, hourlyUsd: null };
     return { state: instanceState(found.status), detail: str(found.status), publicIp: str(found.ip), hourlyUsd: null };
   },
 
   async destroy(credentials, ref, options): Promise<void> {
-    const uuid = instanceUuid(ref);
+    const uuid = refField(PROVIDER, str(ref.uuid), "instance uuid");
     // The delete call takes the instance's current index; an instance no longer listed is gone.
     const entry = (await listInstances(credentials, options)).find(([, instance]) => instance.uuid === uuid);
     if (!entry || instanceState(entry[1].status) === "gone") return;
     await providerRequestWorded(
       PROVIDER,
-      { method: "POST", url: `${API}/v1/instances/${encodeURIComponent(entry[0])}/delete`, headers: headers(credentials), body: {}, okStatuses: [404] },
+      { method: "POST", url: `${API}/v1/instances/${encodeURIComponent(entry[0])}/delete`, headers: bearer(credentials, PROVIDER), body: {}, okStatuses: [404] },
       options
     );
   },

@@ -96,10 +96,15 @@ pub fn base64(text: &str) -> String {
     rt::base64::encode(text)
 }
 
-/// The box id of an `orquester-box=<boxId>` tag.
-pub fn box_id_from_tags(tags: Option<&Value>) -> Option<&str> {
+/// An instance's tags: the marker, then each `<key>=<value>` (another `separator` where a provider's tags cannot hold `=`).
+pub fn box_tags(tags: &IndexMap<String, String>, separator: char) -> Vec<String> {
+    std::iter::once(BOX_TAG_KEY.to_owned()).chain(tags.iter().map(|(key, value)| format!("{key}{separator}{value}"))).collect()
+}
+
+/// The box id of an `orquester-box=<boxId>` tag (`separator` as in [`box_tags`]).
+pub fn box_id_from_tags(tags: Option<&Value>, separator: char) -> Option<&str> {
     let tags = tags?.as_array()?;
-    tags.iter().filter_map(Value::as_str).find_map(|tag| tag.strip_prefix(BOX_TAG_KEY)?.strip_prefix('='))
+    tags.iter().filter_map(Value::as_str).find_map(|tag| tag.strip_prefix(BOX_TAG_KEY)?.strip_prefix(separator))
 }
 
 /// The box id an instance belongs to: the tag value when present, else parsed from `orq-<boxId>`.

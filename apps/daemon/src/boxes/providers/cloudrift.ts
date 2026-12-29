@@ -22,22 +22,21 @@ import type {
   ProviderCallOptions,
   ProviderCreateResult,
   ProviderCredentials,
-  ProviderInstanceRef,
   ProviderInstanceState,
   ProviderInstanceStatus,
   ProviderManagedInstance,
   ProviderOffers
 } from "../contracts.ts";
-import { detachedStartCommand, gpuSizeLabel, hourly, isoTime, num, requireCredential, str, validateWith } from "./gpu-common.ts";
+import { detachedStartCommand, gpuSizeLabel, hourly, isoTime, num, refField, requireCredential, str, validateWith } from "./gpu-common.ts";
 import { ProviderHttpError, boxIdFromInstanceName, providerRequest } from "./http.ts";
 import type { ProviderRequest, ProviderResponse } from "./http.ts";
+import { BOX_TAG_KEY, boxIdFromTags } from "./vm-common.ts";
 
 const PROVIDER = "CloudRift";
 const API = "https://api.cloudrift.ai/api/v1";
 /** The protocol date this adapter speaks (rent needs ≥ v062, list/terminate ≥ v061). */
 const CLOUDRIFT_PROTOCOL = "2026-10-12";
 const CLOUDRIFT_ANY_REGION = "any";
-const TAG_PREFIX = "orquester-box=";
 const GIB = 2 ** 30;
 const LIVE_STATUSES = ["Initializing", "Active", "Deactivating", "Failed"];
 
@@ -144,15 +143,8 @@ function instanceState(instance: CrInstance): ProviderInstanceState {
   }
 }
 
-function instanceId(ref: ProviderInstanceRef): string {
-  const id = ref.instanceId;
-  if (typeof id !== "string" || id.length === 0) throw new Error(`${PROVIDER}: the box record has no instance id`);
-  return id;
-}
-
 function boxIdOf(instance: CrInstance): string | null {
-  const tag = instance.tags?.find((candidate) => candidate.startsWith(TAG_PREFIX));
-  return tag ? tag.slice(TAG_PREFIX.length) : boxIdFromInstanceName(instance.instance_name ?? "");
+  return boxIdFromTags(instance.tags) ?? boxIdFromInstanceName(instance.instance_name ?? "");
 }
 
 async function listInstanceTypes(credentials: ProviderCredentials, options: ProviderCallOptions): Promise<CrInstanceType[]> {
@@ -270,7 +262,7 @@ export const cloudriftAdapter: BoxProviderAdapter = {
         },
         with_public_ip: publicIp,
         name: request.name,
-        tags: [`${TAG_PREFIX}${request.boxId}`]
+        tags: [`${BOX_TAG_KEY}=${request.boxId}`]
       },
       options,
       { attempts: 1, timeoutMs: 90_000 }
@@ -281,7 +273,7 @@ export const cloudriftAdapter: BoxProviderAdapter = {
   },
 
   async status(credentials, ref, options): Promise<ProviderInstanceStatus> {
-    const instance = await findInstance(credentials, instanceId(ref), options);
+    const instance = await findInstance(credentials, refField(PROVIDER, str(ref.instanceId), "instance id"), options);
     if (!instance) return { state: "gone", detail: "No longer exists in CloudRift", publicIp: null, hourlyUsd: null };
     const state = instanceState(instance);
     return {
@@ -293,7 +285,7 @@ export const cloudriftAdapter: BoxProviderAdapter = {
   },
 
   async destroy(credentials, ref, options): Promise<void> {
-    const id = instanceId(ref);
+    const id = refField(PROVIDER, str(ref.instanceId), "instance id");
     const { data } = await call<{ terminated?: CrInstance[] }>(credentials, "/instances/terminate", { selector: { ById: [id] } }, options);
     if (data?.data?.terminated?.some((instance) => instance.id === id)) return;
     // Not in `terminated`: fine if it is already gone or inactive, a failure otherwise.

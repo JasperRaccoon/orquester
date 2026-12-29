@@ -32,14 +32,13 @@ import type {
   ProviderCallOptions,
   ProviderCreateResult,
   ProviderCredentials,
-  ProviderInstanceRef,
   ProviderInstanceState,
   ProviderInstanceStatus,
   ProviderManagedInstance,
   ProviderOffers
 } from "../contracts.ts";
 import { ORQ_AGENT_ENV } from "../bootstrap/bootstrap.ts";
-import { gpuSizeLabel, hourly, isoTime, num, providerRequestWorded, requireCredential, str, validateWith } from "./gpu-common.ts";
+import { bearer, gpuSizeLabel, hourly, isoTime, num, providerRequestWorded, refField, str, validateWith } from "./gpu-common.ts";
 import { ProviderHttpError, boxIdFromInstanceName } from "./http.ts";
 import type { ProviderRequest, ProviderResponse } from "./http.ts";
 import { baseSizeId, offersByRegionalPrice } from "./vm-common.ts";
@@ -92,10 +91,6 @@ interface VastInstance {
   gpu_name?: string | null;
 }
 
-function headers(credentials: ProviderCredentials): Record<string, string> {
-  return { Authorization: `Bearer ${requireCredential(credentials, "apiKey", PROVIDER)}` };
-}
-
 /** vast.ai error bodies are `{success, error, msg}`: `error` is a code (`auth_error`, `no_such_ask`), `msg` the sentence. */
 function vastRequest<T>(request: ProviderRequest, options: ProviderCallOptions): Promise<ProviderResponse<T>> {
   return providerRequestWorded<T>(PROVIDER, request, options);
@@ -139,7 +134,7 @@ async function searchOffers(
   options: ProviderCallOptions
 ): Promise<VastOffer[]> {
   const { data } = await vastRequest<{ offers?: VastOffer[] }>(
-    { method: "POST", url: `${API}/v0/bundles/`, headers: headers(credentials), body: vastSearchBody(filters) },
+    { method: "POST", url: `${API}/v0/bundles/`, headers: bearer(credentials, PROVIDER), body: vastSearchBody(filters) },
     options
   );
   return (data?.offers ?? []).filter((offer) => typeof offer.id === "number" && typeof offer.gpu_name === "string");
@@ -162,12 +157,6 @@ function instanceState(instance: VastInstance): ProviderInstanceState {
   }
 }
 
-function instanceId(ref: ProviderInstanceRef): number {
-  const id = num(ref.instanceId);
-  if (id === null) throw new Error(`${PROVIDER}: the box record has no instance id`);
-  return id;
-}
-
 /** vast.ai's no-longer-available offer answers (nothing was rented). */
 function offerGone(error: unknown): boolean {
   if (!(error instanceof ProviderHttpError)) return false;
@@ -177,7 +166,7 @@ function offerGone(error: unknown): boolean {
 
 async function showInstance(credentials: ProviderCredentials, id: number, options: ProviderCallOptions): Promise<VastInstance | null> {
   const { data } = await vastRequest<{ instances?: VastInstance | null }>(
-    { url: `${API}/v0/instances/${id}/?owner=me`, headers: headers(credentials), okStatuses: [404] },
+    { url: `${API}/v0/instances/${id}/?owner=me`, headers: bearer(credentials, PROVIDER), okStatuses: [404] },
     options
   );
   const instance = data?.instances;
@@ -198,7 +187,7 @@ export const vastaiAdapter: BoxProviderAdapter = {
 
   validate(credentials, options) {
     return validateWith(PROVIDER, options.signal, () =>
-      vastRequest({ url: `${API}/v0/users/current/`, headers: headers(credentials) }, options)
+      vastRequest({ url: `${API}/v0/users/current/`, headers: bearer(credentials, PROVIDER) }, options)
     );
   },
 
@@ -260,7 +249,7 @@ export const vastaiAdapter: BoxProviderAdapter = {
           {
             method: "PUT",
             url: `${API}/v0/asks/${offer.id}/`,
-            headers: headers(credentials),
+            headers: bearer(credentials, PROVIDER),
             body: {
               client_id: "me",
               image,
@@ -297,7 +286,7 @@ export const vastaiAdapter: BoxProviderAdapter = {
   },
 
   async status(credentials, ref, options): Promise<ProviderInstanceStatus> {
-    const instance = await showInstance(credentials, instanceId(ref), options);
+    const instance = await showInstance(credentials, refField(PROVIDER, num(ref.instanceId), "instance id"), options);
     if (!instance) return { state: "gone", detail: "No longer exists in vast.ai", publicIp: null, hourlyUsd: null };
     const state = instanceState(instance);
     return {
@@ -309,10 +298,10 @@ export const vastaiAdapter: BoxProviderAdapter = {
   },
 
   async destroy(credentials, ref, options): Promise<void> {
-    const id = instanceId(ref);
+    const id = refField(PROVIDER, num(ref.instanceId), "instance id");
     // Destroying deletes the container disk; Orquester attaches no separate volumes.
     const { status, data } = await vastRequest<{ success?: boolean; msg?: string; error?: string } | null>(
-      { method: "DELETE", url: `${API}/v0/instances/${id}/`, headers: headers(credentials), body: {}, okStatuses: [404] },
+      { method: "DELETE", url: `${API}/v0/instances/${id}/`, headers: bearer(credentials, PROVIDER), body: {}, okStatuses: [404] },
       options
     );
     if (status === 404 || data?.success !== false) return;
@@ -328,7 +317,7 @@ export const vastaiAdapter: BoxProviderAdapter = {
       options.signal.throwIfAborted();
       const url: string = `${API}/v1/instances/?limit=25${token ? `&after_token=${encodeURIComponent(token)}` : ""}`;
       const response = await vastRequest<{ instances?: VastInstance[]; next_token?: string | null }>(
-        { url, headers: headers(credentials) },
+        { url, headers: bearer(credentials, PROVIDER) },
         options
       );
       for (const instance of response.data?.instances ?? []) {

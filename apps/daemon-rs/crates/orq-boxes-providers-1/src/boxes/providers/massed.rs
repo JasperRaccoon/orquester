@@ -11,8 +11,8 @@
 //! (`detached_start_command`). There are no tags: the marker is the instance name
 //! `orq-<boxId>`. Prices are the inventory's `price_cents_per_hour`.
 use super::gpu_common::{
-    GpuSizeLabelExtras, bearer, detached_start_command, entries, gone, gpu_size_label, hourly, iso_time, list, no_offers, num, object, present, shown,
-    sort_by_price, str, text_or_null, validate_with,
+    GpuSizeLabelExtras, bearer, detached_start_command, entries, gone, gpu_size_label, hourly, iso_time, list, no_offers, num, object, present,
+    ref_field, shown, sort_by_price, str, text_or_null, validate_with,
 };
 use super::http::{ProviderHttpError, ProviderMethod, ProviderRequest, box_id_from_instance_name, is_not_found, provider_delete, provider_request};
 use async_trait::async_trait;
@@ -70,10 +70,6 @@ pub fn pick_massed_image(images: &[Value]) -> Option<f64> {
     num(sorted.first()?.get("vm_image_id"))
 }
 
-fn headers(credentials: &ProviderCredentials) -> Result<IndexMap<String, String>> {
-    bearer(credentials, PROVIDER)
-}
-
 /// Massed documents `rented`, `booting`, `terminated`; the dashboard shows Running/Initializing/Stopped.
 fn instance_state(instance: &Value) -> ProviderInstanceState {
     let status = json::get_str(instance, &["status"]).unwrap_or("").to_lowercase();
@@ -91,18 +87,14 @@ fn instance_state(instance: &Value) -> ProviderInstanceState {
     }
 }
 
-fn instance_uuid(ref_: &ProviderInstanceRef) -> Result<&str> {
-    str(ref_.get("uuid")).ok_or_else(|| Error::new(format!("{PROVIDER}: the box record has no instance id")))
-}
-
 async fn inventory(credentials: &ProviderCredentials, options: &ProviderCallOptions) -> Result<Value> {
-    let request = ProviderRequest { url: format!("{API}/gpu-inventory"), headers: headers(credentials)?, ..Default::default() };
+    let request = ProviderRequest { url: format!("{API}/gpu-inventory"), headers: bearer(credentials, PROVIDER)?, ..Default::default() };
     let data = provider_request(PROVIDER, request, options).await?.data;
     Ok(data["gpu_inventory"].clone())
 }
 
 async fn images(credentials: &ProviderCredentials, options: &ProviderCallOptions) -> Result<Vec<Value>> {
-    let request = ProviderRequest { url: format!("{API}/images"), headers: headers(credentials)?, ..Default::default() };
+    let request = ProviderRequest { url: format!("{API}/images"), headers: bearer(credentials, PROVIDER)?, ..Default::default() };
     let data = provider_request(PROVIDER, request, options).await?.data;
     Ok(list(data.get("images"), "images")?.to_vec())
 }
@@ -121,8 +113,11 @@ async fn products_and_images(credentials: &ProviderCredentials, with_images: boo
 }
 
 async fn get_instance(credentials: &ProviderCredentials, uuid: &str, options: &ProviderCallOptions) -> Result<Option<Value>> {
-    let request =
-        ProviderRequest { url: format!("{API}/instance/{}", encode_uri_component(uuid)), headers: headers(credentials)?, ..Default::default() };
+    let request = ProviderRequest {
+        url: format!("{API}/instance/{}", encode_uri_component(uuid)),
+        headers: bearer(credentials, PROVIDER)?,
+        ..Default::default()
+    };
     match provider_request(PROVIDER, request, options).await {
         Ok(response) => Ok(present(response.data.get("runningInstance")).cloned()),
         Err(error) if is_not_found(&error) => Ok(None),
@@ -131,7 +126,7 @@ async fn get_instance(credentials: &ProviderCredentials, uuid: &str, options: &P
 }
 
 async fn delete_ssh_key(credentials: &ProviderCredentials, id: f64, options: &ProviderCallOptions) -> Result<()> {
-    provider_delete(PROVIDER, format!("{API}/ssh-keys/{}", rt::num::to_string(id)), headers(credentials)?, options).await
+    provider_delete(PROVIDER, format!("{API}/ssh-keys/{}", rt::num::to_string(id)), bearer(credentials, PROVIDER)?, options).await
 }
 
 static CREDENTIAL_FIELDS: LazyLock<Vec<BoxProviderCredentialField>> = LazyLock::new(|| {
@@ -187,7 +182,7 @@ impl BoxProviderAdapter for MassedAdapter {
             let request = ProviderRequest {
                 method: Some(ProviderMethod::Post),
                 url: format!("{API}/account/token/validation"),
-                headers: headers(credentials)?,
+                headers: bearer(credentials, PROVIDER)?,
                 ..Default::default()
             };
             provider_request(PROVIDER, request, options).await
@@ -272,7 +267,7 @@ impl BoxProviderAdapter for MassedAdapter {
         let key_request = ProviderRequest {
             method: Some(ProviderMethod::Post),
             url: format!("{API}/ssh-keys"),
-            headers: headers(credentials)?,
+            headers: bearer(credentials, PROVIDER)?,
             body: Some(json!({ "name": request.name, "publicKey": request.ssh_public_key })),
             attempts: Some(1),
             ..Default::default()
@@ -286,7 +281,7 @@ impl BoxProviderAdapter for MassedAdapter {
         let launch = ProviderRequest {
             method: Some(ProviderMethod::Post),
             url: format!("{API}/instance/launch"),
-            headers: headers(credentials)?,
+            headers: bearer(credentials, PROVIDER)?,
             body: Some(json!({
                 "imageId": json::number(image_id),
                 "productName": request.size,
@@ -335,7 +330,7 @@ impl BoxProviderAdapter for MassedAdapter {
         ref_: &ProviderInstanceRef,
         options: &ProviderCallOptions,
     ) -> Result<ProviderInstanceStatus> {
-        let Some(instance) = get_instance(credentials, instance_uuid(ref_)?, options).await? else {
+        let Some(instance) = get_instance(credentials, ref_field(PROVIDER, str(ref_.get("uuid")), "instance id")?, options).await? else {
             return Ok(gone("No longer exists in Massed Compute"));
         };
         Ok(ProviderInstanceStatus {
@@ -347,11 +342,11 @@ impl BoxProviderAdapter for MassedAdapter {
     }
 
     async fn destroy(&self, credentials: &ProviderCredentials, ref_: &ProviderInstanceRef, options: &ProviderCallOptions) -> Result<()> {
-        let uuid = instance_uuid(ref_)?;
+        let uuid = ref_field(PROVIDER, str(ref_.get("uuid")), "instance id")?;
         let request = ProviderRequest {
             method: Some(ProviderMethod::Post),
             url: format!("{API}/instance/terminate"),
-            headers: headers(credentials)?,
+            headers: bearer(credentials, PROVIDER)?,
             body: Some(json!({ "instanceUuids": [uuid] })),
             ok_statuses: vec![404],
             ..Default::default()
@@ -372,7 +367,7 @@ impl BoxProviderAdapter for MassedAdapter {
             && let Some(key_name) = key_name
         {
             // Refs from list_managed know the key only by its name (= the instance name).
-            let request = ProviderRequest { url: format!("{API}/ssh-keys"), headers: headers(credentials)?, ..Default::default() };
+            let request = ProviderRequest { url: format!("{API}/ssh-keys"), headers: bearer(credentials, PROVIDER)?, ..Default::default() };
             let data = provider_request(PROVIDER, request, options).await?.data;
             ssh_key_id = list(data.get("sshKeys"), "sshKeys")?.iter().find(|key| key["name"] == key_name).and_then(|key| num(key.get("id")));
         }
@@ -383,7 +378,7 @@ impl BoxProviderAdapter for MassedAdapter {
     }
 
     async fn list_managed(&self, credentials: &ProviderCredentials, options: &ProviderCallOptions) -> Result<Vec<ProviderManagedInstance>> {
-        let request = ProviderRequest { url: format!("{API}/instance"), headers: headers(credentials)?, ..Default::default() };
+        let request = ProviderRequest { url: format!("{API}/instance"), headers: bearer(credentials, PROVIDER)?, ..Default::default() };
         let data = provider_request(PROVIDER, request, options).await?.data;
         let mut managed = vec![];
         for instance in list(data.get("runningInstances"), "runningInstances")? {

@@ -36,10 +36,9 @@ import type {
   ProviderOffers
 } from "../contracts.ts";
 import { isoTime } from "./gpu-common.ts";
-import { providerRequest, type ProviderRequest } from "./http.ts";
+import { abortableDelay, providerRequest, type ProviderRequest } from "./http.ts";
 import { roundUsd } from "./price-tables.ts";
 import {
-  abortableDelay,
   assertKind,
   base64,
   BOX_TAG_KEY,

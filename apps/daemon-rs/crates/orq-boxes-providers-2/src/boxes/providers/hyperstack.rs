@@ -23,13 +23,14 @@ use orq_boxes_1::boxes::contracts::{
     ProviderInstanceState, ProviderInstanceStatus, ProviderManagedInstance, ProviderOffers,
 };
 use orq_boxes_providers_1::boxes::providers::gpu_common::{
-    GpuSizeLabelExtras, gone, gpu_size_label, hourly, iso_time, list, no_offers, num, object, poll_until, present, require_credential, shown,
-    sort_by_price, str, text_or_null, validate_with,
+    GpuSizeLabelExtras, gone, gpu_size_label, hourly, iso_time, list, no_offers, num, object, poll_until, present, ref_field, require_credential,
+    shown, sort_by_price, str, text_or_null, validate_with,
 };
 use orq_boxes_providers_1::boxes::providers::gpu_price_tables::table_hourly_usd;
 use orq_boxes_providers_1::boxes::providers::http::{
     ProviderHttpError, ProviderMethod, ProviderRequest, box_id_from_instance_name, is_not_found, provider_delete, provider_request,
 };
+use orq_boxes_providers_1::boxes::providers::vm_common::{BOX_TAG_KEY, box_id_from_tags};
 use rt::abort::AbortSignal;
 use rt::json::{get, get_str, non_empty};
 use rt::uri::encode_uri_component;
@@ -43,7 +44,6 @@ const PROVIDER: &str = "Hyperstack";
 const API: &str = "https://infrahub-api.nexgencloud.com/v1";
 const KINDS: &[BoxKind] = &[BoxKind::LinuxGpu];
 const NAME_MAX: i64 = 50;
-const LABEL_PREFIX: &str = "orquester-box=";
 /// How long destroy waits for a VM that is still being created before it can be deleted.
 const DESTROY_WAIT_MS: i64 = 10 * 60_000;
 
@@ -92,13 +92,8 @@ fn upper(status: Option<&Value>) -> String {
     text_or_null(status).unwrap_or_default().to_uppercase()
 }
 
-fn vm_id(ref_: &ProviderInstanceRef) -> Result<f64> {
-    num(ref_.get("vmId")).ok_or_else(|| Error::new(format!("{PROVIDER}: the box record has no VM id")))
-}
-
 fn box_id_of(instance: &Value) -> Option<String> {
-    let labels = instance.get("labels").and_then(Value::as_array);
-    match labels.and_then(|labels| labels.iter().filter_map(Value::as_str).find_map(|label| label.strip_prefix(LABEL_PREFIX))) {
+    match box_id_from_tags(instance.get("labels"), '=') {
         Some(box_id) => Some(box_id.to_owned()),
         None => box_id_from_instance_name(get_str(instance, &["name"]).unwrap_or("")),
     }
@@ -368,7 +363,7 @@ impl BoxProviderAdapter for HyperstackAdapter {
                 "assign_floating_ip": true,
                 "create_bootable_volume": false,
                 "user_data": request.bootstrap.cloud_init,
-                "labels": [format!("{LABEL_PREFIX}{}", request.box_id)],
+                "labels": [format!("{BOX_TAG_KEY}={}", request.box_id)],
             })),
             attempts: Some(1),
             timeout_ms: Some(90_000),
@@ -413,7 +408,7 @@ impl BoxProviderAdapter for HyperstackAdapter {
         ref_: &ProviderInstanceRef,
         options: &ProviderCallOptions,
     ) -> Result<ProviderInstanceStatus> {
-        let Some(vm) = get_vm(credentials, vm_id(ref_)?, options).await? else {
+        let Some(vm) = get_vm(credentials, ref_field(PROVIDER, num(ref_.get("vmId")), "VM id")?, options).await? else {
             return Ok(gone("No longer exists in Hyperstack"));
         };
         Ok(ProviderInstanceStatus {
@@ -425,7 +420,7 @@ impl BoxProviderAdapter for HyperstackAdapter {
     }
 
     async fn destroy(&self, credentials: &ProviderCredentials, ref_: &ProviderInstanceRef, options: &ProviderCallOptions) -> Result<()> {
-        let id = vm_id(ref_)?;
+        let id = ref_field(PROVIDER, num(ref_.get("vmId")), "VM id")?;
         if let Err(error) = delete_vm(credentials, id, options).await {
             // A VM still being created cannot be deleted yet (400): wait until it leaves CREATING/BUILD.
             if error.downcast_ref::<ProviderHttpError>().is_none_or(|error| error.status != 400) {

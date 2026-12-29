@@ -24,7 +24,7 @@ use super::gpu_common::{gone, iso_time, object, present, shown};
 use super::http::{ProviderHttpError, ProviderMethod, ProviderRequest, ProviderResponse, provider_request};
 use super::price_tables::{CIVO_INSTANCE_HOURLY_USD, CivoInstanceFamily, round_usd};
 use super::vm_common::{
-    BOX_TAG_KEY, ProviderInputError, assert_kind, box_id_from_tags, finite, is_managed_name, items, managed_box_id, mb_to_gb, number, read,
+    BOX_TAG_KEY, ProviderInputError, assert_kind, box_id_from_tags, box_tags, finite, is_managed_name, items, managed_box_id, mb_to_gb, number, read,
     ref_string, require_credential, sort_sizes, spread, text, validate_with,
 };
 use async_trait::async_trait;
@@ -196,11 +196,6 @@ async fn default_network_id(credentials: &ProviderCredentials, region: &str, opt
     }
 }
 
-fn tags_for(request: &ProviderCreateRequest) -> String {
-    let tags = request.tags.iter().map(|(key, value)| format!("{key}={value}"));
-    std::iter::once(BOX_TAG_KEY.to_owned()).chain(tags).collect::<Vec<_>>().join(" ")
-}
-
 async fn list_instances(credentials: &ProviderCredentials, region: &str, options: &ProviderCallOptions) -> Result<Vec<Value>> {
     let mut items = Vec::new();
     let mut page = 1;
@@ -367,7 +362,7 @@ impl BoxProviderAdapter for CivoAdapter {
                 ("public_ip", Some(json!("create"))),
                 ("initial_user", Some(json!(INITIAL_USER))),
                 ("script", Some(json!(request.bootstrap.posix_script))),
-                ("tags", Some(json!(tags_for(request)))),
+                ("tags", Some(json!(box_tags(&request.tags, '=').join(" ")))),
             ]))),
             ..Default::default()
         };
@@ -435,7 +430,7 @@ impl BoxProviderAdapter for CivoAdapter {
                 }
                 managed.push(ProviderManagedInstance {
                     ref_: object([("instanceId", instance.get("id").cloned()), ("region", region.get("code").cloned())]),
-                    box_id: managed_box_id(box_id_from_tags(instance.get("tags")), &hostname),
+                    box_id: managed_box_id(box_id_from_tags(instance.get("tags"), '='), &hostname),
                     name: hostname,
                     created_at: iso_time(instance.get("created_at"))?,
                     state: map_state(instance.get("status"))?,

@@ -15,10 +15,11 @@
 //! one YAML-safe line). The marker is the instance name `orq-<boxId>` plus the tag
 //! `orquester-box=<boxId>`. Prices (`cost_per_hour`) are cents.
 use super::gpu_common::{
-    GpuSizeLabelExtras, detached_start_command, entries, gone, gpu_size_label, hourly, iso_time, list, no_offers, num, object, present,
+    GpuSizeLabelExtras, detached_start_command, entries, gone, gpu_size_label, hourly, iso_time, list, no_offers, num, object, present, ref_field,
     require_credential, shown, sort_by_price, str, text_or_null, validate_with,
 };
 use super::http::{ProviderHttpError, ProviderMethod, ProviderRequest, box_id_from_instance_name, provider_request};
+use super::vm_common::{BOX_TAG_KEY, box_id_from_tags};
 use async_trait::async_trait;
 use futures::FutureExt;
 use indexmap::IndexMap;
@@ -38,7 +39,6 @@ const API: &str = "https://api.cloudrift.ai/api/v1";
 /// The protocol date this adapter speaks (rent needs ≥ v062, list/terminate ≥ v061).
 const CLOUDRIFT_PROTOCOL: &str = "2026-10-12";
 const CLOUDRIFT_ANY_REGION: &str = "any";
-const TAG_PREFIX: &str = "orquester-box=";
 const GIB: f64 = 1_073_741_824.0;
 const LIVE_STATUSES: [&str; 4] = ["Initializing", "Active", "Deactivating", "Failed"];
 
@@ -109,13 +109,8 @@ fn instance_state(instance: &Value) -> ProviderInstanceState {
     }
 }
 
-fn instance_id(ref_: &ProviderInstanceRef) -> Result<&str> {
-    str(ref_.get("instanceId")).ok_or_else(|| Error::new(format!("{PROVIDER}: the box record has no instance id")))
-}
-
 fn box_id_of(instance: &Value) -> Option<String> {
-    let tags = json::get_array(instance, &["tags"]).into_iter().flatten();
-    match tags.filter_map(Value::as_str).find_map(|tag| tag.strip_prefix(TAG_PREFIX)) {
+    match box_id_from_tags(instance.get("tags"), '=') {
         Some(box_id) => Some(box_id.to_owned()),
         None => box_id_from_instance_name(json::get_str(instance, &["instance_name"]).unwrap_or("")),
     }
@@ -306,7 +301,7 @@ impl BoxProviderAdapter for CloudriftAdapter {
                 },
                 "with_public_ip": public_ip,
                 "name": request.name,
-                "tags": [format!("{TAG_PREFIX}{}", request.box_id)],
+                "tags": [format!("{BOX_TAG_KEY}={}", request.box_id)],
             })),
             options,
             Extra { attempts: Some(1), timeout_ms: Some(90_000) },
@@ -328,7 +323,7 @@ impl BoxProviderAdapter for CloudriftAdapter {
         ref_: &ProviderInstanceRef,
         options: &ProviderCallOptions,
     ) -> Result<ProviderInstanceStatus> {
-        let Some(instance) = find_instance(credentials, instance_id(ref_)?, options).await? else {
+        let Some(instance) = find_instance(credentials, ref_field(PROVIDER, str(ref_.get("instanceId")), "instance id")?, options).await? else {
             return Ok(gone("No longer exists in CloudRift"));
         };
         Ok(ProviderInstanceStatus {
@@ -340,7 +335,7 @@ impl BoxProviderAdapter for CloudriftAdapter {
     }
 
     async fn destroy(&self, credentials: &ProviderCredentials, ref_: &ProviderInstanceRef, options: &ProviderCallOptions) -> Result<()> {
-        let id = instance_id(ref_)?;
+        let id = ref_field(PROVIDER, str(ref_.get("instanceId")), "instance id")?;
         let data = call(credentials, "/instances/terminate", Some(json!({ "selector": { "ById": [id] } })), options, Extra::default()).await?;
         if list(json::get(&data, &["data", "terminated"]), "terminated")?.iter().any(|instance| instance["id"] == id) {
             return Ok(());

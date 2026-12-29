@@ -16,8 +16,8 @@
 //! table as fallback. The marker is the instance name `orq-<boxId>` (Jarvislabs
 //! allows 40 characters).
 use super::gpu_common::{
-    GpuSizeLabelExtras, bearer, detached_start_command, gone, gpu_size_label, hourly, list, no_offers, num, object, present, shown, sort_by_price, str,
-    validate_with,
+    GpuSizeLabelExtras, bearer, detached_start_command, gone, gpu_size_label, hourly, list, no_offers, num, object, present, ref_field, shown,
+    sort_by_price, str, validate_with,
 };
 use super::gpu_price_tables::table_hourly_usd;
 use super::http::{ProviderHttpError, ProviderMethod, ProviderRequest, ProviderResponse, box_id_from_instance_name, provider_request};
@@ -86,10 +86,6 @@ fn region_label(region: &str) -> Option<(&'static str, Option<&'static str>)> {
     }
 }
 
-fn headers(credentials: &ProviderCredentials) -> Result<IndexMap<String, String>> {
-    bearer(credentials, PROVIDER)
-}
-
 fn host_for(region: &str) -> Result<&'static str> {
     JARVIS_HOSTS.get(region).copied().ok_or_else(|| Error::new(format!("{PROVIDER}: unknown region {region}")))
 }
@@ -121,17 +117,13 @@ fn instance_state(instance: &Value) -> ProviderInstanceState {
     }
 }
 
-fn machine_id(ref_: &ProviderInstanceRef) -> Result<f64> {
-    num(ref_.get("machineId")).ok_or_else(|| Error::new(format!("{PROVIDER}: the box record has no machine id")))
-}
-
 async fn call(request: ProviderRequest, options: &ProviderCallOptions) -> Result<ProviderResponse> {
     provider_request(PROVIDER, request, options).await
 }
 
 async fn server_meta(credentials: &ProviderCredentials, options: &ProviderCallOptions) -> Result<Vec<Value>> {
     let url = format!("{DEFAULT_HOST}misc/server_meta?workload_type=container");
-    let data = call(ProviderRequest { url, headers: headers(credentials)?, ..Default::default() }, options).await?.data;
+    let data = call(ProviderRequest { url, headers: bearer(credentials, PROVIDER)?, ..Default::default() }, options).await?.data;
     let rows = list(data.get("server_meta"), "server_meta")?.iter();
     Ok(rows.filter(|row| row["gpu_type"].is_string() && row["region"].is_string() && row["workload_type"] != "vm").cloned().collect())
 }
@@ -157,7 +149,7 @@ fn says_not_found(body: &Value) -> bool {
 async fn fetch_instance(credentials: &ProviderCredentials, id: f64, options: &ProviderCallOptions) -> Result<Option<Value>> {
     let request = ProviderRequest {
         url: format!("{DEFAULT_HOST}users/fetch/{}", rt::num::to_string(id)),
-        headers: headers(credentials)?,
+        headers: bearer(credentials, PROVIDER)?,
         ok_statuses: vec![404],
         ..Default::default()
     };
@@ -177,7 +169,7 @@ async fn fetch_instance(credentials: &ProviderCredentials, id: f64, options: &Pr
 }
 
 async fn script_id_by_name(credentials: &ProviderCredentials, name: &str, options: &ProviderCallOptions) -> Result<Option<f64>> {
-    let request = ProviderRequest { url: format!("{DEFAULT_HOST}scripts/"), headers: headers(credentials)?, ..Default::default() };
+    let request = ProviderRequest { url: format!("{DEFAULT_HOST}scripts/"), headers: bearer(credentials, PROVIDER)?, ..Default::default() };
     let data = call(request, options).await?.data;
     let named = list(data.get("script_meta"), "script_meta")?.iter().filter(|script| script["script_name"] == name);
     let newest = named.map(|script| num(script.get("script_id")).unwrap_or(-1.0)).fold(-1.0, f64::max);
@@ -188,7 +180,7 @@ async fn delete_script(credentials: &ProviderCredentials, id: f64, options: &Pro
     let request = ProviderRequest {
         method: Some(ProviderMethod::Delete),
         url: format!("{DEFAULT_HOST}scripts/?script_id={}", rt::num::to_string(id)),
-        headers: headers(credentials)?,
+        headers: bearer(credentials, PROVIDER)?,
         ok_statuses: vec![404],
         ..Default::default()
     };
@@ -256,7 +248,11 @@ impl BoxProviderAdapter for JarvislabsAdapter {
 
     async fn validate(&self, credentials: &ProviderCredentials, options: &ProviderCallOptions) -> Result<OkOrMessage> {
         validate_with(PROVIDER, &options.signal, async {
-            call(ProviderRequest { url: format!("{DEFAULT_HOST}users/balance"), headers: headers(credentials)?, ..Default::default() }, options).await
+            call(
+                ProviderRequest { url: format!("{DEFAULT_HOST}users/balance"), headers: bearer(credentials, PROVIDER)?, ..Default::default() },
+                options,
+            )
+            .await
         })
         .await
     }
@@ -333,7 +329,7 @@ impl BoxProviderAdapter for JarvislabsAdapter {
         let created = async {
             // 1. The startup script, uploaded under the box's name (the upload answers without an id).
             let upload = multipart_script(&jarvis_startup_script(&request.bootstrap.posix_script), "orq-bootstrap.sh");
-            let mut upload_headers = headers(credentials)?;
+            let mut upload_headers = bearer(credentials, PROVIDER)?;
             upload_headers.insert("Content-Type".into(), upload.content_type);
             let uploaded = call(
                 ProviderRequest {
@@ -359,7 +355,7 @@ impl BoxProviderAdapter for JarvislabsAdapter {
                 ProviderRequest {
                     method: Some(ProviderMethod::Post),
                     url: format!("{host}templates/{TEMPLATE}/create"),
-                    headers: headers(credentials)?,
+                    headers: bearer(credentials, PROVIDER)?,
                     body: Some(json!({
                         "gpu_type": gpu_type,
                         "num_gpus": 1,
@@ -411,7 +407,7 @@ impl BoxProviderAdapter for JarvislabsAdapter {
         ref_: &ProviderInstanceRef,
         options: &ProviderCallOptions,
     ) -> Result<ProviderInstanceStatus> {
-        let Some(instance) = fetch_instance(credentials, machine_id(ref_)?, options).await? else {
+        let Some(instance) = fetch_instance(credentials, ref_field(PROVIDER, num(ref_.get("machineId")), "machine id")?, options).await? else {
             return Ok(gone("No longer exists in Jarvislabs"));
         };
         Ok(ProviderInstanceStatus {
@@ -423,7 +419,7 @@ impl BoxProviderAdapter for JarvislabsAdapter {
     }
 
     async fn destroy(&self, credentials: &ProviderCredentials, ref_: &ProviderInstanceRef, options: &ProviderCallOptions) -> Result<()> {
-        let id = machine_id(ref_)?;
+        let id = ref_field(PROVIDER, num(ref_.get("machineId")), "machine id")?;
         let host = match str(ref_.get("region")) {
             Some(region) => host_for(region)?,
             None => DEFAULT_HOST,
@@ -431,7 +427,7 @@ impl BoxProviderAdapter for JarvislabsAdapter {
         let request = ProviderRequest {
             method: Some(ProviderMethod::Post),
             url: format!("{host}misc/destroy?machine_id={}", rt::num::to_string(id)),
-            headers: headers(credentials)?,
+            headers: bearer(credentials, PROVIDER)?,
             ok_statuses: vec![404],
             ..Default::default()
         };
@@ -461,7 +457,7 @@ impl BoxProviderAdapter for JarvislabsAdapter {
     }
 
     async fn list_managed(&self, credentials: &ProviderCredentials, options: &ProviderCallOptions) -> Result<Vec<ProviderManagedInstance>> {
-        let request = ProviderRequest { url: format!("{DEFAULT_HOST}users/fetch"), headers: headers(credentials)?, ..Default::default() };
+        let request = ProviderRequest { url: format!("{DEFAULT_HOST}users/fetch"), headers: bearer(credentials, PROVIDER)?, ..Default::default() };
         let ProviderResponse { status, data, .. } = call(request, options).await?;
         // An error reply is not an empty account: the reconciler would take every box for gone.
         if !succeeded(&data) || data.get("instances").is_some_and(|instances| !instances.is_array()) {

@@ -23,13 +23,12 @@ import type {
   ProviderCallOptions,
   ProviderCreateResult,
   ProviderCredentials,
-  ProviderInstanceRef,
   ProviderInstanceState,
   ProviderInstanceStatus,
   ProviderManagedInstance,
   ProviderOffers
 } from "../contracts.ts";
-import { gpuSizeLabel, hourly, isNotFound, num, requireCredential, str, validateWith } from "./gpu-common.ts";
+import { bearer, gpuSizeLabel, hourly, isNotFound, num, refField, str, validateWith } from "./gpu-common.ts";
 import { boxIdFromInstanceName, providerDelete, providerRequest } from "./http.ts";
 import { baseSizeId, offersByRegionalPrice } from "./vm-common.ts";
 
@@ -77,10 +76,6 @@ interface TdInstance {
   attributes?: { name?: string; status?: string };
 }
 
-function headers(credentials: ProviderCredentials): Record<string, string> {
-  return { Authorization: `Bearer ${requireCredential(credentials, "apiKey", PROVIDER)}` };
-}
-
 /** Whether a location can host the fixed box size with this GPU. */
 function fits(gpu: TdLocationGpu): boolean {
   const max = gpu.resources ?? {};
@@ -108,7 +103,7 @@ export function tensordockHourly(gpu: TdLocationGpu): number | null {
 async function listLocations(credentials: ProviderCredentials, options: ProviderCallOptions): Promise<TdLocation[]> {
   const { data } = await providerRequest<{ data?: { locations?: TdLocation[] } }>(
     PROVIDER,
-    { url: `${API}/locations`, headers: headers(credentials) },
+    { url: `${API}/locations`, headers: bearer(credentials, PROVIDER) },
     options
   );
   return (data?.data?.locations ?? []).filter((location) => typeof location.id === "string");
@@ -126,12 +121,6 @@ function instanceState(status: string | undefined): ProviderInstanceState {
   if (value === "deleted" || value === "terminated") return "gone";
   if (value.includes("error") || value.includes("fail")) return "error";
   return "pending";
-}
-
-function instanceId(ref: ProviderInstanceRef): string {
-  const id = ref.instanceId;
-  if (typeof id !== "string" || id.length === 0) throw new Error(`${PROVIDER}: the box record has no instance id`);
-  return id;
 }
 
 /** The two list shapes the docs show: `data.instances[]` and `data.attributes.instances[]`. */
@@ -163,7 +152,7 @@ export const tensordockAdapter: BoxProviderAdapter = {
   validate(credentials, options) {
     // `/locations` answers 200 even without a token; `/instances` checks it.
     return validateWith(PROVIDER, options.signal, () =>
-      providerRequest(PROVIDER, { url: `${API}/instances`, headers: headers(credentials) }, options)
+      providerRequest(PROVIDER, { url: `${API}/instances`, headers: bearer(credentials, PROVIDER) }, options)
     );
   },
 
@@ -244,7 +233,7 @@ export const tensordockAdapter: BoxProviderAdapter = {
     // One attempt: a retried create could rent a second VM.
     const { data } = await providerRequest<{ data?: { id?: string; name?: string; status?: string } }>(
       PROVIDER,
-      { method: "POST", url: `${API}/instances`, headers: headers(credentials), body, attempts: 1, timeoutMs: 90_000 },
+      { method: "POST", url: `${API}/instances`, headers: bearer(credentials, PROVIDER), body, attempts: 1, timeoutMs: 90_000 },
       options
     );
     const id = str(data?.data?.id);
@@ -256,7 +245,7 @@ export const tensordockAdapter: BoxProviderAdapter = {
     try {
       const { data } = await providerRequest<TdInstance | { data?: TdInstance }>(
         PROVIDER,
-        { url: `${API}/instances/${encodeURIComponent(instanceId(ref))}`, headers: headers(credentials) },
+        { url: `${API}/instances/${encodeURIComponent(refField(PROVIDER, str(ref.instanceId), "instance id"))}`, headers: bearer(credentials, PROVIDER) },
         options
       );
       // The docs show this one without the `data` wrapper; accept both.
@@ -277,11 +266,12 @@ export const tensordockAdapter: BoxProviderAdapter = {
 
   async destroy(credentials, ref, options): Promise<void> {
     // Deleting the VM deletes its disk; nothing else is created. 404 = already gone.
-    await providerDelete(PROVIDER, `${API}/instances/${encodeURIComponent(instanceId(ref))}`, headers(credentials), options);
+    const id = refField(PROVIDER, str(ref.instanceId), "instance id");
+    await providerDelete(PROVIDER, `${API}/instances/${encodeURIComponent(id)}`, bearer(credentials, PROVIDER), options);
   },
 
   async listManaged(credentials, options): Promise<ProviderManagedInstance[]> {
-    const { data } = await providerRequest(PROVIDER, { url: `${API}/instances`, headers: headers(credentials) }, options);
+    const { data } = await providerRequest(PROVIDER, { url: `${API}/instances`, headers: bearer(credentials, PROVIDER) }, options);
     const managed: ProviderManagedInstance[] = [];
     for (const instance of listedInstances(data)) {
       const name = instance.attributes?.name ?? instance.name;

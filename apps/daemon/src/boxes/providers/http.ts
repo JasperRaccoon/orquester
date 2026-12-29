@@ -76,7 +76,8 @@ function retryDelayMs(attempt: number, retryAfter: string | null): number {
   return Math.min(500 * 2 ** attempt, MAX_BACKOFF_MS);
 }
 
-function abortableDelay(ms: number, signal: AbortSignal): Promise<void> {
+/** Resolves after `ms`; rejects with the signal's reason as soon as it aborts. */
+export function abortableDelay(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
     if (signal.aborted) {
       reject(signal.reason);

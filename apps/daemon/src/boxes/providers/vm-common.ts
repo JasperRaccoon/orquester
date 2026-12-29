@@ -92,9 +92,14 @@ export function base64(text: string): string {
   return Buffer.from(text, "utf8").toString("base64");
 }
 
-/** The box id of an `orquester-box=<boxId>` tag. */
-export function boxIdFromTags(tags: readonly string[] | null | undefined): string | null {
-  const prefix = `${BOX_TAG_KEY}=`;
+/** An instance's tags: the marker, then each `<key>=<value>` (`separator` where a provider's tags cannot hold `=`). */
+export function boxTags(tags: Readonly<Record<string, string>>, separator = "="): string[] {
+  return [BOX_TAG_KEY, ...Object.entries(tags).map(([key, value]) => `${key}${separator}${value}`)];
+}
+
+/** The box id of an `orquester-box=<boxId>` tag (`separator` as in {@link boxTags}). */
+export function boxIdFromTags(tags: readonly string[] | null | undefined, separator = "="): string | null {
+  const prefix = `${BOX_TAG_KEY}${separator}`;
   const tag = tags?.find((entry) => entry.startsWith(prefix));
   return tag ? tag.slice(prefix.length) : null;
 }
@@ -149,29 +154,6 @@ export function sortSizes(sizes: BoxSizeOffer[]): BoxSizeOffer[] {
   return sizes.sort(
     (a, b) => (a.hourlyUsd ?? Infinity) - (b.hourlyUsd ?? Infinity) || a.vcpu - b.vcpu || a.ramGb - b.ramGb || a.id.localeCompare(b.id)
   );
-}
-
-/**
- * Wait `ms` between two polls of a provider inside a deadline loop (a create
- * operation, a server that must stop before it can be deleted). Rejects with
- * the signal's reason as soon as the caller aborts.
- */
-export function abortableDelay(ms: number, signal: AbortSignal): Promise<void> {
-  return new Promise((resolve, reject) => {
-    if (signal.aborted) {
-      reject(signal.reason);
-      return;
-    }
-    const timer = setTimeout(() => {
-      signal.removeEventListener("abort", onAbort);
-      resolve();
-    }, ms);
-    const onAbort = (): void => {
-      clearTimeout(timer);
-      reject(signal.reason);
-    };
-    signal.addEventListener("abort", onAbort, { once: true });
-  });
 }
 
 /** A required string field of a provider instance ref (persisted `StoredBox.providerRef`). */

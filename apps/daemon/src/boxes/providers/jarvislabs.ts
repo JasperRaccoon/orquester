@@ -25,13 +25,12 @@ import type {
   ProviderCallOptions,
   ProviderCreateResult,
   ProviderCredentials,
-  ProviderInstanceRef,
   ProviderInstanceState,
   ProviderInstanceStatus,
   ProviderManagedInstance,
   ProviderOffers
 } from "../contracts.ts";
-import { detachedStartCommand, gpuSizeLabel, hourly, num, requireCredential, str, validateWith } from "./gpu-common.ts";
+import { bearer, detachedStartCommand, gpuSizeLabel, hourly, num, refField, str, validateWith } from "./gpu-common.ts";
 import { tableHourlyUsd } from "./gpu-price-tables.ts";
 import { ProviderHttpError, boxIdFromInstanceName, providerRequest } from "./http.ts";
 import type { ProviderRequest, ProviderResponse } from "./http.ts";
@@ -82,10 +81,6 @@ interface JlEnvelope {
   error?: string;
 }
 
-function headers(credentials: ProviderCredentials): Record<string, string> {
-  return { Authorization: `Bearer ${requireCredential(credentials, "apiKey", PROVIDER)}` };
-}
-
 function hostFor(region: string): string {
   const host = JARVIS_HOSTS[region];
   if (!host) throw new Error(`${PROVIDER}: unknown region ${region}`);
@@ -123,19 +118,13 @@ function instanceState(status: string | undefined): ProviderInstanceState {
   }
 }
 
-function machineId(ref: ProviderInstanceRef): number {
-  const id = num(ref.machineId);
-  if (id === null) throw new Error(`${PROVIDER}: the box record has no machine id`);
-  return id;
-}
-
 async function call<T>(request: ProviderRequest, options: ProviderCallOptions): Promise<ProviderResponse<T>> {
   return providerRequest<T>(PROVIDER, request, options);
 }
 
 async function serverMeta(credentials: ProviderCredentials, options: ProviderCallOptions): Promise<JlServerMeta[]> {
   const { data } = await call<{ server_meta?: JlServerMeta[] }>(
-    { url: `${DEFAULT_HOST}misc/server_meta?workload_type=container`, headers: headers(credentials) },
+    { url: `${DEFAULT_HOST}misc/server_meta?workload_type=container`, headers: bearer(credentials, PROVIDER) },
     options
   );
   return (data?.server_meta ?? []).filter((row) => typeof row.gpu_type === "string" && typeof row.region === "string" && row.workload_type !== "vm");
@@ -161,7 +150,7 @@ function saysNotFound(body: unknown): boolean {
  */
 async function fetchInstance(credentials: ProviderCredentials, id: number, options: ProviderCallOptions): Promise<JlInstance | null> {
   const { status, data } = await call<JlEnvelope & { instance?: JlInstance }>(
-    { url: `${DEFAULT_HOST}users/fetch/${id}`, headers: headers(credentials), okStatuses: [404] },
+    { url: `${DEFAULT_HOST}users/fetch/${id}`, headers: bearer(credentials, PROVIDER), okStatuses: [404] },
     options
   );
   if (status === 404) return null;
@@ -189,7 +178,7 @@ export function jarvisStartupScript(posixScript: string): string {
 
 async function scriptIdByName(credentials: ProviderCredentials, name: string, options: ProviderCallOptions): Promise<number | null> {
   const { data } = await call<{ script_meta?: Array<{ script_id?: number; script_name?: string }> }>(
-    { url: `${DEFAULT_HOST}scripts/`, headers: headers(credentials) },
+    { url: `${DEFAULT_HOST}scripts/`, headers: bearer(credentials, PROVIDER) },
     options
   );
   const ids = (data?.script_meta ?? []).filter((script) => script.script_name === name).map((script) => num(script.script_id) ?? -1);
@@ -198,7 +187,7 @@ async function scriptIdByName(credentials: ProviderCredentials, name: string, op
 }
 
 async function deleteScript(credentials: ProviderCredentials, id: number, options: ProviderCallOptions): Promise<void> {
-  await call({ method: "DELETE", url: `${DEFAULT_HOST}scripts/?script_id=${id}`, headers: headers(credentials), okStatuses: [404] }, options);
+  await call({ method: "DELETE", url: `${DEFAULT_HOST}scripts/?script_id=${id}`, headers: bearer(credentials, PROVIDER), okStatuses: [404] }, options);
 }
 
 /** Delete a box's script, looked up by name when its id is not known. */
@@ -218,7 +207,7 @@ export const jarvislabsAdapter: BoxProviderAdapter = {
   maxLifetimeMinutes: null,
 
   validate(credentials, options) {
-    return validateWith(PROVIDER, options.signal, () => call({ url: `${DEFAULT_HOST}users/balance`, headers: headers(credentials) }, options));
+    return validateWith(PROVIDER, options.signal, () => call({ url: `${DEFAULT_HOST}users/balance`, headers: bearer(credentials, PROVIDER) }, options));
   },
 
   async offers(credentials, kind, options): Promise<ProviderOffers> {
@@ -270,7 +259,7 @@ export const jarvislabsAdapter: BoxProviderAdapter = {
         {
           method: "POST",
           url: `${DEFAULT_HOST}scripts/add?name=${encodeURIComponent(name)}`,
-          headers: { ...headers(credentials), "Content-Type": upload.contentType },
+          headers: { ...bearer(credentials, PROVIDER), "Content-Type": upload.contentType },
           body: upload.body,
           attempts: 1
         },
@@ -284,7 +273,7 @@ export const jarvislabsAdapter: BoxProviderAdapter = {
         {
           method: "POST",
           url: `${host}templates/${TEMPLATE}/create`,
-          headers: headers(credentials),
+          headers: bearer(credentials, PROVIDER),
           body: {
             gpu_type: gpuType,
             num_gpus: 1,
@@ -319,19 +308,19 @@ export const jarvislabsAdapter: BoxProviderAdapter = {
   },
 
   async status(credentials, ref, options): Promise<ProviderInstanceStatus> {
-    const instance = await fetchInstance(credentials, machineId(ref), options);
+    const instance = await fetchInstance(credentials, refField(PROVIDER, num(ref.machineId), "machine id"), options);
     if (!instance) return { state: "gone", detail: "No longer exists in Jarvislabs", publicIp: null, hourlyUsd: null };
     return { state: instanceState(instance.status), detail: str(instance.status), publicIp: str(instance.public_ip), hourlyUsd: null };
   },
 
   async destroy(credentials, ref, options): Promise<void> {
-    const id = machineId(ref);
+    const id = refField(PROVIDER, num(ref.machineId), "machine id");
     const region = str(ref.region);
     const host = region ? hostFor(region) : DEFAULT_HOST;
     let failure: unknown = null;
     try {
       const { data } = await call<JlEnvelope>(
-        { method: "POST", url: `${host}misc/destroy?machine_id=${id}`, headers: headers(credentials), okStatuses: [404] },
+        { method: "POST", url: `${host}misc/destroy?machine_id=${id}`, headers: bearer(credentials, PROVIDER), okStatuses: [404] },
         options
       );
       if (!succeeded(data)) failure = new ProviderHttpError(PROVIDER, 200, `${PROVIDER}: ${bodyMessage(data) ?? "destroy was refused"}`, data);
@@ -351,7 +340,7 @@ export const jarvislabsAdapter: BoxProviderAdapter = {
   },
 
   async listManaged(credentials, options): Promise<ProviderManagedInstance[]> {
-    const { status, data } = await call<JlEnvelope & { instances?: JlInstance[] }>({ url: `${DEFAULT_HOST}users/fetch`, headers: headers(credentials) }, options);
+    const { status, data } = await call<JlEnvelope & { instances?: JlInstance[] }>({ url: `${DEFAULT_HOST}users/fetch`, headers: bearer(credentials, PROVIDER) }, options);
     // An error reply is not an empty account: the reconciler would take every box for gone.
     if (!succeeded(data) || (data?.instances !== undefined && !Array.isArray(data.instances))) {
       throw new ProviderHttpError(PROVIDER, status, `${PROVIDER}: ${bodyMessage(data) ?? "the instance list could not be read"}`, data);

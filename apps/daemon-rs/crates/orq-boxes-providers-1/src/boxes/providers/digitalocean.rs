@@ -23,8 +23,8 @@ use super::gpu_common::{gone, iso_time, object, present, shown};
 use super::http::{ProviderMethod, ProviderRequest, is_not_found, provider_delete, provider_request};
 use super::price_tables::round_usd;
 use super::vm_common::{
-    BOX_TAG_KEY, assert_kind, finite, is_gpu_kind, is_managed_name, items, managed_box_id, mb_to_gb, number, read, ref_string, require_credential,
-    sort_sizes, spread, text, validate_with,
+    BOX_TAG_KEY, assert_kind, box_id_from_tags, box_tags, finite, is_gpu_kind, is_managed_name, items, managed_box_id, mb_to_gb, number, read,
+    ref_string, require_credential, sort_sizes, spread, text, validate_with,
 };
 use async_trait::async_trait;
 use futures::try_join;
@@ -187,15 +187,6 @@ fn size_fits(size: &Value, gpu: bool) -> Result<bool> {
         return Ok(false);
     }
     Ok(gpu || number(size.get("memory")) >= LINUX_MIN_MEMORY_MB)
-}
-
-fn box_id_from_tags(tags: Option<&Value>) -> Option<&str> {
-    let tags = tags?.as_array()?;
-    tags.iter().filter_map(Value::as_str).find_map(|tag| tag.strip_prefix(BOX_TAG_KEY)?.strip_prefix(':'))
-}
-
-fn tags_for(request: &ProviderCreateRequest) -> Vec<String> {
-    std::iter::once(BOX_TAG_KEY.to_owned()).chain(request.tags.iter().map(|(key, value)| format!("{key}:{value}"))).collect()
 }
 
 async fn delete_ssh_key(credentials: &ProviderCredentials, key_id: &str, options: &ProviderCallOptions) -> Result<()> {
@@ -361,7 +352,7 @@ impl BoxProviderAdapter for DigitaloceanAdapter {
                 "image": image,
                 "ssh_keys": [key_id],
                 "user_data": request.bootstrap.cloud_init,
-                "tags": tags_for(request),
+                "tags": box_tags(&request.tags, ':'),
                 "ipv6": true,
                 "monitoring": false,
                 "backups": false
@@ -453,7 +444,7 @@ impl BoxProviderAdapter for DigitaloceanAdapter {
                 Ok(ProviderManagedInstance {
                     ref_: object([("dropletId", droplet.get("id").cloned()), ("region", Some(region)), ("sshKeyName", name.cloned())]),
                     name: shown(name),
-                    box_id: managed_box_id(box_id_from_tags(droplet.get("tags")), &shown(name)),
+                    box_id: managed_box_id(box_id_from_tags(droplet.get("tags"), ':'), &shown(name)),
                     created_at: iso_time(droplet.get("created_at"))?,
                     state: map_state(droplet.get("status")),
                 })

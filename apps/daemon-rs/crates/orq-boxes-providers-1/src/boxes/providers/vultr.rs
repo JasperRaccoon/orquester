@@ -16,8 +16,8 @@ use super::gpu_common::{gone, iso_time, object, present, shown};
 use super::http::{ProviderMethod, ProviderRequest, is_not_found, provider_delete, provider_request};
 use super::price_tables::{VULTR_WINDOWS_LICENCE_USD_PER_VCPU_MONTH, monthly_to_hourly, round_usd};
 use super::vm_common::{
-    BOX_TAG_KEY, assert_kind, base64, box_id_from_tags, is_managed_name, is_windows_kind, items, managed_box_id, mb_to_gb, number, read, ref_string,
-    require_credential, sort_sizes, spread, text, validate_with,
+    BOX_TAG_KEY, assert_kind, base64, box_id_from_tags, box_tags, is_managed_name, is_windows_kind, items, managed_box_id, mb_to_gb, number, read,
+    ref_string, require_credential, sort_sizes, spread, text, validate_with,
 };
 use async_trait::async_trait;
 use futures::try_join;
@@ -187,10 +187,6 @@ async fn resolve_os_id(credentials: &ProviderCredentials, request: &ProviderCrea
     }
 }
 
-fn tags_for(request: &ProviderCreateRequest) -> Vec<String> {
-    std::iter::once(BOX_TAG_KEY.to_owned()).chain(request.tags.iter().map(|(key, value)| format!("{key}={value}"))).collect()
-}
-
 static CREDENTIAL_FIELDS: LazyLock<Vec<BoxProviderCredentialField>> = LazyLock::new(|| {
     vec![BoxProviderCredentialField {
         id: "apiKey".into(),
@@ -332,7 +328,7 @@ impl BoxProviderAdapter for VultrAdapter {
             ("os_id", os_id),
             ("label", Some(json!(request.name))),
             ("hostname", Some(json!(if windows { rt::str16::slice(&request.name, 0, 15) } else { request.name.as_str().into() }))),
-            ("tags", Some(json!(tags_for(request)))),
+            ("tags", Some(json!(box_tags(&request.tags, '=')))),
             ("enable_ipv6", Some(json!(true))),
             ("backups", Some(json!("disabled"))),
             ("activation_email", Some(json!(false))),
@@ -439,7 +435,7 @@ impl BoxProviderAdapter for VultrAdapter {
             let script_id = script_by_name.get(&label).cloned().flatten();
             managed.push(ProviderManagedInstance {
                 ref_: object([("instanceId", instance.get("id").cloned()), ("startupScriptId", script_id)]),
-                box_id: managed_box_id(box_id_from_tags(instance.get("tags")), &label),
+                box_id: managed_box_id(box_id_from_tags(instance.get("tags"), '='), &label),
                 name: label,
                 created_at: iso_time(instance.get("date_created"))?,
                 state: map_state(instance),

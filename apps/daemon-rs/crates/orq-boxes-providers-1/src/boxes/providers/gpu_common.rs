@@ -210,6 +210,11 @@ pub fn bearer(credentials: &ProviderCredentials, provider: &str) -> Result<Index
     Ok(IndexMap::from([("Authorization".to_owned(), format!("Bearer {}", require_credential(credentials, "apiKey", provider)?))]))
 }
 
+/// What an adapter read of a box's stored instance ref; fails when the ref lacks it.
+pub fn ref_field<T>(provider: &str, value: Option<T>, what: &str) -> Result<T> {
+    value.ok_or_else(|| Error::new(format!("{provider}: the box record has no {what}")))
+}
+
 #[cfg(test)]
 #[path = "gpu_common_test.rs"]
 mod gpu_common_test;

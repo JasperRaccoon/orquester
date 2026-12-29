@@ -22,8 +22,8 @@ use super::gpu_common::{gone, iso_time, object, present, shown};
 use super::http::{ProviderHttpError, ProviderMethod, ProviderRequest, ProviderResponse, is_not_found, provider_request};
 use super::price_tables::round_usd;
 use super::vm_common::{
-    BOX_TAG_KEY, RegionalSizeBase, assert_kind, base64, base_size_id, box_id_from_tags, finite, is_gpu_kind, is_managed_name, items, managed_box_id,
-    mb_to_gb, number, offers_by_regional_price, read, ref_string, require_credential, sort_sizes, spread, text, validate_with,
+    BOX_TAG_KEY, RegionalSizeBase, assert_kind, base_size_id, base64, box_id_from_tags, box_tags, finite, is_gpu_kind, is_managed_name, items,
+    managed_box_id, mb_to_gb, number, offers_by_regional_price, read, ref_string, require_credential, sort_sizes, spread, text, validate_with,
 };
 use async_trait::async_trait;
 use futures::try_join;
@@ -202,10 +202,6 @@ fn created_at(value: Option<&Value>) -> Result<Option<String>> {
     iso_time(&Value::String(zoned))
 }
 
-fn tags_for(request: &ProviderCreateRequest) -> Vec<String> {
-    std::iter::once(BOX_TAG_KEY.to_owned()).chain(request.tags.iter().map(|(key, value)| format!("{key}={value}"))).collect()
-}
-
 /// Required by the API when deploying an image; nobody logs in with it, so it is never stored.
 fn throwaway_root_password() -> String {
     format!("{}-Aa9", rt::base64::encode_url(rt::crypto::random_bytes(30)))
@@ -382,7 +378,7 @@ impl BoxProviderAdapter for LinodeAdapter {
                 "image": request.image.as_deref().unwrap_or(DEFAULT_IMAGE),
                 "root_pass": throwaway_root_password(),
                 "authorized_keys": [request.ssh_public_key],
-                "tags": tags_for(request),
+                "tags": box_tags(&request.tags, '='),
                 "metadata": { "user_data": base64(&request.bootstrap.cloud_init) },
                 "booted": true,
                 "backups_enabled": false
@@ -454,7 +450,7 @@ impl BoxProviderAdapter for LinodeAdapter {
             }
             managed.push(ProviderManagedInstance {
                 ref_: object([("linodeId", instance.get("id").cloned()), ("region", instance.get("region").cloned())]),
-                box_id: managed_box_id(box_id_from_tags(instance.get("tags")), &label),
+                box_id: managed_box_id(box_id_from_tags(instance.get("tags"), '='), &label),
                 name: label,
                 created_at: created_at(instance.get("created"))?,
                 state: map_state(instance.get("status")),

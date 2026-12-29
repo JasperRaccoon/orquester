@@ -12,7 +12,7 @@
 //! provider is not listed and has no offers. With credentials stored through the
 //! API, `status`, `destroy` and `list_managed` work on its instances (the
 //! reconciler finds any `orq-` named one).
-use super::gpu_common::{bearer, entries, gone, iso_time, no_offers, object, provider_request_worded, str, validate_with};
+use super::gpu_common::{bearer, entries, gone, iso_time, no_offers, object, provider_request_worded, ref_field, str, validate_with};
 use super::http::{ProviderMethod, ProviderRequest, box_id_from_instance_name};
 use async_trait::async_trait;
 use indexmap::IndexMap;
@@ -36,10 +36,6 @@ static ACCOUNT_NOTE: LazyLock<String> = LazyLock::new(|| {
     )
 });
 
-fn headers(credentials: &ProviderCredentials) -> Result<IndexMap<String, String>> {
-    bearer(credentials, PROVIDER)
-}
-
 fn instance_state(instance: &Value) -> ProviderInstanceState {
     match json::get_str(instance, &["status"]).unwrap_or("").to_uppercase().as_str() {
         "RUNNING" => ProviderInstanceState::Running,
@@ -53,14 +49,10 @@ fn instance_state(instance: &Value) -> ProviderInstanceState {
 
 /// `GET /instances/list` is a map keyed by the instance index (the id the other instance calls take).
 async fn list_instances(credentials: &ProviderCredentials, options: &ProviderCallOptions) -> Result<Vec<(String, Value)>> {
-    let request = ProviderRequest { url: format!("{API}/v1/instances/list"), headers: headers(credentials)?, ..Default::default() };
+    let request = ProviderRequest { url: format!("{API}/v1/instances/list"), headers: bearer(credentials, PROVIDER)?, ..Default::default() };
     let data = provider_request_worded(PROVIDER, request, options).await?.data;
     let instances = entries(&data).into_iter().filter(|(_, instance)| instance.is_object() || instance.is_array());
     Ok(instances.map(|(index, instance)| (index, instance.clone())).collect())
-}
-
-fn instance_uuid(ref_: &ProviderInstanceRef) -> Result<&str> {
-    str(ref_.get("uuid")).ok_or_else(|| Error::new(format!("{PROVIDER}: the box record has no instance uuid")))
 }
 
 static CREDENTIAL_FIELDS: LazyLock<Vec<BoxProviderCredentialField>> = LazyLock::new(|| {
@@ -133,7 +125,7 @@ impl BoxProviderAdapter for ThunderAdapter {
         ref_: &ProviderInstanceRef,
         options: &ProviderCallOptions,
     ) -> Result<ProviderInstanceStatus> {
-        let uuid = instance_uuid(ref_)?;
+        let uuid = ref_field(PROVIDER, str(ref_.get("uuid")), "instance uuid")?;
         let instances = list_instances(credentials, options).await?;
         let Some((_, found)) = instances.iter().find(|(_, instance)| instance["uuid"] == uuid) else {
             return Ok(gone("No longer exists in Thunder Compute"));
@@ -147,7 +139,7 @@ impl BoxProviderAdapter for ThunderAdapter {
     }
 
     async fn destroy(&self, credentials: &ProviderCredentials, ref_: &ProviderInstanceRef, options: &ProviderCallOptions) -> Result<()> {
-        let uuid = instance_uuid(ref_)?;
+        let uuid = ref_field(PROVIDER, str(ref_.get("uuid")), "instance uuid")?;
         // The delete call takes the instance's current index; an instance no longer listed is gone.
         let instances = list_instances(credentials, options).await?;
         let listed = instances.iter().find(|(_, instance)| instance["uuid"] == uuid);
@@ -155,7 +147,7 @@ impl BoxProviderAdapter for ThunderAdapter {
         let request = ProviderRequest {
             method: Some(ProviderMethod::Post),
             url: format!("{API}/v1/instances/{}/delete", encode_uri_component(index)),
-            headers: headers(credentials)?,
+            headers: bearer(credentials, PROVIDER)?,
             body: Some(json!({})),
             ok_statuses: vec![404],
             ..Default::default()

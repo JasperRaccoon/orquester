@@ -25,7 +25,6 @@ import type { BoxGpuInfo, BoxImageOffer, BoxKind, BoxRegionOffer, BoxSizeOffer }
 import type {
   BoxProviderAdapter,
   ProviderCallOptions,
-  ProviderCreateRequest,
   ProviderCreateResult,
   ProviderCredentials,
   ProviderInstanceRef,
@@ -40,6 +39,8 @@ import { roundUsd } from "./price-tables.ts";
 import {
   assertKind,
   BOX_TAG_KEY,
+  boxIdFromTags,
+  boxTags,
   isGpuKind,
   isManagedName,
   isNotFound,
@@ -219,16 +220,6 @@ function sizeFits(size: DoSize, gpu: boolean): boolean {
   return gpu || size.memory >= LINUX_MIN_MEMORY_MB;
 }
 
-function boxIdFromTags(tags: string[] | undefined): string | null {
-  const prefix = `${BOX_TAG_KEY}:`;
-  const tag = tags?.find((entry) => entry.startsWith(prefix));
-  return tag ? tag.slice(prefix.length) : null;
-}
-
-function tagsFor(request: ProviderCreateRequest): string[] {
-  return [BOX_TAG_KEY, ...Object.entries(request.tags).map(([key, value]) => `${key}:${value}`)];
-}
-
 async function deleteSshKey(credentials: ProviderCredentials, keyId: string, options: ProviderCallOptions): Promise<void> {
   await providerDelete(PROVIDER, `${API}/account/keys/${encodeURIComponent(keyId)}`, headers(credentials), options);
 }
@@ -335,7 +326,7 @@ export const digitaloceanAdapter: BoxProviderAdapter = {
             image,
             ssh_keys: [keyData.ssh_key.id],
             user_data: request.bootstrap.cloudInit,
-            tags: tagsFor(request),
+            tags: boxTags(request.tags, ":"),
             ipv6: true,
             monitoring: false,
             backups: false
@@ -398,7 +389,7 @@ export const digitaloceanAdapter: BoxProviderAdapter = {
     return droplets.map((droplet) => ({
       ref: { dropletId: droplet.id, region: droplet.region?.slug ?? null, sshKeyName: droplet.name },
       name: droplet.name,
-      boxId: managedBoxId(boxIdFromTags(droplet.tags), droplet.name),
+      boxId: managedBoxId(boxIdFromTags(droplet.tags, ":"), droplet.name),
       createdAt: isoTime(droplet.created_at),
       state: mapState(droplet.status)
     }));

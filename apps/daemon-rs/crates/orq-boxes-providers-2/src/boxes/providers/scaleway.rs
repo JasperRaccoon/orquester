@@ -44,7 +44,7 @@ use orq_boxes_providers_1::boxes::providers::price_tables::{
     SCALEWAY_BLOCK_EUR_PER_GB_HOUR, SCALEWAY_IPV4_EUR_PER_HOUR, eur_to_usd, round_usd,
 };
 use orq_boxes_providers_1::boxes::providers::vm_common::{
-    BOX_TAG_KEY, ProviderInputError, RegionalSizeBase, assert_kind, base_size_id, box_id_from_tags, is_gpu_kind, is_managed_name, items,
+    BOX_TAG_KEY, ProviderInputError, RegionalSizeBase, assert_kind, base_size_id, box_id_from_tags, box_tags, is_gpu_kind, is_managed_name, items,
     managed_box_id, number, offers_by_regional_price, read, ref_string, require_credential, sort_sizes, spread, validate_with,
 };
 use rt::abort::AbortSignal;
@@ -611,8 +611,7 @@ impl BoxProviderAdapter for ScalewayAdapter {
             Err(_) => None,
         };
         let image_id = resolve_image(credentials, zone, commercial_type, label, options).await?;
-        let tags: Vec<String> =
-            std::iter::once(BOX_TAG_KEY.to_owned()).chain(request.tags.iter().map(|(key, value)| format!("{key}={value}"))).collect();
+        let tags = box_tags(&request.tags, '=');
 
         let server_request = ProviderRequest {
             method: Some(ProviderMethod::Post),
@@ -768,7 +767,7 @@ impl BoxProviderAdapter for ScalewayAdapter {
                     ("zone", server.get("zone").cloned()),
                     ("volumeIds", Some(block_volume_ids(server).into())),
                 ]),
-                box_id: managed_box_id(box_id_from_tags(server.get("tags")), &name),
+                box_id: managed_box_id(box_id_from_tags(server.get("tags"), '='), &name),
                 name,
                 created_at: iso_time(server.get("creation_date"))?,
                 state: map_state(server.get("state")),
@@ -783,7 +782,7 @@ impl BoxProviderAdapter for ScalewayAdapter {
                         ("zone", Some(present(volume.get("zone")).cloned().unwrap_or_else(|| entry.zone.into()))),
                         ("volumeIds", Some(json!([volume.get("id")]))),
                     ]),
-                    box_id: managed_box_id(box_id_from_tags(volume.get("tags")), &name),
+                    box_id: managed_box_id(box_id_from_tags(volume.get("tags"), '='), &name),
                     name,
                     created_at: iso_time(volume.get("created_at"))?,
                     // Billing with no server: a live record holding it is destroyed, an orphan swept.

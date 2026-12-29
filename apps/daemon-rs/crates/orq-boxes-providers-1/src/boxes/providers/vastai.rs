@@ -25,8 +25,8 @@
 //! already carries. No ports are mapped; `orq-agent` dials out. The marker is the instance `label`
 //! (`orq-<boxId>`). Prices (`dph_total`) include the disk's storage.
 use super::gpu_common::{
-    GpuSizeLabelExtras, bearer, gone, gpu_size_label, hourly, iso_time, list, no_offers, num, object, provider_request_worded, shown, sort_by_price,
-    str, text_or_null, validate_with,
+    GpuSizeLabelExtras, bearer, gone, gpu_size_label, hourly, iso_time, list, no_offers, num, object, provider_request_worded, ref_field, shown,
+    sort_by_price, str, text_or_null, validate_with,
 };
 use super::http::{ProviderHttpError, ProviderMethod, ProviderRequest, ProviderResponse, box_id_from_instance_name};
 use super::vm_common::{RegionalSizeBase, base_size_id, offers_by_regional_price};
@@ -76,10 +76,6 @@ fn lowest_cuda() -> f64 {
 /// `HIGHEST_CUDA`: the floor every image runs on: what is listed with it can be rented with any of them.
 fn highest_cuda() -> f64 {
     VAST_IMAGES.iter().map(|image| image.min_cuda).fold(f64::NEG_INFINITY, f64::max)
-}
-
-fn headers(credentials: &ProviderCredentials) -> Result<IndexMap<String, String>> {
-    bearer(credentials, PROVIDER)
 }
 
 /// vast.ai error bodies are `{success, error, msg}`: `error` is a code (`auth_error`, `no_such_ask`), `msg` the sentence.
@@ -136,7 +132,7 @@ async fn search_offers(credentials: &ProviderCredentials, filters: SearchFilters
     let request = ProviderRequest {
         method: Some(ProviderMethod::Post),
         url: format!("{API}/v0/bundles/"),
-        headers: headers(credentials)?,
+        headers: bearer(credentials, PROVIDER)?,
         body: Some(vast_search_body(filters)),
         ..Default::default()
     };
@@ -158,10 +154,6 @@ fn instance_state(instance: &Value) -> ProviderInstanceState {
     }
 }
 
-fn instance_id(ref_: &ProviderInstanceRef) -> Result<f64> {
-    num(ref_.get("instanceId")).ok_or_else(|| Error::new(format!("{PROVIDER}: the box record has no instance id")))
-}
-
 /// vast.ai's no-longer-available offer answers (nothing was rented).
 fn offer_gone(error: &Error) -> bool {
     let Some(error) = error.downcast_ref::<ProviderHttpError>() else { return false };
@@ -171,7 +163,7 @@ fn offer_gone(error: &Error) -> bool {
 async fn show_instance(credentials: &ProviderCredentials, id: f64, options: &ProviderCallOptions) -> Result<Option<Value>> {
     let request = ProviderRequest {
         url: format!("{API}/v0/instances/{}/?owner=me", rt::num::to_string(id)),
-        headers: headers(credentials)?,
+        headers: bearer(credentials, PROVIDER)?,
         ok_statuses: vec![404],
         ..Default::default()
     };
@@ -229,7 +221,11 @@ impl BoxProviderAdapter for VastaiAdapter {
 
     async fn validate(&self, credentials: &ProviderCredentials, options: &ProviderCallOptions) -> Result<OkOrMessage> {
         validate_with(PROVIDER, &options.signal, async {
-            vast_request(ProviderRequest { url: format!("{API}/v0/users/current/"), headers: headers(credentials)?, ..Default::default() }, options).await
+            vast_request(
+                ProviderRequest { url: format!("{API}/v0/users/current/"), headers: bearer(credentials, PROVIDER)?, ..Default::default() },
+                options,
+            )
+            .await
         })
         .await
     }
@@ -309,7 +305,7 @@ impl BoxProviderAdapter for VastaiAdapter {
                 let request = ProviderRequest {
                     method: Some(ProviderMethod::Put),
                     url: format!("{API}/v0/asks/{}/", shown(offer.get("id"))),
-                    headers: headers(credentials)?,
+                    headers: bearer(credentials, PROVIDER)?,
                     body: Some(json!({
                         "client_id": "me",
                         "image": image,
@@ -357,7 +353,7 @@ impl BoxProviderAdapter for VastaiAdapter {
         ref_: &ProviderInstanceRef,
         options: &ProviderCallOptions,
     ) -> Result<ProviderInstanceStatus> {
-        let Some(instance) = show_instance(credentials, instance_id(ref_)?, options).await? else {
+        let Some(instance) = show_instance(credentials, ref_field(PROVIDER, num(ref_.get("instanceId")), "instance id")?, options).await? else {
             return Ok(gone("No longer exists in vast.ai"));
         };
         let message = str(instance.get("status_msg")).map(|message| str16::slice(message.split('\n').next().unwrap_or(""), 0, 200).into_owned());
@@ -370,12 +366,12 @@ impl BoxProviderAdapter for VastaiAdapter {
     }
 
     async fn destroy(&self, credentials: &ProviderCredentials, ref_: &ProviderInstanceRef, options: &ProviderCallOptions) -> Result<()> {
-        let id = instance_id(ref_)?;
+        let id = ref_field(PROVIDER, num(ref_.get("instanceId")), "instance id")?;
         // Destroying deletes the container disk; Orquester attaches no separate volumes.
         let request = ProviderRequest {
             method: Some(ProviderMethod::Delete),
             url: format!("{API}/v0/instances/{}/", rt::num::to_string(id)),
-            headers: headers(credentials)?,
+            headers: bearer(credentials, PROVIDER)?,
             body: Some(json!({})),
             ok_statuses: vec![404],
             ..Default::default()
@@ -397,7 +393,11 @@ impl BoxProviderAdapter for VastaiAdapter {
         loop {
             options.signal.throw_if_aborted()?;
             let after = token.map(|token| format!("&after_token={}", encode_uri_component(&token))).unwrap_or_default();
-            let request = ProviderRequest { url: format!("{API}/v1/instances/?limit=25{after}"), headers: headers(credentials)?, ..Default::default() };
+            let request = ProviderRequest {
+                url: format!("{API}/v1/instances/?limit=25{after}"),
+                headers: bearer(credentials, PROVIDER)?,
+                ..Default::default()
+            };
             let data = vast_request(request, options).await?.data;
             for instance in list(data.get("instances"), "instances")? {
                 let Some(label) = str(instance.get("label")).filter(|label| label.starts_with("orq-")) else { continue };

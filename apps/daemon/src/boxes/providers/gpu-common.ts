@@ -7,13 +7,24 @@
 import type { BoxGpuInfo } from "@orquester/api";
 
 import type { ProviderCallOptions, ProviderCredentials } from "../contracts.ts";
-import { ProviderHttpError, isAuthError, providerRequest } from "./http.ts";
+import { ProviderHttpError, abortableDelay, isAuthError, providerRequest } from "./http.ts";
 import type { ProviderRequest, ProviderResponse } from "./http.ts";
 
 /** A required credential field, trimmed; throws a plain message (never the value) when it is missing. */
 export function requireCredential(credentials: ProviderCredentials, field: string, provider: string): string {
   const value = credentials[field]?.trim();
   if (!value) throw new ProviderHttpError(provider, 401, `${provider}: the ${field} credential is not set`, null);
+  return value;
+}
+
+/** `Authorization: Bearer <apiKey>`. */
+export function bearer(credentials: ProviderCredentials, provider: string): Record<string, string> {
+  return { Authorization: `Bearer ${requireCredential(credentials, "apiKey", provider)}` };
+}
+
+/** What an adapter read of a box's stored instance ref; throws when the ref lacks it. */
+export function refField<T>(provider: string, value: T | null, what: string): T {
+  if (value === null) throw new Error(`${provider}: the box record has no ${what}`);
   return value;
 }
 
@@ -116,21 +127,7 @@ export async function pollUntil<T>(
     if (value !== null) return value;
     const wait = Math.min(1000 * 2 ** attempt, 10_000);
     if (Date.now() + wait > deadline) return null;
-    await new Promise<void>((resolve, reject) => {
-      if (options.signal.aborted) {
-        reject(options.signal.reason);
-        return;
-      }
-      const timer = setTimeout(() => {
-        options.signal.removeEventListener("abort", onAbort);
-        resolve();
-      }, wait);
-      const onAbort = (): void => {
-        clearTimeout(timer);
-        reject(options.signal.reason);
-      };
-      options.signal.addEventListener("abort", onAbort, { once: true });
-    });
+    await abortableDelay(wait, options.signal);
   }
 }
 

@@ -34,6 +34,7 @@ import {
   assertKind,
   base64,
   BOX_TAG_KEY,
+  boxTags,
   boxIdFromTags,
   isManagedName,
   isNotFound,
@@ -192,10 +193,6 @@ async function resolveOsId(credentials: ProviderCredentials, request: ProviderCr
   return match.id;
 }
 
-function tagsFor(request: ProviderCreateRequest): string[] {
-  return [BOX_TAG_KEY, ...Object.entries(request.tags).map(([key, value]) => `${key}=${value}`)];
-}
-
 export const vultrAdapter: BoxProviderAdapter = {
   id: "vultr",
   label: "Vultr",
@@ -284,7 +281,7 @@ export const vultrAdapter: BoxProviderAdapter = {
       os_id: osId,
       label: request.name,
       hostname: windows ? request.name.slice(0, 15) : request.name,
-      tags: tagsFor(request),
+      tags: boxTags(request.tags),
       enable_ipv6: true,
       backups: "disabled",
       activation_email: false

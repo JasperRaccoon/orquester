@@ -26,7 +26,6 @@ import type { BoxGpuInfo, BoxImageOffer, BoxKind, BoxRegionOffer, BoxSizeOffer }
 import type {
   BoxProviderAdapter,
   ProviderCallOptions,
-  ProviderCreateRequest,
   ProviderCreateResult,
   ProviderCredentials,
   ProviderInstanceRef,
@@ -42,6 +41,7 @@ import {
   assertKind,
   base64,
   BOX_TAG_KEY,
+  boxTags,
   baseSizeId,
   boxIdFromTags,
   isGpuKind,
@@ -237,10 +237,6 @@ function createdAt(value: string | undefined): string | null {
   return isoTime(/(Z|[+-]\d\d:?\d\d)$/.test(value) ? value : `${value}Z`);
 }
 
-function tagsFor(request: ProviderCreateRequest): string[] {
-  return [BOX_TAG_KEY, ...Object.entries(request.tags).map(([key, value]) => `${key}=${value}`)];
-}
-
 /** Required by the API when deploying an image; nobody logs in with it, so it is never stored. */
 function throwawayRootPassword(): string {
   return `${randomBytes(30).toString("base64url")}-Aa9`;
@@ -335,7 +331,7 @@ export const linodeAdapter: BoxProviderAdapter = {
           image: request.image ?? DEFAULT_IMAGE,
           root_pass: throwawayRootPassword(),
           authorized_keys: [request.sshPublicKey],
-          tags: tagsFor(request),
+          tags: boxTags(request.tags),
           metadata: { user_data: base64(request.bootstrap.cloudInit) },
           booted: true,
           backups_enabled: false

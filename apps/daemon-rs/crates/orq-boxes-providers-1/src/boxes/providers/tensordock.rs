@@ -16,8 +16,8 @@
 //! `any` for the cheapest location with that GPU at create time. Instances carry
 //! no tags: the marker is the instance name `orq-<boxId>`.
 use super::gpu_common::{
-    GpuSizeLabelExtras, bearer, gone, gpu_size_label, hourly, list, no_offers, num, object, present, shown, sort_by_price, str, text_or_null,
-    validate_with,
+    GpuSizeLabelExtras, bearer, gone, gpu_size_label, hourly, list, no_offers, num, object, present, ref_field, shown, sort_by_price, str,
+    text_or_null, validate_with,
 };
 use super::http::{ProviderMethod, ProviderRequest, box_id_from_instance_name, is_not_found, provider_delete, provider_request};
 use super::vm_common::{RegionalSizeBase, base_size_id, offers_by_regional_price};
@@ -66,10 +66,6 @@ pub fn tensordock_cloud_init(posix_script: &str) -> Value {
     })
 }
 
-fn headers(credentials: &ProviderCredentials) -> Result<IndexMap<String, String>> {
-    bearer(credentials, PROVIDER)
-}
-
 /// Whether a location can host the fixed box size with this GPU.
 fn fits(gpu: &Value) -> bool {
     let max = |key: &str| num(json::get(gpu, &["resources", key])).unwrap_or(f64::INFINITY);
@@ -80,7 +76,7 @@ fn fits(gpu: &Value) -> bool {
 }
 
 async fn list_locations(credentials: &ProviderCredentials, options: &ProviderCallOptions) -> Result<Vec<Value>> {
-    let request = ProviderRequest { url: format!("{API}/locations"), headers: headers(credentials)?, ..Default::default() };
+    let request = ProviderRequest { url: format!("{API}/locations"), headers: bearer(credentials, PROVIDER)?, ..Default::default() };
     let data = provider_request(PROVIDER, request, options).await?.data;
     let locations = list(json::get(&data, &["data", "locations"]), "locations")?;
     Ok(locations.iter().filter(|location| location["id"].is_string()).cloned().collect())
@@ -105,10 +101,6 @@ fn instance_state(status: Option<&Value>) -> ProviderInstanceState {
     } else {
         ProviderInstanceState::Pending
     }
-}
-
-fn instance_id(ref_: &ProviderInstanceRef) -> Result<&str> {
-    str(ref_.get("instanceId")).ok_or_else(|| Error::new(format!("{PROVIDER}: the box record has no instance id")))
 }
 
 /// The two list shapes the docs show: `data.instances[]` and `data.attributes.instances[]`.
@@ -168,7 +160,12 @@ impl BoxProviderAdapter for TensordockAdapter {
     async fn validate(&self, credentials: &ProviderCredentials, options: &ProviderCallOptions) -> Result<OkOrMessage> {
         // `/locations` answers 200 even without a token; `/instances` checks it.
         validate_with(PROVIDER, &options.signal, async {
-            provider_request(PROVIDER, ProviderRequest { url: format!("{API}/instances"), headers: headers(credentials)?, ..Default::default() }, options).await
+            provider_request(
+                PROVIDER,
+                ProviderRequest { url: format!("{API}/instances"), headers: bearer(credentials, PROVIDER)?, ..Default::default() },
+                options,
+            )
+            .await
         })
         .await
     }
@@ -279,7 +276,7 @@ impl BoxProviderAdapter for TensordockAdapter {
         let call = ProviderRequest {
             method: Some(ProviderMethod::Post),
             url: format!("{API}/instances"),
-            headers: headers(credentials)?,
+            headers: bearer(credentials, PROVIDER)?,
             body: Some(body),
             attempts: Some(1),
             timeout_ms: Some(90_000),
@@ -304,8 +301,8 @@ impl BoxProviderAdapter for TensordockAdapter {
     ) -> Result<ProviderInstanceStatus> {
         let read = async {
             let request = ProviderRequest {
-                url: format!("{API}/instances/{}", encode_uri_component(instance_id(ref_)?)),
-                headers: headers(credentials)?,
+                url: format!("{API}/instances/{}", encode_uri_component(ref_field(PROVIDER, str(ref_.get("instanceId")), "instance id")?)),
+                headers: bearer(credentials, PROVIDER)?,
                 ..Default::default()
             };
             let data = provider_request(PROVIDER, request, options).await?.data;
@@ -327,11 +324,12 @@ impl BoxProviderAdapter for TensordockAdapter {
 
     async fn destroy(&self, credentials: &ProviderCredentials, ref_: &ProviderInstanceRef, options: &ProviderCallOptions) -> Result<()> {
         // Deleting the VM deletes its disk; nothing else is created. 404 = already gone.
-        provider_delete(PROVIDER, format!("{API}/instances/{}", encode_uri_component(instance_id(ref_)?)), headers(credentials)?, options).await
+        let id = ref_field(PROVIDER, str(ref_.get("instanceId")), "instance id")?;
+        provider_delete(PROVIDER, format!("{API}/instances/{}", encode_uri_component(id)), bearer(credentials, PROVIDER)?, options).await
     }
 
     async fn list_managed(&self, credentials: &ProviderCredentials, options: &ProviderCallOptions) -> Result<Vec<ProviderManagedInstance>> {
-        let request = ProviderRequest { url: format!("{API}/instances"), headers: headers(credentials)?, ..Default::default() };
+        let request = ProviderRequest { url: format!("{API}/instances"), headers: bearer(credentials, PROVIDER)?, ..Default::default() };
         let data = provider_request(PROVIDER, request, options).await?.data;
         let mut managed = vec![];
         for instance in listed_instances(&data) {

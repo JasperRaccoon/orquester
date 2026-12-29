@@ -14,8 +14,7 @@
 import { createHash } from "node:crypto";
 
 import type { ProviderCallOptions } from "../contracts.ts";
-import { providerErrorMessage, providerRequest, ProviderHttpError } from "../providers/http.ts";
-import { abortableDelay } from "../providers/vm-common.ts";
+import { abortableDelay, providerErrorMessage, providerRequest, ProviderHttpError } from "../providers/http.ts";
 import {
   BLACKSMITH_CONTROL_REPO_NAME,
   BLACKSMITH_DEVICE_CACHE_WORKFLOW_PATH,
