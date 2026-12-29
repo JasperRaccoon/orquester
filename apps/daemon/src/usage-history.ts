@@ -15,7 +15,7 @@
 
 import { realpathSync } from "node:fs";
 import { readFile, rename } from "node:fs/promises";
-import { isAbsolute, relative, resolve, sep } from "node:path";
+import { relative, resolve, sep } from "node:path";
 
 import type {
   UsageHistoryBucket,
@@ -39,7 +39,7 @@ import {
 } from "@orquester/config";
 
 import { writeFileAtomic } from "./agent-hooks.ts";
-import { exists } from "./path-probes.ts";
+import { exists, isInside } from "./path-probes.ts";
 import { canonicalModel, overrideFor, priceSlice, resolvePricingKey } from "./usage-pricing.ts";
 import { HOUR_MS, type UsageRecord, type UsageRecordSource } from "./usage-records.ts";
 
@@ -159,7 +159,7 @@ function startOfDay(zone: Zone, day: string): number {
 /** "<workspace>/<project>" when `cwd` lies two or more segments under `root`, else null. */
 function projectUnder(root: string, cwd: string): string | null {
   const rel = relative(root, cwd);
-  if (!rel || rel.startsWith("..") || isAbsolute(rel)) return null;
+  if (!rel || !isInside(root, cwd)) return null;
   const segments = rel.split(sep);
   return segments.length >= 2 ? `${segments[0]}/${segments[1]}` : null;
 }

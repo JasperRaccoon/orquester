@@ -1,5 +1,5 @@
 //! Port of apps/daemon/src/mcp/addressing.test.ts
-use super::{CanonicalProject, FixedRoots, PathClass, ProjectRef, caller_host_path, canonical_project, classify_path, resolve_project};
+use super::{CanonicalProject, FixedRoots, PathClass, ProjectRef, caller_host_path, canonical_project, classify_path, project_names_for, resolve_project};
 use orq_api_5::api_pkg::{BoxOs, box_path_map_for, host_to_box_path};
 use orq_api_agent_chat_13::api_pkg::agent_chat::RuntimeMode;
 use orq_mcp_1::mcp::errors::ToolError;
@@ -92,6 +92,15 @@ async fn a_windows_box_chats_project_path_resolves_as_its_host_path() {
     }
     assert_eq!(s.refusal("D:\\acme\\api", Some(&windows)).await.code, "PERMISSION_DENIED");
     assert_eq!(s.refusal(&boxed, Some(&host)).await.code, "PROJECT_NOT_FOUND");
+}
+
+/// "a directory under the root whose name begins with two dots is inside it; the root's parent is not"
+#[test]
+fn a_directory_whose_name_begins_with_two_dots_is_inside_the_root() {
+    for (path, workspace, name) in [("/w/..cache/api", Some("..cache"), Some("api")), ("/w/../x/y", None, None), ("/x", None, None)] {
+        let names = project_names_for(path, "/w");
+        assert_eq!((names.workspace.as_deref(), names.name.as_deref()), (workspace, name), "{path}");
+    }
 }
 
 /// "missing project, bad names and escapes are refused with codes"

@@ -51,7 +51,7 @@ pub struct RepoResolverDeps {
 /// `<workspaces_dir>/<ws>/<project>` → `<ws>`; `None` for any other shape.
 fn workspace_of_project(workspaces_dir: &str, project_path: &str) -> Option<String> {
     let rel = path::relative(workspaces_dir, project_path);
-    if rel.is_empty() || rel.starts_with("..") || path::is_absolute(&rel) {
+    if rel.is_empty() || !path::is_inside(workspaces_dir, project_path) {
         return None;
     }
     let parts: Vec<&str> = rel.split(path::SEP).filter(|part| !part.is_empty()).collect();

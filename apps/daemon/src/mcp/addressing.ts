@@ -3,6 +3,7 @@ import { basename, isAbsolute, join, posix, relative, resolve, sep, win32 } from
 import { boxToHostPath, hostToBoxPath } from "@orquester/api";
 import { isValidName } from "@orquester/config";
 import { assertInsideFsRoot, FsSandboxError } from "@orquester/config/fs";
+import { isInside } from "../path-probes.ts";
 import type { ScopeContext, ToolCaller } from "./catalog/contract.ts";
 import { ToolError } from "./errors.ts";
 import { clipText, MAX_ECHO_CHARS } from "./result.ts";
@@ -12,16 +13,16 @@ export interface ProjectRef { workspace: string | null; name: string | null; pat
 /** `<workspacesDir>/<ws>/<name>[/…]` → names; anything else → nulls. */
 export function projectNamesFor(projectPath: string, workspacesDir: string): ProjectRef {
   const rel = relative(workspacesDir, projectPath);
-  if (!rel || rel.startsWith("..") || isAbsolute(rel)) return { workspace: null, name: null, path: projectPath };
+  if (!rel || !isInside(workspacesDir, projectPath)) return { workspace: null, name: null, path: projectPath };
   const [workspace, name] = rel.split(sep);
   if (!workspace || !name) return { workspace: null, name: null, path: projectPath };
   return { workspace, name, path: projectPath };
 }
 
 /** Why a directory projectNamesFor names nothing in is not a project: it is the root, one workspace, or outside the root. */
-function notAProject(raw: string, rel: string): string {
-  if (!rel) return `"${raw}" is the workspaces root, not a project.`;
-  if (rel.startsWith("..") || isAbsolute(rel)) return `"${raw}" is not inside a workspace.`;
+function notAProject(raw: string, path: string, workspacesDir: string): string {
+  if (path === resolve(workspacesDir)) return `"${raw}" is the workspaces root, not a project.`;
+  if (!isInside(workspacesDir, path)) return `"${raw}" is not inside a workspace.`;
   return `"${raw}" is a workspace, not a project.`;
 }
 
@@ -59,7 +60,7 @@ export async function resolveProject(api: { fsRoot: string; workspacesDir: strin
   }
   if (!(await isDirectory(path))) throw new ToolError("PROJECT_NOT_FOUND", `No project directory at "${raw}". Use list_projects.`);
   const names = projectNamesFor(path, api.workspacesDir);
-  if (!names.workspace || !names.name) throw new ToolError("PROJECT_NOT_FOUND", `${notAProject(raw, relative(api.workspacesDir, path))} Pass "<workspace>/<project>" (list_projects names them).`);
+  if (!names.workspace || !names.name) throw new ToolError("PROJECT_NOT_FOUND", `${notAProject(raw, path, api.workspacesDir)} Pass "<workspace>/<project>" (list_projects names them).`);
   // A project is exactly `<workspacesDir>/<ws>/<name>`: a deeper directory would hand the
   // daemon a projectPath that no session carries.
   if (path !== join(api.workspacesDir, names.workspace, names.name)) {
@@ -142,7 +143,7 @@ export async function canonicalProject(api: { fsRoot: string; workspacesDir: str
   const [canonical, root] = await Promise.all([realPathInSandbox(api, projectPath), canonicalWorkspacesDir(api)]);
   if (canonical === null) return null;
   const rel = relative(root, canonical);
-  if (!rel || rel.startsWith("..") || isAbsolute(rel)) return null;
+  if (!rel || !isInside(root, canonical)) return null;
   const parts = rel.split(sep);
   if (parts.length !== 2 || !isValidName(parts[0]) || !isValidName(parts[1])) return null;
   if (!(await isDirectory(canonical))) return null;
@@ -193,7 +194,7 @@ export async function classifyPath(api: { fsRoot: string; workspacesDir: string 
   }
   const root = await canonicalWorkspacesDir(api);
   const rel = relative(root, real);
-  if (!rel || rel.startsWith("..") || isAbsolute(rel)) return { kind: "outside", path: real };
+  if (!rel || !isInside(root, real)) return { kind: "outside", path: real };
   const [workspace, name] = rel.split(sep);
   if (!isValidName(workspace) || !isValidName(name)) return { kind: "outside", path: real };
   // A project is a DIRECTORY: a file beside the projects (`<ws>/notes.txt`) is no project.

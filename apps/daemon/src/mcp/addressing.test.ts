@@ -4,7 +4,7 @@ import { mkdtemp,mkdir,rm,symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { boxPathMapFor, hostToBoxPath } from "@orquester/api";
-import { resolveProject } from "./addressing.ts";
+import { projectNamesFor, resolveProject } from "./addressing.ts";
 import type { ThreadCaller } from "./catalog/contract.ts";
 import { testCaller } from "./catalog/approval-double.ts";
 
@@ -40,6 +40,13 @@ test("a Windows box chat's C:\\orq\\… or /c/orq/… project path resolves as i
   }
   await assert.rejects(resolveProject(s.api, "D:\\acme\\api", windows), (e: { code: string }) => e.code === "PERMISSION_DENIED");
   await assert.rejects(resolveProject(s.api, boxed, host), (e: { code: string }) => e.code === "PROJECT_NOT_FOUND");
+});
+
+test("a directory under the root whose name begins with two dots is inside it; the root's parent is not", () => {
+  const names = (path: string) => { const { workspace, name } = projectNamesFor(path, "/w"); return [workspace, name]; };
+  assert.deepEqual(names("/w/..cache/api"), ["..cache", "api"]);
+  assert.deepEqual(names("/w/../x/y"), [null, null]);
+  assert.deepEqual(names("/x"), [null, null]);
 });
 
 test("missing project, bad names and escapes are refused with codes", async (t) => {

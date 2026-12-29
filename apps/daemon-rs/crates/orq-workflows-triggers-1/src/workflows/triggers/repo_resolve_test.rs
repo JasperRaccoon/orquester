@@ -100,6 +100,10 @@ async fn repo_kind_project_of_an_existing_project() {
     assert_eq!(app, found("https://github.com/o/app.git", Some("acc-team")));
     let lib = resolve(existing("b", &format!("{WS}/solo/lib")), project()).await.unwrap();
     assert_eq!(lib, found("git@github.com:o/lib.git", None));
+    // A name that begins with two dots is still below the workspaces root.
+    let dotted = resolver(&[("..team/app", "https://github.com/o/app.git")], &[]);
+    let app = dotted(existing("e", &format!("{WS}/..team/app")), project()).await.unwrap();
+    assert_eq!(app, found("https://github.com/o/app.git", None));
     // No origin, or a path outside the workspaces layout: nothing to watch.
     assert_eq!(resolve(existing("c", &format!("{WS}/team/norigin")), project()).await.unwrap(), None);
     assert_eq!(resolve(existing("d", "/tmp/x/y"), project()).await.unwrap(), None);

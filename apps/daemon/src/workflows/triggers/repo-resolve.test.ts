@@ -52,6 +52,12 @@ test("repo kind project: an existing project's origin + its workspace's account"
     url: "git@github.com:o/lib.git",
     accountId: null
   });
+  // A name that begins with two dots is still below the workspaces root.
+  const dotted = resolver({ [`${WS}/..team/app`]: "https://github.com/o/app.git" }, {});
+  assert.deepEqual(await dotted(workflow("e", [], { project: { kind: "existing", projectPath: `${WS}/..team/app` } }), { kind: "project" }), {
+    url: "https://github.com/o/app.git",
+    accountId: null
+  });
   // No origin, or a path outside the workspaces layout: nothing to watch.
   assert.equal(await resolve(workflow("c", [], { project: { kind: "existing", projectPath: `${WS}/team/norigin` } }), { kind: "project" }), null);
   assert.equal(await resolve(workflow("d", [], { project: { kind: "existing", projectPath: "/tmp/x/y" } }), { kind: "project" }), null);

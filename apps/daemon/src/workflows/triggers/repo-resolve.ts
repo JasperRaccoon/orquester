@@ -6,9 +6,10 @@
 //                          a temp workflow: its clone URL + that workspace's account;
 //                          a temp workflow that starts empty has no repository → null.
 
-import { isAbsolute, relative, sep } from "node:path";
+import { relative, sep } from "node:path";
 import type { GitRepoRef } from "@orquester/config";
 import type { Workflow } from "@orquester/api";
+import { isInside } from "../../path-probes.ts";
 
 export interface ResolvedRepo {
   url: string;
@@ -28,7 +29,7 @@ export interface RepoResolverDeps {
 /** `<workspacesDir>/<ws>/<project>` → `<ws>`; null for any other shape. */
 function workspaceOfProject(workspacesDir: string, projectPath: string): string | null {
   const rel = relative(workspacesDir, projectPath);
-  if (!rel || rel.startsWith("..") || isAbsolute(rel)) return null;
+  if (!rel || !isInside(workspacesDir, projectPath)) return null;
   const parts = rel.split(sep).filter((part) => part.length > 0);
   return parts.length === 2 && parts.every((part) => part !== "." && part !== "..") ? parts[0]! : null;
 }

@@ -23,7 +23,7 @@ pub(super) fn is_hashed_web_asset(rel: &str) -> bool {
 pub(super) fn fallback_asset_allowed(fallback_root: &str, pathname: &str) -> bool {
     let Ok(real) = sync::realpath(&path::join(&[fallback_root, pathname])) else { return false };
     let rel = path::relative(fallback_root, &real);
-    if rel.is_empty() || rel.starts_with("..") || rel.starts_with('/') || !sync::stat(&real).is_ok_and(|stats| stats.is_file()) {
+    if rel.is_empty() || !path::is_inside(fallback_root, &real) || !sync::stat(&real).is_ok_and(|stats| stats.is_file()) {
         return false;
     }
     is_hashed_web_asset(&rel)

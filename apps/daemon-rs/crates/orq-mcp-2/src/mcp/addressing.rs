@@ -10,7 +10,7 @@ use orq_mcp_1::mcp::errors::ToolError;
 use orq_mcp_1::mcp::result::{MAX_ECHO_CHARS, clip_text};
 use orq_mcp_1::mcp::todo_tools::is_directory;
 use orq_mcp_catalog_1::mcp::catalog::contract::{ScopeContext, ThreadCaller};
-use rt::path::{basename, is_absolute, join, relative, resolve, win32};
+use rt::path::{basename, is_absolute, is_inside, join, relative, resolve, win32};
 use rt::{path, re, str16};
 use serde::{Deserialize, Serialize};
 
@@ -60,18 +60,13 @@ pub struct ProjectRef {
 pub fn project_names_for(project_path: &str, workspaces_dir: &str) -> ProjectRef {
     let none = || ProjectRef { workspace: None, name: None, path: project_path.to_owned() };
     let rel = relative(workspaces_dir, project_path);
-    if is_not_below(&rel) {
+    if rel.is_empty() || !is_inside(workspaces_dir, project_path) {
         return none();
     }
     match first_two(&rel) {
         (workspace, name) if workspace.is_empty() || name.is_empty() => none(),
         (workspace, name) => ProjectRef { workspace: Some(workspace.to_owned()), name: Some(name.to_owned()), path: project_path.to_owned() },
     }
-}
-
-/// `!rel || rel.startsWith("..") || isAbsolute(rel)`: the root itself, or outside it (or an entry of it named `..something`).
-fn is_not_below(rel: &str) -> bool {
-    rel.is_empty() || rel.starts_with("..") || is_absolute(rel)
 }
 
 /// `const [workspace, name] = rel.split(sep)`; "" for a missing one, which no caller takes for a name.
@@ -81,11 +76,11 @@ fn first_two(rel: &str) -> (&str, &str) {
 }
 
 /// Why a directory [`project_names_for`] names nothing in is not a project: it is the root, one workspace, or outside the root.
-fn not_a_project(raw: &str, rel: &str) -> String {
-    if rel.is_empty() {
+fn not_a_project(raw: &str, path: &str, workspaces_dir: &str) -> String {
+    if path == resolve(&[workspaces_dir]) {
         return format!("\"{raw}\" is the workspaces root, not a project.");
     }
-    if rel.starts_with("..") || is_absolute(rel) {
+    if !is_inside(workspaces_dir, path) {
         return format!("\"{raw}\" is not inside a workspace.");
     }
     format!("\"{raw}\" is a workspace, not a project.")
@@ -123,7 +118,7 @@ pub async fn resolve_project(api: &(impl AddressingRoots + ?Sized), input: &str,
     }
     let names = project_names_for(&path, &api.workspaces_dir());
     let (Some(workspace), Some(name)) = (&names.workspace, &names.name) else {
-        let why = not_a_project(raw, &relative(&api.workspaces_dir(), &path));
+        let why = not_a_project(raw, &path, &api.workspaces_dir());
         return not_found(format!("{why} Pass \"<workspace>/<project>\" (list_projects names them)."));
     };
     // A project is exactly `<workspacesDir>/<ws>/<name>`: a deeper directory would hand the daemon a project path that no
@@ -211,7 +206,7 @@ pub async fn canonical_project(api: &(impl AddressingRoots + ?Sized), project_pa
     let (canonical, root) = futures::join!(real_path_in_sandbox(api, project_path), canonical_workspaces_dir(api));
     let canonical = canonical?;
     let rel = relative(&root, &canonical);
-    if is_not_below(&rel) {
+    if rel.is_empty() || !is_inside(&root, &canonical) {
         return None;
     }
     let (workspace, name) = match rel.split('/').collect::<Vec<_>>()[..] {
@@ -273,7 +268,7 @@ pub async fn classify_path(api: &(impl AddressingRoots + ?Sized), raw_path: &str
     let Ok(real) = assert_inside_fs_root(&api.fs_root(), &resolved).await else { return PathClass::Outside { path: resolved } };
     let root = canonical_workspaces_dir(api).await;
     let rel = relative(&root, &real);
-    if is_not_below(&rel) {
+    if rel.is_empty() || !is_inside(&root, &real) {
         return PathClass::Outside { path: real };
     }
     let (workspace, name) = first_two(&rel);

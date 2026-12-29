@@ -207,7 +207,7 @@ fn wall(zone: &DateTimeFormat, ms: i64) -> (Day, i64) {
 /// "<workspace>/<project>" when `cwd` lies two or more segments under `root`.
 fn project_under(root: &str, cwd: &str) -> Option<String> {
     let rel = path::relative(root, cwd);
-    if rel.is_empty() || rel.starts_with("..") || path::is_absolute(&rel) {
+    if rel.is_empty() || !path::is_inside(root, cwd) {
         return None;
     }
     let mut segments = rel.split('/');
