@@ -78,7 +78,7 @@ import { readSkillFiles } from "../agent-profile/infra/markdown-items.ts";
 import { copyEntry, copyTree, isMissing } from "../agent-profile/infra/tree.ts";
 import type { PortableMcpServer } from "../agent-profile/adapters/types.ts";
 import { errorText } from "../error-text.ts";
-import { isFile } from "../path-probes.ts";
+import { isFile, lexists } from "../path-probes.ts";
 import { SessionProfileError, sessionProfileErrors as errors } from "./errors.ts";
 import { CHECKOUT_ENTRY, PLUGIN_TREE_CAPS, SKILL_TREE_CAPS, measureTree, normalizeProfileModes, type ZipEntry } from "./files.ts";
 import { PROFILE_DIR_MODE, PROFILE_FILE_MODE, profileLayout, type ProfileLayout } from "./layout.ts";
@@ -395,7 +395,7 @@ export class SessionProfileStore {
       const copy = profileLayout(into);
       const documents = new Map<string, { frontmatter: Record<string, unknown>; body: string }>();
       const copyDir = async (src: string, dest: string): Promise<void> => {
-        if ((await lstat(src).catch(() => null)) === null) return;
+        if (!(await lexists(src))) return;
         await copyTree(src, dest, { refuseSymlinks: true });
       };
       for (const itemId of new Set(itemIds)) {
@@ -782,7 +782,7 @@ export class SessionProfileStore {
         const target = profileLayout(tmp);
         const from = profileLayout(dir);
         const copy = async (src: string, dest: string): Promise<void> => {
-          if ((await lstat(src).catch(() => null)) === null) return;
+          if (!(await lexists(src))) return;
           await mkdir(join(dest, ".."), { recursive: true, mode: PROFILE_DIR_MODE });
           await copyTree(src, dest, { refuseSymlinks: true });
         };

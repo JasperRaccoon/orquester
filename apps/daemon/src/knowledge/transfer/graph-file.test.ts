@@ -15,6 +15,7 @@ import {
 } from "@orquester/config";
 
 import { parseKnowledgeCollectionsConfig } from "@orquester/config";
+import { exists } from "../../path-probes.ts";
 import { parseEntryFile } from "../store/entry-file.ts";
 import { KnowledgeError } from "../store/errors.ts";
 import { peekGraphFile, unpackGraphFile, writeGraphFile } from "./graph-file.ts";
@@ -211,7 +212,7 @@ test("a graph's file holds the graph and nothing of its server: no chat, run, wo
 test("a graph with a linking run recorded is not exported; one whose concept graph was never finished exports its documents only", async (t) => {
   const busy = await sourceGraph(t, { currentRun: { id: "kr_2", mode: "update", startedAt: NOW.toISOString(), session: SESSION, entryIds: [ENTRY_B], entryHashes: {}, tasks: 0, tokensIn: 0, tokensOut: 0, pid: null, pidStartTime: null } });
   await assert.rejects(exported(busy), (error) => error instanceof KnowledgeError && error.code === "KNOWLEDGE_BUSY" && /once linking has finished/.test(error.message));
-  assert.equal(await stat(join(busy.root, "legal.zip")).then(() => true, () => false), false, "no half-written file is left");
+  assert.equal(await exists(join(busy.root, "legal.zip")), false, "no half-written file is left");
 
   const unlinked = await sourceGraph(t, { session: null, pendingEntryIds: [ENTRY_B] });
   // As a rebuild that failed before any concept graph was finished left it.
@@ -235,7 +236,7 @@ test("a graph whose entries cannot be listed is not exported", async (t) => {
   await rm(join(source.graphDir, "entries"), { recursive: true });
   await writeFile(join(source.graphDir, "entries"), "not a directory");
   await assert.rejects(exported(source), { code: "ENOTDIR" });
-  assert.equal(await stat(join(source.root, "legal.zip")).then(() => true, () => false), false, "no file without its documents is left");
+  assert.equal(await exists(join(source.root, "legal.zip")), false, "no file without its documents is left");
 });
 
 test("a graph file unpacks into a graph directory ready for its record: the same documents and concept graph, private files, nothing that ties it to another server", async (t) => {
@@ -372,7 +373,7 @@ test("anything that is not a graph file this build reads refuses the whole file 
     const dir = join(source.root, `refused-${index}`);
     const file = await zipOf(join(source.root, `refused-${index}.zip`), item.files);
     await assert.rejects(unpackGraphFile({ file, dir, now: NOW }), refusal(item.says), item.name);
-    assert.equal(await stat(dir).then(() => true, () => false), false, `${item.name}: nothing is left unpacked`);
+    assert.equal(await exists(dir), false, `${item.name}: nothing is left unpacked`);
   }
   const notZip = join(source.root, "notes.zip");
   await writeFile(notZip, "these are my notes");

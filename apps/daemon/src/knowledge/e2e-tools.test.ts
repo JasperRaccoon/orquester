@@ -64,6 +64,7 @@ import { InjectDaemonApi } from "../mcp/daemon-api.ts";
 import { executeToolCall } from "../mcp/executor.ts";
 import { chatSummary } from "../mcp/fixtures.ts";
 import { FakeDaemonApi } from "../mcp/testing.ts";
+import { exists } from "../path-probes.ts";
 import { SessionProfileService } from "../session-profiles/service.ts";
 import { SessionProfileStore } from "../session-profiles/store.ts";
 import { KNOWLEDGE_WORKER_TOOLS } from "../session-tools/manifest.ts";
@@ -713,7 +714,7 @@ test("several graphs end to end: a private graph exists only for the chats whose
 
   // --- deleting a graph removes that graph only -----------------------------------------------------
   assert.equal((await h.user("DELETE", knowledgeRoutes.graphItem(legal.id))).status, 204);
-  assert.equal(await stat(knowledgeGraphDir(h.appdir, legal.id)).then(() => true, () => false), false);
+  assert.equal(await exists(knowledgeGraphDir(h.appdir, legal.id)), false);
   assert.deepEqual((await graphsOf()).graphs.map((graph) => graph.name), ["Main"]);
   assert.deepEqual(await entriesOf(), [copyId, mainId].sort(), "the other graph is untouched");
   assert.ok((await readdir(knowledgeGraphPluginDir(h.appdir))).includes("entries"));

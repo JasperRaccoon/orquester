@@ -14,7 +14,7 @@
 // `@orquester/config`.
 
 import { realpathSync } from "node:fs";
-import { access, readFile, rename } from "node:fs/promises";
+import { readFile, rename } from "node:fs/promises";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 
 import type {
@@ -39,6 +39,7 @@ import {
 } from "@orquester/config";
 
 import { writeFileAtomic } from "./agent-hooks.ts";
+import { exists } from "./path-probes.ts";
 import { canonicalModel, overrideFor, priceSlice, resolvePricingKey } from "./usage-pricing.ts";
 import { HOUR_MS, type UsageRecord, type UsageRecordSource } from "./usage-records.ts";
 
@@ -250,7 +251,7 @@ export class UsageHistory {
   /** Rename the file to `<base><suffix>`, or to `<base>-<n><suffix>` when that is taken: never over another backup. */
   private async moveAside(base: string, why: string, suffix = ""): Promise<void> {
     let to = `${base}${suffix}`;
-    for (let n = 1; await access(to).then(() => true, () => false); n++) to = `${base}-${n}${suffix}`;
+    for (let n = 1; await exists(to); n++) to = `${base}-${n}${suffix}`;
     try {
       await rename(this.opts.path, to);
       this.opts.logger?.warn(`usage history: ${this.opts.path} ${why}; moved aside to ${to}, starting empty`);

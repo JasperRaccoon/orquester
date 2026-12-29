@@ -9,6 +9,7 @@ import { after, test } from "node:test";
 import { deviceProfile, type DevicesVphoneHostSettings } from "@orquester/api";
 import type { StoredDeviceLease } from "@orquester/config";
 
+import { exists } from "../../../path-probes.ts";
 import { isDeviceError } from "../../errors.ts";
 import { deviceHostSummary, type DeviceHostProgress } from "../../host.ts";
 import { testLease } from "../../testing.ts";
@@ -224,7 +225,7 @@ test("released while the Mac is offline, or a delete that failed: a tombstone (n
   assert.deepEqual(JSON.parse(await readFile(record, "utf8")), { name: "orq-lease8", procId: "vphone-orq-lease8", released: true });
 
   // The next check deletes it, and the tombstone goes.
-  const deleted = until(host, async () => !(await stat(record).then(() => true, () => false)));
+  const deleted = until(host, async () => !(await exists(record)));
   deleteWorks = true;
   await host.refreshReadiness();
   await deleted;
@@ -262,7 +263,7 @@ test("a daemon that died during a boot deletes its VM after the restart", async 
   const left = join(copy, "state", "orq-lease6.json");
   await writeFile(left, await readFile(record));
   const { host, mac } = await setup({}, {}, [], copy);
-  await until(host, async () => !(await stat(left).then(() => true, () => false)));
+  await until(host, async () => !(await exists(left)));
   assert.ok(cliCalls(mac).includes("vm delete orq-lease6 --force"));
   boot.abort();
   await assert.rejects(booting);
@@ -277,7 +278,7 @@ test("a state file that is not JSON does not keep the released clones after it",
   const released = ["orq-b", "orq-c", "orq-d"].map((name) => join(dir, "state", `${name}.json`));
   for (const path of released) await writeFile(path, JSON.stringify({ released: true }));
   const { host, logs } = await setup({}, {}, [], dir);
-  await until(host, async () => (await Promise.all(released.map((path) => stat(path).then(() => false, () => true)))).every(Boolean));
+  await until(host, async () => (await Promise.all(released.map(exists))).every((there) => !there));
   await stat(bad);
   assert.ok(!logs.join("\n").includes("ssss"), "the log does not quote the file");
 });
