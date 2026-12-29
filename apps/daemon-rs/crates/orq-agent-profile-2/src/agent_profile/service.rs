@@ -31,7 +31,7 @@ use indexmap::{IndexMap, IndexSet};
 use orq_agent_profile_1::agent_profile::convert::ProfileConverter;
 use orq_agent_profile_1::agent_profile::import::{ProfileImportTake, ProfileImports};
 use orq_agent_profile_1::agent_profile::preview_reads::{
-    InstalledPluginRead, plugin_provides_of, read_git_commit, read_installed_plugin, read_preview_tree,
+    InstalledPluginRead, plugin_provides_of, read_installed_plugin, read_preview_tree,
 };
 use orq_agent_profile_adapters_2::agent_profile::adapters::claude::plugins::plugin_name;
 use orq_agent_profile_infra_1::agent_profile::adapters::types::{
@@ -53,6 +53,7 @@ use orq_api_5::api_pkg::{
 };
 use orq_root_1::keyed_queue::KeyedQueue;
 use orq_root_3::broadcaster::EventPublisher;
+use orq_root_5::build_info::read_git_commit;
 use orq_session_profiles_2::session_profiles::imports::SessionProfileGlobalConfig;
 use rt::console::Logger;
 use rt::date::Date;
@@ -498,7 +499,7 @@ impl AgentProfileService {
         };
         let location = location.await?;
         if let Some(dir) = &location.marketplace_dir {
-            head.commit = read_git_commit(dir).await;
+            head.commit = read_git_commit(dir);
         }
         head.version = location.version;
         let dir = match location.source {

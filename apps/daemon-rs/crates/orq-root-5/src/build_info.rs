@@ -90,6 +90,10 @@ pub fn read_git_commit(root: &str) -> Option<String> {
     }
     let found = re!(r"^ref:\s*(\S+)$").exec(head)?;
     let name = found.str(1);
+    // A checkout may be someone else's (a marketplace, an import): its HEAD never leads out of the git dir.
+    if name.contains("..") {
+        return None;
+    }
     // A linked worktree keeps its own HEAD; branches live in the main repository's git dir.
     let common = git_common_dir_of(&git_dir);
     let dirs = if common == git_dir { vec![git_dir] } else { vec![git_dir, common] };

@@ -18,7 +18,7 @@ import { codexMarketplaceRoot, codexPluginLocation } from "./adapters/codex/inde
 import { ProfileImportStore } from "./import.ts";
 import { AgentProfileService } from "./service.ts";
 import { FakeProfileAdapter, fakeItem } from "./testing.ts";
-import { pluginProvidesOf, readGitCommit, readInstalledPlugin, readPreviewTree } from "./preview-reads.ts";
+import { pluginProvidesOf, readInstalledPlugin, readPreviewTree } from "./preview-reads.ts";
 import { registerAgentProfileRoutes, type AgentProfileRouteDeps } from "./routes.ts";
 
 const sha = (data: string | Buffer) => createHash("sha256").update(data).digest("hex");
@@ -72,23 +72,6 @@ test("readPreviewTree: a binary larger than the text cap is listed with its hash
     { path: "assets/logo.png", size: image.length, sha256: sha(image), flag: "binary" },
     { path: "z.txt", size: 4, sha256: sha("text"), text: "text" }
   ]);
-});
-
-test("readGitCommit: a symbolic HEAD through loose and packed refs, a detached HEAD, a worktree's .git file; null elsewhere", async (t) => {
-  const root = await tempDir(t);
-  const a = "a".repeat(40);
-  const b = "b".repeat(40);
-  await write(join(root, "loose", ".git", "HEAD"), "ref: refs/heads/main\n");
-  await write(join(root, "loose", ".git", "refs", "heads", "main"), `${a}\n`);
-  await write(join(root, "packed", ".git", "HEAD"), "ref: refs/heads/main\n");
-  await write(join(root, "packed", ".git", "packed-refs"), `# pack-refs with: peeled\n${b} refs/heads/main\n`);
-  await write(join(root, "detached", ".git", "HEAD"), `${b}\n`);
-  await write(join(root, "wt", ".git"), `gitdir: ${join(root, "loose", ".git")}\n`);
-  assert.equal(await readGitCommit(join(root, "loose")), a);
-  assert.equal(await readGitCommit(join(root, "packed")), b);
-  assert.equal(await readGitCommit(join(root, "detached")), b);
-  assert.equal(await readGitCommit(join(root, "wt")), a);
-  assert.equal(await readGitCommit(join(root, "nothing")), null);
 });
 
 test("pluginProvidesOf and claudePluginSource: what a plugin ships, and where it lives in its marketplace", async (t) => {

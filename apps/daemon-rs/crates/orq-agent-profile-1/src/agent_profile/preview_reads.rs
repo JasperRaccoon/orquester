@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-profile/preview-reads.ts
 //!
-//! The filesystem half of the approval-card reads: a directory's files in full with their SHA-256 and flags, a git checkout's commit, and
+//! The filesystem half of the approval-card reads: a directory's files in full with their SHA-256 and flags, and
 //! what a plugin directory ships.
 //!
 //! - Symlinks inside a tree are never followed: listed with their target text, flagged.
@@ -14,9 +14,9 @@ use orq_api_5::api_pkg::agent_profile::{
     ProfilePluginHook, ProfilePluginMcpServer, ProfilePluginProvides, ProfilePreviewFile, ProfilePreviewFileFlag, ProfilePreviewTree,
 };
 use rt::crypto::sha256_hex;
-use rt::fs::{lstat, open, read_file_to_string, readdir_types, readlink, realpath};
+use rt::fs::{lstat, open, readdir_types, readlink, realpath};
 use rt::json::{Map, Value, is_record, keys, record};
-use rt::path::{is_absolute, is_inside, join, relative, resolve};
+use rt::path::{is_inside, join, relative, resolve};
 use rt::{intl, sort, str16};
 
 const PREVIEW_TREE_MAX_FILES: usize = 2_000;
@@ -121,51 +121,6 @@ pub async fn read_preview_tree(root: &str) -> rt::Result<ProfilePreviewTree> {
     }
     sort::sort_by(&mut files, |a, b| intl::locale_compare(&a.path, &b.path));
     Ok(ProfilePreviewTree { files, complete: true })
-}
-
-/// The commit a git checkout is at, read from `.git` without running git (a worktree's `.git` file, a symbolic `HEAD`, loose and packed
-/// refs); `None` when `dir` is not a checkout or cannot be read.
-pub async fn read_git_commit(dir: &str) -> Option<String> {
-    let is_sha = |text: &str| rt::re!(r"^[0-9a-f]{40,64}$").test(text);
-    let mut git_dir = join(&[dir, ".git"]);
-    if lstat(&git_dir).await.ok()?.is_file() {
-        let text = read_file_to_string(&git_dir).await.ok()?;
-        let pointer = rt::re!(r"^gitdir:\s*(.+)\s*$", "m").exec(&text)?.str(1).to_owned();
-        git_dir = if is_absolute(&pointer) { pointer } else { resolve(&[dir, &pointer]) };
-    }
-    let head = read_file_to_string(&join(&[&git_dir, "HEAD"])).await.ok()?;
-    let head = str16::trim(&head);
-    if is_sha(head) {
-        return Some(head.to_owned());
-    }
-    let r#ref = rt::re!(r"^ref:\s*(\S+)$").exec(head)?.str(1);
-    if r#ref.contains("..") {
-        return None;
-    }
-    let common_dir = match read_file_to_string(&join(&[&git_dir, "commondir"])).await {
-        Ok(text) => resolve(&[&git_dir, str16::trim(&text)]),
-        Err(_) => git_dir.clone(),
-    };
-    for root in [&git_dir, &common_dir] {
-        // An error: not a loose ref here.
-        if let Ok(loose) = read_file_to_string(&join(&[root, r#ref])).await {
-            let loose = str16::trim(&loose);
-            if is_sha(loose) {
-                return Some(loose.to_owned());
-            }
-        }
-        // An error: no packed refs here.
-        if let Ok(packed) = read_file_to_string(&join(&[root, "packed-refs"])).await {
-            for line in packed.split('\n') {
-                let mut words = rt::re!(r"\s+").split(str16::trim(line)).into_iter();
-                let (sha, name) = (words.next(), words.next());
-                if let Some(sha) = sha.filter(|sha| name == Some(r#ref) && is_sha(sha)) {
-                    return Some(sha.to_owned());
-                }
-            }
-        }
-    }
-    None
 }
 
 /// `./hooks/x.json` / `${CLAUDE_PLUGIN_ROOT}/hooks/x.json` → `hooks/x.json`; `./extras/` → `extras`; `.` → `""` (the tree's paths).

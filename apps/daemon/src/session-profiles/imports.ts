@@ -56,7 +56,8 @@ import { AgentProfileError, profileErrors } from "../agent-profile/errors.ts";
 import { gitClone, type GitCloneFn } from "../agent-profile/import/git-clone.ts";
 import { parseGitImportUrl } from "../agent-profile/import/git-url.ts";
 import { parseMarkdownDocument } from "../agent-profile/infra/frontmatter.ts";
-import { installedPluginRoot, readGitCommit } from "../agent-profile/preview-reads.ts";
+import { installedPluginRoot } from "../agent-profile/preview-reads.ts";
+import { readGitCommit } from "../build-info.ts";
 import { sessionProfileErrors as errors } from "./errors.ts";
 import { buildProfileExport, exportFileName, readProfileExport } from "./export.ts";
 import { measureTree, PLUGIN_TREE_CAPS } from "./files.ts";
@@ -602,7 +603,7 @@ export class SessionProfileImports {
     let ref: string | undefined;
     if (location.source.type === "local") {
       dir = location.source.dir;
-      commit = location.marketplaceDir !== null ? await readGitCommit(location.marketplaceDir) : null;
+      commit = location.marketplaceDir !== null ? readGitCommit(location.marketplaceDir) : null;
       if ((await lstat(dir).catch(() => null))?.isDirectory() !== true) {
         throw profileErrors.importFailed(`The marketplace "${marketplace}" has no folder for "${plugin}".`);
       }
@@ -648,7 +649,7 @@ export class SessionProfileImports {
       if (error instanceof AgentProfileError) throw error;
       throw profileErrors.importFailed(`Could not clone ${parsed.cloneUrl}: ${(error as Error).message.slice(0, 500)}`);
     }
-    const commit = await readGitCommit(tree);
+    const commit = readGitCommit(tree);
     await rm(join(tree, ".git"), { recursive: true, force: true });
     let dir = await subFolder(tree, [parsed.subPath, fetch.path].filter((part): part is string => part !== undefined).join("/"));
     if (fetch.catalogPlugin !== undefined) {

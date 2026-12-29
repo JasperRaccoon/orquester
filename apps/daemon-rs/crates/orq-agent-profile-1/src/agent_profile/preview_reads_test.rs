@@ -75,26 +75,6 @@ async fn read_preview_tree_lists_a_large_binary() {
     assert_eq!((tree.files[0].size, tree.files[0].sha256.as_str()), (3 * 1024 * 1024, sha256_hex(&image).as_str()));
 }
 
-/// readGitCommit: a symbolic HEAD through loose and packed refs, a detached HEAD, a worktree's .git file; null elsewhere
-#[rt::test]
-async fn read_git_commit_layouts() {
-    let root = temp_dir("orq-preview-reads-");
-    let (a, b) = ("a".repeat(40), "b".repeat(40));
-    root.write("loose/.git/HEAD", "ref: refs/heads/main\n");
-    root.write("loose/.git/refs/heads/main", format!("{a}\n"));
-    root.write("packed/.git/HEAD", "ref: refs/heads/main\n");
-    root.write("packed/.git/packed-refs", format!("# pack-refs with: peeled\n{b} refs/heads/main\n"));
-    root.write("detached/.git/HEAD", format!("{b}\n"));
-    root.write("wt/.git", format!("gitdir: {}\n", root.join("loose/.git")));
-    // A linked worktree: its own HEAD, the refs in the common directory.
-    root.write("linked/.git", "gitdir: ../loose/.git/worktrees/linked\n");
-    root.write("loose/.git/worktrees/linked/HEAD", "ref: refs/heads/main\n");
-    root.write("loose/.git/worktrees/linked/commondir", "../..\n");
-    for (dir, commit) in [("loose", Some(&a)), ("packed", Some(&b)), ("detached", Some(&b)), ("wt", Some(&a)), ("linked", Some(&a)), ("nothing", None)] {
-        assert_eq!(read_git_commit(&root.join(dir)).await.as_ref(), commit, "{dir}");
-    }
-}
-
 /// pluginProvidesOf: hooks and MCP servers a manifest declares by path (one, or a list) count too
 #[rt::test]
 async fn plugin_provides_of_declared_paths() {

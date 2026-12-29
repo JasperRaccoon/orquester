@@ -47,7 +47,8 @@ import { lstat, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs
 import { basename, extname, join } from "node:path";
 import type { AgentProfileAgentId, ProfileImportCandidate, ProfileImportScanResponse, ProfilePreviewTree } from "@orquester/api";
 import type { PortableItem } from "./adapters/types.ts";
-import { readGitCommit, readPreviewTree } from "./preview-reads.ts";
+import { readGitCommit } from "../build-info.ts";
+import { readPreviewTree } from "./preview-reads.ts";
 import type { ProfileImportDetailResponse } from "@orquester/api";
 import {
   CODEX_COMMAND_NOTE,
@@ -199,7 +200,7 @@ export class ProfileImportStore implements ProfileImports {
       if ((await lstatOrNull(tree))?.isDirectory() !== true) {
         throw profileErrors.importFailed(`Cloning ${source.cloneUrl} produced no checkout.`);
       }
-      origin.commit = await readGitCommit(tree);
+      origin.commit = readGitCommit(tree);
       await rm(join(tree, ".git"), { recursive: true, force: true });
       await this.assertCheckoutSize(tree);
       const scanRoot = await this.subFolder(tree, source.subPath);

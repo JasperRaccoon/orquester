@@ -1,6 +1,6 @@
 /**
  * The filesystem half of the approval-card reads (`@orquester/api` agent-profile.ts): a directory's files in full
- * with their SHA-256 and flags, a git checkout's commit, and what a plugin directory ships.
+ * with their SHA-256 and flags, and what a plugin directory ships.
  *
  * - Symlinks inside a tree are never followed: listed with their target text, flagged.
  * - A file is `text` when it is valid UTF-8 without NUL; `executable` when it has an exec bit,
@@ -12,8 +12,8 @@
  */
 
 import { createHash } from "node:crypto";
-import { lstat, open, readdir, readFile, readlink, realpath } from "node:fs/promises";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { lstat, open, readdir, readlink, realpath } from "node:fs/promises";
+import { join, relative, resolve, sep } from "node:path";
 import type { ProfilePluginHook, ProfilePluginMcpServer, ProfilePluginPreviewResponse, ProfilePreviewFile, ProfilePreviewTree } from "@orquester/api";
 import { isRecord } from "@orquester/config/json";
 import { isInside } from "../path-probes.ts";
@@ -110,47 +110,6 @@ export async function readPreviewTree(root: string): Promise<ProfilePreviewTree>
   }
   files.sort((a, b) => a.path.localeCompare(b.path));
   return { files, complete: true };
-}
-
-/**
- * The commit a git checkout is at, read from `.git` without running git (a worktree's `.git`
- * file, a symbolic `HEAD`, loose and packed refs); null when `dir` is not a checkout.
- */
-export async function readGitCommit(dir: string): Promise<string | null> {
-  try {
-    let gitDir = join(dir, ".git");
-    const st = await lstat(gitDir);
-    if (st.isFile()) {
-      const pointer = /^gitdir:\s*(.+)\s*$/m.exec(await readFile(gitDir, "utf8"));
-      if (!pointer) return null;
-      gitDir = isAbsolute(pointer[1]!) ? pointer[1]! : resolve(dir, pointer[1]!);
-    }
-    const head = (await readFile(join(gitDir, "HEAD"), "utf8")).trim();
-    if (/^[0-9a-f]{40,64}$/.test(head)) return head;
-    const ref = /^ref:\s*(\S+)$/.exec(head)?.[1];
-    if (!ref || ref.includes("..")) return null;
-    const commonDir = await readFile(join(gitDir, "commondir"), "utf8").then((text) => resolve(gitDir, text.trim()), () => gitDir);
-    for (const root of [gitDir, commonDir]) {
-      try {
-        const loose = (await readFile(join(root, ref), "utf8")).trim();
-        if (/^[0-9a-f]{40,64}$/.test(loose)) return loose;
-      } catch {
-        // Not a loose ref here.
-      }
-      try {
-        const packed = await readFile(join(root, "packed-refs"), "utf8");
-        for (const line of packed.split("\n")) {
-          const [sha, name] = line.trim().split(/\s+/);
-          if (name === ref && sha && /^[0-9a-f]{40,64}$/.test(sha)) return sha;
-        }
-      } catch {
-        // No packed refs here.
-      }
-    }
-    return null;
-  } catch {
-    return null;
-  }
 }
 
 /** `./hooks/x.json` / `${CLAUDE_PLUGIN_ROOT}/hooks/x.json` → `hooks/x.json`; `./extras/` → `extras`; `.` → `""` (the tree's paths). */

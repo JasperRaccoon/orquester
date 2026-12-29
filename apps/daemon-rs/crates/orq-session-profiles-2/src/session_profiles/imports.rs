@@ -25,7 +25,7 @@ use orq_agent_profile_1::agent_profile::convert::{
     ProfileConverter, ProfileConverterOptions, create_profile_converter, dropped_keys_note, map_frontmatter,
 };
 use orq_agent_profile_1::agent_profile::import::{ImportTarget, ProfileImportStore, ProfileImportTake};
-use orq_agent_profile_1::agent_profile::preview_reads::{installed_plugin_root, read_git_commit};
+use orq_agent_profile_1::agent_profile::preview_reads::installed_plugin_root;
 use orq_agent_profile_adapters_2::agent_profile::adapters::claude::plugins::{catalog_plugin_source, merge_entry_manifest, plugin_name, remove_unlisted_skills};
 use orq_agent_profile_import_1::agent_profile::import::git_clone::{GitCloneFn, GitCloneOptions, default_git_clone};
 use orq_agent_profile_import_1::agent_profile::import::git_url::parse_git_import_url;
@@ -49,6 +49,7 @@ use orq_root_3::session_profiles::errors::session_profile_errors as errors;
 use orq_root_3::session_profiles::files::{PLUGIN_TREE_CAPS, measure_tree};
 use orq_root_3::session_profiles::layout::{PROFILE_SKILL_FILE, profile_layout};
 use orq_root_3::session_profiles::resolve::mcp_transport;
+use orq_root_5::build_info::read_git_commit;
 use orq_session_profiles_1::session_profiles::export::{build_profile_export, export_file_name, read_profile_export};
 use orq_session_profiles_1::session_profiles::store::{
     ImportedStoredItems, SessionProfileImportEntry, SessionProfileImportInstructions, SessionProfileImportOptions, SessionProfileSnapshot,
@@ -832,10 +833,7 @@ impl SessionProfileImports {
         let location = self.global.plugin_source(agent, marketplace, plugin).await?;
         let (mut dir, commit, url, r#ref) = match location.source {
             PluginSource::Local { dir } => {
-                let commit = match &location.marketplace_dir {
-                    Some(marketplace_dir) => read_git_commit(marketplace_dir).await,
-                    None => None,
-                };
+                let commit = location.marketplace_dir.as_deref().and_then(read_git_commit);
                 if !fs::lstat(&dir).await.is_ok_and(|st| st.is_directory()) {
                     return Err(profile_errors::import_failed(format!("The marketplace \"{marketplace}\" has no folder for \"{plugin}\".")).into());
                 }
@@ -881,7 +879,7 @@ impl SessionProfileImports {
             let detail = str16::slice(error.message(), 0, 500);
             return Err(profile_errors::import_failed(format!("Could not clone {clone_url}: {detail}")).into());
         }
-        let commit = read_git_commit(&tree).await;
+        let commit = read_git_commit(&tree);
         fs::rm(&join(&[&tree, ".git"]), RmOptions::RECURSIVE_FORCE).await?;
         let parts: Vec<String> = [parsed.sub_path, fetch.path].into_iter().flatten().collect();
         let mut dir = sub_folder(&tree, &parts.join("/")).await?;

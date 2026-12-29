@@ -67,6 +67,7 @@ import {
   type ProfileMutationResponse
 } from "@orquester/api";
 import type { Broadcaster } from "../broadcaster.ts";
+import { readGitCommit } from "../build-info.ts";
 import { errorText, excerpt } from "../error-text.ts";
 import { KeyedQueue } from "../keyed-queue.ts";
 import type {
@@ -84,7 +85,7 @@ import type { ProfileImports } from "./import.ts";
 import { assertCommandName, assertMcpServerName, assertSkillName, contentHash, parseItemId, parseMarkdownDocument, serializeMarkdownDocument } from "./infra/index.ts";
 import type { McpCandidate } from "./daemon-mcp.ts";
 import { pluginName } from "./adapters/claude/plugins.ts";
-import { pluginProvidesOf, readGitCommit, readInstalledPlugin, readPreviewTree } from "./preview-reads.ts";
+import { pluginProvidesOf, readInstalledPlugin, readPreviewTree } from "./preview-reads.ts";
 import type {
   ProfileCopyPreviewResponse,
   ProfileImportDetailResponse,
@@ -445,7 +446,7 @@ export class AgentProfileService {
       return { marketplace, plugin, commit: null, source: { type: "unavailable", reason }, provides };
     }
     const location = await adapter.pluginSource(marketplace, plugin);
-    const commit = location.marketplaceDir !== null ? await readGitCommit(location.marketplaceDir) : null;
+    const commit = location.marketplaceDir !== null ? readGitCommit(location.marketplaceDir) : null;
     const head = { marketplace, plugin, ...(location.version !== undefined ? { version: location.version } : {}), commit };
     if (location.source.type === "remote") return { ...head, source: location.source, provides: pluginProvidesOf({ files: [], complete: true }, location.entry) };
     // The commit pins the plugin only when its directory really lies in the checkout (realpaths).

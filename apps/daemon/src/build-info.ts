@@ -80,7 +80,8 @@ export function readGitCommit(root: string): string | null {
   if (!head) return null;
   if (SHA.test(head)) return head;
   const ref = /^ref:\s*(\S+)$/.exec(head)?.[1];
-  if (!ref) return null;
+  // A checkout may be someone else's (a marketplace, an import): its HEAD never leads out of the git dir.
+  if (!ref || ref.includes("..")) return null;
   // A linked worktree keeps its own HEAD; branches live in the main repository's git dir.
   const common = gitCommonDirOf(gitDir);
   const dirs = common === gitDir ? [gitDir] : [gitDir, common];

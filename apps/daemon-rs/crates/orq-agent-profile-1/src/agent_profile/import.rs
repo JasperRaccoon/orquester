@@ -27,7 +27,7 @@
 use crate::agent_profile::convert::{
     CODEX_COMMAND_NOTE, command_name_for, command_skill_name, command_to_skill_document, dropped_keys_note, map_frontmatter, with_name,
 };
-use crate::agent_profile::preview_reads::{read_git_commit, read_preview_tree};
+use crate::agent_profile::preview_reads::read_preview_tree;
 use async_trait::async_trait;
 use indexmap::{IndexMap, IndexSet};
 use orq_agent_profile_import_1::agent_profile::import::git_clone::{GitCloneFn, GitCloneOptions, default_git_clone};
@@ -44,6 +44,7 @@ use orq_api_5::api_pkg::agent_profile::{
     AgentProfileAgentId, ProfileDocumentKind, ProfileImportCandidate, ProfileImportDetailCandidate, ProfileImportDetailResponse,
     ProfileImportScanResponse, ProfileImportSource, ProfilePreviewTree,
 };
+use orq_root_5::build_info::read_git_commit;
 use rt::date::Date;
 use rt::fs::{MkdirOptions, RmOptions, Stats, WriteFileOptions, lstat, mkdir, mkdtemp, read_file_to_string, readdir, readdir_types, rm};
 use rt::fs::{write_file, write_file_with};
@@ -303,7 +304,7 @@ impl ProfileImportStore {
             if !lstat_or_null(&tree).await.is_some_and(|st| st.is_directory()) {
                 return Err(profile_errors::import_failed(format!("Cloning {clone_url} produced no checkout.")).into());
             }
-            let commit = read_git_commit(&tree).await;
+            let commit = read_git_commit(&tree);
             rm(&join(&[&tree, ".git"]), RmOptions::RECURSIVE_FORCE).await?;
             self.assert_checkout_size(&tree).await?;
             let scan_root = sub_folder(&tree, source.sub_path.as_deref()).await?;
