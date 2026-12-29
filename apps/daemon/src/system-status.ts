@@ -370,7 +370,7 @@ export function parseProcIo(content: string): ProcIo | null {
  * them.
  */
 export function isVirtualInterface(name: string): boolean {
-  return /^(lo|veth|docker|podman|br|[a-z]+br\d|bond|team|vlan|cni|flannel|cali|vxlan|tailscale|tun|tap|wg|zt)|\.\d+$/.test(name);
+  return /^(lo|veth|docker|podman|br|virbr|[a-z]+br\d|bond|team|vlan|cni|flannel|cali|vxlan|tailscale|tun|tap|wg|zt)|\.\d+$/.test(name);
 }
 
 /** Summed rx/tx bytes of /proc/net/dev over every non-virtual interface. */

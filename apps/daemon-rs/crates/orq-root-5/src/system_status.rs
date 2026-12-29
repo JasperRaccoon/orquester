@@ -338,7 +338,7 @@ pub fn parse_proc_io(content: &str) -> Option<ProcIo> {
 /// Interfaces whose traffic is not the host's own wire traffic: loopback, and devices stacked on a physical interface (veth pairs, bridges,
 /// bonds, VLANs, overlays and tunnels) whose bytes ALSO cross it (counting both would double them).
 pub fn is_virtual_interface(name: &str) -> bool {
-    re!(r"^(lo|veth|docker|podman|br|[a-z]+br\d|bond|team|vlan|cni|flannel|cali|vxlan|tailscale|tun|tap|wg|zt)|\.\d+$").test(name)
+    re!(r"^(lo|veth|docker|podman|br|virbr|[a-z]+br\d|bond|team|vlan|cni|flannel|cali|vxlan|tailscale|tun|tap|wg|zt)|\.\d+$").test(name)
 }
 
 /// Summed rx/tx bytes of /proc/net/dev over every non-virtual interface.

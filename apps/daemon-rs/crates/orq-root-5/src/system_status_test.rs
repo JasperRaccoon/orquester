@@ -323,7 +323,7 @@ fn parse_net_dev_sums_physical_interfaces_only() {
     ];
     assert_eq!(parse_net_dev(&dev.join("\n")), Some(NetCounters { rx_bytes: 110, tx_bytes: 220 }));
     assert_eq!(parse_net_dev(&dev[..3].join("\n")), None, "loopback alone is no measurement");
-    for name in ["br-12ab", "vmbr0", "lxdbr0", "podman0", "bond0", "eth0.100", "wg0"] {
+    for name in ["br-12ab", "virbr-lab", "vmbr0", "lxdbr0", "podman0", "bond0", "eth0.100", "wg0"] {
         assert!(is_virtual_interface(name), "{name}");
     }
     assert!(!is_virtual_interface("enp3s0"));

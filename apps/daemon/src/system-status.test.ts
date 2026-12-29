@@ -314,7 +314,7 @@ test("parseNetDev sums physical interfaces and skips loopback, bridges and tunne
   ].join("\n");
   assert.deepEqual(parseNetDev(dev), { rxBytes: 110, txBytes: 220 });
   assert.equal(parseNetDev(dev.split("\n").slice(0, 3).join("\n")), null, "loopback alone is no measurement");
-  for (const name of ["br-12ab", "vmbr0", "lxdbr0", "podman0", "bond0", "eth0.100", "wg0"]) {
+  for (const name of ["br-12ab", "virbr-lab", "vmbr0", "lxdbr0", "podman0", "bond0", "eth0.100", "wg0"]) {
     assert.equal(isVirtualInterface(name), true, name);
   }
   assert.equal(isVirtualInterface("enp3s0"), false);
