@@ -105,7 +105,7 @@ test("a graph whose record is lost or unreadable is still a graph, and comes bac
     "neither is opened to chats without a profile by a record this build cannot read"
   );
   assert.equal(registry.notices().length, 2);
-  assert.ok((await readdir(knowledgeGraphPluginDir(appdir))).some((name) => name.startsWith("graph.json.corrupt-")), "the unreadable record is moved aside, not written over");
+  assert.ok((await readdir(knowledgeGraphPluginDir(appdir))).some((name) => name.startsWith("graph.json.corrupt-")), "the unreadable record is kept beside the new one");
   assert.equal(await readFile(join(legal.dir, "entries", "ke_bbbbbbbbbbbb.md"), "utf8"), "x");
 });
 
@@ -118,6 +118,20 @@ test("an empty graph whose record is unreadable is not removed, and comes back p
   assert.deepEqual(registry.list().map((graph) => [graph.info.name, graph.info.globalChats]), [["Main", true], [legal.info.id, false]]);
   assert.equal(registry.notices().length, 1);
   assert.ok((await readdir(legal.dir)).some((name) => name.startsWith("graph.json.corrupt-")), "the record is kept beside the new one");
+});
+
+test("a start cut short while it replaces an unreadable record keeps the empty graph for the next one", async (t) => {
+  const appdir = await appdirOf(t);
+  const legal = await (await open(appdir)).create({ name: "Legal" });
+  await writeFile(knowledgeGraphRecordPath(legal.dir), "{ not json");
+
+  // The unreadable record is copied aside; the new one is never written.
+  let asked = 0;
+  const now = () => (asked++ === 0 ? new Date() : new Date(Number.NaN));
+  await assert.rejects(KnowledgeGraphRegistry.open({ appdir, logger: silentLogger(), now }), RangeError);
+  assert.ok((await readdir(legal.dir)).some((name) => name.startsWith("graph.json.corrupt-")));
+
+  assert.deepEqual((await open(appdir)).list().map((graph) => [graph.info.id, graph.info.globalChats]), [[KNOWLEDGE_ROOT_GRAPH_ID, true], [legal.info.id, false]]);
 });
 
 test("an empty private root graph comes back private with a notice when its record is unreadable, or lost with no other graph left", async (t) => {

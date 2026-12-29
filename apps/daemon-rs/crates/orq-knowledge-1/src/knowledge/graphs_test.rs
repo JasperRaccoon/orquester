@@ -160,7 +160,7 @@ async fn a_graph_whose_record_is_lost_or_unreadable_comes_back_private() {
     );
     assert_eq!(registry.notices().len(), 2);
     let kept = names(&plugin_dir).await;
-    assert!(kept.iter().any(|name| name.starts_with("graph.json.corrupt-")), "the unreadable record is moved aside, not written over");
+    assert!(kept.iter().any(|name| name.starts_with("graph.json.corrupt-")), "the unreadable record is kept beside the new one");
     assert_eq!(read(&entry).await, "x");
 }
 
@@ -178,6 +178,25 @@ async fn an_empty_graph_whose_record_is_unreadable_is_not_removed() {
     assert_eq!(list, [("Main".to_owned(), true), (legal.info.id, false)]);
     assert_eq!(registry.notices().len(), 1);
     assert!(names(&legal.dir).await.iter().any(|name| name.starts_with("graph.json.corrupt-")), "the record is kept beside the new one");
+}
+
+/// a start cut short while it replaces an unreadable record keeps the empty graph for the next one
+#[rt::test]
+async fn a_start_cut_short_while_it_replaces_an_unreadable_record_keeps_the_empty_graph() {
+    let home = temp_dir("kg-graphs-");
+    let appdir = home.path();
+    let legal = open(appdir).await.create(named("Legal")).await.unwrap();
+    write_file(&knowledge_graph_record_path(&legal.dir), "{ not json").await.unwrap();
+
+    // The unreadable record is copied aside; the new one is never written.
+    let asked = Cell::new(false);
+    let now: Rc<dyn Fn() -> Date> = Rc::new(move || if asked.replace(true) { Date::new(f64::NAN) } else { Date::now() });
+    let options = KnowledgeGraphRegistryOptions { appdir: appdir.to_owned(), now: Some(now), logger: Some(silent_logger()) };
+    assert!(KnowledgeGraphRegistry::open(options).await.is_err());
+    assert!(names(&legal.dir).await.iter().any(|name| name.starts_with("graph.json.corrupt-")));
+
+    let list: Vec<_> = open(appdir).await.list().into_iter().map(|graph| (graph.info.id, graph.info.global_chats)).collect();
+    assert_eq!(list, [(KNOWLEDGE_ROOT_GRAPH_ID.to_owned(), true), (legal.info.id, false)]);
 }
 
 /// an empty private root graph comes back private with a notice when its record is unreadable, or lost with no other graph left

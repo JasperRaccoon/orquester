@@ -11,7 +11,7 @@
 //!   without a profile, exactly as the single knowledge base behaved.
 //! - A graph whose record is missing or unreadable is still a graph, and comes back **private** (it fails closed): a directory under `graphs/` named like
 //!   a graph id, named after its id; the plugin directory when it holds entries or collections, had an unreadable record, or no other graph is left. An
-//!   unreadable record is moved aside, never written over. A directory with no record at all and nothing saved is no graph.
+//!   unreadable record is copied aside before a new one replaces it. A directory with no record at all and nothing saved is no graph.
 //!   [`KnowledgeGraphRegistry::notices`] says what happened.
 //! - Deleting a graph is permanent. Its record is marked first (`deletedAt`), and a graph in `graphs/` is moved aside in one step (`graphs/.deleted-…`)
 //!   before its files go, so a daemon that stops half-way finishes the deletion at its next start instead of bringing the graph back. What an update of
@@ -45,7 +45,7 @@ use orq_knowledge_transfer_1::knowledge::store::ids::{new_knowledge_graph_id, ne
 use orq_knowledge_transfer_1::knowledge::transfer::graph_file::UnpackedGraphRecord;
 use rt::console::console;
 use rt::date::Date;
-use rt::fs::{MkdirOptions, RmOptions, mkdir, readdir, rename, rm, stat};
+use rt::fs::{MkdirOptions, RmOptions, copy_file, mkdir, readdir, rename, rm, stat};
 use rt::path::join;
 use rt::{Error, Promise, Result, intl, json, num, re, sort, str16};
 use std::cell::{Cell, RefCell};
@@ -114,7 +114,7 @@ pub struct KnowledgeGraphReplacePatch {
     pub source_lineage_id: Option<String>,
 }
 
-/// What a graph directory's record says. `Unreadable`: this build cannot read it, and it was moved aside.
+/// What a graph directory's record says. `Unreadable`: this build cannot read it, and it was copied aside.
 enum RecordRead {
     Record(Box<KnowledgeGraphRecordConfig>),
     Deleted,
@@ -216,7 +216,7 @@ impl KnowledgeGraphRegistry {
     pub fn default_id(&self) -> String {
         self.order.borrow().first().cloned().unwrap_or_default()
     }
-    /// What loading had to repair (a record moved aside, a graph brought back private), for the status, until the user next creates, changes or deletes a
+    /// What loading had to repair (a record copied aside, a graph brought back private), for the status, until the user next creates, changes or deletes a
     /// graph: they have dealt with it then.
     pub fn notices(&self) -> Vec<String> {
         self.notice_list.borrow().clone()
@@ -566,7 +566,7 @@ impl KnowledgeGraphRegistry {
         self.notice_list.borrow_mut().push(message);
     }
 
-    /// A graph directory's record: read, marked deleted, one this build cannot read (moved aside), or none.
+    /// A graph directory's record: read, marked deleted, one this build cannot read (copied aside), or none.
     async fn read_record(&self, dir: &str, id: &str) -> Result<RecordRead> {
         let path = knowledge_graph_record_path(dir);
         let Some(text) = read_text_or_null(&path).await? else { return Ok(RecordRead::None) };
@@ -578,9 +578,10 @@ impl KnowledgeGraphRegistry {
             Ok(record) => Ok(RecordRead::Record(Box::new(record))),
             Err(error) => {
                 let aside = format!("{path}.corrupt-{}", self.now_ms());
-                self.logger.warn(&format!("knowledge: {path} could not be read ({}); moved aside to {aside}", error.message()));
-                if let Err(error) = rename(&path, &aside).await {
-                    self.logger.error(&format!("knowledge: {path} could not be moved aside ({})", error.message()));
+                self.logger.warn(&format!("knowledge: {path} could not be read ({}); copied aside to {aside}", error.message()));
+                // It stays in place until the new record replaces it: a start cut short in between still finds a record here.
+                if let Err(error) = copy_file(&path, &aside, 0).await {
+                    self.logger.error(&format!("knowledge: {path} could not be copied aside ({})", error.message()));
                 }
                 Ok(RecordRead::Unreadable)
             }

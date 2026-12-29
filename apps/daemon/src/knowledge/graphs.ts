@@ -14,7 +14,7 @@
  * - A graph whose record is missing or unreadable is still a graph, and comes back **private** (it
  *   fails closed): a directory under `graphs/` named like a graph id, named after its id; the
  *   plugin directory when it holds entries or collections, had an unreadable record, or no other
- *   graph is left. An unreadable record is moved aside, never written over. A directory with no
+ *   graph is left. An unreadable record is copied aside before a new one replaces it. A directory with no
  *   record at all and nothing saved is no graph. {@link KnowledgeGraphRegistry.notices} says what
  *   happened.
  * - Deleting a graph is permanent. Its record is marked first (`deletedAt`), and a graph in
@@ -42,7 +42,7 @@
  * Order: the root graph first, then oldest first. The first is the default graph.
  */
 
-import { mkdir, readdir, rename, rm, stat } from "node:fs/promises";
+import { copyFile, mkdir, readdir, rename, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import {
   KNOWLEDGE_GRAPHS_MAX,
@@ -201,7 +201,7 @@ export class KnowledgeGraphRegistry {
   }
 
   /**
-   * What loading had to repair (a record moved aside, a graph brought back private), for the
+   * What loading had to repair (a record copied aside, a graph brought back private), for the
    * status — until the user next creates, changes or deletes a graph: they have dealt with it then.
    */
   notices(): readonly string[] {
@@ -520,7 +520,7 @@ export class KnowledgeGraphRegistry {
     this.logger.warn(`knowledge: ${message}`);
   }
 
-  /** A graph directory's record: read, marked deleted, one this build cannot read (moved aside), or none. */
+  /** A graph directory's record: read, marked deleted, one this build cannot read (copied aside), or none. */
   private async readRecord(dir: string, id: string): Promise<{ kind: "record"; record: KnowledgeGraphRecordConfig } | { kind: "deleted" | "unreadable" | "none" }> {
     const path = knowledgeGraphRecordPath(dir);
     const text = await readTextOrNull(path);
@@ -532,8 +532,9 @@ export class KnowledgeGraphRegistry {
       return { kind: "record", record };
     } catch (error) {
       const aside = `${path}.corrupt-${this.now().getTime()}`;
-      this.logger.warn(`knowledge: ${path} could not be read (${(error as Error).message}); moved aside to ${aside}`);
-      await rename(path, aside).catch((renameError: unknown) => this.logger.error(`knowledge: ${path} could not be moved aside (${(renameError as Error).message})`));
+      this.logger.warn(`knowledge: ${path} could not be read (${(error as Error).message}); copied aside to ${aside}`);
+      // It stays in place until the new record replaces it: a start cut short in between still finds a record here.
+      await copyFile(path, aside).catch((copyError: unknown) => this.logger.error(`knowledge: ${path} could not be copied aside (${(copyError as Error).message})`));
       return { kind: "unreadable" };
     }
   }
