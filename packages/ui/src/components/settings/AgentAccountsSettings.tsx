@@ -233,7 +233,7 @@ export function AgentAccountsSettings() {
               </p>
               <p className="text-neutral-500">
                 Idle chats using it switch to another {agentName(removing.agent)} account (the default first). It can't be
-                removed while a session using it is working.
+                removed while a chat using it is working or a terminal tab on it is open.
               </p>
               {isDefault(removing) && (
                 <p className="text-neutral-500">
