@@ -1,10 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { tmpdir } from "node:os";
-import { mkdtemp, mkdir, realpath, rm, symlink } from "node:fs/promises";
+import { link, mkdtemp, mkdir, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { dailyLogFile, isValidName, parseAgentThreadHead, parseDaemonConfig, parseDailyLogFileName, parseAppConfig, parseSessionsConfig } from "./index.ts";
-import { assertInsideFsRoot, FsSandboxError } from "./fs.ts";
+import { assertInsideFsRoot, FsSandboxError, renameTargetTaken } from "./fs.ts";
 
 test("isValidName rejects traversal and empties", () => {
   assert.equal(isValidName("project"), true);
@@ -85,6 +85,22 @@ test("sessionRecordSchema keeps a workflow owner and drops a malformed one, neve
   const blank = parseSessionsConfig({ version: 1, sessions: [{ ...base, owner: { kind: "knowledge-indexer", runId: " " } }] });
   assert.equal(blank.sessions.length, 1);
   assert.equal(blank.sessions[0].owner, undefined);
+});
+
+test("renameTargetTaken: another hard link of the same file is taken in any spelling, the entry's own name in another spelling is free", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "orq-rename-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const source = join(dir, "a.bin");
+  await writeFile(source, "x");
+  await link(source, join(dir, "b.bin"));
+  assert.equal(await renameTargetTaken(source, join(dir, "b.bin")), true);
+  assert.equal(await renameTargetTaken(source, join(dir, "A.BIN")), false);
+  const foldsCase = await stat(join(dir, "B.BIN")).then(() => true, () => false);
+  assert.equal(await renameTargetTaken(source, join(dir, "B.BIN")), foldsCase);
+  if (!foldsCase) {
+    await link(source, join(dir, "A.BIN"));
+    assert.equal(await renameTargetTaken(source, join(dir, "A.BIN")), true, "listed as an entry of its own");
+  }
 });
 
 test("assertInsideFsRoot allows in-root paths and rejects escapes", async (t) => {

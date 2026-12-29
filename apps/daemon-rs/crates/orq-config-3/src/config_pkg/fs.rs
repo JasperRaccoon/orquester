@@ -1,6 +1,6 @@
 //! Port of packages/config/src/fs.ts: the filesystem helpers (`@orquester/config/fs`; not in the barrel).
 use rt::fs::{lstat, readdir, readlink, realpath};
-use rt::{ErrorClass, path};
+use rt::{ErrorClass, path, str16};
 use std::borrow::Cow;
 
 /// Thrown when a path escapes its sandbox root.
@@ -70,15 +70,24 @@ pub async fn assert_inside_fs_root(root: &str, target: &str) -> rt::Result<Strin
 }
 
 /// Whether renaming `source` to `target` (same directory) would land on another entry. On a case-insensitive filesystem `target` can be
-/// `source` itself under another spelling, which is free; another hard link of the same file is not. Only the directory's listing tells the
-/// two apart, and rename(2) does nothing for two links of one file. Fails when `source` is missing.
+/// `source` itself under another spelling, which is free; another hard link of the same file is not: rename(2) does nothing for two links of
+/// one file. Names that differ beyond spelling are two links, and so is a spelling the directory lists as its own entry. Fails when `source`
+/// is missing.
 pub async fn rename_target_taken(source: &str, target: &str) -> rt::Result<bool> {
     let from = lstat(source).await?;
     let Ok(existing) = lstat(target).await else { return Ok(false) };
     if existing.dev != from.dev || existing.ino != from.ino {
         return Ok(true);
     }
+    if fold_name(source) != fold_name(target) {
+        return Ok(true);
+    }
     Ok(readdir(&path::dirname(target)).await?.contains(&path::basename(target)))
+}
+
+/// A path's entry name with the differences removed that a case-insensitive filesystem ignores: case and Unicode composition.
+fn fold_name(path: &str) -> String {
+    str16::nfc(&path::basename(path).to_lowercase().to_uppercase())
 }
 
 #[cfg(test)]

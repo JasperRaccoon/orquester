@@ -56,13 +56,20 @@ export async function assertInsideFsRoot(root: string, target: string): Promise<
 /**
  * Whether renaming `source` to `target` (same directory) would land on another entry. On a
  * case-insensitive filesystem `target` can be `source` itself under another spelling, which is
- * free; another hard link of the same file is not. Only the directory's listing tells the two
- * apart, and rename(2) does nothing for two links of one file. Throws when `source` is missing.
+ * free; another hard link of the same file is not: rename(2) does nothing for two links of one file.
+ * Names that differ beyond spelling are two links, and so is a spelling the directory lists as its
+ * own entry. Throws when `source` is missing.
  */
 export async function renameTargetTaken(source: string, target: string): Promise<boolean> {
   const from = await lstat(source);
   const existing = await lstat(target).catch(() => null);
   if (!existing) return false;
   if (existing.dev !== from.dev || existing.ino !== from.ino) return true;
+  if (foldName(source) !== foldName(target)) return true;
   return (await readdir(dirname(target))).includes(basename(target));
+}
+
+/** A path's entry name with the differences removed that a case-insensitive filesystem ignores: case and Unicode composition. */
+function foldName(path: string): string {
+  return basename(path).toLowerCase().toUpperCase().normalize("NFC");
 }
