@@ -29,15 +29,13 @@ export interface TranscriptInput {
   model: string;
   version: string;
   orquesterTools: ReadonlySet<string>;
-  /** Start of the fake history; each line is a second later. */
-  start?: Date;
 }
 
 /** The transcript's lines (one JSON object each), parent-linked in order. */
 export function buildTranscript(input: TranscriptInput): string[] {
   const lines: string[] = [];
   let parentUuid: string | null = null;
-  let clock = (input.start ?? new Date(Date.now() - 3_600_000)).getTime();
+  let clock = Date.now() - 3_600_000;
   const base = { isSidechain: false, userType: "external", cwd: input.cwd, sessionId: input.sessionId, version: input.version };
   const push = (entry: Record<string, unknown>) => {
     const uuid = randomUUID();

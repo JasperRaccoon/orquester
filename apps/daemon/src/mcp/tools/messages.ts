@@ -355,6 +355,8 @@ async function actionablePlanMarkdown(api: DaemonApi, sessionId: string, snap: T
 
 const MAX_REPLY_WAIT_SECONDS = 600;
 const DEFAULT_REPLY_WAIT_SECONDS = 120;
+/** What a sender that asked to be notified is told once its message is on its way. */
+export const NOTIFY_HINT = "Its final reply will be delivered to you as a new message; end your turn or go on with other work.";
 /** The most unfinished children a chat's tools may have made (every relation, agent-created only). */
 export const MAX_OPEN_CHILDREN = 6;
 /** Agent depth: agent-created delegate and opened links, a top-level chat's child being 1. */
@@ -478,7 +480,7 @@ async function converse(
     return {
       ...head,
       willNotify: true,
-      hint: sub.delivery === "queued" ? "The message is queued. Its final reply will reach you automatically." : "Its final reply will be delivered to you as a new message; end your turn or go on with other work."
+      hint: sub.delivery === "queued" ? "The message is queued. Its final reply will reach you automatically." : NOTIFY_HINT
     };
   }
   let answered: ReplyWaitResponse;

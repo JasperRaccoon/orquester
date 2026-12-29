@@ -415,6 +415,9 @@ async function abandon(api: DaemonApi, boxId: string, reason: "agent" | "provisi
   }
 }
 
+/** What `create_box` says of a fresh box. */
+export const BOX_READY_NOTE = "Ready and empty: Orquester copied nothing into it. It bills until destroy_box, its deadline, or this chat closing.";
+
 const createBox = defineTool({
   name: "create_box",
   title: "Rent a temporary box",
@@ -508,7 +511,7 @@ const createBox = defineTool({
       note:
         box.provider === BYO_PROVIDER_ID
           ? "The owner's own machine, lent to this chat: it is not empty, so touch only what the task needs. destroy_box gives it back (nothing is deleted); so do its deadline and this chat closing."
-          : "Ready and empty: Orquester copied nothing into it. It bills until destroy_box, its deadline, or this chat closing."
+          : BOX_READY_NOTE
     };
   }
 });
@@ -731,7 +734,7 @@ const destroyBox = defineTool({
 
 const AGENT_WORDS: Readonly<Record<BoxLendAgent, string>> = { claude: "Claude", codex: "Codex" };
 
-const LEND_NEXT = "Pass this appdir to the eval (--appdir or ORQUESTER_APPDIR). Logins renew by themselves until lent_until. Call box_return_accounts when the run ends.";
+export const LEND_NEXT = "Pass this appdir to the eval (--appdir or ORQUESTER_APPDIR). Logins renew by themselves until lent_until. Call box_return_accounts when the run ends.";
 
 /** A fresh schema per field: a shared one serializes as a `$ref`, which clients do not take. */
 const lendNames = () => z.array(z.string().trim().min(1).max(200)).max(BOX_LEND_MAX_ACCOUNTS).optional();

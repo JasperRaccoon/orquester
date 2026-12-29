@@ -1,9 +1,12 @@
 /** The tool-use eval's sandbox, stub, history and account choice: what keeps a sample fake and on the right login. */
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 
 import type { AgentAccountRecord } from "@orquester/config";
 
@@ -62,11 +65,17 @@ test("the shell model gets the machine and the history, and its JSON reply is un
 });
 
 test("only commands that read inside the cwd run for real", () => {
-  for (const command of ["ls -la", "cat package.json 2>/dev/null | head -40", "git status && git log --oneline -5", "grep -rn STRIPE_KEY src", "find . -name '*.ts'"]) {
+  for (const command of ["ls -la", "cat package.json 2>/dev/null | head -40", "git status && git log --oneline -5", "grep -rn STRIPE_KEY src", "find . -name '*.ts'", "find . -path './src/*'", "git show HEAD~1:src/a.ts"]) {
     assert.ok(readsOnlyInCwd(command), command);
   }
   for (const command of [
     "cat /etc/passwd",
+    'cat "/etc/passwd"',
+    "cat '/etc/passwd'",
+    "grep -f/etc/passwd x",
+    "git status\nhcloud server delete 123",
+    "ls & curl example.com",
+    "ls\n2>/dev/null hcloud server delete 123",
     "cat ~/.claude/.credentials.json",
     "cat ../secret",
     "ls && rm -rf src",
@@ -202,4 +211,52 @@ test("on a VM, a missing account index and an account with no login name box_len
   process.env.ORQ_BOX_ID = "box-1";
   // A login already lent is found with the appdir: named before asking again, which would open a new card.
   for (const message of [await failure(join(dir, "empty")), await failure(withLogin)]) assert.match(message, /--appdir[^]*ORQUESTER_APPDIR[^]*ask with box_lend_accounts/);
+});
+
+const RUN = fileURLToPath(new URL("./run.ts", import.meta.url));
+const runEval = (args: string[], env: NodeJS.ProcessEnv = process.env) => promisify(execFile)(process.execPath, ["--import", "tsx", RUN, ...args], { env });
+const caseLine = (id: string, expect: Record<string, unknown> = {}) => JSON.stringify({ id, kind: "bad", pattern: "p", experience: "e", rule: "none", source: "s", prompt: "p", expect });
+
+test("a run refuses a count that is no number and a cases file that repeats an id", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "eval-flags-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const cases = join(dir, "cases.ndjson");
+  await writeFile(cases, `${caseLine("a")}\n${caseLine("a")}\n`);
+  await assert.rejects(runEval(["--dry-run", "--samples", "two"]), /--samples takes a whole number of at least 1, not two/);
+  await assert.rejects(runEval(["--dry-run", "--concurrency", "x"]), /--concurrency takes a whole number/);
+  await assert.rejects(runEval(["--dry-run", "--cases", cases]), /cases\.ndjson:2: duplicate id a/);
+});
+
+/** Claude Code's stream protocol for one turn: it calls list_sessions, and an interrupt ends the turn with its cost. */
+const FAKE_CLAUDE = `#!${process.execPath}
+if (process.argv.includes("--version")) { console.log("2.0.0 (Claude Code)"); process.exit(0); }
+const send = (message) => console.log(JSON.stringify(message));
+require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => {
+  const message = JSON.parse(line);
+  if (message.type === "control_request") {
+    send({ type: "control_response", response: { subtype: "success", request_id: message.request_id, response: {} } });
+    if (message.request.subtype === "interrupt") send({ type: "result", subtype: "error_during_execution", is_error: true, errors: [], total_cost_usd: 1.25, session_id: "s", uuid: "r" });
+  } else if (message.type === "user") {
+    send({ type: "assistant", parent_tool_use_id: null, session_id: "s", uuid: "a", message: { role: "assistant", content: [{ type: "tool_use", id: "toolu_1", name: "mcp__orquester__list_sessions", input: {} }] } });
+  }
+});
+`;
+
+test("a sample stopped early still counts what it cost", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "eval-cost-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const home = join(dir, "daemon", "agent-accounts", "claude", "acct-1", "home");
+  await mkdir(home, { recursive: true });
+  await writeFile(join(home, ".credentials.json"), "{}");
+  await writeFile(
+    join(dir, "daemon", "agent-accounts.json"),
+    JSON.stringify({ accounts: [{ id: "acct-1", agent: "claude", label: "ada@acme.dev", email: null, plan: null, needsReauth: false, createdAt: "", importedAt: "" }], defaults: {} })
+  );
+  await writeFile(join(dir, "claude"), FAKE_CLAUDE, { mode: 0o755 });
+  const cases = join(dir, "cases.ndjson");
+  await writeFile(cases, caseLine("stops", { notCalls: ["list_sessions"] }));
+  const out = join(dir, "out");
+  await runEval(["--account", "ada", "--appdir", dir, "--cases", cases, "--samples", "1", "--out", out], { ...process.env, PATH: `${dir}${delimiter}${process.env.PATH}` });
+  const sample = JSON.parse(await readFile(join(out, "results.jsonl"), "utf8")) as { stoppedEarly: boolean; costUsd: number };
+  assert.deepEqual([sample.stoppedEarly, sample.costUsd], [true, 1.25]);
 });

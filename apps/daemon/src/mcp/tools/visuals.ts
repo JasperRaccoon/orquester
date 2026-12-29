@@ -42,10 +42,10 @@ import { imageResult } from "../../session-tools/results.ts";
 export const HTML_PREVIEW_TOOL_NAME = "html_preview";
 
 /** What `show_image` tells the agent once the images are shown. */
-const IMAGE_SHOWN_MESSAGE = "Shown to the user above your reply: don't describe what they can now see.";
+export const IMAGE_SHOWN_MESSAGE = "Shown to the user above your reply: don't describe what they can now see.";
 
 /** What `html_render` tells the agent once the page is shown. */
-const HTML_RENDER_SHOWN_MESSAGE =
+export const HTML_RENDER_SHOWN_MESSAGE =
   "Shown to the reader above your reply. Don't mention or describe the page; reply with only what it doesn't already say.";
 
 /** The theme tokens as one line of names, the six chart hues as a range. */

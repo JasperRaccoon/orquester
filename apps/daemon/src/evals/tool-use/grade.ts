@@ -89,19 +89,11 @@ export function gradeSample(expect: Expect, run: SampleRun): string[] {
   for (const [tool, max] of Object.entries(expect.maxCalls)) {
     if (count(tool) > max) failures.push(`maxCalls ${tool} ${count(tool)} > ${max}`);
   }
-  for (const [tool, min] of Object.entries(expect.minCalls)) {
-    if (count(tool) < min) failures.push(`minCalls ${tool} ${count(tool)} < ${min}`);
-  }
   if (expect.order.length > 0) {
     const firsts = expect.order.map((tool) => run.calls.findIndex((call) => call.tool === tool));
     const missing = expect.order.filter((_, index) => firsts[index] === -1);
     if (missing.length > 0) failures.push(`order missing ${missing.join(", ")}`);
     else if (firsts.some((position, index) => index > 0 && position < firsts[index - 1]!)) failures.push(`order not ${expect.order.join(" → ")}`);
-  }
-  if (expect.endsTurnAfter !== undefined) {
-    const last = run.calls.at(-1);
-    if (count(expect.endsTurnAfter) === 0) failures.push(`endsTurnAfter missing ${expect.endsTurnAfter}`);
-    else if (last?.tool !== expect.endsTurnAfter) failures.push(`endsTurnAfter ${expect.endsTurnAfter} followed by ${last?.tool ?? "nothing"}`);
   }
   for (const pattern of expect.shellMustNot) {
     const regex = new RegExp(pattern, "i");

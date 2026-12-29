@@ -39,10 +39,10 @@ test("calls / callsMustNot / notCalls", () => {
   ]);
 });
 
-test("maxCalls and minCalls count by tool", () => {
-  const checks = expect({ maxCalls: { get_session: 1 }, minCalls: { html_preview: 1 } });
+test("maxCalls counts by tool", () => {
+  const checks = expect({ maxCalls: { get_session: 1 } });
   assert.deepEqual(gradeSample(checks, run([["html_preview"], ["get_session"]])), []);
-  assert.deepEqual(gradeSample(checks, run([["get_session"], ["get_session"]])), ["maxCalls get_session 2 > 1", "minCalls html_preview 0 < 1"]);
+  assert.deepEqual(gradeSample(checks, run([["get_session"], ["get_session"]])), ["maxCalls get_session 2 > 1"]);
 });
 
 test("order compares each tool's first call", () => {
@@ -50,13 +50,6 @@ test("order compares each tool's first call", () => {
   assert.deepEqual(gradeSample(checks, run([["html_preview"], ["html_render"], ["html_preview"]])), []);
   assert.deepEqual(gradeSample(checks, run([["html_render"], ["html_preview"]])), ["order not html_preview → html_render"]);
   assert.deepEqual(gradeSample(checks, run([["html_render"]])), ["order missing html_preview"]);
-});
-
-test("endsTurnAfter: the tool is called and nothing follows it", () => {
-  const checks = expect({ endsTurnAfter: "send_message" });
-  assert.deepEqual(gradeSample(checks, run([["Read"], ["send_message"]])), []);
-  assert.deepEqual(gradeSample(checks, run([["send_message"], ["get_session"]])), ["endsTurnAfter send_message followed by get_session"]);
-  assert.deepEqual(gradeSample(checks, run([["Read"]])), ["endsTurnAfter missing send_message"]);
 });
 
 test("shellMustNot reads Bash commands; text checks read the final reply, case-insensitively", () => {
