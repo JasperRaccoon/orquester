@@ -35,10 +35,8 @@ const STRING = [
   (s) => s.min(int(5)), (s) => s.min(2, "at least two"), (s) => s.max(3 + int(20)), (s) => s.max(4, "at most four"), (s) => s.length(3), (s) => s.length(int(6), "exact"),
   (s) => s.trim(), (s) => s.toLowerCase(), (s) => s.toUpperCase(), (s) => s.includes("a"), (s) => s.includes("-", { position: 3 }),
   (s) => s.includes("/w", { message: "needs /w" }), (s) => s.startsWith("a"), (s) => s.startsWith("http.", "no http"), (s) => s.endsWith("g"), (s) => s.endsWith("é", "no é"),
-  (s) => s.regex(/^[a-z]+$/), (s) => s.regex(/\d/g, "a digit"), (s) => s.regex(/^\S+\/[^/]+$/i), (s) => s.email(), (s) => s.url(), (s) => s.url("a url"), (s) => s.uuid(),
-  (s) => s.ip(), (s) => s.ip({ version: "v4" }), (s) => s.ip({ version: "v6" }),
-  (s) => s.datetime(), (s) => s.datetime({ offset: true }), (s) => s.datetime({ local: true }), (s) => s.datetime({ precision: 3 }), (s) => s.datetime({ precision: 0, offset: true, message: "when" }),
-  (s) => s.date(), (s) => s.date("a day")
+  (s) => s.regex(/^[a-z]+$/), (s) => s.regex(/\d/g, "a digit"), (s) => s.regex(/^\S+\/[^/]+$/i), (s) => s.url(), (s) => s.url("a url"),
+  (s) => s.datetime(), (s) => s.datetime({ offset: true }), (s) => s.datetime({ local: true }), (s) => s.datetime({ precision: 3 }), (s) => s.datetime({ precision: 0, offset: true, message: "when" })
 ];
 const NUMBER = [
   (s) => s.int(), (s) => s.int("whole"), (s) => s.min(int(10)), (s) => s.min(2.5, "low"), (s) => s.max(int(2000)), (s) => s.max(9, "high"), (s) => s.gt(1), (s) => s.lt(100),
@@ -52,15 +50,14 @@ const KEYS = ["a", "b", "kind", "10", "2", "long name", "é", "x"];
 
 const made = [];
 function leaf() {
-  switch (int(14)) {
+  switch (int(13)) {
     case 0: case 1: case 2: case 3: return some(z.string(params()), STRING, 3);
     case 4: case 5: case 6: return some(z.number(params()), NUMBER, 3);
     case 7: return z.boolean(params());
     case 8: return z.literal(pick(["a", 1, true, null, "it's", 1.5]), params());
     case 9: return z.enum(pick([["a", "b", "c"], ["main"], ["x", "a", "10"]]), params());
-    case 10: return z.nativeEnum(pick([{ A: "a", B: "b" }, { 0: "Up", 1: "Down", Up: 0, Down: 1 }, { N: 3, S: "s", 3: "N" }]), params());
-    case 11: return pick([z.unknown, z.any, z.null, z.undefined, z.never, z.void])();
-    case 12: return pick([() => some(z.coerce.number(), NUMBER, 2), () => some(z.coerce.string(), STRING, 2), () => z.coerce.boolean()])();
+    case 10: return pick([z.unknown, z.any, z.null, z.undefined, z.never, z.void])();
+    case 11: return pick([() => some(z.coerce.number(), NUMBER, 2), () => some(z.coerce.string(), STRING, 2), () => z.coerce.boolean()])();
     default: return z.custom((v) => size(v) % 2 === 1, pick(["odd one", { message: "odd", path: ["o"] }]));
   }
 }
@@ -82,7 +79,7 @@ function schema(depth) {
   for (let i = 0; i < 3 && chance(0.4); i += 1) {
     s = pick([
       (x) => x.optional(), (x) => x.nullable(), (x) => x.nullish(), (x) => x.default(pick(JSONS)), (x) => x.catch(pick([undefined, ...JSONS])), (x) => x.describe(pick(["one", "two", ""])),
-      (x) => x.brand(), (x) => x.readonly(), (x) => x.pipe(leaf()), (x) => x.or(leaf()), (x) => x.and(schema(0)), (x) => z.optional(x), (x) => z.nullable(x), (x) => x.array(),
+      (x) => x.brand(), (x) => x.readonly(), (x) => x.pipe(leaf()), (x) => x.or(leaf()), (x) => z.optional(x), (x) => z.nullable(x), (x) => x.array(),
       (x) => pick(REFINES)(x), (x) => pick(REFINES)(x), (x) => pick(TRANSFORMS)(x), (x) => pick(TRANSFORMS)(x)
     ])(s);
   }
@@ -91,7 +88,7 @@ function schema(depth) {
   return s;
 }
 function composite(depth) {
-  switch (int(13)) {
+  switch (int(12)) {
     case 0: case 1: case 2: case 3: return object(depth);
     case 4: case 5: return some(z.array(schema(depth - 1), params()), [(s) => s.min(1), (s) => s.max(2, "two at most"), (s) => s.length(2), (s) => s.min(int(3), "few"), (s) => s.length(1, "one")], 2);
     case 6: case 7: return z.union(Array.from({ length: 1 + int(4) }, () => schema(depth - 1)), params());
@@ -103,9 +100,8 @@ function composite(depth) {
       });
       return z.discriminatedUnion("kind", options, params());
     }
-    case 9: return z.intersection(object(depth), chance(0.7) ? object(depth) : schema(depth - 1), params());
-    case 10: { const s = z.tuple(Array.from({ length: int(4) }, () => schema(depth - 1))); return chance(0.4) ? s.rest(schema(0)) : s; }
-    case 11: return z.record(pick([() => z.string(), () => some(z.string(), STRING, 2), () => z.enum(["a", "b", "10"]), () => z.string().min(2).brand(), () => z.string().transform((k) => `<${k}>`), () => leaf()])(), schema(depth - 1));
+    case 9: { const s = z.tuple(Array.from({ length: int(4) }, () => schema(depth - 1))); return chance(0.4) ? s.rest(schema(0)) : s; }
+    case 10: return z.record(pick([() => z.string(), () => some(z.string(), STRING, 2), () => z.enum(["a", "b", "10"]), () => z.string().min(2).brand(), () => z.string().transform((k) => `<${k}>`), () => leaf()])(), schema(depth - 1));
     default: { const inner = schema(depth - 1); return z.lazy(() => inner); }
   }
 }
@@ -116,27 +112,16 @@ while (roots.length < count) {
   try { roots.push(schema(1 + int(4))); } catch (error) { if (!/discriminator|Discriminator|shape/.test(error.message)) throw error; }
 }
 for (const s of roots) dump(s);
-// A `Value` cannot hold a key whose value is `undefined`, which an intersection does not take for a missing one.
-let present = false;
-const merge = z.ParseStatus.mergeObjectSync;
-z.ParseStatus.mergeObjectSync = (status, pairs) => {
-  present ||= pairs.some((p) => p.value.value === undefined && p.alwaysSet);
-  return merge(status, pairs);
-};
-let skipped = 0;
 const cases = [];
 console.warn = () => {};
 for (const s of roots) {
   const results = [];
   for (const input of [...inputs(s, 4), ...(chance(0.3) ? [JSON.parse('{"__proto__":1,"b":" x ","10":null,"2":[]}')] : [])]) {
-    present = false;
-    const result = await run(s, input);
-    if (present && JSON.stringify(result).includes("invalid_intersection_types")) skipped += 1;
-    else results.push(result);
+    results.push(await run(s, input));
   }
   cases.push({ root: dump(s), json: jsonSchemas(s), results });
 }
 const out = fileURLToPath(new URL("../golden/random.json", import.meta.url));
 fs.writeFileSync(process.argv[3] ?? out, JSON.stringify({ graph: graph(), cases }));
 const all = cases.flatMap((c) => c.results);
-console.log(`${cases.length} schemas, ${all.length} inputs, ${all.filter((r) => r[1]).length} accepted, ${all.filter((r) => r.length > 3).length} ordered otherwise in async mode, ${skipped} skipped, ${fs.statSync(process.argv[3] ?? out).size} bytes`);
+console.log(`${cases.length} schemas, ${all.length} inputs, ${all.filter((r) => r[1]).length} accepted, ${all.filter((r) => r.length > 3).length} ordered otherwise in async mode, ${fs.statSync(process.argv[3] ?? out).size} bytes`);

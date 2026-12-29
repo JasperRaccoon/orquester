@@ -1,10 +1,7 @@
 //! `ZodError`, its issues, and the English error map. Port of zod/v3 `ZodError.js`, `locales/en.js`, `helpers/parseUtil.js`.
-use indexmap::IndexMap;
 use rt::json::{self, Map, Value};
-use rt::num;
 use serde::ser::{Serialize, SerializeMap, Serializer};
 use std::borrow::Cow;
-use std::cell::RefCell;
 use std::fmt;
 use std::rc::Rc;
 
@@ -18,13 +15,9 @@ pub enum ZodIssueCode {
     InvalidUnionDiscriminator,
     InvalidEnumValue,
     UnrecognizedKeys,
-    InvalidArguments,
-    InvalidReturnType,
-    InvalidDate,
     InvalidString,
     TooSmall,
     TooBig,
-    InvalidIntersectionTypes,
     NotMultipleOf,
     NotFinite,
 }
@@ -39,13 +32,9 @@ impl ZodIssueCode {
             Self::InvalidUnionDiscriminator => "invalid_union_discriminator",
             Self::InvalidEnumValue => "invalid_enum_value",
             Self::UnrecognizedKeys => "unrecognized_keys",
-            Self::InvalidArguments => "invalid_arguments",
-            Self::InvalidReturnType => "invalid_return_type",
-            Self::InvalidDate => "invalid_date",
             Self::InvalidString => "invalid_string",
             Self::TooSmall => "too_small",
             Self::TooBig => "too_big",
-            Self::InvalidIntersectionTypes => "invalid_intersection_types",
             Self::NotMultipleOf => "not_multiple_of",
             Self::NotFinite => "not_finite",
         }
@@ -259,12 +248,6 @@ pub struct ErrorMapCtx<'a> {
 /// `z.ZodErrorMap`: returns the message. The issue it gets has no `message` yet.
 pub type ErrorMap = Rc<dyn Fn(&ZodIssue, &ErrorMapCtx) -> String>;
 
-thread_local! { static OVERRIDE: RefCell<Option<ErrorMap>> = const { RefCell::new(None) }; }
-/// `z.setErrorMap(map)`, for this thread.
-pub fn set_error_map(map: ErrorMap) {
-    OVERRIDE.with(|o| *o.borrow_mut() = Some(map));
-}
-
 /// `makeIssue`: later maps win; each sees the text so far.
 pub(crate) fn make_issue(data: IssueData, mut path: Vec<PathSegment>, input: Option<&Value>, schema: Option<&ErrorMap>, contextual: Option<&ErrorMap>) -> ZodIssue {
     let IssueData { code, path: own, message, union_errors, mut raw } = data;
@@ -276,9 +259,8 @@ pub(crate) fn make_issue(data: IssueData, mut path: Vec<PathSegment>, input: Opt
     }
     let mut issue = ZodIssue { code, path, message: String::new(), union_errors, raw };
     issue.message = message.unwrap_or_else(|| {
-        let global = OVERRIDE.with(|o| o.borrow().clone());
         let mut text = default_error_map(&issue);
-        for map in [global.as_ref(), schema, contextual].into_iter().flatten() {
+        for map in [schema, contextual].into_iter().flatten() {
             text = map(&issue, &ErrorMapCtx { data: input, default_error: &text });
         }
         text
@@ -296,8 +278,8 @@ pub(crate) fn join_values(values: &[Value], separator: &str) -> String {
     texts.collect::<Vec<_>>().join(separator)
 }
 
-/// `z.defaultErrorMap`: zod's English text for an issue.
-pub fn default_error_map(issue: &ZodIssue) -> String {
+/// zod's English text for an issue.
+fn default_error_map(issue: &ZodIssue) -> String {
     let text = |key: &str| issue.raw.get(key).map_or("undefined".into(), json::string);
     let list = |key: &str| issue.raw.get(key).and_then(Value::as_array).map(Vec::as_slice).unwrap_or(&[]);
     let on = |key: &str| issue.raw.get(key).is_some_and(json::truthy);
@@ -306,6 +288,11 @@ pub fn default_error_map(issue: &ZodIssue) -> String {
         (true, _) => "exactly equal to ".into(),
         (_, true) => format!("{more} than or equal to "),
         _ => format!("{more} than "),
+    };
+    let how = |inclusive: &'static str, exclusive: &'static str| match (on("exact"), on("inclusive")) {
+        (true, _) => "exactly",
+        (_, true) => inclusive,
+        _ => exclusive,
     };
     match issue.code {
         ZodIssueCode::InvalidType if issue.raw.get("received").and_then(Value::as_str) == Some("undefined") => "Required".into(),
@@ -319,9 +306,6 @@ pub fn default_error_map(issue: &ZodIssue) -> String {
         ZodIssueCode::InvalidEnumValue => {
             format!("Invalid enum value. Expected {}, received '{}'", join_values(list("options"), " | "), text("received"))
         }
-        ZodIssueCode::InvalidArguments => "Invalid function arguments".into(),
-        ZodIssueCode::InvalidReturnType => "Invalid function return type".into(),
-        ZodIssueCode::InvalidDate => "Invalid date".into(),
         ZodIssueCode::InvalidString => match issue.raw.get("validation") {
             Some(Value::Object(v)) => {
                 let of = |key: &str| v.get(key).map(json::string);
@@ -337,34 +321,19 @@ pub fn default_error_map(issue: &ZodIssue) -> String {
             Some(Value::String(v)) if v == "regex" => "Invalid".into(),
             _ => format!("Invalid {}", text("validation")),
         },
-        ZodIssueCode::TooSmall => {
-            let how = |inclusive: &'static str, exclusive: &'static str| match (on("exact"), on("inclusive")) {
-                (true, _) => "exactly",
-                (_, true) => inclusive,
-                _ => exclusive,
-            };
-            match kind() {
-                "array" => format!("Array must contain {} {} element(s)", how("at least", "more than"), text("minimum")),
-                "string" => format!("String must contain {} {} character(s)", how("at least", "over"), text("minimum")),
-                "number" | "bigint" => format!("Number must be {}{}", number_bound("greater"), text("minimum")),
-                _ => "Invalid input".into(),
-            }
-        }
-        ZodIssueCode::TooBig => {
-            let how = |inclusive: &'static str, exclusive: &'static str| match (on("exact"), on("inclusive")) {
-                (true, _) => "exactly",
-                (_, true) => inclusive,
-                _ => exclusive,
-            };
-            match kind() {
-                "array" => format!("Array must contain {} {} element(s)", how("at most", "less than"), text("maximum")),
-                "string" => format!("String must contain {} {} character(s)", how("at most", "under"), text("maximum")),
-                "number" => format!("Number must be {} {}", how("less than or equal to", "less than"), text("maximum")),
-                "bigint" => format!("BigInt must be {} {}", how("less than or equal to", "less than"), text("maximum")),
-                _ => "Invalid input".into(),
-            }
-        }
-        ZodIssueCode::InvalidIntersectionTypes => "Intersection results could not be merged".into(),
+        ZodIssueCode::TooSmall => match kind() {
+            "array" => format!("Array must contain {} {} element(s)", how("at least", "more than"), text("minimum")),
+            "string" => format!("String must contain {} {} character(s)", how("at least", "over"), text("minimum")),
+            "number" | "bigint" => format!("Number must be {}{}", number_bound("greater"), text("minimum")),
+            _ => "Invalid input".into(),
+        },
+        ZodIssueCode::TooBig => match kind() {
+            "array" => format!("Array must contain {} {} element(s)", how("at most", "less than"), text("maximum")),
+            "string" => format!("String must contain {} {} character(s)", how("at most", "under"), text("maximum")),
+            "number" => format!("Number must be {} {}", how("less than or equal to", "less than"), text("maximum")),
+            "bigint" => format!("BigInt must be {} {}", how("less than or equal to", "less than"), text("maximum")),
+            _ => "Invalid input".into(),
+        },
         ZodIssueCode::NotMultipleOf => format!("Number must be a multiple of {}", text("multipleOf")),
         ZodIssueCode::NotFinite => "Number must be finite".into(),
     }
@@ -396,58 +365,6 @@ impl ZodError {
     pub fn first(&self) -> Option<&ZodIssue> {
         self.issues.first()
     }
-    /// `error.flatten()`.
-    pub fn flatten(&self) -> FlattenedError {
-        self.flatten_with(|i| i.message.clone())
-    }
-    /// `error.flatten(mapper)`.
-    pub fn flatten_with<T>(&self, mapper: impl Fn(&ZodIssue) -> T) -> FlattenedError<T> {
-        let mut out = FlattenedError { form_errors: vec![], field_errors: IndexMap::new() };
-        for issue in &self.issues {
-            match issue.path.first() {
-                Some(first) => out.field_errors.entry(first.to_string()).or_default().push(mapper(issue)),
-                None => out.form_errors.push(mapper(issue)),
-            }
-        }
-        // A JS object lists integer-like keys first.
-        out.field_errors.sort_by_cached_key(|key, _| array_index(key).map_or(u64::MAX, u64::from));
-        out
-    }
-    /// `error.format()`: `{ _errors: [], field: { _errors: [message] } }`.
-    pub fn format(&self) -> Value {
-        self.format_with(|i| i.message.as_str().into())
-    }
-    /// `error.format(mapper)`.
-    pub fn format_with(&self, mapper: impl Fn(&ZodIssue) -> Value) -> Value {
-        let mut root = node();
-        self.format_into(&mut root, &mapper);
-        json::normalize(&mut root);
-        root
-    }
-    fn format_into(&self, root: &mut Value, mapper: &dyn Fn(&ZodIssue) -> Value) {
-        for issue in &self.issues {
-            if issue.code == ZodIssueCode::InvalidUnion {
-                issue.union_errors.iter().for_each(|e| e.format_into(root, mapper));
-                continue;
-            }
-            let mut at = &mut *root;
-            for step in &issue.path {
-                let Value::Object(fields) = at else { return };
-                at = fields.entry(step.to_string()).or_insert_with(node);
-            }
-            if let Some(Value::Array(errors)) = at.get_mut("_errors") {
-                errors.push(mapper(issue));
-            }
-        }
-    }
-}
-fn node() -> Value {
-    serde_json::json!({ "_errors": [] })
-}
-/// The value of an integer-like key, as `Object.keys` orders them.
-fn array_index(key: &str) -> Option<u32> {
-    let n: u32 = key.parse().ok()?;
-    (n != u32::MAX && num::to_string(n.into()) == key).then_some(n)
 }
 impl fmt::Display for ZodError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -480,12 +397,4 @@ impl rt::ErrorClass for ZodError {
     fn own_keys(&self) -> &'static [&'static str] {
         &["issues", "addIssue()", "addIssues()", "name"]
     }
-}
-
-/// `error.flatten()`: `{ formErrors, fieldErrors }`.
-#[derive(Clone, Debug, PartialEq, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct FlattenedError<T = String> {
-    pub form_errors: Vec<T>,
-    pub field_errors: IndexMap<String, Vec<T>>,
 }

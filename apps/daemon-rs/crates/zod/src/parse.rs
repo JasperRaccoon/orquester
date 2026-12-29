@@ -131,10 +131,6 @@ fn parse_here(cx: Ctx) -> Parsed {
             Some(option) => cx.inner(option),
             None => Parsed::Aborted,
         },
-        Kind::Intersection(left, right) => {
-            let (left, right) = (cx.inner(left), cx.inner(right));
-            intersect(cx, left, right)
-        }
         Kind::Tuple { items, rest } => tuple(cx, items, rest.as_ref()),
         Kind::Record { key, value } => record(cx, key, value),
         Kind::Lazy(getter) => cx.inner(&getter()),
@@ -196,24 +192,10 @@ pub(crate) fn leaf(cx: Ctx) -> Parsed {
             Some(Value::String(s)) if values.iter().any(|v| v == s) => same(),
             data => not_in_enum(cx, values.iter().map(|v| v.as_str().into()).collect(), matches!(data, Some(Value::String(_)))),
         },
-        Kind::NativeEnum(all) => {
-            let number = |v: &Value| all.get(&json::string(v)).is_some_and(Value::is_number);
-            let values: Vec<Value> = all.values().filter(|v| !number(v)).cloned().collect();
-            match cx.data {
-                Some(v) if (v.is_string() || v.is_number()) && values.iter().any(|x| strict_equal(Some(x), Some(v))) => same(),
-                data => not_in_enum(cx, values, matches!(data, Some(Value::String(_) | Value::Number(_)))),
-            }
-        }
         Kind::EmptyV4 if matches!(cx.data, Some(Value::Object(_))) => Parsed::Valid(Some(Map::new().into())),
         Kind::EmptyV4 => {
             // zod 4's English, which the SDK's `types.js` sets.
-            let received = match cx.data {
-                None => "undefined",
-                Some(Value::Null) => "null",
-                Some(Value::Array(_)) => "array",
-                Some(v) => json::type_of(v),
-            };
-            let message = format!("Invalid input: expected object, received {received}");
+            let message = format!("Invalid input: expected object, received {}", parsed_type(cx.data));
             let issue = IssueData::blank(ZodIssueCode::InvalidType).set("expected", "object").slot("code").slot("path").message(message);
             cx.issue(issue);
             Parsed::Aborted
@@ -278,7 +260,7 @@ fn string(cx: Ctx, checks: &[Check<StringCheck>], coerce: bool) -> Parsed {
             }
             StringCheck::Format(format) => (!formats::matches(format, &data)).then(|| {
                 let name = formats::name(format);
-                invalid(name.into(), matches!(name, "datetime" | "date" | "time"))
+                invalid(name.into(), name == "datetime")
             }),
             StringCheck::Regex(re) => (!re.test(&data)).then(|| invalid("regex".into(), false)),
             StringCheck::Includes(p, from) => {
@@ -550,47 +532,6 @@ pub(crate) fn discriminate<'a>(cx: Ctx, def: &'a DiscriminatedDef) -> Option<&'a
     let options: Vec<Value> = def.map.iter().map(|(v, _)| v.clone().unwrap_or(Value::Null)).collect();
     cx.issue(IssueData::new(ZodIssueCode::InvalidUnionDiscriminator).set("options", options).path([&*def.discriminator]));
     None
-}
-
-pub(crate) fn intersect(cx: Ctx, left: Parsed, right: Parsed) -> Parsed {
-    let status = match (&left, &right) {
-        (Parsed::Valid(_), Parsed::Valid(_)) => Status::Valid,
-        _ => Status::Dirty,
-    };
-    let (Parsed::Valid(left) | Parsed::Dirty(left), Parsed::Valid(right) | Parsed::Dirty(right)) = (left, right) else {
-        return Parsed::Aborted;
-    };
-    match merge_values(left, right) {
-        Some(value) => Parsed::of(status, value),
-        None => {
-            cx.issue(IssueData::new(ZodIssueCode::InvalidIntersectionTypes));
-            Parsed::Aborted
-        }
-    }
-}
-/// `mergeValues`: `None` when the two cannot be one value.
-fn merge_values(a: Option<Value>, b: Option<Value>) -> Option<Option<Value>> {
-    match (a, b) {
-        (Some(Value::Object(mut a)), Some(Value::Object(b))) => {
-            for (key, value) in b {
-                let merged = match a.get_mut(&key) {
-                    Some(mine) => merge_values(Some(mine.take()), Some(value))??,
-                    None => value,
-                };
-                a.insert(key, merged);
-            }
-            json::order_keys(&mut a);
-            Some(Some(a.into()))
-        }
-        (Some(Value::Array(a)), Some(Value::Array(b))) => {
-            if a.len() != b.len() {
-                return None;
-            }
-            let items: Option<Vec<Value>> = a.into_iter().zip(b).map(|(a, b)| merge_values(Some(a), Some(b))?).collect();
-            Some(Some(items?.into()))
-        }
-        (a, b) => strict_equal(a.as_ref(), b.as_ref()).then_some(a),
-    }
 }
 
 /// The `checkCtx` of an effect.

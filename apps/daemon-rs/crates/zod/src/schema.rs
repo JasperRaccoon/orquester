@@ -44,13 +44,11 @@ pub(crate) enum Kind {
     Object(ObjectDef),
     Union(Rc<[Schema]>),
     DiscriminatedUnion(Rc<DiscriminatedDef>),
-    Intersection(Schema, Schema),
     Tuple { items: Rc<[Schema]>, rest: Option<Schema> },
     Record { key: Schema, value: Schema },
     Lazy(Rc<dyn Fn() -> Schema>),
     Literal(Option<Value>),
     Enum(Rc<[String]>),
-    NativeEnum(Rc<Map<String, Value>>),
     Effects(Schema, Effect),
     Optional(Schema),
     Nullable(Schema),
@@ -84,12 +82,8 @@ pub(crate) enum StringCheck {
 }
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Format {
-    Email,
     Url,
-    Uuid,
-    Ip(Option<IpVersion>),
     Datetime { precision: Option<u32>, offset: bool, local: bool },
-    Date,
 }
 #[derive(Clone)]
 pub(crate) enum NumberCheck {
@@ -98,12 +92,6 @@ pub(crate) enum NumberCheck {
     Max { value: f64, inclusive: bool },
     MultipleOf(f64),
     Finite,
-}
-/// `version` of `.ip()`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum IpVersion {
-    V4,
-    V6,
 }
 /// The options of `.datetime()`; `Default` is `.datetime()`.
 #[derive(Clone, Copy, Debug, Default)]
@@ -379,10 +367,6 @@ impl Schema {
     pub fn or(&self, other: Schema) -> Schema {
         self.derive(Kind::Union([self.clone(), other].into()))
     }
-    /// `.and(other)`.
-    pub fn and(&self, other: Schema) -> Schema {
-        self.derive(Kind::Intersection(self.clone(), other))
-    }
     /// `.pipe(target)`: the output of this one is the input of `target`.
     pub fn pipe(&self, target: Schema) -> Schema {
         Kind::Pipeline(self.clone(), target).into()
@@ -506,25 +490,10 @@ impl Schema {
     fn format(&self, method: &str, format: Format) -> Schema {
         self.string_check(method, StringCheck::Format(format))
     }
-    /// `.email()`.
-    #[track_caller]
-    pub fn email(&self) -> Schema {
-        self.format("email", Format::Email)
-    }
     /// `.url()`: whatever `new URL(text)` accepts.
     #[track_caller]
     pub fn url(&self) -> Schema {
         self.format("url", Format::Url)
-    }
-    /// `.uuid()`: any version.
-    #[track_caller]
-    pub fn uuid(&self) -> Schema {
-        self.format("uuid", Format::Uuid)
-    }
-    /// `.ip()`, or `.ip({ version })`.
-    #[track_caller]
-    pub fn ip(&self, version: Option<IpVersion>) -> Schema {
-        self.format("ip", Format::Ip(version))
     }
     /// `.datetime()`: ISO, any fraction, `Z` only.
     #[track_caller]
@@ -536,11 +505,6 @@ impl Schema {
     pub fn datetime_with(&self, options: DatetimeOptions) -> Schema {
         let DatetimeOptions { precision, offset, local } = options;
         self.format("datetime", Format::Datetime { precision, offset, local })
-    }
-    /// `.date()`: `YYYY-MM-DD`, a day that exists.
-    #[track_caller]
-    pub fn date(&self) -> Schema {
-        self.format("date", Format::Date)
     }
 }
 
@@ -678,13 +642,11 @@ impl Schema {
             Kind::Object(_) | Kind::EmptyV4 => "ZodObject",
             Kind::Union(_) => "ZodUnion",
             Kind::DiscriminatedUnion(_) => "ZodDiscriminatedUnion",
-            Kind::Intersection(..) => "ZodIntersection",
             Kind::Tuple { .. } => "ZodTuple",
             Kind::Record { .. } => "ZodRecord",
             Kind::Lazy(_) => "ZodLazy",
             Kind::Literal(_) => "ZodLiteral",
             Kind::Enum(_) => "ZodEnum",
-            Kind::NativeEnum(_) => "ZodNativeEnum",
             Kind::Effects(..) => "ZodEffects",
             Kind::Optional(_) => "ZodOptional",
             Kind::Nullable(_) => "ZodNullable",

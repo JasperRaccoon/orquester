@@ -39,7 +39,6 @@ export function childrenOf(schema) {
     case "ZodObject": return [...Object.values(d.shape()), d.catchall];
     case "ZodArray": case "ZodBranded": return [d.type];
     case "ZodUnion": case "ZodDiscriminatedUnion": return d.options;
-    case "ZodIntersection": return [d.left, d.right];
     case "ZodTuple": return [...d.items, ...(d.rest ? [d.rest] : [])];
     case "ZodRecord": return [d.keyType, d.valueType];
     case "ZodEffects": return [d.schema];
@@ -95,7 +94,7 @@ export function dump(schema) {
     if (Object.values(own).some((m) => m !== undefined)) node.errors = own;
   }
   // `a.or(b)` and `a.optional()` take the error map and description along; `z.union([a, b])` and `z.optional(a)` do not.
-  if (["ZodUnion", "ZodIntersection"].includes(d.typeName) && inner && d.errorMap && d.description === inner.description && (d.errorMap === inner.errorMap || !inner.errorMap)) node.method = true;
+  if (d.typeName === "ZodUnion" && inner && d.errorMap && d.description === inner.description && (d.errorMap === inner.errorMap || !inner.errorMap)) node.method = true;
   if (["ZodOptional", "ZodNullable"].includes(d.typeName) && !d.errorMap) node.bare = true;
   switch (d.typeName) {
     case "ZodString": case "ZodNumber":
@@ -112,7 +111,6 @@ export function dump(schema) {
     case "ZodTuple": node.rest = d.rest != null; break;
     case "ZodLiteral": node.value = d.value; break;
     case "ZodEnum": node.values = d.values; break;
-    case "ZodNativeEnum": node.values = d.values; break;
     case "ZodDefault": node.value = orUndefined(d.defaultValue()); break;
     case "ZodCatch": node.value = orUndefined(d.catchValue({ input: undefined, error: new z.ZodError([]) })); break;
     case "ZodEffects": node.effect = d.effect.type; tables.set(id, record(schema)); break;
@@ -138,8 +136,6 @@ export function jsonSchemas(schema) {
   const out = {
     root: ref,
     none: zodToJsonSchema(schema, { $refStrategy: "none" }),
-    relative: zodToJsonSchema(schema, { $refStrategy: "relative" }),
-    seen: zodToJsonSchema(schema, { $refStrategy: "seen" }),
     input: toJsonSchemaCompat(schema, { strictUnions: true, pipeStrategy: "input" }),
     output: toJsonSchemaCompat(schema, { strictUnions: true, pipeStrategy: "output" })
   };
@@ -190,7 +186,6 @@ export function sample(schema, depth = 0) {
     case "ZodAny": case "ZodUnknown": return text(pick(JUNK));
     case "ZodLiteral": return d.value;
     case "ZodEnum": return pick(d.values.length ? d.values : [""]);
-    case "ZodNativeEnum": return pick(Object.values(d.values));
     case "ZodArray": {
       const n = d.exactLength?.value ?? Math.min(Math.max(d.minLength?.value ?? 0, int(3)), d.maxLength?.value ?? 3);
       return Array.from({ length: n }, () => inner(d.type) ?? null);
@@ -206,7 +201,6 @@ export function sample(schema, depth = 0) {
       return Object.fromEntries(out);
     }
     case "ZodUnion": case "ZodDiscriminatedUnion": return inner(pick(d.options));
-    case "ZodIntersection": { const [a, b] = [inner(d.left), inner(d.right)]; return a && b && typeof a === "object" && typeof b === "object" && !Array.isArray(a) ? { ...a, ...b } : a; }
     case "ZodTuple": return [...d.items.map((s) => inner(s) ?? null), ...(d.rest && chance(0.5) ? [inner(d.rest) ?? null] : [])];
     case "ZodRecord": return Object.fromEntries(Array.from({ length: int(3) }, () => [String(inner(d.keyType)), inner(d.valueType) ?? null]));
     case "ZodOptional": return chance(0.2) ? undefined : inner(d.innerType);

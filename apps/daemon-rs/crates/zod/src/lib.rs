@@ -26,8 +26,7 @@
 //! - A TS `const` schema is a static of `schema!`: one schema object per thread, dereferenced and cloned like a `Schema`.
 //!   Its identity shows in JSON Schema (`$ref`), so do not turn it into a function.
 //! - `undefined` is `None`: a missing object key, `Option<&Value>` as input, `Val(None)` in closures. An object field that
-//!   comes out `undefined` is absent from the parsed object, and an array item `null`: what `JSON.stringify` writes. So
-//!   `z.intersection` takes such a field for a missing one, where zod refuses a key that is `undefined` on one side only.
+//!   comes out `undefined` is absent from the parsed object, and an array item `null`: what `JSON.stringify` writes.
 //! - `safe_parse` returns `Result<Value, ZodError>`; `parse` throws the `ZodError` as an `rt::Error` (`downcast_ref`).
 //!   Where TS awaits `safeParseAsync`, use `safe_parse_async`: its issues come in another order.
 //! - `NaN` and infinities do not exist in a `Value`: a coerced number that is infinite, and that no check refuses, is `null`.
@@ -41,9 +40,9 @@ mod schema;
 mod val;
 pub mod z;
 
-pub use error::{ErrorMap, ErrorMapCtx, FlattenedError, IssueData, PathSegment, ZodError, ZodIssue, ZodIssueCode, default_error_map, path_join, set_error_map};
+pub use error::{ErrorMap, ErrorMapCtx, IssueData, PathSegment, ZodError, ZodIssue, ZodIssueCode, path_join};
 pub use json_schema::{JsonSchemaOptions, PipeStrategy, RefStrategy, zod_to_json_schema};
-pub use schema::{CatchCtx, DatetimeOptions, IpVersion, ParseParams, RefineMessage, RefinementCtx, Schema, ZodParams, ZodRawShape, ZodTypeAny};
+pub use schema::{CatchCtx, DatetimeOptions, ParseParams, RefineMessage, RefinementCtx, Schema, ZodParams, ZodRawShape, ZodTypeAny};
 pub use val::{Input, NEVER, Never, Num, UNDEFINED, Val};
 
 /// Declares module-level schemas (`const fooSchema = …`): `schema! { pub static FOO_SCHEMA = z::string(); }`. Built at

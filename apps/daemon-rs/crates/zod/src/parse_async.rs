@@ -273,15 +273,6 @@ impl Cx {
                 Some(option) => Outcome::Later(self.inner(option).parse_async()),
                 None => Outcome::Now(Parsed::Aborted),
             },
-            Kind::Intersection(left, right) => {
-                let sides = vec![self.inner(left).parse_async(), self.inner(right).parse_async()];
-                let cx = self.clone();
-                Outcome::Later(all(queue, sides).then(move |sides| {
-                    let mut sides = sides.into_iter();
-                    let (Some(left), Some(right)) = (sides.next(), sides.next()) else { return Return::Value(Parsed::Aborted) };
-                    Return::Value(parse::intersect(cx.borrowed(), left, right))
-                }))
-            }
             Kind::Lazy(getter) => self.inner(&getter()).parse(),
             Kind::Optional(_) if self.data.is_none() => Outcome::Now(Parsed::Valid(None)),
             Kind::Nullable(_) if self.data.as_deref() == Some(&Value::Null) => Outcome::Now(Parsed::Valid(Some(Value::Null))),
