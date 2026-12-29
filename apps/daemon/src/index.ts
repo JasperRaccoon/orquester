@@ -6119,14 +6119,14 @@ async function listFiles(fsRoot: string, safe: string, path: string): Promise<Fs
   const entries = await Promise.all(
     dirents.map(async (dirent): Promise<FsEntry> => {
       const link = dirent.isSymbolicLink() ? { link: true as const } : {};
-      const entry = { name: dirent.name, path: join(path, dirent.name), ...link };
+      const entry = { name: dirent.name, path: join(path, dirent.name) };
       if (dirent.isDirectory()) return { ...entry, kind: "dir", size: 0 };
       const full = join(safe, dirent.name);
       const info = await stat(full).catch(() => null);
       if (info?.isDirectory() && (await assertInsideFsRoot(fsRoot, full).catch(() => null)) !== null) {
-        return { ...entry, kind: "dir", size: 0 };
+        return { ...entry, kind: "dir", size: 0, ...link };
       }
-      return { ...entry, kind: "file", size: info?.size ?? 0 };
+      return { ...entry, kind: "file", size: info?.size ?? 0, ...link };
     })
   );
 

@@ -155,15 +155,16 @@ function routes(deps: BoxFsRoutingDeps): Record<string, BoxRoute> {
           // spelled under the request's own path.
           const entries = await Promise.all(
             listed.map(async ({ name, kind, size }): Promise<FsEntry> => {
-              const entry = { name, path: posix.join(path, name), ...(kind === "symlink" ? { link: true as const } : {}) };
+              const entry = { name, path: posix.join(path, name) };
               if (kind === "dir") return { ...entry, kind, size: 0 };
               if (kind === "file") return { ...entry, kind, size };
+              const link = kind === "symlink" ? { link: true as const } : {};
               const full = posix.join(safe, name);
               const target = await fs.stat(full).catch(() => null);
               if (target?.kind === "dir" && (await contain(full).catch(() => null)) !== null) {
-                return { ...entry, kind: "dir", size: 0 };
+                return { ...entry, kind: "dir", size: 0, ...link };
               }
-              return { ...entry, kind: "file", size: target?.size ?? 0 };
+              return { ...entry, kind: "file", size: target?.size ?? 0, ...link };
             })
           );
           entries.sort((a, b) => (a.kind !== b.kind ? (a.kind === "dir" ? -1 : 1) : a.name.localeCompare(b.name)));
