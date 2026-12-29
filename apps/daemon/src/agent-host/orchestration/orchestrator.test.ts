@@ -2394,14 +2394,7 @@ describe("orchestrator — answering a question", () => {
     await host.settle();
     assert.equal(host.orchestrator.summary(threadId)?.hasPendingUserInput, true);
 
-    host.adapter.emit({
-      eventId: "turn-end-1",
-      threadId,
-      turnId,
-      createdAt: host.clock.nowIso(),
-      type: "turn.completed",
-      payload: {}
-    } as unknown as RuntimeEvent);
+    host.adapter.emit(turnBoundary(host, "turn.completed", turnId, threadId));
     await host.settle();
 
     const open = new Set(
