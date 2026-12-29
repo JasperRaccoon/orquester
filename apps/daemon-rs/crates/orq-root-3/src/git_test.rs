@@ -232,6 +232,29 @@ async fn discard_reports_a_failed_git() {
     assert_eq!(git_status_of(git.discard(&dir.join(".git"), &files(&["kept.txt"])).await), 500, "the status read failed");
 }
 
+/// before the first commit, staged files can be unstaged and discarded
+#[rt::test]
+async fn staged_files_before_the_first_commit() {
+    let dir = init().await;
+    for file in ["a.txt", "b.txt", "[ab].txt"] {
+        dir.write(file, "one\n");
+    }
+    let git = GitService::new();
+    let listed = async || run(&dir, &["status", "--porcelain"]).await;
+
+    git.stage(&dir, &[]).await.unwrap();
+    git.unstage(&dir, &files(&["[ab].txt"])).await.unwrap();
+    assert_eq!(listed().await, "A  a.txt\nA  b.txt\n?? [ab].txt");
+    git.unstage(&dir, &[]).await.unwrap();
+    assert_eq!(listed().await, "?? [ab].txt\n?? a.txt\n?? b.txt");
+
+    git.stage(&dir, &files(&["a.txt", "[ab].txt"])).await.unwrap();
+    dir.write("[ab].txt", "two\n");
+    git.discard(&dir, &files(&["[ab].txt", "b.txt"])).await.unwrap();
+    assert_eq!(listed().await, "A  a.txt");
+    assert!(missing(&dir.join("[ab].txt")).await);
+}
+
 /// a project below the repo's top directory: stage, unstage, diff and discard act on the paths status lists
 #[rt::test]
 async fn a_project_below_the_top_directory() {
@@ -397,6 +420,56 @@ async fn a_renamed_files_diff() {
     renamed("new.txt", GitDiffOptions { staged: true, in_project: true, ..Default::default() }).await;
     run(&dir, &["commit", "-qm", "rename"]).await;
     renamed("site/new.txt", GitDiffOptions { commit: Some("HEAD".into()), ..Default::default() }).await;
+}
+
+/// a copied file's diff is against the file it came from, and discarding it leaves that file's changes
+#[rt::test]
+async fn a_copied_files_diff() {
+    let dir = temp_repo().await;
+    run(&dir, &["config", "diff.renames", "copies"]).await;
+    dir.write("source.txt", "1\n2\n3\n4\n");
+    run(&dir, &["add", "-A"]).await;
+    run(&dir, &["commit", "-qm", "source"]).await;
+    dir.write("copy.txt", "1\n2\n3\n4\n5\n");
+    dir.write("source.txt", "1\n2\n3\n4\nsource\n");
+    run(&dir, &["add", "-A"]).await;
+
+    let git = GitService::new();
+    let copied = async |options: GitDiffOptions| {
+        let diff = git.diff(&dir, "copy.txt", options).await.unwrap().diff;
+        assert!(has_line(&diff, "copy from source.txt"), "{diff}");
+        let changed: Vec<&str> = diff.lines().filter(|line| line.starts_with(['+', '-']) && !line.starts_with("+++") && !line.starts_with("---")).collect();
+        assert_eq!(changed, ["+5"]);
+    };
+    copied(GitDiffOptions { staged: true, ..Default::default() }).await;
+    run(&dir, &["commit", "-qm", "copy"]).await;
+    copied(GitDiffOptions { commit: Some("HEAD".into()), ..Default::default() }).await;
+
+    run(&dir, &["reset", "-q", "--soft", "HEAD^"]).await;
+    git.discard(&dir, &files(&["copy.txt"])).await.unwrap();
+    assert_eq!(run(&dir, &["status", "--porcelain"]).await, "M  source.txt");
+}
+
+/// a commit's files and their diffs do not follow the user's diff.relative
+#[rt::test]
+async fn a_commit_ignores_diff_relative() {
+    let dir = temp_repo().await;
+    dir.write("site/page.txt", "one\n");
+    dir.write("kept.txt", "two\n");
+    run(&dir, &["add", "-A"]).await;
+    run(&dir, &["commit", "-qm", "site"]).await;
+    run(&dir, &["config", "diff.relative", "true"]).await;
+
+    let (git, site) = (GitService::new(), &dir.join("site"));
+    assert_eq!(
+        to_value(&git.commit_detail(site, "HEAD").await.unwrap().files),
+        json!([
+            { "path": "kept.txt", "status": "modified", "additions": 1, "deletions": 1, "binary": false },
+            { "path": "site/page.txt", "status": "added", "additions": 1, "deletions": 0, "binary": false }
+        ])
+    );
+    let diff = git.diff(site, "kept.txt", GitDiffOptions { commit: Some("HEAD".into()), ..Default::default() }).await.unwrap().diff;
+    assert!(has_line(&diff, "+two"), "{diff}");
 }
 
 /// stash list returns newest first with branch and named or default message
@@ -595,6 +668,21 @@ async fn a_content_stamp_follows_into_its_own_repository() {
     run(&dir, &["-C", "site", "init", "-q"]).await;
     stamp().await;
     assert_ne!(stamp().await, "", "read below the new top directory");
+}
+
+/// a content stamp covers every changed file, past the hundredth too
+#[rt::test]
+async fn a_content_stamp_covers_every_file() {
+    let dir = temp_repo().await;
+    for i in 0..101 {
+        dir.write(&format!("f{i:03}.txt"), "");
+    }
+    let git = GitService::new();
+    let files = git.status(&dir).await.unwrap().files;
+    assert_eq!(files.last().unwrap().path, "f100.txt");
+    let before = git.content_stamp(&dir, &files).await.unwrap();
+    rt::fs::utimes(&dir.join("f100.txt"), 0, 0).await.unwrap();
+    assert_ne!(git.content_stamp(&dir, &files).await.unwrap(), before);
 }
 
 /// the /events filter routes by event TYPE, not by a substring of the payload

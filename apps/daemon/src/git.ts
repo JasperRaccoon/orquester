@@ -19,6 +19,7 @@ import { homedir } from "node:os";
 import { join, sep } from "node:path";
 import { promisify } from "node:util";
 
+import { mapBounded } from "./agent-conversations";
 import { KeyedQueue } from "./keyed-queue";
 import { stripUrlCredentials } from "./workflows/git-remote/remote-url";
 
@@ -338,8 +339,8 @@ export class GitService {
    * add. (`git diff --no-index -- /dev/null <file>` produces something similar
    * but needs a platform-specific null device and mislabels the `a/` side.)
    * `file` is relative to the repo's top directory, as `status` lists it, or
-   * with `relativeTo: "project"` to `cwd`. A renamed file is compared with the
-   * file it was: git pairs the two only when it is asked for both.
+   * with `relativeTo: "project"` to `cwd`. A renamed or copied file is compared
+   * with the file it came from: git pairs the two only when it is asked for both.
    */
   async diff(
     cwd: string,
@@ -350,13 +351,14 @@ export class GitService {
     const magic = inProject ? "literal" : "top,literal";
     const spec = pathspec(file, magic);
     const command = opts.commit
-      ? ["show", ...FIRST_PARENT, "--no-color", "--format=", opts.commit]
-      : ["diff", "--no-color", ...(opts.staged ? ["--staged"] : [])];
+      ? [...TOP_RELATIVE, "show", ...FIRST_PARENT, "--no-color", "--format=", opts.commit]
+      : [...TOP_RELATIVE, "diff", "--no-color", ...(opts.staged ? ["--staged"] : [])];
     let { stdout: diff } = await this.exec(cwd, [...command, "--", spec]);
     if (/^new file mode /m.test(diff)) {
-      const oldPath = await this.renamedFrom(cwd, command, file, inProject);
+      const oldPath = await this.cameFrom(cwd, command, file, inProject);
       if (oldPath) {
-        ({ stdout: diff } = await this.exec(cwd, [...command, "--", pathspec(oldPath, magic), spec]));
+        const { stdout: both } = await this.exec(cwd, [...command, "--", pathspec(oldPath, magic), spec]);
+        diff = pairedSection(both) ?? diff;
       }
     }
     // Empty is the only case that can be an untracked file, so the extra
@@ -369,16 +371,17 @@ export class GitService {
     return { diff, binary: isBinaryDiff(diff) };
   }
 
-  /** The path `file` was renamed from in what the diff `command` compares, or null. */
-  private async renamedFrom(cwd: string, command: string[], file: string, inProject: boolean): Promise<string | null> {
+  /** The path `file` was renamed or copied from in what the diff `command` compares, or null. */
+  private async cameFrom(cwd: string, command: string[], file: string, inProject: boolean): Promise<string | null> {
     const { stdout } = await this.exec(cwd, [...command, "--name-status", "-z", ...(inProject ? ["--relative"] : [])]);
-    const entry = parseNameStatusZ(stdout).find(({ status, path }) => status.startsWith("R") && path === file);
+    const entry = parseNameStatusZ(stdout).find(({ oldPath, path }) => oldPath && path === file);
     return entry?.oldPath || null;
   }
 
   /**
    * Text that changes when one of `files` (as `status` lists them) is written again, which its
-   * status alone does not tell: the modification times of the first {@link STAMPED_FILES_MAX}.
+   * status alone does not tell: their modification times, in a box of the first
+   * {@link BOX_STAMPED_FILES_MAX}.
    */
   async contentStamp(cwd: string, files: readonly GitFileChange[]): Promise<string> {
     if (files.length === 0) return "";
@@ -389,13 +392,14 @@ export class GitService {
     }
     const base = join(cwd, toTop);
     const route = await this.routeFor(cwd);
-    const times = await Promise.allSettled(
-      files.slice(0, STAMPED_FILES_MAX).map(({ path }) => (route ? route.mtime(route.fs.join(base, path)) : hostMtime(join(base, path))))
+    const stamped = route ? files.slice(0, BOX_STAMPED_FILES_MAX) : files;
+    const times = await mapBounded(stamped, STAMP_CONCURRENCY, ({ path }) =>
+      // A deleted file has no time, and its status says so.
+      (route ? route.mtime(route.fs.join(base, path)) : hostMtime(join(base, path))).catch(() => "")
     );
     // None found: the top directory may be another one (`git init` in the project). Asked again next time.
-    if (times.every((time) => time.status === "rejected")) this.pathsToTop.delete(cwd);
-    // A deleted file has no time, and its status says so.
-    return times.map((time) => (time.status === "fulfilled" ? time.value : "")).join();
+    if (times.every((time) => time === "")) this.pathsToTop.delete(cwd);
+    return times.join();
   }
 
   /** The way up from `cwd` to the repo's top directory ("../"), "" when `cwd` is that directory. */
@@ -547,6 +551,7 @@ export class GitService {
     // or spaces (`"new n\303\244me.txt"`), and that quoted string then fails as
     // the pathspec the UI sends back to /api/git/diff.
     const { stdout: nameOut } = await this.exec(cwd, [
+      ...TOP_RELATIVE,
       "show",
       ...FIRST_PARENT,
       "--no-color",
@@ -572,6 +577,7 @@ export class GitService {
 
     // numstat: additions/deletions, matched onto the name-status entries.
     const { stdout: numOut } = await this.exec(cwd, [
+      ...TOP_RELATIVE,
       "show",
       ...FIRST_PARENT,
       "--no-color",
@@ -697,9 +703,8 @@ export class GitService {
   /** Unstage files, named as `status` lists them (or the whole index when `files` is empty). */
   async unstage(cwd: string, files: string[]): Promise<GitOpResult> {
     return this.mutations.run(cwd, async () => {
-      const args =
-        files.length > 0 ? ["restore", "--staged", "--", ...pathspecs(files)] : ["reset", "-q", "HEAD", "--"];
-      const { stdout, stderr } = await this.exec(cwd, args);
+      // Naming no commit: HEAD does not resolve before the first one.
+      const { stdout, stderr } = await this.exec(cwd, ["reset", "-q", "--", ...pathspecs(files)]);
       return { ok: true, output: combine(stdout, stderr) };
     });
   }
@@ -734,7 +739,8 @@ export class GitService {
    * (while the follow-up `clean` still deleted the untracked one — "discard
    * worked for the new file but not for my edit"). Tracked paths go through
    * `restore --staged --worktree` (index AND worktree, so a staged add is
-   * unstaged and removed, matching GitHub Desktop), untracked paths through
+   * unstaged and removed, matching GitHub Desktop), or before the first commit,
+   * where every one of them is a staged add, `rm -f`; untracked paths through
    * `clean -fd`. Either list may be empty; a path git doesn't report at all is
    * already clean and is skipped.
    *
@@ -743,17 +749,20 @@ export class GitService {
    * `status -- moved.txt` reports a plain `A moved.txt` and hides that
    * `kept.txt` is staged-deleted as its other half. Restoring only the new path
    * then leaves the original deleted — a discard that half-reverts. Reading the
-   * whole status keeps the `R` record (new path + original) intact.
+   * whole status keeps the `R` record (new path + original) intact. A copy's
+   * original is a file of its own, and keeps its changes.
    *
-   * A git that fails (an `index.lock` held by another git, no commit to restore
-   * from) is an error: the files are still changed.
+   * A git that fails (an `index.lock` held by another git) is an error: the files
+   * are still changed.
    */
   async discard(cwd: string, files: string[]): Promise<GitOpResult> {
     if (files.length === 0) {
       throw new GitError(400, "No files to discard.");
     }
     return this.mutations.run(cwd, async () => {
-      const { stdout } = await this.exec(cwd, ["status", "--porcelain=v1", "-z"]);
+      const { stdout } = await this.exec(cwd, ["status", "--porcelain=v1", "--branch", "-z"]);
+      // git's own word for it: `rm` takes files away, so a HEAD that merely failed to resolve must not lead there.
+      const beforeFirstCommit = stdout.startsWith("## No commits yet on ");
       // A requested path matches an entry by equality or as its parent directory
       // (the UI sends file paths, but a pathspec may name a folder).
       const wanted = files.map((file) => file.replace(/\/+$/, ""));
@@ -763,20 +772,23 @@ export class GitService {
       const tracked = new Set<string>();
       const untracked: string[] = [];
       for (const entry of parseStatusZ(stdout)) {
+        if (entry.status === "##") continue; // the branch header
+        const renamedFrom = entry.status.includes("R") ? entry.oldPath : undefined;
         // Either half of a rename may be the one the caller named.
-        if (!requested(entry.path) && !(entry.oldPath && requested(entry.oldPath))) continue;
+        if (!requested(entry.path) && !(renamedFrom && requested(renamedFrom))) continue;
         if (entry.status.startsWith("?")) {
           untracked.push(entry.path);
           continue;
         }
         tracked.add(entry.path);
-        if (entry.oldPath) tracked.add(entry.oldPath);
+        if (renamedFrom) tracked.add(renamedFrom);
       }
 
       const outputs: string[] = [];
       if (tracked.size > 0) {
-        const restore = await this.exec(cwd, ["restore", "--staged", "--worktree", "--", ...pathspecs(tracked)]);
-        outputs.push(restore.stdout, restore.stderr);
+        const command = beforeFirstCommit ? ["rm", "-q", "-f"] : ["restore", "--staged", "--worktree"];
+        const restored = await this.exec(cwd, [...command, "--", ...pathspecs(tracked)]);
+        outputs.push(restored.stdout, restored.stderr);
       }
       if (untracked.length > 0) {
         const clean = await this.exec(cwd, ["clean", "-fd", "--", ...pathspecs(untracked)]);
@@ -952,6 +964,9 @@ function pathspecs(paths: Iterable<string>): string[] {
  */
 const FIRST_PARENT: readonly string[] = ["-m", "--first-parent"];
 
+/** Paths of a diff from the repo's top directory, as `status` lists them, whatever the user's `diff.relative` says. */
+const TOP_RELATIVE: readonly string[] = ["-c", "diff.relative=false"];
+
 /** The empty tree's SHA-1 id. */
 const EMPTY_TREE_SHA1 = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 
@@ -970,8 +985,7 @@ const WORKING_DIFF_CONFIG: readonly string[] = [
   "diff.noprefix=false",
   "-c",
   "diff.mnemonicPrefix=false",
-  "-c",
-  "diff.relative=false",
+  ...TOP_RELATIVE,
   "-c",
   "diff.srcPrefix=a/",
   "-c",
@@ -983,7 +997,7 @@ const WORKING_DIFF_CONFIG: readonly string[] = [
  * pre-commit hook, a push its pre-push hook, …). Every other git the daemon runs
  * — the git panel's status polling, diffs, logs, branch lists — is a read.
  */
-const HOOKED_COMMANDS: ReadonlySet<string> = new Set(["add", "checkout", "clean", "commit", "fetch", "merge", "push", "reset", "restore", "stash"]);
+const HOOKED_COMMANDS: ReadonlySet<string> = new Set(["add", "checkout", "clean", "commit", "fetch", "merge", "push", "reset", "restore", "rm", "stash"]);
 
 /** The subcommand of an argv (after any leading `-c <key=value>` pairs), and its first argument. */
 function subcommandOf(args: readonly string[]): { command: string; first: string | undefined } {
@@ -1319,6 +1333,14 @@ function isBinaryDiff(diff: string): boolean {
   return /^Binary files .* differ$/m.test(diff) || /^GIT binary patch$/m.test(diff);
 }
 
+/**
+ * The one file's section of `diff` that git shows as a rename or a copy, or
+ * undefined. A copy's original has its own section when it changed too.
+ */
+function pairedSection(diff: string): string | undefined {
+  return diff.split(/(?<=\n)(?=diff --git )/).find((section) => /\n(?:rename|copy) to /.test(section));
+}
+
 /** Join command stdout/stderr fragments into one trimmed blob (empty → undefined). */
 function combine(...parts: string[]): string | undefined {
   const text = parts.filter((p) => p && p.length > 0).join("\n").trim();
@@ -1359,8 +1381,11 @@ export function passesGitEventFilter(data: string, watchedProject: string | null
 /** How often a WATCHED project's status is re-read. */
 const WATCH_INTERVAL_MS = 2000;
 
-/** How many changed files' modification times a watcher's poll reads. */
-const STAMPED_FILES_MAX = 100;
+/** How many modification times a content stamp reads at once. */
+const STAMP_CONCURRENCY = 100;
+
+/** How many of a box's changed files a content stamp covers: each modification time is a call to the box. */
+const BOX_STAMPED_FILES_MAX = 100;
 
 /**
  * Change-detection key for a status snapshot. `lastFetched` is deliberately

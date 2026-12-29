@@ -20,8 +20,8 @@ const exec = promisify(execFile);
 /** A throwaway directory (removed by the caller's finally) for real-fs cases. */
 const tempDir = () => mkdtemp(join(tmpdir(), "orq-git-test-"));
 
-/** A throwaway git repo with one commit; never the repo this code lives in. */
-const tempRepo = async (): Promise<string> => {
+/** A throwaway git repo with one commit (none with `empty`); never the repo this code lives in. */
+const tempRepo = async ({ empty = false } = {}): Promise<string> => {
   const dir = await tempDir();
   const git = (...args: string[]) =>
     exec("git", args, { cwd: dir, env: { ...process.env, HOME: dir, GIT_CONFIG_GLOBAL: "/dev/null" } });
@@ -29,6 +29,7 @@ const tempRepo = async (): Promise<string> => {
   await git("config", "user.email", "test@example.com");
   await git("config", "user.name", "Test");
   await git("config", "commit.gpgsign", "false");
+  if (empty) return dir;
   await writeFile(join(dir, "kept.txt"), "one\n");
   await git("add", "-A");
   await git("commit", "-qm", "root");
@@ -223,6 +224,26 @@ test("discard fails when git does, instead of reporting success", async (t) => {
   await assert.rejects(git.discard(join(dir, ".git"), ["kept.txt"]), GitError, "the status read failed");
 });
 
+test("before the first commit, staged files can be unstaged and discarded", async (t) => {
+  const dir = await tempRepo({ empty: true });
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  for (const file of ["a.txt", "b.txt", "[ab].txt"]) await writeFile(join(dir, file), "one\n");
+  const git = new GitService();
+  const listed = async () => (await git.status(dir)).files.map(({ path, status }) => `${status} ${path}`).sort();
+
+  await git.stage(dir, []);
+  await git.unstage(dir, ["[ab].txt"]);
+  assert.deepEqual(await listed(), ["added a.txt", "added b.txt", "untracked [ab].txt"]);
+  await git.unstage(dir, []);
+  assert.deepEqual(await listed(), ["untracked [ab].txt", "untracked a.txt", "untracked b.txt"]);
+
+  await git.stage(dir, ["a.txt", "[ab].txt"]);
+  await writeFile(join(dir, "[ab].txt"), "two\n");
+  await git.discard(dir, ["[ab].txt", "b.txt"]);
+  assert.deepEqual(await listed(), ["added a.txt"]);
+  await assert.rejects(stat(join(dir, "[ab].txt")), { code: "ENOENT" });
+});
+
 test("a project below the repo's top directory: stage, unstage, diff and discard act on the paths status lists", async (t) => {
   const dir = await tempRepo();
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -363,6 +384,53 @@ test("a renamed file's diff is against the file it was", async (t) => {
   await renamed("new.txt", { staged: true, relativeTo: "project" });
   await exec("git", ["commit", "-qm", "rename"], { cwd: dir });
   await renamed("site/new.txt", { commit: "HEAD" });
+});
+
+test("a copied file's diff is against the file it came from, and discarding it leaves that file's changes", async (t) => {
+  const dir = await tempRepo();
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const run = (...args: string[]) => exec("git", args, { cwd: dir });
+  await run("config", "diff.renames", "copies");
+  await writeFile(join(dir, "source.txt"), "1\n2\n3\n4\n");
+  await run("add", "-A");
+  await run("commit", "-qm", "source");
+  await writeFile(join(dir, "copy.txt"), "1\n2\n3\n4\n5\n");
+  await writeFile(join(dir, "source.txt"), "1\n2\n3\n4\nsource\n");
+  await run("add", "-A");
+
+  const git = new GitService();
+  const copied = async (opts: Parameters<GitService["diff"]>[2]) => {
+    const { diff } = await git.diff(dir, "copy.txt", opts);
+    assert.match(diff, /^copy from source\.txt$/m);
+    assert.deepEqual(diff.match(/^[+-](?![+-]).*$/gm), ["+5"]);
+  };
+  await copied({ staged: true });
+  await run("commit", "-qm", "copy");
+  await copied({ commit: "HEAD" });
+
+  await run("reset", "-q", "--soft", "HEAD^");
+  await git.discard(dir, ["copy.txt"]);
+  assert.deepEqual((await git.status(dir)).files.map((file) => file.path), ["source.txt"]);
+});
+
+test("a commit's files and their diffs do not follow the user's diff.relative", async (t) => {
+  const dir = await tempRepo();
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const run = (...args: string[]) => exec("git", args, { cwd: dir });
+  const site = join(dir, "site");
+  await mkdir(site);
+  await writeFile(join(site, "page.txt"), "one\n");
+  await writeFile(join(dir, "kept.txt"), "two\n");
+  await run("add", "-A");
+  await run("commit", "-qm", "site");
+  await run("config", "diff.relative", "true");
+
+  const git = new GitService();
+  assert.deepEqual((await git.commitDetail(site, "HEAD")).files, [
+    { path: "kept.txt", status: "modified", additions: 1, deletions: 1, binary: false },
+    { path: "site/page.txt", status: "added", additions: 1, deletions: 0, binary: false }
+  ]);
+  assert.match((await git.diff(site, "kept.txt", { commit: "HEAD" })).diff, /^\+two$/m);
 });
 
 test("stash list returns newest first with branch and named or default message", async (t) => {
@@ -533,6 +601,19 @@ test("a project's content stamp follows it into its own repository", async (t) =
   await exec("git", ["init", "-q"], { cwd: site });
   await stamp();
   assert.notEqual(await stamp(), "", "read below the new top directory");
+});
+
+test("a content stamp covers every changed file, past the hundredth too", async (t) => {
+  const dir = await tempRepo();
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const names = Array.from({ length: 101 }, (_, i) => `f${String(i).padStart(3, "0")}.txt`);
+  await Promise.all(names.map((name) => writeFile(join(dir, name), "")));
+  const git = new GitService();
+  const { files } = await git.status(dir);
+  assert.equal(files.at(-1)?.path, "f100.txt");
+  const before = await git.contentStamp(dir, files);
+  await utimes(join(dir, "f100.txt"), new Date(0), new Date(0));
+  assert.notEqual(await git.contentStamp(dir, files), before);
 });
 
 test("the /events filter routes by event TYPE, not by a substring of the payload", () => {
