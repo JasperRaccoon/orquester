@@ -653,7 +653,7 @@ impl CodexPeerHandlers for ConfigPeerHandlers {
         Ok(())
     }
     fn on_unknown_frame(&self, _frame: &Value, _reason: &str) {}
-    fn on_malformed_line(&self, _line: &str, _error: &Error) {}
+    fn on_malformed_line(&self, _line: &str) {}
 }
 
 /// The real client: one `codex app-server` child at a time, started by the first call.
@@ -804,7 +804,7 @@ impl CodexAppServerClient {
         };
         let text = if tail.is_empty() { base } else { format!("{base}: {tail}") };
         let detail = redact_cli_output(&text, &RedactCliOutputOptions { home_dirs: Some(vec![self.options.home.clone()]), ..Default::default() });
-        profile_errors::cli_failed(&format!("codex app-server {method}"), &str16::slice(str16::trim(&detail), 0, 2000)).into()
+        profile_errors::cli_failed(&format!("codex app-server {method}"), str16::head(str16::trim(&detail), 2000)).into()
     }
 }
 
@@ -870,7 +870,7 @@ pub fn to_profile_error(method: &str, error: Error, redact: &RedactCliOutputOpti
     match code {
         Some("configVersionConflict") => profile_errors::conflict(),
         Some("configValidationError") => profile_errors::invalid_item(format!("Codex refused the change: {message}")),
-        _ => profile_errors::cli_failed(&format!("codex app-server {method}"), &str16::slice(message, 0, 2000)),
+        _ => profile_errors::cli_failed(&format!("codex app-server {method}"), str16::head(message, 2000)),
     }
     .into()
 }
