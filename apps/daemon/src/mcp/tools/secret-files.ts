@@ -34,11 +34,10 @@ import {
 } from "@orquester/api";
 
 import { namedOrOwnProject, ownProjectName, resolveProject } from "../addressing.ts";
-import { defineTool, DESTRUCTIVE, READ_ONLY, type AnyOrquesterTool, type ApprovalPreview, type ScopeClaim, type ScopeContext } from "../catalog/contract.ts";
+import { agentLabel, defineTool, DESTRUCTIVE, READ_ONLY, type AnyOrquesterTool, type ApprovalPreview, type ScopeClaim, type ScopeContext } from "../catalog/contract.ts";
 import type { DaemonApi } from "../daemon-api.ts";
 import { daemonError, expectOk, ToolError } from "../errors.ts";
 import { clipText, MAX_ECHO_CHARS, MAX_RESULT_BYTES, resultBytes } from "../result.ts";
-import { agentLabel } from "./workflow-preview.ts";
 
 /** A variable name or path as a result or a card shows it, at most. */
 const MAX_NAME_CHARS = 200;

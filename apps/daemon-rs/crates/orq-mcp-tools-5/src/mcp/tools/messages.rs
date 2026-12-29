@@ -46,11 +46,11 @@ use orq_mcp_5::mcp::wait::{
 use orq_mcp_catalog_1::mcp::catalog::approval_card::{fields, row, titled_text};
 use orq_mcp_catalog_1::mcp::catalog::contract::{
     AnyOrquesterTool, ApprovalPreview, Audience, CallContext, MUTATING, OrquesterTool, PerCall, ProvenanceOptions, ScopeClaim, ScopeContext, ScopeReads,
-    ScopeSelf, ThreadCaller, Tier, ToolSpec, define_tool,
+    ScopeSelf, ThreadCaller, Tier, ToolSpec, agent_label, define_tool,
 };
 use orq_mcp_gate_1::mcp::gate::turn_policy::{NEW_SESSION, opened_thread_runtime_mode, runtime_modes_up_to};
 use orq_mcp_tools_1::mcp::tools::boxes::{ACCOUNT_SPEND, BOX_ACCOUNT_PIN, BoxAccountExposure, box_account_card, exposed_box, require_box_account_card};
-use orq_mcp_tools_3::mcp::tools::session_access::{SessionCardMore, agent_label, chat_thread_ref, session_card, session_claim};
+use orq_mcp_tools_3::mcp::tools::session_access::{SessionCardMore, chat_thread_ref, session_card, session_claim};
 use orq_mcp_tools_3::mcp::tools::sessions::{MAX_RUNNING_SESSIONS_PER_PROJECT, OPTIONS_SCHEMA, RUNTIME_MODE_SCHEMA};
 use rt::json::{self, Map, Value, object_of, set, set_text};
 use rt::path::{is_absolute, relative, resolve};

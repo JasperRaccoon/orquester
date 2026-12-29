@@ -46,7 +46,6 @@ import {
   type CreateProfileItemRequest,
   type ProfileItemDraft
 } from "@orquester/api";
-import { agentAdapterLabel } from "@orquester/api/agent-chat";
 
 import { serializeMarkdownDocument, mergeFrontmatter } from "../../agent-profile/infra/frontmatter.ts";
 import {
@@ -63,7 +62,7 @@ import {
   type ProfilePreviewFile,
   type ProfilePreviewTree
 } from "@orquester/api";
-import type { ApprovalPreview, ScopeContext, ToolCaller } from "../catalog/contract.ts";
+import { agentLabel, type ApprovalPreview, type ScopeContext, type ToolCaller } from "../catalog/contract.ts";
 import type { DaemonApi, DaemonMethod, DaemonResponse } from "../daemon-api.ts";
 import { daemonError, ToolError } from "../errors.ts";
 import { clipText, MAX_ECHO_CHARS } from "../result.ts";
@@ -1084,7 +1083,7 @@ function pluginSections(plugin: ProfilePluginPreviewResponse, pointing: ChangeFa
 /** The card for the whole batch, from facts read now. */
 export function buildPreview(batch: BatchFacts, caller: ToolCaller): ApprovalPreview {
   const { agent, changes, facts } = batch;
-  const who = caller.kind === "thread" ? agentAdapterLabel(caller.agentId) : "An agent";
+  const who = agentLabel(caller);
   const sections: ApprovalPreviewSection[] = [];
   const secretFields: { key: string; label: string }[] = [];
   const targets = new Set<Agent>([agent, ...changes.flatMap((change) => (change.toAgent ? [change.toAgent] : []))]);

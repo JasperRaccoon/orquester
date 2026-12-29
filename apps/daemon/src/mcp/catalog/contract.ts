@@ -10,7 +10,7 @@
 import type { z } from "zod";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import type { AdminFamily, ApprovalFamily, ApprovalKind, ApprovalPreviewSection, BoxPathMap, SpendFamily, ToolApprovalGrantScope, ToolsetId, ToolTier } from "@orquester/api";
-import type { AgentAdapterId, CausedBy, InteractionMode, RuntimeMode, ThreadMessageOrigin, ThreadReplyMode } from "@orquester/api/agent-chat";
+import { agentAdapterLabel, type AgentAdapterId, type CausedBy, type InteractionMode, type RuntimeMode, type ThreadMessageOrigin, type ThreadReplyMode } from "@orquester/api/agent-chat";
 import type { AgentToolGrantQuery, AgentToolGrantRecord } from "@orquester/config";
 
 import type { DaemonApi } from "../daemon-api.ts";
@@ -73,6 +73,9 @@ export type ToolCaller =
     };
 
 export type ThreadCaller = Extract<ToolCaller, { kind: "thread" }>;
+
+/** The caller as a card names it: its agent's display name, "An agent" for an external caller. */
+export const agentLabel = (caller: ToolCaller): string => (caller.kind === "thread" ? agentAdapterLabel(caller.agentId) : "An agent");
 
 /** The calling chat of a chat tool: the executor never serves one to an external caller (defence in depth). */
 export function chatCaller(caller: ToolCaller, tool: string): ThreadCaller {

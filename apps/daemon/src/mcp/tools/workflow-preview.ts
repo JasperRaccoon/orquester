@@ -45,7 +45,6 @@ import {
   type WorkspaceSummary
 } from "@orquester/api";
 
-import { agentAdapterLabel } from "@orquester/api/agent-chat";
 import { isRecord } from "@orquester/config/json";
 import { canonicalProject, projectNamesFor } from "../addressing.ts";
 import type { ScopeClaim, ToolCaller } from "../catalog/contract.ts";
@@ -210,11 +209,6 @@ export async function validateDefinition(api: DaemonApi, workflow: unknown): Pro
 // ---------------------------------------------------------------------------
 // Labels
 // ---------------------------------------------------------------------------
-
-/** "Claude" for a chat caller's agent; "An agent" otherwise. */
-export function agentLabel(caller: ToolCaller): string {
-  return caller.kind === "thread" ? agentAdapterLabel(caller.agentId) : "An agent";
-}
 
 /** "ws/project" for an existing project, words for a temp one. */
 export function workflowProjectLabel(project: WorkflowProject, workspacesDir: string): string {

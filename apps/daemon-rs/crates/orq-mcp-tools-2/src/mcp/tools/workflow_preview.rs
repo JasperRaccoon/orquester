@@ -253,11 +253,6 @@ pub async fn validate_definition(api: &dyn DaemonApi, workflow: &(impl Serialize
 
 // Labels
 
-/// "Claude" for a chat caller's agent; "An agent" otherwise.
-pub fn agent_label(caller: &ToolCaller) -> String {
-    super::desktop_preview::agent_label(caller.thread().map(|caller| caller.agent_id.as_str()))
-}
-
 /// "ws/project" of a project path, or the path itself when it names none.
 fn project_label(path: &str, workspaces_dir: &str) -> String {
     let names = project_names_for(path, workspaces_dir);

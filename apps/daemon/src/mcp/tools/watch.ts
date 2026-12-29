@@ -13,8 +13,8 @@ import { clipText, MAX_ECHO_CHARS } from "../result.ts";
 import { buildViewContext, CONTENT_OMITTED_HINT, sessionView, type SessionView } from "../views.ts";
 import { readWorkReport, waitForAttention, waitWhileWorking, type WatchScope, type WorkReport } from "../wait.ts";
 import { registerWait } from "../../agent-chat/waits.ts";
-import { defineTool, READ_ONLY, type AnyOrquesterTool, type ScopeClaim, type ScopeContext, type ThreadCaller } from "../catalog/contract.ts";
-import { agentLabel, byAttention, chatThreadRef, hasContentRights, sessionCard, sessionClaim, threadCaller } from "./session-access.ts";
+import { agentLabel, defineTool, READ_ONLY, type AnyOrquesterTool, type ScopeClaim, type ScopeContext, type ThreadCaller } from "../catalog/contract.ts";
+import { byAttention, chatThreadRef, hasContentRights, sessionCard, sessionClaim, threadCaller } from "./session-access.ts";
 
 /** A work report without another chat's words: state and turn numbers stay. */
 function reportWithoutContent(report: WorkReport): Record<string, unknown> {

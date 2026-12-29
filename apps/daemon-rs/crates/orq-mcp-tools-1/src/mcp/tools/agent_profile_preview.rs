@@ -33,13 +33,13 @@ use orq_api_5::api_pkg::{
     ProfileImportDetailResponse, ProfileImportGitRequest, ProfileImportScanResponse, ProfileImportSource, ProfileInstructionsResponse, ProfileItem, ProfileItemDetail,
     ProfileItemDraft, ProfileItemFilesResponse, ProfileItemKind, ProfileKeepBothNameResponse, ProfileMutationResponse, ProfilePluginPreviewResponse,
     ProfilePluginPreviewSource, ProfilePluginProvides, ProfilePreviewFile, ProfilePreviewFileFlag, ProfilePreviewTree, ProfileTakenNames, SecretEntryView, SetProfileItemEnabledRequest, ToolApprovalSecretField, TrustProfileItemRequest, UpdateProfileItemRequest,
-    WriteProfileInstructionsRequest, agent_adapter_label, agent_profile_preview_routes, agent_profile_routes,
+    WriteProfileInstructionsRequest, agent_profile_preview_routes, agent_profile_routes,
 };
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonApi, DaemonMethod, DaemonRequestOptions, DaemonResponse};
 use orq_mcp_1::mcp::errors::{ToolError, daemon_error, invalid};
 use orq_mcp_1::mcp::result::{MAX_ECHO_CHARS, clip_text};
 use orq_mcp_catalog_1::mcp::catalog::approval_card::{caution, code, danger, diff, fields, row, text, titled_text, untitled_fields};
-use orq_mcp_catalog_1::mcp::catalog::contract::{ApprovalPreview, ScopeContext, ToolCaller};
+use orq_mcp_catalog_1::mcp::catalog::contract::{ApprovalPreview, ScopeContext, ToolCaller, agent_label};
 use rt::{Result, json, str16};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -2011,10 +2011,7 @@ fn clipped_notes(notes: &[String]) -> String {
 pub fn build_preview(batch: &BatchFacts, caller: &ToolCaller) -> Result<ApprovalPreview> {
     let BatchFacts { agent, changes, facts, pins } = batch;
     let agent = *agent;
-    let who = match caller.thread() {
-        Some(thread) => agent_adapter_label(thread.agent_id.as_str()).to_owned(),
-        None => "An agent".to_owned(),
-    };
+    let who = agent_label(caller);
     let targets: IndexSet<Agent> = std::iter::once(agent).chain(changes.iter().filter_map(|change| change.to_agent)).collect();
     let mut card = Card { agent, sections: Vec::new(), secret_fields: Vec::new(), batch };
     if changes.len() > 1 {

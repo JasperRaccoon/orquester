@@ -8,7 +8,7 @@ use indexmap::IndexMap;
 use orq_api_5::api_pkg::{ApprovalPreviewSection, SessionSummary};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     ApprovalPreviewFieldRow, RuntimeMode, THREAD_TOOL_REFERENCE_KEY, ThreadLineageRelation, ThreadToolRelation, UNTRUSTED_NOTICE,
-    agent_adapter_label, thread_tool_reference,
+    thread_tool_reference,
 };
 use orq_contracts_1::mcp::daemon_api_contract::DaemonApi;
 use orq_mcp_1::mcp::errors::ToolError;
@@ -16,7 +16,7 @@ use orq_mcp_1::mcp::result::{MAX_ECHO_CHARS, clip_text, result_bytes};
 use orq_mcp_2::mcp::addressing::{CanonicalProject, canonical_project, resolve_project};
 use orq_mcp_4::mcp::reads::{find_session, list_sessions};
 use orq_mcp_catalog_1::mcp::catalog::approval_card::{fields, row, titled_text};
-use orq_mcp_catalog_1::mcp::catalog::contract::{ApprovalPreview, ScopeClaim, ScopeContext, ThreadCaller, ToolCaller};
+use orq_mcp_catalog_1::mcp::catalog::contract::{ApprovalPreview, ScopeClaim, ScopeContext, ThreadCaller, ToolCaller, agent_label};
 use orq_mcp_gate_1::mcp::gate::turn_policy::breadth;
 use rt::json::{Map, Value, set};
 use rt::{Result, date, str16};
@@ -27,11 +27,6 @@ use std::cmp::Ordering;
 /// The calling chat, or `None` for an external caller.
 pub fn thread_caller(caller: &ToolCaller) -> Option<&ThreadCaller> {
     caller.thread()
-}
-
-/// The caller as a card's title names it ("An agent" for an external caller).
-pub fn agent_label(caller: &ToolCaller) -> String {
-    caller.thread().map_or("An agent", |caller| agent_adapter_label(caller.agent_id.as_str())).to_owned()
 }
 
 // --- Content rights and the scope claim ---

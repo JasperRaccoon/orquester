@@ -14,7 +14,6 @@
 //! `PREVIEW_STALE` on a change, then pushes exactly the previewed files with the chat's principal (the daemon records the agent's
 //! thread) and `expect` = the pinned tokens, so the daemon itself refuses (409 CONTENT_CHANGED, nothing pushed) a copy edited between
 //! that re-read and the push.
-use super::workflow_preview::agent_label;
 use indexmap::{IndexMap, IndexSet};
 use orq_api_5::api_pkg::{
     AdminFamily, ApprovalPreviewChange, ApprovalPreviewChangeKind, ApprovalPreviewSection, SECRET_FILE_PATH_MAX, SECRET_FILES_MAX_PER_VAULT,
@@ -28,7 +27,7 @@ use orq_mcp_2::mcp::addressing::{ProjectRef, named_or_own_project, own_project_n
 use orq_mcp_catalog_1::mcp::catalog::approval_card::{caution, fields, row, titled_text};
 use orq_mcp_catalog_1::mcp::catalog::contract::{
     AnyOrquesterTool, ApprovalPreview, Audience, CallContext, DESTRUCTIVE, OrquesterTool, READ_ONLY, ScopeClaim, ScopeContext, ScopeReads, Tier, ToolCaller,
-    ToolSpec, define_tool,
+    ToolSpec, agent_label, define_tool,
 };
 use rt::Result;
 use rt::json::{self, Map, Value, set};

@@ -14,7 +14,7 @@ use orq_api_5::api_pkg::{
     ApprovalPreviewSection, BoxPathMap, ToolApprovalGrantScope, ToolApprovalOutcome, ToolApprovalRememberOption, ToolApprovalScope,
     ToolApprovalSecretField, ToolTier,
 };
-use orq_api_agent_chat_13::api_pkg::agent_chat::{CausedBy, InteractionMode, RuntimeMode, ThreadMessageOrigin, ThreadReplyMode};
+use orq_api_agent_chat_13::api_pkg::agent_chat::{CausedBy, InteractionMode, RuntimeMode, ThreadMessageOrigin, ThreadReplyMode, agent_adapter_label};
 use orq_config_3::config_pkg::AgentAdapterId;
 use orq_config_3::config_pkg::agent_tools::{AgentToolGrantQuery, AgentToolGrantRecord};
 use orq_contracts_1::mcp::daemon_api_contract::DaemonApi;
@@ -109,6 +109,11 @@ pub struct ThreadCaller {
     pub exchange: Option<CallerExchange>,
     /// Resolves true once the call's result reached the host; false when dropped.
     pub delivered: Option<Promise<bool>>,
+}
+
+/// The caller as a card names it: its agent's display name, "An agent" for an external caller.
+pub fn agent_label(caller: &ToolCaller) -> &str {
+    caller.thread().map_or("An agent", |caller| agent_adapter_label(caller.agent_id.as_str()))
 }
 
 /// The calling chat of a chat tool: the executor never serves one to an external caller (defence in depth).

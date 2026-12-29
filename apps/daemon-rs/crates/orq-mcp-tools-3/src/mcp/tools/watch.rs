@@ -3,7 +3,7 @@
 //! Catalog family module `watch` (Waiting: `wait_for_session`) for both audiences. Content rights, the scope claim, the chat result
 //! frame and the Attention Center order are `session_access.rs`'s.
 use super::session_access::{
-    SessionCardMore, agent_label, by_attention, chat_thread_ref, has_content_rights, session_card, session_claim, thread_caller,
+    SessionCardMore, by_attention, chat_thread_ref, has_content_rights, session_card, session_claim, thread_caller,
 };
 use indexmap::{IndexMap, IndexSet};
 use orq_agent_chat_2::agent_chat::waits::register_wait;
@@ -20,7 +20,7 @@ use orq_mcp_5::mcp::wait::{
 use orq_mcp_catalog_1::mcp::catalog::approval_card::{fields, row};
 use orq_mcp_catalog_1::mcp::catalog::contract::{
     AnyOrquesterTool, ApprovalPreview, Audience, CallContext, OrquesterTool, READ_ONLY, ScopeClaim, ScopeContext, ScopeReads, ScopeSelf, ThreadCaller, Tier,
-    ToolSpec, define_tool,
+    ToolSpec, agent_label, define_tool,
 };
 use rt::json::{self, Map, Value, object_of, set};
 use rt::{Result, date, path};

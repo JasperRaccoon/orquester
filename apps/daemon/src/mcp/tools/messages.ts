@@ -27,12 +27,12 @@ import { clipText, fitJsonBytes, MAX_ECHO_CHARS, MAX_RESULT_BYTES, resultBytes, 
 import { proposedPlan } from "../transcript.ts";
 import { buildViewContext, chatDetail, fitDetail, type SessionDetail } from "../views.ts";
 import { awaitReplySubscription, remainingFrom, SessionEvents, turnBaseline, waitForTurn, waitWhileWorking, type TurnBaseline, type TurnOutcome } from "../wait.ts";
-import { defineTool, MUTATING, type AnyOrquesterTool, type ApprovalPreview, type CallContext, type ScopeContext, type ThreadCaller, type ToolCaller } from "../catalog/contract.ts";
+import { agentLabel, defineTool, MUTATING, type AnyOrquesterTool, type ApprovalPreview, type CallContext, type ScopeContext, type ThreadCaller, type ToolCaller } from "../catalog/contract.ts";
 import { NEW_SESSION, openedThreadRuntimeMode, runtimeModesUpTo } from "../gate/turn-policy.ts";
 import { asWaiter } from "../../agent-chat/waits.ts";
 import { ACCOUNT_SPEND, BOX_ACCOUNT_PIN, boxAccountCard, exposedBox, requireBoxAccountCard, type BoxAccountExposure } from "./boxes.ts";
 import { MAX_RUNNING_SESSIONS_PER_PROJECT, optionsSchema, runtimeModeSchema } from "./sessions.ts";
-import { agentLabel, chatThreadRef, sessionCard, sessionClaim, threadCaller } from "./session-access.ts";
+import { chatThreadRef, sessionCard, sessionClaim, threadCaller } from "./session-access.ts";
 
 /**
  * How long a needs-input the snapshot contradicts waits for the summary to move before looking again anyway: just

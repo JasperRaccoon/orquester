@@ -4,9 +4,9 @@
 // below every family that uses it (`sessions.ts`, `output.ts`, `requests.ts`, `search.ts`,
 // `messages.ts`, `lineage.ts`, `watch.ts`), so none of them imports another for these.
 import type { ApprovalPreviewSection, SessionSummary } from "@orquester/api";
-import { agentAdapterLabel, threadToolReference, UNTRUSTED_NOTICE, type ThreadToolReference, type ThreadToolRelation } from "@orquester/api/agent-chat";
+import { threadToolReference, UNTRUSTED_NOTICE, type ThreadToolReference, type ThreadToolRelation } from "@orquester/api/agent-chat";
 import { canonicalProject, resolveProject, type CanonicalProject } from "../addressing.ts";
-import type { ApprovalPreview, ScopeClaim, ScopeContext, ThreadCaller, ToolCaller } from "../catalog/contract.ts";
+import { agentLabel, type ApprovalPreview, type ScopeClaim, type ScopeContext, type ThreadCaller, type ToolCaller } from "../catalog/contract.ts";
 import type { DaemonApi } from "../daemon-api.ts";
 import { ToolError } from "../errors.ts";
 import { breadth } from "../gate/turn-policy.ts";
@@ -19,9 +19,6 @@ import { clipText, MAX_ECHO_CHARS, resultBytes } from "../result.ts";
 
 /** The calling chat, or null for an external caller. */
 export const threadCaller = (caller: ToolCaller): ThreadCaller | null => (caller.kind === "thread" ? caller : null);
-
-/** The caller as a card's title names it ("An agent" for an external caller). */
-export const agentLabel = (caller: ToolCaller): string => (caller.kind === "thread" ? agentAdapterLabel(caller.agentId) : "An agent");
 
 // ---------------------------------------------------------------------------
 // Content rights and the scope claim

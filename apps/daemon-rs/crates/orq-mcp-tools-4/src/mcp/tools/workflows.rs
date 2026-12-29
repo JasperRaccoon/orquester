@@ -26,15 +26,15 @@ use orq_api_5::api_pkg::{
 use orq_config_3::config_pkg::{WORKFLOW_SECRET_MAX_VALUE_BYTES, WORKFLOW_SECRET_NAME_PATTERN};
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonApi, DaemonMethod, DaemonRequestOptions, DaemonResponse};
 use orq_mcp_1::mcp::errors::{ToolError, invalid, tool_error};
-use orq_mcp_1::mcp::result::{MAX_ECHO_CHARS, MAX_RESULT_BYTES, clip_text, fit_json_bytes, json_bytes, result_bytes, whole_utf8_length};
+use orq_mcp_1::mcp::result::{MAX_ECHO_CHARS, MAX_RESULT_BYTES, clip_text, fit_json_bytes, fit_rows, json_bytes, result_bytes, whole_utf8_length};
 use orq_mcp_2::mcp::addressing::{own_project_name, resolve_project};
 use orq_mcp_catalog_1::mcp::catalog::approval_card::{caution, code, danger, fields, flagged_row, row, titled_text};
 use orq_mcp_catalog_1::mcp::catalog::contract::{
     AnyOrquesterTool, ApprovalPreview, Audience, CallContext, DESTRUCTIVE, MUTATING, MUTATING_IDEMPOTENT, OrquesterTool, PerCall, READ_ONLY, ScopeClaim,
-    ScopeContext, ScopeReads, ThreadCaller, Tier, ToolArgs, ToolCaller, ToolSpec, define_tool,
+    ScopeContext, ScopeReads, ThreadCaller, Tier, ToolArgs, ToolCaller, ToolSpec, agent_label, define_tool,
 };
 use orq_mcp_tools_2::mcp::tools::workflow_preview::{
-    CallerVerb, PassedBy, ReferencedPrompt, ReferencedPrompts, SECRET_USE_NOTE, UnionDefinition, UnionSectionsOptions, VerifyPinsOptions, WorkflowUnion, agent_label,
+    CallerVerb, PassedBy, ReferencedPrompt, ReferencedPrompts, SECRET_USE_NOTE, UnionDefinition, UnionSectionsOptions, VerifyPinsOptions, WorkflowUnion,
     caller_parts, callers_pin, changes_secret_use, connection_text, connections_of, definition_sections, expect_workflow_ok, expected_callers,
     frozen_child_mismatch, graph_diff, home_scope, inputs_view, invalid_input_error, passed_phrase, preview_pins, problem_sections, problems_view,
     read_workflow, resolve_saved_prompts, sanitize_problems, stored_members, union_grant_fields, union_grantable, union_scope, union_sections, validate_definition,
@@ -351,23 +351,6 @@ fn definition_view(workflow: &Workflow, extra: Map<String, Value>) -> Map<String
         set(&mut view, "connectionsOmitted", true);
     }
     view
-}
-
-/// `result[key] = rows`, without the last ones while the result is over the budget; says how many went, with `note` inside the
-/// budget. Whether any did.
-fn fit_rows(result: &mut Map<String, Value>, key: &str, mut rows: Vec<Map<String, Value>>, note: Option<&str>) -> bool {
-    set(result, key, &rows);
-    let total = rows.len();
-    while !rows.is_empty() && result_bytes(result) > WORKFLOW_RESULT_BUDGET {
-        rows.pop();
-        set(result, key, &rows);
-        set(result, "truncated", true);
-        set(result, "omitted", total - rows.len());
-        if let Some(note) = note {
-            set(result, "note", note);
-        }
-    }
-    rows.len() < total
 }
 
 // Run views and output fitting
@@ -1411,9 +1394,9 @@ async fn run_list_workflows(args: ListWorkflowsArgs, ctx: CallContext) -> Result
     let options = path.map(|path| with_query([("projectPath", &path)])).unwrap_or_default();
     let body = read(api, workflow_routes::LIST, options).await?;
     let dir = api.workspaces_dir();
-    let rows = list(&body, "workflows").iter().map(|workflow| workflow_summary_view(workflow, &dir)).collect();
-    let mut result = Map::new();
-    if fit_rows(&mut result, "workflows", rows, None) {
+    let rows: Vec<_> = list(&body, "workflows").iter().map(|workflow| workflow_summary_view(workflow, &dir)).collect();
+    let mut result = fit_rows(Map::new(), "workflows", &rows, None, WORKFLOW_RESULT_BUDGET);
+    if result.contains_key("truncated") {
         set(&mut result, "note", "Workflows past the result size cap were left out: pass project to list fewer.");
     }
     Ok(result)
@@ -2466,10 +2449,10 @@ async fn list_runs(api: &dyn DaemonApi, args: RunsArgs) -> Result<Map<String, Va
         None => with_query([("limit", &limit)]),
     };
     let body = read(api, &workflow_routes::runs(&workflow_id), query).await?;
-    let rows = list(&body, "runs").iter().map(run_summary_view).collect();
-    let mut result = object(json!({ "runs": [], "before": body.get("before") }));
-    fit_rows(&mut result, "runs", rows, Some("Runs past the size cap were left out: ask again with a smaller limit."));
-    Ok(result)
+    let rows: Vec<_> = list(&body, "runs").iter().map(run_summary_view).collect();
+    let result = object(json!({ "runs": [], "before": body.get("before") }));
+    let note = "Runs past the size cap were left out: ask again with a smaller limit.";
+    Ok(fit_rows(result, "runs", &rows, Some(note), WORKFLOW_RESULT_BUDGET))
 }
 
 async fn run_get_runs(args: RunsArgs, ctx: CallContext) -> Result<Map<String, Value>> {
@@ -2747,8 +2730,9 @@ async fn run_list_gates(args: ListGatesArgs, ctx: CallContext) -> Result<Map<Str
         }
         row
     };
-    let mut result = Map::new();
-    if fit_rows(&mut result, "gates", gates.iter().map(gate_row).collect(), None) {
+    let rows: Vec<_> = gates.iter().map(gate_row).collect();
+    let mut result = fit_rows(Map::new(), "gates", &rows, None, WORKFLOW_RESULT_BUDGET);
+    if result.contains_key("truncated") {
         set(&mut result, "note", "Gates past the result size cap were left out: pass project to list fewer.");
     }
     let next = if gates.is_empty() { "No gate is waiting." } else { "decide_workflow_gate {runId, gateId, choice, comment} decides one." };

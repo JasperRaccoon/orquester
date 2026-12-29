@@ -62,6 +62,7 @@ import {
 
 import { ownProjectName, resolveProject } from "../addressing.ts";
 import {
+  agentLabel,
   defineTool,
   DESTRUCTIVE,
   MUTATING,
@@ -77,7 +78,6 @@ import type { DaemonApi } from "../daemon-api.ts";
 import { ToolError } from "../errors.ts";
 import { clipText, fitJsonBytes, fitRows, jsonBytes, MAX_ECHO_CHARS, MAX_RESULT_BYTES, resultBytes, wholeUtf8Length } from "../result.ts";
 import {
-  agentLabel,
   connectionsOf,
   connectionText,
   definitionSections,
