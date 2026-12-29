@@ -39,6 +39,7 @@ use orq_config_3::config_pkg::{
     parse_knowledge_graph_record,
 };
 use orq_knowledge_linking_1::knowledge::store::errors::{KnowledgeError, KnowledgeLogger};
+use orq_knowledge_transfer_1::knowledge::search::text::one_line;
 use orq_knowledge_transfer_1::knowledge::store::fs::{read_text_or_null, write_file_atomic};
 use orq_knowledge_transfer_1::knowledge::store::ids::{new_knowledge_graph_id, new_knowledge_lineage_id};
 use orq_knowledge_transfer_1::knowledge::transfer::graph_file::UnpackedGraphRecord;
@@ -147,10 +148,6 @@ async fn make_private_dir(dir: &str) -> Result<()> {
 
 async fn remove_tree(path: &str) -> Result<()> {
     rm(path, RmOptions::RECURSIVE_FORCE).await
-}
-
-fn one_line(text: &str) -> String {
-    str16::trim(&re!(r"\s+", "g").replace(text, " ")).to_owned()
 }
 
 fn invalid(message: impl Into<String>) -> Error {

@@ -123,8 +123,8 @@ fn words(text: &str) -> impl Iterator<Item = (usize, &str)> {
     })
 }
 
-/// `text.replace(/\s+/g, " ").trim()`.
-fn squash(text: &str) -> String {
+/// `text` trimmed and on one-space gaps.
+pub fn one_line(text: &str) -> String {
     words(text).map(|(_, word)| word).collect::<Vec<_>>().join(" ")
 }
 
@@ -204,14 +204,14 @@ pub fn embedding_header<'a>(meta: impl Into<EmbeddingHeaderFields<'a>>) -> Strin
         None | Some("") => String::new(),
         Some(handle) => format!("@{}", str16::trim(handle).trim_start_matches('@')),
     };
-    let author = meta.author.map(squash).unwrap_or_default();
+    let author = meta.author.map(one_line).unwrap_or_default();
     let who = [author, handle].into_iter().filter(|part| !part.is_empty() && part != "@").collect::<Vec<_>>().join(" ");
     let who = cap_tokens(&who, HEADER_WHO_TOKENS);
-    let kind = squash(meta.kind);
+    let kind = one_line(meta.kind);
     let by = if who.is_empty() { String::new() } else { format!("by {who}") };
     let rest: Vec<&str> = [by.as_str(), cap_tokens(&kind, HEADER_KIND_TOKENS)].into_iter().filter(|part| !part.is_empty()).collect();
     let rest_tokens = if rest.is_empty() { 0.0 } else { estimate_text_tokens(&format!("{HEADER_SEPARATOR}{}", rest.join(HEADER_SEPARATOR))) };
-    let title = squash(meta.title);
+    let title = one_line(meta.title);
     let title = cap_tokens(&title, HEADER_TOKEN_BUDGET - rest_tokens);
     [title].into_iter().chain(rest).filter(|part| !part.is_empty()).collect::<Vec<_>>().join(HEADER_SEPARATOR)
 }
@@ -417,7 +417,7 @@ fn passages(text: &str) -> Vec<String> {
     let mut out = Vec::new();
     for line in re!(r"\n+").split(text) {
         for piece in re!(r"(?<=[.!?])\s+(?=\S)").split(line) {
-            let clean = squash(piece);
+            let clean = one_line(piece);
             if !clean.is_empty() {
                 out.push(clean);
             }

@@ -30,7 +30,7 @@ use orq_knowledge_search_1::knowledge::search::filters::normalize_author;
 use orq_knowledge_search_1::knowledge::search::graph::KnowledgeGraph;
 use orq_knowledge_search_1::knowledge::search::same_question::{AnsweredElsewhereTest, SameQuestion, answered_elsewhere_test, concepts_by_type, names_topic};
 use orq_knowledge_search_1::knowledge::search::visibility::{KnowledgeScope, entry_in_scope, visible_collections};
-use orq_knowledge_transfer_1::knowledge::search::text::tokenize;
+use orq_knowledge_transfer_1::knowledge::search::text::{one_line, tokenize};
 use rt::json::non_empty;
 use rt::{Promise, crypto, intl, json, re, sort, str16, time};
 use serde_json::json;
@@ -117,11 +117,6 @@ pub fn distinctive_limit(visible: usize) -> f64 {
 fn cluster_weight(similarity: f64, minimum: f64) -> f64 {
     let scaled = (similarity - minimum) / (1.0 - minimum);
     if scaled > 0.0 { scaled.powi(CLUSTER_WEIGHT_POWER) } else { 0.0 }
-}
-
-/// `text` on one-space gaps, trimmed.
-fn one_line(text: &str) -> String {
-    str16::trim(&re!(r"\s+", "g").replace(text, " ")).to_owned()
 }
 
 /// A label compared without case or spacing ("App Store" as a Channel and as a Platform are one).

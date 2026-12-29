@@ -27,7 +27,7 @@ use super::visibility::KnowledgeScope;
 use indexmap::{IndexMap, IndexSet};
 use orq_api_5::api_pkg::{KnowledgeConceptPair, KnowledgeConceptRef, KnowledgeContradictionSource, KnowledgeEntryMeta};
 use orq_knowledge_linking_1::knowledge::ports::{KnowledgePairCheckVerdict, KnowledgePairChecksPort};
-use orq_knowledge_transfer_1::knowledge::search::text::tokenize;
+use orq_knowledge_transfer_1::knowledge::search::text::{one_line, tokenize};
 use rt::{Regex, re, str16};
 use std::cell::RefCell;
 use std::cmp::Ordering;
@@ -245,10 +245,6 @@ fn short_title(title: &str) -> String {
     let clause = if clause.is_empty() { str16::trim(title) } else { clause };
     let words: Vec<&str> = clause.split(' ').collect();
     if words.len() > SHORT_TITLE_WORDS { format!("“{}…”", words[..SHORT_TITLE_WORDS].join(" ")) } else { format!("“{clause}”") }
-}
-
-fn one_line(text: &str) -> String {
-    str16::trim(&re!(r"\s+", "g").replace(text, " ")).to_owned()
 }
 
 /// How a note names each side (input version 4 and [`name_note_sides`]): its author, else its handle ("@jasonugc"), else a short title; both by

@@ -31,8 +31,11 @@ pub(crate) async fn pause_with(pause: Option<&ConceptPause>) {
     }
 }
 
+/// Rows of concept comparisons between two pauses.
+pub(crate) const PAUSE_EVERY_ROWS: usize = 16;
+
 /// The dot product of two vectors: the cosine, both being L2-normalized. As in TS, NaN when `b` is the shorter one.
-pub(crate) fn dot(a: &[f32], b: &[f32]) -> f64 {
+pub fn dot(a: &[f32], b: &[f32]) -> f64 {
     if b.len() < a.len() {
         return f64::NAN;
     }

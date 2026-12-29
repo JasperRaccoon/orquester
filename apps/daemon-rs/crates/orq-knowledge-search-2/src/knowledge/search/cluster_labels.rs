@@ -22,6 +22,7 @@ use orq_config_3::config_pkg::{
 };
 use orq_knowledge_linking_1::knowledge::ports::{KnowledgeRoundTask, KnowledgeRoundTaskOptions, KnowledgeRoundTaskSource};
 use orq_knowledge_linking_1::knowledge::store::errors::KnowledgeLogger;
+use orq_knowledge_transfer_1::knowledge::search::text::one_line;
 use orq_knowledge_transfer_1::knowledge::store::fs::{load_store_file, write_file_atomic};
 use rt::console::Console;
 use rt::date::Date;
@@ -139,11 +140,6 @@ pub fn validate_cluster_label_answer(value: &Value, forbidden: &[String]) -> Opt
         return Some(r#""label" must name the topic, not an author, a product, a tool or another brand alone."#.to_owned());
     }
     None
-}
-
-/// `text` trimmed and on one-space gaps.
-fn one_line(text: &str) -> String {
-    str16::trim(&re!(r"\s+", "g").replace(text, " ")).to_owned()
 }
 
 /// A validated label, trimmed and on one-space gaps, or `None` (bad JSON included).

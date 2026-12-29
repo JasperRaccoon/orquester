@@ -45,9 +45,11 @@ use orq_config_3::config_pkg::{KnowledgePairCheckRecord, KnowledgePairChecksFile
 use orq_knowledge_linking_1::knowledge::linking::context::KnowledgeLinkGraphView;
 use orq_knowledge_linking_1::knowledge::linking::inbox::{INBOX_DIR, KnowledgeLinkingLogger, OUTBOX_DIR, read_envelope};
 use orq_knowledge_linking_1::knowledge::ports::{KnowledgePairCheck, KnowledgePairChecksPort, KnowledgeRoundTask, KnowledgeRoundTaskSource};
+use orq_knowledge_search_1::knowledge::search::concept_vectors::dot;
 use orq_knowledge_search_1::knowledge::search::contradictions::{ContradictionSide, is_survey_entry, note_uses_side_letters, side_names, strip_non_conflict_sentences};
 use orq_knowledge_search_1::knowledge::search::filters::normalize_author;
 use orq_knowledge_search_3::knowledge::search::excerpts::{Excerpt, ExcerptConcept, ExcerptQuery, relevant_excerpt};
+use orq_knowledge_transfer_1::knowledge::search::text::one_line;
 use rt::date::Date;
 use rt::events::{Emitter, Subscription};
 use rt::fs::{MkdirOptions, RmOptions, WriteFileOptions};
@@ -824,14 +826,6 @@ fn tier_of(reason: PairCandidateReason) -> usize {
     PAIR_CHECK_REASONS.iter().position(|known| *known == reason).unwrap_or(PAIR_CHECK_REASONS.len())
 }
 
-fn dot(x: &[f32], y: &[f32]) -> f64 {
-    let mut sum = 0.0;
-    for (a, b) in x.iter().zip(y) {
-        sum += f64::from(*a) * f64::from(*b);
-    }
-    sum
-}
-
 /// A slice of work: a turn of the event loop once [`YIELD_EVERY_MS`] is used up.
 struct Slice {
     since: f64,
@@ -1220,10 +1214,6 @@ impl PairCheckSide<'_> {
         ContradictionSide { title: self.title, author: self.author, handle: self.handle }
     }
 }
-fn one_line(text: &str) -> String {
-    str16::trim(&re!(r"\s+", "g").replace(text, " ")).to_owned()
-}
-
 /// What a check shows of one entry's body: whole up to [`PAIR_CHECK_BODY_CHARS`], else its opening and the passages most relevant to the other entry
 /// (`search/excerpts.rs`): the other's words, its concept names (those both are linked to count double), and first the `focus` concepts.
 pub fn pair_check_excerpt(this: &PairCheckSide<'_>, other: &PairCheckSide<'_>, focus: &[KnowledgeConceptRef]) -> Excerpt {

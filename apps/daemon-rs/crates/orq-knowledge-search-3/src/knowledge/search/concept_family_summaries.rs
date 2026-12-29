@@ -24,7 +24,7 @@
 //! the caller can see (or attributed), unchanged since; those behind the concept asked for first.
 use super::concept_summaries::{
     ATTRIBUTED_NOTE, AttributedMembers, CONCEPT_SUMMARY_TEXT_MAX, EntryOrder, attributed_members, by_line, concept_members_hash, foreign_keys,
-    foreign_numbers, is_secondary_kind, naming_query, numbers_of, one_line, or, read_members, read_positions, readable_positions, said, short_hash, strings,
+    foreign_numbers, is_secondary_kind, naming_query, numbers_of, or, read_members, read_positions, readable_positions, said, short_hash, strings,
     validate_positions,
 };
 use super::excerpts::relevant_excerpt;
@@ -42,6 +42,7 @@ use orq_knowledge_search_1::knowledge::search::concept_families::{ConceptFamily,
 use orq_knowledge_search_1::knowledge::search::concept_merge_checks::concept_excerpt;
 use orq_knowledge_search_1::knowledge::search::contradictions::is_survey_entry;
 use orq_knowledge_search_1::knowledge::search::graph::GraphConcept;
+use orq_knowledge_transfer_1::knowledge::search::text::one_line;
 use orq_knowledge_transfer_1::knowledge::store::fs::{load_store_file, write_file_atomic};
 use rt::date::Date;
 use rt::events::{Emitter, Subscription};

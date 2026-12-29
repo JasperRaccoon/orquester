@@ -42,6 +42,7 @@ use orq_knowledge_search_1::knowledge::search::concept_attribution::ConceptAttri
 use orq_knowledge_search_1::knowledge::search::concept_merge_checks::concept_excerpt;
 use orq_knowledge_search_1::knowledge::search::contradictions::is_survey_entry;
 use orq_knowledge_search_1::knowledge::search::graph::GraphConcept;
+use orq_knowledge_transfer_1::knowledge::search::text::one_line;
 use orq_knowledge_transfer_1::knowledge::store::fs::{load_store_file, write_file_atomic};
 use rt::date::Date;
 use rt::events::{Emitter, Subscription};
@@ -106,10 +107,6 @@ pub struct ConceptSummaryConcept {
     pub name: String,
     pub aliases: Vec<String>,
     pub description: Option<String>,
-}
-
-pub(super) fn one_line(text: &str) -> String {
-    str16::trim(&re!(r"\s+", "g").replace(text, " ")).to_owned()
 }
 
 /// Who wrote an entry, as a task says it.

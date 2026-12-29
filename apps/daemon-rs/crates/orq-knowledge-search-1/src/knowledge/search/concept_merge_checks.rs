@@ -28,13 +28,14 @@ use super::concept_merges::{
     ConceptCheckState, ConceptMergeRefusal, ConceptMergeThresholds, concept_merge_refusal, concept_name_negations, concept_name_numbers,
     concept_name_tokens,
 };
-use super::concept_vectors::{ConceptPause, ConceptVectorMap, dot, pause_with};
+use super::concept_vectors::{ConceptPause, ConceptVectorMap, PAUSE_EVERY_ROWS, dot, pause_with};
 use super::graph::{GraphConcept, GraphEdge};
 use async_trait::async_trait;
 use indexmap::{IndexMap, IndexSet};
 use orq_config_3::config_pkg::{KnowledgeConceptMergeCheck, KnowledgeConceptMergeRejection};
 use orq_knowledge_linking_1::knowledge::install::pins::EMBEDDING_MODEL_ID;
 use orq_knowledge_linking_1::knowledge::ports::{KnowledgeRoundTask, KnowledgeRoundTaskOptions, KnowledgeRoundTaskSource};
+use orq_knowledge_transfer_1::knowledge::search::text::one_line;
 use rt::events::Subscription;
 use rt::json::{self, Value};
 use rt::sort::{sort, sort_by};
@@ -214,8 +215,6 @@ pub struct ConceptCheckCandidatesInput {
     pub pause: Option<ConceptPause>,
 }
 
-const PAUSE_EVERY_ROWS: usize = 16;
-
 /// A concept that may be asked about.
 struct CheckRow<'a> {
     concept: &'a Rc<GraphConcept>,
@@ -360,10 +359,6 @@ pub struct ConceptCheckSide {
     pub aliases: Vec<String>,
     pub description: Option<String>,
     pub excerpt: Option<ConceptCheckExcerpt>,
-}
-
-fn one_line(text: &str) -> String {
-    str16::trim(&re!(r"\s+", "g").replace(text, " ")).to_owned()
 }
 
 /// The task's user message.

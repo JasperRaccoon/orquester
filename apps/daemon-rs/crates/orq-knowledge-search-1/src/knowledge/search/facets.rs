@@ -6,7 +6,8 @@ use super::filters::{entry_year, normalize_author};
 use super::visibility::{KnowledgeScope, UNFILED, visible_collections};
 use indexmap::{IndexMap, IndexSet};
 use orq_api_5::api_pkg::{KNOWLEDGE_FACET_MAX_VALUES, KnowledgeCollection, KnowledgeEntryMeta, KnowledgeFacetCount, KnowledgeFacets};
-use rt::{intl, re, sort, str16};
+use orq_knowledge_transfer_1::knowledge::search::text::one_line;
+use rt::{intl, sort, str16};
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -42,10 +43,6 @@ fn most_used(tally: &IndexMap<String, i64>) -> String {
     best.to_owned()
 }
 
-fn collapse(value: &str) -> String {
-    str16::trim(&re!(r"\s+", "g").replace(value, " ")).to_owned()
-}
-
 /// Most frequent first, then by label, then by value; at most `KNOWLEDGE_FACET_MAX_VALUES`.
 fn top_by_count(mut values: Vec<KnowledgeFacetCount>) -> Vec<KnowledgeFacetCount> {
     sort::sort_by(&mut values, |a, b| {
@@ -73,13 +70,13 @@ pub fn compute_knowledge_facets(metas: &[Rc<KnowledgeEntryMeta>], scope: &Knowle
     let sees_unfiled = scope.can_see.is_none();
 
     for meta in metas {
-        let kind = collapse(&meta.kind);
+        let kind = one_line(&meta.kind);
         if !kind.is_empty() {
             bump(&mut kinds, kind.to_lowercase(), kind, None);
         }
 
-        let handle = collapse(meta.handle.as_deref().unwrap_or("")).trim_start_matches('@').to_owned();
-        let author = collapse(meta.author.as_deref().unwrap_or(""));
+        let handle = one_line(meta.handle.as_deref().unwrap_or("")).trim_start_matches('@').to_owned();
+        let author = one_line(meta.author.as_deref().unwrap_or(""));
         if !handle.is_empty() {
             bump(&mut authors, format!("@{}", normalize_author(&handle)), handle, (!author.is_empty()).then_some(author));
         } else if !author.is_empty() {

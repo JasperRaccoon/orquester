@@ -60,6 +60,7 @@
 use super::baseline::entry_file_names;
 use super::unpack_worker::{UnpackJob, UnpackReply, unpack_worker};
 use super::zip_writer::{ZipFileWriter, ZipFileWriterOptions, ZipItem, ZipTooLargeError, ask_worker};
+use crate::knowledge::search::text::one_line;
 use crate::knowledge::store::entry_file::{parse_entry_file, serialize_entry_file};
 use crate::knowledge::store::fs::{is_temp_name, read_text_or_null};
 use crate::knowledge::store::ids::new_knowledge_collection_id;
@@ -729,10 +730,6 @@ async fn read_marker(dir: &str) -> Result<KnowledgeGraphExportMarker> {
 /// `text`'s first `max` characters, trimmed.
 fn cut(text: &str, max: usize) -> String {
     str16::trim(&str16::slice(text, 0, max as i64)).to_owned()
-}
-
-fn one_line(text: &str) -> String {
-    str16::trim(&re!(r"\s+", "g").replace(text, " ")).to_owned()
 }
 
 /// The record fields, cut to this build's limits (the registry numbers a name that is taken).

@@ -13,7 +13,7 @@
 //! - [`KnowledgeConceptMerges`]: plans after every complete vector computation, applies the overlay, lists and undoes merges (an undone merge is never made
 //!   again), and answers similar concepts for concept details.
 use super::concept_merge_checks::ConceptCheckMerges;
-use super::concept_vectors::{ConceptPause, ConceptText, ConceptVectorMap, ConceptVectorSet, ConceptVectors, ConceptVectorsOptions, dot, pause_with};
+use super::concept_vectors::{ConceptPause, ConceptText, ConceptVectorMap, ConceptVectorSet, ConceptVectors, ConceptVectorsOptions, PAUSE_EVERY_ROWS, dot, pause_with};
 use super::graph::{ConceptMergeOverlay, GraphConcept, GraphEdge, KnowledgeGraph, SimilarConceptHit};
 use super::visibility::KnowledgeScope;
 use async_trait::async_trait;
@@ -632,8 +632,6 @@ fn group_key(ids: &[&str]) -> String {
 pub fn kept_concept<T: Borrow<PlanConcept>>(concepts: &[T]) -> Option<&T> {
     concepts.iter().min_by(|a, b| kept_order((*a).borrow(), (*b).borrow()))
 }
-
-const PAUSE_EVERY_ROWS: usize = 16;
 
 /// The union-find of a planning pass.
 struct MergeGroups<'a> {
