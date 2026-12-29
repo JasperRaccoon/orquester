@@ -667,7 +667,9 @@ impl LineageService {
         let parent_id = entry.borrow().parent_session_id.clone();
         let (this, session_id, merge_id) = (self.clone(), session_id.to_owned(), merge_id.to_owned());
         if action == Some("discard") {
-            return self.lanes.run(&parent_id, async move {
+            return self
+                .lanes
+                .run(&parent_id, async move {
                     // Looked up again in the lane: a drain may have delivered it meanwhile, and the answer is what happened to it, never
                     // "discarded" for a message the parent has.
                     let Some(current) = this.find_for(&merge_id, &session_id) else { return this.settled_outcome(&merge_id) };
