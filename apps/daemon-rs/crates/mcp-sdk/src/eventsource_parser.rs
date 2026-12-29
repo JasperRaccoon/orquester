@@ -57,10 +57,6 @@ impl EventSourceParser {
         self.pending = rest.into();
         out
     }
-    /// `parser.reset()`: as new; what is not complete is lost.
-    pub fn reset(&mut self) {
-        *self = Self::default();
-    }
     fn line(&mut self, line: &str, out: &mut Vec<Parsed>) {
         if line.is_empty() {
             let event = std::mem::take(&mut self.event);

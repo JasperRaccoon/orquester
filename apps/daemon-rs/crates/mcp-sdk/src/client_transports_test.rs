@@ -111,7 +111,6 @@ async fn run(program: &Value) -> Value {
             "start" => track(&log, "start", async move { t.start().await }),
             "send" => {
                 let options = TransportSendOptions {
-                    resumption_token: s["options"]["resumptionToken"].as_str().map(str::to_string),
                     onresumptiontoken: if s["tokens"] == true { tokens() } else { None },
                     ..TransportSendOptions::default()
                 };
@@ -162,10 +161,6 @@ async fn run(program: &Value) -> Value {
             "advance" => rt::time::advance(s["ms"].as_u64().unwrap()).await,
             "close" => track(&log, "close", async move { t.close().await }),
             "terminate" => track(&log, "terminate", async move { h.unwrap().terminate_session().await }),
-            "resume" => {
-                let (token, told) = (s["token"].as_str().unwrap().to_string(), tokens());
-                track(&log, "resume", async move { h.unwrap().resume_stream(&token, told).await });
-            }
             "version" => transport.set_protocol_version(s["version"].as_str().unwrap()),
             "info" => log.borrow_mut().push(json!(["info", transport.session_id(), h.unwrap().protocol_version()])),
             other => panic!("{other}"),

@@ -74,8 +74,6 @@ impl ErrorClass for StreamableHTTPError {
 struct StartSse {
     resumption_token: Option<String>,
     onresumptiontoken: Option<OnResumptionToken>,
-    /// The `id` its answer is to have.
-    replay_message_id: Option<Value>,
 }
 
 /// `StreamableHTTPClientTransport`: POSTs each message; answers come in the response, as JSON or a stream, and what the
@@ -126,10 +124,6 @@ impl StreamableHTTPClientTransport {
             Ok(())
         };
         self.reported(ended.await)
-    }
-    /// Takes up a stream after `last_event_id`.
-    pub async fn resume_stream(&self, last_event_id: &str, onresumptiontoken: Option<OnResumptionToken>) -> Result<()> {
-        self.start_sse(StartSse { resumption_token: Some(last_event_id.into()), onresumptiontoken, replay_message_id: None }).await
     }
 
     fn reported<T>(&self, result: Result<T>) -> Result<T> {
@@ -217,7 +211,7 @@ impl StreamableHTTPClientTransport {
             // A stream that gave no id cannot be taken up, and one that gave its answer need not.
             let resumes = (reconnectable || last_event_id.is_some()) && !answered;
             if resumes && me.signal().is_some_and(|s| !s.aborted()) {
-                me.schedule_reconnection(StartSse { resumption_token: last_event_id, ..options }, 0);
+                me.schedule_reconnection(StartSse { resumption_token: last_event_id, onresumptiontoken: options.onresumptiontoken }, 0);
             }
         })
         .detach();
@@ -244,12 +238,9 @@ impl StreamableHTTPClientTransport {
                     continue;
                 }
                 match json::parse(&event.data).and_then(|v| JSONRPCMessageSchema.parse(&v)) {
-                    Ok(mut message) => {
+                    Ok(message) => {
                         if is_jsonrpc_result_response(&message) {
                             *answered = true;
-                            if let Some(id) = &options.replay_message_id {
-                                message["id"] = id.clone();
-                            }
                         }
                         self.callbacks.onmessage(message, MessageExtraInfo::default());
                     }
@@ -262,11 +253,6 @@ impl StreamableHTTPClientTransport {
         Ok(())
     }
     async fn post(&self, message: Value, options: TransportSendOptions) -> Result<()> {
-        if let Some(token) = options.resumption_token.filter(|t| !t.is_empty()) {
-            let replay_message_id = if is_jsonrpc_request(&message) { message.get("id").cloned() } else { None };
-            self.start_sse_later(StartSse { resumption_token: Some(token), onresumptiontoken: None, replay_message_id });
-            return Ok(());
-        }
         let mut headers = self.headers()?;
         headers.set("content-type", "application/json")?;
         headers.set("accept", "application/json, text/event-stream")?;

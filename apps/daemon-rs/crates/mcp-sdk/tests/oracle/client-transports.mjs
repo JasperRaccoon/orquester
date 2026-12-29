@@ -31,7 +31,7 @@ async function run({ kind, url = "http://host/mcp", options = {}, steps }) {
   for (const { op, ...s } of steps) {
     const call = calls[s.fetch];
     if (op === "start") track("start", transport.start());
-    else if (op === "send") track(s.id, transport.send(s.message, { ...s.options, ...(s.tokens && { onresumptiontoken: (t) => note("token", t) }) }));
+    else if (op === "send") track(s.id, transport.send(s.message, s.tokens && { onresumptiontoken: (t) => note("token", t) }));
     else if (op === "answer") {
       const body = s.body === "stream" ? new ReadableStream({ start(c) { call.controller = c; }, cancel() { note("cancelled", s.fetch); } }) : s.body ?? null;
       call.resolve(new Response(body, { status: s.status ?? 200, statusText: s.statusText, headers: s.headers }));
@@ -43,7 +43,6 @@ async function run({ kind, url = "http://host/mcp", options = {}, steps }) {
     else if (op === "advance") mock.timers.tick(s.ms);
     else if (op === "close") track("close", transport.close());
     else if (op === "terminate") track("terminate", transport.terminateSession());
-    else if (op === "resume") track("resume", transport.resumeStream(s.token, { onresumptiontoken: (t) => note("token", t) }));
     else if (op === "version") transport.setProtocolVersion(s.version);
     else if (op === "info") note("info", transport.sessionId ?? null, transport.protocolVersion ?? null);
     else throw new Error(op);
@@ -84,7 +83,6 @@ const http = {
   "closed while it waits to try": { steps: [start, send(initialized), answer(0, { status: 202 }), stream(1), { op: "end", fetch: 1 }, close, advance(5000)] },
   "closed while it reads": { steps: [start, send(request(1)), stream(0), send(request(2)), close, advance(5000)] },
   "the server's stream refused": { steps: [start, send(initialized), answer(0, { status: 202 }), answer(1, { status: 500, statusText: "No" }), advance(5000)] },
-  "taken up again": { steps: [start, send(request("r"), { options: { resumptionToken: "e5" } }), stream(0), chunk(0, event({ jsonrpc: "2.0", method: "m" }, "e6") + event(result("other"), "e7")), { op: "end", fetch: 0 }, advance(5000), { op: "resume", token: "t" }, stream(1), chunk(1, event(result(9), "e8")), { op: "resume", token: "t" }, answer(2, { status: 400, statusText: "Bad" })] },
   "the session's end": { options: { sessionId: "S" }, steps: [start, { op: "terminate" }, answer(0, { status: 405 }), { op: "info" }] },
   "the session's end refused": { options: { sessionId: "S" }, steps: [start, { op: "terminate" }, answer(0, { status: 500, statusText: "No" }), { op: "info" }, { op: "terminate" }, { op: "fail", fetch: 1 }] }
 };

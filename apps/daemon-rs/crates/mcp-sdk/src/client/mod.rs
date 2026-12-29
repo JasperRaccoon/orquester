@@ -3,7 +3,7 @@ mod index;
 pub mod sse;
 pub mod streamable_http;
 
-pub use index::{Client, ClientOptions, ListChangedHandlers, ListChangedOptions, OnListChanged};
+pub use index::{Client, ClientOptions};
 
 use rt::Result;
 use rt::fetch::Headers;
