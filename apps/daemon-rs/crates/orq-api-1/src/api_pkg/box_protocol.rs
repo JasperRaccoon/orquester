@@ -7,8 +7,9 @@
 //! [`BoxWelcome`] or [`BoxReject`] and closes on reject. No other frame may precede `welcome`.
 //!
 //! **Requests.** Either side may send `req`; the other answers `res` with the same `id`. Ids are per sender, from 1.
-//! Unknown methods answer `UNKNOWN_METHOD`. Methods are namespaced ([`BOX_RPC_NAMESPACES`]); typed core methods are
-//! [`BoxHostToBoxMethods`] and [`BoxBoxToHostMethods`]; features type theirs where they live.
+//! Unknown methods answer `UNKNOWN_METHOD`. Methods are namespaced (`fs.stat`); typed core methods are
+//! [`BoxHostToBoxMethods`] and [`BoxBoxToHostMethods`]; a feature adds methods only under its own namespace and types them
+//! where they live.
 //!
 //! **Channels.** `open` → `opened` | `open-failed`, then data frames, `eof` (half-close of one stream), `exit` (exec
 //! only, after all its output) and `close` (either side; frees the id). The daemon opens EVEN ids, the box ODD ids.
@@ -298,7 +299,6 @@ pub enum BoxAgentCapability {
     #[serde(untagged)]
     Other(String),
 }
-pub const BOX_AGENT_CAPABILITIES: &[BoxAgentCapability] = &[BoxAgentCapability::SshServer, BoxAgentCapability::DesktopSession, BoxAgentCapability::WakeSender];
 impl BoxAgentCapability {
     /// The wire string.
     pub fn as_str(&self) -> &str {
@@ -558,22 +558,6 @@ pub struct BoxEventMessage {
     #[serde(default)]
     pub data: Value,
 }
-
-/// Reserved method namespaces; a feature adds methods only under its own.
-pub const BOX_RPC_NAMESPACES: &[&str] = &[
-    "fs",      // file system (host → box)
-    "sys",     // machine info, ports, stats (host → box)
-    "proc",    // detached processes (host → box)
-    "forward", // port forwards (host → box)
-    "agent",   // orq-agent self-management (host → box)
-    "token",   // agent access tokens (box → host)
-    "git",     // git credentials (box → host)
-    "sync",    // config and transcript sync (both)
-    "tooling", // plugin tooling installs (host → box)
-    "mcp",     // MCP bridge bookkeeping (both)
-    "ssh",     // the built-in SSH server's authorized keys (host → box)
-    "net",     // sending onto the box's LAN: Wake-on-LAN (host → box)
-];
 
 string_enum! {
     /// `BoxFsStat.kind`, `BoxFsDirEntry.kind`.

@@ -1,8 +1,9 @@
 /**
  * The wire protocol between the daemon and `orq-agent`, the program Orquester
- * runs in every box. Pure types and small pure helpers: shared by the daemon
- * (`apps/daemon/src/boxes`) and `orq-agent` (`apps/box-agent`), so both sides
- * compile against one source.
+ * runs in every box. Pure types and small pure helpers. The daemon
+ * (`apps/daemon/src/boxes`) compiles against them; `orq-agent` (Go) mirrors
+ * them in `apps/box-agent/internal/wire`, checked by the golden fixtures in
+ * `apps/box-agent/fixtures`.
  *
  * ## Transport
  *
@@ -22,9 +23,9 @@
  * Either side may send `req`; the other answers `res` with the same `id`.
  * Ids are per sender (each side counts its own from 1). Unknown methods answer
  * `{ ok: false, error: { code: "UNKNOWN_METHOD" } }`. Methods are namespaced
- * (see {@link BOX_RPC_NAMESPACES}); typed core methods are in
- * {@link BoxHostToBoxMethods} and {@link BoxBoxToHostMethods}; features may add
- * more under their own namespace and type them where they live.
+ * (`fs.stat`); typed core methods are in {@link BoxHostToBoxMethods} and
+ * {@link BoxBoxToHostMethods}; a feature adds methods only under its own
+ * namespace and types them where they live.
  *
  * ## Channels
  *
@@ -233,7 +234,6 @@ export interface BoxDetachedProcInfo {
  * Receivers ignore values they do not know.
  */
 export type BoxAgentCapability = "ssh-server" | "desktop-session" | "wake-sender";
-export const BOX_AGENT_CAPABILITIES: readonly BoxAgentCapability[] = ["ssh-server", "desktop-session", "wake-sender"];
 
 /**
  * One network interface for Wake-on-LAN. `orq-agent` lists
@@ -405,22 +405,6 @@ export interface BoxEventMessage {
   name: string;
   data: unknown;
 }
-
-/** Reserved method namespaces; a feature adds methods only under its own. */
-export const BOX_RPC_NAMESPACES = [
-  "fs", // file system (host → box)
-  "sys", // machine info, ports, stats (host → box)
-  "proc", // detached processes (host → box)
-  "forward", // port forwards (host → box)
-  "agent", // orq-agent self-management (host → box)
-  "token", // agent access tokens (box → host)
-  "git", // git credentials (box → host)
-  "sync", // config and transcript sync (both)
-  "tooling", // plugin tooling installs (host → box)
-  "mcp", // MCP bridge bookkeeping (both)
-  "ssh", // the built-in SSH server's authorized keys (host → box)
-  "net" // sending onto the box's LAN: Wake-on-LAN (host → box)
-] as const;
 
 export interface BoxFsStat {
   path: string;
