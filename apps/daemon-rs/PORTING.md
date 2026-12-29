@@ -13,8 +13,9 @@ both daemons, with its tests, in the same change.
 - `plan/PORTMAP.tsv`: every ported TS file → its crate and Rust module. One TS module = one Rust module, path mirrored
   (`src/boxes/hub/hub.ts` → `crates/orq-…/src/boxes/hub/hub.rs`; `index.ts` → `mod.rs`; `-`/`.` → `_`;
   packages live under `api_pkg/`, `config_pkg/`, `registry_pkg/`). First line of each module: `//! Port of <ts path>`.
-- `plan/units.json`: per crate, its TS files and TS tests; `typescript-only` lists what has no Rust side (benchmarks, evals, hand-run
-  integration checks, the UI's starter templates and step outline, `fixture-redaction.test.ts`, which checks the shared fixtures). A new, moved or deleted TS file changes this
+- `plan/units.json`: per crate, its TS files and TS tests; `typescript-only` lists what has no Rust side (benchmarks; `evals/tool-use` with
+  its `grade.test.ts` and `runtime.test.ts`, a tool developers run by hand that no daemon loads; hand-run integration checks; client code: message
+  liveness, the starter templates and the step outline; `fixture-redaction.test.ts`, which checks the shared fixtures). A new, moved or deleted TS file changes this
   file and `PORTMAP.tsv`. The crate graph is acyclic; never add an edge that closes a cycle. A type an *upstream* TS file
   only `import type`s from downstream (the `DaemonApi` family) is declared in the contracts crate
   (`mcp/daemon_api_contract.rs`) and re-exported by the module that owned it in TS.
@@ -90,6 +91,8 @@ Keep comments that state an invariant, a reason or a protocol fact, shortened wh
 - Two exceptions carry their reason in the attribute. A test the TS suite also runs only with an environment variable (a live CLI, a model directory) is `#[ignore = "needs <VARIABLE>"]`.
   On macOS (`.github/workflows/mac.yml`) a test that needs `/proc`, lets this machine play a Linux box, or meets a limit of macOS or of its CI machines carries
   `#[cfg_attr(target_os = "macos", ignore = "<that reason>")]`. It runs on Linux.
+  One the TS suite itself skips off Linux may be `#[cfg(target_os = "linux")]`.
+- Where TS calls `t.skip` for a missing program or for root, the Rust test returns early: the test runner has no skip at run time.
 - Tests never touch the live daemon, its appdir (`/var/lib/orquester/daemon`, `~/.claude`, …), its tmux socket, ports or the network: temp dirs only.
 
 ## Rules of work
