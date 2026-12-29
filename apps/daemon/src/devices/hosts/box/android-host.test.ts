@@ -324,6 +324,31 @@ describe("BoxAndroidHost (fake Linux box)", { concurrency: false }, () => {
     await host.teardown();
   });
 
+  it("a link lost before an emulator no lease holds is stopped leaves it to the next prepare", async () => {
+    const h = await harness();
+    const first = h.make();
+    await first.prepare(h.box.connection, signal());
+    h.leases.push(lease("ended"));
+    const { deviceId } = await first.boot({ leaseId: "ended", profile, fresh: true }, signal());
+    const pid = Number(await readFile(join(h.box.root, `emu-${deviceId.slice(9)}.pid`), "utf8"));
+    await first.dispose();
+    h.leases.length = 0;
+    const writeFileOf = h.box.connection.writeFile;
+    h.box.connection.writeFile = async (path, data, options) => {
+      await writeFileOf(path, data, options);
+      if (!path.endsWith("/android-host.json")) return;
+      h.box.connection.writeFile = writeFileOf;
+      h.box.connection.setConnected(false);
+    };
+    const second = h.make();
+    await assert.rejects(second.prepare(h.box.connection, signal()));
+    h.box.connection.setConnected(true);
+    await second.prepare(h.box.connection, signal());
+    assert.equal(await waitForExit(pid, 5_000), true);
+    assert.equal(second.capacity().used, 0);
+    await second.teardown();
+  });
+
   it("the device tools' checks read working while they install", async () => {
     const h = await harness();
     const host = h.make();

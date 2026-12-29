@@ -76,11 +76,11 @@ struct BoxExecutor {
     location: OnceCell<String>,
 }
 impl BoxExecutor {
-    /// A small read-only command whose failure to run (the box unreachable) is an error.
+    /// A small read-only command whose failure to run (the box unreachable) is an error; so is an end by a signal: a link lost while it runs reads as SIGHUP.
     async fn read(&self, command: &str, args: &[&str]) -> rt::Result<ExecResult> {
         require_connected(&self.link)?;
         let result = run_in_box(&self.link, command, &strings(args), ExecOptions { timeout_ms: Some(PROC_READ_MS), ..Default::default() }).await;
-        if result.exit_code == -1 || result.timed_out {
+        if result.exit_code == -1 || result.exit_code >= 128 || result.timed_out {
             return Err(Error::new(format!("reading the box failed: {}", or(str16::trim(&result.stderr), "no answer"))));
         }
         Ok(result)

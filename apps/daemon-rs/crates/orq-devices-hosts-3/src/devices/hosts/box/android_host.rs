@@ -1539,7 +1539,8 @@ impl BoxAndroidHost {
         }
         let live: IndexSet<String> = (self.deps.active_leases)().into_iter().map(|lease| lease.id).collect();
         let plan = plan_reattach(&state, &ours, &live);
-        for emulator in &plan.keep {
+        // One to stop stays recorded until it is stopped: a link lost meanwhile leaves it to the next prepare.
+        for emulator in plan.keep.iter().chain(&plan.reap) {
             self.emulators.borrow_mut().entry(emulator.serial.clone()).or_insert_with(|| emulator.clone());
         }
         for emulator in &plan.forget {
@@ -2040,7 +2041,8 @@ impl BoxAndroidHost {
         // A golden boot watches its own process.
         let records: Vec<EmulatorRecord> = self.emulators.borrow().values().filter(|record| !record.golden).cloned().collect();
         for record in records {
-            let marker = appdir_marker(&self.layout()?);
+            let layout = self.layout()?;
+            let marker = appdir_marker(&layout);
             let runs = verify_emulator(&*self.x, record.pid, &marker, record.start_ticks).await?.is_some();
             if runs || self.emulators.borrow().get(&record.serial).is_none_or(|current| current.pid != record.pid) {
                 continue;

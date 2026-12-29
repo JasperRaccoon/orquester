@@ -70,12 +70,12 @@ function linkError(error: unknown): string {
 export function boxExecutor(link: () => BoxConnection): DeviceExecutor {
   const exec: ExecFn = (command, args, options = {}) => runInBox(link, command, args, options);
 
-  /** A small read-only command whose failure to run (the box unreachable) rejects. */
+  /** A small read-only command whose failure to run (the box unreachable) rejects; so does one a signal ended: a link lost while it runs reads as SIGHUP. */
   const read = async (command: string, args: string[]): Promise<ExecResult> => {
     const connection = link();
     if (!connection.connected) throw new Error(`the box ${connection.boxId} is not connected`);
     const result = await runInBox(link, command, args, { timeoutMs: PROC_READ_MS });
-    if (result.exitCode === -1 || result.timedOut) throw new Error(`reading the box failed: ${result.stderr.trim() || "no answer"}`);
+    if (result.exitCode === -1 || result.exitCode >= 128 || result.timedOut) throw new Error(`reading the box failed: ${result.stderr.trim() || "no answer"}`);
     return result;
   };
 

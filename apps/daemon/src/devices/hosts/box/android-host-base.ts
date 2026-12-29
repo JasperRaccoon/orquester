@@ -356,7 +356,8 @@ export abstract class BoxAndroidHostBase<Deps extends BoxAndroidHostBaseDeps> im
     if (state.hub && (await processMatches(state.hub.pid, marker, [launcher], this.x))) ours.add(state.hub.pid);
     const live = new Set(this.deps.activeLeases().map((lease) => lease.id));
     const plan = planReattach(state, ours, live);
-    for (const emulator of plan.keep) if (!this.emulators.has(emulator.serial)) this.emulators.set(emulator.serial, emulator);
+    // One to stop stays recorded until it is stopped: a link lost meanwhile leaves it to the next prepare.
+    for (const emulator of [...plan.keep, ...plan.reap]) if (!this.emulators.has(emulator.serial)) this.emulators.set(emulator.serial, emulator);
     for (const emulator of plan.forget) this.emulators.delete(emulator.serial);
     if (plan.keep.length > 0) this.deps.logger.info(`[devices] ${this.id}: reattached to ${plan.keep.length} running emulator(s)`);
     if (this.hub?.status() !== "running") this.hubRecord = plan.hub === "reattach" ? state.hub : null;

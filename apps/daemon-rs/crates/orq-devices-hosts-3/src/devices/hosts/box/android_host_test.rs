@@ -422,6 +422,41 @@ async fn an_emulator_that_dies_by_itself_frees_its_slot() {
     host.teardown().await.unwrap();
 }
 
+/// a link lost before an emulator no lease holds is stopped leaves it to the next prepare
+#[rt::test]
+#[cfg_attr(target_os = "macos", ignore = "this machine plays a Linux box")]
+async fn a_link_lost_before_the_stop_leaves_it_to_the_next_prepare() {
+    let h = harness(FakeLinuxBoxOptions::default(), json!({})).await;
+    let first = h.make(DeviceHostKind::Box);
+    h.prepare(&first).await.unwrap();
+    let booted = h.boot(&first, "ended").await;
+    let pid = h.pid_of(&booted.device_id).await;
+    first.dispose().await.unwrap();
+    h.leases.borrow_mut().clear();
+    let connection = h.r#box.connection.clone();
+    let write_file = connection.write_file.borrow().clone();
+    let lost = Cell::new(false);
+    let link = Rc::downgrade(&connection);
+    connection.write_file.replace(Rc::new(move |path, data, options| {
+        let drops = path.ends_with("/android-host.json") && !lost.replace(true);
+        let (written, link) = (write_file(path, data, options), link.clone());
+        Box::pin(async move {
+            written.await?;
+            if let Some(link) = link.upgrade().filter(|_| drops) {
+                link.set_connected(false);
+            }
+            Ok(())
+        })
+    }));
+    let second = h.make(DeviceHostKind::Box);
+    h.prepare(&second).await.unwrap_err();
+    connection.set_connected(true);
+    h.prepare(&second).await.unwrap();
+    assert!(wait_for_exit(pid, 5_000, None, None).await.unwrap());
+    assert_eq!(second.capacity().used, 0);
+    second.teardown().await.unwrap();
+}
+
 /// the device tools' checks read working while they install
 #[rt::test]
 #[cfg_attr(target_os = "macos", ignore = "this machine plays a Linux box")]
