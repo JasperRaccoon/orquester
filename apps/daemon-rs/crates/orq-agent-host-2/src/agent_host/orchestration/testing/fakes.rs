@@ -235,9 +235,6 @@ impl ThreadStore for FakeThreadStore {
     fn last_seq(&self, thread_id: &str) -> Promise<Result<i64>> {
         Promise::resolved(Ok(self.last_seq_of(thread_id)))
     }
-    fn log_length(&self, thread_id: &str) -> Promise<Result<i64>> {
-        Promise::resolved(Ok(self.log_bytes_of(thread_id)))
-    }
     /// The real store's rules: validated through `parse_fold_snapshot_file`, and refused when it claims more of the log than there is. Never fails.
     fn load_fold_snapshot(&self, thread_id: &str) -> Promise<Result<Option<FoldSnapshotFile>>> {
         let stored = self.snapshots.borrow().get(thread_id).cloned();
@@ -435,12 +432,6 @@ impl Ingestion for FakeIngestion {
             Some(sink) if !events.is_empty() => rt::spawn(sink(&event.thread_id, events)),
             _ => Promise::resolved(Ok(())),
         }
-    }
-    fn flush_turn(&self, thread_id: &str, turn_id: Option<&str>) -> Promise<Result<()>> {
-        self.hand_over(|replacement| replacement.flush_turn(thread_id, turn_id))
-    }
-    fn finalize_reasoning(&self, thread_id: &str, turn_id: Option<&str>) -> Promise<Result<()>> {
-        self.hand_over(|replacement| replacement.finalize_reasoning(thread_id, turn_id))
     }
     fn flush_thread(&self, thread_id: &str) -> Promise<Result<()>> {
         self.hand_over(|replacement| replacement.flush_thread(thread_id))

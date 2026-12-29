@@ -1236,7 +1236,7 @@ describe("reconcile — a host start closes what a dead process left open", () =
     await store.saveFoldSnapshot({
       threadId,
       seq: logLength,
-      logBytes: await store.logLength(threadId),
+      logBytes: (await store.readEventsFrom(threadId, { byteOffset: 0, afterSeq: 0 })).logBytes,
       state: foldThread(store.logs.get(threadId)!),
       extras: { revertedTo: null, titleManual: false }
     });

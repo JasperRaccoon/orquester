@@ -104,15 +104,6 @@ export interface AttachmentPutInput {
 }
 
 /**
- * The thread store owns `<appdir>/daemon/agent/`.
- *
- * Two invariants it must keep, both:
- * - `seq` is **per thread** and monotonic. There is no global ordering to wait
- *   on, because subscriptions are per thread anyway.
- * - the receipt is written **in the same step** that appends the events, so a
- *   receipt never exists for events that did not land.
- */
-/**
  * Host updates: a thread another host serves, read off disk with no
  * write and no cache entry (`AgentThreadStore.readThreadReadOnly`).
  */
@@ -124,6 +115,15 @@ export interface ForeignThreadRead {
   truncated: boolean;
 }
 
+/**
+ * The thread store owns `<appdir>/daemon/agent/`.
+ *
+ * Two invariants it must keep, both:
+ * - `seq` is **per thread** and monotonic. There is no global ordering to wait
+ *   on, because subscriptions are per thread anyway.
+ * - the receipt is written **in the same step** that appends the events, so a
+ *   receipt never exists for events that did not land.
+ */
 export interface ThreadStore {
   /**
    * Append events and, atomically with them, the command receipt. Returns the
@@ -160,9 +160,6 @@ export interface ThreadStore {
 
   /** entry.seq after ensureLoaded — meta.json + the log's last line, no fold. */
   lastSeq(threadId: string): Promise<number>;
-
-  /** Current byte length of events.ndjson (0 when absent). */
-  logLength(threadId: string): Promise<number>;
 
   /**
    * `state.json`, the fold snapshot. A cache of the log, never an
@@ -299,21 +296,6 @@ export interface Ingestion {
    */
   ingest(event: RuntimeEvent): Promise<void>;
 
-  /**
-   * Flush and finalise the buffered assistant and reasoning text for a turn.
-   * Two call sites are **mandatory rather than opportunistic**: a
-   * `request.opened` and a blocking `user-input.requested`, or the approval
-   * banner appears above text the agent had already produced.
-   */
-  flushTurn(threadId: string, turnId: string | undefined): Promise<void>;
-
-  /**
-   * Close the active reasoning segment. Called on a tool `item.started`, or
-   * post-tool thinking is appended to a block that already sits above the tool
-   * row.
-   */
-  finalizeReasoning(threadId: string, turnId: string | undefined): Promise<void>;
-
   /** Flush every buffer for a thread (turn settled, session exited). */
   flushThread(threadId: string): Promise<void>;
 
@@ -337,7 +319,6 @@ export interface Ingestion {
    * — since no later chunk will come in this process.
    */
   drain(options?: { final?: boolean }): Promise<void>;
-
 }
 
 // ---------------------------------------------------------------------------
@@ -484,18 +465,6 @@ export interface CheckpointService {
 // ---------------------------------------------------------------------------
 
 /**
- * T3's two-state background liveness, per thread and **in memory only**.
- *
- * Fed from the same task events the roster folds, classifying each transition
- * rather than making it sticky: a task reporting `idle` or any terminal status
- * drops out, a status-free progress row never resurrects one, and a
- * subagent's own shells count as background work — they can outlive the
- * agent — while a *nested* agent counts as an agent.
- *
- * Deliberately not persisted: after a host restart the registry is empty,
- * which is correct, because orphaned background work is not live.
- */
-/**
  * The owning adapter's answer to "is this background task's work still
  * running?" — `true` it runs (however quiet), `false` it is gone (its process
  * exited, its provider dropped it, its session ended), `undefined` the
@@ -515,13 +484,23 @@ export interface LiveBackgroundTask {
   title?: string;
 }
 
+/**
+ * T3's two-state background liveness, per thread and **in memory only**.
+ *
+ * Fed from the same task events the roster folds, classifying each transition
+ * rather than making it sticky: a task reporting `idle` or any terminal status
+ * drops out, a status-free progress row never resurrects one, and a
+ * subagent's own shells count as background work — they can outlive the
+ * agent — while a *nested* agent counts as an agent.
+ *
+ * Deliberately not persisted: after a host restart the registry is empty,
+ * which is correct, because orphaned background work is not live.
+ */
 export interface LivenessRegistry {
   /** Fold one task event (or a `session.exited`) into the registry. */
   observe(event: RuntimeEvent): void;
   /** `"working"` | `"monitoring"` | `null`. */
   liveness(threadId: string): BackgroundLiveness | null;
-  /** How many live *agent* rows the thread has, for the banner's copy. */
-  liveAgentCount(threadId: string): number;
   /** Every live task of the thread. */
   liveTasks(threadId: string): LiveBackgroundTask[];
   /** Install (or remove) the adapters' {@link TaskLivenessProbe}. */

@@ -6,7 +6,7 @@ mod history;
 
 use crate::kit::{activity_of, always, calls, command, continuation_sends, head_of, host_event, log_of, only, runtime, sink, start_session, turn};
 use indexmap::{IndexMap, IndexSet};
-use orq_agent_host_1::agent_host::services::{SaveFoldSnapshotInput, ThreadStore};
+use orq_agent_host_1::agent_host::services::{EventCursor, SaveFoldSnapshotInput, ThreadStore};
 use orq_agent_host_2::agent_host::orchestration::testing::scripted_adapter::default_scripted_capabilities;
 use orq_agent_host_2::agent_host::orchestration::testing::{
     FakeThreadStore, ScriptedAdapter, ScriptedAdapterOptions, ScriptedCallKind, ScriptedFailure, TestHost, TestHostOptions, TestThreadInput,
@@ -1148,7 +1148,7 @@ async fn a_snapshot_predating_the_closings_reads_nothing_running() {
     let saved = store.save_fold_snapshot(SaveFoldSnapshotInput {
         thread_id: &thread_id,
         seq: log_length as i64,
-        log_bytes: store.log_length(&thread_id).await.unwrap(),
+        log_bytes: store.read_events_from(&thread_id, EventCursor { byte_offset: 0, after_seq: 0 }).await.unwrap().log_bytes,
         state: &state,
         extras: json!({ "revertedTo": null, "titleManual": false }).as_object().cloned(),
     });

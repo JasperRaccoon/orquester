@@ -215,8 +215,6 @@ pub trait ThreadStore {
     fn read_event_range(&self, thread_id: &str, input: EventByteRange) -> Promise<Result<EventRangeResult>>;
     /// The thread's last seq once loaded: `meta.json` + the log's last line, no fold.
     fn last_seq(&self, thread_id: &str) -> Promise<Result<i64>>;
-    /// Current byte length of `events.ndjson` (0 when absent).
-    fn log_length(&self, thread_id: &str) -> Promise<Result<i64>>;
     /// `state.json`, the fold snapshot. A cache of the log, never an authority: parsed and validated; `None` when missing, corrupt, of
     /// another version or of another thread. The real store never fails here.
     fn load_fold_snapshot(&self, thread_id: &str) -> Promise<Result<Option<FoldSnapshotFile>>>;
@@ -286,13 +284,6 @@ pub trait Ingestion {
     /// Translate one runtime event into zero or more domain events. Buffered output is not returned here: it is emitted through the flush
     /// hooks.
     fn ingest(&self, event: Rc<RuntimeEvent>) -> Promise<Result<()>>;
-    /// Flush and finalise the buffered assistant and reasoning text for a turn. Two call sites are **mandatory rather than opportunistic**:
-    /// a `request.opened` and a blocking `user-input.requested`, or the approval banner appears above text the agent had already
-    /// produced.
-    fn flush_turn(&self, thread_id: &str, turn_id: Option<&str>) -> Promise<Result<()>>;
-    /// Close the active reasoning segment. Called on a tool `item.started`, or post-tool thinking is appended to a block that already sits
-    /// above the tool row.
-    fn finalize_reasoning(&self, thread_id: &str, turn_id: Option<&str>) -> Promise<Result<()>>;
     /// Flush every buffer for a thread (turn settled, session exited).
     fn flush_thread(&self, thread_id: &str) -> Promise<Result<()>>;
     /// Release every in-memory structure ingestion holds for a thread, without flushing: the thread is gone (`delete_thread`) or its tab was
@@ -471,8 +462,6 @@ pub trait LivenessRegistry {
     fn observe(&self, event: &RuntimeEvent);
     /// The thread's background liveness.
     fn liveness(&self, thread_id: &str) -> Option<BackgroundLiveness>;
-    /// How many live *agent* rows the thread has, for the banner's copy.
-    fn live_agent_count(&self, thread_id: &str) -> i64;
     /// Every live task of the thread.
     fn live_tasks(&self, thread_id: &str) -> Vec<LiveBackgroundTask>;
     /// Install (or remove) the adapters' [`TaskLivenessProbe`].
