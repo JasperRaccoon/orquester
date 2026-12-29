@@ -17,3 +17,16 @@ export function nameTimeZoneFile(env: NodeJS.ProcessEnv): void {
   const name = /\/zoneinfo\/(?:posix\/|right\/)?(.+)$/.exec(file)?.[1];
   if (name) env.TZ = name;
 }
+
+/**
+ * The daemon host's own zone: its IANA name, else its offset as `±HH:MM`, UTC when that is none. For a `TZ` that is
+ * no zone id (`JST-9`) Node reports no name, `Etc/Unknown`, or an offset with the wrong sign (`GMT-1`).
+ */
+export function hostTimeZone(): string {
+  const { timeZone } = Intl.DateTimeFormat().resolvedOptions();
+  if (timeZone && !/^(?:[+-]|Etc\/Unknown$)/.test(timeZone)) return timeZone;
+  const minutes = -new Date().getTimezoneOffset();
+  if (minutes === 0) return "UTC";
+  const digits = (n: number) => String(Math.floor(n)).padStart(2, "0");
+  return `${minutes < 0 ? "-" : "+"}${digits(Math.abs(minutes) / 60)}:${digits(Math.abs(minutes) % 60)}`;
+}

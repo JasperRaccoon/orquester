@@ -65,12 +65,13 @@ fn a_tz_that_is_a_zone_files_path_becomes_the_zones_name() {
     }
 }
 
+/// the host's zone is its name, else its offset
 #[test]
 fn the_process_zone_follows_tz() {
-    for (tz, winter, now) in golden::<Vec<(String, i32, i32)>>("system") {
+    for (tz, winter, now, name) in golden::<Vec<(String, i32, i32, String)>>("system") {
         // Only this test reads or writes TZ.
         unsafe { std::env::set_var("TZ", &tz) };
         let zone = Zone::system();
-        assert_eq!((zone.offset_seconds(0), zone.offset_seconds(1_780_000_000_000)), (winter, now), "{tz:?}");
+        assert_eq!((zone.offset_seconds(0), zone.offset_seconds(1_780_000_000_000), zone.name()), (winter, now, name.as_str()), "{tz:?}");
     }
 }

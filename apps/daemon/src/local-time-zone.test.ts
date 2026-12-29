@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { nameTimeZoneFile } from "./local-time-zone.ts";
+import { hostTimeZone, nameTimeZoneFile } from "./local-time-zone.ts";
 
 test("a TZ that is a zone file's path becomes the zone's name; any other stays", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "orq-zone-"));
@@ -27,5 +27,17 @@ test("a TZ that is a zone file's path becomes the zone's name; any other stays",
     const env = { TZ: tz };
     nameTimeZoneFile(env);
     assert.equal(env.TZ, named);
+  }
+});
+
+test("the host's zone is its name, else its offset", (t) => {
+  const before = process.env.TZ;
+  t.after(() => {
+    if (before === undefined) delete process.env.TZ;
+    else process.env.TZ = before;
+  });
+  for (const [tz, name] of [["America/New_York", "America/New_York"], ["JST-9", "+09:00"], ["BRT3", "-03:00"], ["GMT-1", "+01:00"], ["JST", "Asia/Tokyo"], ["", "UTC"], ["Bogus", "UTC"]] as const) {
+    process.env.TZ = tz;
+    assert.equal(hostTimeZone(), name, tz);
   }
 });

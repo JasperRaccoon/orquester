@@ -199,9 +199,9 @@ impl Zone {
                 let id = tz.strip_prefix(':').unwrap_or(&tz);
                 let id = id.strip_prefix("posix/").or_else(|| id.strip_prefix("right/")).unwrap_or(id);
                 let offset = c_library_offset();
-                // ICU doubts a name this short when the C library reads another zone in it (`JST`, which has no zone file).
-                let doubted = |zone: &Zone| (3..=4).contains(&id.len()) && zone.standard_offset() != offset;
-                return match Zone::find_exact(id).filter(|zone| !doubted(zone)) {
+                return match Zone::find_exact(id) {
+                    // A short name the C library reads as another offset (`JST`, which has no zone file): the zone's name, that offset.
+                    Some(zone) if (3..=4).contains(&id.len()) && zone.standard_offset() != offset => Zone { kind: Kind::Fixed(offset), ..zone },
                     Some(zone) => zone,
                     None if offset == 0 => Zone::utc(),
                     // `JST-9`, or the path of a file that is no named zone: the C library's standard time, all year.
