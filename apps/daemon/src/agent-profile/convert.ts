@@ -134,6 +134,11 @@ export function mapFrontmatter(
   return { frontmatter: out, dropped };
 }
 
+/** `frontmatter` with `name` set: it keeps its place in the block; a missing one leads it. */
+export function withName(frontmatter: Record<string, unknown>, name: string): Record<string, unknown> {
+  return Object.hasOwn(frontmatter, "name") ? { ...frontmatter, name } : { name, ...frontmatter };
+}
+
 /** The owner-facing note for dropped frontmatter keys, or nothing. */
 export function droppedKeysNote(dropped: readonly string[], to: AgentProfileAgentId): string[] {
   return dropped.length === 0 ? [] : [`Dropped frontmatter keys ${label(to)} does not use: ${dropped.join(", ")}.`];
@@ -261,12 +266,7 @@ function convertSkill(
   const mapped = mapFrontmatter(document.frontmatter, "skill", to);
   const renamed = Object.keys(mapped.frontmatter).some((key) => !Object.hasOwn(document.frontmatter, key));
   const nameChanged = mapped.frontmatter.name !== item.name;
-  // The name keeps its place in the block; a missing one leads it.
-  const frontmatter = !nameChanged
-    ? mapped.frontmatter
-    : Object.hasOwn(mapped.frontmatter, "name")
-      ? { ...mapped.frontmatter, name: item.name }
-      : { name: item.name, ...mapped.frontmatter };
+  const frontmatter = nameChanged ? withName(mapped.frontmatter, item.name) : mapped.frontmatter;
   const notes = droppedKeysNote(mapped.dropped, to);
   if (mapped.dropped.length === 0 && !renamed && !nameChanged) {
     return { item, notes };

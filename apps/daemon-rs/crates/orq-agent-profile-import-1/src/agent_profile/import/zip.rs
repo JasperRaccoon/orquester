@@ -5,8 +5,8 @@
 //!
 //! - absolute paths, drive letters, `..` segments, NUL (yauzl's own `validateFileName` runs first; backslashes are read as `/`);
 //! - symlinks (unix mode `0o120000` in the external attributes), encrypted entries;
-//! - more than `max_entries` entries, or more than `max_bytes` uncompressed: counted from the declared sizes AND from the bytes
-//!   actually inflated, so a lying header is caught too.
+//! - more than `max_entries` entries, or more than `max_bytes` uncompressed by the declared sizes; `zip_js`'s
+//!   `validate_entry_sizes` fails an entry that does not inflate to the size it declares.
 //!
 //! Files are created with `wx` (never overwriting, never through a link: the tree holds none) and mode 0644, or 0755 when the entry was
 //! executable. `__MACOSX/` resource-fork entries are skipped. On a refusal the caller removes the destination.
@@ -15,9 +15,7 @@ use orq_agent_profile_infra_1::agent_profile::errors::{AgentProfileError, profil
 use rt::fs::{MkdirOptions, WriteStreamOptions, create_write_stream, mkdir};
 use rt::path::join;
 use rt::promise::Deferred;
-use rt::stream::{Readable, Transform, TransformOptions, pipeline};
-use std::cell::Cell;
-use std::rc::Rc;
+use rt::stream::{Readable, pipeline};
 use zip_js::{ReadStreamOptions, ZipFile};
 
 /// [`extract_zip`]'s limits.
@@ -74,20 +72,13 @@ pub async fn extract_zip(file: &str, dest: &str, limits: ZipLimits) -> rt::Resul
 
 async fn extract_entries(zip: &ZipFile, dest: &str, limits: ZipLimits) -> rt::Result<()> {
     let ZipLimits { max_entries, max_bytes } = limits;
-    let too_many = || refuse(format!("it has more than {max_entries} entries."));
     // The declared numbers are 64-bit and the archive's own: compared and added as JS numbers.
     if zip.entry_count() as f64 > max_entries as f64 {
-        return Err(too_many());
+        return Err(refuse(format!("it has more than {max_entries} entries.")));
     }
-    let mut count = 0;
     let mut declared = 0.0;
-    let inflated = Rc::new(Cell::new(0));
     let mut entries = zip.each_entry()?;
     while let Some(entry) = entries.next().await? {
-        count += 1;
-        if count > max_entries {
-            return Err(too_many());
-        }
         let name = entry.file_name.as_str();
         let segments = zip_entry_segments(name)?;
         let mode = (entry.external_file_attributes >> 16) & 0o177777;
@@ -113,15 +104,6 @@ async fn extract_entries(zip: &ZipFile, dest: &str, limits: ZipLimits) -> rt::Re
             return Err(refuse(format!("it holds more than {max_bytes} bytes uncompressed.")));
         }
         make_dir(&inside(parents), name).await?;
-        let total = inflated.clone();
-        let counter = Transform::new(TransformOptions::new().transform(move |_, chunk, done| {
-            total.set(total.get() + chunk.len() as i64);
-            if total.get() > max_bytes {
-                done.err(refuse(format!("it holds more than {max_bytes} bytes uncompressed.")));
-            } else {
-                done.push(chunk);
-            }
-        }));
         let mode = if mode & 0o111 != 0 { 0o755 } else { 0o644 };
         let out = create_write_stream(&inside(&segments), WriteStreamOptions { flags: Some("wx"), mode: Some(mode), ..WriteStreamOptions::default() });
         let opened = Deferred::<rt::Result<()>>::new();
@@ -143,7 +125,7 @@ async fn extract_entries(zip: &ZipFile, dest: &str, limits: ZipLimits) -> rt::Re
         // A file that cannot be made is refused for that, whatever its data turns out to be. TS leaves this to a race that its open, on its
         // way before the first byte of data is asked for, wins.
         opened.promise().await?;
-        pipeline(&[&data, &counter, &out]).await?;
+        pipeline(&[&data, &out]).await?;
     }
     Ok(())
 }

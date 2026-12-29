@@ -63,8 +63,9 @@ async function put(path: string, text: string): Promise<void> {
 const skillText = (frontmatter: Record<string, unknown>, body = "Use it.\n"): string => serializeMarkdownDocument(frontmatter, body);
 
 /** A repo-shaped tree with skills, commands and the traps the scan must avoid. */
-async function makeFixture(root: string): Promise<string> {
-  const repo = join(root, "fixture");
+async function makeFixture(t: test.TestContext): Promise<string> {
+  const repo = await realpath(await mkdtemp(join(tmpdir(), "orquester-profile-fixture-")));
+  t.after(() => rm(repo, { recursive: true, force: true }));
   await put(join(repo, "README.md"), "# Skills\n");
   await put(join(repo, ".git", "HEAD"), "ref: refs/heads/main\n");
   await put(
@@ -262,9 +263,7 @@ test("git URLs: refused forms", () => {
 // ---------------------------------------------------------------------------
 
 test("a git scan lists skills and commands, skipping symlinks, depth and node_modules", async (t) => {
-  const root = await realpath(await mkdtemp(join(tmpdir(), "orquester-profile-fixture-")));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  const fixture = await makeFixture(root);
+  const fixture = await makeFixture(t);
   const { store, clones, dir } = await scratch(t, { fixture, existingItems: ["skill:alpha", "command:review"] });
 
   const scan = await store.scanGit("claude", "https://github.com/acme/skills");
@@ -295,9 +294,7 @@ test("a git scan lists skills and commands, skipping symlinks, depth and node_mo
 });
 
 test("a tree URL clones the repo at the ref and scans only the folder", async (t) => {
-  const root = await realpath(await mkdtemp(join(tmpdir(), "orquester-profile-fixture-")));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  const fixture = await makeFixture(root);
+  const fixture = await makeFixture(t);
   const { store, clones } = await scratch(t, { fixture });
   const scan = await store.scanGit("claude", "https://github.com/acme/skills/tree/main/skills/alpha");
   assert.deepEqual(clones, [{ url: "https://github.com/acme/skills.git", ref: "main" }]);
@@ -334,11 +331,7 @@ test("a failed clone is an IMPORT_FAILED and leaves nothing behind", async (t) =
       throw new Error("fatal: could not read Username for 'https://github.com': terminal prompts disabled");
     }
   });
-  await assert.rejects(store.scanGit("claude", "https://github.com/a/private"), (error: unknown) => {
-    assert.ok(error instanceof AgentProfileError);
-    assert.equal(error.code, "IMPORT_FAILED");
-    return true;
-  });
+  await assert.rejects(store.scanGit("claude", "https://github.com/a/private"), expectCode("IMPORT_FAILED"));
   assert.deepEqual(await importDirs(dir), []);
 });
 
@@ -365,11 +358,7 @@ test("a checkout over 50 MB is refused and removed", async (t) => {
       await truncate(join(dest, "skills", "big", "blob.bin"), 51 * 1024 * 1024);
     }
   });
-  await assert.rejects(store.scanGit("claude", "https://github.com/a/big"), (error: unknown) => {
-    assert.ok(error instanceof AgentProfileError);
-    assert.equal(error.code, "IMPORT_FAILED");
-    return true;
-  });
+  await assert.rejects(store.scanGit("claude", "https://github.com/a/big"), expectCode("IMPORT_FAILED"));
   assert.deepEqual(await importDirs(dir), []);
 });
 
@@ -390,9 +379,7 @@ test("the .git directory does not count toward the size cap", async (t) => {
 // ---------------------------------------------------------------------------
 
 test("Codex: commands are offered as skills and converted when taken", async (t) => {
-  const root = await realpath(await mkdtemp(join(tmpdir(), "orquester-profile-fixture-")));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  const fixture = await makeFixture(root);
+  const fixture = await makeFixture(t);
   const { store, dir } = await scratch(t, { fixture, existingItems: ["skill:git-pr"] });
   const scan = await store.scanGit("codex", "https://github.com/acme/skills");
   const pr = scan.candidates.find((c) => c.ref === "commands/git/pr.md");
@@ -416,9 +403,7 @@ test("Codex: commands are offered as skills and converted when taken", async (t)
 });
 
 test("Grok: nested commands are offered flat", async (t) => {
-  const root = await realpath(await mkdtemp(join(tmpdir(), "orquester-profile-fixture-")));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  const fixture = await makeFixture(root);
+  const fixture = await makeFixture(t);
   const { store } = await scratch(t, { fixture, existingItems: ["command:git-pr"] });
   const scan = await store.scanGit("grok", "https://github.com/acme/skills");
   assert.deepEqual(
@@ -440,9 +425,7 @@ test("Grok: nested commands are offered flat", async (t) => {
 // ---------------------------------------------------------------------------
 
 test("take: commands carry parsed frontmatter mapped to the agent; skills stay in the import until release", async (t) => {
-  const root = await realpath(await mkdtemp(join(tmpdir(), "orquester-profile-fixture-")));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  const fixture = await makeFixture(root);
+  const fixture = await makeFixture(t);
   const { store, dir } = await scratch(t, { fixture });
   const scan = await store.scanGit("opencode", "https://github.com/acme/skills");
 
@@ -472,9 +455,7 @@ test("take: commands carry parsed frontmatter mapped to the agent; skills stay i
 });
 
 test("an import expires after the TTL, swept lazily on the next call", async (t) => {
-  const root = await realpath(await mkdtemp(join(tmpdir(), "orquester-profile-fixture-")));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  const fixture = await makeFixture(root);
+  const fixture = await makeFixture(t);
   const { store, clock, dir } = await scratch(t, { fixture, ttlMs: 60_000 });
   const first = await store.scanGit("claude", "https://github.com/acme/skills");
   clock.now += 59_999;
@@ -493,9 +474,7 @@ test("an import expires after the TTL, swept lazily on the next call", async (t)
 });
 
 test("the sweep removes directories a previous run leaked once they are old", async (t) => {
-  const root = await realpath(await mkdtemp(join(tmpdir(), "orquester-profile-fixture-")));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  const fixture = await makeFixture(root);
+  const fixture = await makeFixture(t);
   const { store, clock, dir } = await scratch(t, { fixture });
   await put(join(dir, "old-import", "tree", "x"), "x");
   await put(join(dir, "convert-abc123", "SKILL.md"), "x");
@@ -509,9 +488,7 @@ test("the sweep removes directories a previous run leaked once they are old", as
 });
 
 test("stop() removes every import and refuses new ones", async (t) => {
-  const root = await realpath(await mkdtemp(join(tmpdir(), "orquester-profile-fixture-")));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  const fixture = await makeFixture(root);
+  const fixture = await makeFixture(t);
   const { store, dir } = await scratch(t, { fixture });
   const scan = await store.scanGit("claude", "https://github.com/acme/skills");
   await store.stop();
@@ -521,9 +498,7 @@ test("stop() removes every import and refuses new ones", async (t) => {
 });
 
 test("open imports are capped", async (t) => {
-  const root = await realpath(await mkdtemp(join(tmpdir(), "orquester-profile-fixture-")));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  const fixture = await makeFixture(root);
+  const fixture = await makeFixture(t);
   const { store } = await scratch(t, { fixture, limits: { maxOpenImports: 2 } });
   const first = await store.scanGit("claude", "https://github.com/acme/skills");
   await store.scanGit("claude", "https://github.com/acme/skills");
@@ -631,17 +606,9 @@ test("upload: zip entry and size caps", async (t) => {
   const { store, root, dir } = await scratch(t, { limits: { maxZipEntries: 3, maxZipBytes: 1000 } });
   const skill = { name: "s/SKILL.md", data: skillText({ name: "s", description: "S" }) };
   const many = await writeUpload(root, "many.zip", makeZip([skill, { name: "a" }, { name: "b" }, { name: "c" }]));
-  await assert.rejects(store.scanUpload("claude", "many.zip", many), (error: unknown) => {
-    assert.ok(error instanceof AgentProfileError);
-    assert.equal(error.code, "IMPORT_FAILED");
-    return true;
-  });
+  await assert.rejects(store.scanUpload("claude", "many.zip", many), expectCode("IMPORT_FAILED"));
   const big = await writeUpload(root, "big.zip", makeZip([skill, { name: "s/blob", data: Buffer.alloc(2000), deflate: true }]));
-  await assert.rejects(store.scanUpload("claude", "big.zip", big), (error: unknown) => {
-    assert.ok(error instanceof AgentProfileError);
-    assert.equal(error.code, "IMPORT_FAILED");
-    return true;
-  });
+  await assert.rejects(store.scanUpload("claude", "big.zip", big), expectCode("IMPORT_FAILED"));
   // A header that under-declares its size is caught while inflating.
   const lying = await writeUpload(
     root,

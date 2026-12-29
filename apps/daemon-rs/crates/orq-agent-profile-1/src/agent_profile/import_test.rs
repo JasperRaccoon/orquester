@@ -2,7 +2,7 @@
 use super::*;
 use AgentProfileAgentId::{Claude, Codex, Grok, Opencode};
 use orq_agent_profile_import_1::agent_profile::import::git_clone::git_clone;
-use orq_agent_profile_import_1::agent_profile::import::git_url::GitImportSource;
+use orq_agent_profile_import_1::agent_profile::import::zip_testing::{ZipEntrySpec, make_zip, zipped};
 use orq_agent_profile_infra_2::agent_profile::infra::{frontmatter_from_json, frontmatter_to_json};
 use rt::fs::{CpOptions, FileTime, sync};
 use rt::json::Value;
@@ -11,7 +11,7 @@ use rt::process::{ExecFileOptions, exec_file};
 use rt::testing::{TempDir, temp_dir};
 use serde_json::json;
 
-// Scratch space, a fixture tree, a tiny zip writer
+// Scratch space, a fixture tree
 
 struct Quiet;
 impl ProfileLogger for Quiet {
@@ -155,63 +155,6 @@ fn document_of(item: &PortableItem) -> (Value, String) {
     (Value::Object(frontmatter_to_json(&document.frontmatter)), document.body)
 }
 
-#[derive(Clone, Default)]
-struct ZipEntrySpec {
-    name: String,
-    data: Vec<u8>,
-    /// Unix mode (type bits included) put in the external attributes.
-    mode: Option<u32>,
-    deflate: bool,
-    /// Overrides the uncompressed size the headers declare.
-    declared_size: Option<u32>,
-}
-
-fn zipped(name: &str, data: impl Into<Vec<u8>>) -> ZipEntrySpec {
-    ZipEntrySpec { name: name.into(), data: data.into(), ..Default::default() }
-}
-
-/// A minimal zip (stored or deflated entries, unix attributes).
-fn make_zip(entries: &[ZipEntrySpec]) -> Vec<u8> {
-    let (mut out, mut directory) = (Vec::new(), Vec::new());
-    let (u16, u32) = (|n: usize| (n as u16).to_le_bytes(), |n: u32| n.to_le_bytes());
-    for entry in entries {
-        let data = if entry.deflate { rt::zlib::deflate_raw_sync(&entry.data, Default::default()).unwrap() } else { entry.data.clone() };
-        let mode = entry.mode.unwrap_or(if entry.name.ends_with('/') { 0o040755 } else { 0o100644 });
-        let offset = out.len() as u32;
-        let mut common = Vec::new();
-        common.extend(u16(20));
-        common.extend(u16(0x0800));
-        common.extend(u16(if entry.deflate { 8 } else { 0 }));
-        common.extend([0; 4]);
-        common.extend(u32(rt::zlib::crc32(&entry.data)));
-        common.extend(u32(data.len() as u32));
-        common.extend(u32(entry.declared_size.unwrap_or(entry.data.len() as u32)));
-        common.extend(u16(entry.name.len()));
-        common.extend(u16(0));
-        out.extend(u32(0x04034b50));
-        out.extend(&common);
-        out.extend(entry.name.as_bytes());
-        out.extend(&data);
-        directory.extend(u32(0x02014b50));
-        directory.extend(u16(3 << 8 | 20));
-        directory.extend(&common);
-        directory.extend([0; 6]);
-        directory.extend(u32(mode << 16));
-        directory.extend(u32(offset));
-        directory.extend(entry.name.as_bytes());
-    }
-    let offset = out.len() as u32;
-    out.extend(&directory);
-    out.extend(u32(0x06054b50));
-    out.extend([0; 4]);
-    out.extend(u16(entries.len()));
-    out.extend(u16(entries.len()));
-    out.extend(u32(directory.len() as u32));
-    out.extend(u32(offset));
-    out.extend(u16(0));
-    out
-}
-
 fn write_upload(root: &str, name: &str, bytes: impl AsRef<[u8]>) -> String {
     let path = join(&[root, "uploads", name]);
     put(&path, "");
@@ -243,80 +186,6 @@ fn is_gone(path: &str) -> bool {
 }
 
 const URL: &str = "https://github.com/acme/skills";
-
-// Git URLs
-
-/// git URLs: accepted forms and what they clone
-#[test]
-fn git_urls_accepted() {
-    let source = |clone_url: &str, r#ref: Option<&str>, sub_path: Option<&str>, repo_name: &str| GitImportSource {
-        clone_url: clone_url.into(),
-        r#ref: r#ref.map(Into::into),
-        sub_path: sub_path.map(Into::into),
-        repo_name: repo_name.into(),
-    };
-    let cases = [
-        ("https://github.com/acme/skills", source("https://github.com/acme/skills", None, None, "skills")),
-        ("  https://gitlab.com/acme/skills.git#readme  ", source("https://gitlab.com/acme/skills.git", None, None, "skills")),
-        ("ssh://git@github.com:22/acme/skills.git", source("ssh://git@github.com:22/acme/skills.git", None, None, "skills")),
-        ("git@github.com:acme/skills.git", source("git@github.com:acme/skills.git", None, None, "skills")),
-        (
-            "https://github.com/anthropics/skills/tree/main/document-skills/pdf",
-            source("https://github.com/anthropics/skills.git", Some("main"), Some("document-skills/pdf"), "skills"),
-        ),
-        ("https://github.com/acme/skills/tree/v1.2", source("https://github.com/acme/skills.git", Some("v1.2"), None, "skills")),
-        (
-            "https://gitlab.example.com/group/sub/repo/-/tree/dev/skills%20dir?ref_type=heads",
-            source("https://gitlab.example.com/group/sub/repo.git", Some("dev"), Some("skills dir"), "repo"),
-        ),
-    ];
-    for (url, expected) in cases {
-        assert_eq!(parse_git_import_url(url).unwrap(), expected, "{url}");
-    }
-}
-
-/// git URLs: refused forms
-#[test]
-fn git_urls_refused() {
-    let long = format!("https://github.com/{}", "a".repeat(2100));
-    let refused = [
-        "",
-        "   ",
-        "file:///srv/repo.git",
-        "FILE:///srv/repo",
-        "/srv/repo.git",
-        "./repo",
-        "../repo",
-        "~/repo",
-        "C:\\repo",
-        "--upload-pack=touch /tmp/x",
-        "-c core.sshCommand=x",
-        "https://user:pass@github.com/acme/skills",
-        "https://ghp_token@github.com/acme/skills",
-        "ssh://git:secret@github.com/acme/skills",
-        "user:pass@github.com:acme/skills",
-        "http://github.com/acme/skills",
-        "git://github.com/acme/skills",
-        "ext::sh -c touch% /tmp/pwned",
-        "ftp://example.com/repo",
-        "https://github.com/acme/sk\nills",
-        "https://github.com/acme/skills repo",
-        "ssh://-oProxyCommand=touch/x",
-        "ssh://-oProxyCommand@host/x",
-        "https://",
-        "https://github.com/",
-        "https://github.com/acme/skills/tree/main/a%2F..%2F..%2Fetc",
-        "https://github.com/acme/skills/tree/main/%2e%2e%5cetc",
-        "https://github.com/acme/skills/tree/-main/x",
-        "https://github.com/acme/skills/tree/a..b/x",
-        &long,
-    ];
-    for url in refused {
-        expect_code(parse_git_import_url(url), "IMPORT_FAILED");
-    }
-    let error = expect_code(parse_git_import_url("https://user:hunter2@github.com/a/b"), "IMPORT_FAILED");
-    assert!(!error.message().contains("hunter2"), "the credential is not echoed");
-}
 
 // Git scans (injected clone copying a fixture)
 

@@ -26,9 +26,9 @@
  * ## `take` answers items converted for the agent
  * Frontmatter is mapped to the agent's fields as a copy would be
  * (`mapFrontmatter` in `convert.ts`; dropped keys become notes). A skill
- * item's `dir` lies INSIDE the import directory (its `SKILL.md` rewritten in
- * place when the mapping changed it): the caller must not delete or move it,
- * only copy from it, and then call `release()`, which removes the whole
+ * item's `dir` lies INSIDE the import directory (its `SKILL.md` always
+ * rewritten in place with the mapped frontmatter): the caller must not delete
+ * or move it, only copy from it, and then call `release()`, which removes the whole
  * import. An import is single-use: once taken it cannot be taken again, and
  * `release()` (idempotent) ends it. The sweep leaves a taken import alone for
  * one more TTL, then removes it anyway.
@@ -55,7 +55,8 @@ import {
   commandSkillName,
   commandToSkillDocument,
   droppedKeysNote,
-  mapFrontmatter
+  mapFrontmatter,
+  withName
 } from "./convert.ts";
 import { AgentProfileError, profileErrors } from "./errors.ts";
 import { type GitCloneFn, gitClone } from "./import/git-clone.ts";
@@ -317,37 +318,17 @@ export class ProfileImportStore implements ProfileImports {
   ): Promise<ProfilePreviewTree & { notes?: string[] }> {
     if (agent === "portable") return tree;
     const path = await assertInside(record.root, candidate.found.path);
-    let main: string;
-    let text: string;
-    let renamed: string | undefined;
-    let notes: string[];
-    if (candidate.found.kind === "skill") {
-      main = SKILL_FILE;
-      const document = parseMarkdownDocument(await readFile(join(path, SKILL_FILE), "utf8"));
-      const mapped = mapFrontmatter(document.frontmatter, "skill", agent);
-      const frontmatter = Object.hasOwn(mapped.frontmatter, "name") ? { ...mapped.frontmatter, name: candidate.name } : { name: candidate.name, ...mapped.frontmatter };
-      text = serializeMarkdownDocument(frontmatter, document.body);
-      notes = droppedKeysNote(mapped.dropped, agent);
-    } else {
-      main = tree.files[0]?.path ?? basename(path);
-      const document = parseMarkdownDocument(await readFile(path, "utf8"));
-      if (candidate.kind === "skill") {
-        const skill = commandToSkillDocument(candidate.found.name, document.frontmatter);
-        text = serializeMarkdownDocument(skill.frontmatter, document.body);
-        renamed = SKILL_FILE;
-        notes = [CODEX_COMMAND_NOTE, ...droppedKeysNote(skill.dropped, agent)];
-      } else {
-        const mapped = mapFrontmatter(document.frontmatter, "command", agent);
-        text = serializeMarkdownDocument(mapped.frontmatter, document.body);
-        // Shown as the command it becomes (`git/pr` for Claude, `git-pr` for Grok), not the source path.
-        renamed = `${candidate.name}.md`;
-        notes = droppedKeysNote(mapped.dropped, agent);
-      }
-    }
+    const foundSkill = candidate.found.kind === "skill";
+    const main = foundSkill ? SKILL_FILE : (tree.files[0]?.path ?? basename(path));
+    // Shown as the command it becomes (`git/pr` for Claude, `git-pr` for Grok), not the source path.
+    const shown = candidate.kind === "skill" ? SKILL_FILE : `${candidate.name}.md`;
+    const document = parseMarkdownDocument(await readFile(foundSkill ? join(path, SKILL_FILE) : path, "utf8"));
+    const { frontmatter, notes } = convertedFrontmatter(agent, candidate, document.frontmatter);
+    const text = serializeMarkdownDocument(frontmatter, document.body);
     const bytes = Buffer.from(text, "utf8");
     const files = tree.files.map((file) =>
       file.path === main
-        ? { ...file, path: renamed ?? file.path, size: bytes.length, sha256: createHash("sha256").update(bytes).digest("hex"), text }
+        ? { ...file, path: shown, size: bytes.length, sha256: createHash("sha256").update(bytes).digest("hex"), text }
         : file
     );
     return { ...tree, files, ...(notes.length > 0 ? { notes } : {}) };
@@ -441,29 +422,19 @@ export class ProfileImportStore implements ProfileImports {
     if (candidate.found.kind === "skill") {
       const file = join(path, SKILL_FILE);
       const document = parseMarkdownDocument(await readFile(file, "utf8"));
-      const mapped = mapFrontmatter(document.frontmatter, "skill", agent);
-      const frontmatter = Object.hasOwn(mapped.frontmatter, "name")
-        ? { ...mapped.frontmatter, name: candidate.name }
-        : { name: candidate.name, ...mapped.frontmatter };
+      const { frontmatter, notes } = convertedFrontmatter(agent, candidate, document.frontmatter);
       await writeFile(file, serializeMarkdownDocument(frontmatter, document.body));
-      return { item: { kind: "skill", name: candidate.name, dir: path }, notes: droppedKeysNote(mapped.dropped, agent) };
+      return { item: { kind: "skill", name: candidate.name, dir: path }, notes };
     }
     const document = parseMarkdownDocument(await readFile(path, "utf8"));
+    const { frontmatter, notes } = convertedFrontmatter(agent, candidate, document.frontmatter);
     if (candidate.kind === "skill") {
-      const skill = commandToSkillDocument(candidate.found.name, document.frontmatter);
       await mkdir(join(record.root, "converted"), { recursive: true, mode: 0o700 });
-      const dir = await mkdtemp(join(record.root, "converted", `${skill.skillName}-`));
-      await writeFile(join(dir, SKILL_FILE), serializeMarkdownDocument(skill.frontmatter, document.body), { mode: 0o644 });
-      return {
-        item: { kind: "skill", name: skill.skillName, dir },
-        notes: [CODEX_COMMAND_NOTE, ...droppedKeysNote(skill.dropped, agent)]
-      };
+      const dir = await mkdtemp(join(record.root, "converted", `${candidate.name}-`));
+      await writeFile(join(dir, SKILL_FILE), serializeMarkdownDocument(frontmatter, document.body), { mode: 0o644 });
+      return { item: { kind: "skill", name: candidate.name, dir }, notes };
     }
-    const mapped = mapFrontmatter(document.frontmatter, "command", agent);
-    return {
-      item: { kind: "command", name: candidate.name, frontmatter: mapped.frontmatter, body: document.body },
-      notes: droppedKeysNote(mapped.dropped, agent)
-    };
+    return { item: { kind: "command", name: candidate.name, frontmatter, body: document.body }, notes };
   }
 
   private release(record: ImportRecord): Promise<void> {
@@ -549,6 +520,23 @@ export class ProfileImportStore implements ProfileImports {
     }
     return assertInside(tree, current);
   }
+}
+
+/** The frontmatter `candidate`'s document gets for `agent`, and the owner-facing notes on what the mapping changed. */
+function convertedFrontmatter(
+  agent: AgentProfileAgentId,
+  candidate: StoredCandidate,
+  frontmatter: Record<string, unknown>
+): { frontmatter: Record<string, unknown>; notes: string[] } {
+  if (candidate.found.kind === "command" && candidate.kind === "skill") {
+    const skill = commandToSkillDocument(candidate.found.name, frontmatter);
+    return { frontmatter: skill.frontmatter, notes: [CODEX_COMMAND_NOTE, ...droppedKeysNote(skill.dropped, agent)] };
+  }
+  const mapped = mapFrontmatter(frontmatter, candidate.kind, agent);
+  return {
+    frontmatter: candidate.kind === "skill" ? withName(mapped.frontmatter, candidate.name) : mapped.frontmatter,
+    notes: droppedKeysNote(mapped.dropped, agent)
+  };
 }
 
 async function lstatOrNull(path: string): Promise<Stats | null> {
