@@ -630,7 +630,7 @@ export interface UiAppConfig {
 /** Per app setting with a save on its way: the newest change to it, and the value to go back to if that one fails. */
 const appConfigEdits = new Map<keyof UiAppConfig, { newest: object; saved: unknown }>();
 
-/** The newest agent-settings save on its way, and the settings to go back to if it fails. */
+/** The newest agent-settings save on its way, and the settings to go back to if it fails. A new object per run of saves, so a server switch cuts off the late ones. */
 let agentPrefsEdit: { newest: object; saved: AgentPrefs } | null = null;
 
 /**
@@ -2184,7 +2184,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   updateAgentPrefs: async (next) => {
     const api = get().api;
     const edit = {};
-    agentPrefsEdit = { newest: edit, saved: agentPrefsEdit?.saved ?? get().appConfig.agents };
+    const pending = (agentPrefsEdit ??= { newest: edit, saved: get().appConfig.agents });
+    pending.newest = edit;
     set((state) => ({ appConfig: { ...state.appConfig, agents: next } }));
     try {
       // The PUT merges `{...current, ...body}` server-side, so sending just this
@@ -2192,16 +2193,15 @@ export const useAppStore = create<AppState>((set, get) => ({
       await api?.updateAppConfig({ agents: next });
     } catch (error) {
       // Every save carries the whole group: a newer one holds this change too, and speaks for both.
-      if (agentPrefsEdit?.newest !== edit) return;
-      const { saved } = agentPrefsEdit;
+      if (agentPrefsEdit !== pending || pending.newest !== edit) return;
       agentPrefsEdit = null;
       // Don't leave the UI showing a value the daemon never accepted.
-      set((state) => ({ appConfig: { ...state.appConfig, agents: saved } }));
+      set((state) => ({ appConfig: { ...state.appConfig, agents: pending.saved } }));
       // The control that made the change says so.
       throw error;
     }
-    if (agentPrefsEdit?.newest === edit) agentPrefsEdit = null;
-    else if (agentPrefsEdit) agentPrefsEdit.saved = next;
+    if (pending.newest !== edit) pending.saved = next;
+    else if (agentPrefsEdit === pending) agentPrefsEdit = null;
   },
 
   loadRemotes: async () => {
@@ -2583,7 +2583,10 @@ export const useAppStore = create<AppState>((set, get) => ({
     // `<wsPath>/<project>`. Used to purge path-keyed client-local tab state.
     const ws = get().workspaces.find((w) => w.name === name);
     const prefix = ws?.path;
+    const server = get().activeConnectionId;
     await api.deleteWorkspace(name);
+    // Another server may have a workspace of the same name and path open.
+    if (get().activeConnectionId !== server) return;
     if (get().currentWorkspace === name) {
       get().closeWorkspace();
     }
@@ -2656,8 +2659,13 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
     // Phase 1 — the directory. A failure here is a plain create failure and
     // propagates as-is (nothing exists yet, so the caller may retry).
+    const server = get().activeConnectionId;
     const project = await api.createProject(workspace, req);
     await get().loadProjects();
+    // The command must never be typed on a server it was not meant for.
+    if (get().activeConnectionId !== server) {
+      throw new ProjectSetupError("you switched to another server first", project);
+    }
     get().openProject(project);
 
     // Phase 2 — the setup tab. From here the project EXISTS: every failure is
@@ -2730,7 +2738,9 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (!api) {
       return;
     }
+    const server = get().activeConnectionId;
     await api.deleteProject(project.workspace, project.name);
+    if (get().activeConnectionId !== server) return;
     set((state) => {
       const next = clearProjectLocalState(state, (path) => path === project.path);
       // If the open project was deleted, drop it from the main view.
@@ -2751,7 +2761,9 @@ export const useAppStore = create<AppState>((set, get) => ({
       return;
     }
     const ws = get().workspaces.find((w) => w.name === name);
+    const server = get().activeConnectionId;
     await api.updateWorkspace(name, { isArchived });
+    if (get().activeConnectionId !== server) return;
     if (isArchived) {
       if (get().currentWorkspace === name) {
         get().closeWorkspace();
@@ -2771,7 +2783,9 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (!api) {
       return;
     }
+    const server = get().activeConnectionId;
     await api.updateProject(project.workspace, project.name, { isArchived });
+    if (get().activeConnectionId !== server) return;
     if (isArchived && get().currentProject?.path === project.path) {
       set({ currentProject: null });
     }
@@ -3074,9 +3088,10 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (!api) {
       return;
     }
+    const server = get().activeConnectionId;
     try {
       const status = await api.getDeviceLink(agent);
-      if (get().api !== api) return;
+      if (get().activeConnectionId !== server) return;
       set((state) => ({ deviceLinks: { ...state.deviceLinks, [agent]: status } }));
     } catch {
       /* keep current */
@@ -3088,9 +3103,10 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (!api) {
       return;
     }
+    const server = get().activeConnectionId;
     try {
       const claudeOAuthLink = await api.getClaudeOAuthLink();
-      if (get().api === api) set({ claudeOAuthLink });
+      if (get().activeConnectionId === server) set({ claudeOAuthLink });
     } catch {
       /* keep current */
     }
@@ -3667,7 +3683,9 @@ export const useAppStore = create<AppState>((set, get) => ({
   launchIntoDesktop: async (desktopId, request) => {
     const api = get().api;
     if (!api) throw new Error("Not connected");
+    const server = get().activeConnectionId;
     const app = await api.launchDesktopApp(desktopId, request);
+    if (get().activeConnectionId !== server) return app;
     set((state) => {
       const desktop = state.desktops.find((d) => d.id === desktopId);
       return {
@@ -4012,9 +4030,11 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (!api) {
       return;
     }
+    const server = get().activeConnectionId;
     try {
       const fetched = await api.listTodos(scope, refKey);
-      if (get().api !== api) return;
+      // By server, not by client: a reconnect replaces the client and does not load these again.
+      if (get().activeConnectionId !== server) return;
       // Replace any cached records for this (scope, refKey); keep all others.
       set((state) => ({
         todos: [...state.todos.filter((t) => !(t.scope === scope && t.refKey === refKey)), ...fetched]

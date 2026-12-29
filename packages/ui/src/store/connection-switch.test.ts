@@ -6,7 +6,7 @@
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
 
-import type { WorkspaceSummary } from "@orquester/api";
+import type { ProjectSummary, WorkspaceSummary } from "@orquester/api";
 
 import { ApiError, type ApiClient } from "../lib/api-client.ts";
 import type { UiConnection } from "../types";
@@ -98,6 +98,39 @@ test("a session created on the previous server gets no tab on the next one", asy
   pending.get("createSession")!.answer({ id: "s-old", projectPath: "/old" });
   assert.equal((await opening)?.id, "s-old");
   assert.deepEqual(store().sessions, []);
+});
+
+test("a project created on the previous server runs no setup command on the next one", async () => {
+  useAppStore.setState({ currentWorkspace: "work", currentProject: null });
+  const created = store().createProjectWithCommand({ source: "empty", name: "app" }, "git clone 'u' .");
+  await store().selectConnection("next");
+  pending.get("createProject")!.answer({ name: "app", path: "/work/app", workspace: "work" });
+  await assert.rejects(created, { name: "ProjectSetupError" });
+  assert.equal(store().currentProject, null);
+});
+
+test("a project deleted on the previous server stays open on the next one", async () => {
+  const project = { name: "app", path: "/work/app", workspace: "work" } as ProjectSummary;
+  const deleted = store().deleteProject(project);
+  await store().selectConnection("next");
+  useAppStore.setState({ currentProject: project });
+  pending.get("deleteProject")!.answer(undefined);
+  await deleted;
+  assert.equal(store().currentProject, project);
+});
+
+test("a late agent-settings save of the previous server is not what the next one goes back to", async () => {
+  const older = store().updateAgentPrefs({ ...store().appConfig.agents, claudeTimeoutMinutes: 45 });
+  const answerOlder = pending.get("updateAppConfig")!.answer;
+  await store().selectConnection("next");
+  const saved = { ...store().appConfig.agents, claudeTimeoutMinutes: 10 };
+  useAppStore.setState((state) => ({ api, appConfig: { ...state.appConfig, agents: saved } }));
+  const newer = store().updateAgentPrefs({ ...saved, claudeTimeoutMinutes: 20 });
+  answerOlder({});
+  await older;
+  pending.get("updateAppConfig")!.fail(new Error("offline"));
+  await assert.rejects(newer);
+  assert.equal(store().appConfig.agents, saved);
 });
 
 test("the previous server's to-do tabs and lists go with it", async () => {
