@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chmod, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -12,16 +12,14 @@ import { makePeer } from "../adapters/opencode/testing/peer.ts";
 import type { HostThreadBox, HostThreadProfile, HostThreadServerPool } from "../host-protocol.ts";
 import { BoxLaunchError, createAgentHostBoxes } from "./index.ts";
 import { readMcpBridgeEntry } from "./mcp-bridge-registry.ts";
-import { recordingSync, recordingTokens } from "./testing.ts";
+import { recordingSync, recordingTokens, writeLoginShell } from "./testing.ts";
 
 const quiet = { debug: () => undefined, info: () => undefined, warn: () => undefined, error: () => undefined };
 
 async function setup(t: TestContext, auth: Record<string, unknown>) {
   const home = await mkdtemp(join(tmpdir(), "opencode-box-home-"));
   t.after(() => rm(home, { recursive: true, force: true }));
-  await mkdir(join(home, ".local", "bin"), { recursive: true });
-  await writeFile(join(home, "sh"), '#!/bin/sh\nprintf "%s" "/usr/bin:/bin"\n', "utf8");
-  await chmod(join(home, "sh"), 0o755);
+  await writeLoginShell(home);
   const peer = makePeer();
   await symlink(peer.bin, join(home, ".local", "bin", "opencode"));
   // The host's own OpenCode config and logins (the source of truth; never synced).

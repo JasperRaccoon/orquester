@@ -18,7 +18,7 @@ import { parse as parseToml } from "@decimalturn/toml-patch";
 import { GROK_PROFILE_ENV, GROK_USER_SKILL_ROOTS, type GrokPluginNamesResult } from "../../../agent-isolation/grok.ts";
 import { localBoxConnection } from "../../../boxes/testing.ts";
 import { createAgentHostBoxes } from "../../boxes/index.ts";
-import { recordingSync, recordingTokens } from "../../boxes/testing.ts";
+import { recordingSync, recordingTokens, writeLoginShell } from "../../boxes/testing.ts";
 import { writePreparedManifest } from "../../../session-profiles/manifest.ts";
 import { grokPreparer } from "../../../session-profiles/preparers/grok.ts";
 import { GROK_FIXTURE_SECRETS, makeGrokProfileFixture } from "../../../session-profiles/preparers/grok.testing.ts";
@@ -146,11 +146,9 @@ describe("prepareGrokProfileSpawn", () => {
 
   it("boxes: a box thread's inspect runs the box's grok in the box, under the profile home; the home is synced again", async () => {
     const { root, preparedDir, profile, env, accountHome } = await setup();
-    // The box's own `grok` in `~/.local/bin` (its login PATH has none, nor does this machine's).
+    // The box's own `grok` in `~/.local/bin` (its login PATH has none).
     const boxHome = join(root, "box-home");
-    await mkdir(join(boxHome, ".local", "bin"), { recursive: true });
-    await writeFile(join(boxHome, "sh"), '#!/bin/sh\nprintf "%s" "/usr/bin:/bin"\n');
-    await chmod(join(boxHome, "sh"), 0o755);
+    await writeLoginShell(boxHome);
     const boxGrok = join(boxHome, ".local", "bin", "grok");
     const script = (code: number) =>
       `#!/bin/sh\nprintf '{"plugins":[{"name":"in-box"},{"name":"%s"},{"name":"%s"},{"name":"toolbox"}]}' "$GROK_HOME" "$(pwd)"\nexit ${code}\n`;

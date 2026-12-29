@@ -20,7 +20,15 @@ import { BoxDaemonCallError } from "./daemon-client.ts";
 import { createAgentHostBoxes, BoxLaunchError } from "./index.ts";
 import { MCP_BRIDGE_ENTRY_VERSION, newMcpBridgeServerId, readMcpBridgeEntry, writeMcpBridgeEntry } from "./mcp-bridge-registry.ts";
 import { BOX_TOKEN_REFUSAL_GRACE_MS, BOX_TOKEN_RENEW_MAX_DELAY_MS, BOX_TOKEN_RESTART_MARGIN_MS } from "./token-policy.ts";
-import { reattachableBoxConnection, recordingSync, recordingTokens, redirectedBoxConnection, rootedReadsBoxConnection } from "./testing.ts";
+import {
+  hideHostBinDirs,
+  reattachableBoxConnection,
+  recordingSync,
+  recordingTokens,
+  redirectedBoxConnection,
+  rootedReadsBoxConnection,
+  writeLoginShell
+} from "./testing.ts";
 
 const quiet: AdapterLogger = { debug: () => undefined, info: () => undefined, warn: () => undefined, error: () => undefined };
 
@@ -39,9 +47,7 @@ async function scratch(prefix: string): Promise<string> {
 async function boxHome(bins: string[] = []): Promise<string> {
   const home = await scratch("box-home-");
   const dir = join(home, ".local", "bin");
-  await mkdir(dir, { recursive: true });
-  await writeFile(join(home, "sh"), '#!/bin/sh\nprintf "%s" "/usr/bin:/bin"\n', "utf8");
-  await chmod(join(home, "sh"), 0o755);
+  await writeLoginShell(home);
   for (const bin of bins) {
     await writeFile(join(dir, bin), "#!/bin/sh\necho \"9.9.9 (stand-in)\"\n", "utf8");
     await chmod(join(dir, bin), 0o755);
@@ -157,6 +163,7 @@ test("a launch whose sync loses the box's link runs again once it is back; any o
 test("a CLI missing in the box is installed on first use (npm's globals under the home); a failing install is the chat's clear error", async () => {
   const home = await boxHome();
   const connection = localBoxConnection({ sys: { home, shell: join(home, "sh"), agentPath: "/opt/orq-agent" } });
+  hideHostBinDirs(connection);
   const target = join(home, ".npm-global", "bin", "codex");
   const make = (installCommand: string) =>
     createAgentHostBoxes({

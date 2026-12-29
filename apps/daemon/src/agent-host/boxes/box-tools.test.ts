@@ -8,7 +8,7 @@ import { localBoxConnection } from "../../boxes/testing.ts";
 import { boxLoginPath, ensureBoxAgentCli } from "./box-tools.ts";
 import { BoxLaunchError } from "./errors.ts";
 import { createAgentHostBoxes } from "./index.ts";
-import { recordingSync, recordingTokens } from "./testing.ts";
+import { hideHostBinDirs, recordingSync, recordingTokens } from "./testing.ts";
 
 /**
  * A "box" with neither Node.js nor npm: its login PATH holds only stubs (with this machine's npm
@@ -43,10 +43,8 @@ async function boxWithoutNpm(t: TestContext, options: { miseError?: string } = {
   await write(join(miseBin, "mise"), `echo "mise $*" >> "${log}"\n${options.miseError !== undefined ? `echo '${options.miseError}' >&2; exit 1` : install}`);
   const connection = localBoxConnection({ sys: { os: "linux", home, shell: join(home, "sh"), agentPath: "/opt/orq-agent" } });
   const exec = connection.exec.bind(connection);
-  connection.exec = (exe) => {
-    const path = exe.env?.PATH?.split(":").filter((dir) => dir !== "/usr/local/bin").join(":");
-    return exec({ ...exe, env: { ...(exe.env ?? {}), HOME: home, ...(path !== undefined ? { PATH: path } : {}) } });
-  };
+  connection.exec = (exe) => exec({ ...exe, env: { ...exe.env, HOME: home } });
+  hideHostBinDirs(connection);
   return { connection, log, path: `${stubs}:${shims}`, target: join(home, ".npm-global", "bin", "codex") };
 }
 
