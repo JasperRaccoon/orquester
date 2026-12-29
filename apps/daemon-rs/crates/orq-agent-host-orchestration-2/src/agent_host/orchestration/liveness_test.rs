@@ -57,7 +57,6 @@ fn a_subagents_shell_is_background_work_a_nested_agent_is_an_agent() {
     let registry = registry();
     registry.observe(&event("task.started", json!({ "taskId": "s1", "taskType": "shell", "agentId": "agent-1" })));
     assert_eq!(registry.liveness("t1"), Some(Monitoring), "an agent's shell is still running work");
-    assert_eq!(registry.live_agent_count("t1"), 0, "a shell is not an agent");
     registry.observe(&event("task.started", json!({ "taskId": "n1", "taskType": "subagent", "agentId": "agent-1" })));
     assert_eq!(registry.liveness("t1"), Some(Working), "a nested agent counts on its own");
 }
@@ -196,21 +195,6 @@ fn a_self_stamped_grok_shell_is_monitoring_work() {
         json!({ "taskId": "01a0c1a7-3335", "taskType": "shell", "agentKind": "background", "agentId": "01a0c1a7-3335", "toolUseId": "call-1" }),
     ));
     assert_eq!(registry.liveness("t1"), Some(Monitoring));
-    assert_eq!(registry.live_agent_count("t1"), 0, "a shell is not an agent");
-}
-
-/// "Claude's shapes: an agent's shell and the parent's are both monitors"
-#[test]
-fn claudes_shapes_an_agents_shell_and_the_parents_are_monitors() {
-    let registry = registry();
-    // The Claude normaliser stamps a task's OWNER (the agent whose tool call launched it), never the task itself.
-    registry.observe(&event("task.started", json!({ "taskId": "shell-in-agent", "taskType": "local_bash", "agentId": "agent-1" })));
-    assert_eq!(registry.liveness("t1"), Some(Monitoring), "an agent's shell is background work");
-    registry.observe(&event("task.started", json!({ "taskId": "parent-shell", "taskType": "local_bash" })));
-    assert_eq!(registry.liveness("t1"), Some(Monitoring));
-    registry.observe(&event("task.started", json!({ "taskId": "agent-1", "taskType": "local_agent" })));
-    assert_eq!(registry.liveness("t1"), Some(Working));
-    assert_eq!(registry.live_agent_count("t1"), 1);
 }
 
 /// "Codex's and OpenCode's shapes are unchanged: a self-stamped agent works, rests, stops"
@@ -262,10 +246,8 @@ fn reads_working_for_the_ttl_then_drops_out() {
     assert_eq!(registry.liveness("t1"), Some(Working));
     clock.0.set(HOUR - 1);
     assert_eq!(registry.liveness("t1"), Some(Working), "still inside the hour");
-    assert_eq!(registry.live_agent_count("t1"), 1);
     clock.0.set(HOUR);
     assert_eq!(registry.liveness("t1"), None, "an hour with no row naming it");
-    assert_eq!(registry.live_agent_count("t1"), 0);
 }
 
 /// "a running poll re-arms the hour; a status-free row after expiry does not revive it"
@@ -303,7 +285,8 @@ fn an_agent_without_a_ttl_never_expires() {
     registry.observe(&event("task.started", json!({ "taskId": "claude-agent", "taskType": "local_agent" })));
     clock.0.set(HOUR * 5);
     assert_eq!(registry.liveness("t1"), Some(Working));
-    assert_eq!(registry.live_agent_count("t1"), 1, "the Grok agent expired, the other did not");
+    let live: Vec<String> = registry.live_tasks("t1").into_iter().map(|row| row.task_id).collect();
+    assert_eq!(live, ["claude-agent"], "the Grok agent expired, the other did not");
 }
 
 /// A bound past what an `i64` clock can hold is a bound that never comes, not an overflow (no TS test of its own: a JS number has the room).

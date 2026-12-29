@@ -200,7 +200,6 @@ async fn background_task_the_shell_is_live_work() {
         registry.observe(event);
     }
     assert_eq!(registry.liveness("thread-1"), Some(BackgroundLiveness::Monitoring));
-    assert_eq!(registry.live_agent_count("thread-1"), 0);
     // A quiet shell is not a finished one (2026-10-23): ten silent minutes end nothing. Only a shell no adapter can answer for is bounded, by hours.
     clock.set(600_000);
     assert_eq!(registry.liveness("thread-1"), Some(BackgroundLiveness::Monitoring), "silence is not an end");

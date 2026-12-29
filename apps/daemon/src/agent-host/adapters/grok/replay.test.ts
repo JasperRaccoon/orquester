@@ -213,7 +213,6 @@ test("11 background task: the shell is live work — monitoring — in the real 
     registry.observe(event);
   }
   assert.equal(registry.liveness("thread-1"), "monitoring");
-  assert.equal(registry.liveAgentCount("thread-1"), 0);
   // A quiet shell is not a finished one (2026-10-23): ten silent minutes end
   // nothing. Only a shell no adapter can answer for is bounded, by hours.
   clock.set(600_000);
