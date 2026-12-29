@@ -25,7 +25,7 @@ test("vastai: validate reads the current user; a bad key is ok:false", async (t)
   assert.match((result as { message: string }).message, /Invalid user key/);
 });
 
-test("vastai: offers search verified on-demand single-GPU offers and keep the best price per GPU model", async (t) => {
+test("vastai: offers search verified on-demand single-GPU offers and keep the best price per GPU model and country", async (t) => {
   const { fetch, seen } = routedFetch([{ method: "POST", path: "/api/v0/bundles/", replies: [{ body: f("bundles.json") }] }]);
   const offers = await vastaiAdapter.offers(creds, "linux-gpu", callOptions(t, fetch));
   const body = seen[0]!.body as Record<string, unknown>;
@@ -44,6 +44,7 @@ test("vastai: offers search verified on-demand single-GPU offers and keep the be
     [
       ["RTX 3090", 0.169],
       ["RTX 4090", 0.299],
+      ["RTX 4090@DE", 0.339],
       ["H100 SXM", 1.659]
     ]
   );
@@ -51,7 +52,8 @@ test("vastai: offers search verified on-demand single-GPU offers and keep the be
   assert.deepEqual(rtx4090.gpu, { model: "RTX 4090", count: 1, vramGb: 24 });
   assert.equal(rtx4090.vcpu, 12);
   assert.equal(rtx4090.ramGb, 126);
-  assert.deepEqual(rtx4090.regions, ["any", "DE", "US"]);
+  assert.deepEqual(rtx4090.regions, ["any", "US"]);
+  assert.deepEqual(offers.sizes[2]!.regions, ["DE"]);
   assert.deepEqual(
     offers.regions.map((region) => region.id),
     ["any", "CA", "DE", "US"]
@@ -115,7 +117,7 @@ test("vastai: create moves to the next offer only when the offer is gone, and ne
   );
 
   const none = routedFetch([{ method: "POST", path: "/api/v0/bundles/", replies: [{ body: '{"offers":[]}' }] }]);
-  await assert.rejects(vastaiAdapter.create(creds, sampleCreateRequest({ size: "B200", region: "IS" }), callOptions(t, none.fetch)), /no rentable B200 offer in IS/);
+  await assert.rejects(vastaiAdapter.create(creds, sampleCreateRequest({ size: "B200@IS", region: "IS" }), callOptions(t, none.fetch)), /no rentable B200 offer in IS/);
 });
 
 test("vastai: onstart is the staged first stage of a real bootstrap, with Tailscale, and fits", async (t) => {

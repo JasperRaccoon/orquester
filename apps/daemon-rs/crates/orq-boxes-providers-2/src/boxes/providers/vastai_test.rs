@@ -37,9 +37,9 @@ async fn validate_reads_the_current_user() {
     assert!(message.contains("Invalid user key"), "{message}");
 }
 
-/// vastai: offers search verified on-demand single-GPU offers and keep the best price per GPU model
+/// vastai: offers search verified on-demand single-GPU offers and keep the best price per GPU model and country
 #[rt::test]
-async fn offers_keep_the_best_price_per_gpu_model() {
+async fn offers_keep_the_best_price_per_gpu_model_and_country() {
     let stub = routed_fetch(vec![search()]);
     let offers = vastai_adapter().offers(&creds(), BoxKind::LinuxGpu, &call_options(&stub.fetch)).await.unwrap();
     let body = stub.seen.borrow()[0].body.clone();
@@ -55,12 +55,13 @@ async fn offers_keep_the_best_price_per_gpu_model() {
     assert_eq!(offers.price_source.as_str(), "live");
     assert_eq!(
         rows(&offers.sizes, |size| json!([size.id, size.hourly_usd])),
-        json!([["RTX 3090", 0.169], ["RTX 4090", 0.299], ["H100 SXM", 1.659]])
+        json!([["RTX 3090", 0.169], ["RTX 4090", 0.299], ["RTX 4090@DE", 0.339], ["H100 SXM", 1.659]])
     );
     let rtx4090 = &offers.sizes[1];
     assert_eq!(js(&rtx4090.gpu), json!({ "model": "RTX 4090", "count": 1, "vramGb": 24 }));
     assert_eq!((rtx4090.vcpu, rtx4090.ram_gb), (12.0, 126.0));
-    assert_eq!(rtx4090.regions, ["any", "DE", "US"]);
+    assert_eq!(rtx4090.regions, ["any", "US"]);
+    assert_eq!(offers.sizes[2].regions, ["DE"]);
     assert_eq!(rows(&offers.regions, |region| json!(region.id)), json!(["any", "CA", "DE", "US"]));
     assert_eq!(offers.images[0].id, "vastai/base-image:cuda-12.8.1-auto");
     let none = vastai_adapter().offers(&creds(), BoxKind::Linux, &call_options(&stub.fetch)).await.unwrap();
@@ -118,7 +119,7 @@ async fn create_moves_on_only_when_the_offer_is_gone() {
     assert!(error.downcast_ref::<ProviderHttpError>().is_some() && error.message().contains("disk too small"), "{error}");
 
     let none = routed_fetch(vec![route("POST", "/api/v0/bundles/", [ok(r#"{"offers":[]}"#)])]);
-    assert_fails(vastai_adapter().create(&creds(), &request("B200", "IS"), &call_options(&none.fetch)).await, "no rentable B200 offer in IS");
+    assert_fails(vastai_adapter().create(&creds(), &request("B200@IS", "IS"), &call_options(&none.fetch)).await, "no rentable B200 offer in IS");
 }
 
 /// vastai: onstart is the staged first stage of a real bootstrap, with Tailscale, and fits

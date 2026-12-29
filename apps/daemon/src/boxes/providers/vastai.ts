@@ -5,13 +5,14 @@
  *
  * Offers and size ids: `offers()` searches rentable, verified, on-demand,
  * single-GPU offers from hosts with ≥ 98 % reliability, room for the box disk and
- * a CUDA driver new enough for every image below, and returns one size per GPU
- * model at its best price: what is listed can be rented with any image. A size id
- * is the vast.ai `gpu_name` (`RTX 4090`); a region id is a two-letter country code
- * or `any`. `create()` repeats that search with the chosen image's CUDA floor,
- * narrowed to the size (and country), and rents the cheapest offer; when the offer
- * was taken in between (404/410 `no_such_ask`, nothing rented) it tries the next
- * one, up to three. Rents are never retried on any other failure.
+ * a CUDA driver new enough for every image below, and returns each GPU model at its
+ * best price per country, one size per price: what is listed can be rented with any
+ * image. A size id is the vast.ai `gpu_name` (`RTX 4090`), with `@<country>` where
+ * the best offer costs more; a region id is a two-letter country code or `any`.
+ * `create()` repeats that search with the chosen image's CUDA floor, narrowed to the
+ * size (and country), and rents the cheapest offer; when the offer was taken in
+ * between (404/410 `no_such_ask`, nothing rented) it tries the next one, up to three.
+ * Rents are never retried on any other failure.
  *
  * Bootstrap: `runtype: "ssh"` keeps vast.ai's own init in the container (it keeps
  * the container alive) and runs `onstart`, which vast.ai caps at 4048 characters:
@@ -41,6 +42,7 @@ import { ORQ_AGENT_ENV } from "../bootstrap/bootstrap.ts";
 import { gpuSizeLabel, hourly, isoTime, num, providerRequestWorded, requireCredential, str, validateWith } from "./gpu-common.ts";
 import { ProviderHttpError, boxIdFromInstanceName } from "./http.ts";
 import type { ProviderRequest, ProviderResponse } from "./http.ts";
+import { baseSizeId, offersByRegionalPrice } from "./vm-common.ts";
 
 const PROVIDER = "vast.ai";
 const API = "https://console.vast.ai/api";
@@ -203,35 +205,29 @@ export const vastaiAdapter: BoxProviderAdapter = {
   async offers(credentials, kind, options): Promise<ProviderOffers> {
     if (kind !== "linux-gpu") return { sizes: [], regions: [], images: [], priceSource: "live" };
     const offers = await searchOffers(credentials, { minCuda: HIGHEST_CUDA, limit: 1000 }, options);
-    // Offers arrive cheapest first, so the first offer per GPU model is its best price.
-    const byModel = new Map<string, { best: VastOffer; countries: Set<string> }>();
+    // Offers arrive cheapest first, so the first offer per GPU model (and country) is its best price.
+    const byModel = new Map<string, { best: VastOffer; prices: Map<string, number> }>();
     const countries = new Set<string>();
     for (const offer of offers) {
+      const price = hourly(num(offer.dph_total));
+      if (price === null) continue;
       const model = offer.gpu_name!;
       const country = vastCountry(offer.geolocation);
-      if (country) countries.add(country);
-      const entry = byModel.get(model) ?? { best: offer, countries: new Set<string>() };
-      if (country) entry.countries.add(country);
+      const entry = byModel.get(model) ?? { best: offer, prices: new Map([[VAST_ANY_REGION, price]]) };
+      if (country) {
+        countries.add(country);
+        if (!entry.prices.has(country)) entry.prices.set(country, price);
+      }
       byModel.set(model, entry);
     }
     const sizes: BoxSizeOffer[] = [];
-    for (const [model, { best, countries: where }] of byModel) {
-      const price = hourly(num(best.dph_total));
-      if (price === null) continue;
+    for (const [model, { best, prices }] of byModel) {
       const vramMb = num(best.gpu_ram);
       const gpu = { model, count: 1, vramGb: vramMb ? Math.round(vramMb / 1024) : null };
       const vcpu = Math.floor(num(best.cpu_cores_effective) ?? 0);
       const ramGb = Math.round((num(best.cpu_ram) ?? 0) / 1024);
-      sizes.push({
-        id: model,
-        label: gpuSizeLabel(gpu, { vcpu, ramGb, note: "best offer now" }),
-        vcpu,
-        ramGb,
-        diskGb: VAST_DISK_GB,
-        gpu,
-        hourlyUsd: price,
-        regions: [VAST_ANY_REGION, ...[...where].sort()]
-      });
+      const label = gpuSizeLabel(gpu, { vcpu, ramGb, note: "best offer now" });
+      sizes.push(...offersByRegionalPrice({ label, vcpu, ramGb, diskGb: VAST_DISK_GB, gpu }, model, prices));
     }
     sizes.sort((a, b) => (a.hourlyUsd ?? Infinity) - (b.hourlyUsd ?? Infinity));
     const regions: BoxRegionOffer[] = [
@@ -249,10 +245,11 @@ export const vastaiAdapter: BoxProviderAdapter = {
     const image = request.image ?? VAST_DEFAULT_IMAGE;
     const minCuda = VAST_IMAGES.find((candidate) => candidate.id === image)?.minCuda ?? LOWEST_CUDA;
     const country = request.region && request.region !== VAST_ANY_REGION ? request.region : undefined;
-    const found = await searchOffers(credentials, { gpuName: request.size, country, minCuda, limit: RENT_CANDIDATES }, options);
-    const candidates = found.filter((offer) => offer.gpu_name === request.size).slice(0, RENT_CANDIDATES);
+    const gpuName = baseSizeId(request.size);
+    const found = await searchOffers(credentials, { gpuName, country, minCuda, limit: RENT_CANDIDATES }, options);
+    const candidates = found.filter((offer) => offer.gpu_name === gpuName).slice(0, RENT_CANDIDATES);
     if (candidates.length === 0) {
-      throw new Error(`${PROVIDER}: no rentable ${request.size} offer${country ? ` in ${country}` : ""} right now`);
+      throw new Error(`${PROVIDER}: no rentable ${gpuName} offer${country ? ` in ${country}` : ""} right now`);
     }
     let lastError: unknown;
     for (const offer of candidates) {
@@ -288,7 +285,7 @@ export const vastaiAdapter: BoxProviderAdapter = {
           });
         }
         return {
-          ref: { instanceId: contract, offerId: offer.id, gpuName: offer.gpu_name ?? request.size },
+          ref: { instanceId: contract, offerId: offer.id, gpuName: offer.gpu_name ?? gpuName },
           hourlyUsd: hourly(num(offer.dph_total))
         };
       } catch (error) {

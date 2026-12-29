@@ -6,13 +6,14 @@
 //!
 //! Offers and size ids: `offers()` searches rentable, verified, on-demand,
 //! single-GPU offers from hosts with ≥ 98 % reliability, room for the box disk and
-//! a CUDA driver new enough for every image below, and returns one size per GPU
-//! model at its best price: what is listed can be rented with any image. A size id
-//! is the vast.ai `gpu_name` (`RTX 4090`); a region id is a two-letter country code
-//! or `any`. `create()` repeats that search with the chosen image's CUDA floor,
-//! narrowed to the size (and country), and rents the cheapest offer; when the offer
-//! was taken in between (404/410 `no_such_ask`, nothing rented) it tries the next
-//! one, up to three. Rents are never retried on any other failure.
+//! a CUDA driver new enough for every image below, and returns each GPU model at its
+//! best price per country, one size per price: what is listed can be rented with any
+//! image. A size id is the vast.ai `gpu_name` (`RTX 4090`), with `@<country>` where
+//! the best offer costs more; a region id is a two-letter country code or `any`.
+//! `create()` repeats that search with the chosen image's CUDA floor, narrowed to the
+//! size (and country), and rents the cheapest offer; when the offer was taken in
+//! between (404/410 `no_such_ask`, nothing rented) it tries the next one, up to three.
+//! Rents are never retried on any other failure.
 //!
 //! Bootstrap: `runtype: "ssh"` keeps vast.ai's own init in the container (it keeps
 //! the container alive) and runs `onstart`, which vast.ai caps at 4048 characters:
@@ -28,6 +29,7 @@ use super::gpu_common::{
     str, text_or_null, validate_with,
 };
 use super::http::{ProviderHttpError, ProviderMethod, ProviderRequest, ProviderResponse, box_id_from_instance_name};
+use super::vm_common::{RegionalSizeBase, base_size_id, offers_by_regional_price};
 use async_trait::async_trait;
 use indexmap::{IndexMap, IndexSet};
 use orq_api_5::api_pkg::{
@@ -237,43 +239,40 @@ impl BoxProviderAdapter for VastaiAdapter {
             return Ok(no_offers());
         }
         let offers = search_offers(credentials, SearchFilters { gpu_name: None, country: None, min_cuda: highest_cuda(), limit: 1000 }, options).await?;
-        // Offers arrive cheapest first, so the first offer per GPU model is its best price.
-        let mut by_model: IndexMap<String, (&Value, IndexSet<String>)> = IndexMap::new();
+        // Offers arrive cheapest first, so the first offer per GPU model (and country) is its best price.
+        let mut by_model: IndexMap<String, (&Value, IndexMap<String, Option<f64>>)> = IndexMap::new();
         let mut countries: IndexSet<String> = IndexSet::new();
         for offer in &offers {
+            let Some(price) = hourly(num(offer.get("dph_total"))) else { continue };
             let country = vast_country(json::get_str(offer, &["geolocation"]));
-            let (_, where_) = by_model.entry(shown(offer.get("gpu_name"))).or_insert_with(|| (offer, IndexSet::new()));
+            let (_, prices) = by_model
+                .entry(shown(offer.get("gpu_name")))
+                .or_insert_with(|| (offer, IndexMap::from([(VAST_ANY_REGION.to_owned(), Some(price))])));
             if let Some(country) = country {
-                where_.insert(country.clone());
+                prices.entry(country.clone()).or_insert(Some(price));
                 countries.insert(country);
             }
         }
-        let sorted = |countries: IndexSet<String>| {
-            let mut countries: Vec<String> = countries.into_iter().collect();
-            rt::sort::sort(&mut countries);
-            countries
-        };
-        let mut sizes = vec![];
-        for (model, (best, where_)) in by_model {
-            let Some(price) = hourly(num(best.get("dph_total"))) else { continue };
+        let mut countries: Vec<String> = countries.into_iter().collect();
+        rt::sort::sort(&mut countries);
+        let mut sizes: Vec<BoxSizeOffer> = vec![];
+        for (model, (best, prices)) in by_model {
             let vram_mb = num(best.get("gpu_ram")).filter(|vram| *vram != 0.0);
             let gpu = BoxGpuInfo { model: model.clone(), count: 1, vram_gb: vram_mb.map(|vram| rt::num::round(vram / 1024.0)) };
             let vcpu = num(best.get("cpu_cores_effective")).unwrap_or(0.0).floor();
             let ram_gb = rt::num::round(num(best.get("cpu_ram")).unwrap_or(0.0) / 1024.0);
-            sizes.push(BoxSizeOffer {
-                id: model,
+            let base = RegionalSizeBase {
                 label: gpu_size_label(&gpu, GpuSizeLabelExtras { vcpu: Some(vcpu), ram_gb: Some(ram_gb), note: Some("best offer now".into()) }),
                 vcpu,
                 ram_gb,
                 disk_gb: Some(VAST_DISK_GB as f64),
                 gpu: Some(gpu),
-                hourly_usd: Some(price),
-                regions: std::iter::once(VAST_ANY_REGION.to_owned()).chain(sorted(where_)).collect(),
-            });
+            };
+            sizes.extend(offers_by_regional_price(&base, &model, &prices));
         }
         sort_by_price(&mut sizes);
         let mut regions = vec![BoxRegionOffer { id: VAST_ANY_REGION.into(), label: "Any country (cheapest)".into(), country: None }];
-        regions.extend(sorted(countries).into_iter().map(|country| BoxRegionOffer { id: country.clone(), label: country.clone(), country: Some(country) }));
+        regions.extend(countries.into_iter().map(|country| BoxRegionOffer { id: country.clone(), label: country.clone(), country: Some(country) }));
         let images = VAST_IMAGES.iter().map(|image| BoxImageOffer { id: image.id.into(), label: image.label.into() }).collect();
         Ok(ProviderOffers { sizes, regions, images, price_source: BoxPriceSource::Live })
     }
@@ -292,12 +291,13 @@ impl BoxProviderAdapter for VastaiAdapter {
         let image = request.image.as_deref().unwrap_or(VAST_DEFAULT_IMAGE);
         let min_cuda = VAST_IMAGES.iter().find(|candidate| candidate.id == image).map_or_else(lowest_cuda, |image| image.min_cuda);
         let country = json::non_empty(Some(&request.region)).filter(|region| *region != VAST_ANY_REGION);
-        let filters = SearchFilters { gpu_name: Some(&request.size), country, min_cuda, limit: RENT_CANDIDATES };
+        let gpu_name = base_size_id(&request.size);
+        let filters = SearchFilters { gpu_name: Some(gpu_name), country, min_cuda, limit: RENT_CANDIDATES };
         let found = search_offers(credentials, filters, options).await?;
-        let candidates: Vec<&Value> = found.iter().filter(|offer| offer["gpu_name"] == request.size.as_str()).take(RENT_CANDIDATES).collect();
+        let candidates: Vec<&Value> = found.iter().filter(|offer| offer["gpu_name"] == gpu_name).take(RENT_CANDIDATES).collect();
         if candidates.is_empty() {
             let place = country.map(|country| format!(" in {country}")).unwrap_or_default();
-            return Err(Error::new(format!("{PROVIDER}: no rentable {} offer{place} right now", request.size)));
+            return Err(Error::new(format!("{PROVIDER}: no rentable {gpu_name} offer{place} right now")));
         }
         let mut env = vast_env(&request.bootstrap.env);
         env.insert("ORQUESTER_BOX_ID".into(), request.box_id.clone());
