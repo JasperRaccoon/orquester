@@ -43,8 +43,9 @@ use orq_mcp_2::mcp::addressing::{CanonicalProject, TargetClass, canonical_projec
 use orq_mcp_4::mcp::reads::list_sessions;
 use orq_mcp_catalog_1::mcp::catalog::contract::{
     AnyOrquesterTool, ApprovalPreview, Audience, CallContext, OrquesterTool, PerCall, READ_ONLY, ScopeClaim, ScopeContext, ScopeReads, ScopeResolution,
-    ThreadCaller, Tier, ToolAnnotations, ToolCaller, ToolResultKind, ToolSpec, closed_world, define_tool,
+    ThreadCaller, Tier, ToolAnnotations, ToolCaller, ToolSpec, closed_world, define_tool,
 };
+use orq_mcp_tools_1::mcp::tools::agent_profile_preview::unified_diff;
 use rt::json::{self, Map, Value};
 use rt::path::join;
 use rt::uri::encode_uri_component;
@@ -55,11 +56,6 @@ use std::rc::Rc;
 use zod::z;
 
 const ROUTE: &str = "/api/saved-prompts";
-/// The longest-common-subsequence table is used while it stays small; past it, the changed middle is one block.
-const LCS_MAX_CELLS: usize = 4_000_000;
-/// Lines of context around a hunk.
-const CONTEXT: usize = 3;
-
 fn tool_error(code: &str, message: impl Into<String>) -> rt::Error {
     ToolError::new(code, message).into()
 }
@@ -321,36 +317,40 @@ fn matches_query(prompt: &SavedPrompt, query: &str) -> bool {
     needle.is_empty() || texts.any(|text| text.to_lowercase().contains(&needle))
 }
 
-/// A listing's result; `omitted`: the rows left out of a truncated one.
-fn list_result(prompts: Vec<Map<String, Value>>, truncated: bool, omitted: usize) -> Map<String, Value> {
-    let mut result = Map::new();
-    set(&mut result, "prompts", prompts);
-    if truncated {
-        set(&mut result, "truncated", true);
-        if omitted > 0 {
-            set(&mut result, "omittedPrompts", omitted);
-        }
-    }
-    result
+/// `row` with as much of its body's head as fits one result; `around`: the size of that result, holding the row with an empty body.
+fn with_body_head(mut row: Map<String, Value>, around: impl FnOnce(&Map<String, Value>) -> i64) -> Map<String, Value> {
+    let body = row.get("body").and_then(Value::as_str).unwrap_or_default().to_owned();
+    set(&mut row, "body", "");
+    set(&mut row, "bodyTruncated", true);
+    let room = MAX_RESULT_BYTES - around(&row);
+    set(&mut row, "body", fit_json_bytes(&body, room).text);
+    row
 }
 
 /// Rows that fit one result, in order; `omittedPrompts` counts those left out; a lone row too big keeps its body's head.
-fn fit_rows(rows: Vec<Map<String, Value>>) -> Map<String, Value> {
-    let whole = list_result(rows.clone(), false, 0);
+/// `shared_elsewhere`: the prompts of other workspaces, left out when 0.
+fn fit_rows(rows: Vec<Map<String, Value>>, shared_elsewhere: usize) -> Map<String, Value> {
+    let result = |prompts: Vec<Map<String, Value>>, omitted: Option<usize>| {
+        let mut result = Map::new();
+        set(&mut result, "prompts", prompts);
+        if let Some(omitted) = omitted {
+            set(&mut result, "truncated", true);
+            set(&mut result, "omittedPrompts", omitted);
+        }
+        if shared_elsewhere > 0 {
+            set(&mut result, "sharedElsewhere", shared_elsewhere);
+        }
+        result
+    };
+    let whole = result(rows.clone(), None);
     if result_bytes(&whole) <= MAX_RESULT_BYTES {
         return whole;
     }
-    // `omittedPrompts` is written here even at 0: a frame's size never underestimates the result's.
-    let frame = |prompts: Vec<Map<String, Value>>, omitted: usize| {
-        let mut frame = list_result(prompts, true, 0);
-        set(&mut frame, "omittedPrompts", omitted);
-        result_bytes(&frame)
-    };
     let mut kept = 0;
     let mut used = 0;
     for row in &rows {
         let cost = result_bytes(row) + i64::from(kept > 0);
-        if frame(vec![], rows.len() - kept - 1) + used + cost > MAX_RESULT_BYTES {
+        if result_bytes(&result(vec![], Some(rows.len() - kept - 1))) + used + cost > MAX_RESULT_BYTES {
             break;
         }
         used += cost;
@@ -360,16 +360,16 @@ fn fit_rows(rows: Vec<Map<String, Value>>) -> Map<String, Value> {
     let mut prompts = rows;
     prompts.truncate(kept.max(1));
     if kept == 0
-        && let Some(first) = prompts.first_mut()
+        && let Some(first) = prompts.pop()
     {
-        let body = first.get("body").and_then(Value::as_str).unwrap_or_default().to_owned();
-        set(first, "body", "");
-        set(first, "bodyTruncated", true);
-        let room = MAX_RESULT_BYTES - frame(vec![first.clone()], total - 1);
-        set(first, "body", fit_json_bytes(&body, room).text);
+        prompts.push(with_body_head(first, |row| result_bytes(&result(vec![row.clone()], Some(total - 1)))));
     }
     let omitted = total - prompts.len();
-    list_result(prompts, true, omitted)
+    let mut cut = result(prompts, Some(omitted));
+    if omitted == 0 {
+        json::delete(&mut cut, "omittedPrompts");
+    }
+    cut
 }
 
 #[derive(Deserialize)]
@@ -394,7 +394,6 @@ fn list_saved_prompts() -> AnyOrquesterTool {
         toolset: ToolsetId::Reads,
         tier: Tier::Read.into(),
         annotations: READ_ONLY,
-        result_kind: ToolResultKind::Json,
     };
     let scope = async |args: ListArgs, ctx: ScopeContext| {
         let place = place_of(args.project.as_deref(), &ctx).await?;
@@ -430,11 +429,7 @@ async fn run_list_saved_prompts(args: ListArgs, ctx: CallContext) -> Result<Map<
     });
     let creators = creator_filter(api, &ctx.caller, &shown).await;
     let rows = Rows { include_body: args.include_body == Some(true), caller: &ctx.caller, workspaces_dir: api.workspaces_dir(), place: &place, creators };
-    let mut result = fit_rows(shown.iter().map(|prompt| rows.row_of(prompt)).collect());
-    if elsewhere > 0 {
-        set(&mut result, "sharedElsewhere", elsewhere);
-    }
-    Ok(result)
+    Ok(fit_rows(shown.iter().map(|prompt| rows.row_of(prompt)).collect(), elsewhere))
 }
 
 // update_saved_prompts
@@ -625,15 +620,20 @@ async fn preview(args: UpdateArgs, ctx: ScopeContext) -> Result<ApprovalPreview>
     })
 }
 
+/// The card's diff of a text; the added newline keeps an edit of a trailing newline visible.
+fn text_diff(before: &str, after: &str, name: &str) -> String {
+    unified_diff(&format!("{before}\n"), &format!("{after}\n"), &format!("a/{name}"), &format!("b/{name}"))
+}
+
 /// What an update changes.
 fn edit_sections(args: &UpdateArgs, prompt: &SavedPrompt) -> Vec<ApprovalPreviewSection> {
     let or_dash = |text: String| if text.is_empty() { "—".to_owned() } else { text };
     let mut sections = vec![];
     if let Some(title) = args.title.as_deref().map(str16::trim).filter(|title| *title != prompt.title) {
-        sections.push(diff("Title", unified_diff(&prompt.title, title, "title")));
+        sections.push(diff("Title", text_diff(&prompt.title, title, "title")));
     }
     if let Some(body) = args.body.as_ref().filter(|body| **body != prompt.body) {
-        sections.push(diff("Body", unified_diff(&prompt.body, body, "body")));
+        sections.push(diff("Body", text_diff(&prompt.body, body, "body")));
     }
     let mut rows = vec![];
     if let Some(description) = args.description.as_deref().map(str16::trim).filter(|description| *description != prompt.description) {
@@ -755,7 +755,6 @@ fn update_saved_prompts() -> AnyOrquesterTool {
             idempotent_hint: Some(false),
             open_world_hint: None,
         }),
-        result_kind: ToolResultKind::Json,
     };
     let scope = async |args: UpdateArgs, ctx: ScopeContext| {
         check_action(&args, ctx.caller.is_external())?;
@@ -773,18 +772,24 @@ fn update_saved_prompts() -> AnyOrquesterTool {
     define_tool(tool)
 }
 
-/// `{ prompt }` as a write answers it: its row, with the body.
+/// What a write answers: `{ prompt }`, its row with the body, of which a too big one keeps the head (`bodyTruncated`).
 async fn written(prompt: SavedPrompt, place: &Place, ctx: &CallContext) -> Map<String, Value> {
     let creators = creator_filter(&*ctx.api, &ctx.caller, std::slice::from_ref(&prompt)).await;
     let rows = Rows { include_body: true, caller: &ctx.caller, workspaces_dir: ctx.api.workspaces_dir(), place, creators };
-    let mut result = Map::new();
-    set(&mut result, "prompt", rows.row_of(&prompt));
-    result
+    let result = |row: &Map<String, Value>| {
+        let mut result = Map::new();
+        set(&mut result, "prompt", row);
+        result
+    };
+    let whole = result(&rows.row_of(&prompt));
+    if result_bytes(&whole) <= MAX_RESULT_BYTES {
+        return whole;
+    }
+    result(&with_body_head(rows.row_of(&prompt), |row| result_bytes(&result(row))))
 }
 
 async fn run_update_saved_prompts(args: UpdateArgs, ctx: CallContext) -> Result<Map<String, Value>> {
     let api = &*ctx.api;
-    check_action(&args, ctx.caller.is_external())?;
     // One read of the prompt and its uses: what the recheck judged is what is written.
     let target = target_of(&args, &ctx).await?;
     recheck(&target, &ctx).await?;
@@ -841,84 +846,6 @@ async fn run_update_saved_prompts(args: UpdateArgs, ctx: CallContext) -> Result<
         updated.uses_unknown = Some(true);
     }
     Ok(written(updated, &place, &ctx).await)
-}
-
-// A unified diff for the card (complete: every changed line is shown)
-
-/// A line kept (' '), removed ('-') or added ('+').
-type Op<'l> = (char, &'l str);
-
-fn line_ops<'l>(a: &[&'l str], b: &[&'l str]) -> Vec<Op<'l>> {
-    let start = a.iter().zip(b).take_while(|(a, b)| a == b).count();
-    let tail = a[start..].iter().rev().zip(b[start..].iter().rev()).take_while(|(a, b)| a == b).count();
-    let (head, rest) = a.split_at(start);
-    let (mid_a, tail) = rest.split_at(rest.len() - tail);
-    let mid_b = &b[start..b.len() - tail.len()];
-    let marked = |op: char, lines: &[&'l str]| -> Vec<Op<'l>> { lines.iter().map(|line| (op, *line)).collect() };
-    let mut ops = marked(' ', head);
-    let (mut i, mut j) = (0, 0);
-    if !mid_a.is_empty() && !mid_b.is_empty() && (mid_a.len() + 1) * (mid_b.len() + 1) <= LCS_MAX_CELLS {
-        let width = mid_b.len() + 1;
-        let mut table = vec![0u32; (mid_a.len() + 1) * width];
-        for i in (0..mid_a.len()).rev() {
-            for j in (0..mid_b.len()).rev() {
-                let (below, right) = (table[(i + 1) * width + j], table[i * width + j + 1]);
-                table[i * width + j] = if mid_a[i] == mid_b[j] { table[(i + 1) * width + j + 1] + 1 } else { below.max(right) };
-            }
-        }
-        while i < mid_a.len() && j < mid_b.len() {
-            if mid_a[i] == mid_b[j] {
-                ops.push((' ', mid_a[i]));
-                i += 1;
-                j += 1;
-            } else if table[(i + 1) * width + j] >= table[i * width + j + 1] {
-                ops.push(('-', mid_a[i]));
-                i += 1;
-            } else {
-                ops.push(('+', mid_b[j]));
-                j += 1;
-            }
-        }
-    }
-    ops.extend(marked('-', &mid_a[i..]));
-    ops.extend(marked('+', &mid_b[j..]));
-    ops.extend(marked(' ', tail));
-    ops
-}
-
-/// `before` → `after` as a unified diff with 3 lines of context, labelled `name`.
-fn unified_diff(before: &str, after: &str, name: &str) -> String {
-    let (before, after): (Vec<&str>, Vec<&str>) = (before.split('\n').collect(), after.split('\n').collect());
-    let ops = line_ops(&before, &after);
-    let count = |ops: &[Op], other: char| ops.iter().filter(|(op, _)| *op != other).count();
-    let mut out = vec![format!("--- a/{name}"), format!("+++ b/{name}")];
-    let mut index = 0;
-    while index < ops.len() {
-        if ops[index].0 == ' ' {
-            index += 1;
-            continue;
-        }
-        // One hunk: from CONTEXT lines before this change to CONTEXT lines after the last change it absorbs.
-        let from = index.saturating_sub(CONTEXT);
-        let mut to = index;
-        for (k, (op, _)) in ops.iter().enumerate().skip(index) {
-            if *op != ' ' {
-                to = k;
-            } else if k - to > 2 * CONTEXT {
-                break;
-            }
-        }
-        let end = ops.len().min(to + CONTEXT + 1);
-        let hunk = &ops[from..end];
-        let range = |other: char| {
-            let (lines_before, lines) = (count(&ops[..from], other), count(hunk, other));
-            format!("{},{lines}", if lines == 0 { lines_before } else { lines_before + 1 })
-        };
-        out.push(format!("@@ -{} +{} @@", range('+'), range('-')));
-        out.extend(hunk.iter().map(|(op, line)| format!("{op}{line}")));
-        index = end;
-    }
-    out.join("\n")
 }
 
 thread_local! {

@@ -15,6 +15,7 @@ use orq_api_5::api_pkg::{SavedPrompt, Workflow, WorkflowNodeType};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{AgentPrincipal, CallerPrincipal, RuntimeMode};
 use orq_api_workflows_3::api_pkg::workflows::testing::{test_node, test_workflow};
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonApi, DaemonMethod};
+use orq_mcp_1::mcp::result::{MAX_RESULT_BYTES, result_bytes};
 use orq_mcp_3::mcp::testing::{FakeDaemonApi, FakeDaemonApiOverrides};
 use orq_mcp_catalog_1::mcp::catalog::approval_double::{CardAnswer, FakeApprovalPort};
 use orq_mcp_catalog_1::mcp::catalog::contract::{ApprovalOutcome, Grant, ThreadCaller};
@@ -687,5 +688,38 @@ async fn rows_say_uses_unknown_and_an_agent_record_without_a_thread_is_reduced()
     assert_eq!(creator(RuntimeMode::FullAccess, &threadless.id).await, whole);
     let shown = creator(RuntimeMode::Auto, &newer.id).await;
     assert_eq!(shown, json!({ "kind": "workflow", "title": "Nightly" }), "a non-agent record names no chat: shown as it is");
+    h.close().await;
+}
+
+/// list_saved_prompts: a cut result has room for the count of the prompts of other workspaces
+#[rt::test]
+async fn a_cut_list_has_room_for_the_count_of_other_workspaces_prompts() {
+    let h = Harness::with_origins(&[("acme/api", SITE), ("beta/app", SITE)]).await;
+    h.users(json!({ "title": "Big", "body": "漢".repeat(32_000), "projectPath": h.own })).await;
+    h.users(json!({ "title": "Small" })).await;
+    h.users(json!({ "title": "Beta", "projectPath": h.project("beta/app") })).await;
+    let listed = h.value(Some(&h.chat_in(RuntimeMode::Auto)), &quiet(), LIST, json!({ "includeBody": true })).await;
+    assert_eq!((pluck(&listed["prompts"], "title"), &listed["omittedPrompts"], &listed["sharedElsewhere"]), (vec!["Big".to_owned()], &json!(1), &json!(1)));
+    assert!(result_bytes(&listed) <= MAX_RESULT_BYTES);
+    h.close().await;
+}
+
+/// update_saved_prompts: a body too big for one result comes back as its head, marked bodyTruncated, with the prompt's id
+#[rt::test]
+async fn a_written_body_too_big_for_one_result_comes_back_as_its_head() {
+    let h = Harness::new().await;
+    let body = "漢".repeat(25_000);
+    let longer = format!("{body}字");
+    let created = h.value(None, &quiet(), UPDATE, with(create("Big", &body), json!({ "global": true }))).await;
+    let id = id_of(&created["prompt"]);
+    let updated = h.value(None, &quiet(), UPDATE, update(&id, json!({ "body": longer }))).await;
+    for (answer, chars, stored) in [(&created, 25_000, &body), (&updated, 25_001, &longer)] {
+        let row = &answer["prompt"];
+        assert_eq!((id_of(row), &row["bodyChars"], &row["bodyTruncated"]), (id.clone(), &json!(chars), &json!(true)));
+        let head = text_of(row, "body");
+        assert!(!head.is_empty() && stored.starts_with(&head));
+        assert!(result_bytes(answer) <= MAX_RESULT_BYTES);
+    }
+    assert_eq!(h.stored(&id).body, longer, "stored whole");
     h.close().await;
 }

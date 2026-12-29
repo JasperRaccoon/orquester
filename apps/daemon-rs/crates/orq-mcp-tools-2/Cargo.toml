@@ -18,6 +18,7 @@ orq-mcp-1.workspace = true
 orq-mcp-2.workspace = true
 orq-mcp-4.workspace = true
 orq-mcp-catalog-1.workspace = true
+orq-mcp-tools-1.workspace = true
 orq-session-tools-1.workspace = true
 
 [dev-dependencies]
