@@ -149,15 +149,15 @@ describe("GitView", () => {
     }
   });
 
-  it("shows reads that take longer than the poll interval", async () => {
+  it("shows reads that take longer than the poll interval, and asks again for one that is never answered", async () => {
     const { ApiError } = await import("../../lib/api-client");
     const { useAppStore } = await import("../../store/app");
     useAppStore.setState({ connectionStatus: "connected" });
-    const status: GitStatusResponse = {
+    let status: GitStatusResponse = {
       isRepo: true, branch: "main", detached: false, upstream: null, ahead: 0, behind: 0, lastFetched: null,
       files: [{ path: "a.ts", status: "modified", staged: false, unstaged: true }]
     };
-    const diff = "diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -1 +1 @@\n-old\n+slow line\n";
+    let diff = "diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -1 +1 @@\n-old\n+slow line\n";
     let waiting: (() => void)[] = [];
     const slow = <T>(value: T) => new Promise<T>((resolve) => waiting.push(() => resolve(value)));
     let probed = true;
@@ -185,7 +185,7 @@ describe("GitView", () => {
       for (let polls = 0; polls < 2; polls += 1) await act(async () => mock.timers.tick(3000));
       await act(async () => asked.forEach((answer) => answer()));
     };
-    mock.timers.enable({ apis: ["setInterval"] });
+    mock.timers.enable({ apis: ["setInterval", "Date"] });
     try {
       await render(api, createElement(GitView, { projectPath: "/repo" }));
       await answerLate();
@@ -195,6 +195,16 @@ describe("GitView", () => {
       assert.match(text, /slow line/);
       assert.match(text, /Stashes1/);
       assert.ok(document.querySelector('[data-path="a.ts"]')?.textContent?.match(/\+1/), "the line counts");
+
+      await act(async () => mock.timers.tick(3000));
+      assert.ok(waiting.length > 0, "a poll asked");
+      waiting = [];
+      status = { ...status, files: [...status.files, { path: "b.ts", status: "modified", staged: false, unstaged: true }] };
+      diff = diff.replace("slow line", "later line");
+      await act(async () => mock.timers.tick(90_000));
+      await act(async () => waiting.splice(0).forEach((answer) => answer()));
+      assert.ok(document.querySelector('[data-path="b.ts"]'), "the status is current again");
+      assert.match(document.body.textContent ?? "", /later line/);
     } finally {
       mock.timers.reset();
     }

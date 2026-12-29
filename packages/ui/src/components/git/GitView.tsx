@@ -40,6 +40,13 @@ const STATUS_POLL_MS = 3000;
 const WATCHED_POLL_MS = 30_000;
 
 /**
+ * A request unanswered for this long is taken for lost (a connection that died without an
+ * error), so the next poll asks again. Longer than the 60 s the daemon gives a `git fetch`.
+ */
+const LOST_AFTER_MS = 90_000;
+const isLost = (startedAt: number) => Date.now() - startedAt >= LOST_AFTER_MS;
+
+/**
  * Root of the Git tab (GitHub-Desktop style). Owns the repo's status + branches
  * and a `historyVersion` ticket that drives the History panel's reloads. It
  * reconciles on mount, on window focus, on tab (re)activation, and after any
@@ -74,8 +81,10 @@ export const GitView: React.FC<{ projectPath: string; active?: boolean }> = ({
   const pollGen = useRef(0);
   // The last generation that was answered: behind `pollGen` while a read is in flight.
   const answeredGen = useRef(0);
+  const refreshedAt = useRef(0);
   const refresh = useCallback(() => {
     const gen = ++pollGen.current;
+    refreshedAt.current = Date.now();
     let cancelled = false;
     Promise.all([api.gitStatus(projectPath), api.gitBranches(projectPath)])
       .then(([s, b]) => {
@@ -105,23 +114,25 @@ export const GitView: React.FC<{ projectPath: string; active?: boolean }> = ({
   // Background `git fetch`. Not through runOp: being offline or signed out is
   // normal here, so no error banner, and `busy` would flash the Fetch button and
   // disable the bar every interval. The interval also throttles retries while offline.
-  const autoFetching = useRef(false);
+  const autoFetching = useRef<{ startedAt: number } | null>(null);
   const lastAutoFetchAt = useRef(0);
   const autoFetch = useCallback(
     async (opts?: { force?: boolean }) => {
-      if (autoFetching.current || busy !== null || !status?.upstream) return;
+      if (busy !== null || !status?.upstream) return;
+      if (autoFetching.current && !isLost(autoFetching.current.startedAt)) return;
       // `force` skips only the interval throttle (entering the tab should always
       // fetch); the in-flight / busy / no-upstream guards above still apply.
       if (!opts?.force && Date.now() - lastAutoFetchAt.current < AUTO_FETCH_INTERVAL_MS) return;
-      autoFetching.current = true;
-      lastAutoFetchAt.current = Date.now();
+      const fetching = { startedAt: Date.now() };
+      autoFetching.current = fetching;
+      lastAutoFetchAt.current = fetching.startedAt;
       try {
         await api.gitFetch(projectPath);
         refresh(); // surface the new ahead/behind + last-fetched right away
       } catch {
         /* offline / no remote / auth prompt — keep the last good snapshot, stay quiet */
       } finally {
-        autoFetching.current = false;
+        if (autoFetching.current === fetching) autoFetching.current = null;
       }
     },
     [api, projectPath, busy, status?.upstream, refresh]
@@ -196,9 +207,9 @@ export const GitView: React.FC<{ projectPath: string; active?: boolean }> = ({
   }, [active, status?.upstream]);
 
   // The reads of the Changes panel in flight.
-  const panelReads = useRef(new Set<object>());
+  const panelReads = useRef(new Set<{ startedAt: number }>());
   const startRead = useCallback(() => {
-    const read = {};
+    const read = { startedAt: Date.now() };
     panelReads.current.add(read);
     return () => void panelReads.current.delete(read);
   }, []);
@@ -211,8 +222,9 @@ export const GitView: React.FC<{ projectPath: string; active?: boolean }> = ({
   // A read slower than the interval is waited for: superseded on every tick, it
   // would never be shown.
   const poll = () => {
-    if (answeredGen.current === pollGen.current) refresh();
-    if (watch.notice && panelReads.current.size === 0) setPolledVersion((version) => version + 1);
+    if (answeredGen.current === pollGen.current || isLost(refreshedAt.current)) refresh();
+    const reading = [...panelReads.current].some((read) => !isLost(read.startedAt));
+    if (watch.notice && !reading) setPolledVersion((version) => version + 1);
   };
   usePollWhileActive(active, poll, watch.pushed ? WATCHED_POLL_MS : STATUS_POLL_MS);
 
