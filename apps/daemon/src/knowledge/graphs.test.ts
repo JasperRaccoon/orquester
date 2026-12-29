@@ -5,23 +5,17 @@
  */
 
 import assert from "node:assert/strict";
-import { cp, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { cp, mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { test, type TestContext } from "node:test";
+import { test } from "node:test";
 
 import { KNOWLEDGE_GRAPHS_MAX } from "@orquester/api";
 import { KNOWLEDGE_ROOT_GRAPH_ID, knowledgeGraphPluginDir, knowledgeGraphRecordPath, knowledgeGraphTransferPath, knowledgeGraphsDir, knowledgeRuntimeDir } from "@orquester/config";
 
+import { tempDir } from "../fs-testing.ts";
 import { exists } from "../path-probes.ts";
 import { KnowledgeGraphRegistry } from "./graphs.ts";
 import { silentLogger } from "./search/test-fakes.ts";
-
-async function appdirOf(t: TestContext): Promise<string> {
-  const appdir = await mkdtemp(join(tmpdir(), "kg-graphs-"));
-  t.after(() => rm(appdir, { recursive: true, force: true }));
-  return appdir;
-}
 
 const open = (appdir: string) => KnowledgeGraphRegistry.open({ appdir, logger: silentLogger() });
 
@@ -40,7 +34,7 @@ async function legacyBase(appdir: string): Promise<{ entry: string; runtime: str
 }
 
 test("the knowledge base from before graphs opens as the root graph, open to chats without a profile, with no file moved", async (t) => {
-  const appdir = await appdirOf(t);
+  const appdir = await tempDir(t);
   const { entry } = await legacyBase(appdir);
   const before = (await readdir(knowledgeGraphPluginDir(appdir))).sort();
 
@@ -60,7 +54,7 @@ test("the knowledge base from before graphs opens as the root graph, open to cha
 });
 
 test("a new graph is private, lives in graphs/<id>, and comes back with its record; names are unique and the root graph has no subject", async (t) => {
-  const appdir = await appdirOf(t);
+  const appdir = await tempDir(t);
   const registry = await open(appdir);
   const legal = await registry.create({ name: "  Legal  ", description: "Company documents", subject: "Contracts.\nBylaws." });
   assert.match(legal.info.id, /^kg_[a-z2-7]{10}$/);
@@ -84,7 +78,7 @@ test("a new graph is private, lives in graphs/<id>, and comes back with its reco
 });
 
 test("a graph whose record is lost or unreadable is still a graph, and comes back private", async (t) => {
-  const appdir = await appdirOf(t);
+  const appdir = await tempDir(t);
   await legacyBase(appdir);
   const first = await open(appdir);
   const legal = await first.create({ name: "Legal", globalChats: true });
@@ -110,7 +104,7 @@ test("a graph whose record is lost or unreadable is still a graph, and comes bac
 });
 
 test("an empty graph whose record is unreadable is not removed, and comes back private with a notice", async (t) => {
-  const appdir = await appdirOf(t);
+  const appdir = await tempDir(t);
   const legal = await (await open(appdir)).create({ name: "Legal", description: "Company documents", globalChats: true });
   await writeFile(knowledgeGraphRecordPath(legal.dir), JSON.stringify({ version: 2, name: "Legal" }));
 
@@ -121,7 +115,7 @@ test("an empty graph whose record is unreadable is not removed, and comes back p
 });
 
 test("a start cut short while it replaces an unreadable record keeps the empty graph for the next one", async (t) => {
-  const appdir = await appdirOf(t);
+  const appdir = await tempDir(t);
   const legal = await (await open(appdir)).create({ name: "Legal" });
   await writeFile(knowledgeGraphRecordPath(legal.dir), "{ not json");
 
@@ -137,7 +131,7 @@ test("a start cut short while it replaces an unreadable record keeps the empty g
 test("an empty private root graph comes back private with a notice when its record is unreadable, or lost with no other graph left", async (t) => {
   const unreadable = (path: string) => writeFile(path, "{ not json");
   for (const { damage, beside } of [{ damage: unreadable, beside: [] }, { damage: unreadable, beside: ["Legal"] }, { damage: rm, beside: [] }]) {
-    const appdir = await appdirOf(t);
+    const appdir = await tempDir(t);
     const first = await open(appdir);
     for (const name of beside) await first.create({ name });
     await first.update(KNOWLEDGE_ROOT_GRAPH_ID, { globalChats: false });
@@ -150,7 +144,7 @@ test("an empty private root graph comes back private with a notice when its reco
 });
 
 test("deleting a graph removes that graph only; the root graph's own files go without the runtime or the other graphs; the last graph stays", async (t) => {
-  const appdir = await appdirOf(t);
+  const appdir = await tempDir(t);
   const { entry, runtime } = await legacyBase(appdir);
   const registry = await open(appdir);
   const legal = await registry.create({ name: "Legal" });
@@ -183,7 +177,7 @@ test("deleting a graph removes that graph only; the root graph's own files go wi
 });
 
 test("a deletion the daemon did not finish is finished at the next start, not undone", async (t) => {
-  const appdir = await appdirOf(t);
+  const appdir = await tempDir(t);
   const registry = await open(appdir);
   const legal = await registry.create({ name: "Legal" });
   await mkdir(join(legal.dir, "entries"), { recursive: true });
@@ -198,7 +192,7 @@ test("a deletion the daemon did not finish is finished at the next start, not un
 });
 
 test("a graph's files are moved aside in one step before they go: what a removal cut short leaves is never read as a graph", async (t) => {
-  const appdir = await appdirOf(t);
+  const appdir = await tempDir(t);
   const registry = await open(appdir);
   const legal = await registry.create({ name: "Legal" });
   // The daemon stopped while removing the moved-aside directory: its record is gone, its entries are not.
@@ -216,7 +210,7 @@ test("a graph's files are moved aside in one step before they go: what a removal
 });
 
 test(`at most ${KNOWLEDGE_GRAPHS_MAX} graphs`, async (t) => {
-  const appdir = await appdirOf(t);
+  const appdir = await tempDir(t);
   const registry = await open(appdir);
   for (let n = registry.list().length; n < KNOWLEDGE_GRAPHS_MAX; n += 1) await registry.create({ name: `Graph ${n}` });
   await assert.rejects(registry.create({ name: "One too many" }), (error: { code?: string }) => error.code === "KNOWLEDGE_INVALID");
@@ -231,7 +225,7 @@ async function unpackedImport(appdir: string, name: string): Promise<string> {
 }
 
 test("a graph name cut to fit its number never ends in half an emoji", async (t) => {
-  const appdir = await appdirOf(t);
+  const appdir = await tempDir(t);
   const registry = await open(appdir);
   // " (2)" leaves 56 units: the last one is the emoji's first half.
   const given = { name: `${"a".repeat(55)}😀 and`, description: "", subject: "", prompts: "neutral" as const };
@@ -241,7 +235,7 @@ test("a graph name cut to fit its number never ends in half an emoji", async (t)
 });
 
 test("an imported graph becomes a new private graph in one step, keeps the prompts it was built with, and a taken name is numbered", async (t) => {
-  const appdir = await appdirOf(t);
+  const appdir = await tempDir(t);
   await legacyBase(appdir);
   const registry = await open(appdir);
 
@@ -273,7 +267,7 @@ test("an imported graph becomes a new private graph in one step, keeps the promp
 });
 
 test("an import is refused at the most graphs the plugin keeps, and what an import or export that did not finish left is removed at the next start", async (t) => {
-  const appdir = await appdirOf(t);
+  const appdir = await tempDir(t);
   const registry = await open(appdir);
   for (let i = 1; i < KNOWLEDGE_GRAPHS_MAX; i += 1) await registry.create({ name: `Graph ${i}` });
   const dir = await unpackedImport(appdir, "over");
@@ -298,7 +292,7 @@ const LINEAGE = /^kl_[a-z2-7]{16}$/;
 const recordOf = async (dir: string): Promise<Record<string, unknown>> => JSON.parse(await readFile(knowledgeGraphRecordPath(dir), "utf8")) as Record<string, unknown>;
 
 test("a graph's lineage id is minted once, on its first export, and kept across restarts", async (t) => {
-  const appdir = await appdirOf(t);
+  const appdir = await tempDir(t);
   await legacyBase(appdir);
   const registry = await open(appdir);
   const legal = await registry.create({ name: "Legal" });
@@ -317,7 +311,7 @@ test("a graph's lineage id is minted once, on its first export, and kept across 
 });
 
 test("an imported graph is marked a copy with a lineage of its own and its source's; graphs made here and the root graph are not copies, imports from before lineage ids are", async (t) => {
-  const appdir = await appdirOf(t);
+  const appdir = await tempDir(t);
   await legacyBase(appdir);
   const registry = await open(appdir);
   const source = "kl_aaaaaaaaaaaaaaaa";
@@ -358,7 +352,7 @@ async function builtUpdate(appdir: string, name: string, body: string): Promise<
 }
 
 test("updating a copy swaps its directory under the same id: name, visibility, creation date kept; description, subject, prompts and source from the file", async (t) => {
-  const appdir = await appdirOf(t);
+  const appdir = await tempDir(t);
   let now = new Date("2026-12-12T10:00:00.000Z");
   const registry = await KnowledgeGraphRegistry.open({ appdir, logger: silentLogger(), now: () => now });
   const copy = await registry.adoptImported(await unpackedImport(appdir, "one"), { name: "Legal", description: "Old.", subject: "Old subject.", prompts: "neutral" }, { sourceLineageId: "kl_aaaaaaaaaaaaaaaa" });
@@ -394,7 +388,7 @@ test("updating a copy swaps its directory under the same id: name, visibility, c
 });
 
 test("an update the daemon did not finish: a copy moved aside with no graph in its place comes back as it was; one already replaced is removed", async (t) => {
-  const appdir = await appdirOf(t);
+  const appdir = await tempDir(t);
   const registry = await open(appdir);
   const stopped = await registry.adoptImported(await unpackedImport(appdir, "one"), { name: "Stopped", description: "", subject: "", prompts: "neutral" });
   const finished = await registry.adoptImported(await unpackedImport(appdir, "two"), { name: "Finished", description: "", subject: "", prompts: "neutral" });
@@ -413,7 +407,7 @@ test("an update the daemon did not finish: a copy moved aside with no graph in i
 });
 
 test("deleting a copy removes what an update of it left aside: the next start does not bring it back", async (t) => {
-  const appdir = await appdirOf(t);
+  const appdir = await tempDir(t);
   const registry = await open(appdir);
   const copy = await registry.adoptImported(await unpackedImport(appdir, "one"), { name: "Copy", description: "", subject: "", prompts: "neutral" });
   const graphsDir = knowledgeGraphsDir(appdir);
@@ -427,7 +421,7 @@ test("deleting a copy removes what an update of it left aside: the next start do
 });
 
 test("an update whose swap and way back both failed: the place a store opened without a record gives way to the copy moved aside", async (t) => {
-  const appdir = await appdirOf(t);
+  const appdir = await tempDir(t);
   const registry = await open(appdir);
   const copy = await registry.adoptImported(await unpackedImport(appdir, "one"), { name: "Copy", description: "", subject: "", prompts: "neutral" });
   const graphsDir = knowledgeGraphsDir(appdir);

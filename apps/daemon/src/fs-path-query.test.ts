@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { chmod, mkdir, truncate, writeFile } from "node:fs/promises";
-import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import test from "node:test";
 import { fsPathFromQuery } from "./fs-path-query.js";

@@ -4,20 +4,16 @@
  */
 
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile, readdir, stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
 
+import { tempDir } from "../fs-testing.ts";
 import { AuthSessionStore, AuthSessionsUnavailableError, StalePasswordError, deviceLabelFromUserAgent } from "./sessions.ts";
 
 const quiet = { warn: () => undefined, error: () => undefined };
 
-async function tempFile(t: TestContext): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), "orquester-auth-sessions-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
-  return join(dir, "auth-sessions.json");
-}
+const tempFile = async (t: TestContext): Promise<string> => join(await tempDir(t), "auth-sessions.json");
 
 function clock(start = Date.parse("2026-10-22T10:00:00.000Z")): { now: () => number; advance: (ms: number) => void } {
   let t = start;

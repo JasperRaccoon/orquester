@@ -39,8 +39,10 @@ export function testServer(root: string, services: Record<string, unknown>, mode
 
 /** The local-mode `testServer` over a temp root of its own, closed after the test. */
 export async function localServer(t: TestContext, services: Record<string, unknown> = {}): Promise<{ root: string; app: ReturnType<typeof createServer> }> {
+  let app: ReturnType<typeof createServer> | undefined;
+  // Hooks run in the order they are added: the server closes before its root goes.
+  t.after(() => app?.close());
   const root = await tempDir(t);
-  const app = testServer(root, services, "local");
-  t.after(() => app.close());
+  app = testServer(root, services, "local");
   return { root, app };
 }
