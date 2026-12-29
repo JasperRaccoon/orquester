@@ -2539,7 +2539,7 @@ export class ClaudeNormalizer {
       case "task_notification":
         return this.handleTaskNotification(message, raw);
       case "background_tasks_changed":
-        return this.handleBackgroundTasksChanged(message, raw);
+        return this.handleBackgroundTasksChanged(message);
 
       case "api_retry":
         // A transport-level retry heartbeat. Surfacing each attempt as a
@@ -3491,26 +3491,16 @@ export class ClaudeNormalizer {
 
   /**
    * A **level** signal: the whole live background set, re-sent whenever
-   * membership changes. It is deliberately NOT correlated with the
-   * `task_started`/`task_notification` edges — the SDK says so outright
-   * ("Ordering relative to the bookends for the same transition is
-   * unspecified … the payload carries ids only, so do not correlate it with
-   * the edge stream", fixtures README observation 18), and the live capture
-   * proves it: the empty level for a finished shell arrives BEFORE its
-   * `task_updated`/`task_notification`. Closing the task here wrote a "Task
-   * stopped" row a moment before the real "Task completed", and the roster
-   * fold keeps the FIRST terminal status — so the shell read as interrupted
-   * forever (owner report, 2026-09-22). T3 ignores the level entirely
-   * (`ClaudeAdapter.ts:3945-3959`).
-   *
-   * What it is still good for: naming a task before its start edge (so the
-   * `task_started` that follows already has its linkage), and clearing
-   * liveness promptly so the "Monitoring" banner goes away. Neither is a
+   * membership changes, and NOT correlated with the
+   * `task_started`/`task_notification` edges (fixtures README observation 18):
+   * the empty level for a finished shell arrives before its bookends. Closing
+   * the task here would beat its real terminal row, and the roster keeps the
+   * first terminal status, so the shell would read as interrupted. The level
+   * names a task before its start edge and clears liveness; neither is a
    * roster event, so this returns nothing.
    */
   private handleBackgroundTasksChanged(
-    message: Extract<SDKMessage, { type: "system"; subtype: "background_tasks_changed" }>,
-    _raw: RuntimeEventRaw
+    message: Extract<SDKMessage, { type: "system"; subtype: "background_tasks_changed" }>
   ): RuntimeEvent[] {
     const present = new Set<string>();
     for (const task of message.tasks) {
@@ -3731,14 +3721,9 @@ export class ClaudeNormalizer {
         typeof block.thinking === "string" &&
         block.thinking.trim().length > 0
       ) {
-        // A subagent thinks on the parent's stream too, and its thinking is
-        // forwarded the same way its prose is — as a complete block on a
-        // nested `assistant` frame. Dropping it silently is how a drill-in
-        // came to show a roster row's tools with none of the reasoning that
-        // chose them (one live thread: 50 nested thinking blocks, 0
-        // persisted). Claude never returns the raw chain of thought, so this
-        // is the summary — the same stream kind the parent's `thinking_delta`
-        // uses, which is what makes it one reasoning row rather than two.
+        // Forwarded like its prose, as a complete block on a nested `assistant`
+        // frame. Claude never returns the raw chain of thought, so this is the
+        // summary: the stream kind the parent's `thinking_delta` uses.
         events.push(
           ...this.nestedMessageEvents({
             itemType: "reasoning",
@@ -3956,8 +3941,7 @@ export class ClaudeNormalizer {
     // limit is still THIS account's, and it stops that work as surely as a
     // turn's: the rejected windows are kept between turns (handed to the next
     // turn that opens, `beginTurn`) and the warning goes out with no turn id,
-    // so a workflow's failover sees it. Until 2026-09-28 a
-    // limit between turns raised nothing at all.
+    // so a workflow's failover sees it.
     const state = this.turnState ?? this.betweenTurnsRateLimits;
     const blocked = isRateLimitBlocking(info);
     const resetsAt = rateLimitResetsAtIso(info);
@@ -4431,10 +4415,6 @@ export class ClaudeNormalizer {
     if (input.source === "stdout") {
       const startsRun =
         input.change === "set" || input.change === "replaced" || input.change === "restored";
-      // Only real news moves the epoch: a frame that changed nothing (the
-      // same check-in again) must not void a read still owed — the turn-end
-      // re-read waiting for a verdict above all — and a progress the throttle
-      // holds back is not news until it goes out.
       if (startsRun || decision.kind === "emit") {
         this.goalEpochCount += 1;
       }
@@ -4883,9 +4863,7 @@ function isInterruptedResult(result: SDKResultMessage): boolean {
   return (
     result.subtype === "error_during_execution" &&
     result.is_error === false &&
-    (errors.includes("request was aborted") ||
-      errors.includes("interrupted by user") ||
-      errors.includes("aborted"))
+    errors.includes("aborted")
   );
 }
 
@@ -5026,9 +5004,6 @@ function claudeErrorClass(result: SDKResultMessage): RuntimeErrorClass {
   }
   if (status === 400 || status === 404 || status === 422) {
     return "validation_error";
-  }
-  if (status !== undefined && status >= 500) {
-    return "provider_error";
   }
   return "provider_error";
 }

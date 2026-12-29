@@ -66,7 +66,7 @@ fn is_interrupted_result(result: &SDKMessage) -> bool {
     }
     result.subtype() == Some("error_during_execution")
         && result.get("is_error") == Some(&Value::Bool(false))
-        && (errors.contains("request was aborted") || errors.contains("interrupted by user") || errors.contains("aborted"))
+        && errors.contains("aborted")
 }
 
 /// Turn status and error from one `result`.
