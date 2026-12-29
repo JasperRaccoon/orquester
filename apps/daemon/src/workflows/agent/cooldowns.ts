@@ -54,13 +54,7 @@ export function createCooldownStore(stateStore: WorkflowStateStore, clock: Pick<
  *     same key (`strikes`: 1 h, 2 h, then 4 h at most), so a wait-for-reset on an account that
  *     never names its reset does not wake every hour to hit the same limit again.
  */
-function cooldownUntil(input: {
-  resetsAt?: string;
-  usageResetAt?: string;
-  now: Date;
-  reason: AccountCooldown["reason"];
-  strikes?: number;
-}): Date {
+function cooldownUntil(input: Parameters<typeof buildCooldown>[0]): Date {
   const nowMs = input.now.getTime();
   if (input.reason === "auth") return new Date(nowMs + DEFAULT_COOLDOWN_MS);
   for (const stamp of [input.resetsAt, input.usageResetAt]) {

@@ -120,7 +120,7 @@ export class UsagePricingStore {
    * nothing when the patch is invalid, {@link UsagePricingUnavailableError} when the file could not
    * be read at boot. Edits are applied one at a time.
    */
-  update(patch: UsagePricesPatch): Promise<UsagePricingConfig> {
+  update(patch: UsagePricesPatch): Promise<void> {
     const run = this.writes.then(() => this.apply(patch));
     this.writes = run.catch(() => undefined);
     return run;
@@ -132,7 +132,7 @@ export class UsagePricingStore {
     return { currency: "USD", unit: "per_million_tokens", builtin: pricingTable(), overrides, aliases, seenModels };
   }
 
-  private async apply(patch: unknown): Promise<UsagePricingConfig> {
+  private async apply(patch: unknown): Promise<void> {
     if (this.readOnly) {
       throw new UsagePricingUnavailableError("Prices can't be saved: the daemon could not read its prices file at start (see its log). Fix the file and restart the daemon.");
     }
@@ -166,6 +166,5 @@ export class UsagePricingStore {
     await writeFileAtomic(this.opts.path, `${JSON.stringify(serializeUsagePricingFile(next), null, 2)}\n`, 0o600, false);
     this.file = next;
     setUsagePricingConfig(this.config());
-    return this.config();
   }
 }
