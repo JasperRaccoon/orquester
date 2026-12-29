@@ -158,10 +158,10 @@ test("decide_workflow_gate: a block name finds its waiting gate; decided, escala
   assert.equal(intruder.result.code, "GATE_NOT_DECIDER");
   assert.match(String(intruder.result.message), /Do not retry/);
   // A planning turn is refused before anything is sent.
-  const sent = posts.length;
+  const sent = api.calls.filter((c) => c.method === "POST").length;
   const planning = await call(api, "decide_workflow_gate", { runId: "run-1", gateId: "gate-1", choice: "approve", comment: "x" }, chat(own, { planning: true }), null);
   assert.equal(planning.result.code, "PERMISSION_DENIED");
-  assert.equal(posts.length, sent);
+  assert.equal(api.calls.filter((c) => c.method === "POST").length, sent);
 });
 
 test("decide_workflow_gate by nodeName from a chat finds only a gate assigned to it: any other answer is one refusal, nothing sent", async (t) => {
