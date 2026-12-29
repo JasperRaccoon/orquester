@@ -324,7 +324,7 @@ impl CodexSession {
         self.refresh_liveness_watchdog();
     }
 
-    /// re-create, on this account's home, the unfinished goal the resume snapshot (or a fresh thread) says it does not know. Only once the
+    /// Re-create, on this account's home, the unfinished goal the resume snapshot (or a fresh thread) says it does not know. Only once the
     /// thread is open (the snapshot can be read before the resume's own reply) and only once.
     pub(super) fn maybe_carry_goal(self: &Rc<Self>) {
         if self.provider_thread_id.borrow().is_none() {

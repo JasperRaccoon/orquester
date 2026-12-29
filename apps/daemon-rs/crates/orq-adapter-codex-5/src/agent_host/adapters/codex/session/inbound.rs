@@ -192,8 +192,7 @@ impl CodexSession {
         self.note_activity();
 
         // The SESSION's own stateful branches below must be gated on the thread too, not just the normaliser's: a collab child's `turn/started` would
-        // otherwise overwrite the active turn and flip the session to `running` even though the child's events never reach the parent's timeline
-        // (this is the half that hides behind the normaliser fix).
+        // otherwise overwrite the active turn and flip the session to `running` even though the child's events never reach the parent's timeline.
         let about = notification_thread_id(method, params);
         // A collab child's: never while this thread's own id is unknown.
         let child = about.filter(|about| self.provider_thread_id.borrow().as_deref().is_some_and(|own| own != *about));

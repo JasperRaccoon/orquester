@@ -266,7 +266,7 @@ impl CodexSession {
         self.child_requests.take();
     }
 
-    /// Interrupt every live collab child, bounded exactly: 3 s per child, 10 s overall, concurrency 8. A child that answers `-32600 "no
+    /// Interrupt every live collab child, bounded: 3 s per child, 10 s overall, concurrency 8. A child that answers `-32600 "no
     /// active turn to interrupt"` has already finished: swallowed.
     async fn interrupt_children(&self, peer: &Rc<CodexPeer>) {
         let children = self.normaliser.live_child_turns();

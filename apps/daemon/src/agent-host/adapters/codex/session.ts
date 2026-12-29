@@ -1,6 +1,5 @@
 /**
- * Codex adapter — one
- * `codex app-server` child per thread.
+ * Codex adapter — one `codex app-server` child per thread.
  *
  * Ported from T3 Code (MIT):
  * `apps/server/src/provider/Layers/CodexSessionRuntime.ts`, reimplemented in
@@ -756,8 +755,7 @@ export class CodexSession {
     }
     // Forwarded verbatim except for the skill-mention normalisation and
     // the path-line suffix. The host does not validate a `/command` against any
-    // catalog, does not rewrite it and
-    // does not block it — the CLI decides.
+    // catalog, does not rewrite it and does not block it — the CLI decides.
     const text = appendAttachmentPathLines(
       input.input.length > 0 ? normaliseSkillMentions(input.input) : "",
       pathLines
@@ -935,8 +933,7 @@ export class CodexSession {
     } catch (error) {
       // ONLY "no active turn to interrupt" is benign — the turn settled
       // underneath us, so the user's Stop achieved what they asked for. Clear
-      // the stale id so the session does
-      // not stay `running` for ever.
+      // the stale id so the session does not stay `running` for ever.
       //
       // Every other rejection is rethrown for the host to append as
       // `provider.turn.interrupt.failed`. Swallowing the whole `CodexRpcError`
@@ -996,7 +993,7 @@ export class CodexSession {
   }
 
   /**
-   * Interrupt every live collab child, bounded exactly: 3 s per
+   * Interrupt every live collab child, bounded: 3 s per
    * child, 10 s overall, concurrency 8. A child that answers
    * `-32600 "no active turn to interrupt"` has already finished — swallowed.
    */
@@ -1566,7 +1563,7 @@ export class CodexSession {
   }
 
   /**
-   * re-create, on this account's home, the unfinished goal the
+   * Re-create, on this account's home, the unfinished goal the
    * resume snapshot (or a fresh thread) says it does not know. Only once the
    * thread is open — the snapshot can be read before the resume's own reply —
    * and only once.
@@ -1937,8 +1934,7 @@ export class CodexSession {
     }
 
     const started = await this.bounded(
-      () =>
-        peer.request("thread/start", this.threadParams()),
+      () => peer.request("thread/start", this.threadParams()),
       AGENT_HOST_DEADLINES.sessionOpenMs,
       "thread/start"
     ).catch((error: unknown) => {
@@ -1958,8 +1954,7 @@ export class CodexSession {
     this.historyMode = started.thread.historyMode;
     this.announceThread(started.thread.id);
     // A new thread has no goal and sends no snapshot, so whatever goal the
-    // fold still shows is gone — or,
-    // on an account switch, carried.
+    // fold still shows is gone — or, on an account switch, carried.
     this.emitGoal(this.goals.freshThread());
     this.maybeCarryGoal();
     this.releaseGoalWaiters();
@@ -2198,8 +2193,7 @@ export class CodexSession {
     // The SESSION's own stateful branches below must be gated on the thread
     // too, not just the normaliser's: a collab child's `turn/started` would
     // otherwise overwrite `activeTurnId` and flip the session to `running`
-    // even though the child's events never reach the parent's timeline
-    // (this is the half that hides behind the normaliser fix).
+    // even though the child's events never reach the parent's timeline.
     const about = notificationThreadId(method, params);
     const isOurs =
       this.providerThreadId === null || about === null || about === this.providerThreadId;
@@ -2895,7 +2889,7 @@ export class CodexSession {
 
   /**
    * The window in force right now: **10 minutes with no activity, widened to
-   * 30 while a tool call is open** (stated there and nowhere else).
+   * 30 while a tool call is open**.
    */
   private livenessWindowMs(): number {
     const windows = TURN_LIVENESS_WINDOWS;
@@ -3422,13 +3416,13 @@ const MAX_TURN_PAGES = 20;
 /**
  * The RPC path's filter.
  *
- * T3's filter was described as keying on `prompt` and requiring "at least one
- * option whose label *and* description are both non-empty". On 0.154.0:
+ * It cannot key on `prompt`, nor require an option whose label *and*
+ * description are both non-empty. On 0.154.0:
  *
  * - the prompt field is **`question`** — a filter keyed on `prompt` drops every
  *   question;
  * - `options` is `Array<{label, description}> | null`, with **no `value`**, so
- *   the `value` is always undefined for Codex and the answer must be the
+ *   `value` is always undefined for Codex and the answer must be the
  *   *label*;
  * - `isOther` maps onto `allowCustomAnswer`, and an `isOther` question with no
  *   options is a legitimate free-text-only question, so **"at least one
@@ -3485,7 +3479,7 @@ function fileChangeDetail(
 }
 
 // ---------------------------------------------------------------------------
-// MCP elicitation (the five handlers)
+// MCP elicitation
 // ---------------------------------------------------------------------------
 
 interface ElicitationShape {

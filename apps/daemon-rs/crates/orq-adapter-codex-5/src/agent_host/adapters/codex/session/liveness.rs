@@ -8,7 +8,7 @@ use rt::time::{now_ms, set_timeout};
 use std::rc::Rc;
 
 impl CodexSession {
-    /// The window in force right now: **10 minutes with no activity, widened to 30 while a tool call is open** (stated there and nowhere else).
+    /// The window in force right now: **10 minutes with no activity, widened to 30 while a tool call is open**.
     fn liveness_window_ms(&self) -> i64 {
         if !self.live_tasks.borrow().is_empty() || !self.normaliser.open_item_ids().is_empty() {
             TURN_LIVENESS_WINDOWS.active_tool_ms

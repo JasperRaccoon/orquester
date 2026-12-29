@@ -113,7 +113,7 @@ export type MockTurnScript =
       childThreadId: string;
       /**
        * Leave the PARENT turn running too, so a turn-scoped Stop has both a
-       * live child and a live parent —both must be stopped.
+       * live child and a live parent — both must be stopped.
        */
       keepParentRunning?: boolean;
     }

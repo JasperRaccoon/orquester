@@ -531,7 +531,7 @@ fn file_change_detail(changes: &[Value], reason: Option<&str>) -> String {
     }
 }
 
-// --- MCP elicitation (the five handlers) ---
+// --- MCP elicitation ---
 
 struct ElicitationShape {
     /// True when this elicitation is an **approval** rather than a real MCP form.
@@ -568,10 +568,10 @@ fn describe_elicitation(params: &Value) -> ElicitationShape {
 
 /// The RPC path's filter.
 ///
-/// T3's filter was described as keying on `prompt` and requiring "at least one option whose label *and* description are both non-empty". On 0.154.0:
+/// It cannot key on `prompt`, nor require an option whose label *and* description are both non-empty. On 0.154.0:
 ///
 /// - the prompt field is **`question`**: a filter keyed on `prompt` drops every question;
-/// - `options` is `Array<{label, description}> | null`, with **no `value`**, so the `value` is always absent for Codex and the answer must be the *label*;
+/// - `options` is `Array<{label, description}> | null`, with **no `value`**, so `value` is always absent for Codex and the answer must be the *label*;
 /// - `isOther` maps onto `allowCustomAnswer`, and an `isOther` question with no options is a legitimate free-text-only question, so **"at least one option" is
 ///   not required when `isOther` is set**;
 /// - `multiSelect` does not exist on the wire, and `answers` is an array anyway, so T3's hard-coded `false` is still right.
