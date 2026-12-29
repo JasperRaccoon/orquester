@@ -229,7 +229,6 @@ async fn rig() -> Rig {
         api: Rc::new(move || Some(serving.clone())),
         project_exists: None,
         logger: Some(rt::console::silent()),
-        clock: None,
         timeout_ms: None,
     });
     runtime.load().await;

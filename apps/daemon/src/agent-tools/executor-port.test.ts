@@ -106,11 +106,6 @@ async function rig(t: TestContext) {
       name: "read_more", title: "Read more", description: "d", input: {},
       audiences: ["chat"], toolset: "reads", tier: "read", scope: async () => claim({ projects: [], writes: false }),
       annotations: MUTATING, resultKind: "json", run: async () => ({ read: true })
-    }),
-    defineTool({
-      name: "add_todo", title: "Add a todo", description: "d", input: {},
-      audiences: ["chat"], toolset: "notes", tier: "act", scope: async () => claim({ projects: [] }),
-      annotations: MUTATING, resultKind: "json", run: async () => ({ added: true })
     })
   ];
   const byName = new Map(tools.map((tool) => [tool.name, tool]));
@@ -252,14 +247,6 @@ test("workflows: a create approved with a chat grant joins its new id to that gr
   const asks = r.call("run_workflow", { workflowId: "wf_1" });
   assert.ok((await r.runtime.approvals.answer("me", await r.nextCard(), { decision: "deny" })).ok);
   assert.equal(errorCode(await asks), "APPROVAL_DENIED");
-});
-
-test("every tool runs from any chat with nothing configured: no TOOL_NOT_ENABLED, whatever its group", async (t) => {
-  const r = await rig(t);
-  // `notes` and `reads` were off-by-default / on-by-default groups once: both just run now.
-  assert.deepEqual((await r.call("add_todo")).structuredContent, { added: true });
-  assert.deepEqual((await r.call("read_more")).structuredContent, { read: true });
-  assert.equal(r.opened.length, 0, "no card for a Read or Act call");
 });
 
 test("shutdown: disconnected first — no card, no grant (non-Admin tools still run); a late card is cancelled", async (t) => {

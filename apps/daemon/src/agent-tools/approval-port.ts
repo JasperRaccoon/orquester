@@ -14,8 +14,7 @@
  * **Defence in depth.** The executor's gate decides card / deny / allow; this port re-checks what it
  * can know itself, reading the caller's tab and thread: a workflow-owned caller never gets a card
  * (`ADMIN_NOT_AVAILABLE` for Admin, `PERMISSION_DENIED` otherwise) or a grant; grant options are
- * narrowed to what `grantOptionsFor` allows for the caller's CURRENT mode. Older builds' `toolset`
- * cards (`request_toolset`) are never opened: every chat tool is on in every chat.
+ * narrowed to what `grantOptionsFor` allows for the caller's CURRENT mode.
  */
 
 import { grantOptionsFor, type GrantScope, type SessionSummary } from "@orquester/api";
@@ -37,7 +36,7 @@ import { TOOL_APPROVAL_EVENT_TYPE } from "@orquester/api/agent-chat";
 import { agentToolApprovalsJournalFile, agentToolsFile } from "@orquester/config";
 
 import { isAgentAdapterId } from "../agent-host/adapters/index.ts";
-import { ToolApprovalAnswerRefusal, ToolApprovalRegistry, type ToolApprovalClock } from "../agent-chat/tool-approvals.ts";
+import { ToolApprovalAnswerRefusal, ToolApprovalRegistry } from "../agent-chat/tool-approvals.ts";
 import type { ApprovalOutcome, ApprovalPort, ApprovalRequest, Grant, GrantQuery } from "../mcp/catalog/contract.ts";
 import type { DaemonApi } from "../mcp/daemon-api.ts";
 import type { ExecutorPorts } from "../mcp/executor.ts";
@@ -85,8 +84,6 @@ export class AgentToolsApprovalPort implements ApprovalPort {
         ? new ToolError("ADMIN_NOT_AVAILABLE", "This chat runs inside an automated workflow: changes that need the user's approval are not available.")
         : new ToolError("PERMISSION_DENIED", "This chat runs inside an automated workflow: nothing here can ask the user for approval.");
     }
-    // The legacy kind: every tool is on already, so such a card would approve nothing.
-    if (card.kind === "toolset") throw new ToolError("INVALID_ARGUMENT", "Toolset cards are no longer used: every Orquester tool is on in every chat.");
     return this.open(card, signal, traits);
   }
 
@@ -161,26 +158,20 @@ export class AgentToolsApprovalPort implements ApprovalPort {
     return outcome.then((settled) => {
       const plan = chosen;
       if (settled.outcome !== "approved" || plan === undefined) return settled;
-      let once: Promise<{ grantId: string; grantScope: "chat" | "project" } | null> | undefined;
-      return { ...settled, commitGrant: () => (once ??= this.commitGrant(card.threadId, plan)) };
+      return { ...settled, commitGrant: () => this.commitGrant(card.threadId, plan) };
     });
   }
 
   /**
    * Record the grant an approved card chose — called by the executor once the call passed the
    * post-card gate re-run. Only while the caller is still `full-access` and not workflow-owned; null
-   * (nothing recorded) otherwise, or when the store refuses.
+   * (nothing recorded) otherwise, or when the store is read-only.
    */
   private async commitGrant(threadId: string, plan: { input: NewAgentToolGrant; id: string }): Promise<{ grantId: string; grantScope: "chat" | "project" } | null> {
     if (this.deps.workflowOwned(threadId)) return null;
     const traits = await this.deps.callerTraits(threadId);
     if (!traits || traits.workflowOwned || traits.runtimeMode !== "full-access" || this.deps.tools.isReadOnly()) return null;
-    try {
-      return { grantId: this.deps.tools.addGrant(plan.input, plan.id), grantScope: plan.input.scope };
-    } catch (error) {
-      console.error("[agent-tools] could not record a grant", error instanceof Error ? error.name : "unknown error");
-      return null;
-    }
+    return { grantId: this.deps.tools.addGrant(plan.input, plan.id), grantScope: plan.input.scope };
   }
 
   /** The card's grant options narrowed to what the caller's current traits allow. */
@@ -203,7 +194,7 @@ export class AgentToolsApprovalPort implements ApprovalPort {
   }
 
   /**
-   * The chat's `workflows` grant a `create_workflow` card would join, or null: only a create, only
+   * Whether a `create_workflow` card would join the chat's `workflows` grant: only a create, only
    * where the card may offer a chat grant at all (the caller's own project, full-access).
    */
   private joinableWorkflowGrant(card: ApprovalRequest, grantOptions: readonly GrantScope[]): boolean {
@@ -285,6 +276,8 @@ export function callerTraitsFromDaemon(deps: {
       } catch {
         runtimeMode = null;
       }
+      // Closed while its mode was read: its grants are already removed, so none may follow.
+      if (!deps.tab(threadId)) return null;
     }
     return { runtimeMode, workflowOwned: workflowOwnedFromTabs(threadId, deps.tab) };
   };
@@ -324,8 +317,7 @@ export interface AgentToolsRuntimeDeps {
   api(): DaemonApi | null;
   projectExists?(path: string): boolean;
   logger?: { warn?: (...args: unknown[]) => void; error?: (...args: unknown[]) => void; log?: (...args: unknown[]) => void };
-  /** Tests: the card clock, timeout and ids. */
-  clock?: ToolApprovalClock;
+  /** Tests: the card timeout. */
   timeoutMs?: number;
 }
 
@@ -342,7 +334,6 @@ export function createAgentToolsRuntime(deps: AgentToolsRuntimeDeps): AgentTools
     onChange: (threadId) => deps.onApprovalsChanged(threadId),
     log: (line) => (logger.log ?? console.log)(line),
     journalFile: agentToolApprovalsJournalFile(deps.baseDir),
-    ...(deps.clock ? { clock: deps.clock } : {}),
     ...(deps.timeoutMs !== undefined ? { timeoutMs: deps.timeoutMs } : {}),
     logger
   });
@@ -371,11 +362,7 @@ export function createAgentToolsRuntime(deps: AgentToolsRuntimeDeps): AgentTools
     },
     threadClosed(threadId) {
       approvals.cancelThread(threadId);
-      try {
-        tools.removeThread(threadId);
-      } catch (error) {
-        logger.warn?.("agent-tools: a closed chat's settings could not be removed", error instanceof Error ? error.name : typeof error);
-      }
+      tools.removeThread(threadId);
     },
     async shutdown() {
       await approvals.shutdown();

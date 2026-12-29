@@ -81,8 +81,7 @@ fn object(value: Value) -> ToolArgs {
 
 fn tools(own: &str, runs: &Rc<RefCell<Vec<Option<CallApproval>>>>) -> Vec<AnyOrquesterTool> {
     let claim = ScopeClaim { projects: vec![own.to_owned()], reads: ScopeReads::None, writes: true, ..Default::default() };
-    let nowhere = ScopeClaim { projects: vec![], ..claim.clone() };
-    let reading = ScopeClaim { writes: false, ..nowhere.clone() };
+    let reading = ScopeClaim { projects: vec![], writes: false, ..claim.clone() };
     let claiming = |claim: ScopeClaim| {
         move |_, _| {
             let claim = claim.clone();
@@ -147,11 +146,6 @@ fn tools(own: &str, runs: &Rc<RefCell<Vec<Option<CallApproval>>>>) -> Vec<AnyOrq
             claiming(reading),
             |_: ToolArgs, _| async { Ok(object(json!({ "read": true }))) },
         )),
-        define_tool(OrquesterTool::new(
-            spec("add_todo", "Add a todo", ZodRawShape::new(), ToolsetId::Notes, Tier::Act),
-            claiming(nowhere),
-            |_: ToolArgs, _| async { Ok(object(json!({ "added": true }))) },
-        )),
     ]
 }
 
@@ -190,7 +184,6 @@ async fn rig() -> Rig {
         api: Rc::new(move || Some(serving.clone())),
         project_exists: None,
         logger: Some(rt::console::silent()),
-        clock: None,
         timeout_ms: None,
     });
     runtime.load().await;
@@ -413,16 +406,6 @@ async fn a_create_joins_its_grant() {
     let asks = r.call_with("run_workflow", json!({ "workflowId": "wf_1" }));
     r.answer_next(json!({ "decision": "deny" })).await;
     assert_eq!(error_code(&asks.await), "APPROVAL_DENIED");
-}
-
-/// every tool runs from any chat with nothing configured: no TOOL_NOT_ENABLED, whatever its group
-#[rt::test]
-async fn every_tool_runs_from_any_chat() {
-    let r = rig().await;
-    // `notes` and `reads` were off-by-default / on-by-default groups once: both just run now.
-    assert_eq!(structured(&r.call("add_todo").await), json!({ "added": true }));
-    assert_eq!(structured(&r.call("read_more").await), json!({ "read": true }));
-    assert!(r.opened.borrow().is_empty(), "no card for a Read or Act call");
 }
 
 /// shutdown: disconnected first — no card, no grant (non-Admin tools still run); a late card is cancelled

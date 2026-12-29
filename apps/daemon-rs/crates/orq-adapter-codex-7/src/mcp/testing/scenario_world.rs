@@ -1393,7 +1393,6 @@ pub async fn scenario_world(seed: WorkspaceSeed) -> Result<Rc<ScenarioWorld>> {
         api: internal.clone(),
         project_exists: Some(Rc::new(fs::sync::exists)),
         logger: Some(silent()),
-        clock: None,
         // A card the test never answers ends in a minute, not the production 30: no scenario can hang.
         timeout_ms: Some(60_000),
     });

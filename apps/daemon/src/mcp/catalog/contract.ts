@@ -194,7 +194,8 @@ export interface ApprovalRequest {
   /** The caller's canonical project root ("" when it has none): the project a grant is recorded for. */
   callerProjectPath: string;
   tool: string;
-  kind: ApprovalKind;
+  /** `toolset` cards exist only in records older builds wrote. */
+  kind: Exclude<ApprovalKind, "toolset">;
   family: ApprovalFamily;
   title: string;
   scope: { label: string; projects?: { path: string; workspace: string; gitAccountLabel?: string }[] };

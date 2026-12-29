@@ -1089,9 +1089,14 @@ pub async fn start_daemon(options: StartDaemonOptions) -> Result<RunningDaemon> 
     })
     .await;
     agent_accounts.init().await?;
-    // After reattach, so a tab still running under a deleted account keeps its home until it is closed.
-    for dir in agent_accounts.prune_orphan_homes(&sessions.live_account_ids()).await {
-        console::warn(&format!("Removed orphan account home {dir}"));
+    // Panes alive without a tab record: their uploads and account homes are still in use.
+    let unclaimed_panes = sessions.unclaimed_panes();
+    // After reattach, so a tab still running under a deleted account keeps its home until it is closed; skipped while a live pane's account
+    // is unknown.
+    if reattached.get() && unclaimed_panes.is_empty() {
+        for dir in agent_accounts.prune_orphan_homes(&sessions.live_account_ids()).await {
+            console::warn(&format!("Removed orphan account home {dir}"));
+        }
     }
     // Box sessions never refresh, so they never stop the daemon refresher.
     {
@@ -1100,9 +1105,12 @@ pub async fn start_daemon(options: StartDaemonOptions) -> Result<RunningDaemon> 
     }
     // First usage reading only now: managed accounts are loaded and reattached sessions are known (its token-freshness pass consults them).
     usage.start();
-    // Sweep terminal-upload dirs for sessions that didn't survive (orphans from a crash).
-    let live_ids = sessions.list(None).into_iter().map(|summary| summary.id).collect();
-    sweep_orphan_uploads(&resolved.daemon_dir, &live_ids).await;
+    // Sweep terminal-upload dirs for sessions that didn't survive (orphans from a crash). Without the tab records nothing says which are
+    // orphans.
+    if reattached.get() {
+        let live_ids = sessions.list(None).into_iter().map(|summary| summary.id).chain(unclaimed_panes).collect();
+        sweep_orphan_uploads(&resolved.daemon_dir, &live_ids).await;
+    }
     publish_session_events(&sessions, &broadcaster, &push, &resolved.daemon_dir);
 
     // Clients reconcile their to-do lists by id from the full record.
