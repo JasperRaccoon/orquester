@@ -1,4 +1,4 @@
-//! orq-html-preview-1: port of 21 TypeScript modules (see plan/PORTMAP.tsv): the headless browser behind `html_preview` and `html_render`, the
+//! orq-html-preview-1: port of 22 TypeScript modules (see plan/PORTMAP.tsv): the headless browser behind `html_preview` and `html_render`, the
 //! plugins service and its routes, the GPT Image plugin, the workflow sandbox runner, and the Grok adapter itself (its parts are in
 //! `orq-adapter-grok-1` to `-3`).
 pub mod agent_host {

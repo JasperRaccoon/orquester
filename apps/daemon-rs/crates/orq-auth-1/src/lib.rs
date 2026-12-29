@@ -1,4 +1,4 @@
-//! orq-auth-1: port of 13 TypeScript modules (see plan/PORTMAP.tsv).
+//! orq-auth-1: port of 14 TypeScript modules (see plan/PORTMAP.tsv).
 /// The agent host's session-tool service (`orq-agent-host-session-tools-2`), over this crate's test toolkit.
 #[cfg(test)]
 mod agent_host {

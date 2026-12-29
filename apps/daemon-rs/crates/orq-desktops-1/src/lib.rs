@@ -1,4 +1,4 @@
-//! orq-desktops-1: port of 13 TypeScript modules (see plan/PORTMAP.tsv).
+//! orq-desktops-1: port of 14 TypeScript modules (see plan/PORTMAP.tsv).
 /// `src/desktops/`. The rest of it is in `orq-desktops-automation-1` (errors, control, automation, screenshots) and `orq-desktops-x11-1`
 /// (windows, suggestions, x11).
 pub mod desktops {
