@@ -33,8 +33,8 @@
  *
  * **No Node APIs, no I/O, deterministic, structurally sharing.** An event
  * changes only the objects it touches: the UI's row memoisation depends on
- * identity, so every unchanged array, item and sub-model keeps its reference
- * and `applyDomainEvent` returns `state` itself when nothing moved.
+ * identity, so every unchanged array, item and sub-model keeps its reference.
+ * `applyDomainEvent` returns `state` itself only for an event that is not for it.
  *
  * **What the fold derives to go fast lives beside the state, never on it**:
  * the id → position index, the retention counters and the
@@ -125,22 +125,18 @@ export const MESSAGE_RETENTION_SLACK = 200;
  * survived their own window ({@link activitiesToDrop}).
  *
  * A long command writes one `tool.output` row per ingestion flush, each a
- * newer row of its call's own class, so the trim dropped the call's start —
- * its title and command — on its 550th chunk in the parent's window, on its
- * 250th in an agent's, and under the ceiling after 2 200 rows of other
- * agents; and a background shell's `task.started`, a parent row, aged out
- * after 550 parent rows and took the shell off the roster while it ran.
+ * newer row of its call's own class, so without this the trim dropped the
+ * call's start (its title and command) while it still ran, and a background
+ * shell's `task.started`, a parent row, aged out and took the shell off the
+ * roster.
  *
- * Capped, because work can read open with nothing running it: what a dead
- * host left open, until the thread's first load on a new host closes it (the
- * agent host's `closeLeftoverWork`), and a finished call the list shows open
- * again (`open-work.ts`); ranked by last activity, a stream's chunks included,
- * because ranked by their opening the calls a crash left open crowded a
- * command still printing out of the cap.
- * Both caps sit below their slacks (50, 50, 200). A kept row still counts in
- * its class, as an open question does, so a trim frees at least its slack
- * minus the cap — and, in the parent's window, minus the old open message-mode
- * questions, which count and are kept too ({@link retentionClassOf}).
+ * Capped, because work can read open with nothing running it (a dead host's,
+ * until the agent host's `closeLeftoverWork`); ranked by last activity, a
+ * stream's chunks included, so the calls a crash left open cannot crowd a
+ * command still printing out of the cap. Both caps sit below their slacks
+ * (50, 50, 200): a kept row still counts in its class, as an open question
+ * does, so a trim frees at least its slack minus the cap (and, in the parent's
+ * window, minus the old open message-mode questions, {@link retentionClassOf}).
  */
 export const OPEN_WORK_RETENTION_LIMIT = 16;
 /** The opening rows of running work the ceiling across agents keeps ({@link OPEN_WORK_RETENTION_LIMIT}). */
@@ -165,10 +161,8 @@ export interface FoldEvictions {
  * `thread.created` lands, so a truncated or empty log is representable rather
  * than an error.
  *
- * Only the thread's own state: the id → position index that makes a streaming
- * delta cheap used to ride here as `itemIndex`, and copying it per appended row
- * was a fifth of a big thread's fold. It now lives in the fold's side table
- * with the other caches.
+ * Only the thread's own state; what the fold derives lives in the side table
+ * (file header).
  */
 export interface ThreadFoldState {
   head: ThreadHead | null;
@@ -302,21 +296,12 @@ function asRecord(value: unknown): Record<string, unknown> | null {
  * where the provider's memory of the conversation begins, which "rewind to
  * here" reads to withhold the messages before it and the timeline
  * reads to draw the divider. There is one per compaction, so keeping them all
- * costs nothing — and a 500-row window on a busy thread evicted the marker
- * within minutes, after which every pre-compaction message was offered for a
- * rewind the adapter could only refuse. Both spellings: an older log wrote
- * the settled marker as `thread.state.changed {state: "compacted"}`, which
- * the window evicted like any row until `FOLD_SNAPSHOT_VERSION` 3. In an
- * agent's own window a marker is an ordinary row.
+ * costs nothing. Both spellings count: older logs wrote the settled marker as
+ * `thread.state.changed {state: "compacted"}`. In an agent's own window a
+ * marker is an ordinary row.
  *
- * Running work keeps its opening row in every window, and under the ceiling
- * across agents ({@link OPEN_WORK_RETENTION_LIMIT}, {@link openingsKept}),
- * since `FOLD_SNAPSHOT_VERSION` 4: exactly like an open question, the row is
- * exempt here and still counts in its class for the trigger. A window's cut
- * ranks only the openings behind its newest rows, so one those rows hold,
- * which survives anyway, never takes a slot; the ceiling ranks only the
- * openings that survived their own window, so one an agent's cap dropped
- * never takes one of its slots.
+ * Running work keeps its opening rows ({@link OPEN_WORK_RETENTION_LIMIT},
+ * {@link openingsKept}): exempt here, still counted in their class.
  *
  * *T3: `projector.ts:63-87` (`retainThreadActivities`).*
  */
@@ -914,12 +899,8 @@ function retainMessagesAfterRevert(
   const byCreatedAt = (left: ThreadMessageItem, right: ThreadMessageItem): number =>
     left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id);
 
-  // The fallback pass. A message persisted before the provider minted its turn
-  // id carries `turnId: null`, and unless a turn names it, it is invisible to
-  // the pass above — without this a revert would leave the thread showing
-  // fewer turns than it reverted to, and the user's own prompts would vanish.
-  // Bounded at `turnCount` per role so it restores the turns that survived,
-  // never the ones it undid.
+  // The fallback pass, bounded at `turnCount` per role: it restores the turns
+  // that survived, never the ones it undid.
   for (const role of ["user", "assistant"] as const) {
     const have = messages.filter(
       (message) => message.role === role && retained.has(message.id)
@@ -977,9 +958,11 @@ type Mutation = {
 };
 
 /**
- * Apply one persisted event. Pure with respect to `event`, and returns `state`
- * unchanged (same reference) when the event changes nothing, so the client's
- * memoised row layers can take their fast path.
+ * Apply one persisted event. Pure with respect to `event`. Returns `state`
+ * itself only for an event that is not for it (`seq <= state.seq`, or another
+ * thread's); any other gives a new state whose untouched collections keep
+ * their references, so the client's memoised row layers can take their fast
+ * path.
  *
  * Events with `seq <= state.seq` are dropped — that is what makes the
  * overlapping snapshot/replay/live windows of safe.
@@ -1094,10 +1077,9 @@ function commit(
     mutation.rederivePending === true || retentionDropped
       ? derivePendingRequests(activities, { closed: closedRequestIds, closedAt: closedRequestAt })
       : state.pending;
-  // Re-derived exactly when it always was — a task row, a session-liveness
-  // change, a dropped activity — and otherwise kept by identity. What changed
-  // is the cost: the engine carries each task's fold from step to step, so a
-  // task row no longer refolds the whole list.
+  // Re-derived on a task row, a session-liveness change or a dropped activity,
+  // otherwise kept by identity. The engine carries each task's fold from step
+  // to step, so a task row does not refold the whole list.
   let roster = state.roster;
   if (mutation.rederiveRoster === true || sessionLiveChanged || retentionDropped) {
     const current = caches ?? cachesOf(state);
@@ -1224,12 +1206,11 @@ function answeredAfter(
   return next;
 }
 
-/** The evictions after a trim that removed `dropped` (unchanged when it removed none). */
+/** The evictions after a trim that removed `dropped`. */
 function withEvictions(
   previous: FoldEvictions | undefined,
   dropped: readonly ThreadItem[]
-): FoldEvictions | undefined {
-  if (dropped.length === 0) return previous;
+): FoldEvictions {
   const activities = previous?.activities === true || dropped.some((item) => item.kind === "activity");
   const messages = previous?.messages === true || dropped.some((item) => item.kind === "message");
   if (previous !== undefined && previous.activities === activities && previous.messages === messages) {
@@ -1516,11 +1497,8 @@ function reduceSessionSet(
 ): Mutation {
   // The resume cursor and the provider thread id OUTLIVE any one session
   // block: a `session-set` that names neither (a turn settling to `ready`, a
-  // stop) must not erase what the start recorded. It did: the block was
-  // replaced whole, the head lost its cursor, and the next host to start the
-  // session — after a deploy's drain-restart — opened a FRESH provider
-  // session with no memory of the conversation (thread
-  // c8979f6a). Only an explicit new value replaces the old one.
+  // stop) must not erase them, or the next host opens a FRESH provider session
+  // with no memory of the conversation. Only an explicit new value replaces them.
   const previous = state.head?.session;
   const incoming = event.payload.session;
   const session = {

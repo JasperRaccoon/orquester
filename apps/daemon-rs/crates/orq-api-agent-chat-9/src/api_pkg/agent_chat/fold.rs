@@ -816,7 +816,7 @@ fn commit(
         {
             retention_dropped = activities_dropped;
             dropped = rows;
-            state.evicted = with_evictions(state.evicted, &dropped);
+            state.evicted = Some(with_evictions(state.evicted, &dropped));
             // Positions moved, so the index is rebuilt; the counts lose exactly the dropped rows; and a dropped activity always
             // re-derives the roster below, which rebuilds the engine from the trimmed list.
             next.index = index_from(&state.items);
@@ -911,16 +911,13 @@ fn answered_after(
     }
 }
 
-/// The evictions after a trim that removed `dropped` (unchanged when it removed none).
-fn with_evictions(previous: Option<FoldEvictions>, dropped: &[ThreadItem]) -> Option<FoldEvictions> {
-    if dropped.is_empty() {
-        return previous;
-    }
+/// The evictions after a trim that removed `dropped`.
+fn with_evictions(previous: Option<FoldEvictions>, dropped: &[ThreadItem]) -> FoldEvictions {
     let previous = previous.unwrap_or_default();
-    Some(FoldEvictions {
+    FoldEvictions {
         activities: previous.activities || dropped.iter().any(|item| item.as_activity().is_some()),
         messages: previous.messages || dropped.iter().any(|item| item.as_message().is_some()),
-    })
+    }
 }
 
 /// The tombstone set, with the stamp that makes it order-aware.

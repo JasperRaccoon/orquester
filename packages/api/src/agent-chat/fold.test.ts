@@ -9,17 +9,13 @@ import test from "node:test";
 import {
   applyDomainEvent,
   createEmptyThreadState,
-  foldThread,
+  foldThread as fold,
   toThreadSnapshot
 } from "./fold.ts";
 import type { ThreadFoldState } from "./fold.ts";
 import type { DomainEvent } from "./domain-events.ts";
 import type { ThreadActivityItem, ThreadMessageItem } from "./thread.ts";
 import { activity, agentTask, created, ev, resetActivityIds, resetSeq, session } from "./test-helpers.ts";
-
-function fold(events: DomainEvent[]): ThreadFoldState {
-  return foldThread(events);
-}
 
 function messages(state: ThreadFoldState): ThreadMessageItem[] {
   return state.items.filter((item): item is ThreadMessageItem => item.kind === "message");
@@ -44,6 +40,14 @@ function reset(): void {
  * the limit.
  */
 const PAST_THE_PARENT_TRIM = 500 + 50 + 10;
+
+function noise(count: number): DomainEvent[] {
+  return Array.from({ length: count }, (_, i) =>
+    ev("thread.activity-appended", {
+      activity: activity("tool.started", { toolUseId: `t${i}` }, { id: `noise-${i}` })
+    })
+  );
+}
 
 // --- head ------------------------------------------------------------------
 
@@ -407,10 +411,8 @@ test("an activity with a known id is replaced in place, not appended", () => {
 });
 
 test("a tombstoned request stays closed after its resolution ages out of retention", () => {
-  // `closedRequestIds` was computed on both sides and read by neither,
-  // so once the closing row fell outside the 500-activity window a replayed
-  // `*.requested` reopened a dead approval card and the provider rejected the
-  // answer.
+  // Once the closing row falls outside the window, a replayed `*.requested`
+  // must not reopen a dead approval card.
   reset();
   const openedRow = activity("approval.requested", {
     requestId: "R1",
@@ -423,13 +425,7 @@ test("a tombstoned request stays closed after its resolution ages out of retenti
       activity: activity("approval.resolved", { requestId: "R1", decision: "accept" })
     })
   ];
-  for (let i = 0; i < PAST_THE_PARENT_TRIM; i += 1) {
-    events.push(
-      ev("thread.activity-appended", {
-        activity: activity("tool.started", { toolUseId: `t${i}` }, { id: `noise-${i}` })
-      })
-    );
-  }
+  events.push(...noise(PAST_THE_PARENT_TRIM));
   let state = fold(events);
   assert.ok(state.closedRequestIds.has("R1"));
   assert.ok(
@@ -462,13 +458,7 @@ test("an aged-out user-input resolution keeps its question closed too", () => {
       activity: activity("user-input.resolved", { requestId: "Q1", answers: {} })
     })
   ];
-  for (let i = 0; i < PAST_THE_PARENT_TRIM; i += 1) {
-    events.push(
-      ev("thread.activity-appended", {
-        activity: activity("tool.started", { toolUseId: `t${i}` }, { id: `noise-${i}` })
-      })
-    );
-  }
+  events.push(...noise(PAST_THE_PARENT_TRIM));
   let state = fold(events);
   assert.ok(
     !state.activities.some((entry) => entry.activityKind === "user-input.resolved"),
@@ -494,13 +484,7 @@ test("a RECYCLED request id opens a fresh card even across retention", () => {
       activity: activity("approval.resolved", { requestId: "codex-T-1", decision: "accept" })
     })
   ];
-  for (let i = 0; i < PAST_THE_PARENT_TRIM; i += 1) {
-    events.push(
-      ev("thread.activity-appended", {
-        activity: activity("tool.started", { toolUseId: `t${i}` }, { id: `noise-${i}` })
-      })
-    );
-  }
+  events.push(...noise(PAST_THE_PARENT_TRIM));
   let state = fold(events);
   assert.ok(
     !state.activities.some((entry) => entry.activityKind === "approval.resolved"),
@@ -525,9 +509,8 @@ test("a RECYCLED request id opens a fresh card even across retention", () => {
 });
 
 test("retention that drops a request row re-derives pending on that very event", () => {
-  // `rederivePending`/`rederiveRoster` were decided from the INCOMING
-  // row's kind only, so an unrelated append that pushed an open approval out
-  // of the window left `pending` referencing a row no longer in the fold.
+  // An unrelated append that pushes an open approval out of the window must not
+  // leave `pending` referencing a row no longer in the fold.
   reset();
   const events: DomainEvent[] = [
     created(),
@@ -540,13 +523,7 @@ test("retention that drops a request row re-derives pending on that very event",
   ];
   // Batch retention: the approval is the oldest of LIMIT + SLACK droppable
   // parent rows — past the limit, but nothing trims before the slack is used up.
-  for (let i = 0; i < 500 + 50 - 1; i += 1) {
-    events.push(
-      ev("thread.activity-appended", {
-        activity: activity("tool.started", { toolUseId: `t${i}` }, { id: `noise-${i}` })
-      })
-    );
-  }
+  events.push(...noise(500 + 50 - 1));
   let state = fold(events);
   assert.equal(state.pending.approvals.length, 1, "still inside the window");
 
@@ -741,11 +718,8 @@ test("the fallback pass is bounded at `target` per role", () => {
   // Three turns whose USER prompts were all persisted before the provider
   // minted a turn id, and which NO turn row names: the first pass sees none of
   // them, so the fallback is what brings the surviving turns' prompts back —
-  // and only as many as the revert target. (Set-up changed with the turn-order
-  // rewind: a turn now claims its prompt through `userMessageId`, which would
-  // restore these without the fallback, so the prompts here are unlinked — a
-  // replayed history turn whose prompt came back `""` looks exactly like this.
-  // The expectation is unchanged.)
+  // and only as many as the revert target. A replayed history turn whose prompt
+  // came back `""` looks like this.
   const state = fold([
     ...threadWithTurns(3, { linkPrompt: false }),
     ev("thread.reverted", { turnCount: 2 })
@@ -768,15 +742,7 @@ test("a message whose turn was truncated is never restored by the fallback", () 
         streaming: false,
         turnId: `T-${n}`
       }),
-      ev("thread.turn-diff-completed", {
-        turnCount: n,
-        turnId: null,
-        ref: `refs/orquester/checkpoints/x/turn/${n}`,
-        status: "ready",
-        files: [],
-        assistantMessageId: null,
-        completedAt: `2026-01-0${n}T00:00:00.000Z`
-      })
+      diff(n, null)
     );
   }
   events.push(ev("thread.reverted", { turnCount: 2 }));
@@ -785,13 +751,23 @@ test("a message whose turn was truncated is never restored by the fallback", () 
 
 test("a revert re-derives pending and roster from the surviving activities", () => {
   reset();
-  const state = fold([
+  const before = fold([
     ...threadWithThreeTurns(),
     ev("thread.activity-appended", {
       activity: activity("task.started", agentTask("late-agent"), { id: "task", turnId: "T-3" })
     }),
-    ev("thread.reverted", { turnCount: 1 })
+    ev("thread.activity-appended", {
+      activity: activity(
+        "approval.requested",
+        { requestId: "R3", requestType: "command_execution_approval" },
+        { turnId: "T-3" }
+      )
+    })
   ]);
+  assert.equal(before.pending.approvals.length, 1);
+  assert.equal(before.roster.length, 1);
+  const state = applyDomainEvent(before, ev("thread.reverted", { turnCount: 1 }));
+  assert.deepEqual(state.pending.approvals, [], "an approval card owned by a truncated turn is gone");
   assert.deepEqual(state.roster, [], "a roster row owned by a truncated turn is gone");
 });
 
@@ -1020,7 +996,7 @@ test("toThreadSnapshot carries each turn's prompt through, before and after a re
 
 test("fold — the resume cursor outlives a session block that omits it (kept across a settle, replaced only explicitly)", () => {
   reset();
-  let state = foldThread([
+  let state = fold([
     created(),
     ev("thread.session-set", { session: session("starting", null, {
       providerThreadId: "e5914086",
