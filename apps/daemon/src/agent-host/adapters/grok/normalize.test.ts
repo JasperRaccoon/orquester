@@ -34,9 +34,16 @@ import { eventsOfType as only } from "../../ingestion/test-harness.ts";
 import type { SessionNotification } from "./acp/_generated/schema.ts";
 import { agentFrames, readCapture } from "./fixtures.ts";
 import { grokMcpAppCallOf, withGrokMcpApp } from "./mcp-apps.ts";
+import { GrokNormalizer } from "./normalize.ts";
 import {
-  GrokNormalizer
-} from "./normalize.ts";
+  SPAWN_META,
+  SUB_A,
+  SUB_B,
+  completion,
+  spawnEnd as spawnEndUpdate,
+  spawnStart as spawnStartUpdate,
+  textAnswer
+} from "./testing/spawn-frames.ts";
 
 const SESSION = "01a0c1a7-1185-7171-9447-3aa38569088c";
 
@@ -143,48 +150,11 @@ test("a CLI end after the adapter's own close still lands — once: it is the ca
 // spawn_subagent → the roster
 // ---------------------------------------------------------------------------
 
-/** `kind` is not captured for this tool; `other` is in the CLI's kind vocabulary and nothing reads it. */
-const SPAWN_META = {
-  "x.ai/tool": {
-    version: 1,
-    name: "spawn_subagent",
-    kind: "other",
-    namespace: "grok_build",
-    label: "Spawn Subagent",
-    read_only: false
-  }
-};
-
-/** Subagent ids are UUIDv7 ("Subagent id must be a UUIDv7", the CLI's own message). */
-const SUB_A = "01a0c1a9-7b2e-7c3d-8e4f-0123456789ab";
-const SUB_B = "01a0c1aa-1111-7222-8333-444455556666";
 /** A background shell's id: the CLI's task ids are UUIDv7 too (fixture 11's starts `01a0c1a7`). */
 const SHELL = "01a0c1a7-3335-7fc3-894b-56f0bb60a6db";
 
-function spawnStart(callId: string, input: Record<string, unknown>): SessionNotification {
-  return frame({
-    sessionUpdate: "tool_call",
-    toolCallId: callId,
-    title: "spawn_subagent",
-    rawInput: input,
-    _meta: SPAWN_META
-  });
-}
-
-function spawnEnd(
-  callId: string,
-  status: "completed" | "failed",
-  text: string,
-  rawOutput?: Record<string, unknown>
-): SessionNotification {
-  return frame({
-    sessionUpdate: "tool_call_update",
-    toolCallId: callId,
-    status,
-    content: [{ type: "content", content: { type: "text", text } }],
-    ...(rawOutput === undefined ? {} : { rawOutput })
-  });
-}
+const spawnStart = (...args: Parameters<typeof spawnStartUpdate>) => frame(spawnStartUpdate(...args));
+const spawnEnd = (...args: Parameters<typeof spawnEndUpdate>) => frame(spawnEndUpdate(...args));
 
 type TaskEvent = Extract<RuntimeEvent, { type: "task.started" | "task.completed" }>;
 
@@ -205,22 +175,6 @@ function startedBy(grok: GrokNormalizer, callId: string, input: Record<string, u
 /** The agent's end row, if the frame ended it. */
 function endedBy(grok: GrokNormalizer, end: SessionNotification) {
   return only(grok.handleSessionUpdate(end), "task.completed");
-}
-
-/** The foreground completion tag: the child ran to its end (`SubagentCompletedOutput`). */
-function completion(subagentId?: string): Record<string, unknown> {
-  return { type: "SubagentCompleted", ...(subagentId === undefined ? {} : { subagent_id: subagentId }) };
-}
-
-/**
- * A spawn's text answer: a background launch's, or a foreground one the CLI
- * moved to the background ("Subagent took longer than the foreground budget
- * and was moved to the background…", the binary's own string). T3's tests name
- * the `Text` shape; not captured here.
- */
-function textAnswer(subagentId: string, lead = "Subagent started."): Record<string, unknown> {
-  const labels = `subagent_id: ${subagentId}\ntype: general-purpose\ndescription: run tests`;
-  return { type: "Text", text: `${lead}\n${labels}` };
 }
 
 /** A background launch whose call already answered with the subagent's id. */

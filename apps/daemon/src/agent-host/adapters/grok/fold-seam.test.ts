@@ -20,6 +20,7 @@ import type { SessionNotification } from "./acp/_generated/schema.ts";
 import { agentFrames, readCapture } from "./fixtures.ts";
 import { projectGrokHistory } from "./history.ts";
 import { GrokNormalizer } from "./normalize.ts";
+import { SUB_A, SUB_B, completion, spawnEnd, spawnStart, textAnswer } from "./testing/spawn-frames.ts";
 
 const THREAD = "thread-1";
 const SESSION = "01a0c1a7-1185-7171-9447-3aa38569088c";
@@ -132,48 +133,6 @@ test("a late status-less update of a finished call leaves the timeline one compl
 // ---------------------------------------------------------------------------
 // spawn_subagent through ingestion, the fold and the liveness registry
 // ---------------------------------------------------------------------------
-
-/** The captured tool-call shape; `spawn_subagent` itself is not captured (see normalize.test.ts). */
-const SPAWN_META = {
-  "x.ai/tool": {
-    version: 1,
-    name: "spawn_subagent",
-    kind: "other",
-    namespace: "grok_build",
-    label: "Spawn Subagent",
-    read_only: false
-  }
-};
-const SUB_A = "01a0c1a9-7b2e-7c3d-8e4f-0123456789ab";
-const SUB_B = "01a0c1aa-1111-7222-8333-444455556666";
-
-const spawnStart = (callId: string, input: Record<string, unknown>) => ({
-  sessionUpdate: "tool_call",
-  toolCallId: callId,
-  title: "spawn_subagent",
-  rawInput: input,
-  _meta: SPAWN_META
-});
-
-const spawnEnd = (
-  callId: string,
-  status: string,
-  text: string,
-  rawOutput: Record<string, unknown>
-) => ({
-  sessionUpdate: "tool_call_update",
-  toolCallId: callId,
-  status,
-  content: [{ type: "content", content: { type: "text", text } }],
-  rawOutput
-});
-
-/** The foreground completion tag, and a spawn's text answer (see normalize.test.ts). */
-const completion = (subagentId: string) => ({ type: "SubagentCompleted", subagent_id: subagentId });
-const textAnswer = (subagentId: string) => ({
-  type: "Text",
-  text: `Subagent started.\nsubagent_id: ${subagentId}\ntype: general-purpose\ndescription: run tests`
-});
 
 let polls = 0;
 
