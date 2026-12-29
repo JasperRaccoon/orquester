@@ -99,7 +99,7 @@ struct Atoms {
 pub async fn open_desktop_automation(target: DesktopAutomationTarget) -> rt::Result<Rc<dyn DesktopAutomation>> {
     let auth = find_mit_cookie(&parse_xauthority(&(target.read_authority)().await?)?, target.display);
     let stream = (target.connect)().await.map_err(not_running)?;
-    let conn = X11Connection::handshake(stream, auth.as_ref(), None).await.map_err(not_running)?;
+    let conn = X11Connection::handshake(stream, auth.as_ref()).await.map_err(not_running)?;
     match Engine::open(conn.clone()).await {
         Ok(engine) => Ok(Rc::new(X11DesktopAutomation(engine))),
         Err(error) => {
@@ -457,11 +457,11 @@ impl Engine {
         if !damage.present || !xfixes.present {
             return Err(rt::Error::new("The X server has no DAMAGE/XFIXES extension, so screen changes cannot be followed."));
         }
-        conn.request(encode_x_test_get_version(xtest.major_opcode, None)).await?;
+        conn.request(encode_x_test_get_version(xtest.major_opcode)).await?;
         // DAMAGE needs the client's XFIXES version first.
         conn.request(encode_x_fixes_query_version(xfixes.major_opcode, None)).await?;
         conn.request(encode_damage_query_version(damage.major_opcode, None)).await?;
-        let [clipboard, utf8_string, targets, text, incr, selection, timestamp] = ATOM_NAMES.map(|name| conn.intern_atom(name, false));
+        let [clipboard, utf8_string, targets, text, incr, selection, timestamp] = ATOM_NAMES.map(|name| conn.intern_atom(name));
         let atoms = Atoms {
             clipboard: clipboard.await?,
             utf8_string: utf8_string.await?,

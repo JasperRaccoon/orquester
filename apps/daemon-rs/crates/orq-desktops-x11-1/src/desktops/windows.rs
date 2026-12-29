@@ -507,7 +507,7 @@ impl DesktopWindowTracker {
         conn.send_event(false, conn.root(), CLIENT_MESSAGE_MASK, &message).await
     }
 
-    /// Not in TS: resolves once the window manager answers, or the connection closes. The caller sets the bound.
+    /// Resolves once the window manager answers, or the connection closes. The caller sets the bound.
     ///
     /// `_NET_SUPPORTING_WM_CHECK` on the root says too little: Openbox sets it before it listens, and a window mapped in the milliseconds
     /// between is not managed until some other event wakes Openbox. It drops a question asked too early the same way and tells nothing of
@@ -516,7 +516,7 @@ impl DesktopWindowTracker {
         const ASK_AGAIN_MS: i64 = 25;
         let Some(session) = self.session.borrow().clone() else { return Ok(()) };
         let conn = &session.conn;
-        let (ask, extents) = (conn.intern_atom("_NET_REQUEST_FRAME_EXTENTS", false).await?, conn.intern_atom("_NET_FRAME_EXTENTS", false).await?);
+        let (ask, extents) = (conn.intern_atom("_NET_REQUEST_FRAME_EXTENTS").await?, conn.intern_atom("_NET_FRAME_EXTENTS").await?);
         let window = conn.allocate_id()?;
         let answered = Deferred::new();
         let (set, closed) = (answered.clone(), answered.clone());
@@ -545,10 +545,10 @@ impl DesktopWindowTracker {
     pub async fn open_connection(&self) -> Result<Rc<X11Connection>> {
         if let Some(remote) = &self.options.remote {
             let auth = find_mit_cookie(&parse_xauthority(&remote.read_authority().await?)?, self.options.display);
-            return X11Connection::handshake(remote.connect().await?, auth.as_ref(), None).await;
+            return X11Connection::handshake(remote.connect().await?, auth.as_ref()).await;
         }
         let auth = read_xauth_cookie(&self.options.xauthority_path, self.options.display).await?;
-        X11Connection::connect(X11ConnectOptions { path: x11_socket_path(self.options.display), auth, timeout_ms: None }).await
+        X11Connection::connect(X11ConnectOptions { path: x11_socket_path(self.options.display), auth }).await
     }
 
     async fn connect(self: Rc<Self>) -> Result<()> {
@@ -600,7 +600,7 @@ impl DesktopWindowTracker {
     }
 
     async fn initialize(self: Rc<Self>, conn: Rc<X11Connection>) -> Result<()> {
-        let atoms = rt::promise::all(ATOM_NAMES.iter().map(|name| conn.intern_atom(name, false))).await?;
+        let atoms = rt::promise::all(ATOM_NAMES.iter().map(|name| conn.intern_atom(name))).await?;
         let atoms = Atoms::new(&atoms);
         let extension = conn.query_extension(XRES_EXTENSION_NAME).await?;
         let mut xres = None;
@@ -685,18 +685,11 @@ impl DesktopWindowTracker {
             }
             XEvent::PropertyNotify(event) => {
                 let Some(w) = self.window(event.window) else { return Ok(()) };
-                let read = [
-                    atoms.net_wm_name,
-                    predefined_atom::WM_NAME,
-                    predefined_atom::WM_CLASS,
-                    atoms.net_wm_state,
-                    atoms.net_frame_extents,
-                    atoms.net_wm_pid,
-                ];
-                if !read.contains(&event.atom) {
-                    return Ok(());
+                match self.reload_property(&session, &w, event.atom).await {
+                    Ok(false) => return Ok(()),
+                    Ok(true) => {}
+                    Err(error) => unless_x11_error(Err(error))?,
                 }
-                unless_x11_error(self.reload_property(&session, &w, event.atom).await)?;
             }
             XEvent::ConfigureNotify(event) => {
                 if event.window == conn.root() {
@@ -719,7 +712,8 @@ impl DesktopWindowTracker {
         Ok(())
     }
 
-    async fn reload_property(&self, session: &Rc<Session>, w: &Tracked, atom: u32) -> Result<()> {
+    /// Reads a changed property of `w` again; false for one the tracker does not follow.
+    async fn reload_property(&self, session: &Rc<Session>, w: &Tracked, atom: u32) -> Result<bool> {
         let atoms = &session.atoms;
         let id = w.borrow().id;
         if atom == atoms.net_wm_name {
@@ -742,8 +736,10 @@ impl DesktopWindowTracker {
             w.borrow_mut().net_wm_pid = pid;
             self.load_chain(w).await;
             self.assign_app(w);
+        } else {
+            return Ok(false);
         }
-        Ok(())
+        Ok(true)
     }
 
     async fn load_client_list(self: &Rc<Self>, session: &Rc<Session>) -> Result<()> {

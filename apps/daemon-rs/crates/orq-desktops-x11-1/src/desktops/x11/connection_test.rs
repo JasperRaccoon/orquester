@@ -104,7 +104,7 @@ fn xerror(sequence: u16, code: u8, bad_value: u32, major: u8) -> Bytes {
 
 async fn connected() -> (Rc<FakeServer>, Rc<X11Connection>) {
     let server = FakeServer::new();
-    let pending = X11Connection::handshake(server.stream.clone(), None, None);
+    let pending = X11Connection::handshake(server.stream.clone(), None);
     // The setup reply may arrive in pieces.
     let setup = setup_success();
     server.push(setup.slice(..5));
@@ -137,7 +137,7 @@ async fn handshake_exposes_the_root_and_rejects_a_refusal() {
     assert_eq!(conn.setup.screens[0].width, 1024);
 
     let server = FakeServer::new();
-    let pending = X11Connection::handshake(server.stream.clone(), None, None);
+    let pending = X11Connection::handshake(server.stream.clone(), None);
     let reason = b"No protocol specified\n\0\0";
     server.push([&[0, 22, 0, 0, 0, 0, (reason.len() / 4) as u8, 0], &reason[..]].concat());
     let error = pending.await.err().unwrap();
@@ -148,7 +148,7 @@ async fn handshake_exposes_the_root_and_rejects_a_refusal() {
 #[rt::test]
 async fn handshake_fails_when_the_stream_closes_first() {
     let server = FakeServer::new();
-    let pending = X11Connection::handshake(server.stream.clone(), None, None);
+    let pending = X11Connection::handshake(server.stream.clone(), None);
     server.stream.destroy();
     assert!(pending.await.err().unwrap().is::<X11ConnectionClosedError>());
 }
@@ -157,8 +157,8 @@ async fn handshake_fails_when_the_stream_closes_first() {
 #[rt::test]
 async fn replies_resolve_the_matching_request() {
     let (server, conn) = connected().await;
-    let a = conn.intern_atom("A", false);
-    let b = conn.intern_atom("B", false);
+    let a = conn.intern_atom("A");
+    let b = conn.intern_atom("B");
     server.until_requests(2).await;
     assert_eq!(server.request(0)[0], opcode::INTERN_ATOM);
     // Both replies in one chunk.
@@ -172,7 +172,7 @@ async fn replies_resolve_the_matching_request() {
 async fn an_error_rejects_only_its_own_request() {
     let (server, conn) = connected().await;
     let bad = conn.get_geometry(0x999);
-    let good = conn.intern_atom("OK", false);
+    let good = conn.intern_atom("OK");
     server.until_requests(2).await;
     server.push(xerror(1, 9, 0x999, opcode::GET_GEOMETRY));
     server.push(atom_reply(2, 0x200));
@@ -202,12 +202,12 @@ async fn void_requests_resolve_or_reject_with_their_own_error() {
 async fn sequence_numbers_widen_across_the_wrap() {
     let (server, conn) = connected().await;
     for sequence in 1..=0xfffe {
-        let pending = conn.intern_atom("padding", false);
+        let pending = conn.intern_atom("padding");
         server.push(atom_reply(sequence, 7));
         pending.await.unwrap();
     }
-    let a = conn.intern_atom("A", false); // wire 0xffff
-    let b = conn.intern_atom("B", false); // wire 0x0000
+    let a = conn.intern_atom("A"); // wire 0xffff
+    let b = conn.intern_atom("B"); // wire 0x0000
     server.until_requests(0x10000).await;
     server.push(atom_reply(0xffff, 1));
     server.push(atom_reply(0x0000, 2));
@@ -313,21 +313,21 @@ async fn events_split_across_chunks_are_dispatched_whole() {
 #[rt::test]
 async fn an_unexpected_close_rejects_pending_requests() {
     let (server, conn) = connected().await;
-    let pending = conn.intern_atom("A", false);
+    let pending = conn.intern_atom("A");
     let closed = once(&conn.events.close);
     server.stream.destroy_with(Error::new("reset"));
     assert!(is_closed_error(pending.await));
     let error = closed.await.unwrap();
     assert!(error.is::<X11ConnectionClosedError>());
     assert!(error.message().contains("reset"));
-    assert!(is_closed_error(conn.intern_atom("B", false).await));
+    assert!(is_closed_error(conn.intern_atom("B").await));
 }
 
 /// a reply declaring more than the cap closes the connection instead of buffering it
 #[rt::test]
 async fn an_oversized_reply_closes_the_connection() {
     let (server, conn) = connected().await;
-    let pending = conn.intern_atom("A", false);
+    let pending = conn.intern_atom("A");
     let closed = once(&conn.events.close);
     // A reply header whose length field says ~16 GiB follows.
     let mut huge = reply(1).to_vec();

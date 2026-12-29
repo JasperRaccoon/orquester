@@ -125,7 +125,7 @@ async fn world() -> Option<World> {
     let display = rt::time::timeout(WAIT_MS, display).await.flatten().unwrap_or_else(|| panic!("Xvnc reported no display: {}", stderr.borrow()));
 
     let auth = Some(XAuthData { name: MIT_MAGIC_COOKIE.into(), data: cookie });
-    let client = X11Connection::connect(X11ConnectOptions { path: x11_socket_path(display), auth, timeout_ms: None }).await.unwrap();
+    let client = X11Connection::connect(X11ConnectOptions { path: x11_socket_path(display), auth }).await.unwrap();
     let engine = open_desktop_automation(DesktopAutomationTarget {
         display,
         connect: Rc::new(move || Box::pin(async move { Ok(rt::net::create_connection(x11_socket_path(display)).into()) })),
@@ -286,9 +286,9 @@ async fn a_click_lands_on_the_window_under_the_pointer() {
 async fn clipboard_round_trip() {
     let Some(world) = world().await else { return };
     let (client, engine) = (&world.client, &world.engine);
-    let clipboard = client.intern_atom("CLIPBOARD", false).await.unwrap();
-    let utf8 = client.intern_atom("UTF8_STRING", false).await.unwrap();
-    let property = client.intern_atom("ORQ_TEST", false).await.unwrap();
+    let clipboard = client.intern_atom("CLIPBOARD").await.unwrap();
+    let utf8 = client.intern_atom("UTF8_STRING").await.unwrap();
+    let property = client.intern_atom("ORQ_TEST").await.unwrap();
     let requestor = world.create_window(DesktopRect { x: 0, y: 0, width: 1, height: 1 }, window_class::INPUT_ONLY, CreateWindowValues::default()).await;
 
     let text = "héllo ✓ from the engine";

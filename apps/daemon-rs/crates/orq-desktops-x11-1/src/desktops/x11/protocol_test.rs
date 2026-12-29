@@ -92,7 +92,7 @@ fn send_event_wraps_a_client_message() {
 /// X-Resource QueryVersion and QueryClientIds with the pid mask
 #[test]
 fn xres_query_version_and_client_ids() {
-    assert_eq!(encode_x_res_query_version(140, None), hex("8c 00 0200 01 02 0000"));
+    assert_eq!(encode_x_res_query_version(140), hex("8c 00 0200 01 02 0000"));
     assert_eq!(
         encode_x_res_query_client_ids(140, &[XResClientIdSpec { client: 0x400001, mask: x_res_client_id_mask::LOCAL_CLIENT_PID }]),
         hex("8c 04 0400 01000000 01004000 02000000")
@@ -396,7 +396,7 @@ fn keyboard() {
 /// XTEST GetVersion and FakeInput key, button and absolute motion
 #[test]
 fn xtest_requests() {
-    assert_eq!(encode_x_test_get_version(0x85, None), hex("85 00 0200 02 00 0200"));
+    assert_eq!(encode_x_test_get_version(0x85), hex("85 00 0200 02 00 0200"));
     assert_eq!(
         encode_x_test_fake_input(0x85, &FakeInput::new(FakeEventType::KeyPress, 38)).unwrap(),
         hex("85 02 0900 02 26 0000 00000000 00000000 0000000000000000 0000 0000 00000000000000 00")
@@ -453,14 +453,6 @@ fn keyboard_and_modifier_mapping_replies() {
     // Two keycodes per modifier; zeros are unused slots.
     let modifiers = decode_get_modifier_mapping_reply(&reply_fixture(6, 2, &[], &hex("323e 4200 2569 0000 4000 0000 0000 0000 8500 0000 0000 0000"))).unwrap();
     assert_eq!(modifiers, [vec![0x32, 0x3e], vec![0x42], vec![0x25, 0x69], vec![], vec![0x40], vec![], vec![], vec![]]);
-}
-
-/// XTEST, XFIXES and DAMAGE version replies
-#[test]
-fn extension_version_replies() {
-    assert_eq!(decode_x_test_get_version_reply(&reply_fixture(7, 2, &hex("0200"), &[])), ExtensionVersion { major: 2, minor: 2 });
-    assert_eq!(decode_x_fixes_query_version_reply(&reply_fixture(8, 0, &hex("05000000 00000000"), &[])), ExtensionVersion { major: 5, minor: 0 });
-    assert_eq!(decode_damage_query_version_reply(&reply_fixture(9, 0, &hex("01000000 01000000"), &[])), ExtensionVersion { major: 1, minor: 1 });
 }
 
 /// KeyPress and ButtonRelease

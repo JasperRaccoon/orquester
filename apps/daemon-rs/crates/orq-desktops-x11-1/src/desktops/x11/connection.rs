@@ -40,7 +40,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, VecDeque};
 use std::rc::Rc;
 
-const DEFAULT_CONNECT_TIMEOUT_MS: i64 = 5_000;
+const CONNECT_TIMEOUT_MS: i64 = 5_000;
 /// GetProperty chunk size in 32-bit units (64 KiB).
 const PROPERTY_CHUNK_LONGS: u32 = 16_384;
 const DEFAULT_PROPERTY_MAX_BYTES: i64 = 1 << 20;
@@ -174,8 +174,6 @@ pub const MAX_SERVER_MESSAGE_BYTES: i64 = 4 * 1024 * 1024;
 #[derive(Clone, Default)]
 pub struct X11ConnectionEvents {
     pub event: Emitter<XEvent>,
-    /// An error for a request nobody is waiting on.
-    pub protocol_error: Emitter<X11Error>,
     /// The socket closed; the payload is `None` when `close()` was called, else an [`X11ConnectionClosedError`].
     pub close: Emitter<Option<Error>>,
 }
@@ -185,8 +183,6 @@ pub struct X11ConnectOptions {
     /// Unix socket path, usually `x11_socket_path(display)`.
     pub path: String,
     pub auth: Option<XAuthData>,
-    /// Default 5000.
-    pub timeout_ms: Option<i64>,
 }
 
 /// A request the server has not answered for yet.
@@ -301,17 +297,16 @@ impl X11Connection {
     /// Connect to a Unix socket and complete the handshake.
     pub fn connect(options: X11ConnectOptions) -> Promise<Result<Rc<X11Connection>>> {
         let socket = rt::net::create_connection(options.path);
-        Self::handshake(socket, options.auth.as_ref(), options.timeout_ms)
+        Self::handshake(socket, options.auth.as_ref())
     }
 
     /// Complete the handshake over an already-open stream (tests use an in-memory duplex). The setup request is written before
-    /// this returns; `timeout_ms` defaults to 5000. On a failure the stream is destroyed.
-    pub fn handshake(stream: impl Into<Duplex>, auth: Option<&XAuthData>, timeout_ms: Option<i64>) -> Promise<Result<Rc<X11Connection>>> {
+    /// this returns. On a failure the stream is destroyed.
+    pub fn handshake(stream: impl Into<Duplex>, auth: Option<&XAuthData>) -> Promise<Result<Rc<X11Connection>>> {
         let stream: Duplex = stream.into();
-        let timeout_ms = timeout_ms.unwrap_or(DEFAULT_CONNECT_TIMEOUT_MS);
         let shake = Rc::new(Handshake { stream: stream.clone(), done: Deferred::new(), buffered: RefCell::default(), listeners: RefCell::default(), timer: RefCell::default() });
         let late = shake.clone();
-        let timer = set_timeout(timeout_ms, move || late.fail(Error::new(format!("X11 connection timed out after {timeout_ms} ms"))));
+        let timer = set_timeout(CONNECT_TIMEOUT_MS, move || late.fail(Error::new(format!("X11 connection timed out after {CONNECT_TIMEOUT_MS} ms"))));
         *shake.timer.borrow_mut() = Some(timer);
         let (data, error, close) = (shake.clone(), shake.clone(), shake.clone());
         *shake.listeners.borrow_mut() = vec![
@@ -391,9 +386,9 @@ impl X11Connection {
         Ok(self.setup.resource_id_base | id.cast_unsigned())
     }
 
-    /// The atom named `name` (TS default for `only_if_exists`: false).
-    pub fn intern_atom(&self, name: &str, only_if_exists: bool) -> Promise<Result<u32>> {
-        self.ask(encode_intern_atom(name, only_if_exists), |reply| Ok(decode_intern_atom_reply(reply)))
+    /// The atom named `name`, made when there is none.
+    pub fn intern_atom(&self, name: &str) -> Promise<Result<u32>> {
+        self.ask(encode_intern_atom(name, false), |reply| Ok(decode_intern_atom_reply(reply)))
     }
 
     /// The whole value of a property (reading it in chunks when it is long), or `None` when it does not exist. `type` defaults
@@ -477,7 +472,7 @@ impl X11Connection {
 
     /// X-Resource QueryVersion.
     pub fn xres_query_version(&self, major_opcode: u8) -> Promise<Result<ExtensionVersion>> {
-        self.ask(encode_x_res_query_version(major_opcode, None), |reply| Ok(decode_x_res_query_version_reply(reply)))
+        self.ask(encode_x_res_query_version(major_opcode), |reply| Ok(decode_x_res_query_version_reply(reply)))
     }
 
     /// The pid of the local client owning `xid`, via X-Resource QueryClientIds; `None` if unknown.
@@ -599,11 +594,8 @@ impl X11Connection {
             }
         }
         match (answer, pending) {
-            (Err(error), None) => {
-                self.events.protocol_error.emit(&error);
-            }
+            (_, None) => {}
             (Err(error), Some(pending)) => pending.reject(error.into()),
-            (Ok(_), None) => {}
             (Ok(data), Some(Pending::Reply(done))) => {
                 done.resolve(Ok(data));
             }

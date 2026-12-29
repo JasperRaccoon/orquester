@@ -3,8 +3,6 @@ import { describe, test } from "node:test";
 
 import {
   decodeDamageNotify,
-  decodeDamageQueryVersionReply,
-  decodeXFixesQueryVersionReply,
   DamageReportLevel,
   encodeDamageCreate,
   encodeDamageDestroy,
@@ -55,7 +53,7 @@ import {
   setupResponseLength,
   WindowClass
 } from "./protocol.ts";
-import { decodeXTestGetVersionReply, encodeXTestFakeInput, encodeXTestGetVersion, FakeEventType } from "./xtest.ts";
+import { encodeXTestFakeInput, encodeXTestGetVersion, FakeEventType } from "./xtest.ts";
 import {
   decodeXResQueryClientIdsReply,
   decodeXResQueryVersionReply,
@@ -476,12 +474,6 @@ describe("automation reply and event decoding", () => {
     // Two keycodes per modifier; zeros are unused slots.
     const modifiers = decodeGetModifierMappingReply(replyFixture(6, 2, Buffer.alloc(24), hex("323e 4200 2569 0000 4000 0000 0000 0000 8500 0000 0000 0000")));
     assert.deepEqual(modifiers, [[0x32, 0x3e], [0x42], [0x25, 0x69], [], [0x40], [], [], []]);
-  });
-
-  test("XTEST, XFIXES and DAMAGE version replies", () => {
-    assert.deepEqual(decodeXTestGetVersionReply(replyFixture(7, 2, Buffer.concat([hex("0200"), Buffer.alloc(22)]))), { major: 2, minor: 2 });
-    assert.deepEqual(decodeXFixesQueryVersionReply(replyFixture(8, 0, Buffer.concat([hex("05000000 00000000"), Buffer.alloc(16)]))), { major: 5, minor: 0 });
-    assert.deepEqual(decodeDamageQueryVersionReply(replyFixture(9, 0, Buffer.concat([hex("01000000 01000000"), Buffer.alloc(16)]))), { major: 1, minor: 1 });
   });
 
   test("KeyPress and ButtonRelease", () => {
