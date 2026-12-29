@@ -243,7 +243,8 @@ impl HubProxy for RealHubProxy {
         let response = match answered.await {
             Ok(response) => response,
             Err(error) => {
-                if reply.sent() || request.raw().destroyed() {
+                // The client went away (`request.raw()` is no sign of it: a request whose body was read is destroyed too).
+                if reply.sent() || reply.raw().destroyed() {
                     return Ok(Payload::Pending);
                 }
                 self.deps.logger.warn(&format!("[devices] hub {} did not answer {} {}", target.host_id, target.hub_path, error.message()));

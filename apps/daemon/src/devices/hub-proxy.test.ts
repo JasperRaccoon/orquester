@@ -182,6 +182,22 @@ test("HTTP: a hub without a token gets no authorization header; a POST body stre
   assert.equal(seen.body, JSON.stringify({ format: "jpeg" }));
 });
 
+test("HTTP: a hub that does not answer is a 502, for a POST whose body was already read too", async (t) => {
+  const { base, host, lease } = await setup(t);
+  const closed = createServer();
+  closed.listen(0, "127.0.0.1");
+  await once(closed, "listening");
+  host.hubOriginValue = `http://127.0.0.1:${(closed.address() as AddressInfo).port}`;
+  closed.close();
+  await once(closed, "close");
+  const url = `${base}${deviceRoutes.hub("local", "vendor/serve-emu/api/fold")}?device=${lease.deviceId}`;
+  for (const init of [{}, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ posture: "closed" }) }]) {
+    const response = await fetch(url, init);
+    assert.equal(response.status, 502);
+    assert.equal(((await response.json()) as { code: string }).code, "UNAVAILABLE");
+  }
+});
+
 test("HTTP: the fold route — reading is watching, a POST is the user's input; the panel's URL (with ?token=) works", async (t) => {
   const { base, svc, lease, hub } = await setup(t);
   const device = lease.deviceId!;

@@ -210,7 +210,8 @@ export function createHubProxy(deps: HubProxyDeps): HubProxy {
           upstream.once("error", reject);
         });
       } catch (error) {
-        if (reply.sent || request.raw.destroyed) return;
+        // The client went away (`request.raw` is no sign of it: a request whose body was read is destroyed too).
+        if (reply.sent || reply.raw.destroyed) return;
         deps.logger.warn(`[devices] hub ${target.hostId} did not answer ${target.hubPath}`, error instanceof Error ? error.message : String(error));
         return refuse(reply, 502, "UNAVAILABLE", "The device hub did not answer.");
       }

@@ -274,6 +274,23 @@ async fn http_a_hub_without_a_token_gets_no_authorization_header_a_post_body_str
     t.close().await;
 }
 
+/// "HTTP: a hub that does not answer is a 502, for a POST whose body was already read too"
+#[rt::test]
+async fn http_a_hub_that_does_not_answer_is_a_502_for_a_post_whose_body_was_already_read_too() {
+    let t = Setup::new().await;
+    let closed = http::create_server(|_, _| {});
+    closed.listen((0, "127.0.0.1")).await.unwrap();
+    t.host.hub_origin_value.replace(format!("http://127.0.0.1:{}", closed.port()));
+    closed.close().await.unwrap();
+    let path = format!("vendor/serve-emu/api/fold?device={}", t.device);
+    for (method, body) in [("GET", None), ("POST", Some(r#"{"posture":"closed"}"#))] {
+        let response = t.request(method, &path, body).await;
+        assert_eq!(response.status(), 502);
+        assert_eq!(response.json().await.unwrap()["code"], "UNAVAILABLE");
+    }
+    t.close().await;
+}
+
 /// "HTTP: the fold route — reading is watching, a POST is the user's input; the panel's URL (with ?token=) works"
 #[rt::test]
 async fn http_the_fold_route_reading_is_watching_a_post_is_the_users_input_the_panels_url_works() {
