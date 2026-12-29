@@ -11,26 +11,19 @@
  *   the dotted path, so the override sets that one server and leaves the
  *   user's own `mcp_servers` table alone.
  * - **Approvals.** `default_tools_approval_mode = "approve"`: Codex never
- *   raises an elicitation for these tools.
+ *   raises an elicitation for these tools (one of `auto|prompt|writes|approve`).
  * - **Instructions.** `turn/start`'s `additionalContext` with kind
  *   `application` (`_generated/protocol/v2/TurnStartParams.ts`) — an additive
  *   context fragment that replaces nothing: `developer_instructions` stays
  *   null (`modes.ts`), and the user's input items are untouched.
- *
- * Verified against codex-cli 0.159.0 in a scratch `CODEX_HOME` (report
- * `task-1-report.md`): the server reaches `ready`, the env bearer is what
- * arrives at the endpoint, `mcp list` accepts the keys (`approve` is one of
- * `auto|prompt|writes|approve`), and `config/mcpServer/reload` — which the
- * adapter sends before a turn once it has seen an MCP server — keeps it.
+ * - **Reload.** `config/mcpServer/reload`, which the adapter sends before a turn once it has seen an
+ *   MCP server, keeps ours (probed on 0.159.0).
  * - **The list** is the thread's manifest, served per request by the endpoint.
  *   Codex 0.159.0 ignores `notifications/tools/list_changed` and a reload does not reconnect the
  *   thread's server (probed): a changed list reaches it through a session restart.
  * - **Denials.** Each MCP server the manifest denies is switched off for this thread:
  *   `mcp_servers.<name>.enabled = false` in the same thread config (probed on 0.159.0: the user's
- *   server is never contacted). Only a name the thread's config HAS may be sent — Codex refuses
- *   `thread/start` for an `enabled`-only entry ("invalid transport", probed) — which the manifest
- *   guarantees (the thread's own account home and project). Our own `orquester` entry replaces a
- *   user's same-named one outright, so that name is never denied here.
+ *   server is never contacted).
  * - **Any server name** (probed on 0.159.0, `thread/start` `config`): Codex splits an override key
  *   on every `.` with no quoting — `mcp_servers."a.b".enabled` addresses a server `"a` and fails
  *   the thread ("invalid transport") — but any other character (a space, a quote, a bracket) is
@@ -117,18 +110,14 @@ export function codexSessionToolsServerName(configured: Iterable<string>): strin
   }
 }
 
-/** `thread/start`'s (and `thread/resume`'s) `config` map. */
-type ThreadConfig = NonNullable<CodexProtocol.v2.ThreadStartParams["config"]>;
-type ConfigValue = NonNullable<ThreadConfig[string]>;
-
 /** The `mcp_servers` entries a thread's config overrides: ours, and `{enabled: false}` per denial. */
 function codexServerOverrides(
   launch: CodexSessionToolsLaunch | undefined,
   deny: readonly string[],
   ours: string,
   configured: ReadonlySet<string> | undefined
-): Map<string, ConfigValue> {
-  const entries = new Map<string, ConfigValue>();
+): Map<string, CodexConfigValue> {
+  const entries = new Map<string, CodexConfigValue>();
   if (launch !== undefined) {
     entries.set(ours, {
       // boxes: a box CLI reaches ours through the bridge; its credential stays on the host.
@@ -142,9 +131,8 @@ function codexServerOverrides(
     });
   }
   for (const name of deny) {
-    // Ours is never denied. Under `orquester` it replaces a user's same-named one (there is none:
-    // the session renamed ours when the config has one); a user's `orquester` beside ours, under its
-    // alternate name, is denied like any server when it points at this daemon.
+    // Ours is never denied. A user's `orquester` beside ours, which then has its alternate name, is
+    // denied like any server when it points at this daemon.
     if (name === ours || name.length === 0) continue;
     // A name the thread's config does not define gets a complete, disabled stub (a valid
     // transport, never contacted): `enabled = false` alone would fail the thread ("invalid
@@ -164,24 +152,23 @@ function codexThreadConfig(
   deny: readonly string[],
   ours: string,
   configured: ReadonlySet<string> | undefined,
-  extra?: ReadonlyMap<string, ConfigValue>
-): ThreadConfig {
+  extra?: ReadonlyMap<string, CodexConfigValue>
+): CodexThreadConfig {
   const entries = codexServerOverrides(launch, deny, ours, configured);
   // boxes: the bridged replacements of the thread's own servers; ours and a denial win a name.
   for (const [name, entry] of extra ?? []) {
     if (!entries.has(name)) entries.set(name, entry);
   }
   if ([...entries.keys()].some((name) => name.includes("."))) {
-    return entries.size === 0 ? {} : { mcp_servers: Object.fromEntries(entries) };
+    return { mcp_servers: Object.fromEntries(entries) };
   }
-  const config: ThreadConfig = {};
+  const config: CodexThreadConfig = {};
   for (const [name, entry] of entries) {
     // Only a bare `{enabled: false}` becomes the one dotted key; any other entry (boxes: a "Run
     // in box" server's `{env}` alone) is a table merged whole.
     const disableOnly = Object.keys(entry as object).length === 1 && (entry as { enabled?: unknown }).enabled === false;
-    const whole = (name === ours && launch !== undefined) || !disableOnly;
-    if (whole) config[`mcp_servers.${name}`] = entry;
-    else config[`mcp_servers.${name}.enabled`] = false;
+    if (disableOnly) config[`mcp_servers.${name}.enabled`] = false;
+    else config[`mcp_servers.${name}`] = entry;
   }
   return config;
 }
@@ -194,13 +181,13 @@ export function codexDenyConfig(
   deny: readonly string[] = [],
   ours = "",
   configured?: ReadonlySet<string>,
-  extra?: ReadonlyMap<string, ConfigValue>
-): ThreadConfig {
+  extra?: ReadonlyMap<string, CodexConfigValue>
+): CodexThreadConfig {
   return codexThreadConfig(undefined, deny, ours, configured, extra);
 }
 
 /** The thread `config` overrides that attach the server (and switch the denied ones off). Names an env var, never the credential. */
-export function codexSessionToolsConfig(launch: CodexSessionToolsLaunch, extra?: ReadonlyMap<string, ConfigValue>): ThreadConfig {
+export function codexSessionToolsConfig(launch: CodexSessionToolsLaunch, extra?: ReadonlyMap<string, CodexConfigValue>): CodexThreadConfig {
   return codexThreadConfig(launch, launch.deny ?? [], launch.serverName ?? SESSION_TOOLS_SERVER_NAME, launch.configured, extra);
 }
 
@@ -220,8 +207,8 @@ export function codexSessionToolsConfig(launch: CodexSessionToolsLaunch, extra?:
 export function codexBoxMcpOverrides(
   bridged: readonly { name: string; command: string; args: string[]; transport: "stdio" | "http" | "sse"; envKeys: readonly string[] }[],
   inBox: readonly { name: string; transport: "stdio" | "http" | "sse"; env?: Record<string, string>; headers?: Record<string, string> }[] = []
-): Map<string, ConfigValue> {
-  const entries = new Map<string, ConfigValue>();
+): Map<string, CodexConfigValue> {
+  const entries = new Map<string, CodexConfigValue>();
   for (const server of inBox) {
     const values = server.transport === "stdio" ? server.env : server.headers;
     if (values === undefined || Object.keys(values).length === 0) continue;

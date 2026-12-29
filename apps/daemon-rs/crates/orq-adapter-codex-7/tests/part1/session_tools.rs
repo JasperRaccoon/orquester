@@ -84,7 +84,7 @@ fn the_thread_config_switches_off_every_denied_server_never_our_own_name() {
     assert_eq!(config["mcp_servers.my-remote.enabled"], false);
     // Any character but `.` is fine in a dotted key (probed on 0.159.0).
     assert_eq!(config["mcp_servers.my remote.enabled"], false);
-    // `orquester` is ours: the thread entry already replaces a user's same-named one.
+    // `orquester` is ours here, and ours is never denied.
     assert_eq!(config.get("mcp_servers.orquester.enabled"), None);
     assert_ne!(config["mcp_servers.orquester"].get("enabled"), Some(&json!(false)), "the host server stays enabled");
 }

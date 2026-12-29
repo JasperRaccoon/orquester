@@ -44,7 +44,7 @@ describe("codex session tools — the builders", () => {
     assert.equal(config["mcp_servers.my-remote.enabled"], false);
     // Any character but `.` is fine in a dotted key (probed on 0.159.0).
     assert.equal(config["mcp_servers.my remote.enabled"], false);
-    // `orquester` is ours: the thread entry already replaces a user's same-named one.
+    // `orquester` is ours here, and ours is never denied.
     assert.equal(config["mcp_servers.orquester.enabled"], undefined);
     assert.ok(config["mcp_servers.orquester"] && (config["mcp_servers.orquester"] as { enabled?: boolean }).enabled !== false, "the host server stays enabled");
   });
