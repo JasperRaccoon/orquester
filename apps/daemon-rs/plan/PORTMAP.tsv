@@ -693,6 +693,7 @@ apps/daemon/src/boxes/providers/vm-common.ts	orq-boxes-providers-1	src/boxes/pro
 apps/daemon/src/boxes/providers/vultr.ts	orq-boxes-providers-1	src/boxes/providers/vultr.rs
 apps/daemon/src/boxes/temporary/index.ts	orq-boxes-providers-1	src/boxes/temporary/mod.rs
 apps/daemon/src/boxes/temporary/routes.ts	orq-boxes-providers-1	src/boxes/temporary/routes.rs
+apps/daemon/src/workflows/clock.ts	orq-workflows-1	src/workflows/clock.rs
 apps/daemon/src/workflows/contracts.ts	orq-workflows-1	src/workflows/contracts.rs
 apps/daemon/src/workflows/notifier.ts	orq-workflows-1	src/workflows/notifier.rs
 apps/daemon/src/workflows/projects.ts	orq-workflows-1	src/workflows/projects.rs

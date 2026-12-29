@@ -11,9 +11,10 @@
 //!   reads it back with the importer's safety rules.
 use super::errors::session_profile_errors as errors;
 use super::layout::{PROFILE_DIR_MODE, PROFILE_FILE_MODE};
+use crate::zip_records::{ZipEntryRecords, dos_date_time, u16_le, u32_le, zip_entry_records};
 use rt::date::Date;
-use rt::zlib::{ZlibOptions, crc32, deflate_raw_sync};
-use rt::{Error, fs, num, path, sort};
+use rt::zlib::{ZlibOptions, deflate_raw_sync};
+use rt::{fs, num, path, sort};
 
 /// What [`measure_tree`] refuses to go past.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -97,73 +98,18 @@ pub struct ZipEntry {
     pub mode: i64,
 }
 
-/// MS-DOS time and date of `when` (local time, 2-second resolution; 1980 at the earliest).
-fn dos_date_time(when: &Date) -> (u16, u16) {
-    let year = when.get_full_year().max(1980);
-    let time = (when.get_hours() << 11) | (when.get_minutes() << 5) | (when.get_seconds() / 2);
-    let date = ((year - 1980) << 9) | ((when.get_month() + 1) << 5) | when.get_date();
-    (time as u16, date as u16)
-}
-
-fn out_of_range(value: usize, max: u32) -> Error {
-    let message = format!("The value of \"value\" is out of range. It must be >= 0 and <= {max}. Received {value}");
-    Error::node("RangeError", "ERR_OUT_OF_RANGE", message)
-}
-fn u16_le(value: usize) -> rt::Result<[u8; 2]> {
-    u16::try_from(value).map(u16::to_le_bytes).map_err(|_| out_of_range(value, u16::MAX.into()))
-}
-fn u32_le(value: usize) -> rt::Result<[u8; 4]> {
-    u32::try_from(value).map(u32::to_le_bytes).map_err(|_| out_of_range(value, u32::MAX))
-}
-
 /// A `.zip` of `entries` (deflated; stored when that is not smaller), stamped `when` (local time; now when `None`). Regular files
 /// only; parents are implied. A `RangeError` past what the format's fields hold (65535 entries, 4 GiB).
 pub fn build_zip(entries: &[ZipEntry], when: Option<Date>) -> rt::Result<Vec<u8>> {
-    let (time, date) = dos_date_time(&when.unwrap_or_else(Date::now));
-    let (time, date) = (time.to_le_bytes(), date.to_le_bytes());
+    let stamp = dos_date_time(&when.unwrap_or_else(Date::now));
     let mut out: Vec<u8> = Vec::new();
     let mut directory: Vec<u8> = Vec::new();
     for entry in entries {
-        let offset = u32_le(out.len())?;
-        let name = entry.path.as_bytes();
-        let crc = crc32(&entry.data).to_le_bytes();
         let deflated = deflate_raw_sync(&entry.data, ZlibOptions::default())?;
-        let stored = deflated.len() >= entry.data.len();
-        let body = if stored { &entry.data } else { &deflated };
-        let method: [u8; 2] = if stored { [0, 0] } else { [8, 0] };
-        let (packed, size, name_length) = (u32_le(body.len())?, u32_le(entry.data.len())?, u16_le(name.len())?);
-        // UTF-8 names.
-        let flags = 0x0800_u16.to_le_bytes();
-        let version = 20_u16.to_le_bytes();
-
-        out.extend(0x0403_4b50_u32.to_le_bytes());
-        for field in [version, flags, method, time, date] {
-            out.extend(field);
-        }
-        for field in [crc, packed, size] {
-            out.extend(field);
-        }
-        out.extend(name_length);
-        out.extend([0; 2]);
-        out.extend_from_slice(name);
-        out.extend_from_slice(body);
-
-        directory.extend(0x0201_4b50_u32.to_le_bytes());
-        // Made by unix.
-        let made_by = ((3_u16 << 8) | 20).to_le_bytes();
-        for field in [made_by, version, flags, method, time, date] {
-            directory.extend(field);
-        }
-        for field in [crc, packed, size] {
-            directory.extend(field);
-        }
-        directory.extend(name_length);
-        // No extra field, comment, disk number or internal attributes.
-        directory.extend([0; 8]);
-        // A regular file.
-        directory.extend((((0o100_000 | (entry.mode & 0o777)) as u32) << 16).to_le_bytes());
-        directory.extend(offset);
-        directory.extend_from_slice(name);
+        let ZipEntryRecords { record, central } =
+            zip_entry_records(&entry.path, &entry.data, &deflated, out.len() as i64, stamp, entry.mode)?;
+        out.extend_from_slice(&record);
+        directory.extend_from_slice(&central);
     }
     let count = u16_le(entries.len())?;
     let (directory_size, directory_offset) = (u32_le(directory.len())?, u32_le(out.len())?);

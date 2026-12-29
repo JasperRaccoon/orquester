@@ -10,9 +10,10 @@
  *   export; `agent-profile/import/zip.ts` reads it back with the importer's safety rules.
  */
 
-import { crc32, deflateRawSync } from "node:zlib";
+import { deflateRawSync } from "node:zlib";
 import { chmod, lstat, readdir } from "node:fs/promises";
 import { join } from "node:path";
+import { dosDateTime, zipEntryRecords } from "../zip-records.ts";
 import { sessionProfileErrors as errors } from "./errors.ts";
 import { PROFILE_DIR_MODE, PROFILE_FILE_MODE } from "./layout.ts";
 
@@ -73,61 +74,17 @@ export interface ZipEntry {
   mode: number;
 }
 
-/** MS-DOS time and date of `when` (local time, 2-second resolution; 1980 at the earliest). */
-function dosDateTime(when: Date): { time: number; date: number } {
-  const year = Math.max(1980, when.getFullYear());
-  return {
-    time: (when.getHours() << 11) | (when.getMinutes() << 5) | Math.floor(when.getSeconds() / 2),
-    date: ((year - 1980) << 9) | ((when.getMonth() + 1) << 5) | when.getDate()
-  };
-}
-
 /** A `.zip` of `entries` (deflated; stored when that is not smaller). Regular files only; parents are implied. */
 export function buildZip(entries: readonly ZipEntry[], when: Date = new Date()): Buffer {
-  const { time, date } = dosDateTime(when);
-  const locals: Buffer[] = [];
+  const stamp = dosDateTime(when);
+  const records: Buffer[] = [];
   const centrals: Buffer[] = [];
   let offset = 0;
   for (const entry of entries) {
-    const name = Buffer.from(entry.path, "utf8");
-    const crc = crc32(entry.data) >>> 0;
-    const deflated = deflateRawSync(entry.data);
-    const stored = deflated.length >= entry.data.length;
-    const body = stored ? entry.data : deflated;
-    const method = stored ? 0 : 8;
-    const local = Buffer.alloc(30);
-    local.writeUInt32LE(0x04034b50, 0);
-    local.writeUInt16LE(20, 4);
-    local.writeUInt16LE(0x0800, 6); // UTF-8 names
-    local.writeUInt16LE(method, 8);
-    local.writeUInt16LE(time, 10);
-    local.writeUInt16LE(date, 12);
-    local.writeUInt32LE(crc, 14);
-    local.writeUInt32LE(body.length, 18);
-    local.writeUInt32LE(entry.data.length, 22);
-    local.writeUInt16LE(name.length, 26);
-    local.writeUInt16LE(0, 28);
-    const central = Buffer.alloc(46);
-    central.writeUInt32LE(0x02014b50, 0);
-    central.writeUInt16LE((3 << 8) | 20, 4); // made by unix
-    central.writeUInt16LE(20, 6);
-    central.writeUInt16LE(0x0800, 8);
-    central.writeUInt16LE(method, 10);
-    central.writeUInt16LE(time, 12);
-    central.writeUInt16LE(date, 14);
-    central.writeUInt32LE(crc, 16);
-    central.writeUInt32LE(body.length, 20);
-    central.writeUInt32LE(entry.data.length, 24);
-    central.writeUInt16LE(name.length, 28);
-    central.writeUInt16LE(0, 30);
-    central.writeUInt16LE(0, 32);
-    central.writeUInt16LE(0, 34);
-    central.writeUInt16LE(0, 36);
-    central.writeUInt32LE(((0o100000 | (entry.mode & 0o777)) << 16) >>> 0, 38); // a regular file
-    central.writeUInt32LE(offset, 42);
-    locals.push(local, name, body);
-    centrals.push(central, name);
-    offset += local.length + name.length + body.length;
+    const { record, central } = zipEntryRecords(entry.path, entry.data, deflateRawSync(entry.data), offset, stamp, entry.mode);
+    records.push(record);
+    centrals.push(central);
+    offset += record.length;
   }
   const directory = Buffer.concat(centrals);
   const end = Buffer.alloc(22);
@@ -136,5 +93,5 @@ export function buildZip(entries: readonly ZipEntry[], when: Date = new Date()):
   end.writeUInt16LE(entries.length, 10);
   end.writeUInt32LE(directory.length, 12);
   end.writeUInt32LE(offset, 16);
-  return Buffer.concat([...locals, directory, end]);
+  return Buffer.concat([...records, directory, end]);
 }
