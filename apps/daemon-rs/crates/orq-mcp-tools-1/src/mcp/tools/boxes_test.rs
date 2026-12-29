@@ -3,9 +3,9 @@ use super::boxes_family;
 use indexmap::IndexMap;
 use orq_api_5::api_pkg::{ApprovalPreviewSection, BoxArch, BoxState, SpendFamily, account_lend_routes, box_routes, temporary_box_routes};
 use orq_boxes_temporary_1::boxes::temporary::testing::box_summary;
-use orq_api_agent_chat_13::api_pkg::agent_chat::RuntimeMode;
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonMethod, DaemonRefusal, DaemonResponse};
 use orq_mcp_3::mcp::testing::FakeDaemonApi;
+use orq_mcp_catalog_1::mcp::catalog::approval_double::test_caller;
 use orq_mcp_catalog_1::mcp::catalog::contract::{ApprovalPreview, CallApproval, CallApprovalOutcome, CallContext, CallTurn, ScopeContext, ThreadCaller};
 use rt::abort::AbortController;
 use rt::{Result, json};
@@ -19,20 +19,12 @@ fn reply(body: Value) -> DaemonResponse {
 
 fn caller() -> ThreadCaller {
     ThreadCaller {
-        thread_id: "me".into(),
         title: "Game".into(),
         project_path: "/w/acme/game".into(),
         workspace: "acme".into(),
         cwd: "/w/acme/game/sub".into(),
-        box_paths: None,
-        project_box_id: None,
-        agent_id: json::from_value(json!("claude")).unwrap(),
         call_id: "c1".into(),
-        runtime_mode: RuntimeMode::FullAccess,
-        planning: false,
-        workflow_owned: false,
-        exchange: None,
-        delivered: None,
+        ..test_caller()
     }
 }
 

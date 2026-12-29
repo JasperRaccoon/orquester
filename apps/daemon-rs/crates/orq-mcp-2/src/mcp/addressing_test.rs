@@ -2,8 +2,8 @@
 use super::{CanonicalProject, FixedRoots, PathClass, ProjectRef, caller_host_path, canonical_project, classify_path, resolve_project};
 use orq_api_5::api_pkg::{BoxOs, box_path_map_for, host_to_box_path};
 use orq_api_agent_chat_13::api_pkg::agent_chat::RuntimeMode;
-use orq_config_3::config_pkg::AgentAdapterId;
 use orq_mcp_1::mcp::errors::ToolError;
+use orq_mcp_catalog_1::mcp::catalog::approval_double::test_caller;
 use orq_mcp_catalog_1::mcp::catalog::contract::ThreadCaller;
 use rt::fs::sync::{mkdir, symlink};
 use rt::fs::MkdirOptions;
@@ -47,20 +47,12 @@ async fn refusal(api: &FixedRoots, input: &str, caller: Option<&ThreadCaller>) -
 /// A chat in `project` whose CLI runs on the host.
 fn host_caller(project: &str) -> ThreadCaller {
     ThreadCaller {
-        thread_id: "me".into(),
-        title: "Me".into(),
         project_path: project.into(),
         workspace: "acme".into(),
         cwd: project.into(),
-        box_paths: None,
-        project_box_id: None,
-        agent_id: AgentAdapterId::Claude,
         call_id: "c1".into(),
         runtime_mode: RuntimeMode::Auto,
-        planning: false,
-        workflow_owned: false,
-        exchange: None,
-        delivered: None,
+        ..test_caller()
     }
 }
 

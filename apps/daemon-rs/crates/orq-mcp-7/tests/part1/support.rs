@@ -1,12 +1,10 @@
 //! What the TS tests of this group each declare for themselves: the calling chat, one call through the executor, and how a result, a
 //! card and the fake daemon's record are read.
 use mcp_sdk::types::CallToolResult;
-use orq_api_agent_chat_13::api_pkg::agent_chat::RuntimeMode;
-use orq_config_3::config_pkg::AgentAdapterId;
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonApi, DaemonMethod, DaemonResponse};
 use orq_mcp_3::mcp::testing::{FakeDaemonApi, ResponderCall};
 use orq_mcp_7::mcp::executor::{CallEnv, ExecutorDeps, ToolCall, execute_tool_call};
-use orq_mcp_catalog_1::mcp::catalog::approval_double::FakeApprovalPort;
+use orq_mcp_catalog_1::mcp::catalog::approval_double::{FakeApprovalPort, test_caller};
 use orq_mcp_catalog_1::mcp::catalog::contract::{
     AnyOrquesterTool, ApprovalPort, ApprovalRequest, CallContext, CallTurn, ScopeContext, ThreadCaller, ToolCaller,
 };
@@ -34,20 +32,10 @@ macro_rules! assert_matches_re {
 /// A Claude chat `me` of `project` (`<root>/<workspace>/<name>`), in Full access.
 pub fn chat_of(project: &str) -> ThreadCaller {
     ThreadCaller {
-        thread_id: "me".into(),
-        title: "Me".into(),
         project_path: project.into(),
         workspace: project.rsplit('/').nth(1).unwrap_or_default().into(),
         cwd: if project.is_empty() { "/".into() } else { project.into() },
-        box_paths: None,
-        project_box_id: None,
-        agent_id: AgentAdapterId::Claude,
-        call_id: "call-1".into(),
-        runtime_mode: RuntimeMode::FullAccess,
-        planning: false,
-        workflow_owned: false,
-        exchange: None,
-        delivered: None,
+        ..test_caller()
     }
 }
 

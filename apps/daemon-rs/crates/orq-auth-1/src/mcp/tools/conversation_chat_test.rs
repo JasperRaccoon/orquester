@@ -20,7 +20,7 @@ use orq_contracts_1::mcp::daemon_api_contract::{DaemonChatBox, DaemonMethod, Dae
 use orq_mcp_3::mcp::fixtures::{chat_summary, head, message, snapshot, stamp, turn};
 use orq_mcp_3::mcp::testing::{FakeDaemonApi, bus_event};
 use orq_mcp_7::mcp::executor::{CallEnv, ExecutorDeps, ToolCall, execute_tool_call};
-use orq_mcp_catalog_1::mcp::catalog::approval_double::FakeApprovalPort;
+use orq_mcp_catalog_1::mcp::catalog::approval_double::{FakeApprovalPort, test_caller};
 use orq_mcp_catalog_1::mcp::catalog::contract::{
     ApprovalOutcome, Audience, CallContext, CallTurn, CallerExchange, ScopeContext, ThreadCaller, ToolCaller,
 };
@@ -115,20 +115,12 @@ impl World {
 
     fn caller(&self) -> ThreadCaller {
         ThreadCaller {
-            thread_id: "me".into(),
             title: "Implement auth".into(),
             project_path: self.own.clone(),
             workspace: "jaspersito".into(),
             cwd: self.own.clone(),
-            box_paths: None,
-            project_box_id: None,
-            agent_id: AgentAdapterId::Claude,
             call_id: format!("call-{}", rt::crypto::random_uuid()),
-            runtime_mode: RuntimeMode::FullAccess,
-            planning: false,
-            workflow_owned: false,
-            exchange: None,
-            delivered: None,
+            ..test_caller()
         }
     }
 }

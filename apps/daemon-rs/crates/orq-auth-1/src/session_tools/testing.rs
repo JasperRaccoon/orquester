@@ -9,6 +9,7 @@ use orq_api_agent_chat_13::api_pkg::agent_chat::RuntimeMode;
 use orq_config_3::config_pkg::AgentAdapterId;
 use orq_contracts_1::mcp::daemon_api_contract::DaemonApi;
 use orq_mcp_7::mcp::executor::{CallEnv, ExecutorDeps, ToolCall, execute_tool_call};
+use orq_mcp_catalog_1::mcp::catalog::approval_double::test_caller;
 use orq_mcp_catalog_1::mcp::catalog::contract::{
     AnyOrquesterTool, Audience, CallContext, MUTATING, NowFn, OrquesterTool, READ_ONLY, RunFn, ScopeClaim, ScopeReads, ThreadCaller, Tier, ToolAnnotations,
     ToolArgs, ToolCaller, ToolRunResult, ToolSpec, ToolsetId, define_tool,
@@ -196,17 +197,12 @@ pub async fn execute_test_chat_call(tools: &[AnyOrquesterTool], call: ToolCall, 
         thread_id: ctx.thread_id,
         title: String::new(),
         project_path: ctx.project_path,
-        workspace: String::new(),
         cwd: ctx.cwd,
-        box_paths: None,
-        project_box_id: None,
         agent_id: ctx.agent_id,
         call_id: ctx.call_id,
         runtime_mode: RuntimeMode::ApprovalRequired,
-        planning: false,
-        workflow_owned: false,
-        exchange: None,
         delivered: ctx.delivered,
+        ..test_caller()
     };
     let deps = ExecutorDeps {
         lookup: Some(Rc::new(move |name, audience| by_name.get(name).filter(|_| audience == Audience::Chat).cloned())),

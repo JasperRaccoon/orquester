@@ -12,11 +12,11 @@ use indexmap::IndexMap;
 use mcp_sdk::types::CallToolResult;
 use orq_api_5::api_pkg::{PatchEnvironment, Workflow, apply_workflow_patch, create_workflow_from_request};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{RuntimeMode, TOOL_APPROVAL_EVENT_TYPE, agent_chat_routes};
-use orq_config_3::config_pkg::AgentAdapterId;
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonMethod, DaemonResponse};
 use orq_mcp_3::mcp::fixtures::{head, snapshot};
 use orq_mcp_3::mcp::testing::{FakeDaemonApi, ServeWorkflowReferencesOptions, serve_workflow_references};
 use orq_mcp_7::mcp::executor::{CallEnv, ExecutorDeps, ToolCall, execute_tool_call, executor_ports};
+use orq_mcp_catalog_1::mcp::catalog::approval_double::test_caller;
 use orq_mcp_catalog_1::mcp::catalog::contract::{ThreadCaller, ToolCaller};
 use orq_workflows_1::workflows::reference_index::{ReferenceIndexSource, WorkflowReferenceIndex, callers_key};
 use rt::abort::AbortSignal;
@@ -255,20 +255,12 @@ impl Rig {
     }
     fn caller(&self) -> ThreadCaller {
         ThreadCaller {
-            thread_id: "me".into(),
             title: "Automate".into(),
             project_path: self.own.clone(),
             workspace: "acme".into(),
             cwd: self.own.clone(),
-            box_paths: None,
-            project_box_id: None,
-            agent_id: AgentAdapterId::Claude,
             call_id: "c".into(),
-            runtime_mode: RuntimeMode::FullAccess,
-            planning: false,
-            workflow_owned: false,
-            exchange: None,
-            delivered: None,
+            ..test_caller()
         }
     }
     /// The REAL catalog lookup; the ports are the ones `connect_executor` set.

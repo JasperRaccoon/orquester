@@ -3,6 +3,7 @@
 use orq_api_5::api_pkg::{AgentRuntimeMode, ApprovalPreviewSection};
 use orq_contracts_1::mcp::daemon_api_contract::DaemonResponse;
 use orq_mcp_3::mcp::testing::FakeDaemonApi;
+use orq_mcp_catalog_1::mcp::catalog::approval_double::test_caller;
 use orq_mcp_catalog_1::mcp::catalog::contract::{
     AnyOrquesterTool, ApprovalPreview, CallApproval, CallApprovalOutcome, CallContext, CallTurn, ScopeClaim, ScopeContext, ThreadCaller, Tier, ToolCaller,
 };
@@ -50,20 +51,12 @@ impl Rig {
     pub fn chat(&self, project: &str) -> ThreadCaller {
         let path = format!("{}/{project}", self.root);
         ThreadCaller {
-            thread_id: "me".into(),
             title: "Game".into(),
             project_path: path.clone(),
             workspace: project.split('/').next().unwrap().into(),
             cwd: path,
-            box_paths: None,
-            project_box_id: None,
-            agent_id: json::from_value("claude".into()).unwrap(),
             call_id: "c1".into(),
-            runtime_mode: AgentRuntimeMode::FullAccess,
-            planning: false,
-            workflow_owned: false,
-            exchange: None,
-            delivered: None,
+            ..test_caller()
         }
     }
 

@@ -7,10 +7,10 @@ use orq_api_agent_chat_13::api_pkg::agent_chat::{
     ChatImageMimeType, MAX_TURN_IMAGE_BYTES, RuntimeMode, SniffedChatImage, agent_chat_routes, bound_session_tool_data,
     session_tool_marked_data, sniff_chat_image,
 };
-use orq_config_3::config_pkg::AgentAdapterId;
 use orq_contracts_1::mcp::daemon_api_contract::{BoxChatFile, ChatImageRoots, DaemonMethod, DaemonRefusal, DaemonResponse};
 use orq_mcp_1::mcp::errors::ToolError;
 use orq_mcp_3::mcp::testing::FakeDaemonApi;
+use orq_mcp_catalog_1::mcp::catalog::approval_double::test_caller;
 use orq_mcp_catalog_1::mcp::catalog::contract::{ThreadCaller, ToolCaller};
 use rt::fs::{MkdirOptions, sync};
 use rt::path::join;
@@ -98,18 +98,8 @@ fn chat_caller() -> ThreadCaller {
     ThreadCaller {
         thread_id: THREAD.into(),
         title: "Chat".into(),
-        project_path: String::new(),
-        workspace: String::new(),
-        cwd: "/".into(),
-        box_paths: None,
-        project_box_id: None,
-        agent_id: AgentAdapterId::Claude,
-        call_id: "call-1".into(),
         runtime_mode: RuntimeMode::ApprovalRequired,
-        planning: false,
-        workflow_owned: false,
-        exchange: None,
-        delivered: None,
+        ..test_caller()
     }
 }
 

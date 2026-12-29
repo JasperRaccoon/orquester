@@ -3,6 +3,7 @@ pub use fastify::Inject;
 pub use orq_adapter_codex_7::workflows::testing::daemon_harness::{BootOptions, Booted, TempAppdir, boot, run_finished, temp_appdir, wait_for_file_state};
 use orq_api_5::api_pkg::{AgentAccountAgent, UsageResponse};
 pub use orq_config_3::config_pkg::workflow_runs_dir;
+use orq_mcp_catalog_1::mcp::catalog::approval_double::test_caller;
 use orq_mcp_catalog_1::mcp::catalog::contract::ThreadCaller;
 use orq_workflows_1::workflows::contracts::Clock;
 use orq_workflows_3::workflows::factory::{RealClockGuard, mock_real_clock};
@@ -192,17 +193,8 @@ pub fn thread_caller(thread_id: &str, title: &str, runtime_mode: &str) -> Thread
     ThreadCaller {
         thread_id: thread_id.into(),
         title: title.into(),
-        project_path: String::new(),
-        workspace: String::new(),
-        cwd: "/".into(),
-        box_paths: None,
-        project_box_id: None,
-        agent_id: rt::json::from_value(json!("claude")).unwrap(),
         call_id: format!("call-{thread_id}"),
         runtime_mode: rt::json::from_value(json!(runtime_mode)).unwrap(),
-        planning: false,
-        workflow_owned: false,
-        exchange: None,
-        delivered: None,
+        ..test_caller()
     }
 }

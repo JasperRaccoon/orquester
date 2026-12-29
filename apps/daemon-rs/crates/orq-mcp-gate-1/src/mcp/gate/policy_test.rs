@@ -1,7 +1,7 @@
 //! Port of apps/daemon/src/mcp/gate/policy.test.ts
 use super::{GateCard, GateDecision, GateDenyCode, GateFacts, GateInput, GateTarget, GateWorkspaceTarget, TargetClass, gate};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{RUNTIME_MODES, RuntimeMode};
-use orq_config_3::config_pkg::AgentAdapterId;
+use orq_mcp_catalog_1::mcp::catalog::approval_double::test_caller;
 use orq_mcp_catalog_1::mcp::catalog::contract::{AdminFamily, ApprovalKind, ScopeClaim, ScopeReads, ScopeSelf, ThreadCaller, Tier};
 
 const FULL: RuntimeMode = RuntimeMode::FullAccess;
@@ -25,20 +25,12 @@ fn all_targets() -> [(&'static str, Vec<GateTarget>); 4] {
 
 fn caller() -> ThreadCaller {
     ThreadCaller {
-        thread_id: "me".into(),
-        title: "Me".into(),
         project_path: "/w/acme/api".into(),
         workspace: "acme".into(),
         cwd: "/w/acme/api".into(),
-        box_paths: None,
-        project_box_id: None,
-        agent_id: AgentAdapterId::Claude,
         call_id: "c".into(),
         runtime_mode: RuntimeMode::ApprovalRequired,
-        planning: false,
-        workflow_owned: false,
-        exchange: None,
-        delivered: None,
+        ..test_caller()
     }
 }
 fn in_mode(runtime_mode: RuntimeMode) -> ThreadCaller {

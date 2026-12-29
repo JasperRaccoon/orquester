@@ -8,14 +8,14 @@
 //! - a `/goal` the host runs (Codex) is answered to an external call in either reply mode.
 use super::{create_session_tool, send_message_tool};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
-    HistoryCursor, RuntimeMode, ThreadItem, ThreadMessageRole, agent_chat_routes, encode_history_cursor,
+    HistoryCursor, ThreadItem, ThreadMessageRole, agent_chat_routes, encode_history_cursor,
 };
-use orq_config_3::config_pkg::AgentAdapterId;
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonApi, DaemonMethod, DaemonResponse, UploadAttachmentResponse};
 use orq_mcp_1::mcp::errors::ToolError;
 use orq_mcp_1::mcp::result::result_bytes;
 use orq_mcp_3::mcp::fixtures::{self, WF, chat_summary, shell_summary, stamp, workflow_roster};
 use orq_mcp_3::mcp::testing::{FakeDaemonApi, bus_event};
+use orq_mcp_catalog_1::mcp::catalog::approval_double::test_caller;
 use orq_mcp_catalog_1::mcp::catalog::contract::{AnyOrquesterTool, CallContext, CallTurn, NowFn, ScopeContext, ThreadCaller, ToolCaller};
 use orq_mcp_tools_3::mcp::tools::sessions::sessions_family;
 use rt::abort::{AbortController, AbortSignal};
@@ -198,20 +198,9 @@ impl ToolContext {
     /// An old host's `thread_send {wait: true}`: a chat caller in Full access, the alias's old semantics.
     fn legacy_wait(&self) -> CallContext {
         let caller = ThreadCaller {
-            thread_id: "me".into(),
             title: "Old host chat".into(),
-            project_path: String::new(),
-            workspace: String::new(),
             cwd: "/tmp".into(),
-            box_paths: None,
-            project_box_id: None,
-            agent_id: AgentAdapterId::Claude,
-            call_id: "call-1".into(),
-            runtime_mode: RuntimeMode::FullAccess,
-            planning: false,
-            workflow_owned: false,
-            exchange: None,
-            delivered: None,
+            ..test_caller()
         };
         CallContext { legacy_alias: Some("thread_send".into()), ..self.call(caller.into()) }
     }

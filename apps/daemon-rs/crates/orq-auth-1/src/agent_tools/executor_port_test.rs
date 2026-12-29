@@ -6,11 +6,11 @@ use super::approval_port::{AgentToolsRuntime, AgentToolsRuntimeDeps, AgentToolsT
 use mcp_sdk::types::CallToolResult;
 use orq_api_5::api_pkg::{AgentToolGrant, ApprovalFamily, ApprovalKind, GrantScope, ToolApprovalScope};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{TOOL_APPROVAL_EVENT_TYPE, ToolApprovalAnswerResponse, agent_chat_routes};
-use orq_config_3::config_pkg::AgentAdapterId;
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonMethod, DaemonResponse};
 use orq_mcp_3::mcp::fixtures::{head, snapshot};
 use orq_mcp_3::mcp::testing::FakeDaemonApi;
 use orq_mcp_7::mcp::executor::{CallEnv, ExecutorDeps, ToolCall, execute_tool_call, executor_ports};
+use orq_mcp_catalog_1::mcp::catalog::approval_double::test_caller;
 use orq_mcp_catalog_1::mcp::catalog::contract::{
     AdminFamily, AnyOrquesterTool, ApprovalCancelReason, ApprovalOutcome, ApprovalPort, ApprovalPreview, ApprovalRequest, Audience, CallApproval,
     CallApprovalOutcome, MUTATING, OrquesterTool, ScopeClaim, ScopeReads, ThreadCaller, Tier, ToolArgs, ToolCaller, ToolSpec, ToolsetId, define_tool,
@@ -208,20 +208,12 @@ impl Rig {
     /// The deps carry no ports: the executor reads the ones `connect_executor` set, as in production.
     fn call_with(&self, name: &str, arguments: Value) -> Promise<CallToolResult> {
         let caller = ThreadCaller {
-            thread_id: "me".into(),
             title: "Implement auth".into(),
             project_path: self.own.clone(),
             workspace: "acme".into(),
             cwd: self.own.clone(),
-            box_paths: None,
-            project_box_id: None,
-            agent_id: AgentAdapterId::Claude,
             call_id: "c".into(),
-            runtime_mode: orq_api_agent_chat_13::api_pkg::agent_chat::RuntimeMode::FullAccess,
-            planning: false,
-            workflow_owned: false,
-            exchange: None,
-            delivered: None,
+            ..test_caller()
         };
         let (tools, refresh) = (self.tools.clone(), self.refresh.clone());
         let deps = ExecutorDeps {
