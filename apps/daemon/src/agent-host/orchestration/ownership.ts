@@ -22,6 +22,7 @@
  * ({@link onSettled}).
  */
 
+import { asRecord } from "@orquester/config/json";
 import { AgentChatCommandError } from "./errors.ts";
 
 /** A thread id as the host's routes, its foreign-threads file and its store take it: a directory name, never a path. */
@@ -32,11 +33,7 @@ export const THREAD_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
  * that cannot tell which threads another host serves must not boot and guess.
  */
 export function parseForeignThreadsFile(raw: string): string[] {
-  const parsed = JSON.parse(raw) as unknown;
-  const threadIds =
-    parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)
-      ? (parsed as { threadIds?: unknown }).threadIds
-      : undefined;
+  const threadIds = asRecord(JSON.parse(raw))?.threadIds;
   if (!Array.isArray(threadIds) || !threadIds.every((id) => typeof id === "string" && THREAD_ID_PATTERN.test(id))) {
     throw new Error('The foreign-threads file must be { "threadIds": [<thread id>, …] }.');
   }

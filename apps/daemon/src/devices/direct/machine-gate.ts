@@ -27,6 +27,7 @@ import { posix } from "node:path";
 import timers from "node:timers/promises";
 
 import type { MachineProblem } from "@orquester/api";
+import { asRecord } from "@orquester/config/json";
 
 import { BOX_DISCONNECTED } from "../../boxes/client/mux.ts";
 import type { BoxConnection, BoxHostForward } from "../../boxes/contracts.ts";
@@ -145,8 +146,7 @@ async function readText(link: BoxConnection, path: string): Promise<string | nul
 function parseJson(text: string | null): Record<string, unknown> | null {
   if (!text) return null;
   try {
-    const value: unknown = JSON.parse(text);
-    return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
+    return asRecord(JSON.parse(text));
   } catch {
     return null;
   }

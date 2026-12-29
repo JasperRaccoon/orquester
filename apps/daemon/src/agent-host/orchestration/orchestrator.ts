@@ -323,6 +323,7 @@ import {
   type ResolvedForkCut
 } from "./fork.ts";
 import type { ForkHandoffRecord } from "@orquester/config";
+import { asRecord, isRecord } from "@orquester/config/json";
 import {
   createThreadOwnership,
   guardThreadWrites,
@@ -695,11 +696,7 @@ const HOST_CLOSED_REQUESTS_LIMIT = 256;
 
 /** A question's answers that answer nothing: none at all, or an empty record. */
 function isUnanswered(answers: unknown): boolean {
-  return (
-    answers === undefined ||
-    answers === null ||
-    (typeof answers === "object" && !Array.isArray(answers) && Object.keys(answers).length === 0)
-  );
+  return answers === undefined || answers === null || (isRecord(answers) && Object.keys(answers).length === 0);
 }
 
 const HEAD_SAVE_EVENT_INTERVAL = 50;
@@ -9820,11 +9817,10 @@ function advanceLogDerived(from: LogDerived, events: readonly DomainEvent[]): Lo
  * snapshot is not used at all rather than half-trusted.
  */
 function parseLogDerived(extras: unknown): LogDerived | null {
-  if (extras === null || typeof extras !== "object" || Array.isArray(extras)) {
+  if (!isRecord(extras)) {
     return null;
   }
-  const record = extras as Record<string, unknown>;
-  const { revertedTo, titleManual } = record;
+  const { revertedTo, titleManual } = extras;
   if (typeof titleManual !== "boolean") {
     return null;
   }
@@ -10549,7 +10545,7 @@ interface ForkedReferences {
 function withForkedReferences(event: RuntimeEvent, lent: ForkedReferences): RuntimeEvent {
   if ((lent.apps.size === 0 && lent.images.size === 0) || event.type !== "item.completed" || event.itemId === undefined) return event;
   const data = event.payload.data;
-  const record = data !== null && typeof data === "object" && !Array.isArray(data) ? (data as Record<string, unknown>) : {};
+  const record = asRecord(data) ?? {};
   const mcpApp = lent.apps.get(event.itemId);
   if (mcpApp !== undefined) {
     if ("mcpApp" in record) return event;

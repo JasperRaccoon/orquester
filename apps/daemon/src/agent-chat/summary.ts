@@ -39,6 +39,7 @@ import type {
   TurnTokenUsage
 } from "@orquester/api/agent-chat";
 import { parseAgentGoal, parseDelegateView, SETTLED_TURN_STATES } from "@orquester/api/agent-chat";
+import { asRecord, recordOrUndefined } from "@orquester/config/json";
 import {
   agentHostExtraRoutes,
   type AgentHostPendingRequest,
@@ -743,8 +744,8 @@ export function sanitizeUsageLimitNotice(value: unknown): ThreadUsageLimitNotice
   if (!value || typeof value !== "object" || !("usageLimit" in value)) return undefined;
   const raw = (value as { usageLimit?: unknown }).usageLimit;
   if (raw === undefined) return undefined;
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
-  const row = raw as Record<string, unknown>;
+  const row = asRecord(raw);
+  if (row === null) return null;
   if (typeof row.activityId !== "string" || row.activityId.length === 0 || row.activityId.length > 200) return null;
   if (row.turnId !== null && (typeof row.turnId !== "string" || row.turnId.length === 0 || row.turnId.length > 200)) return null;
   if (typeof row.at !== "string" || !Number.isFinite(Date.parse(row.at))) return null;
@@ -770,8 +771,8 @@ export function sanitizeIdleCompactionCandidate(value: unknown): IdleCompactionC
   if (!value || typeof value !== "object" || !("idleCompaction" in value)) return undefined;
   const raw = (value as { idleCompaction?: unknown }).idleCompaction;
   if (raw === undefined) return undefined;
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
-  const row = raw as Record<string, unknown>;
+  const row = asRecord(raw);
+  if (row === null) return null;
   if (typeof row.turnId !== "string" || row.turnId.length === 0 || row.turnId.length > 200) return null;
   if (typeof row.usedTokens !== "number" || !Number.isFinite(row.usedTokens) || row.usedTokens < 0) return null;
   if (typeof row.promptCacheExpiresAt !== "string" || !Number.isFinite(Date.parse(row.promptCacheExpiresAt))) return null;
@@ -847,7 +848,7 @@ function sanitizeFields(value: unknown): AgentChatSessionSummaryFields {
 /** `latestTurn.tokenUsage`, or `undefined` when the host sent none that is an object. */
 function sanitizeTurnUsage(value: unknown): TurnTokenUsage | undefined {
   const usage = (value as { latestTurn?: { tokenUsage?: unknown } | null } | null)?.latestTurn?.tokenUsage;
-  return usage && typeof usage === "object" && !Array.isArray(usage) ? (usage as TurnTokenUsage) : undefined;
+  return recordOrUndefined(usage) as TurnTokenUsage | undefined;
 }
 
 /**

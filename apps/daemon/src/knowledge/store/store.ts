@@ -33,6 +33,7 @@ import {
   serializeKnowledgeCollectionsFile,
   KNOWLEDGE_ENTRY_LINK_CONTEXT_KEY
 } from "@orquester/config";
+import { asRecord } from "@orquester/config/json";
 import type { KnowledgeEntryChange, KnowledgeStorePort } from "../ports.ts";
 import { parseEntryFile, renderMykgInput, serializeEntryFile } from "./entry-file.ts";
 import { KnowledgeError, type KnowledgeLogger, notifyListeners } from "./errors.ts";
@@ -925,7 +926,7 @@ export class KnowledgeStore implements KnowledgeStorePort {
     const text = await readTextOrNull(this.collectionsPath);
     if (text === null) return;
     const raw = jsonOrUndefined(text);
-    const version = raw !== null && typeof raw === "object" && !Array.isArray(raw) ? (raw as { version?: unknown }).version : undefined;
+    const version = asRecord(raw)?.version;
     if (typeof version === "number" && version > 1) {
       // Not damage: a newer build's format. Moving it aside would let the next write replace it.
       this.collectionsReadOnly = `collections.json was written by a newer version of Orquester (version ${version}); collections can't be changed until Orquester is updated.`;

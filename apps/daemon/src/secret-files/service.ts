@@ -83,6 +83,7 @@ import {
 } from "@orquester/api";
 import type { CallerPrincipal } from "@orquester/api/agent-chat";
 import { isValidName } from "@orquester/config";
+import { asRecord, isRecord } from "@orquester/config/json";
 import {
   CloneFileError,
   type CloneFileRead,
@@ -370,14 +371,13 @@ function pathListOf(value: unknown, field: string): string[] | undefined {
 }
 
 function sourceOf(value: unknown): SecretFileSource {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) throw invalid("Each file needs a source.");
-  const record = value as Record<string, unknown>;
-  if (record.merge === true) {
-    if (typeof record.primary !== "string" || record.primary.length === 0) throw invalid("A merged source needs a primary project.");
-    return { merge: true, primary: record.primary };
+  if (!isRecord(value)) throw invalid("Each file needs a source.");
+  if (value.merge === true) {
+    if (typeof value.primary !== "string" || value.primary.length === 0) throw invalid("A merged source needs a primary project.");
+    return { merge: true, primary: value.primary };
   }
-  if (typeof record.projectPath !== "string" || record.projectPath.length === 0) throw invalid("A source needs a project.");
-  return { projectPath: record.projectPath };
+  if (typeof value.projectPath !== "string" || value.projectPath.length === 0) throw invalid("A source needs a project.");
+  return { projectPath: value.projectPath };
 }
 
 function fileSourcesOf(value: unknown, field: string, required: boolean): Array<{ path: string; source: SecretFileSource }> | undefined {
@@ -385,17 +385,16 @@ function fileSourcesOf(value: unknown, field: string, required: boolean): Array<
   if (!Array.isArray(value) || value.length > LIST_MAX) throw invalid(`${field} must be a list of at most ${LIST_MAX} files.`);
   const seen = new Set<string>();
   return value.map((entry: unknown) => {
-    if (typeof entry !== "object" || entry === null || Array.isArray(entry)) throw invalid(`Each entry of ${field} needs a path and a source.`);
-    const record = entry as Record<string, unknown>;
-    const path = newPathOf(record.path);
+    if (!isRecord(entry)) throw invalid(`Each entry of ${field} needs a path and a source.`);
+    const path = newPathOf(entry.path);
     if (seen.has(path)) throw invalid(`${path} is listed twice.`);
     seen.add(path);
-    return { path, source: sourceOf(record.source) };
+    return { path, source: sourceOf(entry.source) };
   });
 }
 
 function bodyOf(body: unknown): Record<string, unknown> {
-  return typeof body === "object" && body !== null && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
+  return asRecord(body) ?? {};
 }
 
 function disjoint(lists: Array<readonly string[] | undefined>): void {
@@ -411,8 +410,8 @@ function disjoint(lists: Array<readonly string[] | undefined>): void {
 /** `SecretFilesCloneRequest.expect`: path → the content token the caller saw (null: no copy). */
 function expectOf(value: unknown): Map<string, string | null> | undefined {
   if (value === undefined) return undefined;
-  if (typeof value !== "object" || value === null || Array.isArray(value)) throw invalid("expect must map file paths to content tokens.");
-  const entries = Object.entries(value as Record<string, unknown>);
+  if (!isRecord(value)) throw invalid("expect must map file paths to content tokens.");
+  const entries = Object.entries(value);
   if (entries.length > LIST_MAX) throw invalid(`expect may name at most ${LIST_MAX} files.`);
   const out = new Map<string, string | null>();
   for (const [path, token] of entries) {

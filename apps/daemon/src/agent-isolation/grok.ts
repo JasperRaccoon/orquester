@@ -25,6 +25,7 @@
 import { lstat, readdir, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { stringify } from "@decimalturn/toml-patch";
+import { asRecord, isRecord } from "@orquester/config/json";
 import { cliOutput } from "./cli-output.ts";
 import { grokRuntimeConfig } from "./runtime-settings.ts";
 
@@ -173,10 +174,10 @@ export function parsePluginNames(stdout: string): GrokPluginNamesResult {
   } catch {
     return { ok: false, error: "grok inspect --json did not print JSON" };
   }
-  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+  if (!isRecord(parsed)) {
     return { ok: false, error: "grok inspect --json did not print an object" };
   }
-  const plugins = (parsed as Doc).plugins;
+  const plugins = parsed.plugins;
   if (plugins === undefined) {
     return { ok: true, names: [] };
   }
@@ -219,8 +220,7 @@ export interface GrokProfileConfigInput {
  */
 function grokProfileConfig(input: GrokProfileConfigInput): Doc {
   const doc = grokRuntimeConfig(input.carriedOver);
-  const cli = typeof doc.cli === "object" && doc.cli !== null && !Array.isArray(doc.cli) ? (doc.cli as Doc) : {};
-  doc.cli = { ...cli, auto_update: false, use_leader: false };
+  doc.cli = { ...asRecord(doc.cli), auto_update: false, use_leader: false };
   const claude: Doc = {};
   const cursor: Doc = {};
   for (const cell of GROK_COMPAT_CELLS) {

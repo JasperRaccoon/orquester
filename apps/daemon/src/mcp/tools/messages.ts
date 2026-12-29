@@ -19,6 +19,7 @@ import { findAgent, findModel, loadAgents, resolveModelSelection, supportsFrom, 
 import { resolveProfileArg } from "../profiles.ts";
 import { callerHostPath, canonicalProject, realPathInSandbox, resolveProject } from "../addressing.ts";
 import { assertInsideFsRoot, FsSandboxError } from "@orquester/config/fs";
+import { asRecord } from "@orquester/config/json";
 import { attachmentInputSchema, MAX_ATTACHMENTS, uploadInlineAttachments, type AttachmentInput } from "../attachments.ts";
 import type { DaemonApi } from "../daemon-api.ts";
 import { expectOk, ToolError } from "../errors.ts";
@@ -1043,8 +1044,7 @@ async function createExternal(args: CreateArgs, ctx: CallContext): Promise<Recor
 /** A failure after the tab exists: the error names it, so the caller does not open a second one. */
 function createdButFailed(sessionId: string, what: string, error: unknown, advice: string): ToolError {
   const failure = toSafeToolError(error).structuredContent as { code: string; message: string; detail?: unknown };
-  const detail = failure.detail !== null && typeof failure.detail === "object" && !Array.isArray(failure.detail) ? (failure.detail as Record<string, unknown>) : {};
-  return new ToolError(failure.code, `Session ${sessionId} was created but ${what}: ${failure.message}${advice ? ` ${advice}` : ""}`, { ...detail, sessionId, created: true });
+  return new ToolError(failure.code, `Session ${sessionId} was created but ${what}: ${failure.message}${advice ? ` ${advice}` : ""}`, { ...asRecord(failure.detail), sessionId, created: true });
 }
 
 /**

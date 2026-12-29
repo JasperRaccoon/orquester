@@ -69,7 +69,7 @@ import type {
 } from "@orquester/api/agent-chat";
 import { SESSION_TOOLS_SERVER_NAME, isSessionToolsServerName } from "@orquester/api/agent-chat";
 
-import { isRecord } from "@orquester/config/json";
+import { asRecord, isRecord } from "@orquester/config/json";
 
 import { errorText, tomlErrorText } from "../../../error-text.ts";
 import type {
@@ -233,9 +233,8 @@ function redactCodexAuthFrame(frame: unknown): unknown {
   const record = frame as Record<string, unknown>;
   let out: Record<string, unknown> | null = null;
   for (const section of ["params", "result"] as const) {
-    const value = record[section];
-    if (typeof value !== "object" || value === null || Array.isArray(value)) continue;
-    const fields = value as Record<string, unknown>;
+    const fields = record[section];
+    if (!isRecord(fields)) continue;
     if (!CODEX_AUTH_FRAME_FIELDS.some((field) => typeof fields[field] === "string")) continue;
     const scrubbed = { ...fields };
     for (const field of CODEX_AUTH_FRAME_FIELDS) {
@@ -1834,7 +1833,7 @@ export class CodexSession {
     }
     try {
       const servers = (parseToml(text) as { mcp_servers?: unknown }).mcp_servers;
-      return typeof servers === "object" && servers !== null && !Array.isArray(servers) ? (servers as Record<string, unknown>) : {};
+      return asRecord(servers) ?? {};
     } catch (error) {
       this.options.context.logger.warn("codex: this account's config.toml does not parse; the box's MCP server definitions are used", {
         threadId: this.threadId,
@@ -3502,11 +3501,7 @@ function describeElicitation(
 function readMetaRecord(
   params: CodexProtocol.v2.McpServerElicitationRequestParams
 ): Record<string, unknown> | null {
-  const meta = (params as { _meta?: unknown })._meta;
-  if (typeof meta !== "object" || meta === null || Array.isArray(meta)) {
-    return null;
-  }
-  return meta as Record<string, unknown>;
+  return asRecord((params as { _meta?: unknown })._meta);
 }
 
 function requestedSchemaIsEmpty(
@@ -3620,10 +3615,7 @@ function withMcpApp(itemId: string, mcpApp: McpAppReference): (draft: RuntimeEve
 
 /** A Codex `Tool` as the host's MCP Apps checks read it. */
 function adapterMcpTool(tool: CodexProtocol.Tool): AdapterMcpTool {
-  const annotations =
-    tool.annotations !== null && typeof tool.annotations === "object" && !Array.isArray(tool.annotations)
-      ? (tool.annotations as Record<string, unknown>)
-      : {};
+  const annotations = asRecord(tool.annotations) ?? {};
   const title = typeof tool.title === "string" ? tool.title : typeof annotations.title === "string" ? annotations.title : undefined;
   return {
     name: tool.name,

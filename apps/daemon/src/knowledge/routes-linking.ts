@@ -28,6 +28,7 @@ import {
   type KnowledgeWorkerSubmitResponse,
   type SessionOwner
 } from "@orquester/api";
+import { asRecord } from "@orquester/config/json";
 import type { KnowledgeLinkingService, KnowledgeLinkingSnapshot } from "./linking/service.ts";
 import { KnowledgeError } from "./store/errors.ts";
 
@@ -112,8 +113,7 @@ function callerSession(request: FastifyRequest): string {
 }
 
 function bodyOf(request: FastifyRequest): Record<string, unknown> {
-  const body = request.body;
-  return body !== null && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
+  return asRecord(request.body) ?? {};
 }
 
 /** Aborts when the client goes away before the answer is sent. */

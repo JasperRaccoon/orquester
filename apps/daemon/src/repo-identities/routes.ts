@@ -12,6 +12,7 @@ import {
   repoIdentityRoutes,
   repoKeyProblem
 } from "@orquester/api";
+import { asRecord } from "@orquester/config/json";
 import { acceptRawBody, refuseUpload } from "../upload-stream.ts";
 import { FaviconError, fetchFavicon, type FetchedFavicon } from "./favicon.ts";
 import { RepoIdentitiesService, RepoIdentityError, iconTooLarge } from "./service.ts";
@@ -192,7 +193,7 @@ async function readCappedBody(source: IncomingMessage, cap: number): Promise<Buf
 
 /** The JSON body as a field bag; a missing or non-object body reads as no fields (each is checked). */
 function bodyOf(body: unknown): Record<string, unknown> {
-  return typeof body === "object" && body !== null && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
+  return asRecord(body) ?? {};
 }
 
 function sendError(reply: FastifyReply, error: unknown): void {

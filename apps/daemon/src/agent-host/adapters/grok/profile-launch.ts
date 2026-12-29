@@ -41,6 +41,7 @@ import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 
 import { parse as parseToml } from "@decimalturn/toml-patch";
+import { asRecord } from "@orquester/config/json";
 
 import {
   GROK_AUTH_PATH_ENV,
@@ -137,8 +138,7 @@ async function renderConfig(home: string, section: GrokPreparedSection, input: G
   }
   let base: Doc = {};
   try {
-    const parsed: unknown = parseToml(await readFile(join(home, section.configBase), "utf8"));
-    if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) base = parsed as Doc;
+    base = asRecord(parseToml(await readFile(join(home, section.configBase), "utf8"))) ?? {};
   } catch (error) {
     fail("its prepared Grok config could not be read.", error);
   }
@@ -165,7 +165,7 @@ async function renderConfig(home: string, section: GrokPreparedSection, input: G
 
   const text = renderGrokProfileConfigToml({
     carriedOver,
-    mcpServers: typeof mcpServers === "object" && mcpServers !== null && !Array.isArray(mcpServers) ? (mcpServers as Record<string, Doc>) : {},
+    mcpServers: (asRecord(mcpServers) ?? {}) as Record<string, Doc>,
     skillsIgnore,
     pluginsDisabled
   });

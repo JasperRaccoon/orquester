@@ -73,6 +73,7 @@ import {
   storedTsCheckerEngine,
   tsRustPreloadPath
 } from "@orquester/config";
+import { asRecord } from "@orquester/config/json";
 import type { Broadcaster } from "../broadcaster.ts";
 import { createKnowledgeGraphUpdater } from "../knowledge/install/updater.ts";
 import { isFile } from "../path-probes.ts";
@@ -293,9 +294,7 @@ export class PluginsService {
     await this.ensureReadable();
     const settings = await this.mutate((config) => {
       const state = stateIn(config, id);
-      const current = state.settings;
-      const next: Record<string, unknown> =
-        typeof current === "object" && current !== null && !Array.isArray(current) ? { ...(current as Record<string, unknown>) } : {};
+      const next: Record<string, unknown> = { ...asRecord(state.settings) };
       for (const [key, value] of Object.entries(patch)) {
         if (value === undefined) delete next[key];
         else next[key] = value;

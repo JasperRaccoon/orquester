@@ -7,6 +7,7 @@ import type {
   RegistryResponse
 } from "@orquester/api";
 import { REGISTRY, type RegistryEntryDef } from "@orquester/registry";
+import { isRecord } from "@orquester/config/json";
 import { exec, spawn } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { accessSync, constants, readdirSync } from "node:fs";
@@ -414,12 +415,8 @@ function normalizeDef(item: unknown, defaultKind: RegistryKind): RegistryDef | n
         ? obj.args.filter((a): a is string => typeof a === "string")
         : undefined;
   const env =
-    typeof obj.env === "object" && obj.env !== null && !Array.isArray(obj.env)
-      ? Object.fromEntries(
-          Object.entries(obj.env as Record<string, unknown>).filter(
-            (e): e is [string, string] => typeof e[1] === "string"
-          )
-        )
+    isRecord(obj.env)
+      ? Object.fromEntries(Object.entries(obj.env).filter((e): e is [string, string] => typeof e[1] === "string"))
       : undefined;
   const envFile = typeof obj.envFile === "string" ? obj.envFile : undefined;
 

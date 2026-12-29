@@ -35,6 +35,7 @@ import {
   type InterruptCause,
   type ThreadHeadResponse
 } from "@orquester/api/agent-chat";
+import { asRecord } from "@orquester/config/json";
 
 import type { DaemonApi } from "../mcp/daemon-api.ts";
 import type { LineageSessions } from "./lineage.ts";
@@ -142,7 +143,7 @@ export class DelegateStopCascade {
    * housekeeping (usage-limit recovery clearing a parked turn): neither starts anything.
    */
   commandAccepted(sessionId: string, command: DelegateStopCommand, body: unknown): void {
-    const record = body !== null && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
+    const record = asRecord(body) ?? {};
     if (command === "interrupt" && (parseInterruptCause(record.cause) !== undefined || record.cascade === false)) return;
     const commandId = typeof record.commandId === "string" && record.commandId.length > 0 ? record.commandId : randomUUID();
     this.start(sessionId, command === "interrupt" ? "interrupted" : "stopped", `${sessionId}\u0000${command}\u0000${commandId}`);
@@ -155,7 +156,7 @@ export class DelegateStopCascade {
    * interrupts and housekeeping ones (`cascade: false`) hold nothing.
    */
   commandRequested(sessionId: string, command: DelegateStopCommand, body: unknown): () => void {
-    const record = body !== null && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
+    const record = asRecord(body) ?? {};
     const listener = this.listener;
     if (this.stopped || listener?.stopRequested === undefined) return () => undefined;
     if (command === "interrupt" && (parseInterruptCause(record.cause) !== undefined || record.cascade === false)) return () => undefined;

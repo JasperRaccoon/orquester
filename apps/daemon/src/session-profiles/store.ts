@@ -71,6 +71,7 @@ import {
   type SessionProfileSecretsFile,
   type SessionProfileSettingsRecord
 } from "@orquester/config";
+import { asRecord } from "@orquester/config/json";
 import { ProfileBackups } from "../agent-profile/infra/backups.ts";
 import { mergeFrontmatter, parseMarkdownDocument, serializeMarkdownDocument } from "../agent-profile/infra/frontmatter.ts";
 import { readTextIfExists, writeProfileFile, writeProfileFileVerified } from "../agent-profile/infra/fs-write.ts";
@@ -1433,8 +1434,7 @@ function mergeSettings(record: SessionProfileSettingsRecord, draft: SessionProfi
   const next: SessionProfileSettingsRecord = { ...record };
   if (draft.hideBuiltinSkills !== undefined) {
     // Raw in the record (a newer build's shape is kept); one that is not an object is replaced.
-    const current = record.hideBuiltinSkills;
-    const hide: Record<string, unknown> = typeof current === "object" && current !== null && !Array.isArray(current) ? { ...current } : {};
+    const hide: Record<string, unknown> = { ...asRecord(record.hideBuiltinSkills) };
     for (const [agent, value] of Object.entries(draft.hideBuiltinSkills)) {
       if (!isSessionProfileAgentId(agent)) throw errors.invalid(`settings.hideBuiltinSkills names an unknown agent "${agent.slice(0, 40)}".`);
       if (value !== undefined) hide[agent] = value;

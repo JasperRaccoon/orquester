@@ -44,6 +44,7 @@ import {
   type StoredSecret,
   type StoredSecretAllowedCommand
 } from "@orquester/config";
+import { asRecord, isRecord } from "@orquester/config/json";
 
 import { writeFileAtomic } from "../agent-hooks.ts";
 import { excerpt } from "../error-text.ts";
@@ -96,10 +97,10 @@ function newId(prefix: "sec" | "cmd"): string {
 }
 
 function fieldsOf(input: unknown): Record<string, unknown> {
-  if (typeof input !== "object" || input === null || Array.isArray(input)) {
+  if (!isRecord(input)) {
     throw new SecretsError(400, "INVALID_REQUEST", "The request body must be a JSON object.");
   }
-  return input as Record<string, unknown>;
+  return input;
 }
 
 function invalid(message: string): SecretsError {
@@ -189,7 +190,7 @@ export class SecretsService {
     try {
       const raw: unknown = JSON.parse(text);
       // A newer build's file (another version): never moved aside or written over — read-only until it is back.
-      const version = raw !== null && typeof raw === "object" && !Array.isArray(raw) ? (raw as { version?: unknown }).version : undefined;
+      const version = asRecord(raw)?.version;
       if (typeof version === "number" && version !== 1) {
         this.block(`secrets.json is version ${version}, which this build cannot read`);
         return;

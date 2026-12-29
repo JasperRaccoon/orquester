@@ -8,6 +8,7 @@
 
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { agentChatRoutes, type UsageLimitActionResponse } from "@orquester/api/agent-chat";
+import { asRecord } from "@orquester/config/json";
 
 import { UsageLimitError, type ChatLimitRecovery } from "./limit-recovery.ts";
 import { pattern, refuseChat } from "./route-support.ts";
@@ -38,7 +39,7 @@ export function registerUsageLimitRoutes(app: FastifyInstance, deps: UsageLimitR
       if (!deps.isChatSession(id)) return refuseChat(reply, "THREAD_NOT_FOUND", "No chat session with that id.");
       const recovery = deps.recovery();
       if (!recovery) return refuseChat(reply, "HOST_UNAVAILABLE", "The daemon is still starting. Try again in a moment.");
-      const body = request.body && typeof request.body === "object" && !Array.isArray(request.body) ? request.body : {};
+      const body = asRecord(request.body) ?? {};
       try {
         return await run(recovery, id, body);
       } catch (error) {

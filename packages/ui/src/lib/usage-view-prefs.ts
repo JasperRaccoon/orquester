@@ -8,6 +8,7 @@
 
 import type { UsageBreakdownMode, UsageRangeOption, UsageTab } from "../components/usage/types";
 import { browserStorage } from "./browser-storage";
+import { asRecord } from "./json-record";
 
 export interface UsageViewPrefs {
   tab: UsageTab;
@@ -40,7 +41,7 @@ function agentList(value: unknown): string[] {
 }
 
 function sanitize(raw: unknown): UsageViewPrefs {
-  const record = typeof raw === "object" && raw !== null && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+  const record = asRecord(raw) ?? {};
   return {
     tab: oneOf(TABS, record.tab, USAGE_VIEW_PREFS_DEFAULT.tab),
     range: oneOf(RANGES, record.range, USAGE_VIEW_PREFS_DEFAULT.range),

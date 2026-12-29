@@ -12,6 +12,7 @@ import { readFileSync, statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { asRecord } from "@orquester/config/json";
 
 /** Written by deploy/lib/remote-update.sh: `{ "commit": "<sha>", "version": "…", "deployedAt": "…" }`. */
 export const VERSION_STAMP_FILE = ".orquester-version.json";
@@ -35,8 +36,7 @@ function readJson(path: string): Record<string, unknown> | null {
   const text = readText(path);
   if (text === null) return null;
   try {
-    const value: unknown = JSON.parse(text);
-    return value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
+    return asRecord(JSON.parse(text));
   } catch {
     return null;
   }

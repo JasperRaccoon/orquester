@@ -44,6 +44,7 @@ import type {
   ThreadSnapshot
 } from "@orquester/api/agent-chat";
 import { SUPPORTED_ATTACHMENT_IMAGE_MIME_TYPES, isUnfinishedGoal } from "@orquester/api/agent-chat";
+import { asRecord } from "@orquester/config/json";
 
 import type {
   AdapterContext,
@@ -2122,10 +2123,7 @@ export class ClaudeSession {
       return { behavior: "cancelled" };
     }
     const answers = (result.updatedInput as { answers?: unknown } | undefined)?.answers;
-    const selection =
-      answers !== null && typeof answers === "object" && !Array.isArray(answers)
-        ? (answers as Record<string, unknown>)[question]
-        : undefined;
+    const selection = asRecord(answers)?.[question];
     const action =
       selection === "Compact and continue"
         ? "compact"

@@ -62,6 +62,7 @@ import { watch as fsWatch } from "node:fs";
 import { appendFile, mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { KNOWLEDGE_WORKER_PART_MAX, knowledgeWorkerTextSize, type KnowledgeWorkerNextResponse, type KnowledgeWorkerSubmitResponse, type KnowledgeWorkerTask } from "@orquester/api";
+import { asRecord, isRecord } from "@orquester/config/json";
 import { exists } from "../../path-probes.ts";
 import type { Clock } from "../../workflows/contracts.ts";
 
@@ -180,12 +181,12 @@ const FENCE = /^```[ \t]*(?:json|JSON)?[ \t]*\r?\n([\s\S]*?)\r?\n?[ \t]*```$/;
  * Refused, the chat redoes the answer. Null items are fine: myKG drops them first.
  */
 export function pass2AnswerProblem(value: unknown): string | null {
-  const answer = value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
+  const answer = asRecord(value);
   if (!answer || !Array.isArray(answer.nodes) || !Array.isArray(answer.edges)) return 'The answer must be an object with a "nodes" array and an "edges" array.';
   const missing = (item: unknown, keys: readonly string[]): string | null => {
     if (item === null) return null;
-    if (typeof item !== "object" || Array.isArray(item)) return "is not an object";
-    const key = keys.find((name) => typeof (item as Record<string, unknown>)[name] !== "string");
+    if (!isRecord(item)) return "is not an object";
+    const key = keys.find((name) => typeof item[name] !== "string");
     return key === undefined ? null : `has no string "${key}"`;
   };
   const named = (item: unknown, index: number): string => {

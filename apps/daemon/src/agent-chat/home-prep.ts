@@ -12,6 +12,7 @@
  * terminal launches have the same tools.
  */
 
+import { asRecord } from "@orquester/config/json";
 import { readTextOrNull, writeFileAtomic } from "../agent-hooks.ts";
 
 export interface HomePrepLogger {
@@ -59,8 +60,7 @@ export async function markClaudeProjectTrusted(
 function parseClaudeConfig(raw: string): Record<string, unknown> | null {
   if (raw.trim() === "") return {};
   try {
-    const parsed: unknown = JSON.parse(raw);
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : null;
+    return asRecord(JSON.parse(raw));
   } catch {
     return null;
   }
@@ -74,14 +74,8 @@ function applyClaudeProjectTrust(
   config: Record<string, unknown>,
   projectDir: string
 ): Record<string, unknown> | null {
-  const projects =
-    config.projects && typeof config.projects === "object" && !Array.isArray(config.projects)
-      ? { ...(config.projects as Record<string, unknown>) }
-      : {};
-  const existing =
-    projects[projectDir] && typeof projects[projectDir] === "object" && !Array.isArray(projects[projectDir])
-      ? projects[projectDir] as Record<string, unknown>
-      : {};
+  const projects = { ...asRecord(config.projects) };
+  const existing = asRecord(projects[projectDir]) ?? {};
   const alreadyTrusted =
     existing.hasTrustDialogAccepted === true &&
     existing.hasCompletedProjectOnboarding === true &&

@@ -395,6 +395,7 @@ import type {
   UsageLimitActionResponse,
   UsageLimitSwitchRequest
 } from "@orquester/api/agent-chat";
+import { asRecord, isRecord } from "./json-record";
 
 export interface ApiRequestOptions {
   query?: TransportRequest["query"];
@@ -3028,8 +3029,7 @@ export class WorkflowApiError extends ApiError {
   private get errorObject(): Record<string, unknown> | null {
     const body = this.body;
     if (!body || typeof body !== "object") return null;
-    const inner = (body as Record<string, unknown>).error;
-    return inner && typeof inner === "object" && !Array.isArray(inner) ? (inner as Record<string, unknown>) : null;
+    return asRecord((body as Record<string, unknown>).error);
   }
 
   /** The daemon's code. */
@@ -3044,10 +3044,8 @@ export class WorkflowApiError extends ApiError {
     if (!Array.isArray(raw)) return [];
     const errors: WorkflowInputError[] = [];
     for (const entry of raw) {
-      if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
-      const record = entry as Record<string, unknown>;
-      if (typeof record.message !== "string") continue;
-      errors.push(typeof record.input === "string" ? { input: record.input, message: record.message } : { message: record.message });
+      if (!isRecord(entry) || typeof entry.message !== "string") continue;
+      errors.push(typeof entry.input === "string" ? { input: entry.input, message: entry.message } : { message: entry.message });
     }
     return errors;
   }

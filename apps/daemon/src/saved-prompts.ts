@@ -28,6 +28,7 @@ import {
 import { USER_PRINCIPAL, type CallerPrincipal } from "@orquester/api/agent-chat";
 import { type SavedPromptsFile, parseSavedPromptsConfig } from "@orquester/config";
 import { assertInsideFsRoot } from "@orquester/config/fs";
+import { asRecord, isRecord } from "@orquester/config/json";
 import { writeFileAtomic } from "./agent-hooks.ts";
 import type { Broadcaster } from "./broadcaster.ts";
 import { excerpt } from "./error-text.ts";
@@ -801,7 +802,7 @@ export function registerSavedPromptRoutes(app: FastifyInstance, deps: SavedPromp
       try {
         // The precondition is not a field of the prompt: taken off the patch (a non-object body is the service's to refuse).
         const body: unknown = request.body;
-        const record = typeof body === "object" && body !== null && !Array.isArray(body) ? (body as Record<string, unknown>) : null;
+        const record = asRecord(body);
         const { expectWorkflowUses, ...patch } = record ?? {};
         const precondition = usesPrecondition(request.params.id, expectWorkflowUses);
         const fields = (record ? patch : body) as UpdateSavedPromptRequest;
@@ -860,10 +861,10 @@ function invalidProject(message: string): SavedPromptError {
 
 /** The request body as a field bag. Every field is checked at runtime: it is JSON off the wire. */
 function fieldsOf(input: unknown): Record<string, unknown> {
-  if (typeof input !== "object" || input === null || Array.isArray(input)) {
+  if (!isRecord(input)) {
     throw invalid("The request body must be a JSON object.");
   }
-  return input as Record<string, unknown>;
+  return input;
 }
 
 function normalizeTitle(value: unknown): string {

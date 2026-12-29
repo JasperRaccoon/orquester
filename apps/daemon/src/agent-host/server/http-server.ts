@@ -55,6 +55,7 @@ import {
   type ThreadSearchResponse,
   type TurnDiffResponse
 } from "@orquester/api/agent-chat";
+import { asRecord } from "@orquester/config/json";
 
 import type { AdapterLogger } from "../adapter.ts";
 import {
@@ -309,8 +310,7 @@ const MAX_AGENT_ID_CHARS = 512;
 
 /** The body of `POST …/agent-rows`, validated; throws `INVALID_COMMAND`. */
 function parseAgentRowsRequest(body: unknown): { streamId: string; agentIds: string[] } {
-  const record = body !== null && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
-  const { streamId, agentIds } = record;
+  const { streamId, agentIds } = asRecord(body) ?? {};
   if (typeof streamId !== "string" || streamId.length === 0 || streamId.length > 128) {
     throw new AgentChatCommandError("INVALID_COMMAND", "`streamId` is required.");
   }
