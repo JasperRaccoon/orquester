@@ -218,4 +218,3 @@ fn engine_versions_in(state: &mut PluginState, engine: TsCheckerEngine) -> Plugi
         TsCheckerEngine::TscRs => state.into(),
     }
 }
-
