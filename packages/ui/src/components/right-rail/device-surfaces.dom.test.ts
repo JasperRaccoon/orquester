@@ -3,8 +3,9 @@ import { afterEach, before, beforeEach, test } from "node:test";
 import { act, createElement } from "react";
 import type { Root } from "react-dom/client";
 
-import { DEVICES_PLUGIN_ID, type PluginInfo } from "@orquester/api";
+import { DEVICES_PLUGIN_ID } from "@orquester/api";
 
+import { pluginInfo } from "../../lib/plugins.test-helpers";
 import { fixtureLease } from "../devices-fleet/fixtures.test-helpers";
 import { installDom } from "../../testing/dom";
 
@@ -51,12 +52,7 @@ afterEach(async () => {
   setMobileSection(previousSection);
 });
 
-const plugin: PluginInfo = {
-  id: DEVICES_PLUGIN_ID, name: "Device simulators", description: "", source: { label: "Built in", url: "" },
-  provider: "Orquester", scope: "global", updates: false, platform: "supported", enabled: true,
-  enabledWorkspaces: [], current: null, previous: null, skippedVersion: null, lastCheckAt: null,
-  lastError: null, job: "idle"
-};
+const plugin = pluginInfo({ id: DEVICES_PLUGIN_ID, name: "Device simulators", updates: false, enabled: true });
 
 test("turning the Devices plugin off hides an already selected mobile device panel", async () => {
   setMobileSection("device");

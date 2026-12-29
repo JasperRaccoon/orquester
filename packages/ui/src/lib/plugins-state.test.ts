@@ -10,28 +10,15 @@ import {
   parsePluginsResponse,
   upsertPluginIn
 } from "./plugins-state.ts";
+import { pluginInfo } from "./plugins.test-helpers.ts";
 
-function plugin(overrides: Partial<PluginInfo> = {}): PluginInfo {
-  return {
-    id: "ts-rust",
-    name: "Better TS Typecheck",
-    description: "Runs tsc-rs instead of tsc.",
-    source: { label: "pingdotgg/ts-rust", url: "https://github.com/pingdotgg/ts-rust" },
-    provider: "Community",
-    scope: "global",
-    updates: true,
-    platform: "supported",
+const plugin = (overrides: Partial<PluginInfo> = {}): PluginInfo =>
+  pluginInfo({
     enabled: true,
-    enabledWorkspaces: [],
     current: { version: "0.7.0", integrity: "sha512-a", installedAt: "2026-10-14T10:00:00.000Z" },
-    previous: null,
-    skippedVersion: null,
     lastCheckAt: "2026-10-14T10:00:00.000Z",
-    lastError: null,
-    job: "idle",
     ...overrides
-  };
-}
+  });
 
 test("a well-formed plugin parses to the same value", () => {
   const value = plugin({

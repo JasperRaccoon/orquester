@@ -11,13 +11,13 @@ import type { Root } from "react-dom/client";
 import {
   SECRET_FILES_CHANGED,
   SECRET_FILES_PLUGIN_ID,
-  type PluginInfo,
   type SecretVaultDetail,
   type SetRepoLabelRequest
 } from "@orquester/api";
 
 import { OrquesterProvider } from "../../context/orquester-context";
 import type { ApiClient } from "../../lib/api-client";
+import { pluginInfo } from "../../lib/plugins.test-helpers";
 import type { RepoProjectGroup } from "../../lib/repo-groups";
 import { applyRepoIdentityEvent, resetRepoIdentities } from "../../lib/repo-identities/store";
 import { applySecretFilesEvent, resetSecretFiles } from "../../lib/secret-files/store";
@@ -207,24 +207,7 @@ describe("a repo group header", () => {
       useAppStore.setState(initialApp, true);
     });
 
-    const secretFilesPlugin = (enabled: boolean): PluginInfo => ({
-      id: SECRET_FILES_PLUGIN_ID,
-      name: "Secret files",
-      description: "Keep each repo's secret files in one vault.",
-      source: { label: "Orquester", url: "https://example.invalid" },
-      provider: "Orquester",
-      scope: "global",
-      updates: false,
-      platform: "supported",
-      enabled,
-      enabledWorkspaces: [],
-      current: null,
-      previous: null,
-      skippedVersion: null,
-      lastCheckAt: null,
-      lastError: null,
-      job: "idle"
-    });
+    const secretFilesPlugin = (enabled: boolean) => pluginInfo({ id: SECRET_FILES_PLUGIN_ID, name: "Secret files", updates: false, enabled });
     const vault = (overrides: Partial<SecretVaultDetail> = {}): SecretVaultDetail => ({
       workspace: "ws",
       repoKey: KEY,

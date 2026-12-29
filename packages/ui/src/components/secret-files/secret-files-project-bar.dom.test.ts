@@ -14,7 +14,6 @@ import type { Root } from "react-dom/client";
 import {
   SECRET_FILES_CHANGED,
   SECRET_FILES_PLUGIN_ID,
-  type PluginInfo,
   type SecretFileCloneState,
   type SecretFileCompare,
   type SecretFilesCloneRequest,
@@ -23,6 +22,7 @@ import {
 
 import { OrquesterProvider } from "../../context/orquester-context";
 import type { ApiClient } from "../../lib/api-client";
+import { pluginInfo } from "../../lib/plugins.test-helpers";
 import { applySecretFilesEvent, resetSecretFiles } from "../../lib/secret-files/store";
 import { buttonNamed, click, installDom, settle } from "../../testing/dom";
 
@@ -52,24 +52,7 @@ const KEY = "github.com/o/matssmile";
 let projectCase = 0;
 let MINE: string;
 
-const plugin = (enabled: boolean): PluginInfo => ({
-  id: SECRET_FILES_PLUGIN_ID,
-  name: "Secret files",
-  description: "Keep each repo's secret files in one vault.",
-  source: { label: "Orquester", url: "https://example.invalid" },
-  provider: "Orquester",
-  scope: "global",
-  updates: false,
-  platform: "supported",
-  enabled,
-  enabledWorkspaces: [],
-  current: null,
-  previous: null,
-  skippedVersion: null,
-  lastCheckAt: null,
-  lastError: null,
-  job: "idle"
-});
+const plugin = (enabled: boolean) => pluginInfo({ id: SECRET_FILES_PLUGIN_ID, name: "Secret files", updates: false, enabled });
 
 const vault = (mine: SecretFileCloneState[], version = "v1"): SecretVaultDetail => ({
   workspace: "ws",

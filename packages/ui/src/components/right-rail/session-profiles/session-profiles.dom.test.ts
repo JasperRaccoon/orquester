@@ -14,6 +14,7 @@ import type { SessionProfileDetail, SessionProfileItem, SessionProfileSummary } 
 
 import { OrquesterProvider } from "../../../context/orquester-context";
 import type { ApiClient } from "../../../lib/api-client";
+import { pluginInfo } from "../../../lib/plugins.test-helpers";
 import { applySessionProfileEvent, resetSessionProfiles } from "../../../lib/session-profiles/store";
 import { useAppStore } from "../../../store/app";
 import { buttonNamed, click, installDom, matchMediaStub, settle, type } from "../../../testing/dom";
@@ -326,28 +327,7 @@ describe("Agent Profiles panel", () => {
 
   // boxes: the MCP item's "Run in box" switch, while the Ephemeral AI VMs plugin is on.
   it("the MCP editor offers Run in box with the plugin on, and sends the switch with the item", async () => {
-    useAppStore.setState({
-      plugins: [
-        {
-          id: "ephemeral-vms",
-          name: "Ephemeral AI VMs",
-          description: "",
-          source: { label: "Built in", url: "" },
-          provider: "Orquester",
-          scope: "global",
-          updates: false,
-          platform: "supported",
-          enabled: true,
-          enabledWorkspaces: [],
-          current: null,
-          previous: null,
-          skippedVersion: null,
-          lastCheckAt: null,
-          lastError: null,
-          job: "idle"
-        }
-      ]
-    } as never);
+    useAppStore.setState({ plugins: [pluginInfo({ id: "ephemeral-vms", name: "Ephemeral AI VMs", updates: false, enabled: true })] });
     await openDeveloper();
     await openJiraEditor();
     const row = document.querySelector('[role="dialog"] [data-mcp-run-in-box]');

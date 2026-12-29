@@ -9,11 +9,12 @@ import assert from "node:assert/strict";
 import { afterEach, before, beforeEach, describe, it, mock } from "node:test";
 import { createElement } from "react";
 import type { Root } from "react-dom/client";
-import type { BoxKind, BoxProviderId, CreateProjectRequest, PluginInfo } from "@orquester/api";
+import type { BoxKind, BoxProviderId, CreateProjectRequest } from "@orquester/api";
 
 import { useAppStore } from "../../../store/app";
 import { resetBoxes } from "../../../lib/boxes/store";
 import { box, change, kind, offers, provider } from "../../../lib/boxes/fixtures.test-helpers";
+import { pluginInfo } from "../../../lib/plugins.test-helpers";
 import type { NewProjectPreset } from "../../sidebar/NewProjectModal";
 import { buttonNamed, click, installDom, settle, type } from "../../../testing/dom";
 
@@ -29,24 +30,7 @@ before(async () => {
   ({ NewProjectModal } = await import("../../sidebar/NewProjectModal"));
 });
 
-const plugin = (enabled: boolean): PluginInfo => ({
-  id: "ephemeral-vms",
-  name: "Ephemeral AI VMs",
-  description: "",
-  source: { label: "Built in", url: "" },
-  provider: "Orquester",
-  scope: "global",
-  updates: false,
-  platform: "supported",
-  enabled,
-  enabledWorkspaces: [],
-  current: null,
-  previous: null,
-  skippedVersion: null,
-  lastCheckAt: null,
-  lastError: null,
-  job: "idle"
-});
+const plugin = (enabled: boolean) => pluginInfo({ id: "ephemeral-vms", name: "Ephemeral AI VMs", updates: false, enabled });
 
 const MACOS = kind({ kind: "macos", providers: ["blacksmith"], fromHourlyUsd: 4.8, maxLifetimeMinutes: 7200 });
 const MAC_OFFERS = offers({

@@ -13,6 +13,8 @@ import type {
   PluginInfo
 } from "@orquester/api";
 
+import { pluginInfo } from "../plugins.test-helpers";
+
 export function status(overrides: Partial<KnowledgeStatus> = {}): KnowledgeStatus {
   return {
     enabled: true,
@@ -111,26 +113,13 @@ export function node(overrides: Partial<KnowledgeGraphNode> = {}): KnowledgeGrap
   return { id: "tactic-alternatives", name: "Alternatives pages", type: "Tactic", confidence: 0.9, collections: ["kc_seo"], entryCount: 1, degree: 1, ...overrides };
 }
 
-export function knowledgePlugin(enabled: boolean, overrides: Partial<PluginInfo> = {}): PluginInfo {
-  return {
+export function knowledgePlugin(enabled: boolean): PluginInfo {
+  return pluginInfo({
     id: "knowledge-graph",
     name: "Knowledge Graph",
-    description: "",
     source: { label: "SenolIsci/mykg", url: "https://github.com/SenolIsci/mykg" },
-    provider: "Community",
-    scope: "global",
-    updates: true,
-    platform: "supported",
-    enabled,
-    enabledWorkspaces: [],
-    current: null,
-    previous: null,
-    skippedVersion: null,
-    lastCheckAt: null,
-    lastError: null,
-    job: "idle",
-    ...overrides
-  };
+    enabled
+  });
 }
 
 /**

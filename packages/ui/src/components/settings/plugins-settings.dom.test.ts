@@ -10,34 +10,13 @@ import { act } from "react-dom/test-utils";
 import { createRoot, type Root } from "react-dom/client";
 import type { PluginId, PluginInfo, TsCheckerEngine } from "@orquester/api";
 
+import { pluginInfo as plugin } from "../../lib/plugins.test-helpers";
 import { useAppStore } from "../../store/app";
 
 import { PluginsSettings } from "./PluginsSettings";
 import { buttonNamed, click, installDom } from "../../testing/dom";
 
 const dom = installDom();
-
-function plugin(overrides: Partial<PluginInfo> = {}): PluginInfo {
-  return {
-    id: "ts-rust",
-    name: "Better TS Typecheck",
-    description: "Runs tsc-rs instead of tsc.",
-    source: { label: "pingdotgg/ts-rust", url: "https://github.com/pingdotgg/ts-rust" },
-    provider: "Community",
-    scope: "global",
-    updates: true,
-    platform: "supported",
-    enabled: false,
-    enabledWorkspaces: [],
-    current: null,
-    previous: null,
-    skippedVersion: null,
-    lastCheckAt: null,
-    lastError: null,
-    job: "idle",
-    ...overrides
-  };
-}
 
 const whiteboard = (overrides: Partial<PluginInfo> = {}): PluginInfo =>
   plugin({
