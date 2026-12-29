@@ -1,17 +1,14 @@
 //! Port of apps/daemon/src/mcp/tools/messages.test.ts
 //!
-//! The send and read paths of the conversation family's tools, ported from the pre-catalog definitions' tests
-//! (`send_message {wait, timeoutMs}` is `{reply, timeoutSeconds}`, `implement_plan` is
-//! `send_message {implementPlan: true}`; `read_transcript` is the sessions family's):
-//! - `wait: false` is the external `reply: "none"`, unchanged: a working session is steered;
-//! - `wait: true` on a turn the message steers or starts, waited on itself, is the old semantics an OLD agent host's
-//!   `thread_send {wait}` keeps (`legacy_alias`): the tests drive it as that alias's call (a chat caller whose provenance
-//!   passes the text through, so the posted input is the message itself); an external `reply: "wait"` queues instead
-//!   (`conversation.chat.test.ts`);
-//! - a `/goal` the host runs (Codex) is the external `reply: "wait"` / `"none"` ([`goal`]).
+//! The send and read paths of the conversation tools:
+//! - an external `reply: "none"` ([`send`]) steers a working session;
+//! - a wait on the very turn the message steers or starts is what an OLD agent host's `thread_send {wait}` keeps (`legacy_alias`):
+//!   [`legacy_send`] drives it as that alias's call (a chat caller whose provenance passes the text through, so the posted input is the
+//!   message itself); an external `reply: "wait"` queues instead (`conversation.chat.test.ts`);
+//! - a `/goal` the host runs (Codex) is answered to an external call in either reply mode.
 use super::{create_session_tool, send_message_tool};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
-    CausedBy, HistoryCursor, RuntimeMode, ThreadItem, ThreadMessageRole, agent_chat_routes, encode_history_cursor,
+    HistoryCursor, RuntimeMode, ThreadItem, ThreadMessageRole, agent_chat_routes, encode_history_cursor,
 };
 use orq_config_3::config_pkg::AgentAdapterId;
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonApi, DaemonMethod, DaemonResponse, UploadAttachmentResponse};
@@ -327,31 +324,16 @@ fn run(tool: AnyOrquesterTool, args: Value, ctx: CallContext) -> Promise<Result<
     rt::spawn(async move { Ok(tool.run(args, ctx).await?.as_object().unwrap().clone()) })
 }
 
-/// `{wait, timeoutMs}` as `{reply, timeoutSeconds}`; `true` when it waits.
-fn reply_args(args: Value) -> (bool, Value) {
-    let mut args = args;
-    let fields = args.as_object_mut().unwrap();
-    let wait = json::delete(fields, "wait") == Some(json!(true));
-    let timeout_ms = json::delete(fields, "timeoutMs").unwrap().as_f64().unwrap();
-    fields.insert("reply".into(), json!(if wait { "wait" } else { "none" }));
-    if wait {
-        fields.insert("timeoutSeconds".into(), json!((timeout_ms / 1000.0).ceil().max(1.0) as i64));
-    }
-    (wait, args)
-}
-
 fn send(ctx: &ToolContext, args: Value) -> Promise<Result<Answer>> {
-    let (wait, args) = reply_args(args);
-    run(send_message_tool(), args, if wait { ctx.legacy_wait() } else { ctx.external() })
+    run(send_message_tool(), args, ctx.external())
 }
 
-/// A Codex `/goal` the host runs: the external tool, `wait` as `reply: "wait"`.
-fn goal(ctx: &ToolContext, args: Value) -> Promise<Result<Answer>> {
-    run(send_message_tool(), reply_args(args).1, ctx.external())
+fn legacy_send(ctx: &ToolContext, args: Value) -> Promise<Result<Answer>> {
+    run(send_message_tool(), args, ctx.legacy_wait())
 }
 
 fn implement_plan(ctx: &ToolContext) -> Promise<Result<Answer>> {
-    run(send_message_tool(), json!({ "sessionId": "c1", "implementPlan": true, "reply": "none" }), ctx.external())
+    send(ctx, json!({ "sessionId": "c1", "implementPlan": true, "reply": "none" }))
 }
 
 fn read_transcript_tool() -> AnyOrquesterTool {
@@ -386,7 +368,7 @@ async fn posts_the_turn_body_and_returns_its_reply() {
     let after = snapshot(json!({ "turns": [turn(json!({})), completed(2, 2)],
         "items": [user("hi", json!({ "turnId": "t2" })), assistant("hello!", json!({ "turnId": "t2" }))] }));
     h.thread_after_post(snapshot(json!({})), after, 21);
-    let p = send(&h.ctx, json!({ "sessionId": "c1", "text": " hi ", "planMode": false, "wait": true, "timeoutMs": 5_000 }));
+    let p = legacy_send(&h.ctx, json!({ "sessionId": "c1", "text": " hi ", "timeoutSeconds": 5 }));
     tick().await;
     h.publish(done());
     let r = p.await.unwrap();
@@ -401,7 +383,7 @@ async fn posts_the_turn_body_and_returns_its_reply() {
 async fn without_wait_returns_sent_attachments_uploaded_first() {
     let h = plain().await;
     h.api.on(DaemonMethod::Post, TURN, accepted(3));
-    let args = json!({ "sessionId": "c1", "text": "see", "attachments": png(), "planMode": false, "wait": false, "timeoutMs": 1000 });
+    let args = json!({ "sessionId": "c1", "text": "see", "attachments": png(), "reply": "none" });
     let r = send(&h.ctx, args).await.unwrap();
     assert_eq!(r["outcome"], "sent");
     let sent = h.api.calls.borrow().iter().find(|call| call.path == TURN).unwrap().body.clone().unwrap();
@@ -415,7 +397,7 @@ async fn without_wait_returns_sent_attachments_uploaded_first() {
 async fn refusals_and_an_errored_session_is_sent_to() {
     let h = plain().await;
     let ask = |ctx: &ToolContext, over: Value| {
-        send(ctx, with(json!({ "sessionId": "c1", "text": "hi", "planMode": false, "wait": false, "timeoutMs": 1000 }), over))
+        send(ctx, with(json!({ "sessionId": "c1", "text": "hi", "reply": "none" }), over))
     };
     assert_eq!(refusal(ask(&h.ctx, json!({ "text": "  " }))).await.code, "INVALID_ARGUMENT");
     // An errored session is restarted by the next message, and a stopped one resumes on it.
@@ -442,8 +424,8 @@ async fn reports_needs_input_and_timeout() {
     let asked = snapshot(json!({ "turns": [turn(json!({})), completed(2, 2)],
         "items": [assistant("The child still needs approval.", json!({ "turnId": "t2" }))], "pending": command_approval() }));
     h.thread_after_post(snapshot(json!({})), asked, 4);
-    let args = |timeout_ms: i64| json!({ "sessionId": "c1", "text": "go", "planMode": false, "wait": true, "timeoutMs": timeout_ms });
-    let p = send(&h.ctx, args(5_000));
+    let args = |timeout_seconds: i64| json!({ "sessionId": "c1", "text": "go", "timeoutSeconds": timeout_seconds });
+    let p = legacy_send(&h.ctx, args(5));
     tick().await;
     h.publish(chat(json!({ "chatSessionStatus": "running", "hasPendingApprovals": true })));
     let r = p.await.unwrap();
@@ -452,7 +434,7 @@ async fn reports_needs_input_and_timeout() {
     assert_eq!(r.get("reply"), None);
     let slow = plain().await;
     slow.api.on(DaemonMethod::Post, TURN, accepted(5));
-    assert_eq!(send(&slow.ctx.at(racing()), args(1000)).await.unwrap()["outcome"], "timeout");
+    assert_eq!(legacy_send(&slow.ctx.at(racing()), args(1)).await.unwrap()["outcome"], "timeout");
 }
 
 /// implement_plan sends the prefixed plan in default mode; refuses without an actionable plan
@@ -520,7 +502,7 @@ async fn an_unconfirmed_needs_input_is_the_summarys_lag() {
     let after = snapshot(json!({ "turns": [turn(json!({})), completed(2, 2)],
         "items": [user("go on", json!({ "turnId": "t2" })), assistant("done.", json!({ "turnId": "t2" }))] }));
     h.thread_after_post(snapshot(json!({})), after, 30);
-    let p = send(&h.ctx, json!({ "sessionId": "c1", "text": "go on", "planMode": false, "wait": true, "timeoutMs": 5_000 }));
+    let p = legacy_send(&h.ctx, json!({ "sessionId": "c1", "text": "go on", "timeoutSeconds": 5 }));
     tick().await;
     // One poll behind: the question just answered is still flagged, while the snapshot has no request open.
     publish(stale_question());
@@ -539,18 +521,18 @@ async fn an_unconfirmed_needs_input_is_the_summarys_lag() {
 /// send_message: a wait on a flag the snapshot never confirms still ends — at the timeout, on a close, on an abort
 #[rt::test]
 async fn a_wait_on_a_stale_flag_still_ends() {
-    let stale = async |timeout_ms: i64, now: Option<NowFn>, signal: Option<AbortSignal>| {
+    let stale = async |timeout_seconds: i64, now: Option<NowFn>, signal: Option<AbortSignal>| {
         let h = plain().await;
         // One poll behind from the start (right after answer_question): the list still flags a question the snapshot no longer has.
         h.listing(stale_question());
         h.api.on(DaemonMethod::Post, TURN, accepted(40));
         let ctx = ToolContext { now: now.unwrap_or(h.ctx.now.clone()), signal: signal.unwrap_or(h.ctx.signal.clone()), api: h.api.clone() };
-        let run = send(&ctx, json!({ "sessionId": "c1", "text": "go on", "planMode": false, "wait": true, "timeoutMs": timeout_ms }));
+        let run = legacy_send(&ctx, json!({ "sessionId": "c1", "text": "go on", "timeoutSeconds": timeout_seconds }));
         (h, run)
     };
-    let (late, late_run) = stale(60_000, Some(racing()), None).await;
+    let (late, late_run) = stale(60, Some(racing()), None).await;
     assert_eq!(late_run.await.unwrap()["outcome"], "timeout", "an unconfirmed flag is not an outcome");
-    let (gone, gone_run) = stale(5_000, None, None).await;
+    let (gone, gone_run) = stale(5, None, None).await;
     tick().await;
     assert!(!gone_run.is_settled(), "parked on the stale flag");
     gone.api.emit(&bus_event("session.closed", json!({ "id": "c1" })));
@@ -558,7 +540,7 @@ async fn a_wait_on_a_stale_flag_still_ends() {
     assert!(gone_run.is_settled(), "the close ends the wait at once");
     assert_eq!(refusal(gone_run).await.code, "SESSION_NOT_FOUND");
     let abort = AbortController::new();
-    let (dropped, dropped_run) = stale(5_000, None, Some(abort.signal())).await;
+    let (dropped, dropped_run) = stale(5, None, Some(abort.signal())).await;
     tick().await;
     assert!(!dropped_run.is_settled(), "parked on the stale flag");
     abort.abort();
@@ -574,7 +556,7 @@ async fn pending_request_names_each_open_request() {
     let open = snapshot(json!({ "pending": { "approvals": [{ "requestId": "r1", "requestKind": "command", "createdAt": stamp(5) }],
         "userInputs": [{ "requestId": "q1", "createdAt": stamp(6), "dismissible": false, "questions": [] }] } }));
     let h = harness(vec![chat(json!({ "hasPendingApprovals": true, "hasPendingUserInput": true }))], open).await;
-    let e = refusal(send(&h.ctx, json!({ "sessionId": "c1", "text": "hi", "planMode": false, "wait": false, "timeoutMs": 1000 }))).await;
+    let e = refusal(send(&h.ctx, json!({ "sessionId": "c1", "text": "hi", "reply": "none" }))).await;
     assert_eq!(e.code, "PENDING_REQUEST");
     assert_eq!(json::to_value(&e.detail), json!({ "approvals": ["r1"], "questions": ["q1"] }));
     for named in ["r1", "q1", "respond_to_request"] {
@@ -629,8 +611,8 @@ async fn the_baseline_is_read_right_before_the_post() {
     // t2 ends while the attachment uploads, and the summary catches up before the POST.
     t2_ends_during_the_upload(&h);
     h.api.on(DaemonMethod::Post, TURN, accepted(60));
-    let args = json!({ "sessionId": "c1", "text": "and this", "attachments": png(), "planMode": false, "wait": true, "timeoutMs": 5_000 });
-    let p = send(&h.ctx, args);
+    let args = json!({ "sessionId": "c1", "text": "and this", "attachments": png(), "timeoutSeconds": 5 });
+    let p = legacy_send(&h.ctx, args);
     tick().await;
     assert_eq!(h.posts(), 1, "parked on the turn, not on the upload");
     assert!(!p.is_settled(), "t2 ending is not this message's outcome");
@@ -646,7 +628,7 @@ async fn never_returns_an_earlier_turns_reply() {
     let items = json!([user("earlier", json!({})), assistant("OLD REPLY (turn t1)", json!({}))]);
     // "starting" — a stopped session restarting its provider — with t1 long finished (the reviewer's reproduction).
     let h = harness(vec![chat(json!({ "chatSessionStatus": "starting" }))], snapshot(json!({ "items": items }))).await;
-    // A send with wait:false just before: its turn is still a pending row with no id, so the summary never names t1.
+    // A send with reply "none" just before: its turn is still a pending row with no id, so the summary never names t1.
     let row = |state: &str, completed: Option<i64>| json!({ "turnId": null, "state": state, "startedAt": null, "completedAt": completed.map(stamp) });
     let pending = turn(json!({ "turnId": null, "state": "pending", "turnCount": null, "requestedAt": stamp(2), "startedAt": null, "completedAt": null }));
     let queued = chat(json!({ "chatSessionStatus": "running", "latestTurn": row("pending", None) }));
@@ -654,7 +636,7 @@ async fn never_returns_an_earlier_turns_reply() {
     let failures = [(h, "hi", json!({ "chatSessionStatus": "error" })), (q, "and hi", json!({ "chatSessionStatus": "error", "latestTurn": row("failed", Some(3)) }))];
     for (h, text, failed) in failures {
         h.api.on(DaemonMethod::Post, TURN, accepted(61));
-        let p = send(&h.ctx, json!({ "sessionId": "c1", "text": text, "planMode": false, "wait": true, "timeoutMs": 5_000 }));
+        let p = legacy_send(&h.ctx, json!({ "sessionId": "c1", "text": text, "timeoutSeconds": 5 }));
         tick().await;
         h.publish(chat(failed));
         let r = p.await.unwrap();
@@ -667,7 +649,7 @@ async fn never_returns_an_earlier_turns_reply() {
 #[rt::test]
 async fn refusals_upload_nothing() {
     let ask = |ctx: &ToolContext, plan_mode: bool| {
-        send(ctx, json!({ "sessionId": "c1", "text": "hi", "attachments": png(), "planMode": plan_mode, "wait": false, "timeoutMs": 1000 }))
+        send(ctx, json!({ "sessionId": "c1", "text": "hi", "attachments": png(), "planMode": plan_mode, "reply": "none" }))
     };
     let pending = harness(vec![chat(json!({ "hasPendingApprovals": true }))], snapshot(json!({ "pending": command_approval() }))).await;
     assert_eq!(refusal(ask(&pending.ctx, false)).await.code, "PENDING_REQUEST");
@@ -697,7 +679,7 @@ async fn a_stale_needs_input_is_rechecked_by_time() {
     h.thread_when(&host_settled, snapshot(json!({})), after);
     h.api.on(DaemonMethod::Post, TURN, accepted(70));
     let (clock, now) = clock();
-    let p = send(&h.ctx.at(now), json!({ "sessionId": "c1", "text": "go on", "planMode": false, "wait": true, "timeoutMs": 60_000 }));
+    let p = legacy_send(&h.ctx.at(now), json!({ "sessionId": "c1", "text": "go on", "timeoutSeconds": 60 }));
     ticks(10).await;
     // t2 settles, but the event that says so is lost: only the timed re-check can notice.
     listed.replace(h.place(done()));
@@ -722,7 +704,7 @@ async fn a_stale_park_never_outlives_the_timeout() {
         time::advance(ms).await;
         ticks(10).await;
     };
-    let p = send(&h.ctx.at(now), json!({ "sessionId": "c1", "text": "go on", "planMode": false, "wait": true, "timeoutMs": 3_000 }));
+    let p = legacy_send(&h.ctx.at(now), json!({ "sessionId": "c1", "text": "go on", "timeoutSeconds": 3 }));
     ticks(10).await;
     elapse(2_000).await; // the first re-check: still stale, 1 000 ms left
     elapse(999).await;
@@ -739,8 +721,8 @@ async fn a_turn_only_the_summary_knows_is_over() {
     let h = running_t2().await;
     t2_ends_during_the_upload(&h);
     h.api.on(DaemonMethod::Post, TURN, accepted(72));
-    let args = json!({ "sessionId": "c1", "text": "and this", "attachments": png(), "planMode": false, "wait": true, "timeoutMs": 5_000 });
-    let p = send(&h.ctx, args);
+    let args = json!({ "sessionId": "c1", "text": "and this", "attachments": png(), "timeoutSeconds": 5 });
+    let p = legacy_send(&h.ctx, args);
     tick().await;
     // The next turn's provider fails to start: the session errors with t2 still its latest turn.
     h.publish(chat(json!({ "chatSessionStatus": "error", "latestTurn": latest("t2", "completed", 2, Some(3)) })));
@@ -765,9 +747,9 @@ async fn a_stamped_running_turn_is_not_over() {
     let settled = Rc::new(Cell::new(false));
     h.thread_when(&settled, live, answered);
     h.api.on(DaemonMethod::Post, TURN, accepted(73));
-    let args = |wait: bool| json!({ "sessionId": "c1", "text": "also the edge case", "planMode": false, "wait": wait, "timeoutMs": 5_000 });
-    assert_eq!(send(&h.ctx, args(false)).await.unwrap()["turnId"], "t2", "wait:false names the steered turn");
-    let p = send(&h.ctx, args(true));
+    let steer = json!({ "sessionId": "c1", "text": "also the edge case", "reply": "none" });
+    assert_eq!(send(&h.ctx, steer).await.unwrap()["turnId"], "t2", "reply none names the steered turn");
+    let p = legacy_send(&h.ctx, json!({ "sessionId": "c1", "text": "also the edge case", "timeoutSeconds": 5 }));
     tick().await;
     settled.set(true);
     h.publish(chat(json!({ "latestTurn": latest("t2", "completed", 2, Some(5)) })));
@@ -787,7 +769,7 @@ async fn the_list_catching_up_is_not_this_messages_outcome() {
     };
     h.api.on(DaemonMethod::Get, THREAD, h.thread(snapshot(json!({ "turns": [turn(json!({})), completed(2, 2)], "items": [old_t2()] }))));
     h.api.on(DaemonMethod::Post, TURN, accepted(74));
-    let p = send(&h.ctx, json!({ "sessionId": "c1", "text": "next", "planMode": false, "wait": true, "timeoutMs": 5_000 }));
+    let p = legacy_send(&h.ctx, json!({ "sessionId": "c1", "text": "next", "timeoutSeconds": 5 }));
     tick().await;
     publish(done());
     ticks(10).await;
@@ -818,7 +800,7 @@ async fn read_transcript_hint_within_the_budget() {
 /// send_message planMode on a degraded 200 providers body: the capability could not be read, and the refusal says so
 #[rt::test]
 async fn plan_mode_on_a_degraded_providers_body() {
-    let ask = |ctx: &ToolContext| send(ctx, json!({ "sessionId": "c1", "text": "plan it", "planMode": true, "wait": false, "timeoutMs": 1000 }));
+    let ask = |ctx: &ToolContext| send(ctx, json!({ "sessionId": "c1", "text": "plan it", "planMode": true, "reply": "none" }));
     let supported = plain().await;
     supported.api.on(DaemonMethod::Post, TURN, accepted(1));
     assert_eq!(ask(&supported.ctx).await.unwrap()["outcome"], "sent");
@@ -832,8 +814,6 @@ async fn plan_mode_on_a_degraded_providers_body() {
         assert_eq!(h.posts(), 0, "nothing was posted");
     }
 }
-
-// --- Late fixes ---
 
 /// read_transcript refuses an empty agentId rather than answering the main view
 #[rt::test]
@@ -867,7 +847,7 @@ async fn the_result_keeps_within_the_cap_beside_a_full_detail() {
     let after = with(before.clone(), json!({ "items": after_items, "pending": { "approvals": [approval], "userInputs": [] } }));
     let h = harness(vec![chat(json!({}))], before.clone()).await;
     h.thread_after_post(before, after, 11);
-    let r = send(&h.ctx, json!({ "sessionId": "c1", "text": "go on", "planMode": false, "wait": false, "timeoutMs": 1000 })).await.unwrap();
+    let r = send(&h.ctx, json!({ "sessionId": "c1", "text": "go on", "reply": "none" })).await.unwrap();
     let session = &r["session"];
     assert_eq!(r["outcome"], "sent");
     assert!(result_bytes(&r) <= 60_000, "{} bytes", result_bytes(&r));
@@ -922,7 +902,7 @@ async fn a_reply_too_wide_is_cut_by_bytes() {
     assert_eq!(session.get("lastReply"), None, "returned once, as reply");
     assert!(session["plan"]["markdown"] == plan && session["plan"]["truncated"] == false, "the reply went first, and cutting it made room");
     // The old host's `thread_send {wait}` alias: the same cut reply, without the detail.
-    let alias = scenario(|ctx| send(ctx, json!({ "sessionId": "c1", "text": "go", "planMode": false, "wait": true, "timeoutMs": 5_000 }))).await;
+    let alias = scenario(|ctx| legacy_send(ctx, json!({ "sessionId": "c1", "text": "go", "timeoutSeconds": 5 }))).await;
     assert_eq!(alias.get("session"), None, "the alias answers the reply, not the session detail");
 }
 
@@ -1063,7 +1043,8 @@ async fn goal_harness(before: Value, after: impl Fn(&str) -> Value + 'static, ov
     registry["agents"].as_array_mut().unwrap().push(json!({ "id": "codex", "kind": "agent", "name": "Codex", "bin": ["codex"], "enabled": true,
         "installState": "idle", "chat": { "adapter": "codex" } }));
     providers["providers"].as_array_mut().unwrap().push(json!({ "id": "codex", "refIds": ["codex"], "installed": true, "version": "0.155.1", "status": "ready",
-        "auth": { "status": "authenticated" }, "checkedAt": stamp(0), "slashCommands": [], "skills": [], "models": [],
+        "auth": { "status": "authenticated" }, "checkedAt": stamp(0), "slashCommands": [], "skills": [],
+        "models": [{ "slug": "gpt-5", "name": "GPT-5", "isDefault": true, "capabilities": null }],
         "capabilities": { "sessionModelSwitch": "in-session", "supportsConversationRollback": true, "showPlanModeToggle": true, "reportsContextWindow": true,
             "compaction": { "type": "native" }, "goals": { "command": "host", "actions": ["pause", "resume", "clear"], "continuesAcrossTurns": true } } }));
     h.api.on(DaemonMethod::Get, "/api/registry", ok(registry)).on(DaemonMethod::Get, PROVIDERS, ok(providers));
@@ -1088,23 +1069,38 @@ fn codex(over: Value) -> Value {
 }
 
 fn goal_args(text: &str) -> Value {
-    json!({ "sessionId": "c1", "text": text, "planMode": false, "wait": true, "timeoutMs": 120_000 })
+    json!({ "sessionId": "c1", "text": text, "timeoutSeconds": 120 })
 }
 
 fn unwaited(text: &str) -> Value {
-    json!({ "sessionId": "c1", "text": text, "planMode": false, "wait": false, "timeoutMs": 1_000 })
+    json!({ "sessionId": "c1", "text": text, "reply": "none" })
 }
 
 /// goals: a Codex /goal status runs on the host — no turn wait, and the status row is the answer
 #[rt::test]
 async fn goal_status_runs_on_the_host() {
     let (h, bodies) = goal_harness(snapshot(json!({})), |input| snapshot(json!({ "items": [user(input, json!({})), goal_status_row()] })), json!({})).await;
-    let r = goal(&h.ctx, goal_args("  /goal status ")).await.unwrap();
+    let r = send(&h.ctx, goal_args("  /goal status ")).await.unwrap();
     let sent: Vec<_> = bodies.borrow().iter().map(|body| (body["input"].clone(), body["interactionMode"].clone())).collect();
     assert_eq!(sent, [(json!("/goal status"), json!("default"))]);
     assert_eq!((&r["outcome"], &r["answer"], &r["seq"]), (&json!("goal"), &json!(STATUS_ANSWER), &json!(30)));
     assert_eq!(r.get("turnId"), None, "no turn started, and no agent read the message");
     assert_eq!(r.get("reply"), None);
+}
+
+/// goals: create_session with a /goal the host runs waits for its answer, not for a turn
+#[rt::test]
+async fn create_session_waits_for_a_host_goals_answer() {
+    let failed = activity("goal.command.failed", json!({ "detail": "no goal to clear" }), json!({ "summary": "Goal command failed", "tone": "error" }));
+    let cases = [("/goal status", goal_status_row(), "goal", STATUS_ANSWER), ("/goal clear", failed, "failed", "Goal command failed: no goal to clear")];
+    for (prompt, row, outcome, answer) in cases {
+        let (h, _) = goal_harness(snapshot(json!({})), move |input| snapshot(json!({ "items": [user(input, json!({})), row] })), json!({})).await;
+        h.api.on(DaemonMethod::Post, SESSIONS, ok(h.place(codex(json!({})))));
+        let args = json!({ "project": h.project_path, "agent": "codex", "prompt": prompt, "reply": "wait" });
+        let r = create(h.ctx.at(racing()).external(), args).await.unwrap();
+        assert_eq!(r["firstTurn"], json!({ "seq": 30, "outcome": outcome, "answer": answer }));
+        assert_eq!(r["session"]["id"], "c1");
+    }
 }
 
 /// goals: a goal update answers /goal <objective>, with the rest of the same command
@@ -1124,7 +1120,7 @@ async fn a_goal_update_answers_with_its_siblings() {
     };
     let (h, _) = goal_harness(snapshot(json!({})), after, json!({})).await;
     let (clock, now) = clock();
-    let p = goal(&h.ctx.at(now), goal_args("/goal Ship it"));
+    let p = send(&h.ctx.at(now), goal_args("/goal Ship it"));
     ticks(10).await;
     assert!(!p.is_settled(), "an update alone waits for its siblings");
     // Replacing a goal writes "cleared", then "set": the second lands inside the settle window.
@@ -1140,7 +1136,7 @@ async fn a_goal_update_answers_with_its_siblings() {
 async fn a_failed_goal_command_says_why() {
     let failed = activity("goal.command.failed", json!({ "detail": "codex: thread/goal/set timed out" }), json!({ "summary": "Goal command failed", "tone": "error" }));
     let (h, _) = goal_harness(snapshot(json!({})), move |input| snapshot(json!({ "items": [user(input, json!({})), failed] })), json!({})).await;
-    let r = goal(&h.ctx, goal_args("/goal pause")).await.unwrap();
+    let r = send(&h.ctx, goal_args("/goal pause")).await.unwrap();
     assert_eq!((&r["outcome"], &r["answer"]), (&json!("failed"), &json!("Goal command failed: codex: thread/goal/set timed out")));
 }
 
@@ -1152,7 +1148,7 @@ async fn only_rows_after_the_commands_message_answer_it() {
     let progress = goal_updated(json!({ "objective": "Ship it", "status": "active" }), "progress", json!({ "id": "goal-progress:c1", "summary": "Goal progress" }));
     let after = move |input: &str| snapshot(json!({ "items": [achieved, user(input, json!({})), progress, goal_status_row()] }));
     let (h, _) = goal_harness(snapshot(json!({})), after, json!({})).await;
-    let r = goal(&h.ctx, goal_args("/goal")).await.unwrap();
+    let r = send(&h.ctx, goal_args("/goal")).await.unwrap();
     assert_eq!((&r["outcome"], &r["answer"]), (&json!("goal"), &json!(STATUS_ANSWER)));
 }
 
@@ -1161,18 +1157,18 @@ async fn only_rows_after_the_commands_message_answer_it() {
 async fn a_command_with_no_row_has_no_answer() {
     // Pausing a paused goal changes nothing, so nothing is written: the goal as it stands is in session.chat.
     let (h, bodies) = goal_harness(snapshot(json!({})), |input| snapshot(json!({ "items": [user(input, json!({}))] })), json!({})).await;
-    let r = goal(&h.ctx.at(racing()), goal_args("/goal pause")).await.unwrap();
+    let r = send(&h.ctx.at(racing()), goal_args("/goal pause")).await.unwrap();
     assert_eq!(r["outcome"], "goal");
     assert_eq!(r.get("answer"), None);
     assert!(filled(r.get("hint")));
     assert_eq!(bodies.borrow().len(), 1);
 }
 
-/// goals: wait:false posts a host /goal and returns sent, as for any message
+/// goals: reply none posts a host /goal and returns sent, as for any message
 #[rt::test]
 async fn an_unwaited_goal_is_sent() {
     let (h, bodies) = goal_harness(snapshot(json!({})), |input| snapshot(json!({ "items": [user(input, json!({})), goal_status_row()] })), json!({})).await;
-    let r = goal(&h.ctx, unwaited("/goal clear")).await.unwrap();
+    let r = send(&h.ctx, unwaited("/goal clear")).await.unwrap();
     assert_eq!(r["outcome"], "sent");
     assert_eq!(r.get("answer"), None);
     assert_eq!(bodies.borrow().len(), 1);
@@ -1188,15 +1184,15 @@ async fn an_open_request_holds_back_all_but_a_host_goal() {
         with(&before, json!({ "items": [user(input, json!({})), paused] }))
     };
     let (h, bodies) = goal_harness(asked.clone(), after, json!({ "hasPendingApprovals": true, "chatSessionStatus": "running" })).await;
-    let r = goal(&h.ctx.at(racing()), goal_args("/goal pause")).await.unwrap();
+    let r = send(&h.ctx.at(racing()), goal_args("/goal pause")).await.unwrap();
     assert_eq!((&r["outcome"], &r["answer"]), (&json!("goal"), &json!("Goal paused")));
     assert_eq!(r["pending"]["approvals"][0]["requestId"], "r1", "the request is still open, and reported");
     // A prompt still waits for the card, on the same tab.
-    assert_eq!(refusal(goal(&h.ctx, unwaited("hi"))).await.code, "PENDING_REQUEST");
+    assert_eq!(refusal(send(&h.ctx, unwaited("hi"))).await.code, "PENDING_REQUEST");
     assert_eq!(bodies.borrow().len(), 1);
     // Where the provider parses /goal (Claude), it is a prompt like any other.
     let claude = harness(vec![chat(json!({ "hasPendingApprovals": true }))], asked).await;
-    assert_eq!(refusal(goal(&claude.ctx, unwaited("/goal Ship it"))).await.code, "PENDING_REQUEST");
+    assert_eq!(refusal(send(&claude.ctx, unwaited("/goal Ship it"))).await.code, "PENDING_REQUEST");
 }
 
 /// goals: a /goal whose route cannot be told — the capabilities unread — is refused, as plan mode is
@@ -1205,10 +1201,10 @@ async fn a_goal_with_no_known_route_is_refused() {
     // Sent as a prompt, the host might run it as a command while the call waited on a turn that never starts.
     let (h, bodies) = goal_harness(snapshot(json!({})), |_| snapshot(json!({})), json!({})).await;
     h.api.on(DaemonMethod::Get, PROVIDERS, reply(503, json!({ "code": "HOST_UNAVAILABLE", "message": "down" })));
-    assert_eq!(refusal(goal(&h.ctx, unwaited("/goal pause"))).await.code, "INVALID_ARGUMENT");
+    assert_eq!(refusal(send(&h.ctx, unwaited("/goal pause"))).await.code, "INVALID_ARGUMENT");
     assert_eq!(bodies.borrow().len(), 0, "nothing was sent");
     // Any other text is unaffected: it needs no route.
-    assert_eq!(goal(&h.ctx, unwaited("hi")).await.unwrap()["outcome"], "sent");
+    assert_eq!(send(&h.ctx, unwaited("hi")).await.unwrap()["outcome"], "sent");
 }
 
 /// goals: a host /goal with attachments is refused before anything is uploaded or posted
@@ -1216,7 +1212,7 @@ async fn a_goal_with_no_known_route_is_refused() {
 async fn a_host_goal_takes_no_attachments() {
     let (h, bodies) = goal_harness(snapshot(json!({})), |_| snapshot(json!({})), json!({})).await;
     let args = with(unwaited("/goal Ship it"), json!({ "attachments": png() }));
-    assert_eq!(refusal(goal(&h.ctx, args)).await.code, "INVALID_ARGUMENT");
+    assert_eq!(refusal(send(&h.ctx, args)).await.code, "INVALID_ARGUMENT");
     assert_eq!(h.api.uploads.borrow().len(), 0);
     assert_eq!(bodies.borrow().len(), 0);
 }
@@ -1228,7 +1224,7 @@ async fn on_claude_a_goal_is_an_ordinary_prompt() {
     let after = snapshot(json!({ "turns": [turn(json!({})), completed(2, 2)],
         "items": [user("/goal Ship it", json!({ "turnId": "t2" })), assistant("Goal set: Ship it", json!({ "turnId": "t2" }))] }));
     h.thread_after_post(snapshot(json!({})), after, 8);
-    let p = send(&h.ctx, json!({ "sessionId": "c1", "text": "/goal Ship it", "planMode": false, "wait": true, "timeoutMs": 5_000 }));
+    let p = legacy_send(&h.ctx, json!({ "sessionId": "c1", "text": "/goal Ship it", "timeoutSeconds": 5 }));
     tick().await;
     h.publish(done());
     let r = p.await.unwrap();
@@ -1253,7 +1249,7 @@ async fn the_answer_window_runs_from_when_the_session_is_up() {
     };
     let (h, _) = goal_harness(snapshot(json!({ "head": stopped })), after, json!({ "chatSessionStatus": "stopped" })).await;
     let (clock, now) = clock();
-    let p = goal(&h.ctx.at(now), goal_args("/goal status"));
+    let p = send(&h.ctx.at(now), goal_args("/goal status"));
     ticks(10).await;
     clock.set(clock.get() + 20_000);
     h.publish(codex(json!({ "chatSessionStatus": "starting" })));
@@ -1274,7 +1270,7 @@ async fn a_command_that_changes_nothing_waits_a_settles_worth() {
         let (h, _) = goal_harness(checked, move |input| with(&before, json!({ "items": [user(input, json!({}))] })), json!({})).await;
         let (clock, now) = clock();
         let abort = AbortController::new();
-        let p = goal(&ToolContext { signal: abort.signal(), ..h.ctx.at(now) }, goal_args(text));
+        let p = send(&ToolContext { signal: abort.signal(), ..h.ctx.at(now) }, goal_args(text));
         ticks(10).await;
         assert!(!p.is_settled(), "{text}: it waits at all");
         clock.set(clock.get() + 1_000);
@@ -1304,7 +1300,7 @@ async fn an_answer_is_cut_by_bytes() {
     // A status quoting a 4 000-character objective in three-byte characters, and a detail beside it.
     let huge = activity("goal.status", json!({}), json!({ "summary": format!("Goal: {}", "語".repeat(20_000)) }));
     let (h, _) = goal_harness(snapshot(json!({})), move |input| snapshot(json!({ "items": [user(input, json!({})), huge] })), json!({})).await;
-    let r = goal(&h.ctx, goal_args("/goal status")).await.unwrap();
+    let r = send(&h.ctx, goal_args("/goal status")).await.unwrap();
     assert_eq!((&r["outcome"], &r["answerTruncated"]), (&json!("goal"), &json!(true)));
     assert!(result_bytes(&r["answer"]) - 2 <= 8_192);
     assert!(r["answer"].as_str().unwrap().starts_with("Goal: 語語"));
@@ -1328,7 +1324,7 @@ async fn a_deploys_hold_row_is_no_answer() {
     };
     let (h, _) = goal_harness(snapshot(json!({})), after, json!({})).await;
     let (clock, now) = clock();
-    let p = goal(&h.ctx.at(now), goal_args("/goal status"));
+    let p = send(&h.ctx.at(now), goal_args("/goal status"));
     ticks(10).await;
     assert!(!p.is_settled(), "the hold's row settled nothing");
     answered.set(true);
@@ -1338,8 +1334,7 @@ async fn a_deploys_hold_row_is_no_answer() {
     assert_eq!((&r["outcome"], &r["answer"]), (&json!("goal"), &json!(STATUS_ANSWER)));
 }
 
-// --- create_session: not in messages.test.ts. Its TS tests run through the executor and the whole catalog
-// (conversation.chat.test.ts), which this crate comes before; these drive the tool itself through the same cases ---
+// --- create_session, the tool alone: its tests through the executor are in conversation.chat.test.ts ---
 
 /// A daemon that opens `new` for every create, lists it from then on, and whose `new` thread answers like c1's.
 async fn creating(sessions: Vec<Value>) -> Harness {
@@ -1357,18 +1352,6 @@ async fn creating(sessions: Vec<Value>) -> Harness {
     let new = h.thread(snapshot(json!({ "head": head(json!({ "id": "new" })) })));
     h.api.on(DaemonMethod::Get, "/api/sessions/new/thread", new);
     h
-}
-
-fn me(h: &Harness, over: impl FnOnce(&mut ThreadCaller)) -> CallContext {
-    let mut ctx = h.ctx.legacy_wait();
-    let ToolCaller::Thread(caller) = &mut ctx.base.caller else { unreachable!() };
-    caller.thread_id = "c1".into();
-    caller.project_path = h.project_path.clone();
-    caller.cwd = h.project_path.clone();
-    over(caller);
-    ctx.legacy_alias = None;
-    ctx.turn.caused_by = Some(CausedBy { thread_id: "c1".into(), exchange_id: "ex-1".into(), hop: 1, origin: rt::Origin::new() });
-    ctx
 }
 
 fn create(ctx: CallContext, args: Value) -> Promise<Result<Answer>> {
@@ -1433,47 +1416,4 @@ async fn a_failed_create_says_what_may_exist() {
     let e = refusal(create(h.ctx.external(), args())).await;
     assert_eq!(e.code, "HOST_UNAVAILABLE");
     assert!(e.message.ends_with(super::CREATE_OUTCOME_UNKNOWN_HINT), "{}", e.message);
-}
-
-/// A chat's `delegate` inherits its mode, model and account, is its own child, and its reply comes as a message.
-#[rt::test]
-async fn a_delegated_task_is_the_callers_child_and_notifies() {
-    let h = creating(vec![chat(json!({ "accountId": "acc-1" }))]).await;
-    let subscriptions = agent_chat_routes::reply_subscriptions("new");
-    h.api.on(DaemonMethod::Post, &subscriptions, ok(json!({ "subscriptionId": "sub-1", "commandId": "cmd-1", "delivery": "sent", "seq": 4 })));
-    let r = create(me(&h, |_| ()), json!({ "prompt": "Review the diff\nwith care", "delegate": true })).await.unwrap();
-    let body = posted(&h, SESSIONS);
-    assert_eq!((&body["title"], &body["accountId"]), (&json!("Task: Review the diff"), &json!("acc-1")));
-    assert_eq!(body["chat"]["lineage"], json!({ "parentThreadId": "c1", "relation": "delegate", "agentCreated": true }));
-    assert_eq!(body["chat"]["runtimeMode"], "full-access");
-    let sub = posted(&h, &subscriptions);
-    assert_eq!((&sub["reply"], &sub["origin"], &sub["fromThreadId"]), (&json!("notify"), &json!("delegated"), &json!("c1")));
-    assert_eq!((&r["accountSource"], &r["relation"], &r["willNotify"], &r["subscriptionId"]), (&json!("inherited"), &json!("delegate"), &json!(true), &json!("sub-1")));
-}
-
-/// A chat's children are capped: six unfinished, two levels deep; and none runs broader than the chat.
-#[rt::test]
-async fn a_chats_children_are_capped() {
-    let child = |i: usize, over: Value| {
-        let lineage = json!({ "parentThreadId": "c1", "relation": "opened", "createdAt": stamp(1), "agentCreated": true });
-        chat(with(json!({ "id": format!("k{i}"), "chatSessionStatus": "running", "lineage": lineage }), over))
-    };
-    let full = creating([vec![chat(json!({}))], (0..6).map(|i| child(i, json!({}))).collect()].concat()).await;
-    let args = || json!({ "prompt": "go" });
-    assert_eq!(refusal(create(me(&full, |_| ()), args())).await.code, "DELEGATION_LIMIT");
-    // One of them finished: there is room, and the opened chat is told of nothing back.
-    let room = creating([vec![chat(json!({}))], (0..5).map(|i| child(i, json!({}))).collect(), vec![child(5, json!({ "chatSessionStatus": "ready" }))]].concat()).await;
-    room.api.on(DaemonMethod::Post, "/api/sessions/new/turn", accepted(9));
-    let r = create(me(&room, |_| ()), args()).await.unwrap();
-    assert_eq!((&r["outcome"], &r["seq"], &r["relation"]), (&json!("sent"), &json!(9), &json!("opened")));
-    // k1 is c1's grandchild: a chat it opened would be three deep.
-    let deep = creating(vec![chat(json!({})), child(0, json!({})), child(1, json!({ "lineage": { "parentThreadId": "k0", "relation": "delegate", "createdAt": stamp(1) } }))]).await;
-    let e = refusal(create(me(&deep, |caller| caller.thread_id = "k1".into()), args())).await;
-    assert_eq!(e.code, "DELEGATION_LIMIT");
-    assert!(e.message.contains("2 levels deep; agents may open chats only 2 levels deep"), "{}", e.message);
-    let scope = create_session_tool().scope(
-        json!({ "prompt": "go", "runtimeMode": "full-access" }).as_object().unwrap().clone(),
-        me(&room, |caller| caller.runtime_mode = RuntimeMode::ApprovalRequired).base,
-    );
-    assert!(scope.await.is_err(), "a mode broader than the chat's is refused before any card");
 }

@@ -19,7 +19,7 @@ import { defineTool, MUTATING, type AnyOrquesterTool, type ScopeClaim, type Scop
 import { ACCOUNT_SPEND, BOX_ACCOUNT_PIN, boxAccountCard, exposedBox, requireBoxAccountCard, type BoxAccountExposure } from "./boxes.ts";
 import { chatThreadRef, sessionCard, sessionClaim, threadCaller } from "./session-access.ts";
 import { MAX_RUNNING_SESSIONS_PER_PROJECT, optionsSchema } from "./sessions.ts";
-import { launchModel } from "./messages.ts";
+import { createInTurn, launchModel } from "./messages.ts";
 import { profileNames, profileRef, resolveProfileArg } from "../profiles.ts";
 
 // Every call goes through the daemon's own routes (agentChatRoutes.fork, .mergeBack, .mergeBackItem), so the GUI's
@@ -189,7 +189,6 @@ const forkSessionTool = defineTool({
     return exposure ? boxAccountCard(base, exposure, caller) : base;
   },
   annotations: MUTATING,
-  resultKind: "json",
   async run(args, ctx) {
     const { api } = ctx;
     const caller = threadCaller(ctx.caller);
@@ -218,7 +217,11 @@ const forkSessionTool = defineTool({
     }
     // A chat's fork is its own child: the route keeps the flag only from the forked chat's own agent.
     if (caller !== null) body.agentCreated = true;
-    const result = await forkWithProfile(api, target, body, profile === undefined ? (summary.profileId ?? null) : profile);
+    const result = await createInTurn(api, summary.projectPath, caller, async () => {
+      // The chats opened since the first check count too.
+      await assertRoomInProject(api, await listSessions(api), summary.projectPath);
+      return forkWithProfile(api, target, body, profile === undefined ? (summary.profileId ?? null) : profile);
+    });
     // A continuation says where it runs and what its transcript carries.
     const continued = {
       ...(result.lineage.sourceAgent !== undefined ? { agent: result.session.refId, accountId: result.session.accountId || "system" } : {}),
@@ -313,7 +316,6 @@ const mergeBackSessionTool = defineTool({
     return sessionCard(ctx, parent ?? args.sessionId ?? "", "merge a fork's result into", [], { text: args.text });
   },
   annotations: MUTATING,
-  resultKind: "json",
   async run(args, ctx) {
     const { api } = ctx;
     const caller = threadCaller(ctx.caller);

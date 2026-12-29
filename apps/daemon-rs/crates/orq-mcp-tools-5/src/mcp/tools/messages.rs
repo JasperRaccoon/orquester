@@ -46,7 +46,7 @@ use orq_mcp_5::mcp::wait::{
 };
 use orq_mcp_catalog_1::mcp::catalog::contract::{
     AnyOrquesterTool, ApprovalPreview, Audience, CallContext, MUTATING, OrquesterTool, PerCall, ProvenanceOptions, ScopeClaim, ScopeContext, ScopeReads,
-    ScopeSelf, ThreadCaller, Tier, ToolResultKind, ToolSpec, define_tool,
+    ScopeSelf, ThreadCaller, Tier, ToolSpec, define_tool,
 };
 use orq_mcp_gate_1::mcp::gate::turn_policy::{NEW_SESSION, opened_thread_runtime_mode, runtime_modes_up_to};
 use orq_mcp_tools_1::mcp::tools::boxes::{ACCOUNT_SPEND, BOX_ACCOUNT_PIN, BoxAccountExposure, box_account_card, exposed_box, require_box_account_card};
@@ -56,7 +56,7 @@ use rt::json::{self, Map, Value};
 use rt::path::{is_absolute, relative, resolve};
 use rt::promise::Deferred;
 use rt::time::monotonic_ms;
-use rt::{Result, crypto, date, fs, str16};
+use rt::{Promise, Result, crypto, date, fs, str16};
 use serde::{Deserialize, Serialize};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -573,7 +573,7 @@ fn provenance_for(
     reply: ThreadReplyMode,
     receiver_mode: RuntimeMode,
 ) -> String {
-    let sender_reachable = Some(runtime_modes_up_to(receiver_mode.as_str()).contains(&caller.runtime_mode));
+    let sender_reachable = Some(runtime_modes_up_to(receiver_mode).contains(&caller.runtime_mode));
     ctx.turn.provenance(origin, text, reply, ProvenanceOptions { sender_reachable })
 }
 
@@ -1129,7 +1129,6 @@ fn build_send_message() -> AnyOrquesterTool {
         toolset: ToolsetId::Core,
         tier: Tier::Act.into(),
         annotations: MUTATING,
-        result_kind: ToolResultKind::Json,
     };
     define_tool(
         OrquesterTool::new(spec, scope_send_message, run_send_message)
@@ -1369,6 +1368,51 @@ async fn post_create(
     })
 }
 
+thread_local! {
+    /// The last create of each line: a project's, by its canonical path, and a calling chat's, as `chat:<id>`.
+    static CREATING: RefCell<HashMap<String, Promise<()>>> = RefCell::default();
+}
+
+/// A create's place in its lines, held until it drops.
+struct CreateTurn {
+    lines: Vec<String>,
+    over: Deferred<()>,
+}
+
+impl Drop for CreateTurn {
+    fn drop(&mut self) {
+        let own = self.over.promise();
+        CREATING.with_borrow_mut(|creating| {
+            for line in &self.lines {
+                if creating.get(line).is_some_and(|last| last.ptr_eq(&own)) {
+                    creating.remove(line);
+                }
+            }
+        });
+        self.over.resolve(());
+    }
+}
+
+/// `create` (the caps check and the create itself) once every earlier one of the same project or calling chat is over: calls made at
+/// once would each count the open tabs before the others' are there, and all pass the cap.
+pub async fn create_in_turn<T>(
+    api: &dyn DaemonApi,
+    project_path: &str,
+    caller: Option<&ThreadCaller>,
+    create: impl Future<Output = Result<T>>,
+) -> Result<T> {
+    let project = canonical_project(api, project_path).await.map_or_else(|| project_path.to_owned(), |project| project.canonical);
+    let lines: Vec<String> = std::iter::once(project).chain(caller.map(|caller| format!("chat:{}", caller.thread_id))).collect();
+    let over = Deferred::new();
+    let earlier: Vec<Promise<()>> =
+        CREATING.with_borrow_mut(|creating| lines.iter().filter_map(|line| creating.insert(line.clone(), over.promise())).collect());
+    let _turn = CreateTurn { lines, over };
+    for earlier in earlier {
+        earlier.await;
+    }
+    create.await
+}
+
 /// The project a create opens in: the named one, else (chat) the caller's own.
 async fn create_target(api: &dyn DaemonApi, caller: Option<&ThreadCaller>, project: Option<&str>) -> Result<String> {
     if let Some(project) = project {
@@ -1458,7 +1502,7 @@ async fn scope_create_session(args: CreateArgs, ctx: ScopeContext) -> Result<Sco
     }
     create_reply(&args, true)?;
     // Turn policy (a) before any card: a mode broader than this chat's is refused at once, never a card the call could not honour.
-    opened_thread_runtime_mode(&caller.into(), args.runtime_mode)?;
+    opened_thread_runtime_mode(caller.runtime_mode, args.runtime_mode)?;
     let path = create_target(api, Some(caller), args.project.as_deref()).await?;
     let Some(project) = canonical_project(api, &path).await else {
         let shown = clip_text(args.project.as_deref().unwrap_or(&path), MAX_ECHO_CHARS);
@@ -1504,7 +1548,7 @@ async fn approve_create_session(args: CreateArgs, ctx: ScopeContext) -> Result<A
     }
     // The mode the chat will really get (an unknown caller mode opens the narrowest): what is approved is what runs.
     let mode = match caller {
-        Some(caller) => opened_thread_runtime_mode(&caller.into(), args.runtime_mode)?,
+        Some(caller) => opened_thread_runtime_mode(caller.runtime_mode, args.runtime_mode)?,
         None => args.runtime_mode.unwrap_or_else(|| default_runtime_mode_for(args.agent.as_deref().unwrap_or_default())),
     };
     rows.push(row("Permission mode", mode.as_str()));
@@ -1604,11 +1648,6 @@ async fn create_external(args: &CreateArgs, ctx: &CallContext) -> Result<Map<Str
         None => None,
         Some(profile) => resolve_profile_arg(api, profile).await?,
     };
-    let running = list_sessions(api, Some(&project_path)).await?.iter().filter(|s| s.status == SessionStatus::Running).count();
-    if running >= MAX_RUNNING_SESSIONS_PER_PROJECT {
-        let message = format!("{running} sessions are open in this project (limit {MAX_RUNNING_SESSIONS_PER_PROJECT}); close some first.");
-        return Err(ToolError::new("SESSION_BUSY", message).into());
-    }
     let account_id = account.account_id.clone().filter(|id| !id.is_empty());
     let chat = CreateAgentChatSessionFields {
         account_id: account_id.clone(),
@@ -1621,13 +1660,21 @@ async fn create_external(args: &CreateArgs, ctx: &CallContext) -> Result<Map<Str
     let body = CreateSessionRequest {
         kind: RegistryKind::AgentChat,
         ref_id: ref_id.to_owned(),
-        project_path: Some(project_path),
+        project_path: Some(project_path.clone()),
         cwd: Some(cwd),
         title: Some(title),
         account_id,
         ..Default::default()
     };
-    let summary = post_create(api, body, chat, profile.as_ref()).await?;
+    let create = async {
+        let running = list_sessions(api, Some(&project_path)).await?.iter().filter(|s| s.status == SessionStatus::Running).count();
+        if running >= MAX_RUNNING_SESSIONS_PER_PROJECT {
+            let message = format!("{running} sessions are open in this project (limit {MAX_RUNNING_SESSIONS_PER_PROJECT}); close some first.");
+            return Err(ToolError::new("SESSION_BUSY", message).into());
+        }
+        post_create(api, body, chat, profile.as_ref()).await
+    };
+    let summary = create_in_turn(api, &project_path, None, create).await?;
     let mut created = Map::new();
     set(&mut created, "sessionId", &summary.id);
     set(&mut created, "accountId", account_got(&summary, &account));
@@ -1639,13 +1686,18 @@ async fn create_external(args: &CreateArgs, ctx: &CallContext) -> Result<Map<Str
     set(&mut created, "profile", &profile);
     if let Some(prompt) = &args.prompt {
         let first = async {
-            let checked = read_thread(api, &summary.id).await?;
             let turn = TurnBody::new(prompt, InteractionMode::Default);
-            if reply == ThreadReplyMode::Wait {
-                let timeout_ms = seconds_to_ms(args.timeout_seconds.unwrap_or(DEFAULT_REPLY_WAIT_SECONDS));
-                return dispatch_next_turn(ctx, &summary.id, turn, timeout_ms, None).await;
+            let timeout_ms = seconds_to_ms(args.timeout_seconds.unwrap_or(DEFAULT_REPLY_WAIT_SECONDS));
+            if reply != ThreadReplyMode::Wait {
+                let checked = read_thread(api, &summary.id).await?;
+                return Ok(object_of(&dispatch_turn(ctx, &summary.id, &checked, &turn, None).await?));
             }
-            Ok(object_of(&dispatch_turn(ctx, &summary.id, &checked, &turn, None).await?))
+            // As send_message: a `/goal` the host runs starts no turn to wait for, and answers in a row.
+            if is_goal_command_text(prompt) && agent.supports.goals.as_ref().is_some_and(|goals| goals.command == AdapterGoalCommand::Host) {
+                let checked = read_thread(api, &summary.id).await?;
+                return Ok(object_of(&dispatch_goal_command(ctx, &summary.id, &checked, prompt, turn.interaction_mode, Some(timeout_ms)).await?));
+            }
+            dispatch_next_turn(ctx, &summary.id, turn, timeout_ms, None).await
         };
         let mut first = first.await.map_err(|error| created_but_failed(&summary.id, FIRST_MESSAGE_FAILED, &error, FIRST_MESSAGE_ADVICE))?;
         // The first turn's own detail is the session's: returned once, as `session`.
@@ -1674,14 +1726,13 @@ fn created_but_failed(session_id: &str, what: &str, error: &rt::Error, advice: &
     ToolError::with_detail(failure.code, format!("Session {session_id} was created but {what}: {}{advice}", failure.message), detail).into()
 }
 
-async fn create_from_chat(args: &CreateArgs, ctx: &CallContext, caller: &ThreadCaller) -> Result<Map<String, Value>> {
+/// The caps on what a chat may open: the project's open chats, this chat's unfinished children, agent depth. Returns the open sessions,
+/// the chat's own tab among them.
+async fn room_for_child(ctx: &CallContext, caller: &ThreadCaller, project_path: &str) -> Result<Vec<SessionSummary>> {
     let api = &*ctx.api;
-    let project_path = create_target(api, Some(caller), args.project.as_deref()).await?;
-    let reply = create_reply(args, true)?;
     let sessions = list_sessions(api, None).await?;
-    let tab = own_tab(&sessions, caller)?;
-    // Caps: the project's open chats, this chat's unfinished children, agent depth.
-    let canonical = canonical_project(api, &project_path).await.map(|project| project.canonical);
+    own_tab(&sessions, caller)?;
+    let canonical = canonical_project(api, project_path).await.map(|project| project.canonical);
     let mut roots: HashMap<&str, Option<String>> = HashMap::new();
     let mut running = 0;
     for s in sessions.iter().filter(|tab| tab.status == SessionStatus::Running) {
@@ -1714,6 +1765,15 @@ async fn create_from_chat(args: &CreateArgs, ctx: &CallContext, caller: &ThreadC
         );
         return Err(ToolError::new("DELEGATION_LIMIT", message).into());
     }
+    Ok(sessions)
+}
+
+async fn create_from_chat(args: &CreateArgs, ctx: &CallContext, caller: &ThreadCaller) -> Result<Map<String, Value>> {
+    let api = &*ctx.api;
+    let project_path = create_target(api, Some(caller), args.project.as_deref()).await?;
+    let reply = create_reply(args, true)?;
+    let sessions = room_for_child(ctx, caller, &project_path).await?;
+    let tab = own_tab(&sessions, caller)?;
     let resume = resume_row_for(api, &project_path, args.resume.as_ref()).await?;
     let resume = resume.as_ref();
     let ref_id = args.agent.as_deref().or(resume.map(|resume| resume.agent.as_str())).unwrap_or(&tab.ref_id);
@@ -1722,7 +1782,7 @@ async fn create_from_chat(args: &CreateArgs, ctx: &CallContext, caller: &ThreadC
     let agent = find_agent(&agents, ref_id)?;
     check_enabled(agent, ref_id)?;
     // Turn policy (a): this chat's permission mode, or a narrower one, never broader.
-    let runtime_mode = opened_thread_runtime_mode(&caller.into(), args.runtime_mode)?;
+    let runtime_mode = opened_thread_runtime_mode(caller.runtime_mode, args.runtime_mode)?;
     // Turn policy (b): a planning caller's first turn plans too; an agent with no plan mode is refused.
     let interaction_mode = ctx.turn.interaction_mode;
     let planned = args.prompt.is_some() && interaction_mode == InteractionMode::Plan;
@@ -1742,7 +1802,7 @@ async fn create_from_chat(args: &CreateArgs, ctx: &CallContext, caller: &ThreadC
     }
     let launched = account.account_id.as_deref().unwrap_or(&agent.default_account_id);
     require_box_account_card(ctx, &box_target(&project_path), Some(launched), "create_session")?;
-    let own_project = canonical.is_some_and(|canonical| canonical == caller.project_path);
+    let own_project = canonical_project(api, &project_path).await.is_some_and(|project| project.canonical == caller.project_path);
     let cwd = match &args.cwd {
         Some(cwd) => cwd_in_project(api, Some(caller), &project_path, cwd).await?,
         None if own_project && !caller.cwd.is_empty() => caller.cwd.clone(),
@@ -1776,13 +1836,18 @@ async fn create_from_chat(args: &CreateArgs, ctx: &CallContext, caller: &ThreadC
     let body = CreateSessionRequest {
         kind: RegistryKind::AgentChat,
         ref_id: ref_id.to_owned(),
-        project_path: Some(project_path),
+        project_path: Some(project_path.clone()),
         cwd: Some(cwd),
         title: Some(title),
         account_id,
         ..Default::default()
     };
-    let summary = post_create(api, body, chat, profile.as_ref()).await?;
+    let create = async {
+        // The chats opened since the first check count too.
+        room_for_child(ctx, caller, &project_path).await?;
+        post_create(api, body, chat, profile.as_ref()).await
+    };
+    let summary = create_in_turn(api, &project_path, Some(caller), create).await?;
     let relation = if args.delegate { ThreadToolRelation::Delegate } else { ThreadToolRelation::Opened };
     let mut created = Map::new();
     set(&mut created, "sessionId", &summary.id);
@@ -1866,7 +1931,6 @@ fn build_create_session() -> AnyOrquesterTool {
         toolset: ToolsetId::Core,
         tier: Tier::Act.into(),
         annotations: MUTATING,
-        result_kind: ToolResultKind::Json,
     };
     define_tool(
         OrquesterTool::new(spec, scope_create_session, run_create_session)

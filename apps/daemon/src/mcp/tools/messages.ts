@@ -14,7 +14,7 @@ import { stat } from "node:fs/promises";
 import { isAbsolute, relative as relativePath, resolve as resolvePath } from "node:path";
 import { z } from "zod";
 import type { AgentConversationsResponse, ApprovalPreviewSection, CreateSessionRequest, SessionSummary } from "@orquester/api";
-import { agentChatRoutes, buildPlanImplementationPrompt, defaultRuntimeModeFor, GOAL_ACTIVITY_KIND, GOAL_COMMAND_FAILED_ACTIVITY_KIND, GOAL_STATUS_ACTIVITY_KIND, isGoalCommandText, isHiddenGoalChange, MAX_TURN_INPUT_CHARS, parseGoalSupport, parseGoalUpdatedPayload, parseThreadGoal, replyNoticeText, resolveLaunchModel, THREAD_MESSAGE_OVERHEAD_CHARS, threadMessageContext, TURN_NOT_IDLE, UNTRUSTED_NOTICE, WAIT_CYCLE, type AttachmentRef, type CausedBy, type ComposerContextRecord, type CreateAgentChatSessionFields, type ProviderModel, type ReplySubscriptionResponse, type ReplyWaitResponse, type RuntimeMode, type ThreadGoal, type ThreadItem, type ThreadItemResponse, type ThreadMessageOrigin, type ThreadSnapshotPayload } from "@orquester/api/agent-chat";
+import { agentChatRoutes, buildPlanImplementationPrompt, defaultRuntimeModeFor, GOAL_ACTIVITY_KIND, GOAL_COMMAND_FAILED_ACTIVITY_KIND, GOAL_STATUS_ACTIVITY_KIND, isGoalCommandText, isHiddenGoalChange, MAX_TURN_INPUT_CHARS, parseGoalSupport, parseGoalUpdatedPayload, parseThreadGoal, replyNoticeText, resolveLaunchModel, SETTLED_TURN_STATES, THREAD_MESSAGE_OVERHEAD_CHARS, threadMessageContext, TURN_NOT_IDLE, UNTRUSTED_NOTICE, WAIT_CYCLE, type AttachmentRef, type CausedBy, type ComposerContextRecord, type CreateAgentChatSessionFields, type ProviderModel, type ReplySubscriptionResponse, type ReplyWaitResponse, type RuntimeMode, type ThreadGoal, type ThreadItem, type ThreadItemResponse, type ThreadMessageOrigin, type ThreadSnapshotPayload } from "@orquester/api/agent-chat";
 import { findAgent, findModel, loadAgents, resolveModelSelection, supportsFrom, validateAccountId, type AgentView } from "../agents.ts";
 import { resolveProfileArg } from "../profiles.ts";
 import { callerHostPath, canonicalProject, realPathInSandbox, resolveProject } from "../addressing.ts";
@@ -25,7 +25,7 @@ import { expectOk, ToolError } from "../errors.ts";
 import { listSessions, readThread, readThreadHead, requireChatSession, sendCommand } from "../reads.ts";
 import { clipText, fitJsonBytes, MAX_ECHO_CHARS, MAX_RESULT_BYTES, resultBytes, toSafeToolError } from "../result.ts";
 import { proposedPlan } from "../transcript.ts";
-import { buildViewContext, chatDetail, fitDetail, SETTLED_TURN_STATES, type SessionDetail } from "../views.ts";
+import { buildViewContext, chatDetail, fitDetail, type SessionDetail } from "../views.ts";
 import { awaitReplySubscription, turnBaseline, waitForTurn, waitWhileWorking, type TurnBaseline, type TurnOutcome } from "../wait.ts";
 import { defineTool, MUTATING, type AnyOrquesterTool, type ApprovalPreview, type CallContext, type ScopeContext, type ThreadCaller, type ToolCaller } from "../catalog/contract.ts";
 import { NEW_SESSION, openedThreadRuntimeMode, runtimeModesUpTo } from "../gate/turn-policy.ts";
@@ -485,7 +485,7 @@ async function converse(
   }
   let answered: ReplyWaitResponse;
   try {
-    answered = await awaitReplySubscription(ctx.api, target.id, sub.subscriptionId, input.timeoutSeconds, ctx.signal, ctx.caller.kind === "thread" ? ctx.caller.delivered : undefined);
+    answered = await awaitReplySubscription(ctx.api, target.id, sub.subscriptionId, input.timeoutSeconds, ctx.signal, caller.delivered);
   } catch (error) {
     // The message is saved and sent (or queued): only the wait failed — never a failed send the
     // agent would repeat. What happens to the reply depends on why the wait failed.
@@ -511,11 +511,11 @@ function chatPendingRefusal(snap: ThreadSnapshotPayload, sessionId: string): Too
  * Whether the target's agent has a plan mode, from the capability catalogue (as get_session reports
  * `supports.planMode`); null when the capabilities could not be read.
  */
-async function targetPlanMode(api: ScopeContext["api"], refId: string): Promise<{ supported: boolean | null; adapter?: string }> {
+async function targetPlanMode(api: ScopeContext["api"], refId: string): Promise<boolean | null> {
   const view = await buildViewContext(api);
   const adapter = view.adapterByRefId.get(refId);
   const caps = adapter ? view.capabilitiesByAdapter.get(adapter) : undefined;
-  return { supported: caps ? supportsFrom(caps).planMode : null, ...(adapter ? { adapter } : {}) };
+  return caps ? supportsFrom(caps).planMode : null;
 }
 
 /**
@@ -637,7 +637,6 @@ export const sendMessageTool = defineTool({
       ...attachmentRows(args.attachments)
     ], { text: args.implementPlan ? undefined : args.text }),
   annotations: MUTATING,
-  resultKind: "json",
   async run(args, ctx) {
     const caller = threadCaller(ctx.caller);
     const reply: ReplyMode = args.reply ?? "wait";
@@ -693,12 +692,12 @@ async function sendFromChat(args: SendArgs, ctx: CallContext, caller: ThreadCall
   // Plan carries on: a planning caller's message plans too; an agent with no plan mode is refused.
   const interactionMode: "default" | "plan" = ctx.turn.interactionMode === "plan" || args.planMode === true ? "plan" : "default";
   if (interactionMode === "plan") {
-    const plan = await targetPlanMode(ctx.api, summary.refId);
-    if (plan.supported !== true) {
+    const supported = await targetPlanMode(ctx.api, summary.refId);
+    if (supported !== true) {
       if (ctx.turn.interactionMode === "plan") {
         throw new ToolError("PERMISSION_DENIED", `You are planning and ${summary.refId} has no plan mode, so it cannot be given work from here. Propose it in your plan instead.`);
       }
-      throw new ToolError("INVALID_ARGUMENT", plan.supported === false ? `${summary.refId} has no plan mode toggle.` : `Plan mode can't be confirmed for ${summary.refId} right now. Retry shortly, or send without planMode.`);
+      throw new ToolError("INVALID_ARGUMENT", supported === false ? `${summary.refId} has no plan mode toggle.` : `Plan mode can't be confirmed for ${summary.refId} right now. Retry shortly, or send without planMode.`);
     }
   }
   const checked = await readThread(ctx.api, summary.id);
@@ -846,11 +845,6 @@ interface CreateArgs {
 const PROFILE_REFUSALS: ReadonlySet<string> = new Set(["PROFILE_NOT_FOUND", "PROFILE_NOT_READY", "PROFILE_UNSUPPORTED_AGENT"]);
 
 /**
- * `POST /api/sessions` for a tool's create. Every tool launch is unattended:
- * `chat.unattended`, and the profile, when one is named, as `profileId` — a profile that is gone or
- * cannot be prepared fails the call, never Global, and its refusal names the profile.
- */
-/**
  * Failures after which the create may still have happened (the daemon or the service behind it
  * failed mid-request): the agent is told to look before retrying, at the moment it decides —
  * agents retried at once while the rule lived only in the instruction block (tool-use eval).
@@ -858,6 +852,11 @@ const PROFILE_REFUSALS: ReadonlySet<string> = new Set(["PROFILE_NOT_FOUND", "PRO
 const CREATE_OUTCOME_UNKNOWN = new Set(["HOST_UNAVAILABLE", "INTERNAL"]);
 export const CREATE_OUTCOME_UNKNOWN_HINT = "The chat may have been opened anyway: check list_sessions before retrying.";
 
+/**
+ * `POST /api/sessions` for a tool's create. Every tool launch is unattended:
+ * `chat.unattended`, and the profile, when one is named, as `profileId` — a profile that is gone or
+ * cannot be prepared fails the call, never Global, and its refusal names the profile.
+ */
 async function postCreate(api: ScopeContext["api"], body: CreateSessionRequest, profile: { id: string; name: string } | null): Promise<SessionSummary> {
   const launch: CreateSessionRequest = { ...body, ...(profile ? { profileId: profile.id } : {}), chat: { ...body.chat!, unattended: true } };
   try {
@@ -870,6 +869,25 @@ async function postCreate(api: ScopeContext["api"], body: CreateSessionRequest, 
       throw new ToolError(error.code, `${error.message} ${CREATE_OUTCOME_UNKNOWN_HINT}`, error.detail);
     }
     throw error;
+  }
+}
+
+/** The last create of each line: a project's, by its canonical path, and a calling chat's, as `chat:<id>`. */
+const creating = new Map<string, Promise<unknown>>();
+
+/**
+ * `create` — the caps check and the create itself — once every earlier one of the same project or calling chat is
+ * over: calls made at once would each count the open tabs before the others' are there, and all pass the cap.
+ */
+export async function createInTurn<T>(api: ScopeContext["api"], projectPath: string, caller: ThreadCaller | null, create: () => Promise<T>): Promise<T> {
+  const project = (await canonicalProject(api, projectPath))?.canonical ?? projectPath;
+  const lines = caller === null ? [project] : [project, `chat:${caller.threadId}`];
+  const running = Promise.allSettled(lines.map((line) => creating.get(line))).then(create);
+  for (const line of lines) creating.set(line, running);
+  try {
+    return await running;
+  } finally {
+    for (const line of lines) if (creating.get(line) === running) creating.delete(line);
   }
 }
 
@@ -995,7 +1013,6 @@ export const createSessionTool = defineTool({
     return exposure && caller ? boxAccountCard(base, exposure, caller) : base;
   },
   annotations: MUTATING,
-  resultKind: "json",
   async run(args, ctx) {
     const caller = threadCaller(ctx.caller);
     return caller === null ? createExternal(args, ctx) : createFromChat(args, ctx, caller);
@@ -1020,8 +1037,6 @@ async function createExternal(args: CreateArgs, ctx: CallContext): Promise<Recor
   const account = launchAccount(agent, args.accountId, undefined, resume);
   const cwd = args.cwd === undefined ? projectPath : await cwdInProject(api, ctx.caller, projectPath, args.cwd);
   const profile = args.profile === undefined ? null : await resolveProfileArg(api, args.profile);
-  const running = (await listSessions(api, projectPath)).filter((s) => s.status === "running").length;
-  if (running >= MAX_RUNNING_SESSIONS_PER_PROJECT) throw new ToolError("SESSION_BUSY", `${running} sessions are open in this project (limit ${MAX_RUNNING_SESSIONS_PER_PROJECT}); close some first.`);
   const chat: CreateAgentChatSessionFields = {
     ...(account.accountId ? { accountId: account.accountId } : {}),
     modelSelection: { model: selection.model, options: selection.options },
@@ -1029,14 +1044,22 @@ async function createExternal(args: CreateArgs, ctx: CallContext): Promise<Recor
     ...(resume ? { resume: { home: resume.home, conversationId: resume.id } } : {})
   };
   const body: CreateSessionRequest = { kind: "agent-chat", refId, projectPath, cwd, title: args.title ?? (resume?.title || agent.name), ...(account.accountId ? { accountId: account.accountId } : {}), chat };
-  const summary = await postCreate(api, body, profile);
+  const summary = await createInTurn(api, projectPath, null, async () => {
+    const running = (await listSessions(api, projectPath)).filter((s) => s.status === "running").length;
+    if (running >= MAX_RUNNING_SESSIONS_PER_PROJECT) throw new ToolError("SESSION_BUSY", `${running} sessions are open in this project (limit ${MAX_RUNNING_SESSIONS_PER_PROJECT}); close some first.`);
+    return postCreate(api, body, profile);
+  });
   const created = { sessionId: summary.id, accountId: summary.accountId || account.accountId || "system", accountSource: account.source, ...(account.note ? { accountNote: account.note } : {}), ...(model.isLegacy ? { isLegacy: true } : {}), profile };
   let first: FirstTurn = {};
   if (args.prompt !== undefined) {
     try {
-      const checked = await readThread(api, summary.id);
       const turn: TurnBody = { input: args.prompt, interactionMode: "default" };
-      first = reply === "wait" ? await dispatchNextTurn(ctx, summary.id, turn, (args.timeoutSeconds ?? DEFAULT_REPLY_WAIT_SECONDS) * 1000) : { ...(await dispatchTurn(ctx, summary.id, checked, turn, false, 0)) };
+      const timeoutMs = (args.timeoutSeconds ?? DEFAULT_REPLY_WAIT_SECONDS) * 1000;
+      if (reply !== "wait") first = { ...(await dispatchTurn(ctx, summary.id, await readThread(api, summary.id), turn, false, 0)) };
+      // As send_message: a `/goal` the host runs starts no turn to wait for, and answers in a row.
+      else if (isGoalCommandText(turn.input) && agent.supports.goals?.command === "host") {
+        first = { ...(await dispatchGoalCommand(ctx, summary.id, await readThread(api, summary.id), turn.input, turn.interactionMode, true, timeoutMs)) };
+      } else first = await dispatchNextTurn(ctx, summary.id, turn, timeoutMs);
     } catch (error) {
       throw createdButFailed(summary.id, "its first message could not be sent", error, "Send it with send_message; do not open another.");
     }
@@ -1059,15 +1082,15 @@ function createdButFailed(sessionId: string, what: string, error: unknown, advic
   return new ToolError(failure.code, `Session ${sessionId} was created but ${what}: ${failure.message}${advice ? ` ${advice}` : ""}`, { ...detail, sessionId, created: true });
 }
 
-async function createFromChat(args: CreateArgs, ctx: CallContext, caller: ThreadCaller): Promise<Record<string, unknown>> {
+/**
+ * The caps on what a chat may open: the project's open chats, this chat's unfinished children, agent depth. Returns
+ * the open sessions and the chat's own tab.
+ */
+async function roomForChild(ctx: CallContext, caller: ThreadCaller, projectPath: string): Promise<{ sessions: SessionSummary[]; tab: SessionSummary }> {
   const { api } = ctx;
-  const projectPath = await createTarget(api, caller, args.project);
-  const reply = createReply(args, true);
-  const delegate = args.delegate === true;
   const sessions = await listSessions(api);
   const tab = sessions.find((s) => s.id === caller.threadId);
   if (!tab) throw new ToolError("THREAD_NOT_FOUND", "This chat thread is no longer open.");
-  // Caps: the project's open chats, this chat's unfinished children, agent depth.
   const canonical = await canonicalProject(api, projectPath);
   const roots = new Map<string, string | undefined>();
   let running = 0;
@@ -1085,6 +1108,15 @@ async function createFromChat(args: CreateArgs, ctx: CallContext, caller: Thread
   if (depth > MAX_AGENT_DEPTH) {
     throw new ToolError("DELEGATION_LIMIT", `This chat was itself opened by another agent ${depth - 1} level${depth === 2 ? "" : "s"} deep; agents may open chats only ${MAX_AGENT_DEPTH} levels deep. Do the work here, or report back.`);
   }
+  return { sessions, tab };
+}
+
+async function createFromChat(args: CreateArgs, ctx: CallContext, caller: ThreadCaller): Promise<Record<string, unknown>> {
+  const { api } = ctx;
+  const projectPath = await createTarget(api, caller, args.project);
+  const reply = createReply(args, true);
+  const delegate = args.delegate === true;
+  const { sessions, tab } = await roomForChild(ctx, caller, projectPath);
   const resume = args.resume ? await resumeRowFor(api, projectPath, args.resume.conversationId) : undefined;
   const refId = args.agent ?? resume?.agent ?? tab.refId;
   if (resume && args.agent && resume.agent !== args.agent) throw new ToolError("INVALID_ARGUMENT", `Conversation "${resume.id}" belongs to ${resume.agent}, not ${args.agent}.`);
@@ -1106,7 +1138,7 @@ async function createFromChat(args: CreateArgs, ctx: CallContext, caller: Thread
   const pinned = ctx.approval?.pins?.[BOX_ACCOUNT_PIN];
   const account = pinned !== undefined ? { ...resolved, accountId: pinned } : resolved;
   requireBoxAccountCard(ctx, { projectPath }, account.accountId ?? agent.defaultAccountId, "create_session");
-  const ownProject = canonical !== null && canonical.canonical === caller.projectPath;
+  const ownProject = (await canonicalProject(api, projectPath))?.canonical === caller.projectPath;
   const cwd = args.cwd !== undefined ? await cwdInProject(api, caller, projectPath, args.cwd) : ownProject && caller.cwd ? caller.cwd : projectPath;
   const profile = args.profile === undefined ? null : await resolveProfileArg(api, args.profile);
   const chat: CreateAgentChatSessionFields = {
@@ -1119,7 +1151,11 @@ async function createFromChat(args: CreateArgs, ctx: CallContext, caller: Thread
   };
   const title = args.title ?? (resume?.title || (delegate && args.prompt !== undefined ? delegateTitle(args.prompt) : agent.name));
   const body: CreateSessionRequest = { kind: "agent-chat", refId, projectPath, cwd, title, ...(account.accountId ? { accountId: account.accountId } : {}), chat };
-  const summary = await postCreate(api, body, profile);
+  const summary = await createInTurn(api, projectPath, caller, async () => {
+    // The chats opened since the first check count too.
+    await roomForChild(ctx, caller, projectPath);
+    return postCreate(api, body, profile);
+  });
   const relation = delegate ? "delegate" : "opened";
   const created = {
     sessionId: summary.id,

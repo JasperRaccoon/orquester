@@ -24,12 +24,12 @@ use orq_mcp_4::mcp::reads::{SendCommandOptions, list_sessions, post_idempotent, 
 use orq_mcp_4::mcp::views::chat_detail;
 use orq_mcp_catalog_1::mcp::catalog::contract::{
     AnyOrquesterTool, ApprovalPreview, Audience, CallContext, MUTATING, OrquesterTool, PerCall, ScopeClaim, ScopeContext, ScopeReads, ScopeSelf, Tier,
-    ToolResultKind, ToolSpec, define_tool,
+    ToolSpec, define_tool,
 };
 use orq_mcp_tools_1::mcp::tools::boxes::{ACCOUNT_SPEND, BOX_ACCOUNT_PIN, BoxAccountExposure, box_account_card, exposed_box, require_box_account_card};
 use orq_mcp_tools_3::mcp::tools::session_access::{SessionCardMore, chat_thread_ref, session_card, session_claim, thread_caller};
 use orq_mcp_tools_3::mcp::tools::sessions::{MAX_RUNNING_SESSIONS_PER_PROJECT, OPTIONS_SCHEMA};
-use orq_mcp_tools_5::mcp::tools::messages::launch_model;
+use orq_mcp_tools_5::mcp::tools::messages::{create_in_turn, launch_model};
 use rt::Result;
 use rt::json::{self, Map, Value};
 use serde::{Deserialize, Serialize};
@@ -335,7 +335,12 @@ async fn run_fork_session(args: ForkArgs, ctx: CallContext) -> Result<Map<String
     }
     // A chat's fork is its own child: the route keeps the flag only from the forked chat's own agent.
     body.agent_created = caller.is_some();
-    let Forked { session, rest } = fork_with_profile(api, &target, &body, &profile).await?;
+    let fork = async {
+        // The chats opened since the first check count too.
+        assert_room_in_project(api, &list_sessions(api, None).await?, &summary.project_path).await?;
+        fork_with_profile(api, &target, &body, &profile).await
+    };
+    let Forked { session, rest } = create_in_turn(api, &summary.project_path, caller, fork).await?;
     let lineage = rest.get("lineage");
     let mut result = Map::new();
     if caller.is_some() {
@@ -411,7 +416,6 @@ fn build_fork_session() -> AnyOrquesterTool {
         toolset: ToolsetId::Core,
         tier: Tier::Act.into(),
         annotations: MUTATING,
-        result_kind: ToolResultKind::Json,
     };
     define_tool(
         OrquesterTool::new(spec, scope_fork_session, run_fork_session)
@@ -557,7 +561,6 @@ fn build_merge_back_session() -> AnyOrquesterTool {
         toolset: ToolsetId::Core,
         tier: Tier::Act.into(),
         annotations: MUTATING,
-        result_kind: ToolResultKind::Json,
     };
     define_tool(
         OrquesterTool::new(spec, scope_merge_back_session, run_merge_back_session)

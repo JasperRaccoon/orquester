@@ -1,14 +1,11 @@
 /**
- * The send and read paths of the conversation family's tools, ported from the pre-catalog
- * definitions' tests (`send_message {wait, timeoutMs}` is `{reply, timeoutSeconds}`,
- * `implement_plan` is `send_message {implementPlan: true}`; `read_transcript` is the sessions
- * family's):
- * - `wait: false` is the external `reply: "none"` — unchanged: a working session is steered;
- * - `wait: true` on a turn the message steers or starts, waited on itself, is the old semantics an
- *   OLD agent host's `thread_send {wait}` keeps (`legacyAlias`): the tests drive it as
- *   that alias's call (a chat caller whose provenance passes the text through, so the posted input
- *   is the message itself); an external `reply: "wait"` queues instead (`conversation.chat.test.ts`);
- * - a `/goal` the host runs (Codex) is the external `reply: "wait"` / `"none"` (`goalTool`).
+ * The send and read paths of the conversation tools:
+ * - an external `reply: "none"` (`send`) steers a working session;
+ * - a wait on the very turn the message steers or starts is what an OLD agent host's
+ *   `thread_send {wait}` keeps (`legacyAlias`): `legacySend` drives it as that alias's call (a chat
+ *   caller whose provenance passes the text through, so the posted input is the message itself); an
+ *   external `reply: "wait"` queues instead (`conversation.chat.test.ts`);
+ * - a `/goal` the host runs (Codex) is answered to an external call in either reply mode.
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -20,7 +17,7 @@ import { agentChatRoutes,encodeHistoryCursor,type ThreadItem,type ThreadSnapshot
 import { busEvent,FakeDaemonApi } from "../testing.ts";
 import { activity,chatSummary,head,message,shellSummary,snapshot,stamp,turn,WF,workflowRoster } from "../fixtures.ts";
 import type { CallContext } from "../catalog/contract.ts";
-import { sendMessageTool } from "./messages.ts";
+import { createSessionTool, sendMessageTool } from "./messages.ts";
 import { sessionsFamily } from "./sessions.ts";
 
 const resultBytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value), "utf8");
@@ -49,6 +46,14 @@ async function harness(sessions = [chatSummary(), shellSummary()], snap = snapsh
   return { api, ctx, projectPath, root, close: () => rm(root, { recursive: true, force: true }) };
 }
 
+/** The thread route answering `before` until the turn is posted (answered `seq`), then `after` — with the harness's project path. */
+function threadAfterPost(h: Awaited<ReturnType<typeof harness>>, before: ThreadSnapshotPayload, after: ThreadSnapshotPayload, seq: number): void {
+  let posted = false;
+  const at = (snap: ThreadSnapshotPayload) => ({ status: 200, body: { kind: "snapshot", thread: { ...snap, head: { ...snap.head, projectPath: h.projectPath, cwd: h.projectPath } } } });
+  h.api.on("POST", "/api/sessions/c1/turn", () => { posted = true; return { status: 200, body: { seq } }; });
+  h.api.on("GET", "/api/sessions/c1/thread", () => at(posted ? after : before));
+}
+
 /** One macrotask turn. The tools run on in-process fakes, so a single yield parks one wherever it waits; a tool that spins never yields at all. */
 const tick = () => new Promise<void>((resolve) => setImmediate(resolve));
 /** `n` macrotask turns: long enough for a loop that re-reads once per macrotask to show itself. */
@@ -74,48 +79,36 @@ const legacyWait = (ctx: ToolContext): CallContext => ({
   turn: turnOf,
   legacyAlias: "thread_send"
 });
-type Run = (args: Record<string, unknown>, ctx: ToolContext) => Promise<Record<string, unknown>>;
-const seconds = (ms: unknown) => Math.max(1, Math.ceil(Number(ms) / 1000));
-const sendRun: Run = ({ wait, timeoutMs, ...args }, ctx) =>
-  (wait === true
-    ? sendMessageTool.run({ ...args, reply: "wait", timeoutSeconds: seconds(timeoutMs) } as never, legacyWait(ctx))
-    : sendMessageTool.run({ ...args, reply: "none" } as never, external(ctx))) as Promise<Record<string, unknown>>;
-/** A Codex `/goal` the host runs: the external tool, `wait` as `reply: "wait"`. */
-const goalTool: { run: Run } = {
-  run: ({ wait, timeoutMs, ...args }, ctx) =>
-    sendMessageTool.run({ ...args, reply: wait === true ? "wait" : "none", ...(wait === true ? { timeoutSeconds: seconds(timeoutMs) } : {}) } as never, external(ctx)) as Promise<Record<string, unknown>>
-};
+type Args = Record<string, unknown>;
+const send = (args: Args, ctx: ToolContext) => sendMessageTool.run(args as never, external(ctx)) as Promise<Args>;
+const legacySend = (args: Args, ctx: ToolContext) => sendMessageTool.run(args as never, legacyWait(ctx)) as Promise<Args>;
 const readTranscriptTool = sessionsFamily.find((t) => t.name === "read_transcript")!;
-const tool = (name: "send_message" | "implement_plan" | "read_transcript"): { input: typeof readTranscriptTool.input; run: Run } => {
-  if (name === "read_transcript") return { input: readTranscriptTool.input, run: (args, ctx) => readTranscriptTool.run(args as never, external(ctx)) as Promise<Record<string, unknown>> };
-  if (name === "implement_plan") return { input: sendMessageTool.input, run: ({ wait: _wait, timeoutMs: _timeout, ...args }, ctx) => sendMessageTool.run({ ...args, implementPlan: true, reply: "none" } as never, external(ctx)) as Promise<Record<string, unknown>> };
-  return { input: sendMessageTool.input, run: sendRun };
-};
+const readTranscript = (args: Args, ctx: ToolContext) => readTranscriptTool.run(args as never, external(ctx)) as Promise<Args>;
 const done = (over = {}) => chatSummary({ latestTurn: { turnId: "t2", state: "completed", startedAt: stamp(2), completedAt: stamp(3) }, ...over });
 
 test("send_message posts the turn body, waits for the new turn and returns its reply", async (t) => {
   const h = await harness(); t.after(h.close);
   const after = snapshot({ turns: [turn(), turn({ turnId: "t2", turnCount: 2, requestedAt: stamp(2), startedAt: stamp(2), completedAt: stamp(3) })], items: [message("user", "hi", { turnId: "t2" }), message("assistant", "hello!", { turnId: "t2" })] });
-  let posted = false;
-  h.api.on("POST", "/api/sessions/c1/turn", ({ body }) => { posted = true; const sent = body as { input: string; interactionMode: string }; assert.equal(sent.input, "hi"); assert.equal(sent.interactionMode, "default"); return { status: 200, body: { seq: 21 } }; });
-  h.api.on("GET", "/api/sessions/c1/thread", () => ({ status: 200, body: { kind: "snapshot", thread: posted ? { ...after, head: { ...after.head, projectPath: h.projectPath, cwd: h.projectPath } } : snapshot() } }));
-  const p = tool("send_message").run({ sessionId: "c1", text: " hi ", planMode: false, wait: true, timeoutMs: 5_000 }, h.ctx);
+  threadAfterPost(h, snapshot(), after, 21);
+  const p = legacySend({ sessionId: "c1", text: " hi ", timeoutSeconds: 5 }, h.ctx);
   await tick();
   h.api.emit(busEvent("session.updated", { ...done(), projectPath: h.projectPath }));
   const r = await p;
+  const { input, interactionMode } = h.api.calls.find((call) => call.method === "POST")!.body as { input: string; interactionMode: string };
+  assert.deepEqual({ input, interactionMode }, { input: "hi", interactionMode: "default" });
   assert.equal(r.seq, 21); assert.equal(r.outcome, "completed"); assert.equal(r.turnId, "t2"); assert.equal(r.reply, "hello!"); assert.equal(r.pending, undefined);
 });
 
 test("send_message without wait returns sent; attachments are uploaded first and referenced", async (t) => {
   const h = await harness(); t.after(h.close);
   h.api.on("POST", "/api/sessions/c1/turn", ({ body }) => { const b = body as { attachments: { id: string }[]; input: string }; assert.deepEqual(b.attachments.map((ref) => ref.id), ["c1-att-1"]); assert.equal(b.input, "see"); return { status: 200, body: { seq: 3 } }; });
-  const r = await tool("send_message").run({ sessionId: "c1", text: "see", attachments: [{ name: "a.png", base64: Buffer.from("png").toString("base64") }], planMode: false, wait: false, timeoutMs: 1000 }, h.ctx);
+  const r = await send({ sessionId: "c1", text: "see", attachments: [{ name: "a.png", base64: Buffer.from("png").toString("base64") }], reply: "none" }, h.ctx);
   assert.equal(r.outcome, "sent");
 });
 
 test("send_message refusals: empty, pending request, plan mode unsupported; an errored session is sent to", async (t) => {
   const h = await harness(); t.after(h.close);
-  const run = (a: Record<string, unknown>, ctx = h.ctx) => tool("send_message").run({ planMode: false, wait: false, timeoutMs: 1000, ...a }, ctx);
+  const run = (a: Record<string, unknown>, ctx = h.ctx) => send({ reply: "none", ...a }, ctx);
   await assert.rejects(run({ sessionId: "c1", text: "  " }), (e: { code: string }) => e.code === "INVALID_ARGUMENT");
   const err = await harness([chatSummary({ chatSessionStatus: "error" })]); t.after(err.close);
   err.api.on("POST", "/api/sessions/c1/turn", { status: 200, body: { seq: 2 } });
@@ -131,23 +124,20 @@ test("send_message refusals: empty, pending request, plan mode unsupported; an e
 
 test("send_message reports needs-input with the pending requests, and timeout", async (t) => {
   const h = await harness(); t.after(h.close);
-  h.api.on("POST", "/api/sessions/c1/turn", { status: 200, body: { seq: 4 } });
   const asked = snapshot({
     turns: [turn(), turn({ turnId: "t2", turnCount: 2, requestedAt: stamp(2), startedAt: stamp(2), completedAt: stamp(3) })],
     items: [message("assistant", "The child still needs approval.", { turnId: "t2" })],
     pending: { approvals: [{ requestId: "r1", requestKind: "command", createdAt: stamp(5) }], userInputs: [] }
   });
-  let posted = false;
-  h.api.on("POST", "/api/sessions/c1/turn", () => { posted = true; return { status: 200, body: { seq: 4 } }; });
-  h.api.on("GET", "/api/sessions/c1/thread", () => ({ status: 200, body: { kind: "snapshot", thread: { ...(posted ? asked : snapshot()), head: { ...snapshot().head, projectPath: h.projectPath, cwd: h.projectPath } } } }));
-  const p = tool("send_message").run({ sessionId: "c1", text: "go", planMode: false, wait: true, timeoutMs: 5_000 }, h.ctx);
+  threadAfterPost(h, snapshot(), asked, 4);
+  const p = legacySend({ sessionId: "c1", text: "go", timeoutSeconds: 5 }, h.ctx);
   await tick();
   h.api.emit(busEvent("session.updated", { ...chatSummary({ chatSessionStatus: "running", hasPendingApprovals: true }), projectPath: h.projectPath }));
   const r = await p;
   assert.equal(r.outcome, "needs-input"); assert.equal((r.pending as { approvals: { requestId: string }[] }).approvals[0].requestId, "r1"); assert.equal(r.reply, undefined);
   const slow = await harness(); t.after(slow.close);
   slow.api.on("POST", "/api/sessions/c1/turn", { status: 200, body: { seq: 5 } });
-  const to = await tool("send_message").run({ sessionId: "c1", text: "go", planMode: false, wait: true, timeoutMs: 1000 }, { ...slow.ctx, now: racing() });
+  const to = await legacySend({ sessionId: "c1", text: "go", timeoutSeconds: 1 }, { ...slow.ctx, now: racing() });
   assert.equal(to.outcome, "timeout");
 });
 
@@ -155,10 +145,10 @@ test("implement_plan sends the prefixed plan in default mode; refuses without an
   const planned = snapshot({ items: [activity("turn.proposed.completed", { planId: "p1", planMarkdown: "  # Plan\n1. do  " })] });
   const h = await harness([chatSummary({ hasActionableProposedPlan: true })], planned); t.after(h.close);
   h.api.on("POST", "/api/sessions/c1/turn", ({ body }) => { const { input, interactionMode } = body as { input: string; interactionMode: string }; assert.deepEqual({ input, interactionMode }, { input: "PLEASE IMPLEMENT THIS PLAN:\n# Plan\n1. do", interactionMode: "default" }); return { status: 200, body: { seq: 6 } }; });
-  const r = await tool("implement_plan").run({ sessionId: "c1", wait: false, timeoutMs: 1000 }, h.ctx);
+  const r = await send({ sessionId: "c1", implementPlan: true, reply: "none" }, h.ctx);
   assert.equal(r.outcome, "sent");
   const none = await harness(); t.after(none.close);
-  await assert.rejects(tool("implement_plan").run({ sessionId: "c1", wait: false, timeoutMs: 1000 }, none.ctx), (e: { code: string }) => e.code === "INVALID_ARGUMENT");
+  await assert.rejects(send({ sessionId: "c1", implementPlan: true, reply: "none" }, none.ctx), (e: { code: string }) => e.code === "INVALID_ARGUMENT");
 });
 
 // ---- The less common cases. ----
@@ -171,11 +161,11 @@ test("implement_plan sends the FULL plan: a plan slimmed on the wire is read bac
   h.api.on("GET", itemPath, { status: 200, body: { item: { ...plan, payload: { planId: "p1", planMarkdown: full } } } });
   let input = "";
   h.api.on("POST", "/api/sessions/c1/turn", ({ body }) => { input = (body as { input: string }).input; return { status: 200, body: { seq: 7 } }; });
-  assert.equal((await tool("implement_plan").run({ sessionId: "c1", wait: false, timeoutMs: 1000 }, h.ctx)).outcome, "sent");
+  assert.equal((await send({ sessionId: "c1", implementPlan: true, reply: "none" }, h.ctx)).outcome, "sent");
   assert.equal(input, `PLEASE IMPLEMENT THIS PLAN:\n${full}`);
   // No full copy to be had: refused, rather than having the agent implement a cut plan.
   const gone = await harness([chatSummary({ hasActionableProposedPlan: true })], snapshot({ items: [plan] })); t.after(gone.close);
-  await assert.rejects(tool("implement_plan").run({ sessionId: "c1", wait: false, timeoutMs: 1000 }, gone.ctx), (e: { code: string }) => e.code === "NOT_FOUND");
+  await assert.rejects(send({ sessionId: "c1", implementPlan: true, reply: "none" }, gone.ctx), (e: { code: string }) => e.code === "NOT_FOUND");
   assert.ok(!gone.api.calls.some((c) => c.method === "POST"), "nothing was sent");
 });
 
@@ -184,12 +174,12 @@ test("implement_plan judges the plan on the fresh snapshot (the host's rule), no
   // Already implemented, the summary not caught up yet: a second call must not send the plan twice.
   const implemented = snapshot({ items: [plan, message("user", "PLEASE IMPLEMENT THIS PLAN:\n# Plan", { turnId: "t2" })] });
   const twice = await harness([chatSummary({ hasActionableProposedPlan: true })], implemented); t.after(twice.close);
-  await assert.rejects(tool("implement_plan").run({ sessionId: "c1", wait: false, timeoutMs: 1000 }, twice.ctx), (e: { code: string; message: string }) => e.code === "INVALID_ARGUMENT" && /already/.test(e.message));
+  await assert.rejects(send({ sessionId: "c1", implementPlan: true, reply: "none" }, twice.ctx), (e: { code: string; message: string }) => e.code === "INVALID_ARGUMENT" && /already/.test(e.message));
   assert.ok(!twice.api.calls.some((c) => c.method === "POST"), "nothing was sent");
   // Just proposed: the snapshot has the plan before the summary flags it.
   const fresh = await harness([chatSummary({ hasActionableProposedPlan: false })], snapshot({ items: [plan] })); t.after(fresh.close);
   fresh.api.on("POST", "/api/sessions/c1/turn", { status: 200, body: { seq: 8 } });
-  assert.equal((await tool("implement_plan").run({ sessionId: "c1", wait: false, timeoutMs: 1000 }, fresh.ctx)).outcome, "sent");
+  assert.equal((await send({ sessionId: "c1", implementPlan: true, reply: "none" }, fresh.ctx)).outcome, "sent");
 });
 
 test("send_message: a needs-input the snapshot does not confirm is the summary's lag, and the wait goes on", async (t) => {
@@ -200,10 +190,8 @@ test("send_message: a needs-input the snapshot does not confirm is the summary's
   h.api.on("GET", "/api/sessions", () => ({ status: 200, body: [current] }));
   const publish = (s: ReturnType<typeof chatSummary>) => { current = { ...s, ...where }; h.api.emit(busEvent("session.updated", current)); };
   const after = snapshot({ turns: [turn(), turn({ turnId: "t2", turnCount: 2, requestedAt: stamp(2), startedAt: stamp(2), completedAt: stamp(3) })], items: [message("user", "go on", { turnId: "t2" }), message("assistant", "done.", { turnId: "t2" })] });
-  let posted = false;
-  h.api.on("POST", "/api/sessions/c1/turn", () => { posted = true; return { status: 200, body: { seq: 30 } }; });
-  h.api.on("GET", "/api/sessions/c1/thread", () => ({ status: 200, body: { kind: "snapshot", thread: { ...(posted ? after : snapshot()), head: { ...snapshot().head, ...where } } } }));
-  const p = tool("send_message").run({ sessionId: "c1", text: "go on", planMode: false, wait: true, timeoutMs: 5_000 }, h.ctx);
+  threadAfterPost(h, snapshot(), after, 30);
+  const p = legacySend({ sessionId: "c1", text: "go on", timeoutSeconds: 5 }, h.ctx);
   const settled = settledFlag(p);
   await tick();
   // One poll behind: the question just answered is still flagged, while the snapshot has no request open.
@@ -220,17 +208,17 @@ test("send_message: a needs-input the snapshot does not confirm is the summary's
 });
 
 test("send_message: a wait on a flag the snapshot never confirms still ends — at the timeout, on a close, on an abort", async (t) => {
-  const stale = async (timeoutMs: number, over: Partial<ToolContext> = {}) => {
+  const stale = async (timeoutSeconds: number, over: Partial<ToolContext> = {}) => {
     const h = await harness(); t.after(h.close);
     // One poll behind from the start (right after answer_question): the list still flags a question the snapshot no longer has.
     h.api.on("GET", "/api/sessions", { status: 200, body: [{ ...chatSummary({ chatSessionStatus: "running", hasPendingUserInput: true, latestTurn: { turnId: "t2", state: "running", startedAt: stamp(2), completedAt: null } }), projectPath: h.projectPath, cwd: h.projectPath }] });
     h.api.on("POST", "/api/sessions/c1/turn", { status: 200, body: { seq: 40 } });
-    const run = tool("send_message").run({ sessionId: "c1", text: "go on", planMode: false, wait: true, timeoutMs }, { ...h.ctx, ...over });
+    const run = legacySend({ sessionId: "c1", text: "go on", timeoutSeconds }, { ...h.ctx, ...over });
     return { api: h.api, run, settled: settledFlag(run) };
   };
-  const late = await stale(60_000, { now: racing() });
+  const late = await stale(60, { now: racing() });
   assert.equal((await late.run).outcome, "timeout", "an unconfirmed flag is not an outcome");
-  const gone = await stale(5_000);
+  const gone = await stale(5);
   await tick();
   assert.equal(gone.settled(), false, "parked on the stale flag");
   gone.api.emit(busEvent("session.closed", { id: "c1" }));
@@ -238,7 +226,7 @@ test("send_message: a wait on a flag the snapshot never confirms still ends — 
   assert.ok(gone.settled(), "the close ends the wait at once");
   await assert.rejects(gone.run, (e: { code: string }) => e.code === "SESSION_NOT_FOUND");
   const ac = new AbortController();
-  const dropped = await stale(5_000, { signal: ac.signal });
+  const dropped = await stale(5, { signal: ac.signal });
   await tick();
   assert.equal(dropped.settled(), false, "parked on the stale flag");
   ac.abort();
@@ -251,7 +239,7 @@ test("send_message: a wait on a flag the snapshot never confirms still ends — 
 test("send_message: PENDING_REQUEST names each open request and respond_to_request, never the removed tools", async (t) => {
   const open = snapshot({ pending: { approvals: [{ requestId: "r1", requestKind: "command", createdAt: stamp(5) }], userInputs: [{ requestId: "q1", createdAt: stamp(6), dismissible: false, questions: [] }] } });
   const h = await harness([chatSummary({ hasPendingApprovals: true, hasPendingUserInput: true })], open); t.after(h.close);
-  await assert.rejects(tool("send_message").run({ sessionId: "c1", text: "hi", planMode: false, wait: false, timeoutMs: 1000 }, h.ctx),
+  await assert.rejects(send({ sessionId: "c1", text: "hi", reply: "none" }, h.ctx),
     (e: { code: string; message: string; detail: unknown }) => {
       assert.equal(e.code, "PENDING_REQUEST");
       assert.deepEqual(e.detail, { approvals: ["r1"], questions: ["q1"] });
@@ -260,7 +248,7 @@ test("send_message: PENDING_REQUEST names each open request and respond_to_reque
 });
 
 test("read_transcript accepts maxChars through 55000 with a 40000-byte default", () => {
-  const schema = z.object(tool("read_transcript").input);
+  const schema = z.object(readTranscriptTool.input);
   assert.equal(schema.parse({ sessionId: "c1" }).maxChars, 40_000);
   assert.equal(schema.safeParse({ sessionId: "c1", maxChars: 55_000 }).success, true);
   assert.equal(schema.safeParse({ sessionId: "c1", maxChars: 55_001 }).success, false);
@@ -282,7 +270,7 @@ test("send_message: the baseline is read right before the POST, so a turn that e
     return { status: 200, value: { type: "image", id: "att-1", name: meta.name, mimeType: meta.type, sizeBytes: bytes.length } };
   });
   h.api.on("POST", "/api/sessions/c1/turn", { status: 200, body: { seq: 60 } });
-  const p = tool("send_message").run({ sessionId: "c1", text: "and this", attachments: [{ name: "a.png", base64: Buffer.from("png").toString("base64") }], planMode: false, wait: true, timeoutMs: 5_000 }, h.ctx);
+  const p = legacySend({ sessionId: "c1", text: "and this", attachments: [{ name: "a.png", base64: Buffer.from("png").toString("base64") }], timeoutSeconds: 5 }, h.ctx);
   const settled = settledFlag(p);
   await tick();
   assert.equal(settled(), false, "t2 ending is not this message's outcome");
@@ -297,16 +285,16 @@ test("send_message never returns an earlier turn's id or reply: a provider that 
   // "starting" — a stopped session restarting its provider — with t1 long finished (the reviewer's reproduction).
   const h = await harness([chatSummary({ chatSessionStatus: "starting" })], old); t.after(h.close);
   h.api.on("POST", "/api/sessions/c1/turn", { status: 200, body: { seq: 61 } });
-  const p = tool("send_message").run({ sessionId: "c1", text: "hi", planMode: false, wait: true, timeoutMs: 5_000 }, h.ctx);
+  const p = legacySend({ sessionId: "c1", text: "hi", timeoutSeconds: 5 }, h.ctx);
   await tick();
   h.api.emit(busEvent("session.updated", { ...chatSummary({ chatSessionStatus: "error" }), projectPath: h.projectPath }));
   const r = await p;
   assert.equal(r.outcome, "failed"); assert.equal(r.turnId, undefined); assert.equal(r.reply, undefined);
-  // A send with wait:false just before: its turn is still a pending row with no id, so the summary never names t1.
+  // A send with reply "none" just before: its turn is still a pending row with no id, so the summary never names t1.
   const queued = chatSummary({ chatSessionStatus: "running", latestTurn: { turnId: null, state: "pending", startedAt: null, completedAt: null } });
   const q = await harness([queued], snapshot({ items: old.items, turns: [turn(), turn({ turnId: null, state: "pending", turnCount: null, requestedAt: stamp(2), startedAt: null, completedAt: null })] })); t.after(q.close);
   q.api.on("POST", "/api/sessions/c1/turn", { status: 200, body: { seq: 62 } });
-  const qp = tool("send_message").run({ sessionId: "c1", text: "and hi", planMode: false, wait: true, timeoutMs: 5_000 }, q.ctx);
+  const qp = legacySend({ sessionId: "c1", text: "and hi", timeoutSeconds: 5 }, q.ctx);
   await tick();
   q.api.emit(busEvent("session.updated", { ...chatSummary({ chatSessionStatus: "error", latestTurn: { turnId: null, state: "failed", startedAt: null, completedAt: stamp(3) } }), projectPath: q.projectPath }));
   const qr = await qp;
@@ -315,7 +303,7 @@ test("send_message never returns an earlier turn's id or reply: a provider that 
 
 test("send_message refusals upload nothing; plan mode needs a known capability", async (t) => {
   const png = [{ name: "a.png", base64: Buffer.from("png").toString("base64") }];
-  const run = (ctx: ToolContext, a: Record<string, unknown> = {}) => tool("send_message").run({ sessionId: "c1", text: "hi", attachments: png, planMode: false, wait: false, timeoutMs: 1000, ...a }, ctx);
+  const run = (ctx: ToolContext, a: Record<string, unknown> = {}) => send({ sessionId: "c1", text: "hi", attachments: png, reply: "none", ...a }, ctx);
   const pending = await harness([chatSummary({ hasPendingApprovals: true })], snapshot({ pending: { approvals: [{ requestId: "r1", requestKind: "command", createdAt: stamp(5) }], userInputs: [] } })); t.after(pending.close);
   await assert.rejects(run(pending.ctx), (e: { code: string }) => e.code === "PENDING_REQUEST");
   // The provider list could not be read: get_session reports supports.planMode false, and the gate agrees.
@@ -342,7 +330,7 @@ test("send_message: with no bus event at all, a stale needs-input is rechecked a
   h.api.on("GET", "/api/sessions/c1/thread", () => ({ status: 200, body: { kind: "snapshot", thread: { ...(hostSettled ? after : snapshot()), head: { ...snapshot().head, ...where } } } }));
   h.api.on("POST", "/api/sessions/c1/turn", { status: 200, body: { seq: 70 } });
   let clock = Date.parse("2026-09-22T12:00:00.000Z");
-  const p = tool("send_message").run({ sessionId: "c1", text: "go on", planMode: false, wait: true, timeoutMs: 60_000 }, { ...h.ctx, now: () => clock });
+  const p = legacySend({ sessionId: "c1", text: "go on", timeoutSeconds: 60 }, { ...h.ctx, now: () => clock });
   const settled = settledFlag(p);
   await ticks(10);
   // t2 settles, but the event that says so is lost: only the timed re-check can notice.
@@ -361,7 +349,7 @@ test("send_message: a stale park never outlives the timeout — the last one is 
   h.api.on("GET", "/api/sessions", { status: 200, body: [{ ...chatSummary({ chatSessionStatus: "running", hasPendingUserInput: true, latestTurn: { turnId: "t2", state: "running", startedAt: stamp(2), completedAt: null } }), projectPath: h.projectPath, cwd: h.projectPath }] });
   h.api.on("POST", "/api/sessions/c1/turn", { status: 200, body: { seq: 71 } });
   let clock = Date.parse("2026-09-22T12:00:00.000Z");
-  const p = tool("send_message").run({ sessionId: "c1", text: "go on", planMode: false, wait: true, timeoutMs: 3_000 }, { ...h.ctx, now: () => clock });
+  const p = legacySend({ sessionId: "c1", text: "go on", timeoutSeconds: 3 }, { ...h.ctx, now: () => clock });
   const settled = settledFlag(p);
   await ticks(10);
   clock += 2_000; t.mock.timers.tick(2_000); // the first re-check: still stale, 1 000 ms left
@@ -387,7 +375,7 @@ test("send_message: a turn that ended during the upload is over even when only t
     return { status: 200, value: { type: "image", id: "att-1", name: meta.name, mimeType: meta.type, sizeBytes: bytes.length } };
   });
   h.api.on("POST", "/api/sessions/c1/turn", { status: 200, body: { seq: 72 } });
-  const p = tool("send_message").run({ sessionId: "c1", text: "and this", attachments: [{ name: "a.png", base64: Buffer.from("png").toString("base64") }], planMode: false, wait: true, timeoutMs: 5_000 }, h.ctx);
+  const p = legacySend({ sessionId: "c1", text: "and this", attachments: [{ name: "a.png", base64: Buffer.from("png").toString("base64") }], timeoutSeconds: 5 }, h.ctx);
   await tick();
   // The next turn's provider fails to start: the session errors with t2 still its latest turn.
   h.api.emit(busEvent("session.updated", { ...chatSummary({ chatSessionStatus: "error", latestTurn: t2Done }), ...where }));
@@ -404,8 +392,8 @@ test("send_message: a running turn stamped with a mid-turn completedAt is not ov
   let settledHost = false;
   h.api.on("POST", "/api/sessions/c1/turn", { status: 200, body: { seq: 73 } });
   h.api.on("GET", "/api/sessions/c1/thread", () => ({ status: 200, body: { kind: "snapshot", thread: { ...(settledHost ? answered : live), head: { ...(settledHost ? answered : live).head, projectPath: h.projectPath, cwd: h.projectPath } } } }));
-  assert.equal((await tool("send_message").run({ sessionId: "c1", text: "also the edge case", planMode: false, wait: false, timeoutMs: 1000 }, h.ctx)).turnId, "t2", "wait:false names the steered turn");
-  const p = tool("send_message").run({ sessionId: "c1", text: "also the edge case", planMode: false, wait: true, timeoutMs: 5_000 }, h.ctx);
+  assert.equal((await send({ sessionId: "c1", text: "also the edge case", reply: "none" }, h.ctx)).turnId, "t2", "reply none names the steered turn");
+  const p = legacySend({ sessionId: "c1", text: "also the edge case", timeoutSeconds: 5 }, h.ctx);
   await tick();
   settledHost = true;
   h.api.emit(busEvent("session.updated", { ...chatSummary({ latestTurn: { turnId: "t2", state: "completed", startedAt: stamp(2), completedAt: stamp(5) } }), projectPath: h.projectPath }));
@@ -424,7 +412,7 @@ test("send_message: the list catching up on a turn that was already over is not 
   const t2 = turn({ turnId: "t2", turnCount: 2, requestedAt: stamp(2), startedAt: stamp(2), completedAt: stamp(3) });
   h.api.on("GET", "/api/sessions/c1/thread", thread({ turns: [turn(), t2], items: [message("assistant", "OLD (t2)", { turnId: "t2" })] }));
   h.api.on("POST", "/api/sessions/c1/turn", { status: 200, body: { seq: 74 } });
-  const p = tool("send_message").run({ sessionId: "c1", text: "next", planMode: false, wait: true, timeoutMs: 5_000 }, h.ctx);
+  const p = legacySend({ sessionId: "c1", text: "next", timeoutSeconds: 5 }, h.ctx);
   const settled = settledFlag(p);
   await tick();
   publish(chatSummary({ latestTurn: { turnId: "t2", state: "completed", startedAt: stamp(2), completedAt: stamp(3) } }));
@@ -446,7 +434,7 @@ test("read_transcript includes its truncation hint within the byte budget when o
     items: [message("user", "Survey the packages."), message("assistant", "Every package is surveyed.")], roster
   }));
   t.after(h.close);
-  const r = await tool("read_transcript").run({ sessionId: "c1", turns: 3, include: ["tools", "activity"], maxChars: 2_000 }, h.ctx);
+  const r = await readTranscript({ sessionId: "c1", turns: 3, include: ["tools", "activity"], maxChars: 2_000 }, h.ctx);
   assert.deepEqual((r.entries as { text: string }[]).map((entry) => entry.text), ["Survey the packages.", "Every package is surveyed."]);
   assert.deepEqual([r.truncated, r.subagentsTruncated], [true, true]);
   assert.ok(typeof r.hint === "string" && r.hint.length > 0);
@@ -454,7 +442,7 @@ test("read_transcript includes its truncation hint within the byte budget when o
 });
 
 test("send_message planMode on a degraded 200 providers body: the capability could not be read, and the refusal says so", async (t) => {
-  const run = (ctx: ToolContext) => tool("send_message").run({ sessionId: "c1", text: "plan it", planMode: true, wait: false, timeoutMs: 1000 }, ctx);
+  const run = (ctx: ToolContext) => send({ sessionId: "c1", text: "plan it", planMode: true, reply: "none" }, ctx);
   const supported = await harness(); t.after(supported.close);
   supported.api.on("POST", "/api/sessions/c1/turn", { status: 200, body: { seq: 1 } });
   assert.equal((await run(supported.ctx)).outcome, "sent");
@@ -472,18 +460,8 @@ test("send_message planMode on a degraded 200 providers body: the capability cou
   }
 });
 
-// ---- Late fixes ----
-
-/** The thread route answering `before` until the turn is posted (answered `seq`), then `after` — with the harness's project path. */
-function threadAfterPost(h: Awaited<ReturnType<typeof harness>>, before: ThreadSnapshotPayload, after: ThreadSnapshotPayload, seq: number): void {
-  let posted = false;
-  const at = (snap: ThreadSnapshotPayload) => ({ status: 200, body: { kind: "snapshot", thread: { ...snap, head: { ...snap.head, projectPath: h.projectPath, cwd: h.projectPath } } } });
-  h.api.on("POST", "/api/sessions/c1/turn", () => { posted = true; return { status: 200, body: { seq } }; });
-  h.api.on("GET", "/api/sessions/c1/thread", () => at(posted ? after : before));
-}
-
 test("read_transcript refuses an empty agentId rather than answering the main view", () => {
-  const schema = z.object(tool("read_transcript").input);
+  const schema = z.object(readTranscriptTool.input);
   assert.equal(schema.safeParse({ sessionId: "c1", agentId: "" }).success, false);
   assert.equal(schema.safeParse({ sessionId: "c1", agentId: "task-1" }).success, true);
 });
@@ -506,7 +484,7 @@ test("send_message's result keeps within the cap beside a full detail: the pendi
     pending: { approvals: [{ requestId: "r1", requestKind: "command", createdAt: stamp(5), detail: command }], userInputs: [] } });
   const h = await harness([chatSummary()], before); t.after(h.close);
   threadAfterPost(h, before, after, 11);
-  const r = await tool("send_message").run({ sessionId: "c1", text: "go on", planMode: false, wait: false, timeoutMs: 1000 }, h.ctx);
+  const r = await send({ sessionId: "c1", text: "go on", reply: "none" }, h.ctx);
   type Detail = { pending: unknown; subagents: { id: string }[]; subagentsTruncated?: true; lastReply?: { text: string } };
   const session = r.session as Detail;
   assert.equal(r.outcome, "sent");
@@ -555,7 +533,7 @@ test("send_message: a reply too wide for one result beside a wide plan is cut by
   assert.equal(session.lastReply, undefined, "returned once, as reply");
   assert.deepEqual([session.plan?.markdown === plan, session.plan?.truncated], [true, false], "the reply went first, and cutting it made room");
   // The old host's `thread_send {wait}` alias: the same cut reply, without the detail.
-  const alias = await scenario((h) => tool("send_message").run({ sessionId: "c1", text: "go", planMode: false, wait: true, timeoutMs: 5_000 }, h.ctx));
+  const alias = await scenario((h) => legacySend({ sessionId: "c1", text: "go", timeoutSeconds: 5 }, h.ctx));
   assert.equal(alias.session, undefined, "the alias answers the reply, not the session detail");
 });
 
@@ -586,12 +564,12 @@ const historyCalls = (h: { api: FakeDaemonApi }) => h.api.calls.filter((c) => c.
 const readArgs = (over: Record<string, unknown> = {}) => ({ sessionId: "c1", turns: 3, include: ["tools", "activity"], maxChars: 40_000, ...over });
 
 test("read_transcript: beforeTurn past turnCount + 1 is refused naming the range, one below 2 by the schema — before any page is read", async (t) => {
-  const input = z.object(tool("read_transcript").input);
+  const input = z.object(readTranscriptTool.input);
   for (const beforeTurn of [1, 0, -3, 2.5]) assert.equal(input.safeParse({ sessionId: "c1", beforeTurn }).success, false, `beforeTurn ${beforeTurn}`);
   assert.equal(input.safeParse({ sessionId: "c1", beforeTurn: 2 }).success, true);
   const refused = async (n: number, beforeTurn: number, range?: RegExp) => {
     const h = await harness([chatSummary()], history(n, 1).snap); t.after(h.close);
-    await assert.rejects(tool("read_transcript").run(readArgs({ beforeTurn }), h.ctx), (e: { code: string; message: string }) => e.code === "INVALID_ARGUMENT" && e.message.length > 0 && (range === undefined || range.test(e.message)));
+    await assert.rejects(readTranscript(readArgs({ beforeTurn }), h.ctx), (e: { code: string; message: string }) => e.code === "INVALID_ARGUMENT" && e.message.length > 0 && (range === undefined || range.test(e.message)));
     assert.equal(historyCalls(h).length, 0);
   };
   await refused(10, 12, /\b2\b.*\b11\b/);
@@ -599,7 +577,7 @@ test("read_transcript: beforeTurn past turnCount + 1 is refused naming the range
   await refused(0, 2);
   // turnCount + 1 is the latest turns, as without it.
   const h = await harness([chatSummary()], history(10, 1).snap); t.after(h.close);
-  const r = await tool("read_transcript").run(readArgs({ beforeTurn: 11, turns: 2 }), h.ctx);
+  const r = await readTranscript(readArgs({ beforeTurn: 11, turns: 2 }), h.ctx);
   assert.deepEqual([r.olderTurns, r.coveredTurns], [8, [9, 10]]);
 });
 
@@ -609,7 +587,7 @@ test("read_transcript: with turns named unavailable, the answer — its hint, an
   const h = await harness([chatSummary()], long); t.after(h.close);
   h.api.on("GET", agentChatRoutes.history("c1"), { status: 503, body: { error: { code: "INDEX_UNAVAILABLE", message: "rebuilding" } } });
   for (const maxChars of [2_000, 3_000, 5_000, 9_000, 12_300, 20_000]) {
-    const r = await tool("read_transcript").run(readArgs({ turns: 5, maxChars }), h.ctx);
+    const r = await readTranscript(readArgs({ turns: 5, maxChars }), h.ctx);
     const bytes = Buffer.byteLength(JSON.stringify(r), "utf8");
     assert.ok(bytes <= maxChars, `maxChars ${maxChars}: ${bytes} bytes, hint included`);
     assert.deepEqual(r.unavailableTurns, [6, 8], `maxChars ${maxChars}`);
@@ -625,19 +603,19 @@ test("read_transcript: a subagent of an older turn is known by the rows a page b
   const at = new Date(Date.parse(reply6!.createdAt) + 500).toISOString();
   const own = message("assistant", "the old agent's own words", { turnId: "t6", agentId: "task-old", createdAt: at, updatedAt: at });
   h.api.on("GET", agentChatRoutes.history("c1"), th.page([...th.rowsOf(5, 6), own, ...th.rowsOf(7, 7)], th.cursorIn(5)));
-  const r = await tool("read_transcript").run(readArgs({ turns: 5, agentId: "task-old" }), h.ctx);
+  const r = await readTranscript(readArgs({ turns: 5, agentId: "task-old" }), h.ctx);
   assert.deepEqual((r.entries as { text: string }[]).map((e) => e.text), ["the old agent's own words"]);
   // Unknown anywhere, it is still refused.
-  await assert.rejects(tool("read_transcript").run(readArgs({ turns: 5, agentId: "task-none" }), h.ctx), (e: { code: string }) => e.code === "INVALID_ARGUMENT");
+  await assert.rejects(readTranscript(readArgs({ turns: 5, agentId: "task-none" }), h.ctx), (e: { code: string }) => e.code === "INVALID_ARGUMENT");
 });
 
 test("read_transcript: a workflow member's id, \":wf:\" and all, drills into its own rows and is validated like any other", async (t) => {
   const member = `${WF}:wf:2`;
   const snap = snapshot({ roster: workflowRoster(), items: [message("user", "audit", { turnId: "t1" }), message("assistant", "The capture did not load.", { turnId: "t1", agentId: member }), message("assistant", "Underway.", { turnId: "t1" })] });
   const h = await harness([chatSummary()], snap); t.after(h.close);
-  const r = await tool("read_transcript").run(readArgs({ agentId: member }), h.ctx);
+  const r = await readTranscript(readArgs({ agentId: member }), h.ctx);
   assert.deepEqual((r.entries as { text: string; agentId: string }[]).map((e) => [e.agentId, e.text]), [[member, "The capture did not load."]]);
-  await assert.rejects(tool("read_transcript").run(readArgs({ agentId: `${WF}:wf:9` }), h.ctx), (e: { code: string }) => e.code === "INVALID_ARGUMENT");
+  await assert.rejects(readTranscript(readArgs({ agentId: `${WF}:wf:9` }), h.ctx), (e: { code: string }) => e.code === "INVALID_ARGUMENT");
 });
 
 // ---------------------------------------------------------------------------
@@ -645,7 +623,8 @@ test("read_transcript: a workflow member's id, \":wf:\" and all, drills into its
 // ---------------------------------------------------------------------------
 
 const codexRegistry = { ...registry, agents: [...registry.agents, { id: "codex", kind: "agent", name: "Codex", bin: ["codex"], enabled: true, installState: "idle", chat: { adapter: "codex" } }] };
-const codexProviders = { ...providers, providers: [...providers.providers, { id: "codex", refIds: ["codex"], installed: true, version: "0.155.1", status: "ready", auth: { status: "authenticated" }, checkedAt: stamp(0), slashCommands: [], skills: [], models: [],
+const codexProviders = { ...providers, providers: [...providers.providers, { id: "codex", refIds: ["codex"], installed: true, version: "0.155.1", status: "ready", auth: { status: "authenticated" }, checkedAt: stamp(0), slashCommands: [], skills: [],
+  models: [{ slug: "gpt-5", name: "GPT-5", isDefault: true, capabilities: null }],
   capabilities: { sessionModelSwitch: "in-session", supportsConversationRollback: true, showPlanModeToggle: true, reportsContextWindow: true, compaction: { type: "native" }, goals: { command: "host", actions: ["pause", "resume", "clear"], continuesAcrossTurns: true } } }] };
 const goalStatusRow = () => activity("goal.status", {}, { summary: "Goal: Ship the parser (active, 2 rounds)" });
 
@@ -663,7 +642,7 @@ async function goalHarness(before: ThreadSnapshotPayload, after: (input: string)
 
 test("goals: a Codex /goal status runs on the host — no turn wait, and the status row is the answer", async (t) => {
   const h = await goalHarness(snapshot(), (input) => snapshot({ items: [message("user", input), goalStatusRow()] })); t.after(h.close);
-  const r = await goalTool.run({ sessionId: "c1", text: "  /goal status ", planMode: false, wait: true, timeoutMs: 120_000 }, h.ctx);
+  const r = await send({ sessionId: "c1", text: "  /goal status ", timeoutSeconds: 120 }, h.ctx);
   assert.deepEqual(h.bodies.map(({ input, interactionMode }) => ({ input, interactionMode })), [{ input: "/goal status", interactionMode: "default" }]);
   assert.equal(r.outcome, "goal");
   assert.equal(r.answer, "Goal: Ship the parser (active, 2 rounds)");
@@ -672,13 +651,24 @@ test("goals: a Codex /goal status runs on the host — no turn wait, and the sta
   assert.equal(r.seq, 30);
 });
 
+test("goals: create_session with a /goal the host runs waits for its answer, not for a turn", async (t) => {
+  const failed = activity("goal.command.failed", { detail: "no goal to clear" }, { summary: "Goal command failed", tone: "error" });
+  for (const [prompt, row, outcome, answer] of [["/goal status", goalStatusRow(), "goal", "Goal: Ship the parser (active, 2 rounds)"], ["/goal clear", failed, "failed", "Goal command failed: no goal to clear"]] as const) {
+    const h = await goalHarness(snapshot(), (input) => snapshot({ items: [message("user", input), row] })); t.after(h.close);
+    h.api.on("POST", "/api/sessions", { status: 200, body: { ...chatSummary({ refId: "codex" }), projectPath: h.projectPath, cwd: h.projectPath } });
+    const r = await createSessionTool.run({ project: h.projectPath, agent: "codex", prompt, reply: "wait" } as never, external({ ...h.ctx, now: racing() })) as Args;
+    assert.deepEqual(r.firstTurn, { seq: 30, outcome, answer });
+    assert.equal((r.session as { id: string }).id, "c1");
+  }
+});
+
 test("goals: a goal update answers /goal <objective>, with the rest of the same command", async (t) => {
   const cleared = activity("goal.updated", { goal: null, change: "cleared", previous: { objective: "Old goal", status: "active" } }, { summary: "Goal cleared: Old goal" });
   const set = activity("goal.updated", { goal: { objective: "Ship it", status: "active" }, change: "set" }, { summary: "Goal set: Ship it" });
   let phase = 1;
   const h = await goalHarness(snapshot(), (input) => snapshot({ items: [message("user", input), cleared, ...(phase === 2 ? [set] : [])] })); t.after(h.close);
   let now = Date.parse("2026-09-22T12:00:00.000Z");
-  const p = goalTool.run({ sessionId: "c1", text: "/goal Ship it", planMode: false, wait: true, timeoutMs: 120_000 }, { ...h.ctx, now: () => now });
+  const p = send({ sessionId: "c1", text: "/goal Ship it", timeoutSeconds: 120 }, { ...h.ctx, now: () => now });
   const settled = settledFlag(p);
   await ticks(10);
   assert.equal(settled(), false, "an update alone waits for its siblings");
@@ -694,7 +684,7 @@ test("goals: a goal update answers /goal <objective>, with the rest of the same 
 test("goals: a failed goal command is outcome failed, and the answer says why", async (t) => {
   const failed = activity("goal.command.failed", { detail: "codex: thread/goal/set timed out" }, { summary: "Goal command failed", tone: "error" });
   const h = await goalHarness(snapshot(), (input) => snapshot({ items: [message("user", input), failed] })); t.after(h.close);
-  const r = await goalTool.run({ sessionId: "c1", text: "/goal pause", planMode: false, wait: true, timeoutMs: 120_000 }, h.ctx);
+  const r = await send({ sessionId: "c1", text: "/goal pause", timeoutSeconds: 120 }, h.ctx);
   assert.equal(r.outcome, "failed");
   assert.equal(r.answer, "Goal command failed: codex: thread/goal/set timed out");
 });
@@ -704,7 +694,7 @@ test("goals: only rows after the command's own message answer it, and a hidden p
   const achieved = activity("goal.updated", { goal: { objective: "Old", status: "complete" }, change: "achieved" }, { summary: "Goal achieved: Old" });
   const progress = activity("goal.updated", { goal: { objective: "Ship it", status: "active" }, change: "progress" }, { id: "goal-progress:c1", summary: "Goal progress" });
   const h = await goalHarness(snapshot(), (input) => snapshot({ items: [achieved, message("user", input), progress, goalStatusRow()] })); t.after(h.close);
-  const r = await goalTool.run({ sessionId: "c1", text: "/goal", planMode: false, wait: true, timeoutMs: 120_000 }, h.ctx);
+  const r = await send({ sessionId: "c1", text: "/goal", timeoutSeconds: 120 }, h.ctx);
   assert.equal(r.outcome, "goal");
   assert.equal(r.answer, "Goal: Ship the parser (active, 2 rounds)");
 });
@@ -712,16 +702,16 @@ test("goals: only rows after the command's own message answer it, and a hidden p
 test("goals: a command that writes no row comes back without an answer once the wait runs out", async (t) => {
   // Pausing a paused goal changes nothing, so nothing is written: the goal as it stands is in session.chat.
   const h = await goalHarness(snapshot(), (input) => snapshot({ items: [message("user", input)] })); t.after(h.close);
-  const r = await goalTool.run({ sessionId: "c1", text: "/goal pause", planMode: false, wait: true, timeoutMs: 120_000 }, { ...h.ctx, now: racing() });
+  const r = await send({ sessionId: "c1", text: "/goal pause", timeoutSeconds: 120 }, { ...h.ctx, now: racing() });
   assert.equal(r.outcome, "goal");
   assert.equal(r.answer, undefined);
   assert.ok(typeof r.hint === "string" && r.hint.length > 0);
   assert.equal(h.bodies.length, 1);
 });
 
-test("goals: wait:false posts a host /goal and returns sent, as for any message", async (t) => {
+test("goals: reply none posts a host /goal and returns sent, as for any message", async (t) => {
   const h = await goalHarness(snapshot(), (input) => snapshot({ items: [message("user", input), goalStatusRow()] })); t.after(h.close);
-  const r = await goalTool.run({ sessionId: "c1", text: "/goal clear", planMode: false, wait: false, timeoutMs: 1_000 }, h.ctx);
+  const r = await send({ sessionId: "c1", text: "/goal clear", reply: "none" }, h.ctx);
   assert.equal(r.outcome, "sent");
   assert.equal(r.answer, undefined);
   assert.equal(h.bodies.length, 1);
@@ -731,34 +721,33 @@ test("goals: an open request holds back every message but a /goal the host runs"
   const asked = snapshot({ pending: { approvals: [{ requestId: "r1", requestKind: "command", createdAt: stamp(5) }], userInputs: [] } });
   const h = await goalHarness(asked, (input) => snapshot({ ...asked, items: [message("user", input), activity("goal.updated", { goal: { objective: "Ship it", status: "paused" }, change: "paused" }, { summary: "Goal paused" })] }), { hasPendingApprovals: true, chatSessionStatus: "running" });
   t.after(h.close);
-  const r = await goalTool.run({ sessionId: "c1", text: "/goal pause", planMode: false, wait: true, timeoutMs: 120_000 }, { ...h.ctx, now: racing() });
+  const r = await send({ sessionId: "c1", text: "/goal pause", timeoutSeconds: 120 }, { ...h.ctx, now: racing() });
   assert.equal(r.outcome, "goal");
   assert.equal(r.answer, "Goal paused");
   assert.equal((r.pending as { approvals: { requestId: string }[] }).approvals[0]!.requestId, "r1", "the request is still open, and reported");
   // A prompt still waits for the card, on the same tab.
-  await assert.rejects(goalTool.run({ sessionId: "c1", text: "hi", planMode: false, wait: false, timeoutMs: 1_000 }, h.ctx), (e: { code: string }) => e.code === "PENDING_REQUEST");
+  await assert.rejects(send({ sessionId: "c1", text: "hi", reply: "none" }, h.ctx), (e: { code: string }) => e.code === "PENDING_REQUEST");
   assert.equal(h.bodies.length, 1);
   // Where the provider parses /goal (Claude), it is a prompt like any other.
   const claude = await harness([chatSummary({ hasPendingApprovals: true })], asked); t.after(claude.close);
-  await assert.rejects(goalTool.run({ sessionId: "c1", text: "/goal Ship it", planMode: false, wait: false, timeoutMs: 1_000 }, claude.ctx), (e: { code: string }) => e.code === "PENDING_REQUEST");
+  await assert.rejects(send({ sessionId: "c1", text: "/goal Ship it", reply: "none" }, claude.ctx), (e: { code: string }) => e.code === "PENDING_REQUEST");
 });
 
 test("goals: a /goal whose route cannot be told — the capabilities unread — is refused, as plan mode is", async (t) => {
   // Sent as a prompt, the host might run it as a command while the call waited on a turn that never starts.
   const blind = await goalHarness(snapshot(), () => snapshot()); t.after(blind.close);
   blind.api.on("GET", "/api/agent/providers", { status: 503, body: { code: "HOST_UNAVAILABLE", message: "down" } });
-  await assert.rejects(goalTool.run({ sessionId: "c1", text: "/goal pause", planMode: false, wait: false, timeoutMs: 120_000 }, blind.ctx),
+  await assert.rejects(send({ sessionId: "c1", text: "/goal pause", reply: "none" }, blind.ctx),
     (e: { code: string; message: string }) => e.code === "INVALID_ARGUMENT");
   assert.equal(blind.bodies.length, 0, "nothing was sent");
   // Any other text is unaffected: it needs no route.
-  blind.api.on("GET", "/api/sessions/c1/thread", { status: 200, body: { kind: "snapshot", thread: { ...snapshot(), head: { ...snapshot().head, adapter: "codex", refId: "codex", projectPath: blind.projectPath, cwd: blind.projectPath } } } });
-  assert.equal((await goalTool.run({ sessionId: "c1", text: "hi", planMode: false, wait: false, timeoutMs: 1_000 }, blind.ctx)).outcome, "sent");
+  assert.equal((await send({ sessionId: "c1", text: "hi", reply: "none" }, blind.ctx)).outcome, "sent");
 });
 
 test("goals: a host /goal with attachments is refused before anything is uploaded or posted", async (t) => {
   const h = await goalHarness(snapshot(), () => snapshot()); t.after(h.close);
   await assert.rejects(
-    goalTool.run({ sessionId: "c1", text: "/goal Ship it", attachments: [{ name: "a.png", base64: Buffer.from("png").toString("base64") }], planMode: false, wait: false, timeoutMs: 1_000 }, h.ctx),
+    send({ sessionId: "c1", text: "/goal Ship it", attachments: [{ name: "a.png", base64: Buffer.from("png").toString("base64") }], reply: "none" }, h.ctx),
     (e: { code: string; message: string }) => e.code === "INVALID_ARGUMENT"
   );
   assert.equal(h.api.uploads.length, 0);
@@ -768,10 +757,8 @@ test("goals: a host /goal with attachments is refused before anything is uploade
 test("goals: on Claude a /goal is an ordinary prompt, waited on as a turn", async (t) => {
   const h = await harness(); t.after(h.close);
   const after = snapshot({ turns: [turn(), turn({ turnId: "t2", turnCount: 2, requestedAt: stamp(2), startedAt: stamp(2), completedAt: stamp(3) })], items: [message("user", "/goal Ship it", { turnId: "t2" }), message("assistant", "Goal set: Ship it", { turnId: "t2" })] });
-  let posted = false;
-  h.api.on("POST", "/api/sessions/c1/turn", () => { posted = true; return { status: 200, body: { seq: 8 } }; });
-  h.api.on("GET", "/api/sessions/c1/thread", () => ({ status: 200, body: { kind: "snapshot", thread: posted ? { ...after, head: { ...after.head, projectPath: h.projectPath, cwd: h.projectPath } } : snapshot() } }));
-  const p = tool("send_message").run({ sessionId: "c1", text: "/goal Ship it", planMode: false, wait: true, timeoutMs: 5_000 }, h.ctx);
+  threadAfterPost(h, snapshot(), after, 8);
+  const p = legacySend({ sessionId: "c1", text: "/goal Ship it", timeoutSeconds: 5 }, h.ctx);
   await tick();
   h.api.emit(busEvent("session.updated", { ...done(), projectPath: h.projectPath }));
   const r = await p;
@@ -790,7 +777,7 @@ test("goals: the answer window runs from when the session is up — a cold sessi
       ? snapshot({ head: head({ session: { status: "starting", activeTurnId: null } }), items: [message("user", input)] })
       : snapshot({ items: [message("user", input), statusRow] }), { chatSessionStatus: "stopped" }); t.after(h.close);
   let now = Date.parse("2026-09-22T12:00:00.000Z");
-  const p = goalTool.run({ sessionId: "c1", text: "/goal status", planMode: false, wait: true, timeoutMs: 120_000 }, { ...h.ctx, now: () => now });
+  const p = send({ sessionId: "c1", text: "/goal status", timeoutSeconds: 120 }, { ...h.ctx, now: () => now });
   const settled = settledFlag(p);
   await ticks(10);
   now += 20_000;
@@ -810,9 +797,10 @@ test("goals: a pause of a paused goal, or a resume of an active one, waits a set
     const h = await goalHarness(checked, (input) => snapshot({ ...checked, items: [message("user", input)] }));
     let now = Date.parse("2026-09-22T12:00:00.000Z");
     const abort = new AbortController();
-    const p = goalTool.run({ sessionId: "c1", text, planMode: false, wait: true, timeoutMs: 120_000 }, { ...h.ctx, signal: abort.signal, now: () => now });
+    const p = send({ sessionId: "c1", text, timeoutSeconds: 120 }, { ...h.ctx, signal: abort.signal, now: () => now });
     const settled = settledFlag(p);
     await ticks(10);
+    assert.equal(settled(), false, `${text}: it waits at all`);
     now += 1_000;
     h.api.emit(busEvent("session.updated", { ...chatSummary({ refId: "codex" }), projectPath: h.projectPath }));
     await ticks(10);
@@ -836,7 +824,7 @@ test("goals: an answer is cut by bytes, and says so, so the result keeps its cap
   // A status quoting a 4 000-character objective in three-byte characters, and a detail beside it.
   const huge = activity("goal.status", {}, { summary: `Goal: ${"語".repeat(20_000)}` });
   const h = await goalHarness(snapshot(), (input) => snapshot({ items: [message("user", input), huge] })); t.after(h.close);
-  const r = await goalTool.run({ sessionId: "c1", text: "/goal status", planMode: false, wait: true, timeoutMs: 120_000 }, h.ctx);
+  const r = await send({ sessionId: "c1", text: "/goal status", timeoutSeconds: 120 }, h.ctx);
   assert.equal(r.outcome, "goal");
   assert.equal(r.answerTruncated, true);
   assert.ok(Buffer.byteLength(JSON.stringify(r.answer), "utf8") - 2 <= 8_192);
@@ -851,7 +839,7 @@ test("goals: a deploy's hold row is no answer: /goal status settles on its own s
   let phase = 1;
   const h = await goalHarness(snapshot(), (input) => snapshot({ items: [message("user", input), held, ...(phase === 2 ? [goalStatusRow()] : [])] })); t.after(h.close);
   let now = Date.parse("2026-09-22T12:00:00.000Z");
-  const p = goalTool.run({ sessionId: "c1", text: "/goal status", planMode: false, wait: true, timeoutMs: 120_000 }, { ...h.ctx, now: () => now });
+  const p = send({ sessionId: "c1", text: "/goal status", timeoutSeconds: 120 }, { ...h.ctx, now: () => now });
   const settled = settledFlag(p);
   await ticks(10);
   assert.equal(settled(), false, "the hold's row settled nothing");
