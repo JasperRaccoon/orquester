@@ -733,7 +733,6 @@ impl BoxDeviceHost {
         if let Some(gate) = &self.deps.direct_gate {
             let place = GatePlace {
                 node_path: node.to_owned(),
-                root: layout.root.clone(),
                 hub_state_dir: layout.hub_state.clone(),
                 env: remote_env(&probe),
             };

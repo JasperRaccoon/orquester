@@ -28,6 +28,7 @@ import timers from "node:timers/promises";
 
 import type { MachineProblem } from "@orquester/api";
 
+import { BOX_DISCONNECTED } from "../../boxes/client/mux.ts";
 import type { BoxConnection, BoxHostForward } from "../../boxes/contracts.ts";
 import { parseProxyTarget, tailnetUrl, type ProxyTarget } from "../../boxes/tailscale/local.ts";
 import { errorText } from "../../error-text.ts";
@@ -92,17 +93,17 @@ export interface DirectStreamGateDeps {
   /** The machine's registry id now (`ts:` once matched); the gate's identity answers it. */
   machineId(): string | null;
   connection(): BoxConnection | undefined;
+  /** The device root on the machine, from its home (`~/.orquester/devices`): the gate lives in `<root>/gate/`. */
+  root(home: string): string;
   activity?: DirectStreamActivity;
   logger: Pick<Console, "info" | "warn" | "error">;
   /** Tests: a shorter wait between two looks at the gate's process ({@link POLL_MS}). */
   pollMs?: number;
 }
 
-/** Where the gate runs on the machine. */
+/** What the gate runs with on the machine. */
 export interface GatePlace {
   nodePath: string;
-  /** The machine's device root (`~/.orquester/devices`): the gate lives in `<root>/gate/`. */
-  root: string;
   /** The hub's `EXPO_DEVICE_HUB_STATE_DIR`. */
   hubStateDir: string;
   /** The probed PATH env. */
@@ -122,18 +123,21 @@ interface Running {
   port: number;
 }
 
-function filesOf(place: GatePlace): GateFiles {
-  const dir = posix.join(place.root, "gate");
+function filesOf(root: string): GateFiles {
+  const dir = posix.join(root, "gate");
   return { dir, config: posix.join(dir, "config.json"), state: posix.join(dir, "state.json"), serve: posix.join(dir, "serve.json") };
 }
 
+/** A small file, or null when it cannot be read; rejects when the machine could not be reached. */
 async function readText(link: BoxConnection, path: string): Promise<string | null> {
   try {
     const stream = await link.readFile(path, { length: 512 * 1024 });
     let text = "";
     for await (const chunk of stream) text += typeof chunk === "string" ? chunk : (chunk as Buffer).toString("utf8");
     return text;
-  } catch {
+  } catch (error) {
+    // The link may be back already: its loss is no answer about the file.
+    if ((error as { code?: unknown }).code === BOX_DISCONNECTED || !link.connected) throw error;
     return null;
   }
 }
@@ -221,16 +225,15 @@ export class DirectStreamGate {
     return this.ensuring;
   }
 
-  /** The machine stops being used (idle, teardown): stop the gate and remove Orquester's serve route there. */
+  /** The machine stops being used (idle, teardown): stop the gate and remove Orquester's serve route there, an earlier daemon run's too. */
   async stop(): Promise<void> {
     await this.ensuring;
     this.closed = true;
     this.stopTimers();
     const link = this.deps.connection();
-    const place = this.place;
     const running = this.running;
-    if (link?.connected && place) {
-      await this.unserve(link, place).catch((error) => this.deps.logger.warn(`[devices] removing the serve route on ${this.deps.hostId} failed`, errorText(error)));
+    if (link?.connected) {
+      await this.unserve(link).catch((error) => this.deps.logger.warn(`[devices] removing the serve route on ${this.deps.hostId} failed`, errorText(error)));
       if (running) await this.request(running, "stop", { method: "POST" }).catch(() => undefined);
       await this.stopProcess(link);
     }
@@ -253,7 +256,7 @@ export class DirectStreamGate {
   private async runEnsure(place: GatePlace): Promise<void> {
     const link = this.deps.connection();
     if (!link?.connected) return;
-    const files = filesOf(place);
+    const files = this.files(link);
     if (!this.running || !(await this.alive(this.running))) {
       await this.forget();
       await this.start(link, place, files);
@@ -448,26 +451,30 @@ export class DirectStreamGate {
       await this.ensure(place);
       return;
     }
-    await this.checkServe(link, place, filesOf(place)).catch((error) => this.deps.logger.warn(`[devices] checking tailscale serve on ${this.deps.hostId} failed`, errorText(error)));
+    await this.checkServe(link, place, this.files(link)).catch((error) => this.deps.logger.warn(`[devices] checking tailscale serve on ${this.deps.hostId} failed`, errorText(error)));
+  }
+
+  private files(link: BoxConnection): GateFiles {
+    return filesOf(this.deps.root(link.sys.home));
   }
 
   private liveTarget(): ProxyTarget | null {
     return this.running ? parseProxyTarget(`http://127.0.0.1:${this.running.port}`) : null;
   }
 
-  private async tailscale(link: BoxConnection, place: GatePlace) {
+  private async tailscale(link: BoxConnection, env: Record<string, string>) {
     // Located again while missing: Tailscale may have been installed since.
     if (!this.located || this.located.cli === null) {
-      const result = await execRemote(link, { command: "/bin/sh", args: ["-c", TAILSCALE_LOCATE_SCRIPT], env: place.env }, { timeoutMs: 15_000 });
+      const result = await execRemote(link, { command: "/bin/sh", args: ["-c", TAILSCALE_LOCATE_SCRIPT], env }, { timeoutMs: 15_000 });
       this.located = parseTailscaleLocate(result.stdout);
     }
-    return { located: this.located, cli: machineTailscale(link, this.located, place.env) };
+    return { located: this.located, cli: machineTailscale(link, this.located, env) };
   }
 
   private async checkServe(link: BoxConnection, place: GatePlace, files: GateFiles): Promise<void> {
     const live = this.liveTarget();
     if (!live) return;
-    const { located, cli } = await this.tailscale(link, place);
+    const { located, cli } = await this.tailscale(link, place.env);
     const snapshot = await cli.snapshot({ fresh: true });
     const record = parseGateServeRecord(await readText(link, files.serve));
     const recordTargetAlive = record && record.target.port !== live.port ? await this.listening(link, record.target.port) : null;
@@ -504,21 +511,23 @@ export class DirectStreamGate {
     if (JSON.stringify([this.tailnetUrlValue, this.serveProblemValue]) !== before) this.emitChange();
   }
 
-  /** Remove Orquester's own serve route(s) on the machine and its record. */
-  private async unserve(link: BoxConnection, place: GatePlace): Promise<void> {
-    const files = filesOf(place);
+  /** Remove Orquester's own serve route(s) on the machine, then its record: the record stays while a route may. */
+  private async unserve(link: BoxConnection): Promise<void> {
+    const files = this.files(link);
     const record = parseGateServeRecord(await readText(link, files.serve));
     const live = this.liveTarget();
     if (!record && !live) return;
-    const { cli } = await this.tailscale(link, place);
+    const { cli } = await this.tailscale(link, this.place?.env ?? {});
     const snapshot = await cli.snapshot({ fresh: true });
-    if (snapshot.serveKnown) {
-      for (const port of ownGateServePorts({ live, record, routes: snapshot.routes })) {
-        const result = await cli.unserve(port);
-        if (!result.ok) this.deps.logger.warn(`[devices] tailscale serve --https=${port} off on ${this.deps.hostId} failed: ${result.message}`);
-      }
+    if (!snapshot.serveKnown) throw new Error("its Tailscale Serve configuration could not be read");
+    let removed = true;
+    for (const port of ownGateServePorts({ live, record, routes: snapshot.routes })) {
+      const result = await cli.unserve(port);
+      if (result.ok) continue;
+      removed = false;
+      this.deps.logger.warn(`[devices] tailscale serve --https=${port} off on ${this.deps.hostId} failed: ${result.message}`);
     }
-    await link.request("fs.rm", { path: files.serve, force: true }).catch(() => undefined);
+    if (removed) await link.request("fs.rm", { path: files.serve, force: true }).catch(() => undefined);
   }
 
   private async listening(link: BoxConnection, port: number): Promise<boolean> {

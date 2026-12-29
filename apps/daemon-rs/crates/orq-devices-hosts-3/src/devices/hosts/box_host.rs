@@ -48,9 +48,11 @@ use orq_devices_1::devices::host::{
 };
 use orq_devices_2::devices::toolchain::DeviceToolchain;
 use orq_devices_3::devices::machine_access::{DeviceMachineAccess, byo_runs_devices, machine_id_of_box};
-use orq_devices_hosts_1::devices::hosts::r#box::android_remote::android_rental_spec;
+use orq_devices_hosts_1::devices::hosts::r#box::android_remote::{android_rental_spec, box_android_root};
+use orq_devices_hosts_1::devices::hosts::r#box::remote::remote_layout;
 use orq_devices_hosts_1::devices::hosts::r#box::rental::{DeviceHostRentalSpec, DeviceHostSpend, device_host_spend, ios_rental_spec, rental_needs_approval};
 use orq_devices_hosts_2::devices::direct::machine_gate::{DirectStreamActivity, DirectStreamGate, DirectStreamGateDeps};
+use orq_devices_hosts_2::devices::hosts::r#box::android_darwin::mac_android_root;
 use orq_devices_hosts_2::devices::hosts::r#box::host::{BoxDeviceHost, BoxDeviceHostDeps};
 use orq_devices_hosts_2::devices::hosts::r#box::shared_load::{MachineDeviceLoad, NO_LOAD};
 use orq_root_1::abortable::abortable;
@@ -510,7 +512,7 @@ impl BoxHostFactory {
         let windows = own && android && is_windows_record(record);
         // The owner's machines stream to the owner's viewer directly when it can reach them. No direct stream gate on Windows: its video goes
         // through the daemon's hub proxy.
-        let direct_gate = (own && !windows).then(|| self.direct_gate(&box_id, &host_id, role.platform, connection.clone()));
+        let direct_gate = (own && !windows).then(|| self.direct_gate(record, &host_id, role.platform, connection.clone()));
         let destroy_box = (kind == DeviceHostKind::Box).then(|| self.destroy_box_of(&box_id));
         let predecessor = self.stopping.borrow().get(&host_id).cloned();
         let sibling_load = mac.then(|| self.sibling_load(&box_id, &host_id));
@@ -562,8 +564,9 @@ impl BoxHostFactory {
         host
     }
 
-    fn direct_gate(&self, box_id: &str, host_id: &str, platform: DevicePlatform, connection: Rc<dyn Fn() -> Option<Rc<dyn BoxConnection>>>) -> Rc<DirectStreamGate> {
-        let (named, known, of_name, of_id) = (self.rc(), self.rc(), box_id.to_owned(), box_id.to_owned());
+    fn direct_gate(&self, record: &StoredBox, host_id: &str, platform: DevicePlatform, connection: Rc<dyn Fn() -> Option<Rc<dyn BoxConnection>>>) -> Rc<DirectStreamGate> {
+        let (named, known, of_name, of_id) = (self.rc(), self.rc(), record.id.clone(), record.id.clone());
+        let (provider, mac) = (record.provider.clone(), is_mac_record(record));
         DirectStreamGate::new(DirectStreamGateDeps {
             host_id: host_id.to_owned(),
             machine_name: Rc::new(move || {
@@ -572,6 +575,11 @@ impl BoxHostFactory {
             }),
             machine_id: Rc::new(move || machine_id_of_box(&of_id, known.access()).ok()),
             connection,
+            root: Rc::new(move |home| match platform {
+                DevicePlatform::Ios => remote_layout(&provider, home).root,
+                _ if mac => mac_android_root(home),
+                _ => box_android_root(&provider, home),
+            }),
             activity: self.deps.direct_activity.clone(),
             logger: self.deps.logger.clone(),
             poll_ms: None,

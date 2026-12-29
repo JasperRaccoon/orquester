@@ -501,7 +501,6 @@ impl BoxAndroidHostHooks for BoxAndroidHost {
             let layout = self.layout()?;
             let place = GatePlace {
                 node_path: self.node_path(),
-                root: layout.devices.clone(),
                 hub_state_dir: layout.hub_state.clone(),
                 env: box_base_env(probe),
             };

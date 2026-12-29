@@ -48,9 +48,11 @@ import { DirectStreamGate, type DirectStreamActivity } from "../direct/machine-g
 import type { DeviceHost, DeviceHostFactory, DeviceHostFactoryContext, DeviceHostProvisionRequest, DeviceRentalQuote } from "../host.ts";
 import { byoRunsDevices, machineIdOfBox, type DeviceMachineAccess } from "../machine-access.ts";
 import type { DeviceToolchain } from "../toolchain/index.ts";
+import { macAndroidRoot } from "./box/android-darwin.ts";
 import { BoxAndroidHost } from "./box/android-host.ts";
-import { androidRentalSpec } from "./box/android-remote.ts";
+import { androidRentalSpec, boxAndroidRoot } from "./box/android-remote.ts";
 import { BoxDeviceHost } from "./box/host.ts";
+import { remoteLayout } from "./box/remote.ts";
 import { BoxWindowsAndroidHost } from "./box/win32-android-host.ts";
 import { NO_LOAD, type MachineDeviceLoad } from "./box/shared-load.ts";
 import { deviceHostSpend, iosRentalSpec, rentalNeedsApproval } from "./box/rental.ts";
@@ -248,6 +250,7 @@ export function createBoxHostFactory(deps: BoxHostDeps): DeviceHostFactory {
               },
               machineId: () => machineIdOfBox(boxId, access()),
               connection: common.connection,
+              root: (home) => (role.platform === "ios" ? remoteLayout({ provider: record.provider, home }).root : mac ? macAndroidRoot(home) : boxAndroidRoot({ provider: record.provider, home })),
               ...(deps.directActivity ? { activity: deps.directActivity } : {}),
               logger
             })

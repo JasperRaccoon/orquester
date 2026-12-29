@@ -145,24 +145,43 @@ async fn machine(os: BoxOs) -> Machine {
     let path = format!("{bin}:{}", rt::env::get("PATH").unwrap_or_default());
     let env = [("PATH", path), ("FAKE_TS_DIR", ts_dir), ("FAKE_TS_OS", os.as_str().to_owned())];
     let env = env.into_iter().map(|(name, value)| (name.to_owned(), value)).collect();
-    let place = GatePlace { node_path: node_path(), root: root.path().to_owned(), hub_state_dir: hub_state, env };
+    let place = GatePlace { node_path: node_path(), hub_state_dir: hub_state, env };
     Machine { root, place, activity: Rc::default(), link, hub, gates: RefCell::default() }
 }
 
 impl Machine {
     fn gate(&self) -> Rc<DirectStreamGate> {
-        let link = self.link.clone();
+        let (link, root) = (self.link.clone(), self.root.path().to_owned());
         let made = DirectStreamGate::new(DirectStreamGateDeps {
             host_id: "box:mac".to_owned(),
             machine_name: Rc::new(|| "studio".to_owned()),
             machine_id: Rc::new(|| Some("ts:studio".to_owned())),
             connection: Rc::new(move || Some(link.clone())),
+            root: Rc::new(move |_| root.clone()),
             activity: Some(self.activity.clone()),
             logger: rt::console::silent(),
             poll_ms: Some(20),
         });
         self.gates.borrow_mut().push(made.clone());
         made
+    }
+
+    /// Before a probe the machine's own environment is all a command gets: it finds the fake CLIs too.
+    fn run_with_its_own_path(&self) {
+        let (exec, own) = (self.link.exec.borrow().clone(), self.place.env.clone());
+        self.link.exec.replace(Rc::new(move |mut options| {
+            let mut env = own.clone();
+            env.extend(options.env.take().unwrap_or_default());
+            exec(BoxExecOptions { env: Some(env), ..options })
+        }));
+    }
+
+    /// The link drops whenever a file whose path ends with `name` is read.
+    fn drop_on_reading(&self, name: &'static str) {
+        let read = self.link.read_file.borrow().clone();
+        self.link.read_file.replace(Rc::new(move |path, options| {
+            if path.ends_with(name) { Box::pin(async { Err(Error::new("the box disconnected").with_code(BOX_DISCONNECTED)) }) } else { read(path, options) }
+        }));
     }
 
     fn gate_state(&self) -> Option<Value> {
@@ -273,5 +292,56 @@ async fn a_machine_whose_tailscale_refuses_serve_changes_gets_no_tailnet_route_a
     let problem = gate.problems().remove(0);
     assert_eq!(problem.code, MachineProblemCode::TailscaleNotOperator);
     assert!(rt::re!(r"^On studio: sudo tailscale set --operator=\S+$").test(problem.fix.as_deref().unwrap_or_default()));
+    m.close().await;
+}
+
+/// a gate and serve route left by an earlier daemon run go with a stop before any start
+#[rt::test]
+async fn a_gate_and_serve_route_left_by_an_earlier_daemon_run_go_with_a_stop_before_any_start() {
+    let m = machine(BoxOs::Linux).await;
+    let first = m.gate();
+    first.ensure(m.place.clone()).await;
+    let pid = m.gate_pid();
+    first.dispose().await;
+    m.run_with_its_own_path();
+    m.gate().stop().await;
+    assert_eq!(kill(pid, 0).unwrap_err().code(), Some("ESRCH"));
+    assert_eq!(m.serve_config()["Web"], json!({}));
+    assert_eq!(sync::read_file_to_string(&m.root.join("gate/serve.json")).unwrap_err().code(), Some("ENOENT"));
+    m.close().await;
+}
+
+/// a link lost while the serve record is read keeps the record for the next stop
+#[rt::test]
+async fn a_link_lost_while_the_serve_record_is_read_keeps_the_record_for_the_next_stop() {
+    let m = machine(BoxOs::Linux).await;
+    let first = m.gate();
+    first.ensure(m.place.clone()).await;
+    first.dispose().await;
+    m.run_with_its_own_path();
+    let read = m.link.read_file.borrow().clone();
+    m.drop_on_reading("serve.json");
+    m.gate().stop().await;
+    assert_ne!(m.serve_config()["Web"], json!({}));
+    m.link.read_file.replace(read);
+    m.gate().stop().await;
+    assert_eq!(m.serve_config()["Web"], json!({}));
+    m.close().await;
+}
+
+/// a link lost while the gate's config is read keeps the secret there
+#[rt::test]
+async fn a_link_lost_while_the_gates_config_is_read_keeps_the_secret_there() {
+    let m = machine(BoxOs::Linux).await;
+    let first = m.gate();
+    first.ensure(m.place.clone()).await;
+    first.dispose().await;
+    let config = m.root.join("gate/config.json");
+    let before = sync::read_file_to_string(&config).unwrap();
+    m.drop_on_reading("config.json");
+    let second = m.gate();
+    second.ensure(m.place.clone()).await;
+    assert!(second.stream().is_none());
+    assert_eq!(sync::read_file_to_string(&config).unwrap(), before);
     m.close().await;
 }

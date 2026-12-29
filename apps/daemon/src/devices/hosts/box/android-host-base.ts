@@ -752,6 +752,9 @@ export abstract class BoxAndroidHostBase<Deps extends BoxAndroidHostBaseDeps> im
       for (const record of [...this.emulators.values()]) await this.stopRecord(record).catch((error) => this.deps.logger.warn(`[devices] stopping ${record.serial} on ${this.id} failed`, errorText(error)));
       await this.stopHelpers();
       await this.x.exec(adbPath(this.layoutValue.sdk), ["kill-server"], { env: this.env, timeoutMs: this.timing.killServerMs }).catch(() => undefined);
+    } else {
+      // Not prepared since the daemon started: an earlier run's gate still serves.
+      await this.deps.directGate?.stop();
     }
     await this.dispose();
   }

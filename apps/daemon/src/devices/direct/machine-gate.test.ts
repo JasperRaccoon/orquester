@@ -102,7 +102,7 @@ async function machine(os: "darwin" | "linux") {
   await writeFile(join(hubState, `server-${hubPort}.json`), JSON.stringify({ pid: process.pid, port: hubPort, token: "hub-token" }), { mode: 0o600 });
 
   const link = withDetachedProcs(localBoxConnection({ sys: { os } }));
-  const place: GatePlace = { nodePath: process.execPath, root, hubStateDir: hubState, env: { PATH: `${bin}:${process.env.PATH ?? ""}`, FAKE_TS_DIR: tsDir, FAKE_TS_OS: os } };
+  const place: GatePlace = { nodePath: process.execPath, hubStateDir: hubState, env: { PATH: `${bin}:${process.env.PATH ?? ""}`, FAKE_TS_DIR: tsDir, FAKE_TS_OS: os } };
   const activity = new EventEmitter();
   const gates: DirectStreamGate[] = [];
   const gate = () => {
@@ -111,6 +111,7 @@ async function machine(os: "darwin" | "linux") {
       machineName: () => "studio",
       machineId: () => "ts:studio",
       connection: () => link,
+      root: () => root,
       activity: { viewers: (_host, device, count) => activity.emit("viewers", device, count), input: (_host, device) => activity.emit("input", device) },
       logger: quiet,
       pollMs: 20
@@ -136,7 +137,12 @@ async function machine(os: "darwin" | "linux") {
     await new Promise<void>((resolve) => hub.close(() => resolve()));
     await rm(root, { recursive: true, force: true });
   });
-  return { root, tsDir, place, activity, gate, gatePid, gatePort, serveConfig };
+  /** Before a probe the machine's own environment is all a command gets: it finds the fake CLIs too. */
+  const runWithItsOwnPath = () => {
+    const { exec } = link;
+    link.exec = (options) => exec({ ...options, env: { ...place.env, ...options.env } });
+  };
+  return { root, tsDir, link, runWithItsOwnPath, place, activity, gate, gatePid, gatePort, serveConfig };
 }
 
 const viewersReach = (activity: EventEmitter, device: string, count: number) =>
@@ -216,4 +222,52 @@ test("a machine whose Tailscale refuses serve changes gets no tailnet route and 
   const [problem] = gate.problems();
   assert.equal(problem?.code, "tailscale-not-operator");
   assert.match(problem?.fix ?? "", /^On studio: sudo tailscale set --operator=\S+$/);
+});
+
+test("a gate and serve route left by an earlier daemon run go with a stop before any start", async () => {
+  const m = await machine("linux");
+  const first = m.gate();
+  await first.ensure(m.place);
+  const pid = await m.gatePid();
+  await first.dispose();
+  m.runWithItsOwnPath();
+  await m.gate().stop();
+  assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+  assert.deepEqual((await m.serveConfig()).Web, {});
+  await assert.rejects(readFile(join(m.root, "gate", "serve.json")), { code: "ENOENT" });
+});
+
+test("a link lost while the serve record is read keeps the record for the next stop", async () => {
+  const m = await machine("linux");
+  const first = m.gate();
+  await first.ensure(m.place);
+  await first.dispose();
+  m.runWithItsOwnPath();
+  const read = m.link.readFile;
+  m.link.readFile = async () => {
+    throw Object.assign(new Error("the box disconnected"), { code: "BOX_DISCONNECTED" });
+  };
+  await m.gate().stop();
+  assert.notDeepEqual((await m.serveConfig()).Web, {});
+  m.link.readFile = read;
+  await m.gate().stop();
+  assert.deepEqual((await m.serveConfig()).Web, {});
+});
+
+test("a link lost while the gate's config is read keeps the secret there", async () => {
+  const m = await machine("linux");
+  const first = m.gate();
+  await first.ensure(m.place);
+  await first.dispose();
+  const config = join(m.root, "gate", "config.json");
+  const before = await readFile(config, "utf8");
+  const read = m.link.readFile;
+  m.link.readFile = async (path, options) => {
+    if (path === config) throw Object.assign(new Error("the box disconnected"), { code: "BOX_DISCONNECTED" });
+    return read(path, options);
+  };
+  const second = m.gate();
+  await second.ensure(m.place);
+  assert.equal(second.stream(), null);
+  assert.equal(await readFile(config, "utf8"), before);
 });

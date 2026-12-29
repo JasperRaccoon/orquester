@@ -432,6 +432,9 @@ where
             }
             self.stop_helpers().await?;
             let _ = self.exec(&adb_path(&layout.sdk), &["kill-server"], self.limits(None, Self::KILL_SERVER_MS)).await;
+        } else if let Some(gate) = &self.deps.direct_gate {
+            // Not prepared since the daemon started: an earlier run's gate still serves.
+            gate.stop().await;
         }
         self.dispose().await
     }

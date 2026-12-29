@@ -208,7 +208,7 @@ export function localBoxConnection(options: LocalBoxConnectionOptions = {}): Loc
       await link(from, to);
       await rm(from);
     },
-    "fs.rm": async ({ path, recursive, force }) => rm(path, { recursive, force }),
+    "fs.rm": async ({ path, recursive = false, force = false }) => rm(path, { recursive, force }),
     "fs.chmod": async ({ path, mode }) => chmod(path, mode),
     "fs.symlink": async ({ target, path }) => symlink(target, path),
     "fs.watch": async ({ watchId, path, recursive }) => {

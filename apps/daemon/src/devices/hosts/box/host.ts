@@ -447,7 +447,7 @@ export class BoxDeviceHost implements DeviceHost {
       this.setDetail("Starting the device hub…");
       await this.ensureHub(link, probe, layout, signal);
       // The viewer's direct routes (best effort: without them it streams through the daemon).
-      void this.deps.directGate?.ensure({ nodePath: probe.nodePath!, root: layout.root, hubStateDir: layout.hubState, env: remoteEnv(probe) });
+      void this.deps.directGate?.ensure({ nodePath: probe.nodePath!, hubStateDir: layout.hubState, env: remoteEnv(probe) });
       this.step("hub", "Starting the device hub", "done", 70);
 
       this.working = "agent-device";

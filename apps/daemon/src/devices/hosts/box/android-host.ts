@@ -574,7 +574,7 @@ export class BoxAndroidHost extends BoxAndroidHostBase<BoxAndroidHostDeps> {
   /** The viewer's direct routes (best effort: without them it streams through the daemon). */
   protected override hubStarted(): void {
     const layout = this.layout();
-    void this.deps.directGate?.ensure({ nodePath: this.nodePath(), root: layout.devices, hubStateDir: layout.hubState, env: gateEnv(boxBaseEnv(this.probe!)) });
+    void this.deps.directGate?.ensure({ nodePath: this.nodePath(), hubStateDir: layout.hubState, env: gateEnv(boxBaseEnv(this.probe!)) });
   }
 
   protected kvmMode(): KvmMode {
