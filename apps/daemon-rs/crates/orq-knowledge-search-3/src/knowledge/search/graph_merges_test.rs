@@ -275,6 +275,11 @@ async fn a_short_names_similar_concepts() {
         channel("channel-x", "X"),
         channel("channel-x-ads", "X Ads"),
         channel("channel-netflix", "Netflix"),
+        channel("channel-ai", "AI"),
+        channel("channel-ai-overviews", "AI Overviews"),
+        channel("channel-gmail", "Gmail"),
+        channel("channel-ads-jp", "広告"),
+        channel("channel-ad-costs-jp", "広告費"),
         plain("tactic-long", "Post three times a day on TikTok", &[E_A]),
         plain("tactic-longer", "Post three times a day on Reels", &[E_A]),
         plain("tactic-other", "Answer every comment within the hour", &[E_A]),
@@ -293,9 +298,13 @@ async fn a_short_names_similar_concepts() {
     // Kept: a shared word, an alias's word, one name inside the other, a similarity of 0.985 or more.
     let tiktok = graph.concept("channel-tiktok", &all).unwrap();
     assert_eq!(similar_names(&tiktok), ["TikTok Ads", "Musical.ly", "Douyin", "TikTokShop"]);
-    // A one-letter name is in another only as a word of it.
+    // A name of one or two letters is in another only as a word of it, except in a script without spaces.
     graph.set_similar_concepts(Some(Rc::new(|_| hits(&[("channel-netflix", 0.95), ("channel-x-ads", 0.94)]))));
     assert_eq!(similar_names(&graph.concept("channel-x", &all).unwrap()), ["X Ads"]);
+    graph.set_similar_concepts(Some(Rc::new(|_| hits(&[("channel-gmail", 0.95), ("channel-ai-overviews", 0.94)]))));
+    assert_eq!(similar_names(&graph.concept("channel-ai", &all).unwrap()), ["AI Overviews"]);
+    graph.set_similar_concepts(Some(Rc::new(|_| hits(&[("channel-ad-costs-jp", 0.94)]))));
+    assert_eq!(similar_names(&graph.concept("channel-ads-jp", &all).unwrap()), ["広告費"]);
     // Two long names: a shared topic word, or 0.97 and more ("Answer every comment within the hour" shares none with "Post three times a day on
     // TikTok").
     graph.set_similar_concepts(Some(Rc::new(|_| hits(&[("tactic-longer", 0.96), ("tactic-other", 0.95)]))));

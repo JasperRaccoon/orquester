@@ -19,7 +19,7 @@ import { type KnowledgeConceptFamiliesPort, familyWords } from "./concept-famili
 import { commonNameWords } from "./concept-merges.ts";
 import { isSurveyEntry } from "./contradictions.ts";
 import { type SameQuestion, type SameQuestionConcept, sameQuestionByVectors, sameQuestionWithFamilies } from "./same-question.ts";
-import { tokenize } from "./text.ts";
+import { attributeText, isShortWord, tokenize } from "./text.ts";
 import { type KnowledgeScope, entryInScope, visibleCollections } from "./visibility.ts";
 
 /** A concept as held in memory: the contract's fields plus the entries it came from. */
@@ -176,25 +176,10 @@ function confidenceOf(value: unknown): number {
   return Number.isFinite(n) ? Math.max(0, Math.min(1, n)) : 0;
 }
 
-function attributeText(value: unknown): string | null {
-  if (value === null || value === undefined) return null;
-  if (typeof value === "string") return value.trim() || null;
-  if (typeof value === "number" || typeof value === "boolean") return String(value);
-  if (Array.isArray(value)) {
-    const parts = value.map(attributeText).filter((v): v is string => v !== null);
-    return parts.length > 0 ? parts.join(", ") : null;
-  }
-  return null;
-}
-
-/** The attribute's `{value, confidence}` with a text value, or null (myKG writes nulls for unknown attributes). */
+/** The attribute's text with its confidence, or null when it has none. */
 function attributeOf(raw: unknown): { value: string; confidence: number } | null {
-  if (raw !== null && typeof raw === "object" && !Array.isArray(raw) && "value" in raw) {
-    const value = attributeText((raw as { value: unknown }).value);
-    return value === null ? null : { value, confidence: confidenceOf((raw as { confidence?: unknown }).confidence ?? 0.5) };
-  }
   const value = attributeText(raw);
-  return value === null ? null : { value, confidence: 0.5 };
+  return value === null ? null : { value, confidence: confidenceOf((raw as { confidence?: unknown }).confidence ?? 0.5) };
 }
 
 function parseConcept(raw: unknown): GraphConcept | null {
@@ -759,10 +744,17 @@ function nameWords(concept: KnowledgeConcept): Set<string> {
 /** A name compared without case, accents, spaces or punctuation. */
 const squashed = (name: string): string => name.normalize("NFKD").replace(/\p{M}+/gu, "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
 
-/** Whether a name contains another; a one-letter name only as a word of its own ("X" is in "X Ads", not in "Netflix"). */
+/**
+ * Whether a name contains another; a name of one or two letters only as a word of its own ("X" is in
+ * "X Ads", not in "Netflix"; "AI" not in "Gmail"), or as two words ("A/B" is in "A/B testing"). Two
+ * letters are a word anywhere in a script without spaces ("広告" is in "広告費").
+ */
 function nameContains(name: string, part: string): boolean {
   const key = squashed(part);
-  if (key.length === 1) return name.split(/[^\p{L}\p{M}\p{N}]+/u).some((word) => squashed(word) === key);
+  if (key.length === 1 || (key.length === 2 && isShortWord(key))) {
+    const words = name.split(/[^\p{L}\p{M}\p{N}]+/u).map(squashed);
+    return words.some((word, i) => word === key || word + (words[i + 1] ?? "") === key);
+  }
   return key.length > 0 && squashed(name).includes(key);
 }
 

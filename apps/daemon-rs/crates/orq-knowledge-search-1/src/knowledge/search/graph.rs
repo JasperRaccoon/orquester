@@ -14,7 +14,7 @@ use orq_api_5::api_pkg::{
 use orq_config_3::config_pkg::{KnowledgeConceptMergeRecord, is_knowledge_entry_id};
 use orq_knowledge_linking_1::knowledge::ports::KnowledgeGraphPort;
 use orq_knowledge_linking_1::knowledge::store::errors::KnowledgeLogger;
-use orq_knowledge_transfer_1::knowledge::search::text::{attribute_text, tokenize};
+use orq_knowledge_transfer_1::knowledge::search::text::{attribute_text, is_short_word, tokenize};
 use rt::console::console;
 use rt::crypto::{self, Hash};
 use rt::events::Subscription;
@@ -836,11 +836,14 @@ fn is_short_name(name: &str) -> bool {
     re!(r"\s+").split(str16::trim(name)).len() <= SHORT_NAME_WORDS
 }
 
-/// Whether a name contains another; a one-letter name only as a word of its own ("X" is in "X Ads", not in "Netflix").
+/// Whether a name contains another; a name of one or two letters only as a word of its own ("X" is in "X Ads", not in "Netflix"; "AI" not in "Gmail"), or as
+/// two words ("A/B" is in "A/B testing"). Two letters are a word anywhere in a script without spaces ("広告" is in "広告費").
 fn name_contains(name: &str, part: &str) -> bool {
     let key = squashed(part);
-    if str16::len(&key) == 1 {
-        return re!(r"[^\p{L}\p{M}\p{N}]+", "u").split(name).iter().any(|word| squashed(word) == key);
+    let length = str16::len(&key);
+    if length == 1 || (length == 2 && is_short_word(&key)) {
+        let words: Vec<String> = re!(r"[^\p{L}\p{M}\p{N}]+", "u").split(name).into_iter().map(squashed).collect();
+        return words.contains(&key) || words.windows(2).any(|pair| pair.concat() == key);
     }
     !key.is_empty() && squashed(name).contains(&key)
 }
