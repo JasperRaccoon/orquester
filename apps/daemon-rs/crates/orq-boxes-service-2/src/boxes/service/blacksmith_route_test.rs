@@ -360,7 +360,7 @@ async fn of_two_test_runs_at_the_same_time_the_second_is_refused() {
 async fn device_cache_runs_use_the_setups_credentials() {
     let h = Harness::new(None, None).await;
     let service = &h.test.service;
-    let linux = DeviceCacheWarmRequest { os: BlacksmithOs::Linux, size: None, image: None };
+    let linux = DeviceCacheWarmRequest { os: BlacksmithOs::Linux };
     assert_eq!(code_of(service.dispatch_device_cache_warm(&linux).await), BoxErrorCode::BoxProviderNotConfigured);
     h.connection(tailnet()).await;
     h.connection(json!({ "tailscaleWorkloadClientId": "kJ2x7CNTRL", "tailscaleWorkloadAudience": "api.tailscale.com/kJ2x7CNTRL" })).await;
