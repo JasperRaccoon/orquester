@@ -7,7 +7,7 @@ use orq_adapter_codex_3::agent_host::adapters::codex::usage::{CodexUsageTracker,
 use orq_adapter_codex_4::agent_host::adapters::codex::items::classify_item;
 use orq_adapter_codex_5::agent_host::adapters::codex::modes::normalise_skill_mentions;
 use orq_adapter_codex_6::agent_host::adapters::codex::create_codex_adapter;
-use orq_adapter_codex_6::agent_host::adapters::codex::event_queue::AsyncEventQueue;
+use orq_adapter_codex_6::agent_host::adapters::codex::event_queue::{AsyncEventQueue, EventQueueOptions};
 use orq_adapter_codex_7::agent_host::adapters::codex::testing::{MockCodexServer, MockConfig, RawFrame, create_fake_context, write_mock_codex_server};
 use orq_agent_host_boxes_1::agent_host::adapter::{AgentAdapter, RefreshSnapshotInput, StartSessionInput};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
@@ -471,6 +471,24 @@ async fn delivers_buffered_values_in_order_then_live_ones() {
     queue.push(warning("c"));
     assert_eq!(pending.await.as_deref(), Some("c"));
     queue.close();
+}
+
+/// past its cap the queue drops the oldest values and reports each drop
+#[rt::test]
+async fn past_its_cap_the_queue_drops_the_oldest_values_and_reports_each_drop() {
+    let drops: Rc<RefCell<Vec<usize>>> = Rc::default();
+    let seen = drops.clone();
+    let queue = AsyncEventQueue::new(EventQueueOptions::on_drop(move |dropped| seen.borrow_mut().push(dropped)));
+    for value in 0..10_002 {
+        queue.push(value);
+    }
+    queue.close();
+    let mut kept = Vec::new();
+    while let Some(value) = queue.next().await {
+        kept.push(value);
+    }
+    assert_eq!(*drops.borrow(), [1, 1]);
+    assert_eq!((kept.len(), kept.first(), kept.last()), (10_000, Some(&2), Some(&10_001)));
 }
 
 /// close releases a parked consumer and is idempotent

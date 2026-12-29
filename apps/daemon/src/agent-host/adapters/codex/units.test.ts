@@ -255,8 +255,7 @@ describe("token usage — the delta is two reported totals, not a sum of `last`"
     usage.observe(usageNotification("earlier", 5000, 4500, 500));
     // A compaction turn the server started on its own, so `beginTurn` never
     // ran for it. The baseline is the thread total as it stood a moment
-    // before — NOT zero, which would charge this turn the whole thread
-    // (the previous assertion locked that bug in).
+    // before — NOT zero, which would charge this turn the whole thread.
     usage.observe(usageNotification("compaction", 5500, 4500, 1000));
     const settled = usage.completeTurn("compaction");
     assert.equal(settled.usageStatus, "complete");
@@ -475,6 +474,21 @@ describe("the adapter event queue", () => {
     queue.push(event("c"));
     assert.equal((await pending).value?.eventId, "c");
     queue.close();
+  });
+
+  it("past its cap the queue drops the oldest values and reports each drop", async () => {
+    const drops: number[] = [];
+    const queue = new AsyncEventQueue<number>({ onDrop: (dropped) => drops.push(dropped) });
+    for (let value = 0; value < 10_002; value += 1) {
+      queue.push(value);
+    }
+    queue.close();
+    const kept: number[] = [];
+    for await (const value of queue) {
+      kept.push(value);
+    }
+    assert.deepEqual(drops, [1, 1]);
+    assert.deepEqual([kept.length, kept[0], kept.at(-1)], [10_000, 2, 10_001]);
   });
 
   it("close releases a parked consumer and is idempotent", async () => {
