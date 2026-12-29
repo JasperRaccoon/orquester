@@ -422,7 +422,7 @@ export interface BoxFsDirEntry {
   kind: "file" | "dir" | "symlink" | "other";
   size: number;
   mtimeMs: number;
-  /** The box's agent may not stat it: `size` and `mtimeMs` are 0 and say nothing. An older agent leaves this out. */
+  /** The box's agent could not stat it: `size` and `mtimeMs` are 0 and say nothing. An older agent leaves this out. */
   closed?: boolean;
 }
 
