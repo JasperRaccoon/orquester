@@ -86,6 +86,17 @@ fn the_other_tools_land_in_their_buckets() {
     }
 }
 
+/// "a cut summary never ends in half a character"
+#[test]
+fn a_cut_summary_never_ends_in_half_a_character() {
+    let faces = |count: usize| "\u{1f600}".repeat(count);
+    let long = format!("a{}", faces(300));
+    let summary = |tool: &str, key: &str, value: &str| summarize_tool_request(tool, &Map::from_iter([(key.to_owned(), value.into())]));
+    assert_eq!(summary("Bash", "command", &long), format!("Bash: a{}", faces(199)));
+    assert_eq!(summary("Agent", "prompt", &long), format!("a{}", faces(99)));
+    assert_eq!(summary("Other", "x", &format!("b{long}")), format!("Other: {{\"x\":\"ba{}...", faces(194)));
+}
+
 /// Not in the TS suite: a denial and a result's text, read off `classify.ts` under Node 24.
 #[test]
 fn a_tool_result_is_read_loosely() {

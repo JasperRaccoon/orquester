@@ -62,5 +62,5 @@ pub fn is_link_drop(error: Option<&Error>) -> bool {
 /// One line of a failure detail, for a user-facing message (no stack, bounded).
 pub fn describe_box_failure(error: &Error) -> String {
     let line = str16::trim(error.message()).split('\n').next().unwrap_or_default();
-    if str16::len(line) > 300 { format!("{}…", str16::slice(line, 0, 300)) } else { line.to_owned() }
+    str16::excerpt(line, 300)
 }

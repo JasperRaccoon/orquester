@@ -68,7 +68,7 @@ fn background_shell_detail(command: Option<&str>) -> Option<String> {
     if str16::len(first_line) <= BACKGROUND_SHELL_DETAIL_MAX {
         return Some(first_line.to_owned());
     }
-    Some(format!("{}…", str16::slice(first_line, 0, BACKGROUND_SHELL_DETAIL_MAX as i64 - 1)))
+    Some(format!("{}…", &first_line[..str16::byte_index(first_line, BACKGROUND_SHELL_DETAIL_MAX - 1)]))
 }
 
 /// Task types that are watch loops or shells rather than agents.

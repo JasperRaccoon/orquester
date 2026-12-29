@@ -6,6 +6,7 @@
  */
 
 import { BOX_DISCONNECTED } from "../../boxes/client/mux.ts";
+import { excerpt } from "../../error-text.ts";
 
 export type BoxLaunchErrorCode =
   | "BOX_UNAVAILABLE"
@@ -39,5 +40,5 @@ export function isLinkDrop(error: unknown): boolean {
 export function describeBoxFailure(error: unknown): string {
   const text = error instanceof Error ? error.message : String(error);
   const line = text.trim().split("\n", 1)[0] ?? "";
-  return line.length > 300 ? `${line.slice(0, 300)}…` : line;
+  return excerpt(line, 300);
 }

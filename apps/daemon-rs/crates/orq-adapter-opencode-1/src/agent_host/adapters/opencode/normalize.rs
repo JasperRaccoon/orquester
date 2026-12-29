@@ -205,7 +205,7 @@ fn session_error_message(error: Option<&Value>) -> String {
     }
     // A stack trace begins on its own line with `at …`; keep the sentence.
     let head = re!(r"\n\s+at\s").exec(text).map_or(text, |first_frame| first_frame.before());
-    if str16::len(head) > 600 { format!("{}…", str16::slice(head, 0, 600)) } else { head.to_owned() }
+    str16::excerpt(head, 600)
 }
 
 /// The account failure a `session.error` names, read off the SDK's typed error, never its message:

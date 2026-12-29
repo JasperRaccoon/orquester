@@ -32,7 +32,7 @@ import type {
   SlashCommand,
   ThreadSnapshot
 } from "@orquester/api/agent-chat";
-import { APPROVAL_FEEDBACK_MAX_CHARS } from "@orquester/api/agent-chat";
+import { APPROVAL_FEEDBACK_MAX_CHARS, headChars } from "@orquester/api/agent-chat";
 
 import type { HostThreadBox, HostThreadProfile, HostThreadServerPool } from "./host-protocol.ts";
 import type { SessionToolsHost } from "./session-tools/index.ts";
@@ -348,7 +348,7 @@ export interface ApprovalResponseOptions {
 export function approvalFeedbackText(feedback: string | undefined): string | undefined {
   const trimmed = feedback?.trim() ?? "";
   if (trimmed.length === 0) return undefined;
-  return trimmed.length > APPROVAL_FEEDBACK_MAX_CHARS ? trimmed.slice(0, APPROVAL_FEEDBACK_MAX_CHARS) : trimmed;
+  return headChars(trimmed, APPROVAL_FEEDBACK_MAX_CHARS);
 }
 
 /**

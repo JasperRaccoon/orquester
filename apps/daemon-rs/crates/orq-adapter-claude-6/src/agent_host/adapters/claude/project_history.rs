@@ -84,10 +84,10 @@ impl PendingToolUse {
         }
         // A list names no field the summary looks for: it is shown as written, within the summary's bound.
         let list = json::stringify(&self.input);
-        if str16::len(&list) as i64 <= SUMMARY_MAX_CHARS {
+        if str16::len(&list) <= SUMMARY_MAX_CHARS {
             return format!("{}: {list}", self.name);
         }
-        format!("{}: {}...", self.name, str16::slice(&list, 0, SUMMARY_MAX_CHARS - 3))
+        format!("{}: {}...", self.name, &list[..str16::byte_index(&list, SUMMARY_MAX_CHARS - 3)])
     }
 }
 
@@ -124,7 +124,7 @@ fn compact_summary_text(item: &Value) -> Option<String> {
 
 fn elide(text: &str) -> String {
     let flat = str16::one_line(text);
-    if str16::len(&flat) > MAX_DETAIL_CHARS { format!("{}…", str16::slice(&flat, 0, MAX_DETAIL_CHARS as i64 - 1)) } else { flat }
+    if str16::len(&flat) > MAX_DETAIL_CHARS { format!("{}…", &flat[..str16::byte_index(&flat, MAX_DETAIL_CHARS - 1)]) } else { flat }
 }
 
 /// Whether a user text block holds any of the user's own text: not blank, and not exactly the `Attached files:` block

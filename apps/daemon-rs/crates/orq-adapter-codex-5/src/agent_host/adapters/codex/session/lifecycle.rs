@@ -71,7 +71,7 @@ impl CodexPeerHandlers for PeerHandlers {
     }
     fn on_malformed_line(&self, line: &str, error: &Error) {
         if let Some(session) = self.0.upgrade() {
-            session.warn(format!("codex: unparseable line ({})", error.message()), Some(str16::slice(line, 0, 500).into()));
+            session.warn(format!("codex: unparseable line ({})", error.message()), Some(line[..str16::byte_index(line, 500)].into()));
         }
     }
 }

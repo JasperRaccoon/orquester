@@ -39,6 +39,7 @@
  *    in-flight `session/prompt` getting no response and no error at all.
  */
 
+import { excerpt } from "../../../../error-text.ts";
 import { AGENT_HOST_DEADLINES } from "../../../support/deadline.ts";
 import {
   ACP_ERROR_CODES,
@@ -230,7 +231,7 @@ export class AcpPeer {
     } catch (error) {
       this.warn("acp: unparsable frame", {
         error: error instanceof Error ? error.message : String(error),
-        line: trimmed.length > 512 ? `${trimmed.slice(0, 512)}…` : trimmed
+        line: excerpt(trimmed, 512)
       });
       return;
     }

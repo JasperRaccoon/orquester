@@ -242,7 +242,7 @@ impl ErrorClass for GitExitError {
 
 fn first_line(text: &str) -> String {
     let line = str16::trim(text).split('\n').next().unwrap_or_default();
-    if str16::len(line) > 200 { format!("{}…", str16::slice(line, 0, 200)) } else { line.to_owned() }
+    str16::excerpt(line, 200)
 }
 
 fn is_transient_git_exit(stderr: &str) -> bool {

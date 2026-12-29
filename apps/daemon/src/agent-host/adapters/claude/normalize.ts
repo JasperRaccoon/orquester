@@ -41,7 +41,7 @@ import type {
   TaskWorkflowPhase,
   UserInputQuestion
 } from "@orquester/api/agent-chat";
-import { isUnfinishedGoal, nonBlank } from "@orquester/api/agent-chat";
+import { headChars, isUnfinishedGoal, nonBlank } from "@orquester/api/agent-chat";
 import { recordOrUndefined } from "@orquester/config/json";
 import type { SDKMessage, SDKResultMessage } from "@anthropic-ai/claude-agent-sdk";
 
@@ -4836,7 +4836,7 @@ function backgroundShellDetail(command: string | undefined): string | undefined 
     return undefined;
   }
   return firstLine.length > BACKGROUND_SHELL_DETAIL_MAX
-    ? `${firstLine.slice(0, BACKGROUND_SHELL_DETAIL_MAX - 1)}…`
+    ? `${headChars(firstLine, BACKGROUND_SHELL_DETAIL_MAX - 1)}…`
     : firstLine;
 }
 
@@ -4878,7 +4878,7 @@ function previewUnknownSdkContent(received: unknown): string | undefined {
   if (preview === undefined) {
     return undefined;
   }
-  return preview.length > 200 ? `${preview.slice(0, 197)}...` : preview;
+  return preview.length > 200 ? `${headChars(preview, 197)}...` : preview;
 }
 
 function describeUnknownSdkMessage(kind: string, message: unknown): string {

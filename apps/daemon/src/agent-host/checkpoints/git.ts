@@ -16,6 +16,7 @@
 import { accessSync, constants as fsConstants } from "node:fs";
 import path from "node:path";
 
+import { excerpt } from "../../error-text.ts";
 import { spawnProviderChild, type ProviderChild } from "../support/spawn.ts";
 
 const GIT_DEFAULT_TIMEOUT_MS = 30_000;
@@ -126,7 +127,7 @@ export class GitExitError extends GitError {
 
 function firstLine(text: string): string {
   const line = text.trim().split("\n", 1)[0] ?? "";
-  return line.length > 200 ? `${line.slice(0, 200)}…` : line;
+  return excerpt(line, 200);
 }
 
 function isTransientGitExit(stderr: string): boolean {

@@ -18,6 +18,7 @@
  *   used on GET and HEAD.
  */
 
+import { headChars } from "@orquester/api/agent-chat";
 import { isRecord } from "@orquester/config/json";
 import { withDeadline } from "../../support/deadline.ts";
 
@@ -170,7 +171,7 @@ export class OpenCodeClient {
               path,
               status: response.status,
               body: parsed,
-              detail: errorDetail(parsed) ?? text.slice(0, 512)
+              detail: errorDetail(parsed) ?? headChars(text, 512)
             });
           }
           return parsed as T;
@@ -225,7 +226,7 @@ export class OpenCodeClient {
         path: "/event",
         status: response.status,
         body: parseBody(text),
-        detail: text.slice(0, 512)
+        detail: headChars(text, 512)
       });
     }
     return response;

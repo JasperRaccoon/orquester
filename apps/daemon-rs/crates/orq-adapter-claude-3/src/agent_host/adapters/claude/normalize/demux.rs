@@ -33,7 +33,7 @@ fn preview_unknown_sdk_content(message: &Value) -> Option<String> {
         return None;
     }
     let preview = safe_json(&fields)?;
-    Some(if str16::len(&preview) > 200 { format!("{}...", str16::slice(&preview, 0, 197)) } else { preview })
+    Some(if str16::len(&preview) > 200 { format!("{}...", &preview[..str16::byte_index(&preview, 197)]) } else { preview })
 }
 
 /// `<kind> is not handled`, with a preview of what it carried.

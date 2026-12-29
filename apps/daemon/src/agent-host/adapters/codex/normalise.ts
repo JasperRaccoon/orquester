@@ -16,6 +16,7 @@
  */
 
 import {
+  headChars,
   isToolLifecycleItemType,
   type CanonicalItemType,
   type CanonicalRequestType,
@@ -2072,7 +2073,7 @@ function extractMessage(value: unknown): string | undefined {
 const MAX_ERROR_CHARS = 600;
 
 function truncate(value: string): string {
-  return value.length <= MAX_ERROR_CHARS ? value : `${value.slice(0, MAX_ERROR_CHARS - 1)}…`;
+  return value.length <= MAX_ERROR_CHARS ? value : `${headChars(value, MAX_ERROR_CHARS - 1)}…`;
 }
 
 /** An error's `codexErrorInfo` variant: a name, or an object with that one key. */

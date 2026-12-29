@@ -1687,7 +1687,7 @@ fn extract_message(value: &Value) -> Option<&str> {
 const MAX_ERROR_CHARS: usize = 600;
 
 fn truncate(value: &str) -> String {
-    if str16::len(value) <= MAX_ERROR_CHARS { value.to_owned() } else { format!("{}…", str16::slice(value, 0, MAX_ERROR_CHARS as i64 - 1)) }
+    if str16::len(value) <= MAX_ERROR_CHARS { value.to_owned() } else { format!("{}…", &value[..str16::byte_index(value, MAX_ERROR_CHARS - 1)]) }
 }
 
 /// The `codexErrorInfo` variant's name: the string itself, or the object's one key.

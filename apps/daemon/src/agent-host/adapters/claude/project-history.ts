@@ -25,7 +25,7 @@ import type {
   TaskCompletedPayload,
   ThreadSnapshot
 } from "@orquester/api/agent-chat";
-import { HISTORICAL_RAW_SOURCE, isProviderInternalUserText } from "@orquester/api/agent-chat";
+import { HISTORICAL_RAW_SOURCE, headChars, isProviderInternalUserText } from "@orquester/api/agent-chat";
 
 import type { Clock, IdGen } from "../../adapter.ts";
 import { isAttachmentPathBlock, stripAttachmentPathLines } from "../attachment-lines.ts";
@@ -138,7 +138,7 @@ function compactSummaryText(item: unknown): string | undefined {
 
 function elide(text: string): string {
   const flat = text.replace(/\s+/g, " ").trim();
-  return flat.length > MAX_DETAIL_CHARS ? `${flat.slice(0, MAX_DETAIL_CHARS - 1)}…` : flat;
+  return flat.length > MAX_DETAIL_CHARS ? `${headChars(flat, MAX_DETAIL_CHARS - 1)}…` : flat;
 }
 
 /**

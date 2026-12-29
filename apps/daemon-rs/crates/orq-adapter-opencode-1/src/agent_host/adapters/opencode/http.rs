@@ -213,7 +213,7 @@ impl OpenCodeClient {
             let text = if response.status() == 204 { String::new() } else { response.text().await? };
             let parsed = parse_body(&text);
             if !response.ok() {
-                let detail = error_detail(parsed.as_ref()).unwrap_or_else(|| str16::slice(&text, 0, 512).into_owned());
+                let detail = error_detail(parsed.as_ref()).unwrap_or_else(|| text[..str16::byte_index(&text, 512)].to_owned());
                 return Err(OpenCodeHttpError { method, path, status: response.status().into(), body: parsed, detail }.into());
             }
             json::from_value(parsed.unwrap_or_default())
@@ -257,7 +257,7 @@ impl OpenCodeClient {
         };
         if !response.ok() {
             let text = response.text().await.unwrap_or_default();
-            let detail = str16::slice(&text, 0, 512).into_owned();
+            let detail = text[..str16::byte_index(&text, 512)].to_owned();
             return Err(OpenCodeHttpError { method, path, status: response.status().into(), body: parse_body(&text), detail }.into());
         }
         Ok(response)

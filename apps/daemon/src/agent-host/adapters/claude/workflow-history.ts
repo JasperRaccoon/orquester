@@ -18,7 +18,7 @@
 import { constants as fsConstants, promises as fs } from "node:fs";
 import * as nodePath from "node:path";
 
-import { nonBlank, type RuntimeTaskStatus, type TaskRunHandles, type TaskWorkflowPhase } from "@orquester/api/agent-chat";
+import { headChars, nonBlank, type RuntimeTaskStatus, type TaskRunHandles, type TaskWorkflowPhase } from "@orquester/api/agent-chat";
 import { asRecord } from "@orquester/config/json";
 
 import { isInside } from "../../../path-probes.ts";
@@ -193,7 +193,7 @@ function agentsFromJournal(journal: unknown[]): WorkflowAgentEntry[] {
       if (entry.type === "result") {
         const result = entry.result;
         const text = typeof result === "string" ? result : JSON.stringify(result);
-        if (text !== undefined) known.resultPreview = text.slice(0, 2000);
+        if (text !== undefined) known.resultPreview = headChars(text, 2000);
       }
     }
   }

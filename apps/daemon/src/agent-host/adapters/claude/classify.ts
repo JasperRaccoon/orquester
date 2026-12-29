@@ -9,7 +9,7 @@
  * TypeScript and corrected against the real CLI (see the notes below).
  */
 
-import type { CanonicalItemType, CanonicalRequestType } from "@orquester/api/agent-chat";
+import { headChars, type CanonicalItemType, type CanonicalRequestType } from "@orquester/api/agent-chat";
 import { recordOrUndefined } from "@orquester/config/json";
 
 /** Extensions the image viewer can render, so a `Read` of one is `image_view`. */
@@ -221,7 +221,7 @@ export function summarizeToolRequest(toolName: string, input: Record<string, unk
 
   const commandValue = input.command ?? input.cmd;
   if (typeof commandValue === "string" && commandValue.trim().length > 0) {
-    return `${toolName}: ${commandValue.trim().slice(0, SUMMARY_MAX_CHARS)}`;
+    return `${toolName}: ${headChars(commandValue.trim(), SUMMARY_MAX_CHARS)}`;
   }
 
   if (toolName === "Workflow") {
@@ -234,7 +234,7 @@ export function summarizeToolRequest(toolName: string, input: Record<string, unk
   if (classifyToolItemType(toolName) === "collab_agent_tool_call") {
     const description = typeof input.description === "string" ? input.description.trim() : "";
     const prompt = typeof input.prompt === "string" ? input.prompt.trim() : "";
-    const label = description.length > 0 ? description : prompt.slice(0, 200);
+    const label = description.length > 0 ? description : headChars(prompt, 200);
     if (label.length > 0) {
       return label;
     }
@@ -244,7 +244,7 @@ export function summarizeToolRequest(toolName: string, input: Record<string, unk
   if (serialized.length <= SUMMARY_MAX_CHARS) {
     return `${toolName}: ${serialized}`;
   }
-  return `${toolName}: ${serialized.slice(0, SUMMARY_MAX_CHARS - 3)}...`;
+  return `${toolName}: ${headChars(serialized, SUMMARY_MAX_CHARS - 3)}...`;
 }
 
 /**
@@ -266,7 +266,7 @@ function workflowCallLabel(input: Record<string, unknown>): string | undefined {
     name !== undefined && description !== undefined
       ? `${name}: ${description}`
       : (name ?? description ?? trimmedString(input.scriptPath));
-  return label?.slice(0, SUMMARY_MAX_CHARS);
+  return label !== undefined ? headChars(label, SUMMARY_MAX_CHARS) : undefined;
 }
 
 /**

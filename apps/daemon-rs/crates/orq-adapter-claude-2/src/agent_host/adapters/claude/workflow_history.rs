@@ -207,7 +207,7 @@ fn agents_from_journal(journal: &[Value]) -> Vec<WorkflowAgentEntry> {
                 known.state = if returned { "done" } else { "error" }.to_owned();
                 if returned && let Some(result) = entry.get("result") {
                     let text = result.as_str().map_or_else(|| json::stringify(result), str::to_owned);
-                    known.result_preview = Some(str16::slice(&text, 0, 2000).into_owned());
+                    known.result_preview = Some(text[..str16::byte_index(&text, 2000)].to_owned());
                 }
             }
             _ => {}

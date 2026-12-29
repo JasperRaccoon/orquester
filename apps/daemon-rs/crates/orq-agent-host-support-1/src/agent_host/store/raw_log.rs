@@ -112,7 +112,7 @@ impl Scrubber<'_> {
             Value::String(text) => {
                 let redacted = redact_stderr(text, RedactOptions { home_dirs: self.home_dirs, ..Default::default() });
                 if redacted.len() > RAW_LOG_MAX_STRING_CHARS && str16::len(&redacted) > RAW_LOG_MAX_STRING_CHARS {
-                    format!("{}…[truncated]", str16::slice(&redacted, 0, RAW_LOG_MAX_STRING_CHARS as i64)).into()
+                    format!("{}…[truncated]", &redacted[..str16::byte_index(&redacted, RAW_LOG_MAX_STRING_CHARS)]).into()
                 } else {
                     redacted.into()
                 }

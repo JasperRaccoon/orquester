@@ -44,6 +44,7 @@ import type {
 import { nonBlank, parseSessionToolName } from "@orquester/api/agent-chat";
 import { isRecord } from "@orquester/config/json";
 
+import { excerpt } from "../../../error-text.ts";
 import { asReceived } from "../../support/frame-shape.ts";
 
 import {
@@ -238,7 +239,7 @@ function sessionErrorMessage(error: unknown): string {
   // A stack trace begins on its own line with `at …`; keep the sentence.
   const firstFrame = text.search(/\n\s+at\s/);
   const head = firstFrame === -1 ? text : text.slice(0, firstFrame);
-  return head.length > 600 ? `${head.slice(0, 600)}…` : head;
+  return excerpt(head, 600);
 }
 
 /**

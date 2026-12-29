@@ -9,7 +9,7 @@
  */
 
 import { REGISTRY, type RegistryEntryDef } from "@orquester/registry";
-import type { AgentAdapterId } from "@orquester/api/agent-chat";
+import { headChars, type AgentAdapterId } from "@orquester/api/agent-chat";
 
 import { disconnectedError } from "../../boxes/client/mux.ts";
 import type { BoxConnection } from "../../boxes/contracts.ts";
@@ -268,7 +268,7 @@ export async function ensureBoxAgentCli(
 }
 
 function stderrTail(result: BoxCommandResult): string {
-  return result.stderr.trim().split("\n").slice(-3).join(" ").slice(0, 400);
+  return headChars(result.stderr.trim().split("\n").slice(-3).join(" "), 400);
 }
 
 /** Node.js for an npm install, the toolchain step's way: that step may have failed, or the box may predate it. */

@@ -325,7 +325,7 @@ pub fn approval_feedback_text(feedback: Option<&str>) -> Option<String> {
     if trimmed.is_empty() {
         return None;
     }
-    Some(if str16::len(trimmed) > APPROVAL_FEEDBACK_MAX_CHARS { str16::slice(trimmed, 0, APPROVAL_FEEDBACK_MAX_CHARS as i64).to_string() } else { trimmed.to_owned() })
+    Some(trimmed[..str16::byte_index(trimmed, APPROVAL_FEEDBACK_MAX_CHARS)].to_owned())
 }
 
 /// The denial a redirect hands a provider that takes one: the agent must not retry the declined action, and the user's message, steered

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { ApprovalDecision, ApprovalOption, RuntimeEvent, RuntimeEventBase } from "@orquester/api/agent-chat";
+import { headChars, type ApprovalDecision, type ApprovalOption, type RuntimeEvent, type RuntimeEventBase } from "@orquester/api/agent-chat";
 import type { AdapterContext } from "../../adapter.ts";
 import { shapedFrame, type FrameShape } from "../../support/frame-shape.ts";
 import { redactStderr } from "../../support/stderr.ts";
@@ -146,7 +146,7 @@ export class AntigravityEvents {
         // Echo of the user's own prompt, already committed by the host.
         return;
       default:
-        this.warn(`Unrecognized Antigravity update: ${String(update.sessionUpdate).slice(0, 100)}`);
+        this.warn(`Unrecognized Antigravity update: ${headChars(String(update.sessionUpdate), 100)}`);
     }
   }
 

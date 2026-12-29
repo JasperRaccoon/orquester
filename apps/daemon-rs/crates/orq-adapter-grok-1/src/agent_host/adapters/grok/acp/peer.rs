@@ -194,7 +194,7 @@ impl AcpPeer {
         let value = match parsed {
             Ok(value) => value,
             Err(error) => {
-                let line = if str16::len(trimmed) > 512 { format!("{}…", str16::slice(trimmed, 0, 512)) } else { trimmed.to_owned() };
+                let line = str16::excerpt(trimmed, 512);
                 self.warn("acp: unparsable frame", Some(&json!({ "error": error.message(), "line": line })));
                 return;
             }

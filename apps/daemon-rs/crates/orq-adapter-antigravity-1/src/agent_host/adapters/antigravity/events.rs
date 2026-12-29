@@ -348,7 +348,7 @@ impl AntigravityEvents {
             Some("user_message_chunk") => {}
             _ => {
                 let kind = kind.map_or_else(|| "undefined".to_owned(), json::string);
-                self.warn(&format!("Unrecognized Antigravity update: {}", str16::slice(&kind, 0, 100)));
+                self.warn(&format!("Unrecognized Antigravity update: {}", &kind[..str16::byte_index(&kind, 100)]));
             }
         }
         Ok(())

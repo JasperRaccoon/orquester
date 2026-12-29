@@ -353,7 +353,9 @@ pub async fn ensure_box_agent_cli(connection: &Rc<dyn BoxConnection>, adapter: A
 
 fn stderr_tail(result: &BoxCommandResult) -> String {
     let lines: Vec<&str> = str16::trim(&result.stderr).split('\n').collect();
-    str16::slice(&lines[lines.len().saturating_sub(3)..].join(" "), 0, 400).into_owned()
+    let mut tail = lines[lines.len().saturating_sub(3)..].join(" ");
+    tail.truncate(str16::byte_index(&tail, 400));
+    tail
 }
 
 /// `: <cause>` when there is one, else a full stop.

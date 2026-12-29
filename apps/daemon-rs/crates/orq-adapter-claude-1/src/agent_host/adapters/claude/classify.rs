@@ -126,7 +126,7 @@ pub fn tool_result_stream_kind(item_type: CanonicalItemType) -> Option<RuntimeCo
     }
 }
 
-pub const SUMMARY_MAX_CHARS: i64 = 400;
+pub const SUMMARY_MAX_CHARS: usize = 400;
 
 /// `JSON.stringify(value)`, or `None` where it throws. Takes a `Value`, a `Map` or any serialisable type.
 pub fn safe_json<T: Serialize + ?Sized>(value: &T) -> Option<String> {
@@ -141,7 +141,7 @@ pub fn summarize_tool_request(tool_name: &str, input: &Map<String, Value>) -> St
     }
 
     if let Some(command) = trimmed_string(coalesce(input.get("command"), input.get("cmd"))) {
-        return format!("{tool_name}: {}", str16::slice(&command, 0, SUMMARY_MAX_CHARS));
+        return format!("{tool_name}: {}", &command[..str16::byte_index(&command, SUMMARY_MAX_CHARS)]);
     }
 
     if tool_name == "Workflow"
@@ -151,17 +151,17 @@ pub fn summarize_tool_request(tool_name: &str, input: &Map<String, Value>) -> St
     }
 
     if classify_tool_item_type(tool_name, None) == CanonicalItemType::CollabAgentToolCall {
-        let prompt = || trimmed_string(input.get("prompt")).map(|prompt| str16::slice(&prompt, 0, 200).into_owned());
+        let prompt = || trimmed_string(input.get("prompt")).map(|prompt| prompt[..str16::byte_index(&prompt, 200)].to_owned());
         if let Some(label) = trimmed_string(input.get("description")).or_else(prompt) {
             return label;
         }
     }
 
     let serialized = safe_json(input).unwrap_or_else(|| "[unserializable input]".to_owned());
-    if str16::len(&serialized) as i64 <= SUMMARY_MAX_CHARS {
+    if str16::len(&serialized) <= SUMMARY_MAX_CHARS {
         return format!("{tool_name}: {serialized}");
     }
-    format!("{tool_name}: {}...", str16::slice(&serialized, 0, SUMMARY_MAX_CHARS - 3))
+    format!("{tool_name}: {}...", &serialized[..str16::byte_index(&serialized, SUMMARY_MAX_CHARS - 3)])
 }
 
 /// A `Workflow` call in one line: `meta.name: meta.description` out of an inline script, else the saved workflow's name or the script
@@ -181,7 +181,7 @@ fn workflow_call_label(input: &Map<String, Value>) -> Option<String> {
         (Some(name), Some(description)) => Some(format!("{name}: {description}")),
         (name, description) => name.or(description).or_else(|| trimmed_string(input.get("scriptPath"))),
     };
-    label.map(|label| str16::slice(&label, 0, SUMMARY_MAX_CHARS).into_owned())
+    label.map(|label| label[..str16::byte_index(&label, SUMMARY_MAX_CHARS)].to_owned())
 }
 
 const TOOL_USE_ERROR_PREFIX: &str = "<tool_use_error>";

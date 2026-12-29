@@ -23,6 +23,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 
+import { headChars } from "@orquester/api/agent-chat";
 import { redactStderr } from "../support/stderr.ts";
 
 /** 10 MiB per file. */
@@ -136,7 +137,7 @@ function scrub(
       ...(homeDirs !== undefined ? { homeDirs } : {})
     });
     return redacted.length > RAW_LOG_MAX_STRING_CHARS
-      ? `${redacted.slice(0, RAW_LOG_MAX_STRING_CHARS)}…[truncated]`
+      ? `${headChars(redacted, RAW_LOG_MAX_STRING_CHARS)}…[truncated]`
       : redacted;
   }
   if (value === null || typeof value !== "object") {

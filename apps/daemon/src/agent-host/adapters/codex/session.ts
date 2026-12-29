@@ -67,7 +67,7 @@ import type {
   ThreadSnapshot,
   UserInputQuestion
 } from "@orquester/api/agent-chat";
-import { SESSION_TOOLS_SERVER_NAME, isSessionToolsServerName } from "@orquester/api/agent-chat";
+import { SESSION_TOOLS_SERVER_NAME, headChars, isSessionToolsServerName } from "@orquester/api/agent-chat";
 
 import { asRecord, isRecord } from "@orquester/config/json";
 
@@ -651,7 +651,7 @@ export class CodexSession {
             type: "runtime.warning",
             payload: {
               message: `codex: unparseable line (${errorText(error)})`,
-              detail: line.slice(0, 500)
+              detail: headChars(line, 500)
             }
           });
         }
