@@ -117,6 +117,9 @@ test("camelCase credential keys are scrubbed too: Codex's chatgptAuthTokens logi
         "X-Api-Key": jwt,
         APIKey: jwt,
         clientSecret: jwt,
+        secretAccessKey: jwt,
+        access_key: jwt,
+        AWS_SECRET_ACCESS_KEY: jwt,
         credentials: { user: "u", pass: jwt },
         // Usage counts are not credentials, whatever their key says.
         usage: { input_tokens: 812, outputTokens: 40 },
@@ -140,7 +143,7 @@ test("camelCase credential keys are scrubbed too: Codex's chatgptAuthTokens logi
   });
   assert.deepEqual(refresh?.frame.result, { accessToken: "[redacted]", chatgptAccountId: "ws-1", chatgptPlanType: "pro" });
   const params = other?.frame.params ?? {};
-  for (const key of ["idToken", "refresh_token", "chatgptAccessToken", "rejectedAccessToken", "X-Api-Key", "APIKey", "clientSecret"]) {
+  for (const key of ["idToken", "refresh_token", "chatgptAccessToken", "rejectedAccessToken", "X-Api-Key", "APIKey", "clientSecret", "secretAccessKey", "access_key", "AWS_SECRET_ACCESS_KEY"]) {
     assert.equal(params[key], "[redacted]", key);
   }
   assert.deepEqual(params.credentials, { user: "[redacted]", pass: "[redacted]" });
@@ -191,6 +194,7 @@ test("the file rotates past 10 MiB and keeps at most 10 generations", async () =
   assert.equal(fs.statSync(`${filePath}.1`).size, 10 * 1024 * 1024);
   assert.equal(fs.readFileSync(`${filePath}.9`, "utf8"), "generation 8");
   assert.equal(fs.readdirSync(path.dirname(filePath)).length, 10);
+  assert.equal(fs.statSync(filePath).mode & 0o777, 0o600);
 });
 
 test("a writer that cannot open its file degrades to a no-op", async () => {
@@ -254,10 +258,7 @@ async function seedThreadLog(
 }
 
 test("the ceiling is enforced ACROSS threads, which rotation alone cannot do", async () => {
-  // `pruneSiblings` only ever saw one thread's own directory, where
-  // rotation already caps the set at 9 x 10 MiB — so the 512 MiB test was
-  // unconditionally true and the prune was unreachable. 100 threads were
-  // 10 GiB in the one writable appdir.
+  // Rotation bounds one thread at about 100 MiB; only this sweep bounds the sum over threads.
   const threadsRoot = await tempRoot("orq-raw-ceiling-");
   for (let i = 0; i < 6; i += 1) {
     // t0 is the OLDEST, so oldest-first eviction takes it before t5.

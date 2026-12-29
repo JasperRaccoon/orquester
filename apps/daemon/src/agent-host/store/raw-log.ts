@@ -10,10 +10,9 @@
  * - **best-effort, never blocking.** `write()` is synchronous bookkeeping into
  *   a bounded buffer; the flush is what touches the disk, and a writer that
  *   cannot open its file degrades to a no-op instead of failing host startup.
- * - **bounded.** 10 MiB per file, 10 files and 14 days per thread here, plus
- *   per-record caps on string length, field count and nesting depth. The
- *   total-bytes ceiling across the whole directory is host-wide and therefore
- *   lives in {@link pruneRawLogDirectory}, not in one thread's writer.
+ * - **bounded.** 10 MiB per file and 10 files per thread here, plus per-record
+ *   caps on string length, field count and nesting depth. The 14-day age bound
+ *   and the total-bytes ceiling are host-wide: {@link pruneRawLogDirectory}.
  * - **redacted.** `raw.ndjson` is as sensitive as the repository it watched,
  *   and Grok's `_x.ai/mcp/servers_updated` carries the host's real MCP
  *   server credentials in an `env` map — so every record is scrubbed
@@ -92,7 +91,7 @@ const SECRET_LAST_PAIRS: ReadonlySet<string> = new Set(["apikey", "privatekey", 
  * separators AND camelCase humps (`chatgptAccessToken` → chatgpt, access, token; `refresh_token`;
  * `idToken`; `X-Api-Key`; `APIKey` → api, key), and the last word (or the last two) decides.
  * Codex's `account/login/start` and `account/chatgptAuthTokens/refresh` carry `accessToken` in
- * camelCase, which a snake_case-only rule let through to `raw.ndjson`.
+ * camelCase. A plural counts as its singular (`credentials`), but `access` is no plural.
  */
 export function isSecretKey(key: string): boolean {
   const words = key
@@ -101,7 +100,7 @@ export function isSecretKey(key: string): boolean {
     .toLowerCase()
     .split(/[^a-z0-9]+/)
     .filter((word) => word.length > 0)
-    .map((word) => (word.length > 3 && word.endsWith("s") ? word.slice(0, -1) : word));
+    .map((word) => (word.length > 3 && /[^s]s$/.test(word) ? word.slice(0, -1) : word));
   const last = words.at(-1);
   if (last === undefined) return false;
   if (SECRET_LAST_WORDS.has(last) || SECRET_LAST_PAIRS.has(last)) return true;
@@ -208,8 +207,6 @@ export interface RawLogOptions {
   filePath: string;
   /** Home dirs collapsed to `~` in the textual redaction pass. */
   homeDirs?: readonly string[];
-  /** The host clock used by rotation and the age sweep. */
-  now?: () => number;
 }
 
 /**
@@ -223,11 +220,7 @@ export class RawFrameLog {
   private disabled = false;
   private closed = false;
 
-  private readonly now: () => number;
-
-  constructor(private readonly options: RawLogOptions) {
-    this.now = options.now ?? (() => Date.now());
-  }
+  constructor(private readonly options: RawLogOptions) {}
 
   /** Append one frame. Never throws, never blocks, never awaits. */
   write(frame: unknown): void {
@@ -318,58 +311,19 @@ export class RawFrameLog {
         // A missing rung is normal early on.
       }
     }
-    this.pruneAgedRungs();
-  }
-
-  /**
-   * The 14-day age bound, over THIS thread's rotated rungs.
-   *
-   * Only the age bound lives here: the total-bytes ceiling is host-wide and
-   * cannot be enforced from inside one thread's writer — rotation already caps
-   * a single thread at 9 rungs x 10 MiB, so a 512 MiB test against that set is
-   * unconditionally true and the prune is unreachable. See
-   * {@link pruneRawLogDirectory}.
-   *
-   * Called only from the rotation path: it does a synchronous `readdirSync` +
-   * `statSync` per entry, and running that on every flush put a directory scan
-   * on the host's event loop once a second per live thread.
-   */
-  private pruneAgedRungs(): void {
-    const dir = path.dirname(this.options.filePath);
-    const base = path.basename(this.options.filePath);
-    let entries: string[];
-    try {
-      entries = fs.readdirSync(dir);
-    } catch {
-      return;
-    }
-    const cutoff = this.now() - RAW_LOG_MAX_AGE_MS;
-    for (const entry of entries) {
-      if (!entry.startsWith(`${base}.`)) {
-        continue;
-      }
-      const file = path.join(dir, entry);
-      try {
-        if (fs.statSync(file).mtimeMs < cutoff) {
-          fs.rmSync(file, { force: true });
-        }
-      } catch {
-        continue;
-      }
-    }
   }
 }
 
 /**
  * The **total-bytes ceiling across the directory**, on top of the per-file
- * rotation. Rotation bounds one thread at ~100 MiB; without this a hundred
- * threads are 10 GiB in the one writable appdir.
+ * rotation, and the age bound of every rotated file. Rotation bounds one thread
+ * at ~100 MiB; without this a hundred threads are 10 GiB in the one writable
+ * appdir.
  *
- * Deletes oldest-mtime first: every rotated rung across every thread, and only
- * then a live `raw.ndjson` whose thread has no open writer in this process
- * (`liveThreadIds`) — a file the host is appending to must not be unlinked out
- * from under it. Purely best-effort: any error stops the sweep rather than
- * raising, because diagnostics never block a turn.
+ * Deletes oldest-mtime first, over rotated files and the `raw.ndjson` of
+ * threads with no open writer in this process; a file with an open writer
+ * (`liveThreadIds`) is never unlinked. Purely best-effort: any error stops the
+ * sweep rather than raising, because diagnostics never block a turn.
  *
  * *T3: `apps/server/src/provider/Layers/EventNdjsonLogger.ts:25-34` — the
  * ceiling is over the whole log store, not one thread's rung set.*
@@ -449,7 +403,7 @@ export function pruneRawLogDirectory(input: {
     return { deleted, totalBytes: total };
   }
 
-  // Rotated rungs first, then a live file of a thread nobody is writing to.
+  // Oldest first: rotated rungs, and the `raw.ndjson` of a thread nobody is writing to.
   files.sort(
     (left, right) =>
       Number(left.live) - Number(right.live) || left.mtimeMs - right.mtimeMs

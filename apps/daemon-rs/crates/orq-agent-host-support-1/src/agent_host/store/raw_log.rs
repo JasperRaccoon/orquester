@@ -7,8 +7,8 @@
 //! - **one writer per thread.** Two writers rotating the same file race, so the store hands out exactly one.
 //! - **best-effort, never blocking.** `write()` is synchronous bookkeeping into a bounded buffer; the flush is what touches
 //!   the disk, and a writer that cannot open its file degrades to a no-op.
-//! - **bounded.** 10 MiB per file, 10 files and 14 days per thread, plus per-record caps on string length, field count and
-//!   nesting depth. The total-bytes ceiling is host-wide and lives in [`prune_raw_log_directory`].
+//! - **bounded.** 10 MiB per file and 10 files per thread, plus per-record caps on string length, field count and nesting
+//!   depth. The 14-day age bound and the total-bytes ceiling are host-wide: [`prune_raw_log_directory`].
 //! - **redacted.** Every record is scrubbed structurally (env-shaped maps, credential-named keys) and then textually
 //!   ([`redact_stderr`](crate::agent_host::support::stderr::redact_stderr)) before a byte reaches the file.
 use crate::agent_host::support::stderr::{RedactOptions, redact_stderr};
@@ -76,14 +76,15 @@ const SECRET_LAST_PAIRS: [&str; 5] = ["apikey", "privatekey", "accesskey", "secr
 const REDACTED: &str = "[redacted]";
 
 /// Whether a key names a credential, in any spelling: the key is split into words at separators AND camelCase humps
-/// (`chatgptAccessToken`, `refresh_token`, `X-Api-Key`, `APIKey`), and the last word (or the last two) decides.
+/// (`chatgptAccessToken`, `refresh_token`, `X-Api-Key`, `APIKey`), and the last word (or the last two) decides. A
+/// plural counts as its singular (`credentials`), but `access` is no plural.
 pub fn is_secret_key(key: &str) -> bool {
     let spaced = rt::re!("([a-z0-9])([A-Z])", "g").replace(key, "$1 $2");
     let spaced = rt::re!("([A-Z]+)([A-Z][a-z])", "g").replace(&spaced, "$1 $2").to_lowercase();
     let mut words = spaced
         .split(|c: char| !c.is_ascii_lowercase() && !c.is_ascii_digit())
         .filter(|word| !word.is_empty())
-        .map(|word| if word.len() > 3 { word.strip_suffix('s').unwrap_or(word) } else { word })
+        .map(|word| if word.len() > 3 && !word.ends_with("ss") { word.strip_suffix('s').unwrap_or(word) } else { word })
         .rev();
     let Some(last) = words.next() else { return false };
     if SECRET_LAST_WORDS.contains(&last) || SECRET_LAST_PAIRS.contains(&last) {
@@ -188,8 +189,6 @@ pub struct RawLogOptions {
     pub file_path: String,
     /// Home dirs collapsed to `~` in the textual redaction pass.
     pub home_dirs: Vec<String>,
-    /// The host clock used by rotation and the age sweep. Default: `rt::time::now_ms`.
-    pub now: Option<Rc<dyn Fn() -> i64>>,
 }
 
 /// One thread's raw log. The store owns exactly one per thread and closes it when the thread is deleted or the host drains.
@@ -289,24 +288,6 @@ impl RawFrameLog {
             // A missing rung is normal early on.
             let _ = fs::rename(&from, &to);
         }
-        self.prune_aged_rungs();
-    }
-
-    /// The 14-day age bound, over THIS thread's rotated rungs. Called only from the rotation path: a directory scan on every flush
-    /// would run on the host's event loop once a second per live thread.
-    fn prune_aged_rungs(&self) {
-        let file = &self.options.file_path;
-        let dir = path::dirname(file);
-        let rung = format!("{}.", path::basename(file));
-        let Ok(entries) = fs::readdir(&dir) else { return };
-        let now = self.options.now.as_ref().map_or_else(rt::time::now_ms, |now| now());
-        let cutoff = (now - RAW_LOG_MAX_AGE_MS) as f64;
-        for entry in entries.iter().filter(|entry| entry.starts_with(&rung)) {
-            let file = path::join(&[&dir, entry]);
-            if fs::stat(&file).is_ok_and(|stat| stat.mtime_ms() < cutoff) {
-                let _ = fs::rm(&file, RmOptions::FORCE);
-            }
-        }
     }
 }
 
@@ -334,8 +315,8 @@ pub struct PruneRawLogResult {
 }
 
 /// The **total-bytes ceiling across the directory**, on top of the per-file rotation, and the age bound of every rotated
-/// file. Deletes oldest-mtime first: every rotated file across every thread, and only then a live `raw.ndjson` whose thread
-/// has no open writer in this process. Best-effort: any error stops the sweep rather than failing.
+/// file. Deletes oldest-mtime first, over rotated files and the `raw.ndjson` of threads with no open writer in this process; a
+/// file with an open writer is never unlinked. Best-effort: any error stops the sweep rather than failing.
 pub fn prune_raw_log_directory(input: PruneRawLogInput<'_>) -> PruneRawLogResult {
     let now = input.now.map_or_else(rt::time::now_ms, |now| now());
     let cutoff = (now - RAW_LOG_MAX_AGE_MS) as f64;
