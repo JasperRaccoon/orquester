@@ -240,7 +240,9 @@ export function createPromptTrust(input: PromptTrustInput): PromptTrust {
       case "trigger.git":
         return gitPathUntrusted(path);
       case "trigger.manual":
-        // Its output is the run's payload: a sub-workflow child's carries the parent's input.
+      case "trigger.schedule":
+        // The output is the run's payload: a sub-workflow child's carries the parent's input. A child
+        // without a manual trigger starts from its schedule trigger.
         return untrustedInput && (path.length === 0 || path[0] === "input");
       case "http":
         return path[0] !== "status";

@@ -272,6 +272,23 @@ fn a_sub_workflows_input_is_untrusted_only_when_marked() {
     assert!(!at(&trust(&wf, "a2", &plain, &[]), Root::Trigger, "input.title"));
 }
 
+/// frames a sub-workflow's input read through its manual or schedule trigger block
+#[test]
+fn a_sub_workflows_input_is_framed_through_its_trigger_block() {
+    let marked = json!({ "kind": "subworkflow", "input": { "title": "x" }, "parentRunId": "p", "parentNodeId": "n", "untrusted": true });
+    let schedule = || node("sch", T::TriggerSchedule, "Schedule");
+    for (id, name, block) in [("man", "Manual", manual()), ("sch", "Schedule", schedule())] {
+        let wf = workflow(&[block, agent_b()], &[(id, "a2")]);
+        let t = trust(&wf, "a2", &marked, &[(id, name)]);
+        assert!(at(&t, Root::Input, "input.title"), "{name}");
+        assert!(at(&t, Root::Nodes, &format!("{name}.output.input.title")), "{name}");
+        assert!(!at(&t, Root::Input, "parentRunId"), "{name}");
+    }
+    let wf = workflow(&[schedule(), agent_b()], &[("sch", "a2")]);
+    let fired = json!({ "kind": "schedule", "firedAt": "x", "scheduledFor": "y" });
+    assert!(!at(&trust(&wf, "a2", &fired, &[("sch", "Schedule")]), Root::Input, ""));
+}
+
 /// treats a loop's feedback as untrusted text, its pass number as trusted
 #[test]
 fn a_loops_feedback_is_untrusted_and_its_pass_trusted() {

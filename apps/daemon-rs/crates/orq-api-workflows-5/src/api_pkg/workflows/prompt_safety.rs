@@ -257,8 +257,9 @@ impl<'a> Trust<'a> {
     fn output_untrusted(&self, node: &'a WorkflowNode, path: &[ExpressionPathKey]) -> bool {
         match node.node_type() {
             WorkflowNodeType::TriggerGit => git_path_untrusted(path),
-            // Its output is the run's payload: a sub-workflow child's carries the parent's input.
-            WorkflowNodeType::TriggerManual => self.trigger_input_untrusted(path),
+            // The output is the run's payload: a sub-workflow child's carries the parent's input. A child without a manual
+            // trigger starts from its schedule trigger.
+            WorkflowNodeType::TriggerManual | WorkflowNodeType::TriggerSchedule => self.trigger_input_untrusted(path),
             WorkflowNodeType::Http => !starts_with(path, "status"),
             WorkflowNodeType::Workflow => true,
             WorkflowNodeType::Code
@@ -268,11 +269,7 @@ impl<'a> Trust<'a> {
             | WorkflowNodeType::Merge
             | WorkflowNodeType::Wait
             | WorkflowNodeType::Stop => self.derived_untrusted(&node.id),
-            WorkflowNodeType::TriggerSchedule
-            | WorkflowNodeType::Agent
-            | WorkflowNodeType::Gate
-            | WorkflowNodeType::Note
-            | WorkflowNodeType::Unknown(_) => false,
+            WorkflowNodeType::Agent | WorkflowNodeType::Gate | WorkflowNodeType::Note | WorkflowNodeType::Unknown(_) => false,
         }
     }
 }
