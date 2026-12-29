@@ -128,7 +128,13 @@ export class DeviceLinkService<H, T> {
       // Cancelled or superseded — this poll is stale.
       if (this.pending !== attempt) return;
       if (Date.now() >= attempt.expiresAtMs) break;
-      const res = await this.opts.auth.poll(attempt.handle);
+      let res: DeviceAuthPoll<T>;
+      try {
+        res = await this.opts.auth.poll(attempt.handle);
+      } catch (error) {
+        this.end(attempt, error instanceof Error ? error.message : String(error));
+        return;
+      }
       if (res.status === "wait") {
         if (res.slowDown) intervalMs += 5000; // RFC 8628 §3.5
         continue;

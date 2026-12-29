@@ -196,7 +196,6 @@ impl<H: 'static, T: 'static> DeviceLinkService<H, T> {
                 Ok(DeviceAuthPoll::Error { error }) => {
                     return self.end(attempt, if error.is_empty() { "authorization failed" } else { &error });
                 }
-                // An unhandled rejection in TS, which would end the process.
                 Err(error) => return self.end(attempt, error.message()),
             }
         }

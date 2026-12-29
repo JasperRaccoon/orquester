@@ -41,7 +41,7 @@ async function setup(t: TestContext, opts: { startStatus?: number; pollStatus?: 
     }
     assert.equal(String(url), "https://auth.x.ai/oauth2/token");
     tokenRequests += 1;
-    return Response.json(opts.pollBody ?? {
+    return Response.json(opts.pollBody !== undefined ? opts.pollBody : {
       access_token: "at-dev", refresh_token: "rt-dev", expires_in: 21600
     }, { status: opts.pollStatus ?? 200 });
   });
@@ -116,6 +116,13 @@ test("a failed verdict lands on lastError and a fresh attempt clears it", async 
   assert.equal(h.service.status().lastError, "authorization denied");
   assert.equal((await h.service.start()).ok, true);
   assert.equal(h.service.status().lastError, null);
+});
+
+test("a poll that throws ends the link with its message", async (t) => {
+  const h = await setup(t, { pollBody: null });
+  assert.equal((await h.service.start()).ok, true);
+  await pollToCompletion(t, h.service);
+  assert.match(h.service.status().lastError ?? "", /access_token/);
 });
 
 test("a failed import is reported as the link's error", async (t) => {

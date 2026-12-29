@@ -172,6 +172,16 @@ async fn a_failed_verdict_lands_on_last_error() {
     assert_eq!(h.service.status().last_error, None);
 }
 
+/// a poll that throws ends the link with its message
+#[rt::test(paused)]
+async fn a_poll_that_throws_ends_the_link() {
+    let h = setup(Grok { poll_body: Value::Null, ..Default::default() }).await;
+    assert!(h.service.start().await.unwrap().is_ok());
+    poll_to_completion(&h.service).await;
+    let error = h.service.status().last_error.unwrap();
+    assert!(error.contains("access_token"), "{error}");
+}
+
 /// a failed import is reported as the link's error
 #[rt::test(paused)]
 async fn a_failed_import_is_the_links_error() {
