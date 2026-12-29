@@ -5,17 +5,14 @@ use rt::{Error, Regex, Result, str16, uri};
 /// What the router is made with (`FindMyWay(options)`).
 #[derive(Clone, Debug)]
 pub struct RouterOptions {
-    pub ignore_trailing_slash: bool,
-    pub ignore_duplicate_slashes: bool,
     /// UTF-16 units of one parameter; a longer one does not match. The wildcard has no limit.
     pub max_param_length: usize,
-    pub case_sensitive: bool,
     /// `;` ends the path as `?` does.
     pub use_semicolon_delimiter: bool,
 }
 impl Default for RouterOptions {
     fn default() -> Self {
-        Self { ignore_trailing_slash: false, ignore_duplicate_slashes: false, max_param_length: 100, case_sensitive: true, use_semicolon_delimiter: false }
+        Self { max_param_length: 100, use_semicolon_delimiter: false }
     }
 }
 
@@ -113,7 +110,7 @@ impl<T: Clone> Router<T> {
             self.on(method, &full, store.clone())?;
             return self.on(method, if short.is_empty() { "/" } else { &short }, store);
         }
-        self.add(method, &self.normalize(path), store)
+        self.add(method, path, store)
     }
     /// `router.off(method, path)`.
     pub fn off(&mut self, method: &str, path: &str) -> Result<()> {
@@ -121,7 +118,6 @@ impl<T: Clone> Router<T> {
             self.off(method, &full)?;
             return self.off(method, &short);
         }
-        let path = self.normalize(path);
         let routes = std::mem::take(&mut self.routes);
         self.nodes.clear();
         self.trees.clear();
@@ -135,21 +131,7 @@ impl<T: Clone> Router<T> {
         let pattern = self.compile(path).ok()?.pattern;
         self.routes.iter().find(|r| r.method == method && r.pattern == pattern).map(|r| &r.store)
     }
-    /// Every declared route: method and path.
-    pub fn routes(&self) -> impl Iterator<Item = (&str, &str)> {
-        self.routes.iter().map(|r| (r.method.as_str(), r.path.as_str()))
-    }
 
-    fn normalize(&self, path: &str) -> String {
-        let mut path = path.to_string();
-        if self.options.ignore_duplicate_slashes {
-            path = remove_duplicate_slashes(&path);
-        }
-        if self.options.ignore_trailing_slash {
-            path = trim_last_slash(&path).into();
-        }
-        path
-    }
     fn node(&mut self, kind: Kind) -> usize {
         self.nodes.push(Node::new(kind));
         self.nodes.len() - 1
@@ -157,7 +139,6 @@ impl<T: Clone> Router<T> {
 
     fn compile(&self, path: &str) -> Result<Compiled> {
         let at = |i: usize| path.as_bytes().get(i).copied();
-        let fold = |text: &str| if self.options.case_sensitive { text.to_string() } else { text.to_lowercase() };
         let encode = |text: &str| text.replace("::", ":").replace('%', "%25");
         let (mut parts, mut params, mut pattern) = (vec![], vec![], String::new());
         let (mut start, mut i) = (0, 0);
@@ -169,7 +150,7 @@ impl<T: Clone> Router<T> {
                 }
                 (Some(b':'), _) => {}
                 (Some(b'*'), _) => {
-                    parts.push(Part::Static(encode(&fold(&path[start..i]))));
+                    parts.push(Part::Static(encode(&path[start..i])));
                     if i + 1 != path.len() {
                         return Err(Error::new("Wildcard must be the last character in the route"));
                     }
@@ -184,7 +165,7 @@ impl<T: Clone> Router<T> {
                     continue;
                 }
             }
-            parts.push(Part::Static(encode(&fold(&path[start..i]))));
+            parts.push(Part::Static(encode(&path[start..i])));
             pattern.push_str(&path[start..=i]);
             // One node: `:name`, or several names with fixed text between them (`:file.:ext`, `:id(^\d+)`).
             let (mut is_regex, mut is_safe, mut backtrack, mut regexps) = (false, true, String::new(), String::new());
@@ -248,10 +229,10 @@ impl<T: Clone> Router<T> {
             i = j;
         }
         if start < path.len() {
-            parts.push(Part::Static(encode(&fold(&path[start..]))));
+            parts.push(Part::Static(encode(&path[start..])));
             pattern.push_str(&path[start..]);
         }
-        let pattern = if pattern == "*" { "/*".into() } else { fold(&pattern) };
+        let pattern = if pattern == "*" { "/*".into() } else { pattern };
         Ok(Compiled { parts, params, pattern })
     }
 
@@ -389,17 +370,10 @@ impl<T: Clone> Router<T> {
     /// `router.find(method, url)`: `url` as received, query included.
     pub fn find(&self, method: &str, url: &str) -> Found<T> {
         let Some(root) = self.trees.get(method) else { return Found::NotFound };
-        let mut path = if url.starts_with('/') { url.to_string() } else { rt::re!(r"^https?:\/\/.*?\/").replace(url, "/") };
-        if self.options.ignore_duplicate_slashes {
-            path = remove_duplicate_slashes(&path);
-        }
-        let Ok(Sanitized { path: decoded, querystring, decode_params }) = safe_decode_uri(&path, self.options.use_semicolon_delimiter) else {
+        let path = if url.starts_with('/') { url.to_string() } else { rt::re!(r"^https?:\/\/.*?\/").replace(url, "/") };
+        let Ok(Sanitized { path, querystring, decode_params }) = safe_decode_uri(&path, self.options.use_semicolon_delimiter) else {
             return Found::BadUrl(path);
         };
-        let origin = if self.options.ignore_trailing_slash { trim_last_slash(&decoded).to_string() } else { decoded };
-        let path = if self.options.case_sensitive { origin.clone() } else { origin.to_lowercase() };
-        // Positions are bytes of `path`; one that folds to another length has none in `origin`.
-        let origin = if origin.len() == path.len() { &origin } else { &path };
         let decode = |text: &str| if decode_params { safe_decode_uri_component(text) } else { text.to_string() };
 
         let mut current = *root;
@@ -436,15 +410,15 @@ impl<T: Clone> Router<T> {
                     continue;
                 }
                 Kind::Wildcard => {
-                    params.push(decode(origin.get(index..).unwrap_or_default()));
+                    params.push(decode(path.get(index..).unwrap_or_default()));
                     index = path.len();
                     continue;
                 }
                 Kind::Param { regex, .. } => regex,
             };
-            let rest = origin.get(index..).unwrap_or_default();
+            let rest = path.get(index..).unwrap_or_default();
             let end = rest.find('/').map_or(path.len(), |i| index + i);
-            let param = decode(origin.get(index..end).unwrap_or_default());
+            let param = decode(path.get(index..end).unwrap_or_default());
             match regex {
                 Some(regex) => {
                     let Some(m) = regex.exec(&param) else { continue };
@@ -472,12 +446,6 @@ fn optional_param(path: &str) -> Result<Option<(String, String)>> {
         return Err(assertion("Optional Parameter needs to be the last parameter of the path"));
     }
     Ok(Some((regex.replace(path, "$1$2"), regex.replace(path, "$2"))))
-}
-fn trim_last_slash(path: &str) -> &str {
-    if path.len() > 1 { path.strip_suffix('/').unwrap_or(path) } else { path }
-}
-fn remove_duplicate_slashes(path: &str) -> String {
-    rt::re!(r"\/\/+", "g").replace(path, "/")
 }
 fn closing_parenthesis(path: &str, start: usize) -> Result<usize> {
     let bytes = path.as_bytes();

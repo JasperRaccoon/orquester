@@ -206,7 +206,7 @@ impl Fastify {
     /// `Fastify(options)`.
     pub fn new(options: FastifyOptions) -> Self {
         // `;` ends the path as `?` does, by fastify 4's default.
-        let main = RouterOptions { max_param_length: options.max_param_length, use_semicolon_delimiter: true, ..Default::default() };
+        let main = RouterOptions { max_param_length: options.max_param_length, use_semicolon_delimiter: true };
         let log = options.logger.clone().map_or_else(Logger::none, Logger::new);
         let (trust, wrong) = match options.trust_proxy.compile() {
             Ok(t) => (t, None),

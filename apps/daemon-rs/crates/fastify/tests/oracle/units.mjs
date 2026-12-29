@@ -33,7 +33,7 @@ const routers = [];
 for (let i = 0; i < 150; i++) {
   const routes = Array.from({ length: 1 + random(9) }, () => "/" + Array.from({ length: 1 + random(3) }, () => pick(segments)).join("/"));
   const urls = Array.from({ length: 25 }, () => "/" + Array.from({ length: 1 + random(4) }, () => pick(pieces)).join("/") + pick(["", "", "", "/", "?q=1&q=%20"]));
-  const options = pick([{}, {}, { ignoreTrailingSlash: true }, { ignoreDuplicateSlashes: true }, { caseSensitive: false }, { useSemicolonDelimiter: false }, { maxParamLength: 2 }]);
+  const options = pick([{}, {}, { useSemicolonDelimiter: false }, { maxParamLength: 2 }]);
   routers.push(router({ useSemicolonDelimiter: true, ...options }, routes, urls));
 }
 routers.push(router({}, ["*", "/a", "", "a", "/*/b", "/a/:x(", "/a/:x(()"], ["/a", "/b", "*", "", "x", "http://h/a", "https://h/zz", "ftp://h/a"]));
