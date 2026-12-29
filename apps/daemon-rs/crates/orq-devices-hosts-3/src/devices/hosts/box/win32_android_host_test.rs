@@ -1,11 +1,17 @@
 //! Port of apps/daemon/src/devices/hosts/box/win32-android-host.test.ts.
 use super::*;
 use orq_api_5::api_pkg::{BoxChannelSpec, BoxDetachedProcInfo, BoxPathMap, BoxSysInfo, DEFAULT_DEVICES_SETTINGS, DeviceHostAccel, MachineProblemCode};
-use orq_boxes_1::boxes::contracts::{BoxExecOptions, BoxProcess, BoxReadFileOptions, BoxReadTarOptions, BoxRequestOptions, BoxWriteTarOptions};
+use orq_boxes_1::boxes::contracts::{
+    BoxConnection, BoxExecOptions, BoxFileData, BoxForwardToHostOptions, BoxHostForward, BoxProcess, BoxReadFileOptions, BoxReadTarOptions,
+    BoxRequestOptions, BoxWriteFileOptions, BoxWriteTarOptions,
+};
+use orq_config_3::config_pkg::{StoredBox, StoredDeviceLease};
+use orq_devices_1::devices::android::state::{HostStateFile, empty_host_state, serialize_host_state};
 use orq_devices_hosts_2::devices::hosts::r#box::testing::FakeProcess;
 use rt::abort::AbortController;
 use rt::console::silent;
-use rt::stream::Duplex;
+use rt::events::Subscription;
+use rt::stream::{Duplex, Readable};
 use serde_json::json;
 
 /// The mini PC's link: the probe answers `probe`; the device root holds at most a state file.
@@ -112,7 +118,7 @@ fn mini_pc(overrides: Value) -> (Rc<BoxWindowsAndroidHost>, Rc<MiniPcLink>) {
     }))
     .unwrap();
     let (record, connected, leasing) = (Rc::new(record), link.clone(), link.clone());
-    let host = BoxWindowsAndroidHost::new(BoxWindowsAndroidHostDeps {
+    let host = BoxWindowsAndroidHost::new(BoxAndroidHostBaseDeps {
         box_id: "minipc".to_owned(),
         label: "minipc (your Windows machine)".to_owned(),
         app_dir: "/nonexistent-appdir".to_owned(),
@@ -126,6 +132,7 @@ fn mini_pc(overrides: Value) -> (Rc<BoxWindowsAndroidHost>, Rc<MiniPcLink>) {
         }),
         active_leases: Rc::new(move || leasing.leases.borrow().clone()),
         logger: silent(),
+        direct_gate: None,
     });
     (host, link)
 }

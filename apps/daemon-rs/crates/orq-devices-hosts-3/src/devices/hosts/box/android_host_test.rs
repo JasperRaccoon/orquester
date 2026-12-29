@@ -1,10 +1,17 @@
 //! Port of apps/daemon/src/devices/hosts/box/android-host.test.ts.
 use super::*;
-use orq_api_5::api_pkg::{BoxSizeOffer, DEFAULT_DEVICES_SETTINGS, DeviceHostAccel};
+use orq_api_5::api_pkg::{
+    BoxSizeOffer, DEFAULT_DEVICES_SETTINGS, DeviceHostAccel, DeviceHostStreamInfo, DeviceReadinessState, DeviceStreamInfo, DeviceStreamKind,
+    DevicesSettings, device_profile,
+};
+use orq_boxes_1::boxes::contracts::BoxConnection;
 use orq_boxes_client_1::boxes::client::mux::disconnected_error;
+use orq_config_3::config_pkg::{StoredBox, StoredDeviceLease};
 use orq_devices_1::devices::android::executor::local_executor;
 use orq_devices_1::devices::android::procs::{is_process_alive, wait_for_exit};
-use orq_devices_2::devices::toolchain::{AndroidSdkStatus, DeviceToolStatus};
+use orq_devices_1::devices::errors::DeviceError;
+use orq_devices_1::devices::host::{DeviceBootRequest, DeviceBootResult, DeviceHostTool, DeviceReleaseOptions, DeviceRunOptions};
+use orq_devices_2::devices::toolchain::{AndroidSdkStatus, DeviceToolStatus, DeviceToolchain};
 use orq_devices_hosts_1::devices::hosts::r#box::android_remote::android_rental_spec;
 use orq_devices_hosts_1::devices::hosts::r#box::android_testing::{
     FakeBoxFfmpeg, FakeBoxKvm, FakeCacheAvds, FakeLinuxBox, FakeLinuxBoxOptions, IsolatedDeviceBoxProvider, create_fake_linux_box,
@@ -14,6 +21,7 @@ use rt::abort::AbortController;
 use rt::console::silent;
 use rt::fetch::{RequestInit, fetch};
 use rt::fs::{self, sync};
+use rt::json;
 use rt::path::join;
 use rt::testing::{TempDir, temp_dir};
 use serde_json::json;
@@ -118,21 +126,23 @@ impl Harness {
     fn make(&self, kind: DeviceHostKind) -> Rc<BoxAndroidHost> {
         let (record, connection, settings, leases) = (self.record.clone(), self.link(), self.settings.clone(), self.leases.clone());
         BoxAndroidHost::new(BoxAndroidHostDeps {
-            box_id: "linux-box".to_owned(),
+            base: BoxAndroidHostBaseDeps {
+                box_id: "linux-box".to_owned(),
+                label: "Android host (Blacksmith, 16 vCPU x64)".to_owned(),
+                app_dir: self.app_dir.path().to_owned(),
+                toolchain: Some(Rc::new(LocalCli(self.cli.clone()))),
+                record: Rc::new(move || Some(record.clone())),
+                connection: Rc::new(move || Some(connection.clone())),
+                settings: Rc::new(move || settings.borrow().clone()),
+                active_leases: Rc::new(move || leases.borrow().clone()),
+                logger: silent(),
+                direct_gate: None,
+            },
             kind,
-            label: "Android host (Blacksmith, 16 vCPU x64)".to_owned(),
-            app_dir: self.app_dir.path().to_owned(),
-            toolchain: Some(Rc::new(LocalCli(self.cli.clone()))),
-            record: Rc::new(move || Some(record.clone())),
-            connection: Rc::new(move || Some(connection.clone())),
-            settings: Rc::new(move || settings.borrow().clone()),
-            active_leases: Rc::new(move || leases.borrow().clone()),
             destroy_box: None,
-            logger: silent(),
             os: None,
             host_id: None,
             sibling_load: None,
-            direct_gate: None,
         })
     }
     fn link(&self) -> Rc<dyn BoxConnection> {

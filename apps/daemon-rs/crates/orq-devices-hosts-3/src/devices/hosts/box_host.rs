@@ -28,7 +28,8 @@
 //! (`box/win32_android_host.rs`, `box:<boxId>`); its probe names a WHPX that is off. Its video goes through the daemon's hub proxy: it gets
 //! no direct stream gate (the gate's scripts and Tailscale lookup are POSIX-only).
 use super::r#box::android_host::{BoxAndroidHost, BoxAndroidHostDeps, BoxAndroidOs};
-use super::r#box::win32_android_host::{BoxWindowsAndroidHost, BoxWindowsAndroidHostDeps};
+use super::r#box::android_host_base::BoxAndroidHostBaseDeps;
+use super::r#box::win32_android_host::BoxWindowsAndroidHost;
 use async_trait::async_trait;
 use indexmap::{IndexMap, IndexSet};
 use orq_api_5::api_pkg::{
@@ -501,9 +502,15 @@ impl BoxHostFactory {
             let (this, host_id) = (self.rc(), host_id.clone());
             Rc::new(move || this.ctx().map(|ctx| ctx.active_leases(&host_id)).unwrap_or_default())
         };
-        let host = if own && role.platform == DevicePlatform::Android && is_windows_record(record) {
-            // No direct stream gate on Windows: its video goes through the daemon's hub proxy.
-            BoxHost::Windows(BoxWindowsAndroidHost::new(BoxWindowsAndroidHostDeps {
+        let android = role.platform == DevicePlatform::Android;
+        let windows = own && android && is_windows_record(record);
+        // The owner's machines stream to the owner's viewer directly when it can reach them. No direct stream gate on Windows: its video goes
+        // through the daemon's hub proxy.
+        let direct_gate = (own && !windows).then(|| self.direct_gate(&box_id, &host_id, role.platform, connection.clone()));
+        let destroy_box = (kind == DeviceHostKind::Box).then(|| self.destroy_box_of(&box_id));
+        let sibling_load = mac.then(|| self.sibling_load(&box_id, &host_id));
+        let host = if android {
+            let base = BoxAndroidHostBaseDeps {
                 box_id,
                 label,
                 app_dir,
@@ -513,48 +520,32 @@ impl BoxHostFactory {
                 settings,
                 active_leases,
                 logger,
-            }))
-        } else {
-            // The owner's machines stream to the owner's viewer directly when it can reach them.
-            let direct_gate = own.then(|| self.direct_gate(&box_id, &host_id, role.platform, connection.clone()));
-            let destroy_box = (kind == DeviceHostKind::Box).then(|| self.destroy_box_of(&box_id));
-            let sibling_load = mac.then(|| self.sibling_load(&box_id, &host_id));
-            if role.platform == DevicePlatform::Android {
-                BoxHost::Android(BoxAndroidHost::new(BoxAndroidHostDeps {
-                    box_id,
-                    kind,
-                    label,
-                    app_dir,
-                    toolchain,
-                    record: record_now,
-                    connection,
-                    settings,
-                    active_leases,
-                    destroy_box,
-                    logger,
-                    os: mac.then_some(BoxAndroidOs::Darwin),
-                    host_id: mac.then(|| host_id.clone()),
-                    sibling_load,
-                    direct_gate,
-                }))
+                direct_gate,
+            };
+            if windows {
+                BoxHost::Windows(BoxWindowsAndroidHost::new(base))
             } else {
-                BoxHost::Ios(BoxDeviceHost::new(BoxDeviceHostDeps {
-                    box_id,
-                    kind,
-                    label,
-                    app_dir,
-                    toolchain,
-                    record: record_now,
-                    connection,
-                    settings,
-                    active_leases,
-                    destroy_box,
-                    logger,
-                    fetch: self.deps.fetch.clone(),
-                    sibling_load,
-                    direct_gate,
-                }))
+                let os = mac.then_some(BoxAndroidOs::Darwin);
+                let host_id = mac.then(|| host_id.clone());
+                BoxHost::Android(BoxAndroidHost::new(BoxAndroidHostDeps { base, kind, destroy_box, os, host_id, sibling_load }))
             }
+        } else {
+            BoxHost::Ios(BoxDeviceHost::new(BoxDeviceHostDeps {
+                box_id,
+                kind,
+                label,
+                app_dir,
+                toolchain,
+                record: record_now,
+                connection,
+                settings,
+                active_leases,
+                destroy_box,
+                logger,
+                fetch: self.deps.fetch.clone(),
+                sibling_load,
+                direct_gate,
+            }))
         };
         self.hosts.borrow_mut().insert(host_id, host.clone());
         self.watch_load(&host);
