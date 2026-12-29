@@ -168,9 +168,7 @@ describe("the gate decision card", () => {
     const box = mount.querySelector("textarea")!;
     assert.equal(box.value, "");
     typeInto(box, "draft");
-    act(() => {
-      box.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
-    });
+    key(box, { key: "Escape" });
     assert.equal(mount.querySelector("textarea"), null);
     assert.equal(dom.window.document.activeElement, button(/^Hold/));
     clock += 1_000;

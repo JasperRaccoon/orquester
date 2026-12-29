@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { afterEach, before, beforeEach, describe, it } from "node:test";
 import { createElement } from "react";
 import type { Root } from "react-dom/client";
-import { installDom } from "../../../testing/dom";
+import { installDom, key } from "../../../testing/dom";
 
 let act: typeof import("react").act;
 let createRoot: typeof import("react-dom/client").createRoot;
@@ -12,7 +12,7 @@ let FullScreenEditor: typeof import("./FullScreenEditor").FullScreenEditor;
 
 let root: Root;
 
-const dom = installDom({ pretendToBeVisual: true });
+installDom({ pretendToBeVisual: true });
 
 before(async () => {
   ({ act } = await import("react"));
@@ -33,9 +33,7 @@ afterEach(() => {
 describe("Escape in the full-screen editor", () => {
   let closed: number;
   const field = (): HTMLTextAreaElement => document.querySelector("textarea")!;
-  const escape = (): void => {
-    act(() => void field().dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
-  };
+  const escape = (): KeyboardEvent => key(field(), { key: "Escape" });
 
   beforeEach(() => {
     closed = 0;

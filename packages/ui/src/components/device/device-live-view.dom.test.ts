@@ -15,7 +15,7 @@ import { IDLE_DUO_CONTROL, type DuoCommand, type DuoControlState } from "./strea
 import type { DeviceScreenConfig } from "./stream/types";
 import { browserApis, fakeStreamingFetch, fakeWebSocketClass, restoreBrowserApis, settle } from "./stream/testing/fakes";
 import type { DuoFold } from "./useDuoFold";
-import { installDom } from "../../testing/dom";
+import { installDom, typeInto } from "../../testing/dom";
 
 let createRoot: typeof import("react-dom/client").createRoot;
 let DeviceLiveView: typeof import("./DeviceLiveView").DeviceLiveView;
@@ -240,10 +240,7 @@ it("gives the daemon's own sentence when a port forward is refused or the list d
   assert.deepEqual(notices, ["The device did not answer."]);
   act(() => button("Add port")!.click());
   const port = document.querySelector<HTMLInputElement>('input[aria-label="Port on the device"]')!;
-  act(() => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(port, "8081");
-    port.dispatchEvent(new Event("input", { bubbles: true }));
-  });
+  typeInto(port, "8081");
   await act(async () => {
     document.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
     await settle();

@@ -10,7 +10,7 @@ import type { Workflow } from "@orquester/api";
 import { OrquesterProvider } from "../../../context/orquester-context";
 import type { ApiClient } from "../../../lib/api-client";
 import { node, workflow } from "../../../lib/workflows/testing";
-import { installDom } from "../../../testing/dom";
+import { installDom, typeInto } from "../../../testing/dom";
 
 let act: typeof import("react").act;
 let createRoot: typeof import("react-dom/client").createRoot;
@@ -19,7 +19,7 @@ let InspectorContext: typeof import("./inspector-context").InspectorContext;
 
 let root: Root;
 
-const dom = installDom({ pretendToBeVisual: true });
+installDom({ pretendToBeVisual: true });
 
 before(async () => {
   ({ act } = await import("react"));
@@ -77,10 +77,7 @@ describe("the cron box", () => {
   });
 
   it("keeps the space left by a deleted last field, and follows a change made elsewhere", () => {
-    act(() => {
-      Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")!.set!.call(box(), "0 9 * * ");
-      box().dispatchEvent(new dom.window.Event("input", { bubbles: true }));
-    });
+    typeInto(box(), "0 9 * * ");
     assert.equal(savedCron(), "0 9 * *");
     assert.equal(box().value, "0 9 * * ");
     current = { ...current, nodes: [node("t", "trigger.schedule", { preset: { kind: "cron" }, cron: "0 9 * * 1" })] };
