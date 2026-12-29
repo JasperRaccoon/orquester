@@ -24,7 +24,7 @@ import type { KnowledgeGraphCanvasProps } from "./KnowledgeGraphCanvas";
 import type { KnowledgeSelection } from "./KnowledgePanel";
 import type { ConceptMarksRequest, KnowledgeGraphViewProps } from "./KnowledgeGraphView";
 import type { ConceptMarks } from "./graph.logic";
-import { click, installDom, settle, type } from "../../testing/dom";
+import { buttonNamed, click, installDom, settle, type } from "../../testing/dom";
 
 let act: typeof import("react-dom/test-utils").act;
 let createRoot: typeof import("react-dom/client").createRoot;
@@ -528,7 +528,7 @@ describe("the Graph view", () => {
       await click(doc().querySelector('[data-cluster-concept="tactic-far"]')!);
       assert.deepEqual(graphReads, ["", "tactic-far"]);
       // Back to the overview, where it is not drawn; it stays selected.
-      await click([...doc().querySelectorAll("button")].find((b) => b.textContent === "Back to the overview")!);
+      await click(buttonNamed("Back to the overview"));
       assert.deepEqual(graphReads, ["", "tactic-far", ""]);
       assert.deepEqual(selections.at(-1), { kind: "concept", id: "tactic-far" });
 
@@ -538,7 +538,7 @@ describe("the Graph view", () => {
       assert.deepEqual(graphReads, ["", "tactic-far", "", "tactic-far"], "its neighbourhood, though the selection did not move");
 
       // One that is drawn leaves the overview as it is.
-      await click([...doc().querySelectorAll("button")].find((b) => b.textContent === "Back to the overview")!);
+      await click(buttonNamed("Back to the overview"));
       await click(layerRadio("Similarity")!);
       await click(doc().querySelector('[data-cluster-concept="tactic-b"]')!);
       await click(layerRadio("Similarity")!);
@@ -567,7 +567,7 @@ describe("the Graph view", () => {
       assert.deepEqual([...lastCanvas().highlightIds].sort(), ["ke_a", "ke_c"], "the concept's entries ∩ the drawn nodes");
       assert.match(text(), /Marked 2 of the 3 entries behind “Alternatives pages” \(the rest are not drawn\)\./);
 
-      await click([...doc().querySelectorAll("button")].find((b) => b.textContent === "Clear")!);
+      await click(buttonNamed("Clear"));
       assert.equal(lastCanvas().highlightIds.size, 0);
 
       // Marked again (also from the Concepts layer), then let go when the user switches layers.

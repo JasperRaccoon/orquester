@@ -292,7 +292,7 @@ describe("secret files dialog", () => {
     assert.match(text(), /MatsSmile will be overwritten with it\./);
     assert.equal(api.calls.some((entry) => entry.name === "push"), false);
     const confirm = Array.from(document.querySelectorAll('[role="dialog"]')).pop()!;
-    await click(Array.from(confirm.querySelectorAll("button")).find((b) => b.textContent?.trim() === "Push to vault"));
+    await click(buttonNamed("Push to vault", confirm));
     assert.deepEqual(api.last("push").args[0], {
       workspace: WS,
       repoKey: KEY,
@@ -316,7 +316,7 @@ describe("secret files dialog", () => {
     const before = gets();
     await click(buttonNamed("Push to vault"));
     const confirm = Array.from(document.querySelectorAll('[role="dialog"]')).pop()!;
-    await click(Array.from(confirm.querySelectorAll("button")).find((b) => b.textContent?.trim() === "Push to vault"));
+    await click(buttonNamed("Push to vault", confirm));
     assert.deepEqual(api.last("push").args[0], {
       workspace: WS,
       repoKey: KEY,

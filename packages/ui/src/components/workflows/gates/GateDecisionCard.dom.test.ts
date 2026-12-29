@@ -11,7 +11,7 @@ import { createElement } from "react";
 import type { Root } from "react-dom/client";
 
 import type { WorkflowGateState } from "@orquester/api";
-import { installDom, key, typeInto } from "../../../testing/dom";
+import { installDom, key, settle, typeInto } from "../../../testing/dom";
 
 let act: typeof import("react-dom/test-utils").act;
 let createRoot: typeof import("react-dom/client").createRoot;
@@ -93,12 +93,6 @@ function click(target: Element): void {
   });
 }
 
-async function flush(): Promise<void> {
-  await act(async () => {
-    await Promise.resolve();
-  });
-}
-
 beforeEach(() => {
   mount = dom.window.document.createElement("div");
   dom.window.document.body.replaceChildren(mount);
@@ -128,11 +122,11 @@ describe("the gate decision card", () => {
   it("ignores a click right after it appears, then decides", async () => {
     render(gate());
     click(button(/^Approve/));
-    await flush();
+    await settle();
     assert.deepEqual(decisions, []);
     clock += 1_000;
     click(button(/^Approve/));
-    await flush();
+    await settle();
     assert.deepEqual(decisions, [["approve", undefined]]);
   });
 
@@ -145,12 +139,12 @@ describe("the gate decision card", () => {
     assert.equal(dom.window.document.activeElement, box);
     // The box appearing is a change: Send waits out the guard too.
     click(button(/^Send Reject$/));
-    await flush();
+    await settle();
     assert.deepEqual(decisions, []);
     clock += 1_000;
     typeInto(box, "  needs a fix  ");
     click(button(/^Send Reject$/));
-    await flush();
+    await settle();
     assert.deepEqual(decisions, [["reject", "needs a fix"]]);
   });
 
@@ -189,7 +183,7 @@ describe("the gate decision card", () => {
     assert.equal(button(/^Send Hold$/).disabled, false);
     clock += 1_000;
     click(button(/^Send Hold$/));
-    await flush();
+    await settle();
     assert.deepEqual(decisions, [["hold", "waiting on QA"]]);
   });
 

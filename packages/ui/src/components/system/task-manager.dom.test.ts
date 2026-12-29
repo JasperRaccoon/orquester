@@ -6,7 +6,7 @@ import { createElement } from "react";
 import type { Root } from "react-dom/client";
 import type { SystemProcessInfo, SystemProcessesResponse } from "@orquester/api";
 import type { ApiClient } from "../../lib/api-client";
-import { click, installDom, matchMediaStub } from "../../testing/dom";
+import { buttonNamed, click, installDom, matchMediaStub } from "../../testing/dom";
 
 // Loaded once the DOM globals exist: React DOM reads them when it loads.
 let act: typeof import("react-dom/test-utils").act;
@@ -68,7 +68,7 @@ const pids = () => [...document.querySelectorAll("tr[data-pid]")].map((row) => N
 
 it("rows revealed under the mouse keep their places while their figures change", async () => {
   await show([proc(1, 0, 50), proc(2, 1, 30), proc(3, 1, 10)]);
-  await click([...document.querySelectorAll("button")].find((item) => item.textContent?.trim() === "View"));
+  await click(buttonNamed("View"));
   await click([...document.querySelectorAll('[role="menuitemradio"]')].find((item) => item.textContent === "Parent and child tree"));
   const fold = () => document.querySelector('tr[data-pid="1"] button[aria-label$=" p1"]');
   await click(fold());

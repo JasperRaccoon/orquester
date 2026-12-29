@@ -381,7 +381,7 @@ describe("the Knowledge view", () => {
     assert.ok(aside, "the panel shows the kept concept");
     assert.equal(doc().querySelector('[data-node="tactic-alternatives"]')?.getAttribute("data-selected"), "true", "the canvas selects the kept concept");
     assert.ok(calls.includes("item:tactic-alternatives"), "the selection moved to the kept id");
-    assert.equal(([...doc().querySelectorAll("button")].find((b) => b.getAttribute("aria-label") === "Back")) === undefined, true, "the old id is not a place to go back to");
+    assert.equal(buttonNamed("Back") === undefined, true, "the old id is not a place to go back to");
   });
 
   describe("the concept panel's Show its entries in Similarity", () => {
@@ -745,7 +745,7 @@ describe("the Knowledge view", () => {
       assert.ok(calls.includes("item:ke_bbbbbbbbbbbb"));
 
       const chips = doc().querySelector('[role="group"][aria-label="Filter by collection"]')!;
-      await click([...chips.querySelectorAll("button")].find((b) => b.textContent === "SEO")!);
+      await click(buttonNamed("SEO", chips));
       assert.equal(calls.filter((c) => c.startsWith("insights:")).at(-1), 'insights:{"collections":"kc_seo"}');
       // The same chips narrow the graph.
       await click(viewRadio("Graph")!);

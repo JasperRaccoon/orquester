@@ -12,7 +12,7 @@ import type { KnowledgeInsightsQuery, KnowledgeInsightsResponse } from "@orquest
 
 import { collection, summary } from "../../lib/knowledge/fixtures.test-helpers";
 import type { KnowledgeSelection } from "./KnowledgePanel";
-import { click, installDom, settle } from "../../testing/dom";
+import { buttonNamed, click, installDom, settle } from "../../testing/dom";
 
 let act: typeof import("react-dom/test-utils").act;
 let createRoot: typeof import("react-dom/client").createRoot;
@@ -188,11 +188,11 @@ describe("the Insights view", () => {
   it("narrows by the collection chips, and reads again for them", async () => {
     await show();
     const chips = doc().querySelector('[role="group"][aria-label="Filter by collection"]')!;
-    await click([...chips.querySelectorAll("button")].find((b) => b.textContent === "Ads")!);
+    await click(buttonNamed("Ads", chips));
     assert.deepEqual(filters, [["kc_ads"]]);
     await show({ filter: ["kc_seo", "kc_ads"] });
     assert.deepEqual(reads.at(-1), { collections: "kc_ads,kc_seo" });
-    assert.equal([...chips.querySelectorAll("button")].find((b) => b.textContent === "All")?.getAttribute("aria-pressed"), "false");
+    assert.equal(buttonNamed("All", chips)?.getAttribute("aria-pressed"), "false");
   });
 
   it("reads again when the knowledge changes", async () => {
@@ -230,7 +230,7 @@ describe("the Insights view", () => {
     await show();
     assert.equal(doc().querySelector('[role="alert"]')?.textContent, "The index is being rebuilt.");
     answer = async () => INSIGHTS;
-    await click([...doc().querySelectorAll("button")].find((b) => b.textContent?.trim() === "Retry")!);
+    await click(buttonNamed("Retry"));
     assert.equal(doc().querySelector('[role="alert"]'), null);
     assert.ok(section("Contradictions"));
 

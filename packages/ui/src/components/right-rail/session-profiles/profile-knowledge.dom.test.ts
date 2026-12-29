@@ -13,7 +13,7 @@ import { SESSION_PROFILE_KNOWLEDGE_COLLECTIONS_MAX, type SessionProfileDetail } 
 
 import { collection, collections, graphs, knowledgePlugin } from "../../../lib/knowledge/fixtures.test-helpers";
 import type { ProfileSettingsForm } from "./ProfileSettingsDialog";
-import { click, installDom } from "../../../testing/dom";
+import { buttonNamed, click, installDom, settle } from "../../../testing/dom";
 
 let act: typeof import("react-dom/test-utils").act;
 let createRoot: typeof import("react-dom/client").createRoot;
@@ -142,9 +142,7 @@ describe("the profile settings dialog's Knowledge section", () => {
   const doc = () => dom.window.document;
   const box = (id: string) => doc().querySelector<HTMLInputElement>(`input[data-knowledge-collection="${id}"]`);
   const submit = async () => {
-    const save = [...doc().querySelectorAll("button")].find((b) => b.textContent?.trim() === "Save")!;
-    await click(save);
-    for (let i = 0; i < 5; i += 1) await act(async () => await Promise.resolve());
+    await click(buttonNamed("Save"));
   };
 
   it("is absent while the plugin is off", async () => {
@@ -175,22 +173,21 @@ describe("the profile settings dialog's Knowledge section", () => {
       }
     };
     useAppStore.setState({ plugins: [knowledgePlugin(true)], api: api as never });
-    for (let i = 0; i < 5; i += 1) await act(async () => await Promise.resolve());
+    await settle();
     // The load when the plugin turned on failed: no collections, only the error.
     assert.equal((knowledgeStore.getState().collections) === null, true);
     reads.length = 0;
     await renderDialog(profile(["kc_seo"]));
-    for (let i = 0; i < 5; i += 1) await act(async () => await Promise.resolve());
+    await settle();
     assert.deepEqual(reads, ["collections"], "read on open");
     const section = () => doc().querySelector('fieldset[aria-label="Knowledge"]')!;
     assert.match(section().textContent!, /The server is unreachable\./);
     assert.doesNotMatch(section().textContent!, /Loading collections/);
 
     fail = false;
-    const retry = [...section().querySelectorAll("button")].find((b) => b.textContent?.trim() === "Retry");
+    const retry = buttonNamed("Retry", section());
     assert.ok(retry, "a retry");
     await click(retry);
-    for (let i = 0; i < 5; i += 1) await act(async () => await Promise.resolve());
     assert.equal(box("kc_seo")?.checked, true);
   });
 
@@ -220,7 +217,7 @@ describe("the profile settings dialog's Knowledge section", () => {
     knowledgeStore.setState({ graphs: graphs(), graphId: "kg_root000000" });
     const stored = profile(["kc_seo"]);
     await renderDialog(stored);
-    for (let i = 0; i < 5; i += 1) await act(async () => await Promise.resolve());
+    await settle();
 
     assert.deepEqual([...new Set(reads)].sort(), ["kg_legal00000", "kg_root000000"], "each graph's collections are read, by name");
     const group = (id: string) => doc().querySelector(`[data-knowledge-graph-group="${id}"]`)!;

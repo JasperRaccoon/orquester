@@ -131,7 +131,7 @@ describe("DevicePanel", () => {
     await render([]);
     const iphones = host.querySelector('section[aria-label="iPhone & iPad"]')!;
     assert.match(iphones.textContent ?? "", /is off/);
-    const settingsLink = [...iphones.querySelectorAll("button")].find((item) => item.textContent?.trim() === "Open settings")!;
+    const settingsLink = buttonNamed("Open settings", iphones)!;
     await act(async () => settingsLink.click());
     assert.deepEqual(calls, ["settings devices"]);
     await act(async () => buttonNamed("Open Pixel 9")!.click());
@@ -238,7 +238,7 @@ describe("DevicePanel", () => {
     const more = buttonNamed("More");
     assert.ok(more, "the toolbar offers More actions");
     await act(async () => more.click());
-    const restart = [...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Restart app") as HTMLButtonElement | undefined;
+    const restart = buttonNamed("Restart app");
     assert.ok(restart, "More lists Restart app");
     await act(async () => restart.click());
     assert.deepEqual(pressed, ["rotate", "restart"]);

@@ -15,7 +15,7 @@ import { IDLE_DUO_CONTROL, type DuoCommand, type DuoControlState } from "./strea
 import type { DeviceScreenConfig } from "./stream/types";
 import { browserApis, fakeStreamingFetch, fakeWebSocketClass, restoreBrowserApis, settle } from "./stream/testing/fakes";
 import type { DuoFold } from "./useDuoFold";
-import { installDom, typeInto } from "../../testing/dom";
+import { buttonNamed, installDom, typeInto } from "../../testing/dom";
 
 let createRoot: typeof import("react-dom/client").createRoot;
 let DeviceLiveView: typeof import("./DeviceLiveView").DeviceLiveView;
@@ -49,7 +49,6 @@ afterEach(() => {
 });
 
 const render = (element: ReactElement) => act(() => root.render(element));
-const button = (name: string) => [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.getAttribute("aria-label") === name || b.textContent?.trim() === name);
 
 const duoLease: DeviceLeaseSummary = {
   id: "l1",
@@ -123,19 +122,19 @@ describe("DeviceLiveView", () => {
     const view = await liveView(duoLease);
     assert.equal(view.shows3dDuo, true, "3D is the Duo's own viewer, before the stream says anything of a hinge");
     view.receive(0x82, { ...inner, supportsHingeAngle: true, hingeAngle: 180, hingePose: null });
-    assert.equal(button("Unfold")!.getAttribute("aria-pressed"), "true");
+    assert.equal(buttonNamed("Unfold")!.getAttribute("aria-pressed"), "true");
 
-    act(() => button("Fold")!.click());
+    act(() => buttonNamed("Fold")!.click());
     assert.deepEqual(view.sent(), [[0x10, { requestId: 1, command: { control: "angle", value: 0 } }]]);
-    assert.equal(button("Fold")!.getAttribute("aria-pressed"), "true", "the pose asked for shows before the device confirms it");
+    assert.equal(buttonNamed("Fold")!.getAttribute("aria-pressed"), "true", "the pose asked for shows before the device confirms it");
     await act(() => settle());
     assert.deepEqual(view.calls, ["controller user"], "folding is the user's input");
 
     view.receive(0x90, { requestId: 1, ok: false, error: "Simulator could not change the hinge angle." });
-    assert.equal(button("Unfold")!.getAttribute("aria-pressed"), "true");
+    assert.equal(buttonNamed("Unfold")!.getAttribute("aria-pressed"), "true");
     assert.match(document.querySelector('[role="alert"]')?.textContent ?? "", /could not change the hinge/);
 
-    act(() => button("Tent stand")!.click());
+    act(() => buttonNamed("Tent stand")!.click());
     assert.deepEqual(view.sent().at(-1), [0x10, { requestId: 2, command: { control: "pose", value: "tent" } }]);
   });
 
@@ -238,7 +237,7 @@ it("gives the daemon's own sentence when a port forward is refused or the list d
     await settle();
   });
   assert.deepEqual(notices, ["The device did not answer."]);
-  act(() => button("Add port")!.click());
+  act(() => buttonNamed("Add port")!.click());
   const port = document.querySelector<HTMLInputElement>('input[aria-label="Port on the device"]')!;
   typeInto(port, "8081");
   await act(async () => {

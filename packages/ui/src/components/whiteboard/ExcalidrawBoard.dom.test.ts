@@ -14,7 +14,7 @@ import type { OrquesterProviderProps } from "../../context/orquester-context";
 import { ApiError } from "../../lib/api-client";
 import { WhiteboardConflictError, emptyWhiteboardFile } from "../../lib/whiteboard";
 import type { WhiteboardSync } from "./ExcalidrawBoard";
-import { installDom } from "../../testing/dom";
+import { buttonNamed, click, installDom } from "../../testing/dom";
 
 interface EditorProps {
   onChange: (elements: unknown[], appState: { viewBackgroundColor: string }, files: object) => void;
@@ -120,8 +120,6 @@ describe("a whiteboard's unsaved edits", () => {
       stand.excalidrawProps!.onChange([], { viewBackgroundColor: colour }, {});
       mock.timers.runAll();
     });
-  const click = (name: string) =>
-    act(async () => [...document.querySelectorAll("button")].find((b) => b.textContent === name)!.click());
   const shown = () => document.body.textContent;
 
   it("closing in the conflict state says the edits were lost", async () => {
@@ -166,9 +164,9 @@ describe("a whiteboard's unsaved edits", () => {
     await paint("red");
     await paint("white");
     failure = new Error("offline");
-    await click("Overwrite");
+    await click(buttonNamed("Overwrite"));
     failure = null;
-    await click("Not saved. Try again");
+    await click(buttonNamed("Not saved. Try again"));
     assert.deepEqual(saves, ["red:false", "white:true", "white:true"]);
     assert.equal(shown(), "");
   });

@@ -12,7 +12,7 @@ import type { Root } from "react-dom/client";
 import type { AgentBlockConfig, Workflow, WorkflowNode } from "@orquester/api";
 
 import { node, workflow } from "../../../lib/workflows/testing";
-import { installDom, typeInto } from "../../../testing/dom";
+import { buttonNamed, click, installDom, typeInto } from "../../../testing/dom";
 
 let act: typeof import("react-dom/test-utils").act;
 let createRoot: typeof import("react-dom/client").createRoot;
@@ -70,14 +70,6 @@ function input(label: string): HTMLInputElement {
   return found;
 }
 
-function click(label: string): void {
-  const found = mount.querySelector(`button[aria-label="${label}"]`);
-  assert.ok(found, label);
-  act(() => {
-    found.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true, cancelable: true }));
-  });
-}
-
 function outputNames(): string[] {
   return ((agent().config as AgentBlockConfig).outputs ?? []).map((output) => output.name);
 }
@@ -102,22 +94,22 @@ afterEach(() => {
 });
 
 describe("the Result section's rows", () => {
-  it("a draft follows its output when the outputs move", () => {
+  it("a draft follows its output when the outputs move", async () => {
     render();
     // A name that cannot be applied (another output's) stays as typed, with why.
     typeInto(input("Output 1 name"), "third");
     assert.equal(input("Output 1 name").value, "third");
     assert.deepEqual(outputNames(), ["first", "second", "third"]);
-    click("Move output second up");
+    await click(buttonNamed("Move output second up"));
     assert.deepEqual(outputNames(), ["second", "first", "third"]);
     assert.equal(input("Output 1 name").value, "second", "the moved-up output shows its own name");
     assert.equal(input("Output 2 name").value, "third", "the draft moved with its output");
   });
 
-  it("a draft stays with its output when an earlier one is removed", () => {
+  it("a draft stays with its output when an earlier one is removed", async () => {
     render();
     typeInto(input("Output 3 name"), "second");
-    click("Remove output first");
+    await click(buttonNamed("Remove output first"));
     assert.deepEqual(outputNames(), ["second", "third"]);
     assert.equal(input("Output 1 name").value, "second");
     assert.equal(input("Output 2 name").value, "second", "the draft kept on its output's row");

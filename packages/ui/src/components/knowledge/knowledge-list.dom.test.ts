@@ -225,7 +225,7 @@ describe("the List view", () => {
       assert.ok(![...doc().querySelectorAll("button")].some((b) => b.textContent?.trim() === "Load more"), "the last page");
 
       const sort = doc().querySelector('[role="radiogroup"][aria-label="Sort"]')!;
-      await click([...sort.querySelectorAll("button")].find((b) => b.textContent === "Newest")!);
+      await click(buttonNamed("Newest", sort));
       assert.equal(searches[searches.length - 1]?.sort, "newest");
       assert.equal((searches[searches.length - 1]?.cursor) === undefined, true, "a new sort starts over");
     } finally {

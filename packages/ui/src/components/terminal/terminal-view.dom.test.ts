@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { afterEach, before, it } from "node:test";
 import { createElement } from "react";
 import type { Root } from "react-dom/client";
-import { installDom, matchMediaStub } from "../../testing/dom";
+import { buttonNamed, installDom, matchMediaStub } from "../../testing/dom";
 
 // Loaded once the DOM globals exist: React DOM and xterm read them when they load.
 let act: typeof import("react-dom/test-utils").act;
@@ -118,7 +118,7 @@ it("copies a selection with Ctrl+C where the browser has no clipboard API", asyn
   await act(async () => {
     input.dispatchEvent(new dom.window.MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
   });
-  const selectAll = [...dom.window.document.querySelectorAll("button")].find((button) => button.textContent === "Select all");
+  const selectAll = buttonNamed("Select all");
   await act(async () => selectAll!.click());
 
   const copied: string[] = [];

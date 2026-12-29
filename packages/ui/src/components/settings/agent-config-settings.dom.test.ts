@@ -14,7 +14,7 @@ import { OrquesterProvider } from "../../context/orquester-context";
 import type { ApiClient } from "../../lib/api-client";
 import { useAppStore } from "../../store/app";
 import { openAgentProfileEditor } from "../right-rail/agent-profile/editor-bridge";
-import { buttonNamed, installDom, matchMediaStub, type } from "../../testing/dom";
+import { buttonNamed, installDom, matchMediaStub, settle, type } from "../../testing/dom";
 
 // Loaded once the DOM globals exist: react-dom decides at load time which DOM events it can use
 // (the editor's text fields need the `input` event).
@@ -97,7 +97,7 @@ describe("Settings → Agent config", () => {
       );
     });
     // The overview, the snapshot and the daemon-pointing read each settle on their own promise.
-    for (let i = 0; i < 5; i += 1) await act(async () => undefined);
+    await settle();
   };
 
   const navButton = (label: string) =>

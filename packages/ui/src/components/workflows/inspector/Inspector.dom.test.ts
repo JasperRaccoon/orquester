@@ -16,7 +16,7 @@ import type { ApiClient } from "../../../lib/api-client";
 import { resetSavedPrompts, savedPromptsStore } from "../../../lib/saved-prompts/store";
 import { WorkflowEditor, type WorkflowEditorApi } from "../../../lib/workflows/editor-store";
 import { node, T0, workflow } from "../../../lib/workflows/testing";
-import { installDom } from "../../../testing/dom";
+import { buttonNamed, click, installDom } from "../../../testing/dom";
 
 let act: typeof import("react").act;
 let createRoot: typeof import("react-dom/client").createRoot;
@@ -175,10 +175,8 @@ it("a block is not tested as the daemon's older version when the draft could not
   });
   await typeName("Deploy");
   await press("Enter");
-  const button = (label: string): HTMLButtonElement =>
-    [...document.querySelectorAll<HTMLButtonElement>("button")].find((candidate) => candidate.textContent === label)!;
-  await act(async () => button("Data").click());
-  await act(async () => button("Test block").click());
+  await click(buttonNamed("Data"));
+  await click(buttonNamed("Test block"));
   assert.equal(tests, 0);
   assert.match(document.body.textContent ?? "", /Your changes aren't saved: Network down/);
 });

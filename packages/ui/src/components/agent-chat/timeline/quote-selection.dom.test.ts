@@ -11,7 +11,7 @@ import { afterEach, before, beforeEach, describe, it, mock } from "node:test";
 import { createElement } from "react";
 import type { Root } from "react-dom/client";
 
-import { installDom, select } from "../../../testing/dom";
+import { buttonNamed, installDom, select } from "../../../testing/dom";
 
 let act: typeof import("react-dom/test-utils").act;
 let createRoot: typeof import("react-dom/client").createRoot;
@@ -273,7 +273,7 @@ describe("the selection toolbar", () => {
     assert.equal(shown.style.visibility, "visible");
     assert.equal(isAnyLayerOpen(), true, "an open layer, so the chat's Escape stands down");
 
-    const quote = Array.from(shown.querySelectorAll("button")).find((button) => button.textContent === "Quote");
+    const quote = buttonNamed("Quote", shown);
     assert.ok(quote);
     await act(async () => {
       quote.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));

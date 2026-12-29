@@ -380,7 +380,7 @@ describe("the secret-files project bar", () => {
     await render();
     assert.deepEqual(compares, []);
     assert.match(bar()?.textContent ?? "", /2 secret files differ from the vault/);
-    assert.equal((buttonNamed("Push to vault")) === undefined, true);
+    assert.equal(buttonNamed("Push to vault") === undefined, true);
     assert.ok(buttonNamed("Reset to vault"));
   });
 
@@ -389,8 +389,8 @@ describe("the secret-files project bar", () => {
     await render();
     assert.match(bar()?.textContent ?? "", /MatsSmileBack\/\.env can't be copied here: its folder doesn't exist/);
     assert.ok(buttonNamed("Open secret files…"));
-    assert.equal((buttonNamed("Push to vault")) === undefined, true);
-    assert.equal((buttonNamed("Reset to vault")) === undefined, true);
+    assert.equal(buttonNamed("Push to vault") === undefined, true);
+    assert.equal(buttonNamed("Reset to vault") === undefined, true);
   });
 
   it("Compare lists variable names with their change, never values", async () => {

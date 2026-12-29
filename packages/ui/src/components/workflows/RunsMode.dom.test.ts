@@ -12,7 +12,7 @@ import type { Root } from "react-dom/client";
 import type { WorkflowBlockRun, WorkflowGateState, WorkflowRun } from "@orquester/api";
 
 import { edge, loopEdge, node, T0, workflow } from "../../lib/workflows/testing";
-import { installDom, matchMediaStub } from "../../testing/dom";
+import { buttonNamed, installDom, matchMediaStub } from "../../testing/dom";
 
 let act: typeof import("react-dom/test-utils").act;
 let createRoot: typeof import("react-dom/client").createRoot;
@@ -155,7 +155,7 @@ describe("a waiting gate, asked for after an earlier pass of another step was op
     await open(false);
     click('[aria-label="Review — passes"] button');
     assert.match(passShown() ?? "", /^#1/);
-    const decide = [...mount.querySelectorAll("button")].find((button) => button.textContent === "Decide");
+    const decide = buttonNamed("Decide", mount);
     assert.ok(decide);
     act(() => decide.click());
     assert.match(passShown() ?? "", /^#2/);
@@ -190,7 +190,7 @@ describe("a run that was picked and cannot be loaded", () => {
       });
       assert.match(mount.textContent ?? "", /No workflow run with id r1\./);
       failing = false;
-      const again = [...mount.querySelectorAll("button")].find((button) => button.textContent === "Try again");
+      const again = buttonNamed("Try again", mount);
       assert.ok(again);
       await act(async () => again.click());
       assert.ok(mount.querySelector('ol[aria-label="Steps"]'));

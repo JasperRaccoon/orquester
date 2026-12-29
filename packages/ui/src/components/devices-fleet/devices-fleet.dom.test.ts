@@ -16,7 +16,7 @@ import type { ApiClient } from "../../lib/api-client";
 import { knowledgePlugin } from "../../lib/knowledge/fixtures.test-helpers";
 import { fixtureLease, fleetFixture } from "./fixtures.test-helpers";
 import type { ThumbnailDeps } from "./thumbnail-poller";
-import { buttonNamed, installDom } from "../../testing/dom";
+import { buttonNamed, click, installDom } from "../../testing/dom";
 
 // Loaded once the DOM globals exist: react-dom decides at load time which DOM events it can use.
 let act: typeof import("react-dom/test-utils").act;
@@ -141,9 +141,6 @@ describe("the Devices fleet view", () => {
   const render = async (element: React.ReactElement) => {
     await act(async () => root.render(element));
   };
-  const click = async (element: Element) => {
-    await act(async () => (element as HTMLElement).click());
-  };
 
   /** Connect a fake daemon with the plugin on: the app store loads the devices store from it. */
   const connect = async (state: DevicesStateResponse) => {
@@ -181,7 +178,7 @@ describe("the Devices fleet view", () => {
     assert.equal(useAppStore.getState().devicesFleetOpen, true);
     assert.equal(useAppStore.getState().sidebarDrawerOpen, false);
 
-    await click(buttonNamed("Close Devices")!);
+    await click(buttonNamed("Close Devices"));
     assert.equal(useAppStore.getState().devicesFleetOpen, false);
     await click(bar);
     await act(async () => useAppStore.setState({ plugins: [devicesPlugin(false)] }));
@@ -218,7 +215,7 @@ describe("the Devices fleet view", () => {
     const card = document.querySelector('[data-lease-id="emulator-5554"]')!;
     assert.doesNotMatch(card.textContent ?? "", /No actions yet/);
     api.failActions = false;
-    await click([...card.querySelectorAll("button")].find((b) => b.textContent?.includes("Try again"))!);
+    await click([...card.querySelectorAll("button")].find((b) => b.textContent?.includes("Try again")));
     await act(settle);
     assert.match(card.textContent ?? "", /Tapped @e7 “Add to cart”/);
   });
@@ -237,25 +234,25 @@ describe("the Devices fleet view", () => {
     const api = await connect(stateOf(testFleet()));
     await render(createElement(DevicesFleetView, { thumbnailDeps: thumbnailDeps([]) }));
     const hostCard = (id: string) => document.querySelector(`[data-host-id="${id}"]`)!;
-    const inCard = (id: string, name: string) => [...hostCard(id).querySelectorAll("button")].find((b) => b.textContent?.trim() === name) ?? null;
+    const inCard = (id: string, name: string) => buttonNamed(name, hostCard(id));
 
-    assert.equal(inCard("local", "Drain") === null, true, "this host has no Drain or Destroy");
-    assert.equal(inCard("local", "Destroy") === null, true);
+    assert.equal(inCard("local", "Drain") === undefined, true, "this host has no Drain or Destroy");
+    assert.equal(inCard("local", "Destroy") === undefined, true);
     assert.ok(inCard("box:bs-linux-3", "Resume"), "a draining host offers Resume");
 
-    await click(inCard("box:bs-linux-1", "Drain")!);
+    await click(inCard("box:bs-linux-1", "Drain"));
     await act(settle);
-    await click(inCard("box:bs-mac-1", "Warm caches")!);
+    await click(inCard("box:bs-mac-1", "Warm caches"));
     await act(settle);
     assert.deepEqual(api.calls.filter((call) => !call.startsWith("actions:") && call !== "devicesState"), ["drain:box:bs-linux-1:true", "warm:ios"]);
 
-    await click(inCard("box:bs-mac-1", "Destroy")!);
+    await click(inCard("box:bs-mac-1", "Destroy"));
     const dialog = document.querySelector('[role="dialog"]');
     assert.ok(dialog, "a confirmation first");
     assert.match(dialog.textContent ?? "", /\$4\.26/);
     assert.match(dialog.textContent ?? "", /\$1\.92/);
     assert.ok(!api.calls.some((call) => call.startsWith("destroy:")), "destruction waits for confirmation");
-    await click(buttonNamed("Destroy host")!);
+    await click(buttonNamed("Destroy host"));
     await act(settle);
     assert.ok(api.calls.includes("destroy:box:bs-mac-1"));
   });
@@ -266,7 +263,7 @@ describe("the Devices fleet view", () => {
     const api = await connect(stateOf(fleet, { hosts }));
     await render(createElement(DevicesFleetView, { thumbnailDeps: thumbnailDeps([]) }));
     const card = document.querySelector('[data-host-id="box:bs-linux-3"]')!;
-    const resume = [...card.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Resume")!;
+    const resume = buttonNamed("Resume", card)!;
     assert.ok(resume, "Resume still shows");
     assert.equal(resume.disabled, true);
     assert.ok(card.querySelector("[data-resume-blocked]")?.getAttribute("title"), "the unavailable control explains why");
@@ -294,7 +291,7 @@ describe("the Devices fleet view", () => {
     assert.ok(empty);
     assert.match(empty.textContent ?? "", /open_device/);
     assert.ok(document.querySelector('[data-host-id="local"]'), "the hosts still show");
-    await click(buttonNamed("Device settings")!);
+    await click(buttonNamed("Device settings"));
     assert.equal(useAppStore.getState().settingsOpen, true);
     assert.equal(useAppStore.getState().settingsSection, "devices");
   });
@@ -315,7 +312,7 @@ describe("the Devices fleet view", () => {
     assert.match(error.textContent ?? "", /connection refused/);
 
     api.fail = false;
-    await click(buttonNamed("Try again")!);
+    await click(buttonNamed("Try again"));
     await act(settle);
     assert.equal(document.querySelector("[data-fleet-error]") === null, true);
     assert.ok(document.querySelector('[data-lease-id="emulator-5554"]'));
