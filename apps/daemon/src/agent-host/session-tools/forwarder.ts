@@ -13,6 +13,7 @@
 
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 
+import { isCallToolResult } from "../../mcp/result.ts";
 import {
   cancelledResult,
   daemonUnavailableResult,
@@ -40,14 +41,6 @@ export type ForwardSessionToolCall = (
   call: SessionToolCallRequest,
   signal: AbortSignal
 ) => Promise<CallToolResult>;
-
-function isCallToolResult(value: unknown): value is CallToolResult {
-  return (
-    value !== null &&
-    typeof value === "object" &&
-    Array.isArray((value as { content?: unknown }).content)
-  );
-}
 
 /** The `{code, message}` a daemon refusal carries, as text the agent can read. */
 function refusal(status: number, body: unknown): CallToolResult {

@@ -68,7 +68,7 @@ import { gateFacts } from "./gate/scope.ts";
 import { assertExchangeRoom, assertTargetModeNotBroader, causedByFor, NEW_SESSION } from "./gate/turn-policy.ts";
 import { toolByName } from "./catalog/index.ts";
 import { readThreadHead } from "./reads.ts";
-import { argumentProblems, clipText, MAX_ECHO_CHARS, ok, toSafeToolError } from "./result.ts";
+import { argumentProblems, clipText, isCallToolResult, MAX_ECHO_CHARS, ok, toSafeToolError } from "./result.ts";
 import type { SessionSecretRequests } from "../session-tools/contract.ts";
 
 /**
@@ -127,11 +127,6 @@ export function audienceSchema(tool: AnyOrquesterTool, audience: Audience): z.Zo
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
-
-/** A result is a record with a `content` array (a tool built it itself: an image, a text). */
-function isCallToolResult(value: unknown): value is CallToolResult {
-  return value !== null && typeof value === "object" && Array.isArray((value as { content?: unknown }).content);
-}
 
 /** What a cancelled call answers; a card withdrawn by a restart says so (the agent may call again later). */
 const cancelled = (reason?: ApprovalCancelReason): CallToolResult =>

@@ -1,3 +1,4 @@
+import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import type { z } from "zod";
 import { capCodePoints as capText, utf8SequenceLength } from "@orquester/api/agent-chat";
 import { FsSandboxError } from "@orquester/config/fs";
@@ -9,6 +10,11 @@ export const MAX_RESULT_BYTES = 60_000;
 type TextContent = { type: "text"; text: string };
 
 export { capText };
+
+/** A result is a record with a `content` array (a tool built it itself: an image, a text). */
+export function isCallToolResult(value: unknown): value is CallToolResult {
+  return value !== null && typeof value === "object" && Array.isArray((value as { content?: unknown }).content);
+}
 
 /** `text` in at most `max` code points, ending in "…" when cut. */
 export function clipText(text: string, max: number): string {
