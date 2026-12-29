@@ -22,7 +22,6 @@ test("the recorded grok 1.0.34 inspect report parses into servers, skills and pl
   assert.equal(report.skills[0]?.sourceType, "user");
   assert.deepEqual(report.plugins[0], {
     name: "hookify",
-    scope: "user",
     path: "~/.claude/plugins/marketplaces/claude-plugins-official/plugins/hookify",
     provides: { skills: 1, agents: 1, hooks: true, mcpServers: 0 }
   });

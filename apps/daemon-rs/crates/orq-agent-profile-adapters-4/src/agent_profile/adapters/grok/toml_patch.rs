@@ -71,11 +71,6 @@ fn drop_proto(table: &mut TomlTable) {
     table.iter_mut().for_each(|(_, entry)| visit(entry));
 }
 
-/// Whether `value` is a table: no array, date or scalar.
-pub fn is_table(value: &TomlValue) -> bool {
-    value.is_table()
-}
-
 /// The value at `path` (`doc` itself is not one: an empty path answers `None`), or `None` when any segment is missing or not a table.
 pub fn get_toml_path<'a, S: AsRef<str>>(doc: &'a TomlTable, path: &[S]) -> Option<&'a TomlValue> {
     doc.get_path(path)

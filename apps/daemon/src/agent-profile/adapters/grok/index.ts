@@ -385,6 +385,29 @@ function grokSkillName(frontmatter: Record<string, unknown>, fallback: string): 
   return raw.trim().replace(/[\s_]+/g, "-");
 }
 
+/** A skill or command found in one of the user-level roots. */
+interface FoundMarkdown {
+  kind: "skill" | "command";
+  /** The directory or file name: the id's. */
+  fileName: string;
+  /** The name Grok loads it under. */
+  name: string;
+  description?: string;
+  frontmatter: Record<string, unknown>;
+  error?: string;
+  /** The item's path: a skill's directory, a command's file. */
+  path: string;
+  file: string;
+}
+
+function foundSkill(skill: ScannedSkill): FoundMarkdown {
+  return { ...skill, kind: "skill", fileName: skill.name, name: grokSkillName(skill.frontmatter, skill.name), path: skill.dir, file: skill.skillFile };
+}
+
+function foundCommand(command: ScannedCommand): FoundMarkdown {
+  return { ...command, kind: "command", fileName: command.name, path: command.file };
+}
+
 function isCommandPath(path: string | undefined): boolean {
   return path !== undefined && /[\\/]commands[\\/][^\\/]+\.md$/.test(path);
 }
@@ -576,14 +599,8 @@ export class GrokProfileAdapter implements ProfileAdapter {
   }
 
   private async readDocument(file: string): Promise<{ frontmatter: Record<string, unknown>; body: string }> {
-    let text: string;
     try {
-      text = await readFile(file, "utf8");
-    } catch (error) {
-      throw profileErrors.unreadable(file, message(error));
-    }
-    try {
-      const { frontmatter, body } = parseMarkdownDocument(text);
+      const { frontmatter, body } = parseMarkdownDocument(await readFile(file, "utf8"));
       return { frontmatter, body };
     } catch (error) {
       throw profileErrors.unreadable(file, message(error));
@@ -878,90 +895,53 @@ export class GrokProfileAdapter implements ProfileAdapter {
     const winners = new Map<string, string>();
     const entries: Entry[] = [];
 
-    const addSkill = async (skill: ScannedSkill, scope: Exclude<MarkdownScope, "plugin">, source: ProfileItemSource): Promise<void> => {
-      const name = grokSkillName(skill.frontmatter, skill.name);
+    const add = async (found: FoundMarkdown, scope: Exclude<MarkdownScope, "plugin">, source: ProfileItemSource): Promise<void> => {
+      const { kind, fileName, name, path, file } = found;
       const own = scope === "user";
-      const id = own ? itemId("skill", skill.name) : itemId("skill", `${scope}/${skill.name}`);
-      let content: unknown = { path: skill.skillFile, frontmatter: skill.frontmatter };
-      const warnings: ProfileItemWarning[] = skill.error !== undefined ? [{ code: "unreadable", message: skill.error }] : [];
-      if (own && skill.error === undefined) {
-        content = await readFile(skill.skillFile, "utf8").catch(() => content);
+      let content: unknown = { path: file, frontmatter: found.frontmatter };
+      const warnings: ProfileItemWarning[] = found.error !== undefined ? [{ code: "unreadable", message: found.error }] : [];
+      if (own && found.error === undefined) {
+        content = await readFile(file, "utf8").catch(() => content);
       }
       const winner = winners.get(name);
       if (winner !== undefined) {
-        warnings.push({ code: "shadowed", message: `Grok loads the ${winner} skill named "${name}" instead.` });
+        warnings.push({ code: "shadowed", message: `Grok loads the ${winner} ${kind === "skill" ? "skill" : "one"} named "${name}" instead.` });
       } else {
         winners.set(name, source.label);
       }
       entries.push({
         item: makeItem(
           {
-            id,
-            kind: "skill",
+            id: itemId(kind, own ? fileName : `${scope}/${fileName}`),
+            kind,
             name,
-            ...(skill.description !== undefined ? { description: skill.description } : {}),
+            ...(found.description !== undefined ? { description: found.description } : {}),
             enabled: !disabled.has(name),
             toggleable: winner === undefined,
-            editable: own && skill.error === undefined,
+            editable: own && found.error === undefined,
             deletable: own,
             locked: false,
             source,
-            path: skill.dir,
+            path,
             warnings
           },
           content
         ),
-        ref: { type: "skill", scope, name, dirName: skill.name, dir: skill.dir, file: skill.skillFile }
+        ref: kind === "skill" ? { type: kind, scope, name, dirName: fileName, dir: path, file } : { type: kind, scope, name, file }
       });
     };
 
-    const addCommand = async (command: ScannedCommand, scope: Exclude<MarkdownScope, "plugin" | "bundled">, source: ProfileItemSource): Promise<void> => {
-      const own = scope === "user";
-      const id = own ? itemId("command", command.name) : itemId("command", `${scope}/${command.name}`);
-      let content: unknown = { path: command.file, frontmatter: command.frontmatter };
-      const warnings: ProfileItemWarning[] = command.error !== undefined ? [{ code: "unreadable", message: command.error }] : [];
-      if (own && command.error === undefined) {
-        content = await readFile(command.file, "utf8").catch(() => content);
-      }
-      const winner = winners.get(command.name);
-      if (winner !== undefined) {
-        warnings.push({ code: "shadowed", message: `Grok loads the ${winner} one named "${command.name}" instead.` });
-      } else {
-        winners.set(command.name, source.label);
-      }
-      entries.push({
-        item: makeItem(
-          {
-            id,
-            kind: "command",
-            name: command.name,
-            ...(command.description !== undefined ? { description: command.description } : {}),
-            enabled: !disabled.has(command.name),
-            toggleable: winner === undefined,
-            editable: own && command.error === undefined,
-            deletable: own,
-            locked: false,
-            source,
-            path: command.file,
-            warnings
-          },
-          content
-        ),
-        ref: { type: "command", scope, name: command.name, file: command.file }
-      });
-    };
-
-    for (const skill of await scanSkills(this.skillsDir)) await addSkill(skill, "user", USER);
-    for (const command of await scanCommands(this.commandsDir, { nested: false })) await addCommand(command, "user", USER);
-    for (const skill of await scanSkills(this.ctx.homes.agentsSkillsDir)) await addSkill(skill, "agents", SHARED_AGENTS);
-    for (const command of await scanCommands(this.agentsCommandsDir, { nested: false })) await addCommand(command, "agents", SHARED_AGENTS);
+    for (const skill of await scanSkills(this.skillsDir)) await add(foundSkill(skill), "user", USER);
+    for (const command of await scanCommands(this.commandsDir, { nested: false })) await add(foundCommand(command), "user", USER);
+    for (const skill of await scanSkills(this.ctx.homes.agentsSkillsDir)) await add(foundSkill(skill), "agents", SHARED_AGENTS);
+    for (const command of await scanCommands(this.agentsCommandsDir, { nested: false })) await add(foundCommand(command), "agents", SHARED_AGENTS);
     if (claudeCompat) {
-      for (const skill of await scanSkills(join(this.ctx.homes.claudeDir, "skills"))) await addSkill(skill, "claude", FROM_CLAUDE);
+      for (const skill of await scanSkills(join(this.ctx.homes.claudeDir, "skills"))) await add(foundSkill(skill), "claude", FROM_CLAUDE);
       for (const command of await scanCommands(join(this.ctx.homes.claudeDir, "commands"), { nested: false })) {
-        await addCommand(command, "claude", FROM_CLAUDE);
+        await add(foundCommand(command), "claude", FROM_CLAUDE);
       }
     }
-    for (const skill of await scanSkills(join(this.grokHome, "bundled", "skills"))) await addSkill(skill, "bundled", BUNDLED);
+    for (const skill of await scanSkills(join(this.grokHome, "bundled", "skills"))) await add(foundSkill(skill), "bundled", BUNDLED);
 
     // Plugin skills and commands never override a native one (they stay
     // invocable as `plugin:name`), but `[skills] disabled` takes bare names:
@@ -1680,28 +1660,30 @@ export class GrokProfileAdapter implements ProfileAdapter {
     if (!isJsonObject(document)) throw profileErrors.invalid("A skill document is required.");
     assertSkillName(document.name);
     assertSafeSegment(document.name);
-    let name = document.name;
     const notes: string[] = [];
-    const taken = async (candidate: string): Promise<boolean> => (await pathKind(join(this.skillsDir, candidate))) !== null;
-    let replace = false;
-    if (await taken(name)) {
-      if (onConflict === "fail") throw profileErrors.exists(name);
-      if (onConflict === "keep-both") {
-        name = await this.nextFreeSkillName(name);
-        notes.push(`Added as "${name}".`);
-      } else {
-        replace = true;
-      }
-    }
-    if (replace) {
-      // The old skill goes (backed up) before the new one is written: its other
-      // files must not linger, and a symlinked skill loses only its link — never
-      // is the shared skill it points at (Claude's, ~/.agents') overwritten.
-      await removeProfilePath(join(this.skillsDir, name), { backups: this.backups, agent: AGENT });
-    }
+    const name = await this.claimSkillName(document.name, onConflict, notes);
     await writeSkill(this.skillsDir, { ...document, name }, { backups: this.backups, agent: AGENT, mergeExisting: false });
     this.invalidate();
     return { itemIds: [itemId("skill", name)], notes };
+  }
+
+  /**
+   * The name a new skill takes, per `onConflict` when `name` is in use. "replace"
+   * removes the old skill (backed up) before the new one is written: its other
+   * files must not linger, and a symlinked skill loses only its link — never is
+   * the shared skill it points at (Claude's, ~/.agents') overwritten.
+   */
+  private async claimSkillName(name: string, onConflict: ProfileConflictPolicy, notes: string[]): Promise<string> {
+    const dir = join(this.skillsDir, name);
+    if ((await pathKind(dir)) === null) return name;
+    if (onConflict === "fail") throw profileErrors.exists(name);
+    if (onConflict === "keep-both") {
+      const free = await this.nextFreeSkillName(name);
+      notes.push(`Added as "${free}".`);
+      return free;
+    }
+    await removeProfilePath(dir, { backups: this.backups, agent: AGENT });
+    return name;
   }
 
   private assertFlatCommand(name: string): void {
@@ -1716,20 +1698,15 @@ export class GrokProfileAdapter implements ProfileAdapter {
     this.assertFlatCommand(document.name);
     let name = document.name;
     const notes: string[] = [];
-    const taken = (candidate: string): Promise<boolean> => this.commandNameTaken(candidate);
-    let replace = false;
-    if (await taken(name)) {
+    if (await this.commandNameTaken(name)) {
       if (onConflict === "fail") throw profileErrors.exists(name);
       if (onConflict === "keep-both") {
         name = await this.nextFreeCommandName(name);
         notes.push(`Added as "${name}".`);
       } else {
-        replace = true;
+        // As for skills: a symlinked command loses only its link, never its target's text.
+        await removeProfilePath(join(this.commandsDir, `${name}.md`), { backups: this.backups, agent: AGENT });
       }
-    }
-    if (replace) {
-      // As for skills: a symlinked command loses only its link, never its target's text.
-      await removeProfilePath(join(this.commandsDir, `${name}.md`), { backups: this.backups, agent: AGENT });
     }
     await writeCommand(this.commandsDir, { ...document, name }, { backups: this.backups, agent: AGENT, mergeExisting: false });
     this.invalidate();
@@ -2290,20 +2267,11 @@ export class GrokProfileAdapter implements ProfileAdapter {
   private async importSkill(requested: string, dir: string, onConflict: ProfileConflictPolicy): Promise<AdapterMutationResult> {
     assertSkillName(requested);
     assertSafeSegment(requested);
-    let name = requested;
     const notes: string[] = [];
-    const target = (candidate: string): string => join(this.skillsDir, candidate);
-    if ((await pathKind(target(name))) !== null) {
-      if (onConflict === "fail") throw profileErrors.exists(name);
-      if (onConflict === "keep-both") {
-        name = await this.nextFreeSkillName(name);
-        notes.push(`Added as "${name}".`);
-      } else {
-        await removeProfilePath(target(name), { backups: this.backups, agent: AGENT });
-      }
-    }
-    await copyTree(dir, target(name), { refuseSymlinks: true });
-    const document = await this.readDocument(join(target(name), "SKILL.md"));
+    const name = await this.claimSkillName(requested, onConflict, notes);
+    const target = join(this.skillsDir, name);
+    await copyTree(dir, target, { refuseSymlinks: true });
+    const document = await this.readDocument(join(target, "SKILL.md"));
     if (document.frontmatter.name !== name) {
       await writeSkill(this.skillsDir, { name, frontmatter: {}, body: document.body }, { backups: this.backups, agent: AGENT, mergeExisting: true });
     }

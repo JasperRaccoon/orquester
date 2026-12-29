@@ -1407,7 +1407,7 @@ impl GrokProfileAdapter {
         let warnings = inspect_warning(inspect);
         let mut entries: Vec<Entry> = Vec::new();
         let mut seen = HashSet::new();
-        for InspectPlugin { name, path, provides, .. } in found {
+        for InspectPlugin { name, path, provides } in found {
             if !seen.insert(name.clone()) {
                 continue;
             }

@@ -13,7 +13,6 @@ fn the_recorded_inspect_report_parses_into_servers_skills_and_plugins() {
     assert_eq!(report.skills[0].source_type, "user");
     let hookify = InspectPlugin {
         name: "hookify".to_owned(),
-        scope: Some("user".to_owned()),
         path: Some("~/.claude/plugins/marketplaces/claude-plugins-official/plugins/hookify".to_owned()),
         provides: Some(InspectPluginProvides { skills: Some(1), agents: Some(1), hooks: true, mcp_servers: Some(0) }),
     };

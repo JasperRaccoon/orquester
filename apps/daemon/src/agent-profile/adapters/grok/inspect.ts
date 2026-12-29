@@ -37,7 +37,6 @@ interface InspectSkill {
 
 interface InspectPlugin {
   name: string;
-  scope?: string;
   path?: string;
   provides?: { skills?: number; agents?: number; hooks?: boolean; mcpServers?: number };
 }
@@ -112,11 +111,9 @@ export function parseGrokInspect(stdout: string): GrokInspect | null {
     const name = text(entry?.name);
     if (entry === null || name === undefined) continue;
     const provides = record(entry.provides);
-    const scope = text(entry.scope);
     const path = text(entry.path);
     plugins.push({
       name,
-      ...(scope !== undefined ? { scope } : {}),
       ...(path !== undefined ? { path } : {}),
       ...(provides !== null
         ? {
