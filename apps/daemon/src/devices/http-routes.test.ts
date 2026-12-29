@@ -11,7 +11,7 @@ import {
   type DeviceLeaseResponse, type DevicesStateResponse, type DeviceUserActionResponse } from "@orquester/api";
 
 import { DeviceError } from "./errors.ts";
-import { registerDeviceHttpRoutes } from "./http-routes.ts";
+import { hubSearch, registerDeviceHttpRoutes } from "./http-routes.ts";
 import { createHubProxy } from "./hub-proxy.ts";
 import type { DeviceService } from "./service.ts";
 import { FakeDeviceHost, FakeHostFactory, solidPng, startTestDeviceService } from "./testing.ts";
@@ -128,6 +128,8 @@ test("the hub proxy needs a known host with a lease, and strips the token from t
     const proxied = await remote.inject({ method: "POST", url: deviceRoutes.hub("local", "vendor/serve-emu/api/fold"), headers: { "content-type": "application/octet-stream" }, payload: Buffer.from([1, 2]) });
     assert.equal(proxied.statusCode, 400);
     assert.equal((await remote.inject({ method: "GET", url: deviceRoutes.hub("local", "vendor/serve-sim/exec") })).statusCode, 404);
+    assert.equal(hubSearch("/x?token=secret&device=d1"), "?device=d1");
+    assert.equal(hubSearch("/x?token=secret"), "");
   } finally {
     await remote.close();
     await t.cleanup();

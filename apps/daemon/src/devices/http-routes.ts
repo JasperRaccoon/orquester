@@ -82,11 +82,14 @@ function pageOrigin(value: string | string[] | undefined): string | null {
   return value === "null" || /^https?:\/\/[^/\s?#]+$/i.test(value) ? value : null;
 }
 
-/** The panel's own changes: an agent's (or external client's) principal is refused — agents change forwards with `device_forward_port`, for their own chat only. */
-function refuseAgents(request: FastifyRequest): void {
+/** Refuses an agent's (or an external client's) principal with `message`. */
+function refuseAgents(request: FastifyRequest, message: string): void {
   const principal = (request as FastifyRequest & { principal?: { kind: string } | null }).principal;
-  if (principal && principal.kind !== "user") throw new DeviceError("PERMISSION_DENIED", "Only a person changes port forwards here; agents use device_forward_port.");
+  if (principal && principal.kind !== "user") throw new DeviceError("PERMISSION_DENIED", message);
 }
+
+/** The panel's own changes: agents change forwards with `device_forward_port`, for their own chat only. */
+const FORWARDS_ARE_A_PERSONS = "Only a person changes port forwards here; agents use device_forward_port.";
 
 /** The body of POST {@link deviceRoutes.forwards}: ports as whole numbers (the service checks their ranges). */
 function parseAddForwardRequest(value: unknown): { ok: true; value: AddDevicePortForwardRequest } | { ok: false; message: string } {
@@ -143,8 +146,7 @@ export function registerDeviceHttpRoutes(app: FastifyInstance, deps: DeviceHttpR
   app.post<Params<"hostId">>(
     `${deviceRoutes.hosts}/:hostId/stream-ticket`,
     withService((service, request: FastifyRequest<Params<"hostId">>): DeviceStreamTicketResponse => {
-      const principal = (request as FastifyRequest & { principal?: { kind: string } | null }).principal;
-      if (principal && principal.kind !== "user") throw new DeviceError("PERMISSION_DENIED", "Only a person's device viewer streams directly; agents use device_action.");
+      refuseAgents(request, "Only a person's device viewer streams directly; agents use device_action.");
       const parsed = parseDeviceStreamTicketRequest(request.body);
       if (!parsed.ok) throw new DeviceError("INVALID_ARGUMENT", parsed.message);
       return service.streamTicket(request.params.hostId, parsed.value, { client: parsed.value.client ?? "browser", origin: pageOrigin(request.headers.origin) });
@@ -227,8 +229,7 @@ export function registerDeviceHttpRoutes(app: FastifyInstance, deps: DeviceHttpR
   app.post<Params<"leaseId">>(
     `${deviceRoutes.leases}/:leaseId/user-action`,
     withService(async (service, request: FastifyRequest<Params<"leaseId">>, reply): Promise<DeviceUserActionResponse> => {
-      const principal = (request as FastifyRequest & { principal?: { kind: string } | null }).principal;
-      if (principal && principal.kind !== "user") throw new DeviceError("PERMISSION_DENIED", "Only a person uses the Device panel's buttons; agents use device_action.");
+      refuseAgents(request, "Only a person uses the Device panel's buttons; agents use device_action.");
       const parsed = parseDeviceUserActionRequest(request.body);
       if (!parsed.ok) throw new DeviceError("INVALID_ARGUMENT", parsed.message);
       const abort = new AbortController();
@@ -249,7 +250,7 @@ export function registerDeviceHttpRoutes(app: FastifyInstance, deps: DeviceHttpR
   app.post<Params<"leaseId">>(
     `${deviceRoutes.leases}/:leaseId/forwards`,
     withService(async (service, request: FastifyRequest<Params<"leaseId">>): Promise<DevicePortForwardsResponse> => {
-      refuseAgents(request);
+      refuseAgents(request, FORWARDS_ARE_A_PERSONS);
       const parsed = parseAddForwardRequest(request.body);
       if (!parsed.ok) throw new DeviceError("INVALID_ARGUMENT", parsed.message);
       return { forwards: await service.addLeaseForward(request.params.leaseId, parsed.value) };
@@ -259,7 +260,7 @@ export function registerDeviceHttpRoutes(app: FastifyInstance, deps: DeviceHttpR
   app.delete<Params<"leaseId" | "port">>(
     `${deviceRoutes.leases}/:leaseId/forwards/:port`,
     withService(async (service, request: FastifyRequest<Params<"leaseId" | "port">>): Promise<DevicePortForwardsResponse> => {
-      refuseAgents(request);
+      refuseAgents(request, FORWARDS_ARE_A_PERSONS);
       const port = Number(request.params.port);
       if (!Number.isInteger(port) || port < 1 || port > 65_535) throw new DeviceError("INVALID_ARGUMENT", "The port must be a whole number from 1 to 65535.");
       return { forwards: await service.removeLeaseForward(request.params.leaseId, port) };
