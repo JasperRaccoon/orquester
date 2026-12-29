@@ -426,6 +426,21 @@ test("box watch events outside a turn are grouped after the idle window with no 
   await sync.close();
 });
 
+test("the box watches end when the link drops, so a connection that replays watches does not bring them back", async (t) => {
+  const f = await fixture(t);
+  const sync = f.make();
+  await sync.ensureSynced("b1", f.scope, signal());
+  sync.watch("b1", f.scope);
+  await sync.idle();
+  const idsOf = (method: string): string[] =>
+    f.box1.calls.filter((call) => call.method === method).map((call) => (call.params as { watchId: string }).watchId);
+  const watched = idsOf("fs.watch");
+  assert.ok(watched.length > 0);
+  f.box1.setConnected(false);
+  assert.deepEqual(idsOf("fs.unwatch"), watched);
+  await sync.close();
+});
+
 // A deadline, not a wait: a mark that never expired would hold the publish back for good.
 test("a turn mark whose end never came stops holding the idle flush once it is older than turnMarkMaxMs", async (t) => {
   const f = await fixture(t);
@@ -583,6 +598,28 @@ test("a host dir or file that cannot be read is never taken for a deletion", asy
   await rm(join(f.system, "commands", "ship.md"));
   await sync.ensureSynced("b1", f.scope, signal());
   assert.equal(await lexists(join(boxHome, "commands", "ship.md")), false);
+  await sync.close();
+});
+
+test("a box dir closed to its agent is left as it is and never taken for a deletion; the other dirs still sync", async (t) => {
+  const f = await fixture(t);
+  const warnings: string[] = [];
+  const sync = f.make({ logger: { warn: (message) => warnings.push(message) } });
+  await sync.ensureSynced("b1", f.scope, signal());
+  const request = f.box1.request.bind(f.box1);
+  f.box1.request = (async (method: "fs.readdir", params: { path: string }) => {
+    if (method === "fs.readdir" && params.path === join(f.system, "commands")) {
+      throw Object.assign(new Error("permission denied"), { code: "EACCES" });
+    }
+    return request(method, params);
+  }) as typeof f.box1.request;
+  await put(join(f.system, "commands", "sub", "new.md"), "New.\n");
+  await put(f.box1.local(join(f.system, "skills", "review", "SKILL.md")), "Changed in the box.\n");
+  await sync.ensureSynced("b1", f.scope, signal());
+  await sync.turnEnded("b1", "t1");
+  assert.deepEqual(pendingSet(f.published).files.map((file) => file.path), [join(f.system, "skills", "review", "SKILL.md")]);
+  assert.equal(await lexists(f.box1.local(join(f.system, "commands", "sub"))), false);
+  assert.ok(warnings.some((message) => message.includes("closed to orq-agent")));
   await sync.close();
 });
 

@@ -657,7 +657,7 @@ export class BoxConfigSyncService implements BoxConfigSync {
     runtime.unbind.push(
       connection.onEvent("fs.change", (data) => this.onBoxEvent(runtime, connection, data as BoxFsChangeEvent)),
       connection.onStatus((connected) => {
-        runtime.boxWatches.clear();
+        this.endBoxWatches(runtime, connection);
         // What this connection learned about the box (its links, its orq-agent) is checked again.
         runtime.boxTops.clear();
         runtime.noTar = false;
@@ -693,10 +693,13 @@ export class BoxConfigSyncService implements BoxConfigSync {
     runtime.hostWatchers.clear();
     runtime.hostTargets.clear();
     runtime.hostDirs.clear();
-    if (connection?.connected) {
-      for (const watchId of runtime.boxWatches.keys()) {
-        void connection.request("fs.unwatch", { watchId }).catch(() => undefined);
-      }
+    if (connection) this.endBoxWatches(runtime, connection);
+  }
+
+  /** Asked also while the link is down: a connection that replays watches on the next link forgets these at once. */
+  private endBoxWatches(runtime: Runtime, connection: BoxConnection): void {
+    for (const watchId of runtime.boxWatches.keys()) {
+      void connection.request("fs.unwatch", { watchId }).catch(() => undefined);
     }
     runtime.boxWatches.clear();
   }
@@ -1038,19 +1041,27 @@ export class BoxConfigSyncService implements BoxConfigSync {
     // Box side (`host` mode: the baseline stands for it).
     let box: Map<string, BoxFile> | null = null;
     let boxDirs = new Set<string>();
+    /** Box paths its agent may not read: nothing at or below them is sent, deleted, collected or recorded. */
+    let closed = new Set<string>();
     if (mode === "full") {
       const starts = [...rule.include].filter((top) => !links.has(top)).map((top) => `${root.root}/${top}`);
       const tree = await walkBox(connection, starts, accept, signal);
       box = tree.files;
       boxDirs = tree.dirs;
+      closed = tree.closed;
     } else if (mode === "paths") {
       box = new Map();
       for (const path of checkPaths ?? []) {
         if (!accept(path)) continue;
         const tree = await walkBox(connection, [path], accept, signal);
         for (const [child, file] of tree.files) box.set(child, file);
+        for (const child of tree.closed) closed.add(child);
       }
     }
+    if (closed.size > 0) {
+      this.options.logger?.warn?.(`box sync (${runtime.boxId}): ${closed.size} box path(s) are closed to orq-agent; nothing is synced there`);
+    }
+    const isBoxClosed = (path: string): boolean => [...closed].some((dir) => isInsidePath(path, dir));
 
     // Candidates.
     const candidates = new Set<string>(host.keys());
@@ -1132,7 +1143,7 @@ export class BoxConfigSyncService implements BoxConfigSync {
     const removals: string[] = [];
     const staleSets = new Set<StoredBoxConfigChangeSet>();
     for (const path of [...candidates].sort()) {
-      if (!accept(path) || isUnreadable(path)) continue;
+      if (!accept(path) || isUnreadable(path) || isBoxClosed(path)) continue;
       const hostFile = host.get(path);
       const hh = hostFile ? (hostHash.get(path) ?? null) : null;
       if (hostFile && hh === null) continue; // unparseable config: never touched
@@ -1207,7 +1218,7 @@ export class BoxConfigSyncService implements BoxConfigSync {
     });
     if (mode === "full") {
       // Not in CLI-managed trees: the box CLI's own layout there stands (files sent make their dirs).
-      const missing = [...hostDirs].filter((dir) => !boxDirs.has(dir) && !rule.hostOnly(relOf(root.root, dir) ?? ""));
+      const missing = [...hostDirs].filter((dir) => !boxDirs.has(dir) && !isBoxClosed(dir) && !rule.hostOnly(relOf(root.root, dir) ?? ""));
       await forEachLimited(missing, PUSH_CONCURRENCY, async (dir) => {
         await connection.request("fs.mkdir", { path: boxPathOf(connection, dir), recursive: true });
       });

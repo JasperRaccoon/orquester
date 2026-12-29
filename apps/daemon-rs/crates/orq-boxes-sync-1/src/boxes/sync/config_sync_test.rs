@@ -545,6 +545,25 @@ async fn idle_events_grouped() {
     sync.close().await.unwrap();
 }
 
+/// the box watches end when the link drops, so a connection that replays watches does not bring them back
+#[rt::test]
+async fn box_watches_end_when_the_link_drops() {
+    let f = fixture();
+    let sync = f.make();
+    ensure(&sync, "b1", &f.scope).await;
+    sync.watch("b1", &f.scope).unwrap();
+    sync.idle(None).await.unwrap();
+    let ids_of = |method: &str| -> Vec<Value> {
+        f.box1.calls.borrow().iter().filter(|call| call.method == method).map(|call| call.params["watchId"].clone()).collect()
+    };
+    let watched = ids_of("fs.watch");
+    assert!(!watched.is_empty());
+    f.box1.set_connected(false);
+    rt::promise::tick().await;
+    assert_eq!(ids_of("fs.unwatch"), watched);
+    sync.close().await.unwrap();
+}
+
 /// a turn mark whose end never came stops holding the idle flush once it is older than turnMarkMaxMs
 #[rt::test]
 async fn lost_turn_mark_expires() {
@@ -709,6 +728,33 @@ async fn unreadable_host_is_no_deletion() {
     rm(&join(&[&commands, "ship.md"]));
     ensure(&sync, "b1", &f.scope).await;
     assert!(!exists(&join(&[&box_home, "commands", "ship.md"])));
+    sync.close().await.unwrap();
+}
+
+/// a box dir closed to its agent is left as it is and never taken for a deletion; the other dirs still sync
+#[rt::test]
+async fn closed_box_dir_is_no_deletion() {
+    let f = fixture();
+    let warned = warnings();
+    let logger = warned.clone();
+    let sync = f.make_with(|options| options.logger = Some(logger));
+    ensure(&sync, "b1", &f.scope).await;
+    let commands = join(&[&f.system, "commands"]);
+    let (request, denied) = (f.box1.request.borrow().clone(), commands.clone());
+    f.box1.request.replace(Rc::new(move |method, params, options| {
+        if method == "fs.readdir" && params["path"] == *denied {
+            return Box::pin(async { Err(rt::Error::new("permission denied").with_code("EACCES")) });
+        }
+        request(method, params, options)
+    }));
+    put(&join(&[&commands, "sub", "new.md"]), "New.\n");
+    let skill = join(&[&f.system, "skills", "review", "SKILL.md"]);
+    put(&f.box1.local(&skill), "Changed in the box.\n");
+    ensure(&sync, "b1", &f.scope).await;
+    sync.turn_ended("b1", "t1").await.unwrap();
+    assert_eq!(paths_of(&f.pending_set()), [skill]);
+    assert!(!exists(&f.on_box1(&[&commands, "sub"])));
+    assert!(warned.0.borrow().iter().any(|line| line.contains("closed to orq-agent")));
     sync.close().await.unwrap();
 }
 

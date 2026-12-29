@@ -769,7 +769,7 @@ impl BoxConfigSyncService {
     }
 
     fn on_box_status(&self, runtime: &Rc<Runtime>, connection: &Connection, connected: bool) {
-        runtime.box_watches.borrow_mut().clear();
+        Self::end_box_watches(runtime, connection);
         // What this connection learned about the box (its links, its orq-agent) is checked again.
         runtime.box_tops.borrow_mut().clear();
         runtime.no_tar.set(false);
@@ -813,15 +813,20 @@ impl BoxConfigSyncService {
         }
         runtime.host_targets.borrow_mut().clear();
         runtime.host_dirs.borrow_mut().clear();
+        if let Some(connection) = connection {
+            Self::end_box_watches(runtime, &connection);
+        }
+    }
+
+    /// Asked also while the link is down: a connection that replays watches on the next link forgets these at once.
+    fn end_box_watches(runtime: &Runtime, connection: &Connection) {
         let watches = std::mem::take(&mut *runtime.box_watches.borrow_mut());
-        if let Some(connection) = connection.filter(|connection| connection.connected()) {
-            for watch_id in watches.into_keys() {
-                let connection = connection.clone();
-                rt::spawn(async move {
-                    let _ = connection.request(box_methods::FsUnwatch, BoxFsUnwatchParams { watch_id }, BoxRequestOptions::default()).await;
-                })
-                .detach();
-            }
+        for watch_id in watches.into_keys() {
+            let connection = connection.clone();
+            rt::spawn(async move {
+                let _ = connection.request(box_methods::FsUnwatch, BoxFsUnwatchParams { watch_id }, BoxRequestOptions::default()).await;
+            })
+            .detach();
         }
     }
 
@@ -1252,24 +1257,33 @@ impl BoxConfigSyncService {
         // Box side (`Host` mode: the baseline stands for it).
         let mut in_box: Option<IndexMap<String, BoxFile>> = None;
         let mut box_dirs: IndexSet<String> = IndexSet::new();
+        // Box paths its agent may not read: nothing at or below them is sent, deleted, collected or recorded.
+        let mut closed: IndexSet<String> = IndexSet::new();
         match mode {
             PassMode::Full => {
                 let starts: Vec<String> = rule.include.iter().filter(|top| !links.contains_key(*top)).map(|top| format!("{}/{top}", root.root)).collect();
                 let tree = walk_box(&**connection, &starts, &|path, _| accept(path), signal).await?;
                 in_box = Some(tree.files);
                 box_dirs = tree.dirs;
+                closed = tree.closed;
             }
             PassMode::Paths(_) => {
                 let mut files = IndexMap::new();
                 for path in &check_paths {
                     if accept(path) {
-                        files.extend(walk_box(&**connection, std::slice::from_ref(path), &|path, _| accept(path), signal).await?.files);
+                        let tree = walk_box(&**connection, std::slice::from_ref(path), &|path, _| accept(path), signal).await?;
+                        files.extend(tree.files);
+                        closed.extend(tree.closed);
                     }
                 }
                 in_box = Some(files);
             }
             PassMode::Host => {}
         }
+        if !closed.is_empty() {
+            self.warn(format!("box sync ({}): {} box path(s) are closed to orq-agent; nothing is synced there", runtime.box_id, closed.len()));
+        }
+        let is_box_closed = |path: &str| closed.iter().any(|dir| is_inside_path(path, dir));
 
         // Candidates.
         let mut candidates: IndexSet<String> = host.keys().cloned().collect();
@@ -1389,7 +1403,7 @@ impl BoxConfigSyncService {
         let mut sorted: Vec<String> = candidates.into_iter().collect();
         rt::sort::sort(&mut sorted);
         for path in sorted {
-            if !accept(&path) || is_unreadable(&unreadable, &root.root, &path) {
+            if !accept(&path) || is_unreadable(&unreadable, &root.root, &path) || is_box_closed(&path) {
                 continue;
             }
             let on_host = host.contains_key(&path);
@@ -1488,7 +1502,8 @@ impl BoxConfigSyncService {
         .await?;
         if matches!(mode, PassMode::Full) {
             // Not in CLI-managed trees: the box CLI's own layout there stands (files sent make their dirs).
-            let missing: Vec<&String> = host_dirs.iter().filter(|dir| !box_dirs.contains(*dir) && !rule.host_only(&rel(dir))).collect();
+            let is_missing = |dir: &&String| !box_dirs.contains(*dir) && !is_box_closed(dir) && !rule.host_only(&rel(dir));
+            let missing: Vec<&String> = host_dirs.iter().filter(is_missing).collect();
             for_each_limited(&missing, PUSH_CONCURRENCY, async |dir: &&String| {
                 let params = BoxFsMkdirParams { path: box_path_of(&**connection, dir)?, recursive: Some(true), ..Default::default() };
                 connection.request(box_methods::FsMkdir, params, BoxRequestOptions::default()).await
