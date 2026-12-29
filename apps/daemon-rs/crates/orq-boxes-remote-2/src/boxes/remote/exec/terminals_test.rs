@@ -607,10 +607,11 @@ async fn a_terminal_that_could_not_be_rejoined_while_the_link_stayed_up_is_tried
         }
         exec(spec)
     }));
-    let rejoin = r.connection.next_exec(|spec| spec.detach.is_some());
-    let failed_at = now_ms();
+    let attempt = r.connection.next_exec(|spec| spec.detach.is_some());
     // Detached with prefix-d.
     r.connection.proc(&id).unwrap().exit(Some(0), None);
+    attempt.await;
+    let (rejoin, failed_at) = (r.connection.next_exec(|spec| spec.detach.is_some()), now_ms());
     assert_eq!(rejoin.await.detach, Some(BoxDetachSpec { proc_id: id.clone(), buffer_bytes: None }));
     assert_eq!(now_ms() - failed_at, 30_000);
     assert_eq!(r.sessions.get(&id).unwrap().status, SessionStatus::Running);
