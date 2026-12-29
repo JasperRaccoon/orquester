@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { after, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import type { SessionProfileItemDraft } from "@orquester/api";
+import type { SecretEntryDraft, SessionProfileItemDraft } from "@orquester/api";
 import { sessionProfileDeletedFile, sessionProfileDir, sessionProfileSourcesDir } from "@orquester/config";
 import { SessionProfileError } from "./errors.ts";
 import { profileLayout } from "./layout.ts";
@@ -214,6 +214,23 @@ describe("SessionProfileStore — managed profiles", () => {
     assert.deepEqual(names, ["Indexer", "Indexer copy"]);
   });
 
+  it("an import leaves out a skill's and a plugin's .git, whose config can hold a token", async () => {
+    const { store } = await setup();
+    await store.create({ name: "P" });
+    const skill = (await store.createItem("id-1", "1", SKILL)).itemId;
+    const plugin = (await store.createItem("id-1", "2", { kind: "plugin", agents: ["claude"], plugin: { name: "p" } })).itemId;
+    const { dir, manifest, items } = await store.read("id-1");
+    const trees = (profile: string) => [profileLayout(profile).skillDir(skill), profileLayout(profile).pluginCacheDir(plugin)];
+    for (const tree of trees(dir)) {
+      await mkdir(join(tree, ".git"), { recursive: true });
+      await writeFile(join(tree, ".git", "config"), "url = https://token@example.invalid/x.git\n");
+      await writeFile(join(tree, "notes.md"), "n\n");
+    }
+    const imported = await store.createFromExport(dir, { manifest, items });
+    const entries = await Promise.all(trees(imported.dir).map(async (tree) => (await readdir(tree)).sort()));
+    assert.deepEqual(entries, [["SKILL.md", "notes.md"], ["notes.md"]]);
+  });
+
   it("no user read of a managed profile answers anything but 404 (instructions, items, preparation)", async () => {
     const { store, service } = await setup();
     await store.ensureManaged(SPEC);
@@ -275,7 +292,15 @@ describe("SessionProfileStore — items", () => {
       }),
       "INVALID_ITEM"
     );
-    await store.deleteItem("id-1", itemId, "3");
+    // A key every JavaScript object has a member for is like any other.
+    const inherited = (entry: SecretEntryDraft): SessionProfileItemDraft => ({
+      kind: "mcp",
+      mcp: { name: "github", transport: "stdio", command: "gh-mcp", env: [entry] }
+    });
+    await rejects(store.updateItem("id-1", itemId, "3", inherited({ key: "constructor", keep: true })), "INVALID_ITEM");
+    await store.updateItem("id-1", itemId, "3", inherited({ key: "constructor", value: "c" }));
+    assert.deepEqual(JSON.parse(await readFile(layout.secrets, "utf8")).items[itemId], { env: { constructor: "c" } });
+    await store.deleteItem("id-1", itemId, "4");
     assert.deepEqual(JSON.parse(await readFile(layout.secrets, "utf8")).items, {});
   });
 

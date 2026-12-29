@@ -8,7 +8,7 @@ use orq_session_profiles_1::session_profiles::store::{CreateStoredProfileInput, 
 use rt::fs::{self, MkdirOptions, RmOptions};
 use rt::json::{self, Value, with};
 use rt::path::join;
-use rt::testing::{TempDir, read_json, temp_dir};
+use rt::testing::{TempDir, read_json, temp_dir, write};
 use serde_json::json;
 use std::cell::{Cell, RefCell};
 
@@ -280,6 +280,27 @@ async fn an_imported_profile_keeps_the_name_of_a_managed_one() {
     }
 }
 
+/// an import leaves out a skill's and a plugin's .git, whose config can hold a token
+#[rt::test]
+async fn an_import_leaves_out_a_skills_and_a_plugins_git_directory() {
+    let h = setup().await;
+    h.create("P").await;
+    let skill_id = h.add("1", skill()).await;
+    let plugin_id = h.add("2", json!({ "kind": "plugin", "agents": ["claude"], "plugin": { "name": "p" } })).await;
+    let StoredSessionProfile { dir, manifest, items, .. } = h.store.read("id-1").await.unwrap();
+    let trees = |profile: &str| [profile_layout(profile).skill_dir(&skill_id), profile_layout(profile).plugin_cache_dir(&plugin_id)];
+    for tree in trees(&dir) {
+        write(&join(&[&tree, ".git/config"]), "url = https://token@example.invalid/x.git\n");
+        write(&join(&[&tree, "notes.md"]), "n\n");
+    }
+    let imported = h.store.create_from_export(&dir, &SessionProfileManifestFile { manifest, items }).await.unwrap();
+    let [skill_tree, plugin_tree] = trees(&imported.dir);
+    let mut files = fs::readdir(&skill_tree).await.unwrap();
+    files.sort();
+    assert_eq!(files, ["SKILL.md", "notes.md"]);
+    assert_eq!(fs::readdir(&plugin_tree).await.unwrap(), ["notes.md"]);
+}
+
 /// no user read of a managed profile answers anything but 404 (instructions, items, preparation)
 #[rt::test]
 async fn no_user_read_of_a_managed_profile_answers_anything_but_404() {
@@ -339,7 +360,13 @@ async fn stores_mcp_secret_values_only_in_the_secrets_file() {
     assert_eq!(read_json(&layout.secrets)["items"][&item_id], json!({ "env": { "GITHUB_TOKEN": "ghp_SECRET_VALUE" } }));
     let unknown = draft(mcp_with_env(json!({ "key": "NEW", "keep": true })));
     refused(h.store.update_item("id-1", &item_id, "3", unknown).await, "INVALID_ITEM");
-    h.store.delete_item("id-1", &item_id, "3").await.unwrap();
+    // A key every JavaScript object has a member for is like any other.
+    let kept = draft(mcp_with_env(json!({ "key": "constructor", "keep": true })));
+    refused(h.store.update_item("id-1", &item_id, "3", kept).await, "INVALID_ITEM");
+    let set = draft(mcp_with_env(json!({ "key": "constructor", "value": "c" })));
+    h.store.update_item("id-1", &item_id, "3", set).await.unwrap();
+    assert_eq!(read_json(&layout.secrets)["items"][&item_id], json!({ "env": { "constructor": "c" } }));
+    h.store.delete_item("id-1", &item_id, "4").await.unwrap();
     assert_eq!(read_json(&layout.secrets)["items"], json!({}));
 }
 

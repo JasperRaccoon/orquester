@@ -763,18 +763,19 @@ export class SessionProfileStore {
       await this.materialize(id, async (tmp) => {
         const target = profileLayout(tmp);
         const from = profileLayout(dir);
-        const copy = async (src: string, dest: string): Promise<void> => {
+        const copy = async (src: string, dest: string, tree: (src: string, dest: string) => Promise<unknown>): Promise<void> => {
           if (!(await lexists(src))) return;
           await mkdir(join(dest, ".."), { recursive: true, mode: PROFILE_DIR_MODE });
-          await copyTree(src, dest, { refuseSymlinks: true });
+          await tree(src, dest);
         };
-        await copy(from.instructions, target.instructions);
+        const file = (src: string, dest: string) => copyTree(src, dest, { refuseSymlinks: true });
+        await copy(from.instructions, target.instructions, file);
         for (const entry of source.items) {
           if (!entry.ok) continue;
           const { record } = entry;
-          if (record.kind === "skill") await copy(from.skillDir(record.id), target.skillDir(record.id));
-          else if (record.kind === "command") await copy(from.commandFile(record.id), target.commandFile(record.id));
-          else if (record.kind === "plugin") await copy(from.pluginCacheDir(record.id), target.pluginCacheDir(record.id));
+          if (record.kind === "skill") await copy(from.skillDir(record.id), target.skillDir(record.id), copyItemTree);
+          else if (record.kind === "command") await copy(from.commandFile(record.id), target.commandFile(record.id), file);
+          else if (record.kind === "plugin") await copy(from.pluginCacheDir(record.id), target.pluginCacheDir(record.id), copyItemTree);
         }
         await normalizeProfileModes(tmp);
         // An export never brings Orquester's own marks: the result is the user's profile, with
@@ -1469,21 +1470,19 @@ function applySecretDrafts(
   current: Record<string, string> | undefined,
   field: "env" | "headers"
 ): { keys: string[]; values: Record<string, string> } {
-  const keys: string[] = [];
-  const values: Record<string, string> = {};
+  const values = new Map<string, string>();
   for (const entry of drafts ?? []) {
     if (entry.key === "" || hasControlChars(entry.key) || entry.key.length > 256) throw errors.invalidItem(`${field} has an invalid key.`);
-    if (entry.key in values) throw errors.invalidItem(`${field} names the key "${entry.key}" twice.`);
+    if (values.has(entry.key)) throw errors.invalidItem(`${field} names the key "${entry.key}" twice.`);
     if ("value" in entry) {
-      values[entry.key] = entry.value;
+      values.set(entry.key, entry.value);
     } else {
-      const kept = current?.[entry.key];
+      const kept = current !== undefined && Object.hasOwn(current, entry.key) ? current[entry.key] : undefined;
       if (kept === undefined) throw errors.invalidItem(`${field} ${entry.key}: there is no stored value to keep; enter one.`);
-      values[entry.key] = kept;
+      values.set(entry.key, kept);
     }
-    keys.push(entry.key);
   }
-  return { keys, values };
+  return { keys: [...values.keys()], values: Object.fromEntries(values) };
 }
 
 function validateHookDraft(draft: HookDraft, agent: SessionProfileAgentId): HookDraft {

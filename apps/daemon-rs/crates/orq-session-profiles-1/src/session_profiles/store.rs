@@ -26,7 +26,6 @@ use orq_agent_profile_infra_1::agent_profile::infra::fs_write::{
     ProfileWriteOptions, read_text_if_exists, write_profile_file, write_profile_file_verified,
 };
 use orq_agent_profile_infra_1::agent_profile::infra::markdown_items::read_skill_files;
-use orq_agent_profile_infra_1::agent_profile::infra::names::is_inherited_key;
 use orq_agent_profile_infra_1::agent_profile::infra::tree::{CopyEntryOptions, CopyTreeOptions, SymlinkPolicy, copy_entry, copy_tree, is_missing};
 use orq_api_5::api_pkg::{
     CreateSessionProfileRequest, HookDraft, McpServerDraft, McpTransport, PROFILE_HOOK_EVENTS, SESSION_PROFILE_DESCRIPTION_MAX,
@@ -1177,19 +1176,23 @@ impl SessionProfileStore {
         file.manifest.updated_at = now;
         let build = async |tmp: &str| {
             let (from, target) = (profile_layout(dir), profile_layout(tmp));
-            let copy = async |src: String, dest: String| {
+            let copy_file = async |src: String, dest: String| {
+                make_dir(&join(&[&dest, ".."])).await?;
+                copy_if_there(&src, &dest).await
+            };
+            let copy_dir = async |src: String, dest: String| {
                 if !fs::lexists(&src).await {
                     return Ok(());
                 }
                 make_dir(&join(&[&dest, ".."])).await?;
-                copy_tree(&src, &dest, COPY_REFUSING_SYMLINKS).await.map(drop)
+                copy_item_tree(&src, &dest).await
             };
-            copy(from.instructions.clone(), target.instructions.clone()).await?;
+            copy_file(from.instructions.clone(), target.instructions.clone()).await?;
             for SessionProfileItemRecord { id, body, .. } in file.items.iter().filter_map(SessionProfileItemEntry::record) {
                 match body {
-                    SessionProfileItemRecordBody::Skill => copy(from.skill_dir(id), target.skill_dir(id)).await?,
-                    SessionProfileItemRecordBody::Command => copy(from.command_file(id), target.command_file(id)).await?,
-                    SessionProfileItemRecordBody::Plugin { .. } => copy(from.plugin_cache_dir(id), target.plugin_cache_dir(id)).await?,
+                    SessionProfileItemRecordBody::Skill => copy_dir(from.skill_dir(id), target.skill_dir(id)).await?,
+                    SessionProfileItemRecordBody::Command => copy_file(from.command_file(id), target.command_file(id)).await?,
+                    SessionProfileItemRecordBody::Plugin { .. } => copy_dir(from.plugin_cache_dir(id), target.plugin_cache_dir(id)).await?,
                     SessionProfileItemRecordBody::Mcp { .. } | SessionProfileItemRecordBody::Hook { .. } => {}
                 }
             }
@@ -1829,8 +1832,7 @@ fn apply_secret_drafts(
         if key.is_empty() || has_control_chars(&key) || str16::len(&key) > 256 {
             return Err(errors::invalid_item(format!("{field} has an invalid key.")).into());
         }
-        // As TS: `key in values` finds an inherited name in an empty object, so a secret of that name is refused.
-        if values.contains_key(&key) || is_inherited_key(&key) {
+        if values.contains_key(&key) {
             return Err(errors::invalid_item(format!("{field} names the key \"{key}\" twice.")).into());
         }
         let value = match entry {
