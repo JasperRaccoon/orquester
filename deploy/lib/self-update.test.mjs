@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, test } from "node:test";
+import { git, gitEnv } from "./git-fixture.mjs";
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), "self-update.sh");
 
@@ -20,26 +21,11 @@ if [ -n "\${STUB_TERM_WRAPPER:-}" ]; then kill -TERM "$PPID"; fi
 exit "$STUB_EXIT"
 `;
 
-const gitEnv = {
-  GIT_AUTHOR_NAME: "t",
-  GIT_AUTHOR_EMAIL: "t@example.invalid",
-  GIT_COMMITTER_NAME: "t",
-  GIT_COMMITTER_EMAIL: "t@example.invalid",
-  GIT_CONFIG_NOSYSTEM: "1",
-  GIT_CONFIG_GLOBAL: "/dev/null"
-};
-
 let root = "";
 let repo = "";
 let stubs = "";
 let requestFile = "";
 let statusFile = "";
-
-function git(cwd, ...args) {
-  const result = spawnSync("git", args, { cwd, encoding: "utf8", env: { ...process.env, ...gitEnv } });
-  assert.equal(result.status, 0, `git ${args.join(" ")}: ${result.stderr}`);
-  return result.stdout.trim();
-}
 
 function update(env = {}) {
   const result = spawnSync("bash", [SCRIPT], {

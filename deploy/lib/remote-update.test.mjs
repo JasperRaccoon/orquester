@@ -29,6 +29,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, test } from "node:test";
+import { git, gitEnv } from "./git-fixture.mjs";
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), "remote-update.sh");
 const OURS = readFileSync(SCRIPT, "utf8");
@@ -98,21 +99,6 @@ let previous = "";
 let proc = "";
 let stubs = "";
 let work = "";
-
-const gitEnv = {
-  GIT_AUTHOR_NAME: "t",
-  GIT_AUTHOR_EMAIL: "t@example.invalid",
-  GIT_COMMITTER_NAME: "t",
-  GIT_COMMITTER_EMAIL: "t@example.invalid",
-  GIT_CONFIG_NOSYSTEM: "1",
-  GIT_CONFIG_GLOBAL: "/dev/null"
-};
-
-function git(cwd, ...args) {
-  const result = spawnSync("git", args, { cwd, encoding: "utf8", env: { ...process.env, ...gitEnv } });
-  assert.equal(result.status, 0, `git ${args.join(" ")}: ${result.stderr}`);
-  return result.stdout.trim();
-}
 
 /** Commit a release whose daemon is healthy or not (plus `files`), push it to origin main; returns its sha. */
 function release(health, version, files = {}) {
