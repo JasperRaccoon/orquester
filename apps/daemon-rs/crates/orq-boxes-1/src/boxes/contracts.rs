@@ -651,7 +651,7 @@ pub struct AgentTokenGrant {
     pub extra: Option<IndexMap<String, String>>,
 }
 
-/// What [`AgentTokenBroker::get_token`] is asked. TS declares it in `boxes/broker/broker.ts` too, which re-exports it.
+/// What [`AgentTokenBroker::get_token`] is asked.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentTokenRequest {

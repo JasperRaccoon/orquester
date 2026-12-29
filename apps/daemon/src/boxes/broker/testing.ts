@@ -46,6 +46,16 @@ export class FakeFiles implements CredentialFiles {
   /** Another process (a host CLI, the refresher) rewrote the file. */
   write(path: string, text: string): void {
     this.texts.set(path, text);
+    this.notify(path);
+  }
+
+  /** The CLI is done with its refresh, or gave it up. */
+  releaseLock(path: string): void {
+    this.lockAges.delete(path);
+    this.notify(path);
+  }
+
+  private notify(path: string): void {
     for (const listener of [...(this.watchers.get(path) ?? [])]) listener();
   }
 }

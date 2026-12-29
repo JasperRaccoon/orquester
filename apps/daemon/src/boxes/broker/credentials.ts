@@ -14,21 +14,12 @@ import { basename, dirname, join } from "node:path";
 import type { BoxLendAgent } from "@orquester/api";
 
 import { decodeJwtPayload, grokAuthEntry } from "../../agent-account-identity.ts";
-import { assertOwnedAccountHome } from "../../agent-account-paths.ts";
+import { assertOwnedAccountHome, CREDENTIAL_FILENAME } from "../../agent-account-paths.ts";
 import type { AgentTokenGrant, BoxAgentId, BoxConnection } from "../contracts.ts";
-
-/** The file each CLI keeps its login in, inside the account home (`agent-accounts.ts`). */
-export const CREDENTIAL_FILENAME: Readonly<Record<BoxAgentId, string>> = {
-  claude: ".credentials.json",
-  codex: "auth.json",
-  grok: "auth.json"
-};
 
 export function credentialPath(home: string, agent: BoxAgentId): string {
   return join(home, CREDENTIAL_FILENAME[agent]);
 }
-
-export { CLAUDE_REFRESH_LOCK_STALE_MS, claudeRefreshLockPaths } from "../../agent-account-refresh.ts";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -230,9 +221,11 @@ export async function readOwnBoxFile(connection: BoxConnection, path: string): P
     const stats = await connection.request("fs.stat", { path, followSymlinks: false });
     if (stats === null) return null;
     if (stats.kind !== "file" || stats.size > MAX_OWN_FILE_BYTES) return NOT_OURS;
+    // The box can swap or grow the file after the stat, so the read is bounded too: one byte past the limit tells.
     const chunks: Buffer[] = [];
-    for await (const chunk of await connection.readFile(path)) chunks.push(Buffer.from(chunk as Uint8Array));
-    return Buffer.concat(chunks).toString("utf8");
+    for await (const chunk of await connection.readFile(path, { length: MAX_OWN_FILE_BYTES + 1 })) chunks.push(Buffer.from(chunk as Uint8Array));
+    const bytes = Buffer.concat(chunks);
+    return bytes.length > MAX_OWN_FILE_BYTES ? NOT_OURS : bytes.toString("utf8");
   } catch (error) {
     if (!connection.connected) throw error;
     return NOT_OURS;
@@ -248,8 +241,8 @@ export interface CredentialFiles {
   /** Milliseconds since the newest of `paths` was modified; null when none exists. */
   ageOfNewest(paths: string[]): Promise<number | null>;
   /**
-   * Calls `onChange` whenever `path` is created, rewritten or replaced by a rename (the CLIs and
-   * the daemon refresher do both). Returns the unsubscribe function.
+   * Calls `onChange` whenever `path` is created, removed, rewritten or replaced by a rename (the
+   * CLIs and the daemon refresher do both). Returns the unsubscribe function.
    */
   watch(path: string, onChange: () => void): () => void;
 }

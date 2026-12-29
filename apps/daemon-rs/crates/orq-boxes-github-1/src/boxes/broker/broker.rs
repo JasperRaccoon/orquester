@@ -23,8 +23,8 @@
 //!    last 5 minutes, so the two never post the same refresh token. Below the floor a token with over 5 minutes left that is not the
 //!    rejected one is returned; with none, the daemon refreshes anyway (the box fails without a renewal, and a CLI racing it adopts
 //!    the file it writes). A Claude CLI holding its refresh lock is renewing right now: no daemon refresh then, and with no usable
-//!    token the request waits (the credential file is watched for the CLI's rewrite, the holder set for the session ending, then the
-//!    daemon refreshes) until the request's signal ends the wait.
+//!    token the request waits (the credential file is watched for the CLI's rewrite; the lock for its release or going stale, and the
+//!    holder set for the session ending, after which the daemon refreshes) until the request's signal ends the wait.
 //!
 //! `AgentTokenBroker::get_lent_token` is the same loop with its own step 1: the account is lent to the box
 //! (`is_account_lent`) rather than used by a launch in it. Only the host-side lend keeper calls it, and it takes no rejected token, so
@@ -32,24 +32,23 @@
 //!
 //! The per-CLI facts were checked live. Nothing here logs
 //! a token; errors name codes and accounts only.
-use super::credentials::{CLAUDE_REFRESH_LOCK_STALE_MS, CredentialFiles, claude_refresh_lock_paths, credential_path, grant_from_credentials};
+use super::credentials::{CredentialFiles, credential_path, grant_from_credentials};
 use async_trait::async_trait;
 use indexmap::{IndexMap, IndexSet};
 use orq_api_5::api_pkg::{BoxLendAgent, SYSTEM_ACCOUNT_ID};
-use orq_boxes_1::boxes::contracts::{AgentTokenBroker, AgentTokenGrant, BoxAgentId, BoxRegistry, LentTokenRequest, ProjectLocation};
+use orq_boxes_1::boxes::contracts::{AgentTokenBroker, AgentTokenGrant, AgentTokenRequest, BoxAgentId, BoxRegistry, LentTokenRequest, ProjectLocation};
 use orq_config_3::config_pkg::StoredBox;
 use orq_root_4::agent_account_paths::AgentAccountError;
-use orq_root_4::agent_account_refresh::HELD_REFRESH_FLOOR_MS;
+use orq_root_4::agent_account_refresh::{CLAUDE_REFRESH_LOCK_STALE_MS, HELD_REFRESH_FLOOR_MS, claude_refresh_lock_paths};
 use orq_root_4::agent_accounts::{AccountRefreshOutcome, AgentAccountsService, ManagedAgent, RefreshNowOptions};
 use rt::abort::AbortSignal;
 use rt::events::Subscription;
+use rt::time::set_timeout;
 use rt::{Deferred, ErrorClass, Promise, Result, json, str16};
 use serde_json::{Map, Value};
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-
-pub use orq_boxes_1::boxes::contracts::AgentTokenRequest;
 
 /// The default life a token must have left when it is handed out (the box restarts or re-asks before it runs out).
 pub const DEFAULT_MIN_VALID_SECONDS: i64 = 45 * 60;
@@ -369,19 +368,12 @@ impl Broker {
         Ok(self.deps.files.read(path).await?.and_then(|text| grant_from_credentials(agent, &text)))
     }
 
-    /// Step 4's rule: may the daemon spend the refresh token while a host-local session holds the account? Never while a
-    /// Claude CLI holds its refresh lock, and (while the box can still use the current token: `usable`) only above the floor.
-    async fn may_refresh_held(&self, agent: BoxAgentId, home: &str, grant: Option<&AgentTokenGrant>, usable: bool) -> bool {
-        if usable && grant.and_then(|grant| grant.expires_at).is_none_or(|at| self.life_left(at) <= HELD_REFRESH_FLOOR_MS) {
-            return false;
+    /// Milliseconds until the refresh lock a Claude CLI holds goes stale; 0 when none is held. While it is held the CLI is refreshing.
+    async fn refresh_lock_left(&self, lock_paths: &[String]) -> i64 {
+        if lock_paths.is_empty() {
+            return 0;
         }
-        if agent == BoxAgentId::Claude {
-            let lock_age = self.deps.files.age_of_newest(&claude_refresh_lock_paths(home)).await;
-            if lock_age.is_some_and(|age| age < CLAUDE_REFRESH_LOCK_STALE_MS) {
-                return false; // the CLI is refreshing right now
-            }
-        }
-        true
+        self.deps.files.age_of_newest(lock_paths).await.map_or(0, |age| (CLAUDE_REFRESH_LOCK_STALE_MS - age).max(0))
     }
 
     /// Steps 2 to 4, for a request already authorized. Runs to its end whether or not the caller still waits.
@@ -397,17 +389,21 @@ impl Broker {
                 return Err(error);
             }
             let path = credential_path(&home, *agent);
+            let lock_paths = if *agent == BoxAgentId::Claude { claude_refresh_lock_paths(&home) } else { Vec::new() };
 
-            // Subscribed before the first read, so a rewrite or a session ending between a read and the wait still wakes it.
+            // Subscribed before the first read, so a rewrite, a released lock or a session ending between a read and the wait
+            // still wakes it.
             let change = Rc::new(ChangeLatch::default());
             let fire = || {
                 let change = change.clone();
                 Rc::new(move || change.fire()) as Rc<dyn Fn()>
             };
-            let watch = broker.deps.files.watch(&path, fire());
+            let watches: Vec<_> = std::iter::once(&path).chain(&lock_paths).map(|watched| broker.deps.files.watch(watched, fire())).collect();
             let sessions = (broker.deps.on_sessions_changed)(fire());
-            let result = broker.issue_loop(&request, &signal, &home, &path, &change).await;
-            watch.off();
+            let result = broker.issue_loop(&request, &signal, &path, &lock_paths, &change).await;
+            for watch in watches {
+                watch.off();
+            }
             sessions.off();
             result
         })
@@ -417,9 +413,9 @@ impl Broker {
         self: &Rc<Self>,
         request: &ParsedTokenRequest,
         signal: &AbortSignal,
-        home: &str,
         path: &str,
-        change: &ChangeLatch,
+        lock_paths: &[String],
+        change: &Rc<ChangeLatch>,
     ) -> Result<AgentTokenGrant> {
         let ParsedTokenRequest { agent, account_id, .. } = request;
         let min_valid_ms = request.min_valid_seconds * 1000.0;
@@ -444,7 +440,14 @@ impl Broker {
                     return Ok(grant.clone());
                 }
             }
-            if !held || self.may_refresh_held(*agent, home, grant.as_ref(), grant.as_ref().is_some_and(still_usable)).await {
+            // Step 4: while a host-local session holds the account and the box can still use the current token, only above the
+            // floor; and never while a Claude CLI holds its refresh lock.
+            let left_to_holder = held
+                && grant
+                    .as_ref()
+                    .is_some_and(|grant| still_usable(grant) && grant.expires_at.is_none_or(|at| self.life_left(at) <= HELD_REFRESH_FLOOR_MS));
+            let lock_left = if held && !left_to_holder { self.refresh_lock_left(lock_paths).await } else { 0 };
+            if !left_to_holder && lock_left == 0 {
                 let outcome = self.refresh_once(*agent, account_id, held).await?;
                 match outcome {
                     AccountRefreshOutcome::Refreshed => {
@@ -489,7 +492,16 @@ impl Broker {
             if let Some(grant) = grant.filter(still_usable) {
                 return Ok(grant);
             }
-            if change.wait(signal).await.is_err() {
+            // A crashed CLI never releases its lock: the wait ends when the lock goes stale, too.
+            let stale = (lock_left > 0).then(|| {
+                let change = change.clone();
+                set_timeout(lock_left, move || change.fire())
+            });
+            let woken = change.wait(signal).await;
+            if let Some(stale) = stale {
+                stale.clear();
+            }
+            if woken.is_err() {
                 return wait_timeout();
             }
         }

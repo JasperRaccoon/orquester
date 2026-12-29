@@ -6,12 +6,14 @@
 //!
 //! A grant is always built field by field from the parsed file, never by spreading or copying a parsed object, so a refresh token or
 //! an id token can never ride along.
+use super::broker::managed_agent;
 use async_trait::async_trait;
 use indexmap::IndexMap;
 use orq_api_5::api_pkg::{BoxFsKind, BoxFsStatParams, BoxLendAgent, box_methods};
 use orq_boxes_1::boxes::contracts::{AgentTokenGrant, BoxAgentId, BoxConnection, BoxConnectionExt, BoxReadFileOptions, BoxRequestOptions};
 use orq_root_4::agent_account_identity::{decode_jwt_payload, grok_auth_entry};
-use orq_root_4::agent_account_paths::assert_owned_account_home;
+use orq_root_4::agent_account_paths::{assert_owned_account_home, credential_filename};
+use orq_root_4::agent_accounts::ManagedAgent;
 use rt::events::Subscription;
 use rt::fs::{self, WatchOptions};
 use rt::path::{basename, dirname};
@@ -20,32 +22,9 @@ use serde::Serialize;
 use serde_json::{Map, Value, json};
 use std::rc::Rc;
 
-pub use orq_root_4::agent_account_refresh::{CLAUDE_REFRESH_LOCK_STALE_MS, claude_refresh_lock_paths};
-
-/// [`CREDENTIAL_FILENAME`]'s type: TS `Record<BoxAgentId, string>`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct CredentialFilename {
-    pub claude: &'static str,
-    pub codex: &'static str,
-    pub grok: &'static str,
-}
-impl CredentialFilename {
-    /// `CREDENTIAL_FILENAME[agent]`.
-    pub const fn get(&self, agent: BoxAgentId) -> &'static str {
-        match agent {
-            BoxAgentId::Claude => self.claude,
-            BoxAgentId::Codex => self.codex,
-            BoxAgentId::Grok => self.grok,
-        }
-    }
-}
-
-/// The file each CLI keeps its login in, inside the account home (`agent_accounts.rs`).
-pub const CREDENTIAL_FILENAME: CredentialFilename = CredentialFilename { claude: ".credentials.json", codex: "auth.json", grok: "auth.json" };
-
 /// The agent's credential file in an account home.
 pub fn credential_path(home: &str, agent: BoxAgentId) -> String {
-    rt::path::join(&[home, CREDENTIAL_FILENAME.get(agent)])
+    rt::path::join(&[home, credential_filename(managed_agent(agent))])
 }
 
 fn non_empty_string(value: Option<&Value>) -> Option<&str> {
@@ -217,8 +196,8 @@ pub struct BoxLoginFile {
 /// A lent login: the file name inside the account home, and what it holds (no refresh token, no real id token).
 pub fn box_login_file(agent: BoxLendAgent, grant: &AgentTokenGrant, now: i64) -> BoxLoginFile {
     let (filename, login) = match agent {
-        BoxLendAgent::Claude => (CREDENTIAL_FILENAME.claude, json::stringify(&claude_box_credentials(grant, now))),
-        BoxLendAgent::Codex => (CREDENTIAL_FILENAME.codex, json::stringify(&codex_box_auth(grant, now))),
+        BoxLendAgent::Claude => (credential_filename(ManagedAgent::Claude), json::stringify(&claude_box_credentials(grant, now))),
+        BoxLendAgent::Codex => (credential_filename(ManagedAgent::Codex), json::stringify(&codex_box_auth(grant, now))),
     };
     BoxLoginFile { filename, content: format!("{login}\n") }
 }
@@ -273,7 +252,12 @@ pub async fn read_own_box_file(connection: &dyn BoxConnection, path: &str) -> Re
         if stats.kind != BoxFsKind::File || stats.size > MAX_OWN_FILE_BYTES {
             return Ok(OwnBoxFile::NotOurs);
         }
-        let bytes = connection.read_file(path, BoxReadFileOptions::default()).await?.collect_bytes().await?;
+        // The box can swap or grow the file after the stat, so the read is bounded too: one byte past the limit tells.
+        let bounded = BoxReadFileOptions { length: Some(MAX_OWN_FILE_BYTES + 1), ..Default::default() };
+        let bytes = connection.read_file(path, bounded).await?.collect_bytes().await?;
+        if bytes.len() as i64 > MAX_OWN_FILE_BYTES {
+            return Ok(OwnBoxFile::NotOurs);
+        }
         Ok(OwnBoxFile::Text(rt::buffer::into_utf8(bytes)))
     };
     match read.await {
@@ -292,8 +276,8 @@ pub trait CredentialFiles {
     async fn read(&self, path: &str) -> Result<Option<String>>;
     /// Whole milliseconds (rounded down) since the newest of `paths` was modified; `None` when none exists.
     async fn age_of_newest(&self, paths: &[String]) -> Option<i64>;
-    /// Calls `on_change` whenever `path` is created, rewritten or replaced by a rename (the CLIs and the daemon refresher do both),
-    /// until the subscription's `off()`; dropping it does not unsubscribe.
+    /// Calls `on_change` whenever `path` is created, removed, rewritten or replaced by a rename (the CLIs and the daemon refresher do
+    /// both), until the subscription's `off()`; dropping it does not unsubscribe.
     fn watch(&self, path: &str, on_change: Rc<dyn Fn()>) -> Subscription;
 }
 
