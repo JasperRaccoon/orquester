@@ -150,6 +150,9 @@ function materialize(list: readonly RegistryEntryDef[]): RegistryDef[] {
   });
 }
 
+/** How long {@link RegistryService.versionDetected} waits for a CLI that does not answer: a hung one holds nothing back. */
+const VERSION_DETECTION_WAIT_MS = 10_000;
+
 /**
  * Owns the catalog of launchable shells, agents, IDEs, file explorers and
  * browsers. Resolves each entry's binary against PATH (and common install
@@ -160,6 +163,8 @@ export class RegistryService {
   private entries = new Map<string, RegistryEntry>();
   /** Runtime defs, keyed by id — retained so an install can re-resolve its bin. */
   private defs = new Map<string, RegistryDef>();
+  /** The version detections `init()` started, by entry. */
+  private readonly detecting = new Map<string, Promise<void>>();
   /** Emits "changed" with the updated RegistryEntry (broadcast to clients). */
   readonly events = new EventEmitter();
 
@@ -183,7 +188,15 @@ export class RegistryService {
     }
     // Detect installed agent versions in the background (cached); each result
     // patches the entry and emits "changed".
-    void this.detectVersions();
+    this.detectVersions();
+  }
+
+  /**
+   * Settles when the detection {@link init} started for this entry is over, whatever it found, or
+   * {@link VERSION_DETECTION_WAIT_MS} after its start; at once when there was none.
+   */
+  versionDetected(id: string): Promise<void> {
+    return this.detecting.get(id) ?? Promise.resolve();
   }
 
   list(): RegistryResponse {
@@ -281,12 +294,19 @@ export class RegistryService {
     this.events.emit("changed", publicEntry(entry));
   }
 
-  private async detectVersions(): Promise<void> {
-    await Promise.all(
-      [...this.entries.values()]
-        .filter((e) => e.kind === "agent" && e.enabled && e.versionFlag)
-        .map((e) => this.detectVersion(e.id))
-    );
+  private detectVersions(): void {
+    this.detecting.clear();
+    for (const { id, kind, enabled, versionFlag } of this.entries.values()) {
+      if (kind !== "agent" || !enabled || !versionFlag) continue;
+      const detection = new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, VERSION_DETECTION_WAIT_MS);
+        void this.detectVersion(id).finally(() => {
+          clearTimeout(timer);
+          resolve();
+        });
+      });
+      this.detecting.set(id, detection);
+    }
   }
 
   private async detectVersion(id: string): Promise<void> {

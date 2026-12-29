@@ -213,8 +213,7 @@ impl RegistryService {
         }
     }
     /// Settles when the detection [`Self::init`] started for this entry is over, whatever it found, or [`VERSION_DETECTION_WAIT_MS`] after
-    /// its start; at once when there was none. TS has no such answer: its boot takes long enough that the versions are known by the time they
-    /// are read, this one's does not.
+    /// its start; at once when there was none.
     pub fn version_detected(&self, id: &str) -> rt::Promise<()> {
         self.detecting.borrow().get(id).cloned().unwrap_or_else(|| rt::Promise::resolved(()))
     }
@@ -398,7 +397,7 @@ impl RegistryService {
     }
 }
 
-/// How long [`RegistryService::version_detected`] waits for a CLI that does not answer: a hung one holds nothing back, as in TS.
+/// How long [`RegistryService::version_detected`] waits for a CLI that does not answer: a hung one holds nothing back.
 const VERSION_DETECTION_WAIT_MS: i64 = 10_000;
 
 /// `entry.resolvedBin`, when it has one.
