@@ -4,7 +4,7 @@ use rusqlite::ffi;
 use rt_core::{Error, Result};
 use std::ffi::{CStr, c_char, c_int};
 
-/// One argument of `run`/`get`/`all`/`iterate`/`bind`.
+/// One argument of `run`/`get`/`all`.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Param {
     /// The next positional (`?`) parameter.

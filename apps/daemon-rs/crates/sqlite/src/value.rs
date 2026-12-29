@@ -17,7 +17,7 @@ pub enum Value {
     Int(i64),
     /// A REAL.
     Real(f64),
-    /// What an INTEGER reads as when safe integers are on; binds as an INTEGER.
+    /// Binds as an INTEGER; never read back.
     BigInt(i64),
     Text(String),
     /// A `Buffer`.

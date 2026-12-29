@@ -210,7 +210,7 @@ Not covered:
 
 **Modules**
 - `rt::zlib` (rt-zlib): `ZlibOptions`, `constants`, `crc32`/`crc32_from`; per mode `create_x`, `x_sync`, async `x` (brotli and zstd: decompression only); `Zlib` {write, flush, end, reset, pipe}.
-- `zip_js`: `open`, `from_buffer`, `from_file`, `from_random_access_reader` → `ZipFile` {read_entry, each_entry, open_read_stream, …}; `Options`, `Entry`, `RandomAccessReader`, file-name, date and extra-field helpers.
+- `zip_js`: `open`, `from_buffer` → `ZipFile` {read_entry, each_entry, open_read_stream, …}; `Options`, `Entry`, file-name and extra-field helpers.
 - `parquet_js`: `async_buffer_from_file`, `cached_async_buffer`, `AsyncBuffer` (also on `Bytes`), `parquet_metadata(_async)`, `parquet_schema`, `parquet_read_objects(ReadOptions)`, `compressors`, `Value`/`Object` (`json_stringify(replacer)`, `to_js_string`).
 
 **Tests** (all pass; vectors recorded from the originals)

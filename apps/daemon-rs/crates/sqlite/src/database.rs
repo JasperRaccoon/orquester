@@ -1,16 +1,15 @@
 //! `Database`.
-use crate::backup::BackupHandle;
 use crate::error::last_error;
 use crate::statement::Statement;
 use crate::{Row, Value};
 use rt_core::{Error, Result, c_string};
 use rusqlite::ffi;
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::ffi::{c_char, c_int};
 use std::path::Path;
 use std::ptr;
-use std::rc::{Rc, Weak};
+use std::rc::Rc;
 
 /// `new Database(path, options)`. `Default` is better-sqlite3's: read-write, created when missing, a 5 s busy timeout.
 #[derive(Clone, Copy, Debug, Default)]
@@ -22,22 +21,8 @@ pub struct Options {
     pub timeout: Option<i64>,
 }
 
-/// How a transaction begins (`fn.deferred()`, `fn.immediate()`, `fn.exclusive()`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub enum Behavior {
-    /// Plain `BEGIN`.
-    #[default]
-    Default,
-    Deferred,
-    Immediate,
-    Exclusive,
-}
-
 /// V8's longest string: the largest value or SQL text a connection takes.
 const MAX_STRING_SIZE: c_int = (1 << 29) - 24;
-
-/// Idle handles `prepare_cached` keeps.
-const POOL_CAPACITY: usize = 128;
 
 /// An open connection. Cloning shares it, as copying the reference does in JavaScript; it closes with
 /// [`Database::close`], or when it and all its statements are dropped.
@@ -48,16 +33,8 @@ struct Inner {
     handle: *mut ffi::sqlite3,
     open: Cell<bool>,
     name: String,
-    memory: bool,
-    readonly: bool,
-    safe_ints: Cell<bool>,
-    /// Live statement iterators.
-    iterators: Cell<usize>,
-    /// Every handle not finalized yet, the pool's included.
+    /// Every handle not finalized yet.
     stmts: RefCell<HashSet<*mut ffi::sqlite3_stmt>>,
-    /// `prepare_cached`'s idle handles by source, unbound and reset.
-    pool: RefCell<HashMap<String, Vec<*mut ffi::sqlite3_stmt>>>,
-    backups: RefCell<Vec<Weak<BackupHandle>>>,
 }
 
 impl Inner {
@@ -65,15 +42,11 @@ impl Inner {
         if !self.open.replace(false) {
             return;
         }
-        self.pool.take();
         // SAFETY: each handle is in the set exactly while it is not finalized, and statements check `open` before using
-        // theirs. With them and the backups gone, `sqlite3_close` cannot be refused.
+        // theirs. With them gone, `sqlite3_close` cannot be refused.
         unsafe {
             for stmt in self.stmts.take() {
                 ffi::sqlite3_finalize(stmt);
-            }
-            for backup in self.backups.take().iter().filter_map(Weak::upgrade) {
-                backup.close();
             }
             ffi::sqlite3_close(self.handle);
         }
@@ -92,12 +65,12 @@ impl std::fmt::Debug for Database {
 }
 
 /// What `String.prototype.trim` strips.
-pub(crate) fn js_trim(s: &str) -> &str {
+fn js_trim(s: &str) -> &str {
     s.trim_matches(|c: char| c == '\u{feff}' || (c.is_whitespace() && c != '\u{85}'))
 }
 
 /// `fs.existsSync(path.dirname(filename))`.
-pub(crate) fn directory_exists(filename: &str) -> bool {
+fn directory_exists(filename: &str) -> bool {
     match Path::new(filename).parent() {
         Some(dir) if dir.as_os_str().is_empty() => Path::new(".").exists(),
         Some(dir) => dir.exists(),
@@ -106,7 +79,7 @@ pub(crate) fn directory_exists(filename: &str) -> bool {
 }
 
 /// Opens a connection and reports extended result codes on it.
-pub(crate) fn open_handle(filename: &str, flags: c_int, max_length: c_int) -> Result<*mut ffi::sqlite3> {
+fn open_handle(filename: &str, flags: c_int) -> Result<*mut ffi::sqlite3> {
     let filename = c_string(filename);
     let mut handle = ptr::null_mut();
     // SAFETY: the arguments outlive the call; a failed open still yields a handle, which holds the error until it is closed.
@@ -117,7 +90,7 @@ pub(crate) fn open_handle(filename: &str, flags: c_int, max_length: c_int) -> Re
             return Err(error);
         }
         ffi::sqlite3_extended_result_codes(handle, 1);
-        ffi::sqlite3_limit(handle, ffi::SQLITE_LIMIT_LENGTH, max_length);
+        ffi::sqlite3_limit(handle, ffi::SQLITE_LIMIT_LENGTH, MAX_STRING_SIZE);
     }
     Ok(handle)
 }
@@ -153,7 +126,6 @@ impl Database {
                 (_, true) => ffi::SQLITE_OPEN_READWRITE,
                 _ => ffi::SQLITE_OPEN_READWRITE | ffi::SQLITE_OPEN_CREATE,
             },
-            MAX_STRING_SIZE,
         )?;
         // SAFETY: `handle` was just opened.
         unsafe {
@@ -165,13 +137,7 @@ impl Database {
             handle,
             open: Cell::new(true),
             name: given.to_owned(),
-            memory,
-            readonly: options.readonly,
-            safe_ints: Cell::new(false),
-            iterators: Cell::new(0),
             stmts: RefCell::default(),
-            pool: RefCell::default(),
-            backups: RefCell::default(),
         })))
     }
 
@@ -188,37 +154,17 @@ impl Database {
         // SAFETY: the handle is used only while the connection is open.
         self.is_open() && unsafe { ffi::sqlite3_get_autocommit(self.0.handle) == 0 }
     }
-    pub fn readonly(&self) -> bool {
-        self.0.readonly
-    }
-    /// Whether it is in memory or a temporary file.
-    pub fn memory(&self) -> bool {
-        self.0.memory
-    }
 
     /// Compiles exactly one statement.
     pub fn prepare(&self, source: &str) -> Result<Statement> {
         self.check_open()?;
         let handle = self.compile(source, ffi::SQLITE_PREPARE_PERSISTENT)?;
-        Ok(Statement::from_handle(self.clone(), handle, source, false, false))
-    }
-
-    /// [`Database::prepare`], reusing what an earlier, now dropped statement of the same source compiled. For SQL that
-    /// is prepared where it is used; a statement kept in a struct gains nothing.
-    pub fn prepare_cached(&self, source: &str) -> Result<Statement> {
-        self.check_open()?;
-        let pooled = self.0.pool.borrow_mut().get_mut(source).and_then(Vec::pop);
-        let handle = match pooled {
-            Some(handle) => handle,
-            None => self.compile(source, ffi::SQLITE_PREPARE_PERSISTENT)?,
-        };
-        Ok(Statement::from_handle(self.clone(), handle, source, false, true))
+        Ok(Statement::from_handle(self.clone(), handle, source, false))
     }
 
     /// Runs every statement of a script, discarding rows. Stops at the first error; what ran before it stays.
     pub fn exec(&self, source: &str) -> Result<()> {
         self.check_open()?;
-        self.check_no_iterators()?;
         let source = c_string(source);
         let mut sql = source.as_ptr();
         // SAFETY: `sql` always points into `source` (the tail SQLite returns does), which ends in a NUL; each handle is
@@ -252,37 +198,27 @@ impl Database {
     }
     /// `db.pragma(source, { simple: true })`: the first column of the first row, or `None` for `undefined`.
     pub fn pragma_simple(&self, source: &str) -> Result<Option<Value>> {
-        let row = self.pragma_statement(source)?.pluck(true)?.get(())?;
-        Ok(row.map(|row| row.into_values().into_iter().next().unwrap_or_default()))
+        let row = self.pragma_statement(source)?.get(())?;
+        Ok(row.map(|row| row.values.into_iter().next().unwrap_or_default()))
     }
     fn pragma_statement(&self, source: &str) -> Result<Statement> {
         let source = format!("PRAGMA {source}");
         self.check_open()?;
-        self.check_no_iterators()?;
         let handle = self.compile(&source, 0)?;
-        Ok(Statement::from_handle(self.clone(), handle, &source, true, false))
+        Ok(Statement::from_handle(self.clone(), handle, &source, true))
     }
 
     /// `db.transaction(fn)()`: runs `f` now between BEGIN and COMMIT, rolled back when it returns an error, which is
     /// passed on. Inside another transaction it is a savepoint, so only its own work is undone.
     pub fn transaction<T>(&self, f: impl FnOnce() -> Result<T>) -> Result<T> {
-        self.transaction_with(Behavior::Default, f)
-    }
-    /// `db.transaction(fn).immediate()` and its siblings. A nested one is a savepoint whatever the behavior.
-    pub fn transaction_with<T>(&self, behavior: Behavior, f: impl FnOnce() -> Result<T>) -> Result<T> {
         const SAVEPOINT: &str = "`\t_bs3.\t`";
         let nested = self.in_transaction();
-        let control = |sql: &str| self.prepare_cached(sql)?.run(()).map(drop);
+        let control = |sql: &str| self.prepare(sql)?.run(()).map(drop);
         let savepoint = |verb: &str| control(&format!("{verb} {SAVEPOINT}"));
         if nested {
             savepoint("SAVEPOINT")?;
         } else {
-            control(match behavior {
-                Behavior::Default => "BEGIN",
-                Behavior::Deferred => "BEGIN DEFERRED",
-                Behavior::Immediate => "BEGIN IMMEDIATE",
-                Behavior::Exclusive => "BEGIN EXCLUSIVE",
-            })?;
+            control("BEGIN")?;
         }
         let after = || if nested { savepoint("RELEASE") } else { control("COMMIT") };
         match f().and_then(|value| after().map(|()| value)) {
@@ -302,17 +238,9 @@ impl Database {
         }
     }
 
-    /// Whether statements prepared from now on read integers as [`Value::BigInt`].
-    pub fn default_safe_integers(&self, on: bool) {
-        self.0.safe_ints.set(on);
-    }
-
     /// Closes the connection and finalizes its statements, which then fail with a `TypeError`. A second call does nothing.
     pub fn close(&self) -> Result<()> {
-        if self.is_open() {
-            self.check_no_iterators()?;
-            self.0.close();
-        }
+        self.0.close();
         Ok(())
     }
 
@@ -342,49 +270,22 @@ impl Database {
         Ok(stmt)
     }
 
-    /// A dropped statement's handle: back to the pool under its source, or finalized.
-    pub(crate) fn release(&self, handle: *mut ffi::sqlite3_stmt, pool_as: Option<&str>) {
-        if !self.is_open() {
-            return;
-        }
-        // SAFETY: the connection is open, so the handle is alive, and its statement was its only user.
-        unsafe {
-            let mut pool = self.0.pool.borrow_mut();
-            if let Some(source) = pool_as.filter(|_| pool.values().map(Vec::len).sum::<usize>() < POOL_CAPACITY) {
-                ffi::sqlite3_clear_bindings(handle);
-                pool.entry(source.to_owned()).or_default().push(handle);
-            } else {
-                self.0.stmts.borrow_mut().remove(&handle);
-                ffi::sqlite3_finalize(handle);
-            }
+    /// Finalizes a dropped statement's handle.
+    pub(crate) fn release(&self, handle: *mut ffi::sqlite3_stmt) {
+        if self.is_open() && self.0.stmts.borrow_mut().remove(&handle) {
+            // SAFETY: a handle in the set is not finalized, and its statement was its only user.
+            unsafe { ffi::sqlite3_finalize(handle) };
         }
     }
 
     pub(crate) fn handle(&self) -> *mut ffi::sqlite3 {
         self.0.handle
     }
-    pub(crate) fn iterators(&self) -> &Cell<usize> {
-        &self.0.iterators
-    }
-    pub(crate) fn default_safe_ints(&self) -> bool {
-        self.0.safe_ints.get()
-    }
-    pub(crate) fn add_backup(&self, backup: &Rc<BackupHandle>) {
-        let mut backups = self.0.backups.borrow_mut();
-        backups.retain(|b| b.strong_count() > 0);
-        backups.push(Rc::downgrade(backup));
-    }
     pub(crate) fn check_open(&self) -> Result<()> {
         if self.is_open() {
             return Ok(());
         }
         Err(Error::type_error("The database connection is not open"))
-    }
-    pub(crate) fn check_no_iterators(&self) -> Result<()> {
-        if self.0.iterators.get() == 0 {
-            return Ok(());
-        }
-        Err(Error::type_error("This database connection is busy executing a query"))
     }
 }
 

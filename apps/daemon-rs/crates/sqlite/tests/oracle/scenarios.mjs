@@ -28,12 +28,10 @@ const encode = (v) =>
 const q = (sql, ...params) => ({ op: "all", sql, params });
 const get = (sql, ...params) => ({ op: "get", sql, params });
 const run = (sql, ...params) => ({ op: "run", sql, params });
-const iterate = (sql, ...params) => ({ op: "iterate", sql, params });
 const exec = (sql) => ({ op: "exec", sql });
 const pragma = (source, simple = false) => ({ op: "pragma", source, simple });
 const open = (file, options = {}, db = "main") => ({ op: "open", file, options, db });
 const on = (db, step) => ({ ...step, db });
-const modes = (step, ...calls) => ({ ...step, modes: calls });
 const typed = "SELECT ? AS v, typeof(?) AS t";
 
 const scenarios = {
@@ -49,9 +47,8 @@ const scenarios = {
   ],
   "integers beyond 2^53": [
     q("SELECT 9007199254740992 a, 9007199254740993 b, -9007199254740993 c, 9223372036854775807 d, -9223372036854775808 e"),
-    modes(q("SELECT 9007199254740993 b, 1 c, 1.5 d, 'x' e, NULL f"), ["safeIntegers", true]),
     run("CREATE TABLE t (id INTEGER PRIMARY KEY)"), run("INSERT INTO t VALUES (?)", big("4611686018427387905")),
-    modes(q("SELECT id, typeof(id) t FROM t"), ["safeIntegers", true]), q("SELECT id FROM t"),
+    q("SELECT CAST(id AS TEXT) s, typeof(id) t FROM t"), q("SELECT id FROM t"),
     q("SELECT 9e999 AS inf, -9e999 AS ninf, 0.0 AS zero, 1e21 AS big, 0.1 + 0.2 AS sum")
   ],
   "text": [
@@ -63,19 +60,7 @@ const scenarios = {
   "row shapes": [
     exec("CREATE TABLE a (id INTEGER, name TEXT); CREATE TABLE b (id INTEGER, a_id INTEGER); INSERT INTO a VALUES (1, 'x'); INSERT INTO b VALUES (9, 1), (10, 1)"),
     q("SELECT * FROM a JOIN b ON a.id = b.a_id ORDER BY b.id"), q("SELECT 1, 2, 'z' AS z, 3 AS \"0\", 4 AS \"01\""),
-    ...["pluck", "raw", "expand"].flatMap((m) => [
-      modes(q("SELECT *, 1 + 1 AS two FROM a JOIN b ON a.id = b.a_id ORDER BY b.id"), [m, true]),
-      modes(get("SELECT *, 1 + 1 AS two FROM a JOIN b ON a.id = b.a_id ORDER BY b.id"), [m, true]),
-      modes(iterate("SELECT *, 1 + 1 AS two FROM a JOIN b ON a.id = b.a_id ORDER BY b.id"), [m, true]),
-      modes(get("SELECT * FROM a WHERE 0"), [m, true]),
-      modes(run("DELETE FROM a WHERE 0"), [m, true])
-    ]),
-    modes(q("SELECT id, name FROM a"), ["raw", true], ["raw", false]), modes(q("SELECT id, name FROM a"), ["raw", true], ["pluck", false]),
-    modes(q("SELECT id, name FROM a"), ["raw", true], ["pluck", true]),
-    get("SELECT * FROM a WHERE id = ?", 2), q("SELECT * FROM a WHERE id = ?", 2), iterate("SELECT * FROM a WHERE id = ?", 2),
-    { op: "columns", sql: "SELECT a.id, name AS n, id + 1, count(*) c FROM a" }, { op: "columns", sql: "DELETE FROM a" },
-    { op: "info", sql: "SELECT 1" }, { op: "info", sql: "DELETE FROM a" }, { op: "info", sql: "INSERT INTO a VALUES (1, 2) RETURNING id" },
-    { op: "info", sql: "BEGIN" }, { op: "info", sql: "PRAGMA journal_mode" }
+    get("SELECT * FROM a WHERE id = ?", 2), q("SELECT * FROM a WHERE id = ?", 2)
   ],
   "parameters": [
     q("SELECT ? a, ? b", 1, 2), q("SELECT ? a, ? b", [1, 2]), q("SELECT ? a, ? b, ? c", 1, [2], [3]), q("SELECT ? a, ? b", [1], 2, []),
@@ -87,19 +72,12 @@ const scenarios = {
     q("SELECT ? a", true), q("SELECT ? a", [[1]]), q("SELECT ? a", [{ b: 1 }]), q("SELECT :a a", { a: false }), q("SELECT :a a", { a: [1] }),
     q("SELECT :ñ v", { ñ: 1 }), q("SELECT :a v, :b w", { a: 1 }), q("SELECT ? a", null), run("SELECT ?", 1)
   ],
-  "bind for good": [
-    exec("CREATE TABLE t (a, b)"),
-    { op: "bound", sql: "SELECT ? a, ? b", bind: [1, "x"], then: [["all"], ["get"], ["iterate"], ["all", 1], ["bind", 1, 2]] },
-    { op: "bound", sql: "INSERT INTO t VALUES (:a, :b)", bind: [{ a: 1, b: 2 }], then: [["run"], ["run"], ["get"], ["run", { a: 1, b: 2 }]] },
-    { op: "bound", sql: "SELECT ? a", bind: [], then: [["all", 1]] }, { op: "bound", sql: "SELECT 1 a", bind: [], then: [["all"], ["bind"]] },
-    q("SELECT * FROM t")
-  ],
   "statement and script errors": [
     q(""), q("  -- nothing\n"), q(";;"), q("SELECT 1; SELECT 2"), q("SELECT 1; x"), q("SELEC 1"), q("SELECT * FROM missing"),
     q("SELECT missing"), q("SELECT \"dqs\""), q("SELECT nofunc(1)"), q("SELECT (1"), q("SELECT 'open"), q("SELECT 1 /* open"),
     q("SELECT 1 - "), q("SELECT 'x\0y'"), q("SELECT 1 FROM (SELECT 1) LIMIT 'x'"), q("SELECT json('{bad')"), q("SELECT abs(-9223372036854775808)"),
     run("CREATE TABLE t (id INTEGER PRIMARY KEY)"), run("CREATE TABLE t (id)"), q("INSERT INTO t VALUES (1)"), get("INSERT INTO t VALUES (1)"),
-    iterate("INSERT INTO t VALUES (1)"), run("INSERT INTO t VALUES (1)"), run("SELECT * FROM t"), q("INSERT INTO t VALUES (5) RETURNING id"),
+    run("INSERT INTO t VALUES (1)"), run("SELECT * FROM t"), q("INSERT INTO t VALUES (5) RETURNING id"),
     run("INSERT INTO t VALUES ('text')"), run("INSERT INTO t VALUES (?)", 1.5), run("INSERT INTO t VALUES (?)", 2),
     exec(""), exec("  ;; -- nothing"), exec("INSERT INTO t VALUES (10); INSERT INTO t VALUES (11); INSERT INTO t VALUES (10); INSERT INTO t VALUES (12)"),
     exec("SELECT 1; bad"), exec("SELECT ?"), exec("SELECT * FROM t;"), q("SELECT id FROM t"), run("COMMIT"), run("ROLLBACK"), run("RELEASE x"),
@@ -169,11 +147,6 @@ for (const [title, steps] of Object.entries(scenarios)) {
     const name = step.db ?? "main";
     const db = dbs[name];
     const params = decode(step.params ?? []);
-    const prepared = () => {
-      const stmt = db.prepare(step.sql);
-      for (const [method, value] of step.modes ?? []) stmt[method](value);
-      return stmt;
-    };
     const attempt = (f) => {
       try {
         return { value: encode(f()) };
@@ -183,21 +156,11 @@ for (const [title, steps] of Object.entries(scenarios)) {
     };
     const outcome = attempt(() => {
       switch (step.op) {
-        case "all": case "get": case "run": return prepared()[step.op](...params);
-        case "iterate": return [...prepared().iterate(...params)];
+        case "all": case "get": case "run": return db.prepare(step.sql)[step.op](...params);
         case "exec": db.exec(step.sql); return null;
         case "pragma": return db.pragma(step.source, { simple: step.simple });
-        case "columns": return prepared().columns();
-        case "info": { const s = prepared(); return { reader: s.reader, readonly: s.readonly, source: s.source, busy: s.busy }; }
-        case "bound": {
-          const s = prepared().bind(...decode(step.bind));
-          return step.then.map(([m, ...p]) => attempt(() => {
-            const r = s[m](...decode(p));
-            return m === "iterate" ? [...r] : m === "bind" ? null : r;
-          }));
-        }
         case "open": dbs[name] = new Database(here(step.file), step.options); return null;
-        case "db": return { name: db.name.replaceAll(dir, "{dir}"), open: db.open, inTransaction: db.inTransaction, readonly: db.readonly, memory: db.memory };
+        case "db": return { name: db.name.replaceAll(dir, "{dir}"), open: db.open, inTransaction: db.inTransaction };
         case "close": db.close(); return null;
         case "garbage": writeFileSync(here(step.file), step.text); return null;
       }
