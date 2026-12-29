@@ -21,6 +21,7 @@ use orq_api_workflows_2::api_pkg::workflows::types::{
 };
 use orq_api_workflows_3::api_pkg::workflows::block_types::{default_node_config, default_node_name};
 use orq_api_workflows_3::api_pkg::workflows::graph::{accepts_input, output_handles};
+use orq_api_workflows_4::api_pkg::workflows::validate::issue_text;
 use orq_config_3::config_pkg::workflows::{
     AgentSessionMode, WORKFLOW_EDGE_LOOP_SCHEMA, WORKFLOW_NODE_SCHEMA, WORKFLOW_NODE_TYPES, WORKFLOW_PROJECT_SCHEMA, WORKFLOW_RECORD_SCHEMA,
     WORKFLOW_SETTINGS_SCHEMA,
@@ -81,11 +82,7 @@ fn now_iso(env: &PatchEnvironment) -> rt::Result<String> {
 }
 
 fn first_issue(error: &ZodError) -> String {
-    match error.first() {
-        None => "invalid".into(),
-        Some(issue) if issue.path.is_empty() => issue.message.clone(),
-        Some(issue) => format!("{}: {}", issue.path_join("."), issue.message),
-    }
+    error.first().map_or_else(|| "invalid".into(), issue_text)
 }
 
 /// `String(value)` of a field that may be absent.
@@ -288,7 +285,7 @@ impl<'a> Patcher<'a> {
         let (id, from) = (node.id.clone(), node.name.clone());
         let name = self.check_name(index, to, Some(&id))?;
         for node in &mut self.workflow.nodes {
-            let mut updated = map_node_template_fields(node, |value, _| rewrite_node_references(value, &from, &name));
+            let mut updated = map_node_template_fields(node, |value| rewrite_node_references(value, &from, &name));
             if let WorkflowNodeConfig::Agent(config) = &mut updated.config
                 && let AgentSessionMode::Continue { from_node, .. } = &mut config.session
                 && *from_node == from
