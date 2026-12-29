@@ -186,6 +186,13 @@ struct Checkpoints {
     completed_turns: RefCell<HashMap<String, IndexSet<String>>>,
     /// Per thread: turns a revert truncated, whose late capture must be dropped.
     truncated_turns: RefCell<HashMap<String, IndexSet<String>>>,
+    /// Per thread: what a revert has yet to delete ([`Checkpoints::settle_owed_prune`]).
+    owed_prunes: RefCell<HashMap<String, Rc<OwedPrune>>>,
+}
+
+struct OwedPrune {
+    target_turn_count: i64,
+    dropped_turn_counts: Vec<i64>,
 }
 
 /// Diffs by `thread\0from\0to\0ignore_whitespace`, in insertion order, and their total bytes.
@@ -352,7 +359,27 @@ impl Checkpoints {
         if !is_inside_work_tree(&*self.runner, cwd).await? {
             return Ok(None);
         }
+        self.settle_owed_prune(thread_id, cwd).await?;
         self.list_ref_turn_counts(thread_id, cwd).await.map(Some)
+    }
+
+    /// Delete the refs a revert drops; owed until it succeeds. Nothing is captured for the thread before that: a dropped turn's ref would pass for
+    /// the new turn's baseline, and a new ref would be deleted with the dropped ones.
+    async fn settle_owed_prune(&self, thread_id: &str, cwd: &str) -> Result<()> {
+        let owed = self.owed_prunes.borrow().get(thread_id).cloned();
+        let Some(owed) = owed else { return Ok(()) };
+        let turn_counts = self.list_ref_turn_counts(thread_id, cwd).await?;
+        // Above the target, plus the dropped turns' own counts: a thread written before checkpoints were numbered by turn order carries dense
+        // counts, so the 28th turn of a resumed thread can own `turn/2`, well below any target that drops it.
+        let dropped = |count: &i64| *count > owed.target_turn_count || owed.dropped_turn_counts.contains(count);
+        let doomed = refs_of(thread_id, turn_counts.into_iter().filter(dropped))?;
+        self.delete_refs(thread_id, cwd, &doomed).await?;
+        self.drop_cache(thread_id);
+        let mut owed_prunes = self.owed_prunes.borrow_mut();
+        if owed_prunes.get(thread_id).is_some_and(|current| Rc::ptr_eq(current, &owed)) {
+            owed_prunes.remove(thread_id);
+        }
+        Ok(())
     }
 
     async fn capture_baseline(&self, input: CaptureBaselineInput) -> Result<Option<CaptureResult>> {
@@ -614,26 +641,26 @@ impl Checkpoints {
     }
 
     async fn prune_above(&self, input: PruneAboveInput) -> Result<()> {
-        let PruneAboveInput { thread_id, cwd, target_turn_count, dropped_turn_counts } = &input;
+        let PruneAboveInput { thread_id, cwd, target_turn_count, dropped_turn_counts } = input;
         // A revert truncates the conversation, and a turn that was in flight when it happened is now a turn that no longer exists (its
         // late capture otherwise lands a `thread.turn-diff-completed` above the revert target and visibly undoes the rewind in the head).
         // Remember exactly those ids, ids we positively know were started before the revert, and refuse their completion checkpoints. An id we
         // never saw start is left alone, so no legitimate capture is lost.
-        let started = self.started_turns.borrow_mut().remove(thread_id);
+        let started = self.started_turns.borrow_mut().remove(&thread_id);
         if let Some(started) = started {
-            remember(&self.truncated_turns, thread_id, &started);
+            remember(&self.truncated_turns, &thread_id, &started);
         }
-        if !is_inside_work_tree(&*self.runner, cwd).await? {
+        let mut owed = OwedPrune { target_turn_count, dropped_turn_counts: dropped_turn_counts.unwrap_or_default() };
+        if let Some(before) = self.owed_prunes.borrow().get(&thread_id) {
+            owed.target_turn_count = owed.target_turn_count.min(before.target_turn_count);
+            owed.dropped_turn_counts.extend(&before.dropped_turn_counts);
+        }
+        self.owed_prunes.borrow_mut().insert(thread_id.clone(), Rc::new(owed));
+        if !is_inside_work_tree(&*self.runner, &cwd).await? {
+            self.owed_prunes.borrow_mut().remove(&thread_id);
             return Ok(());
         }
-        let turn_counts = self.list_ref_turn_counts(thread_id, cwd).await?;
-        // Above the target, plus the dropped turns' own counts: a thread written before checkpoints were numbered by turn order carries dense
-        // counts, so the 28th turn of a resumed thread can own `turn/2`, well below any target that drops it.
-        let dropped = dropped_turn_counts.as_deref().unwrap_or_default();
-        let doomed = refs_of(thread_id, turn_counts.into_iter().filter(|count| count > target_turn_count || dropped.contains(count)))?;
-        self.delete_refs(thread_id, cwd, &doomed).await?;
-        self.drop_cache(thread_id);
-        Ok(())
+        self.settle_owed_prune(&thread_id, &cwd).await
     }
 
     async fn delete_thread_refs(&self, input: DeleteThreadRefsInput) -> Result<()> {
@@ -642,6 +669,7 @@ impl Checkpoints {
         self.started_turns.borrow_mut().remove(thread_id);
         self.completed_turns.borrow_mut().remove(thread_id);
         self.truncated_turns.borrow_mut().remove(thread_id);
+        self.owed_prunes.borrow_mut().remove(thread_id);
         self.drop_cache(thread_id);
         if let Some(repository_gone) = &self.repository_gone
             && repository_gone(cwd.clone()).await
@@ -735,6 +763,7 @@ pub fn create_checkpoint_service(options: CheckpointServiceOptions) -> Rc<dyn Ch
         started_turns: RefCell::default(),
         completed_turns: RefCell::default(),
         truncated_turns: RefCell::default(),
+        owed_prunes: RefCell::default(),
     })))
 }
 

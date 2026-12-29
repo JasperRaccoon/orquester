@@ -722,6 +722,25 @@ test("a ref that survives deletion fails the prune instead of reporting success"
   );
 });
 
+test("refs a prune could not delete go before the next capture, never standing in for its baseline", async (t) => {
+  const repo = await seededRepo();
+  t.after(() => repo.cleanup());
+  const service = serviceFor(repo);
+  const stale = checkpointRefForThreadTurn(THREAD, 1);
+  await plantRefs(repo, [checkpointRefForThreadTurn(THREAD, 0), stale]);
+  const lock = `.git/${stale}.lock`;
+  await repo.write(lock, "another git operation\n");
+  await assert.rejects(service.pruneAbove({ threadId: THREAD, cwd: repo.dir, targetTurnCount: 0 }));
+
+  const blocked = await service.captureBaseline({ threadId: THREAD, cwd: repo.dir, turnCount: 1 });
+  assert.equal(blocked?.status, "error", "the discarded turn's ref is no baseline");
+
+  await rm(join(repo.dir, lock));
+  const captured = await service.captureBaseline({ threadId: THREAD, cwd: repo.dir, turnCount: 1 });
+  assert.equal(captured?.status, "ready");
+  assert.ok((await treePaths(repo, stale)).includes("untracked.txt"), "the ref is the work tree's, not the planted commit");
+});
+
 test("a capture for a turn a revert truncated is dropped", async (t) => {
   const repo = await seededRepo();
   t.after(() => repo.cleanup());

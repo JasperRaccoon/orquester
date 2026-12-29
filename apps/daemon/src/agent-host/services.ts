@@ -442,6 +442,8 @@ export interface CheckpointService {
    * the turns the rewind drops. A thread written before checkpoints were
    * numbered by turn order carries DENSE counts (a resumed thread's 28th turn
    * can own `turn/2`), which a bare `> target` test would leave behind.
+   * Rejects when git could not delete them; the thread's next capture then
+   * tries again first, and fails while it cannot.
    */
   pruneAbove(input: {
     threadId: string;

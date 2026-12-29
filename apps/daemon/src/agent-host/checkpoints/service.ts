@@ -171,6 +171,8 @@ export function createCheckpointService(options: CheckpointServiceOptions): Chec
   const completedTurns = new Map<string, Set<string>>();
   /** Per thread: turns a revert truncated, whose late capture must be dropped. */
   const truncatedTurns = new Map<string, Set<string>>();
+  /** Per thread: what a revert has yet to delete ({@link settleOwedPrune}). */
+  const owedPrunes = new Map<string, { targetTurnCount: number; droppedTurnCounts: ReadonlySet<number> }>();
 
   const remember = (store: Map<string, Set<string>>, threadId: string, turnId: string): void => {
     let seen = store.get(threadId);
@@ -336,6 +338,31 @@ export function createCheckpointService(options: CheckpointServiceOptions): Chec
     dropCache(threadId);
   };
 
+  /**
+   * Delete the refs a revert drops; owed until it succeeds. Nothing is captured
+   * for the thread before that: a dropped turn's ref would pass for the new
+   * turn's baseline, and a new ref would be deleted with the dropped ones.
+   */
+  const settleOwedPrune = async (threadId: string, cwd: string): Promise<void> => {
+    const owed = owedPrunes.get(threadId);
+    if (owed === undefined) {
+      return;
+    }
+    const turnCounts = await listRefTurnCounts(threadId, cwd);
+    // Above the target, plus the dropped turns' own counts: a thread written
+    // before checkpoints were numbered by turn order carries dense counts, so
+    // the 28th turn of a resumed thread can own `turn/2` — well below any
+    // target that drops it.
+    const doomed = turnCounts
+      .filter((turnCount) => turnCount > owed.targetTurnCount || owed.droppedTurnCounts.has(turnCount))
+      .map((turnCount) => checkpointRefForThreadTurn(threadId, turnCount));
+    await deleteRefs(threadId, cwd, doomed);
+    dropCache(threadId);
+    if (owedPrunes.get(threadId) === owed) {
+      owedPrunes.delete(threadId);
+    }
+  };
+
   const captureBaseline: CheckpointService["captureBaseline"] = async (input) => {
     // Recorded before the early returns: knowing which turn started is useful
     // even when the ref is already there (the second, idempotent call).
@@ -355,6 +382,7 @@ export function createCheckpointService(options: CheckpointServiceOptions): Chec
       if (!(await isInsideWorkTree(runner, input.cwd))) {
         return null;
       }
+      await settleOwedPrune(input.threadId, input.cwd);
       refTurnCounts = await listRefTurnCounts(input.threadId, input.cwd);
     } catch (error) {
       return failed(turnCountAbove([]), error);
@@ -473,6 +501,7 @@ export function createCheckpointService(options: CheckpointServiceOptions): Chec
       if (!(await isInsideWorkTree(runner, cwd))) {
         return null;
       }
+      await settleOwedPrune(threadId, cwd);
       refTurnCounts = await listRefTurnCounts(threadId, cwd);
     } catch (error) {
       return failed(turnCountAbove([]), error);
@@ -638,20 +667,16 @@ export function createCheckpointService(options: CheckpointServiceOptions): Chec
       remember(truncatedTurns, input.threadId, started);
       startedTurns.delete(input.threadId);
     }
+    const before = owedPrunes.get(input.threadId);
+    owedPrunes.set(input.threadId, {
+      targetTurnCount: Math.min(input.targetTurnCount, before?.targetTurnCount ?? input.targetTurnCount),
+      droppedTurnCounts: new Set([...(before?.droppedTurnCounts ?? []), ...(input.droppedTurnCounts ?? [])])
+    });
     if (!(await isInsideWorkTree(runner, input.cwd))) {
+      owedPrunes.delete(input.threadId);
       return;
     }
-    const turnCounts = await listRefTurnCounts(input.threadId, input.cwd);
-    // Above the target, plus the dropped turns' own counts: a thread written
-    // before checkpoints were numbered by turn order carries dense counts, so
-    // the 28th turn of a resumed thread can own `turn/2` — well below any
-    // target that drops it.
-    const dropped = new Set(input.droppedTurnCounts ?? []);
-    const doomed = turnCounts
-      .filter((turnCount) => turnCount > input.targetTurnCount || dropped.has(turnCount))
-      .map((turnCount) => checkpointRefForThreadTurn(input.threadId, turnCount));
-    await deleteRefs(input.threadId, input.cwd, doomed);
-    dropCache(input.threadId);
+    await settleOwedPrune(input.threadId, input.cwd);
   };
 
   const deleteThreadRefs: CheckpointService["deleteThreadRefs"] = async (input) => {
@@ -660,6 +685,7 @@ export function createCheckpointService(options: CheckpointServiceOptions): Chec
     startedTurns.delete(input.threadId);
     completedTurns.delete(input.threadId);
     truncatedTurns.delete(input.threadId);
+    owedPrunes.delete(input.threadId);
     dropCache(input.threadId);
     if ((await options.repositoryGone?.(input.cwd)) === true) {
       return;

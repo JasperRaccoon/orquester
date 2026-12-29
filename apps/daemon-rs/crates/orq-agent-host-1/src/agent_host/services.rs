@@ -418,7 +418,8 @@ pub trait CheckpointService {
     fn read_turn_diff(&self, input: ReadTurnDiffInput) -> Promise<Result<String>>;
     /// Delete every checkpoint ref above the target turn count, and every ref whose count is in `dropped_turn_counts`, the
     /// checkpoint counts of the turns the rewind drops. A thread written before checkpoints were numbered by turn order carries DENSE counts
-    /// (a resumed thread's 28th turn can own `turn/2`), which a bare `> target` test would leave behind.
+    /// (a resumed thread's 28th turn can own `turn/2`), which a bare `> target` test would leave behind. Fails when git could not delete
+    /// them; the thread's next capture then tries again first, and fails while it cannot.
     fn prune_above(&self, input: PruneAboveInput) -> Promise<Result<()>>;
     /// cascade: delete every ref under the thread's prefix.
     fn delete_thread_refs(&self, input: DeleteThreadRefsInput) -> Promise<Result<()>>;

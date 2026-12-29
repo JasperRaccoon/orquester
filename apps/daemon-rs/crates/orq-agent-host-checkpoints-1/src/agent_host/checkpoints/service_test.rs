@@ -603,6 +603,27 @@ async fn q1_42_a_surviving_ref_fails_the_prune() {
     assert_eq!(repo.thread_refs(THREAD).await, turn_refs(&[0, 1]), "the refs really are still there: the rejection told the truth");
 }
 
+/// refs a prune could not delete go before the next capture, never standing in for its baseline
+#[rt::test]
+async fn refs_a_prune_could_not_delete_go_before_the_next_capture() {
+    let repo = seeded_repo().await;
+    let service = service_for(&repo);
+    let stale = turn_ref(THREAD, 1);
+    repo.plant(&turn_refs(&[0, 1])).await;
+    let lock = format!(".git/{stale}.lock");
+    repo.put(&lock, "another git operation\n").await;
+    service.prune_above(prune_to(&repo.dir, 0)).await.unwrap_err();
+
+    let next = || CaptureBaselineInput { turn_count: Some(1), ..baseline(&repo.dir) };
+    let blocked = service.capture_baseline(next()).await.unwrap().unwrap();
+    assert_eq!(blocked.status, CheckpointStatus::Error, "the discarded turn's ref is no baseline");
+
+    fs::sync::rm(&path::join(&[&repo.dir, &lock]), RmOptions::default()).unwrap();
+    let captured = service.capture_baseline(next()).await.unwrap().unwrap();
+    assert_eq!(captured.status, CheckpointStatus::Ready);
+    assert!(repo.tree(&stale).await.contains(&"untracked.txt".to_owned()), "the ref is the work tree's, not the planted commit");
+}
+
 /// a capture for a turn a revert truncated is dropped
 #[rt::test]
 async fn e8_a_capture_for_a_truncated_turn_is_dropped() {
