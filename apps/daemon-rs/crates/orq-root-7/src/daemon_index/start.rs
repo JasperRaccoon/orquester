@@ -607,7 +607,6 @@ pub async fn start_daemon(options: StartDaemonOptions) -> Result<RunningDaemon> 
         base_dir: base.clone(),
         now: None,
         daemon_socket_path: Some(paths.socket_path.clone()),
-        daemon_dir: resolved.daemon_dir.clone(),
         platform: runtime_platform.clone(),
         cwd: cwd.clone(),
         session_path: session_path(),
@@ -667,7 +666,6 @@ pub async fn start_daemon(options: StartDaemonOptions) -> Result<RunningDaemon> 
             }))
         },
         session_profiles: None,
-        boxes: None,
         logger: Some(logger.clone()),
     });
 
@@ -1436,7 +1434,6 @@ pub async fn start_daemon(options: StartDaemonOptions) -> Result<RunningDaemon> 
             adapter_of,
             clock: real_clock(),
             logger: Some(logger.clone()),
-            retry_ms: None,
         })
     };
     {
