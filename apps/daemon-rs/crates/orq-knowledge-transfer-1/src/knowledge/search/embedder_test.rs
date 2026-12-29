@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/knowledge/search/embedder.test.ts
 use super::{
-    KnowledgeEmbedKind, KnowledgeEmbedder, KnowledgeEmbedderSource, OnnxEmbedderOptions, OnnxSentenceEmbedder, RuntimeEmbedderOptions, runtime_embedder_source,
+    KnowledgeEmbedKind, KnowledgeEmbedder, KnowledgeEmbedderSource, OnnxEmbedderOptions, OnnxSentenceEmbedder, runtime_embedder_source,
 };
 use async_trait::async_trait;
 use indexmap::IndexMap;
@@ -287,7 +287,7 @@ async fn runtime_availability_and_model_changes_configure_actual_embedding_and_p
     let (native, _guard) = native_session();
     let dir = model_dir();
     let runtime = Rc::<FakeRuntime>::default();
-    let source = runtime_embedder_source(runtime.clone(), RuntimeEmbedderOptions { logger: Some(silent()), ..Default::default() });
+    let source = runtime_embedder_source(runtime.clone(), Some(silent()));
     let changes = Rc::new(Cell::new(0));
     let seen = changes.clone();
     source.on_change(Rc::new(move || seen.set(seen.get() + 1)));
