@@ -751,8 +751,9 @@ impl GitService {
     /// The paths MUST be split by trackedness first: `git restore` refuses a pathspec it doesn't know and aborts the ENTIRE invocation,
     /// so one untracked path in the list silently left every tracked file in the list unmodified (while the follow-up `clean` still
     /// deleted the untracked one). Tracked paths go through `restore --staged --worktree` (index AND worktree, so a staged add is
-    /// unstaged and removed, matching GitHub Desktop), or before the first commit, where every one of them is a staged add, `rm -f`;
-    /// untracked paths through `clean -fd`. Either list may be empty; a path git doesn't report at all is already clean and is skipped.
+    /// unstaged and removed, matching GitHub Desktop), or before the first commit, where every one of them is a staged add, `reset`
+    /// and `clean -fx`, which like `restore` leave a repository of its own (a submodule) on disk; untracked paths through `clean -fd`.
+    /// Either list may be empty; a path git doesn't report at all is already clean and is skipped.
     ///
     /// The status read is deliberately UNSCOPED and filtered here rather than run with the paths as a pathspec: rename detection is
     /// pathspec-limited, so `status -- moved.txt` reports a plain `A moved.txt` and hides that `kept.txt` is staged-deleted as its
@@ -771,7 +772,7 @@ impl GitService {
         let (this, dir) = (self.clone(), cwd.to_owned());
         self.mutations.run(cwd, async move {
             let stdout = this.exec(&dir, strings(&["status", "--porcelain=v1", "--branch", "-z"]), ExecOptions::default()).await?.stdout;
-            // git's own word for it: `rm` takes files away, so a HEAD that merely failed to resolve must not lead there.
+            // git's own word for it: a HEAD that merely failed to resolve must not lead to files being cleaned away.
             let before_first_commit = stdout.starts_with("## No commits yet on ");
 
             let mut tracked: IndexSet<&str> = IndexSet::new();
@@ -796,10 +797,13 @@ impl GitService {
 
             let mut outputs: Vec<String> = Vec::new();
             if !tracked.is_empty() {
-                let mut args = strings(if before_first_commit { &["rm", "-q", "-f", "--"] } else { &["restore", "--staged", "--worktree", "--"] });
-                args.extend(pathspecs(tracked));
-                let restored = this.exec(&dir, args, ExecOptions::default()).await?;
-                outputs.extend([restored.stdout, restored.stderr]);
+                let commands: &[&[&str]] =
+                    if before_first_commit { &[&["reset", "-q", "--"], &["clean", "-fx", "--"]] } else { &[&["restore", "--staged", "--worktree", "--"]] };
+                let specs: Vec<String> = pathspecs(tracked).collect();
+                for command in commands {
+                    let restored = this.exec(&dir, [strings(command), specs.clone()].concat(), ExecOptions::default()).await?;
+                    outputs.extend([restored.stdout, restored.stderr]);
+                }
             }
             if !untracked.is_empty() {
                 let mut args = strings(&["clean", "-fd", "--"]);
@@ -954,7 +958,7 @@ const WORKING_DIFF_CONFIG: &[&str] = &[
 
 /// Subcommands whose hooks are part of what the user asked for (a commit runs its pre-commit hook, a push its pre-push hook, …).
 /// Every other git the daemon runs (the git panel's status polling, diffs, logs, branch lists) is a read.
-const HOOKED_COMMANDS: &[&str] = &["add", "checkout", "clean", "commit", "fetch", "merge", "push", "reset", "restore", "rm", "stash"];
+const HOOKED_COMMANDS: &[&str] = &["add", "checkout", "clean", "commit", "fetch", "merge", "push", "reset", "restore", "stash"];
 
 /// The subcommand of an argv (after any leading `-c <key=value>` pairs), and its first argument.
 fn subcommand_of(args: &[String]) -> (&str, Option<&str>) {
@@ -1264,7 +1268,7 @@ async fn untracked_diff(cwd: &str, base: &str, file: &str, fs: &dyn UntrackedFs)
         // git stores a symlink as a one-line blob holding the target, with no
         // trailing newline: mirror that exactly, including the "\ No newline" note.
         let header = format!("diff --git a/{file} b/{file}\nnew file mode 120000\nindex 0000000..0000000\n--- /dev/null\n+++ b/{file}\n");
-        return GitDiffResponse { diff: format!("{header}fn map_status_letter( -0,0 +1 fn map_status_letter(\n+{target}\n\\ No newline at end of file\n"), binary: false };
+        return GitDiffResponse { diff: format!("{header}@@ -0,0 +1 @@\n+{target}\n\\ No newline at end of file\n"), binary: false };
     }
     if !info.is_file {
         return GitDiffResponse::default();
@@ -1290,7 +1294,7 @@ async fn untracked_diff(cwd: &str, base: &str, file: &str, fs: &dyn UntrackedFs)
         String::new()
     } else {
         let lines: Vec<String> = body.split('\n').map(|line| format!("+{line}")).collect();
-        format!("fn map_status_letter( -0,0 +1,{} fn map_status_letter(\n{}\n", lines.len(), lines.join("\n"))
+        format!("@@ -0,0 +1,{} @@\n{}\n", lines.len(), lines.join("\n"))
     };
     GitDiffResponse {
         diff: format!("diff --git a/{file} b/{file}\nnew file mode 100644\nindex 0000000..0000000\n--- /dev/null\n+++ b/{file}\n{hunk}"),

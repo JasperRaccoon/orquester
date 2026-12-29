@@ -242,6 +242,17 @@ test("before the first commit, staged files can be unstaged and discarded", asyn
   await git.discard(dir, ["[ab].txt", "b.txt"]);
   assert.deepEqual(await listed(), ["added a.txt"]);
   await assert.rejects(stat(join(dir, "[ab].txt")), { code: "ENOENT" });
+
+  // A submodule's own files are not the project's to throw away.
+  const module = join(dir, "module");
+  await exec("git", ["init", "-q", module]);
+  await exec("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-q", "--allow-empty", "-m", "root"], { cwd: module });
+  await writeFile(join(module, "mine.txt"), "one\n");
+  await writeFile(join(dir, ".gitmodules"), '[submodule "module"]\n\tpath = module\n\turl = ./module\n');
+  await git.stage(dir, []);
+  await git.discard(dir, ["module"]);
+  assert.deepEqual(await listed(), ["added .gitmodules", "added a.txt", "untracked module/"]);
+  await stat(join(module, "mine.txt"));
 });
 
 test("a project below the repo's top directory: stage, unstage, diff and discard act on the paths status lists", async (t) => {

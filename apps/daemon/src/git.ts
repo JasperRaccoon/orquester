@@ -767,8 +767,9 @@ export class GitService {
    * worked for the new file but not for my edit"). Tracked paths go through
    * `restore --staged --worktree` (index AND worktree, so a staged add is
    * unstaged and removed, matching GitHub Desktop), or before the first commit,
-   * where every one of them is a staged add, `rm -f`; untracked paths through
-   * `clean -fd`. Either list may be empty; a path git doesn't report at all is
+   * where every one of them is a staged add, `reset` and `clean -fx`, which like
+   * `restore` leave a repository of its own (a submodule) on disk; untracked paths
+   * through `clean -fd`. Either list may be empty; a path git doesn't report at all is
    * already clean and is skipped.
    *
    * The status read is deliberately UNSCOPED and filtered here rather than run
@@ -788,7 +789,7 @@ export class GitService {
     }
     return this.mutations.run(cwd, async () => {
       const { stdout } = await this.exec(cwd, ["status", "--porcelain=v1", "--branch", "-z"]);
-      // git's own word for it: `rm` takes files away, so a HEAD that merely failed to resolve must not lead there.
+      // git's own word for it: a HEAD that merely failed to resolve must not lead to files being cleaned away.
       const beforeFirstCommit = stdout.startsWith("## No commits yet on ");
       // A requested path matches an entry by equality or as its parent directory
       // (the UI sends file paths, but a pathspec may name a folder).
@@ -813,9 +814,11 @@ export class GitService {
 
       const outputs: string[] = [];
       if (tracked.size > 0) {
-        const command = beforeFirstCommit ? ["rm", "-q", "-f"] : ["restore", "--staged", "--worktree"];
-        const restored = await this.exec(cwd, [...command, "--", ...pathspecs(tracked)]);
-        outputs.push(restored.stdout, restored.stderr);
+        const commands = beforeFirstCommit ? [["reset", "-q"], ["clean", "-fx"]] : [["restore", "--staged", "--worktree"]];
+        for (const command of commands) {
+          const restored = await this.exec(cwd, [...command, "--", ...pathspecs(tracked)]);
+          outputs.push(restored.stdout, restored.stderr);
+        }
       }
       if (untracked.length > 0) {
         const clean = await this.exec(cwd, ["clean", "-fd", "--", ...pathspecs(untracked)]);
@@ -1024,7 +1027,7 @@ const WORKING_DIFF_CONFIG: readonly string[] = [
  * pre-commit hook, a push its pre-push hook, …). Every other git the daemon runs
  * — the git panel's status polling, diffs, logs, branch lists — is a read.
  */
-const HOOKED_COMMANDS: ReadonlySet<string> = new Set(["add", "checkout", "clean", "commit", "fetch", "merge", "push", "reset", "restore", "rm", "stash"]);
+const HOOKED_COMMANDS: ReadonlySet<string> = new Set(["add", "checkout", "clean", "commit", "fetch", "merge", "push", "reset", "restore", "stash"]);
 
 /** The subcommand of an argv (after any leading `-c <key=value>` pairs), and its first argument. */
 function subcommandOf(args: readonly string[]): { command: string; first: string | undefined } {

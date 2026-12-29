@@ -253,6 +253,17 @@ async fn staged_files_before_the_first_commit() {
     git.discard(&dir, &files(&["[ab].txt", "b.txt"])).await.unwrap();
     assert_eq!(listed().await, "A  a.txt");
     assert!(missing(&dir.join("[ab].txt")).await);
+
+    // A submodule's own files are not the project's to throw away.
+    let module = &dir.join("module");
+    run(&dir, &["init", "-q", module]).await;
+    run(module, &["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-q", "--allow-empty", "-m", "root"]).await;
+    dir.write("module/mine.txt", "one\n");
+    dir.write(".gitmodules", "[submodule \"module\"]\n\tpath = module\n\turl = ./module\n");
+    git.stage(&dir, &[]).await.unwrap();
+    git.discard(&dir, &files(&["module"])).await.unwrap();
+    assert_eq!(listed().await, "A  .gitmodules\nA  a.txt\n?? module/");
+    assert!(!missing(&dir.join("module/mine.txt")).await);
 }
 
 /// a project below the repo's top directory: stage, unstage, diff and discard act on the paths status lists
