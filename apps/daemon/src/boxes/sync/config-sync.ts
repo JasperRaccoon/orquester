@@ -93,6 +93,7 @@ import {
   boxPathOf,
   boxStat,
   execBoxHasher,
+  isClosedError,
   forEachLimited,
   readBoxFile,
   removeBoxPath,
@@ -1002,6 +1003,8 @@ export class BoxConfigSyncService implements BoxConfigSync {
     let hostDirs = new Set<string>();
     /** Host paths whose state is not known ({@link HostTree.unreadable}): nothing at or below them is pushed, deleted or recorded. */
     let unreadable = new Set<string>();
+    /** Box paths its agent may not read or change: nothing at or below them is sent, deleted, collected or recorded. */
+    let closed: ReadonlySet<string> = new Set<string>();
     if (mode !== "paths") {
       const mirror = this.mirrorsLinks(runtime, connection, root);
       const tree = await walkHost(root.root, rule, this.denyRoots, {
@@ -1013,11 +1016,13 @@ export class BoxConfigSyncService implements BoxConfigSync {
       hostDirs = tree.dirs;
       unreadable = new Set(tree.unreadable);
       this.updateLinks(runtime, root, tree.links);
-      if (!(await this.alignBoxTops(runtime, connection, root, tree.links, hostDirs, baseline, mode === "full", signal))) {
+      const closedTops = await this.alignBoxTops(runtime, connection, root, tree.links, hostDirs, baseline, mode === "full", signal);
+      if (closedTops === null) {
         // This box cannot make links: everything is materialized here from now on.
         runtime.noLinks = true;
         return this.pass(runtime, connection, root, options);
       }
+      closed = closedTops;
       if (root.link !== undefined) {
         // A linked root watches its one dir (the target), not the whole parent.
         const dir = `${root.root}/${root.link}`;
@@ -1041,22 +1046,22 @@ export class BoxConfigSyncService implements BoxConfigSync {
     // Box side (`host` mode: the baseline stands for it).
     let box: Map<string, BoxFile> | null = null;
     let boxDirs = new Set<string>();
-    /** Box paths its agent may not read: nothing at or below them is sent, deleted, collected or recorded. */
-    let closed = new Set<string>();
     if (mode === "full") {
       const starts = [...rule.include].filter((top) => !links.has(top)).map((top) => `${root.root}/${top}`);
       const tree = await walkBox(connection, starts, accept, signal);
       box = tree.files;
       boxDirs = tree.dirs;
-      closed = tree.closed;
+      closed = new Set([...closed, ...tree.closed]);
     } else if (mode === "paths") {
       box = new Map();
+      const closedPaths = new Set<string>();
       for (const path of checkPaths ?? []) {
         if (!accept(path)) continue;
         const tree = await walkBox(connection, [path], accept, signal);
         for (const [child, file] of tree.files) box.set(child, file);
-        for (const child of tree.closed) closed.add(child);
+        for (const child of tree.closed) closedPaths.add(child);
       }
+      closed = closedPaths;
     }
     if (closed.size > 0) {
       this.options.logger?.warn?.(`box sync (${runtime.boxId}): ${closed.size} box path(s) are closed to orq-agent; nothing is synced there`);
@@ -1213,14 +1218,26 @@ export class BoxConfigSyncService implements BoxConfigSync {
       sentOne();
     });
     await forEachLimited(removals, PUSH_CONCURRENCY, async (path) => {
-      await removeBoxPath(connection, path);
+      try {
+        await removeBoxPath(connection, path);
+      } catch (error) {
+        if (!connection.connected) throw error;
+        // Its baseline entry stays: the next pass tries again.
+        this.options.logger?.warn?.(`box sync (${runtime.boxId}): removing ${path} failed: ${error instanceof Error ? error.message : String(error)}`);
+        return;
+      }
       baseline.delete(path);
     });
     if (mode === "full") {
       // Not in CLI-managed trees: the box CLI's own layout there stands (files sent make their dirs).
       const missing = [...hostDirs].filter((dir) => !boxDirs.has(dir) && !isBoxClosed(dir) && !rule.hostOnly(relOf(root.root, dir) ?? ""));
       await forEachLimited(missing, PUSH_CONCURRENCY, async (dir) => {
-        await connection.request("fs.mkdir", { path: boxPathOf(connection, dir), recursive: true });
+        try {
+          await connection.request("fs.mkdir", { path: boxPathOf(connection, dir), recursive: true });
+        } catch (error) {
+          if (!connection.connected) throw error;
+          this.options.logger?.warn?.(`box sync (${runtime.boxId}): making ${dir} failed: ${error instanceof Error ? error.message : String(error)}`);
+        }
       });
     }
     if (removals.length > 0) await this.pruneEmptyBoxDirs(connection, root, removals, hostDirs);
@@ -1308,7 +1325,8 @@ export class BoxConfigSyncService implements BoxConfigSync {
    * Make the box's top-level entries of `root` take the host's shape (module doc): a mirrored link
    * is the same link in the box, pointing at the box copy of its target; a host dir is never a
    * link in the box. `verify` (full passes) checks the box even where this connection already
-   * did. False when the box could not make a link.
+   * did. Answers the top-level paths closed to the box's agent, which are left alone; null when the
+   * box could not make a link.
    */
   private async alignBoxTops(
     runtime: Runtime,
@@ -1319,12 +1337,12 @@ export class BoxConfigSyncService implements BoxConfigSync {
     baseline: Map<string, BoxSyncBaselineEntry>,
     verify: boolean,
     signal: AbortSignal | undefined
-  ): Promise<boolean> {
-    if (root.link !== undefined) return true;
+  ): Promise<ReadonlySet<string> | null> {
+    const closed = new Set<string>();
+    if (root.link !== undefined) return closed;
     const tops = [...root.rule.include].filter((top) => links.has(top) || hostDirs.has(`${root.root}/${top}`));
     let linked = true;
-    await forEachLimited(tops, PUSH_CONCURRENCY, async (top) => {
-      const path = `${root.root}/${top}`;
+    const align = async (top: string, path: string): Promise<void> => {
       const target = links.get(top) ?? null;
       const want = target === null ? "dir" : `link:${target}`;
       if (target !== null) this.dropBaselineBelow(baseline, path, null); // leftovers of a materialized copy
@@ -1372,7 +1390,8 @@ export class BoxConfigSyncService implements BoxConfigSync {
         await connection.request("fs.symlink", { target: boxPathOf(connection, target), path: boxPath }, { signal });
         await connection.request("agent.ensurePaths", { paths: [boxPathOf(connection, target)] }, { signal });
       } catch (error) {
-        if (!connection.connected || signal?.aborted) throw error;
+        // EPERM is also what a file system without links answers.
+        if (!connection.connected || signal?.aborted || (error as NodeJS.ErrnoException | null)?.code === "EACCES") throw error;
         this.options.logger?.warn?.(
           `box sync (${runtime.boxId}): cannot make a link in the box (${error instanceof Error ? error.message : String(error)}); shared dirs are copied per account there`
         );
@@ -1380,8 +1399,18 @@ export class BoxConfigSyncService implements BoxConfigSync {
         return;
       }
       runtime.boxTops.set(path, want);
+    };
+    await forEachLimited(tops, PUSH_CONCURRENCY, async (top) => {
+      const path = `${root.root}/${top}`;
+      try {
+        await align(top, path);
+      } catch (error) {
+        if (!isClosedError(error) || !connection.connected || signal?.aborted) throw error;
+        runtime.boxTops.delete(path);
+        closed.add(path);
+      }
     });
-    return linked;
+    return linked ? closed : null;
   }
 
   /** Whether the box's `path` (a link) leads to the box's `target` dir. */

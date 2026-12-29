@@ -758,6 +758,67 @@ async fn closed_box_dir_is_no_deletion() {
     sync.close().await.unwrap();
 }
 
+/// Makes the box refuse (EACCES) the calls `refuses` names; `f.box1.request.replace` with what it returns allows them again.
+macro_rules! refuse {
+    ($f:expr, $refuses:expr) => {{
+        let request = $f.box1.request.borrow().clone();
+        let (allowed, refuses) = (request.clone(), $refuses);
+        $f.box1.request.replace(Rc::new(move |method, params, options| {
+            if params["path"].as_str().is_some_and(|path| refuses(&method, path)) {
+                return Box::pin(async { Err(rt::Error::new("permission denied").with_code("EACCES")) });
+            }
+            request(method, params, options)
+        }));
+        allowed
+    }};
+}
+
+/// a removal or a dir the box refuses holds up nothing else, and the next pass tries again
+#[rt::test]
+async fn a_refused_removal_holds_up_nothing_else() {
+    let f = fixture();
+    let warned = warnings();
+    let logger = warned.clone();
+    let sync = f.make_with(|options| options.logger = Some(logger));
+    ensure(&sync, "b1", &f.scope).await;
+    let (rules, agents, new) = (join(&[&f.home, "CLAUDE.md"]), join(&[&f.home, "agents"]), join(&[&f.system, "commands", "new.md"]));
+    let (kept, unmade) = (rules.clone(), agents.clone());
+    let allowed = refuse!(f, move |method: &str, path: &str| (method == "fs.rm" && path == kept) || (method == "fs.mkdir" && path == unmade));
+    rm(&rules);
+    mkdir(&agents);
+    put(&new, "New.\n");
+    ensure(&sync, "b1", &f.scope).await;
+    assert_eq!(read(&f.box1.local(&new)), "New.\n", "the roots after it are synced");
+    assert!(exists(&f.box1.local(&rules)));
+    assert!(warned.0.borrow().iter().any(|line| line.contains(&format!("removing {rules} failed: permission denied"))));
+    f.box1.request.replace(allowed);
+    ensure(&sync, "b1", &f.scope).await;
+    assert!(!exists(&f.box1.local(&rules)));
+    assert!(exists(&f.box1.local(&agents)));
+    sync.close().await.unwrap();
+}
+
+/// an account home closed to the box's agent is left alone, and the other roots still sync
+#[rt::test]
+async fn a_closed_account_home_is_left_alone() {
+    let f = fixture();
+    let sync = f.make();
+    ensure(&sync, "b1", &f.scope).await;
+    let below = format!("{}/", f.home);
+    let allowed = refuse!(f, move |_: &str, path: &str| path.starts_with(&below));
+    let (rules, new) = (join(&[&f.home, "CLAUDE.md"]), join(&[&f.system, "commands", "new.md"]));
+    rm(&rules);
+    put(&new, "New.\n");
+    ensure(&sync, "b1", &f.scope).await;
+    assert_eq!(read(&f.box1.local(&new)), "New.\n");
+    assert!(exists(&f.box1.local(&rules)));
+    assert!(is_link(&f.on_box1(&[&f.home, "skills"])), "its links stay links");
+    f.box1.request.replace(allowed);
+    ensure(&sync, "b1", &f.scope).await;
+    assert!(!exists(&f.box1.local(&rules)));
+    sync.close().await.unwrap();
+}
+
 /// a host file that grows past the size cap keeps the box's copy
 #[rt::test]
 async fn oversized_host_file_is_no_deletion() {

@@ -63,8 +63,8 @@
 //! points at sync (the host's, and the box's so that a plugin installed in the box is collected
 //! for approval with its files); old versions and `temp_git_*` clones stay out.
 use super::box_fs::{
-    BoxFile, BoxHashItem, BoxHasher, BoxTarFile, ReadBoxFileOptions, WriteBoxTarOptions, box_path_of, box_stat, exec_box_hasher, for_each_limited, read_box_file,
-    remove_box_path, stat_box_files, walk_box, write_box_file, write_box_tar,
+    BoxFile, BoxHashItem, BoxHasher, BoxTarFile, ReadBoxFileOptions, WriteBoxTarOptions, box_path_of, box_stat, exec_box_hasher, for_each_limited, is_closed_error,
+    read_box_file, remove_box_path, stat_box_files, walk_box, write_box_file, write_box_tar,
 };
 use super::codecs::{CodecContext, sync_codec};
 use super::host_fs::{
@@ -1210,6 +1210,8 @@ impl BoxConfigSyncService {
         let mut host_dirs: Rc<IndexSet<String>> = Rc::default();
         // Host paths whose state is not known (`HostTree::unreadable`): nothing at or below them is pushed, deleted or recorded.
         let mut unreadable: IndexSet<String> = IndexSet::new();
+        // Box paths its agent may not read or change: nothing at or below them is sent, deleted, collected or recorded.
+        let mut closed: IndexSet<String> = IndexSet::new();
         if !matches!(mode, PassMode::Paths(_)) {
             let mirror_link = Self::mirrors_links(runtime, connection, root).then(|| {
                 let root = root.root.clone();
@@ -1224,11 +1226,12 @@ impl BoxConfigSyncService {
             unreadable = tree.unreadable.into_iter().collect();
             Self::update_links(runtime, root, &tree.links);
             let verify = matches!(mode, PassMode::Full);
-            if !self.align_box_tops(runtime, connection, root, &tree.links, &host_dirs, &baseline, verify, signal).await? {
+            let Some(closed_tops) = self.align_box_tops(runtime, connection, root, &tree.links, &host_dirs, &baseline, verify, signal).await? else {
                 // This box cannot make links: everything is materialized here from now on.
                 runtime.no_links.set(true);
                 return Box::pin(self.pass(runtime, connection, root, options)).await;
-            }
+            };
+            closed = closed_tops;
             if let Some(link) = &root.link {
                 // A linked root watches its one dir (the target), not the whole parent.
                 let dir = format!("{}/{link}", root.root);
@@ -1249,15 +1252,13 @@ impl BoxConfigSyncService {
         // Box side (`Host` mode: the baseline stands for it).
         let mut in_box: Option<IndexMap<String, BoxFile>> = None;
         let mut box_dirs: IndexSet<String> = IndexSet::new();
-        // Box paths its agent may not read: nothing at or below them is sent, deleted, collected or recorded.
-        let mut closed: IndexSet<String> = IndexSet::new();
         match mode {
             PassMode::Full => {
                 let starts: Vec<String> = rule.include.iter().filter(|top| !links.contains_key(*top)).map(|top| format!("{}/{top}", root.root)).collect();
                 let tree = walk_box(&**connection, &starts, &|path, _| accept(path), signal).await?;
                 in_box = Some(tree.files);
                 box_dirs = tree.dirs;
-                closed = tree.closed;
+                closed.extend(tree.closed);
             }
             PassMode::Paths(_) => {
                 let mut files = IndexMap::new();
@@ -1487,7 +1488,14 @@ impl BoxConfigSyncService {
         })
         .await?;
         for_each_limited(&removals, PUSH_CONCURRENCY, async |path: &String| {
-            remove_box_path(&**connection, path, false).await?;
+            if let Err(error) = remove_box_path(&**connection, path, false).await {
+                if !connection.connected() {
+                    return Err(error);
+                }
+                // Its baseline entry stays: the next pass tries again.
+                self.warn(format!("box sync ({}): removing {path} failed: {}", runtime.box_id, error.message()));
+                return Ok(());
+            }
             baseline.borrow_mut().shift_remove(path);
             Ok(())
         })
@@ -1498,7 +1506,13 @@ impl BoxConfigSyncService {
             let missing: Vec<&String> = host_dirs.iter().filter(is_missing).collect();
             for_each_limited(&missing, PUSH_CONCURRENCY, async |dir: &&String| {
                 let params = BoxFsMkdirParams { path: box_path_of(&**connection, dir)?, recursive: Some(true), ..Default::default() };
-                connection.request(box_methods::FsMkdir, params, BoxRequestOptions::default()).await
+                if let Err(error) = connection.request(box_methods::FsMkdir, params, BoxRequestOptions::default()).await {
+                    if !connection.connected() {
+                        return Err(error);
+                    }
+                    self.warn(format!("box sync ({}): making {dir} failed: {}", runtime.box_id, error.message()));
+                }
+                Ok(())
             })
             .await?;
         }
@@ -1606,7 +1620,7 @@ impl BoxConfigSyncService {
 
     /// Make the box's top-level entries of `root` take the host's shape (module doc): a mirrored link is the same link in the box, pointing at
     /// the box copy of its target; a host dir is never a link in the box. `verify` (full passes) checks the box even where this connection
-    /// already did. False when the box could not make a link.
+    /// already did. Answers the top-level paths closed to the box's agent, which are left alone; `None` when the box could not make a link.
     #[allow(clippy::too_many_arguments)]
     async fn align_box_tops(
         &self,
@@ -1618,17 +1632,16 @@ impl BoxConfigSyncService {
         baseline: &SharedBaselines,
         verify: bool,
         signal: Option<&AbortSignal>,
-    ) -> Result<bool> {
+    ) -> Result<Option<IndexSet<String>>> {
         if root.link.is_some() {
-            return Ok(true);
+            return Ok(Some(IndexSet::new()));
         }
         let tops: Vec<&String> =
             root.rule.include.iter().filter(|top| links.contains_key(*top) || host_dirs.contains(&format!("{}/{top}", root.root))).collect();
         let linked = Cell::new(true);
         let connection_ref = &**connection;
-        for_each_limited(&tops, PUSH_CONCURRENCY, async |top: &&String| {
-            let path = format!("{}/{top}", root.root);
-            let target = links.get(*top);
+        let align = async |top: &String, path: String| -> Result<()> {
+            let target = links.get(top);
             let want = target.map_or_else(|| "dir".to_owned(), |target| format!("link:{target}"));
             if target.is_some() {
                 Self::drop_baseline_below(baseline, &path, None); // leftovers of a materialized copy
@@ -1691,7 +1704,8 @@ impl BoxConfigSyncService {
                 connection.request(box_methods::AgentEnsurePaths, params, aborting(signal)).await
             };
             if let Err(error) = make().await {
-                if !connection.connected() || signal.is_some_and(AbortSignal::aborted) {
+                // EPERM is also what a file system without links answers.
+                if !connection.connected() || signal.is_some_and(AbortSignal::aborted) || error.code() == Some("EACCES") {
                     return Err(error);
                 }
                 self.warn(format!(
@@ -1704,9 +1718,21 @@ impl BoxConfigSyncService {
             }
             runtime.box_tops.borrow_mut().insert(path, want);
             Ok(())
+        };
+        let closed: RefCell<IndexSet<String>> = RefCell::default();
+        for_each_limited(&tops, PUSH_CONCURRENCY, async |top: &&String| {
+            let path = format!("{}/{top}", root.root);
+            match align(top, path.clone()).await {
+                Err(error) if is_closed_error(&error) && connection.connected() && !signal.is_some_and(AbortSignal::aborted) => {
+                    runtime.box_tops.borrow_mut().shift_remove(&path);
+                    closed.borrow_mut().insert(path);
+                    Ok(())
+                }
+                aligned => aligned,
+            }
         })
         .await?;
-        Ok(linked.get())
+        Ok(linked.get().then(|| closed.into_inner()))
     }
 
     /// Whether the box's `path` (a link) leads to the box's `target` dir.

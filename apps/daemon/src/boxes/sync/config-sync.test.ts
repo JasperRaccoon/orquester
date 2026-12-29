@@ -623,6 +623,54 @@ test("a box dir closed to its agent is left as it is and never taken for a delet
   await sync.close();
 });
 
+/** Makes the box refuse (EACCES) the calls `refuses` names, until the returned function is called. */
+function refuse(box: MappedBoxConnection, refuses: (method: string, path: string) => boolean): () => void {
+  const request = box.request.bind(box);
+  box.request = (async (method: "fs.stat", params: { path?: string }, options: undefined) => {
+    if (typeof params.path === "string" && refuses(method, params.path)) throw Object.assign(new Error("permission denied"), { code: "EACCES" });
+    return request(method, params as { path: string }, options);
+  }) as typeof box.request;
+  return () => (box.request = request);
+}
+
+test("a removal or a dir the box refuses holds up nothing else, and the next pass tries again", async (t) => {
+  const f = await fixture(t);
+  const warnings: string[] = [];
+  const sync = f.make({ logger: { warn: (message) => warnings.push(message) } });
+  await sync.ensureSynced("b1", f.scope, signal());
+  const rules = join(f.home, "CLAUDE.md");
+  const allow = refuse(f.box1, (method, path) => (method === "fs.rm" && path === rules) || (method === "fs.mkdir" && path === join(f.home, "agents")));
+  await rm(rules);
+  await mkdir(join(f.home, "agents"));
+  await put(join(f.system, "commands", "new.md"), "New.\n");
+  await sync.ensureSynced("b1", f.scope, signal());
+  assert.equal(await readFile(f.box1.local(join(f.system, "commands", "new.md")), "utf8"), "New.\n", "the roots after it are synced");
+  assert.equal(await lexists(f.box1.local(rules)), true);
+  assert.ok(warnings.some((message) => message.includes(`removing ${rules} failed: permission denied`)));
+  allow();
+  await sync.ensureSynced("b1", f.scope, signal());
+  assert.equal(await lexists(f.box1.local(rules)), false);
+  assert.equal(await lexists(f.box1.local(join(f.home, "agents"))), true);
+  await sync.close();
+});
+
+test("an account home closed to the box's agent is left alone, and the other roots still sync", async (t) => {
+  const f = await fixture(t);
+  const sync = f.make();
+  await sync.ensureSynced("b1", f.scope, signal());
+  const allow = refuse(f.box1, (_method, path) => path.startsWith(`${f.home}/`));
+  await rm(join(f.home, "CLAUDE.md"));
+  await put(join(f.system, "commands", "new.md"), "New.\n");
+  await sync.ensureSynced("b1", f.scope, signal());
+  assert.equal(await readFile(f.box1.local(join(f.system, "commands", "new.md")), "utf8"), "New.\n");
+  assert.equal(await lexists(f.box1.local(join(f.home, "CLAUDE.md"))), true);
+  assert.equal((await lstat(f.box1.local(join(f.home, "skills")))).isSymbolicLink(), true, "its links stay links");
+  allow();
+  await sync.ensureSynced("b1", f.scope, signal());
+  assert.equal(await lexists(f.box1.local(join(f.home, "CLAUDE.md"))), false);
+  await sync.close();
+});
+
 test("a host file that grows past the size cap keeps the box's copy", async (t) => {
   const f = await fixture(t);
   const sync = f.make();
