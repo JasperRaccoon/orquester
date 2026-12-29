@@ -430,73 +430,76 @@ describe("provider snapshot registry", () => {
 });
 
 describe("an auth.status error is written in the shape the toast reads", () => {
-  it("stores `error`, not `degraded`, so the client actually raises it", async () => {
-    await withRegistry(async ({ registry, probe }) => {
-      probe.next = snapshotFor("claude");
-      await registry.refresh("claude");
+  const authStatus = (payload: object): RuntimeEvent =>
+    ({
+      eventId: "auth-1",
+      threadId: "thread-1",
+      createdAt: "1970-01-01T00:00:01.000Z",
+      type: "auth.status",
+      payload
+    }) as unknown as RuntimeEvent;
 
-      registry.applyAuthStatus?.("claude", {
-        eventId: "auth-1",
-        threadId: "thread-1",
-        createdAt: "1970-01-01T00:00:01.000Z",
-        type: "auth.status",
-        payload: { error: "Session expired, run /login" }
-      } as unknown as RuntimeEvent);
+  it("stores `error`, not `degraded`, so the client actually raises it", async () => {
+    await withRegistry(async ({ registry }) => {
+      await registry.refresh("claude");
+      registry.applyAuthStatus("claude", authStatus({ error: "Session expired, run /login" }));
 
       const after = registry.get("claude")!;
-      // `degraded` is what this wrote before, and it is NOT the toast's input:
-      // the probes set `degraded` for reasons that have nothing to do with auth,
+      // The probes set `degraded` for reasons that have nothing to do with auth,
       // so the client deliberately ignores it.
       assert.equal(after.status, "error");
       assert.equal(after.auth.status, "unknown");
       assert.equal(after.message, "Session expired, run /login");
-
     });
   });
 
-  it("a clean auth.status leaves a probe's `degraded` verdict alone", async () => {
-    await withRegistry(async ({ registry, probe }) => {
-      probe.next = snapshotFor("claude", {
-        status: "degraded",
-        message: "Not signed in.",
-        auth: { status: "unauthenticated" }
+  for (const status of ["degraded", "error"] as const) {
+    it(`a clean auth.status leaves a probe's \`${status}\` verdict alone`, async () => {
+      await withRegistry(async ({ registry, probe }) => {
+        probe.next = snapshotFor("claude", { status, message: "Not signed in.", auth: { status: "unauthenticated" } });
+        await registry.refresh("claude");
+        registry.applyAuthStatus("claude", authStatus({}));
+        assert.deepEqual(registry.get("claude"), probe.next);
+
+        registry.applyAuthStatus("claude", authStatus({ error: "Session expired" }));
+        registry.applyAuthStatus("claude", authStatus({ error: "Session expired again" }));
+        assert.equal(registry.get("claude")?.message, "Session expired again");
+        registry.applyAuthStatus("claude", authStatus({}));
+        assert.deepEqual(registry.get("claude"), probe.next, "a turn's error gives way to the verdict it replaced");
       });
+    });
+  }
+
+  it("clears back to ready on a clean auth.status, once the sign-in is over", async () => {
+    await withRegistry(async ({ registry, probe }) => {
       await registry.refresh("claude");
-      registry.applyAuthStatus("claude", {
-        eventId: "auth-1",
-        threadId: "thread-1",
-        createdAt: "1970-01-01T00:00:01.000Z",
-        type: "auth.status",
-        payload: { isAuthenticating: true }
-      } as unknown as RuntimeEvent);
+      registry.applyAuthStatus("claude", authStatus({ error: "Session expired" }));
+      registry.applyAuthStatus("claude", authStatus({ isAuthenticating: true }));
+      assert.equal(registry.get("claude")?.status, "error");
+
+      registry.applyAuthStatus("claude", authStatus({ isAuthenticating: false }));
       assert.deepEqual(registry.get("claude"), probe.next);
     });
   });
 
-  it("clears back to ready on a clean auth.status", async () => {
-    await withRegistry(async ({ registry }) => {
+  it("a full probe's own error outlives the turn's error before it", async () => {
+    await withRegistry(async ({ registry, probe }) => {
       await registry.refresh("claude");
-      registry.applyAuthStatus?.("claude", {
-        eventId: "auth-1",
-        threadId: "thread-1",
-        createdAt: "1970-01-01T00:00:01.000Z",
-        type: "auth.status",
-        payload: { error: "Session expired" }
-      } as unknown as RuntimeEvent);
-      assert.equal(registry.get("claude")?.status, "error");
+      registry.applyAuthStatus("claude", authStatus({ error: "Session expired" }));
+      probe.next = snapshotFor("claude", { status: "error", message: "Not signed in.", auth: { status: "unauthenticated" } });
+      await registry.refresh("claude");
+      registry.applyAuthStatus("claude", authStatus({}));
+      assert.deepEqual(registry.get("claude"), probe.next);
+    });
+  });
 
-      registry.applyAuthStatus?.("claude", {
-        eventId: "auth-2",
-        threadId: "thread-1",
-        createdAt: "1970-01-01T00:00:02.000Z",
-        type: "auth.status",
-        payload: {}
-      } as unknown as RuntimeEvent);
-
-      const cleared = registry.get("claude")!;
-      assert.equal(cleared.status, "ready");
-      assert.equal(cleared.message, undefined);
-
+  it("a turn's auth error is not cached: a restarted host serves the probe's verdict", async () => {
+    await withRegistry(async ({ registry, probe, stateDir }) => {
+      await registry.refresh("claude");
+      registry.applyAuthStatus("claude", authStatus({ error: "Session expired" }));
+      await registry.flush();
+      const cache = JSON.parse(await readFile(join(stateDir, "provider-snapshots.json"), "utf8")) as CacheFile;
+      assert.deepEqual(cache.providers.claude?.snapshot, probe.next);
     });
   });
 });

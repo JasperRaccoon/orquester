@@ -353,6 +353,16 @@ function mergeUsageWindows(
   return [...byId.values()];
 }
 
+/** What a turn's auth error overwrites in the row. */
+type AuthVerdict = Pick<ProviderSnapshot, "status" | "message" | "auth">;
+
+/** The row as it was before a turn's auth error replaced `verdict`. */
+function withVerdict(snapshot: ProviderSnapshot, verdict: AuthVerdict): ProviderSnapshot {
+  const restored = { ...snapshot, ...verdict };
+  if (verdict.message === undefined) delete restored.message;
+  return restored;
+}
+
 function snapshotsEqual(left: ProviderSnapshot | undefined, right: ProviderSnapshot): boolean {
   if (!left) return false;
   // `checkedAt` moves on every probe and is not a change the client cares about.
@@ -374,6 +384,8 @@ export function createProviderSnapshotRegistry(
   const listeners = new Set<(adapterId: AgentAdapterId) => void>();
   /** The identity each stored snapshot was produced under (layer two). */
   const identities = new Map<AgentAdapterId, ProviderCacheIdentity>();
+  /** The verdict each row had before a turn's auth error; a clean `auth.status` puts it back, a full probe drops it. */
+  const replacedVerdicts = new Map<AgentAdapterId, AuthVerdict>();
 
   const identityOf = (adapterId: AgentAdapterId): ProviderCacheIdentity | undefined => {
     const probe = probes.get(adapterId);
@@ -462,7 +474,11 @@ export function createProviderSnapshotRegistry(
       .then(async () => {
         const providers: Record<string, { identity: PersistedIdentity; snapshot: ProviderSnapshot }> =
           {};
-        for (const [id, snapshot] of snapshots) {
+        for (const [id, held] of snapshots) {
+          // A turn's auth error stays in memory: after a restart nothing would know that a
+          // clean `auth.status` may clear it.
+          const verdict = replacedVerdicts.get(id);
+          const snapshot = verdict === undefined ? held : withVerdict(held, verdict);
           // A pending seed is NOT cacheable: it is the absence of a probe, and
           // hydrating it next boot would masquerade as one.
           if (isPendingSnapshot(snapshot)) continue;
@@ -549,6 +565,7 @@ export function createProviderSnapshotRegistry(
         identities.delete(adapterId);
       }
       probed.add(adapterId);
+      replacedVerdicts.delete(adapterId);
     }
     // The running adapter's own word on what it can do. A cwd
     // probe merges onto the stored row, so the block is re-stamped either way.
@@ -767,6 +784,10 @@ export function createProviderSnapshotRegistry(
       }
       const error = event.payload.error;
       if (typeof error === "string" && error.length > 0) {
+        if (!replacedVerdicts.has(adapterId)) {
+          const { status, message, auth } = snapshot;
+          replacedVerdicts.set(adapterId, { status, auth, ...(message !== undefined ? { message } : {}) });
+        }
         store({
           ...snapshot,
           // `error`, not `degraded`: the client's `authErrorNotice` raises its
@@ -779,13 +800,14 @@ export function createProviderSnapshotRegistry(
         });
         return;
       }
-      // A clean `auth.status` clears a previously reported error. `degraded` is
-      // a probe's own verdict, which only a probe takes back.
-      if (snapshot.status === "error" && snapshot.message !== undefined) {
-        const { message: _cleared, ...rest } = snapshot;
-        void _cleared;
-        store({ ...rest, status: "ready", checkedAt: clock.nowIso() });
+      // Only a finished sign-in clears a turn's error, back to the verdict it replaced: what a
+      // probe itself reported only a probe takes back.
+      const verdict = replacedVerdicts.get(adapterId);
+      if (event.payload.isAuthenticating === true || verdict === undefined) {
+        return;
       }
+      replacedVerdicts.delete(adapterId);
+      store({ ...withVerdict(snapshot, verdict), checkedAt: clock.nowIso() });
     },
 
     onChange(listener: (adapterId: AgentAdapterId) => void): () => void {

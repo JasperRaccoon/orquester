@@ -408,8 +408,19 @@ async fn ignores_an_unreadable_cache() {
 
 // an auth.status error is written in the shape the toast reads
 
-fn auth_status(event_id: &str, created_at: &str, payload: Value) -> RuntimeEvent {
-    runtime(json!({ "eventId": event_id, "threadId": "thread-1", "createdAt": created_at, "type": "auth.status", "payload": payload }))
+fn auth_status(payload: Value) -> RuntimeEvent {
+    let event = json!({ "eventId": "auth-1", "threadId": "thread-1", "createdAt": "1970-01-01T00:00:01.000Z", "type": "auth.status", "payload": payload });
+    runtime(event)
+}
+
+impl Rig {
+    fn auth_status(&self, payload: Value) {
+        self.registry.apply_auth_status(CLAUDE, &auth_status(payload));
+    }
+}
+
+fn not_signed_in(status: &str) -> Value {
+    json!({ "status": status, "message": "Not signed in.", "auth": { "status": "unauthenticated" } })
 }
 
 /// "stores `error`, not `degraded`, so the client actually raises it"
@@ -417,42 +428,71 @@ fn auth_status(event_id: &str, created_at: &str, payload: Value) -> RuntimeEvent
 async fn stores_error_not_degraded() {
     let rig = Rig::new();
     rig.refresh().await;
-    let failed = auth_status("auth-1", "1970-01-01T00:00:01.000Z", json!({ "error": "Session expired, run /login" }));
-    rig.registry.apply_auth_status(CLAUDE, &failed);
+    rig.auth_status(json!({ "error": "Session expired, run /login" }));
 
     let after = rig.held();
-    // `degraded` is what this wrote before, and it is NOT the toast's input: the probes set `degraded` for reasons that have nothing to do with auth, so
-    // the client deliberately ignores it.
+    // The probes set `degraded` for reasons that have nothing to do with auth, so the client deliberately ignores it.
     assert_eq!(after.status, ProviderSnapshotStatus::Error);
     assert_eq!(after.auth.status, ProviderAuthStatus::Unknown);
     assert_eq!(after.message.as_deref(), Some("Session expired, run /login"));
     rig.finish().await;
 }
 
-/// "a clean auth.status leaves a probe's `degraded` verdict alone"
+/// "a clean auth.status leaves a probe's `degraded` verdict alone", "a clean auth.status leaves a probe's `error` verdict alone"
 #[rt::test]
-async fn a_clean_auth_status_leaves_a_degraded_verdict_alone() {
+async fn a_clean_auth_status_leaves_a_probes_verdict_alone() {
+    for status in ["degraded", "error"] {
+        let rig = Rig::new();
+        rig.probe.answers("claude", not_signed_in(status));
+        rig.refresh().await;
+        rig.auth_status(json!({}));
+        assert_eq!(*rig.held(), *rig.probe.next.borrow());
+
+        rig.auth_status(json!({ "error": "Session expired" }));
+        rig.auth_status(json!({ "error": "Session expired again" }));
+        assert_eq!(rig.held().message.as_deref(), Some("Session expired again"));
+        rig.auth_status(json!({}));
+        assert_eq!(*rig.held(), *rig.probe.next.borrow(), "a turn's error gives way to the verdict it replaced");
+        rig.finish().await;
+    }
+}
+
+/// "clears back to ready on a clean auth.status, once the sign-in is over"
+#[rt::test]
+async fn clears_back_to_ready_once_the_sign_in_is_over() {
     let rig = Rig::new();
-    rig.probe.answers("claude", json!({ "status": "degraded", "message": "Not signed in.", "auth": { "status": "unauthenticated" } }));
     rig.refresh().await;
-    rig.registry.apply_auth_status(CLAUDE, &auth_status("auth-1", "1970-01-01T00:00:01.000Z", json!({ "isAuthenticating": true })));
+    rig.auth_status(json!({ "error": "Session expired" }));
+    rig.auth_status(json!({ "isAuthenticating": true }));
+    assert_eq!(rig.held().status, ProviderSnapshotStatus::Error);
+
+    rig.auth_status(json!({ "isAuthenticating": false }));
+    assert_eq!(json::to_value(&*rig.held()), json::to_value(&*rig.probe.next.borrow()));
+    rig.finish().await;
+}
+
+/// "a full probe's own error outlives the turn's error before it"
+#[rt::test]
+async fn a_full_probes_own_error_outlives_the_turns_error_before_it() {
+    let rig = Rig::new();
+    rig.refresh().await;
+    rig.auth_status(json!({ "error": "Session expired" }));
+    rig.probe.answers("claude", not_signed_in("error"));
+    rig.refresh().await;
+    rig.auth_status(json!({}));
     assert_eq!(*rig.held(), *rig.probe.next.borrow());
     rig.finish().await;
 }
 
-/// "clears back to ready on a clean auth.status"
+/// "a turn's auth error is not cached: a restarted host serves the probe's verdict"
 #[rt::test]
-async fn clears_back_to_ready_on_a_clean_auth_status() {
+async fn a_turns_auth_error_is_not_cached() {
     let rig = Rig::new();
     rig.refresh().await;
-    let failed = auth_status("auth-1", "1970-01-01T00:00:01.000Z", json!({ "error": "Session expired" }));
-    rig.registry.apply_auth_status(CLAUDE, &failed);
-    assert_eq!(rig.held().status, ProviderSnapshotStatus::Error);
-
-    rig.registry.apply_auth_status(CLAUDE, &auth_status("auth-2", "1970-01-01T00:00:02.000Z", json!({})));
-    let cleared = rig.held();
-    assert_eq!(cleared.status, ProviderSnapshotStatus::Ready);
-    assert_eq!(cleared.message, None);
+    rig.auth_status(json!({ "error": "Session expired" }));
+    rig.registry.flush().await;
+    let cached = read_cache(&rig.dir).await["providers"]["claude"]["snapshot"].clone();
+    assert_eq!(cached, json::to_value(&*rig.probe.next.borrow()));
     rig.finish().await;
 }
 

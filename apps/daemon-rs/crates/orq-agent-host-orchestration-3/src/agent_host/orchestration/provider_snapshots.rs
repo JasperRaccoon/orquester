@@ -281,6 +281,18 @@ fn merge_usage_windows(current: &[ProviderUsageWindow], update: &[ProviderUsageW
     by_id.into_values().collect()
 }
 
+/// What a turn's auth error overwrites in the row.
+struct AuthVerdict {
+    status: ProviderSnapshotStatus,
+    message: Option<String>,
+    auth: ProviderAuth,
+}
+
+/// The row as it was before a turn's auth error replaced `verdict`.
+fn with_verdict(snapshot: &ProviderSnapshot, verdict: &AuthVerdict) -> ProviderSnapshot {
+    ProviderSnapshot { status: verdict.status, message: verdict.message.clone(), auth: verdict.auth.clone(), ..snapshot.clone() }
+}
+
 fn snapshots_equal(left: &ProviderSnapshot, right: &ProviderSnapshot) -> bool {
     // `checked_at` moves on every probe and is not a change the client cares about.
     let strip = |snapshot: &ProviderSnapshot| json::stringify(&ProviderSnapshot { checked_at: String::new(), ..snapshot.clone() });
@@ -354,6 +366,8 @@ pub struct ManagedProviderSnapshotRegistry {
     listeners: Emitter<AgentAdapterId>,
     /// The identity each stored snapshot was produced under (layer two).
     identities: RefCell<IndexMap<AgentAdapterId, ProviderCacheIdentity>>,
+    /// The verdict each row had before a turn's auth error; a clean `auth.status` puts it back, a full probe drops it.
+    replaced_verdicts: RefCell<IndexMap<AgentAdapterId, AuthVerdict>>,
     /// Each adapter's CURRENT capabilities, the block every row is served with, whatever block it was cached with. Seeded from the pending seed,
     /// which is built from the same capability constant the adapter serves, and replaced by every live probe's own block, since a probe asks the running
     /// adapter itself. An adapter with neither yet has nothing to overlay.
@@ -404,6 +418,7 @@ pub fn create_provider_snapshot_registry(options: ProviderSnapshotRegistryOption
         snapshots: RefCell::new(snapshots),
         listeners: Emitter::new(),
         identities: RefCell::default(),
+        replaced_verdicts: RefCell::default(),
         current_capabilities: RefCell::new(current_capabilities),
         refresh_queue: create_serial_queue(),
         in_flight_workspaces: RefCell::default(),
@@ -477,10 +492,12 @@ impl ManagedProviderSnapshotRegistry {
     }
 
     fn persisted_entries(&self) -> IndexMap<AgentAdapterId, PersistedEntry> {
-        let identities = self.identities.borrow();
+        let (identities, verdicts) = (self.identities.borrow(), self.replaced_verdicts.borrow());
         self.snapshots
             .borrow()
             .iter()
+            // A turn's auth error stays in memory: after a restart nothing would know that a clean `auth.status` may clear it.
+            .map(|(id, held)| (id, verdicts.get(id).map_or_else(|| held.clone(), |verdict| Rc::new(with_verdict(held, verdict)))))
             // A pending seed is NOT cacheable: it is the absence of a probe, and hydrating it next boot would masquerade as one.
             .filter(|(_, snapshot)| !is_pending_snapshot(snapshot))
             .map(|(id, snapshot)| {
@@ -495,7 +512,7 @@ impl ManagedProviderSnapshotRegistry {
                     bin_size_bytes,
                     version: snapshot.version.clone(),
                 };
-                (*id, PersistedEntry { identity, snapshot: snapshot.clone() })
+                (*id, PersistedEntry { identity, snapshot })
             })
             .collect()
     }
@@ -546,6 +563,7 @@ impl ManagedProviderSnapshotRegistry {
                 }
             }
             self.probed.borrow_mut().insert(adapter_id);
+            self.replaced_verdicts.borrow_mut().shift_remove(&adapter_id);
         }
         // The running adapter's own word on what it can do. A cwd probe merges onto the stored row, so the block is re-stamped either way.
         self.current_capabilities.borrow_mut().insert(adapter_id, fresh.capabilities.clone());
@@ -645,6 +663,11 @@ impl ManagedProviderSnapshotRegistry {
         let Some(event) = event.as_auth_status() else { return };
         let Some(snapshot) = self.held(adapter_id) else { return };
         if let Some(error) = event.payload.error.as_deref().filter(|error| !error.is_empty()) {
+            self.replaced_verdicts.borrow_mut().entry(adapter_id).or_insert_with(|| AuthVerdict {
+                status: snapshot.status,
+                message: snapshot.message.clone(),
+                auth: snapshot.auth.clone(),
+            });
             self.store(ProviderSnapshot {
                 // `error`, not `degraded`: the client's `authErrorNotice` raises its notice for `error` with auth not `authenticated`. A turn-time failure is
                 // no sign-in verdict, so auth moves to `unknown`.
@@ -657,14 +680,13 @@ impl ManagedProviderSnapshotRegistry {
             });
             return;
         }
-        // A clean `auth.status` clears a previously reported error. `degraded` is a probe's own verdict, which only a probe takes back.
-        if snapshot.status == ProviderSnapshotStatus::Error && snapshot.message.is_some() {
-            self.store(ProviderSnapshot {
-                status: ProviderSnapshotStatus::Ready,
-                message: None,
-                checked_at: self.clock.now_iso(),
-                ..(*snapshot).clone()
-            });
+        // Only a finished sign-in clears a turn's error, back to the verdict it replaced: what a probe itself reported only a probe takes back.
+        if event.payload.is_authenticating == Some(true) {
+            return;
+        }
+        let replaced = self.replaced_verdicts.borrow_mut().shift_remove(&adapter_id);
+        if let Some(verdict) = replaced {
+            self.store(ProviderSnapshot { checked_at: self.clock.now_iso(), ..with_verdict(&snapshot, &verdict) });
         }
     }
 
