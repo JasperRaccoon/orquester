@@ -15,6 +15,7 @@ import { LOCAL_EXECUTOR } from "../android/executor.ts";
 import { isProcessAlive, waitForExit } from "../android/procs.ts";
 import { readHostState, writeHostState } from "../android/state.ts";
 import { createDeviceToolchain, DEVICE_TOOL_VERSIONS } from "../toolchain/index.ts";
+import { testLease } from "../testing.ts";
 import { LocalAndroidHost } from "./local-android.ts";
 
 const quiet = { info: () => undefined, warn: () => undefined, error: () => undefined };
@@ -74,21 +75,7 @@ async function withHost(options: { java?: boolean; sdk?: boolean }, run: (h: Har
   }
 }
 
-const lease = (id: string, deviceId: string): StoredDeviceLease => ({
-  id,
-  threadId: "t",
-  hostId: "local",
-  deviceId,
-  platform: "android",
-  profile: "pixel-9",
-  name: "Pixel 9",
-  osVersion: "Android 15",
-  state: "ready",
-  controller: "agent",
-  openedBy: "agent",
-  createdAt: "a",
-  lastUsedAt: "b"
-});
+const lease = (id: string, deviceId: string) => testLease({ id, deviceId });
 
 /** A stand-in emulator: `sleep` renamed so its comm reads like QEMU, with the appdir marker in its environment. */
 async function fakeEmulator(appDir: string, avdHome: string): Promise<ChildProcess> {

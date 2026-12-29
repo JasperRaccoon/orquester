@@ -11,6 +11,7 @@ import { disconnectedError } from "../../../boxes/client/mux.ts";
 import { LOCAL_EXECUTOR } from "../../android/executor.ts";
 import type { DeviceToolchain } from "../../toolchain/index.ts";
 import { isProcessAlive, waitForExit } from "../../android/procs.ts";
+import { testLease } from "../../testing.ts";
 import { BoxAndroidHost, type BoxAndroidHostDeps } from "./android-host.ts";
 import { androidRentalSpec, boxAvdState, boxGolden } from "./android-remote.ts";
 import { createFakeLinuxBox, type FakeLinuxBox, type FakeLinuxBoxOptions } from "./android-testing.ts";
@@ -38,23 +39,7 @@ function linuxRecord(overrides: Partial<StoredBox> = {}): StoredBox {
   } as StoredBox;
 }
 
-function lease(id: string, deviceId: string | null = null): StoredDeviceLease {
-  return {
-    id,
-    threadId: "t",
-    hostId: "box:linux-box",
-    deviceId,
-    platform: "android",
-    profile: "pixel-9",
-    name: "Pixel 9",
-    osVersion: "Android 15",
-    state: "ready",
-    controller: "agent",
-    openedBy: "agent",
-    createdAt: "a",
-    lastUsedAt: "b"
-  };
-}
+const lease = (id: string, deviceId: string | null = null) => testLease({ id, hostId: "box:linux-box", deviceId });
 
 interface Harness {
   box: FakeLinuxBox;

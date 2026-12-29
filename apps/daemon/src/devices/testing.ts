@@ -21,6 +21,26 @@ import { DeviceScreenshots } from "./screenshots.ts";
 import { DeviceService, type DeviceServiceDeps } from "./service.ts";
 import { DeviceLeaseStore, DevicePoolStore, DeviceSettingsStore } from "./store.ts";
 
+/** A ready agent lease of a Pixel 9 on `local`, with `overrides` over it. */
+export function testLease(overrides: Partial<StoredDeviceLease> = {}): StoredDeviceLease {
+  return {
+    id: "lease-1",
+    threadId: "thread-1",
+    hostId: "local",
+    deviceId: "emulator-5554",
+    platform: "android",
+    profile: "pixel-9",
+    name: "Pixel 9",
+    osVersion: "Android 15",
+    state: "ready",
+    controller: "agent",
+    openedBy: "agent",
+    createdAt: "2026-10-27T00:00:00.000Z",
+    lastUsedAt: "2026-10-27T00:00:00.000Z",
+    ...overrides
+  };
+}
+
 /** A host whose state, capacity and boots the test sets. */
 export class FakeDeviceHost implements DeviceHost {
   private readonly events = new EventEmitter();

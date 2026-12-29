@@ -5,9 +5,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import { DEFAULT_DEVICES_SETTINGS, type StoredDeviceLease } from "@orquester/config";
+import { DEFAULT_DEVICES_SETTINGS } from "@orquester/config";
 
 import { DeviceLeaseStore, DeviceSettingsStore } from "./store.ts";
+import { testLease } from "./testing.ts";
 
 const quiet = { warn: () => undefined, error: () => undefined };
 
@@ -20,21 +21,7 @@ async function withDir(run: (dir: string) => Promise<void>): Promise<void> {
   }
 }
 
-const lease = (id: string): StoredDeviceLease => ({
-  id,
-  threadId: "t",
-  hostId: "local",
-  deviceId: "emulator-5554",
-  platform: "android",
-  profile: "pixel-9",
-  name: "Pixel 9",
-  osVersion: "Android 15",
-  state: "ready",
-  controller: "agent",
-  openedBy: "agent",
-  createdAt: "a",
-  lastUsedAt: "b"
-});
+const lease = (id: string) => testLease({ id });
 
 test("settings: a missing file reads the defaults; an update is written atomically and keeps unknown keys", async () => {
   await withDir(async (dir) => {

@@ -11,7 +11,7 @@ import type { StoredDeviceLease } from "@orquester/config";
 import { createDeviceActionExecutor } from "./actions.ts";
 import { type AgentDeviceClient, type AgentDeviceResult } from "./agent-device.ts";
 import { isDeviceError } from "./errors.ts";
-import { FakeDeviceHost, solidPng } from "./testing.ts";
+import { FakeDeviceHost, solidPng, testLease } from "./testing.ts";
 
 const quiet = { info: () => undefined, warn: () => undefined, error: () => undefined };
 const signal = new AbortController().signal;
@@ -24,25 +24,7 @@ function result(name: string): AgentDeviceResult {
 
 const ok = (data: Record<string, unknown> = {}): AgentDeviceResult => ({ exitCode: 0, stdout: "", stderr: "", json: { success: true, data } });
 
-function lease(overrides: Partial<StoredDeviceLease> = {}): StoredDeviceLease {
-  return {
-    id: "lease-1",
-    threadId: "thread-1",
-    hostId: "local",
-    deviceId: "emulator-5554",
-    platform: "android",
-    profile: "pixel-9",
-    name: "Pixel 9",
-    osVersion: "Android 15",
-    state: "ready",
-    controller: "agent",
-    openedBy: "agent",
-    screen: { width: 360, height: 640, scale: 2 },
-    createdAt: "2026-10-27T00:00:00.000Z",
-    lastUsedAt: "2026-10-27T00:00:00.000Z",
-    ...overrides
-  };
-}
+const lease = (overrides: Partial<StoredDeviceLease> = {}) => testLease({ screen: { width: 360, height: 640, scale: 2 }, ...overrides });
 
 test("actions reach the pinned agent-device protocol with platform coordinates and private text on stdin", async () => {
   const cases: [DeviceActionInput, string, string[], string?][] = [

@@ -11,6 +11,7 @@ import type { StoredDeviceLease } from "@orquester/config";
 
 import { isDeviceError } from "../../errors.ts";
 import { deviceHostSummary, type DeviceHostProgress } from "../../host.ts";
+import { testLease } from "../../testing.ts";
 import { VphoneDeviceHost } from "./host.ts";
 import { VphoneGuestClient } from "./guest-client.ts";
 import { FakeMacLink, startFakeVphoned, VPHONE_CLI_PATH, type FakeMacOptions } from "./testing.ts";
@@ -30,23 +31,8 @@ const RPC = {
   "input.tap": {}
 };
 
-function lease(id: string, deviceId: string | null): StoredDeviceLease {
-  return {
-    id,
-    threadId: "t1",
-    hostId: "vphone:mac1",
-    deviceId,
-    platform: "ios",
-    profile: "iphone-17-pro",
-    name: "Research iPhone",
-    osVersion: "iOS 26.1",
-    state: "ready",
-    controller: "agent",
-    openedBy: "agent",
-    createdAt: "2026-10-27T10:00:00.000Z",
-    lastUsedAt: "2026-10-27T10:00:00.000Z"
-  };
-}
+const lease = (id: string, deviceId: string | null) =>
+  testLease({ id, threadId: "t1", hostId: "vphone:mac1", deviceId, platform: "ios", profile: "iphone-17-pro", name: "Research iPhone", osVersion: "iOS 26.1" });
 
 async function setup(options: FakeMacOptions = {}, settings: Partial<DevicesVphoneHostSettings> = {}, leases: StoredDeviceLease[] = [], existingDir?: string, probe = true) {
   const dir = existingDir ?? (await mkdtemp(join(tmpdir(), "orq-vphone-")));
