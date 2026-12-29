@@ -3,6 +3,7 @@
  */
 
 import { oneLine } from "@orquester/api";
+import { headUnits } from "../store/validate.ts";
 
 export { oneLine };
 
@@ -29,12 +30,60 @@ export function tokenize(text: string): string[] {
   return out;
 }
 
+/**
+ * Lower case, without the accents of Latin, Greek and Cyrillic letters. The marks that spell other
+ * scripts (a vowel sign, a voiced kana) stay: without them two names would read the same.
+ */
+export function foldAccents(text: string): string {
+  return text.normalize("NFKD").replace(/[\u0300-\u036f\ufe00-\ufe0f\u20d0-\u20f0]/g, "").toLowerCase();
+}
+
+/** The words of a {@link foldAccents folded} text: runs of letters and digits of any script, with their marks. */
+export function scriptWords(folded: string): string[] {
+  return folded.match(/[\p{L}\p{N}][\p{L}\p{M}\p{N}]*/gu) ?? [];
+}
+
+/** Letters of scripts that write no spaces between words. */
+const SPACELESS = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
+
+export function isSpaceless(word: string): boolean {
+  return SPACELESS.test(word);
+}
+
+/** Whether a word is too short to say what a name is about: under 3 letters, under 2 in a script without spaces ("広告"). */
+export function isShortWord(word: string): boolean {
+  return word.length < (isSpaceless(word) ? 2 : 3);
+}
+
 function stem(word: string): string {
   if (word.length > 4 && word.endsWith("ies")) return `${word.slice(0, -3)}y`;
   if (word.length > 3 && word.endsWith("s") && !word.endsWith("ss") && !word.endsWith("us") && !word.endsWith("is")) {
     return word.slice(0, -1);
   }
   return word;
+}
+
+/** A concept's type and name without case, accents or punctuation: finds a concept again when its id changed. */
+export function conceptNameKey(type: string, name: string): string {
+  const plain = name.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase();
+  return `${type}\u0000${plain.replace(/[^\p{L}\p{N}]+/gu, " ").trim()}`;
+}
+
+/** The text of a myKG node's attribute, plain or `{value, confidence}`; null when it has none (myKG writes nulls for unknown attributes). */
+export function attributeText(raw: unknown): string | null {
+  const wrapped = raw !== null && typeof raw === "object" && !Array.isArray(raw) && "value" in raw;
+  return plainText(wrapped ? raw.value : raw);
+}
+
+function plainText(value: unknown): string | null {
+  if (value === null || value === undefined) return null;
+  if (typeof value === "string") return value.trim() || null;
+  if (typeof value === "number" || typeof value === "boolean") return String(value);
+  if (Array.isArray(value)) {
+    const parts = value.map(plainText).filter((v): v is string => v !== null);
+    return parts.length > 0 ? parts.join(", ") : null;
+  }
+  return null;
 }
 
 /** A chunk of an entry body, as character offsets into it. */
@@ -264,8 +313,7 @@ const SNIPPET_MAX = 240;
 
 function cut(text: string, max = SNIPPET_MAX): string {
   if (text.length <= max) return text;
-  // Never the first half of a surrogate pair at the end.
-  const slice = text.slice(0, max - 1).replace(/[\uD800-\uDBFF]$/, "");
+  const slice = headUnits(text, max - 1);
   const space = slice.lastIndexOf(" ");
   return `${(space > max * 0.6 ? slice.slice(0, space) : slice).trimEnd()}…`;
 }

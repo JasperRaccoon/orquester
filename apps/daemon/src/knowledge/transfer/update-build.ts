@@ -14,6 +14,7 @@ import {
   knowledgeCollectionsPath,
   knowledgeConceptMergesPath,
   knowledgeEntriesDir,
+  knowledgeMykgDir,
   knowledgeStatePath,
   parseKnowledgeCollectionsConfig,
   parseKnowledgeConceptMergesFile,
@@ -26,9 +27,12 @@ import {
   type KnowledgeConceptMergesFile,
   type KnowledgeLinkingStateRead
 } from "@orquester/config";
+import { isRecord } from "@orquester/config/json";
 
+import { mykgSessionPaths } from "../linking/mykg-files.ts";
+import { attributeText, conceptNameKey } from "../search/text.ts";
 import { parseEntryFile, serializeEntryFile, type ParsedEntryFile } from "../store/entry-file.ts";
-import { readTextOrNull, writeFileAtomic } from "../store/fs.ts";
+import { jsonOrUndefined, readTextOrNull, writeFileAtomic } from "../store/fs.ts";
 import { baselineOf, entryFileNames, writeGraphBaseline } from "./baseline.ts";
 import type { KnowledgeGraphUpdatePlan } from "./update-plan.ts";
 
@@ -104,7 +108,7 @@ export async function buildUpdatedGraph(options: BuildUpdatedGraphOptions): Prom
   if (keptIds.size > 0) await carryMemberships(copyEntries, dirEntries, fileEntryIds, keptIds);
 
   // e. What was undone here stays undone.
-  await keepUndoneMerges(knowledgeConceptMergesPath(appdir, copyDir), knowledgeConceptMergesPath(appdir, dir));
+  await keepUndoneMerges(appdir, copyDir, dir);
 
   return { linking: copied.length };
 }
@@ -217,25 +221,52 @@ async function readMerges(path: string): Promise<KnowledgeConceptMergesFile | nu
   }
 }
 
+/** The key (`conceptNameKey`) of every concept of the graph in `dir`, by id; none before its first link. */
+async function conceptKeys(appdir: string, dir: string): Promise<Map<string, string>> {
+  const keys = new Map<string, string>();
+  const state = await readTextOrNull(knowledgeStatePath(appdir, dir));
+  const session = state === null ? null : readKnowledgeLinkingState(JSON.parse(state)).state.session;
+  if (session === null) return keys;
+  const nodes = await readTextOrNull(mykgSessionPaths(knowledgeMykgDir(appdir, dir), session).nodes);
+  for (const line of nodes?.split("\n") ?? []) {
+    const node = jsonOrUndefined(line);
+    if (!isRecord(node) || typeof node.id !== "string" || typeof node.type !== "string" || keys.has(node.id)) continue;
+    const name = isRecord(node.attributes) ? attributeText(node.attributes.name) : null;
+    keys.set(node.id, conceptNameKey(node.type, name ?? node.id));
+  }
+  return keys;
+}
+
 /**
  * The copy's undone merges kept undone: its rejections the file lacks are added, and the file's
- * merges one of them forbids (two of the merge's concepts in one rejection, as
- * `search/concept-merges.ts` reads them) are dropped, so they are not applied again.
+ * merges one of them forbids (two of the merge's concepts in one rejection, one whose id the file's
+ * graph lacks found by its name, as `search/concept-merges.ts` reads them) are dropped, so they are
+ * not applied again.
  */
-async function keepUndoneMerges(copyPath: string, dirPath: string): Promise<void> {
+async function keepUndoneMerges(appdir: string, copyDir: string, dir: string): Promise<void> {
+  const [copyPath, dirPath] = [knowledgeConceptMergesPath(appdir, copyDir), knowledgeConceptMergesPath(appdir, dir)];
   const rejected = (await readMerges(copyPath))?.rejected ?? [];
   if (rejected.length === 0) return;
   const exists = (await readTextOrNull(dirPath)) !== null;
   const file = exists ? await readMerges(dirPath) : emptyKnowledgeConceptMergesFile();
   // A file a newer build wrote is not this build's to rewrite (the daemon then applies no merges).
   if (file === null) return;
-  const forbidden = rejected.map((rejection) => new Set(rejection.concepts));
+  const named = file.merges.length > 0 && rejected.some((rejection) => rejection.names?.some(Boolean));
+  const keys = named ? await conceptKeys(appdir, dir) : new Map<string, string>();
+  const idsOfKey = new Map<string, string[]>();
+  for (const [id, key] of keys) idsOfKey.set(key, [...(idsOfKey.get(key) ?? []), id]);
+  // Per undone concept, the ids it has in the file's graph (concepts that share its name all stand for it).
+  const undone = rejected.map(({ type, concepts, names }) =>
+    concepts.map((id, i) => {
+      const name = names?.[i];
+      return keys.has(id) || !name ? [id] : (idsOfKey.get(conceptNameKey(type, name)) ?? [id]);
+    })
+  );
   const merges = file.merges.filter((merge) => {
     const concepts = new Set([merge.into, ...merge.merged]);
-    return !forbidden.some((set) => {
-      let shared = 0;
-      for (const concept of concepts) if (set.has(concept) && ++shared >= 2) return true;
-      return false;
+    return !undone.some((rejection) => {
+      const held = rejection.map((ids) => ids.filter((id) => concepts.has(id)));
+      return held.some((ids, i) => held.slice(i + 1).some((others) => ids.some((a) => others.some((b) => a !== b))));
     });
   });
   const known = new Set(file.rejected.map((rejection) => rejection.id));
