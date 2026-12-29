@@ -680,12 +680,12 @@ pub async fn start_daemon(options: StartDaemonOptions) -> Result<RunningDaemon> 
     })?;
     publish_plugin_events(&plugins, publisher.clone());
     // voxl, the optional H.264 desktop streamer: this host's binary, which VM desktops get a copy of.
-    let voxl_probe = VoxlProbe::new(VoxlProbeOptions { base_dir: base.clone(), env: Some(Rc::new(always(&env))), path: None, version: None });
+    let voxl_probe = VoxlProbe::new(VoxlProbeOptions { base_dir: base.clone(), env: Some(Rc::new(always(&env))), path: None });
     let voxl_status: ReadVoxlStatus = {
         let voxl_probe = voxl_probe.clone();
         Rc::new(move || {
             let voxl_probe = voxl_probe.clone();
-            Box::pin(async move { voxl_probe.status().await })
+            Box::pin(async move { Ok(voxl_probe.status().await) })
         })
     };
     // Tailscale on this host: the boxes' Connection card and the tailnet service share it (and so its one queue of `tailscale serve`

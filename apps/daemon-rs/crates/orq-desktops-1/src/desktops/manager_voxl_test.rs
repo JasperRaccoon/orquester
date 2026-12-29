@@ -11,6 +11,7 @@ use orq_api_5::api_pkg::DesktopVoxlStatus;
 use rt::Deferred;
 use orq_config_3::config_pkg::desktops_index_path;
 use rt::net::{self, Server, ServerOptions};
+use rt::process::{SIGKILL, SIGTERM, SpawnOptions, Stdio, spawn};
 use rt::testing::{TempDir, temp_dir};
 use rt::time::advance;
 
@@ -43,6 +44,8 @@ struct VoxlTmux {
     launches: RefCell<Vec<Vec<String>>>,
     behaviour: Cell<VoxlBehaviour>,
     bind_failed: Cell<bool>,
+    /// Pane pid of a listed `voxl` window; `None`: none is listed, so nothing here is signalled.
+    voxl_pane: Cell<Option<i64>>,
     servers: RefCell<Vec<Server>>,
 }
 #[async_trait(?Send)]
@@ -74,9 +77,8 @@ impl DesktopTmux for VoxlTmux {
     async fn list_service_sessions(&self, _prefix: &str) -> Result<Vec<String>> {
         Ok(Vec::new())
     }
-    /// No voxl window is ever listed: nothing here is signalled.
     async fn list_service_windows(&self, _session: &str) -> Result<Vec<ServiceWindow>> {
-        Ok(Vec::new())
+        Ok(self.voxl_pane.get().map(|pane_pid| ServiceWindow { name: "voxl".to_owned(), pane_pid }).into_iter().collect())
     }
     async fn kill_service_session(&self, _name: &str) -> Result<()> {
         Ok(())
@@ -244,6 +246,25 @@ async fn patch_switches_the_backend_without_a_restart() {
     let index = json::parse(&h.index().await).unwrap();
     let record = index["desktops"].as_array().unwrap().iter().find(|record| record["id"] == desktop.id.as_str()).unwrap();
     assert_eq!(record["video"], "rfb");
+    h.done().await;
+}
+
+/// switching to RFB while the machine's voxl is still being looked for stops one left from before
+#[rt::test]
+async fn switching_to_rfb_during_the_look_up_stops_a_voxl_left_from_before() {
+    let h = Harness::new(Rc::new(|| Box::pin(std::future::pending()))).await;
+    let desktop = h.create(Some(DesktopVideoBackend::Voxl)).await;
+    let left = spawn("sleep", &["600"], SpawnOptions { detached: true, stdio: Stdio::Ignore.into(), ..Default::default() }).unwrap();
+    let exit_file = format!("{}/voxl.exit", desktop_runtime_dir(h.temp.path(), &desktop.id));
+    left.once_exit(move |_, _| {
+        let exit_file = exit_file.clone();
+        rt::spawn(async move { atomic_write(&exit_file, "143\n").await.unwrap() }).detach();
+    });
+    h.tmux.voxl_pane.set(left.pid);
+    h.update(&desktop.id, DesktopVideoBackend::Rfb).await;
+    let ended = left.signal_code();
+    left.kill(SIGKILL);
+    assert_eq!(ended, Some(SIGTERM));
     h.done().await;
 }
 

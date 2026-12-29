@@ -165,7 +165,8 @@ export class DesktopVoxlStreams {
 
   /**
    * The desktop stops streaming with voxl (switched to RFB, stopped, gone). `kill`: stop a running
-   * voxl too (a switch); a teardown leaves that to the session's end. Its viewers' relays close.
+   * voxl too (a switch), also one an unfinished check has not adopted yet; a teardown leaves that
+   * to the session's end. Its viewers' relays close.
    */
   async detach(desktopId: string, options: { kill?: boolean } = {}): Promise<void> {
     const entry = this.entries.get(desktopId);
@@ -173,7 +174,7 @@ export class DesktopVoxlStreams {
     this.dropEntry(desktopId);
     if (!options.kill) return;
     const proc = entry.proc ?? (await entry.starting?.catch(() => null)) ?? null;
-    if (proc || entry.starting) await this.stopProcess(entry.desktop, proc);
+    if (proc || entry.starting || entry.probing) await this.stopProcess(entry.desktop, proc);
   }
 
   /**
@@ -459,20 +460,22 @@ export class DesktopVoxlStreams {
   /** After a daemon restart: take over a voxl that still answers, else stop what is left of one. */
   private async adoptOrClean(entry: Entry): Promise<void> {
     const { machine, layout, session } = entry.desktop;
+    const epoch = entry.epoch;
     const files = voxlFiles(layout.dir);
     const windows = await machine.tmux.listServiceWindows(session);
     if (!windows.some((window) => window.name === VOXL_WINDOW)) return;
     const saved = parseVoxlEnvFile(await machine.readText(files.env));
     const alive = saved !== null && !(await machine.exists(files.exit)) && (await this.healthy(machine, saved.port));
+    if (!this.current(entry, epoch)) return;
     if (!alive || saved === null) {
       await this.stopProcess(entry.desktop, null);
       return;
     }
     const proc: VoxlProcess = { port: saved.port, password: saved.password, exitWatch: null, stopping: false };
     entry.proc = proc;
-    this.watchExit(entry, entry.epoch, proc);
+    this.watchExit(entry, epoch, proc);
     // No viewer survives a daemon restart: it stops unless one comes back within the grace period.
-    this.leave(entry, entry.epoch);
+    this.leave(entry, epoch);
   }
 
   /**

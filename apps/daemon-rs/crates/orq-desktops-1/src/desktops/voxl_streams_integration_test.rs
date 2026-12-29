@@ -3,7 +3,7 @@
 //! A real desktop (Xvnc, Openbox) with `video: voxl` and a real voxl, in a temp appdir on a throwaway `tmux -S` server — never the daemon's: a
 //! viewer through the relay starts voxl, gets its `hello` and a key frame; switching to RFB stops voxl; stopping the desktop leaves nothing
 //! behind.
-//! voxl: ORQUESTER_VOXL_BIN, else the build at /tmp/voxl-spike/voxl, else the host's.
+//! voxl: ORQUESTER_VOXL_BIN, else the host's.
 use super::super::audio::{DesktopAudioSink, DesktopAudioSpawn, DesktopAudioSubscribe};
 use super::super::host_env::desktop_session_name;
 use super::super::host_status::{DesktopHostProbe, resolve_tool};
@@ -25,7 +25,6 @@ use serde_json::Value;
 use std::collections::BTreeSet;
 use ws::{ClientOptions, WebSocket};
 
-const SPIKE_VOXL: &str = "/tmp/voxl-spike/voxl";
 const TOKEN: &str = "it-token";
 
 /// Only what goes wrong is said.
@@ -45,9 +44,7 @@ impl DesktopAudioSubscribe for NoAudio {
 }
 
 fn voxl_probe(base_dir: &str) -> Rc<VoxlProbe> {
-    let bin = rt::env::get("ORQUESTER_VOXL_BIN").or_else(|| sync::exists(SPIKE_VOXL).then(|| SPIKE_VOXL.to_owned()));
-    let env: Env = bin.map(|bin| ("ORQUESTER_VOXL_BIN".to_owned(), bin)).into_iter().collect();
-    VoxlProbe::new(VoxlProbeOptions { base_dir: base_dir.to_owned(), env: Some(Rc::new(move || env.clone())), path: None, version: None })
+    VoxlProbe::new(VoxlProbeOptions { base_dir: base_dir.to_owned(), ..Default::default() })
 }
 
 async fn until(manager: &Rc<DesktopManager>, id: &str, matches: impl Fn(&DesktopSummary) -> bool + 'static) {
@@ -137,7 +134,7 @@ async fn a_voxl_desktop_a_viewer_gets_hello_and_a_key_frame() {
     if !tmux_available() || !tmux_version_ok() {
         return eprintln!("skipped: tmux ≥ 3.2 unavailable");
     }
-    let voxl = voxl_probe("/nonexistent").status().await.unwrap();
+    let voxl = voxl_probe("/nonexistent").status().await;
     if !voxl.available {
         return eprintln!("skipped: voxl unavailable: {}", voxl.reason.as_deref().unwrap_or("not found"));
     }
@@ -158,7 +155,7 @@ async fn a_voxl_desktop_a_viewer_gets_hello_and_a_key_frame() {
     let manager = DesktopManager::new(DesktopManagerOptions {
         voxl_status: Some(Rc::new(move || {
             let voxl = voxl.clone();
-            Box::pin(async move { voxl.status().await })
+            Box::pin(async move { Ok(voxl.status().await) })
         })),
         logger: Some(Rc::new(Errors)),
         ..DesktopManagerOptions::new(&*appdir, desktops_index_path(&appdir), Rc::new(Tmux::new(&*tmux_socket)), host_status)

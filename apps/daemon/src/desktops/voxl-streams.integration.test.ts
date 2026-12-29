@@ -1,7 +1,6 @@
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, readdir, realpath, rm } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -22,14 +21,10 @@ import { registerDesktopWsRoutes } from "./ws-routes.ts";
 // A real desktop (Xvnc, Openbox) with `video: voxl` and a real voxl, in a temp appdir on a throwaway
 // `tmux -S` server — never the daemon's: a viewer through the relay starts voxl, gets its `hello`
 // and a key frame; switching to RFB stops voxl; stopping the desktop leaves nothing behind.
-// voxl: ORQUESTER_VOXL_BIN, else the build at /tmp/voxl-spike/voxl, else the host's.
+// voxl: ORQUESTER_VOXL_BIN, else the host's.
 
-const SPIKE_VOXL = "/tmp/voxl-spike/voxl";
 const REQUIRED = ["Xvnc", "openbox", "dbus-daemon", "tmux"];
 const missing = REQUIRED.filter((tool) => resolveTool(tool) === null);
-const voxlEnv: NodeJS.ProcessEnv = {
-  ORQUESTER_VOXL_BIN: process.env.ORQUESTER_VOXL_BIN ?? (existsSync(SPIKE_VOXL) ? SPIKE_VOXL : undefined)
-};
 
 const TOKEN = "it-token";
 let skipReason: string | null =
@@ -77,7 +72,7 @@ async function liveMembers(pgids: Set<number>): Promise<string[]> {
 
 before(async () => {
   if (skipReason) return;
-  const voxl = await new VoxlProbe({ baseDir: "/nonexistent", env: () => voxlEnv }).status();
+  const voxl = await new VoxlProbe({ baseDir: "/nonexistent" }).status();
   if (!voxl.available) {
     skipReason = `voxl unavailable: ${voxl.reason ?? "not found"}`;
     return;
@@ -87,7 +82,7 @@ before(async () => {
   await mkdir(desktopsRuntimeDir(appdir), { recursive: true, mode: 0o700 });
   await mkdir(join(appdir, "proj"), { recursive: true });
   const probe = new DesktopHostProbe();
-  const voxlProbe = new VoxlProbe({ baseDir: appdir, env: () => voxlEnv });
+  const voxlProbe = new VoxlProbe({ baseDir: appdir });
   manager = new DesktopManager({
     baseDir: appdir,
     indexFile: desktopsIndexPath(appdir),

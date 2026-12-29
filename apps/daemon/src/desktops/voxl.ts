@@ -244,9 +244,9 @@ export function parseVoxlVersion(stdout: string): string | null {
 const VERSION_TIMEOUT_MS = 10_000;
 
 /** `<bin> --version` (bounded): its version, or why it did not run (a missing library, another arch). */
-export function voxlVersionOf(bin: string, timeoutMs = VERSION_TIMEOUT_MS): Promise<{ version: string } | { reason: string }> {
+export function voxlVersionOf(bin: string): Promise<{ version: string } | { reason: string }> {
   return new Promise((resolve) => {
-    execFile(bin, ["--version"], { timeout: timeoutMs, maxBuffer: 64 * 1024, env: { PATH: "/usr/bin:/bin", LC_ALL: "C" } }, (error, stdout, stderr) => {
+    execFile(bin, ["--version"], { timeout: VERSION_TIMEOUT_MS, maxBuffer: 64 * 1024, env: { PATH: "/usr/bin:/bin", LC_ALL: "C" } }, (error, stdout, stderr) => {
       const version = parseVoxlVersion(String(stdout ?? ""));
       if (!error && version) {
         resolve({ version });
@@ -259,20 +259,14 @@ export function voxlVersionOf(bin: string, timeoutMs = VERSION_TIMEOUT_MS): Prom
 }
 
 /**
- * This host's voxl: resolved on every call (installing it lights it up without a restart),
- * `--version` run once per path and modification time. Optional: it never makes desktops unavailable.
+ * This host's voxl: resolved on every call (installing it, or a library it misses, lights it up
+ * without a restart). A version is kept per path and modification time; a failed run is not kept.
+ * Optional: it never makes desktops unavailable.
  */
 export class VoxlProbe {
   private cached: { key: string; result: Promise<{ version: string } | { reason: string }> } | null = null;
 
-  constructor(
-    private readonly options: {
-      baseDir: string;
-      env?: () => NodeJS.ProcessEnv;
-      path?: () => string;
-      version?: (bin: string) => Promise<{ version: string } | { reason: string }>;
-    }
-  ) {}
+  constructor(private readonly options: { baseDir: string; env?: () => NodeJS.ProcessEnv; path?: () => string }) {}
 
   async status(): Promise<DesktopVoxlStatus> {
     const found = resolveVoxlBinary({ baseDir: this.options.baseDir, env: this.options.env?.(), path: this.options.path?.() });
@@ -284,12 +278,11 @@ export class VoxlProbe {
       /* raced with a removal: the version run says so */
     }
     const key = `${found.path}\0${mtime}`;
-    if (this.cached?.key !== key) {
-      this.cached = { key, result: (this.options.version ?? voxlVersionOf)(found.path) };
-    }
-    const result = await this.cached.result;
-    return "version" in result
-      ? { available: true, version: result.version, path: found.path }
-      : { available: false, version: null, path: found.path, reason: result.reason };
+    if (this.cached?.key !== key) this.cached = { key, result: voxlVersionOf(found.path) };
+    const run = this.cached;
+    const result = await run.result;
+    if ("version" in result) return { available: true, version: result.version, path: found.path };
+    if (this.cached === run) this.cached = null;
+    return { available: false, version: null, path: found.path, reason: result.reason };
   }
 }

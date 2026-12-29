@@ -286,10 +286,10 @@ pub enum VoxlVersion {
     Reason(String),
 }
 
-/// `<bin> --version`, bounded (`timeout_ms`: default 10 s): its version, or why it did not run (a missing library, another arch).
-pub async fn voxl_version_of(bin: &str, timeout_ms: Option<i64>) -> VoxlVersion {
+/// `<bin> --version` (bounded): its version, or why it did not run (a missing library, another arch).
+pub async fn voxl_version_of(bin: &str) -> VoxlVersion {
     let options = ExecFileOptions {
-        timeout: timeout_ms.unwrap_or(VERSION_TIMEOUT_MS),
+        timeout: VERSION_TIMEOUT_MS,
         max_buffer: Some(64 * 1024),
         env: Some(Env::from([("PATH".to_owned(), "/usr/bin:/bin".to_owned()), ("LC_ALL".to_owned(), "C".to_owned())])),
         ..Default::default()
@@ -311,16 +311,18 @@ pub struct VoxlProbeOptions {
     pub base_dir: String,
     pub env: Option<Rc<dyn Fn() -> Env>>,
     pub path: Option<Rc<dyn Fn() -> String>>,
-    /// Default: [`voxl_version_of`].
-    pub version: Option<Rc<dyn Fn(String) -> LocalBoxFuture<'static, Result<VoxlVersion>>>>,
 }
 
-/// This host's voxl: resolved on every call (installing it lights it up without a restart), `--version` run once per path and
-/// modification time. Optional: it never makes desktops unavailable.
+/// This host's voxl: resolved on every call (installing it, or a library it misses, lights it up without a restart). A version is kept per
+/// path and modification time; a failed run is not kept. Optional: it never makes desktops unavailable.
 pub struct VoxlProbe {
     options: VoxlProbeOptions,
     /// By path and modification time.
-    cached: RefCell<Option<(String, Promise<Result<VoxlVersion>>)>>,
+    cached: RefCell<Option<Rc<VersionRun>>>,
+}
+struct VersionRun {
+    key: String,
+    result: Promise<VoxlVersion>,
 }
 impl VoxlProbe {
     /// A probe that has checked nothing yet.
@@ -328,8 +330,8 @@ impl VoxlProbe {
         Rc::new(Self { options, cached: RefCell::default() })
     }
 
-    /// The binary as it is now. Fails only when an injected `version` does.
-    pub async fn status(&self) -> Result<DesktopVoxlStatus> {
+    /// The binary as it is now.
+    pub async fn status(&self) -> DesktopVoxlStatus {
         let options = &self.options;
         let found = resolve_voxl_binary(&ResolveVoxlBinaryOptions {
             base_dir: options.base_dir.clone(),
@@ -337,27 +339,25 @@ impl VoxlProbe {
             path: options.path.as_ref().map(|path| path()),
         });
         let Some(path) = found.path else {
-            return Ok(DesktopVoxlStatus { available: false, version: None, path: None, reason: found.reason });
+            return DesktopVoxlStatus { available: false, version: None, path: None, reason: found.reason };
         };
         // 0 when it raced with a removal: the version run says so.
         let mtime = sync::stat(&path).map_or(0.0, |stat| stat.mtime_ms());
         let key = format!("{path}\0{}", rt::num::to_string(mtime));
-        let cached = self.cached.borrow().as_ref().filter(|(known, _)| *known == key).map(|(_, result)| result.clone());
-        let result = cached.unwrap_or_else(|| {
-            let (version, bin) = (options.version.clone(), path.clone());
-            let result = rt::spawn(async move {
-                match version {
-                    Some(version) => version(bin).await,
-                    None => Ok(voxl_version_of(&bin, None).await),
-                }
-            });
-            *self.cached.borrow_mut() = Some((key, result.clone()));
-            result
+        let cached = self.cached.borrow().clone().filter(|run| run.key == key);
+        let run = cached.unwrap_or_else(|| {
+            let bin = path.clone();
+            let run = Rc::new(VersionRun { key, result: rt::spawn(async move { voxl_version_of(&bin).await }) });
+            *self.cached.borrow_mut() = Some(run.clone());
+            run
         });
-        Ok(match result.await? {
+        match run.result.clone().await {
             VoxlVersion::Version(version) => DesktopVoxlStatus { available: true, version: Some(version), path: Some(path), reason: None },
-            VoxlVersion::Reason(reason) => DesktopVoxlStatus { available: false, version: None, path: Some(path), reason: Some(reason) },
-        })
+            VoxlVersion::Reason(reason) => {
+                self.cached.borrow_mut().take_if(|kept| Rc::ptr_eq(kept, &run));
+                DesktopVoxlStatus { available: false, version: None, path: Some(path), reason: Some(reason) }
+            }
+        }
     }
 }
 

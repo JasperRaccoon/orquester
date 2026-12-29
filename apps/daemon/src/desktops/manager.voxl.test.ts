@@ -1,5 +1,7 @@
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { mkdtemp, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
@@ -41,13 +43,15 @@ interface Harness {
   sessions: string[];
   /** Every `voxl` window's argv. */
   voxlLaunches: string[][];
+  /** Pane pid of a listed `voxl` window; null: none is listed, so nothing here is signalled. */
+  voxlPane: number | null;
   behaviour: VoxlBehaviour;
 }
 
 async function harness(t: TestContext, voxl: DesktopVoxlStatus | (() => Promise<DesktopVoxlStatus>)): Promise<Harness> {
   const appdir = await mkdtemp(join(tmpdir(), "orq-desktop-voxl-"));
   const servers: Server[] = [];
-  const h: Harness = { manager: undefined as unknown as DesktopManager, appdir, sessions: [], voxlLaunches: [], behaviour: "listen" };
+  const h: Harness = { manager: undefined as unknown as DesktopManager, appdir, sessions: [], voxlLaunches: [], voxlPane: null, behaviour: "listen" };
   let bindFailed = false;
   const tmux: DesktopTmux = {
     newServiceSession: async (opts) => {
@@ -79,8 +83,7 @@ async function harness(t: TestContext, voxl: DesktopVoxlStatus | (() => Promise<
       await writeFile(log, `[t INFO  voxl] listening on http://127.0.0.1:${port}\n`);
     },
     listServiceSessions: async () => [],
-    // No voxl window is ever listed: nothing here is signalled.
-    listServiceWindows: async () => [],
+    listServiceWindows: async () => (h.voxlPane === null ? [] : [{ name: "voxl", panePid: h.voxlPane }]),
     killServiceSession: async () => {}
   };
   const tracker = {
@@ -192,6 +195,18 @@ test("PATCH switches the backend without restarting the desktop; it is persisted
   await h.manager.flush();
   const index = JSON.parse(await readFile(desktopsIndexPath(h.appdir), "utf8")) as { desktops: Array<{ id: string; video?: unknown }> };
   assert.equal(index.desktops.find((record) => record.id === desktop.id)?.video, "rfb");
+});
+
+test("switching to RFB while the machine's voxl is still being looked for stops one left from before", async (t) => {
+  const h = await harness(t, () => new Promise<DesktopVoxlStatus>(() => {}));
+  const desktop = await h.manager.create({ projectPath: h.appdir, projectRealPath: h.appdir, video: "voxl" });
+  const left = spawn("sleep", ["600"], { detached: true, stdio: "ignore" });
+  t.after(() => left.kill("SIGKILL"));
+  await once(left, "spawn");
+  left.once("exit", () => void atomicWrite(join(desktopRuntimeDir(h.appdir, desktop.id), "voxl.exit"), "143\n"));
+  h.voxlPane = left.pid!;
+  await h.manager.update(desktop.id, { video: "rfb" });
+  assert.equal(left.signalCode, "SIGTERM");
 });
 
 test("the first viewer starts voxl: loopback port, password only in the 0600 env file; voxl's own exit makes the stream unavailable", async (t) => {

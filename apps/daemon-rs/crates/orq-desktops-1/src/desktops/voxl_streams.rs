@@ -237,6 +237,7 @@ impl DesktopVoxlStreams {
     }
 
     /// The desktop stops streaming with voxl (switched to RFB, stopped, gone); it is forgotten before this returns. Its viewers' relays close.
+    /// `kill` also stops a voxl that an unfinished check has not adopted yet.
     pub fn detach(&self, desktop_id: &str, options: VoxlDetachOptions) -> Promise<Result<()>> {
         let Some(entry) = self.entry(desktop_id) else { return Promise::resolved(Ok(())) };
         self.drop_entry(desktop_id);
@@ -251,8 +252,8 @@ impl DesktopVoxlStreams {
                 (None, Some(starting)) => starting.await.ok(),
                 (None, None) => None,
             };
-            let started = proc.is_some() || entry.starting.borrow().is_some();
-            if started {
+            let maybe_running = proc.is_some() || entry.starting.borrow().is_some() || entry.probing.borrow().is_some();
+            if maybe_running {
                 this.stop_process(&entry.desktop, proc.as_ref()).await?;
             }
             Ok(())
@@ -645,6 +646,7 @@ impl DesktopVoxlStreams {
     /// After a daemon restart: take over a voxl that still answers, else stop what is left of one.
     async fn adopt_or_clean(self: &Rc<Self>, entry: &Rc<Entry>) -> Result<()> {
         let VoxlDesktop { machine, layout, session, .. } = &entry.desktop;
+        let epoch = entry.epoch.get();
         let files = voxl_files(&layout.dir);
         let windows = machine.tmux().list_service_windows(session).await?;
         if !windows.iter().any(|window| window.name == VOXL_WINDOW) {
@@ -652,14 +654,18 @@ impl DesktopVoxlStreams {
         }
         let saved = parse_voxl_env_file(machine.read_text(&files.env).await?.as_deref());
         let alive = match saved {
-            Some(saved) if !machine.exists(&files.exit).await? && healthy(machine, saved.port).await => saved,
-            _ => return self.stop_process(&entry.desktop, None).await,
+            Some(saved) if !machine.exists(&files.exit).await? && healthy(machine, saved.port).await => Some(saved),
+            _ => None,
         };
+        if !self.current(entry, epoch) {
+            return Ok(());
+        }
+        let Some(alive) = alive else { return self.stop_process(&entry.desktop, None).await };
         let proc = VoxlProcess::new(alive.port, alive.password);
         *entry.proc.borrow_mut() = Some(proc.clone());
-        self.watch_exit(entry, entry.epoch.get(), &proc);
+        self.watch_exit(entry, epoch, &proc);
         // No viewer survives a daemon restart: it stops unless one comes back within the grace period.
-        self.leave(entry, entry.epoch.get());
+        self.leave(entry, epoch);
         Ok(())
     }
 
