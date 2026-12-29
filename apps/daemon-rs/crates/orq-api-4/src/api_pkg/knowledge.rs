@@ -2309,7 +2309,9 @@ pub fn knowledge_citation<'a>(entry: impl Into<KnowledgeCitationEntry<'a>>) -> S
     let title = str16::trim(&title);
     let mut label = if title.is_empty() { entry.id } else { title }.to_owned();
     if str16::len(&label) > CITATION_LABEL_MAX {
-        label = format!("{}…", str16::slice(&label, 0, CITATION_LABEL_MAX as i64 - 1));
+        // The byte index of a unit inside a pair is that of the whole character.
+        label.truncate(str16::byte_index(&label, CITATION_LABEL_MAX - 1));
+        label.push('…');
     }
     if let Some(who) = who {
         label = format!("{label} · {who}");

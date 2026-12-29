@@ -1318,7 +1318,13 @@ const CITATION_LABEL_MAX = 80;
 export function knowledgeCitation(entry: Pick<KnowledgeEntryMeta, "id" | "title" | "author" | "handle">): string {
   const who = entry.handle ? `@${entry.handle}` : entry.author;
   let label = entry.title.replace(/\s+/g, " ").trim() || entry.id;
-  if (label.length > CITATION_LABEL_MAX) label = `${label.slice(0, CITATION_LABEL_MAX - 1)}…`;
+  if (label.length > CITATION_LABEL_MAX) {
+    let end = CITATION_LABEL_MAX - 1;
+    const last = label.charCodeAt(end - 1);
+    // Never half of a surrogate pair.
+    if (last >= 0xd800 && last <= 0xdbff) end -= 1;
+    label = `${label.slice(0, end)}…`;
+  }
   if (who) label = `${label} · ${who}`;
   label = label.replace(/[[\]\\]/g, (ch) => `\\${ch}`);
   return `[${label}](${KNOWLEDGE_CITATION_SCHEME}entry/${entry.id})`;
