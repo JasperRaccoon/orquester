@@ -31,7 +31,7 @@ use orq_boxes_1::boxes::contracts::{
     BoxConnection, BoxConnectionExt, BoxExecOptions, BoxHub, BoxProcess, BoxProcessExt, BoxRegistry, BoxToolingProvisioner, ProjectLocation,
 };
 use orq_config_3::config_pkg::{SessionRecord, SessionRecordKind};
-use orq_root_5::tmux::{CaptureOptions, capture_args, history_limit_args, tmux_name};
+use orq_root_5::tmux::{capture_args, history_limit_args, tmux_name};
 use orq_root_6::ansi_activity::ActivityTracker;
 use orq_root_6::sessions::{
     ISessionManager, RenameSessionOptions, SessionActivityChange, SessionClosed, SessionError, SessionIndexContributor, SessionLifecycle, SessionOutput,
@@ -1035,7 +1035,7 @@ async fn capture(connection: &Rc<dyn BoxConnection>, id: &str) -> Result<String>
     if alternate {
         return Ok(format!("\x1b[?1049h\x1b[H{}", tmux(&["capture-pane", "-p", "-e", "-t", &name]).await?));
     }
-    let args = capture_args(&name, CaptureOptions::default());
+    let args = capture_args(&name);
     tmux(&args.iter().map(String::as_str).collect::<Vec<_>>()).await
 }
 

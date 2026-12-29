@@ -39,40 +39,10 @@ pub fn history_limit_args() -> Vec<String> {
     ["set-option", "-g", "history-limit", &TERMINAL_SCROLLBACK_LINES.to_string(), ";"].map(str::to_owned).to_vec()
 }
 
-/// How much of a pane's history a capture takes. TS: `number | "all"`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum CaptureLines {
-    #[default]
-    All,
-    /// The last N rows of the history above the current screen; 0 (or less): the current screen only.
-    Last(i64),
-}
-
-/// [`capture_args`]'s and [`Tmux::capture_pane`]'s options. The default is the terminal replay: colors, full history.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct CaptureOptions {
-    /// Keep color escapes (`-e`).
-    pub escapes: bool,
-    pub lines: CaptureLines,
-}
-impl Default for CaptureOptions {
-    fn default() -> Self {
-        Self { escapes: true, lines: CaptureLines::All }
-    }
-}
-
-/// Build the `capture-pane` argv. Pure (testable without tmux). `name` is the full `orq-<id>`.
+/// Build the `capture-pane` argv: colors, full history. Pure (testable without tmux). `name` is the full `orq-<id>`.
 // boxes: exported so box terminals capture their in-box panes with the same argv.
-pub fn capture_args(name: &str, opts: CaptureOptions) -> Vec<String> {
-    let start = match opts.lines {
-        CaptureLines::All => "-".to_owned(),
-        CaptureLines::Last(lines) => (-lines.max(0)).to_string(), // "0" | "-N"
-    };
-    let mut args = owned(&["capture-pane", "-p", "-J", "-S", &start, "-t", name]);
-    if opts.escapes {
-        args.insert(2, "-e".to_owned()); // colors only when asked
-    }
-    args
+pub fn capture_args(name: &str) -> Vec<String> {
+    owned(&["capture-pane", "-p", "-e", "-J", "-S", "-", "-t", name])
 }
 
 /// True if a `tmux` binary is resolvable on PATH. The tmux-backed session manager is the persistence backend, but a stock macOS has no
@@ -317,25 +287,21 @@ impl Tmux {
         vec!["-S".to_owned(), self.socket.clone(), "attach".to_owned(), "-t".to_owned(), tmux_name(id)]
     }
 
-    /// Visible + scrollback text of a session's pane ("" if gone). The default options preserve the xterm replay path: colors, full
-    /// history, and for a full-screen TUI the enter-alt-screen sequence in front of its visible grid. Agent reads pass `escapes: false`
-    /// (plain text) and `lines` to bound the range.
-    pub async fn capture_pane(&self, id: &str, opts: CaptureOptions) -> String {
+    /// Visible + scrollback text of a session's pane for the xterm replay ("" if gone): colors, full history, and for a full-screen TUI the
+    /// enter-alt-screen sequence in front of its visible grid.
+    pub async fn capture_pane(&self, id: &str) -> String {
         // A full-screen TUI runs in the terminal's ALTERNATE screen. capture-pane records the cells but not the DEC private mode that put the
         // pane there: replayed verbatim they land in a (re)connecting client's NORMAL buffer, and every later redraw paints into a buffer that
         // does not match the snapshot. So the enter-alt-screen sequence goes in front, and the visible grid is captured as it is: no -J (it
-        // would merge full-width rows) and no -S (the alt screen has no scrollback). Only for the colored replay path: agent reads want plain
-        // text.
-        if opts.escapes {
-            let alt = str16::trim(&self.control(&["display-message", "-p", "-t", &tmux_name(id), "#{alternate_on}"]).await.stdout) == "1";
-            if alt {
-                let result = self.control(&["capture-pane", "-p", "-e", "-t", &tmux_name(id)]).await;
-                // ESC[?1049h enters (and clears) the alt screen, ESC[H homes the cursor. Always sent, even with an empty capture, so the live
-                // redraws that follow land in the right buffer.
-                return format!("\x1b[?1049h\x1b[H{}", if result.code == 0 { &result.stdout } else { "" });
-            }
+        // would merge full-width rows) and no -S (the alt screen has no scrollback).
+        let alt = str16::trim(&self.control(&["display-message", "-p", "-t", &tmux_name(id), "#{alternate_on}"]).await.stdout) == "1";
+        if alt {
+            let result = self.control(&["capture-pane", "-p", "-e", "-t", &tmux_name(id)]).await;
+            // ESC[?1049h enters (and clears) the alt screen, ESC[H homes the cursor. Always sent, even with an empty capture, so the live
+            // redraws that follow land in the right buffer.
+            return format!("\x1b[?1049h\x1b[H{}", if result.code == 0 { &result.stdout } else { "" });
         }
-        let args = capture_args(&tmux_name(id), opts);
+        let args = capture_args(&tmux_name(id));
         let result = self.run(args, Env::default()).await.unwrap_or(ExecResult { code: 1, ..Default::default() });
         if result.code == 0 { result.stdout } else { String::new() }
     }
@@ -429,18 +395,17 @@ impl Tmux {
         self.control(&["set-option", "-g", "window-size", "latest"]).await;
     }
 
-    /// Unset any leftover secret vars (`prefix`; `ORQUESTER_` when `None`) from the tmux SERVER's global environment. It is captured from
+    /// Unset any leftover `ORQUESTER_*` vars (they can be secrets) from the tmux SERVER's global environment. It is captured from
     /// whichever client first started the server, and a new session COPIES it, so scrubbing the new-session client's env alone is not
     /// enough on a server that an older daemon started. Idempotent.
-    pub async fn scrub_global_secrets(&self, prefix: Option<&str>) {
-        let prefix = prefix.unwrap_or("ORQUESTER_");
+    pub async fn scrub_global_secrets(&self) {
         let result = self.control(&["show-environment", "-g"]).await;
         if result.code != 0 {
             return;
         }
         // show-environment prints `VAR=value`, or `-VAR` for an already-unset var.
         let names = result.stdout.split('\n').map(|line| line.split('=').next().unwrap_or_default()).map(|name| name.strip_prefix('-').unwrap_or(name));
-        for key in names.filter(|key| key.starts_with(prefix)) {
+        for key in names.filter(|key| key.starts_with("ORQUESTER_")) {
             self.control(&["set-environment", "-g", "-u", key]).await;
         }
     }
