@@ -36,9 +36,8 @@ use orq_agent_profile_infra_2::agent_profile::infra::{
     CopyTreeOptions, Frontmatter, FrontmatterYaml, FrontmatterYamlOptions, MarkdownItemDraft, MarkdownWriteOptions, ProfileBackups, ProfileStash,
     ProfileWriteOptions, SKILL_FILE, SecretDigester, StashEntry, StashOriginal, assert_command_name, assert_mcp_server_name, assert_skill_name,
     content_hash, copy_tree, frontmatter_from_json, frontmatter_to_json, is_valid_command_name, is_valid_mcp_server_name, is_valid_skill_name,
-    item_id, keep_both_taken_sets, merge_frontmatter, parse_markdown_document, path_kind, read_skill_files, read_text_if_exists, remove_profile_path,
-    serialize_markdown_document, write_command,
-    write_profile_file, write_profile_file_verified, write_skill,
+    item_id, keep_both_taken_sets, merge_frontmatter, parse_markdown_document, path_kind, read_skill_files, read_text_if_exists,
+    remove_profile_path, serialize_markdown_document, write_command, write_profile_file, write_profile_file_verified, write_skill,
 };
 use orq_api_5::api_pkg::{
     AgentProfileAgentId, MarkdownDocumentDraft, MarkdownDocumentView, McpServerDraft, PluginInstallDraft, PluginView,
@@ -284,8 +283,8 @@ fn check_skill_description(frontmatter: &Frontmatter) -> rt::Result<()> {
     Ok(())
 }
 
-fn skill_notes(config: &ConfigState, name: &str) -> Vec<String> {
-    if skill_allowed(&config.merged, name) {
+fn skill_notes(merged: &JsonObject, name: &str) -> Vec<String> {
+    if skill_allowed(merged, name) {
         return Vec::new();
     }
     vec![format!("\"{name}\" is turned off by a permission rule; turn it on here to use it.")]
@@ -608,12 +607,15 @@ fn blanket_skill_rule(config: &ConfigState) -> Option<String> {
     text_at(&permission_config(&config.merged), "skill").map(str::to_owned)
 }
 
-/// The target's `permission.skill.<name>`; `None` too when another skill of that name still needs it.
-fn own_skill_rule<'a>(config: &'a ConfigState, item: &ProfileItem, name: &str) -> Option<&'a Value> {
-    if item.warnings.iter().any(|warning| warning.code == SKILL_DUPLICATE) {
-        return None;
-    }
+/// The target's `permission.skill.<name>`.
+fn own_skill_rule<'a>(config: &'a ConfigState, name: &str) -> Option<&'a Value> {
     object_at(object_at(config.target_value.as_ref(), "permission"), "skill")?.get(name)
+}
+
+/// `text` without the permission rule of the skill `name`, which stays while another skill of that name needs it.
+fn drop_skill_rule(config: &ConfigState, text: &str, item: &ProfileItem, name: &str) -> rt::Result<String> {
+    let shared = item.warnings.iter().any(|warning| warning.code == SKILL_DUPLICATE);
+    if shared || own_skill_rule(config, name).is_none() { Ok(text.to_owned()) } else { skill_permission_edit(text, name, None, None) }
 }
 
 /// `text` with the skill `name` turned off; refused when a later rule lets it through anyway.
@@ -628,14 +630,10 @@ fn deny_skill(config: &ConfigState, text: &str, name: &str) -> rt::Result<String
     Ok(next)
 }
 
-/// The target's text after `skill` is renamed to `name`: its own permission rule moves along, and a skill that is off stays off. Unchanged
-/// while a config file does not parse.
+/// The target's text after `skill` is renamed to `name`: its own permission rule moves along, and a skill that is off stays off.
 fn renamed_skill_rules(config: &ConfigState, item: &ProfileItem, skill: &FoundSkill, name: &str) -> rt::Result<String> {
     let mut text = config.target_text.clone();
-    if config.broken {
-        return Ok(text);
-    }
-    let rule = own_skill_rule(config, item, &skill.name);
+    let rule = own_skill_rule(config, &skill.name);
     if !item.enabled {
         if skill.named && skill_allowed(&config.merged, name) {
             text = deny_skill(config, &text, name)?;
@@ -643,7 +641,7 @@ fn renamed_skill_rules(config: &ConfigState, item: &ProfileItem, skill: &FoundSk
     } else if let Some(action) = rule.and_then(Value::as_str).filter(|action| *action != "deny") {
         text = skill_permission_edit(&text, name, Some(action), blanket_skill_rule(config).as_deref())?;
     }
-    if rule.is_none() { Ok(text) } else { skill_permission_edit(&text, &skill.name, None, None) }
+    drop_skill_rule(config, &text, item, &skill.name)
 }
 
 /// What every adapter shares: one backups ring and one stash.
@@ -933,7 +931,7 @@ impl OpenCodeProfileAdapter {
         let name = self.claim_skill_name(&model, &document.name, policy, &IndexSet::new()).await?;
         let draft = MarkdownItemDraft { name: name.clone(), frontmatter, body: document.body };
         write_skill(&self.skills_root(), draft, &self.markdown_options()).await?;
-        Ok(mutation_with(item_id(ProfileItemKind::Skill, &name), skill_notes(&model.config, &name)))
+        Ok(mutation_with(item_id(ProfileItemKind::Skill, &name), skill_notes(&model.config.merged, &name)))
     }
 
     fn claim_command_name(
@@ -1060,6 +1058,8 @@ impl OpenCodeProfileAdapter {
         if model.has(ProfileItemKind::Skill, &name) || path_kind(&new_dir).await?.is_some() {
             return Err(profile_errors::exists(&name).into());
         }
+        // A config that does not parse hides the rules that must move along.
+        require_config(&model.config)?;
         let text = renamed_skill_rules(&model.config, item, skill, &name)?;
         let copied = copy_tree(&skill.dir, &new_dir, CopyTreeOptions { refuse_symlinks: false }).await?;
         frontmatter.insert("name".to_owned(), (&name).into());
@@ -1072,7 +1072,7 @@ impl OpenCodeProfileAdapter {
         if !copied.skipped.is_empty() {
             notes.push(format!("Left out while renaming (symlinks): {}.", copied.skipped.join(", ")));
         }
-        notes.extend(skill_notes(&model.config, &name));
+        notes.extend(skill_notes(&merged_with_target(&model.config, &text)?, &name));
         Ok(mutation_with(item_id(ProfileItemKind::Skill, &name), notes))
     }
 
@@ -1314,7 +1314,7 @@ impl OpenCodeProfileAdapter {
         if !copied.skipped.is_empty() {
             notes.push(format!("Left out (symlinks and special files): {}.", copied.skipped.join(", ")));
         }
-        notes.extend(skill_notes(&model.config, &name));
+        notes.extend(skill_notes(&model.config.merged, &name));
         Ok(mutation_with(item_id(ProfileItemKind::Skill, &name), notes))
     }
 }
@@ -1420,9 +1420,11 @@ impl ProfileAdapter for OpenCodeProfileAdapter {
             EntryData::Skill(skill) => {
                 remove_profile_path(&skill.dir, &self.write_options()).await?;
                 // A stale `deny` would silently turn off a later skill of the same name.
-                if !config.broken && own_skill_rule(config, item, &skill.name).is_some() {
-                    let text = skill_permission_edit(&config.target_text, &skill.name, None, None)?;
-                    self.write_config(config, &text).await?;
+                if !config.broken {
+                    let text = drop_skill_rule(config, &config.target_text, item, &skill.name)?;
+                    if text != config.target_text {
+                        self.write_config(config, &text).await?;
+                    }
                 }
                 return Ok(mutation(id.to_owned()));
             }

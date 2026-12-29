@@ -917,8 +917,8 @@ export class OpenCodeProfileAdapter implements ProfileAdapter {
     return name;
   }
 
-  private skillNotes(config: ConfigState, name: string): string[] {
-    return skillAllowed(config.merged, name) ? [] : [`"${name}" is turned off by a permission rule; turn it on here to use it.`];
+  private skillNotes(merged: JsonObject, name: string): string[] {
+    return skillAllowed(merged, name) ? [] : [`"${name}" is turned off by a permission rule; turn it on here to use it.`];
   }
 
   private async createSkill(document: MarkdownDocumentDraft, policy: ProfileConflictPolicy): Promise<AdapterMutationResult> {
@@ -928,7 +928,7 @@ export class OpenCodeProfileAdapter implements ProfileAdapter {
     const model = await this.load();
     const name = await this.claimSkillName(model, document.name, policy);
     await writeSkill(this.skillsRoot(), { name, frontmatter, body: document.body }, this.markdownOptions);
-    return mutation([itemId("skill", name)], this.skillNotes(model.config, name));
+    return mutation([itemId("skill", name)], this.skillNotes(model.config.merged, name));
   }
 
   private commandsRoot(): string {
@@ -1085,7 +1085,9 @@ export class OpenCodeProfileAdapter implements ProfileAdapter {
     if (model.entries.has(itemId("skill", document.name)) || (await pathKind(newDir)) !== null) {
       throw profileErrors.exists(document.name);
     }
-    const text = this.renamedSkillRules(model, entry, document.name);
+    // A config that does not parse hides the rules that must move along.
+    this.requireConfig(model.config);
+    const text = this.renamedSkillRules(model.config, entry, document.name);
     const copied = await copyTree(entry.skill.dir, newDir, { refuseSymlinks: false });
     await writeSkill(root, { name: document.name, frontmatter: { ...merged, name: document.name }, body: document.body }, this.markdownOptions);
     await removeProfilePath(entry.skill.dir, { backups: this.backups, agent: AGENT });
@@ -1093,32 +1095,36 @@ export class OpenCodeProfileAdapter implements ProfileAdapter {
       await this.writeConfig(model.config, text);
     }
     const notes = copied.skipped.length > 0 ? [`Left out while renaming (symlinks): ${copied.skipped.join(", ")}.`] : [];
-    return mutation([itemId("skill", document.name)], [...notes, ...this.skillNotes(model.config, document.name)]);
+    return mutation([itemId("skill", document.name)], [...notes, ...this.skillNotes(mergedWithTarget(model.config, text), document.name)]);
   }
 
   /**
    * The target's text after `entry` is renamed to `name`: its own permission rule moves along, and a
-   * skill that is off stays off. Unchanged while a config file does not parse.
+   * skill that is off stays off.
    */
-  private renamedSkillRules(model: Model, entry: Extract<Entry, { kind: "skill" }>, name: string): string {
-    const { config } = model;
-    if (config.broken) return config.targetText;
-    const rule = this.ownSkillRule(config, entry);
+  private renamedSkillRules(config: ConfigState, entry: Extract<Entry, { kind: "skill" }>, name: string): string {
+    const rule = this.ownSkillRule(config, entry.skill.name);
     let text = config.targetText;
     if (!entry.item.enabled) {
       if (entry.skill.named && skillAllowed(config.merged, name)) text = this.denySkill(config, text, name);
     } else if (typeof rule === "string" && rule !== "deny") {
       text = this.skillPermissionEdit(text, name, rule, blanketSkillRule(config));
     }
-    return rule === undefined ? text : this.skillPermissionEdit(text, entry.skill.name, undefined);
+    return this.dropSkillRule(config, text, entry);
   }
 
-  /** The target's `permission.skill.<name>`; `undefined` too when another skill of that name still needs it. */
-  private ownSkillRule(config: ConfigState, entry: Extract<Entry, { kind: "skill" }>): unknown {
+  /** The target's `permission.skill.<name>`. */
+  private ownSkillRule(config: ConfigState, name: string): unknown {
     const permission = config.targetValue?.permission;
     const rules = isJsonObject(permission) && isJsonObject(permission.skill) ? permission.skill : {};
+    return Object.hasOwn(rules, name) ? rules[name] : undefined;
+  }
+
+  /** `text` without the permission rule of `entry`, which stays while another skill of that name needs it. */
+  private dropSkillRule(config: ConfigState, text: string, entry: Extract<Entry, { kind: "skill" }>): string {
+    const { name } = entry.skill;
     const shared = entry.item.warnings.some((w) => w.code === SKILL_DUPLICATE);
-    return !shared && Object.hasOwn(rules, entry.skill.name) ? rules[entry.skill.name] : undefined;
+    return shared || this.ownSkillRule(config, name) === undefined ? text : this.skillPermissionEdit(text, name, undefined);
   }
 
   /** `text` with the skill `name` turned off; refused when a later rule lets it through anyway. */
@@ -1438,8 +1444,9 @@ export class OpenCodeProfileAdapter implements ProfileAdapter {
       case "skill": {
         await removeProfilePath(entry.skill.dir, write);
         // A stale `deny` would silently turn off a later skill of the same name.
-        if (!model.config.broken && this.ownSkillRule(model.config, entry) !== undefined) {
-          await this.writeConfig(model.config, this.skillPermissionEdit(model.config.targetText, entry.skill.name, undefined));
+        if (!model.config.broken) {
+          const text = this.dropSkillRule(model.config, model.config.targetText, entry);
+          if (text !== model.config.targetText) await this.writeConfig(model.config, text);
         }
         return mutation([id]);
       }
@@ -1556,6 +1563,6 @@ export class OpenCodeProfileAdapter implements ProfileAdapter {
     const copied = await copyTree(source, join(this.skillsRoot(), name), { refuseSymlinks: false });
     await writeSkill(this.skillsRoot(), { name, frontmatter: doc.frontmatter, body: doc.body }, this.markdownOptions);
     const notes = copied.skipped.length > 0 ? [`Left out (symlinks and special files): ${copied.skipped.join(", ")}.`] : [];
-    return mutation([itemId("skill", name)], [...notes, ...this.skillNotes(model.config, name)]);
+    return mutation([itemId("skill", name)], [...notes, ...this.skillNotes(model.config.merged, name)]);
   }
 }

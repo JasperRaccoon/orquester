@@ -509,10 +509,10 @@ test("own skills: create, edit, rename, delete", async (t) => {
 });
 
 test("renaming a skill keeps it off and moves its permission rule", async (t) => {
-  const env = await setup(t, { config: '{ "permission": { "skill": { "review": "deny", "ask-first": "ask", "draft": "deny" } } }' });
-  const rename = async (from: string, to: string): Promise<void> => {
+  const env = await setup(t, { config: '{ "permission": { "skill": { "review": "deny", "ask-first": "ask", "draft": "ask" } } }' });
+  const rename = async (from: string, to: string) => {
     const item = await env.item(`skill:${from}`);
-    await env.adapter.update(item.id, item.revision, { kind: "skill", document: { name: to, frontmatter: {}, body: "" } });
+    return env.adapter.update(item.id, item.revision, { kind: "skill", document: { name: to, frontmatter: {}, body: "" } });
   };
   for (const name of ["review", "ask-first", "draft"]) {
     await put(join(env.dir, "skills", name, "SKILL.md"), `---\nname: ${name}\ndescription: d\n---\n`);
@@ -523,7 +523,7 @@ test("renaming a skill keeps it off and moves its permission rule", async (t) =>
   await rename("ask-first", "ask-later");
   await rename("draft", "final");
   assert.deepEqual(jsonc(await env.read(env.config)).permission, {
-    skill: { draft: "deny", "code-review": "deny", "ask-later": "ask", final: "deny" }
+    skill: { draft: "ask", "code-review": "deny", "ask-later": "ask", final: "ask" }
   });
   assert.equal((await env.item("skill:code-review")).enabled, false);
 
@@ -531,6 +531,20 @@ test("renaming a skill keeps it off and moves its permission rule", async (t) =>
   await put(env.config, '{ "permission": { "skill": { "code-*": "deny" } } }');
   await rename("code-review", "review");
   assert.equal((await env.item("skill:review")).enabled, false);
+
+  // Deleting it leaves the other skill of that name off.
+  await put(join(env.home, ".claude", "skills", "review", "SKILL.md"), "---\nname: review\ndescription: d\n---\n");
+  const own = await env.item("skill:review");
+  await env.adapter.remove(own.id, own.revision);
+  assert.equal((await env.item("skill:review")).enabled, false);
+
+  // On against a blanket deny: it stays on, and nothing says otherwise.
+  await put(env.config, '{ "permission": { "skill": { "*": "deny", "final": "allow" } } }');
+  assert.deepEqual((await rename("final", "last")).notes.filter((note) => note.includes("turned off")), []);
+  assert.equal((await env.item("skill:last")).enabled, true);
+
+  await put(env.config, "{ broken");
+  await rejectsWith(rename("last", "again"), "CONFIG_UNREADABLE");
 });
 
 test("skill switches write permission.skill (absent permission)", async (t) => {

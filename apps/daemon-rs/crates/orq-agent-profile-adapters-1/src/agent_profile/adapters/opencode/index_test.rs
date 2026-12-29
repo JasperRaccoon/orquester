@@ -569,29 +569,44 @@ async fn own_skills_create_edit_rename_delete() {
 /// renaming a skill keeps it off and moves its permission rule
 #[rt::test]
 async fn renaming_a_skill_keeps_it_off_and_moves_its_permission_rule() {
-    let env = setup_with(Some(r#"{ "permission": { "skill": { "review": "deny", "ask-first": "ask", "draft": "deny" } } }"#)).await;
+    let env = setup_with(Some(r#"{ "permission": { "skill": { "review": "deny", "ask-first": "ask", "draft": "ask" } } }"#)).await;
     let rename = async |from: &str, to: &str| {
         let item = env.item(&format!("skill:{from}")).await;
-        env.update(&item, json!({ "kind": "skill", "document": { "name": to, "frontmatter": {}, "body": "" } })).await.unwrap();
+        let draft = json!({ "kind": "skill", "document": { "name": to, "frontmatter": {}, "body": "" } });
+        env.adapter.update(&item.id, &item.revision, to_draft(draft)).await
     };
     for name in ["review", "ask-first", "draft"] {
         put(&env.at(&format!("skills/{name}/SKILL.md")), &format!("---\nname: {name}\ndescription: d\n---\n")).await;
     }
     // Another skill of the same name still needs the rule.
     put(&env.in_home(".claude/skills/draft/SKILL.md"), "---\nname: draft\ndescription: d\n---\n").await;
-    rename("review", "code-review").await;
-    rename("ask-first", "ask-later").await;
-    rename("draft", "final").await;
+    rename("review", "code-review").await.unwrap();
+    rename("ask-first", "ask-later").await.unwrap();
+    rename("draft", "final").await.unwrap();
     assert_eq!(
         env.config_value().await["permission"],
-        json!({ "skill": { "draft": "deny", "code-review": "deny", "ask-later": "ask", "final": "deny" } })
+        json!({ "skill": { "draft": "ask", "code-review": "deny", "ask-later": "ask", "final": "ask" } })
     );
     assert!(!env.item("skill:code-review").await.enabled);
 
     // Off through a wildcard that does not cover the new name.
     put(&env.config, r#"{ "permission": { "skill": { "code-*": "deny" } } }"#).await;
-    rename("code-review", "review").await;
+    rename("code-review", "review").await.unwrap();
     assert!(!env.item("skill:review").await.enabled);
+
+    // Deleting it leaves the other skill of that name off.
+    put(&env.in_home(".claude/skills/review/SKILL.md"), "---\nname: review\ndescription: d\n---\n").await;
+    env.remove(&env.item("skill:review").await).await.unwrap();
+    assert!(!env.item("skill:review").await.enabled);
+
+    // On against a blanket deny: it stays on, and nothing says otherwise.
+    put(&env.config, r#"{ "permission": { "skill": { "*": "deny", "final": "allow" } } }"#).await;
+    let renamed = rename("final", "last").await.unwrap();
+    assert!(!renamed.notes.iter().any(|note| note.contains("turned off")), "{:?}", renamed.notes);
+    assert!(env.item("skill:last").await.enabled);
+
+    put(&env.config, "{ broken").await;
+    rejects_with(rename("last", "again").await, ConfigUnreadable);
 }
 
 /// skill switches write permission.skill (absent permission)
