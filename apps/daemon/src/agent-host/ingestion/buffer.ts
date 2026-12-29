@@ -76,18 +76,12 @@ export class DeltaBufferSet {
     return [...this.#entries.keys()];
   }
 
-  /** The stamp the buffer's first delta carried, or `fallback`. */
-  openedAt(key: string, fallback: string): string {
-    const entry = this.#entries.get(key);
-    return entry !== undefined && entry.openedAt.length > 0 ? entry.openedAt : fallback;
-  }
-
   /**
-   * Append a delta. Returns the text to deliver now, or `""` when it stays
+   * Append a delta. Returns what to deliver now, or `null` when it stays
    * buffered. Delivers early on a paragraph/fence boundary once the 250 ms
    * pacing window has passed, and unconditionally once the buffer passes 8 KB.
    */
-  append(key: string, delta: string, createdAt: string): string {
+  append(key: string, delta: string, createdAt: string): BufferFlush | null {
     const entry = this.#entries.get(key) ?? {
       text: "",
       openedAt: createdAt,
@@ -110,32 +104,30 @@ export class DeltaBufferSet {
       } else {
         this.#dispose(key, entry);
       }
-      return ready;
+      return { key, text: ready, openedAt: entry.openedAt };
     }
 
     if (entry.text.length > BATCH_MAX_CHARS) {
       // Safety valve: the 8 KB bound is memory, so it wins over the fence rule.
-      const text = entry.text;
       this.#lastDeliveredAtMs.set(key, nowMs);
       this.#dispose(key, entry);
-      return text;
+      return { key, text: entry.text, openedAt: entry.openedAt };
     }
 
     this.#arm(key, entry);
-    return "";
+    return null;
   }
 
-  /** Take everything buffered for a key and forget it. */
-  take(key: string): string {
+  /** Take everything buffered for a key and forget it; `null` when nothing is buffered. */
+  take(key: string): BufferFlush | null {
     const entry = this.#entries.get(key);
     if (entry === undefined) {
-      return "";
+      return null;
     }
-    const text = entry.text;
     this.#dispose(key, entry);
     // A take is a finalisation: the next stream under this key is a new block.
     this.#lastDeliveredAtMs.delete(key);
-    return text;
+    return { key, text: entry.text, openedAt: entry.openedAt };
   }
 
   /** Drop a key's buffer without delivering it. */

@@ -21,7 +21,7 @@ const BATCH_INTERVAL_MS: i64 = 250;
 /// … or 8 KB, whichever first. Measured in UTF-16 code units, the cheap bound.
 const BATCH_MAX_CHARS: usize = 8 * 1024;
 
-/// What a buffer's timer delivers.
+/// What a buffer delivers.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BufferFlush {
     pub key: String,
@@ -45,6 +45,11 @@ struct BufferEntry {
     text: String,
     opened_at: String,
     timer: Option<Timer>,
+}
+impl BufferEntry {
+    fn into_flush(self, key: &str) -> BufferFlush {
+        BufferFlush { key: key.to_owned(), text: self.text, opened_at: self.opened_at }
+    }
 }
 
 #[derive(Default)]
@@ -88,15 +93,9 @@ impl DeltaBufferSet {
     pub fn keys(&self) -> Vec<String> {
         self.shared.buffers.borrow().entries.keys().cloned().collect()
     }
-    /// The stamp the buffer's first delta carried, or `fallback`.
-    pub fn opened_at(&self, key: &str, fallback: &str) -> String {
-        let buffers = self.shared.buffers.borrow();
-        let opened_at = buffers.entries.get(key).map(|entry| entry.opened_at.as_str()).filter(|opened_at| !opened_at.is_empty());
-        opened_at.unwrap_or(fallback).to_owned()
-    }
-    /// Append a delta. Returns the text to deliver now, or `""` when it stays buffered. Delivers early on a paragraph/fence boundary once the
+    /// Append a delta. Returns what to deliver now, or `None` when it stays buffered. Delivers early on a paragraph/fence boundary once the
     /// 250 ms pacing window has passed, and unconditionally once the buffer passes 8 KB.
-    pub fn append(&self, key: &str, delta: &str, created_at: &str) -> String {
+    pub fn append(&self, key: &str, delta: &str, created_at: &str) -> Option<BufferFlush> {
         let now_ms = (self.shared.options.now)();
         {
             let mut buffers = self.shared.buffers.borrow_mut();
@@ -112,34 +111,34 @@ impl DeltaBufferSet {
             let paced = last_delivered_at_ms.get(key).is_none_or(|last| now_ms - last >= BATCH_INTERVAL_MS);
             if paced && !str16::trim(split.ready).is_empty() && str16::len(split.rest) <= BATCH_MAX_CHARS {
                 let (ready, rest) = (split.ready.to_owned(), split.rest.to_owned());
+                let flush = BufferFlush { key: key.to_owned(), text: ready, opened_at: entry.opened_at.clone() };
                 last_delivered_at_ms.insert(key.to_owned(), now_ms);
                 if rest.is_empty() {
                     buffers.dispose(key);
-                    return ready;
+                    return Some(flush);
                 }
                 entry.text = rest;
                 drop(buffers);
                 Shared::arm(&self.shared, key);
-                return ready;
+                return Some(flush);
             }
 
             if str16::len(&entry.text) > BATCH_MAX_CHARS {
                 // Safety valve: the 8 KB bound is memory, so it wins over the fence rule.
                 last_delivered_at_ms.insert(key.to_owned(), now_ms);
-                return buffers.dispose(key).map(|entry| entry.text).unwrap_or_default();
+                return buffers.dispose(key).map(|entry| entry.into_flush(key));
             }
         }
         Shared::arm(&self.shared, key);
-        String::new()
+        None
     }
     /// Take everything buffered for a key and forget it, its pacing stamp included: the next stream under this key is a new block.
-    pub fn take(&self, key: &str) -> String {
+    /// `None` when nothing is buffered.
+    pub fn take(&self, key: &str) -> Option<BufferFlush> {
         let mut buffers = self.shared.buffers.borrow_mut();
-        let Some(entry) = buffers.dispose(key) else {
-            return String::new();
-        };
+        let entry = buffers.dispose(key)?;
         buffers.last_delivered_at_ms.remove(key);
-        entry.text
+        Some(entry.into_flush(key))
     }
     /// Drop a key's buffer without delivering it.
     pub fn discard(&self, key: &str) {
@@ -194,10 +193,10 @@ impl Shared {
             // The next `append` re-arms it, which is the only thing that can change the buffer anyway.
             return;
         } else {
-            let Some(BufferEntry { text, opened_at, .. }) = buffers.dispose(&key) else {
+            let Some(entry) = buffers.dispose(&key) else {
                 return;
             };
-            BufferFlush { key, text, opened_at }
+            entry.into_flush(&key)
         };
         buffers.last_delivered_at_ms.insert(flush.key.clone(), now_ms);
         drop(buffers);

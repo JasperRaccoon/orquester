@@ -59,7 +59,13 @@ import {
 } from "./session-status.ts";
 import { hasRenderableText, truncateDetail } from "./text-boundary.ts";
 
-export { projectSnapshotActivities, slimActivityEvent } from "./coalesce.ts";
+export {
+  COALESCE_WINDOW_MS,
+  MAX_PENDING_UPDATES,
+  projectSnapshotActivities,
+  slimActivityEvent,
+  stableToolCallId
+} from "./coalesce.ts";
 
 /**
  * What the host knows about a thread that ingestion cannot derive from the
@@ -693,10 +699,10 @@ export function createIngestion(options: IngestionOptions): Ingestion {
   /**
    * Close an open coalescing window and ship its survivors immediately, ahead
    * of anything the flush itself is about to emit. Every explicit flush seam
-   * (`flushTurn`, `finalizeReasoning`, `flushThread`, `drain`) goes through
-   * this — otherwise a `tool.updated` that arrived less than 50 ms before a
-   * drain would sit in memory forever. It cannot go back through `commit`,
-   * which would simply re-open the window on the same rows.
+   * (`flushThread`, `drain`) goes through this — otherwise a `tool.updated`
+   * that arrived less than 50 ms before a drain would sit in memory forever. It
+   * cannot go back through `commit`, which would simply re-open the window on
+   * the same rows.
    */
   function closeCoalesceWindow(threadId: string, state: ThreadState): void {
     cancelCoalesceWindow(state);
@@ -840,13 +846,12 @@ export function createIngestion(options: IngestionOptions): Ingestion {
     input: { cause: RuntimeEvent | null; occurredAt: string; fallbackText?: string }
   ): void {
     const buffered = state.messages.take(messageId);
-    const openedAt = state.messages.openedAt(messageId, input.occurredAt);
     const role = messageStreamRoleOf(messageId);
     const agentId = state.messageAgent.get(messageId);
     const owner = agentId !== undefined ? { agentId } : {};
     const text =
-      buffered.length > 0
-        ? buffered
+      buffered !== null && buffered.text.length > 0
+        ? buffered.text
         : hasRenderableText(input.fallbackText)
           ? input.fallbackText!
           : "";
@@ -858,7 +863,7 @@ export function createIngestion(options: IngestionOptions): Ingestion {
         state,
         threadId,
         input.cause,
-        role === "reasoning" ? openedAt : input.occurredAt,
+        role === "reasoning" ? (buffered?.openedAt ?? input.occurredAt) : input.occurredAt,
         "thread.message-sent",
         { messageId, role, text, streaming: true, turnId, ...owner, ...kindFields }
       );
@@ -884,15 +889,10 @@ export function createIngestion(options: IngestionOptions): Ingestion {
       return;
     }
     for (const messageId of [...messageIds]) {
-      const text = state.messages.take(messageId);
-      if (!hasRenderableText(text)) {
-        continue;
+      const flush = state.messages.take(messageId);
+      if (flush !== null) {
+        emitMessageDelta(threadId, state, flush);
       }
-      emitMessageDelta(threadId, state, {
-        key: messageId,
-        text,
-        openedAt: state.messages.openedAt(messageId, clock.nowIso())
-      });
     }
   }
 
@@ -956,7 +956,7 @@ export function createIngestion(options: IngestionOptions): Ingestion {
         ? { agentId: existing?.agentId ?? agentId }
         : {}
     });
-    return state.planPacer.append(planId, delta, createdAt).length > 0;
+    return state.planPacer.append(planId, delta, createdAt) !== null;
   }
 
   /** Publish the accumulated proposal for `planId`, if there is any. */
@@ -1230,12 +1230,8 @@ export function createIngestion(options: IngestionOptions): Ingestion {
       // chunk of a command's output.
       const key = toolOutputBufferKey(threadId, event.itemId);
       const trailing = state.toolOutput.take(key);
-      if (trailing.length > 0) {
-        emitToolOutput(threadId, state, {
-          key,
-          text: trailing,
-          openedAt: state.toolOutput.openedAt(key, now)
-        });
+      if (trailing !== null) {
+        emitToolOutput(threadId, state, trailing);
       }
       state.outputMeta.delete(key);
     }
@@ -1634,12 +1630,8 @@ export function createIngestion(options: IngestionOptions): Ingestion {
         state.reasoningPartIndex.set(messageId, partIndex);
       }
       const spill = state.messages.append(messageId, text, now);
-      if (spill.length > 0) {
-        emitMessageDelta(threadId, state, {
-          key: messageId,
-          text: spill,
-          openedAt: state.messages.openedAt(messageId, now)
-        });
+      if (spill !== null) {
+        emitMessageDelta(threadId, state, spill);
       }
       return;
     }
@@ -1678,12 +1670,8 @@ export function createIngestion(options: IngestionOptions): Ingestion {
         }
       }
       const spill = state.messages.append(messageId, delta, now);
-      if (spill.length > 0) {
-        emitMessageDelta(threadId, state, {
-          key: messageId,
-          text: spill,
-          openedAt: state.messages.openedAt(messageId, now)
-        });
+      if (spill !== null) {
+        emitMessageDelta(threadId, state, spill);
       }
       return;
     }
@@ -1713,12 +1701,8 @@ export function createIngestion(options: IngestionOptions): Ingestion {
         ...(event.agentId !== undefined ? { agentId: event.agentId } : {})
       });
       const spill = state.toolOutput.append(key, delta, now);
-      if (spill.length > 0) {
-        emitToolOutput(threadId, state, {
-          key,
-          text: spill,
-          openedAt: state.toolOutput.openedAt(key, now)
-        });
+      if (spill !== null) {
+        emitToolOutput(threadId, state, spill);
       }
       return;
     }
@@ -1947,13 +1931,9 @@ export function createIngestion(options: IngestionOptions): Ingestion {
       finalizeMessage(threadId, state, messageId, state.messageTurn.get(messageId) ?? null, input);
     }
     for (const key of state.toolOutput.keys()) {
-      const text = state.toolOutput.take(key);
-      if (text.length > 0) {
-        emitToolOutput(threadId, state, {
-          key,
-          text,
-          openedAt: state.toolOutput.openedAt(key, input.occurredAt)
-        });
+      const flush = state.toolOutput.take(key);
+      if (flush !== null) {
+        emitToolOutput(threadId, state, flush);
       }
     }
     for (const planId of [...state.plans.keys()]) {
@@ -1978,35 +1958,6 @@ export function createIngestion(options: IngestionOptions): Ingestion {
     state.planPacer.clear();
     state.taskTitles.clear();
     state.outputMeta.clear();
-  }
-
-  async function flushTurn(threadId: string, turnId: string | undefined): Promise<void> {
-    const state = threads.get(threadId);
-    if (state === undefined) {
-      return;
-    }
-    const occurredAt = clock.nowIso();
-    if (turnId === undefined) {
-      flushThreadState(threadId, state, { cause: null, occurredAt });
-    } else {
-      finalizeTurn(threadId, state, turnId, { cause: null, occurredAt });
-    }
-    closeCoalesceWindow(threadId, state);
-    await commit(threadId, state);
-  }
-
-  async function finalizeReasoning(threadId: string, turnId: string | undefined): Promise<void> {
-    const state = threads.get(threadId);
-    if (state === undefined) {
-      return;
-    }
-    const occurredAt = clock.nowIso();
-    const turnIds = turnId === undefined ? [...state.turnMessageIds.keys()] : [turnId];
-    for (const id of turnIds) {
-      finalizeSegment(threadId, state, id, "reasoning", { cause: null, occurredAt });
-    }
-    closeCoalesceWindow(threadId, state);
-    await commit(threadId, state);
   }
 
   async function flushThread(threadId: string): Promise<void> {
@@ -2047,23 +1998,15 @@ export function createIngestion(options: IngestionOptions): Ingestion {
     // synchronisation point, not a turn end.
     for (const [threadId, state] of [...threads]) {
       for (const messageId of [...state.messageTurn.keys()]) {
-        const text = state.messages.take(messageId);
-        if (hasRenderableText(text)) {
-          emitMessageDelta(threadId, state, {
-            key: messageId,
-            text,
-            openedAt: state.messages.openedAt(messageId, clock.nowIso())
-          });
+        const flush = state.messages.take(messageId);
+        if (flush !== null) {
+          emitMessageDelta(threadId, state, flush);
         }
       }
       for (const key of state.toolOutput.keys()) {
-        const text = state.toolOutput.take(key);
-        if (text.length > 0) {
-          emitToolOutput(threadId, state, {
-            key,
-            text,
-            openedAt: state.toolOutput.openedAt(key, clock.nowIso())
-          });
+        const flush = state.toolOutput.take(key);
+        if (flush !== null) {
+          emitToolOutput(threadId, state, flush);
         }
       }
       for (const planId of state.planPacer.keys()) {
@@ -2078,5 +2021,5 @@ export function createIngestion(options: IngestionOptions): Ingestion {
     await Promise.all([...threads.values()].map((state) => state.chain));
   }
 
-  return { ingest, flushTurn, finalizeReasoning, flushThread, forget, drain };
+  return { ingest, flushThread, forget, drain };
 }

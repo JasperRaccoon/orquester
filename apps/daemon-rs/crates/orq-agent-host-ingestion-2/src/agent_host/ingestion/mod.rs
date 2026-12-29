@@ -19,7 +19,7 @@ use indexmap::{IndexMap, IndexSet};
 use orq_agent_host_1::agent_host::services::{AppendableDomainEvent, Ingestion, IngestionDrainOptions, LivenessRegistry};
 use orq_agent_host_boxes_1::agent_host::adapter::{Clock, IdGen, LogDetail};
 use orq_agent_host_ingestion_1::agent_host::ingestion::activities::{RuntimeEventToActivitiesOptions, runtime_event_to_activities};
-use orq_agent_host_ingestion_1::agent_host::ingestion::coalesce::{COALESCE_WINDOW_MS, MAX_PENDING_UPDATES, coalesce_tool_updates};
+use orq_agent_host_ingestion_1::agent_host::ingestion::coalesce::coalesce_tool_updates;
 use orq_agent_host_ingestion_1::agent_host::ingestion::message_ids::{
     MessageStreamRole, historical_user_message_id, message_stream_role_of, owned_base_key, proposed_plan_activity_id, proposed_plan_id_from_event,
     reasoning_kind_of_message_id, reasoning_segment_base_key_from_event, segment_base_key_from_event, segment_message_id, tool_output_buffer_key,
@@ -50,7 +50,9 @@ use std::rc::{Rc, Weak};
 pub mod buffer;
 pub mod test_harness;
 
-pub use orq_agent_host_ingestion_1::agent_host::ingestion::coalesce::{project_snapshot_activities, slim_activity_event};
+pub use orq_agent_host_ingestion_1::agent_host::ingestion::coalesce::{
+    COALESCE_WINDOW_MS, MAX_PENDING_UPDATES, project_snapshot_activities, slim_activity_event, stable_tool_call_id,
+};
 
 /// What the host knows about a thread that ingestion cannot derive from the event stream alone.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -501,7 +503,7 @@ fn append_plan(state: &ThreadState, plan_id: &str, delta: &str, created_at: &str
         entry.turn_id = entry.turn_id.take().or_else(|| turn_id.map(str::to_owned));
         entry.agent_id = entry.agent_id.take().or_else(|| agent_id.map(str::to_owned));
     }
-    !state.plan_pacer.append(plan_id, delta, created_at).is_empty()
+    state.plan_pacer.append(plan_id, delta, created_at).is_some()
 }
 
 fn clear_thread_state(state: &ThreadState) {
@@ -755,9 +757,8 @@ impl HostIngestion {
     }
 
     /// Close an open coalescing window and ship its survivors immediately, ahead of anything the flush itself is about to emit. Every
-    /// explicit flush seam (`flush_turn`, `finalize_reasoning`, `flush_thread`, `drain`) goes through this, otherwise a `tool.updated` that
-    /// arrived less than 50 ms before a drain would sit in memory. It cannot go back through `commit`, which would simply re-open the window
-    /// on the same rows.
+    /// explicit flush seam (`flush_thread`, `drain`) goes through this, otherwise a `tool.updated` that arrived less than 50 ms before a
+    /// drain would sit in memory. It cannot go back through `commit`, which would simply re-open the window on the same rows.
     fn close_coalesce_window(&self, thread_id: &str, state: &ThreadState) {
         cancel_coalesce_window(state);
         let pending = take_pending_updates(state);
@@ -785,13 +786,12 @@ impl HostIngestion {
 
     fn finalize_message(&self, thread_id: &str, state: &ThreadState, message_id: &str, turn_id: Option<&str>, input: Close<'_>) {
         let buffered = state.messages.take(message_id);
-        let opened_at = state.messages.opened_at(message_id, input.occurred_at);
         let role = message_stream_role_of(message_id);
         let agent_id = state.data().message_agent.get(message_id).cloned();
-        let text = if buffered.is_empty() {
-            input.fallback_text.filter(|text| has_renderable_text(Some(text))).unwrap_or("").to_owned()
-        } else {
-            buffered
+        let opened_at = buffered.as_ref().map_or(input.occurred_at, |flush| flush.opened_at.as_str());
+        let text = match &buffered {
+            Some(flush) if !flush.text.is_empty() => flush.text.as_str(),
+            _ => input.fallback_text.filter(|text| has_renderable_text(Some(text))).unwrap_or(""),
         };
         let (reasoning_kind, message_kind) = message_kind_fields(state, message_id, role);
         let payload = |text: &str, streaming: bool| ThreadMessageSentPayload {
@@ -802,14 +802,14 @@ impl HostIngestion {
             message_kind,
             ..ThreadMessageSentPayload::new(message_id, message_role(role), text)
         };
-        if has_renderable_text(Some(&text)) {
+        if has_renderable_text(Some(text)) {
             {
                 let mut data = state.data();
                 data.projected.insert(message_id.to_owned());
                 note_delivered(&mut data, turn_id, message_id);
             }
-            let occurred_at = if role == MessageStreamRole::Reasoning { opened_at.as_str() } else { input.occurred_at };
-            self.emit(state, thread_id, input.cause, occurred_at, payload(&text, true));
+            let occurred_at = if role == MessageStreamRole::Reasoning { opened_at } else { input.occurred_at };
+            self.emit(state, thread_id, input.cause, occurred_at, payload(text, true));
         }
         let projected = state.data().projected.contains(message_id);
         if projected {
@@ -822,26 +822,21 @@ impl HostIngestion {
     fn flush_turn_buffers(&self, thread_id: &str, state: &ThreadState, turn_id: &str) {
         let message_ids = state.data().turn_message_ids.get(turn_id).cloned().unwrap_or_default();
         for message_id in message_ids {
-            self.flush_message(thread_id, state, message_id);
+            self.flush_message(thread_id, state, &message_id);
         }
     }
 
     /// Deliver what one message has buffered, leaving it open.
-    fn flush_message(&self, thread_id: &str, state: &ThreadState, message_id: String) {
-        let text = state.messages.take(&message_id);
-        if !has_renderable_text(Some(&text)) {
-            return;
+    fn flush_message(&self, thread_id: &str, state: &ThreadState, message_id: &str) {
+        if let Some(flush) = state.messages.take(message_id) {
+            self.emit_message_delta(thread_id, state, &flush);
         }
-        let opened_at = state.messages.opened_at(&message_id, &self.clock.now_iso());
-        self.emit_message_delta(thread_id, state, &BufferFlush { key: message_id, text, opened_at });
     }
 
     /// Deliver what one item's output has buffered.
-    fn flush_tool_output(&self, thread_id: &str, state: &ThreadState, key: String, fallback: &str) {
-        let text = state.tool_output.take(&key);
-        if !text.is_empty() {
-            let opened_at = state.tool_output.opened_at(&key, fallback);
-            self.emit_tool_output(thread_id, state, &BufferFlush { key, text, opened_at });
+    fn flush_tool_output(&self, thread_id: &str, state: &ThreadState, key: &str) {
+        if let Some(flush) = state.tool_output.take(key) {
+            self.emit_tool_output(thread_id, state, &flush);
         }
     }
 
@@ -1019,7 +1014,7 @@ impl HostIngestion {
                 // `output_meta` is keyed by item, so a completed item's entry is dead. Drained first: `emit_tool_output` reads the meta,
                 // so dropping it before the final spill would silently discard the last chunk of a command's output.
                 let key = tool_output_buffer_key(thread_id, item_id);
-                self.flush_tool_output(thread_id, state, key.clone(), now);
+                self.flush_tool_output(thread_id, state, &key);
                 state.data().output_meta.remove(&key);
             }
 
@@ -1326,7 +1321,7 @@ impl HostIngestion {
                         text = Cow::Owned(format!("\n\n{delta}"));
                     }
                 }
-                self.append_message(thread_id, state, message_id, &text, now);
+                self.append_message(thread_id, state, &message_id, &text, now);
             }
             RuntimeContentStreamKind::AssistantText => {
                 // Visible text ends the thinking block that preceded it, so the next block does not swallow this answer: the SAME author's
@@ -1350,7 +1345,7 @@ impl HostIngestion {
                         data.message_kind.insert(message_id.clone(), phase);
                     }
                 }
-                self.append_message(thread_id, state, message_id, delta, now);
+                self.append_message(thread_id, state, &message_id, delta, now);
             }
             RuntimeContentStreamKind::PlanText => self.handle_plan_delta(thread_id, state, event, delta),
             RuntimeContentStreamKind::CommandOutput | RuntimeContentStreamKind::FileChangeOutput => {
@@ -1367,10 +1362,8 @@ impl HostIngestion {
                     agent_id: event.agent_id.clone(),
                 };
                 state.data().output_meta.insert(key.clone(), meta);
-                let text = state.tool_output.append(&key, delta, now);
-                if !text.is_empty() {
-                    let opened_at = state.tool_output.opened_at(&key, now);
-                    self.emit_tool_output(thread_id, state, &BufferFlush { key, text, opened_at });
+                if let Some(flush) = state.tool_output.append(&key, delta, now) {
+                    self.emit_tool_output(thread_id, state, &flush);
                 }
             }
             // `unknown` carries no renderable stream. Dropped, as in T3.
@@ -1379,11 +1372,9 @@ impl HostIngestion {
     }
 
     /// Buffer a message's delta, and deliver what the buffer lets go.
-    fn append_message(&self, thread_id: &str, state: &ThreadState, message_id: String, delta: &str, now: &str) {
-        let text = state.messages.append(&message_id, delta, now);
-        if !text.is_empty() {
-            let opened_at = state.messages.opened_at(&message_id, now);
-            self.emit_message_delta(thread_id, state, &BufferFlush { key: message_id, text, opened_at });
+    fn append_message(&self, thread_id: &str, state: &ThreadState, message_id: &str, delta: &str, now: &str) {
+        if let Some(flush) = state.messages.append(message_id, delta, now) {
+            self.emit_message_delta(thread_id, state, &flush);
         }
     }
 
@@ -1538,7 +1529,7 @@ impl HostIngestion {
             self.finalize_message(thread_id, state, &message_id, turn_id.as_deref(), input);
         }
         for key in state.tool_output.keys() {
-            self.flush_tool_output(thread_id, state, key, input.occurred_at);
+            self.flush_tool_output(thread_id, state, &key);
         }
         let plan_ids: Vec<String> = state.data().plans.keys().cloned().collect();
         for plan_id in plan_ids {
@@ -1550,10 +1541,10 @@ impl HostIngestion {
     fn drain_thread(&self, thread_id: &str, state: &Rc<ThreadState>, final_: bool) -> Promise<()> {
         let message_ids: Vec<String> = state.data().message_turn.keys().cloned().collect();
         for message_id in message_ids {
-            self.flush_message(thread_id, state, message_id);
+            self.flush_message(thread_id, state, &message_id);
         }
         for key in state.tool_output.keys() {
-            self.flush_tool_output(thread_id, state, key, &self.clock.now_iso());
+            self.flush_tool_output(thread_id, state, &key);
         }
         for plan_id in state.plan_pacer.keys() {
             state.plan_pacer.take(&plan_id);
@@ -1588,34 +1579,6 @@ impl Ingestion for HostIngestion {
         let state = self.state_for(&event.thread_id);
         self.translate(&event.thread_id, &state, &event);
         finished(self.commit(&event.thread_id, &state, false))
-    }
-    fn flush_turn(&self, thread_id: &str, turn_id: Option<&str>) -> Promise<Result<()>> {
-        let Some(state) = self.thread(thread_id) else {
-            return Promise::resolved(Ok(()));
-        };
-        let occurred_at = self.clock.now_iso();
-        let close = Close::new(None, &occurred_at);
-        match turn_id {
-            None => self.flush_thread_state(thread_id, &state, close),
-            Some(turn_id) => self.finalize_turn(thread_id, &state, turn_id, close),
-        }
-        self.close_coalesce_window(thread_id, &state);
-        finished(self.commit(thread_id, &state, false))
-    }
-    fn finalize_reasoning(&self, thread_id: &str, turn_id: Option<&str>) -> Promise<Result<()>> {
-        let Some(state) = self.thread(thread_id) else {
-            return Promise::resolved(Ok(()));
-        };
-        let occurred_at = self.clock.now_iso();
-        let turn_ids = match turn_id {
-            None => state.data().turn_message_ids.keys().cloned().collect(),
-            Some(turn_id) => vec![turn_id.to_owned()],
-        };
-        for turn_id in turn_ids {
-            self.finalize_segment(thread_id, &state, &turn_id, MessageStreamRole::Reasoning, Close::new(None, &occurred_at), None);
-        }
-        self.close_coalesce_window(thread_id, &state);
-        finished(self.commit(thread_id, &state, false))
     }
     fn flush_thread(&self, thread_id: &str) -> Promise<Result<()>> {
         let Some(state) = self.thread(thread_id) else {

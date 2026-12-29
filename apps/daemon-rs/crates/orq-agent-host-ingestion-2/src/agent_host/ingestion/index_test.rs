@@ -3,12 +3,12 @@
 //! The stateful half: message identity and the streaming merge, the 250 ms / 8 KB batcher and every mandatory flush point, the
 //! 50 ms coalescing window, and the rules that need memory across events. Every timing assertion uses the paused clock; nothing here sleeps.
 use super::test_harness::{
-    FakeClock, RecordedEvent, RecordingLiveness, RecordingSink, RuntimeEventOverrides, counter_id_gen, reset_runtime_event_counter,
+    FakeClock, RecordedEvent, RecordingLiveness, RecordingSink, RuntimeEventOverrides, counter_id_gen, fold_appended, reset_runtime_event_counter,
     runtime_event_json, settle,
 };
 use super::*;
 use orq_agent_host_orchestration_2::agent_host::orchestration::liveness::create_liveness_registry;
-use orq_api_agent_chat_13::api_pkg::agent_chat::{ThreadItem, apply_domain_event, create_empty_thread_state};
+use orq_api_agent_chat_13::api_pkg::agent_chat::{BackgroundLiveness, ThreadItem};
 use std::collections::BTreeMap;
 
 struct Harness {
@@ -27,8 +27,8 @@ impl Harness {
     async fn drain(&self) {
         self.ingestion.drain(IngestionDrainOptions::default()).await.unwrap();
     }
-    async fn flush_turn(&self, turn_id: &str) {
-        self.ingestion.flush_turn("t1", Some(turn_id)).await.unwrap();
+    async fn flush_thread(&self) {
+        self.ingestion.flush_thread("t1").await.unwrap();
     }
     async fn advance_time(&self, ms: i64) {
         self.clock.advance(ms);
@@ -51,20 +51,7 @@ impl Harness {
     }
     /// One message's text as the REAL fold renders it: the bubble the user reads.
     fn folded_message_text(&self, message_id: &str) -> Option<String> {
-        let created: DomainEvent = serde_json::from_value(json!({
-            "seq": 1, "eventId": "created", "threadId": "t1", "occurredAt": "2026-09-21T09:59:00.000Z", "commandId": null,
-            "causationEventId": null, "metadata": {}, "type": "thread.created",
-            "payload": {
-                "projectPath": "/w/p", "cwd": "/w/p", "title": "New thread", "adapter": "opencode", "refId": "opencode", "accountId": "acc1",
-                "home": "system", "modelSelection": { "model": "openrouter/model" }, "runtimeMode": "approval-required"
-            }
-        }))
-        .unwrap();
-        let mut state = apply_domain_event(create_empty_thread_state(), &created);
-        for (mut event, seq) in self.sink.events().into_iter().zip(2..) {
-            event.seq = seq;
-            state = apply_domain_event(state, &event);
-        }
+        let state = fold_appended(&self.sink.events());
         state.items.iter().find_map(|item| match item {
             ThreadItem::Message(message) if message.id == message_id => Some(message.text.clone()),
             _ => None,
@@ -161,7 +148,7 @@ async fn a_summary_trace_and_a_raw_trace_over_one_item_become_two_reasoning_mess
     let h = harness();
     h.delta("reasoning_summary_text", "sum", item("turn-1", "item-1")).await;
     h.delta("reasoning_text", "raw", item("turn-1", "item-1")).await;
-    h.flush_turn("turn-1").await;
+    h.flush_thread().await;
     let ids: IndexSet<String> = h.texts().into_iter().map(|(id, ..)| id).collect();
     // Reasoning never resets the segment index on a new base key: summary -> raw -> summary must not reuse the id of the first, finished
     // block.
@@ -249,6 +236,30 @@ async fn reasoning_deltas_are_buffered_on_the_same_machinery() {
     assert_eq!(h.texts(), [row("reasoning:raw:item-1", "thinking", true)]);
 }
 
+/// "text delivered before any timer flush keeps the stamp of its first delta"
+#[rt::test(paused)]
+async fn text_delivered_before_any_timer_flush_keeps_the_stamp_of_its_first_delta() {
+    let h = harness();
+    let at = |second: &str, item_id: &str| RuntimeEventOverrides {
+        created_at: Some(format!("2026-09-21T10:00:{second}.000Z")),
+        ..item("turn-1", item_id)
+    };
+    // An open fence is held until its item completes; the paragraph is delivered by its second delta.
+    h.delta("reasoning_text", "```\ncode\n", at("00", "fence")).await;
+    h.delta("command_output", "one line\n", at("01", "call")).await;
+    h.ingest("item.completed", json!({ "itemType": "command_execution", "status": "completed" }), at("08", "call")).await;
+    h.ingest("item.completed", json!({ "itemType": "reasoning", "status": "completed" }), at("09", "fence")).await;
+    h.delta("reasoning_text", "part", at("10", "paragraph")).await;
+    h.delta("reasoning_text", " one\n\n", at("12", "paragraph")).await;
+    settle().await;
+    let outputs: Vec<_> = h.of_kind("tool.output").iter().map(|event| event.payload.activity.created_at.clone()).collect();
+    assert_eq!(outputs, ["2026-09-21T10:00:01.000Z"]);
+    let mut messages = h.sink.messages();
+    messages.retain(|event| !event.payload.text.is_empty());
+    let stamps: Vec<_> = messages.iter().map(|event| event.occurred_at.as_str()).collect();
+    assert_eq!(stamps, ["2026-09-21T10:00:00.000Z", "2026-09-21T10:00:10.000Z"]);
+}
+
 /// "a new reasoning part index inserts the blank line that separates traces"
 #[rt::test(paused)]
 async fn a_new_reasoning_part_index_inserts_the_blank_line_that_separates_traces() {
@@ -257,7 +268,7 @@ async fn a_new_reasoning_part_index_inserts_the_blank_line_that_separates_traces
         let payload = json!({ "streamKind": "reasoning_text", "delta": delta, "contentIndex": content_index });
         h.ingest("content.delta", payload, item("turn-1", "item-1")).await;
     }
-    h.flush_turn("turn-1").await;
+    h.flush_thread().await;
     assert_eq!(h.joined(), "part one\n\npart two");
 }
 
@@ -360,7 +371,7 @@ async fn a_tool_item_started_closes_the_active_reasoning_segment() {
     assert_eq!(h.texts(), [row("reasoning:raw:item-1", "pondering", true), row("reasoning:raw:item-1", "", false)]);
     // Post-tool thinking opens a NEW block rather than reopening the closed one.
     h.delta("reasoning_text", "after", item("turn-1", "item-2")).await;
-    h.flush_turn("turn-1").await;
+    h.flush_thread().await;
     assert_eq!(h.texts().last().map(|(id, ..)| id.as_str()), Some("reasoning:raw:item-2:segment:1"));
 }
 
@@ -373,7 +384,7 @@ async fn a_non_tool_item_started_leaves_the_thinking_block_open() {
     h.ingest("item.started", json!({ "itemType": "review_entered" }), item("turn-1", "review-1")).await;
     assert_eq!(h.sink.messages().len(), 0);
     h.delta("reasoning_text", " more", item("turn-1", "item-1")).await;
-    h.flush_turn("turn-1").await;
+    h.flush_thread().await;
     assert_eq!(h.joined(), "pondering more");
 }
 
@@ -490,7 +501,7 @@ async fn a_reasoning_stream_kind_names_the_reasoning_kind() {
     for (stream_kind, expected) in [("reasoning_text", ThreadReasoningKind::Text), ("reasoning_summary_text", ThreadReasoningKind::Summary)] {
         let h = harness();
         h.delta(stream_kind, "thinking", item("turn-1", "item-1")).await;
-        h.flush_turn("turn-1").await;
+        h.flush_thread().await;
         let rows = h.sink.messages();
         assert!(rows.len() >= 2, "a delta and a completion");
         for row in rows {
@@ -536,7 +547,7 @@ async fn a_dead_session_forgets_the_remembered_phases() {
     h.ingest("session.exited", json!({ "recoverable": true, "exitKind": "graceful" }), none()).await;
     h.sink.reset();
     h.delta("assistant_text", "fresh", item("turn-2", "item-1")).await;
-    h.flush_turn("turn-2").await;
+    h.flush_thread().await;
     let rows = h.sink.messages();
     let fresh = rows.iter().find(|row| row.payload.text == "fresh").unwrap();
     assert_eq!(fresh.payload.message_kind, Some(ThreadMessageKind::Answer));
@@ -638,16 +649,17 @@ async fn an_empty_name_is_not_a_rename() {
 async fn tracks_live_work_until_completion_or_session_exit() {
     let liveness = create_liveness_registry(Default::default());
     let h = harness_with(|options| options.liveness = liveness.clone());
+    let working = Some(BackgroundLiveness::Working);
     for (r#type, payload, live) in [
-        ("task.started", json!({ "taskId": "task-1", "taskType": "subagent" }), 1),
-        ("task.updated", json!({ "taskId": "task-1", "status": "idle" }), 0),
-        ("task.progress", json!({ "taskId": "task-1", "taskType": "subagent", "description": "working", "status": "running" }), 1),
-        ("task.completed", json!({ "taskId": "task-1", "status": "completed" }), 0),
-        ("task.started", json!({ "taskId": "task-2", "taskType": "subagent" }), 1),
-        ("session.exited", json!({ "recoverable": false, "exitKind": "graceful" }), 0),
+        ("task.started", json!({ "taskId": "task-1", "taskType": "subagent" }), working),
+        ("task.updated", json!({ "taskId": "task-1", "status": "idle" }), None),
+        ("task.progress", json!({ "taskId": "task-1", "taskType": "subagent", "description": "working", "status": "running" }), working),
+        ("task.completed", json!({ "taskId": "task-1", "status": "completed" }), None),
+        ("task.started", json!({ "taskId": "task-2", "taskType": "subagent" }), working),
+        ("session.exited", json!({ "recoverable": false, "exitKind": "graceful" }), None),
     ] {
         h.ingest(r#type, payload, none()).await;
-        assert_eq!(liveness.live_agent_count("t1"), live, "after {type}");
+        assert_eq!(liveness.liveness("t1"), live, "after {type}");
     }
 }
 
@@ -844,7 +856,7 @@ async fn reasoning_with_no_turn_id_is_buffered_not_silently_discarded() {
     let h = harness();
     // grok streams reasoning before `turn.started`; T3 drops it, this host does not.
     h.delta("reasoning_summary_text", "early thought", turnless("item-1")).await;
-    h.ingestion.flush_thread("t1").await.unwrap();
+    h.flush_thread().await;
     assert_eq!(h.texts(), [row("reasoning:summary:item-1", "early thought", true), row("reasoning:summary:item-1", "", false)]);
     assert_eq!(h.sink.messages()[0].payload.turn_id, None);
     assert_eq!(h.sink.messages()[0].payload.reasoning_kind, Some(ThreadReasoningKind::Summary));
@@ -904,10 +916,10 @@ async fn forgetting_a_deleted_thread_clears_live_work_and_drops_buffered_text() 
     let liveness = create_liveness_registry(Default::default());
     let h = harness_with(|options| options.liveness = liveness.clone());
     h.ingest("task.started", json!({ "taskId": "task-1", "taskType": "subagent" }), none()).await;
-    assert_eq!(liveness.live_agent_count("t1"), 1);
+    assert_eq!(liveness.liveness("t1"), Some(BackgroundLiveness::Working));
     h.delta("assistant_text", "x", item("turn-1", "item-1")).await;
     h.ingestion.forget("t1").await.unwrap();
-    assert_eq!(liveness.live_agent_count("t1"), 0);
+    assert_eq!(liveness.liveness("t1"), None);
     h.sink.reset();
     // The buffered text is DROPPED, not flushed: the thread's log is gone.
     h.drain().await;
@@ -1179,7 +1191,7 @@ async fn secrets_are_masked_first_and_a_held_tail_is_released_only_by_a_final_co
     assert_eq!(h.texts(), [row("assistant:item-1", "one\n\n", true)]);
     assert_eq!(secrets.log.borrow().last().map(String::as_str), Some("t1:0:true"));
 
-    h.ingestion.flush_thread("t1").await.unwrap();
+    h.flush_thread().await;
     assert_eq!(h.texts().last(), Some(&row("assistant:item-1", "", false)));
     h.ingestion.forget("never-seen").await.unwrap();
     assert_eq!(secrets.log.borrow().last().map(String::as_str), Some("forget never-seen"));
@@ -1235,17 +1247,4 @@ async fn a_failing_context_or_checkpoint_hook_is_logged_and_costs_only_itself() 
     assert_eq!(h.sink.activity_kinds(), ["runtime.warning"]);
     assert_eq!(h.sink.events().len(), 1);
     assert_eq!(*warnings.0.borrow(), ["agent-chat/ingestion: threadContext failed", "agent-chat/ingestion: placeholderCheckpoint failed"]);
-}
-
-/// `finalizeReasoning` closes the parent's thinking block of every turn, a pending tool update ahead of it, and leaves the rest open.
-#[rt::test(paused)]
-async fn finalize_reasoning_closes_only_the_parents_thinking_blocks() {
-    let h = harness();
-    h.delta("reasoning_text", "parent", item("turn-1", "r1")).await;
-    h.delta("reasoning_text", "agent", agent("task-1", item("turn-1", "r2"))).await;
-    h.delta("assistant_text", "answer", item("turn-2", "a1")).await;
-    update(&h, "call-1", "turn-2", "a").await;
-    h.ingestion.finalize_reasoning("t1", None).await.unwrap();
-    assert_eq!(h.texts(), [row("reasoning:raw:r1", "parent", true), row("reasoning:raw:r1", "", false)]);
-    assert_eq!(h.sink.types(), ["thread.activity-appended", "thread.message-sent", "thread.message-sent"]);
 }
