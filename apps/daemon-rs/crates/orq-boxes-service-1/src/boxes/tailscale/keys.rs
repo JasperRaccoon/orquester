@@ -12,6 +12,7 @@ use async_trait::async_trait;
 use indexmap::IndexMap;
 use orq_boxes_1::boxes::contracts::{ProviderCallOptions, TailscaleKeys, TailscaleMintAuthKeyOptions, TailscaleRemoveNodeOptions};
 use orq_boxes_providers_1::boxes::providers::http::{ProviderHttpError, ProviderMethod, ProviderRequest, provider_request};
+use orq_boxes_providers_1::boxes::providers::vm_common::read;
 use rt::abort::AbortSignal;
 use rt::time::now_ms;
 use rt::uri::encode_uri_component;
@@ -47,14 +48,6 @@ pub struct TailscaleKeysDeps {
 
 fn string_list(value: Option<&Value>) -> Vec<&str> {
     value.and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).collect()
-}
-
-/// `value.key` of a value TS only cast: reading one off `null` throws.
-fn field<'v>(value: &'v Value, key: &str) -> Result<Option<&'v Value>> {
-    if value.is_null() {
-        return Err(Error::type_error(format!("Cannot read properties of null (reading '{key}')")));
-    }
-    Ok(value.get(key))
 }
 
 /// An OAuth client's access token, with the epoch ms it expires at.
@@ -183,7 +176,7 @@ impl TailscaleKeys for ApiKeys {
         };
         let mut matches = Vec::new();
         for device in devices {
-            let name = field(device, "name")?.and_then(Value::as_str).unwrap_or("");
+            let name = read(device, &["name"])?.and_then(Value::as_str).unwrap_or("");
             let named = json::get_str(device, &["hostname"]) == Some(&hostname) || name == hostname || name.starts_with(&format!("{hostname}."));
             // Only ever delete box nodes: a device without the tag is someone's machine.
             if named && string_list(device.get("tags")).contains(&TAILSCALE_BOX_TAG) {

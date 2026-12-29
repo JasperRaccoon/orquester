@@ -14,6 +14,7 @@
 //! against the dispatch it recorded for the box (`StoredBox.provider_ref`).
 use indexmap::IndexMap;
 use orq_boxes_1::boxes::contracts::{GithubOidcExpectation, OkOrMessage, VerifyGithubOidc, VerifyGithubOidcOptions};
+use orq_boxes_providers_1::boxes::providers::vm_common::read;
 use rt::abort::AbortSignal;
 use rt::crypto::KeyObject;
 use rt::fetch::RequestInit;
@@ -99,26 +100,18 @@ async fn fetch_json(url: &str, signal: &AbortSignal) -> Result<Value> {
     response.json().await
 }
 
-/// `value.key` of a value TS only cast: reading one off `null` throws.
-fn field<'v>(value: &'v Value, key: &str) -> Result<Option<&'v Value>> {
-    if value.is_null() {
-        return Err(Error::type_error(format!("Cannot read properties of null (reading '{key}')")));
-    }
-    Ok(value.get(key))
-}
-
 async fn load_keys(signal: &AbortSignal) -> Result<Keys> {
     let config = fetch_json(&format!("{GITHUB_OIDC_ISSUER}/.well-known/openid-configuration"), signal).await?;
     // The keys must come from the issuer's own host.
-    let jwks_uri = match field(&config, "jwks_uri")?.and_then(Value::as_str) {
+    let jwks_uri = match read(&config, &["jwks_uri"])?.and_then(Value::as_str) {
         Some(uri) if Url::parse(uri)?.origin() == Url::parse(GITHUB_OIDC_ISSUER)?.origin() => uri,
         _ => return Err(Error::new("GitHub OIDC: the discovery document has no usable jwks_uri")),
     };
     let jwks = fetch_json(jwks_uri, signal).await?;
-    let Some(entries) = field(&jwks, "keys")?.and_then(Value::as_array) else { return Err(Error::new("GitHub OIDC: the JWKS has no keys")) };
+    let Some(entries) = read(&jwks, &["keys"])?.and_then(Value::as_array) else { return Err(Error::new("GitHub OIDC: the JWKS has no keys")) };
     let mut keys = IndexMap::new();
     for jwk in entries {
-        if field(jwk, "kty")?.and_then(Value::as_str) != Some("RSA") {
+        if read(jwk, &["kty"])?.and_then(Value::as_str) != Some("RSA") {
             continue;
         }
         let Some(kid) = json::get_str(jwk, &["kid"]) else { continue };
