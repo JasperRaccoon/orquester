@@ -15,12 +15,12 @@ struct FakeTimer {
     f: Box<dyn FnOnce()>,
 }
 
-/// `flushAsync()`: let every queued promise continuation run (8 macrotask turns; no time passes).
+/// `flush(8)`: let every queued promise continuation run (macrotask turns; no time passes).
 pub async fn flush_async() {
     flush_async_rounds(8).await
 }
 
-/// `flushAsync(rounds)`.
+/// `flush(rounds)`.
 pub async fn flush_async_rounds(rounds: usize) {
     for _ in 0..rounds {
         // A `setImmediate` runs once every continuation of a continuation has; here each takes a step of its own.
