@@ -73,7 +73,7 @@ both daemons, with its tests, in the same change.
 - `string` params → `&str`, stored → `String`; optional options-object → a `#[derive(Default)]` struct. An `async function` → `pub async fn` returning `rt::Result<T>`; a function that cannot throw returns `T`.
 - Interface with methods, or an injected `deps` object → `trait` (`#[async_trait(?Send)]`) used as `Rc<dyn Trait>`; a lone injected function → `Rc<dyn Fn(A) -> R>`, async one → `Rc<dyn Fn(A) -> rt::LocalBoxFuture<'static, R>>`. Optional injected
   functions → `Option<…>` in a `…Deps` struct with public fields and the TS default applied in the constructor. Keep every injection seam: the tests use them.
-- Everything exported in TS is `pub`; what TS keeps private is not.
+- Everything exported in TS is `pub`; what TS keeps private is not. An export no Rust code needs may stay out: list it in the crate's `NOT_PORTED.md`.
 - Re-exports stay re-exports (`pub use`). TS barrels are modules of `pub use`.
 
 ## Comments
