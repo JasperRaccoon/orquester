@@ -547,6 +547,17 @@ fn changes_of(connection: &dyn BoxConnection, watch_id: &'static str, target: &s
     (arrived.promise(), seen)
 }
 
+/// Resolves once the watch `watch_id` reports a change of `probe`. orq-agent answers `fs.watch` before its native watch is in place, and
+/// a file written until then is never reported: `probe` is written again until it is. Slower than the agent's debounce, which each
+/// change restarts.
+async fn until_watching(connection: &dyn BoxConnection, watch_id: &'static str, probe: &str) {
+    let (watching, _) = changes_of(connection, watch_id, probe);
+    while !watching.is_settled() {
+        rt::fs::write_file(probe, "probe").await.unwrap();
+        rt::time::sleep(200).await;
+    }
+}
+
 /// orq-agent ↔ hub › fs.watch emits debounced fs.change events (recursive, ignore)
 #[rt::test]
 async fn fs_watch_emits_changes() {
@@ -558,15 +569,8 @@ async fn fs_watch_emits_changes() {
     let target = at("sub/f.txt");
     let (arrived, seen) = changes_of(&*world.connection, "w1", &target);
     let watch = BoxFsWatchParams { watch_id: "w1".into(), path: dir.clone(), recursive: true, ignore: Some(vec!["node_modules".into()]) };
-    let probe = at("sub/probe");
-    let (watching, _) = changes_of(&*world.connection, "w1", &probe);
     world.connection.request(box_methods::FsWatch, watch, defaults()).await.unwrap();
-    // orq-agent answers before its native watch is in place, and a file written until then is never reported:
-    // the probe is written again until the watch reports it. Slower than the agent's debounce, which each change restarts.
-    while !watching.is_settled() {
-        rt::fs::write_file(&probe, "probe").await.unwrap();
-        rt::time::sleep(200).await;
-    }
+    until_watching(&*world.connection, "w1", &at("sub/probe")).await;
     rt::fs::write_file(&at("node_modules/x.js"), "ignored").await.unwrap();
     rt::fs::write_file(&target, "hello").await.unwrap();
     arrived.await;
@@ -863,12 +867,10 @@ async fn the_relay_gives_the_same_connection() {
 
     let dir = world.in_work("relay-watch");
     mkdir(&dir).await;
-    let target = rt::path::join(&[&dir, "x"]);
-    let (event, _) = changes_of(&*relay, "rw", &target);
+    let probe = rt::path::join(&[&dir, "x"]);
     let watch = BoxFsWatchParams { watch_id: "rw".into(), path: dir, recursive: true, ignore: None };
     relay.request(box_methods::FsWatch, watch, defaults()).await.unwrap();
-    rt::fs::write_file(&target, "x").await.unwrap();
-    event.await;
+    until_watching(&*relay, "rw", &probe).await;
 
     // A dropped box link shows on the relay, and requests wait for the reconnect.
     let (down, up) = (wait_status(&*relay, false), wait_status(&*relay, true));

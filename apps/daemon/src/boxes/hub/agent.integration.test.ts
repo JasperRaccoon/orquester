@@ -15,6 +15,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough, type Readable } from "node:stream";
 import { after, before, describe, test } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
 
 import type { BoxFsChangeEvent, BoxGhConfig } from "@orquester/api";
 import { boxSocketPath } from "@orquester/config";
@@ -85,6 +86,24 @@ function waitStatus(connection: BoxConnection, wanted: boolean): Promise<void> {
       }
     });
   });
+}
+
+/**
+ * Resolves once the watch `watchId` reports a change of `probe`. orq-agent answers `fs.watch` before its native watch is
+ * in place, and a file written until then is never reported: `probe` is written again until it is. Slower than the
+ * agent's debounce, which each change restarts.
+ */
+async function untilWatching(connection: BoxConnection, watchId: string, probe: string): Promise<void> {
+  let watching = false;
+  const off = connection.onEvent("fs.change", (data) => {
+    const event = data as BoxFsChangeEvent;
+    if (event.watchId === watchId && event.changes.some((change) => change.path === probe)) watching = true;
+  });
+  while (!watching) {
+    await writeFile(probe, "probe");
+    await sleep(200);
+  }
+  off();
 }
 
 async function echoServer(): Promise<{ server: Server; port: number }> {
@@ -348,6 +367,7 @@ describe("orq-agent ↔ hub", { concurrency: false }, () => {
       });
     });
     await connection.request("fs.watch", { watchId: "w1", path: dir, recursive: true, ignore: ["node_modules"] });
+    await untilWatching(connection, "w1", join(dir, "sub", "probe"));
     await writeFile(join(dir, "node_modules", "x.js"), "ignored");
     await writeFile(target, "hello");
     await arrived;
@@ -592,19 +612,8 @@ describe("orq-agent ↔ hub", { concurrency: false }, () => {
 
       const dir = join(work, "relay-watch");
       await mkdir(dir);
-      const target = join(dir, "x");
-      const event = new Promise<void>((resolve) => {
-        const off = relay.onEvent("fs.change", (data) => {
-          const changes = (data as BoxFsChangeEvent).changes;
-          if ((data as BoxFsChangeEvent).watchId === "rw" && changes.some((c) => c.path === target)) {
-            off();
-            resolve();
-          }
-        });
-      });
       await relay.request("fs.watch", { watchId: "rw", path: dir, recursive: true });
-      await writeFile(target, "x");
-      await event;
+      await untilWatching(relay, "rw", join(dir, "x"));
 
       // A dropped box link shows on the relay, and requests wait for the reconnect.
       const down = waitStatus(relay, false);
