@@ -64,6 +64,7 @@ use crate::knowledge::search::text::one_line;
 use crate::knowledge::store::entry_file::{parse_entry_file, serialize_entry_file};
 use orq_knowledge_linking_1::knowledge::store::fs::{is_temp_name, read_text_or_null};
 use crate::knowledge::store::ids::new_knowledge_collection_id;
+use crate::knowledge::store::store::entry_id_of;
 use futures::StreamExt;
 use orq_agent_profile_import_1::agent_profile::import::zip::ZipLimits;
 use orq_agent_profile_infra_1::agent_profile::errors::AgentProfileError;
@@ -75,7 +76,7 @@ use orq_config_3::config_pkg::{
     KNOWLEDGE_GRAPH_EXPORT_FORMAT, KNOWLEDGE_GRAPH_EXPORT_MARKER_FILE, KNOWLEDGE_GRAPH_EXPORT_VERSION, KNOWLEDGE_GRAPH_ID_PATTERN,
     KNOWLEDGE_GRAPH_ORIGINAL_PROMPTS, KnowledgeGraphExportCounts, KnowledgeGraphExportGraph, KnowledgeGraphExportMarker, KnowledgeGraphExportMarkerRead,
     KnowledgeGraphExportMykg, KnowledgeLinkingStateRead, KnowledgeLinkingStateRecord, KnowledgeRelinkAttemptRecord, KnowledgeRelinkStateRecord,
-    KnowledgeSchemaGrowthRecord, empty_knowledge_linking_state, is_knowledge_entry_id, knowledge_cluster_labels_path, knowledge_collections_path,
+    KnowledgeSchemaGrowthRecord, empty_knowledge_linking_state, knowledge_cluster_labels_path, knowledge_collections_path,
     knowledge_concept_families_path, knowledge_concept_merges_path, knowledge_concept_summaries_path, knowledge_entries_dir, knowledge_mykg_dir,
     knowledge_pair_checks_path, knowledge_state_path, parse_knowledge_collections_config, read_knowledge_graph_export_marker, read_knowledge_linking_state,
     serialize_knowledge_collections_file, serialize_knowledge_linking_state,
@@ -136,11 +137,6 @@ const UNNAMED_CONCEPT_GRAPH: &str = "it holds a concept graph its linking state 
 /// Writes a file only this user reads.
 async fn write_private(path: &str, content: impl AsRef<[u8]>) -> Result<()> {
     write_file_with(path, content, WriteFileOptions::new().mode(0o600)).await
-}
-
-/// `<entryId>.md` → the entry id.
-fn entry_id_of(name: &str) -> Option<&str> {
-    name.strip_suffix(".md").filter(|id| is_knowledge_entry_id(id))
 }
 
 /// What an unpacked graph file may hold. The upload is at most the shared upload limit; this bounds what it inflates to (text compresses about

@@ -26,7 +26,7 @@ use orq_session_profiles_2::session_profiles::imports::{
 };
 use orq_session_profiles_3::session_profiles::service::{SessionProfileService, SessionProfileServiceOptions};
 use rt::date::Date;
-use rt::testing::{TempDir, read_json, temp_dir};
+use rt::testing::{TempDir, read_json, temp_dir, write};
 use rt::{Result, fs, json, sort};
 use serde_json::{Value, json};
 use std::cell::Cell;
@@ -140,10 +140,6 @@ fn has_setting(profile: &SessionProfileDetail, key: &str) -> bool {
     json::to_value(profile)["settings"].get(key).is_some()
 }
 
-async fn write_json(path: &str, value: &Value) {
-    fs::write_file(path, json::stringify(value)).await.unwrap();
-}
-
 // settings.knowledgeCollections
 
 /// absent is none ticked; create and update replace the list (deduplicated); the wire shows it
@@ -228,7 +224,7 @@ async fn collections_hand_edited_value_is_kept() {
     let file = h.manifest(&id);
     let mut raw = read_json(&file);
     raw["settings"] = json!({"knowledgeCollections": "all", "futureSetting": 1});
-    write_json(&file, &raw).await;
+    write(&file, json::stringify(&raw));
     assert_eq!(h.ticked(&id).await, Some(vec![]));
     assert_eq!(h.service.get(&id).await.unwrap().settings.knowledge_collections, Some(vec![]));
     let touched = UpdateStoredProfileInput { description: Some("touched".into()), ..Default::default() };
@@ -237,7 +233,7 @@ async fn collections_hand_edited_value_is_kept() {
 
     raw["settings"] = json!({"knowledgeCollections": [SEO, 7, "bad id", SEO]});
     raw["revision"] = json!(raw["revision"].as_i64().unwrap() + 1);
-    write_json(&file, &raw).await;
+    write(&file, json::stringify(&raw));
     assert_eq!(h.ticked(&id).await, Some(ids(&[SEO])));
 }
 

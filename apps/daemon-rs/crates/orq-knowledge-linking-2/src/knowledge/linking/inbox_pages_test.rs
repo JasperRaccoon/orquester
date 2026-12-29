@@ -117,9 +117,10 @@ impl KnowledgeEntryMirror for Mirrors {
         &self.dir
     }
 }
-struct View {
-    index: Rc<FakeVectorIndex>,
-    concepts: HashMap<String, Rc<[KnowledgeConceptRef]>>,
+/// A graph view over fixed concepts, in which nothing contradicts.
+pub(crate) struct View {
+    pub(crate) index: Rc<FakeVectorIndex>,
+    pub(crate) concepts: HashMap<String, Rc<[KnowledgeConceptRef]>>,
 }
 impl KnowledgeLinkGraphView for View {
     fn vectors(&self) -> Rc<dyn KnowledgeVectorIndex> {

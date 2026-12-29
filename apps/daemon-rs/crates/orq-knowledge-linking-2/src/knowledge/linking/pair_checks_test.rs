@@ -5,7 +5,7 @@ use super::super::fixtures::tiktok_guides::{
 use super::*;
 use orq_knowledge_linking_1::knowledge::ports::KnowledgeVectorIndex;
 use orq_knowledge_search_1::knowledge::search::fake_vector_index::{FakeVectorIndex, around, axis};
-use rt::testing::{TempDir, read_json, temp_dir};
+use rt::testing::{TempDir, read_json, temp_dir, write};
 use std::cell::Cell;
 
 const NOW_ISO: &str = "2026-10-27T12:00:00.000Z";
@@ -36,9 +36,6 @@ fn never(_: &PairKey, _: PairCandidateReason) -> bool {
 
 fn checks_at(path: &str, hash_of: impl Fn(&str) -> Option<String> + 'static) -> Rc<KnowledgePairChecks> {
     KnowledgePairChecks::new(KnowledgePairChecksOptions { path: path.into(), hash_of: Rc::new(hash_of), now: Rc::new(now), logger: None })
-}
-async fn write_json(path: &str, value: &Value) {
-    fs::write_file(path, json::stringify(value)).await.unwrap();
 }
 
 fn concept(r#type: &str, id: &str, name: &str) -> KnowledgeConceptRef {
@@ -229,7 +226,7 @@ async fn unknown_fields_and_records_survive_and_a_newer_file_is_never_written() 
     let root = dir();
     let path = root.join("pair-checks.json");
     let record = json!({ "a": "ke_a", "b": "ke_b", "hashA": "ha", "hashB": "hb", "verdict": "consistent", "note": "n", "checkedAt": "t", "model": "m" });
-    write_json(&path, &json!({ "version": 1, "checks": [record, { "broken": true }], "extra": 1 })).await;
+    write(&path, json::stringify(&json!({ "version": 1, "checks": [record, { "broken": true }], "extra": 1 })));
     let checks = checks_at(&path, |id| HashMap::from([("ke_a", "ha"), ("ke_b", "hb"), ("ke_c", "hc")]).get(id).map(|hash| (*hash).to_owned()));
     checks.load().await;
     checks.record(&pair("ke_a", "ke_b", "ha", "hb"), CONTRADICTS, Some("now they disagree"), PAIR_CHECK_INPUT_VERSION).await;
@@ -591,7 +588,7 @@ async fn a_contradicts_verdict_before_version_5_is_asked_again_once() {
     let path = root.join("pair-checks.json");
     let records =
         [stored("ke_a", "ke_b", "contradicts", "n", 2), stored("ke_a", "ke_c", "consistent", "n", 2), stored("ke_b", "ke_c", "unrelated", "n", 2)];
-    write_json(&path, &json!({ "version": 1, "checks": records })).await;
+    write(&path, json::stringify(&json!({ "version": 1, "checks": records })));
     let checks = checks_at(&path, h);
     checks.load().await;
     let index = Rc::new(FakeVectorIndex::new()); // good = 0.5
@@ -619,7 +616,7 @@ async fn a_pair_asked_again_is_recorded_on_the_current_version() {
         stored("ke_short", "ke_short2", "unrelated", "n", 0),
         stored("ke_long", "ke_long2", "consistent", "n", 2),
     ];
-    write_json(&path, &json!({ "version": 1, "checks": records })).await;
+    write(&path, json::stringify(&json!({ "version": 1, "checks": records })));
     let checks = checks_at(&path, h);
     checks.load().await;
     assert_eq!(
@@ -673,7 +670,7 @@ async fn re_asks_go_through_the_candidates_like_new_pairs() {
             records.push(stored(&ids[i], &ids[j], "consistent", "n", 0));
         }
     }
-    write_json(&path, &json!({ "version": 1, "checks": records })).await;
+    write(&path, json::stringify(&json!({ "version": 1, "checks": records })));
     let checks = checks_at(&path, h);
     checks.load().await;
     let limit = PAIR_CHECK_MAX_PER_RUN;
@@ -699,7 +696,7 @@ impl PairCheckRecorder for Recorded {
 }
 
 async fn write_answer(root: &TempDir, id: &str, answer: &str) {
-    write_json(&root.join(&format!("agent_outbox/{id}.answer.json")), &json!({ "task_id": id, "answer": answer })).await;
+    write(&root.join(&format!("agent_outbox/{id}.answer.json")), json::stringify(&json!({ "task_id": id, "answer": answer })));
     fs::write_file(&root.join(&format!("agent_outbox/{id}.done")), "").await.unwrap();
 }
 
@@ -725,14 +722,13 @@ async fn an_answer_left_before_a_restart_is_recorded_and_every_task_file_removed
     write_answer(&root, &answered, r#"{"verdict":"contradicts","note":"48h vs 72h"}"#).await;
     // A task an older build wrote (no input version) and answered before the restart: version 1.
     let legacy = pair("ke_a", "ke_d", "ha", "hd");
-    write_json(
+    write(
         &root.join("agent_inbox/legacy.task.json"),
-        &json!({
+        json::stringify(&json!({
             "task_id": "legacy", "step": PAIR_CHECK_STEP, "context_label": "pair-check ke_a ke_d", "system": "S", "user": "U",
             "max_tokens": 1024, "timeout_seconds": 0, "created_at": NOW_ISO, "pair": legacy
-        }),
-    )
-    .await;
+        })),
+    );
     write_answer(&root, "legacy", r#"{"verdict":"consistent","note":"Same."}"#).await;
 
     let recorded = Recorded::default();
@@ -844,7 +840,7 @@ async fn a_stored_contradicts_verdict_is_asked_again_though_no_tier_finds_the_pa
     let note = "A says x. B says y.";
     let records =
         [stored("ke_a", "ke_b", "contradicts", note, 4), stored("ke_a", "ke_c", "contradicts", note, 5), stored("ke_b", "ke_c", "consistent", note, 3)];
-    write_json(&path, &json!({ "version": 1, "checks": records })).await;
+    write(&path, json::stringify(&json!({ "version": 1, "checks": records })));
     let checks = checks_at(&path, h);
     checks.load().await;
     assert_eq!(checks.recheck_pairs(), [h_pair("ke_a", "ke_b")]);

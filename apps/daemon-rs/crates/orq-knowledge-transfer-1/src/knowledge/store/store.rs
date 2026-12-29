@@ -120,7 +120,7 @@ struct EntryText {
 }
 
 /// `<entryId>.md` → the entry id.
-fn entry_id_of(name: &str) -> Option<&str> {
+pub(crate) fn entry_id_of(name: &str) -> Option<&str> {
     name.strip_suffix(".md").filter(|id| is_knowledge_entry_id(id))
 }
 

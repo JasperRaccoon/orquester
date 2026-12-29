@@ -456,7 +456,7 @@ impl Harness {
     /// What the fake myKG does next (`fake-mykg.json`).
     async fn steer(&self, control: Value) {
         fs::mkdir(&self.mykg_dir, MkdirOptions::RECURSIVE).await.unwrap();
-        write_json(&self.mykg("fake-mykg.json"), &control).await;
+        write_in(&self.mykg("fake-mykg.json"), json::stringify(&control));
     }
     async fn unsteer(&self) {
         fs::rm(&self.mykg("fake-mykg.json"), RmOptions::default()).await.unwrap();
@@ -514,9 +514,6 @@ impl Harness {
     }
 }
 
-async fn write_json(path: &str, value: &Value) {
-    fs::write_file(path, json::stringify(value)).await.unwrap();
-}
 async fn lines_of(file: &str) -> Vec<Value> {
     fs::read_file_to_string(file).await.unwrap().trim().split('\n').map(|line| json::parse(line).unwrap()).collect()
 }
@@ -736,7 +733,7 @@ async fn an_interrupted_schema_growth_grows_the_schema_once() {
     let pipeline = async |flattened_at: &str| {
         let done = json!({ "status": "done", "completed_at": flattened_at });
         let steps = json!({ "pass1": done, "schema_flatten": done, "pass2": { "status": "running" } });
-        write_json(&path::join(&[&paths.intermediate, "pipeline_state.json"]), &json!({ "status": "running", "steps": steps })).await;
+        write_in(&path::join(&[&paths.intermediate, "pipeline_state.json"]), json::stringify(&json!({ "status": "running", "steps": steps })));
     };
     let children = Children::default();
     let service = |store: Option<Rc<FakeStore>>| {
@@ -759,8 +756,8 @@ async fn an_interrupted_schema_growth_grows_the_schema_once() {
     let manifest = path::join(&[&paths.intermediate, "file_manifest.json"]);
     let committed = path::join(&[&paths.root, "orquester-committed-manifest.json"]);
     let files = json!({ "ke_old000000001.md": {}, "ke_old000000002.md": {}, "ke_old000000003.md": {} });
-    write_json(&manifest, &files).await;
-    write_json(&committed, &files).await;
+    write_in(&manifest, json::stringify(&files));
+    write_in(&committed, json::stringify(&files));
     let log = async |lines: &[&str]| fs::write_file(&path::join(&[&paths.root, "run.log"]), format!("{}\n", lines.join("\n"))).await.unwrap();
     log(&[
         &format!("09:44:00 [INFO] mykg.cli — Command: /venv/bin/mykg {}", grow_args.join(" ")),
@@ -1080,7 +1077,7 @@ async fn a_re_run_hands_out_only_its_own_process_tasks() {
     // The first process asked for two tasks; one was answered, then it died.
     let task = |system, user, step, context, created_at| MykgTaskInput { system, user, step, context, created_at };
     let answered = write_mykg_task(&inbox, task("PASS1", "corpus", "pass1", "pass1 batch 0/1", "2026-10-23T10:00:21.000Z")).await.unwrap();
-    write_json(&path::join(&[&outbox, &format!("{answered}.answer.json")]), &json!({ "task_id": answered, "answer": "{}" })).await;
+    write_in(&path::join(&[&outbox, &format!("{answered}.answer.json")]), json::stringify(&json!({ "task_id": answered, "answer": "{}" })));
     fs::write_file(&path::join(&[&outbox, &format!("{answered}.done")]), "").await.unwrap();
     let leftover = write_mykg_task(&inbox, task("PASS2", "FILE old.md", "pass2", "pass2 batch 1", "2026-10-23T10:00:22.000Z")).await.unwrap();
     // The run waits for its chats to end their turns (they never do here), then records the failure.
