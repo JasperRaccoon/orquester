@@ -19,6 +19,8 @@ import {
   type UpdateSecretFilesRequest
 } from "@orquester/api";
 
+import { timeOf } from "../../lib/relative-time";
+
 // ---------------------------------------------------------------------------
 // Sources
 // ---------------------------------------------------------------------------
@@ -28,11 +30,6 @@ export type SourceChoice =
   | { kind: "variant"; variantId: string }
   /** Union of every copy's variables; `primary`'s value wins where they differ. */
   | { kind: "merge"; primary: string };
-
-function timeOf(iso: string): number {
-  const time = Date.parse(iso);
-  return Number.isNaN(time) ? Number.NEGATIVE_INFINITY : time;
-}
 
 /** The newest copy: the daemon's pick when it names one of the variants, else the latest `modifiedAt`. */
 export function newestVariant(candidate: SecretFileCandidate): SecretFileVariant | null {

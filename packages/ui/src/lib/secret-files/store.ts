@@ -55,6 +55,7 @@ import {
 } from "@orquester/api";
 import { isValidName } from "@orquester/config";
 import { isRecord } from "../json-record";
+import { timeOf } from "../relative-time";
 
 /** The routes this store calls — `ApiClient` satisfies it; tests pass a fake. */
 export interface SecretFilesApi {
@@ -325,11 +326,6 @@ export function sanitizeSecretFileCandidates(value: unknown): SecretFileCandidat
 // ---------------------------------------------------------------------------
 // Versions: a write never goes backwards
 // ---------------------------------------------------------------------------
-
-function timeOf(value: string): number {
-  const time = Date.parse(value);
-  return Number.isNaN(time) ? Number.NEGATIVE_INFINITY : time;
-}
 
 function sameVault(a: SecretVaultDetail, b: SecretVaultDetail): boolean {
   return JSON.stringify(a) === JSON.stringify(b);

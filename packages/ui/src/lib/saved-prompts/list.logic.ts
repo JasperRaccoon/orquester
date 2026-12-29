@@ -8,6 +8,8 @@
 
 import { promptVariablesUsed, type PromptVariableName, type SavedPrompt } from "@orquester/api";
 
+import { timeOf } from "../relative-time";
+
 /** The panel's switch: everything the project can use (global + its own), or only its own. */
 export type SavedPromptScopeFilter = "all" | "project";
 
@@ -106,12 +108,6 @@ function matchesSearch(prompt: SavedPrompt, words: readonly string[]): boolean {
 // ---------------------------------------------------------------------------
 // Order and sections
 // ---------------------------------------------------------------------------
-
-function timeOf(value: string | null | undefined): number {
-  if (!value) return Number.NEGATIVE_INFINITY;
-  const time = Date.parse(value);
-  return Number.isNaN(time) ? Number.NEGATIVE_INFINITY : time;
-}
 
 function descending(a: number, b: number): number {
   return a === b ? 0 : a > b ? -1 : 1;

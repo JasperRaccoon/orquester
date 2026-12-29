@@ -37,6 +37,7 @@ import { errorStatus } from "../error-text";
 import { savedPromptErrorText } from "./errors";
 import { belongsToProject, normalizeProjectPath } from "./list.logic";
 import { isRecord } from "../json-record";
+import { timeOf } from "../relative-time";
 
 /** The routes this store calls — `ApiClient` satisfies it; tests pass a fake. */
 export interface SavedPromptsApi {
@@ -210,12 +211,6 @@ function readListResponse(response: unknown): SavedPromptListResponse {
 // ---------------------------------------------------------------------------
 // Versions: a write never goes backwards
 // ---------------------------------------------------------------------------
-
-function timeOf(value: string | null): number {
-  if (!value) return Number.NEGATIVE_INFINITY;
-  const time = Date.parse(value);
-  return Number.isNaN(time) ? Number.NEGATIVE_INFINITY : time;
-}
 
 function compare(a: number, b: number): number {
   return a === b ? 0 : a > b ? 1 : -1;

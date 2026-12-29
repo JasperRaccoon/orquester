@@ -24,3 +24,9 @@ export function relativeTime(iso: string | null | undefined, now: number = Date.
   if (months < 12) return `${months}mo ago`;
   return `${Math.floor(months / 12)}y ago`;
 }
+
+/** A wire timestamp to order by: no time, or an unreadable one, is older than any. */
+export function timeOf(iso: string | null | undefined): number {
+  const time = iso ? Date.parse(iso) : NaN;
+  return Number.isNaN(time) ? Number.NEGATIVE_INFINITY : time;
+}

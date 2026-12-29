@@ -37,6 +37,7 @@ import {
   type SetRepoLabelRequest
 } from "@orquester/api";
 import { isRecord } from "../json-record";
+import { timeOf } from "../relative-time";
 
 /** The routes this store calls — `ApiClient` satisfies it; tests pass a fake. */
 export interface RepoIdentitiesApi {
@@ -140,11 +141,6 @@ function readList(response: unknown): RepoIdentity[] {
 // ---------------------------------------------------------------------------
 // Versions: a write never goes backwards
 // ---------------------------------------------------------------------------
-
-function timeOf(value: string): number {
-  const time = Date.parse(value);
-  return Number.isNaN(time) ? Number.NEGATIVE_INFINITY : time;
-}
 
 function sameIcon(a: RepoIcon | undefined, b: RepoIcon | undefined): boolean {
   if (a === undefined || b === undefined) return a === b;
