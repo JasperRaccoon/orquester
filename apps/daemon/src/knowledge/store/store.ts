@@ -36,7 +36,7 @@ import {
 import type { KnowledgeEntryChange, KnowledgeStorePort } from "../ports.ts";
 import { parseEntryFile, renderMykgInput, serializeEntryFile } from "./entry-file.ts";
 import { KnowledgeError, type KnowledgeLogger, notifyListeners } from "./errors.ts";
-import { isTempName, readTextOrNull, removeIfExists, writeFileAtomic } from "./fs.ts";
+import { isTempName, jsonOrUndefined, readTextOrNull, removeIfExists, writeFileAtomic } from "./fs.ts";
 import { newKnowledgeCollectionId, newKnowledgeEntryId } from "./ids.ts";
 import {
   NEAR_DUPLICATE_JACCARD,
@@ -917,12 +917,7 @@ export class KnowledgeStore implements KnowledgeStorePort {
   private async loadCollections(): Promise<void> {
     const text = await readTextOrNull(this.collectionsPath);
     if (text === null) return;
-    let raw: unknown;
-    try {
-      raw = JSON.parse(text);
-    } catch {
-      raw = undefined;
-    }
+    const raw = jsonOrUndefined(text);
     const version = raw !== null && typeof raw === "object" && !Array.isArray(raw) ? (raw as { version?: unknown }).version : undefined;
     if (typeof version === "number" && version > 1) {
       // Not damage: a newer build's format. Moving it aside would let the next write replace it.

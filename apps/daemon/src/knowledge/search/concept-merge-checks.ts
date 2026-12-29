@@ -39,6 +39,7 @@
 import type { KnowledgeConceptMergeCheck, KnowledgeConceptMergeRejection } from "@orquester/config";
 import { EMBEDDING_MODEL_ID } from "../install/pins.ts";
 import type { KnowledgeRoundTask, KnowledgeRoundTaskOptions, KnowledgeRoundTaskSource } from "../ports.ts";
+import { jsonOrUndefined } from "../store/fs.ts";
 import {
   conceptMergeRefusal,
   conceptNameNegations,
@@ -48,7 +49,6 @@ import {
   type ConceptMergeThresholds,
   type KnowledgeConceptMerges
 } from "./concept-merges.ts";
-import { jsonOrUndefined } from "../store/fs.ts";
 import { PAUSE_EVERY_ROWS, dot, nextTurn } from "./concept-vectors.ts";
 import type { GraphConcept } from "./graph.ts";
 import { oneLine } from "./text.ts";
