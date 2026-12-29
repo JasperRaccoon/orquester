@@ -205,6 +205,13 @@ test("similar concepts come from the provider, visible and in the current graph 
   );
   graph.setSimilarConcepts(() => [{ id: "tool-tiktok", similarity: 0.97 }]);
   assert.equal(graph.concept("tactic-warm-up", profile)!.similarConcepts.length, 1);
+  const many = Array.from({ length: 6 }, (_, i) => node(`tactic-more-${i}`, `Warm up TikTok, part ${i}`, [`${eA}.md`]));
+  await loadGraph(graph, [...NODES, ...many], EDGES);
+  graph.setSimilarConcepts(() => many.map(({ id }) => ({ id: id as string, similarity: 0.98 })));
+  assert.deepEqual(
+    graph.concept("tactic-warm-up", all)!.similarConcepts.map((s) => s.concept.id),
+    many.slice(0, 5).map(({ id }) => id)
+  );
   graph.setSimilarConcepts(null);
   assert.deepEqual(graph.concept("tactic-warm-up", all)!.similarConcepts, []);
 });
@@ -223,30 +230,33 @@ test("a short name's similar concepts: only related names (a shared word, one na
     node("channel-douyin", "Douyin", on, { type: "Channel", aliases: ["Chinese TikTok"] }),
     node("channel-tiktokshop", "TikTokShop", on, { type: "Channel" }),
     node("channel-twin", "Musical.ly", on, { type: "Channel" }),
+    node("channel-x", "X", on, { type: "Channel" }),
+    node("channel-x-ads", "X Ads", on, { type: "Channel" }),
+    node("channel-netflix", "Netflix", on, { type: "Channel" }),
     node("tactic-long", "Post three times a day on TikTok", on),
     node("tactic-longer", "Post three times a day on Reels", on),
     node("tactic-other", "Answer every comment within the hour", on)
   ]);
   const scope = knowledgeScope({ kind: "all" }, [A]);
-  graph.setSimilarConcepts((id) =>
-    id === "channel-tiktok"
-      ? [
-          { id: "channel-tiktok-ads", similarity: 0.97 },
-          { id: "channel-chatgpt", similarity: 0.96 },
-          { id: "channel-snapchat", similarity: 0.95 },
-          { id: "channel-twin", similarity: 0.99 },
-          { id: "channel-douyin", similarity: 0.94 },
-          { id: "channel-tiktokshop", similarity: 0.93 }
-        ]
-      : [{ id: "tactic-longer", similarity: 0.96 }, { id: "tactic-other", similarity: 0.95 }]
-  );
+  graph.setSimilarConcepts(() => [
+    { id: "channel-tiktok-ads", similarity: 0.97 },
+    { id: "channel-chatgpt", similarity: 0.96 },
+    { id: "channel-snapchat", similarity: 0.95 },
+    { id: "channel-twin", similarity: 0.99 },
+    { id: "channel-douyin", similarity: 0.94 },
+    { id: "channel-tiktokshop", similarity: 0.93 }
+  ]);
   // Kept: a shared word, an alias's word, one name inside the other, a similarity of 0.985 or more.
   assert.deepEqual(
     graph.concept("channel-tiktok", scope)!.similarConcepts.map((s) => s.concept.name),
     ["TikTok Ads", "Musical.ly", "Douyin", "TikTokShop"]
   );
+  // A one-letter name is in another only as a word of it.
+  graph.setSimilarConcepts(() => [{ id: "channel-netflix", similarity: 0.95 }, { id: "channel-x-ads", similarity: 0.94 }]);
+  assert.deepEqual(graph.concept("channel-x", scope)!.similarConcepts.map((s) => s.concept.name), ["X Ads"]);
   // Two long names: a shared topic word, or 0.97 and more ("Answer every comment within the hour"
   // shares none with "Post three times a day on TikTok").
+  graph.setSimilarConcepts(() => [{ id: "tactic-longer", similarity: 0.96 }, { id: "tactic-other", similarity: 0.95 }]);
   assert.deepEqual(graph.concept("tactic-long", scope)!.similarConcepts.map((s) => s.concept.name), ["Post three times a day on Reels"]);
   graph.setSimilarConcepts(() => [{ id: "tactic-other", similarity: 0.97 }]);
   assert.deepEqual(graph.concept("tactic-long", scope)!.similarConcepts.map((s) => s.concept.name), ["Answer every comment within the hour"]);
@@ -375,6 +385,27 @@ test("a merge into a visible concept: a hidden folded concept's names, attribute
   assert.deepEqual(graph.searchConcepts(["secret"], profile, 10), []);
   assert.deepEqual(graph.searchConcepts(["budget", "two", "million"], profile, 10), []);
   assert.equal(graph.concept("tactic-secret", profile), null);
+});
+
+test("a merge never shows an edge without source files of a hidden concept, folded into the visible one or kept", async () => {
+  const { graph, profile, all } = await secretFixture();
+  await loadGraph(
+    graph,
+    [node("tactic-secret", "Secret launch plan", [`${eB}.md`]), node("tactic-public", "Public launch plan", [`${eA}.md`]), node("rule-x", "Launch only on Tuesdays", [`${eC}.md`]), node("rule-y", "Launch at noon", [`${eC}.md`])],
+    [
+      { ...edge("n1", "tactic-secret", "rule-x", null, "contradicts"), attributes: { context: { value: "the secret note", confidence: 1 } } },
+      edge("n2", "tactic-public", "rule-x", [`${eC}.md`], "contradicts"),
+      edge("n3", "tactic-secret", "rule-y", null, "contradicts"),
+      edge("n4", "rule-y", "tactic-public", null, "contradicts")
+    ]
+  );
+  for (const [into, merged] of [["tactic-public", "tactic-secret"], ["tactic-secret", "tactic-public"]] as const) {
+    graph.setConceptMerges([{ id: "cm", type: "tactic", into, merged: [merged], similarity: 0.93, createdAt: "2026-10-27T10:00:00.000Z" }]);
+    const shown = graph.visibleEdgesOfType("contradicts", profile).map((e) => [e.id, e.context]);
+    assert.deepEqual(shown, [["n2", undefined], ["n4", undefined]], `into ${into}`);
+    assert.deepEqual(graph.concept("tactic-public", profile)!.neighbors.map((n) => n.edge.id), ["n2", "n4"], `into ${into}`);
+    assert.deepEqual(graph.visibleEdgesOfType("contradicts", all).map((e) => [e.id, e.context]), [["n1", "the secret note"], ["n3", undefined], ["n4", undefined]]);
+  }
 });
 
 test("person-merge leftovers: a machine slug (a nameless Person's id) is never an alias, whether myKG wrote it or a merge folded it in", async () => {

@@ -89,6 +89,9 @@ impl Deref for GraphConceptSource {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GraphEdgeSource {
     pub id: String,
+    /// Its ends as myKG wrote them, before merges.
+    pub from: String,
+    pub to: String,
     pub confidence: f64,
     pub entry_ids: Option<Vec<String>>,
     pub context: Option<String>,
@@ -98,13 +101,13 @@ pub struct GraphEdgeSource {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GraphEdge {
     pub edge: KnowledgeEdge,
-    /// Entry ids from the edge's `source_files`, or `None` when the edge carries no provenance at all (then it is visible iff both ends are). An
-    /// edge whose files map to no entry has an empty list and is never visible.
+    /// Entry ids from the edge's `source_files`, or `None` when the edge carries no provenance at all (then it is visible iff both ends, as
+    /// myKG wrote them, are). An edge whose files map to no entry has an empty list and is never visible.
     pub entry_ids: Option<Vec<String>>,
     /// myKG's `context` attribute of a `contradicts` edge (what the two disagree on); `None` otherwise.
     pub context: Option<String>,
-    /// Set when a merge folded repeated edges into this one: each with its own provenance, so a scoped caller gets the id, confidence and context
-    /// of the ones it can see only (the fields above are the first one's id and the unions).
+    /// Set when a merge re-pointed this edge or folded repeated ones into it: each edge of myKG's with its own ends and provenance, so a scoped
+    /// caller gets the id, confidence and context of the ones it can see only (the fields above are the first one's id and the unions).
     pub sources: Option<Vec<GraphEdgeSource>>,
 }
 impl Deref for GraphEdge {
@@ -202,11 +205,8 @@ const SHORT_NAME_WORDS: usize = 3;
 /// 4,161 real concepts: 4,543 similar pairs with a short name, 2,287 with no related name; 347 of those at 0.95 or more, nearly all siblings (Statsig ~
 /// Optimizely 0.984, Supabase ~ Convex 0.984, Reddit ~ Google 0.957); 3 at 0.985 or more (GBRAID ~ WBRAID 0.994).
 const SHORT_NAME_SIMILAR_MIN: f64 = 0.985;
-/// Two longer names that are not related ([`names_related`]) are listed as similar only at or above this. Live graph of 2026-10-28 (2,979 concepts after
-/// merges, 6,274 pairs at `similar`): 717 pairs of longer names were listed; 123 of them share no topic word, nearly all look-alikes ("Remove
-/// entitlements you don't actively use" ~ "Use an erased iPhone" 0.931, "Use a US phone number" ~ "Use Outlook or Proton" 0.941, "Pick one niche and
-/// commit to it" ~ "Create a fresh account and do not sync contacts" 0.937); one at 0.96 or more ("Battery level and charging state" ~ "Low power mode
-/// on/off" 0.963), none at 0.97.
+/// Two longer names that are not related ([`names_related`]) are listed as similar only at or above this: on the live graph, pairs sharing no topic
+/// word were nearly all look-alikes, the highest at 0.963, none at 0.97.
 const SIMILAR_UNRELATED_MIN: f64 = 0.97;
 
 /// `ke_xxx.md`, `input/ke_xxx.md`, `session_a/ke_xxx.md`, `ke_xxx.md::3` → `ke_xxx`.
@@ -461,7 +461,14 @@ fn combine_sources(first: &GraphConceptSource, sources: &[Rc<GraphConceptSource>
 
 /// An edge source as it stands alone.
 fn edge_source_of(edge: &GraphEdge) -> GraphEdgeSource {
-    GraphEdgeSource { id: edge.id.clone(), confidence: edge.confidence, entry_ids: edge.entry_ids.clone(), context: edge.context.clone() }
+    GraphEdgeSource {
+        id: edge.id.clone(),
+        from: edge.from.clone(),
+        to: edge.to.clone(),
+        confidence: edge.confidence,
+        entry_ids: edge.entry_ids.clone(),
+        context: edge.context.clone(),
+    }
 }
 
 /// What [`apply_concept_merges`] makes of a graph.
@@ -533,8 +540,8 @@ fn apply_concept_merges(base: &BaseGraph, merges: &[ConceptMergeOverlay]) -> Mer
         }
         let key = (edge.r#type.clone(), from, to);
         if let Some(same) = edges.get_mut(&key) {
-            // One edge for the pair: the first's id, every source (none at all wins: visible iff both ends are). Each source keeps its own
-            // provenance: a scoped caller sees only the visible ones'.
+            // One edge for the pair: the first's id, every source. Each source keeps its own ends and provenance: a scoped caller sees only the
+            // visible ones'.
             let same = Rc::make_mut(same);
             let mut sources = same.sources.take().unwrap_or_else(|| vec![edge_source_of(same)]);
             sources.push(edge_source_of(edge));
@@ -551,8 +558,9 @@ fn apply_concept_merges(base: &BaseGraph, merges: &[ConceptMergeOverlay]) -> Mer
         }
         let mut next = edge.clone();
         if key.1 != edge.from || key.2 != edge.to {
-            let next = &mut Rc::make_mut(&mut next).edge;
-            (next.from, next.to) = (key.1.clone(), key.2.clone());
+            let next = Rc::make_mut(&mut next);
+            next.sources = Some(vec![edge_source_of(edge)]);
+            (next.edge.from, next.edge.to) = (key.1.clone(), key.2.clone());
         }
         edges.insert(key, next);
     }
@@ -605,8 +613,8 @@ fn source_key(concept_id: &str, index: usize) -> String {
 }
 
 /// Visibility of one request over one snapshot, memoized: an entry is visible iff it exists in the store and is in scope; a concept iff at least one of
-/// its entries is visible; an edge iff both ends are visible and (when it carries provenance) at least one of its entries is. Concept ids are the
-/// graph's own.
+/// its entries is visible; an edge iff both ends are visible and one of myKG's edges behind it is ([`View::edge_backed`]). Concept ids are the graph's
+/// own.
 struct View {
     snapshot: Rc<Snapshot>,
     get_meta: Rc<dyn Fn(&str) -> Option<Rc<KnowledgeEntryMeta>>>,
@@ -670,19 +678,25 @@ impl View {
     }
 
     fn edge(&self, edge: &GraphEdge) -> bool {
-        self.concept(&edge.from) && self.concept(&edge.to) && self.backed(edge.entry_ids.as_deref())
+        self.concept(&edge.from)
+            && self.concept(&edge.to)
+            && match &edge.sources {
+                Some(sources) => sources.iter().any(|source| self.edge_backed(&source.from, &source.to, source.entry_ids.as_deref())),
+                None => self.edge_backed(&edge.from, &edge.to, edge.entry_ids.as_deref()),
+            }
     }
 
-    /// Whether a source (of a merged concept or edge) is backed by a visible entry (no provenance: yes).
-    fn backed(&self, entry_ids: Option<&[String]>) -> bool {
-        entry_ids.is_none_or(|entry_ids| self.any_entry(entry_ids))
+    /// Whether one of myKG's edges is visible: a visible entry backs it or, without provenance, both ends myKG gave it are visible (a merge into a
+    /// visible concept shows no link of a hidden one).
+    fn edge_backed(&self, from: &str, to: &str, entry_ids: Option<&[String]>) -> bool {
+        entry_ids.map_or_else(|| self.resolve(from).is_some() && self.resolve(to).is_some(), |entry_ids| self.any_entry(entry_ids))
     }
 
     /// The sources of a visible merged concept that a visible entry backs, in merge order (the kept concept first when it is one of them); `None` for an
     /// unmerged concept.
     fn visible_sources(&self, concept_id: &str) -> Option<Rc<[Rc<GraphConceptSource>]>> {
         let merge = self.snapshot.concepts.get(concept_id)?.merge.as_ref()?;
-        Some(self.sources.get(concept_id, || merge.sources.iter().filter(|source| self.backed(Some(&source.entry_ids))).cloned().collect()))
+        Some(self.sources.get(concept_id, || merge.sources.iter().filter(|source| self.any_entry(&source.entry_ids)).cloned().collect()))
     }
 
     /// A visible concept as this scope sees it: a merged one says only what its visible sources say, under the first one's id and name (the kept
@@ -724,12 +738,13 @@ impl View {
         Some(id.to_owned())
     }
 
-    /// An edge as this scope sees it: its ends by the ids they go by here; for a folded edge, the id, confidence and `contradicts` context of its sources
-    /// a visible entry backs. `from`/`to` stay the graph's own ids when `internal_ends` (callers that walk the graph further).
+    /// An edge as this scope sees it: its ends by the ids they go by here; for a folded edge, the id, confidence and `contradicts` context of its
+    /// visible sources ([`Self::edge_backed`]). `from`/`to` stay the graph's own ids when `internal_ends` (callers that walk the graph further).
     fn present_edge(&self, edge: &GraphEdge, internal_ends: bool) -> GraphEdge {
         let shown_end = |end: &String| if internal_ends { end.clone() } else { self.shown_id(end) };
         let (from, to) = (shown_end(&edge.from), shown_end(&edge.to));
-        let sources: Vec<&GraphEdgeSource> = edge.sources.iter().flatten().filter(|source| self.backed(source.entry_ids.as_deref())).collect();
+        let visible = |source: &&GraphEdgeSource| self.edge_backed(&source.from, &source.to, source.entry_ids.as_deref());
+        let sources: Vec<&GraphEdgeSource> = edge.sources.iter().flatten().filter(visible).collect();
         let r#type = edge.r#type.clone();
         let entry_ids = edge.entry_ids.clone();
         let Some(first) = sources.first() else {
@@ -840,14 +855,19 @@ fn is_short_name(name: &str) -> bool {
     re!(r"\s+").split(str16::trim(name)).len() <= SHORT_NAME_WORDS
 }
 
+/// Whether a name contains another; a one-letter name only as a word of its own ("X" is in "X Ads", not in "Netflix").
+fn name_contains(name: &str, part: &str) -> bool {
+    let key = squashed(part);
+    if str16::len(&key) == 1 {
+        return re!(r"[^\p{L}\p{M}\p{N}]+", "u").split(name).iter().any(|word| squashed(word) == key);
+    }
+    !key.is_empty() && squashed(name).contains(&key)
+}
+
 /// Whether two concepts' names are related: a shared topic word (names and aliases), or one name containing the other.
 pub fn names_related(a: &KnowledgeConcept, b: &KnowledgeConcept) -> bool {
-    let x = squashed(&a.concept_ref.name);
-    let y = squashed(&b.concept_ref.name);
-    if !x.is_empty() && !y.is_empty() && (x.contains(&y) || y.contains(&x)) {
-        return true;
-    }
-    !name_words(a).is_disjoint(&name_words(b))
+    let (x, y) = (&a.concept_ref.name, &b.concept_ref.name);
+    name_contains(x, y) || name_contains(y, x) || !name_words(a).is_disjoint(&name_words(b))
 }
 
 /// Options of [`KnowledgeGraph::new`].
