@@ -149,11 +149,12 @@ test("a restart while a switched chat's paused goal is to go on keeps waiting fo
     session().goal = paused;
     void post("interrupt", {}).then(() => post("account", { accountId: "a2" }));
   }, 1_000);
-  sc.clock.setTimeout(() => { session().accountSwitch = null; }, 5_000);
+  // The goal's minute runs from the switch's end: it goes on 50 s after that, over a minute after the switch began.
+  sc.clock.setTimeout(() => { session().accountSwitch = null; }, 50_000);
   sc.clock.setTimeout(() => {
     session().goal = null;
     void post("turn", { input: "go on" });
-  }, 40_000);
+  }, 100_000);
   // The switch is over (its last wait is the third time the block persists that it watches), the goal still paused.
   const run = await sc.runWithRestart(testWorkflow([agentNode("n1")]), "n1", { phase: "watching", occurrence: 3 });
   assert.equal(run.crashed, true);

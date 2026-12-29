@@ -311,6 +311,11 @@ export async function watchAgent(input: WatchInput): Promise<WatchOutcome> {
         const s = obs.summary;
         const snap = obs.snapshot;
         const at = clock.now().getTime();
+        const snapLast = snap.turns.at(-1);
+
+        // Before any other answer: the caller would watch on with the end this wait had when the switch began.
+        if (goalResume && !(at < Date.parse(goalResume.until) && s.goal?.status === "paused" && !s.goal.continuing && (snapLast?.turnId ?? null) === goalResume.turnId)) goalResume = null;
+        if (goalResume?.until !== heldGoal?.until || goalResume?.turnId !== heldGoal?.turnId) return { kind: "goal-resume", wait: goalResume };
 
         if (input.accountId !== undefined) {
           const accountId = reportedAccount(snap, baseline);
@@ -335,7 +340,6 @@ export async function watchAgent(input: WatchInput): Promise<WatchOutcome> {
         const rung = resolveChatActivity(s).rung;
         const latest = s.latestTurn ?? null;
         const newTurn = isNewTurn(latest, baseline.turn);
-        const snapLast = snap.turns.at(-1);
         const snapQuiet =
           snap.head.session.activeTurnId === null &&
           snap.pending.approvals.length === 0 &&
@@ -343,9 +347,6 @@ export async function watchAgent(input: WatchInput): Promise<WatchOutcome> {
           snapLast !== undefined &&
           isSettled(snapLast) &&
           snapLast.turnId === latest?.turnId;
-
-        if (goalResume && !(at < Date.parse(goalResume.until) && s.goal?.status === "paused" && !s.goal.continuing && (snapLast?.turnId ?? null) === goalResume.turnId)) goalResume = null;
-        if (goalResume?.until !== heldGoal?.until || goalResume?.turnId !== heldGoal?.turnId) return { kind: "goal-resume", wait: goalResume };
 
         if (rung === "plan-ready" && newTurn && snapQuiet) {
           const markdown = await actionablePlanMarkdown(api, sessionId, snap, baseline);

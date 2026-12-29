@@ -275,13 +275,14 @@ async fn a_restart_while_a_switched_chats_goal_is_to_go_on() {
     };
     sc.clock.set_timeout(Box::new(switches), 1_000);
     let host = sc.host.clone();
-    sc.clock.set_timeout(Box::new(move || host.sessions_owned_by("n1")[0].borrow_mut().account_switch = None), 5_000);
+    // The goal's minute runs from the switch's end: it goes on 50 s after that, over a minute after the switch began.
+    sc.clock.set_timeout(Box::new(move || host.sessions_owned_by("n1")[0].borrow_mut().account_switch = None), 50_000);
     let host = sc.host.clone();
     let goes_on = move || {
         host.sessions_owned_by("n1")[0].borrow_mut().goal = None;
         rt::spawn(post(host, "turn", json!({ "input": "go on" })));
     };
-    sc.clock.set_timeout(Box::new(goes_on), 40_000);
+    sc.clock.set_timeout(Box::new(goes_on), 100_000);
     // The switch is over (its last wait is the third time the block persists that it watches), the goal still paused.
     let crash_at = CrashAt::Phase { phase: "watching".into(), occurrence: 3 };
     let run = sc.run_with_restart(&one(Value::Null), "n1", crash_at, RestartOptions::default()).await.unwrap();

@@ -422,6 +422,15 @@ pub async fn watch_agent(input: WatchInput) -> WatchOutcome {
         } else if let Some(Observation { summary: Some(s), snapshot: Some(snap), .. }) = &obs {
             let at = clock.now().get_time();
 
+            // Before any other answer: the caller would watch on with the end this wait had when the switch began.
+            let goal_paused =
+                s.chat.goal.as_ref().and_then(Option::as_ref).is_some_and(|goal| goal.status == AgentGoalStatus::Paused && !goal.continuing);
+            goal_resume =
+                goal_resume.filter(|wait| at < date::parse(&wait.until) && goal_paused && last_turn_id(snap) == wait.turn_id.as_deref());
+            if goal_resume != *held_goal {
+                return WatchOutcome::GoalResume { wait: goal_resume };
+            }
+
             if let Some(expected) = &input.account_id {
                 let account_id = reported_account(snap, baseline);
                 if account_id != *expected {
@@ -457,14 +466,6 @@ pub async fn watch_agent(input: WatchInput) -> WatchOutcome {
                     .turns
                     .last()
                     .is_some_and(|last| is_settled(Some(last.state)) && latest.is_some_and(|latest| latest.turn_id == last.turn_id));
-
-            let goal_paused =
-                s.chat.goal.as_ref().and_then(Option::as_ref).is_some_and(|goal| goal.status == AgentGoalStatus::Paused && !goal.continuing);
-            goal_resume =
-                goal_resume.filter(|wait| at < date::parse(&wait.until) && goal_paused && last_turn_id(snap) == wait.turn_id.as_deref());
-            if goal_resume != *held_goal {
-                return WatchOutcome::GoalResume { wait: goal_resume };
-            }
 
             if rung == ChatActivityRung::PlanReady
                 && new_turn
