@@ -1,7 +1,7 @@
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, readFile, readdir, realpath, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,10 +10,11 @@ import Fastify, { type FastifyInstance } from "fastify";
 import { WebSocket } from "ws";
 import { desktopRoutes, type DesktopSummary } from "@orquester/api";
 import { desktopRuntimeDir, desktopsIndexPath, desktopsRuntimeDir } from "@orquester/config";
-import { Tmux, tmuxAvailable, tmuxVersionOk } from "../tmux.ts";
+import { Tmux } from "../tmux.ts";
 import type { DesktopAudioHub } from "./audio.ts";
 import { desktopSessionName } from "./host-env.ts";
-import { DesktopHostProbe, resolveTool } from "./host-status.ts";
+import { DesktopHostProbe } from "./host-status.ts";
+import { desktopSkipReason, liveMembers, untilDesktop } from "./integration-testing.ts";
 import { DesktopManager } from "./manager.ts";
 import { VoxlProbe } from "./voxl.ts";
 import { registerDesktopWsRoutes } from "./ws-routes.ts";
@@ -23,12 +24,8 @@ import { registerDesktopWsRoutes } from "./ws-routes.ts";
 // and a key frame; switching to RFB stops voxl; stopping the desktop leaves nothing behind.
 // voxl: ORQUESTER_VOXL_BIN, else the host's.
 
-const REQUIRED = ["Xvnc", "openbox", "dbus-daemon", "tmux"];
-const missing = REQUIRED.filter((tool) => resolveTool(tool) === null);
-
 const TOKEN = "it-token";
-let skipReason: string | null =
-  missing.length > 0 ? `missing ${missing.join(", ")}` : !tmuxAvailable() || !tmuxVersionOk() ? "tmux ≥ 3.2 unavailable" : null;
+let skipReason = desktopSkipReason();
 
 let appdir = "";
 let tmuxSocket = "";
@@ -38,37 +35,7 @@ let relayPort = 0;
 let desktopId = "";
 const groups = new Set<number>();
 
-function until(predicate: (summary: DesktopSummary) => boolean, timeoutMs = 20_000): Promise<DesktopSummary> {
-  const current = manager.get(desktopId);
-  if (current && predicate(current)) return Promise.resolve(current);
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
-      manager.off("updated", listener);
-      reject(new Error("timed out waiting for the desktop"));
-    }, timeoutMs);
-    const listener = (summary: DesktopSummary) => {
-      if (summary.id !== desktopId || !predicate(summary)) return;
-      clearTimeout(timer);
-      manager.off("updated", listener);
-      resolve(summary);
-    };
-    manager.on("updated", listener);
-  });
-}
-
-/** Live (non-zombie) processes of the process groups in `pgids`. */
-async function liveMembers(pgids: Set<number>): Promise<string[]> {
-  const found: string[] = [];
-  for (const entry of await readdir("/proc")) {
-    if (!/^\d+$/.test(entry)) continue;
-    const stat = await readFile(`/proc/${entry}/stat`, "utf8").catch(() => "");
-    const close = stat.lastIndexOf(")");
-    if (close < 0) continue;
-    const [state, , pgrp] = stat.slice(close + 2).split(" ");
-    if (pgids.has(Number(pgrp)) && state !== "Z") found.push(`${entry} ${stat.slice(0, close + 1)}`);
-  }
-  return found;
-}
+const until = (predicate: (summary: DesktopSummary) => boolean) => untilDesktop(manager, desktopId, predicate);
 
 before(async () => {
   if (skipReason) return;
