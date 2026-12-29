@@ -454,20 +454,27 @@ async fn settle_ends_with_a_chat_that_starts_after_stop() {
     h.add_tasks(1).await;
     flush_async().await;
     h.pool.stop().await;
-    let settled = Rc::new(Cell::new(false));
-    let settling = h.pool.settle(120_000);
-    rt::spawn({
-        let settled = settled.clone();
-        async move {
+    let ended = Deferred::new();
+    h.port.interrupt_gate.replace(Some(ended.clone()));
+    let settled = Rc::new(Cell::new(0));
+    let settle = || {
+        let (settling, settled) = (h.pool.settle(120_000), settled.clone());
+        rt::spawn(async move {
             settling.await;
-            settled.set(true);
-        }
-    })
-    .detach();
+            settled.set(settled.get() + 1);
+        })
+        .detach();
+    };
+    settle();
     created.resolve(());
     flush_async_rounds(20).await;
+    settle();
+    flush_async_rounds(20).await;
+    assert_eq!(settled.get(), 0, "the late chat is still being closed");
+    ended.resolve(());
+    flush_async_rounds(20).await;
     assert_eq!(h.sessions()[0].stopped.get(), Some(true), "the late chat is closed");
-    assert!(settled.get(), "no clock time passed");
+    assert_eq!(settled.get(), 2, "no clock time passed");
 }
 
 /// A chat on a1 that a previous daemon left running.

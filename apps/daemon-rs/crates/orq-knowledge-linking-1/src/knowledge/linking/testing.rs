@@ -134,6 +134,8 @@ pub struct FakeWorkerPort {
     pub start_error: RefCell<Option<Error>>,
     /// Every `start` waits for it first.
     pub start_gate: RefCell<Option<Deferred<()>>>,
+    /// Every `interrupt` waits for it first.
+    pub interrupt_gate: RefCell<Option<Deferred<()>>>,
     pub mode: Cell<FakeWorkerMode>,
     pub broker: RefCell<Option<Rc<dyn Fn() -> Option<Rc<InboxBroker>>>>>,
     pub running: RefCell<IndexSet<String>>,
@@ -165,6 +167,7 @@ impl FakeWorkerPort {
             unreadable: Cell::default(),
             start_error: RefCell::default(),
             start_gate: RefCell::default(),
+            interrupt_gate: RefCell::default(),
             mode: Cell::new(FakeWorkerMode::Auto),
             broker: RefCell::default(),
             running: RefCell::default(),
@@ -379,6 +382,10 @@ impl WorkerSessionPort for FakeWorkerPort {
     }
     /// The running turn ends (interrupted): its usage is reported from now on.
     async fn interrupt(&self, session_id: &str) {
+        let gate = self.interrupt_gate.borrow().as_ref().map(Deferred::promise);
+        if let Some(gate) = gate {
+            gate.await;
+        }
         self.calls.borrow_mut().push(format!("interrupt:{session_id}"));
         let Some(session) = self.session(session_id) else { return };
         session.interrupted.set(true);

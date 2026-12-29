@@ -446,17 +446,18 @@ impl WorkerPool {
                 None
             }
         };
-        self.starting.set(self.starting.get() - 1);
         let Some((session_id, candidate)) = started else {
-            self.check_idle();
+            self.start_ended();
             return;
         };
         if self.stopped.get() {
+            // Counted as starting until it is closed: `settle` waits for it.
             let tokens = self.end_chat(&session_id, true).await;
             self.emit_tokens(&session_id, tokens);
-            self.check_idle();
+            self.start_ended();
             return;
         }
+        self.starting.set(self.starting.get() - 1);
         self.options.broker.register(&session_id);
         let record = KnowledgeWorkerRecord {
             session_id: session_id.clone(),
@@ -472,6 +473,12 @@ impl WorkerPool {
         self.workers.borrow_mut().insert(session_id, worker.clone());
         self.emit_worker(worker.record.clone());
         rt::spawn(self.clone().watch_worker(worker)).detach();
+    }
+
+    /// A start that left no chat to watch is over.
+    fn start_ended(&self) {
+        self.starting.set(self.starting.get() - 1);
+        self.check_idle();
     }
 
     /// The new chat and its account; `None` when no account can run one now (the pool pauses) or the pool stopped meanwhile.

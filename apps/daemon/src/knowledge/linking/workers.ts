@@ -337,14 +337,15 @@ export class WorkerPool {
       this.scheduleRetry(START_RETRY_MS);
       return;
     } finally {
-      this.starting -= 1;
-      if (sessionId === null) this.checkIdle();
+      if (sessionId === null) this.startEnded();
     }
     if (this.stopped) {
+      // Counted as starting until it is closed: `settle` waits for it.
       this.emitTokens(sessionId, await this.endChat(sessionId, { interrupt: true }));
-      this.checkIdle();
+      this.startEnded();
       return;
     }
+    this.starting -= 1;
     this.options.broker.register(sessionId);
     const worker: Worker = {
       record: { sessionId, accountId: candidate.accountId, runId: this.options.runId, state: "running", tasks: 0, startedAt: this.now(), finishedAt: null },
@@ -353,6 +354,12 @@ export class WorkerPool {
     this.workers.set(sessionId, worker);
     this.emitWorker(worker.record);
     void this.watchWorker(worker);
+  }
+
+  /** A start that left no chat to watch is over. */
+  private startEnded(): void {
+    this.starting -= 1;
+    this.checkIdle();
   }
 
   private async watchWorker(worker: Worker): Promise<void> {

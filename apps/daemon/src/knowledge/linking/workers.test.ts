@@ -360,12 +360,25 @@ describe("WorkerPool", () => {
     await h.addTasks(1);
     await flushAsync();
     await h.pool.stop();
-    let settled = false;
-    void h.pool.settle(120_000).then(() => (settled = true));
+    const interrupt = h.port.interrupt.bind(h.port);
+    let ended = (): void => undefined;
+    const ending = new Promise<void>((resolve) => (ended = resolve));
+    h.port.interrupt = async (sessionId) => {
+      await ending;
+      return interrupt(sessionId);
+    };
+    let settled = 0;
+    const settle = (): void => void h.pool.settle(120_000).then(() => (settled += 1));
+    settle();
     created();
     await flushAsync(20);
+    settle();
+    await flushAsync(20);
+    assert.equal(settled, 0, "the late chat is still being closed");
+    ended();
+    await flushAsync(20);
     assert.equal(h.port.sessions[0]!.stopped?.interrupt, true, "the late chat is closed");
-    assert.equal(settled, true, "no clock time passed");
+    assert.equal(settled, 2, "no clock time passed");
   });
 
   it("adopts a chat from before a restart that still works, and closes one that does not", async () => {
