@@ -1,5 +1,5 @@
 //! The programs of `tests/oracle/web-api.mjs`: the objects of `fetch` by themselves do what Node's do.
-use crate::common::HeadersInit;
+use crate::common::{HeadersInit, latin1};
 use crate::fetch::{
     BodyInit, Controller, Headers, ReadableStream, Reader, Redirect, Request, RequestInit, Response, ResponseInit, UnderlyingSource, fetch, fetch_fn, global_fetch,
     override_fetch,
@@ -7,17 +7,12 @@ use crate::fetch::{
 use rt_core::promise::tick;
 use rt_core::runtime::run_test;
 use rt_core::{Error, Promise, Result, spawn};
+use rt_js::buffer::to_latin1;
 use rt_js::url::UrlSearchParams;
 use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-fn latin1(text: &str) -> Vec<u8> {
-    text.chars().map(|c| c as u8).collect()
-}
-fn from_latin1(bytes: &[u8]) -> String {
-    bytes.iter().map(|&b| b as char).collect()
-}
 fn shape(e: &Error) -> Value {
     json!([e.name(), e.message(), e.code()])
 }
@@ -116,7 +111,7 @@ async fn stream(p: Value) -> Value {
         // Seen in a microtask at the earliest.
         tokio::task::spawn_local(async move {
             let entry = match answer.await {
-                Ok(v) => json!([what, "done", v.map(|b| from_latin1(&b))]),
+                Ok(v) => json!([what, "done", v.map(|b| to_latin1(&b))]),
                 Err(e) => json!([what, "failed", shape(&e)]),
             };
             now.borrow_mut().push(entry);
@@ -241,7 +236,7 @@ macro_rules! reads {
                             taken.push(reader.clone());
                             let v = reader.read().await?;
                             reader.release_lock();
-                            json!(v.map(|v| from_latin1(&v)))
+                            json!(v.map(|v| to_latin1(&v)))
                         }
                         None => return Ok(None),
                     },

@@ -1,6 +1,7 @@
 //! The apps of `tests/oracle/apps.mjs`, answering what the real fastify did: on the wire, to `inject`, and in the log.
 use crate::*;
 use bytes::Bytes;
+use rt::buffer::to_latin1;
 use rt::net::{ConnectOptions, connect};
 use rt::stream::{Readable, Transform, TransformOptions};
 use rt::{Error, json, spawn};
@@ -379,9 +380,6 @@ fn golden() -> indexmap::IndexMap<String, Entry> {
     serde_json::from_str(include_str!("../tests/golden/http.json")).unwrap()
 }
 
-pub(crate) fn latin1(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| char::from(*b)).collect()
-}
 /// Sends the bytes of `text`, and answers everything until the server closes.
 pub(crate) async fn exchange(port: u16, text: &str) -> String {
     let socket = connect(ConnectOptions { port, host: Some("127.0.0.1".into()), ..Default::default() });
@@ -396,7 +394,7 @@ pub(crate) async fn exchange(port: u16, text: &str) -> String {
     });
     socket.write(text.chars().map(|c| c as u8).collect::<Vec<u8>>());
     closed.promise().await;
-    let got = latin1(&got.borrow());
+    let got = to_latin1(&got.borrow());
     rt::re!(r"\r\nDate: [^\r]*", "g").replace(&got, "\r\nDate: now")
 }
 /// A line without what changes from run to run. The order of an error's own properties is not kept.
@@ -462,7 +460,7 @@ async fn run(name: &str, build: fn(FastifyOptions, Say) -> Fastify) {
                 (k.to_string(), v)
             })
             .collect();
-        let got = (r.status_code, r.status_message.clone(), headers, latin1(&r.raw_payload), said.take());
+        let got = (r.status_code, r.status_message.clone(), headers, to_latin1(&r.raw_payload), said.take());
         let want = (i.status, i.message, i.headers, i.body, i.said);
         if got != want {
             failures.push(format!("{line}\n  want {want:?}\n  got  {got:?}"));

@@ -793,7 +793,7 @@ fn matches(host: &[String], pattern: &str) -> bool {
 /// `tls.checkServerIdentity(hostname, cert)`: the reason it does not match.
 fn check_server_identity(hostname: &str, cert: &Cert) -> std::result::Result<(), String> {
     let hostname = hostname.strip_suffix('.').unwrap_or(hostname);
-    let text = |b: &[u8]| b.iter().map(|&b| b as char).collect::<String>();
+    let text = rt_js::buffer::to_latin1;
     let (mut dns, mut ips, mut all) = (vec![], vec![], vec![]);
     for (tag, value) in cert.alt_names() {
         let shown = match tag & 0x1f {

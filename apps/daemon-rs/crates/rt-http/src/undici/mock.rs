@@ -354,7 +354,7 @@ fn sorted_query(path: &str) -> String {
     }
 }
 fn raw(headers: &HttpHeaders) -> Vec<String> {
-    let latin1 = |t: &str| t.bytes().map(char::from).collect::<String>();
+    let latin1 = |t: &str| rt_js::buffer::to_latin1(t.as_bytes());
     headers.iter().flat_map(|(name, v)| v.values().flat_map(move |v| [latin1(name), latin1(v)]).collect::<Vec<_>>()).collect()
 }
 

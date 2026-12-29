@@ -1,6 +1,6 @@
 //! The programs of `tests/oracle/web.mjs`: `undici.request` and `fetch` against a scripted server give what Node gives,
 //! and send what Node sends.
-use crate::common::{HeaderValue, HeadersInit, HttpHeaders};
+use crate::common::{HeaderValue, HeadersInit, HttpHeaders, latin1};
 use crate::fetch::{self, BodyInit, ReadableStream, Redirect, RequestInit};
 use crate::undici::{
     self, Agent, AgentOptions, Connect, ConnectTarget, ConnectorOptions, DispatchBody, Dispatcher, MockAgent, MockIntercept, MockReply, RequestOptions,
@@ -12,6 +12,7 @@ use rt_core::abort::{AbortController, AbortSignal};
 use rt_core::runtime::run_test;
 use rt_core::time::{set_timeout, sleep};
 use rt_core::{Error, Promise, Result, spawn};
+use rt_js::buffer::to_latin1;
 use rt_js::url::UrlSearchParams;
 use rt_js::{base64, crypto};
 use rt_process::dns::LookupAddress;
@@ -20,12 +21,6 @@ use serde_json::{Map, Value, json};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-fn latin1(text: &str) -> Vec<u8> {
-    text.chars().map(|c| c as u8).collect()
-}
-fn from_latin1(bytes: &[u8]) -> String {
-    bytes.iter().map(|&b| b as char).collect()
-}
 fn clean(text: &str) -> String {
     let mut out = String::new();
     let mut rest = text;
@@ -122,7 +117,7 @@ async fn serve(connections: Vec<Value>, wire: Wire) -> (net::Server, Rc<RefCell<
         }
         let text = RefCell::new(String::new());
         s.on_data(move |c| {
-            text.borrow_mut().push_str(&from_latin1(c));
+            text.borrow_mut().push_str(&to_latin1(c));
             loop {
                 let n = whole(&text.borrow());
                 if n == 0 {
@@ -230,7 +225,7 @@ async fn request(o: Value, base: String, agent: Dispatcher) -> Result<Value> {
                 let mut all = String::new();
                 let mut chunks = Box::pin(r.body.iter());
                 while let Some(c) = chunks.next().await {
-                    all.push_str(&from_latin1(&c?));
+                    all.push_str(&to_latin1(&c?));
                     if how == "first" {
                         all.truncate(1);
                         break;
@@ -309,7 +304,7 @@ async fn fetch(o: Value, base: String, agent: Dispatcher) -> Result<Value> {
                 if let Some(b) = r.body() {
                     let mut chunks = b.iter();
                     while let Some(c) = chunks.next().await {
-                        all.push_str(&from_latin1(&c?));
+                        all.push_str(&to_latin1(&c?));
                     }
                 }
                 Some(json!(all))
@@ -317,7 +312,7 @@ async fn fetch(o: Value, base: String, agent: Dispatcher) -> Result<Value> {
             "first" => {
                 let reader = r.body().unwrap().get_reader()?;
                 let first = reader.read().await?;
-                put("body", json!(first.map(|c| from_latin1(&c[..1]))));
+                put("body", json!(first.map(|c| to_latin1(&c[..1]))));
                 reader.cancel(None).await?;
                 reader.release_lock();
                 None

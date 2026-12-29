@@ -77,7 +77,7 @@ pub(super) fn parse_headers(raw: &[String], into: &mut HttpHeaders) {
     if into.has("content-length")
         && let Some(v) = into.get("content-disposition")
     {
-        let text: String = v.bytes().map(char::from).collect();
+        let text = rt_js::buffer::to_latin1(v.as_bytes());
         into.set("content-disposition", text);
     }
 }

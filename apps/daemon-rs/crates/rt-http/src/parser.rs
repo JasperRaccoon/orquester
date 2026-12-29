@@ -2,6 +2,7 @@
 //! an incremental HTTP/1 parser that answers one [`Event`] at a time. Error codes, texts and positions are llhttp's.
 use bytes::Bytes;
 use rt_core::Error;
+use rt_js::buffer::to_latin1;
 
 /// Every method the parser knows, in llhttp's order; the last ones only for `RTSP/` and `ICE/`.
 pub const ALL_METHODS: [&str; 47] = [
@@ -234,9 +235,6 @@ pub struct Parser {
     keep_spaces: bool,
 }
 
-fn latin1(b: &[u8]) -> String {
-    b.iter().map(|&c| c as char).collect()
-}
 /// `isHttpToken` for one byte.
 pub(crate) fn is_token(c: u8) -> bool {
     c.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&c)
@@ -353,13 +351,13 @@ impl Parser {
         self.track(span, n)?;
         let text = std::mem::take(&mut self.buf);
         match span {
-            Span::Url => self.url = latin1(&text),
-            Span::Status => self.status_message = latin1(&text),
-            Span::Field => self.push(latin1(&text)),
-            Span::Value if self.keep_spaces => self.push(latin1(&text)),
+            Span::Url => self.url = to_latin1(&text),
+            Span::Status => self.status_message = to_latin1(&text),
+            Span::Field => self.push(to_latin1(&text)),
+            Span::Value if self.keep_spaces => self.push(to_latin1(&text)),
             Span::Value => {
                 let end = text.iter().rposition(|c| !matches!(c, b' ' | b'\t')).map_or(0, |i| i + 1);
-                self.push(latin1(&text[..end]));
+                self.push(to_latin1(&text[..end]));
             }
         }
         self.buf = text;
@@ -1179,7 +1177,7 @@ mod tests {
                         ]));
                         p.skip(skip);
                     }
-                    Event::Body(b) => body.push_str(&latin1(&b)),
+                    Event::Body(b) => body.push_str(&to_latin1(&b)),
                     Event::Complete(t) => {
                         flush!();
                         log.push(if t.is_empty() { json!("complete") } else { json!(["trailers", t]) });
@@ -1236,7 +1234,7 @@ mod tests {
         let mut wrong = vec![];
         for (kind, chunks, skip, want) in cases {
             let chunks: Vec<String> = serde_json::from_value(expand(&chunks)).unwrap();
-            let bytes: Vec<Bytes> = chunks.iter().map(|c| c.chars().map(|c| c as u8).collect::<Vec<u8>>().into()).collect();
+            let bytes: Vec<Bytes> = chunks.iter().map(|c| crate::common::latin1(c).into()).collect();
             let kind = if kind == 1 { Kind::Request } else { Kind::Response };
             let got = Value::Array(run(kind, &bytes, [Skip::None, Skip::Body, Skip::Upgrade][skip as usize]));
             let want = expand(&want);

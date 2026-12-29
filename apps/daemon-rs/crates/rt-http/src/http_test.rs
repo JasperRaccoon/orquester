@@ -1,6 +1,6 @@
 //! Programs run on real node:http (`tests/oracle/http-programs.mjs`) and here: the same log, line by line.
 use crate::client::{ClientRequest, RequestOptions, request};
-use crate::common::{HeaderValue, HeadersInit, HttpHeaders};
+use crate::common::{HeaderValue, HeadersInit, HttpHeaders, latin1};
 use crate::incoming::IncomingMessage;
 use crate::outgoing::OutgoingMessage;
 use crate::server::{Server, ServerOptions, ServerResponse};
@@ -30,7 +30,7 @@ fn outcome(r: &Result<()>) -> String {
     r.as_ref().map_or_else(shown, |()| "ok".into())
 }
 fn show(chunk: &[u8]) -> String {
-    let mut text: String = chunk.iter().map(|&b| b as char).collect();
+    let mut text = rt_js::buffer::to_latin1(chunk);
     let mut from = 0;
     while let Some(at) = text[from..].find("Date: ").map(|i| i + from) {
         from = at + 6;
@@ -39,9 +39,6 @@ fn show(chunk: &[u8]) -> String {
         }
     }
     json!(text).to_string()
-}
-fn latin1(text: &str) -> Vec<u8> {
-    text.chars().map(|c| c as u8).collect()
 }
 macro_rules! log_events {
     ($log:expr, $name:expr, $on:expr, $($event:ident $label:literal),*) => { $({
