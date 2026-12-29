@@ -197,7 +197,7 @@ pub fn build_fork_transcript(input: ForkTranscriptInput<'_>) -> Option<String> {
     let selection = select_held_messages(input.items, input.retained, &messages, Some(input.budget_bytes.unwrap_or(FORK_TRANSCRIPT_MAX_BYTES)));
     let omitted = selection.omitted;
     let cut = selection.messages.iter().filter(|message| message.cut_bytes.is_some()).count();
-    let title = escape_fork_handoff_tags(str16::trim(&rt::re!(r"\s+", "g").replace(input.parent_title, " ")));
+    let title = escape_fork_handoff_tags(&str16::one_line(input.parent_title));
     let title = if title.is_empty() { "the original conversation" } else { &title };
     let mut preamble = format!(
         "This conversation is a fork of \"{title}\". The user branched it off at the point below, so treat the transcript as what was said before \

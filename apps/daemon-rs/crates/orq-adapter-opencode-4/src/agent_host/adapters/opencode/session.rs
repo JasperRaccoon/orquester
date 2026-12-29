@@ -158,8 +158,7 @@ fn selected_option(selection: &ModelSelection, id: &str) -> Option<String> {
 /// The per-turn `system` addendum. `session.command` accepts none, so a native slash command runs without it: a documented gap, not a
 /// bug.
 fn build_runtime_instructions(model: &str) -> String {
-    let single = re!(r"\s+", "g").replace(model, " ");
-    let single = str16::trim(&single);
+    let single = str16::one_line(model);
     let model_info = if !single.is_empty() && single != "auto" { format!(", as {single}") } else { String::new() };
     format!(
         "<runtime_info>In case you're asked: you are running inside Orquester's agent chat through the OpenCode harness{model_info}. No need to mention this otherwise. You can embed images in your response using Markdown with absolute file paths.</runtime_info>"

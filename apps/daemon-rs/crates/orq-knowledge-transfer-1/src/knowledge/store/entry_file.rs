@@ -152,8 +152,7 @@ pub fn render_mykg_input(meta: &KnowledgeEntryMeta, body: &str) -> String {
     if let Some(posted_at) = trimmed(&meta.posted_at) {
         parts.push(posted_at.to_owned());
     }
-    let title = rt::re!(r"\s+", "g").replace(&meta.title, " ");
-    let title = str16::trim(&title);
+    let title = str16::one_line(&meta.title);
     let title = if title.is_empty() { String::new() } else { format!("# {title}") };
     let header = parts.join(" · ");
     let sections: Vec<&str> = [header.as_str(), &title, str16::trim_end(body)].into_iter().filter(|part| !part.is_empty()).collect();

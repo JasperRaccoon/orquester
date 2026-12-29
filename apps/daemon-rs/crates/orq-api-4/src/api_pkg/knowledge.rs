@@ -239,8 +239,8 @@ pub const KNOWLEDGE_GRAPH_FILE_SUFFIX: &str = ".orquester-graph.zip";
 /// The file name a graph is exported under: its name without the characters a file system refuses, then the suffix.
 pub fn knowledge_graph_file_name(graph_name: &str) -> String {
     let stem = rt::re!(r#"[\u0000-\u001f\u007f<>:"/\\|?*]+"#, "g").replace(graph_name, " ");
-    let stem = rt::re!(r"\s+", "g").replace(&stem, " ");
-    let stem = str16::trim(&stem).trim_start_matches('.');
+    let stem = str16::one_line(&stem);
+    let stem = stem.trim_start_matches('.');
     let stem = str16::slice(stem, 0, 80);
     let stem = str16::trim(&stem);
     format!("{}{KNOWLEDGE_GRAPH_FILE_SUFFIX}", if stem.is_empty() { "graph" } else { stem })
@@ -2280,9 +2280,8 @@ pub fn knowledge_citation<'a>(entry: impl Into<KnowledgeCitationEntry<'a>>) -> S
         Some(handle) => Some(format!("@{handle}")),
         None => rt::json::non_empty(entry.author).map(str::to_owned),
     };
-    let title = rt::re!(r"\s+", "g").replace(entry.title, " ");
-    let title = str16::trim(&title);
-    let mut label = if title.is_empty() { entry.id } else { title }.to_owned();
+    let title = str16::one_line(entry.title);
+    let mut label = if title.is_empty() { entry.id.to_owned() } else { title };
     if str16::len(&label) > CITATION_LABEL_MAX {
         // The byte index of a unit inside a pair is that of the whole character.
         label.truncate(str16::byte_index(&label, CITATION_LABEL_MAX - 1));

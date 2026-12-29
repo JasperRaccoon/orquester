@@ -2296,7 +2296,7 @@ impl ReplyRouter {
 
     /// The sentence a requester reads when no reply will come ([`ReplyResult::Notice`]).
     fn notice_text(&self, kind: NoticeText, sub: &ReplySubscriptionRecord) -> String {
-        let title = one_line(&self.title_of(sub));
+        let title = str16::one_line(&self.title_of(sub));
         let title = if title.is_empty() { "Untitled" } else { &title };
         let look = format!("Read what it did with read_transcript {{sessionId: \"{}\"}}.", sub.to_thread_id);
         match kind {
@@ -3130,10 +3130,6 @@ fn message_from(origin: ThreadMessageOrigin, title: &str, session_id: &str, proj
         from_project: project.as_deref(),
         ..BuildThreadMessageInput::new(origin, title, text)
     })
-}
-
-fn one_line(text: &str) -> String {
-    str16::trim(&rt::re!(r"\s+", "g").replace(text, " ")).to_owned()
 }
 
 /// `workspace/project` of a project path, as a header names it.

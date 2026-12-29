@@ -11,7 +11,7 @@ use rt::intl::locale_compare;
 use rt::path::join;
 use rt::re;
 use rt::sort::{sort, sort_by};
-use rt::str16::trim;
+use rt::str16::{one_line, trim};
 use std::collections::HashMap;
 
 /// One entry of [`SuggestionsFs::list`].
@@ -77,7 +77,7 @@ pub fn desktop_entry_dirs(home: Option<&str>) -> Vec<DesktopEntryDir> {
 /// the shell command.
 pub fn strip_field_codes(exec: &str) -> String {
     let line = re!(r"%(%|[a-zA-Z])", "g").replace_with(exec, |code| if code.str(1) == "%" { "\0" } else { "" });
-    trim(&re!(r"\s+", "g").replace(&line, " ")).replace('\0', "%")
+    one_line(&line).replace('\0', "%")
 }
 
 /// One `.desktop` file → a suggestion, or `None` when it is not a launchable, visible, graphical Application (`NoDisplay`,

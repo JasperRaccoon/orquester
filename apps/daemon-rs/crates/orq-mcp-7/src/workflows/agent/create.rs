@@ -196,9 +196,8 @@ pub fn render_session_title(
     };
     // Control and format characters (ESC, BEL, C1 CSI, bidi overrides, zero-width…): never in a tab label.
     let flat = re!(r"[\p{Cc}\p{Cf}]", "gu").replace(&redactor.text(&rendered), " ");
-    let flat = re!(r"\s+", "g").replace(&flat, " ");
     // Flattening can itself spell a secret ("a\nb" becomes "a b"): redact what is shown, too.
-    Some(redactor.text(str16::trim(&flat))).filter(|title| !title.is_empty())
+    Some(redactor.text(&str16::one_line(&flat))).filter(|title| !title.is_empty())
 }
 
 /// The title a new chat is created with: the configured one, else "<Workflow> · <Block>", at most `MAX_TITLE_CHARS` UTF-16 units.

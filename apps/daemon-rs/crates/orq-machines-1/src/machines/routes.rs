@@ -204,7 +204,7 @@ fn parse_pair_request(body: Option<&Value>) -> std::result::Result<PairMachineOv
     }
     if let Some(name) = raw.get("name") {
         let Some(name) = name.as_str() else { return Err(invalid("`name` must be text.")) };
-        let name = re!(r"\s+", "g").replace(str16::trim(name), " ").to_string();
+        let name = str16::one_line(name);
         if name.is_empty() || str16::len(&name) > MAX_NAME_CHARS || re!(r"[\u0000-\u001f\u007f]").test(&name) {
             return Err(invalid(format!("The name must be one line of 1–{MAX_NAME_CHARS} characters.")));
         }

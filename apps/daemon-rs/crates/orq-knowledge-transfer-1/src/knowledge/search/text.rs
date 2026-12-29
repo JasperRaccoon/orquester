@@ -1,7 +1,8 @@
 //! Port of apps/daemon/src/knowledge/search/text.ts
 //!
-//! Text helpers shared by BM25, chunking and snippets. Deterministic and dependency-free. Offsets and lengths are UTF-16 units.
+//! Text helpers shared by BM25, chunking and snippets. Deterministic. Offsets and lengths are UTF-16 units.
 use super::vector_index::VectorEntryText;
+pub use rt::str16::one_line;
 use rt::{Regex, re, str16};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -121,11 +122,6 @@ fn words(text: &str) -> impl Iterator<Item = (usize, &str)> {
         at = end;
         Some((start, &text[start..end]))
     })
-}
-
-/// `text` trimmed and on one-space gaps.
-pub fn one_line(text: &str) -> String {
-    words(text).map(|(_, word)| word).collect::<Vec<_>>().join(" ")
 }
 
 /// Bumped whenever [`embedding_header`] or [`embedding_passage`] changes: part of the vector cache key, so cached vectors are recomputed.

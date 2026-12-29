@@ -250,14 +250,13 @@ fn describe_poll_error(error: &Error) -> String {
         Some("not_found") => "repository not found".into(),
         Some("timeout") => "timed out".into(),
         _ => {
-            let flat = rt::re!(r"\s+", "g").replace(&redact_url_userinfo(error.message()), " ");
-            let flat = str16::trim(&flat);
-            if str16::len(flat) > 300 {
-                format!("{}…", str16::slice(flat, 0, 299))
+            let flat = str16::one_line(&redact_url_userinfo(error.message()));
+            if str16::len(&flat) > 300 {
+                format!("{}…", str16::slice(&flat, 0, 299))
             } else if flat.is_empty() {
                 "poll failed".into()
             } else {
-                flat.to_owned()
+                flat
             }
         }
     }

@@ -99,9 +99,8 @@ fn fingerprint_of(password_hash: Option<&str>) -> String {
 
 /// A label as stored: single line, trimmed, capped. `None` is TS's any non-string.
 pub fn clean_label(value: Option<&str>, fallback: &str) -> String {
-    let text = re!(r"\s+", "g").replace(value.unwrap_or_default(), " ");
-    let text = str16::trim(&text);
-    str16::slice(if text.is_empty() { fallback } else { text }, 0, AUTH_SESSION_LABEL_MAX as i64).into_owned()
+    let text = str16::one_line(value.unwrap_or_default());
+    str16::slice(if text.is_empty() { fallback } else { &text }, 0, AUTH_SESSION_LABEL_MAX as i64).into_owned()
 }
 
 /// A short device label from a user agent ("Chrome on macOS"), or a generic one.

@@ -19,7 +19,7 @@ use orq_mcp_4::mcp::reads::{find_session, list_sessions};
 use orq_mcp_catalog_1::mcp::catalog::contract::{ApprovalPreview, ScopeClaim, ScopeContext, ThreadCaller, ToolCaller};
 use orq_mcp_gate_1::mcp::gate::turn_policy::breadth;
 use rt::json::{Map, Value};
-use rt::{Result, date, re, str16};
+use rt::{Result, date, str16};
 use std::cmp::Ordering;
 
 // --- The caller ---
@@ -185,7 +185,7 @@ pub async fn session_card(ctx: &ScopeContext, session_id: &str, action: &str, ro
         None => "another project".to_owned(),
     };
     let name = summary.as_ref().map_or(session_id, |summary| &summary.title);
-    let title = clip_text(str16::trim(&re!(r"\s+", "g").replace(name, " ")), 80);
+    let title = clip_text(&str16::one_line(name), 80);
     let mut request = vec![row("Action", action), row("Session", format!("{name} · {session_id}")), row("Project", &place)];
     request.extend(rows);
     let mut sections = vec![ApprovalPreviewSection::Fields { title: Some("Request".to_owned()), rows: request }];

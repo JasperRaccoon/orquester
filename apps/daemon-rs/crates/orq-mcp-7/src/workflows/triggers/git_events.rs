@@ -253,9 +253,8 @@ pub fn detect_releases(include_prereleases: bool, cursor: SeenCursor<'_>, items:
 }
 
 fn one_line(text: &str, max: usize) -> String {
-    let flat = rt::re!(r"\s+", "g").replace(text, " ");
-    let flat = str16::trim(&flat);
-    if str16::len(flat) > max { format!("{}…", str16::slice(flat, 0, max as i64 - 1)) } else { flat.to_owned() }
+    let flat = str16::one_line(text);
+    if str16::len(&flat) > max { format!("{}…", str16::slice(&flat, 0, max as i64 - 1)) } else { flat }
 }
 
 /// Pull requests: `opened` = a PR number above the highest ever seen; `updated` = an open PR's head sha changed; `merged` / `closed` = an open

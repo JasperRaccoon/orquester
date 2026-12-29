@@ -194,16 +194,11 @@ const QUOTED_TITLE_MAX_CHARS: usize = 200;
 const HEADER_SESSION_ID_MAX_CHARS: i64 = 80;
 const HEADER_PROJECT_MAX_CHARS: usize = 120;
 
-/// Runs of whitespace as one space, trimmed.
-fn one_line(text: &str) -> String {
-    str16::trim(&rt::re!(r"\s+", "g").replace(text, " ")).to_owned()
-}
-
 /// The title as the header quotes it: one line, `\` and `"` escaped, then cut to [`QUOTED_TITLE_MAX_CHARS`]. The cut comes
 /// after escaping, so a title of quotes or backslashes can never make the header longer than
 /// [`THREAD_MESSAGE_OVERHEAD_CHARS`] allows, and is never inside an escape or a surrogate pair.
 fn quote_thread_title(title: &str) -> String {
-    let line = one_line(title);
+    let line = str16::one_line(title);
     let line = if line.is_empty() { "Untitled" } else { &line };
     let (mut out, mut length) = (String::new(), 0);
     for char in line.chars() {
@@ -228,7 +223,7 @@ fn header_session_id(session_id: &str) -> String {
 
 /// A project label (`workspace/project`) as a header carries it: one line, no `]` or `·`, cut whole characters.
 fn header_project(project: &str) -> String {
-    let line = one_line(&project.replace([']', '·'], ""));
+    let line = str16::one_line(&project.replace([']', '·'], ""));
     let (mut out, mut length) = (String::new(), 0);
     for char in line.chars() {
         if length + char.len_utf16() > HEADER_PROJECT_MAX_CHARS {
@@ -359,7 +354,7 @@ rt::string_enum! {
 }
 
 fn notice_title(title: &str) -> String {
-    let line = one_line(title);
+    let line = str16::one_line(title);
     if line.is_empty() { "Untitled".to_owned() } else { line[..str16::byte_index(&line, QUOTED_TITLE_MAX_CHARS)].to_owned() }
 }
 
@@ -371,7 +366,7 @@ pub fn reply_notice_text(kind: ReplyNoticeKind, title: &str, session_id: &str, e
     match kind {
         ReplyNoticeKind::Empty => format!("\"{title}\" finished its turn without a written reply. {look}"),
         ReplyNoticeKind::Failed => {
-            let error = json::non_empty(error).map(one_line).map(|error| format!(": {}", &error[..str16::byte_index(&error, 500)])).unwrap_or_default();
+            let error = json::non_empty(error).map(str16::one_line).map(|error| format!(": {}", &error[..str16::byte_index(&error, 500)])).unwrap_or_default();
             format!("\"{title}\"'s turn failed before it replied{error}. {look}")
         }
         ReplyNoticeKind::Interrupted => format!("\"{title}\"'s turn was interrupted before it replied. {look}"),

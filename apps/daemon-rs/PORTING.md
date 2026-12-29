@@ -63,6 +63,7 @@ both daemons, with its tests, in the same change.
 - `Record<string, T>`/`Map` → `IndexMap` (insertion order is observable); `Set` → `IndexSet`.
 - Serialise only with `rt::json::{stringify, stringify_pretty}` (JS number format, key order). Parse with `rt::json::parse` (V8's error text).
 - `.length`, `.slice`, `.substring`, `charCodeAt`, limits "in chars": UTF-16 units → `rt::str16`. Byte limits: `Buffer.byteLength` → `.len()`.
+- `text.replace(/\s+/g, " ").trim()`, TS's `oneLine` → `str16::one_line`.
 - Regex: `rt::re!(r"pattern", "gi")` (ECMAScript semantics). Not the `regex` crate: its `\w \d \b $` differ.
 - `Date`, `toISOString`, `localeCompare`, `Intl`, `encodeURIComponent`, `URL`, base64, hashing → `rt::{date, intl, uri, url, base64, crypto}`.
 - `.sort()` is stable, and default sort compares UTF-16 strings. `||` differs from `??`: empty string, 0 and false are falsy.

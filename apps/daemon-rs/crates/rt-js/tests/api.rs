@@ -263,4 +263,5 @@ fn dates_and_urls() {
     u.append_param("y", "2");
     assert_eq!(u.href(), "https://a.b/c?x=%C3%A9&y=2");
     assert_eq!(str16::slice("a😀b", 0, 2), "a\u{FFFD}");
+    assert_eq!(str16::one_line("\u{FEFF} a\r\n\u{A0}b\u{85}c \t"), "a b\u{85}c");
 }

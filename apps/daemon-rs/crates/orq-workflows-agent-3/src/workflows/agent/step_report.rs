@@ -16,11 +16,6 @@ use rt::str16;
 use serde::Serialize;
 use serde_json::{Map, Value};
 
-/// One line of help text, flattened (an author's description may span lines).
-fn one_line(text: Option<&str>) -> String {
-    str16::trim(&rt::re!(r"\s+", "g").replace(text.unwrap_or_default(), " ")).to_owned()
-}
-
 /// `: <description>`, or nothing without one.
 fn described(description: &str) -> String {
     if description.is_empty() { String::new() } else { format!(": {description}") }
@@ -34,9 +29,9 @@ pub fn step_protocol_block(config: &StepReportDecl<'_>) -> String {
     if !outcomes.is_empty() {
         lines.extend([String::new(), "Pick exactly one `outcome`:".into()]);
         for outcome in outcomes {
-            let label = clip_chars(&one_line(outcome.label.as_deref()), WORKFLOW_LIMITS.label_chars).text;
+            let label = clip_chars(&str16::one_line(outcome.label.as_deref().unwrap_or_default()), WORKFLOW_LIMITS.label_chars).text;
             let label = if label.is_empty() || label == outcome.id { String::new() } else { format!(" ({label})") };
-            lines.push(format!("- `{}`{label}{}", outcome.id, described(&one_line(outcome.description.as_deref()))));
+            lines.push(format!("- `{}`{label}{}", outcome.id, described(&str16::one_line(outcome.description.as_deref().unwrap_or_default()))));
         }
     }
     let outputs = config.outputs.as_deref().unwrap_or_default();
@@ -44,7 +39,7 @@ pub fn step_protocol_block(config: &StepReportDecl<'_>) -> String {
         lines.extend([String::new(), "Fill `outputs` with:".into()]);
         for output in outputs {
             let required = if output_required(output) { "required" } else { "optional" };
-            let description = described(&one_line(output.description.as_deref()));
+            let description = described(&str16::one_line(output.description.as_deref().unwrap_or_default()));
             lines.push(format!("- `{}` ({}, {required}){description}", output.name, output_type_text(output)));
         }
     }

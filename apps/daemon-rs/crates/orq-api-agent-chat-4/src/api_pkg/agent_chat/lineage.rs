@@ -413,9 +413,8 @@ const fn header_label(relation: ThreadLineageRelation) -> &'static str {
 
 /// Quote a title for the header: one line, `"` and `\` escaped.
 fn quote_title(title: &str) -> String {
-    let one_line = rt::re!(r"\s+", "g").replace(title, " ");
-    let one_line = str16::trim(&one_line);
-    let one_line = if one_line.is_empty() { "Untitled" } else { &one_line[..str16::byte_index(one_line, 200)] };
+    let one_line = str16::one_line(title);
+    let one_line = if one_line.is_empty() { "Untitled" } else { &one_line[..str16::byte_index(&one_line, 200)] };
     one_line.replace('\\', "\\\\").replace('"', "\\\"")
 }
 

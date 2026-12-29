@@ -25,7 +25,7 @@ use super::mykg_config::MYKG_CHUNK_TOKENS;
 use crate::knowledge::ports::{KnowledgeEntryMirror, KnowledgeVectorIndex};
 use indexmap::IndexMap;
 use orq_api_5::api_pkg::{KnowledgeConceptRef, knowledge_worker_text_size};
-use rt::{LocalBoxFuture, Promise, Result, fs, path, re, sort, str16};
+use rt::{LocalBoxFuture, Promise, Result, fs, path, sort, str16};
 use std::cell::{Cell, RefCell};
 use std::cmp::Ordering;
 use std::rc::Rc;
@@ -161,7 +161,7 @@ pub fn neighbour_context_block(entry_id: &str, view: &dyn KnowledgeLinkGraphView
         by_score.then_with(|| a.order.cmp(&b.order)).then_with(|| name_order(&a.concept.name, &b.concept.name))
     });
     concepts.truncate(CONTEXT_CONCEPTS_MAX);
-    let lines: Vec<String> = concepts.iter().map(|ranked| format!("- {}: {}", one_line(&ranked.concept.r#type), one_line(&ranked.concept.name))).collect();
+    let lines: Vec<String> = concepts.iter().map(|ranked| format!("- {}: {}", str16::one_line(&ranked.concept.r#type), str16::one_line(&ranked.concept.name))).collect();
     let head = [
         CONTEXT_HEADING,
         &"=".repeat(CONTEXT_HEADING.len()),
@@ -190,10 +190,6 @@ pub fn neighbour_context_block(entry_id: &str, view: &dyn KnowledgeLinkGraphView
         block.push_str(line);
     }
     Some(block)
-}
-
-fn one_line(text: &str) -> String {
-    str16::trim(&re!(r"\s+", "g").replace(text, " ")).to_owned()
 }
 
 /// The document a Pass 2 prompt extracts from (after its last `DOCUMENT` header), or `None`.

@@ -54,7 +54,7 @@ const HUB_MARGIN: f64 = 0.025;
 /// A concept (its name) as link gaps compare it: without case, accents or spacing.
 pub fn link_gap_concept_key(concept_name: &str) -> String {
     let bare = re!(r"\p{M}+", "gu").replace(&str16::nfkd(concept_name), "").to_lowercase();
-    str16::trim(&re!(r"\s+", "g").replace(&bare, " ")).to_owned()
+    str16::one_line(&bare)
 }
 
 /// A candidate entry.

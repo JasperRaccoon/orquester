@@ -43,15 +43,10 @@ pub struct DelegatePreview {
     pub at: String,
 }
 
-/// `text.replace(/\s+/g, " ").trim()`.
-fn one_line(text: &str) -> String {
-    str16::trim(&rt::re!(r"\s+", "g").replace(text, " ")).to_owned()
-}
-
 /// `text` on one line, cut to `max` UTF-16 units (whole code points) with an ellipsis; "" for blank text. TS's default `max` is
 /// [`DELEGATE_PREVIEW_CHARS`].
 pub fn compact_preview_text(text: &str, max: usize) -> String {
-    let compact = one_line(text);
+    let compact = str16::one_line(text);
     if str16::len(&compact) <= max {
         return compact;
     }
@@ -181,7 +176,7 @@ pub fn parse_interrupt_cause(value: &Value) -> Option<InterruptCause> {
     }
     let parent_session_id = json::non_empty(text_of("parentSessionId")).filter(|id| str16::len(id) <= MAX_CAUSE_ID_CHARS)?;
     let action = DelegateStopAction::from_name(text_of("action")?)?;
-    let title = one_line(text_of("parentTitle").unwrap_or_default());
+    let title = str16::one_line(text_of("parentTitle").unwrap_or_default());
     Some(InterruptCause {
         parent_session_id: parent_session_id.to_owned(),
         parent_title: title[..str16::byte_index(&title, MAX_CAUSE_TITLE_CHARS)].to_owned(),
@@ -195,7 +190,7 @@ pub const STOP_CASCADED_ACTIVITY_KIND: &str = "session.stop-cascaded";
 
 /// The marker row's sentence, naming the parent by `title` (the live one, else the cause's).
 pub fn stop_cascaded_summary(action: DelegateStopAction, title: &str) -> String {
-    let name = one_line(title);
+    let name = str16::one_line(title);
     let quoted = if name.is_empty() { "the chat that delegated this task".to_owned() } else { format!("“{name}”") };
     format!("Stopped because {quoted} was {}", action.as_str())
 }
@@ -241,7 +236,7 @@ pub struct DelegateAttentionNoticeInput<'a> {
 /// person decides an approval or gives a secret).
 pub fn delegate_attention_notice_text(input: DelegateAttentionNoticeInput<'_>) -> String {
     let DelegateAttentionNoticeInput { session_id, request_id, .. } = input;
-    let line = one_line(input.title);
+    let line = str16::one_line(input.title);
     let title = if line.is_empty() { "Untitled" } else { &line[..str16::byte_index(&line, 200)] };
     let quote = compact_preview_text(input.quote, DELEGATE_ATTENTION_QUOTE_CHARS);
     let quoted = |some: String, none: &str| if quote.is_empty() { none.to_owned() } else { some };

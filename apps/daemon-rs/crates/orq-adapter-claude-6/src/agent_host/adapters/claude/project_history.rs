@@ -123,9 +123,8 @@ fn compact_summary_text(item: &Value) -> Option<String> {
 }
 
 fn elide(text: &str) -> String {
-    let flat = rt::re!(r"\s+", "g").replace(text, " ");
-    let flat = str16::trim(&flat);
-    if str16::len(flat) > MAX_DETAIL_CHARS { format!("{}…", str16::slice(flat, 0, MAX_DETAIL_CHARS as i64 - 1)) } else { flat.to_owned() }
+    let flat = str16::one_line(text);
+    if str16::len(&flat) > MAX_DETAIL_CHARS { format!("{}…", str16::slice(&flat, 0, MAX_DETAIL_CHARS as i64 - 1)) } else { flat }
 }
 
 /// Whether a user text block holds any of the user's own text: not blank, and not exactly the `Attached files:` block

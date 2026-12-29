@@ -215,6 +215,10 @@ pub fn trim_start(s: &str) -> &str {
 pub fn trim_end(s: &str) -> &str {
     s.trim_end_matches(is_whitespace)
 }
+/// `s.replace(/\s+/g, " ").trim()`.
+pub fn one_line(s: &str) -> String {
+    s.split(is_whitespace).filter(|word| !word.is_empty()).collect::<Vec<_>>().join(" ")
+}
 
 fn padding(s: &str, target: usize, fill: &str) -> String {
     let missing = target.saturating_sub(len(s));

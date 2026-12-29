@@ -144,9 +144,8 @@ pub fn html_render_frame_height(reference: &HtmlRenderReference, width: f64, con
 /// A readable download name: the title without characters file systems reject.
 pub fn html_render_file_name(title: &str) -> String {
     let name = rt::re!(r#"[\\/:*?"<>|\p{Cc}]+"#, "gu").replace(title, " ");
-    let name = rt::re!(r"\s+", "g").replace(&name, " ");
-    let name = rt::str16::trim(&name);
-    let name = rt::str16::trim(&name[..rt::str16::byte_index(name, 120)]);
+    let name = rt::str16::one_line(&name);
+    let name = rt::str16::trim(&name[..rt::str16::byte_index(&name, 120)]);
     format!("{}.html", if name.is_empty() { "Page" } else { name })
 }
 

@@ -51,12 +51,11 @@ impl DeviceActionLog {
 
     /// Append a row (stamped with an id and time; the summary cut to one short line); returns it.
     pub fn append(&self, lease_id: &str, draft: DeviceActionDraft) -> DeviceActionEntry {
-        let summary = rt::re!(r"\s+", "g").replace(&draft.summary, " ");
-        let summary = str16::trim(&summary);
-        let summary = if str16::len(summary) > SUMMARY_MAX_CHARS {
-            format!("{}…", str16::slice(summary, 0, SUMMARY_MAX_CHARS as i64 - 1))
+        let summary = str16::one_line(&draft.summary);
+        let summary = if str16::len(&summary) > SUMMARY_MAX_CHARS {
+            format!("{}…", str16::slice(&summary, 0, SUMMARY_MAX_CHARS as i64 - 1))
         } else {
-            summary.to_owned()
+            summary
         };
         let entry = DeviceActionEntry {
             id: rt::crypto::random_uuid(),

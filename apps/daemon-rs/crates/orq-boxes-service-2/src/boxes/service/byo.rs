@@ -192,7 +192,7 @@ fn invalid(message: impl Into<String>) -> Error {
 /// A checked `name`; `None` is absent.
 fn machine_name(value: Option<&Value>) -> Result<String> {
     let Some(value) = value.and_then(Value::as_str) else { return Err(invalid("Give the machine a name.")) };
-    let name = re!(r"\s+", "g").replace(str16::trim(value), " ");
+    let name = str16::one_line(value);
     if name.is_empty() || str16::len(&name) > MAX_NAME_CHARS {
         return Err(invalid(format!("The name must be 1–{MAX_NAME_CHARS} characters.")));
     }

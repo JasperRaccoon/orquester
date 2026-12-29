@@ -103,8 +103,7 @@ const LINE_NAME_MAX_CHARS: usize = 255;
 /// user's turn), the ends are trimmed, the length is capped, and a name with nothing left is `attachment`: a line always names something.
 fn single_line_name(name: &str) -> String {
     let flat = re!(r"[\u0000-\u001f\u007f-\u009f\u2028\u2029]+", "g").replace(name, " ");
-    let flat = re!(r"\s+", "g").replace(&flat, " ");
-    let capped: String = str16::trim(&flat).chars().take(LINE_NAME_MAX_CHARS).collect();
+    let capped: String = str16::one_line(&flat).chars().take(LINE_NAME_MAX_CHARS).collect();
     let capped = str16::trim_end(&capped);
     if capped.is_empty() { "attachment".to_owned() } else { capped.to_owned() }
 }

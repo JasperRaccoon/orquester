@@ -7,8 +7,7 @@ use std::sync::LazyLock;
 /// The body as hashed for dedup and the embedding cache: NFC, trimmed, every whitespace run collapsed to one space. The stored body stays
 /// verbatim.
 pub fn normalize_knowledge_body(body: &str) -> String {
-    let body = str16::nfc(body);
-    re!(r"\s+", "g").replace(str16::trim(&body), " ")
+    str16::one_line(&str16::nfc(body))
 }
 
 /// sha256 hex of [`normalize_knowledge_body`].

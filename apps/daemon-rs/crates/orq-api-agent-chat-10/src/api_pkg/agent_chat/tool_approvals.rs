@@ -616,8 +616,7 @@ fn cut(text: &str, max_chars: usize) -> String {
 /// runs collapse, and the result is trimmed and cut to `max_chars` (`None`: [`TOOL_APPROVAL_LABEL_MAX_CHARS`]).
 pub fn sanitize_approval_label(text: &str, max_chars: Option<usize>) -> String {
     let flat = rt::re!(r"[\r\n\t\u2028\u2029]+", "g").replace(text, " ");
-    let flat = rt::re!(r"\s+", "g").replace(&unsafe_chars().replace(&flat, ""), " ");
-    cut(str16::trim(&flat), max_chars.unwrap_or(TOOL_APPROVAL_LABEL_MAX_CHARS))
+    cut(&str16::one_line(&unsafe_chars().replace(&flat, "")), max_chars.unwrap_or(TOOL_APPROVAL_LABEL_MAX_CHARS))
 }
 
 /// Agent prose (a reason, a `text` section) as plain multi-line text: line breaks are kept (`\r\n` and `\r` read as `\n`),

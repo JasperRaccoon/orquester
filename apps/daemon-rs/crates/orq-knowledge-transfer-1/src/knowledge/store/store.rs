@@ -124,11 +124,6 @@ fn entry_id_of(name: &str) -> Option<&str> {
     name.strip_suffix(".md").filter(|id| is_knowledge_entry_id(id))
 }
 
-/// A collection reference with its blanks collapsed and trimmed.
-fn collection_key(reference: &str) -> String {
-    str16::trim(&rt::re!(r"\s+", "g").replace(reference, " ")).to_owned()
-}
-
 /// The labels of `lists` in order, each once.
 fn union<'a>(lists: impl IntoIterator<Item = &'a Vec<String>>) -> Vec<String> {
     lists.into_iter().flatten().collect::<IndexSet<_>>().into_iter().cloned().collect()
@@ -229,7 +224,7 @@ impl KnowledgeStore {
     /// A collection by id or by exact (case-insensitive, trimmed) name.
     pub fn resolve_collection(&self, reference: &str) -> Option<KnowledgeCollection> {
         self.get_collection(str16::trim(reference)).or_else(|| {
-            let key = collection_key(reference).to_lowercase();
+            let key = str16::one_line(reference).to_lowercase();
             self.collections_file.borrow().collections.iter().find(|collection| collection.name.to_lowercase() == key).map(to_collection)
         })
     }
@@ -580,7 +575,7 @@ impl KnowledgeStore {
         }
         let mut collections: Vec<String> = Vec::new();
         for reference in &item.collections {
-            let key = collection_key(reference);
+            let key = str16::one_line(reference);
             let record =
                 records.iter().find(|record| record.id == key).or_else(|| records.iter().find(|record| record.name.to_lowercase() == key.to_lowercase()));
             let Some(record) = record else {

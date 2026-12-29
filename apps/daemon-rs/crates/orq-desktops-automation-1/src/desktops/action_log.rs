@@ -66,14 +66,13 @@ impl DesktopActionLog {
 
     /// Append a row (stamped with an id and time; the summary one short line); returns it.
     pub fn append(&self, desktop_id: &str, draft: DesktopActionDraft) -> DesktopActionEntry {
-        let summary = re!(r"\s+", "g").replace(&draft.summary, " ");
-        let summary = str16::trim(&summary);
+        let summary = str16::one_line(&draft.summary);
         let entry = DesktopActionEntry {
             id: rt::crypto::random_uuid(),
             at: (self.now)().to_iso_string().unwrap_or_default(),
             actor: draft.actor,
             kind: draft.kind,
-            summary: if str16::len(summary) > SUMMARY_MAX_CHARS { format!("{}…", str16::slice(summary, 0, SUMMARY_MAX_CHARS as i64 - 1)) } else { summary.into() },
+            summary: if str16::len(&summary) > SUMMARY_MAX_CHARS { format!("{}…", str16::slice(&summary, 0, SUMMARY_MAX_CHARS as i64 - 1)) } else { summary },
             point: draft.point,
             to: draft.to,
             button: draft.button,

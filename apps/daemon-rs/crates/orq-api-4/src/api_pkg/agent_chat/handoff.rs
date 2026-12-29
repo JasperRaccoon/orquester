@@ -705,7 +705,7 @@ pub struct HandoffTranscriptInput<'a> {
 /// known. Wrapped in [`FORK_HANDOFF_OPEN_TAG`] so a replayed prompt shows only what the user typed.
 pub fn render_handoff_transcript(input: &HandoffTranscriptInput<'_>) -> String {
     let HandoffTranscriptInput { selection, source, target_label, git_status } = *input;
-    let title = escape_fork_handoff_tags(str16::trim(&rt::re!(r"\s+", "g").replace(&source.title, " ")));
+    let title = escape_fork_handoff_tags(&str16::one_line(&source.title));
     let title = if title.is_empty() { "the original conversation" } else { &title };
     let source_label = escape_fork_handoff_tags(&source.label);
     let target_label = escape_fork_handoff_tags(target_label);

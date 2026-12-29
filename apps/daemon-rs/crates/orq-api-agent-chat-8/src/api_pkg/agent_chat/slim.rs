@@ -84,17 +84,16 @@ fn keep(target: &mut Map<String, Value>, source: &Map<String, Value>, key: &str)
 fn summarize_tool_text_output(value: &str) -> Option<String> {
     let mut meaningful_line_count = 0;
     for line in value.split('\n') {
-        let line = rt::re!(r"\s+", "g").replace(line, " ");
-        let line = rt::str16::trim(&line);
+        let line = rt::str16::one_line(line);
         if line.is_empty() {
             continue;
         }
         meaningful_line_count += 1;
         if line != "```" {
-            return Some(if rt::str16::len(line) <= SLIM_SUMMARY_ELIDE_CHARS {
-                line.to_owned()
+            return Some(if rt::str16::len(&line) <= SLIM_SUMMARY_ELIDE_CHARS {
+                line
             } else {
-                format!("{}…", rt::str16::trim_end(&line[..rt::str16::byte_index(line, SLIM_SUMMARY_ELIDE_CHARS - 1)]))
+                format!("{}…", rt::str16::trim_end(&line[..rt::str16::byte_index(&line, SLIM_SUMMARY_ELIDE_CHARS - 1)]))
             });
         }
     }

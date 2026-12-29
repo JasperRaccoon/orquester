@@ -22,8 +22,7 @@ fn invalid(message: String) -> Error {
 
 /// `value.normalize("NFC").replace(/\s+/g, " ").trim()`.
 fn one_line(value: &str) -> String {
-    let value = str16::nfc(value);
-    value.split(str16::is_whitespace).filter(|word| !word.is_empty()).collect::<Vec<_>>().join(" ")
+    str16::one_line(&str16::nfc(value))
 }
 
 /// The body as stored: verbatim except a BOM and trailing whitespace; refuses empty and oversized.

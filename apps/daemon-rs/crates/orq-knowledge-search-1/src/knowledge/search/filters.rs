@@ -24,11 +24,11 @@ pub struct KnowledgeEntryFilter {
 
 /// An author display name or a handle, as compared: lowercase, whitespace collapsed, leading "@"s dropped.
 pub fn normalize_author(value: &str) -> String {
-    str16::trim(&re!(r"\s+", "g").replace(value, " ")).trim_start_matches('@').to_lowercase()
+    str16::one_line(value).trim_start_matches('@').to_lowercase()
 }
 
 fn normalize_kind(value: &str) -> String {
-    str16::trim(&re!(r"\s+", "g").replace(value, " ")).to_lowercase()
+    str16::one_line(value).to_lowercase()
 }
 
 fn invalid(message: String) -> Error {
