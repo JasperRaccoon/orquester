@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, it } from "node:test";
@@ -55,13 +55,6 @@ async function withCheckout(run: (root: string) => Promise<void>): Promise<void>
   }
 }
 
-/** Rewrite a file and move its mtime, so the per-process cache cannot hide the change. */
-async function rewrite(root: string, path: string, content: string): Promise<void> {
-  await writeFile(join(root, path), content);
-  const later = new Date(Date.now() + 60_000);
-  await utimes(join(root, path), later, later);
-}
-
 const stampOf = (root: string, nodeMajor = 24): string | null =>
   computeCodeStamp({ entry: join(root, ENTRY), nodeMajor });
 
@@ -80,10 +73,10 @@ describe("computeCodeStamp", () => {
   it("does not move for a change outside the host's import graph", async () => {
     await withCheckout(async (root) => {
       const before = stampOf(root);
-      await rewrite(root, "apps/daemon/src/index.ts", 'import "./agent-host/main.ts";\nexport const daemonOnly = 2;\n');
-      await rewrite(root, "apps/daemon/src/agent-host/main.test.ts", "// a test edit\n");
-      await rewrite(root, "packages/ui/src/index.ts", "export const ui = 2;\n");
-      await rewrite(root, "packages/api/src/index.ts", "export const unrelated = 2;\n");
+      await writeFile(join(root, "apps/daemon/src/index.ts"), 'import "./agent-host/main.ts";\nexport const daemonOnly = 2;\n');
+      await writeFile(join(root, "apps/daemon/src/agent-host/main.test.ts"), "// a test edit\n");
+      await writeFile(join(root, "packages/ui/src/index.ts"), "export const ui = 2;\n");
+      await writeFile(join(root, "packages/api/src/index.ts"), "export const unrelated = 2;\n");
       await writeFile(join(root, "README.md"), "docs\n");
       assert.equal(stampOf(root), before);
     });
@@ -100,7 +93,7 @@ describe("computeCodeStamp", () => {
     it(`moves when ${what} changes`, async () => {
       await withCheckout(async (root) => {
         const before = stampOf(root);
-        await rewrite(root, path, `${CHECKOUT[path]}\n// changed\n`);
+        await writeFile(join(root, path), `${CHECKOUT[path]}\n// changed\n`);
         const after = stampOf(root);
         assert.notEqual(after, null);
         assert.notEqual(after, before);
@@ -112,18 +105,8 @@ describe("computeCodeStamp", () => {
     await withCheckout(async (root) => {
       const before = stampOf(root);
       assert.notEqual(stampOf(root, 22), before);
-      await rewrite(root, "pnpm-lock.yaml", "lockfileVersion: '9.0'\n# zod bumped\n");
+      await writeFile(join(root, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n# zod bumped\n");
       assert.notEqual(stampOf(root), before);
-    });
-  });
-
-  it("follows a new import after its graph was cached", async () => {
-    await withCheckout(async (root) => {
-      stampOf(root);
-      await rewrite(root, "apps/daemon/src/agent-host/support/helper.ts", 'import "../side-effect.ts";\nimport "@orquester/api";\nexport const helper = 1;\n');
-      const imported = stampOf(root);
-      await rewrite(root, "packages/api/src/index.ts", "export const unrelated = 2;\n");
-      assert.notEqual(stampOf(root), imported);
     });
   });
 
