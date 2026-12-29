@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rename, rm, rmdir, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -34,6 +34,7 @@ import { runtimeEvent } from "../ingestion/test-harness.ts";
 import type { AppendableDomainEvent } from "../services.ts";
 import { isAgentChatCommandError } from "./errors.ts";
 import { applyEventsChunked } from "./fold-ops.ts";
+import { createThreadStore } from "../store/index.ts";
 import { createThreadIndex, createUnavailableThreadIndex, type ThreadIndex } from "../index/index.ts";
 import {
   activities,
@@ -1932,6 +1933,43 @@ describe("orchestrator — error state and session stop", () => {
     assert.ok(order.indexOf("respondToUserInput") < order.lastIndexOf("stopSession"));
     await host.stop();
   });
+});
+
+describe("orchestrator — a thread file that could not be read", () => {
+  for (const file of ["events.ndjson", "meta.json"]) {
+    it(`takes messages again once ${file} can be read`, async (t) => {
+      const rootDir = await mkdtemp(join(tmpdir(), "orq-unreadable-"));
+      t.after(() => rm(rootDir, { recursive: true, force: true }));
+      const openHost = () => {
+        const store = createThreadStore({ rootDir });
+        t.after(() => store.close());
+        return createTestHost({ store });
+      };
+      const first = openHost();
+      const threadId = await first.createThread();
+      await first.settle();
+      await first.stop();
+      const metaPath = join(rootDir, "threads", threadId, "meta.json");
+      await writeFile(metaPath, JSON.stringify({ ...JSON.parse(await readFile(metaPath, "utf8")), forkStrategy: "native" }));
+
+      // A directory in the file's place: every read of it fails, whoever runs the test.
+      const filePath = join(rootDir, "threads", threadId, file);
+      await rename(filePath, `${filePath}.aside`);
+      await mkdir(filePath);
+      const next = openHost();
+      const say = (input: string) => next.orchestrator.command(threadId, "turn", { commandId: cmd(), input });
+      await assert.rejects(say("too early"));
+      await rmdir(filePath);
+      await rename(`${filePath}.aside`, filePath);
+
+      await say("hello again");
+      await next.settle();
+      assert.equal(next.adapter.lastTurn?.input, "hello again");
+      assert.equal(next.store.threadError(threadId), null);
+      assert.equal((await next.store.loadHead(threadId))?.forkStrategy, "native", "what only meta.json holds is kept");
+      await next.stop();
+    });
+  }
 });
 
 describe("orchestrator — readiness gate", () => {

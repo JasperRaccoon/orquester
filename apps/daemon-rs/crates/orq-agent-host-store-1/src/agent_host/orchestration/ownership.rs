@@ -387,6 +387,9 @@ impl AgentThreadStore for Guarded<dyn AgentThreadStore> {
     fn thread_error(&self, thread_id: &str) -> Option<String> {
         self.store.thread_error(thread_id)
     }
+    fn reread_thread(&self, thread_id: &str) -> Promise<Option<String>> {
+        self.store.reread_thread(thread_id)
+    }
     fn pending_attachments_dir(&self) -> Option<String> {
         self.store.pending_attachments_dir()
     }

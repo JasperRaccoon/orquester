@@ -116,6 +116,11 @@ pub trait AgentThreadStore: ThreadStore {
     fn thread_error(&self, _thread_id: &str) -> Option<String> {
         None
     }
+    /// Read a thread's head and log again when its error is a file that could not be read, and answer the error it is left with, or `None`. A
+    /// thread in error for what its files hold is not read again.
+    fn reread_thread(&self, thread_id: &str) -> Promise<Option<String>> {
+        Promise::resolved(self.thread_error(thread_id))
+    }
     /// Where an upload made before its thread exists is written. `None` from a store without one.
     fn pending_attachments_dir(&self) -> Option<String> {
         None
@@ -434,6 +439,9 @@ struct ThreadRuntime {
     raw: RefCell<Option<Rc<RawFrameLog>>>,
     /// Set when this thread's own directory failed to parse.
     error: RefCell<Option<String>>,
+    /// `error` says that a file could not be READ, not that its content is bad, so reading it again may clear it
+    /// ([`AgentThreadStore::reread_thread`]).
+    read_failed: Cell<bool>,
     /// The end of the log could not be read or repaired, so it may be a torn fragment and `seq` may not be the last one on disk. The next
     /// append settles both first, or fails without writing: a batch glued onto a fragment, or one that re-uses a sequence, is where
     /// `read_all` stops forever.
@@ -453,6 +461,7 @@ impl ThreadRuntime {
             queue: RefCell::new(Promise::resolved(())),
             raw: RefCell::default(),
             error: RefCell::default(),
+            read_failed: Cell::new(false),
             unsettled_tail: Cell::new(false),
             replay_cursors: RefCell::default(),
         }
@@ -745,6 +754,7 @@ impl Files {
             Ok(raw) => raw?,
             Err(error) => {
                 entry.set_error(format!("meta.json is unreadable: {}", error.message()));
+                entry.read_failed.set(true);
                 return None;
             }
         };
@@ -765,8 +775,19 @@ impl Files {
         head
     }
 
+    /// Also the second read of an entry whose first one failed, which its caller runs on the thread's write queue. A head the entry holds by then
+    /// is at least as new as the file.
     async fn load_runtime(&self, thread_id: &str, entry: &ThreadRuntime) {
-        self.read_head_into(thread_id, entry).await;
+        entry.error.take();
+        entry.read_failed.set(false);
+        entry.unsettled_tail.set(false);
+        if let Some(cursors) = entry.replay_cursors.borrow_mut().as_mut() {
+            cursors.clear();
+        }
+        let holds_head = self.loaded.borrow().contains(thread_id) && entry.head.borrow().is_some();
+        if !holds_head {
+            self.read_head_into(thread_id, entry).await;
+        }
 
         // A torn trailing fragment is a batch that never completed: `append` writes a whole batch and fsyncs before it answers, so nobody was
         // told about it. Cut it BEFORE anything appends: the next batch would otherwise be written onto it, one glued, malformed line that
@@ -778,6 +799,7 @@ impl Files {
             Err(error) => {
                 entry.set_first_error(|| format!("events.ndjson could not be read or repaired: {}", error.message()));
                 entry.log_bytes.set(file_size_or_zero(&events_path).await.unwrap_or(0));
+                entry.read_failed.set(true);
                 entry.unsettled_tail.set(true);
             }
         }
@@ -792,6 +814,7 @@ impl Files {
                 }
             }
             Err(error) => {
+                entry.read_failed.set(true);
                 entry.unsettled_tail.set(true);
                 entry.set_first_error(|| format!("events.ndjson is unreadable: {}", error.message()));
             }
@@ -1754,6 +1777,25 @@ impl ThreadStore for FileThreadStore {
 impl AgentThreadStore for FileThreadStore {
     fn thread_error(&self, thread_id: &str) -> Option<String> {
         self.0.threads.borrow().get(thread_id)?.error.borrow().clone()
+    }
+    fn reread_thread(&self, thread_id: &str) -> Promise<Option<String>> {
+        let entry = self.0.threads.borrow().get(thread_id).cloned();
+        let Some(entry) = entry.filter(|entry| entry.read_failed.get()) else { return Promise::resolved(self.thread_error(thread_id)) };
+        run!(self, |files, thread_id| {
+            let read = enqueue_on(&entry.queue, {
+                let entry = entry.clone();
+                async move {
+                    // Deleted, or read again by an earlier caller, while this waited.
+                    let current = files.threads.borrow().get(&thread_id).is_some_and(|current| Rc::ptr_eq(current, &entry));
+                    let loaded = files.loaded.borrow().contains(&thread_id);
+                    if current && loaded && entry.read_failed.get() {
+                        files.load_runtime(&thread_id, &entry).await;
+                    }
+                }
+            });
+            read.await;
+            entry.error.borrow().clone()
+        })
     }
     fn pending_attachments_dir(&self) -> Option<String> {
         Some(self.0.pending_dir.clone())

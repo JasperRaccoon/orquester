@@ -347,7 +347,7 @@ type HostProviderSnapshotRegistry = ProviderSnapshotRegistry &
  */
 export type HostThreadStore = ThreadStore &
   Pick<AgentThreadStore, "readItem" | "readToolOutput" | "readToolOutputWindow"> &
-  Partial<Pick<AgentThreadStore, "threadError" | "readThreadReadOnly" | "refreshReceipts">>;
+  Partial<Pick<AgentThreadStore, "threadError" | "rereadThread" | "readThreadReadOnly" | "refreshReceipts">>;
 
 /** How one thread read is projected (`readThread`). */
 export interface ThreadReadOptions {
@@ -1198,7 +1198,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     if (ownership.isForeign(threadId)) return Promise.reject(threadNotOwned(threadId));
     const existing = runtimes.get(threadId);
     if (existing) {
-      return Promise.resolve(existing);
+      return existing.parseError === null ? Promise.resolve(existing) : retryFailedRead(existing);
     }
     const inFlight = loadingRuntimes.get(threadId);
     if (inFlight) {
@@ -1229,6 +1229,26 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       });
     loadingRuntimes.set(threadId, load);
     return load;
+  };
+
+  /**
+   * A thread marked `error` because a file could not be read is read again on
+   * its next touch, and works again once the file does. The fold needs no
+   * second pass: a log that could not be read never became a runtime. Of what
+   * only the small files hold, the fork's strategy and the binding are taken
+   * in; the head's restart marks are the boot reconcile's, which has passed.
+   */
+  const retryFailedRead = async (runtime: ThreadRuntime): Promise<ThreadRuntime> => {
+    if (store.rereadThread === undefined) return runtime;
+    const parseError = await store.rereadThread(runtime.id);
+    if (parseError === null && runtime.parseError !== null) {
+      const head = await store.loadHead(runtime.id).catch(() => null);
+      const binding = await store.loadBinding(runtime.id).catch(() => null);
+      runtime.forkStrategy ??= head?.forkStrategy;
+      runtime.binding ??= binding;
+    }
+    runtime.parseError = parseError;
+    return runtime;
   };
 
   /**
@@ -1402,6 +1422,8 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
 
   const buildRuntime = async (threadId: string, readOnly = false): Promise<ThreadRuntime> => {
     const foreign = readOnly ? await readForeignThread(threadId) : null;
+    // An earlier load may have left the store an error that only a second read clears.
+    if (!readOnly) await store.rereadThread?.(threadId);
     const loaded = foreign?.loaded ?? (await foldFromDisk(threadId));
     const state = loaded.state;
     const persistedHead = foreign !== null ? foreign.head : await store.loadHead(threadId).catch(() => null);

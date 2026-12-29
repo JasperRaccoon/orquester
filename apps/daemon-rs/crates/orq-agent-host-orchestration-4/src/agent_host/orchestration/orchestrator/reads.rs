@@ -346,7 +346,7 @@ impl Core {
         }
         // Up to date (a reconnect after a blip with nothing new): nothing to read. Not for a thread whose log did not fold cleanly: its replay answers a
         // snapshot, as the read below would.
-        if after_seq == seq && runtime.parse_error.is_none() {
+        if after_seq == seq && runtime.parse_error.borrow().is_none() {
             return Ok(Some(Vec::new()));
         }
         // `seq` is per thread and increments by one per event, so the head minus the cursor IS the row count. Checking it before the read keeps an oversized

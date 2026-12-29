@@ -91,7 +91,7 @@ impl Core {
         {
             return Ok(head);
         }
-        if let Some(parse_error) = &runtime.parse_error
+        if let Some(parse_error) = &*runtime.parse_error.borrow()
             && !runtime.deleted.get()
         {
             // The thread exists but its log could not be read: that thread alone is in error, and the message says why.

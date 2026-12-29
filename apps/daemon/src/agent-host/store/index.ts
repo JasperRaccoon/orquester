@@ -288,6 +288,11 @@ interface ThreadRuntime {
   /** Set when this thread's own directory failed to parse. */
   error: string | null;
   /**
+   * `error` says that a file could not be READ — not that its content is bad —
+   * so reading it again may clear it ({@link AgentThreadStore.rereadThread}).
+   */
+  readFailed: boolean;
+  /**
    * The end of the log could not be read or repaired, so it may be a torn
    * fragment and `seq` may not be the last one on disk. The next append settles
    * both first, or fails without writing: a batch glued onto a fragment, or one
@@ -313,6 +318,12 @@ interface ThreadRuntime {
 export interface AgentThreadStore extends ThreadStore {
   /** The parse message for a thread marked `error`, or null. */
   threadError(threadId: string): string | null;
+  /**
+   * Read a thread's head and log again when its error is a file that could not
+   * be read, and answer the error it is left with, or null. A thread in error
+   * for what its files hold is not read again. Never throws.
+   */
+  rereadThread(threadId: string): Promise<string | null>;
   /** Where an upload made before its thread exists is written. */
   pendingAttachmentsDir(): string;
   /**
@@ -543,6 +554,7 @@ export function createThreadStore(options: ThreadStoreOptions): AgentThreadStore
         queue: Promise.resolve(),
         raw: null,
         error: null,
+        readFailed: false,
         unsettledTail: false,
         replayCursors: null
       };
@@ -590,6 +602,7 @@ export function createThreadStore(options: ThreadStoreOptions): AgentThreadStore
       raw = await readFileOrNull(threadMetaPath(rootDir, threadId));
     } catch (error) {
       entry.error = `meta.json is unreadable: ${(error as Error).message}`;
+      entry.readFailed = true;
       return null;
     }
     if (raw === null) {
@@ -611,8 +624,19 @@ export function createThreadStore(options: ThreadStoreOptions): AgentThreadStore
     return head;
   }
 
+  /**
+   * Also the second read of an entry whose first one failed, which its caller
+   * runs on the thread's write queue. A head the entry holds by then is at
+   * least as new as the file.
+   */
   async function loadRuntime(threadId: string, entry: ThreadRuntime): Promise<ThreadRuntime> {
-    await readHeadInto(threadId, entry);
+    entry.error = null;
+    entry.readFailed = false;
+    entry.unsettledTail = false;
+    entry.replayCursors?.clear();
+    if (!loaded.has(threadId) || entry.head === null) {
+      await readHeadInto(threadId, entry);
+    }
 
     // A torn trailing fragment is a batch that never completed: `append`
     // writes a whole batch and fsyncs before it answers, so nobody was told
@@ -629,6 +653,7 @@ export function createThreadStore(options: ThreadStoreOptions): AgentThreadStore
     } catch (error) {
       entry.error ??= `events.ndjson could not be read or repaired: ${(error as Error).message}`;
       entry.logBytes = await fileSizeOrZero(eventsPath).catch(() => 0);
+      entry.readFailed = true;
       entry.unsettledTail = true;
     }
 
@@ -641,6 +666,7 @@ export function createThreadStore(options: ThreadStoreOptions): AgentThreadStore
         entry.error ??= "events.ndjson has a line that does not decode";
       }
     } catch (error) {
+      entry.readFailed = true;
       entry.unsettledTail = true;
       entry.error ??= `events.ndjson is unreadable: ${(error as Error).message}`;
     }
@@ -1860,6 +1886,20 @@ export function createThreadStore(options: ThreadStoreOptions): AgentThreadStore
 
     threadError(threadId: string): string | null {
       return threads.get(threadId)?.error ?? null;
+    },
+
+    async rereadThread(threadId: string): Promise<string | null> {
+      const entry = threads.get(threadId);
+      if (entry?.readFailed !== true) {
+        return entry?.error ?? null;
+      }
+      return enqueue(threadId, async () => {
+        // Deleted, or read again by an earlier caller, while this waited.
+        if (threads.get(threadId) === entry && loaded.has(threadId) && entry.readFailed) {
+          await loadRuntime(threadId, entry);
+        }
+        return entry.error;
+      });
     },
 
     pendingAttachmentsDir(): string {

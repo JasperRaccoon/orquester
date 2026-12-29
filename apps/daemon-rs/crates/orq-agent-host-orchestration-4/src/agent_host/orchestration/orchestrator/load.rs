@@ -81,7 +81,14 @@ impl Core {
             return Promise::resolved(Err(thread_not_owned(thread_id).into()));
         }
         if let Some(existing) = self.runtime(thread_id) {
-            return Promise::resolved(Ok(existing));
+            if existing.parse_error.borrow().is_none() {
+                return Promise::resolved(Ok(existing));
+            }
+            let core = self.clone();
+            return rt::spawn(async move {
+                core.retry_failed_read(&existing).await;
+                Ok(existing)
+            });
         }
         let in_flight = self.loading_runtimes.borrow().get(thread_id).cloned();
         if let Some(in_flight) = in_flight {
@@ -119,6 +126,26 @@ impl Core {
         }
         self.runtimes.borrow_mut().insert(thread_id.to_owned(), runtime.clone());
         Ok(runtime)
+    }
+
+    /// A thread marked `error` because a file could not be read is read again on its next touch, and works again once the file does. The fold
+    /// needs no second pass: a log that could not be read never became a runtime. Of what only the small files hold, the fork's strategy and the
+    /// binding are taken in; the head's restart marks are the boot reconcile's, which has passed.
+    async fn retry_failed_read(self: &Rc<Self>, runtime: &Rc<ThreadRuntime>) {
+        let parse_error = self.store.reread_thread(&runtime.id).await;
+        let recovered = parse_error.is_none() && runtime.parse_error.borrow().is_some();
+        if recovered {
+            let head = self.store.load_head(&runtime.id, LoadHeadOptions::default()).await.ok().flatten();
+            let binding = self.store.load_binding(&runtime.id).await.ok().flatten();
+            if runtime.fork_strategy.get().is_none() {
+                runtime.fork_strategy.set(head.and_then(|head| head.fork_strategy));
+            }
+            let mut held = runtime.binding.borrow_mut();
+            if held.is_none() {
+                *held = binding;
+            }
+        }
+        *runtime.parse_error.borrow_mut() = parse_error;
     }
 
     /// One thread's fold state, off disk: `state.json` plus the log's tail when the snapshot still matches the log, the whole log otherwise.
@@ -245,6 +272,8 @@ impl Core {
             let foreign = self.read_foreign_thread(thread_id).await?;
             (foreign.loaded, foreign.head, foreign.binding)
         } else {
+            // An earlier load may have left the store an error that only a second read clears.
+            self.store.reread_thread(thread_id).await;
             let loaded = self.fold_from_disk(thread_id).await?;
             let head = self.store.load_head(thread_id, LoadHeadOptions::default()).await.ok().flatten();
             let binding = self.store.load_binding(thread_id).await.ok().flatten();
@@ -284,7 +313,7 @@ impl Core {
             bound: RefCell::default(),
             watchdog: RefCell::default(),
             subscribers: RefCell::default(),
-            parse_error: self.store.thread_error(thread_id),
+            parse_error: RefCell::new(self.store.thread_error(thread_id)),
             launch: RefCell::new(launch.map(Rc::new)),
             history_pending: Cell::new(history_pending),
             history_buffer: RefCell::default(),

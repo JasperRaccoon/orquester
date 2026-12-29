@@ -284,9 +284,9 @@ impl Core {
         // 409 for any command against a thread in `error` except `/session/stop` and `/revert`: without that carve-out a wedged session is unrecoverable.
         // A new message is let through too, unless the log itself is unreadable: its send path restarts the errored session from the persisted cursor
         // (`ensure_session`), which is what "Send a new message to continue", the notice a restart that could not continue a turn writes, promises.
-        if (session.status == ThreadSessionStatus::Error || runtime.parse_error.is_some())
+        if (session.status == ThreadSessionStatus::Error || runtime.parse_error.borrow().is_some())
             && !COMMANDS_ALLOWED_IN_ERROR_STATE.contains(&name)
-            && !(name == AgentChatCommandName::Turn && runtime.parse_error.is_none())
+            && !(name == AgentChatCommandName::Turn && runtime.parse_error.borrow().is_none())
         {
             return Err(command_rejected("This thread's session is in an error state. Stop the session or rewind to continue.").into());
         }

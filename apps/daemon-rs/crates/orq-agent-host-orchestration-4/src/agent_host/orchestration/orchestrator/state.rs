@@ -197,7 +197,7 @@ pub(crate) struct ThreadRuntime {
     pub subscribers: RefCell<Vec<Rc<ThreadSubscription>>>,
     /// A thread directory that fails to parse marks **that thread** `error` with the parse message; it never affects another thread or host
     /// startup.
-    pub parse_error: Option<String>,
+    pub parse_error: RefCell<Option<String>>,
     /// A manual rename is NEVER overwritten by a provider retitle. A client `PUT` carries a `command_id`; a provider retitle is appended by
     /// ingestion without one, which is the discriminator.
     pub title_manual: Cell<bool>,

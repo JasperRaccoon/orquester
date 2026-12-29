@@ -23,6 +23,8 @@ use orq_api_agent_chat_13::api_pkg::agent_chat::{
     REDIRECT_COMPACT_REASON, RuntimeEvent, SUBAGENT_FEEDBACK_ATTACHMENTS_REASON, ThreadHistoryQuery, ThreadReadWindow, ThreadSearchQuery,
     ThreadSnapshotPayload, create_empty_thread_state, current_interaction_mode, decode_history_cursor, encode_history_cursor,
 };
+use orq_agent_host_store_1::agent_host::store::{ThreadStoreOptions, create_thread_store};
+use rt::fs::sync;
 use rt::testing::{TempDir, temp_dir};
 use rt::{Deferred, Error, Promise, Result};
 use sqlite::Database;
@@ -3862,4 +3864,44 @@ async fn a_replay_is_never_touched_by_the_opt_in() {
     assert_eq!(replay, read(&host, &id, Some(1)).await);
     assert!(host.orchestrator.agent_rows_frame("never-loaded", &["a".to_owned()]).is_none());
     stop(&host).await;
+}
+
+/// "takes messages again once ${file} can be read"
+#[rt::test]
+async fn takes_messages_again_once_a_file_can_be_read() {
+    for file in ["events.ndjson", "meta.json"] {
+        let root = temp_dir("orq-unreadable-");
+        let open = || create_thread_store(ThreadStoreOptions { root_dir: root.path().to_owned(), ..Default::default() });
+        let first_store = open();
+        let first = create_test_host_on(first_store.clone(), TestHostOptions::default());
+        let id = first.create_thread(TestThreadInput::default()).await.unwrap();
+        first.settle().await.unwrap();
+        first.stop().await.unwrap();
+        first_store.close();
+        let meta_path = format!("{}/threads/{id}/meta.json", root.path());
+        let mut meta: Value = serde_json::from_str(&sync::read_file_to_string(&meta_path).unwrap()).unwrap();
+        meta["forkStrategy"] = json!("native");
+        sync::write_file(&meta_path, meta.to_string()).unwrap();
+
+        // A directory in the file's place: every read of it fails, whoever runs the test.
+        let file_path = format!("{}/threads/{id}/{file}", root.path());
+        let aside = format!("{file_path}.aside");
+        sync::rename(&file_path, &aside).unwrap();
+        sync::mkdir(&file_path, Default::default()).unwrap();
+        let store = open();
+        let next = create_test_host_on(store.clone(), TestHostOptions::default());
+        let say = |input: &str| next.orchestrator.command(&id, orq_api_agent_chat_13::api_pkg::agent_chat::AgentChatCommandName::Turn, json!({ "commandId": cmd(), "input": input }));
+        say("too early").await.unwrap_err();
+        sync::rmdir(&file_path).unwrap();
+        sync::rename(&aside, &file_path).unwrap();
+
+        say("hello again").await.unwrap();
+        next.settle().await.unwrap();
+        assert_eq!(last_turn(&next.adapter)["input"], "hello again", "{file}");
+        assert_eq!(store.thread_error(&id), None, "{file}");
+        let head = store.load_head(&id, Default::default()).await.unwrap().unwrap();
+        assert_eq!(rt::json::to_value(&head)["forkStrategy"], "native", "what only meta.json holds is kept");
+        next.stop().await.unwrap();
+        store.close();
+    }
 }
