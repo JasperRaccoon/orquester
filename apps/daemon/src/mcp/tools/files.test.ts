@@ -8,7 +8,7 @@ import { boxPathMapFor, hostToBoxPath } from "@orquester/api";
 import { FsSandboxError } from "@orquester/config/fs";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import type { AnyOrquesterTool, CallContext, ThreadCaller } from "../catalog/contract.ts";
-import { testCaller } from "../catalog/approval-double.ts";
+import { externalContext, testCaller } from "../catalog/approval-double.ts";
 import { executeToolCall } from "../executor.ts";
 import { DEFAULT_READ_BYTES,FsTools,MAX_READ_BYTES } from "../fs-tools.ts";
 import { FakeDaemonApi } from "../testing.ts";
@@ -27,7 +27,7 @@ interface Ctx { api: FsApi; caller: CallContext["caller"] }
 
 /** `read_file` as the executor runs it: arguments parsed (defaults applied), then `run`. */
 async function call(ctx: Ctx, args: Record<string, unknown>): Promise<Record<string, any>> {
-  return (await readFile.run(z.object(readFile.input).strict().parse(args), { api: ctx.api, signal: new AbortController().signal, now: () => 0, caller: ctx.caller, turn: { interactionMode: "default", provenance: (_o, t) => t } })) as Record<string, any>;
+  return (await readFile.run(z.object(readFile.input).strict().parse(args), { ...externalContext(ctx), caller: ctx.caller })) as Record<string, any>;
 }
 
 async function harness(t: { after: (fn: () => Promise<void>) => void }) {
@@ -205,5 +205,5 @@ test("read_file for an external caller keeps the sandbox rule only: relative to 
   assert.equal((await call(ctx, { path: "root.txt" })).text, "at the sandbox root");
   await assert.rejects(call(ctx, { path: "../escape.txt" }), FsSandboxError);
   // Without the DaemonApi file reads (a bare double) the tool says so instead of reaching for the disk itself.
-  await assert.rejects(readFile.run({ path: "root.txt", offset: 0, maxBytes: 10 }, { api: new FakeDaemonApi(), signal: new AbortController().signal, now: () => 0, caller: { kind: "external" }, turn: { interactionMode: "default", provenance: (_o, t2) => t2 } }), (e: { code: string }) => e.code === "UNAVAILABLE");
+  await assert.rejects(readFile.run({ path: "root.txt", offset: 0, maxBytes: 10 }, externalContext({ api: new FakeDaemonApi() })), (e: { code: string }) => e.code === "UNAVAILABLE");
 });

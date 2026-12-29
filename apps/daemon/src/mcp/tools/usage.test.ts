@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { z } from "zod";
 import type { ThreadItem, Turn } from "@orquester/api/agent-chat";
 import type { AnyOrquesterTool, CallContext } from "../catalog/contract.ts";
-import { testCaller } from "../catalog/approval-double.ts";
+import { externalContext, testCaller } from "../catalog/approval-double.ts";
 import { chatSummary, head, snapshot, turn } from "../fixtures.ts";
 import { FakeDaemonApi } from "../testing.ts";
 import { costView } from "../usage-view.ts";
@@ -11,11 +11,10 @@ import { usageFamily } from "./usage.ts";
 
 const getUsage: AnyOrquesterTool = usageFamily.find((t) => t.name === "get_usage")!;
 const NOW = Date.parse("2026-09-22T12:00:00.000Z");
-const external: CallContext["caller"] = { kind: "external" };
 const chat = testCaller({ runtimeMode: "auto" });
 /** The arguments as the executor hands them to `run`: parsed, defaults applied. */
-const run = async (api: FakeDaemonApi, args: Record<string, unknown>, caller: CallContext["caller"] = external) =>
-  (await getUsage.run(z.object(getUsage.input).strict().parse(args), { api, signal: new AbortController().signal, now: () => NOW, caller, turn: { interactionMode: "default", provenance: (_o, t) => t } })) as Record<string, any>;
+const run = async (api: FakeDaemonApi, args: Record<string, unknown>, caller: CallContext["caller"] = { kind: "external" }, now = NOW) =>
+  (await getUsage.run(z.object(getUsage.input).strict().parse(args), { ...externalContext({ api, now: () => now }), caller })) as Record<string, any>;
 /** A result's size as ok() counts it (result.ts): its JSON, in UTF-8 bytes. */
 const bytes = (value: unknown): number => Buffer.byteLength(JSON.stringify(value), "utf8");
 const dayOf = (k: number) => new Date(Date.UTC(2026, 8, 22 - k)).toISOString().slice(0, 10); // k days before today
@@ -101,7 +100,7 @@ test("get_usage cost by week extends the window back to the Monday of its first 
     row("2026-10-15", 1), row("2026-10-12", 2), row("2026-10-09", 4), row("2026-10-05", 8), row("2026-10-04", 16)
   ] } });
   const at = Date.parse("2026-10-15T12:00:00.000Z");
-  const cost = async (args: Record<string, unknown>) => ((await getUsage.run(z.object(getUsage.input).strict().parse(args), { api, signal: new AbortController().signal, now: () => at, caller: external, turn: { interactionMode: "default", provenance: (_o, t) => t } })) as Record<string, any>).cost;
+  const cost = async (args: Record<string, unknown>) => (await run(api, args, undefined, at)).cost;
   const weekly = await cost({ include: ["cost"], bucket: "week", days: 7 });
   // Seven days back is Friday 2026-10-09; its week began Monday 2026-10-05, so W41 is counted whole.
   assert.equal(weekly.since, "2026-10-05");
@@ -147,7 +146,7 @@ test("get_usage cost counts Grok and OpenCode from Orquester's own chats (their 
       return { status: 200, body: { agent, scope: "orquester-chats", asOf: "2026-10-15T11:00:00.000Z", rows: chatRows[agent] } };
     });
   const at = Date.parse("2026-10-15T12:00:00.000Z");
-  const cost = async (args: Record<string, unknown>) => ((await getUsage.run(z.object(getUsage.input).strict().parse(args), { api, signal: new AbortController().signal, now: () => at, caller: external, turn: { interactionMode: "default", provenance: (_o, t) => t } })) as Record<string, any>).cost;
+  const cost = async (args: Record<string, unknown>) => (await run(api, args, undefined, at)).cost;
   // Ten days back from Thursday the 15th is Tuesday the 6th: weeks W41 (from Monday the 5th) and W42; the 1st is outside.
   const weekly = await cost({ include: ["cost"], bucket: "week", days: 10 });
   assert.deepEqual(weekly.byWeek, [{ week: "2026-W41", from: "2026-10-05", usd: 2.5 }, { week: "2026-W42", from: "2026-10-12", usd: 2 }]);
