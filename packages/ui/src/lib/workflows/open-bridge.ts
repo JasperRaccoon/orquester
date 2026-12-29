@@ -14,10 +14,7 @@ const listeners = listenerSet<[target: WorkflowRunTarget]>();
 
 /** Ask the mounted workflows UI to open a run. `false` when nothing is listening (a no-op). */
 export function openWorkflowRun(target: WorkflowRunTarget): boolean {
-  if (listeners.size === 0) return false;
-  const copy = { workflowId: target.workflowId, runId: target.runId, nodeId: target.nodeId };
-  listeners.emit(copy);
-  return true;
+  return listeners.emit({ workflowId: target.workflowId, runId: target.runId, nodeId: target.nodeId });
 }
 
 /** The workflows UI subscribes; returns the unsubscribe function. */

@@ -1,4 +1,4 @@
-/** The listeners of a module-level store. `emit` runs those present when it starts, so a listener may unsubscribe. */
+/** The listeners of a module-level store. `emit` runs those present when it starts, so a listener may unsubscribe; `false` when there are none. */
 export function listenerSet<Args extends unknown[] = []>() {
   const listeners = new Set<(...args: Args) => void>();
   return {
@@ -8,8 +8,10 @@ export function listenerSet<Args extends unknown[] = []>() {
         listeners.delete(listener);
       };
     },
-    emit: (...args: Args): void => {
-      for (const listener of [...listeners]) listener(...args);
+    emit: (...args: Args): boolean => {
+      const present = [...listeners];
+      for (const listener of present) listener(...args);
+      return present.length > 0;
     },
     get size(): number {
       return listeners.size;

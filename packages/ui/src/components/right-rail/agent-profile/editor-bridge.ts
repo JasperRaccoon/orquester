@@ -26,17 +26,10 @@ const listeners = listenerSet<[request: AgentProfileEditorRequest]>();
 const savedListeners = listenerSet<[saved: AgentProfileEditorSaved]>();
 
 /** Ask the mounted editor to open; `false` when no editor host is mounted. */
-export function openAgentProfileEditor(request: AgentProfileEditorRequest): boolean {
-  if (listeners.size === 0) return false;
-  listeners.emit(request);
-  return true;
-}
+export const openAgentProfileEditor = listeners.emit;
 
 /** Editor hosts subscribe; returns the unsubscribe. */
 export const subscribeAgentProfileEditor = listeners.subscribe;
 
-export function notifyAgentProfileEditorSaved(saved: AgentProfileEditorSaved): void {
-  savedListeners.emit(saved);
-}
-
+export const notifyAgentProfileEditorSaved = savedListeners.emit;
 export const subscribeAgentProfileEditorSaved = savedListeners.subscribe;

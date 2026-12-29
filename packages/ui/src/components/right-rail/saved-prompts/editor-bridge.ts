@@ -36,11 +36,7 @@ const listeners = listenerSet<[request: SavedPromptEditorRequest]>();
  * Ask the mounted editor to open. `false` when no editor host is mounted, so
  * the caller can say it is unavailable.
  */
-export function openSavedPromptEditor(request: SavedPromptEditorRequest): boolean {
-  if (listeners.size === 0) return false;
-  listeners.emit(request);
-  return true;
-}
+export const openSavedPromptEditor = listeners.emit;
 
 /** The editor host subscribes; returns the unsubscribe function. */
 export const subscribeSavedPromptEditor = listeners.subscribe;
@@ -48,9 +44,7 @@ export const subscribeSavedPromptEditor = listeners.subscribe;
 const savedListeners = listenerSet<[prompt: SavedPrompt]>();
 
 /** The editor saved `prompt` (created or edited) — the Saved prompts panel reveals it. */
-export function notifySavedPromptSaved(prompt: SavedPrompt): void {
-  savedListeners.emit(prompt);
-}
+export const notifySavedPromptSaved = savedListeners.emit;
 
 /** The panel subscribes; returns the unsubscribe function. */
 export const subscribeSavedPromptSaved = savedListeners.subscribe;
