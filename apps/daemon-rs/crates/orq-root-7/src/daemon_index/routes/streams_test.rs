@@ -130,6 +130,7 @@ async fn an_event_reaches_the_stream_until_its_session_is_revoked() {
     h.app.close().await.unwrap();
 }
 
+/// Also "a frame that is no object on the browser socket is ignored" (websocket-plugin.test.ts).
 #[rt::test]
 async fn a_browser_client_gets_frames_and_drives_its_tab_until_revoked() {
     let tab = Rc::new(OneTab::default());
@@ -146,7 +147,9 @@ async fn a_browser_client_gets_frames_and_drives_its_tab_until_revoked() {
     assert!(binary);
     assert_eq!((frame[0], &frame[1..37], &frame[37..]), (1, TAB.as_bytes(), &b"jpeg"[..]));
 
-    client.send("not json").unwrap();
+    for ignored in ["not json", "null", "1"] {
+        client.send(ignored).unwrap();
+    }
     client.send(json::stringify(&json!({ "t": "pointer", "id": TAB, "kind": "down", "x": 1.5, "y": 2, "button": "left", "modifiers": 0, "clickCount": 1 }))).unwrap();
     client.send(r#"{"t":"ping"}"#).unwrap();
     assert_eq!(next_json(&client).await, json!({ "t": "pong" }));
