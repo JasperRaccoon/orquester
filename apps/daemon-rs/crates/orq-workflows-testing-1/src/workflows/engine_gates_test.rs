@@ -200,7 +200,7 @@ async fn a_runs_keys_stand_in_the_order_the_engine_sets_them() {
     let looped = "startedBy,startedAt,projectPath,gates,gateNotices,loopCounters,parkedMs";
     let waits = "current,parked,parkedSince,pendingGates,pendingPersonGates";
     assert_eq!(settled().await, format!("{looped},{waits}"));
-    h.engine.stop().await;
+    h.engine.stop().await.unwrap();
     h = e.boot(execs![]);
     h.engine.resume().await.unwrap();
     assert_eq!(settled().await, format!("{looped},{waits}"), "restarted");

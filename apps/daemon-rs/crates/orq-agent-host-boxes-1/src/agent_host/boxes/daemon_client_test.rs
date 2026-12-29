@@ -54,7 +54,7 @@ impl FakeDaemon {
 }
 
 fn answer_json(response: &ServerResponse, status: i64, body: Value) {
-    response.write_head(status, [("content-type", "application/json")]);
+    response.write_head(status, [("content-type", "application/json")]).unwrap();
     response.end_with(body.to_string());
 }
 
@@ -164,7 +164,7 @@ async fn a_call_that_cannot_be_answered_says_why() {
     let fake = FakeDaemon::start(|seen, response| match seen.body["accountId"].as_str() {
         Some("large") => answer_json(response, 200, json!({ "accessToken": "x".repeat(MAX_RESPONSE_BYTES) })),
         Some("broken") => {
-            response.write_head(200, [("content-length", "100")]);
+            response.write_head(200, [("content-length", "100")]).unwrap();
             let far = response.clone();
             response.write_cb("{", move |_| far.destroy());
         }
