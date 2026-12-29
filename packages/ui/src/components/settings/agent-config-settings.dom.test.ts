@@ -8,13 +8,13 @@ import assert from "node:assert/strict";
 import { afterEach, before, beforeEach, describe, it, mock } from "node:test";
 import { createElement } from "react";
 import type { Root } from "react-dom/client";
-import type { AgentProfileAgentId, AgentProfileSnapshot, ProfileImportScanResponse, ProfileItem } from "@orquester/api";
+import type { AgentProfileAgentId, AgentProfileSnapshot, ProfileImportScanResponse, ProfileItem, ProfileItemDraft } from "@orquester/api";
 
 import { OrquesterProvider } from "../../context/orquester-context";
 import type { ApiClient } from "../../lib/api-client";
 import { useAppStore } from "../../store/app";
 import { openAgentProfileEditor } from "../right-rail/agent-profile/editor-bridge";
-import { buttonNamed, installDom, matchMediaStub, settle, type } from "../../testing/dom";
+import { buttonNamed, click, installDom, matchMediaStub, settle, type } from "../../testing/dom";
 
 // Loaded once the DOM globals exist: react-dom decides at load time which DOM events it can use
 // (the editor's text fields need the `input` event).
@@ -50,7 +50,17 @@ function snapshot(agent: AgentProfileAgentId): AgentProfileSnapshot {
 /** Answers the Git scan in flight. */
 let answerGitScan: (scan: ProfileImportScanResponse) => void;
 
+/** What the editor saved. */
+let saved: ProfileItemDraft | undefined;
+
 const fakeApi = {
+  getAgentProfileItem: async () => ({
+    item: mcp, kind: "mcp", mcp: { name: "jira", transport: "stdio", command: "jira-mcp", advanced: { startup_timeout_sec: 45, tool_timeout_sec: 60 } }
+  }),
+  updateAgentProfileItem: async (agent: AgentProfileAgentId, id: string, { draft }: { draft: ProfileItemDraft }) => {
+    saved = draft;
+    return { itemIds: [id], notes: [], snapshot: snapshot(agent) };
+  },
   scanAgentProfileGitImport: () => new Promise<ProfileImportScanResponse>((resolve) => (answerGitScan = resolve)),
   getAgentProfileOverview: async () => ({
     agents: (["claude", "codex", "grok", "opencode"] as const).map((agent) => ({ agent, installed: agent === "claude", counts: {} }))
@@ -182,6 +192,20 @@ describe("Settings → Agent config", () => {
     await act(async () => old!.click());
     assert.ok(!buttonNamed("Keep both"), "nothing left to replace");
     assert.ok(buttonNamed("Import 1"), "the rest can still be imported");
+  });
+
+  it("clearing an advanced field of a server on disk saves it as null", async () => {
+    await open("agent-config");
+    await act(async () => void openAgentProfileEditor({ mode: "edit", agent: "grok", itemId: "mcp:jira" }));
+    await settle();
+    const [startup] = document.querySelectorAll<HTMLInputElement>('[role="dialog"] input[inputmode="decimal"]');
+    assert.equal(startup!.value, "45");
+    await type(startup, "");
+    await click(buttonNamed("Save"));
+    assert.deepEqual(saved, {
+      kind: "mcp",
+      mcp: { name: "jira", transport: "stdio", command: "jira-mcp", advanced: { startup_timeout_sec: null, tool_timeout_sec: 60 } }
+    });
   });
 
   it("opens the editor over Settings; Escape closes the editor and leaves Settings open", async () => {
