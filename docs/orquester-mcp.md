@@ -1456,7 +1456,7 @@ prompts), and a prompt is always listed in its own folder, whatever its stored k
 the right rail's; it never decides what is the chat's own project. For the gate a project prompt
 belongs to `projectPath`, the checkout that first saved it (validated by the daemon at create; a
 create stamps the project it is made in, by default the chat's own), and that project is
-classified against the chat as in §5.2: a sibling checkout of the same repository is another
+classified against the chat like any other: a sibling checkout of the same repository is another
 project of the same workspace (a card below Full access for an Act), a checkout in another
 workspace is another workspace. A first checkout that is no project any more cannot be classified:
 editing its prompt is a boundary card naming it in every mode, never grantable (Admin: never

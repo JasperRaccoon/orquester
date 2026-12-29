@@ -98,7 +98,7 @@ rt-process is committed (b64c2fbc) and re-exported by `rt` as `rt::{process, net
 - `{integersAsBigInt: false}` is `ParseOptions { integers_as_big_int: IntegersAsBigInt::Never, ..Default::default() }`.
 - `parseDocument(text).cst` is `parse_document(text)?.cst()`. `node.key_path()` replaces `block.key.item.value`, and lines and columns are `i64` in UTF-16 units.
 - `Node` and `TomlDocument` are not `Send`, so do not hold them across an await.
-- `parse` keeps the TOML date classes; `TomlDocument::to_js_object` returns plain dates, as in JS.
+- `parse` keeps the TOML date classes.
 - More than 256 nested inline containers or 1000 key segments fails with `RangeError: Maximum call stack size exceeded`. Node only fails at deeper nesting.
 - The package's `console.warn` messages go to stderr.
 

@@ -710,8 +710,7 @@ writes no `task.completed`, which would settle the new run, and that run ends at
 ## 20. A collab child's calls are its own rows, and a command's completion keeps its output — read from the bindings, not captured
 
 **Not captured.** No file in this set spawns a collab child, and no command in it printed more than
-a few bytes. This is read from the generated bindings (`_generated/protocol/v2/`, 0.154.0), for plan
-`2026-09-24-follow-ups-adapters-output-composer-history`.
+a few bytes. This is read from the generated bindings (`_generated/protocol/v2/`, 0.154.0).
 
 - A child's items arrive on the parent's connection under the child's `threadId`: `item/started` and
   `item/completed` (`{item, threadId, turnId, …}`), `item/commandExecution/outputDelta` and
