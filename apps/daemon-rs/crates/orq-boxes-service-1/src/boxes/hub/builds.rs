@@ -7,10 +7,11 @@ use super::hub::BoxHubLogger;
 use async_trait::async_trait;
 use indexmap::IndexMap;
 use orq_api_5::api_pkg::BOX_AGENT_PLATFORMS;
+use orq_boxes_sync_1::boxes::sync::host_fs::sha256_file;
 use orq_config_3::config_pkg::box_agent_builds_dir;
-use rt::fs::{MkdirOptions, ReadStreamOptions, create_read_stream};
+use rt::fs::MkdirOptions;
 use rt::process::{SpawnOptions, Stdio, node_path, spawn};
-use rt::{Deferred, Error, Promise, Result, crypto, json, str16};
+use rt::{Deferred, Error, Promise, Result, json, str16};
 use serde_json::Value;
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
@@ -66,24 +67,7 @@ pub trait BoxAgentBuilds {
 #[derive(Clone, Default)]
 pub struct BoxAgentBuildsOptions {
     pub appdir: String,
-    /// Directories searched for `manifest.json`, in order (default: box-agent dist, then the appdir cache).
-    pub dirs: Option<Vec<String>>,
-    /// Build into the appdir cache when no manifest exists (default true).
-    pub auto_build: Option<bool>,
     pub logger: Option<Rc<dyn BoxHubLogger>>,
-}
-
-async fn sha256_file(path: &str) -> Result<String> {
-    let done = Deferred::new();
-    let hash = Rc::new(RefCell::new(crypto::sha256()));
-    let stream = create_read_stream(path, ReadStreamOptions::default());
-    let updating = hash.clone();
-    stream.on_data(move |chunk| updating.borrow_mut().push(chunk));
-    let failed = done.clone();
-    stream.on_error(move |error| _ = failed.reject(error.clone()));
-    let ended = done.clone();
-    stream.on_end(move || _ = ended.resolve(Ok(hash.borrow().clone().digest_hex())));
-    done.promise().await
 }
 
 /// The size and mtime a file had when its hash matched its manifest; re-hashed when it changes.
@@ -96,8 +80,8 @@ struct Verified {
 struct ManifestBuilds {
     this: Weak<ManifestBuilds>,
     cache_dir: String,
-    dirs: Vec<String>,
-    auto_build: bool,
+    /// Searched for `manifest.json`, in order.
+    dirs: [String; 2],
     logger: Option<Rc<dyn BoxHubLogger>>,
     verified: RefCell<IndexMap<String, Verified>>,
     building: RefCell<Option<Promise<Result<()>>>>,
@@ -107,12 +91,11 @@ struct ManifestBuilds {
 /// The builds of a manifest directory.
 pub fn create_box_agent_builds(options: BoxAgentBuildsOptions) -> Rc<dyn BoxAgentBuilds> {
     let cache_dir = box_agent_builds_dir(&options.appdir);
-    let dirs = options.dirs.unwrap_or_else(|| vec![rt::path::join(&[&box_agent_source_dir(), "dist"]), cache_dir.clone()]);
+    let dirs = [rt::path::join(&[&box_agent_source_dir(), "dist"]), cache_dir.clone()];
     Rc::new_cyclic(|this| ManifestBuilds {
         this: this.clone(),
         cache_dir,
         dirs,
-        auto_build: options.auto_build.unwrap_or(true),
         logger: options.logger,
         verified: RefCell::default(),
         building: RefCell::default(),
@@ -187,7 +170,7 @@ impl ManifestBuilds {
 
     async fn manifest(&self) -> Option<(String, Manifest)> {
         let found = self.find_manifest().await;
-        if found.is_some() || !self.auto_build || self.build_failed.get() {
+        if found.is_some() || self.build_failed.get() {
             return found;
         }
         if let Err(error) = self.build().await {

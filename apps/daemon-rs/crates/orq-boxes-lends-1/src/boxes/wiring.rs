@@ -811,7 +811,7 @@ pub fn create_daemon_boxes(deps: DaemonBoxesDeps) -> Rc<DaemonBoxes> {
     let log = BoxesLog(deps.logger.clone());
     let hub_logger: Rc<dyn BoxHubLogger> = Rc::new(log.clone());
     let line_logger: Rc<dyn Logger> = Rc::new(log.clone());
-    let builds = create_box_agent_builds(BoxAgentBuildsOptions { appdir: deps.base_dir.clone(), logger: Some(hub_logger.clone()), ..Default::default() });
+    let builds = create_box_agent_builds(BoxAgentBuildsOptions { appdir: deps.base_dir.clone(), logger: Some(hub_logger.clone()) });
     let gui = create_box_gui_installer(BoxGuiInstallerDeps { logger: Some(hub_logger.clone()) });
 
     let built = ServiceRef::default();
