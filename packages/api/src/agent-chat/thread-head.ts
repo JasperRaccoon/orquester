@@ -249,11 +249,11 @@ export function assistantTextForTurn(items: readonly ThreadItem[], turnId: strin
 }
 
 /**
- * `text` in at most `maxChars` code points (never splitting one) — the MCP's `capText` rule, so a
- * reply cut here and cut again there by a smaller cap reads as one cut by the smaller cap alone.
+ * `text` in at most `maxChars` code points (never splitting one). The MCP cuts its results with it
+ * too, so a reply cut here and again there by a smaller cap reads as cut by the smaller cap alone.
  */
-function capCodePoints(text: string, maxChars: number): { text: string; truncated: boolean } {
-  if (text.length <= maxChars) return { text, truncated: false };
+export function capCodePoints(text: string, maxChars: number): { text: string; truncated: boolean } {
+  if (text.length <= maxChars) return { text, truncated: false }; // never more code points than UTF-16 units
   let chars = 0;
   let end = 0;
   for (const char of text) {

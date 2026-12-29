@@ -1,5 +1,5 @@
 import type { z } from "zod";
-import { utf8SequenceLength } from "@orquester/api/agent-chat";
+import { capCodePoints as capText, utf8SequenceLength } from "@orquester/api/agent-chat";
 import { FsSandboxError } from "@orquester/config/fs";
 import { ToolError } from "./errors.ts";
 
@@ -8,18 +8,7 @@ export const MAX_RESULT_BYTES = 60_000;
 
 type TextContent = { type: "text"; text: string };
 
-/** Cut `text` to at most `maxChars` characters, counted and cut in code points so a surrogate pair never splits. */
-export function capText(text: string, maxChars: number): { text: string; truncated: boolean } {
-  if (text.length <= maxChars) return { text, truncated: false }; // never more code points than UTF-16 units
-  let chars = 0;
-  let end = 0;
-  for (const char of text) {
-    if (chars >= maxChars) return { text: text.slice(0, end), truncated: true };
-    chars += 1;
-    end += char.length;
-  }
-  return { text, truncated: false };
-}
+export { capText };
 
 /** `text` in at most `max` code points, ending in "…" when cut. */
 export function clipText(text: string, max: number): string {
