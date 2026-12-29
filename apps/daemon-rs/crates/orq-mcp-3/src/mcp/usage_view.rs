@@ -426,13 +426,6 @@ fn price_turn(model: &str, tokens: SliceTokens, writes_one_hour: bool) -> Option
     Some(parts.input + parts.output + parts.cache)
 }
 
-/// [`session_usage_view`]'s options.
-#[derive(Clone, Copy, Default)]
-pub struct SessionUsageViewOptions<'a> {
-    /// A model slug as the provider catalogue resolves it (`opus` → the `claude-…` id it runs). Default: the slug itself.
-    pub resolve_model: Option<&'a dyn Fn(&str) -> String>,
-}
-
 /// One chat session's token usage and cost (get_usage `session`): the per-turn `token_usage` of the turns its snapshot holds, summed
 /// (`turnsCounted`; `partial` when older turns lie outside the snapshot's window). Reads its `head`, `turns`, `history` and `items`.
 ///
@@ -441,14 +434,14 @@ pub struct SessionUsageViewOptions<'a> {
 ///   `total_cost_usd` is the CLI result's, which is CUMULATIVE per CLI process (fixture 11: 0.0348 then 0.0455 in one process, 0.0109
 ///   after a resume): summing it overstates, so it is never used. Claude Code writes the conversation's prompt cache with the 1-hour
 ///   TTL (every result frame of fixtures 11, 12, 17, 19), so cache writes are priced at that rate. The model is the turn's (else the
-///   head's) slug through `resolve_model`.
+///   head's) slug through `resolve_model`, as the provider catalogue resolves it (`opus` → the `claude-…` id it runs).
 /// - **Other agents** (OpenCode, Grok report a per-turn cost): the provider's `total_cost_usd` where reported, else the estimate
 ///   (Codex reports tokens only).
 ///
 /// `costSource`: `reported`, `estimated` or `mixed`. A turn neither reported nor priceable counts in `unpricedTurns` and adds $0;
 /// with no priced turn `costUsd` is null. `mainAgentOnly: true` always: turn usage is the main agent's, so `turnsWithSubagents` and
 /// `compactions` (settled conversation compactions in the snapshot) say where the totals and the estimate are a floor.
-pub fn session_usage_view(snapshot: &ThreadSnapshotPayload, opts: SessionUsageViewOptions<'_>) -> Map<String, Value> {
+pub fn session_usage_view(snapshot: &ThreadSnapshotPayload, resolve_model: &dyn Fn(&str) -> String) -> Map<String, Value> {
     let head = &snapshot.head;
     let claude = head.adapter == AgentAdapterId::Claude;
     let (mut input_tokens, mut output_tokens, mut cached_input_tokens, mut cache_creation_tokens, mut reasoning_tokens) = (0, 0, 0, 0, 0);
@@ -483,9 +476,8 @@ pub fn session_usage_view(snapshot: &ThreadSnapshotPayload, opts: SessionUsageVi
         }
         // `input_tokens` holds the cached and cache-written tokens too (the adapters' convention): the fresh rest bills as input.
         let slug = json::non_empty(turn.model.as_deref()).unwrap_or(&head.model_selection.model);
-        let model = opts.resolve_model.map_or_else(|| slug.to_owned(), |resolve| resolve(slug));
         let tokens = SliceTokens { input: (input - cached - written).max(0), output, cache_read: cached, cache_write: written, cache_write1h: 0 };
-        if let Some(cost) = price_turn(&model, tokens, claude) {
+        if let Some(cost) = price_turn(&resolve_model(slug), tokens, claude) {
             estimated += cost;
             estimated_turns += 1;
         } else {

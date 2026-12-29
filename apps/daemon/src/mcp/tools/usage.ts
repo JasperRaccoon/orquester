@@ -63,7 +63,6 @@ const getUsage = defineTool({
     return { projects: project ? [project.canonical] : [], sessions: [args.sessionId], reads: "metadata", writes: false, causesTurnIn: [] };
   },
   annotations: READ_ONLY,
-  resultKind: "json",
   async run(args, { api, now, caller }) {
     assertArgs(args);
     const wanted = includes(args);
@@ -89,7 +88,7 @@ const getUsage = defineTool({
     if (wanted.has("session") && args.sessionId !== undefined) {
       await requireChatSession(api, args.sessionId);
       const snapshot = await readThread(api, args.sessionId);
-      result.session = sessionUsageView(snapshot, { resolveModel: await modelResolver(api, snapshot.head.adapter) });
+      result.session = sessionUsageView(snapshot, await modelResolver(api, snapshot.head.adapter));
     }
     return result;
   }
