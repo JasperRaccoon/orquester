@@ -8,6 +8,7 @@ import assert from "node:assert/strict";
 import { afterEach, before, beforeEach, describe, it, mock } from "node:test";
 import { createElement } from "react";
 import type { Root } from "react-dom/client";
+import { EPHEMERAL_VMS_PLUGIN_ID } from "@orquester/api";
 import type { AgentProfileAgentId, AgentProfileSnapshot, ProfileImportScanResponse, ProfileItem, ProfileItemDraft } from "@orquester/api";
 
 import { OrquesterProvider } from "../../context/orquester-context";
@@ -255,6 +256,27 @@ describe("Settings → Agent config", () => {
     assert.match(shown(), /review/);
     await open("agent-config", replaced);
     assert.match(shown(), /review/);
+  });
+
+  it("the Run in box switch of an MCP server stays usable through a reconnect", async () => {
+    const boxes = {
+      ...fakeApi,
+      getBoxMcpRunInBox: async () => ({ servers: [{ agent: "claude", name: "jira", runInBox: true }] })
+    } as unknown as ApiClient;
+    const replaced = { ...boxes, getBoxMcpRunInBox: () => new Promise<never>(() => undefined) } as unknown as ApiClient;
+    const runInBox = () =>
+      [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] [role="switch"]')].find((node) =>
+        `${node.getAttribute("aria-label")} ${node.closest("label, div")?.textContent}`.includes("Run in box")
+      )!;
+    useAppStore.setState({ plugins: [{ id: EPHEMERAL_VMS_PLUGIN_ID, scope: "global", enabled: true }] } as never);
+
+    await open("agent-config", boxes);
+    await act(async () => void openAgentProfileEditor({ mode: "edit", agent: "claude", itemId: "mcp:jira" }));
+    await settle();
+    assert.equal(runInBox().getAttribute("aria-checked"), "true");
+    await open("agent-config", replaced);
+    assert.equal(runInBox().disabled, false);
+    assert.equal(runInBox().getAttribute("aria-checked"), "true");
   });
 
   it("opens the editor over Settings; Escape closes the editor and leaves Settings open", async () => {

@@ -6,7 +6,7 @@
  * agent's own extra fields. The rules are `mcp.logic.ts`.
  */
 
-import React, { useCallback, useEffect, useId, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { KeyRound, Plus } from "lucide-react";
 
 import type { BoxMcpRunInBoxResponse, ProfileItemDetail } from "@orquester/api";
@@ -138,8 +138,12 @@ export const McpEditor: React.FC<{ detail?: McpDetail; onReload?: () => void }> 
 /** boxes: every Global server's "Run in box" setting, read once while the plugin is on. */
 function useGlobalRunInBox(api: ApiClient, enabled: boolean): { settings: BoxMcpRunInBoxResponse | null; error: string | null } {
   const [state, setState] = useState<{ settings: BoxMcpRunInBoxResponse | null; error: string | null }>({ settings: null, error: null });
+  const loadedRef = useRef<string | null>(null);
   useEffect(() => {
-    if (!enabled) return;
+    // The client is replaced on every reconnect: settings that were read stay, or a save would skip the switch.
+    if (enabled && loadedRef.current === api.connection.id) return undefined;
+    loadedRef.current = null;
+    if (!enabled) return undefined;
     const controller = new AbortController();
     setState({ settings: null, error: null });
     api
@@ -147,6 +151,7 @@ function useGlobalRunInBox(api: ApiClient, enabled: boolean): { settings: BoxMcp
       .then((raw: unknown) => {
         if (controller.signal.aborted) return;
         const settings = sanitizeBoxMcpRunInBoxResponse(raw);
+        if (settings) loadedRef.current = api.connection.id;
         setState(settings ? { settings, error: null } : { settings: null, error: "Couldn't read this setting: the daemon answered in an unexpected shape." });
       })
       .catch((error: unknown) => {
