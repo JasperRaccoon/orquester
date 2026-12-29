@@ -339,8 +339,8 @@ interface ProvisioningRun {
 
 async function readText(stream: Readable, max: number): Promise<string> {
   let text = "";
-  for await (const chunk of stream) {
-    text += typeof chunk === "string" ? chunk : (chunk as Buffer).toString("utf8");
+  for await (const chunk of stream.setEncoding("utf8")) {
+    text += chunk;
     if (text.length > max) {
       stream.destroy();
       return text.slice(0, max);

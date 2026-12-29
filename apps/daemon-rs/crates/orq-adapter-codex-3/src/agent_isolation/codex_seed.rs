@@ -102,9 +102,9 @@ async fn initialize_once(options: &SeedCodexHomeOptions) -> Result<()> {
     })?;
     let stderr = Rc::new(RefCell::new(String::new()));
     let tail = stderr.clone();
-    child.stderr.on_data(move |chunk| {
+    child.stderr.on_text(move |text| {
         let mut tail = tail.borrow_mut();
-        tail.push_str(&rt::stream::text(chunk));
+        tail.push_str(text);
         let kept = str16::slice_from(&tail, -STDERR_TAIL_BYTES).into_owned();
         *tail = kept;
     });

@@ -25,9 +25,9 @@ pub(super) async fn cli_output(options: SpawnProviderChildOptions, label: &str, 
         bytes.set(bytes.get() + chunk.len());
     });
     let err = stderr.clone();
-    child.stderr.on_data(move |chunk| {
+    child.stderr.on_text(move |text| {
         let mut err = err.borrow_mut();
-        err.push_str(&rt::stream::text(chunk));
+        err.push_str(text);
         let kept = str16::slice_from(&err, -2048).into_owned();
         *err = kept;
     });

@@ -561,8 +561,8 @@ export class BoxDeviceHost implements DeviceHost {
     let stderr = "";
     let exited: string | null = null;
     proc.stdout.resume();
-    proc.stderr.on("data", (chunk: Buffer | string) => {
-      stderr = (stderr + chunk.toString()).slice(-4000);
+    proc.stderr.setEncoding("utf8").on("data", (chunk: string) => {
+      stderr = (stderr + chunk).slice(-4000);
     });
     proc.once("exit", (code, sig) => {
       exited = `exit ${code ?? sig ?? "?"}`;
@@ -1311,7 +1311,7 @@ async function readSmallFile(link: BoxConnection, path: string): Promise<string 
   try {
     const stream = await link.readFile(path, { length: 256 * 1024 });
     let text = "";
-    for await (const chunk of stream) text += typeof chunk === "string" ? chunk : (chunk as Buffer).toString("utf8");
+    for await (const chunk of stream.setEncoding("utf8")) text += chunk;
     return text;
   } catch {
     return null;

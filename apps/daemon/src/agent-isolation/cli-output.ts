@@ -36,8 +36,8 @@ export async function cliOutput(options: {
     if (stdoutBytes < MAX_STDOUT_BYTES) stdout.push(chunk);
     stdoutBytes += chunk.length;
   });
-  child.stderr.on("data", (chunk: Buffer) => {
-    stderr = (stderr + chunk.toString("utf8")).slice(-2048);
+  child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
+    stderr = (stderr + chunk).slice(-2048);
   });
   let reason;
   try {

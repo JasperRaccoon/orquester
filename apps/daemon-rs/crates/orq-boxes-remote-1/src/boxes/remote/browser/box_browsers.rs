@@ -727,19 +727,18 @@ impl BoxBrowsers {
         let aborted = found.clone();
         let listener = signal.on_abort(move |_| _ = aborted.reject(cancelled()));
         let (announced, pending) = (found.clone(), RefCell::new(String::new()));
-        let data = stderr.on_data(move |chunk| {
+        let data = stderr.on_text(move |text| {
             if announced.is_settled() {
                 return;
             }
-            let text = rt::stream::text(chunk);
             {
                 let mut tail = tail.borrow_mut();
-                tail.push_str(&text);
+                tail.push_str(text);
                 let kept = str16::slice_from(&tail, -STDERR_TAIL_CHARS).into_owned();
                 *tail = kept;
             }
             let mut pending = pending.borrow_mut();
-            pending.push_str(&text);
+            pending.push_str(text);
             if let Some((lines, rest)) = pending.rsplit_once('\n') {
                 if let Some(endpoint) = lines.split('\n').find_map(parse_devtools_listening) {
                     announced.resolve(Ok(endpoint));

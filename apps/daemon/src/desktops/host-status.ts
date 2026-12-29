@@ -141,12 +141,12 @@ export function systemAptGet(): HostAptGet {
           timeout: APT_RUN_TIMEOUT_MS
         });
         let output = "";
-        const keep = (chunk: Buffer) => {
-          output = (output + chunk.toString("utf8")).slice(-16_384);
+        const keep = (chunk: string) => {
+          output = (output + chunk).slice(-16_384);
         };
         // A child that could not start for want of file descriptors has no streams, only its "error".
-        child.stdout?.on("data", keep);
-        child.stderr?.on("data", keep);
+        child.stdout?.setEncoding("utf8").on("data", keep);
+        child.stderr?.setEncoding("utf8").on("data", keep);
         child.on("error", (error) => resolve({ code: -1, output: `${output}${error.message}\n` }));
         child.on("close", (code) => resolve({ code: code ?? -1, output }));
       });

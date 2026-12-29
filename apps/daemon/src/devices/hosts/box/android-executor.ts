@@ -96,7 +96,7 @@ export function boxExecutor(link: () => BoxConnection): DeviceExecutor {
       try {
         const stream = await link().readFile(path, { length: 4 * 1024 * 1024 });
         let text = "";
-        for await (const chunk of stream) text += typeof chunk === "string" ? chunk : (chunk as Buffer).toString("utf8");
+        for await (const chunk of stream.setEncoding("utf8")) text += chunk;
         return text;
       } catch (error) {
         // The link may be back already: its loss is no answer about the file.

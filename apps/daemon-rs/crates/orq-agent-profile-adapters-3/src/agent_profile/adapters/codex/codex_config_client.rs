@@ -43,7 +43,7 @@ const CODEX_CONFIG_CALL_TIMEOUT_MS: i64 = 10_000;
 /// `plugin/install` clones and materializes a plugin: a longer deadline.
 pub const CODEX_PLUGIN_INSTALL_TIMEOUT_MS: i64 = 120_000;
 /// Bytes of stderr kept for an error message.
-const STDERR_TAIL_BYTES: i64 = 4096;
+const STDERR_TAIL_BYTES: usize = 4096;
 
 // --- Protocol subset (v2) ---
 //
@@ -617,16 +617,15 @@ impl From<CodexConfigClientOptions> for CodexAppServerClientOptions {
 #[derive(Default)]
 struct StderrTail {
     chunks: VecDeque<String>,
-    /// Can fall below zero, as in TS: bytes that are no UTF-8 are counted out longer than they came in.
-    bytes: i64,
+    bytes: usize,
 }
 impl StderrTail {
-    fn push(&mut self, chunk: &[u8]) {
-        self.chunks.push_back(String::from_utf8_lossy(chunk).into_owned());
-        self.bytes += chunk.len() as i64;
+    fn push(&mut self, chunk: &str) {
+        self.chunks.push_back(chunk.to_owned());
+        self.bytes += chunk.len();
         while self.bytes > STDERR_TAIL_BYTES && self.chunks.len() > 1 {
             let Some(dropped) = self.chunks.pop_front() else { return };
-            self.bytes -= dropped.len() as i64;
+            self.bytes -= dropped.len();
         }
     }
     fn text(&self) -> String {
@@ -721,7 +720,7 @@ impl CodexAppServerClient {
         })?;
         let stderr = Rc::new(RefCell::new(StderrTail::default()));
         let tail = stderr.clone();
-        child.stderr.on_data(move |chunk| tail.borrow_mut().push(chunk));
+        child.stderr.on_text(move |chunk| tail.borrow_mut().push(chunk));
         let peer = CodexPeer::new(CodexPeerOptions {
             stdin: child.stdin.clone(),
             stdout: child.stdout.clone(),

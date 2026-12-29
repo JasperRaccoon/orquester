@@ -68,6 +68,18 @@ impl Drop for Killed {
     }
 }
 
+/// reads a text file in chunks that split a character
+#[rt::test]
+async fn reads_a_text_file_in_chunks_that_split_a_character() {
+    let dir = rt::testing::temp_dir("orq-darwin-read-");
+    let link: Rc<dyn BoxConnection> = local_box_connection(LocalBoxConnectionOptions { box_id: Some("mac1".into()), ..Default::default() });
+    // Two-byte characters after a one-byte one: every chunk of an even size ends inside one.
+    let text = format!("a{}", "é".repeat(100_000));
+    let path = dir.write("log.txt", &text);
+    let read = box_darwin_executor(Rc::new(move || Ok(link.clone()))).read_text(&path).await.unwrap();
+    assert!(read.as_deref() == Some(text.as_str()));
+}
+
 /// starts a detached program in its own session without setsid
 #[rt::test]
 #[cfg_attr(target_os = "macos", ignore = "reads /proc")]

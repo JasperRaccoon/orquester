@@ -90,8 +90,8 @@ async function initializeOnce(options: SeedCodexHomeOptions): Promise<void> {
     cwd: options.codexHome
   });
   let stderr = "";
-  child.stderr.on("data", (chunk: Buffer) => {
-    stderr = (stderr + chunk.toString("utf8")).slice(-STDERR_TAIL_BYTES);
+  child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
+    stderr = (stderr + chunk).slice(-STDERR_TAIL_BYTES);
   });
   const peer = new CodexPeer({
     stdin: child.stdin,

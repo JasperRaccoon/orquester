@@ -563,8 +563,7 @@ export class BoxBrowsers {
         else resolve(endpoint!);
       };
       const tailText = (): string => (tail.trim() ? `: ${tail.trim().slice(-STDERR_TAIL_CHARS)}` : "");
-      const onData = (chunk: Buffer | string): void => {
-        const text = String(chunk);
+      const onData = (text: string): void => {
         tail = (tail + text).slice(-STDERR_TAIL_CHARS);
         pending += text;
         const lines = pending.split("\n");
@@ -592,7 +591,7 @@ export class BoxBrowsers {
         return;
       }
       signal.addEventListener("abort", onAbort, { once: true });
-      proc.stderr.on("data", onData);
+      proc.stderr.setEncoding("utf8").on("data", onData);
       proc.on("exit", onExit);
       proc.on("error", onError);
       proc.on("detached", onDetached);

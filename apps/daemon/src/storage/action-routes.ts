@@ -249,8 +249,8 @@ function run(command: string, args: string[]): Promise<{ code: number; stderr: s
     const child = spawn(command, args, { stdio: ["ignore", "ignore", "pipe"], env: { ...process.env, LC_ALL: "C" } });
     let stderr = "";
     // A child that could not start for want of file descriptors has no streams, only its "error".
-    child.stderr?.on("data", (chunk: Buffer) => {
-      if (stderr.length < 16_384) stderr += chunk.toString("utf8");
+    child.stderr?.setEncoding("utf8").on("data", (chunk: string) => {
+      if (stderr.length < 16_384) stderr += chunk;
     });
     child.on("error", (error) => resolve({ code: -1, stderr: error.message }));
     child.on("close", (code) => resolve({ code: code ?? -1, stderr }));

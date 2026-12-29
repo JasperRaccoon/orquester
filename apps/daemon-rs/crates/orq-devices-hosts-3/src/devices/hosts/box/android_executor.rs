@@ -143,12 +143,7 @@ impl DeviceExecutor for BoxExecutor {
     async fn read_text(&self, path: &str) -> rt::Result<Option<String>> {
         let read = async {
             let options = BoxReadFileOptions { length: Some(4 * 1024 * 1024), ..Default::default() };
-            let mut chunks = (self.link)()?.read_file(path, options).await?.iter();
-            let mut text = String::new();
-            while let Some(chunk) = chunks.next().await {
-                text.push_str(&rt::buffer::to_utf8(&chunk?));
-            }
-            rt::Result::<String>::Ok(text)
+            (self.link)()?.read_file(path, options).await?.collect_text().await
         };
         match read.await {
             Ok(text) => Ok(Some(text)),

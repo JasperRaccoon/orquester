@@ -884,9 +884,9 @@ impl BoxDeviceHost {
         let exited: Rc<RefCell<Option<String>>> = Rc::default();
         proc.stdout().resume();
         let tail = stderr.clone();
-        proc.stderr().on_data(move |chunk| {
+        proc.stderr().on_text(move |text| {
             let mut tail = tail.borrow_mut();
-            let text = format!("{tail}{}", String::from_utf8_lossy(chunk));
+            let text = format!("{tail}{text}");
             *tail = str16::slice_from(&text, -4000).into_owned();
         });
         // The link reports the pid after the exec: it is read when it is needed.

@@ -117,9 +117,9 @@ async fn run_build(out_dir: String, logger: Option<Rc<dyn BoxHubLogger>>) -> Res
     let done: Deferred<Result<()>> = Deferred::new();
     let stderr: Rc<RefCell<String>> = Rc::default();
     let tail = stderr.clone();
-    child.stderr().on_data(move |chunk| {
+    child.stderr().on_text(move |text| {
         let mut tail = tail.borrow_mut();
-        tail.push_str(&String::from_utf8_lossy(chunk));
+        tail.push_str(text);
         *tail = str16::slice_from(&tail, -4000).into_owned();
     });
     let failed = done.clone();

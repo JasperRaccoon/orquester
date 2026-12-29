@@ -144,8 +144,8 @@ impl HostAptGet for SystemAptGet {
         let output = Rc::<RefCell<String>>::default();
         for stream in [child.stdout(), child.stderr()] {
             let output = output.clone();
-            stream.on_data(move |chunk| {
-                let joined = format!("{}{}", output.borrow(), String::from_utf8_lossy(chunk));
+            stream.on_text(move |text| {
+                let joined = format!("{}{text}", output.borrow());
                 *output.borrow_mut() = rt::str16::slice_from(&joined, -16_384).into_owned();
             });
         }

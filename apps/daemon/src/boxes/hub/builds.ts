@@ -89,8 +89,8 @@ export function createBoxAgentBuilds(options: BoxAgentBuildsOptions): BoxAgentBu
         });
         let stderr = "";
         // A child that could not start for want of file descriptors has no streams, only its "error".
-        child.stderr?.on("data", (chunk: Buffer) => {
-          stderr = (stderr + chunk.toString("utf8")).slice(-4000);
+        child.stderr?.setEncoding("utf8").on("data", (chunk: string) => {
+          stderr = (stderr + chunk).slice(-4000);
         });
         child.once("error", reject);
         child.once("exit", (code) => (code === 0 ? resolve() : reject(new Error(`orq-agent build failed (${code}): ${stderr.trim()}`))));

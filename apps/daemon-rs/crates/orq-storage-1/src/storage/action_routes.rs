@@ -272,10 +272,10 @@ async fn run(command: &str, args: &[&str]) -> Result<RunResult> {
     let child = process::spawn(command, args, options)?;
     let stderr: Rc<RefCell<String>> = Rc::default();
     let kept = stderr.clone();
-    child.stderr().on_data(move |chunk| {
+    child.stderr().on_text(move |text| {
         let mut stderr = kept.borrow_mut();
         if str16::len(&stderr) < 16_384 {
-            stderr.push_str(&String::from_utf8_lossy(chunk));
+            stderr.push_str(text);
         }
     });
     let done = Deferred::new();

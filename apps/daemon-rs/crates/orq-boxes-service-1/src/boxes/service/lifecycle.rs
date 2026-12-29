@@ -445,7 +445,7 @@ fn script(command: String) -> BoxCommandSpec {
 /// The text of a stream, at most `max` UTF-16 units of it.
 async fn read_text(stream: Readable, max: usize) -> Result<String> {
     let mut text = String::new();
-    let mut chunks = stream.iter();
+    let mut chunks = stream.set_encoding_utf8().iter();
     while let Some(chunk) = chunks.next().await {
         text.push_str(&String::from_utf8_lossy(&chunk?));
         if str16::len(&text) > max {

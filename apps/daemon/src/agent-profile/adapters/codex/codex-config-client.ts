@@ -340,9 +340,9 @@ export class CodexAppServerClient implements CodexConfigClient {
     });
     const stderr: string[] = [];
     let stderrBytes = 0;
-    child.stderr.on("data", (chunk: Buffer) => {
-      stderr.push(chunk.toString("utf8"));
-      stderrBytes += chunk.length;
+    child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
+      stderr.push(chunk);
+      stderrBytes += Buffer.byteLength(chunk);
       while (stderrBytes > STDERR_TAIL_BYTES && stderr.length > 1) {
         stderrBytes -= Buffer.byteLength(stderr.shift()!);
       }
