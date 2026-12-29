@@ -3,19 +3,12 @@
 use futures::stream::{self, StreamExt};
 use rt::Result;
 use rt::abort::AbortSignal;
+use rt::promise::Deferred;
 use rt::time::{sleep, timeout};
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::future::Future;
 use std::rc::Rc;
-
-/// `{ promise, resolve }`: `promise()` and `resolve(value)`, clonable.
-pub use rt::promise::Deferred;
-
-/// A promise with its `resolve` in hand.
-pub fn deferred<T: Clone>() -> Deferred<T> {
-    Deferred::new()
-}
 
 /// One-permit semaphore, FIFO. The prompt path takes it; so do compact and rollback.
 #[derive(Default)]
