@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { GitBranch, Info } from "lucide-react";
 import type { GitBranchesResponse, GitStatusResponse } from "@orquester/api";
-import { boxesErrorText } from "../../lib/boxes/errors";
+import { errorText } from "../../lib/error-text";
 import { EmptyState } from "../main/EmptyState";
 import { Segmented } from "../ui";
 import { ChangesPanel } from "./ChangesPanel";
@@ -62,6 +62,9 @@ export const GitView: React.FC<{ projectPath: string; active?: boolean }> = ({
   // Bumped to make HistoryPanel reload its commit list — the log isn't part of
   // `status`, so a pull/commit would otherwise leave History stale (see reconcile).
   const [historyVersion, setHistoryVersion] = useState(0);
+  // Bumped by the poll that stands in for the daemon's push: `status` does not
+  // tell that a listed file was written again, so Changes re-reads what it shows.
+  const [polledVersion, setPolledVersion] = useState(0);
 
   const [measure, wideBar] = useElementWidth<HTMLDivElement, boolean>(fitsOneBar);
   const wide = wideBar ?? true;
@@ -192,7 +195,11 @@ export const GitView: React.FC<{ projectPath: string; active?: boolean }> = ({
   // manual refresh. Polls `refresh` (not `reconcile`) on purpose: history stays
   // event-driven via the focus/activate/mutation reconcile calls, so we don't
   // re-run git log every 3s.
-  usePollWhileActive(active, refresh, watch.pushed ? WATCHED_POLL_MS : STATUS_POLL_MS);
+  const poll = () => {
+    refresh();
+    if (watch.notice) setPolledVersion((version) => version + 1);
+  };
+  usePollWhileActive(active, poll, watch.pushed ? WATCHED_POLL_MS : STATUS_POLL_MS);
 
   // And the remote side, see AUTO_FETCH_INTERVAL_MS.
   usePollWhileActive(active, autoFetch, AUTO_FETCH_INTERVAL_MS);
@@ -206,7 +213,7 @@ export const GitView: React.FC<{ projectPath: string; active?: boolean }> = ({
       try {
         await op();
       } catch (err) {
-        setError(boxesErrorText(err, "Git operation failed."));
+        setError(errorText(err, "Git operation failed."));
       } finally {
         setBusy(null);
         // A manual fetch/pull just hit the remote, so reset the auto-fetch clock
@@ -228,7 +235,7 @@ export const GitView: React.FC<{ projectPath: string; active?: boolean }> = ({
     },
     [api, projectPath, runOp]
   );
-  const onPanelError = useCallback((err: unknown) => setError(boxesErrorText(err, "Git operation failed.")), []);
+  const onPanelError = useCallback((err: unknown) => setError(errorText(err, "Git operation failed.")), []);
 
   if (status && !status.isRepo) {
     return (
@@ -290,7 +297,7 @@ export const GitView: React.FC<{ projectPath: string; active?: boolean }> = ({
           projectPath={projectPath}
           status={status}
           onChanged={reconcile}
-          reloadToken={historyVersion}
+          reloadToken={historyVersion + polledVersion}
           onError={onPanelError}
           syncing={busy}
           onSync={sync}

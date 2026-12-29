@@ -17,6 +17,7 @@ import { useIsDesktop } from "../../hooks";
 import { LONG_PRESS_SURFACE, useLongPress } from "../../hooks/use-long-press";
 import { useElementWidth } from "../../hooks/use-element-width";
 import { copyText } from "../../lib/clipboard";
+import { isComposingKey } from "../../lib/ime";
 import { paneSeam, usePaneSizes } from "../../store/app";
 import { PANE_DEFAULTS, PANE_FLEX_RESERVE } from "../../lib/panel-sizes";
 
@@ -33,7 +34,7 @@ interface ChangesPanelProps {
   projectPath: string;
   status: GitStatusResponse | null;
   onChanged: () => void;
-  /** Bumped by GitView after every mutation — re-reads the stash list. */
+  /** Bumped when the tree may have changed: re-reads the stash list, the line counts and the open diff. */
   reloadToken: number;
   /** Surface a failed op (stash) in GitView's error banner. */
   onError: (error: unknown) => void;
@@ -183,7 +184,7 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
     return () => {
       active = false;
     };
-    // `reloadToken` is a real change on disk: the file open here may be the one.
+    // `reloadToken`: the file open here may have been written again, its status unchanged.
   }, [api, projectPath, selectedPath, selectedSignature, reloadToken]);
 
   const stage = useCallback(
@@ -434,7 +435,7 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
                 value={summary}
                 onChange={(e) => setSummary(e.target.value.replace(/\s*\n\s*/g, " "))}
                 onKeyDown={(e) => {
-                  if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
+                  if (e.key !== "Enter" || isComposingKey(e)) return;
                   e.preventDefault();
                   if (e.metaKey || e.ctrlKey) void commit();
                   else descriptionRef.current?.focus();

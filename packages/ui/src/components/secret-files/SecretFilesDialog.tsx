@@ -12,6 +12,7 @@ import {
 
 import { useApi } from "../../context/orquester-context";
 import { cn } from "../../lib/cn";
+import { isComposingKey } from "../../lib/ime";
 import { relativeTime } from "../../lib/relative-time";
 import { useSecretVault } from "../../lib/secret-files/hooks";
 import {
@@ -413,7 +414,7 @@ const AddPathField: React.FC<{
             setProblem(null);
           }}
           onKeyDown={(event) => {
-            if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+            if (event.key === "Enter" && !isComposingKey(event)) {
               event.preventDefault();
               if (!disabled) submit();
             }

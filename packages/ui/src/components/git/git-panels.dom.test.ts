@@ -4,7 +4,7 @@
  */
 
 import assert from "node:assert/strict";
-import { afterEach, before, beforeEach, describe, it } from "node:test";
+import { afterEach, before, beforeEach, describe, it, mock } from "node:test";
 import { createElement, type ReactElement } from "react";
 import type { Root } from "react-dom/client";
 import type { GitCommitDetail, GitLogEntry, GitStashEntry, GitStatusResponse } from "@orquester/api";
@@ -16,6 +16,7 @@ let act: typeof import("react-dom/test-utils").act;
 let createRoot: typeof import("react-dom/client").createRoot;
 let OrquesterProvider: typeof import("../../context/orquester-context").OrquesterProvider;
 let ChangesPanel: typeof import("./ChangesPanel").ChangesPanel;
+let GitView: typeof import("./GitView").GitView;
 let HistoryPanel: typeof import("./HistoryPanel").HistoryPanel;
 let StashSection: typeof import("./StashSection").StashSection;
 
@@ -26,6 +27,7 @@ before(async () => {
   ({ createRoot } = await import("react-dom/client"));
   ({ OrquesterProvider } = await import("../../context/orquester-context"));
   ({ ChangesPanel } = await import("./ChangesPanel"));
+  ({ GitView } = await import("./GitView"));
   ({ HistoryPanel } = await import("./HistoryPanel"));
   ({ StashSection } = await import("./StashSection"));
 });
@@ -71,6 +73,79 @@ describe("ChangesPanel", () => {
     );
     await click("b.ts");
     assert.match(document.body.textContent ?? "", /The rest of this diff is too long to show/);
+  });
+
+  it("leaves the Enter that only confirms an input-method candidate to the summary", async () => {
+    const status: GitStatusResponse = {
+      isRepo: true,
+      branch: "main",
+      detached: false,
+      upstream: null,
+      ahead: 0,
+      behind: 0,
+      lastFetched: null,
+      files: [{ path: "a.ts", status: "modified", staged: true, unstaged: false }]
+    };
+    const api = {
+      gitStashes: async () => [],
+      gitWorkingDiff: async () => ({ isRepo: true, diff: "", truncated: false, untracked: [] })
+    };
+    const ignore = () => {};
+    await render(
+      api,
+      createElement(ChangesPanel, { projectPath: "/repo", status, reloadToken: 0, syncing: null, onChanged: ignore, onError: ignore, onSync: ignore })
+    );
+    const field = (label: string) => document.querySelector<HTMLTextAreaElement>(`[aria-label="${label}"]`)!;
+    const enter = (keyCode: number) =>
+      act(async () => void field("Commit summary").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", keyCode, bubbles: true, cancelable: true })));
+    field("Commit summary").focus();
+    await enter(229);
+    assert.equal(document.activeElement?.getAttribute("aria-label"), "Commit summary");
+    await enter(13);
+    assert.equal(document.activeElement?.getAttribute("aria-label"), "Commit description");
+  });
+});
+
+describe("GitView", () => {
+  it("re-reads the open diff on each poll while live updates are off", async () => {
+    const { ApiError } = await import("../../lib/api-client");
+    const { useAppStore } = await import("../../store/app");
+    useAppStore.setState({ connectionStatus: "connected" });
+    let refused = false;
+    let line = "first";
+    const api = {
+      gitStatus: async (): Promise<GitStatusResponse> => {
+        // The watch asks for the status when its stream ends, to learn whether it was refused.
+        if (refused) {
+          refused = false;
+          throw new ApiError(403, "GET", "/api/git/status");
+        }
+        return {
+          isRepo: true, branch: "main", detached: false, upstream: null, ahead: 0, behind: 0, lastFetched: null,
+          files: [{ path: "a.ts", status: "modified", staged: false, unstaged: true }]
+        };
+      },
+      gitBranches: async () => ({ current: "main", branches: [] }),
+      gitStashes: async () => [],
+      gitWorkingDiff: async () => ({ isRepo: true, diff: "", truncated: false, untracked: [] }),
+      gitDiff: async () => ({ diff: `diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -1 +1 @@\n-old\n+${line}\n`, binary: false }),
+      openEvents: (_onEvent: unknown, onEnd: () => void) => {
+        refused = true;
+        onEnd();
+        return () => {};
+      }
+    };
+    mock.timers.enable({ apis: ["setInterval"] });
+    try {
+      await render(api, createElement(GitView, { projectPath: "/repo" }));
+      await click("a.ts");
+      assert.match(document.body.textContent ?? "", /first/);
+      line = "second";
+      await act(async () => mock.timers.tick(3000));
+      assert.match(document.body.textContent ?? "", /second/);
+    } finally {
+      mock.timers.reset();
+    }
   });
 });
 

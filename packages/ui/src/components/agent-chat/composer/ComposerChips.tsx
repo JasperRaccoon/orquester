@@ -32,6 +32,7 @@ import {
 
 import { cn } from "../../../lib/cn";
 import { forgeLinksInText } from "../../../lib/github-links/text-links";
+import { isComposingKey } from "../../../lib/ime";
 import { useMediaQuery } from "../../../hooks/use-media-query";
 import { useUsageNow } from "../../../hooks/use-usage-display";
 import { LoginExpiryWarning } from "../../auth/LoginExpiryWarning";
@@ -219,7 +220,7 @@ function ModelMenu({
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             onKeyDown={(event) => {
-              if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
+              if (event.key !== "Enter" || isComposingKey(event)) return;
               event.preventDefault();
               if (shown[0]) pickModel(shown[0]);
             }}

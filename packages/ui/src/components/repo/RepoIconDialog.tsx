@@ -5,6 +5,7 @@ import { REPO_FAVICON_DOMAIN_MAX, REPO_ICON_MAX_BYTES, isSingleEmoji, type RepoI
 
 import { useApi } from "../../context/orquester-context";
 import { cn } from "../../lib/cn";
+import { isComposingKey } from "../../lib/ime";
 import { repoIdentityErrorText } from "../../lib/repo-identities/errors";
 import { useRepoIdentity } from "../../lib/repo-identities/hooks";
 import { prepareRepoIconUpload, RepoIconPrepareError, type PreparedRepoIcon } from "../../lib/repo-identities/shrink";
@@ -199,7 +200,7 @@ const RepoIconDialogBody: React.FC<{ repoKey: string; repoLabel: string; onClose
     setNotice(null);
   };
   const onEnter = (submit: () => void) => (event: React.KeyboardEvent<HTMLInputElement>) => {
-    if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+    if (event.key === "Enter" && !isComposingKey(event)) {
       event.preventDefault();
       if (!disabled) submit();
     }
