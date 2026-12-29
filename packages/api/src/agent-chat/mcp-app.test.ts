@@ -157,6 +157,7 @@ test("a reference is read whole or not at all", () => {
   assert.equal(readMcpAppReference({ ...reference, resourceUri: "https://x.example.com" }), undefined);
   assert.equal(readMcpAppReference({ ...reference, server: "" }), undefined);
   assert.equal(readMcpAppReference({ ...reference, tool: "x".repeat(300) }), undefined);
+  assert.equal(readMcpAppReference({ ...reference, csp: { connectDomains: ["http://*.0.0.1:47831"] } }), undefined);
   assert.equal(readMcpAppReference(null), undefined);
   assert.ok(mcpAppReferencesEqual(reference, { ...reference }));
   assert.equal(mcpAppReferencesEqual(reference, { ...reference, prefersBorder: true }), false);
@@ -315,6 +316,8 @@ test("loopback, private and bare-TLD wildcard domains are dropped", () => {
       "http://0.0.0.0",
       "https://*.com",
       "wss://*.io",
+      "http://*.0.0.1:47831",
+      "http://*.168.1.10",
       "https://*.example.com",
       "https://8.8.8.8",
       "https://172.32.0.1"

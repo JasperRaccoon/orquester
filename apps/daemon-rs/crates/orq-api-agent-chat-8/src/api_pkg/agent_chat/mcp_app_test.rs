@@ -160,6 +160,7 @@ fn a_reference_is_read_whole_or_not_at_all() {
         json!({ "resourceUri": "https://x.example.com" }),
         json!({ "server": "" }),
         json!({ "tool": "x".repeat(300) }),
+        json!({ "csp": { "connectDomains": ["http://*.0.0.1:47831"] } }),
     ] {
         assert_eq!(read(&with(&reference, broken.clone())), None, "{broken}");
     }
@@ -346,6 +347,8 @@ fn private_domains_are_dropped() {
             "http://0.0.0.0",
             "https://*.com",
             "wss://*.io",
+            "http://*.0.0.1:47831",
+            "http://*.168.1.10",
             "https://*.example.com",
             "https://8.8.8.8",
             "https://172.32.0.1"

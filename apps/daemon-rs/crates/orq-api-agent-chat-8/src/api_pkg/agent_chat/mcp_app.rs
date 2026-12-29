@@ -154,7 +154,8 @@ fn acceptable_domain(domain: &str) -> bool {
     }
     let Some(parts) = split_domain(domain).filter(|parts| !is_private_host(&parts.host)) else { return false };
     // `*.com`: a wildcard over a whole top-level domain is no declaration at all.
-    !parts.wildcard || parts.host.contains('.')
+    // `*.0.0.1`: one over the tail of an IPv4 address covers private addresses too.
+    !parts.wildcard || (parts.host.contains('.') && !rt::re!(r"\.\d+$").test(&parts.host))
 }
 
 fn read_domains(value: Option<&Value>) -> Option<Vec<String>> {
@@ -177,15 +178,13 @@ pub fn mcp_app_csp_reaches_origin(csp: Option<&McpAppCsp>, origin: &str) -> bool
         .any(|parts| if parts.wildcard { host.ends_with(&format!(".{}", parts.host)) } else { host == parts.host })
 }
 
+const CSP_KEYS: [&str; 4] = ["connectDomains", "resourceDomains", "frameDomains", "baseUriDomains"];
+
 /// The well-formed part of a resource's declared `_meta.ui.csp`; `None` when nothing is.
 pub fn read_mcp_app_csp(value: &Value) -> Option<McpAppCsp> {
     let record = value.as_object()?;
-    let csp = McpAppCsp {
-        connect_domains: read_domains(record.get("connectDomains")),
-        resource_domains: read_domains(record.get("resourceDomains")),
-        frame_domains: read_domains(record.get("frameDomains")),
-        base_uri_domains: read_domains(record.get("baseUriDomains")),
-    };
+    let [connect_domains, resource_domains, frame_domains, base_uri_domains] = CSP_KEYS.map(|key| read_domains(record.get(key)));
+    let csp = McpAppCsp { connect_domains, resource_domains, frame_domains, base_uri_domains };
     (csp != McpAppCsp::default()).then_some(csp)
 }
 
@@ -219,6 +218,12 @@ fn is_resource_uri(uri: &str) -> bool {
 pub fn read_mcp_app_reference(value: &Value) -> Option<McpAppReference> {
     let record = value.as_object()?;
     let text = |key: &str| record.get(key).and_then(Value::as_str);
+    // The stored page's policy is what the reference declares. A domain refused here is one that page can still reach, so
+    // its app is not offered.
+    let declared = CSP_KEYS.iter().filter_map(|key| record.get("csp")?.get(key)?.as_array()).flatten();
+    if declared.into_iter().any(|domain| !domain.as_str().is_some_and(acceptable_domain)) {
+        return None;
+    }
     Some(McpAppReference {
         attachment_id: text("attachmentId").filter(|id| is_mcp_app_attachment_id(id))?.to_owned(),
         server: as_name(record.get("server"))?.to_owned(),

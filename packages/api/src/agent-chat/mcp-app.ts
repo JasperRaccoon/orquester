@@ -140,12 +140,16 @@ function acceptableDomain(domain: unknown): domain is string {
   const parts = splitDomain(domain);
   if (parts === undefined || isPrivateHost(parts.host)) return false;
   // `*.com`: a wildcard over a whole top-level domain is no declaration at all.
-  return !(parts.wildcard && !parts.host.includes("."));
+  // `*.0.0.1`: one over the tail of an IPv4 address covers private addresses too.
+  return !parts.wildcard || (parts.host.includes(".") && !/\.\d+$/.test(parts.host));
+}
+
+function asList(value: unknown): ReadonlyArray<unknown> {
+  return Array.isArray(value) ? value : [];
 }
 
 function readDomains(value: unknown): ReadonlyArray<string> | undefined {
-  if (!Array.isArray(value)) return undefined;
-  const domains = value.filter(acceptableDomain).slice(0, MAX_DOMAINS);
+  const domains = asList(value).filter(acceptableDomain).slice(0, MAX_DOMAINS);
   return domains.length === 0 ? undefined : domains;
 }
 
@@ -224,6 +228,12 @@ export function readMcpAppReference(value: unknown): McpAppReference | undefined
     resourceUri === undefined ||
     !resourceUri.startsWith(MCP_APP_RESOURCE_SCHEME)
   ) {
+    return undefined;
+  }
+  // The stored page's policy is what the reference declares. A domain refused
+  // here is one that page can still reach, so its app is not offered.
+  const declared = asRecord(record.csp);
+  if (CSP_KEYS.some((key) => asList(declared?.[key]).some((domain) => !acceptableDomain(domain)))) {
     return undefined;
   }
   const csp = readMcpAppCsp(record.csp);
