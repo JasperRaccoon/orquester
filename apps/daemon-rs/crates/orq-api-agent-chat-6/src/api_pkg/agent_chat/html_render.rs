@@ -109,14 +109,6 @@ pub fn read_html_render_reference(value: &Value) -> Option<HtmlRenderReference> 
     })
 }
 
-/// Whether two references show the same page at the same sizes (no heights equals an empty list of them).
-pub fn html_render_references_equal(left: &HtmlRenderReference, right: &HtmlRenderReference) -> bool {
-    left.attachment_id == right.attachment_id
-        && left.title == right.title
-        && left.height == right.height
-        && left.heights.as_deref().unwrap_or_default() == right.heights.as_deref().unwrap_or_default()
-}
-
 /// The taller of the heights measured at the nearest widths on each side: a breakpoint between two measured widths can make
 /// the page as tall as either. `heights` is not empty.
 fn measured_height(heights: &[(i64, i64)], width: f64) -> i64 {

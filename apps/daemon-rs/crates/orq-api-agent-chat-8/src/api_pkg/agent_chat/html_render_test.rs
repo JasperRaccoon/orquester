@@ -45,15 +45,6 @@ fn measured_heights_are_sorted_clamped_and_all_or_nothing() {
     assert_eq!(heights(json!([])), None);
 }
 
-/// references compare by page and sizes
-#[test]
-fn references_compare_by_page_and_sizes() {
-    let a = read(json!({ "heights": [[320, 500]] })).unwrap();
-    assert!(html_render_references_equal(&a, &HtmlRenderReference { heights: Some(vec![(320, 500)]), ..a.clone() }));
-    assert!(!html_render_references_equal(&a, &HtmlRenderReference { heights: Some(vec![(320, 501)]), ..a.clone() }));
-    assert!(!html_render_references_equal(&a, &HtmlRenderReference { title: "Other".to_owned(), ..a.clone() }));
-}
-
 fn sized(height: i64, heights: Option<Vec<(i64, i64)>>) -> HtmlRenderReference {
     HtmlRenderReference { attachment_id: ID.to_owned(), title: "t".to_owned(), height, heights }
 }
