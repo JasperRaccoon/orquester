@@ -40,12 +40,17 @@ export function checkTitle(title: string, where: string): string {
   return clean;
 }
 
+/** The first `max` UTF-16 units of a longer text, one fewer when the cut would keep half a surrogate pair. */
+export function headUnits(text: string, max: number): string {
+  return text.slice(0, max).replace(/[\uD800-\uDBFF]$/, "");
+}
+
 /** A title from the body's first meaningful line (Markdown markers dropped). */
 export function deriveTitle(body: string): string {
   for (const line of body.split("\n")) {
     const text = oneLine(line.replace(/^\s*(?:#{1,6}\s+|[-*+>]\s+|\d+[.)]\s+)/, "").replace(/[*_`]+/g, ""));
     if (text.length === 0) continue;
-    return text.length > DERIVED_TITLE_MAX ? `${text.slice(0, DERIVED_TITLE_MAX - 1).trimEnd()}…` : text;
+    return text.length > DERIVED_TITLE_MAX ? `${headUnits(text, DERIVED_TITLE_MAX - 1).trimEnd()}…` : text;
   }
   return "Untitled";
 }

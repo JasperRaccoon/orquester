@@ -201,6 +201,17 @@ async fn unknown_collections_are_refused_with_the_valid_names_and_nothing_is_wri
     assert!(changes.borrow().is_empty());
 }
 
+/// a title derived from a long first line never ends in half an emoji
+#[rt::test]
+async fn a_title_derived_from_a_long_first_line_never_ends_in_half_an_emoji() {
+    let env = setup();
+    let (store, _) = env.open().await;
+    // The emoji's first half is the last unit that fits before the "…".
+    let line = format!("{}😀 and more", "a".repeat(78));
+    store.save(with_new(vec![item(&line, &["SEO"])], "SEO", "Search")).await.unwrap();
+    assert_eq!(store.list_meta()[0].title, format!("{}…", "a".repeat(78)));
+}
+
 #[rt::test]
 async fn limits_use_the_contracts_codes() {
     use KnowledgeErrorCode::{CollectionExists, Invalid, NotFound, TooLarge};
