@@ -8,17 +8,11 @@
  * reads by path, so a swap is caught after the read instead of by O_NOFOLLOW).
  */
 
-import { posix } from "node:path";
-
 import type { LocalImageReader } from "../../../agent-chat/html-render-publish.ts";
+import { isInside } from "../../../path-probes.ts";
 import type { BoxRegistry } from "../../contracts.ts";
 import { BoxFsUnavailableError } from "./errors.ts";
 import { locateProjectFs, type BoxProjectFs, type ProjectFsStat } from "./project-fs.ts";
-
-function isInside(root: string, child: string): boolean {
-  const relative = posix.relative(root, child);
-  return relative === "" || (relative !== ".." && !relative.startsWith("../") && !posix.isAbsolute(relative));
-}
 
 function sameFile(a: ProjectFsStat | null, b: ProjectFsStat): boolean {
   if (a === null || a.kind !== "file") return false;

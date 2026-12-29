@@ -56,10 +56,6 @@ fn classify_path_error(error: Error) -> Result<PathProblem> {
     if error.is::<BoxFsUnavailableError>() { Ok(PathProblem::Refused(CloneFileRefusal::Unreadable)) } else { classify_host_path_error(error) }
 }
 
-fn is_inside(root_real: &str, candidate: &str) -> bool {
-    candidate.strip_prefix(root_real).is_some_and(|rest| root_real.ends_with('/') || rest.starts_with('/'))
-}
-
 /// An lstat whose "nothing there" errors read as `None`, and whose other path errors are the refusal.
 async fn lstat(fs: &BoxProjectFs, path: &str) -> Result<std::result::Result<Option<ProjectFsStat>, CloneFileRefusal>> {
     match fs.stat(path, ProjectFsStatOptions::LSTAT).await {
@@ -125,7 +121,7 @@ async fn inspect(fs: &BoxProjectFs, clone_root: &str, rel_path: &str) -> Result<
             });
         }
     };
-    if !is_inside(&root_real, &real) {
+    if !posix::is_inside(&root_real, &real) {
         return Ok(Inspected::Refused(CloneFileRefusal::Outside));
     }
     if stats.size > SECRET_FILE_MAX_BYTES as i64 {
@@ -209,7 +205,7 @@ pub async fn write_box_clone_file(
         // Compared realpath to realpath in the box, so a box whose paths realpath elsewhere (macOS `/var` → `/private/var`) is
         // judged on the same spelling.
         let root_of = fs.realpath(contained_in).await.ok();
-        if !root_of.is_some_and(|root_of| root_real == root_of || is_inside(&root_of, &root_real)) {
+        if !root_of.is_some_and(|root_of| posix::is_inside(&root_of, &root_real)) {
             return Err(refused(CloneFileRefusal::Outside));
         }
     }
@@ -227,7 +223,7 @@ pub async fn write_box_clone_file(
         fs.chmod(&tmp, file_mode).await?;
         // A parent swapped for a symlink after the walk would have put the temp file elsewhere.
         let tmp_real = fs.realpath(&tmp).await?;
-        if tmp_real != tmp || !is_inside(&root_real, &tmp_real) {
+        if tmp_real != tmp || !posix::is_inside(&root_real, &tmp_real) {
             return Err(refused(CloneFileRefusal::Symlink));
         }
         if options.create_only {

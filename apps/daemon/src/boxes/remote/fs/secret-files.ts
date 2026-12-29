@@ -47,6 +47,7 @@ import {
   type SecretFilesFileOps,
   type SecretFilesWatchFn
 } from "../../../secret-files/service.ts";
+import { isInside } from "../../../path-probes.ts";
 import type { BoxRegistry } from "../../contracts.ts";
 import { BoxFsUnavailableError, errnoOf } from "./errors.ts";
 import { runBoxCommand } from "./exec.ts";
@@ -63,10 +64,6 @@ type Inspected =
 /** As `files.ts`: an fs error met while resolving a path, as a result; anything else rethrows. */
 function classifyPathError(error: unknown): "missing" | CloneFileRefusal {
   return error instanceof BoxFsUnavailableError ? "unreadable" : classifyHostPathError(error);
-}
-
-function isInside(rootReal: string, candidate: string): boolean {
-  return candidate.startsWith(rootReal.endsWith("/") ? rootReal : `${rootReal}/`);
 }
 
 /** `files.ts`'s `inspect`, in the box (host-form paths throughout; the box realpaths). */
@@ -192,7 +189,7 @@ export async function writeBoxCloneFile(
     // Compared realpath to realpath in the box, so a box whose paths realpath elsewhere (macOS
     // `/var` → `/private/var`) is judged on the same spelling.
     const rootOf = await fs.realpath(options.containedIn).catch(() => null);
-    if (rootOf === null || !(found.rootReal === rootOf || isInside(rootOf, found.rootReal))) {
+    if (rootOf === null || !isInside(rootOf, found.rootReal)) {
       throw new CloneFileError(REFUSAL_MESSAGES.outside, { refusal: "outside" });
     }
   }

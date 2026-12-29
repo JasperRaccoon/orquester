@@ -611,7 +611,7 @@ async fn upload(cx: &RouteContext) -> Result<Payload> {
         return refuse(400, "INVALID_REQUEST", "onConflict must be error, overwrite or rename.");
     };
     let dest_dir = query.get("destDir").unwrap_or_default();
-    if !is_inside_or_same(&cx.project_root, &posix::resolve(&[dest_dir])) {
+    if !posix::is_inside(&cx.project_root, &posix::resolve(&[dest_dir])) {
         // The file would land in a box project from outside it (a folder upload into its workspace).
         let message = "Upload into a box project from its own folder: destDir must be the project or a folder inside it.";
         return refuse(400, "INVALID_REQUEST", message);
@@ -726,10 +726,6 @@ async fn place_exclusive(cx: &RouteContext, tmp: &str, target: &str) -> Result<b
         Err(error) if errno_of(&error) == Some("EEXIST") => Ok(false),
         renamed => renamed.map(|()| true),
     }
-}
-
-fn is_inside_or_same(root: &str, path: &str) -> bool {
-    path.strip_prefix(root).is_some_and(|rest| rest.is_empty() || root.ends_with('/') || rest.starts_with('/'))
 }
 
 /// The path on THIS host the host handlers would touch for `path`; `path` itself when they would refuse it.

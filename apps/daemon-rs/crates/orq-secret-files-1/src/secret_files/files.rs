@@ -155,10 +155,6 @@ pub fn classify_path_error(error: Error) -> rt::Result<PathProblem> {
     }
 }
 
-fn is_inside(root_real: &str, candidate: &str) -> bool {
-    if root_real.ends_with('/') { candidate.starts_with(root_real) } else { candidate.starts_with(&format!("{root_real}/")) }
-}
-
 /// The segments of a valid secret file path; an `Err` for any other.
 pub fn assert_path(rel_path: &str) -> rt::Result<Vec<&str>> {
     match secret_file_path_problem(rel_path) {
@@ -239,7 +235,7 @@ async fn inspect(clone_root: &str, rel_path: &str) -> rt::Result<Inspected> {
             });
         }
     };
-    if !is_inside(&root_real, &real) {
+    if !path::is_inside(&root_real, &real) {
         return Ok(Inspected::Refused(CloneFileRefusal::Outside));
     }
     if stats.size > SECRET_FILE_MAX_BYTES as i64 {
@@ -393,7 +389,7 @@ async fn land(tmp: &str, abs: &str, root_real: &str, content: &[u8], file_mode: 
     filled?;
     // A parent swapped for a symlink after the walk would have put the temp file elsewhere.
     let tmp_real = fs::realpath(tmp).await?;
-    if tmp_real != tmp || !is_inside(root_real, &tmp_real) {
+    if tmp_real != tmp || !path::is_inside(root_real, &tmp_real) {
         return Err(refused(CloneFileRefusal::Symlink).into());
     }
     if create_only {

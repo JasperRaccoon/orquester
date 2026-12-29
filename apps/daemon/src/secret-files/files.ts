@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { constants as fsConstants, type Stats } from "node:fs";
 import { type FileHandle, link, lstat, open, realpath, rename, unlink } from "node:fs/promises";
-import { join, sep } from "node:path";
+import { join } from "node:path";
 import { promisify } from "node:util";
 
 import { assertInsideFsRoot } from "@orquester/config/fs";
@@ -15,6 +15,7 @@ import {
   type SecretFileRefusal,
   type SecretKeyChange
 } from "@orquester/api";
+import { isInside } from "../path-probes.ts";
 
 /**
  * Secret files on disk and their contents: path safety inside a
@@ -103,11 +104,6 @@ export function classifyPathError(error: unknown): "missing" | CloneFileRefusal 
   if (code === "ELOOP") return "symlink";
   if (code && UNREADABLE_CODES.has(code)) return "unreadable";
   throw error;
-}
-
-function isInside(rootReal: string, candidate: string): boolean {
-  const prefix = rootReal.endsWith(sep) ? rootReal : rootReal + sep;
-  return candidate.startsWith(prefix);
 }
 
 export function assertPath(relPath: string): string[] {

@@ -42,6 +42,7 @@ import { assertInsideFsRoot, FsSandboxError } from "@orquester/config/fs";
 import { contentDisposition, sendFileDownload } from "../../../download.ts";
 import { fsPathFromQuery } from "../../../fs-path-query.ts";
 import { ParquetRequestError, readParquetWindow } from "../../../parquet.ts";
+import { isInside } from "../../../path-probes.ts";
 import { FsSearchError } from "../../../search.ts";
 import {
   MAX_UPLOAD_RENAME_ATTEMPTS,
@@ -563,7 +564,7 @@ function routes(deps: BoxFsRoutingDeps): Record<string, BoxRoute> {
           refuseUpload(reply, 400, "INVALID_REQUEST", "onConflict must be error, overwrite or rename.");
           return;
         }
-        if (!isInsideOrSame(projectRoot, posix.resolve(destDir!))) {
+        if (!isInside(projectRoot, posix.resolve(destDir!))) {
           // The file would land in a box project from outside it (a folder upload into its workspace).
           refuseUpload(reply, 400, "INVALID_REQUEST", "Upload into a box project from its own folder: destDir must be the project or a folder inside it.");
           return;
@@ -694,10 +695,6 @@ async function placeExclusive(fs: BoxProjectFs, tmp: string, target: string): Pr
     if (errnoOf(error) === "EEXIST") return false;
     throw error;
   }
-}
-
-function isInsideOrSame(root: string, path: string): boolean {
-  return path === root || path.startsWith(root.endsWith("/") ? root : `${root}/`);
 }
 
 /** The path on THIS host the host handlers would touch for `path`; `path` itself when they would refuse it. */
