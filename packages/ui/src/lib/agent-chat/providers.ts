@@ -333,7 +333,7 @@ export async function refreshProvider(
   adapterId: AgentAdapterId
 ): Promise<void> {
   const readFor = boundTransport;
-  const response = await transport.refreshProvider(adapterId, {});
+  const response = await transport.refreshProvider(adapterId);
   // The window moved to another daemon meanwhile: its catalog is not this row's.
   if (boundTransport !== readFor) {
     return;

@@ -2165,11 +2165,11 @@ export class ApiClient {
 
   gitLog(
     path: string,
-    opts?: { skip?: number; limit?: number },
+    opts?: { limit?: number },
     signal?: AbortSignal
   ): Promise<GitLogEntry[]> {
     return this.send("GET", "/api/git/log", {
-      query: { path, skip: opts?.skip?.toString(), limit: opts?.limit?.toString() },
+      query: { path, limit: opts?.limit?.toString() },
       signal
     });
   }

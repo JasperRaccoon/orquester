@@ -161,7 +161,7 @@ describe("HistoryPanel", () => {
     date: "2026-08-16T10:00:00.000Z",
     refs: []
   }));
-  const page = (opts: { skip?: number; limit: number }) => log.slice(opts.skip ?? 0, (opts.skip ?? 0) + opts.limit);
+  const page = (opts: { limit: number }) => log.slice(0, opts.limit);
   const panel = (reloadToken: number) => createElement(HistoryPanel, { projectPath: "/repo", status: null, branches: null, reloadToken });
   const listed = () => [...document.querySelectorAll('[title^="commit #"]')].map((node) => node.getAttribute("title"));
   const newest = (count: number) => log.slice(0, count).map((commit) => commit.subject);
@@ -170,7 +170,7 @@ describe("HistoryPanel", () => {
     const answers: (() => void)[] = [];
     let held = false;
     const api = {
-      gitLog: (_path: string, opts: { skip?: number; limit: number }) =>
+      gitLog: (_path: string, opts: { limit: number }) =>
         held
           ? new Promise<GitLogEntry[]>((resolve) => answers.push(() => resolve(page(opts))))
           : Promise.resolve(page(opts))

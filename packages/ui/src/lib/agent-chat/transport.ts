@@ -214,11 +214,7 @@ export interface AgentChatTransport {
     options?: { ignoreWhitespace?: boolean; signal?: AbortSignal }
   ): Promise<TurnDiffResponse>;
   providers(signal?: AbortSignal): Promise<AgentProvidersResponse>;
-  refreshProvider(
-    adapterId: string,
-    body?: { cwd?: string },
-    signal?: AbortSignal
-  ): Promise<RefreshProviderResponse>;
+  refreshProvider(adapterId: string): Promise<RefreshProviderResponse>;
   /** The existing raw-binary upload route; returns the attachment reference. */
   upload(
     sessionId: string,
@@ -410,8 +406,8 @@ export function createAgentChatTransport(transporter: Transporter): AgentChatTra
       return send<AgentProvidersResponse>("GET", agentChatRoutes.providers, { signal });
     },
 
-    refreshProvider(adapterId, body, signal) {
-      return send<RefreshProviderResponse>("POST", agentChatRoutes.providerRefresh(adapterId), { body: body ?? {}, signal });
+    refreshProvider(adapterId) {
+      return send<RefreshProviderResponse>("POST", agentChatRoutes.providerRefresh(adapterId), { body: {} });
     },
 
     async upload(sessionId, data, meta, onProgress) {
