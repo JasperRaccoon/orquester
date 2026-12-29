@@ -1204,8 +1204,7 @@ fn plain_string(item: &StrItem<'_>, ctx: &mut Ctx<'_>, on_comment: Call<'_>, on_
     if ctx.actual_string {
         let text = js::s(&str);
         let test = |tag: &Arc<Tag>| tag.is_default() && tag.tag != STR_TAG && tag.tests(&text);
-        let schema = &ctx.doc.schema;
-        if schema.tags.iter().any(test) || schema.compat.iter().flatten().any(test) {
+        if ctx.doc.schema.tags.iter().any(test) {
             return quoted_string(value, ctx);
         }
     }

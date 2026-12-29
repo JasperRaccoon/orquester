@@ -37,7 +37,6 @@ fn options(json: &Json) -> Options {
         match k.as_str() {
             "prettyErrors" => o.pretty_errors = b(),
             "strict" => o.strict = b(),
-            "stringKeys" => o.string_keys = b(),
             "uniqueKeys" => o.unique_keys = b(),
             "logLevel" => {
                 o.log_level = match v.as_str() {
@@ -54,7 +53,6 @@ fn options(json: &Json) -> Options {
                     _ => panic!("{v}"),
                 }
             }
-            "compat" => o.compat = Some(Compat::Schema(s())),
             "customTags" => {
                 o.custom_tags = Some(match v {
                     Json::String(_) => CustomTags::Map(Arc::new(|tags| {
@@ -235,76 +233,6 @@ fn check_doc(want: &Json, doc: &Document, so: &Json) -> Check {
     if want["text"].is_null() { Ok(()) } else { check_text(&want["text"], &doc.to_string_with(&options(so))) }
 }
 
-fn path(json: &Json) -> Vec<Value> {
-    json.as_array().into_iter().flatten().map(|k| k.clone().into()).collect()
-}
-fn text(json: &Json) -> String {
-    json.as_str().unwrap_or_default().to_owned()
-}
-/// One edit, with the JSON the oracle recorded for it.
-fn edit(doc: &mut Document, op: &Json) -> rt_core::Result<Json> {
-    let a = |i: usize| &op[i + 1];
-    let arg = |i: usize| -> Value { value(a(i)) };
-    let null = |()| Json::Null;
-    match op[0].as_str().unwrap_or_default() {
-        "set" => doc.set(arg(0), arg(1)).map(null),
-        "setIn" => doc.set_in(&path(a(0)), arg(1)).map(null),
-        "setNode" => {
-            let node = doc.create_node(arg(1), &options(op.get(3).unwrap_or(&Json::Null)))?;
-            doc.set_in(&path(a(0)), node).map(null)
-        }
-        "addIn" => doc.add_in(&path(a(0)), arg(1)).map(null),
-        "addPair" => {
-            let pair = doc.create_pair(arg(1), arg(2), &Options::default())?;
-            doc.add_in(&path(a(0)), pair).map(null)
-        }
-        "delete" => doc.delete(arg(0)).map(Json::Bool),
-        "deleteIn" => doc.delete_in(&path(a(0))).map(Json::Bool),
-        "hasIn" => Ok(doc.has_in(&path(a(0))).into()),
-        "alias" => {
-            if doc.get_in(&path(a(0))).and_then(Node::base).is_none() {
-                return Ok("no node".into());
-            }
-            let alias = doc.create_alias(&path(a(0)), a(1).as_str())?;
-            let source = alias.source.clone();
-            doc.set_in(&path(a(2)), alias)?;
-            Ok(source.into())
-        }
-        "comment" => {
-            let Some(base) = doc.get_in_mut(&path(a(0))).and_then(Node::base_mut) else { return Ok("no node".into()) };
-            match a(1).as_str() {
-                Some("comment") => base.comment = Some(text(a(2))),
-                Some("commentBefore") => base.comment_before = Some(text(a(2))),
-                _ => base.space_before = true,
-            }
-            Ok(Json::Null)
-        }
-        "docComment" => {
-            let to = if a(0) == "comment" { &mut doc.comment } else { &mut doc.comment_before };
-            *to = Some(text(a(1)));
-            Ok(Json::Null)
-        }
-        "rename" => {
-            let (from, to, mut n) = (arg(0), arg(1), 0);
-            doc.visit_mut(&mut |node| {
-                if let Node::Scalar(s) = node
-                    && s.value.strict_equals(&from)
-                {
-                    s.value = to.clone();
-                    n += 1;
-                }
-                Visit::Continue
-            });
-            Ok(n.into())
-        }
-        "schema" => {
-            let version = if a(0) == "1.1" { Version::V1_1 } else { Version::V1_2 };
-            doc.set_schema(version, &options(op.get(2).unwrap_or(&Json::Null))).map(null)
-        }
-        other => panic!("{other}"),
-    }
-}
-
 fn check(case: &Json) -> Check {
     let (o, src, out) = (options(&case["o"]), case["src"].as_str().unwrap_or_default(), &case["out"]);
     match case["k"].as_str().unwrap_or_default() {
@@ -324,25 +252,12 @@ fn check(case: &Json) -> Check {
             }
             (_, got) => Err(format!("want {out}\n got {got:?}")),
         },
-        kind => {
-            let mut doc = match (out.get("e"), parse_document(src, &o)) {
+        _ => {
+            let doc = match (out.get("e"), parse_document(src, &o)) {
                 (Some(e), Err(got)) => return check_error(e, &got),
                 (None, Ok(doc)) => doc,
                 (_, got) => return Err(format!("want {out}\n got {got:?}")),
             };
-            if out.get("skipped").is_some() {
-                return if doc.errors.is_empty() { Err("want errors".into()) } else { Ok(()) };
-            }
-            if kind == "edit" {
-                let (ops, results) = (case["ops"].as_array().cloned().unwrap_or_default(), &out["results"]);
-                for (i, op) in ops.iter().enumerate() {
-                    match (results[i].get("e"), edit(&mut doc, op)) {
-                        (Some(e), Err(got)) => check_error(e, &got).map_err(|e| format!("op {i}: {e}"))?,
-                        (None, Ok(got)) if got == results[i] => {}
-                        (_, got) => return Err(format!("op {i} {op}\n want {}\n  got {got:?}", results[i])),
-                    }
-                }
-            }
             check_doc(out, &doc, &case["so"])
         }
     }
@@ -394,12 +309,7 @@ fn strings() {
 fn values() {
     golden("values.json");
 }
-/// Edits of parsed documents.
-#[test]
-fn edits() {
-    golden("edits.json");
-}
-/// Random sources, values and edits.
+/// Random sources and values.
 #[test]
 fn fuzz() {
     golden("fuzz.json");

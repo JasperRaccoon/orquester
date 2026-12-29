@@ -51,14 +51,14 @@ export const STRINGS = [
 
 const PARSE_OPTIONS = [
   undefined, { prettyErrors: false }, { version: "1.1" }, { version: "1.1", customTags: "js-yaml" }, { strict: false }, { uniqueKeys: false }, { merge: true }, { schema: "json" }, { schema: "failsafe" }, { schema: "yaml-1.1" },
-  { stringKeys: true }, { logLevel: "silent" }, { customTags: ["!up", "timestamp", "merge"] }, { customTags: ["binary", "set", "omap", "pairs", "floatTime", "intTime"] }, { resolveKnownTags: false }, { mapAsMap: true }, { maxAliasCount: 0 }, { version: "next" }, { compat: "yaml-1.1" }
+  { logLevel: "silent" }, { customTags: ["!up", "timestamp", "merge"] }, { customTags: ["binary", "set", "omap", "pairs", "floatTime", "intTime"] }, { resolveKnownTags: false }, { mapAsMap: true }, { maxAliasCount: 0 }, { version: "next" }
 ];
 const TEXT_OPTIONS = [
   undefined, { lineWidth: 0 }, { indent: 4 }, { indentSeq: false }, { collectionStyle: "flow" }, { collectionStyle: "block" }, { defaultStringType: "QUOTE_DOUBLE" }, { defaultStringType: "QUOTE_SINGLE" }, { defaultStringType: "BLOCK_LITERAL" }, { defaultStringType: "BLOCK_FOLDED" },
   { defaultStringType: "QUOTE_DOUBLE", defaultKeyType: "PLAIN", lineWidth: 0 }, { singleQuote: true }, { singleQuote: false }, { blockQuote: false }, { blockQuote: "folded" }, { blockQuote: "literal" }, { lineWidth: 20 }, { lineWidth: 30, minContentWidth: 0 }, { directives: true }, { directives: false },
   { doubleQuotedAsJSON: true, defaultStringType: "QUOTE_DOUBLE" }, { doubleQuotedMinMultiLineLength: 5, defaultStringType: "QUOTE_DOUBLE" }, { flowCollectionPadding: false, collectionStyle: "flow" }, { nullStr: "~", trueStr: "yes", falseStr: "no" }, { simpleKeys: true }, { trailingComma: true, collectionStyle: "flow", lineWidth: 20 }, { verifyAliasOrder: false }, { indent: 1 }, { indent: 0 }
 ];
-const STRINGIFY_OPTIONS = [...TEXT_OPTIONS, { lineWidth: 0, version: "1.1" }, { version: "1.1" }, { schema: "json" }, { schema: "failsafe" }, { compat: "yaml-1.1" }, { flow: true }, { sortMapEntries: true }, { aliasDuplicateObjects: false }, { anchorPrefix: "id" }, { keepUndefined: true }, { customTags: ["timestamp", "binary", "set", "omap"] }];
+const STRINGIFY_OPTIONS = [...TEXT_OPTIONS, { lineWidth: 0, version: "1.1" }, { version: "1.1" }, { schema: "json" }, { schema: "failsafe" }, { flow: true }, { sortMapEntries: true }, { aliasDuplicateObjects: false }, { anchorPrefix: "id" }, { keepUndefined: true }, { customTags: ["timestamp", "binary", "set", "omap"] }];
 
 function values() {
   const shared = { x: 1, y: [1, 2] };
@@ -74,31 +74,6 @@ function values() {
   ];
 }
 
-const EDIT_SOURCES = {
-  config: "# top\nname: app # the name\nlist:\n  - one # 1\n  # before two\n  - two\nmap:\n  a: 1\n  'b': \"x\"\n  c: {d: 1, e: [1, 2]}\n\n# last\nend: |\n  text\n",
-  seq: "- a\n- b: 1\n  c: 2\n- [x, y]\n",
-  anchors: "base: &b {x: 1}\nuse: *b\ns: &t text\n",
-  empty: "", scalar: "just text\n", nulls: "a:\nb: null\n", flow: "{a: 1, b: [1, 2], c: {d: x}}\n", set: "!!set {a, b}\n", omap: "!!omap [a: 1, b: 2]\n", complex: "? [k, 1]\n: v\n? {m: 1}\n: w\n1: one\ntrue: yes\n"
-};
-function edits(encode) {
-  const obj = encode({ k: "v", l: [1, { m: null }] });
-  const scripts = [
-    [["set", "name", "new"], ["set", "added", 1], ["setIn", ["list", 0], "uno"], ["setIn", ["list", 5], "far"]],
-    [["setIn", ["map", "a"], obj], ["setIn", ["map", "new", "deep", 2, "x"], true], ["setIn", ["map", "c", "d"], "flowed"], ["setIn", ["map", "c", "e", 1], obj]],
-    [["set", "name", obj], ["setNode", ["n1"], obj], ["setNode", ["n2"], obj, { flow: true }], ["setIn", [], obj]],
-    [["addIn", ["list"], "three"], ["addIn", ["list"], obj], ["addPair", ["map"], "z", obj], ["addPair", ["map"], "a", 1], ["addPair", [], "root", 1], ["addIn", [], "x"], ["addIn", [0], "x"], ["addIn", ["fresh", "way"], 1]],
-    [["delete", "name"], ["delete", "nope"], ["deleteIn", ["list", 0]], ["deleteIn", ["map", "c", "d"]], ["deleteIn", ["map", "zz"]], ["deleteIn", ["name", "x"]], ["deleteIn", ["zz", "x", "y"]]],
-    [["delete", 0], ["delete", "1"], ["set", 1, "x"], ["set", "0", "y"], ["set", "k", "z"], ["set", 4, null], ["hasIn", [4]], ["hasIn", [3]], ["hasIn", []]],
-    [["deleteIn", []], ["setIn", ["a", 1, "b"], "x"], ["comment", ["a"], "comment", " tail"]],
-    [["alias", ["map"], null, ["again"]], ["alias", ["list"], "lst", ["lagain"]], ["alias", ["base"], null, ["b2"]], ["alias", ["s"], "t", ["t2"]], ["alias", [0], "a", [3]], ["alias", ["nope"], null, ["x"]]],
-    [["comment", ["name"], "comment", " changed"], ["comment", ["list"], "commentBefore", " list\n two lines"], ["comment", ["map", "a"], "commentBefore", " above a"], ["comment", ["list", 1], "spaceBefore", true], ["comment", [], "comment", " end of root"], ["docComment", "commentBefore", " doc before"], ["docComment", "comment", " doc after\n\n more"]],
-    [["rename", "a", "A long name: with colon"], ["rename", 1, 2.5], ["rename", "x", null]],
-    [["schema", "1.1"], ["set", "name", "yes"], ["set", "d", encode(new Date(0))], ["schema", "1.2", { schema: "json" }]],
-    [["set", "u", encode(undefined)], ["set", "nan", encode(NaN)], ["set", "s", "multi\nline"], ["set", "e", ""], ["set", "map", "123"], ["set", "end", "short"], ["set", "end", "# c\nd\n"], ["set", 1, "uno"], ["set", true, "si"], ["hasIn", ["a"]], ["hasIn", ["map", "b"]], ["hasIn", ["nope", "b"]]]
-  ];
-  return Object.values(EDIT_SOURCES).flatMap((src) => scripts.map((ops) => ({ k: "edit", src, ops })));
-}
-
 export function cases(corpus, encode) {
   const mix = (i, list) => list[i % list.length];
   return {
@@ -112,8 +87,7 @@ export function cases(corpus, encode) {
       ...STRINGIFY_OPTIONS.filter((_, j) => j < 2 || j === 10 || (i + j) % 5 === 0).map((o) => ({ k: "stringify", v: { $: "o", v: [["key", s], [s, [s]]] }, o })),
       { k: "stringify", v: s }, { k: "stringify", v: s, o: { version: "1.1", lineWidth: 0 } }
     ]),
-    values: values().flatMap((v, i) => STRINGIFY_OPTIONS.filter((_, j) => j === 0 || (i + j) % 3 === 0).map((o) => ({ k: "stringify", v: encode(v), o }))),
-    edits: edits(encode)
+    values: values().flatMap((v, i) => STRINGIFY_OPTIONS.filter((_, j) => j === 0 || (i + j) % 3 === 0).map((o) => ({ k: "stringify", v: encode(v), o })))
   };
 }
 export { PARSE_OPTIONS, TEXT_OPTIONS, STRINGIFY_OPTIONS };

@@ -33,7 +33,7 @@ fn documents(source: &str, options: &Options, force: bool) -> Result<Vec<Documen
 pub fn parse_all_documents(source: &str, options: &Options) -> Result<Vec<Document>> {
     documents(source, options, false)
 }
-/// `parseDocument(source, options)`: one document, with its comments and styles, for reading errors or editing.
+/// `parseDocument(source, options)`: one document, with its comments and styles, for reading its errors.
 /// `Err` only for bad options, what is wrong with the source is in `errors`.
 pub fn parse_document(source: &str, options: &Options) -> Result<Document> {
     match documents(source, options, true)?.into_iter().next() {

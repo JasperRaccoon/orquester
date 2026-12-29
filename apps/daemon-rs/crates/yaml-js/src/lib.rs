@@ -14,11 +14,9 @@
 //!   [`Value::to_json`]. Keep it as `Value` when the TypeScript writes back what it parsed: dates (`version: "1.1"`),
 //!   `NaN`, `-0` and shared references (`&a1`/`*a1` in the output) only survive that way.
 //! - Containers are `Arc`s, and a clone is the same JS object. `stringify` writes the second occurrence of the same
-//!   `Arc` as an alias, as the original does for the same object; use [`Value::make_mut_object`] for `{ ...obj }`.
+//!   `Arc` as an alias, as the original does for the same object.
 //! - All the option objects of the package are the one struct [`Options`], whose `Default` holds the package's defaults.
 //! - A parse failure is a `rt_core::Error` with the package's text; `e.downcast_ref::<YAMLError>()` has `code`, `pos`, `line_pos`.
-//! - Editing: [`Document`] has `set_in`, `add_in`, `delete_in`; comments, styles and anchors are fields reached through
-//!   [`Document::get_in_mut`]. Nodes are owned, so an alias is made from a path, not from a node.
 //! - A document that contains itself (`&a [*a]`) parses, but `to_js` fails as `JSON.stringify` does on the original's result.
 //! - The value of a `!!merge` scalar is the string `<<`, a `Symbol` in the original.
 //! - Not here, since nothing in the daemon uses it: `reviver`/`replacer` functions, `intAsBigInt`, `keepSourceTokens`,
@@ -47,7 +45,7 @@ pub use directives::Directives;
 pub use document::Document;
 pub use errors::{LinePos, YAMLError, YAMLParseError, YAMLWarning, set_warning_handler};
 pub use node::{Alias, Collection, CollectionKind, Node, NodeBase, Pair, Scalar, ScalarType, Visit};
-pub use options::{BlockQuote, Compat, CollectionStyle, CustomTags, LogLevel, Options, SortMapEntries, Version};
+pub use options::{BlockQuote, CollectionStyle, CustomTags, LogLevel, Options, SortMapEntries, Version};
 pub use public_api::{parse, parse_all_documents, parse_document, parse_json, stringify};
 pub use tags::{Schema, Tag, TagDefault, TagSpec};
 pub use value::{Object, Value};

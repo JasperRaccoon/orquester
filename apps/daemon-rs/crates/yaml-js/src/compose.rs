@@ -50,8 +50,6 @@ struct Ctx<'c> {
     options: &'c Options,
     schema: &'c mut Schema,
     sink: &'c mut Sink,
-    /// The message of a `TypeError` in a collection, which `compose_node` reports as the original's `catch` does.
-    thrown: Option<&'static str>,
 }
 
 // --- node ends, props ---
@@ -650,12 +648,10 @@ fn compose_scalar(ctx: &mut Ctx<'_>, token: &Token<'_>, tag_token: Option<&Sourc
     let Resolved { value, ty, comment, range } =
         if token.ty == T::BlockScalar { resolve_block_scalar(ctx, token) } else { resolve_flow_scalar(token, ctx.options.strict, ctx.sink) };
     let tag_name = tag_name(ctx, tag_token);
-    let tag = if ctx.options.string_keys && ctx.at_key {
-        string_tag().clone()
-    } else if let (Some(name), Some(tag_token)) = (tag_name.as_deref().filter(|n| !n.is_empty()), tag_token) {
+    let tag = if let (Some(name), Some(tag_token)) = (tag_name.as_deref().filter(|n| !n.is_empty()), tag_token) {
         find_scalar_tag_by_name(ctx, &value, name, tag_token)
     } else if token.ty == T::Scalar {
-        find_scalar_tag_by_test(ctx, &value, token)
+        find_scalar_tag_by_test(ctx, &value)
     } else {
         string_tag().clone()
     };
@@ -704,24 +700,15 @@ fn find_scalar_tag_by_name(ctx: &mut Ctx<'_>, value: &str, name: &str, token: &S
     ctx.sink.push(token_pos(token), "TAG_RESOLVE_FAILED", format!("Unresolved tag: {name}"), name != STR_TAG);
     string_tag().clone()
 }
-fn find_scalar_tag_by_test(ctx: &mut Ctx<'_>, value: &str, token: &Token<'_>) -> Arc<Tag> {
+fn find_scalar_tag_by_test(ctx: &Ctx<'_>, value: &str) -> Arc<Tag> {
     let at_key = ctx.at_key;
     let applies = |t: &&Arc<Tag>| (t.default == TagDefault::True || (at_key && t.default == TagDefault::Key)) && t.tests(value);
-    let tag = ctx.schema.tags.iter().find(applies).unwrap_or(string_tag()).clone();
-    if let Some(compat) = &ctx.schema.compat {
-        let compat = compat.iter().find(|t| t.is_default() && t.tests(value)).unwrap_or(string_tag());
-        if tag.tag != compat.tag {
-            let (ts, cs) = (ctx.directives.tag_string(&tag.tag), ctx.directives.tag_string(&compat.tag));
-            ctx.sink.push([token.offset, token.error_end()], "TAG_RESOLVE_FAILED", format!("Value may be parsed as either {ts} or {cs}"), true);
-        }
-    }
-    tag
+    ctx.schema.tags.iter().find(applies).unwrap_or(string_tag()).clone()
 }
 
 // --- nodes ---
 
 fn compose_node(ctx: &mut Ctx<'_>, token: &Token<'_>, props: &Props<'_, '_>) -> Node {
-    let at_key = ctx.at_key;
     let anchor = |node: &mut Node| {
         if let (Some(a), Some(base)) = (props.anchor, node.base_mut()) {
             base.anchor = Some(s(&a.source[1..]));
@@ -744,13 +731,8 @@ fn compose_node(ctx: &mut Ctx<'_>, token: &Token<'_>, props: &Props<'_, '_>) -> 
             ctx.depth += 1;
             let mut node = js::grow(|| compose_collection(ctx, token, props));
             ctx.depth -= 1;
-            if let Some(message) = ctx.thrown.take() {
-                ctx.sink.node(token, "RESOURCE_EXHAUSTION", message);
-                None
-            } else {
-                anchor(&mut node);
-                Some(node)
-            }
+            anchor(&mut node);
+            Some(node)
         }
         T::BlockMap | T::BlockSeq | T::FlowCollection => {
             ctx.sink.node(token, "RESOURCE_EXHAUSTION", "Maximum call stack size exceeded");
@@ -767,15 +749,6 @@ fn compose_node(ctx: &mut Ctx<'_>, token: &Token<'_>, props: &Props<'_, '_>) -> 
         && node.base().is_some_and(|b| b.anchor.as_deref() == Some(""))
     {
         ctx.sink.token(a, "BAD_ALIAS", "Anchor cannot be an empty string");
-    }
-    if at_key && ctx.options.string_keys {
-        let is_string = node
-            .as_scalar()
-            .is_some_and(|sc| matches!(sc.value, Value::String(_)) && !sc.merge_key && sc.base.tag.as_deref().is_none_or(|t| t == STR_TAG));
-        if !is_string {
-            let pos = props.tag.map_or([token.offset, token.error_end()], token_pos);
-            ctx.sink.push(pos, "NON_STRING_KEY", "With stringKeys, all keys must be strings", false);
-        }
     }
     if let Some(base) = node.base_mut() {
         if props.space_before {
@@ -1045,12 +1018,6 @@ fn resolve_block_map(ctx: &mut Ctx<'_>, bm: &Token<'_>, tag: Option<&Tag>) -> Co
             Some(key) => compose_node(ctx, key, &key_props),
             None => compose_empty_node(ctx, key_start, Some(start), &key_props),
         };
-        if ctx.schema.compat.is_some() {
-            ctx.thrown = flow_indent_check(bm_indent, key.as_deref(), ctx.sink);
-            if ctx.thrown.is_some() {
-                return map;
-            }
-        }
         ctx.at_key = false;
         if map_includes(ctx, &map.items, &key_node) {
             ctx.sink.at(key_start, "DUPLICATE_KEY", "Map keys must be unique");
@@ -1085,12 +1052,6 @@ fn resolve_block_map(ctx: &mut Ctx<'_>, bm: &Token<'_>, tag: Option<&Tag>) -> Co
                 Some(value) => compose_node(ctx, value, &value_props),
                 None => compose_empty_node(ctx, offset, Some(sep), &value_props),
             };
-            if ctx.schema.compat.is_some() {
-                ctx.thrown = flow_indent_check(bm_indent, value.as_deref(), ctx.sink);
-                if ctx.thrown.is_some() {
-                    return map;
-                }
-            }
             offset = range_of(&value_node)[2];
             Pair::new(key_node, value_node)
         } else {
@@ -1150,12 +1111,6 @@ fn resolve_block_seq(ctx: &mut Ctx<'_>, bs: &Token<'_>, tag: Option<&Tag>) -> Co
             Some(value) => compose_node(ctx, value, &props),
             None => compose_empty_node(ctx, props.end, Some(start), &props),
         };
-        if ctx.schema.compat.is_some() {
-            ctx.thrown = flow_indent_check(bs_indent, value.as_deref(), ctx.sink);
-            if ctx.thrown.is_some() {
-                return seq;
-            }
-        }
         offset = range_of(&node)[2];
         seq.items.push(node);
     }
@@ -1383,16 +1338,6 @@ fn contains_newline(key: Option<&Token<'_>>) -> bool {
     }
     false
 }
-fn flow_indent_check(indent: i64, fc: Option<&Token<'_>>, sink: &mut Sink) -> Option<&'static str> {
-    let fc = fc.filter(|fc| fc.ty == T::FlowCollection)?;
-    let Some(end) = fc.end.as_ref().and_then(|e| e.first()) else {
-        return Some("Cannot read properties of undefined (reading 'indent')");
-    };
-    if end.indent == indent && matches!(end.ty, T::FlowSeqEnd | T::FlowMapEnd) && contains_newline(Some(fc)) {
-        sink.push(token_pos(end), "BAD_INDENT", "Flow end indicator should be more indented than parent", true);
-    }
-    None
-}
 
 // --- documents ---
 
@@ -1417,7 +1362,7 @@ fn compose_doc(options: &Options, directives: &mut Directives, token: &Token<'_>
             sink.at(props.end, "MISSING_CHAR", "Block collection cannot start on same line with directives-end marker");
         }
     }
-    let mut ctx = Ctx { at_key: false, at_root: true, depth: 0, directives: &doc.directives, options, schema: &mut doc.schema, sink, thrown: None };
+    let mut ctx = Ctx { at_key: false, at_root: true, depth: 0, directives: &doc.directives, options, schema: &mut doc.schema, sink };
     let contents = match &token.value {
         Some(value) => compose_node(&mut ctx, value, &props),
         None => compose_empty_node(&mut ctx, props.end, Some(start), &props),

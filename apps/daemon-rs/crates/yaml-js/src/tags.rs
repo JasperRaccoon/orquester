@@ -2,7 +2,7 @@
 use crate::date;
 use crate::js;
 use crate::node::Scalar;
-use crate::options::{Compat, CustomTags, Options, SortMapEntries};
+use crate::options::{CustomTags, Options, SortMapEntries};
 use crate::value::Value;
 use rt_core::{Error, Result};
 use std::fmt;
@@ -346,7 +346,6 @@ pub struct Schema {
     /// `core`, `failsafe`, `json`, `yaml-1.1` or the custom name.
     pub name: String,
     pub tags: Vec<Arc<Tag>>,
-    pub compat: Option<Vec<Arc<Tag>>>,
     pub(crate) known_tags: bool,
 }
 
@@ -461,12 +460,6 @@ impl Schema {
     pub(crate) fn new(options: &Options, default_name: &str, default_known: bool) -> Result<Self> {
         let name = options.schema.clone().filter(|s| !s.is_empty()).unwrap_or_else(|| default_name.into());
         Ok(Schema {
-            compat: match &options.compat {
-                None => None,
-                Some(Compat::Schema(s)) if s.is_empty() => None,
-                Some(Compat::Schema(s)) => Some(get_tags(None, s, false)?),
-                Some(Compat::Tags(t)) => Some(get_tags(Some(&CustomTags::List(t.clone())), "compat", false)?),
-            },
             tags: get_tags(options.custom_tags.as_ref(), &name, options.merge)?,
             known_tags: options.resolve_known_tags.unwrap_or(default_known),
             name,

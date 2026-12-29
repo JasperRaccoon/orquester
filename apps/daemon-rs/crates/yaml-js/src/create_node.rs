@@ -204,19 +204,6 @@ impl<'a> Creator<'a> {
     }
 }
 
-/// The collection `new Map(…)` becomes in the schema.
-pub fn map_like(schema: &Schema, options: &Options) -> Result<Collection> {
-    let empty = Node::default();
-    let value = Value::Map(Arc::new(Vec::new()));
-    match Creator::new(schema, &empty, options).create_root(&value, None)?.0 {
-        Node::Collection(mut c) => {
-            c.base.source_id = None;
-            Ok(c)
-        }
-        _ => Ok(Collection::new(CollectionKind::Map)),
-    }
-}
-
 /// `for (const it of value)`; nothing for what is not iterable.
 fn iterate(value: &Value) -> Vec<Value> {
     match value {

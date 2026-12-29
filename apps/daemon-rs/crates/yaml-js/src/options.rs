@@ -47,13 +47,6 @@ pub enum CustomTags {
     /// `(tags) => tags`: gets the schema's tags and returns the ones to use.
     Map(TagsFn),
 }
-/// `compat`.
-#[derive(Clone)]
-pub enum Compat {
-    /// The name of a schema.
-    Schema(String),
-    Tags(Vec<TagSpec>),
-}
 /// `sortMapEntries: (a, b) => number`.
 pub type ComparePairs = Arc<dyn Fn(&Pair, &Pair) -> Ordering + Send + Sync>;
 /// `sortMapEntries`.
@@ -92,15 +85,12 @@ pub struct Options {
     pub pretty_errors: bool,
     /// Report errors the spec requires for unambiguous content.
     pub strict: bool,
-    /// Parse all mapping keys as strings; other keys are errors.
-    pub string_keys: bool,
     /// Report duplicate mapping keys.
     pub unique_keys: bool,
     // DocumentOptions
     pub log_level: LogLevel,
     pub version: Version,
     // SchemaOptions
-    pub compat: Option<Compat>,
     pub custom_tags: Option<CustomTags>,
     /// Support `<<` merge keys (always on with 1.1).
     pub merge: bool,
@@ -156,11 +146,9 @@ impl Default for Options {
         Options {
             pretty_errors: true,
             strict: true,
-            string_keys: false,
             unique_keys: true,
             log_level: LogLevel::Warn,
             version: Version::V1_2,
-            compat: None,
             custom_tags: None,
             merge: false,
             resolve_known_tags: None,

@@ -76,7 +76,6 @@ fn values_convert_to_and_from_json() {
     assert_eq!(serde_json::to_string(&v.to_json()).unwrap(), r#"{"1":"b","2":"a","d":"2024-01-01T00:00:00.000Z","l":[null,1,0,1e+21],"s":{}}"#);
     let json = json!({"a": [1, 2.5, null, true, "x"], "b": {"c": {}}});
     assert_eq!(Value::from(json.clone()).to_json(), json);
-    assert_eq!(serde_json::from_value::<Value>(json.clone()).unwrap().to_json(), json);
     #[derive(serde::Deserialize, PartialEq, Debug)]
     struct Front {
         name: String,
@@ -117,18 +116,6 @@ fn entries_sort_with_a_comparator() {
     };
     let o = Options { sort_map_entries: SortMapEntries::By(Arc::new(by_value)), ..opts() };
     assert_eq!(stringify(json!({"a": 1, "b": 3, "c": 2}), &o).unwrap(), "b: 3\nc: 2\na: 1\n");
-}
-
-#[test]
-fn an_edit_keeps_the_rest_of_the_document() {
-    let mut doc = parse_document("# head\nname: app # n\nitems:\n  - a # first\n  - b\n", &opts()).unwrap();
-    doc.set("name", "other").unwrap();
-    doc.add_in(&["items".into()], json!({"id": 3})).unwrap();
-    if let Some(Node::Scalar(s)) = doc.get_in_mut(&["items".into(), 1.into()]) {
-        s.r#type = Some(ScalarType::QuoteDouble);
-        s.base.comment = Some(" second".into());
-    }
-    assert_eq!(doc.to_string(), "# head\nname: other # n\nitems:\n  - a # first\n  - \"b\" # second\n  - id: 3\n");
 }
 
 /// A date used as a key is `String(date)`: local time and, for the common zones, V8's long zone name.

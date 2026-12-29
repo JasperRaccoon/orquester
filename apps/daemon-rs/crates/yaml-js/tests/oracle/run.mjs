@@ -126,32 +126,4 @@ export function runParse(c) {
 export function runStringify(c) {
   return attempt(() => YAML.stringify(decode(c.v), options(c.o)), (s) => ({ s: wf(s ?? "") }));
 }
-/** `{src, o, ops}`: edits of a parsed document, with the result of each. */
-export function runEdit(c) {
-  return attempt(() => YAML.parseDocument(c.src, options(c.o)), (doc) => {
-    if (doc.errors.length) return { skipped: true };
-    const node = (p) => (p.length ? doc.getIn(p, true) : doc.contents);
-    const results = c.ops.map(([op, ...a]) =>
-      attempt(() => {
-        switch (op) {
-          case "set": return doc.set(a[0], decode(a[1])), null;
-          case "setIn": return doc.setIn(a[0], decode(a[1])), null;
-          case "setNode": return doc.setIn(a[0], doc.createNode(decode(a[1]), options(a[2]))), null;
-          case "addIn": return doc.addIn(a[0], decode(a[1])), null;
-          case "addPair": return doc.addIn(a[0], doc.createPair(a[1], decode(a[2]))), null;
-          case "delete": return doc.delete(a[0]);
-          case "deleteIn": return doc.deleteIn(a[0]);
-          case "hasIn": return doc.hasIn(a[0]);
-          case "alias": { if (!YAML.isNode(node(a[0]))) return "no node"; const al = doc.createAlias(node(a[0]), a[1] ?? undefined); doc.setIn(a[2], al); return al.source; }
-          case "comment": { const n = node(a[0]); if (!YAML.isNode(n)) return "no node"; n[a[1]] = a[2]; return null; }
-          case "docComment": doc[a[0]] = a[1]; return null;
-          case "rename": { let n = 0; YAML.visit(doc, { Scalar(_, s) { if (s.value === a[0]) { s.value = a[1]; n++; } } }); return n; }
-          case "schema": return doc.setSchema(a[0], options(a[1])), null;
-        }
-        throw new Error(op);
-      })
-    );
-    return { results, ...observe(doc, c.so) };
-  });
-}
-export const RUN = { doc: runDoc, all: runAll, parse: runParse, stringify: runStringify, edit: runEdit };
+export const RUN = { doc: runDoc, all: runAll, parse: runParse, stringify: runStringify };
