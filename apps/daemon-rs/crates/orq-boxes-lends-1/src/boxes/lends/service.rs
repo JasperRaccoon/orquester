@@ -269,8 +269,6 @@ struct ParsedLend {
     purpose_note: String,
 }
 
-/// Work chained per box: each entry is the tail of its queue, gone once nothing runs.
-
 fn invalid(message: impl Into<String>) -> Error {
     AccountLendError::new(400, "BOX_INVALID_REQUEST", message).into()
 }

@@ -53,6 +53,7 @@ import type { StoredBox } from "@orquester/config";
 
 import { BrowserError, isRetryableSandboxFailure, type BrowserChrome, type RemoteChromeLauncher } from "../../../browsers.ts";
 import { errorText } from "../../../error-text.ts";
+import { KeyedQueue } from "../../../keyed-queue.ts";
 import type { BoxConnection, BoxHostForward, BoxHub, BoxProcess, BoxRegistry } from "../../contracts.ts";
 import { toBuffer } from "../../../ws-data.ts";
 
@@ -301,8 +302,8 @@ export class BoxBrowsers {
   private readonly closingByProject = new Map<string, Set<Promise<void>>>();
   /** Starts under way, until their Chromium is tracked or torn down. */
   private readonly starting = new Set<Promise<BoxChrome>>();
-  /** In-flight leftover sweeps per box, so a launch waits for one already running. */
-  private readonly sweeping = new Map<string, Promise<void>>();
+  /** One leftover sweep at a time per box, so a launch waits for one already running. */
+  private readonly sweeping = new KeyedQueue();
   private readonly unsubscribe: (() => void)[] = [];
   private readonly stopping = new AbortController();
   private readonly launchDeadlineMs: number;
@@ -727,8 +728,7 @@ export class BoxBrowsers {
    * launch; a reconnect's sweep only logs.
    */
   private sweepBox(boxId: string, prefix = BOX_BROWSER_PROC_PREFIX, launching?: BoxConnection): Promise<void> {
-    const previous = this.sweeping.get(boxId) ?? Promise.resolve();
-    const run = previous.then(async () => {
+    return this.sweeping.run(boxId, async () => {
       const connection = launching ?? this.deps.hub.get(boxId);
       if (!connection?.connected) return;
       let procs: BoxDetachedProcInfo[];
@@ -750,12 +750,6 @@ export class BoxBrowsers {
         await connection.request("proc.release", { procId: info.procId }).catch(() => undefined);
       }
     });
-    const settled = run.catch(() => undefined);
-    this.sweeping.set(boxId, settled);
-    void settled.then(() => {
-      if (this.sweeping.get(boxId) === settled) this.sweeping.delete(boxId);
-    });
-    return run;
   }
 
   /** A process this daemon can no longer follow on its own channel: listed, and stopped if it runs. */

@@ -66,6 +66,7 @@ import {
 } from "@orquester/api";
 import type { Broadcaster } from "../broadcaster.ts";
 import { errorText } from "../error-text.ts";
+import { KeyedQueue } from "../keyed-queue.ts";
 import type {
   AdapterMutationResult,
   AdapterSnapshot,
@@ -160,8 +161,6 @@ const defaultWatch: ProfileWatchFn = (path, onChange, onError) => {
   return watcher;
 };
 
-const noop = (): void => undefined;
-
 export class AgentProfileService {
   /**
    * Emits `"changed"` with an {@link AgentProfileChangedPayload}, and `"filesChanged"` with
@@ -179,8 +178,8 @@ export class AgentProfileService {
   private readonly realpath: (path: string) => Promise<string>;
   private readonly debounceMs: number;
 
-  /** Each agent's mutation chain tail; never rejects. */
-  private readonly queues = new Map<AgentProfileAgentId, Promise<void>>();
+  /** One mutation at a time per agent; a failure does not block the next. */
+  private readonly queue = new KeyedQueue();
   /** The last revision noted per agent, with the sequence number of the read that produced it. */
   private readonly revisions = new Map<AgentProfileAgentId, { revision: string; seq: number }>();
   private readonly watches = new Map<AgentProfileAgentId, WatchState>();
@@ -397,7 +396,7 @@ export class AgentProfileService {
     this.installedAdapter(toAgent);
     const item = (await this.snapshot(fromAgent)).items.find((entry) => entry.id === id);
     if (item === undefined) throw profileErrors.notFound(id);
-    const portable = await this.enqueue(fromAgent, () => source.exportItem(id));
+    const portable = await this.queue.run(fromAgent, () => source.exportItem(id));
     const owned: PortableItem[] = [portable];
     try {
       const conversion = await this.converter(portable, fromAgent, toAgent);
@@ -457,7 +456,7 @@ export class AgentProfileService {
     const idKind = kindOfId(id);
     if (idKind && !PROFILE_COPYABLE_KINDS.includes(idKind)) throw notCopyable(idKind);
     const adapter = this.installedAdapter(agent);
-    return this.enqueue(agent, () => adapter.exportItem(id));
+    return this.queue.run(agent, () => adapter.exportItem(id));
   }
 
   /** Where a marketplace plugin's files are before it is installed (read-only; `ProfileAdapter.pluginSource`). */
@@ -636,7 +635,7 @@ export class AgentProfileService {
     const source = this.installedAdapter(fromAgent);
     this.installedAdapter(toAgent);
 
-    const portable = await this.enqueue(fromAgent, () => source.exportItem(id));
+    const portable = await this.queue.run(fromAgent, () => source.exportItem(id));
     const owned: PortableItem[] = [portable];
     try {
       const conversion = await this.converter(portable, fromAgent, toAgent);
@@ -695,14 +694,6 @@ export class AgentProfileService {
     return adapter;
   }
 
-  /** Runs `op` after every earlier op of this agent has settled; a failure does not break the chain. */
-  private enqueue<T>(agent: AgentProfileAgentId, op: () => Promise<T>): Promise<T> {
-    const tail = this.queues.get(agent) ?? Promise.resolve();
-    const result = tail.then(op);
-    this.queues.set(agent, result.then(noop, noop));
-    return result;
-  }
-
   /**
    * One queued write: the adapter call, `afterWrite`, then the fresh snapshot
    * read in the same queue slot (so it shows exactly this write) — which notes
@@ -713,7 +704,7 @@ export class AgentProfileService {
     run: (adapter: ProfileAdapter) => Promise<AdapterMutationResult>
   ): Promise<ProfileMutationResponse> {
     const adapter = this.installedAdapter(agent);
-    return this.enqueue(agent, async () => {
+    return this.queue.run(agent, async () => {
       const before = this.revisions.get(agent)?.revision;
       let result: AdapterMutationResult;
       try {

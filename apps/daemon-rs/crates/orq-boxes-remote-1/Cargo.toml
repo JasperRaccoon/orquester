@@ -18,6 +18,7 @@ orq-boxes-1.workspace = true
 orq-boxes-client-1.workspace = true
 orq-config-3.workspace = true
 orq-desktops-x11-1.workspace = true
+orq-root-1.workspace = true
 orq-root-2.workspace = true
 orq-secret-files-1.workspace = true
 orq-secret-files-2.workspace = true

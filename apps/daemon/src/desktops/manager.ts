@@ -38,6 +38,7 @@ import {
   desktopRuntimeDir
 } from "@orquester/config";
 import { errorText } from "../error-text.ts";
+import { KeyedQueue } from "../keyed-queue.ts";
 import type { DesktopAudioHub, DesktopAudioSpawn } from "./audio.ts";
 import {
   type DesktopScreenshotEncoder,
@@ -255,9 +256,9 @@ export class DesktopManager extends EventEmitter<DesktopManagerEvents> {
   private stopped = false;
   /** This machine. */
   private readonly local: LocalDesktopHost;
-  /** boxes: per box, the last link state acted on, and the pass running for it. */
+  /** boxes: per box, the last link state acted on, and its passes, one at a time. */
   private readonly boxStates = new Map<string, BoxLinkState>();
-  private readonly boxPasses = new Map<string, Promise<void>>();
+  private readonly boxPasses = new KeyedQueue();
   /** boxes: boxes whose link dropped since their last pass (each such drop gets a reconcile). */
   private readonly boxesDropped = new Set<string>();
   private readonly unsubscribeBoxes: () => void;
@@ -1577,13 +1578,9 @@ export class DesktopManager extends EventEmitter<DesktopManagerEvents> {
       this.boxesDropped.add(boxId);
       for (const rt of this.desktops.values()) if (rt.record.box?.id === boxId) this.linkLost(rt);
     }
-    const run = (this.boxPasses.get(boxId) ?? Promise.resolve())
-      .then(() => this.syncBox(boxId))
+    void this.boxPasses
+      .run(boxId, () => this.syncBox(boxId))
       .catch((error) => this.logger.error(`Desktops in box ${boxId}: could not follow its link`, error));
-    this.boxPasses.set(boxId, run);
-    void run.then(() => {
-      if (this.boxPasses.get(boxId) === run) this.boxPasses.delete(boxId);
-    });
   }
 
   /**

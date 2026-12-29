@@ -49,6 +49,7 @@ use orq_api_5::api_pkg::{
     ProfileInstructionsResponse, ProfileItemDetail, ProfileItemDraft, ProfileItemFilesResponse, ProfileItemKind, ProfileMutationResponse,
     ProfilePluginPreviewResponse, ProfilePluginPreviewSource, ProfilePluginProvides, ProfilePreviewFile, ProfilePreviewTree, ProfileTakenNames,
 };
+use orq_root_1::keyed_queue::KeyedQueue;
 use orq_root_3::broadcaster::EventPublisher;
 use orq_session_profiles_2::session_profiles::imports::SessionProfileGlobalConfig;
 use rt::console::Logger;
@@ -198,8 +199,8 @@ pub struct AgentProfileService {
     watch: ProfileWatchFn,
     realpath: Rc<dyn Fn(String) -> LocalBoxFuture<'static, rt::Result<String>>>,
     debounce_ms: i64,
-    /// Each agent's mutation chain tail; never fails.
-    queues: RefCell<IndexMap<AgentProfileAgentId, Promise<()>>>,
+    /// One mutation at a time per agent; a failure does not block the next.
+    queue: KeyedQueue,
     revisions: RefCell<IndexMap<AgentProfileAgentId, NotedRevision>>,
     watches: RefCell<IndexMap<AgentProfileAgentId, WatchState>>,
     /// Increments at the START of every snapshot read, so reads can be ordered by when they began.
@@ -225,7 +226,7 @@ impl AgentProfileService {
             watch: options.watch.unwrap_or_else(|| Rc::new(default_watch)),
             realpath: options.realpath.unwrap_or_else(|| Rc::new(|path| Box::pin(async move { rt::fs::realpath(&path).await }))),
             debounce_ms: options.debounce_ms.unwrap_or(DEFAULT_DEBOUNCE_MS),
-            queues: RefCell::default(),
+            queue: KeyedQueue::default(),
             revisions: RefCell::default(),
             watches: RefCell::default(),
             read_seq: Cell::new(0),
@@ -461,7 +462,7 @@ impl AgentProfileService {
         rt::spawn(async move {
             let item = me.snapshot(from_agent).await?.items.into_iter().find(|entry| entry.id == id).ok_or_else(|| profile_errors::not_found(&id))?;
             let exported = id.clone();
-            let portable = me.enqueue(from_agent, move || async move { source.export_item(&exported).await }).await?;
+            let portable = me.queue.run(from_agent.as_str(), async move { source.export_item(&exported).await }).await?;
             let mut owned = vec![portable.clone()];
             let head = ProfileCopyPreviewResponse { item_id: id, revision: item.revision, ..Default::default() };
             let preview = me.preview_portable(&portable, from_agent, to_agent, on_conflict, taken.as_ref(), head, &mut owned).await;
@@ -513,7 +514,7 @@ impl AgentProfileService {
         assert_id_copyable(id)?;
         let adapter = self.installed_adapter(agent)?;
         let id = id.to_owned();
-        self.enqueue(agent, move || async move { adapter.export_item(&id).await }).await
+        self.queue.run(agent.as_str(), async move { adapter.export_item(&id).await }).await
     }
 
     /// Where a marketplace plugin's files are before it is installed (read-only; [`ProfileAdapter::plugin_source`]).
@@ -686,7 +687,7 @@ impl AgentProfileService {
         // Spawned: the exported copies are removed even if the caller's future is dropped.
         let (me, id) = (self.rc(), id.to_owned());
         rt::spawn(async move {
-            let portable = me.enqueue(from_agent, move || async move { source.export_item(&id).await }).await?;
+            let portable = me.queue.run(from_agent.as_str(), async move { source.export_item(&id).await }).await?;
             let mut owned = vec![portable.clone()];
             let copied = me.import_converted(&portable, from_agent, to_agent, on_conflict, &mut owned).await;
             me.dispose_portable(&owned).await;
@@ -737,25 +738,6 @@ impl AgentProfileService {
         }
     }
 
-    /// Runs `op` after every earlier op of this agent has settled; a failure does not break the chain.
-    fn enqueue<T, F>(&self, agent: AgentProfileAgentId, op: impl FnOnce() -> F + 'static) -> Promise<rt::Result<T>>
-    where
-        T: Clone + 'static,
-        F: Future<Output = rt::Result<T>> + 'static,
-    {
-        // The slot is taken before `op` can run, so whatever `op` queues comes after it.
-        let done = Deferred::new();
-        let tail = self.queues.borrow_mut().insert(agent, done.promise());
-        rt::spawn(async move {
-            if let Some(tail) = tail {
-                tail.await;
-            }
-            let result = op().await;
-            done.resolve(());
-            result
-        })
-    }
-
     /// One queued write: the adapter call, `after_write`, then the fresh snapshot read in the same queue slot (so it shows exactly this
     /// write), which notes the revision and emits `changed` when it moved.
     async fn mutate<F>(&self, agent: AgentProfileAgentId, run: impl FnOnce(Rc<dyn ProfileAdapter>) -> F + 'static) -> rt::Result<ProfileMutationResponse>
@@ -764,7 +746,7 @@ impl AgentProfileService {
     {
         let adapter = self.installed_adapter(agent)?;
         let me = self.rc();
-        self.enqueue(agent, move || async move {
+        self.queue.run(agent.as_str(), async move {
             let before = me.revisions.borrow().get(&agent).map(|noted| noted.revision.clone());
             let result = match run(adapter).await {
                 Ok(result) => result,

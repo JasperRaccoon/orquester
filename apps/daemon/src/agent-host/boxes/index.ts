@@ -35,6 +35,7 @@ import { agentAccountsDir, boxMcpSettingsPath, runInBoxServerNames, sessionProfi
 
 import { credentialPath, grantFromCredentials, nodeCredentialFiles, type CredentialFiles } from "../../boxes/broker/credentials.ts";
 import type { AgentTokenGrant, BoxConnection } from "../../boxes/contracts.ts";
+import { KeyedQueue } from "../../keyed-queue.ts";
 import type { AdapterContext, AdapterLogger } from "../adapter.ts";
 import type { HostThreadBox, HostThreadProfile } from "../host-protocol.ts";
 import { createBoxGitRunner } from "../checkpoints/box-git.ts";
@@ -663,8 +664,8 @@ class AgentHostBoxesImpl implements AgentHostBoxes {
   private readonly loginFiles: Pick<CredentialFiles, "read" | "watch">;
   /** Per login file on this machine, its watch and the launches whose box holds a copy of it. */
   private readonly loginWatches = new Map<string, { launches: Set<BoxLaunch>; stop: () => void }>();
-  /** Per thread, the tail of its turn-start and turn-end daemon calls (see {@link inTurnOrder}). */
-  private readonly turnCalls = new Map<string, Promise<void>>();
+  /** Per thread, its turn-start and turn-end daemon calls (see {@link inTurnOrder}). */
+  private readonly turnCalls = new KeyedQueue();
   private procSeq = 0;
 
   constructor(options: AgentHostBoxesOptions) {
@@ -976,12 +977,8 @@ class AgentHostBoxesImpl implements AgentHostBoxes {
    * the turn (callers do not wait); every call has its own deadline, so the chain always moves on.
    */
   private inTurnOrder(threadId: string, run: () => Promise<void>): void {
-    const next = (this.turnCalls.get(threadId) ?? Promise.resolve()).then(run).catch((error: unknown) => {
+    void this.turnCalls.run(threadId, run).catch((error: unknown) => {
       this.logger.warn(`agent-host: a box turn call of ${threadId} failed`, error);
-    });
-    this.turnCalls.set(threadId, next);
-    void next.then(() => {
-      if (this.turnCalls.get(threadId) === next) this.turnCalls.delete(threadId);
     });
   }
 

@@ -13,6 +13,7 @@ use indexmap::{IndexMap, IndexSet};
 use orq_api_5::api_pkg::{self, AgentAccount, AgentAccountsResponse, SYSTEM_ACCOUNT_ID, SetAgentAccountDefaultsRequest};
 use orq_config_3::config_pkg::{AgentAccountAgent, AgentAccountRecord, AgentAccountsIndex, create_default_agent_accounts, parse_agent_accounts};
 use orq_root_1::agent_hooks::{WriteFileAtomicOptions, write_file_atomic};
+use orq_root_1::keyed_queue::KeyedQueue;
 use rt::console::Logger;
 use rt::events::Emitter;
 use rt::fs::{self, CpOptions, MkdirOptions, RmOptions, WriteFileOptions};
@@ -137,9 +138,9 @@ pub struct AgentAccountsService {
     /// token: a chat (Global or Agent Profile, whose Grok CLI refreshes the same `auth.json` through `GROK_AUTH_PATH`) may have
     /// started since the caller's snapshot.
     live_account_ids: RefCell<Option<LiveAccountIds>>,
-    /// Per agent: the tail of its account-home syncs. Two launches (of one account or of two) merge into the same shared dirs, so
-    /// their syncs never interleave.
-    sync_chains: RefCell<IndexMap<ManagedAgent, Promise<()>>>,
+    /// One account-home sync at a time per agent: two launches (of one account or of two) merge into the same shared dirs, so their
+    /// syncs never interleave.
+    syncs: KeyedQueue,
 }
 
 impl AgentAccountsService {
@@ -158,7 +159,7 @@ impl AgentAccountsService {
             saving_logins: RefCell::default(),
             removing: RefCell::default(),
             live_account_ids: RefCell::default(),
-            sync_chains: RefCell::default(),
+            syncs: KeyedQueue::default(),
         })
     }
 
@@ -420,7 +421,7 @@ impl AgentAccountsService {
                 let dir = join(&[&family_dir, &id]);
                 let Some(me) = self.me.upgrade() else { continue };
                 let (orphan, name) = (dir.clone(), id.clone());
-                let run = self.chain_sync(agent, async move { me.prune_orphan_home(agent, &name, &orphan).await });
+                let run = self.syncs.run(agent.as_str(), async move { me.prune_orphan_home(agent, &name, &orphan).await });
                 match run.await {
                     Ok(true) => removed.push(dir),
                     Ok(false) => {}
@@ -451,23 +452,6 @@ impl AgentAccountsService {
         }
         fs::rm(dir, RmOptions::RECURSIVE_FORCE).await?;
         Ok(true)
-    }
-
-    /// Runs `work` once the agent's earlier account-home work is over, whatever became of it.
-    fn chain_sync<T: Clone + 'static>(&self, agent: ManagedAgent, work: impl Future<Output = T> + 'static) -> Promise<T> {
-        let previous = self.sync_chains.borrow().get(&agent).cloned();
-        let run = rt::spawn(async move {
-            if let Some(previous) = previous {
-                previous.await;
-            }
-            work.await
-        });
-        let ended = run.clone();
-        let tail = rt::spawn(async move {
-            ended.await;
-        });
-        self.sync_chains.borrow_mut().insert(agent, tail);
-        run
     }
 
     /// The shared conversation-history dir every account home of `agent` links to.
@@ -564,7 +548,7 @@ impl AgentAccountsService {
     fn serialized_sync(&self, agent: ManagedAgent, account_id: &str, home: &str) -> Promise<()> {
         let Some(me) = self.me.upgrade() else { return Promise::resolved(()) };
         let (account_id, home) = (account_id.to_owned(), home.to_owned());
-        self.chain_sync(agent, async move {
+        self.syncs.run(agent.as_str(), async move {
             if let Err(e) = me.sync_account_home(agent, &account_id, &home).await {
                 me.warn(&format!("account home sync failed for {agent}/{account_id}: {e}"));
             }

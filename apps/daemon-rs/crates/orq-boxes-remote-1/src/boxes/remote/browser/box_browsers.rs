@@ -36,6 +36,7 @@ use orq_boxes_1::boxes::contracts::{
     BoxConnection, BoxConnectionExt, BoxExecOptions, BoxHostForward, BoxHub, BoxProcess, BoxProcessExt, BoxRegistry, ProjectLocation,
 };
 use orq_config_3::config_pkg::StoredBox;
+use orq_root_1::keyed_queue::KeyedQueue;
 use orq_root_2::browsers::{BrowserChrome, BrowserError, RemoteChromeLaunchOptions, RemoteChromeLauncher, is_retryable_sandbox_failure};
 use rt::abort::{AbortController, AbortSignal};
 use rt::events::Subscription;
@@ -372,8 +373,8 @@ pub struct BoxBrowsers {
     closing_by_project: RefCell<IndexMap<String, Vec<Promise<()>>>>,
     /// Starts under way, until their Chromium is tracked or torn down.
     starting: RefCell<Vec<Promise<()>>>,
-    /// In-flight leftover sweeps per box, so a launch waits for one already running.
-    sweeping: RefCell<IndexMap<String, Promise<()>>>,
+    /// One leftover sweep at a time per box, so a launch waits for one already running.
+    sweeping: KeyedQueue,
     unsubscribe: RefCell<Vec<Subscription>>,
     stopping: AbortController,
     launch_deadline_ms: i64,
@@ -389,7 +390,7 @@ impl BoxBrowsers {
             debug_ports: RefCell::default(),
             closing_by_project: RefCell::default(),
             starting: RefCell::default(),
-            sweeping: RefCell::default(),
+            sweeping: KeyedQueue::default(),
             unsubscribe: RefCell::default(),
             stopping: AbortController::new(),
             launch_deadline_ms: deps.launch_deadline_ms.unwrap_or(DEFAULT_LAUNCH_DEADLINE_MS),
@@ -916,29 +917,8 @@ impl BoxBrowsers {
     /// Stop and release the box's Chromium processes this daemon does not own whose id starts with `prefix` (all of them, or one
     /// project's). With a connection (a launch), a leftover that does not end fails the launch; a reconnect's sweep only logs.
     fn sweep_box(self: &Rc<Self>, box_id: &str, prefix: &str, launching: Option<Rc<dyn BoxConnection>>) -> Promise<Result<()>> {
-        let previous = self.sweeping.borrow().get(box_id).cloned();
         let (this, own_box, prefix) = (self.clone(), box_id.to_owned(), prefix.to_owned());
-        let run = rt::spawn(async move {
-            // `previous.then(…)`: never within this call.
-            rt::promise::tick().await;
-            if let Some(previous) = previous {
-                previous.await;
-            }
-            this.sweep(&own_box, &prefix, launching).await
-        });
-        let swept = run.clone();
-        let settled = rt::spawn(async move { _ = swept.await });
-        self.sweeping.borrow_mut().insert(box_id.to_owned(), settled.clone());
-        let (this, box_id) = (self.clone(), box_id.to_owned());
-        rt::spawn(async move {
-            settled.clone().await;
-            let mut sweeping = this.sweeping.borrow_mut();
-            if sweeping.get(&box_id).is_some_and(|last| last.ptr_eq(&settled)) {
-                sweeping.shift_remove(&box_id);
-            }
-        })
-        .detach();
-        run
+        self.sweeping.run(box_id, async move { this.sweep(&own_box, &prefix, launching).await })
     }
 
     async fn sweep(&self, box_id: &str, prefix: &str, launching: Option<Rc<dyn BoxConnection>>) -> Result<()> {

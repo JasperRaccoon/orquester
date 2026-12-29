@@ -61,6 +61,7 @@ use orq_boxes_1::boxes::contracts::{
 };
 use orq_boxes_github_1::boxes::broker::credentials::{CredentialFiles, credential_path, grant_from_credentials, node_credential_files};
 use orq_config_3::config_pkg::{agent_accounts_dir, box_mcp_settings_path, run_in_box_server_names, session_profile_dir};
+use orq_root_1::keyed_queue::KeyedQueue;
 use rt::abort::AbortSignal;
 use rt::events::Subscription;
 use rt::process::SIGKILL;
@@ -843,8 +844,8 @@ struct AgentHostBoxesImpl {
     login_files: Rc<dyn BoxLoginFiles>,
     /// By login file on this machine.
     login_watches: RefCell<IndexMap<String, LoginWatch>>,
-    /// Per thread, the tail of its turn-start and turn-end daemon calls ([`Self::in_turn_order`]).
-    turn_calls: RefCell<IndexMap<String, Promise<()>>>,
+    /// Per thread, its turn-start and turn-end daemon calls ([`Self::in_turn_order`]).
+    turn_calls: KeyedQueue,
     proc_seq: Cell<i64>,
 }
 impl AgentHostBoxesImpl {
@@ -1156,22 +1157,8 @@ impl AgentHostBoxesImpl {
     /// Run a thread's turn-start or turn-end daemon calls one after another, in the order the turns started and ended: a start mark sent while
     /// the previous turn's end is still in flight would otherwise be cleared by it, and a short turn's end could overtake its own start. Never
     /// blocks the turn (callers do not wait); every call has its own deadline, so the chain always moves on. `run` logs its own failures.
-    fn in_turn_order(self: &Rc<Self>, thread_id: &str, run: impl Future<Output = ()> + 'static) {
-        let earlier = self.turn_calls.borrow().get(thread_id).cloned();
-        let next = rt::spawn(async move {
-            rt::promise::tick().await;
-            if let Some(earlier) = earlier {
-                earlier.await;
-            }
-            run.await;
-        });
-        self.turn_calls.borrow_mut().insert(thread_id.to_owned(), next.clone());
-        let (this, thread_id) = (self.clone(), thread_id.to_owned());
-        rt::spawn(async move {
-            next.clone().await;
-            this.turn_calls.borrow_mut().retain(|id, tail| *id != thread_id || !tail.ptr_eq(&next));
-        })
-        .detach();
+    fn in_turn_order(&self, thread_id: &str, run: impl Future<Output = ()> + 'static) {
+        self.turn_calls.run(thread_id, run).detach();
     }
 
     /// The "Run in box" switches for `agent`: Agent config's (`box-mcp.json`) plus the profile's own items.
@@ -1311,7 +1298,7 @@ pub fn create_agent_host_boxes(options: AgentHostBoxesOptions) -> Rc<dyn AgentHo
         credential_launches: RefCell::default(),
         login_files,
         login_watches: RefCell::default(),
-        turn_calls: RefCell::default(),
+        turn_calls: KeyedQueue::default(),
         proc_seq: Cell::new(0),
     }))
 }

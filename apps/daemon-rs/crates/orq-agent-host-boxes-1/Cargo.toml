@@ -21,6 +21,7 @@ orq-boxes-1.workspace = true
 orq-boxes-client-1.workspace = true
 orq-boxes-github-1.workspace = true
 orq-config-3.workspace = true
+orq-root-1.workspace = true
 
 [dev-dependencies]
 

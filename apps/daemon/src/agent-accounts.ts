@@ -27,6 +27,7 @@ import {
 } from "@orquester/config";
 import { assertOwnedAccountHome, AgentAccountError, ACCOUNT_ID_PATTERN, ACCOUNT_MARKER, CREDENTIAL_FILENAME } from "./agent-account-paths.ts";
 import { writeFileAtomic } from "./agent-hooks.ts";
+import { KeyedQueue } from "./keyed-queue.ts";
 import {
   detectAgentFromBlob,
   claudePlanFromBlob,
@@ -129,9 +130,9 @@ export class AgentAccountsService {
    * caller's snapshot.
    */
   private liveAccountIds?: () => Set<string>;
-  /** Per agent: the tail of its account-home syncs. Two launches (of one account or of two)
-   *  merge into the same shared dirs, so their syncs never interleave. Never rejects. */
-  private syncChains = new Map<ManagedAgent, Promise<void>>();
+  /** One account-home sync at a time per agent: two launches (of one account or of two)
+   *  merge into the same shared dirs, so their syncs never interleave. */
+  private readonly syncs = new KeyedQueue();
 
   constructor(private readonly opts: AgentAccountsOptions) {}
 
@@ -375,7 +376,7 @@ export class AgentAccountsService {
           continue;
         }
         const dir = join(familyDir, id);
-        const run = (this.syncChains.get(agent) ?? Promise.resolve()).then(async () => {
+        const run = this.syncs.run(agent, async () => {
           if (await lstat(join(dir, "home", ACCOUNT_MARKER)).catch(() => null)) {
             this.opts.logger?.warn?.(`account home ${agent}/${id} kept: no usable record in the index, but it was never deleted`);
             return;
@@ -399,7 +400,6 @@ export class AgentAccountsService {
           await rm(dir, { recursive: true, force: true });
           removed.push(dir);
         });
-        this.syncChains.set(agent, run.catch(() => undefined));
         await run.catch((e) =>
           this.opts.logger?.warn?.(`orphan account home ${agent}/${id} not removed: ${String(e)}`)
         );
@@ -493,13 +493,11 @@ export class AgentAccountsService {
    * the shared dir at once would overwrite each other.
    */
   private serializedSync(agent: ManagedAgent, accountId: string, home: string): Promise<void> {
-    const run = (this.syncChains.get(agent) ?? Promise.resolve()).then(() =>
+    return this.syncs.run(agent, () =>
       this.syncAccountHome(agent, accountId, home).catch((e) =>
         this.opts.logger?.warn?.(`account home sync failed for ${agent}/${accountId}: ${String(e)}`)
       )
     );
-    this.syncChains.set(agent, run);
-    return run;
   }
 
   private async syncAccountHome(agent: ManagedAgent, accountId: string, home: string): Promise<void> {

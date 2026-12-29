@@ -35,6 +35,7 @@ use orq_desktops_automation_1::desktops::screenshots::{DesktopScreenshotImage, D
 use orq_desktops_x11_1::desktops::windows::{DesktopWindowNotFoundError, DesktopWindowTracker, DesktopWindowTrackerOptions, WindowTracker};
 use orq_desktops_x11_1::desktops::x11::connection::x11_socket_path;
 use orq_desktops_x11_1::desktops::x11::xauth::new_xauthority;
+use orq_root_1::keyed_queue::KeyedQueue;
 use orq_root_5::tmux::Tmux;
 use rt::abort::AbortSignal;
 use rt::console::Logger;
@@ -301,9 +302,9 @@ pub struct DesktopManager {
     stopped: Cell<bool>,
     /// This machine.
     local: Rc<LocalDesktopHost>,
-    /// boxes: per box, the last link state acted on, and the pass running for it.
+    /// boxes: per box, the last link state acted on, and its passes, one at a time.
     box_states: RefCell<IndexMap<String, BoxLinkState>>,
-    box_passes: RefCell<IndexMap<String, Promise<()>>>,
+    box_passes: KeyedQueue,
     /// boxes: boxes whose link dropped since their last pass (each such drop gets a reconcile).
     boxes_dropped: RefCell<IndexSet<String>>,
     boxes_subscription: RefCell<Option<Subscription>>,
@@ -484,7 +485,7 @@ impl DesktopManager {
                 stopped: Cell::new(false),
                 local,
                 box_states: RefCell::default(),
-                box_passes: RefCell::default(),
+                box_passes: KeyedQueue::default(),
                 boxes_dropped: RefCell::default(),
                 boxes_subscription: RefCell::new(boxes_subscription),
                 automation,
@@ -2023,28 +2024,13 @@ impl DesktopManager {
                 self.link_lost(&desk);
             }
         }
-        let previous = self.box_passes.borrow().get(box_id).cloned();
         let (this, id) = (self.rc(), box_id.to_owned());
-        let run = rt::spawn(async move {
-            if let Some(previous) = previous {
-                previous.await;
-            }
-            // As a promise's `then`: never within the caller's own step.
-            rt::promise::after_microtasks(1).await;
+        let pass = async move {
             if let Err(error) = this.sync_box(&id).await {
                 this.logger.error(&format!("Desktops in box {id}: could not follow its link {error:?}"));
             }
-        });
-        self.box_passes.borrow_mut().insert(box_id.to_owned(), run.clone());
-        let (this, id) = (self.rc(), box_id.to_owned());
-        rt::spawn(async move {
-            run.clone().await;
-            let mut passes = this.box_passes.borrow_mut();
-            if passes.get(&id).is_some_and(|last| last.ptr_eq(&run)) {
-                passes.shift_remove(&id);
-            }
-        })
-        .detach();
+        };
+        self.box_passes.run(box_id, pass).detach();
     }
 
     /// Act on a change of the box's link: gone → its desktops stop for good; down → they show the outage; up → desktops not reconciled yet
