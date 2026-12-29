@@ -247,6 +247,11 @@ impl Rig {
         let request_id = opened.request_id.clone();
         self.wait(move |event| is_resolution(event) && event.request_id == request_id, "the card settled").await
     }
+    /// The turn's end.
+    async fn turn_over(&self, turn: &SendTurnResult) -> Event {
+        let turn_id = turn.turn_id.clone();
+        self.wait(move |event| event.event_type() == T::TurnCompleted && event.turn_id.as_ref() == Some(&turn_id), "the turn's end").await
+    }
     /// The child's task row of this type.
     async fn child_task(&self, r#type: T) -> Event {
         self.wait(move |event| of_task(event, r#type, "child-1"), "the child's task row").await
@@ -1280,8 +1285,7 @@ async fn the_parent_s_own_cards_are_untouched_by_a_child_s_end_or_another_reques
     r.approve(&opened, ApprovalDecision::Accept);
     let resolved = r.wait_type(T::RequestResolved).await;
     assert_eq!(payload(&resolved), json!({ "requestType": "command_execution_approval", "decision": "accept" }));
-    let turn_id = turn.turn_id;
-    r.wait(move |event| event.event_type() == T::TurnCompleted && event.turn_id.as_ref() == Some(&turn_id), "the parent's turn ran on").await;
+    r.turn_over(&turn).await;
     assert_eq!(r.answers_to(&opened), [json!({ "decision": "accept" })]);
     r.stop().await;
 }
@@ -1332,11 +1336,11 @@ async fn a_parent_card_resolved_mid_turn_is_cancelled_once_frees_its_slot_and_wa
         r.barrier().await;
         assert_eq!(r.session.summary().active_turn_id.as_ref(), Some(&turn.turn_id), "the turn runs on");
 
-        // The provider stays silent, for the longer window of an open command item. The watchdog's Stop writes nothing more for the card, and never
-        // answers it.
-        tick(30 * 60_000).await;
-        r.barrier().await;
-        r.barrier().await;
+        // The provider stays silent for a whole window, the longer one while the command's item is open. The watchdog's Stop writes nothing more for the
+        // card, and never answers it.
+        let minutes = if card == Card::Approval { 30 } else { 10 };
+        tick(minutes * 60_000).await;
+        r.turn_over(&turn).await;
         assert_eq!(r.sent("turn/interrupt").len(), 1, "the watchdog fired");
         assert_eq!(r.resolutions_of(&opened).len(), 1);
         assert!(r.answers_to(&opened).is_empty());
@@ -1355,9 +1359,7 @@ async fn a_parent_card_open_as_its_turn_ends_is_cancelled_once_after_the_end_and
             mock_timers();
             let turn = r.plan("go").await;
             let opened = r.card().await;
-            let turn_id = turn.turn_id.clone();
-            let ended = move |event: &RuntimeEvent| event.event_type() == T::TurnCompleted && event.turn_id.as_ref() == Some(&turn_id);
-            let turn_ended = r.wait(ended, "the turn's end").await;
+            let turn_ended = r.turn_over(&turn).await;
             let resolved = r.settled(&opened).await;
             assert_eq!(payload(&resolved)["withdrawn"], true, "{card:?} {steps:?}");
             assert_eq!(resolved.turn_id.as_ref(), Some(&turn.turn_id), "the card's own turn, ended as it was");
@@ -1369,9 +1371,9 @@ async fn a_parent_card_open_as_its_turn_ends_is_cancelled_once_after_the_end_and
             let next = r.plan("again").await;
             assert_eq!(r.session.summary().active_turn_id.as_ref(), Some(&next.turn_id));
 
+            r.barrier().await;
             tick(10 * 60_000).await;
-            r.barrier().await;
-            r.barrier().await;
+            r.turn_over(&next).await;
             assert_eq!(r.sent("turn/interrupt").len(), 1, "the watchdog fired");
             assert_eq!(r.resolutions_of(&opened).len(), 1, "a later Stop writes nothing more");
             assert!(r.answers_to(&opened).is_empty(), "and sends nothing");

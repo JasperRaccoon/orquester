@@ -1462,10 +1462,10 @@ describe("codex session — the parent's own card nobody answered", () => {
       await wireBarrier(r);
       assert.equal(r.session.summary().activeTurnId, turn.turnId, "the turn runs on");
 
-      // The provider stays silent, for the longer window of an open command
-      // item. The watchdog's Stop writes nothing more for the card, and never
-      // answers it.
-      t.mock.timers.tick(30 * 60_000);
+      // The provider stays silent for a whole window, the longer one while the
+      // command's item is open. The watchdog's Stop writes nothing more for the
+      // card, and never answers it.
+      t.mock.timers.tick((item === "command" ? 30 : 10) * 60_000);
       await wireBarrier(r);
       await wireBarrier(r);
       assert.equal(sentFrames(r.received(), "turn/interrupt").length, 1, "the watchdog fired");
@@ -1499,6 +1499,7 @@ describe("codex session — the parent's own card nobody answered", () => {
         const next = await r.session.sendTurn({ input: "again", attachments: [], interactionMode: "plan" });
         assert.equal(r.session.summary().activeTurnId, next.turnId);
 
+        await wireBarrier(r);
         t.mock.timers.tick(10 * 60_000);
         await wireBarrier(r);
         await wireBarrier(r);
