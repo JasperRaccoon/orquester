@@ -42,7 +42,9 @@ export function nextEvent<T>(
 export async function untilDesktop(manager: DesktopManager, id: string, predicate: (summary: DesktopSummary) => boolean): Promise<DesktopSummary> {
   const current = manager.get(id);
   if (current && predicate(current)) return current;
-  return nextEvent<DesktopSummary>(manager, "updated", (summary) => summary.id === id && predicate(summary), 20_000);
+  return nextEvent<DesktopSummary>(manager, "updated", (summary) => summary.id === id && predicate(summary), 20_000).catch((error: Error) => {
+    throw new Error(`${error.message} — waiting for ${predicate}`);
+  });
 }
 
 /** Live (non-zombie) processes whose process group is in `pgids`, from /proc. */
