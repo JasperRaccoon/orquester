@@ -541,7 +541,7 @@ function registerDataRoutes(app: FastifyInstance, deps: KnowledgeDataRoutesDeps)
     handle(async (request): Promise<KnowledgeGraphResponse> => {
       const query = parse(graphQuerySchema, request.query, "query");
       const ctx = await contextOf(request, query.sessionId);
-      return ctx.search.graphView({ collections: query.collections, focus: query.focus, depth: query.depth, limit: query.limit }, ctx.visibility);
+      return ctx.search.graphView({ focus: query.focus, depth: query.depth, limit: query.limit }, narrowedScope(ctx, refsOf(query.collections)));
     })
   );
 

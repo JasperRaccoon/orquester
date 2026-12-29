@@ -16,6 +16,7 @@ use orq_knowledge_linking_1::knowledge::store::errors::{KnowledgeError, Knowledg
 use orq_knowledge_search_1::knowledge::search::concept_merges::KnowledgeConceptMerges;
 use orq_knowledge_search_1::knowledge::search::facets::compute_knowledge_facets;
 use orq_knowledge_search_1::knowledge::search::filters::{entry_matches_filter, parse_knowledge_filters};
+use orq_knowledge_search_1::knowledge::search::graph::KnowledgeGraphWalkOptions;
 use orq_knowledge_search_1::knowledge::search::visibility::{KnowledgeScope, entry_in_scope};
 use orq_knowledge_search_2::knowledge::search::similarity::KnowledgeSimilarityGraphOptions;
 use orq_knowledge_search_3::knowledge::search::insights::{KNOWLEDGE_INSIGHTS_MAX_LIMIT, KnowledgeInsightsListOptions};

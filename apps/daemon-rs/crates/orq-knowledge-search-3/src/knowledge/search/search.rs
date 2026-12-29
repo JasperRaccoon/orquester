@@ -8,7 +8,7 @@ use super::mentions::{FigurePattern, PhrasePattern, claim_figure};
 use async_trait::async_trait;
 use indexmap::{IndexMap, IndexSet};
 use orq_api_5::api_pkg::{
-    KNOWLEDGE_GRAPH_MAX_NODES, KNOWLEDGE_SEARCH_DEFAULT_LIMIT, KNOWLEDGE_SEARCH_MAX_LIMIT, KNOWLEDGE_SEARCH_MAX_RESULTS, KNOWLEDGE_SIMILAR_MAX_EXAMPLES,
+    KNOWLEDGE_SEARCH_DEFAULT_LIMIT, KNOWLEDGE_SEARCH_MAX_LIMIT, KNOWLEDGE_SEARCH_MAX_RESULTS, KNOWLEDGE_SIMILAR_MAX_EXAMPLES,
     KnowledgeCollection, KnowledgeConceptDetail, KnowledgeConceptHit, KnowledgeEntriesQuery, KnowledgeEntriesResponse, KnowledgeEntry,
     KnowledgeEntryDetail, KnowledgeEntryHit, KnowledgeEntryMatch, KnowledgeEntryMeta, KnowledgeEntrySummary, KnowledgeEntryTitle, KnowledgeErrorCode,
     KnowledgeGraphResponse, KnowledgeHitConcept, KnowledgeItem, KnowledgeItemResponse, KnowledgeMatchBand, KnowledgeMatchPassage,

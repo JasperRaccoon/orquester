@@ -262,10 +262,10 @@ test("read views: lists, details, items and graphs respect visibility", async (t
   assert.equal(await search.item("tool-stripe", SEO_ONLY), null);
   assert.equal((await search.item(ALT, ALL))!.kind, "entry");
 
-  const graph = search.graphView({ collections: SAAS }, ALL);
+  const graph = search.graphView({}, search.scope(ALL, [SAAS]));
   assert.deepEqual(graph.nodes.map((n) => n.id).sort(), ["tactic-comparison-tables", "tool-stripe"]);
-  assert.throws(() => search.graphView({ collections: SAAS }, SEO_ONLY), (e: unknown) => e instanceof KnowledgeError && e.code === "KNOWLEDGE_UNKNOWN_COLLECTION");
-  assert.throws(() => search.graphView({ focus: "tool-stripe" }, SEO_ONLY), (e: unknown) => e instanceof KnowledgeError && e.code === "KNOWLEDGE_NOT_FOUND");
+  assert.throws(() => search.resolveVisible([SAAS], SEO_ONLY, true), (e: unknown) => e instanceof KnowledgeError && e.code === "KNOWLEDGE_UNKNOWN_COLLECTION");
+  assert.throws(() => search.graphView({ focus: "tool-stripe" }, search.scope(SEO_ONLY)), (e: unknown) => e instanceof KnowledgeError && e.code === "KNOWLEDGE_NOT_FOUND");
 });
 
 test("vectors are cached under the hash of the text that was embedded, not the hash the store claims", async (t) => {
@@ -444,7 +444,7 @@ test("a concept merged into a hidden one is shown as itself: search, entry and c
   assert.equal(concept?.concept.id, "tool-tables");
   assert.doesNotMatch(JSON.stringify(concept), leaks);
   assert.equal(await search.conceptDetail("tool-stripe", SEO_ONLY), null);
-  assert.doesNotMatch(JSON.stringify(search.graphView({}, SEO_ONLY)), leaks);
+  assert.doesNotMatch(JSON.stringify(search.graphView({}, search.scope(SEO_ONLY))), leaks);
   // The user sees the merge as it is.
   assert.equal((await search.conceptDetail("tool-tables", ALL))?.concept.id, "tool-stripe");
 });

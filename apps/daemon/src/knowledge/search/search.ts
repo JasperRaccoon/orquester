@@ -1,6 +1,5 @@
 import { createHash } from "node:crypto";
 import {
-  KNOWLEDGE_GRAPH_MAX_NODES,
   KNOWLEDGE_SEARCH_DEFAULT_LIMIT,
   KNOWLEDGE_SEARCH_MAX_LIMIT,
   KNOWLEDGE_SEARCH_MAX_RESULTS,
@@ -916,22 +915,9 @@ export class KnowledgeSearch {
     };
   }
 
-  /** `collections` is the contract's comma-separated list of ids (or `unfiled`). */
-  graphView(
-    query: { collections?: string; focus?: string; depth?: number; limit?: number },
-    visibility: KnowledgeVisibility
-  ): KnowledgeGraphResponse {
-    const refs = (query.collections ?? "")
-      .split(",")
-      .map((s) => s.trim())
-      .filter((s) => s.length > 0);
-    const narrow = refs.length > 0 ? this.resolveVisible(refs, visibility, true) : null;
-    const scope = this.scope(visibility, narrow);
-    const result = this.graph.graph(scope, {
-      focus: query.focus,
-      depth: query.depth,
-      limit: query.limit === undefined ? KNOWLEDGE_GRAPH_MAX_NODES : query.limit
-    });
+  /** The concept graph within `scope`; `KNOWLEDGE_NOT_FOUND` when nothing in it has the id of `focus`. */
+  graphView(options: { focus?: string; depth?: number; limit?: number }, scope: KnowledgeScope): KnowledgeGraphResponse {
+    const result = this.graph.graph(scope, options);
     if (!result) throw new KnowledgeError("KNOWLEDGE_NOT_FOUND", "Nothing visible has that id.");
     return result;
   }
