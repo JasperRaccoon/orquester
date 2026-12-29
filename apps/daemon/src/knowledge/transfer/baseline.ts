@@ -15,7 +15,7 @@
  */
 
 import { createHash } from "node:crypto";
-import { readdir, readFile } from "node:fs/promises";
+import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import type { KnowledgeEntryMeta } from "@orquester/api";
 import {
@@ -96,15 +96,10 @@ export async function readGraphEntryMetas(appdir: string, graphDir: string): Pro
   return out;
 }
 
-/** One entry's body as its file has it; "" when the file no longer reads. */
+/** One entry's body as its file has it; "" when the file is gone. One that does not read throws: "" would show its whole text as added or removed. */
 export async function readGraphEntryBody(appdir: string, graphDir: string, id: string): Promise<string> {
-  const text = await readFile(join(knowledgeEntriesDir(appdir, graphDir), `${id}.md`), "utf8").catch(() => null);
-  if (text === null) return "";
-  try {
-    return parseEntryFile(text, id).body;
-  } catch {
-    return "";
-  }
+  const text = await readTextOrNull(join(knowledgeEntriesDir(appdir, graphDir), `${id}.md`));
+  return text === null ? "" : parseEntryFile(text, id).body;
 }
 
 export interface BaselineOfOptions {

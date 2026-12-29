@@ -8,7 +8,7 @@ import { KNOWLEDGE_GRAPH_UPDATE_LIST_MAX, type KnowledgeEntryMeta } from "@orque
 import type { KnowledgeGraphBaselineRecord } from "@orquester/config";
 
 import { serializeEntryFile } from "../store/entry-file.ts";
-import { baselineOf } from "./baseline.ts";
+import { baselineOf, readGraphEntryBody } from "./baseline.ts";
 import type { UnpackedGraphFile } from "./graph-file.ts";
 import { collectionIdForCopy, computeUpdatePreview, type ComputeUpdatePreviewOptions } from "./update-preview.ts";
 
@@ -390,6 +390,16 @@ test("a file as received, with only the copy's own additions: nothing to update;
 test("a document of the copy that cannot be read refuses the preview: the update would lose it unsaid", async (t) => {
   const scenario: Scenario = { baseline: null, copy: [], copyCollections: [], file: [], fileCollections: [], unreadable: eid("own") };
   await assert.rejects(preview(await tempRoot(t), scenario), { code: "EISDIR" });
+});
+
+test("a document's text that cannot be read is an error, not an empty text; one that is gone is empty", async (t) => {
+  const root = await tempRoot(t);
+  const [malformed, unreadable] = [eid("malformed"), eid("unreadable")];
+  await mkdir(join(root, "entries", `${unreadable}.md`), { recursive: true });
+  await writeFile(join(root, "entries", `${malformed}.md`), "no frontmatter");
+  await assert.rejects(readGraphEntryBody(root, root, unreadable), { code: "EISDIR" });
+  await assert.rejects(readGraphEntryBody(root, root, malformed));
+  assert.equal(await readGraphEntryBody(root, root, eid("gone")), "");
 });
 
 test("lists carry at most the list max, by title, with the whole count", async (t) => {
