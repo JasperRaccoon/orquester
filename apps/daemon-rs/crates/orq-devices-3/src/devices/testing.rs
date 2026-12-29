@@ -109,6 +109,8 @@ pub struct FakeDeviceHost {
     pub agent_device_config: RefCell<Option<String>>,
     pub agent_device_command: RefCell<Option<Rc<dyn Fn() -> Option<AgentDeviceCommand>>>>,
     pub perform_action: RefCell<Option<FakePerformActionFn>>,
+    /// What `front_app` answers.
+    pub front_app: RefCell<Option<String>>,
     pub install_app: RefCell<Option<FakeInstallAppFn>>,
     pub cache_state: RefCell<Option<Rc<dyn Fn() -> Option<DeviceHostCacheState>>>>,
     /// Tests that extend the TS class or assign these methods set them here.
@@ -171,6 +173,7 @@ impl FakeDeviceHost {
                 agent_device_config: RefCell::default(),
                 agent_device_command: RefCell::default(),
                 perform_action: RefCell::default(),
+                front_app: RefCell::default(),
                 install_app: RefCell::default(),
                 cache_state: RefCell::default(),
                 direct_stream: RefCell::default(),
@@ -286,6 +289,9 @@ impl DeviceHost for FakeDeviceHost {
             Some(perform) => perform(lease.clone(), action.clone(), signal.clone()).await,
             None => Ok(None),
         }
+    }
+    async fn front_app(&self, _lease: &StoredDeviceLease, _signal: &AbortSignal) -> rt::Result<Option<String>> {
+        Ok(self.front_app.borrow().clone())
     }
     fn can_install_app(&self) -> bool {
         self.install_app.borrow().is_some()

@@ -943,6 +943,11 @@ impl DeviceHost for VphoneDeviceHost {
         let vm = LeaseVm(self.live_record(lease)?);
         perform_vphone_action(&vm, action, signal).await.map(Some)
     }
+    async fn front_app(&self, lease: &StoredDeviceLease, signal: &AbortSignal) -> rt::Result<Option<String>> {
+        let options = VphoneCallOptions { signal: Some(signal.clone()), timeout_ms: None };
+        let front = LeaseVm(self.live_record(lease)?).call("apps.foreground", Map::new(), options).await?;
+        Ok(Some(front.get("bundle_id").and_then(Value::as_str).unwrap_or_default().to_owned()))
+    }
     fn on_change(&self, listener: Rc<dyn Fn()>) -> Subscription {
         self.changed.on(move |()| listener())
     }

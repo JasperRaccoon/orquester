@@ -4,7 +4,7 @@
  * Every action kind maps onto agent-device ({@link planAction}; the table in the README), or onto
  * the host's own `adb` / `simctl` (`DeviceHost.run`) where agent-device lacks it or ends the session
  * (`close_app`, `open_url`, `logs`, Android emulator rotation). A host that drives devices itself
- * answers first (`DeviceHost.performAction`; null falls through).
+ * answers first (`DeviceHost.performAction`; null falls through), for `launch` and `restartApp` too.
  *
  * - Input actions run with `--settle`, so the result carries the snapshot diff.
  * - Coordinates: the agent and the action log speak device points (dp on Android); agent-device
@@ -26,7 +26,7 @@ import { createReadStream } from "node:fs";
 import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, extname, join } from "node:path";
-import type { Readable } from "node:stream";
+import { PassThrough, type Readable } from "node:stream";
 
 import type { DeviceActionInput, DevicePoint, DevicePressKey } from "@orquester/api";
 import type { StoredDeviceLease } from "@orquester/config";
@@ -584,8 +584,8 @@ export function createDeviceActionExecutor(deps: DeviceActionExecutorDeps): Devi
       if (isDeviceError(error)) throw error;
       throw new DeviceError("UNAVAILABLE", `${what} failed: the device host did not run ${tool}.`);
     });
-    // `adb shell` exits 0 on a failed `am start`: its error lines tell.
-    const failed = result.exitCode !== 0 || /^(Error|Exception)\b/m.test(result.stdout);
+    // `adb shell` exits 0 on a failed `am start`: its error lines tell. simctl's exit code does, and its log text may hold such lines.
+    const failed = result.exitCode !== 0 || (tool === "adb" && /^(Error|Exception)\b/m.test(result.stdout));
     if (failed) {
       const line = `${result.stderr}\n${result.stdout}`.trim().split("\n").filter(Boolean).find((entry) => /error|exception|invalid|unknown/i.test(entry)) ?? `exit code ${result.exitCode}`;
       throw new DeviceError("UNAVAILABLE", `${what} failed: ${line.trim().slice(0, 300)}`);
@@ -739,13 +739,27 @@ export function createDeviceActionExecutor(deps: DeviceActionExecutorDeps): Devi
     return outcome;
   };
 
-  /** A build as one stream: a file as-is, an `.app` directory as a tar archive. */
+  /** A build as one stream: a file as-is, an `.app` directory as a tar archive (it fails with a `DeviceError` when tar does). */
   const buildStream = async (localPath: string): Promise<{ stream: Readable; name: string }> => {
     const info = await stat(localPath);
     if (!info.isDirectory()) return { stream: createReadStream(localPath), name: basename(localPath) };
-    const child = spawn("tar", ["-cf", "-", "-C", dirname(localPath), basename(localPath)], { stdio: ["ignore", "pipe", "ignore"], shell: false });
-    child.once("error", (error) => child.stdout.destroy(error));
-    return { stream: child.stdout, name: `${basename(localPath)}.tar` };
+    const name = basename(localPath);
+    const child = spawn("tar", ["-cf", "-", "-C", dirname(localPath), name], { stdio: ["ignore", "pipe", "pipe"], shell: false });
+    // tar ends its output normally after skipping a file it cannot read: only its exit code completes the archive.
+    const archive = new PassThrough();
+    const fail = (reason: string) => archive.destroy(new DeviceError("UNAVAILABLE", `Packing ${name} failed: ${reason.slice(0, 300)}`));
+    let stderr = "";
+    child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
+      if (stderr.length < 1000) stderr += chunk;
+    });
+    child.stdout.pipe(archive, { end: false });
+    child.once("error", (error) => fail(error.message));
+    child.once("close", (code) => {
+      if (code === 0) archive.end();
+      else fail(stderr.trim().split("\n")[0] || `tar exited with code ${code}`);
+    });
+    archive.once("close", () => child.kill());
+    return { stream: archive, name: `${name}.tar` };
   };
 
   return {
@@ -774,11 +788,15 @@ export function createDeviceActionExecutor(deps: DeviceActionExecutorDeps): Devi
         );
       }
       const { stream, name } = await buildStream(localPath);
+      // It may fail before the host reads it: the upload reports it, not an unhandled `error` event.
+      stream.on("error", () => undefined);
       let uploaded: string;
       try {
         uploaded = (await host.uploadFile(stream, name, signal)).path;
       } catch (error) {
+        const packing = stream.errored;
         stream.destroy();
+        if (isDeviceError(packing)) throw packing;
         if (isDeviceError(error)) throw error;
         throw new DeviceError("UNAVAILABLE", `Sending ${basename(localPath)} to the device host failed. Try again.`);
       }
@@ -789,9 +807,11 @@ export function createDeviceActionExecutor(deps: DeviceActionExecutorDeps): Devi
     },
 
     async launch(ctx, app, signal) {
-      await call(ctx, "open", [app], signal, { timeoutMs: OPEN_TIMEOUT_MS });
       const state = stateOf(ctx.lease);
-      state.sessionOpen = true;
+      if (!(await ctx.host.performAction?.(ctx.lease, { action: "open_app", app }, signal))) {
+        await call(ctx, "open", [app], signal, { timeoutMs: OPEN_TIMEOUT_MS });
+        state.sessionOpen = true;
+      }
       state.refs = {};
     },
 
@@ -801,7 +821,11 @@ export function createDeviceActionExecutor(deps: DeviceActionExecutorDeps): Devi
       const state = stateOf(lease);
       let app: string | null;
       let home: string | null;
-      if (platformOf(lease) === "ios") {
+      const own = await ctx.host.frontApp?.(lease, signal);
+      if (own !== undefined) {
+        app = own || null;
+        home = SPRINGBOARD;
+      } else if (platformOf(lease) === "ios") {
         // `appstate` answers per session: binding the session to the app in front first makes it the foreground's.
         const opened = await raw(ctx, "open", ["--foreground"], signal, { timeoutMs: OPEN_TIMEOUT_MS });
         state.sessionOpen = true;
@@ -818,8 +842,13 @@ export function createDeviceActionExecutor(deps: DeviceActionExecutorDeps): Devi
       if (app === null || app === home || (home === null && /launcher/i.test(app))) {
         throw new DeviceError("INVALID_ARGUMENT", "No app is open: the home screen is in front.");
       }
-      await call(ctx, "open", [app, "--relaunch"], signal, { timeoutMs: OPEN_TIMEOUT_MS });
-      state.sessionOpen = true;
+      if (own !== undefined) {
+        await ctx.host.performAction?.(lease, { action: "close_app", app }, signal);
+        await ctx.host.performAction?.(lease, { action: "open_app", app }, signal);
+      } else {
+        await call(ctx, "open", [app, "--relaunch"], signal, { timeoutMs: OPEN_TIMEOUT_MS });
+        state.sessionOpen = true;
+      }
       state.refs = {};
       return { appId: app };
     },

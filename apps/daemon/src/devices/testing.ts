@@ -56,6 +56,7 @@ export class FakeDeviceHost implements DeviceHost {
   pool?: () => DeviceHostPoolInfo | null;
   agentDeviceCommand?: DeviceHost["agentDeviceCommand"];
   performAction?: DeviceHost["performAction"];
+  frontApp?: DeviceHost["frontApp"];
   installApp?: DeviceHost["installApp"];
   cacheState?: DeviceHost["cacheState"];
   /** What `hubOrigin` answers while ready, and `hubToken`. */

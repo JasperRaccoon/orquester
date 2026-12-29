@@ -284,6 +284,11 @@ async fn host_tool_actions_run_through_the_host() {
     execute(&executor, &ios, json!({ "action": "close_app", "app": "com.example" })).await.unwrap();
     execute(&executor, &ios, json!({ "action": "open_url", "url": "myapp://x" })).await.unwrap();
     assert_eq!(runs(&mac), [["terminate", "UDID-1", "com.example"], ["openurl", "UDID-1", "myapp://x"]]);
+    // A log message's second line is printed without a prefix.
+    let crash = "2026-10-27 05:32:22.522 E  Demo[1:2] Request failed\nError: 401\n";
+    mac.run_impl.replace(Rc::new(|_, _| Box::pin(async { Ok(printed(crash)) })));
+    let logs = execute(&executor, &ios, json!({ "action": "logs" })).await.unwrap();
+    assert_eq!(logs.text.as_deref(), Some(crash.trim()));
     let failed = refusal(execute(&executor, &ctx, json!({ "action": "open_url", "url": "myapp://x" })).await);
     matches(&failed.message, "Activity not started");
 }
@@ -357,6 +362,21 @@ async fn a_build_streams_to_the_host_and_is_installed() {
     assert!(bytes >= 1024, "a tar archive");
 }
 
+/// install: an .app that tar cannot read whole is refused
+#[rt::test]
+async fn an_app_tar_cannot_read_whole_is_refused() {
+    if rt::process::getuid() == 0 {
+        return; // root ignores file modes
+    }
+    let dir = temp_dir("orq-install-");
+    let secret = dir.write("Demo.app/Secret.dat", "x");
+    rt::fs::sync::chmod(&secret, 0).unwrap();
+    let (agent, executor) = scripted(|_| ok(json!({})));
+    let installed = executor.install(&ios(&mac_host(), json!({})), &dir.join("Demo.app"), &AbortSignal::never()).await;
+    matches(&refusal(installed).message, r"^Packing Demo\.app failed: .*Secret\.dat");
+    assert!(agent.calls.borrow().is_empty(), "nothing is installed");
+}
+
 /// end: the agent-device session of a used lease is closed once; an unused one needs nothing
 #[rt::test]
 async fn a_used_leases_session_is_closed_once() {
@@ -423,4 +443,28 @@ async fn restart_app_relaunches_the_app_in_front_but_not_the_home_screen() {
     front.set("com.example.ios");
     assert_eq!(executor.restart_app(&ctx, &signal).await.unwrap().app_id, "com.example.ios");
     assert_eq!(agent.lines(0), ["open --foreground", "open --foreground", "open com.example.ios --relaunch"]);
+}
+
+/// launch and restartApp go through a host that drives devices itself
+#[rt::test]
+async fn launch_and_restart_go_through_a_host_that_drives_devices_itself() {
+    let signal = AbortSignal::never();
+    let (agent, executor) = scripted(|_| ok(json!({})));
+    let host = FakeDeviceHost::new("vphone:mac", DeviceHostKind::Byo, &[DevicePlatform::Ios], "This machine");
+    let done = Rc::new(RefCell::new(Vec::new()));
+    let log = done.clone();
+    host.perform_action.replace(Some(Rc::new(move |_, action, _| {
+        log.borrow_mut().push(format!("{} {}", action.action.as_str(), action.app.unwrap()));
+        Box::pin(async { Ok(Some(DeviceActionOutcome::default())) })
+    })));
+    host.front_app.replace(Some("com.apple.springboard".into()));
+    let ctx = ios(&host, json!({ "deviceId": "orq-lease-1" }));
+    executor.launch(&ctx, "com.example.ios", &signal).await.unwrap();
+    assert_eq!(done.take(), ["open_app com.example.ios"]);
+    refused(executor.restart_app(&ctx, &signal).await, "INVALID_ARGUMENT", "");
+    assert!(done.borrow().is_empty());
+    host.front_app.replace(Some("com.example.ios".into()));
+    assert_eq!(executor.restart_app(&ctx, &signal).await.unwrap().app_id, "com.example.ios");
+    assert_eq!(done.take(), ["close_app com.example.ios", "open_app com.example.ios"]);
+    assert!(agent.calls.borrow().is_empty());
 }

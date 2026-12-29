@@ -3,7 +3,7 @@
 //!
 //! Every action kind maps onto agent-device (the table in the README), or onto the host's own `adb` / `simctl` (`DeviceHost::run`)
 //! where agent-device lacks it or ends the session (`close_app`, `open_url`, `logs`, Android emulator rotation). A host that drives
-//! devices itself answers first (`DeviceHost::perform_action`; `None` falls through).
+//! devices itself answers first (`DeviceHost::perform_action`; `None` falls through), for `launch` and `restart_app` too.
 //!
 //! - Input actions run with `--settle`, so the result carries the snapshot diff.
 //! - Coordinates: the agent and the action log speak device points (dp on Android); agent-device speaks pixels on Android (× the
@@ -30,8 +30,8 @@ use rt::console::Logger;
 use rt::fs::{self, ReadStreamOptions, RmOptions};
 use rt::json::{self, Map, Value};
 use rt::path::{basename, dirname, extname, join};
-use rt::process::{SpawnOptions, Stdio, spawn};
-use rt::stream::Readable;
+use rt::process::{SIGTERM, SpawnOptions, Stdio, spawn};
+use rt::stream::{PassThrough, Readable};
 use rt::url::Url;
 use rt::{Error, num, str16};
 use std::cell::{Cell, RefCell};
@@ -723,8 +723,8 @@ impl Executor {
         let result = ctx.host.run(tool, args, options).await.map_err(|error| {
             if is_device_error(&error) { error } else { unavailable(format!("{what} failed: the device host did not run {tool}.")) }
         })?;
-        // `adb shell` exits 0 on a failed `am start`: its error lines tell.
-        if result.exit_code != 0 || rt::re!(r"^(Error|Exception)\b", "m").test(&result.stdout) {
+        // `adb shell` exits 0 on a failed `am start`: its error lines tell. simctl's exit code does, and its log text may hold such lines.
+        if result.exit_code != 0 || (tool == DeviceHostTool::Adb && rt::re!(r"^(Error|Exception)\b", "m").test(&result.stdout)) {
             let output = format!("{}\n{}", result.stderr, result.stdout);
             let line = str16::trim(&output).split('\n').find(|entry| rt::re!("error|exception|invalid|unknown", "i").test(entry));
             let line = line.map_or_else(|| format!("exit code {}", result.exit_code), str::to_owned);
@@ -896,19 +896,51 @@ impl Executor {
     }
 }
 
-/// A build as one stream: a file as-is, an `.app` directory as a tar archive.
+/// `{ action, app }`.
+fn app_action(action: DeviceActionKind, app: &str) -> DeviceActionInput {
+    DeviceActionInput { app: Some(app.to_owned()), ..DeviceActionInput::new(action) }
+}
+
+/// A build as one stream: a file as-is, an `.app` directory as a tar archive (it fails with a `DeviceError` when tar does).
 async fn build_stream(local_path: &str) -> rt::Result<(Readable, String)> {
     let info = fs::stat(local_path).await?;
     let name = basename(local_path);
     if !info.is_directory() {
         return Ok((fs::create_read_stream(local_path, ReadStreamOptions::default()).into(), name));
     }
-    let options = SpawnOptions { stdio: [Stdio::Ignore, Stdio::Pipe, Stdio::Ignore].into(), ..Default::default() };
+    let options = SpawnOptions { stdio: [Stdio::Ignore, Stdio::Pipe, Stdio::Pipe].into(), ..Default::default() };
     let child = spawn("tar", &["-cf", "-", "-C", &dirname(local_path), &name], options)?;
-    let stdout = child.stdout();
-    let stream = stdout.clone();
-    child.once_error(move |error| stream.destroy_with(error.clone()));
-    Ok((stdout, format!("{name}.tar")))
+    // tar ends its output normally after skipping a file it cannot read: only its exit code completes the archive.
+    let archive = PassThrough::new();
+    let fail = {
+        let (archive, name) = (archive.clone(), name.clone());
+        Rc::new(move |reason: &str| archive.destroy_with(unavailable(format!("Packing {name} failed: {}", head(reason, 300)))))
+    };
+    let stderr = Rc::new(RefCell::new(String::new()));
+    let said = stderr.clone();
+    child.stderr().on_text(move |chunk| {
+        if said.borrow().len() < 1000 {
+            said.borrow_mut().push_str(chunk);
+        }
+    });
+    child.stdout().pipe_no_end(&archive);
+    let failed = fail.clone();
+    child.once_error(move |error| failed(error.message()));
+    let packed = archive.clone();
+    child.once_close(move |code, _| {
+        if code == Some(0) {
+            return packed.end();
+        }
+        let said = stderr.borrow();
+        match str16::trim(&said).split('\n').next().filter(|line| !line.is_empty()) {
+            Some(line) => fail(line),
+            None => fail(&format!("tar exited with code {}", code.map_or_else(|| "null".to_owned(), |code| code.to_string()))),
+        }
+    });
+    archive.once_close(move || {
+        child.kill(SIGTERM);
+    });
+    Ok((archive.into(), format!("{name}.tar")))
 }
 
 #[async_trait(?Send)]
@@ -937,11 +969,16 @@ impl DeviceActionExecutor for Executor {
             }));
         }
         let (stream, name) = build_stream(local_path).await?;
+        // It may fail before the host reads it: the upload reports it, not an unhandled `error` event.
+        stream.on_error(|_| {});
         let uploaded = match host.upload_file(stream.clone(), &name, Some(signal)).await {
             Ok(uploaded) => uploaded.path,
             Err(error) => {
+                let packing = stream.errored().filter(is_device_error);
                 stream.destroy();
-                return Err(if is_device_error(&error) {
+                return Err(if let Some(packing) = packing {
+                    packing
+                } else if is_device_error(&error) {
                     error
                 } else {
                     unavailable(format!("Sending {} to the device host failed. Try again.", basename(local_path)))
@@ -961,8 +998,13 @@ impl DeviceActionExecutor for Executor {
     }
 
     async fn launch(&self, ctx: &DeviceActionContext, app: &str, signal: &AbortSignal) -> rt::Result<()> {
+        let state = self.state_of(&ctx.lease);
+        if ctx.host.perform_action(&ctx.lease, &app_action(DeviceActionKind::OpenApp, app), signal).await?.is_some() {
+            state.expire_refs();
+            return Ok(());
+        }
         self.call(ctx, "open", &strings([app]), signal, &CallOptions::timeout(OPEN_TIMEOUT_MS)).await?;
-        self.state_of(&ctx.lease).opened();
+        state.opened();
         Ok(())
     }
 
@@ -976,7 +1018,11 @@ impl DeviceActionExecutor for Executor {
         let state = self.state_of(lease);
         let appstate = CallOptions::timeout(30_000);
         let open = CallOptions::timeout(OPEN_TIMEOUT_MS);
-        let (app, home) = if platform_of(lease) == DevicePlatform::Ios {
+        let own = ctx.host.front_app(lease, signal).await?;
+        let itself = own.is_some();
+        let (app, home) = if let Some(front) = own {
+            (Some(front).filter(|front| !front.is_empty()), Some(SPRINGBOARD.to_owned()))
+        } else if platform_of(lease) == DevicePlatform::Ios {
             // `appstate` answers per session: binding the session to the app in front first makes it the foreground's.
             let opened = self.raw(ctx, "open", &strings(["--foreground"]), signal, &open).await?;
             state.opened();
@@ -998,8 +1044,14 @@ impl DeviceActionExecutor for Executor {
             None => rt::re!("launcher", "i").test(app),
         };
         let app = app.filter(|app| !is_home(app)).ok_or_else(|| invalid("No app is open: the home screen is in front."))?;
-        self.call(ctx, "open", &strings([&app, "--relaunch"]), signal, &open).await?;
-        state.opened();
+        if itself {
+            ctx.host.perform_action(lease, &app_action(DeviceActionKind::CloseApp, &app), signal).await?;
+            ctx.host.perform_action(lease, &app_action(DeviceActionKind::OpenApp, &app), signal).await?;
+            state.expire_refs();
+        } else {
+            self.call(ctx, "open", &strings([&app, "--relaunch"]), signal, &open).await?;
+            state.opened();
+        }
         Ok(DeviceRestartedApp { app_id: app })
     }
 

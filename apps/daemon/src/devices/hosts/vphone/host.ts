@@ -620,6 +620,11 @@ export class VphoneDeviceHost implements DeviceHost {
     );
   }
 
+  async frontApp(lease: StoredDeviceLease, signal: AbortSignal): Promise<string> {
+    const front = await this.callGuest(this.liveRecord(lease), "apps.foreground", {}, { signal });
+    return typeof front.bundle_id === "string" ? front.bundle_id : "";
+  }
+
   private liveRecord(lease: StoredDeviceLease): VphoneMachineRecord {
     const record = lease.deviceId ? this.machines.get(lease.deviceId) : undefined;
     if (!record?.client || record.leaseId !== lease.id) throw new DeviceError("DEVICE_LOST", "This research iPhone is gone. Call open_device again.");

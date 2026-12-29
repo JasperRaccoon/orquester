@@ -26,6 +26,7 @@ const RPC = {
   "device.screen": { width: 1206, height: 2622, scale: 3 },
   "ui.tree": { count: 1, elements: [{ label: "About", identifier: "", role: "button", value: "", enabled: true, clickable: true, frame: { x: 20, y: 380, width: 390, height: 52 } }] },
   "apps.install": (params: Record<string, unknown>) => ({ bundle_id: "com.example.app", path: params.path, msg: "Installed com.example.app as a User app." }),
+  "apps.foreground": { bundle_id: "com.example.app", name: "Example", pid: 7, verified: true, source: "runningboard" },
   "input.tap": {}
 };
 
@@ -161,6 +162,7 @@ test("agent actions and installs go to the VM's vphoned; release stops and delet
   assert.deepEqual(vphoned.calls.at(-1), { method: "input.tap", params: { x: 215, y: 406 }, via: "http" });
   await assert.rejects(host.performAction(active, { action: "rotate", orientation: "landscape" }, signal), (error) => isDeviceError(error) && error.code === "INVALID_ARGUMENT");
   await assert.rejects(host.performAction(active, { action: "close_app", app: "x" }, signal), (error) => isDeviceError(error) && /refused apps\.terminate/.test(error.message));
+  assert.equal(await host.frontApp(active, signal), "com.example.app");
   await assert.rejects(host.performAction(lease("other", "orq-nope"), { action: "snapshot" }, signal), (error) => isDeviceError(error) && error.code === "DEVICE_LOST");
 
   const ipa = Buffer.from("PK\u0003\u0004 fake ipa bytes");

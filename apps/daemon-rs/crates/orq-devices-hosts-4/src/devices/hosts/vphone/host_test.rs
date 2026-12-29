@@ -14,6 +14,7 @@ fn rpc() -> IndexMap<String, FakeRpc> {
         ("device.screen".to_owned(), json!({ "width": 1206, "height": 2622, "scale": 3 }).into()),
         ("ui.tree".to_owned(), json!({ "count": 1, "elements": [about] }).into()),
         ("apps.install".to_owned(), FakeRpc::Call(Rc::new(install))),
+        ("apps.foreground".to_owned(), json!({ "bundle_id": "com.example.app", "name": "Example", "pid": 7, "verified": true, "source": "runningboard" }).into()),
         ("input.tap".to_owned(), json!({}).into()),
     ])
 }
@@ -253,6 +254,7 @@ async fn agent_actions_and_installs_go_to_the_vms_vphoned_release_stops_and_dele
     }
     assert_eq!(refusal(w.act(&active, json!({ "action": "rotate", "orientation": "landscape" })).await).0, "INVALID_ARGUMENT");
     assert!(refusal(w.act(&active, json!({ "action": "close_app", "app": "x" })).await).1.contains("refused apps.terminate"));
+    assert_eq!(w.host.front_app(&active, &signal()).await.unwrap().as_deref(), Some("com.example.app"));
     assert_eq!(refusal(w.act(&lease("other", "orq-nope"), json!({ "action": "snapshot" })).await).0, "DEVICE_LOST");
 
     let ipa = b"PK\x03\x04 fake ipa bytes".to_vec();

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -205,6 +205,10 @@ test("execute: host-tool actions (close_app, open_url, logs, emulator rotation) 
   await executor.execute(ios, { action: "close_app", app: "com.example" }, signal);
   await executor.execute(ios, { action: "open_url", url: "myapp://x" }, signal);
   assert.deepEqual(mac.runs.map((run) => run.args), [["terminate", "UDID-1", "com.example"], ["openurl", "UDID-1", "myapp://x"]]);
+  // A log message's second line is printed without a prefix.
+  const crash = "2026-10-27 05:32:22.522 E  Demo[1:2] Request failed\nError: 401\n";
+  mac.runImpl = async () => ({ exitCode: 0, stdout: crash, stderr: "" });
+  assert.equal((await executor.execute(ios, { action: "logs" }, signal)).text, crash.trim());
   const failed = await executor.execute(ctx, { action: "open_url", url: "myapp://x" }, signal).catch((error: unknown) => error);
   assert.ok(isDeviceError(failed) && /Activity not started/.test(failed.message), String(failed));
 });
@@ -261,6 +265,20 @@ test("install: a build streams to the host, then the host's installApp or agent-
   assert.equal(ios.appId, "com.example.ios");
   assert.equal(mac.uploads[0]!.name, "Demo.app.tar");
   assert.ok(mac.uploads[0]!.bytes >= 1024, "a tar archive");
+});
+
+test("install: an .app that tar cannot read whole is refused", { skip: process.getuid?.() === 0 ? "root ignores file modes" : false }, async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "orq-install-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await mkdir(join(dir, "Demo.app"));
+  await writeFile(join(dir, "Demo.app", "Secret.dat"), "x");
+  await chmod(join(dir, "Demo.app", "Secret.dat"), 0);
+  const agent = new ScriptedAgentDevice(() => ok());
+  const executor = createDeviceActionExecutor({ agentDevice: agent, logger: quiet });
+  const ctx = { host: new FakeDeviceHost("box:mac", "box", ["ios"]), lease: lease({ platform: "ios", deviceId: "UDID-1" }) };
+  const refused = await executor.install(ctx, join(dir, "Demo.app"), signal).catch((error: unknown) => error);
+  assert.ok(isDeviceError(refused) && /^Packing Demo\.app failed: .*Secret\.dat/.test(refused.message), String(refused));
+  assert.deepEqual(agent.calls, [], "nothing is installed");
 });
 
 test("end: the agent-device session of a used lease is closed once; an unused one needs nothing", async () => {
@@ -336,4 +354,27 @@ test("restartApp: the app in front is relaunched; the home screen is refused (An
     iosAgent.calls.map((call) => [call.command, ...call.args].join(" ")),
     ["open --foreground", "open --foreground", "open com.example.ios --relaunch"]
   );
+});
+
+test("launch and restartApp go through a host that drives devices itself", async () => {
+  const agent = new ScriptedAgentDevice(() => ok());
+  const executor = createDeviceActionExecutor({ agentDevice: agent, logger: quiet });
+  const host = new FakeDeviceHost("vphone:mac", "byo", ["ios"]);
+  const done: DeviceActionInput[] = [];
+  host.performAction = async (_lease, action) => {
+    done.push(action);
+    return {};
+  };
+  let front = "com.apple.springboard";
+  host.frontApp = async () => front;
+  const ctx = { host, lease: lease({ platform: "ios", deviceId: "orq-lease-1" }) };
+  await executor.launch(ctx, "com.example.ios", signal);
+  assert.deepEqual(done.splice(0), [{ action: "open_app", app: "com.example.ios" }]);
+  const refused = await executor.restartApp!(ctx, signal).catch((error: unknown) => error);
+  assert.ok(isDeviceError(refused) && refused.code === "INVALID_ARGUMENT", String(refused));
+  assert.deepEqual(done, []);
+  front = "com.example.ios";
+  assert.deepEqual(await executor.restartApp!(ctx, signal), { appId: "com.example.ios" });
+  assert.deepEqual(done, [{ action: "close_app", app: "com.example.ios" }, { action: "open_app", app: "com.example.ios" }]);
+  assert.deepEqual(agent.calls, []);
 });
