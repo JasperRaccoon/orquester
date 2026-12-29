@@ -252,7 +252,7 @@ pub struct OpenCodeToolState {
 
 /// A field of an object, `None` when absent or of another shape.
 fn field<T: serde::de::DeserializeOwned>(object: &Map<String, Value>, key: &str) -> Option<T> {
-    serde_json::from_value(object.get(key)?.clone()).ok()
+    rt::serde_ext::read(object.get(key)?.clone())
 }
 
 impl From<Map<String, Value>> for OpenCodeToolState {

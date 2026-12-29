@@ -62,9 +62,11 @@ fn a_field_of_another_type_is_read_as_a_missing_one() {
     assert_eq!(said.iter().map(|event| &event["createdAt"]).collect::<Vec<_>>(), ["2026-09-21T00:00:00.000Z"]);
     let used = fold("message.part.updated", part(json!({ "type": "step-finish", "tokens": { "input": "x", "output": 5 } })));
     assert_eq!(used.iter().map(|event| &event["type"]).collect::<Vec<_>>(), ["thread.token-usage.updated"]);
-    let odd = json!({ "status": "completed", "title": 5, "output": { "a": 1 }, "input": 0 });
+    let odd = json!({ "status": "completed", "title": 5, "output": { "a": 1 }, "input": 0, "time": [7] });
     let rows = fold("message.part.updated", part(json!({ "type": "tool", "tool": "bash", "callID": "call_1", "state": odd })));
-    let row = &rows.iter().find(|event| event["type"] == "item.completed").unwrap()["payload"];
+    let row = rows.iter().find(|event| event["type"] == "item.completed").unwrap();
+    assert_eq!(row["createdAt"], "2026-09-21T00:00:00.000Z");
+    let row = &row["payload"];
     assert_eq!((&row["title"], row.get("detail")), (&json!("bash"), None));
     assert_eq!(row["data"]["state"], odd, "the row's state is the one that came");
 

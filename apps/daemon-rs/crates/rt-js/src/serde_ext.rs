@@ -97,7 +97,7 @@ impl<'de> Deserializer<'de> for Json {
     }
 }
 /// `value` as the tolerant readers take it: `None` for the wrong shape.
-fn read<T: DeserializeOwned>(value: Value) -> Option<T> {
+pub fn read<T: DeserializeOwned>(value: Value) -> Option<T> {
     T::deserialize(Json(value)).ok()
 }
 /// A tolerated field: a value of the wrong shape reads as `T::default()`. `#[serde(default, deserialize_with = "rt::serde_ext::lenient")]`.

@@ -2452,9 +2452,9 @@ test("a field of another type is read as a missing one, and no frame fails the s
   assert.deepEqual(part({ type: "text", text: 5 }), []);
   assert.deepEqual(part({ type: "text", text: "Hi", time: [7] }).map((event) => event.createdAt), [ctx.nowIso()]);
   assert.deepEqual(part({ type: "step-finish", tokens: { input: "x", output: 5 } }).map((event) => event.type), ["thread.token-usage.updated"]);
-  const odd = { status: "completed", title: 5, output: { a: 1 }, input: 0 };
+  const odd = { status: "completed", title: 5, output: { a: 1 }, input: 0, time: [7] };
   const [row] = eventsOfType(part({ type: "tool", tool: "bash", callID: "call_1", state: odd }), "item.completed");
-  assert.deepEqual([row?.payload.title, row?.payload.detail], ["bash", undefined]);
+  assert.deepEqual([row?.createdAt, row?.payload.title, row?.payload.detail], [ctx.nowIso(), "bash", undefined]);
   assert.deepEqual((row?.payload.data as { state: unknown }).state, odd, "the row's state is the one that came");
 
   const [plan] = eventsOfType(fold("todo.updated", { todos: ["x", { content: 5, status: "completed" }] }), "turn.plan.updated");
