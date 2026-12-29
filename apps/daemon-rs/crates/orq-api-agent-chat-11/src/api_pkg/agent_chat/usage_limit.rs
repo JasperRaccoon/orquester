@@ -139,7 +139,7 @@ pub fn usage_limit_notice_of(items: &[ThreadItem], turns: &[Turn]) -> Option<Thr
             activity_id: activity.id.clone(),
             turn_id: activity.turn_id.clone(),
             resets_at,
-            message: str16::slice(&message, 0, 500).into_owned(),
+            message: message[..str16::byte_index(&message, 500)].to_owned(),
             at: activity.created_at.clone(),
             parked: own.is_some_and(|turn| matches!(turn.state, TurnState::Running | TurnState::Pending)),
             kind,

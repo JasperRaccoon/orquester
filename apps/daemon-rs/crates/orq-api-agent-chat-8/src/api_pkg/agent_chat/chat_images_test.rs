@@ -61,6 +61,14 @@ fn an_image_whose_id_is_a_path_is_dropped() {
     assert_eq!(rt::json::to_value(&kept), json!({ "images": [{ "attachmentId": IMAGE_ID }] }));
 }
 
+/// a long image title is cut before an emoji, never through it
+#[test]
+fn a_long_image_title_is_cut_before_an_emoji() {
+    let head = "x".repeat(IMAGE_TITLE_MAX_LENGTH - 2);
+    let read = read_image_tool_reference(&json!({ "title": format!("{head}🙂 more text"), "images": [{ "attachmentId": IMAGE_ID }] })).unwrap();
+    assert_eq!(read.title, Some(format!("{head}…")));
+}
+
 /// recent:N and attachment:<id> parse; paths and out-of-range values do not
 #[test]
 fn image_sources_parse() {

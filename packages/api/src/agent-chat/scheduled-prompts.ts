@@ -16,6 +16,7 @@
  */
 
 import type { AttachmentRef, ComposerContextRecord, InteractionMode, ModelSelection } from "./adapter-types.ts";
+import { headChars } from "./goal.ts";
 
 /** At most this many scheduled prompts wait on one chat. */
 export const MAX_SCHEDULED_PROMPTS_PER_CHAT = 20;
@@ -94,7 +95,7 @@ export function scheduledPromptView(prompt: ScheduledPrompt): ScheduledPromptVie
     createdAt: prompt.createdAt,
     sendAt: prompt.sendAt,
     state: prompt.state,
-    preview: prompt.input.slice(0, SCHEDULED_PROMPT_PREVIEW_CHARS).replace(/[\uD800-\uDBFF]$/, ""),
+    preview: headChars(prompt.input, SCHEDULED_PROMPT_PREVIEW_CHARS),
     attachmentCount: prompt.attachments?.length ?? 0,
     ...(prompt.error !== undefined ? { error: prompt.error } : {})
   };

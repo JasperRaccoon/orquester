@@ -14,6 +14,7 @@
  * for a Codex item — as `data.imageRef` on the `image_generation` item.
  */
 
+import { headChars } from "./goal.ts";
 import { SESSION_TOOL_REFERENCE_MAX_BYTES, sessionToolNameOfData, sessionToolReferences } from "./session-tools.ts";
 
 /** The session tool that shows image files the agent points at. */
@@ -94,7 +95,7 @@ function oneLine(value: unknown, max: number): string | undefined {
   if (typeof value !== "string") return undefined;
   const text = value.replace(/[\u0000-\u001f\u007f\s]+/g, " ").trim();
   if (!text) return undefined;
-  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+  return text.length > max ? `${headChars(text, max - 1)}…` : text;
 }
 
 function dimension(value: unknown): number | undefined {

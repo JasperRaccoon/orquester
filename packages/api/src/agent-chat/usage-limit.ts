@@ -14,6 +14,7 @@
 
 import { isAgentOwnedActivity } from "./compaction.ts";
 import { failureReasonOfActivity, overloadOfActivity } from "./failure-reason.ts";
+import { headChars } from "./goal.ts";
 import type { ThreadItem, Turn } from "./thread.ts";
 
 /**
@@ -136,7 +137,7 @@ export function usageLimitNoticeOf(items: readonly ThreadItem[], turns: readonly
       activityId: item.id,
       turnId: item.turnId,
       ...(failure.resetsAt !== undefined ? { resetsAt: failure.resetsAt } : {}),
-      message: failure.message.slice(0, 500),
+      message: headChars(failure.message, 500),
       at: item.createdAt,
       parked,
       ...(failure.reason === "overloaded" ? { kind: "overloaded" as const } : {})

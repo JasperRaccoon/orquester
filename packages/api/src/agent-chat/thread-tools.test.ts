@@ -70,6 +70,14 @@ test("a built reference trims and caps its title", () => {
   assert.ok(built.title.endsWith("…"));
 });
 
+test("a long title or error is cut before an emoji, never through it", () => {
+  const cutAt = (units: number): string => `${"x".repeat(units - 1)}🙂 more text`;
+  assert.equal(threadToolReference("c1", cutAt(199), "thread").title, `${"x".repeat(198)}…`);
+  assert.equal(readThreadToolReference({ threadId: "c1", title: cutAt(200), relation: "fork" })?.title, "x".repeat(199));
+  const notice = replyNoticeText("failed", { title: cutAt(200), sessionId: "s", error: cutAt(500) });
+  assert.ok(notice.startsWith(`"${"x".repeat(199)}"'s turn failed before it replied: ${"x".repeat(499)}. `), notice);
+});
+
 test("a message another thread caused round-trips: who, how, and the text alone", () => {
   for (const origin of ["sent", "opened", "delegated"] as const) {
     const text = buildThreadMessage({ origin, fromTitle: 'A "quoted"\ntitle', text: "  do X\n\nthen Y  " });

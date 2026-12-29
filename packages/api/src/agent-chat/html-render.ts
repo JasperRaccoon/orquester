@@ -24,6 +24,7 @@
  *   parsers below. The method names are MCP Apps' (`ui/…`) where one exists.
  */
 
+import { headChars } from "./goal.ts";
 import { sessionToolNameOfData, sessionToolReferences } from "./session-tools.ts";
 
 // ---------------------------------------------------------------------------
@@ -114,7 +115,7 @@ export function readHtmlRenderReference(value: unknown): HtmlRenderReference | u
   const measured = readMeasuredHeights(heights);
   return {
     attachmentId,
-    title: title.trim().slice(0, HTML_RENDER_MAX_TITLE_LENGTH) || "HTML",
+    title: headChars(title.trim(), HTML_RENDER_MAX_TITLE_LENGTH) || "HTML",
     height: clampHtmlRenderHeight(height),
     ...(measured === undefined ? {} : { heights: measured })
   };
@@ -171,12 +172,11 @@ export function htmlRenderFrameHeight(
 
 /** A readable download name: the title without characters file systems reject. */
 export function htmlRenderFileName(title: string): string {
-  const name = title
+  const line = title
     .replace(/[\\/:*?"<>|\p{Cc}]+/gu, " ")
     .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, 120)
     .trim();
+  const name = headChars(line, 120).trim();
   return `${name || "Page"}.html`;
 }
 

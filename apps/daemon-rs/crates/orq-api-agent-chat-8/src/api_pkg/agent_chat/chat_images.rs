@@ -166,7 +166,7 @@ fn one_line_of(value: &str, max: usize) -> Option<String> {
     if text.is_empty() {
         return None;
     }
-    Some(if rt::str16::len(text) > max { format!("{}…", rt::str16::slice(text, 0, max as i64 - 1)) } else { text.to_owned() })
+    Some(if rt::str16::len(text) > max { format!("{}…", &text[..rt::str16::byte_index(text, max - 1)]) } else { text.to_owned() })
 }
 
 fn dimension(value: Option<&Value>) -> Option<i64> {

@@ -13,6 +13,7 @@
  */
 
 import type { ComposerContextRecord } from "./adapter-types.ts";
+import { headChars } from "./goal.ts";
 import { parseMergeBackMessage } from "./lineage.ts";
 import type { CausedBy } from "./thread.ts";
 import { sessionToolNameOfData, sessionToolReferences } from "./session-tools.ts";
@@ -48,7 +49,7 @@ export function threadToolReference(threadId: string, title: string, relation: T
   const trimmed = title.trim();
   return {
     threadId,
-    title: trimmed.length > THREAD_TOOL_REFERENCE_TITLE_MAX ? `${trimmed.slice(0, THREAD_TOOL_REFERENCE_TITLE_MAX - 1)}…` : trimmed,
+    title: trimmed.length > THREAD_TOOL_REFERENCE_TITLE_MAX ? `${headChars(trimmed, THREAD_TOOL_REFERENCE_TITLE_MAX - 1)}…` : trimmed,
     relation
   };
 }
@@ -62,7 +63,7 @@ export function readThreadToolReference(value: unknown): ThreadToolReference | u
   if (typeof relation !== "string" || !RELATIONS.has(relation)) return undefined;
   return {
     threadId,
-    title: typeof title === "string" ? title.slice(0, THREAD_TOOL_REFERENCE_TITLE_MAX) : "",
+    title: typeof title === "string" ? headChars(title, THREAD_TOOL_REFERENCE_TITLE_MAX) : "",
     relation: relation as ThreadToolRelation
   };
 }
@@ -284,7 +285,7 @@ export const UNTRUSTED_NOTICE =
 export type ReplyNoticeKind = "empty" | "failed" | "interrupted" | "closed" | "closed-after-reply" | "exchange-limit";
 
 function noticeTitle(title: string): string {
-  return title.replace(/\s+/g, " ").trim().slice(0, QUOTED_TITLE_MAX_CHARS) || "Untitled";
+  return headChars(title.replace(/\s+/g, " ").trim(), QUOTED_TITLE_MAX_CHARS) || "Untitled";
 }
 
 /**
@@ -302,7 +303,7 @@ export function replyNoticeText(kind: ReplyNoticeKind, input: { title: string; s
     case "empty":
       return `"${title}" finished its turn without a written reply. ${look}`;
     case "failed":
-      return `"${title}"'s turn failed before it replied${input.error ? `: ${input.error.replace(/\s+/g, " ").trim().slice(0, 500)}` : ""}. ${look}`;
+      return `"${title}"'s turn failed before it replied${input.error ? `: ${headChars(input.error.replace(/\s+/g, " ").trim(), 500)}` : ""}. ${look}`;
     case "interrupted":
       return `"${title}"'s turn was interrupted before it replied. ${look}`;
     case "closed":

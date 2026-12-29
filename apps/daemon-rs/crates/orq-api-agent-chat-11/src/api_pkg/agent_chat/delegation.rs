@@ -170,7 +170,7 @@ pub struct InterruptCause {
 }
 
 const MAX_CAUSE_ID_CHARS: usize = 200;
-const MAX_CAUSE_TITLE_CHARS: i64 = 300;
+const MAX_CAUSE_TITLE_CHARS: usize = 300;
 
 /// A cause read field-wise; `None` for anything that is not one (dropped, never refused).
 pub fn parse_interrupt_cause(value: &Value) -> Option<InterruptCause> {
@@ -184,7 +184,7 @@ pub fn parse_interrupt_cause(value: &Value) -> Option<InterruptCause> {
     let title = one_line(text_of("parentTitle").unwrap_or_default());
     Some(InterruptCause {
         parent_session_id: parent_session_id.to_owned(),
-        parent_title: str16::slice(&title, 0, MAX_CAUSE_TITLE_CHARS).into_owned(),
+        parent_title: title[..str16::byte_index(&title, MAX_CAUSE_TITLE_CHARS)].to_owned(),
         action,
     })
 }
@@ -242,8 +242,7 @@ pub struct DelegateAttentionNoticeInput<'a> {
 pub fn delegate_attention_notice_text(input: DelegateAttentionNoticeInput<'_>) -> String {
     let DelegateAttentionNoticeInput { session_id, request_id, .. } = input;
     let line = one_line(input.title);
-    let title = str16::slice(&line, 0, 200);
-    let title = if title.is_empty() { "Untitled" } else { &*title };
+    let title = if line.is_empty() { "Untitled" } else { &line[..str16::byte_index(&line, 200)] };
     let quote = compact_preview_text(input.quote, DELEGATE_ATTENTION_QUOTE_CHARS);
     let quoted = |some: String, none: &str| if quote.is_empty() { none.to_owned() } else { some };
     let after = "It stays blocked until then; its final reply still comes back to you automatically.";

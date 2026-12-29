@@ -99,10 +99,11 @@ pub fn read_html_render_reference(value: &Value) -> Option<HtmlRenderReference> 
     let attachment_id = record.get("attachmentId")?.as_str().filter(|id| is_html_render_attachment_id(id))?;
     let title = record.get("title")?.as_str()?;
     let height = rt::json::num(record.get("height")?).filter(|height| height.is_finite())?;
-    let title = rt::str16::slice(rt::str16::trim(title), 0, HTML_RENDER_MAX_TITLE_LENGTH as i64);
+    let title = rt::str16::trim(title);
+    let title = &title[..rt::str16::byte_index(title, HTML_RENDER_MAX_TITLE_LENGTH)];
     Some(HtmlRenderReference {
         attachment_id: attachment_id.to_owned(),
-        title: if title.is_empty() { "HTML".to_owned() } else { title.into_owned() },
+        title: if title.is_empty() { "HTML".to_owned() } else { title.to_owned() },
         height: clamp_html_render_height(height),
         heights: read_measured_heights(record.get("heights")),
     })
@@ -144,8 +145,8 @@ pub fn html_render_frame_height(reference: &HtmlRenderReference, width: f64, con
 pub fn html_render_file_name(title: &str) -> String {
     let name = rt::re!(r#"[\\/:*?"<>|\p{Cc}]+"#, "gu").replace(title, " ");
     let name = rt::re!(r"\s+", "g").replace(&name, " ");
-    let name = rt::str16::slice(rt::str16::trim(&name), 0, 120);
     let name = rt::str16::trim(&name);
+    let name = rt::str16::trim(&name[..rt::str16::byte_index(name, 120)]);
     format!("{}.html", if name.is_empty() { "Page" } else { name })
 }
 

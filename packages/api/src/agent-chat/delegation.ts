@@ -9,6 +9,7 @@
  */
 
 import type { ComposerContextRecord } from "./adapter-types.ts";
+import { headChars } from "./goal.ts";
 import { SETTLED_TURN_STATES, type ThreadItem, type Turn } from "./thread.ts";
 import { assistantTextForTurn } from "./thread-head.ts";
 import { THREAD_MESSAGE_CONTEXT_KIND } from "./thread-tools.ts";
@@ -145,7 +146,7 @@ export function parseInterruptCause(value: unknown): InterruptCause | undefined 
   const parentSessionId = record.parentSessionId;
   if (typeof parentSessionId !== "string" || parentSessionId.length === 0 || parentSessionId.length > MAX_CAUSE_ID_CHARS) return undefined;
   if (typeof record.action !== "string" || !STOP_ACTIONS.has(record.action)) return undefined;
-  const title = typeof record.parentTitle === "string" ? record.parentTitle.replace(/\s+/g, " ").trim().slice(0, MAX_CAUSE_TITLE_CHARS) : "";
+  const title = typeof record.parentTitle === "string" ? headChars(record.parentTitle.replace(/\s+/g, " ").trim(), MAX_CAUSE_TITLE_CHARS) : "";
   return { kind: "parent-stopped", parentSessionId, parentTitle: title, action: record.action as DelegateStopAction };
 }
 
@@ -193,7 +194,7 @@ export function delegateAttentionNoticeText(input: {
   /** The question, the approval's subject, or the secret's name. */
   quote: string;
 }): string {
-  const title = input.title.replace(/\s+/g, " ").trim().slice(0, 200) || "Untitled";
+  const title = headChars(input.title.replace(/\s+/g, " ").trim(), 200) || "Untitled";
   const quote = compactPreviewText(input.quote, DELEGATE_ATTENTION_QUOTE_CHARS);
   const after = "It stays blocked until then; its final reply still comes back to you automatically.";
   switch (input.kind) {

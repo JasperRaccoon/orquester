@@ -51,7 +51,7 @@ pub const THREAD_TOOL_REFERENCE_TITLE_MAX: usize = 200;
 pub fn thread_tool_reference(thread_id: &str, title: &str, relation: ThreadToolRelation) -> ThreadToolReference {
     let trimmed = str16::trim(title);
     let title = if str16::len(trimmed) > THREAD_TOOL_REFERENCE_TITLE_MAX {
-        format!("{}…", str16::slice(trimmed, 0, THREAD_TOOL_REFERENCE_TITLE_MAX as i64 - 1))
+        format!("{}…", &trimmed[..str16::byte_index(trimmed, THREAD_TOOL_REFERENCE_TITLE_MAX - 1)])
     } else {
         trimmed.to_owned()
     };
@@ -71,7 +71,7 @@ pub fn read_thread_tool_reference(value: &Value) -> Option<ThreadToolReference> 
     let title = record.get("title").and_then(Value::as_str).unwrap_or_default();
     Some(ThreadToolReference {
         thread_id: thread_id.to_owned(),
-        title: str16::slice(title, 0, THREAD_TOOL_REFERENCE_TITLE_MAX as i64).into_owned(),
+        title: title[..str16::byte_index(title, THREAD_TOOL_REFERENCE_TITLE_MAX)].to_owned(),
         relation,
     })
 }
@@ -360,7 +360,7 @@ rt::string_enum! {
 
 fn notice_title(title: &str) -> String {
     let line = one_line(title);
-    if line.is_empty() { "Untitled".to_owned() } else { str16::slice(&line, 0, QUOTED_TITLE_MAX_CHARS as i64).into_owned() }
+    if line.is_empty() { "Untitled".to_owned() } else { line[..str16::byte_index(&line, QUOTED_TITLE_MAX_CHARS)].to_owned() }
 }
 
 /// The text a delivery (or a `wait` result's hint) carries when the bound turn produced no reply. `title` and `session_id`
@@ -371,7 +371,7 @@ pub fn reply_notice_text(kind: ReplyNoticeKind, title: &str, session_id: &str, e
     match kind {
         ReplyNoticeKind::Empty => format!("\"{title}\" finished its turn without a written reply. {look}"),
         ReplyNoticeKind::Failed => {
-            let error = json::non_empty(error).map(|error| format!(": {}", str16::slice(&one_line(error), 0, 500))).unwrap_or_default();
+            let error = json::non_empty(error).map(one_line).map(|error| format!(": {}", &error[..str16::byte_index(&error, 500)])).unwrap_or_default();
             format!("\"{title}\"'s turn failed before it replied{error}. {look}")
         }
         ReplyNoticeKind::Interrupted => format!("\"{title}\"'s turn was interrupted before it replied. {look}"),

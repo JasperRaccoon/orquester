@@ -23,7 +23,7 @@
  * {@link RuntimeSubagent.agentKind} instead of breaking out.
  */
 
-import { nonNegativeNumber } from "./goal.ts";
+import { headChars, nonNegativeNumber } from "./goal.ts";
 import type {
   RuntimeTaskStatus,
   TaskRunHandles,
@@ -52,9 +52,7 @@ function isActive(status: RuntimeSubagentStatus): boolean {
 }
 
 function bounded(value: string): string {
-  if (value.length <= SUMMARY_CHAR_LIMIT) return value;
-  // Never half a surrogate pair before the ellipsis.
-  return `${value.slice(0, SUMMARY_CHAR_LIMIT - 1).replace(/[\uD800-\uDBFF]$/, "")}…`;
+  return value.length <= SUMMARY_CHAR_LIMIT ? value : `${headChars(value, SUMMARY_CHAR_LIMIT - 1)}…`;
 }
 
 /** Appends to the ring buffer, deduping consecutive identical summaries. */

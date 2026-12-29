@@ -119,6 +119,11 @@ export function nonNegativeNumber(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
 }
 
+/** The first `max` UTF-16 units of `text`, one fewer when the cut would leave half a surrogate pair. */
+export function headChars(text: string, max: number): string {
+  return text.length <= max ? text : text.slice(0, max).replace(/[\uD800-\uDBFF]$/, "");
+}
+
 function isGoalStatus(value: unknown): value is AgentGoalStatus {
   return typeof value === "string" && GOAL_STATUSES.has(value);
 }
@@ -222,12 +227,7 @@ export function clipGoalText(text: string): string {
   if (text.length <= GOAL_SUMMARY_TEXT_CHARS) {
     return text;
   }
-  let end = GOAL_SUMMARY_TEXT_CHARS - 1;
-  const last = text.charCodeAt(end - 1);
-  if (last >= 0xd800 && last <= 0xdbff) {
-    end -= 1;
-  }
-  return `${text.slice(0, end).trimEnd()}…`;
+  return `${headChars(text, GOAL_SUMMARY_TEXT_CHARS - 1).trimEnd()}…`;
 }
 
 /**

@@ -97,6 +97,17 @@ fn a_built_reference_caps_its_title() {
     assert!(built.title.ends_with('…'));
 }
 
+/// a long title or error is cut before an emoji, never through it
+#[test]
+fn a_long_title_or_error_is_cut_before_an_emoji() {
+    let cut_at = |units: usize| format!("{}🙂 more text", "x".repeat(units - 1));
+    assert_eq!(thread_tool_reference("c1", &cut_at(199), ThreadToolRelation::Thread).title, format!("{}…", "x".repeat(198)));
+    let read = read_thread_tool_reference(&json!({ "threadId": "c1", "title": cut_at(200), "relation": "fork" })).unwrap();
+    assert_eq!(read.title, "x".repeat(199));
+    let notice = reply_notice_text(ReplyNoticeKind::Failed, &cut_at(200), "s", Some(&cut_at(500)));
+    assert!(notice.starts_with(&format!("\"{}\"'s turn failed before it replied: {}. ", "x".repeat(199), "x".repeat(499))), "{notice}");
+}
+
 /// a message another thread caused round-trips: who, how, and the text alone
 #[test]
 fn a_caused_message_round_trips() {
