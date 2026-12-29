@@ -37,7 +37,7 @@ pub struct WorkflowRuntimeDeps {
     /// The WORKFLOWS_CHANNEL broadcaster.
     pub publish: PublishWorkflowEvent,
     /// The rail's summary of a workflow: BUILD it (`build_workflow_summary` of summary.rs), never `summarize_workflow` of routes.rs, which
-    /// delegates to the engine's `summarize` once the engine is attached (the engine refuses the loop).
+    /// delegates to the engine's `summarize` once the engine is attached (an endless recursion).
     pub summarize: SummarizeWorkflow,
     /// The in-memory usage cache.
     pub usage: Rc<dyn UsageReader>,
@@ -201,7 +201,6 @@ pub fn create_workflow_runtime(deps: WorkflowRuntimeDeps) -> Rc<WorkflowRuntime>
         prompts: prompts.clone(),
         clock: clock.clone(),
         mint_id: mint_id.clone(),
-        logger: deps.logger.clone(),
     });
     let account_preview = create_account_preview(AccountPreviewDeps {
         usage: deps.usage.clone(),
