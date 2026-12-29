@@ -2,6 +2,7 @@
 use indexmap::IndexSet;
 use rt_core::{Error, Result};
 use rt_js::date::Date;
+use rt_js::json::array_index;
 use std::rc::Rc;
 
 /// A cell, or a part of a nested one. Cheap to clone.
@@ -183,12 +184,6 @@ pub(crate) fn key_set<S: AsRef<str>>(names: impl IntoIterator<Item = S>) -> Rc<I
         keys.sort_by_key(|k| array_index(k).map_or(u64::MAX, u64::from));
     }
     Rc::new(keys)
-}
-fn array_index(key: &str) -> Option<u32> {
-    if key.len() > 10 || !key.as_bytes().first()?.is_ascii_digit() || key.len() > 1 && key.starts_with('0') {
-        return None;
-    }
-    key.parse().ok().filter(|i| *i != u32::MAX)
 }
 
 impl Object {

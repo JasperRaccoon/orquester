@@ -285,7 +285,6 @@ dependencies = [
  "node-tz",
  "rt-core",
  "rt-js",
- "ryu-js",
  "serde_json",
 ]
 
@@ -354,6 +353,7 @@ version = "0.0.0"
 dependencies = [
  "indexmap",
  "rt-core",
+ "rt-js",
  "ryu-js",
  "serde",
  "serde_json",
@@ -1258,6 +1258,7 @@ dependencies = [
  "libloading",
  "regress",
  "rt-core",
+ "rt-js",
  "serde_json",
  "sha2",
  "tempfile",
@@ -5676,6 +5677,7 @@ dependencies = [
  "indexmap",
  "regress",
  "rt-core",
+ "rt-js",
  "ryu-js",
  "serde",
  "serde_json",

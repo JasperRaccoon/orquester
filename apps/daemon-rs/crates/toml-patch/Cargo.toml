@@ -6,13 +6,14 @@ license = "MIT"
 
 [dependencies]
 rt-core.workspace = true
+rt-js.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 indexmap.workspace = true
 regress.workspace = true
-ryu-js.workspace = true
 
 [dev-dependencies]
+ryu-js.workspace = true
 
 [lints]
 workspace = true

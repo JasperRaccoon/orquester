@@ -1,5 +1,6 @@
 //! `url.parse(endpoint)`, the parser from before `URL`, as far as a request needs it. From Node's lib/url.js (MIT,
 //! Copyright Joyent, Inc. and other Node contributors).
+use rt::str16::is_whitespace;
 use rt::uri::decode_uri_component;
 use rt::{Error, Result};
 
@@ -23,10 +24,6 @@ fn invalid(url: &str) -> Error {
 /// The protocols that go with `//`.
 fn is_slashed(protocol: &str) -> bool {
     matches!(protocol, "http:" | "https:" | "ftp:" | "gopher:" | "file:" | "ws:" | "wss:")
-}
-/// `\s` of a JavaScript expression.
-fn is_space(c: char) -> bool {
-    matches!(c, '\t'..='\r' | ' ' | '\u{a0}' | '\u{1680}' | '\u{2000}'..='\u{200a}' | '\u{2028}' | '\u{2029}' | '\u{202f}' | '\u{205f}' | '\u{3000}' | '\u{feff}')
 }
 
 pub fn parse(url: &str) -> Result<LegacyUrl> {
@@ -135,7 +132,7 @@ impl LegacyUrl {
 
 /// `/^(\/\/?(?!\/)[^?\s]*)(\?[^\s]*)?$/`.
 fn is_simple_path(s: &str) -> bool {
-    s.starts_with('/') && !s.starts_with("///") && !s.contains(is_space)
+    s.starts_with('/') && !s.starts_with("///") && !s.contains(is_whitespace)
 }
 /// `/^\/\/[^@/]+@[^@/]+/`, of what starts with `//`.
 fn has_user_and_host(s: &str) -> bool {

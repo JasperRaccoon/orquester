@@ -4,6 +4,7 @@ use crate::date_format::TomlDate;
 use crate::js::number_to_string;
 use indexmap::IndexMap;
 use rt_core::{Error, Result};
+use rt_js::json::array_index;
 use serde_json::{Map, Number, Value};
 use std::fmt;
 use std::ops::{Deref, Index};
@@ -138,15 +139,6 @@ pub(crate) const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
 /// Reads go through `Deref` to `IndexMap`; every insertion goes through [`TomlTable::insert`], which keeps that order.
 #[derive(Clone, Debug, Default)]
 pub struct TomlTable(IndexMap<String, TomlValue>);
-
-/// `"0"`, `"1"`, … below 2^32−1: the keys JS objects list first.
-fn array_index(key: &str) -> Option<u32> {
-    let b = key.as_bytes();
-    if b.is_empty() || b.len() > 10 || (b[0] == b'0' && b.len() > 1) || !b.iter().all(u8::is_ascii_digit) {
-        return None;
-    }
-    key.parse::<u32>().ok().filter(|v| *v != u32::MAX)
-}
 
 impl TomlTable {
     /// `{}`.

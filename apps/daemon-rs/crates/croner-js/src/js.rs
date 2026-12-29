@@ -1,28 +1,14 @@
 //! The JS number, string and `Date` behaviour croner leans on.
 use node_tz::{Zone, days_from_civil};
+pub use rt_js::num::to_string as number;
+pub use rt_js::str16::is_whitespace as is_space;
 
 pub const HOUR_MS: i64 = 3_600_000;
 const MAX_TIME: i128 = 8_640_000_000_000_000;
 
-/// `\s` of a JS regex, and what `String.prototype.trim` strips.
-pub fn is_space(c: char) -> bool {
-    c == '\u{feff}' || (c.is_whitespace() && c != '\u{85}')
-}
-
 /// `parseInt(text, 10)`.
 pub fn parse_int(text: &str) -> f64 {
-    let text = text.trim_start_matches(is_space);
-    let (sign, digits) = match text.strip_prefix('-') {
-        Some(rest) => (-1.0, rest),
-        None => (1.0, text.strip_prefix('+').unwrap_or(text)),
-    };
-    let end = digits.find(|c: char| !c.is_ascii_digit()).unwrap_or(digits.len());
-    digits[..end].parse::<f64>().map_or(f64::NAN, |n| sign * n)
-}
-
-/// `String(number)`.
-pub fn number(n: f64) -> String {
-    ryu_js::Buffer::new().format(n).to_string()
+    rt_js::num::parse_int(text, 10)
 }
 
 /// `Date.UTC(year, month0, …)` with fields out of their ranges carried over, years 0-99 meaning 19xx, and `None`

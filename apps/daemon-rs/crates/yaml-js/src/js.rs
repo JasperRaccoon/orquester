@@ -1,6 +1,7 @@
 //! JS string, number and object helpers over UTF-16 code units.
 use crate::date;
 use crate::value::{Object, Value};
+use rt_js::json::array_index;
 
 /// Runs `f` with room on the stack: documents nest deeper than the main thread's stack allows.
 pub fn grow<R>(f: impl FnOnce() -> R) -> R {
@@ -163,13 +164,6 @@ pub fn json_stringify(v: &Value) -> String {
     rt_js::json::stringify(&v.to_json())
 }
 
-fn array_index(key: &str) -> Option<u32> {
-    let b = key.as_bytes();
-    if b.is_empty() || b.len() > 10 || !b.iter().all(u8::is_ascii_digit) || (b[0] == b'0' && b.len() > 1) {
-        return None;
-    }
-    key.parse::<u32>().ok().filter(|&n| n != u32::MAX)
-}
 /// `Object.entries(o)`: integer-like keys first, ascending.
 pub fn ordered_entries(o: &Object) -> Vec<(&String, &Value)> {
     let mut entries: Vec<_> = o.iter().collect();
