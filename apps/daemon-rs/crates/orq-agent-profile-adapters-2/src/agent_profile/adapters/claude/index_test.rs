@@ -18,9 +18,9 @@ use orq_config_3::config_pkg::{agent_profile_backups_dir, agent_profile_stash_di
 use rt::date::Date;
 use rt::fs::{self, MkdirOptions, RmOptions};
 use rt::json::{self, Value};
-use rt::path::{dirname, join};
+use rt::path::join;
 use rt::process::exec_file;
-use rt::testing::{TempDir, read_json, temp_dir};
+use rt::testing::{TempDir, read_json, temp_dir, write as write_text};
 use serde_json::json;
 use std::collections::HashSet;
 use std::fmt::Debug;
@@ -53,12 +53,8 @@ struct Fixture {
 async fn read(path: &str) -> String {
     fs::read_file_to_string(path).await.unwrap()
 }
-async fn write_text(path: &str, text: &str) {
-    fs::mkdir(&dirname(path), MkdirOptions::RECURSIVE).await.unwrap();
-    fs::write_file(path, text).await.unwrap();
-}
 async fn write_json(path: &str, value: &Value) {
-    write_text(path, &format!("{}\n", json::stringify_pretty(value, 2))).await;
+    write_text(path, &format!("{}\n", json::stringify_pretty(value, 2)));
 }
 async fn write_json_0600(path: &str, value: &Value) {
     write_json(path, value).await;
@@ -176,20 +172,20 @@ async fn fixture() -> Fixture {
     });
     write_json_0600(&settings_path, &settings).await;
 
-    write_text(&join(&[&claude_dir, "CLAUDE.md"]), "# Global rules\n\nBe brief.\n").await;
+    write_text(&join(&[&claude_dir, "CLAUDE.md"]), "# Global rules\n\nBe brief.\n");
 
     // Skills: a plain one, a symlinked one, and Claude's own synced/ directory.
     let handoff = "---\nname: handoff\ndescription: Creates a handoff document\n---\nWrite the handoff.\n";
-    write_text(&join(&[&claude_dir, "skills/handoff/SKILL.md"]), handoff).await;
+    write_text(&join(&[&claude_dir, "skills/handoff/SKILL.md"]), handoff);
     let shared_skill = join(&[&root, "skill-sources", "chdb-sql"]);
-    write_text(&join(&[&shared_skill, "SKILL.md"]), "---\nname: chdb-sql\ndescription: SQL on files\n---\nUse chDB.\n").await;
-    write_text(&join(&[&shared_skill, "references/functions.md"]), "fns\n").await;
+    write_text(&join(&[&shared_skill, "SKILL.md"]), "---\nname: chdb-sql\ndescription: SQL on files\n---\nUse chDB.\n");
+    write_text(&join(&[&shared_skill, "references/functions.md"]), "fns\n");
     fs::symlink(&shared_skill, &join(&[&claude_dir, "skills/chdb-sql"])).await.unwrap();
-    write_text(&join(&[&claude_dir, "skills/synced/.bucket-0c8117d0"]), "").await;
+    write_text(&join(&[&claude_dir, "skills/synced/.bucket-0c8117d0"]), "");
 
     // Commands.
-    write_text(&join(&[&claude_dir, "commands/review.md"]), "---\ndescription: Review the diff\n---\nReview $ARGUMENTS\n").await;
-    write_text(&join(&[&claude_dir, "commands/git/pr.md"]), "Open a PR.\n").await;
+    write_text(&join(&[&claude_dir, "commands/review.md"]), "---\ndescription: Review the diff\n---\nReview $ARGUMENTS\n");
+    write_text(&join(&[&claude_dir, "commands/git/pr.md"]), "Open a PR.\n");
 
     // Plugins: installed, enabled by default, explicitly off, and one whose cache is gone.
     let plugins_dir = join(&[&claude_dir, "plugins"]);
@@ -198,14 +194,14 @@ async fn fixture() -> Fixture {
     let manifest = json!({ "name": "superpowers", "description": "Core skills library", "version": "6.4.1" });
     write_json(&join(&[&superpowers, ".claude-plugin/plugin.json"]), &manifest).await;
     let brainstorming = "---\nname: brainstorming\ndescription: Explore intent first\n---\nBody\n";
-    write_text(&join(&[&superpowers, "skills/brainstorming/SKILL.md"]), brainstorming).await;
+    write_text(&join(&[&superpowers, "skills/brainstorming/SKILL.md"]), brainstorming);
     let start = json!({ "type": "command", "command": "${CLAUDE_PLUGIN_ROOT}/hooks/start" });
     let hooks = json!({ "hooks": { "SessionStart": [{ "matcher": "startup", "hooks": [start] }] } });
     write_json(&join(&[&superpowers, "hooks/hooks.json"]), &hooks).await;
     let hookify = cache("hookify", "fbe07fb6ce7d");
     write_json(&join(&[&hookify, ".claude-plugin/plugin.json"]), &json!({ "name": "hookify", "description": "Hook rules" })).await;
-    write_text(&join(&[&hookify, "commands/hookify.md"]), "---\ndescription: Create a rule\n---\nBody\n").await;
-    write_text(&join(&[&hookify, "agents/analyzer.md"]), "agent\n").await;
+    write_text(&join(&[&hookify, "commands/hookify.md"]), "---\ndescription: Create a rule\n---\nBody\n");
+    write_text(&join(&[&hookify, "agents/analyzer.md"]), "agent\n");
     let rules = json!({ "mcpServers": { "rules": { "command": "node", "args": ["server.js"], "env": { "RULES_KEY": "k" } } } });
     write_json(&join(&[&hookify, ".mcp.json"]), &rules).await;
     let rust = cache("rust-analyzer-lsp", "1.0.0");
@@ -254,7 +250,7 @@ async fn fixture() -> Fixture {
     // The fake CLI. Another process writes the executable: a child forked by a parallel test would briefly hold our own write descriptor
     // (ETXTBSY).
     let (source, bin) = (join(&[&root, "bin/source"]), join(&[&root, "bin/claude"]));
-    write_text(&source, FAKE_CLAUDE_SCRIPT).await;
+    write_text(&source, FAKE_CLAUDE_SCRIPT);
     exec_file("install", &["-m", "755", &source, &bin], Default::default()).await.unwrap();
 
     let adapter = make_adapter(&home, &claude_dir, &appdir, Some(&bin));
@@ -797,7 +793,7 @@ async fn commands_create_edit_rename_off_on_by_stash_restore_conflict_delete() {
     // Restore conflict: something new took the path while it was off.
     f.turn("command:rebase", false).await;
     let stashed = f.item("command:rebase").await;
-    write_text(&moved, "someone else's command\n").await;
+    write_text(&moved, "someone else's command\n");
     assert_eq!(warning_codes(&f.item("command:rebase").await), ["stashed-copy"]);
     refused(f.try_set(&stashed, true).await, "STASH_CONFLICT");
     assert_eq!(read(&moved).await, "someone else's command\n", "the newcomer is untouched");

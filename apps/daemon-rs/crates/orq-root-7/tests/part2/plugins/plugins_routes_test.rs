@@ -22,9 +22,9 @@ use orq_root_3::saved_prompts::{SavedPromptsService, SavedPromptsServiceOptions}
 use orq_root_7::daemon_index::{ResolvedPaths, Services, TodoLists};
 use rt::console::silent;
 use rt::env::Env;
-use rt::fs::{self, MkdirOptions, sync};
+use rt::fs::{self, sync};
 use rt::json::{Value, from_value, parse, stringify};
-use rt::path::dirname;
+use rt::testing::write;
 use serde_json::json;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -45,16 +45,17 @@ struct NoTodos;
 #[async_trait::async_trait(?Send)]
 impl TodoLists for NoTodos {}
 
-/// What a service writes: the file, its directory made first.
-async fn write(path: String, text: String) -> rt::Result<()> {
-    fs::mkdir(&dirname(&path), MkdirOptions::RECURSIVE).await?;
-    fs::write_file(&path, text).await
-}
 /// The plugins of a daemon in `<root>/appdir`, on an x64 host of `platform`.
 fn options(root: &Root, installer: TsRustInstallerDeps, platform: &str) -> PluginsServiceOptions {
     let workspaces = root.join("workspaces");
-    let write_json: WritePluginsJson = Rc::new(|path, value| Box::pin(write(path, stringify(&value))));
-    let write_preload: WritePreload = Rc::new(|path, _| Box::pin(write(path, "// preload\n".into())));
+    let write_json: WritePluginsJson = Rc::new(|path, value| {
+        write(&path, stringify(&value));
+        Box::pin(async { Ok(()) })
+    });
+    let write_preload: WritePreload = Rc::new(|path, _| {
+        write(&path, "// preload\n");
+        Box::pin(async { Ok(()) })
+    });
     PluginsServiceOptions {
         installer: Some(installer),
         env: Some(Env::default()),

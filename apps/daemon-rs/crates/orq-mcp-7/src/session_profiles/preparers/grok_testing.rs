@@ -4,7 +4,7 @@
 //! runtime settings AND item sections, shared `sessions/` and `trusted_folders.toml`) and `~/.claude/skills` holding a real, a symlinked and
 //! a dangling entry; a profile source (instructions, a skill, a nested command, a Grok plugin in the profile's cache, MCP servers with secret
 //! values, hooks) and the [`ResolvedAgentProfile`] `resolve_for_agent` would answer for it, plus a prepare context.
-use super::claude_testing::{FixtureLogger, entry, fields, hook, stdio_server, write, write_skill_and_command};
+use super::claude_testing::{FixtureLogger, entry, fields, hook, stdio_server, write_skill_and_command};
 use orq_agent_profile_infra_1::agent_profile::homes::resolve_agent_homes;
 use orq_api_5::api_pkg::{McpTransport, SessionProfileAgentId};
 use orq_root_3::session_profiles::resolve::{ResolvedAgentProfile, ResolvedAgentSettings, ResolvedMcpServer, ResolvedPlugin};
@@ -12,6 +12,7 @@ use orq_session_profiles_3::session_profiles::preparer::SessionProfilePrepareCon
 use rt::fs::{self, MkdirOptions};
 use rt::path::join;
 use rt::{Env, Result, json};
+use rt::testing::write;
 use serde_json::json;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -87,14 +88,14 @@ impl GrokProfileFixture {
 pub async fn make_grok_profile_fixture(root: &str, settings: ResolvedAgentSettings) -> Result<GrokProfileFixture> {
     let home = join(&[root, "home"]);
     let global_home = join(&[&home, ".grok"]);
-    write(&join(&[&global_home, "config.toml"]), GROK_FIXTURE_GLOBAL_CONFIG).await?;
+    write(&join(&[&global_home, "config.toml"]), GROK_FIXTURE_GLOBAL_CONFIG);
     fs::mkdir(&join(&[&global_home, "sessions"]), MkdirOptions { recursive: true, ..Default::default() }).await?;
-    write(&join(&[&global_home, "trusted_folders.toml"]), "").await?;
+    write(&join(&[&global_home, "trusted_folders.toml"]), "");
     // ~/.claude/skills: a real entry, a symlinked one (Grok follows it) and a dangling link.
     let claude_skills = join(&[&home, ".claude", "skills"]);
     let linked = join(&[root, "shared-skills", "linked-one"]);
-    write(&join(&[&claude_skills, "real-one", "SKILL.md"]), "---\nname: real-one\n---\n").await?;
-    write(&join(&[&linked, "SKILL.md"]), "---\nname: linked-one\n---\n").await?;
+    write(&join(&[&claude_skills, "real-one", "SKILL.md"]), "---\nname: real-one\n---\n");
+    write(&join(&[&linked, "SKILL.md"]), "---\nname: linked-one\n---\n");
     fs::symlink(&linked, &join(&[&claude_skills, "linked-one"])).await?;
     fs::symlink(&join(&[root, "gone"]), &join(&[&claude_skills, "dangling"])).await?;
 
@@ -102,9 +103,9 @@ pub async fn make_grok_profile_fixture(root: &str, settings: ResolvedAgentSettin
     let (skill, command) = write_skill_and_command(&profile_dir).await?;
     let plugin_cache_dir = join(&[&profile_dir, "plugins", "pl1"]);
     let manifest = json::stringify(&json!({ "name": "toolbox", "version": "1.2.0" }));
-    write(&join(&[&plugin_cache_dir, ".grok-plugin", "plugin.json"]), &format!("{manifest}\n")).await?;
+    write(&join(&[&plugin_cache_dir, ".grok-plugin", "plugin.json"]), &format!("{manifest}\n"));
     let lint = "---\nname: lint\ndescription: Lint\n---\nLint.\n";
-    write(&join(&[&plugin_cache_dir, "skills", "lint", "SKILL.md"]), lint).await?;
+    write(&join(&[&plugin_cache_dir, "skills", "lint", "SKILL.md"]), lint);
 
     let resolved = ResolvedAgentProfile {
         profile_id: "p1".to_owned(),

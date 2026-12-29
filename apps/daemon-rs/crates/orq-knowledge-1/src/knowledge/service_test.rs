@@ -24,7 +24,7 @@ use orq_knowledge_linking_2::knowledge::linking::service::KnowledgeLinkingOption
 use orq_session_profiles_1::session_profiles::store::{StoredSessionProfile, StoredSessionProfileList};
 use orq_workflows_agent_1::workflows::agent::testing::fake_clock::FakeClock;
 use rt::events::Emitter;
-use rt::fs::{stat, write_file};
+use rt::fs::{stat, symlink, write_file};
 use rt::json::Value;
 use rt::testing::{TempDir, temp_dir, write as put};
 
@@ -343,6 +343,32 @@ async fn graph_on_disk(appdir: &str, name: &str) -> KnowledgeGraphEntry {
     registry.create(CreateKnowledgeGraphRequest { name: name.to_owned(), ..Default::default() }).await.unwrap()
 }
 
+/// The graph file an export of `graph_dir`, a graph called `name`, writes.
+async fn export_from(appdir: &str, graph_dir: String, name: &str) -> String {
+    let path = join(&[appdir, "exported.orquester-graph.zip"]);
+    write_graph_file(WriteGraphFileOptions {
+        path: path.clone(),
+        appdir: appdir.to_owned(),
+        graph_dir,
+        graph: WriteGraphFileGraph {
+            name: name.to_owned(),
+            description: String::new(),
+            subject: String::new(),
+            prompts: KnowledgeGraphPrompts::Neutral,
+            lineage_id: None,
+            source_lineage_id: None,
+        },
+        concepts: 0,
+        mykg_version: None,
+        exclusive: Rc::new(|task| task),
+        max_bytes: 1024 * 1024,
+        now: Date::parse("2026-12-03T10:00:00.000Z"),
+    })
+    .await
+    .unwrap();
+    path
+}
+
 /// with the plugin off nothing opens: no store directory, no embedder, no linking; data routes 409, settings and status answer
 #[rt::test]
 async fn with_the_plugin_off_nothing_opens() {
@@ -599,27 +625,7 @@ async fn a_graph_file_is_refused_when_its_documents_are_in_a_graph_that_could_no
     // The same graph as a file, exported while it still opened.
     let source = join(&[&h.appdir, "exported-from"]);
     put(&entry_in(&source), &entry_file);
-    let path = join(&[&h.appdir, "legal.orquester-graph.zip"]);
-    write_graph_file(WriteGraphFileOptions {
-        path: path.clone(),
-        appdir: h.appdir.clone(),
-        graph_dir: source,
-        graph: WriteGraphFileGraph {
-            name: "Legal".to_owned(),
-            description: String::new(),
-            subject: String::new(),
-            prompts: KnowledgeGraphPrompts::Neutral,
-            lineage_id: None,
-            source_lineage_id: None,
-        },
-        concepts: 0,
-        mykg_version: None,
-        exclusive: Rc::new(|task| task),
-        max_bytes: 1024 * 1024,
-        now: Date::parse("2026-12-03T10:00:00.000Z"),
-    })
-    .await
-    .unwrap();
+    let path = export_from(&h.appdir, source, "Legal").await;
     h.start().await;
     let here = [("Main".to_owned(), false), ("Legal".to_owned(), true)];
     assert_eq!(h.graphs().await, here);
@@ -634,6 +640,28 @@ async fn a_graph_file_is_refused_when_its_documents_are_in_a_graph_that_could_no
     let KnowledgeGraphImportResult::Imported(done) = h.knowledge.import_graph(&path, false).await.unwrap() else { panic!("an update was offered") };
     assert_eq!((done.graph.info.name.as_str(), &done.graph.error), ("Legal", &None));
     assert_eq!(done.imported, KnowledgeGraphImported { entries: 1, collections: 0, concepts: 0 });
+    h.close().await;
+}
+
+/// a graph file is refused when a graph that could not be opened cannot be read either
+#[rt::test]
+async fn a_graph_file_is_refused_when_a_graph_that_could_not_be_opened_cannot_be_read_either() {
+    let h = Harness::new(true, |_| {});
+    let legal = graph_on_disk(&h.appdir, "Legal").await;
+    // A link to itself: opening the graph and listing its documents both fail.
+    let entries = knowledge_entries_dir(&h.appdir, Some(&legal.dir));
+    rm(&entries, RmOptions::RECURSIVE_FORCE).await.unwrap();
+    symlink(&entries, &entries).await.unwrap();
+    let source = join(&[&h.appdir, "exported-from"]);
+    mkdir(&knowledge_entries_dir(&h.appdir, Some(&source)), MkdirOptions::RECURSIVE).await.unwrap();
+    let path = export_from(&h.appdir, source, "Notes").await;
+    h.start().await;
+
+    let error = h.knowledge.import_graph(&path, false).await.unwrap_err();
+    let error = error.downcast_ref::<KnowledgeError>().unwrap();
+    assert_eq!(error.code, KnowledgeErrorCode::Error);
+    assert!(error.message.contains(r#"The graph "Legal" could not be read"#), "{}", error.message);
+    assert_eq!(h.graphs().await, [("Main".to_owned(), false), ("Legal".to_owned(), true)], "nothing was imported beside it");
     h.close().await;
 }
 

@@ -6,12 +6,7 @@ use rt::abort::AbortController;
 use rt::console::silent;
 use rt::fetch::{Response, fetch_fn, override_fetch};
 use rt::process::{ChildProcess, SpawnOptions, Stdio, node_path, spawn};
-use rt::testing::{TempDir, temp_dir};
-
-async fn touch(path: &str, text: &str) {
-    fs::mkdir(&dirname(path), MkdirOptions::RECURSIVE).await.unwrap();
-    fs::write_file(path, text).await.unwrap();
-}
+use rt::testing::{TempDir, temp_dir, write as touch};
 
 /// serial → process, for the fake `adb emu kill`; whatever is left is killed when the test ends.
 #[derive(Clone, Default)]
@@ -55,8 +50,8 @@ struct HarnessOptions {
 async fn make_avd(args: &[String], config: &str) {
     let after = |flag: &str| args[args.iter().position(|arg| arg == flag).unwrap() + 1].clone();
     let path = after("--path");
-    touch(&join(&[&path, "config.ini"]), config).await;
-    touch(&join(&[&dirname(&path), &format!("{}.ini", after("--name"))]), "").await;
+    touch(&join(&[&path, "config.ini"]), config);
+    touch(&join(&[&dirname(&path), &format!("{}.ini", after("--name"))]), "");
 }
 
 async fn harness(options: HarnessOptions) -> Harness {
@@ -102,7 +97,7 @@ async fn harness(options: HarnessOptions) -> Harness {
     if options.sdk {
         let image = format!("{}/system.img", ANDROID_SYSTEM_IMAGE.replace(';', "/"));
         for file in ["cmdline-tools/latest/bin/sdkmanager", "cmdline-tools/latest/bin/avdmanager", "platform-tools/adb", "emulator/emulator", &image] {
-            touch(&join(&[&toolchain.layout().sdk, file]), "").await;
+            touch(&join(&[&toolchain.layout().sdk, file]), "");
         }
     }
     let active = leases.clone();
@@ -380,10 +375,10 @@ async fn teardown_while_hub_health_is_pending() {
         (DeviceToolName::ExpoDeviceHub, "node_modules/expo-device-hub/dist/server/cli.mjs"),
     ] {
         let root = join(&[&layout.tools, &format!("{name}@{}", DEVICE_TOOL_VERSIONS[&name])]);
-        touch(&join(&[&root, entry]), "").await;
-        touch(&join(&[&root, ".install-complete"]), "").await;
+        touch(&join(&[&root, entry]), "");
+        touch(&join(&[&root, ".install-complete"]), "");
         if name == DeviceToolName::ExpoDeviceHub {
-            touch(&join(&[&root, "node_modules/expo-device-hub/vendor/serve-emu/vendor/scrcpy-server-v4.0"]), "").await;
+            touch(&join(&[&root, "node_modules/expo-device-hub/vendor/serve-emu/vendor/scrcpy-server-v4.0"]), "");
         }
     }
     let child = fake_emulator(h.app_dir.path(), &layout.avd).await;
@@ -395,7 +390,7 @@ async fn teardown_while_hub_health_is_pending() {
         let port = args[args.iter().position(|arg| arg == "--port").unwrap() + 1].clone();
         let file = join(&[&hub_state, &format!("server-{port}.json")]);
         Box::pin(async move {
-            touch(&file, &format!(r#"{{"pid":{pid},"token":"fixture-token"}}"#)).await;
+            touch(&file, &format!(r#"{{"pid":{pid},"token":"fixture-token"}}"#));
             Ok(pid)
         })
     })));
@@ -453,8 +448,8 @@ async fn agent_device_is_the_pinned_cli() {
     let name = format!("agent-device@{}", DEVICE_TOOL_VERSIONS[&DeviceToolName::AgentDevice]);
     let dir = join(&[&toolchain.layout().tools, &name]);
     let entry = join(&[&dir, "node_modules/agent-device/bin/agent-device.mjs"]);
-    touch(&entry, "").await;
-    touch(&join(&[&dir, ".install-complete"]), "").await;
+    touch(&entry, "");
+    touch(&join(&[&dir, ".install-complete"]), "");
     let command = LocalAndroidHost::agent_device_command(&h.host).unwrap();
     assert!(host.agent_device_command_error().is_none());
     assert_eq!(command.command, node_path());

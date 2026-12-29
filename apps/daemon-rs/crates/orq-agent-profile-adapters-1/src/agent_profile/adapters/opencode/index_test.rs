@@ -22,7 +22,7 @@ use rt::date::{self, Date};
 use rt::fs::{self, MkdirOptions, RmOptions};
 use rt::json::{self, Value};
 use rt::path;
-use rt::testing::{TempDir, temp_dir};
+use rt::testing::{TempDir, temp_dir, write as put};
 use serde_json::json;
 use std::cell::Cell;
 use std::rc::Rc;
@@ -148,11 +148,6 @@ async fn read(path: &str) -> String {
     fs::read_file_to_string(path).await.unwrap()
 }
 
-async fn put(path: &str, text: &str) {
-    fs::mkdir(&path::dirname(path), MkdirOptions::RECURSIVE).await.unwrap();
-    fs::write_file(path, text).await.unwrap();
-}
-
 async fn kind_at(path: &str) -> Option<PathKind> {
     path_kind(path).await.unwrap()
 }
@@ -167,17 +162,17 @@ async fn setup_with(config_text: Option<&str>) -> Env {
     let config = path::join(&[&dir, "opencode.jsonc"]);
     fs::mkdir(&dir, MkdirOptions::RECURSIVE).await.unwrap();
     if let Some(text) = config_text {
-        put(&config, text).await;
+        put(&config, text);
         fs::chmod(&config, 0o600).await.unwrap();
     }
     let in_home = |relative: &str| path::join(&[&home, relative]);
     let in_dir = |relative: &str| path::join(&[&dir, relative]);
-    put(&in_dir("AGENTS.md"), "# Global rules\n\nBe brief.\n").await;
-    put(&in_dir("plugin/orquester-status.js"), STATUS_PLUGIN).await;
+    put(&in_dir("AGENTS.md"), "# Global rules\n\nBe brief.\n");
+    put(&in_dir("plugin/orquester-status.js"), STATUS_PLUGIN);
     fs::mkdir(&in_dir("commands"), MkdirOptions::RECURSIVE).await.unwrap();
-    put(&in_home(".claude/skills/handoff/SKILL.md"), "---\nname: handoff\ndescription: Write a handoff\n---\nBody\n").await;
-    put(&in_home(".claude/skills/synced/abc/pdf/SKILL.md"), "---\nname: pdf\ndescription: Work with PDFs\n---\nBody\n").await;
-    put(&in_home(".agents/skills/shared-one/SKILL.md"), "---\nname: shared-one\ndescription: Shared\n---\n").await;
+    put(&in_home(".claude/skills/handoff/SKILL.md"), "---\nname: handoff\ndescription: Write a handoff\n---\nBody\n");
+    put(&in_home(".claude/skills/synced/abc/pdf/SKILL.md"), "---\nname: pdf\ndescription: Work with PDFs\n---\nBody\n");
+    put(&in_home(".agents/skills/shared-one/SKILL.md"), "---\nname: shared-one\ndescription: Shared\n---\n");
     let homes = resolve_agent_homes(&rt::Env::new(), Some(&home));
     let tick = Cell::new(0);
     let now: Rc<dyn Fn() -> Date> = Rc::new(move || Date::from_ms(date::utc(2026, 8, 28, 12, 0, tick.replace(tick.get() + 1), 0)));
@@ -469,7 +464,7 @@ async fn several_config_files_the_edit_goes_to_opencode_jsonc_overrides_are_hono
     let env = setup_with(Some(target)).await;
     let file = env.at("opencode.json");
     let other = json!({ "mcp": { "shared": { "type": "remote", "url": "https://shared.invalid/mcp" }, "orphan": { "enabled": false } } });
-    put(&file, &json::stringify_pretty(&other, 2)).await;
+    put(&file, &json::stringify_pretty(&other, 2));
     let snapshot = env.adapter.snapshot().await.unwrap();
     assert_eq!(snapshot.instructions.warnings.first().map(|warning| warning.code.as_str()), Some("opencode-several-config-files"));
     let shared = find(&snapshot.items, "mcp:shared");
@@ -524,7 +519,7 @@ async fn own_skills_create_edit_rename_delete() {
     assert_eq!(env.create(skill(draft)).await.unwrap(), ["skill:review"]);
     let file = env.at("skills/review/SKILL.md");
     assert_eq!(read(&file).await, "---\nname: review\ndescription: Review a diff\nlicense: MIT\n---\nSteps\n");
-    put(&env.at("skills/review/notes.md"), "extra").await;
+    put(&env.at("skills/review/notes.md"), "extra");
     let item = env.item("skill:review").await;
     assert!(item.editable);
     assert!(item.enabled);
@@ -569,10 +564,10 @@ async fn renaming_a_skill_keeps_it_off_and_moves_its_permission_rule() {
         env.adapter.update(&item.id, &item.revision, to_draft(draft)).await
     };
     for name in ["review", "ask-first", "draft"] {
-        put(&env.at(&format!("skills/{name}/SKILL.md")), &format!("---\nname: {name}\ndescription: d\n---\n")).await;
+        put(&env.at(&format!("skills/{name}/SKILL.md")), &format!("---\nname: {name}\ndescription: d\n---\n"));
     }
     // Another skill of the same name still needs the rule.
-    put(&env.in_home(".claude/skills/draft/SKILL.md"), "---\nname: draft\ndescription: d\n---\n").await;
+    put(&env.in_home(".claude/skills/draft/SKILL.md"), "---\nname: draft\ndescription: d\n---\n");
     rename("review", "code-review").await.unwrap();
     rename("ask-first", "ask-later").await.unwrap();
     rename("draft", "final").await.unwrap();
@@ -583,23 +578,42 @@ async fn renaming_a_skill_keeps_it_off_and_moves_its_permission_rule() {
     assert!(!env.item("skill:code-review").await.enabled);
 
     // Off through a wildcard that does not cover the new name.
-    put(&env.config, r#"{ "permission": { "skill": { "code-*": "deny" } } }"#).await;
+    put(&env.config, r#"{ "permission": { "skill": { "code-*": "deny" } } }"#);
     rename("code-review", "review").await.unwrap();
     assert!(!env.item("skill:review").await.enabled);
 
     // Deleting it leaves the other skill of that name off.
-    put(&env.in_home(".claude/skills/review/SKILL.md"), "---\nname: review\ndescription: d\n---\n").await;
+    put(&env.in_home(".claude/skills/review/SKILL.md"), "---\nname: review\ndescription: d\n---\n");
     env.remove(&env.item("skill:review").await).await.unwrap();
     assert!(!env.item("skill:review").await.enabled);
 
     // On against a blanket deny: it stays on, and nothing says otherwise.
-    put(&env.config, r#"{ "permission": { "skill": { "*": "deny", "final": "allow" } } }"#).await;
+    put(&env.config, r#"{ "permission": { "skill": { "*": "deny", "final": "allow" } } }"#);
     let renamed = rename("final", "last").await.unwrap();
     assert!(!renamed.notes.iter().any(|note| note.contains("turned off")), "{:?}", renamed.notes);
     assert!(env.item("skill:last").await.enabled);
 
-    put(&env.config, "{ broken").await;
+    put(&env.config, "{ broken");
     rejects_with(rename("last", "again").await, ConfigUnreadable);
+}
+
+/// renaming a skill whose config write fails leaves the old one off under its own name
+#[rt::test]
+async fn renaming_a_skill_whose_config_write_fails_leaves_the_old_one_off_under_its_own_name() {
+    let env = setup_with(None).await;
+    // No room for a temp file's name beside it: every write of the config is refused.
+    let real = env.in_home(&format!("{}.jsonc", "c".repeat(240)));
+    let text = r#"{ "permission": { "skill": { "review": "deny" } } }"#;
+    put(&real, text);
+    fs::symlink(&real, &env.config).await.unwrap();
+    put(&env.at("skills/review/SKILL.md"), "---\nname: review\ndescription: d\n---\n");
+    let draft = json!({ "kind": "skill", "document": { "name": "code-review", "frontmatter": {}, "body": "" } });
+    let refused = env.update(&env.item("skill:review").await, draft).await.unwrap_err();
+    assert_eq!(refused.code(), Some("ENAMETOOLONG"));
+    let items = env.items().await;
+    assert!(!find(&items, "skill:review").enabled);
+    assert!(!items.iter().any(|item| item.id == "skill:code-review"));
+    assert_eq!(env.config_text().await, text);
 }
 
 /// skill switches write permission.skill (absent permission)
@@ -664,11 +678,11 @@ async fn turning_a_skill_on_past_a_wildcard_deny_adds_an_allow_rule_a_later_catc
 #[rt::test]
 async fn an_own_skill_shadows_an_inherited_one_other_copies_make_one_warning_bad_skills_are_listed() {
     let env = setup().await;
-    put(&env.at("skill/handoff/SKILL.md"), "---\nname: handoff\ndescription: Mine\n---\n").await;
-    put(&env.in_home(".claude/skills/synced/def/pdf/SKILL.md"), "---\nname: pdf\ndescription: Again\n---\n").await;
-    put(&env.in_home(".agents/skills/pdf/SKILL.md"), "---\nname: pdf\ndescription: Third\n---\n").await;
-    put(&env.at("skills/nameless/SKILL.md"), "---\ndescription: No name\n---\n").await;
-    put(&env.at("skills/quiet/SKILL.md"), "---\nname: quiet\n---\n").await;
+    put(&env.at("skill/handoff/SKILL.md"), "---\nname: handoff\ndescription: Mine\n---\n");
+    put(&env.in_home(".claude/skills/synced/def/pdf/SKILL.md"), "---\nname: pdf\ndescription: Again\n---\n");
+    put(&env.in_home(".agents/skills/pdf/SKILL.md"), "---\nname: pdf\ndescription: Third\n---\n");
+    put(&env.at("skills/nameless/SKILL.md"), "---\ndescription: No name\n---\n");
+    put(&env.at("skills/quiet/SKILL.md"), "---\nname: quiet\n---\n");
     let items = env.items().await;
     let handoff = find(&items, "skill:handoff");
     assert_eq!(handoff.description.as_deref(), Some("Mine"));
@@ -703,6 +717,29 @@ fn command(document: Value) -> Value {
     json!({ "kind": "command", "document": document })
 }
 
+/// a server, a command and an env key named like an Object.prototype member are there only when the config has them
+#[rt::test]
+async fn a_server_a_command_and_an_env_key_named_like_an_object_prototype_member_are_there_only_when_the_config_has_them() {
+    let env =
+        setup_with(Some(r#"{ "command": { "constructor": { "template": "x" }, "other": { "template": "y" } }, "mcp": {} }"#)).await;
+    let server = |entries: Value| json!({ "kind": "mcp", "mcp": { "name": "constructor", "transport": "stdio", "command": "x", "env": entries } });
+    put(&env.at("opencode.json"), r#"{ "mcp": {}, "command": {} }"#);
+    rejects_with(env.create(server(json!([{ "key": "toString", "keep": true }]))).await, InvalidItem);
+    env.create(server(json!([{ "key": "toString", "value": "1" }]))).await.unwrap();
+    let created = env.item("mcp:constructor").await;
+    assert_eq!(created.warnings, []);
+    env.update(&created, server(json!([{ "key": "A", "value": "2" }]))).await.unwrap();
+    let expected = json!({ "type": "local", "command": ["x"], "environment": { "A": "2" } });
+    assert_eq!(env.config_value().await["mcp"]["constructor"], expected);
+
+    for enabled in [false, true] {
+        let command = env.item("command:constructor").await;
+        assert_eq!(command.warnings, []);
+        env.set(&command, enabled).await.unwrap();
+    }
+    assert_eq!(json::keys(env.config_value().await["command"].as_object().unwrap()), ["constructor", "other"]);
+}
+
 /// command frontmatter is validated strictly before anything is written
 #[rt::test]
 async fn command_frontmatter_is_validated_strictly_before_anything_is_written() {
@@ -714,7 +751,7 @@ async fn command_frontmatter_is_validated_strictly_before_anything_is_written() 
     assert_eq!(fs::readdir(&env.at("commands")).await.unwrap(), Vec::<String>::new());
 
     // A file already on disk that OpenCode would choke on is flagged.
-    put(&env.at("commands/broken.md"), "---\nsubtask: maybe\n---\nx\n").await;
+    put(&env.at("commands/broken.md"), "---\nsubtask: maybe\n---\nx\n");
     assert!(has_code(&env.item("command:broken").await, "opencode-command-invalid"));
 }
 
@@ -753,7 +790,7 @@ async fn command_files_create_nested_edit_stash_off_and_restore_byte_for_byte_de
 
     // A restore onto a path taken again is refused.
     env.toggle(id, false).await;
-    put(&file, "someone else\n").await;
+    put(&file, "someone else\n");
     let again = env.item(id).await;
     assert_eq!(again.stashed, None, "the live file wins the listing");
     assert!(has_code(&again, "opencode-stashed-copy"));
@@ -765,10 +802,10 @@ async fn command_files_create_nested_edit_stash_off_and_restore_byte_for_byte_de
     assert_eq!(read(&file).await, "someone else\n");
     assert_eq!(codes(&env.item(id).await), Vec::<&str>::new());
     fs::rm(&file, RmOptions::default()).await.unwrap();
-    put(&file, &original).await;
+    put(&file, &original);
     env.toggle(id, false).await;
     let stashed = env.item(id).await;
-    put(&file, "raced in\n").await;
+    put(&file, "raced in\n");
     rejects_with(env.set(&stashed, true).await, ProfileConflict);
     fs::rm(&file, RmOptions::default()).await.unwrap();
     env.toggle(id, true).await;
@@ -844,7 +881,7 @@ async fn plugins_install_stash_off_and_restore_in_place_delete_the_status_plugin
     let env = setup().await;
     env.create(plugin("opencode-wakatime@1.2.3")).await.unwrap();
     let local_plugin = env.in_home("plugins/mine.js");
-    put(&local_plugin, "export default {};\n").await;
+    put(&local_plugin, "export default {};\n");
     env.create(plugin(&local_plugin)).await.unwrap();
     assert_eq!(env.config_value().await["plugin"], json!(["opencode-wakatime@1.2.3", local_plugin]));
 
@@ -879,7 +916,7 @@ async fn plugin_files_are_stashed_off_and_restored() {
     let env = setup().await;
     let file = env.at("plugins/notify.ts");
     let text = "export default async () => ({});\n";
-    put(&file, text).await;
+    put(&file, text);
     let item = env.item("plugin:plugins/notify.ts").await;
     assert!(item.toggleable);
     env.set(&item, false).await.unwrap();
@@ -975,20 +1012,20 @@ async fn frontmatter_is_written_for_the_yaml_1_1_reader_values_it_would_retype_a
     assert_eq!(read(&env.at("commands/c1.md")).await, "---\ndescription: \"2024-01-01\"\nagent: \"1_000\"\n---\nDo it");
 
     // A valid, quoted file keeps its quotes when only the body changes.
-    put(&env.at("commands/rel.md"), "---\ndescription: \"1:30\"\n---\nOld\n").await;
+    put(&env.at("commands/rel.md"), "---\ndescription: \"1:30\"\n---\nOld\n");
     let rel = env.item("command:rel").await;
     assert_eq!(rel.warnings, []);
     env.update(&rel, command(json!({ "name": "rel", "frontmatter": {}, "body": "New\n" }))).await.unwrap();
     assert_eq!(read(&env.at("commands/rel.md")).await, "---\ndescription: \"1:30\"\n---\nNew\n");
 
     // Unquoted, OpenCode reads a date: the whole config fails to load. Flagged.
-    put(&env.at("commands/bad.md"), "---\ndescription: 2024-01-01\n---\nX\n").await;
+    put(&env.at("commands/bad.md"), "---\ndescription: 2024-01-01\n---\nX\n");
     assert_eq!(codes(&env.item("command:bad").await), ["opencode-command-invalid"]);
 
     let dated = json!({ "name": "dated", "frontmatter": { "description": "2024-01-01" }, "body": "b" });
     env.create(json!({ "kind": "skill", "document": dated })).await.unwrap();
     assert_eq!(read(&env.at("skills/dated/SKILL.md")).await, "---\nname: dated\ndescription: \"2024-01-01\"\n---\nb");
-    put(&env.at("skills/undated/SKILL.md"), "---\nname: undated\ndescription: 2024-01-01\n---\nb\n").await;
+    put(&env.at("skills/undated/SKILL.md"), "---\nname: undated\ndescription: 2024-01-01\n---\nb\n");
     assert_eq!(codes(&env.item("skill:undated").await), ["opencode-skill-invalid"]);
 }
 
@@ -996,8 +1033,8 @@ async fn frontmatter_is_written_for_the_yaml_1_1_reader_values_it_would_retype_a
 #[rt::test]
 async fn a_key_value_more_line_loads_through_opencodes_own_fallback_so_it_is_neither_skipped_nor_unreadable() {
     let env = setup().await;
-    put(&env.in_home(".claude/skills/colon/SKILL.md"), "---\nname: colon\ndescription: Use when: the user asks\n---\nbody\n").await;
-    put(&env.at("commands/colcmd.md"), "---\ndescription: Review: the current diff\n---\nDo it\n").await;
+    put(&env.in_home(".claude/skills/colon/SKILL.md"), "---\nname: colon\ndescription: Use when: the user asks\n---\nbody\n");
+    put(&env.at("commands/colcmd.md"), "---\ndescription: Review: the current diff\n---\nDo it\n");
     let skill = env.item("skill:colon").await;
     assert_eq!(skill.description.as_deref(), Some("Use when: the user asks"));
     assert_eq!((skill.enabled, skill.toggleable, codes(&skill)), (true, true, vec![]));
@@ -1014,7 +1051,7 @@ async fn a_key_value_more_line_loads_through_opencodes_own_fallback_so_it_is_nei
 #[rt::test]
 async fn a_skill_that_loads_only_through_opencodes_own_fallback_is_exported_with_frontmatter_every_agent_reads() {
     let env = setup().await;
-    put(&env.at("skills/colon/SKILL.md"), "---\nname: colon\ndescription: Use when: the user asks\n---\nbody\n").await;
+    put(&env.at("skills/colon/SKILL.md"), "---\nname: colon\ndescription: Use when: the user asks\n---\nbody\n");
     let PortableItem::Skill { dir, .. } = env.adapter.export_item("skill:colon").await.unwrap() else { panic!("not a skill") };
     assert_eq!(
         read(&path::join(&[&dir, "SKILL.md"])).await,
@@ -1032,7 +1069,7 @@ async fn a_skill_switch_carries_a_blanket_deny_from_tools_or_another_file_instea
     ] {
         let env = setup_with(Some(target)).await;
         if let Some(other) = other {
-            put(&env.at("config.json"), other).await;
+            put(&env.at("config.json"), other);
         }
         let before = env.items().await;
         assert!(before.iter().filter(|i| i.kind == ProfileItemKind::Skill).all(|i| !i.enabled), "a blanket deny turns every skill off");
@@ -1055,7 +1092,7 @@ async fn an_mcp_server_switched_off_with_the_newer_disabled_key_is_off_and_an_ed
     assert_eq!(env.config_value().await["mcp"]["v2"], json!({ "type": "remote", "url": "https://b.invalid/", "enabled": false }));
     assert!(!env.item("mcp:v2").await.enabled);
 
-    put(&env.config, config).await;
+    put(&env.config, config);
     env.toggle("mcp:v2", true).await;
     assert_eq!(env.config_value().await["mcp"]["v2"], json!({ "type": "remote", "url": "https://a.invalid/" }));
     assert!(env.item("mcp:v2").await.enabled);
@@ -1081,7 +1118,7 @@ async fn replacing_a_skill_never_deletes_a_folder_that_holds_a_skill_of_another_
     let env = setup().await;
     let file = env.at("skills/report/SKILL.md");
     let text = "---\nname: zzz\ndescription: Z\n---\nz\n";
-    put(&file, text).await;
+    put(&file, text);
     let document = json!({ "name": "report", "frontmatter": { "description": "P" }, "body": "p" });
     rejects_with(env.create_with(json!({ "kind": "skill", "document": document }), Replace).await, InvalidItem);
     assert_eq!(read(&file).await, text);
@@ -1091,7 +1128,7 @@ async fn replacing_a_skill_never_deletes_a_folder_that_holds_a_skill_of_another_
 #[rt::test]
 async fn a_commands_frontmatter_name_is_the_one_opencode_uses_warned_and_a_create_under_it_is_a_clash() {
     let env = setup().await;
-    put(&env.at("commands/named.md"), "---\nname: other\ndescription: d\n---\nX\n").await;
+    put(&env.at("commands/named.md"), "---\nname: other\ndescription: d\n---\nX\n");
     assert_eq!(codes(&env.item("command:named").await), ["opencode-command-renamed"]);
     let other = || command(json!({ "name": "other", "frontmatter": {}, "body": "Y" }));
     rejects_with(env.create(other()).await, ItemExists);
@@ -1102,8 +1139,8 @@ async fn a_commands_frontmatter_name_is_the_one_opencode_uses_warned_and_a_creat
 #[rt::test]
 async fn a_command_is_not_renamed_onto_the_frontmatter_name_of_another_file() {
     let env = setup_with(Some(r#"{ "command": { "configured": { "template": "x" } } }"#)).await;
-    put(&env.at("commands/named.md"), "---\nname: other\n---\nX\n").await;
-    put(&env.at("commands/foo.md"), "Y\n").await;
+    put(&env.at("commands/named.md"), "---\nname: other\n---\nX\n");
+    put(&env.at("commands/foo.md"), "Y\n");
     let rename = async |id: &str| {
         let item = env.item(id).await;
         env.update(&item, command(json!({ "name": "other", "frontmatter": {}, "body": "Z\n" }))).await

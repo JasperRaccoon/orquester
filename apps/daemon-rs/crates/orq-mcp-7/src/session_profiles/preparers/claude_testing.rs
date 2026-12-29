@@ -10,10 +10,10 @@ use orq_root_3::session_profiles::resolve::{
     ResolvedAgentProfile, ResolvedAgentSettings, ResolvedCommand, ResolvedHook, ResolvedMcpServer, ResolvedPlugin, ResolvedSkill,
 };
 use orq_session_profiles_3::session_profiles::preparer::{SessionProfilePrepareContext, SessionProfilePrepareLogger};
-use rt::fs::{self, MkdirOptions};
 use rt::json::{self, Map, Value};
 use rt::path::join;
 use rt::{Env, Result};
+use rt::testing::write;
 use serde_json::json;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -69,11 +69,6 @@ impl SessionProfilePrepareLogger for FixtureLogger {
     }
 }
 
-pub(super) async fn write(path: &str, text: &str) -> Result<()> {
-    fs::mkdir(&join(&[path, ".."]), MkdirOptions { recursive: true, ..Default::default() }).await?;
-    fs::write_file(path, text).await
-}
-
 /// A hook of the fixtures.
 pub(super) fn hook(id: &str, name: &str, event: &str, matcher: Option<&str>, command: &str, timeout_sec: Option<f64>) -> ResolvedHook {
     ResolvedHook {
@@ -119,10 +114,10 @@ pub(super) fn fields(value: Value) -> Map<String, Value> {
 pub(super) async fn write_skill_and_command(profile_dir: &str) -> Result<(ResolvedSkill, ResolvedCommand)> {
     let skill_dir = join(&[profile_dir, "skills", "sk1"]);
     let skill_file = join(&[&skill_dir, "SKILL.md"]);
-    write(&skill_file, "---\nname: review\ndescription: Review code\n---\nReview it.\n").await?;
-    write(&join(&[&skill_dir, "notes.md"]), "notes\n").await?;
+    write(&skill_file, "---\nname: review\ndescription: Review code\n---\nReview it.\n");
+    write(&join(&[&skill_dir, "notes.md"]), "notes\n");
     let command_file = join(&[profile_dir, "commands", "c1.md"]);
-    write(&command_file, "---\ndescription: Open a PR\n---\nOpen a PR.\n").await?;
+    write(&command_file, "---\ndescription: Open a PR\n---\nOpen a PR.\n");
     let skill = ResolvedSkill {
         id: "sk1".to_owned(),
         name: "review".to_owned(),
@@ -143,12 +138,12 @@ pub async fn make_claude_profile_fixture(root: &str, settings: ResolvedAgentSett
     let plugin_cache_dir = join(&[&profile_dir, "plugins", "pl1"]);
     let plugin = |parts: &[&str]| join(&[&[plugin_cache_dir.as_str()], parts].concat());
     let manifest = json::stringify(&json!({ "name": "toolbox", "version": "1.2.0" }));
-    write(&plugin(&[".claude-plugin", "plugin.json"]), &format!("{manifest}\n")).await?;
-    write(&plugin(&["skills", "lint", "SKILL.md"]), "---\nname: lint\ndescription: Lint\n---\nLint.\n").await?;
-    write(&plugin(&["commands", "fmt.md"]), "---\ndescription: Format\n---\nFormat.\n").await?;
-    write(&plugin(&["bin", "db"]), "#!/bin/sh\n").await?;
+    write(&plugin(&[".claude-plugin", "plugin.json"]), &format!("{manifest}\n"));
+    write(&plugin(&["skills", "lint", "SKILL.md"]), "---\nname: lint\ndescription: Lint\n---\nLint.\n");
+    write(&plugin(&["commands", "fmt.md"]), "---\ndescription: Format\n---\nFormat.\n");
+    write(&plugin(&["bin", "db"]), "#!/bin/sh\n");
     let db = json!({ "command": "${CLAUDE_PLUGIN_ROOT}/bin/db", "args": ["--data", "${CLAUDE_PLUGIN_DATA}", "${HOME}"] });
-    write(&plugin(&[".mcp.json"]), &format!("{}\n", json::stringify(&json!({ "mcpServers": { "db": db } })))).await?;
+    write(&plugin(&[".mcp.json"]), &format!("{}\n", json::stringify(&json!({ "mcpServers": { "db": db } }))));
 
     let resolved = ResolvedAgentProfile {
         profile_id: "p1".to_owned(),

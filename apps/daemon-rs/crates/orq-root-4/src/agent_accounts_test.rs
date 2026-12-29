@@ -11,7 +11,7 @@ use rt::fetch::{FetchOverrideGuard, Response, fetch_fn, override_fetch};
 use rt::fs::{MkdirOptions, RmOptions, Stats, sync};
 use rt::json::{self, Value};
 use rt::path::{basename, join};
-use rt::testing::{TempDir, read_json, temp_dir};
+use rt::testing::{TempDir, read_json, temp_dir, write};
 use rt::{Deferred, Result, date, env, promise, time};
 use serde_json::json;
 use std::cell::{Cell, RefCell};
@@ -101,10 +101,6 @@ fn codex_blob(access_exp_sec: i64) -> Value {
 
 fn text(path: &str) -> String {
     sync::read_file_to_string(path).unwrap_or_else(|error| panic!("{error}"))
-}
-fn write(path: &str, content: impl AsRef<[u8]>) {
-    sync::mkdir(&rt::path::dirname(path), MkdirOptions::RECURSIVE).unwrap();
-    sync::write_file(path, content).unwrap();
 }
 fn mkdirs(path: &str) {
     sync::mkdir(path, MkdirOptions::RECURSIVE).unwrap();

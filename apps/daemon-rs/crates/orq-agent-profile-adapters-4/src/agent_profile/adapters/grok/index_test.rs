@@ -18,8 +18,8 @@ use rt::Deferred;
 use rt::date::{self, Date};
 use rt::fs::{self, MkdirOptions, RmOptions};
 use rt::json::{self, Value};
-use rt::path::{dirname, join};
-use rt::testing::{TempDir, read_json, temp_dir};
+use rt::path::join;
+use rt::testing::{TempDir, read_json, temp_dir, write};
 use serde_json::json;
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
@@ -146,10 +146,6 @@ impl Drop for Fixture {
 async fn read(path: &str) -> String {
     fs::read_file_to_string(path).await.unwrap()
 }
-async fn write(path: &str, text: &str) {
-    fs::mkdir(&dirname(path), MkdirOptions::RECURSIVE).await.unwrap();
-    fs::write_file(path, text).await.unwrap();
-}
 async fn is_gone(path: &str) -> bool {
     fs::lstat(path).await.is_err_and(|error| error.code() == Some("ENOENT"))
 }
@@ -203,7 +199,7 @@ fn arranged_inspect(state_path: &str, config_path: &str, off_during_inspect: Rc<
             }
             if let Some(name) = off_during_inspect.take() {
                 let edited = read(&config_path).await.replace("\"shared-skill\"", &format!("\"shared-skill\", \"{name}\""));
-                write(&config_path, &edited).await;
+                write(&config_path, &edited);
             }
             Ok(printed(json::stringify(&read_json(&state_path)["inspect"])))
         })
@@ -240,35 +236,35 @@ async fn setup_with(state: Value, real_inspect: bool) -> Fixture {
     let in_home = |path: &str| join(&[&home, path]);
     let homes = resolve_agent_homes(&rt::Env::new(), Some(&home));
     let grok = |path: &str| join(&[&homes.grok_home, path]);
-    write(&grok("config.toml"), CONFIG).await;
+    write(&grok("config.toml"), CONFIG);
     let own_hook = |event: &str| {
         let command = format!("'/appdir/daemon/hooks/agent-hook.sh' grok {event}");
         json!([{ "hooks": [{ "type": "command", "command": command, "timeout": 10 }] }])
     };
     let orquester_hooks = json!({ "hooks": { "Stop": own_hook("Stop"), "PreToolUse": own_hook("PreToolUse") } });
     let orquester_hooks = format!("{}\n", json::stringify_pretty(&orquester_hooks, 2));
-    write(&grok("hooks/orquester.json"), &orquester_hooks).await;
-    write(&grok("skills/own-skill/SKILL.md"), "---\nname: own-skill\ndescription: Own skill\nextra-key: kept\n---\nOwn body\n").await;
-    write(&grok("skills/own-skill/notes.txt"), "notes\n").await;
-    write(&grok("commands/my-cmd.md"), "---\ndescription: My command\n---\nDo the thing\n").await;
-    write(&grok("bundled/skills/imagine/SKILL.md"), "---\nname: imagine\ndescription: Bundled\n---\nb\n").await;
+    write(&grok("hooks/orquester.json"), &orquester_hooks);
+    write(&grok("skills/own-skill/SKILL.md"), "---\nname: own-skill\ndescription: Own skill\nextra-key: kept\n---\nOwn body\n");
+    write(&grok("skills/own-skill/notes.txt"), "notes\n");
+    write(&grok("commands/my-cmd.md"), "---\ndescription: My command\n---\nDo the thing\n");
+    write(&grok("bundled/skills/imagine/SKILL.md"), "---\nname: imagine\ndescription: Bundled\n---\nb\n");
     let claude_skill = join(&[&homes.claude_dir, "skills/claude-skill/SKILL.md"]);
-    write(&claude_skill, "---\nname: claude-skill\ndescription: Claude skill\n---\nc\n").await;
+    write(&claude_skill, "---\nname: claude-skill\ndescription: Claude skill\n---\nc\n");
     let shared_skill = join(&[&homes.agents_skills_dir, "shared-skill/SKILL.md"]);
-    write(&shared_skill, "---\nname: shared-skill\ndescription: Shared\n---\ns\n").await;
-    write(&grok("AGENTS.md"), "# Grok rules\n").await;
-    write(&grok("GROK.md"), "# Old notes\nkeep me\n").await;
+    write(&shared_skill, "---\nname: shared-skill\ndescription: Shared\n---\ns\n");
+    write(&grok("AGENTS.md"), "# Grok rules\n");
+    write(&grok("GROK.md"), "# Old notes\nkeep me\n");
     let live = json!({
         "numStartups": 3,
         "mcpServers": { "claude-srv": { "type": "stdio", "command": "node", "args": ["srv.js"], "env": { "TOKEN": CLAUDE_SECRET } } },
         "projects": { "/x": { "mcpServers": { "project-only": { "command": "p" } } } }
     });
-    write(&homes.claude_json, &json::stringify(&live)).await;
+    write(&homes.claude_json, &json::stringify(&live));
     let demo_plugin_path = grok("installed-plugins/demo-plug-f13f37e3");
     let manifest = json!({ "name": "demo-plug", "version": "1.2.3", "description": "Demo plugin" });
-    write(&join(&[&demo_plugin_path, ".claude-plugin/plugin.json"]), &json::stringify(&manifest)).await;
+    write(&join(&[&demo_plugin_path, ".claude-plugin/plugin.json"]), &json::stringify(&manifest));
     let plugin_mcp = json!({ "mcpServers": { "plug-srv": { "command": "x", "env": { "K": "v" } } } });
-    write(&join(&[&demo_plugin_path, ".mcp.json"]), &json::stringify(&plugin_mcp)).await;
+    write(&join(&[&demo_plugin_path, ".mcp.json"]), &json::stringify(&plugin_mcp));
     let registry = json!({
         "version": 1,
         "repos": {
@@ -279,20 +275,20 @@ async fn setup_with(state: Value, real_inspect: bool) -> Fixture {
             }
         }
     });
-    write(&grok("installed-plugins/registry.json"), &json::stringify(&registry)).await;
+    write(&grok("installed-plugins/registry.json"), &json::stringify(&registry));
     let linked_plugin_target = join(&[&homes.claude_dir, "plugins/cache/official/linked-plug/1.0.0"]);
     let linked = json!({ "name": "linked-plug", "version": "1.0.0" });
-    write(&join(&[&linked_plugin_target, "plugin.json"]), &json::stringify(&linked)).await;
+    write(&join(&[&linked_plugin_target, "plugin.json"]), &json::stringify(&linked));
     fs::mkdir(&grok("plugins"), MkdirOptions::RECURSIVE).await.unwrap();
     fs::symlink(&linked_plugin_target, &grok("plugins/linked-plug")).await.unwrap();
 
     let bin = join(&[&root, "bin/grok"]);
-    write(&bin, &format!("#!{}\n{FAKE_GROK}", rt::process::node_path())).await;
+    write(&bin, &format!("#!{}\n{FAKE_GROK}", rt::process::node_path()));
     fs::chmod(&bin, 0o755).await.unwrap();
     let state_path = join(&[&root, "bin/state.json"]);
     let mut full_state = json!({ "inspect": inspect_report(&homes, &demo_plugin_path) });
     json::spread(full_state.as_object_mut().unwrap(), &state);
-    write(&state_path, &json::stringify(&full_state)).await;
+    write(&state_path, &json::stringify(&full_state));
     let appdir = join(&[&root, "appdir"]);
     let stash = Rc::new(ProfileStash::new(ProfileStashOptions { dir: agent_profile_stash_dir(&appdir), ..Default::default() }));
     let off_during_inspect = Rc::new(Cell::new(None));
@@ -509,6 +505,13 @@ async fn mcp_servers_create_read_masked_edit_rename_delete() {
         "tool_timeout_sec": 60
     });
     assert_eq!(fx.doc().await["mcp_servers"]["jira"], expected);
+    // `null` clears an advanced field; the one left out stays.
+    for advanced in [json!({ "startup_timeout_sec": 30 }), json!({ "startup_timeout_sec": null })] {
+        let mut edited = http("https://jira.example/mcp/v2");
+        edited["mcp"]["advanced"] = advanced;
+        fx.update("mcp:jira", edited).await;
+    }
+    assert_eq!(fx.doc().await["mcp_servers"]["jira"], json!({ "url": "https://jira.example/mcp/v2", "tool_timeout_sec": 60 }));
     refused(fx.try_update(&jira, http("https://x")).await, "PROFILE_CONFLICT");
 
     // Removing an env entry drops it; renaming moves the table and keeps it off.
@@ -658,6 +661,21 @@ async fn deleting_or_renaming_an_off_item_keeps_what_was_turned_off_during_inspe
     fx.off_during_inspect.set(Some("on-cmd"));
     fx.try_update(&on_command, document("off-cmd")).await.unwrap();
     assert_eq!(fx.doc().await["skills"]["disabled"], json!(["shared-skill", "by-hand-2", "by-hand", "my-command", "off-cmd"]));
+}
+
+/// deleting or renaming an off skill or command keeps the others of its name off
+#[rt::test]
+async fn deleting_or_renaming_an_off_item_keeps_the_others_of_its_name_off() {
+    let fx = setup().await;
+    write(&join(&[&fx.homes.agents_skills_dir, "own-skill/SKILL.md"]), "---\nname: own-skill\ndescription: Shared\n---\ns\n");
+    write(&join(&[&fx.homes.claude_dir, "commands/my-cmd.md"]), "---\ndescription: Claude's\n---\nc\n");
+    fx.turn("skill:own-skill", false).await;
+    fx.turn("command:my-cmd", false).await;
+    fx.remove("skill:own-skill").await;
+    fx.update("command:my-cmd", json!({ "kind": "command", "document": { "name": "my-command", "frontmatter": {}, "body": "Do it\n" } })).await;
+    for id in ["skill:agents/own-skill", "command:claude/my-cmd", "command:my-command"] {
+        assert!(!fx.item(id).await.enabled, "{id}");
+    }
 }
 
 /// hooks: create into profile.json, off by stash and back, edit, delete; Orquester's and config.toml's are refused
@@ -834,7 +852,7 @@ async fn with_no_agents_md_the_migration_makes_grok_md_the_file() {
 #[rt::test]
 async fn an_unreadable_config_toml_is_a_file_error_and_refuses_writes() {
     let fx = setup().await;
-    write(&fx.grok("config.toml"), &format!("[mcp_servers.x]\nenv = {{ T = \"{NEW_SECRET}\n")).await;
+    write(&fx.grok("config.toml"), &format!("[mcp_servers.x]\nenv = {{ T = \"{NEW_SECRET}\n"));
     let snap = fx.snapshot().await;
     assert_eq!(snap.file_errors.len(), 1);
     assert_eq!(snap.file_errors[0].path, fx.grok("config.toml"));
@@ -853,7 +871,7 @@ async fn an_unreadable_config_toml_is_a_file_error_and_refuses_writes() {
 #[rt::test]
 async fn an_unreadable_hook_file_is_a_file_error_and_refuses_writes() {
     let fx = setup().await;
-    write(&fx.profile_hooks(), &format!("{{\"hooks\": {{\"Stop\": [ \"{NEW_SECRET}\" x")).await;
+    write(&fx.profile_hooks(), &format!("{{\"hooks\": {{\"Stop\": [ \"{NEW_SECRET}\" x"));
     let snap = fx.snapshot().await;
     assert_eq!(snap.file_errors[0].path, fx.profile_hooks());
     assert!(!snapshot_text(&snap).contains(NEW_SECRET));
@@ -907,13 +925,13 @@ async fn a_plugin_installed_with_others_is_not_deletable_alone() {
             "multi-ae6d97ee": { "path": repo, "plugins": { "alpha": { "version": "1.0.0" }, "beta": { "version": "1.0.0" } } }
         }
     });
-    write(&fx.grok("installed-plugins/registry.json"), &json::stringify(&registry)).await;
+    write(&fx.grok("installed-plugins/registry.json"), &json::stringify(&registry));
     let mut state = read_json(&fx.state_path);
     for name in ["alpha", "beta"] {
         let plugin = json!({ "name": name, "scope": "user", "path": join(&[&repo, name]), "enabled": true });
         state["inspect"]["plugins"].as_array_mut().unwrap().push(plugin);
     }
-    write(&fx.state_path, &json::stringify(&state)).await;
+    write(&fx.state_path, &json::stringify(&state));
 
     let alpha = fx.item("plugin:alpha").await;
     assert!(!alpha.deletable);
@@ -932,7 +950,7 @@ async fn a_plugin_installed_with_others_is_not_deletable_alone() {
 async fn an_mcp_servers_revision_moves_when_its_secret_changes() {
     let fx = setup().await;
     let serena = fx.item("mcp:serena").await;
-    write(&fx.grok("config.toml"), &fx.config().await.replace(SERENA_SECRET, "rotated-secret-value")).await;
+    write(&fx.grok("config.toml"), &fx.config().await.replace(SERENA_SECRET, "rotated-secret-value"));
     assert_ne!(fx.item("mcp:serena").await.revision, serena.revision);
 }
 
@@ -943,11 +961,11 @@ async fn replace_over_a_symlink_replaces_the_link_never_the_target() {
     // The owner linked Claude's skill and command into Grok's own directories.
     let claude_skill = join(&[&fx.homes.claude_dir, "skills/claude-skill"]);
     let claude_skill_text = read(&join(&[&claude_skill, "SKILL.md"])).await;
-    write(&join(&[&claude_skill, "reference.md"]), "ref\n").await;
+    write(&join(&[&claude_skill, "reference.md"]), "ref\n");
     fs::symlink(&claude_skill, &fx.grok("skills/linked-skill")).await.unwrap();
     let claude_command = join(&[&fx.homes.claude_dir, "commands/shared.md"]);
     let claude_command_text = "---\ndescription: Claude's\n---\nClaude's text\n";
-    write(&claude_command, claude_command_text).await;
+    write(&claude_command, claude_command_text);
     fs::symlink(&claude_command, &fx.grok("commands/shared.md")).await.unwrap();
 
     let skill = json!({ "name": "linked-skill", "frontmatter": { "description": "Grok's" }, "body": "Grok's\n" });
@@ -973,7 +991,7 @@ async fn turning_off_a_hook_already_stashed_replaces_the_copy() {
     let id = &fx.create(session_hook(), Fail).await[0];
     fx.turn(id, false).await;
     // Put back by hand: the live handler hides its stashed twin.
-    write(&fx.profile_hooks(), &format!("{}\n", json::stringify_pretty(&session_hook_file(), 2))).await;
+    write(&fx.profile_hooks(), &format!("{}\n", json::stringify_pretty(&session_hook_file(), 2)));
     assert!(fx.item(id).await.enabled);
     fx.turn(id, false).await;
     assert_eq!(read_json(&fx.profile_hooks()), json!({ "hooks": {} }));
@@ -1082,7 +1100,7 @@ async fn an_inherited_server_without_a_definition_keeps_the_reported_transport()
     let mut state = read_json(&fx.state_path);
     let cursor = json!({ "name": "cursor-srv", "transport": "http", "source": { "type": "cursor", "path": "/x/.cursor/mcp.json" } });
     state["inspect"]["mcpServers"].as_array_mut().unwrap().push(cursor);
-    write(&fx.state_path, &json::stringify(&state)).await;
+    write(&fx.state_path, &json::stringify(&state));
     let ProfileItemDetail::Mcp { mcp, .. } = fx.adapter.read_item("mcp:cursor-srv").await.unwrap() else { panic!("not an mcp detail") };
     assert_eq!(json::to_value(&mcp), json!({ "name": "cursor-srv", "transport": "http" }));
 }
@@ -1092,7 +1110,7 @@ async fn an_inherited_server_without_a_definition_keeps_the_reported_transport()
 async fn a_date_in_a_server_is_not_copied_as_text() {
     let fx = setup().await;
     let server = "\n[mcp_servers.dated]\ncommand = \"x\"\nurl = 2024-01-02\nargs = [\"a\", 2024-01-02]\nenv = { DAY = 2024-01-02, K = \"v\" }\n";
-    write(&fx.grok("config.toml"), &format!("{CONFIG}{server}")).await;
+    write(&fx.grok("config.toml"), &format!("{CONFIG}{server}"));
     let ProfileItemDetail::Mcp { mcp, .. } = fx.adapter.read_item("mcp:dated").await.unwrap() else { panic!("not an mcp detail") };
     assert_eq!((mcp.url, mcp.args), (None, Some(vec!["a".to_owned()])));
     assert_eq!(json::to_value(&mcp.env), json!([{ "key": "DAY", "set": true }, { "key": "K", "set": true }]));

@@ -35,6 +35,13 @@ pub fn read_json(file: &str) -> Value {
     sync::read_file_to_string(file).and_then(|text| json::parse(&text)).unwrap_or_else(|e| panic!("{file}: {e}"))
 }
 
+/// Writes a test's file, its directories made.
+#[track_caller]
+pub fn write(path: &str, data: impl AsRef<[u8]>) {
+    let made = sync::mkdir(&path::dirname(path), MkdirOptions::RECURSIVE).and_then(|_| sync::write_file(path, data));
+    made.unwrap_or_else(|e| panic!("{e}"));
+}
+
 /// A directory of the test's own, removed with everything in it when dropped. It derefs to its path.
 #[derive(Debug)]
 pub struct TempDir(String);
@@ -56,8 +63,7 @@ impl TempDir {
     #[track_caller]
     pub fn write(&self, relative: &str, data: impl AsRef<[u8]>) -> String {
         let file = self.join(relative);
-        let made = sync::mkdir(&path::dirname(&file), MkdirOptions::RECURSIVE).and_then(|_| sync::write_file(&file, data));
-        made.unwrap_or_else(|e| panic!("{e}"));
+        write(&file, data);
         file
     }
 }

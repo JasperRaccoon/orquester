@@ -33,7 +33,7 @@ use rt::date::Date;
 use rt::fs::{MkdirOptions, sync as fs};
 use rt::path::join;
 use rt::process::{SpawnSyncOptions, exec_file_sync};
-use rt::testing::{TempDir, temp_dir};
+use rt::testing::{TempDir, temp_dir, write};
 use rt::{Deferred, Env, json};
 use serde_json::{Map, Value};
 use std::collections::HashSet;
@@ -56,10 +56,6 @@ fn live_home() -> String {
 
 fn mkdirs(path: &str) {
     fs::mkdir(path, MkdirOptions::RECURSIVE).unwrap();
-}
-fn write(path: &str, text: &str) {
-    mkdirs(&join(&[path, ".."]));
-    fs::write_file(path, text).unwrap();
 }
 fn md(name: &str) -> String {
     format!("---\nname: {name}\ndescription: {name} description\n---\n{name} body\n")

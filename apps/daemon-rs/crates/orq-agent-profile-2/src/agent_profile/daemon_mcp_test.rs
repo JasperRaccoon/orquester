@@ -7,7 +7,7 @@ use super::*;
 use orq_agent_profile_infra_1::agent_profile::homes::resolve_agent_homes;
 use fastify::{FastifyOptions, Inject, InjectResponse};
 use rt::fs::sync;
-use rt::testing::{TempDir, temp_dir};
+use rt::testing::{TempDir, temp_dir, write};
 use rt::uri::encode_uri_component as enc;
 use serde_json::json;
 use std::cell::RefCell;
@@ -88,11 +88,6 @@ impl Fixture {
 
 fn mkdir(path: &str) {
     sync::mkdir(path, rt::fs::MkdirOptions::RECURSIVE).unwrap();
-}
-
-fn write(path: &str, text: impl AsRef<str>) {
-    mkdir(&dirname(path));
-    sync::write_file(path, text.as_ref()).unwrap();
 }
 
 fn write_json(path: &str, value: Value) {

@@ -26,7 +26,7 @@ use orq_knowledge_search_1::knowledge::search::graph::GraphConcept;
 use orq_workflows_agent_1::workflows::agent::testing::fake_clock::{FakeClock, flush_async, flush_async_rounds};
 use rt::process::{ChildParts, ChildProcess, SIGKILL, SIGTERM, Signal};
 use rt::stream::PassThrough;
-use rt::testing::{TempDir, read_json, temp_dir};
+use rt::testing::{TempDir, read_json, temp_dir, write as write_in};
 use rt::{LocalBoxFuture, re};
 use std::collections::HashMap;
 
@@ -510,11 +510,6 @@ impl Harness {
 async fn write_json(path: &str, value: &Value) {
     fs::write_file(path, json::stringify(value)).await.unwrap();
 }
-/// Writes a file whose directory may not exist yet.
-async fn write_in(file: &str, text: &str) {
-    fs::mkdir(&path::dirname(file), MkdirOptions::RECURSIVE).await.unwrap();
-    fs::write_file(file, text).await.unwrap();
-}
 async fn lines_of(file: &str) -> Vec<Value> {
     fs::read_file_to_string(file).await.unwrap().trim().split('\n').map(|line| json::parse(line).unwrap()).collect()
 }
@@ -582,7 +577,7 @@ fn recorded_run(id_: &str, mode: KnowledgeRunRecordMode) -> KnowledgeCurrentRunR
     }
 }
 async fn write_state(appdir: &TempDir, state: &KnowledgeLinkingStateRecord) {
-    write_in(&knowledge_state_path(appdir.path(), None), &serialize_knowledge_linking_state(state, None)).await;
+    write_in(&knowledge_state_path(appdir.path(), None), &serialize_knowledge_linking_state(state, None));
 }
 
 // The coalesced queue
@@ -604,6 +599,24 @@ async fn a_save_made_while_the_state_loads_is_queued_and_linked() {
     h.debounce().await;
     children.started(&h, 1).await;
     assert_eq!(h.state().await.current_run.unwrap().entry_ids, [id(1)], "the run links it");
+    stop_all().await;
+}
+
+/// entries saved while linking could not start are queued by the next start, those already linked are not
+#[rt::test]
+async fn entries_saved_while_linking_could_not_start_are_queued_by_the_next_start() {
+    let children = Children::default();
+    let h = harness(Setup { spawn: Some(children.spawn()), ..Default::default() });
+    for n in 1..=2 {
+        h.store.put(&id(n), &n.to_string()).await;
+    }
+    h.store.set_link_state(&[id(1)], KnowledgeLinkState::Linked).await.unwrap();
+    h.service.start().await.unwrap();
+    let KnowledgeLinkingState::Queued { pending_entries, starts_at, .. } = h.service.status() else { panic!("not queued") };
+    assert_eq!((pending_entries, starts_at.as_str()), (1, "2026-10-23T10:00:20.000Z"));
+    assert_eq!(h.state().await.pending_entry_ids, [id(2)]);
+    h.debounce().await;
+    children.started(&h, 1).await;
     stop_all().await;
 }
 
@@ -642,7 +655,7 @@ async fn a_run_starts_after_the_debounce_and_never_later_than_two_minutes() {
     children.at(0).session(session);
     h.until(|h| h.last().is_some_and(|run| !run.id.is_empty()) && is_running(&h.service.status())).await;
     let paths = mykg_session_paths(&h.mykg_dir, session);
-    write_in(&paths.nodes, "{\"id\":\"a\"}\n").await;
+    write_in(&paths.nodes, "{\"id\":\"a\"}\n");
     children.at(0).exit(0);
     h.ran_ok(1).await;
     assert_eq!(h.store.link_state(&id(1)), LINKED);
@@ -1125,7 +1138,7 @@ async fn edited_mid_run(edit: impl AsyncFnOnce(&Harness)) -> Harness {
     children.started(&h, 1).await;
     edit(&h).await;
     children.at(0).session(SESSION);
-    write_in(&mykg_session_paths(&h.mykg_dir, SESSION).nodes, "").await;
+    write_in(&mykg_session_paths(&h.mykg_dir, SESSION).nodes, "");
     h.ended(KnowledgeRunOutcome::Running).await;
     children.at(0).exit(0);
     h.ran_ok(1).await;
@@ -1582,6 +1595,39 @@ async fn no_run_starts_while_a_copy_holds_them_off() {
     stop_all().await;
 }
 
+/// a recorded run loaded while a copy holds runs off is resumed once it lets go, not by a start or a settings change
+#[rt::test]
+async fn a_recorded_run_loaded_while_a_copy_holds_runs_off_is_resumed_once_it_lets_go() {
+    let children = Children::default();
+    let first = harness(Setup { spawn: Some(children.spawn()), manual: true, ..Default::default() });
+    first.service.start().await.unwrap();
+    first.save(&id(1), "one").await;
+    first.debounce().await;
+    children.started(&first, 1).await;
+    first.service.stop().await;
+
+    let h = harness(Setup {
+        appdir: Some(first.appdir.clone()),
+        store: Some(first.store.clone()),
+        spawn: Some(children.spawn()),
+        manual: true,
+        ..Default::default()
+    });
+    let held: Deferred<()> = Deferred::new();
+    let (service, wait) = (h.service.clone(), held.promise());
+    let copy = rt::spawn(async move { service.without_runs(|| async move { Ok(wait.await) }).await });
+    flush_async().await;
+    h.service.start().await.unwrap();
+    h.settings.set(true);
+    flush_async_rounds(20).await;
+    assert_eq!(children.len(), 1, "the files are still being copied");
+    held.resolve(());
+    copy.await.unwrap();
+    h.until(|h| is_running(&h.service.status())).await;
+    assert_eq!(children.len(), 2);
+    stop_all().await;
+}
+
 /// a copy is refused while a run is recorded, running or waiting to resume
 #[rt::test]
 async fn a_copy_is_refused_while_a_run_is_recorded() {
@@ -1620,7 +1666,7 @@ async fn the_pair_check_chats_a_crashed_daemon_left_are_closed() {
         ],
         "tokens": { "total": { "in": 10, "out": 1 }, "byDay": {} }
     });
-    write_in(&h.state_path(), &json::stringify(&state)).await;
+    write_in(&h.state_path(), &json::stringify(&state));
     h.port.foreign_usage.borrow_mut().insert("pair-1".into(), count(700, 70));
     h.port.foreign_usage.borrow_mut().insert("pair-2".into(), count(300, 30));
     h.service.start().await.unwrap();
@@ -1669,7 +1715,7 @@ const NEWER_SESSION: &str = "2026-10-20T08-00-00";
 
 /// Writes a version 2 state with `pending` as its pending entries; its text.
 async fn newer_state(h: &Harness, pending: Value) -> String {
-    write_in(&mykg_session_paths(&h.mykg_dir, NEWER_SESSION).nodes, "{\"id\":\"a\",\"type\":\"Person\"}\n").await;
+    write_in(&mykg_session_paths(&h.mykg_dir, NEWER_SESSION).nodes, "{\"id\":\"a\",\"type\":\"Person\"}\n");
     let state = json!({
         "version": 2,
         "session": NEWER_SESSION,
@@ -1685,7 +1731,7 @@ async fn newer_state(h: &Harness, pending: Value) -> String {
         "futureField": { "kept": true }
     });
     let text = format!("{}\n", json::stringify_pretty(&state, 2));
-    write_in(&h.state_path(), &text).await;
+    write_in(&h.state_path(), &text);
     text
 }
 
@@ -2222,7 +2268,7 @@ async fn a_version_1_check_of_a_cut_body_is_asked_again_once() {
         "note": "Same playbook.", "checkedAt": "t"
     });
     let file = knowledge_pair_checks_path(h.appdir.path(), None);
-    write_in(&file, &json::stringify(&json!({ "version": 1, "checks": [v1] }))).await;
+    write_in(&file, &json::stringify(&json!({ "version": 1, "checks": [v1] })));
     h.service.start().await.unwrap();
     for (i, body) in bodies.iter().enumerate() {
         h.save(&id(i + 1), body).await;

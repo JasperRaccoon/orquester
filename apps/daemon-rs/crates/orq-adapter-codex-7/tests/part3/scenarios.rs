@@ -14,7 +14,7 @@ use mcp_sdk::types::CallToolResult;
 use orq_adapter_claude_2::agent_host::adapters::claude::session_tools::{claude_denied_mcp_servers, claude_disallowed_tools};
 use orq_adapter_codex_4::agent_host::adapters::codex::session_tools::codex_deny_config;
 use orq_adapter_codex_7::mcp::testing::scenario_world::{
-    ChatSeed, DAEMON_BEARER, DAEMON_PORT, HOST_BEARER, ScenarioWorld, SettleOptions, UserResponse, WorkspaceSeed, out, scenario_world, write_home_file,
+    ChatSeed, DAEMON_BEARER, DAEMON_PORT, HOST_BEARER, ScenarioWorld, SettleOptions, UserResponse, WorkspaceSeed, out, scenario_world,
 };
 use orq_adapter_grok_2::agent_host::adapters::grok::session_tools::{GROK_UNREACHABLE_SHADOW_URL, GrokSessionToolsLaunch, grok_session_mcp_servers};
 use orq_adapter_opencode_1::agent_host::adapters::opencode::session_tools::{SessionToolIsolation, with_session_tool_rules};
@@ -28,6 +28,7 @@ use orq_mcp_catalog_1::mcp::catalog::contract::{Audience, PerCall};
 use orq_mcp_catalog_2::mcp::catalog::catalog_for;
 use rt::fs::sync;
 use rt::json::{from_value, stringify, to_value};
+use rt::testing::write;
 
 type World = Rc<ScenarioWorld>;
 
@@ -939,7 +940,7 @@ async fn e_usage_per_session_and_per_week() {
         json!({ "timestamp": format!("{day}T01:00:00Z"), "requestId": format!("r{n}"), "message": message })
     };
     let transcript = lines(&[message(today, 1, this_weeks), message(last_week, 2, last_weeks)]);
-    write_home_file(&format!("{}/projects/p/t.jsonl", w.homes.claude_dir), &transcript).await.unwrap();
+    write(&format!("{}/projects/p/t.jsonl", w.homes.claude_dir), &transcript);
     let count = json!({
         "type": "token_count",
         "info": {
@@ -951,7 +952,7 @@ async fn e_usage_per_session_and_per_week() {
         json!({ "timestamp": format!("{today}T02:00:00Z"), "type": "turn_context", "payload": { "model": "gpt-5.6-terra" } }),
         json!({ "timestamp": format!("{today}T02:00:00Z"), "type": "event_msg", "payload": count }),
     ]);
-    write_home_file(&format!("{}/sessions/s.jsonl", w.homes.codex_home), &session).await.unwrap();
+    write(&format!("{}/sessions/s.jsonl", w.homes.codex_home), &session);
     // Grok has no transcript the Cost tab scans: its per-turn reported cost from Orquester's own chat logs (a Grok chat's durable events.ndjson,
     // closed or open), labelled "Orquester chats only".
     let settled = |day: &str, turn_id: &str, cost: f64, usage: Value, seq: i64| {
@@ -969,7 +970,7 @@ async fn e_usage_per_session_and_per_week() {
         settled(last_week, "g1", 0.25, reported, 2),
         settled(today, "g2", 0.5, more, 3),
     ]);
-    write_home_file(&join(&[&agent_chat_threads_dir(&w.appdir), "grok-weekly", "events.ndjson"]), &format!("{log}\n")).await.unwrap();
+    write(&join(&[&agent_chat_threads_dir(&w.appdir), "grok-weekly", "events.ndjson"]), &format!("{log}\n"));
     // The daemon's transcript watcher rescans (as get_cost did, `refresh` re-reads the quota only).
     w.usage_tokens.snapshot(true).await.unwrap();
     let cost = ok(&uncarded(&w, "claude", "get_usage", json!({ "include": ["cost"], "bucket": "week", "days": 14 })).await)["cost"].take();
@@ -1226,29 +1227,29 @@ async fn i_a_server_reaching_this_daemon_is_denied_in_every_providers_chats() {
         "claude_by_bearer": { "type": "http", "url": "https://proxy.example/anything", "headers": { "Authorization": bearer } },
         "claude_fine": { "command": "fine" },
     } });
-    write_home_file(&w.homes.claude_json, &stringify(&claude)).await.unwrap();
+    write(&w.homes.claude_json, &stringify(&claude));
     let codex = format!(
         "[mcp_servers.codex_by_url]\nurl = \"http://localhost:{DAEMON_PORT}/mcp\"\n\n\
          [mcp_servers.codex_by_bearer]\nurl = \"https://proxy.example/x\"\n[mcp_servers.codex_by_bearer.http_headers]\nAuthorization = \"{bearer}\"\n\n\
          [mcp_servers.codex_fine]\ncommand = \"fine\""
     );
-    write_home_file(&format!("{}/config.toml", w.homes.codex_home), &codex).await.unwrap();
+    write(&format!("{}/config.toml", w.homes.codex_home), &codex);
     let grok = format!(
         "[mcp_servers.grok_by_url]\nurl = \"{url}\"\n\n\
          [mcp_servers.grok_by_bearer]\ncommand = \"npx\"\n\
          args = [\"-y\", \"mcp-remote\", \"https://proxy.example/mcp\", \"--header\", \"Authorization: {bearer}\"]\n\n\
          [mcp_servers.grok_fine]\ncommand = \"fine\""
     );
-    write_home_file(&format!("{}/config.toml", w.homes.grok_home), &grok).await.unwrap();
+    write(&format!("{}/config.toml", w.homes.grok_home), &grok);
     let opencode = json!({ "mcp": {
         "oc_by_url": { "type": "remote", "url": url },
         "oc_by_bearer": { "type": "remote", "url": "https://proxy.example/mcp", "headers": { "Authorization": bearer } },
         "oc_fine": { "type": "local", "command": ["fine"] },
     } });
-    write_home_file(&format!("{}/opencode.json", w.homes.opencode_dir), &stringify(&opencode)).await.unwrap();
+    write(&format!("{}/opencode.json", w.homes.opencode_dir), &stringify(&opencode));
     // A project-level config of the chat's own project.
     let project = json!({ "mcpServers": { "project_orq": { "type": "http", "url": url } } });
-    write_home_file(&format!("{orq}/.mcp.json"), &stringify(&project)).await.unwrap();
+    write(&format!("{orq}/.mcp.json"), &stringify(&project));
 
     let agents = ["claude", "codex", "grok", "opencode"];
     for name in agents {

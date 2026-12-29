@@ -4,14 +4,10 @@ use super::*;
 use rt::fs::{MkdirOptions, sync as fs};
 use rt::path::join;
 use rt::stream::Readable;
-use rt::testing::{TempDir, temp_dir};
+use rt::testing::{TempDir, temp_dir, write as put};
 use rt::uri::encode_uri_component;
 use serde_json::json;
 
-fn put(path: &str, content: &str) {
-    mkdir(&path::dirname(path));
-    fs::write_file(path, content).unwrap();
-}
 fn read(path: &str) -> String {
     fs::read_file_to_string(path).unwrap()
 }

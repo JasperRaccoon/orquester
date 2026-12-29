@@ -88,7 +88,7 @@ use orq_workflows_testing_1::workflows::testing::fakes::silent_logger;
 use rt::console::silent;
 use rt::date::Date;
 use rt::fs::{self, MkdirOptions, RmOptions};
-use rt::path::{dirname, join};
+use rt::path::join;
 use rt::promise::{Deferred, race};
 use rt::time::now_ms;
 use rt::{Env, Error, LocalBoxFuture, Promise, Result, json as js, num, os, str16};
@@ -1707,12 +1707,6 @@ pub async fn scenario_world(seed: WorkspaceSeed) -> Result<Rc<ScenarioWorld>> {
         rpc: Cell::new(0),
         closed: Cell::new(false),
     }))
-}
-
-/// A file under the world's home, its directories made.
-pub async fn write_home_file(path: &str, text: &str) -> Result<()> {
-    fs::mkdir(&dirname(path), MkdirOptions::RECURSIVE).await?;
-    fs::write_file(path, text).await
 }
 
 /// A tool result's structured content; null when it has none. Indexing it answers null for a missing field.

@@ -9,16 +9,12 @@ use orq_config_3::config_pkg::secret_files_dir;
 use rt::fs::sync as fs;
 use rt::path::join;
 use rt::promise::Deferred;
-use rt::testing::{TempDir, read_json, temp_dir};
+use rt::testing::{TempDir, read_json, temp_dir, write as put};
 use serde_json::json;
 
 const SECRETS: [&str; 4] = ["ghp_mcpsecret", "ghp_settingssecret", "CREDENTIALS-CONTENT", "PRIVATE-KEY-CONTENT"];
 const REVIEW: &str = "---\nname: review\n---\nReview carefully.\n";
 
-fn put(path: &str, content: impl AsRef<[u8]>) {
-    fs::mkdir(&path::dirname(path), MkdirOptions::RECURSIVE).unwrap();
-    fs::write_file(path, content).unwrap();
-}
 fn put_mode(path: &str, content: &str, mode: i64) {
     put(path, content);
     fs::chmod(path, mode).unwrap();

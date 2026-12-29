@@ -13,6 +13,7 @@ use rt::abort::AbortSignal;
 use rt::fs::{self, MkdirOptions};
 use rt::re;
 use rt::time::now_ms;
+use rt::testing::write as plant;
 use serde_json::json;
 
 const CLAUDE: &str = "11111111-1111-4111-8111-111111111111";
@@ -118,10 +119,6 @@ async fn all_files(dir: &str) -> Vec<String> {
 async fn boxes_json(w: &LendWorld) -> String {
     let files = all_files(&w.base).await;
     fs::read_file_to_string(files.iter().find(|file| file.ends_with("boxes.json")).unwrap()).await.unwrap()
-}
-async fn plant(path: &str, content: &str) {
-    fs::mkdir(&dirname(path), MkdirOptions::new().recursive(true)).await.unwrap();
-    fs::write_file(path, content).await.unwrap();
 }
 /// The calls made to the VM so far, by method.
 fn calls(w: &LendWorld) -> Vec<String> {
@@ -925,7 +922,7 @@ async fn a_real_index_or_login_refuses_the_preview_and_the_lend() {
     for (describe, file, content) in cases {
         let w = world().await;
         let path = file(&w);
-        plant(&path, &content).await;
+        plant(&path, &content);
         let preview = refused(w.lends.preview(&chat_1(), BOX, &json!({ "claude": ["ana"], "codex": ["bo"] })).await);
         let lend = refused(w.lends.lend(&chat_1(), BOX, &lend_both()).await);
         for error in [preview, lend] {
@@ -945,7 +942,7 @@ async fn an_access_token_only_real_login_is_still_not_ours() {
     let real = json::stringify(&json!({ "claudeAiOauth": { "accessToken": "real", "expiresAt": NOW + HOUR }, "mcpOAuth": { "server": { "accessToken": "mcp" } } }));
     let w = world().await;
     let path = claude_path(&w);
-    plant(&path, &real).await;
+    plant(&path, &real);
     assert_eq!(code(w.lends.preview(&chat_1(), BOX, &json!({ "claude": ["ana"] })).await), "LEND_APPDIR_IN_USE");
     assert_eq!(code(w.lends.lend(&chat_1(), BOX, &lend_claude()).await), "LEND_APPDIR_IN_USE");
     assert_eq!(w.read_vm(&path).await.as_ref(), Some(&real));
@@ -967,7 +964,7 @@ async fn a_file_with_the_very_bytes_of_the_hosts_login_is_that_login() {
     let w = world().await;
     let same_shape = json::stringify(&json!({ "claudeAiOauth": { "accessToken": "real", "expiresAt": NOW + HOUR, "scopes": [] } }));
     set_host_login(&w, same_shape.clone());
-    plant(&claude_path(&w), &same_shape).await;
+    plant(&claude_path(&w), &same_shape);
     assert_eq!(code(w.lends.lend(&chat_1(), BOX, &lend_claude()).await), "LEND_APPDIR_IN_USE");
     assert_eq!(w.read_vm(&claude_path(&w)).await, Some(same_shape));
 }
@@ -1013,7 +1010,7 @@ async fn a_file_that_outgrows_the_size_limit_after_it_was_checked_is_not_ours() 
     let w = world().await;
     let path = claude_path(&w);
     let grown = format!("{STALE_LOGIN}{}", " ".repeat(1024 * 1024));
-    plant(&path, &grown).await;
+    plant(&path, &grown);
     let request = w.connection.request.borrow().clone();
     let checked = path.clone();
     *w.connection.request.borrow_mut() = Rc::new(move |method, params, options| {

@@ -3,13 +3,8 @@ use super::*;
 use orq_devices_1::devices::android::avd_config::parse_ini;
 use orq_devices_1::devices::android::exec::{ExecOptions, ExecResult};
 use rt::path::dirname;
-use rt::testing::temp_dir;
+use rt::testing::{temp_dir, write as touch};
 use std::cell::{Cell, RefCell};
-
-async fn touch(path: &str, text: &str) -> rt::Result<()> {
-    fs::mkdir(&dirname(path), MkdirOptions::RECURSIVE).await?;
-    fs::write_file(path, text).await
-}
 
 struct Call {
     args: Vec<String>,
@@ -33,8 +28,8 @@ fn fake_sdk(sdk: &str, log: &Log, fail_install_once: Rc<Cell<bool>>) -> ExecFn {
             match name {
                 "unzip" => {
                     let dest = &after(&args, "-d")[0];
-                    touch(&join(&[dest, "cmdline-tools", "bin", "sdkmanager"]), "").await?;
-                    touch(&join(&[dest, "cmdline-tools", "bin", "avdmanager"]), "").await?;
+                    touch(&join(&[dest, "cmdline-tools", "bin", "sdkmanager"]), "");
+                    touch(&join(&[dest, "cmdline-tools", "bin", "avdmanager"]), "");
                     Ok(ExecResult::default())
                 }
                 "sdkmanager" if has("--licenses") => Ok(ExecResult { stdout: "All SDK package licenses accepted.".into(), ..Default::default() }),
@@ -47,12 +42,12 @@ fn fake_sdk(sdk: &str, log: &Log, fail_install_once: Rc<Cell<bool>>) -> ExecFn {
                             on_line(&format!("[=====      ] 50% Downloading {id}"));
                         }
                         match id.as_str() {
-                            "platform-tools" => touch(&join(&[&sdk, "platform-tools", "adb"]), "").await?,
+                            "platform-tools" => touch(&join(&[&sdk, "platform-tools", "adb"]), ""),
                             "emulator" => {
-                                touch(&join(&[&sdk, "emulator", "emulator"]), "").await?;
-                                touch(&join(&[&sdk, "emulator", "source.properties"]), "Pkg.Revision=37.2.12\n").await?;
+                                touch(&join(&[&sdk, "emulator", "emulator"]), "");
+                                touch(&join(&[&sdk, "emulator", "source.properties"]), "Pkg.Revision=37.2.12\n");
                             }
-                            _ => touch(&join(&[&sdk, &id.replace(';', "/"), "system.img"]), "").await?,
+                            _ => touch(&join(&[&sdk, &id.replace(';', "/"), "system.img"]), ""),
                         }
                     }
                     Ok(ExecResult::default())
@@ -61,8 +56,8 @@ fn fake_sdk(sdk: &str, log: &Log, fail_install_once: Rc<Cell<bool>>) -> ExecFn {
                     let path = &after(&args, "--path")[0];
                     let avd_name = &after(&args, "--name")[0];
                     let config = "avd.id=<build>\navd.name=<build>\ndisk.dataPartition.path=<temp>\nhw.lcd.width=1080\nhw.lcd.height=2424\nhw.lcd.density=420\nhw.gpu.mode=auto\n";
-                    touch(&join(&[path, "config.ini"]), config).await?;
-                    touch(&join(&[&dirname(path), &format!("{avd_name}.ini")]), &format!("path={path}\n")).await?;
+                    touch(&join(&[path, "config.ini"]), config);
+                    touch(&join(&[&dirname(path), &format!("{avd_name}.ini")]), &format!("path={path}\n"));
                     Ok(ExecResult::default())
                 }
                 _ => Ok(ExecResult { exit_code: -1, stderr: format!("{name}: not found"), ..Default::default() }),
@@ -75,7 +70,8 @@ fn fake_download(count: &Rc<Cell<usize>>) -> DownloadFn {
     let count = count.clone();
     Rc::new(move |_, dest, _| {
         count.set(count.get() + 1);
-        Box::pin(async move { touch(&dest, "zip").await })
+        touch(&dest, "zip");
+        Box::pin(async { Ok(()) })
     })
 }
 
