@@ -3,7 +3,7 @@
 //! The index as the host drives it: catch-up from nothing, from a cursor and after
 //! the log was rewritten; chunking with loop yields; ordering against live observes; deletion; a driver failure that must not poison later
 //! writes, nor lose a turn not started yet; and the host's stop.
-use super::testing::{AppendedBatch, Draft, LiveTurnInput, TestLog, checkpoint, created, done, live_turn, session, test_logger, turn_start, user_message};
+use super::testing::{AppendedBatch, Draft, LiveTurnInput, TestLog, checkpoint, created, done, live_turn, open_index, session, turn_start, user_message};
 use super::*;
 use ::sqlite::Database;
 use orq_agent_host_1::agent_host::services::{EventCursor, EventsFromResult};
@@ -23,11 +23,11 @@ impl Fixture {
     fn new() -> Self {
         let dir = temp_dir("orq-index-");
         let file_path = dir.join("index.sqlite");
-        Self { index: open_at(&file_path), file_path, _dir: dir }
+        Self { index: open_index(&file_path), file_path, _dir: dir }
     }
     /// Another index over the same file.
     fn open(&self) -> Rc<dyn ThreadIndex> {
-        open_at(&self.file_path)
+        open_index(&self.file_path)
     }
     fn locked(&self) -> Database {
         let lock = Database::new(&self.file_path).unwrap();
@@ -44,10 +44,6 @@ impl Drop for Fixture {
 fn unlock(lock: Database) {
     lock.exec("ROLLBACK").unwrap();
     lock.close().unwrap();
-}
-
-fn open_at(file_path: &str) -> Rc<dyn ThreadIndex> {
-    create_thread_index(ThreadIndexOptions { file_path: file_path.to_owned(), logger: test_logger(), clock: None })
 }
 
 fn meta(log: &TestLog) -> IndexedThreadMeta {

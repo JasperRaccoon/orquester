@@ -6,6 +6,7 @@
 use super::{
     ActivitySeqBeforeInput, CatchUpInput, CatchUpSweep, IndexCoverage, IndexCursor, IndexedItemPosition, IndexedPromptLookup, IndexedPromptsPage,
     IndexedTurn, LatestSeqs, LatestSeqsQuery, ObserveInput, PromptsInput, ReadEventsFrom, SearchInput, SeqRange, SpanningMessage, ThreadIndex,
+    ThreadIndexOptions, create_thread_index,
 };
 use orq_agent_host_1::agent_host::services::{EventCursor, EventPosition, EventsFromResult};
 use orq_agent_host_boxes_1::agent_host::adapter::AdapterLogger;
@@ -437,6 +438,11 @@ pub fn live_turn(input: LiveTurnInput) -> Vec<Draft> {
 /// A logger that says nothing.
 pub fn test_logger() -> Rc<dyn AdapterLogger> {
     Rc::new(Quiet)
+}
+
+/// The index over `file_path`, on the system clock and a quiet logger.
+pub fn open_index(file_path: &str) -> Rc<dyn ThreadIndex> {
+    create_thread_index(ThreadIndexOptions { file_path: file_path.to_owned(), logger: test_logger(), clock: None })
 }
 
 // An index with some methods replaced

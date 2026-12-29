@@ -4,24 +4,16 @@
 //! gaps, reverts and a restart in the middle of a thread; what is in flight across losing the memory (a restart, the LRU); the text cap. A
 //! real SQLite file in a temp dir.
 use super::super::testing::{
-    ActivityInput, AppendedBatch, Draft, LiveTurnInput, TestLog, activity, checkpoint, compaction, created, deleted, delta, done, live_turn,
-    replayed_turn, reverted, session, stamp_at, test_logger, turn_start, user_message,
+    ActivityInput, AppendedBatch, Draft, LiveTurnInput, TestLog, activity, checkpoint, compaction, created, deleted, delta, done, live_turn, open_index,
+    replayed_turn, reverted, session, stamp_at, turn_start, user_message,
 };
-use super::super::{IndexedTurn, ObserveInput, SearchInput, SpanningMessage, ThreadIndex, ThreadIndexOptions, create_thread_index};
+use super::super::{IndexedTurn, ObserveInput, SearchInput, SpanningMessage, ThreadIndex};
 use super::*;
 use ::sqlite::Database;
 use orq_api_agent_chat_13::api_pkg::agent_chat::ThreadMessageRole::{self, Assistant, Reasoning};
 use orq_api_agent_chat_13::api_pkg::agent_chat::ThreadSessionStatus::{Error as Failed, Ready, Running, Stopped};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{CompactionMarkerState, ThreadSearchHit};
 use rt::testing::{TempDir, temp_dir};
-
-fn open(file_path: &str) -> Rc<dyn ThreadIndex> {
-    create_thread_index(ThreadIndexOptions {
-        file_path: file_path.to_owned(),
-        logger: test_logger(),
-        clock: None,
-    })
-}
 
 /// The index under test, in a file of its own.
 struct Fixture {
@@ -33,7 +25,7 @@ impl Fixture {
     fn new() -> Self {
         let dir = temp_dir("orq-index-");
         let file_path = dir.join("index.sqlite");
-        let index = open(&file_path);
+        let index = open_index(&file_path);
         Self { file_path, index, _dir: dir }
     }
     fn feed(&self, log: &TestLog, batch: AppendedBatch) {
@@ -57,7 +49,7 @@ impl Fixture {
     /// A host restart: the file stays, the memory goes.
     fn restart(&mut self) {
         self.index.close();
-        self.index = open(&self.file_path);
+        self.index = open_index(&self.file_path);
     }
     #[track_caller]
     fn turn(&self, thread_id: &str, ordinal: i64) -> IndexedTurn {
@@ -1053,7 +1045,7 @@ async fn an_in_flight_state_that_does_not_read_back_is_ignored_whole() {
         f.index.close();
         write_inflight(&f.file_path, &log.thread_id, corrupt(valid(&log, prompt_seq), &log));
 
-        f.index = open(&f.file_path);
+        f.index = open_index(&f.file_path);
         let adoption = log.append([session(Running, Some("t2"), None), done("a2", Some("t2"), "answer", Assistant)]);
         let adoption_seq = adoption.events[0].seq;
         f.feed(&log, adoption);

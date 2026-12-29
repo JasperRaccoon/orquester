@@ -4,7 +4,7 @@
 //! be a query syntax error, and the thread's own prompts (the right rail's History).
 use super::super::testing::{
     ActivityInput, CompactionOwnerOn, Draft, LiveTurnInput, TestLog, checkpoint, compaction, created, created_in, delta, done, legacy_compaction,
-    live_turn, replayed_turn, reverted, session, stamp_at, subagent_compaction, test_logger, turn_start, user_message, user_message_of,
+    live_turn, open_index, replayed_turn, reverted, session, stamp_at, subagent_compaction, turn_start, user_message, user_message_of,
 };
 use super::super::*;
 use orq_api_agent_chat_13::api_pkg::agent_chat::ThreadMessageRole::Assistant;
@@ -47,7 +47,7 @@ impl Fixture {
     fn new() -> Self {
         let dir = temp_dir("orq-index-");
         let file_path = dir.join("index.sqlite");
-        let index = create_thread_index(ThreadIndexOptions { file_path: file_path.clone(), logger: test_logger(), clock: None });
+        let index = open_index(&file_path);
         Self { file_path, index, _dir: dir }
     }
     /// `index.observe({ threadId, ...meta, ...log.append(...drafts) })`.
