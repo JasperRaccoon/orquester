@@ -8,7 +8,6 @@ import { writeFileSync } from "node:fs";
 
 const require = createRequire(new URL("../../../../../daemon/package.json", import.meta.url));
 export const sdk = await import(pathToFileURL(require.resolve("@anthropic-ai/claude-agent-sdk")).href);
-export const mcp = (path) => import(pathToFileURL(require.resolve(`@modelcontextprotocol/sdk/${path}`)).href);
 
 export const INIT = { commands: [{ name: "c", description: "d", argumentHint: "" }], agents: [{ name: "a", description: "b" }], output_style: "default", available_output_styles: ["default"], models: [{ value: "m", displayName: "M", description: "x" }], account: { email: "e@example.invalid" } };
 
@@ -17,7 +16,6 @@ export class FakeCli extends EventEmitter {
     super();
     this.spawnOptions = spawn;
     this.lines = [];
-    this.kills = [];
     this.ended = false;
     this.killed = false;
     this.exitCode = null;
@@ -46,12 +44,6 @@ export class FakeCli extends EventEmitter {
   send(frame) {
     this.stdout.write(typeof frame === "string" ? frame : JSON.stringify(frame) + "\n");
   }
-  ok(request, response = {}) {
-    this.send({ type: "control_response", response: { subtype: "success", request_id: request.request_id, response } });
-  }
-  fail(request, error) {
-    this.send({ type: "control_response", response: { subtype: "error", request_id: request.request_id, error } });
-  }
   exit(code, signal = null) {
     if (this.exitCode !== null || this.signalCode !== null) return;
     this.exitCode = code;
@@ -60,17 +52,11 @@ export class FakeCli extends EventEmitter {
     this.emit("exit", code, signal);
   }
   kill(signal) {
-    this.kills.push(signal);
     if (this.exitCode !== null || this.signalCode !== null) return false;
     this.killed = true;
     return true;
   }
 }
-
-/** Answers `initialize` with INIT and any other request with `{}`. */
-export const agreeable = (frame, cli) => {
-  if (frame.type === "control_request") cli.ok(frame, frame.request.subtype === "initialize" ? INIT : {});
-};
 
 export const writeGolden = (name, value) => writeFileSync(fileURLToPath(new URL(`../golden/${name}.json`, import.meta.url)), `{\n${Object.entries(value).map(([k, v]) => `${JSON.stringify(k)}: ${Array.isArray(v) ? `[\n${v.map((x) => JSON.stringify(x)).join(",\n")}\n]` : JSON.stringify(v)}`).join(",\n")}\n}\n`);
 export const never = () => ({ [Symbol.asyncIterator]: () => ({ next: () => new Promise(() => {}) }) });
