@@ -137,6 +137,10 @@ function postJson(
         });
       }
     );
+    // Heard from the start: a request destroyed before it has a socket still fails with "socket hang up".
+    req.on("error", (error) =>
+      settle(() => reject(new BoxDaemonCallError("UNAVAILABLE", `Orquester could not be reached to ${what}: ${error.message}`, null)))
+    );
     const timer = setTimeout(() => {
       req.destroy();
       settle(() => reject(new BoxDaemonCallError("TIMEOUT", `Orquester did not ${what} in time.`, null)));
@@ -150,9 +154,6 @@ function postJson(
       return;
     }
     signal?.addEventListener("abort", onAbort, { once: true });
-    req.on("error", (error) =>
-      settle(() => reject(new BoxDaemonCallError("UNAVAILABLE", `Orquester could not be reached to ${what}: ${error.message}`, null)))
-    );
     req.end(payload);
   });
 }
@@ -170,14 +171,14 @@ export function parseAgentTokenGrant(value: unknown): AgentTokenGrant | null {
   return { accessToken: value.accessToken, expiresAt, ...(Object.keys(extra).length > 0 ? { extra } : {}) };
 }
 
-export function createDaemonBoxTokenSource(options: DaemonCallOptions & { timeoutMs?: number }): BoxTokenSource {
+export function createDaemonBoxTokenSource(options: DaemonCallOptions): BoxTokenSource {
   return {
     async getToken(request, signal) {
       const value = await postJson(
         options,
         daemonRoutesForHost.boxToken,
         request,
-        options.timeoutMs ?? BOX_TOKEN_TIMEOUT_MS,
+        BOX_TOKEN_TIMEOUT_MS,
         signal,
         `issue a ${request.agent} login token`
       );
@@ -190,22 +191,18 @@ export function createDaemonBoxTokenSource(options: DaemonCallOptions & { timeou
   };
 }
 
-export function createDaemonBoxSyncClient(
-  options: DaemonCallOptions & { timeoutMs?: number; turnTimeoutMs?: number; turnStartTimeoutMs?: number }
-): BoxSyncClient {
+export function createDaemonBoxSyncClient(options: DaemonCallOptions & { turnStartTimeoutMs?: number }): BoxSyncClient {
   const call = (body: BoxSyncRequest, timeoutMs: number, signal: AbortSignal | undefined, what: string): Promise<void> =>
     postJson(options, daemonRoutesForHost.boxSync, body, timeoutMs, signal, what).then(() => undefined);
-  const launchTimeout = options.timeoutMs ?? BOX_SYNC_TIMEOUT_MS;
-  const turnTimeout = options.turnTimeoutMs ?? BOX_TURN_SYNC_TIMEOUT_MS;
   return {
     ensureSynced: (boxId, scope, signal) =>
-      call({ op: "ensureSynced", boxId, scope }, launchTimeout, signal, "sync the agent configuration into the box"),
+      call({ op: "ensureSynced", boxId, scope }, BOX_SYNC_TIMEOUT_MS, signal, "sync the agent configuration into the box"),
     pushForResume: (boxId, request, signal) =>
-      call({ op: "pushForResume", boxId, transcript: request }, launchTimeout, signal, "copy the chat's transcript into the box"),
+      call({ op: "pushForResume", boxId, transcript: request }, BOX_SYNC_TIMEOUT_MS, signal, "copy the chat's transcript into the box"),
     pullAfterTurn: (boxId, request, signal) =>
-      call({ op: "pullAfterTurn", boxId, transcript: request }, turnTimeout, signal, "copy the chat's transcript back from the box"),
+      call({ op: "pullAfterTurn", boxId, transcript: request }, BOX_TURN_SYNC_TIMEOUT_MS, signal, "copy the chat's transcript back from the box"),
     turnEnded: (boxId, threadId, signal) =>
-      call({ op: "turnEnded", boxId, threadId }, turnTimeout, signal, "collect the turn's configuration changes"),
+      call({ op: "turnEnded", boxId, threadId }, BOX_TURN_SYNC_TIMEOUT_MS, signal, "collect the turn's configuration changes"),
     turnStarted: (boxId, threadId, signal) =>
       call(
         { op: "turnStarted", boxId, threadId },

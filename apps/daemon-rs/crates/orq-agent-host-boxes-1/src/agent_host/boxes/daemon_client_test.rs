@@ -72,7 +72,7 @@ async fn a_box_token_is_asked_on_the_brokers_route() {
         answer_json(response, 200, json!({ "accessToken": "access", "expiresAt": 1_800_000_000_000_i64, "extra": extra }));
     })
     .await;
-    let tokens = create_daemon_box_token_source(fake.options("host-token").into());
+    let tokens = create_daemon_box_token_source(fake.options("host-token"));
     let grant = tokens.get_token(&token_request("box-1", BoxAgentId::Codex, "acct-1", Some(2700)), None).await.unwrap();
     let extra = IndexMap::from([("chatgptAccountId".to_owned(), "ws-1".to_owned())]);
     assert_eq!(grant.access_token, "access");
@@ -98,7 +98,7 @@ async fn a_refusal_keeps_the_brokers_code_and_message() {
         response.end();
     })
     .await;
-    let tokens = create_daemon_box_token_source(fake.options("t").into());
+    let tokens = create_daemon_box_token_source(fake.options("t"));
     let gone = refusal(tokens.get_token(&token_request("b", BoxAgentId::Claude, "gone", None), None).await.unwrap_err());
     assert_eq!((gone.code.as_str(), gone.message.as_str()), ("ACCOUNT_NOT_FOUND", "That account is gone."));
     let other = refusal(tokens.get_token(&token_request("b", BoxAgentId::Claude, "other", None), None).await.unwrap_err());
@@ -171,7 +171,7 @@ async fn a_call_that_cannot_be_answered_says_why() {
         _ => {}
     })
     .await;
-    let tokens = create_daemon_box_token_source(fake.options("t").into());
+    let tokens = create_daemon_box_token_source(fake.options("t"));
     let failed = async |account: &str| {
         let error = tokens.get_token(&token_request("b", BoxAgentId::Grok, account, None), None).await.unwrap_err();
         let BoxDaemonCallError { code, message, status } = refusal(error);
@@ -183,16 +183,28 @@ async fn a_call_that_cannot_be_answered_says_why() {
     assert_eq!(failed("odd").await, ("UNAVAILABLE".into(), "Orquester's login token answer did not read.".into(), Some(200)));
 
     let abort = rt::abort::AbortController::new();
-    let signal = abort.signal();
-    let (tokens, waiting) = (tokens.clone(), signal.clone());
+    let (tokens, waiting) = (tokens.clone(), abort.signal());
     let waited = rt::spawn(async move { tokens.get_token(&token_request("b", BoxAgentId::Grok, "stuck", None), Some(&waiting)).await });
     abort.abort();
     let stopped = refusal(waited.await.unwrap_err());
     assert_eq!((stopped.code.as_str(), stopped.message), ("ABORTED", format!("Stopped waiting for Orquester to {what}.")));
-    // An aborted signal asks nothing.
-    let sync = create_daemon_box_sync_client(fake.options("t").into());
-    assert_eq!(refusal(sync.turn_started("b", "t1", Some(&signal)).await.unwrap_err()).code, "ABORTED");
     fake.close().await;
+}
+
+/// "a call made with an already-aborted signal asks nothing and fails as aborted"
+#[rt::test]
+async fn a_call_made_with_an_already_aborted_signal_asks_nothing() {
+    let fake = FakeDaemon::start(|_, response| {
+        response.set_status_code(204);
+        response.end();
+    })
+    .await;
+    let abort = rt::abort::AbortController::new();
+    abort.abort();
+    let sync = create_daemon_box_sync_client(fake.options("t").into());
+    assert_eq!(refusal(sync.turn_started("box-1", "t1", Some(&abort.signal())).await.unwrap_err()).code, "ABORTED");
+    fake.close().await;
+    assert!(fake.seen.borrow().is_empty());
 }
 
 /// Not in the TS suite: a grant is read field by field, and never holds what is not text.

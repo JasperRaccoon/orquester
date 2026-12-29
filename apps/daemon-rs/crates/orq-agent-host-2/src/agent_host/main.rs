@@ -22,9 +22,10 @@ use orq_agent_host_checkpoints_1::agent_host::checkpoints::service::{CheckpointS
 use orq_agent_host_index_1::agent_host::index::{
     ActivitySeqBeforeInput, CatchUpInput, CatchUpSweep, IndexCoverage, IndexCursor, IndexedItemPosition, IndexedPromptLookup, IndexedPromptsPage,
     IndexedThreadMeta, IndexedTurn, LatestSeqs, LatestSeqsQuery, ObserveInput, PromptsInput, SearchInput, SeqRange, SpanningMessage, ThreadIndex,
-    ThreadIndexOptions, TurnsBeforeInput, create_thread_index, create_unavailable_thread_index,
+    ThreadIndexOptions, create_thread_index, create_unavailable_thread_index,
 };
 use orq_agent_host_ingestion_2::agent_host::ingestion::{IngestionLogger, IngestionOptions, create_ingestion};
+use orq_agent_host_orchestration_1::agent_host::checkpoints::box_git::is_box_gone;
 use orq_agent_host_orchestration_1::agent_host::orchestration::fork::create_file_fork_handoff_store;
 use orq_agent_host_orchestration_1::agent_host::orchestration::launch_config::create_file_launch_config_store;
 use orq_agent_host_orchestration_1::agent_host::orchestration::launch_profile::{DaemonLaunchProfileClientOptions, create_daemon_launch_profile_client};
@@ -611,7 +612,7 @@ pub async fn start_agent_host(options: StartAgentHostOptions) -> Result<Rc<Agent
         ..AgentHostBoxesOptions::new(
             appdir.clone(),
             options.box_connector,
-            create_daemon_box_token_source(daemon_call.clone().into()),
+            create_daemon_box_token_source(daemon_call.clone()),
             create_daemon_box_sync_client(daemon_call.into()),
             logger.clone(),
         )
@@ -644,6 +645,20 @@ pub async fn start_agent_host(options: StartAgentHostOptions) -> Result<Rc<Agent
                         Some(runner) => Some(runner.await?),
                         None => None,
                     })
+                })
+            }))
+        },
+        repository_gone: {
+            let (orchestrator, appdir) = (orchestrator_slot.clone(), appdir.clone());
+            Some(Rc::new(move |cwd: String| {
+                let launch = orchestrator.get().and_then(|orchestrator| orchestrator.launch_config_for_cwd(&cwd));
+                let box_id = launch.and_then(|launch| Some(launch.box_.as_ref()?.box_id.clone()));
+                let appdir = appdir.clone();
+                Box::pin(async move {
+                    match box_id {
+                        Some(box_id) => is_box_gone(&appdir, &box_id).await,
+                        None => false,
+                    }
                 })
             }))
         },
@@ -1283,9 +1298,6 @@ impl ThreadIndex for DeferredThreadIndex {
     }
     fn total_turns(&self, thread_id: &str) -> i64 {
         self.target().total_turns(thread_id)
-    }
-    fn turns_before(&self, thread_id: &str, input: TurnsBeforeInput) -> Vec<IndexedTurn> {
-        self.target().turns_before(thread_id, input)
     }
     fn rewindable(&self, thread_id: &str, turn: &IndexedTurn) -> bool {
         self.target().rewindable(thread_id, turn)

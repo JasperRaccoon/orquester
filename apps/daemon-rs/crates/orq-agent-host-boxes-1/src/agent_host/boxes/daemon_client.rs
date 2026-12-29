@@ -84,33 +84,16 @@ pub struct DaemonCallOptions {
     pub token: String,
 }
 
-/// What [`create_daemon_box_token_source`] is built from.
-#[derive(Clone)]
-pub struct DaemonBoxTokenSourceOptions {
-    pub call: DaemonCallOptions,
-    /// Default [`BOX_TOKEN_TIMEOUT_MS`].
-    pub timeout_ms: Option<i64>,
-}
-impl From<DaemonCallOptions> for DaemonBoxTokenSourceOptions {
-    fn from(call: DaemonCallOptions) -> Self {
-        Self { call, timeout_ms: None }
-    }
-}
-
 /// What [`create_daemon_box_sync_client`] is built from.
 #[derive(Clone)]
 pub struct DaemonBoxSyncClientOptions {
     pub call: DaemonCallOptions,
-    /// Of a launch's calls. Default [`BOX_SYNC_TIMEOUT_MS`].
-    pub timeout_ms: Option<i64>,
-    /// Default [`BOX_TURN_SYNC_TIMEOUT_MS`].
-    pub turn_timeout_ms: Option<i64>,
     /// Default [`BOX_TURN_START_TIMEOUT_MS`].
     pub turn_start_timeout_ms: Option<i64>,
 }
 impl From<DaemonCallOptions> for DaemonBoxSyncClientOptions {
     fn from(call: DaemonCallOptions) -> Self {
-        Self { call, timeout_ms: None, turn_timeout_ms: None, turn_start_timeout_ms: None }
+        Self { call, turn_start_timeout_ms: None }
     }
 }
 
@@ -244,17 +227,16 @@ pub fn parse_agent_token_grant(value: &Value) -> Option<AgentTokenGrant> {
 }
 
 /// The token broker over the daemon's socket. Fails with [`BoxDaemonCallError`].
-pub fn create_daemon_box_token_source(options: DaemonBoxTokenSourceOptions) -> Rc<dyn BoxTokenSource> {
+pub fn create_daemon_box_token_source(options: DaemonCallOptions) -> Rc<dyn BoxTokenSource> {
     Rc::new(DaemonBoxTokenSource(options))
 }
 
-struct DaemonBoxTokenSource(DaemonBoxTokenSourceOptions);
+struct DaemonBoxTokenSource(DaemonCallOptions);
 #[async_trait(?Send)]
 impl BoxTokenSource for DaemonBoxTokenSource {
     async fn get_token(&self, request: &BoxTokenRequest, signal: Option<&AbortSignal>) -> Result<AgentTokenGrant> {
-        let timeout_ms = self.0.timeout_ms.unwrap_or(BOX_TOKEN_TIMEOUT_MS);
         let what = format!("issue a {} login token", request.agent.as_str());
-        let value = post_json(&self.0.call, daemon_routes_for_host::BOX_TOKEN, request, timeout_ms, signal, &what).await?;
+        let value = post_json(&self.0, daemon_routes_for_host::BOX_TOKEN, request, BOX_TOKEN_TIMEOUT_MS, signal, &what).await?;
         let unread = || BoxDaemonCallError::new("UNAVAILABLE", "Orquester's login token answer did not read.", Some(200));
         parse_agent_token_grant(&value).ok_or_else(|| unread().into())
     }
@@ -270,30 +252,24 @@ impl DaemonBoxSyncClient {
     async fn call(&self, body: BoxSyncRequest, timeout_ms: i64, signal: Option<&AbortSignal>, what: &str) -> Result<()> {
         post_json(&self.0.call, daemon_routes_for_host::BOX_SYNC, &body, timeout_ms, signal, what).await.map(drop)
     }
-    fn launch_timeout_ms(&self) -> i64 {
-        self.0.timeout_ms.unwrap_or(BOX_SYNC_TIMEOUT_MS)
-    }
-    fn turn_timeout_ms(&self) -> i64 {
-        self.0.turn_timeout_ms.unwrap_or(BOX_TURN_SYNC_TIMEOUT_MS)
-    }
 }
 #[async_trait(?Send)]
 impl BoxSyncClient for DaemonBoxSyncClient {
     async fn ensure_synced(&self, box_id: &str, scope: &BoxSyncScope, signal: Option<&AbortSignal>) -> Result<()> {
         let body = BoxSyncRequest::EnsureSynced { box_id: box_id.to_owned(), scope: scope.clone() };
-        self.call(body, self.launch_timeout_ms(), signal, "sync the agent configuration into the box").await
+        self.call(body, BOX_SYNC_TIMEOUT_MS, signal, "sync the agent configuration into the box").await
     }
     async fn push_for_resume(&self, box_id: &str, request: &BoxTranscriptRequest, signal: Option<&AbortSignal>) -> Result<()> {
         let body = BoxSyncRequest::PushForResume { box_id: box_id.to_owned(), transcript: request.clone() };
-        self.call(body, self.launch_timeout_ms(), signal, "copy the chat's transcript into the box").await
+        self.call(body, BOX_SYNC_TIMEOUT_MS, signal, "copy the chat's transcript into the box").await
     }
     async fn pull_after_turn(&self, box_id: &str, request: &BoxTranscriptRequest, signal: Option<&AbortSignal>) -> Result<()> {
         let body = BoxSyncRequest::PullAfterTurn { box_id: box_id.to_owned(), transcript: request.clone() };
-        self.call(body, self.turn_timeout_ms(), signal, "copy the chat's transcript back from the box").await
+        self.call(body, BOX_TURN_SYNC_TIMEOUT_MS, signal, "copy the chat's transcript back from the box").await
     }
     async fn turn_ended(&self, box_id: &str, thread_id: &str, signal: Option<&AbortSignal>) -> Result<()> {
         let body = BoxSyncRequest::TurnEnded { box_id: box_id.to_owned(), thread_id: thread_id.to_owned() };
-        self.call(body, self.turn_timeout_ms(), signal, "collect the turn's configuration changes").await
+        self.call(body, BOX_TURN_SYNC_TIMEOUT_MS, signal, "collect the turn's configuration changes").await
     }
     async fn turn_started(&self, box_id: &str, thread_id: &str, signal: Option<&AbortSignal>) -> Result<()> {
         let body = BoxSyncRequest::TurnStarted { box_id: box_id.to_owned(), thread_id: thread_id.to_owned() };
