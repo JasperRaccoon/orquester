@@ -3986,7 +3986,10 @@ export function createServer(
         let tmp: string | undefined;
         try {
           const safeDir = await assertInsideFsRoot(resolved.fsRoot, destDir);
-          const target = await assertInsideFsRoot(resolved.fsRoot, join(safeDir, ...segments));
+          const requested = join(safeDir, ...segments);
+          const followed = await assertInsideFsRoot(resolved.fsRoot, requested);
+          // Only "overwrite" writes through a link at the name: to the others the link is an entry like any.
+          const target = onConflict === "overwrite" ? followed : join(await assertInsideFsRoot(resolved.fsRoot, dirname(requested)), leaf);
 
           // The temp file lives in the destination dir (same filesystem as the
           // target, so the final rename is atomic). Creating it here — and the

@@ -399,7 +399,10 @@ async fn store_upload(ctx: &ServerContext, request: &Request, reply: &Reply, upl
     let safe_dir = checked(ctx, dest_dir).await?;
     let mut parts = vec![safe_dir.as_str()];
     parts.extend(segments.iter().map(String::as_str));
-    let target = checked(ctx, &join(&parts)).await?;
+    let requested = join(&parts);
+    let followed = checked(ctx, &requested).await?;
+    // Only "overwrite" writes through a link at the name: to the others the link is an entry like any.
+    let target = if on_conflict == "overwrite" { followed } else { join(&[&checked(ctx, &dirname(&requested)).await?, leaf]) };
 
     // The temp file lives in the destination dir (same filesystem as the target, so the final rename is atomic). A file/dir type clash on the
     // way is a conflict the client resolves (Skip / Keep both), not an error. Refusing here leaves the body unread, so the connection closes.
