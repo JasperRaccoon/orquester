@@ -3,7 +3,8 @@
 //! Agent Profiles, the file helpers the imports, the plugin flow and the export share:
 //!
 //! - [`measure_tree`]: walks a tree WITHOUT following a symlink and refuses one (and any socket, FIFO or device), and refuses a
-//!   tree past its file or byte cap; run before anything is copied into a profile;
+//!   tree past its file or byte cap; run before anything is copied into a profile. A `.git` at the root is left out: it is the
+//!   checkout's, not the item's;
 //! - [`normalize_profile_modes`]: a copied tree's directories 0700 and files 0600 (0700 when the source was executable: a plugin's
 //!   hook script must still run): the profile layout's modes;
 //! - [`build_zip`]: an in-memory `.zip` writer (deflate, UTF-8 names, unix modes) for the export; `agent_profile/import/zip.rs`
@@ -21,22 +22,18 @@ pub struct TreeCaps {
     pub max_bytes: i64,
 }
 
+/// What a checkout's root holds besides the item: its history, and a config whose remote URL can carry a token.
+pub const CHECKOUT_ENTRY: &str = ".git";
+
 /// What a skill copied into a profile may hold.
 pub const SKILL_TREE_CAPS: TreeCaps = TreeCaps { max_files: 2000, max_bytes: 50 * 1024 * 1024 };
 /// What a plugin copied into a profile's plugin cache may hold.
 pub const PLUGIN_TREE_CAPS: TreeCaps = TreeCaps { max_files: 20_000, max_bytes: 200 * 1024 * 1024 };
 
-/// [`measure_tree`]'s answer.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct TreeSize {
-    pub files: i64,
-    pub bytes: i64,
-}
-
-/// The files and bytes under `root` (a file or a directory, itself `lstat`ed, never followed). A `SessionProfileError` 400
+/// Walks `root` (a file or a directory, itself `lstat`ed, never followed). A `SessionProfileError` 400
 /// `INVALID_ITEM` naming `label` and the first symlink or special file, or the cap passed.
-pub async fn measure_tree(root: &str, caps: TreeCaps, label: &str) -> rt::Result<TreeSize> {
-    let mut totals = TreeSize::default();
+pub async fn measure_tree(root: &str, caps: TreeCaps, label: &str) -> rt::Result<()> {
+    let (mut files, mut bytes) = (0, 0);
     // Depth first, in order: the next one to visit is the last.
     let mut pending = vec![(root.to_owned(), String::new())];
     while let Some((path, rel)) = pending.pop() {
@@ -48,7 +45,7 @@ pub async fn measure_tree(root: &str, caps: TreeCaps, label: &str) -> rt::Result
         if st.is_directory() {
             let mut names = fs::readdir(&path).await?;
             sort::sort(&mut names);
-            for name in names.into_iter().rev() {
+            for name in names.into_iter().rev().filter(|name| !rel.is_empty() || name != CHECKOUT_ENTRY) {
                 let inner = if rel.is_empty() { name.clone() } else { format!("{rel}/{name}") };
                 pending.push((path::join(&[&path, &name]), inner));
             }
@@ -57,17 +54,17 @@ pub async fn measure_tree(root: &str, caps: TreeCaps, label: &str) -> rt::Result
         if !st.is_file() {
             return Err(errors::invalid_item(format!("{label}: \"{shown}\" is not a file or folder.")).into());
         }
-        totals.files += 1;
-        totals.bytes += st.size;
-        if totals.files > caps.max_files {
+        files += 1;
+        bytes += st.size;
+        if files > caps.max_files {
             return Err(errors::invalid_item(format!("{label} holds more than {} files.", caps.max_files)).into());
         }
-        if totals.bytes > caps.max_bytes {
+        if bytes > caps.max_bytes {
             let mb = num::round_i64(caps.max_bytes as f64 / 1024.0 / 1024.0);
             return Err(errors::invalid_item(format!("{label} is larger than {mb} MB.")).into());
         }
     }
-    Ok(totals)
+    Ok(())
 }
 
 /// Directories 0700, files 0600, or 0700 when any execute bit was set. Never follows a symlink (there are none: see

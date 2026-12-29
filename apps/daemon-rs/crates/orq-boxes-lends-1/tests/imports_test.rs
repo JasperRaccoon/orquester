@@ -200,6 +200,7 @@ async fn harness_with(make_global: MakeGlobal) -> Harness {
         { "name": "loose-plug", "source": "./plugins/loose-plug" },
         { "name": "remote-plug", "source": { "source": "github", "repo": "acme/remote-plug" } },
         { "name": "npm-plug", "source": { "source": "npm", "package": "x" } },
+        { "name": "root-plug", "version": "", "source": "./" },
     ]);
     write_json(&join(&[&market, ".claude-plugin", "marketplace.json"]), json!({ "name": "acme", "plugins": catalogue })).await;
     let local_plug = json!({ "name": "local-plug", "version": "1.1.0" });
@@ -562,10 +563,15 @@ async fn copy_from_a_profile_brings_files_caches_secrets_and_scope() {
     ];
     let request = json!({ "revision": "1", "agent": "claude", "itemIds": ids, "agents": ["claude", "grok"] });
     let filled = h.import_global(&from.id, request).await.unwrap();
+    let boxed = json!({ "kind": "mcp", "mcp": { "name": "boxed", "transport": "stdio", "command": "srv", "runInBox": true } });
+    let boxed = h.service.create_item(&from.id, &filled.profile.revision, req(boxed)).await.unwrap();
     let to = h.create("To").await;
-    let copied = h.copy(&to.id, json!({ "revision": "1", "fromProfileId": from.id, "itemIds": filled.item_ids })).await.unwrap();
+    let item_ids: Vec<_> = filled.item_ids.iter().cloned().chain(boxed.item_id).collect();
+    let copied = h.copy(&to.id, json!({ "revision": "1", "fromProfileId": from.id, "itemIds": item_ids })).await.unwrap();
     no_secrets(&copied);
-    assert_eq!(copied.item_ids.len(), 3);
+    assert_eq!(copied.item_ids.len(), 4);
+    let runs_in_box = |name: &str| by_name(&copied.profile, "mcp", name).mcp.as_ref().unwrap().run_in_box;
+    assert_eq!([runs_in_box("boxed"), runs_in_box("github")], [Some(true), None]);
     assert_eq!(by_name(&copied.profile, "skill", "review").agents, agents(&[Claude, Grok]));
     let resolved = h.service.resolve_for_agent(&to.id, Claude).await.unwrap();
     assert_eq!(resolved.mcp_servers[0].env.get("GITHUB_TOKEN").map(String::as_str), Some(SECRET));
@@ -651,6 +657,56 @@ async fn claude_plugins_land_in_the_profiles_own_cache() {
     let cache = join(&[&h.claude_dir, "plugins", "cache"]);
     assert_eq!(fs::readdir(&cache).await.unwrap(), ["acme"]);
     assert_eq!(fs::readdir(&join(&[&cache, "acme"])).await.unwrap(), ["superpowers"]);
+}
+
+/// "a plugin at the root of its marketplace's checkout comes without the checkout's .git, nor does an export hold one"
+#[rt::test]
+async fn a_checkouts_git_directory_never_enters_a_profile() {
+    let h = harness().await;
+    let market = join(&[&h.claude_dir, "plugins", "marketplaces", "acme"]);
+    write(&join(&[&market, ".git", "config"]), "[remote]\n").await;
+    fs::symlink("HEAD", &join(&[&market, ".git", "ORIG_HEAD"])).await.unwrap();
+    // The catalogue alone describes it, then a manifest of its own does.
+    for manifest in [false, true] {
+        if manifest {
+            write_json(&join(&[&market, ".claude-plugin", "plugin.json"]), json!({ "name": "root-plug" })).await;
+        }
+        let profile = h.create(&format!("Root {manifest}")).await;
+        let added = h.add_plugin(&profile.id, "1", Claude, marketplace("acme", "root-plug")).await.unwrap();
+        let item = by_name(&added.profile, "plugin", "root-plug");
+        let commit = plugin_of(item).source.as_ref().unwrap().commit.as_deref();
+        assert_eq!(commit, Some("fedcba9876543210fedcba9876543210fedcba98"));
+        let cache = h.layout(&profile.id).plugin_cache_dir(&item.id);
+        let mut names = fs::readdir(&cache).await.unwrap();
+        names.sort();
+        assert_eq!(names, [".claude-plugin", "plugins"]);
+
+        write(&join(&[&cache, ".git", "config"]), "[remote]\n").await;
+        let exported = h.service.export_profile(&profile.id).await.unwrap();
+        let zip_path = h.path(&[&exported.file_name]);
+        write(&zip_path, &exported.data).await;
+        let entries = read_zip_entries(&zip_path).await;
+        assert!(!entries.iter().any(|entry| entry.path.contains(".git/")));
+    }
+}
+
+/// "a plugin whose catalogue or manifest has a blank version or description is added without it"
+#[rt::test]
+async fn a_plugin_with_a_blank_version_or_description_is_added_without_it() {
+    let h = harness().await;
+    let plugins = join(&[&h.claude_dir, "plugins"]);
+    let blank = json!({ "name": "root-plug", "version": " ", "description": "" });
+    write_json(&join(&[&plugins, "marketplaces", "acme", ".claude-plugin", "plugin.json"]), blank).await;
+    let blank = json!({ "name": "superpowers", "description": "" });
+    write_json(&join(&[&plugins, "cache", "acme", "superpowers", "2.0.0", ".claude-plugin", "plugin.json"]), blank).await;
+    let profile = h.create("Blank").await;
+    let added = h.add_plugin(&profile.id, "1", Claude, marketplace("acme", "root-plug")).await.unwrap();
+    let item = by_name(&added.profile, "plugin", "root-plug");
+    assert_eq!(plugin_of(item).version.as_deref(), Some("fedcba987654"), "the checkout's commit stands in for the version");
+    assert_eq!(item.description, None);
+    let global = json!({ "type": "global", "itemId": h.item_id_of(ProfileItemKind::Plugin, "superpowers").await });
+    let both = h.add_plugin(&profile.id, &added.profile.revision, Claude, global).await.unwrap();
+    assert_eq!(by_name(&both.profile, "plugin", "superpowers").description, None);
 }
 
 #[derive(Default)]
@@ -797,9 +853,11 @@ async fn an_export_holds_no_secret_and_builds_a_new_profile() {
     let filled = h.import_global(&profile.id, request).await.unwrap();
     let exported = h.service.export_profile(&profile.id).await.unwrap();
     assert_eq!(exported.file_name, "exported.agent-profile.zip");
-    no_secrets_in(&String::from_utf8_lossy(&exported.data));
     let zip_path = h.path(&[&exported.file_name]);
     write(&zip_path, &exported.data).await;
+    for entry in read_zip_entries(&zip_path).await {
+        no_secrets_in(&String::from_utf8_lossy(&entry.data));
+    }
 
     let imported = h.service.import_profile(&exported.file_name, &zip_path).await.unwrap();
     no_secrets(&imported);
@@ -835,8 +893,13 @@ async fn an_export_redacts_what_looks_like_a_credential_and_says_which() {
     let h = harness().await;
     let profile = h.create("Leaky").await;
     let mut revision = profile.revision.clone();
-    let args = json!(["--token", "tok_ARG_SECRET", "--api-key=key_SECRET", "-e", "GITHUB_TOKEN=ghp_ENV_SECRET", "--verbose", "plain", "--port", "8080"]);
+    let args = json!([
+        "--token", "tok_ARG_SECRET", "--api-key=key_SECRET", "-e", "GITHUB_TOKEN=ghp_ENV_SECRET", "--env=API_TOKEN=tok2 SECRET", "--password=pw3 SECRET",
+        "-e", "PASSWORD=pw4 SECRET", "--verbose", "plain", "--port", "8080",
+    ]);
     let command = r#"curl -H "Authorization: Bearer bearer_SECRET" "https://hooks.example.com/x?token=hook_SECRET" --password=pw2_SECRET --retry 2"#;
+    let quoted =
+        r#"docker run -e "GITHUB_TOKEN=ghp2 SECRET" --env=API_KEY=key2_SECRET img && bash -c 'API_KEY=key3_SECRET run --fast'"#;
     for draft in [
         json!({ "kind": "mcp", "agents": "all", "mcp": { "name": "local", "transport": "stdio", "command": "mcp-server", "args": args } }),
         json!({
@@ -845,6 +908,7 @@ async fn an_export_redacts_what_looks_like_a_credential_and_says_which() {
             "mcp": { "name": "web", "transport": "http", "url": "https://user:pw_SECRET@mcp.example.com/sse?api_key=q_SECRET&team=eng" },
         }),
         json!({ "kind": "hook", "agents": ["claude"], "name": "notify", "hook": { "event": "Stop", "command": command } }),
+        json!({ "kind": "hook", "agents": ["claude"], "name": "quoted", "hook": { "event": "Stop", "command": quoted } }),
     ] {
         revision = h.service.create_item(&profile.id, &revision, req(draft)).await.unwrap().profile.revision.clone();
     }
@@ -853,18 +917,31 @@ async fn an_export_redacts_what_looks_like_a_credential_and_says_which() {
     write(&zip_path, &exported.data).await;
     let entries = read_zip_entries(&zip_path).await;
     let text = entries.iter().map(|entry| String::from_utf8_lossy(&entry.data)).collect::<Vec<_>>().join("\n");
-    let secrets = ["tok_ARG_SECRET", "key_SECRET", "ghp_ENV_SECRET", "pw_SECRET", "q_SECRET", "bearer_SECRET", "hook_SECRET", "pw2_SECRET"];
+    let secrets = [
+        "tok_ARG_SECRET", "key_SECRET", "ghp_ENV_SECRET", "pw_SECRET", "q_SECRET", "bearer_SECRET", "hook_SECRET", "pw2_SECRET", " SECRET", "key2_SECRET",
+        "key3_SECRET",
+    ];
     for secret in secrets {
         assert!(!text.contains(secret), "{secret}");
     }
     let manifest = json_entry(&entries, "profile.json");
     let record = |name: &str| manifest["items"].as_array().unwrap().iter().find(|item| item["name"] == name).unwrap();
-    let args = json!(["--token", "REDACTED", "--api-key=REDACTED", "-e", "GITHUB_TOKEN=REDACTED", "--verbose", "plain", "--port", "8080"]);
+    let args = json!([
+        "--token", "REDACTED", "--api-key=REDACTED", "-e", "GITHUB_TOKEN=REDACTED", "--env=API_TOKEN=REDACTED", "--password=REDACTED", "-e",
+        "PASSWORD=REDACTED", "--verbose", "plain", "--port", "8080",
+    ]);
     assert_eq!(record("local")["mcp"]["args"], args);
     assert_eq!(record("web")["mcp"]["url"], "https://REDACTED@mcp.example.com/sse?api_key=REDACTED&team=eng");
     let command = r#"curl -H "Authorization: Bearer REDACTED" "https://hooks.example.com/x?token=REDACTED" --password=REDACTED --retry 2"#;
     assert_eq!(record("notify")["hook"]["command"], command);
-    let redacted = json!([r#"MCP server "local": its arguments"#, r#"MCP server "web": its URL"#, r#"hook "notify": its command"#]);
+    let quoted = r#"docker run -e "GITHUB_TOKEN=REDACTED" --env=API_KEY=REDACTED img && bash -c 'API_KEY=REDACTED run --fast'"#;
+    assert_eq!(record("quoted")["hook"]["command"], quoted);
+    let redacted = json!([
+        r#"MCP server "local": its arguments"#,
+        r#"MCP server "web": its URL"#,
+        r#"hook "notify": its command"#,
+        r#"hook "quoted": its command"#,
+    ]);
     assert_eq!(json_entry(&entries, "orquester-export.json")["redacted"], redacted);
     // The profile itself is untouched.
     let kept = h.service.get(&profile.id).await.unwrap();
@@ -875,6 +952,28 @@ async fn an_export_redacts_what_looks_like_a_credential_and_says_which() {
     let imported = h.service.import_profile(&exported.file_name, &zip_path).await.unwrap();
     let says = re!(r#"replaced with REDACTED.*MCP server "local": its arguments.*hook "notify": its command"#);
     assert!(says.test(&imported.notes.join(" ")), "{:?}", imported.notes);
+}
+
+/// "imports the export of a profile with thousands of files"
+#[rt::test]
+async fn an_export_with_thousands_of_files_imports() {
+    let h = harness().await;
+    let profile = h.create("Big").await;
+    let plugin = h.item_id_of(ProfileItemKind::Plugin, "superpowers").await;
+    let added = h.add_plugin(&profile.id, "1", Claude, json!({ "type": "global", "itemId": plugin })).await.unwrap();
+    let files_of = |detail: &SessionProfileDetail| {
+        let cache = h.layout(&detail.id).plugin_cache_dir(&by_name(detail, "plugin", "superpowers").id);
+        join(&[&cache, "many"])
+    };
+    let many = files_of(&added.profile);
+    for i in 0..5001 {
+        write(&join(&[&many, &format!("{i}.txt")]), "").await;
+    }
+    let exported = h.service.export_profile(&profile.id).await.unwrap();
+    let zip_path = h.path(&[&exported.file_name]);
+    write(&zip_path, &exported.data).await;
+    let imported = h.service.import_profile(&exported.file_name, &zip_path).await.unwrap();
+    assert_eq!(fs::readdir(&files_of(&imported.profile)).await.unwrap().len(), 5001);
 }
 
 /// "an import never makes a managed profile nor carries the managed-only no-built-in-tools setting; a managed profile is never exported or copied from"

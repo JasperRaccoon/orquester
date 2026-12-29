@@ -13,7 +13,7 @@ use orq_adapter_claude_1::agent_host::adapters::claude::skills::discover_claude_
 use orq_agent_profile_infra_1::agent_profile::infra::frontmatter::{FrontmatterYamlOptions, frontmatter_to_json, parse_markdown_document};
 use orq_api_5::api_pkg::{
     AddSessionProfilePluginRequest, CopySessionProfileItemsRequest, CreateSessionProfileRequest, DeleteSessionProfileResponse, HookView,
-    ImportSessionProfileFromGlobalRequest, ImportSessionProfileResponse, MarkdownDocumentView, McpServerView, McpTransport,
+    ImportSessionProfileFromGlobalRequest, ImportSessionProfileResponse, MarkdownDocumentView, McpServerView,
     ProfileImportScanResponse, SESSION_PROFILE_AGENTS, SESSION_PROFILE_ITEM_KINDS, SESSION_PROFILES_CHANNEL, SecretEntryView,
     SessionProfileAgentId, SessionProfileChangedPayload, SessionProfileDeletedPayload, SessionProfileDetail, SessionProfileErrorCode,
     SessionProfileEventType, SessionProfileGlobalSourceResponse, SessionProfileImportResponse, SessionProfileInstructionsResponse,
@@ -26,13 +26,13 @@ use orq_api_5::api_pkg::{
 use orq_api_agent_chat_13::api_pkg::agent_chat::{Skill, SlashCommand, SlashCommandInput};
 use orq_config_3::config_pkg::{
     SessionProfileHookRecord, SessionProfileItemEntry, SessionProfileItemRecord, SessionProfileItemRecordBody, SessionProfileManifestRecord,
-    SessionProfileMcpRecord, SessionProfileMcpTransport, SessionProfilePluginSourceRecord,
+    SessionProfileMcpRecord, SessionProfilePluginSourceRecord,
     SessionProfilePluginSourceType as StoredPluginSourceType, read_session_profile_plugin_source,
 };
 use orq_root_3::broadcaster::EventPublisher;
 use orq_root_3::session_profiles::errors::{SessionProfileError, session_profile_errors};
 use orq_root_3::session_profiles::resolve::{
-    ResolvedAgentProfile, item_unsupported_reason, resolve_for_agent, resolve_session_profile_settings, wire_scope,
+    ResolvedAgentProfile, item_kind, item_unsupported_reason, mcp_transport, resolve_for_agent, resolve_session_profile_settings, wire_scope,
 };
 use orq_session_profiles_1::session_profiles::store::{
     CreatedStoredItem, DeleteStoredProfileOptions, EnsuredManagedProfile, ManagedProfileSpec, SessionProfileStore, StoredSessionProfile,
@@ -332,7 +332,7 @@ impl SessionProfileService {
 
     /// The refusals an upload gets before its body is read (no imports, no such profile).
     pub async fn assert_can_scan_upload(&self, profile_id: &str) -> rt::Result<()> {
-        self.require_imports()?.assert_can_scan(profile_id).await?;
+        self.require_imports()?;
         self.assert_user_profile(profile_id).await
     }
 
@@ -361,7 +361,7 @@ impl SessionProfileService {
     /// See [`SessionProfileImports::add_plugin`].
     pub async fn add_plugin(&self, profile_id: &str, request: AddSessionProfilePluginRequest) -> rt::Result<SessionProfileImportResponse> {
         let id = profile_id.to_owned();
-        self.importing(profile_id, None, async move |imports| imports.add_plugin(&id, request.into()).await).await
+        self.importing(profile_id, None, async move |imports| imports.add_plugin(&id, request).await).await
     }
 
     /// The profile's portable `.zip`, no secret values (`export.rs`).
@@ -432,7 +432,7 @@ impl SessionProfileService {
         })
     }
 
-    /// What `agent` gets from the profile now, WITH secret values. For the preparation lifecycle only: never return it from a route, never log it.
+    /// What `agent` gets from the profile now, WITH secret values: never return it from a route, never log it.
     pub async fn resolve_for_agent(&self, profile_id: &str, agent: SessionProfileAgentId) -> rt::Result<ResolvedAgentProfile> {
         Ok(resolve_for_agent(&self.store.read_source(profile_id).await?, agent))
     }
@@ -488,7 +488,7 @@ impl SessionProfileService {
         let mut counts: IndexMap<SessionProfileItemKind, SessionProfileItemCount> =
             SESSION_PROFILE_ITEM_KINDS.iter().map(|kind| (*kind, SessionProfileItemCount::default())).collect();
         for record in items.iter().filter_map(SessionProfileItemEntry::record) {
-            let count = counts.entry(item_kind(record)).or_default();
+            let count = counts.entry(item_kind(record.kind())).or_default();
             count.total += 1;
             count.enabled += i64::from(record.enabled);
         }
@@ -540,17 +540,6 @@ impl SessionProfileNamesSource for SessionProfileService {
     }
 }
 
-/// The wire's name of a stored record's kind.
-fn item_kind(record: &SessionProfileItemRecord) -> SessionProfileItemKind {
-    match record.body {
-        SessionProfileItemRecordBody::Skill => SessionProfileItemKind::Skill,
-        SessionProfileItemRecordBody::Command => SessionProfileItemKind::Command,
-        SessionProfileItemRecordBody::Mcp { .. } => SessionProfileItemKind::Mcp,
-        SessionProfileItemRecordBody::Hook { .. } => SessionProfileItemKind::Hook,
-        SessionProfileItemRecordBody::Plugin { .. } => SessionProfileItemKind::Plugin,
-    }
-}
-
 /// A stored record as the wire shows it, secret values masked. `None` when its scope names no known agent.
 fn to_wire_item(record: &SessionProfileItemRecord, cached: bool) -> Option<SessionProfileItem> {
     let agents = wire_scope(&record.agents)?;
@@ -562,7 +551,7 @@ fn to_wire_item(record: &SessionProfileItemRecord, cached: bool) -> Option<Sessi
         .collect();
     let mut item = SessionProfileItem {
         id: record.id.clone(),
-        kind: item_kind(record),
+        kind: item_kind(record.kind()),
         name: record.name.clone(),
         enabled: record.enabled,
         agents,
@@ -612,11 +601,7 @@ fn mcp_view(name: &str, mcp: &SessionProfileMcpRecord) -> McpServerView {
     };
     McpServerView {
         name: name.to_owned(),
-        transport: match mcp.transport {
-            SessionProfileMcpTransport::Stdio => McpTransport::Stdio,
-            SessionProfileMcpTransport::Http => McpTransport::Http,
-            SessionProfileMcpTransport::Sse => McpTransport::Sse,
-        },
+        transport: mcp_transport(mcp.transport),
         command: mcp.command.clone(),
         args: mcp.args.clone(),
         cwd: mcp.cwd.clone(),
