@@ -13,7 +13,8 @@ use async_trait::async_trait;
 use indexmap::IndexMap;
 use orq_api_5::api_pkg::{
     AgentProfileAgentId, MarketplacePluginEntry, McpTransport, ProfileConflictPolicy, ProfileCopyableKind, ProfileFileError,
-    ProfileInstructionsInfo, ProfileInstructionsResponse, ProfileItem, ProfileItemDetail, ProfileItemDraft,
+    ProfileInstructionsInfo, ProfileInstructionsResponse, ProfileItem, ProfileItemDetail, ProfileItemDraft, ProfileItemSource, ProfileItemSourceType, ProfileItemWarning,
+    ProfileItemWarningAction,
 };
 use rt::LocalBoxFuture;
 use rt::date::Date;
@@ -260,4 +261,22 @@ pub trait ProfileAdapter {
     async fn close(&self) -> rt::Result<()> {
         Ok(())
     }
+}
+
+pub fn item_source(r#type: ProfileItemSourceType, label: impl Into<String>) -> ProfileItemSource {
+    ProfileItemSource { r#type, label: label.into(), ..Default::default() }
+}
+pub fn user_source() -> ProfileItemSource {
+    item_source(ProfileItemSourceType::User, "User")
+}
+pub fn warning(code: &str, message: impl Into<String>) -> ProfileItemWarning {
+    ProfileItemWarning { code: code.to_owned(), message: message.into(), action: None }
+}
+/// A warning whose fix is opening the file.
+pub fn open_file_warning(code: &str, message: impl Into<String>) -> ProfileItemWarning {
+    ProfileItemWarning { action: Some(ProfileItemWarningAction::OpenFile), ..warning(code, message) }
+}
+/// An item's `meta` without the undefined entries.
+pub fn meta<const N: usize>(entries: [(&str, Option<String>); N]) -> Option<IndexMap<String, String>> {
+    Some(entries.into_iter().filter_map(|(key, value)| Some((key.to_owned(), value?))).collect())
 }

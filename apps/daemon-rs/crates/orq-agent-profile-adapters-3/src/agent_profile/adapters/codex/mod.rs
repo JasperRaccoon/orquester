@@ -66,7 +66,7 @@ use mcp::{
 use orq_adapter_codex_3::agent_host::adapters::codex::protocol::CodexRpcError;
 use orq_agent_profile_infra_1::agent_profile::adapters::types::{
     AdapterFuture, AdapterMutationResult, AdapterSnapshot, KeepBothRequest, KeepBothTaken, PluginFetchSource, PluginSource, PluginSourceLocation,
-    PortableItem, ProfileAdapter, ProfileAdapterContext, ProfileLogger,
+    PortableItem, ProfileAdapter, ProfileAdapterContext, ProfileLogger, item_source, meta, user_source,
 };
 use orq_agent_profile_infra_1::agent_profile::errors::profile_errors;
 use orq_agent_profile_infra_2::agent_profile::infra::{
@@ -213,25 +213,13 @@ struct ValidHook {
 /// The handler that gets fresh state after an edit of `hooks.json` (a new or edited hook), and that state.
 type FreshHook = Option<(Rc<CodexHookHandler>, HookStateEntry)>;
 
-fn user_source() -> ProfileItemSource {
-    source(ProfileItemSourceType::User, "User")
-}
-
-fn source(kind: ProfileItemSourceType, label: impl Into<String>) -> ProfileItemSource {
-    ProfileItemSource { r#type: kind, label: label.into(), ..Default::default() }
-}
-
 fn plugin_source(plugin_id: &str) -> ProfileItemSource {
     let label = format!("Plugin · {}", split_plugin_id(plugin_id).0);
-    ProfileItemSource { plugin_id: Some(plugin_id.to_owned()), ..source(ProfileItemSourceType::Plugin, label) }
+    ProfileItemSource { plugin_id: Some(plugin_id.to_owned()), ..item_source(ProfileItemSourceType::Plugin, label) }
 }
 
 fn warning(code: &str, message: impl Into<String>, action: Option<ProfileItemWarningAction>) -> ProfileItemWarning {
     ProfileItemWarning { code: code.to_owned(), message: message.into(), action }
-}
-
-fn meta<const N: usize>(entries: [(&str, Option<String>); N]) -> Option<IndexMap<String, String>> {
-    Some(entries.into_iter().filter_map(|(key, value)| Some((key.to_owned(), value?))).collect())
 }
 
 fn mutated(kind: ProfileItemKind, name: &str, notes: Vec<String>) -> AdapterMutationResult {
@@ -641,7 +629,7 @@ impl CodexProfileAdapter {
                     toggleable: true,
                     editable: user && skill.error.is_none(),
                     deletable: user,
-                    source: if user { user_source() } else { source(ProfileItemSourceType::Inherited, "Shared · ~/.agents") },
+                    source: if user { user_source() } else { item_source(ProfileItemSourceType::Inherited, "Shared · ~/.agents") },
                     path: Some(skill.dir.clone()),
                     revision: content_hash(json!({ "text": text, "error": skill.error, "enabled": enabled })),
                     warnings,
@@ -661,7 +649,7 @@ impl CodexProfileAdapter {
                 (SkillOrigin::Plugin, skill.name.clone(), plugin_source(plugin_id))
             } else if matches!(skill.scope, CodexSkillScope::System | CodexSkillScope::Admin) {
                 let label = if skill.scope == CodexSkillScope::System { "Bundled" } else { "Admin" };
-                (SkillOrigin::Bundled, format!("{}/{}", skill.scope, skill.name), source(ProfileItemSourceType::Bundled, label))
+                (SkillOrigin::Bundled, format!("{}/{}", skill.scope, skill.name), item_source(ProfileItemSourceType::Bundled, label))
             } else {
                 // A repo skill (never with `cwds: [home]`), or a user skill outside the scanned roots.
                 continue;
@@ -801,7 +789,7 @@ impl CodexProfileAdapter {
                 name: marketplace.name.clone(),
                 description: non_empty(marketplace.interface.as_ref().and_then(|interface| interface.display_name.clone())),
                 enabled: true,
-                source: source(ProfileItemSourceType::Bundled, "Built in"),
+                source: item_source(ProfileItemSourceType::Bundled, "Built in"),
                 path: marketplace.path.clone(),
                 revision: content_hash(json!({ "name": marketplace.name, "path": marketplace.path })),
                 ..Default::default()
@@ -875,7 +863,7 @@ impl CodexProfileAdapter {
                 editable: !entry.managed && is_command,
                 deletable: !entry.managed,
                 locked: entry.managed,
-                source: if entry.managed { source(ProfileItemSourceType::Orquester, "Orquester") } else { user_source() },
+                source: if entry.managed { item_source(ProfileItemSourceType::Orquester, "Orquester") } else { user_source() },
                 path: Some(hooks_path.clone()),
                 revision: content_hash(json!({ "event": entry.event, "identity": hook_identity(entry), "enabled": enabled })),
                 warnings,
@@ -932,7 +920,7 @@ impl CodexProfileAdapter {
                 description: command.description,
                 enabled: false,
                 deletable: true,
-                source: source(ProfileItemSourceType::User, "Legacy prompt"),
+                source: item_source(ProfileItemSourceType::User, "Legacy prompt"),
                 path: Some(command.file.clone()),
                 revision: content_hash(json!({ "text": text, "error": command.error })),
                 warnings,

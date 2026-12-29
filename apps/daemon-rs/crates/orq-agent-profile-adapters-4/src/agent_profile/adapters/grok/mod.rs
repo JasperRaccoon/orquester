@@ -47,7 +47,7 @@ use inspect::{GrokInspect, InspectPlugin, InspectPluginProvides, parse_grok_insp
 use orq_agent_profile_adapters_2::agent_profile::adapters::claude::plugins::catalog_plugin_source;
 use orq_agent_profile_infra_1::agent_profile::adapters::types::{
     AdapterFuture, AdapterMutationResult, AdapterSnapshot, KeepBothRequest, KeepBothTaken, PluginFetchSource, PluginSource, PluginSourceLocation,
-    PortableItem, PortableMcpServer, ProfileAdapter, ProfileAdapterContext,
+    PortableItem, PortableMcpServer, ProfileAdapter, ProfileAdapterContext, item_source, meta, open_file_warning, user_source, warning,
 };
 use orq_agent_profile_infra_1::agent_profile::errors::{AgentProfileError, profile_errors};
 use orq_agent_profile_infra_2::agent_profile::infra::{
@@ -64,7 +64,7 @@ use orq_api_5::api_pkg::{
     PROFILE_HOOK_EVENTS, PROFILE_HOOK_EVENTS_WITHOUT_MATCHER, PROFILE_MCP_NAME_MAX, PROFILE_SKILL_NAME_MAX, PluginInstallDraft,
     PluginProvidesKind, PluginView, ProfileConflictPolicy, ProfileCopyableKind, ProfileFieldType, ProfileFileError, ProfileInstructionsInfo,
     ProfileInstructionsResponse, ProfileItem, ProfileItemDetail, ProfileItemDraft, ProfileItemKind, ProfileItemSource, ProfileItemSourceType,
-    ProfileItemWarning, ProfileItemWarningAction, SecretEntryDraft, SecretEntryView,
+    ProfileItemWarning, SecretEntryDraft, SecretEntryView,
 };
 use orq_config_3::config_pkg::agent_profile_imports_dir;
 use rt::date::Date;
@@ -103,12 +103,6 @@ fn header_key() -> &'static Regex {
     rt::re!(r"^[!#$%&'*+.^_`|~0-9A-Za-z-]+$")
 }
 
-fn item_source(r#type: ProfileItemSourceType, label: impl Into<String>) -> ProfileItemSource {
-    ProfileItemSource { r#type, label: label.into(), ..Default::default() }
-}
-fn user_source() -> ProfileItemSource {
-    item_source(ProfileItemSourceType::User, "User")
-}
 fn from_claude() -> ProfileItemSource {
     ProfileItemSource { owner_agent: Some(AgentProfileAgentId::Claude), ..item_source(ProfileItemSourceType::Inherited, "From Claude") }
 }
@@ -298,23 +292,12 @@ fn verify_hook_file(text: &str) -> Result<()> {
     parse_hook_file(text).map(drop).map_err(|error| rt::Error::new(safe_parse_error("JSON", &error)))
 }
 
-fn warning(code: &str, message: impl Into<String>) -> ProfileItemWarning {
-    ProfileItemWarning { code: code.to_owned(), message: message.into(), action: None }
-}
-fn open_file_warning(code: &str, message: impl Into<String>) -> ProfileItemWarning {
-    ProfileItemWarning { action: Some(ProfileItemWarningAction::OpenFile), ..warning(code, message) }
-}
-
 /// `{ …entries }` without the undefined ones.
 fn object<const N: usize>(entries: [(&str, Option<Value>); N]) -> Value {
     Value::Object(entries.into_iter().filter_map(|(key, value)| Some((key.to_owned(), value?))).collect())
 }
 fn text_value(text: &Option<String>) -> Option<Value> {
     text.as_deref().map(Value::from)
-}
-
-fn meta<const N: usize>(entries: [(&str, Option<String>); N]) -> Option<IndexMap<String, String>> {
-    Some(entries.into_iter().filter_map(|(key, value)| Some((key.to_owned(), value?))).collect())
 }
 
 /// `item` with the revision of its content and on/off state, last as TS writes it.

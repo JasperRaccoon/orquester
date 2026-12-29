@@ -4,14 +4,14 @@
 //! Used by tests only.
 use super::adapters::types::{
     AdapterFuture, AdapterMutationResult, AdapterSnapshot, KeepBothRequest, KeepBothTaken, PluginSourceLocation, PortableItem, PortableMcpServer,
-    ProfileAdapter,
+    ProfileAdapter, user_source,
 };
 use super::errors::profile_errors;
 use async_trait::async_trait;
 use indexmap::IndexMap;
 use orq_api_5::api_pkg::{
     AgentProfileAgentId, HookView, McpTransport, PluginInstallDraft, ProfileConflictPolicy, ProfileCopyableKind, ProfileInstructionsInfo,
-    ProfileInstructionsResponse, ProfileItem, ProfileItemDetail, ProfileItemDraft, ProfileItemKind, ProfileItemSource, ProfileItemSourceType,
+    ProfileInstructionsResponse, ProfileItem, ProfileItemDetail, ProfileItemDraft, ProfileItemKind,
 };
 use rt::{Deferred, LocalBoxFuture, Promise, fs, os, path, str16};
 use std::cell::{Cell, RefCell};
@@ -29,7 +29,7 @@ pub fn fake_item(kind: ProfileItemKind, name: &str) -> ProfileItem {
         editable: true,
         deletable: true,
         locked: false,
-        source: ProfileItemSource { r#type: ProfileItemSourceType::User, label: "User".to_owned(), ..Default::default() },
+        source: user_source(),
         revision: format!("rev-{name}"),
         ..Default::default()
     }

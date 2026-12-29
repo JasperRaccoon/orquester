@@ -30,6 +30,7 @@ use jsonc::{
 use mcp::{mcp_entry_from_draft, mcp_entry_from_portable, mcp_entry_type, mcp_meta, mcp_portable, mcp_view};
 use orq_agent_profile_infra_1::agent_profile::adapters::types::{
     AdapterFuture, AdapterMutationResult, AdapterSnapshot, KeepBothRequest, KeepBothTaken, PortableItem, ProfileAdapter, ProfileAdapterContext,
+    item_source, open_file_warning, user_source, warning,
 };
 use orq_agent_profile_infra_1::agent_profile::errors::profile_errors;
 use orq_agent_profile_infra_2::agent_profile::infra::{
@@ -42,7 +43,7 @@ use orq_agent_profile_infra_2::agent_profile::infra::{
 use orq_api_5::api_pkg::{
     AgentProfileAgentId, MarkdownDocumentDraft, MarkdownDocumentView, McpServerDraft, PluginInstallDraft, PluginView,
     ProfileConflictPolicy, ProfileCopyableKind, ProfileInstructionsInfo, ProfileInstructionsResponse, ProfileItem, ProfileItemDetail,
-    ProfileItemDraft, ProfileItemKind, ProfileItemSource, ProfileItemSourceType, ProfileItemWarning, ProfileItemWarningAction,
+    ProfileItemDraft, ProfileItemKind, ProfileItemSource, ProfileItemSourceType,
 };
 use orq_config_3::config_pkg::agent_profile_imports_dir;
 use rt::fs::{self, MkdirOptions, RmOptions};
@@ -72,10 +73,6 @@ const STASHED_TWIN_SUFFIX: &str = "//off";
 
 const SKILL_DESCRIPTION_MAX: usize = 1024;
 
-fn user_source() -> ProfileItemSource {
-    ProfileItemSource { r#type: ProfileItemSourceType::User, label: "User".to_owned(), ..Default::default() }
-}
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SkillOrigin {
     Own,
@@ -89,7 +86,7 @@ impl SkillOrigin {
             Self::Claude => ("From Claude", Some(AgentProfileAgentId::Claude)),
             Self::Agents => ("Shared · ~/.agents", None),
         };
-        ProfileItemSource { r#type: ProfileItemSourceType::Inherited, label: label.to_owned(), owner_agent, ..Default::default() }
+        ProfileItemSource { owner_agent, ..item_source(ProfileItemSourceType::Inherited, label) }
     }
 }
 
@@ -184,14 +181,6 @@ impl Model {
         let taken = |candidate: &str| self.has(ProfileItemKind::Mcp, candidate) || also_taken.contains(candidate);
         if taken(name) { keep_both_name(name, taken, is_valid_mcp_server_name) } else { Ok(name.to_owned()) }
     }
-}
-
-fn warning(code: &str, message: impl Into<String>) -> ProfileItemWarning {
-    ProfileItemWarning { code: code.to_owned(), message: message.into(), action: None }
-}
-/// A warning whose fix is opening the file.
-fn open_file_warning(code: &str, message: impl Into<String>) -> ProfileItemWarning {
-    ProfileItemWarning { action: Some(ProfileItemWarningAction::OpenFile), ..warning(code, message) }
 }
 
 fn mutation(item_id: String) -> AdapterMutationResult {
@@ -803,8 +792,7 @@ impl OpenCodeProfileAdapter {
                 }
                 let locked = rel == ORQUESTER_PLUGIN_REL;
                 let text = fs::read_file_to_string(&found.file).await.unwrap_or_default();
-                let orquester =
-                    || ProfileItemSource { r#type: ProfileItemSourceType::Orquester, label: "Orquester".to_owned(), ..Default::default() };
+                let orquester = || item_source(ProfileItemSourceType::Orquester, "Orquester");
                 let item = ProfileItem {
                     id,
                     kind: ProfileItemKind::Plugin,

@@ -31,7 +31,7 @@ use indexmap::{IndexMap, IndexSet};
 use mcp::{definition_from_draft, definition_from_portable, mcp_target, mcp_transport_of, mcp_view, portable_from_definition};
 use orq_agent_profile_infra_1::agent_profile::adapters::types::{
     AdapterFuture, AdapterMutationResult, AdapterSnapshot, KeepBothRequest, KeepBothTaken, PluginSource, PluginSourceLocation, PortableItem,
-    ProfileAdapter, ProfileAdapterContext,
+    ProfileAdapter, ProfileAdapterContext, item_source, meta, open_file_warning, user_source, warning,
 };
 use orq_agent_profile_infra_1::agent_profile::errors::profile_errors;
 use orq_agent_profile_infra_2::agent_profile::infra::{
@@ -47,7 +47,6 @@ use orq_api_5::api_pkg::{
     MarketplacePluginEntry, MarketplaceSource, MarketplaceView, McpServerDraft, PROFILE_HOOK_EVENTS, PROFILE_HOOK_EVENTS_WITHOUT_MATCHER,
     PluginInstallDraft, PluginView, ProfileConflictPolicy, ProfileCopyableKind, ProfileFileError, ProfileInstructionsInfo,
     ProfileInstructionsResponse, ProfileItem, ProfileItemDetail, ProfileItemDraft, ProfileItemKind, ProfileItemSource, ProfileItemSourceType,
-    ProfileItemWarning, ProfileItemWarningAction,
 };
 use orq_config_3::config_pkg::agent_profile_imports_dir;
 use plugins::{
@@ -78,12 +77,8 @@ const CLI_TIMEOUT_MS: i64 = 120_000;
 /// The note of every change that a running session does not see.
 const NEW_SESSIONS_NOTE: &str = "Applies to new Claude sessions.";
 
-fn user_source() -> ProfileItemSource {
-    ProfileItemSource { r#type: ProfileItemSourceType::User, label: "User".to_owned(), ..Default::default() }
-}
-
 fn orquester_source() -> ProfileItemSource {
-    ProfileItemSource { r#type: ProfileItemSourceType::Orquester, label: "Orquester".to_owned(), ..Default::default() }
+    item_source(ProfileItemSourceType::Orquester, "Orquester")
 }
 
 fn plugin_item_source(plugin: &InstalledPlugin) -> ProfileItemSource {
@@ -93,14 +88,6 @@ fn plugin_item_source(plugin: &InstalledPlugin) -> ProfileItemSource {
         plugin_id: Some(plugin.id.clone()),
         ..Default::default()
     }
-}
-
-fn warning(code: &str, message: impl Into<String>) -> ProfileItemWarning {
-    ProfileItemWarning { code: code.to_owned(), message: message.into(), action: None }
-}
-
-fn unreadable_warning(message: &str) -> ProfileItemWarning {
-    ProfileItemWarning { action: Some(ProfileItemWarningAction::OpenFile), ..warning("unreadable", message) }
 }
 
 /// What an item is besides what the panel shows of it. `plugin` marks one a plugin ships: read-only here.
@@ -304,10 +291,6 @@ fn type_label(def: &Map<String, Value>) -> String {
     def.get("type").map_or_else(|| "undefined".to_owned(), json::string)
 }
 
-fn meta<const N: usize>(entries: [(&str, Option<String>); N]) -> Option<IndexMap<String, String>> {
-    Some(entries.into_iter().filter_map(|(key, value)| Some((key.to_owned(), value?))).collect())
-}
-
 /// The text of a field of a plugin's manifest.
 fn manifest_text(manifest: Option<&Map<String, Value>>, field: &str) -> Option<String> {
     manifest?.get(field)?.as_str().map(str::to_owned)
@@ -461,7 +444,7 @@ impl ClaudeProfileAdapter {
             let mut warnings = Vec::new();
             let mut text = None;
             if let Some(error) = &skill.error {
-                warnings.push(unreadable_warning(error));
+                warnings.push(open_file_warning("unreadable", error));
                 state.file_error(&skill.skill_file, error);
             } else {
                 text = read_text_if_exists(&skill.skill_file).await.ok().flatten();
@@ -632,7 +615,7 @@ impl ClaudeProfileAdapter {
             let mut warnings = Vec::new();
             let mut text = None;
             if let Some(error) = &command.error {
-                warnings.push(unreadable_warning(error));
+                warnings.push(open_file_warning("unreadable", error));
                 state.file_error(&command.file, error);
             } else {
                 text = read_text_if_exists(&command.file).await.ok().flatten();
