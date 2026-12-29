@@ -5,8 +5,8 @@
 //! dir for a look with ORQUESTER_KG_LIVE_KEEP=1.
 use super::*;
 use crate::knowledge::install::pins::uv_build_for;
-use crate::knowledge::install::testing::temp_root;
 use orq_agent_host_checkpoints_1::plugins::ts_rust::installer::{HostLibc, detect_host_libc};
+use rt::testing::temp_dir;
 use serde_json::json;
 
 /// live: the pinned runtime installs, relocates and runs
@@ -18,7 +18,15 @@ async fn the_pinned_runtime_installs_and_runs() {
     let (platform, arch) = (rt::process::platform(), rt::process::arch());
     let uv = uv_build_for(platform, arch, if platform == "linux" { detect_host_libc() } else { HostLibc::Glibc });
     let uv = uv.unwrap_or_else(|| panic!("uv has no build for {platform}/{arch}"));
-    let root = temp_root("orq-kg-live-").await.unwrap();
+    let temp = temp_dir("orq-kg-live-");
+    let root = temp.path().to_owned();
+    // Removed at the end, a failed one too, unless it is to be kept.
+    let _temp = if rt::env::get("ORQUESTER_KG_LIVE_KEEP").as_deref() == Some("1") {
+        std::mem::forget(temp);
+        None
+    } else {
+        Some(temp)
+    };
     let in_root = |name: &str| path::join(&[&root, name]);
     let runtime_dir = in_root("runtime");
     // Where uv would write under the daemon user's HOME without the runtime's own env.
@@ -94,7 +102,4 @@ async fn the_pinned_runtime_installs_and_runs() {
     }
     let manifest = read_knowledge_manifest(&version_dir).await.unwrap();
     println!("installed myKG {} with uv {} in {seconds}s; sizes:\n{}", installed.version, manifest.uv_version, sizes.concat());
-    if rt::env::get("ORQUESTER_KG_LIVE_KEEP").as_deref() != Some("1") {
-        fs::rm(&root, RmOptions::RECURSIVE_FORCE).await.unwrap();
-    }
 }

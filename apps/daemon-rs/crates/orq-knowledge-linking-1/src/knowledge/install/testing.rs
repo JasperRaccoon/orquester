@@ -16,7 +16,7 @@ use rt::date::Date;
 use rt::fs::{self, MkdirOptions, WriteFileOptions};
 use rt::json::{self, Value};
 use rt::process::{ExecFileOptions, exec_file};
-use rt::{Env, Error, LocalBoxFuture, Result, crypto, os, path, uri};
+use rt::{Env, Error, LocalBoxFuture, Result, crypto, path, uri};
 use serde_json::json;
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
@@ -43,11 +43,6 @@ pub const MYKG_0_4_PROMPT_FILES: &[&str] = &[
 /// The sha256 hex of `bytes`.
 pub fn sha256(bytes: impl AsRef<[u8]>) -> String {
     crypto::sha256_hex(bytes)
-}
-
-/// A new temporary directory; the caller removes it.
-pub async fn temp_root(prefix: &str) -> Result<String> {
-    fs::mkdtemp(&path::join(&[&os::tmpdir(), prefix])).await
 }
 
 /// What [`make_uv_build`] made.
