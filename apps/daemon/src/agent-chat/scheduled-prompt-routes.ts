@@ -6,8 +6,9 @@
  */
 
 import type { FastifyInstance, FastifyReply } from "fastify";
-import { agentChatRoutes, type AgentChatErrorCode, type AgentChatErrorEnvelope } from "@orquester/api/agent-chat";
+import { agentChatRoutes } from "@orquester/api/agent-chat";
 
+import { pattern, refuseChat } from "./route-support.ts";
 import { ScheduledPromptError, type ChatScheduledPrompts } from "./scheduled-prompts.ts";
 
 export interface ScheduledPromptRouteDeps {
@@ -17,34 +18,12 @@ export interface ScheduledPromptRouteDeps {
   isChatSession(id: string): boolean;
 }
 
-const STATUS: Record<AgentChatErrorCode, number> = {
-  INVALID_COMMAND: 400,
-  THREAD_NOT_FOUND: 404,
-  COMMAND_ID_CONFLICT: 409,
-  COMMAND_REJECTED: 409,
-  COMPACTION_UNAVAILABLE: 409,
-  HOST_UNAVAILABLE: 503,
-  INDEX_UNAVAILABLE: 503,
-  ITEM_NOT_FOUND: 404,
-  PROMPT_NOT_FOUND: 404,
-  TURN_NOT_IDLE: 409,
-  STREAM_NOT_FOUND: 404,
-  THREAD_NOT_OWNED: 409,
-  HOST_RETIRING: 409
-};
-
-function envelope(code: AgentChatErrorCode, message: string): AgentChatErrorEnvelope {
-  return { error: { code, message } };
-}
-
 function refuse(reply: FastifyReply, error: unknown): FastifyReply {
-  if (error instanceof ScheduledPromptError) return reply.code(STATUS[error.code]).send(envelope(error.code, error.message));
+  if (error instanceof ScheduledPromptError) return refuseChat(reply, error.code, error.message);
   // Anything else may name a host path: logged, never echoed.
   console.error("[scheduled-prompts] route failed", error);
-  return reply.code(409).send(envelope("COMMAND_REJECTED", "The scheduled prompt action failed."));
+  return refuseChat(reply, "COMMAND_REJECTED", "The scheduled prompt action failed.");
 }
-
-const pattern = (path: string): string => decodeURIComponent(path);
 
 type Params = { id: string; promptId: string };
 
@@ -54,9 +33,9 @@ export function registerScheduledPromptRoutes(app: FastifyInstance, deps: Schedu
     id: string,
     run: (scheduler: ChatScheduledPrompts) => Promise<unknown>
   ): Promise<unknown> => {
-    if (!deps.isChatSession(id)) return reply.code(404).send(envelope("THREAD_NOT_FOUND", "No chat session with that id."));
+    if (!deps.isChatSession(id)) return refuseChat(reply, "THREAD_NOT_FOUND", "No chat session with that id.");
     const scheduler = deps.scheduler();
-    if (!scheduler) return reply.code(503).send(envelope("HOST_UNAVAILABLE", "The daemon is still starting. Try again in a moment."));
+    if (!scheduler) return refuseChat(reply, "HOST_UNAVAILABLE", "The daemon is still starting. Try again in a moment.");
     try {
       return await run(scheduler);
     } catch (error) {

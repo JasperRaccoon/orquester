@@ -5,9 +5,8 @@
 //! route. Registered on BOTH transports, inheriting their auth unchanged (bearer on HTTP, none on the unix socket).
 use super::scheduled_prompts::{ChatScheduledPrompts, ScheduledPromptError};
 use fastify::{Fastify, Payload, Reply, Request};
-use orq_agent_chat_3::agent_chat::proxy_routes::pattern;
-use orq_agent_host_orchestration_1::agent_host::orchestration::errors::status_for_code;
-use orq_api_agent_chat_13::api_pkg::agent_chat::{AgentChatErrorCode, AgentChatErrorEnvelope, agent_chat_routes};
+use orq_agent_chat_2::agent_chat::route_support::{pattern, refuse_chat};
+use orq_api_agent_chat_13::api_pkg::agent_chat::{AgentChatErrorCode, agent_chat_routes};
 use rt::promise::Promise;
 use rt::{Error, Result};
 use serde::Serialize;
@@ -22,17 +21,13 @@ pub struct ScheduledPromptRouteDeps {
     pub is_chat_session: Rc<dyn Fn(&str) -> bool>,
 }
 
-fn answer(reply: &Reply, code: AgentChatErrorCode, message: &str) -> Result<Payload> {
-    reply.code(status_for_code(code)).send_json(&AgentChatErrorEnvelope::new(code, message))
-}
-
 fn refuse(reply: &Reply, error: &Error) -> Result<Payload> {
     if let Some(refusal) = error.downcast_ref::<ScheduledPromptError>() {
-        return answer(reply, refusal.code, &refusal.message);
+        return refuse_chat(reply, refusal.code, &refusal.message);
     }
     // Anything else may name a host path: logged, never echoed.
     rt::console::error(&format!("[scheduled-prompts] route failed {error:?}"));
-    answer(reply, AgentChatErrorCode::CommandRejected, "The scheduled prompt action failed.")
+    refuse_chat(reply, AgentChatErrorCode::CommandRejected, "The scheduled prompt action failed.")
 }
 
 async fn handle<T: Serialize + Clone + 'static>(
@@ -42,10 +37,10 @@ async fn handle<T: Serialize + Clone + 'static>(
     run: impl FnOnce(&Rc<ChatScheduledPrompts>, &Request) -> Promise<Result<T>>,
 ) -> Result<Payload> {
     if !(deps.is_chat_session)(request.param("id")) {
-        return answer(&reply, AgentChatErrorCode::ThreadNotFound, "No chat session with that id.");
+        return refuse_chat(&reply, AgentChatErrorCode::ThreadNotFound, "No chat session with that id.");
     }
     let Some(scheduler) = (deps.scheduler)() else {
-        return answer(&reply, AgentChatErrorCode::HostUnavailable, "The daemon is still starting. Try again in a moment.");
+        return refuse_chat(&reply, AgentChatErrorCode::HostUnavailable, "The daemon is still starting. Try again in a moment.");
     };
     match run(&scheduler, &request).await {
         Ok(done) => Ok(Payload::json(&done)),

@@ -15,11 +15,10 @@ use super::replies::{ReplyError, ReplyRouter, ReplyWaitOptions};
 use async_trait::async_trait;
 use fastify::{Fastify, Payload, Reply, Request};
 use orq_agent_chat_1::agent_chat::lineage::{LineageError, LineageErrorCode, LineageService};
-use orq_agent_chat_3::agent_chat::proxy_routes::pattern;
-use orq_agent_host_orchestration_1::agent_host::orchestration::errors::status_for_code;
+use orq_agent_chat_2::agent_chat::route_support::{chat_error_code, pattern, refuse_chat};
 use orq_api_5::api_pkg::{ForkSessionResponse, SessionLineageResponse};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
-    AgentChatErrorCode, AgentChatErrorEnvelope, CallerPrincipal, MergeBackActionResponse, MergeBackResponse, ReplySubscriptionReleaseResponse,
+    AgentChatErrorCode, CallerPrincipal, MergeBackActionResponse, MergeBackResponse, ReplySubscriptionReleaseResponse,
     ReplySubscriptionResponse, ReplyWaitResponse, agent_chat_routes, is_agent_principal_for,
 };
 use rt::LocalBoxFuture;
@@ -64,26 +63,18 @@ pub struct LineageRouteDeps {
     pub fork: Rc<dyn Fn(String, Value) -> LocalBoxFuture<'static, rt::Result<ForkSessionResponse>>>,
 }
 
-fn answer(reply: &Reply, code: AgentChatErrorCode, message: &str) -> rt::Result<Payload> {
-    reply.code(status_for_code(code)).send_json(&AgentChatErrorEnvelope::new(code, message))
-}
 /// A refusal whose code is not on the closed list.
 fn answer_raw(reply: &Reply, status: i64, code: &str, message: &str) -> rt::Result<Payload> {
     reply.code(status).send_json(&json!({ "error": { "code": code, "message": message } }))
 }
 fn no_chat(reply: &Reply) -> rt::Result<Payload> {
-    answer(reply, AgentChatErrorCode::ThreadNotFound, "No chat session with that id.")
+    refuse_chat(reply, AgentChatErrorCode::ThreadNotFound, "No chat session with that id.")
 }
 fn starting(reply: &Reply) -> rt::Result<Payload> {
-    answer(reply, AgentChatErrorCode::HostUnavailable, "Orquester is still starting. Try again in a moment.")
+    refuse_chat(reply, AgentChatErrorCode::HostUnavailable, "Orquester is still starting. Try again in a moment.")
 }
 fn not_as_another(reply: &Reply) -> rt::Result<Payload> {
     answer_raw(reply, 403, "PERMISSION_DENIED", "A chat may act on merges only as itself.")
-}
-
-/// A daemon-side refusal's code on the closed list; anything else is a 409 rejection.
-fn code_of(error: &rt::Error) -> AgentChatErrorCode {
-    error.code().and_then(AgentChatErrorCode::from_name).unwrap_or(AgentChatErrorCode::CommandRejected)
 }
 
 fn refuse(reply: &Reply, error: &rt::Error, fallback: &str) -> rt::Result<Payload> {
@@ -91,13 +82,13 @@ fn refuse(reply: &Reply, error: &rt::Error, fallback: &str) -> rt::Result<Payloa
     if let Some(refusal) = lineage.filter(|refusal| matches!(refusal.code, LineageErrorCode::ExchangeLimit | LineageErrorCode::TargetBusy)) {
         return answer_raw(reply, 409, refusal.code.as_str(), &refusal.message);
     }
-    let code = code_of(error);
+    let code = chat_error_code(error);
     // A thrown non-refusal can name a host path: only a refusal's own words leave.
     if lineage.is_some() || error.name() == "ChatSessionError" {
-        return answer(reply, code, error.message());
+        return refuse_chat(reply, code, error.message());
     }
     rt::console::error(&format!("[lineage] route failed {error:?}"));
-    answer(reply, code, fallback)
+    refuse_chat(reply, code, fallback)
 }
 
 /// What a route's work came to: its answer, or its refusal in `refuse`'s words.

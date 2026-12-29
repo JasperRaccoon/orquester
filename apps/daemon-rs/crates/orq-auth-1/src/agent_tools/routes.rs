@@ -12,17 +12,13 @@
 use super::approval_port::AgentToolsRuntime;
 use super::service::AgentToolsError;
 use fastify::{Fastify, Payload, Reply, Request};
+use orq_agent_chat_2::agent_chat::route_support::pattern;
 use orq_agent_chat_2::agent_chat::tool_approvals::{ToolApprovalRouteDeps, register_tool_approval_routes, request_principal};
 use orq_api_5::api_pkg::{CallerPrincipal, RevokeAgentToolGrantsResponse, agent_tools_routes};
 use orq_api_agent_chat_13::api_pkg::agent_chat::agent_chat_routes;
 use rt::{Error, Result};
 use serde_json::json;
 use std::rc::Rc;
-
-/// The path of a route with `:params` in it.
-fn pattern(path: &str) -> String {
-    rt::uri::decode_uri_component(path).expect("a route path decodes")
-}
 
 fn refuse(reply: &Reply, status: i64, code: &str, message: &str) -> Result<Payload> {
     reply.code(status).send_json(&json!({ "error": { "code": code, "message": message } }))

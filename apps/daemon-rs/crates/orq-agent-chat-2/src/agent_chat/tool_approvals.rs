@@ -18,6 +18,7 @@
 //!
 //! Routes (both transports; remote HTTP's bearer hook guards them like every chat route): `GET toolApprovals(id)`, `GET`/`POST
 //! toolApproval(id, aid)`. Only a person answers: a request carrying an agent or external principal is refused 403.
+use super::route_support::pattern;
 use fastify::{Fastify, Payload, Reply, Request, RouteOptions};
 use indexmap::IndexMap;
 use orq_api_5::api_pkg::{
@@ -706,11 +707,10 @@ pub struct ToolApprovalRouteDeps {
 /// external principal is refused 403 `PERMISSION_DENIED`.
 pub fn register_tool_approval_routes(app: &Fastify, deps: ToolApprovalRouteDeps) {
     const NO_THREAD: &str = "No chat session with that id.";
-    let pattern = |path: String| rt::uri::decode_uri_component(&path).expect("a route path decodes");
     let deps = Rc::new(deps);
     {
         let deps = deps.clone();
-        app.get(&pattern(agent_chat_routes::tool_approvals(":id")), move |request, reply| {
+        app.get(&pattern(&agent_chat_routes::tool_approvals(":id")), move |request, reply| {
             let deps = deps.clone();
             async move {
                 let id = request.param("id");
@@ -723,7 +723,7 @@ pub fn register_tool_approval_routes(app: &Fastify, deps: ToolApprovalRouteDeps)
     }
     {
         let deps = deps.clone();
-        app.get(&pattern(agent_chat_routes::tool_approval(":id", ":approvalId")), move |request, reply| {
+        app.get(&pattern(&agent_chat_routes::tool_approval(":id", ":approvalId")), move |request, reply| {
             let deps = deps.clone();
             async move {
                 let (id, approval_id) = (request.param("id"), request.param("approvalId"));
@@ -738,7 +738,7 @@ pub fn register_tool_approval_routes(app: &Fastify, deps: ToolApprovalRouteDeps)
         });
     }
     let options = RouteOptions::body_limit(ANSWER_BODY_LIMIT);
-    app.post_with(&pattern(agent_chat_routes::tool_approval(":id", ":approvalId")), options, move |request, reply| {
+    app.post_with(&pattern(&agent_chat_routes::tool_approval(":id", ":approvalId")), options, move |request, reply| {
         let deps = deps.clone();
         async move {
             let (id, approval_id) = (request.param("id"), request.param("approvalId"));

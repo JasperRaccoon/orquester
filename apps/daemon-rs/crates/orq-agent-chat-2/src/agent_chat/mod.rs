@@ -5,6 +5,7 @@ pub mod host_client;
 pub mod host_directory;
 pub mod host_registry;
 pub mod profile_launch_route;
+pub mod route_support;
 pub mod secret_requests;
 pub mod supervisor;
 pub mod tool_approvals;

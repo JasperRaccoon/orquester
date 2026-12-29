@@ -5,12 +5,9 @@
 //! so the client's command error handling reads them as every chat route. Registered on BOTH transports, inheriting their auth unchanged
 //! (bearer on HTTP, none on the unix socket).
 use super::limit_recovery::{ChatLimitRecovery, SwitchAndContinueInput, UsageLimitError};
-use super::proxy_routes::pattern;
 use fastify::{Fastify, Payload, Reply};
-use orq_agent_host_orchestration_1::agent_host::orchestration::errors::status_for_code;
-use orq_api_agent_chat_13::api_pkg::agent_chat::{
-    AgentChatErrorCode, AgentChatErrorEnvelope, UsageLimitAction, UsageLimitActionResponse, agent_chat_routes,
-};
+use orq_agent_chat_2::agent_chat::route_support::{pattern, refuse_chat};
+use orq_api_agent_chat_13::api_pkg::agent_chat::{AgentChatErrorCode, UsageLimitAction, UsageLimitActionResponse, agent_chat_routes};
 use rt::promise::Promise;
 use rt::{Error, Result, json};
 use serde_json::{Map, Value};
@@ -25,17 +22,13 @@ pub struct UsageLimitRouteDeps {
     pub is_chat_session: Rc<dyn Fn(&str) -> bool>,
 }
 
-fn answer(reply: &Reply, code: AgentChatErrorCode, message: &str) -> Result<Payload> {
-    reply.code(status_for_code(code)).send_json(&AgentChatErrorEnvelope::new(code, message))
-}
-
 fn refuse(reply: &Reply, error: &Error) -> Result<Payload> {
     if let Some(refusal) = error.downcast_ref::<UsageLimitError>() {
-        return answer(reply, refusal.code, &refusal.message);
+        return refuse_chat(reply, refusal.code, &refusal.message);
     }
     // Anything else may name a host path: logged, never echoed.
     rt::console::error(&format!("[limit-recovery] route failed {error:?}"));
-    answer(reply, AgentChatErrorCode::CommandRejected, "The usage-limit action failed.")
+    refuse_chat(reply, AgentChatErrorCode::CommandRejected, "The usage-limit action failed.")
 }
 
 /// `Promise.reject(new UsageLimitError(message, "INVALID_COMMAND"))`.
@@ -60,10 +53,10 @@ fn route(
         async move {
             let id = request.param("id");
             if !(deps.is_chat_session)(id) {
-                return answer(&reply, AgentChatErrorCode::ThreadNotFound, "No chat session with that id.");
+                return refuse_chat(&reply, AgentChatErrorCode::ThreadNotFound, "No chat session with that id.");
             }
             let Some(recovery) = (deps.recovery)() else {
-                return answer(&reply, AgentChatErrorCode::HostUnavailable, "The daemon is still starting. Try again in a moment.");
+                return refuse_chat(&reply, AgentChatErrorCode::HostUnavailable, "The daemon is still starting. Try again in a moment.");
             };
             let body = match request.body_value() {
                 Some(Value::Object(body)) => body,

@@ -5,6 +5,7 @@
 //! calling chat's agent principal. No route returns a token.
 use super::service::{AccountLendError, AccountLends};
 use fastify::{Fastify, Payload, Reply, Request, RouteOptions};
+use orq_agent_chat_2::agent_chat::route_support::pattern;
 use orq_agent_chat_2::agent_chat::tool_approvals::request_principal;
 use orq_api_5::api_pkg::account_lend_routes;
 use rt::Result;
@@ -14,11 +15,6 @@ use std::rc::Rc;
 
 /// A lend carries a few short strings.
 const BODY_LIMIT: i64 = 16 * 1024;
-
-/// The route builders percent-encode their ids; fastify wants the placeholders themselves.
-fn pattern(path: &str) -> String {
-    rt::uri::decode_uri_component(path).unwrap_or_else(|_| path.to_owned())
-}
 
 type Lends = Rc<dyn Fn() -> Option<Rc<AccountLends>>>;
 

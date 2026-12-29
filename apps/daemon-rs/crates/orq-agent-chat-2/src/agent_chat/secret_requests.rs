@@ -12,6 +12,7 @@
 //! The routes are daemon-owned (never proxied to the agent host) and answer with the outcome only. Every client learns of a card
 //! opening and closing from the `agentChat.secretRequest` bus event, which carries the request's name, prompt and purpose, never
 //! a value.
+use super::route_support::pattern;
 use fastify::{Fastify, Payload, Reply, RouteOptions};
 use indexmap::IndexMap;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
@@ -219,11 +220,6 @@ fn parse_secret_answer(body: &Value) -> Option<SecretAnswer> {
         }
         _ => None,
     }
-}
-
-/// The shared builder's path with its percent-encoded `:param` placeholders decoded (as `proxy_routes.rs`).
-fn pattern(path: &str) -> String {
-    rt::uri::decode_uri_component(path).expect("a route path decodes")
 }
 
 /// What [`register_secret_request_routes`] needs.

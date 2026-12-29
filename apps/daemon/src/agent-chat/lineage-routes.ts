@@ -26,20 +26,19 @@ import type {
   SessionLineageResponse
 } from "@orquester/api";
 import {
-  AGENT_CHAT_ERROR_CODES,
   agentChatRoutes,
   isAgentPrincipalFor,
   TARGET_BUSY,
-  type AgentChatErrorCode,
-  type AgentChatErrorEnvelope,
   type CallerPrincipal,
   type ReplySubscriptionResponse,
   type ReplyWaitResponse
 } from "@orquester/api/agent-chat";
+import { isRecord } from "@orquester/config/json";
 import type { FastifyRequest } from "fastify";
 
 import { LineageError, type LineageService } from "./lineage.ts";
 import { REPLY_ERROR_STATUS, ReplyError, type ReplyRouter } from "./replies.ts";
+import { chatErrorCode, pattern, refuseChat } from "./route-support.ts";
 
 export interface LineageRouteDeps {
   /** Null until the daemon's own API exists; the routes then answer 503. */
@@ -50,55 +49,24 @@ export interface LineageRouteDeps {
   fork(parentId: string, body: ForkSessionRequest): Promise<ForkSessionResponse>;
 }
 
-const STATUS: Record<AgentChatErrorCode, number> = {
-  INVALID_COMMAND: 400,
-  THREAD_NOT_FOUND: 404,
-  COMMAND_ID_CONFLICT: 409,
-  COMMAND_REJECTED: 409,
-  COMPACTION_UNAVAILABLE: 409,
-  HOST_UNAVAILABLE: 503,
-  INDEX_UNAVAILABLE: 503,
-  ITEM_NOT_FOUND: 404,
-  PROMPT_NOT_FOUND: 404,
-  TURN_NOT_IDLE: 409,
-  STREAM_NOT_FOUND: 404,
-  THREAD_NOT_OWNED: 409,
-  HOST_RETIRING: 409
-};
-
-function envelope(code: AgentChatErrorCode, message: string): AgentChatErrorEnvelope {
-  return { error: { code, message } };
-}
-
-/** A daemon-side refusal's code on the closed list; anything else is a 409 rejection. */
-function codeOf(error: unknown): AgentChatErrorCode {
-  const code = (error as { code?: unknown } | null)?.code;
-  return typeof code === "string" && (AGENT_CHAT_ERROR_CODES as readonly string[]).includes(code)
-    ? (code as AgentChatErrorCode)
-    : "COMMAND_REJECTED";
-}
-
 function noChat(reply: FastifyReply): FastifyReply {
-  return reply.code(404).send(envelope("THREAD_NOT_FOUND", "No chat session with that id."));
+  return refuseChat(reply, "THREAD_NOT_FOUND", "No chat session with that id.");
 }
 
 function starting(reply: FastifyReply): FastifyReply {
-  return reply.code(503).send(envelope("HOST_UNAVAILABLE", "Orquester is still starting. Try again in a moment."));
+  return refuseChat(reply, "HOST_UNAVAILABLE", "Orquester is still starting. Try again in a moment.");
 }
 
 function refuse(reply: FastifyReply, error: unknown, fallback: string): FastifyReply {
   if (error instanceof LineageError && (error.code === "EXCHANGE_LIMIT" || error.code === TARGET_BUSY)) {
     return reply.code(409).send({ error: { code: error.code, message: error.message } });
   }
-  const code = codeOf(error);
   // A thrown non-refusal can name a host path: only a refusal's own words leave.
   const known = error instanceof LineageError || (error as { name?: unknown })?.name === "ChatSessionError";
   const message = known && error instanceof Error ? error.message : fallback;
   if (!known) console.error("[lineage] route failed", error);
-  return reply.code(STATUS[code]).send(envelope(code, message));
+  return refuseChat(reply, chatErrorCode(error), message);
 }
-
-const pattern = (path: string): string => decodeURIComponent(path);
 
 /** The request's server-stamped principal (`registerPrincipalHook`); undefined only in a test app without the hook. */
 export function principalOf(request: FastifyRequest): CallerPrincipal | undefined {
@@ -120,12 +88,10 @@ const NOT_AS_ANOTHER = { error: { code: "PERMISSION_DENIED", message: "A chat ma
  * returns `body`.
  */
 export function gateSessionCreateBody(body: unknown, principal: CallerPrincipal | undefined): unknown {
-  const isObject = (value: unknown): value is Record<string, unknown> =>
-    value !== null && typeof value === "object" && !Array.isArray(value);
-  if (!isObject(body)) return body;
+  if (!isRecord(body)) return body;
   // Both spellings the service reads (`chatFields`): top-level `lineage` and `chat.lineage`.
   for (const holder of [body, body.chat]) {
-    if (!isObject(holder) || !isObject(holder.lineage) || !("agentCreated" in holder.lineage)) continue;
+    if (!isRecord(holder) || !isRecord(holder.lineage) || !("agentCreated" in holder.lineage)) continue;
     const fields = holder.lineage;
     const parent = typeof fields.parentThreadId === "string" ? fields.parentThreadId : "";
     if (fields.agentCreated !== true || !isAgentPrincipalFor(principal, parent)) delete fields.agentCreated;

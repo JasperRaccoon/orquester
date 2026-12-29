@@ -17,13 +17,10 @@ import type { FastifyInstance, FastifyReply } from "fastify";
 import { agentToolsRoutes, type AgentToolsErrorCode, type RevokeAgentToolGrantsResponse } from "@orquester/api";
 import { agentChatRoutes } from "@orquester/api/agent-chat";
 
+import { pattern } from "../agent-chat/route-support.ts";
 import { registerToolApprovalRoutes, requestPrincipal } from "../agent-chat/tool-approvals.ts";
 import type { AgentToolsRuntime } from "./approval-port.ts";
 import { AgentToolsError } from "./service.ts";
-
-function pattern(path: string): string {
-  return decodeURIComponent(path);
-}
 
 function refuse(reply: FastifyReply, status: number, code: AgentToolsErrorCode | "INVALID_ARGUMENT" | "THREAD_NOT_FOUND", message: string) {
   return reply.code(status).send({ error: { code, message } });

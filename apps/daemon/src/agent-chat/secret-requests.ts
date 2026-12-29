@@ -39,6 +39,7 @@ import type {
   SessionSecretRequestResult,
   SessionSecretRequests
 } from "../session-tools/contract.ts";
+import { pattern } from "./route-support.ts";
 
 /** An answer body is a value and a word: anything bigger is refused unread. */
 const ANSWER_BODY_LIMIT = 64 * 1024;
@@ -234,11 +235,6 @@ function parseSecretAnswer(body: unknown): SecretAnswer | null {
   const value = record.value;
   if (value.trim().length === 0 || value.length > SECRET_VALUE_MAX_CHARS) return null;
   return { answer: "provide", value };
-}
-
-/** The shared builder's path with its percent-encoded `:param` placeholders decoded (as `proxy-routes.ts`). */
-function pattern(path: string): string {
-  return decodeURIComponent(path);
 }
 
 export interface SecretRequestRouteDeps {

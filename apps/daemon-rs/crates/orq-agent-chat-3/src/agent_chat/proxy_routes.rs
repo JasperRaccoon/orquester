@@ -14,8 +14,8 @@ use super::visual_urls::{VISUAL_PAGE_HEADERS, VisualUrlSigner};
 use fastify::{Fastify, Payload, Query, Reply, Request};
 use orq_agent_chat_1::agent_chat::delegates::DelegateStopCommand;
 use orq_agent_chat_2::agent_chat::host_client::{HostClient, HostJsonInit, HostJsonResponse, HostOpenInit, HostUnavailableError};
+use orq_agent_chat_2::agent_chat::route_support::{chat_error_code, pattern, refuse_chat};
 use orq_agent_host_index_1::agent_host::server::extra_routes::agent_host_extra_routes;
-use orq_agent_host_orchestration_1::agent_host::orchestration::errors::status_for_code;
 use orq_agent_host_support_1::agent_host::host_protocol::agent_host_routes;
 use orq_api_5::api_pkg::{AgentAccountsResponse, SessionSummary};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
@@ -30,7 +30,7 @@ use rt::fs::{self, ReadStreamOptions};
 use rt::http::HeaderValue;
 use rt::time::set_interval;
 use rt::url::UrlSearchParams;
-use rt::{Error, LocalBoxFuture, Result, json, num, str16, uri};
+use rt::{Error, LocalBoxFuture, Result, json, num, str16};
 use serde_json::{Map, Value};
 use std::cell::{Cell, RefCell};
 use std::future::Future;
@@ -139,12 +139,6 @@ pub struct AgentChatRouteDeps {
 /// How long an MCP App's request may wait on the host: the host bounds the provider call itself at two minutes; this lets that answer through.
 const MCP_APP_PROXY_TIMEOUT_MS: i64 = 130_000;
 
-/// Build a Fastify path pattern from the shared route builders, so the daemon and the client can never drift on a path. The builders
-/// percent-encode their arguments (correct for a real id), which turns `:id` into `%3Aid`; decode it back so Fastify sees a parameter.
-pub fn pattern(path: &str) -> String {
-    uri::decode_uri_component(path).unwrap_or_else(|_| path.to_owned())
-}
-
 /// `agent_chat_routes::turn_diff` takes a number, so the pattern is built from a placeholder count and the digits swapped for the parameter,
 /// keeping the shape (`/turns/<n>/diff`) owned by the one shared builder.
 static TURN_DIFF_PATTERN: LazyLock<String> = LazyLock::new(|| {
@@ -250,7 +244,7 @@ pub fn register_agent_chat_routes(app: &Fastify, deps: AgentChatRouteDeps) {
             }
             let turn_count = num::number(request.param("turnCount"));
             if turn_count.fract() != 0.0 || !turn_count.is_finite() || turn_count < 0.0 {
-                return refuse_with(&reply, 400, AgentChatErrorCode::InvalidCommand, "turn count must be a non-negative integer.");
+                return refuse_chat(&reply, AgentChatErrorCode::InvalidCommand, "turn count must be a non-negative integer.");
             }
             let path = with_query(&agent_host_routes::turn_diff(id, turn_count as i64), &[("ignoreWhitespace", asked(&request, "ignoreWhitespace"))]);
             forward(&deps, &reply, "GET", &path, None).await
@@ -417,7 +411,7 @@ pub fn register_agent_chat_routes(app: &Fastify, deps: AgentChatRouteDeps) {
             };
             match path.filter(|path| !path.is_empty()) {
                 Some(path) => (deps.send_attachment)(reply, path).await,
-                None => refuse_with(&reply, 404, AgentChatErrorCode::ThreadNotFound, "No such attachment."),
+                None => refuse_chat(&reply, AgentChatErrorCode::ThreadNotFound, "No such attachment."),
             }
         }),
     );
@@ -432,7 +426,7 @@ pub fn register_agent_chat_routes(app: &Fastify, deps: AgentChatRouteDeps) {
                 return thread_not_found(&reply);
             }
             if !is_html_render_attachment_id(attachment_id) {
-                return refuse_with(&reply, 404, AgentChatErrorCode::ThreadNotFound, "No such page.");
+                return refuse_chat(&reply, AgentChatErrorCode::ThreadNotFound, "No such page.");
             }
             Ok(Payload::json(&deps.visual_urls.mint(id, attachment_id)))
         }),
@@ -454,7 +448,7 @@ pub fn register_agent_chat_routes(app: &Fastify, deps: AgentChatRouteDeps) {
                 return thread_not_found(&reply);
             }
             let Some(operation) = McpAppOperation::from_name(operation) else {
-                return refuse_with(&reply, 404, AgentChatErrorCode::ItemNotFound, "No such MCP app request.");
+                return refuse_chat(&reply, AgentChatErrorCode::ItemNotFound, "No such MCP app request.");
             };
             if !(deps.is_host_healthy)() {
                 return host_unavailable(&reply);
@@ -516,13 +510,12 @@ async fn command(deps: Deps, name: AgentChatCommandName, request: Request, reply
     let body = body_of(&request);
     // A busy account switch in flight takes no other agent work.
     if let Some(fenced) = deps.command_refusal.as_ref().and_then(|refusal| refusal(id, name, &body)) {
-        return refuse_with(&reply, status_for_code(fenced.code), fenced.code, &fenced.message);
+        return refuse_chat(&reply, fenced.code, &fenced.message);
     }
     // boxes: a turn in a chat whose box is gone would wait for a CLI that can never start.
     let runs_agent = matches!(name, AgentChatCommandName::Turn | AgentChatCommandName::Compact);
     if let Some(refusal) = deps.agent_run_refusal.as_ref().filter(|_| runs_agent).and_then(|refusal| refusal(id)) {
-        let code = AgentChatErrorCode::CommandRejected;
-        return refuse_with(&reply, status_for_code(code), code, &refusal);
+        return refuse_chat(&reply, AgentChatErrorCode::CommandRejected, &refusal);
     }
     let stop = match name {
         AgentChatCommandName::Interrupt => Some(DelegateStopCommand::Interrupt),
@@ -551,11 +544,8 @@ fn body_string(body: &Value, name: &str) -> String {
     body.get(name).filter(|value| !value.is_null()).map(json::string).unwrap_or_default()
 }
 
-/// Map a `ChatSessionError`/host envelope code onto the closed list. A daemon-side refusal that names no code is a 409
-/// `COMMAND_REJECTED`, the same shape the client's command-rejection banner already understands.
 fn refuse_switch(reply: &Reply, error: &Error) -> Result<Payload> {
-    let code = error.code().and_then(|code| AgentChatErrorCode::from_name(&code)).unwrap_or(AgentChatErrorCode::CommandRejected);
-    refuse_with(reply, status_for_code(code), code, &error.message())
+    refuse_chat(reply, chat_error_code(error), &error.message())
 }
 
 async fn switch_account(deps: Deps, request: Request, reply: Reply) -> Result<Payload> {
@@ -609,7 +599,7 @@ async fn thread_head(deps: Deps, head_route_missing_on: Rc<RefCell<Option<String
     }
     let query = thread_head_query_of(|name| request.query_str(name));
     if let Some(problem) = thread_head_query_problem(&query) {
-        return refuse_with(&reply, 400, AgentChatErrorCode::InvalidCommand, &problem);
+        return refuse_chat(&reply, AgentChatErrorCode::InvalidCommand, &problem);
     }
     let host_instance = || deps.host_instance_id.as_ref().and_then(|host_instance_id| host_instance_id());
     // Read BEFORE the request, and again after a route miss (below).
@@ -739,23 +729,19 @@ impl AgentChatRouteDeps {
     }
 }
 
-/// The envelope, answered in one place so no route invents a shape.
-fn refuse_with(reply: &Reply, status: i64, code: AgentChatErrorCode, message: &str) -> Result<Payload> {
-    reply.code(status).send_json(&AgentChatErrorEnvelope::new(code, message))
-}
-
 fn thread_not_found(reply: &Reply) -> Result<Payload> {
-    refuse_with(reply, 404, AgentChatErrorCode::ThreadNotFound, "No chat session with that id.")
+    refuse_chat(reply, AgentChatErrorCode::ThreadNotFound, "No chat session with that id.")
 }
 
 const HOST_UNAVAILABLE: &str = "The agent host is restarting. Retry the same commandId.";
 
 fn host_unavailable(reply: &Reply) -> Result<Payload> {
-    refuse_with(reply, 503, AgentChatErrorCode::HostUnavailable, HOST_UNAVAILABLE)
+    refuse_chat(reply, AgentChatErrorCode::HostUnavailable, HOST_UNAVAILABLE)
 }
 
 fn unreadable(reply: &Reply) -> Result<Payload> {
-    refuse_with(reply, 502, AgentChatErrorCode::HostUnavailable, "The agent host returned an unreadable response.")
+    let message = "The agent host returned an unreadable response.";
+    reply.code(502).send_json(&AgentChatErrorEnvelope::new(AgentChatErrorCode::HostUnavailable, message))
 }
 
 /// Why a route of the chat `id` cannot serve now: no such tab, else no healthy host.

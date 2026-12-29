@@ -20,7 +20,6 @@ import { overlayManagedAccountAuth } from "./provider-auth-overlay.ts";
 import {
   AGENT_CHAT_DAEMON_HEARTBEAT_MS,
   AGENT_CHAT_COMMAND_NAMES,
-  AGENT_CHAT_ERROR_CODES,
   MCP_APP_OPERATIONS,
   THREAD_SEARCH_MAX_QUERY_CHARS,
   agentChatCommandPath,
@@ -34,8 +33,6 @@ import {
   threadHeadQueryProblem,
   type AgentChatCommandName,
   type AgentHostStatusResponse,
-  type AgentChatErrorCode,
-  type AgentChatErrorEnvelope,
   type McpAppOperation,
   type Skill,
   type SlashCommand,
@@ -43,6 +40,7 @@ import {
   type ThreadSearchResponse,
   type ThreadSnapshotPayload
 } from "@orquester/api/agent-chat";
+import { isRecord } from "@orquester/config/json";
 import { agentHostRoutes, type HostThreadCatalogResponse } from "../agent-host/host-protocol.ts";
 import { agentHostExtraRoutes } from "../agent-host/server/extra-routes.ts";
 import { HostUnavailableError, type HostClient, type HostJsonResponse, type HostStream } from "./host-client.ts";
@@ -51,6 +49,7 @@ import {
   acceptsGzip,
   createStreamingGzip
 } from "./ndjson-forward.ts";
+import { chatError, chatErrorCode, pattern, refuseChat } from "./route-support.ts";
 import { VISUAL_PAGE_HEADERS, type VisualUrlSigner } from "./visual-urls.ts";
 
 /** Maps a command name onto the host's route for the same command. */
@@ -167,61 +166,12 @@ export interface AgentChatRouteDeps {
  */
 const MCP_APP_PROXY_TIMEOUT_MS = 130_000;
 
-/** The envelope, built in one place so no route invents a shape. */
-function chatError(code: AgentChatErrorCode, message: string): AgentChatErrorEnvelope {
-  return { error: { code, message } };
-}
-
 const HOST_UNAVAILABLE = chatError(
   "HOST_UNAVAILABLE",
   "The agent host is restarting. Retry the same commandId."
 );
 
-/**
- * The status of every code. Total by construction: a code added to
- * {@link AgentChatErrorCode} without a status here is a typecheck error, never
- * a silent 409.
- */
-const CHAT_ERROR_STATUS: Record<AgentChatErrorCode, number> = {
-  INVALID_COMMAND: 400,
-  THREAD_NOT_FOUND: 404,
-  COMMAND_ID_CONFLICT: 409,
-  COMMAND_REJECTED: 409,
-  COMPACTION_UNAVAILABLE: 409,
-  HOST_UNAVAILABLE: 503,
-  INDEX_UNAVAILABLE: 503,
-  ITEM_NOT_FOUND: 404,
-  PROMPT_NOT_FOUND: 404,
-  TURN_NOT_IDLE: 409,
-  STREAM_NOT_FOUND: 404,
-  THREAD_NOT_OWNED: 409,
-  HOST_RETIRING: 409
-};
-
-/**
- * Map a `ChatSessionError`/host envelope code onto the closed list. A
- * daemon-side refusal that names no code is a 409 `COMMAND_REJECTED`, the same
- * shape the client's command-rejection banner already understands.
- */
-function accountSwitchErrorCode(error: unknown): AgentChatErrorCode {
-  const code = (error as { code?: unknown })?.code;
-  return typeof code === "string" &&
-    (AGENT_CHAT_ERROR_CODES as readonly string[]).includes(code)
-    ? (code as AgentChatErrorCode)
-    : "COMMAND_REJECTED";
-}
-
 const THREAD_NOT_FOUND = chatError("THREAD_NOT_FOUND", "No chat session with that id.");
-
-/**
- * Build a Fastify path pattern from the shared route builders, so the daemon
- * and the client can never drift on a path. The builders percent-encode their
- * arguments (correct for a real id), which turns `:id` into `%3Aid` — decode it
- * back so Fastify sees a parameter.
- */
-function pattern(path: string): string {
-  return decodeURIComponent(path);
-}
 
 /**
  * `agentChatRoutes.turnDiff` takes a number, so the pattern is built from a
@@ -269,12 +219,12 @@ export function registerAgentChatRoutes(app: FastifyInstance, deps: AgentChatRou
         // A busy account switch in flight takes no other agent work.
         const fenced = deps.commandRefusal?.(id, name, request.body ?? {}) ?? null;
         if (fenced !== null) {
-          return reply.code(CHAT_ERROR_STATUS[fenced.code]).send(chatError(fenced.code, fenced.message));
+          return refuseChat(reply, fenced.code, fenced.message);
         }
         // boxes: a turn in a chat whose box is gone would wait for a CLI that can never start.
         const refusal = name === "turn" || name === "compact" ? (deps.agentRunRefusal?.(id) ?? null) : null;
         if (refusal !== null) {
-          return reply.code(CHAT_ERROR_STATUS.COMMAND_REJECTED).send(chatError("COMMAND_REJECTED", refusal));
+          return refuseChat(reply, "COMMAND_REJECTED", refusal);
         }
         const stop = name === "interrupt" || name === "session/stop" ? name : null;
         let stopDone: (() => void) | undefined;
@@ -329,15 +279,7 @@ export function registerAgentChatRoutes(app: FastifyInstance, deps: AgentChatRou
           ...(body.whileBusy === true ? { whileBusy: true } : {})
         });
       } catch (error) {
-        const code = accountSwitchErrorCode(error);
-        return reply
-          .code(CHAT_ERROR_STATUS[code])
-          .send(
-            chatError(
-              code,
-              error instanceof Error ? error.message : "Could not switch the account."
-            )
-          );
+        return refuseChat(reply, chatErrorCode(error), error instanceof Error ? error.message : "Could not switch the account.");
       }
     }
   );
@@ -364,10 +306,7 @@ export function registerAgentChatRoutes(app: FastifyInstance, deps: AgentChatRou
           });
         } catch (error) {
           // A profile refusal (PROFILE_NOT_READY, …) is a COMMAND_REJECTED with its reason.
-          const code = accountSwitchErrorCode(error);
-          return reply
-            .code(CHAT_ERROR_STATUS[code])
-            .send(chatError(code, error instanceof Error ? error.message : "Could not switch the profile."));
+          return refuseChat(reply, chatErrorCode(error), error instanceof Error ? error.message : "Could not switch the profile.");
         }
       }
     );
@@ -413,7 +352,7 @@ export function registerAgentChatRoutes(app: FastifyInstance, deps: AgentChatRou
       if (!deps.isHostHealthy()) return reply.code(503).send(HOST_UNAVAILABLE);
       const query = threadHeadQueryOf(request.query);
       const problem = threadHeadQueryProblem(query);
-      if (problem !== null) return reply.code(400).send(chatError("INVALID_COMMAND", problem));
+      if (problem !== null) return refuseChat(reply, "INVALID_COMMAND", problem);
       // Read BEFORE the request, and again after a route miss (below).
       const instance = deps.hostInstanceId?.() ?? null;
       if (instance === null || headRouteMissingOn !== instance) {
@@ -483,7 +422,7 @@ export function registerAgentChatRoutes(app: FastifyInstance, deps: AgentChatRou
     if (!deps.isHostHealthy()) return reply.code(503).send(HOST_UNAVAILABLE);
     const turnCount = Number(request.params.turnCount);
     if (!Number.isInteger(turnCount) || turnCount < 0) {
-      return reply.code(400).send(chatError("INVALID_COMMAND", "turn count must be a non-negative integer."));
+      return refuseChat(reply, "INVALID_COMMAND", "turn count must be a non-negative integer.");
     }
     return forwardJson(
       deps,
@@ -720,7 +659,7 @@ export function registerAgentChatRoutes(app: FastifyInstance, deps: AgentChatRou
         return reply.code(503).send(HOST_UNAVAILABLE);
       }
       if (!path) {
-        return reply.code(404).send(chatError("THREAD_NOT_FOUND", "No such attachment."));
+        return refuseChat(reply, "THREAD_NOT_FOUND", "No such attachment.");
       }
       return deps.sendAttachment(reply, path);
     }
@@ -735,7 +674,7 @@ export function registerAgentChatRoutes(app: FastifyInstance, deps: AgentChatRou
       const { id, attachmentId } = request.params;
       if (!deps.chatSession(id)) return reply.code(404).send(THREAD_NOT_FOUND);
       if (!isHtmlRenderAttachmentId(attachmentId)) {
-        return reply.code(404).send(chatError("THREAD_NOT_FOUND", "No such page."));
+        return refuseChat(reply, "THREAD_NOT_FOUND", "No such page.");
       }
       return deps.visualUrls.mint(id, attachmentId);
     }
@@ -788,7 +727,7 @@ export function registerAgentChatRoutes(app: FastifyInstance, deps: AgentChatRou
       const { id, itemId, operation } = request.params;
       if (!deps.chatSession(id)) return reply.code(404).send(THREAD_NOT_FOUND);
       if (!(MCP_APP_OPERATIONS as readonly string[]).includes(operation)) {
-        return reply.code(404).send(chatError("ITEM_NOT_FOUND", "No such MCP app request."));
+        return refuseChat(reply, "ITEM_NOT_FOUND", "No such MCP app request.");
       }
       if (!deps.isHostHealthy()) return reply.code(503).send(HOST_UNAVAILABLE);
       const body = request.body !== null && typeof request.body === "object" && !Array.isArray(request.body)
@@ -872,10 +811,6 @@ function withQuery(path: string, query: Record<string, string | undefined>): str
   }
   const suffix = params.toString();
   return suffix ? `${path}?${suffix}` : path;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 /** The overlay, applied only to a value shaped like a provider snapshot. */

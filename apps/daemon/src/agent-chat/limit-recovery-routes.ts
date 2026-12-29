@@ -7,14 +7,10 @@
  */
 
 import type { FastifyInstance, FastifyReply } from "fastify";
-import {
-  agentChatRoutes,
-  type AgentChatErrorCode,
-  type AgentChatErrorEnvelope,
-  type UsageLimitActionResponse
-} from "@orquester/api/agent-chat";
+import { agentChatRoutes, type UsageLimitActionResponse } from "@orquester/api/agent-chat";
 
 import { UsageLimitError, type ChatLimitRecovery } from "./limit-recovery.ts";
+import { pattern, refuseChat } from "./route-support.ts";
 
 export interface UsageLimitRouteDeps {
   /** Null until the daemon wired the recovery; the routes then answer 503. */
@@ -23,34 +19,12 @@ export interface UsageLimitRouteDeps {
   isChatSession(id: string): boolean;
 }
 
-const STATUS: Record<AgentChatErrorCode, number> = {
-  INVALID_COMMAND: 400,
-  THREAD_NOT_FOUND: 404,
-  COMMAND_ID_CONFLICT: 409,
-  COMMAND_REJECTED: 409,
-  COMPACTION_UNAVAILABLE: 409,
-  HOST_UNAVAILABLE: 503,
-  INDEX_UNAVAILABLE: 503,
-  ITEM_NOT_FOUND: 404,
-  PROMPT_NOT_FOUND: 404,
-  TURN_NOT_IDLE: 409,
-  STREAM_NOT_FOUND: 404,
-  THREAD_NOT_OWNED: 409,
-  HOST_RETIRING: 409
-};
-
-function envelope(code: AgentChatErrorCode, message: string): AgentChatErrorEnvelope {
-  return { error: { code, message } };
-}
-
 function refuse(reply: FastifyReply, error: unknown): FastifyReply {
-  if (error instanceof UsageLimitError) return reply.code(STATUS[error.code]).send(envelope(error.code, error.message));
+  if (error instanceof UsageLimitError) return refuseChat(reply, error.code, error.message);
   // Anything else may name a host path: logged, never echoed.
   console.error("[limit-recovery] route failed", error);
-  return reply.code(409).send(envelope("COMMAND_REJECTED", "The usage-limit action failed."));
+  return refuseChat(reply, "COMMAND_REJECTED", "The usage-limit action failed.");
 }
-
-const pattern = (path: string): string => decodeURIComponent(path);
 
 type Body = Record<string, unknown> | null | undefined;
 
@@ -61,9 +35,9 @@ export function registerUsageLimitRoutes(app: FastifyInstance, deps: UsageLimitR
   ): void => {
     app.post<{ Params: { id: string }; Body: Body }>(pattern(agentChatRoutes.usageLimit(":id", action)), async (request, reply) => {
       const { id } = request.params;
-      if (!deps.isChatSession(id)) return reply.code(404).send(envelope("THREAD_NOT_FOUND", "No chat session with that id."));
+      if (!deps.isChatSession(id)) return refuseChat(reply, "THREAD_NOT_FOUND", "No chat session with that id.");
       const recovery = deps.recovery();
-      if (!recovery) return reply.code(503).send(envelope("HOST_UNAVAILABLE", "The daemon is still starting. Try again in a moment."));
+      if (!recovery) return refuseChat(reply, "HOST_UNAVAILABLE", "The daemon is still starting. Try again in a moment.");
       const body = request.body && typeof request.body === "object" && !Array.isArray(request.body) ? request.body : {};
       try {
         return await run(recovery, id, body);

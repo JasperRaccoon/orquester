@@ -61,6 +61,7 @@ import {
 import { writeFileAtomic } from "../agent-hooks.ts";
 import { ToolError } from "../mcp/errors.ts";
 import type { ApprovalOutcome } from "../mcp/catalog/contract.ts";
+import { pattern } from "./route-support.ts";
 
 // ---------------------------------------------------------------------------
 // Inputs and hooks
@@ -521,11 +522,6 @@ function errorName(error: unknown): string {
 
 /** An answer carries a decision, a reason and up to a few secret values: anything bigger is refused unread. */
 const ANSWER_BODY_LIMIT = 256 * 1024;
-
-/** The shared builder's path with its percent-encoded `:param` placeholders decoded (as `proxy-routes.ts`). */
-function pattern(path: string): string {
-  return decodeURIComponent(path);
-}
 
 /** The request's server-stamped principal (the `onRequest` hook); none = the user. */
 export function requestPrincipal(request: FastifyRequest): CallerPrincipal {
