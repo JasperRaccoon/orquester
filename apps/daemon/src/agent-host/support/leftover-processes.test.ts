@@ -383,15 +383,17 @@ test("an adopting host stops the CLI another host left for the thread, and nothi
     await new Promise<void>((resolve) => child.stdout.once("data", () => resolve()));
     return child;
   };
-  const left = await launch("adopted-thread");
-  const other = await launch("another-thread");
+  // Of this run alone: the scan reads every process of the machine.
+  const adopted = `adopted-thread-${randomUUID()}`;
+  const left = await launch(adopted);
+  const other = await launch(`another-thread-${randomUUID()}`);
   try {
-    const swept = await stopThreadProviderGroups("adopted-thread", { graceMs: 2_000 });
+    const swept = await stopThreadProviderGroups(adopted, { graceMs: 2_000 });
     assert.equal(swept.found, 1, "the CLI, found through its lifeline watcher");
     const ended = await left.exited;
     assert.equal(ended.kind, "signal");
     assert.equal(other.hasExited(), false, "another thread's CLI runs on");
-    assert.deepEqual(await stopThreadProviderGroups("adopted-thread"), { found: 0, terminated: 0, killed: 0 });
+    assert.deepEqual(await stopThreadProviderGroups(adopted), { found: 0, terminated: 0, killed: 0 });
   } finally {
     await left.kill("SIGKILL");
     await other.kill("SIGKILL");
