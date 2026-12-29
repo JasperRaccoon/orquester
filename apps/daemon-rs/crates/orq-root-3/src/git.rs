@@ -274,7 +274,7 @@ impl GitService {
             let code = error.prop("code").and_then(Value::as_i64).unwrap_or(1);
             return Ok(GitOutput { stdout: text("stdout"), stderr: text("stderr"), code, overflowed: false });
         }
-        Err(GitError::new(500, err_text(&error)).into())
+        Err(GitError::new(500, err_text(&error, 500)).into())
     }
 
     /// One queued mutation that is one git command.
@@ -1330,9 +1330,10 @@ fn combine(parts: &[&str]) -> Option<String> {
     (!text.is_empty()).then(|| text.to_owned())
 }
 
-fn err_text(error: &Error) -> String {
+/// What a failed exec says: its stderr, cut at `max` characters, else the error's message.
+pub fn err_text(error: &Error, max: i64) -> String {
     match error.prop("stderr").and_then(Value::as_str) {
-        Some(stderr) if !stderr.is_empty() => str16::slice(stderr, 0, 500).into_owned(),
+        Some(stderr) if !stderr.is_empty() => str16::slice(stderr, 0, max).into_owned(),
         _ => error.message().to_owned(),
     }
 }

@@ -12,6 +12,7 @@ use orq_providers_1::providers::types::{
 };
 use orq_root_1::agent_hooks::{WriteFileAtomicOptions, read_text_or_null, write_file_atomic};
 use orq_root_1::shell_quote::sh_quote;
+use orq_root_3::git::err_text;
 use orq_root_3::workflows::git_remote::{
     DEFAULT_CLONE_TIMEOUT_MS, LsRemoteResult, clone_args, clone_ref_problem, is_full_sha, is_missing_remote_ref, may_be_abbreviated_sha, parse_ls_remote,
     parse_remote_url, redact_url_userinfo, remote_url_problem, resolve_abbreviated_sha,
@@ -149,7 +150,7 @@ fn remote_git_error(what: &str, error: &Error, timeout_ms: i64) -> GitRemoteErro
     if timed_out(error) {
         return GitRemoteError::new(504, format!("{what} timed out after {} s.", rounded_seconds(timeout_ms)), GitRemoteErrorKind::Timeout);
     }
-    let detail = redact_url_userinfo(&err_text(error));
+    let detail = redact_url_userinfo(&err_text(error, 200));
     if rt::re!(
         r"Authentication failed|Permission denied|could not read (Username|Password)|terminal prompts disabled|HTTP (401|403)|Invalid username or password",
         "i"
@@ -557,7 +558,7 @@ impl AccountsService {
                     if error.is::<AccountError>() {
                         return Err(error);
                     }
-                    return Err(AccountError::new(502, format!("Could not reach the Bitbucket Server instance: {}", err_text(&error))).into());
+                    return Err(AccountError::new(502, format!("Could not reach the Bitbucket Server instance: {}", err_text(&error, 200))).into());
                 }
             }
         }
@@ -567,7 +568,7 @@ impl AccountsService {
         let keygen_args = [key_type, &["-f", &key_path, "-N", "", "-C", &title]].concat();
         if let Err(error) = run("ssh-keygen", &keygen_args, AccountsExecOptions::default()).await {
             clean_up_key(&key_path, ca).await;
-            return Err(AccountError::new(500, format!("Could not generate an SSH key: {}", err_text(&error))).into());
+            return Err(AccountError::new(500, format!("Could not generate an SSH key: {}", err_text(&error, 200))).into());
         }
 
         match self.connect(&id, &key_path, ca, &title, new).await {
@@ -578,7 +579,7 @@ impl AccountsService {
                 if error.is::<AccountError>() {
                     return Err(error);
                 }
-                Err(AccountError::new(502, format!("Could not connect the account: {}", err_text(&error))).into())
+                Err(AccountError::new(502, format!("Could not connect the account: {}", err_text(&error, 200))).into())
             }
         }
     }
@@ -689,7 +690,7 @@ impl AccountsService {
                     }
                 }
                 Ok(false) => {}
-                Err(error) => rt::console::warn(&format!("Could not remove the gh login of git account {id}: {}", err_text(&error))),
+                Err(error) => rt::console::warn(&format!("Could not remove the gh login of git account {id}: {}", err_text(&error, 200))),
             }
         }
         self.write(&config).await
@@ -953,7 +954,7 @@ impl AccountsService {
                 let message = format!("Could not clone the repository: timed out after {} s.", rounded_seconds(timeout_ms.unwrap_or(0)));
                 return GitRemoteError::new(504, message, GitRemoteErrorKind::Timeout).into();
             }
-            let detail = redact_url_userinfo(&err_text(error));
+            let detail = redact_url_userinfo(&err_text(error, 200));
             // The whole stderr: `err_text` keeps 200 characters, which can cut the line that matters.
             if is_ssh_key_refusal(text_prop(error, "stderr")) {
                 let message = format!("Could not clone the repository over SSH: the key was refused. {detail}");
@@ -971,7 +972,7 @@ impl AccountsService {
         // as a commit.
         let mut commit = r#ref.filter(|r#ref| is_full_sha(r#ref));
         if let Err(error) = git(clone_args(url, dest_name, r#ref.filter(|_| commit.is_none())), cwd).await {
-            let abbreviated = r#ref.filter(|r#ref| may_be_abbreviated_sha(r#ref) && !timed_out(&error) && is_missing_remote_ref(&err_text(&error)));
+            let abbreviated = r#ref.filter(|r#ref| may_be_abbreviated_sha(r#ref) && !timed_out(&error) && is_missing_remote_ref(&err_text(&error, 200)));
             if abbreviated.is_none() {
                 return Err(clone_failure(&error));
             }
@@ -1006,7 +1007,7 @@ impl AccountsService {
         if timed_out(&error) {
             return Err(clone_failure(&error));
         }
-        let message = format!("Cloned, but could not check out {commit}: {}", redact_url_userinfo(&err_text(&error)));
+        let message = format!("Cloned, but could not check out {commit}: {}", redact_url_userinfo(&err_text(&error, 200)));
         Err(AccountError::new(400, message).into())
     }
     /// `git ls-remote` over the account's clone transport (plus SSH BatchMode); `account_id: None` reads a public repo anonymously. Returns the
@@ -1192,7 +1193,7 @@ impl AccountsService {
     /// No-op without a token. Best-effort: git and the account work without it, so a file that cannot be written is only logged.
     async fn sync_cli_auth(&self, account: &Account) {
         if let Err(error) = self.write_cli_auth(account).await {
-            rt::console::warn(&format!("Could not write the CLI login of git account {}: {}", account.id, err_text(&error)));
+            rt::console::warn(&format!("Could not write the CLI login of git account {}: {}", account.id, err_text(&error, 200)));
         }
     }
     async fn write_cli_auth(&self, account: &Account) -> Result<()> {
@@ -1335,13 +1336,6 @@ impl AccountsService {
 /// A failed exec's whole `stdout` or `stderr`, "" when it has none.
 fn text_prop<'e>(error: &'e Error, name: &str) -> &'e str {
     error.prop(name).and_then(Value::as_str).unwrap_or("")
-}
-
-fn err_text(error: &Error) -> String {
-    match text_prop(error, "stderr") {
-        "" => error.message().to_owned(),
-        stderr => str16::slice(stderr, 0, 200).into_owned(),
-    }
 }
 
 #[cfg(test)]

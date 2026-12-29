@@ -172,7 +172,7 @@ export class GitService {
       if (opts?.allowFail) {
         return { stdout: e.stdout ?? "", stderr: e.stderr ?? "", code: e.code ?? 1 };
       }
-      throw new GitError(500, errText(error));
+      throw new GitError(500, errText(error, 500));
     }
   }
 
@@ -1388,11 +1388,12 @@ function combine(...parts: string[]): string | undefined {
   return text || undefined;
 }
 
-function errText(error: unknown): string {
+/** What a failed exec says: its stderr, cut at `max` characters, else the error's message. */
+export function errText(error: unknown, max = 200): string {
   if (error && typeof error === "object" && "stderr" in error && (error as { stderr?: string }).stderr) {
-    return String((error as { stderr?: string }).stderr).slice(0, 500);
+    return String((error as { stderr?: string }).stderr).slice(0, max);
   }
-  return error instanceof Error ? error.message : "unknown git error";
+  return error instanceof Error ? error.message : "unknown error";
 }
 
 /**

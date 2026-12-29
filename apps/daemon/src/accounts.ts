@@ -26,6 +26,7 @@ import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import { recordOrUndefined as asRecord } from "@orquester/config/json";
 import { AccountError } from "./account-error";
 import { readTextOrNull, writeFileAtomic } from "./agent-hooks";
+import { errText } from "./git";
 import { ensureKnownHosts } from "./known-hosts";
 import { providerFor } from "./providers";
 import {
@@ -1492,11 +1493,4 @@ export class AccountsService {
 /** A failed exec's whole stderr (`errText` keeps 200 characters, which can cut the line that matters). */
 function fullStderr(error: unknown): string {
   return error && typeof error === "object" && "stderr" in error ? String((error as { stderr?: unknown }).stderr ?? "") : "";
-}
-
-function errText(error: unknown): string {
-  if (error && typeof error === "object" && "stderr" in error && (error as { stderr?: string }).stderr) {
-    return String((error as { stderr?: string }).stderr).slice(0, 200);
-  }
-  return error instanceof Error ? error.message : "unknown error";
 }
