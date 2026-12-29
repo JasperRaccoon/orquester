@@ -18,7 +18,6 @@ use orq_agent_host_support_1::agent_host::host_protocol::SessionToolsManifest;
 use orq_api_agent_chat_13::api_pkg::agent_chat::RuntimeMode;
 use orq_auth_1::session_tools::testing::{TEST_INSTRUCTIONS, TestChatTool, test_chat_tool};
 use orq_mcp_catalog_1::mcp::catalog::contract::ToolArgs;
-use orq_session_tools_1::session_tools::results::json_result;
 use rt::abort::{AbortController, AbortSignal};
 use rt::{Deferred, json};
 use serde_json::{Value, json};
@@ -75,7 +74,7 @@ async fn advertises_every_tool_and_calls_them_as_its_own_thread() {
 #[rt::test(paused)]
 async fn forwards_the_arguments_raw() {
     let input = z::shape([("limit", z::number().int().default(20)), ("text", z::string().optional())]);
-    let mut paged = TestChatTool::new("paged", input, |_: ToolArgs, _| async { Ok(json_result(ToolArgs::new())) });
+    let mut paged = TestChatTool::new("paged", input, |_: ToolArgs, _| async { Ok(ToolArgs::new()) });
     paged.title = Some("Paged".to_owned());
     paged.description = Some("Has a default.".to_owned());
     let tools = recording_session_tools(Some(Rc::new([test_chat_tool(paged)])), Default::default());

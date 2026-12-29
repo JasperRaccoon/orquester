@@ -1235,7 +1235,7 @@ fn widget_frames() -> Vec<Value> {
 }
 
 /// Fixture 32's call as if it were the session tools' `html_render`: the same frames, the tool renamed, and `OkayOutput` joined as the CLI joins it
-/// (the text block, then the structuredContent as JSON, one per line) from what `jsonResult` answers (the reference as JSON text + the same object
+/// (the text block, then the structuredContent as JSON, one per line) from what `ok` answers (the reference as JSON text + the same object
 /// as structuredContent).
 fn html_render_through_use_tool(answered: &Value) -> Vec<Value> {
     let answered = json::stringify(answered);

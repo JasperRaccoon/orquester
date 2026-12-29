@@ -15,7 +15,7 @@ use orq_mcp_catalog_1::mcp::catalog::contract::{
 };
 use orq_mcp_1::mcp::errors::ToolError;
 use orq_session_tools_1::session_tools::contract::SessionSecretRequests;
-use orq_session_tools_1::session_tools::results::{SessionToolImage, image_result, json_result};
+use orq_session_tools_1::session_tools::results::{SessionToolImage, image_result};
 use rt::abort::AbortSignal;
 use rt::{Promise, Result};
 use serde::Deserialize;
@@ -121,14 +121,14 @@ fn echo() -> AnyOrquesterTool {
     let input = z::shape([("text", z::string().max(1000))]);
     let mut def = TestChatTool::new("echo", input, |args: EchoArgs, ctx| async move {
         let caller = thread_of(&ctx)?;
-        Ok(json_result(object(json!({
+        Ok(object(json!({
             "text": args.text,
             "threadId": caller.thread_id,
             "projectPath": caller.project_path,
             "cwd": caller.cwd,
             "agentId": caller.agent_id,
             "callId": caller.call_id,
-        }))))
+        })))
     });
     def.title = Some("Echo".into());
     def.description = Some("Returns the text and the caller's context as the daemon derived it.".into());
@@ -138,7 +138,7 @@ fn echo() -> AnyOrquesterTool {
 fn wait_for_cancel() -> AnyOrquesterTool {
     let mut def = TestChatTool::new("wait_for_cancel", ZodRawShape::new(), |_: ToolArgs, ctx| async move {
         ctx.signal.wait().await;
-        Ok(json_result(object(json!({ "cancelled": true }))))
+        Ok(object(json!({ "cancelled": true })))
     });
     def.title = Some("Wait for cancel".into());
     def.description = Some("Waits until the call is cancelled, then reports it.".into());

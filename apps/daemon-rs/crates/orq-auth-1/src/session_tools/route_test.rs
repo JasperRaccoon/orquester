@@ -24,7 +24,7 @@ use orq_mcp_catalog_1::mcp::catalog::contract::{
     CallerExchange, OrquesterTool, READ_ONLY, ScopeClaim, ScopeReads, Tier, ToolArgs, ToolSpec, ToolsetId, define_tool,
 };
 use orq_mcp_catalog_2::mcp::catalog::tool_by_name;
-use orq_session_tools_1::session_tools::results::{DAEMON_UNAVAILABLE_MESSAGE, json_result};
+use orq_session_tools_1::session_tools::results::DAEMON_UNAVAILABLE_MESSAGE;
 use rt::abort::AbortSignal;
 use rt::fs::MkdirOptions;
 use rt::testing::{TempDir, temp_dir};
@@ -71,7 +71,7 @@ impl World {
         api.fs_root.replace(self.root.clone());
         api.workspaces_dir.replace(self.ws.clone());
     }
-    /// The daemon's view of the threads: their tabs and snapshots (the route builds the caller from them).
+    /// The daemon's view of the threads: their tabs and snapshots (the route builds the caller from the tab and the snapshot's head).
     fn api(&self) -> Rc<FakeDaemonApi> {
         let mut auto = thread_snapshot("thread-a");
         auto.head.runtime_mode = RuntimeMode::Auto;
@@ -127,7 +127,7 @@ fn holding_tools() -> Holding {
             started.resolve(());
             ctx.signal.wait().await;
             saw_abort.resolve(());
-            Ok(json_result(ToolArgs::from_iter([("late".to_owned(), json!(true))])))
+            Ok(ToolArgs::from_iter([("late".to_owned(), json!(true))]))
         }
     });
     hold.title = Some("Hold".into());
@@ -271,7 +271,7 @@ async fn results_come_back_whole() {
 async fn a_worker_chat_reaches_its_two_tools_only() {
     let world = World::new().await;
     let mut worker = TestChatTool::new("knowledge_worker_next_task", ZodRawShape::new(), |_: ToolArgs, _| async {
-        Ok(json_result(ToolArgs::from_iter([("ok".to_owned(), json!(true))])))
+        Ok(ToolArgs::from_iter([("ok".to_owned(), json!(true))]))
     });
     worker.title = Some("Next".into());
     worker.description = Some("A worker tool.".into());
@@ -410,7 +410,7 @@ async fn request_secret_over_the_socket() {
     daemon.close().await;
 }
 
-/// the caller is built from the thread's tab and snapshot: title, mode, planning, exchange, workflow-owned, its box's path map; a tool of any group
+/// the caller is built from the thread's tab and head: title, mode, planning, exchange, workflow-owned, its box's path map; a tool of any group
 /// runs
 #[rt::test]
 async fn the_caller_is_built_from_the_threads_records() {

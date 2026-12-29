@@ -44,7 +44,7 @@ pub type Tier = ToolTier;
 // --- The caller ---
 
 /// Who calls. Derived by the DAEMON (the external transport's authentication, or the chat route's authenticated host request plus
-/// the thread's own tab and snapshot), never from arguments.
+/// the thread's own tab and head), never from arguments.
 #[derive(Clone)]
 pub enum ToolCaller {
     External,

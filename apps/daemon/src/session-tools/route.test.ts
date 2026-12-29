@@ -25,7 +25,7 @@ import { defineTool, READ_ONLY, type AnyOrquesterTool } from "../mcp/catalog/con
 import { toolByName } from "../mcp/catalog/index.ts";
 import { z } from "zod";
 import { FakeDaemonApi } from "../mcp/testing.ts";
-import { DAEMON_UNAVAILABLE_MESSAGE, jsonResult } from "./results.ts";
+import { DAEMON_UNAVAILABLE_MESSAGE } from "./results.ts";
 import { buildThreadCaller, registerSessionToolsRoute, type SessionToolThread } from "./route.ts";
 import { TEST_CHAT_TOOLS, TEST_PNG_BASE64, testChatTool } from "./testing.ts";
 import { SecretRequestRegistry } from "../agent-chat/secret-requests.ts";
@@ -43,7 +43,7 @@ const THREADS: Record<string, SessionToolThread> = {
   "thread-gone": { projectPath: join(WS, "w/removed"), cwd: join(WS, "w/removed"), agentId: "codex" },
   "thread-worker": { projectPath: join(ROOT, "workers"), cwd: join(ROOT, "workers"), agentId: "claude", ownerKind: "knowledge-indexer" }
 };
-/** The daemon's view of thread-a: its tab and its snapshot (the route builds the caller from them). */
+/** The daemon's view of thread-a: its tab and its snapshot (the route builds the caller from the tab and the snapshot's head). */
 function fakeApiFor(): FakeDaemonApi {
   const api = new FakeDaemonApi()
     .on("GET", "/api/sessions", {
@@ -90,7 +90,7 @@ function holdingTools() {
           started();
           ctx.signal.addEventListener("abort", () => {
             sawAbort();
-            resolve(jsonResult({ late: true }));
+            resolve({ late: true });
           });
         })
     })
@@ -169,7 +169,7 @@ test("results: image content, a coded handler error, an unknown tool", async (t)
 });
 
 test("a Knowledge Graph worker chat may call its two worker tools and no other tool", async (t) => {
-  const worker = testChatTool({ name: "knowledge_worker_next_task", title: "Next", description: "A worker tool.", input: {}, run: async () => jsonResult({ ok: true }) });
+  const worker = testChatTool({ name: "knowledge_worker_next_task", title: "Next", description: "A worker tool.", input: {}, run: async () => ({ ok: true }) });
   const { socketPath } = await daemon(t, [...TEST_CHAT_TOOLS, worker]);
   const forward = forwarderFor(socketPath);
   const signal = new AbortController().signal;
@@ -289,7 +289,7 @@ test("request_secret over the socket: the answer reaches the call; the host's ca
   assert.deepEqual(secretRequests.list("thread-a"), []);
 });
 
-test("the caller is built from the thread's tab and snapshot: title, mode, planning, exchange, workflow-owned, its box's path map; a tool of any group runs", async (t) => {
+test("the caller is built from the thread's tab and head: title, mode, planning, exchange, workflow-owned, its box's path map; a tool of any group runs", async (t) => {
   const whoami = defineTool({
     name: "whoami", title: "Who am I", description: "d", input: {}, audiences: ["chat"], toolset: "core", tier: "read",
     scope: async () => ({ projects: [], sessions: [], reads: "none", writes: false, causesTurnIn: [] }),

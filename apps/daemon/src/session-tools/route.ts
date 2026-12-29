@@ -2,7 +2,7 @@
  * Session tools — the daemon's socket-only route: `POST /api/agent-host/session-tools/call` —
  * the in-chat transport of the unified catalog: every call runs through THE executor
  * (`../mcp/executor.ts`) over `catalogFor("chat")`, as a `thread` caller built here from the
- * thread's own tab and snapshot: its title, permission mode, whether its running turn plans,
+ * thread's own tab and head: its title, permission mode, whether its running turn plans,
  * the workflow-owned trait (owner + lineage walk) and the exchange (`causedBy` of its running
  * turn). Never from the arguments.
  *
@@ -24,7 +24,7 @@ import type { AgentAdapterId } from "@orquester/api/agent-chat";
 
 import { daemonRoutesForHost, type SessionToolCallRequest } from "../agent-host/host-protocol.ts";
 import { canonicalProject } from "../mcp/addressing.ts";
-import type { AnyOrquesterTool, ApprovalPort, ThreadCaller } from "../mcp/catalog/contract.ts";
+import type { AnyOrquesterTool, ThreadCaller } from "../mcp/catalog/contract.ts";
 import type { DaemonApi } from "../mcp/daemon-api.ts";
 import { ToolError } from "../mcp/errors.ts";
 import { executeToolCall } from "../mcp/executor.ts";
@@ -62,11 +62,8 @@ export interface SessionToolRouteDeps {
   api(): DaemonApi | null;
   /** The chat tools by name (default: the catalog's `chat` audience, then the legacy aliases). */
   lookup?: (name: string) => AnyOrquesterTool | undefined;
-  /** Cards and grants (default: the daemon's wiring, `executorPorts`). */
-  approvals?: ApprovalPort | null;
   /** The daemon's secret requests (`request_secret`); absent where none is wired. */
   secretRequests?: SessionSecretRequests;
-  now?: () => number;
 }
 
 /**
@@ -99,7 +96,6 @@ export async function buildThreadCaller(
     agentId: thread.agentId,
     callId,
     runtimeMode: ownHead.head.runtimeMode,
-    // `runningTurnPlans` / `runningExchange` of the snapshot, as the head carries them.
     planning: ownHead.interactionMode === "plan",
     workflowOwned: isWorkflowOwned(sessions, threadId),
     exchange: exchangeOfTurn(ownHead.runningTurn),
@@ -158,17 +154,14 @@ export function registerSessionToolsRoute(app: FastifyInstance, deps: SessionToo
       if (!reply.raw.writableFinished) controller.abort();
       markDelivered(reply.raw.writableFinished);
     });
-    const now = deps.now ?? Date.now;
     let result;
     try {
       const caller = await buildThreadCaller(api, call.threadId, thread, call.callId, delivered);
       result = await executeToolCall(
         {
           lookup: (name, audience) => (audience === "chat" ? (deps.lookup ? deps.lookup(name) : chatToolByName(name)) : undefined),
-          ...(deps.approvals !== undefined ? { approvals: deps.approvals } : {}),
           refreshCaller: (before) => buildThreadCaller(api, before.threadId, thread, before.callId, delivered),
-          ...(deps.secretRequests !== undefined ? { secretRequests: deps.secretRequests } : {}),
-          now
+          ...(deps.secretRequests !== undefined ? { secretRequests: deps.secretRequests } : {})
         },
         { name: call.name, arguments: call.arguments },
         { caller, api, signal: controller.signal }

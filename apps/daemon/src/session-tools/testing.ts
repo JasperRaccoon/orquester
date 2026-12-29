@@ -21,9 +21,10 @@ import {
   type ToolAnnotations
 } from "../mcp/catalog/contract.ts";
 import type { DaemonApi } from "../mcp/daemon-api.ts";
+import { ToolError } from "../mcp/errors.ts";
 import { executeToolCall } from "../mcp/executor.ts";
 import type { SessionSecretRequests } from "./contract.ts";
-import { imageResult, jsonResult, ToolError } from "./results.ts";
+import { imageResult } from "./results.ts";
 
 /** A 1×1 transparent PNG. */
 export const TEST_PNG_BASE64 =
@@ -75,14 +76,14 @@ export const TEST_CHAT_TOOLS: readonly AnyOrquesterTool[] = [
     input: { text: z.string().max(1000) },
     run: async (args, ctx) => {
       const caller = threadOf(ctx);
-      return jsonResult({
+      return {
         text: args.text,
         threadId: caller.threadId,
         projectPath: caller.projectPath,
         cwd: caller.cwd,
         agentId: caller.agentId,
         callId: caller.callId
-      });
+      };
     }
   }),
   testChatTool({
@@ -92,7 +93,7 @@ export const TEST_CHAT_TOOLS: readonly AnyOrquesterTool[] = [
     input: {},
     run: (_args, ctx) =>
       new Promise((resolve) => {
-        const done = () => resolve(jsonResult({ cancelled: true }));
+        const done = () => resolve({ cancelled: true });
         if (ctx.signal.aborted) done();
         else ctx.signal.addEventListener("abort", done, { once: true });
       })

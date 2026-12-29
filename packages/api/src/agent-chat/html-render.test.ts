@@ -157,7 +157,7 @@ const PROVIDER_ROWS: Record<string, Record<string, unknown>> = {
   // no ACP content, only `OkayOutput`: the result's text blocks and its
   // structuredContent as JSON, one per line (fixture
   // `apps/daemon/test/fixtures/grok/32-mcp-use-tool-call.ndjson`). A session
-  // tool's `jsonResult` is a JSON text block + the same structuredContent.
+  // tool's JSON answer is a JSON text block + the same structuredContent.
   grok: {
     itemType: "mcp_tool_call",
     status: "completed",

@@ -169,7 +169,7 @@ fn provider_rows() -> Vec<(&'static str, Value)> {
         ),
         // Grok calls an MCP tool through its `use_tool` meta-tool; the end carries no ACP content, only `OkayOutput`: the
         // result's text blocks and its structuredContent as JSON, one per line (fixture
-        // `apps/daemon/test/fixtures/grok/32-mcp-use-tool-call.ndjson`). A session tool's `jsonResult` is a JSON text block
+        // `apps/daemon/test/fixtures/grok/32-mcp-use-tool-call.ndjson`). A session tool's JSON answer is a JSON text block
         // and the same structuredContent.
         (
             "grok",

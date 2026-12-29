@@ -1398,7 +1398,7 @@ const USE_TOOL_CALL = "call-a0c1eb77-5628-4b27-8ca9-1061c28e4d33-1";
  * Fixture 32's call (an `apps__show_widget` call, grok 1.0.46) as if it were
  * the session tools' `html_render`: the same frames, the tool renamed, and
  * `OkayOutput` joined as the CLI joins it — the text block, then the
- * structuredContent as JSON, one per line — from what `jsonResult` answers
+ * structuredContent as JSON, one per line — from what `ok` answers
  * (the reference as JSON text + the same object as structuredContent).
  */
 function htmlRenderThroughUseTool(okayOutput: string): SessionNotification[] {

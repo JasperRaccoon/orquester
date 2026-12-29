@@ -34,7 +34,7 @@ export type Tier = ToolTier;
 
 /**
  * Who calls. Derived by the DAEMON — the external transport's authentication, or the chat route's
- * authenticated host request plus the thread's own tab and snapshot — never from arguments.
+ * authenticated host request plus the thread's own tab and head — never from arguments.
  */
 export type ToolCaller =
   | { kind: "external" }

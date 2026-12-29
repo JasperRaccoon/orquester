@@ -603,7 +603,7 @@ fn register_agent_host_routes(ctx: &Rc<ServerContext>) {
         );
     }
 
-    // Session tools: the agent host's call-back route. It derives the caller from the thread's tab record and snapshot. Handlers reach the
+    // Session tools: the agent host's call-back route. It derives the caller from the thread's tab record and head. Handlers reach the
     // daemon through the unix app's in-process client, as the workflow engine does, each request carrying the agent's principal.
     let shared = services.clone();
     register_session_tools_route(
@@ -613,9 +613,7 @@ fn register_agent_host_routes(ctx: &Rc<ServerContext>) {
             resolve_thread: Rc::new(move |thread_id| agent_chat.as_ref().and_then(|agent_chat| session_tool_thread(&**agent_chat, thread_id))),
             api: Rc::new(move || shared.internal_api.borrow().clone()),
             lookup: None,
-            approvals: None,
             secret_requests: services.secret_requests.clone().map(|requests| requests as _),
-            now: None,
         },
     );
 }

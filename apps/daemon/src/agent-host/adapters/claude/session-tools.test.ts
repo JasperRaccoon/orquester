@@ -15,7 +15,6 @@ import { ToolListChangedNotificationSchema, type CallToolResult } from "@modelco
 
 import { z } from "zod";
 
-import { jsonResult } from "../../../session-tools/results.ts";
 import { TEST_INSTRUCTIONS, testChatTool } from "../../../session-tools/testing.ts";
 import { recordingSessionTools } from "../../session-tools/testing.ts";
 import { buildClaudeQueryOptions } from "./launch.ts";
@@ -73,7 +72,7 @@ describe("Claude in-process session-tool server", () => {
         title: "Paged",
         description: "Has a default.",
         input: { limit: z.number().int().default(20), text: z.string().optional() },
-        run: async () => jsonResult({})
+        run: async () => ({})
       })
     ];
     const tools = recordingSessionTools(paged);
