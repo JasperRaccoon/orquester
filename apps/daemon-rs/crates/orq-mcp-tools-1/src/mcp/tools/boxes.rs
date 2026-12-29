@@ -546,6 +546,10 @@ fn rental(args: CreateArgs, pins: &IndexMap<String, String>) -> Option<CreateTem
     })
 }
 
+/// What `create_box` says of a fresh box.
+const BOX_READY_NOTE: &str =
+    "Ready and empty: Orquester copied nothing into it. It bills until destroy_box, its deadline, or this chat closing.";
+
 async fn run_create_box(args: CreateArgs, ctx: CallContext) -> Result<Map<String, Value>> {
     chat_caller(&ctx.caller, "create_box")?;
     let mut pins = ctx.approval.as_ref().and_then(|approval| approval.pins.clone());
@@ -598,7 +602,7 @@ async fn run_create_box(args: CreateArgs, ctx: CallContext) -> Result<Map<String
         if r#box.provider == BYO_PROVIDER_ID {
             "The owner's own machine, lent to this chat: it is not empty, so touch only what the task needs. destroy_box gives it back (nothing is deleted); so do its deadline and this chat closing."
         } else {
-            "Ready and empty: Orquester copied nothing into it. It bills until destroy_box, its deadline, or this chat closing."
+            BOX_READY_NOTE
         },
     );
     Ok(result)
