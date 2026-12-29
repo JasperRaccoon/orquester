@@ -28,10 +28,14 @@ class RunsApi extends FakeDaemonApi {
     this.starts.push(structuredClone(request));
     return this.next ?? { ok: true, value: summary("succeeded") };
   }
-  async secretRunRead(): Promise<DaemonOutcome<SecretRunSummary>> {
+  reads: [runId: string, waitMs: number][] = [];
+  cancels: string[] = [];
+  async secretRunRead(runId: string, waitMs: number): Promise<DaemonOutcome<SecretRunSummary>> {
+    this.reads.push([runId, waitMs]);
     return { ok: true, value: summary("succeeded") };
   }
-  async secretRunCancel(): Promise<DaemonOutcome<SecretRunSummary>> {
+  async secretRunCancel(runId: string): Promise<DaemonOutcome<SecretRunSummary>> {
+    this.cancels.push(runId);
     return { ok: true, value: summary("cancelled") };
   }
 }
@@ -157,4 +161,13 @@ test("a workflow-owned chat runs allowed commands only; a name that resolves to 
   const missing = await exec("run_with_secrets", { secrets: ["MISSING"], command: "true" }, { port });
   assert.equal((missing.structuredContent as { code: string }).code, "SECRET_NOT_FOUND");
   assert.equal(port.cards.length, 0);
+});
+
+test("get_secret_run reads the named run, waiting as long as asked; cancel_secret_run stops it, neither with a card", async (t) => {
+  const { api, exec } = await rig(t);
+  const port = new FakeApprovalPort();
+  const read = ok(await exec("get_secret_run", { run_id: "srun_1", wait_seconds: 5 }, { port }));
+  assert.deepEqual([read.status, read.output, api.reads], ["succeeded", "signed with «secret:KS_PASS»\n", [["srun_1", 5_000]]]);
+  const cancelled = ok(await exec("cancel_secret_run", { run_id: "srun_1" }, { port }));
+  assert.deepEqual([cancelled.status, api.cancels, port.cards.length], ["cancelled", ["srun_1"], 0]);
 });
