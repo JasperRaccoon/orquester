@@ -5,24 +5,17 @@ edition.workspace = true
 
 [dependencies]
 rt.workspace = true
-fastify.workspace = true
-serde.workspace = true
-serde_json.workspace = true
 orq-agent-chat-2.workspace = true
-orq-agent-chat-5.workspace = true
-orq-boxes-1.workspace = true
-orq-boxes-github-1.workspace = true
-orq-boxes-temporary-1.workspace = true
-orq-devices-1.workspace = true
-orq-html-preview-1.workspace = true
 orq-mcp-1.workspace = true
 orq-mcp-3.workspace = true
 orq-mcp-4.workspace = true
 orq-mcp-5.workspace = true
 orq-mcp-6.workspace = true
-orq-root-3.workspace = true
 
 [dev-dependencies]
+fastify.workspace = true
+serde_json.workspace = true
+orq-root-3.workspace = true
 
 [lints]
 workspace = true

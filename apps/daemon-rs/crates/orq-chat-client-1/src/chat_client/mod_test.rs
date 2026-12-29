@@ -1,7 +1,8 @@
 //! apps/daemon/src/chat-client/index.ts has no test of its own; this holds what its comments promise.
 use super::*;
-use fastify::FastifyOptions;
-use orq_mcp_6::mcp::daemon_api::DaemonMethod;
+use fastify::{Fastify, FastifyOptions};
+use orq_mcp_6::mcp::daemon_api::{DaemonMethod, LivePath};
+use orq_root_3::broadcaster::Broadcaster;
 use serde_json::json;
 use std::cell::RefCell;
 
