@@ -78,9 +78,12 @@ test("a claude dir name over 200 chars is matched by its prefix and the transcri
   const prefix = `-var-lib-orquester-workspaces-acme-${"x".repeat(165)}`;
   await writeClaudeTranscript(home, projectPath, "mine", "hola", `${prefix}-1dz4k7q`);
   await writeClaudeTranscript(home, otherPath, "theirs", "hola", `${prefix}-9w0e2rb`);
+  // Mirrored from a box, whose CLI recorded its own spelling of the path.
+  await writeClaudeTranscript(home, `C:\\orq${projectPath.replaceAll("/", "\\")}`, "windows", "hola", `${prefix}-4c8m1zt`);
+  await writeClaudeTranscript(home, `/private${projectPath}`, "macos", "hola", `${prefix}-6h3v9sa`);
 
   const rows = await listAgentConversations(projectPath, { daemonDir: join(root, "daemon"), accountIds: new Set() });
-  assert.deepEqual(rows.map((row) => row.id), ["mine"]);
+  assert.deepEqual(rows.map((row) => row.id).sort(), ["macos", "mine", "windows"]);
 
   await rm(root, { recursive: true, force: true });
 });

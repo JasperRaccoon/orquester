@@ -244,7 +244,10 @@ async function claudeProjectDirs(projectsDir: string, projectPath: string): Prom
   return dirs.filter((_, index) => owned[index]);
 }
 
-/** Whether any transcript in `dir` started in a path the CLI also names `name`. */
+/**
+ * Whether any transcript in `dir` started in a path the CLI also names `name`. A box may record
+ * the path below its own prefix (`C:\orq`, macOS `/private`), so the end of the name decides.
+ */
 async function claudeDirStartedIn(dir: string, name: string): Promise<boolean> {
   const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
   for (const entry of entries) {
@@ -252,7 +255,7 @@ async function claudeDirStartedIn(dir: string, name: string): Promise<boolean> {
       continue;
     }
     const cwd = await claudeTranscriptCwd(join(dir, entry.name)).catch(() => undefined);
-    if (cwd !== undefined && claudeDirName(cwd) === name) {
+    if (cwd !== undefined && claudeDirName(cwd).endsWith(name)) {
       return true;
     }
   }

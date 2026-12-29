@@ -177,14 +177,15 @@ async fn claude_project_dirs(projects_dir: &str, project_path: &str) -> Vec<Stri
     dirs.into_iter().zip(owned).filter_map(|(dir, owned)| owned.then_some(dir)).collect()
 }
 
-/// Whether any transcript in `dir` started in a path the CLI also names `name`.
+/// Whether any transcript in `dir` started in a path the CLI also names `name`. A box may record the path below its own prefix (`C:\orq`,
+/// macOS `/private`), so the end of the name decides.
 async fn claude_dir_started_in(dir: &str, name: &str) -> bool {
     for entry in entries_of(dir).await {
         if !is_transcript(&entry) {
             continue;
         }
         let cwd = claude_transcript_cwd(&join(&[dir, &entry.name])).await.ok().flatten();
-        if cwd.is_some_and(|cwd| claude_dir_name(&cwd) == name) {
+        if cwd.is_some_and(|cwd| claude_dir_name(&cwd).ends_with(name)) {
             return true;
         }
     }

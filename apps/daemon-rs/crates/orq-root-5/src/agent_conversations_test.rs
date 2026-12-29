@@ -63,9 +63,15 @@ async fn a_long_claude_dir_name_is_matched_by_its_prefix_and_cwd() {
     let prefix = format!("-var-lib-orquester-workspaces-acme-{}", "x".repeat(165));
     write_claude_transcript(&root, "system-claude", &project_path, "mine", "hola", &format!("{prefix}-1dz4k7q"));
     write_claude_transcript(&root, "system-claude", &other_path, "theirs", "hola", &format!("{prefix}-9w0e2rb"));
+    // Mirrored from a box, whose CLI recorded its own spelling of the path.
+    let windows_path = format!("C:\\orq{}", project_path.replace('/', "\\"));
+    write_claude_transcript(&root, "system-claude", &windows_path, "windows", "hola", &format!("{prefix}-4c8m1zt"));
+    write_claude_transcript(&root, "system-claude", &format!("/private{project_path}"), "macos", "hola", &format!("{prefix}-6h3v9sa"));
 
     let rows = list_agent_conversations(&project_path, options(&root, &[])).await;
-    assert_eq!(ids(&rows), ["mine"]);
+    let mut listed = ids(&rows);
+    listed.sort_unstable();
+    assert_eq!(listed, ["macos", "mine", "windows"]);
 }
 
 /// "every conversation is attributed to the home it was read from"
