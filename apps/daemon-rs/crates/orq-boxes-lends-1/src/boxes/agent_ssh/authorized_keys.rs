@@ -16,15 +16,6 @@ fn key_type() -> &'static Regex {
 /// Revocation removes the line at the deadline itself; this is only the backstop.
 pub const EXPIRY_ZONE_MARGIN_HOURS: i64 = 14;
 
-/// One `authorized_keys` line split up.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct AuthorizedKeyLine {
-    pub options: Option<String>,
-    pub key_type: String,
-    pub key: String,
-    pub comment: String,
-}
-
 /// Skip one options field (`a,b="x y",c`) honouring double quotes; the index after it.
 fn end_of_options(line: &str) -> Option<usize> {
     let mut quoted = false;
@@ -42,31 +33,22 @@ fn end_of_options(line: &str) -> Option<usize> {
     None
 }
 
-/// `None` for blank lines, comments and lines it cannot read.
-pub fn parse_authorized_key_line(line: &str) -> Option<AuthorizedKeyLine> {
-    let text = str16::trim(line.strip_suffix('\r').unwrap_or(line));
+/// The tag of a line Orquester added; `None` for every other line, comments and unreadable lines included.
+pub fn agent_key_tag_of_line(line: &str) -> Option<AgentSshKeyTag> {
+    let text = str16::trim(line);
     if text.is_empty() || text.starts_with('#') {
         return None;
     }
-    let mut options = None;
     let mut rest = text;
     let first = text.split([' ', '\t']).next().unwrap_or_default();
     if !key_type().test(first) {
-        let (before, after) = text.split_at(end_of_options(text)?);
-        options = Some(before.to_owned());
-        rest = str16::trim_start(after);
+        rest = str16::trim_start(&text[end_of_options(text)?..]);
     }
-    let found = re!(r"^(\S+)[ \t]+(\S+)(?:[ \t]+(.*))?$").exec(rest)?;
-    let (kind, key) = (found.str(1), found.str(2));
-    if !key_type().test(kind) {
+    let found = re!(r"^(\S+)[ \t]+\S+(?:[ \t]+(.*))?$").exec(rest)?;
+    if !key_type().test(found.str(1)) {
         return None;
     }
-    Some(AuthorizedKeyLine { options, key_type: kind.to_owned(), key: key.to_owned(), comment: str16::trim(found.str(3)).to_owned() })
-}
-
-/// The tag of a line Orquester added; `None` for every other line.
-pub fn agent_key_tag_of_line(line: &str) -> Option<AgentSshKeyTag> {
-    parse_agent_ssh_key_comment(&parse_authorized_key_line(line)?.comment)
+    parse_agent_ssh_key_comment(found.str(2))
 }
 
 /// `expiry-time`'s timespec for a deadline (epoch ms): `YYYYMMDDHHMM` in UTC, [`EXPIRY_ZONE_MARGIN_HOURS`] after it.
