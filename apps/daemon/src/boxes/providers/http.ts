@@ -104,7 +104,6 @@ export async function providerRequest<T = unknown>(
   request: ProviderRequest,
   options: ProviderCallOptions
 ): Promise<ProviderResponse<T>> {
-  const doFetch = fetch;
   const attempts = Math.max(1, request.attempts ?? DEFAULT_ATTEMPTS);
   const headers: Record<string, string> = { Accept: "application/json", ...request.headers };
   let body: string | undefined;
@@ -122,8 +121,11 @@ export async function providerRequest<T = unknown>(
     const timeout = AbortSignal.timeout(request.timeoutMs ?? DEFAULT_TIMEOUT_MS);
     const signal = AbortSignal.any([options.signal, timeout]);
     let response: Response;
+    let text: string;
     try {
-      response = await doFetch(request.url, { method: request.method ?? "GET", headers, body, signal });
+      response = await fetch(request.url, { method: request.method ?? "GET", headers, body, signal });
+      // Inside the try: a connection can also fail after the headers came.
+      text = await response.text();
     } catch (error) {
       if (options.signal.aborted) throw options.signal.reason;
       lastError = new ProviderHttpError(provider, 0, `${provider}: ${(error as Error).message || "network error"}`, null);
@@ -134,7 +136,6 @@ export async function providerRequest<T = unknown>(
       throw lastError;
     }
 
-    const text = await response.text();
     let data: unknown = text;
     if (text.length > 0) {
       try {
