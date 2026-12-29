@@ -20,7 +20,7 @@
 // watches for exit.json, and treats a runner that is gone without one as interrupted. The runner
 // enforces the deadline itself; `wait()` only backs it up, well past the runner's own grace.
 
-import { spawn as spawnChild } from "node:child_process";
+import { spawn as spawnChild, type ChildProcess } from "node:child_process";
 import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -168,6 +168,16 @@ async function readSandboxExit(attemptDir: string): Promise<SandboxExitDetail | 
   return exit;
 }
 
+/** The runner's process, once the OS started it. */
+async function startRunner(attemptDir: string, cwd: string, env: NodeJS.ProcessEnv): Promise<ChildProcess> {
+  const child = spawnChild(process.execPath, [SANDBOX_RUNNER_PATH, attemptDir], { cwd, env, detached: true, stdio: "ignore" });
+  await new Promise<void>((resolve, reject) => {
+    child.once("spawn", () => resolve());
+    child.once("error", (error) => reject(error));
+  });
+  return child;
+}
+
 async function readChildIdentity(attemptDir: string): Promise<{ pid: number; starttime: number } | null> {
   const record = asRecord(await readJson(join(attemptDir, "child.json")));
   if (record === null || typeof record.pid !== "number") {
@@ -184,11 +194,6 @@ export interface DetailedSandboxRunner extends SandboxRunner {
 
 export function createSandboxRunner(options: SandboxRunnerOptions = {}): DetailedSandboxRunner {
   const clock = options.clock ?? realClock;
-  const pollMs = DEFAULT_POLL_MS;
-  const killGraceMs = SANDBOX_KILL_GRACE_MS;
-  const maxLogBytes = WORKFLOW_LIMITS.maxLogBytes;
-  const maxOutputBytes = WORKFLOW_LIMITS.maxOutputBytes;
-  const nodePath = process.execPath;
   const tmpDir = options.appdirTmp ?? defaultSandboxTmpDir();
 
   /** Runners this daemon started: resolved on their `exit`, so a wait wakes at once. */
@@ -223,7 +228,7 @@ export function createSandboxRunner(options: SandboxRunnerOptions = {}): Detaile
       return;
     }
     if (signalGroupIfOurs(child.pid, child.starttime, "SIGTERM")) {
-      await sleep(killGraceMs);
+      await sleep(SANDBOX_KILL_GRACE_MS);
       signalGroupIfOurs(child.pid, child.starttime, "SIGKILL");
     }
   };
@@ -243,7 +248,7 @@ export function createSandboxRunner(options: SandboxRunnerOptions = {}): Detaile
     // The runner leads a group of its own (itself); its SIGTERM handler ends the work's group,
     // SIGKILLs it after the grace and records the exit.
     signalGroupIfOurs(handle.pid, handle.starttime, "SIGTERM");
-    if (await awaitGone(handle, killGraceMs + 2_000)) {
+    if (await awaitGone(handle, SANDBOX_KILL_GRACE_MS + 2_000)) {
       return;
     }
     const child = await readChildIdentity(handle.attemptDir);
@@ -256,8 +261,6 @@ export function createSandboxRunner(options: SandboxRunnerOptions = {}): Detaile
     await awaitGone(handle, 2_000);
   };
 
-  const readExit = readSandboxExit;
-
   const readHandle = async (attemptDir: string): Promise<SandboxHandle | null> => {
     const record = (await readJson(join(attemptDir, "handle.json"))) as Partial<SandboxHandle> | null | undefined;
     if (!record || typeof record !== "object") return null;
@@ -266,9 +269,6 @@ export function createSandboxRunner(options: SandboxRunnerOptions = {}): Detaile
   };
 
   const spawn = async (request: SandboxSpawnRequest): Promise<SandboxHandle> => {
-    if (request.kind !== "code" && request.kind !== "shell") {
-      throw new Error(`Unknown sandbox kind: ${String(request.kind)}`);
-    }
     const attemptDir = request.attemptDir;
     await mkdir(attemptDir, { recursive: true, mode: 0o700 });
     // A reused directory must not hand a new wait an old ending.
@@ -287,29 +287,27 @@ export function createSandboxRunner(options: SandboxRunnerOptions = {}): Detaile
       projectPath: request.projectPath,
       memoryMb: request.kind === "code" ? clampMemoryMb(request.memoryMb) : undefined,
       deadlineAt,
-      killGraceMs,
-      maxLogBytes,
-      maxOutputBytes,
+      killGraceMs: SANDBOX_KILL_GRACE_MS,
+      maxLogBytes: WORKFLOW_LIMITS.maxLogBytes,
+      maxOutputBytes: WORKFLOW_LIMITS.maxOutputBytes,
       runId: request.runId,
       workflowId: request.workflowId
     });
-    if (request.kind === "code") {
-      await writeFile(join(attemptDir, "block.mjs"), request.source, { mode: 0o600 });
-      await writeFile(join(attemptDir, "input.json"), JSON.stringify(request.input ?? {}), { mode: 0o600 });
-    } else {
-      await writeFile(join(attemptDir, "script.sh"), request.source, { mode: 0o600 });
+    const inputPath = join(attemptDir, "input.json");
+    let child: ChildProcess;
+    try {
+      if (request.kind === "code") {
+        await writeFile(join(attemptDir, "block.mjs"), request.source, { mode: 0o600 });
+        await writeFile(inputPath, JSON.stringify(request.input ?? {}), { mode: 0o600 });
+      } else {
+        await writeFile(join(attemptDir, "script.sh"), request.source, { mode: 0o600 });
+      }
+      child = await startRunner(attemptDir, request.cwd, env);
+    } catch (error) {
+      // Only a runner that started deletes it, and it holds the secrets.
+      await rm(inputPath, { force: true }).catch(() => undefined);
+      throw error;
     }
-
-    const child = spawnChild(nodePath, [SANDBOX_RUNNER_PATH, attemptDir], {
-      cwd: request.cwd,
-      env,
-      detached: true,
-      stdio: "ignore"
-    });
-    await new Promise<void>((resolve, reject) => {
-      child.once("spawn", () => resolve());
-      child.once("error", (error) => reject(error));
-    });
     const pid = child.pid;
     if (pid === undefined) {
       throw new Error("The sandbox runner did not start.");
@@ -333,7 +331,7 @@ export function createSandboxRunner(options: SandboxRunnerOptions = {}): Detaile
     handle: SandboxHandle,
     opts: { deadlineAt: Date; signal: AbortSignal; onLogs?: (bytes: { stdout: number; stderr: number }) => void }
   ): Promise<SandboxExitDetail> =>
-    new Promise<SandboxExitDetail>((resolve, reject) => {
+    new Promise<SandboxExitDetail>((resolve) => {
       const stdoutPath = join(handle.attemptDir, "stdout.log");
       const stderrPath = join(handle.attemptDir, "stderr.log");
       let done = false;
@@ -391,9 +389,16 @@ export function createSandboxRunner(options: SandboxRunnerOptions = {}): Detaile
         return exit;
       };
 
+      /** The recorded exit; the backstop's SIGTERM, which a runner records as a cancel, is the timeout it stands for. */
+      const recorded = async (): Promise<SandboxExitDetail | null> => {
+        const exit = await readSandboxExit(handle.attemptDir);
+        if (exit?.cancelled !== true || !timedOutByBackstop || opts.signal.aborted) return exit;
+        return { ...exit, timedOut: true, cancelled: false };
+      };
+
       const check = async (): Promise<void> => {
         await reportLogs();
-        const exit = await readExit(handle.attemptDir);
+        const exit = await recorded();
         if (exit !== null) {
           await reportLogs();
           finish(exit);
@@ -401,11 +406,11 @@ export function createSandboxRunner(options: SandboxRunnerOptions = {}): Detaile
         }
         if (!isAlive(handle)) {
           // exit.json is written just before the runner exits: read once more past that race.
-          const late = await readExit(handle.attemptDir);
+          const late = await recorded();
           finish(late ?? (await interrupted()));
           return;
         }
-        const backstopAt = opts.deadlineAt.getTime() + killGraceMs + SANDBOX_DEADLINE_BACKSTOP_MS;
+        const backstopAt = opts.deadlineAt.getTime() + SANDBOX_KILL_GRACE_MS + SANDBOX_DEADLINE_BACKSTOP_MS;
         if (clock.now().getTime() >= backstopAt && killing === null) {
           timedOutByBackstop = true;
           options.logger?.warn("sandbox runner missed its deadline; killing it", { pid: handle.pid });
@@ -434,7 +439,7 @@ export function createSandboxRunner(options: SandboxRunnerOptions = {}): Detaile
               request();
               return;
             }
-            timer = clock.setTimeout(request, pollMs);
+            timer = clock.setTimeout(request, DEFAULT_POLL_MS);
           });
       }
 
@@ -442,27 +447,23 @@ export function createSandboxRunner(options: SandboxRunnerOptions = {}): Detaile
         startKill();
       }
 
-      try {
-        if (opts.signal.aborted) {
-          startKill();
-        } else {
-          opts.signal.addEventListener("abort", onAbort, { once: true });
-        }
-        const own = ownExits.get(handle.pid);
-        if (own) {
-          void own.then(() => request());
-        }
-        request();
-      } catch (error) {
-        reject(error);
+      if (opts.signal.aborted) {
+        startKill();
+      } else {
+        opts.signal.addEventListener("abort", onAbort, { once: true });
       }
+      const own = ownExits.get(handle.pid);
+      if (own) {
+        void own.then(() => request());
+      }
+      request();
     });
 
   return {
     spawn,
     wait,
     isAlive,
-    readExit,
+    readExit: readSandboxExit,
     readHandle,
     kill
   };

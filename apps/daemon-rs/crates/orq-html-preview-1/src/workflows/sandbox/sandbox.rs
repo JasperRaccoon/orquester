@@ -275,20 +275,30 @@ impl Runner {
             json::delete(spec, "memoryMb");
         }
         write_json_atomic(&at("spec.json"), &spec).await?;
-        let private = || WriteFileOptions::new().mode(0o600);
-        if code {
-            fs::write_file_with(&at("block.mjs"), &request.source, private()).await?;
-            fs::write_file_with(&at("input.json"), json::stringify(&request.input.unwrap_or_default()), private()).await?;
-        } else {
-            fs::write_file_with(&at("script.sh"), &request.source, private()).await?;
-        }
-
-        let child = process::spawn(
-            &process::node_path(),
-            &[SANDBOX_RUNNER_PATH.as_str(), &attempt_dir],
-            SpawnOptions { cwd: Some(request.cwd), env: Some(env), detached: true, stdio: Stdio::Ignore.into(), ..Default::default() },
-        )?;
-        child.spawned().await?;
+        let started = async {
+            let private = || WriteFileOptions::new().mode(0o600);
+            if code {
+                fs::write_file_with(&at("block.mjs"), &request.source, private()).await?;
+                fs::write_file_with(&at("input.json"), json::stringify(&request.input.unwrap_or_default()), private()).await?;
+            } else {
+                fs::write_file_with(&at("script.sh"), &request.source, private()).await?;
+            }
+            let child = process::spawn(
+                &process::node_path(),
+                &[SANDBOX_RUNNER_PATH.as_str(), &attempt_dir],
+                SpawnOptions { cwd: Some(request.cwd), env: Some(env), detached: true, stdio: Stdio::Ignore.into(), ..Default::default() },
+            )?;
+            child.spawned().await?;
+            Ok::<_, Error>(child)
+        };
+        let child = match started.await {
+            Ok(child) => child,
+            Err(error) => {
+                // Only a runner that started deletes it, and it holds the secrets.
+                _ = fs::rm(&at("input.json"), RmOptions::FORCE).await;
+                return Err(error);
+            }
+        };
         let Some(pid) = child.pid else {
             return Err(Error::new("The sandbox runner did not start."));
         };
@@ -428,16 +438,26 @@ impl Waiting {
         exit
     }
 
+    /// The recorded exit; the backstop's SIGTERM, which a runner records as a cancel, is the timeout it stands for.
+    async fn recorded(&self) -> Option<SandboxExitDetail> {
+        let mut exit = read_sandbox_exit(&self.handle.attempt_dir).await?;
+        if exit.cancelled == Some(true) && self.timed_out_by_backstop.get() && !self.opts.signal.aborted() {
+            exit.timed_out = true;
+            exit.cancelled = Some(false);
+        }
+        Some(exit)
+    }
+
     async fn check(self: &Rc<Self>) {
         self.report_logs().await;
-        if let Some(exit) = read_sandbox_exit(&self.handle.attempt_dir).await {
+        if let Some(exit) = self.recorded().await {
             self.report_logs().await;
             self.finish(exit);
             return;
         }
         if !is_alive(&self.handle) {
             // exit.json is written just before the runner exits: read once more past that race.
-            let exit = match read_sandbox_exit(&self.handle.attempt_dir).await {
+            let exit = match self.recorded().await {
                 Some(late) => late,
                 None => self.interrupted().await,
             };
