@@ -23,8 +23,7 @@
  *   pointer always names a complete dir; a reader sees the old or the new version, never none. A
  *   failure anywhere removes the staging dir (and an unpointed new version) and leaves the current
  *   version untouched.
- * - **Leased GC.** A non-current version is removed only when
- *   {@link PreparedDirLeases.inUse} does not list it and it was not handed out by `ensureReady`
+ * - **Leased GC.** A non-current version is removed only when {@link PreparedDirLeases.inUse} does not list it and it was not handed out by `ensureReady`
  *   within {@link SESSION_PROFILE_HANDOUT_GRACE_MS} (a launch between `ensureReady` and the host
  *   registering its session). Without a leases source, while it is not `available()` (quietly:
  *   the daemon's boot, before the host is adopted) or when `inUse()` fails, nothing

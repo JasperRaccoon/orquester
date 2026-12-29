@@ -25,11 +25,10 @@
  * configs) must use `ctx.preparedDir`, never `stagingDir`. Relative symlinks inside the dir
  * survive the rename; absolute links must point outside it. A published version is immutable:
  * nothing (preparer or lifecycle) writes into it again; only the CLI running in it does.
- * A step that only works AT the final path (a CLI that records
- * its own home's location while running there) cannot run in `prepare`; run it in staging only
- * when the result is location-independent, else at launch. When a launch finds the dir unusable
- * (Codex: its state DB is missing), the preparer's `unusableReason` says so and the
- * lifecycle prepares a new version.
+ * A step that only works AT the final path (a CLI that records its own home's location while
+ * running there) cannot run in `prepare`; run it in staging only when the result is
+ * location-independent, else at launch. When a launch finds the dir unusable (Codex: its state DB
+ * is missing), the preparer's `unusableReason` says so and the lifecycle prepares a new version.
  *
  * STALENESS. A prepared dir is current while its fingerprint matches: profile revision +
  * {@link SessionProfilePreparer.version} + the agent CLI's version + the content of every file

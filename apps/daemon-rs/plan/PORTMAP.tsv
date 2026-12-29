@@ -1002,6 +1002,7 @@ apps/daemon/src/session-profiles/preparers/claude.ts	orq-session-profiles-3	src/
 apps/daemon/src/session-profiles/preparers/codex.ts	orq-session-profiles-3	src/session_profiles/preparers/codex.rs
 apps/daemon/src/session-profiles/preparers/grok.ts	orq-session-profiles-3	src/session_profiles/preparers/grok.rs
 apps/daemon/src/session-profiles/preparers/opencode.ts	orq-session-profiles-3	src/session_profiles/preparers/opencode.rs
+apps/daemon/src/session-profiles/preparers/shared.ts	orq-session-profiles-3	src/session_profiles/preparers/mod.rs
 apps/daemon/src/session-profiles/service.ts	orq-session-profiles-3	src/session_profiles/service.rs
 apps/daemon/src/agent-host/session-tools/definitions.ts	orq-agent-host-session-tools-2	src/agent_host/session_tools/definitions.rs
 apps/daemon/src/agent-host/session-tools/forwarder.ts	orq-agent-host-session-tools-2	src/agent_host/session_tools/forwarder.rs

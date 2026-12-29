@@ -19,8 +19,9 @@
 //!   names a complete dir; a reader sees the old or the new version, never none. A failure anywhere removes the staging dir (and an unpointed
 //!   new version) and leaves the current version untouched.
 //! - **Leased GC.** A non-current version is removed only when [`PreparedDirLeases::in_use`] does not list it and it was not handed out by
-//!   `ensure_ready` within [`SESSION_PROFILE_HANDOUT_GRACE_MS`] (a launch between `ensure_ready` and the host registering its session). Without a leases source, while it is not `available()` (quietly: the daemon's boot, before the host is adopted) or
-//!   when `in_use()` fails, nothing non-current is removed. GC runs after each publish, on profile delete, after `start()`, when the leases
+//!   `ensure_ready` within [`SESSION_PROFILE_HANDOUT_GRACE_MS`] (a launch between `ensure_ready` and the host registering its session).
+//!   Without a leases source, while it is not `available()` (quietly: the daemon's boot, before the host is adopted) or when
+//!   `in_use()` fails, nothing non-current is removed. GC runs after each publish, on profile delete, after `start()`, when the leases
 //!   become available again ([`PreparedDirLeases::on_available`]), every [`SESSION_PROFILE_GC_INTERVAL_MS`] after `start()` and on `gc()`; per
 //!   key it runs in the key's job chain (never during that key's preparation).
 //! - **Per-key serialization, global cap.** Jobs of one key run one at a time (a promise chain); at most one more waits behind the running one
