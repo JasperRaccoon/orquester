@@ -4,9 +4,9 @@
  * The regression these guard: a `thread.session-set` carrying
  * `{status:"ready", activeTurnId:null}` replaced the head's session block whole
  * and took the cursor with it. After the next drain-restart the orchestrator
- * started a FRESH provider session and the conversation's context was gone
- * (2026-09-22, thread c8979f6a). The fold now carries the cursor forward, but
- * these tests deliberately defeat that carry-forward — they strip the cursor
+ * started a FRESH provider session and the conversation's context was gone.
+ * The fold carries the cursor forward, but these tests deliberately defeat
+ * that carry-forward — they strip the cursor
  * from the head AND from every event in the log — so that what is asserted is
  * the binding alone.
  */
@@ -102,7 +102,7 @@ describe("the provider session binding", () => {
 
   it("a settle that names no cursor never rewrites the binding's", async () => {
     const { store, threadId, first } = await threadWithACursor();
-    // Exactly the event that caused the incident: ready, no active turn, no cursor.
+    // The event that can drop the cursor: ready, no active turn, no cursor.
     await first.orchestrator.command(threadId, "session/stop", { commandId: cmd() });
     await first.settle();
     assert.deepEqual(store.bindings.get(threadId)?.resumeCursor, { cursor: "turn-1" });

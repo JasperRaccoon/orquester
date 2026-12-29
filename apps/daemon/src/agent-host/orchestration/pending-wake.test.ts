@@ -1,9 +1,8 @@
 /**
  * Pending wakes (`pending-wake.ts`) and real background liveness, headlessly.
  *
- * Replays the gap `pending-wake.ts` describes, as one thread met it (a
- * drain-restart stopped the host at 09:20:12.409), on the host, then on the
- * host after it.
+ * Replays the gap `pending-wake.ts` describes on the host, then on the host
+ * after it.
  */
 
 import assert from "node:assert/strict";

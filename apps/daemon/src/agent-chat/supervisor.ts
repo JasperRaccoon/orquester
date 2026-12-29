@@ -86,10 +86,10 @@ const UNREACHABLE_PROBES_BEFORE_RESTART_BUSY = 4;
 
 /**
  * 1-minute load average per CPU at or above which a silent host whose process
- * is still alive is treated as starved, not dead. Owner incident 2026-10-07:
- * agent builds and test runs drove the load to ~180 on 12 CPUs, the host
- * missed four 5 s probes, and the restart took down every live turn while the
- * replacement booted on the same saturated box.
+ * is still alive is treated as starved, not dead:
+ * agent builds and test runs can drive the load past what lets a healthy host
+ * answer its probes, and a restart takes down every live turn while the
+ * replacement boots on the same saturated box.
  */
 const SATURATED_LOAD_PER_CPU = 2;
 

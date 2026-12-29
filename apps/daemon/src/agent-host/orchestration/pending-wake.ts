@@ -35,7 +35,7 @@ import { continuationPrompt, endsLikeContinuationPrompt, isContinuationPrompt } 
 
 /**
  * How long a pending wake is held at all. A provider wakes within seconds of
- * the end (Claude: 1-5 s across 88 ends of the owner's log); one that has not
+ * the end (Claude: 1-5 s); one that has not
  * after this long is not going to, and a mark left that long would make a
  * much later restart hand the agent a result it chose not to act on. Well past
  * the daemon's drain cap (`PENDING_WAKE_DRAIN_CAP_MS`, 2 min), so a restart

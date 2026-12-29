@@ -3,7 +3,7 @@
 //! The resume cursor is structurally unloseable.
 //!
 //! The regression these guard: a `thread.session-set` carrying `{status:"ready", activeTurnId:null}` replaced the head's session block whole and took the
-//! cursor with it. After the next drain-restart the orchestrator started a FRESH provider session and the conversation's context was gone. The fold now
+//! cursor with it. After the next drain-restart the orchestrator started a FRESH provider session and the conversation's context was gone. The fold
 //! carries the cursor forward, but these tests deliberately defeat that carry-forward (they strip the cursor from the head AND from every event in the
 //! log), so that what is asserted is the binding alone.
 use crate::kit::{always, calls, command, resume, turn};
@@ -90,7 +90,7 @@ async fn falls_back_to_the_heads_cursor() {
 #[rt::test]
 async fn a_settle_that_names_no_cursor_never_rewrites_the_bindings() {
     let (store, thread_id, first) = thread_with_a_cursor(None).await;
-    // Exactly the event that caused the incident: ready, no active turn, no cursor.
+    // The event that can drop the cursor: ready, no active turn, no cursor.
     command(&first, &thread_id, AgentChatCommandName::SessionStop, json!({})).await.unwrap();
     first.settle().await.unwrap();
     assert_eq!(cursor_of(&store, &thread_id), turn_1());

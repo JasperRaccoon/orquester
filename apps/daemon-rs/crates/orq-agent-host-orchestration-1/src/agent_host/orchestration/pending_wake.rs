@@ -23,7 +23,7 @@ use orq_api_agent_chat_13::api_pkg::agent_chat::{
 use rt::{date, str16};
 use std::rc::Rc;
 
-/// How long a pending wake is held at all. A provider wakes within seconds of the end (Claude: 1-5 s across 88 ends of the owner's log);
+/// How long a pending wake is held at all. A provider wakes within seconds of the end (Claude: 1-5 s);
 /// one that has not after this long is not going to, and a mark left that long would make a much later restart hand the agent a result it
 /// chose not to act on. Well past the daemon's drain cap (`PENDING_WAKE_DRAIN_CAP_MS`, 2 min), so a restart that went ahead at the cap
 /// still finds the mark.

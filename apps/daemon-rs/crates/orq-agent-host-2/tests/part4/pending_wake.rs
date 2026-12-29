@@ -2,8 +2,7 @@
 //!
 //! Pending wakes (`pending_wake.rs`) and real background liveness, headlessly.
 //!
-//! Replays the gap `pending_wake.rs` describes, as one thread met it (a drain-restart stopped the host at 09:20:12.409), on the host, then on the host
-//! after it.
+//! Replays the gap `pending_wake.rs` describes on the host, then on the host after it.
 use crate::support::*;
 use indexmap::IndexSet;
 use orq_agent_host_boxes_1::agent_host::adapter::{AgentAdapter, SendTurnInput};

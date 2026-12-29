@@ -22,9 +22,9 @@ const UNREACHABLE_PROBES_BEFORE_RESTART: i64 = 2;
 /// …and more patience when the last good health reported an active turn.
 const UNREACHABLE_PROBES_BEFORE_RESTART_BUSY: i64 = 4;
 
-/// 1-minute load average per CPU at or above which a silent host whose process is still alive is treated as starved, not dead. Owner
-/// incident 2026-10-07: agent builds and test runs drove the load to ~180 on 12 CPUs, the host missed four 5 s probes, and the restart
-/// took down every live turn while the replacement booted on the same saturated box.
+/// 1-minute load average per CPU at or above which a silent host whose process is still alive is treated as starved, not dead:
+/// agent builds and test runs can drive the load past what lets a healthy host answer its probes, and a restart takes down every live
+/// turn while the replacement boots on the same saturated box.
 const SATURATED_LOAD_PER_CPU: f64 = 2.0;
 
 /// How long a starved-but-alive host is waited for, from the first miss of its streak, before it is restarted anyway: a host that is
