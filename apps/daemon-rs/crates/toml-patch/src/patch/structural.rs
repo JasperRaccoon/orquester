@@ -170,8 +170,6 @@ impl Patcher<'_> {
             if first.is_table() {
                 self.materialised.insert(first.id);
             }
-            // It stands in for an old entry.
-            self.eligible.insert(first.id);
         }
         Ok(())
     }

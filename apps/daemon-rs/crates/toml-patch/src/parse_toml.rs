@@ -2,6 +2,7 @@
 //! parse, which decides which error of a broken document surfaces first).
 use crate::cst::{Leaf, Node, NodeType};
 use crate::date_format::{self as dates, TomlDate};
+use crate::generate::generate_inline_item;
 use crate::js::{repeat, trim};
 use crate::location::{Location, Position, find_lines, get_line, pos};
 use crate::parse_error::err;
@@ -23,7 +24,6 @@ pub(crate) fn too_deep() -> Error {
 pub(crate) struct Blocks<'a> {
     parser: Parser<'a>,
     ready: VecDeque<Node>,
-    start: Option<Position>,
     failed: bool,
 }
 
@@ -32,13 +32,8 @@ impl<'a> Blocks<'a> {
         Self {
             parser: Parser { input, cursor: Cursor::new(input), lines: None, depth: 0 },
             ready: VecDeque::new(),
-            start: None,
             failed: false,
         }
-    }
-    /// `continueParsingTOML`: `input` is a suffix of the source that starts at `start`.
-    pub fn rebased(input: &'a [u16], start: Position) -> Self {
-        Self { start: Some(start), ..Self::new(input) }
     }
     pub fn newlines(&self) -> NewlineScanState {
         self.parser.cursor.tokens.newlines
@@ -61,37 +56,13 @@ impl Iterator for Blocks<'_> {
                 }
             }
         }
-        let block = self.ready.pop_front()?;
-        if let Some(start) = self.start {
-            rebase_block(&block, start);
-        }
-        Some(Ok(block))
+        self.ready.pop_front().map(Ok)
     }
 }
 
 /// Every block of `input`.
 pub(crate) fn parse_all(input: &[u16]) -> Result<Vec<Node>> {
     Blocks::new(input).collect()
-}
-
-/// Only the first line of the suffix is shifted by the start column.
-fn offset_position(position: Position, start: Position) -> Position {
-    pos(
-        position.line + start.line - 1,
-        if position.line == 1 { position.column + start.column } else { position.column },
-    )
-}
-
-fn rebase_block(block: &Node, start: Position) {
-    let mut stack = vec![block.clone()];
-    while let Some(node) = stack.pop() {
-        let loc = node.loc();
-        node.set_loc(Location { start: offset_position(loc.start, start), end: offset_position(loc.end, start) });
-        stack.extend(node.key());
-        stack.extend(node.value());
-        stack.extend(node.item());
-        stack.extend(node.items());
-    }
 }
 
 struct Parser<'a> {
@@ -774,7 +745,7 @@ impl<'a> Parser<'a> {
                 self.walk_block(&mut blocks)?;
                 let mut blocks = blocks.into_iter();
                 if let Some(item) = blocks.next().filter(Node::is_kv) {
-                    items.push(inline_item(item));
+                    items.push(generate_inline_item(item));
                     comments.extend(blocks);
                 }
             }
@@ -804,7 +775,7 @@ impl<'a> Parser<'a> {
                     return self.fail(start, "Missing comma between array elements");
                 }
                 let item = self.walk_value(comments)?;
-                items.push(inline_item(item));
+                items.push(generate_inline_item(item));
             }
             self.cursor.next()?;
         }
@@ -820,12 +791,6 @@ impl<'a> Parser<'a> {
         *node.items_mut() = items;
         Ok(node)
     }
-}
-
-fn inline_item(item: Node) -> Node {
-    let node = Node::new(NodeType::InlineItem, item.loc());
-    node.set_item(item);
-    node
 }
 
 /// The gap a separating comma occupies between two inline siblings of one line: 1 for `[1,2]`, 2 for `[1, 2]`. Kept

@@ -42,8 +42,6 @@ mod to_toml;
 mod tokenizer;
 mod toml_document;
 mod toml_format;
-mod truncate;
-mod update_order;
 mod utils;
 mod value;
 mod writer;
@@ -103,7 +101,7 @@ pub fn patch_with(
 ) -> Result<String> {
     patch::patch_text(existing, &*updated.to_toml_table()?, format.into())
 }
-/// `parseDocument(text)`; [`TomlDocument::with_options`] takes options.
+/// `parseDocument(text)`.
 pub fn parse_document(toml: impl AsRef<str>) -> Result<TomlDocument> {
     TomlDocument::new(toml)
 }

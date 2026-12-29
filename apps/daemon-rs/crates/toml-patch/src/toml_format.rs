@@ -72,8 +72,6 @@ pub struct TomlFormat {
     pub minimum_decimals: i64,
     /// Fractional-second digits every time is padded to (0).
     pub minimum_time_decimals: i64,
-    /// Reorders the existing document to the new value's key order (false).
-    pub update_order: bool,
     /// When inline tables go one member per line (`Auto`).
     pub multiline_table: MultilineContainerMode,
     /// When inline arrays go one element per line (`Auto`).
@@ -96,7 +94,6 @@ impl Default for TomlFormat {
             indent_width: 2,
             minimum_decimals: 0,
             minimum_time_decimals: 0,
-            update_order: false,
             multiline_table: MultilineContainerMode::Auto,
             multiline_array: MultilineContainerMode::Auto,
             escape_sequence_upper_case: true,
@@ -150,13 +147,12 @@ pub struct PartialTomlFormat {
     pub indent_width: Option<i64>,
     pub minimum_decimals: Option<i64>,
     pub minimum_time_decimals: Option<i64>,
-    pub update_order: Option<bool>,
     pub multiline_table: Option<MultilineContainerMode>,
     pub multiline_array: Option<MultilineContainerMode>,
     pub escape_sequence_upper_case: Option<bool>,
 }
 
-const PROPERTIES: [&str; 15] = [
+const PROPERTIES: [&str; 14] = [
     "newLine",
     "trailingNewline",
     "trailingComma",
@@ -168,7 +164,6 @@ const PROPERTIES: [&str; 15] = [
     "indentWidth",
     "minimumDecimals",
     "minimumTimeDecimals",
-    "updateOrder",
     "multilineTable",
     "multilineArray",
     "escapeSequenceUpperCase",
@@ -219,7 +214,6 @@ impl PartialTomlFormat {
             indent_width: int("indentWidth"),
             minimum_decimals: int("minimumDecimals"),
             minimum_time_decimals: int("minimumTimeDecimals"),
-            update_order: flag("updateOrder"),
             multiline_table: mode("multilineTable"),
             multiline_array: mode("multilineArray"),
             escape_sequence_upper_case: flag("escapeSequenceUpperCase"),
@@ -243,7 +237,6 @@ impl PartialTomlFormat {
             indent_width: if tabs { 1 } else { self.indent_width.unwrap_or(fallback.indent_width) },
             minimum_decimals: self.minimum_decimals.unwrap_or(fallback.minimum_decimals),
             minimum_time_decimals: self.minimum_time_decimals.unwrap_or(fallback.minimum_time_decimals),
-            update_order: self.update_order.unwrap_or(fallback.update_order),
             multiline_table: self.multiline_table.unwrap_or(fallback.multiline_table),
             multiline_array: self.multiline_array.unwrap_or(fallback.multiline_array),
             escape_sequence_upper_case: self.escape_sequence_upper_case.unwrap_or(fallback.escape_sequence_upper_case),
@@ -342,7 +335,7 @@ fn detect_bracket_spacing(text: &str, nodes: &[Node]) -> bool {
 }
 
 /// The first line feed decides.
-pub(crate) fn detect_newline(text: &str) -> NewLine {
+fn detect_newline(text: &str) -> NewLine {
     match text.find('\n') {
         Some(at) if text[..at].ends_with('\r') => NewLine::CrLf,
         _ => NewLine::Lf,

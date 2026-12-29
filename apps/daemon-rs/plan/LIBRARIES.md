@@ -141,8 +141,8 @@ The commit also carried other agents' pending lines in `Cargo.lock` and `plan/ex
 - Crate root: `parse`, `parse_json`, `parse_document`, `parse_all_documents`, `stringify`, `set_warning_handler`.
 - Modules (main types also re-exported at the root): `value` (`Value`, `Object`), `options` (one `Options` struct with the package defaults), `document` (`Document`: `create_node`, `to_js`, `to_string_with`), `node`, `tags` (`Tag`, `Schema`, `TagSpec`), `errors` (`YAMLError`), `directives`.
 
-**Tests:** `scripts/x test -p yaml-js`: 18 passed, 0 failed (10 API, 7 golden, 1 doctest).
-- 10,530 golden cases are checked in, covering values, output text, and error code, message and position.
+**Tests:** `scripts/x test -p yaml-js`: 16 passed, 0 failed (9 API, 6 golden, 1 doctest).
+- About 9,900 golden cases are checked in, covering values, output text, and error code, message and position.
 - The last local fuzz round was about 1.36M cases with 4 differences, all in the self-reference gap below. About 1,100 SKILL.md front matters on this host also matched; neither set is checked in.
 - To fuzz again: `TZ=UTC node tests/oracle/gen.mjs --fuzz N SEED DIR`, then run the tests with `YAML_JS_GOLDEN_DIR=DIR`.
 

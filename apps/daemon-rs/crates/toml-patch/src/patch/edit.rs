@@ -181,7 +181,6 @@ impl Patcher<'_> {
             self.replace_section(first, parent_key, existing, &container)?;
         } else if items_by_key(&doc, parent_key).iter().any(Node::is_kv) {
             self.extend_key_and_replace(first, parent_key, existing, &container)?;
-            self.eligible.insert(first.id);
         } else {
             let survivor =
                 doc.items().into_iter().find(|n| n != existing && n.is_section() && n.path()[..] == *parent_key);
@@ -189,7 +188,6 @@ impl Patcher<'_> {
                 Some(section) => {
                     insert(&doc, &section, first)?;
                     remove_member(&doc, &container, existing)?;
-                    self.eligible.insert(first.id);
                 }
                 None => self.replace_with_parent_section(first, parent_key, existing, &container)?,
             }
@@ -201,7 +199,6 @@ impl Patcher<'_> {
                 extend_section_key(entry, parent_key);
             }
             insert_at(&doc, &container, entry, container.index_of(previous).map_or(0, |i| i + 1))?;
-            self.eligible.insert(entry.id);
             previous = entry;
         }
         Ok(true)
@@ -242,10 +239,8 @@ impl Patcher<'_> {
                 None => insert(&doc, &section, first)?,
             }
             remove_member(&doc, &container, existing)?;
-            self.eligible.insert(section.id);
         } else if items_by_key(&doc, parent_key).iter().any(Node::is_kv) {
             self.extend_key_and_replace(first, parent_key, existing, &container)?;
-            self.eligible.insert(first.id);
         } else {
             self.replace_with_parent_section(first, parent_key, existing, &container)?;
         }
@@ -272,7 +267,6 @@ impl Patcher<'_> {
             extend_section_key(fresh, parent_key);
         }
         replace(&self.doc, container, existing, fresh)?;
-        self.eligible.insert(fresh.id);
         if parent_key.is_empty() {
             // Not inside the section before it.
             hoist_root_key_value(&self.doc, fresh)?;
@@ -292,7 +286,6 @@ impl Patcher<'_> {
         self.materialised.insert(table.id);
         insert_at(&self.doc, &table, row, 0)?;
         replace(&self.doc, container, existing, &table)?;
-        self.eligible.insert(table.id);
         Ok(())
     }
 }

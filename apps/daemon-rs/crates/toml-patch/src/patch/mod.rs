@@ -10,16 +10,16 @@ mod remove;
 mod structural;
 
 use crate::comment_alignment::normalize_inline_comment_alignment;
-use crate::cst::{Node, NodeSet};
+use crate::cst::Node;
 use crate::cst_source::{ParentLinks, attach_sources};
 use crate::decode_utf8::{UTF8_BOM, strip_leading_bom};
-use crate::diff::{Change, DiffOptions, diff};
+use crate::diff::{Change, diff};
 use crate::find_by_path::{Path, PathPart, try_find_by_path};
 use crate::js::warn;
 use crate::location::{Location, zero};
 use crate::parse_js::parse_js;
 use crate::parse_toml::Blocks;
-use crate::to_js::{ParseOptions, items_to_js};
+use crate::to_js::items_to_js;
 use crate::to_toml::{to_toml, to_toml_cursor};
 use crate::toml_format::{FormatArg, NewLine, TomlFormat};
 use crate::utils::{dates_equal, same_number};
@@ -29,7 +29,7 @@ use std::rc::Rc;
 
 /// Which options the caller spelled out, as opposed to those detected in the document.
 #[derive(Clone, Copy)]
-pub(crate) struct Explicit {
+struct Explicit {
     pub indent_width: bool,
     pub trailing_comma: bool,
 }
@@ -100,69 +100,32 @@ pub(crate) fn key_has_prefix(key: &[String], prefix: &[PathPart]) -> bool {
     key.len() >= prefix.len() && key.iter().zip(prefix).all(|(k, p)| p.as_key() == Some(k))
 }
 
-/// The root keys in the order asked for: generating the document hoists tables below plain keys, which a throwaway
-/// document without sections does not.
-fn apply_requested_root_key_order(
-    updated: &TomlTable,
-    updated_js: TomlTable,
-    format: &TomlFormat,
-) -> Result<TomlTable> {
-    let unhoisted = parse_js(updated, &derive(format, |f| f.inline_table_start = 0))?;
-    let order = items_to_js(&unhoisted.items(), &[], ParseOptions::default())?;
-    let mut reordered = TomlTable::new();
-    for key in order.keys().chain(updated_js.keys()) {
-        if let Some(value) = updated_js.get(key).filter(|_| !reordered.contains_key(key)) {
-            reordered.insert(key.clone(), value.clone());
-        }
-    }
-    Ok(reordered)
-}
-
 /// Must run inside a [`ParentLinks`] scope; `items` need their sources attached.
-pub(crate) fn patch_cst(
-    items: Vec<Node>,
-    updated: &TomlTable,
-    format: &TomlFormat,
-    explicit: Explicit,
-) -> Result<String> {
+fn patch_cst(items: Vec<Node>, updated: &TomlTable, format: &TomlFormat, explicit: Explicit) -> Result<String> {
     let mut end = zero();
     for item in &items {
         if (item.end().line, item.end().column) > (end.line, end.column) {
             end = item.end();
         }
     }
-    let options = ParseOptions::default();
-    let existing_js = items_to_js(&items, &[], options)?;
+    let existing_js = items_to_js(&items)?;
     let document = Node::document(Location { start: zero(), end }, items);
     document.root_indent_width.set(Some(format.indent_width));
 
     // Deeper sections would split nested inline tables off, and the diff would only see the empty parent.
     let diffing = derive(format, |f| f.inline_table_start = f.inline_table_start.min(1));
     let updated_document = parse_js(updated, &diffing)?;
-    let mut updated_js = items_to_js(&updated_document.items(), &[], options)?;
-    if format.update_order {
-        updated_js = apply_requested_root_key_order(updated, updated_js, &diffing)?;
-    } else if tables_equal(&existing_js, &updated_js)? {
+    let updated_js = items_to_js(&updated_document.items())?;
+    if tables_equal(&existing_js, &updated_js)? {
         return to_toml(&document.items(), format);
     }
-    let changes = diff(
-        &TomlValue::Table(existing_js),
-        &TomlValue::Table(updated_js.clone()),
-        &[],
-        DiffOptions { update_order: format.update_order, order_source: Some(updated) },
-    )?;
+    let changes = diff(&TomlValue::Table(existing_js), &TomlValue::Table(updated_js.clone()), &[], updated)?;
     let changes = reorder(coalesce_structural_replacements(&document, &updated_js, changes));
     if changes.is_empty() {
         return to_toml(&document.items(), format);
     }
 
-    // The nodes that were there before the patch: one it adds must not adopt the comments above it when keys are
-    // reordered, one that stands in for an old entry may.
-    let mut eligible = NodeSet::new();
-    walk(&document, &mut |node| {
-        eligible.insert(node.id);
-    });
-    apply::Patcher::new(document.clone(), updated_document, format, eligible, updated, explicit).run(&changes)?;
+    apply::Patcher::new(document.clone(), updated_document, format, updated, explicit).run(&changes)?;
     let toml = to_toml_cursor(&document.items(), format)?;
     Ok(normalize_inline_comment_alignment(&document, toml, format))
 }
@@ -241,7 +204,7 @@ fn reorder(mut changes: Vec<Change>) -> Vec<Change> {
                         None => break,
                     }
                 }
-                Change::Move(m) if m.key.is_none() => {
+                Change::Move(m) => {
                     if m.path == prefix {
                         break;
                     }

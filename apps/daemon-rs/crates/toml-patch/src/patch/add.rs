@@ -13,7 +13,7 @@ use crate::inline_layout::prepare_inserted_nested_inline_container;
 use crate::js::len16;
 use crate::location::span;
 use crate::parse_js::parse_js;
-use crate::to_js::{ParseOptions, items_to_js};
+use crate::to_js::items_to_js;
 use crate::value::ToTomlTable;
 use crate::writer::{
     InsertOptions, apply_bracket_spacing, apply_writes, enter_offset, insert, insert_with, per_line, shift_node_with,
@@ -89,7 +89,7 @@ impl Patcher<'_> {
             if item.is_kv() && item.v().is_inline_table() && self.aot_entry_uses_dotted_key(style_entry, &item.path()) {
                 for nested in item.v().items().iter().filter(|n| n.is_inline_item() && n.it().is_kv()) {
                     let nested = nested.it();
-                    let object = items_to_js(std::slice::from_ref(&nested), &[], ParseOptions::default())?;
+                    let object = items_to_js(std::slice::from_ref(&nested))?;
                     let value = match value_at(&object, &key_to_path(&nested.path())) {
                         Some(value) => regenerate_value(value, self.format)?,
                         None => None,

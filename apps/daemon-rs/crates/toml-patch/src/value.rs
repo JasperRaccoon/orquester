@@ -255,10 +255,6 @@ impl TomlValue {
             Self::Table(t) => Value::Object(t.to_json()?),
         })
     }
-    /// Any `Serialize` value as the plain data JS would hold.
-    pub fn from_serialize<T: serde::Serialize + ?Sized>(value: &T) -> Result<Self> {
-        Ok(serde_json::to_value(value)?.into())
-    }
     /// A plain object: no array, date or scalar.
     pub fn is_table(&self) -> bool {
         matches!(self, Self::Table(_))
@@ -279,10 +275,6 @@ impl TomlValue {
     pub fn as_array(&self) -> Option<&Vec<TomlValue>> {
         if let Self::Array(a) = self { Some(a) } else { None }
     }
-    /// The array to change, if it is one.
-    pub fn as_array_mut(&mut self) -> Option<&mut Vec<TomlValue>> {
-        if let Self::Array(a) = self { Some(a) } else { None }
-    }
     /// The text, if it is a string.
     pub fn as_str(&self) -> Option<&str> {
         if let Self::String(s) = self { Some(s) } else { None }
@@ -294,14 +286,6 @@ impl TomlValue {
     /// The number, if it is one; not a [`BigInt`].
     pub fn as_f64(&self) -> Option<f64> {
         if let Self::Number(n) = self { Some(*n) } else { None }
-    }
-    /// The number when it is an integer in the safe range.
-    pub fn as_i64(&self) -> Option<i64> {
-        self.as_f64().filter(|n| n.fract() == 0.0 && n.abs() <= MAX_SAFE_INTEGER).map(|n| n as i64)
-    }
-    /// The date, if it is one.
-    pub fn as_date(&self) -> Option<&TomlDate> {
-        if let Self::Date(d) = self { Some(d) } else { None }
     }
     /// `value[key]` of a table, `None` otherwise.
     pub fn get(&self, key: &str) -> Option<&TomlValue> {
