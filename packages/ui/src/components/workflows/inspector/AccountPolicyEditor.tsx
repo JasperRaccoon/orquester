@@ -11,7 +11,7 @@
  * written the way the engine reads it (`lib/workflows/inspector-usage.ts`).
  */
 
-import React, { useContext, useMemo, useState } from "react";
+import React, { useContext, useMemo } from "react";
 import { ArrowDown, ArrowUp, KeyRound } from "lucide-react";
 
 import { SYSTEM_ACCOUNT_ID, type AccountPolicy } from "@orquester/api";
