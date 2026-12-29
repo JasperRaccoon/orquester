@@ -206,19 +206,7 @@ export interface ChatLimitFailover {
 }
 
 /** The actions of {@link agentChatRoutes.usageLimit}. */
-export const USAGE_LIMIT_ACTIONS = ["auto-resume", "resume", "switch", "dismiss-failover"] as const;
-export type UsageLimitAction = (typeof USAGE_LIMIT_ACTIONS)[number];
-
-/** `POST …/usage-limit/auto-resume`: arm or cancel the automatic resume. */
-export interface UsageLimitAutoResumeRequest {
-  armed: boolean;
-}
-
-/** `POST …/usage-limit/resume`: send the continue message now. */
-export interface UsageLimitResumeRequest {
-  /** Client-minted; a retry with the same id never sends twice. */
-  commandId: string;
-}
+export type UsageLimitAction = "auto-resume" | "resume" | "switch" | "dismiss-failover";
 
 /**
  * `POST …/usage-limit/switch`: move the chat to another account of its family and continue.

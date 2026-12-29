@@ -266,34 +266,6 @@ rt::string_enum! {
     }
 }
 
-/// The actions of `agent_chat_routes::usage_limit`.
-pub const USAGE_LIMIT_ACTIONS: &[UsageLimitAction] = UsageLimitAction::ALL;
-
-/// `POST …/usage-limit/auto-resume`: arm or cancel the automatic resume.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct UsageLimitAutoResumeRequest {
-    pub armed: bool,
-}
-
-/// `POST …/usage-limit/resume`: send the continue message now.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct UsageLimitResumeRequest {
-    /// Client-minted; a retry with the same id never sends twice.
-    pub command_id: String,
-}
-
-/// `POST …/usage-limit/switch`: move the chat to another account of its family and continue. Without `account_id` the daemon
-/// picks the best account (the workflows' least-used selection).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct UsageLimitSwitchRequest {
-    pub command_id: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub account_id: Option<String>,
-}
-
 /// Every usage-limit action answers the chat's state after it.
 #[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
