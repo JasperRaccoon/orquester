@@ -1,5 +1,5 @@
-import { ACTIVE_SUBAGENT_STATUSES, anchorsCall, CALL_ROW_KINDS, commandDisplayDetail, compactionMarkerState, deriveAgentPanelModel, GOAL_ACTIVITY_KIND, GOAL_COMMAND_FAILED_ACTIVITY_KIND, GOAL_STATUS_ACTIVITY_KIND, isAgentOwnedActivity, isCompactionActivity, isHiddenGoalChange, isPlanImplementationMessage, parseGoalUpdatedPayload, reEmittedAssistantCopies, repairsReEmittedAssistantCopies, startedTurns, type RuntimeSubagent, type StartedTurn, type ThreadActivityItem, type ThreadItem, type ThreadSnapshotPayload } from "@orquester/api/agent-chat";
-import { capText, clipText, resultBytes } from "./result.ts";
+import { ACTIVE_SUBAGENT_STATUSES, agentCallOwnersOf, anchorsCall, CALL_ROW_KINDS, commandDisplayDetail, compactionMarkerState, deriveAgentPanelModel, GOAL_ACTIVITY_KIND, GOAL_COMMAND_FAILED_ACTIVITY_KIND, GOAL_STATUS_ACTIVITY_KIND, isAgentOwnedActivity, isCompactionActivity, isHiddenGoalChange, isPlanImplementationMessage, parseGoalUpdatedPayload, reEmittedAssistantCopies, repairsReEmittedAssistantCopies, startedTurns, type RuntimeSubagent, type StartedTurn, type ThreadActivityItem, type ThreadItem, type ThreadSnapshotPayload } from "@orquester/api/agent-chat";
+import { capText, clipText, fitJsonBytes, jsonBytes, resultBytes } from "./result.ts";
 
 type TranscriptInclude = "reasoning" | "tools" | "activity";
 export interface TranscriptEntry { turn: number | null; turnId: string | null; kind: "user" | "assistant" | "reasoning" | "tool" | "approval" | "question" | "subagent" | "plan" | "changes" | "compaction" | "error" | "warning" | "info"; createdAt: string; agentId?: string; text?: string;
@@ -212,26 +212,6 @@ function codePointBytes(cp: number): number {
   return cp < 0x10000 ? 3 : 4;
 }
 
-/** A string's size inside a JSON result — escaped, UTF-8, quotes excluded — counted, never serialised. */
-function jsonTextBytes(text: string): number {
-  let bytes = 0;
-  for (const ch of text) bytes += codePointBytes(ch.codePointAt(0)!);
-  return bytes;
-}
-
-/** The longest head of `text`, whole code points, whose JSON size is at most `budget` bytes. */
-function headWithin(text: string, budget: number): { head: string; bytes: number } {
-  let bytes = 0;
-  let end = 0;
-  for (const ch of text) {
-    const cost = codePointBytes(ch.codePointAt(0)!);
-    if (bytes + cost > budget) break;
-    bytes += cost;
-    end += ch.length;
-  }
-  return { head: text.slice(0, end), bytes };
-}
-
 /**
  * `text` without its shortest tail of whole code points whose JSON size is at least `need` bytes, and that size: one
  * pass from the end, over the lost tail only. A surrogate pair goes whole; a lone surrogate is one code point too (JSON
@@ -272,12 +252,12 @@ function cutRow(entry: TranscriptEntry, need: number): { row: TranscriptEntry; s
   const row: TranscriptEntry = { ...entry };
   const parts: Part[] = [];
   const text = (value: string, set: (text: string) => void): void => {
-    const bytes = jsonTextBytes(value);
+    const bytes = jsonBytes(value);
     parts.push({ bytes, cut: (want) => {
       if (bytes <= ELLIPSIS_BYTES) return 0; // the mark would cost what the cut saves
-      const kept = headWithin(value, Math.max(0, bytes - want - ELLIPSIS_BYTES));
-      set(`${kept.head}…`);
-      return bytes - kept.bytes - ELLIPSIS_BYTES;
+      const head = fitJsonBytes(value, Math.max(0, bytes - want - ELLIPSIS_BYTES)).text;
+      set(`${head}…`);
+      return bytes - jsonBytes(head) - ELLIPSIS_BYTES;
     } });
   };
   const list = <T>(items: readonly T[], marker: (from: number) => T, set: (kept: T[]) => void): void => {
@@ -421,7 +401,7 @@ function fitEntries(entries: readonly Sized<TranscriptEntry>[], allowance: numbe
     if (gone.has(i) || detail === undefined) continue;
     const kept = clipText(detail, SHED_DETAIL_CHARS);
     if (kept === detail) continue;
-    const saved = jsonTextBytes(detail) - jsonTextBytes(kept);
+    const saved = jsonBytes(detail) - jsonBytes(kept);
     rows[i] = { row: { ...r.row, tool: { ...r.row.tool!, detail: kept } }, bytes: r.bytes - saved };
     sum -= saved;
   }
@@ -447,8 +427,6 @@ export function transcriptRange(turnCount: number, turns: number, beforeTurn?: n
   return { start: Math.max(1, end - Math.max(1, Math.floor(turns)) + 1), end };
 }
 
-const CALL_LIFECYCLE_KINDS = new Set(["tool.started", "tool.updated", "tool.completed", "tool.denied"]);
-
 /**
  * The owner an older log's UNSTAMPED output chunk takes. Claude wrote a subagent's command and file-change output with
  * no agent id while every other row of the call carried one (fixture claude/07); the adapter stamps the chunk now, but
@@ -466,17 +444,8 @@ function unstampedChunkOwner(items: readonly ThreadItem[]): (item: ThreadItem) =
     if (item.kind !== "activity" || item.activityKind !== "tool.output" || isAgentOwnedActivity(item)) return undefined;
     const callId = str(asRecord(item.payload)?.toolUseId);
     if (!callId) return undefined;
-    if (!owners) {
-      owners = new Map();
-      for (const row of items) {
-        if (row.kind !== "activity" || !CALL_LIFECYCLE_KINDS.has(row.activityKind)) continue;
-        const p = asRecord(row.payload);
-        const call = str(p?.toolUseId);
-        const owner = nonBlank(row.agentId) ?? nonBlank(p?.agentId);
-        if (call && owner) owners.set(call, owner);
-      }
-    }
-    return owners.get(callId);
+    owners ??= agentCallOwnersOf(items);
+    return owners.get(callId.trim());
   };
 }
 
@@ -521,16 +490,9 @@ export function transcriptEntries(snap: ThreadSnapshotPayload, opts: TranscriptO
     const inheritedOwner = unstampedChunkOwner(snap.items);
     const ownerOf = (item: ThreadItem): string | undefined => item.agentId || inheritedOwner(item);
     const inScope = (item: ThreadItem): boolean => (opts.agentId ? ownerOf(item) === opts.agentId : !ownerOf(item) || isAgentAnchor(item));
-    // A call whose rows in the view are all turnless, ownerless and unclosed is no entry, as the GUI's timeline shows it
-    // none. The Claude normaliser writes no such rows any more — a woken parent's first message is held for the turn
-    // that opens, and the tail of a message whose turn ended rides that message's turn — but a log written before
-    // 2026-09-28 holds them: a parent call that started while no turn was open (the tail of an interrupted message;
-    // before the hold, every woken call) sent its start and any early input update turnless, and the next turn to open
-    // adopted it with one update on that turn. A rewind of that turn removes it with the rest, leaving the turnless
-    // rows as all there is of the call, which the GUI hides (the start as superseded, `startIsCallRow` in packages/ui
-    // entries.logic.ts; an update still in progress as a neutral row) — no running call, and a host's first load
-    // writes it no closer either. The calls a row of the view anchors — by its turn, its owner, or as the call's close
-    // (`anchorsCall`, the one rule in `@orquester/api`'s call-anchor.ts):
+    // A call whose rows in the view are all turnless, ownerless and unclosed is no entry, as in the GUI: logs written before
+    // 2026-09-28 can hold such rows once the turn that adopted the call is rewound. The calls a row of the view anchors
+    // (`anchorsCall`, the one rule, call-anchor.ts):
     const anchoredCalls = new Set<string>();
     for (const item of snap.items) {
       if (item.kind !== "activity" || !CALL_ROW_KINDS.has(item.activityKind) || !inScope(item)) continue;
@@ -752,7 +714,7 @@ export function transcriptEntries(snap: ThreadSnapshotPayload, opts: TranscriptO
   // whose field it must leave room for. Only a shed one keeps TRANSCRIPT_HINT_BYTES free, plus that sentence and the
   // space the caller joins the two with.
   const frame = (covered: [number, number] | null, olderTurns: number, truncated: boolean, subagentsTruncated: boolean): number => resultBytes(shaped([], [], covered, olderTurns, truncated, subagentsTruncated));
-  const said = unavailable ? jsonTextBytes(unavailable.hint) : 0;
+  const said = unavailable ? jsonBytes(unavailable.hint) : 0;
   const budget = opts.maxChars - TRANSCRIPT_HINT_BYTES - (unavailable ? said + 1 : 0);
   const sizedEntries = sized(entries);
   const sizedAgents = sized(agents);
@@ -765,12 +727,10 @@ export function transcriptEntries(snap: ThreadSnapshotPayload, opts: TranscriptO
   // ROSTER_SHARE of the room when it needs it; the entries get exactly what it leaves.
   const widest: [number, number] | null = turnCount > 0 ? [turnCount, turnCount] : null;
   const room = budget - frame(widest, turnCount, true, true);
-  let listed = fitRoster(sizedAgents, Math.max(Math.floor(room * ROSTER_SHARE), room - entryBytes));
+  let listed = fitRoster(sizedAgents, Math.floor(room * ROSTER_SHARE));
   const fitted = fitEntries(sizedEntries, budget - frame(widest, turnCount, true, listed.trimmed) - listed.bytes);
   // What the entries leave unused goes back to the roster: one more pass over that room. It can only re-add rows,
   // the last dropped first (live ones, newest first), since the entries never used more than the first pass left.
-  // The first pass's `room − E` term is kept as ruled but has been redundant since this pass: on a shed result it
-  // always trims the roster, so this pass still runs and finds the same rows. It spares nothing.
   if (listed.trimmed) listed = fitRoster(sizedAgents, room - fitted.bytes);
   return result(fitted.entries, listed.rows, true, listed.trimmed);
 }

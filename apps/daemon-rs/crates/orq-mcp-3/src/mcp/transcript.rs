@@ -3,11 +3,11 @@ use indexmap::{IndexMap, IndexSet};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     ACTIVE_SUBAGENT_STATUSES, AgentPanelPhaseState, AttachmentRef, CALL_ROW_KINDS, CheckpointFile, GOAL_ACTIVITY_KIND, GOAL_COMMAND_FAILED_ACTIVITY_KIND, GOAL_STATUS_ACTIVITY_KIND,
     RuntimeSubagent, RuntimeSubagentAgentKind, RuntimeSubagentKind, StartedTurn, ThreadActivityItem, ThreadActivityTone, ThreadItem, ThreadMessageKind,
-    ThreadMessageRole, ThreadSnapshotPayload, anchors_call, command_display_detail, compaction_marker_state, derive_agent_panel_model,
-    is_agent_owned_activity, is_compaction_activity, is_hidden_goal_change, is_plan_implementation_message, parse_goal_updated_payload,
+    ThreadMessageRole, ThreadSnapshotPayload, agent_call_owners_of, anchors_call, command_display_detail, compaction_marker_state,
+    derive_agent_panel_model, is_agent_owned_activity, is_compaction_activity, is_hidden_goal_change, is_plan_implementation_message, parse_goal_updated_payload,
     re_emitted_assistant_copies, repairs_re_emitted_assistant_copies, started_turns,
 };
-use orq_mcp_1::mcp::result::{cap_text, clip_text, result_bytes};
+use orq_mcp_1::mcp::result::{cap_text, clip_text, fit_json_bytes, json_bytes, result_bytes};
 use rt::json::{self, Map, Value};
 use rt::str16;
 use serde::ser::SerializeMap;
@@ -510,24 +510,6 @@ const fn code_point_bytes(c: char) -> i64 {
     }
 }
 
-/// A string's size inside a JSON result (escaped, UTF-8, quotes excluded), counted, never serialised.
-fn json_text_bytes(text: &str) -> i64 {
-    text.chars().map(code_point_bytes).sum()
-}
-
-/// The longest head of `text`, whole code points, whose JSON size is at most `budget` bytes; and that size.
-fn head_within(text: &str, budget: i64) -> (&str, i64) {
-    let mut bytes = 0;
-    for (end, c) in text.char_indices() {
-        let cost = code_point_bytes(c);
-        if bytes + cost > budget {
-            return (&text[..end], bytes);
-        }
-        bytes += cost;
-    }
-    (text, bytes)
-}
-
 /// [`cut_tail`]'s answer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CutTail<'a> {
@@ -586,8 +568,8 @@ fn cut_text(value: &str, bytes: i64, want: i64) -> Option<(String, i64)> {
     if bytes <= ELLIPSIS_BYTES {
         return None; // the mark would cost what the cut saves
     }
-    let (head, kept) = head_within(value, (bytes - want - ELLIPSIS_BYTES).max(0));
-    Some((format!("{head}…"), bytes - kept - ELLIPSIS_BYTES))
+    let head = fit_json_bytes(value, (bytes - want - ELLIPSIS_BYTES).max(0)).text;
+    Some((format!("{head}…"), bytes - json_bytes(head) - ELLIPSIS_BYTES))
 }
 
 /// A list's JSON, brackets excluded.
@@ -664,18 +646,18 @@ fn cut_part(row: &mut TranscriptEntry, part: Part, bytes: i64, want: i64) -> i64
 fn cut_row(entry: &TranscriptEntry, need: i64) -> Option<(TranscriptEntry, i64)> {
     let mut parts: Vec<(i64, Part)> = Vec::new();
     if let Some(text) = &entry.text {
-        parts.push((json_text_bytes(text), Part::Text));
+        parts.push((json_bytes(text), Part::Text));
     }
     if let Some(tool) = &entry.tool {
-        parts.push((json_text_bytes(&tool.title), Part::ToolTitle));
-        parts.extend(tool.command.iter().map(|command| (json_text_bytes(command), Part::ToolCommand)));
-        parts.extend(tool.detail.iter().map(|detail| (json_text_bytes(detail), Part::ToolDetail)));
+        parts.push((json_bytes(&tool.title), Part::ToolTitle));
+        parts.extend(tool.command.iter().map(|command| (json_bytes(command), Part::ToolCommand)));
+        parts.extend(tool.detail.iter().map(|detail| (json_bytes(detail), Part::ToolDetail)));
         parts.extend(tool.changed_files.iter().filter(|changed| !changed.is_empty()).map(|changed| (list_bytes(changed), Part::ToolChangedFiles)));
     }
     if let Some(title) = entry.subagent.as_ref().and_then(|subagent| json::non_empty(subagent.title.as_deref())) {
-        parts.push((json_text_bytes(title), Part::SubagentTitle));
+        parts.push((json_bytes(title), Part::SubagentTitle));
     }
-    parts.extend(entry.questions.iter().flatten().enumerate().map(|(i, question)| (json_text_bytes(question), Part::Question(i))));
+    parts.extend(entry.questions.iter().flatten().enumerate().map(|(i, question)| (json_bytes(question), Part::Question(i))));
     parts.extend(entry.files.iter().filter(|files| !files.is_empty()).map(|files| (list_bytes(files), Part::Files)));
     parts.extend(entry.attachments.iter().filter(|list| !list.is_empty()).map(|list| (list_bytes(list), Part::Attachments)));
     parts.sort_by(|a, b| b.0.cmp(&a.0));
@@ -725,13 +707,6 @@ pub struct SizedRow<'a, T> {
     pub row: &'a T,
     pub bytes: i64,
 }
-
-impl<T> Clone for SizedRow<'_, T> {
-    fn clone(&self) -> Self {
-        *self
-    }
-}
-impl<T> Copy for SizedRow<'_, T> {}
 
 /// Each row, measured.
 pub fn sized<T: Serialize>(rows: &[T]) -> Vec<SizedRow<'_, T>> {
@@ -842,7 +817,7 @@ fn fit_entries(entries: &[SizedRow<'_, TranscriptEntry>], allowance: i64) -> (Ve
         if kept == detail {
             continue;
         }
-        let saved = json_text_bytes(detail) - json_text_bytes(&kept);
+        let saved = json_bytes(detail) - json_bytes(&kept);
         if let Some(tool) = &mut row.to_mut().tool {
             tool.detail = Some(kept);
         }
@@ -895,18 +870,7 @@ fn unstamped_chunk_owner<'a>(items: &'a [ThreadItem]) -> impl Fn(&ThreadItem) ->
     move |item| {
         let chunk = item.as_activity().filter(|a| a.activity_kind == "tool.output" && !is_agent_owned_activity(a))?;
         let call_id = str_at(chunk.payload.as_object(), "toolUseId")?;
-        let owners = owners.get_or_init(|| {
-            let mut owners = HashMap::new();
-            for row in items.iter().filter_map(ThreadItem::as_activity).filter(|row| TOOL_KINDS.contains(&row.activity_kind.as_str())) {
-                let p = row.payload.as_object();
-                let owner = non_blank(row.agent_id.as_deref()).or_else(|| non_blank(str_at(p, "agentId")));
-                if let (Some(call), Some(owner)) = (str_at(p, "toolUseId"), owner) {
-                    owners.insert(call, owner);
-                }
-            }
-            owners
-        });
-        owners.get(call_id).copied()
+        owners.get_or_init(|| agent_call_owners_of(items)).get(str16::trim(call_id)).copied()
     }
 }
 
@@ -961,7 +925,7 @@ pub fn transcript_entries(snap: &ThreadSnapshotPayload, opts: TranscriptOptions<
     let frame = |covered: Option<(i64, i64)>, older_turns: i64, truncated: bool, subagents_truncated: bool| {
         result_bytes(&shaped(Vec::new(), Vec::new(), covered, older_turns, truncated, subagents_truncated))
     };
-    let said = opts.unavailable.map(|unavailable| json_text_bytes(&unavailable.hint));
+    let said = opts.unavailable.map(|unavailable| json_bytes(&unavailable.hint));
     let budget = opts.max_chars - TRANSCRIPT_HINT_BYTES - said.map_or(0, |said| said + 1);
     let sized_entries = sized(&entries);
     let sized_agents = sized(&agents);
@@ -976,12 +940,10 @@ pub fn transcript_entries(snap: &ThreadSnapshotPayload, opts: TranscriptOptions<
     // it needs it; the entries get exactly what it leaves.
     let widest = (turn_count > 0).then_some((turn_count, turn_count));
     let room = budget - frame(widest, turn_count, true, true);
-    let mut listed = fit_roster(&sized_agents, ((room as f64 * ROSTER_SHARE).floor() as i64).max(room - entry_bytes));
+    let mut listed = fit_roster(&sized_agents, (room as f64 * ROSTER_SHARE).floor() as i64);
     let (fitted, fitted_bytes) = fit_entries(&sized_entries, budget - frame(widest, turn_count, true, listed.trimmed) - listed.bytes);
     // What the entries leave unused goes back to the roster: one more pass over that room. It can only re-add rows, the last dropped
-    // first (live ones, newest first), since the entries never used more than the first pass left. The first pass's `room − E` term is
-    // kept as ruled but has been redundant since this pass: on a shed result it always trims the roster, so this pass still runs and
-    // finds the same rows. It spares nothing.
+    // first (live ones, newest first), since the entries never used more than the first pass left.
     if listed.trimmed {
         listed = fit_roster(&sized_agents, room - fitted_bytes);
     }
@@ -1037,14 +999,9 @@ fn build_entries(
         (Some(agent_id), owner) => owner == Some(agent_id),
         (None, owner) => owner.is_none() || is_agent_anchor(item),
     };
-    // A call whose rows in the view are all turnless, ownerless and unclosed is no entry, as the GUI's timeline shows it none. The
-    // Claude normaliser writes no such rows any more (a woken parent's first message is held for the turn that opens, and the tail of a
-    // message whose turn ended rides that message's turn), but a log written before 2026-09-28 holds them: a parent call that started
-    // while no turn was open (the tail of an interrupted message; before the hold, every woken call) sent its start and any early input
-    // update turnless, and the next turn to open adopted it with one update on that turn. A rewind of that turn removes it with the
-    // rest, leaving the turnless rows as all there is of the call, which the GUI hides (the start as superseded; an update still in
-    // progress as a neutral row): no running call, and a host's first load writes it no closer either. The calls a row of the view
-    // anchors, by its turn, its owner, or as the call's close (`anchors_call`, the one rule):
+    // A call whose rows in the view are all turnless, ownerless and unclosed is no entry, as in the GUI: logs written before 2026-09-28
+    // can hold such rows once the turn that adopted the call is rewound. The calls a row of the view anchors (`anchors_call`, the one
+    // rule):
     let mut anchored_calls: HashSet<&str> = HashSet::new();
     for item in &snap.items {
         let Some(a) = item.as_activity().filter(|a| CALL_ROW_KINDS.contains(&a.activity_kind.as_str())) else { continue };
