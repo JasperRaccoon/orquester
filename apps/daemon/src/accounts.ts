@@ -650,9 +650,17 @@ export class AccountsService {
     config.accounts = config.accounts.filter((a) => a.id !== id);
     const { token } = account;
     if (account.provider === "github" && token && !config.accounts.some((a) => a.token === token)) {
-      await this.forgetGhToken(token).catch((error) =>
-        console.warn(`Could not remove the gh login of git account ${id}: ${errText(error)}`)
-      );
+      try {
+        if (await this.forgetGhToken(token)) {
+          // gh is left without a github.com login: the newest other account that has one to give takes over.
+          const next = config.accounts.filter((a) => a.provider === "github" && a.token).at(-1);
+          if (next) {
+            await this.syncCliAuth(next);
+          }
+        }
+      } catch (error) {
+        console.warn(`Could not remove the gh login of git account ${id}: ${errText(error)}`);
+      }
     }
     await this.write(config);
   }
@@ -1389,18 +1397,18 @@ export class AccountsService {
     await writeFileAtomic(this.ghHostsPath(), stringifyYaml(hosts, { indent: 4, lineWidth: 0 }), 0o600, false);
   }
 
-  /** Take `token` out of gh's hosts.yml; another login gh knows for github.com becomes the active one. */
-  private async forgetGhToken(token: string): Promise<void> {
+  /** Take `token` out of gh's hosts.yml; another login gh knows for github.com becomes the active one. Resolves true when none is left. */
+  private async forgetGhToken(token: string): Promise<boolean> {
     const hosts = await this.readGhHosts();
     const entry = asRecord(hosts["github.com"]);
     if (!entry) {
-      return;
+      return false;
     }
     const known = Object.entries(asRecord(entry.users) ?? {});
     const users = known.filter(([, user]) => asRecord(user)?.oauth_token !== token);
     const active = entry.oauth_token === token;
     if (!active && users.length === known.length) {
-      return;
+      return false;
     }
     if (known.length > 0) {
       entry.users = Object.fromEntries(users);
@@ -1415,6 +1423,7 @@ export class AccountsService {
       }
     }
     await this.writeGhHosts(hosts);
+    return !hosts["github.com"];
   }
 
   /**

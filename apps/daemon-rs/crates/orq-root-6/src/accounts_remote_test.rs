@@ -672,6 +672,32 @@ async fn disconnecting_signs_gh_out_of_that_account_only() {
     assert_eq!(other.hosts_text(), foreign);
 }
 
+/// "disconnecting the GitHub account gh uses signs gh in as the newest other one with a token"
+#[rt::test]
+async fn disconnecting_the_account_gh_uses_signs_gh_in_as_the_newest_other_one() {
+    let world = AtHome::new();
+    let mut config: Value = serde_json::from_str(&std::fs::read_to_string(world.home.join("accounts.json")).unwrap()).unwrap();
+    let accounts = config["accounts"].as_array_mut().unwrap();
+    for (login, token) in [("older", Some("ghp_older")), ("newer", Some("ghp_newer")), ("keyonly", None)] {
+        let mut account = accounts[0].clone();
+        account["id"] = login.into();
+        account["login"] = login.into();
+        account["keyPath"] = world.home.join(&format!("keys/{login}")).into();
+        match token {
+            Some(token) => account["token"] = token.into(),
+            None => drop(account.as_object_mut().unwrap().shift_remove("token")),
+        }
+        accounts.push(account);
+    }
+    world.home.write("accounts.json", config.to_string());
+
+    world.bind().await;
+    world.service.remove("older", &[]).await.unwrap();
+    assert_eq!(world.hosts()["github.com"]["user"], "octocat", "gh keeps the login it uses");
+    world.disconnect().await;
+    assert_eq!(world.hosts(), json!({ "github.com": { "git_protocol": "ssh", "oauth_token": "ghp_newer", "user": "newer" } }));
+}
+
 /// "a hosts.yml gh could not read is left as it is"
 #[rt::test]
 async fn a_hosts_yml_gh_could_not_read_is_left_as_it_is() {

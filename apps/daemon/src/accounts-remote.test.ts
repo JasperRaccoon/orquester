@@ -576,6 +576,24 @@ test("disconnecting a GitHub account signs gh out of it, and only of it", async 
   assert.equal(await other.readHosts(), foreign);
 });
 
+test("disconnecting the GitHub account gh uses signs gh in as the newest other one with a token", async (t) => {
+  const { home, svc, readHosts } = await atHome(t);
+  const configPath = join(home, "accounts.json");
+  const config = JSON.parse(await readFile(configPath, "utf8"));
+  const [gh] = config.accounts;
+  const another = (login: string, token?: string) => ({ ...gh, id: login, login, keyPath: join(home, "keys", login), token });
+  config.accounts.push(another("older", "ghp_older"), another("newer", "ghp_newer"), another("keyonly"));
+  await writeFile(configPath, JSON.stringify(config));
+
+  await svc.bindWorkspace("gh", join(home, "ws"));
+  await svc.remove("older", []);
+  assert.equal(parseYaml(await readHosts())["github.com"].user, "octocat", "gh keeps the login it uses");
+  await svc.remove("gh", []);
+  assert.deepEqual(parseYaml(await readHosts()), {
+    "github.com": { git_protocol: "ssh", oauth_token: "ghp_newer", user: "newer" }
+  });
+});
+
 test("a hosts.yml gh could not read is left as it is", async (t) => {
   const { home, svc, writeHosts, readHosts } = await atHome(t);
   const warn = t.mock.method(console, "warn", () => {});

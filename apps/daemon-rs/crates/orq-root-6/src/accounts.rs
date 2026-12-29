@@ -679,9 +679,18 @@ impl AccountsService {
         if account.provider == StoredProviderId::Github
             && let Some(token) = truthy(&account.token)
             && !config.accounts.iter().any(|other| other.token.as_deref() == Some(token))
-            && let Err(error) = self.forget_gh_token(token).await
         {
-            rt::console::warn(&format!("Could not remove the gh login of git account {id}: {}", err_text(&error)));
+            match self.forget_gh_token(token).await {
+                Ok(true) => {
+                    // gh is left without a github.com login: the newest other account that has one to give takes over.
+                    let mut accounts = config.accounts.iter().rev();
+                    if let Some(next) = accounts.find(|other| other.provider == StoredProviderId::Github && truthy(&other.token).is_some()) {
+                        self.sync_cli_auth(next).await;
+                    }
+                }
+                Ok(false) => {}
+                Err(error) => rt::console::warn(&format!("Could not remove the gh login of git account {id}: {}", err_text(&error))),
+            }
         }
         self.write(&config).await
     }
@@ -1238,10 +1247,10 @@ impl AccountsService {
         let text = yaml_js::stringify(Value::Object(hosts), &yaml_js::Options { indent: 4, line_width: 0, ..Default::default() })?;
         write_file_atomic(&self.gh_hosts_path(), &text, 0o600, false, WriteFileAtomicOptions::default()).await
     }
-    /// Take `token` out of gh's hosts.yml; another login gh knows for github.com becomes the active one.
-    async fn forget_gh_token(&self, token: &str) -> Result<()> {
+    /// Take `token` out of gh's hosts.yml; another login gh knows for github.com becomes the active one. True when none is left.
+    async fn forget_gh_token(&self, token: &str) -> Result<bool> {
         let mut hosts = self.read_gh_hosts().await?;
-        let Some(entry) = record(&mut hosts, "github.com") else { return Ok(()) };
+        let Some(entry) = record(&mut hosts, "github.com") else { return Ok(false) };
         let active = entry.get("oauth_token").and_then(Value::as_str) == Some(token);
         let mut next = None;
         let mut forgotten = false;
@@ -1252,7 +1261,7 @@ impl AccountsService {
             next = users.iter().next().map(|(login, user)| (login.clone(), user.get("oauth_token").cloned()));
         }
         if !active && !forgotten {
-            return Ok(());
+            return Ok(false);
         }
         match next {
             _ if !active => {}
@@ -1267,7 +1276,9 @@ impl AccountsService {
                 hosts.shift_remove("github.com");
             }
         }
-        self.write_gh_hosts(hosts).await
+        let signed_out = !hosts.contains_key("github.com");
+        self.write_gh_hosts(hosts).await?;
+        Ok(signed_out)
     }
     /// git's `includeIf` condition for a workspace dir: case-insensitive `gitdir/i` on macOS/Windows (case-insensitive filesystems),
     /// case-sensitive `gitdir:` on Linux. Trailing slash = the dir and everything under it. `real` must already be realpath-resolved (git
