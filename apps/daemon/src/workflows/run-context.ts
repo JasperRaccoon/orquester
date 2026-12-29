@@ -1,6 +1,5 @@
 // Automated workflows — the engine's pure helpers: limits, per-type timeouts, output capping,
-// the run views that cross the wire, the live inputs
-// of a block, and a resumable wall-clock sleep.
+// the run views that cross the wire, and a resumable wall-clock sleep.
 
 import {
   WORKFLOW_LIMITS,
@@ -46,6 +45,17 @@ export class EngineStoppedError extends Error {
 }
 
 /**
+ * Thrown by `setWaitingOn` when `run.json` could not be written: the executor must NOT go on to its
+ * side effect, which a restart would not find. The block fails, and may be retried.
+ */
+export class WaitNotSavedError extends Error {
+  constructor(detail: string) {
+    super(`The block's progress could not be saved: ${detail}`);
+    this.name = "WaitNotSavedError";
+  }
+}
+
+/**
  * `runChild` cannot tell whether this attempt's child run exists (its record unreadable, or one still
  * being started): the block fails `interrupted` and is never retried — a child is never started twice.
  */
@@ -60,30 +70,18 @@ export class ChildRunUnknownError extends Error {
 // Limits
 // ---------------------------------------------------------------------------
 
-interface EngineLimits {
-  maxConcurrentRuns: number;
-  maxConcurrentAgentBlocks: number;
-  maxConcurrentProcesses: number;
-  maxSubWorkflowDepth: number;
-  maxOutputBytes: number;
-  inlineOutputPreviewBytes: number;
-  /** Minimum spacing of `workflowRun.updated` per run (≤ 4/s). */
-  eventIntervalMs: number;
-  /** How long an ending run waits for blocks that ignore their abort before finalizing anyway. */
-  endingGraceMs: number;
-  /** How many recent runs `fromNodeId` searches for upstream outputs. */
-  seedSearchRuns: number;
-}
-
-export const DEFAULT_ENGINE_LIMITS: EngineLimits = {
+export const DEFAULT_ENGINE_LIMITS = {
   maxConcurrentRuns: WORKFLOW_LIMITS.maxConcurrentRuns,
   maxConcurrentAgentBlocks: WORKFLOW_LIMITS.maxConcurrentAgentBlocks,
   maxConcurrentProcesses: WORKFLOW_LIMITS.maxConcurrentProcesses,
   maxSubWorkflowDepth: WORKFLOW_LIMITS.maxSubWorkflowDepth,
   maxOutputBytes: WORKFLOW_LIMITS.maxOutputBytes,
   inlineOutputPreviewBytes: WORKFLOW_LIMITS.inlineOutputPreviewBytes,
+  /** Minimum spacing of `workflowRun.updated` per run (≤ 4/s). */
   eventIntervalMs: 250,
+  /** How long an ending run waits for blocks that ignore their abort before finalizing anyway. */
   endingGraceMs: 30_000,
+  /** How many recent runs `fromNodeId` searches for upstream outputs. */
   seedSearchRuns: 20
 };
 

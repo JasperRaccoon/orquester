@@ -247,11 +247,6 @@ impl WorkflowReferenceIndex {
         }))
     }
 
-    /// Moves with every change.
-    pub fn version(&self) -> i64 {
-        self.0.borrow().version
-    }
-
     /// Start over from the store's state.
     pub fn rebuild(&self, source: ReferenceIndexSource<'_>) {
         let state = &mut *self.0.borrow_mut();
@@ -299,12 +294,6 @@ impl WorkflowReferenceIndex {
     /// Every workflow that runs `id` as a sub-workflow, directly or through others.
     pub fn callers(&self, id: &str) -> CallersAnswer {
         self.0.borrow().callers(id)
-    }
-
-    /// The callers' ids, sorted and joined by "," ("" for none); `None` when unknown. What a precondition compares.
-    pub fn callers_key(&self, id: &str) -> Option<String> {
-        let callers = self.callers(id).callers?;
-        Some(callers_key(&callers.iter().map(|caller| caller.workflow_id.as_str()).collect::<Vec<_>>()))
     }
 
     /// Every stored workflow whose agent blocks use `prompt_id`, with those blocks; `unknown_reason` when it may be more.

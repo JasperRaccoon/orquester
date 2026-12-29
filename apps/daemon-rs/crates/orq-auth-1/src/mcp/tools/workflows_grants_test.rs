@@ -99,7 +99,9 @@ impl Backend {
     /// The daemon's `expectCallers` precondition (409 CALLERS_CHANGED).
     fn callers_changed(&self, id: &str, expected: Option<Vec<String>>) -> Option<DaemonResponse> {
         let expected = callers_key(&expected?);
-        (self.index().callers_key(id) != Some(expected)).then(|| refusal(409, "CALLERS_CHANGED", "Callers changed"))
+        let callers = self.index().callers(id).callers.unwrap();
+        let now = callers_key(&callers.iter().map(|caller| caller.workflow_id.as_str()).collect::<Vec<_>>());
+        (now != expected).then(|| refusal(409, "CALLERS_CHANGED", "Callers changed"))
     }
     /// As the engine does: the sub-workflows are frozen as the run starts (their revisions on the wire).
     fn freeze(&self, id: &str, frozen: &mut Map<String, Value>) {

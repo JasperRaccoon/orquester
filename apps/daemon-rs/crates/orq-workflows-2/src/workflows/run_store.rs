@@ -589,12 +589,6 @@ impl FileRunStore {
     pub async fn delete_for_workflow(&self, workflow_id: &str, keep: Option<&IndexSet<String>>) -> Result<()> {
         let runs = self.0.by_workflow.borrow().get(workflow_id).cloned().unwrap_or_default();
         self.delete_runs(runs.iter().map(|run| run.id.clone()).filter(|id| !keep.is_some_and(|keep| keep.contains(id))).collect()).await;
-        {
-            let mut by_workflow = self.0.by_workflow.borrow_mut();
-            if by_workflow.get(workflow_id).is_none_or(Vec::is_empty) {
-                by_workflow.shift_remove(workflow_id);
-            }
-        }
         self.0.persist_index().detach();
         Ok(())
     }

@@ -1,7 +1,7 @@
 //! Port of apps/daemon/src/workflows/run-context.ts
 //!
-//! The engine's pure helpers: limits, per-type timeouts, output capping, the run views that cross the wire, the live inputs of a block, and a
-//! resumable wall-clock sleep.
+//! The engine's pure helpers: limits, per-type timeouts, output capping, the run views that cross the wire, and a resumable wall-clock
+//! sleep.
 use indexmap::IndexMap;
 use orq_api_5::api_pkg::{
     WORKFLOW_LIMITS, WorkflowBlockRun, WorkflowBlockStatus, WorkflowErrorCode, WorkflowInputError, WorkflowNode, WorkflowProblem, WorkflowRun,
@@ -71,6 +71,21 @@ impl ErrorClass for EngineStoppedError {
     }
     fn message(&self) -> String {
         "The workflow engine stopped; this block resumes after the restart.".into()
+    }
+}
+
+/// `set_waiting_on`'s error when `run.json` could not be written: the executor must NOT go on to its side effect, which a restart would not find.
+/// The block fails, and may be retried.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WaitNotSavedError {
+    pub detail: String,
+}
+impl ErrorClass for WaitNotSavedError {
+    fn name(&self) -> Cow<'static, str> {
+        "WaitNotSavedError".into()
+    }
+    fn message(&self) -> String {
+        format!("The block's progress could not be saved: {}", self.detail)
     }
 }
 

@@ -60,7 +60,8 @@ function workflowBackend(api: FakeDaemonApi) {
     if (expected === undefined) return null;
     const index = new WorkflowReferenceIndex();
     index.rebuild({ workflows: [...store.values()] });
-    return index.callersKey(id) === callersKey(expected) ? null : { status: 409, body: { error: { code: "CALLERS_CHANGED", message: "Callers changed" } } };
+    const now = index.callers(id).callers!.map((caller) => caller.workflowId);
+    return callersKey(now) === callersKey(expected) ? null : { status: 409, body: { error: { code: "CALLERS_CHANGED", message: "Callers changed" } } };
   };
   const serve = (id: string) => {
     api.on("GET", `/api/workflows/${id}`, () => (store.has(id) ? { status: 200, body: { workflow: store.get(id), problems: [] } } : notFound));
