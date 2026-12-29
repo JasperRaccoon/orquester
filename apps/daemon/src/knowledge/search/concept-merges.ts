@@ -587,14 +587,14 @@ export async function planConceptMerges(input: ConceptMergePlanInput): Promise<{
     parent.set(concept.id, concept.id);
     members.set(concept.id, [concept.id]);
   }
-  // A concept by type and name (null: two concepts share it), for checked pairs and undone merges whose ids are gone.
-  const byName = new Map<string, string | null>();
+  // Concepts by type and name, for checked pairs and undone merges whose ids are gone.
+  const byName = new Map<string, string[]>();
   for (const concept of input.concepts) {
     const key = nameKey(concept.type, concept.name);
-    byName.set(key, byName.has(key) ? null : concept.id);
+    byName.set(key, [...(byName.get(key) ?? []), concept.id]);
   }
-  const current = (id: string, type: string | undefined, name: string | undefined): string | undefined =>
-    byId.has(id) ? id : type !== undefined && name !== undefined ? (byName.get(nameKey(type, name)) ?? undefined) : undefined;
+  const current = (id: string, type: string | undefined, name: string | undefined): readonly string[] =>
+    byId.has(id) ? [id] : type !== undefined && name !== undefined ? (byName.get(nameKey(type, name)) ?? []) : [];
   // An undone merge without names (an older build's) takes them from its concepts' checks.
   const checkedNames = new Map<string, string>();
   for (const { a, b, nameA, nameB } of input.checked ?? []) {
@@ -603,13 +603,14 @@ export async function planConceptMerges(input: ConceptMergePlanInput): Promise<{
   }
   const forbidden = new Map<string, Set<string>>();
   for (const rejection of input.rejected) {
-    const concepts = rejection.concepts.flatMap((id, i) => current(id, rejection.type, rejection.names?.[i] || checkedNames.get(id)) ?? []);
-    for (const a of concepts) {
-      for (const b of concepts) {
-        if (a === b) continue;
+    // Every concept of a shared name stands for it: the undone concepts may be two spellings of one name.
+    const concepts = rejection.concepts.map((id, i) => current(id, rejection.type, rejection.names?.[i] || checkedNames.get(id)));
+    for (const [i, own] of concepts.entries()) {
+      const others = concepts.filter((_, j) => j !== i).flat();
+      for (const a of own) {
         let set = forbidden.get(a);
         if (!set) forbidden.set(a, (set = new Set()));
-        set.add(b);
+        for (const b of others) if (a !== b) set.add(b);
       }
     }
   }
@@ -667,10 +668,12 @@ export async function planConceptMerges(input: ConceptMergePlanInput): Promise<{
   }
   const keepOf = new Map<string, string>();
   for (const pair of input.checked ?? []) {
-    const idA = current(pair.a, pair.type, pair.nameA);
-    const idB = current(pair.b, pair.type, pair.nameB);
-    const a = idA !== undefined ? byId.get(idA) : undefined;
-    const b = idB !== undefined ? byId.get(idB) : undefined;
+    const idsA = current(pair.a, pair.type, pair.nameA);
+    const idsB = current(pair.b, pair.type, pair.nameB);
+    // A name two concepts share says neither.
+    if (idsA.length !== 1 || idsB.length !== 1) continue;
+    const a = byId.get(idsA[0]!);
+    const b = byId.get(idsB[0]!);
     if (!a || !b || a.id === b.id || a.type !== b.type) continue;
     const joined = union(a.id, b.id, pair.similarity, true);
     if (joined || find(a.id) === find(b.id)) {

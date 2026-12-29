@@ -648,11 +648,11 @@ struct MergeGroups<'a> {
     forbidden: HashMap<&'a str, HashSet<&'a str>>,
 }
 impl<'a> MergeGroups<'a> {
-    /// `current`: the concept an id, or else a type and name, stands for.
+    /// `current`: the concepts an id, or else a type and name, stands for.
     fn new(
         input: &'a ConceptMergePlanInput,
         by_id: &'a IndexMap<&'a str, &'a PlanConcept>,
-        current: impl Fn(&str, Option<&str>, Option<&str>) -> Option<&'a PlanConcept>,
+        current: impl Fn(&str, Option<&str>, Option<&str>) -> Vec<&'a PlanConcept>,
     ) -> Self {
         // An undone merge without names (an older build's) takes them from its concepts' checks.
         let mut checked_names: HashMap<&str, &str> = HashMap::new();
@@ -662,14 +662,16 @@ impl<'a> MergeGroups<'a> {
         }
         let mut forbidden: HashMap<&str, HashSet<&str>> = HashMap::new();
         for rejection in &input.rejected {
-            let concepts = rejection.concepts.iter().enumerate().filter_map(|(i, id)| {
+            // Every concept of a shared name stands for it: the undone concepts may be two spellings of one name.
+            let concepts = rejection.concepts.iter().enumerate().map(|(i, id)| {
                 let own = rejection.names.as_ref().and_then(|names| names.get(i)).map(String::as_str).filter(|name| !name.is_empty());
                 current(id, Some(&rejection.r#type), own.or_else(|| checked_names.get(id.as_str()).copied()))
             });
-            let concepts: Vec<&str> = concepts.map(|concept| concept.id.as_str()).collect();
-            for a in &concepts {
-                for b in concepts.iter().filter(|b| a != *b) {
-                    forbidden.entry(a).or_default().insert(b);
+            let concepts: Vec<Vec<&PlanConcept>> = concepts.collect();
+            for (i, own) in concepts.iter().enumerate() {
+                let others = concepts.iter().enumerate().filter(|(j, _)| *j != i).flat_map(|(_, others)| others);
+                for (a, b) in own.iter().flat_map(|a| others.clone().map(move |b| (a, b))).filter(|(a, b)| a.id != b.id) {
+                    forbidden.entry(&a.id).or_default().insert(&b.id);
                 }
             }
         }
@@ -745,15 +747,19 @@ impl<'a> MergeGroups<'a> {
 pub async fn plan_concept_merges(input: ConceptMergePlanInput) -> ConceptMergePlan {
     let input = &input;
     let by_id: IndexMap<&str, &PlanConcept> = input.concepts.iter().map(|concept| (concept.id.as_str(), concept)).collect();
-    // A concept by type and name (None: two concepts share it), for checked pairs and undone merges whose ids are gone.
-    let mut by_name: HashMap<String, Option<&str>> = HashMap::new();
+    // Concepts by type and name, for checked pairs and undone merges whose ids are gone.
+    let mut by_name: HashMap<String, Vec<&PlanConcept>> = HashMap::new();
     if !input.checked.is_empty() || !input.rejected.is_empty() {
         for concept in &input.concepts {
-            by_name.entry(name_key(&concept.r#type, &concept.name)).and_modify(|id| *id = None).or_insert(Some(&concept.id));
+            by_name.entry(name_key(&concept.r#type, &concept.name)).or_default().push(concept);
         }
     }
-    let current = |id: &str, r#type: Option<&str>, name: Option<&str>| -> Option<&PlanConcept> {
-        by_id.get(id).or_else(|| by_id.get((*by_name.get(&name_key(r#type?, name?))?)?)).copied()
+    let current = |id: &str, r#type: Option<&str>, name: Option<&str>| -> Vec<&PlanConcept> {
+        match (by_id.get(id), r#type.zip(name)) {
+            (Some(concept), _) => vec![*concept],
+            (None, Some((r#type, name))) => by_name.get(&name_key(r#type, name)).cloned().unwrap_or_default(),
+            (None, None) => vec![],
+        }
     };
     let mut groups = MergeGroups::new(input, &by_id, &current);
 
@@ -802,7 +808,8 @@ pub async fn plan_concept_merges(input: ConceptMergePlanInput) -> ConceptMergePl
     for pair in &input.checked {
         let r#type = pair.r#type.as_deref();
         let (a, b) = (current(&pair.a, r#type, pair.name_a.as_deref()), current(&pair.b, r#type, pair.name_b.as_deref()));
-        let (Some(a), Some(b)) = (a, b) else { continue };
+        // A name two concepts share says neither.
+        let ([a], [b]) = (&a[..], &b[..]) else { continue };
         if a.id == b.id || a.r#type != b.r#type {
             continue;
         }

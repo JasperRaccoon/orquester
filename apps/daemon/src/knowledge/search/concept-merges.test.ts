@@ -178,17 +178,19 @@ test("a pair a check confirmed is merged again after myKG renamed its concepts, 
 });
 
 test("an undone merge stays undone after myKG renamed its concepts' ids, checked pair or not", async () => {
-  const concepts = [c("tactic-go-to-market", "Go to market"), c("tactic-launch-plan", "Launch plan"), c("tactic-trial-new", "Card-required trial"), c("tactic-trials-new", "Card-required trials")];
-  const vectors = new Map(concepts.map((concept, i) => [concept.id, around(i < 2 ? 0.1 + i : 1, 2)]));
+  const concepts = [c("tactic-go-to-market", "Go to market"), c("tactic-launch-plan", "Launch plan"), c("tactic-trial-new", "Card-required trial"), c("tactic-trials-new", "Card-required trials"), c("tactic-cold-e-mail", "Cold e-mail"), c("tactic-cold-email-2", "Cold E-mail")];
+  const vectors = new Map(concepts.map((concept, i) => [concept.id, i < 4 ? around(i < 2 ? 0.1 + i : 1, 2) : around(0, 4)]));
   const checked = [{ a: "tactic-gotomarket", b: "tactic-launchplan", similarity: 0.9, keep: null, type: "Tactic", nameA: "Go-to-market", nameB: "Launch plan" }];
   const rejected: KnowledgeConceptMergeRejection[] = [
     // Undone by a build that stored no names: they come from the pair's check.
     { id: "cm_checked", type: "Tactic", concepts: ["tactic-gotomarket", "tactic-launchplan"], rejectedAt: "t" },
-    { id: "cm_rule", type: "Tactic", concepts: ["tactic-trial", "tactic-trials"], names: ["Card-required trial", "Card-required trials"], rejectedAt: "t" }
+    { id: "cm_rule", type: "Tactic", concepts: ["tactic-trial", "tactic-trials"], names: ["Card-required trial", "Card-required trials"], rejectedAt: "t" },
+    // Two spellings of one name: each new concept answers to both.
+    { id: "cm_spelling", type: "Tactic", concepts: ["tactic-e", "tactic-e-2"], names: ["Cold e-mail", "Cold E-mail"], rejectedAt: "t" }
   ];
   const plan = async (undone: KnowledgeConceptMergeRejection[]) =>
     (await planConceptMerges({ concepts, vectors, thresholds: BARS, existing: [], rejected: undone, checked, now: "now", pause: noPause })).merges;
-  assert.equal((await plan([])).length, 2);
+  assert.equal((await plan([])).length, 3);
   assert.deepEqual(await plan(rejected), []);
 });
 

@@ -253,8 +253,10 @@ async fn an_undone_merge_stays_undone_under_new_ids() {
         c("tactic-launch-plan", "Launch plan", 1),
         c("tactic-trial-new", "Card-required trial", 1),
         c("tactic-trials-new", "Card-required trials", 1),
+        c("tactic-cold-e-mail", "Cold e-mail", 1),
+        c("tactic-cold-email-2", "Cold E-mail", 1),
     ];
-    let vectors = [around(0.1, 2), around(0.1, 3), around(1.0, 2), around(1.0, 2)];
+    let vectors = [around(0.1, 2), around(0.1, 3), around(1.0, 2), around(1.0, 2), around(0.0, 4), around(0.0, 4)];
     let undone = |id: &str, concepts: &[&str], names: Option<Vec<String>>| KnowledgeConceptMergeRejection {
         id: id.into(),
         r#type: "Tactic".into(),
@@ -284,8 +286,10 @@ async fn an_undone_merge_stays_undone_under_new_ids() {
         // Undone by a build that stored no names: they come from the pair's check.
         undone("cm_checked", &["tactic-gotomarket", "tactic-launchplan"], None),
         undone("cm_rule", &["tactic-trial", "tactic-trials"], Some(strings(["Card-required trial", "Card-required trials"]))),
+        // Two spellings of one name: each new concept answers to both.
+        undone("cm_spelling", &["tactic-e", "tactic-e-2"], Some(strings(["Cold e-mail", "Cold E-mail"]))),
     ];
-    assert_eq!(plan_concept_merges(input.clone()).await.merges.len(), 2);
+    assert_eq!(plan_concept_merges(input.clone()).await.merges.len(), 3);
     assert_eq!(plan_concept_merges(ConceptMergePlanInput { rejected, ..input }).await.merges, []);
 }
 
