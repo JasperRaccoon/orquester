@@ -62,7 +62,7 @@ async fn an_external_client_and_the_gui_read_the_same_world_and_a_reply_comes_ba
     let listed = out(&w.external("list_sessions", json!({})).await.unwrap());
     assert!(rt::json::stringify(&listed).contains("asker"), "{listed}");
     let workspaces = w.user("/api/workspaces").await.unwrap();
-    assert_eq!((workspaces.status, &workspaces.body[1]["gitAccount"]["login"]), (200, &json!("acme-bot")));
+    assert_eq!((workspaces.status, &workspaces.body[1]["gitAccountId"]), (200, &json!("acct-acme")));
     let projects = w.user("/api/workspaces/jaspersito/projects").await.unwrap().body;
     assert_eq!(projects[1]["repoId"], "github.com/jaspersito/orquester");
     let missing = w.user("/api/workspaces/nope/projects").await.unwrap();

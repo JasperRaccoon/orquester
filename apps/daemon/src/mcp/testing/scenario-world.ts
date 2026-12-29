@@ -665,14 +665,9 @@ export async function scenarioWorld(seed: WorkspaceSeed): Promise<ScenarioWorld>
   // Workspace and git-account listings (the daemon reads them from workspaces.json and accounts.json).
   const accounts: AccountSummary[] = [gitAccount("acct-jasper", "JasperDev (GitHub)", "jasperdev"), gitAccount("acct-acme", "Acme Bot (GitHub)", "acme-bot")];
   const workspaces = (): WorkspaceSummary[] =>
-    Object.keys(seed.projects).map((name) => {
-      const id = seed.gitAccounts?.[name] ?? null;
-      const account = accounts.find((row) => row.id === id);
-      return {
-        name, path: join(workspacesDir, name), projectCount: seed.projects[name]!.length, gitAccountId: id,
-        gitAccount: account ? { label: account.label, login: account.login, provider: account.provider } : null, isArchived: false
-      };
-    });
+    Object.keys(seed.projects).map((name) => ({
+      name, path: join(workspacesDir, name), projectCount: seed.projects[name]!.length, gitAccountId: seed.gitAccounts?.[name] ?? null, isArchived: false
+    }));
   const registry = {
     shells: [], ides: [], fileExplorers: [], browsers: [],
     agents: (["claude", "codex", "grok", "opencode"] as const).map((id) => ({ id, kind: "agent", name: AGENT_NAMES[id], bin: [id], enabled: true, installState: "idle", chat: { adapter: id } }))

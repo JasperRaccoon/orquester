@@ -1089,14 +1089,10 @@ impl Listings {
         [git_account("acct-jasper", "JasperDev (GitHub)", "jasperdev"), git_account("acct-acme", "Acme Bot (GitHub)", "acme-bot")]
     }
     fn workspaces(&self) -> Value {
-        let accounts = Self::accounts();
         let row = |(name, projects): (&String, &Vec<String>)| {
-            let id = self.seed.git_accounts.get(name);
-            let account = accounts.iter().find(|row| id.is_some_and(|id| row["id"] == **id));
             json!({
-                "name": name, "path": join(&[&self.workspaces_dir, name]), "projectCount": projects.len(), "gitAccountId": id,
-                "gitAccount": account.map(|account| json!({ "label": account["label"], "login": account["login"], "provider": account["provider"] })),
-                "isArchived": false,
+                "name": name, "path": join(&[&self.workspaces_dir, name]), "projectCount": projects.len(),
+                "gitAccountId": self.seed.git_accounts.get(name), "isArchived": false,
             })
         };
         self.seed.projects.iter().map(row).collect()

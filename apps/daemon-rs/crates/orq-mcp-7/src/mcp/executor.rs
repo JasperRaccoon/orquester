@@ -203,8 +203,7 @@ async fn git_account_labels(api: &Rc<dyn DaemonApi>) -> HashMap<String, String> 
     let by_id: HashMap<&str, &str> =
         accounts.iter().filter_map(|account| Some((json::get_str(account, &["id"])?, json::get_str(account, &["label"])?))).collect();
     for workspace in rows {
-        let label = json::get_str(workspace, &["gitAccount", "label"])
-            .or_else(|| by_id.get(json::non_empty(json::get_str(workspace, &["gitAccountId"]))?).copied());
+        let label = json::non_empty(json::get_str(workspace, &["gitAccountId"])).and_then(|id| by_id.get(id).copied());
         if let (Some(name), Some(label)) = (json::get_str(workspace, &["name"]), json::non_empty(label)) {
             labels.insert(name.to_owned(), label.to_owned());
         }

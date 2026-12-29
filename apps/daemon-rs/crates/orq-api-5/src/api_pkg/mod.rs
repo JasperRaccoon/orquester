@@ -144,12 +144,6 @@ pub struct WorkspaceSummary {
     /// UI resolves the id to a label from its accounts store; this contract carries only the id.
     #[serde(with = "rt::serde_ext::double_option", skip_serializing_if = "Option::is_none")]
     pub git_account_id: Option<Option<String>>,
-    /// The bound git account's public identity: label, login, provider: never a key, key
-    /// path or token. `null` with no binding (or an account that no longer exists); absent from daemons that predate the
-    /// field. Filled by joining `gitAccountId` with the accounts store (`/api/accounts`); `list_projects` does the
-    /// join.
-    #[serde(with = "rt::serde_ext::double_option", skip_serializing_if = "Option::is_none")]
-    pub git_account: Option<Option<WorkspaceGitAccount>>,
     /// ISO creation timestamp from workspaces.json, when present.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub created_at: Option<String>,

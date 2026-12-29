@@ -182,20 +182,13 @@ export interface WorkspaceSummary {
    * to a label from its accounts store; this contract carries only the id.
    */
   gitAccountId?: string | null;
-  /**
-   * The bound git account's public identity: label, login,
-   * provider — never a key, key path or token. `null` with no binding (or an account that no
-   * longer exists); absent from daemons that predate the field. Filled by joining `gitAccountId`
-   * with the accounts store (`/api/accounts`); `list_projects` does the join.
-   */
-  gitAccount?: WorkspaceGitAccount | null;
   /** ISO creation timestamp from workspaces.json, when present. */
   createdAt?: string;
   /** Hidden from the sidebar lists (workspaces.json flag). Absent = false. */
   isArchived?: boolean;
 }
 
-/** A workspace's git identity as tools and lists may show it. */
+/** A workspace's git identity as tools and lists may show it: never a key, key path or token. */
 export interface WorkspaceGitAccount {
   label: string;
   login: string;

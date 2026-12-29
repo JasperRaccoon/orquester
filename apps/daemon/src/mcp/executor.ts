@@ -177,7 +177,7 @@ async function gitAccountLabels(api: DaemonApi): Promise<Map<string, string>> {
       accounts.status < 400 && Array.isArray(accounts.body) ? (accounts.body as AccountSummary[]).map((account) => [account.id, account.label]) : []
     );
     for (const workspace of workspaces.body as WorkspaceSummary[]) {
-      const label = workspace.gitAccount?.label ?? (workspace.gitAccountId ? byId.get(workspace.gitAccountId) : undefined);
+      const label = workspace.gitAccountId ? byId.get(workspace.gitAccountId) : undefined;
       if (label) labels.set(workspace.name, label);
     }
   } catch {
