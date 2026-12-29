@@ -1992,6 +1992,33 @@ describe("orchestrator — a thread file that could not be read", () => {
       await next.stop();
     });
   }
+
+  it("resumes from the binding once binding.json can be read", async (t) => {
+    const rootDir = await mkdtemp(join(tmpdir(), "orq-unreadable-"));
+    t.after(() => rm(rootDir, { recursive: true, force: true }));
+    const openHost = () => {
+      const store = createThreadStore({ rootDir });
+      t.after(() => store.close());
+      return createTestHost({ store });
+    };
+    const first = openHost();
+    const threadId = await first.createThread();
+    await first.store.upsertSessionBinding({ threadId, adapter: "claude", patch: { resumeCursor: { cursor: "stored" } } });
+    await first.stop();
+
+    const filePath = join(rootDir, "threads", threadId, "binding.json");
+    await rename(filePath, `${filePath}.aside`);
+    await mkdir(filePath);
+    const next = openHost();
+    await next.orchestrator.readThread(threadId);
+    await rmdir(filePath);
+    await rename(`${filePath}.aside`, filePath);
+
+    await next.orchestrator.command(threadId, "turn", { commandId: cmd(), input: "go on" });
+    await next.settle();
+    assert.deepEqual(next.adapter.lastStart?.resumeCursor, { cursor: "stored" });
+    await next.stop();
+  });
 });
 
 describe("orchestrator — readiness gate", () => {

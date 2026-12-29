@@ -587,6 +587,8 @@ interface ThreadRuntime {
    * cursor is the fallback for a thread written before bindings existed.
    */
   binding: ProviderSessionBinding | null;
+  /** `binding.json` could not be read: the thread's next touch reads it again. */
+  bindingUnread: boolean;
   eventsSinceHeadSave: number;
   /**
    * Events committed since the last fold snapshot (`state.json`) was written
@@ -1194,7 +1196,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     if (ownership.isForeign(threadId)) return Promise.reject(threadNotOwned(threadId));
     const existing = runtimes.get(threadId);
     if (existing) {
-      return existing.parseError === null ? Promise.resolve(existing) : retryFailedRead(existing);
+      return existing.parseError === null && !existing.bindingUnread ? Promise.resolve(existing) : retryFailedRead(existing);
     }
     const inFlight = loadingRuntimes.get(threadId);
     if (inFlight) {
@@ -1231,17 +1233,25 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
    * A thread marked `error` because a file could not be read is read again on
    * its next touch, and works again once the file does. The fold needs no
    * second pass: a log that could not be read never became a runtime. Of what
-   * only the small files hold, the fork's strategy and the binding are taken
-   * in; the head's restart marks are the boot reconcile's, which has passed.
+   * only the small files hold, the fork's strategy and the binding (which never
+   * marks the thread) are taken in; the head's restart marks are the boot
+   * reconcile's, which has passed.
    */
   const retryFailedRead = async (runtime: ThreadRuntime): Promise<ThreadRuntime> => {
+    if (runtime.bindingUnread) {
+      try {
+        const binding = await store.loadBinding(runtime.id);
+        runtime.binding ??= binding;
+        runtime.bindingUnread = false;
+      } catch {
+        // Still unreadable: the head's cursor stands in until the next touch.
+      }
+    }
     if (store.rereadThread === undefined) return runtime;
     const parseError = await store.rereadThread(runtime.id);
     if (parseError === null && runtime.parseError !== null) {
       const head = await store.loadHead(runtime.id).catch(() => null);
-      const binding = await store.loadBinding(runtime.id).catch(() => null);
       runtime.forkStrategy ??= head?.forkStrategy;
-      runtime.binding ??= binding;
     }
     runtime.parseError = parseError;
     return runtime;
@@ -1423,7 +1433,14 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     const loaded = foreign?.loaded ?? (await foldFromDisk(threadId));
     const state = loaded.state;
     const persistedHead = foreign !== null ? foreign.head : await store.loadHead(threadId).catch(() => null);
-    const binding = foreign !== null ? foreign.binding : await store.loadBinding(threadId).catch(() => null);
+    let bindingUnread = false;
+    const binding =
+      foreign !== null
+        ? foreign.binding
+        : await store.loadBinding(threadId).catch(() => {
+            bindingUnread = true;
+            return null;
+          });
     const launch = await launchConfigs.load(threadId).catch(() => null);
     const runtime: ThreadRuntime = {
       id: threadId,
@@ -1443,6 +1460,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       sessionStartedAt: null,
       goalResumedAt: null,
       binding,
+      bindingUnread,
       eventsSinceHeadSave: 0,
       eventsSinceSnapshot: loaded.folded,
       // Nothing written yet by this runtime: the first write is never delayed.

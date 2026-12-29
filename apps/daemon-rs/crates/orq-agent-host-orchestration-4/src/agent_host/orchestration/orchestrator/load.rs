@@ -81,7 +81,7 @@ impl Core {
             return Promise::resolved(Err(thread_not_owned(thread_id).into()));
         }
         if let Some(existing) = self.runtime(thread_id) {
-            if existing.parse_error.borrow().is_none() {
+            if existing.parse_error.borrow().is_none() && !existing.binding_unread.get() {
                 return Promise::resolved(Ok(existing));
             }
             let core = self.clone();
@@ -130,19 +130,24 @@ impl Core {
 
     /// A thread marked `error` because a file could not be read is read again on its next touch, and works again once the file does. The fold
     /// needs no second pass: a log that could not be read never became a runtime. Of what only the small files hold, the fork's strategy and the
-    /// binding are taken in; the head's restart marks are the boot reconcile's, which has passed.
+    /// binding (which never marks the thread) are taken in; the head's restart marks are the boot reconcile's, which has passed.
     async fn retry_failed_read(self: &Rc<Self>, runtime: &Rc<ThreadRuntime>) {
+        // Still unreadable: the head's cursor stands in until the next touch.
+        if runtime.binding_unread.get()
+            && let Ok(binding) = self.store.load_binding(&runtime.id).await
+        {
+            let mut held = runtime.binding.borrow_mut();
+            if held.is_none() {
+                *held = binding;
+            }
+            runtime.binding_unread.set(false);
+        }
         let parse_error = self.store.reread_thread(&runtime.id).await;
         let recovered = parse_error.is_none() && runtime.parse_error.borrow().is_some();
         if recovered {
             let head = self.store.load_head(&runtime.id, LoadHeadOptions::default()).await.ok().flatten();
-            let binding = self.store.load_binding(&runtime.id).await.ok().flatten();
             if runtime.fork_strategy.get().is_none() {
                 runtime.fork_strategy.set(head.and_then(|head| head.fork_strategy));
-            }
-            let mut held = runtime.binding.borrow_mut();
-            if held.is_none() {
-                *held = binding;
             }
         }
         *runtime.parse_error.borrow_mut() = parse_error;
@@ -270,15 +275,17 @@ impl Core {
     pub(crate) async fn build_runtime(self: &Rc<Self>, thread_id: &str, read_only: bool) -> Result<Rc<ThreadRuntime>> {
         let (loaded, persisted_head, binding) = if read_only {
             let foreign = self.read_foreign_thread(thread_id).await?;
-            (foreign.loaded, foreign.head, foreign.binding)
+            (foreign.loaded, foreign.head, Ok(foreign.binding))
         } else {
             // An earlier load may have left the store an error that only a second read clears.
             self.store.reread_thread(thread_id).await;
             let loaded = self.fold_from_disk(thread_id).await?;
             let head = self.store.load_head(thread_id, LoadHeadOptions::default()).await.ok().flatten();
-            let binding = self.store.load_binding(thread_id).await.ok().flatten();
+            let binding = self.store.load_binding(thread_id).await;
             (loaded, head, binding)
         };
+        let binding_unread = binding.is_err();
+        let binding = binding.unwrap_or(None);
         let launch = self.launch_configs.load(thread_id).await.ok().flatten();
         let FoldedThread { state, derived, folded, log_bytes, truncated } = loaded;
         let persisted = persisted_head.as_ref();
@@ -303,6 +310,7 @@ impl Core {
             session_started_at: Cell::new(None),
             goal_resumed_at: Cell::new(None),
             binding: RefCell::new(binding),
+            binding_unread: Cell::new(binding_unread),
             events_since_head_save: Cell::new(0),
             events_since_snapshot: Cell::new(folded),
             // Nothing written yet by this runtime: the first write is never delayed.

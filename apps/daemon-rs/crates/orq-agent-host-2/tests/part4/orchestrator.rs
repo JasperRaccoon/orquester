@@ -6,7 +6,7 @@ use ScriptedCallKind::{
 };
 use async_trait::async_trait;
 use indexmap::IndexMap;
-use orq_agent_host_1::agent_host::services::{AppendableDomainEvent, AttachmentPutInput, Ingestion, ThreadStore};
+use orq_agent_host_1::agent_host::services::{AppendableDomainEvent, AttachmentPutInput, Ingestion, ThreadStore, UpsertSessionBindingInput};
 use orq_agent_host_boxes_1::agent_host::adapter::{AgentAdapter, RuntimeEventStream, SendTurnInput, SendTurnResult, StopSessionOptions};
 use orq_agent_host_index_1::agent_host::index::testing::OverriddenThreadIndex;
 use orq_agent_host_index_1::agent_host::index::{
@@ -19,7 +19,8 @@ use orq_agent_host_orchestration_4::agent_host::orchestration::orchestrator::{Th
 use orq_agent_host_support_1::agent_host::host_protocol::HostThreadServerPool;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     ACTIVITY_RETENTION_LIMIT, ACTIVITY_RETENTION_SLACK, APPROVAL_ALREADY_ANSWERED_REASON, APPROVAL_ARRIVED_REASON, AccountHomeKind,
-    AdapterCapabilities, AgentRowsMode, HISTORICAL_RAW_SOURCE, HistoryCursor, InteractionMode, QUESTION_ALREADY_ANSWERED_REASON,
+    AdapterCapabilities, AgentAdapterId, AgentRowsMode, HISTORICAL_RAW_SOURCE, HistoryCursor, InteractionMode, ProviderSessionBindingPatch,
+    QUESTION_ALREADY_ANSWERED_REASON,
     REDIRECT_COMPACT_REASON, RuntimeEvent, SUBAGENT_FEEDBACK_ATTACHMENTS_REASON, ThreadHistoryQuery, ThreadReadWindow, ThreadSearchQuery,
     ThreadSnapshotPayload, create_empty_thread_state, current_interaction_mode, decode_history_cursor, encode_history_cursor,
 };
@@ -3935,4 +3936,35 @@ async fn takes_messages_again_once_a_file_can_be_read() {
         next.stop().await.unwrap();
         store.close();
     }
+}
+
+/// "resumes from the binding once binding.json can be read"
+#[rt::test]
+async fn resumes_from_the_binding_once_it_can_be_read() {
+    let root = temp_dir("orq-unreadable-");
+    let open = || create_thread_store(ThreadStoreOptions { root_dir: root.path().to_owned(), ..Default::default() });
+    let first_store = open();
+    let first = create_test_host_on(first_store.clone(), TestHostOptions::default());
+    let id = first.create_thread(TestThreadInput::default()).await.unwrap();
+    let patch = ProviderSessionBindingPatch { resume_cursor: Some(json!({ "cursor": "stored" })), ..Default::default() };
+    first_store.upsert_session_binding(UpsertSessionBindingInput { thread_id: id.clone(), adapter: AgentAdapterId::Claude, patch }).await.unwrap();
+    first.stop().await.unwrap();
+    first_store.close();
+
+    let file_path = format!("{}/threads/{id}/binding.json", root.path());
+    let aside = format!("{file_path}.aside");
+    sync::rename(&file_path, &aside).unwrap();
+    sync::mkdir(&file_path, Default::default()).unwrap();
+    let store = open();
+    let next = create_test_host_on(store.clone(), TestHostOptions::default());
+    next.orchestrator.read_thread(&id, None, Default::default()).await.unwrap();
+    sync::rmdir(&file_path).unwrap();
+    sync::rename(&aside, &file_path).unwrap();
+
+    let turn = orq_api_agent_chat_13::api_pkg::agent_chat::AgentChatCommandName::Turn;
+    next.orchestrator.command(&id, turn, json!({ "commandId": cmd(), "input": "go on" })).await.unwrap();
+    next.settle().await.unwrap();
+    assert_eq!(last_start(&next.adapter)["resumeCursor"], json!({ "cursor": "stored" }));
+    next.stop().await.unwrap();
+    store.close();
 }

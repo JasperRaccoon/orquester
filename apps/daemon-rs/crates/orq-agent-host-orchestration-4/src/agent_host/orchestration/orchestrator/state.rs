@@ -176,6 +176,8 @@ pub(crate) struct ThreadRuntime {
     /// `binding.json`: the durable provider-session binding and the AUTHORITY for the resume cursor. `None` until the thread has one; the
     /// head's cursor is the fallback for a thread written before bindings existed.
     pub binding: RefCell<Option<ProviderSessionBinding>>,
+    /// `binding.json` could not be read: the thread's next touch reads it again.
+    pub binding_unread: Cell<bool>,
     pub events_since_head_save: Cell<i64>,
     /// Events committed since the last fold snapshot (`state.json`) was written, or folded at load on top of the one read back.
     pub events_since_snapshot: Cell<i64>,
