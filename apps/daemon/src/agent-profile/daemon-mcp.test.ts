@@ -13,6 +13,7 @@ import test from "node:test";
 import Fastify from "fastify";
 import type { DaemonPointingServer } from "@orquester/api";
 import { write } from "../fs-testing.ts";
+import { testServer } from "../server-testing.ts";
 import { DaemonMcpDetector, listProjectDirs, pointingReason, registerDaemonMcpServersRoutes, urlReachesDaemon, type DaemonMcpIdentity } from "./daemon-mcp.ts";
 import { resolveAgentHomes } from "./homes.ts";
 
@@ -190,6 +191,22 @@ test("routes: GET lists flagged servers on both transports; the socket-only chec
   assert.deepEqual((await check(local, { agent: "claude", name: "z", url: "http://localhost:47831/mcp" })).json(), { reason: "url" });
   assert.deepEqual((await check(local, { agent: "codex", name: "z", envRefs: ["OTHER", "ORQ_TOKEN"] })).json(), { reason: "bearer" });
   for (const bad of [{ values: [1] }, { envRefs: "ORQ_TOKEN" }]) assert.equal((await check(local, { agent: "claude", name: "o", ...bad })).statusCode, 400);
+});
+
+test("a server on this daemon's ORQUESTER_PUBLIC_URL is the daemon's own", async (t) => {
+  const fx = await fixture();
+  const before = process.env.ORQUESTER_PUBLIC_URL;
+  process.env.ORQUESTER_PUBLIC_URL = " https://orq.example.com ";
+  const app = testServer(fx.root, {}, "local");
+  t.after(async () => {
+    if (before === undefined) delete process.env.ORQUESTER_PUBLIC_URL;
+    else process.env.ORQUESTER_PUBLIC_URL = before;
+    await app.close();
+    await rm(fx.root, { recursive: true, force: true });
+  });
+  const reasonOf = async (url: string) => (await app.inject({ method: "POST", url: "/api/agent-profile/daemon-mcp-servers/check", payload: { agent: "claude", name: "x", url } })).json();
+  assert.deepEqual(await reasonOf("https://orq.example.com/mcp"), { reason: "url" });
+  assert.deepEqual(await reasonOf("https://other.example.com/mcp"), { reason: null });
 });
 
 test("a projectPath filter must realpath inside the workspaces root; outside (or through a symlink out) it is refused, never read", async (t) => {

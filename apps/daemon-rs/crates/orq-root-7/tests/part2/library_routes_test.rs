@@ -1,4 +1,5 @@
-//! The to-do and Web Push routes of `src/index.ts`, which its own tests leave out: what each refuses, and with which status.
+//! The to-do, Web Push and daemon-pointing MCP server routes of `src/index.ts`, which its own tests leave out: what each refuses, and with
+//! which status.
 use crate::support::{LOCAL, body, call, send, server};
 use fastify::InjectResponse;
 use orq_root_5::push::{PushService, PushServiceOptions};
@@ -110,5 +111,20 @@ async fn a_push_subscription_needs_its_keys_and_a_public_endpoint_and_goes_by_th
     assert_eq!(stored().len(), 1);
     assert_eq!(send(&app, "DELETE", SUBSCRIPTIONS, json!({ "endpoint": endpoint })).await.status_code, 204);
     assert_eq!(stored(), []);
+    app.close().await.unwrap();
+}
+
+/// "a server on this daemon's ORQUESTER_PUBLIC_URL is the daemon's own" (daemon-mcp.test.ts)
+#[rt::test]
+async fn a_server_on_this_daemons_public_url_is_its_own() {
+    let root = temp_dir("orquester-daemon-mcp-");
+    rt::env::set("ORQUESTER_PUBLIC_URL", " https://orq.example.com ");
+    let app = server(&root, Services::default(), LOCAL);
+    let check = async |url: &str| {
+        let asked = json!({ "agent": "claude", "name": "x", "url": url });
+        body(&send(&app, "POST", "/api/agent-profile/daemon-mcp-servers/check", asked).await)
+    };
+    assert_eq!(check("https://orq.example.com/mcp").await, json!({ "reason": "url" }));
+    assert_eq!(check("https://other.example.com/mcp").await, json!({ "reason": null }));
     app.close().await.unwrap();
 }

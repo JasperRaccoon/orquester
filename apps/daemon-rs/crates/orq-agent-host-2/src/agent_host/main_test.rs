@@ -5,7 +5,9 @@
 //! Only what the wiring itself owns is asserted here: everything reachable through a seam belongs in that seam's own test. The store's sweep is exactly
 //! such a case: the store owns the sweep and its 6 h interval, and the only thing that can prove the HOST asks for one at boot is a real boot.
 use super::*;
-use crate::agent_host::orchestration::testing::{ScriptedAdapter, ScriptedAdapterOptions, create_recording_logger, create_scripted_adapter};
+use crate::agent_host::orchestration::testing::{
+    ScriptedAdapter, ScriptedAdapterOptions, ScriptedCallKind, count_calls, create_recording_logger, create_scripted_adapter,
+};
 use orq_agent_host_boxes_1::agent_host::adapter::{RuntimeEventStream, StartSessionInput};
 use orq_agent_host_support_1::agent_host::host_protocol::{CreateHostThreadRequest, HostThreadCreateFields, agent_host_routes};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{ModelSelection, RuntimeEvent, RuntimeMode, ThreadSearchQuery};
@@ -165,8 +167,9 @@ async fn answers_the_health_request_the_gate_released_before_it_opens_the_thread
     host.stop().await.unwrap();
 }
 
-/// A ready host with this Claude adapter.
+/// A ready host with this adapter.
 async fn host_with_adapter(appdir: &TempDir, adapter: Rc<ScriptedAdapter>, extra: &[(&str, &str)]) -> Rc<AgentHost> {
+    let id = adapter.id();
     let factory: AdapterFactory = Rc::new(move |_| {
         let adapter = adapter.clone();
         Box::pin(async move { Ok(adapter as Rc<dyn AgentAdapter>) })
@@ -175,7 +178,7 @@ async fn host_with_adapter(appdir: &TempDir, adapter: Rc<ScriptedAdapter>, extra
         appdir: Some(appdir.to_string()),
         env: Some(host_env(appdir, extra)),
         logger: Some(create_recording_logger()),
-        adapter_factories: [(AgentAdapterId::Claude, factory)].into_iter().collect(),
+        adapter_factories: [(id, factory)].into_iter().collect(),
         ..Default::default()
     })
     .await
@@ -198,6 +201,23 @@ async fn create_thread(host: &AgentHost, appdir: &TempDir) {
         ..Default::default()
     };
     host.orchestrator.create_thread(CreateHostThreadRequest { fields, ..Default::default() }).await.unwrap();
+}
+
+/// agent host boot — the provider probes — Codex is probed under its default account, also beside an account record this version cannot use
+#[rt::test]
+async fn codex_is_probed_under_its_default_account() {
+    let appdir = temp_dir("agent-host-boot-");
+    let accounts = json!({ "accounts": [{ "id": 7 }], "defaults": { "codex": "acct" } });
+    rt::testing::write(&agent_accounts_file(&appdir), &json::stringify(&accounts));
+    let adapter = create_scripted_adapter(ScriptedAdapterOptions { id: Some(AgentAdapterId::Codex), ..Default::default() });
+    let host = host_with_adapter(&appdir, adapter.clone(), &[]).await;
+    while count_calls(&adapter, ScriptedCallKind::RefreshSnapshot) == 0 {
+        promise::tick().await;
+    }
+    let probe = adapter.calls.borrow()[0].detail.clone().unwrap();
+    let home = path::join(&[&daemon_config_dir(&appdir), "agent-accounts/codex/acct/home"]);
+    assert_eq!(probe["home"], json!({ "kind": "account", "accountId": "acct", "path": home }));
+    host.stop().await.unwrap();
 }
 
 /// agent host stop — a repeated stop waits for the teardown under way

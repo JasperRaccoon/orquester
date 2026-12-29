@@ -15,8 +15,8 @@ import { join } from "node:path";
 import { describe, it } from "node:test";
 import { watch } from "node:fs";
 
-import type { RuntimeEvent } from "@orquester/api/agent-chat";
-import { agentChatDir, agentChatThreadEventsPath, agentHostTokenPath } from "@orquester/config";
+import type { AccountHome, RuntimeEvent } from "@orquester/api/agent-chat";
+import { agentAccountsDir, agentAccountsFile, agentChatDir, agentChatThreadEventsPath, agentHostTokenPath, daemonConfigDir } from "@orquester/config";
 
 import type { AdapterLogger, AgentAdapter } from "./adapter.ts";
 import { AGENT_HOST_ENV, agentHostRoutes } from "./host-protocol.ts";
@@ -131,6 +131,32 @@ describe("agent host boot — host updates' inputs", () => {
     } finally {
       await rm(appdir, { recursive: true, force: true, maxRetries: 3 });
     }
+  });
+});
+
+describe("agent host boot — the provider probes", () => {
+  it("Codex is probed under its default account, also beside an account record this version cannot use", async (t) => {
+    const appdir = await mkdtemp(join(tmpdir(), "agent-host-boot-"));
+    t.after(() => rm(appdir, { recursive: true, force: true, maxRetries: 3 }));
+    await mkdir(daemonConfigDir(appdir), { recursive: true });
+    await writeFile(agentAccountsFile(appdir), JSON.stringify({ accounts: [{ id: 7 }], defaults: { codex: "acct" } }));
+    const adapter = createScriptedAdapter({ id: "codex" });
+    const refresh = adapter.refreshSnapshot.bind(adapter);
+    const probed = new Promise<AccountHome | undefined>((resolve) => {
+      adapter.refreshSnapshot = (input) => {
+        resolve(input?.home);
+        return refresh(input);
+      };
+    });
+    const host = await startAgentHost({
+      appdir,
+      env: { HOME: appdir, PATH: "/usr/bin:/bin", ORQUESTER_APPDIR: appdir, TMPDIR: join(appdir, "tmp") },
+      logger: quietLogger(),
+      adapterFactories: { codex: async () => adapter }
+    });
+    await host.ready;
+    assert.deepEqual(await probed, { kind: "account", accountId: "acct", path: join(agentAccountsDir(appdir), "codex", "acct", "home") });
+    await host.stop();
   });
 });
 
