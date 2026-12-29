@@ -1,4 +1,4 @@
-/** The browser tab in a DOM: which of the user's touches reach the remote page. */
+/** The browser tab in a DOM: which of the user's touches and keys reach the remote page. */
 
 import assert from "node:assert/strict";
 import { after, before, it } from "node:test";
@@ -42,14 +42,19 @@ const browser: BrowserSummary = {
   order: 0
 } as BrowserSummary;
 
-it("a tap reaches the page, a pinch cancels the first finger's touch and sends nothing more", async () => {
+/** Shows the tab; what it sends the page is in the array. */
+async function openView(): Promise<BrowserClientMessage[]> {
   const sent: BrowserClientMessage[] = [];
-  const api = {
+  setApi({
     browserChannel: () => ({ open: () => ({ close: () => undefined }), send: (message: BrowserClientMessage) => void sent.push(message) }),
     buildDevtoolsUrl: () => null
-  } as unknown as ApiClient;
-  setApi(api);
+  } as unknown as ApiClient);
   await act(async () => root.render(createElement(BrowserView, { browser, active: true })));
+  return sent;
+}
+
+it("a tap reaches the page, a pinch cancels the first finger's touch and sends nothing more", async () => {
+  const sent = await openView();
 
   const canvas = document.querySelector("canvas")!;
   const finger = (x: number, y: number) => ({ clientX: x, clientY: y });
@@ -77,4 +82,25 @@ it("a tap reaches the page, a pinch cancels the first finger's touch and sends n
   await touch("touchstart", finger(10, 20));
   await touch("touchcancel");
   assert.deepEqual(kinds(), ["start", "cancel"]);
+});
+
+it("a character typed with AltGr reaches the page as text where AltGr is reported as Ctrl and Alt", async () => {
+  const sent = await openView();
+  const press = (target: Element, modifierAltGraph: boolean): boolean => {
+    const init = { key: "@", code: "KeyQ", ctrlKey: true, altKey: true, modifierAltGraph, bubbles: true, cancelable: true };
+    return target.dispatchEvent(new dom.window.KeyboardEvent("keydown", init));
+  };
+  const keys = () => sent.splice(0).flatMap((message) => (message.t === "key" ? [[message.kind, message.key, message.modifiers]] : []));
+
+  const canvas = document.querySelector("canvas")!;
+  press(canvas, true);
+  assert.deepEqual(keys(), [["down", "@", 0], ["char", "@", 0]]);
+  press(canvas, false);
+  assert.deepEqual(keys(), [["down", "@", 3]], "Ctrl+Alt held as such stay a chord");
+
+  const input = document.querySelector('[aria-label="Remote browser keyboard input"]')!;
+  assert.equal(press(input, true), true, "the browser types it into the field");
+  assert.deepEqual(keys(), []);
+  assert.equal(press(input, false), false);
+  assert.deepEqual(keys(), [["down", "@", 3]]);
 });

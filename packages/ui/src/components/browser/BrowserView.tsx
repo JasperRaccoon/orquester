@@ -28,6 +28,11 @@ function modifiersOf(e: { altKey: boolean; ctrlKey: boolean; metaKey: boolean; s
   return (e.altKey ? 1 : 0) | (e.ctrlKey ? 2 : 0) | (e.metaKey ? 4 : 0) | (e.shiftKey ? 8 : 0);
 }
 
+/** A character typed with AltGr, which some browsers report as Ctrl and Alt held: text, not a chord. */
+function isAltGrText(e: Pick<KeyboardEvent, "key" | "ctrlKey" | "altKey" | "getModifierState">): boolean {
+  return e.key.length === 1 && e.ctrlKey && e.altKey && e.getModifierState("AltGraph");
+}
+
 export const BrowserView: React.FC<{ browser: BrowserSummary; active: boolean }> = ({ browser, active }) => {
   const api = useAppStore((s) => s.api);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -255,7 +260,7 @@ export const BrowserView: React.FC<{ browser: BrowserSummary; active: boolean }>
     const key = (kind: "down" | "up") => (e: KeyboardEvent) => {
       if (e.key === "Unidentified" || e.keyCode === 229) return; // IME noise
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "v") return; // paste chord
-      if (e.key.length === 1 && !e.ctrlKey && !e.metaKey) return; // text → 'input' event
+      if ((e.key.length === 1 && !e.ctrlKey && !e.metaKey) || isAltGrText(e)) return; // text → 'input' event
       e.preventDefault();
       channel.send({
         t: "key", id: browser.id, kind, key: e.key, code: e.code,
@@ -290,6 +295,8 @@ export const BrowserView: React.FC<{ browser: BrowserSummary; active: boolean }>
     // insertText from onPaste.
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "v") return;
     e.preventDefault();
+    const altGrText = isAltGrText(e);
+    const modifiers = modifiersOf(altGrText ? { altKey: false, ctrlKey: false, metaKey: e.metaKey, shiftKey: e.shiftKey } : e);
     send({
       t: "key", id: browser.id, kind, key: e.key, code: e.code,
       // keyCode → CDP windowsVirtualKeyCode: without it Backspace/Delete/
@@ -297,10 +304,10 @@ export const BrowserView: React.FC<{ browser: BrowserSummary; active: boolean }>
       // to produce a submit/newline (no char event fires for it below).
       keyCode: e.keyCode || undefined,
       text: kind === "down" && e.key === "Enter" ? "\r" : undefined,
-      modifiers: modifiersOf(e)
+      modifiers
     });
-    if (kind === "down" && e.key.length === 1 && !e.ctrlKey && !e.metaKey) {
-      send({ t: "key", id: browser.id, kind: "char", key: e.key, code: e.code, text: e.key, modifiers: modifiersOf(e) });
+    if (kind === "down" && e.key.length === 1 && (altGrText || !e.ctrlKey) && !e.metaKey) {
+      send({ t: "key", id: browser.id, kind: "char", key: e.key, code: e.code, text: e.key, modifiers });
     }
   };
 
