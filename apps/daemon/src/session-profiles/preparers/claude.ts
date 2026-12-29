@@ -24,7 +24,7 @@
  * Shared by every account (`perAccount: false`) and reads no Global file (`inputs`: none).
  */
 
-import { chmod, mkdir, open, readFile } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { SESSION_TOOLS_SERVER_NAME } from "@orquester/api/agent-chat";
 import { copyEntry } from "../../agent-profile/infra/tree.ts";
@@ -37,9 +37,10 @@ import {
   readClaudePluginManifest,
   readJsonObject
 } from "../../agent-isolation/claude-names.ts";
-import type { ClaudePreparedHooks, ClaudePreparedSection } from "../manifest/claude.ts";
+import type { ClaudePreparedSection } from "../manifest/claude.ts";
 import type { SessionProfilePrepareContext, SessionProfilePreparer } from "../preparer.ts";
-import type { ResolvedAgentProfile, ResolvedHook, ResolvedMcpServer } from "../resolve.ts";
+import type { ResolvedAgentProfile, ResolvedMcpServer } from "../resolve.ts";
+import { groupedHooks, writeNew } from "./shared.ts";
 
 /** Bump when the prepared output changes for the same inputs. */
 const CLAUDE_PREPARER_VERSION = "2";
@@ -53,8 +54,6 @@ const PLUGIN_DATA_DIR = "plugin-data";
 const MCP_FILE = "mcp-servers.json";
 const INSTRUCTIONS_FILE = "instructions.md";
 
-const PLUGIN_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
-
 /**
  * The generated plugin's name — the prefix the model sees on the profile's skills and commands
  * (`developer:review`): the profile name as a slug, `profile` when nothing is left of it, and never
@@ -66,7 +65,7 @@ function claudeLocalPluginName(profileName: string, taken: ReadonlySet<string>):
     .replace(/[^a-z0-9._-]+/g, "-")
     .replace(/^[-._]+|[-._]+$/g, "")
     .slice(0, 48);
-  const base = PLUGIN_NAME.test(slug) ? slug : "profile";
+  const base = slug.length > 0 ? slug : "profile";
   let name = base;
   for (let n = 2; taken.has(name); n += 1) name = `${base}-${n}`;
   return name;
@@ -92,25 +91,6 @@ function claudeMcpDefinition(server: ResolvedMcpServer): Record<string, unknown>
     ...(Object.keys(server.headers).length > 0 ? { headers: { ...server.headers } } : {}),
     ...extra
   };
-}
-
-/** The profile's hooks in Claude's `settings.hooks` format, grouped by event then matcher. */
-function claudeHooksSetting(hooks: readonly ResolvedHook[]): ClaudePreparedHooks {
-  const out: ClaudePreparedHooks = {};
-  for (const hook of hooks) {
-    const groups = (out[hook.event] ??= []);
-    let group = groups.find((entry) => entry.matcher === hook.matcher);
-    if (group === undefined) {
-      group = { ...(hook.matcher !== undefined ? { matcher: hook.matcher } : {}), hooks: [] };
-      groups.push(group);
-    }
-    group.hooks.push({
-      type: "command",
-      command: hook.command,
-      ...(hook.timeoutSec !== undefined ? { timeout: hook.timeoutSec } : {})
-    });
-  }
-  return out;
 }
 
 /** Every string inside `value` with `${NAME}` replaced for each `vars` entry. */
@@ -139,17 +119,6 @@ async function pluginMcpServers(root: string, manifest: Record<string, unknown>)
     }
   }
   return servers;
-}
-
-/** Writes `text` to a new file with `mode`. */
-async function writeNew(path: string, text: string, mode: number): Promise<void> {
-  const handle = await open(path, "wx", mode);
-  try {
-    await handle.writeFile(text);
-  } finally {
-    await handle.close();
-  }
-  await chmod(path, mode);
 }
 
 async function prepareClaude(ctx: SessionProfilePrepareContext<"claude">): Promise<ClaudePreparedSection> {
@@ -230,7 +199,7 @@ async function prepareClaude(ctx: SessionProfilePrepareContext<"claude">): Promi
     plugins,
     ...(mcpServerNames.length > 0 ? { mcpConfig: MCP_FILE } : {}),
     mcpServerNames,
-    hooks: claudeHooksSetting(resolved.hooks),
+    hooks: groupedHooks(resolved.hooks),
     ...(instructions.length > 0 ? { instructionsFile: INSTRUCTIONS_FILE } : {}),
     ...(skills !== undefined ? { skills } : {}),
     disableWorkflows: !workflowOn,

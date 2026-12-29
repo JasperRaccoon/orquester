@@ -56,7 +56,7 @@ fn claude_local_plugin_name(profile_name: &str, taken: &[ClaudePreparedPlugin]) 
     let slug = rt::re!(r"[^a-z0-9._-]+", "g").replace(&profile_name.to_lowercase(), "-");
     let slug = rt::re!(r"^[-._]+|[-._]+$", "g").replace(&slug, "");
     let slug = str16::slice(&slug, 0, 48);
-    let base = if rt::re!(r"^[A-Za-z0-9][A-Za-z0-9._-]*$").test(&slug) { &*slug } else { "profile" };
+    let base = if slug.is_empty() { "profile" } else { &*slug };
     let mut name = base.to_owned();
     let mut n = 2;
     while taken.iter().any(|plugin| plugin.name == name) {

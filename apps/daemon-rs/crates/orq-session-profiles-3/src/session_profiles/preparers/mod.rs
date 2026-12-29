@@ -1,3 +1,4 @@
+//! Port of apps/daemon/src/session-profiles/preparers/shared.ts
 pub mod claude;
 pub mod codex;
 pub mod grok;
