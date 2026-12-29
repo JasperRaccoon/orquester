@@ -310,6 +310,8 @@ test("desktop_action: each action's fields are checked before any call; snake_ca
     method: "POST", path: "/api/desktops/dt-1/actions",
     body: { action: "click", actor: CLAUDE_ACTOR, x: 20, y: 30, screenshotId: "s1", button: "right", count: 2, modifiers: ["ctrl"], maxSize: 640, screenshot: true }
   });
+  await value(api, "desktop_action", { desktopId: "dt-1", action: "screenshot" }, chat({ agentId: "antigravity" }));
+  assert.deepEqual(api.calls.at(-1)!.body, { action: "screenshot", actor: { ...CLAUDE_ACTOR, label: "Antigravity" } });
   await value(api, "desktop_action", { desktopId: "dt-1", action: "wait", for: "change", since: 41, timeout_ms: 5000 });
   assert.deepEqual(api.calls.at(-1)!.body, { action: "wait", actor: { kind: "external", label: "MCP client" }, for: "change", since: 41, timeoutMs: 5000 });
   api.on("POST", "/api/desktops/dt-1/actions", { status: 409, body: { code: "DESKTOP_CONTROLLED_BY_USER", message: "The user has control of this desktop." } });

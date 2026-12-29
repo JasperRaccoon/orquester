@@ -419,6 +419,10 @@ async fn desktop_action_fields_and_request() {
         "maxSize": 640, "screenshot": true,
     });
     assert_eq!(last_call(&s.api), json!({ "method": "POST", "path": ACTIONS, "body": sent }));
+    let antigravity = ThreadCaller { agent_id: json::from_value("antigravity".into()).unwrap(), ..s.chat() };
+    s.value_as("desktop_action", on("screenshot", json!({})), antigravity, &FakeApprovalPort::new()).await;
+    let named = json!({ "action": "screenshot", "actor": with(claude_actor(), json!({ "label": "Antigravity" })) });
+    assert_eq!(last_call(&s.api)["body"], named);
     s.value("desktop_action", on("wait", json!({ "for": "change", "since": 41, "timeout_ms": 5000 }))).await;
     let actor = json!({ "kind": "external", "label": "MCP client" });
     assert_eq!(last_call(&s.api)["body"], json!({ "action": "wait", "actor": actor, "for": "change", "since": 41, "timeoutMs": 5000 }));
