@@ -57,6 +57,13 @@ describe("Modal's Escape", () => {
     assert.equal(closes, 1);
   });
 
+  it("leaves the Escape that dismisses an input-method candidate to the input method", () => {
+    for (const composing of [{ isComposing: true }, { keyCode: 229 }]) {
+      act(() => void document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, ...composing })));
+    }
+    assert.equal(closes, 0);
+  });
+
   it("leaves the Escape to a newer layer drawn over it", () => {
     const editor = openTrackedLayer();
     pressEscape();

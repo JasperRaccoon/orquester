@@ -9,6 +9,7 @@ import { PANE_BAR } from "./pane-bar";
 import { baseName } from "./viewers/text-viewer";
 import { useApi } from "../../context/orquester-context";
 import { ApiError } from "../../lib/api-client";
+import { isComposingKey } from "../../lib/ime";
 import { loadSearchOptions, persistSearchOptions, type SearchOptions } from "../../lib/search-options";
 import type { FsSearchResponse } from "@orquester/api";
 
@@ -477,6 +478,7 @@ export const SearchPanel: React.FC<{
   };
 
   const onInputKeyDown = (e: React.KeyboardEvent) => {
+    if (isComposingKey(e)) return;
     if (e.key === "ArrowDown" && navRows.length) {
       e.preventDefault();
       focusKey(navRows[0].key);

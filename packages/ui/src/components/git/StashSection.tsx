@@ -4,6 +4,7 @@ import { relativeTime } from "../../lib/relative-time";
 import type { GitStashEntry } from "@orquester/api";
 import { cn } from "../../lib/cn";
 import { ApiError } from "../../lib/api-client";
+import { isComposingKey } from "../../lib/ime";
 import { Button, ConfirmDialog, IconButton, Input } from "../ui";
 import { useApi } from "../../context/orquester-context";
 
@@ -144,6 +145,7 @@ export const StashSection: React.FC<StashSectionProps> = ({
             value={message}
             onChange={(e) => setMessage(e.target.value)}
             onKeyDown={(e) => {
+              if (isComposingKey(e)) return;
               if (e.key === "Enter") create();
               if (e.key === "Escape") setCreating(false);
             }}

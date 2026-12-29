@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { AlertTriangle } from "lucide-react";
+import { isComposingKey } from "../../lib/ime";
 import { Button } from "./button";
 import { Input } from "./input";
 import { Modal } from "./modal";
@@ -78,7 +79,7 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
               value={typed}
               onChange={(e) => setTyped(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === "Enter") {
+                if (e.key === "Enter" && !isComposingKey(e)) {
                   confirm();
                 }
               }}

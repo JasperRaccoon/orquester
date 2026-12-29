@@ -16,6 +16,7 @@ import { WORKFLOW_BLOCK_CATALOG, type WorkflowNodeType } from "@orquester/api";
 
 import { getRegistryIcon } from "../../icons";
 import { cn } from "../../lib/cn";
+import { isComposingKey } from "../../lib/ime";
 import { accentClass, BLOCK_ICONS, filterPalette } from "../../lib/workflows/catalog-ui";
 import { Input } from "../ui/input";
 import { Kbd } from "../ui/kbd";
@@ -112,6 +113,7 @@ export const AddBlockMenu: React.FC<AddBlockMenuProps> = ({ open, point, allowTr
               setActive(0);
             }}
             onKeyDown={(event) => {
+              if (isComposingKey(event)) return;
               if (event.key === "ArrowDown") {
                 event.preventDefault();
                 setActive((current) => Math.min(flat.length - 1, current + 1));

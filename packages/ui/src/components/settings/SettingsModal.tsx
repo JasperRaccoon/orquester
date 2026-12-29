@@ -23,6 +23,7 @@ import {
   type LucideIcon
 } from "lucide-react";
 import { cn } from "../../lib/cn";
+import { isComposingKey } from "../../lib/ime";
 import { Glide, Input, Kbd, Modal, ModalCloseButton } from "../ui";
 import { useIsDesktop } from "../../hooks";
 import { useAppStore } from "../../store/app";
@@ -457,6 +458,7 @@ const SearchBox: React.FC<{
       value={value}
       onChange={(e) => onChange(e.target.value)}
       onKeyDown={(e) => {
+        if (isComposingKey(e)) return;
         if (e.key === "Enter") onSubmit();
         // Clear first; a second Escape falls through to the modal and closes it.
         if (e.key === "Escape" && value) {

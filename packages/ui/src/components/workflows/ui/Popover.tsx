@@ -11,6 +11,7 @@ import { createPortal } from "react-dom";
 
 import { useOpenLayer } from "../../../hooks/use-open-layer";
 import { cn } from "../../../lib/cn";
+import { isComposingKey } from "../../../lib/ime";
 
 export type PopoverAnchor = { element: HTMLElement | null } | { point: { x: number; y: number } };
 
@@ -112,7 +113,7 @@ export const Popover: React.FC<PopoverProps> = ({
   useEffect(() => {
     if (!open) return;
     const onKey = (event: KeyboardEvent): void => {
-      if (event.key === "Escape") {
+      if (event.key === "Escape" && !isComposingKey(event)) {
         event.preventDefault();
         event.stopPropagation();
         closeRef.current();

@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { ChevronRight, FolderPlus, MoreVertical } from "lucide-react";
 import type { FsEntry } from "@orquester/api";
 import { cn } from "../../lib/cn";
+import { isComposingKey } from "../../lib/ime";
 import { FileTypeIcon } from "../../icons/files";
 import { StatusMark } from "../git/StatusMark";
 import { Input, Skeleton } from "../ui";
@@ -423,6 +424,7 @@ const CreateRow: React.FC<{
         autoCapitalize="off"
         spellCheck={false}
         onKeyDown={(e) => {
+          if (isComposingKey(e)) return;
           if (e.key === "Enter" && name.trim()) onSubmit(name.trim());
           else if (e.key === "Escape") onCancel();
         }}
@@ -459,6 +461,7 @@ const RenameRow: React.FC<LevelProps & { entry: FsEntry; inset: React.CSSPropert
         // doesn't blur), so the conflict flow never hits this.
         onBlur={props.onCancelRename}
         onKeyDown={(e) => {
+          if (isComposingKey(e)) return;
           if (e.key === "Enter") {
             e.preventDefault();
             props.onSubmitRename(entry, value);

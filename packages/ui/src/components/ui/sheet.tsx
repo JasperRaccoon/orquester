@@ -4,6 +4,7 @@ import { useBackClose } from "../../hooks/use-back-close";
 import { useTrackedLayer } from "../../hooks/use-open-layer";
 import { useViewportHeight } from "../../hooks/use-viewport-height";
 import { cn } from "../../lib/cn";
+import { isComposingKey } from "../../lib/ime";
 import { usePortalContainer } from "../../lib/portal-container";
 import { DropdownContext } from "./dropdown";
 import { leave } from "./leave";
@@ -45,7 +46,7 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({ open, onClose, title, 
     // behind it swallows Escape before any bubbling listener would see it
     // (it would also have sent the key to the shell).
     const onCapture = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || !(layerRef.current?.isTopmost() ?? false)) return;
+      if (e.key !== "Escape" || isComposingKey(e) || !(layerRef.current?.isTopmost() ?? false)) return;
       e.stopPropagation();
       onClose();
     };

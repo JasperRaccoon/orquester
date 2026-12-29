@@ -30,6 +30,7 @@ import { useAppStore } from "../../store/app";
 import { DialogHeader } from "../right-rail/workflows/dialog-parts";
 import { CommandPreview, Field, SelectTrigger } from "./dialog-parts";
 import { ApiError } from "../../lib/api-client";
+import { isComposingKey } from "../../lib/ime";
 import { ProjectSetupError } from "../../lib/project-setup-error";
 // boxes: the "Runs on" row (hidden while the plugin is off).
 import { RunsOnRow, useRunsOn } from "../boxes/location/RunsOnRow";
@@ -787,6 +788,7 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({ open, onClose,
   })();
 
   const onEnter = (e: React.KeyboardEvent) => {
+    if (isComposingKey(e)) return;
     if (e.key === "Enter" && canSubmit) {
       e.preventDefault();
       void submit();

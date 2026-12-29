@@ -5,6 +5,7 @@ import { useBackClose } from "../../hooks/use-back-close";
 import { useTrackedLayer } from "../../hooks/use-open-layer";
 import { useViewportHeight } from "../../hooks/use-viewport-height";
 import { cn } from "../../lib/cn";
+import { isComposingKey } from "../../lib/ime";
 import { usePortalContainer } from "../../lib/portal-container";
 import { IconButton } from "./icon-button";
 import { isLeaving, leave } from "./leave";
@@ -75,7 +76,7 @@ export const Modal: React.FC<ModalProps> = ({ open, onClose, onBackdropClick, ch
     }
     let newestAtPress = false;
     const onCapture = (e: KeyboardEvent) => {
-      if (e.key === "Escape") newestAtPress = layerRef.current?.isTopmost() ?? false;
+      if (e.key === "Escape") newestAtPress = !isComposingKey(e) && (layerRef.current?.isTopmost() ?? false);
     };
     const onKey = (e: KeyboardEvent) =>
       e.key === "Escape" && newestAtPress && layerRef.current?.isTopmost() && onClose();

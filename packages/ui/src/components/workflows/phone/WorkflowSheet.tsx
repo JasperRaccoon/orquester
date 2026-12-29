@@ -17,6 +17,7 @@ import { X } from "lucide-react";
 
 import { useTrackedLayer } from "../../../hooks/use-open-layer";
 import { cn } from "../../../lib/cn";
+import { isComposingKey } from "../../../lib/ime";
 import { KEYBOARD_SURFACE_PROPS } from "../../../lib/keyboard-surfaces";
 import { pushBackClose } from "../../../lib/back-close";
 import { PhoneLayoutContext } from "./phone-context";
@@ -72,7 +73,7 @@ const SheetFrame: React.FC<WorkflowSheetProps> = ({
   // Escape (unless something inside took it) and Back close it.
   useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
-      if (event.key !== "Escape" || event.defaultPrevented) return;
+      if (event.key !== "Escape" || event.defaultPrevented || isComposingKey(event)) return;
       const sheets = document.querySelectorAll("[data-wf-sheet]");
       if (sheets[sheets.length - 1] !== sheetRef.current) return; // only the topmost
       if (tracked.current && !tracked.current.isTopmost()) return; // a layer above it (a dropdown) takes it

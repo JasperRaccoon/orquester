@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from
 import { createPortal, flushSync } from "react-dom";
 import { useOpenLayer } from "../../hooks/use-open-layer";
 import { cn } from "../../lib/cn";
+import { isComposingKey } from "../../lib/ime";
 import { usePortalContainer } from "../../lib/portal-container";
 import {
   dropdownFocusTarget,
@@ -291,7 +292,7 @@ export const Dropdown: React.FC<DropdownProps> = ({
       }
     };
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
+      if (event.key === "Escape" && !isComposingKey(event)) {
         close();
       }
     };

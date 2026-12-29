@@ -12,6 +12,7 @@ import { createPortal } from "react-dom";
 import { Check } from "lucide-react";
 
 import { useOpenLayer } from "../../../hooks/use-open-layer";
+import { isComposingKey } from "../../../lib/ime";
 import { KEYBOARD_SURFACE_PROPS } from "../../../lib/keyboard-surfaces";
 import { pushBackClose } from "../../../lib/back-close";
 import { Button } from "../../ui/button";
@@ -47,7 +48,7 @@ const Frame: React.FC<FullScreenEditorProps> = ({ open, onClose, title, subtitle
   const frameRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
-      if (event.key !== "Escape" || event.defaultPrevented) return;
+      if (event.key !== "Escape" || event.defaultPrevented || isComposingKey(event)) return;
       event.preventDefault();
       closeRef.current();
     };

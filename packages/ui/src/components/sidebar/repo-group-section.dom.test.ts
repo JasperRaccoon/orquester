@@ -180,6 +180,21 @@ describe("a repo group header", () => {
     assert.deepEqual(labels.at(-1), { repoKey: KEY, label: null });
   });
 
+  it("leaves the keys of an input-method candidate to the input method", async () => {
+    await render(group());
+    await openMenu();
+    await pick("Rename label…");
+    const input = document.querySelector<HTMLInputElement>('input[aria-label="Repo label"]')!;
+    typeInto(input, "にほん");
+    for (const key of ["Enter", "Escape"]) {
+      for (const composing of [{ isComposing: true }, { keyCode: 229 }]) {
+        await act(async () => void input.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, ...composing })));
+      }
+    }
+    assert.deepEqual(labels, []);
+    assert.ok(input.isConnected, "the field stays open");
+  });
+
   it("keeps a bad label open with the reason, and Escape leaves it unsaved", async () => {
     await render(group());
     await openMenu();

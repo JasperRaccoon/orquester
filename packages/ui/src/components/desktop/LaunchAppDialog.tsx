@@ -25,6 +25,7 @@ import { DESKTOP_DEFAULT_RENDER_THREADS } from "@orquester/config";
 
 import { useTouchLayout } from "../../hooks/use-media-query";
 import { cn } from "../../lib/cn";
+import { isComposingKey } from "../../lib/ime";
 import { KEYBOARD_SURFACE_PROPS } from "../../lib/keyboard-surfaces";
 import { useAppStore, type LaunchDialogTarget } from "../../store/app";
 import { ActivityPulse } from "../ui/activity-pulse";
@@ -183,6 +184,7 @@ const LaunchAppForm: React.FC<{ target: LaunchDialogTarget; onClose: () => void 
   };
 
   const onCommandKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
+    if (isComposingKey(event)) return;
     if (event.key === "ArrowDown" && ranked.length > 0) {
       event.preventDefault();
       setListOpen(true);

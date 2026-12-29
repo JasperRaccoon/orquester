@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { Input } from "../ui";
+import { isComposingKey } from "../../lib/ime";
 
 export interface NewItemInputProps {
   placeholder: string;
@@ -36,6 +37,7 @@ export const NewItemInput: React.FC<NewItemInputProps> = ({
         onChange={(event) => setValue(event.target.value)}
         onBlur={submit}
         onKeyDown={(event) => {
+          if (isComposingKey(event)) return;
           if (event.key === "Enter") {
             event.preventDefault();
             submit();

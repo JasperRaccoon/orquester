@@ -24,6 +24,7 @@ import {
 
 import { useMediaQuery } from "../../../hooks/use-media-query";
 import { cn } from "../../../lib/cn";
+import { isComposingKey } from "../../../lib/ime";
 import { blockAgent, blockTitle, nodeSummary, type NodeSummaryContext } from "../../../lib/workflows/catalog-ui";
 import type { WorkflowEditor } from "../../../lib/workflows/editor-store";
 import { completionScopeFor } from "../../../lib/workflows/inspector-autocomplete";
@@ -330,6 +331,7 @@ const NameField: React.FC<{ editor: WorkflowEditor; node: WorkflowNode; workflow
           commit();
         }}
         onKeyDown={(event) => {
+          if (isComposingKey(event)) return;
           if (event.key === "Enter") {
             event.preventDefault();
             // Leaving the field commits.

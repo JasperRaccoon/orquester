@@ -9,6 +9,7 @@ import type { KnowledgeCollectionView, KnowledgeMatchBand, KnowledgeSearchHit, K
 
 import { Input, SkeletonRows } from "../ui";
 import { cn } from "../../lib/cn";
+import { isComposingKey } from "../../lib/ime";
 import { ErrorLine } from "./parts";
 import { SearchClearButton } from "../right-rail/primitives";
 import { entryByline, searchHitKey, viaBadges } from "./knowledge.logic";
@@ -103,6 +104,7 @@ export const GraphSearchBox: React.FC<GraphSearchBoxProps> = ({ text, onText, st
   }, [showing]);
 
   const onKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
+    if (isComposingKey(event)) return;
     if (event.key === "Escape") {
       event.stopPropagation();
       // A search input clears itself on Escape (Chromium, Electron): the first press only closes the list.

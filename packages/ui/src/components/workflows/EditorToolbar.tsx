@@ -32,6 +32,7 @@ import { WORKFLOW_LIMITS } from "@orquester/api";
 
 import { useElementWidth } from "../../hooks/use-element-width";
 import { cn } from "../../lib/cn";
+import { isComposingKey } from "../../lib/ime";
 import type { EditorSaveState } from "../../lib/workflows/editor-store";
 import { ActivityPulse } from "../ui/activity-pulse";
 import { Button } from "../ui/button";
@@ -171,7 +172,7 @@ export function useWorkflowNameField(name: string, onRename: (name: string) => v
       else if (next !== name) onRename(next.slice(0, WORKFLOW_LIMITS.maxNameLength));
     },
     onKeyDown: (event: React.KeyboardEvent<HTMLInputElement>) => {
-      if (event.key !== "Enter") return;
+      if (event.key !== "Enter" || isComposingKey(event)) return;
       event.preventDefault();
       event.currentTarget.blur();
     }
@@ -200,7 +201,7 @@ const NameInput: React.FC<{ name: string; onRename: (name: string) => void; read
         size={1}
         onKeyDown={(event) => {
           inputProps.onKeyDown(event);
-          if (event.key === "Escape") {
+          if (event.key === "Escape" && !isComposingKey(event)) {
             const input = event.currentTarget;
             event.preventDefault();
             event.stopPropagation();

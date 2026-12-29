@@ -5,6 +5,7 @@ import { cn } from "../../lib/cn";
 import { LONG_PRESS_SURFACE, useLongPress } from "../../hooks/use-long-press";
 import { copyText } from "../../lib/clipboard";
 import { errorText } from "../../lib/error-text";
+import { isComposingKey } from "../../lib/ime";
 import { useApi } from "../../context/orquester-context";
 import { useRepoIdentity } from "../../lib/repo-identities/hooks";
 import { setRepoLabel } from "../../lib/repo-identities/store";
@@ -85,6 +86,7 @@ const RepoLabelInput: React.FC<{
           }}
           onBlur={() => void submit()}
           onKeyDown={(event) => {
+            if (isComposingKey(event)) return;
             if (event.key === "Enter") {
               event.preventDefault();
               void submit();

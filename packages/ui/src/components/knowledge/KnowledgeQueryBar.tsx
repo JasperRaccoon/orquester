@@ -10,6 +10,7 @@ import type { KnowledgeFacetCount, KnowledgeFacetsRequest, KnowledgeFacetsRespon
 
 import { AdaptiveMenu, Button, Input, Segmented, Skeleton } from "../ui";
 import { cn } from "../../lib/cn";
+import { isComposingKey } from "../../lib/ime";
 import { useKnowledgeState } from "../../lib/knowledge/store";
 import { ErrorLine, TOOLBAR_SEGMENTED } from "./parts";
 import { SearchClearButton } from "../right-rail/primitives";
@@ -310,6 +311,7 @@ export const KnowledgeSearchField: React.FC<{
       value={text}
       onChange={(e) => setText(e.target.value)}
       onKeyDown={(e) => {
+        if (isComposingKey(e)) return;
         if (e.key === "Escape" && text !== "") {
           e.preventDefault();
           e.stopPropagation();
