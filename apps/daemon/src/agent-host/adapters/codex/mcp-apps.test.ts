@@ -16,7 +16,7 @@ import { mcpAppReferenceOfActivityPayload, type RuntimeEvent } from "@orquester/
 
 import { AsyncEventQueue } from "./event-queue.ts";
 import { CodexSession, type CodexSessionOptions } from "./session.ts";
-import { EventCollector, createFakeContext, writeMockCodexServer, type MockConfig } from "./testing.ts";
+import { EventCollector, agentMessageItem, createFakeContext, writeMockCodexServer, type MockConfig } from "./testing.ts";
 
 const cleanups: (() => void | Promise<void>)[] = [];
 afterEach(async () => {
@@ -92,16 +92,6 @@ const appCall = (overrides: Record<string, unknown> = {}) => ({
   ...overrides
 });
 
-const agentMessage = (id: string, text: string) => ({
-  type: "agentMessage",
-  id,
-  text,
-  phase: null,
-  memoryCitation: null,
-  delivery: null,
-  questions: null
-});
-
 const threadIdOf = (session: CodexSession) => (session.summary().resumeCursor as { threadId: string }).threadId;
 
 const isCompletionOf = (itemId: string) => (event: RuntimeEvent) => event.type === "item.completed" && event.itemId === itemId;
@@ -130,7 +120,7 @@ describe("codex — MCP Apps", () => {
     assert.deepEqual(capabilities?.extensions?.["io.modelcontextprotocol/ui"], { mimeTypes: ["text/html;profile=mcp-app"] });
     const threadId = threadIdOf(r.session);
     await r.notify("item/completed", { item: appCall(), threadId, turnId: "turn-x", completedAtMs: 1 });
-    await r.notify("item/completed", { item: agentMessage("msg-after", "after the app"), threadId, turnId: "turn-x", completedAtMs: 2 });
+    await r.notify("item/completed", { item: agentMessageItem("msg-after", "after the app"), threadId, turnId: "turn-x", completedAtMs: 2 });
     await r.events.waitFor((event) => event.type === "item.completed" && event.itemId === "msg-after", "the later message");
 
     const read = r.received().find((frame) => frame.method === "mcpServer/resource/read");
@@ -192,7 +182,7 @@ describe("codex — MCP Apps", () => {
     await r.session.start();
     const threadId = threadIdOf(r.session);
     await r.notify("item/completed", { item: appCall(), threadId, turnId: "turn-x", completedAtMs: 1 });
-    await r.notify("item/completed", { item: agentMessage("msg-after", "x"), threadId, turnId: "turn-x", completedAtMs: 2 });
+    await r.notify("item/completed", { item: agentMessageItem("msg-after", "x"), threadId, turnId: "turn-x", completedAtMs: 2 });
     await r.events.waitFor((event) => event.type === "item.completed" && event.itemId === "msg-after", "the later message");
     const events = r.events.events;
     const completed = events[completedCall(events)] as Extract<RuntimeEvent, { type: "item.completed" }>;
@@ -234,7 +224,7 @@ describe("codex — MCP Apps", () => {
       result: { content: [{ type: "text", text: JSON.stringify(reference) }], structuredContent: reference, _meta: null }
     });
     await r.notify("item/completed", { item: sessionToolCall, threadId, turnId: "t", completedAtMs: 1 });
-    await r.notify("item/completed", { item: agentMessage("msg-after", "x"), threadId, turnId: "t", completedAtMs: 2 });
+    await r.notify("item/completed", { item: agentMessageItem("msg-after", "x"), threadId, turnId: "t", completedAtMs: 2 });
     await r.events.waitFor((event) => event.type === "item.completed" && event.itemId === "msg-after", "the later message");
     assert.equal(r.received().some((frame) => frame.method === "mcpServer/resource/read"), false, "never read");
     assert.equal(r.stored.length, 0);

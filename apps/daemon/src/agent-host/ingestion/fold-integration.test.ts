@@ -4,12 +4,11 @@ import { describe, it } from "node:test";
 
 import {
   applyDomainEvent,
-  createEmptyThreadState,
   slimActivityPayload,
   toThreadSnapshot,
-  type DomainEvent,
   type RuntimeEvent,
   type ThreadActivityItem,
+  type ThreadFoldState,
   type ThreadMessageItem
 } from "@orquester/api/agent-chat";
 
@@ -19,13 +18,13 @@ import { countingIds, fixedClock } from "../adapters/claude/fixtures.ts";
 import { ClaudeNormalizer } from "../adapters/claude/normalize.ts";
 import { transcriptEntries } from "../../mcp/transcript.ts";
 import { leftoverWorkClosings } from "../orchestration/leftover-work.ts";
-import type { AppendableDomainEvent } from "../services.ts";
 import { createIngestion } from "./index.ts";
 import {
   FakeClock,
   RecordingLiveness,
   RecordingSink,
   counterIdGen,
+  foldAppended,
   runtimeEvent
 } from "./test-harness.ts";
 
@@ -51,47 +50,11 @@ function codexPhase(phase: string): { detail: string; data: unknown } {
   return { detail: phase, data: { phase, delivery: null, questions: null } };
 }
 
-/**
- * Stamp sequences the way the store does and fold. `thread.created` is the
- * host's, not ingestion's, so it is prepended here — ingestion only ever runs
- * on a thread that already exists.
- */
-function fold(events: AppendableDomainEvent[]) {
-  const created: DomainEvent = {
-    seq: 1,
-    eventId: "created",
-    threadId: THREAD_ID,
-    occurredAt: "2026-09-21T09:59:00.000Z",
-    commandId: null,
-    causationEventId: null,
-    metadata: {},
-    type: "thread.created",
-    payload: {
-      projectPath: "/w/p",
-      cwd: "/w/p",
-      title: "New thread",
-      adapter: "claude",
-      refId: "claude",
-      accountId: "acc1",
-      home: "system",
-      modelSelection: { model: "sonnet" },
-      runtimeMode: "approval-required"
-    }
-  };
-  let state = applyDomainEvent(createEmptyThreadState(), created);
-  let seq = 1;
-  for (const event of events) {
-    seq += 1;
-    state = applyDomainEvent(state, { ...event, seq } as DomainEvent);
-  }
-  return state;
-}
-
-function messages(state: ReturnType<typeof fold>): ThreadMessageItem[] {
+function messages(state: ThreadFoldState): ThreadMessageItem[] {
   return state.items.filter((item): item is ThreadMessageItem => item.kind === "message");
 }
 
-function activities(state: ReturnType<typeof fold>): ThreadActivityItem[] {
+function activities(state: ThreadFoldState): ThreadActivityItem[] {
   return state.items.filter((item): item is ThreadActivityItem => item.kind === "activity");
 }
 
@@ -102,7 +65,7 @@ async function folded(events: readonly RuntimeEvent[]) {
     await ingestion.ingest(event);
   }
   await ingestion.drain();
-  return fold(sink.events());
+  return foldAppended(sink.events());
 }
 
 describe("ingestion output folded by the real fold", () => {
@@ -121,7 +84,7 @@ describe("ingestion output folded by the real fold", () => {
     );
     await ingestion.drain();
 
-    const state = fold(sink.events());
+    const state = foldAppended(sink.events());
     assert.equal(state.head?.session.status, "ready");
     assert.equal(state.head?.session.activeTurnId, null);
     assert.equal(state.head?.session.providerThreadId, "prov-9");
@@ -141,7 +104,7 @@ describe("ingestion output folded by the real fold", () => {
       })
     );
     await ingestion.drain();
-    const agent = fold(sink.events()).roster.find((row) => row.id === "task-2");
+    const agent = foldAppended(sink.events()).roster.find((row) => row.id === "task-2");
     assert.ok(agent);
     assert.equal(agent.agentKind, "background");
   });
@@ -165,7 +128,7 @@ describe("ingestion output folded by the real fold", () => {
       );
     }
     await ingestion.drain();
-    const state = fold(sink.events());
+    const state = foldAppended(sink.events());
     const goalRows = activities(state).filter((row) => row.activityKind === "goal.updated");
     assert.deepEqual(
       goalRows.map((row) => row.id).filter((id) => id.startsWith("goal-progress:")),
@@ -200,7 +163,7 @@ describe("ingestion output folded by the real fold", () => {
     // Replay the folded events, then apply a hand-built delta with no fields —
     // the shape an older adapter would produce.
     const events = [...sink.events()];
-    let state = fold(events);
+    let state = foldAppended(events);
     assert.equal(messages(state)[0]?.messageKind, "commentary");
     state = applyDomainEvent(state, {
       seq: state.seq + 1,
@@ -250,7 +213,7 @@ describe("ingestion output folded by the real fold", () => {
       );
       await ingestion.drain();
 
-      const state = fold(sink.events());
+      const state = foldAppended(sink.events());
       const turn = state.turns.find((entry) => entry.turnId === "turn-1");
       assert.ok(turn);
       assert.equal(turn.state, "interrupted", "a Stop is never a completed turn");
@@ -282,7 +245,7 @@ describe("ingestion output folded by the real fold", () => {
     );
     await ingestion.drain();
 
-    const turn = fold(sink.events()).turns.find((entry) => entry.turnId === "turn-1");
+    const turn = foldAppended(sink.events()).turns.find((entry) => entry.turnId === "turn-1");
     assert.ok(turn);
     assert.equal(turn.state, "completed");
     assert.equal(turn.tokenUsage?.usageStatus, "complete");
@@ -310,7 +273,7 @@ describe("ingestion output folded by the real fold", () => {
       )
     );
     await ingestion.drain();
-    const turn = fold(sink.events()).turns.find((entry) => entry.turnId === "turn-1");
+    const turn = foldAppended(sink.events()).turns.find((entry) => entry.turnId === "turn-1");
     assert.equal(turn?.state, "interrupted");
     assert.equal(turn?.tokenUsage?.usageStatus, "partial");
     assert.equal(turn?.tokenUsage?.inputTokens, 120);
@@ -354,7 +317,7 @@ describe("ingestion output folded by the real fold", () => {
       )
     );
     await ingestion.drain();
-    const turn = fold(sink.events()).turns.find((entry) => entry.turnId === "turn-1");
+    const turn = foldAppended(sink.events()).turns.find((entry) => entry.turnId === "turn-1");
     assert.equal(turn?.totalCostUsd, 1);
     assert.equal(turn?.tokenUsage?.inputTokens, 10);
   });
@@ -446,7 +409,7 @@ describe("a re-engaged subagent folds as a new run (the relaunch contract)", () 
     }
   ];
 
-  function child(state: ReturnType<typeof fold>) {
+  function child(state: ThreadFoldState) {
     const agent = state.roster.find((row) => row.id === CHILD);
     assert.ok(agent, `roster had ${JSON.stringify(state.roster.map((row) => row.id))}`);
     return agent;
@@ -514,7 +477,7 @@ function result(extra: Record<string, unknown> = {}): Record<string, unknown> {
 }
 
 /** `state` rewound to its first turn. */
-function revertedToTurnOne(state: ReturnType<typeof fold>): ReturnType<typeof fold> {
+function revertedToTurnOne(state: ThreadFoldState): ThreadFoldState {
   return applyDomainEvent(state, {
     seq: state.seq + 1,
     eventId: "revert",
@@ -529,7 +492,7 @@ function revertedToTurnOne(state: ReturnType<typeof fold>): ReturnType<typeof fo
 }
 
 /** The keys of what the next host start would close. */
-function closingKeys(state: ReturnType<typeof fold>): string[] {
+function closingKeys(state: ThreadFoldState): string[] {
   let closingIds = 0;
   return leftoverWorkClosings(state, {
     now: "2026-09-21T11:00:00.000Z",
@@ -539,7 +502,7 @@ function closingKeys(state: ReturnType<typeof fold>): string[] {
 
 describe("a Claude subagent's calls, from the normaliser through the real fold", () => {
   /** Every tool row of each call, keyed by `payload.toolUseId`. */
-  function callRows(state: ReturnType<typeof fold>): Map<string, ThreadActivityItem[]> {
+  function callRows(state: ThreadFoldState): Map<string, ThreadActivityItem[]> {
     const calls = new Map<string, ThreadActivityItem[]>();
     for (const row of activities(state)) {
       if (!row.activityKind.startsWith("tool.")) continue;
@@ -662,10 +625,10 @@ describe("a Claude subagent's calls, from the normaliser through the real fold",
     });
     feed(result());
 
-    const rowsOf = (state: ReturnType<typeof fold>) =>
+    const rowsOf = (state: ThreadFoldState) =>
       (callRows(state).get("toolu_P") ?? []).map((row) => [row.activityKind, row.turnId]);
     /** The call as read_transcript serves it: the snapshot slimmed as every read is. */
-    const entriesOf = (state: ReturnType<typeof fold>) => {
+    const entriesOf = (state: ThreadFoldState) => {
       const snap = toThreadSnapshot(state);
       const read = { ...snap, items: snap.items.map((item) => (item.kind === "activity" ? { ...item, payload: slimActivityPayload(item.payload) } : item)) };
       return transcriptEntries(read, { turns: 5, include: new Set(["tools"] as const), maxChars: 100_000 })
@@ -725,14 +688,14 @@ describe("a Claude subagent's calls, from the normaliser through the real fold",
     feed(result());
 
     const state = await folded(events);
-    const rowsOf = (of: ReturnType<typeof fold>) =>
+    const rowsOf = (of: ThreadFoldState) =>
       (callRows(of).get("toolu_W") ?? []).map((row) => [row.activityKind, row.turnId]);
     assert.deepEqual(state.turns.map((turn) => turn.turnId), ["turn-1", "turn-2"]);
     assert.deepEqual(rowsOf(state), [
       ["tool.started", "turn-1"],
       ["tool.completed", "turn-1"]
     ]);
-    const statusOf = (of: ReturnType<typeof fold>) =>
+    const statusOf = (of: ThreadFoldState) =>
       transcriptEntries(toThreadSnapshot(of), { turns: 5, include: new Set(["tools"] as const), maxChars: 100_000 })
         .entries.filter((entry) => entry.kind === "tool")
         .map((entry) => [entry.turn, entry.tool!.status]);

@@ -42,6 +42,7 @@ import {
 } from "../../adapter.ts";
 import { AGENT_HOST_DEADLINES, withDeadline } from "../../support/deadline.ts";
 import { describeExit, spawnProviderChild } from "../../support/spawn.ts";
+import { MAX_WORKSPACE_SNAPSHOTS, keepNonEmpty } from "../../support/workspace-snapshots.ts";
 import { CODEX_ADAPTER_CAPABILITIES } from "./capabilities.ts";
 import { AsyncEventQueue } from "./event-queue.ts";
 import { projectCodexHistory } from "./history.ts";
@@ -770,10 +771,9 @@ function mergeSnapshot(
   const merged: ProviderSnapshot = {
     ...next,
     version: probeFailed(next) ? (previous?.version ?? null) : next.version,
-    models: next.models.length > 0 ? next.models : (previous?.models ?? []),
-    slashCommands:
-      next.slashCommands.length > 0 ? next.slashCommands : (previous?.slashCommands ?? []),
-    skills: next.skills.length > 0 ? next.skills : (previous?.skills ?? [])
+    models: keepNonEmpty(next.models, previous?.models),
+    slashCommands: keepNonEmpty(next.slashCommands, previous?.slashCommands),
+    skills: keepNonEmpty(next.skills, previous?.skills)
   };
 
   const overlays = new Map<string, NonNullable<ProviderSnapshot["workspaceSnapshots"]>[number]>();
@@ -784,9 +784,8 @@ function mergeSnapshot(
     const existing = overlays.get(entry.cwd);
     overlays.set(entry.cwd, {
       ...entry,
-      skills: entry.skills.length > 0 ? entry.skills : (existing?.skills ?? []),
-      slashCommands:
-        entry.slashCommands.length > 0 ? entry.slashCommands : (existing?.slashCommands ?? [])
+      skills: keepNonEmpty(entry.skills, existing?.skills),
+      slashCommands: keepNonEmpty(entry.slashCommands, existing?.slashCommands)
     });
     const index = probedCwds.indexOf(entry.cwd);
     if (index !== -1) {
@@ -808,9 +807,6 @@ function mergeSnapshot(
 
 /** The apps whose model context one thread keeps for its next turn. */
 const MAX_APP_CONTEXTS_PER_THREAD = 16;
-
-/** *T3: `apps/server/src/provider/Layers/ProviderRegistry.ts:80-100`.* */
-const MAX_WORKSPACE_SNAPSHOTS = 16;
 
 /** Layer one — the pending seed the snapshot registry reads at construction. */
 export { pendingCodexSnapshot } from "./probe.ts";

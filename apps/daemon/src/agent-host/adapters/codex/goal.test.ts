@@ -18,6 +18,7 @@ import {
   codexGoalCarry
 } from "./goal.ts";
 import { CodexNormaliser } from "./normalise.ts";
+import { buildGreenGoal as goal } from "./testing.ts";
 import { CodexUsageTracker } from "./usage.ts";
 
 /** A `ThreadGoal` exactly as the app-server spells it. */
@@ -30,17 +31,6 @@ const codexGoal = (overrides: Record<string, unknown> = {}): Record<string, unkn
   timeUsedSeconds: 0,
   createdAt: 1_789_950_000,
   updatedAt: 1_789_950_000,
-  ...overrides
-});
-
-/** The same goal, normalised — what the fold holds and the tracker compares. */
-const goal = (overrides: Partial<AgentGoal> = {}): AgentGoal => ({
-  objective: "Make the build green",
-  status: "active",
-  tokensUsed: 0,
-  tokenBudget: null,
-  elapsedMs: 0,
-  setAt: "2026-09-21T00:20:00.000Z",
   ...overrides
 });
 

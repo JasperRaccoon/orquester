@@ -17,7 +17,7 @@ import { imageToolReferenceOfActivityPayload, type RuntimeEvent } from "@orquest
 
 import { AsyncEventQueue } from "./event-queue.ts";
 import { CodexSession } from "./session.ts";
-import { EventCollector, createFakeContext, writeMockCodexServer } from "./testing.ts";
+import { EventCollector, agentMessageItem, createFakeContext, writeMockCodexServer } from "./testing.ts";
 
 const cleanups: (() => void | Promise<void>)[] = [];
 afterEach(async () => {
@@ -79,16 +79,6 @@ const imageItem = (overrides: Record<string, unknown> = {}) => ({
   ...overrides
 });
 
-const agentMessage = (id: string) => ({
-  type: "agentMessage",
-  id,
-  text: "here it is",
-  phase: null,
-  memoryCitation: null,
-  delivery: null,
-  questions: null
-});
-
 type ItemEvent = Extract<RuntimeEvent, { type: "item.started" | "item.completed" }>;
 const find = (events: RuntimeEvent[], type: ItemEvent["type"], itemId: string) =>
   events.findIndex((event) => event.type === type && event.itemId === itemId);
@@ -100,7 +90,7 @@ describe("codex — its own image tool", () => {
     const threadId = (r.session.summary().resumeCursor as { threadId: string }).threadId;
     await r.notify("item/started", { item: imageItem({ status: "in_progress", result: "" }), threadId, turnId: "t", startedAtMs: 1 });
     await r.notify("item/completed", { item: imageItem(), threadId, turnId: "t", completedAtMs: 2 });
-    await r.notify("item/completed", { item: agentMessage("msg-after"), threadId, turnId: "t", completedAtMs: 3 });
+    await r.notify("item/completed", { item: agentMessageItem("msg-after", "here it is"), threadId, turnId: "t", completedAtMs: 3 });
     await r.events.waitFor((event) => event.type === "item.completed" && event.itemId === "msg-after", "the later message");
     const events = r.events.events;
 

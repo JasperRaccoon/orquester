@@ -3,8 +3,6 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import {
-  applyDomainEvent,
-  createEmptyThreadState,
   type DomainEvent,
   type RuntimeEvent,
   type ThreadMessageItem
@@ -17,6 +15,7 @@ import {
   FakeClock,
   RecordingSink,
   counterIdGen,
+  foldAppended,
   historical,
   runtimeEvent
 } from "./test-harness.ts";
@@ -50,39 +49,8 @@ async function replay(events: readonly RuntimeEvent[]) {
   return h;
 }
 
-function fold(events: AppendableDomainEvent[]) {
-  const created: DomainEvent = {
-    seq: 1,
-    eventId: "created",
-    threadId: THREAD_ID,
-    occurredAt: "2026-09-21T09:00:00.000Z",
-    commandId: null,
-    causationEventId: null,
-    metadata: {},
-    type: "thread.created",
-    payload: {
-      projectPath: "/w/p",
-      cwd: "/w/p",
-      title: "New thread",
-      adapter: "claude",
-      refId: "claude",
-      accountId: "acc1",
-      home: "system",
-      modelSelection: { model: "sonnet" },
-      runtimeMode: "approval-required"
-    }
-  };
-  let state = applyDomainEvent(createEmptyThreadState(), created);
-  let seq = 1;
-  for (const event of events) {
-    seq += 1;
-    state = applyDomainEvent(state, { ...event, seq } as DomainEvent);
-  }
-  return state;
-}
-
 function messages(events: AppendableDomainEvent[]): ThreadMessageItem[] {
-  return fold(events).items.filter(
+  return foldAppended(events).items.filter(
     (item): item is ThreadMessageItem => item.kind === "message"
   );
 }
@@ -128,7 +96,7 @@ describe("a replayed row never looks live", () => {
       0,
       "history must not move the live session"
     );
-    const state = fold(sink.events());
+    const state = foldAppended(sink.events());
     assert.equal(state.head?.session.status, "idle");
     const turn = state.turns.find((entry) => entry.turnId === "turn-1");
     assert.ok(turn, "the replayed turn produced no row");
@@ -140,7 +108,7 @@ describe("a replayed row never looks live", () => {
 
   it("a half-replayed transcript leaves NO running turn", async () => {
     const { sink } = await replay([historical("turn.started", {}, { turnId: "turn-1" })]);
-    assert.equal(fold(sink.events()).turns.length, 0);
+    assert.equal(foldAppended(sink.events()).turns.length, 0);
   });
 
   it("an interrupted historical turn replays as interrupted, not completed", async () => {
@@ -148,7 +116,7 @@ describe("a replayed row never looks live", () => {
       historical("turn.started", {}, { turnId: "turn-1" }),
       historical("turn.completed", { state: "interrupted" }, { turnId: "turn-1" })
     ]);
-    assert.equal(fold(sink.events()).turns[0]?.state, "interrupted");
+    assert.equal(foldAppended(sink.events()).turns[0]?.state, "interrupted");
   });
 
   it("history feeds neither liveness nor the checkpoint service", async () => {

@@ -15,9 +15,10 @@ import { appendFileSync, chmodSync, mkdtempSync, readFileSync, writeFileSync } f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import type { RuntimeEvent } from "@orquester/api/agent-chat";
+import type { AgentGoal, RuntimeEvent } from "@orquester/api/agent-chat";
 
 import type { AdapterContext, AdapterLogger } from "../../adapter.ts";
+import type { CodexProtocol } from "./_generated/index.ts";
 
 // ---------------------------------------------------------------------------
 // A deterministic context
@@ -73,6 +74,42 @@ export function createFakeContext(
 
   return { context, abort, rawFrames, logs };
 }
+
+// ---------------------------------------------------------------------------
+// The protocol's shapes
+// ---------------------------------------------------------------------------
+
+/** A `Turn` as `turn/started` and `turn/completed` carry it. */
+export const codexTurn = (id: string, status: CodexProtocol.v2.TurnStatus): CodexProtocol.v2.Turn => ({
+  id,
+  items: [],
+  itemsView: "notLoaded",
+  status,
+  error: null,
+  startedAt: 0,
+  completedAt: null,
+  durationMs: null
+});
+
+/** An `agentMessage` item, as `item/*` and `thread/turns/list` carry it. */
+export const agentMessageItem = (
+  id: string,
+  text: string,
+  phase: CodexProtocol.MessagePhase | null = null
+): CodexProtocol.v2.ThreadItem => ({
+  type: "agentMessage", id, text, phase, memoryCitation: null, delivery: null, questions: null
+});
+
+/** The mock's default stored goal, normalised — what the fold holds. */
+export const buildGreenGoal = (overrides: Partial<AgentGoal> = {}): AgentGoal => ({
+  objective: "Make the build green",
+  status: "active",
+  tokensUsed: 0,
+  tokenBudget: null,
+  elapsedMs: 0,
+  setAt: "2026-09-21T00:20:00.000Z",
+  ...overrides
+});
 
 // ---------------------------------------------------------------------------
 // The scripted mock peer

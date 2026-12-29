@@ -8,12 +8,6 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it, mock } from "node:test";
 
-import {
-  applyDomainEvent,
-  createEmptyThreadState,
-  type DomainEvent
-} from "@orquester/api/agent-chat";
-
 import type { AppendableDomainEvent } from "../services.ts";
 import { createLivenessRegistry } from "../orchestration/liveness.ts";
 import { createIngestion, type IngestionOptions } from "./index.ts";
@@ -22,6 +16,7 @@ import {
   RecordingLiveness,
   RecordingSink,
   counterIdGen,
+  foldAppended,
   resetRuntimeEventCounter,
   runtimeEvent,
   settle
@@ -65,34 +60,7 @@ function messageTexts(sink: RecordingSink): { id: string; text: string; streamin
 
 /** One message's text as the REAL fold renders it — the bubble the user reads. */
 function foldedMessageText(sink: RecordingSink, messageId: string): string | undefined {
-  const created: DomainEvent = {
-    seq: 1,
-    eventId: "created",
-    threadId: "t1",
-    occurredAt: "2026-09-21T09:59:00.000Z",
-    commandId: null,
-    causationEventId: null,
-    metadata: {},
-    type: "thread.created",
-    payload: {
-      projectPath: "/w/p",
-      cwd: "/w/p",
-      title: "New thread",
-      adapter: "opencode",
-      refId: "opencode",
-      accountId: "acc1",
-      home: "system",
-      modelSelection: { model: "openrouter/model" },
-      runtimeMode: "approval-required"
-    }
-  };
-  let state = applyDomainEvent(createEmptyThreadState(), created);
-  let seq = 1;
-  for (const event of sink.events()) {
-    seq += 1;
-    state = applyDomainEvent(state, { ...event, seq } as DomainEvent);
-  }
-  const item = state.items.find((candidate) => candidate.id === messageId);
+  const item = foldAppended(sink.events()).items.find((candidate) => candidate.id === messageId);
   return item?.kind === "message" ? item.text : undefined;
 }
 

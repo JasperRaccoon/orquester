@@ -18,12 +18,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 
-import {
-  applyDomainEvent,
-  createEmptyThreadState,
-  type DomainEvent,
-  type ThreadMessageItem
-} from "@orquester/api/agent-chat";
+import type { ThreadMessageItem } from "@orquester/api/agent-chat";
 
 import { createIngestion } from "../../ingestion/index.ts";
 import {
@@ -31,6 +26,7 @@ import {
   RecordingLiveness,
   RecordingSink,
   counterIdGen,
+  foldAppended,
   runtimeEvent
 } from "../../ingestion/test-harness.ts";
 import { normalizeOpenCodeEvent } from "./normalize.ts";
@@ -161,34 +157,7 @@ test("fixture 05: commentary closed by the question ask folds to its text exactl
   }
   await ingestion.drain();
 
-  const created: DomainEvent = {
-    seq: 1,
-    eventId: "created",
-    threadId: "t1",
-    occurredAt: "2026-09-21T09:59:00.000Z",
-    commandId: null,
-    causationEventId: null,
-    metadata: {},
-    type: "thread.created",
-    payload: {
-      projectPath: "/repo",
-      cwd: "/repo",
-      title: "New thread",
-      adapter: "opencode",
-      refId: "opencode",
-      accountId: "acc1",
-      home: "system",
-      modelSelection: { model: "openrouter/google/gemini-3.1-flash-lite" },
-      runtimeMode: "approval-required"
-    }
-  };
-  let folded = applyDomainEvent(createEmptyThreadState(), created);
-  let seq = 1;
-  for (const event of sink.events()) {
-    seq += 1;
-    folded = applyDomainEvent(folded, { ...event, seq } as DomainEvent);
-  }
-  const assistant = folded.items.filter(
+  const assistant = foldAppended(sink.events()).items.filter(
     (item): item is ThreadMessageItem => item.kind === "message" && item.role === "assistant"
   );
 

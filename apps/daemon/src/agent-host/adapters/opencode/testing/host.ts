@@ -8,47 +8,20 @@
  * with the rest of the package.
  */
 
-import {
-  applyDomainEvent,
-  createEmptyThreadState,
-  type DomainEvent,
-  type RuntimeEvent,
-  type ThreadFoldState
-} from "@orquester/api/agent-chat";
+import type { DomainEvent, RuntimeEvent, ThreadFoldState } from "@orquester/api/agent-chat";
 
 import { createIngestion } from "../../../ingestion/index.ts";
 import {
   FakeClock,
   RecordingLiveness,
   RecordingSink,
-  counterIdGen
+  appendedLog,
+  counterIdGen,
+  foldAppended
 } from "../../../ingestion/test-harness.ts";
 
 /** The thread every helper here writes, as the adapter tests name it. */
 export const HOST_THREAD_ID = "thread-1";
-
-/** The host's own first line of an OpenCode thread: ingestion never writes it. */
-const CREATED: DomainEvent = {
-  seq: 1,
-  eventId: "created",
-  threadId: HOST_THREAD_ID,
-  occurredAt: "2026-09-21T09:59:00.000Z",
-  commandId: null,
-  causationEventId: null,
-  metadata: {},
-  type: "thread.created",
-  payload: {
-    projectPath: "/repo",
-    cwd: "/repo",
-    title: "New thread",
-    adapter: "opencode",
-    refId: "opencode",
-    accountId: "",
-    home: "system",
-    modelSelection: { model: "openrouter/google/gemini-3.1-flash-lite" },
-    runtimeMode: "approval-required"
-  }
-};
 
 interface HostIngestion {
   /**
@@ -76,10 +49,6 @@ export function createHostIngestion(): HostIngestion {
     clock,
     idGen: counterIdGen(),
   });
-  const log = (): DomainEvent[] => [
-    CREATED,
-    ...sink.events().map((event, index) => ({ ...event, seq: index + 2 }) as DomainEvent)
-  ];
   return {
     async ingest(events) {
       for (const event of events) {
@@ -88,7 +57,7 @@ export function createHostIngestion(): HostIngestion {
       clock.advance(300);
       await ingestion.drain();
     },
-    log,
-    fold: () => log().reduce(applyDomainEvent, createEmptyThreadState())
+    log: () => appendedLog(sink.events()),
+    fold: () => foldAppended(sink.events())
   };
 }

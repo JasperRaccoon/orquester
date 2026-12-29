@@ -15,7 +15,7 @@ import type { ProviderSnapshot, RuntimeEvent } from "@orquester/api/agent-chat";
 
 import { AsyncEventQueue } from "./event-queue.ts";
 import { createCodexAdapter } from "./index.ts";
-import { createFakeContext, writeMockCodexServer, type MockConfig } from "./testing.ts";
+import { agentMessageItem, createFakeContext, writeMockCodexServer, type MockConfig } from "./testing.ts";
 import { classifyItem, type CodexThreadItem } from "./items.ts";
 import { normaliseSkillMentions } from "./modes.ts";
 import { CodexUsageTracker, usageWindowsFromRateLimits } from "./usage.ts";
@@ -98,19 +98,11 @@ describe("item classification — typed on the generated discriminants", () => {
   });
 
   it("the answer carries its phase the same way, and no phase means no marker", () => {
-    const agentMessage = (phase: "final_answer" | null): CodexThreadItem => ({
-      type: "agentMessage",
-      id: "i",
-      text: "It listens on port 8080.",
-      phase,
-      memoryCitation: null,
-      delivery: null,
-      questions: null
-    });
-    const answer = classifyItem(agentMessage("final_answer"));
+    const answered = (phase: "final_answer" | null) => agentMessageItem("i", "It listens on port 8080.", phase);
+    const answer = classifyItem(answered("final_answer"));
     assert.equal((answer.data as { phase?: unknown } | undefined)?.phase, "final_answer");
     assert.equal(answer.detail, "final_answer");
-    const unphased = classifyItem(agentMessage(null));
+    const unphased = classifyItem(answered(null));
     assert.equal((unphased.data as { phase?: unknown } | undefined)?.phase, null);
     assert.equal(unphased.detail, undefined);
   });

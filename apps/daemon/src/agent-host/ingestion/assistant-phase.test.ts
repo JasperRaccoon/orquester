@@ -19,15 +19,13 @@ import { readFileSync, readdirSync } from "node:fs";
 import { describe, it } from "node:test";
 
 import {
-  applyDomainEvent,
-  createEmptyThreadState,
-  type DomainEvent,
   type RuntimeEvent,
   type ThreadMessageItem
 } from "@orquester/api/agent-chat";
 
 import { projectCodexHistory } from "../adapters/codex/history.ts";
 import { CodexNormaliser } from "../adapters/codex/normalise.ts";
+import { agentMessageItem } from "../adapters/codex/testing.ts";
 import { CodexUsageTracker } from "../adapters/codex/usage.ts";
 import type { AppendableDomainEvent } from "../services.ts";
 import { createIngestion } from "./index.ts";
@@ -36,6 +34,7 @@ import {
   RecordingLiveness,
   RecordingSink,
   counterIdGen,
+  foldAppended,
   historical,
   runtimeEvent as live
 } from "./test-harness.ts";
@@ -72,39 +71,9 @@ async function ingestAll(events: readonly RuntimeEvent[]): Promise<AppendableDom
   return sink.events();
 }
 
-/**
- * Stamp sequences the way the store does and fold. `thread.created` is the
- * host's, not ingestion's, so it is prepended here.
- */
+/** The messages of the thread these events fold to, by id. */
 function foldMessages(events: readonly AppendableDomainEvent[]): Map<string, ThreadMessageItem> {
-  const created: DomainEvent = {
-    seq: 1,
-    eventId: "created",
-    threadId: THREAD_ID,
-    occurredAt: "2026-09-21T09:59:00.000Z",
-    commandId: null,
-    causationEventId: null,
-    metadata: {},
-    type: "thread.created",
-    payload: {
-      projectPath: "/w/p",
-      cwd: "/w/p",
-      title: "New thread",
-      adapter: "codex",
-      refId: "codex",
-      accountId: "acc1",
-      home: "system",
-      modelSelection: { model: "gpt-5.5" },
-      runtimeMode: "approval-required"
-    }
-  };
-  let state = applyDomainEvent(createEmptyThreadState(), created);
-  let seq = 1;
-  for (const event of events) {
-    seq += 1;
-    state = applyDomainEvent(state, { ...event, seq } as DomainEvent);
-  }
-  const messages = state.items.filter(
+  const messages = foldAppended(events).items.filter(
     (item): item is ThreadMessageItem => item.kind === "message"
   );
   return new Map(messages.map((message) => [message.id, message]));
@@ -117,14 +86,6 @@ function seen(
   return message === undefined
     ? undefined
     : { text: message.text, messageKind: message.messageKind };
-}
-
-/**
- * A Codex `agentMessage`: complete, as `thread/turns/list` returns it, or as
- * the live `item/*` notifications carry it (`text` empty on `item/started`).
- */
-function agentMessage(id: string, text: string, phase: "commentary" | "final_answer") {
-  return { type: "agentMessage", id, text, phase, memoryCitation: null, delivery: null, questions: null };
 }
 
 /** Server notifications through a fresh, REAL Codex normaliser, stamped as the session stamps them. */
@@ -168,8 +129,8 @@ describe("(a) a resumed Codex thread reads the phase from data.phase", () => {
         {
           id: "turn-1",
           items: [
-            agentMessage("a1", "commentary", "commentary"),
-            agentMessage("a2", "final_answer", "final_answer")
+            agentMessageItem("a1", "commentary", "commentary"),
+            agentMessageItem("a2", "final_answer", "final_answer")
           ]
         }
       ]
@@ -374,16 +335,16 @@ describe("a live assistant item.started closes the abandoned message of its turn
     const answer = "LICENSE is MIT, held by the project authors.";
     const events = throughCodexNormaliser([
       { method: "turn/started", params: { threadId: at.threadId, turn: codexTurn("turn-1", "inProgress") } },
-      { method: "item/started", params: { ...at, startedAtMs: 1, item: agentMessage("msg-a", "", "commentary") } },
+      { method: "item/started", params: { ...at, startedAtMs: 1, item: agentMessageItem("msg-a", "", "commentary") } },
       { method: "item/agentMessage/delta", params: { ...at, itemId: "msg-a", delta: "I'll keep the plan self-contained " } },
       { method: "item/agentMessage/delta", params: { ...at, itemId: "msg-a", delta: "and mark the one repo-derived" } },
       // The upstream stream is cut here: `msg-a` never completes, and Codex
       // silently re-samples — fixture 05's own shape (t 17754–21063), with the
       // re-sample being the final answer, the case that lost the answer.
-      { method: "item/started", params: { ...at, startedAtMs: 2, item: agentMessage("msg-b", "", "final_answer") } },
+      { method: "item/started", params: { ...at, startedAtMs: 2, item: agentMessageItem("msg-b", "", "final_answer") } },
       { method: "item/agentMessage/delta", params: { ...at, itemId: "msg-b", delta: "LICENSE is MIT, " } },
       { method: "item/agentMessage/delta", params: { ...at, itemId: "msg-b", delta: "held by the project authors." } },
-      { method: "item/completed", params: { ...at, completedAtMs: 3, item: agentMessage("msg-b", answer, "final_answer") } },
+      { method: "item/completed", params: { ...at, completedAtMs: 3, item: agentMessageItem("msg-b", answer, "final_answer") } },
       { method: "turn/completed", params: { threadId: at.threadId, turn: codexTurn("turn-1", "completed") } }
     ]);
     // The adapter really abandons `msg-a`: its only completion is the empty

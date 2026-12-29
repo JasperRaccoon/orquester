@@ -10,19 +10,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import {
-  applyDomainEvent,
-  createEmptyThreadState,
-  type DomainEvent,
-  type RuntimeEvent,
-  type ThreadActivityItem
-} from "@orquester/api/agent-chat";
+import type { RuntimeEvent, ThreadActivityItem, ThreadFoldState } from "@orquester/api/agent-chat";
 
 import { createIngestion } from "../../ingestion/index.ts";
-import { FakeClock, RecordingSink, counterIdGen } from "../../ingestion/test-harness.ts";
+import { FakeClock, RecordingSink, counterIdGen, foldAppended } from "../../ingestion/test-harness.ts";
 import { createLivenessRegistry } from "../../orchestration/liveness.ts";
 import { createTestClock } from "../../orchestration/testing/fakes.ts";
-import type { AppendableDomainEvent } from "../../services.ts";
 import type { SessionNotification } from "./acp/_generated/schema.ts";
 import { agentFrames, readCapture } from "./fixtures.ts";
 import { projectGrokHistory } from "./history.ts";
@@ -41,7 +34,7 @@ interface Seam {
   update(update: Record<string, unknown>): Promise<void>;
   /** A turn the session starts: `turn.started`, and the normaliser's own reset. */
   startTurn(turnId: string): Promise<void>;
-  state(): ReturnType<typeof fold>;
+  state(): ThreadFoldState;
   /** A later launch's normaliser — every launch builds its own — fed through this seam. */
   launch(launchNonce: string): GrokNormalizer;
 }
@@ -94,41 +87,9 @@ function seam(livenessClock?: ReturnType<typeof createTestClock>): Seam {
       grok.beginTurn();
       await feed([grok.event("turn.started", {}, id)]);
     },
-    state: () => fold(sink.events()),
+    state: () => foldAppended(sink.events()),
     launch: normalizerFor
   };
-}
-
-/** Stamp sequences as the store does and fold; `thread.created` is the host's. */
-function fold(events: AppendableDomainEvent[]) {
-  const created: DomainEvent = {
-    seq: 1,
-    eventId: "created",
-    threadId: THREAD,
-    occurredAt: "2026-09-24T09:59:00.000Z",
-    commandId: null,
-    causationEventId: null,
-    metadata: {},
-    type: "thread.created",
-    payload: {
-      projectPath: "/w/p",
-      cwd: "/w/p",
-      title: "New thread",
-      adapter: "grok",
-      refId: "grok",
-      accountId: "acc1",
-      home: "system",
-      modelSelection: { model: "grok-4.6" },
-      runtimeMode: "approval-required"
-    }
-  };
-  let state = applyDomainEvent(createEmptyThreadState(), created);
-  let seq = 1;
-  for (const event of events) {
-    seq += 1;
-    state = applyDomainEvent(state, { ...event, seq } as DomainEvent);
-  }
-  return state;
 }
 
 function rowsOfCall(activities: readonly ThreadActivityItem[], callId: string): ThreadActivityItem[] {
@@ -349,7 +310,7 @@ test("a loop a later launch reports again reopens its row: each launch numbers i
 // A resumed run's words are its own; a subagent's own shell once the subagent ends
 // ---------------------------------------------------------------------------
 
-function agentMessages(state: ReturnType<typeof fold>, agentId: string, role: "assistant" | "reasoning") {
+function agentMessages(state: ThreadFoldState, agentId: string, role: "assistant" | "reasoning") {
   return state.items.filter(
     (item): item is Extract<(typeof state.items)[number], { kind: "message" }> =>
       item.kind === "message" && item.agentId === agentId && item.role === role

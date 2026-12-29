@@ -12,6 +12,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import { CodexNormaliser } from "./normalise.ts";
+import { agentMessageItem, codexTurn } from "./testing.ts";
 import { CodexUsageTracker } from "./usage.ts";
 
 const PARENT = "parent-thread";
@@ -22,17 +23,6 @@ function make(): { normaliser: CodexNormaliser; usage: CodexUsageTracker } {
   const normaliser = new CodexNormaliser({ usage, ownThreadId: () => PARENT });
   return { normaliser, usage };
 }
-
-const turn = (id: string, status: string): unknown => ({
-  id,
-  items: [],
-  itemsView: "notLoaded",
-  status,
-  error: null,
-  startedAt: 0,
-  completedAt: null,
-  durationMs: null
-});
 
 const usageNotification = (threadId: string, turnId: string, total: number): unknown => ({
   threadId,
@@ -63,11 +53,11 @@ describe("a collab child never hijacks the parent's turn", () => {
     const { normaliser } = make();
     normaliser.notification("turn/started" as never, {
       threadId: PARENT,
-      turn: turn("parent-turn", "inProgress")
+      turn: codexTurn("parent-turn", "inProgress")
     });
     const events = normaliser.notification("turn/completed" as never, {
       threadId: CHILD,
-      turn: turn("child-turn", "completed")
+      turn: codexTurn("child-turn", "completed")
     });
 
     assert.equal(
@@ -82,7 +72,7 @@ describe("a collab child never hijacks the parent's turn", () => {
     const { normaliser, usage } = make();
     normaliser.notification("turn/started" as never, {
       threadId: PARENT,
-      turn: turn("parent-turn", "inProgress")
+      turn: codexTurn("parent-turn", "inProgress")
     });
     normaliser.notification("thread/tokenUsage/updated" as never, usageNotification(PARENT, "parent-turn", 100));
     // The child burns a lot of tokens on its own thread.
@@ -186,7 +176,7 @@ describe("in-progress items are closed when a turn settles", () => {
     normaliser.notification("item/started" as never, startItem(PARENT, "t2", "call_2"));
     const first = normaliser.notification("turn/completed" as never, {
       threadId: PARENT,
-      turn: turn("t1", "completed")
+      turn: codexTurn("t1", "completed")
     });
     assert.deepEqual(
       first.filter((event) => event.type === "item.completed").map((event) => [event.itemId, (event.payload as { status?: string }).status]),
@@ -194,7 +184,7 @@ describe("in-progress items are closed when a turn settles", () => {
     );
     const second = normaliser.notification("turn/completed" as never, {
       threadId: PARENT,
-      turn: turn("t2", "completed")
+      turn: codexTurn("t2", "completed")
     });
     assert.deepEqual(second.filter((event) => event.type === "item.completed").map((event) => event.itemId), ["call_2"]);
   });
@@ -202,15 +192,7 @@ describe("in-progress items are closed when a turn settles", () => {
 
 describe("an abandoned agentMessage is closed by the next item of its turn (fixtures README obs. 22)", () => {
   const startMessage = (threadId: string, turnId: string, itemId: string): unknown => ({
-    item: {
-      type: "agentMessage",
-      id: itemId,
-      text: "",
-      phase: "commentary",
-      memoryCitation: null,
-      delivery: null,
-      questions: null
-    },
+    item: agentMessageItem(itemId, "", "commentary"),
     threadId,
     turnId,
     startedAtMs: 0

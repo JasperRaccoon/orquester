@@ -17,11 +17,10 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import type { CodexProtocol } from "./_generated/index.ts";
-import { foldCodexLog, ingestCodexDrafts } from "./fold-testing.ts";
-import { CodexNormaliser, type RuntimeEventDraft } from "./normalise.ts";
-import { CodexUsageTracker } from "./usage.ts";
+import { PARENT, foldCodexLog, ingestCodexDrafts, parentNormaliser } from "./fold-testing.ts";
+import type { CodexNormaliser, RuntimeEventDraft } from "./normalise.ts";
+import { agentMessageItem, codexTurn } from "./testing.ts";
 
-const PARENT = "parent-thread";
 const CHILD = "child-thread";
 const CHILD_PATH = "/root/explorer";
 const PARENT_TURN = "parent-turn";
@@ -29,25 +28,8 @@ const CHILD_TURN = "child-turn";
 /** The same raw id in BOTH threads: the collision the child's namespace prevents. */
 const CALL = "call_1";
 
-function make(): CodexNormaliser {
-  return new CodexNormaliser({ usage: new CodexUsageTracker(), ownThreadId: () => PARENT });
-}
-
-function turn(id: string, status: CodexProtocol.v2.TurnStatus): CodexProtocol.v2.Turn {
-  return {
-    id,
-    items: [],
-    itemsView: "notLoaded",
-    status,
-    error: null,
-    startedAt: 0,
-    completedAt: null,
-    durationMs: null
-  };
-}
-
 function turnStarted(n: CodexNormaliser, threadId: string, turnId: string): RuntimeEventDraft[] {
-  const params: CodexProtocol.v2.TurnStartedNotification = { threadId, turn: turn(turnId, "inProgress") };
+  const params: CodexProtocol.v2.TurnStartedNotification = { threadId, turn: codexTurn(turnId, "inProgress") };
   return n.notification("turn/started", params);
 }
 
@@ -57,7 +39,7 @@ function turnCompleted(
   turnId: string,
   status: CodexProtocol.v2.TurnStatus = "completed"
 ): RuntimeEventDraft[] {
-  const params: CodexProtocol.v2.TurnCompletedNotification = { threadId, turn: turn(turnId, status) };
+  const params: CodexProtocol.v2.TurnCompletedNotification = { threadId, turn: codexTurn(turnId, status) };
   return n.notification("turn/completed", params);
 }
 
@@ -167,7 +149,7 @@ function payloadOf(draft: RuntimeEventDraft | undefined): Record<string, unknown
 
 describe("a collab child's calls are its own rows", () => {
   it("a child's command is item.started, its output chunks and item.completed — owned by the child, under a namespaced id", () => {
-    const n = make();
+    const n = parentNormaliser();
     turnStarted(n, PARENT, PARENT_TURN);
     launchChild(n);
 
@@ -204,7 +186,7 @@ describe("a collab child's calls are its own rows", () => {
   });
 
   it("the parent's own item under the same raw id stays the parent's: its id, no owner", () => {
-    const n = make();
+    const n = parentNormaliser();
     turnStarted(n, PARENT, PARENT_TURN);
     launchChild(n);
     const childStart = itemStarted(n, CHILD, CHILD_TURN, commandItem(CALL, "inProgress", null));
@@ -231,7 +213,7 @@ describe("a collab child's calls are its own rows", () => {
   });
 
   it("every row of a call rides the parent turn it started in; a call started between parent turns has none", () => {
-    const n = make();
+    const n = parentNormaliser();
     turnStarted(n, PARENT, PARENT_TURN);
     launchChild(n);
     const first = itemStarted(n, CHILD, CHILD_TURN, commandItem("call_a", "inProgress", null));
@@ -265,7 +247,7 @@ describe("a collab child's calls are its own rows", () => {
   });
 
   it("the child's own turn/completed closes the calls it abandoned, before its task row; thread/closed closes the rest", () => {
-    const n = make();
+    const n = parentNormaliser();
     turnStarted(n, PARENT, PARENT_TURN);
     launchChild(n);
     const first = itemStarted(n, CHILD, CHILD_TURN, commandItem("call_a", "inProgress", null));
@@ -305,7 +287,7 @@ describe("a collab child's calls are its own rows", () => {
   });
 
   it("a child's turn that COMPLETED closes a call it left open as completed, as the parent's rule does", () => {
-    const n = make();
+    const n = parentNormaliser();
     turnStarted(n, PARENT, PARENT_TURN);
     launchChild(n);
     const first = itemStarted(n, CHILD, CHILD_TURN, commandItem("call_a", "inProgress", null));
@@ -324,7 +306,7 @@ describe("a collab child's calls are its own rows", () => {
   });
 
   it("a child's MCP progress is the child's: its namespaced call, its task, the call's turn", () => {
-    const n = make();
+    const n = parentNormaliser();
     turnStarted(n, PARENT, PARENT_TURN);
     launchChild(n);
     const started = itemStarted(n, CHILD, CHILD_TURN, mcpItem("call_m", "inProgress"));
@@ -342,7 +324,7 @@ describe("a collab child's calls are its own rows", () => {
   });
 
   it("a child's file change: its patch updates and its output are the child's too", () => {
-    const n = make();
+    const n = parentNormaliser();
     turnStarted(n, PARENT, PARENT_TURN);
     launchChild(n);
     const changes: CodexProtocol.v2.FileUpdateChange[] = [
@@ -386,20 +368,12 @@ describe("a collab child's calls are its own rows", () => {
     // (its deltas are chatter), so its message items would be empty rows. Nor
     // are they ticks: a tick is the agent's one progress row, and one that
     // names no call would blank its last tool.
-    const n = make();
+    const n = parentNormaliser();
     turnStarted(n, PARENT, PARENT_TURN);
     launchChild(n);
     const drafts = [
       ...itemStarted(n, CHILD, CHILD_TURN, { type: "reasoning", id: "rs_1", summary: [], content: [] }),
-      ...itemCompleted(n, CHILD, CHILD_TURN, {
-        type: "agentMessage",
-        id: "msg_1",
-        text: "done",
-        phase: "final_answer",
-        memoryCitation: null,
-        delivery: null,
-        questions: null
-      })
+      ...itemCompleted(n, CHILD, CHILD_TURN, agentMessageItem("msg_1", "done", "final_answer"))
     ];
     assert.deepEqual(drafts, []);
   });
@@ -411,7 +385,7 @@ describe("a child's call through ingestion and the fold", () => {
     // ingestion makes the row's title: the roster read "agent <thread id>",
     // "unknown" or the command line instead of the agent's name, and the
     // child's own token usage was dropped (the Codex fleet of 2026-09-28).
-    const n = make();
+    const n = parentNormaliser();
     const usage: CodexProtocol.v2.ThreadTokenUsageUpdatedNotification = {
       threadId: CHILD,
       turnId: CHILD_TURN,
@@ -460,7 +434,7 @@ describe("a child's call through ingestion and the fold", () => {
     // A child spawning an agent of its own reports the launch on ITS thread;
     // it used to be only an "unknown" tick of the child, and the grandchild
     // had no start and no name.
-    const n = make();
+    const n = parentNormaliser();
     const grandchild: CodexProtocol.v2.ThreadItem = {
       type: "subAgentActivity",
       id: "call_spawn",
@@ -495,17 +469,9 @@ describe("a child's call through ingestion and the fold", () => {
       agentThreadId: CHILD,
       agentPath: CHILD_PATH
     });
-    const answer: CodexProtocol.v2.ThreadItem = {
-      type: "agentMessage",
-      id: "msg_answer",
-      text: "3 files, all clean.",
-      phase: "final_answer",
-      memoryCitation: null,
-      delivery: null,
-      questions: null
-    };
+    const answer = agentMessageItem("msg_answer", "3 files, all clean.", "final_answer");
     for (const kind of ["completed", "interrupted"] as const) {
-      const n = make();
+      const n = parentNormaliser();
       const steps: RuntimeEventDraft[][] = [
         turnStarted(n, PARENT, PARENT_TURN),
         launchChild(n),

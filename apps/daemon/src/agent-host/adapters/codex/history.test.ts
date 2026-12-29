@@ -18,6 +18,7 @@ import { HISTORICAL_RAW_SOURCE, type ThreadSnapshot } from "@orquester/api/agent
 
 import { projectCodexHistory } from "./history.ts";
 import type { RuntimeEventDraft } from "./normalise.ts";
+import { agentMessageItem } from "./testing.ts";
 
 const FIXTURE_DIR = join(
   dirname(fileURLToPath(import.meta.url)),
@@ -252,15 +253,7 @@ describe("codex history projection — item selection", () => {
     assert.deepEqual(
       itemTypes([
         { type: "userMessage", id: "u1", clientId: null, content: [] },
-        {
-          type: "agentMessage",
-          id: "a1",
-          text: "   ",
-          phase: null,
-          memoryCitation: null,
-          delivery: null,
-          questions: null
-        }
+        agentMessageItem("a1", "   ")
       ]),
       []
     );

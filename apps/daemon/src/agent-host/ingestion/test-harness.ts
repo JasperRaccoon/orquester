@@ -8,8 +8,12 @@
 import type { AppendableDomainEvent, LiveBackgroundTask, LivenessRegistry } from "../services.ts";
 import {
   HISTORICAL_RAW_SOURCE,
+  applyDomainEvent,
+  createEmptyThreadState,
   type BackgroundLiveness,
-  type RuntimeEvent
+  type DomainEvent,
+  type RuntimeEvent,
+  type ThreadFoldState
 } from "@orquester/api/agent-chat";
 
 import type { Clock, IdGen } from "../adapter.ts";
@@ -147,6 +151,41 @@ export function historical<TType extends RuntimeEvent["type"]>(
     type,
     payload
   } as RuntimeEvent;
+}
+
+/**
+ * The log these appended events make, sequenced the way the store does.
+ * `thread.created` is the host's, not ingestion's, so it is prepended here —
+ * ingestion only ever runs on a thread that already exists.
+ */
+export function appendedLog(events: readonly AppendableDomainEvent[]): DomainEvent[] {
+  const created: DomainEvent = {
+    seq: 1,
+    eventId: "created",
+    threadId: events[0]?.threadId ?? "t1",
+    occurredAt: "2026-09-21T09:59:00.000Z",
+    commandId: null,
+    causationEventId: null,
+    metadata: {},
+    type: "thread.created",
+    payload: {
+      projectPath: "/w/p",
+      cwd: "/w/p",
+      title: "New thread",
+      adapter: "claude",
+      refId: "claude",
+      accountId: "acc1",
+      home: "system",
+      modelSelection: { model: "sonnet" },
+      runtimeMode: "approval-required"
+    }
+  };
+  return [created, ...events.map((event, index) => ({ ...event, seq: index + 2 }) as DomainEvent)];
+}
+
+/** The thread {@link appendedLog} folds to, by the real fold. */
+export function foldAppended(events: readonly AppendableDomainEvent[]): ThreadFoldState {
+  return appendedLog(events).reduce(applyDomainEvent, createEmptyThreadState());
 }
 
 export function resetRuntimeEventCounter(): void {
