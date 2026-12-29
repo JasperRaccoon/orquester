@@ -25,7 +25,7 @@ use super::profile_launch::{GrokProfileSpawn, with_agent_options};
 use super::prompt_queue::{CliPrompt, GrokWakes, WakeHost, WakeOptions, is_parent_session_id};
 use super::questions::answers_to_xai_response;
 use indexmap::{IndexMap, IndexSet};
-use orq_adapter_grok_1::agent_host::adapters::grok::acp::errors::{ACP_ERROR_CODES, AcpRpcError, acp_failure_reason, classify_acp_error};
+use orq_adapter_grok_1::agent_host::adapters::grok::acp::errors::{ACP_ERROR_CODES, AcpErrorPayload, AcpRpcError, acp_failure_reason, classify_acp_error};
 use orq_adapter_grok_1::agent_host::adapters::grok::acp::generated::schema::{InitializeResponse, McpServer, RequestPermissionRequest};
 use orq_adapter_grok_1::agent_host::adapters::grok::acp::generated::xai::{
     XAI_EXTENSION_NOTIFICATIONS, XAI_EXTENSION_REQUESTS, XaiAskUserQuestionParams,
@@ -1414,7 +1414,7 @@ impl GrokSession {
         // Asked at all, the CLI is not resolving approvals itself, even where the answer below needs no card (fixture 33's session-tool call
         // still opens and resolves its own interaction around our answer).
         self.normalizer.note_request_asked();
-        let request: RequestPermissionRequest = json::from_ref(&params)?;
+        let request: RequestPermissionRequest = readable(&params)?;
         let tool_call = &request.tool_call;
         let selected = |option_id: String| json!({ "outcome": { "outcome": "selected", "optionId": option_id } });
         // Session tools never raise a card: one-shot `allow_once`, never a grant Grok would remember for anything else.
@@ -1476,7 +1476,7 @@ impl GrokSession {
             request_id,
             request_type,
             detail: permission_detail(tool_call),
-            args: params.get("toolCall").cloned().unwrap_or_else(|| json!({})),
+            args: params.get("toolCall").filter(|call| call.is_object()).cloned().unwrap_or_else(|| json!({})),
             raw: raw_frame(ACP_RAW_SOURCE, "session/request_permission", params),
         }));
 
@@ -1495,7 +1495,12 @@ impl GrokSession {
     // Questions
 
     async fn on_ask_user_question(self: &Rc<Self>, params: Value) -> Result<Value> {
-        let request: XaiAskUserQuestionParams = json::from_ref(&params)?;
+        let request: XaiAskUserQuestionParams = readable(&params)?;
+        if request.questions.is_empty() {
+            // A card with nothing on it could never be answered.
+            let payload = AcpErrorPayload::new(ACP_ERROR_CODES.invalid_params, "no answerable questions in the request");
+            return Err(AcpRpcError::new(XAI_EXTENSION_REQUESTS.ask_user_question, payload).into());
+        }
         let turn_id = self.question_turn_id(&params);
         if turn_id.is_some() {
             self.wakes.merge("a question the user must answer arrived");
@@ -2282,6 +2287,11 @@ async fn after(previous: Promise<()>) {
 /// `{ source, method, payload }`: the frame a card or a plan came from.
 fn raw_frame(source: &str, method: &str, payload: Value) -> RuntimeEventRaw {
     RuntimeEventRaw { source: RuntimeEventRawSource::from(source), method: Some(method.to_owned()), message_type: None, payload }
+}
+
+/// A request's params; those that are no object hold nothing.
+fn readable<T: Default + serde::de::DeserializeOwned>(params: &Value) -> Result<T> {
+    if params.is_object() { json::from_ref(params) } else { Ok(T::default()) }
 }
 
 /// A cursor that fails its shape check means "no resume", **never** an error.

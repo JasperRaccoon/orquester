@@ -1217,6 +1217,21 @@ test("a question the CLI's own prompt asks while our turn settles rides no turn 
   );
 });
 
+test("a question without questions is refused, and an approval without its params still gets a card", async () => {
+  const r = await rig({ scenario: "bare-requests" });
+  await start(r);
+  const { turnId } = await turn(r, "go");
+  const opened = await r.waitFor((event) => event.type === "request.opened", "the approval's card");
+  assert.deepEqual((opened.payload as { args?: unknown }).args, {});
+  await r.adapter.respondToApproval("t1", opened.requestId!, "accept");
+  await r.waitFor((event) => event.type === "turn.completed", "the turn's end");
+  assert.deepEqual(JSON.parse(turnText(r.events, turnId)), [
+    { code: -32602, message: "no answerable questions in the request" },
+    { outcome: { outcome: "cancelled" } }
+  ]);
+  assert.equal(r.events.some((event) => event.type === "user-input.requested"), false);
+});
+
 test("a subagent's child session's question rides no turn, as Codex's does", async () => {
   const r = await rig({ scenario: "child-question" });
   await start(r);

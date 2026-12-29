@@ -107,11 +107,10 @@ fn a_preview_rides_on_a_single_select_question_only() {
     assert_eq!(respond(&params, answer).annotations, None);
 }
 
-/// a question that came without its list, or with odd options, is still answered
+/// a question with odd options is still answered
 #[test]
-fn an_odd_question_is_still_answered() {
+fn a_question_with_odd_options_is_still_answered() {
     let read = |params: Value| json::from_ref::<XaiAskUserQuestionParams>(&params).unwrap();
-    assert_eq!(json::to_value(&respond(&read(json!({})), json!({ (TEXT): "x" }))), json!({ "outcome": "accepted", "answers": {} }));
     let odd = read(json!({ "questions": [null, { "question": TEXT, "options": [3, { "label": "alpha.txt", "preview": 4 }] }] }));
     let expected = json!({ "outcome": "accepted", "answers": { (TEXT): ["alpha.txt"] } });
     assert_eq!(json::to_value(&respond(&odd, json!({ (TEXT): "alpha.txt" }))), expected);

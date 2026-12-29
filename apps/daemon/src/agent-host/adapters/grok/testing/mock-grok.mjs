@@ -228,6 +228,11 @@ function handle(frame) {
   }
   const { id, method, params } = frame;
 
+  if (method === undefined && id === BARE_REQUEST_ID) {
+    bareAnswered(frame);
+    return;
+  }
+
   // The adapter's answer to `_x.ai/ask_user_question`, likewise.
   if (method === undefined && id === QUESTION_REQUEST_ID && frame.result !== undefined) {
     questionAnswer = frame.result;
@@ -956,6 +961,20 @@ async function runPrompt(id, params) {
     return;
   }
 
+  if (scenario === "bare-requests") {
+    // A question and an approval that came without params; the reply says what each was answered.
+    const ask = (request) =>
+      new Promise((resolve) => {
+        bareAnswered = resolve;
+        send({ jsonrpc: "2.0", id: BARE_REQUEST_ID, method: request });
+      });
+    const { error } = await ask("_x.ai/ask_user_question");
+    const { result: approval } = await ask("session/request_permission");
+    sendTogether([chunkFrame(JSON.stringify([error, approval]), promptId), turnCompletedFrame(promptId)]);
+    answerEndTurn(id, promptId);
+    return;
+  }
+
   if (scenario === "child-question" || scenario === "child-question-exit") {
     // A subagent's child session asks the user while our prompt runs: the
     // request names the CHILD's session. Our prompt goes on once answered.
@@ -1364,6 +1383,8 @@ const WAKE_ID = "subagent-completed-01a0d90e-56c2-78d2-9a27-2d007429d073";
 const CHILD_SESSION_ID = "01a0d90e-56c2-78d2-9a27-2d007429d0bb";
 const QUESTION_REQUEST_ID = 7100;
 let questionAnswer = null;
+const BARE_REQUEST_ID = 7200;
+let bareAnswered = null;
 
 /** Fixture 07b's `_x.ai/ask_user_question`, asked in `inSession`. */
 function questionRequestFrame(inSession) {

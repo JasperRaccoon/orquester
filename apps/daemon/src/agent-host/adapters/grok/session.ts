@@ -1061,6 +1061,13 @@ export class GrokSession {
 
   private async onAskUserQuestion(received: unknown): Promise<unknown> {
     const params = readableQuestion(received);
+    if (params.questions.length === 0) {
+      // A card with nothing on it could never be answered.
+      throw new AcpRpcError(XAI_EXTENSION_REQUESTS.ask_user_question, {
+        code: ACP_ERROR_CODES.invalidParams,
+        message: "no answerable questions in the request"
+      });
+    }
     const turnId = this.questionTurnId(params);
     if (turnId !== null) {
       this.wakes.merge("a question the user must answer arrived");

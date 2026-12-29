@@ -1086,6 +1086,22 @@ async fn a_wakes_question_rides_no_turn() {
     r.dispose().await;
 }
 
+/// a question without questions is refused, and an approval without its params still gets a card
+#[rt::test]
+async fn a_question_without_questions_is_refused_and_a_bare_approval_gets_a_card() {
+    let r = rig("bare-requests").await;
+    r.start().await;
+    let turn_id = r.turn("go").await;
+    let opened = r.events.first("request.opened").await;
+    assert_eq!(opened["payload"]["args"], json!({}));
+    r.decide(&opened, ApprovalDecision::Accept, ApprovalResponseOptions::default()).await;
+    r.end_of(&turn_id).await;
+    let answers = json!([{ "code": -32602, "message": "no answerable questions in the request" }, { "outcome": { "outcome": "cancelled" } }]);
+    assert_eq!(json::parse(&turn_text(&r.events.all(), &turn_id)).unwrap(), answers);
+    assert!(!r.events.has(is("user-input.requested")));
+    r.dispose().await;
+}
+
 /// a subagent's child session's question rides no turn, as Codex's does
 #[rt::test]
 async fn a_child_sessions_question_rides_no_turn() {
