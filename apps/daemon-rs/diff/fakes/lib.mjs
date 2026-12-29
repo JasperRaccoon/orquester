@@ -110,6 +110,5 @@ export function rewriter(known = {}) {
     if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([key, item]) => [replace(key), rewrite(item)]));
     return value;
   };
-  rewrite.set = (from, to) => { if (from) map.set(from, to); };
   return rewrite;
 }
