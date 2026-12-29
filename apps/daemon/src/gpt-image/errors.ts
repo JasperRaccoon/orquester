@@ -28,10 +28,6 @@ export class GptImageError extends Error {
   }
 }
 
-export function isGptImageError(error: unknown): error is GptImageError {
-  return error instanceof GptImageError;
-}
-
 /** "This account's Codex limit is used up; it resets at <time>." */
 export function quotaMessage(label: string, resetsAt: number | null): string {
   const when = resetsAt === null ? "" : `; it resets at ${new Date(resetsAt).toISOString().replace(/\.\d{3}Z$/, "Z")}`;

@@ -27,11 +27,12 @@ import {
   type GptImageSettings,
   type GptImageSettingsResponse
 } from "@orquester/api";
-import type { ChatImageMimeType } from "@orquester/api/agent-chat";
+import { CHAT_IMAGE_EXTENSIONS } from "@orquester/api/agent-chat";
 import { isSafeGptImageFolder, storedGptImageSettings } from "@orquester/config";
 
 import { sniffImage } from "../mcp/chat-images.ts";
 import type { PluginsService } from "../plugins/plugins-service.ts";
+import { SlotGate } from "../slot-gate.ts";
 import {
   accountBlock,
   accountInfo,
@@ -39,6 +40,7 @@ import {
   candidateAccounts,
   codexAccountViews,
   credentialsFor,
+  needsSignIn,
   type CodexAccountView,
   type GptImageAccountsPort
 } from "./accounts.ts";
@@ -46,7 +48,6 @@ import {
   DISABLED_MESSAGE,
   FREE_PLAN_MESSAGE,
   GptImageError,
-  isGptImageError,
   needsSignInMessage,
   quotaMessage
 } from "./errors.ts";
@@ -62,13 +63,6 @@ export const PER_ACCOUNT_CONCURRENCY = 2;
 export const MAX_REFERENCE_IMAGES = 5;
 /** A prompt longer than this is refused before anything is sent. */
 export const MAX_PROMPT_CHARS = 32_000;
-
-const EXTENSIONS: Readonly<Record<ChatImageMimeType, string>> = {
-  "image/png": ".png",
-  "image/jpeg": ".jpg",
-  "image/webp": ".webp",
-  "image/gif": ".gif"
-};
 
 export class GptImageSettingsError extends Error {
   readonly status = 400;
@@ -107,51 +101,12 @@ function abortableSleep(ms: number, signal: AbortSignal): Promise<void> {
   });
 }
 
-/** A FIFO gate of `limit` slots; a waiter leaves the queue when its signal aborts. */
-class Gate {
-  private active = 0;
-  private readonly waiting: { start: () => void; signal: AbortSignal; onAbort: () => void }[] = [];
-  constructor(private readonly limit: number) {}
-
-  async run<T>(signal: AbortSignal, work: () => Promise<T>): Promise<T> {
-    if (this.active >= this.limit) {
-      await new Promise<void>((resolve, reject) => {
-        if (signal.aborted) return reject(signal.reason);
-        const entry = {
-          signal,
-          start: () => {
-            signal.removeEventListener("abort", entry.onAbort);
-            resolve();
-          },
-          onAbort: () => {
-            const index = this.waiting.indexOf(entry);
-            if (index !== -1) this.waiting.splice(index, 1);
-            reject(signal.reason);
-          }
-        };
-        signal.addEventListener("abort", entry.onAbort, { once: true });
-        this.waiting.push(entry);
-      });
-    } else {
-      this.active += 1;
-    }
-    try {
-      return await work();
-    } finally {
-      const next = this.waiting.shift();
-      // The slot passes straight to the next waiter (so `active` never dips under a busy gate).
-      if (next) next.start();
-      else this.active -= 1;
-    }
-  }
-}
-
 export class GptImageService implements GptImageToolPort {
   /** Account id → the plan its token names (read at start, on account changes, on each use). */
   private readonly plans = new Map<string, string | null>();
   /** Accounts the endpoint answered with a plan refusal: blocked as Free until the next account change. */
   private readonly refusedPlans = new Set<string>();
-  private readonly gates = new Map<string, Gate>();
+  private readonly gates = new Map<string, SlotGate>();
   private readonly listeners = new Set<() => void>();
   private available = false;
   private readonly unsubscribe: (() => void)[] = [];
@@ -293,10 +248,10 @@ export class GptImageService implements GptImageToolPort {
   // generate_image
   // -------------------------------------------------------------------------
 
-  private gate(accountId: string): Gate {
+  private gate(accountId: string): SlotGate {
     let gate = this.gates.get(accountId);
     if (!gate) {
-      gate = new Gate(PER_ACCOUNT_CONCURRENCY);
+      gate = new SlotGate(PER_ACCOUNT_CONCURRENCY);
       this.gates.set(accountId, gate);
     }
     return gate;
@@ -321,8 +276,12 @@ export class GptImageService implements GptImageToolPort {
       for (let index = 0; index < tries.length && made === null; index += 1) {
         const account = tries[index]!;
         try {
-          const image = await this.gate(account.id).run(callSignal, () => this.callWith(account, { prompt, images: input.images, transparent: input.transparent }, callSignal));
-          made = { image, account };
+          const release = await this.gate(account.id).enter(callSignal);
+          try {
+            made = { image: await this.callWith(account, { prompt, images: input.images, transparent: input.transparent }, callSignal), account };
+          } finally {
+            release();
+          }
         } catch (error) {
           const failover = !pinned && index + 1 < tries.length && error instanceof UpstreamError && (error.failure.kind === "quota" || error.failure.kind === "free-plan");
           if (!failover) throw error;
@@ -344,10 +303,11 @@ export class GptImageService implements GptImageToolPort {
       this.deps.logger?.warn?.(`gpt-image: the image endpoint sent ${made.image.bytes.length} bytes that are no PNG, JPEG, WebP or GIF`);
       throw new GptImageError("GPT_IMAGE_UNEXPECTED", "Unexpected response from ChatGPT.");
     }
+    const ext = `.${CHAT_IMAGE_EXTENSIONS[sniffed.mimeType]}`;
     const result: GptImageToolResult = {
       bytes: made.image.bytes,
       mimeType: sniffed.mimeType,
-      name: `${promptSlug(prompt)}${EXTENSIONS[sniffed.mimeType]}`,
+      name: `${promptSlug(prompt)}${ext}`,
       ...(sniffed.width !== undefined && sniffed.height !== undefined ? { width: sniffed.width, height: sniffed.height } : {}),
       transparent: made.image.background !== undefined ? made.image.background === "transparent" : input.transparent,
       ...(made.image.revisedPrompt ? { revisedPrompt: made.image.revisedPrompt } : {}),
@@ -361,11 +321,11 @@ export class GptImageService implements GptImageToolPort {
         target: save.target,
         prompt,
         bytes: made.image.bytes,
-        ext: EXTENSIONS[sniffed.mimeType]
+        ext
       });
       return { ...result, path: written.path, relativePath: written.relativePath };
     } catch (error) {
-      if (isGptImageError(error)) return { ...result, note: `Not written into the project: ${error.message.replace(/^save_as: /, "")}` };
+      if (error instanceof GptImageError) return { ...result, note: `Not written into the project: ${error.message.replace(/^save_as: /, "")}` };
       this.deps.logger?.error?.("gpt-image: the project copy could not be written", error instanceof Error ? error.message : String(error));
       return { ...result, note: "Not written into the project: the file could not be written. The image is kept with the chat." };
     }
@@ -379,7 +339,7 @@ export class GptImageService implements GptImageToolPort {
       return await postImageRequest(this.upstream, login.credentials, request, signal);
     } catch (error) {
       if (!(error instanceof UpstreamError) || error.failure.kind !== "auth") throw error;
-      if (login.refreshed) return this.signedOut(account);
+      if (login.refreshed) return needsSignIn(this.deps.accounts, account);
     }
     // The token was refused before it was due: renew it once.
     login = await credentialsFor(this.deps.accounts, account, this.now(), { force: true });
@@ -387,14 +347,9 @@ export class GptImageService implements GptImageToolPort {
     try {
       return await postImageRequest(this.upstream, login.credentials, request, signal);
     } catch (error) {
-      if (error instanceof UpstreamError && error.failure.kind === "auth") return this.signedOut(account);
+      if (error instanceof UpstreamError && error.failure.kind === "auth") return needsSignIn(this.deps.accounts, account);
       throw error;
     }
-  }
-
-  private async signedOut(account: CodexAccountView): Promise<never> {
-    await this.deps.accounts.markNeedsReauth(account.id, true).catch(() => undefined);
-    throw new GptImageError("GPT_IMAGE_NEEDS_SIGN_IN", needsSignInMessage(account.label));
   }
 
   private notePlan(id: string, plan: string | null): void {
@@ -405,7 +360,7 @@ export class GptImageService implements GptImageToolPort {
 
   /** The refusal for a failed call. */
   private refusal(error: unknown, account: CodexAccountView): GptImageError {
-    if (isGptImageError(error)) return error;
+    if (error instanceof GptImageError) return error;
     if (!(error instanceof UpstreamError)) {
       this.deps.logger?.error?.("gpt-image: a call failed", error instanceof Error ? error.message : String(error));
       return new GptImageError("GPT_IMAGE_UNAVAILABLE", "ChatGPT could not be reached. Try again in a minute.");
