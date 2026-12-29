@@ -34,8 +34,7 @@
  * Static imports only (AGENTS.md: no dynamic `import()` under `agent-host`).
  */
 
-import { randomUUID } from "node:crypto";
-import { chmod, lstat, mkdir, open, readFile, rename, rm } from "node:fs/promises";
+import { lstat, mkdir, readFile, rm } from "node:fs/promises";
 import { dirname, join, resolve, sep } from "node:path";
 
 import type { SdkPluginConfig } from "@anthropic-ai/claude-agent-sdk";
@@ -52,6 +51,7 @@ import {
 import { claudeRuntimeSettings } from "../../../agent-isolation/runtime-settings.ts";
 import type { ClaudePreparedHooks, ClaudePreparedSection } from "../../../session-profiles/manifest/claude.ts";
 import type { HostThreadProfile } from "../../host-protocol.ts";
+import { replaceFile } from "../../store/files.ts";
 import { loadProfileManifest, ProfileLaunchError } from "../profile-manifest.ts";
 
 type Doc = Record<string, unknown>;
@@ -217,17 +217,9 @@ export async function loadClaudeProfileLaunch(
   };
 }
 
-/** Writes `value` as JSON to `path` (0600) via a temp file and a rename. */
+/** Writes `value` as JSON to `path` (0600), whole or not at all. */
 async function writeSecretJson(path: string, value: unknown): Promise<void> {
-  const tmp = `${path}.${randomUUID()}.tmp`;
-  const handle = await open(tmp, "wx", 0o600);
-  try {
-    await handle.writeFile(`${JSON.stringify(value, null, 2)}\n`);
-  } finally {
-    await handle.close();
-  }
-  await chmod(tmp, 0o600);
-  await rename(tmp, path);
+  await replaceFile(path, `${JSON.stringify(value, null, 2)}\n`);
 }
 
 /**

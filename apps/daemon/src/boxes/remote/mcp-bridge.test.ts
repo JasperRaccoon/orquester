@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn as nodeSpawn, type ChildProcess } from "node:child_process";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { createServer, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -149,6 +149,16 @@ test("an id the box's directory does not hold is refused: the channel closes, no
   capture.handler()(context("box-1"), { kind: "mcp-bridge", serverId: "server-id-aaaaaaaaaaaaaaaaaaaaaaaa" }, own.stream);
   await own.closed;
   assert.equal(starts, 1, "the stored entry is usable by its own box");
+});
+
+test("an entry whose write fails leaves no temp file with its secrets", async (t) => {
+  const appdir = await mkdtemp(join(tmpdir(), "mcp-bridge-"));
+  t.after(() => rm(appdir, { recursive: true, force: true }));
+  const dir = join(appdir, "daemon", "boxes", "mcp-bridge", "box-1");
+  const { serverId } = entry({ boxId: "box-1" });
+  await mkdir(join(dir, `${serverId}.json`), { recursive: true });
+  await assert.rejects(writeMcpBridgeEntry(appdir, entry({ boxId: "box-1" })));
+  assert.deepEqual(await readdir(dir), [`${serverId}.json`]);
 });
 
 test("a channel the box closes with an error during the lookup starts nothing", async (t) => {

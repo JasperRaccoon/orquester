@@ -12,8 +12,9 @@
 //! atomically. A box can only ever name the entries of its own directory, and a `serverId` is 24 random bytes.
 use super::launch_info::string_record;
 use indexmap::IndexMap;
+use orq_agent_host_support_1::agent_host::store::files::replace_file;
 use orq_config_3::config_pkg::boxes_dir;
-use rt::fs::{self, MkdirOptions, RmOptions, WriteFileOptions};
+use rt::fs::{self, MkdirOptions, RmOptions};
 use rt::{Error, Result, path};
 use serde::Serialize;
 use serde_json::Value;
@@ -142,10 +143,7 @@ pub fn parse_mcp_bridge_entry(value: &Value) -> Option<McpBridgeEntry> {
 pub async fn write_mcp_bridge_entry(appdir: &str, entry: &McpBridgeEntry) -> Result<()> {
     let dir = mcp_bridge_box_dir(appdir, &entry.box_id)?;
     fs::mkdir(&dir, MkdirOptions::RECURSIVE.mode(0o700)).await?;
-    let path = entry_path(appdir, &entry.box_id, &entry.server_id)?;
-    let tmp = format!("{path}.{}.tmp", rt::crypto::random_hex(6));
-    fs::write_file_with(&tmp, rt::json::stringify(entry), WriteFileOptions::new().mode(0o600)).await?;
-    fs::rename(&tmp, &path).await
+    replace_file(&entry_path(appdir, &entry.box_id, &entry.server_id)?, &rt::json::stringify(entry)).await
 }
 
 /// The entry a box names, or `None` (unknown id, another box's, unreadable).

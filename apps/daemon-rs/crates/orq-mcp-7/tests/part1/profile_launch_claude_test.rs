@@ -19,7 +19,7 @@ use orq_session_profiles_3::session_profiles::manifest::{PreparedManifestFor, wr
 use orq_session_profiles_3::session_profiles::preparer::SessionProfilePreparer;
 use orq_session_profiles_3::session_profiles::preparers::claude::ClaudePreparer;
 use rt::fs::{MkdirOptions, RmOptions, sync as fs};
-use rt::path::join;
+use rt::path::{basename, join};
 use rt::testing::read_json;
 use rt::{Result, json, sort};
 use serde_json::{Map, Value, json};
@@ -275,6 +275,16 @@ async fn launch_files_are_private_replaced_and_removed_whole() {
     remove_claude_profile_launch_files(&files).await;
     assert!(fs::stat(&files.dir).is_err());
     remove_claude_profile_launch_files(&files).await;
+}
+
+/// a write that fails leaves no temp file with the secrets
+#[rt::test]
+async fn a_launch_file_write_that_fails_leaves_no_temp_file() {
+    let root = Root::new("orq-claude-profile-files-", &[]);
+    let files = claude_profile_launch_files(&root.path, "thread-1");
+    fs::mkdir(&files.settings, MkdirOptions::RECURSIVE.mode(0o700)).unwrap();
+    assert!(write_claude_profile_launch_files(&files, &contents(json!({"secret": 1}), None)).await.is_err());
+    assert_eq!(fs::readdir(&files.dir).unwrap(), [basename(&files.settings)]);
 }
 
 /// create their 0700 parent and refuse one that is not a private, real directory of this user

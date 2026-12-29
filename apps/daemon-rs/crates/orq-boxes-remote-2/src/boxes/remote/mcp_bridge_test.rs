@@ -164,6 +164,17 @@ async fn an_id_the_boxs_directory_does_not_hold_is_refused() {
     assert_eq!(starts.get(), 1, "the stored entry is usable by its own box");
 }
 
+/// "an entry whose write fails leaves no temp file with its secrets"
+#[rt::test]
+async fn an_entry_whose_write_fails_leaves_no_temp_file() {
+    let appdir = temp_dir("mcp-bridge-");
+    let dir = appdir.join("daemon/boxes/mcp-bridge/box-1");
+    let name = format!("{SERVER_ID}.json");
+    rt::fs::sync::mkdir(&format!("{dir}/{name}"), rt::fs::MkdirOptions::RECURSIVE).unwrap();
+    assert!(write_mcp_bridge_entry(appdir.path(), &entry("box-1", "fake", stdio(&[], &[]))).await.is_err());
+    assert_eq!(rt::fs::sync::readdir(&dir).unwrap(), [name]);
+}
+
 /// "a channel the box closes with an error during the lookup starts nothing"
 #[rt::test]
 async fn a_channel_closed_with_an_error_during_the_lookup_starts_nothing() {

@@ -17,12 +17,13 @@
  */
 
 import { randomBytes } from "node:crypto";
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 
 import { boxesDir } from "@orquester/config";
 import { isRecord } from "@orquester/config/json";
 
+import { replaceFile } from "../store/files.ts";
 import { stringRecord } from "./launch-info.ts";
 
 export const MCP_BRIDGE_ENTRY_VERSION = 1;
@@ -125,10 +126,7 @@ export function parseMcpBridgeEntry(value: unknown): McpBridgeEntry | null {
 export async function writeMcpBridgeEntry(appdir: string, entry: McpBridgeEntry): Promise<void> {
   const dir = mcpBridgeBoxDir(appdir, entry.boxId);
   await mkdir(dir, { recursive: true, mode: 0o700 });
-  const path = entryPath(appdir, entry.boxId, entry.serverId);
-  const tmp = `${path}.${randomBytes(6).toString("hex")}.tmp`;
-  await writeFile(tmp, JSON.stringify(entry), { encoding: "utf8", mode: 0o600 });
-  await rename(tmp, path);
+  await replaceFile(entryPath(appdir, entry.boxId, entry.serverId), JSON.stringify(entry));
 }
 
 /** The entry a box names, or null (unknown id, another box's, unreadable). */

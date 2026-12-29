@@ -30,6 +30,7 @@ use indexmap::{IndexMap, IndexSet};
 use orq_adapter_codex_3::agent_isolation::runtime_settings::claude_runtime_settings;
 use orq_adapters_1::agent_host::adapters::profile_manifest::{ProfileLaunchError, load_profile_manifest};
 use orq_agent_host_support_1::agent_host::host_protocol::HostThreadProfile;
+use orq_agent_host_support_1::agent_host::store::files::replace_file;
 use orq_agent_isolation_1::agent_isolation::claude_names::{
     ClaudeNamesFs, Doc, claude_installed_plugin_ids, claude_project_entry_names, claude_project_mcp_servers, mcp_servers_of,
     read_json_object,
@@ -38,7 +39,7 @@ use orq_session_profiles_1::session_profiles::manifest::claude::{ClaudePreparedH
 use rt::fs::{MkdirOptions, RmOptions};
 use rt::json::{self, Value};
 use rt::path::{SEP, dirname, join, resolve};
-use rt::{Result, crypto, fs, process, str16};
+use rt::{Result, fs, process, str16};
 use serde::Serialize;
 use std::fmt;
 use std::rc::Rc;
@@ -220,15 +221,9 @@ pub struct ClaudeProfileLaunchContents {
     pub mcp_config: Option<Doc>,
 }
 
-/// Writes `value` as JSON to `path` (0600) via a temp file and a rename.
+/// Writes `value` as JSON to `path` (0600), whole or not at all.
 async fn write_secret_json(path: &str, value: &impl Serialize) -> Result<()> {
-    let tmp = format!("{path}.{}.tmp", crypto::random_uuid());
-    let handle = fs::open_with_mode(&tmp, "wx", 0o600).await?;
-    let written = handle.write_file(format!("{}\n", json::stringify_pretty(value, 2))).await;
-    handle.close().await?;
-    written?;
-    fs::chmod(&tmp, 0o600).await?;
-    fs::rename(&tmp, path).await
+    replace_file(path, &format!("{}\n", json::stringify_pretty(value, 2))).await
 }
 
 /// `path` as a private directory: created 0700 when missing, else it must already be a real directory (not a symlink) owned by this process's
