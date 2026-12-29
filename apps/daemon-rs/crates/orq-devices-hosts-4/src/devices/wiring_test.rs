@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/devices/wiring.test.ts
 use super::*;
-use orq_api_5::api_pkg::{DEVICES_LEASE_CLOSED_EVENT, DeviceHostKind, DevicePlatform};
+use orq_api_5::api_pkg::{DeviceHostKind, DevicePlatform, DevicesEventType};
 use orq_devices_1::devices::host::{DeviceActionImage, DeviceImageMimeType};
 use orq_devices_1::devices::tools_port::DeviceToolsPort;
 use orq_devices_2::devices::actions::{DeviceActionLogFields, DeviceActionResult};
@@ -46,7 +46,7 @@ impl FakeBroadcaster {
     /// The `reason` of every closed lease.
     fn close_reasons(&self) -> Vec<String> {
         let published = self.0.borrow();
-        let closed = published.iter().filter(|event| event.r#type == DEVICES_LEASE_CLOSED_EVENT);
+        let closed = published.iter().filter(|event| event.r#type == DevicesEventType::LeaseClosed.as_str());
         closed.map(|event| event.payload["reason"].as_str().unwrap().to_owned()).collect()
     }
 }

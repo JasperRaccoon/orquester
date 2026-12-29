@@ -67,11 +67,6 @@ impl std::ops::Index<DevicePlatform> for DevicePlatformTable {
 /// How Settings and the picker group them.
 pub static DEVICE_PLATFORM_LABELS: DevicePlatformTable = DevicePlatformTable { ios: "iPhone & iPad", android: "Android" };
 
-/// Whether an unknown value is a [`DevicePlatform`] ([`DevicePlatform::from_name`] gives it).
-pub fn is_device_platform(value: &Value) -> bool {
-    value.as_str().and_then(DevicePlatform::from_name).is_some()
-}
-
 string_enum! {
     pub enum DeviceFormFactor {
         Phone = "phone",
@@ -90,8 +85,6 @@ string_enum! {
         Arm64V8a = "arm64-v8a",
     }
 }
-
-pub const ANDROID_ABIS: &[AndroidAbi] = AndroidAbi::ALL;
 
 /// The ABI an `sdkmanager` system image id ends with (`…;google_apis;arm64-v8a`); null for another id.
 pub fn android_image_abi(system_image: &str) -> Option<AndroidAbi> {
@@ -196,11 +189,6 @@ pub fn device_profile(id: &str) -> Option<&'static DeviceProfile> {
     DEVICE_PROFILES.iter().find(|profile| profile.id == id)
 }
 
-/// A platform's profiles, in [`DEVICE_PROFILES`] order.
-pub fn device_profiles_for(platform: DevicePlatform) -> Vec<&'static DeviceProfile> {
-    DEVICE_PROFILES.iter().filter(|profile| profile.platform == platform).collect()
-}
-
 // Hosts
 
 string_enum! {
@@ -211,8 +199,6 @@ string_enum! {
         Byo = "byo",
     }
 }
-
-pub const DEVICE_HOST_KINDS: &[DeviceHostKind] = DeviceHostKind::ALL;
 
 pub const LOCAL_DEVICE_HOST_ID: &str = "local";
 
@@ -463,24 +449,12 @@ string_enum! {
     }
 }
 
-pub const DEVICE_LEASE_STATES: &[DeviceLeaseState] = DeviceLeaseState::ALL;
-
-/// Whether an unknown value is a [`DeviceLeaseState`] ([`DeviceLeaseState::from_name`] gives it).
-pub fn is_device_lease_state(value: &Value) -> bool {
-    value.as_str().and_then(DeviceLeaseState::from_name).is_some()
-}
-
 string_enum! {
     /// Who may drive a leased device right now.
     pub enum DeviceController {
         Agent = "agent",
         User = "user",
     }
-}
-
-/// Whether an unknown value is a [`DeviceController`] ([`DeviceController::from_name`] gives it).
-pub fn is_device_controller(value: &Value) -> bool {
-    value.as_str().and_then(DeviceController::from_name).is_some()
 }
 
 string_enum! {
@@ -600,11 +574,6 @@ string_enum! {
 /// Actions that change nothing on the device: allowed while the user has control, `read` tier for the tool.
 pub const DEVICE_READ_ONLY_ACTIONS: &[DeviceActionKind] =
     &[DeviceActionKind::Snapshot, DeviceActionKind::Screenshot, DeviceActionKind::Logs, DeviceActionKind::Wait];
-
-/// Whether an unknown value is a [`DeviceActionKind`] ([`DeviceActionKind::from_name`] gives it).
-pub fn is_device_action_kind(value: &Value) -> bool {
-    value.as_str().and_then(DeviceActionKind::from_name).is_some()
-}
 
 /// Whether `kind` is one of [`DEVICE_READ_ONLY_ACTIONS`].
 pub fn is_read_only_device_action(kind: DeviceActionKind) -> bool {
@@ -1464,36 +1433,22 @@ pub struct DeviceSetupResponse {
 /// The `/events` channel every devices event goes out on.
 pub const DEVICES_CHANNEL: &str = "devices";
 
-/// [`DevicesHostsPayload`]: the whole host list, on any host change.
-pub const DEVICES_HOSTS_EVENT: &str = "devices.hosts";
-
-/// [`DeviceLeaseEventPayload`]: one lease created or changed.
-pub const DEVICES_LEASE_EVENT: &str = "devices.lease";
-
-/// [`DeviceLeaseClosedPayload`]: a lease ended.
-pub const DEVICES_LEASE_CLOSED_EVENT: &str = "devices.lease.closed";
-
-/// [`DeviceActionEventPayload`]: one action-log row.
-pub const DEVICES_ACTION_EVENT: &str = "devices.action";
-
-/// [`DeviceSetupEventPayload`]: a setup job's progress.
-pub const DEVICES_SETUP_EVENT: &str = "devices.setup";
-
-/// [`DevicesSettingsResponse`]: the settings changed.
-pub const DEVICES_SETTINGS_EVENT: &str = "devices.settings";
-
-/// [`DevicePoolSummary`] (the payload IS the summary): the pool changed (phase 2).
-pub const DEVICES_POOL_EVENT: &str = "devices.pool";
-
 string_enum! {
     /// The type of an event on [`DEVICES_CHANNEL`].
     pub enum DevicesEventType {
+        /// [`DevicesHostsPayload`]: the whole host list, on any host change.
         Hosts = "devices.hosts",
+        /// [`DeviceLeaseEventPayload`]: one lease created or changed.
         Lease = "devices.lease",
+        /// [`DeviceLeaseClosedPayload`]: a lease ended.
         LeaseClosed = "devices.lease.closed",
+        /// [`DeviceActionEventPayload`]: one action-log row.
         Action = "devices.action",
+        /// [`DeviceSetupEventPayload`]: a setup job's progress.
         Setup = "devices.setup",
+        /// [`DevicesSettingsResponse`]: the settings changed.
         Settings = "devices.settings",
+        /// [`DevicePoolSummary`] (the payload IS the summary): the pool changed (phase 2).
         Pool = "devices.pool",
     }
 }

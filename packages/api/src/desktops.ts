@@ -274,17 +274,12 @@ export const DESKTOP_AGENT_CONTROL_LAPSE_MS = 2 * 60_000;
 export const DESKTOP_CONTROLLED_BY_USER_CODE = "DESKTOP_CONTROLLED_BY_USER";
 export const DESKTOP_RESIZED_CODE = "DESKTOP_RESIZED";
 export const DESKTOP_NOT_RUNNING_CODE = "DESKTOP_NOT_RUNNING";
-export const DESKTOP_UNSUPPORTED_VISUAL_CODE = "DESKTOP_UNSUPPORTED_VISUAL";
 
 // ---------------------------------------------------------------------------
 // voxl video backend
 // ---------------------------------------------------------------------------
 
 export type DesktopVideoBackend = "rfb" | "voxl";
-
-export function isDesktopVideoBackend(value: unknown): value is DesktopVideoBackend {
-  return value === "rfb" || value === "voxl";
-}
 
 /**
  * A `voxl` desktop's stream. `ready`: viewers may open {@link desktopRoutes.voxlSocket} (the daemon
@@ -431,7 +426,6 @@ export const DESKTOP_WS_PREFIXES = ["/ws-desktop/", "/ws-desktop-audio/", "/ws-d
 
 /** The `/events` channel desktop lifecycle and window events go out on. */
 export const DESKTOP_CHANNEL = "desktop";
-export type DesktopEventType = "desktop.created" | "desktop.updated" | "desktop.closed" | "desktop.windows" | "desktop.action";
 
 export interface DesktopClosedPayload {
   id: string;
