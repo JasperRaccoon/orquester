@@ -22,6 +22,7 @@ import {
   type MachineSummary,
   type PluginInfo
 } from "@orquester/api";
+import { fixtureHost } from "../devices-fleet/fixtures.test-helpers";
 import { applyMachinesEvent, resetMachines, type MachinesApi } from "../../lib/machines/store";
 import { buttonNamed, click, installDom, typeInto } from "../../testing/dom";
 
@@ -56,13 +57,8 @@ const devicesPlugin = {
   enabled: true
 } as unknown as PluginInfo;
 
-const localHost: DeviceHostSummary = {
-  id: "local",
-  kind: "local",
-  label: "This machine",
-  platforms: ["android"],
+const localHost = fixtureHost({
   status: "needs-setup",
-  statusDetail: null,
   readiness: {
     ready: false,
     checkedAt: "2026-10-27T10:00:00.000Z",
@@ -71,9 +67,8 @@ const localHost: DeviceHostSummary = {
       { id: "android-sdk", label: "Android SDK", state: "missing", detail: null, fixActionId: "install-sdk" },
       { id: "tool:agent-device", label: "agent-device", state: "ok", detail: "0.21.31" }
     ]
-  },
-  capacity: { used: 0, total: 4 }
-};
+  }
+});
 
 function settings(): DevicesSettingsValue {
   const value = structuredClone(DEFAULT_DEVICES_SETTINGS) as DevicesSettingsValue;

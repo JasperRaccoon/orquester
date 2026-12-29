@@ -15,6 +15,7 @@ import { IDLE_DUO_CONTROL, type DuoCommand, type DuoControlState } from "./strea
 import type { DeviceScreenConfig } from "./stream/types";
 import { browserApis, fakeStreamingFetch, fakeWebSocketClass, restoreBrowserApis, settle } from "./stream/testing/fakes";
 import type { DuoFold } from "./useDuoFold";
+import { fixtureLease } from "../devices-fleet/fixtures.test-helpers";
 import { buttonNamed, installDom, typeInto } from "../../testing/dom";
 
 let createRoot: typeof import("react-dom/client").createRoot;
@@ -50,23 +51,7 @@ afterEach(() => {
 
 const render = (element: ReactElement) => act(() => root.render(element));
 
-const duoLease: DeviceLeaseSummary = {
-  id: "l1",
-  key: "mac/UDID",
-  threadId: "chat-1",
-  hostId: "mac",
-  deviceId: "UDID",
-  platform: "ios",
-  profile: "iphone-duo",
-  name: "iPhone Duo",
-  osVersion: "iOS 26",
-  state: "ready",
-  controller: "agent",
-  openedBy: "agent",
-  createdAt: "2026-01-01T00:00:00.000Z",
-  lastUsedAt: "2026-01-01T00:00:00.000Z",
-  stream: { kind: "serve-sim", deviceParam: "UDID" }
-};
+const duoLease = fixtureLease("UDID", { hostId: "mac", platform: "ios", profile: "iphone-duo", name: "iPhone Duo" });
 const inner: DeviceScreenConfig = { width: 2007, height: 2853, orientation: "landscape_left", screenId: 3 };
 
 /** The live view of a lease on fake sockets; `sent()` is what its input socket sent, decoded. */

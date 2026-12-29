@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 
 import { DEFAULT_DEVICES_SETTINGS, DEVICE_PROFILES, type DeviceHostSummary, type DeviceLeaseSummary, type DevicesSettings } from "@orquester/api";
 
+import { fixtureHost, fixtureLease } from "../devices-fleet/fixtures.test-helpers.ts";
 import {
   activeLeaseOf,
   bootSteps,
@@ -18,40 +19,9 @@ import {
   streamAvailability,
 } from "./device-panel.logic.ts";
 
-function lease(overrides: Partial<DeviceLeaseSummary> = {}): DeviceLeaseSummary {
-  return {
-    id: "l1",
-    key: "local/emulator-5554",
-    threadId: "chat-1",
-    hostId: "local",
-    deviceId: "emulator-5554",
-    platform: "android",
-    profile: "pixel-9",
-    name: "Pixel 9",
-    osVersion: "Android 15",
-    state: "ready",
-    controller: "agent",
-    openedBy: "agent",
-    createdAt: "2026-10-27T10:00:00.000Z",
-    lastUsedAt: "2026-10-27T10:00:00.000Z",
-    stream: { kind: "serve-emu", deviceParam: "emulator-5554" },
-    ...overrides
-  };
-}
+const lease = (overrides: Partial<DeviceLeaseSummary> = {}): DeviceLeaseSummary => ({ ...fixtureLease("emulator-5554"), id: "l1", createdAt: "2026-10-27T10:00:00.000Z", ...overrides });
 
-function host(overrides: Partial<DeviceHostSummary> = {}): DeviceHostSummary {
-  return {
-    id: "local",
-    kind: "local",
-    label: "This machine",
-    platforms: ["android"],
-    status: "ready",
-    statusDetail: null,
-    readiness: { ready: true, checks: [], checkedAt: null },
-    capacity: { used: 1, total: 4 },
-    ...overrides
-  };
-}
+const host = (overrides: Partial<DeviceHostSummary> = {}): DeviceHostSummary => fixtureHost({ capacity: { used: 1, total: 4 }, ...overrides });
 
 const settings = (patch: (s: DevicesSettings) => void = () => {}): DevicesSettings => {
   const s = structuredClone(DEFAULT_DEVICES_SETTINGS) as DevicesSettings;

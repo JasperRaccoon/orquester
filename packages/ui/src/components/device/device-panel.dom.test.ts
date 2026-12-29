@@ -9,6 +9,7 @@ import { afterEach, before, beforeEach, describe, it, mock } from "node:test";
 import { createElement } from "react";
 import type { Root } from "react-dom/client";
 import { DEFAULT_DEVICES_SETTINGS, DEVICE_PROFILES, type DeviceActionEntry, type DeviceHostSummary, type DeviceLeaseSummary, type DevicesSettings } from "@orquester/api";
+import { fixtureHost, fixtureLease } from "../devices-fleet/fixtures.test-helpers";
 import { buttonNamed, installDom } from "../../testing/dom";
 
 let act: typeof import("react-dom/test-utils").act;
@@ -34,37 +35,9 @@ before(async () => {
   ({ useAppStore } = await import("../../store/app"));
 });
 
-function lease(overrides: Partial<DeviceLeaseSummary> = {}): DeviceLeaseSummary {
-  return {
-    id: "l1",
-    key: "local/emulator-5554",
-    threadId: "chat-1",
-    hostId: "local",
-    deviceId: "emulator-5554",
-    platform: "android",
-    profile: "pixel-9",
-    name: "Pixel 9",
-    osVersion: "Android 15",
-    state: "ready",
-    controller: "agent",
-    openedBy: "agent",
-    createdAt: new Date(Date.now() - 30_000).toISOString(),
-    lastUsedAt: new Date().toISOString(),
-    stream: { kind: "serve-emu", deviceParam: "emulator-5554" },
-    ...overrides
-  };
-}
+const lease = (overrides: Partial<DeviceLeaseSummary> = {}): DeviceLeaseSummary => ({ ...fixtureLease("emulator-5554", {}, Date.now()), id: "l1", ...overrides });
 
-const localHost: DeviceHostSummary = {
-  id: "local",
-  kind: "local",
-  label: "This machine",
-  platforms: ["android"],
-  status: "ready",
-  statusDetail: null,
-  readiness: { ready: true, checks: [], checkedAt: null },
-  capacity: { used: 0, total: 4 }
-};
+const localHost = fixtureHost();
 
 describe("DevicePanel", () => {
   let root: Root;
