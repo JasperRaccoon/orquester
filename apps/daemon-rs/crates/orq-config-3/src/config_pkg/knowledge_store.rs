@@ -5,14 +5,13 @@
 //! and the colour palette are MIRRORED from `packages/api/src/knowledge.ts`; keep them in step.
 //!
 //! A field a newer build added survives this build's rewrite; a collection this build cannot read is kept VERBATIM in `rejected`; a bad
-//! outer shape is an error, so the daemon moves the file aside. A bare array is read as version 1. Any change to an existing field's
+//! outer shape is an error, so the daemon moves the file aside. Any change to an existing field's
 //! TYPE or MEANING must bump the file `version`.
 use super::auth_sessions::{first_problem, read_records, with_unread, without_keys};
 use rt::json::{self, Value};
 use rt::{Error, Regex, re, str16, string_enum};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use std::borrow::Cow;
 use std::collections::HashSet;
 use std::sync::LazyLock;
 use zod::{DatetimeOptions, Schema, z};
@@ -47,12 +46,11 @@ fn timestamp() -> Schema {
 fn nullable_text() -> Schema {
     z::union([z::string(), z::null()]).optional().transform(|v| if v.str().is_empty() { Value::Null.into() } else { v })
 }
-/// The object the contract describes, or a bare session id (an early form); null: the user. `by` is any non-empty string: a value this
+/// The object the contract describes; null: the user. `by` is any non-empty string: a value this
 /// build does not know still reads.
 fn saved_from() -> Schema {
     z::union([
         z::object([("by", z::string().min(1)), ("sessionId", z::string().min(1).optional())]).passthrough(),
-        z::string().min(1).transform(|session_id| json!({ "by": "agent", "sessionId": session_id.str() })),
         z::null().transform(|_| json!({ "by": "user" })),
     ])
 }
@@ -128,9 +126,8 @@ pub struct KnowledgeCollectionsFile {
 /// Entry-wise tolerant (a repeated id, or a name that differs only in case or outer blanks, is set aside); a bad outer shape (a `version`
 /// other than 1 included) is an error.
 pub fn parse_knowledge_collections_config(raw: &Value) -> rt::Result<KnowledgeCollectionsFile> {
-    let source = if raw.is_array() { Cow::Owned(json!({ "version": 1, "collections": raw })) } else { Cow::Borrowed(raw) };
     let outer = KNOWLEDGE_COLLECTIONS_OUTER_SCHEMA
-        .safe_parse(source.as_ref())
+        .safe_parse(raw)
         .map_err(|error| Error::new(format!("Not a version-1 knowledge collections file ({})", first_problem(&error))))?;
     let mut ids = HashSet::new();
     let mut names = HashSet::new();
@@ -144,7 +141,7 @@ pub fn parse_knowledge_collections_config(raw: &Value) -> rt::Result<KnowledgeCo
             }
             fresh
         });
-    let extra = source.as_object().map(|record| without_keys(record, &["version", "collections"])).unwrap_or_default();
+    let extra = raw.as_object().map(|record| without_keys(record, &["version", "collections"])).unwrap_or_default();
     Ok(KnowledgeCollectionsFile { version: 1, collections, rejected, extra })
 }
 
