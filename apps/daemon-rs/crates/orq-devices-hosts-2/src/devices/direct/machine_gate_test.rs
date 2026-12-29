@@ -2,6 +2,7 @@
 //! machine.
 use super::*;
 use orq_api_5::api_pkg::{BoxOs, MachineProblemCode};
+use orq_boxes_1::boxes::contracts::BoxProcess;
 use orq_boxes_client_1::boxes::testing::{BoxSysInfoOverrides, LocalBoxConnection, LocalBoxConnectionOptions, local_box_connection};
 use rt::fs::{MkdirOptions, sync};
 use rt::http::{IncomingMessage, Server, ServerResponse, create_server};
@@ -68,6 +69,37 @@ impl Activity {
     }
 }
 
+/// `orq-agent`'s table of detached processes: one per id, a second start is refused while the first runs.
+fn with_detached_procs(link: &LocalBoxConnection) {
+    let procs: Rc<RefCell<IndexMap<String, Rc<dyn BoxProcess>>>> = Rc::default();
+    let running = |proc: &Rc<dyn BoxProcess>| proc.exit_code().is_none() && proc.signal_code().is_none();
+    let (exec, table) = (link.exec.borrow().clone(), procs.clone());
+    link.exec.replace(Rc::new(move |options| {
+        let Some(proc_id) = options.detach.as_ref().map(|detach| detach.proc_id.clone()) else { return exec(options) };
+        if table.borrow().get(&proc_id).is_some_and(running) {
+            let args = vec!["-c".to_owned(), "echo 'a detached process with this id is running' >&2; exit 1".to_owned()];
+            return exec(BoxExecOptions { command: "/bin/sh".to_owned(), args, ..Default::default() });
+        }
+        let proc = exec(options)?;
+        table.borrow_mut().insert(proc_id, proc.clone());
+        Ok(proc)
+    }));
+    let request = link.request.borrow().clone();
+    link.request.replace(Rc::new(move |method, params, options| {
+        let answer = match method.as_str() {
+            "proc.list" => procs.borrow().iter().map(|(proc_id, proc)| json!({ "procId": proc_id, "running": running(proc) })).collect(),
+            "proc.signal" => {
+                if let Some(proc) = procs.borrow().get(params["procId"].as_str().unwrap()) {
+                    proc.kill(rt::process::Signal::from_name(params["signal"].as_str().unwrap()));
+                }
+                Value::Null
+            }
+            _ => return request(method, params, options),
+        };
+        Box::pin(async move { Ok(answer) })
+    }));
+}
+
 /// A machine: a device root with a running (fake) hub, the fake CLIs on its PATH, and its box link.
 struct Machine {
     root: TempDir,
@@ -109,6 +141,7 @@ async fn machine(os: BoxOs) -> Machine {
 
     let sys = BoxSysInfoOverrides { os: Some(os), ..Default::default() };
     let link = local_box_connection(LocalBoxConnectionOptions { sys, ..Default::default() });
+    with_detached_procs(&link);
     let path = format!("{bin}:{}", rt::env::get("PATH").unwrap_or_default());
     let env = [("PATH", path), ("FAKE_TS_DIR", ts_dir), ("FAKE_TS_OS", os.as_str().to_owned())];
     let env = env.into_iter().map(|(name, value)| (name.to_owned(), value)).collect();
@@ -126,7 +159,7 @@ impl Machine {
             connection: Rc::new(move || Some(link.clone())),
             activity: Some(self.activity.clone()),
             logger: rt::console::silent(),
-            timing: DirectStreamGateTiming { poll_ms: Some(20), ..Default::default() },
+            poll_ms: Some(20),
         });
         self.gates.borrow_mut().push(made.clone());
         made
@@ -134,6 +167,10 @@ impl Machine {
 
     fn gate_state(&self) -> Option<Value> {
         json::parse(&sync::read_file_to_string(&self.root.join("gate/state.json")).ok()?).ok()
+    }
+
+    fn gate_pid(&self) -> i64 {
+        self.gate_state().unwrap()["pid"].as_i64().unwrap()
     }
 
     fn gate_port(&self) -> i64 {
@@ -204,6 +241,24 @@ async fn a_macs_gate_uses_the_tailscale_app_in_cli_mode_keeps_another_apps_route
     assert!(second.stream().is_none());
     let after = m.serve_config();
     assert_eq!(after["Web"].as_object().unwrap().keys().collect::<Vec<_>>(), ["mac.tail.ts.net:10043"]);
+    m.close().await;
+}
+
+/// a running gate that does not answer its status is ended before the new one starts
+#[rt::test]
+async fn a_running_gate_that_does_not_answer_its_status_is_ended_before_the_new_one_starts() {
+    let m = machine(BoxOs::Linux).await;
+    let first = m.gate();
+    first.ensure(m.place.clone()).await;
+    let pid = m.gate_pid();
+    first.dispose().await;
+    // Its secret is lost: the gate that runs refuses the new one.
+    sync::unlink(&m.root.join("gate/config.json")).unwrap();
+    let second = m.gate();
+    second.ensure(m.place.clone()).await;
+    assert!(second.stream().is_some());
+    assert_ne!(m.gate_pid(), pid);
+    assert_eq!(kill(pid, 0).unwrap_err().code(), Some("ESRCH"));
     m.close().await;
 }
 

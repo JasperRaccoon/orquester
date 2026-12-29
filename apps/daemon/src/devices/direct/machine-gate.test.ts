@@ -7,7 +7,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
 
-import { localBoxConnection } from "../../boxes/testing.ts";
+import type { BoxProcess } from "../../boxes/contracts.ts";
+import { localBoxConnection, type LocalBoxConnection } from "../../boxes/testing.ts";
 import { DirectStreamGate, type GatePlace } from "./machine-gate.ts";
 
 /** A `tailscale` CLI that keeps its serve config in `$FAKE_TS_DIR/serve.json` (and refuses changes while `refuse` exists). */
@@ -52,6 +53,30 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
+/** `orq-agent`'s table of detached processes: one per id, a second start is refused while the first runs. */
+function withDetachedProcs(link: LocalBoxConnection): LocalBoxConnection {
+  const procs = new Map<string, BoxProcess>();
+  const running = (procId: string) => {
+    const proc = procs.get(procId);
+    return proc !== undefined && proc.exitCode === null && proc.signalCode === null;
+  };
+  const { exec, request } = link;
+  link.exec = (options) => {
+    const procId = options.detach?.procId;
+    if (procId === undefined) return exec(options);
+    if (running(procId)) return exec({ command: "/bin/sh", args: ["-c", "echo 'a detached process with this id is running' >&2; exit 1"] });
+    const proc = exec(options);
+    procs.set(procId, proc);
+    return proc;
+  };
+  link.request = (async (method: string, params: { procId: string; signal: NodeJS.Signals }) => {
+    if (method === "proc.list") return [...procs.keys()].map((procId) => ({ procId, running: running(procId) }));
+    if (method === "proc.signal") return void procs.get(params.procId)?.kill(params.signal);
+    return request(method as "proc.release", params);
+  }) as typeof link.request;
+  return link;
+}
+
 /** A machine: a device root with a running (fake) hub, the fake CLIs on its PATH, and its box link. */
 async function machine(os: "darwin" | "linux") {
   const root = await mkdtemp(join(tmpdir(), "orq-gate-"));
@@ -76,7 +101,7 @@ async function machine(os: "darwin" | "linux") {
   const hubPort = (hub.address() as AddressInfo).port;
   await writeFile(join(hubState, `server-${hubPort}.json`), JSON.stringify({ pid: process.pid, port: hubPort, token: "hub-token" }), { mode: 0o600 });
 
-  const link = localBoxConnection({ sys: { os } });
+  const link = withDetachedProcs(localBoxConnection({ sys: { os } }));
   const place: GatePlace = { nodePath: process.execPath, root, hubStateDir: hubState, env: { PATH: `${bin}:${process.env.PATH ?? ""}`, FAKE_TS_DIR: tsDir, FAKE_TS_OS: os } };
   const activity = new EventEmitter();
   const gates: DirectStreamGate[] = [];
@@ -88,11 +113,12 @@ async function machine(os: "darwin" | "linux") {
       connection: () => link,
       activity: { viewers: (_host, device, count) => activity.emit("viewers", device, count), input: (_host, device) => activity.emit("input", device) },
       logger: quiet,
-      timing: { pollMs: 20 }
+      pollMs: 20
     });
     gates.push(made);
     return made;
   };
+  const gatePid = async (): Promise<number> => (JSON.parse(await readFile(join(root, "gate", "state.json"), "utf8")) as { pid: number }).pid;
   const gatePort = async (): Promise<number> => (JSON.parse(await readFile(join(root, "gate", "state.json"), "utf8")) as { port: number }).port;
   const serveConfig = async (): Promise<{ Web?: Record<string, { Handlers: Record<string, { Proxy: string }> }> }> =>
     JSON.parse(await readFile(join(tsDir, "serve.json"), "utf8").catch(() => "{}"));
@@ -110,7 +136,7 @@ async function machine(os: "darwin" | "linux") {
     await new Promise<void>((resolve) => hub.close(() => resolve()));
     await rm(root, { recursive: true, force: true });
   });
-  return { root, tsDir, place, activity, gate, gatePort, serveConfig };
+  return { root, tsDir, place, activity, gate, gatePid, gatePort, serveConfig };
 }
 
 const viewersReach = (activity: EventEmitter, device: string, count: number) =>
@@ -164,6 +190,21 @@ test("a Mac's gate uses the Tailscale app in CLI mode, keeps another app's route
   assert.equal(second.stream(), null);
   const after = await m.serveConfig();
   assert.deepEqual(Object.keys(after.Web ?? {}), ["mac.tail.ts.net:10043"]);
+});
+
+test("a running gate that does not answer its status is ended before the new one starts", async () => {
+  const m = await machine("linux");
+  const first = m.gate();
+  await first.ensure(m.place);
+  const pid = await m.gatePid();
+  await first.dispose();
+  // Its secret is lost: the gate that runs refuses the new one.
+  await rm(join(m.root, "gate", "config.json"));
+  const second = m.gate();
+  await second.ensure(m.place);
+  assert.notEqual(second.stream(), null);
+  assert.notEqual(await m.gatePid(), pid);
+  assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
 });
 
 test("a machine whose Tailscale refuses serve changes gets no tailnet route and names the operator fix", async () => {

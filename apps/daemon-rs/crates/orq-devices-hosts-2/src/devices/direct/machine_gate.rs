@@ -20,7 +20,7 @@ use super::serve::{
     serialize_gate_serve_record,
 };
 use indexmap::{IndexMap, IndexSet};
-use orq_api_5::api_pkg::{BoxDetachSpec, BoxFsMkdirParams, BoxFsRmParams, BoxProcReleaseParams, MachineProblem, box_methods};
+use orq_api_5::api_pkg::{BoxDetachSpec, BoxFsMkdirParams, BoxFsRmParams, BoxNoParams, BoxProcReleaseParams, BoxProcSignalParams, MachineProblem, box_methods};
 use orq_boxes_1::boxes::contracts::{
     BoxConnection, BoxConnectionExt, BoxExecOptions, BoxHostForward, BoxProcessExt, BoxReadFileOptions, BoxRequestOptions, BoxWriteFileOptions,
 };
@@ -70,10 +70,11 @@ pub const SERVE_CHECK_MS: i64 = 120_000;
 const STATUS_TIMEOUT_MS: i64 = 5_000;
 /// The gate answers a long poll within 25 s.
 const EVENTS_TIMEOUT_MS: i64 = 40_000;
-// The defaults of `DirectStreamGateTiming`.
 const START_MS: i64 = 20_000;
 const POLL_MS: i64 = 250;
 const RETRY_MS: i64 = 2_000;
+/// How long the gate's process may take to end after each signal.
+const STOP_MS: i64 = 5_000;
 
 // What `gate.mjs` exports that the daemon runs too
 
@@ -158,15 +159,6 @@ pub trait DirectStreamActivity {
     fn input(&self, host_id: &str, device: &str);
 }
 
-/// [`DirectStreamGateDeps::timing`]; absent ones keep their default.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct DirectStreamGateTiming {
-    pub start_ms: Option<i64>,
-    pub poll_ms: Option<i64>,
-    pub retry_ms: Option<i64>,
-    pub serve_check_ms: Option<i64>,
-}
-
 /// What [`DirectStreamGate::new`] needs.
 #[derive(Clone)]
 pub struct DirectStreamGateDeps {
@@ -178,8 +170,8 @@ pub struct DirectStreamGateDeps {
     pub connection: Rc<dyn Fn() -> Option<Rc<dyn BoxConnection>>>,
     pub activity: Option<Rc<dyn DirectStreamActivity>>,
     pub logger: Rc<dyn Logger>,
-    /// Tests: shorter waits.
-    pub timing: DirectStreamGateTiming,
+    /// Tests: a shorter wait between two looks at the gate's process (`None`: [`POLL_MS`]).
+    pub poll_ms: Option<i64>,
 }
 
 /// Where the gate runs on the machine.
@@ -252,13 +244,6 @@ struct Running {
     port: u16,
 }
 
-/// Where the gate is served on the machine's tailnet name.
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct TailnetPlace {
-    url: String,
-    port: u16,
-}
-
 /// One device host's stream gate.
 pub struct DirectStreamGate {
     this: Weak<Self>,
@@ -272,7 +257,7 @@ pub struct DirectStreamGate {
     poll: RefCell<Option<AbortController>>,
     serve_timer: RefCell<Option<Timer>>,
     located: RefCell<Option<MachineTailscaleCli>>,
-    tailnet: RefCell<Option<TailnetPlace>>,
+    tailnet_url: RefCell<Option<String>>,
     serve_problem: RefCell<Option<MachineProblem>>,
     lan: RefCell<Vec<String>>,
     boot: RefCell<Option<String>>,
@@ -294,7 +279,7 @@ impl DirectStreamGate {
             poll: RefCell::default(),
             serve_timer: RefCell::default(),
             located: RefCell::default(),
-            tailnet: RefCell::default(),
+            tailnet_url: RefCell::default(),
             serve_problem: RefCell::default(),
             lan: RefCell::default(),
             boot: RefCell::default(),
@@ -310,7 +295,7 @@ impl DirectStreamGate {
         let port = self.running.borrow().as_ref()?.port;
         let host_id = self.deps.host_id.clone();
         Some(DeviceDirectStream {
-            tailnet_url: self.tailnet.borrow().as_ref().map(|tailnet| tailnet.url.clone()),
+            tailnet_url: self.tailnet_url.borrow().clone(),
             lan_urls: self.lan.borrow().iter().map(|ip| format!("http://{ip}:{port}")).collect(),
             issue_ticket: Rc::new(move |DeviceTicketInput { device, expires_at, origin }| {
                 sign_stream_ticket(&secret, &StreamTicketClaims { host_id: host_id.clone(), device, expires_at, origin })
@@ -368,10 +353,10 @@ impl DirectStreamGate {
             if let Some(running) = running {
                 let _ = self.request(&running, "stop", GateRequest { method: "POST", ..Default::default() }).await;
             }
-            let _ = self.release(&*link).await;
+            self.stop_process(&*link).await;
         }
         self.forget().await;
-        *self.tailnet.borrow_mut() = None;
+        *self.tailnet_url.borrow_mut() = None;
         *self.serve_problem.borrow_mut() = None;
         self.emit_change();
     }
@@ -405,8 +390,7 @@ impl DirectStreamGate {
         self.watch_events();
         if self.serve_timer.borrow().is_none() {
             let this = self.this.clone();
-            let every = self.deps.timing.serve_check_ms.unwrap_or(SERVE_CHECK_MS);
-            let timer = set_interval(every, move || {
+            let timer = set_interval(SERVE_CHECK_MS, move || {
                 if let Some(this) = this.upgrade() {
                     rt::spawn(async move { this.tick().await }).detach();
                 }
@@ -420,10 +404,25 @@ impl DirectStreamGate {
         Ok(())
     }
 
-    /// Forget the gate's process on the machine.
-    async fn release(&self, link: &dyn BoxConnection) -> rt::Result<()> {
-        let params = BoxProcReleaseParams { proc_id: gate_proc_id(&self.deps.host_id) };
-        link.request(box_methods::ProcRelease, params, BoxRequestOptions::default()).await
+    /// End the gate's process on the machine and forget it: while one with its id runs, no other starts.
+    async fn stop_process(&self, link: &dyn BoxConnection) {
+        let proc_id = gate_proc_id(&self.deps.host_id);
+        let runs = async || {
+            let procs = link.request(box_methods::ProcList, BoxNoParams::default(), BoxRequestOptions::default()).await;
+            procs.unwrap_or_default().iter().any(|proc| proc.proc_id == proc_id && proc.running)
+        };
+        for signal in ["SIGTERM", "SIGKILL"] {
+            if !runs().await {
+                break;
+            }
+            let params = BoxProcSignalParams { proc_id: proc_id.clone(), signal: signal.to_owned() };
+            let _ = link.request(box_methods::ProcSignal, params, BoxRequestOptions::default()).await;
+            let deadline = now_ms() + STOP_MS;
+            while now_ms() < deadline && runs().await {
+                sleep(self.deps.poll_ms.unwrap_or(POLL_MS)).await;
+            }
+        }
+        let _ = link.request(box_methods::ProcRelease, BoxProcReleaseParams { proc_id }, BoxRequestOptions::default()).await;
     }
 
     /// Reuse the gate the state file names (same host and version), else start one.
@@ -451,7 +450,7 @@ impl DirectStreamGate {
                 *self.running.borrow_mut() = Some(found);
                 return Ok(());
             }
-            // Another version (or a gate this secret does not open): it stops before the new one starts.
+            // Another version: it is asked to stop; one that does not answer is stopped by its process below.
             if status.is_some() {
                 let _ = self.request(&found, "stop", GateRequest { method: "POST", ..Default::default() }).await;
             }
@@ -471,7 +470,7 @@ impl DirectStreamGate {
         link.write_file(&files.config, format!("{}\n", json::stringify(&config)).into(), PRIVATE_FILE).await?;
         let rm = BoxFsRmParams { path: files.state.clone(), force: Some(true), ..Default::default() };
         let _ = link.request(box_methods::FsRm, rm, BoxRequestOptions::default()).await;
-        let _ = self.release(link).await;
+        self.stop_process(link).await;
         let proc = link.exec(BoxExecOptions {
             command: place.node_path.clone(),
             args: vec![posix::join(&[&files.dir, "gate.mjs"]), files.config.clone()],
@@ -495,8 +494,7 @@ impl DirectStreamGate {
         });
         let failed = exited.clone();
         proc.once_error(move |error| *failed.borrow_mut() = Some(error.message().to_owned()));
-        let start_ms = self.deps.timing.start_ms.unwrap_or(START_MS);
-        let deadline = now_ms() + start_ms;
+        let deadline = now_ms() + START_MS;
         loop {
             if let Some(exited) = &*exited.borrow() {
                 let stderr = stderr.borrow();
@@ -515,10 +513,10 @@ impl DirectStreamGate {
                 let _ = found.forward.close().await;
             }
             if now_ms() > deadline {
-                return Err(Error::new(format!("the gate did not start within {} s", num::round(start_ms as f64 / 1000.0))));
+                return Err(Error::new(format!("the gate did not start within {} s", START_MS / 1000)));
             }
             // The gate signals readiness only through its state file: look again shortly.
-            sleep(self.deps.timing.poll_ms.unwrap_or(POLL_MS)).await;
+            sleep(self.deps.poll_ms.unwrap_or(POLL_MS)).await;
         }
     }
 
@@ -602,7 +600,7 @@ impl DirectStreamGate {
                 self.emit_change();
                 return;
             }
-            let _ = delay(self.deps.timing.retry_ms.unwrap_or(RETRY_MS), Some(signal)).await;
+            let _ = delay(RETRY_MS, Some(signal)).await;
         }
     }
 
@@ -683,9 +681,9 @@ impl DirectStreamGate {
         };
         let decision = decide_gate_serve(&GateServeInput { snapshot: &snapshot, live: &live, record: record.as_ref(), record_target_alive });
         let machine = (self.deps.machine_name)();
-        let before = (self.tailnet.borrow().clone(), self.serve_problem.borrow().clone());
+        let before = (self.tailnet_url.borrow().clone(), self.serve_problem.borrow().clone());
         // `decide_gate_serve` serves only a machine with a name.
-        let place_on = |port: u16| TailnetPlace { url: tailnet_url(snapshot.dns_name.as_deref().unwrap_or_default(), port), port };
+        let place_on = |port: u16| tailnet_url(snapshot.dns_name.as_deref().unwrap_or_default(), port);
         let save = async |port: u16| {
             let text = serialize_gate_serve_record(&GateServeRecord { port, target: live.clone() });
             link.write_file(&files.serve, text.into(), PRIVATE_FILE).await
@@ -718,7 +716,7 @@ impl DirectStreamGate {
             },
         };
         let after = (tailnet, problem);
-        *self.tailnet.borrow_mut() = after.0.clone();
+        *self.tailnet_url.borrow_mut() = after.0.clone();
         *self.serve_problem.borrow_mut() = after.1.clone();
         if after != before {
             self.emit_change();

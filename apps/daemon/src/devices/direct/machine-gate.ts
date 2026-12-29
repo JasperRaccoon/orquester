@@ -69,6 +69,11 @@ export const GATE_VERSION = createHash("sha256")
 
 /** How often the serve route is checked (and a gone gate started again) while the host runs. */
 export const SERVE_CHECK_MS = 120_000;
+const START_MS = 20_000;
+const POLL_MS = 250;
+const RETRY_MS = 2_000;
+/** How long the gate's process may take to end after each signal. */
+const STOP_MS = 5_000;
 const STATUS_TIMEOUT_MS = 5_000;
 /** The gate answers a long poll within 25 s. */
 const EVENTS_TIMEOUT_MS = 40_000;
@@ -88,8 +93,8 @@ export interface DirectStreamGateDeps {
   connection(): BoxConnection | undefined;
   activity?: DirectStreamActivity;
   logger: Pick<Console, "info" | "warn" | "error">;
-  /** Tests: shorter waits. */
-  timing?: Partial<{ startMs: number; pollMs: number; retryMs: number; serveCheckMs: number }>;
+  /** Tests: a shorter wait between two looks at the gate's process ({@link POLL_MS}). */
+  pollMs?: number;
 }
 
 /** Where the gate runs on the machine. */
@@ -165,7 +170,6 @@ const errorText = (error: unknown): string => (error instanceof Error ? error.me
 
 export class DirectStreamGate {
   private readonly events = new EventEmitter();
-  private readonly timing: { startMs: number; pollMs: number; retryMs: number; serveCheckMs: number };
   private secret: Buffer | null = null;
   private running: Running | null = null;
   private place: GatePlace | null = null;
@@ -173,7 +177,7 @@ export class DirectStreamGate {
   private poll: AbortController | null = null;
   private serveTimer: ReturnType<typeof setInterval> | null = null;
   private located: MachineTailscaleCli | null = null;
-  private tailnet: { url: string; port: number } | null = null;
+  private tailnetUrlValue: string | null = null;
   private serveProblemValue: MachineProblem | null = null;
   private lan: string[] = [];
   private boot: string | null = null;
@@ -181,9 +185,7 @@ export class DirectStreamGate {
   private viewers = new Map<string, number>();
   private closed = false;
 
-  constructor(private readonly deps: DirectStreamGateDeps) {
-    this.timing = { startMs: 20_000, pollMs: 250, retryMs: 2_000, serveCheckMs: SERVE_CHECK_MS, ...deps.timing };
-  }
+  constructor(private readonly deps: DirectStreamGateDeps) {}
 
   /** The direct routes while the gate runs; null otherwise. */
   stream(): DeviceDirectStream | null {
@@ -192,7 +194,7 @@ export class DirectStreamGate {
     if (!secret || !running) return null;
     const hostId = this.deps.hostId;
     return {
-      tailnetUrl: this.tailnet?.url ?? null,
+      tailnetUrl: this.tailnetUrlValue,
       lanUrls: this.lan.map((ip) => `http://${ip}:${running.port}`),
       issueTicket: ({ device, expiresAt, origin }) => signStreamTicket(secret, { hostId, device, expiresAt, origin })
     };
@@ -231,10 +233,10 @@ export class DirectStreamGate {
     if (link?.connected && place) {
       await this.unserve(link, place).catch((error) => this.deps.logger.warn(`[devices] removing the serve route on ${this.deps.hostId} failed`, errorText(error)));
       if (running) await this.request(running, "stop", { method: "POST" }).catch(() => undefined);
-      await link.request("proc.release", { procId: gateProcId(this.deps.hostId) }).catch(() => undefined);
+      await this.stopProcess(link);
     }
     await this.forget();
-    this.tailnet = null;
+    this.tailnetUrlValue = null;
     this.serveProblemValue = null;
     this.emitChange();
   }
@@ -259,7 +261,7 @@ export class DirectStreamGate {
     }
     if (this.closed) return;
     this.watchEvents();
-    this.serveTimer ??= setInterval(() => void this.tick(), this.timing.serveCheckMs);
+    this.serveTimer ??= setInterval(() => void this.tick(), SERVE_CHECK_MS);
     this.serveTimer.unref?.();
     await this.checkServe(link, place, files).catch((error) => this.deps.logger.warn(`[devices] checking tailscale serve on ${this.deps.hostId} failed`, errorText(error)));
     this.emitChange();
@@ -286,7 +288,7 @@ export class DirectStreamGate {
           this.running = found;
           return;
         }
-        // Another version (or a gate this secret does not open): it stops before the new one starts.
+        // Another version: it is asked to stop; one that does not answer is stopped by its process below.
         if (status) await this.request(found, "stop", { method: "POST" }).catch(() => undefined);
         await found.forward.close().catch(() => undefined);
       }
@@ -304,7 +306,7 @@ export class DirectStreamGate {
     })}\n`;
     await link.writeFile(files.config, text, { mode: 0o600, mkdirs: true });
     await link.request("fs.rm", { path: files.state, force: true }).catch(() => undefined);
-    await link.request("proc.release", { procId: gateProcId(this.deps.hostId) }).catch(() => undefined);
+    await this.stopProcess(link);
     const proc = link.exec({
       command: place.nodePath,
       args: [posix.join(files.dir, "gate.mjs"), files.config],
@@ -324,7 +326,7 @@ export class DirectStreamGate {
     proc.once("error", (error) => {
       exited = error.message;
     });
-    const deadline = Date.now() + this.timing.startMs;
+    const deadline = Date.now() + START_MS;
     for (;;) {
       if (exited !== null) throw new Error(`the gate exited at start (${exited}): ${stderr.trim().split("\n").pop() ?? ""}`);
       const started = parseJson(await readText(link, files.state));
@@ -337,10 +339,23 @@ export class DirectStreamGate {
         }
         await found?.forward.close().catch(() => undefined);
       }
-      if (Date.now() > deadline) throw new Error(`the gate did not start within ${Math.round(this.timing.startMs / 1000)} s`);
+      if (Date.now() > deadline) throw new Error(`the gate did not start within ${Math.round(START_MS / 1000)} s`);
       // The gate signals readiness only through its state file: look again shortly.
-      await timers.setTimeout(this.timing.pollMs);
+      await timers.setTimeout(this.deps.pollMs ?? POLL_MS);
     }
+  }
+
+  /** End the gate's process there and forget it: while one with its id runs, no other starts. */
+  private async stopProcess(link: BoxConnection): Promise<void> {
+    const procId = gateProcId(this.deps.hostId);
+    const runs = async () => (await link.request("proc.list", {}).catch(() => [])).some((proc) => proc.procId === procId && proc.running);
+    for (const signal of ["SIGTERM", "SIGKILL"] as const) {
+      if (!(await runs())) break;
+      await link.request("proc.signal", { procId, signal }).catch(() => undefined);
+      const deadline = Date.now() + STOP_MS;
+      while (Date.now() < deadline && (await runs())) await timers.setTimeout(this.deps.pollMs ?? POLL_MS);
+    }
+    await link.request("proc.release", { procId }).catch(() => undefined);
   }
 
   private async connect(link: BoxConnection, port: number): Promise<Running | null> {
@@ -401,7 +416,7 @@ export class DirectStreamGate {
           this.emitChange();
           return;
         }
-        await timers.setTimeout(this.timing.retryMs, undefined, { signal }).catch(() => undefined);
+        await timers.setTimeout(RETRY_MS, undefined, { signal }).catch(() => undefined);
       }
     }
   }
@@ -459,29 +474,26 @@ export class DirectStreamGate {
     const recordTargetAlive = record && record.target.port !== live.port ? await this.listening(link, record.target.port) : null;
     const decision = decideGateServe({ snapshot, live, record, recordTargetAlive });
     const machine = this.deps.machineName();
-    const before = JSON.stringify([this.tailnet, this.serveProblemValue]);
+    const before = JSON.stringify([this.tailnetUrlValue, this.serveProblemValue]);
     switch (decision.kind) {
       case "unavailable":
-        this.tailnet = null;
-        this.serveProblemValue = gateServeProblem(decision, machine);
-        break;
       case "no-port":
-        this.tailnet = null;
+        this.tailnetUrlValue = null;
         this.serveProblemValue = gateServeProblem(decision, machine);
         break;
       case "serving":
         if (decision.adopt || record?.port !== decision.port) await link.writeFile(files.serve, serializeGateServeRecord({ port: decision.port, target: live }), { mode: 0o600, mkdirs: true });
-        this.tailnet = { url: tailnetUrl(snapshot.dnsName!, decision.port), port: decision.port };
+        this.tailnetUrlValue = tailnetUrl(snapshot.dnsName!, decision.port);
         this.serveProblemValue = null;
         break;
       case "create": {
         const result = await cli.serveProxy(decision.port, live.url);
         if (result.ok) {
           await link.writeFile(files.serve, serializeGateServeRecord({ port: decision.port, target: live }), { mode: 0o600, mkdirs: true });
-          this.tailnet = { url: tailnetUrl(snapshot.dnsName!, decision.port), port: decision.port };
+          this.tailnetUrlValue = tailnetUrl(snapshot.dnsName!, decision.port);
           this.serveProblemValue = null;
         } else {
-          this.tailnet = null;
+          this.tailnetUrlValue = null;
           this.serveProblemValue =
             result.reason === "permission"
               ? gateServeProblem({ kind: "permission", user: located.user ?? snapshot.user, macApp: (located.cli ?? "").includes("Tailscale.app"), command: result.command }, machine)
@@ -490,7 +502,7 @@ export class DirectStreamGate {
         break;
       }
     }
-    if (JSON.stringify([this.tailnet, this.serveProblemValue]) !== before) this.emitChange();
+    if (JSON.stringify([this.tailnetUrlValue, this.serveProblemValue]) !== before) this.emitChange();
   }
 
   /** Remove Orquester's own serve route(s) on the machine and its record. */
