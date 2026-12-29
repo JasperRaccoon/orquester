@@ -8,7 +8,7 @@ use indexmap::IndexSet;
 use orq_agent_host_2::agent_host::orchestration::testing::scripted_adapter::default_scripted_capabilities;
 use orq_agent_host_2::agent_host::orchestration::testing::{
     FakeThreadStore, ScriptedAdapter, ScriptedAdapterOptions, ScriptedCallKind, ScriptedFailure, TestHost, TestHostOptions, TestThreadInput,
-    create_recording_logger, create_scripted_adapter, create_test_host,
+    create_recording_logger, create_scripted_adapter, create_test_host, translate_turns,
 };
 use orq_agent_host_boxes_1::agent_host::adapter::{AgentAdapter, ForkConversationResult, GoalCommandResult, HostGoalCommand, StopSessionOptions};
 use orq_agent_host_index_1::agent_host::index::{ThreadIndexOptions, create_thread_index};
@@ -61,19 +61,6 @@ fn rows_of(event: &RuntimeEvent, event_id: &str, occurred_at: &str) -> Vec<Domai
     let rows = runtime_event_to_activities(event, RuntimeEventToActivitiesOptions::default());
     let append = |row| host_event(event_id, &event.thread_id, "thread.activity-appended", json!({ "activity": json::to_value(&row) }), occurred_at);
     rows.into_iter().map(append).collect()
-}
-
-/// The ingestion the real host runs, for the shapes these tests emit.
-fn translate(host: &TestHost) {
-    host.ingestion.translate.set(Rc::new(|event: &RuntimeEvent| {
-        let event_id = format!("ingest-{}", event.event_id);
-        let session = |payload| vec![host_event(&event_id, &event.thread_id, "thread.session-set", payload, &event.created_at)];
-        match event.event_type().as_str() {
-            "turn.started" => session(session_payload("running", event.turn_id.as_deref())),
-            "turn.completed" => session(session_payload("ready", None)),
-            _ => rows_of(event, &event_id, &event.created_at),
-        }
-    }));
 }
 
 /// One `stopSession`: whether the thread was still owned then.
@@ -144,7 +131,7 @@ async fn scene() -> Scene {
         })),
         ..Default::default()
     });
-    translate(&host);
+    translate_turns(&host.ingestion);
     let consumed = host.orchestrator.consume(adapter.clone());
     let stops: Rc<RefCell<Vec<Stop>>> = Rc::default();
     let (seen, original, orchestrator) = (stops.clone(), adapter.original(), Rc::downgrade(&host.orchestrator));

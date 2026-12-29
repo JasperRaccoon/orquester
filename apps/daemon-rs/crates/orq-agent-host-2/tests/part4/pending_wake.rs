@@ -6,16 +6,14 @@
 //! the host, then on the host after it.
 use crate::support::*;
 use indexmap::IndexSet;
-use orq_agent_host_1::agent_host::services::AppendableDomainEvent;
 use orq_agent_host_boxes_1::agent_host::adapter::{AgentAdapter, SendTurnInput};
-use orq_agent_host_ingestion_1::agent_host::ingestion::activities::{RuntimeEventToActivitiesOptions, runtime_event_to_activities};
 use orq_agent_host_orchestration_1::agent_host::orchestration::continuation_prompt::is_continuation_prompt;
 use orq_agent_host_orchestration_1::agent_host::orchestration::pending_wake::{
     WAKE_NOTE_SUMMARY, WakeNoteOutcome, is_host_restart_prompt, wake_note_detail, wake_prompt, with_wake_task,
 };
 use orq_agent_host_support_1::agent_host::host_protocol::CONTINUATION_PROMPT;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
-    AdapterCapabilities, DomainEvent, InteractionMode, PendingWake, PendingWakeTask, ProviderSessionBinding, RuntimeEvent, ThreadHead,
+    AdapterCapabilities, DomainEvent, InteractionMode, PendingWake, PendingWakeTask, ProviderSessionBinding, ThreadHead,
 };
 use rt::{Error, Promise, re};
 use std::cell::RefCell;
@@ -58,30 +56,6 @@ fn claude(first_turn: usize) -> (Rc<ScriptedAdapter>, Live) {
     (adapter, live)
 }
 
-/// The ingestion the real host runs, for the shapes these tests emit.
-fn translate(host: &TestHost) {
-    host.ingestion.translate.set(Rc::new(|event: &RuntimeEvent| {
-        let wire = rt::json::to_value(event);
-        let of = |r#type: &str, payload: Value| -> AppendableDomainEvent {
-            rt::json::from_value(json!({
-                "seq": 0, "eventId": format!("ingest-{}", text(&wire["eventId"])), "threadId": wire["threadId"], "occurredAt": wire["createdAt"],
-                "commandId": null, "causationEventId": null, "metadata": {}, "type": r#type, "payload": payload,
-            }))
-            .unwrap()
-        };
-        let session = |status: &str, active: &Value| vec![of("thread.session-set", json!({ "session": { "status": status, "activeTurnId": active } }))];
-        match text(&wire["type"]) {
-            "turn.started" => session("running", &wire["turnId"]),
-            "turn.completed" => session("ready", &Value::Null),
-            "session.state.changed" => session("running", &Value::Null),
-            _ => runtime_event_to_activities(event, RuntimeEventToActivitiesOptions::default())
-                .iter()
-                .map(|activity| of("thread.activity-appended", json!({ "activity": activity })))
-                .collect(),
-        }
-    }));
-}
-
 struct Scene {
     host: TestHost,
     live: Live,
@@ -114,7 +88,7 @@ fn turn_event(r#type: &str, turn_id: &str) -> Value {
 async fn scene_before_the_end() -> Scene {
     let (adapter, live) = claude(1);
     let host = create_test_host(with_adapter(&adapter));
-    translate(&host);
+    translate_turns(&host.ingestion);
     host.clock.set(rt::date::parse("2026-10-23T06:17:00.000Z") as i64);
     settle(&host).await;
     let input = TestThreadInput { thread_id: Some(THREAD.to_owned()), ref_id: Some("claude".to_owned()), ..Default::default() };
@@ -245,7 +219,7 @@ async fn an_end_during_a_turn_a_stop_and_a_subagents_shell_are_no_wake() {
 async fn a_provider_that_never_wakes_holds_nothing() {
     let adapter = scripted(AgentAdapterId::Codex);
     let host = create_test_host(with_adapter(&adapter));
-    translate(&host);
+    translate_turns(&host.ingestion);
     let input = TestThreadInput { thread_id: Some(THREAD.to_owned()), ref_id: Some("codex".to_owned()), ..Default::default() };
     host.create_thread(input).await.unwrap();
     let consumed = host.orchestrator.consume(adapter.clone());
@@ -281,7 +255,7 @@ fn next_host(host: &TestHost, first_turn: usize, options: TestHostOptions) -> Te
         continuation_enabled: options.continuation_enabled.clone().or_else(|| Some(Rc::new(|_| true))),
         ..options
     });
-    translate(&next);
+    translate_turns(&next.ingestion);
     next.clock.set(host.clock.now().get_time() as i64 + 30_000);
     next
 }

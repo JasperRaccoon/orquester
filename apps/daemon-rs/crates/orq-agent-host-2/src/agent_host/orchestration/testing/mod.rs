@@ -14,7 +14,7 @@ pub mod scripted_adapter;
 pub use fakes::{
     FakeCheckpointService, FakeIngestion, FakeThreadStore, MemoryLaunchConfigStore, Override, RecordingLogger, TestClock, TestIdGen,
     create_fake_checkpoint_service, create_fake_ingestion, create_fake_thread_store, create_memory_launch_config_store, create_recording_logger,
-    create_test_clock, create_test_id_gen,
+    create_test_clock, create_test_id_gen, translate_turns,
 };
 pub use harness::{TestHost, TestHostOptions, TestThreadInput, create_test_host, create_test_host_on};
 pub use orq_agent_host_orchestration_1::agent_host::orchestration::launch_config::{LaunchConfigStore, ThreadLaunchConfig};

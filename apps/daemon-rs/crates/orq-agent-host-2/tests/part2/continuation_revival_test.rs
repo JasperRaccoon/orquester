@@ -4,23 +4,22 @@
 //! `/stop`'s marking pass, then the teardown's rows (every live task stopped), then the host's stop; a "crash" is the host stopped with no teardown at
 //! all. The continue turn is the next host's `sendTurn`.
 use crate::assert_matches_re;
-use crate::support::{activities, adapter_from, command, count_calls, domain_event, head_of, ingest, runtime_event, sends_of, text};
+use crate::support::{activities, adapter_from, command, count_calls, head_of, ingest, runtime_event, sends_of, text};
 use indexmap::{IndexMap, IndexSet};
 use orq_agent_host_2::agent_host::orchestration::testing::scripted_adapter::default_scripted_capabilities;
 use orq_agent_host_2::agent_host::orchestration::testing::{
     FakeThreadStore, ScriptedAdapter, ScriptedAdapterOptions, ScriptedCallKind, ScriptedFailure, TestHost, TestHostOptions, TestThreadInput,
-    create_test_host,
+    create_test_host, translate_turns,
 };
 use orq_agent_host_boxes_1::agent_host::adapter::AgentAdapter;
-use orq_agent_host_ingestion_1::agent_host::ingestion::activities::{RuntimeEventToActivitiesOptions, runtime_event_to_activities};
 use orq_agent_host_orchestration_1::agent_host::orchestration::continuation_prompt::is_continuation_prompt;
 use orq_agent_host_support_1::agent_host::host_protocol::{
     AUTO_CONTINUE_LOOP_MESSAGE, CONTINUATION_SEND_FAILED_MESSAGE, CRASH_RESUME_LIMIT_MESSAGE, CRASH_RESUME_SUMMARY,
 };
 use orq_agent_host_support_2::agent_host::support::deadline::DeadlineExceededError;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
-    AdapterCapabilities, AgentAdapterId, AgentChatCommandName, ContinuationStoppedWork, ContinuationStoppedWorkKind, RuntimeEvent, RuntimeEventBody,
-    RuntimeTurnState, ThreadHead, ThreadSessionStatus,
+    AdapterCapabilities, AgentAdapterId, AgentChatCommandName, ContinuationStoppedWork, ContinuationStoppedWorkKind, ThreadHead,
+    ThreadSessionStatus,
 };
 use rt::{Error, Promise, json, time};
 use serde_json::{Value, json};
@@ -64,30 +63,6 @@ fn codex(first_turn: usize) -> Provider {
     provider(first_turn, AgentAdapterId::Codex, AdapterCapabilities { promptless_turn_continuation: Some(true), ..default_scripted_capabilities() })
 }
 
-/// The ingestion the real host runs, for the shapes these tests emit.
-fn translate(host: &TestHost) {
-    host.ingestion.translate.set(Rc::new(|event: &RuntimeEvent| {
-        let envelope = |kind: &str, payload: Value| domain_event(&format!("ingest-{}", event.event_id), &event.thread_id, &event.created_at, kind, payload);
-        match &event.body {
-            RuntimeEventBody::TurnStarted(_) => {
-                vec![envelope("thread.session-set", json!({ "session": { "status": "running", "activeTurnId": event.turn_id } }))]
-            }
-            RuntimeEventBody::TurnCompleted(payload) => {
-                let status = if payload.state == RuntimeTurnState::Interrupted { "stopped" } else { "ready" };
-                let settled = json!({ "session": { "status": status, "activeTurnId": null }, "turn": { "turnId": event.turn_id } });
-                vec![envelope("thread.session-set", settled)]
-            }
-            RuntimeEventBody::SessionExited(_) => {
-                vec![envelope("thread.session-set", json!({ "session": { "status": "stopped", "activeTurnId": null } }))]
-            }
-            _ => {
-                let rows = runtime_event_to_activities(event, RuntimeEventToActivitiesOptions::default());
-                rows.iter().map(|activity| envelope("thread.activity-appended", json!({ "activity": json::to_value(activity) }))).collect()
-            }
-        }
-    }));
-}
-
 struct Scene {
     host: TestHost,
     provider: Provider,
@@ -111,7 +86,7 @@ async fn serve_with(provider: Provider, options: ServeOptions) -> Scene {
         continuation_enabled: Some(Rc::new(move |_| opt_in)),
         ..Default::default()
     });
-    translate(&host);
+    translate_turns(&host.ingestion);
     if create {
         let input = TestThreadInput { thread_id: Some(THREAD.to_owned()), ref_id: Some(id.as_str().to_owned()), ..Default::default() };
         host.create_thread(input).await.unwrap();

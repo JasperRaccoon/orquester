@@ -14,19 +14,20 @@ use orq_agent_host_1::agent_host::services::{
     UpsertSessionBindingInput,
 };
 use orq_agent_host_boxes_1::agent_host::adapter::{AdapterLogger, Clock, IdGen, LogDetail};
+use orq_agent_host_ingestion_1::agent_host::ingestion::activities::{RuntimeEventToActivitiesOptions, runtime_event_to_activities};
 use orq_agent_host_ingestion_2::agent_host::ingestion::IngestionSink;
 use orq_agent_host_orchestration_1::agent_host::orchestration::launch_config::{LaunchConfigStore, ThreadLaunchConfig};
 use orq_agent_host_orchestration_4::agent_host::orchestration::orchestrator::HostThreadStore;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     AgentAdapterId, AttachmentRef, CheckpointStatus, CommandReceipt, DomainEvent, DomainEventBody, FOLD_SNAPSHOT_VERSION, FileAttachmentRef, FileType,
-    FoldSnapshotFile, ProviderSessionBinding, RuntimeEvent, ThreadHead, ThreadItem, ThreadItemOutputResponse, ThreadItemOutputWindowQuery,
-    ThreadItemOutputWindowResponse, parse_fold_snapshot_file, serialize_fold_state,
+    FoldSnapshotFile, ProviderSessionBinding, RuntimeEvent, RuntimeEventBody, RuntimeTurnState, ThreadHead, ThreadItem, ThreadItemOutputResponse,
+    ThreadItemOutputWindowQuery, ThreadItemOutputWindowResponse, parse_fold_snapshot_file, serialize_fold_state,
 };
 use orq_agent_host_store_1::agent_host::store::binding::{MergeSessionBindingInput, merge_session_binding};
 use orq_agent_host_store_1::agent_host::store::tool_output::{join_tool_output, tool_output_window};
 use rt::date::Date;
-use rt::{Error, Promise, Result};
-use serde_json::Value;
+use rt::{Error, Promise, Result, json};
+use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -410,6 +411,36 @@ pub struct FakeIngestion {
     pub drain: Override<dyn Fn(IngestionDrainOptions) -> Promise<Result<()>>>,
     /// Where the translated events go.
     pub sink: Option<IngestionSink>,
+}
+
+/// Appends what the real ingestion does for the events an adapter emits: a turn's start and end and the session's own state as
+/// `thread.session-set`, the rest as activity rows.
+pub fn translate_turns(ingestion: &FakeIngestion) {
+    ingestion.translate.set(Rc::new(|event| {
+        let append = |kind: &str, payload: Value| -> AppendableDomainEvent {
+            json::from_value(json!({
+                "seq": 0, "eventId": format!("ingest-{}", event.event_id), "threadId": event.thread_id, "occurredAt": event.created_at,
+                "commandId": null, "causationEventId": null, "metadata": {}, "type": kind, "payload": payload,
+            }))
+            .unwrap()
+        };
+        let session = |status: &str, active: Option<&str>| json!({ "session": { "status": status, "activeTurnId": active } });
+        let payload = match &event.body {
+            RuntimeEventBody::TurnStarted(_) => session("running", event.turn_id.as_deref()),
+            RuntimeEventBody::TurnCompleted(payload) => {
+                let mut settled = session(if payload.state == RuntimeTurnState::Interrupted { "stopped" } else { "ready" }, None);
+                settled["turn"] = json!({ "turnId": event.turn_id });
+                settled
+            }
+            RuntimeEventBody::SessionStateChanged(_) => session("running", None),
+            RuntimeEventBody::SessionExited(_) => session("stopped", None),
+            _ => {
+                let rows = runtime_event_to_activities(event, RuntimeEventToActivitiesOptions::default());
+                return rows.iter().map(|row| append("thread.activity-appended", json!({ "activity": json::to_value(row) }))).collect();
+            }
+        };
+        vec![append("thread.session-set", payload)]
+    }));
 }
 
 impl FakeIngestion {

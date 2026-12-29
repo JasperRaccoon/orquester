@@ -15,6 +15,7 @@ orq-agent-host-1.workspace = true
 orq-agent-host-boxes-1.workspace = true
 orq-agent-host-checkpoints-1.workspace = true
 orq-agent-host-index-1.workspace = true
+orq-agent-host-ingestion-1.workspace = true
 orq-agent-host-ingestion-2.workspace = true
 orq-agent-host-orchestration-1.workspace = true
 orq-agent-host-orchestration-2.workspace = true
@@ -34,6 +35,7 @@ orq-config-3.workspace = true
 orq-mcp-catalog-1.workspace = true
 
 [dev-dependencies]
+orq-agent-profile-2.workspace = true
 claude-sdk.workspace = true
 fastify.workspace = true
 futures.workspace = true
@@ -57,7 +59,6 @@ orq-agent-chat-2.workspace = true
 orq-agent-chat-3.workspace = true
 orq-agent-chat-4.workspace = true
 orq-agent-chat-5.workspace = true
-orq-agent-host-ingestion-1.workspace = true
 orq-agent-profile-infra-1.workspace = true
 orq-boxes-1.workspace = true
 orq-contracts-1.workspace = true
