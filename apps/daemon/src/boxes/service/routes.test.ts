@@ -18,8 +18,8 @@ import type { BoxService } from "./index.ts";
 import { connectProvider, FakeAdapter, testBoxService, type TestService } from "./testing.ts";
 
 // The project routes (index.ts) and the plugin's routes, through the real fastify handlers with a
-// box service over fakes. The fake hub never connects a box here: setup stops at `connect`, which
-// is all these routes need (the lifecycle tests run setup to the end).
+// box service over fakes. A rented box never connects here: its setup stops at `connect` (the
+// lifecycle tests run it to the end). The paired-machine tests connect theirs by hand.
 
 type CreateServerArgs = Parameters<typeof createServer>;
 
@@ -423,7 +423,7 @@ test("Set up for me without permission answers 409 with both remedies", async (t
   assert.equal((await h.inject({ method: "GET", url: "/api/boxes/connection" })).json().tailscale.daemonUrl, null);
 });
 
-test("Set up for me refuses when Tailscale isn't installed or running", async (t) => {
+test("Set up for me refuses when Tailscale isn't installed or running, or can't tell what it serves", async (t) => {
   const missing = await harness(t, {
     tailscale: async () => {
       throw Object.assign(new Error("spawn tailscale ENOENT"), { code: "ENOENT" });
@@ -439,6 +439,19 @@ test("Set up for me refuses when Tailscale isn't installed or running", async (t
   const refused = await stopped.inject({ method: "POST", url: "/api/boxes/connection/tailscale-serve" });
   assert.equal(refused.statusCode, 409);
   assert.match(refused.json().message, /Tailscale isn't running on this machine/);
+
+  const calls: string[] = [];
+  const unreadable = await harness(t, {
+    tailscale: async (file, args) => {
+      calls.push([file, ...args].join(" "));
+      if (args[0] === "status") return { stdout: TS_STATUS, stderr: "" };
+      throw commandFailed("serve status failed");
+    }
+  });
+  const unknown = await unreadable.inject({ method: "POST", url: "/api/boxes/connection/tailscale-serve" });
+  assert.equal(unknown.statusCode, 409);
+  assert.match(unknown.json().message, /Tailscale didn't answer `tailscale serve status`/);
+  assert.ok(!calls.some((line) => line.includes("serve --bg")), "no port is served over what may be there");
 });
 
 test("the Check explains a failure and, in Tailscale mode, how to fix it", async (t) => {
