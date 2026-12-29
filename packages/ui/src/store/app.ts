@@ -3163,27 +3163,31 @@ export const useAppStore = create<AppState>((set, get) => ({
   // Status (installing/installed/error) arrives via the "registry" event bus; a request that
   // started nothing sends no event there, so it is told here.
   installAgent: async (id) => {
+    const server = get().activeConnectionId;
     try {
       const answer = await get().api?.installRegistryEntry(id);
-      if (answer?.started !== false) return;
+      if (answer?.started !== false || get().activeConnectionId !== server) return;
       get().setNotice({
         title: "Agents",
         message: "No install was started: one is already running, or this agent has no install command."
       });
     } catch (error) {
+      if (get().activeConnectionId !== server) return;
       get().setNotice({ title: "Agents", message: `Could not start the install: ${errorText(error)}` });
     }
   },
 
   updateAgent: async (id) => {
+    const server = get().activeConnectionId;
     try {
       const answer = await get().api?.updateRegistryEntry(id);
-      if (answer?.started !== false) return;
+      if (answer?.started !== false || get().activeConnectionId !== server) return;
       get().setNotice({
         title: "Agents",
         message: "No update was started: an install or update is already running, or this agent has no update command."
       });
     } catch (error) {
+      if (get().activeConnectionId !== server) return;
       get().setNotice({ title: "Agents", message: `Could not start the update: ${errorText(error)}` });
     }
   },

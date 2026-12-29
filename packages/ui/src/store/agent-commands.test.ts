@@ -27,3 +27,19 @@ test("an install or update that starts nothing raises a notice; one that starts 
     assert.notEqual(store().notice, null);
   }
 });
+
+test("an answer that arrives after a server switch raises no notice on the next server", async () => {
+  for (const answer of [async () => ({ started: false }), async () => Promise.reject(new Error("refused"))]) {
+    for (const act of [store().installAgent, store().updateAgent]) {
+      useAppStore.setState({
+        api: { installRegistryEntry: answer, updateRegistryEntry: answer } as unknown as ApiClient,
+        activeConnectionId: "previous",
+        notice: null
+      });
+      const asked = act("codex");
+      useAppStore.setState({ activeConnectionId: "next" });
+      await asked;
+      assert.equal(store().notice, null);
+    }
+  }
+});
