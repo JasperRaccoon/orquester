@@ -74,13 +74,9 @@ export const OPENCODE_CAPABILITIES: AdapterCapabilities = {
 /**
  * The host features with no CLI equivalent on this surface.
  *
- * `/compact` only. **`/effort` is CLIENT-ONLY** — the composer
- * owns that row and gates it on the selected model actually exposing a
- * reasoning descriptor. Synthesising it here too produced a *second*,
- * provider-flavoured `/effort` in the menu whose selection inserted the literal
- * text `/effort ` and forwarded it to a CLI that does not implement it; it also
- * advertised the command on a not-installed or too-old snapshot, which carries
- * no models and therefore no descriptor at all.
+ * `/compact` only. **`/effort` is CLIENT-ONLY** — the composer owns that row
+ * and gates it on the selected model's reasoning descriptor; one here would be
+ * a second row whose literal text goes to a CLI that does not implement it.
  */
 const SYNTHESISED_COMMANDS: readonly SlashCommand[] = [
   { name: "compact", description: "Compact this conversation's context" }
@@ -94,14 +90,9 @@ export interface OpenCodeInventory {
 }
 
 /**
- * Four reads off one server, **concurrently**.
- *
- * The "sequential because concurrent runs hit the same SQLite file" rule is
- * the CLI path's (`cli-inventory.ts`), where it is real. Over HTTP the server
- * serialises its own database access, and serialising here instead cost a
- * whole extra round of latency on the one probe the user waits for: a cold
- * refresh measured at 10 435 ms against a 10 s host budget, so the first visit
- * to Settings showed no OpenCode at all.
+ * Four reads off one server, **concurrently**: over HTTP the server serialises
+ * its own database access, so serialising here only adds latency to the probe
+ * the user waits for. The CLI path (`cli-inventory.ts`) must be sequential.
  *
  * Each call keeps its own deadline, and each degrades independently — a failed
  * `/command` must not cost the model list.
@@ -434,22 +425,15 @@ export function unusableSnapshot(input: {
  * not exist.
  */
 export function pendingSnapshot(checkedAt: string): ProviderSnapshot {
-  return {
-    id: "opencode",
-    refIds: [...OPENCODE_REF_IDS],
+  return unusableSnapshot({
     installed: false,
     version: null,
+    checkedAt,
+    message: pendingStatusMessage("OpenCode"),
     // Never `"error"`: an unlooked-at provider must not raise the client's
     // "sign in again" toast (`adapters/pending.ts`).
-    status: "unknown",
-    message: pendingStatusMessage("OpenCode"),
-    auth: { status: "unknown" },
-    checkedAt,
-    models: [],
-    slashCommands: [...SYNTHESISED_COMMANDS],
-    skills: [],
-    capabilities: OPENCODE_CAPABILITIES
-  };
+    status: "unknown"
+  });
 }
 
 export function buildSnapshot(input: {
