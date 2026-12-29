@@ -134,6 +134,7 @@ impl Setup {
             fetch: Some(self.mac.fetch()),
             sibling_load: None,
             direct_gate: None,
+            predecessor: None,
         }
     }
     pub(super) fn host(&self) -> Rc<BoxDeviceHost> {

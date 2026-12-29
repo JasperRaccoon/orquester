@@ -170,6 +170,8 @@ export interface BoxDeviceHostDeps {
   siblingLoad?(): MachineDeviceLoad;
   /** An own Mac: the stream gate for the viewer's direct routes. */
   directGate?: DirectStreamGate;
+  /** What the previous host with this id still stops on its machine: this one prepares after it. */
+  predecessor?: Promise<unknown>;
 }
 
 /** Pool simulators per profile on a rented host. */
@@ -410,6 +412,7 @@ export class BoxDeviceHost implements DeviceHost {
   private async runPrepare(link: BoxConnection, signal: AbortSignal): Promise<void> {
     this.setPhase("preparing", "Checking the host…");
     try {
+      if (this.deps.predecessor) await abortable(this.deps.predecessor, signal, () => signal.reason);
       this.step("node", "Checking the host", "running", 5);
       const probe = await this.probeBox(link, signal);
       this.requireBasics(probe);

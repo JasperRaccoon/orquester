@@ -339,6 +339,7 @@ pub fn create_box_host_factory(deps: BoxHostDeps) -> Rc<dyn DeviceHostFactory> {
         hosts: RefCell::default(),
         idle_since: RefCell::default(),
         loads: RefCell::default(),
+        stopping: RefCell::default(),
         unsubscribers: RefCell::default(),
         ctx: RefCell::default(),
         sweep_timer: RefCell::default(),
@@ -361,6 +362,8 @@ struct BoxHostFactory {
     idle_since: RefCell<IndexMap<String, i64>>,
     /// What each host held when last looked at (host id → devices): a change tells its machine's other host.
     loads: RefCell<IndexMap<String, i64>>,
+    /// What hosts that went still stop on their machines, by host id: a new host with that id prepares after it.
+    stopping: RefCell<IndexMap<String, Promise<rt::Result<()>>>>,
     unsubscribers: RefCell<Vec<Subscription>>,
     ctx: RefCell<Option<Rc<dyn DeviceHostFactoryContext>>>,
     sweep_timer: RefCell<Option<Timer>>,
@@ -509,6 +512,7 @@ impl BoxHostFactory {
         // through the daemon's hub proxy.
         let direct_gate = (own && !windows).then(|| self.direct_gate(&box_id, &host_id, role.platform, connection.clone()));
         let destroy_box = (kind == DeviceHostKind::Box).then(|| self.destroy_box_of(&box_id));
+        let predecessor = self.stopping.borrow().get(&host_id).cloned();
         let sibling_load = mac.then(|| self.sibling_load(&box_id, &host_id));
         let host = if android {
             let base = BoxAndroidHostBaseDeps {
@@ -522,6 +526,7 @@ impl BoxHostFactory {
                 active_leases,
                 logger,
                 direct_gate,
+                predecessor,
             };
             if windows {
                 BoxHost::Windows(BoxWindowsAndroidHost::new(base))
@@ -546,6 +551,7 @@ impl BoxHostFactory {
                 fetch: self.deps.fetch.clone(),
                 sibling_load,
                 direct_gate,
+                predecessor,
             }))
         };
         self.hosts.borrow_mut().insert(host_id, host.clone());
@@ -585,13 +591,23 @@ impl BoxHostFactory {
             other.sibling_changed();
         }
         let this = self.rc();
-        rt::spawn(async move {
+        let stop = rt::spawn(async move {
             let stopped = if stop_devices { host.stop_devices().await } else { host.device().dispose().await };
             if let Err(error) = stopped {
                 this.warn(format!("[devices] stopping {} failed", host.id()), &error);
             }
-        })
-        .detach();
+        });
+        let mut stopping = self.stopping.borrow_mut();
+        let earlier = stopping.shift_remove(host_id);
+        let stopped = rt::spawn(async move {
+            if let Some(earlier) = earlier {
+                earlier.await?;
+            }
+            stop.await;
+            Ok(())
+        });
+        stopping.retain(|_, stopping| !stopping.is_settled());
+        stopping.insert(host_id.to_owned(), stopped);
     }
 
     /// Add a host for every device-host box and flagged own machine (two for an Apple Silicon Mac); remove the ones that went.

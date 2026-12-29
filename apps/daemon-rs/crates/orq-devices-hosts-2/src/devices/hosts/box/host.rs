@@ -142,6 +142,8 @@ pub struct BoxDeviceHostDeps {
     pub sibling_load: Option<Rc<dyn Fn() -> MachineDeviceLoad>>,
     /// An own Mac: the stream gate for the viewer's direct routes.
     pub direct_gate: Option<Rc<DirectStreamGate>>,
+    /// What the previous host with this id still stops on its machine: this one prepares after it.
+    pub predecessor: Option<Promise<rt::Result<()>>>,
 }
 
 /// Pool simulators per profile on a rented host.
@@ -684,6 +686,9 @@ impl BoxDeviceHost {
     async fn prepare_steps(&self, link: &Rc<dyn BoxConnection>, signal: &AbortSignal) -> rt::Result<()> {
         use DeviceHostProgressState::{Done, Running, Skipped};
         let label = &self.deps.label;
+        if let Some(predecessor) = &self.deps.predecessor {
+            abortable(predecessor.clone(), signal, |reason| reason).await?;
+        }
         self.step("node", "Checking the host", Running, 5, None);
         let probe = self.probe_box(link, Some(signal)).await?;
         let node = self.require_basics(&probe)?;

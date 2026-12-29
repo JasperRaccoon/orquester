@@ -52,6 +52,7 @@ use orq_devices_hosts_2::devices::hosts::r#box::host_status::{box_info, phase_st
 pub(super) use orq_devices_hosts_2::devices::hosts::r#box::host_status::Phase;
 use orq_devices_hosts_2::devices::hosts::r#box::local_agent_device::{EnsureLocalAgentDeviceInput, ensure_local_agent_device, local_agent_device_entry};
 use orq_devices_hosts_2::devices::hosts::r#box::shared_load::MachineDeviceLoad;
+use orq_root_1::abortable::abortable;
 use orq_root_1::keyed_queue::KeyedQueue;
 use rt::abort::{AbortController, AbortSignal};
 use rt::console::Logger;
@@ -92,6 +93,8 @@ pub struct BoxAndroidHostBaseDeps {
     pub logger: Rc<dyn Logger>,
     /// An own machine: the stream gate for the viewer's direct routes.
     pub direct_gate: Option<Rc<DirectStreamGate>>,
+    /// What the previous host with this id still stops on its machine: this one prepares after it.
+    pub predecessor: Option<Promise<rt::Result<()>>>,
 }
 
 /// Reports a launch's step under way.
@@ -473,6 +476,9 @@ where
     /// This host's own steps, then the hub, the agent-device pair and the first sample.
     async fn prepare_all(&self, signal: &AbortSignal) -> rt::Result<()> {
         use DeviceHostProgressState::{Done, Running};
+        if let Some(predecessor) = &self.deps.predecessor {
+            abortable(predecessor.clone(), signal, |reason| reason).await?;
+        }
         self.prepare_steps(signal).await?;
 
         self.work_on("hub");

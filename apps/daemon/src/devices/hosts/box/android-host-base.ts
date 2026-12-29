@@ -27,6 +27,7 @@ import {
 } from "@orquester/api";
 import type { StoredBox, StoredDeviceLease } from "@orquester/config";
 
+import { abortable } from "../../../abortable.ts";
 import type { BoxConnection, BoxHostForward } from "../../../boxes/contracts.ts";
 import { DEVICE_TOOL_VERSIONS } from "../../../boxes/github/device-cache.ts";
 import { KeyedQueue } from "../../../keyed-queue.ts";
@@ -88,6 +89,8 @@ export interface BoxAndroidHostBaseDeps {
   logger: Pick<Console, "info" | "warn" | "error">;
   /** An own machine: the stream gate for the viewer's direct routes. */
   directGate?: DirectStreamGate;
+  /** What the previous host with this id still stops on its machine: this one prepares after it. */
+  predecessor?: Promise<unknown>;
 }
 
 /** Reports a launch's step under way. */
@@ -295,6 +298,7 @@ export abstract class BoxAndroidHostBase<Deps extends BoxAndroidHostBaseDeps> im
   private async runPrepare(signal: AbortSignal): Promise<void> {
     this.setPhase("preparing", `Checking the ${this.place}…`);
     try {
+      if (this.deps.predecessor) await abortable(this.deps.predecessor, signal, () => signal.reason);
       await this.prepareSteps(signal);
 
       this.working = "hub";

@@ -137,6 +137,7 @@ impl Harness {
                 active_leases: Rc::new(move || leases.borrow().clone()),
                 logger: silent(),
                 direct_gate: None,
+                predecessor: None,
             },
             kind,
             destroy_box: None,

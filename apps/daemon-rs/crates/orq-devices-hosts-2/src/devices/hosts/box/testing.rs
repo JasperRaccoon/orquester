@@ -251,6 +251,8 @@ pub struct FakeMacBox {
     pub hold_slim: RefCell<Option<Promise<()>>>,
     /// Hold every `simctl bootstatus` until released; `None`: answer at once.
     pub hold_boot_status: RefCell<Option<Promise<()>>>,
+    /// Hold every signal to the hub process until released; `None`: it goes at once.
+    pub hold_hub_signal: RefCell<Option<Promise<()>>>,
     /// Finite commands that have not exited, by pid.
     pending_commands: RefCell<IndexMap<i64, Promise<()>>>,
     /// The connection's `on_status`.
@@ -291,6 +293,7 @@ impl FakeMacBox {
             archive_listing: RefCell::default(),
             hold_slim: RefCell::default(),
             hold_boot_status: RefCell::default(),
+            hold_hub_signal: RefCell::default(),
             pending_commands: RefCell::default(),
             status: Emitter::default(),
             next_pid: Cell::new(5000),
@@ -789,6 +792,10 @@ impl BoxConnection for FakeMacConnection {
         self.mac.procs()
     }
     async fn request_value(&self, method: &str, params: Value, _options: BoxRequestOptions) -> rt::Result<Value> {
+        let held = self.mac.hold_hub_signal.borrow().clone().filter(|_| method == "proc.signal");
+        if let Some(held) = held {
+            held.await;
+        }
         self.mac.request(method, &params)
     }
     async fn request_raw(&self, _method: &str, _params: Value, _options: BoxRequestOptions) -> rt::Result<Value> {

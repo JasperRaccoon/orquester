@@ -165,6 +165,8 @@ export class FakeMacBox {
   holdSlim: Promise<void> | null = null;
   /** Hold every `simctl bootstatus` until released; null: answer at once. */
   holdBootStatus: Promise<void> | null = null;
+  /** Hold every signal to the hub process until released; null: it goes at once. */
+  holdHubSignal: Promise<void> | null = null;
   private readonly status = new EventEmitter();
   private nextPid = 5000;
   private nextUdid = 1;
@@ -407,6 +409,7 @@ export class FakeMacBox {
           case "proc.list":
             return procs();
           case "proc.signal":
+            await box.holdHubSignal;
             box.log.push(`proc.signal ${String(params.signal)}`);
             if (box.hub?.running) box.hub.proc.kill(params.signal as NodeJS.Signals);
             return undefined;

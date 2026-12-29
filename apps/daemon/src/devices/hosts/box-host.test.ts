@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it, type TestContext } from "node:test";
@@ -489,6 +489,26 @@ describe("box device host factory", () => {
       await factory.stop({ teardown });
       assert.deepEqual([ownMac.hub === null, ownMac.agentRunning], [teardown, !teardown]);
     }
+  });
+
+  it("devices turned off and quickly on again: the new host prepares after the old one stopped, and keeps its hub and agent-device config", async () => {
+    boxes.records.set("b", record("b", { provider: "byo", purpose: "machine", deviceHost: true }));
+    const ownMac = boxes.mac("b");
+    await factory.start(context());
+    await eventually(() => added.get("box:b")!.state().status === "ready", "the Mac ready");
+
+    let release!: () => void;
+    ownMac.holdHubSignal = new Promise((resolve) => (release = resolve));
+    boxes.set({ ...boxes.records.get("b")!, deviceHost: false });
+    boxes.set({ ...boxes.records.get("b")!, deviceHost: true });
+    await ownMac.drain();
+    assert.equal(ownMac.log.filter((line) => line === "probe").length, 1, "the new host waits");
+    release();
+    await eventually(() => added.get("box:b")!.state().status === "ready", "the new host ready");
+    await ownMac.drain();
+    assert.equal(ownMac.hub?.running, true);
+    assert.equal(ownMac.agentRunning, true);
+    assert.match(await readFile(added.get("box:b")!.agentDeviceConfigPath()!, "utf8"), /daemonAuthToken/);
   });
 
   it("destroys a rented host on the owner's Destroy and refuses for an own Mac", async () => {

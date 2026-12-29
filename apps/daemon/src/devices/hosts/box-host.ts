@@ -154,6 +154,8 @@ export function createBoxHostFactory(deps: BoxHostDeps): DeviceHostFactory {
   const idleSince = new Map<string, number>();
   /** What each host held when last looked at (host id → devices): a change tells its machine's other host. */
   const loads = new Map<string, number>();
+  /** What hosts that went still stop on their machines, by host id: a new host with that id prepares after it. */
+  const stopping = new Map<string, Promise<unknown>>();
   const unsubscribers: (() => void)[] = [];
   let ctx: DeviceHostFactoryContext | null = null;
   let sweepTimer: ReturnType<typeof setInterval> | null = null;
@@ -217,6 +219,7 @@ export function createBoxHostFactory(deps: BoxHostDeps): DeviceHostFactory {
     const hostId = deviceHostIdOf(record, role);
     const kind = role.kind;
     const mac = kind === "byo" && isMacRecord(record);
+    const predecessor = stopping.get(hostId);
     const common = {
       boxId,
       label: deviceHostLabel(record),
@@ -226,7 +229,8 @@ export function createBoxHostFactory(deps: BoxHostDeps): DeviceHostFactory {
       connection: () => connection(boxId),
       settings: () => settings()!,
       activeLeases: () => ctx?.activeLeases(hostId) ?? [],
-      logger
+      logger,
+      ...(predecessor ? { predecessor } : {})
     };
     let host: BoxHost;
     if (kind === "byo" && role.platform === "android" && isWindowsRecord(record)) {
@@ -281,8 +285,13 @@ export function createBoxHostFactory(deps: BoxHostDeps): DeviceHostFactory {
     ctx?.removeHost(host.id);
     // Its machine's other host gets the room back.
     for (const other of hostsOfBox(host.boxId)) other.siblingChanged();
-    const stop = options.stopDevices ? stopDevicesOf(host) : host.dispose();
-    void stop.catch((error) => logger.warn(`[devices] stopping ${host.id} failed`, error instanceof Error ? error.message : String(error)));
+    const stop = (options.stopDevices ? stopDevicesOf(host) : host.dispose()).catch((error) =>
+      logger.warn(`[devices] stopping ${host.id} failed`, error instanceof Error ? error.message : String(error))
+    );
+    const stopped = Promise.all([stopping.get(hostId), stop]).then(() => {
+      if (stopping.get(hostId) === stopped) stopping.delete(hostId);
+    });
+    stopping.set(hostId, stopped);
   };
 
   /** Add a host for every device-host box and flagged own machine (two for an Apple Silicon Mac); remove the ones that went. */

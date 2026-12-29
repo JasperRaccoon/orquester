@@ -743,6 +743,31 @@ async fn a_teardown_stops_an_own_macs_helpers_a_shutdown_leaves_them_running() {
     }
 }
 
+/// "devices turned off and quickly on again: the new host prepares after the old one stopped, and keeps its hub and agent-device config"
+#[rt::test(paused)]
+async fn devices_turned_off_and_quickly_on_again_the_new_host_prepares_after_the_old_one_stopped() {
+    let world = World::new();
+    world.boxes.put(own("b", json!({})));
+    let own_mac = world.boxes.mac("b");
+    world.start().await;
+    world.eventually(|| world.status("box:b") == DeviceHostStatus::Ready, "the Mac ready").await;
+
+    let released: Deferred<()> = Deferred::new();
+    own_mac.hold_hub_signal.replace(Some(released.promise()));
+    world.boxes.change("b", json!({ "deviceHost": false }));
+    world.boxes.change("b", json!({ "deviceHost": true }));
+    own_mac.drain().await;
+    assert_eq!(own_mac.log.borrow().iter().filter(|line| *line == "probe").count(), 1, "the new host waits");
+    released.resolve(());
+    world.eventually(|| world.status("box:b") == DeviceHostStatus::Ready, "the new host ready").await;
+    own_mac.drain().await;
+    assert!(own_mac.hub.borrow().as_ref().is_some_and(|hub| hub.running));
+    assert!(own_mac.agent_running.get());
+    let config = world.host("box:b").agent_device_config_path().unwrap();
+    assert!(rt::fs::read_file_to_string(&config).await.unwrap().contains("daemonAuthToken"));
+    world.stop().await;
+}
+
 #[rt::test(paused)]
 async fn destroys_a_rented_host_on_the_owners_destroy_and_refuses_for_an_own_mac() {
     let world = World::new();
