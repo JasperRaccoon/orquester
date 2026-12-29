@@ -16,7 +16,7 @@ import {
   type ThreadActivityItem
 } from "@orquester/api/agent-chat";
 
-import { createTestHost, type TestHost } from "./testing/index.ts";
+import { createTestHost, sessionSet, type TestHost } from "./testing/index.ts";
 
 let seq = 0;
 const cmd = (): string => `fw-${(seq += 1)}`;
@@ -375,18 +375,7 @@ describe("the image cap on every path: a queued turn and a message-mode answer a
       const threadId = await host.createThread();
       await host.orchestrator.command(threadId, "turn", { commandId: cmd(), input: "first" });
       await host.settle();
-      await host.orchestrator.ingestionSink(threadId, [
-        {
-          eventId: "settle-for-compact",
-          threadId,
-          type: "thread.session-set",
-          payload: { session: { status: "ready", activeTurnId: null } },
-          occurredAt: host.clock.nowIso(),
-          commandId: null,
-          causationEventId: null,
-          metadata: {}
-        }
-      ]);
+      await sessionSet(host, { status: "ready", activeTurnId: null }, threadId);
       let release: () => void = () => undefined;
       const gate = new Promise<void>((resolve) => {
         release = () => resolve();
@@ -476,18 +465,7 @@ describe("a pending turn row is adopted, never settled", () => {
     // What the adapter reports the moment its session is up, before the
     // provider has minted a turn id — the exact frame the E2E trace saw at
     // seq 4, one step after `thread.turn-start-requested`.
-    await host.orchestrator.ingestionSink(threadId, [
-      {
-        eventId: "ready",
-        threadId,
-        type: "thread.session-set",
-        payload: { session: { status: "ready", activeTurnId: null } },
-        occurredAt: host.clock.nowIso(),
-        commandId: null,
-        causationEventId: null,
-        metadata: {}
-      }
-    ]);
+    await sessionSet(host, { status: "ready", activeTurnId: null }, threadId);
     await host.settle();
 
     const read = await host.orchestrator.readThread(threadId);

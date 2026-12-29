@@ -18,10 +18,8 @@ import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it, mock } from "node:test";
 
 import type {
-  AdapterGoalSupport,
   AttachmentRef,
   DomainEvent,
-  GoalUpdatedPayload,
   RuntimeEvent,
   ThreadActivityItem
 } from "@orquester/api/agent-chat";
@@ -30,9 +28,18 @@ import type { GoalCommandResult, HostGoalCommand } from "../adapter.ts";
 import { runtimeEventToActivities } from "../ingestion/activities.ts";
 import { isAgentChatCommandError } from "./errors.ts";
 import {
+  callsOf,
+  clockFrom,
+  completeTurn,
   createScriptedAdapter,
   createTestHost,
+  gateStart,
+  HOST_GOALS,
+  openApproval,
+  PROVIDER_GOALS,
+  pushGoal,
   sessionSet,
+  until,
   type TestHost,
   type TestHostOptions
 } from "./testing/index.ts";
@@ -42,20 +49,6 @@ afterEach(() => mock.timers.reset());
 
 let commandSeq = 0;
 const cmd = (): string => `goal-cmd-${(commandSeq += 1)}`;
-
-/** Codex's capability. */
-const HOST_GOALS: AdapterGoalSupport = {
-  command: "host",
-  actions: ["pause", "resume", "clear"],
-  continuesAcrossTurns: true
-};
-
-/** Claude's capability: `/goal` is the CLI's to parse. */
-const PROVIDER_GOALS: AdapterGoalSupport = {
-  command: "provider",
-  actions: ["continue", "clear"],
-  continuesAcrossTurns: false
-};
 
 function codexHost(
   goalCommand: (threadId: string, command: HostGoalCommand) => Promise<GoalCommandResult> = async () => ({
@@ -94,46 +87,7 @@ function userMessages(
     .map((event) => event.payload);
 }
 
-const callsOf = (host: TestHost, kind: string): unknown[] =>
-  host.adapter.calls.filter((call) => call.kind === kind).map((call) => call.detail);
-
 let goalSeq = 0;
-
-/**
- * An adapter's `thread.goal.updated`, through the real ingestion mapping
- * and into the thread the way the sink delivers it — so the
- * fold's `goal` is what a live provider would have produced.
- */
-async function pushGoal(host: TestHost, payload: GoalUpdatedPayload, threadId = "thread-1"): Promise<void> {
-  goalSeq += 1;
-  const event = {
-    eventId: `goal-${goalSeq}`,
-    threadId,
-    createdAt: host.clock.nowIso(),
-    type: "thread.goal.updated",
-    payload
-  } as RuntimeEvent;
-  const rows = runtimeEventToActivities(event);
-  await host.orchestrator.ingestionSink(
-    threadId,
-    rows.map((activity) => ({
-      eventId: `ingest-goal-${goalSeq}`,
-      threadId,
-      type: "thread.activity-appended" as const,
-      payload: { activity },
-      occurredAt: host.clock.nowIso(),
-      commandId: null,
-      causationEventId: null,
-      metadata: {}
-    }))
-  );
-}
-
-/** The provider finished its turn; the child stays live (settle by status). */
-async function completeTurn(host: TestHost, threadId = "thread-1"): Promise<void> {
-  await sessionSet(host, { status: "ready", activeTurnId: null }, threadId);
-  await host.settle();
-}
 
 const toAcc2 = { accountId: "acc2", home: "account" as const, homePath: "/homes/acc2" };
 
@@ -154,17 +108,6 @@ async function continuingGoalThread(
   await completeTurn(host, threadId);
   await pushGoal(host, { goal: { objective: "ship it", status: "active" }, change: "set" });
   return { host, threadId };
-}
-
-/**
- * Yield until `done()` holds: `consume` runs on the adapter's stream, so there
- * is no receipt to wait on. Bounded, and never a timed sleep.
- */
-async function until(done: () => boolean): Promise<void> {
-  for (let attempt = 0; attempt < 100 && !done(); attempt += 1) {
-    await new Promise((resolve) => setImmediate(resolve));
-  }
-  assert.ok(done(), "the runtime event was never consumed");
 }
 
 const file: AttachmentRef = { type: "file", id: "att-1", name: "notes.txt", sizeBytes: 3 };
@@ -680,34 +623,6 @@ describe("the summary names the unfinished goal", () => {
 // Watching a goal's turns, compaction, errors and Stop
 // ---------------------------------------------------------------------------
 
-/** An approval card, parked the way ingestion parks one. */
-async function openApproval(host: TestHost, requestId: string, threadId = "thread-1"): Promise<void> {
-  await host.orchestrator.ingestionSink(threadId, [
-    {
-      eventId: `approval-${requestId}`,
-      threadId,
-      type: "thread.activity-appended",
-      payload: {
-        activity: {
-          kind: "activity",
-          id: `approval:${requestId}`,
-          tone: "approval",
-          activityKind: "approval.requested",
-          summary: "Run a command?",
-          payload: { requestId, requestKind: "command" },
-          turnId: null,
-          createdAt: host.clock.nowIso(),
-          updatedAt: host.clock.nowIso()
-        }
-      },
-      occurredAt: host.clock.nowIso(),
-      commandId: null,
-      causationEventId: null,
-      metadata: {}
-    }
-  ]);
-}
-
 /** Runtime events as the adapter's stream delivers them. */
 function runtimeEvent(
   host: TestHost,
@@ -745,18 +660,6 @@ function foldGoalEvents(host: TestHost): void {
           causationEventId: null,
           metadata: {}
         }));
-}
-
-/** Advance native timers and the event clock to `ms` after `start`. */
-function clockFrom(host: TestHost): (ms: number) => Promise<void> {
-  const start = host.clock.now().getTime();
-  let elapsed = 0;
-  return async (ms: number) => {
-    host.clock.set(start + ms);
-    mock.timers.tick(ms - elapsed);
-    elapsed = ms;
-    await host.settle();
-  };
 }
 
 describe("a goal's turns, its compaction, its errors and Stop", () => {
@@ -1331,22 +1234,6 @@ describe("the boot resume", () => {
 
   function nextHost(first: TestHost): TestHost {
     return codexHost(undefined, { store: first.store, launchConfigs: first.launchConfigs });
-  }
-
-  /** Hold `startSession` open until released; `reached()` once a start is waiting. */
-  function gateStart(host: TestHost): { release: () => void; reached: () => boolean } {
-    let release: () => void = () => undefined;
-    let waiting = false;
-    const gate = new Promise<void>((resolve) => {
-      release = () => resolve();
-    });
-    const start = host.adapter.startSession.bind(host.adapter);
-    host.adapter.startSession = async (input) => {
-      waiting = true;
-      await gate;
-      return start(input);
-    };
-    return { release, reached: () => waiting };
   }
 
   it("a stop that lands while the resume is starting keeps the mark and stops the new child", async () => {

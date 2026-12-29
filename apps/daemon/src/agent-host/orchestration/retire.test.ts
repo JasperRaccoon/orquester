@@ -12,9 +12,7 @@ import { join } from "node:path";
 import { describe, it } from "node:test";
 
 import type {
-  AdapterGoalSupport,
   DomainEvent,
-  GoalUpdatedPayload,
   RuntimeEvent
 } from "@orquester/api/agent-chat";
 
@@ -29,6 +27,8 @@ import {
   createRecordingLogger,
   createScriptedAdapter,
   createTestHost,
+  HOST_GOALS,
+  pushGoal,
   type FakeThreadStore,
   type ScriptedAdapter,
   type TestHost,
@@ -300,36 +300,6 @@ describe("a retiring host releases each thread at its first idle moment", () => 
 // A continuing goal (hold, reused)
 // ---------------------------------------------------------------------------
 
-const HOST_GOALS: AdapterGoalSupport = {
-  command: "host",
-  actions: ["pause", "resume", "clear"],
-  continuesAcrossTurns: true
-};
-
-async function pushGoal(host: TestHost, threadId: string, payload: GoalUpdatedPayload): Promise<void> {
-  eventSeq += 1;
-  const event = {
-    eventId: `retire-goal-${eventSeq}`,
-    threadId,
-    createdAt: host.clock.nowIso(),
-    type: "thread.goal.updated",
-    payload
-  } as RuntimeEvent;
-  await host.orchestrator.ingestionSink(
-    threadId,
-    runtimeEventToActivities(event).map((activity) => ({
-      eventId: `ingest-retire-goal-${eventSeq}`,
-      threadId,
-      type: "thread.activity-appended" as const,
-      payload: { activity },
-      occurredAt: host.clock.nowIso(),
-      commandId: null,
-      causationEventId: null,
-      metadata: {}
-    }))
-  );
-}
-
 async function sessionSet(
   host: TestHost,
   threadId: string,
@@ -363,9 +333,9 @@ function codexHost(options: Omit<TestHostOptions, "adapters"> & { store?: FakeTh
       const goal = host?.orchestrator.summary(threadId)?.goal ?? null;
       if (host !== undefined && goal !== null) {
         if (command.kind === "pause") {
-          await pushGoal(host, threadId, { goal: { objective: goal.objective, status: "paused" }, change: "paused" });
+          await pushGoal(host, { goal: { objective: goal.objective, status: "paused" }, change: "paused" }, threadId);
         } else if (command.kind === "resume" && goal.status === "paused") {
-          await pushGoal(host, threadId, { goal: { objective: goal.objective, status: "active" }, change: "resumed" });
+          await pushGoal(host, { goal: { objective: goal.objective, status: "active" }, change: "resumed" }, threadId);
         }
       }
       return { summary: "" };
@@ -381,7 +351,7 @@ describe("a retiring host hands a continuing goal over held", () => {
     const threadId = await host.createThread({ threadId: "goal", refId: "codex", homePath: "/homes/acc1" });
     await host.orchestrator.command(threadId, "turn", { commandId: cmd(), input: "work" });
     await host.settle();
-    await pushGoal(host, threadId, { goal: { objective: "ship it", status: "active" }, change: "set" });
+    await pushGoal(host, { goal: { objective: "ship it", status: "active" }, change: "set" }, threadId);
     await host.orchestrator.retire();
     await host.settle();
 
@@ -417,7 +387,7 @@ describe("a retiring host hands a continuing goal over held", () => {
     const threadId = await host.createThread({ threadId: "goal", refId: "codex", homePath: "/homes/acc1" });
     await host.orchestrator.command(threadId, "turn", { commandId: cmd(), input: "work" });
     await host.settle();
-    await pushGoal(host, threadId, { goal: { objective: "ship it", status: "active" }, change: "set" });
+    await pushGoal(host, { goal: { objective: "ship it", status: "active" }, change: "set" }, threadId);
 
     assert.deepEqual(await host.orchestrator.retire(), ["goal"]);
     await host.settle();
@@ -500,7 +470,7 @@ describe("nothing that is still on its way is released", () => {
           });
           const goal = host?.orchestrator.summary(threadId)?.goal ?? null;
           if (host !== undefined && goal !== null) {
-            await pushGoal(host, threadId, { goal: { objective: goal.objective, status: "paused" }, change: "paused" });
+            await pushGoal(host, { goal: { objective: goal.objective, status: "paused" }, change: "paused" }, threadId);
           }
         }
         return { summary: "" };
@@ -510,7 +480,7 @@ describe("nothing that is still on its way is released", () => {
     const threadId = await host.createThread({ threadId: "late", refId: "codex", homePath: "/homes/acc1" });
     await host.orchestrator.command(threadId, "turn", { commandId: cmd(), input: "work" });
     await host.settle();
-    await pushGoal(host, threadId, { goal: { objective: "ship it", status: "active" }, change: "set" });
+    await pushGoal(host, { goal: { objective: "ship it", status: "active" }, change: "set" }, threadId);
     await sessionSet(host, threadId, "ready", null);
 
     const retired = host.orchestrator.retire();

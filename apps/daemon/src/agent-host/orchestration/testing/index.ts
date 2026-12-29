@@ -26,4 +26,16 @@ export {
   type RecordingLogger,
   type TestClock
 } from "./fakes.ts";
-export { createTestHost, sessionSet, type TestHost, type TestHostOptions } from "./harness.ts";
+export { createTestHost, type TestHost, type TestHostOptions } from "./harness.ts";
+export {
+  HOST_GOALS,
+  PROVIDER_GOALS,
+  callsOf,
+  clockFrom,
+  completeTurn,
+  gateStart,
+  openApproval,
+  pushGoal,
+  sessionSet,
+  until
+} from "./thread-events.ts";

@@ -19,7 +19,7 @@ import { agentHostAuthValue, daemonRoutesForHost, type HostThreadProfile, type T
 import { writePreparedManifest } from "../../session-profiles/manifest.ts";
 import type { LaunchProfileAnswer } from "./launch-profile.ts";
 import { createDaemonLaunchProfileClient, parseLaunchProfileResponse } from "./launch-profile.ts";
-import { createTestHost, type TestHost } from "./testing/index.ts";
+import { completeTurn, createTestHost, type TestHost } from "./testing/index.ts";
 
 const roots: string[] = [];
 after(async () => {
@@ -44,22 +44,6 @@ const activitiesOf = (host: TestHost, threadId: string): ThreadActivityItem[] =>
 
 async function turn(host: TestHost, threadId: string, input = "work"): Promise<void> {
   await host.orchestrator.command(threadId, "turn", { commandId: cmd(), input });
-  await host.settle();
-}
-
-async function completeTurn(host: TestHost, threadId: string): Promise<void> {
-  await host.orchestrator.ingestionSink(threadId, [
-    {
-      eventId: `turn-end-${cmd()}`,
-      threadId,
-      type: "thread.session-set",
-      payload: { session: { status: "ready", activeTurnId: null } },
-      occurredAt: host.clock.nowIso(),
-      commandId: null,
-      causationEventId: null,
-      metadata: {}
-    }
-  ]);
   await host.settle();
 }
 

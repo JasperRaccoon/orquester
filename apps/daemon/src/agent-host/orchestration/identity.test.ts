@@ -10,7 +10,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { createScriptedAdapter, createTestHost, sessionSet, type TestHost } from "./testing/index.ts";
+import { completeTurn, createScriptedAdapter, createTestHost, sessionSet, type TestHost } from "./testing/index.ts";
 import {
   identitySwitchRefusal,
   type IdentitySwitchState
@@ -26,16 +26,6 @@ const activityKinds = (host: TestHost, threadId = "thread-1"): string[] =>
   (host.store.logs.get(threadId) ?? [])
     .filter((event) => event.type === "thread.activity-appended")
     .map((event) => (event.payload as { activity: { activityKind: string } }).activity.activityKind);
-
-/**
- * Settle the thread's turn the way ingestion does when the provider finishes:
- * a `thread.session-set` leaving `running` settles every unsettled turn. The
- * provider child stays live, which is the state a switch has to handle.
- */
-async function completeTurn(host: TestHost, threadId = "thread-1"): Promise<void> {
-  await sessionSet(host, { status: "ready", activeTurnId: null }, threadId);
-  await host.settle();
-}
 
 /** A thread that ran and finished one turn, so it has a cursor and is idle. */
 async function idleThreadWithACursor(): Promise<{ host: TestHost; threadId: string }> {

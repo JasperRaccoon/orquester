@@ -13,7 +13,7 @@ import { PROFILE_CHANGED_ACTIVITY_KIND } from "@orquester/api/agent-chat";
 
 import type { StartSessionInput } from "../adapter.ts";
 import type { HostThreadProfile } from "../host-protocol.ts";
-import { createScriptedAdapter, createTestHost, type TestHost } from "./testing/index.ts";
+import { completeTurn, createScriptedAdapter, createTestHost, sessionSet, type TestHost } from "./testing/index.ts";
 
 let commandSeq = 0;
 const cmd = (): string => `profile-${(commandSeq += 1)}`;
@@ -46,23 +46,6 @@ const activitiesOf = (host: TestHost, threadId = "thread-1"): ThreadActivityItem
 
 const kinds = (host: TestHost, threadId = "thread-1"): string[] =>
   activitiesOf(host, threadId).map((activity) => activity.activityKind);
-
-/** As ingestion does at a provider's turn end: the turn settles, the child stays live. */
-async function completeTurn(host: TestHost, threadId = "thread-1"): Promise<void> {
-  await host.orchestrator.ingestionSink(threadId, [
-    {
-      eventId: `turn-end-${threadId}-${cmd()}`,
-      threadId,
-      type: "thread.session-set",
-      payload: { session: { status: "ready", activeTurnId: null } },
-      occurredAt: host.clock.nowIso(),
-      commandId: null,
-      causationEventId: null,
-      metadata: {}
-    }
-  ]);
-  await host.settle();
-}
 
 async function turn(host: TestHost, threadId = "thread-1", input = "work"): Promise<void> {
   await host.orchestrator.command(threadId, "turn", { commandId: cmd(), input });
@@ -158,18 +141,7 @@ describe("every session start carries the profile", () => {
 
   it("the restart of a session that crashed into error", async () => {
     const { host, threadId } = await idleProfileThread();
-    await host.orchestrator.ingestionSink(threadId, [
-      {
-        eventId: "crash",
-        threadId,
-        type: "thread.session-set",
-        payload: { session: { status: "error", activeTurnId: null, lastError: "exited" } },
-        occurredAt: host.clock.nowIso(),
-        commandId: null,
-        causationEventId: null,
-        metadata: {}
-      }
-    ]);
+    await sessionSet(host, { status: "error", activeTurnId: null, lastError: "exited" }, threadId);
     await host.settle();
     await turn(host, threadId, "again");
     assert.equal(starts(host, threadId).length, 2);

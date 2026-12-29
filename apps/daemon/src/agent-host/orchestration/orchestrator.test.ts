@@ -35,7 +35,14 @@ import type { AppendableDomainEvent } from "../services.ts";
 import { isAgentChatCommandError } from "./errors.ts";
 import { applyEventsChunked } from "./fold-ops.ts";
 import { createThreadIndex, createUnavailableThreadIndex, type ThreadIndex } from "../index/index.ts";
-import { createTestHost, createScriptedAdapter, createRecordingLogger, type TestHost } from "./testing/index.ts";
+import {
+  createRecordingLogger,
+  createScriptedAdapter,
+  createTestHost,
+  openApproval,
+  until,
+  type TestHost
+} from "./testing/index.ts";
 
 let commandSeq = 0;
 const cmd = (): string => `cmd-${(commandSeq += 1)}`;
@@ -50,39 +57,6 @@ function activityEvents(host: TestHost, threadId = "thread-1"): ThreadActivityIt
 
 function typesOf(host: TestHost, threadId = "thread-1"): string[] {
   return (host.store.logs.get(threadId) ?? []).map((event) => event.type);
-}
-
-/** Push an approval request into the thread the way ingestion would. */
-async function openApproval(
-  host: TestHost,
-  requestId: string,
-  threadId = "thread-1",
-  extra: Record<string, unknown> = {}
-): Promise<void> {
-  await host.orchestrator.ingestionSink(threadId, [
-    {
-      eventId: `ingest-${requestId}`,
-      threadId,
-      type: "thread.activity-appended",
-      payload: {
-        activity: {
-          kind: "activity",
-          id: `approval:${requestId}`,
-          tone: "approval",
-          activityKind: "approval.requested",
-          summary: "Run a command?",
-          payload: { requestId, requestKind: "command", ...extra },
-          turnId: null,
-          createdAt: host.clock.nowIso(),
-          updatedAt: host.clock.nowIso()
-        }
-      },
-      occurredAt: host.clock.nowIso(),
-      commandId: null,
-      causationEventId: null,
-      metadata: {}
-    }
-  ]);
 }
 
 async function openQuestion(
@@ -1505,18 +1479,6 @@ function capturedCounts(host: TestHost, turnId: string, threadId = "thread-1"): 
 async function headTurnCount(host: TestHost, threadId = "thread-1"): Promise<number | null> {
   const read = await host.orchestrator.readThread(threadId);
   return read.kind === "snapshot" ? read.thread.head.turnCount : null;
-}
-
-/**
- * Yield to the event loop until `done()` holds: `consume` runs on the
- * adapter's stream, so there is no receipt to wait on. Bounded, and never a
- * timed sleep.
- */
-async function until(done: () => boolean): Promise<void> {
-  for (let attempt = 0; attempt < 100 && !done(); attempt += 1) {
-    await new Promise((resolve) => setImmediate(resolve));
-  }
-  assert.ok(done(), "the runtime event was never consumed");
 }
 
 function turnBoundary(

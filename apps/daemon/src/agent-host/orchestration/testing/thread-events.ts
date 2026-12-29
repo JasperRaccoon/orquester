@@ -1,0 +1,145 @@
+/**
+ * What a provider does to a test thread — a session state, a turn's end, a goal, an approval — pushed through
+ * the sink as ingestion delivers it, and the waits and gates the tests around it use.
+ */
+
+import assert from "node:assert/strict";
+import { mock } from "node:test";
+
+import type {
+  AdapterGoalSupport,
+  GoalUpdatedPayload,
+  RuntimeEvent,
+  ThreadActivityItem,
+  ThreadSessionState
+} from "@orquester/api/agent-chat";
+
+import { runtimeEventToActivities } from "../../ingestion/activities.ts";
+import type { AppendableDomainEvent } from "../../services.ts";
+import type { TestHost } from "./harness.ts";
+
+/** Codex's capability. */
+export const HOST_GOALS: AdapterGoalSupport = {
+  command: "host",
+  actions: ["pause", "resume", "clear"],
+  continuesAcrossTurns: true
+};
+
+/** Claude's capability: `/goal` is the CLI's to parse, and its goal runs inside one turn. */
+export const PROVIDER_GOALS: AdapterGoalSupport = {
+  command: "provider",
+  actions: ["continue", "clear"],
+  continuesAcrossTurns: false
+};
+
+let eventSeq = 0;
+
+function sink(
+  host: TestHost,
+  threadId: string,
+  events: Array<Pick<AppendableDomainEvent, "type" | "payload">>
+): Promise<void> {
+  return host.orchestrator.ingestionSink(
+    threadId,
+    events.map(
+      (event) =>
+        ({
+          eventId: `thread-event-${(eventSeq += 1)}`,
+          threadId,
+          ...event,
+          occurredAt: host.clock.nowIso(),
+          commandId: null,
+          causationEventId: null,
+          metadata: {}
+        }) as AppendableDomainEvent
+    )
+  );
+}
+
+const pushActivities = (host: TestHost, threadId: string, activities: ThreadActivityItem[]): Promise<void> =>
+  sink(host, threadId, activities.map((activity) => ({ type: "thread.activity-appended", payload: { activity } })));
+
+/** A session state the provider reported. Nothing is settled after it. */
+export const sessionSet = (host: TestHost, session: ThreadSessionState, threadId = "thread-1"): Promise<void> =>
+  sink(host, threadId, [{ type: "thread.session-set", payload: { session } }]);
+
+/** The provider finished its turn: a session leaving `running` settles every unsettled turn; the child stays live. */
+export async function completeTurn(host: TestHost, threadId = "thread-1"): Promise<void> {
+  await sessionSet(host, { status: "ready", activeTurnId: null }, threadId);
+  await host.settle();
+}
+
+/** An adapter's `thread.goal.updated`, through the real ingestion mapping. */
+export function pushGoal(host: TestHost, payload: GoalUpdatedPayload, threadId = "thread-1"): Promise<void> {
+  const event = {
+    eventId: `goal-${(eventSeq += 1)}`,
+    threadId,
+    createdAt: host.clock.nowIso(),
+    type: "thread.goal.updated",
+    payload
+  } as RuntimeEvent;
+  return pushActivities(host, threadId, runtimeEventToActivities(event));
+}
+
+/** An approval request, parked the way ingestion parks one. */
+export function openApproval(
+  host: TestHost,
+  requestId: string,
+  threadId = "thread-1",
+  extra: Record<string, unknown> = {}
+): Promise<void> {
+  const at = host.clock.nowIso();
+  return pushActivities(host, threadId, [
+    {
+      kind: "activity",
+      id: `approval:${requestId}`,
+      tone: "approval",
+      activityKind: "approval.requested",
+      summary: "Run a command?",
+      payload: { requestId, requestKind: "command", ...extra },
+      turnId: null,
+      createdAt: at,
+      updatedAt: at
+    }
+  ]);
+}
+
+/** The details of the default adapter's calls of one kind, in order. */
+export const callsOf = (host: TestHost, kind: string): unknown[] =>
+  host.adapter.calls.filter((call) => call.kind === kind).map((call) => call.detail);
+
+/** Advance native timers and the event clock to `ms` after this call. The test enables `mock.timers`. */
+export function clockFrom(host: TestHost): (ms: number) => Promise<void> {
+  const start = host.clock.now().getTime();
+  let elapsed = 0;
+  return async (ms) => {
+    host.clock.set(start + ms);
+    mock.timers.tick(ms - elapsed);
+    elapsed = ms;
+    await host.settle();
+  };
+}
+
+/** Yield until `done()` holds: `consume` runs on the adapter's stream, so there is no receipt to wait on. */
+export async function until(done: () => boolean): Promise<void> {
+  for (let attempt = 0; attempt < 100 && !done(); attempt += 1) {
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  assert.ok(done(), "the condition never held");
+}
+
+/** Hold `startSession` open until released; `reached()` once a start waits. */
+export function gateStart(host: TestHost): { release: () => void; reached: () => boolean } {
+  let release: () => void = () => undefined;
+  let waiting = false;
+  const gate = new Promise<void>((resolve) => {
+    release = () => resolve();
+  });
+  const start = host.adapter.startSession.bind(host.adapter);
+  host.adapter.startSession = async (input) => {
+    waiting = true;
+    await gate;
+    return start(input);
+  };
+  return { release, reached: () => waiting };
+}

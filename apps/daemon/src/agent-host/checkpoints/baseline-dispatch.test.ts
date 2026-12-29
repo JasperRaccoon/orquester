@@ -16,7 +16,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import type { CaptureResult } from "../services.ts";
-import { createTestHost } from "../orchestration/testing/index.ts";
+import { createTestHost, sessionSet } from "../orchestration/testing/index.ts";
 import { checkpointRefForThreadTurn } from "./refs.ts";
 import { createCheckpointService } from "./service.ts";
 import { createTempRepo } from "./test-support.ts";
@@ -47,16 +47,7 @@ test("the pre-turn baseline is captured before the provider is asked", async (t)
     threadId, cwd: repo.dir, turnId: "turn-1", assistantMessageId: null
   });
   assert.deepEqual(completed?.files, [{ path: "tracked.txt", additions: 1, deletions: 1 }]);
-  await host.orchestrator.ingestionSink(threadId, [{
-    eventId: "first-turn-complete",
-    threadId,
-    type: "thread.session-set",
-    payload: { session: { status: "ready", activeTurnId: null } },
-    occurredAt: host.clock.nowIso(),
-    commandId: null,
-    causationEventId: null,
-    metadata: {}
-  }]);
+  await sessionSet(host, { status: "ready", activeTurnId: null }, threadId);
 
   await host.orchestrator.command(threadId, "turn", { commandId: "cmd-2", input: "next turn" });
   await host.settle();

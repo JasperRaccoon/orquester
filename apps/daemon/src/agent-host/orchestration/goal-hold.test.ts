@@ -19,7 +19,6 @@ import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it, mock } from "node:test";
 
 import type {
-  AdapterGoalSupport,
   AgentGoalStatus,
   DomainEvent,
   GoalUpdatedPayload,
@@ -28,12 +27,19 @@ import type {
 } from "@orquester/api/agent-chat";
 
 import type { GoalCommandResult, HostGoalCommand } from "../adapter.ts";
-import { runtimeEventToActivities } from "../ingestion/activities.ts";
 import { isAgentChatCommandError } from "./errors.ts";
 import {
+  callsOf,
+  clockFrom,
+  completeTurn,
   createScriptedAdapter,
   createTestHost,
+  gateStart,
+  HOST_GOALS,
+  PROVIDER_GOALS,
+  pushGoal as foldGoal,
   sessionSet,
+  until,
   type ScriptedAdapter,
   type TestHost,
   type TestHostOptions
@@ -44,20 +50,6 @@ afterEach(() => mock.timers.reset());
 
 let commandSeq = 0;
 const cmd = (): string => `hold-cmd-${(commandSeq += 1)}`;
-
-/** Codex's capability. */
-const HOST_GOALS: AdapterGoalSupport = {
-  command: "host",
-  actions: ["pause", "resume", "clear"],
-  continuesAcrossTurns: true
-};
-
-/** Claude's capability: its goal runs inside one turn. */
-const PROVIDER_GOALS: AdapterGoalSupport = {
-  command: "provider",
-  actions: ["continue", "clear"],
-  continuesAcrossTurns: false
-};
 
 /** What the Codex stand-in does besides answering — the knobs a test turns. */
 interface FakeCodexGoals {
@@ -167,38 +159,10 @@ async function followWithUpdate(
   }
 }
 
-let eventSeq = 0;
-
-/** An adapter's `thread.goal.updated`, through the real ingestion mapping. */
-async function pushGoal(host: TestHost, payload: GoalUpdatedPayload, threadId = "thread-1"): Promise<void> {
+/** A goal update reaching the fold: the stand-in and the fold agree again. */
+function pushGoal(host: TestHost, payload: GoalUpdatedPayload, threadId = "thread-1"): Promise<void> {
   standIns.get(host)?.provider.delete(threadId);
-  eventSeq += 1;
-  const event = {
-    eventId: `hold-goal-${eventSeq}`,
-    threadId,
-    createdAt: host.clock.nowIso(),
-    type: "thread.goal.updated",
-    payload
-  } as RuntimeEvent;
-  await host.orchestrator.ingestionSink(
-    threadId,
-    runtimeEventToActivities(event).map((activity) => ({
-      eventId: `ingest-hold-goal-${eventSeq}`,
-      threadId,
-      type: "thread.activity-appended" as const,
-      payload: { activity },
-      occurredAt: host.clock.nowIso(),
-      commandId: null,
-      causationEventId: null,
-      metadata: {}
-    }))
-  );
-}
-
-/** The provider finished its turn; the child stays live. */
-async function completeTurn(host: TestHost, threadId = "thread-1"): Promise<void> {
-  await sessionSet(host, { status: "ready", activeTurnId: null }, threadId);
-  await host.settle();
+  return foldGoal(host, payload, threadId);
 }
 
 /**
@@ -230,9 +194,6 @@ const goalCalls = (adapter: ScriptedAdapter): string[] =>
   adapter.calls
     .filter((call) => call.kind === "goalCommand")
     .map((call) => (call.detail as HostGoalCommand).kind);
-
-const callsOf = (host: TestHost, kind: string): unknown[] =>
-  host.adapter.calls.filter((call) => call.kind === kind).map((call) => call.detail);
 
 function activities(host: TestHost, threadId = "thread-1"): ThreadActivityItem[] {
   return (host.store.logs.get(threadId) ?? [])
@@ -274,42 +235,6 @@ const heldMark = (host: TestHost, threadId = "thread-1"): true | undefined =>
 const continuing = (host: TestHost, threadId = "thread-1"): boolean | undefined =>
   host.orchestrator.summary(threadId)?.goal?.continuing;
 
-/** Advance native timers and the event clock to `ms` after `start`. */
-function clockFrom(host: TestHost): (ms: number) => Promise<void> {
-  const start = host.clock.now().getTime();
-  let elapsed = 0;
-  return async (ms: number) => {
-    host.clock.set(start + ms);
-    mock.timers.tick(ms - elapsed);
-    elapsed = ms;
-    await host.settle();
-  };
-}
-
-/** Yield until `done()` holds — never a timed sleep. */
-async function until(done: () => boolean): Promise<void> {
-  for (let attempt = 0; attempt < 100 && !done(); attempt += 1) {
-    await new Promise((resolve) => setImmediate(resolve));
-  }
-  assert.ok(done(), "the condition never held");
-}
-
-/** Hold `startSession` open until released; `reached()` once a start waits. */
-function gateStart(host: TestHost): { release: () => void; reached: () => boolean } {
-  let release: () => void = () => undefined;
-  let waiting = false;
-  const gate = new Promise<void>((resolve) => {
-    release = () => resolve();
-  });
-  const start = host.adapter.startSession.bind(host.adapter);
-  host.adapter.startSession = async (input) => {
-    waiting = true;
-    await gate;
-    return start(input);
-  };
-  return { release, reached: () => waiting };
-}
-
 /** The same for `threadId`'s `sendTurn`; the other threads send as usual. */
 function gateSend(host: TestHost, threadId: string): { release: () => void; reached: () => boolean } {
   let release: () => void = () => undefined;
@@ -327,6 +252,8 @@ function gateSend(host: TestHost, threadId: string): { release: () => void; reac
   };
   return { release, reached: () => waiting };
 }
+
+let eventSeq = 0;
 
 /** A subagent task of the thread starting or completing, as the adapter reports it. */
 const subagentTask = (

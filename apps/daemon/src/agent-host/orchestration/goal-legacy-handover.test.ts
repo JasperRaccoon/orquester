@@ -15,18 +15,9 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import type { AdapterGoalSupport } from "@orquester/api/agent-chat";
-
 import { legacyGoalTurnOf } from "../../agent-chat/supervisor.ts";
 import type { GoalCommandResult } from "../adapter.ts";
-import { createScriptedAdapter, createTestHost, sessionSet, type TestHost } from "./testing/index.ts";
-
-/** Codex's capability. */
-const HOST_GOALS: AdapterGoalSupport = {
-  command: "host",
-  actions: ["pause", "resume", "clear"],
-  continuesAcrossTurns: true
-};
+import { createScriptedAdapter, createTestHost, HOST_GOALS, sessionSet, type TestHost } from "./testing/index.ts";
 
 let commandSeq = 0;
 const cmd = (): string => `legacy-cmd-${(commandSeq += 1)}`;

@@ -14,8 +14,7 @@
 import type {
   AgentAdapterId,
   DomainEvent,
-  ProviderSnapshot,
-  ThreadSessionState
+  ProviderSnapshot
 } from "@orquester/api/agent-chat";
 
 import type { HostThreadBox, HostThreadProfile, HostThreadServerPool } from "../../host-protocol.ts";
@@ -273,23 +272,4 @@ export function createTestHost<S extends HostThreadStore = FakeThreadStore>(
   };
 
   return host;
-}
-
-let sessionEventSeq = 0;
-
-/** A session state the provider reported, through the sink as ingestion delivers it. Nothing is settled after it. */
-export async function sessionSet(host: TestHost, session: ThreadSessionState, threadId = "thread-1"): Promise<void> {
-  sessionEventSeq += 1;
-  await host.orchestrator.ingestionSink(threadId, [
-    {
-      eventId: `session-set-${sessionEventSeq}`,
-      threadId,
-      type: "thread.session-set",
-      payload: { session },
-      occurredAt: host.clock.nowIso(),
-      commandId: null,
-      causationEventId: null,
-      metadata: {}
-    }
-  ]);
 }
