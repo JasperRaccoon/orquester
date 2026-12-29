@@ -2668,7 +2668,11 @@ export function createWorkflowEngine(opts: WorkflowEngineOptions): WorkflowRunti
         }
       }
       active.set(run.id, a);
-      if (run.status === "running") toWalk.push(a);
+      if (run.status === "running") {
+        // Started before the restart: never queued, so a cancel meanwhile leaves its ending to `startWalk`.
+        a.phase = "preparing";
+        toWalk.push(a);
+      }
     }
     // Parents know their children (a child names its parent), and a child redacts its ancestors'
     // secrets too — parents first, so a grandchild reads its parent's union.

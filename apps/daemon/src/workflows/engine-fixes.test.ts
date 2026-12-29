@@ -126,6 +126,30 @@ describe("engine fixes: a run.json that cannot be written", () => {
     const error = (await h.engine.getRun(runId!))!.blocks.A!.error;
     assert.deepEqual(error, { kind: "internal", message: "The block's progress could not be saved: ENOSPC: no space left on device" });
   });
+
+  test("a block whose next step cannot be saved stops the step at work", async () => {
+    const stopped: unknown[] = [];
+    const code: NodeExecutorRegistry["code"] = {
+      type: "code",
+      execute: async (ctx) => {
+        const wait = (attemptDir: string) => ({ kind: "process" as const, pid: 1, starttime: 1, attemptDir, deadlineAt: "2099-01-01T00:00:00.000Z" });
+        if (ctx.signal.aborted) {
+          stopped.push(ctx.resumeFrom);
+          return { status: "cancelled" };
+        }
+        await ctx.setWaitingOn(wait("one"));
+        h.runStore.save = async () => {
+          throw new Error("ENOSPC");
+        };
+        await ctx.setWaitingOn(wait("two"));
+        return { status: "succeeded", output: null };
+      }
+    };
+    const h = createHarness({ workflows: [workflow("w1", [T(), node("A", "code")], [edge("T", "A")])], executors: { code } });
+    const { runId } = await h.engine.run("w1", {});
+    assert.equal((await h.engine.waitForRun(runId!)).status, "failed");
+    assert.deepEqual(stopped, [{ kind: "process", pid: 1, starttime: 1, attemptDir: "two", deadlineAt: "2099-01-01T00:00:00.000Z" }]);
+  });
 });
 
 describe("engine fixes: a resumed run that ends before its walk", () => {
@@ -371,6 +395,24 @@ describe("engine fixes: registration and block ids", () => {
     assert.deepEqual(code.seen, []);
     assert.deepEqual(h.engine.activeRunIds(), []);
     assert.deepEqual(await h.runStore.listUnfinished(), [], "no restart resumes it");
+  });
+
+  test("a workflow deleted while the run its retry copies is being read starts nothing", async () => {
+    const h = createHarness({ workflows: [workflow("w1", [T(), node("A", "code")], [edge("T", "A")])], executors: { code: scripted("code") } });
+    const { runId } = await h.engine.run("w1", {});
+    await h.engine.waitForRun(runId!);
+    const gate = deferred();
+    const load = h.runStore.load.bind(h.runStore);
+    h.runStore.load = async (id) => {
+      await gate.promise;
+      return load(id);
+    };
+    const started = h.engine.run("w1", { retryOf: runId! });
+    await flush();
+    h.store.remove("w1");
+    gate.resolve();
+    await assert.rejects(started, { statusCode: 404, code: "WORKFLOW_NOT_FOUND" });
+    assert.equal(h.runStore.runs.size, 1);
   });
 
   test("a stored run naming a block `__proto__` is interrupted, never walked", async () => {

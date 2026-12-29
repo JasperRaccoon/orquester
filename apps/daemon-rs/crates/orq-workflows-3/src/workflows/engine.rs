@@ -34,9 +34,9 @@ use orq_api_5::api_pkg::{
     WorkflowNodeType, WorkflowProblem, WorkflowProblemSeverity, WorkflowProject, WorkflowRun, WorkflowRunErrorKind, WorkflowRunProgress,
     WorkflowRunSkipReason, WorkflowRunStartedBy, WorkflowRunStatus, WorkflowRunSummary, WorkflowRunTempProject, WorkflowRunTrigger,
     WorkflowRunUpdatedPayload, WorkflowStepReport, WorkflowSummary, WorkflowTriggerKind, WorkflowTriggerPayload, WorkflowsEventType,
-    check_step_report, compute_readiness, downstream_of, executable_nodes, is_loop_edge, is_run_active, is_trigger_type, pass_through_handle,
-    pinned_handle, render_template, render_template_value, report_required, step_report_decl, topological_order, upstream_of, validate_workflow,
-    validate_workflow_input, workflow_input_errors_text, workflow_run_inputs, is_gate_waiting,
+    check_step_report, compute_readiness, downstream_of, executable_nodes, is_gate_waiting, is_loop_edge, is_run_active, is_trigger_type,
+    pass_through_handle, pinned_handle, render_template, render_template_value, report_required, step_report_decl, topological_order, upstream_of,
+    validate_workflow, validate_workflow_input, workflow_input_errors_text, workflow_run_inputs,
 };
 use orq_api_agent_chat_13::api_pkg::agent_chat::CallerPrincipal;
 use orq_config_3::config_pkg::workflows::{
@@ -45,8 +45,8 @@ use orq_config_3::config_pkg::workflows::{
 use orq_mcp_7::workflows::agent::preview::AccountPreview;
 use orq_root_3::workflows::sandbox::redact::{SecretRedactor, create_redactor};
 use orq_workflows_1::workflows::contracts::{
-    AccountsReader, AgentWait, ChatClient, ChildRunWait, Clock, ClockTimer, CooldownStore, CreateTempProject, EnabledTrigger, EngineServices, FireRequest,
-    GateServices, GateWait, GateWaitDecider, GateWaitLoopLimit, ListRunsOptions, LiveInput, LogStream, MintId, NodeExecutionContext,
+    AccountsReader, AgentWait, ChatClient, ChildRunWait, Clock, ClockTimer, CooldownStore, CreateTempProject, EnabledTrigger, EngineServices,
+    FireRequest, GateServices, GateWait, GateWaitDecider, GateWaitLoopLimit, ListRunsOptions, LiveInput, LogStream, MintId, NodeExecutionContext,
     NodeExecutionHost, NodeExecutorRegistry, NodeOutput, NodeResult, NodeRunPatch, PersistedBlockState, PersistedRun, ProjectContext, ProjectOps,
     PromptRenderer, QueuedFor, Redactor, RunCaller, RunChildRequest, RunStore, SandboxRunner, SecretResolver, StartedChildRun, TempProjectSource,
     TimerPurpose, TimerWait, TriggerHost, UnreadableConfig, UsageReader, WaitingOn, WorkflowEngine, WorkflowLogger, WorkflowNotifier, WorkflowStore, redact_as,
@@ -3577,6 +3577,8 @@ impl WorkflowRuntimeEngine {
             let Some(a) = self.resume_run(run).await else { continue };
             self.active.borrow_mut().insert(id, a.clone());
             if running {
+                // Started before the restart: never queued, so a cancel meanwhile leaves its ending to `start_walk`.
+                a.phase.set(RunPhase::Preparing);
                 to_walk.push(a);
             }
         }

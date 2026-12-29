@@ -565,6 +565,32 @@ describe("engine: resume after a restart", () => {
     assert.equal((await second.engine.getRun(c2Run))!.status, "cancelled", "the sibling's child is not left running");
   });
 
+  test("a run cancelled before the resume walks it stops the process it left running", async () => {
+    const env = restartable([
+      workflow("p", [T(), node("S1", "workflow", { workflowId: "c1" }), node("S2", "workflow", { workflowId: "c2" })], [edge("T", "S1"), edge("T", "S2")]),
+      workflow("c1", [T()], []),
+      workflow("c2", [T(), node("X", "code")], [edge("T", "X")])
+    ]);
+    const { runStore, sandbox } = env.shared;
+    const first = env.boot();
+    const { runId } = await first.engine.run("p", {});
+    await flush();
+    await flush();
+    const { pid } = sandbox.last().handle;
+    const child = childOf(runStore, runId!, "S2").id;
+    await first.engine.stop();
+    // The lookup of S1's child fails: the parent ends, and cancels S2's child, before either is walked.
+    await cutOff(runStore, runId!, "S1");
+    runStore.exists = async () => {
+      throw new Error("EIO");
+    };
+    const second = env.boot();
+    await second.engine.resume();
+    await second.engine.waitForRun(child);
+    assert.deepEqual(sandbox.killed, [pid]);
+    assert.equal((await runStore.load(child))!.status, "cancelled");
+  });
+
   test("runChild cannot tell whether the attempt's child exists: the block fails interrupted, never retried, no child started", async () => {
     const runStore = new InMemoryRunStore();
     runStore.exists = async () => {

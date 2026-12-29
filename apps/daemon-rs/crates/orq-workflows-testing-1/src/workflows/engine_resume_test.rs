@@ -513,6 +513,34 @@ async fn a_failed_child_lookup_fails_the_run_after_its_children_are_linked() {
     assert_eq!(second.seen(&c2_run).await["status"], "cancelled", "the sibling's child is not left running");
 }
 
+/// a run cancelled before the resume walks it stops the process it left running
+#[rt::test]
+async fn a_run_cancelled_before_the_resume_walks_it_stops_its_process() {
+    let sub = |id: &str, child: &str| node(id, WorkflowNodeType::Workflow, json!({ "workflowId": child }));
+    let workflows = vec![
+        workflow("p", vec![t(), sub("S1", "c1"), sub("S2", "c2")], vec![edge("T", "S1"), edge("T", "S2")], None),
+        workflow("c1", vec![t()], vec![], None),
+        leaf("c2"),
+    ];
+    let env = Env::new(workflows, "run");
+    let runs = env.runs();
+    let first = env.boot(execs![]);
+    let run_id = first.begin("p", json!({})).await;
+    flush().await;
+    flush().await;
+    let pid = first.sandbox.last().handle.pid;
+    let child = child_of(&runs, &run_id, "S2");
+    first.engine.stop().await.unwrap();
+    // The lookup of S1's child fails: the parent ends, and cancels S2's child, before either is walked.
+    cut_off(&runs, &run_id, "S1");
+    runs.on_exists.set(|_| async { Err(Error::new("EIO")) });
+    let second = env.boot(execs![]);
+    second.engine.resume().await.unwrap();
+    second.ended(&child).await;
+    assert_eq!(*second.sandbox.killed.borrow(), [pid]);
+    assert_eq!(second.stored(&child).await["status"], "cancelled");
+}
+
 /// runChild cannot tell whether the attempt's child exists: the block fails interrupted, never retried, no child started
 #[rt::test]
 async fn run_child_cannot_tell_whether_the_child_exists() {

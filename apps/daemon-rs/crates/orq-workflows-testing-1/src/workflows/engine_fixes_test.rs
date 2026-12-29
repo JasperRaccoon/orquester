@@ -100,6 +100,32 @@ async fn a_block_whose_wait_cannot_be_saved_fails_without_starting_its_work() {
     assert_eq!(ended.run["blocks"]["A"]["error"], json!({ "kind": "internal", "message": message }));
 }
 
+/// a block whose next step cannot be saved stops the step at work
+#[rt::test]
+async fn a_block_whose_next_step_cannot_be_saved_stops_the_step_at_work() {
+    let wait = |dir: &str| json!({ "kind": "process", "pid": 1, "starttime": 1, "attemptDir": dir, "deadlineAt": "2099-01-01T00:00:00.000Z" });
+    let env = Env::new(vec![just(code_node("A"))], "run");
+    let runs = env.runs();
+    let stopped: Rc<RefCell<Vec<Value>>> = Rc::default();
+    let seen = stopped.clone();
+    let code = executor(Code, move |ctx| {
+        let (runs, seen) = (runs.clone(), seen.clone());
+        async move {
+            if ctx.signal.aborted() {
+                seen.borrow_mut().push(js(&ctx.resume_from));
+                return Ok(NodeResult::Cancelled);
+            }
+            ctx.set_waiting_on(wait_on(wait("one"))).await?;
+            runs.on_save.set(|_| async { Err(Error::new("ENOSPC")) });
+            ctx.set_waiting_on(wait_on(wait("two"))).await?;
+            Ok(NodeResult::Succeeded { output: None, handle: None, warnings: None })
+        }
+    });
+    let ended = env.boot(execs![code]).run_to_end("w1", json!({})).await;
+    assert_eq!(ended.result["status"], "failed");
+    assert_eq!(*stopped.borrow(), [wait("two")]);
+}
+
 // engine fixes: a resumed run that ends before its walk
 
 /// a run whose project is gone after a restart stops the process it left running
@@ -366,6 +392,25 @@ async fn a_workflow_deleted_while_its_run_is_being_recorded_starts_nothing() {
     assert!(code.seen().is_empty());
     assert!(h.engine.active_run_ids().is_empty());
     assert!(h.run_store.list_unfinished().await.unwrap().is_empty(), "no restart resumes it");
+}
+
+/// a workflow deleted while the run its retry copies is being read starts nothing
+#[rt::test]
+async fn a_workflow_deleted_while_its_retry_is_being_read_starts_nothing() {
+    let code = scripted(Code, []);
+    let h = harness(vec![just(code_node("A"))], execs![code]);
+    let run_id = h.begin("w1", json!({})).await;
+    h.ended(&run_id).await;
+    let gate = Hold::default();
+    gate.hold();
+    gate.hold_calls(&h.run_store.on_load, None);
+    let runs = h.clone();
+    let started = rt::spawn(async move { runs.refused("w1", json!({ "retryOf": run_id })).await });
+    flush().await;
+    h.store.remove("w1");
+    gate.release();
+    assert_eq!(started.await, (404, "WORKFLOW_NOT_FOUND".to_owned()));
+    assert_eq!(h.run_store.runs.borrow().len(), 1);
 }
 
 /// a stored run naming a block `__proto__` is interrupted, never walked

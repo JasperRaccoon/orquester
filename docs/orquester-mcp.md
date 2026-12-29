@@ -2195,7 +2195,8 @@ problem and what is allowed (``outcome "lgtm" is not one of this step's outcomes
 `changes_requested`.``, ``outputs.pr_url is required: a string.``, unknown outputs, enum values);
 `"42"` and `"true"`/`"false"` are accepted for number and boolean outputs, nothing else is coerced.
 A valid call is stored on the block's run (persisted before the answer; `WORKFLOWS_UNAVAILABLE` asks
-to call again when it could not be saved); a later valid call in the same pass replaces it until the block settles. The tool does not end the turn; the agent should.
+to call again when it could not be saved); a later valid call in the same pass replaces it until the
+block settles. The tool does not end the turn; the agent should.
 Route: `POST /api/workflow-step-report` (`workflowRoutes.stepReport`), honoured only with an
 in-chat agent principal.
 
