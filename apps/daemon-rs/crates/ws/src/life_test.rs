@@ -42,7 +42,12 @@ fn nothing_is_left_of_a_closed_socket() {
         drop(ws);
         wss.close().await.unwrap();
         // Its request and its socket finish closing after it.
-        rt::time::sleep(20).await;
+        for _ in 0..100_000 {
+            if mine.upgrade().is_none() && theirs.upgrade().is_none() {
+                break;
+            }
+            rt::promise::tick().await;
+        }
         assert!(mine.upgrade().is_none(), "the client's");
         assert!(theirs.upgrade().is_none(), "the server's");
     });
