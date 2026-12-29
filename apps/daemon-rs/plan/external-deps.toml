@@ -53,7 +53,7 @@ bcrypt = "0.17"
 flate2 = "1"
 zstd = "0.13"
 snap = "1"
-rusqlite = { version = "0.40", features = ["bundled", "column_metadata"] }
+rusqlite = { version = "0.40", features = ["bundled"] }
 chrono = { version = "0.4", features = ["serde"] }
 chrono-tz = "0.10"
 iana-time-zone = "0.1"
