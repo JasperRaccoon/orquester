@@ -566,6 +566,7 @@ apps/daemon/src/desktops/windows.ts	orq-desktops-x11-1	src/desktops/windows.rs
 apps/daemon/src/desktops/x11/connection.ts	orq-desktops-x11-1	src/desktops/x11/connection.rs
 apps/daemon/src/desktops/x11/damage.ts	orq-desktops-x11-1	src/desktops/x11/damage.rs
 apps/daemon/src/desktops/x11/protocol.ts	orq-desktops-x11-1	src/desktops/x11/protocol.rs
+apps/daemon/src/desktops/x11/testing.ts	orq-desktops-x11-1	src/desktops/x11/testing.rs
 apps/daemon/src/desktops/x11/xauth.ts	orq-desktops-x11-1	src/desktops/x11/xauth.rs
 apps/daemon/src/desktops/x11/xres.ts	orq-desktops-x11-1	src/desktops/x11/xres.rs
 apps/daemon/src/desktops/x11/xtest.ts	orq-desktops-x11-1	src/desktops/x11/xtest.rs
@@ -1089,7 +1090,7 @@ apps/daemon/src/agent-host/ingestion/activities.ts	orq-agent-host-ingestion-1	sr
 apps/daemon/src/agent-host/ingestion/coalesce.ts	orq-agent-host-ingestion-1	src/agent_host/ingestion/coalesce.rs
 apps/daemon/src/agent-host/ingestion/message-ids.ts	orq-agent-host-ingestion-1	src/agent_host/ingestion/message_ids.rs
 apps/daemon/src/agent-host/ingestion/session-status.ts	orq-agent-host-ingestion-1	src/agent_host/ingestion/session_status.rs
-apps/daemon/src/agent-host/ingestion/text-boundary.ts	orq-agent-host-ingestion-1	src/agent_host/ingestion/text_boundary.rs
+apps/daemon/src/agent-host/ingestion/text-boundary.ts	orq-agent-host-orchestration-1	src/agent_host/ingestion/text_boundary.rs
 apps/daemon/src/agent-host/adapters/opencode/semver.ts	orq-adapter-opencode-2	src/agent_host/adapters/opencode/semver.rs
 apps/daemon/src/agent-host/adapters/opencode/snapshot.ts	orq-adapter-opencode-2	src/agent_host/adapters/opencode/snapshot.rs
 apps/daemon/src/agent-host/adapters/opencode/testing/peer.ts	orq-adapter-opencode-2	src/agent_host/adapters/opencode/testing/peer.rs

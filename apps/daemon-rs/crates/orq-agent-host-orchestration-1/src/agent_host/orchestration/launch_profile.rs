@@ -11,6 +11,7 @@
 //! daemon that predates the route (its generic 404) is `Unavailable`, and the orchestrator then launches from the persisted profile only
 //! if its manifest still validates (and appends a `runtime.warning` row saying so: an edit made since that version does not apply to this
 //! start), never Global.
+use crate::agent_host::ingestion::text_boundary::head_of_text;
 use super::launch_config::{parse_host_thread_profile, parse_thread_launch_config};
 use orq_agent_host_support_1::agent_host::daemon_request::{DaemonAnswer, DaemonRequest, post_to_daemon};
 use orq_agent_host_support_1::agent_host::host_protocol::{
@@ -65,7 +66,7 @@ pub fn parse_launch_profile_response(value: &Value) -> Option<ThreadLaunchProfil
         let notice = fallback.get("notice")?.as_str().filter(|notice| !notice.is_empty())?;
         Some(HostThreadProfileFallback {
             previous_profile_id: fallback.get("previousProfileId")?.as_str()?.to_owned(),
-            notice: str16::slice(notice, 0, 500).into_owned(),
+            notice: head_of_text(notice, 500).into_owned(),
         })
     });
     Some(ThreadLaunchProfileResponse {

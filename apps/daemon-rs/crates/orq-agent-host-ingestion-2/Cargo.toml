@@ -11,6 +11,7 @@ indexmap.workspace = true
 orq-agent-host-1.workspace = true
 orq-agent-host-boxes-1.workspace = true
 orq-agent-host-ingestion-1.workspace = true
+orq-agent-host-orchestration-1.workspace = true
 orq-agent-host-orchestration-2.workspace = true
 orq-api-agent-chat-13.workspace = true
 

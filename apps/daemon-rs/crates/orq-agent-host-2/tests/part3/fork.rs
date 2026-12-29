@@ -1007,6 +1007,14 @@ async fn reads_the_requests_continuation_tolerantly() {
     assert_eq!(read(json!({ "gitStatus": "?? a" })), Some(json!({ "gitStatus": "?? a" })));
 }
 
+/// "a cut text never ends in half an emoji"
+#[test]
+fn a_cut_text_never_ends_in_half_an_emoji() {
+    let text = "x".repeat(64 * 1024 - 1);
+    let read = parse_fork_continuation(&json!({ "gitStatus": format!("{text}😀") })).unwrap();
+    assert_eq!(read.git_status, Some(text));
+}
+
 fn codex_selection() -> Value {
     json!({ "model": "gpt-5-codex", "options": [{ "id": "effort", "value": "high" }] })
 }

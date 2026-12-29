@@ -1,4 +1,4 @@
-//! orq-agent-host-orchestration-1: port of 16 TypeScript modules (see plan/PORTMAP.tsv).
+//! orq-agent-host-orchestration-1: port of 17 TypeScript modules (see plan/PORTMAP.tsv).
 /// `src/agent-host/`: the leaves the box launch, the checkpoints and the orchestrator are built on.
 pub mod agent_host {
     pub mod boxes {
@@ -12,6 +12,9 @@ pub mod agent_host {
     pub mod checkpoints {
         pub mod box_git;
         pub mod git;
+    }
+    pub mod ingestion {
+        pub mod text_boundary;
     }
     pub mod orchestration {
         pub mod continuation_prompt;

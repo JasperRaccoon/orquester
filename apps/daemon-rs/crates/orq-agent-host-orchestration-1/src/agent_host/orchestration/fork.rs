@@ -6,6 +6,7 @@
 //! Providers fork at turn boundaries, so a message names a TURN: an assistant message keeps every turn through its own; a user message
 //! keeps every turn before its own (the fork starts just before that prompt). Only settled turns are kept: a provider cannot fork a turn
 //! in progress (Codex refuses one by contract, and the others would copy half a reply).
+use crate::agent_host::ingestion::text_boundary::head_of_text;
 use async_trait::async_trait;
 use orq_agent_host_support_1::agent_host::host_protocol::ForkContinuation;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
@@ -137,10 +138,10 @@ fn clip_fork_message(text: &str, max: usize) -> String {
         return text.to_owned();
     }
     let half = (max - 40) / 2;
-    let head = if (0xd800..=0xdbff).contains(&units[half - 1]) { half - 1 } else { half };
+    let head = head_of_text(text, half);
     let tail = units.len() - half;
     let tail = if (0xdc00..=0xdfff).contains(&units[tail]) { tail + 1 } else { tail };
-    format!("{}\n[… {} characters omitted …]\n{}", str16::from_units(&units[..head]), tail - head, str16::from_units(&units[tail..]))
+    format!("{head}\n[… {} characters omitted …]\n{}", tail - str16::len(&head), str16::from_units(&units[tail..]))
 }
 
 /// [`select_handoff_messages`] over the messages still held of the `retained` turns, naming the turns the fold's window lost words of
@@ -279,7 +280,7 @@ const CONTINUATION_GIT_STATUS_MAX_CHARS: usize = 64 * 1024;
 /// anything else is none. `Null` stands for an absent one, so `rt::json::to_value(&request.continuation)` can be passed.
 pub fn parse_fork_continuation(raw: &Value) -> Option<ForkContinuation> {
     let git_status = raw.as_object()?.get("gitStatus").and_then(Value::as_str);
-    Some(ForkContinuation { git_status: git_status.map(|text| str16::slice(text, 0, CONTINUATION_GIT_STATUS_MAX_CHARS as i64).into_owned()) })
+    Some(ForkContinuation { git_status: git_status.map(|text| head_of_text(text, CONTINUATION_GIT_STATUS_MAX_CHARS).into_owned()) })
 }
 
 /// The continuation row's second line: what was carried over, and when the new agent reads it.

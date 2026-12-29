@@ -39,6 +39,8 @@ import {
 } from "@orquester/api/agent-chat";
 import { parseForkHandoff, type ForkHandoffRecord } from "@orquester/config";
 
+import { headOfText } from "../ingestion/text-boundary.ts";
+
 /** A fork the host refuses; the message is the user's. */
 export class ForkRefusal extends Error {
   constructor(message: string) {
@@ -159,16 +161,15 @@ const FORK_TRANSCRIPT_MESSAGE_MAX_CHARS = 8_000;
 // The delimiters and their escaping are shared with the continuation's budgeted transcript
 // (`@orquester/api` `handoff.ts`), so {@link stripForkHandoff} strips either kind of handoff.
 
-const isHighSurrogate = (unit: number): boolean => unit >= 0xd800 && unit <= 0xdbff;
 const isLowSurrogate = (unit: number): boolean => unit >= 0xdc00 && unit <= 0xdfff;
 
 /** `text` within `max` characters: its head and tail around a marker, never half a surrogate pair. */
 function clipForkMessage(text: string, max: number): string {
   if (text.length <= max) return text;
   const half = Math.floor((max - 40) / 2);
-  const head = isHighSurrogate(text.charCodeAt(half - 1)) ? half - 1 : half;
+  const head = headOfText(text, half);
   const tail = isLowSurrogate(text.charCodeAt(text.length - half)) ? text.length - half + 1 : text.length - half;
-  return `${text.slice(0, head)}\n[… ${tail - head} characters omitted …]\n${text.slice(tail)}`;
+  return `${head}\n[… ${tail - head.length} characters omitted …]\n${text.slice(tail)}`;
 }
 
 /**
@@ -287,7 +288,7 @@ const CONTINUATION_GIT_STATUS_MAX_CHARS = 64 * 1024;
 export function parseForkContinuation(raw: unknown): { gitStatus?: string } | undefined {
   if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return undefined;
   const gitStatus = (raw as Record<string, unknown>).gitStatus;
-  return typeof gitStatus === "string" ? { gitStatus: gitStatus.slice(0, CONTINUATION_GIT_STATUS_MAX_CHARS) } : {};
+  return typeof gitStatus === "string" ? { gitStatus: headOfText(gitStatus, CONTINUATION_GIT_STATUS_MAX_CHARS) } : {};
 }
 
 /** The continuation row's second line: what was carried over, and when the new agent reads it. */

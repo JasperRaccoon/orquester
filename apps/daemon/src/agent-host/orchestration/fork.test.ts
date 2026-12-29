@@ -1061,6 +1061,11 @@ describe("the continuation handoff", () => {
     assert.deepEqual(parseForkContinuation({ gitStatus: 3 }), {});
     assert.deepEqual(parseForkContinuation({ gitStatus: "?? a" }), { gitStatus: "?? a" });
   });
+
+  it("a cut text never ends in half an emoji", () => {
+    const text = "x".repeat(64 * 1024 - 1);
+    assert.deepEqual(parseForkContinuation({ gitStatus: `${text}😀` }), { gitStatus: text });
+  });
 });
 
 describe("forkThread: continue in another agent", () => {

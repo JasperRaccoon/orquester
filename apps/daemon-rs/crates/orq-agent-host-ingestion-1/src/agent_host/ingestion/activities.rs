@@ -21,7 +21,7 @@
 use crate::agent_host::ingestion::message_ids::{
     goal_progress_activity_id, task_progress_activity_id, task_usage_activity_id, tool_progress_activity_id,
 };
-use crate::agent_host::ingestion::text_boundary::{head_of_text, truncate_detail};
+use orq_agent_host_orchestration_1::agent_host::ingestion::text_boundary::{head_of_text, truncate_detail};
 use indexmap::IndexSet;
 use orq_agent_host_orchestration_2::agent_host::orchestration::events::{
     CancelledRequestInput, CancelledRequestKind, cancelled_request_activity,

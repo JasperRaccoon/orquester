@@ -21,6 +21,7 @@ import {
   type ThreadLaunchProfileResponse
 } from "../host-protocol.ts";
 import { postToDaemon } from "../daemon-request.ts";
+import { headOfText } from "../ingestion/text-boundary.ts";
 import { launchConfigFromRequest, parseHostThreadProfile } from "./launch-config.ts";
 
 export type LaunchProfileAnswer =
@@ -64,7 +65,7 @@ export function parseLaunchProfileResponse(value: unknown): ThreadLaunchProfileR
     typeof value.fallback.previousProfileId === "string" &&
     typeof value.fallback.notice === "string" &&
     value.fallback.notice.length > 0
-    ? { previousProfileId: value.fallback.previousProfileId, notice: value.fallback.notice.slice(0, 500) }
+    ? { previousProfileId: value.fallback.previousProfileId, notice: headOfText(value.fallback.notice, 500) }
     : undefined;
   return { ...fields, profile, ...(fallback ? { fallback } : {}) };
 }

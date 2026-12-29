@@ -1,6 +1,6 @@
 /**
  * Pending wakes — what keeps a background task's result from being lost to an
- * agent-host restart (2026-10-23, thread bbd7145a).
+ * agent-host restart.
  *
  * A background task the parent launched (a subagent, a background shell)
  * that ends while no turn runs is handed to the agent by the PROVIDER, which
@@ -30,6 +30,7 @@ import {
 } from "@orquester/api/agent-chat";
 
 import { CONTINUATION_PROMPT } from "../host-protocol.ts";
+import { headOfText } from "../ingestion/text-boundary.ts";
 import { continuationPrompt, endsLikeContinuationPrompt, isContinuationPrompt } from "./continuation-prompt.ts";
 
 /**
@@ -288,5 +289,5 @@ function capText(value: unknown, max: number): string | undefined {
   if (typeof value !== "string") return undefined;
   const text = value.trim();
   if (text.length === 0) return undefined;
-  return text.length <= max ? text : `${text.slice(0, max)}… (cut; see the full output)`;
+  return text.length <= max ? text : `${headOfText(text, max)}… (cut; see the full output)`;
 }

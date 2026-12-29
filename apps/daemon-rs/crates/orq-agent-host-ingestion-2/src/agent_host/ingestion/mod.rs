@@ -27,7 +27,7 @@ use orq_agent_host_ingestion_1::agent_host::ingestion::message_ids::{
 use orq_agent_host_ingestion_1::agent_host::ingestion::session_status::{
     NextSessionStateInput, is_session_lifecycle_event, next_session_state, same_session_state,
 };
-use orq_agent_host_ingestion_1::agent_host::ingestion::text_boundary::has_renderable_text;
+use orq_agent_host_orchestration_1::agent_host::ingestion::text_boundary::has_renderable_text;
 use orq_agent_host_orchestration_2::agent_host::orchestration::runtime_seams::{system_clock, system_id_gen};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     AgentAdapterId, CanonicalItemType, CheckpointStatus, ContentDeltaPayload, DEFAULT_INTERACTION_MODE, DomainEvent, DomainEventBase,

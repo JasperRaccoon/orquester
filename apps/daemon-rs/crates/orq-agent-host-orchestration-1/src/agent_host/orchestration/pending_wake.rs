@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/orchestration/pending-wake.ts
 //!
-//! Pending wakes: what keeps a background task's result from being lost to an agent-host restart (2026-10-23, thread bbd7145a).
+//! Pending wakes: what keeps a background task's result from being lost to an agent-host restart.
 //!
 //! A background task the parent launched (a subagent, a background shell) that ends while no turn runs is handed to the agent by the
 //! PROVIDER, which starts a turn by itself for it: Claude about a second after the end, Grok and OpenCode likewise
@@ -11,6 +11,7 @@
 //! next host, which hands the agent the results itself under the continuation rules.
 //!
 //! Pure functions only; the orchestrator owns the state and its writes.
+use crate::agent_host::ingestion::text_boundary::head_of_text;
 use super::continuation_prompt::{
     ContinuationCause, ContinuationPromptInput, continuation_prompt, ends_like_continuation_prompt, is_continuation_prompt,
 };
@@ -282,5 +283,5 @@ fn cap_text(value: Option<&str>, max: usize) -> Option<String> {
     if text.is_empty() {
         return None;
     }
-    Some(if str16::len(text) <= max { text.to_owned() } else { format!("{}… (cut; see the full output)", str16::slice(text, 0, max as i64)) })
+    Some(if str16::len(text) <= max { text.to_owned() } else { format!("{}… (cut; see the full output)", head_of_text(text, max)) })
 }

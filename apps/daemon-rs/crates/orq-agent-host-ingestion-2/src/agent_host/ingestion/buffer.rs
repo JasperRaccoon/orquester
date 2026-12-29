@@ -9,7 +9,7 @@
 //! events per second per message. The timer is a real one rather than flush-on-next-delta, so a model that stops mid-paragraph still
 //! delivers within one window.
 use indexmap::IndexMap;
-use orq_agent_host_ingestion_1::agent_host::ingestion::text_boundary::{has_renderable_text, split_buffered_text};
+use orq_agent_host_orchestration_1::agent_host::ingestion::text_boundary::{has_renderable_text, split_buffered_text};
 use rt::str16;
 use rt::time::{Timer, set_timeout};
 use std::cell::RefCell;
