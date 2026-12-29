@@ -22,10 +22,11 @@
 //!   `opencode` TUI could already be listening and would then answer this daemon's health check. The port comes from an ephemeral-port probe
 //!   **and** the real URL is read off stdout: both halves are mandatory.
 //! - **`/global/health` is behind the auth gate** (observation 20), so the post-start version check already carries the credential.
-use super::box_launch::{OpenCodeBoxServer, merge_open_code_config_content};
+use super::box_launch::{OpenCodeBoxServer, OpenCodeBoxServerSpec, merge_open_code_config_content};
 use super::context_limits::open_code_context_limits;
 use indexmap::{IndexMap, IndexSet};
 use orq_adapter_opencode_1::agent_host::adapters::opencode::http::{OpenCodeClient, OpenCodeClientOptions, OpenCodeRequestOptions};
+use orq_adapter_opencode_1::agent_host::adapters::opencode::routes::open_code_routes;
 use orq_adapter_opencode_2::agent_host::adapters::opencode::semver::{meets_minimum_open_code_version, too_old_message};
 use orq_agent_host_boxes_1::agent_host::adapter::{AdapterLogger, LogDetail};
 use orq_agent_host_boxes_1::agent_host::boxes::{BoxLaunch, BoxSpawnInput};
@@ -312,7 +313,7 @@ pub struct OpenCodeServerPool {
     /// then its own `stop()`), and the second must not return while the first one's kills are still in their SIGTERM grace, or the host could
     /// exit before a `serve` that ignored SIGTERM got its SIGKILL.
     stopping: RefCell<Vec<Promise<Result<()>>>>,
-    /// A recycled server's stop, per entry id, until its child is gone. That server's next start waits for it, so one key
+    /// The stop of a recycled or idle-closed server, per entry id, until its child is gone. That server's next start waits for it, so one key
     /// never has two `opencode serve` of its own config running at once. (Servers of DIFFERENT keys do share the data directory concurrently,
     /// by design: that is what lets a session move between them, verified on 1.18.34.)
     retiring: RefCell<IndexMap<String, Promise<()>>>,
@@ -372,6 +373,7 @@ impl OpenCodeServerPool {
         self.entries.borrow_mut().shift_remove(&id);
         entry.clear_idle_timer();
         let started = entry.started.take().filter(|started| !started.child.has_exited())?;
+        // SIGTERM to the process GROUP, then SIGKILL on the grace deadline: `opencode serve` is a bun binary that spawns its own children.
         let killed = started.child.kill();
         let stop = rt::spawn(async move {
             killed.await;
@@ -589,11 +591,8 @@ impl OpenCodeServerPool {
             if idle.refs.get() > 0 || !this.holds(&idle) {
                 return;
             }
-            this.entries.borrow_mut().shift_remove(&idle.id);
-            if let Some(started) = idle.started.take() {
-                // SIGTERM to the process GROUP, then SIGKILL on the grace deadline: `opencode serve` is a bun binary that spawns its own
-                // children.
-                started.child.kill().detach();
+            if let Some(stop) = this.recycle(&idle.project_dir, Some(&idle.spec.key)) {
+                stop.detach();
             }
         });
         entry.idle_timer.replace(Some(timer.unref()));
@@ -673,7 +672,7 @@ impl OpenCodeServerPool {
             env.insert(key.clone(), launch.to_box(value));
         }
         // The bridged MCP servers belong to THIS server: registered now, released when it is gone.
-        let config = box_.config_content().await?;
+        let config = box_.config_content(OpenCodeBoxServerSpec { env: spec.env.clone(), unset_env: spec.unset_env.clone() }).await?;
         let base = env.get("OPENCODE_CONFIG_CONTENT").map_or("{}", String::as_str);
         let base = merge_open_code_config_content(base, &config.content);
         env.insert("OPENCODE_CONFIG_CONTENT".into(), base.clone());
@@ -877,7 +876,7 @@ async fn free_box_port(launch: &BoxLaunch) -> Result<u16> {
 /// **server**, not only the binary, because an already-running server can be older than the `opencode` on PATH.
 async fn verify_server_version(client: &OpenCodeClient) -> Result<String> {
     let options = OpenCodeRequestOptions::new(AGENT_HOST_DEADLINES.health_ms).label("opencode global.health");
-    let health: Value = client.get("/global/health", options).await?;
+    let health: Value = client.get(open_code_routes::HEALTH, options).await?;
     let version = json::get_str(&health, &["version"]).filter(|_| json::get_bool(&health, &["healthy"]) == Some(true));
     let Some(version) = version else {
         return Err(Error::new(format!("OpenCode server returned an invalid health response. {}", too_old_message(None))));

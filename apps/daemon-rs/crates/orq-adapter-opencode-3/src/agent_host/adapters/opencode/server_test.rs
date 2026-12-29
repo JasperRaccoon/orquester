@@ -270,6 +270,27 @@ async fn a_reacquire_inside_the_idle_window_cancels_the_close() {
     w.end().await;
 }
 
+/// an idle close in flight is waited for, by the key's next start and by stopAll
+#[rt::test]
+async fn an_idle_close_in_flight_is_waited_for() {
+    let w = World::new(&[("MOCK_MODE", "ok")]);
+    let close_idle = async |handle: &OpenCodeServerHandle| {
+        tokio::time::pause();
+        handle.release();
+        advance(30_000).await;
+        tokio::time::resume();
+        assert!(w.pool.list().is_empty(), "its stop has begun");
+    };
+    let first = w.acquire().await;
+    close_idle(&first).await;
+    let second = w.acquire().await;
+    assert!(first.has_exited(), "the fresh server started only once the old one was gone");
+    close_idle(&second).await;
+    w.pool.stop_all().await.unwrap();
+    assert!(second.has_exited(), "the host may exit only once the server is gone");
+    w.end().await;
+}
+
 /// two projects get two servers
 #[rt::test]
 async fn two_projects_get_two_servers() {

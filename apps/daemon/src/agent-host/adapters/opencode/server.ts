@@ -51,6 +51,7 @@ import {
 } from "../../support/spawn.ts";
 import { ProviderLeftovers } from "../../support/provider-leftovers.ts";
 import { OpenCodeClient } from "./http.ts";
+import { openCodeRoutes } from "./routes.ts";
 import { meetsMinimumOpenCodeVersion, tooOldMessage } from "./semver.ts";
 // boxes:
 import type { BoxHostForward } from "../../../boxes/contracts.ts";
@@ -257,7 +258,6 @@ interface PoolEntry {
   idleTimer?: ReturnType<typeof setTimeout>;
   starting?: Promise<Started>;
   started?: Started;
-  closing?: Promise<void>;
 }
 
 interface Started {
@@ -280,17 +280,15 @@ interface Started {
 export class OpenCodeServerPool {
   private readonly entries = new Map<string, PoolEntry>();
   /**
-   * The server stops `stopAll` started and that have not settled, so every
+   * The server stops in flight, whatever began them, so every `stopAll`
    * call waits for all of them: the host's teardown calls the adapter's
-   * `stopAll()` twice (its abort listener, then its own `stop()`), and the
-   * second pool stop used to find the entries cleared and return while the
-   * first one's kills were still in their SIGTERM grace — the host could
-   * exit before a `serve` that
-   * ignored SIGTERM got its SIGKILL.
+   * `stopAll()` twice (its abort listener, then its own `stop()`), and a call
+   * that returned while a kill is still in its SIGTERM grace would let the
+   * host exit before a `serve` that ignored SIGTERM got its SIGKILL.
    */
   private readonly stopping = new Set<Promise<void>>();
   /**
-   * A recycled server's stop, per (project, key), until
+   * The stop of a recycled or idle-closed server, per (project, key), until
    * its child is gone. That server's next start waits for it, so one key never
    * has two `opencode serve` of its own config running at once. (Servers of
    * DIFFERENT keys do share the data directory concurrently, by design: that
@@ -413,6 +411,8 @@ export class OpenCodeServerPool {
     if (started === undefined || started.child.hasExited()) {
       return null;
     }
+    // SIGTERM to the process GROUP, then SIGKILL on the grace deadline —
+    // `opencode serve` is a bun binary that spawns its own children.
     const stop = started.child.kill().then(
       () => undefined,
       () => undefined
@@ -517,14 +517,7 @@ export class OpenCodeServerPool {
       if (entry.refs > 0 || this.entries.get(entry.id) !== entry) {
         return;
       }
-      this.entries.delete(entry.id);
-      const started = entry.started;
-      entry.started = undefined;
-      if (started !== undefined) {
-        // SIGTERM to the process GROUP, then SIGKILL on the grace deadline —
-        // `opencode serve` is a bun binary that spawns its own children.
-        void started.child.kill().catch(() => undefined);
-      }
+      void this.recycle(entry.projectDir, entry.spec.key);
     }, SERVER_IDLE_CLOSE_MS);
     entry.idleTimer.unref?.();
   }
@@ -596,7 +589,7 @@ export class OpenCodeServerPool {
       env[key] = box.launch.toBox(value);
     }
     // The bridged MCP servers belong to THIS server: registered now, released when it is gone.
-    const config = await box.configContent();
+    const config = await box.configContent(spec);
     let configContent: string;
     let contextMaximums: ReadonlyMap<string, number>;
     let port: number;
@@ -814,7 +807,7 @@ async function freeBoxPort(launch: OpenCodeBoxServer["launch"]): Promise<number>
  * `opencode` on PATH.
  */
 async function verifyServerVersion(client: OpenCodeClient): Promise<string> {
-  const health = await client.get<Partial<OpenCodeHealth>>("/global/health", {
+  const health = await client.get<Partial<OpenCodeHealth>>(openCodeRoutes.health, {
     label: "opencode global.health",
     timeoutMs: AGENT_HOST_DEADLINES.healthMs
   });
