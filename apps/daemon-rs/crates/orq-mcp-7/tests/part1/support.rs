@@ -1,6 +1,9 @@
 //! What the TS tests of this group each declare for themselves: the calling chat, one call through the executor, and how a result, a
 //! card and the fake daemon's record are read.
 use mcp_sdk::types::CallToolResult;
+use orq_api_agent_chat_13::api_pkg::agent_chat::{
+    ImageToolReference, bound_session_tool_data, image_tool_reference_of_activity_payload, session_tool_marked_data,
+};
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonApi, DaemonMethod, DaemonResponse};
 use orq_mcp_3::mcp::testing::{FakeDaemonApi, ResponderCall};
 pub use orq_mcp_3::mcp::testing::{Root, list, pluck, text_of};
@@ -164,4 +167,14 @@ pub async fn run_tool(tool: &AnyOrquesterTool, api: &Rc<FakeDaemonApi>, caller: 
 #[track_caller]
 pub fn error_code<T: std::fmt::Debug>(result: rt::Result<T>) -> String {
     result.unwrap_err().code().unwrap_or_default().to_owned()
+}
+
+/// The image row a chat shows for a completed call: its result as a Claude row, marked and slimmed as ingestion does.
+pub fn image_row_ref(tool: &str, result: &CallToolResult) -> Option<ImageToolReference> {
+    let row = json!({
+        "toolName": format!("mcp__orquester__{tool}"),
+        "result": { "type": "tool_result", "content": [{ "type": "text", "text": json::stringify(&body(result)) }] },
+    });
+    let data = session_tool_marked_data(&row, &[tool.to_owned()].into());
+    image_tool_reference_of_activity_payload(&json!({ "itemType": "mcp_tool_call", "status": "completed", "data": *bound_session_tool_data(&data) }))
 }

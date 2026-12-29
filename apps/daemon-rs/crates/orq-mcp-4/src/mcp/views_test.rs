@@ -11,7 +11,7 @@ use orq_api_agent_chat_13::api_pkg::agent_chat::{
     ThreadSessionStatus, ThreadSnapshotPayload, Turn, TurnState,
 };
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonMethod, DaemonResponse};
-use orq_mcp_3::mcp::fixtures::{WF, activity, chat_summary, head, message, roster_agent, shell_summary, snapshot, stamp, turn, workflow_roster};
+use orq_mcp_3::mcp::fixtures::{WF, activity, chat_summary, head, message, roster_agent, roster_row, shell_summary, snapshot, stamp, turn, workflow_roster};
 use orq_mcp_3::mcp::testing::FakeDaemonApi;
 use rt::json::{stringify, to_value};
 use serde::Serialize;
@@ -426,24 +426,6 @@ fn plan_actionable_is_judged_on_the_snapshot() {
     assert_eq!(plan, json!({ "planId": "p1", "markdown": "# p1", "truncated": false, "actionable": false }));
     // Just proposed: the summary has not flagged it yet.
     assert!(detail(&flagged(false), &items(vec![plan_row("p1", "# p1")])).plan.unwrap().actionable);
-}
-
-/// A roster row as the host folds it; `text` supplies its title, progress and error.
-fn roster_row(i: i64, status: RuntimeSubagentStatus, text: impl Fn(&str) -> String) -> Rc<RuntimeSubagent> {
-    Rc::new(RuntimeSubagent {
-        title: text("Title"),
-        effort: Some("high".into()),
-        status,
-        progress: Some(text("Progress")),
-        last_tool_name: Some("Read".into()),
-        error: Some(text("Error")),
-        attempt: Some(1),
-        first_seen_at: stamp(i),
-        started_at: Some(stamp(i)),
-        completed_at: (status != RuntimeSubagentStatus::Running).then(|| stamp(i + 1)),
-        updated_at: stamp(i + 1),
-        ..roster_agent(&format!("task-{i}"))
-    })
 }
 
 /// a subagent's title, progress and error are capped at 200 code points in a session view, a cut ending in "…"

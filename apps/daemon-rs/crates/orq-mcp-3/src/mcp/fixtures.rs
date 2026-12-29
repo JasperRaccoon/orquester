@@ -201,6 +201,24 @@ pub fn roster_agent(id: &str) -> RuntimeSubagent {
     }
 }
 
+/// Roster row `task-<i>` with its free texts filled; `text` supplies its title, progress and error.
+pub fn roster_row(i: i64, status: RuntimeSubagentStatus, text: impl Fn(&str) -> String) -> Rc<RuntimeSubagent> {
+    Rc::new(RuntimeSubagent {
+        title: text("Title"),
+        effort: Some("high".into()),
+        status,
+        progress: Some(text("Progress")),
+        last_tool_name: Some("Read".into()),
+        error: Some(text("Error")),
+        attempt: Some(1),
+        first_seen_at: stamp(i),
+        started_at: Some(stamp(i)),
+        completed_at: (status != RuntimeSubagentStatus::Running).then(|| stamp(i + 1)),
+        updated_at: stamp(i + 1),
+        ..roster_agent(&format!("task-{i}"))
+    })
+}
+
 /// The workflow run's coordinator task id in [`workflow_roster`].
 pub const WF: &str = "wf-7";
 

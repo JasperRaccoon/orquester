@@ -8,22 +8,21 @@
 //! - a `/goal` the host runs (Codex) is answered to an external call in either reply mode.
 use super::{create_session_tool, send_message_tool};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
-    HistoryCursor, ThreadMessageRole, agent_chat_routes, encode_history_cursor,
+    HistoryCursor, RuntimeSubagentStatus, ThreadMessageRole, agent_chat_routes, encode_history_cursor,
 };
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonApi, DaemonMethod, DaemonResponse, UploadAttachmentResponse};
 use orq_mcp_1::mcp::errors::ToolError;
 use orq_mcp_1::mcp::result::result_bytes;
-use orq_mcp_3::mcp::fixtures::json::{accounts, activity, chat, head, message, place, providers, registry, snapshot, thread, turn, with};
-use orq_mcp_3::mcp::fixtures::{WF, shell_summary, stamp, workflow_roster};
-use orq_mcp_3::mcp::testing::{FakeDaemonApi, bus_event};
+use orq_mcp_3::mcp::fixtures::json::{activity, chat, head, message, place, providers, registry, snapshot, thread, turn, with};
+use orq_mcp_3::mcp::fixtures::{WF, roster_row, shell_summary, stamp, workflow_roster};
+use orq_mcp_3::mcp::testing::{FakeDaemonApi, Root, SessionHarness, bus_event, session_harness};
 use orq_mcp_catalog_1::mcp::catalog::approval_double::test_caller;
 use orq_mcp_catalog_1::mcp::catalog::contract::{AnyOrquesterTool, CallContext, CallTurn, NowFn, ScopeContext, ThreadCaller, ToolCaller};
 use orq_mcp_tools_3::mcp::tools::sessions::sessions_family;
 use rt::abort::{AbortController, AbortSignal};
 use rt::json::{self, Map, Value};
 use rt::promise::{Deferred, after_microtasks};
-use rt::testing::{TempDir, temp_dir};
-use rt::{Promise, Result, date, fs, str16, time};
+use rt::{Promise, Result, date, str16, time};
 use serde_json::json;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -150,7 +149,7 @@ impl ToolContext {
 }
 
 struct Harness {
-    _root: TempDir,
+    _root: Root,
     api: Rc<FakeDaemonApi>,
     ctx: ToolContext,
     project_path: String,
@@ -216,16 +215,7 @@ impl Harness {
 }
 
 async fn harness(sessions: Vec<Value>, snap: Value) -> Harness {
-    let root = temp_dir("mcp-msg-");
-    let project_path = root.join("acme/api");
-    fs::mkdir(&project_path, fs::MkdirOptions::RECURSIVE).await.unwrap();
-    let api = FakeDaemonApi::new();
-    api.set_roots(root.path());
-    api.on(DaemonMethod::Get, SESSIONS, ok(sessions.into_iter().map(|s| place(&project_path, s)).collect()))
-        .on(DaemonMethod::Get, THREAD, thread(&project_path, snap))
-        .on(DaemonMethod::Get, "/api/registry", ok(registry()))
-        .on(DaemonMethod::Get, PROVIDERS, ok(providers()))
-        .on(DaemonMethod::Get, "/api/agent-accounts", ok(accounts()));
+    let SessionHarness { api, project_path, root } = session_harness(sessions, snap);
     let ctx = ToolContext { api: api.clone(), signal: AbortController::new().signal(), now: clock().1 };
     Harness { _root: root, api, ctx, project_path }
 }
@@ -745,19 +735,14 @@ async fn read_transcript_refuses_an_empty_agent_id() {
 /// send_message's result keeps within the cap beside a full detail: the pending request it returns twice is paid for by the subagent list
 #[rt::test]
 async fn the_result_keeps_within_the_cap_beside_a_full_detail() {
-    // A roster row as the host folds it, with a long title, progress and error.
     let row = |i: i64| {
         let text = |label: &str| format!("{label} of agent {i}: {}", "a long line of narration ".repeat(60));
-        json!({ "id": format!("task-{i}"), "kind": "subagent", "agentKind": "agent", "title": text("Title"), "role": null, "model": "sonnet", "effort": "high",
-            "status": "completed", "activationCount": 1, "usage": null, "progress": text("Progress"), "lastToolName": "Read", "result": null, "error": text("Error"),
-            "outputFile": null, "exitCode": null, "isBackgrounded": false, "parentAgentId": null, "agentIndex": null, "phaseIndex": null, "phaseTitle": null,
-            "attempt": 1, "workflowName": null, "phases": [], "runHandles": null, "recentActivity": [], "firstSeenAt": stamp(i), "startedAt": stamp(i),
-            "completedAt": stamp(i + 1), "updatedAt": stamp(i + 1) })
+        roster_row(i, RuntimeSubagentStatus::Completed, text)
     };
     let answer = str16::slice(&format!("Done. {}", "the reply goes on ".repeat(1_000)), 0, 16_000).to_string();
     let command = format!("rm -rf {}", "build/".repeat(600)); // 3 607 characters: whole, under the view's 4 096 cap
     let items = vec![user("go", json!({ "turnId": "t1" })), assistant(&answer, json!({ "turnId": "t1" }))];
-    let before = snapshot(json!({ "items": items, "roster": (0..100).map(row).collect::<Vec<_>>() }));
+    let before = snapshot(json!({ "items": items, "roster": json::to_value(&(0..100).map(row).collect::<Vec<_>>()) }));
     // Right after the post, the agent asks to run a long command.
     let payload = json!({ "requestId": "r1", "requestKind": "command", "detail": command, "args": { "toolName": "Bash", "input": { "command": command } } });
     let asking = activity("approval.requested", payload, json!({ "tone": "approval" }));

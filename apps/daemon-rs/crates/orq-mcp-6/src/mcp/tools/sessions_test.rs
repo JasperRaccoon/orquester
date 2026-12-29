@@ -3,9 +3,9 @@ use orq_api_agent_chat_13::api_pkg::agent_chat::ThreadMessageRole;
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonMethod, DaemonResponse};
 use orq_mcp_1::mcp::errors::ToolError;
 use orq_mcp_1::mcp::result::result_bytes;
-use orq_mcp_3::mcp::fixtures::json::{accounts, activity, chat, head, message, place, providers, registry, snapshot, thread, turn, with};
+use orq_mcp_3::mcp::fixtures::json::{activity, chat, head, message, place, providers, registry, snapshot, thread, turn, with};
 use orq_mcp_3::mcp::fixtures::{shell_summary, stamp};
-use orq_mcp_3::mcp::testing::{FakeDaemonApi, bus_event};
+use orq_mcp_3::mcp::testing::{FakeDaemonApi, Root, SessionHarness, bus_event, session_harness};
 use orq_mcp_catalog_1::mcp::catalog::contract::{AnyOrquesterTool, Audience, CallContext, CallTurn, NowFn, ScopeContext, ToolCaller};
 use orq_mcp_catalog_2::mcp::catalog::catalog_for;
 use orq_mcp_tools_3::mcp::tools::sessions::sessions_family;
@@ -14,7 +14,6 @@ use orq_mcp_tools_5::mcp::tools::messages::create_session_tool;
 use rt::abort::{AbortController, AbortSignal};
 use rt::json::{self, Map, Value};
 use rt::promise::{Deferred, after_microtasks};
-use rt::testing::{TempDir, temp_dir};
 use rt::{Error, Promise, Result, date, fs, time};
 use serde_json::json;
 use std::cell::Cell;
@@ -90,28 +89,14 @@ impl ToolContext {
 }
 
 struct Harness {
-    _root: TempDir,
+    _root: Root,
     api: Rc<FakeDaemonApi>,
     ctx: ToolContext,
     project_path: String,
 }
 
 async fn harness(sessions: Vec<Value>, snap: Value) -> Harness {
-    let root = temp_dir("mcp-sess-");
-    let project_path = root.join("acme/api");
-    fs::mkdir(&project_path, fs::MkdirOptions::RECURSIVE).await.unwrap();
-    let api = FakeDaemonApi::new();
-    api.set_roots(root.path());
-    api.on(DaemonMethod::Get, SESSIONS, ok(sessions.into_iter().map(|session| place(&project_path, session)).collect()))
-        .on(DaemonMethod::Get, THREAD, thread(&project_path, snap))
-        .on(DaemonMethod::Get, "/api/registry", ok(registry()))
-        .on(DaemonMethod::Get, "/api/agent/providers", ok(providers()))
-        .on(DaemonMethod::Get, "/api/agent-accounts", ok(accounts()))
-        .on(
-            DaemonMethod::Get,
-            "/api/sessions/c1/lineage",
-            ok(json!({ "sessionId": "c1", "lineage": null, "parent": null, "children": [], "pendingMerges": [] })),
-        );
+    let SessionHarness { api, project_path, root } = session_harness(sessions, snap);
     let now = date::parse_ms("2026-09-22T12:00:00.000Z").unwrap();
     let ctx = ToolContext { api: api.clone(), signal: AbortController::new().signal(), now: Rc::new(move || now) };
     Harness { _root: root, api, ctx, project_path }

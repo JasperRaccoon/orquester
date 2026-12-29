@@ -1,4 +1,5 @@
 //! Port of apps/daemon/src/mcp/testing.ts
+use super::fixtures::json::{accounts, place, providers, registry, thread};
 use async_trait::async_trait;
 use indexmap::IndexMap;
 use orq_api_5::api_pkg::{EventMessage, HtmlRenderReference, Workflow, WorkflowProject, WorkflowReference};
@@ -452,4 +453,34 @@ pub fn serve_workflow_references(
         }
         Ok(DaemonResponse { status: 200, body })
     })
+}
+
+/// What [`session_harness`] made.
+pub struct SessionHarness {
+    pub api: Rc<FakeDaemonApi>,
+    /// The project `acme/api`.
+    pub project_path: String,
+    /// Gone with the test.
+    pub root: Root,
+}
+
+/// The daemon of the session tools' tests: `sessions` and thread `c1` (`snap`) in the project `acme/api`, a real directory, and the
+/// catalogue the tools read.
+pub fn session_harness(sessions: Vec<Value>, snap: Value) -> SessionHarness {
+    let root = Root::new("mcp-sessions-", &["acme/api"]);
+    let project_path = root.join("acme/api");
+    let ok = |body| DaemonResponse { status: 200, body };
+    let api = FakeDaemonApi::new();
+    api.set_roots(&root.path);
+    api.on(DaemonMethod::Get, "/api/sessions", ok(sessions.into_iter().map(|session| place(&project_path, session)).collect()))
+        .on(DaemonMethod::Get, "/api/sessions/c1/thread", thread(&project_path, snap))
+        .on(
+            DaemonMethod::Get,
+            "/api/sessions/c1/lineage",
+            ok(json!({ "sessionId": "c1", "lineage": null, "parent": null, "children": [], "pendingMerges": [] })),
+        )
+        .on(DaemonMethod::Get, "/api/registry", ok(registry()))
+        .on(DaemonMethod::Get, "/api/agent/providers", ok(providers()))
+        .on(DaemonMethod::Get, "/api/agent-accounts", ok(accounts()));
+    SessionHarness { api, project_path, root }
 }
