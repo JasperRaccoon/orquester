@@ -1643,6 +1643,44 @@ async fn closing_a_cold_tab_still_sweeps() {
     stop(&host).await;
 }
 
+/// "a deleted thread's checkpoint refs go after its running capture, with its launch config still there"
+#[rt::test]
+async fn a_deleted_threads_refs_go_after_its_running_capture() {
+    let host = test_host();
+    let input = TestThreadInput { cwd: Some("/work/project".to_owned()), ..Default::default() };
+    let id = host.create_thread(input).await.unwrap();
+    turn(&host, &id, "go").await;
+    let turn_id = turn_id(&host.adapter, 0);
+
+    let steps: Rc<RefCell<Vec<&str>>> = Rc::default();
+    let held = Deferred::new();
+    let (seen, release) = (steps.clone(), held.clone());
+    host.checkpoints.turn_end_gate.set(Rc::new(move || {
+        let (seen, held) = (seen.clone(), held.clone());
+        rt::spawn(async move {
+            held.promise().await;
+            seen.borrow_mut().push("captured");
+        })
+    }));
+    let (seen, orchestrator) = (steps.clone(), host.orchestrator.clone());
+    host.checkpoints.delete_thread_refs.set(Rc::new(move |input| {
+        let known = orchestrator.launch_config_for_cwd(&input.cwd).is_some();
+        seen.borrow_mut().push(if known { "refs" } else { "refs of an unknown project" });
+        Promise::resolved(Ok(()))
+    }));
+    let consumed = host.orchestrator.consume(host.adapter.clone());
+    turn_boundary(&host, "turn.completed", &turn_id);
+    until(|| !turn_end_requests(&host).is_empty()).await;
+
+    let deleted = host.orchestrator.delete_thread(&id);
+    until(|| log(&host, &id).iter().any(|event| event["type"] == "thread.deleted")).await;
+    immediate().await;
+    release.resolve(());
+    deleted.await.unwrap();
+    assert_eq!(*steps.borrow(), ["captured", "refs"]);
+    finish(&host, consumed).await;
+}
+
 /// "session/stop cancels a pending question with the host's cancel, never an empty answer"
 #[rt::test]
 async fn session_stop_cancels_a_pending_question() {

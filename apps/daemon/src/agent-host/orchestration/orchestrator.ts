@@ -5788,6 +5788,8 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
           buildEvent(threadId, "thread.deleted", { deletedAt: clock.nowIso() })
         ]).catch(() => undefined);
       }
+      // A capture still running would publish its ref after the refs were deleted.
+      await runtime.captures.drain();
       // The store also calls `deleteThreadRefs` through its own hook before it
       // removes the directory (a throw there aborts the delete). Doing it here
       // too keeps the cascade honest for any store that has no hook wired;
@@ -6801,13 +6803,15 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     runtimes.get(threadId)?.launch ?? foreignParents.get(threadId)?.launch ?? null;
 
   const launchConfigForCwd = (cwd: string): ThreadLaunchConfig | null => {
-    let best: { launch: ThreadLaunchConfig; updatedAt: string } | null = null;
+    let best: { launch: ThreadLaunchConfig; deleted: boolean; updatedAt: string } | null = null;
     for (const runtime of runtimes.values()) {
       const head = headOf(runtime);
-      if (!head || runtime.deleted || !runtime.launch) continue;
+      if (!head || !runtime.launch) continue;
       if (head.cwd !== cwd && head.projectPath !== cwd) continue;
-      if (best === null || head.updatedAt > best.updatedAt) {
-        best = { launch: runtime.launch, updatedAt: head.updatedAt };
+      // A thread being deleted still says where its checkpoint refs are; any other thread wins.
+      const { deleted } = runtime;
+      if (best === null || (best.deleted === deleted ? head.updatedAt > best.updatedAt : best.deleted)) {
+        best = { launch: runtime.launch, deleted, updatedAt: head.updatedAt };
       }
     }
     return best?.launch ?? null;
@@ -6947,6 +6951,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     const { turnId, turnCount } = input;
     return runtime.captures
       .run(async () => {
+        if (runtime.deleted) return;
         const result = await checkpoints.captureBaseline({
           threadId: runtime.id,
           cwd: head.cwd,
@@ -6985,6 +6990,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     if (!head) return;
     void runtime.captures
       .run(async () => {
+        if (runtime.deleted) return;
         const turn = runtime.state.turns.find((entry) => entry.turnId === turnId);
         const summary = await checkpoints.captureTurnEnd({
           threadId: runtime.id,

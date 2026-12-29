@@ -507,6 +507,10 @@ pub struct FakeCheckpointService {
     pub replacement: RefCell<Option<Rc<dyn CheckpointService>>>,
     /// Replaces `capture_baseline` alone (it wins over [`Self::replacement`]).
     pub capture_baseline: Override<dyn Fn(CaptureBaselineInput) -> Promise<Result<Option<CaptureResult>>>>,
+    /// Run before `capture_turn_end` answers.
+    pub turn_end_gate: Override<dyn Fn() -> Promise<()>>,
+    /// Replaces `delete_thread_refs` alone.
+    pub delete_thread_refs: Override<dyn Fn(DeleteThreadRefsInput) -> Promise<Result<()>>>,
 }
 
 impl FakeCheckpointService {
@@ -548,13 +552,20 @@ impl CheckpointService for FakeCheckpointService {
         // The turn's ordinal when the host names it; the counter otherwise.
         let turn_count = input.turn_count.unwrap_or(self.turn_count.get() + 1);
         self.turn_count.set(self.turn_count.get().max(turn_count));
-        Promise::resolved(Ok(Some(TurnDiffSummary {
+        let summary = TurnDiffSummary {
             capture: capture_of(&input.thread_id, turn_count),
             turn_id: input.turn_id,
             files: vec![],
             assistant_message_id: input.assistant_message_id,
             completed_at: EPOCH_ISO.to_owned(),
-        })))
+        };
+        match self.turn_end_gate.get() {
+            Some(gate) => rt::spawn(async move {
+                gate().await;
+                Ok(Some(summary))
+            }),
+            None => Promise::resolved(Ok(Some(summary))),
+        }
     }
     fn read_turn_diff(&self, input: ReadTurnDiffInput) -> Promise<Result<String>> {
         if let Some(replacement) = self.replacement() {
@@ -580,6 +591,9 @@ impl CheckpointService for FakeCheckpointService {
         Promise::resolved(Ok(()))
     }
     fn delete_thread_refs(&self, input: DeleteThreadRefsInput) -> Promise<Result<()>> {
+        if let Some(delete_thread_refs) = self.delete_thread_refs.get() {
+            return delete_thread_refs(input);
+        }
         if let Some(replacement) = self.replacement() {
             return replacement.delete_thread_refs(input);
         }

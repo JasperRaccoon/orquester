@@ -2016,6 +2016,52 @@ describe("orchestrator — error state and session stop", () => {
     await host.stop();
   });
 
+  it("a deleted thread's checkpoint refs go after its running capture, with its launch config still there", async () => {
+    const host = createTestHost();
+    const threadId = await host.createThread({ cwd: "/work/project" });
+    await host.orchestrator.command(threadId, "turn", { commandId: cmd(), input: "go" });
+    await host.settle();
+    const turnId = host.adapter.turnIds[0];
+    assert.ok(turnId);
+
+    const steps: string[] = [];
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const captureTurnEnd = host.checkpoints.captureTurnEnd.bind(host.checkpoints);
+    host.checkpoints.captureTurnEnd = async (input) => {
+      const summary = await captureTurnEnd(input);
+      await held;
+      steps.push("captured");
+      return summary;
+    };
+    host.checkpoints.deleteThreadRefs = async ({ cwd }) => {
+      steps.push(host.orchestrator.launchConfigForCwd(cwd) === null ? "refs of an unknown project" : "refs");
+    };
+    const consumed = host.orchestrator.consume(host.adapter);
+    host.adapter.emit(turnBoundary(host, "turn.completed", turnId));
+    await until(() => host.checkpoints.turnEndRequests.length > 0);
+
+    const stopped = new Promise<void>((resolve) => {
+      const append = host.store.append.bind(host.store);
+      host.store.append = async (input) => {
+        const result = await append(input);
+        if (result.events.some((event) => event.type === "thread.deleted")) resolve();
+        return result;
+      };
+    });
+    const deleted = host.orchestrator.deleteThread(threadId);
+    await stopped;
+    await new Promise((resolve) => setImmediate(resolve));
+    release();
+    await deleted;
+    assert.deepEqual(steps, ["captured", "refs"]);
+    host.adapter.close();
+    await consumed;
+    await host.stop();
+  });
+
   it("session/stop cancels a pending question with the host's cancel, never an empty answer", async () => {
     const host = createTestHost();
     const threadId = await host.createThread();

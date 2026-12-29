@@ -582,18 +582,23 @@ impl Core {
     }
 
     pub(crate) fn launch_config_for_cwd(self: &Rc<Self>, cwd: &str) -> Option<Rc<ThreadLaunchConfig>> {
-        let mut best: Option<(Rc<ThreadLaunchConfig>, String)> = None;
+        let mut best: Option<(Rc<ThreadLaunchConfig>, bool, String)> = None;
         for runtime in self.all_runtimes() {
-            let Some(head) = self.head_of(&runtime).filter(|_| !runtime.deleted.get()) else { continue };
+            let Some(head) = self.head_of(&runtime) else { continue };
             let Some(launch) = runtime.launch.borrow().clone() else { continue };
             if head.cwd != cwd && head.project_path != cwd {
                 continue;
             }
-            if best.as_ref().is_none_or(|(_, updated_at)| str16::compare(&head.updated_at, updated_at).is_gt()) {
-                best = Some((launch, head.updated_at.clone()));
+            // A thread being deleted still says where its checkpoint refs are; any other thread wins.
+            let deleted = runtime.deleted.get();
+            let better = |(_, best_deleted, updated_at): &(_, bool, String)| {
+                if *best_deleted == deleted { str16::compare(&head.updated_at, updated_at).is_gt() } else { *best_deleted }
+            };
+            if best.as_ref().is_none_or(better) {
+                best = Some((launch, deleted, head.updated_at.clone()));
             }
         }
-        best.map(|(launch, _)| launch)
+        best.map(|(launch, ..)| launch)
     }
 
     pub(crate) fn adapter_for_thread(self: &Rc<Self>, thread_id: &str) -> Option<AgentAdapterId> {

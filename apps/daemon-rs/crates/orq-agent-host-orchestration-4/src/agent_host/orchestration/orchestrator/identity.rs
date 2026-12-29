@@ -299,6 +299,8 @@ impl Core {
             // One last frame for anything still watching this thread, before the log it would replay from stops existing.
             let deleted = ThreadDeletedPayload { deleted_at: self.clock.now_iso(), origin: rt::Origin::new() };
             let _ = self.append(&runtime, vec![self.build_event.build(thread_id, deleted, EventBuilderOptions::default())]).await;
+            // A capture still running would publish its ref after the refs were deleted.
+            runtime.captures.drain().await;
             // The store also calls `delete_thread_refs` through its own hook before it removes the directory (a failure there aborts the delete). Doing it
             // here too keeps the cascade honest for any store that has no hook wired; deleting refs under a prefix is idempotent.
             let refs = DeleteThreadRefsInput { thread_id: thread_id.to_owned(), cwd: head.cwd.clone() };
