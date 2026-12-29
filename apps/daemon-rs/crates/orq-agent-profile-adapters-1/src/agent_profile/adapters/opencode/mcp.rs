@@ -11,10 +11,11 @@
 //! ever written. An entry `{"enabled": false}` alone is an override for a server defined elsewhere.
 //!
 //! `environment` and `headers` values are secrets: they never leave this module in a view, only their keys.
-use super::jsonc::{JsonObject, is_inherited_key};
+use super::jsonc::JsonObject;
 use indexmap::IndexMap;
 use orq_agent_profile_infra_1::agent_profile::errors::profile_errors;
 use orq_agent_profile_infra_1::agent_profile::adapters::types::PortableMcpServer;
+use orq_agent_profile_infra_1::agent_profile::infra::names::is_inherited_key;
 use orq_api_5::api_pkg::{McpServerDraft, McpServerView, McpTransport, SecretEntryDraft, SecretEntryView};
 use rt::json::{self, Value};
 use rt::str16;

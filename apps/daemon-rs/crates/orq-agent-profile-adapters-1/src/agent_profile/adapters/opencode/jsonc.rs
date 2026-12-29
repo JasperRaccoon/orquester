@@ -13,6 +13,7 @@ use ::jsonc::{
     print_parse_error_code,
 };
 use orq_agent_profile_infra_1::agent_profile::errors::AgentProfileError;
+use orq_agent_profile_infra_1::agent_profile::infra::names::is_inherited_key;
 use orq_agent_profile_infra_2::agent_profile::infra::stable_stringify;
 use orq_api_5::api_pkg::AgentProfileErrorCode;
 use rt::json::{self, Map, Value};
@@ -43,24 +44,6 @@ pub type JsonObject = Map<String, Value>;
 /// `key in object`: what every JS object inherits counts too.
 pub(super) fn has_key(object: &JsonObject, key: &str) -> bool {
     object.contains_key(key) || is_inherited_key(key)
-}
-/// A name `Object.prototype` has.
-pub(super) fn is_inherited_key(key: &str) -> bool {
-    matches!(
-        key,
-        "constructor"
-            | "__defineGetter__"
-            | "__defineSetter__"
-            | "hasOwnProperty"
-            | "__lookupGetter__"
-            | "__lookupSetter__"
-            | "isPrototypeOf"
-            | "propertyIsEnumerable"
-            | "toString"
-            | "valueOf"
-            | "__proto__"
-            | "toLocaleString"
-    )
 }
 
 /// TS `{ok: true, value} | {ok: false, error}`: the error is a message for the owner, not a thrown error.

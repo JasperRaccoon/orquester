@@ -25,6 +25,7 @@
 use async_trait::async_trait;
 use indexmap::{IndexMap, IndexSet};
 use orq_agent_profile_infra_1::agent_profile::infra::frontmatter::{FrontmatterYamlOptions, parse_markdown_document};
+use orq_agent_profile_infra_1::agent_profile::infra::names::is_inherited_key;
 use orq_boxes_remote_1::boxes::remote::fs::project_fs::{
     BoxProjectFs, HostProjectFs, ProjectFs, ProjectFsBoundedReadOptions, ProjectFsDirEntry, ProjectFsEntryKind, ProjectFsStat, ProjectFsStatOptions,
 };
@@ -314,22 +315,6 @@ pub async fn claude_project_entry_names(cwd: &str, home: &str, fs: Option<&dyn C
     unique(names)
 }
 
-/// The own names of `Object.prototype`.
-const OBJECT_PROTOTYPE_KEYS: [&str; 12] = [
-    "constructor",
-    "__defineGetter__",
-    "__defineSetter__",
-    "hasOwnProperty",
-    "__lookupGetter__",
-    "__lookupSetter__",
-    "isPrototypeOf",
-    "propertyIsEnumerable",
-    "toString",
-    "valueOf",
-    "__proto__",
-    "toLocaleString",
-];
-
 /// The object-valued entries of `map`.
 fn objects_of(map: Doc) -> IndexMap<String, Doc> {
     let object = |(name, value)| match value {
@@ -348,7 +333,7 @@ pub async fn claude_project_mcp_servers(cwd: &str, fs: Option<&dyn ClaudeNamesFs
         let doc = read_json_object(&join(&[&dir, ".mcp.json"]), fs).await;
         for (name, def) in mcp_servers_of(doc.as_ref()) {
             // TS asks `name in found`, which is also true of what every object inherits.
-            if !OBJECT_PROTOTYPE_KEYS.contains(&name.as_str()) && !found.contains_key(&name) {
+            if !is_inherited_key(&name) && !found.contains_key(&name) {
                 found.insert(name, Value::Object(def));
             }
         }

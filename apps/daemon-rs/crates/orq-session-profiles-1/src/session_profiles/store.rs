@@ -26,6 +26,7 @@ use orq_agent_profile_infra_1::agent_profile::infra::fs_write::{
     ProfileWriteOptions, read_text_if_exists, write_profile_file, write_profile_file_verified,
 };
 use orq_agent_profile_infra_1::agent_profile::infra::markdown_items::read_skill_files;
+use orq_agent_profile_infra_1::agent_profile::infra::names::is_inherited_key;
 use orq_agent_profile_infra_1::agent_profile::infra::tree::{CopyEntryOptions, CopyTreeOptions, SymlinkPolicy, copy_entry, copy_tree, is_missing};
 use orq_api_5::api_pkg::{
     CreateSessionProfileRequest, HookDraft, McpServerDraft, McpTransport, PROFILE_HOOK_EVENTS, SESSION_PROFILE_DESCRIPTION_MAX,
@@ -45,6 +46,7 @@ use orq_config_3::config_pkg::{
     serialize_session_profile_manifest, serialize_session_profile_secrets, session_profile_deleted_file, session_profile_dir,
     session_profile_sources_dir,
 };
+use orq_root_1::keyed_queue::KeyedQueue;
 use orq_root_3::session_profiles::errors::{SessionProfileError, session_profile_errors as errors};
 use orq_root_3::session_profiles::files::{CHECKOUT_ENTRY, PLUGIN_TREE_CAPS, SKILL_TREE_CAPS, ZipEntry, measure_tree, normalize_profile_modes};
 use orq_root_3::session_profiles::layout::{PROFILE_DIR_MODE, PROFILE_FILE_MODE, ProfileLayout, profile_layout};
@@ -55,10 +57,8 @@ use rt::fs::{self, MkdirOptions, RmOptions};
 use rt::json::{self, Map, Value};
 use rt::path::join;
 use rt::sort::sort;
-use rt::{Deferred, Promise, str16};
-use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
-use std::future::Future;
+use rt::str16;
+use std::collections::HashSet;
 use std::rc::{Rc, Weak};
 
 /// A profile as read from disk, no secret values.
@@ -309,38 +309,6 @@ impl BackupStore for NoBackups {
 /// TS `WRITE`.
 fn write_options() -> ProfileWriteOptions {
     ProfileWriteOptions::new(Rc::new(NoBackups), "session-profiles").with_default_mode(PROFILE_FILE_MODE)
-}
-
-/// Runs tasks one at a time per key: each key's last task, settled once it is done.
-#[derive(Default)]
-struct KeyedQueue {
-    tails: RefCell<HashMap<String, Promise<()>>>,
-}
-impl KeyedQueue {
-    /// `task` runs to its end once `key`'s earlier ones are done, also when the answer is dropped.
-    async fn run<T: 'static>(self: &Rc<Self>, key: &str, task: impl Future<Output = T> + 'static) -> T {
-        let done = Deferred::new();
-        let tail = done.promise();
-        let previous = self.tails.borrow_mut().insert(key.to_owned(), tail.clone());
-        let result = Rc::new(RefCell::new(None));
-        let (queue, key, own, slot) = (self.clone(), key.to_owned(), tail.clone(), result.clone());
-        rt::spawn(async move {
-            if let Some(previous) = previous {
-                previous.await;
-            }
-            let settled = task.await;
-            slot.replace(Some(settled));
-            let mut tails = queue.tails.borrow_mut();
-            if tails.get(&key).is_some_and(|last| last.ptr_eq(&own)) {
-                tails.remove(&key);
-            }
-            drop(tails);
-            done.resolve(());
-        })
-        .detach();
-        tail.await;
-        result.take().expect("a queued task leaves its result")
-    }
 }
 
 /// Undoes what a failed mutation did before its commit.
@@ -594,7 +562,7 @@ pub async fn copy_item_tree(src: &str, dest: &str) -> rt::Result<()> {
 
 /// Copies `src` to `dest` when there is something at `src`.
 async fn copy_if_there(src: &str, dest: &str) -> rt::Result<()> {
-    if fs::lstat(src).await.is_ok() {
+    if fs::lexists(src).await {
         copy_tree(src, dest, COPY_REFUSING_SYMLINKS).await?;
     }
     Ok(())
@@ -611,7 +579,7 @@ pub struct SessionProfileStore {
     appdir: String,
     now: Rc<dyn Fn() -> Date>,
     new_id: Rc<dyn Fn() -> String>,
-    queue: Rc<KeyedQueue>,
+    queue: KeyedQueue,
     this: Weak<Self>,
 }
 impl SessionProfileStore {
@@ -622,7 +590,7 @@ impl SessionProfileStore {
             appdir,
             now: now.unwrap_or_else(|| Rc::new(Date::now)),
             new_id: new_id.unwrap_or_else(|| Rc::new(random_uuid)),
-            queue: Rc::default(),
+            queue: KeyedQueue::default(),
             this: this.clone(),
         })
     }
@@ -1210,7 +1178,7 @@ impl SessionProfileStore {
         let build = async |tmp: &str| {
             let (from, target) = (profile_layout(dir), profile_layout(tmp));
             let copy = async |src: String, dest: String| {
-                if fs::lstat(&src).await.is_err() {
+                if !fs::lexists(&src).await {
                     return Ok(());
                 }
                 make_dir(&join(&[&dest, ".."])).await?;
@@ -1340,7 +1308,7 @@ impl SessionProfileStore {
     /// before the commit is restored when it fails ([`MutationState::keep_for_rollback`]; new files and dirs are removed by their own rollback
     /// entries). A managed profile (`manifest.managed`) is only changed by [`ensure_managed`](Self::ensure_managed) (`managed`); to anyone else it
     /// is not there.
-    async fn mutate<T: 'static>(
+    async fn mutate<T: Clone + 'static>(
         &self,
         profile_id: &str,
         revision: &str,
@@ -1849,25 +1817,6 @@ fn validate_mcp_draft(draft: &McpServerDraft) -> rt::Result<()> {
     Ok(())
 }
 
-/// A name every JS object has: TS's `key in values` finds it in an empty one, so a secret of that name is refused.
-fn is_inherited_key(key: &str) -> bool {
-    matches!(
-        key,
-        "constructor"
-            | "__defineGetter__"
-            | "__defineSetter__"
-            | "hasOwnProperty"
-            | "__lookupGetter__"
-            | "__lookupSetter__"
-            | "isPrototypeOf"
-            | "propertyIsEnumerable"
-            | "toString"
-            | "valueOf"
-            | "__proto__"
-            | "toLocaleString"
-    )
-}
-
 /// The keys (in order) and values a secret draft leaves (`None`: no key); `keep` needs a stored value. Never quotes a value.
 fn apply_secret_drafts(
     drafts: Option<Vec<SecretEntryDraft>>,
@@ -1880,6 +1829,7 @@ fn apply_secret_drafts(
         if key.is_empty() || has_control_chars(&key) || str16::len(&key) > 256 {
             return Err(errors::invalid_item(format!("{field} has an invalid key.")).into());
         }
+        // As TS: `key in values` finds an inherited name in an empty object, so a secret of that name is refused.
         if values.contains_key(&key) || is_inherited_key(&key) {
             return Err(errors::invalid_item(format!("{field} names the key \"{key}\" twice.")).into());
         }
