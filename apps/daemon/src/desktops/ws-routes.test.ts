@@ -8,6 +8,7 @@ import websocketPlugin from "@fastify/websocket";
 import Fastify from "fastify";
 import { WebSocket } from "ws";
 import { desktopRoutes, type DesktopAudioStateMessage } from "@orquester/api";
+import { closeOf, opened } from "../ws-testing.ts";
 import { desktopAudioState, type DesktopAudioHub, type DesktopAudioSink } from "./audio.ts";
 import { registerDesktopWsRoutes, type DesktopWsDeps } from "./ws-routes.ts";
 
@@ -115,19 +116,6 @@ const vncUrl = (port: number, token = TOKEN) =>
   `ws://127.0.0.1:${port}${desktopRoutes.vncSocket(DESKTOP_ID)}?token=${encodeURIComponent(token)}`;
 const audioUrl = (port: number, token = TOKEN) =>
   `ws://127.0.0.1:${port}${desktopRoutes.audioSocket(DESKTOP_ID)}?token=${encodeURIComponent(token)}`;
-
-function closeOf(client: WebSocket): Promise<{ code: number; reason: string }> {
-  return new Promise((resolvePromise) =>
-    client.once("close", (code, reason) => resolvePromise({ code, reason: reason.toString() }))
-  );
-}
-
-function opened(client: WebSocket): Promise<void> {
-  return new Promise((resolvePromise, reject) => {
-    client.once("open", () => resolvePromise());
-    client.once("error", reject);
-  });
-}
 
 /** Resolve once `socket` has received `length` bytes. */
 function readBytes(socket: Socket, length: number): Promise<Buffer> {

@@ -16,6 +16,7 @@ import { WebSocket, WebSocketServer } from "ws";
 
 import { deviceRoutes } from "@orquester/api";
 
+import { closeOf, opened } from "../ws-testing.ts";
 import { registerDeviceHttpRoutes } from "./http-routes.ts";
 import { createHubProxy } from "./hub-proxy.ts";
 import type { DeviceService } from "./service.ts";
@@ -253,17 +254,6 @@ test("HTTP: an MJPEG stream repeats its still frame, counts viewers, and leaves 
     { deviceId: lease.deviceId, count: 0 }
   ]);
 });
-
-function opened(socket: WebSocket): Promise<void> {
-  return new Promise((resolve, reject) => {
-    socket.once("open", () => resolve());
-    socket.once("error", reject);
-  });
-}
-
-function closeOf(socket: WebSocket): Promise<{ code: number; reason: string }> {
-  return new Promise((resolve) => socket.once("close", (code, reason) => resolve({ code, reason: reason.toString() })));
-}
 
 test("WebSocket: the relay adds the hub token, drops client token subprotocols, pumps frames, and hands control over on input only", async (t) => {
   const { port, hub, svc, lease, host, viewersClosed } = await setup(t);

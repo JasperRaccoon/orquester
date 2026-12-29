@@ -6,6 +6,7 @@ import websocketPlugin from "@fastify/websocket";
 import Fastify from "fastify";
 import { WebSocket, WebSocketServer } from "ws";
 import { desktopRoutes } from "@orquester/api";
+import { closeOf, opened } from "../ws-testing.ts";
 import type { DesktopAudioHub } from "./audio.ts";
 import { VoxlUnavailableError, type VoxlLease } from "./voxl-streams.ts";
 import { registerDesktopWsRoutes, type DesktopWsDeps } from "./ws-routes.ts";
@@ -110,17 +111,6 @@ async function startApp(t: TestContext, deps: Partial<DesktopWsDeps>): Promise<n
 }
 
 const voxlUrl = (port: number, token = TOKEN) => `ws://127.0.0.1:${port}${desktopRoutes.voxlSocket(DESKTOP_ID)}?token=${encodeURIComponent(token)}`;
-
-function closeOf(client: WebSocket): Promise<{ code: number; reason: string }> {
-  return new Promise((resolve) => client.once("close", (code, reason) => resolve({ code, reason: reason.toString() })));
-}
-
-function opened(client: WebSocket): Promise<void> {
-  return new Promise((resolve, reject) => {
-    client.once("open", () => resolve());
-    client.once("error", reject);
-  });
-}
 
 /** The next `count` messages on `ws`, as they arrived. */
 function messages(ws: WebSocket, count: number): Promise<Array<{ data: Buffer; binary: boolean }>> {
