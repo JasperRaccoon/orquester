@@ -1,6 +1,7 @@
 use super::*;
-use rt::fs::{MkdirOptions, WriteFileOptions, read_file_to_string, stat, symlink};
+use rt::fs::{MkdirOptions, read_file_to_string, stat, symlink};
 use rt::json::to_value;
+use rt::process::SpawnSyncOptions;
 use rt::promise::{Deferred, Promise};
 use rt::testing::{TempDir, temp_dir};
 use rt::time::advance;
@@ -750,7 +751,7 @@ async fn an_untracked_symlink() {
     assert!(!diff.contains("TOP-SECRET-HOST-CONTENT"), "the link must never be followed");
     assert!(!binary);
     assert!(diff.contains("new file mode 120000"), "a symlink is a 120000 blob, not a regular file");
-    assert!(has_line(&diff, &format!("+{secret}")), "{diff}");
+    assert!(diff.ends_with(&format!("\n@@ -0,0 +1 @@\n+{secret}\n\\ No newline at end of file\n")), "{diff}");
 }
 
 /// an untracked file reached through a symlinked PARENT is refused
@@ -972,6 +973,13 @@ async fn working_diff_ignores_diff_config() {
     assert_eq!(result.untracked, ["site/新しい.txt"]);
 }
 
+/// Writes an executable through another process: one that forks here meanwhile never holds it open for writing (ETXTBSY).
+fn install(file: &str, script: &str) {
+    let options = SpawnSyncOptions { input: Some(script.as_bytes().to_vec()), ..SpawnSyncOptions::default() };
+    let written = rt::process::spawn_sync("/bin/sh", &["-c", "cat > \"$1\" && chmod 755 \"$1\"", "sh", file], options).unwrap();
+    assert_eq!(written.status, Some(0));
+}
+
 /// a repo's own fsmonitor command and post-index-change hook never run on the daemon's reads; commit hooks still do
 #[rt::test]
 async fn hooks_never_run_on_reads() {
@@ -980,8 +988,7 @@ async fn hooks_never_run_on_reads() {
     // What a hostile write into .git/ (config, hooks) would plant.
     for (path, name) in [(".git/fsmonitor.sh", "fsmonitor"), (".git/hooks/post-index-change", "post-index-change"), (".git/hooks/pre-commit", "pre-commit")] {
         rt::fs::mkdir(&dir.join(".git/hooks"), MkdirOptions::RECURSIVE).await.unwrap();
-        let script = format!("#!/bin/sh\ntouch '{}'\n", marker(name));
-        rt::fs::write_file_with(&dir.join(path), script, WriteFileOptions { mode: 0o755, ..WriteFileOptions::new() }).await.unwrap();
+        install(&dir.join(path), &format!("#!/bin/sh\ntouch '{}'\n", marker(name)));
     }
     run(&dir, &["config", "core.fsmonitor", &dir.join(".git/fsmonitor.sh")]).await;
     rt::fs::utimes(&dir.join("kept.txt"), 0, 0).await.unwrap();

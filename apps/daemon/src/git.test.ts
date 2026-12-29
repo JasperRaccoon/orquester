@@ -687,7 +687,7 @@ test("an untracked SYMLINK renders as its target string, never the target's byte
     assert.doesNotMatch(diff, /TOP-SECRET-HOST-CONTENT/, "the link must never be followed");
     assert.equal(binary, false);
     assert.match(diff, /new file mode 120000/, "a symlink is a 120000 blob, not a regular file");
-    assert.match(diff, new RegExp(`\\+${secret.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "m"));
+    assert.ok(diff.endsWith(`\n@@ -0,0 +1 @@\n+${secret}\n\\ No newline at end of file\n`), diff);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
