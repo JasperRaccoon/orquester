@@ -69,7 +69,7 @@ async fn a_goal_command_never_answers_a_pending_message_mode_question() {
             "questions": [{ "id": "branch", "header": "Branch", "question": "Which branch?", "options": [] }],
         },
     });
-    activity(&host, THREAD, question).await;
+    push_activity(&host, THREAD, question).await;
     let pending = async || snapshot(&host, THREAD).await.pending.user_inputs.iter().map(|entry| entry.request_id.clone()).collect::<Vec<_>>();
     assert_eq!(pending().await, ["async-1"], "the premise: an async question is open");
 

@@ -5,43 +5,17 @@
 use crate::kit::{EPOCH_ISO, activities, assert_code, command, immediate, only, resume, runtime, turn};
 use orq_agent_host_2::agent_host::orchestration::testing::scripted_adapter::default_scripted_capabilities;
 use orq_agent_host_2::agent_host::orchestration::testing::{
-    ScriptedAdapterOptions, TestHost, TestHostOptions, TestThreadInput, create_scripted_adapter, create_test_host,
+    ScriptedAdapterOptions, TestHost, TestHostOptions, TestThreadInput, create_scripted_adapter, create_test_host, history_events,
 };
 use orq_agent_host_boxes_1::agent_host::adapter::{AgentAdapter, StopSessionOptions};
 use orq_agent_host_orchestration_1::agent_host::orchestration::errors::AgentChatCommandError;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
-    AdapterCapabilities, AgentAdapterId, AgentChatCommandName, HISTORICAL_RAW_SOURCE, ProviderThreadTurnSnapshot, RuntimeEvent,
+    AdapterCapabilities, AgentAdapterId, AgentChatCommandName, HISTORICAL_RAW_SOURCE, ProviderThreadTurnSnapshot,
     ThreadActivityItem, ThreadActivityTone, ThreadSnapshot,
 };
 use rt::Error;
 use serde_json::json;
 use std::rc::Rc;
-
-/// What an adapter's `project_history` is expected to produce.
-fn history_events(thread_id: &str, snapshot: &ThreadSnapshot) -> Vec<RuntimeEvent> {
-    let mut out = vec![];
-    let raw = json!({ "source": HISTORICAL_RAW_SOURCE, "payload": null });
-    for turn in &snapshot.turns {
-        let id = &turn.id;
-        out.push(runtime(json!({
-            "eventId": format!("h-{id}-start"), "threadId": thread_id, "createdAt": EPOCH_ISO, "turnId": id, "type": "turn.started", "payload": {}, "raw": raw
-        })));
-        for (index, item) in turn.items.iter().enumerate() {
-            let item_type = if item["role"] == "user" { "user_message" } else { "assistant_message" };
-            out.push(runtime(json!({
-                "eventId": format!("h-{id}-{index}"), "threadId": thread_id, "createdAt": EPOCH_ISO, "turnId": id, "itemId": format!("h-{id}-{index}"),
-                "type": "item.completed",
-                "payload": { "itemType": item_type, "status": "completed", "title": item["text"], "detail": item["text"] },
-                "raw": raw
-            })));
-        }
-        out.push(runtime(json!({
-            "eventId": format!("h-{id}-end"), "threadId": thread_id, "createdAt": EPOCH_ISO, "turnId": id, "type": "turn.completed",
-            "payload": { "state": "completed", "tokenUsage": { "usageStatus": "unavailable" } }, "raw": raw
-        })));
-    }
-    out
-}
 
 fn snapshot() -> ThreadSnapshot {
     ThreadSnapshot {
@@ -121,7 +95,7 @@ async fn does_not_replay_history_twice() {
     let claude = create_scripted_adapter(ScriptedAdapterOptions {
         id: Some(AgentAdapterId::Claude),
         history: Some(snapshot()),
-        project_history: Some(Rc::new(|snapshot| Ok(history_events("thread-1", snapshot)))),
+        project_history: Some(Rc::new(|snapshot| Ok(history_events(snapshot, EPOCH_ISO)))),
         ..Default::default()
     });
     let host = create_test_host(TestHostOptions { adapters: only(&claude), ..Default::default() });

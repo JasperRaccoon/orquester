@@ -27,10 +27,12 @@ use orq_agent_host_store_1::agent_host::orchestration::ownership::ThreadOwnershi
 use orq_agent_host_support_1::agent_host::host_protocol::{
     CreateHostThreadRequest, HostThreadBox, HostThreadCreateFields, HostThreadProfile, HostThreadResume, HostThreadServerPool, ThreadLaunchProfileResponse,
 };
-use orq_api_agent_chat_13::api_pkg::agent_chat::{AccountHome, AccountHomeKind, AgentAdapterId, DomainEvent, ProviderSnapshot, RuntimeEvent};
+use orq_api_agent_chat_13::api_pkg::agent_chat::{
+    AccountHome, AccountHomeKind, AgentAdapterId, DomainEvent, HISTORICAL_RAW_SOURCE, ProviderSnapshot, RuntimeEvent, ThreadSnapshot,
+};
 use rt::events::Subscription;
 use rt::{Error, LocalBoxFuture, Promise, Result};
-use serde_json::json;
+use serde_json::{Value, json};
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 
@@ -338,19 +340,51 @@ fn build_test_host<S: ?Sized>(store: Rc<S>, orchestrated: Rc<dyn HostThreadStore
     TestHost { orchestrator, adapter, adapters, store, ingestion, checkpoints, snapshots, logger, launch_configs, clock, published: Rc::default() }
 }
 
-/// An approval request, parked the way ingestion parks one.
-pub async fn open_approval<S: ?Sized>(host: &TestHost<S>, request_id: &str, thread_id: &str) {
+/// An activity row through the sink: `activity`'s fields over an info row of no turn, made now.
+pub async fn push_activity<S: ?Sized>(host: &TestHost<S>, thread_id: &str, activity: Value) {
     let at = host.clock.now_iso();
+    let mut row = json!({
+        "kind": "activity", "tone": "info", "summary": activity["activityKind"], "payload": {}, "turnId": null, "createdAt": at, "updatedAt": at,
+    });
+    row.as_object_mut().unwrap().extend(activity.as_object().unwrap().clone());
     let event = serde_json::from_value(json!({
-        "seq": 0, "eventId": format!("ingest-{request_id}"), "threadId": thread_id, "occurredAt": at, "commandId": null,
-        "causationEventId": null, "metadata": {}, "type": "thread.activity-appended",
-        "payload": { "activity": {
-            "kind": "activity", "id": format!("approval:{request_id}"), "tone": "approval", "activityKind": "approval.requested",
-            "summary": "Run a command?", "payload": { "requestId": request_id, "requestKind": "command" }, "turnId": null,
-            "createdAt": at, "updatedAt": at,
-        } },
+        "seq": 0, "eventId": format!("ingest-{}", activity["id"].as_str().unwrap()), "threadId": thread_id, "occurredAt": at, "commandId": null,
+        "causationEventId": null, "metadata": {}, "type": "thread.activity-appended", "payload": { "activity": row },
     }));
     host.orchestrator.ingestion_sink(thread_id, vec![event.unwrap()]).await.unwrap();
+}
+
+/// An approval request, parked the way ingestion parks one.
+pub async fn open_approval<S: ?Sized>(host: &TestHost<S>, request_id: &str, thread_id: &str) {
+    let row = json!({
+        "id": format!("approval:{request_id}"), "tone": "approval", "activityKind": "approval.requested", "summary": "Run a command?",
+        "payload": { "requestId": request_id, "requestKind": "command" },
+    });
+    push_activity(host, thread_id, row).await;
+}
+
+/// What an adapter's `project_history` makes of `snapshot`, every event stamped `created_at`.
+pub fn history_events(snapshot: &ThreadSnapshot, created_at: &str) -> Vec<RuntimeEvent> {
+    let mut out = vec![];
+    for turn in &snapshot.turns {
+        let id = &turn.id;
+        let mut push = |suffix: &str, r#type: &str, payload: Value, more: Value| {
+            let mut event = json!({
+                "eventId": format!("h-{id}-{suffix}"), "threadId": snapshot.thread_id, "createdAt": created_at, "turnId": id, "type": r#type,
+                "payload": payload, "raw": { "source": HISTORICAL_RAW_SOURCE, "payload": null },
+            });
+            event.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            out.push(serde_json::from_value(event).unwrap());
+        };
+        push("start", "turn.started", json!({}), json!({}));
+        for (index, item) in turn.items.iter().enumerate() {
+            let item_type = if item["role"] == "user" { "user_message" } else { "assistant_message" };
+            let payload = json!({ "itemType": item_type, "status": "completed", "title": item["text"], "detail": item["text"] });
+            push(&index.to_string(), "item.completed", payload, json!({ "itemId": format!("h-{id}-{index}") }));
+        }
+        push("end", "turn.completed", json!({ "state": "completed", "tokenUsage": { "usageStatus": "unavailable" } }), json!({}));
+    }
+    out
 }
 
 #[cfg(test)]

@@ -663,7 +663,7 @@ impl ForkHandoffStore for BatchBeforeTheAdoption {
             if self.marks.get() == 1 {
                 let host = self.host.borrow().clone().unwrap();
                 let row = json!({ "id": "between", "activityKind": "runtime.warning", "summary": "a frame between the send and the adoption" });
-                activity(&host, thread_id, row).await;
+                push_activity(&host, thread_id, row).await;
             }
         }
         Ok(())
@@ -1181,7 +1181,7 @@ impl OnDisk {
         let row = json!({
             "id": id, "tone": "tool", "activityKind": "tool.completed", "summary": "orquester: html_render", "payload": payload, "turnId": turn_id,
         });
-        activity(&self.host, thread_id, row).await;
+        push_activity(&self.host, thread_id, row).await;
         self.host.settle().await.unwrap();
     }
     async fn push_call(&self, thread_id: &str, turn_id: &str, id: &str, data: Value) {

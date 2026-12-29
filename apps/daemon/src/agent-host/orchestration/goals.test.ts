@@ -38,6 +38,7 @@ import {
   logOf,
   openApproval,
   PROVIDER_GOALS,
+  pushActivity,
   pushGoal,
   sessionSet,
   until,
@@ -112,34 +113,17 @@ describe("Codex's /goal is a host command", () => {
     // it was let past stays open for a later message.
     const host = codexHost();
     const threadId = await host.createThread({ refId: "codex" });
-    await host.orchestrator.ingestionSink(threadId, [
-      {
-        eventId: "ask-async-1",
-        threadId,
-        type: "thread.activity-appended",
-        payload: {
-          activity: {
-            kind: "activity",
-            id: "question:async-1",
-            tone: "approval",
-            activityKind: "user-input.requested",
-            summary: "Which branch?",
-            payload: {
-              requestId: "async-1",
-              questions: [{ id: "branch", header: "Branch", question: "Which branch?", options: [] }],
-              responseMode: "message"
-            },
-            turnId: null,
-            createdAt: host.clock.nowIso(),
-            updatedAt: host.clock.nowIso()
-          }
-        },
-        occurredAt: host.clock.nowIso(),
-        commandId: null,
-        causationEventId: null,
-        metadata: {}
+    await pushActivity(host, threadId, {
+      id: "question:async-1",
+      tone: "approval",
+      activityKind: "user-input.requested",
+      summary: "Which branch?",
+      payload: {
+        requestId: "async-1",
+        questions: [{ id: "branch", header: "Branch", question: "Which branch?", options: [] }],
+        responseMode: "message"
       }
-    ]);
+    });
     const pendingIds = async (): Promise<string[]> => {
       const read = await host.orchestrator.readThread(threadId);
       return read.kind === "snapshot" ? read.thread.pending.userInputs.map((entry) => entry.requestId) : [];

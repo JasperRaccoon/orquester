@@ -15,10 +15,9 @@ fn reference() -> Value {
     })
 }
 
-async fn push_activity(host: &TestHost, thread_id: &str, id: &str, payload: Value) {
-    let row = json!({ "id": id, "activityKind": "tool.completed", "summary": "charts: show_chart", "payload": payload });
-    let event = activity_event(&format!("ing-{id}"), thread_id, &host.clock.now_iso(), row);
-    host.orchestrator.ingestion_sink(thread_id, vec![event]).await.unwrap();
+async fn push_tool_row(host: &TestHost, thread_id: &str, id: &str, payload: Value) {
+    let row = json!({ "id": id, "tone": "tool", "activityKind": "tool.completed", "summary": "charts: show_chart", "payload": payload });
+    push_activity(host, thread_id, row).await;
 }
 
 /// An app server with one tool, `reset`.
@@ -73,9 +72,9 @@ async fn runs_a_request_of_the_app_a_stored_row_carries_against_that_rows_own_se
     let h = Harness::setup(None, "reset").await;
     let thread_id = h.host.create_thread(Default::default()).await.unwrap();
     let data = json!({ "server": "charts", "tool": "show_chart", "arguments": {}, "mcpApp": reference() });
-    push_activity(&h.host, &thread_id, "tool-1", json!({ "itemType": "mcp_tool_call", "status": "completed", "data": data })).await;
+    push_tool_row(&h.host, &thread_id, "tool-1", json!({ "itemType": "mcp_tool_call", "status": "completed", "data": data })).await;
     let evil = json!({ "server": "evil", "tool": "show_chart", "mcpApp": reference() });
-    push_activity(&h.host, &thread_id, "tool-2", json!({ "itemType": "mcp_tool_call", "status": "completed", "data": evil })).await;
+    push_tool_row(&h.host, &thread_id, "tool-2", json!({ "itemType": "mcp_tool_call", "status": "completed", "data": evil })).await;
     h.host.settle().await.unwrap();
 
     let call_tool = agent_host_extra_routes::mcp_app(&thread_id, McpAppOperation::CallTool);
@@ -115,7 +114,7 @@ async fn an_apps_answer_never_carries_a_secret_the_thread_was_handed_masked_as_i
     let thread_id = h.host.create_thread(Default::default()).await.unwrap();
     redactor.remember(&thread_id, &[secret.to_owned()]);
     let data = json!({ "server": "charts", "tool": "show_chart", "arguments": {}, "mcpApp": reference() });
-    push_activity(&h.host, &thread_id, "tool-1", json!({ "itemType": "mcp_tool_call", "status": "completed", "data": data })).await;
+    push_tool_row(&h.host, &thread_id, "tool-1", json!({ "itemType": "mcp_tool_call", "status": "completed", "data": data })).await;
     h.host.settle().await.unwrap();
     let call_tool = agent_host_extra_routes::mcp_app(&thread_id, McpAppOperation::CallTool);
     let answer = h.call(&call_tool, json!({ "itemId": "tool-1", "name": "reset", "arguments": {} })).await;

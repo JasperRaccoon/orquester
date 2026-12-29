@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { HISTORICAL_RAW_SOURCE } from "@orquester/api/agent-chat";
 import type {
   DomainEvent,
   HistoryImportProgress,
@@ -13,7 +12,7 @@ import type { StartSessionInput } from "../adapter.ts";
 import type { AppendableDomainEvent } from "../services.ts";
 
 import { isAgentChatCommandError } from "./errors.ts";
-import { createScriptedAdapter, createTestHost, type TestHost } from "./testing/index.ts";
+import { createScriptedAdapter, createTestHost, historyEvents, type TestHost } from "./testing/index.ts";
 
 let seq = 0;
 const cmd = (): string => `v1-${(seq += 1)}`;
@@ -190,51 +189,6 @@ const RESUMED: ThreadSnapshot = {
   ]
 };
 
-function historyEvents(threadId: string, snapshot: ThreadSnapshot, createdAt = "not a date"): RuntimeEvent[] {
-  const out: RuntimeEvent[] = [];
-  const raw = { source: HISTORICAL_RAW_SOURCE, payload: null };
-  for (const turn of snapshot.turns) {
-    out.push({
-      eventId: `h-${turn.id}-start`,
-      threadId,
-      // Missing/bad adapter timestamps are placed before this thread's own rows.
-      createdAt,
-      turnId: turn.id,
-      type: "turn.started",
-      payload: {},
-      raw
-    } as unknown as RuntimeEvent);
-    for (const [index, item] of turn.items.entries()) {
-      const { role, text } = item as { role: string; text: string };
-      out.push({
-        eventId: `h-${turn.id}-${index}`,
-        threadId,
-        createdAt,
-        turnId: turn.id,
-        itemId: `h-${turn.id}-${index}`,
-        type: "item.completed",
-        payload: {
-          itemType: role === "user" ? "user_message" : "assistant_message",
-          status: "completed",
-          title: text,
-          detail: text
-        },
-        raw
-      } as unknown as RuntimeEvent);
-    }
-    out.push({
-      eventId: `h-${turn.id}-end`,
-      threadId,
-      createdAt,
-      turnId: turn.id,
-      type: "turn.completed",
-      payload: { state: "completed", tokenUsage: { usageStatus: "unavailable" } },
-      raw
-    } as unknown as RuntimeEvent);
-  }
-  return out;
-}
-
 /**
  * Ingestion is faked in this harness, so a projected `item.completed` only
  * reaches the log if the test says what it becomes. This mirrors what the real
@@ -270,7 +224,7 @@ describe("a resumed tab fills itself, above the new prompt", () => {
     const claude = createScriptedAdapter({
       id: "claude",
       history: RESUMED,
-      projectHistory: (snapshot) => historyEvents("thread-1", snapshot, "2000-01-01T00:00:00.000Z")
+      projectHistory: (snapshot) => historyEvents(snapshot, "2000-01-01T00:00:00.000Z")
     });
     const host = createTestHost({ adapters: { claude } });
     host.ingestion.translate = translateHistoryMessages;
@@ -294,7 +248,8 @@ describe("a resumed tab fills itself, above the new prompt", () => {
     const claude = createScriptedAdapter({
       id: "claude",
       history: RESUMED,
-      projectHistory: (snapshot) => historyEvents("thread-1", snapshot).map((event, index) =>
+      // Missing/bad adapter timestamps are placed before this thread's own rows.
+      projectHistory: (snapshot) => historyEvents(snapshot, "not a date").map((event, index) =>
         index === 2 ? { ...event, createdAt: "2099-01-01T00:00:00.000Z" } : event
       )
     });
@@ -340,7 +295,7 @@ describe("a resumed tab fills itself, above the new prompt", () => {
     const claude = createScriptedAdapter({
       id: "claude",
       history: { threadId: "thread-1", turns },
-      projectHistory: (snapshot) => historyEvents("thread-1", snapshot)
+      projectHistory: (snapshot) => historyEvents(snapshot, "not a date")
     });
     // Held until the test is subscribed, so it sees the whole replay.
     let release!: () => void;

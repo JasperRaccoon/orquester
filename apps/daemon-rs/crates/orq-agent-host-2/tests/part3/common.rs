@@ -3,7 +3,7 @@ pub use indexmap::IndexMap;
 pub use orq_agent_host_2::agent_host::orchestration::testing::scripted_adapter::default_scripted_capabilities;
 pub use orq_agent_host_2::agent_host::orchestration::testing::{
     ScriptedAdapter, ScriptedAdapterOptions, ScriptedCallKind, ScriptedFailure, TestHost, TestHostOptions, TestThreadInput, create_scripted_adapter,
-    create_test_host, create_test_host_on, open_approval,
+    create_test_host, create_test_host_on, open_approval, push_activity,
 };
 pub use orq_agent_host_boxes_1::agent_host::adapter::{AgentAdapter, GoalCommandOptions, GoalCommandResult, HostGoalCommand, StopSessionOptions};
 pub use orq_agent_host_ingestion_1::agent_host::ingestion::activities::{RuntimeEventToActivitiesOptions, runtime_event_to_activities};
@@ -82,10 +82,7 @@ pub async fn complete_turn<S: ?Sized>(host: &TestHost<S>, thread_id: &str) {
     session_set(host, thread_id, json!({ "status": "ready", "activeTurnId": null })).await;
     host.settle().await.unwrap();
 }
-/// One activity through the sink: `fields` over an info row of no turn made now.
-pub async fn activity<S: ?Sized>(host: &TestHost<S>, thread_id: &str, fields: Value) {
-    sink(host, thread_id, "thread.activity-appended", json!({ "activity": activity_row(host, fields) })).await;
-}
+/// `fields` over an info row of no turn made now.
 pub fn activity_row<S: ?Sized>(host: &TestHost<S>, fields: Value) -> Value {
     let now = host.clock.now_iso();
     let mut row = json!({ "kind": "activity", "tone": "info", "payload": null, "turnId": null, "createdAt": now, "updatedAt": now });

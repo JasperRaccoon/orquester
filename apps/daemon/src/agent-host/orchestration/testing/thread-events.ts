@@ -6,6 +6,7 @@
 import assert from "node:assert/strict";
 import { mock } from "node:test";
 
+import { HISTORICAL_RAW_SOURCE } from "@orquester/api/agent-chat";
 import type {
   AdapterGoalSupport,
   DomainEvent,
@@ -13,7 +14,8 @@ import type {
   RuntimeEvent,
   ThreadActivityItem,
   ThreadHead,
-  ThreadSessionState
+  ThreadSessionState,
+  ThreadSnapshot
 } from "@orquester/api/agent-chat";
 
 import { runtimeEventToActivities } from "../../ingestion/activities.ts";
@@ -120,28 +122,59 @@ export function pushGoal(host: TestHost, payload: GoalUpdatedPayload, threadId =
   return pushActivities(host, threadId, runtimeEventToActivities(event));
 }
 
+/** An activity row through the sink: `activity` over an info row of no turn, made now. */
+export function pushActivity(
+  host: TestHost,
+  threadId: string,
+  activity: Partial<ThreadActivityItem> & Pick<ThreadActivityItem, "id" | "activityKind">
+): Promise<void> {
+  const at = host.clock.nowIso();
+  return pushActivities(host, threadId, [
+    { kind: "activity", tone: "info", summary: activity.activityKind, payload: {}, turnId: null, createdAt: at, updatedAt: at, ...activity }
+  ]);
+}
+
 /** An approval request, parked the way ingestion parks one. */
-export function openApproval(
+export const openApproval = (
   host: TestHost,
   requestId: string,
   threadId = "thread-1",
   extra: Record<string, unknown> = {}
-): Promise<void> {
-  const at = host.clock.nowIso();
-  return pushActivities(host, threadId, [
-    {
-      kind: "activity",
-      id: `approval:${requestId}`,
-      tone: "approval",
-      activityKind: "approval.requested",
-      summary: "Run a command?",
-      payload: { requestId, requestKind: "command", ...extra },
-      turnId: null,
-      createdAt: at,
-      updatedAt: at
-    }
-  ]);
-}
+): Promise<void> =>
+  pushActivity(host, threadId, {
+    id: `approval:${requestId}`,
+    tone: "approval",
+    activityKind: "approval.requested",
+    summary: "Run a command?",
+    payload: { requestId, requestKind: "command", ...extra }
+  });
+
+/** What an adapter's `projectHistory` makes of `snapshot`, every event stamped `createdAt`. */
+export const historyEvents = (snapshot: ThreadSnapshot, createdAt: string): RuntimeEvent[] =>
+  snapshot.turns.flatMap(({ id: turnId, items }) => {
+    const event = (suffix: string | number, body: object) =>
+      ({
+        eventId: `h-${turnId}-${suffix}`,
+        threadId: snapshot.threadId,
+        createdAt,
+        turnId,
+        ...body,
+        raw: { source: HISTORICAL_RAW_SOURCE, payload: null }
+      }) as unknown as RuntimeEvent;
+    return [
+      event("start", { type: "turn.started", payload: {} }),
+      ...items.map((item, index) => {
+        const { role, text } = item as { role: string; text: string };
+        const itemType = role === "user" ? "user_message" : "assistant_message";
+        return event(index, {
+          itemId: `h-${turnId}-${index}`,
+          type: "item.completed",
+          payload: { itemType, status: "completed", title: text, detail: text }
+        });
+      }),
+      event("end", { type: "turn.completed", payload: { state: "completed", tokenUsage: { usageStatus: "unavailable" } } })
+    ];
+  });
 
 /** The details of the default adapter's calls of one kind, in order. */
 export const callsOf = (host: TestHost, kind: string): unknown[] =>

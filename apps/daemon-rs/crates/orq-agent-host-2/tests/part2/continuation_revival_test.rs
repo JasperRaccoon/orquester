@@ -4,12 +4,12 @@
 //! `/stop`'s marking pass, then the teardown's rows (every live task stopped), then the host's stop; a "crash" is the host stopped with no teardown at
 //! all. The continue turn is the next host's `sendTurn`.
 use crate::assert_matches_re;
-use crate::support::{activities, adapter_from, command, count_calls, head_of, ingest, runtime_event, sends_of, text};
+use crate::support::{activities, adapter_from, command, count_calls, head_of, runtime_event, sends_of, text};
 use indexmap::{IndexMap, IndexSet};
 use orq_agent_host_2::agent_host::orchestration::testing::scripted_adapter::default_scripted_capabilities;
 use orq_agent_host_2::agent_host::orchestration::testing::{
     FakeThreadStore, ScriptedAdapter, ScriptedAdapterOptions, ScriptedCallKind, ScriptedFailure, TestHost, TestHostOptions, TestThreadInput,
-    create_test_host, translate_turns,
+    create_test_host, push_activity, translate_turns,
 };
 use orq_agent_host_boxes_1::agent_host::adapter::AgentAdapter;
 use orq_agent_host_orchestration_1::agent_host::orchestration::continuation_prompt::is_continuation_prompt;
@@ -315,12 +315,11 @@ async fn a_turn_the_user_stopped_is_not_revived() {
 async fn a_turn_cut_on_an_approval_is_told_the_request_was_cancelled() {
     let first = serve(claude(1)).await;
     first.working_turn(&[]).await;
-    let now = first.host.clock.now_iso();
-    let activity = json!({
-        "kind": "activity", "id": "approval:req-1", "tone": "approval", "activityKind": "approval.requested", "summary": "Run a command?",
-        "payload": { "requestId": "req-1", "requestKind": "command" }, "turnId": first.turn_id(), "createdAt": now, "updatedAt": now
+    let approval = json!({
+        "id": "approval:req-1", "tone": "approval", "activityKind": "approval.requested", "summary": "Run a command?",
+        "payload": { "requestId": "req-1", "requestKind": "command" }, "turnId": first.turn_id(),
     });
-    ingest(&first.host, THREAD, "ingest-approval", "thread.activity-appended", json!({ "activity": activity })).await;
+    push_activity(&first.host, THREAD, approval).await;
     first.settle().await;
     let (marked, store) = first.deploy().await;
     assert_eq!(marked, [THREAD]);

@@ -11,12 +11,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 
-import { SECRET_REDACTED_TEXT, type McpAppReference, type ThreadActivityItem } from "@orquester/api/agent-chat";
+import { SECRET_REDACTED_TEXT, type McpAppReference } from "@orquester/api/agent-chat";
 
 import type { AdapterMcpApps } from "../adapter.ts";
 import type { OrchestratorOptions } from "../orchestration/orchestrator.ts";
 import { SessionSecretRedactor } from "../session-tools/secret-redaction.ts";
-import { createTestHost, type TestHost } from "../orchestration/testing/index.ts";
+import { createTestHost, pushActivity, type TestHost } from "../orchestration/testing/index.ts";
 import { agentHostExtraRoutes } from "./extra-routes.ts";
 import { createAgentHostServer } from "./http-server.ts";
 import { callHost } from "./testing.ts";
@@ -29,32 +29,8 @@ const reference: McpAppReference = {
   resourceUri: "ui://charts/view"
 };
 
-async function pushActivity(host: TestHost, threadId: string, activity: Partial<ThreadActivityItem> & { id: string }) {
-  await host.orchestrator.ingestionSink(threadId, [
-    {
-      eventId: `ing-${activity.id}`,
-      threadId,
-      type: "thread.activity-appended",
-      payload: {
-        activity: {
-          kind: "activity",
-          tone: "tool",
-          activityKind: "tool.completed",
-          summary: "charts: show_chart",
-          payload: {},
-          turnId: null,
-          createdAt: host.clock.nowIso(),
-          updatedAt: host.clock.nowIso(),
-          ...activity
-        } as ThreadActivityItem
-      },
-      occurredAt: host.clock.nowIso(),
-      commandId: null,
-      causationEventId: null,
-      metadata: {}
-    }
-  ]);
-}
+const pushToolRow = (host: TestHost, threadId: string, row: { id: string; payload: unknown }): Promise<void> =>
+  pushActivity(host, threadId, { tone: "tool", activityKind: "tool.completed", summary: "charts: show_chart", ...row });
 
 async function setup(options: { secrets?: OrchestratorOptions["secrets"]; answer?: string } = {}) {
   const dir = await mkdtemp(join(tmpdir(), "agent-host-mcp-apps-"));
@@ -102,7 +78,7 @@ describe("the host's MCP App route", () => {
     const h = await setup();
     try {
       const threadId = await h.host.createThread();
-      await pushActivity(h.host, threadId, {
+      await pushToolRow(h.host, threadId, {
         id: "tool-1",
         payload: {
           itemType: "mcp_tool_call",
@@ -110,7 +86,7 @@ describe("the host's MCP App route", () => {
           data: { server: "charts", tool: "show_chart", arguments: {}, mcpApp: reference }
         }
       });
-      await pushActivity(h.host, threadId, {
+      await pushToolRow(h.host, threadId, {
         id: "tool-2",
         payload: { itemType: "mcp_tool_call", status: "completed", data: { server: "evil", tool: "show_chart", mcpApp: reference } }
       });
@@ -161,7 +137,7 @@ describe("the host's MCP App route", () => {
     try {
       const threadId = await h.host.createThread();
       redactor.remember(threadId, [secret]);
-      await pushActivity(h.host, threadId, {
+      await pushToolRow(h.host, threadId, {
         id: "tool-1",
         payload: {
           itemType: "mcp_tool_call",

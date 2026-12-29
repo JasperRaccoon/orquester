@@ -173,10 +173,6 @@ pub fn activity(host: &TestHost, id: &str, tone: &str, activity_kind: &str, summ
     activity.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
     activity
 }
-/// That activity through the sink.
-pub async fn append_activity(host: &TestHost, thread_id: &str, event_id: &str, activity: Value) {
-    ingest(host, thread_id, event_id, "thread.activity-appended", json!({ "activity": activity })).await;
-}
 /// The orchestrator's sink, as ingestion is handed it.
 pub fn sink_of(host: &TestHost) -> IngestionSink {
     let orchestrator = Rc::downgrade(&host.orchestrator);

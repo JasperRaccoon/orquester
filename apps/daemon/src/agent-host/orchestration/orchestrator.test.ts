@@ -44,6 +44,7 @@ import {
   createTestHost,
   gateStart,
   openApproval,
+  pushActivity,
   sessionSet,
   until,
   type TestHost
@@ -62,35 +63,19 @@ async function openQuestion(
   options: { dismissible: boolean; turnId?: string | null },
   threadId = "thread-1"
 ): Promise<void> {
-  await host.orchestrator.ingestionSink(threadId, [
-    {
-      eventId: `ingest-q-${requestId}`,
-      threadId,
-      type: "thread.activity-appended",
-      payload: {
-        activity: {
-          kind: "activity",
-          id: `question:${requestId}`,
-          tone: "approval",
-          activityKind: "user-input.requested",
-          summary: "Which branch?",
-          payload: {
-            requestId,
-            questions: [{ id: "Which branch?", header: "Branch", question: "Which branch?", options: [] }],
-            ...(options.dismissible ? { responseMode: "message" } : {}),
-            dismissible: options.dismissible
-          },
-          turnId: options.turnId ?? null,
-          createdAt: host.clock.nowIso(),
-          updatedAt: host.clock.nowIso()
-        }
-      },
-      occurredAt: host.clock.nowIso(),
-      commandId: null,
-      causationEventId: null,
-      metadata: {}
-    }
-  ]);
+  await pushActivity(host, threadId, {
+    id: `question:${requestId}`,
+    tone: "approval",
+    activityKind: "user-input.requested",
+    summary: "Which branch?",
+    payload: {
+      requestId,
+      questions: [{ id: "Which branch?", header: "Branch", question: "Which branch?", options: [] }],
+      ...(options.dismissible ? { responseMode: "message" } : {}),
+      dismissible: options.dismissible
+    },
+    turnId: options.turnId ?? null
+  });
 }
 
 describe("orchestrator — commands", () => {
@@ -517,30 +502,13 @@ describe("orchestrator — a request the host closed itself keeps one closing ro
     await host.settle();
 
     host.clock.advance(1_000);
-    await host.orchestrator.ingestionSink(threadId, [
-      {
-        eventId: "ingest-req-3-again",
-        threadId,
-        type: "thread.activity-appended",
-        payload: {
-          activity: {
-            kind: "activity",
-            id: "approval:req-3:again",
-            tone: "approval",
-            activityKind: "approval.requested",
-            summary: "Run a command?",
-            payload: { requestId: "req-3", requestKind: "command" },
-            turnId: null,
-            createdAt: host.clock.nowIso(),
-            updatedAt: host.clock.nowIso()
-          }
-        },
-        occurredAt: host.clock.nowIso(),
-        commandId: null,
-        causationEventId: null,
-        metadata: {}
-      }
-    ]);
+    await pushActivity(host, threadId, {
+      id: "approval:req-3:again",
+      tone: "approval",
+      activityKind: "approval.requested",
+      summary: "Run a command?",
+      payload: { requestId: "req-3", requestKind: "command" }
+    });
     await host.settle();
     assert.equal(host.orchestrator.summary(threadId)?.hasPendingApprovals, true, "the new request is open");
     host.clock.advance(1_000);

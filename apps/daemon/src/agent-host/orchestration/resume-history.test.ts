@@ -14,55 +14,10 @@ import type {
 } from "@orquester/api/agent-chat";
 
 import { isAgentChatCommandError } from "./errors.ts";
-import { activities, createScriptedAdapter, createTestHost, type TestHost } from "./testing/index.ts";
+import { activities, createScriptedAdapter, createTestHost, historyEvents, type TestHost } from "./testing/index.ts";
 
 let seq = 0;
 const cmd = (): string => `rh-${(seq += 1)}`;
-
-/** What an adapter's `projectHistory` is expected to produce. */
-function historyEvents(threadId: string, snapshot: ThreadSnapshot): RuntimeEvent[] {
-  const out: RuntimeEvent[] = [];
-  const raw = { source: HISTORICAL_RAW_SOURCE, payload: null };
-  for (const turn of snapshot.turns) {
-    out.push({
-      eventId: `h-${turn.id}-start`,
-      threadId,
-      createdAt: "1970-01-01T00:00:00.000Z",
-      turnId: turn.id,
-      type: "turn.started",
-      payload: {},
-      raw
-    } as unknown as RuntimeEvent);
-    for (const [index, item] of turn.items.entries()) {
-      const { role, text } = item as { role: string; text: string };
-      out.push({
-        eventId: `h-${turn.id}-${index}`,
-        threadId,
-        createdAt: "1970-01-01T00:00:00.000Z",
-        turnId: turn.id,
-        itemId: `h-${turn.id}-${index}`,
-        type: "item.completed",
-        payload: {
-          itemType: role === "user" ? "user_message" : "assistant_message",
-          status: "completed",
-          title: text,
-          detail: text
-        },
-        raw
-      } as unknown as RuntimeEvent);
-    }
-    out.push({
-      eventId: `h-${turn.id}-end`,
-      threadId,
-      createdAt: "1970-01-01T00:00:00.000Z",
-      turnId: turn.id,
-      type: "turn.completed",
-      payload: { state: "completed", tokenUsage: { usageStatus: "unavailable" } },
-      raw
-    } as unknown as RuntimeEvent);
-  }
-  return out;
-}
 
 const SNAPSHOT: ThreadSnapshot = {
   threadId: "thread-1",
@@ -140,7 +95,7 @@ describe("a resumed thread replays the provider's own history", () => {
     const claude = createScriptedAdapter({
       id: "claude",
       history: SNAPSHOT,
-      projectHistory: (snapshot) => historyEvents("thread-1", snapshot)
+      projectHistory: (snapshot) => historyEvents(snapshot, "1970-01-01T00:00:00.000Z")
     });
     const host = createTestHost({ adapters: { claude } });
     const threadId = await host.createThread({

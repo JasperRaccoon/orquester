@@ -5,7 +5,7 @@ use crate::assert_matches_re;
 use crate::support::{activities, command, count_calls, head_of, ingest, runtime_event, text};
 use orq_agent_host_1::agent_host::services::{AttachmentPutInput, ThreadStore};
 use orq_agent_host_2::agent_host::orchestration::testing::{
-    ScriptedCallKind, ScriptedFailure, TestHost, TestHostOptions, TestThreadInput, create_test_host,
+    ScriptedCallKind, ScriptedFailure, TestHost, TestHostOptions, TestThreadInput, create_test_host, push_activity,
 };
 use orq_agent_host_boxes_1::agent_host::adapter::AgentAdapter;
 use orq_agent_host_orchestration_4::agent_host::orchestration::orchestrator::{ThreadReadOptions, ThreadSubscription};
@@ -39,16 +39,6 @@ async fn snapshot(host: &TestHost, thread_id: &str) -> Value {
     let read = host.orchestrator.read_thread(thread_id, None, ThreadReadOptions::default()).await.unwrap();
     assert!(matches!(read, ThreadReadResponse::Snapshot { .. }));
     json::to_value(&read)["thread"].clone()
-}
-
-/// A row, `activity`'s fields over the defaults.
-async fn push_activity(host: &TestHost, thread_id: &str, activity: Value) {
-    let now = host.clock.now_iso();
-    let mut row = json!({
-        "kind": "activity", "tone": "info", "summary": activity["activityKind"], "payload": {}, "turnId": null, "createdAt": now, "updatedAt": now
-    });
-    row.as_object_mut().unwrap().extend(activity.as_object().unwrap().clone());
-    ingest(host, thread_id, &format!("ing-{}", text(&row["id"])), "thread.activity-appended", json!({ "activity": row })).await;
 }
 
 /// A settled turn with its completion checkpoint, the way a real thread gets one: the prompt and the `/turn` command's pending row, the provider's id

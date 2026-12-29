@@ -12,44 +12,13 @@ import { describe, it } from "node:test";
 import {
   PLAN_IMPLEMENTATION_PROMPT_PREFIX,
   type DomainEvent,
-  type RuntimeEvent,
-  type ThreadActivityItem
+  type RuntimeEvent
 } from "@orquester/api/agent-chat";
 
-import { activities, createTestHost, sessionSet, type TestHost } from "./testing/index.ts";
+import { activities, createTestHost, pushActivity, sessionSet, type TestHost } from "./testing/index.ts";
 
 let seq = 0;
 const cmd = (): string => `fw-${(seq += 1)}`;
-
-async function pushActivity(
-  host: TestHost,
-  threadId: string,
-  activity: Partial<ThreadActivityItem> & { id: string; activityKind: string }
-): Promise<void> {
-  await host.orchestrator.ingestionSink(threadId, [
-    {
-      eventId: `ing-${activity.id}`,
-      threadId,
-      type: "thread.activity-appended",
-      payload: {
-        activity: {
-          kind: "activity",
-          tone: "info",
-          summary: activity.activityKind,
-          payload: {},
-          turnId: null,
-          createdAt: host.clock.nowIso(),
-          updatedAt: host.clock.nowIso(),
-          ...activity
-        } as ThreadActivityItem
-      },
-      occurredAt: host.clock.nowIso(),
-      commandId: null,
-      causationEventId: null,
-      metadata: {}
-    }
-  ]);
-}
 
 /**
  * A settled turn with its completion checkpoint, the way a real thread gets

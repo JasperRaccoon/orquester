@@ -24,6 +24,7 @@ import {
   createScriptedAdapter,
   createTestHost,
   headOf,
+  pushActivity,
   translateTurns,
   type FakeThreadStore,
   type ScriptedAdapter,
@@ -216,30 +217,14 @@ describe("a restart continues every chat that had live work", () => {
   it("a turn cut while it waited on an approval is continued, and told the request was cancelled", async () => {
     const first = await serve(claude());
     await workingTurn(first);
-    await first.host.orchestrator.ingestionSink(THREAD, [
-      {
-        eventId: "ingest-approval",
-        threadId: THREAD,
-        type: "thread.activity-appended",
-        payload: {
-          activity: {
-            kind: "activity",
-            id: "approval:req-1",
-            tone: "approval",
-            activityKind: "approval.requested",
-            summary: "Run a command?",
-            payload: { requestId: "req-1", requestKind: "command" },
-            turnId: first.turnId(),
-            createdAt: first.host.clock.nowIso(),
-            updatedAt: first.host.clock.nowIso()
-          }
-        },
-        occurredAt: first.host.clock.nowIso(),
-        commandId: null,
-        causationEventId: null,
-        metadata: {}
-      } as never
-    ]);
+    await pushActivity(first.host, THREAD, {
+      id: "approval:req-1",
+      tone: "approval",
+      activityKind: "approval.requested",
+      summary: "Run a command?",
+      payload: { requestId: "req-1", requestKind: "command" },
+      turnId: first.turnId()
+    });
     await first.host.settle();
     assert.deepEqual(await deploy(first), [THREAD]);
     assert.equal(headOf(first.host.store, THREAD).continueAfterRestart?.requestCancelled, true);

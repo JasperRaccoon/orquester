@@ -89,7 +89,7 @@ async fn refuses_without_a_receipt_and_the_same_id_compacts_once_idle() {
         "id": "approval-resolved:r1", "tone": "approval", "activityKind": "approval.resolved", "summary": "Approval resolved",
         "payload": { "requestId": "r1", "decision": "accept" },
     });
-    activity(&host, THREAD, resolved).await;
+    push_activity(&host, THREAD, resolved).await;
     host.settle().await.unwrap();
     run(&host, THREAD, "compact", body).await;
     assert_eq!(compact_calls(&host), 1);

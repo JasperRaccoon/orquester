@@ -128,34 +128,6 @@ fn resumed() -> ThreadSnapshot {
     thread_snapshot(vec![old_turn("old-1", "Remember this token: KIWI-3355", "OK")])
 }
 
-/// Missing or bad adapter timestamps (`not a date`) are placed before this thread's own rows.
-fn history_events(snapshot: &ThreadSnapshot, created_at: &str) -> Vec<Value> {
-    let snapshot = to_value(snapshot);
-    let mut out = vec![];
-    for turn in snapshot["turns"].as_array().unwrap() {
-        let id = turn["id"].as_str().unwrap();
-        let mut push = |event_id: String, item_id: Option<String>, r#type: &str, payload: Value| {
-            let mut event = json!({
-                "eventId": event_id, "threadId": "thread-1", "createdAt": created_at, "turnId": id, "type": r#type, "payload": payload,
-                "raw": { "source": HISTORICAL_RAW_SOURCE, "payload": null },
-            });
-            if let Some(item_id) = item_id {
-                event["itemId"] = json!(item_id);
-            }
-            out.push(event);
-        };
-        push(format!("h-{id}-start"), None, "turn.started", json!({}));
-        for (index, item) in turn["items"].as_array().unwrap().iter().enumerate() {
-            let (event_id, text) = (format!("h-{id}-{index}"), &item["text"]);
-            let item_type = if item["role"] == "user" { "user_message" } else { "assistant_message" };
-            let payload = json!({ "itemType": item_type, "status": "completed", "title": text, "detail": text });
-            push(event_id.clone(), Some(event_id), "item.completed", payload);
-        }
-        push(format!("h-{id}-end"), None, "turn.completed", json!({ "state": "completed", "tokenUsage": { "usageStatus": "unavailable" } }));
-    }
-    out
-}
-
 /// Ingestion is faked in this harness, so a projected `item.completed` only reaches the log if the test says what it becomes. This mirrors what the
 /// real ingestion does with a historical message item, and nothing more.
 fn translate_history_messages(event: &RuntimeEvent) -> Vec<DomainEvent> {
@@ -177,11 +149,11 @@ fn translate_history_messages(event: &RuntimeEvent) -> Vec<DomainEvent> {
 }
 
 /// A host whose Claude replays `history` as `events` says.
-fn resuming_host(history: ThreadSnapshot, events: impl Fn(&ThreadSnapshot) -> Vec<Value> + 'static) -> TestHost {
+fn resuming_host(history: ThreadSnapshot, events: impl Fn(&ThreadSnapshot) -> Vec<RuntimeEvent> + 'static) -> TestHost {
     let claude = create_scripted_adapter(ScriptedAdapterOptions {
         id: Some(AgentAdapterId::Claude),
         history: Some(history),
-        project_history: Some(Rc::new(move |snapshot| Ok(events(snapshot).into_iter().map(runtime_event).collect()))),
+        project_history: Some(Rc::new(move |snapshot| Ok(events(snapshot)))),
         ..Default::default()
     });
     let host = create_test_host(TestHostOptions { adapters: adapters(&[&claude]), ..Default::default() });
@@ -212,8 +184,9 @@ async fn projects_history_on_create_without_waiting_for_a_turn() {
 #[rt::test]
 async fn orders_the_old_conversation_above_the_new_prompt() {
     let host = resuming_host(resumed(), |snapshot| {
+        // Missing or bad adapter timestamps are placed before this thread's own rows.
         let mut events = history_events(snapshot, "not a date");
-        events[2]["createdAt"] = json!("2099-01-01T00:00:00.000Z");
+        events[2].created_at = "2099-01-01T00:00:00.000Z".into();
         events
     });
     let thread_id = host.create_thread(resuming("conv-2")).await.unwrap();

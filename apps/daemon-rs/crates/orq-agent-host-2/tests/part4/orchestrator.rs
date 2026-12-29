@@ -41,7 +41,7 @@ async fn open_question(host: &TestHost, request_id: &str, dismissible: bool, tur
     }
     let more = json!({ "payload": payload, "turnId": turn_id });
     let row = activity(host, &format!("question:{request_id}"), "approval", "user-input.requested", "Which branch?", more);
-    append_activity(host, thread_id, &format!("ingest-q-{request_id}"), row).await;
+    push_activity(host, thread_id, row).await;
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -403,7 +403,7 @@ async fn a_new_request_reusing_the_id_keeps_its_own_cancellation() {
     host.clock.advance(1_000);
     let more = json!({ "payload": { "requestId": "req-3", "requestKind": "command" } });
     let again = activity(&host, "approval:req-3:again", "approval", "approval.requested", "Run a command?", more);
-    append_activity(&host, &id, "ingest-req-3-again", again).await;
+    push_activity(&host, &id, again).await;
     settle(&host).await;
     assert_eq!(summary(&host, &id)["hasPendingApprovals"], true, "the new request is open");
     host.clock.advance(1_000);
@@ -1850,7 +1850,7 @@ async fn with_workflow(supports_task_stop: Option<bool>) -> (TestHost, String) {
     turn(&host, &id, "run the audit").await;
     let task_row = async |kind: &str, payload: Value| {
         let row_id = format!("task-row-{}", next());
-        append_activity(&host, &id, &row_id, activity(&host, &row_id, "info", kind, kind, json!({ "payload": payload }))).await;
+        push_activity(&host, &id, activity(&host, &row_id, "info", kind, kind, json!({ "payload": payload }))).await;
     };
     let run =
         json!({ "taskId": WF, "taskType": "local_workflow", "agentKind": "background", "workflowName": "audit", "description": "Audit" });
@@ -2851,7 +2851,7 @@ async fn an_old_kept_row_does_not_pull_the_boundary_back() {
     // A settled compaction marker, as ingestion writes the `compact_boundary`: exempt from the window, it outlives the rows around it, and must not
     // become where history begins.
     let marker = activity(host, "kept-marker", "info", "context-compaction", "Context compacted", json!({ "payload": { "state": "compacted" } }));
-    append_activity(host, &id, "kept-marker", marker).await;
+    push_activity(host, &id, marker).await;
     bulk_activities(host, Some("k-1"), 600, &id, 0).await;
     let thread = snapshot(host, &id).await;
     let kept = ids(&thread["items"]);
@@ -3610,7 +3610,7 @@ async fn open_subagent_approval(host: &TestHost, request_id: &str, agent_id: Opt
     }
     let more = json!({ "payload": payload });
     let row = activity(host, &format!("approval:{request_id}"), "approval", "approval.requested", "Run a command?", more);
-    append_activity(host, "thread-1", &format!("ingest-{request_id}"), row).await;
+    push_activity(host, "thread-1", row).await;
 }
 fn feedback_host(supports: Option<bool>) -> TestHost {
     claude_that(AdapterCapabilities {
