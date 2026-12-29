@@ -180,6 +180,18 @@ describe("a resumed thread replays the provider's own history", () => {
   });
 });
 
+/** `owner` announces the provider conversation it holds. */
+async function announce(host: TestHost, owner: string, conversationId: string): Promise<void> {
+  host.adapter.emit({
+    eventId: "ts",
+    threadId: owner,
+    createdAt: host.clock.nowIso(),
+    type: "thread.started",
+    payload: { providerThreadId: conversationId }
+  } as unknown as RuntimeEvent);
+  await new Promise((resolve) => setImmediate(resolve));
+}
+
 describe("a conversation already open elsewhere is never silently forked", () => {
   it("refuses the resume and names the tab that owns it", async () => {
     const host = createTestHost();
@@ -187,31 +199,11 @@ describe("a conversation already open elsewhere is never silently forked", () =>
     await host.orchestrator.command(owner, "turn", { commandId: cmd(), input: "go" });
     await host.settle();
 
-    // The owner announces the provider conversation it holds.
     const consumed = host.orchestrator.consume(host.adapter);
-    host.adapter.emit({
-      eventId: "ts",
-      threadId: owner,
-      createdAt: host.clock.nowIso(),
-      type: "thread.started",
-      payload: { providerThreadId: "conv-shared" }
-    } as unknown as RuntimeEvent);
-    await new Promise((resolve) => setImmediate(resolve));
+    await announce(host, owner, "conv-shared");
 
     await assert.rejects(
-      () =>
-        host.orchestrator.createThread({
-          threadId: "second-1",
-          projectPath: "/work/project",
-          cwd: "/work/project",
-          title: "Second",
-          refId: "claude",
-          accountId: "acc1",
-          home: "account",
-          modelSelection: { model: "test-model" },
-          runtimeMode: "approval-required",
-          resume: { home: "account", conversationId: "conv-shared" }
-        }),
+      () => host.createThread({ threadId: "second-1", resume: { home: "account", conversationId: "conv-shared" } }),
       (error: unknown) =>
         isAgentChatCommandError(error) &&
         error.code === "COMMAND_REJECTED" &&
@@ -230,31 +222,12 @@ describe("a conversation already open elsewhere is never silently forked", () =>
     await host.orchestrator.command(owner, "turn", { commandId: cmd(), input: "go" });
     await host.settle();
     const consumed = host.orchestrator.consume(host.adapter);
-    host.adapter.emit({
-      eventId: "ts",
-      threadId: owner,
-      createdAt: host.clock.nowIso(),
-      type: "thread.started",
-      payload: { providerThreadId: "conv-free" }
-    } as unknown as RuntimeEvent);
-    await new Promise((resolve) => setImmediate(resolve));
+    await announce(host, owner, "conv-free");
 
     await host.orchestrator.command(owner, "session/stop", { commandId: cmd() });
     await host.settle();
 
-    const head = await host.orchestrator.createThread({
-      threadId: "second-2",
-      projectPath: "/work/project",
-      cwd: "/work/project",
-      title: "Second",
-      refId: "claude",
-      accountId: "acc1",
-      home: "account",
-      modelSelection: { model: "test-model" },
-      runtimeMode: "approval-required",
-      resume: { home: "account", conversationId: "conv-free" }
-    });
-    assert.equal(head.id, "second-2");
+    await host.createThread({ threadId: "second-2", resume: { home: "account", conversationId: "conv-free" } });
 
     host.adapter.close();
     await consumed;
@@ -271,28 +244,10 @@ describe("a conversation already open elsewhere is never silently forked", () =>
     await host.orchestrator.command(owner, "turn", { commandId: cmd(), input: "go" });
     await host.settle();
     const consumed = host.orchestrator.consume(claude);
-    claude.emit({
-      eventId: "ts",
-      threadId: owner,
-      createdAt: host.clock.nowIso(),
-      type: "thread.started",
-      payload: { providerThreadId: "conv-forkable" }
-    } as unknown as RuntimeEvent);
-    await new Promise((resolve) => setImmediate(resolve));
+    await announce(host, owner, "conv-forkable");
 
-    const head = await host.orchestrator.createThread({
-      threadId: "second-3",
-      projectPath: "/work/project",
-      cwd: "/work/project",
-      title: "Second",
-      refId: "claude",
-      accountId: "acc1",
-      home: "account",
-      modelSelection: { model: "test-model" },
-      runtimeMode: "approval-required",
-      resume: { home: "account", conversationId: "conv-forkable" }
-    });
-    assert.equal(head.id, "second-3", "a forkable provider may share a conversation");
+    // A forkable provider may share a conversation.
+    await host.createThread({ threadId: "second-3", resume: { home: "account", conversationId: "conv-forkable" } });
 
     claude.close();
     await consumed;

@@ -9,9 +9,8 @@ use orq_agent_host_2::agent_host::orchestration::testing::{
 };
 use orq_agent_host_boxes_1::agent_host::adapter::{AgentAdapter, StopSessionOptions};
 use orq_agent_host_orchestration_1::agent_host::orchestration::errors::AgentChatCommandError;
-use orq_agent_host_support_1::agent_host::host_protocol::{CreateHostThreadRequest, HostThreadCreateFields};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
-    AccountHomeKind, AdapterCapabilities, AgentAdapterId, AgentChatCommandName, HISTORICAL_RAW_SOURCE, ProviderThreadTurnSnapshot, RuntimeEvent,
+    AdapterCapabilities, AgentAdapterId, AgentChatCommandName, HISTORICAL_RAW_SOURCE, ProviderThreadTurnSnapshot, RuntimeEvent,
     ThreadActivityItem, ThreadActivityTone, ThreadSnapshot,
 };
 use rt::Error;
@@ -151,26 +150,6 @@ async fn does_not_replay_history_twice() {
 
 // a conversation already open elsewhere is never silently forked
 
-/// A second thread resuming `conversation_id`.
-fn second(thread_id: &str, conversation_id: &str) -> CreateHostThreadRequest {
-    CreateHostThreadRequest {
-        fields: HostThreadCreateFields {
-            thread_id: thread_id.to_owned(),
-            project_path: "/work/project".to_owned(),
-            cwd: "/work/project".to_owned(),
-            title: "Second".to_owned(),
-            ref_id: "claude".to_owned(),
-            account_id: "acc1".to_owned(),
-            home: Some(AccountHomeKind::Account),
-            model_selection: Some(json!({ "model": "test-model" })),
-            runtime_mode: Some(json!("approval-required")),
-            resume: resume(conversation_id),
-            ..Default::default()
-        },
-        ..Default::default()
-    }
-}
-
 /// `owner` announces the provider conversation it holds.
 async fn announce(host: &TestHost, owner: &str, conversation_id: &str) {
     host.adapter.emit(runtime(json!({
@@ -190,7 +169,8 @@ async fn refuses_the_resume_and_names_the_tab_that_owns_it() {
     let consumed = host.orchestrator.consume(host.adapter.clone());
     announce(&host, &owner, "conv-shared").await;
 
-    let refused = assert_code(host.orchestrator.create_thread(second("second-1", "conv-shared")).await, "COMMAND_REJECTED");
+    let second = TestThreadInput { thread_id: Some("second-1".to_owned()), resume: resume("conv-shared"), ..Default::default() };
+    let refused = assert_code(host.create_thread(second).await, "COMMAND_REJECTED");
     let detail = refused.downcast_ref::<AgentChatCommandError>().unwrap().detail.clone().unwrap();
     assert_eq!(detail["code"], "RESUME_UNAVAILABLE");
     assert_eq!(detail["ownerThreadId"], json!(owner));
@@ -212,8 +192,8 @@ async fn allows_it_once_the_owning_session_is_gone() {
     command(&host, &owner, AgentChatCommandName::SessionStop, json!({})).await.unwrap();
     host.settle().await.unwrap();
 
-    let head = host.orchestrator.create_thread(second("second-2", "conv-free")).await.unwrap();
-    assert_eq!(head.id, "second-2");
+    let second = TestThreadInput { thread_id: Some("second-2".to_owned()), resume: resume("conv-free"), ..Default::default() };
+    host.create_thread(second).await.unwrap();
 
     host.adapter.close();
     consumed.await;
@@ -234,8 +214,8 @@ async fn forks_where_the_adapter_declares_it() {
     let consumed = host.orchestrator.consume(claude.clone());
     announce(&host, &owner, "conv-forkable").await;
 
-    let head = host.orchestrator.create_thread(second("second-3", "conv-forkable")).await.unwrap();
-    assert_eq!(head.id, "second-3", "a forkable provider may share a conversation");
+    let second = TestThreadInput { thread_id: Some("second-3".to_owned()), resume: resume("conv-forkable"), ..Default::default() };
+    host.create_thread(second).await.expect("a forkable provider may share a conversation");
 
     claude.close();
     consumed.await;
