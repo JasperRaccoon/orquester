@@ -654,7 +654,7 @@ async fn caches_warm_on_request_on_a_miss_and_weekly() {
     t.cleanup().await.unwrap();
 }
 
-/// a weekly refresh whose run fails is no warm: cacheWarmedAt keeps the last good one, and it runs again after an hour
+/// a weekly refresh whose run fails is no warm: cacheWarmedAt keeps the last good one, and it runs again after an hour, then after ever longer pauses
 #[rt::test]
 async fn a_failed_refresh_is_no_warm_and_runs_again_after_an_hour() {
     let clock = clock();
@@ -677,10 +677,13 @@ async fn a_failed_refresh_is_no_warm_and_runs_again_after_an_hour() {
     assert_eq!(after(6 * 24 * 60).await, 2);
     assert_eq!(warmed_at(), iso(T0));
     assert_eq!(after(59).await, 2);
-    warmer.complete();
     assert_eq!(after(1).await, 3);
+    assert_eq!(after(60).await, 4);
+    assert_eq!(after(60).await, 4);
+    warmer.complete();
+    assert_eq!(after(60).await, 5);
     assert_eq!(warmed_at(), iso(clock.get()));
-    assert_eq!(after(24 * 60).await, 3);
+    assert_eq!(after(24 * 60).await, 5);
     t.cleanup().await.unwrap();
 }
 

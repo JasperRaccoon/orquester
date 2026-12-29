@@ -72,8 +72,10 @@ const TEARDOWN_BACKOFF_MS = 5 * 60_000;
 const CACHE_REFRESH_MS = 6 * 24 * 60 * 60_000;
 /** A cache miss warms at most once in this long. */
 const CACHE_MISS_WARM_MS = 24 * 60 * 60_000;
-/** A failed automatic warm is retried after this long. */
+/** No automatic warm for this long after the last run was started. */
 const CACHE_RETRY_MS = 60 * 60_000;
+/** A refresh whose run failed is tried again after an hour, then after twice as long each time, at most this (each run is billed). */
+const CACHE_RETRY_MAX_MS = 24 * 60 * 60_000;
 /** How often a running cache warm's state is read. */
 const CACHE_POLL_MS = 20_000;
 /** A cache warm still running after this long is given up on. */
@@ -543,7 +545,10 @@ export class DevicePool {
       const enabled = platform === "android" ? settings.android.enabled : settings.ios.enabled;
       const rents = enabled && settings.pool.placement !== "local-only" && settings.pool.rentWithoutAsking && this.provisioner(platform) !== null;
       const last = parseMs(warmedAt(cache));
-      if (rents && (last === null || now - last >= CACHE_REFRESH_MS)) void this.startCacheRun(warmer, platform, "refresh");
+      const lastRun = parseMs(cache?.lastWarmAt);
+      // The pause grows with the time the runs have been failing since the refresh was due.
+      const pause = last === null || lastRun === null ? CACHE_RETRY_MAX_MS : Math.min(CACHE_RETRY_MAX_MS, lastRun - last - CACHE_REFRESH_MS);
+      if (rents && (last === null || now - last >= CACHE_REFRESH_MS) && (lastRun === null || now - lastRun >= pause)) void this.startCacheRun(warmer, platform, "refresh");
     }
   }
 

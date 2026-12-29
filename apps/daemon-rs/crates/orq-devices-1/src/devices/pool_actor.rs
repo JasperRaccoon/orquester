@@ -57,8 +57,10 @@ const TEARDOWN_BACKOFF_MS: i64 = 5 * 60_000;
 const CACHE_REFRESH_MS: i64 = 6 * 24 * 60 * 60_000;
 /// A cache miss warms at most once in this long.
 const CACHE_MISS_WARM_MS: i64 = 24 * 60 * 60_000;
-/// A failed automatic warm is retried after this long.
+/// No automatic warm for this long after the last run was started.
 const CACHE_RETRY_MS: i64 = 60 * 60_000;
+/// A refresh whose run failed is tried again after an hour, then after twice as long each time, at most this (each run is billed).
+const CACHE_RETRY_MAX_MS: i64 = 24 * 60 * 60_000;
 /// How often a running cache warm's state is read.
 const CACHE_POLL_MS: i64 = 20_000;
 /// A cache warm still running after this long is given up on.
@@ -791,7 +793,10 @@ impl DevicePool {
                 && settings.pool.rent_without_asking
                 && self.provisioner(platform).is_some();
             let last = parse_ms(warmed_at(&cache));
-            if rents && last.is_none_or(|last| now - last >= CACHE_REFRESH_MS) {
+            let last_run = parse_ms(cache.last_warm_at.as_deref());
+            // The pause grows with the time the runs have been failing since the refresh was due.
+            let pause = last.zip(last_run).map_or(CACHE_RETRY_MAX_MS, |(last, run)| CACHE_RETRY_MAX_MS.min(run - last - CACHE_REFRESH_MS));
+            if rents && last.is_none_or(|last| now - last >= CACHE_REFRESH_MS) && last_run.is_none_or(|run| now - run >= pause) {
                 rt::spawn(self.clone().start_cache_run(warmer.clone(), platform, CacheRunTrigger::Refresh)).detach();
             }
         }

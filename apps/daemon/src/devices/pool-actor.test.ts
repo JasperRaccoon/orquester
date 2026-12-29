@@ -531,7 +531,7 @@ test("cache warming: the owner's Warm caches, a cache miss (once a day) and the 
   }
 });
 
-test("a weekly refresh whose run fails is no warm: cacheWarmedAt keeps the last good one, and it runs again after an hour", async () => {
+test("a weekly refresh whose run fails is no warm: cacheWarmedAt keeps the last good one, and it runs again after an hour, then after ever longer pauses", async () => {
   const clock = { now: T0 };
   let dispatched = 0;
   let conclusion = "success";
@@ -555,10 +555,13 @@ test("a weekly refresh whose run fails is no warm: cacheWarmedAt keeps the last 
     assert.equal(await pass(6 * 24 * 60), 2);
     assert.equal(warmedAt(), new Date(T0).toISOString());
     assert.equal(await pass(59), 2);
-    conclusion = "success";
     assert.equal(await pass(1), 3);
+    assert.equal(await pass(60), 4);
+    assert.equal(await pass(60), 4);
+    conclusion = "success";
+    assert.equal(await pass(60), 5);
     assert.equal(warmedAt(), new Date(clock.now).toISOString());
-    assert.equal(await pass(24 * 60), 3);
+    assert.equal(await pass(24 * 60), 5);
   } finally {
     await t.cleanup();
   }

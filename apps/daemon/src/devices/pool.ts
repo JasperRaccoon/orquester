@@ -131,8 +131,9 @@ export function choosePlacement(input: PlacementInput): Placement {
 //   no host could ever free a slot. One waiting on a starting host waits up to HOST_WAIT_SECONDS.
 // Scale down (the only idle teardown of rented hosts): a drained rented host with no lease goes; a
 //   ready rented host idle for `idleTeardownMinutes` goes unless it is one of the platform's
-//   `minWarmHosts` or, without it, the pool would rent one more ahead of demand; one that is not ready (unreachable, needs setup) and has no lease goes after
-//   the same time (it bills either way). Failed hosts are their factory's to clean up.
+//   `minWarmHosts` or, without it, the pool would rent one more ahead of demand; one that is not
+//   ready (unreachable, needs setup) and has no lease goes after the same time (it bills either
+//   way). Failed hosts are their factory's to clean up.
 // Android hosts never run more than {@link ANDROID_HOST_HARD_CAP} devices.
 
 /** No host runs more Android emulators than this (the 17th aborts and may take others down). */
