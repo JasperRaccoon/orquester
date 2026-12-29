@@ -54,6 +54,7 @@ import type { StoredBox } from "@orquester/config";
 import { BrowserError, isRetryableSandboxFailure, type BrowserChrome, type RemoteChromeLauncher } from "../../../browsers.ts";
 import { errorText } from "../../../error-text.ts";
 import type { BoxConnection, BoxHostForward, BoxHub, BoxProcess, BoxRegistry } from "../../contracts.ts";
+import { toBuffer } from "../../../ws-data.ts";
 
 /** What the GUI installer (`remote/gui`) hands back for a box. */
 export interface BoxBrowserRuntime {
@@ -174,8 +175,7 @@ export function connectBoundedTransport(url: string, maxPayload: number): Promis
       close: () => ws.close()
     };
     ws.on("message", (data: WebSocket.RawData) => {
-      const bytes = Buffer.isBuffer(data) ? data : Array.isArray(data) ? Buffer.concat(data) : Buffer.from(data);
-      transport.onmessage?.(bytes.toString("utf8"));
+      transport.onmessage?.(toBuffer(data).toString("utf8"));
     });
     ws.on("close", () => transport.onclose?.());
     ws.once("open", () => resolve(transport));

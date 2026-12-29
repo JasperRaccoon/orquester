@@ -24,6 +24,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 
 import { WebSocket, WebSocketServer, type RawData } from "ws";
 
+import { toBuffer } from "../../../ws-data.ts";
 import { asRecord, parseJson, type VphoneGuestClient } from "./guest-client.ts";
 import { decodeScreenReply, encodeScreenRequest, HostScreenToAvcc, MJPEG_BOUNDARY, mjpegPart } from "./screen-protocol.ts";
 
@@ -473,12 +474,6 @@ function unit(value: unknown): number | null {
 
 function tagged(tag: number, payload: unknown): Buffer {
   return Buffer.concat([Buffer.from([tag]), Buffer.from(JSON.stringify(payload), "utf8")]);
-}
-
-function toBuffer(data: RawData): Buffer {
-  if (Buffer.isBuffer(data)) return data;
-  if (Array.isArray(data)) return Buffer.concat(data);
-  return Buffer.from(data);
 }
 
 function waitFor(emitter: ServerResponse, event: "drain", signal: AbortSignal): Promise<void> {

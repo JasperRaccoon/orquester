@@ -34,6 +34,7 @@ import { isolatedDeviceBox } from "./local-namespace.ts";
 import { createHubProxy } from "../../hub-proxy.ts";
 import { FakeHostFactory, startTestDeviceService, type TestDeviceService } from "../../testing.ts";
 import { registerDeviceWsRoutes } from "../../ws-routes.ts";
+import { toBuffer } from "../../../ws-data.ts";
 import { BoxAndroidHost } from "./android-host.ts";
 
 const execFile = promisify(execFileCb);
@@ -111,7 +112,7 @@ interface Tally {
 function tallyMessage(tally: Tally, data: RawData, isBinary: boolean, openedAt: number): void {
   tally.messages += 1;
   tally.firstMessageMs ??= Date.now() - openedAt;
-  const buffer = Buffer.isBuffer(data) ? data : Array.isArray(data) ? Buffer.concat(data) : Buffer.from(data);
+  const buffer = toBuffer(data);
   if (!isBinary) {
     if (tally.text.length < 5) tally.text.push(buffer.toString("utf8").slice(0, 200));
     return;

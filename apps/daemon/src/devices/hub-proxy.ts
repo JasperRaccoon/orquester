@@ -33,6 +33,7 @@ import type { Readable } from "node:stream";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { WebSocket, type RawData } from "ws";
 
+import { toBuffer } from "../ws-data.ts";
 import { FORWARDED_REQUEST_HEADERS, FORWARDED_RESPONSE_HEADERS, hubDeviceOf, isResetVideoText, matchHubHttpRoute, matchHubWsRoute, TOKEN_SUBPROTOCOL } from "./direct/hub-paths.mjs";
 import { repeatStillFrame } from "./mjpeg-still-frame.ts";
 
@@ -86,12 +87,6 @@ const UPSTREAM_OPEN_TIMEOUT_MS = 10_000;
 
 function isResetVideo(data: RawData): boolean {
   return isResetVideoText(toBuffer(data).toString("utf8"));
-}
-
-function toBuffer(data: RawData): Buffer {
-  if (Buffer.isBuffer(data)) return data;
-  if (Array.isArray(data)) return Buffer.concat(data);
-  return Buffer.from(data);
 }
 
 /** What the client sends upstream: allowlisted headers, the hub's Origin when one was sent, the hub's bearer. */

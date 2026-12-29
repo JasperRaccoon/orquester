@@ -17,8 +17,9 @@
 import { type Socket, createConnection } from "node:net";
 import type { Duplex } from "node:stream";
 import type { FastifyInstance } from "fastify";
-import { WebSocket } from "ws";
+import { type RawData, WebSocket } from "ws";
 import type { DesktopAudioStateMessage } from "@orquester/api";
+import { toBuffer, tokenOf } from "../ws-data.ts";
 import { desktopAudioState, type DesktopAudioHub, type DesktopAudioSink, type DesktopAudioSpawn } from "./audio.ts";
 import { filterVoxlClientText } from "./voxl.ts";
 import type { VoxlLease } from "./voxl-streams.ts";
@@ -51,14 +52,6 @@ const PENDING_MAX_BYTES = 8 * 1024 * 1024;
 const PENDING_MAX_MSGS = 512;
 const NOT_RUNNING = "desktop not running";
 
-type RawData = Buffer | ArrayBuffer | Buffer[];
-
-function toBuffer(data: RawData): Buffer {
-  if (Buffer.isBuffer(data)) return data;
-  if (Array.isArray(data)) return Buffer.concat(data);
-  return Buffer.from(data);
-}
-
 function parseControl(data: RawData): Record<string, unknown> | null {
   try {
     const value: unknown = JSON.parse(toBuffer(data).toString("utf8"));
@@ -87,11 +80,6 @@ function relayCloseCode(code: number): number {
   if (code === 1005) return 1000;
   if ((code >= 1000 && code <= 1003) || (code >= 1007 && code <= 1014) || (code >= 3000 && code <= 4999)) return code;
   return 1011;
-}
-
-function tokenOf(query: unknown): string | undefined {
-  const token = (query as { token?: unknown } | undefined)?.token;
-  return typeof token === "string" ? token : undefined;
 }
 
 /** Register the desktop WebSocket routes on a child context (root @fastify/websocket already registered). */

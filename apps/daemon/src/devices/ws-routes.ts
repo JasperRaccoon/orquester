@@ -8,6 +8,7 @@
 import type { FastifyInstance } from "fastify";
 import type { WebSocket } from "ws";
 
+import { tokenOf } from "../ws-data.ts";
 import { hubSearch } from "./http-routes.ts";
 import type { HubProxy } from "./hub-proxy.ts";
 import type { DeviceService } from "./service.ts";
@@ -25,11 +26,6 @@ interface DeviceWsDeps {
 
 /** The WebSocket route (`deviceRoutes.socket`). */
 const DEVICE_WS_ROUTE = "/ws-device/:hostId/*";
-
-function tokenOf(query: unknown): string | undefined {
-  const token = (query as { token?: unknown } | undefined)?.token;
-  return typeof token === "string" ? token : undefined;
-}
 
 /** Register the relay on a child context (root @fastify/websocket already registered). */
 export async function registerDeviceWsRoutes(app: FastifyInstance, deps: DeviceWsDeps): Promise<void> {
