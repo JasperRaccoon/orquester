@@ -4,7 +4,7 @@
 //! `<AGENT_DEVICE_STATE_DIR>/daemon.json` (0600: port and token); this writes the `--config` file (0600, `daemonBaseUrl` +
 //! `daemonAuthToken`) the agent-device runner passes on every call, so the token never appears in argv. A restarted daemon reuses a
 //! healthy agent-device daemon; a dead one is started again on the next check.
-use super::exec::{ExecFn, ExecOptions, last_line};
+use super::exec::{ExecFn, ExecOptions, failure};
 use super::executor::{DeviceExecutor, local_executor};
 use rt::abort::AbortSignal;
 use rt::console::Logger;
@@ -165,11 +165,7 @@ impl AgentDeviceDaemon {
             self.deps.logger.info(&ready);
             return Ok(());
         }
-        let mut why = last_line(&result);
-        if why.is_empty() {
-            why = format!("exit {}", result.exit_code);
-        }
-        Err(self.failed(format!("agent-device did not start: {why}")))
+        Err(self.failed(format!("agent-device did not start: {}", failure(&result))))
     }
 
     async fn publish(&self, endpoint: AgentDeviceEndpoint) -> rt::Result<()> {
