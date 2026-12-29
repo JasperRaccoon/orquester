@@ -2221,10 +2221,9 @@ async fn request_asked_during_the_gap_is_shown() {
     let session_id = session.session_id();
     send(&session, "run it").await;
     harness.fake.sessions.borrow_mut().insert("ses_born".to_owned(), json!({ "id": "ses_born", "directory": "/repo", "parentID": session_id }));
-    harness.fake.runs(&[&session_id, "ses_born"]);
+    harness.fake.runs(&[&session_id]);
     // A status that says nothing is no idle one.
-    let statuses = json!({ (session_id.as_str()): { "type": "busy" }, "ses_born": null });
-    harness.fake.answer_once("GET /session/status", statuses, 200);
+    harness.fake.statuses.borrow_mut().insert("ses_born".to_owned(), Value::Null);
     harness.fake.questions_open.replace(vec![question_ask("que_born", "ses_born")]);
     let open = json!([permission_ask("per_orphan", "ses_idle"), permission_ask("per_gap", &session_id)]);
     let list = harness.fake.hold("GET /permission", move |_| answer(open, 200));

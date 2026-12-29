@@ -23,7 +23,7 @@ use rt::events::Emitter;
 use rt::fetch::{BodyInit, Controller, ReadableStream, RequestInit, Response, ResponseInit, UnderlyingSource, fetch_fn};
 use rt::json::get_str;
 use rt::{Deferred, Error, LocalBoxFuture, Result};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use std::cell::{Cell, RefCell};
 use std::future::Future;
 use std::rc::Rc;
@@ -45,8 +45,8 @@ type Override = Box<dyn FnOnce() -> LocalBoxFuture<'static, Response>>;
 pub struct FakeOpenCode {
     pub requests: RefCell<Vec<RecordedRequest>>,
     pub sessions: RefCell<IndexMap<String, Value>>,
-    /// The sessions the server runs: what `GET /session/status` says busy of.
-    running: RefCell<Vec<String>>,
+    /// What `GET /session/status` answers ([`Self::runs`]).
+    pub statuses: RefCell<Map<String, Value>>,
     pub messages: RefCell<Vec<Value>>,
     pub fork_messages: RefCell<Vec<Value>>,
     /// When set, `POST /session/{id}/fork` forks like the real server (fixtures README observations 17 and 10): the new session holds the source's
@@ -139,7 +139,7 @@ impl FakeOpenCode {
                 self.sessions.borrow_mut().insert(id, record.clone());
                 answer(record, 200)
             }
-            (_, "/session/status") => answer(self.running.borrow().iter().map(|id| (id.clone(), json!({ "type": "busy" }))).collect(), 200),
+            (_, "/session/status") => answer(self.statuses.borrow().clone().into(), 200),
             (_, "/command") => answer(self.commands.borrow().clone().into(), 200),
             (_, "/permission") => answer(self.permissions_open.borrow().clone().into(), 200),
             (_, "/question") => answer(self.questions_open.borrow().clone().into(), 200),
@@ -206,7 +206,7 @@ impl FakeOpenCode {
 
     /// The server runs these sessions and no other.
     pub fn runs(&self, sessions: &[&str]) {
-        self.running.replace(sessions.iter().map(|id| (*id).to_owned()).collect());
+        self.statuses.replace(sessions.iter().map(|id| ((*id).to_owned(), json!({ "type": "busy" }))).collect());
     }
 
     pub fn has_child(&self, id: &str) {
