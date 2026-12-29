@@ -651,19 +651,22 @@ test("overlapping mutations are all on disk, in their final state", async (t) =>
     Array.from({ length: 25 }, (_, i) => service.create({ title: `P${i}`, body: "B", projectPath: null }))
   );
   await Promise.all(created.slice(0, 10).map((p) => service.markUsed(p.id)));
-  // Keep the first deletion's atomic rename pending while later deletions queue.
-  // Synchronous OS calls below let a single event-loop drain finish all work
-  // that is not blocked on the library's write chain.
-  for (const method of ["realpath", "stat", "mkdir", "writeFile", "chmod"] as const) {
+  // Keep the first deletion's atomic rename pending while later deletions queue. The steps before
+  // a write opens its temporary file are synchronous here, so one event-loop drain takes every
+  // deletion that does not wait for the library's write chain up to its open.
+  for (const method of ["realpath", "stat", "mkdir"] as const) {
     const original = fsPromises[method];
     t.mock.method(fsPromises, method, async (...args: unknown[]) => {
-      const path = args[0];
-      if (path === s.file || path === dirname(s.file) || (typeof path === "string" && path.startsWith(`${s.file}.`))) {
-        return Reflect.apply(fs[`${method}Sync`], fs, args);
-      }
+      if (args[0] === s.file || args[0] === dirname(s.file)) return Reflect.apply(fs[`${method}Sync`], fs, args);
       return Reflect.apply(original, fsPromises, args);
     });
   }
+  let opened = 0;
+  const originalOpen = fsPromises.open;
+  t.mock.method(fsPromises, "open", (...args: Parameters<typeof originalOpen>) => {
+    if (String(args[0]).startsWith(`${s.file}.`)) opened += 1;
+    return originalOpen(...args);
+  });
   let entered!: () => void;
   let release!: () => void;
   const pendingRename = new Promise<void>((resolve) => { entered = resolve; });
@@ -677,15 +680,17 @@ test("overlapping mutations are all on disk, in their final state", async (t) =>
       entered();
       await released;
     }
-    fs.renameSync(from, to);
+    return originalRename(from, to);
   });
   syncBuiltinESMExports();
   t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
   const deleted = Promise.all(created.slice(20).map((p) => service.delete(p.id)));
   await pendingRename;
   await drain();
+  const writing = opened;
   release();
   await deleted;
+  assert.equal(writing, 1, "a deletion was written beside the earlier write");
 
   const reloaded = s.service();
   await reloaded.load();
