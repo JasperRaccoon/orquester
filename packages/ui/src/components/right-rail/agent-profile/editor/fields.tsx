@@ -18,9 +18,9 @@ import type { ProfileFieldSpec } from "@orquester/api";
 import { cn } from "../../../../lib/cn";
 import { Badge } from "../../../ui/badge";
 import { Button } from "../../../ui/button";
-import { Glide } from "../../../ui/glide";
 import { IconButton } from "../../../ui/icon-button";
 import { Input, Select, Textarea } from "../../../ui/input";
+import { Segmented as UiSegmented, type SegmentedProps } from "../../../ui/segmented";
 import { describedBy, Field, FIELD_LABEL, SwitchRow } from "../../form";
 import { RailUnfold } from "../../primitives";
 import { useEditorWide, useTouch } from "./env";
@@ -104,58 +104,25 @@ export const SelectInput: React.FC<{
 // Segmented
 // ---------------------------------------------------------------------------
 
-export interface SegmentOption<T extends string> {
-  id: T;
-  label: string;
-  /** Used when the editor is narrow ("Copy" for "Copy from agent"). */
-  shortLabel?: string;
-}
-
-/** The app's segmented switch (the choice glides), finger-sized on a phone and never wider than the editor. */
+/** The app's segmented switch, finger-sized on a phone, with the options' short labels in a narrow editor. */
 export function Segmented<T extends string>({
-  label,
   options,
-  value,
-  onChange
-}: {
-  label: string;
-  options: readonly SegmentOption<T>[];
-  value: T;
-  onChange: (value: T) => void;
+  ...props
+}: Pick<SegmentedProps<T>, "label" | "value" | "onChange"> & {
+  /** `shortLabel` is used when the editor is narrow ("Copy" for "Copy from agent"). */
+  options: readonly { value: T; label: string; shortLabel?: string }[];
 }): React.ReactElement {
   const touch = useTouch();
   const wide = useEditorWide();
   return (
-    <div
-      role="group"
-      aria-label={label}
-      className="relative flex min-w-0 items-center gap-0.5 rounded-lg bg-neutral-800/50 p-0.5"
-    >
-      <Glide active={value} className="bg-neutral-700/80 shadow-sm [[data-mode=light]_&]:bg-neutral-950" />
-      {options.map((option) => {
-        const active = option.id === value;
-        const text = !wide && option.shortLabel ? option.shortLabel : option.label;
-        return (
-          <button
-            key={option.id}
-            type="button"
-            aria-pressed={active}
-            aria-label={text === option.label ? undefined : option.label}
-            data-glide={active ? "" : undefined}
-            title={text === option.label ? undefined : option.label}
-            onClick={() => onChange(option.id)}
-            className={cn(
-              "relative min-w-0 flex-1 truncate rounded-md px-1.5 font-medium transition-colors duration-150",
-              FOCUS_RING,
-              touch ? "h-10 text-sm" : "h-7 text-ui coarse:h-10",
-              active ? "text-neutral-50" : "text-neutral-400 can-hover:hover:text-neutral-200"
-            )}
-          >
-            {text}
-          </button>
-        );
-      })}
-    </div>
+    <UiSegmented
+      {...props}
+      fill
+      options={options.map(({ value, label, shortLabel }) =>
+        wide || !shortLabel || shortLabel === label ? { value, label } : { value, label: shortLabel, name: label }
+      )}
+      className={cn("[&>button]:px-1.5 coarse:[&>button]:h-10", touch && "[&>button]:h-10 [&>button]:text-sm")}
+    />
   );
 }
 

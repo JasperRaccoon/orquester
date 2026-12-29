@@ -66,7 +66,7 @@ const SourceSwitcher: React.FC<{ value: MarkdownSource; onChange: (source: Markd
   <Segmented
     label="Source"
     options={MARKDOWN_SOURCES.map((source) => ({
-      id: source.id,
+      value: source.id,
       label: source.label,
       shortLabel: source.id === "copy" ? "Copy" : source.id === "git" ? "Git" : undefined
     }))}

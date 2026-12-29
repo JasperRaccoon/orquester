@@ -944,8 +944,8 @@ const PluginBody: React.FC = () => {
             setSelected(null);
           }}
           options={[
-            { id: "marketplace", label: "From a marketplace", shortLabel: "Marketplace" },
-            { id: "global", label: "Installed in Global", shortLabel: "Installed" }
+            { value: "marketplace", label: "From a marketplace", shortLabel: "Marketplace" },
+            { value: "global", label: "Installed in Global", shortLabel: "Installed" }
           ]}
         />
       )}

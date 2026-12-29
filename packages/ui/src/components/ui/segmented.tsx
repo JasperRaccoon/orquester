@@ -6,6 +6,8 @@ import { useTooltip } from "./tooltip";
 export interface SegmentedOption<T extends string> {
   value: T;
   label: React.ReactNode;
+  /** The full name of an abbreviated label: its accessible name and tooltip. */
+  name?: string;
   icon?: React.ReactNode;
   /** Show only the icon; the label, a plain string here, becomes the name and the tooltip. */
   iconOnly?: boolean;
@@ -72,7 +74,7 @@ const SegmentedButton: React.FC<{
   grow: string | undefined;
   onSelect: () => void;
 }> = ({ option, active, size, grow, onSelect }) => {
-  const name = option.iconOnly && typeof option.label === "string" ? option.label : "";
+  const name = option.name ?? (option.iconOnly && typeof option.label === "string" ? option.label : "");
   const help = option.title ?? name;
   const { hovered, handlers, tip } = useTooltip<HTMLButtonElement>({ label: help });
   return (

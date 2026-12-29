@@ -57,10 +57,10 @@ export const MarketplaceEditor: React.FC = () => {
   );
 };
 
-const SOURCE_OPTIONS: { id: MarketplaceSourceType; label: string; shortLabel?: string }[] = [
-  { id: "github", label: "GitHub" },
-  { id: "git", label: "Git URL", shortLabel: "Git" },
-  { id: "path", label: "Local path", shortLabel: "Path" }
+const SOURCE_OPTIONS: { value: MarketplaceSourceType; label: string; shortLabel?: string }[] = [
+  { value: "github", label: "GitHub" },
+  { value: "git", label: "Git URL", shortLabel: "Git" },
+  { value: "path", label: "Local path", shortLabel: "Path" }
 ];
 
 /** Where the marketplace comes from: the one field each source type asks for. */

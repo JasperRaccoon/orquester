@@ -243,7 +243,7 @@ export const McpFormView: React.FC<McpFormViewProps> = ({
           <Segmented
             label="Transport"
             options={transports.map((transport) => ({
-              id: transport,
+              value: transport,
               label: TRANSPORT_LABELS[transport] ?? transport,
               shortLabel: TRANSPORT_SHORT[transport]
             }))}
