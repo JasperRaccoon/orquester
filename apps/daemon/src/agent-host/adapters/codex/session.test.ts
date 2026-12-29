@@ -11,25 +11,24 @@
 
 import assert from "node:assert/strict";
 import { rmSync } from "node:fs";
-import { EventEmitter, once } from "node:events";
 import { PassThrough } from "node:stream";
 import { afterEach, describe, it } from "node:test";
 
 import type { GoalUpdatedPayload, RuntimeEvent, UserInputRequestedPayload } from "@orquester/api/agent-chat";
 
+import { resolutionsOf } from "../../ingestion/test-harness.ts";
 import type { ChildExitReason, ProviderChild } from "../../support/spawn.ts";
 import type { CodexProtocol } from "./_generated/index.ts";
-import { AsyncEventQueue } from "./event-queue.ts";
 import { createCodexAdapter } from "./index.ts";
-import { CodexSession, type CodexSessionOptions, type CodexBoxLaunch } from "./session.ts";
+import type { CodexBoxLaunch, CodexSession, CodexSessionOptions } from "./session.ts";
 import { CodexTransportClosedError } from "./protocol.ts";
+import { codexSessionRig, type CodexSessionRig } from "./session-testing.ts";
 import {
   EventCollector,
   buildGreenGoal,
   codexTurn,
   createFakeContext,
   writeMockCodexServer,
-  type MockConfig,
   type MockParentAskEnd,
   type MockTurnScript
 } from "./testing.ts";
@@ -46,100 +45,9 @@ afterEach(async () => {
   }
 });
 
-interface Rig {
-  session: CodexSession;
-  events: EventCollector;
-  received: () => ReturnType<ReturnType<typeof writeMockCodexServer>["received"]>;
-  notify(method: string, params: unknown): Promise<void>;
-  waitForSent(method: string): Promise<void>;
-  waitForWire(predicate: () => boolean): Promise<void>;
-  stop(): Promise<void>;
-  closed: () => boolean;
-  logs: ReturnType<typeof createFakeContext>["logs"];
-  /** Every frame the session logged, both directions, in the order it read or wrote them. */
-  rawFrames: ReturnType<typeof createFakeContext>["rawFrames"];
-}
-
-function rig(
-  mock: Omit<MockConfig, "logPath"> & { bin?: string },
-  overrides: Partial<CodexSessionOptions> = {}
-): Rig {
-  const server =
-    mock.bin !== undefined
-      ? { bin: mock.bin, dir: null as string | null, received: () => [], notify: () => {} }
-      : writeMockCodexServer(mock);
-  if (server.dir !== null && server.dir !== undefined) {
-    const dir = server.dir;
-    cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
-  }
-
-  const { context, logs, rawFrames } = createFakeContext();
-  const wire = new EventEmitter();
-  const logRawFrame = context.logRawFrame;
-  context.logRawFrame = (threadId, frame) => {
-    logRawFrame(threadId, frame);
-    wire.emit("frame");
-  };
-  const queue = new AsyncEventQueue<RuntimeEvent>();
-  const events = new EventCollector(queue, () => wire.emit("frame"));
-  let closed = false;
-  let seq = 0;
-
-  const session = new CodexSession({
-    context,
-    threadId: "thread-1",
-    cwd: process.cwd(),
-    bin: server.bin,
-    env: { PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? "/tmp" },
-    runtimeMode: "approval-required",
-    modelSelection: { model: "gpt-5.5" },
-    emit: (draft) => {
-      queue.push({
-        ...draft,
-        eventId: `ev-${++seq}`,
-        threadId: "thread-1",
-        createdAt: "2026-09-21T00:00:00.000Z"
-      } as RuntimeEvent);
-    },
-    onClosed: () => {
-      closed = true;
-    },
-    ...overrides
-  });
-
-  let stopped = false;
-  const stop = async (): Promise<void> => {
-    if (stopped) {
-      return;
-    }
-    stopped = true;
-    await session.stop();
-    queue.close();
-  };
-  cleanups.push(stop);
-  const waitForWire = async (predicate: () => boolean): Promise<void> => {
-    while (!predicate()) await once(wire, "frame");
-  };
-
-  return {
-    session,
-    events,
-    received: () => server.received(),
-    waitForWire,
-    waitForSent: (method) => waitForWire(() => rawFrames.some(({ frame }) => {
-      const logged = frame as { direction: string; frame: { method?: string } };
-      return logged.direction === "send" && logged.frame.method === method;
-    })),
-    notify: async (method, params) => {
-      server.notify(method, params);
-      await session.readThread();
-    },
-    stop,
-    closed: () => closed,
-    logs,
-    rawFrames
-  };
-}
+type Rig = CodexSessionRig;
+const rig = (mock: Parameters<typeof codexSessionRig>[1], overrides?: Partial<CodexSessionOptions>): Rig =>
+  codexSessionRig(cleanups, mock, overrides);
 
 function sentFrames(
   received: ReturnType<Rig["received"]>,
@@ -1130,15 +1038,6 @@ describe("codex session — a collab child's own calls", () => {
 // A card nobody answers: shared by the two blocks below
 // ---------------------------------------------------------------------------
 
-/** Every resolution the session emitted for one request, answered or not. */
-function resolutionsOf(r: Rig, requestId: string | undefined): RuntimeEvent[] {
-  return r.events.events.filter(
-    (event) =>
-      (event.type === "request.resolved" || event.type === "user-input.resolved") &&
-      event.requestId === requestId
-  );
-}
-
 /** The parent's or a child's card, whichever kind the turn asks. */
 function openedCard(r: Rig): Promise<RuntimeEvent> {
   return r.events.waitFor(
@@ -1228,13 +1127,13 @@ describe("codex session — a collab child's open cards end with the child", () 
       // resolved the request itself.
       await wireBarrier(r);
       await wireBarrier(r);
-      assert.equal(resolutionsOf(r, opened.requestId).length, 1);
+      assert.equal(resolutionsOf(r.events.events, opened.requestId).length, 1);
       assert.deepEqual(answersTo(r, opened.providerRefs?.providerRequestId), []);
 
       // An answer that comes after it changes nothing.
       r.session.respondToApproval(opened.requestId!, "accept");
       await wireBarrier(r);
-      assert.equal(resolutionsOf(r, opened.requestId).length, 1);
+      assert.equal(resolutionsOf(r.events.events, opened.requestId).length, 1);
       assert.deepEqual(answersTo(r, opened.providerRefs?.providerRequestId), []);
     });
   }
@@ -1268,12 +1167,12 @@ describe("codex session — a collab child's open cards end with the child", () 
 
     await wireBarrier(r);
     await wireBarrier(r);
-    assert.equal(resolutionsOf(r, asked.requestId).length, 1);
+    assert.equal(resolutionsOf(r.events.events, asked.requestId).length, 1);
     assert.deepEqual(answersTo(r, asked.providerRefs?.providerRequestId), []);
 
     r.session.respondToUserInput(asked.requestId!, { branch: "main" });
     await wireBarrier(r);
-    assert.equal(resolutionsOf(r, asked.requestId).length, 1);
+    assert.equal(resolutionsOf(r.events.events, asked.requestId).length, 1);
     assert.deepEqual(answersTo(r, asked.providerRefs?.providerRequestId), []);
   });
 
@@ -1296,7 +1195,7 @@ describe("codex session — a collab child's open cards end with the child", () 
 
       await wireBarrier(r);
       await wireBarrier(r);
-      assert.equal(resolutionsOf(r, opened.requestId).length, 1);
+      assert.equal(resolutionsOf(r.events.events, opened.requestId).length, 1);
       assert.deepEqual(answersTo(r, opened.providerRefs?.providerRequestId), []);
     });
   }
@@ -1322,11 +1221,11 @@ describe("codex session — a collab child's open cards end with the child", () 
         r.events.events.some((event) => event.type === "task.updated" && event.payload.taskId === "child-1"),
         false
       );
-      assert.equal(resolutionsOf(r, opened.requestId).length, 1);
+      assert.equal(resolutionsOf(r.events.events, opened.requestId).length, 1);
       assert.deepEqual(answersTo(r, opened.providerRefs?.providerRequestId), []);
       await r.notify("turn/completed", { threadId: "child-1", turn: codexTurn("child-1-turn", "interrupted") });
       await wireBarrier(r);
-      assert.equal(resolutionsOf(r, opened.requestId).length, 1, "a later turn end adds no resolution");
+      assert.equal(resolutionsOf(r.events.events, opened.requestId).length, 1, "a later turn end adds no resolution");
       assert.deepEqual(answersTo(r, opened.providerRefs?.providerRequestId), []);
     });
   }
@@ -1348,7 +1247,7 @@ describe("codex session — a collab child's open cards end with the child", () 
       "the child's call"
     );
     await wireBarrier(answered);
-    const answeredResolutions = resolutionsOf(answered, first.requestId);
+    const answeredResolutions = resolutionsOf(answered.events.events, first.requestId);
     assert.equal(answeredResolutions.length, 1);
     assert.deepEqual(answeredResolutions[0]!.payload, {
       requestType: "command_execution_approval",
@@ -1372,14 +1271,14 @@ describe("codex session — a collab child's open cards end with the child", () 
     });
     await r.notify("thread/closed", { threadId: "child-2" });
     await wireBarrier(r);
-    assert.equal(resolutionsOf(r, opened.requestId).length, 0);
+    assert.equal(resolutionsOf(r.events.events, opened.requestId).length, 0);
 
     r.session.respondToApproval(opened.requestId!, "accept");
     await r.events.waitFor(
       (event) => event.type === "task.updated" && event.payload.taskId === "child-1",
       "child-1's turn ran on"
     );
-    assert.equal(resolutionsOf(r, opened.requestId).length, 1);
+    assert.equal(resolutionsOf(r.events.events, opened.requestId).length, 1);
     assert.deepEqual(answersTo(r, opened.providerRefs?.providerRequestId), [{ decision: "accept" }]);
   });
 
@@ -1490,7 +1389,7 @@ describe("codex session — the parent's own card nobody answered", () => {
       await wireBarrier(r);
       await wireBarrier(r);
       assert.equal(sentFrames(r.received(), "turn/interrupt").length, 1, "the watchdog fired");
-      assert.equal(resolutionsOf(r, opened.requestId).length, 1);
+      assert.equal(resolutionsOf(r.events.events, opened.requestId).length, 1);
       assert.deepEqual(answersTo(r, opened.providerRefs?.providerRequestId), []);
     });
 
@@ -1525,7 +1424,7 @@ describe("codex session — the parent's own card nobody answered", () => {
         await wireBarrier(r);
         await wireBarrier(r);
         assert.equal(sentFrames(r.received(), "turn/interrupt").length, 1, "the watchdog fired");
-        assert.equal(resolutionsOf(r, opened.requestId).length, 1, "a later Stop writes nothing more");
+        assert.equal(resolutionsOf(r.events.events, opened.requestId).length, 1, "a later Stop writes nothing more");
         assert.deepEqual(answersTo(r, opened.providerRefs?.providerRequestId), [], "and sends nothing");
       });
     }
@@ -1561,7 +1460,7 @@ describe("codex session — the parent's own card nobody answered", () => {
       turn: codexTurn(turn.turnId, "interrupted")
     });
     await wireBarrier(r);
-    assert.equal(resolutionsOf(r, opened.requestId).length, 0, "the turn's end is not its end");
+    assert.equal(resolutionsOf(r.events.events, opened.requestId).length, 0, "the turn's end is not its end");
 
     await r.notify("thread/closed", { threadId: parentThreadId });
     const resolved = await r.events.waitForType("request.resolved");
@@ -1748,7 +1647,7 @@ describe("codex session — a card nobody answered, closed by the session's own 
       const { r, opened } = await parked(item);
       await r.session.interruptTurn();
       await settledCard(r, opened);
-      const rows = resolutionsOf(r, opened.requestId);
+      const rows = resolutionsOf(r.events.events, opened.requestId);
       assert.equal(rows.length, 1, "one closing row");
       assert.deepEqual(rows[0]!.payload, WITHDRAWN[item], "nobody answered it");
       assert.equal(rows[0]!.turnId, opened.turnId, "on the turn the card was opened with");
@@ -1759,13 +1658,13 @@ describe("codex session — a card nobody answered, closed by the session's own 
         "the server's request is still answered before the interrupt"
       );
       await r.stop();
-      assert.equal(resolutionsOf(r, opened.requestId).length, 1, "a later Stop writes nothing more");
+      assert.equal(resolutionsOf(r.events.events, opened.requestId).length, 1, "a later Stop writes nothing more");
     });
 
     it(`a crash withdraws a parked ${item}: one row, on its own stamps, before session.exited`, async () => {
       const { r, opened } = await parked(item, ["exit"]);
       await r.events.waitForType("session.exited");
-      const rows = resolutionsOf(r, opened.requestId);
+      const rows = resolutionsOf(r.events.events, opened.requestId);
       assert.equal(rows.length, 1, "one closing row");
       assert.deepEqual(rows[0]!.payload, WITHDRAWN[item], "nobody answered it");
       assert.equal(rows[0]!.turnId, opened.turnId, "on the turn the card was opened with");
@@ -1786,7 +1685,7 @@ describe("codex session — a card nobody answered, closed by the session's own 
     const { r, opened } = await parked("approval");
     r.session.respondToApproval(opened.requestId!, "cancel");
     await r.events.waitForType("turn.completed");
-    const rows = resolutionsOf(r, opened.requestId);
+    const rows = resolutionsOf(r.events.events, opened.requestId);
     assert.equal(rows.length, 1);
     assert.deepEqual(rows[0]!.payload, { requestType: "command_execution_approval", decision: "cancel" });
     assert.equal(rows[0]!.turnId, opened.turnId);

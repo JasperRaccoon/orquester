@@ -5,17 +5,16 @@
 use crate::support::{assert_matches_re, cwd, model, payload};
 use async_trait::async_trait;
 use orq_adapter_codex_3::agent_host::adapters::codex::protocol::CodexTransportClosedError;
-use orq_adapter_codex_4::agent_host::adapters::codex::normalise::RuntimeEventDraft;
 use orq_adapter_codex_5::agent_host::adapters::codex::session::{
-    CodexBoxHost, CodexBoxLaunch, CodexInterruptOptions, CodexSendTurnInput, CodexSession, CodexSessionOptions,
+    CodexBoxHost, CodexBoxLaunch, CodexInterruptOptions, CodexSendTurnInput, CodexSessionOptions,
 };
 use orq_adapter_codex_6::agent_host::adapters::codex::create_codex_adapter;
-use orq_adapter_codex_6::agent_host::adapters::codex::event_queue::AsyncEventQueue;
+use orq_adapter_codex_7::agent_host::adapters::codex::session_testing::{CodexSessionRig, codex_session_rig};
 use orq_adapter_codex_7::agent_host::adapters::codex::testing::{
-    EventCollector, FakeLog, MockChildApprovalTurn, MockChildAskStep, MockChildItem, MockCodexServer, MockCommandApprovalTurn, MockConfig,
+    EventCollector, MockChildApprovalTurn, MockChildAskStep, MockChildItem, MockCodexServer, MockCommandApprovalTurn, MockConfig,
     MockElicitationTurn, MockExitMidTurn, MockFileChangeApprovalTurn, MockGoal, MockHistoryMode, MockMcpAppContents, MockMcpApps, MockMcpFormTurn, MockParentAskEnd,
     MockParentAskStep, MockParentSettles, MockReceived, MockRpcError, MockSpawnChildTurn, MockTurnScript, MockUserInputOption, MockUserInputTurn,
-    MockAsyncQuestionsTurn, RawFrame, create_fake_context, write_mock_codex_server,
+    MockAsyncQuestionsTurn, create_fake_context, write_mock_codex_server,
 };
 use orq_agent_host_boxes_1::agent_host::adapter::{
     GoalCommandOptions, GoalCommandResult, HostGoalCommand, McpAppReadResourceInput, RefreshSnapshotInput, RollbackTarget, SendTurnInput, SendTurnResult, StartSessionInput,
@@ -32,21 +31,13 @@ use rt::fs::{RmOptions, sync};
 use rt::json::to_value;
 use rt::process::SIGTERM;
 use rt::stream::PassThrough;
-use rt::{Deferred, Env, Promise, Result, env, json, str16};
+use rt::{Deferred, Env, Promise, Result, json, str16};
 use serde_json::{Map, Value, json};
 use std::cell::{Cell, RefCell};
+use std::ops::Deref;
 use std::rc::Rc;
 
 type Event = Rc<RuntimeEvent>;
-
-/// Resolves at the next frame the session logs or event it emits.
-#[derive(Clone, Default)]
-struct Wire(Rc<RefCell<Deferred<()>>>);
-impl Wire {
-    fn emit(&self) {
-        self.0.replace(Deferred::new()).resolve(());
-    }
-}
 
 /// Removes the mock's temp dir.
 struct ServerDir(MockCodexServer);
@@ -57,24 +48,15 @@ impl Drop for ServerDir {
 }
 
 struct Rig {
-    session: Rc<CodexSession>,
-    events: EventCollector,
+    rig: CodexSessionRig,
     /// `None`: the rig was given a bin of its own.
     server: Option<ServerDir>,
-    wire: Wire,
-    queue: Rc<AsyncEventQueue<RuntimeEvent>>,
-    closed: Rc<Cell<bool>>,
-    logs: Rc<RefCell<Vec<FakeLog>>>,
-    /// Every frame the session logged, both directions, in the order it read or wrote them.
-    raw_frames: Rc<RefCell<Vec<RawFrame>>>,
 }
-
-fn stamped(thread_id: &'static str, queue: &Rc<AsyncEventQueue<RuntimeEvent>>) -> Rc<dyn Fn(RuntimeEventDraft)> {
-    let (queue, seq) = (queue.clone(), Cell::new(0));
-    Rc::new(move |draft| {
-        seq.set(seq.get() + 1);
-        queue.push(draft.stamp(format!("ev-{}", seq.get()), thread_id.to_owned(), "2026-09-21T00:00:00.000Z".to_owned()));
-    })
+impl Deref for Rig {
+    type Target = CodexSessionRig;
+    fn deref(&self) -> &CodexSessionRig {
+        &self.rig
+    }
 }
 
 fn rig(mock: MockConfig) -> Rig {
@@ -82,55 +64,13 @@ fn rig(mock: MockConfig) -> Rig {
 }
 
 fn rig_with(mock: MockConfig, overrides: impl FnOnce(&mut CodexSessionOptions)) -> Rig {
-    rig_on(Ok(ServerDir(write_mock_codex_server(mock).unwrap())), overrides)
+    let server = ServerDir(write_mock_codex_server(mock).unwrap());
+    Rig { rig: codex_session_rig(&server.0.bin, None, overrides), server: Some(server) }
 }
 
-/// A rig over the mock, or over a bin of the test's own.
-fn rig_on(server: std::result::Result<ServerDir, &str>, overrides: impl FnOnce(&mut CodexSessionOptions)) -> Rig {
-    let mut fake = create_fake_context(|_| {});
-    let wire = Wire::default();
-    let (log_raw_frame, on_frame) = (fake.context.log_raw_frame.clone(), wire.clone());
-    fake.context.log_raw_frame = Rc::new(move |thread_id, frame| {
-        log_raw_frame(thread_id, frame);
-        on_frame.emit();
-    });
-    let queue: Rc<AsyncEventQueue<RuntimeEvent>> = Rc::default();
-    let on_event = wire.clone();
-    let events = EventCollector::new(queue.clone(), Some(Rc::new(move || on_event.emit())));
-    let closed = Rc::new(Cell::new(false));
-    let on_closed = closed.clone();
-    let bin = match &server {
-        Ok(server) => server.0.bin.clone(),
-        Err(bin) => (*bin).to_owned(),
-    };
-    let mut options = CodexSessionOptions {
-        context: fake.context.clone(),
-        thread_id: "thread-1".to_owned(),
-        cwd: cwd(),
-        codex_home: None,
-        bin,
-        env: Env::from([
-            ("PATH".to_owned(), env::get("PATH").unwrap_or_default()),
-            ("HOME".to_owned(), env::get("HOME").unwrap_or_else(|| "/tmp".to_owned())),
-        ]),
-        runtime_mode: RuntimeMode::ApprovalRequired,
-        model_selection: model("gpt-5.5"),
-        auto_compact: None,
-        resume_cursor: None,
-        require_resume: false,
-        known_goal: None,
-        carry_goal: false,
-        emit: stamped("thread-1", &queue),
-        on_closed: Rc::new(move |_| on_closed.set(true)),
-        session_tools: None,
-        denied_mcp_servers: vec![],
-        app_context: None,
-        mcp_app_snapshots: None,
-        profile: None,
-        box_: None,
-    };
-    overrides(&mut options);
-    Rig { session: CodexSession::new(options), events, server: server.ok(), wire, queue, closed, logs: fake.logs, raw_frames: fake.raw_frames }
+/// A rig over a bin of the test's own.
+fn rig_on(bin: &str, overrides: impl FnOnce(&mut CodexSessionOptions)) -> Rig {
+    Rig { rig: codex_session_rig(bin, None, overrides), server: None }
 }
 
 impl Rig {
@@ -183,15 +123,6 @@ impl Rig {
     /// wrote before it is in the log, and every earlier provider frame has been read and its events emitted.
     async fn barrier(&self) {
         self.session.read_thread().await.unwrap();
-    }
-    async fn wait_for_wire(&self, predicate: impl Fn() -> bool) {
-        loop {
-            let next = self.wire.0.borrow().promise();
-            if predicate() {
-                return;
-            }
-            next.await;
-        }
     }
     /// Whether the session logged a sent frame `matches` accepts.
     fn logged_send(&self, matches: impl Fn(&Value) -> bool) -> bool {
@@ -259,10 +190,6 @@ impl Rig {
     /// The `task.completed { status: "stopped" }` of the child.
     async fn child_stopped(&self) -> Event {
         self.wait(|event| of_task(event, T::TaskCompleted, "child-1") && payload(event)["status"] == "stopped", "the child's task stopped").await
-    }
-    async fn stop(&self) {
-        self.session.stop().await;
-        self.queue.close();
     }
 
     // Goals
@@ -1670,7 +1597,7 @@ async fn the_user_s_own_cancel_is_an_answer_its_normal_row_never_withdrawn() {
 /// a missing binary is an outcome, not an exception that hides the cause
 #[rt::test]
 async fn a_missing_binary_is_an_outcome_not_an_exception_that_hides_the_cause() {
-    let r = rig_on(Err("/nonexistent/codex-binary"), |_| {});
+    let r = rig_on("/nonexistent/codex-binary", |_| {});
     r.session.start().await.unwrap_err();
     let exited = payload(&*r.wait_type(T::SessionExited).await);
     assert_eq!(exited["exitKind"], "error");
@@ -1723,7 +1650,7 @@ async fn a_child_that_never_answers_initialize_is_killed_by_the_deadline() {
         }),
     });
     let launch = CodexBoxLaunch { launch: Rc::new(ScriptedBox(child.clone())), env_unset: vec![], host_codex_home: None };
-    let r = rig_on(Err("/mock/codex"), |options| options.box_ = Some(launch));
+    let r = rig_on("/mock/codex", |options| options.box_ = Some(launch));
     mock_timers();
     let outcome = r.session.start();
     r.wait_for_sent("initialize").await;

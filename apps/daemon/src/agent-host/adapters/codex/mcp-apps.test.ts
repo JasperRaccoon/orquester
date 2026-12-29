@@ -9,14 +9,13 @@
  */
 
 import assert from "node:assert/strict";
-import { rmSync } from "node:fs";
 import { afterEach, describe, it } from "node:test";
 
 import { mcpAppReferenceOfActivityPayload, type RuntimeEvent } from "@orquester/api/agent-chat";
 
-import { AsyncEventQueue } from "./event-queue.ts";
-import { CodexSession, type CodexSessionOptions } from "./session.ts";
-import { EventCollector, agentMessageItem, createFakeContext, writeMockCodexServer, type MockConfig } from "./testing.ts";
+import type { CodexSession, CodexSessionOptions } from "./session.ts";
+import { codexSessionRig } from "./session-testing.ts";
+import { agentMessageItem } from "./testing.ts";
 
 const cleanups: (() => void | Promise<void>)[] = [];
 afterEach(async () => {
@@ -26,55 +25,8 @@ afterEach(async () => {
 const STORED_ID = "thread_1-0f8fad5b-d9cb-469f-a165-70867728950e-html";
 const APP_HTML = "<!doctype html><h1>widget</h1>";
 
-function rig(mock: Omit<MockConfig, "logPath">, overrides: Partial<CodexSessionOptions> = {}) {
-  const server = writeMockCodexServer(mock);
-  cleanups.push(() => rmSync(server.dir, { recursive: true, force: true }));
-  const stored: Array<{ threadId: string; name: string; mimeType: string; bytes: string }> = [];
-  const { context, logs } = createFakeContext({
-    storeAttachment: async (threadId, input) => {
-      stored.push({ threadId, ...input });
-      return STORED_ID;
-    }
-  });
-  const queue = new AsyncEventQueue<RuntimeEvent>();
-  const events = new EventCollector(queue);
-  let seq = 0;
-  const session = new CodexSession({
-    context,
-    threadId: "thread-1",
-    cwd: process.cwd(),
-    bin: server.bin,
-    env: { PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? "/tmp" },
-    runtimeMode: "approval-required",
-    modelSelection: { model: "gpt-5.5" },
-    emit: (draft) => {
-      queue.push({ ...draft, eventId: `ev-${++seq}`, threadId: "thread-1", createdAt: "2026-10-14T00:00:00.000Z" } as RuntimeEvent);
-    },
-    onClosed: () => undefined,
-    ...overrides
-  });
-  let stopped = false;
-  const stop = async () => {
-    if (stopped) return;
-    stopped = true;
-    await session.stop();
-    queue.close();
-  };
-  cleanups.push(stop);
-  return {
-    session,
-    events,
-    stored,
-    logs,
-    received: () => server.received(),
-    /** Push a notification; resolves once the session read past it. */
-    notify: async (method: string, params: unknown) => {
-      server.notify(method, params);
-      await session.readThread();
-    },
-    stop
-  };
-}
+const rig = (mock: Parameters<typeof codexSessionRig>[1], overrides?: Partial<CodexSessionOptions>) =>
+  codexSessionRig(cleanups, mock, overrides, STORED_ID);
 
 const appCall = (overrides: Record<string, unknown> = {}) => ({
   type: "mcpToolCall",
