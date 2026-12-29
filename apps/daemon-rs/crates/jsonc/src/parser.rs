@@ -49,13 +49,6 @@ impl Segment {
             Segment::Index(_) => None,
         }
     }
-    /// The index, when this is an array item (`typeof segment === "number"`).
-    pub fn as_index(&self) -> Option<i64> {
-        match self {
-            Segment::Key(_) => None,
-            Segment::Index(index) => Some(*index),
-        }
-    }
 }
 impl From<&str> for Segment {
     fn from(key: &str) -> Self {

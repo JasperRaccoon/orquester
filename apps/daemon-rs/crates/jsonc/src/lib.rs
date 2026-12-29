@@ -1,6 +1,6 @@
 //! Port of `jsonc-parser` 3.3.1 (MIT, Microsoft; see `LICENSE.md`) as far as the daemon uses it: parse and edit JSON with comments.
 //!
-//! - Every `offset`, `length` and column counts UTF-16 units, as in JS: slice the text with `rt::str16`, never with `&text[a..b]`.
+//! - Every `offset` and `length` counts UTF-16 units, as in JS: slice the text with `rt::str16`, never with `&text[a..b]`.
 //!   They are `i64`; an [`Edit`] of a malformed document can have a negative length, and [`apply_edits`] applies it as JS does.
 //! - `undefined` is `None`: no value parsed, no node found, "remove this" for [`modify`].
 //! - Parsed values are `serde_json::Value` as JS would hold them: `1.0` and `1e0` are the integer `1`, integers beyond 2^53 are
