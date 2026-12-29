@@ -19,6 +19,11 @@ pub(super) async fn resolve_within_workspaces(target: &str, root: &str) -> Optio
     None
 }
 
+/// Whether `path` itself is a symlink; false when there is nothing there.
+pub(super) async fn is_symlink(path: &str) -> bool {
+    fs::lstat(path).await.is_ok_and(|entry| entry.is_symbolic_link())
+}
+
 /// The visible directories of `path`, sorted; none when it is missing.
 pub(super) async fn list_directories(path: &str) -> Result<Vec<String>> {
     let entries = match fs::readdir_types(path).await {
