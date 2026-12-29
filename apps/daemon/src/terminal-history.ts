@@ -36,11 +36,6 @@ export class TerminalOutputRing {
 
   constructor(private readonly maxChars = TERMINAL_REPLAY_MAX_CHARS) {}
 
-  /** Retained length in UTF-16 code units. */
-  get length(): number {
-    return this.size;
-  }
-
   append(data: string): void {
     const sanitized = sanitizeTerminalReplayChunk(this.pending, data);
     let visible = sanitized.visibleText;

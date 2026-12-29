@@ -24,7 +24,6 @@ fn keeps_everything_below_the_cap_in_order() {
     let lines: Vec<_> = (0..10).map(|i| format!("line {i}\r\n")).collect();
     lines.iter().for_each(|line| ring.append(line));
     assert_eq!(ring.value(), lines.concat());
-    assert_eq!(ring.length(), ring.value().len());
 }
 
 /// "retains at most the cap and only ever drops from the front"
@@ -36,7 +35,7 @@ fn retains_at_most_the_cap_and_only_drops_from_the_front() {
         let chunk = format!("row {i} {}\n", "x".repeat(i % 37));
         all += &chunk;
         ring.append(&chunk);
-        assert!(ring.length() <= 4096);
+        assert!(str16::len(&ring.value()) <= 4096);
     }
     let value = ring.value();
     assert!(all.ends_with(&value), "the ring is a suffix of the output");
@@ -97,13 +96,13 @@ fn an_unterminated_huge_osc_is_stored() {
 /// "clear empties it"
 #[test]
 fn clear_empties_it() {
-    let mut ring = TerminalOutputRing::new();
+    let mut ring = TerminalOutputRing::with_max_chars(4);
     ring.append("abc");
     ring.clear();
     assert_eq!(ring.value(), "");
-    assert_eq!(ring.length(), 0);
-    ring.append("d");
-    assert_eq!(ring.value(), "d");
+    // The cap counts only what came after.
+    ring.append("defg");
+    assert_eq!(ring.value(), "defg");
 }
 
 // sanitizeTerminalReplayChunk.

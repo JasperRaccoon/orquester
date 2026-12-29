@@ -21,7 +21,6 @@ describe("TerminalOutputRing", () => {
     const ring = new TerminalOutputRing(1024);
     for (let i = 0; i < 10; i += 1) ring.append(`line ${i}\r\n`);
     assert.equal(ring.value(), Array.from({ length: 10 }, (_, i) => `line ${i}\r\n`).join(""));
-    assert.equal(ring.length, ring.value().length);
   });
 
   test("retains at most the cap and only ever drops from the front", () => {
@@ -31,7 +30,7 @@ describe("TerminalOutputRing", () => {
       const chunk = `row ${i} ${"x".repeat(i % 37)}\n`;
       all += chunk;
       ring.append(chunk);
-      assert.ok(ring.length <= 4096);
+      assert.ok(ring.value().length <= 4096);
     }
     const value = ring.value();
     assert.ok(all.endsWith(value), "the ring is a suffix of the output");
@@ -84,13 +83,13 @@ describe("TerminalOutputRing", () => {
   });
 
   test("clear empties it", () => {
-    const ring = new TerminalOutputRing();
+    const ring = new TerminalOutputRing(4);
     ring.append("abc");
     ring.clear();
     assert.equal(ring.value(), "");
-    assert.equal(ring.length, 0);
-    ring.append("d");
-    assert.equal(ring.value(), "d");
+    // The cap counts only what came after.
+    ring.append("defg");
+    assert.equal(ring.value(), "defg");
   });
 });
 
