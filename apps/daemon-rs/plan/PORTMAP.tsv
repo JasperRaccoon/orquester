@@ -707,6 +707,7 @@ apps/daemon/src/agent-host/support/leftover-processes.testing.ts	orq-agent-host-
 apps/daemon/src/agent-host/support/leftover-processes.ts	orq-agent-host-support-2	src/agent_host/support/leftover_processes.rs
 apps/daemon/src/agent-host/support/leftover-work.ts	orq-agent-host-support-2	src/agent_host/support/leftover_work.rs
 apps/daemon/src/agent-host/support/provider-leftovers.ts	orq-agent-host-support-2	src/agent_host/support/provider_leftovers.rs
+apps/daemon/src/agent-host/support/workspace-snapshots.ts	orq-agent-host-support-2	src/agent_host/support/workspace_snapshots.rs
 apps/daemon/src/broadcaster.ts	orq-root-3	src/broadcaster.rs
 apps/daemon/src/git.ts	orq-root-3	src/git.rs
 apps/daemon/src/recent-projects.ts	orq-root-3	src/recent_projects.rs
@@ -1120,6 +1121,7 @@ apps/daemon/src/agent-host/store/binding.ts	orq-agent-host-store-1	src/agent_hos
 apps/daemon/src/agent-host/store/head.ts	orq-agent-host-store-1	src/agent_host/store/head.rs
 apps/daemon/src/agent-host/store/index.ts	orq-agent-host-store-1	src/agent_host/store/mod.rs
 apps/daemon/src/agent-host/store/replay-cursors.ts	orq-agent-host-store-1	src/agent_host/store/replay_cursors.rs
+apps/daemon/src/agent-host/store/testing.ts	orq-agent-host-store-1	src/agent_host/store/store_testing.rs
 apps/daemon/src/agent-host/store/tool-output-cache.ts	orq-agent-host-store-1	src/agent_host/store/tool_output_cache.rs
 apps/daemon/src/agent-host/store/tool-output.ts	orq-agent-host-store-1	src/agent_host/store/tool_output.rs
 apps/daemon/src/agent-host/adapters/grok/fixtures.ts	orq-html-preview-1	src/agent_host/adapters/grok/fixtures.rs
@@ -1426,7 +1428,6 @@ apps/daemon/src/workflows/agent/create.ts	orq-mcp-7	src/workflows/agent/create.r
 apps/daemon/src/workflows/agent/preview.ts	orq-mcp-7	src/workflows/agent/preview.rs
 apps/daemon/src/workflows/triggers/git-events.ts	orq-mcp-7	src/workflows/triggers/git_events.rs
 apps/daemon/src/workflows/triggers/glob.ts	orq-mcp-7	src/workflows/triggers/glob.rs
-apps/daemon/src/workflows/gates/engine-hooks.ts	orq-workflows-gates-1	src/workflows/gates/engine_hooks.rs
 apps/daemon/src/workflows/gates/host.ts	orq-workflows-gates-1	src/workflows/gates/host.rs
 apps/daemon/src/workflows/gates/launcher.ts	orq-workflows-gates-1	src/workflows/gates/launcher.rs
 apps/daemon/src/workflows/gates/parking.ts	orq-workflows-gates-1	src/workflows/gates/parking.rs
@@ -1499,12 +1500,12 @@ apps/daemon/src/agent-host/orchestration/testing/fakes.ts	orq-agent-host-2	src/a
 apps/daemon/src/agent-host/orchestration/testing/harness.ts	orq-agent-host-2	src/agent_host/orchestration/testing/harness.rs
 apps/daemon/src/agent-host/orchestration/testing/index.ts	orq-agent-host-2	src/agent_host/orchestration/testing/mod.rs
 apps/daemon/src/agent-host/orchestration/testing/scripted-adapter.ts	orq-agent-host-2	src/agent_host/orchestration/testing/scripted_adapter.rs
+apps/daemon/src/agent-host/orchestration/testing/thread-events.ts	orq-agent-host-2	tests/part3/common.rs
 apps/daemon/src/agent-host/session-tools/secret-redaction.ts	orq-agent-host-2	src/agent_host/session_tools/secret_redaction.rs
 apps/daemon/src/agent-host/session-tools/testing.ts	orq-agent-host-2	src/agent_host/session_tools/testing.rs
 apps/daemon/src/agent-host/two-hosts.fixture.ts	orq-agent-host-2	src/agent_host/two_hosts_fixture.rs
 apps/daemon/src/workflows/testing/fakes.ts	orq-workflows-testing-1	src/workflows/testing/fakes.rs
 apps/daemon/src/workflows/testing/harness.ts	orq-workflows-testing-1	src/workflows/testing/harness.rs
-apps/daemon/src/workflows/testing/manual-trigger-clock.ts	orq-workflows-testing-1	src/workflows/testing/manual_trigger_clock.rs
 apps/daemon/src/workflows/triggers/clock.ts	orq-workflows-triggers-1	src/workflows/triggers/clock.rs
 apps/daemon/src/workflows/triggers/git-poller.ts	orq-workflows-triggers-1	src/workflows/triggers/git_poller.rs
 apps/daemon/src/workflows/triggers/repo-resolve.ts	orq-workflows-triggers-1	src/workflows/triggers/repo_resolve.rs

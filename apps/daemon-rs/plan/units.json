@@ -1253,7 +1253,8 @@
    "apps/daemon/src/agent-host/support/leftover-processes.testing.ts",
    "apps/daemon/src/agent-host/support/leftover-processes.ts",
    "apps/daemon/src/agent-host/support/leftover-work.ts",
-   "apps/daemon/src/agent-host/support/provider-leftovers.ts"
+   "apps/daemon/src/agent-host/support/provider-leftovers.ts",
+   "apps/daemon/src/agent-host/support/workspace-snapshots.ts"
   ],
   "tests": [
    "apps/daemon/src/agent-host/support/deadline.test.ts",
@@ -2270,6 +2271,7 @@
    "apps/daemon/src/agent-host/store/head.ts",
    "apps/daemon/src/agent-host/store/index.ts",
    "apps/daemon/src/agent-host/store/replay-cursors.ts",
+   "apps/daemon/src/agent-host/store/testing.ts",
    "apps/daemon/src/agent-host/store/tool-output-cache.ts",
    "apps/daemon/src/agent-host/store/tool-output.ts"
   ],
@@ -3139,7 +3141,6 @@
  {
   "name": "orq-workflows-gates-1",
   "files": [
-   "apps/daemon/src/workflows/gates/engine-hooks.ts",
    "apps/daemon/src/workflows/gates/host.ts",
    "apps/daemon/src/workflows/gates/launcher.ts",
    "apps/daemon/src/workflows/gates/parking.ts"
@@ -3325,6 +3326,7 @@
    "apps/daemon/src/agent-host/orchestration/testing/harness.ts",
    "apps/daemon/src/agent-host/orchestration/testing/index.ts",
    "apps/daemon/src/agent-host/orchestration/testing/scripted-adapter.ts",
+   "apps/daemon/src/agent-host/orchestration/testing/thread-events.ts",
    "apps/daemon/src/agent-host/session-tools/secret-redaction.ts",
    "apps/daemon/src/agent-host/session-tools/testing.ts",
    "apps/daemon/src/agent-host/two-hosts.fixture.ts"
@@ -3379,8 +3381,7 @@
   "name": "orq-workflows-testing-1",
   "files": [
    "apps/daemon/src/workflows/testing/fakes.ts",
-   "apps/daemon/src/workflows/testing/harness.ts",
-   "apps/daemon/src/workflows/testing/manual-trigger-clock.ts"
+   "apps/daemon/src/workflows/testing/harness.ts"
   ],
   "tests": [
    "apps/daemon/src/workflows/engine-fixes.test.ts",
