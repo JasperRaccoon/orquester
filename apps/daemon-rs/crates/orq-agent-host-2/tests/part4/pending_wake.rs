@@ -515,7 +515,7 @@ async fn a_teardown_that_stops_a_running_shell_says_so() {
     assert!(re!(r"Fix: revocable auth sessions \(agent\)").test(detail), "{detail}");
 }
 
-// a quiet background shell stays live while it runs (2026-10-23)
+// a pending wake of more tasks than it names
 
 /// "counts a task past the eight it names once, though its end comes as two events"
 #[test]
@@ -540,6 +540,8 @@ fn counts_a_task_past_the_eight_once() {
     let detail = wake_note_detail(&wake, &[], WakeNoteOutcome::Delivered);
     assert!(detail.contains("task t8, and 1 more finished"), "{detail}");
 }
+
+// a quiet background shell stays live while it runs (2026-10-23)
 
 /// "17 silent minutes and a turn of the user's own later, it still holds the drain — and says what it is"
 #[rt::test]
