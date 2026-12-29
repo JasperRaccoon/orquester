@@ -42,6 +42,7 @@ import {
 } from "@orquester/api/agent-chat";
 import type { SessionUploadResponse } from "@orquester/api";
 
+import { isRecord } from "../json-record";
 import type { BinaryBody, StreamHandle, Transporter } from "../transporter";
 import { onWake, scheduleRetry, type PendingRetry } from "../connection/backoff";
 import { joinItemOutputWindows } from "./item-output.logic";
@@ -269,9 +270,6 @@ function transportError(error: unknown, path: string): AgentChatCommandError {
   const message = error instanceof Error ? error.message : `${path} failed`;
   return new AgentChatCommandError(0, "HOST_UNAVAILABLE", message, error);
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null;
 
 function commandErrorFrom(status: number, data: unknown, fallback: string): AgentChatCommandError {
   // The daemon's own refusals (an upload it did not take, a bearer it did not accept) are flat `{code, message}`.
