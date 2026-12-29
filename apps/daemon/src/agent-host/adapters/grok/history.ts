@@ -100,14 +100,6 @@ export type GrokHistoryItem =
       readonly taskType?: string;
       readonly summary?: string;
       readonly exitCode?: number;
-    }
-  /** A turn this process observed live; it carries no restorable content. */
-  | {
-      readonly kind: "observed_turn";
-      readonly providerPromptId: string | null;
-      readonly stopReason: string | null;
-      readonly cancellationCategory?: string;
-      readonly errorMessage?: string;
     };
 
 type GrokHistoryToolCall = Extract<GrokHistoryItem, { kind: "tool_call" }>;
@@ -123,8 +115,7 @@ function isGrokHistoryItem(value: unknown): value is GrokHistoryItem {
     kind === "assistant_message" ||
     kind === "reasoning" ||
     kind === "tool_call" ||
-    kind === "task_completed" ||
-    kind === "observed_turn"
+    kind === "task_completed"
   );
 }
 
@@ -138,9 +129,7 @@ export interface ProjectHistoryDeps {
  *
  * Per turn: `turn.started`, then an `item.completed` for each restorable item,
  * then `turn.completed {state:"completed", tokenUsage: unavailable}`. A turn
- * with nothing restorable — the `observed_turn` marker, i.e. a turn this
- * process ran and already streamed — contributes nothing, because its events
- * are already in the host's log and projecting them again would double them.
+ * with nothing restorable contributes nothing.
  *
  * Returns `[]` when there is nothing to project.
  */
@@ -153,7 +142,7 @@ export function projectGrokHistory(snapshot: ThreadSnapshot, deps: ProjectHistor
 }
 
 function projectTurn(turn: ProviderThreadTurnSnapshot, deps: ProjectHistoryDeps): RuntimeEvent[] {
-  const items = turn.items.filter(isGrokHistoryItem).filter((item) => item.kind !== "observed_turn");
+  const items = turn.items.filter(isGrokHistoryItem);
   if (items.length === 0) {
     return [];
   }
@@ -236,8 +225,6 @@ function projectTurn(turn: ProviderThreadTurnSnapshot, deps: ProjectHistoryDeps)
         events.push(event("task.completed", payload));
         break;
       }
-      default:
-        break;
     }
   }
 

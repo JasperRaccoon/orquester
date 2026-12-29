@@ -2,11 +2,7 @@
  * `projectHistory`, replayed from the real `session/load` capture.
  *
  * Fixture `06-session-load-replay.ndjson` is a fresh process loading the
- * session `02` created: the agent replays the transcript as `session/update`
- * frames with `_meta.isReplay: true` plus the xAI-private ones under
- * `_x.ai/session/update` — the method name T3 does not register, which is why
- * an adapter that knows only `_x.ai/session_notification` sees none of the
- * `turn_completed` rows that delimit the turns.
+ * session `02` created (see `history.ts` for what a replay holds).
  */
 
 import test from "node:test";
@@ -16,8 +12,8 @@ import {
   HISTORICAL_RAW_SOURCE,
   htmlRenderReferenceOfActivityPayload,
   slimActivityPayload,
-  type RuntimeEvent,
-  type ThreadSnapshot
+  type ProviderThreadTurnSnapshot,
+  type RuntimeEvent
 } from "@orquester/api/agent-chat";
 
 import { CONTINUATION_PROMPT } from "../../host-protocol.ts";
@@ -42,50 +38,54 @@ function stamps(): { stamp: () => { eventId: string; createdAt: string } } {
   };
 }
 
-/** Fold the capture through a real normaliser, exactly as the session does. */
-function historyFromCapture(file: string): ThreadSnapshot {
-  const normalizer = new GrokNormalizer(
+function normalizerFor(activeTurnId?: string): GrokNormalizer {
+  return new GrokNormalizer(
     {
       threadId: "t1",
       stamp: stamps().stamp,
       uuid: () => "u",
-      activeTurnId: () => undefined,
+      activeTurnId: () => activeTurnId,
       planHost: { platform: "linux", env: {} },
       launchNonce: "history"
     },
     "session-1"
   );
+}
+
+/** Fold the capture through a real normaliser, exactly as the session does. */
+function historyFromCapture(file: string): ProviderThreadTurnSnapshot[] {
+  const normalizer = normalizerFor();
   for (const frame of agentFrames(readCapture(file))) {
     route(normalizer, frame);
   }
-  return { threadId: "t1", turns: normalizer.historyTurns() };
+  return normalizer.historyTurns();
 }
 
-function route(normalizer: GrokNormalizer, frame: JsonRpcFrame): void {
+/** One frame, routed as the session does. */
+function route(normalizer: GrokNormalizer, frame: JsonRpcFrame): RuntimeEvent[] {
   if (frame.method === "session/update") {
-    normalizer.handleSessionUpdate(frame.params as SessionNotification);
-    return;
+    return normalizer.handleSessionUpdate(frame.params as SessionNotification);
   }
   if (frame.method === "_x.ai/session/update" || frame.method === "_x.ai/session_notification") {
-    normalizer.handleXaiNotification(frame.method, frame.params);
+    return normalizer.handleXaiNotification(frame.method, frame.params);
   }
+  return [];
+}
+
+function project(turns: ProviderThreadTurnSnapshot[]): RuntimeEvent[] {
+  return projectGrokHistory({ threadId: "t1", turns }, { threadId: "t1", ...stamps() });
+}
+
+type CompletedItem = Extract<RuntimeEvent, { type: "item.completed" }>;
+
+function completedItems(events: RuntimeEvent[]): CompletedItem[] {
+  return events.filter((event): event is CompletedItem => event.type === "item.completed");
 }
 
 // ---------------------------------------------------------------------------
 
-test("a live turn contributes nothing — its events are already in the host's log", () => {
-  const snapshot: ThreadSnapshot = {
-    threadId: "t1",
-    turns: [
-      { id: "grok-turn-1", items: [{ kind: "observed_turn", providerPromptId: "p1", stopReason: "end_turn" }] }
-    ]
-  };
-  assert.deepEqual(projectGrokHistory(snapshot, { threadId: "t1", ...stamps() }), []);
-});
-
 test("each replayed turn projects started / items / completed, in order", () => {
-  const snapshot = historyFromCapture("06-session-load-replay.ndjson");
-  const events = projectGrokHistory(snapshot, { threadId: "t1", ...stamps() });
+  const events = project(historyFromCapture("06-session-load-replay.ndjson"));
 
   assert.deepEqual(
     events.map((event) => event.type),
@@ -100,9 +100,7 @@ test("each replayed turn projects started / items / completed, in order", () => 
     true
   );
 
-  const items = events.filter(
-    (event): event is Extract<RuntimeEvent, { type: "item.completed" }> => event.type === "item.completed"
-  );
+  const items = completedItems(events);
   assert.equal(items[0].payload.itemType, "user_message");
   assert.equal(items[0].payload.detail, "Reply with exactly: OK");
   // The replayed `agent_thought_chunk` comes back as the reasoning row the
@@ -129,21 +127,11 @@ test("each replayed turn projects started / items / completed, in order", () => 
 test("a LIVE event never carries the historical marker", () => {
   // The two must stay distinguishable: everything the normaliser emits from a
   // real frame keeps its own ACP/vendor source.
-  const normalizer = new GrokNormalizer(
-    {
-      threadId: "t1",
-      stamp: stamps().stamp,
-      uuid: () => "u",
-      activeTurnId: () => "turn-1",
-      planHost: { platform: "linux", env: {} },
-      launchNonce: "history"
-    },
-    "session-1"
-  );
+  const normalizer = normalizerFor("turn-1");
   normalizer.beginTurn();
   const live: RuntimeEvent[] = [];
   for (const frame of agentFrames(readCapture("02-prompt-plain-text.ndjson"))) {
-    route2(normalizer, frame, live);
+    live.push(...route(normalizer, frame));
   }
   assert.ok(live.length > 0);
   assert.equal(
@@ -151,16 +139,6 @@ test("a LIVE event never carries the historical marker", () => {
     false
   );
 });
-
-function route2(normalizer: GrokNormalizer, frame: JsonRpcFrame, out: RuntimeEvent[]): void {
-  if (frame.method === "session/update") {
-    out.push(...normalizer.handleSessionUpdate(frame.params as SessionNotification));
-    return;
-  }
-  if (frame.method === "_x.ai/session/update" || frame.method === "_x.ai/session_notification") {
-    out.push(...normalizer.handleXaiNotification(frame.method, frame.params));
-  }
-}
 
 // ---------------------------------------------------------------------------
 // The collector's own rules
@@ -204,15 +182,7 @@ test("a replayed prompt loses the `Attached files:` block the adapter appended, 
   collector.observeAcpUpdate({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "read it" } });
   collector.observeXaiUpdate({ sessionUpdate: "turn_completed", prompt_id: "p2" });
 
-  const events = projectGrokHistory(
-    { threadId: "t1", turns: collector.snapshotTurns() },
-    { threadId: "t1", ...stamps() }
-  );
-  const rows = events
-    .filter(
-      (event): event is Extract<RuntimeEvent, { type: "item.completed" }> => event.type === "item.completed"
-    )
-    .map((event) => [event.turnId, event.payload.itemType, event.payload.detail]);
+  const rows = completedItems(project(collector.snapshotTurns())).map((event) => [event.turnId, event.payload.itemType, event.payload.detail]);
   assert.deepEqual(rows, [
     ["p1", "user_message", "hello"],
     ["p1", "assistant_message", "ok"],
@@ -244,17 +214,7 @@ test("a replayed goal <system-reminder> projects as the /goal that set it, and t
     last_event_timestamp: "2026-09-24T09:00:00.622415836+00:00",
     ...fields
   });
-  const normalizer = new GrokNormalizer(
-    {
-      threadId: "t1",
-      stamp: stamps().stamp,
-      uuid: () => "u",
-      activeTurnId: () => undefined,
-      planHost: { platform: "linux", env: {} },
-      launchNonce: "launch-1"
-    },
-    "session-1"
-  );
+  const normalizer = normalizerFor();
   const replayed: RuntimeEvent[] = [];
   const replay = (method: string, update: Record<string, unknown>): void => {
     const params = { sessionId: "s", update, _meta: { eventId: "s-1", isReplay: true } };
@@ -275,20 +235,13 @@ test("a replayed goal <system-reminder> projects as the /goal that set it, and t
   replay("_x.ai/session/update", { sessionUpdate: "turn_completed", prompt_id: "p1", stop_reason: "end_turn" });
   assert.deepEqual(replayed, [], "replay emits nothing as it arrives");
 
-  const events = projectGrokHistory(
-    { threadId: "t1", turns: normalizer.historyTurns() },
-    { threadId: "t1", ...stamps() }
-  );
+  const events = project(normalizer.historyTurns());
   assert.equal(
     events.some((event) => event.type === "thread.goal.updated"),
     false,
     "a replayed goal is the past: never a goal row"
   );
-  const rows = events
-    .filter(
-      (event): event is Extract<RuntimeEvent, { type: "item.completed" }> => event.type === "item.completed"
-    )
-    .map((event) => [event.payload.itemType, event.payload.detail]);
+  const rows = completedItems(events).map((event) => [event.payload.itemType, event.payload.detail]);
   assert.deepEqual(rows, [
     ["user_message", `/goal ${objective}`],
     ["assistant_message", "On it."]
@@ -303,10 +256,7 @@ test("text after a replayed goal block survives beneath the /goal line, its atta
     "Also keep the changelog current.\n\nAttached files:\n- notes.txt: /a/notes.txt";
   collector.observeAcpUpdate({ sessionUpdate: "user_message_chunk", content: { type: "text", text } });
   collector.observeXaiUpdate({ sessionUpdate: "turn_completed", prompt_id: "p1" });
-  const user = projectGrokHistory(
-    { threadId: "t1", turns: collector.snapshotTurns() },
-    { threadId: "t1", ...stamps() }
-  ).find((event): event is Extract<RuntimeEvent, { type: "item.completed" }> => event.type === "item.completed");
+  const user = completedItems(project(collector.snapshotTurns()))[0];
   assert.equal(user?.payload.detail, "/goal Fix the audit\n\nAlso keep the changelog current.");
 });
 
@@ -315,13 +265,7 @@ test("a reminder that is not a goal block projects as it was replayed", () => {
   const text = "<system-reminder>\nThe user switched models.\n</system-reminder>";
   collector.observeAcpUpdate({ sessionUpdate: "user_message_chunk", content: { type: "text", text } });
   collector.observeXaiUpdate({ sessionUpdate: "turn_completed", prompt_id: "p1" });
-  const events = projectGrokHistory(
-    { threadId: "t1", turns: collector.snapshotTurns() },
-    { threadId: "t1", ...stamps() }
-  );
-  const user = events.find(
-    (event): event is Extract<RuntimeEvent, { type: "item.completed" }> => event.type === "item.completed"
-  );
+  const user = completedItems(project(collector.snapshotTurns()))[0];
   assert.equal(user?.payload.detail, text);
 });
 
@@ -397,13 +341,7 @@ test("a replayed call's frames fold into ONE row, typed and titled as the live p
   collector.observeAcpUpdate({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Fixed." } });
   collector.observeXaiUpdate({ sessionUpdate: "turn_completed", prompt_id: "p1" });
 
-  const events = projectGrokHistory(
-    { threadId: "t1", turns: collector.snapshotTurns() },
-    { threadId: "t1", ...stamps() }
-  );
-  const items = events.filter(
-    (event): event is Extract<RuntimeEvent, { type: "item.completed" }> => event.type === "item.completed"
-  );
+  const items = completedItems(project(collector.snapshotTurns()));
   assert.deepEqual(
     items.map((event) => [event.payload.itemType, event.payload.itemType === "file_change" ? event.itemId : event.payload.detail]),
     [
@@ -454,13 +392,7 @@ test("a replayed shell is a command row; a call the replay never saw end is clos
   });
   collector.observeXaiUpdate({ sessionUpdate: "turn_completed", prompt_id: "p1", stop_reason: "cancelled" } as never);
 
-  const tools = projectGrokHistory(
-    { threadId: "t1", turns: collector.snapshotTurns() },
-    { threadId: "t1", ...stamps() }
-  ).filter(
-    (event): event is Extract<RuntimeEvent, { type: "item.completed" }> =>
-      event.type === "item.completed" && event.itemId !== undefined && event.itemId.startsWith("call-")
-  );
+  const tools = completedItems(project(collector.snapshotTurns())).filter((event) => event.itemId?.startsWith("call-"));
   assert.deepEqual(
     tools.map((event) => [event.itemId, event.payload.itemType, event.payload.status, event.payload.detail]),
     [
@@ -481,10 +413,7 @@ test("a replayed spawn_subagent call is an agent launch row", () => {
   });
   collector.observeAcpUpdate({ sessionUpdate: "tool_call_update", toolCallId: "call-spawn", status: "completed" });
   collector.observeXaiUpdate({ sessionUpdate: "turn_completed", prompt_id: "p1" });
-  const row = projectGrokHistory(
-    { threadId: "t1", turns: collector.snapshotTurns() },
-    { threadId: "t1", ...stamps() }
-  ).find((event): event is Extract<RuntimeEvent, { type: "item.completed" }> => event.type === "item.completed");
+  const row = completedItems(project(collector.snapshotTurns()))[0];
   assert.equal(row?.payload.itemType, "collab_agent_tool_call");
 });
 
@@ -530,17 +459,14 @@ function useToolUpdates(rename?: { okayOutput: string }): Array<Record<string, u
     });
 }
 
-function projectedCall(updates: Array<Record<string, unknown>>): Extract<RuntimeEvent, { type: "item.completed" }> {
+function projectedCall(updates: Array<Record<string, unknown>>): CompletedItem {
   const collector = new GrokHistoryCollector();
   collector.observeAcpUpdate({ sessionUpdate: "user_message_chunk", content: { type: "text", text: "chart it" } });
   for (const update of updates) {
     collector.observeAcpUpdate(update);
   }
   collector.observeXaiUpdate({ sessionUpdate: "turn_completed", prompt_id: "p1" });
-  const row = projectGrokHistory({ threadId: "t1", turns: collector.snapshotTurns() }, { threadId: "t1", ...stamps() }).find(
-    (event): event is Extract<RuntimeEvent, { type: "item.completed" }> =>
-      event.type === "item.completed" && event.itemId === USE_TOOL_CALL
-  );
+  const row = completedItems(project(collector.snapshotTurns())).find((event) => event.itemId === USE_TOOL_CALL);
   assert.ok(row, "the call projects one row");
   return row;
 }
@@ -596,12 +522,8 @@ test("a background end the CLI wakes the agent with is the live task row, never 
   collector.observeAcpUpdate({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "It passed." } });
   collector.observeXaiUpdate({ sessionUpdate: "turn_completed", prompt_id: "subagent-completed-1" });
 
-  const events = projectGrokHistory(
-    { threadId: "t1", turns: collector.snapshotTurns() },
-    { threadId: "t1", ...stamps() }
-  );
-  const userTexts = events
-    .filter((event): event is Extract<RuntimeEvent, { type: "item.completed" }> => event.type === "item.completed")
+  const events = project(collector.snapshotTurns());
+  const userTexts = completedItems(events)
     .filter((event) => event.payload.itemType === "user_message")
     .map((event) => (event.payload.data as { text?: string }).text);
   assert.deepEqual(userTexts, ["audit it"]);
@@ -635,11 +557,6 @@ test("the host's own prompt after a restart replays as nothing, never as the use
   collector.observeAcpUpdate({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Resuming." } });
   collector.observeXaiUpdate({ sessionUpdate: "turn_completed", prompt_id: "p1" });
 
-  const items = projectGrokHistory(
-    { threadId: "t1", turns: collector.snapshotTurns() },
-    { threadId: "t1", ...stamps() }
-  )
-    .filter((event): event is Extract<RuntimeEvent, { type: "item.completed" }> => event.type === "item.completed")
-    .map((event) => event.payload.itemType);
+  const items = completedItems(project(collector.snapshotTurns())).map((event) => event.payload.itemType);
   assert.deepEqual(items, ["assistant_message"]);
 });
