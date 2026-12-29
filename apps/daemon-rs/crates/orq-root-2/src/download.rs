@@ -125,8 +125,14 @@ where
 
 /// Zip `abs_dir` with a host tool and stream it as `<name>.zip`, hijacking the reply (the response is chunked: the size is
 /// unknown up front). False, with nothing sent, when no zip tool is on PATH, for the caller to answer in its own error shape;
-/// `Err` for what `spawn` throws.
+/// `Err` for what `spawn` throws. Nothing is zipped for a client that is already gone.
 pub fn send_folder_zip(request: &Request, reply: &Reply, abs_dir: &str, name: &str) -> rt::Result<bool> {
+    // The client can hang up during the caller's waits: its "close" then fired before the listener below, and the tool would stay
+    // blocked on its full output pipe.
+    if request.raw().destroyed() {
+        reply.hijack();
+        return Ok(true);
+    }
     let Some(child) = spawn_dir_zip(abs_dir)? else { return Ok(false) };
     reply.hijack();
     let raw = reply.raw();
@@ -157,3 +163,7 @@ pub fn send_folder_zip(request: &Request, reply: &Reply, abs_dir: &str, name: &s
     request.raw().on_close(move || _ = child.kill(SIGTERM));
     Ok(true)
 }
+
+#[cfg(test)]
+#[path = "download_test.rs"]
+mod download_test;

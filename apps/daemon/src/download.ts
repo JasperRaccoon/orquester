@@ -113,9 +113,15 @@ export async function sendFileDownload(
  * Zip `absDir` with a host tool and stream it as `<name>.zip` (hijacking the
  * reply, as the session-output route does; the size is unknown up front, so the
  * response is chunked). Returns false — nothing sent — when no zip tool is on
- * PATH, for the caller to answer in its own error shape.
+ * PATH, for the caller to answer in its own error shape. Nothing is zipped for a client that is already gone.
  */
 export function sendFolderZip(request: FastifyRequest, reply: FastifyReply, absDir: string, name: string): boolean {
+  // The client can hang up during the caller's waits: its "close" then fired before the listener below, and the tool
+  // would stay blocked on its full output pipe.
+  if (request.raw.destroyed) {
+    reply.hijack();
+    return true;
+  }
   const child = spawnDirZip(absDir);
   if (!child) return false;
   reply.hijack();
