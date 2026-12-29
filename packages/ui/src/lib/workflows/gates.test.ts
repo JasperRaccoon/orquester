@@ -1,8 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import type { WorkflowGateState } from "@orquester/api";
-
 import {
   choicePastTense,
   commentRule,
@@ -21,30 +19,7 @@ import {
   sanitizeGateState,
   waitingGatesOfWorkflow
 } from "./gates.ts";
-import { edge, node, workflow } from "./testing.ts";
-
-const T0 = "2026-11-10T10:00:00.000Z";
-
-function gate(overrides: Partial<WorkflowGateState> = {}): WorkflowGateState {
-  return {
-    gateId: "g1",
-    runId: "r1",
-    workflowId: "wf-1",
-    nodeId: "Gate",
-    nodeName: "Gate",
-    source: "gate",
-    question: "Deploy v2?",
-    choices: [
-      { id: "approve", label: "Approve", color: "primary", comment: "none" },
-      { id: "reject", label: "Reject", color: "danger", comment: "optional" }
-    ],
-    decider: { kind: "human", label: "you" },
-    phase: "person",
-    openedAt: T0,
-    escalated: false,
-    ...overrides
-  };
-}
+import { edge, gate, node, T0, workflow } from "./testing.ts";
 
 describe("gates off the wire", () => {
   it("keeps what it can trust, defaults the rest, and drops a gate without its identity", () => {

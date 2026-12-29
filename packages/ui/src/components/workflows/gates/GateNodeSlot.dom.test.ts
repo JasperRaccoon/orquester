@@ -10,7 +10,7 @@ import { afterEach, before, beforeEach, describe, it } from "node:test";
 import { createElement } from "react";
 import type { Root } from "react-dom/client";
 
-import type { WorkflowGateState } from "@orquester/api";
+import { gate } from "../../../lib/workflows/testing";
 import { installDom, matchMediaStub } from "../../../testing/dom";
 
 let act: typeof import("react-dom/test-utils").act;
@@ -30,24 +30,6 @@ before(async () => {
   ({ OrquesterProvider } = await import("../../../context/orquester-context"));
   store = await import("../../../lib/workflows/store");
 });
-
-const gate: WorkflowGateState = {
-  gateId: "g1",
-  runId: "r1",
-  workflowId: "wf-1",
-  nodeId: "Gate",
-  nodeName: "Gate",
-  source: "gate",
-  question: "Deploy v2?",
-  choices: [
-    { id: "approve", label: "Approve", color: "primary", comment: "none" },
-    { id: "reject", label: "Reject", color: "danger", comment: "optional" }
-  ],
-  decider: { kind: "human", label: "you" },
-  phase: "person",
-  openedAt: "2026-11-10T09:55:00.000Z",
-  escalated: false
-};
 
 let mount: HTMLDivElement;
 let root: Root;
@@ -97,7 +79,7 @@ function click(target: Element, type = "click"): void {
 
 beforeEach(() => {
   store.resetWorkflows();
-  store.workflowsStore.setState({ gates: { r1: { g1: gate } } });
+  store.workflowsStore.setState({ gates: { r1: { g1: gate({ openedAt: "2026-11-10T09:55:00.000Z" }) } } });
   mount = dom.window.document.createElement("div");
   dom.window.document.body.replaceChildren(mount);
   root = createRoot(mount);

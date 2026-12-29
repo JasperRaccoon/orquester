@@ -9,9 +9,9 @@ import { after, afterEach, before, beforeEach, describe, it } from "node:test";
 import { createElement } from "react";
 import type { Root } from "react-dom/client";
 
-import type { WorkflowBlockRun, WorkflowGateState, WorkflowRun } from "@orquester/api";
+import type { WorkflowBlockRun, WorkflowRun } from "@orquester/api";
 
-import { edge, loopEdge, node, T0, workflow } from "../../lib/workflows/testing";
+import { edge, gate, loopEdge, node, T0, workflow } from "../../lib/workflows/testing";
 import { buttonNamed, installDom, matchMediaStub } from "../../testing/dom";
 
 let act: typeof import("react-dom/test-utils").act;
@@ -56,24 +56,6 @@ function twice(nodeId: string, type: "agent" | "gate", status: "succeeded" | "wa
   };
 }
 
-const gate: WorkflowGateState = {
-  gateId: "g1",
-  runId: "r1",
-  workflowId: "wf-1",
-  nodeId: "Gate",
-  nodeName: "Gate",
-  source: "gate",
-  question: "Deploy?",
-  choices: [
-    { id: "approve", label: "Approve", color: "primary", comment: "none" },
-    { id: "reject", label: "Reject", color: "danger", comment: "none" }
-  ],
-  decider: { kind: "human", label: "you" },
-  phase: "person",
-  openedAt: T0,
-  escalated: false
-};
-
 const run = {
   id: "r1",
   workflowId: "wf-1",
@@ -92,7 +74,7 @@ const run = {
   blocks: { Review: twice("Review", "agent", "succeeded"), Gate: twice("Gate", "gate", "waiting") },
   takenEdges: [],
   deadEdges: [],
-  gates: { g1: gate }
+  gates: { g1: gate() }
 } as unknown as WorkflowRun;
 
 const api = {

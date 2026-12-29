@@ -11,7 +11,7 @@ import type { Root } from "react-dom/client";
 
 import type { WorkflowGateState, WorkflowRun } from "@orquester/api";
 
-import { loopEdge, node, workflow } from "../../../lib/workflows/testing";
+import { gate, loopEdge, node, T0, workflow } from "../../../lib/workflows/testing";
 import { installDom, matchMediaStub } from "../../../testing/dom";
 
 let act: typeof import("react-dom/test-utils").act;
@@ -29,29 +29,6 @@ before(async () => {
   ({ OrquesterProvider } = await import("../../../context/orquester-context"));
   store = await import("../../../lib/workflows/store");
 });
-
-const T0 = "2026-11-10T10:00:00.000Z";
-
-function gate(overrides: Partial<WorkflowGateState> = {}): WorkflowGateState {
-  return {
-    gateId: "g1",
-    runId: "r1",
-    workflowId: "wf-1",
-    nodeId: "Gate",
-    nodeName: "Gate",
-    source: "gate",
-    question: "Deploy v2?",
-    choices: [
-      { id: "approve", label: "Approve", color: "primary", comment: "none" },
-      { id: "reject", label: "Reject", color: "danger", comment: "optional" }
-    ],
-    decider: { kind: "human", label: "you" },
-    phase: "person",
-    openedAt: T0,
-    escalated: false,
-    ...overrides
-  };
-}
 
 function summary(id: string, workflowId: string) {
   return { id, workflowId, workflowName: workflowId, status: "running" as const, trigger: { kind: "manual" as const }, test: false, queuedAt: T0, startedAt: T0 };

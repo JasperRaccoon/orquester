@@ -11,6 +11,7 @@ import { createElement } from "react";
 import type { Root } from "react-dom/client";
 
 import type { WorkflowGateState } from "@orquester/api";
+import { gate as waitingGate } from "../../../lib/workflows/testing";
 import { installDom, key, settle, typeInto } from "../../../testing/dom";
 
 let act: typeof import("react-dom/test-utils").act;
@@ -28,27 +29,12 @@ before(async () => {
 const START = Date.parse("2026-11-10T10:00:00.000Z");
 let clock = START;
 
-function gate(overrides: Partial<WorkflowGateState> = {}): WorkflowGateState {
-  return {
-    gateId: "g1",
-    runId: "r1",
-    workflowId: "wf-1",
-    nodeId: "Gate",
-    nodeName: "Gate",
-    source: "gate",
-    question: "Deploy v2?",
-    choices: [
-      { id: "approve", label: "Approve", color: "primary", comment: "none" },
-      { id: "reject", label: "Reject", color: "danger", comment: "optional" },
-      { id: "hold", label: "Hold", comment: "required" }
-    ],
-    decider: { kind: "human", label: "you" },
-    phase: "person",
+const gate = (overrides: Partial<WorkflowGateState> = {}): WorkflowGateState =>
+  waitingGate({
+    choices: [...waitingGate().choices, { id: "hold", label: "Hold", comment: "required" }],
     openedAt: "2026-11-10T09:55:00.000Z",
-    escalated: false,
     ...overrides
-  };
-}
+  });
 
 const DESTINATIONS = {
   approve: { kind: "next" as const, text: "→ Deploy", spoken: "goes on to Deploy" },

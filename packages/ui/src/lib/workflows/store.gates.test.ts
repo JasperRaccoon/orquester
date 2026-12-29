@@ -32,30 +32,7 @@ import {
   workflowsStore,
   type WorkflowsApi
 } from "./store.ts";
-import { node, workflow } from "./testing.ts";
-
-const T0 = "2026-11-10T10:00:00.000Z";
-
-function gate(overrides: Partial<WorkflowGateState> = {}): WorkflowGateState {
-  return {
-    gateId: "g1",
-    runId: "r1",
-    workflowId: "wf-1",
-    nodeId: "Gate",
-    nodeName: "Gate",
-    source: "gate",
-    question: "Deploy?",
-    choices: [
-      { id: "approve", label: "Approve", comment: "none" },
-      { id: "reject", label: "Reject", comment: "optional" }
-    ],
-    decider: { kind: "human", label: "you" },
-    phase: "person",
-    openedAt: T0,
-    escalated: false,
-    ...overrides
-  };
-}
+import { gate, node, T0, workflow } from "./testing.ts";
 
 function run(overrides: Partial<WorkflowRunSummary> = {}): WorkflowRunSummary {
   return {
@@ -195,7 +172,7 @@ describe("gates from runs and updates", () => {
       gates: { g1: gate() }
     };
     await loadWorkflowRun(api, "r1");
-    assert.equal(gates().r1?.g1?.question, "Deploy?");
+    assert.equal(gates().r1?.g1?.question, "Deploy v2?");
     const entry = workflowsStore.getState().runs.r1;
     assert.equal(entry?.summary.pendingPersonGates, 1);
     assert.equal("gates" in (entry?.summary ?? {}), false);
@@ -264,7 +241,7 @@ describe("the cross-project gate list", () => {
     assert.equal(gates().r1?.g1, undefined);
     assert.equal(gates().r1?.g2?.decision?.choice, "approve");
     assert.equal(gates().r1?.g3?.test, true);
-    assert.equal(gates().r9?.g1?.question, "Deploy?");
+    assert.equal(gates().r9?.g1?.question, "Deploy v2?");
     assert.equal(workflowsStore.getState().runs.r1?.stale, true);
   });
 
