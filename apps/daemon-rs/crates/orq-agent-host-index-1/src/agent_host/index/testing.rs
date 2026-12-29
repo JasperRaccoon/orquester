@@ -449,17 +449,22 @@ pub type CoverageMethod = dyn Fn(&str, i64) -> Promise<IndexCoverage>;
 /// `target` with the methods a test replaced; every other call reaches `target`.
 pub struct OverriddenThreadIndex {
     pub target: Rc<dyn ThreadIndex>,
+    pub read_failures: Replaced<dyn Fn() -> u64>,
     pub observe: Replaced<dyn Fn(ObserveInput)>,
     /// `(thread_id, log_seq)`.
     pub coverage: Replaced<CoverageMethod>,
+    /// `(thread_id)`.
+    pub latest_revert_seq: Replaced<dyn Fn(&str) -> i64>,
 }
 impl OverriddenThreadIndex {
     /// `target`, nothing replaced yet.
     pub fn new(target: Rc<dyn ThreadIndex>) -> Rc<Self> {
         Rc::new(Self {
             target,
+            read_failures: RefCell::default(),
             observe: RefCell::default(),
             coverage: RefCell::default(),
+            latest_revert_seq: RefCell::default(),
         })
     }
 }
@@ -468,7 +473,11 @@ impl ThreadIndex for OverriddenThreadIndex {
         self.target.available()
     }
     fn read_failures(&self) -> u64 {
-        self.target.read_failures()
+        let set = self.read_failures.borrow().clone();
+        match set {
+            Some(set) => set(),
+            None => self.target.read_failures(),
+        }
     }
     fn observe(&self, input: ObserveInput) {
         let set = self.observe.borrow().clone();
@@ -532,7 +541,11 @@ impl ThreadIndex for OverriddenThreadIndex {
         self.target.first_boundary_after(thread_id, seq)
     }
     fn latest_revert_seq(&self, thread_id: &str) -> i64 {
-        self.target.latest_revert_seq(thread_id)
+        let set = self.latest_revert_seq.borrow().clone();
+        match set {
+            Some(set) => set(thread_id),
+            None => self.target.latest_revert_seq(thread_id),
+        }
     }
     fn turn_by_prompt(&self, thread_id: &str, message_id: &str) -> Option<IndexedTurn> {
         self.target.turn_by_prompt(thread_id, message_id)

@@ -3457,6 +3457,27 @@ describe("orchestrator — the thread index", () => {
     await behind.stop();
   });
 
+  it("a bounded read whose cut was judged by a failed index read is the whole window", async (t) => {
+    const { index } = await indexedHost(t);
+    let failures = 0;
+    const failing: ThreadIndex = {
+      ...index,
+      readFailures: () => index.readFailures() + failures,
+      // What a failed read answers: counted, and as if nothing was ever reverted.
+      latestRevertSeq: () => {
+        failures += 1;
+        return 0;
+      }
+    };
+    const host = createTestHost({ index: failing });
+    const threadId = await fifteenTurns(host, index);
+    const bounded = await recentRead(host, threadId);
+    assert.equal(failures, 1, "the cut was judged by the failed read");
+    assert.deepEqual(bounded, await snapshotRead(host, threadId));
+    assert.equal(bounded.history?.indexed, true);
+    await host.stop();
+  });
+
   it("searches through the index, and answers `indexed: false` without one", async (t) => {
     const none = createTestHost();
     assert.deepEqual(none.orchestrator.searchThreads({ q: "hello", limit: 5 }), {

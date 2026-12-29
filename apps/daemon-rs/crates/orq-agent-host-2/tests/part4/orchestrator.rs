@@ -3141,6 +3141,30 @@ async fn a_bounded_read_without_a_caught_up_index_is_the_whole_window() {
     indexed.finish().await;
 }
 
+/// "a bounded read whose cut was judged by a failed index read is the whole window"
+#[rt::test]
+async fn a_bounded_read_judged_by_a_failed_index_read_is_the_whole_window() {
+    let indexed = indexed_host();
+    let failing = OverriddenThreadIndex::new(indexed.index.clone());
+    let failures = Rc::new(Cell::new(0));
+    let (index, counted) = (indexed.index.clone(), failures.clone());
+    *failing.read_failures.borrow_mut() = Some(Rc::new(move || index.read_failures() + counted.get()));
+    // What a failed read answers: counted, and as if nothing was ever reverted.
+    let counted = failures.clone();
+    *failing.latest_revert_seq.borrow_mut() = Some(Rc::new(move |_| {
+        counted.set(counted.get() + 1);
+        0
+    }));
+    let host = create_test_host(TestHostOptions { index: Some(failing), ..Default::default() });
+    let id = fifteen_turns(&host, Some(&indexed.index)).await;
+    let bounded = recent(&host, &id).await;
+    assert_eq!(failures.get(), 1, "the cut was judged by the failed read");
+    assert_eq!(bounded, snapshot(&host, &id).await);
+    assert_eq!(bounded["history"]["indexed"], json!(true));
+    stop(&host).await;
+    indexed.finish().await;
+}
+
 /// "searches through the index, and answers `indexed: false` without one"
 #[rt::test]
 async fn searches_through_the_index() {
