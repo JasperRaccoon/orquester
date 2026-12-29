@@ -13,6 +13,7 @@ import {
   DESKTOP_MIN_WIDTH,
   voxlBinaryPath
 } from "@orquester/config";
+import { shQuote } from "../shell-quote.ts";
 import { sessionPath } from "../tmux.ts";
 import { resolveTool } from "./host-status.ts";
 
@@ -67,11 +68,6 @@ export interface VoxlEnvOptions {
   port: number;
 }
 
-/** POSIX single-quoting: `'` becomes `'\''`. */
-function shellQuote(value: string): string {
-  return `'${value.replace(/'/g, `'\\''`)}'`;
-}
-
 /**
  * `voxl.env`, which voxl-run.sh sources with `set -a`. `ORQ_VOXL_PORT` is the daemon's own note of
  * the port (read back after a daemon restart, with the password). `RUST_LOG=info`: the listen line
@@ -87,7 +83,7 @@ export function voxlEnvFileContent(options: VoxlEnvOptions): string {
     ORQ_VOXL_PORT: String(options.port)
   };
   return `${Object.entries(env)
-    .map(([key, value]) => `${key}=${shellQuote(value)}`)
+    .map(([key, value]) => `${key}=${shQuote(value)}`)
     .join("\n")}\n`;
 }
 

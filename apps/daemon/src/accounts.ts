@@ -45,6 +45,7 @@ import {
   type PullRequestInfo,
   type ReleaseInfo
 } from "./providers/types";
+import { shQuote } from "./shell-quote.ts";
 import {
   cloneArgs,
   cloneRefProblem,
@@ -237,11 +238,6 @@ function sshHostFromRepos(repos: RepoSummary[]): string | undefined {
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
   return value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
-}
-
-/** Single-quote a value for a `source`-able env file (`'` → `'\''`). */
-function shellQuote(value: string): string {
-  return `'${value.replace(/'/g, "'\\''")}'`;
 }
 
 /**
@@ -1354,11 +1350,11 @@ export class AccountsService {
     const cloud = account.provider === "bitbucket-cloud";
     const envPath = this.cliEnvPath(account);
     const body =
-      `BITBUCKET_PROVIDER=${shellQuote(account.provider)}\n` +
-      `BITBUCKET_BASE_URL=${shellQuote(cloud ? "https://api.bitbucket.org/2.0" : account.baseUrl ?? "")}\n` +
-      `BITBUCKET_USER=${shellQuote(cloud ? account.email ?? "" : account.login)}\n` +
-      `BITBUCKET_TOKEN=${shellQuote(account.token)}\n` +
-      `BITBUCKET_AUTH=${shellQuote(cloud ? "basic" : "bearer")}\n`;
+      `BITBUCKET_PROVIDER=${shQuote(account.provider)}\n` +
+      `BITBUCKET_BASE_URL=${shQuote(cloud ? "https://api.bitbucket.org/2.0" : account.baseUrl ?? "")}\n` +
+      `BITBUCKET_USER=${shQuote(cloud ? account.email ?? "" : account.login)}\n` +
+      `BITBUCKET_TOKEN=${shQuote(account.token)}\n` +
+      `BITBUCKET_AUTH=${shQuote(cloud ? "basic" : "bearer")}\n`;
     await mkdir(this.keysDirPath, { recursive: true, mode: 0o700 }).catch(() => undefined);
     await writeFile(envPath, body, { encoding: "utf8", mode: 0o600 });
     await chmod(envPath, 0o600).catch(() => undefined);

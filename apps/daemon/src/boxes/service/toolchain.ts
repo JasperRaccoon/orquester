@@ -5,7 +5,7 @@
  * Every command is a POSIX shell script run in the project directory; Windows boxes get no plan.
  */
 
-import { shQuote } from "./box-exec.ts";
+import { shQuote } from "../../shell-quote.ts";
 
 /** Files the planner looks at, relative to the project root. */
 export const TOOLCHAIN_PROBE_FILES = [

@@ -96,11 +96,6 @@ export async function runBoxCommand(
   return { ...status, tail: redactSetupText(tail), stdout };
 }
 
-/** One shell-safe single-quoted POSIX word. */
-export function shQuote(value: string): string {
-  return `'${value.replace(/'/g, "'\\''")}'`;
-}
-
 /**
  * Strip what looks like a credential from text bound for the setup log: URL userinfo, bearer
  * tokens, and the token shapes of the services boxes touch (GitHub, Tailscale).

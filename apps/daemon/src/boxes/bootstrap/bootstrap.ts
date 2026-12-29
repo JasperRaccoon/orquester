@@ -28,6 +28,7 @@
  */
 
 import type { BootstrapInput, BoxBootstrap, BuildBootstrap } from "../contracts.ts";
+import { shQuote } from "../../shell-quote.ts";
 
 /** Environment variables of the bootstrap ↔ `orq-agent` contract. */
 export const ORQ_AGENT_ENV = {
@@ -121,11 +122,6 @@ function validateInput(input: BootstrapInput): { daemonUrl: string } {
     throw new Error("Invalid Tailscale auth key format");
   }
   return { daemonUrl: normalizeDaemonUrl(input.daemonUrl) };
-}
-
-/** Single-quote a value for POSIX sh. */
-function shQuote(value: string): string {
-  return `'${value.replace(/'/g, `'\\''`)}'`;
 }
 
 /** Single-quote a value for PowerShell. */

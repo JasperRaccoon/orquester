@@ -9,7 +9,7 @@
 
 import type { BoxOs } from "@orquester/api";
 
-import { shQuote } from "./box-exec.ts";
+import { shQuote } from "../../shell-quote.ts";
 
 export interface BoxGitConfigInput {
   os: BoxOs;

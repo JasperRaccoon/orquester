@@ -2,14 +2,10 @@ import { createHash, randomUUID } from "node:crypto";
 import { chmod, mkdir, open, readFile, realpath, rename, rm, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { stableStringify } from "./agent-profile/infra/hash.ts";
+import { shQuote } from "./shell-quote.ts";
 
 interface Logger {
   error(...args: unknown[]): void;
-}
-
-/** POSIX single-quote: safe against every shell metacharacter, incl. embedded quotes. */
-function shellQuotePosix(value: string): string {
-  return `'${value.replaceAll("'", "'\\''")}'`;
 }
 
 /**
@@ -110,7 +106,7 @@ export function codexManagedHookGroup(
 ): { matcher?: string; hooks: Array<{ type: "command"; command: string; timeout: number }> } {
   return {
     ...(event.matcher !== undefined ? { matcher: event.matcher } : {}),
-    hooks: [{ type: "command", command: `${shellQuotePosix(scriptPath)} codex ${event.name}`, timeout: 10 }]
+    hooks: [{ type: "command", command: `${shQuote(scriptPath)} codex ${event.name}`, timeout: 10 }]
   };
 }
 
@@ -311,7 +307,7 @@ export class AgentHooks {
     }
     let changed = false;
     for (const { event, matcher } of events) {
-      const command = `${shellQuotePosix(this.scriptPath)} claude ${event}`;
+      const command = `${shQuote(this.scriptPath)} claude ${event}`;
       const managed = {
         ...(matcher !== undefined ? { matcher } : {}),
         hooks: [{ type: "command", command, timeout: 10 }]
@@ -498,7 +494,7 @@ function grokHookDocument(scriptPath: string): string {
     hooks[event] = [
       {
         hooks: [
-          { type: "command", command: `${shellQuotePosix(scriptPath)} grok ${event}`, timeout: 10 }
+          { type: "command", command: `${shQuote(scriptPath)} grok ${event}`, timeout: 10 }
         ]
       }
     ];

@@ -6,7 +6,7 @@
  * required step failed, 4 the box cannot have it (architecture). Pure: the installer runs them.
  */
 
-import { shQuote } from "../../service/box-exec.ts";
+import { shQuote } from "../../../shell-quote.ts";
 import { PROBE_PATH, type BoxPackageManager, type PackageChoice } from "./probe.ts";
 
 /** Google's Linux package signing key, and the fingerprint of its primary key (stable since 2016; subkeys rotate). */

@@ -38,6 +38,7 @@ import {
 import toolVersions from "../../devices/tool-versions.json" with { type: "json" };
 import { CMDLINE_TOOLS, profileHash, SDK_PACKAGES } from "../../devices/toolchain/android-sdk.ts";
 import { BOX_TOOLS_LOCK, NPM_CI_SCRIPT } from "../../devices/toolchain/npm-tools.ts";
+import { shQuote } from "../../shell-quote.ts";
 
 /** Which OS a Blacksmith box runs. */
 export type BlacksmithOs = "macos" | "linux";
@@ -111,18 +112,13 @@ const BOX_ANDROID_LAYOUT = androidLayoutAt(BOX_DEVICES_DIR);
 // Android step scripts (bash; constants only — no workflow input reaches them)
 // ---------------------------------------------------------------------------
 
-/** Single-quote a value for bash. */
-function sq(value: string): string {
-  return `'${value.replace(/'/g, `'\\''`)}'`;
-}
-
 /** Install cmdline-tools (the box host's pinned build, checksum verified) and {@link ANDROID_SDK_PACKAGES} into {@link BOX_ANDROID_SDK_DIR} (needs Java 17+). */
 export const ANDROID_SDK_STEP_SCRIPT = `set -eu
 SDK=${BOX_ANDROID_SDK_DIR}
 mkdir -p "$SDK/cmdline-tools" ${BOX_ANDROID_AVD_DIR}
-curl -fsSL --retry 3 -o "$RUNNER_TEMP/cmdline-tools.zip" ${sq(CMDLINE_TOOLS.url)}
+curl -fsSL --retry 3 -o "$RUNNER_TEMP/cmdline-tools.zip" ${shQuote(CMDLINE_TOOLS.url)}
 sum=$(sha256sum "$RUNNER_TEMP/cmdline-tools.zip" | awk '{ print $1 }')
-if [ "$sum" != ${sq(CMDLINE_TOOLS.sha256)} ]; then
+if [ "$sum" != ${shQuote(CMDLINE_TOOLS.sha256)} ]; then
   echo "::error::cmdline-tools checksum mismatch ($sum)"
   exit 1
 fi
@@ -132,7 +128,7 @@ mv "$RUNNER_TEMP/cmdline-tools" "$SDK/cmdline-tools/latest"
 rm -f "$RUNNER_TEMP/cmdline-tools.zip"
 SM="$SDK/cmdline-tools/latest/bin/sdkmanager"
 yes 2> /dev/null | "$SM" --sdk_root="$SDK" --licenses > /dev/null || true
-"$SM" --sdk_root="$SDK" --install ${ANDROID_SDK_PACKAGES.map(sq).join(" ")}
+"$SM" --sdk_root="$SDK" --install ${ANDROID_SDK_PACKAGES.map(shQuote).join(" ")}
 "$SDK/emulator/emulator" -version | head -1
 `;
 
@@ -145,7 +141,7 @@ function goldenBootArgs(): string {
     ["65533", '"$GRPC_PORT"']
   ]);
   return emulatorArgs({ avd: "ORQ_AVD", consolePort: 65531, grpcPort: 65533, golden: true, gpu: "ORQ_GPU", snapshot: ANDROID_GOLDEN_SNAPSHOT })
-    .map((arg) => sentinels.get(arg) ?? sq(arg))
+    .map((arg) => sentinels.get(arg) ?? shQuote(arg))
     .join(" ");
 }
 
@@ -194,7 +190,7 @@ const AVD_TUNING_SOURCE = readFileSync(new URL("../../devices/android/avd-tuning
 /** One `make_profile` call: the profile's AVD as `avdmanager` and `createAvd` make it, and its config hash. */
 function makeProfileCall(profile: DeviceProfile): string {
   const hardware = avdHardware(profile);
-  return `make_profile ${[avdName(profile.id), profile.systemImage ?? ANDROID_SYSTEM_IMAGE, hardware.device, String(hardware.width), String(hardware.height), String(hardware.density), profile.id, profileHash(profile)].map(sq).join(" ")}`;
+  return `make_profile ${[avdName(profile.id), profile.systemImage ?? ANDROID_SYSTEM_IMAGE, hardware.device, String(hardware.width), String(hardware.height), String(hardware.density), profile.id, profileHash(profile)].map(shQuote).join(" ")}`;
 }
 
 /**
@@ -265,8 +261,8 @@ fix_cutout() {
   sleep 1
   timeout 60 adb -s "$SERIAL" wait-for-device
   # What the emulation overlay also sets for the hole, read before it goes: its rect and its fill.
-  rect=$(sh_adb 30 ${sq(CUTOUT_RECT_LOOKUP)}) || true
-  fill=$(sh_adb 30 ${sq(CUTOUT_FILL_LOOKUP)}) || true
+  rect=$(sh_adb 30 ${shQuote(CUTOUT_RECT_LOOKUP)}) || true
+  fill=$(sh_adb 30 ${shQuote(CUTOUT_FILL_LOOKUP)}) || true
   failed=
   fabricate=$(node "$TUNE/tune.mjs" cutout-plan fabricate "$dp" "$rect" "$fill" "$1" "$list") || failed="unexpected cutout spec"
   disable=$(node "$TUNE/tune.mjs" cutout-plan disable "$dp" "$rect" "$fill" "$1" "$list") || failed="unexpected cutout spec"
@@ -291,12 +287,12 @@ fix_cutout() {
   fi
   if [ -z "$failed" ]; then
     # SystemUI keeps drawing the hole it drew at boot (the pixel one) until it starts again.
-    before=$(sh_adb 30 ${sq(SYSTEM_UI_PIDOF)} | tr -d '\\r')
+    before=$(sh_adb 30 ${shQuote(SYSTEM_UI_PIDOF)} | tr -d '\\r')
     if [ -n "$before" ]; then
       sh_adb 30 "kill \${before%% *}" > /dev/null 2>&1 || true
       for _ in $(seq ${SYSTEM_UI_POLL.tries}); do
         sleep ${SYSTEM_UI_POLL.intervalMs / 1000}
-        now=$(sh_adb 30 ${sq(SYSTEM_UI_PIDOF)} | tr -d '\\r')
+        now=$(sh_adb 30 ${shQuote(SYSTEM_UI_PIDOF)} | tr -d '\\r')
         if [ -n "$now" ] && [ "$now" != "$before" ]; then break; fi
       done
       sleep ${SYSTEM_UI_SETTLE_MS / 1000}
@@ -349,14 +345,14 @@ golden() {
     if [ "$percent" -lt ${SETTLE_CPU_PERCENT} ]; then quiet=$((quiet + 1)); else quiet=0; fi
     if [ "$quiet" -ge 2 ]; then break; fi
   done
-  sh_adb 60 ${sq(GUEST_SETTINGS_SCRIPT)} || { warn "$name: applying guest settings failed"; stop_emulator 5; return 1; }
+  sh_adb 60 ${shQuote(GUEST_SETTINGS_SCRIPT)} || { warn "$name: applying guest settings failed"; stop_emulator 5; return 1; }
   if [ -n "$device_density" ] && [ "$device_density" != "$density" ]; then fix_cutout "$device_density" || true; fi
   for apk in "$TOOLS"/node_modules/agent-device/android/snapshot-helper/dist/*.apk "$TOOLS"/node_modules/agent-device/android/ime-helper/dist/*.apk; do
     [ -f "$apk" ] || continue
     timeout 120 adb -s "$SERIAL" install -r -g "$apk" > /dev/null || warn "$name: pre-installing $apk failed"
   done
   sleep 3
-  sh_adb 30 ${sq(CLOSE_SYSTEM_DIALOGS_SCRIPT)} > /dev/null || warn "$name: closing system dialogs failed"
+  sh_adb 30 ${shQuote(CLOSE_SYSTEM_DIALOGS_SCRIPT)} > /dev/null || warn "$name: closing system dialogs failed"
   sleep 1
   saved=$(timeout 180 adb -s "$SERIAL" emu avd snapshot save ${ANDROID_GOLDEN_SNAPSHOT} 2>&1) || { warn "$name: saving the snapshot failed: $saved"; stop_emulator 5; return 1; }
   case "$saved" in *KO*) warn "$name: saving the snapshot failed: $saved"; stop_emulator 5; return 1 ;; esac
@@ -376,7 +372,7 @@ make_profile() {
   if [ ! -f "$ANDROID_AVD_HOME/$name.ini" ] && [ -f "$ANDROID_USER_HOME/avd/$name.ini" ]; then
     mv "$ANDROID_USER_HOME/avd/$name.ini" "$ANDROID_AVD_HOME/$name.ini"
   fi
-  device_density=$(node "$TUNE/tune.mjs" patch "$dir/config.ini" "$name" "$width" "$height" "$density" ${sq(EMULATOR_GPU_MODE)})
+  device_density=$(node "$TUNE/tune.mjs" patch "$dir/config.ini" "$name" "$width" "$height" "$density" ${shQuote(EMULATOR_GPU_MODE)})
   node "$TUNE/tune.mjs" avd-marker "$dir/orq-avd.json" "$profile" "$hash" "$device_density"
   made=
   for gpu in ${ANDROID_RENTED_GPU_MODES.join(" ")}; do
@@ -432,15 +428,15 @@ if [ "$(uname -s)" != Darwin ] || [ "$(uname -m)" != arm64 ]; then
   exit 0
 fi
 bin="$TOOLS/${SIMSLIM_TOOL_PATH}"
-if [ -x "$bin" ] && [ "$("$bin" --version 2> /dev/null)" = ${sq(`simslim ${SIMSLIM_RELEASE.version}`)} ]; then
+if [ -x "$bin" ] && [ "$("$bin" --version 2> /dev/null)" = ${shQuote(`simslim ${SIMSLIM_RELEASE.version}`)} ]; then
   "$bin" --version
   exit 0
 fi
 tmp=$(mktemp -d "\${TMPDIR:-/tmp}/orq-simslim.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT
-curl -fsSL --retry 3 -o "$tmp/simslim.tar.gz" ${sq(SIMSLIM_RELEASE.url)}
+curl -fsSL --retry 3 -o "$tmp/simslim.tar.gz" ${shQuote(SIMSLIM_RELEASE.url)}
 sum=$(shasum -a 256 "$tmp/simslim.tar.gz" | awk '{ print $1 }')
-if [ "$sum" != ${sq(SIMSLIM_RELEASE.sha256)} ]; then
+if [ "$sum" != ${shQuote(SIMSLIM_RELEASE.sha256)} ]; then
   echo "simslim: checksum mismatch ($sum)" >&2
   exit 1
 fi
@@ -513,7 +509,7 @@ ${deviceToolsLock().packageLock.trimEnd()}
 ORQ_PACKAGE_LOCK
 ${NPM_CI_SCRIPT}./node_modules/.bin/agent-device --version
 if [ "$(uname -s)" = Darwin ]; then
-  TOOLS=${BOX_DEVICE_TOOLS_DIR} sh -c ${sq(SIMSLIM_INSTALL_SCRIPT)}
+  TOOLS=${BOX_DEVICE_TOOLS_DIR} sh -c ${shQuote(SIMSLIM_INSTALL_SCRIPT)}
 fi
 `;
 

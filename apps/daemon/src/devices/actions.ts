@@ -33,6 +33,7 @@ import type { StoredDeviceLease } from "@orquester/config";
 
 import { agentDeviceData, AgentDeviceError, agentDeviceSession, type AgentDeviceClient } from "./agent-device.ts";
 import { DeviceError, isDeviceError } from "./errors.ts";
+import { shQuote } from "../shell-quote.ts";
 import type { DeviceActionOutcome, DeviceHost, DeviceRect } from "./host.ts";
 import { deviceImages } from "./image-pool.ts";
 import { DEVICE_SCREENSHOT_MAX_BASE64_CHARS } from "./screenshot-image.ts";
@@ -166,11 +167,6 @@ function swipePoints(direction: "up" | "down" | "left" | "right", screen: { widt
   }
 }
 
-/** Quote one argument for the device's `sh` (adb shell joins its arguments into one command line). */
-function shellQuote(value: string): string {
-  return `'${value.replace(/'/g, `'\\''`)}'`;
-}
-
 /** A URL `open_url` accepts: any scheme (deep links too), no whitespace or control characters. */
 function checkUrl(url: string): string {
   // eslint-disable-next-line no-control-regex
@@ -236,13 +232,13 @@ function planAction(input: DeviceActionInput, ctx: PlanContext): ActionPlan {
       // agent-device's `close <app>` ends the whole session; stop just the app.
       return ctx.platform === "ios"
         ? { via: "host", tool: "simctl", calls: [["terminate", ctx.deviceId, input.app!]] }
-        : { via: "host", tool: "adb", calls: [["-s", ctx.deviceId, "shell", `am force-stop ${shellQuote(input.app!)}`]] };
+        : { via: "host", tool: "adb", calls: [["-s", ctx.deviceId, "shell", `am force-stop ${shQuote(input.app!)}`]] };
     case "open_url": {
       // agent-device opens a URL inside the session's app; the system should pick the handler.
       const url = checkUrl(input.url!);
       return ctx.platform === "ios"
         ? { via: "host", tool: "simctl", calls: [["openurl", ctx.deviceId, url]] }
-        : { via: "host", tool: "adb", calls: [["-s", ctx.deviceId, "shell", `am start -a android.intent.action.VIEW -d ${shellQuote(url)}`]] };
+        : { via: "host", tool: "adb", calls: [["-s", ctx.deviceId, "shell", `am start -a android.intent.action.VIEW -d ${shQuote(url)}`]] };
     }
     case "rotate":
       if (ctx.platform === "android" && ctx.deviceId.startsWith("emulator-")) return { via: "special", kind: "rotate-emulator" };

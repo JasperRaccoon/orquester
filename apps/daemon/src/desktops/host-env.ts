@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DESKTOP_ENV_KEY_PATTERN } from "@orquester/api";
+import { shQuote } from "../shell-quote.ts";
 
 // Pure builders for a desktop's on-disk layout, its host script arguments and
 // its apps' environment. No I/O here.
@@ -178,11 +179,6 @@ export function buildAppEnv(options: AppEnvOptions): Record<string, string> {
   return env;
 }
 
-/** POSIX single-quoting: `'` becomes `'\''`. Safe for any value without NUL. */
-function shellQuote(value: string): string {
-  return `'${value.replace(/'/g, `'\\''`)}'`;
-}
-
 /**
  * The `<appId>.env` file app-run.sh sources with `set -a`: one `KEY='value'`
  * line per variable (keys that are not valid shell names are skipped — they
@@ -194,10 +190,10 @@ export function appEnvFileContent(env: Record<string, string>, cwd: string, comm
   for (const [key, value] of Object.entries(env)) {
     if (isReservedAppEnvKey(key) || SHELL_READONLY_VARS.has(key)) continue;
     if (!DESKTOP_ENV_KEY_PATTERN.test(key) || value.includes("\0")) continue;
-    lines.push(`${key}=${shellQuote(value)}`);
+    lines.push(`${key}=${shQuote(value)}`);
   }
-  lines.push(`ORQ_APP_CWD=${shellQuote(cwd)}`);
-  lines.push(`ORQ_APP_COMMAND=${shellQuote(command)}`);
+  lines.push(`ORQ_APP_CWD=${shQuote(cwd)}`);
+  lines.push(`ORQ_APP_COMMAND=${shQuote(command)}`);
   return `${lines.join("\n")}\n`;
 }
 
