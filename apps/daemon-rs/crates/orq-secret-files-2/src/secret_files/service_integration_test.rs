@@ -162,13 +162,13 @@ async fn clones_stay_in_sync_through_setup_and_push() {
     write(&env(&a), two).await;
     service.reconcile(true).await;
     assert_eq!(state_of(&service.get_vault(WS, REPO).await.unwrap(), "a"), Modified);
-    let pushed = service.push(&of_vault(json!({ "projectPath": a })), user.clone()).await.unwrap();
+    let pushed = service.push(&of_vault(json!({ "projectPath": a })), user).await.unwrap();
     assert_eq!(["a", "b", "c"].map(|name| state_of(&pushed, name)), [Synced, Synced, Modified]);
     assert_eq!(read(&env(&b)).await, two);
     assert_eq!(mode(&env(&b)).await, 0o600);
     assert_eq!(read(&env(&c)).await, "API_KEY=fake-c-own\n");
     write(&env(&outside), "USER=outside\n").await;
-    let refused = service.reset(&of_vault(json!({ "projectPath": escaped })), user).await.unwrap_err();
+    let refused = service.reset(&of_vault(json!({ "projectPath": escaped }))).await.unwrap_err();
     assert_eq!(refused.downcast_ref::<SecretFilesError>().map(|error| error.code), Some(SecretFilesErrorCode::SecretFilesError));
     assert_eq!(read(&env(&outside)).await, "USER=outside\n", "reset never overwrites an outside clone");
 

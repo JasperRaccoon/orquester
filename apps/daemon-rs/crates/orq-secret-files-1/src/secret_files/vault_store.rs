@@ -181,7 +181,7 @@ impl SecretVaultStore {
         self.enqueue(async move { store.load_now().await })
     }
 
-    /// False after an unreadable index: every `update` fails with SECRET_FILES_UNAVAILABLE.
+    /// False before load and after an unreadable index: every `update` fails with SECRET_FILES_UNAVAILABLE.
     pub fn writable(&self) -> bool {
         self.blocked_reason.borrow().is_none()
     }

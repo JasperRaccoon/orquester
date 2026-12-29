@@ -57,7 +57,7 @@ pub fn register_secret_files_routes(app: &Fastify, deps: SecretFilesRoutesDeps) 
     });
 
     route(app, &context, Method::Post, secret_files_routes::RESET, async |service, request| {
-        vault(service.reset(&body_of(&request), actor_in(&request)).await)
+        vault(service.reset(&body_of(&request)).await)
     });
 
     route(app, &context, Method::Get, secret_files_routes::COMPARE, async |service, request| {

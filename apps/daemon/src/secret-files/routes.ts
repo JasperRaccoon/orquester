@@ -77,7 +77,7 @@ export function registerSecretFilesRoutes(app: FastifyInstance, deps: SecretFile
   );
 
   app.post(secretFilesRoutes.reset, (request, reply) =>
-    answer<SecretVaultResponse>(reply, async () => ({ vault: await service.reset(request.body, actorOf(request.principal ?? USER_PRINCIPAL)) }))
+    answer<SecretVaultResponse>(reply, async () => ({ vault: await service.reset(request.body) }))
   );
 
   app.get<{ Querystring: VaultQuery & { projectPath?: unknown; path?: unknown } }>(secretFilesRoutes.compare, (request, reply) =>

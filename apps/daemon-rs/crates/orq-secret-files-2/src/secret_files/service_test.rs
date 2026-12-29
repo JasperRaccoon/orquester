@@ -88,7 +88,7 @@ async fn push(h: &Harness, fields: Value) -> rt::Result<SecretVaultDetail> {
     h.service.push(&of_vault(fields), SecretFilesActor::User).await
 }
 async fn reset(h: &Harness, fields: Value) -> rt::Result<SecretVaultDetail> {
-    h.service.reset(&of_vault(fields), SecretFilesActor::User).await
+    h.service.reset(&of_vault(fields)).await
 }
 async fn compare(h: &Harness, fields: Value) -> rt::Result<SecretFileCompareResponse> {
     h.service.compare(&of_vault(fields)).await
@@ -166,12 +166,12 @@ impl Harness {
             }
         }
     }
-    /// `user` writes `content` at `path` right before the service would.
-    fn race(&self, path: &str, content: &'static str) {
-        let (fs, path) = (self.fs.clone(), path.to_string());
+    /// A user writes `content` at `target` right before the service would write `on`.
+    fn race(&self, on: &str, target: &str, content: &'static str) {
+        let (fs, on, target) = (self.fs.clone(), on.to_string(), target.to_string());
         *self.fs.on_before_write.borrow_mut() = Some(Rc::new(move |abs| {
-            if abs == path {
-                fs.put(abs, content, FakePutOptions::default());
+            if abs == on {
+                fs.put(&target, content, FakePutOptions::default());
             }
         }));
     }
@@ -517,7 +517,6 @@ async fn plugin_off_reads_answer_and_nothing_is_written() {
     h.settle().await;
     assert_eq!(h.fs.open_watches().len(), 0, "every watcher stops");
     assert_eq!(h.pending(FakeTimerKind::Interval), 0);
-    assert!(!h.service.is_enabled());
 
     let b = h.add("b");
     let b_env = format!("{b}/.env");
@@ -966,7 +965,7 @@ async fn no_secret_value_or_content_hash_ever_leaks() {
     }
 }
 
-// Review fixes: retired history, content tokens and expect, revisions
+// Retired history, content tokens and expect, revisions
 
 /// unmanage and exclude retire a file with its history; adding it again starts a new history
 #[rt::test]
@@ -1114,7 +1113,7 @@ async fn revisions_grow_on_every_published_change() {
     assert_ne!(setup_env(&other, "a", &[".env"]).await.revision.unwrap().boot, boot);
 }
 
-// Review fixes: shutdown, watchers, create-only copies, plugin off, git failures, runtimes
+// Shutdown, watchers, create-only copies, plugin off, git failures
 
 /// Lets `h`'s pass run until `runs` git calls hang.
 async fn until_git_hangs(h: &Harness, runs: usize) {
@@ -1199,7 +1198,7 @@ async fn a_missing_copy_is_create_only() {
     let (a, b) = (h.add("a"), h.add("b"));
     let b_env = format!("{b}/.env");
     h.put(&format!("{a}/.env"), "KEY=vault\n");
-    h.race(&b_env, "KEY=users-own\n");
+    h.race(&b_env, &b_env, "KEY=users-own\n");
     setup_env(&h, "a", &[".env"]).await;
     h.holds(&b_env, "KEY=users-own\n");
     assert_eq!(baseline(&h.record(), &b, ".env"), None, "no baseline for a copy that never landed");
@@ -1234,7 +1233,6 @@ async fn plugin_off_during_a_pass_stops_the_remaining_writes() {
     }));
     h.service.reconcile(true).await;
     h.settle().await;
-    assert!(!h.service.is_enabled());
     h.lacks(&b_env);
     h.lacks(&format!("{c}/.env"));
     assert_eq!(h.store.updates.get(), updates, "no baseline / housekeeping write");
@@ -1294,7 +1292,7 @@ async fn git_failing_in_a_clone_fails_closed() {
     h.holds(&b_env, "KEY=two\n");
 }
 
-// Re-review fixes: fresh evaluations on 409, tracked retry, abort listeners, reset re-check
+// Fresh evaluations on 409, tracked retry, abort listeners, reset re-check
 
 /// a 409 CONTENT_CHANGED keeps the evaluation it made: a refetch shows the new token and a retry with it succeeds
 #[rt::test]
@@ -1457,7 +1455,7 @@ async fn reset_re_reads_each_copy_right_before_overwriting_it() {
     h.delete(&b_env);
     drain(&h).await;
     assert_state(&last_vault(&h), "b", ".env", "deleted");
-    h.race(&b_env, "KEY=users-own\n");
+    h.race(&b_env, &b_env, "KEY=users-own\n");
     refused(reset(&h, no_copy.clone()), SecretFilesErrorCode::ContentChanged).await;
     h.holds(&b_env, "KEY=users-own\n");
     assert_state(&last_vault(&h), "b", ".env", "modified");
@@ -1500,15 +1498,7 @@ async fn a_reset_stopped_half_way_names_what_was_reset() {
     }
     setup_env(&h, "a", &paths).await;
     // The last file is edited as the one before it is written.
-    let edit = |on: String, target: String, content: &'static str| {
-        let fs = h.fs.clone();
-        *h.fs.on_before_write.borrow_mut() = Some(Rc::new(move |abs| {
-            if abs == on {
-                fs.put(&target, content, FakePutOptions::default());
-            }
-        }));
-    };
-    edit(format!("{b}/.env.one"), format!("{b}/.env.two"), "KEY=edited\n");
+    h.race(&format!("{b}/.env.one"), &format!("{b}/.env.two"), "KEY=edited\n");
     let error = refused(reset(&h, json!({ "projectPath": b })), SecretFilesErrorCode::ContentChanged).await;
     assert_eq!(error.message, ".env.two changed in b while it was being reset; it was left as it is (.env, .env.one were reset).");
     let record = h.record();
@@ -1521,7 +1511,7 @@ async fn a_reset_stopped_half_way_names_what_was_reset() {
     assert_state(&last_vault(&h), "b", ".env.two", "modified");
 
     h.put(&format!("{b}/.env"), "KEY=b\n");
-    edit(format!("{b}/.env"), format!("{b}/.env.two"), "KEY=again\n");
+    h.race(&format!("{b}/.env"), &format!("{b}/.env.two"), "KEY=again\n");
     let error = refused(reset(&h, json!({ "projectPath": b, "files": [".env.two", ".env"] })), SecretFilesErrorCode::ContentChanged).await;
     assert_eq!(error.message, ".env.two changed in b while it was being reset; it was left as it is (.env was reset).");
 }

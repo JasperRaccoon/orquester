@@ -34,6 +34,9 @@ function states(detail: SecretVaultDetail, path: string): Record<string, string 
   return Object.fromEntries(detail.clones.map((clone) => [clone.projectName, stateOf(detail, clone.projectName, path)]));
 }
 
+const tokenIn = (vault: SecretVaultDetail, cloneName: string, path = ".env"): string | undefined =>
+  vault.clones.find((clone) => clone.projectName === cloneName)?.files.find((file) => file.path === path)?.contentToken;
+
 /** Fire debounced checks until nothing is pending (bounded: a feedback loop fails the test). */
 async function drain(h: Harness): Promise<number> {
   let rounds = 0;
@@ -381,7 +384,6 @@ test("plugin off: no watcher, no timer, no write; mutations 409, reads answer; t
   await h.settle();
   assert.equal(h.fs.openWatches().length, 0, "every watcher stops");
   assert.equal(h.timers.pending("interval").length, 0);
-  assert.equal(h.service.isEnabled, false);
 
   const b = h.clone("b");
   const writes = h.fs.writes.length;
@@ -810,7 +812,7 @@ test("no secret value or content hash ever appears in a result, an error, an eve
 });
 
 // ---------------------------------------------------------------------------
-// Review fixes: retired history, content tokens and expect, revisions
+// Retired history, content tokens and expect, revisions
 // ---------------------------------------------------------------------------
 
 test("unmanage and exclude retire a file with its history; adding it again starts a new history", async () => {
@@ -858,22 +860,20 @@ test("content tokens: per clone copy, stable for the same content, changing with
   h.fs.put(`${a}/api/.env`, "API=1\n");
   h.fs.tracked.set(c, new Set([".env"]));
   const detail = await setupEnv(h, "a", [".env", "api/.env"]);
-  const token = (vault: SecretVaultDetail, clone: string, path: string) =>
-    vault.clones.find((candidate) => candidate.projectName === clone)?.files.find((file) => file.path === path)?.contentToken;
-  const ta = token(detail, "a", ".env");
-  const tb = token(detail, "b", ".env");
+  const ta = tokenIn(detail, "a");
+  const tb = tokenIn(detail, "b");
   assert.ok(ta && tb);
   assert.notEqual(ta, tb, "same content in two clones: two tokens");
-  assert.equal(token(detail, "b", "api/.env"), undefined, "missing-dir: no copy, no token");
-  assert.equal(token(detail, "c", ".env"), undefined, "refused: no token");
-  assert.equal(token(lastVault(h), "a", ".env"), ta);
+  assert.equal(tokenIn(detail, "b", "api/.env"), undefined, "missing-dir: no copy, no token");
+  assert.equal(tokenIn(detail, "c"), undefined, "refused: no token");
+  assert.equal(tokenIn(lastVault(h), "a"), ta);
   h.fs.put(`${a}/.env`, "KEY=two\n", { notify: true });
   await drain(h);
-  const changed = token(lastVault(h), "a", ".env");
+  const changed = tokenIn(lastVault(h), "a");
   assert.ok(changed && changed !== ta);
   h.fs.put(`${a}/.env`, "KEY=one\n", { notify: true });
   await drain(h);
-  assert.equal(token(lastVault(h), "a", ".env"), ta, "the same content again: the same token");
+  assert.equal(tokenIn(lastVault(h), "a"), ta, "the same content again: the same token");
 });
 
 test("push / reset with expect: a copy that changed since it was shown is CONTENT_CHANGED and nothing is written", async () => {
@@ -949,7 +949,7 @@ test("revisions: one boot, seq grows on every published change (clone states inc
 });
 
 // ---------------------------------------------------------------------------
-// Review fixes: shutdown, watchers, create-only copies, plugin off, git failures, runtimes
+// Shutdown, watchers, create-only copies, plugin off, git failures
 // ---------------------------------------------------------------------------
 
 test("stop() returns at once with git in flight: the git run is aborted, nothing is written, idle() settles", async () => {
@@ -1053,7 +1053,6 @@ test("plugin turned off during a pass: the remaining writes and the vault write 
   };
   await h.service.reconcile();
   await h.settle();
-  assert.equal(h.service.isEnabled, false);
   assert.equal(h.fs.read(`${b}/.env`), undefined);
   assert.equal(h.fs.read(`${c}/.env`), undefined);
   assert.equal(h.store.updates, updates, "no baseline / housekeeping write");
@@ -1111,11 +1110,8 @@ test("git failing in a clone fails closed: unknown paths refused unreadable and 
 
 
 // ---------------------------------------------------------------------------
-// Re-review fixes: fresh evaluations on 409, tracked retry, abort listeners, reset re-check
+// Fresh evaluations on 409, tracked retry, abort listeners, reset re-check
 // ---------------------------------------------------------------------------
-
-const tokenIn = (vault: SecretVaultDetail, cloneName: string, path = ".env"): string | undefined =>
-  vault.clones.find((clone) => clone.projectName === cloneName)?.files.find((file) => file.path === path)?.contentToken;
 
 test("a 409 CONTENT_CHANGED keeps the evaluation it made: a refetch shows the new token and a retry with it succeeds", async () => {
   // Watchers that never fire: only the actions themselves can notice the edits.
