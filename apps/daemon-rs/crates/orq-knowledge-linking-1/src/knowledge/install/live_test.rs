@@ -1,8 +1,8 @@
 //! Port of apps/daemon/src/knowledge/install/live.test.ts
 //!
 //! The real install, over the network, into a temp dir: uv from GitHub, CPython 3.12, myKG from PyPI with the shipped lock, the overlay, tiktoken's
-//! encodings, the config smoke test, the model from Hugging Face. Off unless ORQUESTER_KG_LIVE_INSTALL=1 (a few minutes and a few hundred MB). Keep the
-//! dir for a look with ORQUESTER_KG_LIVE_KEEP=1.
+//! encodings, the config smoke test, the model from Hugging Face. Runs only with `--ignored` and
+//! ORQUESTER_KG_LIVE_INSTALL=1 (a few minutes and a few hundred MB). Keep the dir for a look with ORQUESTER_KG_LIVE_KEEP=1.
 use super::*;
 use crate::knowledge::install::pins::uv_build_for;
 use orq_agent_host_checkpoints_1::plugins::ts_rust::installer::{HostLibc, detect_host_libc};
@@ -11,10 +11,9 @@ use serde_json::json;
 
 /// live: the pinned runtime installs, relocates and runs
 #[rt::test]
+#[ignore = "needs ORQUESTER_KG_LIVE_INSTALL"]
 async fn the_pinned_runtime_installs_and_runs() {
-    if rt::env::get("ORQUESTER_KG_LIVE_INSTALL").as_deref() != Some("1") {
-        return;
-    }
+    assert_eq!(rt::env::get("ORQUESTER_KG_LIVE_INSTALL").as_deref(), Some("1"), "ORQUESTER_KG_LIVE_INSTALL=1 is set");
     let (platform, arch) = (rt::process::platform(), rt::process::arch());
     let uv = uv_build_for(platform, arch, if platform == "linux" { detect_host_libc() } else { HostLibc::Glibc });
     let uv = uv.unwrap_or_else(|| panic!("uv has no build for {platform}/{arch}"));
