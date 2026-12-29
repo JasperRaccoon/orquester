@@ -10,7 +10,6 @@
 //! over, and every mutation answers 503 `WORKFLOWS_UNAVAILABLE`. Writes are chained and atomic, each serializing the map when it runs, and the
 //! mode is forced back to 0600 after every write.
 use super::errors::{WorkflowError, excerpt_max};
-use async_trait::async_trait;
 use indexmap::{IndexMap, IndexSet};
 use orq_api_5::api_pkg::{WorkflowErrorCode, WorkflowSecretName, WorkflowSecretScope, WorkflowSecretsChangedPayload};
 use orq_config_3::config_pkg::{
@@ -19,7 +18,7 @@ use orq_config_3::config_pkg::{
 };
 use orq_root_1::agent_hooks::write_file_atomic;
 use orq_root_3::workflows::sandbox::redact::MIN_REDACTED_SECRET_LENGTH;
-use orq_workflows_1::workflows::contracts::{SecretResolver, SecretStore};
+use orq_workflows_1::workflows::contracts::SecretResolver;
 use rt::console::{Logger, console};
 use rt::events::Emitter;
 use rt::{Error, Promise, Result, date, fs, json, sort, str16};
@@ -53,7 +52,7 @@ struct Inner {
     blocked_reason: RefCell<Option<String>>,
 }
 
-/// The workflow secrets. Shared as `Rc<WorkflowSecretsService>`, which coerces to `Rc<dyn SecretStore>` and `Rc<dyn SecretResolver>`.
+/// The workflow secrets. Shared as `Rc<WorkflowSecretsService>`, which coerces to `Rc<dyn SecretResolver>`.
 pub struct WorkflowSecretsService {
     pub lifecycle: WorkflowSecretsLifecycle,
     inner: Rc<Inner>,
@@ -260,21 +259,6 @@ impl WorkflowSecretsService {
 impl SecretResolver for WorkflowSecretsService {
     fn resolve(&self, workflow_id: &str) -> IndexMap<String, String> {
         WorkflowSecretsService::resolve(self, workflow_id)
-    }
-}
-#[async_trait(?Send)]
-impl SecretStore for WorkflowSecretsService {
-    fn list(&self, workflow_id: Option<&str>) -> Vec<WorkflowSecretName> {
-        WorkflowSecretsService::list(self, workflow_id)
-    }
-    async fn set(&self, name: &str, value: &str, workflow_id: Option<&str>) -> Result<()> {
-        WorkflowSecretsService::set(self, name, value, workflow_id).await
-    }
-    async fn delete(&self, name: &str, workflow_id: Option<&str>) -> Result<bool> {
-        WorkflowSecretsService::delete(self, name, workflow_id).await
-    }
-    async fn delete_for_workflow(&self, workflow_id: &str) -> Result<()> {
-        WorkflowSecretsService::delete_for_workflow(self, workflow_id).await
     }
 }
 

@@ -7,7 +7,7 @@ use orq_api_5::api_pkg::{
     Workflow, WorkflowBlockError, WorkflowBlockErrorKind as Kind, WorkflowEdge, WorkflowNode, WorkflowNodeType, WorkflowRunSkipReason, WorkflowRunStatus, WorkflowTriggerKind,
 };
 use orq_workflows_1::workflows::contracts::{
-    ListRunsOptions, NodeExecutionContext, NodeOutput, NodeResult, RunStore, SecretStore, TempProjectSource, TriggerHost, WorkflowEngine, WorkflowStore,
+    ListRunsOptions, NodeExecutionContext, NodeOutput, NodeResult, RunStore, TempProjectSource, TriggerHost, WorkflowEngine, WorkflowStore,
 };
 use orq_workflows_2::workflows::run_context::WorkflowEngineError;
 use rt::Error;

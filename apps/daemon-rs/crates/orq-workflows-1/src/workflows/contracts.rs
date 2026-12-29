@@ -17,7 +17,7 @@ use orq_api_5::api_pkg::{
     ReportWorkflowStepResponse, RunWorkflowRequest, RunWorkflowResponse, StepReportArgs, UsageResponse, Workflow, WorkflowBlockError,
     WorkflowBlockErrorKind, WorkflowBlockLogs, WorkflowBlockPass, WorkflowBlockRun, WorkflowGateDeciderKind, WorkflowGateDecision, WorkflowGatePhase, WorkflowGateState,
     WorkflowLoopSessionMode, WorkflowNode, WorkflowNodeType, WorkflowRun, WorkflowRunSkipReason, WorkflowRunStartedBy, WorkflowRunSummary,
-    WorkflowSecretName, WorkflowStepReport, WorkflowSummary, WorkflowTriggerKind, WorkflowTriggerPayload,
+    WorkflowStepReport, WorkflowSummary, WorkflowTriggerKind, WorkflowTriggerPayload,
 };
 use orq_api_agent_chat_13::api_pkg::agent_chat::CallerPrincipal;
 use orq_api_workflows_2::api_pkg::workflows::types::lenient_definition;
@@ -123,21 +123,10 @@ pub trait WorkflowStore {
 
 // Secrets (secrets.rs)
 
-/// `Pick<SecretStore, "resolve">`: all the engine needs of the store.
+/// What the engine reads of the secrets (TS `SecretStore`).
 pub trait SecretResolver {
     /// name -> value, a workflow's own secrets shadowing global ones. Engine-internal only.
     fn resolve(&self, workflow_id: &str) -> IndexMap<String, String>;
-}
-
-/// The workflow secrets.
-#[async_trait(?Send)]
-pub trait SecretStore: SecretResolver {
-    /// Names only: values never leave the daemon.
-    fn list(&self, workflow_id: Option<&str>) -> Vec<WorkflowSecretName>;
-    async fn set(&self, name: &str, value: &str, workflow_id: Option<&str>) -> Result<()>;
-    /// False when there was none.
-    async fn delete(&self, name: &str, workflow_id: Option<&str>) -> Result<bool>;
-    async fn delete_for_workflow(&self, workflow_id: &str) -> Result<()>;
 }
 
 /// Replaces every secret value (≥ 4 chars) with `«secret:NAME»`, deep through JSON values.
@@ -368,10 +357,6 @@ impl WaitingOn {
     }
     /// The wait, when it is a gate's.
     pub fn as_gate(&self) -> Option<&GateWait> {
-        if let Self::Gate(wait) = self { Some(wait) } else { None }
-    }
-    /// The wait, when it is a gate's.
-    pub fn as_gate_mut(&mut self) -> Option<&mut GateWait> {
         if let Self::Gate(wait) = self { Some(wait) } else { None }
     }
 }
