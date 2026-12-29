@@ -3,6 +3,7 @@
 import type { UsageResponse, Workflow, WorkflowsEventType } from "@orquester/api";
 
 import type { DaemonApi } from "../../mcp/daemon-api.ts";
+import { FakeDaemonApi } from "../../mcp/testing.ts";
 import type { NodeExecutionContext, NodeExecutor, NodeExecutorRegistry, NodeResult, WorkflowNotifier } from "../contracts.ts";
 import { createWorkflowEngine, type WorkflowRuntimeEngine } from "../engine.ts";
 import { createNodeExecutors } from "../nodes/index.ts";
@@ -23,15 +24,8 @@ export interface PublishedEvent {
   payload: unknown;
 }
 
-const nullDaemonApi: DaemonApi = {
-  request: async () => ({ status: 503, body: { code: "HOST_UNAVAILABLE", message: "no daemon in tests" } }),
-  uploadAttachment: async () => ({ status: 503, value: null }),
-  publishHtmlRender: async () => ({ ok: false, code: "UNAVAILABLE", message: "no pages in tests" }),
-  previewHtmlRender: async () => ({ ok: false, code: "UNAVAILABLE", message: "no pages in tests" }),
-  subscribe: () => () => undefined,
-  fsRoot: "/w",
-  workspacesDir: "/w"
-};
+const nullDaemonApi = new FakeDaemonApi();
+nullDaemonApi.request = async () => ({ status: 503, body: { code: "HOST_UNAVAILABLE", message: "no daemon in tests" } });
 
 /** An executor answering per node NAME; unnamed nodes echo `{node, input}`. */
 export function scripted<T extends NodeExecutionContext["node"]["type"]>(

@@ -1725,7 +1725,7 @@ async fn stoppable_with(reply: &str) -> Stoppable {
     let w = fresh().await;
     w.host.set_session("tgt", delegate_of("req"));
     let cascade = DelegateStopCascade::new(DelegateStopCascadeOptions::new(w.host.clone()));
-    cascade.attach_api(w.host.clone());
+    cascade.attach_api(w.host.api());
     cascade.set_listener(w.router.clone());
     let subscription_id = w.subscribe("tgt", request_with(reply, json!({ "origin": "delegated" }))).await.subscription_id;
     w.idle().await;

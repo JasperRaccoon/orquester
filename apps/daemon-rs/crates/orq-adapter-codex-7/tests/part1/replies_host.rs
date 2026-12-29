@@ -7,25 +7,20 @@ use async_trait::async_trait;
 use indexmap::{IndexMap, IndexSet};
 use orq_agent_chat_1::agent_chat::lineage::{EnqueueOutcome, LineageService, LineageServiceOptions, LineageSessions};
 use orq_agent_chat_6::agent_chat::replies::{DeliveryQueue, ReplyRouter, ReplyRouterOptions, ReplyTimer, ReplyWaitOptions};
-use orq_api_5::api_pkg::{EventMessage, SessionSummary};
+use orq_api_5::api_pkg::SessionSummary;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
-    AgentPrincipal, CallerPrincipal, HtmlRenderReference, ReplySubscriptionReleaseResponse, ReplySubscriptionResponse, ReplyWaitResponse,
+    AgentPrincipal, CallerPrincipal, ReplySubscriptionReleaseResponse, ReplySubscriptionResponse, ReplyWaitResponse,
     STOP_CASCADED_ACTIVITY_KIND, parse_thread_message,
 };
 use orq_config_3::config_pkg::MergeOutboxEntry;
-use orq_contracts_1::mcp::daemon_api_contract::{
-    DaemonApi, DaemonEventListener, DaemonMethod, DaemonOutcome, DaemonRefusal, DaemonRequestOptions, DaemonResponse, HtmlPreview, HtmlPreviewRequest,
-    HtmlRenderPublishRequest, UploadAttachmentMeta, UploadAttachmentResponse,
-};
-use orq_mcp_3::mcp::testing::head_from_thread_read;
+use orq_contracts_1::mcp::daemon_api_contract::{DaemonApi, DaemonMethod, DaemonRequestOptions, DaemonResponse};
+use orq_mcp_3::mcp::testing::{FakeDaemonApi, bus_event, head_from_thread_read};
 use rt::date::Date;
-use rt::events::Subscription;
 use rt::fs::sync;
-use rt::stream::Readable;
 use rt::testing::{FileCallHoldGuard, TempDir, hold_file_calls, temp_dir};
 use rt::{Deferred, Error, LocalBoxFuture, Promise, Result, json, path};
 use serde_json::{Value, json};
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -86,18 +81,18 @@ pub fn summary(id: &str, extra: Value) -> SessionSummary {
     json::from_value(tab).unwrap()
 }
 
-/// What a test puts in front of [`Host::request`] (TS replaces `api.request`): `None` lets the request through.
+/// What a test puts in front of [`Host::answer_to`] (TS replaces `api.request`): `None` lets the request through.
 pub type Intercept = Rc<dyn Fn(DaemonMethod, &str, &DaemonRequestOptions) -> LocalBoxFuture<'static, Option<DaemonResponse>>>;
 
 #[derive(Default)]
 pub struct Host {
+    /// The daemon's own routes, answered by [`Self::answer_to`], and its bus.
+    api: OnceCell<Rc<FakeDaemonApi>>,
     pub sessions: RefCell<IndexMap<String, SessionSummary>>,
     pub threads: RefCell<HashMap<String, FakeThread>>,
     pub posts: RefCell<Vec<Post>>,
     pub interrupts: RefCell<Vec<Post>>,
     receipts: RefCell<HashMap<String, DaemonResponse>>,
-    listeners: Rc<RefCell<IndexMap<u64, DaemonEventListener>>>,
-    listener_ids: Cell<u64>,
     ids: Cell<u64>,
     /// Called on every accepted `/turn` before it lands (assert what is on disk then).
     before_post: RefCell<Option<Rc<dyn Fn(&Post)>>>,
@@ -128,11 +123,25 @@ pub fn refusal(status: i64, code: &str, message: &str) -> DaemonResponse {
 impl Host {
     /// The host with its two chats: `req`, the requester, and `tgt`, the target.
     pub fn new() -> Rc<Self> {
-        let host: Rc<Self> = Rc::default();
+        let (host, api): (Rc<Self>, _) = (Rc::default(), FakeDaemonApi::new());
+        let weak = Rc::downgrade(&host);
+        api.overrides.borrow_mut().request = Some(Rc::new(move |method, path, opts| {
+            let host = weak.upgrade().unwrap();
+            Box::pin(async move {
+                let answered = host.answer_to(method, &path, opts).await;
+                // An answer takes its turns to come back through the async functions that asked, as in JS: whoever else is ready goes on first.
+                rt::promise::after_microtasks(2).await;
+                Ok(answered)
+            })
+        }));
+        assert!(host.api.set(api).is_ok());
         for id in ["req", "tgt"] {
             host.set_session(id, json!({}));
         }
         host
+    }
+    pub fn api(&self) -> Rc<FakeDaemonApi> {
+        self.api.get().unwrap().clone()
     }
     pub fn set_session(&self, id: &str, extra: Value) {
         self.sessions.borrow_mut().insert(id.to_owned(), summary(id, extra));
@@ -168,13 +177,6 @@ impl Host {
             snapshot
         })
     }
-    fn emit(&self, r#type: &str, payload: Value) {
-        let listeners: Vec<_> = self.listeners.borrow().values().cloned().collect();
-        let event = EventMessage { channel: "sessions".to_owned(), r#type: r#type.to_owned(), payload, ..Default::default() };
-        for listener in listeners {
-            listener(&event).unwrap();
-        }
-    }
     pub fn touch(&self, id: &str) {
         self.touch_as(id, "updated");
     }
@@ -191,7 +193,7 @@ impl Host {
             });
             self.sessions.borrow_mut().insert(id.to_owned(), json::from_value(tab).unwrap());
         }
-        self.emit(r#type, json!({ "id": id }));
+        self.api().emit(&bus_event(r#type, json!({ "id": id })));
     }
     /// The tab is gone, and the bus says so.
     pub fn close(&self, id: &str) {
@@ -292,7 +294,8 @@ impl Host {
         self.emit_pending(id, request_id, "", true);
     }
     fn emit_pending(&self, id: &str, request_id: &str, title: &str, open: bool) {
-        self.emit("agentChat.pending", json!({ "id": id, "requestId": request_id, "kind": "question", "title": title, "open": open }));
+        let payload = json!({ "id": id, "requestId": request_id, "kind": "question", "title": title, "open": open });
+        self.api().emit(&bus_event("agentChat.pending", payload));
     }
 
     /// The posts to a session, in order.
@@ -304,7 +307,7 @@ impl Host {
     }
     /// A command of the user's own, straight to the host.
     pub async fn post(&self, path: &str, body: Value) {
-        self.request(DaemonMethod::Post, path, DaemonRequestOptions { body: Some(body), ..Default::default() }).await.unwrap();
+        self.api().request(DaemonMethod::Post, path, DaemonRequestOptions { body: Some(body), ..Default::default() }).await.unwrap();
     }
 
     fn interrupt(&self, session_id: &str, body: Value) -> DaemonResponse {
@@ -450,40 +453,6 @@ impl LineageSessions for Host {
         self.sessions.borrow().values().cloned().collect()
     }
 }
-#[async_trait(?Send)]
-impl DaemonApi for Host {
-    async fn request(&self, method: DaemonMethod, path: &str, opts: DaemonRequestOptions) -> Result<DaemonResponse> {
-        let answered = self.answer_to(method, path, opts).await;
-        // An answer takes its turns to come back through the async functions that asked, as in JS: whoever else is ready goes on first.
-        rt::promise::after_microtasks(2).await;
-        Ok(answered)
-    }
-    async fn upload_attachment(&self, _: &str, _: UploadAttachmentMeta, _: Readable) -> Result<UploadAttachmentResponse> {
-        Ok(UploadAttachmentResponse { status: 503, value: Value::Null })
-    }
-    fn subscribe(&self, listener: DaemonEventListener) -> Subscription {
-        let id = self.listener_ids.get();
-        self.listener_ids.set(id + 1);
-        self.listeners.borrow_mut().insert(id, listener);
-        let listeners = self.listeners.clone();
-        Subscription::new(move || {
-            listeners.borrow_mut().shift_remove(&id);
-        })
-    }
-    async fn publish_html_render(&self, _: HtmlRenderPublishRequest) -> Result<DaemonOutcome<HtmlRenderReference>> {
-        Ok(Err(DaemonRefusal::new("UNAVAILABLE", "none")))
-    }
-    async fn preview_html_render(&self, _: HtmlPreviewRequest) -> Result<DaemonOutcome<HtmlPreview>> {
-        Ok(Err(DaemonRefusal::new("UNAVAILABLE", "none")))
-    }
-    fn fs_root(&self) -> String {
-        "/".to_owned()
-    }
-    fn workspaces_dir(&self) -> String {
-        "/w".to_owned()
-    }
-}
-
 // The world
 
 /// A fake timer the waiter uses: fired by hand.
@@ -600,7 +569,7 @@ pub async fn world(options: WorldOptions) -> World {
     });
     router.load().await;
     queue.set_delivery_listener(router.clone());
-    queue.attach_api(host.clone());
+    queue.attach_api(host.api());
     router.when_ready().await;
     World { dir, host, queue, hand_over, router, timers, reply_file, merge_file }
 }

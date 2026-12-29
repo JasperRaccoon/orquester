@@ -11,10 +11,8 @@ use orq_api_5::api_pkg::{
     WorkflowsEventType,
 };
 use orq_config_3::config_pkg::AccountCooldown;
-use orq_contracts_1::mcp::daemon_api_contract::{
-    DaemonApi, DaemonEventListener, DaemonMethod, DaemonOutcome, DaemonRefusal, DaemonRequestOptions, DaemonResponse, HtmlPreview,
-    HtmlPreviewRequest, HtmlRenderPublishRequest, UploadAttachmentMeta, UploadAttachmentResponse,
-};
+use orq_contracts_1::mcp::daemon_api_contract::{DaemonApi, DaemonResponse};
+use orq_mcp_3::mcp::testing::FakeDaemonApi;
 use orq_workflows_1::workflows::contracts::{
     AccountsReader, ChatClient, Clock, CooldownStore, MintId, NodeExecutionContext, NodeExecutor, NodeExecutorRegistry, NodeResult,
     PromptRenderInput, PromptRendered, PromptRenderer, RunStore, SandboxRunner, SavedPromptBody, UsageReader, WorkflowNotifier,
@@ -144,33 +142,13 @@ impl Harness {
 }
 
 /// `nullDaemonApi`.
-struct NullDaemonApi;
-fn unavailable<T>() -> Result<DaemonOutcome<T>> {
-    Ok(Err(DaemonRefusal::new("UNAVAILABLE", "no pages in tests")))
-}
-#[async_trait(?Send)]
-impl DaemonApi for NullDaemonApi {
-    async fn request(&self, _method: DaemonMethod, _path: &str, _opts: DaemonRequestOptions) -> Result<DaemonResponse> {
-        Ok(DaemonResponse { status: 503, body: json!({ "code": "HOST_UNAVAILABLE", "message": "no daemon in tests" }) })
-    }
-    async fn upload_attachment(&self, _session_id: &str, _meta: UploadAttachmentMeta, _bytes: Readable) -> Result<UploadAttachmentResponse> {
-        Ok(UploadAttachmentResponse { status: 503, value: Value::Null })
-    }
-    fn subscribe(&self, _listener: DaemonEventListener) -> Subscription {
-        Subscription::new(|| ())
-    }
-    async fn publish_html_render(&self, _request: HtmlRenderPublishRequest) -> Result<DaemonOutcome<HtmlRenderReference>> {
-        unavailable()
-    }
-    async fn preview_html_render(&self, _request: HtmlPreviewRequest) -> Result<DaemonOutcome<HtmlPreview>> {
-        unavailable()
-    }
-    fn fs_root(&self) -> String {
-        "/w".into()
-    }
-    fn workspaces_dir(&self) -> String {
-        "/w".into()
-    }
+fn null_daemon_api() -> Rc<FakeDaemonApi> {
+    let api = FakeDaemonApi::new();
+    api.overrides.borrow_mut().request = Some(Rc::new(|_, _, _| {
+        let body = json!({ "code": "HOST_UNAVAILABLE", "message": "no daemon in tests" });
+        Box::pin(async { Ok(DaemonResponse { status: 503, body }) })
+    }));
+    api
 }
 
 /// The harness's `services` object, but the chat's: no usage, no accounts, no cooldowns, prompts rendered as written.
@@ -245,7 +223,7 @@ pub fn create_harness(options: HarnessOptions) -> Harness {
         secrets: secrets.clone(),
         executors,
         services: EngineServiceDeps {
-            chat: Rc::new(Chat(options.chat_api.unwrap_or_else(|| Rc::new(NullDaemonApi)))),
+            chat: Rc::new(Chat(options.chat_api.unwrap_or_else(|| null_daemon_api()))),
             usage: Rc::new(NullServices),
             accounts: Rc::new(NullServices),
             cooldowns: Rc::new(NullServices),

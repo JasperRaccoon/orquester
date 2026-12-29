@@ -6,7 +6,8 @@ import { after, before, describe, test } from "node:test";
 
 import type { GitStatusResponse, SessionSummary, WorkflowRunSummary } from "@orquester/api";
 
-import type { DaemonApi, DaemonMethod } from "../mcp/daemon-api.ts";
+import type { DaemonMethod } from "../mcp/daemon-api.ts";
+import { FakeDaemonApi } from "../mcp/testing.ts";
 import type { PersistedRun } from "./contracts.ts";
 import { createWorkflowNotifier, type WorkflowPushPayload } from "./notifier.ts";
 import { createProjectOps } from "./projects.ts";
@@ -31,16 +32,10 @@ interface Recorded {
 
 function fakeApi(handler: (method: DaemonMethod, path: string, body?: unknown) => { status: number; body: unknown }, dirs = { fsRoot: "/w", workspacesDir: "/w" }) {
   const calls: Recorded[] = [];
-  const api: DaemonApi = {
-    async request(method, path, opts) {
-      calls.push({ method, path, ...(opts?.body !== undefined ? { body: opts.body } : {}) });
-      return handler(method, path, opts?.body);
-    },
-    uploadAttachment: async () => ({ status: 503, value: null }),
-    publishHtmlRender: async () => ({ ok: false, code: "UNAVAILABLE", message: "no pages in tests" }),
-    previewHtmlRender: async () => ({ ok: false, code: "UNAVAILABLE", message: "no pages in tests" }),
-    subscribe: () => () => undefined,
-    ...dirs
+  const api = Object.assign(new FakeDaemonApi(), dirs);
+  api.request = async (method, path, opts) => {
+    calls.push({ method, path, ...(opts?.body !== undefined ? { body: opts.body } : {}) });
+    return handler(method, path, opts?.body);
   };
   return { api, calls };
 }

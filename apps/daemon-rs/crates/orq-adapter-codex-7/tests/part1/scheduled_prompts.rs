@@ -1,21 +1,16 @@
 //! Port of apps/daemon/src/agent-chat/scheduled-prompts.test.ts
-use async_trait::async_trait;
 use orq_agent_chat_3::agent_chat::chat_sessions::{ChatSessionCreateInput, ChatSessionManager, ChatSessionManagerOptions};
 use orq_agent_chat_6::agent_chat::scheduled_prompts::{ChatScheduledPrompts, ScheduledPromptError, ScheduledPromptsOptions};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
-    AgentChatErrorCode, AgentChatSessionSummaryFields, HtmlRenderReference, ScheduledPrompt, ScheduledPromptState, ScheduledPromptView,
+    AgentChatErrorCode, AgentChatSessionSummaryFields, ScheduledPrompt, ScheduledPromptState, ScheduledPromptView,
 };
 use orq_config_3::config_pkg::{AgentChatHome, parse_sessions_config};
-use orq_contracts_1::mcp::daemon_api_contract::{
-    DaemonApi, DaemonEventListener, DaemonMethod, DaemonOutcome, DaemonRequestOptions, DaemonResponse, HtmlPreview, HtmlPreviewRequest,
-    HtmlRenderPublishRequest, UploadAttachmentMeta, UploadAttachmentResponse,
-};
+use orq_contracts_1::mcp::daemon_api_contract::{DaemonMethod, DaemonRequestOptions, DaemonResponse};
+use orq_mcp_3::mcp::testing::FakeDaemonApi;
 use orq_workflows_1::workflows::contracts::{Clock, ClockTimer};
 use orq_workflows_testing_1::workflows::testing::fakes::ManualClock;
 use rt::date::Date;
-use rt::events::Subscription;
-use rt::stream::Readable;
-use rt::{Error, Result, json};
+use rt::{Result, json};
 use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
@@ -50,48 +45,37 @@ struct FakeApi {
     active_turn: Cell<bool>,
     turn_answer: RefCell<Option<DaemonResponse>>,
 }
-#[async_trait(?Send)]
-impl DaemonApi for FakeApi {
-    async fn request(&self, method: DaemonMethod, path: &str, opts: DaemonRequestOptions) -> Result<DaemonResponse> {
+impl FakeApi {
+    fn daemon(self: &Rc<Self>) -> Rc<FakeDaemonApi> {
+        let (daemon, api) = (FakeDaemonApi::new(), self.clone());
+        daemon.overrides.borrow_mut().request = Some(Rc::new(move |method, path, opts| {
+            let answer = api.answer(method, &path, opts);
+            Box::pin(async { Ok(answer) })
+        }));
+        daemon
+    }
+    fn answer(&self, method: DaemonMethod, path: &str, opts: DaemonRequestOptions) -> DaemonResponse {
         let active = self.active_turn.get();
         if method == DaemonMethod::Get && path.ends_with("/head") {
             let session = json!({ "status": if active { "running" } else { "ready" }, "activeTurnId": active.then_some("t") });
             let body = json!({ "head": { "session": session }, "pending": { "approvals": [], "userInputs": [] }, "recentTurns": [] });
-            return Ok(DaemonResponse { status: 200, body });
+            return DaemonResponse { status: 200, body };
         }
         let body = opts.body.unwrap_or_else(|| json!({}));
         let command_id = body["commandId"].as_str().unwrap().to_owned();
         let taken = DaemonResponse { status: 200, body: json!({ "seq": 1 }) };
         if self.receipts.borrow().contains(&command_id) {
-            return Ok(taken);
+            return taken;
         }
         if let Some(answer) = self.turn_answer.borrow().clone() {
-            return Ok(answer);
+            return answer;
         }
         if body["ifIdle"] == true && active {
-            return Ok(DaemonResponse { status: 409, body: json!({ "error": { "code": "TURN_NOT_IDLE", "message": "busy" } }) });
+            return DaemonResponse { status: 409, body: json!({ "error": { "code": "TURN_NOT_IDLE", "message": "busy" } }) };
         }
         self.receipts.borrow_mut().insert(command_id);
         self.turns.borrow_mut().push(body);
-        Ok(taken)
-    }
-    async fn upload_attachment(&self, _: &str, _: UploadAttachmentMeta, _: Readable) -> Result<UploadAttachmentResponse> {
-        Ok(UploadAttachmentResponse { status: 500, value: Value::Null })
-    }
-    fn subscribe(&self, _: DaemonEventListener) -> Subscription {
-        Subscription::new(|| {})
-    }
-    async fn publish_html_render(&self, _: HtmlRenderPublishRequest) -> Result<DaemonOutcome<HtmlRenderReference>> {
-        Err(Error::new("unused"))
-    }
-    async fn preview_html_render(&self, _: HtmlPreviewRequest) -> Result<DaemonOutcome<HtmlPreview>> {
-        Err(Error::new("unused"))
-    }
-    fn fs_root(&self) -> String {
-        "/w".to_owned()
-    }
-    fn workspaces_dir(&self) -> String {
-        "/w".to_owned()
+        taken
     }
 }
 
@@ -126,7 +110,7 @@ fn harness(HarnessOptions { chat, clock, api, attach }: HarnessOptions) -> Harne
     let scheduler = ChatScheduledPrompts::new(options);
     scheduler.start();
     if attach {
-        scheduler.attach_api(api.clone());
+        scheduler.attach_api(api.daemon());
     }
     Harness { clock, chat, api, scheduler }
 }
@@ -333,7 +317,7 @@ async fn restart_a_prompt_that_came_due_while_the_daemon_was_down_goes_out_on_bo
     assert_eq!(second.turns().len(), 0, "nothing goes out before the daemon's API is bound");
     assert_eq!(second.first().state, ScheduledPromptState::Waiting);
 
-    second.scheduler.attach_api(second.api.clone());
+    second.scheduler.attach_api(second.api.daemon());
     second.scheduler.idle().await;
     assert_eq!(second.turns().len(), 1);
     assert_eq!(second.turns()[0]["input"], "while you sleep");
