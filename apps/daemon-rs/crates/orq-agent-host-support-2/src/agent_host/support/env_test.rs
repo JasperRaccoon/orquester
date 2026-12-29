@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/support/env.test.ts
 use super::*;
-use rt::testing::temp_dir;
+use rt::testing::{temp_dir, write};
 use serde_json::{Value, json};
 
 const SESSION_PATH: &str = "/usr/local/bin:/usr/bin:/home/orq/.local/bin";
@@ -148,14 +148,10 @@ fn provider_node_preload_needs_the_file_and_the_plugin_on() {
     let appdir = dir.path();
     let preload = ts_rust_preload_path(appdir);
     let config = plugins_config_path(appdir);
-    let write = |path: &str, text: &str| {
-        fs::mkdir(&rt::path::dirname(path), rt::fs::MkdirOptions::RECURSIVE).unwrap();
-        fs::write_file(path, text).unwrap();
-    };
     let state = |record: Value| json!({ "version": 1, "plugins": { "ts-rust": record, "other": { "kept": true } } }).to_string();
 
     assert_eq!(provider_node_preload(appdir), None, "nothing on disk");
-    write(&config, &state(json!({ "enabled": true })));
+    write(&config, state(json!({ "enabled": true })));
     assert_eq!(provider_node_preload(appdir), None, "enabled, but no preload file yet");
 
     write(&preload, "// preload\n");

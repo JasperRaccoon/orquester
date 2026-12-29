@@ -40,13 +40,11 @@ async fn git(cwd: &str, args: &[&str]) -> String {
     }
     exec_file("git", args, ExecFileOptions { cwd: Some(cwd.into()), env: Some(env), ..Default::default() }).await.unwrap().stdout
 }
-async fn put(root: &str, rel: &str, content: impl AsRef<[u8]>) {
-    let abs = path::join(&[root, rel]);
-    mkdir(&path::dirname(&abs)).await;
-    fs::write_file(&abs, content).await.unwrap();
+fn put(root: &str, rel: &str, content: impl AsRef<[u8]>) {
+    rt::testing::write(&path::join(&[root, rel]), content);
 }
-async fn put_env(root: &str, rel: &str) {
-    put(root, rel, "X=1\n").await;
+fn put_env(root: &str, rel: &str) {
+    put(root, rel, "X=1\n");
 }
 #[track_caller]
 fn clone_error(result: rt::Result<()>) -> CloneFileError {
@@ -70,7 +68,7 @@ async fn write(root: &str, rel: &str, content: &str) -> rt::Result<()> {
 async fn read_returns_content_mode_and_mtime() {
     let dir = dir();
     let root = real(&dir).await;
-    put(&root, "apps/web/.env", "A=1\n").await;
+    put(&root, "apps/web/.env", "A=1\n");
     let abs = format!("{root}/apps/web/.env");
     fs::chmod(&abs, 0o640).await.unwrap();
     let read = read_clone_file(&root, "apps/web/.env").await.unwrap();
@@ -83,7 +81,7 @@ async fn read_returns_content_mode_and_mtime() {
 async fn read_works_through_a_symlinked_root() {
     let dir = dir();
     let root = real(&dir).await;
-    put(&root, "real/.env", "A=1\n").await;
+    put(&root, "real/.env", "A=1\n");
     fs::symlink(&format!("{root}/real"), &format!("{root}/link")).await.unwrap();
     assert!(matches!(read_clone_file(&format!("{root}/link"), ".env").await.unwrap(), CloneFileRead::File { .. }));
 }
@@ -93,7 +91,7 @@ async fn read_works_through_a_symlinked_root() {
 async fn read_refuses_a_symlinked_file() {
     let dir = dir();
     let root = real(&dir).await;
-    put_env(&root, ".env.real").await;
+    put_env(&root, ".env.real");
     fs::symlink(&format!("{root}/.env.real"), &format!("{root}/.env")).await.unwrap();
     assert_eq!(read_clone_file(&root, ".env").await.unwrap(), refused_as(CloneFileRefusal::Symlink));
 }
@@ -105,7 +103,7 @@ async fn read_refuses_an_escaping_symlink() {
     let base = real(&dir).await;
     let root = format!("{base}/clone");
     mkdir(&root).await;
-    put(&base, "outside/.env", "SECRET=outside\n").await;
+    put(&base, "outside/.env", "SECRET=outside\n");
     fs::symlink(&format!("{base}/outside/.env"), &format!("{root}/.env")).await.unwrap();
     fs::symlink(&format!("{base}/outside"), &format!("{root}/cfg")).await.unwrap();
     assert_eq!(read_clone_file(&root, ".env").await.unwrap(), refused_as(CloneFileRefusal::Symlink));
@@ -117,7 +115,7 @@ async fn read_refuses_an_escaping_symlink() {
 async fn read_refuses_a_symlinked_parent() {
     let dir = dir();
     let root = real(&dir).await;
-    put_env(&root, "real/.env").await;
+    put_env(&root, "real/.env");
     mkdir(&format!("{root}/a")).await;
     fs::symlink(&format!("{root}/real"), &format!("{root}/a/linked")).await.unwrap();
     assert_eq!(read_clone_file(&root, "a/linked/.env").await.unwrap(), refused_as(CloneFileRefusal::Symlink));
@@ -138,8 +136,8 @@ async fn read_refuses_a_directory() {
 async fn read_enforces_the_size_limit() {
     let dir = dir();
     let root = real(&dir).await;
-    put(&root, "big", vec![0; SECRET_FILE_MAX_BYTES + 1]).await;
-    put(&root, "edge", vec![65; SECRET_FILE_MAX_BYTES]).await;
+    put(&root, "big", vec![0; SECRET_FILE_MAX_BYTES + 1]);
+    put(&root, "edge", vec![65; SECRET_FILE_MAX_BYTES]);
     assert_eq!(read_clone_file(&root, "big").await.unwrap(), refused_as(CloneFileRefusal::TooLarge));
     let CloneFileRead::File { content, .. } = read_clone_file(&root, "edge").await.unwrap() else { panic!("not a file") };
     assert_eq!(content.len(), SECRET_FILE_MAX_BYTES);
@@ -154,7 +152,7 @@ async fn read_reports_an_unreadable_file() {
     if rt::process::getuid() == 0 {
         return;
     }
-    put_env(&root, ".env").await;
+    put_env(&root, ".env");
     fs::chmod(&format!("{root}/.env"), 0o000).await.unwrap();
     assert_eq!(read_clone_file(&root, ".env").await.unwrap(), refused_as(CloneFileRefusal::Unreadable));
 }
@@ -165,7 +163,7 @@ async fn read_reports_missing_files() {
     let dir = dir();
     let root = real(&dir).await;
     mkdir(&format!("{root}/apps/web")).await;
-    put_env(&root, "afile").await;
+    put_env(&root, "afile");
     assert_eq!(read_clone_file(&root, "apps/web/.env").await.unwrap(), missing(true));
     assert_eq!(read_clone_file(&root, ".env").await.unwrap(), missing(true));
     assert_eq!(read_clone_file(&root, "apps/api/.env").await.unwrap(), missing(false));
@@ -204,7 +202,7 @@ async fn write_replaces_and_keeps_the_mode() {
     let dir = dir();
     let root = real(&dir).await;
     let abs = format!("{root}/.env");
-    put(&root, ".env", "OLD=1\n").await;
+    put(&root, ".env", "OLD=1\n");
     fs::chmod(&abs, 0o644).await.unwrap();
     let before = fs::stat(&abs).await.unwrap();
     let CloneFileRead::File { mode, .. } = read_clone_file(&root, ".env").await.unwrap() else { panic!("not a file") };
@@ -232,7 +230,7 @@ async fn write_refuses_a_symlink_target() {
     let base = real(&dir).await;
     let root = format!("{base}/clone");
     mkdir(&root).await;
-    put(&base, "outside.txt", "untouched").await;
+    put(&base, "outside.txt", "untouched");
     fs::symlink(&format!("{base}/outside.txt"), &format!("{root}/.env")).await.unwrap();
     assert_eq!(clone_error(write(&root, ".env", "A=1\n").await).refusal, Some(CloneFileRefusal::Symlink));
     assert_eq!(text(&format!("{base}/outside.txt")).await, "untouched");
@@ -282,11 +280,11 @@ async fn a_nested_repository_is_outside() {
     let dir = dir();
     let root = real(&dir).await;
     // A nested repo (a .git directory) and a linked worktree / submodule (a .git file).
-    put(&root, "vendor/lib/.git/HEAD", "ref: refs/heads/main\n").await;
-    put(&root, "vendor/lib/.env", "NESTED=1\n").await;
-    put(&root, "wt/.git", "gitdir: /elsewhere\n").await;
-    put(&root, "wt/deep/.env", "WT=1\n").await;
-    put(&root, "apps/.env", "OK=1\n").await;
+    put(&root, "vendor/lib/.git/HEAD", "ref: refs/heads/main\n");
+    put(&root, "vendor/lib/.env", "NESTED=1\n");
+    put(&root, "wt/.git", "gitdir: /elsewhere\n");
+    put(&root, "wt/deep/.env", "WT=1\n");
+    put(&root, "apps/.env", "OK=1\n");
     for nested in ["vendor/lib/.env", "wt/deep/.env", "wt/missing/.env"] {
         assert_eq!(read_clone_file(&root, nested).await.unwrap(), refused_as(CloneFileRefusal::Outside), "{nested}");
     }
@@ -403,9 +401,9 @@ async fn make_repo(dir: &TempDir) -> String {
     let root = format!("{}/repo", real(dir).await);
     mkdir(&root).await;
     git(&root, &["init", "-q", "-b", "main"]).await;
-    put(&root, ".gitignore", ".env*\n!.env.example\n!loose/.env\nnode_modules/\n.claude/\nnested/\n").await;
-    put(&root, "README.md", "hi\n").await;
-    put(&root, "config/.env", "TRACKED=1\n").await;
+    put(&root, ".gitignore", ".env*\n!.env.example\n!loose/.env\nnode_modules/\n.claude/\nnested/\n");
+    put(&root, "README.md", "hi\n");
+    put(&root, "config/.env", "TRACKED=1\n");
     git(&root, &["add", ".gitignore", "README.md"]).await;
     git(&root, &["add", "-f", "config/.env"]).await;
     git(&root, &["commit", "-q", "-m", "init"]).await;
@@ -417,34 +415,34 @@ async fn make_repo(dir: &TempDir) -> String {
 async fn scan_lists_ignored_env_files() {
     let dir = dir();
     let root = make_repo(&dir).await;
-    put_env(&root, ".env").await;
-    put_env(&root, ".env.local").await;
-    put_env(&root, ".env.we ird").await;
-    put_env(&root, ".env.example").await; // a template, and not ignored
-    put_env(&root, ".env.sample").await; // ignored, but a template
-    put_env(&root, ".envrc").await; // ignored, not .env / .env.*
-    put_env(&root, "x.env").await;
-    put_env(&root, "apps/web/.env.production").await;
-    put_env(&root, "apps/web/.env.production.template").await;
-    put_env(&root, "loose/.env").await; // untracked, not ignored
-    put_env(&root, "node_modules/pkg/.env").await;
-    put_env(&root, "apps/web/node_modules/pkg/.env.local").await;
+    put_env(&root, ".env");
+    put_env(&root, ".env.local");
+    put_env(&root, ".env.we ird");
+    put_env(&root, ".env.example"); // a template, and not ignored
+    put_env(&root, ".env.sample"); // ignored, but a template
+    put_env(&root, ".envrc"); // ignored, not .env / .env.*
+    put_env(&root, "x.env");
+    put_env(&root, "apps/web/.env.production");
+    put_env(&root, "apps/web/.env.production.template");
+    put_env(&root, "loose/.env"); // untracked, not ignored
+    put_env(&root, "node_modules/pkg/.env");
+    put_env(&root, "apps/web/node_modules/pkg/.env.local");
     // A linked worktree and a nested repository with their own .env files.
     git(&root, &["worktree", "add", "-q", ".claude/worktrees/w1", "-b", "w1"]).await;
-    put_env(&root, ".claude/worktrees/w1/.env").await;
+    put_env(&root, ".claude/worktrees/w1/.env");
     mkdir(&format!("{root}/nested")).await;
     git(&format!("{root}/nested"), &["init", "-q"]).await;
-    put_env(&root, "nested/.env").await;
+    put_env(&root, "nested/.env");
     // Even when the nested repo is not ignored, git does not descend into it.
     mkdir(&format!("{root}/vendor/lib")).await;
     git(&format!("{root}/vendor/lib"), &["init", "-q"]).await;
-    put_env(&root, "vendor/lib/.env").await;
+    put_env(&root, "vendor/lib/.env");
     // A removed worktree's leftover files (no .git): git walks it like any ignored folder.
-    put_env(&root, ".claude/worktrees/wf_leftover/MatsSmileFront/.env").await;
-    put_env(&root, ".claude/worktrees/wf_leftover/MatsSmileFront/.env.test").await;
+    put_env(&root, ".claude/worktrees/wf_leftover/MatsSmileFront/.env");
+    put_env(&root, ".claude/worktrees/wf_leftover/MatsSmileFront/.env.test");
     // Other agent-tool folders, at any depth and any case.
-    put_env(&root, ".codex/.env").await;
-    put_env(&root, "apps/web/.Cursor/.env").await;
+    put_env(&root, ".codex/.env");
+    put_env(&root, "apps/web/.Cursor/.env");
 
     assert_eq!(scan_candidates(&root, None, None).await, [".env", ".env.local", ".env.we ird", "apps/web/.env.production"]);
 }
@@ -465,7 +463,7 @@ fn failing(message: &'static str) -> GitRunner {
 async fn scan_is_empty_when_git_fails() {
     let dir = dir();
     let root = real(&dir).await;
-    put_env(&root, ".env").await;
+    put_env(&root, ".env");
     assert!(scan_candidates(&root, None, None).await.is_empty());
     assert!(scan_candidates(&root, Some(failing("timeout")), None).await.is_empty());
 }
@@ -484,10 +482,10 @@ async fn scan_filters_dedupes_and_sorts() {
 async fn tracked_matches_names_literally() {
     let dir = dir();
     let root = make_repo(&dir).await;
-    put_env(&root, "a*b/.env").await;
-    put_env(&root, "[x].env").await;
-    put_env(&root, "sub/inner.txt").await;
-    put_env(&root, ".env.local").await;
+    put_env(&root, "a*b/.env");
+    put_env(&root, "[x].env");
+    put_env(&root, "sub/inner.txt");
+    put_env(&root, ".env.local");
     git(&root, &["add", "-f", "a*b/.env", "[x].env", "sub/inner.txt"]).await;
     git(&root, &["commit", "-q", "-m", "weird"]).await;
     let asked = ["a*b/.env", "a?b/.env", "[x].env", "x.env", "sub", ".env.local", "config/.env", "nope/.env"].map(String::from);
