@@ -397,14 +397,19 @@ describe("codex session — approvals", () => {
     await r.events.waitForType("turn.completed");
   });
 
-  it("the file-change card counts a new file's own lines, whatever they start with", async () => {
-    const r = rig({
-      turns: [{ kind: "file-change-approval", path: "README.md", diff: "- one\n- two\nthree\n" }]
-    });
-    await r.session.start();
-    await r.session.sendTurn({ input: "write", attachments: [], interactionMode: "default" });
-    const opened = await r.events.waitForType("request.opened");
-    assert.equal((opened.payload as { detail?: string }).detail, "README.md +3 −0");
+  it("the file-change card counts the lines of a new, a deleted and a changed file, whatever they start with", async () => {
+    for (const [change, diff, detail] of [
+      [undefined, "- one\n- two\nthree\n", "a.sql +3 −0"],
+      ["delete", "+ one\ntwo\n", "a.sql +0 −2"],
+      ["update", "@@ -1,2 +1 @@\n--- a comment\n-one\n+two\n", "a.sql +1 −2"]
+    ] as const) {
+      const r = rig({ turns: [{ kind: "file-change-approval", path: "a.sql", diff, ...(change ? { change } : {}) }] });
+      await r.session.start();
+      await r.session.sendTurn({ input: "write", attachments: [], interactionMode: "default" });
+      const opened = await r.events.waitForType("request.opened");
+      assert.equal((opened.payload as { detail?: string }).detail, detail);
+      await r.stop();
+    }
   });
 
   it("a file-change approval falls back to the default four options", async () => {

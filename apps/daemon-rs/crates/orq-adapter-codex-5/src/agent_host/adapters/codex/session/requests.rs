@@ -487,11 +487,12 @@ fn withdraw_matching<T>(cards: &RefCell<IndexMap<String, ParkedRequest<T>>>, rea
 
 // --- File-change approvals ---
 
-/// How many lines a change adds and removes: `diff` is the file's whole content for a new or deleted file, else a unified diff.
+/// How many lines a change adds and removes: `diff` is the file's whole content for a new or deleted file, else hunks with no
+/// file header, so a line that starts with `---` is a removed one.
 fn count_changed_lines(change: &Value) -> (usize, usize) {
     let diff = json::get_str(change, &["diff"]).unwrap_or_default();
     let content = || diff.split_terminator('\n').count();
-    let starting = |sign: &str| diff.split('\n').filter(|line| line.starts_with(sign) && !line.starts_with(&sign.repeat(3))).count();
+    let starting = |sign: &str| diff.split('\n').filter(|line| line.starts_with(sign)).count();
     match json::get_str(change, &["kind", "type"]) {
         Some("add") => (content(), 0),
         Some("delete") => (0, content()),

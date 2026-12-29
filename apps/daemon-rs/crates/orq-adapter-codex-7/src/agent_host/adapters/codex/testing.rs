@@ -189,6 +189,9 @@ pub struct MockCommandApprovalTurn {
 pub struct MockFileChangeApprovalTurn {
     pub path: String,
     pub diff: String,
+    /// `"delete"` or `"update"`; `"add"` when `None`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub change: Option<&'static str>,
     /// Stay silent after the answer, until a wire notification or interrupt.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hold_after_approval: Option<bool>,

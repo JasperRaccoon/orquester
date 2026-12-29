@@ -92,7 +92,7 @@ export type MockParentAskEnd = ("turn-interrupted" | "turn-failed" | "resolved" 
 export type MockTurnScript =
   | { kind: "text"; text: string }
   | { kind: "command-approval"; command: string; /** Codex's own "why", as `05-…` carries one. */ reason?: string; afterAsking?: MockParentAskEnd }
-  | { kind: "file-change-approval"; path: string; diff: string; /** Stay silent after the answer, until a wire notification or interrupt. */ holdAfterApproval?: boolean }
+  | { kind: "file-change-approval"; path: string; diff: string; /** `"add"` when unset. */ change?: "delete" | "update"; /** Stay silent after the answer, until a wire notification or interrupt. */ holdAfterApproval?: boolean }
   | { kind: "user-input"; questionId: string; header: string; question: string; options: { label: string; description: string }[] | null; isOther?: boolean; isSecret?: boolean; isBlocking?: boolean; /** Append a question the filter must drop, to exercise the partial-refusal rule. */ withUnrenderable?: boolean; afterAsking?: MockParentAskEnd }
   | {
       kind: "elicitation";
@@ -529,11 +529,11 @@ async function runTurn(turnId, script) {
       break;
     }
     case "file-change-approval": {
-      send({ method: "item/started", params: { item: { type: "fileChange", id: itemId, changes: [{ path: script.path, kind: { type: "add" }, diff: script.diff }], status: "inProgress" }, threadId, turnId, startedAtMs: 0 } });
+      send({ method: "item/started", params: { item: { type: "fileChange", id: itemId, changes: [{ path: script.path, kind: { type: script.change ?? "add" }, diff: script.diff }], status: "inProgress" }, threadId, turnId, startedAtMs: 0 } });
       const reply = await askServerRequest("item/fileChange/requestApproval", { threadId, turnId, itemId, startedAtMs: 0, reason: null, grantRoot: null });
       if (script.holdAfterApproval) return;
       const accepted = reply && reply.result && reply.result.decision !== "decline" && reply.result.decision !== "cancel";
-      send({ method: "item/completed", params: { item: { type: "fileChange", id: itemId, changes: [{ path: script.path, kind: { type: "add" }, diff: script.diff }], status: accepted ? "completed" : "declined" }, threadId, turnId, completedAtMs: 1 } });
+      send({ method: "item/completed", params: { item: { type: "fileChange", id: itemId, changes: [{ path: script.path, kind: { type: script.change ?? "add" }, diff: script.diff }], status: accepted ? "completed" : "declined" }, threadId, turnId, completedAtMs: 1 } });
       break;
     }
     case "user-input": {

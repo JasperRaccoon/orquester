@@ -3377,15 +3377,15 @@ const MAX_TURN_PAGES = 20;
 
 /**
  * How many lines a change adds and removes: `diff` is the file's whole content
- * for a new or deleted file, else a unified diff.
+ * for a new or deleted file, else hunks with no file header, so a line that
+ * starts with `---` is a removed one.
  */
 function countChangedLines({ kind, diff }: CodexProtocol.v2.FileUpdateChange): { added: number; removed: number } {
   const lines = diff.split("\n");
   const content = lines.at(-1) === "" ? lines.length - 1 : lines.length;
   if (kind.type === "add") return { added: content, removed: 0 };
   if (kind.type === "delete") return { added: 0, removed: content };
-  const starting = (sign: string): number =>
-    lines.filter((line) => line.startsWith(sign) && !line.startsWith(sign.repeat(3))).length;
+  const starting = (sign: string): number => lines.filter((line) => line.startsWith(sign)).length;
   return { added: starting("+"), removed: starting("-") };
 }
 

@@ -340,7 +340,7 @@ fn command_then(command: &str, after_asking: Option<MockParentAskEnd>) -> MockTu
     MockTurnScript::CommandApproval(MockCommandApprovalTurn { command: command.to_owned(), reason: None, after_asking })
 }
 fn file_change(path: &str, diff: &str) -> MockFileChangeApprovalTurn {
-    MockFileChangeApprovalTurn { path: path.to_owned(), diff: diff.to_owned(), hold_after_approval: None }
+    MockFileChangeApprovalTurn { path: path.to_owned(), diff: diff.to_owned(), ..Default::default() }
 }
 fn user_input(id: &str, header: &str, question: &str, options: &[(&str, &str)]) -> MockUserInputTurn {
     let option = |(label, description): &(&str, &str)| MockUserInputOption { label: (*label).to_owned(), description: (*description).to_owned() };
@@ -585,14 +585,21 @@ async fn the_file_change_card_carries_the_path_and_the_diff_joined_on_item_id() 
     r.stop().await;
 }
 
-/// the file-change card counts a new file's own lines, whatever they start with
+/// the file-change card counts the lines of a new, a deleted and a changed file, whatever they start with
 #[rt::test]
-async fn the_file_change_card_counts_a_new_files_own_lines_whatever_they_start_with() {
-    let r = rig(MockConfig::turns([MockTurnScript::FileChangeApproval(file_change("README.md", "- one\n- two\nthree\n"))]));
-    r.start().await;
-    r.send("write").await;
-    assert_eq!(payload(&*r.wait_type(T::RequestOpened).await)["detail"], "README.md +3 −0");
-    r.stop().await;
+async fn the_file_change_card_counts_the_lines_of_a_new_a_deleted_and_a_changed_file_whatever_they_start_with() {
+    for (change, diff, detail) in [
+        (None, "- one\n- two\nthree\n", "a.sql +3 −0"),
+        (Some("delete"), "+ one\ntwo\n", "a.sql +0 −2"),
+        (Some("update"), "@@ -1,2 +1 @@\n--- a comment\n-one\n+two\n", "a.sql +1 −2"),
+    ] {
+        let turn = MockFileChangeApprovalTurn { change, ..file_change("a.sql", diff) };
+        let r = rig(MockConfig::turns([MockTurnScript::FileChangeApproval(turn)]));
+        r.start().await;
+        r.send("write").await;
+        assert_eq!(payload(&*r.wait_type(T::RequestOpened).await)["detail"], detail);
+        r.stop().await;
+    }
 }
 
 /// a file-change approval falls back to the default four options
