@@ -1219,7 +1219,9 @@ async fn a_server_named_like_an_object_prototype_member_is_new() {
     refused(f.try_create(server("constructor", kept), Fail).await, "INVALID_ITEM");
     assert_eq!(f.keep_both(&[(ProfileCopyableKind::Mcp, "valueOf")], None).await.unwrap(), ["valueOf"]);
     assert_eq!(f.create(server("constructor", json!([])), Fail).await.item_ids, ["mcp:constructor"]);
-    f.try_update(&f.item("mcp:constructor").await, server("toString", json!([]))).await.unwrap();
+    let env = json!([{ "key": "__proto__", "value": "x" }, { "key": "A", "value": "1" }]);
+    f.try_update(&f.item("mcp:constructor").await, server("toString", env)).await.unwrap();
     let live = f.live().await;
     assert_eq!(json::keys(live["mcpServers"].as_object().unwrap()), ["centur", "jira-cloud", "remote", "toString"]);
+    assert_eq!(live["mcpServers"]["toString"], json!({ "type": "stdio", "command": "x", "args": [], "env": { "A": "1" } }));
 }

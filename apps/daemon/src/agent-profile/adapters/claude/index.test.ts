@@ -1240,7 +1240,8 @@ test("a server named like an Object.prototype member is new, and a kept env entr
   assert.deepEqual(await f.adapter.keepBothNames([{ kind: "mcp", name: "valueOf" }]), ["valueOf"]);
   assert.deepEqual((await f.adapter.create(server("constructor"), { onConflict: "fail" })).itemIds, ["mcp:constructor"]);
   const created = await item(f.adapter, "mcp:constructor");
-  await f.adapter.update(created.id, created.revision, server("toString"));
+  await f.adapter.update(created.id, created.revision, server("toString", [{ key: "__proto__", value: "x" }, { key: "A", value: "1" }]));
   const live = JSON.parse(await readFile(f.claudeJson, "utf8")) as { mcpServers: Record<string, unknown> };
   assert.deepEqual(Object.keys(live.mcpServers), ["centur", "jira-cloud", "remote", "toString"]);
+  assert.deepEqual(live.mcpServers.toString, { type: "stdio", command: "x", args: [], env: { A: "1" } });
 });
