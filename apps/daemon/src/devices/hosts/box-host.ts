@@ -147,7 +147,6 @@ function hostWord(platform: DevicePlatform): string {
 
 export function createBoxHostFactory(deps: BoxHostDeps): DeviceHostFactory {
   const { logger } = deps;
-  const now = () => Date.now();
   /** Host id → host (a Mac has two: iOS and Android). */
   const hosts = new Map<string, BoxHost>();
   /** Since when each host has had no lease (host id → ms). */
@@ -217,63 +216,8 @@ export function createBoxHostFactory(deps: BoxHostDeps): DeviceHostFactory {
     const hostId = deviceHostIdOf(record, role);
     const kind = role.kind;
     const mac = kind === "byo" && isMacRecord(record);
-    if (kind === "byo" && role.platform === "android" && isWindowsRecord(record)) {
-      // No direct stream gate on Windows: its video goes through the daemon's hub proxy.
-      const host = new BoxWindowsAndroidHost({
-        boxId,
-        label: deviceHostLabel(record),
-        appDir: deps.appDir,
-        toolchain: deps.toolchain,
-        record: () => deps.boxes()?.registry.get(boxId),
-        connection: () => connection(boxId),
-        settings: () => settings()!,
-        activeLeases: () => ctx?.activeLeases(hostId) ?? [],
-        logger
-      });
-      hosts.set(hostId, host);
-      watchLoad(host);
-      ctx?.addHost(host);
-      return host;
-    }
-    // The owner's machines stream to the owner's viewer directly when it can reach them.
-    const directGate =
-      kind === "byo"
-        ? new DirectStreamGate({
-            hostId,
-            machineName: () => {
-              const name = deps.boxes()?.registry.get(boxId)?.machineName;
-              return typeof name === "string" && name ? name : role.platform === "ios" ? "Your Mac" : "Your machine";
-            },
-            machineId: () => machineIdOfBox(boxId, access()),
-            connection: () => connection(boxId),
-            ...(deps.directActivity ? { activity: deps.directActivity } : {}),
-            logger
-          })
-        : undefined;
-    if (role.platform === "android") {
-      const host = new BoxAndroidHost({
-        boxId,
-        kind,
-        label: deviceHostLabel(record),
-        appDir: deps.appDir,
-        toolchain: deps.toolchain,
-        record: () => deps.boxes()?.registry.get(boxId),
-        connection: () => connection(boxId),
-        settings: () => settings()!,
-        activeLeases: () => ctx?.activeLeases(hostId) ?? [],
-        ...(kind === "box" ? { destroyBox: destroyBoxOf(boxId) } : {}),
-        ...(directGate ? { directGate } : {}),
-        logger,
-        ...(mac ? { os: "darwin" as const, hostId, siblingLoad: siblingLoad(boxId, hostId) } : {})
-      });
-      hosts.set(hostId, host);
-      watchLoad(host);
-      ctx?.addHost(host);
-      return host;
-    }
-    const host = new BoxDeviceHost({
+    const common = {
       boxId,
-      kind,
       label: deviceHostLabel(record),
       appDir: deps.appDir,
       toolchain: deps.toolchain,
@@ -281,12 +225,40 @@ export function createBoxHostFactory(deps: BoxHostDeps): DeviceHostFactory {
       connection: () => connection(boxId),
       settings: () => settings()!,
       activeLeases: () => ctx?.activeLeases(hostId) ?? [],
-      ...(kind === "box" ? { destroyBox: destroyBoxOf(boxId) } : {}),
-      ...(directGate ? { directGate } : {}),
-      logger,
-      ...(deps.fetch ? { fetch: deps.fetch } : {}),
-      ...(mac ? { siblingLoad: siblingLoad(boxId, hostId) } : {})
-    });
+      logger
+    };
+    let host: BoxHost;
+    if (kind === "byo" && role.platform === "android" && isWindowsRecord(record)) {
+      // No direct stream gate on Windows: its video goes through the daemon's hub proxy.
+      host = new BoxWindowsAndroidHost(common);
+    } else {
+      // The owner's machines stream to the owner's viewer directly when it can reach them.
+      const directGate =
+        kind === "byo"
+          ? new DirectStreamGate({
+              hostId,
+              machineName: () => {
+                const name = deps.boxes()?.registry.get(boxId)?.machineName;
+                return typeof name === "string" && name ? name : role.platform === "ios" ? "Your Mac" : "Your machine";
+              },
+              machineId: () => machineIdOfBox(boxId, access()),
+              connection: common.connection,
+              ...(deps.directActivity ? { activity: deps.directActivity } : {}),
+              logger
+            })
+          : undefined;
+      const own = {
+        ...common,
+        kind,
+        ...(kind === "box" ? { destroyBox: destroyBoxOf(boxId) } : {}),
+        ...(directGate ? { directGate } : {}),
+        ...(mac ? { siblingLoad: siblingLoad(boxId, hostId) } : {})
+      };
+      host =
+        role.platform === "android"
+          ? new BoxAndroidHost({ ...own, ...(mac ? { os: "darwin" as const, hostId } : {}) })
+          : new BoxDeviceHost({ ...own, ...(deps.fetch ? { fetch: deps.fetch } : {}) });
+    }
     hosts.set(hostId, host);
     watchLoad(host);
     ctx?.addHost(host);
@@ -294,6 +266,9 @@ export function createBoxHostFactory(deps: BoxHostDeps): DeviceHostFactory {
   };
 
   const access = (): DeviceMachineAccess | null => deps.machineAccess ?? null;
+
+  /** Stop what the host runs on its machine (an iOS host's simulators go with their leases), then stop watching it. */
+  const stopDevicesOf = (host: BoxHost): Promise<void> => (host instanceof BoxDeviceHost ? host.stopHelpers().then(() => host.dispose()) : host.teardown());
 
   /** `stopDevices`: the owner's machine stopped being a device host (its policy): what devices run there stops too. */
   const removeHost = (hostId: string, options: { stopDevices?: boolean } = {}): void => {
@@ -305,7 +280,7 @@ export function createBoxHostFactory(deps: BoxHostDeps): DeviceHostFactory {
     ctx?.removeHost(host.id);
     // Its machine's other host gets the room back.
     for (const other of hostsOfBox(host.boxId)) other.siblingChanged();
-    const stop = !options.stopDevices ? host.dispose() : host instanceof BoxAndroidHost || host instanceof BoxWindowsAndroidHost ? host.teardown() : host.stopHelpers().then(() => host.dispose());
+    const stop = options.stopDevices ? stopDevicesOf(host) : host.dispose();
     void stop.catch((error) => logger.warn(`[devices] stopping ${host.id} failed`, error instanceof Error ? error.message : String(error)));
   };
 
@@ -359,10 +334,15 @@ export function createBoxHostFactory(deps: BoxHostDeps): DeviceHostFactory {
     if (!record) throw new Error("The box record is gone.");
     // Rented boxes only (own machines are prepared when they connect): one host each, `box:<boxId>`.
     const host = hosts.get(boxDeviceHostId(input.boxId)) ?? addHost(record, deviceHostOfRecord(record, access()) ?? { kind: "box", platform: record.kind === "linux" ? "android" : "ios" });
-    await host.prepare(input.connection, input.signal, (progress) => {
+    const preparing = host.prepare(input.connection, input.signal, (progress) => {
       if (progress.state === "running" && progress.logLine === undefined) input.log(`${progress.label}…`);
       else if (progress.state === "done" && progress.detail) input.log(`${progress.label}: ${progress.detail}`);
       else if (progress.state === "failed") input.log(`${progress.label} failed: ${progress.detail ?? ""}`);
+    });
+    await preparing.catch((error: unknown) => {
+      if (input.signal.aborted || !isDeviceError(error) || error.code !== "CANCELLED") throw error;
+      // The device service stopped, the box did not fail: it is kept, and prepared when the service starts again.
+      input.log(error.message);
     });
   };
 
@@ -370,7 +350,7 @@ export function createBoxHostFactory(deps: BoxHostDeps): DeviceHostFactory {
   const spend = (): { monthUsd: number; committedUsd: number } => {
     const boxes = deps.boxes();
     if (!boxes) return { monthUsd: 0, committedUsd: 0 };
-    return deviceHostSpend(boxes.registry.list(), now());
+    return deviceHostSpend(boxes.registry.list(), Date.now());
   };
 
   const quote = (platform: DevicePlatform): DeviceRentalQuote | null => {
@@ -503,7 +483,7 @@ export function createBoxHostFactory(deps: BoxHostDeps): DeviceHostFactory {
   const sweepIdle = async (): Promise<void> => {
     const current = settings();
     if (!current || !ctx) return;
-    const at = now();
+    const at = Date.now();
     for (const host of [...hosts.values()]) {
       const leases = ctx.activeLeases(host.id).length;
       // A failed rented host bills for nothing: it goes at once.
@@ -570,10 +550,10 @@ export function createBoxHostFactory(deps: BoxHostDeps): DeviceHostFactory {
       sweepTimer = null;
       for (const unsubscribe of unsubscribers.splice(0)) unsubscribe();
       deps.boxes()?.service.setDeviceHostPreparer(null);
-      // Plugin off: Android hosts stop their emulators and helpers in the box (a shutdown leaves them for the next start).
+      // Plugin off: hosts stop their emulators and helpers in the box (a shutdown leaves them for the next start).
       if (options?.teardown) {
         for (const host of [...hosts.values()]) {
-          if (host instanceof BoxAndroidHost || host instanceof BoxWindowsAndroidHost) await host.teardown().catch((error) => logger.warn(`[devices] tearing down ${host.id} failed`, error instanceof Error ? error.message : String(error)));
+          await stopDevicesOf(host).catch((error) => logger.warn(`[devices] tearing down ${host.id} failed`, error instanceof Error ? error.message : String(error)));
         }
       }
       for (const hostId of [...hosts.keys()]) removeHost(hostId);

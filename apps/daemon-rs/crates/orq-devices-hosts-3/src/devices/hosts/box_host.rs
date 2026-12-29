@@ -49,7 +49,7 @@ use orq_devices_2::devices::toolchain::DeviceToolchain;
 use orq_devices_3::devices::machine_access::{DeviceMachineAccess, byo_runs_devices, machine_id_of_box};
 use orq_devices_hosts_1::devices::hosts::r#box::android_remote::android_rental_spec;
 use orq_devices_hosts_1::devices::hosts::r#box::rental::{DeviceHostRentalSpec, DeviceHostSpend, device_host_spend, ios_rental_spec, rental_needs_approval};
-use orq_devices_hosts_2::devices::direct::machine_gate::{DirectStreamActivity, DirectStreamGate, DirectStreamGateDeps, DirectStreamGateTiming};
+use orq_devices_hosts_2::devices::direct::machine_gate::{DirectStreamActivity, DirectStreamGate, DirectStreamGateDeps};
 use orq_devices_hosts_2::devices::hosts::r#box::host::{BoxDeviceHost, BoxDeviceHostDeps};
 use orq_devices_hosts_2::devices::hosts::r#box::shared_load::{MachineDeviceLoad, NO_LOAD};
 use rt::abort::{AbortController, AbortSignal};
@@ -576,7 +576,7 @@ impl BoxHostFactory {
             connection,
             activity: self.deps.direct_activity.clone(),
             logger: self.deps.logger.clone(),
-            timing: DirectStreamGateTiming::default(),
+            poll_ms: None,
         })
     }
 
@@ -668,20 +668,28 @@ impl BoxHostFactory {
             let role = device_host_of_record(&record, self.access()).unwrap_or(DeviceHostRole { kind: DeviceHostKind::Box, platform });
             self.add_host(&record, role)
         });
-        let log = input.log;
+        let (log, progress_log) = (input.log.clone(), input.log);
         let on_progress: ProgressFn = Rc::new(move |progress| {
             let label = &progress.label;
             if progress.state == DeviceHostProgressState::Running && progress.log_line.is_none() {
-                log(&format!("{label}…"));
+                progress_log(&format!("{label}…"));
             } else if progress.state == DeviceHostProgressState::Done
                 && let Some(detail) = progress.detail.as_ref().filter(|detail| !detail.is_empty())
             {
-                log(&format!("{label}: {detail}"));
+                progress_log(&format!("{label}: {detail}"));
             } else if progress.state == DeviceHostProgressState::Failed {
-                log(&format!("{label} failed: {}", progress.detail.as_deref().unwrap_or_default()));
+                progress_log(&format!("{label} failed: {}", progress.detail.as_deref().unwrap_or_default()));
             }
         });
-        host.prepare(input.connection, &input.signal, Some(on_progress)).await
+        let prepared = host.prepare(input.connection, &input.signal, Some(on_progress)).await;
+        let Err(error) = prepared else { return Ok(()) };
+        let stopped = error.downcast_ref::<DeviceError>().is_some_and(|error| error.code == DeviceErrorCodeOrGeneric::Cancelled);
+        if input.signal.aborted() || !stopped {
+            return Err(error);
+        }
+        // The device service stopped, the box did not fail: it is kept, and prepared when the service starts again.
+        log(error.message());
+        Ok(())
     }
 
     /// This month's device-host spend plus what running device hosts are committed to until their deadline.
@@ -697,7 +705,7 @@ impl BoxHostFactory {
         if !boxes.service.provider_configured(adapter.id.as_str()) {
             return None;
         }
-        let needs_approval = rental_needs_approval(&current, &spec, self.spend());
+        let needs_approval = rental_needs_approval(&current, &spec, &self.spend());
         Some(DeviceRentalQuote {
             platform,
             provider: spec.provider,
@@ -1020,15 +1028,10 @@ impl DeviceHostFactory for BoxHostFactory {
         if let Some(boxes) = self.boxes() {
             boxes.service.set_device_host_preparer(None);
         }
-        // Plugin off: Android hosts stop their emulators and helpers in the box (a shutdown leaves them for the next start).
+        // Plugin off: hosts stop their emulators and helpers in the box (a shutdown leaves them for the next start).
         if options.teardown {
             for host in self.all_hosts() {
-                let stopped = match &host {
-                    BoxHost::Ios(_) => Ok(()),
-                    BoxHost::Android(host) => host.teardown().await,
-                    BoxHost::Windows(host) => host.teardown().await,
-                };
-                if let Err(error) = stopped {
+                if let Err(error) = host.stop_devices().await {
                     self.warn(format!("[devices] tearing down {} failed", host.id()), &error);
                 }
             }

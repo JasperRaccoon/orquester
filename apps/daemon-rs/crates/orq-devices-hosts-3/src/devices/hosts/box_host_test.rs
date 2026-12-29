@@ -267,9 +267,6 @@ impl DeviceHostFactoryContext for Context {
         self.added.borrow_mut().shift_remove(host_id);
         self.host_changes.emit(&());
     }
-    fn logger(&self) -> Rc<dyn Logger> {
-        rt::console::silent()
-    }
 }
 
 fn signal() -> AbortSignal {
@@ -279,8 +276,8 @@ fn signal() -> AbortSignal {
 async fn turn() {
     rt::promise::after_microtasks(20).await;
 }
-fn request(platform: DevicePlatform, approved: bool, thread_id: &str) -> DeviceHostProvisionRequest {
-    DeviceHostProvisionRequest { platform, approved, thread_id: thread_id.to_owned(), on_progress: None }
+fn request(platform: DevicePlatform, approved: bool) -> DeviceHostProvisionRequest {
+    DeviceHostProvisionRequest { platform, approved, on_progress: None }
 }
 fn code(error: &Error) -> Option<DeviceErrorCodeOrGeneric> {
     error.downcast_ref::<DeviceError>().map(|error| error.code)
@@ -455,6 +452,28 @@ async fn adopts_rented_device_hosts_and_own_macs_at_start_and_follows_their_boxe
     assert!(boxes.preparer.borrow().is_none());
 }
 
+/// "stopping the device service while a rented host is set up does not fail its setup"
+#[rt::test(paused)]
+async fn stopping_the_device_service_while_a_rented_host_is_set_up_does_not_fail_its_setup() {
+    let world = Rc::new(World::new());
+    world.boxes.put(record("a", json!({ "state": "provisioning" })));
+    world.boxes.mac("a");
+    world.start().await;
+    let lines: Rc<RefCell<Vec<String>>> = Rc::default();
+    let (seen, stopping) = (lines.clone(), world.clone());
+    let log = Rc::new(move |line: &str| {
+        seen.borrow_mut().push(line.to_owned());
+        if seen.borrow().len() == 1 {
+            let world = stopping.clone();
+            rt::spawn(async move { world.stop().await }).detach();
+        }
+    });
+    let preparer = world.boxes.preparer.borrow().clone().unwrap();
+    let connection = world.boxes.connections.borrow()["a"].clone();
+    preparer(DeviceHostPrepareInput { box_id: "a".to_owned(), connection, signal: signal(), log }).await.unwrap();
+    assert!(lines.borrow().last().unwrap().contains("was stopped while it was being prepared"), "{lines:?}");
+}
+
 /// "follows the machines registry: a Hidden machine or one with Device simulators off is no device host, whatever the box's own flag"
 #[rt::test(paused)]
 async fn follows_the_machines_registry_whatever_the_boxs_own_flag() {
@@ -567,7 +586,7 @@ async fn counts_what_running_macs_are_committed_to_until_their_deadline_against_
     world.set_settings(|settings| settings.pool.monthly_cap_usd = 30.0);
     assert!(world.needs_approval());
     // And `provision` re-checks it while holding the rental slot.
-    let refused = world.provision(request(DevicePlatform::Ios, false, "t1"), signal()).await.err().unwrap();
+    let refused = world.provision(request(DevicePlatform::Ios, false), signal()).await.err().unwrap();
     assert!(refused.message().contains("approval"), "{refused}");
     assert!(world.boxes.started.borrow().is_empty());
     world.stop().await;
@@ -578,8 +597,8 @@ async fn one_caller_cancelling_stops_only_its_own_wait_the_shared_rental_goes_on
     let world = World::new();
     world.start().await;
     let first = AbortController::new();
-    let cancelled = world.provision(request(DevicePlatform::Ios, true, "t1"), first.signal());
-    let joined = world.provision(request(DevicePlatform::Ios, true, "t2"), signal());
+    let cancelled = world.provision(request(DevicePlatform::Ios, true), first.signal());
+    let joined = world.provision(request(DevicePlatform::Ios, true), signal());
     world.eventually(|| world.added().contains(&"box:new1".to_owned()), "the renting host").await;
     first.abort();
     turn().await;
@@ -622,7 +641,7 @@ async fn rents_a_mac_host_refuses_without_approval_then_rents_prepares_and_resol
     let world = World::new();
     let boxes = &world.boxes;
     world.start().await;
-    let refused = world.provision(request(DevicePlatform::Ios, false, "t1"), signal());
+    let refused = world.provision(request(DevicePlatform::Ios, false), signal());
     turn().await;
     assert!(boxes.started.borrow().is_empty(), "an unapproved request cannot start a rental");
     let refused = refused.await.err().unwrap();
@@ -632,7 +651,7 @@ async fn rents_a_mac_host_refuses_without_approval_then_rents_prepares_and_resol
     let progress: Rc<RefCell<Vec<String>>> = Rc::default();
     let steps = progress.clone();
     let on_progress: ProgressFn = Rc::new(move |entry| steps.borrow_mut().push(entry.step));
-    let pending = world.provision(DeviceHostProvisionRequest { on_progress: Some(on_progress), ..request(DevicePlatform::Ios, true, "t1") }, signal());
+    let pending = world.provision(DeviceHostProvisionRequest { on_progress: Some(on_progress), ..request(DevicePlatform::Ios, true) }, signal());
     world.eventually(|| world.added().contains(&"box:new1".to_owned()), "the renting host").await;
     let started = boxes.started.borrow().clone();
     let expected = CreateDeviceHostBoxRequest {
@@ -667,7 +686,7 @@ async fn rents_a_mac_host_refuses_without_approval_then_rents_prepares_and_resol
 async fn fails_a_rental_whose_box_is_torn_down() {
     let world = World::new();
     world.start().await;
-    let pending = world.provision(request(DevicePlatform::Ios, true, "t1"), signal());
+    let pending = world.provision(request(DevicePlatform::Ios, true), signal());
     world.eventually(|| world.added().contains(&"box:new1".to_owned()), "the renting host").await;
     world.boxes.change("new1", json!({ "state": "destroyed", "stateReason": "Setup failed; the box was torn down." }));
     let error = pending.await.err().unwrap();
@@ -711,6 +730,20 @@ async fn never_destroys_an_idle_rented_host_an_own_macs_helpers_stop_after_the_p
     assert!(own_mac.hub.borrow().is_none());
     assert!(!own_mac.agent_running.get());
     world.stop().await;
+}
+
+/// "a teardown (the plugin off) stops an own Mac's helpers; a shutdown leaves them running"
+#[rt::test(paused)]
+async fn a_teardown_stops_an_own_macs_helpers_a_shutdown_leaves_them_running() {
+    for teardown in [false, true] {
+        let world = World::new();
+        world.boxes.put(own("b", json!({})));
+        let own_mac = world.boxes.mac("b");
+        world.start().await;
+        world.eventually(|| world.status("box:b") == DeviceHostStatus::Ready, "the Mac ready").await;
+        world.factory.stop(DeviceHostFactoryStopOptions { teardown }).await.unwrap();
+        assert_eq!((own_mac.hub.borrow().is_none(), own_mac.agent_running.get()), (teardown, !teardown));
+    }
 }
 
 #[rt::test(paused)]

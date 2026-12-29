@@ -161,8 +161,7 @@ describe("box device host factory", () => {
       host.onChange(() => hostChanges.emit("change"));
       hostChanges.emit("change");
     },
-    removeHost: (hostId) => { added.delete(hostId); hostChanges.emit("change"); },
-    logger: quiet
+    removeHost: (hostId) => { added.delete(hostId); hostChanges.emit("change"); }
   });
 
   const make = () =>
@@ -255,6 +254,25 @@ describe("box device host factory", () => {
 
     await factory.stop();
     assert.equal(boxes.preparer, null);
+  });
+
+  it("stopping the device service while a rented host is set up does not fail its setup", async () => {
+    boxes.records.set("a", record("a", { state: "provisioning" }));
+    boxes.mac("a");
+    await factory.start(context());
+    const lines: string[] = [];
+    let stopped: Promise<void> | null = null;
+    await boxes.preparer!({
+      boxId: "a",
+      connection: boxes.wiring().hub.get("a")!,
+      signal: new AbortController().signal,
+      log: (line) => {
+        lines.push(line);
+        stopped ??= factory.stop();
+      }
+    });
+    await stopped;
+    assert.match(lines.at(-1)!, /was stopped while it was being prepared/);
   });
 
   it("follows the machines registry: a Hidden machine or one with Device simulators off is no device host, whatever the box's own flag", async () => {
@@ -352,17 +370,17 @@ describe("box device host factory", () => {
     settings = { ...settings, pool: { ...settings.pool, monthlyCapUsd: 30 } };
     assert.equal(factory.provisionQuote!("ios")!.needsApproval, true);
     // And `provision` re-checks it while holding the rental slot.
-    await assert.rejects(factory.provision!({ platform: "ios", approved: false, threadId: "t1" }, new AbortController().signal), /approval/);
+    await assert.rejects(factory.provision!({ platform: "ios", approved: false }, new AbortController().signal), /approval/);
     assert.equal(boxes.started.length, 0);
   });
 
   it("one caller cancelling stops only its own wait: the shared rental goes on for the others", async () => {
     await factory.start(context());
     const first = new AbortController();
-    const cancelled = factory.provision!({ platform: "ios", approved: true, threadId: "t1" }, first.signal);
+    const cancelled = factory.provision!({ platform: "ios", approved: true }, first.signal);
     let cancellation: unknown;
     void cancelled.catch((error: unknown) => { cancellation = error; });
-    const joined = factory.provision!({ platform: "ios", approved: true, threadId: "t2" }, new AbortController().signal);
+    const joined = factory.provision!({ platform: "ios", approved: true }, new AbortController().signal);
     await eventually(() => added.has("box:new1"), "the renting host");
     first.abort();
     await new Promise((resolve) => setImmediate(resolve));
@@ -396,14 +414,14 @@ describe("box device host factory", () => {
 
   it("rents a Mac host: refuses without approval, then rents, prepares and resolves it ready", async () => {
     await factory.start(context());
-    const refused = factory.provision!({ platform: "ios", approved: false, threadId: "t1" }, new AbortController().signal);
+    const refused = factory.provision!({ platform: "ios", approved: false }, new AbortController().signal);
     void refused.catch(() => undefined);
     await new Promise((resolve) => setImmediate(resolve));
     assert.equal(boxes.started.length, 0, "an unapproved request cannot start a rental");
     await assert.rejects(refused, (error) => isDeviceError(error) && error.code === "PLATFORM_NOT_READY" && /approval/.test(error.message));
 
     const progress: DeviceHostProgress[] = [];
-    const pending = factory.provision!({ platform: "ios", approved: true, threadId: "t1", onProgress: (entry) => progress.push(entry) }, new AbortController().signal);
+    const pending = factory.provision!({ platform: "ios", approved: true, onProgress: (entry) => progress.push(entry) }, new AbortController().signal);
     await eventually(() => added.has("box:new1"), "the renting host");
     assert.deepEqual(boxes.started.map(({ purposeNote: _note, ...request }) => request), [{ kind: "macos", provider: "blacksmith", size: "6vcpu", image: "macos-26", lifetimeMinutes: 240 }]);
     const host = added.get("box:new1")!;
@@ -425,7 +443,7 @@ describe("box device host factory", () => {
 
   it("fails a rental whose box is torn down", async () => {
     await factory.start(context());
-    const pending = factory.provision!({ platform: "ios", approved: true, threadId: "t1" }, new AbortController().signal);
+    const pending = factory.provision!({ platform: "ios", approved: true }, new AbortController().signal);
     await eventually(() => added.has("box:new1"), "the renting host");
     boxes.set({ ...boxes.records.get("new1")!, state: "destroyed", stateReason: "Setup failed; the box was torn down." });
     await assert.rejects(pending, /Setup failed; the box was torn down/);
@@ -457,9 +475,20 @@ describe("box device host factory", () => {
     assert.ok(added.has("box:a"));
     // The own Mac is never destroyed: its helpers stop.
     await eventually(() => added.get("box:b")!.state().status === "needs-setup", "the idle helpers stopped");
-    assert.equal(added.get("box:b")!.state().status, "needs-setup");
     assert.equal(ownMac.hub, null);
     assert.equal(ownMac.agentRunning, false);
+  });
+
+  it("a teardown (the plugin off) stops an own Mac's helpers; a shutdown leaves them running", async () => {
+    for (const teardown of [false, true]) {
+      factory = make();
+      boxes.records.set("b", record("b", { provider: "byo", purpose: "machine", deviceHost: true }));
+      const ownMac = boxes.mac("b");
+      await factory.start(context());
+      await eventually(() => added.get("box:b")!.state().status === "ready", "the Mac ready");
+      await factory.stop({ teardown });
+      assert.deepEqual([ownMac.hub === null, ownMac.agentRunning], [teardown, !teardown]);
+    }
   });
 
   it("destroys a rented host on the owner's Destroy and refuses for an own Mac", async () => {
