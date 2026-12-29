@@ -16,6 +16,7 @@ import {
 } from "../lib/connection/connection-log";
 import { toRemoteConfig, toUiConnection } from "../lib/connections";
 import { errorStatus, errorText } from "../lib/error-text";
+import { randomId } from "../lib/random-id";
 import { notifyProvidersChanged, setProviderSideEffects } from "../lib/agent-chat/providers";
 import { applySavedPromptEvent, resetSavedPrompts } from "../lib/saved-prompts/store";
 import { applyRepoIdentityEvent, loadRepoIdentities, resetRepoIdentities } from "../lib/repo-identities/store";
@@ -3288,12 +3289,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const retryKey = ForkRetryKeys.keyFor(sessionId, request);
     const commandId =
       request.commandId ??
-      forkRetryKeys.commandIdFor(
-        retryKey,
-        () =>
-          (globalThis as { crypto?: { randomUUID?: () => string } }).crypto?.randomUUID?.() ??
-          `fork-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
-      );
+      forkRetryKeys.commandIdFor(retryKey, () => randomId("fork"));
     const server = get().activeConnectionId;
     let result: ForkSessionResponse;
     try {

@@ -69,6 +69,7 @@ import type { AgentChatHistoryState, AgentChatThreadSlice } from "./contracts";
 import { historyBoundsFromSnapshot } from "./history.logic";
 import { omittedAgentIdsOf, type AgentChatReducerState } from "./reducer.logic";
 import { isRecord } from "../json-record";
+import { randomId } from "../random-id";
 
 // ---------------------------------------------------------------------------
 // Bounds and cadence
@@ -517,18 +518,13 @@ function durableStorage(): Storage | null {
   }
 }
 
-function mintToken(): string {
-  const cryptoRef = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto;
-  return cryptoRef?.randomUUID?.() ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
-}
-
 /** One marker, validated; a missing or corrupt one is replaced by a fresh clear. `null`: storage that keeps none. */
 function readMarker(storage: Storage, key: string): string | null {
   try {
     const raw = storage.getItem(key);
     if (raw !== null && CLEARED_TOKEN.test(raw)) return raw;
     // Doubt about a clear is a clear: whatever was written under it is invalid.
-    const token = mintToken();
+    const token = randomId();
     storage.setItem(key, token);
     return token;
   } catch {
@@ -553,7 +549,7 @@ function markCleared(scope: string | undefined): void {
   const storage = durableStorage();
   const key = scope === undefined ? CLEARED_ALL_KEY : `${CLEARED_KEY_PREFIX}${scope}`;
   try {
-    storage?.setItem(key, mintToken());
+    storage?.setItem(key, randomId());
   } catch {
     try {
       // A full storage still removes: the next reader mints another token.

@@ -17,6 +17,7 @@ import type { AgentChatStreamFrame } from "@orquester/api/agent-chat";
 
 import type { ChatHost } from "../../../../packages/ui/src/components/agent-chat/chat-host";
 import { CLIENT_BUILD } from "../../../../packages/ui/src/lib/connection/client-info";
+import { randomId } from "../../../../packages/ui/src/lib/random-id";
 
 import { EmbedChat, type EmbedCommandRequest } from "./EmbedChat";
 import { EmbedSettings, loadersOf, modeOf, schemeOf, type EmbedSettingsState } from "./settings";
@@ -53,12 +54,6 @@ const HOST_CSS = `
 `;
 
 const OBSERVED = ["mode", "scheme", "workspace-root"] as const;
-
-function newCommandId(): string {
-  const cryptoRef = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto;
-  if (cryptoRef?.randomUUID) return cryptoRef.randomUUID();
-  return `cmd-${Math.random().toString(36).slice(2)}-${Date.now().toString(36)}`;
-}
 
 /** Every connected element of this bundle: who hears that a lazy chunk failed. */
 const connected = new Set<HTMLElement>();
@@ -238,7 +233,7 @@ export function createEmbedElementClass(): CustomElementConstructor {
     readonly #command = (request: EmbedCommandRequest): void => {
       const sessionId = this.#thread.getView().sessionId;
       if (sessionId === null) return;
-      const commandId = newCommandId();
+      const commandId = randomId("cmd");
       let detail: EmbedCommandDetail;
       switch (request.command) {
         case "answer":

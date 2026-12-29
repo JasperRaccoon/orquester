@@ -65,6 +65,7 @@ import {
   type RewindTarget
 } from "../../lib/agent-chat/rewind.logic";
 import { cn } from "../../lib/cn";
+import { randomId } from "../../lib/random-id";
 import {
   createViewerReads,
   fullOutputNotes,
@@ -294,13 +295,6 @@ function LiveChatTimeline({ threadSessionId, loading, heldRef, ...timeline }: Li
   );
 }
 
-/** A scheduled prompt's id, minted once per "Schedule" so a retried request schedules it once. */
-function newScheduledPromptId(): string {
-  const cryptoRef = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto;
-  if (cryptoRef?.randomUUID) return cryptoRef.randomUUID();
-  return `sp-${Math.random().toString(36).slice(2)}-${Date.now().toString(36)}`;
-}
-
 export function AgentChatView({ session, projectPath, active }: AgentChatViewProps): JSX.Element {
   const sessionId = session.id;
   // The chrome's fields only — never `entries` or `rows`, which every streamed
@@ -517,7 +511,8 @@ export function AgentChatView({ session, projectPath, active }: AgentChatViewPro
     async (turn: ScheduledPromptTurn & { sendAt: Date }) => {
       const { sendAt, ...rest } = turn;
       try {
-        await api.createScheduledPrompt(sessionId, { ...rest, id: newScheduledPromptId(), sendAt: sendAt.toISOString() });
+        // One id per Schedule, so a retried request schedules the prompt once.
+        await api.createScheduledPrompt(sessionId, { ...rest, id: randomId("sp"), sendAt: sendAt.toISOString() });
       } catch (error) {
         throw new Error(apiErrorText(error, "The prompt could not be scheduled. Try again."));
       }

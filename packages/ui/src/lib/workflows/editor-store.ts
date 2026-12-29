@@ -45,6 +45,7 @@ import { SnapshotHistory } from "./history";
 import { sanitizeWorkflowRecord } from "./sanitize";
 import { errorCode, errorText, workflowsStore } from "./store";
 import { isRecord } from "../json-record";
+import { randomId } from "../random-id";
 
 /** Autosave fires this long after the last change. */
 const AUTOSAVE_DELAY_MS = 600;
@@ -125,15 +126,9 @@ function recordOf(answer: unknown): Workflow | null {
   return isRecord(answer) ? sanitizeWorkflowRecord(answer.workflow) : null;
 }
 
-let idCounter = 0;
-const defaultMintId = (): string =>
-  typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
-    ? crypto.randomUUID()
-    : `id-${Date.now().toString(36)}-${(idCounter += 1)}`;
-
 export class WorkflowEditor {
   readonly store: StoreApi<WorkflowEditorState>;
-  readonly mintId = defaultMintId;
+  readonly mintId: () => string = randomId;
   private readonly history = new SnapshotHistory<Workflow>();
   private saveTimer: ReturnType<typeof setTimeout> | null = null;
   private validateTimer: ReturnType<typeof setTimeout> | null = null;

@@ -167,6 +167,7 @@ import {
 import type { FailedSendRestore } from "../../components/agent-chat/composer/composer-submission";
 import { nudgeProjectGit } from "../../components/git/git-watch";
 import { composerTextForDelivery } from "../composer-inbox";
+import { randomId } from "../random-id";
 import { EMPTY_DISCLOSURE_STATE, timelinePositionStore } from "./timeline-position";
 import {
   AgentChatCommandError,
@@ -186,14 +187,6 @@ import { linkThreadCache, type PersistedThread } from "./persistent-cache";
 
 export interface ThreadStoreDeps {
   transport: AgentChatTransport;
-}
-
-function newId(): string {
-  const cryptoRef = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto;
-  if (cryptoRef?.randomUUID) {
-    return cryptoRef.randomUUID();
-  }
-  return `id-${Math.random().toString(36).slice(2)}-${Date.now().toString(36)}`;
 }
 
 const delay = (ms: number): Promise<void> =>
@@ -905,7 +898,7 @@ export function createThreadStore(sessionId: string, deps: ThreadStoreDeps): Thr
     const command = async <TName extends AgentChatCommandName>(
       name: TName,
       body: Omit<AgentChatCommandBodies[TName], "commandId">,
-      commandId = newId(),
+      commandId = randomId(),
       options: { quiet?: (error: unknown) => boolean; abandoned?: () => boolean } = {}
     ): Promise<void> => {
       const payload = { ...body, commandId } as AgentChatCommandBodies[TName];
@@ -1225,7 +1218,7 @@ export function createThreadStore(sessionId: string, deps: ThreadStoreDeps): Thr
       reason: string,
       behind?: ReadonlySet<string>
     ): void => {
-      const held = { ...message, commandId: newId(), holdReason: reason };
+      const held = { ...message, commandId: randomId(), holdReason: reason };
       if (closed) {
         holdQueuedMessageInThread(sessionId, held, reason, behind);
       } else {
@@ -1283,7 +1276,7 @@ export function createThreadStore(sessionId: string, deps: ThreadStoreDeps): Thr
           update((state) => {
             const requeued = {
               ...message,
-              commandId: newId(),
+              commandId: randomId(),
               queuedAfterToolActivityId: latestCompletedToolActivityId(state.timeline.activities)
             };
             const queue = requeueAtFront(state.queue, requeued, behind);
@@ -1388,7 +1381,7 @@ export function createThreadStore(sessionId: string, deps: ThreadStoreDeps): Thr
         } else {
           held.push({
             ...entry.message,
-            commandId: newId(),
+            commandId: randomId(),
             holdUntilUserAction: true,
             holdReason: STALE_SEND_NOTICE
           });
@@ -1628,7 +1621,7 @@ export function createThreadStore(sessionId: string, deps: ThreadStoreDeps): Thr
             ? { declineApprovals: input.declineApprovals }
             : {})
         };
-        const commandId = newId();
+        const commandId = randomId();
         // In the tab's outbox from before its first post until it settles:
         // `submit` already cleared the draft, so after a reload this is the
         // one copy of the message — re-posted under this id, which the host's
@@ -1774,7 +1767,7 @@ export function createThreadStore(sessionId: string, deps: ThreadStoreDeps): Thr
         // `reverting` clears, not inside the `try`: an inert composer cannot
         // take the caret.
         appendToDraft({
-          id: newId(),
+          id: randomId(),
           ...rewound,
           interactionMode: get().slice.interactionMode,
           queuedAfterToolActivityId: null,
@@ -1822,7 +1815,7 @@ export function createThreadStore(sessionId: string, deps: ThreadStoreDeps): Thr
         // head's identity arrives as `thread.meta-updated` on the stream and
         // the tab's as `session.updated`, so a refusal leaves the chip exactly
         // where it was.
-        const commandId = newId();
+        const commandId = randomId();
         if (input.whileBusy !== true) {
           await withCommandRetries((signal) =>
             transport.switchAccount(sessionId, { commandId, accountId: input.accountId }, signal)
@@ -1859,7 +1852,7 @@ export function createThreadStore(sessionId: string, deps: ThreadStoreDeps): Thr
       async setProfile(input) {
         // Like the account switch: one minted id for every retry, nothing optimistic — the
         // head's `profileId` arrives as `thread.meta-updated` on the stream.
-        const commandId = newId();
+        const commandId = randomId();
         await withCommandRetries((signal) =>
           transport.switchProfile(sessionId, { commandId, profileId: input.profileId }, signal)
         );
@@ -1877,7 +1870,7 @@ export function createThreadStore(sessionId: string, deps: ThreadStoreDeps): Thr
         // Minted now and carried by every post of it: the tab's outbox
         // keeps it with the message, so a reload that re-posts it, or a copy of
         // the tab that sends it too, is deduped by the host's receipt.
-        const commandId = message.commandId ?? newId();
+        const commandId = message.commandId ?? randomId();
         update((state) => {
           // The anchor is stamped HERE, not by the composer: the boundary a
           // queued message waits for is the newest completed tool call at the
@@ -1893,7 +1886,7 @@ export function createThreadStore(sessionId: string, deps: ThreadStoreDeps): Thr
                 ? latestCompletedToolActivityId(state.timeline.activities)
                 : message.queuedAfterToolActivityId
           };
-          const { state: queue } = enqueue(state.queue, anchored, () => new Date().toISOString(), newId);
+          const { state: queue } = enqueue(state.queue, anchored, () => new Date().toISOString(), randomId);
           return withQueue(state, queue);
         });
         // A message queued while the thread is already idle is due at once.
@@ -1912,7 +1905,7 @@ export function createThreadStore(sessionId: string, deps: ThreadStoreDeps): Thr
         }
         const message: OutboxQueuedMessage = {
           ...taken.message,
-          commandId: taken.message.commandId ?? newId()
+          commandId: taken.message.commandId ?? randomId()
         };
         // On its way from here: marked so in the tab's outbox, in its place,
         // before the queue drops it — a reload in between re-posts it first,
@@ -1935,7 +1928,7 @@ export function createThreadStore(sessionId: string, deps: ThreadStoreDeps): Thr
 
       returnToComposer(message) {
         appendToDraft({
-          id: newId(),
+          id: randomId(),
           text: message.text,
           attachments: message.attachments,
           context: message.context,

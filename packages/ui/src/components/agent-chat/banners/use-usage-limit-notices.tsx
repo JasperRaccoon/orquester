@@ -6,18 +6,13 @@ import type { AgentAccount, SessionSummary } from "@orquester/api";
 import { ApiError, type ApiClient } from "../../../lib/api-client";
 import { limitFailoverText, usageLimitBannerModel } from "../../../lib/agent-chat/usage-limit.logic";
 import { useNow } from "../../../lib/boxes/hooks";
+import { randomId } from "../../../lib/random-id";
 import { Button } from "../../ui/button";
 import { CARD_DECISION } from "./card-parts";
 import type { DockNotice } from "./ChatBannerDock";
 
 /** How often the countdown is redrawn: it shows minutes, so a few redraws a minute keep it exact. */
 const COUNTDOWN_TICK_MS = 10_000;
-
-function newCommandId(): string {
-  const cryptoRef = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto;
-  if (cryptoRef?.randomUUID) return cryptoRef.randomUUID();
-  return `id-${Math.random().toString(36).slice(2)}-${Date.now().toString(36)}`;
-}
 
 type Pending = "toggle" | "resume" | "switch" | null;
 
@@ -116,7 +111,7 @@ export function useUsageLimitNotices(input: {
                   disabled={disabled}
                   className={cn(CARD_DECISION, "flex-auto whitespace-nowrap")}
                   onClick={() => {
-                    const commandId = (commandIds.current.switch ??= newCommandId());
+                    const commandId = (commandIds.current.switch ??= randomId());
                     void run("switch", () => api.switchLimitedChat(session.id, { commandId }));
                   }}
                 >
@@ -130,7 +125,7 @@ export function useUsageLimitNotices(input: {
                 disabled={disabled}
                 className={cn(CARD_DECISION, "flex-auto whitespace-nowrap")}
                 onClick={() => {
-                  const commandId = (commandIds.current.resume ??= newCommandId());
+                  const commandId = (commandIds.current.resume ??= randomId());
                   void run("resume", () => api.resumeLimitedChat(session.id, commandId));
                 }}
               >

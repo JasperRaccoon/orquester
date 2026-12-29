@@ -133,6 +133,7 @@ import {
 import { NdjsonLineBuffer } from "./agent-chat/stream.logic";
 import { bindThreadCacheScope } from "./agent-chat/persistent-cache";
 import { fsPathQuery } from "./fs-path-query";
+import { randomId } from "./random-id";
 import { parsePluginActionResult, parsePluginsResponse } from "./plugins-state";
 import { AGENT_PROFILE_DAEMON_MCP_SERVERS_ROUTE, storageRoutes, agentProfileRoutes, agentToolsRoutes, desktopRoutes, githubLinkRoutes, pluginRoutes, repoIdentityRoutes, secretAllowedEntryPath, secretAllowedPath, secretFilesRoutes, secretPath, secretsRoutes, sessionProfileRoutes, workflowRoutes } from "@orquester/api";
 // boxes: the Ephemeral AI VMs plugin's routes and payloads.
@@ -2834,14 +2835,14 @@ export class ApiClient {
   /** Stop one background task of a chat (`task/stop`), outside its own view. */
   stopAgentTask(sessionId: string, taskId: string): Promise<CommandReceiptResponse> {
     return this.send("POST", agentChatCommandPath(sessionId, "task/stop"), {
-      body: { commandId: newCommandId(), taskId }
+      body: { commandId: randomId(), taskId }
     });
   }
 
   /** End a chat's provider session (`session/stop`), and with it everything the session runs. */
   stopAgentSession(sessionId: string): Promise<CommandReceiptResponse> {
     return this.send("POST", agentChatCommandPath(sessionId, "session/stop"), {
-      body: { commandId: newCommandId() }
+      body: { commandId: randomId() }
     });
   }
 
@@ -3051,11 +3052,4 @@ export class WorkflowApiError extends ApiError {
     }
     return errors;
   }
-}
-
-/** A command id (the idempotency key), minted by the client. */
-function newCommandId(): string {
-  const cryptoRef = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto;
-  if (cryptoRef?.randomUUID) return cryptoRef.randomUUID();
-  return `id-${Math.random().toString(36).slice(2)}-${Date.now().toString(36)}`;
 }

@@ -64,6 +64,7 @@ import {
 } from "../../../lib/agent-chat/composer.logic";
 import type { QueuedComposerMessage } from "../../../lib/agent-chat/contracts";
 import { isRecord } from "../../../lib/json-record";
+import { randomId } from "../../../lib/random-id";
 
 /** The tab's `sessionStorage` key. */
 export const COMPOSER_OUTBOX_KEY = "orquester:agent-chat-outbox";
@@ -161,14 +162,8 @@ interface OutboxDocument {
   shown: Record<string, number>;
 }
 
-function mintPageId(): string {
-  const cryptoRef = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto;
-  if (cryptoRef?.randomUUID) return cryptoRef.randomUUID();
-  return `page-${Math.random().toString(36).slice(2)}-${Date.now().toString(36)}`;
-}
-
 /** This page's id: every entry it writes or adopts carries it. */
-const pageId = mintPageId();
+const pageId = randomId("page");
 
 function commandIdOf(entry: OutboxEntry): string {
   return entry.kind === "send" ? entry.commandId : entry.message.commandId;
