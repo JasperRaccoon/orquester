@@ -652,6 +652,12 @@ describe("codex frames — a member the protocol always sends is missing, or of 
     assert.equal((settled?.payload as { tokenUsage: { inputTokens: number } }).tokenUsage.inputTokens, 5);
   });
 
+  it("a sub-agent record whose kind is no text is the unrecognised one", () => {
+    const item = { type: "subAgentActivity", id: "s1", kind: ["completed"], agentThreadId: "c", agentPath: "/root/c" };
+    const rows = fold([["item/completed", { threadId: "t", turnId: "turn-1", item }]]);
+    assert.deepEqual(rows.at(-1)?.payload, { message: "Unrecognised subAgentActivity kind: completed" });
+  });
+
   it("a delta or an error whose text is none is an empty one", () => {
     const [delta, failed] = fold([
       ["item/agentMessage/delta", { threadId: "t", turnId: "turn-1", itemId: "m1", delta: null }],

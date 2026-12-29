@@ -17,7 +17,8 @@ use std::rc::Rc;
 /// The call whose subagent sent this frame; `None` for the parent's own. Any id but `null` marks a nested frame: one that is no string finds no
 /// owner and waits, rather than reading as the parent's work.
 pub(super) fn nested_parent(message: &SDKMessage) -> Option<String> {
-    message.get("parent_tool_use_id").filter(|parent| !parent.is_null()).map(json::string)
+    let parent = message.get("parent_tool_use_id").filter(|parent| !parent.is_null())?;
+    Some(parent.as_str().map_or_else(|| json::stringify(parent), str::to_owned))
 }
 
 /// One complete nested block: the assistant's prose, or its reasoning summary.

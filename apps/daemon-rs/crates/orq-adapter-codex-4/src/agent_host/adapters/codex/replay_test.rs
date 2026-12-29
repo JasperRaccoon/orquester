@@ -482,6 +482,14 @@ fn a_command_without_its_output_is_still_its_row() {
     assert_eq!(row.raw.as_ref().unwrap().payload["item"], item, "the raw frame is the one that came");
 }
 
+/// "a sub-agent record whose kind is no text is the unrecognised one"
+#[test]
+fn a_sub_agent_record_whose_kind_is_no_text_is_unrecognised() {
+    let item = json!({ "type": "subAgentActivity", "id": "s1", "kind": ["completed"], "agentThreadId": "c", "agentPath": "/root/c" });
+    let rows = notify(&normaliser(), "item/completed", &json!({ "threadId": "t", "turnId": "turn-1", "item": item }));
+    assert_eq!(payload(rows.last().unwrap()), json!({ "message": "Unrecognised subAgentActivity kind: completed" }));
+}
+
 /// "a delta or an error whose text is none is an empty one"
 #[test]
 fn a_text_that_is_none_is_an_empty_one() {

@@ -1732,6 +1732,11 @@ describe("claude normaliser — background_tasks_changed is a LEVEL, not an edge
       "tool.denied"
     );
     assert.deepEqual(denied?.payload, { toolName: "Bash", toolUseId: "toolu_1", reason: "Denied" });
+    const [unknown] = allOf(feed({ ...system, type: ["tool_progress"], tool_name: 5 }), "runtime.warning");
+    assert.equal(unknown?.payload.message, "Claude SDK message 'tool_progress' is not handled: {\"tool_name\":5}");
+    feed({ ...system, subtype: "task_started", task_id: "t2", tool_use_id: "toolu_p" });
+    const content = [{ type: "tool_use", id: "toolu_c", name: "Bash", input: {} }];
+    assert.deepEqual(feed({ ...system, type: "assistant", parent_tool_use_id: ["toolu_p"], message: { role: "assistant", content } }), []);
   });
 
   it("a stream block that is no block, or whose text is no text, is an error row", () => {

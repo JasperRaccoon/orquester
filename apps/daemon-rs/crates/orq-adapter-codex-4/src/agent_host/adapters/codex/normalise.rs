@@ -1398,7 +1398,7 @@ impl CodexNormaliser {
             })
         };
 
-        match kind.as_str() {
+        match text(item, "kind").unwrap_or_default() {
             "started" => {
                 self.known_agent_paths.borrow_mut().insert(agent_path.clone());
                 let launched = LaunchedChild { agent_path, title: title.clone(), parent_agent_id: parent_agent_id.map(str::to_owned) };
@@ -1439,8 +1439,8 @@ impl CodexNormaliser {
                     ..TaskCompletedPayload::new(agent_thread_id.clone(), status)
                 }))
             }
-            unknown => with_base(Body::RuntimeWarning(RuntimeWarningPayload {
-                message: format!("Unrecognised subAgentActivity kind: {unknown}"),
+            _ => with_base(Body::RuntimeWarning(RuntimeWarningPayload {
+                message: format!("Unrecognised subAgentActivity kind: {kind}"),
                 ..Default::default()
             })),
         }

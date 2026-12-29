@@ -4863,7 +4863,8 @@ const SDK_MESSAGE_NOISE_KEYS = new Set([
   "parent_tool_use_id"
 ]);
 
-function previewUnknownSdkContent(message: unknown): string | undefined {
+function previewUnknownSdkContent(received: unknown): string | undefined {
+  const message = asReceived(received);
   if (message === null || typeof message !== "object") {
     return undefined;
   }

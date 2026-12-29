@@ -591,6 +591,12 @@ fn a_field_of_another_type_is_left_out_of_its_row() {
     let denied = system(json!({ "subtype": "permission_denied", "tool_name": "Bash", "tool_use_id": "toolu_1", "decision_reason": 5, "message": "Denied" }));
     let expected = json!({ "toolName": "Bash", "toolUseId": "toolu_1", "reason": "Denied" });
     assert_eq!(payload_of(first_of(&feed(&normalizer, denied), "tool.denied")), expected);
+    let unknown = system(json!({ "type": ["tool_progress"], "tool_name": 5 }));
+    let expected = "Claude SDK message 'tool_progress' is not handled: {\"tool_name\":5}";
+    assert_eq!(payload_of(first_of(&feed(&normalizer, unknown), "runtime.warning"))["message"], expected);
+    feed(&normalizer, system(json!({ "subtype": "task_started", "task_id": "t2", "tool_use_id": "toolu_p" })));
+    let message = json!({ "role": "assistant", "content": [{ "type": "tool_use", "id": "toolu_c", "name": "Bash", "input": {} }] });
+    assert!(feed(&normalizer, system(json!({ "type": "assistant", "parent_tool_use_id": ["toolu_p"], "message": message }))).is_empty());
 }
 
 /// "a stream block that is no block, or whose text is no text, is an error row"
