@@ -172,7 +172,6 @@ type ItemRef =
       pluginId: string;
       name: string;
       marketplace: string;
-      summary?: CodexPluginSummary;
       detail?: CodexPluginReadResult["plugin"];
     }
   | { kind: "marketplace"; name: string; entry?: Record<string, unknown> }
@@ -652,11 +651,11 @@ export class CodexProfileAdapter implements ProfileAdapter {
 
   // --- plugins and marketplaces --------------------------------------------
 
-  private installedSummaries(list: CodexPluginListResult | null): Map<string, { summary: CodexPluginSummary; path: string | null; marketplace: string }> {
-    const out = new Map<string, { summary: CodexPluginSummary; path: string | null; marketplace: string }>();
+  private installedSummaries(list: CodexPluginListResult | null): Map<string, { summary: CodexPluginSummary; path: string | null }> {
+    const out = new Map<string, { summary: CodexPluginSummary; path: string | null }>();
     for (const marketplace of list?.marketplaces ?? []) {
       for (const plugin of marketplace.plugins) {
-        if (plugin.installed) out.set(plugin.id, { summary: plugin, path: marketplace.path, marketplace: marketplace.name });
+        if (plugin.installed) out.set(plugin.id, { summary: plugin, path: marketplace.path });
       }
     }
     return out;
@@ -722,7 +721,7 @@ export class CodexProfileAdapter implements ProfileAdapter {
           warnings,
           meta: { marketplace, ...(version ? { version } : {}) }
         },
-        { kind: "plugin", pluginId: id, name, marketplace, ...(summary ? { summary } : {}), ...(detail ? { detail } : {}) }
+        { kind: "plugin", pluginId: id, name, marketplace, ...(detail ? { detail } : {}) }
       );
     }
   }
@@ -1086,17 +1085,7 @@ export class CodexProfileAdapter implements ProfileAdapter {
     document: Extract<ProfileItemDraft, { kind: "skill" }>["document"],
     onConflict: ProfileConflictPolicy
   ): Promise<AdapterMutationResult> {
-    let name = document.name;
-    assertSkillName(name);
-    const taken = (candidate: string) => this.skillNameTaken(candidate);
-    if (await taken(name)) {
-      if (onConflict === "fail") throw profileErrors.exists(name);
-      if (onConflict === "keep-both") {
-        name = await uniqueNameAsync(name, taken);
-      } else {
-        await removeProfilePath(join(this.skillsRoot, name), { backups: this.deps.backups, agent: AGENT });
-      }
-    }
+    const name = await this.claimSkillName(document.name, onConflict);
     await writeSkill(this.skillsRoot, { ...document, name }, { backups: this.deps.backups, agent: AGENT, mergeExisting: false });
     return { itemIds: [itemId("skill", name)], notes: name !== document.name ? [`Added as "${name}".`] : [] };
   }
@@ -1364,9 +1353,10 @@ export class CodexProfileAdapter implements ProfileAdapter {
     } else {
       delete handler.timeout;
     }
-    const trusted = codexHookHash(eventSnake(hook.event), handler, hook.matcher);
-    const state: HookStateEntry = { enabled: item.enabled, ...(trusted !== null ? { trusted_hash: trusted } : {}) };
     const samePlace = hook.event === entry.event && (hook.matcher ?? "") === (entry.matcher ?? "");
+    // An edit in place keeps the group's own matcher, and Codex hashes an empty one unlike a missing one.
+    const trusted = codexHookHash(eventSnake(hook.event), handler, samePlace ? entry.matcher : hook.matcher);
+    const state: HookStateEntry = { enabled: item.enabled, ...(trusted !== null ? { trusted_hash: trusted } : {}) };
     const entries = await this.mutateHooks(loaded, (doc) => {
       if (samePlace) {
         const handlers = doc.hooks[entry.event][entry.groupIndex].hooks as CodexHookHandler[];
@@ -1439,7 +1429,7 @@ export class CodexProfileAdapter implements ProfileAdapter {
       return { itemIds: [itemId("mcp", name)], notes: [] };
     }
     if (ref.kind === "skill" && draft.kind === "skill") {
-      return this.updateSkill(item, ref, draft.document);
+      return this.updateSkill(loaded, item, ref, draft.document);
     }
     if (ref.kind === "hook" && draft.kind === "hook" && ref.entry !== undefined) {
       return this.updateHook(loaded, item, ref.entry, draft.hook);
@@ -1448,6 +1438,7 @@ export class CodexProfileAdapter implements ProfileAdapter {
   }
 
   private async updateSkill(
+    loaded: Loaded,
     item: ProfileItem,
     ref: Extract<ItemRef, { kind: "skill" }>,
     document: Extract<ProfileItemDraft, { kind: "skill" }>["document"]
@@ -1465,24 +1456,29 @@ export class CodexProfileAdapter implements ProfileAdapter {
     if ((await pathKind(dest)) !== null) {
       throw profileErrors.exists(document.name);
     }
-    await copyTree(ref.dir, dest, { refuseSymlinks: false });
+    const copied = await copyTree(ref.dir, dest, { refuseSymlinks: false });
     await writeSkill(this.skillsRoot, document, options);
     if (!item.enabled) {
-      // The off switch is keyed by path: carry it over, and drop the old entry while its path still resolves.
+      // The off switch is keyed by path: carry it over, and drop the old entry.
       await this.rpc("skills/config/write", { path: join(dest, SKILL_FILE), enabled: false });
-      await this.clearSkillSwitch(ref.configPath);
+      await this.clearSkillSwitch(loaded, ref);
     }
     await removeProfilePath(ref.dir, options);
-    return { itemIds: [itemId("skill", document.name)], notes: [] };
+    const notes = copied.skipped.length > 0 ? [`Left out while renaming (symlinks): ${copied.skipped.join(", ")}.`] : [];
+    return { itemIds: [itemId("skill", document.name)], notes };
   }
 
   /**
    * Drops a skill's `[[skills.config]]` off entry (enabling does that) before
    * the skill goes away: Codex canonicalizes the path, so it must still exist.
+   * Another listed skill behind the same realpath shares the entry and keeps it.
    * Best effort — a leftover entry for a missing path is harmless.
    */
-  private async clearSkillSwitch(configPath: string): Promise<void> {
-    await this.rpc("skills/config/write", { path: configPath, enabled: true }).catch((error: unknown) => {
+  private async clearSkillSwitch(loaded: Loaded, skill: Extract<ItemRef, { kind: "skill" }>): Promise<void> {
+    for (const { ref } of loaded.refs.values()) {
+      if (ref !== skill && ref.kind === "skill" && ref.configPath === skill.configPath) return;
+    }
+    await this.rpc("skills/config/write", { path: skill.configPath, enabled: true }).catch((error: unknown) => {
       this.warn("clearing a skill's off switch failed", error);
     });
   }
@@ -1540,7 +1536,7 @@ export class CodexProfileAdapter implements ProfileAdapter {
       case "skill": {
         if (ref.dir === undefined) throw profileErrors.notDeletable(item.name);
         if (!item.enabled) {
-          await this.clearSkillSwitch(ref.configPath);
+          await this.clearSkillSwitch(loaded, ref);
         }
         await removeProfilePath(ref.dir, options);
         break;
@@ -1589,9 +1585,20 @@ export class CodexProfileAdapter implements ProfileAdapter {
     });
   }
 
-  /** A skill directory of that name exists (`createSkill` / `importItem`'s check). */
+  /** A skill directory of that name exists. */
   private async skillNameTaken(candidate: string): Promise<boolean> {
     return (await pathKind(join(this.skillsRoot, candidate))) !== null;
+  }
+
+  /** The directory name a new skill lands in, per `onConflict`; "replace" removes the old directory (backed up). */
+  private async claimSkillName(name: string, onConflict: ProfileConflictPolicy): Promise<string> {
+    assertSkillName(name);
+    if (await this.skillNameTaken(name)) {
+      if (onConflict === "fail") throw profileErrors.exists(name);
+      if (onConflict === "keep-both") return uniqueNameAsync(name, (candidate) => this.skillNameTaken(candidate));
+      await removeProfilePath(join(this.skillsRoot, name), { backups: this.deps.backups, agent: AGENT });
+    }
+    return name;
   }
 
   async keepBothNames(requests: readonly KeepBothRequest[], alsoTaken?: KeepBothTaken): Promise<string[]> {
@@ -1660,17 +1667,7 @@ export class CodexProfileAdapter implements ProfileAdapter {
       case "mcp":
         return this.createMcp(draftFromPortable(item.server), options.onConflict);
       case "skill": {
-        let name = item.name;
-        assertSkillName(name);
-        const taken = (candidate: string) => this.skillNameTaken(candidate);
-        if (await taken(name)) {
-          if (options.onConflict === "fail") throw profileErrors.exists(name);
-          if (options.onConflict === "keep-both") {
-            name = await uniqueNameAsync(name, taken);
-          } else {
-            await removeProfilePath(join(this.skillsRoot, name), { backups: this.deps.backups, agent: AGENT });
-          }
-        }
+        const name = await this.claimSkillName(item.name, options.onConflict);
         const copied = await copyTree(item.dir, join(this.skillsRoot, name), { refuseSymlinks: true });
         const notes = name !== item.name ? [`Added as "${name}".`] : [];
         if (copied.skipped.length > 0) notes.push(`Skipped: ${copied.skipped.join(", ")}.`);

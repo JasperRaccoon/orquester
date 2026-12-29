@@ -47,9 +47,9 @@ interface Fixture {
 
 const managedCommand = (appdir: string, event: string) => `'${appdir}/daemon/hooks/agent-hook.sh' codex ${event}`;
 
-async function writeSkillFile(dir: string, name: string, description: string, body = "Body.\n"): Promise<void> {
+async function writeSkillFile(dir: string, name: string, description: string): Promise<void> {
   await mkdir(dir, { recursive: true });
-  await writeFile(join(dir, "SKILL.md"), `---\nname: ${name}\ndescription: ${description}\n---\n${body}`);
+  await writeFile(join(dir, "SKILL.md"), `---\nname: ${name}\ndescription: ${description}\n---\nBody.\n`);
 }
 
 /** A temp tree shaped like this host's real ~/.codex (secrets replaced) and two managed account homes. */
@@ -68,7 +68,7 @@ async function makeFixture(
   const log = join(root, "requests.ndjson");
   await mkdir(codexHome, { recursive: true });
 
-  // Marketplace with one plugin that ships a skill.
+  // Marketplace with two plugins that each ship a skill; only `hello` is installed.
   await mkdir(join(mkt, ".agents", "plugins"), { recursive: true });
   await writeFile(
     join(mkt, ".agents", "plugins", "marketplace.json"),
@@ -472,6 +472,7 @@ describe("CodexProfileAdapter", () => {
     });
 
     it("refuses bad drafts before writing", async () => {
+      const before = await f.configText();
       await assert.rejects(
         f.adapter.create({ kind: "mcp", mcp: { name: "x", transport: "sse", url: "https://x.invalid" } }, { onConflict: "fail" }),
         assertProfileError("INVALID_ITEM", 400)
@@ -487,6 +488,7 @@ describe("CodexProfileAdapter", () => {
         ),
         assertProfileError("INVALID_ITEM")
       );
+      assert.equal(await f.configText(), before);
     });
 
     it("answers 409 on a stale item revision and on a config version conflict", async () => {
@@ -567,6 +569,22 @@ describe("CodexProfileAdapter", () => {
       assert.equal((await f.config()).skills, undefined, "the switch of the removed skill is dropped");
     });
 
+    it("deleting or renaming a link to a shared skill that is off leaves the shared skill off", async () => {
+      const shared = join(f.home, ".agents", "skills", "shared-one");
+      for (const link of ["link-a", "link-b"]) await symlink(shared, join(f.codexHome, "skills", link));
+      const off = await f.item("skill:link-a");
+      await f.adapter.setEnabled(off.id, off.revision, false);
+      const removed = await f.item("skill:link-a");
+      await f.adapter.remove(removed.id, removed.revision);
+      const renamed = await f.item("skill:link-b");
+      await f.adapter.update(renamed.id, renamed.revision, { kind: "skill", document: { name: "own", frontmatter: {}, body: "Mine.\n" } });
+      assert.deepEqual((await f.config()).skills.config, [
+        { path: join(shared, "SKILL.md"), enabled: false },
+        { path: join(f.codexHome, "skills", "own", "SKILL.md"), enabled: false }
+      ]);
+      assert.equal((await f.item("skill:agents/shared-one")).enabled, false);
+    });
+
     it("toggles bundled and plugin skills by name and shared skills by path, and never edits them", async () => {
       const bundled = await f.item("skill:system/imagegen");
       await f.adapter.setEnabled(bundled.id, bundled.revision, false);
@@ -608,6 +626,17 @@ describe("CodexProfileAdapter", () => {
       assert.deepEqual((await f.config()).skills.config, [
         { path: join(f.codexHome, "skills", "hand-off", "SKILL.md"), enabled: false }
       ]);
+    });
+
+    it("says which symlinks a renamed skill lost", async () => {
+      await mkdir(join(f.codexHome, "skills", "handoff", "scripts"));
+      await symlink("/bin/true", join(f.codexHome, "skills", "handoff", "scripts", "tool"));
+      const item = await f.item("skill:handoff");
+      const result = await f.adapter.update(item.id, item.revision, {
+        kind: "skill",
+        document: { name: "hand-off", frontmatter: {}, body: "Renamed.\n" }
+      });
+      assert.deepEqual(result.notes, ["Left out while renaming (symlinks): scripts/tool."]);
     });
 
     it("exports a skill as a copy and imports one", async () => {
@@ -697,6 +726,16 @@ describe("CodexProfileAdapter", () => {
         assert.deepEqual(state[`${path}:stop:0:0`], { enabled: true, trusted_hash: managedHash }, "managed moved back to 0");
         assert.equal(state[`${path}:stop:1:0`], undefined);
       }
+    });
+
+    it("an edited hook in a group with an empty matcher stays trusted", async () => {
+      const doc = await f.hooksDoc();
+      doc.hooks.PreToolUse.unshift({ matcher: "", hooks: [{ type: "command", command: "a" }] });
+      await writeFile(join(f.codexHome, "hooks.json"), JSON.stringify(doc));
+      const item = (await f.adapter.snapshot()).items.find((i) => i.name === "a")!;
+      const edited = await f.adapter.update(item.id, item.revision, { kind: "hook", hook: { event: "PreToolUse", command: "b" } });
+      assert.deepEqual((await f.hooksDoc()).hooks.PreToolUse[0], { matcher: "", hooks: [{ type: "command", command: "b" }] });
+      assert.deepEqual((await f.item(edited.itemIds[0])).warnings, []);
     });
 
     it("moves a hook to another event on edit", async () => {

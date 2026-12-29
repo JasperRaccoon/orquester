@@ -1308,9 +1308,11 @@ impl CodexProfileAdapter {
                 }
             }
         }
-        let state = trusted_state(item.enabled, codex_hook_hash(&event_snake(&hook.event), &handler, hook.matcher.as_deref()));
         let same_place =
             hook.event == entry.event && hook.matcher.as_deref().unwrap_or_default() == entry.matcher.as_deref().unwrap_or_default();
+        // An edit in place keeps the group's own matcher, and Codex hashes an empty one unlike a missing one.
+        let matcher = if same_place { &entry.matcher } else { &hook.matcher };
+        let state = trusted_state(item.enabled, codex_hook_hash(&event_snake(&hook.event), &handler, matcher.as_deref()));
         let handler = Rc::new(handler);
         let edited = handler.clone();
         let entries = self
@@ -1436,7 +1438,13 @@ impl CodexProfileAdapter {
         Ok(mutated(ProfileItemKind::Mcp, next, Vec::new()))
     }
 
-    async fn update_skill(&self, item: &ProfileItem, skill: &SkillRef, document: MarkdownDocumentDraft) -> Result<AdapterMutationResult> {
+    async fn update_skill(
+        &self,
+        loaded: &Loaded,
+        item: &ProfileItem,
+        skill: &SkillRef,
+        document: MarkdownDocumentDraft,
+    ) -> Result<AdapterMutationResult> {
         let Some(dir) = skill.dir.as_ref().filter(|_| skill.origin == SkillOrigin::User) else {
             return Err(profile_errors::not_editable(&item.name).into());
         };
@@ -1451,15 +1459,19 @@ impl CodexProfileAdapter {
         if path_kind(&dest).await?.is_some() {
             return Err(profile_errors::exists(&name).into());
         }
-        copy_tree(dir, &dest, CopyTreeOptions { refuse_symlinks: false }).await?;
+        let copied = copy_tree(dir, &dest, CopyTreeOptions { refuse_symlinks: false }).await?;
         write_skill(&self.skills_root(), document, &options).await?;
         if !item.enabled {
-            // The off switch is keyed by path: carry it over, and drop the old entry while its path still resolves.
+            // The off switch is keyed by path: carry it over, and drop the old entry.
             self.write_skill_switch(Some(join(&[&dest, SKILL_FILE])), None, false).await?;
-            self.clear_skill_switch(&skill.config_path).await;
+            self.clear_skill_switch(loaded, skill).await;
         }
         remove_profile_path(dir, &self.write_options()).await?;
-        Ok(mutated(ProfileItemKind::Skill, &name, Vec::new()))
+        let mut notes = Vec::new();
+        if !copied.skipped.is_empty() {
+            notes.push(format!("Left out while renaming (symlinks): {}.", copied.skipped.join(", ")));
+        }
+        Ok(mutated(ProfileItemKind::Skill, &name, notes))
     }
 
     async fn write_skill_switch(&self, path: Option<String>, name: Option<String>, enabled: bool) -> Result<()> {
@@ -1467,9 +1479,14 @@ impl CodexProfileAdapter {
     }
 
     /// Drops a skill's `[[skills.config]]` off entry (enabling does that) before the skill goes away: Codex canonicalizes the path, so it
-    /// must still exist. Best effort: a leftover entry for a missing path is harmless.
-    async fn clear_skill_switch(&self, config_path: &str) {
-        if let Err(error) = self.write_skill_switch(Some(config_path.to_owned()), None, true).await {
+    /// must still exist. Another listed skill behind the same realpath shares the entry and keeps it (`loaded` is [`Self::locate`]'s,
+    /// without `skill` itself). Best effort: a leftover entry for a missing path is harmless.
+    async fn clear_skill_switch(&self, loaded: &Loaded, skill: &SkillRef) {
+        let mut others = loaded.refs.0.values();
+        if others.any(|(_, other)| matches!(other, ItemRef::Skill(other) if other.config_path == skill.config_path)) {
+            return;
+        }
+        if let Err(error) = self.write_skill_switch(Some(skill.config_path.clone()), None, true).await {
             self.warn("clearing a skill's off switch failed", &error);
         }
     }
@@ -1612,7 +1629,7 @@ impl ProfileAdapter for CodexProfileAdapter {
         }
         match (&target, draft) {
             (ItemRef::Mcp { name, entry, .. }, ProfileItemDraft::Mcp { mcp }) => self.update_mcp(&loaded, name, entry, &mcp).await,
-            (ItemRef::Skill(skill), ProfileItemDraft::Skill { document }) => self.update_skill(&item, skill, document).await,
+            (ItemRef::Skill(skill), ProfileItemDraft::Skill { document }) => self.update_skill(&loaded, &item, skill, document).await,
             (ItemRef::Hook(entry), ProfileItemDraft::Hook { hook }) => self.update_hook(&loaded, &item, entry, &hook).await,
             _ => Err(profile_errors::not_editable(&item.name).into()),
         }
@@ -1662,7 +1679,7 @@ impl ProfileAdapter for CodexProfileAdapter {
             ItemRef::Skill(skill) => {
                 let Some(dir) = &skill.dir else { return Err(profile_errors::not_deletable(&item.name).into()) };
                 if !item.enabled {
-                    self.clear_skill_switch(&skill.config_path).await;
+                    self.clear_skill_switch(&loaded, skill).await;
                 }
                 remove_profile_path(dir, &self.write_options()).await?;
             }
