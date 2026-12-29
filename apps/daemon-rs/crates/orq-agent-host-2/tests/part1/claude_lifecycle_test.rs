@@ -2022,7 +2022,7 @@ async fn by_id_a_count_that_disagrees_is_logged_and_the_id_decides() {
     let known = ids.borrow().clone();
     let [first, second] = known.as_slice() else { panic!("{known:?}") };
 
-    // Two over this session's two boundaries is "every turn", a fresh session on the count path. The id says only the second turn goes.
+    // Two of this session's two turns would be a fresh session. The id says only the second one goes.
     h.adapter.rollback_thread(THREAD, 2, rewind_to(second, &[second], &[first])).await.unwrap();
     assert_eq!(snapshot_turn_ids(&h).await, [first.clone()]);
     assert_eq!(last_resume(&h).as_deref(), Some(FORK_SESSION));
@@ -2588,6 +2588,8 @@ struct BoxChat {
     options: HarnessOptions,
     start: StartSessionInput,
     local: Rc<LocalBoxConnection>,
+    /// The link is up and nothing answers.
+    silent: Rc<Cell<bool>>,
 }
 /// Such a chat on the account home `config_dir`.
 fn box_chat(root: &str, config_dir: &str) -> BoxChat {
@@ -2603,6 +2605,16 @@ fn box_chat(root: &str, config_dir: &str) -> BoxChat {
     executable(".local/bin/claude", "#!/bin/sh\necho \"9.9.9 (stand-in)\"\n");
     let sys = BoxSysInfoOverrides { home: Some(home), shell: Some(shell), agent_path: Some("/opt/orq-agent".into()), ..Default::default() };
     let local = local_box_connection(LocalBoxConnectionOptions { sys, ..Default::default() });
+    let silent = Rc::new(Cell::new(false));
+    let (quiet, answer) = (silent.clone(), local.request.borrow().clone());
+    // A box that does not answer: the request ends with its own time limit, or later than a tail's read may take.
+    local.request.replace(Rc::new(move |method, params, options| {
+        if !quiet.get() {
+            return answer(method, params, options);
+        }
+        let within = options.timeout_ms.is_some_and(|limit| limit < 5_000);
+        Box::pin(async move { if within { Err(rt::Error::new(format!("{method} timed out")).with_code("TIMEOUT")) } else { std::future::pending().await } })
+    }));
     let connection = redirected_box_connection(rooted_reads_box_connection(local.clone(), root), &path::join(&[root, "writes"]));
     let host_box = HostThreadBox {
         box_id: connection.box_id().to_owned(),
@@ -2626,6 +2638,7 @@ fn box_chat(root: &str, config_dir: &str) -> BoxChat {
         },
         start: StartSessionInput { home: account_home(config_dir), box_: Some(host_box), ..start() },
         local,
+        silent,
     }
 }
 
@@ -2853,6 +2866,19 @@ async fn a_poll_in_flight_when_the_shell_completes_lands_before_the_completion_o
     h.close().await;
 }
 
+/// "a box chat lists no project skill of this machine"
+#[rt::test(paused)]
+async fn a_box_chat_lists_no_project_skill_of_this_machine() {
+    let dir = temp_dir("orq-box-skills-");
+    dir.write("workspace/.claude/skills/release/SKILL.md", "---\ndescription: Release\n---\nx\n");
+    dir.write("workspace/project/.keep", "");
+    let BoxChat { options, start, .. } = box_chat(&dir.join("box"), &dir.join("account"));
+    let h = make_harness(HarnessOptions { init_commands: json!([]), ..options }).await;
+    h.start_with(StartSessionInput { cwd: dir.join("workspace/project"), ..start }).await;
+    assert_eq!(h.adapter.session_catalog(THREAD).await.unwrap().unwrap().skills, []);
+    h.close().await;
+}
+
 /// "a box chat's output file is the box's, never this machine's at the same path"
 #[rt::test(paused)]
 async fn a_box_chats_output_file_is_the_boxs() {
@@ -2862,16 +2888,19 @@ async fn a_box_chats_output_file_is_the_boxs() {
     let in_box = path::join(&[&root, &output]);
     sync::mkdir(&path::dirname(&in_box), MkdirOptions::RECURSIVE).unwrap();
     append(&in_box, "of the box\n");
-    let BoxChat { options, start, local } = box_chat(&root, &dir.join("account"));
+    let BoxChat { options, start, local, silent } = box_chat(&root, &dir.join("account"));
     let (h, peer) = background_shell_of(&output, options, start).await;
 
-    // A link that is down says nothing about the file: the tail goes on when it is back.
+    // A link that is down, or up without an answer, says nothing about the file: the tail goes on when it is back.
     let seen = h.seen();
-    local.set_connected(false);
-    h.advance(POLL_MS).await;
-    drain().await;
-    assert_eq!(h.events.borrow()[seen..], [] as [Value; 0]);
-    local.set_connected(true);
+    for connected in [false, true] {
+        local.set_connected(connected);
+        silent.set(connected);
+        h.advance(POLL_MS).await;
+        drain().await;
+        assert_eq!(h.events.borrow()[seen..], [] as [Value; 0]);
+    }
+    silent.set(false);
     h.advance(POLL_MS).await;
     let polled = h.wait_for_after("content.delta", seen).await;
     assert_eq!(polled["payload"]["delta"], "of the box\n");

@@ -41,6 +41,7 @@ import { claudePreparer } from "../../../session-profiles/preparers/claude.ts";
 import { FIXTURE_SECRETS, makeClaudeProfileFixture } from "../../../session-profiles/preparers/claude.testing.ts";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import type { BoxRequestOptions } from "../../../boxes/contracts.ts";
 import { localBoxConnection } from "../../../boxes/testing.ts";
 import { createAgentHostBoxes } from "../../boxes/index.ts";
 import { recordingSync, recordingTokens, redirectedBoxConnection, rootedReadsBoxConnection } from "../../boxes/testing.ts";
@@ -2729,13 +2730,22 @@ async function backgroundShell(
 async function boxChat(
   root: string,
   configDir: string
-): Promise<{ options: HarnessOptions; start: StartSessionInput; setConnected: (connected: boolean) => void }> {
+): Promise<{ options: HarnessOptions; start: StartSessionInput; setLink: (link: "up" | "down" | "silent") => void }> {
   const home = nodePath.join(root, "box-user");
   const bin = nodePath.join(home, ".local", "bin", "claude");
   await mkdir(nodePath.dirname(bin), { recursive: true });
   await writeFile(nodePath.join(home, "sh"), '#!/bin/sh\nprintf "%s" "/usr/bin:/bin"\n', { mode: 0o755 });
   await writeFile(bin, '#!/bin/sh\necho "9.9.9 (stand-in)"\n', { mode: 0o755 });
   const local = localBoxConnection({ sys: { home, shell: nodePath.join(home, "sh"), agentPath: "/opt/orq-agent" } });
+  let silent = false;
+  const answer = local.request.bind(local) as (method: string, params: unknown, options?: BoxRequestOptions) => Promise<unknown>;
+  // A box that does not answer: the request ends with its own time limit, or later than a tail's read may take.
+  local.request = ((method: string, params: unknown, options?: BoxRequestOptions) => {
+    if (!silent) return answer(method, params, options);
+    return (options?.timeoutMs ?? 30_000) < 5_000
+      ? Promise.reject(Object.assign(new Error(`${method} timed out`), { code: "TIMEOUT" }))
+      : new Promise(() => {});
+  }) as typeof local.request;
   const connection = redirectedBoxConnection(rootedReadsBoxConnection(local, root), nodePath.join(root, "writes"));
   const logger = { debug() {}, info() {}, warn() {}, error() {} };
   return {
@@ -2760,9 +2770,31 @@ async function boxChat(
         tooling: { pathPrepend: [], env: {}, nodeRequire: [] }
       }
     },
-    setConnected: (connected) => local.setConnected(connected)
+    setLink: (link) => {
+      silent = link === "silent";
+      local.setConnected(link !== "down");
+    }
   };
 }
+
+describe("claude adapter — box chats", () => {
+  it("a box chat lists no project skill of this machine", async () => {
+    const dir = await mkdtemp(nodePath.join(tmpdir(), "orq-box-skills-"));
+    try {
+      const skill = nodePath.join(dir, "workspace", ".claude", "skills", "release");
+      await mkdir(skill, { recursive: true });
+      await writeFile(nodePath.join(skill, "SKILL.md"), "---\ndescription: Release\n---\nx\n");
+      const cwd = nodePath.join(dir, "workspace", "project");
+      await mkdir(cwd);
+      const chat = await boxChat(nodePath.join(dir, "box"), nodePath.join(dir, "account"));
+      const harness = await makeHarness(chat.options);
+      await harness.adapter.startSession({ ...chat.start, cwd });
+      assert.deepEqual((await harness.adapter.sessionCatalog!(START.threadId))?.skills, []);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});
 
 describe("claude adapter — background shells", () => {
   it("tails the CLI's output file and drains it BEFORE the completion bookend", async () => {
@@ -2876,13 +2908,15 @@ describe("claude adapter — background shells", () => {
       const chat = await boxChat(box, nodePath.join(dir, "account"));
       const { harness, peer } = await backgroundShell(outputFile, chat);
 
-      // A link that is down says nothing about the file: the tail goes on when it is back.
+      // A link that is down, or up without an answer, says nothing about the file: the tail goes on when it is back.
       let seen = harness.events.length;
-      chat.setConnected(false);
-      harness.advance(750);
-      await harness.drain();
-      assert.deepEqual(harness.events.slice(seen), []);
-      chat.setConnected(true);
+      for (const link of ["down", "silent"] as const) {
+        chat.setLink(link);
+        harness.advance(750);
+        await harness.drain();
+        assert.deepEqual(harness.events.slice(seen), []);
+      }
+      chat.setLink("up");
       harness.advance(750);
       const polled = await harness.waitFor("content.delta", seen);
       assert.equal(polled.payload.delta, "of the box\n");
