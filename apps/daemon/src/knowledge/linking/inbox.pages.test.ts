@@ -7,8 +7,7 @@
  */
 
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
@@ -29,6 +28,7 @@ import { FakeClock } from "../../workflows/agent/testing/fake-clock.ts";
 import { around, axis, FakeVectorIndex } from "../search/fake-vector-index.ts";
 import { CONTEXT_CONCEPTS_MAX, CONTEXT_HEADING, linkContextProvider } from "./context.ts";
 import { InboxBroker } from "./inbox.ts";
+import { writeMykgTask } from "./testing.ts";
 
 const roots: string[] = [];
 after(async () => {
@@ -123,14 +123,9 @@ describe("worker tasks in parts, through the worker tools and the broker", () =>
     await broker.attach(dir);
 
     let n = 0;
-    const addTask = async (step: string, system: string, user: string): Promise<string> => {
-      const label = `${step} ${n}`;
-      const id = createHash("sha256").update(`${system}\n--user--\n${user}\n--ctx--\n${label}`).digest("hex");
-      const envelope = { task_id: id, step, context_label: label, system, user, max_tokens: 32000, timeout_seconds: 172800, created_at: `2026-10-28T10:00:${String(n).padStart(2, "0")}.000Z` };
-      n += 1;
-      await writeFile(join(inbox, `${id}.task.json.tmp`), JSON.stringify(envelope));
-      await rename(join(inbox, `${id}.task.json.tmp`), join(inbox, `${id}.task.json`));
-      return id;
+    const addTask = (step: string, system: string, user: string): Promise<string> => {
+      const createdAt = `2026-10-28T10:00:${String(n).padStart(2, "0")}.000Z`;
+      return writeMykgTask(inbox, { system, user, step, context: `${step} ${n++}`, createdAt });
     };
     const tasks = {
       normalize: { id: await addTask("normalize_names", NORMALIZE_SYSTEM, nameList(75_000)), user: nameList(75_000) },

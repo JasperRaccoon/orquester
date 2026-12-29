@@ -176,8 +176,8 @@ pub struct InboxBrokerOptions {
     pub watch: Option<Option<InboxWatch>>,
     pub logger: Option<Rc<dyn KnowledgeLinkingLogger>>,
     /// Extra input shown to the worker after myKG's prompt (`None`: none), computed once per task before it is first handed out. Never changes the task
-    /// file, its id, or myKG's cache. `room`: the most the block may take (`knowledge_worker_text_size`, see [`context_room`]): a larger one would put
-    /// the task in parts; it is not asked at all when the task leaves no room. The block it answers is the one shown.
+    /// file, its id, or myKG's cache. `room`: the most the block may take (`knowledge_worker_text_size`, see [`context_room`]): what the task
+    /// leaves in one result, or one more part when it is already in parts. The block it answers is the one shown.
     pub context_for: Option<InboxContextFor>,
     /// The system prompt worker chats are shown for a task, given the one myKG wrote (a graph other than the
     /// root graph is indexed with subject-neutral prompts and its own subject). Applied as a task is read, so the instructions sent, their sizes and the
@@ -481,9 +481,6 @@ impl InboxBroker {
         }
         self.rescan().await
     }
-    pub fn attached(&self) -> bool {
-        self.dirs.borrow().is_some()
-    }
     /// The run ended (`finish`): no task is handed out any more.
     pub fn is_finished(&self) -> bool {
         self.finished.get().is_some()
@@ -583,17 +580,9 @@ impl InboxBroker {
             waiting: self.waiting.borrow().len() as i64,
         }
     }
-    /// Pending tasks no waiting chat will pick up: what new chats are needed for.
-    pub fn demand(&self) -> i64 {
-        if self.finished.get().is_some() {
-            return 0;
-        }
-        let InboxCounts { pending, waiting, .. } = self.counts();
-        (pending - waiting).max(0)
-    }
     /// Rescans the inbox (serialized; a request during a scan scans once more after it).
     pub fn rescan(self: &Rc<Self>) -> Promise<Result<()>> {
-        if !self.attached() {
+        if self.dirs.borrow().is_none() {
             return Promise::resolved(Ok(()));
         }
         let scanning = self.scanning.borrow().clone();
@@ -801,11 +790,8 @@ impl InboxBroker {
     /// one worker tool result: it never puts a task in parts; a task already in parts gets at most one more part for it ([`context_room`]).
     async fn prepare(&self, task: &TaskEntry, envelope: &Rc<InboxTaskEnvelope>) {
         let mut extra: Option<String> = None;
-        let room = context_room(envelope);
-        if let Some(context_for) = &self.context_for
-            && room > 0
-        {
-            match context_for(envelope.clone(), room).await {
+        if let Some(context_for) = &self.context_for {
+            match context_for(envelope.clone(), context_room(envelope)).await {
                 Ok(context) => extra = context,
                 Err(error) => {
                     self.warn("knowledge inbox: a task's context could not be built", json!({ "taskId": task.id, "error": error.to_string() }));

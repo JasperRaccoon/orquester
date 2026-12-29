@@ -152,9 +152,9 @@ export interface InboxBrokerOptions {
   /**
    * Extra input shown to the worker after myKG's prompt (`null`: none), computed once per task
    * before it is first handed out. Never changes the task file, its id, or myKG's cache. `room`:
-   * the most the block may take (`knowledgeWorkerTextSize`, see {@link contextRoom}) — a larger one
-   * would put the task in parts; it is not asked at all when the task leaves no room. The block it
-   * answers is the one shown.
+   * the most the block may take (`knowledgeWorkerTextSize`, see {@link contextRoom}): what the task
+   * leaves in one result, or one more part when it is already in parts. The block it answers is the
+   * one shown.
    */
   contextFor?: (envelope: InboxTaskEnvelope, room: number) => Promise<string | null>;
   /**
@@ -339,10 +339,6 @@ export class InboxBroker {
     await this.rescan();
   }
 
-  get attached(): boolean {
-    return this.inbox !== null;
-  }
-
   /** The run ended (`finish`): no task is handed out any more. */
   get isFinished(): boolean {
     return this.finished !== null;
@@ -421,13 +417,6 @@ export class InboxBroker {
       else pending += 1;
     }
     return { known: this.tasks.size, pending, leased, answered: this.answered, reused: this.reused, waiting: this.waiting.size };
-  }
-
-  /** Pending tasks no waiting chat will pick up: what new chats are needed for. */
-  demand(): number {
-    if (this.finished) return 0;
-    const { pending, waiting } = this.counts();
-    return Math.max(0, pending - waiting);
   }
 
   /** Rescans the inbox (serialized; a request during a scan scans once more after it). */
@@ -580,10 +569,9 @@ export class InboxBroker {
   private async prepare(task: TaskEntry): Promise<void> {
     const envelope = task.envelope!;
     let extra: string | null = null;
-    const room = contextRoom(envelope);
-    if (this.contextFor && room > 0) {
+    if (this.contextFor) {
       try {
-        extra = await this.contextFor(envelope, room);
+        extra = await this.contextFor(envelope, contextRoom(envelope));
       } catch (error) {
         this.logger?.warn("knowledge inbox: a task's context could not be built", { taskId: task.id, error: String(error) });
       }

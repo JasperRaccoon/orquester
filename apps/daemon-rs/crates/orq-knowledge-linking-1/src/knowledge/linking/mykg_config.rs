@@ -45,26 +45,14 @@ pub const MYKG_CHUNK_TOKENS: i64 = 8000;
 /// See [`MYKG_CHUNK_TOKENS`].
 pub const MYKG_BATCH_TOKENS: i64 = 12000;
 
-/// Name normalization (`normalize_names`, myKG 0.4.10 `name_normalizer.py`, `steps/step_normalize.py`) is the one step whose cost grows with the whole
-/// knowledge base: every run that changes anything sends the inventory of EVERY extracted name, grouped by concept type, so the model can map surface forms
-/// ("Alice", "A. Smith") to one canonical name.
+/// Name normalization (`normalize_names`) is the one step whose cost grows with the whole knowledge base: every run sends every extracted name, grouped by
+/// concept type, so the model can map surface forms ("Alice", "A. Smith") to one name. myKG has no incremental mode and no memory across runs: each run
+/// rebuilds the names from the per-entry shards (as extracted) and rewrites `name_normalization.json` from this run's answers alone. So it is never disabled,
+/// nor its names cut down, for a small update: that would undo every earlier merge.
 ///
-/// What myKG lets us control, and why the cheaper-looking options are wrong:
-/// - `enabled: false` on small updates (or `max_names_per_type` cut down for them) is NOT an option. Each run rebuilds `raw_extractions.json` from the per-entry
-///   shards, which hold the names as extracted (not normalized), and rewrites `name_normalization.json` from this run's answers alone. A run without
-///   normalization therefore UNDOES every earlier merge: aliases split back into duplicate concepts until the next full normalization. Quality would oscillate.
-/// - Nothing in myKG makes it incremental: no "only new names" mode, no cross-run alias memory.
-///
-/// So the step always runs on every name, and the plugin makes it cheap through caching instead:
-/// - `batch_token_target: 1` puts each concept type in a call of its own (myKG never splits a type; it packs whole types greedily up to the target). An answered
-///   task is cached by its prompt, so a type whose names did not change costs nothing; with packed batches, one new name re-sent every type packed beside it, and
-///   a type that grew shifted the packing of all the types after it.
-/// - myKG's cache key also holds the call's label, `normalize_names batch i/n`, which moves when a type appears or the types reorder; the inbox broker therefore
-///   answers a normalization task from an earlier answer to the identical prompt (`inbox.rs` `REUSABLE_STEPS`), label aside.
-/// - Per call, the step's instructions reach a worker chat once per chat (the broker's dedup), so more, smaller calls add little beyond each type's own names.
-///
-/// Net effect: an update re-sends only the name lists of the types it touched (typically the few a new entry adds names to), not the whole inventory; quality is
-/// unchanged, every name is still normalized against every other name of its type.
+/// It is made cheap by caching: myKG never splits a type and packs whole types up to `batch_token_target`, so 1 puts each type in a call of its own and a type
+/// whose names did not change costs nothing. Packed together, one new name would re-send every type beside it. The inbox broker covers a batch label that moved
+/// (`inbox.rs` `REUSABLE_STEPS`).
 pub const MYKG_NORMALIZE_BATCH_TOKENS: i64 = 1;
 /// Keeps one type's call within a tool result (myKG's own cap of 50k names would be a ~300k-token task no chat could read whole): names past the first
 /// `MYKG_NORMALIZE_MAX_NAMES` of a type (myKG keeps them sorted, so alphabetically last) are not normalized: only ever a concern for a type with thousands of

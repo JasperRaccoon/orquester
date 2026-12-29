@@ -32,8 +32,6 @@ macro_rules! submit_tool {
         "knowledge_worker_submit"
     };
 }
-pub const KNOWLEDGE_WORKER_NEXT_TOOL: &str = next_tool!();
-pub const KNOWLEDGE_WORKER_SUBMIT_TOOL: &str = submit_tool!();
 
 const KNOWLEDGE_INDEXER_INSTRUCTIONS: &str = concat!(
     r#"You are a Knowledge Graph indexing worker. You answer extraction tasks, one after another, and nothing else.

@@ -3,7 +3,7 @@ use super::*;
 use orq_workflows_agent_1::workflows::agent::testing::fake_clock::{FakeClock, flush_async};
 use rt::testing::{TempDir, temp_dir};
 
-use super::super::testing::mykg_task_id as task_id;
+use super::super::testing::{MykgTaskInput, mykg_task_id as task_id, write_mykg_task};
 
 const RUN_FINISHED: KnowledgeWorkerNextResponse = KnowledgeWorkerNextResponse::Done { reason: KnowledgeWorkerDoneReason::RunFinished };
 const SESSION_BUDGET: KnowledgeWorkerNextResponse = KnowledgeWorkerNextResponse::Done { reason: KnowledgeWorkerDoneReason::SessionBudget };
@@ -80,21 +80,8 @@ impl Harness {
     async fn add_step_task(&self, system: &str, user: &str, step: &str) -> String {
         let n = self.added.replace(self.added.get() + 1);
         let context = format!("{step} {n}");
-        let id = task_id(system, user, &context);
-        let envelope = json!({
-            "task_id": id,
-            "step": step,
-            "context_label": context,
-            "system": system,
-            "user": user,
-            "max_tokens": 32000,
-            "timeout_seconds": 172800,
-            "created_at": format!("2026-10-23T10:00:{n:02}.000Z"),
-        });
-        let path = format!("{}/{id}.task.json", self.inbox);
-        fs::write_file(&format!("{path}.tmp"), stringify(&envelope)).await.unwrap();
-        fs::rename(&format!("{path}.tmp"), &path).await.unwrap();
-        id
+        let created_at = format!("2026-10-23T10:00:{n:02}.000Z");
+        write_mykg_task(&self.inbox, MykgTaskInput { system, user, step, context: &context, created_at: &created_at }).await.unwrap()
     }
     async fn next(&self, chat: &str) -> KnowledgeWorkerNextResponse {
         self.broker.next(chat, None).await.unwrap()
@@ -268,14 +255,14 @@ async fn a_task_chats_keep_giving_up_on_is_abandoned() {
     let abandoned: Rc<RefCell<Vec<String>>> = Rc::default();
     let seen = abandoned.clone();
     h.broker.events.abandoned.on(move |event| seen.borrow_mut().push(event.task_id.clone()));
-    // w1 refuses three times, w2 ends holding it: two chats gave up.
+    // w1 refuses three times, w3 ends holding it: two chats gave up.
     assert_eq!(task_of(h.next("w1").await).task_id, bad);
     for _ in 0..3 {
         h.submit("w1", &bad, "not JSON").await;
     }
     assert_eq!(task_of(h.next("w2").await).task_id, bad);
     assert_eq!(h.broker.give_ups_of(&bad), 1);
-    // A usage limit took w3's chat away from it: not counted.
+    // A usage limit took w2's chat away from it: not counted.
     h.broker.release("w2", false);
     assert_eq!(h.broker.give_ups_of(&bad), 1);
     assert_eq!(task_of(h.next("w3").await).task_id, bad);
@@ -559,16 +546,14 @@ async fn answers_run_cancelled_and_refuses_an_unknown_task() {
     assert_eq!(h.next("w1").await, KnowledgeWorkerNextResponse::Done { reason: KnowledgeWorkerDoneReason::RunCancelled });
 }
 
-/// counts demand as the pending tasks no waiting chat will take
+/// a chat is engaged while it holds a task
 #[rt::test]
-async fn counts_demand() {
+async fn a_chat_is_engaged_while_it_holds_a_task() {
     let h = harness().await;
     h.add_task("S", "A").await;
     h.add_task("S", "B").await;
     h.broker.rescan().await.unwrap();
-    assert_eq!(h.broker.demand(), 2);
     h.next("w1").await;
-    assert_eq!(h.broker.demand(), 1);
     assert!(h.broker.engaged("w1"));
     assert!(!h.broker.engaged("w9"));
 }
