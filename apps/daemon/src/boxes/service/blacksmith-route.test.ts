@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
+import { createDeferred } from "../../agent-host/orchestration/runtime-seams.ts";
 import { createLocalTailscale } from "../tailscale/local.ts";
 import type { BoxError } from "./errors.ts";
 import { MACOS_ROUTE_MESSAGE, type BlacksmithSetupDriver, type BlacksmithTailnetJoin } from "./settings.ts";
@@ -62,12 +63,6 @@ async function harness(
     await rm(root, { recursive: true, force: true });
   });
   return { ...service, driver, calls, warms, root };
-}
-
-function deferred<T = void>(): { promise: Promise<T>; resolve: (value: T) => void } {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((done) => (resolve = done));
-  return { promise, resolve };
 }
 
 const repoStep = (h: TestService) => h.service.settings.blacksmithSteps().find((step) => step.id === "repo")!;
@@ -141,8 +136,8 @@ test("a stored route error is re-checked after a passing Check, not a failing on
 test("a check still running for the old org leaves its repo out of the new org's setup", async (t) => {
   const h = await harness(t, "https://orq.example.test");
   const settings = h.service.settings;
-  const asked = deferred();
-  const release = deferred();
+  const asked = createDeferred();
+  const release = createDeferred();
   h.driver.ensureControlRepo = async (_token, org) => {
     asked.resolve();
     await release.promise;
@@ -184,8 +179,8 @@ test("a re-check that cannot read the hosting accounts says so instead of stayin
 });
 
 test("a Check that ends after the route changed says nothing about the new one", async (t) => {
-  const asked = deferred();
-  const answer = deferred<Response>();
+  const asked = createDeferred();
+  const answer = createDeferred<Response>();
   const h = await harness(t, "https://a.example.test", (() => {
     asked.resolve();
     return answer.promise;
@@ -202,8 +197,8 @@ test("a Check that ends after the route changed says nothing about the new one",
 test("the connection still shows Tailscale on this machine when a Tailscale change ends during its read", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "orq-box-connection-"));
   t.after(() => rm(root, { recursive: true, force: true }));
-  const reading = deferred();
-  const release = deferred();
+  const reading = createDeferred();
+  const release = createDeferred();
   const localTailscale = createLocalTailscale({
     daemonHttp: () => ({ host: "127.0.0.1", port: 47831 }),
     user: () => "orq",

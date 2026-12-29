@@ -16,6 +16,7 @@ import type {
   ProfileItemDraft,
   ProfileItemKind
 } from "@orquester/api";
+import { createDeferred, type Deferred } from "../agent-host/orchestration/runtime-seams.ts";
 import type { AdapterMutationResult, AdapterSnapshot, PortableItem, ProfileAdapter } from "./adapters/types.ts";
 import { profileErrors } from "./errors.ts";
 
@@ -34,19 +35,6 @@ export function fakeItem(kind: ProfileItemKind, name: string, patch: Partial<Pro
     warnings: [],
     ...patch
   };
-}
-
-interface Deferred<T = void> {
-  promise: Promise<T>;
-  resolve(value: T): void;
-}
-
-function deferred<T = void>(): Deferred<T> {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((res) => {
-    resolve = res;
-  });
-  return { promise, resolve };
 }
 
 function draftName(draft: ProfileItemDraft): string {
@@ -97,7 +85,7 @@ export class FakeProfileAdapter implements ProfileAdapter {
 
   /** The next call of `method` blocks until the returned deferred resolves. */
   hold(method: string): Deferred<void> {
-    const gate = deferred<void>();
+    const gate = createDeferred();
     const list = this.holds.get(method) ?? [];
     list.push(gate);
     this.holds.set(method, list);

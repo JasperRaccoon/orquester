@@ -11,6 +11,7 @@ import {
   sessionProfilePreparedRootDir,
   sessionProfileStagingDir
 } from "@orquester/config";
+import { createDeferred } from "../agent-host/orchestration/runtime-seams.ts";
 import { resolveAgentHomes } from "../agent-profile/homes.ts";
 import type { AgentHomes } from "../agent-profile/adapters/types.ts";
 import { exists } from "../path-probes.ts";
@@ -39,12 +40,6 @@ const MCP: SessionProfileItemDraft = {
   agents: "all",
   mcp: { name: "github", transport: "stdio", command: "gh-mcp", env: [{ key: "GITHUB_TOKEN", value: SECRET }] }
 };
-
-function deferred(): { promise: Promise<void>; resolve: () => void } {
-  let resolve!: () => void;
-  const promise = new Promise<void>((r) => (resolve = r));
-  return { promise, resolve };
-}
 
 interface FakeOptions {
   perAccount?: boolean;
@@ -296,8 +291,8 @@ describe("SessionProfileLifecycle", () => {
   });
 
   it("dedupes launches onto the preparation in flight", async () => {
-    const gate = deferred();
-    const started = deferred();
+    const gate = createDeferred();
+    const started = createDeferred();
     const claude = fakePreparer("claude", {
       during: async () => {
         started.resolve();
@@ -318,8 +313,8 @@ describe("SessionProfileLifecycle", () => {
   });
 
   it("answers a waiting launch with the failure in flight instead of retrying", async () => {
-    const gate = deferred();
-    const started = deferred();
+    const gate = createDeferred();
+    const started = createDeferred();
     const claude = fakePreparer("claude", {
       during: async () => {
         started.resolve();
@@ -339,8 +334,8 @@ describe("SessionProfileLifecycle", () => {
   });
 
   it("serializes one key, runs different keys concurrently, and caps them globally", async () => {
-    const gates = [deferred(), deferred(), deferred()];
-    const starts = [deferred(), deferred(), deferred()];
+    const gates = [createDeferred(), createDeferred(), createDeferred()];
+    const starts = [createDeferred(), createDeferred(), createDeferred()];
     let n = 0;
     const claude = fakePreparer("claude", {
       during: async () => {
@@ -429,8 +424,8 @@ describe("SessionProfileLifecycle", () => {
   });
 
   it("prepares a new profile in the background and removes a deleted one after its jobs settle", async () => {
-    const gate = deferred();
-    const started = deferred();
+    const gate = createDeferred();
+    const started = createDeferred();
     let hold = false;
     const claude = fakePreparer("claude", {
       during: async () => {
@@ -547,8 +542,8 @@ describe("SessionProfileLifecycle", () => {
     const before = await h.lifecycle.ensureReady(profile.id, "claude", null);
 
     version = null;
-    const asked = deferred();
-    const detected = deferred();
+    const asked = createDeferred();
+    const detected = createDeferred();
     const claude = fakePreparer("claude");
     const booted = h.make({
       preparers: { claude, codex: null, grok: null, opencode: null },
@@ -569,8 +564,8 @@ describe("SessionProfileLifecycle", () => {
   });
 
   it("refuses launches after stop and does not publish a preparation in flight", async () => {
-    const started = deferred();
-    const gate = deferred();
+    const started = createDeferred();
+    const gate = createDeferred();
     const claude = fakePreparer("claude", {
       during: async () => {
         started.resolve();
@@ -654,7 +649,7 @@ describe("SessionProfileLifecycle versions and GC", () => {
   it("re-reads the leases for a key reached after the handout grace (a snapshot that old is stale)", async () => {
     const time = clock();
     let gate: Promise<void> | null = null;
-    const entered = deferred();
+    const entered = createDeferred();
     const claude = fakePreparer("claude", {
       during: async () => {
         if (gate === null) return;
@@ -662,7 +657,7 @@ describe("SessionProfileLifecycle versions and GC", () => {
         await gate;
       }
     });
-    let read = deferred();
+    let read = createDeferred();
     const leases = leasesOf();
     const inUse = leases.inUse;
     leases.inUse = async () => {
@@ -678,12 +673,12 @@ describe("SessionProfileLifecycle versions and GC", () => {
     await h.lifecycle.gc();
 
     // A slow preparation holds the key; a GC pass reads the leases (none) and waits behind it.
-    const release = deferred();
+    const release = createDeferred();
     gate = release.promise;
     await h.service.update(profile.id, { revision: changed.revision, description: "y" });
     h.lifecycle.globalConfigChanged("claude");
     await entered.promise;
-    read = deferred();
+    read = createDeferred();
     const pass = h.lifecycle.gc();
     await read.promise;
     // Meanwhile, past the handout grace, a session started on v1 (it is leased now).

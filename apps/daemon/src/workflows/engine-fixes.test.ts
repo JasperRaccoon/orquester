@@ -5,6 +5,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 
+import { createDeferred } from "../agent-host/orchestration/runtime-seams.ts";
 import type { NodeExecutor, NodeExecutorRegistry, PersistedRun, ProjectContext } from "./contracts.ts";
 import { createGateExecutor } from "./nodes/gate.ts";
 import { createHttpExecutor } from "./nodes/http.ts";
@@ -13,16 +14,10 @@ import { createHarness, restartable, scripted } from "./testing/harness.ts";
 
 const T = (id = "T") => node(id, "trigger.manual");
 
-function deferred<T = void>(): { promise: Promise<T>; resolve(value: T): void } {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((r) => (resolve = r));
-  return { promise, resolve };
-}
-
 describe("engine fixes: nothing runs unrecorded after stop()", () => {
   test("an HTTP POST reached after stop() is not sent; the resumed run sends it exactly once", async (t) => {
     const env = restartable([workflow("w1", [T(), node("H", "http", { method: "POST", url: "https://api.test/x" })], [edge("T", "H")])]);
-    const gate = deferred();
+    const gate = createDeferred();
     const original = env.shared.projects.currentBranch.bind(env.shared.projects);
     env.shared.projects.currentBranch = async () => {
       await gate.promise;
@@ -52,7 +47,7 @@ describe("engine fixes: nothing runs unrecorded after stop()", () => {
   test("a runner spawned while the engine stopped is adopted from its handle, never spawned twice", async () => {
     const env = restartable([workflow("w1", [T(), node("A", "code")], [edge("T", "A")])]);
     const sandbox = env.shared.sandbox;
-    const gate = deferred();
+    const gate = createDeferred();
     const spawn = sandbox.spawn.bind(sandbox);
     sandbox.spawn = async (request) => {
       await gate.promise;
@@ -222,7 +217,7 @@ describe("engine fixes: temporary projects", () => {
   test("a restart during the creation: the pending path is on disk, removed, and made again", async () => {
     const env = restartable([tempWorkflow({ kind: "empty" })]);
     const projects = env.shared.projects;
-    const gate = deferred();
+    const gate = createDeferred();
     const create = projects.createTemp.bind(projects);
     let hold: Promise<void> | null = gate.promise;
     projects.createTemp = async (input) => {
@@ -300,7 +295,7 @@ describe("engine fixes: temporary projects", () => {
 
   test("stopping during the finalize's delete leaves the project due for the sweeper", async () => {
     const h = createHarness({ workflows: [tempWorkflow({ kind: "empty" })], executors: { code: code() } });
-    const gate = deferred();
+    const gate = createDeferred();
     h.projects.deleteProject = async () => {
       await gate.promise;
     };
@@ -369,7 +364,7 @@ describe("engine fixes: temporary projects", () => {
 describe("engine fixes: registration and block ids", () => {
   test("a run is not active until its record exists; a failed create leaves nothing active", async () => {
     const h = createHarness({ workflows: [workflow("w1", [T(), node("A", "code")], [edge("T", "A")])], executors: { code: scripted("code") } });
-    const gate = deferred();
+    const gate = createDeferred();
     const create = h.runStore.create.bind(h.runStore);
     let seenDuringCreate: string[] | null = null;
     h.runStore.create = async () => {
@@ -390,7 +385,7 @@ describe("engine fixes: registration and block ids", () => {
     const code = scripted("code");
     const env = restartable([workflow("w1", [T(), node("A", "code")], [edge("T", "A")])]);
     const h = env.boot({ code });
-    const gate = deferred();
+    const gate = createDeferred();
     const create = h.runStore.create.bind(h.runStore);
     h.runStore.create = async (run) => {
       await gate.promise;
@@ -411,7 +406,7 @@ describe("engine fixes: registration and block ids", () => {
     const h = createHarness({ workflows: [workflow("w1", [T(), node("A", "code")], [edge("T", "A")])], executors: { code: scripted("code") } });
     const { runId } = await h.engine.run("w1", {});
     await h.engine.waitForRun(runId!);
-    const gate = deferred();
+    const gate = createDeferred();
     const load = h.runStore.load.bind(h.runStore);
     h.runStore.load = async (id) => {
       await gate.promise;

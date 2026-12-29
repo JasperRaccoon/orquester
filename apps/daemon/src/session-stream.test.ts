@@ -4,6 +4,7 @@ import { describe, test } from "node:test";
 
 import type { SessionSummary, TerminalStreamServerFrame } from "@orquester/api";
 
+import { createDeferred } from "./agent-host/orchestration/runtime-seams.ts";
 import { createSessionStream, type SessionStreamSessions, type SessionStreamSocket } from "./session-stream.ts";
 
 /** A socket whose send buffer only drains when the test flushes it. */
@@ -47,13 +48,6 @@ class FakeSocket implements SessionStreamSocket {
     this.frames = [];
     return frames;
   }
-}
-
-/** A deferred value the test resolves by hand. */
-function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((r) => (resolve = r));
-  return { promise, resolve };
 }
 
 class FakeSessions implements SessionStreamSessions {
@@ -136,7 +130,7 @@ describe("subscribe", () => {
 
   test("output produced during the capture follows the snapshot instead of being lost", async () => {
     const { socket, sessions, message } = rig();
-    sessions.capture = deferred();
+    sessions.capture = createDeferred();
     const done = message({ t: "sub", id: "s" });
     sessions.out("during");
     sessions.capture.resolve();
@@ -149,7 +143,7 @@ describe("subscribe", () => {
 
   test("an unsub during the capture wins and nothing streams", async () => {
     const { socket, sessions, message } = rig();
-    sessions.capture = deferred();
+    sessions.capture = createDeferred();
     const done = message({ t: "sub", id: "s" });
     await message({ t: "unsub", id: "s" });
     sessions.capture.resolve();
@@ -179,7 +173,7 @@ describe("subscribe", () => {
 
   test("an exit during the capture ends after the snapshot, once", async () => {
     const { socket, sessions, message } = rig();
-    sessions.capture = deferred();
+    sessions.capture = createDeferred();
     const done = message({ t: "sub", id: "s" });
     sessions.emitter.emit("exit", 0);
     sessions.status = "exited";
@@ -300,7 +294,7 @@ describe("backpressure", () => {
     sessions.out("x".repeat(150));
     sessions.out("y".repeat(120));
     socket.take();
-    sessions.capture = deferred();
+    sessions.capture = createDeferred();
     socket.flush();
     sessions.out("z".repeat(150)); // held during the capture, over budget → dropped
     sessions.capture.resolve();
@@ -399,7 +393,7 @@ describe("resize resync", () => {
     const { socket, sessions, message } = rig();
     await message({ t: "sub", id: "s" });
     socket.take();
-    sessions.settle = deferred();
+    sessions.settle = createDeferred();
     const done = message({ t: "resize", id: "s", cols: 120, rows: 40 });
     await new Promise<void>((resolve) => setImmediate(resolve));
     assert.deepEqual(sessions.resizes, [[120, 40]]);
@@ -421,7 +415,7 @@ describe("resize resync", () => {
     const { socket, sessions, message } = rig();
     await message({ t: "sub", id: "s" });
     socket.take();
-    sessions.settle = deferred();
+    sessions.settle = createDeferred();
     const done = message({ t: "resize", id: "s", cols: 120, rows: 40 });
     await new Promise<void>((resolve) => setImmediate(resolve));
     await message({ t: "unsub", id: "s" });
