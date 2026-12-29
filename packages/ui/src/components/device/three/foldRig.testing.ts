@@ -1,8 +1,16 @@
 // A small synthetic foldable in the shape `scripts/convert-device-model.py` emits: two halves
 // whose origins sit on the hinge axis just in front of the inner display, a cover display on the
 // back of the folding half, and a spine behind the axis.
+import assert from "node:assert/strict";
 import { BoxGeometry, Group, Mesh, MeshBasicMaterial, PlaneGeometry, Vector3 } from "three";
 import type { FoldHinge } from "./foldModelScene.ts";
+
+/** Equal to `digits` decimals. */
+export const closeTo = (actual: number | undefined, expected: number, digits = 2) =>
+  assert.ok(
+    actual !== undefined && Math.abs(actual - expected) < 10 ** -digits / 2,
+    `expected ${actual} to be close to ${expected}`,
+  );
 
 export const FOLD_RIG = {
   /** Each half's extent across the hinge and along it, and the body depth. */

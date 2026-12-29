@@ -12,12 +12,7 @@ import {
   Vector3,
 } from "three";
 import { createDuoScene, duoDisplayKey } from "./duoScene.ts";
-
-const closeTo = (actual: number | undefined, expected: number, digits = 2) =>
-  assert.ok(
-    actual !== undefined && Math.abs(actual - expected) < 10 ** -digits / 2,
-    `expected ${actual} to be close to ${expected}`,
-  );
+import { closeTo } from "./foldRig.testing.ts";
 
 function fixture() {
   const asset = new Group();

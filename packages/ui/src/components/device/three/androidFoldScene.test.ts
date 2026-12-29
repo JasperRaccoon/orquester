@@ -3,13 +3,8 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { PerspectiveCamera, Texture, Vector3 } from "three";
 import { createAndroidFoldScene } from "./androidFoldScene.ts";
+import { closeTo } from "./foldRig.testing.ts";
 import { phoneDisplayLayout } from "./phoneScene.ts";
-
-const closeTo = (actual: number | undefined, expected: number, digits = 2) =>
-  assert.ok(
-    actual !== undefined && Math.abs(actual - expected) < 10 ** -digits / 2,
-    `expected ${actual} to be close to ${expected}`,
-  );
 
 describe("Android fold scene", () => {
   it("maps touches on each open half and the closed cover to the live frame", () => {

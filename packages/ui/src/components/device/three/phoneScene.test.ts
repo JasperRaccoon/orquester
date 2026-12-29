@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { Mesh, PerspectiveCamera, Texture, Vector3 } from "three";
+import { closeTo } from "./foldRig.testing.ts";
 import { createPhoneScene, phoneDisplayLayout } from "./phoneScene.ts";
 import { IOS_TABLET_SHAPE, IOS_PHONE_SHAPE } from "./shapeProfile.ts";
 
@@ -11,12 +12,6 @@ const orientations = [
   "landscape_right",
   "portrait_upside_down",
 ] as const;
-
-const closeTo = (actual: number | undefined, expected: number, digits = 2) =>
-  assert.ok(
-    actual !== undefined && Math.abs(actual - expected) < 10 ** -digits / 2,
-    `expected ${actual} to be close to ${expected}`,
-  );
 
 describe("3D phone input", () => {
   for (const profile of [IOS_TABLET_SHAPE, IOS_PHONE_SHAPE])
